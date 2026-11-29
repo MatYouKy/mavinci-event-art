@@ -2,7 +2,8 @@ import SwiftUI
 import AppKit
 
 // MARK: Kroki realizacji w Przeglądzie (1:1 z `EventStepsPanel`, `EventStepRow`, `EventStepActionDialog`, `AddEventStepDialog`,
-// `EventStepsHelpModal`). Stan z kopii przeglądu na dysku; czynności przez RPC `update_event_step` / `add_event_step`.
+// `EventStepsHelpModal`, `EventStepDeadlines`, `WarehouseAcceptForDialog`). Stan z kopii przeglądu na dysku; czynności przez RPC
+// `update_event_step` / `add_event_step` / `set_event_step_deadline` / `accept_warehouse_event_for`.
 
 struct EventStepRequest: Identifiable { let step: EventStep; let action: String; var id: String { "\(step.id):\(action)" } }
 
@@ -20,8 +21,11 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
     @State private var addOpen = false
     @State private var showAllWaiting = false
     @State private var stageOverrides: [String: Bool] = [:]
+    /// „Przyjmij do magazynu…” — administrator (karta eventu albo tryb testowy w widoku magazyniera) wskazuje opiekuna.
+    @State private var acceptFor: EventStep?
 
     private let waitingPreview = 4
+    private var testMode: Bool { workspace.testMode != nil }
 
     var body: some View {
         if let snapshot = state.snapshot {
@@ -79,9 +83,10 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(EventStepRules.stages, id: \.0) { item in
                     let steps = snapshot.steps.filter { $0.stage == item.0 }
-                    if !steps.isEmpty { stageGroup(item.0, item.1, steps, progress: snapshot.progress?[item.0]) }
+                    if !steps.isEmpty { stageGroup(item.0, item.1, steps, progress: snapshot.progress?[item.0], snapshot: snapshot) }
                 }
             }
+            EventStepDeadlinesSection(store: store, eventID: eventID, snapshot: snapshot)
             if snapshot.can_add == true {
                 Button { addOpen = true } label: { Label("Dodaj krok", systemImage: "plus") }
                     .buttonStyle(.borderless).foregroundStyle(theme.accent)
@@ -99,6 +104,15 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
         .sheet(isPresented: $addOpen) {
             AddEventStepSheet(store: store, eventID: eventID).warehouseSheetStyle(workspace)
         }
+        .sheet(item: $acceptFor) { _ in
+            WarehouseAcceptForSheet(store: store, eventID: eventID, testMode: testMode).warehouseSheetStyle(workspace)
+        }
+    }
+
+    /// Przycisk „Przyjmij do magazynu…”: administrator w karcie eventu (`can_accept_for`) albo w trybie testowym, gdy oglądana osoba
+    /// ma rolę magazynu na tym evencie (zapis i tak idzie na administratora).
+    private func acceptForAllowed(_ step: EventStep, _ snapshot: EventStepsSnapshot) -> Bool {
+        step.key == "warehouse_accept" && step.live && (step.can_accept_for == true || (testMode && snapshot.my_roles?["warehouse"] == true))
     }
 
     // MARK: Czekamy na
@@ -155,7 +169,7 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
     }
 
     // MARK: Etapy
-    private func stageGroup(_ stage: String, _ label: String, _ steps: [EventStep], progress: EventStepProgress?) -> some View {
+    private func stageGroup(_ stage: String, _ label: String, _ steps: [EventStep], progress: EventStepProgress?, snapshot: EventStepsSnapshot) -> some View {
         let open = stageOverrides[stage] ?? steps.contains { $0.live }
         return VStack(alignment: .leading, spacing: 8) {
             Button { stageOverrides[stage] = !open } label: {
@@ -171,7 +185,8 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
             if open {
                 ForEach(steps) { step in
                     EventStepRowView(step: step, pendingAction: pending?.step == step.id ? pending?.action : nil, disabled: pending != nil,
-                                     onAction: { trigger(step, $0) }, onNavigate: onNavigate, canOpenTab: canOpenTab)
+                                     onAction: { trigger(step, $0) }, onNavigate: onNavigate, canOpenTab: canOpenTab,
+                                     onAcceptFor: acceptForAllowed(step, snapshot) ? { acceptFor = step } : nil)
                 }
             }
         }
@@ -211,6 +226,165 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
     }
 }
 
+// MARK: Terminy kroków (`EventStepDeadlines`)
+
+/// „Terminy kroków” w pasku bocznym Przeglądu: domyślne terminy z planu kroków (liczone od daty eventu) i własne terminy kroków
+/// tego eventu — wcześniejsze albo późniejsze. Zmienia autor eventu, sprzedawca albo administrator (`can_set_deadlines`);
+/// RPC `set_event_step_deadline` (bez terminu — powrót do domyślnego).
+@MainActor struct EventStepDeadlinesSection: View {
+    @ObservedObject var store: EventCardStore
+    let eventID: String
+    let snapshot: EventStepsSnapshot
+    @EnvironmentObject private var workspace: Workspace
+    @Environment(\.crmTheme) private var theme
+    @State private var open = false
+    @State private var drafts: [String: Date] = [:]
+    @State private var saving: String?
+    @State private var failure: (key: String, message: String)?
+
+    private var steps: [EventStep] { snapshot.steps.filter(EventStepRules.deadlineEditable) }
+
+    var body: some View {
+        if snapshot.can_set_deadlines == true && !steps.isEmpty { section }
+    }
+
+    private var section: some View {
+        let overridden = steps.filter { $0.due_overridden == true }.count
+        return VStack(alignment: .leading, spacing: 10) {
+            Button { open.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar.badge.clock").foregroundStyle(theme.accent)
+                    Text("TERMINY KROKÓW").font(.caption.weight(.semibold)).foregroundStyle(theme.accent).tracking(0.6)
+                    Spacer()
+                    Text(overridden > 0 ? "Własne: \(overridden)" : "Domyślne").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary).rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Terminy kroków")
+            .accessibilityValue(open ? "rozwinięte" : "zwinięte")
+            if open {
+                Text(intro).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ForEach(steps) { step in row(step) }
+            }
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.15), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private var intro: String {
+        var text = "Terminy liczą się od daty eventu. Możesz ustawić własny termin kroku dla tego eventu — wcześniejszy albo późniejszy. "
+            + "Przypomnienie przychodzi dopiero po terminie."
+        if let label = EventStepRules.profileLabel(snapshot.step_profile), let description = EventStepRules.profileDescription(snapshot.step_profile) {
+            text += " Profil kroków kategorii: \(label) — \(description)"
+        }
+        return text
+    }
+
+    /// Bieżący termin kroku z dokładnością do minuty (wybór daty nie pokazuje sekund).
+    private static func minute(_ date: Date) -> Date { Date(timeIntervalSince1970: floor(date.timeIntervalSince1970 / 60) * 60) }
+    private func current(_ step: EventStep) -> Date? { step.due_at.flatMap(MeetingDates.parse).map(Self.minute) }
+    private func fallback() -> Date {
+        let calendar = MeetingDates.calendar
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+        return calendar.date(bySettingHour: EventStepRules.defaultHour, minute: 0, second: 0, of: tomorrow) ?? tomorrow
+    }
+    private func dirty(_ step: EventStep) -> Bool {
+        guard let draft = drafts[step.key] else { return false }
+        guard let saved = current(step) else { return true }
+        return abs(draft.timeIntervalSince(saved)) >= 60
+    }
+
+    private func row(_ step: EventStep) -> some View {
+        let busy = saving == step.key
+        let changed = dirty(step)
+        let stage = EventStepRules.stages.first { $0.0 == step.stage }?.1 ?? step.stage
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(step.title).font(.callout).fixedSize(horizontal: false, vertical: true)
+            meta(step, stage: stage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            WrapLine(spacing: 8) {
+                DatePicker("Termin: \(step.title)", selection: Binding(
+                    get: { drafts[step.key] ?? current(step) ?? fallback() },
+                    set: { drafts[step.key] = Self.minute($0); failure = nil }
+                ), displayedComponents: [.date, .hourAndMinute])
+                .labelsHidden().datePickerStyle(.compact)
+                .environment(\.timeZone, MeetingDates.zone)
+                .environment(\.locale, Locale(identifier: "pl_PL"))
+                .disabled(busy || saving != nil)
+                if changed {
+                    Button { Task { await save(step, drafts[step.key]) } } label: {
+                        HStack(spacing: 5) {
+                            if busy { ProgressView().controlSize(.mini) }
+                            Text("Zapisz termin")
+                        }
+                        .font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 5)
+                        .foregroundStyle(CrmTheme.rgb(0x210811))
+                        .background(theme.accent, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(saving != nil)
+                } else if step.due_overridden == true {
+                    Button { Task { await save(step, nil) } } label: {
+                        HStack(spacing: 5) {
+                            if busy { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.uturn.backward") }
+                            Text("Przywróć domyślny")
+                        }
+                        .font(.caption).padding(.horizontal, 10).padding(.vertical, 5)
+                        .foregroundStyle(Color.primary.opacity(0.85))
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(saving != nil)
+                    .help(Self.restoreHint(step))
+                }
+            }
+            if let failure, failure.key == step.key {
+                Text(failure.message).font(.caption).foregroundStyle(CrmTheme.rgb(0xfca5a5)).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private static func restoreHint(_ step: EventStep) -> String {
+        guard let base = step.default_due_at else { return "Domyślny termin z planu kroków" }
+        return "Domyślny termin: " + EventStepRules.date(base)
+    }
+
+    private func meta(_ step: EventStep, stage: String) -> Text {
+        var text = Text("\(stage) · \(EventStepRules.ownerLabel(step))")
+        if let base = step.default_due_at { text = text + Text(" · domyślnie \(EventStepRules.date(base))") }
+        if step.due_overridden == true { text = text + Text(" · własny termin").foregroundColor(theme.accent) }
+        return text
+    }
+
+    private func save(_ step: EventStep, _ date: Date?) async {
+        guard saving == nil else { return }
+        if let date, date < Date().addingTimeInterval(-300) { failure = (step.key, "Termin nie może być w przeszłości."); return }
+        saving = step.key
+        failure = nil
+        defer { saving = nil }
+        let due: JSONValue = date.map { JSONValue.string(MeetingDates.iso($0)) } ?? .null
+        do {
+            let data = try await workspace.withPending("Zapisywanie terminu…") {
+                try await store.rpc("set_event_step_deadline", [
+                    "p_event_id": .string(eventID), "p_step_key": .string(step.key), "p_due_at": due,
+                ])
+            }
+            drafts[step.key] = nil
+            if let next = try? JSONDecoder().decode(EventStepsSnapshot.self, from: data), !next.steps.isEmpty {
+                store.applySteps(eventID, next)
+            } else {
+                await store.loadOverview(eventID)
+            }
+            workspace.succeed(date.map { "Nowy termin: \(EventStepRules.date(MeetingDates.iso($0)))." } ?? "Przywrócono domyślny termin kroku.")
+        } catch {
+            failure = (step.key, store.stepError(error))
+        }
+    }
+}
+
 // MARK: Wiersz kroku
 
 @MainActor struct EventStepRowView: View {
@@ -220,6 +394,8 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
     var onAction: (String) -> Void
     var onNavigate: (String) -> Void
     var canOpenTab: (String) -> Bool
+    /// Tylko u administratora (panel decyduje): „Przyjmij do magazynu…” ze wskazaniem opiekuna przygotowania.
+    var onAcceptFor: (() -> Void)? = nil
     @Environment(\.crmTheme) private var theme
     @State private var expanded = false
 
@@ -232,6 +408,7 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
         let context = link.flatMap { canOpenTab($0.tab) ? $0 : nil }
         let due = EventStepRules.dueLabel(step)
         let history = step.history ?? []
+        let acceptFor = onAcceptFor != nil && step.live
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
                 Text(EventStepRules.statuses[step.status] ?? step.status).font(.caption2.weight(.medium))
@@ -275,8 +452,22 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
                 } icon: { Image(systemName: "lock").foregroundStyle(.tertiary) }
                 .font(.caption).foregroundStyle(.secondary)
             }
-            if !actions.isEmpty || context != nil {
+            if !actions.isEmpty || context != nil || acceptFor {
                 WrapLine(spacing: 8) {
+                    if acceptFor, let onAcceptFor {
+                        Button { onAcceptFor() } label: {
+                            Label("Przyjmij do magazynu…", systemImage: "person.crop.circle.badge.checkmark")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .foregroundStyle(theme.accent)
+                                .background(theme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(disabled || pendingAction != nil)
+                        .opacity(disabled || pendingAction != nil ? 0.45 : 1)
+                        .help("Przyjęcie zapisze się na Ciebie, a wskazany pracownik magazynu poprowadzi przygotowanie")
+                    }
                     ForEach(actions, id: \.self) { action in actionButton(action, primary: action == primary) }
                     if let context {
                         Button { onNavigate(context.tab) } label: {
@@ -341,6 +532,9 @@ struct EventStepRequest: Identifiable { let step: EventStep; let action: String;
         if let supplier = step.supplier, !supplier.isEmpty { items.append("Dostawca: \(supplier)") }
         if step.ordered_at != nil { items.append("Zamówiono: \(EventStepRules.date(step.ordered_at))") }
         if step.expected_at != nil { items.append("Dostawa: \(EventStepRules.date(step.expected_at))") }
+        if step.key == "warehouse_accept", let name = step.caretaker?.name, !name.isEmpty { items.append("Opiekun przygotowania: \(name)") }
+        if step.due_overridden == true && step.live { items.append("Termin ustawiony dla tego eventu") }
+        if let listed = EventStepRules.listedLater(step) { items.append("W „Moje kroki” od \(listed)") }
         if step.completed_at != nil && (step.status == "done" || step.status == "skipped") {
             let who = [step.completed_by_name ?? "", EventStepRules.date(step.completed_at)].filter { !$0.isEmpty }.joined(separator: " · ")
             items.append("\(step.status == "skipped" ? "Pominięte" : "Zamknięte"): \(who)")

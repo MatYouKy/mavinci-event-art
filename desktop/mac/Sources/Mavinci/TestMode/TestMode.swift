@@ -202,10 +202,34 @@ enum TestModeAPI {
         _ = try? await http.data(for: req)
     }
 
+    /// Czynność administratora, która w trybie testowym wykonuje się naprawdę i jako on sam (`/bridge/test-mode/admin-action`,
+    /// klucz zastępczy; `docs/test-mode.md` — wyjątek): przyjęcie eventu do magazynu ze wskazaniem opiekuna. Zwraca pole `result`.
+    static func adminAction(crm: String, token: String, body: [String: JSONValue]) async throws -> JSONValue {
+        let req = try request(crm, "/bridge/test-mode/admin-action", token: token, body: body)
+        let (data, response) = try await http.data(for: req)
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw AppError.invalidResponse }
+        let object = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+        guard (200..<300).contains(status) else {
+            var message = "Serwer CRM nie wykonał czynności (\(status))."
+            if case .string(let text)? = object["error"] { message = text }
+            throw NativeFailure(status: status, message: message, fieldErrors: [:])
+        }
+        return object["result"] ?? .null
+    }
+
     static func message(for error: Error) -> String {
         if let failure = error as? NativeFailure { return failure.message }
         if error is URLError { return "Brak połączenia z serwerem CRM. Sprawdź internet i spróbuj ponownie." }
         return friendlyError(error)
+    }
+}
+
+extension Workspace {
+    /// Czynność administratora z trybu testowego — zapis na administratora, nie na oglądaną osobę (`TestModeAPI.adminAction`).
+    func testModeAdminAction(_ body: [String: JSONValue]) async throws -> JSONValue {
+        guard testMode != nil, let crm = connection.crm, let api = eventAPI() else { throw AppError.configuration }
+        let token = try await api.token()
+        return try await TestModeAPI.adminAction(crm: crm, token: token, body: body)
     }
 }
 

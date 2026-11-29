@@ -15,6 +15,7 @@ import UnifiedEmailComposer, {
 } from '@/components/crm/UnifiedEmailComposer';
 import { dispatchCrmEmail, formatScheduledEmailDate, resolveScheduledEmailDate } from '@/lib/emailScheduling';
 import { linkEventEmail } from '@/lib/CRM/events/eventCorrespondence';
+import { filesToMailAttachments, mailFilesProblem } from '@/components/crm/email/mailAttachmentFiles';
 import {
   EVENT_DOCUMENT_ATTACHMENTS_LIMIT,
   EVENT_DOCUMENT_EMAIL,
@@ -73,6 +74,8 @@ export default function SendEventDocumentEmailModal({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [includeFiles, setIncludeFiles] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  /** Dodatkowe pliki z komputera i z Dysku (pliki eventu — lista niżej). */
+  const [extraFiles, setExtraFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
@@ -120,6 +123,8 @@ export default function SendEventDocumentEmailModal({
     if (!hasUnifiedEmailBody(draft.messageHtml)) { showSnackbar('Wprowadź treść wiadomości', 'error'); return; }
     if (!accounts.length) { showSnackbar('Nie masz skonfigurowanych kont pocztowych', 'error'); return; }
     if (!draft.fromAccountId) { showSnackbar('Wybierz konto pocztowe nadawcy', 'error'); return; }
+    const attachmentProblem = mailFilesProblem(extraFiles);
+    if (attachmentProblem) { showSnackbar(attachmentProblem, 'error'); return; }
     let scheduledAt: string | null;
     try {
       scheduledAt = resolveScheduledEmailDate(draft);
@@ -150,6 +155,7 @@ export default function SendEventDocumentEmailModal({
           contentDisposition: 'attachment',
         });
       }
+      attachments.push(...(await filesToMailAttachments(extraFiles)));
       const body = await buildUnifiedEmailHtml({ draft, purpose: 'general', recipientName: context.recipientName });
       const result = await dispatchCrmEmail({
         accessToken: session.access_token,
@@ -218,6 +224,9 @@ export default function SendEventDocumentEmailModal({
               previewLoading={previewLoading}
               allowScheduling
               recipientHint={context.recipientName ? <span>Adresat: {context.recipientName}</span> : null}
+              attachments={extraFiles}
+              onAttachmentsChange={setExtraFiles}
+              attachmentsHint={<p className="mt-1 text-xs text-[#e5e4e2]/40">Pliki z komputera i z Dysku — pliki tego eventu zaznaczysz niżej.</p>}
             >
               <div className={`flex items-start gap-3 rounded-lg border p-3 text-sm ${ready ? 'border-sky-400/20 bg-sky-400/10 text-sky-100' : 'border-amber-400/30 bg-amber-400/10 text-amber-100'}`}>
                 {ready ? <FileText className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}

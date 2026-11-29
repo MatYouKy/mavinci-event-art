@@ -8,6 +8,7 @@ import { ArrowLeft, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useDialog } from '@/contexts/DialogContext';
+import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import SendOfferEmailModal from '@/components/crm/SendOfferEmailModal';
 import ResponsiveActionBar, { Action } from '@/components/crm/ResponsiveActionBar';
 
@@ -20,6 +21,7 @@ import { OfferDetails } from './components/OfferDetails';
 import OfferBasicInfo from './components/OfferBasicInfo';
 import AddOfferItemModal from './components/AddOfferItemModal';
 import EditOfferItemModal from './components/EditOfferItemModal';
+import { moveOfferEntry } from './components/offerMoveApi';
 import { usePrefetchOffer } from '../hooks/usePrefetchOffer';
 import { useOfferById } from '../hooks/useOfferById';
 import { IOfferItem } from '../types';
@@ -57,6 +59,7 @@ export default function OfferDetailPage() {
   const offerId = params.id as string;
   const { showSnackbar } = useSnackbar();
   const { showConfirm } = useDialog();
+  const { showLoader, hideLoader } = useGlobalLoader();
 
   usePrefetchOffer(offerId);
   const { offer, isLoading, error: offerLoadError, refetch } = useOfferById(offerId);
@@ -167,6 +170,29 @@ export default function OfferDetailPage() {
     } catch (err) {
       console.error('Error:', err);
       showSnackbar('Wystąpił błąd', 'error');
+    }
+  };
+
+  /** „Przenieś do proponowanych”: pozycja znika z wyceny i trafia na koniec propozycji dodatkowych (serwer CRM, jak na Macu). */
+  const handleMoveItemToRecommendations = async (item: { id: string; name?: string | null; product?: { name?: string | null } | null }) => {
+    if (!canEditCrmContent) return;
+    const name = item.name?.trim() || item.product?.name || 'Pozycja oferty';
+    const confirmed = await showConfirm({
+      title: 'Przenieść pozycję do proponowanych?',
+      message: `„${name}” zniknie z wyceny oferty i trafi do sekcji „Zobacz, co warto dobrać do takiego eventu” z tą samą ilością, konfiguracją i ceną po rabacie. Koszty wewnętrzne, notatki i przypisanie do pakietów oferty nie przechodzą.`,
+      confirmText: 'Przenieś do proponowanych',
+      cancelText: 'Anuluj',
+    });
+    if (!confirmed) return;
+    showLoader('Przenoszę do proponowanych', 'Proszę chwilę poczekać...');
+    try {
+      await moveOfferEntry({ op: 'itemToRecommendation', offerId, itemId: item.id });
+      showSnackbar(`„${name}” jest teraz w propozycjach — poza wyceną oferty`, 'success');
+    } catch (err: any) {
+      showSnackbar(err?.message || 'Nie udało się przenieść pozycji do propozycji.', 'error');
+    } finally {
+      hideLoader();
+      refetch();
     }
   };
 
@@ -300,6 +326,7 @@ export default function OfferDetailPage() {
       onItemsReordered={refetch}
       onEditItem={(item) => { const original = offer.offer_items?.find((row: IOfferItem) => row.id === item.id); if (original && canEditCrmContent) setEditingItem(original); }}
       onDeleteItem={handleDeleteItem}
+      onMoveToRecommendations={(item) => { void handleMoveItemToRecommendations(item); }}
       onPreviewImage={setPreviewImage}
       onAddItem={() => setShowAddItemModal(true)}
     />

@@ -6,6 +6,8 @@ import SwiftUI
 struct EventStepAssignee: Codable, Hashable { var id: String?; var name: String?; var phone: String? }
 struct EventStepBlocker: Codable, Hashable { var key: String; var title: String; var owner_role: String }
 struct EventStepHistory: Codable, Hashable { var action: String; var to_status: String?; var note: String?; var by: String?; var at: String }
+/// Opiekun przygotowania (pracownik magazynu prowadzący kroki magazynu eventu).
+struct EventStepCaretaker: Codable, Hashable { var id: String?; var name: String? }
 
 struct EventStep: Codable, Hashable, Identifiable {
     var id: String
@@ -36,6 +38,15 @@ struct EventStep: Codable, Hashable, Identifiable {
     var can_override: Bool?
     var system_managed: Bool?
     var history: [EventStepHistory]?
+    /// Termin z planu kroków (od daty eventu) — przed własnym terminem eventu.
+    var default_due_at: String?
+    /// Termin ustawiony dla tego eventu (sekcja „Terminy kroków”).
+    var due_overridden: Bool?
+    /// Od kiedy krok jest w „Moje kroki” (nil — od razu, gdy nie czeka na wcześniejsze kroki).
+    var listed_from: String?
+    var caretaker: EventStepCaretaker?
+    /// Administrator może przyjąć event do magazynu ze wskazaniem opiekuna (`accept_warehouse_event_for`).
+    var can_accept_for: Bool?
 
     var mine: Bool { is_mine == true }
     var blockers: [EventStepBlocker] { blocked_by ?? [] }
@@ -53,6 +64,10 @@ struct EventStepsSnapshot: Codable, Hashable {
     var waiting_for: [EventStep]?
     var progress: [String: EventStepProgress]?
     var show_commercial: Bool?
+    /// Autor eventu, sprzedawca albo administrator — może ustawić własne terminy kroków.
+    var can_set_deadlines: Bool?
+    /// Profil kroków z kategorii eventu: simple / standard / full.
+    var step_profile: String?
 }
 
 enum EventStepRules {
@@ -75,6 +90,21 @@ enum EventStepRules {
     static let manualKinds = ["task", "order", "stock_check", "venue_confirmation"]
     static let blockingRoles: Set<String> = ["warehouse", "sales", "manager"]
     static let defaultHour = 10
+    /// Profile kroków kategorii (`EVENT_STEP_PROFILE_LABELS`, `EVENT_STEP_PROFILE_DESCRIPTIONS`).
+    static let profiles: [(key: String, label: String, description: String)] = [
+        ("simple", "Prosty", "Umowa, kierownik, start i koniec realizacji, rozliczenie — bez magazynu i transportu."),
+        ("standard", "Standard", "Jak Prosty oraz magazyn (przyjęcie, przygotowanie, wydanie, zwrot) i transport, gdy event ma sprzęt."),
+        ("full", "Pełny", "Jak Standard oraz zespół, agenda, wymagania usług wobec klienta i obiektu, karta weselna."),
+    ]
+    static func profileLabel(_ key: String?) -> String? { profiles.first { $0.key == key }?.label }
+    static func profileDescription(_ key: String?) -> String? { profiles.first { $0.key == key }?.description }
+    /// Termin kroku można zmienić dla eventu (`eventStepDeadlineEditable`): krok z planu, jeszcze otwarty.
+    static func deadlineEditable(_ step: EventStep) -> Bool { step.source != "manual" && step.live }
+    /// „W „Moje kroki” od …”, gdy krok pojawi się na liście później (`EventStepRow`).
+    static func listedLater(_ step: EventStep, now: Date = Date()) -> String? {
+        guard step.live, step.blockers.isEmpty, let iso = step.listed_from, let listed = MeetingDates.parse(iso), listed > now else { return nil }
+        return date(iso)
+    }
 
     private static let processKeys: Set<String> = [
         "warehouse_accept", "warehouse_ready", "manager_appointed", "dispatch_out", "return_handover", "return_check", "realization_start",
@@ -240,6 +270,7 @@ enum EventStepRules {
     private static let historyActions: [String: String] = [
         "add": "dodano krok", "take": "przejęto krok", "start": "rozpoczęto", "done": "zamknięto", "problem": "zgłoszono problem",
         "reopen": "otwarto ponownie", "skip": "pominięto", "auto_done": "zamknięto automatycznie", "auto_reopen": "otwarto ponownie w procesie",
+        "auto_expired": "wygasło po dacie eventu", "deadline": "zmieniono termin",
     ]
     static func historyLabel(_ entry: EventStepHistory) -> String {
         [date(entry.at), entry.by ?? "", historyActions[entry.action] ?? "zmiana kroku"].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -379,6 +410,11 @@ extension EventStep {
         can_override = flag(.can_override)
         system_managed = flag(.system_managed)
         history = (try? c.decodeIfPresent([EventStepHistory].self, forKey: .history)) ?? nil
+        default_due_at = text(.default_due_at)
+        due_overridden = flag(.due_overridden)
+        listed_from = text(.listed_from)
+        caretaker = (try? c.decodeIfPresent(EventStepCaretaker.self, forKey: .caretaker)) ?? nil
+        can_accept_for = flag(.can_accept_for)
     }
 }
 
@@ -392,5 +428,7 @@ extension EventStepsSnapshot {
         waiting_for = ((try? c.decodeIfPresent([LossyStep].self, forKey: .waiting_for)) ?? nil)?.compactMap(\.value)
         progress = (try? c.decodeIfPresent([String: EventStepProgress].self, forKey: .progress)) ?? nil
         show_commercial = (try? c.decodeIfPresent(Bool.self, forKey: .show_commercial)) ?? nil
+        can_set_deadlines = (try? c.decodeIfPresent(Bool.self, forKey: .can_set_deadlines)) ?? nil
+        step_profile = (try? c.decodeIfPresent(String.self, forKey: .step_profile)) ?? nil
     }
 }

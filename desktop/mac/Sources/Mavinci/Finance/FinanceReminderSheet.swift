@@ -2,8 +2,9 @@ import SwiftUI
 
 // MARK: Przypomnienie o płatności i „Wyślij email” z karty faktury — 1:1 z `SendInvoiceEmailModal` (tryby „reminder”
 // i „invoice”): skrzynka pracownika, adresaci z organizacji nabywcy (płatnik wydarzenia oznaczony „opiekun”), temat i treść
-// (monit — z terminem i kwotą do zapłaty), PDF faktury w załączniku (bez zapisanego PDF — wygenerowany i zapisany), podgląd
-// ze stopką i szablonem firmy, wysyłka teraz albo zaplanowana; monit — wpis w historii monitów.
+// (monit — z terminem i kwotą do zapłaty), PDF faktury w załączniku (bez zapisanego PDF — wygenerowany i zapisany) i dodatkowe
+// pliki (z komputera — także przeciągnięte na okno — i z Dysku, `MailAttachmentsSection`), podgląd ze stopką i szablonem firmy,
+// wysyłka teraz albo zaplanowana; monit — wpis w historii monitów.
 // Serwer: `/bridge/native/v1/finance` (`reminder`, `reminderPreview`, `reminderSend`, parametr `mode`).
 
 @MainActor struct FinanceReminderSheet: View {
@@ -28,6 +29,8 @@ import SwiftUI
     @State private var previewHTML: String?
     @State private var previewLoading = false
     @State private var sending = false
+    @State private var attachments: [AttachmentFile] = []
+    @State private var attachmentNote: String?
     @State private var problem: String?
     /// Pole adresu z otwartą listą podpowiedzi (`RecipientField`) — wtedy ↩ i Esc obsługuje lista, nie przyciski okna.
     @State private var recipientField: String?
@@ -85,6 +88,7 @@ import SwiftUI
             .padding(16).crmBar()
         }
         .frame(minWidth: 760, idealWidth: 820, minHeight: 680, idealHeight: 780)
+        .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
             VStack(spacing: 0) {
@@ -139,6 +143,10 @@ import SwiftUI
                 Label {
                     Text("Załącznik: Faktura_\(setup.number).pdf" + (setup.pdfStored ? " (z zapisanego PDF)" : " (zostanie wygenerowany)"))
                 } icon: { Image(systemName: "paperclip").foregroundStyle(theme.accent) }
+            }
+            Section("Dodatkowe załączniki") {
+                MailAttachmentsSection(files: $attachments, note: $attachmentNote, eventID: setup.eventId,
+                                       hint: "PDF faktury zostanie dołączony zawsze — poza limitem.")
             }
             Section("Wysyłka") {
                 Picker("Wysyłka", selection: $scheduled) { Text("Wyślij teraz").tag(false); Text("Zaplanuj wysyłkę").tag(true) }
@@ -221,11 +229,13 @@ import SwiftUI
         if accountId.isEmpty { problem = "Wybierz skrzynkę pracownika, z której ma zostać wysłana faktura"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
         guard store.workspace?.canWrite == true else { problem = "Wysyłka wymaga połączenia z serwerem CRM."; return }
+        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
             let result = try await store.reminderSend(setup.invoiceId, accountId: accountId, to: to, cc: cc, bcc: bcc, subject: subject, text: text,
-                                                      recipientName: effectiveRecipientName, scheduledAt: scheduled ? scheduledAt : nil, mode: mode)
+                                                      recipientName: effectiveRecipientName, scheduledAt: scheduled ? scheduledAt : nil, mode: mode,
+                                                      attachments: attachments)
             if result.scheduled, let at = result.scheduledAt, let date = MeetingDates.parse(at) {
                 let when = MeetingDates.format(date, "dd.MM.yyyy, HH:mm")
                 store.workspace?.succeed(isReminder ? "Przypomnienie zostanie wysłane \(when)" : "Faktura zostanie wysłana \(when)")

@@ -3,7 +3,8 @@ import SwiftUI
 // MARK: „Wyślij agendę e-mailem” / „Wyślij Kartę Weselną e-mailem” (`SendEventDocumentEmailModal`): skrzynka osoby
 // wysyłającej (pierwsza — własna), adresat z eventu (para młoda przy karcie weselnej, inaczej osoba kontaktowa albo
 // organizacja), temat i treść do edycji, stopka i szablon firmy („Podgląd”), zapisany PDF dokumentu zawsze w załączniku,
-// dodatkowe pliki eventu, wysyłka teraz albo zaplanowana. Wiadomość trafia do zakładki „Korespondencja” eventu.
+// dodatkowe pliki eventu oraz pliki z komputera (także przeciągnięte na okno) i z Dysku (`MailAttachmentsSection`), wysyłka
+// teraz albo zaplanowana. Wiadomość trafia do zakładki „Korespondencja” eventu.
 // Serwer: `emailSetup` (zakładki „agenda” / „wedding”), `emailPreview` i `sendEventDocumentEmail`
 // w `src/lib/native/eventDocumentEmail.ts` (wysyłka `op=documentEmail` w `/bridge/native/v1/events/card`).
 
@@ -54,21 +55,26 @@ extension EventCardStore {
         return try JSONDecoder().decode(Reply.self, from: try await api.post("/events/card", body)).html
     }
 
-    /// Wysyłka albo zaplanowanie; zwraca komunikat jak w CRM (z ostrzeżeniem serwera pocztowego, gdy jest).
+    /// Wysyłka albo zaplanowanie (pliki eventu `fileIds` pobiera serwer, pliki z komputera i z Dysku idą w `attachments`);
+    /// zwraca komunikat jak w CRM (z ostrzeżeniem serwera pocztowego, gdy jest).
     func sendDocumentEmail(_ eventID: String, kind: EventDocumentEmailKind, accountId: String, to: String, cc: String, bcc: String,
-                           subject: String, text: String, fileIDs: [String], scheduledAt: Date?) async throws -> String {
+                           subject: String, text: String, fileIDs: [String], scheduledAt: Date?,
+                           attachments: [AttachmentFile] = []) async throws -> String {
         guard let api, let workspace, workspace.canWrite else {
             throw NativeFailure(status: 0, message: "Wysyłka wymaga połączenia z serwerem CRM.", fieldErrors: [:])
         }
         struct Reply: Decodable { var scheduled: Bool; var scheduledAt: String?; var sentText: String; var scheduledText: String; var warning: String? }
-        let body: [String: JSONValue] = [
+        var body: [String: JSONValue] = [
             "op": .string("documentEmail"), "id": .string(eventID), "document": .string(kind.rawValue),
             "accountId": .string(accountId), "to": .string(to), "cc": .string(cc), "bcc": .string(bcc), "subject": .string(subject),
             "text": .string(text), "fileIds": .array(fileIDs.map { JSONValue.string($0) }),
             "scheduledAt": scheduledAt.map { JSONValue.string(MeetingDates.iso($0)) } ?? .null,
         ]
+        if !attachments.isEmpty { body["attachments"] = try AttachmentFile.payload(attachments) }
+        let request = body
+        let timeout: TimeInterval = attachments.isEmpty ? 120 : 180
         let data = try await workspace.withPending(scheduledAt == nil ? "Wysyłanie wiadomości…" : "Planowanie wysyłki…") {
-            try await api.post("/events/card", body, timeout: 120)
+            try await api.post("/events/card", request, timeout: timeout)
         }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         let notice = reply.scheduled ? "\(reply.scheduledText) \(OfferText.dayTime(reply.scheduledAt))" : reply.sentText
@@ -96,6 +102,9 @@ extension EventCardStore {
     @State private var scheduledAt = ComposeSheet.defaultSchedule
     @State private var includeFiles = false
     @State private var fileIDs: Set<String> = []
+    /// Pliki z komputera (także przeciągnięte na okno) i z Dysku — obok PDF dokumentu i zaznaczonych plików eventu.
+    @State private var attachments: [AttachmentFile] = []
+    @State private var attachmentNote: String?
     @State private var previewHTML: String?
     @State private var previewLoading = false
     @State private var sending = false
@@ -139,6 +148,7 @@ extension EventCardStore {
             .padding(16).crmBar()
         }
         .frame(minWidth: 720, idealWidth: 780, minHeight: 640, idealHeight: 740)
+        .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
             VStack(spacing: 0) {
@@ -175,6 +185,10 @@ extension EventCardStore {
                 TextEditor(text: $text).font(.body).frame(minHeight: 160)
                 Text("Stopka i szablon wybranej skrzynki zostaną dodane automatycznie — zobacz „Podgląd”.").font(.caption).foregroundStyle(.secondary)
             }
+            Section("Załączniki") {
+                MailAttachmentsSection(files: $attachments, note: $attachmentNote,
+                                       hint: "Pliki z komputera i z Dysku — pliki tego eventu zaznaczysz niżej.")
+            }
             Section {
                 Label(setup.attachmentNote, systemImage: setup.pdfReady ? "doc.richtext" : "exclamationmark.triangle")
                     .foregroundStyle(setup.pdfReady ? Color.blue : Color.orange)
@@ -202,7 +216,7 @@ extension EventCardStore {
                 }
                 Text("Wysłana wiadomość pojawi się w zakładce „Korespondencja” eventu razem z odpowiedziami klienta.")
                     .font(.caption).foregroundStyle(.secondary)
-            } header: { Text("Załączniki") }
+            } header: { Text("PDF i pliki eventu") }
             Section("Wysyłka") {
                 Picker("Wysyłka", selection: $scheduled) { Text("Wyślij teraz").tag(false); Text("Zaplanuj wysyłkę").tag(true) }
                     .pickerStyle(.segmented).labelsHidden()
@@ -261,12 +275,14 @@ extension EventCardStore {
         if setup?.accounts.isEmpty == true { problem = "Nie masz skonfigurowanych kont pocztowych"; return }
         if accountId.isEmpty { problem = "Wybierz konto pocztowe nadawcy"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
+        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
             let notice = try await store.sendDocumentEmail(eventID, kind: kind, accountId: accountId, to: to.trimmingCharacters(in: .whitespacesAndNewlines),
                                                            cc: cc, bcc: bcc, subject: subject.trimmingCharacters(in: .whitespacesAndNewlines), text: text,
-                                                           fileIDs: includeFiles ? Array(fileIDs) : [], scheduledAt: scheduled ? scheduledAt : nil)
+                                                           fileIDs: includeFiles ? Array(fileIDs) : [], scheduledAt: scheduled ? scheduledAt : nil,
+                                                           attachments: attachments)
             await sent()
             state.succeed(notice)
             dismiss()

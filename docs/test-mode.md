@@ -57,6 +57,22 @@ Tryb kończy się sam po 8 godzinach (`test_mode_close_expired` przy kolejnym we
 (Ustawienia → „Tryb testowy” → „Dziennik wejść”: kto, kogo, kiedy, jak zakończono). Administrator ma jedną sesję testową naraz
 (nowe wejście — także na Macu — kończy poprzednią).
 
+## Wyjątek: przyjęcie eventu do magazynu przez administratora
+
+W trybie testowym zapis jest wycofywany — z jednym wyjątkiem, który ma się wykonać naprawdę: administrator, oglądając widok
+pracownika magazynu, może **przyjąć event do magazynu** (krok „Przyjęcie w magazynie”, przycisk „Przyjmij do magazynu…”).
+Musi wskazać pracownika magazynu, który poprowadzi przygotowanie (opiekun przygotowania). Przyjęcie zapisuje się na
+**administratora** („Przyjął: <administrator>”), nie na oglądaną osobę, i nie zostawia śladu wejścia w jej widok — dla
+pracowników to zwykłe przyjęcie przez administratora (to samo jest w karcie eventu poza trybem testowym:
+`accept_warehouse_event_for`).
+- `POST /bridge/test-mode/admin-action` (`src/app/bridge/test-mode/admin-action/route.ts`; przeglądarka — ciasteczko
+  `mavinci_test_key` i ta sama strona, Mac i telefon — klucz zastępczy w `Authorization`): `{op: 'warehouseCandidates', eventId}`
+  → pracownicy magazynu do wyboru, `{op: 'warehouseAcceptFor', eventId, caretakerId}` → przyjęcie.
+- Serwer wywołuje kluczem serwisowym `test_mode_warehouse_intake_candidates` / `test_mode_accept_warehouse_event_for`
+  (migracja `20261203100000_event_steps_relay.sql`, tylko klucz serwisowy); baza sprawdza, że sesja testowa jest otwarta,
+  nie wygasła i należy do administratora (`private.test_mode_session_admin`), i wykonuje przyjęcie w imieniu tego administratora.
+- Inne zapisy w trybie testowym bez zmian (wycofane albo zablokowane).
+
 ## Aplikacja na Maca
 
 Ustawienia (⌘,) → „Tryb testowy” (tylko administrator, tylko pracownicy — widok portalu sprzedawcy sprawdza się w przeglądarce).

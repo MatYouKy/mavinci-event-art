@@ -8,6 +8,7 @@ import { inquiryTitleLabel } from '@/lib/ui/systemLabels';
 import { venueOutdatedOffers } from '@/lib/CRM/Offers/offerVenueBackground';
 import { compareSendingAccounts } from '@/lib/CRM/messages/sendingAccount';
 import { linkDocumentEmailToEvent } from '@/lib/CRM/events/eventCorrespondence';
+import { mailRelayAttachments } from '@/lib/CRM/messages/mailAttachments';
 
 /*
  * Oferty na Macu, część D2 — czynności z karty „Akcje” jak w CRM: wysyłka oferty e-mailem (`SendOfferEmailModal`: skrzynka
@@ -88,6 +89,8 @@ export async function offerEmailSetup(ctx: NativeContext, id: string) {
     text: `Dzień dobry,\n\nW załączeniu przesyłam ofertę ${number}.\n\nW razie pytań proszę o kontakt.`,
     // Także PDF sprzed zmiany „Tła ofert” miejsca oferty (`detail.pdf.stale`) wymaga ponownego wygenerowania.
     pdfReady: Boolean(offer.generated_pdf_url) && offer.modified_after_generation !== true && detail.pdf.stale !== true,
+    /** Event oferty — „Z plików eventu” w załącznikach okna. */
+    eventId: offer.event_id ? text(offer.event_id) : null,
   };
 }
 
@@ -144,7 +147,10 @@ export async function redactOfferEmail(ctx: NativeContext, body: Row) {
   return { text: result };
 }
 
-/** „Wyślij ofertę” / „Zaplanuj ofertę” (`send-offer-email`, przy planowaniu `schedule-email`) z aktualnym PDF w załączniku. */
+/**
+ * „Wyślij ofertę” / „Zaplanuj ofertę” (`send-offer-email`, przy planowaniu `schedule-email`) z aktualnym PDF w załączniku
+ * i dodatkowymi plikami z okna (z komputera i z Dysku — `attachments`, `mailRelayAttachments`).
+ */
 export async function sendOfferEmail(ctx: NativeContext, body: Row, accessToken: string) {
   const id = uuid(body.id);
   await managed(ctx, id);
@@ -155,6 +161,7 @@ export async function sendOfferEmail(ctx: NativeContext, body: Row, accessToken:
   if (!subject) fail('Wprowadź temat wiadomości');
   if (!message.trim()) fail('Wprowadź treść wiadomości');
   const account = await allowedAccount(ctx, body.accountId);
+  const extraAttachments = mailRelayAttachments(body.attachments);
   let scheduledAt: string | null = null;
   if (body.scheduledAt) {
     const date = new Date(text(body.scheduledAt));
@@ -186,14 +193,21 @@ export async function sendOfferEmail(ctx: NativeContext, body: Row, accessToken:
       messageHtml: email.html,
       signatureHtml: email.signatureHtml,
       recipientName,
+      attachments: extraAttachments,
     },
   });
   // Oferta eventu — wiadomość trafia do korespondencji eventu.
   await linkDocumentEmailToEvent(ctx.supabase, 'offer', id, result);
+  // Starsza funkcja `send-offer-email` (przed wdrożeniem) pomija dodatkowe pliki — wtedy wyraźna informacja.
+  const extrasMissing = extraAttachments.length > 0 && !result.scheduled && result.extraAttachments !== extraAttachments.length;
+  const warnings = [
+    result.warning ? text(result.warning) : '',
+    extrasMissing ? 'Oferta wysłana bez dodatkowych załączników — funkcja poczty send-offer-email wymaga aktualizacji. Wyślij pliki osobno.' : '',
+  ].filter(Boolean);
   return {
     scheduled: result.scheduled,
     scheduledAt: result.scheduledAt ?? null,
-    warning: result.warning ? text(result.warning) : null,
+    warning: warnings.length ? warnings.join(' ') : null,
     offer: await offerDetail(ctx, id),
   };
 }

@@ -18,6 +18,7 @@ import UnifiedEmailComposer, {
   type UnifiedEmailAccount,
   type UnifiedEmailDraft,
 } from './UnifiedEmailComposer';
+import { filesToMailAttachments, mailFilesProblem } from './email/mailAttachmentFiles';
 
 interface SendContractEmailModalProps {
   contractId: string;
@@ -99,6 +100,8 @@ export default function SendContractEmailModal({
   const [availableAttachments, setAvailableAttachments] = useState<SelectableContractAttachment[]>([]);
   const [selectedAttachmentKeys, setSelectedAttachmentKeys] = useState<string[]>([]);
   const [loadingAttachments, setLoadingAttachments] = useState(true);
+  /** Dodatkowe pliki z komputera i z Dysku (pliki eventu — lista „Dodatkowe załączniki” powyżej). */
+  const [extraFiles, setExtraFiles] = useState<File[]>([]);
 
   useEffect(() => {
     fetchEmailAccounts();
@@ -360,6 +363,12 @@ export default function SendContractEmailModal({
       return;
     }
 
+    const attachmentProblem = mailFilesProblem(extraFiles);
+    if (attachmentProblem) {
+      showSnackbar(attachmentProblem, 'error');
+      return;
+    }
+
     let scheduledAt: string | null;
     try {
       scheduledAt = resolveScheduledEmailDate(formData);
@@ -401,6 +410,7 @@ export default function SendContractEmailModal({
           attachments.push(await fetchSelectedAttachment(attachment));
         }
       }
+      attachments.push(...(await filesToMailAttachments(extraFiles)));
 
       showSnackbar(
         scheduledAt ? 'Załączniki gotowe, zapisuję termin wysyłki...' : 'Załączniki gotowe, wysyłam email...',
@@ -497,13 +507,16 @@ export default function SendContractEmailModal({
             recipientHint={
               clientName ? <p className="mt-1 text-xs text-[#e5e4e2]/40">Klient: {clientName}</p> : null
             }
+            attachments={extraFiles}
+            onAttachmentsChange={setExtraFiles}
+            attachmentsHint={<p className="mt-1 text-xs text-[#e5e4e2]/40">Pliki z komputera i z Dysku — pliki tego eventu zaznaczysz niżej.</p>}
           >
             <div className="rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] p-4">
               <div className="mb-3 flex items-start justify-between gap-4">
                 <div className="flex min-w-0 items-start gap-3">
                   <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-[#d3bb73]" />
                   <div>
-                    <p className="text-sm font-medium text-[#e5e4e2]">Dodatkowe załączniki</p>
+                    <p className="text-sm font-medium text-[#e5e4e2]">Pliki eventu</p>
                     <p className="mt-1 text-xs text-[#e5e4e2]/50">
                       Pliki z zakładki „Pliki”, do których masz obecnie dostęp.
                     </p>

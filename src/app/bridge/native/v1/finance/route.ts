@@ -174,7 +174,9 @@ export async function POST(request: Request) {
   if (!ctx) return nativeUnauthorized();
   let body: Record<string, unknown>;
   try {
-    body = await readJson(request, 512_000);
+    // Faktura i przypomnienie e-mailem mogą mieć załączniki z komputera i z Dysku (do 20 MB w base64 —
+    // `MAIL_ATTACHMENT_LIMITS`); pozostałe operacje to krótkie formularze.
+    body = await readJson(request, 36 * 1024 * 1024);
   } catch {
     return failure('Nieprawidłowe dane.');
   }

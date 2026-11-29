@@ -406,6 +406,8 @@ struct OfferItemRoute: Identifiable {
     let detail: OfferDetail
     @EnvironmentObject private var state: Workspace
     @State private var deleting: OfferDetail.Item?
+    /// „Przenieś do proponowanych” — pozycja czekająca na potwierdzenie.
+    @State private var movingToProposals: OfferDetail.Item?
     @State private var route: OfferItemRoute?
     @State private var dropTarget: String?
 
@@ -427,7 +429,7 @@ struct OfferItemRoute: Identifiable {
                         OfferItemRow(store: store, offerID: detail.offer.id, item: item, vatRate: detail.vatRate, canEdit: canEdit,
                                      first: index == 0, last: index == detail.items.count - 1,
                                      onMove: { step in move(index, step) }, onDelete: { deleting = item },
-                                     onEdit: { route = OfferItemRoute(itemID: item.id) })
+                                     onEdit: { route = OfferItemRoute(itemID: item.id) }, onMoveToProposals: { movingToProposals = item })
                             .offerDropTarget(id: item.id, enabled: canEdit, targeted: $dropTarget) { dragged in reorder(dragged, onto: item.id) }
                     }
                 }
@@ -445,6 +447,22 @@ struct OfferItemRoute: Identifiable {
             Button("Anuluj", role: .cancel) { deleting = nil }
         } message: {
             Text("Tej operacji nie można cofnąć.")
+        }
+        .confirmationDialog("Przenieść pozycję do proponowanych?",
+                            isPresented: Binding(get: { movingToProposals != nil }, set: { if !$0 { movingToProposals = nil } }),
+                            titleVisibility: .visible) {
+            Button("Przenieś do proponowanych") {
+                if let item = movingToProposals {
+                    Task {
+                        await store.change(detail.offer.id, "itemToRecommendation", ["itemId": .string(item.id)],
+                                           pending: "Przenoszenie do proponowanych…", success: "„\(item.name)” jest teraz w propozycjach — poza wyceną oferty")
+                    }
+                }
+                movingToProposals = nil
+            }
+            Button("Anuluj", role: .cancel) { movingToProposals = nil }
+        } message: {
+            Text("„\(movingToProposals?.name ?? "")” zniknie z wyceny oferty i trafi do sekcji „Zobacz, co warto dobrać do takiego eventu” z tą samą ilością, konfiguracją i ceną po rabacie. Koszty wewnętrzne, notatki i przypisanie do pakietów oferty nie przechodzą.")
         }
     }
 
@@ -486,6 +504,8 @@ struct OfferItemRoute: Identifiable {
     var onMove: (Int) -> Void = { _ in }
     var onDelete: () -> Void = {}
     var onEdit: () -> Void = {}
+    /// „Przenieś do proponowanych…” (tylko pozycja z produktem z katalogu).
+    var onMoveToProposals: () -> Void = {}
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
     @State private var large = false
@@ -592,6 +612,9 @@ struct OfferItemRoute: Identifiable {
             Button("Edytuj pozycję…", systemImage: "pencil") { onEdit() }
             Button("Przesuń wyżej", systemImage: "arrow.up") { onMove(-1) }.disabled(first)
             Button("Przesuń niżej", systemImage: "arrow.down") { onMove(1) }.disabled(last)
+            if item.productId != nil {
+                Button("Przenieś do proponowanych…", systemImage: "sparkles") { onMoveToProposals() }
+            }
             Divider()
             Button("Usuń pozycję…", systemImage: "trash", role: .destructive) { onDelete() }
         }

@@ -61,7 +61,37 @@ export type EventStep = {
   can_override: boolean;
   system_managed: boolean;
   history: EventStepHistoryEntry[];
+  /** Termin z planu kroków (przed własnym terminem ustawionym dla eventu). */
+  default_due_at?: string | null;
+  /** Termin ustawiony dla tego eventu (sekcja „Terminy kroków”). */
+  due_overridden?: boolean;
+  /** Od kiedy krok jest na liście „Moje kroki” (null — od razu, gdy nie czeka na wcześniejsze kroki). */
+  listed_from?: string | null;
+  /** Przyjęcie w magazynie: opiekun przygotowania (przyjmujący albo wskazany przez administratora). */
+  caretaker?: { id: string; name: string | null } | null;
+  /** Administrator może przyjąć event do magazynu ze wskazaniem opiekuna. */
+  can_accept_for?: boolean;
 };
+
+/** Profil kroków z kategorii eventu. */
+export type EventStepProfile = 'simple' | 'standard' | 'full';
+
+export const EVENT_STEP_PROFILE_LABELS: Record<EventStepProfile, string> = {
+  simple: 'Prosty',
+  standard: 'Standard',
+  full: 'Pełny',
+};
+
+export const EVENT_STEP_PROFILE_DESCRIPTIONS: Record<EventStepProfile, string> = {
+  simple: 'Umowa, kierownik, start i koniec realizacji, rozliczenie — bez magazynu i transportu.',
+  standard: 'Jak Prosty oraz magazyn (przyjęcie, przygotowanie, wydanie, zwrot) i transport, gdy event ma sprzęt.',
+  full: 'Jak Standard oraz zespół, agenda, wymagania usług wobec klienta i obiektu, karta weselna.',
+};
+
+/** Okno „Moje kroki” i własne terminy: czy krok ma termin, który można zmienić dla eventu (kroki z planu, otwarte). */
+export function eventStepDeadlineEditable(step: Pick<EventStep, 'source' | 'status'>): boolean {
+  return step.source !== 'manual' && (step.status === 'open' || step.status === 'in_progress' || step.status === 'problem');
+}
 
 export type EventStepsSnapshot = {
   event_id: string;
@@ -73,6 +103,10 @@ export type EventStepsSnapshot = {
   progress: Partial<Record<EventStepStage, { total: number; done: number }>>;
   /** Czy bieżąca osoba widzi etapy handlowe (Formalności, Rozliczenie). */
   show_commercial?: boolean;
+  /** Autor eventu, sprzedawca albo administrator — może ustawić własne terminy kroków. */
+  can_set_deadlines?: boolean;
+  /** Profil kroków z kategorii eventu. */
+  step_profile?: EventStepProfile;
 };
 
 export type MyEventStep = EventStep & {
@@ -368,6 +402,8 @@ const HISTORY_ACTION_LABELS: Record<string, string> = {
   skip: 'pominięto',
   auto_done: 'zamknięto automatycznie',
   auto_reopen: 'otwarto ponownie w procesie',
+  auto_expired: 'wygasło po dacie eventu',
+  deadline: 'zmieniono termin',
 };
 
 export function eventStepHistoryLabel(entry: EventStepHistoryEntry): string {
@@ -480,7 +516,7 @@ export const EVENT_STEPS_HELP: EventStepsHelpSection[] = [
       },
       {
         title: 'Przekaż realizację do magazynu',
-        how: 'Na evencie w sekcji „Kroki realizacji” kliknij „Przekazane do magazynu”, gdy oferta, sprzęt i dane są kompletne. Krok zamknie się sam, jeśli magazyn przyjmie realizację wcześniej.',
+        how: 'Krok pojawia się w „Moje kroki” 30 dni przed eventem, termin — 10 dni przed. Gdy oferta, sprzęt i dane są kompletne, kliknij „Przekazane do magazynu” w sekcji „Kroki realizacji”. Dopiero wtedy osoby przyjmujące eventy do magazynu dostają powiadomienie i przycisk przyjęcia.',
       },
       {
         title: 'Potwierdź z klientem i obiektem wymagania usług',
@@ -496,7 +532,7 @@ export const EVENT_STEPS_HELP: EventStepsHelpSection[] = [
       },
       {
         title: 'Dodatkowe ustalenia',
-        how: '„Dodaj krok” na evencie, np. „Potwierdź godzinę wjazdu z obiektem”. Wybierz właściciela i termin — dostanie przypomnienie.',
+        how: '„Dodaj krok” na evencie, np. „Potwierdź godzinę wjazdu z obiektem”. Wybierz właściciela i termin — krok pojawi się u niego tydzień przed terminem, a przypomnienie przyjdzie, jeśli termin minie.',
       },
       {
         title: 'Wyślij podsumowanie eventu',
@@ -519,7 +555,7 @@ export const EVENT_STEPS_HELP: EventStepsHelpSection[] = [
     summary:
       'Przygotowujesz sprzęt, zamówienia z wyprzedzeniem i sprawdzenia stanu, wydajesz sprzęt i przyjmujesz zwrot. Osoba, która przyjmie event, zostaje jego opiekunem w magazynie.',
     responsibilities: [
-      'Przyjęcie realizacji w terminie: do 2 dni od akceptacji oferty, najpóźniej dzień przed eventem.',
+      'Przyjęcie eventu po przekazaniu przez sprzedawcę — najpóźniej 7 dni przed eventem. Przyjmują osoby z uprawnieniem „Przyjmowanie eventów w magazynie”.',
       'Zamówienia z wyprzedzeniem z konfiguracji usług (np. suchy lód min. 4 dni przed eventem): zamówione, potem dostarczone.',
       'Sprawdzenie stanu sprzętu oznaczonego „Sprawdzić stan przed wydaniem” (np. wytwornica dymu, termobox).',
       'Braki z rezerwacji i wynajmy zewnętrzne — zapewnione przed „Gotowe do wydania”.',
@@ -528,7 +564,7 @@ export const EVENT_STEPS_HELP: EventStepsHelpSection[] = [
     steps: [
       {
         title: 'Przyjmij realizację',
-        how: '„Przyjmuję do przygotowania” w krokach (albo w panelu Magazyn). Kroki magazynu zostaną przypisane do Ciebie. Inna osoba z magazynu może przejąć pojedynczy krok przyciskiem „Biorę to”.',
+        how: 'Gdy sprzedawca przekaże event, osoby z uprawnieniem „Przyjmowanie eventów w magazynie” dostają powiadomienie, a w krokach pojawia się „Przyjmuję do przygotowania”. Przyjmujący zostaje opiekunem przygotowania — kroki magazynu przechodzą na niego. Inna osoba z magazynu może przejąć pojedynczy krok przyciskiem „Biorę to”.',
       },
       {
         title: 'Zamówienia z wyprzedzeniem',
@@ -651,7 +687,15 @@ export const EVENT_STEPS_HELP: EventStepsHelpSection[] = [
       },
       {
         title: 'Eskalacje i pomijanie',
-        how: 'Po eskalacji skontaktuj się z właścicielem kroku. Krok zbędny — „Pomiń” z powodem; powód widać w historii kroku.',
+        how: 'Eskalacja przychodzi tylko wtedy, gdy przyjęcie w magazynie, kierownik albo „Gotowe” są po terminie, a do eventu zostały najwyżej 3 dni — skontaktuj się wtedy z właścicielem kroku. Krok zbędny — „Pomiń” z powodem; powód widać w historii kroku.',
+      },
+      {
+        title: 'Przyjęcie za magazyn',
+        how: 'W wyjątkowej sytuacji (urlop, choroba) — w krokach eventu „Przyjmij do magazynu…” (także w trybie testowym, w widoku magazyniera): przyjęcie zapisuje się na Ciebie, a wskazany pracownik magazynu zostaje opiekunem przygotowania i dostaje powiadomienie.',
+      },
+      {
+        title: 'Profil kroków',
+        how: 'Kategorie eventów → kategoria → „Kroki realizacji”: Prosty (bez magazynu i transportu), Standard albo Pełny (także zespół, agenda, wymagania obiektu, karta weselna). Zmiana przelicza kroki eventów tej kategorii.',
       },
     ],
     closeScope: ['Faktura wystawiona, wpłata zaksięgowana, podsumowanie zatwierdzone.', 'Żadna eskalacja nie czeka bez reakcji.'],
@@ -665,7 +709,10 @@ export const EVENT_STEPS_RULES: string[] = [
   'Kroki z procesu (dane eventu, umowa, zaliczka, zespół, agenda, transport, przyjęcie przez magazyn, gotowość, kierownik, start, zakończenie, faktura, wpłata, podsumowanie) zamykają się same, gdy zdarzy się to w systemie. Wydanie, oddanie i przyjęcie zwrotu sprzętu zamyka checklista sprzętu.',
   'Formalności i rozliczenie widzą tylko osoby z dostępem handlowym. Magazyn, kierownik realizacji i ekipa widzą kroki realizacji bez kwot i dokumentów.',
   'Zmiana oferty, sprzętu, etapów lub dat przelicza kroki i terminy automatycznie.',
-  'Powiadomienia: nowy krok (najwcześniej tydzień przed terminem), dzień przed terminem, po terminie (także kierownik i prowadzący), 2 dni po terminie — administratorzy.',
+  'Terminy liczą się od daty eventu (umowa — 14 dni przed, przekazanie do magazynu — 10, przyjęcie w magazynie i kierownik — 7). Autor eventu, sprzedawca albo administrator może ustawić własny termin kroku w sekcji „Terminy kroków”.',
+  'Krok pojawia się w „Moje kroki” w swoim oknie: formalności i przekazanie — 30 dni przed eventem, pozostałe — tydzień przed terminem, rozliczenie — po evencie. Wcześniej możesz go wykonać w karcie eventu.',
+  'Powiadomienia tylko przy przekroczeniu terminu: właściciel kroku — raz po terminie; administratorzy — gdy przyjęcie w magazynie, kierownik albo „Gotowe” są po terminie, a do eventu zostały najwyżej 3 dni. Magazyn dostaje jedno powiadomienie, gdy sprzedawca przekaże event; po evencie kierownik — „Czy event się odbył?”.',
+  'Po dacie eventu kroki przygotowania wygasają (nic już nie zmienią) — zostają zwrot sprzętu i rozliczenie.',
   'Problem zgłaszaj w kroku z opisem — kierownik i prowadzący dostaną powiadomienie, a krok zostanie oznaczony na czerwono.',
   'Pominąć krok może administrator albo osoba z uprawnieniem do zarządzania eventami — zawsze z powodem.',
 ];

@@ -3,12 +3,14 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, HelpCircle, Phone, Plus, RefreshCw } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { createRefreshQueue } from '@/lib/CRM/refreshQueue';
+import { TEST_MODE_COOKIE, decodeTestModeLabel, readCookie } from '@/lib/testMode/shared';
 import {
   EVENT_STEP_ROLE_LABELS,
   eventStepDueLabel,
   eventStepOwnerLabel,
   groupEventStepsByStage,
   isEventStepLive,
+  type EventStep,
   type EventStepStage,
   type EventStepsSnapshot,
 } from '@/lib/events/steps/eventSteps';
@@ -16,6 +18,8 @@ import EventStepRow from './EventStepRow';
 import EventStepActionDialog from './EventStepActionDialog';
 import EventStepsHelpModal from './EventStepsHelpModal';
 import AddEventStepDialog from './AddEventStepDialog';
+import EventStepDeadlines from './EventStepDeadlines';
+import WarehouseAcceptForDialog from './WarehouseAcceptForDialog';
 import { useEventStepActions } from './useEventStepActions';
 import { channelSuffix, telHref } from './stepUi';
 
@@ -55,9 +59,16 @@ export default function EventStepsPanel({
   const [addOpen, setAddOpen] = useState(false);
   const [showAllWaiting, setShowAllWaiting] = useState(false);
   const [stageOverrides, setStageOverrides] = useState<Partial<Record<EventStepStage, boolean>>>({});
+  const [acceptFor, setAcceptFor] = useState<EventStep | null>(null);
+  /** Tryb testowy („widok jako” pracownika): administrator może przyjąć event do magazynu jako on sam. */
+  const [testMode, setTestMode] = useState(false);
   const queueRef = useRef<ReturnType<typeof createRefreshQueue> | null>(null);
   const onUnavailableRef = useRef(onUnavailable);
   onUnavailableRef.current = onUnavailable;
+
+  useEffect(() => {
+    setTestMode(decodeTestModeLabel(readCookie(document.cookie, TEST_MODE_COOKIE))?.kind === 'employee');
+  }, []);
 
   useEffect(() => {
     setSnapshot(null);
@@ -301,6 +312,11 @@ export default function EventStepsPanel({
                     pendingAction={pending?.step.id === step.id ? pending.action : null}
                     disabled={Boolean(pending)}
                     onAction={trigger}
+                    onAcceptFor={
+                      step.key === 'warehouse_accept' && (step.can_accept_for || (testMode && snapshot.my_roles?.warehouse))
+                        ? setAcceptFor
+                        : undefined
+                    }
                     onNavigate={onNavigate}
                     canOpenTab={canOpenTab}
                   />
@@ -310,6 +326,8 @@ export default function EventStepsPanel({
           );
         })}
       </div>
+
+      <EventStepDeadlines snapshot={snapshot} onSnapshot={setSnapshot} />
 
       {snapshot.can_add && (
         <div className="mt-4">
@@ -325,6 +343,15 @@ export default function EventStepsPanel({
       )}
 
       <EventStepActionDialog {...dialog} />
+      <WarehouseAcceptForDialog
+        step={acceptFor}
+        testMode={testMode}
+        onClose={() => setAcceptFor(null)}
+        onAccepted={next => {
+          if (next) setSnapshot(next);
+          else void queueRef.current?.refresh();
+        }}
+      />
       <EventStepsHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} myRoles={snapshot.my_roles} />
       {snapshot.can_add && (
         <AddEventStepDialog

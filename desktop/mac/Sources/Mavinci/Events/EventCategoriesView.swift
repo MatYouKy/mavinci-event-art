@@ -22,6 +22,8 @@ struct EventCategoriesData: Decodable {
         /// Domyślna marka nowych eventów (np. Wesele → Event Rulers) i czy obowiązkowa; starszy serwer — brak.
         var defaultCompanyId: String?
         var companyLocked: Bool?
+        /// Profil kroków realizacji: simple / standard / full; starszy serwer albo baza bez kolumny — brak.
+        var stepProfile: String?
     }
     struct Option: Decodable, Identifiable { var id: String; var name: String }
     var categories: [Category]
@@ -31,6 +33,8 @@ struct EventCategoriesData: Decodable {
     var companies: [Option]?
     /// Baza ma kolumny domyślnej marki (migracja cenników sezonowych).
     var supportsCategoryCompany: Bool?
+    /// Baza ma profil kroków realizacji w kategorii (migracja kroków-sztafety).
+    var supportsStepProfile: Bool?
 }
 
 /// Ikona z biblioteki (`custom_icons.svg_code`) jako obraz wektorowy; `currentColor` przyjmuje kolor jak tekst w CRM.
@@ -252,6 +256,7 @@ struct CategoryDraft: Identifiable {
     var offerTemplateCategoryID = ""
     var defaultCompanyID = ""
     var companyLocked = false
+    var stepProfile = "standard"
 
     init() {}
     init(_ category: EventCategoriesData.Category) {
@@ -265,6 +270,7 @@ struct CategoryDraft: Identifiable {
         offerTemplateCategoryID = category.offerTemplateCategoryId ?? ""
         defaultCompanyID = category.defaultCompanyId ?? ""
         companyLocked = category.companyLocked == true
+        stepProfile = category.stepProfile ?? "standard"
     }
 }
 
@@ -317,6 +323,17 @@ struct CategoryDraft: Identifiable {
                     }
                     .toggleStyle(.checkbox)
                     .disabled(draft.defaultCompanyID.isEmpty)
+                }
+                if model.data?.supportsStepProfile == true {
+                    Picker(selection: $draft.stepProfile) {
+                        ForEach(EventStepRules.profiles, id: \.key) { Text($0.label).tag($0.key) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Kroki realizacji")
+                            Text((EventStepRules.profileDescription(draft.stepProfile) ?? "") + " Zmiana przelicza kroki eventów tej kategorii.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
                 Toggle("Kategoria aktywna", isOn: $draft.isActive).toggleStyle(.checkbox)
             }
@@ -416,6 +433,7 @@ struct CategoryDraft: Identifiable {
             form["defaultCompanyId"] = .string(draft.defaultCompanyID)
             form["companyLocked"] = .bool(!draft.defaultCompanyID.isEmpty && draft.companyLocked)
         }
+        if model.data?.supportsStepProfile == true { form["stepProfile"] = .string(draft.stepProfile) }
         var body: [String: JSONValue] = ["op": .string("save"), "form": .object(form)]
         if let id = draft.categoryID { body["id"] = .string(id) }
         if await model.post(body, fallback: "Nie udało się zapisać kategorii.") { dismiss() }

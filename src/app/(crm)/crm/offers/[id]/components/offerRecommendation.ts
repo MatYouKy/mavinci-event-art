@@ -15,4 +15,8 @@ export type OfferRecommendation = {
   discount_percent?: number;
   image_path: string | null;
   pdf_layout?: 'compact' | 'full_page' | 'visual';
+  /** Ceny wariantów w tej ofercie i widoczność wariantów w PDF (propozycja przeniesiona z głównej listy oferty). */
+  variant_prices_net?: Record<string, number>;
+  show_product_variants_in_pdf?: boolean;
+  show_variant_prices_in_pdf?: boolean;
 };

@@ -132,7 +132,37 @@ interface SendOfferEmailRequest {
   messageHtml?: string;
   signatureHtml?: string;
   recipientName?: string;
+  /** Dodatkowe pliki z okna wysyłki (z komputera i z Dysku): base64, łącznie do 20 MB, najwyżej 20 plików. */
+  attachments?: Array<{ filename?: unknown; content?: unknown; contentType?: unknown }>;
 }
+
+// Keep in sync with MAIL_ATTACHMENT_LIMITS in src/lib/CRM/messages/mailAttachments.ts.
+const EXTRA_ATTACHMENT_LIMITS = { files: 20, totalBytes: 20 * 1024 * 1024 };
+
+/**
+ * Dodatkowe załączniki oferty (poza PDF): nazwa bez ścieżki, zawsze jako załącznik (bez obrazów w treści), limit liczby
+ * i łącznego rozmiaru jak w oknie wysyłki. Zaplanowana wysyłka dostaje je z kolejki (`process-scheduled-emails`).
+ */
+const extraOfferAttachments = (value: unknown): RelayEmailAttachment[] => {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error('Nieprawidłowe załączniki wiadomości.');
+  if (value.length > EXTRA_ATTACHMENT_LIMITS.files) throw new Error(`Możesz dołączyć najwyżej ${EXTRA_ATTACHMENT_LIMITS.files} plików.`);
+  let total = 0;
+  return value.map((item: any) => {
+    const content = String(item?.content ?? '').replace(/\s+/g, '');
+    if (!content || content.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(content)) throw new Error('Nie udało się odczytać jednego z załączników.');
+    total += Math.floor(content.length * 3 / 4) - (content.endsWith('==') ? 2 : content.endsWith('=') ? 1 : 0);
+    if (total > EXTRA_ATTACHMENT_LIMITS.totalBytes) throw new Error('Dodatkowe załączniki przekraczają 20 MB.');
+    const name = (String(item?.filename ?? '').split(/[\\/]/).pop() || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200) || 'zalacznik';
+    const type = String(item?.contentType ?? '').trim().toLowerCase();
+    return {
+      filename: name,
+      content,
+      contentType: /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(type) ? type : 'application/octet-stream',
+      contentDisposition: 'attachment' as const,
+    };
+  });
+};
 
 const DEFAULT_EMAIL_BODY_TEMPLATE = `<div style="font-family: 'Helvetica Neue', Arial, sans-serif; background: #f5f5f5; padding: 24px 0; color: #1c1f33;">
   <div style="max-width: 640px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
@@ -264,6 +294,7 @@ Deno.serve(async (req: Request) => {
     if (!offerId || !to || !subject) {
       throw new Error("Missing required fields: offerId, to, subject");
     }
+    const extraAttachments = extraOfferAttachments(requestBody.attachments);
 
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
@@ -501,7 +532,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const storedHtmlBody = htmlBody;
-    const preparedEmail = prepareInlineEmailImages(htmlBody, [pdfAttachment]);
+    const preparedEmail = prepareInlineEmailImages(htmlBody, [pdfAttachment, ...extraAttachments]);
     htmlBody = preparedEmail.html;
 
     const relayPayload = {
@@ -547,7 +578,7 @@ Deno.serve(async (req: Request) => {
     const warnings: string[] = [];
     const sentCopy = relayResult.sentCopy || { status: 'unknown', warning: 'Usługa pocztowa nie potwierdziła zapisu kopii w folderze Wysłane. Wymagana aktualizacja usługi SMTP.' };
     if (sentCopy.warning) warnings.push(sentCopy.warning);
-    const sentAttachments = [pdfAttachment];
+    const sentAttachments = [pdfAttachment, ...extraAttachments];
     const { data: sentEmail, error: sentError } = await supabase.from('sent_emails').insert({
       employee_id: employee.id, email_account_id: emailAccount.id,
       to_address: to, subject, body: storedHtmlBody, reply_to: emailAccount.email_address,
@@ -575,6 +606,8 @@ Deno.serve(async (req: Request) => {
         messageId: info.messageId,
         warning: warnings.length ? `${warnings.join(' ')} Nie wysyłaj ponownie.` : null,
         sentEmailId, sentCopy, deliveryState: 'sent',
+        // Potwierdzenie dla okna wysyłki: tyle dodatkowych plików poszło z PDF (starsza wersja funkcji pola nie zwraca).
+        extraAttachments: extraAttachments.length,
         message: "Offer email sent successfully"
       }),
       {

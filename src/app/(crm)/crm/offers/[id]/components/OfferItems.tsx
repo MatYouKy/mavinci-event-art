@@ -5,7 +5,7 @@ import { hasOfferAddons, expandConfiguredItems, type OfferConfiguration } from '
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
-import { GripVertical, Pencil, Trash2, Eye, Plus, Package } from 'lucide-react';
+import { GripVertical, Pencil, Trash2, Eye, Plus, Package, Sparkles } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import Image from 'next/image';
@@ -71,6 +71,8 @@ interface OfferItemsProps {
   onItemsReordered: () => void;
   onEditItem: (item: OfferItem) => void;
   onDeleteItem: (itemId: string) => void;
+  /** „Przenieś do proponowanych” — pozycja z produktem z katalogu trafia do propozycji dodatkowych (poza wyceną). */
+  onMoveToRecommendations?: (item: OfferItem) => void;
   onPreviewImage: (imageUrl: string) => void;
   onAddItem?: () => void;
 }
@@ -91,6 +93,7 @@ export default function OfferItems({
   onItemsReordered,
   onEditItem,
   onDeleteItem,
+  onMoveToRecommendations,
   onPreviewImage,
   onAddItem,
 }: OfferItemsProps) {
@@ -350,6 +353,13 @@ export default function OfferItems({
                         icon: <Pencil className="h-4 w-4" />,
                         onClick: () => onEditItem(item),
                         variant: 'primary',
+                      },
+                      {
+                        label: 'Przenieś do proponowanych',
+                        show: canEdit && Boolean(item.product_id) && Boolean(onMoveToRecommendations),
+                        disabled: savingPresentation,
+                        icon: <Sparkles className="h-4 w-4" />,
+                        onClick: () => onMoveToRecommendations?.(item),
                       },
                       {
                         label: 'Usuń', show: canEdit,

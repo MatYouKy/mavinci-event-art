@@ -21,6 +21,8 @@ export interface IEventCategory {
   default_my_company_id?: string | null;
   /** Marka obowiązkowa — nowy event tej kategorii zawsze ją dostaje (np. Wesele → Event Rulers). */
   company_locked?: boolean;
+  /** Profil kroków realizacji eventów tej kategorii: simple / standard / full (po migracji kroków-sztafety). */
+  step_profile?: 'simple' | 'standard' | 'full';
   created_at: string;
   updated_at: string;
 }

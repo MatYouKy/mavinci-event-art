@@ -15,17 +15,21 @@ import {
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { Feather } from '@expo/vector-icons';
 import { appPalette, colors, spacing, borderRadius, typography, tone } from '../../theme';
+import { supabase } from '../../lib/supabase';
+import { testModeAdminAction } from '../../lib/testModeApi';
 import {
   EVENT_STEP_DEFAULT_HOUR,
   EVENT_STEP_KIND_LABELS,
   EVENT_STEP_ROLE_LABELS,
   EventStep,
   EventStepAction,
+  EventStepsSnapshot,
   MANUAL_EVENT_STEP_KINDS,
   MANUAL_EVENT_STEP_ROLES,
   ManualEventStepKind,
   ManualEventStepRole,
   eventStepActionLabel,
+  eventStepErrorMessage,
   eventStepNeedsOrderFields,
   eventStepNoteRule,
 } from '../../lib/eventSteps';
@@ -45,7 +49,7 @@ const BLOCKS_READY_ROLES: ManualEventStepRole[] = ['warehouse', 'sales', 'manage
 const DEFAULT_HOUR = EVENT_STEP_DEFAULT_HOUR;
 
 /** Data z pola (z godziną albo domyślnie 10:00) jako ISO; null przy błędnej dacie. */
-function stepInputToIso(value: string): string | null {
+export function stepInputToIso(value: string): string | null {
   const parsed = parseStepDateInput(value);
   if (!parsed) return null;
   const date = new Date(parsed.date);
@@ -256,6 +260,159 @@ function SubmitButtons({
 }
 
 export type EventStepActionRequest = { step: EventStep; action: EventStepAction };
+
+type IntakeCandidate = { id: string; name: string | null; intake: boolean };
+
+/**
+ * „Przyjmij do magazynu” (CRM: `WarehouseAcceptForDialog`): administrator w wyjątkowej sytuacji przyjmuje event i wskazuje
+ * opiekuna przygotowania; przyjęcie zapisuje się na administratora („Przyjął: …”), a opiekun prowadzi dalsze kroki magazynu.
+ * RPC `get_warehouse_intake_candidates` / `accept_warehouse_event_for`; w trybie testowym (widok magazyniera) — przez serwer CRM
+ * (`testModeAdminAction`), też jako administrator i bez śladu wejścia w widok tej osoby.
+ */
+export function WarehouseAcceptForModal({
+  eventId,
+  testMode,
+  onCancel,
+  onAccepted,
+}: {
+  /** Event do przyjęcia; null — okno zamknięte. */
+  eventId: string | null;
+  testMode: boolean;
+  onCancel: () => void;
+  /** Po przyjęciu: świeży stan kroków (gdy baza go zwróciła) i nazwisko opiekuna. */
+  onAccepted: (snapshot: EventStepsSnapshot | null, caretaker: string) => void;
+}) {
+  const [candidates, setCandidates] = useState<IntakeCandidate[] | null>(null);
+  const [selected, setSelected] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!eventId) return;
+    let cancelled = false;
+    setCandidates(null);
+    setSelected('');
+    setLoadError('');
+    setError('');
+    (async () => {
+      try {
+        let list: IntakeCandidate[];
+        if (testMode) {
+          list = await testModeAdminAction<IntakeCandidate[]>({ op: 'warehouseCandidates', eventId });
+        } else {
+          const { data, error: rpcError } = await supabase.rpc('get_warehouse_intake_candidates', { p_event_id: eventId });
+          if (rpcError) throw rpcError;
+          list = (data ?? []) as IntakeCandidate[];
+        }
+        if (cancelled) return;
+        const safe = Array.isArray(list) ? list : [];
+        setCandidates(safe);
+        if (safe.length === 1) setSelected(safe[0].id);
+      } catch (cause) {
+        if (!cancelled) setLoadError(eventStepErrorMessage(cause));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId, testMode]);
+
+  if (!eventId) return null;
+
+  const submit = async () => {
+    if (busy) return;
+    if (!selected) {
+      setError('Wybierz pracownika magazynu, który poprowadzi przygotowanie.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const caretaker = candidates?.find((item) => item.id === selected)?.name || 'wskazany pracownik';
+      if (testMode) {
+        await testModeAdminAction({ op: 'warehouseAcceptFor', eventId, caretakerId: selected });
+        onAccepted(null, caretaker);
+      } else {
+        const { data, error: rpcError } = await supabase.rpc('accept_warehouse_event_for', {
+          p_event_id: eventId,
+          p_caretaker_id: selected,
+        });
+        if (rpcError) throw rpcError;
+        onAccepted(data && Array.isArray((data as EventStepsSnapshot).steps) ? (data as EventStepsSnapshot) : null, caretaker);
+      }
+    } catch (cause) {
+      setError(eventStepErrorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalShell visible busy={busy} onCancel={onCancel}>
+      <Text accessibilityRole="header" style={styles.title}>
+        Przyjmij do magazynu
+      </Text>
+      <Text style={styles.info}>
+        Przyjęcie zapisze się na Ciebie. Wskazany pracownik magazynu zostanie opiekunem przygotowania — poprowadzi dalsze kroki
+        magazynu i dostanie powiadomienie.
+      </Text>
+      {loadError ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {loadError}
+        </Text>
+      ) : candidates === null ? (
+        <View style={styles.loadingRow}>
+          <ActivityIndicator color={colors.primary.gold} />
+          <Text style={styles.info}>Wczytywanie pracowników magazynu…</Text>
+        </View>
+      ) : candidates.length === 0 ? (
+        <Text style={[styles.info, { color: tone('#fde68a') }]}>
+          Nikt nie może poprowadzić przygotowania tego eventu. Nadaj uprawnienie „Przyjmowanie eventów w magazynie” w karcie
+          pracownika magazynu.
+        </Text>
+      ) : (
+        <View accessibilityRole="radiogroup" style={styles.field}>
+          <Text style={styles.label}>Opiekun przygotowania</Text>
+          {candidates.map((candidate) => {
+            const active = selected === candidate.id;
+            return (
+              <TouchableOpacity
+                key={candidate.id}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: active, disabled: busy }}
+                disabled={busy}
+                onPress={() => {
+                  setSelected(candidate.id);
+                  setError('');
+                }}
+                style={[styles.option, active && styles.optionActive]}
+              >
+                <Feather name={active ? 'check-circle' : 'circle'} size={18} color={active ? colors.primary.gold : colors.text.tertiary} />
+                <Text style={[styles.optionText, active && styles.chipTextActive]} numberOfLines={1}>
+                  {candidate.name || 'Pracownik magazynu'}
+                </Text>
+                {!candidate.intake && <Text style={styles.optionHint}>zarządzanie magazynem</Text>}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+      {!!error && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      )}
+      {candidates && candidates.length > 0 ? (
+        <SubmitButtons label="Przyjmij do magazynu" busy={busy} onSubmit={() => void submit()} onCancel={onCancel} />
+      ) : (
+        <TouchableOpacity accessibilityRole="button" onPress={onCancel} style={styles.cancelBtn}>
+          <Text style={styles.cancelText}>Zamknij</Text>
+        </TouchableOpacity>
+      )}
+    </ModalShell>
+  );
+}
 
 /** Okno czynności kroku: notatka (wymagana według eventStepNoteRule) i — przy zamówieniu — dostawca oraz data dostawy. */
 export function EventStepActionModal({
@@ -645,5 +802,19 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: { color: colors.background.primary, fontWeight: typography.fontWeights.semibold },
   cancelBtn: { padding: 14, alignItems: 'center' },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md },
+  option: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 12,
+    paddingHorizontal: spacing.md,
+    borderRadius: borderRadius.md,
+    backgroundColor: colors.background.primary,
+    marginBottom: spacing.sm,
+  },
+  optionActive: { backgroundColor: 'rgba(211, 187, 115, 0.2)' },
+  optionText: { flex: 1, color: colors.text.primary },
+  optionHint: { color: colors.text.tertiary, fontSize: typography.fontSizes.xs },
   cancelText: { color: colors.text.secondary },
 });

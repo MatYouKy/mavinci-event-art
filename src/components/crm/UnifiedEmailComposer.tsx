@@ -1,8 +1,8 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { ReactNode, useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Code, Eye, Send } from 'lucide-react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarClock, Code, Eye, Paperclip, Send } from 'lucide-react';
 import 'react-quill/dist/quill.snow.css';
 import {
   buildCompanyEmailBody,
@@ -12,6 +12,8 @@ import type { EmailTemplatePurpose } from '@/lib/buildCompanySignature';
 import { supabase } from '@/lib/supabase/browser';
 import RecipientInput from '@/components/crm/RecipientInput';
 import { compareSendingAccounts } from '@/lib/CRM/messages/sendingAccount';
+import EmailAttachmentsField from '@/components/crm/email/EmailAttachmentsField';
+import { addMailFiles, draggingMailFiles, droppedMailFiles } from '@/components/crm/email/mailAttachmentFiles';
 
 const ReactQuill = dynamic(() => import('react-quill'), { ssr: false });
 
@@ -115,6 +117,16 @@ interface UnifiedEmailComposerProps {
   children?: ReactNode;
   accountHelp?: ReactNode;
   replyContext?: UnifiedReplyContext;
+  /**
+   * Dodatkowe załączniki (pliki z komputera i z Dysku, `EmailAttachmentsField`): podane — okno ma pole „Załączniki”, a pliki
+   * przeciągnięte na całe okno wiadomości (także na treść) trafiają do załączników.
+   */
+  attachments?: File[];
+  onAttachmentsChange?: (files: File[]) => void;
+  /** Event okna wysyłki — „Z plików eventu” i skrót w Dysku. */
+  attachmentsEventId?: string | null;
+  /** Objaśnienie pod nagłówkiem załączników (np. dokument dołączany zawsze). */
+  attachmentsHint?: ReactNode;
 }
 
 const emailEditorModules = {
@@ -346,8 +358,16 @@ export default function UnifiedEmailComposer({
   children,
   accountHelp,
   replyContext,
+  attachments,
+  onAttachmentsChange,
+  attachmentsEventId,
+  attachmentsHint,
 }: UnifiedEmailComposerProps) {
   const [replyMode, setReplyMode] = useState<'reply' | 'replyAll'>('reply');
+  const [attachmentNote, setAttachmentNote] = useState<string | null>(null);
+  const [fileDrag, setFileDrag] = useState(false);
+  const dragDepth = useRef(0);
+  const acceptsFiles = Boolean(attachments && onAttachmentsChange) && !disabled;
   const selectedAccountEmail = accounts.find((account) => account.id === draft.fromAccountId)
     ?.email_address;
 
@@ -372,8 +392,46 @@ export default function UnifiedEmailComposer({
 
   const change = (patch: Partial<UnifiedEmailDraft>) => onChange({ ...draft, ...patch });
 
+  /** Pliki upuszczone na okno wiadomości (poza polem „Załączniki”, które obsługuje je samo). */
+  const dropHandlers = acceptsFiles ? {
+    onDragEnter: (event: React.DragEvent<HTMLDivElement>) => {
+      if (!draggingMailFiles(event.dataTransfer)) return;
+      dragDepth.current += 1;
+      setFileDrag(true);
+    },
+    onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
+      if (!draggingMailFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+    },
+    onDragLeave: (event: React.DragEvent<HTMLDivElement>) => {
+      if (!draggingMailFiles(event.dataTransfer)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (!dragDepth.current) setFileDrag(false);
+    },
+    onDropCapture: () => {
+      dragDepth.current = 0;
+      setFileDrag(false);
+    },
+    onDrop: (event: React.DragEvent<HTMLDivElement>) => {
+      if (!draggingMailFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      const dropped = droppedMailFiles(event.dataTransfer);
+      const result = addMailFiles(attachments || [], dropped.files, dropped.skippedFolders);
+      onAttachmentsChange?.(result.files);
+      setAttachmentNote(result.note);
+    },
+  } : {};
+
   return (
-    <div className="space-y-4">
+    <div className="relative space-y-4" {...dropHandlers}>
+      {fileDrag && (
+        <div className="pointer-events-none absolute -inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-[#d3bb73] bg-[#1c1f33]/80">
+          <span className="flex items-center gap-2 rounded-full bg-[#0f1119] px-4 py-2 text-sm text-[#d3bb73]">
+            <Paperclip className="h-4 w-4" />Upuść, aby dołączyć pliki do wiadomości
+          </span>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-3">
         {replyContext && replyAllCc ? (
           <div className="inline-flex rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] p-1">
@@ -546,6 +604,18 @@ export default function UnifiedEmailComposer({
             </p>
             {afterEditor}
           </div>
+
+          {attachments && onAttachmentsChange && (
+            <EmailAttachmentsField
+              files={attachments}
+              onChange={onAttachmentsChange}
+              eventId={attachmentsEventId}
+              disabled={disabled}
+              note={attachmentNote}
+              onNote={setAttachmentNote}
+              hint={attachmentsHint}
+            />
+          )}
 
           {allowScheduling&&<div className="rounded-xl border border-[#d3bb73]/20 bg-[#0f1119]/80 p-4">
             <div className="mb-3 flex items-start gap-3">

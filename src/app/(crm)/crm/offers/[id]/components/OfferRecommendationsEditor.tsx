@@ -2,14 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
-import { ArrowDown, ArrowUp, Plus, Sparkles, GripVertical, Eye, Loader2, Pencil, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, Sparkles, GripVertical, Eye, Loader2, Pencil, Trash2, ExternalLink, ListPlus } from 'lucide-react';
 import Dialog from '@mui/material/Dialog';
 import ResponsiveActionBar from '@/components/crm/ResponsiveActionBar';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useDialog } from '@/contexts/DialogContext';
+import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import AddOfferItemModal, { ProductThumbnail } from './AddOfferItemModal';
 import type { OfferRecommendation } from './offerRecommendation';
+import { moveOfferEntry } from './offerMoveApi';
 import ProductAddonsEditor from '@/components/crm/offers/ProductAddonsEditor';
 import ModularProductConfigurator from '@/components/crm/offers/ModularProductConfigurator';
 import { modularTitle, modularScope } from '@/lib/CRM/Offers/modularProduct';
@@ -23,11 +25,13 @@ const money = (value: number) => value.toLocaleString('pl-PL', { style: 'currenc
  * „Zobacz, co warto dobrać do takiego eventu” — jak pozycje oferty (i karta na Macu, `OfferRecommendationsCard.swift`): bez trybu
  * edycji, każda zmiana zapisuje się od razu — „Dodaj produkt”, kolejność (uchwyt albo „Przenieś wyżej/niżej”), układ w PDF, edycja
  * w oknie i usuwanie (z potwierdzeniem). Zapis `save_offer_recommendations` ze sprawdzeniem, że nikt w międzyczasie nie zmienił
- * propozycji; po błędzie lista wraca do stanu z bazy.
+ * propozycji; po błędzie lista wraca do stanu z bazy. „Przenieś do głównej listy” — propozycja staje się pozycją oferty z ilością,
+ * konfiguracją i ceną z propozycji (serwer CRM, `offerMoveApi.ts`; kierunek odwrotny — „Przenieś do proponowanych” w pozycjach).
  */
 export default function OfferRecommendationsEditor({ offer, canEdit: mayEdit, onSaved }: Props) {
   const { showSnackbar } = useSnackbar();
   const { showConfirm } = useDialog();
+  const { showLoader, hideLoader } = useGlobalLoader();
   const [editDraft, setEditDraft] = useState<OfferRecommendation | null>(null);
   const updateDraft = (_id: string, patch: Partial<OfferRecommendation>) => setEditDraft(current => {
     if (!current) return current;
@@ -161,6 +165,31 @@ export default function OfferRecommendationsEditor({ offer, canEdit: mayEdit, on
     if (!confirmed) return;
     await apply(items.filter(row => row.id !== item.id), 'Propozycja usunięta');
   };
+  /** „Przenieś do głównej listy”: propozycja trafia do wyceny oferty (serwer CRM, jak na Macu); potem świeże dane oferty. */
+  const moveToMain = async (item: OfferRecommendation) => {
+    if (!canEdit || savingRef.current) return;
+    const confirmed = await showConfirm({
+      title: 'Przenieść produkt do głównej listy?',
+      message: `„${item.name}” trafi do wyceny oferty z ilością, konfiguracją i ceną z propozycji i zniknie z sekcji propozycji.`,
+      confirmText: 'Przenieś do głównej listy',
+      cancelText: 'Anuluj',
+    });
+    if (!confirmed || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    showLoader('Przenoszę do głównej listy', 'Proszę chwilę poczekać...');
+    try {
+      await moveOfferEntry({ op: 'recommendationToItem', offerId: offer.id, recommendationId: item.id });
+      showSnackbar(`„${item.name}” jest teraz w głównej liście oferty`, 'success');
+    } catch (error: any) {
+      showSnackbar(error?.message || 'Nie udało się przenieść propozycji do głównej listy.', 'error');
+    } finally {
+      hideLoader();
+      savingRef.current = false;
+      setSaving(false);
+      onSaved();
+    }
+  };
   const inputClass = 'w-full rounded border border-[#d3bb73]/20 bg-[#0f1119] p-2 text-sm text-[#e5e4e2] disabled:opacity-70';
 
   return (
@@ -208,7 +237,9 @@ export default function OfferRecommendationsEditor({ offer, canEdit: mayEdit, on
             <div className="shrink-0">
               <ResponsiveActionBar disabledBackground mobileBreakpoint={4000} actions={[
                 { label: 'Otwórz produkt w CRM', icon: <Eye className="h-4 w-4" />, show: Boolean(item.product_id), onClick: () => window.open(`/crm/offers/products/${item.product_id}`, '_blank', 'noopener,noreferrer') },
+                { label: 'Strona produktu', icon: <ExternalLink className="h-4 w-4" />, show: Boolean(item.product_id), onClick: () => window.open(`/produkty/${item.product_id}`, '_blank', 'noopener,noreferrer') },
                 { label: 'Edytuj', icon: <Pencil className="h-4 w-4" />, variant: 'primary', show: mayEdit, disabled: saving, onClick: () => setEditDraft(structuredClone(item)) },
+                { label: 'Przenieś do głównej listy', icon: <ListPlus className="h-4 w-4" />, show: mayEdit && Boolean(item.product_id), disabled: saving, onClick: () => { void moveToMain(item); } },
                 { label: 'Przenieś wyżej', icon: <ArrowUp className="h-4 w-4" />, show: mayEdit && items.length > 1, disabled: saving || index === 0, onClick: () => move(index, index - 1) },
                 { label: 'Przenieś niżej', icon: <ArrowDown className="h-4 w-4" />, show: mayEdit && items.length > 1, disabled: saving || index === items.length - 1, onClick: () => move(index, index + 1) },
                 { label: 'Usuń', icon: <Trash2 className="h-4 w-4" />, variant: 'danger', show: mayEdit, disabled: saving, onClick: () => { void remove(item); } },

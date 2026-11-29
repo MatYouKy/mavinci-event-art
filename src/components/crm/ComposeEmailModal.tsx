@@ -13,6 +13,7 @@ import UnifiedEmailComposer, {
 } from './UnifiedEmailComposer';
 import { resolveScheduledEmailDate } from '@/lib/emailScheduling';
 import { preferredSendingAccountId } from '@/lib/CRM/messages/sendingAccount';
+import { mailFilesProblem } from './email/mailAttachmentFiles';
 
 interface ComposeEmailModalProps {
   isOpen: boolean;
@@ -39,6 +40,8 @@ interface ComposeEmailModalProps {
     subject?: string;
     body: string;
   }>;
+  /** Event wiadomości (korespondencja eventu) — „Z plików eventu” w załącznikach. */
+  attachmentsEventId?: string | null;
 }
 
 export interface EmailReplyContext {
@@ -114,6 +117,7 @@ export default function ComposeEmailModal({
   selectedAccountId,
   emailAccounts = [],
   onImproveWithAI,
+  attachmentsEventId,
 }: ComposeEmailModalProps) {
   const [to, setTo] = useState(initialTo);
   const [subject, setSubject] = useState(initialSubject);
@@ -332,6 +336,12 @@ export default function ComposeEmailModal({
       return;
     }
 
+    const attachmentProblem = mailFilesProblem(attachments);
+    if (attachmentProblem) {
+      alert(attachmentProblem);
+      return;
+    }
+
     let resolvedScheduledAt: string | null;
     try {
       resolvedScheduledAt = resolveScheduledEmailDate(composerDraft);
@@ -442,34 +452,10 @@ export default function ComposeEmailModal({
                 </div>
               </details>
             ) : null}
-          >
-            <div>
-              <label className="mb-2 block text-sm text-[#e5e4e2]/70">Załączniki</label>
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-3 text-[#d3bb73] transition-colors hover:bg-[#1a1d2e]">
-                <Paperclip className="h-5 w-5" />
-                <span>Dodaj załącznik</span>
-                <input type="file" onChange={handleFileSelect} multiple className="hidden" />
-              </label>
-              {attachments.length > 0 && (
-                <div className="mt-2 space-y-2">
-                  {attachments.map((file, index) => (
-                    <div key={`${file.name}-${index}`} className="flex items-center justify-between rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-2">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <Paperclip className="h-4 w-4 flex-shrink-0 text-[#d3bb73]" />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm text-white">{file.name}</p>
-                          <p className="text-xs text-[#e5e4e2]/50">{formatFileSize(file.size)}</p>
-                        </div>
-                      </div>
-                      <button type="button" onClick={() => removeAttachment(index)} className="p-2 text-red-400 hover:text-red-300">
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </UnifiedEmailComposer>
+            attachments={attachments}
+            onAttachmentsChange={setAttachments}
+            attachmentsEventId={attachmentsEventId}
+          />
           {false && (!showPreview ? (
             <div className="space-y-4">
               {selectableEmailAccounts.length > 0 && (

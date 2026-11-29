@@ -94,6 +94,7 @@ export const PERMISSION_SCOPE_GROUPS: PermissionScopeGroup[] = [
       { key: 'materials_manage', label: 'Materiały — zarządzanie', description: 'Wgrywa i podmienia pliki, tworzy foldery, zmienia nazwy, przenosi, opisuje i usuwa materiały przypisanych marek, obsługuje kosz; zapisuje pliki eventów w Materiałach. Obejmuje podgląd.' },
       { key: 'equipment_view', label: 'Podgląd magazynu', description: 'Widzi sprzęt, zestawy, przewody i dostępność.' },
       { key: 'equipment_manage', label: 'Zarządzanie magazynem', description: 'Może edytować sprzęt i operacje magazynowe oraz przyjmować zaakceptowane realizacje do przygotowania.' },
+      { key: 'event_warehouse_intake', label: 'Przyjmowanie eventów w magazynie', description: 'Przyjmuje eventy przekazane przez sprzedawcę do przygotowania (przycisk „Przyjmuję do przygotowania”, powiadomienie o przekazaniu) i zostaje opiekunem przygotowania. Wymaga zarządzania magazynem. Dopóki nikt nie ma tego zakresu, przyjmuje każdy z zarządzaniem magazynem.' },
       { key: 'equipment_create', label: 'Dodawanie sprzętu', description: 'Może dodawać nowe pozycje magazynowe.' },
       { key: 'fleet_view', label: 'Podgląd floty', description: 'Widzi pojazdy, wykorzystanie i stan zgodności.' },
       { key: 'fleet_manage', label: 'Zarządzanie flotą', description: 'Może edytować pojazdy i obsługiwać ich użytkowanie.' },

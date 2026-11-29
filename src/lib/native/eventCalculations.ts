@@ -9,6 +9,7 @@ import { composeOfferEmail, sendingAccounts } from './offerActions';
 import { emailPreviewDocument } from './messages';
 import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import { linkEventEmail } from '@/lib/CRM/events/eventCorrespondence';
+import { mailRelayAttachments } from '@/lib/CRM/messages/mailAttachments';
 import { fuelPriceQuote, vehicleConsumption } from './eventLogistics';
 import { inquiryCalculationContext } from './inquiryWorkspace';
 import { activeEquipmentItems, availableUnitCounts } from '@/lib/CRM/equipment/availableUnitCounts';
@@ -457,6 +458,8 @@ async function sendEmail(ctx: NativeContext, accessToken: string, scope: CalcSco
   if (!subject) fail('Wprowadź temat wiadomości');
   if (!message.trim()) fail('Wprowadź treść wiadomości');
   const account = await senderAccount(ctx, body.accountId);
+  // Pliki z komputera i z Dysku z okna (Mac pobiera je przed wysyłką).
+  const extraAttachments = mailRelayAttachments(body.attachments);
   let scheduledAt: string | null = null;
   if (body.scheduledAt) {
     const date = new Date(String(body.scheduledAt));
@@ -487,6 +490,7 @@ async function sendEmail(ctx: NativeContext, accessToken: string, scope: CalcSco
       attachments.push({ filename: name, content: content.toString('base64'), contentType: String(file.mime_type || 'application/octet-stream'), contentDisposition: 'attachment' });
     }
   }
+  attachments.push(...extraAttachments);
   const email = await composeOfferEmail(ctx, account.id, subject, message, '');
   const result = await dispatchCrmEmail({
     accessToken,

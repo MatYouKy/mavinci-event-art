@@ -8,7 +8,8 @@ import { invalidateEvents } from './events';
  * kategoria (nazwa, ikona, kolor, opis, domyślny szablon oferty, szablon umowy, aktywna), biblioteka ikon SVG (`custom_icons`).
  * Strona CRM wymaga `event_categories_manage` (PermissionGuard) — tak samo tutaj. Tokenem pracownika: zapis rozstrzyga RLS,
  * a brak zmienionego wiersza to brak uprawnień. Domyślna marka kategorii (`default_my_company_id`, `company_locked` — np. Wesele
- * → Event Rulers) po migracji cenników sezonowych; bez niej pola nie ma i nie są zapisywane.
+ * → Event Rulers) po migracji cenników sezonowych; bez niej pola nie ma i nie są zapisywane. Profil kroków realizacji
+ * (`step_profile`: simple / standard / full) po migracji kroków-sztafety — tak samo: bez kolumny pole nie jest wysyłane.
  */
 
 type Row = Record<string, any>;
@@ -16,6 +17,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const COLOR = /^#[0-9A-Fa-f]{6}$/;
 const ICON_SELECT = '*, icon:custom_icons(id, name, svg_code, preview_color)';
 const NO_PERMISSION = 'Brak uprawnień: event_categories_manage. Skontaktuj się z administratorem.';
+const STEP_PROFILES = new Set(['simple', 'standard', 'full']);
 
 export class EventCategoriesError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -72,6 +74,7 @@ function categoryOut(row: Row) {
     offerTemplateCategoryId: str(row.default_offer_template_category_id) || null,
     defaultCompanyId: str(row.default_my_company_id) || null,
     companyLocked: row.company_locked === true,
+    stepProfile: STEP_PROFILES.has(str(row.step_profile)) ? str(row.step_profile) : null,
   };
 }
 
@@ -96,6 +99,8 @@ export async function eventCategoriesData(ctx: NativeContext) {
     companies: rows(companies.data).map((row) => ({ id: str(row.id), name: str(row.name) })),
     // Kolumny domyślnej marki istnieją po migracji 20261129100000 (wiersze kategorii mają `company_locked`).
     supportsCategoryCompany: rows(categories.data).some((row) => 'company_locked' in row),
+    // Profil kroków realizacji istnieje po migracji 20261203100000 (wiersze kategorii mają `step_profile`).
+    supportsStepProfile: rows(categories.data).some((row) => 'step_profile' in row),
   };
 }
 
@@ -120,6 +125,10 @@ export async function saveEventCategory(ctx: NativeContext, body: Row) {
     ...(form.defaultCompanyId !== undefined ? {
       default_my_company_id: optionalId(form.defaultCompanyId),
       company_locked: Boolean(optionalId(form.defaultCompanyId)) && form.companyLocked === true,
+    } : {}),
+    // Tylko gdy Mac wysyła profil (zna kolumnę).
+    ...(form.stepProfile !== undefined && form.stepProfile !== null ? {
+      step_profile: STEP_PROFILES.has(str(form.stepProfile)) ? str(form.stepProfile) : fail('Nieprawidłowy profil kroków realizacji.'),
     } : {}),
     updated_at: new Date().toISOString(),
   };

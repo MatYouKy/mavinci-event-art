@@ -131,6 +131,8 @@ struct InquiryEmailSetup: Decodable {
     var to: String
     var subject: String
     var text: String
+    /// Event zapytania (gdy już powstał) — „Z plików eventu…” w załącznikach okna.
+    var eventId: String?
 }
 
 struct InquiryClientRecord: Decodable, Identifiable, Hashable {
@@ -1008,7 +1010,9 @@ private struct InquiryTaskSheet: View {
     @State private var bcc = ""
     @State private var subject = ""
     @State private var text = ""
+    /// Pliki z komputera (także przeciągnięte na okno) i z Dysku (`MailAttachmentsSection`).
     @State private var attachments: [AttachmentFile] = []
+    @State private var attachmentNote: String?
     @State private var scheduled = false
     @State private var scheduledAt = ComposeSheet.defaultSchedule
     @State private var previewHTML: String?
@@ -1016,8 +1020,6 @@ private struct InquiryTaskSheet: View {
     @State private var problem: String?
     /// Pole adresu z otwartą listą podpowiedzi (`RecipientField`) — wtedy ↩ i Esc obsługuje lista, nie przyciski okna.
     @State private var recipientField: String?
-
-    private var totalSize: Int { attachments.reduce(0) { $0 + $1.size } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1046,19 +1048,7 @@ private struct InquiryTaskSheet: View {
                         }
                     } header: { Text("Wiadomość:") }
                     Section("Załączniki:") {
-                        ForEach(attachments) { file in
-                            HStack {
-                                Image(systemName: "doc")
-                                Text(file.name).lineLimit(1)
-                                Text(file.sizeLabel).foregroundStyle(.secondary).monospacedDigit()
-                                Spacer()
-                                Button { attachments.removeAll { $0.id == file.id } } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Usuń załącznik")
-                            }
-                        }
-                        Button { pickFiles() } label: { Label("Dodaj pliki…", systemImage: "paperclip") }
-                        if totalSize > 25 * 1024 * 1024 {
-                            Label("Łączny rozmiar załączników przekracza 25 MB.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
-                        }
+                        MailAttachmentsSection(files: $attachments, note: $attachmentNote, eventID: setup.eventId)
                     }
                     Section("Wysyłka") {
                         Picker("Wysyłka", selection: $scheduled) { Text("Wyślij teraz").tag(false); Text("Zaplanuj wysyłkę").tag(true) }.pickerStyle(.segmented).labelsHidden()
@@ -1089,6 +1079,7 @@ private struct InquiryTaskSheet: View {
             .padding(16)
         }
         .frame(minWidth: 720, idealWidth: 760, minHeight: 640, idealHeight: 760)
+        .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && working != "send")
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
             VStack(spacing: 0) {
@@ -1115,17 +1106,6 @@ private struct InquiryTaskSheet: View {
             text = next.text
         } catch {
             loadProblem = store.failureText(error, "Nie udało się przygotować wiadomości.")
-        }
-    }
-
-    private func pickFiles() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true; panel.canChooseDirectories = false; panel.canChooseFiles = true
-        panel.prompt = "Dodaj"
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            attachments.append(AttachmentFile(url: url, size: size))
         }
     }
 
@@ -1160,16 +1140,13 @@ private struct InquiryTaskSheet: View {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { problem = "Wypełnij wszystkie pola"; return }
         guard setup?.accounts.contains(where: { $0.id == accountId }) == true else { problem = "Wybierz konto, z którego chcesz wysłać wiadomość"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
-        if totalSize > 25 * 1024 * 1024 { problem = "Łączny rozmiar załączników przekracza 25 MB."; return }
+        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
         working = "send"; problem = nil
         defer { working = nil }
         do {
-            let files: [JSONValue] = try attachments.map { file in
-                .object(["filename": .string(file.name), "content": .string(try Data(contentsOf: file.url).base64EncodedString()), "contentType": .string(file.contentType)])
-            }
             var body: [String: JSONValue] = [
                 "accountId": .string(accountId), "to": .string(to), "cc": .string(cc), "bcc": .string(bcc),
-                "subject": .string(subject), "text": .string(text), "attachments": .array(files),
+                "subject": .string(subject), "text": .string(text), "attachments": try AttachmentFile.payload(attachments),
             ]
             if scheduled { body["scheduledAt"] = .string(MeetingDates.iso(scheduledAt)) }
             _ = try await store.workspacePost([String: JSONValue].self, "workspaceEmailSend", inquiryID, body, timeout: 180)

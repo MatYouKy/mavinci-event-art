@@ -20,6 +20,7 @@ import UnifiedEmailComposer, {
   unifiedEmailHtmlToPlainText,
   type UnifiedEmailDraft,
 } from './UnifiedEmailComposer';
+import { filesToMailAttachments, mailFilesProblem } from './email/mailAttachmentFiles';
 
 interface PaymentReminderDetails {
   dueDate: string;
@@ -139,12 +140,24 @@ export default function SendInvoiceEmailModal({
   const [showPreview, setShowPreview] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
+  /** Dodatkowe pliki (z komputera i z Dysku) — PDF faktury dołączany jak dotąd. */
+  const [extraFiles, setExtraFiles] = useState<File[]>([]);
+  /** Event faktury — „Z plików eventu” w załącznikach. */
+  const [invoiceEventId, setInvoiceEventId] = useState<string | null>(null);
 
   useEffect(() => {
     if (clientEmail) {
       setFormData((prev) => ({ ...prev, to: clientEmail }));
     }
   }, [clientEmail]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void supabase.from('invoices').select('event_id').eq('id', invoiceId).maybeSingle().then(({ data }) => {
+      if (!cancelled) setInvoiceEventId((data as { event_id?: string | null } | null)?.event_id || null);
+    });
+    return () => { cancelled = true; };
+  }, [invoiceId]);
 
   useEffect(() => {
     if (loadingEmployee) return;
@@ -436,6 +449,12 @@ export default function SendInvoiceEmailModal({
       return;
     }
 
+    const attachmentProblem = mailFilesProblem(extraFiles);
+    if (attachmentProblem) {
+      showSnackbar(attachmentProblem, 'error');
+      return;
+    }
+
     let scheduledAt: string | null;
     try {
       scheduledAt = resolveScheduledEmailDate(formData);
@@ -497,6 +516,8 @@ export default function SendInvoiceEmailModal({
           'warning',
         );
       }
+
+      attachments.push(...(await filesToMailAttachments(extraFiles)));
 
       const currentEmail = await buildUnifiedEmailContent({
         draft: formData,
@@ -670,6 +691,9 @@ export default function SendInvoiceEmailModal({
             )}
               </>
             }
+            attachments={extraFiles}
+            onAttachmentsChange={setExtraFiles}
+            attachmentsEventId={invoiceEventId}
           >
           <div className="rounded-lg border border-[#d3bb73]/20 bg-[#d3bb73]/10 p-4">
             <div className="flex items-center gap-2 text-sm text-[#e5e4e2]/60">

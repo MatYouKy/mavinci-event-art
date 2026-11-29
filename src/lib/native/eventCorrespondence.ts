@@ -4,6 +4,7 @@ import { registerEventActions, registerEventQueries, registerEventTab } from './
 import { sendingAccounts } from './offerActions';
 import { emailPreviewDocument } from './messages';
 import { composeEventEmail } from './eventDocumentEmail';
+import { mailRelayAttachments } from '@/lib/CRM/messages/mailAttachments';
 import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import {
   excludeEventEmail,
@@ -151,6 +152,8 @@ export async function sendCorrespondenceEmail(ctx: NativeContext, accessToken: s
   if (!subject) fail('Wprowadź temat wiadomości');
   if (!message.trim()) fail('Wprowadź treść wiadomości');
   const account = await senderAccount(ctx, body.accountId);
+  // Pliki z komputera i z Dysku z okna (Mac pobiera je przed wysyłką).
+  const attachments = mailRelayAttachments(body.attachments);
   let scheduledAt: string | null = null;
   if (body.scheduledAt) {
     const date = new Date(String(body.scheduledAt));
@@ -172,7 +175,7 @@ export async function sendCorrespondenceEmail(ctx: NativeContext, accessToken: s
       bcc: String(body.bcc || '').trim(),
       subject,
       body: `${html}${quote.html}`,
-      attachments: [],
+      attachments,
       inReplyTo: quote.headers?.inReplyTo,
       references: quote.headers?.references,
     },

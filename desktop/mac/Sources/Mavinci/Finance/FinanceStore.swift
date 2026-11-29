@@ -472,8 +472,10 @@ enum FinDeadlinesList: String, CaseIterable, Identifiable {
         return try JSONDecoder().decode(Reply.self, from: try await api.post("/finance", body)).html
     }
 
+    /// Wysyłka z PDF faktury i dodatkowymi plikami okna (`attachments` — z komputera i z Dysku).
     func reminderSend(_ invoiceID: String, accountId: String, to: String, cc: String, bcc: String, subject: String, text: String,
-                      recipientName: String, scheduledAt: Date?, mode: FinEmailMode = .reminder) async throws -> FinReminderResult {
+                      recipientName: String, scheduledAt: Date?, mode: FinEmailMode = .reminder,
+                      attachments: [AttachmentFile] = []) async throws -> FinReminderResult {
         guard let api else { throw AppError.configuration }
         var body: [String: JSONValue] = [
             "op": .string("reminderSend"), "invoiceId": .string(invoiceID), "accountId": .string(accountId), "to": .string(to),
@@ -481,6 +483,7 @@ enum FinDeadlinesList: String, CaseIterable, Identifiable {
             "mode": .string(mode.rawValue),
         ]
         if let scheduledAt { body["scheduledAt"] = .string(MeetingDates.iso(scheduledAt)) }
+        if !attachments.isEmpty { body["attachments"] = try AttachmentFile.payload(attachments) }
         return try JSONDecoder().decode(FinReminderResult.self, from: try await api.post("/finance", body, timeout: 180))
     }
 

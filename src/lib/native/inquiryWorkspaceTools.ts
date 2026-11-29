@@ -149,6 +149,8 @@ export async function inquiryEmailSetup(ctx: NativeContext, rawId: unknown) {
     to: client.email,
     subject: `Zapytanie: ${inquiryTitleLabel(inquiry.title)}`,
     text: `Dzień dobry${contactName ? ` ${contactName}` : ''},\n\nDziękuję za przesłane zapytanie.\n\n`,
+    /** Event zapytania — „Z plików eventu” w załącznikach okna (Mac). */
+    eventId: inquiry.event_id ? text(inquiry.event_id) : null,
   };
 }
 

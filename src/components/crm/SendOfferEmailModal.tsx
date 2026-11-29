@@ -21,6 +21,7 @@ import UnifiedEmailComposer, {
   unifiedEmailHtmlToPlainText,
   type UnifiedEmailDraft,
 } from './UnifiedEmailComposer';
+import { filesToMailAttachments, mailFilesProblem } from './email/mailAttachmentFiles';
 
 type EmailAccount = {
   id: string;
@@ -73,6 +74,8 @@ W załączeniu przesyłam ofertę ${offerNumber}.
 W razie pytań proszę o kontakt.`),
   });
   const [showPreview, setShowPreview] = useState(false);
+  /** Dodatkowe pliki (z komputera i z Dysku) — PDF oferty dołącza funkcja poczty zawsze. */
+  const [attachments, setAttachments] = useState<File[]>([]);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
 
@@ -223,6 +226,12 @@ W razie pytań proszę o kontakt.`),
       return;
     }
 
+    const attachmentProblem = mailFilesProblem(attachments);
+    if (attachmentProblem) {
+      showSnackbar(attachmentProblem, 'error');
+      return;
+    }
+
     let scheduledAt: string | null;
     try {
       scheduledAt = resolveScheduledEmailDate(formData);
@@ -253,6 +262,7 @@ W razie pytań proszę o kontakt.`),
       if (!document.generated_pdf_url || document.modified_after_generation) throw new Error('Wygeneruj aktualny PDF oferty przed wysyłką.');
       // PDF sprzed zmiany „Tła ofert” miejsca oferty — okładka nieaktualna.
       if ((await venueOutdatedOffers(supabase, [offerId])).size) throw new Error('Wygeneruj aktualny PDF oferty przed wysyłką.');
+      const extraAttachments = await filesToMailAttachments(attachments);
       const result = await dispatchCrmEmail({
         accessToken: session.access_token,
         functionName: 'send-offer-email',
@@ -275,6 +285,7 @@ W razie pytań proszę o kontakt.`),
           messageHtml: currentEmail.html,
           signatureHtml: currentEmail.signatureHtml,
           recipientName: clientName,
+          attachments: extraAttachments,
         },
       });
       // Oferta eventu — wiadomość trafia do korespondencji eventu.
@@ -287,6 +298,10 @@ W razie pytań proszę o kontakt.`),
         'success',
       );
       if (result.warning) showSnackbar(String(result.warning), 'warning');
+      // Starsza funkcja `send-offer-email` (przed wdrożeniem) pomija dodatkowe pliki — wtedy wyraźna informacja.
+      if (extraAttachments.length && !result.scheduled && result.extraAttachments !== extraAttachments.length) {
+        showSnackbar('Oferta wysłana bez dodatkowych załączników — funkcja poczty send-offer-email wymaga aktualizacji. Wyślij pliki osobno.', 'warning');
+      }
       onSent?.();
       onClose();
     } catch (error: any) {
@@ -342,10 +357,13 @@ W razie pytań proszę o kontakt.`),
             previewHtml={previewHtml}
             previewLoading={previewLoading}
             recipientHint={clientName ? <span>Klient: {clientName}</span> : null}
+            attachments={attachments}
+            onAttachmentsChange={setAttachments}
+            attachmentsEventId={eventId}
           >
           <div className="rounded-lg border border-blue-500/20 bg-blue-500/10 p-4">
             <p className="text-sm text-blue-400">
-              Aktualny, wygenerowany PDF oferty {offerNumber} zostanie dołączony do wiadomości.
+              Aktualny, wygenerowany PDF oferty {offerNumber} zostanie dołączony do wiadomości — dodatkowe pliki dodasz w „Załącznikach”.
             </p>
           </div>
           </UnifiedEmailComposer>

@@ -1,7 +1,7 @@
 import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
 import type { NativeContext } from './auth';
-import { fail } from './offers';
+import { fail, offerDetail } from './offers';
 import { configurationPrice, createConfiguration, createModularConfiguration, validateConfiguration } from '@/lib/CRM/Offers/offerAddons';
 import { modularSnapshotOf } from './modularConfigurator';
 import {
@@ -11,6 +11,8 @@ import {
   draftOf,
   editable,
   evaluate,
+  initialDraft,
+  insertOfferItem,
   modularText,
   optionsFor,
   problem,
@@ -26,6 +28,9 @@ import {
  * listy (kolejność, układ w PDF, usunięcia) przez `save_offer_recommendations` ze sprawdzeniem, że nikt w międzyczasie
  * nie zmienił propozycji. Propozycje z konfiguratorem (scena, LED): zmiana konfiguracji (`modular`), własna cena
  * (`basePrice`) albo powrót do ceny z kalkulatora (`modularManual: false`), jak w oknie edycji CRM.
+ * Przenoszenie (CRM i Mac): „Przenieś do proponowanych” (`itemToRecommendation`) — pozycja głównej listy staje się propozycją
+ * w jednej transakcji (`move_offer_item_to_recommendations`); „Przenieś do głównej listy” (`recommendationToItem`) — propozycja
+ * staje się pozycją oferty z wyceną z propozycji (`initialDraft` → `insertOfferItem`, `add_offer_item_without_duplicate`).
  */
 
 type Row = Record<string, any>;
@@ -254,4 +259,121 @@ export async function buildOfferRecommendation(ctx: NativeContext, body: Row) {
     image_path: selectedPackage?.image_path || variant?.offer_image_path || product.offer_image_path || product.pdf_thumbnail_url || null,
   };
   return view(item, await signed(ctx, [item]));
+}
+
+// MARK: Przenoszenie między główną listą a propozycjami
+
+const MOVE_ITEM_SELECT = `id, offer_id, product_id, product_variant_id, name, description, quantity, days, unit, unit_price, discount_percent,
+  pricing_configuration, variant_prices_net, show_variant_prices_in_pdf, show_product_variants_in_pdf, offer_page_variant_override,
+  product:offer_products(id, name, description, offer_description, unit, offer_image_path, pdf_thumbnail_url, offer_page_variant, is_active,
+  variants:offer_product_variants(id, description, offer_image_path))`;
+
+/** Ceny wariantów w tej ofercie (wariant → cena netto) — tylko wpisy, których używa PDF (liczby nieujemne). */
+function variantPricesOf(value: unknown) {
+  const prices: Record<string, number> = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return prices;
+  for (const [key, price] of Object.entries(value as Row).slice(0, 100)) {
+    if (UUID.test(key) && typeof price === 'number' && Number.isFinite(price) && price >= 0) prices[key] = price;
+  }
+  return prices;
+}
+
+/**
+ * Propozycja z pozycji głównej listy: ta sama ilość, dni, wariant i konfiguracja (pakiet, dodatki, zestaw), cena jednostkowa
+ * po rabacie pozycji (w propozycji rabat działa tylko z konfiguracją — bez niej jest wliczony w cenę, jak `onAddRecommendation`),
+ * zdjęcie jak przy nowej propozycji, układ w PDF z pozycji (`default` → `full_page`), ceny i widoczność wariantów w PDF.
+ * Opis pozycji inny niż opis z katalogu zostaje własnym opisem propozycji (`description_override`, jak w oknie edycji).
+ */
+function recommendationFromItem(item: Row, product: Row): Row {
+  const config = item.pricing_configuration && typeof item.pricing_configuration === 'object' ? item.pricing_configuration as Row : null;
+  const discount = finite(item.discount_percent);
+  const variant = listOf(product.variants).find((row) => row.id === item.product_variant_id);
+  const productPackage = config?.product_package as Row | undefined;
+  const selectedPackage = listOf(productPackage?.options).find((option) => option.id === productPackage?.selected_id);
+  const base = config ? configurationPrice(config as any) : finite(item.unit_price);
+  const catalogDescription = text(product.offer_description).trim() || text(product.description).trim() || text(variant?.description).trim();
+  const description = text(item.description).trim();
+  const own = Boolean(description) && description !== catalogDescription;
+  const catalogLayout = product.offer_page_variant === 'compact' || product.offer_page_variant === 'visual' ? product.offer_page_variant : 'default';
+  const layout = ['compact', 'default', 'visual'].includes(item.offer_page_variant_override) ? item.offer_page_variant_override : catalogLayout;
+  const recommendation: Row = {
+    id: randomUUID(),
+    product_id: String(item.product_id),
+    product_variant_id: item.product_variant_id || null,
+    name: (text(item.name).trim() || text(product.name)).slice(0, 160),
+    description: (own ? description : catalogDescription || description).slice(0, 5000),
+    quantity: finite(item.quantity),
+    days: finite(item.days, 1),
+    unit: text(item.unit) || text(product.unit) || 'szt.',
+    unit_price: Math.round(base * (1 - discount / 100) * 100) / 100,
+    discount_percent: config ? discount : 0,
+    image_path: selectedPackage?.image_path || variant?.offer_image_path || product.offer_image_path || product.pdf_thumbnail_url || null,
+    pdf_layout: layout === 'default' ? 'full_page' : layout,
+  };
+  if (own) recommendation.description_override = true;
+  if (config) recommendation.pricing_configuration = config;
+  const variantPrices = variantPricesOf(item.variant_prices_net);
+  if (Object.keys(variantPrices).length) recommendation.variant_prices_net = variantPrices;
+  if (item.show_product_variants_in_pdf === false) recommendation.show_product_variants_in_pdf = false;
+  if (item.show_variant_prices_in_pdf === false) recommendation.show_variant_prices_in_pdf = false;
+  return recommendation;
+}
+
+/**
+ * „Przenieś do proponowanych” (`itemToRecommendation` {id, itemId}): pozycja znika z wyceny i trafia na koniec propozycji
+ * (koszty wewnętrzne, notatki i przypisanie do pakietów oferty nie przechodzą). CRM (`x-mavinci-client: web`) dostaje
+ * potwierdzenie i sam odświeża ofertę; Mac — odświeżoną ofertę.
+ */
+export async function moveOfferItemToRecommendations(ctx: NativeContext, body: Row) {
+  const id = uuid(body.id);
+  const offer = await editable(ctx, id);
+  const itemId = uuid(body.itemId, 'Nieprawidłowa pozycja oferty.');
+  const { data, error } = await ctx.supabase.from('offer_items').select(MOVE_ITEM_SELECT).eq('id', itemId).maybeSingle();
+  const item = data as Row | null;
+  if (error || !item || item.offer_id !== id) fail('Nie znaleziono pozycji oferty. Odśwież ofertę.');
+  const product = item.product as Row | null;
+  if (!item.product_id || !product) fail('Do propozycji można przenieść tylko pozycję z produktem z katalogu.');
+  if (product.is_active === false) fail(`„${text(product.name)}” jest wyłączony w katalogu — nie można go zaproponować.`);
+  const current = listOf(offer.recommended_items);
+  if (current.some((row) => row.product_id === item.product_id)) fail('Ten produkt jest już na liście propozycji.');
+  const recommendation = recommendationFromItem(item, product);
+  const invalid = problems([recommendation], new Set());
+  if (invalid) fail(invalid);
+  const { error: saveError } = await ctx.supabase.rpc('move_offer_item_to_recommendations', {
+    p_item_id: itemId, p_expected_recommendations: current, p_recommendation: recommendation,
+  });
+  if (saveError) fail(saveError.message || 'Nie udało się przenieść pozycji do propozycji.');
+  return ctx.client === 'web' ? { ok: true } : offerDetail(ctx, id);
+}
+
+/**
+ * „Przenieś do głównej listy” (`recommendationToItem` {id, recommendationId}): propozycja staje się pozycją oferty z ilością,
+ * dniami, wariantem, konfiguracją i ceną z propozycji (jak przeniesienie z okna „Dodaj pozycję”), z cenami i widocznością
+ * wariantów w PDF; układ w PDF wraca do ustawienia produktu z katalogu.
+ */
+export async function moveRecommendationToItems(ctx: NativeContext, body: Row) {
+  const id = uuid(body.id);
+  const offer = await editable(ctx, id);
+  const key = text(body.recommendationId);
+  const proposal = key ? listOf(offer.recommended_items).find((row) => text(row.id) === key) : undefined;
+  if (!proposal) fail('Nie znaleziono propozycji. Odśwież ofertę.');
+  const productId = uuid(proposal.product_id, 'Propozycja nie ma produktu z katalogu.');
+  const quantity = Number(proposal.quantity);
+  if (!Number.isInteger(quantity) || quantity <= 0) {
+    fail(`Ilość propozycji „${text(proposal.name)}” musi być dodatnią liczbą całkowitą — popraw ją w edycji propozycji i przenieś ponownie.`);
+  }
+  const { data: productRow } = await ctx.supabase.from('offer_products').select(PRODUCT_SELECT).eq('id', productId).maybeSingle();
+  const product = productRow as Row | null;
+  if (!product) fail('Nie znaleziono produktu tej propozycji w katalogu.');
+  if (product.is_active === false) fail(`„${text(product.name)}” jest wyłączony w katalogu — nie można go dodać do wyceny.`);
+  const { draft } = initialDraft(product, proposal);
+  if (product.configuration_schema && !draft.modular) fail('Ten produkt wymaga konfiguracji — dodaj go przez „Dodaj pozycję” w głównej liście.');
+  if (!draft.modular && !draft.packageId) {
+    const prices = variantPricesOf(proposal.variant_prices_net);
+    if (Object.keys(prices).length) draft.variantPrices = prices;
+    if (proposal.show_product_variants_in_pdf === false) draft.showVariants = false;
+    if (proposal.show_variant_prices_in_pdf === false) draft.showVariantPrices = false;
+  }
+  await insertOfferItem(ctx, { id, productId, draft, moveRecommendation: true });
+  return ctx.client === 'web' ? { ok: true } : offerDetail(ctx, id);
 }

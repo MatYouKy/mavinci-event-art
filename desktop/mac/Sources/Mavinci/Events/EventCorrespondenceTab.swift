@@ -304,7 +304,7 @@ extension EventCardStore {
         return try JSONDecoder().decode(Reply.self, from: try await api.post("/events/card", request)).html
     }
 
-    /// Wysyłka albo zaplanowanie wiadomości z zakładki; zwraca komunikat jak w CRM.
+    /// Wysyłka albo zaplanowanie wiadomości z zakładki (z plikami `attachments`, gdy są); zwraca komunikat jak w CRM.
     func sendCorrespondence(_ eventID: String, _ body: [String: JSONValue], scheduledAt: Date?) async throws -> String {
         guard let api, let workspace, workspace.canWrite else {
             throw NativeFailure(status: 0, message: "Wysyłka wymaga połączenia z serwerem CRM.", fieldErrors: [:])
@@ -315,8 +315,9 @@ extension EventCardStore {
         request["id"] = .string(eventID)
         request["scheduledAt"] = scheduledAt.map { JSONValue.string(MeetingDates.iso($0)) } ?? .null
         let payload = request
+        let timeout: TimeInterval = request["attachments"] == nil ? 120 : 180
         let data = try await workspace.withPending(scheduledAt == nil ? "Wysyłanie wiadomości…" : "Planowanie wysyłki…") {
-            try await api.post("/events/card", payload, timeout: 120)
+            try await api.post("/events/card", payload, timeout: timeout)
         }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         let notice = reply.scheduled ? "Wiadomość zostanie wysłana \(OfferText.dayTime(reply.scheduledAt))" : "Wiadomość wysłana"
@@ -359,6 +360,9 @@ private struct EventCorrespondenceComposeSetup: Decodable {
     @State private var previewHTML: String?
     @State private var previewLoading = false
     @State private var sending = false
+    /// Pliki z komputera (także przeciągnięte na okno) i z Dysku (`MailAttachmentsSection`, „Z plików eventu…”).
+    @State private var attachments: [AttachmentFile] = []
+    @State private var attachmentNote: String?
     @State private var problem: String?
     @State private var recipientField: String?
 
@@ -396,6 +400,7 @@ private struct EventCorrespondenceComposeSetup: Decodable {
             .padding(16).crmBar()
         }
         .frame(minWidth: 700, idealWidth: 760, minHeight: 600, idealHeight: 700)
+        .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
             VStack(spacing: 0) {
@@ -438,6 +443,9 @@ private struct EventCorrespondenceComposeSetup: Decodable {
                     Text("\(reply.from) · \(OfferText.dayTime(reply.at))").font(.caption).foregroundStyle(.secondary)
                     Text(reply.body).font(.callout).foregroundStyle(.secondary).lineLimit(12).textSelection(.enabled)
                 }
+            }
+            Section("Załączniki") {
+                MailAttachmentsSection(files: $attachments, note: $attachmentNote, eventID: eventID)
             }
             Section("Wysyłka") {
                 Picker("Wysyłka", selection: $scheduled) { Text("Wyślij teraz").tag(false); Text("Zaplanuj wysyłkę").tag(true) }
@@ -493,10 +501,14 @@ private struct EventCorrespondenceComposeSetup: Decodable {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { problem = "Wprowadź treść wiadomości"; return }
         if accountId.isEmpty { problem = "Wybierz konto pocztowe nadawcy"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
+        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
-            let notice = try await store.sendCorrespondence(eventID, requestBody(), scheduledAt: scheduled ? scheduledAt : nil)
+            // Załączniki tylko przy wysyłce (podgląd ich nie potrzebuje).
+            var request = requestBody()
+            if !attachments.isEmpty { request["attachments"] = try AttachmentFile.payload(attachments) }
+            let notice = try await store.sendCorrespondence(eventID, request, scheduledAt: scheduled ? scheduledAt : nil)
             await sent()
             state.succeed(notice)
             dismiss()

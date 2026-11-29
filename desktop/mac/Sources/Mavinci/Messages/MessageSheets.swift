@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 /// dalej. U góry nadawca, adresy i temat, niżej treść z formatowaniem jak w Thunderbirdzie (`MailRichEditor`: pogrubienie, listy,
 /// wcięcia, wyrównanie, linki, rozmiar i kolor) i stopką wybranej skrzynki na końcu — tak jak zobaczy ją odbiorca; w odpowiedzi
 /// pod treścią cała wiadomość, na którą odpowiadasz, z jej wcześniejszą korespondencją (podział przesuwany). Pliki przeciągnięte
-/// do okna — także na treść — trafiają do załączników. Wpisywany tekst (adresy, temat, treść) ma osobne pola stanu — litera nie
-/// przelicza całego okna z podglądem cytatu. Pola „Do”, „DW” i „UDW” podpowiadają adresatów jak Thunderbird (`RecipientField`).
+/// do okna — także na treść — trafiają do załączników; „Z Dysku…” dołącza pliki z Dysku (`MailAttachmentsSection`). Wpisywany
+/// tekst (adresy, temat, treść) ma osobne pola stanu — litera nie przelicza całego okna z podglądem cytatu. Pola „Do”, „DW”
+/// i „UDW” podpowiadają adresatów jak Thunderbird (`RecipientField`).
 @MainActor struct ComposeSheet: View {
     @ObservedObject var store: MessagesStore
     @State private var draft: ComposeDraft
@@ -70,7 +71,6 @@ import UniformTypeIdentifiers
         return (emailAddresses(reply.item.to) + emailAddresses(reply.cc)).filter { !excluded.contains($0) }
             .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
     }
-    private var totalSize: Int { attachments.reduce(0) { $0 + $1.size } }
     /// Szkic z bieżącymi polami (do podglądu i wysyłki).
     private var current: ComposeDraft {
         var value = draft
@@ -227,25 +227,11 @@ import UniformTypeIdentifiers
         .frame(minHeight: 180, idealHeight: 360)
     }
 
-    /// Załączniki (przeciąganie plików albo „Dodaj pliki…”) i termin wysyłki.
+    /// Załączniki (przeciąganie plików, „Z komputera…” albo „Z Dysku…”) i termin wysyłki.
     private var attachmentsAndSchedule: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Załączniki").font(.callout.weight(.medium))
-                Spacer()
-                Button { pickFiles() } label: { Label("Dodaj pliki…", systemImage: "paperclip") }
-            }
-            if attachments.isEmpty {
-                Text("Przeciągnij pliki do okna (także na treść wiadomości) albo użyj „Dodaj pliki…”.").font(.caption).foregroundStyle(.secondary)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) { ForEach(attachments) { file in chip(file) } }
-                }
-            }
-            if let attachmentNote { Text(attachmentNote).font(.caption).foregroundStyle(.orange) }
-            if totalSize > 25 * 1024 * 1024 {
-                Label("Łączny rozmiar załączników przekracza 25 MB — serwer pocztowy może odrzucić wiadomość.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
-            }
+            Text("Załączniki").font(.callout.weight(.medium))
+            MailAttachmentsSection(files: $attachments, note: $attachmentNote)
             HStack(spacing: 12) {
                 Picker("Wysyłka", selection: $scheduled) { Text("Wyślij teraz").tag(false); Text("Zaplanuj wysyłkę").tag(true) }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
@@ -254,19 +240,6 @@ import UniformTypeIdentifiers
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
-    }
-
-    private func chip(_ file: AttachmentFile) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "doc").foregroundStyle(theme.accent)
-            Text(file.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 240, alignment: .leading)
-            Text(file.sizeLabel).foregroundStyle(.secondary).monospacedDigit()
-            Button { attachments.removeAll { $0.id == file.id } } label: { Image(systemName: "xmark.circle.fill") }
-                .buttonStyle(.borderless).foregroundStyle(.secondary).help("Usuń załącznik")
-        }
-        .font(.caption)
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(Color.primary.opacity(0.06), in: Capsule())
     }
 
     private var dropHint: some View {
@@ -281,27 +254,9 @@ import UniformTypeIdentifiers
             .allowsHitTesting(false)
     }
 
-    private func pickFiles() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true; panel.canChooseDirectories = false; panel.canChooseFiles = true
-        panel.prompt = "Dodaj"
-        guard panel.runModal() == .OK else { return }
-        addFiles(panel.urls)
-    }
-    /// Pliki do załączników (bez powtórzeń); foldery pomijane z informacją.
+    /// Pliki do załączników (bez powtórzeń, bez folderów, w limicie — `AttachmentFile.add`).
     private func addFiles(_ urls: [URL]) {
-        var skipped = 0
-        for url in urls {
-            var directory: ObjCBool = false
-            guard url.isFileURL, FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), !directory.boolValue else {
-                skipped += 1
-                continue
-            }
-            guard !attachments.contains(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) else { continue }
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            attachments.append(AttachmentFile(url: url, size: size))
-        }
-        attachmentNote = skipped > 0 ? "Foldery nie są dołączane — przeciągnij pliki z ich wnętrza." : nil
+        attachmentNote = AttachmentFile.add(urls, to: &attachments)
     }
     private func accept(_ providers: [NSItemProvider]) -> Bool {
         let files = providers.filter { $0.canLoadObject(ofClass: URL.self) }
@@ -332,6 +287,7 @@ import UniformTypeIdentifiers
               !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { problem = "Wypełnij wszystkie pola"; return }
         guard accounts.contains(where: { $0.id == draft.accountId }) else { problem = "Wybierz konto, z którego chcesz wysłać wiadomość"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
+        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
         sending = true; defer { sending = false }
         do {
             let notice = try await store.send(draft, attachments: attachments, scheduledAt: scheduled ? scheduledAt : nil)

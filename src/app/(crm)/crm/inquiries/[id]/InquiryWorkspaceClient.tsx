@@ -949,6 +949,7 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
         emailAccounts={data.emailAccounts}
         selectedAccountId={data.emailAccounts.find((account: any) => account.is_default)?.id}
         onImproveWithAI={async ({ subject, body }) => invokeAssistant({ action: 'improve_email', subject, draft: body })}
+        attachmentsEventId={inquiry.event_id || null}
       />
     </div>
   );

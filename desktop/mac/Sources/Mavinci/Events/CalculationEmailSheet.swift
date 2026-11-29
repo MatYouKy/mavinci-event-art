@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: „Wyślij kalkulację przez email” (`SendCalculationEmailModal`): skrzynka pracownika, adresat (osoba kontaktowa
 // wydarzenia), temat i treść ze stopką firmy („Podgląd”), aktualny PDF kalkulacji w załączniku, opcjonalnie dodatkowe pliki
-// wydarzenia, wysyłka teraz albo zaplanowana. Serwer: `emailSetup`, `emailPreview` i `sendCalculationEmail`
+// wydarzenia oraz pliki z komputera (także przeciągnięte na okno) i z Dysku (`MailAttachmentsSection`), wysyłka teraz albo
+// zaplanowana. Serwer: `emailSetup`, `emailPreview` i `sendCalculationEmail`
 // w `src/lib/native/eventCalculations.ts` (wysyłka `op=calculationEmail` w `/bridge/native/v1/events/card`).
 
 struct CalculationEmailSetup: Decodable {
@@ -44,21 +45,25 @@ extension EventCardStore {
         return try JSONDecoder().decode(Reply.self, from: try await api.post("/events/card", body)).html
     }
 
-    /// Wysyłka albo zaplanowanie; zwraca komunikat jak w CRM.
+    /// Wysyłka albo zaplanowanie (pliki eventu `fileIds` pobiera serwer, pliki z komputera i z Dysku idą w `attachments`);
+    /// zwraca komunikat jak w CRM.
     func sendCalculationEmail(_ eventID: String, calculationID: String, accountId: String, to: String, cc: String, bcc: String, subject: String,
-                              text: String, fileIDs: [String], scheduledAt: Date?) async throws -> String {
+                              text: String, fileIDs: [String], scheduledAt: Date?, attachments: [AttachmentFile] = []) async throws -> String {
         guard let api, let workspace, workspace.canWrite else {
             throw NativeFailure(status: 0, message: "Wysyłka wymaga połączenia z serwerem CRM.", fieldErrors: [:])
         }
         struct Reply: Decodable { var scheduled: Bool; var scheduledAt: String? }
-        let body: [String: JSONValue] = [
+        var body: [String: JSONValue] = [
             "op": .string("calculationEmail"), "id": .string(eventID), "calculationId": .string(calculationID),
             "accountId": .string(accountId), "to": .string(to), "cc": .string(cc), "bcc": .string(bcc), "subject": .string(subject),
             "text": .string(text), "fileIds": .array(fileIDs.map { JSONValue.string($0) }),
             "scheduledAt": scheduledAt.map { JSONValue.string(MeetingDates.iso($0)) } ?? .null,
         ]
+        if !attachments.isEmpty { body["attachments"] = try AttachmentFile.payload(attachments) }
+        let request = body
+        let timeout: TimeInterval = attachments.isEmpty ? 120 : 180
         let data = try await workspace.withPending(scheduledAt == nil ? "Wysyłanie kalkulacji…" : "Planowanie wysyłki…") {
-            try await api.post("/events/card", body, timeout: 120)
+            try await api.post("/events/card", request, timeout: timeout)
         }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         return reply.scheduled ? "Kalkulacja zostanie wysłana \(OfferText.dayTime(reply.scheduledAt))" : "Kalkulacja wysłana przez email"
@@ -83,6 +88,9 @@ extension EventCardStore {
     @State private var scheduledAt = ComposeSheet.defaultSchedule
     @State private var includeFiles = false
     @State private var fileIDs: Set<String> = []
+    /// Pliki z komputera (także przeciągnięte na okno) i z Dysku — obok PDF kalkulacji i zaznaczonych plików eventu.
+    @State private var attachments: [AttachmentFile] = []
+    @State private var attachmentNote: String?
     @State private var previewHTML: String?
     @State private var previewLoading = false
     @State private var sending = false
@@ -126,6 +134,7 @@ extension EventCardStore {
             .padding(16).crmBar()
         }
         .frame(minWidth: 720, idealWidth: 780, minHeight: 640, idealHeight: 740)
+        .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
             VStack(spacing: 0) {
@@ -163,6 +172,10 @@ extension EventCardStore {
                 Text("Stopka i szablon wybranej skrzynki zostaną dodane automatycznie — zobacz „Podgląd”.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Załączniki") {
+                MailAttachmentsSection(files: $attachments, note: $attachmentNote,
+                                       hint: backend.hasEvent ? "Pliki z komputera i z Dysku — pliki tego eventu zaznaczysz niżej." : nil)
+            }
+            Section(backend.hasEvent ? "PDF i pliki eventu" : "PDF kalkulacji") {
                 Label(setup.pdfReady ? "Aktualny PDF kalkulacji „\(name)” zostanie dołączony do wiadomości."
                                      : "PDF kalkulacji nie został jeszcze wygenerowany. Najpierw kliknij „Generuj PDF”.",
                       systemImage: setup.pdfReady ? "doc.richtext" : "exclamationmark.triangle")
@@ -232,6 +245,7 @@ extension EventCardStore {
         if setup?.accounts.isEmpty == true { problem = "Nie masz skonfigurowanych kont pocztowych"; return }
         if accountId.isEmpty { problem = "Wybierz konto pocztowe nadawcy"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
+        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
@@ -247,6 +261,6 @@ extension EventCardStore {
     private func draft(scheduledAt: Date?) -> CalculationEmailDraft {
         CalculationEmailDraft(calculationID: calculationID, accountId: accountId, to: to.trimmingCharacters(in: .whitespacesAndNewlines),
                               cc: cc, bcc: bcc, subject: subject.trimmingCharacters(in: .whitespacesAndNewlines), text: text,
-                              fileIDs: includeFiles ? Array(fileIDs) : [], scheduledAt: scheduledAt)
+                              fileIDs: includeFiles ? Array(fileIDs) : [], scheduledAt: scheduledAt, attachments: attachments)
     }
 }

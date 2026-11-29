@@ -222,6 +222,7 @@ export default function EventCorrespondenceTab({ eventId }: { eventId: string })
           initialTo={compose.mode === 'reply' ? compose.message.from : recipient?.to || ''}
           initialSubject={compose.mode === 'reply' ? replySubject(compose.message.subject) : recipient?.eventName || ''}
           replyContext={replyContext}
+          attachmentsEventId={eventId}
         />
       )}
 

@@ -449,6 +449,15 @@ export async function previewOfferItem(ctx: NativeContext, body: Row) {
 }
 
 export async function addOfferItem(ctx: NativeContext, body: Row) {
+  await insertOfferItem(ctx, body);
+  return offerDetail(ctx, uuid(body.id));
+}
+
+/**
+ * Zapis nowej pozycji bez odświeżonej oferty — „Dodaj pozycję” (`addOfferItem`) i „Przenieś do głównej listy” z propozycji
+ * (`moveRecommendationToItems` w `offerRecommendations.ts`, `moveRecommendation: true`).
+ */
+export async function insertOfferItem(ctx: NativeContext, body: Row): Promise<void> {
   const id = uuid(body.id);
   const offer = await editable(ctx, id);
   const productId = uuid(body.productId, 'Wybierz produkt');
@@ -505,7 +514,6 @@ export async function addOfferItem(ctx: NativeContext, body: Row) {
     p_offer_id: id, p_move_recommendation: Boolean(proposal), p_expected_recommendations: offer.recommended_items, p_item: item,
   });
   if (saveError) fail(saveError.message || 'Błąd podczas dodawania pozycji');
-  return offerDetail(ctx, id);
 }
 
 export async function updateOfferItem(ctx: NativeContext, body: Row) {

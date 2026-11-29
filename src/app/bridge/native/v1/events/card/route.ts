@@ -146,7 +146,9 @@ export async function POST(request: Request) {
   }
   let body: Record<string, any>;
   try {
-    body = await readJson(request, 256_000);
+    // Wiadomości z okien wysyłki (umowa, kalkulacja, agenda, korespondencja) mogą mieć załączniki z komputera i z Dysku
+    // (do 20 MB w base64 — `MAIL_ATTACHMENT_LIMITS`); pozostałe operacje to krótkie formularze.
+    body = await readJson(request, 36 * 1024 * 1024);
   } catch {
     return nativeJson({ error: 'Nieprawidłowe dane.' }, 400);
   }

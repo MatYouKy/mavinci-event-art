@@ -12,6 +12,7 @@ import UnifiedEmailComposer, {
   type UnifiedEmailAccount,
   type UnifiedEmailDraft,
 } from './UnifiedEmailComposer';
+import { filesToMailAttachments, mailFilesProblem } from './email/mailAttachmentFiles';
 import {
   dispatchCrmEmail,
   formatScheduledEmailDate,
@@ -65,6 +66,8 @@ export default function SendCalculationEmailModal({
   const [emailAccounts, setEmailAccounts] = useState<UnifiedEmailAccount[]>([]);
   const [eventFiles, setEventFiles] = useState<EventAttachment[]>([]);
   const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
+  /** Dodatkowe pliki z komputera i z Dysku (pliki eventu — lista niżej). */
+  const [extraFiles, setExtraFiles] = useState<File[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [formData, setFormData] = useState<UnifiedEmailDraft>({
     to: defaultEmail,
@@ -284,6 +287,12 @@ Proszę o zapoznanie się z treścią. W razie pytań lub uwag pozostaję do dys
       return;
     }
 
+    const attachmentProblem = mailFilesProblem(extraFiles);
+    if (attachmentProblem) {
+      showSnackbar(attachmentProblem, 'error');
+      return;
+    }
+
     let scheduledAt: string | null;
     try {
       scheduledAt = resolveScheduledEmailDate(formData);
@@ -335,6 +344,7 @@ Proszę o zapoznanie się z treścią. W razie pytań lub uwag pozostaję do dys
           });
         }
       }
+      attachments.push(...(await filesToMailAttachments(extraFiles)));
 
       showSnackbar(
         scheduledAt ? 'Załączniki gotowe, zapisuję termin wysyłki...' : 'Załączniki gotowe, wysyłam email...',
@@ -447,6 +457,9 @@ Proszę o zapoznanie się z treścią. W razie pytań lub uwag pozostaję do dys
                 Kontakt główny: {contactPerson.name} ({contactPerson.email})
               </span>
             ) : null}
+            attachments={extraFiles}
+            onAttachmentsChange={setExtraFiles}
+            attachmentsHint={eventId ? <p className="mt-1 text-xs text-[#e5e4e2]/40">Pliki z komputera i z Dysku — pliki tego eventu zaznaczysz niżej.</p> : null}
           >
               {eventId && <div className="rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] p-4">
                 <label className="flex cursor-pointer items-start gap-3">

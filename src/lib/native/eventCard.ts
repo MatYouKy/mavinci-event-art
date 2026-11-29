@@ -331,6 +331,8 @@ export const EVENT_CARD_RPCS = new Set([
   // Harmonogram: konflikty obsady, przypisanie osoby i pojazdu do faz, fazy przejazdu bez godzin.
   'get_employee_realization_conflicts', 'assign_event_employee_to_phases_with_conflict_decision', 'assign_event_vehicle_to_phases',
   'save_flexible_travel_phase',
+  // Kroki-sztafeta: przyjęcie do magazynu przez administratora ze wskazaniem opiekuna, własne terminy kroków eventu.
+  'get_warehouse_intake_candidates', 'accept_warehouse_event_for', 'set_event_step_deadline',
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------

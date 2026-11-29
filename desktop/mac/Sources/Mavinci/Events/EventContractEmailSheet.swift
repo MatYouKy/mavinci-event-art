@@ -3,7 +3,8 @@ import SwiftUI
 // MARK: „Wyślij draft umowy przez email” / „Wyślij umowę przez email” (`SendContractEmailModal`): skrzynka pracownika,
 // adresat jak w umowie (osoba kontaktowa albo organizacja), temat i treść zależne od tego, czy umowa jest szkicem, stopka
 // i szablon firmy („Podgląd”), PDF umowy zawsze w załączniku, dodatkowe pliki wydarzenia z oznaczeniem zaakceptowanej oferty
-// i kalkulacji, wysyłka teraz albo zaplanowana. Wysłana od razu umowa (nie szkic) dostaje status „Wysłana”.
+// i kalkulacji oraz pliki z komputera (także przeciągnięte na okno) i z Dysku (`MailAttachmentsSection`), wysyłka teraz albo
+// zaplanowana. Wysłana od razu umowa (nie szkic) dostaje status „Wysłana”.
 // Serwer: `emailSetup`, `emailPreview` i `sendContractEmail` w `src/lib/native/eventContractEmail.ts`
 // (wysyłka `op=contractEmail` w `/bridge/native/v1/events/card`).
 
@@ -43,21 +44,25 @@ extension EventCardStore {
         return try JSONDecoder().decode(Reply.self, from: try await api.post("/events/card", body)).html
     }
 
-    /// Wysyłka albo zaplanowanie; zwraca komunikat jak w CRM.
+    /// Wysyłka albo zaplanowanie (pliki eventu `fileIds` pobiera serwer, pliki z komputera i z Dysku idą w `attachments`);
+    /// zwraca komunikat jak w CRM.
     func sendContractEmail(_ eventID: String, contractID: String, accountId: String, to: String, cc: String, bcc: String, subject: String,
-                           text: String, fileIDs: [String], scheduledAt: Date?) async throws -> String {
+                           text: String, fileIDs: [String], scheduledAt: Date?, attachments: [AttachmentFile] = []) async throws -> String {
         guard let api, let workspace, workspace.canWrite else {
             throw NativeFailure(status: 0, message: "Wysyłka wymaga połączenia z serwerem CRM.", fieldErrors: [:])
         }
         struct Reply: Decodable { var draft: Bool; var scheduled: Bool; var scheduledAt: String? }
-        let body: [String: JSONValue] = [
+        var body: [String: JSONValue] = [
             "op": .string("contractEmail"), "id": .string(eventID), "contractId": .string(contractID),
             "accountId": .string(accountId), "to": .string(to), "cc": .string(cc), "bcc": .string(bcc), "subject": .string(subject),
             "text": .string(text), "fileIds": .array(fileIDs.map { JSONValue.string($0) }),
             "scheduledAt": scheduledAt.map { JSONValue.string(MeetingDates.iso($0)) } ?? .null,
         ]
+        if !attachments.isEmpty { body["attachments"] = try AttachmentFile.payload(attachments) }
+        let request = body
+        let timeout: TimeInterval = attachments.isEmpty ? 120 : 180
         let data = try await workspace.withPending(scheduledAt == nil ? "Wysyłanie umowy…" : "Planowanie wysyłki…") {
-            try await api.post("/events/card", body, timeout: 120)
+            try await api.post("/events/card", request, timeout: timeout)
         }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         if reply.scheduled {
@@ -85,6 +90,9 @@ extension EventCardStore {
     @State private var scheduled = false
     @State private var scheduledAt = ComposeSheet.defaultSchedule
     @State private var fileIDs: Set<String> = []
+    /// Pliki z komputera (także przeciągnięte na okno) i z Dysku — obok PDF umowy i zaznaczonych plików eventu.
+    @State private var attachments: [AttachmentFile] = []
+    @State private var attachmentNote: String?
     @State private var previewHTML: String?
     @State private var previewLoading = false
     @State private var sending = false
@@ -133,6 +141,7 @@ extension EventCardStore {
             .padding(16).crmBar()
         }
         .frame(minWidth: 720, idealWidth: 780, minHeight: 660, idealHeight: 760)
+        .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
             VStack(spacing: 0) {
@@ -169,6 +178,10 @@ extension EventCardStore {
                 TextEditor(text: $text).font(.body).frame(minHeight: 160)
                 Text("Stopka i szablon wybranej skrzynki zostaną dodane automatycznie — zobacz „Podgląd”.").font(.caption).foregroundStyle(.secondary)
             }
+            Section("Załączniki") {
+                MailAttachmentsSection(files: $attachments, note: $attachmentNote,
+                                       hint: "Pliki z komputera i z Dysku — pliki tego eventu zaznaczysz niżej.")
+            }
             Section {
                 Label(setup.pdfReady ? "PDF \(draft ? "draftu" : "umowy") zostanie dołączony do wiadomości."
                                      : "PDF umowy nie został jeszcze wygenerowany. Najpierw użyj przycisku „Generuj PDF”.",
@@ -194,7 +207,7 @@ extension EventCardStore {
                      ? "PDF draftu zostanie dołączony zawsze. Zaznaczone pliki będą dodatkowymi załącznikami, a dokument zachowa status „Szkic” i nadal będzie można go edytować."
                      : "PDF umowy zostanie dołączony zawsze. Zaznaczone pliki będą dodatkowymi załącznikami, a status umowy zmieni się na „Wysłana”.")
                     .font(.caption).foregroundStyle(.orange)
-            } header: { Text("Załączniki") }
+            } header: { Text("PDF i pliki eventu") }
             Section("Wysyłka") {
                 Picker("Wysyłka", selection: $scheduled) { Text("Wyślij teraz").tag(false); Text("Zaplanuj wysyłkę").tag(true) }
                     .pickerStyle(.segmented).labelsHidden()
@@ -258,12 +271,14 @@ extension EventCardStore {
         if setup?.accounts.isEmpty == true { problem = "Nie masz skonfigurowanych kont pocztowych"; return }
         if accountId.isEmpty { problem = "Wybierz konto pocztowe nadawcy"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
+        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
             let notice = try await store.sendContractEmail(eventID, contractID: contractID, accountId: accountId, to: to.trimmingCharacters(in: .whitespacesAndNewlines),
                                                            cc: cc, bcc: bcc, subject: subject.trimmingCharacters(in: .whitespacesAndNewlines), text: text,
-                                                           fileIDs: Array(fileIDs), scheduledAt: scheduled ? scheduledAt : nil)
+                                                           fileIDs: Array(fileIDs), scheduledAt: scheduled ? scheduledAt : nil,
+                                                           attachments: attachments)
             await sent()
             state.succeed(notice)
             dismiss()

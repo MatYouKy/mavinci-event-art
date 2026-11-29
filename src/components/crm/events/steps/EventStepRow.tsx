@@ -12,6 +12,7 @@ import {
   Package,
   Phone,
   Truck,
+  UserCheck,
   Users,
   Wallet,
   type LucideIcon,
@@ -92,6 +93,7 @@ export default function EventStepRow({
   pendingAction = null,
   disabled = false,
   onAction,
+  onAcceptFor,
   onNavigate,
   eventHref,
   canOpenTab,
@@ -102,6 +104,8 @@ export default function EventStepRow({
   /** Blokuje przyciski (np. trwa zapis innego kroku). */
   disabled?: boolean;
   onAction?: (step: EventStep, action: EventStepAction) => void;
+  /** Administrator: przyjęcie do magazynu ze wskazaniem opiekuna przygotowania (okno wyboru pracownika). */
+  onAcceptFor?: (step: EventStep) => void;
   /** Przejście do zakładki wydarzenia (na stronie wydarzenia). */
   onNavigate?: (tab: string) => void;
   /** Adres wydarzenia — używany do linków kontekstowych poza stroną wydarzenia. */
@@ -124,12 +128,23 @@ export default function EventStepRow({
   const hasMore = Boolean(step.details) || step.history.length > 0;
   const primaryAction = actions.length ? eventStepPrimaryAction(step, actions) : null;
   const busy = Boolean(pendingAction);
+  // Panel podaje onAcceptFor tylko administratorowi (także w trybie testowym, w widoku magazyniera).
+  const acceptFor = Boolean(onAcceptFor && live);
+  const listedLater =
+    live && step.listed_from && step.blocked_by.length === 0 && new Date(step.listed_from).getTime() > Date.now()
+      ? formatEventStepDate(step.listed_from)
+      : '';
 
   const meta: { key: string; text: string; className?: string }[] = [];
   if (quantity) meta.push({ key: 'quantity', text: `Ilość: ${quantity}` });
   if (step.supplier) meta.push({ key: 'supplier', text: `Dostawca: ${step.supplier}` });
   if (step.ordered_at) meta.push({ key: 'ordered', text: `Zamówiono: ${formatEventStepDate(step.ordered_at)}` });
   if (step.expected_at) meta.push({ key: 'expected', text: `Dostawa: ${formatEventStepDate(step.expected_at)}` });
+  if (step.key === 'warehouse_accept' && step.caretaker?.name) {
+    meta.push({ key: 'caretaker', text: `Opiekun przygotowania: ${step.caretaker.name}` });
+  }
+  if (step.due_overridden && live) meta.push({ key: 'deadline', text: 'Termin ustawiony dla tego eventu' });
+  if (listedLater) meta.push({ key: 'listed', text: `W „Moje kroki” od ${listedLater}` });
   if (step.completed_at && (step.status === 'done' || step.status === 'skipped')) {
     meta.push({
       key: 'completed',
@@ -208,8 +223,20 @@ export default function EventStepRow({
         </p>
       )}
 
-      {(actions.length > 0 || context) && (
+      {(actions.length > 0 || context || acceptFor) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          {acceptFor && (
+            <button
+              type="button"
+              disabled={disabled || busy}
+              onClick={() => onAcceptFor?.(step)}
+              title="Przyjęcie zapisze się na Ciebie, a wskazany pracownik magazynu poprowadzi przygotowanie"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#d3bb73]/15 px-3 py-1.5 text-xs font-medium text-[#d3bb73] transition-colors hover:bg-[#d3bb73]/25 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <UserCheck className="h-3.5 w-3.5" aria-hidden />
+              Przyjmij do magazynu…
+            </button>
+          )}
           {actions.map(action => {
             const blocked = eventStepActionBlocked(step, action);
             const isPending = pendingAction === action;

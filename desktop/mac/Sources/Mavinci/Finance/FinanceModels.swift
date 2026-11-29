@@ -317,6 +317,8 @@ struct FinReminderSetup: Decodable {
     var outstanding: Double
     var currency: String
     var pdfStored: Bool
+    /// Event faktury — „Z plików eventu…” w załącznikach okna.
+    var eventId: String?
 }
 
 /// Okno wysyłki faktury e-mailem: przypomnienie o płatności (monit) albo „Wyślij email” z karty faktury.

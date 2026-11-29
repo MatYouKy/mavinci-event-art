@@ -6,6 +6,7 @@ import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import { linkEventEmail } from '@/lib/CRM/events/eventCorrespondence';
+import { mailRelayAttachments } from '@/lib/CRM/messages/mailAttachments';
 
 /*
  * Wysyłka umowy wydarzenia e-mailem dla Maca — jak „Wyślij draft” / „Wyślij umowę” w zakładce „Umowa”
@@ -177,6 +178,8 @@ export async function sendContractEmail(ctx: NativeContext, accessToken: string,
   if (!subject) fail('Wprowadź temat wiadomości');
   if (!message.trim()) fail('Wprowadź treść wiadomości');
   const account = await senderAccount(ctx, body.accountId);
+  // Pliki z komputera i z Dysku z okna (Mac pobiera je przed wysyłką).
+  const extraAttachments = mailRelayAttachments(body.attachments);
   let scheduledAt: string | null = null;
   if (body.scheduledAt) {
     const date = new Date(String(body.scheduledAt));
@@ -211,6 +214,7 @@ export async function sendContractEmail(ctx: NativeContext, accessToken: string,
       });
     }
   }
+  attachments.push(...extraAttachments);
   const client = await eventClient(ctx, eventId);
   const html = await composeContractEmail(ctx, account.id, subject, message, client.name);
   const result = await dispatchCrmEmail({

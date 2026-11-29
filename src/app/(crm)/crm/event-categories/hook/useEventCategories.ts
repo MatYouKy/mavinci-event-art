@@ -19,6 +19,8 @@ type UpsertCategoryPayload = {
   /** Tylko po migracji cenników (kolumny istnieją) — inaczej pola nie są wysyłane. */
   default_my_company_id?: string | null;
   company_locked?: boolean;
+  /** Profil kroków realizacji (po migracji kroków-sztafety; wcześniej pole nie jest wysyłane). */
+  step_profile?: 'simple' | 'standard' | 'full';
 };
 
 type UpsertIconPayload = {
@@ -84,6 +86,8 @@ export function useEventCategories() {
 
   // Kolumny domyślnej marki istnieją dopiero po migracji 20261129100000 (wiersze kategorii mają wtedy `company_locked`).
   const supportsCategoryCompany = useMemo(() => categories.some((category) => 'company_locked' in category), [categories]);
+  // Profil kroków realizacji istnieje po migracji 20261203100000 (wiersze kategorii mają wtedy `step_profile`).
+  const supportsStepProfile = useMemo(() => categories.some((category) => 'step_profile' in category), [categories]);
 
   const fetchIcons = useCallback(async () => {
     const { data, error } = await supabase.from('custom_icons').select('*').order('name');
@@ -167,7 +171,7 @@ export function useEventCategories() {
       setIsSavingCategory(true);
 
       try {
-        const { default_my_company_id: companyId, company_locked: companyLocked, ...rest } = payload;
+        const { default_my_company_id: companyId, company_locked: companyLocked, step_profile: stepProfile, ...rest } = payload;
         const dataToSave = {
           ...rest,
           icon_id: payload.icon_id || null,
@@ -175,6 +179,7 @@ export function useEventCategories() {
           default_offer_template_category_id: payload.default_offer_template_category_id || null,
           // Marka obowiązkowa wymaga wybranej marki.
           ...(supportsCategoryCompany ? { default_my_company_id: companyId || null, company_locked: Boolean(companyId) && companyLocked === true } : {}),
+          ...(supportsStepProfile && stepProfile ? { step_profile: stepProfile } : {}),
           updated_at: new Date().toISOString(),
         };
 
@@ -195,7 +200,7 @@ export function useEventCategories() {
         setIsSavingCategory(false);
       }
     },
-    [fetchCategories, requireManagePermission, supportsCategoryCompany],
+    [fetchCategories, requireManagePermission, supportsCategoryCompany, supportsStepProfile],
   );
 
   const deleteCategory = useCallback(
@@ -283,6 +288,7 @@ export function useEventCategories() {
     offerTemplateCategories,
     companies,
     supportsCategoryCompany,
+    supportsStepProfile,
 
     // state
     isLoading,

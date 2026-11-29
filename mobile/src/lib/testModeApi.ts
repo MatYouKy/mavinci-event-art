@@ -198,6 +198,30 @@ export async function enterTestMode(employeeId: string): Promise<string> {
   return next.label;
 }
 
+/**
+ * Czynność administratora, która w trybie testowym wykonuje się naprawdę i jako on sam (`/bridge/test-mode/admin-action`,
+ * klucz zastępczy; `docs/test-mode.md` — wyjątek): przyjęcie eventu do magazynu ze wskazaniem opiekuna przygotowania.
+ * Zapis idzie na administratora, nie na oglądaną osobę. Zwraca pole `result` odpowiedzi.
+ */
+export async function testModeAdminAction<T>(body: Record<string, unknown>): Promise<T> {
+  const current = currentTestMode();
+  if (!current) throw new Error('Tryb testowy nie jest włączony.');
+  const { data: { session } } = await supabase.auth.getSession();
+  let response: Response;
+  try {
+    response = await fetch(`${TEST_MODE_CRM_URL}/bridge/test-mode/admin-action`, {
+      method: 'POST',
+      headers: headers(session?.access_token || current.token),
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Brak połączenia z serwerem CRM. Spróbuj ponownie.');
+  }
+  const data = (await response.json().catch(() => null)) as { result?: T; error?: string } | null;
+  if (!response.ok || !data || data.error) throw new Error(data?.error || `Serwer CRM nie wykonał czynności (HTTP ${response.status}).`);
+  return data.result as T;
+}
+
 let exiting: Promise<void> | null = null;
 
 /**

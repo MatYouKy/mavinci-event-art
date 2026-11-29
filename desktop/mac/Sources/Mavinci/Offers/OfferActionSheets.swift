@@ -16,6 +16,8 @@ struct OfferEmailSetup: Decodable {
     var subject: String
     var text: String
     var pdfReady: Bool
+    /// Event oferty — „Z plików eventu…” w załącznikach okna.
+    var eventId: String?
 }
 
 struct OfferLinkChoice: Decodable, Identifiable, Hashable {
@@ -88,9 +90,10 @@ extension OffersStore {
         return try await postAction(body, timeout: 120, as: Reply.self).text
     }
 
-    /// Wysyłka (albo zaplanowanie) oferty; zwraca komunikat dla pracownika i ewentualne ostrzeżenie funkcji poczty.
+    /// Wysyłka (albo zaplanowanie) oferty z PDF i dodatkowymi plikami (`attachments` — z komputera i z Dysku); zwraca komunikat
+    /// dla pracownika i ewentualne ostrzeżenie funkcji poczty.
     func emailSend(_ id: String, accountId: String, to: String, cc: String, bcc: String, subject: String, text: String,
-                   recipientName: String, scheduledAt: Date?) async throws -> (notice: String, warning: String?) {
+                   recipientName: String, scheduledAt: Date?, attachments: [AttachmentFile] = []) async throws -> (notice: String, warning: String?) {
         struct Reply: Decodable { var scheduled: Bool; var scheduledAt: String?; var warning: String? }
         var body = emailFields(id, accountId: accountId, subject: subject, text: text, recipientName: recipientName)
         body["op"] = .string("emailSend")
@@ -98,7 +101,8 @@ extension OffersStore {
         body["cc"] = .string(cc)
         body["bcc"] = .string(bcc)
         body["scheduledAt"] = scheduledAt.map { JSONValue.string(MeetingDates.iso($0)) } ?? .null
-        let reply = try await postAction(body, timeout: 120, as: Reply.self)
+        if !attachments.isEmpty { body["attachments"] = try AttachmentFile.payload(attachments) }
+        let reply = try await postAction(body, timeout: attachments.isEmpty ? 120 : 180, as: Reply.self)
         await loadDetail(id)
         Task { await sync(force: true) }
         let notice = reply.scheduled
@@ -143,6 +147,9 @@ extension OffersStore {
     @State private var previewHTML: String?
     @State private var previewLoading = false
     @State private var sending = false
+    /// Dodatkowe pliki (z komputera — także przeciągnięte na okno — i z Dysku) obok PDF oferty.
+    @State private var attachments: [AttachmentFile] = []
+    @State private var attachmentNote: String?
     /// Pole adresu z otwartą listą podpowiedzi (`RecipientField`) — wtedy ↩ i Esc obsługuje lista, nie przyciski okna.
     @State private var recipientField: String?
     @State private var problem: String?
@@ -183,6 +190,7 @@ extension OffersStore {
             .padding(16).crmBar()
         }
         .frame(minWidth: 760, idealWidth: 820, minHeight: 680, idealHeight: 780)
+        .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
             VStack(spacing: 0) {
@@ -229,6 +237,10 @@ extension OffersStore {
                                      : "Wygeneruj aktualny PDF oferty przed wysyłką.",
                       systemImage: setup.pdfReady ? "doc.richtext" : "exclamationmark.triangle")
                     .foregroundStyle(setup.pdfReady ? Color.blue : Color.orange)
+            }
+            Section("Załączniki") {
+                MailAttachmentsSection(files: $attachments, note: $attachmentNote, eventID: setup.eventId,
+                                       hint: "PDF oferty zostanie dołączony zawsze — poza limitem.")
             }
             Section("Wysyłka") {
                 Picker("Wysyłka", selection: $scheduled) { Text("Wyślij teraz").tag(false); Text("Zaplanuj wysyłkę").tag(true) }
@@ -309,11 +321,13 @@ extension OffersStore {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { problem = "Wprowadź treść wiadomości"; return }
         if accountId.isEmpty { problem = "Wybierz skrzynkę pracownika, z której ma zostać wysłana oferta"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
+        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
             let result = try await store.emailSend(offerID, accountId: accountId, to: to, cc: cc, bcc: bcc, subject: subject, text: text,
-                                                   recipientName: setup?.recipientName ?? "", scheduledAt: scheduled ? scheduledAt : nil)
+                                                   recipientName: setup?.recipientName ?? "", scheduledAt: scheduled ? scheduledAt : nil,
+                                                   attachments: attachments)
             store.workspace?.succeed(result.notice)
             if let warning = result.warning { store.workspace?.notice = warning }
             dismiss()

@@ -16,6 +16,8 @@ struct CalculationEmailDraft {
     var text: String
     var fileIDs: [String]
     var scheduledAt: Date?
+    /// Pliki z komputera (także przeciągnięte na okno) i z Dysku — wysyłane w `attachments` obok PDF i plików eventu.
+    var attachments: [AttachmentFile] = []
 }
 
 struct CalculationBackend {
@@ -80,7 +82,7 @@ struct CalculationBackend {
             sendEmail: { draft in
                 try await store.sendCalculationEmail(eventID, calculationID: draft.calculationID, accountId: draft.accountId, to: draft.to,
                                                      cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text,
-                                                     fileIDs: draft.fileIDs, scheduledAt: draft.scheduledAt)
+                                                     fileIDs: draft.fileIDs, scheduledAt: draft.scheduledAt, attachments: draft.attachments)
             },
             failure: { error, fallback in store.failureText(error, fallback) },
             owner: ["eventId": eventID],

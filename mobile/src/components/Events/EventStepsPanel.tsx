@@ -15,10 +15,14 @@ import { useIsFocused } from '@react-navigation/native';
 import { supabase } from '../../lib/supabase';
 import { useForegroundEffect } from '../../hooks/useForegroundEffect';
 import { createRefreshQueue } from '../../lib/refreshQueue';
+import { useTestMode } from '../../lib/testMode';
 import { colors, spacing, borderRadius, typography, tone } from '../../theme';
 import {
   EVENT_STEP_KIND_LABELS,
+  EVENT_STEP_PROFILE_DESCRIPTIONS,
+  EVENT_STEP_PROFILE_LABELS,
   EVENT_STEP_ROLE_LABELS,
+  EVENT_STEP_STAGE_LABELS,
   EVENT_STEP_STATUS_LABELS,
   EventStep,
   EventStepAction,
@@ -30,6 +34,7 @@ import {
   eventStepActionNeedsForm,
   eventStepAvailableActions,
   eventStepClosedLabel,
+  eventStepDeadlineEditable,
   eventStepDueLabel,
   eventStepErrorMessage,
   eventStepHistoryLabel,
@@ -44,7 +49,16 @@ import {
   isEventStepLive,
 } from '../../lib/eventSteps';
 import EventStepsHelpModal from './EventStepsHelpModal';
-import { AddEventStepModal, EventStepActionModal, EventStepActionRequest, NewEventStepInput } from './EventStepForms';
+import {
+  AddEventStepModal,
+  EventStepActionModal,
+  EventStepActionRequest,
+  NewEventStepInput,
+  StepDateField,
+  WarehouseAcceptForModal,
+  formatStepDateInput,
+  stepInputToIso,
+} from './EventStepForms';
 
 /*
  * „Kroki realizacji” wydarzenia — kto, co i do kiedy (RPC get_event_steps / update_event_step / add_event_step,
@@ -180,6 +194,7 @@ export function EventStepRow({
   link,
   now,
   style,
+  onAcceptFor,
 }: {
   step: EventStep;
   /** `${step.id}:${action}` trwającej czynności (dowolnego kroku). */
@@ -196,6 +211,8 @@ export function EventStepRow({
   now?: Date;
   /** Dodatkowy styl karty (np. siatka „Moje kroki” na tablecie — karta wypełnia wysokość wiersza). */
   style?: StyleProp<ViewStyle>;
+  /** Tylko u administratora (panel decyduje): „Przyjmij do magazynu…” ze wskazaniem opiekuna przygotowania. */
+  onAcceptFor?: (step: EventStep) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const tone = eventStepTone(step);
@@ -217,6 +234,12 @@ export function EventStepRow({
   const hasMore =
     Boolean(step.details) || step.history.length > 0 || Boolean(step.completed_at) || Boolean(step.ordered_at);
   const anyBusy = Boolean(busyKey);
+  const acceptFor = Boolean(onAcceptFor) && live;
+  const listedFrom = step.listed_from ? new Date(step.listed_from) : null;
+  const listedLater =
+    live && step.blocked_by.length === 0 && listedFrom && !Number.isNaN(listedFrom.getTime()) && listedFrom.getTime() > Date.now()
+      ? formatEventStepDate(step.listed_from)
+      : '';
 
   const rowBackground =
     step.status === 'problem'
@@ -258,6 +281,11 @@ export function EventStepRow({
       {!!quantity && <Meta icon="hash" text={`Ilość: ${quantity}`} />}
       {!!step.supplier && <Meta icon="truck" text={`Dostawca: ${step.supplier}`} />}
       {!!step.expected_at && <Meta icon="package" text={`Dostawa: ${formatEventStepDate(step.expected_at)}`} />}
+      {step.key === 'warehouse_accept' && !!step.caretaker?.name && (
+        <Meta icon="user-check" text={`Opiekun przygotowania: ${step.caretaker.name}`} />
+      )}
+      {!!step.due_overridden && live && <Meta icon="calendar" text="Termin ustawiony dla tego eventu" />}
+      {!!listedLater && <Meta icon="list" text={`W „Moje kroki” od ${listedLater}`} />}
       <View style={styles.metaRow}>
         <Feather name="user" size={13} color={colors.text.tertiary} />
         <Text style={styles.metaText}>
@@ -338,8 +366,24 @@ export function EventStepRow({
         </View>
       )}
 
-      {actions.length > 0 && (
+      {(actions.length > 0 || acceptFor) && (
         <View style={styles.actions}>
+          {acceptFor && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`Przyjmij do magazynu: ${step.title}`}
+              accessibilityHint="Przyjęcie zapisze się na Ciebie, a wskazany pracownik magazynu poprowadzi przygotowanie"
+              accessibilityState={{ disabled: anyBusy }}
+              disabled={anyBusy}
+              onPress={() => onAcceptFor?.(step)}
+              style={[styles.actionBtn, styles.actionSecondary, anyBusy && styles.actionDisabled]}
+            >
+              <View style={styles.actionInner}>
+                <Feather name="user-check" size={13} color={colors.primary.gold} />
+                <Text style={[styles.actionText, styles.actionSecondaryText]}>Przyjmij do magazynu…</Text>
+              </View>
+            </TouchableOpacity>
+          )}
           {actions.map((action) => {
             const blocked = eventStepActionBlocked(step, action);
             const busy = busyKey === `${step.id}:${action}`;
@@ -441,6 +485,10 @@ export default function EventStepsPanel({
   const [closedOpen, setClosedOpen] = useState<Record<string, boolean>>({});
   // Etapy sprzętu poza zakresem osoby (eventStepStageInScope) — tylko dla osób z prawem pomijania kroków.
   const [showOthers, setShowOthers] = useState(false);
+  // „Przyjmij do magazynu…” — administrator (karta eventu albo tryb testowy w widoku magazyniera) wskazuje opiekuna.
+  const [acceptFor, setAcceptFor] = useState<EventStep | null>(null);
+  const [notice, setNotice] = useState('');
+  const { testMode } = useTestMode();
   const readVersion = useRef(0);
   const addLock = useRef(false);
   const channelSuffix = useRef(Math.random().toString(36).slice(2, 10)).current;
@@ -456,7 +504,16 @@ export default function EventStepsPanel({
     setClosedOpen({});
     setShowOthers(false);
     setShowAllWaiting(false);
+    setAcceptFor(null);
+    setNotice('');
   }, [eventId]);
+
+  // Potwierdzenie zapisu (przyjęcie za magazyn, nowy termin) znika po kilku sekundach.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -590,6 +647,12 @@ export default function EventStepsPanel({
   const waiting = (snapshot.waiting_for || []).filter((step) => visibleStages.has(step.stage));
   const visibleWaiting = showAllWaiting ? waiting : waiting.slice(0, WAITING_PREVIEW);
   const rowError = runner.rowError;
+  // Administrator w karcie eventu (`can_accept_for`) albo w trybie testowym, gdy oglądana osoba ma rolę magazynu (zapis i tak
+  // idzie na administratora).
+  const acceptForAllowed = (step: EventStep) =>
+    step.key === 'warehouse_accept' &&
+    isEventStepLive(step) &&
+    (Boolean(step.can_accept_for) || (Boolean(testMode) && Boolean(snapshot.my_roles?.warehouse)));
 
   return (
     <View style={[styles.panel, style]}>
@@ -695,6 +758,7 @@ export default function EventStepsPanel({
                     error={rowError?.stepId === step.id ? rowError.message : null}
                     onAction={runner.start}
                     link={stepLink ? stepLink(step) : null}
+                    onAcceptFor={acceptForAllowed(step) ? setAcceptFor : undefined}
                   />
                 );
                 // Błąd czynności (np. cofnięcia) zostaje widoczny — wiersz z błędem nie zwija się.
@@ -747,6 +811,18 @@ export default function EventStepsPanel({
         </TouchableOpacity>
       )}
 
+      <EventStepDeadlines
+        snapshot={snapshot}
+        onSnapshot={(next) => applySnapshot(next)}
+        onSaved={setNotice}
+      />
+
+      {!!notice && (
+        <Text accessibilityLiveRegion="polite" style={styles.notice}>
+          {notice}
+        </Text>
+      )}
+
       {snapshot.can_add && (
         <TouchableOpacity
           accessibilityRole="button"
@@ -783,6 +859,175 @@ export default function EventStepsPanel({
         }}
       />
       <EventStepsHelpModal visible={helpOpen} onClose={() => setHelpOpen(false)} myRoles={snapshot.my_roles} />
+      <WarehouseAcceptForModal
+        eventId={acceptFor ? eventId : null}
+        testMode={Boolean(testMode)}
+        onCancel={() => setAcceptFor(null)}
+        onAccepted={(next, caretaker) => {
+          setAcceptFor(null);
+          applySnapshot(next);
+          setNotice(`Event przyjęty do magazynu. Przygotowanie prowadzi: ${caretaker}.`);
+        }}
+      />
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Terminy kroków (CRM: `EventStepDeadlines`)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * „Terminy kroków”: domyślne terminy z planu (liczone od daty eventu) i własne terminy kroków tego eventu — wcześniejsze albo
+ * późniejsze. Zmienia autor eventu, sprzedawca albo administrator (`can_set_deadlines`); RPC `set_event_step_deadline`
+ * (bez terminu — powrót do domyślnego).
+ */
+function EventStepDeadlines({
+  snapshot,
+  onSnapshot,
+  onSaved,
+}: {
+  snapshot: EventStepsSnapshot;
+  onSnapshot: (next: EventStepsSnapshot | null) => void;
+  onSaved: (message: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const lock = useRef(false);
+
+  const steps = (snapshot.steps || []).filter(eventStepDeadlineEditable);
+  if (!snapshot.can_set_deadlines || steps.length === 0) return null;
+  const overridden = steps.filter((step) => step.due_overridden).length;
+  const profile = snapshot.step_profile;
+
+  const currentText = (step: EventStep) => {
+    const due = step.due_at ? new Date(step.due_at) : null;
+    return due && !Number.isNaN(due.getTime()) ? formatStepDateInput(due, true) : '';
+  };
+
+  const save = async (step: EventStep, dueAt: string | null) => {
+    if (lock.current) return;
+    lock.current = true;
+    setSaving(step.key);
+    setFailure(null);
+    try {
+      const { data, error } = await supabase.rpc('set_event_step_deadline', {
+        p_event_id: snapshot.event_id,
+        p_step_key: step.key,
+        p_due_at: dueAt,
+      });
+      if (error) throw error;
+      setDrafts((current) => {
+        const next = { ...current };
+        delete next[step.key];
+        return next;
+      });
+      onSnapshot(data && Array.isArray((data as EventStepsSnapshot).steps) ? (data as EventStepsSnapshot) : null);
+      onSaved(dueAt ? `Nowy termin: ${formatEventStepDate(dueAt)}.` : 'Przywrócono domyślny termin kroku.');
+    } catch (cause) {
+      setFailure({ key: step.key, message: eventStepErrorMessage(cause) });
+    } finally {
+      lock.current = false;
+      setSaving(null);
+    }
+  };
+
+  return (
+    <View style={styles.deadlines}>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((value) => !value)}
+        style={styles.stageHeader}
+      >
+        <Feather name="calendar" size={15} color={colors.primary.gold} />
+        <Text style={styles.stageTitle}>Terminy kroków</Text>
+        <Text style={styles.stageProgress}>{overridden > 0 ? `Własne: ${overridden}` : 'Domyślne'}</Text>
+        <Feather name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.text.secondary} />
+      </TouchableOpacity>
+      {open && (
+        <>
+          <Text style={styles.deadlinesInfo}>
+            Terminy liczą się od daty eventu. Możesz ustawić własny termin kroku dla tego eventu — wcześniejszy albo późniejszy.
+            Przypomnienie przychodzi dopiero po terminie.
+            {profile ? ` Profil kroków kategorii: ${EVENT_STEP_PROFILE_LABELS[profile]} — ${EVENT_STEP_PROFILE_DESCRIPTIONS[profile]}` : ''}
+          </Text>
+          {steps.map((step) => {
+            const value = drafts[step.key] ?? currentText(step);
+            const dirty = drafts[step.key] !== undefined && drafts[step.key] !== currentText(step);
+            const busy = saving === step.key;
+            return (
+              <View key={step.id} style={styles.deadlineRow}>
+                <Text style={styles.waitingStep}>{step.title}</Text>
+                <Text style={styles.waitingMeta}>
+                  {EVENT_STEP_STAGE_LABELS[step.stage]} · {eventStepOwnerLabel(step)}
+                  {step.default_due_at ? ` · domyślnie ${formatEventStepDate(step.default_due_at)}` : ''}
+                  {step.due_overridden ? ' · własny termin' : ''}
+                </Text>
+                <StepDateField
+                  label={`Termin: ${step.title}`}
+                  value={value}
+                  withTime
+                  disabled={saving !== null}
+                  onChange={(text) => {
+                    setDrafts((current) => ({ ...current, [step.key]: text }));
+                    setFailure(null);
+                  }}
+                />
+                <View style={styles.actions}>
+                  {dirty && (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: saving !== null, busy }}
+                      disabled={saving !== null}
+                      onPress={() => {
+                        const iso = stepInputToIso(value);
+                        if (!iso) {
+                          setFailure({ key: step.key, message: 'Podaj termin w formacie DD.MM.RRRR GG:MM (np. 12.11.2026 10:00).' });
+                          return;
+                        }
+                        void save(step, iso);
+                      }}
+                      style={[styles.actionBtn, styles.actionPrimary, saving !== null && !busy && styles.actionDisabled]}
+                    >
+                      {busy ? (
+                        <ActivityIndicator size="small" color={colors.background.primary} />
+                      ) : (
+                        <Text style={[styles.actionText, styles.actionPrimaryText]}>Zapisz termin</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                  {!dirty && step.due_overridden && (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: saving !== null, busy }}
+                      disabled={saving !== null}
+                      onPress={() => void save(step, null)}
+                      style={[styles.actionBtn, styles.actionSecondary, saving !== null && !busy && styles.actionDisabled]}
+                    >
+                      {busy ? (
+                        <ActivityIndicator size="small" color={colors.primary.gold} />
+                      ) : (
+                        <View style={styles.actionInner}>
+                          <Feather name="rotate-ccw" size={13} color={colors.primary.gold} />
+                          <Text style={[styles.actionText, styles.actionSecondaryText]}>Przywróć domyślny</Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {failure?.key === step.key && (
+                  <Text accessibilityRole="alert" style={styles.rowError}>
+                    {failure.message}
+                  </Text>
+                )}
+              </View>
+            );
+          })}
+        </>
+      )}
     </View>
   );
 }
@@ -885,4 +1130,18 @@ const styles = StyleSheet.create({
   addText: { color: colors.primary.gold, fontWeight: typography.fontWeights.semibold },
   loadError: { color: ERROR_TEXT, marginTop: spacing.sm },
   refreshLink: { color: colors.primary.gold, paddingVertical: 8 },
+  notice: { color: tone('#4ade80'), marginTop: spacing.md, fontSize: typography.fontSizes.sm },
+  deadlines: {
+    marginTop: spacing.md,
+    padding: 12,
+    borderRadius: borderRadius.md,
+    backgroundColor: colors.background.tertiary,
+  },
+  deadlinesInfo: { color: colors.text.secondary, fontSize: typography.fontSizes.xs, lineHeight: 17, marginTop: spacing.sm },
+  deadlineRow: {
+    marginTop: spacing.md,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.background.secondary,
+  },
 });

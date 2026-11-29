@@ -60,6 +60,8 @@ import {
 import { configureModular } from '@/lib/native/modularConfigurator';
 import {
   buildOfferRecommendation,
+  moveOfferItemToRecommendations,
+  moveRecommendationToItems,
   offerRecommendations,
   previewOfferRecommendation,
   saveOfferRecommendations,
@@ -83,7 +85,9 @@ export const maxDuration = 300;
  * kalkulator trasy i paliwa logistyki (`src/lib/native/offerTravel.ts`): GET op=travel&id=…&action=destination|search|route|fuel;
  * POST op=requirementsSave | packagesSave; propozycje dodatkowe (`src/lib/native/offerRecommendations.ts`): GET
  * op=recommendations&id=… (katalog do propozycji: op=itemCatalog&mode=recommendation&exclude=…); POST op=recommendationBuild |
- * recommendationPreview | recommendationsSave; dokumenty: GET op=pdf&id=…&language=pl|en; POST op=pdfDelete | english (angielska
+ * recommendationPreview | recommendationsSave | itemToRecommendation {id, itemId} („Przenieś do proponowanych”) |
+ * recommendationToItem {id, recommendationId} („Przenieś do głównej listy”; obie także z CRM, `x-mavinci-client: web`);
+ * dokumenty: GET op=pdf&id=…&language=pl|en; POST op=pdfDelete | english (angielska
  * treść oferty, `translate-offer`). Sam PDF generuje `/bridge/offers/generate-pdf` (postęp w strumieniu, jak w CRM).
  * Czynności (`src/lib/native/offerActions.ts`): GET op=emailSetup&id=… | linkChoices&id=…&kind=event|inquiry&search=… |
  * eventSetup&id=…; POST op=emailPreview | emailAI | emailSend | link | draftRevision | eventCreate. Akceptacja z wydarzeniem
@@ -150,8 +154,9 @@ export async function POST(request: Request) {
   if (!offersAccess(ctx).canView) return failure('Nie masz dostępu do ofert.', 403);
   let body: Record<string, any>;
   try {
-    // Grafika hero oferty (do 12 MB w base64); pozostałe operacje to krótkie formularze.
-    body = await readJson(request, 18_000_000);
+    // Grafika hero oferty (do 12 MB w base64) i załączniki wysyłki oferty z komputera i z Dysku (do 20 MB w base64 —
+    // `MAIL_ATTACHMENT_LIMITS`); pozostałe operacje to krótkie formularze.
+    body = await readJson(request, 36 * 1024 * 1024);
   } catch {
     return failure('Nieprawidłowe dane.');
   }
@@ -183,6 +188,8 @@ export async function POST(request: Request) {
       case 'recommendationBuild': return nativeJson(await buildOfferRecommendation(ctx, body));
       case 'recommendationPreview': return nativeJson(await previewOfferRecommendation(ctx, body));
       case 'recommendationsSave': return nativeJson(await saveOfferRecommendations(ctx, body));
+      case 'itemToRecommendation': return nativeJson(await moveOfferItemToRecommendations(ctx, body));
+      case 'recommendationToItem': return nativeJson(await moveRecommendationToItems(ctx, body));
       case 'emailPreview': return nativeJson(await offerEmailPreview(ctx, body));
       case 'emailAI': return nativeJson(await redactOfferEmail(ctx, body));
       case 'emailSend': {

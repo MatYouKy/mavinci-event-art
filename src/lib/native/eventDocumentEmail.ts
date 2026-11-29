@@ -6,6 +6,7 @@ import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import { linkEventEmail } from '@/lib/CRM/events/eventCorrespondence';
+import { mailRelayAttachments } from '@/lib/CRM/messages/mailAttachments';
 import {
   EVENT_DOCUMENT_ATTACHMENTS_LIMIT,
   EVENT_DOCUMENT_EMAIL,
@@ -128,6 +129,8 @@ export async function sendEventDocumentEmail(ctx: NativeContext, accessToken: st
   if (!subject) fail('Wprowadź temat wiadomości');
   if (!message.trim()) fail('Wprowadź treść wiadomości');
   const account = await senderAccount(ctx, body.accountId);
+  // Pliki z komputera i z Dysku z okna (Mac pobiera je przed wysyłką) — poza limitem plików eventu.
+  const extraAttachments = mailRelayAttachments(body.attachments);
   let scheduledAt: string | null = null;
   if (body.scheduledAt) {
     const date = new Date(String(body.scheduledAt));
@@ -157,6 +160,7 @@ export async function sendEventDocumentEmail(ctx: NativeContext, accessToken: st
       contentDisposition: 'attachment',
     });
   }
+  attachments.push(...extraAttachments);
   const html = await composeEventEmail(ctx, account.id, subject, message, context.recipientName);
   const result = await dispatchCrmEmail({
     accessToken,

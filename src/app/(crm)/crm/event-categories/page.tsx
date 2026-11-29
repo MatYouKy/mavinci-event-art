@@ -7,6 +7,11 @@ import { ICustomIcon, IEventCategory } from './types';
 import { useEventCategories } from './hook/useEventCategories';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useDialog } from '@/contexts/DialogContext';
+import {
+  EVENT_STEP_PROFILE_DESCRIPTIONS,
+  EVENT_STEP_PROFILE_LABELS,
+  type EventStepProfile,
+} from '@/lib/events/steps/eventSteps';
 
 export default function EventCategoriesPage() {
   const {
@@ -17,6 +22,7 @@ export default function EventCategoriesPage() {
     offerTemplateCategories,
     companies,
     supportsCategoryCompany,
+    supportsStepProfile,
     deleteCategory,
     deleteIcon,
     upsertIcon,
@@ -41,6 +47,7 @@ export default function EventCategoriesPage() {
     default_offer_template_category_id: '',
     default_my_company_id: '',
     company_locked: false,
+    step_profile: 'standard' as EventStepProfile,
   });
   const [iconFormData, setIconFormData] = useState<ICustomIcon>({
     name: '',
@@ -62,6 +69,7 @@ export default function EventCategoriesPage() {
           (editingCategory as any).default_offer_template_category_id || '',
         default_my_company_id: editingCategory.default_my_company_id || '',
         company_locked: editingCategory.company_locked === true,
+        step_profile: editingCategory.step_profile ?? 'standard',
       });
     }
   }, [editingCategory]);
@@ -80,6 +88,7 @@ export default function EventCategoriesPage() {
           (category as any).default_offer_template_category_id || '',
         default_my_company_id: category.default_my_company_id || '',
         company_locked: category.company_locked === true,
+        step_profile: category.step_profile ?? 'standard',
       });
     } else {
       setEditingCategory(null);
@@ -93,6 +102,7 @@ export default function EventCategoriesPage() {
         default_offer_template_category_id: '',
         default_my_company_id: '',
         company_locked: false,
+        step_profile: 'standard',
       });
     }
     setShowModal(true);
@@ -111,6 +121,7 @@ export default function EventCategoriesPage() {
       default_offer_template_category_id: '',
       default_my_company_id: '',
       company_locked: false,
+      step_profile: 'standard',
     });
   };
 
@@ -158,6 +169,7 @@ export default function EventCategoriesPage() {
           default_offer_template_category_id: formData.default_offer_template_category_id || null,
           default_my_company_id: formData.default_my_company_id || null,
           company_locked: formData.company_locked,
+          step_profile: formData.step_profile,
         },
         editingCategory?.id ?? null,
       );
@@ -561,6 +573,29 @@ export default function EventCategoriesPage() {
                       ))}
                     </select>
                   </div>
+
+                  {supportsStepProfile && (
+                    <div>
+                      <label htmlFor="step_profile" className="mb-2 block text-sm font-medium text-[var(--brand-platinum)]/80">
+                        Kroki realizacji
+                      </label>
+                      <select
+                        id="step_profile"
+                        value={formData.step_profile}
+                        onChange={(e) => setFormData({ ...formData, step_profile: e.target.value as EventStepProfile })}
+                        className="w-full rounded-lg border border-[var(--app-field-border)] bg-[var(--brand-burgundy-900)] px-4 py-2 text-white outline-none focus:border-[var(--app-field-border-focus)]"
+                      >
+                        {(Object.keys(EVENT_STEP_PROFILE_LABELS) as EventStepProfile[]).map((profile) => (
+                          <option key={profile} value={profile}>
+                            {EVENT_STEP_PROFILE_LABELS[profile]}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-[var(--brand-platinum)]/55">
+                        {EVENT_STEP_PROFILE_DESCRIPTIONS[formData.step_profile]} Zmiana przelicza kroki eventów tej kategorii.
+                      </p>
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-3">
                     <input

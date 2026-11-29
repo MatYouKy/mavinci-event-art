@@ -348,3 +348,139 @@ import SwiftUI
         }
     }
 }
+
+/// „Przyjmij do magazynu” (`WarehouseAcceptForDialog`): administrator w wyjątkowej sytuacji (urlop, choroba magazynu) przyjmuje
+/// event i wskazuje opiekuna przygotowania. Przyjęcie zapisuje się na administratora („Przyjął: …”), opiekun prowadzi dalsze kroki
+/// magazynu. Karta eventu — RPC `get_warehouse_intake_candidates` / `accept_warehouse_event_for`; tryb testowy (widok magazyniera) —
+/// przez serwer CRM (`/bridge/test-mode/admin-action`), też jako administrator i bez śladu wejścia w widok tej osoby.
+@MainActor struct WarehouseAcceptForSheet: View {
+    struct Candidate: Decodable, Identifiable, Hashable { let id: String; let name: String?; let intake: Bool? }
+
+    @ObservedObject var store: EventCardStore
+    let eventID: String
+    let testMode: Bool
+    @EnvironmentObject private var workspace: Workspace
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.crmTheme) private var theme
+    @State private var candidates: [Candidate]?
+    @State private var selected: String?
+    @State private var loadError: String?
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Przyjmij do magazynu").font(.title3.weight(.light))
+                Text("Przyjęcie zapisze się na Ciebie. Wskazany pracownik magazynu zostanie opiekunem przygotowania — poprowadzi dalsze kroki magazynu i dostanie powiadomienie.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let loadError {
+                message(loadError, tone: CrmTheme.rgb(0xef4444), foreground: CrmTheme.rgb(0xfecaca))
+            } else if let candidates {
+                if candidates.isEmpty {
+                    message("Nikt nie może poprowadzić przygotowania tego eventu. Nadaj uprawnienie „Przyjmowanie eventów w magazynie” w karcie pracownika magazynu.",
+                            tone: CrmTheme.rgb(0xfbbf24), foreground: CrmTheme.rgb(0xfde68a))
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Opiekun przygotowania").font(.callout).foregroundStyle(.secondary)
+                        Picker("Opiekun przygotowania", selection: $selected) {
+                            ForEach(candidates) { candidate in
+                                Text(label(candidate)).tag(Optional(candidate.id))
+                            }
+                        }
+                        .pickerStyle(.radioGroup).labelsHidden()
+                        .disabled(busy)
+                        .onChange(of: selected) { error = nil }
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Wczytywanie pracowników magazynu…").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if let error { message(error, tone: CrmTheme.rgb(0xef4444), foreground: CrmTheme.rgb(0xfecaca)) }
+            HStack {
+                Spacer()
+                Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+                Button(busy ? "Zapisywanie…" : "Przyjmij do magazynu") { Task { await submit() } }
+                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(theme.accent)
+                    .disabled(busy || (candidates?.isEmpty ?? true))
+            }
+        }
+        .padding(20).frame(width: 480)
+        .task { await load() }
+    }
+
+    private static func name(_ candidate: Candidate) -> String {
+        candidate.name?.trimmingCharacters(in: .whitespaces).nonEmpty ?? "Pracownik magazynu"
+    }
+    private func label(_ candidate: Candidate) -> String {
+        candidate.intake == false ? "\(Self.name(candidate)) — zarządzanie magazynem" : Self.name(candidate)
+    }
+
+    private func message(_ text: String, tone: Color, foreground: Color) -> some View {
+        Text(text).font(.callout).foregroundStyle(foreground).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
+            .background(tone.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private static func failureText(_ error: Error, fallback: String) -> String {
+        if error is URLError { return "Brak połączenia. Spróbuj ponownie za chwilę." }
+        if let failure = error as? NativeFailure, !failure.message.isEmpty { return failure.message }
+        return fallback
+    }
+
+    private func load() async {
+        guard candidates == nil else { return }
+        do {
+            let value: JSONValue
+            if testMode {
+                value = try await workspace.testModeAdminAction(["op": .string("warehouseCandidates"), "eventId": .string(eventID)])
+            } else {
+                let data = try await store.rpc("get_warehouse_intake_candidates", ["p_event_id": .string(eventID)])
+                value = try JSONDecoder().decode(JSONValue.self, from: data)
+            }
+            let list = (try? JSONDecoder().decode([Candidate].self, from: JSONEncoder().encode(value))) ?? []
+            candidates = list
+            if list.count == 1 { selected = list[0].id }
+        } catch {
+            loadError = Self.failureText(error, fallback: "Nie udało się wczytać pracowników magazynu.")
+        }
+    }
+
+    private func submit() async {
+        guard !busy else { return }
+        guard let caretaker = selected else { error = "Wybierz pracownika magazynu, który poprowadzi przygotowanie."; return }
+        let name = candidates?.first { $0.id == caretaker }.map(Self.name) ?? "wskazany pracownik"
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            if testMode {
+                _ = try await workspace.withPending("Zapisywanie…") {
+                    try await workspace.testModeAdminAction([
+                        "op": .string("warehouseAcceptFor"), "eventId": .string(eventID), "caretakerId": .string(caretaker),
+                    ])
+                }
+                await store.loadOverview(eventID)
+            } else {
+                let data = try await workspace.withPending("Zapisywanie…") {
+                    try await store.rpc("accept_warehouse_event_for", ["p_event_id": .string(eventID), "p_caretaker_id": .string(caretaker)])
+                }
+                if let snapshot = try? JSONDecoder().decode(EventStepsSnapshot.self, from: data), !snapshot.steps.isEmpty {
+                    store.applySteps(eventID, snapshot)
+                } else {
+                    await store.loadOverview(eventID)
+                }
+            }
+            // Zapis naprawdę (także w trybie testowym — na administratora), więc zwykły komunikat zamiast „zapis wycofany”.
+            workspace.snack = Snack(kind: .success, text: "Event przyjęty do magazynu. Przygotowanie prowadzi: \(name).")
+            Task { await workspace.events.sync(force: true) }
+            dismiss()
+        } catch {
+            self.error = Self.failureText(error, fallback: "Nie udało się przyjąć eventu do magazynu.")
+        }
+    }
+}

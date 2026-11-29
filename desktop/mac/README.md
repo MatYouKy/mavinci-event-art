@@ -212,7 +212,8 @@ w `MavinciApp`); `dismiss()` w formularzu zamyka okno. Okno przywrócone po pono
 Okno wiadomości (`ComposeSheet` w `Messages/MessageSheets.swift`): u góry nadawca, adresy i temat, niżej treść, a w odpowiedzi pod
 treścią **cała wiadomość, na którą odpowiadasz** (z jej wcześniejszą korespondencją — jak w Thunderbirdzie; podział przesuwany).
 Cytat do wysyłanej wiadomości dołącza serwer, jak dotąd. **Przeciąganie plików**: pliki upuszczone w oknie — także na treść
-— trafiają do załączników (foldery są pomijane z informacją).
+— trafiają do załączników (foldery są pomijane z informacją); „Z Dysku…” dołącza pliki z Dysku (zob. „Okna wysyłki: załączniki
+z komputera i z Dysku”).
 
 **Treść z formatowaniem jak w Thunderbirdzie** (`Messages/MailRichEditor.swift`): edytor HTML w WebKit (skrypt edytora w osobnym
 świecie skryptów, treść i stopka nie uruchamiają własnych) z paskiem: pogrubienie, kursywa, podkreślenie (⌘B, ⌘I, ⌘U), przekreślenie,
@@ -348,6 +349,27 @@ W oknie „Nowe zadanie” / „Edytuj zadanie” sekcja „Załączniki” ma s
 w `Tasks/TaskEditorSheet.swift`): pliki z Findera upuszczone na strefę (podświetla się przy przeciąganiu) trafiają na listę
 załączników, jak z „Dodaj pliki”; foldery są pomijane z informacją, ten sam plik nie dodaje się dwa razy. Pliki przesyłają się
 po zapisaniu zadania (jak dotąd). W CRM ta sama strefa — `TaskAttachmentDropzone` w formularzu zadania.
+
+## Okna wysyłki: załączniki z komputera i z Dysku
+
+Każde okno wysyłki — oferta, umowa (i draft), agenda i Karta Weselna, kalkulacja (eventu i zapytania), faktura i przypomnienie
+o płatności, wiadomość z korespondencji eventu, wiadomość z zapytania, nowa wiadomość / odpowiedź / przekazanie — ma sekcję
+„Załączniki” (`MailAttachmentsSection` w `Messages/MailAttachments.swift`): „Z komputera…”, „Z plików eventu…” (gdy okno dotyczy
+eventu: oferta eventu, faktura eventu, korespondencja eventu, zapytanie z eventem) i „Z Dysku…”, lista plików z rozmiarami
+i usuwaniem. **Przeciągnięcie plików z Findera na całe okno** (`.mailAttachmentDrop`) dodaje je do załączników — z widoczną
+strefą „Upuść, aby dołączyć pliki do wiadomości”; foldery są pomijane z informacją, ten sam plik nie dodaje się dwa razy.
+Limit: 20 plików i łącznie 20 MB (dokument okna — PDF oferty, umowy, faktury, kalkulacji, agendy — i zaznaczone pliki eventu są
+poza limitem); przekroczenie blokuje wysyłkę z komunikatem.
+
+„Dodaj z Dysku” (`MailDrivePickerSheet`): na górze „Pliki tego eventu” (okno eventu), dalej działy Dysku, do których pracownik ma
+dostęp — Eventy (lata → eventy → foldery eventu), Materiały (firmy → foldery), Oferty, Kalkulacje, Umowy, Magazyn, Pracownicy,
+Finanse (bez instalatorów aplikacji); ścieżka u góry, zaznaczanie plików w kilku folderach, „Dołącz (N)” pobiera pliki (z postępem)
+do folderu tymczasowego i dołącza je jak pliki z komputera. Serwer: `GET /bridge/native/v1/mail-attachments?op=browse&node=&event=`
+i `?op=link&id=` (podpisany adres na chwilę; `src/lib/native/mailAttachments.ts`) — te same uprawnienia co Dysk, Pliki eventu
+i Materiały w CRM. Pliki idą do serwera CRM w treści wysyłki (`attachments`: nazwa, base64, typ — `mailRelayAttachments`
+w `src/lib/CRM/messages/mailAttachments.ts`) i dalej do funkcji poczty razem z dokumentem okna. Oferta: funkcja
+`send-offer-email` przyjmuje dodatkowe pliki od tej wersji — przed jej wdrożeniem oferta wychodzi bez nich z ostrzeżeniem.
+CRM — to samo: `EmailAttachmentsField` i `MailDrivePicker` w `UnifiedEmailComposer` (przeciąganie na całe okno wiadomości).
 
 ## Nowa wiadomość: podpowiedzi adresatów („Do”, „DW”, „UDW”)
 
@@ -724,6 +746,9 @@ dostępu i liczbą uprawnień, „Wejdź jako”, dziennik wejść; sprzedawców
 - Sesja administratora zostaje w pęku kluczy (sesja testowa tylko w pamięci — `HTTPBackend(ephemeral:)`), jego kopie danych
   na dysku i Finder bez zmian. Wyjście (`Workspace.exitTestMode`): sesja zakończona na serwerze (`/bridge/test-mode/exit`),
   kopie danych oglądanej osoby usunięte z dysku i z pęku kluczy (`TestModeStorage.purge`), powrót administratora.
+- Wyjątek — **przyjęcie eventu do magazynu**: w widoku pracownika magazynu w krokach eventu „Przyjmij do magazynu…” (wybór
+  opiekuna przygotowania) wykonuje się naprawdę i zapisuje na administratora („Przyjął: …”), bez śladu wejścia w widok tej
+  osoby — `POST /bridge/test-mode/admin-action` kluczem zastępczym (`TestModeAPI.adminAction`, `Workspace.testModeAdminAction`).
 - Jedna sesja testowa administratora naraz — wejście na Macu kończy tryb testowy w przeglądarce i odwrotnie. Strony CRM bez
   ekranu natywnego otwierają się w przeglądarce w widoku administratora (tam — tryb testowy przeglądarki).
 
@@ -1529,7 +1554,7 @@ Kolejne sekcje menu CRM działają na Macu bez przeglądarki — te same tabele,
 
 Od 0.18 na Macu natywnie działają także umowa wydarzenia, nowe wydarzenie i jego edycja, ustalenia sprzedawcy z kreatorem przygotowań, kalkulator trasy w logistyce oferty, karta zapytania, a wcześniej (bez opisu w tym pliku) — Oferty, Produkty, Szablony ofert i Broszury. Te same funkcje bazy, reguły i uprawnienia co w CRM; zapis z kontrolą wersji tam, gdzie ma ją CRM.
 
-**Oferty** — lista z kopii na dysku i strona oferty: informacje podstawowe, założenia (z „Zaproponuj z AI”), rabat całej oferty, kolejność pozycji (przeciąganie), dodawanie i edycja pozycji z cenami wariantów, pakiety (sprzęt, obsada i koszty realizacji, ceny tylko w tej ofercie), konfigurator sceny i LED, wymagania techniczne, propozycje dodatkowe, logistyka (kwota ręczna albo kalkulator szacunkowy; wiersz „Paliwo” z kalkulatorem trasy: miejsce startu, cel z wydarzenia / oferty albo z katalogu lokalizacji, trasa Google Maps tam i z powrotem, średnia cena paliwa AutoCentrum albo ręczna, spalanie), PDF PL / EN z postępem i podglądem w oknie aplikacji, wysyłka e-mailem (skrzynki, podgląd, „Redaguj AI”, planowanie), powiązanie z wydarzeniem lub zapytaniem, aktualizacja zaakceptowanej oferty, rezerwacja sprzętu i akceptacja (także bez rezerwacji), kreator „Nowa oferta” z gotowością produktów. **Szablony ofert** — kategorie, kreator wyglądu, tła PDF, pola danych i tabela wyceny.
+**Oferty** — lista z kopii na dysku i strona oferty: informacje podstawowe, założenia (z „Zaproponuj z AI”), rabat całej oferty, kolejność pozycji (przeciąganie), dodawanie i edycja pozycji z cenami wariantów, pakiety (sprzęt, obsada i koszty realizacji, ceny tylko w tej ofercie), konfigurator sceny i LED, wymagania techniczne, propozycje dodatkowe (przenoszenie w obie strony: „Przenieś do proponowanych…” w menu pozycji, „Przenieś do głównej listy…” w menu propozycji — ilość, konfiguracja i cena przechodzą razem z produktem), logistyka (kwota ręczna albo kalkulator szacunkowy; wiersz „Paliwo” z kalkulatorem trasy: miejsce startu, cel z wydarzenia / oferty albo z katalogu lokalizacji, trasa Google Maps tam i z powrotem, średnia cena paliwa AutoCentrum albo ręczna, spalanie), PDF PL / EN z postępem i podglądem w oknie aplikacji, wysyłka e-mailem (skrzynki, podgląd, „Redaguj AI”, planowanie), powiązanie z wydarzeniem lub zapytaniem, aktualizacja zaakceptowanej oferty, rezerwacja sprzętu i akceptacja (także bez rezerwacji), kreator „Nowa oferta” z gotowością produktów. **Szablony ofert** — kategorie, kreator wyglądu, tła PDF, pola danych i tabela wyceny.
 
 **Produkty** — karta produktu z kolumną boczną gotowości: warianty, przygotowanie i zamówienia, wymagania, powiązane usługi, dodatki, pakiety sprzedaży, sprzęt i obsada, wersja angielska, kadrowanie zdjęć w PDF, opisy AI. **Broszury** — lista, edytor ze Studiem stron, podgląd i PDF, wysyłka mailem z historią, demo i statystyki, broszury w karcie klienta.
 
@@ -1739,3 +1764,18 @@ Serwer: `/bridge/native/v1/finance/bank` (`src/lib/native/financeBank.ts`) — `
 2. „Skanuj pierwszą stronę”, potem **„Dodaj stronę”** dla kolejnych (z podajnika kilka stron naraz). Strony jako miniatury: podgląd (dwuklik), przestawienie, usunięcie. **„Zakończ — połącz w PDF”** łączy je w kolejności z listy (PDFKit, JPEG ~72%, wymiar strony z rozdzielczości skanu). Przy limicie (umowy: 20 MB) „Zakończ” jest zablokowane z podpowiedzią (niższa jakość albo skala szarości).
 3. Zamknięcie z niepołączonymi stronami pyta o potwierdzenie; strony leżą w katalogu tymczasowym do zamknięcia okna. W czasie skanu okno pokazuje postęp z przyciskiem **„Przerwij skanowanie”** (przerwane zadanie eSCL jest usuwane ze skanera).
 4. Użycie: umowy stałe (formularz i „Pliki umowy”) oraz **Mavinci → „Skanuj dokument do PDF…”** — PDF zapisany w wybranym miejscu (domyślnie Pobrane).
+
+## Aktualizacja — Kroki realizacji „sztafeta” (terminy od daty eventu, przyjęcie w magazynie, profile kroków)
+
+Zasady w bazie (migracja `20261203100000_event_steps_relay.sql`, opis: `docs/mobile-parity.md`, u255) — Mac pokazuje to samo co CRM:
+1. **Terminy kroków** (pasek boczny Przeglądu, w panelu kroków realizacji — `EventStepDeadlinesSection`): autor eventu, sprzedawca
+   albo administrator widzi kroki z planu z domyślnym terminem (od daty eventu) i może ustawić własny termin kroku dla tego eventu
+   (wybór daty i godziny, **Zapisz termin**, **Przywróć domyślny**) — RPC `set_event_step_deadline`; zmiana trafia do historii kroku.
+2. **Przyjmij do magazynu…** (`WarehouseAcceptForSheet`): administrator w karcie eventu (`can_accept_for`) albo w trybie testowym
+   w widoku magazyniera — wybór opiekuna przygotowania (pracownicy z uprawnieniem „Przyjmowanie eventów w magazynie”, a dopóki
+   nikt go nie ma — z zarządzaniem magazynem); przyjęcie zapisuje się na administratora — RPC `get_warehouse_intake_candidates`,
+   `accept_warehouse_event_for`, w trybie testowym `/bridge/test-mode/admin-action`.
+3. Wiersz kroku: **Opiekun przygotowania**, „Termin ustawiony dla tego eventu”, „W „Moje kroki” od …”; historia — „wygasło po dacie
+   eventu”, „zmieniono termin”.
+4. **Kategorie wydarzeń** → edycja kategorii: **Kroki realizacji** — Prosty / Standard / Pełny z opisem (zmiana przelicza kroki
+   eventów kategorii); serwer `/bridge/native/v1/event-categories` (`stepProfile`, `supportsStepProfile`).

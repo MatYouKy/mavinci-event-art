@@ -4,6 +4,8 @@ import SwiftUI
 // cenami, poza wyceną i rezerwacją sprzętu. Jak pozycje oferty: „Dodaj produkt”, kolejność, układ w PDF, edycja i usuwanie
 // zapisują się od razu (`save_offer_recommendations` ze sprawdzeniem, że nikt w międzyczasie nie zmienił propozycji).
 // Propozycje z konfiguratorem (scena, LED) zmienia się w oknie edycji panelem konfiguratora (`ModularConfigurator.swift`).
+// „Przenieś do głównej listy…” — propozycja staje się pozycją oferty z ilością, konfiguracją i ceną z propozycji
+// (`op=recommendationToItem`; kierunek odwrotny — „Przenieś do proponowanych…” w menu pozycji oferty).
 
 @MainActor struct OfferRecommendationsCard: View {
     @ObservedObject var store: OffersStore
@@ -16,6 +18,8 @@ import SwiftUI
     @State private var adding = false
     @State private var editItem: OfferRecommendationView?
     @State private var deleting: OfferRecommendationView?
+    /// „Przenieś do głównej listy” — propozycja czekająca na potwierdzenie.
+    @State private var movingToMain: OfferRecommendationView?
     @State private var dropTarget: String?
 
     private var reloadKey: String {
@@ -79,6 +83,17 @@ import SwiftUI
         } message: {
             Text("„\(deleting?.name ?? "")” zniknie z sekcji propozycji w ofercie.")
         }
+        .confirmationDialog("Przenieść produkt do głównej listy?",
+                            isPresented: Binding(get: { movingToMain != nil }, set: { if !$0 { movingToMain = nil } }),
+                            titleVisibility: .visible) {
+            Button("Przenieś do głównej listy") {
+                if let moved = movingToMain { Task { await moveToMain(moved) } }
+                movingToMain = nil
+            }
+            Button("Anuluj", role: .cancel) { movingToMain = nil }
+        } message: {
+            Text("„\(movingToMain?.name ?? "")” trafi do wyceny oferty z ilością, konfiguracją i ceną z propozycji i zniknie z sekcji propozycji.")
+        }
     }
 
     private func row(_ item: OfferRecommendationView, index: Int) -> some View {
@@ -118,6 +133,8 @@ import SwiftUI
                     if mayEdit {
                         Divider()
                         Button { editItem = item } label: { Label("Edytuj", systemImage: "pencil") }.disabled(!canEdit)
+                        Button { movingToMain = item } label: { Label("Przenieś do głównej listy…", systemImage: "text.badge.plus") }
+                            .disabled(!canEdit)
                         Button { move(index, index - 1) } label: { Label("Przenieś wyżej", systemImage: "arrow.up") }.disabled(!canEdit || index == 0)
                         Button { move(index, index + 1) } label: { Label("Przenieś niżej", systemImage: "arrow.down") }
                             .disabled(!canEdit || index == items.count - 1)
@@ -173,6 +190,17 @@ import SwiftUI
 
     private func report(_ problem: String?) {
         if let problem { state.error = problem }
+    }
+
+    /// „Przenieś do głównej listy” (jak w CRM): serwer zapisuje pozycję z wyceną z propozycji i usuwa propozycję w jednej
+    /// transakcji; strona oferty dostaje odświeżone pozycje, a karta — świeżą listę propozycji (także po błędzie).
+    private func moveToMain(_ item: OfferRecommendationView) async {
+        guard canEdit else { return }
+        saving = true
+        await store.change(detail.offer.id, "recommendationToItem", ["recommendationId": .string(item.id)],
+                           pending: "Przenoszenie do głównej listy…", success: "„\(item.name)” jest teraz w głównej liście oferty")
+        saving = false
+        await load()
     }
 
     // MARK: Wczytanie i zapis

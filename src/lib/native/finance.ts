@@ -11,6 +11,7 @@ import { getInvoicePartyDataCorrection } from '@/lib/invoices/partyDataCorrectio
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import { linkDocumentEmailToEvent } from '@/lib/CRM/events/eventCorrespondence';
+import { mailRelayAttachments } from '@/lib/CRM/messages/mailAttachments';
 import { handleKsefUpoRequest } from '@/app/bridge/ksef/upoRequests';
 
 /*
@@ -647,6 +648,8 @@ export async function reminderSetup(ctx: NativeContext, invoiceId: string, modeP
     outstanding: outstandingOf(invoice),
     currency: str(invoice.currency_code) || 'PLN',
     pdfStored: Boolean(invoice.pdf_url),
+    /** Event faktury — „Z plików eventu” w załącznikach okna. */
+    eventId: invoice.event_id ? str(invoice.event_id) : null,
   };
 }
 
@@ -720,6 +723,8 @@ export async function sendReminder(ctx: NativeContext, accessToken: string, body
   if (!subject) fail('Wprowadź temat wiadomości');
   if (!text.trim()) fail('Wprowadź treść wiadomości');
   const account = await reminderAccount(ctx, body.accountId);
+  // Pliki z komputera i z Dysku z okna (Mac pobiera je przed wysyłką) — obok PDF faktury.
+  const extraAttachments = mailRelayAttachments(body.attachments);
   let scheduledAt: string | null = null;
   if (body.scheduledAt) {
     const date = new Date(str(body.scheduledAt));
@@ -745,7 +750,7 @@ export async function sendReminder(ctx: NativeContext, accessToken: string, body
       message: text,
       messageHtml: email.html,
       signatureHtml: email.signatureHtml,
-      attachments: pdf.attachment ? [pdf.attachment] : [],
+      attachments: [...(pdf.attachment ? [pdf.attachment] : []), ...extraAttachments],
       recipientName,
     },
   });
