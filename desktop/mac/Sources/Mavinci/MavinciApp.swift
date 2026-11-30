@@ -20,7 +20,7 @@ import AppKit
             MessageWindowScene(key: key ?? "", fallback: workspace)
         }
         .defaultSize(width: 900, height: 780)
-        // Formularze w osobnych oknach (`FormWindows.swift`): nowa wiadomość / odpowiedź / przekazanie i faktura — zwykłe okna
+        // Formularze w osobnych oknach (`FormWindows.swift`): nowa wiadomość / odpowiedź / przekazanie, faktura i dokument spoza KSeF — zwykłe okna
         // macOS (skalowanie, przesuwanie, praca obok głównego okna); każdy rodzaj pamięta swój rozmiar i położenie. Formularz
         // działa w obszarze okna, z którego go otwarto.
         WindowGroup("Wiadomość e-mail", id: FormWindowKind.compose.rawValue, for: UUID.self) { $id in
@@ -35,6 +35,13 @@ import AppKit
             }
         }
         .defaultSize(width: 1120, height: 940)
+        // Finanse → Wszystkie dokumenty → „Dodaj dokument spoza KSeF” (`Finance/ExternalDocumentWindow.swift`).
+        WindowGroup("Dokument spoza KSeF", id: FormWindowKind.externalDocument.rawValue, for: UUID.self) { $id in
+            WorkspaceScene(workspace: workspace) {
+                FormWindowHost(id: id).safeAreaInset(edge: .top, spacing: 0) { TestModeBanner() }
+            }
+        }
+        .defaultSize(width: 1280, height: 880)
         // Sygnet na pasku menu (jak dawne „Mavinci Reminders”): stan, wersja, pliki w Finderze, synchronizacja.
         MenuBarExtra {
             MenuBarStatusMenu(workspace: workspace)

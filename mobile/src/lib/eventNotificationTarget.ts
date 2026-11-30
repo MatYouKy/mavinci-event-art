@@ -11,7 +11,10 @@ export type EventNotificationTab =
   | 'checklist'
   | 'files'
   | 'wedding'
-  | 'summary';
+  | 'summary'
+  // Tylko nawigacja w aplikacji (nowy event → „Sprzęt”, oferta → „Oferty”); powiadomienia z ?tab=equipment nadal → „Checklista”.
+  | 'equipment'
+  | 'offers';
 const tabs: string[] = ['details', 'steps', 'warehouse', 'timeline', 'fleet', 'team', 'agenda', 'checklist', 'files', 'wedding', 'summary'];
 export function getEventNotificationTab(target: {
   initial_tab?: string; metadata?: Record<string, any> | null; action_url?: string | null; workflow?: string;

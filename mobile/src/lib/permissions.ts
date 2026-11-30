@@ -8,6 +8,14 @@ export const isAdmin = (employee: PermissionEmployee): boolean => {
   return employee.access_level === 'admin' || employee.role === 'admin' || employee.permissions?.includes('admin') === true;
 };
 
+/**
+ * Magazynier — uprawnienie „equipment_manage” bez roli administratora. Administrator ma w profilu wszystkie uprawnienia,
+ * ale zakładka „Magazyn”, filtry przyjęć i przejmowanie eventów są po stronie magazynierów (ustalenie z właścicielem);
+ * administrator działa w „Krokach realizacji” (przyjęcie w imieniu magazyniera ze wskazaniem opiekuna).
+ */
+export const isWarehouseStaff = (employee: PermissionEmployee): boolean =>
+  Boolean(employee) && !isAdmin(employee) && employee?.permissions?.includes('equipment_manage') === true;
+
 export const isManagerOrAdmin = (employee: PermissionEmployee): boolean => {
   if (!employee) return false;
   if (isAdmin(employee)) return true;
@@ -133,6 +141,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { icon: 'hard-drive', label: 'Dysk', screen: 'Drive', anyPermissions: DRIVE_PERMISSIONS },
   { icon: 'check-square', label: 'Zadania', screen: 'Tasks', module: 'tasks' },
   { icon: 'phone-call', label: 'Zapytania', screen: 'Inquiries', module: 'inquiries' },
+  { icon: 'file-text', label: 'Oferty', screen: 'Offers', module: 'offers' },
   { icon: 'tablet', label: 'Prezentacje', screen: 'Presentations', anyPermissions: PRESENTATIONS_PERMISSIONS },
   { icon: 'briefcase', label: 'Przetargi', screen: 'Tenders', module: 'tenders' },
   { icon: 'clock', label: 'Czas pracy', screen: 'TimeTracking', module: 'time_tracking' },

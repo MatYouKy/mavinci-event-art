@@ -58,6 +58,7 @@ import {
   uploadOfferTemplateBackground,
 } from '@/lib/native/offerTemplates';
 import { configureModular } from '@/lib/native/modularConfigurator';
+import { offerWizardAssumptionsAI, offerWizardSuggest } from '@/lib/native/offerWizardAI';
 import {
   buildOfferRecommendation,
   moveOfferItemToRecommendations,
@@ -93,7 +94,9 @@ export const maxDuration = 300;
  * eventSetup&id=…; POST op=emailPreview | emailAI | emailSend | link | draftRevision | eventCreate. Akceptacja z wydarzeniem
  * i rezerwacja sprzętu (`src/lib/native/offerReservation.ts`): GET op=reservation&id=…&package=… | substitutes&id=…&item=…;
  * POST op=substitutionSave | reservationConfirm. Kreator nowej oferty (`src/lib/native/offerWizard.ts`): GET op=wizardEvents |
- * wizardSetup&event=…; POST op=wizardPreview | wizardCreate | wizardContact. Szablony ofert (`src/lib/native/offerTemplates.ts`):
+ * wizardSetup&event=…; POST op=wizardPreview | wizardCreate | wizardContact | wizardAssumptionsAI {eventId, items, goal, guestCount,
+ * productNames, instructions, generateGoal} („Zaproponuj z AI” przed utworzeniem oferty) | wizardSuggest {eventId, items, guestCount,
+ * goal, notes, instructions} („Dobierz z AI” w katalogu — `src/lib/native/offerWizardAI.ts`). Szablony ofert (`src/lib/native/offerTemplates.ts`):
  * GET op=templates | templateEditor&id=…; POST op=templateCategorySave | templateCreate | templateDelete | templateBackground |
  * templateBackgroundDelete | templateFieldsSave | templateTableSave. Konfigurator produktów modułowych — scena, LED
  * (`src/lib/native/modularConfigurator.ts`): POST op=modular (konfiguracja po zmianach z widokiem dla Maca). Cennik sezonowy
@@ -208,6 +211,8 @@ export async function POST(request: Request) {
       case 'wizardPreview': return nativeJson(await previewOfferWizard(ctx, body));
       case 'wizardCreate': return nativeJson(await createOfferFromWizard(ctx, body));
       case 'wizardContact': return nativeJson(await addOfferWizardContact(ctx, body));
+      case 'wizardAssumptionsAI': return nativeJson(await offerWizardAssumptionsAI(ctx, body));
+      case 'wizardSuggest': return nativeJson(await offerWizardSuggest(ctx, body));
       case 'modular': return nativeJson(await configureModular(ctx, body));
       case 'templateCategorySave': return nativeJson(await saveOfferTemplateCategory(ctx, body));
       case 'templateCreate': return nativeJson(await createOfferPageTemplate(ctx, body));

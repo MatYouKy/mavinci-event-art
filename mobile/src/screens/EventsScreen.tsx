@@ -1,10 +1,10 @@
 import { canAcceptWarehouseHandoff, matchesWarehouseFilter, WarehouseFilter, WarehouseHandoff, warehouseOwnerLabel } from '../lib/warehouseHandoff';
 import { useOperationalStages } from '../hooks/useOperationalStages';
 import { OPERATIONAL_LABELS, usesOperationalStages } from '../lib/operationalStages';
-import { useFocusEffect, useIsFocused } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import { useForegroundEffect } from '../hooks/useForegroundEffect';
 import { createRefreshQueue } from '../lib/refreshQueue';
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,7 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing } from '../theme';
 import { supabase } from '../lib/supabase';
+import { hasPermission, isWarehouseStaff } from '../lib/permissions';
 import { useAuth } from '../contexts/AuthContext';
 import {
   SALES_COLLEAGUE_BADGE_LABEL,
@@ -28,7 +29,8 @@ import {
 } from '../lib/salesColleagueEvents';
 import { Segmented } from '../components/Inquiries/InquiryKit';
 import ScheduleTimeline, { type TimelineDetails } from '../components/Timeline/ScheduleTimeline';
-import { HOUR, SCREEN_VIEWS, useScreenTimeline, type TimelineEntry } from '../lib/scheduleTimeline';
+import { DAY, HOUR, SCREEN_VIEWS, WEEKDAYS_SHORT, timelineRange, useScreenTimeline, type TimelineEntry, type TimelineRow } from '../lib/scheduleTimeline';
+import { useTabletLayout } from '../hooks/useTabletLayout';
 
 export interface EventListItem {
   id: string;
@@ -117,6 +119,21 @@ export const STATUS_LABELS: Record<string, string> = {
   settled: 'Rozliczony',
 };
 
+/** Faza eventu na osi listy (`event_phases`, widoczność z RLS — bez dostępu event ma jeden pasek). */
+type ListPhase = { id: string; eventId: string; name: string; start: number; end: number; color: string | null };
+type EventTimelineEntry = TimelineEntry & { event: EventListItem; phase: ListPhase | null };
+
+const pad2 = (value: number) => String(value).padStart(2, '0');
+/** „pt. 27.11” albo „pt. 27.11 – nd. 29.11” (dni eventu w kolumnie nazw osi). */
+function eventDaysLabel(start: number, end: number): string {
+  const day = (value: number) => {
+    const date = new Date(value);
+    return `${WEEKDAYS_SHORT[date.getDay()].toLowerCase()}. ${pad2(date.getDate())}.${pad2(date.getMonth() + 1)}`;
+  };
+  const last = Math.max(start, end - 1);
+  return new Date(start).toDateString() === new Date(last).toDateString() ? day(start) : `${day(start)} – ${day(last)}`;
+}
+
 export const STATUS_COLORS: Record<string, string> = {
   inquiry: '#3b82f6', // blue-500
   offer_to_send: '#6366f1', // indigo-500
@@ -134,7 +151,11 @@ export const STATUS_COLORS: Record<string, string> = {
 export default function EventsScreen({ onEventPress }: Props) {
   const { employee } = useAuth();
   const focused = useIsFocused();
-  const isWarehouseWorker = employee?.permissions?.includes('equipment_manage') === true;
+  const navigation = useNavigation<any>();
+  // „Nowy event” — kreator jak w CRM i na Macu (szczegóły → oferta → sprzęt): tworzenie albo prowadzenie eventów.
+  const canCreateEvent = hasPermission(employee, 'events_create') || hasPermission(employee, 'events_manage');
+  // Filtry przyjęć magazynu i oznaczenia „do przyjęcia” — tylko magazynierzy (bez administratora).
+  const isWarehouseWorker = isWarehouseStaff(employee);
   const [warehouseFilter, setWarehouseFilter] = useState<WarehouseFilter>('all');
   const [handoffs, setHandoffs] = useState<Record<string, WarehouseHandoff | null>>({});
   const [warehouseError, setWarehouseError] = useState('');
@@ -379,49 +400,156 @@ export default function EventsScreen({ onEventPress }: Props) {
   }, [events, search, statusFilter, showPastEvents, operationalStates, operational, isWarehouseWorker, warehouseFilter, handoffs, employee?.id, scope, scopeAvailable]);
 
   // Oś czasu (dzień / tydzień / miesiąc): te same eventy i filtry co lista (zakres, magazyn, wyszukiwanie, status), bez filtra
-  // „przeszłe” — przeszłe okresy widać po przewinięciu osi. Kolor jak plakietka statusu na liście.
+  // „przeszłe” — przeszłe okresy widać po przewinięciu osi. Każdy event to osobny wiersz (nazwa, dni, klient; kropka w kolorze
+  // statusu). Miesiąc — jeden pasek eventu od pierwszej do ostatniej fazy (załadunek → powrót), tydzień i dzień — fazy eventu
+  // (`event_phases`: załadunek, montaż, realizacja, demontaż…) w ich kolorach; bez faz — pasek terminu eventu.
   const timeline = useScreenTimeline('events', 'month');
-  const timelineEntries = useMemo<(TimelineEntry & { event: EventListItem })[]>(() => {
+  const { tablet } = useTabletLayout();
+  const [phaseMap, setPhaseMap] = useState<Map<string, ListPhase[]>>(() => new Map());
+  const [phasesLoading, setPhasesLoading] = useState(false);
+  const requestedPhases = useRef<Set<string>>(new Set());
+  const phaseVersion = useRef(0);
+  const range = timelineRange(timeline.zoom, timeline.anchor);
+  const rangeStart = range.start.getTime();
+  const rangeEnd = range.end.getTime();
+
+  const timelineEvents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return events
-      .filter((event) => {
-        if (scopeAvailable && scope === 'mine' && !(employee?.id && event.created_by === employee.id)) return false;
-        if (isWarehouseWorker && !matchesWarehouseFilter(warehouseFilter, event.status, handoffs[event.id], employee?.id)) return false;
-        if (q && !(
-          event.name.toLowerCase().includes(q)
-          || event.organization_name?.toLowerCase().includes(q)
-          || event.billing_organization_name?.toLowerCase().includes(q)
-          || event.location_name?.toLowerCase().includes(q)
-        )) return false;
-        return !statusFilter || displayStatus(event) === statusFilter;
-      })
-      .flatMap((event) => {
-        const start = getEventStartTimestamp(event);
-        if (!start) return [];
-        const finish = event.event_end_date ? new Date(event.event_end_date).getTime() : NaN;
-        const status = displayStatus(event);
-        return [{
-          id: event.id,
-          start,
-          end: Number.isFinite(finish) && finish > start ? finish : start + 4 * HOUR,
-          title: event.name,
-          subtitle: [event.organization_name, event.location_name].filter(Boolean).join(' · ') || null,
-          color: STATUS_COLORS[status] || event.category_color || '#6b7280',
-          dimmed: status === 'cancelled',
-          event,
-        }];
-      });
+    return events.filter((event) => {
+      if (scopeAvailable && scope === 'mine' && !(employee?.id && event.created_by === employee.id)) return false;
+      if (isWarehouseWorker && !matchesWarehouseFilter(warehouseFilter, event.status, handoffs[event.id], employee?.id)) return false;
+      if (q && !(
+        event.name.toLowerCase().includes(q)
+        || event.organization_name?.toLowerCase().includes(q)
+        || event.billing_organization_name?.toLowerCase().includes(q)
+        || event.location_name?.toLowerCase().includes(q)
+      )) return false;
+      return !statusFilter || displayStatus(event) === statusFilter;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events, search, statusFilter, operationalStates, operational, isWarehouseWorker, warehouseFilter, handoffs, employee?.id, scope, scopeAvailable]);
 
+  // Nowa lista eventów (odświeżenie, powrót na ekran) — fazy czytamy od nowa.
+  useEffect(() => {
+    phaseVersion.current += 1;
+    requestedPhases.current = new Set();
+    setPhaseMap(new Map());
+  }, [events]);
+
+  // Fazy eventów w pobliżu widocznego zakresu (± 14 dni od terminu), porcjami — tylko na osi czasu.
+  useEffect(() => {
+    if (timeline.view !== 'timeline') return;
+    const margin = 14 * DAY;
+    const missing = timelineEvents
+      .filter((event) => {
+        const start = getEventStartTimestamp(event);
+        const end = Math.max(start, getEventEndTimestamp(event));
+        return start > 0 && start - margin < rangeEnd && end + margin > rangeStart && !requestedPhases.current.has(event.id);
+      })
+      .map((event) => event.id);
+    if (!missing.length) return;
+    missing.forEach((id) => requestedPhases.current.add(id));
+    const version = phaseVersion.current;
+    let active = true;
+    setPhasesLoading(true);
+    (async () => {
+      const found = new Map<string, ListPhase[]>();
+      for (let offset = 0; offset < missing.length; offset += 60) {
+        const chunk = missing.slice(offset, offset + 60);
+        const { data, error } = await supabase
+          .from('event_phases')
+          .select('id, event_id, name, start_time, end_time, color, phase_type:event_phase_types(name, color)')
+          .in('event_id', chunk);
+        // Brak dostępu do faz (RLS) albo błąd — event zostaje z paskiem terminu.
+        if (error) continue;
+        for (const row of (data || []) as any[]) {
+          const start = Date.parse(row.start_time);
+          const end = Date.parse(row.end_time);
+          if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+          const type = Array.isArray(row.phase_type) ? row.phase_type[0] : row.phase_type;
+          const phase: ListPhase = {
+            id: String(row.id),
+            eventId: String(row.event_id),
+            name: String(row.name || type?.name || 'Faza'),
+            start,
+            end,
+            color: (typeof row.color === 'string' && row.color) || (typeof type?.color === 'string' && type.color) || null,
+          };
+          const list = found.get(phase.eventId);
+          if (list) list.push(phase); else found.set(phase.eventId, [phase]);
+        }
+      }
+      if (!active || version !== phaseVersion.current) return;
+      setPhaseMap((current) => {
+        const next = new Map(current);
+        found.forEach((list, id) => next.set(id, list.sort((a, b) => a.start - b.start)));
+        return next;
+      });
+    })().finally(() => {
+      if (active && version === phaseVersion.current) setPhasesLoading(false);
+    });
+    return () => {
+      active = false;
+      // Przerwany odczyt (zmiana zakresu w trakcie) — te eventy zostaną odczytane przy następnej zmianie.
+      if (version === phaseVersion.current) missing.forEach((id) => requestedPhases.current.delete(id));
+      setPhasesLoading(false);
+    };
+  }, [timeline.view, timelineEvents, rangeStart, rangeEnd]);
+
+  const { timelineEntries, timelineRows } = useMemo(() => {
+    const entries: EventTimelineEntry[] = [];
+    const placed: Array<{ row: TimelineRow; start: number }> = [];
+    for (const event of timelineEvents) {
+      const start = getEventStartTimestamp(event);
+      if (!start) continue;
+      const finish = event.event_end_date ? new Date(event.event_end_date).getTime() : NaN;
+      const end = Number.isFinite(finish) && finish > start ? finish : start + 4 * HOUR;
+      const phases = phaseMap.get(event.id) ?? [];
+      // Cały event na osi: od pierwszej fazy (załadunek) do ostatniej (powrót), co najmniej termin eventu.
+      const from = Math.min(start, ...phases.map((phase) => phase.start));
+      const to = Math.max(end, ...phases.map((phase) => phase.end));
+      if (!(from < rangeEnd && to > rangeStart)) continue;
+      const status = displayStatus(event);
+      const statusColor = STATUS_COLORS[status] || event.category_color || '#6b7280';
+      const dimmed = status === 'cancelled';
+      const place = [event.organization_name, event.location_name].filter(Boolean).join(' · ') || null;
+      if (timeline.zoom === 'month' || phases.length === 0) {
+        entries.push({
+          id: event.id, rowId: event.id, start: from, end: to, title: event.name, subtitle: place,
+          color: statusColor, dimmed, event, phase: null,
+        });
+      } else {
+        for (const phase of phases) {
+          entries.push({
+            id: `${event.id}:${phase.id}`, rowId: event.id, start: phase.start, end: phase.end, title: phase.name, subtitle: null,
+            color: phase.color || statusColor, dimmed, event, phase,
+          });
+        }
+      }
+      placed.push({
+        start: from,
+        row: {
+          id: event.id,
+          label: event.name,
+          sublabel: [eventDaysLabel(start, end), event.organization_name || event.location_name].filter(Boolean).join(' · '),
+          color: statusColor,
+        },
+      });
+    }
+    placed.sort((a, b) => a.start - b.start || a.row.label.localeCompare(b.row.label, 'pl'));
+    return { timelineEntries: entries, timelineRows: placed.map((item) => item.row) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timelineEvents, phaseMap, timeline.zoom, rangeStart, rangeEnd, operationalStates, operational]);
+
   /** Szczegóły eventu pod osią: status, klient, miejsce, rozliczenie, magazyn; „Otwórz event”. */
-  const eventDetails = (event: EventListItem): TimelineDetails => {
+  const eventDetails = (event: EventListItem, phase: ListPhase | null = null): TimelineDetails => {
     const status = displayStatus(event);
     const handoff = isWarehouseWorker ? handoffs[event.id] : undefined;
     const wedding = event.has_wedding_card || event.category_name?.trim().toLocaleLowerCase('pl-PL').startsWith('wesel') === true;
     return {
       badge: { label: (operational ? OPERATIONAL_LABELS : STATUS_LABELS)[status] || 'Nowy event', color: STATUS_COLORS[status] || '#6b7280' },
       facts: [
+        phase ? { icon: 'layers', text: `Faza: ${phase.name} · event ${eventDaysLabel(getEventStartTimestamp(event), getEventEndTimestamp(event) || getEventStartTimestamp(event))}` } : null,
         event.organization_name ? { icon: 'briefcase', text: event.organization_name } : null,
         event.location_name ? { icon: 'map-pin', text: event.location_name } : null,
         event.category_name ? { icon: 'tag', text: event.category_name } : null,
@@ -563,31 +691,41 @@ export default function EventsScreen({ onEventPress }: Props) {
 
   return (
     <View style={styles.container}>
-      {/* Search */}
-      <View style={styles.searchContainer}>
-        <Feather name="search" size={16} color={colors.text.tertiary} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Szukaj eventów..."
-          placeholderTextColor={colors.text.tertiary}
-          value={search}
-          onChangeText={setSearch}
-        />
-        {search.length > 0 && (
-          <TouchableOpacity onPress={() => setSearch('')}>
-            <Feather name="x" size={16} color={colors.text.tertiary} />
+      {/* Search + „Nowy event” */}
+      <View style={styles.searchRow}>
+        <View style={[styles.searchContainer, styles.searchInRow]}>
+          <Feather name="search" size={16} color={colors.text.tertiary} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Szukaj eventów..."
+            placeholderTextColor={colors.text.tertiary}
+            value={search}
+            onChangeText={setSearch}
+          />
+          {search.length > 0 && (
+            <TouchableOpacity onPress={() => setSearch('')}>
+              <Feather name="x" size={16} color={colors.text.tertiary} />
+            </TouchableOpacity>
+          )}
+        </View>
+        {canCreateEvent && (
+          <TouchableOpacity
+            style={styles.newEvent}
+            onPress={() => navigation.navigate('EventCreate')}
+            accessibilityRole="button"
+            accessibilityLabel="Nowy event"
+          >
+            <Feather name="plus" size={18} color={colors.background.primary} />
+            <Text style={styles.newEventText}>Nowy event</Text>
           </TouchableOpacity>
         )}
       </View>
 
-      <View style={styles.scopeRow}>
+      {/* Lista | Timeline i zakres w jednym rzędzie (na telefonie zawijają się) — więcej miejsca na oś. */}
+      <View style={[styles.scopeRow, styles.viewRow]}>
         <Segmented value={timeline.view} options={SCREEN_VIEWS} onChange={timeline.setView} />
+        {scopeAvailable && <Segmented value={scope} options={SCOPE_OPTIONS} onChange={setScope} />}
       </View>
-      {scopeAvailable && (
-        <View style={styles.scopeRow}>
-          <Segmented value={scope} options={SCOPE_OPTIONS} onChange={setScope} />
-        </View>
-      )}
       {isWarehouseWorker && <View style={styles.filtersRow}>
         <FlatList horizontal showsHorizontalScrollIndicator={false}
           data={[{ key: 'all' as const, label: 'Wszystkie' }, { key: 'pending' as const, label: 'Do przejęcia' }, { key: 'mine' as const, label: 'Moje przygotowania' }]}
@@ -632,7 +770,15 @@ export default function EventsScreen({ onEventPress }: Props) {
           scale={timeline.scale}
           onScaleChange={timeline.setScale}
           entries={timelineEntries}
-          details={(entry) => eventDetails(entry.event)}
+          rows={timelineRows}
+          labelWidth={tablet ? 280 : 150}
+          onRowPress={(row) => {
+            const event = timelineEvents.find((item) => item.id === row.id);
+            if (event) onEventPress(event);
+          }}
+          rowPressHint="Otwiera event"
+          loading={phasesLoading}
+          details={(entry) => eventDetails(entry.event, entry.phase)}
           refreshing={refreshing}
           onRefresh={() => fetchEvents(true)}
           error={loadError}
@@ -735,6 +881,19 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     gap: 8,
   },
+  viewRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginHorizontal: spacing.md, marginTop: spacing.sm },
+  searchInRow: { flex: 1, marginHorizontal: 0, marginTop: 0 },
+  newEvent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 42,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: colors.primary.gold,
+  },
+  newEventText: { color: colors.background.primary, fontSize: 14, fontWeight: '600' },
   scopeRow: {
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,

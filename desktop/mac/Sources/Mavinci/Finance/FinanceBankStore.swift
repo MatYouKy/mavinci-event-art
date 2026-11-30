@@ -618,6 +618,15 @@ enum BankPreviewItem: Identifiable {
         }
     }
 
+    /// Po dodaniu dokumentu spoza KSeF (`ExternalDocumentWindow`): rejestr dokumentów i miesiące uzgodnienia działalności do ponownego
+    /// wczytania (otwarta działalność — od razu), stan Finansów (centrum, terminy) — w tle.
+    func externalDocumentAdded(company: String) async {
+        documentLists = documentLists.filter { !$0.key.hasPrefix(company + "|") }
+        months = months.filter { !$0.key.hasPrefix(company + ":") }
+        Task { await finance?.sync(force: true) }
+        if self.company?.id == company { await loadDocuments(force: true) }
+    }
+
     // MARK: Wszystkie dokumenty (`/bridge/native/v1/finance/bank`, op=documents)
     /// Domyślny okres: bieżący miesiąc (od pierwszego do ostatniego dnia).
     nonisolated static func documentsDefaultRange() -> (from: Date, to: Date) {

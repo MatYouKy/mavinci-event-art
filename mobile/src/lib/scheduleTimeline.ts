@@ -51,6 +51,8 @@ export type TimelineRow = {
   avatarUrl?: string | null;
   avatarMetadata?: unknown;
   icon?: 'truck' | 'user';
+  /** Kropka koloru (np. status eventu) zamiast zdjęcia i ikony. */
+  color?: string | null;
 };
 
 export const MINUTE = 60_000;

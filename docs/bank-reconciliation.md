@@ -332,7 +332,7 @@ nie zmieni mu kwoty, waluty, działalności i sposobu zapłaty.
   i po terminie, po terminie, opłacone) i wyszukiwanie, z tym samym wierszem stanu. Jeden stan zapłaty dla wszystkich źródeł
   liczy `src/lib/invoices/documentRegister.ts` (status zapłaty, szkic / anulowana, termin wobec dnia w Polsce). Mac: zakres
   dat wystawienia (domyślnie od początku miesiąca sprzed dwóch miesięcy), dwuklik — podgląd (KSeF z XML, faktura CRM — PDF,
-  spoza KSeF — wgrany plik), „Otwórz w CRM”, „Dodaj dokument spoza KSeF” (CRM — wgranie pliku z odczytem danych). Natywne
+  spoza KSeF — wgrany plik), „Otwórz w CRM”, „Dodaj dokument spoza KSeF” (natywne okno — sekcja 19). Natywne
   API: `GET …/finance/bank?op=documents&company&from&to` (`documentRegister`, „Podgląd finansów” działalności, RLS).
 - **Drzewo sekcji Finansów w CRM** (`FinanceNavTree`): sekcje są w drzewie po lewej, pogrupowane jak na Macu — Przegląd
   (Centrum finansów, Przegląd finansowy), Bank (Wyciągi i płatności, Uzgodnienie wyciągów), Podatki i terminy (Terminy i monity,
@@ -481,3 +481,28 @@ tylko wyjaśnienia zamknięte.
   opis” i „Usuń opis” (usuwa treść; wyjaśnienia zamkniętego nie rusza). Pod płatnością — powody z faktów (bez opisu
   i propozycji, które ekran pokazuje osobno). „Braki dokumentów (CSV)” — kolumna „Wskazówka”: opis, propozycja, powody.
 - **Bez migracji**: uzgodnienie działa jak dotąd (bez powodów), PDF ma załącznik ze stanem, propozycją i częścią rozliczoną.
+
+## 19. Dokument spoza KSeF na Macu i sprawdzanie duplikatów (30.11.2026)
+
+- **Mac — natywne okno „Dodaj dokument spoza KSeF”** (Finanse → Wszystkie dokumenty; wcześniej przycisk otwierał CRM
+  w przeglądarce): osobne okno z podglądem pliku i formularzem jak `InvoiceFormModal`. Plik: przeciągnięty z Findera,
+  „Wybierz plik…”, „Skaner…” (ImageCaptureCore i skanery sieciowe, kilka stron w jeden PDF), „Z iPhone'a” (Continuity
+  Camera — zdjęcie albo skan dokumentów z iPhone'a lub iPada w pobliżu) albo „Wklej” (PDF lub zdjęcie ze schowka). Jeden PDF
+  albo zdjęcia stron jednego dokumentu (serwer składa je w PDF, jak w Zakupach). Po dodaniu pliku serwer zapisuje go
+  w `external-invoices/<uuid>.<roz>`, odczytuje AI funkcją `extract-external-invoice` (token pracownika — te same
+  uprawnienia) i rozpoznaje działalność po NIP-ie nabywcy. AI nie potwierdza płatności — po odczycie trzeba zaznaczyć,
+  że status i data zapłaty są sprawdzone. „Zapisz i dodaj następny” — kolejny dokument w tym samym oknie. Zamknięcie okna
+  bez zapisu usuwa wysłany plik (tylko własny plik bez dokumentu — polityka magazynu).
+- **Duplikaty** (`src/lib/invoices/externalDuplicates.ts`, wspólne dla CRM, Maca i Dysku): numer dokumentu bez spacji,
+  ukośników i wielkości liter, wystawca po NIP-ie (bez „PL” i myślników), a bez NIP-u — po nazwie, kwota brutto ±0,01 w tej
+  samej walucie, data ±7 dni. Poziomy: **faktura już w KSeF** (otrzymana — tego samego wystawcy i numeru), **pewny** (ten
+  sam numer i wystawca albo numer i kwota) — zapis wymaga „Zapisz mimo to” (CRM: pole „To inny dokument — zapisz mimo to”),
+  **podobny** (ten sam wystawca i kwota w bliskiej dacie, ten sam długi numer) — ostrzeżenie. Lista odświeża się kilka
+  chwil po zmianie numeru, wystawcy, daty, kwoty lub waluty; zapis sprawdza ją jeszcze raz (Mac — serwer zwraca
+  `saved: false` z listą, CRM — sprawdzenie tuż przed wstawieniem). Dokument w innej działalności ma jej nazwę (częsty
+  znak wybrania złej firmy). Koszt dodany plikiem do Dysku albo skanem z telefonu dostaje w komunikacie „Uwaga — możliwy
+  duplikat…” (dokument i tak powstaje).
+- **Natywne API**: `GET …/finance/external?op=setup` (działalności z „Zarządzaniem finansami”, kategorie kosztów, zapisani
+  wystawcy, rodzaje, limity), `GET op=duplicates&companyId&sellerNip&sellerName&number&date&gross&currency`, `POST
+  multipart op=upload` (pola `company`, `files`), `POST op=read | discard | save {data, path, allowDuplicate}`.
+- **Bez migracji** i bez nowych funkcji bazy; odczyt AI — istniejąca funkcja `extract-external-invoice`.

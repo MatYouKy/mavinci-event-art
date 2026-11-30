@@ -1,21 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { supabase } from '../../../lib/supabase';
 import { createRefreshQueue } from '../../../lib/refreshQueue';
 import { useForegroundEffect } from '../../../hooks/useForegroundEffect';
-import { useContentWidth } from '../../../hooks/useTabletLayout';
+import { useContentWidth, useTabletLayout } from '../../../hooks/useTabletLayout';
 import { openInCrmWeb } from '../../../navigation/navigationRef';
 import { colors, spacing } from '../../../theme';
+import { NoticeScope, Segmented, SmallButton, useNotice } from '../../Inquiries/InquiryKit';
+import { applyTravelTimes, loadPhasesData, mutatePhaseRow, type PhasesData } from '../../../lib/eventPhaseResources';
+import PhaseTimelineBoard from './PhaseTimelineBoard';
+import { AddPhaseSheet, EditPhaseSheet } from './PhaseEditSheets';
+import { PhaseResources, shortTime } from './PhaseResourceSheets';
+import { PhasesPreparation } from './PhasesPreparation';
 
 /*
  * „Timeline” eventu (CRM: zakładka Harmonogram) — fazy z godzinami, kto w nich pracuje (godziny pracy osoby) i które auta
- * z kierowcami są w fazie. Tylko odczyt: dane z tych samych tabel co CRM i Mac (`event_phases`, `event_phase_assignments`,
- * `event_phase_vehicles`), widoczność wynika z RLS. Edycja harmonogramu — w CRM. Na tablecie fazy w dwóch kolumnach.
+ * z kierowcami są w fazie. Dane z tych samych tabel co CRM i Mac (`event_phases`, `event_phase_assignments`,
+ * `event_phase_vehicles`, `event_phase_equipment`, zespół i auta eventu), widoczność wynika z RLS.
+ * Dwa widoki: „Oś czasu” (domyślnie na tablecie — pełny harmonogram jak w CRM i na Macu: podziałka, agenda, „Teraz”, fazy,
+ * zasoby, powiększenie, przesuwanie faz na osi dla osób z edycją eventu — `PhaseTimelineBoard`) i „Fazy” (karty faz,
+ * domyślnie na telefonie). Wybór widoku zapamiętany na urządzeniu.
+ * Osoby z edycją eventu ustalają fazy w aplikacji: „Dodaj fazę”, „Edytuj fazę” i „Usuń fazę” (w obu widokach — `PhaseEditSheets`),
+ * przesuwanie i zmiana długości na osi, „Osoby i auta” fazy (przypisania z konfliktami obsady, godziny pracy, auta z buforem
+ * i kolizjami — `PhaseResourceSheets`), „Przygotowanie harmonogramu” krok po kroku z „Czasami przejazdu z logistyki”
+ * i wysyłką harmonogramu zespołowi (`PhasesPreparation`) — przez serwer CRM jak na Macu (`eventPhaseResources.ts`).
  */
 
-type Phase = {
+export type Phase = {
   id: string;
   name: string;
   description: string | null;
@@ -24,9 +38,11 @@ type Phase = {
   end: string | null;
   color: string | null;
   typeName: string | null;
+  /** Załadunek i rozładunek (przełącznik na osi, jak `isWarehousePhase`). */
+  warehouse: boolean;
 };
 
-type PhasePerson = {
+export type PhasePerson = {
   id: string;
   phaseId: string;
   employeeId: string;
@@ -34,12 +50,18 @@ type PhasePerson = {
   role: string | null;
   workStart: string | null;
   workEnd: string | null;
+  /** Czas przypisania na osi zasobów (jak CRM: `assignment_start` → `phase_work_start` → faza). */
+  assignmentStart: string | null;
+  assignmentEnd: string | null;
   status: string;
+  avatarUrl: string | null;
+  avatarMetadata: unknown;
 };
 
-type PhaseVehicle = {
+export type PhaseVehicle = {
   id: string;
   phaseId: string;
+  vehicleId: string | null;
   name: string;
   driverId: string | null;
   driver: string | null;
@@ -48,7 +70,38 @@ type PhaseVehicle = {
   purpose: string | null;
 };
 
-type TimelineData = { phases: Phase[]; people: PhasePerson[]; vehicles: PhaseVehicle[] };
+export type PhaseEquipment = {
+  id: string;
+  phaseId: string;
+  /** Sprzęt, zestaw albo kabel — jeden wiersz zasobu na osi. */
+  itemKey: string;
+  name: string;
+  quantity: number;
+  start: string | null;
+  end: string | null;
+};
+
+export type TeamMember = { employeeId: string; name: string; avatarUrl: string | null; avatarMetadata: unknown };
+export type EventVehicle = { id: string; vehicleId: string | null; name: string; availableFrom: string | null; availableUntil: string | null };
+
+export type TimelineData = {
+  phases: Phase[];
+  people: PhasePerson[];
+  vehicles: PhaseVehicle[];
+  equipment: PhaseEquipment[];
+  team: TeamMember[];
+  eventVehicles: EventVehicle[];
+  /** Główne godziny eventu (pas „Agenda” na osi). */
+  agenda: { start: string; end: string } | null;
+};
+
+type TimelineView = 'axis' | 'cards';
+const VIEW_OPTIONS: ReadonlyArray<{ id: TimelineView; label: string }> = [
+  { id: 'axis', label: 'Oś czasu' },
+  { id: 'cards', label: 'Fazy' },
+];
+const VIEW_KEY = 'mavinci.eventTimeline.view';
+let rememberedView: TimelineView | null = null;
 
 const STATUS_LABELS: Record<string, string> = { pending: 'Oczekuje', accepted: 'Potwierdzone', rejected: 'Odrzucone' };
 
@@ -79,34 +132,56 @@ function durationLabel(start: string | null, end: string | null): string | null 
   return hours ? `${hours} h${rest ? ` ${rest} min` : ''}` : `${rest} min`;
 }
 
+const WAREHOUSE_PHASES = ['załadunek', 'rozładunek'];
+
 async function fetchTimeline(eventId: string): Promise<TimelineData> {
-  const phases = await supabase
-    .from('event_phases')
-    .select('id, name, description, notes, start_time, end_time, sequence_order, color, phase_type:event_phase_types(name, color)')
-    .eq('event_id', eventId)
-    .order('start_time', { ascending: true });
+  const [phases, event, team, eventVehicles] = await Promise.all([
+    supabase
+      .from('event_phases')
+      .select('id, name, description, notes, start_time, end_time, sequence_order, color, phase_type:event_phase_types(name, color)')
+      .eq('event_id', eventId)
+      .order('start_time', { ascending: true }),
+    supabase.from('events').select('event_date, event_end_date').eq('id', eventId).maybeSingle(),
+    supabase
+      .from('employee_assignments')
+      .select('employee_id, status, employee:employees!employee_assignments_employee_id_fkey(id, name, surname, nickname, avatar_url, avatar_metadata)')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('event_vehicles')
+      .select('id, vehicle_id, status, vehicle_available_from, vehicle_available_until, vehicle:vehicles!event_vehicles_vehicle_id_fkey(name, registration_number, brand, model)')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: true }),
+  ]);
   if (phases.error) throw phases.error;
   const rows = (phases.data ?? []) as any[];
   const ids = rows.map((row) => row.id);
-  const [people, vehicles] = ids.length
+  const empty = { data: [], error: null };
+  const [people, vehicles, equipment] = ids.length
     ? await Promise.all([
         supabase
           .from('event_phase_assignments')
           .select(
-            'id, phase_id, employee_id, role, phase_work_start, phase_work_end, assignment_start, assignment_end, invitation_status, employee:employees!event_phase_assignments_employee_id_fkey(id, name, surname, nickname)',
+            'id, phase_id, employee_id, role, phase_work_start, phase_work_end, assignment_start, assignment_end, invitation_status, employee:employees!event_phase_assignments_employee_id_fkey(id, name, surname, nickname, avatar_url, avatar_metadata)',
           )
           .in('phase_id', ids),
         supabase
           .from('event_phase_vehicles')
           .select(
-            'id, phase_id, driver_id, assigned_start, assigned_end, purpose, vehicle:vehicles!event_phase_vehicles_vehicle_id_fkey(name, registration_number, brand, model), driver:employees!event_phase_vehicles_driver_id_fkey(id, name, surname)',
+            'id, phase_id, vehicle_id, driver_id, assigned_start, assigned_end, purpose, vehicle:vehicles!event_phase_vehicles_vehicle_id_fkey(name, registration_number, brand, model), driver:employees!event_phase_vehicles_driver_id_fkey(id, name, surname)',
           )
           .in('phase_id', ids),
+        supabase
+          .from('event_phase_equipment')
+          .select('id, phase_id, equipment_item_id, equipment_kit_id, cable_id, quantity, assigned_start, assigned_end, item:equipment_items(name), kit:equipment_kits(name), cable:cables(name)')
+          .in('phase_id', ids),
       ])
-    : [
-        { data: [], error: null },
-        { data: [], error: null },
-      ];
+    : [empty, empty, empty];
+  const vehicleLabel = (vehicle: any) => {
+    const label = vehicle?.name || [vehicle?.brand, vehicle?.model].filter(Boolean).join(' ') || 'Pojazd';
+    return vehicle?.registration_number ? `${label} · ${vehicle.registration_number}` : label;
+  };
+  const eventRow = event.error ? null : (event.data as { event_date?: string | null; event_end_date?: string | null } | null);
   return {
     phases: rows.map((row) => {
       const type = one<any>(row.phase_type);
@@ -119,9 +194,10 @@ async function fetchTimeline(eventId: string): Promise<TimelineData> {
         end: row.end_time ?? null,
         color: row.color || type?.color || null,
         typeName: type?.name && type.name !== row.name ? type.name : null,
+        warehouse: WAREHOUSE_PHASES.includes(String(type?.name || row.name || '').trim().toLowerCase()),
       };
     }),
-    // Brak dostępu do obsady lub aut faz (RLS) — fazy pokazujemy bez tych sekcji.
+    // Brak dostępu do obsady, aut lub sprzętu faz (RLS) — fazy pokazujemy bez tych sekcji.
     people: people.error
       ? []
       : ((people.data ?? []) as any[]).map((row) => {
@@ -134,19 +210,22 @@ async function fetchTimeline(eventId: string): Promise<TimelineData> {
             role: row.role ?? null,
             workStart: row.phase_work_start ?? row.assignment_start ?? null,
             workEnd: row.phase_work_end ?? row.assignment_end ?? null,
+            assignmentStart: row.assignment_start ?? row.phase_work_start ?? null,
+            assignmentEnd: row.assignment_end ?? row.phase_work_end ?? null,
             status: row.invitation_status || 'pending',
+            avatarUrl: employee?.avatar_url ?? null,
+            avatarMetadata: employee?.avatar_metadata ?? null,
           };
         }),
     vehicles: vehicles.error
       ? []
       : ((vehicles.data ?? []) as any[]).map((row) => {
-          const vehicle = one<any>(row.vehicle);
           const driver = one<any>(row.driver);
-          const label = vehicle?.name || [vehicle?.brand, vehicle?.model].filter(Boolean).join(' ') || 'Pojazd';
           return {
             id: String(row.id),
             phaseId: String(row.phase_id),
-            name: vehicle?.registration_number ? `${label} · ${vehicle.registration_number}` : label,
+            vehicleId: row.vehicle_id ? String(row.vehicle_id) : null,
+            name: vehicleLabel(one<any>(row.vehicle)),
             driverId: row.driver_id ? String(row.driver_id) : null,
             driver: driver ? fullName(driver) || null : null,
             start: row.assigned_start ?? null,
@@ -154,6 +233,41 @@ async function fetchTimeline(eventId: string): Promise<TimelineData> {
             purpose: row.purpose ?? null,
           };
         }),
+    equipment: equipment.error
+      ? []
+      : ((equipment.data ?? []) as any[]).map((row) => ({
+          id: String(row.id),
+          phaseId: String(row.phase_id),
+          itemKey: String(row.equipment_item_id || row.equipment_kit_id || row.cable_id || row.id),
+          name: one<any>(row.item)?.name || one<any>(row.kit)?.name || one<any>(row.cable)?.name || 'Sprzęt',
+          quantity: Number(row.quantity) || 1,
+          start: row.assigned_start ?? null,
+          end: row.assigned_end ?? null,
+        })),
+    team: team.error
+      ? []
+      : ((team.data ?? []) as any[]).flatMap((row) => {
+          const employee = one<any>(row.employee);
+          if (!row.employee_id || row.status === 'rejected') return [];
+          return [{
+            employeeId: String(row.employee_id),
+            name: employee?.nickname || fullName(employee) || 'Pracownik',
+            avatarUrl: employee?.avatar_url ?? null,
+            avatarMetadata: employee?.avatar_metadata ?? null,
+          }];
+        }),
+    eventVehicles: eventVehicles.error
+      ? []
+      : ((eventVehicles.data ?? []) as any[])
+          .filter((row) => (row.status ?? 'planned') !== 'cancelled')
+          .map((row) => ({
+            id: String(row.id),
+            vehicleId: row.vehicle_id ? String(row.vehicle_id) : null,
+            name: vehicleLabel(one<any>(row.vehicle)),
+            availableFrom: row.vehicle_available_from ?? null,
+            availableUntil: row.vehicle_available_until ?? null,
+          })),
+    agenda: eventRow?.event_date ? { start: eventRow.event_date, end: eventRow.event_end_date || eventRow.event_date } : null,
   };
 }
 
@@ -162,19 +276,47 @@ export function TimelineTab({
   currentEmployeeId,
   canEdit,
   refreshKey,
+  onOpenLogistics,
+  onChanged,
 }: {
   eventId: string;
   currentEmployeeId: string | null;
-  /** Osoba może edytować harmonogram (link do CRM). */
+  /** Osoba może edytować harmonogram (fazy, osoby i auta na fazach, przygotowanie harmonogramu). */
   canEdit?: boolean;
   /** Zmiana wartości wymusza odświeżenie (pociągnięcie ekranu). */
   refreshKey?: number;
+  /** „Logistyka” w przygotowaniu harmonogramu — zakładka aplikacji (bez niej — CRM). */
+  onOpenLogistics?: () => void;
+  /** Po zmianie obsady faz (np. osoba spoza zespołu dołączona do eventu) — odświeżenie karty eventu. */
+  onChanged?: () => void;
 }) {
   const [state, setState] = useState<{ eventId: string; data: TimelineData } | null>(null);
   const [error, setError] = useState('');
   const [mineOnly, setMineOnly] = useState(false);
   const width = useContentWidth();
+  const { tablet } = useTabletLayout();
   const twoColumns = width >= 720;
+  // Widok: zapamiętany wybór albo — domyślnie — oś czasu na tablecie i karty faz na telefonie.
+  const [view, setView] = useState<TimelineView>(() => rememberedView ?? (tablet ? 'axis' : 'cards'));
+  useEffect(() => {
+    if (rememberedView) return;
+    let active = true;
+    AsyncStorage.getItem(VIEW_KEY)
+      .then((saved) => {
+        if (!active || (saved !== 'axis' && saved !== 'cards')) return;
+        rememberedView = saved;
+        setView(saved);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const changeView = (next: TimelineView) => {
+    rememberedView = next;
+    setView(next);
+    void AsyncStorage.setItem(VIEW_KEY, next).catch(() => undefined);
+  };
   const readVersion = useRef(0);
   const phaseIds = useRef<Set<string>>(new Set());
 
@@ -195,9 +337,30 @@ export function TimelineTab({
     setMineOnly(false);
   }, [eventId]);
 
+  // Zasoby faz i przygotowanie harmonogramu (osoby z edycją eventu) — dane harmonogramu z serwera CRM, jak na Macu.
+  const [resources, setResources] = useState<{ eventId: string; data: PhasesData } | null>(null);
+  const [resourcesFailed, setResourcesFailed] = useState(false);
+  const resourcesVersion = useRef(0);
+  const loadResources = useCallback(async () => {
+    if (!canEdit) return;
+    const version = ++resourcesVersion.current;
+    try {
+      const next = await loadPhasesData(eventId);
+      if (version !== resourcesVersion.current) return;
+      setResources({ eventId, data: next });
+      setResourcesFailed(false);
+    } catch {
+      // Bez serwera CRM — harmonogram bez zasobów i przygotowania (fazy działają dalej).
+      if (version === resourcesVersion.current) setResourcesFailed(true);
+    }
+  }, [canEdit, eventId]);
+  const refreshAll = useCallback(async () => {
+    await Promise.all([load(), loadResources()]);
+  }, [load, loadResources]);
+
   useForegroundEffect(
     (signal) => {
-      const queue = createRefreshQueue(signal, () => load());
+      const queue = createRefreshQueue(signal, () => refreshAll());
       void queue.refresh();
       const inPhases = (payload: { new?: any; old?: any }) => {
         const row = (payload.new && Object.keys(payload.new).length ? payload.new : payload.old) as { phase_id?: string } | undefined;
@@ -208,21 +371,96 @@ export function TimelineTab({
         .on('postgres_changes', { event: '*', schema: 'public', table: 'event_phases', filter: `event_id=eq.${eventId}` }, queue.schedule)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'event_phase_assignments' }, inPhases)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'event_phase_vehicles' }, inPhases)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'event_phase_equipment' }, inPhases)
         .subscribe();
       return () => {
         readVersion.current++;
+        resourcesVersion.current++;
         return supabase.removeChannel(channel);
       };
     },
-    [eventId, load],
+    [eventId, refreshAll],
   );
 
   const lastRefreshKey = useRef(refreshKey);
   useEffect(() => {
     if (refreshKey === lastRefreshKey.current) return;
     lastRefreshKey.current = refreshKey;
-    void load();
-  }, [refreshKey, load]);
+    void refreshAll();
+  }, [refreshKey, refreshAll]);
+
+  // Ustalanie faz (osoby z edycją eventu): nowa faza, edycja, usunięcie — okno ładowania i komunikat jak w innych oknach aplikacji.
+  const notice = useNotice();
+  const [adding, setAdding] = useState(false);
+  const [editingPhase, setEditingPhase] = useState<Phase | null>(null);
+  const [resourcesPhaseId, setResourcesPhaseId] = useState<string | null>(null);
+  useEffect(() => {
+    setAdding(false);
+    setEditingPhase(null);
+    setResourcesPhaseId(null);
+  }, [eventId]);
+  const sheetOpen = adding || Boolean(editingPhase) || Boolean(resourcesPhaseId);
+  const closeResources = useCallback(() => setResourcesPhaseId(null), []);
+  const resourcesChanged = useCallback(async () => {
+    await refreshAll();
+    onChanged?.();
+  }, [refreshAll, onChanged]);
+
+  // „Zastosuj czasy przejazdu z logistyki”: brakujące fazy przejazdu serwer tworzy od razu, nowe końce istniejących faz
+  // przejazdu — do potwierdzenia (na Macu i w CRM jako zmiany na osi do zapisania).
+  const applyTravel = async () => {
+    const reply = await notice.run('Pobieranie czasów z logistyki…', () => applyTravelTimes(eventId));
+    if (!reply) return;
+    const phaseList = state?.data.phases ?? [];
+    const changes = Object.entries(reply.drafts)
+      .map(([id, range]) => ({ id, range, phase: phaseList.find((item) => item.id === id) }))
+      .filter((item) => item.phase
+        && (Date.parse(item.phase.start || '') !== Date.parse(item.range.start) || Date.parse(item.phase.end || '') !== Date.parse(item.range.end)));
+    await refreshAll();
+    if (!changes.length) {
+      // Bez zmian do zatwierdzenia: fazy przejazdu utworzone przez serwer albo czasy już zgodne; bez trasy — wskazówka z serwera.
+      notice.notify(reply.ok ? 'Czasy przejazdu z logistyki są w harmonogramie — sprawdź godziny faz przejazdu.' : reply.message || 'Brak czasów przejazdu w logistyce.', !reply.ok);
+      return;
+    }
+    Alert.alert('Zastosować czasy przejazdu?',
+      `${changes.map((item) => `${item.phase?.name}: ${shortTime(item.range.start)} – ${shortTime(item.range.end)} (było do ${shortTime(item.phase?.end)})`).join('\n')}\n\nCzasy z estymacji trasy w Logistyce.`,
+      [
+        { text: 'Anuluj', style: 'cancel' },
+        {
+          text: 'Zapisz',
+          onPress: () => {
+            void notice.run('Zapisywanie czasów przejazdu…', async () => {
+              for (const item of changes) {
+                await mutatePhaseRow(eventId, 'event_phases', 'update', item.id, { start_time: item.range.start, end_time: item.range.end });
+              }
+              return true;
+            }, 'Czasy przejazdu z logistyki zapisane').then(() => void refreshAll());
+          },
+        },
+      ]);
+  };
+
+  const removePhase = (phase: Phase) => {
+    Alert.alert('Usuń fazę', `Czy na pewno chcesz usunąć fazę „${phase.name}”? Wszystkie przypisania zostaną utracone.`, [
+      { text: 'Anuluj', style: 'cancel' },
+      {
+        text: 'Usuń',
+        style: 'destructive',
+        onPress: () => {
+          void notice
+            .run('Usuwanie fazy…', async () => {
+              const { data: removed, error: removeError } = await supabase.from('event_phases').delete().eq('id', phase.id).select('id');
+              if (removeError) throw new Error(removeError.message || 'Błąd podczas usuwania fazy');
+              if (!removed?.length) throw new Error('Nie masz uprawnień do usunięcia tej fazy.');
+              return true;
+            }, 'Faza usunięta')
+            .then((done) => {
+              if (done) void refreshAll();
+            });
+        },
+      },
+    ]);
+  };
 
   const data = state?.eventId === eventId ? state.data : null;
 
@@ -234,7 +472,7 @@ export function TimelineTab({
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
             </Text>
-            <TouchableOpacity accessibilityRole="button" onPress={() => void load()}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => void refreshAll()}>
               <Text style={styles.link}>Odśwież</Text>
             </TouchableOpacity>
           </>
@@ -256,10 +494,16 @@ export function TimelineTab({
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
-        <View style={{ flex: 1 }}>
+        <View style={styles.headerText}>
           <Text style={styles.heading}>Timeline</Text>
           <Text style={styles.description}>Fazy eventu, kto w nich pracuje i którymi autami.</Text>
         </View>
+        {canEdit && (
+          <TouchableOpacity accessibilityRole="button" style={[styles.crmButton, styles.addButton]} onPress={() => setAdding(true)}>
+            <Feather name="plus" size={14} color={colors.background.primary} />
+            <Text style={[styles.crmText, styles.addText]}>Dodaj fazę</Text>
+          </TouchableOpacity>
+        )}
         {canEdit && (
           <TouchableOpacity
             accessibilityRole="link"
@@ -271,6 +515,24 @@ export function TimelineTab({
           </TouchableOpacity>
         )}
       </View>
+
+      {canEdit && resources?.eventId === eventId ? (
+        <PhasesPreparation
+          eventId={eventId}
+          data={resources.data}
+          notice={notice}
+          onAddPhase={() => setAdding(true)}
+          onApplyTravel={() => void applyTravel()}
+          onOpenLogistics={onOpenLogistics}
+          onChanged={resourcesChanged}
+        />
+      ) : null}
+
+      {data.phases.length > 0 && (
+        <View style={styles.viewRow}>
+          <Segmented value={view} options={VIEW_OPTIONS} onChange={changeView} />
+        </View>
+      )}
 
       {myPhaseIds.size > 0 && (
         <View style={styles.filters}>
@@ -297,11 +559,35 @@ export function TimelineTab({
         </Text>
       )}
 
+      {notice.scope.toast && !sheetOpen ? (
+        <View style={[styles.notice, notice.scope.toast.error && styles.noticeError]} accessibilityLiveRegion="polite">
+          <Feather
+            name={notice.scope.toast.error ? 'alert-circle' : 'check-circle'}
+            size={16}
+            color={notice.scope.toast.error ? colors.status.error : colors.status.success}
+          />
+          <Text style={styles.noticeText}>{notice.scope.toast.text}</Text>
+        </View>
+      ) : null}
+
       {phases.length === 0 ? (
         <View style={styles.empty}>
           <Feather name="clock" size={36} color={colors.text.tertiary} />
           <Text style={styles.emptyText}>Nie dodano jeszcze faz w harmonogramie.</Text>
+          {canEdit && !mineOnly ? <SmallButton label="Dodaj fazę" icon="plus" primary onPress={() => setAdding(true)} /> : null}
         </View>
+      ) : view === 'axis' ? (
+        <PhaseTimelineBoard
+          data={data}
+          phases={phases}
+          myPhaseIds={myPhaseIds}
+          currentEmployeeId={currentEmployeeId}
+          canEdit={Boolean(canEdit)}
+          onSaved={() => void refreshAll()}
+          onEditPhase={setEditingPhase}
+          onDeletePhase={removePhase}
+          onPhaseResources={canEdit ? (phase) => setResourcesPhaseId(phase.id) : undefined}
+        />
       ) : (
         <View style={[styles.grid, twoColumns && styles.gridTwo]}>
           {phases.map((phase) => {
@@ -323,6 +609,22 @@ export function TimelineTab({
                     <View style={styles.mineBadge}>
                       <Text style={styles.mineText}>Twoja faza</Text>
                     </View>
+                  )}
+                  {canEdit && (
+                    <>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Osoby i auta w fazie ${phase.name}`} hitSlop={8}
+                        onPress={() => setResourcesPhaseId(phase.id)} style={styles.cardIcon}>
+                        <Feather name="users" size={15} color={colors.primary.gold} />
+                      </TouchableOpacity>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Edytuj fazę ${phase.name}`} hitSlop={8}
+                        onPress={() => setEditingPhase(phase)} style={styles.cardIcon}>
+                        <Feather name="edit-2" size={15} color={colors.primary.gold} />
+                      </TouchableOpacity>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Usuń fazę ${phase.name}`} hitSlop={8}
+                        onPress={() => removePhase(phase)} style={styles.cardIcon}>
+                        <Feather name="trash-2" size={15} color={colors.status.error} />
+                      </TouchableOpacity>
+                    </>
                   )}
                 </View>
                 <View style={styles.timeRow}>
@@ -390,6 +692,29 @@ export function TimelineTab({
           })}
         </View>
       )}
+
+      <NoticeScope value={notice.scope}>
+        <AddPhaseSheet eventId={eventId} visible={adding} phases={data.phases} notice={notice} onClose={() => setAdding(false)} onSaved={() => void refreshAll()} />
+        <EditPhaseSheet phase={editingPhase} phases={data.phases} notice={notice} onClose={() => setEditingPhase(null)} onSaved={() => void refreshAll()} />
+        <PhaseResources
+          eventId={eventId}
+          phaseId={resourcesPhaseId}
+          data={resources?.eventId === eventId ? resources.data : null}
+          failed={resourcesFailed}
+          onRetry={() => void loadResources()}
+          notice={notice}
+          onClose={closeResources}
+          onChanged={resourcesChanged}
+        />
+      </NoticeScope>
+      <Modal visible={Boolean(notice.busy) && !sheetOpen} transparent animationType="fade" onRequestClose={() => undefined}>
+        <View style={styles.busy}>
+          <View style={styles.busyCard}>
+            <ActivityIndicator color={colors.primary.gold} />
+            <Text style={styles.noticeText}>{notice.busy}</Text>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -397,7 +722,8 @@ export function TimelineTab({
 const styles = StyleSheet.create({
   container: { padding: spacing.md, gap: 12 },
   centered: { padding: 40, alignItems: 'center', gap: 10 },
-  headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  headerRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 12 },
+  headerText: { flex: 1, minWidth: 200 },
   heading: { fontFamily: 'MBFAtom', textTransform: 'uppercase', fontSize: 16, fontWeight: '400', color: colors.text.primary },
   description: { marginTop: 4, fontSize: 12, lineHeight: 18, color: colors.text.tertiary },
   crmButton: {
@@ -411,7 +737,35 @@ const styles = StyleSheet.create({
     borderColor: colors.border.hover,
   },
   crmText: { fontSize: 12, fontWeight: '600', color: colors.primary.gold },
+  addButton: { backgroundColor: colors.primary.gold, borderColor: colors.primary.gold },
+  addText: { color: colors.background.primary },
+  cardIcon: { padding: 4 },
+  notice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: colors.background.elevated,
+    borderWidth: 1,
+    borderColor: colors.border.hover,
+  },
+  noticeError: { borderColor: colors.status.error },
+  noticeText: { flex: 1, color: colors.text.primary, fontSize: 13 },
+  busy: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
+  busyCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderRadius: 16,
+    backgroundColor: colors.background.elevated,
+    borderWidth: 1,
+    borderColor: colors.border.hover,
+  },
   filters: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  viewRow: { flexDirection: 'row' },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 7,

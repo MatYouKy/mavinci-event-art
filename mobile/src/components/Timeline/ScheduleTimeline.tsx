@@ -19,6 +19,8 @@ import {
  * zasłaniały. „Lupka” (− / +) powiększa kolumny (1×–4×) wokół środka widoku albo zaznaczonej pozycji. Dotknięcie pozycji
  * zaznacza ją i pod osią pokazuje szczegóły (godziny, fakty ekranu, opis) z działaniami ekranu; „‹ ›” — poprzednia / następna
  * pozycja w zakresie. Dotknięcie nagłówka dnia — widok tego dnia. Przewijanie w poziomie, linia „teraz”, dziś podświetlony.
+ * Wiersze mogą mieć własną szerokość kolumny nazw (`labelWidth`, np. eventy na tablecie), kropkę koloru zamiast zdjęcia
+ * (`TimelineRow.color`) i działanie po dotknięciu nazwy (`onRowPress`, np. otwarcie eventu).
  */
 
 type FeatherName = React.ComponentProps<typeof Feather>['name'];
@@ -55,6 +57,12 @@ type Props<E extends TimelineEntry> = {
   refreshing?: boolean;
   onRefresh?: () => void;
   legend?: ReadonlyArray<{ label: string; color: string }>;
+  /** Szerokość kolumny nazw wierszy (domyślnie 200 na tablecie, 124 na telefonie). */
+  labelWidth?: number;
+  /** Dotknięcie nazwy wiersza (np. „Otwórz event”). */
+  onRowPress?: (row: TimelineRow) => void;
+  /** Opis dostępności nazwy wiersza (np. „Otwórz event”). */
+  rowPressHint?: string;
 };
 
 const HEADER = 40;
@@ -96,6 +104,7 @@ type Placed<E> = { entry: E; start: number; end: number; lane: number; left: num
 
 export default function ScheduleTimeline<E extends TimelineEntry>({
   zoom, onZoomChange, anchor, onAnchorChange, scale, onScaleChange, entries, rows, loading, error, emptyText, details, refreshing, onRefresh, legend,
+  labelWidth: labelWidthProp, onRowPress, rowPressHint,
 }: Props<E>) {
   const contentWidth = useContentWidth();
   const { height: windowHeight } = useWindowDimensions();
@@ -104,7 +113,7 @@ export default function ScheduleTimeline<E extends TimelineEntry>({
   const vertical = useRef<ScrollView>(null);
   const scrollX = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const labelWidth = rows ? (tablet ? 200 : 124) : 0;
+  const labelWidth = rows ? labelWidthProp ?? (tablet ? 200 : 124) : 0;
   const available = Math.max(240, contentWidth - labelWidth);
   const { start, end, days } = timelineRange(zoom, anchor);
   const startMs = start.getTime();
@@ -304,19 +313,33 @@ export default function ScheduleTimeline<E extends TimelineEntry>({
           {rows ? (
             <View style={[styles.labels, { width: labelWidth }]}>
               <View style={[styles.labelHeader, { height: HEADER }]} />
-              {rowList.map((row, index) => (
-                <View key={row.id} style={[styles.labelCell, { height: heights[index] }, selected?.row === row.id && styles.labelSelected]}>
-                  {row.icon ? (
-                    <View style={styles.iconCircle}><Feather name={row.icon} size={14} color={colors.primary.gold} /></View>
-                  ) : (
-                    <EmployeeAvatar avatarUrl={row.avatarUrl ?? null} avatarMetadata={(row.avatarMetadata as any) ?? null} employeeName={row.label} size={28} />
-                  )}
-                  <View style={styles.flex}>
-                    <Text style={styles.labelText} numberOfLines={2}>{row.label}</Text>
-                    {row.sublabel ? <Text style={styles.labelSub} numberOfLines={1}>{row.sublabel}</Text> : null}
-                  </View>
-                </View>
-              ))}
+              {rowList.map((row, index) => {
+                const label = (
+                  <>
+                    {row.color ? (
+                      <View style={[styles.colorDot, { backgroundColor: row.color }]} />
+                    ) : row.icon ? (
+                      <View style={styles.iconCircle}><Feather name={row.icon} size={14} color={colors.primary.gold} /></View>
+                    ) : (
+                      <EmployeeAvatar avatarUrl={row.avatarUrl ?? null} avatarMetadata={(row.avatarMetadata as any) ?? null} employeeName={row.label} size={28} />
+                    )}
+                    <View style={styles.flex}>
+                      <Text style={styles.labelText} numberOfLines={2}>{row.label}</Text>
+                      {row.sublabel ? <Text style={styles.labelSub} numberOfLines={1}>{row.sublabel}</Text> : null}
+                    </View>
+                    {onRowPress ? <Feather name="chevron-right" size={15} color={colors.text.tertiary} /> : null}
+                  </>
+                );
+                const cellStyle = [styles.labelCell, { height: heights[index] }, selected?.row === row.id && styles.labelSelected];
+                return onRowPress ? (
+                  <TouchableOpacity key={row.id} style={cellStyle} onPress={() => onRowPress(row)} activeOpacity={0.7}
+                    accessibilityRole="button" accessibilityLabel={`${row.label}${row.sublabel ? `, ${row.sublabel}` : ''}`} accessibilityHint={rowPressHint}>
+                    {label}
+                  </TouchableOpacity>
+                ) : (
+                  <View key={row.id} style={cellStyle}>{label}</View>
+                );
+              })}
             </View>
           ) : null}
           <ScrollView ref={horizontal} horizontal showsHorizontalScrollIndicator style={styles.flex} scrollEventThrottle={32}
@@ -452,6 +475,7 @@ const styles = StyleSheet.create({
   labelText: { color: colors.text.primary, fontSize: 13, fontWeight: '600' },
   labelSub: { color: colors.text.tertiary, fontSize: 11, marginTop: 1 },
   iconCircle: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary.gold + '1f' },
+  colorDot: { width: 10, height: 10, borderRadius: 5 },
   headerRow: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border.default },
   headerCell: { alignItems: 'center', justifyContent: 'center', borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border.default },
   headerText: { color: colors.text.secondary, fontSize: 12, fontWeight: '600' },

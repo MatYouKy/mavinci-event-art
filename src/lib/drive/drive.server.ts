@@ -5,6 +5,7 @@ import { materialAccess, materialCompanies } from '@/lib/materials/materials.ser
 import { materialKind } from '@/lib/materials/materialsShared';
 import { loadInvoiceFinanceAccess } from '@/lib/invoices/financeAccess';
 import { externalDocumentKindLabel } from '@/lib/invoices/externalDocumentKinds';
+import { duplicateSummary, findExternalDuplicates } from '@/lib/invoices/externalDuplicates';
 import { assetRegisterRows } from '@/lib/assets/assets.server';
 import type { AssetRegisterRow } from '@/lib/assets/assetsShared';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
@@ -2312,9 +2313,30 @@ async function createCostDocument(ctx: NativeContext, owner: CostTarget, file: {
   const doc = externalDoc(data as Row);
   if (!doc) fail('Dokument dodano, ale nie udało się go odczytać — odśwież widok.', 500);
   const moved = doc.year !== owner.year || doc.month !== owner.month;
+  // Możliwy duplikat (ten sam numer i wystawca, faktura już w KSeF, ta sama kwota w bliskiej dacie) — tylko dla odczytanych
+  // danych; dokument bez odczytu ma dane zastępcze. Sprawdzenie nigdy nie przerywa dodania.
+  let duplicates = '';
+  if (reading && text(fields.seller_name) && (text(fields.invoice_number) || gross !== null)) {
+    try {
+      const found = await findExternalDuplicates(ctx.supabase, {
+        companyId: owner.company.id,
+        sellerNip: text(fields.seller_nip) || null,
+        sellerName: text(fields.seller_name),
+        number: text(fields.invoice_number) || null,
+        date: readDay,
+        gross,
+        currency: text(fields.currency) || 'PLN',
+        excludeId: text((data as Row).id) || null,
+      });
+      if (found.length) duplicates = `Uwaga — możliwy duplikat: ${duplicateSummary(found)}. Sprawdź, czy nie dodano go drugi raz.`;
+    } catch (error) {
+      console.error('[native drive] cost duplicates', error instanceof Error ? error.message : 'error');
+    }
+  }
   const notice = [
     reading ? 'Odczytano dane dokumentu — sprawdź je w Finansach → Dokumenty spoza KSeF.' : 'Nie udało się odczytać danych — uzupełnij je w Finansach → Dokumenty spoza KSeF.',
     moved ? `Dokument ma datę ${plDate(day)}, więc jest w teczce ${driveMonthName(doc.month)} ${doc.year}.` : '',
+    duplicates,
   ].filter(Boolean).join(' ');
   return { file: { ...doc.file, parentId: driveFinanceNodeId(owner.company.id, { year: doc.year, month: doc.month, group: 'costs' }) }, notice };
 }

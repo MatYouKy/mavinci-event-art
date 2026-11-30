@@ -7,8 +7,9 @@ import SwiftUI
 // Shift+klik — kilka miesięcy), a ikona filtra przełącza na konkretne daty („Wystawione od … do …”) i z powrotem.
 // Filtry: źródło (KSeF / CRM / spoza KSeF), rodzaj (koszty / sprzedaż), stan
 // zapłaty i wyszukiwanie — działają od razu, a wiersz stanu pod nimi pokazuje, które są włączone (`FinFilterSummary`).
-// Podgląd dokumentu jak w uzgodnieniu (KSeF z XML, faktura CRM — PDF, spoza KSeF — wgrany plik); dodawanie dokumentu spoza
-// KSeF (wgranie pliku, odczyt danych) — w CRM. Serwer: `/bridge/native/v1/finance/bank?op=documents` (`documentRegister`).
+// Podgląd dokumentu jak w uzgodnieniu (KSeF z XML, faktura CRM — PDF, spoza KSeF — wgrany plik); „Dodaj dokument spoza KSeF”
+// otwiera natywne okno (`ExternalDocumentWindow.swift`: plik, skaner, iPhone, odczyt AI i sprawdzenie duplikatów).
+// Serwer: `/bridge/native/v1/finance/bank?op=documents` (`documentRegister`).
 
 struct FinDocument: Decodable, Identifiable {
     var source: String
@@ -92,6 +93,7 @@ enum FinDocumentText {
     @State private var selection: String?
     @State private var sortOrder = [KeyPathComparator(\FinDocument.sortDate, order: .reverse)]
     @State private var preview: BankPreviewItem?
+    @State private var addingDocument: ExternalDocumentRequest?
 
     private var reply: FinDocumentsReply? { store.company.flatMap { store.documentLists[store.documentsKey($0.id)] } }
 
@@ -120,12 +122,13 @@ enum FinDocumentText {
         .task(id: loadKey) { await store.loadDocuments() }
         .onChange(of: store.company?.id) { selection = nil }
         .sheet(item: $preview) { item in BankPreviewSheet(item: item, store: store) }
+        .formWindow(item: $addingDocument, kind: .externalDocument) { request in ExternalDocumentWindow(request: request, store: store) }
     }
 
     /// Wczytanie przy zmianie działalności i okresu.
     private var loadKey: String { store.company.map { store.documentsKey($0.id) } ?? "" }
 
-    // MARK: Nagłówek: działalność, okres (paski roku i miesięcy albo daty), odświeżenie, dodanie dokumentu spoza KSeF (CRM)
+    // MARK: Nagłówek: działalność, okres (paski roku i miesięcy albo daty), odświeżenie, dodanie dokumentu spoza KSeF
     /// W jednym wierszu, a w wąskim oknie — okres w drugim wierszu.
     private func header(_ company: FinCompany) -> some View {
         ViewThatFits(in: .horizontal) {
@@ -188,11 +191,14 @@ enum FinDocumentText {
                 if store.documentsLoading { ProgressView().controlSize(.small) } else { Label("Odśwież", systemImage: "arrow.clockwise") }
             }
             .fixedSize().disabled(store.documentsLoading)
-            Button { state.openCRM("/crm/invoices?tab=external&section=external") } label: {
+            Button { addingDocument = ExternalDocumentRequest(companyID: store.company?.id) } label: {
                 Label("Dodaj dokument spoza KSeF", systemImage: "plus")
             }
             .fixedSize()
-            .help("Wgranie faktury spoza KSeF, paragonu, polisy albo noty z odczytem danych — w CRM (przeglądarka)")
+            .disabled(reply?.canManage == false)
+            .help(reply?.canManage == false
+                  ? "Dodawanie dokumentów wymaga poziomu „Zarządzanie finansami” w tej działalności."
+                  : "Faktura spoza KSeF, paragon, polisa, umowa albo nota — z pliku, skanera albo iPhone'a, z odczytem AI i sprawdzeniem duplikatów")
         }
     }
 

@@ -4,7 +4,7 @@ import { Feather } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { canView } from '../../lib/permissions';
+import { canView, isWarehouseStaff } from '../../lib/permissions';
 import { useForegroundEffect } from '../../hooks/useForegroundEffect';
 import { createRefreshQueue } from '../../lib/refreshQueue';
 import { navigateToEvent, openInCrmWeb } from '../../navigation/navigationRef';
@@ -43,7 +43,8 @@ export default function MyEventStepsSection({ refreshKey }: { refreshKey: number
   const channelSuffix = useRef(Math.random().toString(36).slice(2, 10)).current;
   const employeeId = employee?.id;
   const canOpenEvents = canView(employee, 'events');
-  const isWarehouseWorker = employee?.permissions?.includes('equipment_manage') === true;
+  // Zakładka „Magazyn” jest tylko u magazynierów (bez administratora).
+  const isWarehouseWorker = isWarehouseStaff(employee);
 
   // „Przejdź”: zakładka eventu, w której krok się zamyka; umowa i finanse — CRM w przeglądarce; pozostałe — „Kroki realizacji”.
   const stepLink = (step: MyEventStep): EventStepRowLink | null => {

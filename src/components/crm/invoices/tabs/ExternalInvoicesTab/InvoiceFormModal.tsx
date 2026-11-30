@@ -1,6 +1,6 @@
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { supabase } from '@/lib/supabase/browser';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BUCKET,
   ExternalInvoice,
@@ -16,16 +16,34 @@ import { FileDropzone } from '@/components/UI/FileDropzone/FileDropzone';
 import { ScannerCaptureModal } from '@/components/crm/scanner/ScannerCaptureModal';
 import SearchCombobox from '@/components/crm/SearchCombobox';
 import { fetchCompanyDataFromGUS } from '@/lib/gus';
-import { Loader2, ScanLine, Search } from 'lucide-react';
+import { AlertCircle, Loader2, ScanLine, Search } from 'lucide-react';
 import { InvoiceScanAssistant } from './InvoiceScanAssistant';
 import { financeEntities } from '@/lib/invoices/financeEntities';
 import type { InvoiceScanField } from './InvoiceScanAssistant';
 import { ContractTermFields, isContractDate, type ContractTerm } from '@/components/crm/invoices/ContractTermFields';
 import {
+  findExternalDuplicates,
+  isBlockingDuplicate,
+  type ExternalDuplicate,
+  type ExternalDuplicateInput,
+} from '@/lib/invoices/externalDuplicates';
+import {
   EXTERNAL_DOCUMENT_KINDS,
   isExternalDocumentKind,
   type ExternalDocumentKind,
 } from '@/lib/invoices/externalDocumentKinds';
+
+/** Możliwe duplikaty — opis pozycji: rodzaj, numer, wystawca, data i kwota. */
+function duplicateDetails(item: ExternalDuplicate): string {
+  const day = item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date.split('-').reverse().join('.') : null;
+  const amount = item.gross !== null
+    ? `${item.gross.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${item.currency === 'PLN' ? 'zł' : item.currency}`
+    : null;
+  return [item.kindLabel, item.number, item.seller, day, amount].filter(Boolean).join(' · ')
+    + (item.companyName ? ` · w działalności ${item.companyName}` : '');
+}
+
+const duplicatesKeyOf = (list: ExternalDuplicate[]) => list.map((item) => `${item.source}:${item.id}`).join(',');
 
 function isDocumentDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -101,6 +119,10 @@ export function InvoiceFormModal({
       invoice?.payment_date ?? invoice?.invoice_date ?? prefill?.payment_date ?? prefill?.invoice_date ?? new Date().toISOString().slice(0, 10),
   });
   const [file, setFile] = useState<File | null>(null);
+  // Możliwe duplikaty (`externalDuplicates.ts` — ten sam numer i wystawca, faktura już w KSeF, ta sama kwota w bliskiej dacie).
+  const [duplicates, setDuplicates] = useState<ExternalDuplicate[]>([]);
+  const [duplicatesAcknowledged, setDuplicatesAcknowledged] = useState(false);
+  const duplicatesKeyRef = useRef('');
   // Działalności (firmy z NIP) — marka bez NIP (np. Event Rulers) nie ma własnych finansów (`financeEntities`).
   const [companies, setCompanies] = useState<Array<{ id: string; name: string; nip: string | null; is_default: boolean | null }>>([]);
   const keepCompanyId = invoice?.my_company_id ?? prefill?.my_company_id ?? null;
@@ -109,6 +131,26 @@ export function InvoiceFormModal({
   
 
   const isSubscriptionInvoice = !!prefill?.subscription_id;
+  const blockingDuplicates = duplicates.some(isBlockingDuplicate);
+  const duplicateInput: ExternalDuplicateInput = {
+    companyId: form.my_company_id || null,
+    sellerNip: form.seller_nip,
+    sellerName: form.seller_name,
+    number: form.invoice_number,
+    date: form.invoice_date,
+    gross: form.amount_gross,
+    currency: form.currency,
+    excludeId: invoice?.id ?? null,
+  };
+  /** Nowa lista duplikatów; inna niż poprzednia — potwierdzenie „zapisz mimo to” trzeba dać ponownie. */
+  const showDuplicates = (found: ExternalDuplicate[]) => {
+    const key = duplicatesKeyOf(found);
+    if (key !== duplicatesKeyRef.current) {
+      duplicatesKeyRef.current = key;
+      setDuplicatesAcknowledged(false);
+    }
+    setDuplicates(found);
+  };
   const isPolicy = form.document_kind === 'insurance_policy';
   const isInvoiceDocument = ['invoice', 'receipt', 'credit_note'].includes(form.document_kind);
   const issuerLabel = isPolicy ? 'Ubezpieczyciel' : isInvoiceDocument ? 'Sprzedawca' : 'Wystawca / kontrahent';
@@ -232,6 +274,17 @@ export function InvoiceFormModal({
     }
     setSaving(true);
 
+    // Ostatnie sprawdzenie duplikatów tuż przed zapisem (lista pod formularzem mogła nie zdążyć się odświeżyć).
+    const previousKey = duplicatesKeyRef.current;
+    const found = await findExternalDuplicates(supabase, duplicateInput).catch(() => [] as ExternalDuplicate[]);
+    const acknowledged = duplicatesAcknowledged && duplicatesKeyOf(found) === previousKey;
+    showDuplicates(found);
+    if (found.some(isBlockingDuplicate) && !acknowledged) {
+      setSaving(false);
+      showSnackbar('Ten dokument może już być w CRM. Sprawdź „Możliwe duplikaty” i potwierdź zapis, jeśli to inny dokument.', 'warning');
+      return;
+    }
+
     let filePath: string | null = null;
     if (file) {
       filePath = await uploadFile(file);
@@ -329,6 +382,36 @@ export function InvoiceFormModal({
       }
     });
   }, [lockedCompanyId, keepCompanyId, isNewDocument]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      findExternalDuplicates(supabase, {
+        companyId: form.my_company_id || null,
+        sellerNip: form.seller_nip,
+        sellerName: form.seller_name,
+        number: form.invoice_number,
+        date: form.invoice_date,
+        gross: form.amount_gross,
+        currency: form.currency,
+        excludeId: invoice?.id ?? null,
+      }).then((found) => {
+        if (cancelled) return;
+        const key = duplicatesKeyOf(found);
+        if (key !== duplicatesKeyRef.current) {
+          duplicatesKeyRef.current = key;
+          setDuplicatesAcknowledged(false);
+        }
+        setDuplicates(found);
+      }).catch(() => {
+        // Sprawdzenie jest pomocą — zapis sprawdza duplikaty jeszcze raz.
+      });
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [form.my_company_id, form.seller_nip, form.seller_name, form.invoice_number, form.invoice_date, form.amount_gross, form.currency, invoice?.id]);
 
   useEffect(() => {
     const loadFile = async () => {
@@ -675,6 +758,39 @@ export function InvoiceFormModal({
           />
         </div>
       </div>
+
+      {duplicates.length > 0 && (
+        <div
+          role="alert"
+          className={`mt-5 rounded-lg border p-3 text-xs leading-5 ${blockingDuplicates
+            ? 'border-red-400/30 bg-red-500/10 text-red-100'
+            : 'border-amber-300/25 bg-amber-400/10 text-amber-100'}`}
+        >
+          <p className="flex items-center gap-2 text-sm font-medium">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            {blockingDuplicates ? 'Możliwe duplikaty — ten dokument może już być w CRM' : 'Możliwe duplikaty — podobne dokumenty w CRM'}
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {duplicates.map((item) => (
+              <li key={`${item.source}:${item.id}`}>
+                <span className="font-medium">{item.reason}</span>
+                <span className="block text-[#e5e4e2]/60">{duplicateDetails(item)}</span>
+              </li>
+            ))}
+          </ul>
+          {blockingDuplicates && (
+            <label className="mt-3 flex items-start gap-2 text-[#e5e4e2]/80">
+              <input
+                type="checkbox"
+                checked={duplicatesAcknowledged}
+                onChange={(event) => setDuplicatesAcknowledged(event.target.checked)}
+                className="mt-1 accent-[#d3bb73]"
+              />
+              <span>To inny dokument (np. kolejna rata albo korekta) — zapisz mimo to.</span>
+            </label>
+          )}
+        </div>
+      )}
 
       <div className="mt-6 flex justify-end gap-3">
         <button

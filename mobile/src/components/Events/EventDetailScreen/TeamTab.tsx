@@ -374,7 +374,6 @@ export function TeamTab({ employees, currentEmployeeId, eventId, canManage = fal
                       {name}
                       {isCurrentEmployee ? ' (Ty)' : ''}
                     </Text>
-                    {manageable && <Feather name="more-horizontal" size={16} color={colors.text.tertiary} />}
                   </View>
                   {(isLeader || Boolean(teamMember.status && STATUS_LABELS[teamMember.status])) && (
                     <View style={styles.badgeRow}>
@@ -456,6 +455,18 @@ export function TeamTab({ employees, currentEmployeeId, eventId, canManage = fal
                     ) : (
                       <Feather name="message-circle" size={19} color={colors.primary.gold} />
                     )}
+                  </TouchableOpacity>
+                )}
+                {/* Czynności osoby — duży przycisk na samym końcu wiersza (łatwy do trafienia palcem). */}
+                {manageable && (
+                  <TouchableOpacity
+                    style={styles.menuButton}
+                    onPress={() => setSheetFor(teamMember)}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Czynności: ${name}`}
+                  >
+                    <Feather name="more-horizontal" size={26} color={colors.primary.gold} />
                   </TouchableOpacity>
                 )}
               </View>
@@ -590,6 +601,16 @@ const styles = StyleSheet.create({
   statusAccepted: { backgroundColor: '#22c55e22' },
   statusRejected: { backgroundColor: '#ef444422' },
   statusText: { fontSize: 9, fontWeight: '700', color: colors.text.secondary },
+  menuButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border.default,
+    backgroundColor: colors.background.tertiary,
+  },
   messageButton: {
     width: 40,
     height: 40,

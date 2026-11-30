@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: Formularze w osobnych oknach (wiadomość e-mail, faktura)
+// MARK: Formularze w osobnych oknach (wiadomość e-mail, faktura, dokument spoza KSeF)
 //
 // Zamiast arkusza przyklejonego do okna — zwykłe okno macOS: skalowanie, przesuwanie, kilka naraz i praca obok głównego okna
 // (np. przewijanie skrzynki przy pisaniu odpowiedzi). Widok, który otwierał arkusz (`.sheet(item:)`), otwiera okno tym samym
@@ -17,6 +17,8 @@ enum FormWindowKind: String {
     case compose = "form-compose"
     /// Faktura VAT, proforma, zaliczka, korekta i faktura końcowa (`InvoiceFormSheet`, `FinalInvoiceSheet`).
     case invoice = "form-invoice"
+    /// Dokument spoza KSeF — plik, skaner albo iPhone, odczyt AI i duplikaty (`ExternalDocumentWindow`).
+    case externalDocument = "form-external-document"
 
     /// Rozmiar treści okna przy każdym otwarciu (jak okno modalne, w granicach ekranu); `nil` — macOS pamięta ostatni rozmiar.
     var openSize: CGSize? { self == .compose ? CGSize(width: 920, height: 780) : nil }

@@ -45,12 +45,17 @@ const parseNumber = (value: string): number | '' => {
 };
 const shown = (value: number | null) => (value == null ? '' : String(value).replace('.', ','));
 
-export default function ShowcaseConfigurator({ target, accent, surface, onClose, onSave }: {
+export default function ShowcaseConfigurator({ target, accent, surface, onClose, onSave, configure = showcaseOfferConfigure }: {
   target: ShowcaseConfiguratorTarget | null;
   accent: string;
   surface: string;
   onClose: () => void;
   onSave: (configuration: ShowcaseOfferConfiguration, target: ShowcaseConfiguratorTarget) => void;
+  /**
+   * Serwer konfiguratora: pokaz u klienta (`showcase?op=offerConfigure`, bez stawek części) albo kreator oferty eventu
+   * (`offers?op=modular` — `configureModular` w `offerWizardApi.ts`, uprawnienie do tworzenia ofert).
+   */
+  configure?: typeof showcaseOfferConfigure;
 }) {
   const { width } = useWindowDimensions();
   /** Cena zestawu w stopce — gdy jest miejsce (tablet, telefon w poziomie); na wąskim ekranie podsumowanie na dole listy. */
@@ -71,11 +76,11 @@ export default function ShowcaseConfigurator({ target, accent, surface, onClose,
     setProblem('');
     if (!target) return;
     setBusy(true);
-    showcaseOfferConfigure(target.snapshot ? { snapshot: target.snapshot, quantity: target.quantity } : { productId: target.productId, quantity: target.quantity })
+    configure(target.snapshot ? { snapshot: target.snapshot, quantity: target.quantity } : { productId: target.productId, quantity: target.quantity })
       .then((value) => { if (current === generation.current) { latest.current = value; setConfig(value); } })
       .catch((cause) => { if (current === generation.current) setProblem(cause instanceof Error ? cause.message : 'Nie udało się otworzyć konfiguratora.'); })
       .finally(() => { if (current === generation.current) setBusy(false); });
-  }, [target]);
+  }, [target, configure]);
 
   /** Zmiany po kolei (każda na konfiguracji po poprzedniej) — jak kontrolki konfiguratora w CRM. */
   const send = useCallback((edits: ShowcaseConfigEdit[], refresh = false) => {
@@ -85,7 +90,7 @@ export default function ShowcaseConfigurator({ target, accent, surface, onClose,
       if (!base || current !== generation.current) return;
       setBusy(true);
       try {
-        const next = await showcaseOfferConfigure({ snapshot: base.snapshot, edits, refresh, quantity: target?.quantity || 1 });
+        const next = await configure({ snapshot: base.snapshot, edits, refresh, quantity: target?.quantity || 1 });
         if (current !== generation.current) return;
         latest.current = next;
         setConfig(next);
@@ -96,7 +101,7 @@ export default function ShowcaseConfigurator({ target, accent, surface, onClose,
         if (current === generation.current) setBusy(false);
       }
     });
-  }, [target]);
+  }, [target, configure]);
 
   const edit = (op: string, fields: Record<string, unknown> = {}) => send([{ op, ...fields }]);
   const view = config?.view || null;

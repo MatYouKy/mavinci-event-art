@@ -5,13 +5,17 @@ import UniformTypeIdentifiers
 // MARK: Tablice zadań — 1:1 z CRM: „Zadania firmowe” (`/crm/tasks`) i „Moja tablica zadań” (`/crm/tasks/mine`).
 // Kolumny Do zrobienia → Zakończone, karty jak `TaskCard`, przeciąganie z automatycznym licznikiem czasu, wyszukiwanie po tytule,
 // formularz zadania, szczegóły w panelu bocznym jak karta zadania w CRM: osoby (przypisz się, wypisz się, dodaj i usuń osobę),
-// pliki (dodaj, usuń / odlinkuj), komentarze, edycja.
+// pliki (dodaj, usuń / odlinkuj), komentarze, edycja. Szczegóły także w oknie („Szczegóły zadania” — podwójne kliknięcie karty,
+// menu karty, przycisk w panelu bocznym): praca nad zadaniem bez formularza edycji, który zapisuje wszystkie pola naraz.
 
 struct TaskEditRequest: Identifiable {
     let id = UUID()
     var task: BoardTask?
     var column: BoardColumnKind = .todo
 }
+
+/// Okno „Szczegóły zadania” dla zadania o tym identyfikatorze.
+struct TaskDetailsRequest: Identifiable { let id: String }
 
 @MainActor struct TasksBoardView: View {
     @ObservedObject var store: TasksStore
@@ -25,6 +29,9 @@ struct TaskEditRequest: Identifiable {
     @State private var selectedID: String?
     @State private var inspectorShown = false
     @State private var editor: TaskEditRequest?
+    @State private var details: TaskDetailsRequest?
+    /// Czynność po zamknięciu okna szczegółów (edycja, usuwanie, przełączenie licznika — ich okna nie mogą się otworzyć nad szczegółami).
+    @State private var afterDetails: AfterDetails?
     @State private var deleting: BoardTask?
     @State private var switching: BoardTask?
     @State private var stopping: (task: BoardTask, column: BoardColumnKind)?
@@ -43,7 +50,35 @@ struct TaskEditRequest: Identifiable {
 
     private var inspectorPanel: some View {
         TaskInspector(task: store.task(selectedID), store: store, canManage: canManage, canMove: canMove,
-                      edit: { editor = TaskEditRequest(task: $0, column: $0.column) }, remove: { deleting = $0 }, start: startTimer)
+                      edit: { editor = TaskEditRequest(task: $0, column: $0.column) }, remove: { deleting = $0 }, start: startTimer,
+                      expand: { details = TaskDetailsRequest(id: $0.id) })
+    }
+
+    private enum AfterDetails { case edit(BoardTask), remove(BoardTask), switchTimer(BoardTask) }
+
+    /// Szczegóły zadania w oknie — ten sam widok co panel boczny (osoby, pliki, komentarze, licznik, przeniesienie), bez formularza.
+    private func detailsSheet(_ request: TaskDetailsRequest) -> some View {
+        TaskDetailsSheet(taskID: request.id, store: store, canManage: canManage, canMove: canMove,
+                         edit: { task in afterDetails = .edit(task); details = nil },
+                         remove: { task in afterDetails = .remove(task); details = nil },
+                         start: { task in
+                             if store.timer != nil {
+                                 afterDetails = .switchTimer(task)
+                                 details = nil
+                             } else {
+                                 Task { await store.timer("start", task: task) }
+                             }
+                         })
+    }
+
+    private func runAfterDetails() {
+        guard let action = afterDetails else { return }
+        afterDetails = nil
+        switch action {
+        case .edit(let task): editor = TaskEditRequest(task: task, column: task.column)
+        case .remove(let task): deleting = task
+        case .switchTimer(let task): switching = task
+        }
     }
 
     /// Karta wydarzenia: tytuł „Zadania wydarzenia”, wyszukiwanie, dodawanie i szczegóły zadania w panelu po prawej.
@@ -102,6 +137,10 @@ struct TaskEditRequest: Identifiable {
         base
         .sheet(item: $editor) { request in
             TaskEditorSheet(store: store, request: request) { id in selectedID = id }
+                .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
+        }
+        .sheet(item: $details, onDismiss: { runAfterDetails() }) { request in
+            detailsSheet(request)
                 .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
         }
         .confirmationDialog("Usuń zadanie", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
@@ -239,6 +278,7 @@ struct TaskEditRequest: Identifiable {
         let view = TaskCardView(task: task, board: board, selected: selectedID == task.id, canManage: canManage, canMove: canMove,
                                 timerActive: store.timer?.taskId == task.id, busy: store.busy.contains(task.id), me: store.access?.employeeId,
                                 open: { selectedID = task.id; inspectorShown = true },
+                                details: { selectedID = task.id; details = TaskDetailsRequest(id: task.id) },
                                 edit: { editor = TaskEditRequest(task: task, column: task.column) },
                                 remove: { deleting = task }, start: { startTimer(task) },
                                 move: { drop(task, on: $0) }, browser: { state.openCRM("/crm/tasks/\(task.id)") })
@@ -305,6 +345,8 @@ struct TaskEditRequest: Identifiable {
     let busy: Bool
     let me: String?
     let open: () -> Void
+    /// Okno „Szczegóły zadania” (podwójne kliknięcie, menu karty).
+    let details: () -> Void
     let edit: () -> Void
     let remove: () -> Void
     let start: () -> Void
@@ -322,11 +364,7 @@ struct TaskEditRequest: Identifiable {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
                 Text(task.titleLabel).font(.callout.weight(.semibold)).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-                if busy { ProgressView().controlSize(.mini) }
-                if canManage && hovering {
-                    Button(action: edit) { Image(systemName: "pencil") }.buttonStyle(.borderless).foregroundStyle(theme.accent).help("Edytuj")
-                    Button(action: remove) { Image(systemName: "trash") }.buttonStyle(.borderless).foregroundStyle(CrmTheme.rgb(0xf87171)).help("Usuń")
-                }
+                titleControls
             }
             if !task.description.isEmpty {
                 Text(task.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -374,13 +412,15 @@ struct TaskEditRequest: Identifiable {
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? theme.accent.opacity(0.14) : theme.card.opacity(theme == .light ? 1 : 0.9), in: RoundedRectangle(cornerRadius: 10))
+        .background { cardBackground }
         .overlay(alignment: .leading) { if selected { RoundedRectangle(cornerRadius: 2).fill(theme.accent).frame(width: 3).padding(.vertical, 6) } }
         .contentShape(RoundedRectangle(cornerRadius: 10))
-        .onHover { hovering = $0 }
+        .onHover { value in withAnimation(.easeOut(duration: 0.12)) { hovering = value } }
         .onTapGesture(perform: open)
+        .simultaneousGesture(TapGesture(count: 2).onEnded { details() })
         .contextMenu {
-            Button("Pokaż szczegóły", systemImage: "info.circle", action: open)
+            Button("Pokaż szczegóły", systemImage: "info.circle", action: details)
+            Button("Pokaż w panelu bocznym", systemImage: "sidebar.trailing", action: open)
             Button("Otwórz w CRM", systemImage: "safari", action: browser)
             if canMove {
                 Button(timerActive ? "Licznik aktywny" : "Rozpocznij licznik", systemImage: "play.fill", action: start).disabled(timerActive)
@@ -398,9 +438,75 @@ struct TaskEditRequest: Identifiable {
         }
     }
 
+    /// Ikony edycji i usuwania obok tytułu: miejsce zarezerwowane na stałe (widoczne po najechaniu), więc tytuł nie zmienia
+    /// szerokości ani liczby wierszy, a wiersz ma stałą wysokość — karta nie podskakuje. W trakcie zapisu — kółko w tym samym miejscu.
+    @ViewBuilder private var titleControls: some View {
+        if canManage || busy {
+            ZStack(alignment: .trailing) {
+                if canManage {
+                    HStack(spacing: 6) {
+                        Button(action: edit) { Image(systemName: "pencil") }.buttonStyle(.borderless).foregroundStyle(theme.accent).help("Edytuj")
+                        Button(action: remove) { Image(systemName: "trash") }.buttonStyle(.borderless).foregroundStyle(CrmTheme.rgb(0xf87171)).help("Usuń")
+                    }
+                    .font(.callout)
+                    .opacity(hovering && !busy ? 1 : 0)
+                    .allowsHitTesting(hovering && !busy)
+                    .accessibilityHidden(!hovering || busy)
+                }
+                if busy { ProgressView().controlSize(.mini) }
+            }
+            .frame(height: Self.titleControlsHeight)
+        }
+    }
+
+    /// Wysokość wiersza ikon = jeden wiersz tytułu (`.callout`), żeby ikony mieściły się bez zmiany wysokości karty.
+    private static let titleControlsHeight: CGFloat = 16
+
+    /// Tło karty; po najechaniu — delikatnie jaśniejszy odcień, cienka ramka w kolorze motywu i miękki cień (tylko pod tłem,
+    /// nie pod tekstem). Wymiary karty się nie zmieniają.
+    private var cardBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        let lifted = hovering && !selected
+        return shape
+            .fill(selected ? theme.accent.opacity(0.14) : theme.card.opacity(theme == .light ? 1 : 0.9))
+            .overlay { if lifted { shape.fill(Color.primary.opacity(theme == .light ? 0.025 : 0.045)) } }
+            .overlay { shape.strokeBorder(theme.accent.opacity(lifted ? 0.35 : 0), lineWidth: 1) }
+            .shadow(color: .black.opacity(lifted ? (theme == .light ? 0.12 : 0.35) : 0), radius: lifted ? 8 : 0, y: lifted ? 3 : 0)
+    }
+
     private func pill(_ text: String, _ color: Color) -> some View {
         Text(text).font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 2)
             .background(color.opacity(0.16), in: Capsule()).foregroundStyle(color)
+    }
+}
+
+// MARK: Okno „Szczegóły zadania” — ten sam widok co panel boczny (opis, osoby, pliki, komentarze, licznik, przeniesienie) w większym
+// oknie. Formularz edycji otwiera dopiero „Edytuj”, więc przeglądanie i praca nad zadaniem niczego nie nadpisują.
+
+@MainActor struct TaskDetailsSheet: View {
+    let taskID: String
+    @ObservedObject var store: TasksStore
+    let canManage: Bool
+    let canMove: Bool
+    let edit: (BoardTask) -> Void
+    let remove: (BoardTask) -> Void
+    let start: (BoardTask) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "checklist").foregroundStyle(.secondary)
+                Text("Szczegóły zadania").font(.title3.weight(.light))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless).keyboardShortcut(.cancelAction).help("Zamknij (Esc)")
+            }
+            .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 6)
+            Divider()
+            TaskInspector(task: store.task(taskID), store: store, canManage: canManage, canMove: canMove, edit: edit, remove: remove, start: start)
+        }
+        .frame(width: 640, height: 720)
     }
 }
 
@@ -417,6 +523,8 @@ struct TaskEditRequest: Identifiable {
     let edit: (BoardTask) -> Void
     let remove: (BoardTask) -> Void
     let start: (BoardTask) -> Void
+    /// „Otwórz w oknie” — szczegóły w osobnym oknie (w samym oknie szczegółów — brak).
+    var expand: ((BoardTask) -> Void)? = nil
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
     @State private var comment = ""
@@ -476,7 +584,13 @@ struct TaskEditRequest: Identifiable {
         let timerActive = store.timer?.taskId == task.id
         return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(task.titleLabel).font(.title3.weight(.semibold)).textSelection(.enabled)
+                HStack(alignment: .top, spacing: 8) {
+                    Text(task.titleLabel).font(.title3.weight(.semibold)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    if let expand {
+                        Button { expand(task) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                            .buttonStyle(.borderless).foregroundStyle(.secondary).help("Otwórz szczegóły w oknie")
+                    }
+                }
                 HStack(spacing: 6) {
                     pill(task.column.label(store.board), task.column.color)
                     pill(task.priorityKind.label, task.priorityKind.color)

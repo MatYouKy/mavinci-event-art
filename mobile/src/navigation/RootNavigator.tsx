@@ -35,6 +35,11 @@ import FinanceScanScreen from '../screens/FinanceScanScreen';
 import TimeEmployeeScreen from '../screens/TimeEmployeeScreen';
 import type { TimePeriodKind } from '../lib/timeTrackingApi';
 import PdfViewerScreen from '../screens/PdfViewerScreen';
+import OfferWizardScreen, { type OfferWizardRouteParams } from '../screens/OfferWizardScreen';
+import EventCreateScreen, { type EventCreateRouteParams } from '../screens/EventCreateScreen';
+import OffersScreen from '../screens/OffersScreen';
+import OfferScreen, { type OfferRouteParams } from '../screens/OfferScreen';
+import OfferItemScreen, { type OfferItemRouteParams } from '../screens/OfferItemScreen';
 import type { DriveSection } from '../lib/driveShared';
 
 export type RootStackParamList = {
@@ -85,6 +90,16 @@ export type RootStackParamList = {
   TimeEmployee: { employeeId: string; name?: string; kind?: TimePeriodKind; offset?: number };
   /** PDF na ekranie (iOS; Android otwiera PDF w systemowej przeglądarce — `openPdf` w `lib/driveApi.ts`). */
   PdfViewer: { url: string; title?: string };
+  /** Kreator oferty dla eventu (karta eventu → „Nowa oferta”): klient, dane, katalog, podsumowanie, potem PDF i wysyłka. */
+  OfferWizard: OfferWizardRouteParams;
+  /** „Nowy event” (lista eventów): szczegóły → oferta (kreator oferty) → sprzęt, potem karta nowego eventu. */
+  EventCreate: EventCreateRouteParams;
+  /** Dział „Oferty” (menu): lista ofert, „Nowa oferta” z wyborem eventu. */
+  Offers: undefined;
+  /** Strona oferty; `created` — po kreatorze (PDF od razu), `send` — okno wysyłki od razu. */
+  Offer: OfferRouteParams;
+  /** Dodawanie (bez `itemId`) albo edycja pozycji oferty. */
+  OfferItem: OfferItemRouteParams;
   EventDetail: {
     eventId: string;
   };
@@ -374,6 +389,56 @@ export default function RootNavigator() {
                     headerStyle: { backgroundColor: colors.background.secondary },
                     headerTintColor: colors.text.primary,
                   })}
+                />
+                <Stack.Screen
+                  name="Offers"
+                  component={OffersScreen}
+                  options={{
+                    headerShown: true,
+                    title: 'Oferty'.toLocaleUpperCase('pl-PL'),
+                    headerStyle: { backgroundColor: colors.background.secondary },
+                    headerTintColor: colors.text.primary,
+                  }}
+                />
+                <Stack.Screen
+                  name="Offer"
+                  component={OfferScreen}
+                  options={{
+                    headerShown: true,
+                    title: 'Oferta'.toLocaleUpperCase('pl-PL'),
+                    headerStyle: { backgroundColor: colors.background.secondary },
+                    headerTintColor: colors.text.primary,
+                  }}
+                />
+                <Stack.Screen
+                  name="OfferItem"
+                  component={OfferItemScreen}
+                  options={{
+                    headerShown: true,
+                    title: 'Pozycja oferty'.toLocaleUpperCase('pl-PL'),
+                    headerStyle: { backgroundColor: colors.background.secondary },
+                    headerTintColor: colors.text.primary,
+                  }}
+                />
+                <Stack.Screen
+                  name="EventCreate"
+                  component={EventCreateScreen}
+                  options={{
+                    headerShown: true,
+                    title: 'Nowy event'.toLocaleUpperCase('pl-PL'),
+                    headerStyle: { backgroundColor: colors.background.secondary },
+                    headerTintColor: colors.text.primary,
+                  }}
+                />
+                <Stack.Screen
+                  name="OfferWizard"
+                  component={OfferWizardScreen}
+                  options={{
+                    headerShown: true,
+                    title: 'Nowa oferta'.toLocaleUpperCase('pl-PL'),
+                    headerStyle: { backgroundColor: colors.background.secondary },
+                    headerTintColor: colors.text.primary,
+                  }}
                 />
                 <Stack.Screen
                   name="PdfViewer"

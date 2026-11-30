@@ -43,6 +43,7 @@ const MENU_SECTION_OF: Record<string, string> = {
   Materials: 'Drive',
   FinanceScan: 'Drive',
   TimeEmployee: 'TimeTracking',
+  Offer: 'Offers',
 };
 
 type AnyNavigationState = NavigationState | PartialState<NavigationState>;
@@ -184,13 +185,24 @@ export function routeSalesUrl(url: string | null | undefined): boolean {
   if (event) {
     // np. /crm/events/<id>?tab=overview (kroki realizacji) → zakładka Szczegóły.
     const tab = url.match(/[?&]tab=([a-z_-]+)/i)?.[1];
-    // Zakładki handlowe (oferta, kalkulacje, umowa, ustalenia, korespondencja, finanse, historia) są tylko w CRM.
-    // „Podsumowanie” (?tab=summary) otwiera się w aplikacji (getEventNotificationTab → 'summary').
-    if (tab && /^(offer|calculations|contract|seller-arrangements|correspondence|finances|history)$/i.test(tab)) {
+    // Zakładki handlowe (kalkulacje, umowa, ustalenia, korespondencja, finanse, historia) są tylko w CRM; oferty eventu —
+    // zakładka „Oferty” w aplikacji. „Podsumowanie” (?tab=summary) otwiera się w aplikacji (getEventNotificationTab → 'summary').
+    if (tab && /^offer$/i.test(tab)) {
+      navigateToEvent(event[1], 'offers');
+      return true;
+    }
+    if (tab && /^(calculations|contract|seller-arrangements|correspondence|finances|history)$/i.test(tab)) {
       openInCrmWeb(url);
       return true;
     }
     navigateToEvent(event[1], tab ? getEventNotificationTab({ initial_tab: tab }) : undefined);
+    return true;
+  }
+  // Oferta (akceptacja rabatu, przypomnienia o ofercie) i lista ofert — dział „Oferty” w aplikacji; produkty, szablony — w CRM.
+  const offer = url.match(new RegExp(`^/crm/offers/(${UUID})(?:[?#/]|$)`, 'i'));
+  if (offer) { navigateToOffer(offer[1]); return true; }
+  if (/^\/crm\/offers\/?(\?|$)/i.test(url)) {
+    if (navigationRef.isReady()) navigationRef.navigate('Offers');
     return true;
   }
   if (/^\/crm\/(offers|invoices|settings|salespeople)(\/|\?|$)/i.test(url)) { openInCrmWeb(url); return true; }
@@ -255,6 +267,11 @@ export function navigateToSocialPost(postId: string, comments = false) {
   if (navigationRef.isReady()) {
     navigationRef.navigate('SocialPost', { postId, comments });
   }
+}
+
+/** Strona oferty (dział „Oferty”). */
+export function navigateToOffer(offerId: string) {
+  if (navigationRef.isReady()) navigationRef.navigate('Offer', { offerId });
 }
 
 export function navigateToEvent(eventId: string, initialTab?: EventNotificationTab) {

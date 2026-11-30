@@ -43,12 +43,15 @@ import {
 import { EventVehicleAssignment, FleetTab } from '@/components/Events/EventDetailScreen/FleetTab';
 import { TeamTab } from '@/components/Events/EventDetailScreen/TeamTab';
 import { TimelineTab } from '@/components/Events/EventDetailScreen/TimelineTab';
+import { EquipmentTab } from '@/components/Events/EventDetailScreen/EquipmentTab';
+import { EventDetailsEditor } from '@/components/Events/EventDetailScreen/EventDetailsEditor';
+import { OffersTab } from '@/components/Events/EventDetailScreen/OffersTab';
 import {
   WeddingCardData,
   WeddingCardTab,
 } from '@/components/Events/EventDetailScreen/WeddingCardTab';
 import { mergeEventTeam } from '../lib/eventTeam';
-import { hasPermission, isAdmin, isManagerOrAdmin } from '../lib/permissions';
+import { hasPermission, isAdmin, isManagerOrAdmin, isWarehouseStaff } from '../lib/permissions';
 import { fetchEventCommercialsAccess } from '../lib/eventCommercialsAccess';
 import {
   type EventAccessResult,
@@ -82,9 +85,11 @@ type TabKey =
   | 'wedding'
   | 'timeline'
   | 'checklist'
+  | 'equipment'
   | 'team'
   | 'fleet'
   | 'files'
+  | 'offers'
   | 'summary';
 
 interface Props {
@@ -116,7 +121,8 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
   const canManageEvent = isManagerOrAdmin(employee);
   // Bez RPC current_employee_can_manage_event (starsza baza) — administrator / events_manage, jak w CRM.
   const fallbackManageEvent = isAdmin(employee) || hasPermission(employee, 'events_manage');
-  const isWarehouseWorker = employee?.permissions?.includes('equipment_manage') === true;
+  // Zakładka „Magazyn” i przejmowanie — tylko magazynierzy (bez administratora, który ma wszystkie uprawnienia).
+  const isWarehouseWorker = isWarehouseStaff(employee);
   const [warehouseAccess, setWarehouseAccess] = useState<{ eventId: string; employeeId: string; allowed: boolean } | null>(null);
   const showWarehouseTab = isWarehouseWorker && warehouseAccess?.eventId === eventId
     && warehouseAccess?.employeeId === employee?.id && warehouseAccess?.allowed === true;
@@ -745,6 +751,11 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
     [eventId],
   );
 
+  // Licznik plików w zakładce po dodaniu, usunięciu albo przeniesieniu plików (zakładka „Pliki” ma własną listę z serwera CRM).
+  const refreshFiles = useCallback(() => {
+    void fetchFiles(canViewPrivateFiles || accessResult?.mode === 'ready').then(setFiles);
+  }, [fetchFiles, canViewPrivateFiles, accessResult?.mode]);
+
   const fetchFleet = useCallback(async (): Promise<{ rows: EventVehicleAssignment[]; total: number }> => {
     const { data, error } = await supabase
       .from('event_vehicles')
@@ -1041,6 +1052,14 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
     hasPermission(employee, 'events_manage') ||
     creatorView ||
     (myAssignment?.status === 'accepted' && myAssignment.can_invite_members === true);
+  // Lista sprzętu eventu — zapisy jak RLS `event_equipment` (autor eventu, events_manage, administrator, osoba przypisana
+  // z przyjętym zaproszeniem) i prowadzący event; ostatecznie decyduje serwer.
+  const canEditEquipment =
+    adminView ||
+    hasPermission(employee, 'events_manage') ||
+    creatorView ||
+    scope?.canManageEvent === true ||
+    myAssignment?.status === 'accepted';
   const employeeTabs = adminView || creatorView ? null : scope?.tabs ?? null;
   const tabAccess = accessResult?.mode === 'ready' ? accessResult.access : null;
   const crmTabAllowed = (tab: EventTabId) => {
@@ -1050,6 +1069,9 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
     return employeeTabs.includes(tab) || (tab === 'phases' && employeeTabs.includes('timeline'));
   };
   const myVehicle = Boolean(employee?.id) && fleetAssignments.some((row) => row.driver_id === employee?.id);
+  // Oferty eventu (CRM „Oferta”): obszar osoby i dostęp handlowy — moduł Oferty, prowadzenie / tworzenie eventów, autor eventu.
+  const canSeeOffers =
+    adminView || creatorView || ['offers_view', 'offers_manage', 'events_manage', 'events_create'].some((scope) => hasPermission(employee, scope));
   const tabVisible: Record<TabKey, boolean> = {
     details: true,
     steps: true,
@@ -1057,6 +1079,7 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
     wedding: isWeddingEvent && crmTabAllowed('agenda'),
     timeline: crmTabAllowed('phases'),
     checklist: showWarehouseTab || crmTabAllowed('equipment'),
+    equipment: showWarehouseTab || crmTabAllowed('equipment'),
     warehouse: showWarehouseTab,
     team: canManageTeam || crmTabAllowed('team'),
     // Kierowca zawsze widzi swoje auto (przejęcie i zdanie); auta innych i „Kto czym jedzie” — z Logistyką w zakresie.
@@ -1064,8 +1087,9 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
       showWarehouseTab ||
       myVehicle ||
       (crmTabAllowed('logistics') && (fleetAssignments.length > 0 || fleetTotal > 0)),
-    files:
-      (showWarehouseTab || canViewPrivateFiles || files.length > 0) && (showWarehouseTab || crmTabAllowed('files')),
+    // Pliki: obszar „Pliki” jak w CRM (także pusta lista — ekipa z edycją plików dodaje zdjęcia i dokumenty z telefonu).
+    files: showWarehouseTab || crmTabAllowed('files'),
+    offers: canSeeOffers && crmTabAllowed('offer'),
     summary: showSummaryTab,
   };
   const visibleTabsKey = (Object.keys(tabVisible) as TabKey[]).filter((key) => tabVisible[key]).join(',');
@@ -1148,9 +1172,11 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
   const allTabs: { key: TabKey; label: string; icon: string; count?: number }[] = [
     { key: 'details', label: 'Szczegóły', icon: 'info' },
     { key: 'steps', label: 'Kroki realizacji', icon: 'check-circle' },
+    { key: 'offers', label: 'Oferty', icon: 'dollar-sign' },
     { key: 'wedding', label: 'Karta weselna', icon: 'heart', count: weddingCard?.schedule.length || 0 },
     { key: 'agenda', label: 'Agenda', icon: 'clock', count: agenda?.items.length || 0 },
     { key: 'timeline', label: 'Timeline', icon: 'calendar' },
+    { key: 'equipment', label: 'Sprzęt', icon: 'box', count: eventEquipment.length },
     { key: 'checklist', label: 'Checklista', icon: 'check-square', count: checklist.length + logistics.length },
     { key: 'warehouse', label: 'Magazyn', icon: 'package' },
     { key: 'team', label: 'Zespół', icon: 'users', count: event.employees.length },
@@ -1353,12 +1379,18 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
         {activeTab === 'warehouse' && showWarehouseTab && <WarehouseHandoffPanel key={eventId} eventId={eventId} status={event.status} onAccepted={() => { void loadAll(true); }} />}
         {activeTab === 'warehouse' && showWarehouseTab && <EventStepsPanel eventId={eventId} refreshKey={stepsRefreshKey} onChanged={() => void refreshEventState()} stepLink={stepLink} />}
         {activeTab === 'details' && (
+          <EventDetailsEditor eventId={eventId} refreshKey={stepsRefreshKey} onChanged={() => void refreshEventState()} />
+        )}
+        {activeTab === 'details' && (
           <DetailsTab
             event={event}
             employee={employee as Employee}
             visibility={visibility}
             onsiteContacts={onsiteContacts}
           />
+        )}
+        {activeTab === 'offers' && tabVisible.offers && (
+          <OffersTab eventId={eventId} eventName={event.name || undefined} refreshKey={stepsRefreshKey} onChanged={() => void refreshEventState()} />
         )}
         {activeTab === 'agenda' && !isWeddingEvent && <AgendaTab agenda={agenda} />}
         {activeTab === 'wedding' && isWeddingEvent && <WeddingCardTab card={weddingCard} />}
@@ -1375,12 +1407,17 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
             refreshKey={stepsRefreshKey}
           />
         )}
+        {activeTab === 'equipment' && tabVisible.equipment && (
+          <EquipmentTab eventId={eventId} canEdit={canEditEquipment} refreshKey={stepsRefreshKey} onChanged={refreshAfterEquipmentChange} />
+        )}
         {activeTab === 'timeline' && tabVisible.timeline && (
           <TimelineTab
             eventId={eventId}
             currentEmployeeId={employee?.id ?? null}
             canEdit={scope?.canManageEvent === true}
             refreshKey={stepsRefreshKey}
+            onOpenLogistics={tabs.some((tab) => tab.key === 'fleet') ? () => openTab('fleet') : undefined}
+            onChanged={() => void refreshEventState()}
           />
         )}
         {activeTab === 'team' && (
@@ -1408,7 +1445,7 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
             refreshKey={stepsRefreshKey}
           />
         )}
-        {activeTab === 'files' && <FilesTab files={files} />}
+        {activeTab === 'files' && <FilesTab eventId={eventId} files={files} refreshKey={stepsRefreshKey} onChanged={refreshFiles} />}
         {activeTab === 'summary' && showSummaryTab && summaryState && (
           <SummaryTab
             eventId={eventId}
