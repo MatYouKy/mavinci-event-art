@@ -177,7 +177,8 @@ export function MessagePreviewPane({
                   icon: <ExternalLink className="h-4 w-4" />,
                   pin: true,
                 },
-                ...(canSend && canActOnInbound
+                // Odpowiedź na własną wysłaną wiadomość — do jej adresatów, w tym samym wątku (jak w Thunderbirdzie).
+                ...(canSend && (canActOnInbound || (details.type === 'sent' && !details.isDeleted))
                   ? [
                       {
                         label: 'Odpowiedz',
@@ -209,7 +210,7 @@ export function MessagePreviewPane({
                       },
                     ]
                   : []),
-                ...(canSend && details.type === 'received'
+                ...(canSend && (details.type === 'received' || details.type === 'sent')
                   ? [
                       {
                         label: 'Przekaż',

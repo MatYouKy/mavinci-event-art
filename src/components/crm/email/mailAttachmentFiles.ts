@@ -43,6 +43,42 @@ export async function downloadMailAttachment(id: string): Promise<File> {
   return new File([blob], mailAttachmentName(link.name), { type: link.mime || blob.type || 'application/octet-stream' });
 }
 
+/**
+ * Załączniki wiadomości do „Przekaż” (jak Thunderbird — przekazana wiadomość idzie z załącznikami): lista z archiwum CRM
+ * (odebrana — po synchronizacji z serwerem poczty, `/bridge/messages/attachments`; wysłana — `/bridge/messages/sent-attachments`)
+ * i treść z magazynu `email-attachments`. Najwyżej `MAIL_ATTACHMENT_LIMITS.files` plików; `note` — czego nie dołączono.
+ */
+export async function messageAttachmentFiles(type: 'received' | 'sent', messageId: string): Promise<{ files: File[]; note: string | null }> {
+  const response = await fetch(type === 'sent' ? '/bridge/messages/sent-attachments' : '/bridge/messages/attachments', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messageId }),
+  });
+  const result = (await response.json().catch(() => ({}))) as {
+    attachments?: Array<{ filename?: string; content_type?: string; storage_path?: string }>;
+    syncError?: string;
+    error?: string;
+  };
+  if (!response.ok) throw new Error(result?.error || 'Nie udało się pobrać załączników wiadomości.');
+  const files: File[] = [];
+  const failed: string[] = [];
+  let overflow = 0;
+  for (const attachment of result.attachments || []) {
+    const name = mailAttachmentName(attachment.filename);
+    if (!attachment.storage_path) { failed.push(name); continue; }
+    if (files.length >= MAIL_ATTACHMENT_LIMITS.files) { overflow += 1; continue; }
+    const { data, error } = await supabase.storage.from('email-attachments').download(attachment.storage_path);
+    if (error || !data) { failed.push(name); continue; }
+    files.push(new File([data], name, { type: attachment.content_type || data.type || 'application/octet-stream' }));
+  }
+  const notes: string[] = [];
+  if (result.syncError) notes.push(String(result.syncError));
+  if (failed.length) notes.push(`Nie udało się dołączyć: ${failed.join(', ')}.`);
+  if (overflow) notes.push(`Pominięto ${overflow} ${overflow === 1 ? 'załącznik' : 'załączników'} — limit to ${MAIL_ATTACHMENT_LIMITS.files} plików.`);
+  return { files, note: notes.join(' ') || null };
+}
+
 export const mailFilesSize = (files: File[]) => files.reduce((total, file) => total + (file.size || 0), 0);
 
 /** Komunikat, gdy dodatkowe załączniki przekraczają limit (`null` — można wysłać). */

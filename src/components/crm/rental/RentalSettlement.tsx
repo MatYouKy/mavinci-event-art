@@ -2,15 +2,18 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ExternalLink, Link2, Plus, Receipt, Trash2 } from 'lucide-react';
+import { Link2, Plus, Receipt, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import {
   RENTAL_CHARGE_LABELS,
+  RENTAL_INVOICE_KIND_LABELS,
   linkRentalInvoice,
+  rentalCanIssueInvoice,
   rentalErrorMessage,
   rentalLocalInput,
   rentalIsoFromLocal,
+  rentalInvoiceHref,
   rentalMoney,
   saveRental,
   setRentalCharges,
@@ -23,20 +26,22 @@ import { RentalError, RentalField, RentalSection, numberOrNull, rentalButton, re
 
 /*
  * Rozliczenie wypożyczenia (sprzedaż): podsumowanie netto / VAT / brutto, naliczenia (uszkodzenia, braki, opóźnienie,
- * czyszczenie — podpowiedź z rozbieżności i wartości odtworzeniowej), kaucja (wpłata, zwrot) i faktury z Finansów.
+ * czyszczenie — podpowiedź z rozbieżności i wartości odtworzeniowej), kaucja (wpłata, zwrot) i faktury z Finansów
+ * („Wystaw fakturę” — formularz z klientem i pozycjami wybranego rodzaju; po wystawieniu faktura dołącza się sama).
  */
 
 type ChargeRow = RentalCharge & { key: string; amountText: string };
 type InvoiceHit = { id: string; invoice_number: string; total_gross: number };
 
 const key = () => Math.random().toString(36).slice(2);
-const INVOICE_KIND_LABELS: Record<RentalInvoice['kind'], string> = { rental: 'Za wypożyczenie', deposit: 'Kaucja', charges: 'Naliczenia' };
 
 export default function RentalSettlement({ rental, onChanged }: { rental: RentalDetail; onChanged: (rental: RentalDetail | null) => void }) {
   const { showSnackbar } = useSnackbar();
   const sales = rental.sales!;
   const canManage = rental.access.sales_manage && !['settled', 'cancelled'].includes(rental.status);
   const chargesOpen = canManage && ['issued', 'returned'].includes(rental.status);
+  const canAttach = canManage && rental.status !== 'draft';
+  const canInvoice = rentalCanIssueInvoice(rental);
   const toRows = (charges: RentalCharge[]): ChargeRow[] => charges.map((charge) => ({ ...charge, key: charge.id || key(), amountText: String(charge.amount) }));
   const [charges, setCharges] = useState<ChargeRow[]>(() => toRows(sales.charges));
   const [chargesDirty, setChargesDirty] = useState(false);
@@ -228,7 +233,7 @@ export default function RentalSettlement({ rental, onChanged }: { rental: Rental
                   <Link href={`/crm/invoices/${invoice.invoice_id}`} className="inline-flex items-center gap-2 text-[#e5e4e2] hover:text-[#d3bb73]">
                     <Receipt className="h-4 w-4 text-[#d3bb73]" />{invoice.invoice_number}
                   </Link>
-                  <span className="text-xs text-[#e5e4e2]/60">{INVOICE_KIND_LABELS[invoice.kind]} · {rentalMoney(invoice.total_gross)}</span>
+                  <span className="text-xs text-[#e5e4e2]/60">{RENTAL_INVOICE_KIND_LABELS[invoice.kind]} · {rentalMoney(invoice.total_gross)}</span>
                   {canManage && (
                     <button type="button" className="text-xs text-red-300 hover:underline" disabled={busy}
                       onClick={() => void run(() => linkRentalInvoice(supabase, rental.id, invoice.invoice_id, invoice.kind, false), 'Odłączono fakturę')}>
@@ -239,29 +244,36 @@ export default function RentalSettlement({ rental, onChanged }: { rental: Rental
               ))}
             </ul>
           )}
-          {canManage && rental.status !== 'draft' && (
+          {(canAttach || canInvoice) && (
             <div className="flex flex-wrap items-start gap-2">
-              <div className="relative min-w-56 flex-1">
-                <input value={invoiceQuery} onChange={(event) => setInvoiceQuery(event.target.value)} placeholder="Dołącz fakturę — wpisz numer…" className={rentalInput} />
-                {invoiceHits.length > 0 && (
-                  <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-white/10 bg-[#0a0d1a] shadow-xl">
-                    {invoiceHits.map((hit) => (
-                      <li key={hit.id}>
-                        <button type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm text-[#e5e4e2] hover:bg-white/5" disabled={busy}
-                          onClick={() => { setInvoiceQuery(''); setInvoiceHits([]); void run(() => linkRentalInvoice(supabase, rental.id, hit.id, invoiceKind, true), 'Dołączono fakturę'); }}>
-                          <span className="inline-flex items-center gap-2"><Link2 className="h-4 w-4 text-[#d3bb73]" />{hit.invoice_number}</span>
-                          <span className="text-xs text-[#e5e4e2]/60">{rentalMoney(hit.total_gross)}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <select value={invoiceKind} onChange={(event) => setInvoiceKind(event.target.value as RentalInvoice['kind'])} className={`${rentalInput} w-auto`}>
-                {(Object.keys(INVOICE_KIND_LABELS) as RentalInvoice['kind'][]).map((kind) => <option key={kind} value={kind}>{INVOICE_KIND_LABELS[kind]}</option>)}
+              {canAttach && (
+                <div className="relative min-w-56 flex-1">
+                  <input value={invoiceQuery} onChange={(event) => setInvoiceQuery(event.target.value)} placeholder="Dołącz fakturę — wpisz numer…" className={rentalInput} />
+                  {invoiceHits.length > 0 && (
+                    <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-white/10 bg-[#0a0d1a] shadow-xl">
+                      {invoiceHits.map((hit) => (
+                        <li key={hit.id}>
+                          <button type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm text-[#e5e4e2] hover:bg-white/5" disabled={busy}
+                            onClick={() => { setInvoiceQuery(''); setInvoiceHits([]); void run(() => linkRentalInvoice(supabase, rental.id, hit.id, invoiceKind, true), 'Dołączono fakturę'); }}>
+                            <span className="inline-flex items-center gap-2"><Link2 className="h-4 w-4 text-[#d3bb73]" />{hit.invoice_number}</span>
+                            <span className="text-xs text-[#e5e4e2]/60">{rentalMoney(hit.total_gross)}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+              <select value={invoiceKind} onChange={(event) => setInvoiceKind(event.target.value as RentalInvoice['kind'])} aria-label="Rodzaj faktury" className={`${rentalInput} w-auto`}>
+                {(Object.keys(RENTAL_INVOICE_KIND_LABELS) as RentalInvoice['kind'][]).map((kind) => <option key={kind} value={kind}>{RENTAL_INVOICE_KIND_LABELS[kind]}</option>)}
               </select>
-              <Link href="/crm/invoices/new" target="_blank" className={rentalButton}><ExternalLink className="h-4 w-4" />Nowa faktura</Link>
+              {canInvoice && <Link href={rentalInvoiceHref(rental.id, invoiceKind)} className={rentalButton}><Plus className="h-4 w-4" />Wystaw fakturę</Link>}
             </div>
+          )}
+          {canInvoice && (
+            <p className="text-xs text-[#e5e4e2]/50">
+              „Wystaw fakturę” otwiera formularz z klientem, działalnością i pozycjami wybranego rodzaju. Po wystawieniu faktura sama dołączy się tutaj.
+            </p>
           )}
         </div>
       </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { Users, Mail, Quote, ArrowRight, MoreVertical } from 'lucide-react';
 
 import { useEditMode } from '@/contexts/EditModeContext';
@@ -27,6 +28,7 @@ interface ImageMetadata {
 export default function TeamPageClient({ initialTeam }: { initialTeam: TeamMember[] }) {
   const { isEditMode } = useEditMode();
   const { showSnackbar } = useSnackbar();
+  const router = useRouter();
   const {
     employee: currentEmployee,
     canManageModule,
@@ -47,25 +49,29 @@ export default function TeamPageClient({ initialTeam }: { initialTeam: TeamMembe
     setEditingMetadata((member.image_metadata as ImageMetadata) || null);
   };
 
+  const editingMember = team.find((member) => member.id === editingMemberId);
+
+  // Błąd przerywa zapis (ImagePositionEditor zostaje otwarty i pokazuje komunikat).
   const handleSavePosition = async (metadata: ImageMetadata) => {
     if (!editingMemberId) return;
+    const savedId = editingMemberId;
 
-    try {
-      const { error } = await supabase.from('employees')
-        .update({ team_page_metadata: metadata })
-        .eq('id', editingMemberId);
+    const { data, error } = await supabase
+      .from('employees')
+      .update({ team_page_metadata: metadata })
+      .eq('id', savedId)
+      .select('id');
+    if (error) throw new Error(error.message || 'Błąd podczas zapisywania pozycji zdjęcia');
+    if (!data?.length) throw new Error('Nie masz uprawnień do zmiany zdjęć zespołu.');
 
-      if (error) throw error;
-
-      showSnackbar('Pozycja zdjęcia została zapisana!', 'success');
-
-      setEditingMemberId(null);
-      setEditingImageUrl(null);
-      setEditingMetadata(null);
-    } catch (error) {
-      console.error('Error saving position:', error);
-      showSnackbar('Błąd podczas zapisywania pozycji', 'error');
-    }
+    // Karta od razu pokazuje nowy kadr, a odświeżenie danych strony sprawia, że strona główna też go ma.
+    setTeam((members) =>
+      members.map((member) =>
+        member.id === savedId ? { ...member, image_metadata: metadata as TeamMember['image_metadata'] } : member,
+      ),
+    );
+    router.refresh();
+    showSnackbar('Pozycja zdjęcia została zapisana!', 'success');
   };
 
   return (
@@ -205,6 +211,11 @@ export default function TeamPageClient({ initialTeam }: { initialTeam: TeamMembe
                     </div>
 
                     <div className="p-6">
+                      {member.bio && (
+                        <p className="mb-4 whitespace-pre-line text-sm font-light leading-relaxed text-[#e5e4e2]/70">
+                          {member.bio}
+                        </p>
+                      )}
                       {member.email && (
                         <div className="flex gap-3">
                           <a
@@ -325,10 +336,8 @@ export default function TeamPageClient({ initialTeam }: { initialTeam: TeamMembe
             setEditingMetadata(null);
           }}
           title="Edytuj pozycję zdjęcia na stronie zespołu"
-          previewAspectRatio="1/1"
-          previewWidth={300}
-          previewHeight={300}
-          showCircularPreview={false}
+          name={editingMember?.name}
+          subtitle={editingMember?.position}
         />
       )}
     </>

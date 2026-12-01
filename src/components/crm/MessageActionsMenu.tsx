@@ -45,7 +45,8 @@ export default function MessageActionsMenu({
   onRestore,
 }: MessageActionsMenuProps) {
   return <ResponsiveActionBar alwaysDropdown disabledBackground actions={[
-    { label: 'Odpowiedz', icon: <Reply className="h-4 w-4" />, onClick: onReply, show: messageType !== 'sent' && !isDeleted },
+    // Odpowiedź na własną wysłaną wiadomość trafia do jej adresatów w tym samym wątku (jak w Thunderbirdzie).
+    { label: 'Odpowiedz', icon: <Reply className="h-4 w-4" />, onClick: onReply, show: !isDeleted },
     { label: 'Przekaż dalej', icon: <Forward className="h-4 w-4" />, onClick: () => onForward?.(), show: Boolean(onForward) },
     { label: 'Załączniki', icon: <Paperclip className="h-4 w-4" />, onClick: () => onViewAttachments?.(), show: Boolean(hasAttachments && onViewAttachments) },
     { label: isStarred ? 'Usuń gwiazdkę' : 'Oznacz gwiazdką', icon: <Star className={`h-4 w-4 ${isStarred ? 'fill-yellow-500 text-yellow-500' : ''}`} />, onClick: () => onStar?.(), show: !isDeleted && messageType === 'received' && !isDeleted && Boolean(onStar) },

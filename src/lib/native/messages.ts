@@ -2,6 +2,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import type { MessageDetails } from '@/lib/CRM/messages/messagesQueries';
+import { mailThreadHeaders, sentReplyRecipients } from '@/lib/CRM/messages/mailThread';
 
 /*
  * Wiadomości w aplikacji na Maca — HTML podglądu i wysyłki budowany na serwerze tymi samymi regułami co w przeglądarce
@@ -121,6 +122,35 @@ export const replyQuoteHtml = (details: MessageDetails) => {
       <blockquote type="cite"${messageId ? ` cite="mid:${escapeHtml(messageId)}"` : ''} style="margin:0; padding:0 0 0 14px; border-left:2px solid #729fcf; color:#1f2937; background:#ffffff;">
         ${originalHtml}
       </blockquote>
+    </div>`;
+};
+
+/**
+ * Przekazywana wiadomość — identyczny układ jak `buildForwardQuoteHtml` w `ComposeEmailModal` (jak „Przekaż” w Thunderbirdzie:
+ * nagłówek „Przekazana wiadomość”, temat, data, nadawca, adresaci i cała treść oryginału pod nową treścią i stopką).
+ */
+export const forwardQuoteHtml = (details: MessageDetails) => {
+  const originalHtml = details.bodyHtml?.trim()
+    ? sanitizeQuotedEmailHtml(details.bodyHtml)
+    : escapeHtml(details.body || '').replace(/\n/g, '<br>');
+  const formattedDate = new Date(details.date).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', dateStyle: 'long', timeStyle: 'short' });
+  const original = (details.originalData || {}) as Record<string, any>;
+  const cc = String(original.raw_headers?.cc || original.cc || '').trim();
+  const row = (label: string, value: string) =>
+    `<tr><th style="padding:0 8px 0 0; text-align:right; vertical-align:top; font-weight:bold; white-space:nowrap;">${label}</th><td style="vertical-align:top;">${escapeHtml(value)}</td></tr>`;
+  return `
+    <div style="margin:24px 0 0; padding:0; color:#4b5563; background:#ffffff; font-family:Arial,sans-serif; font-size:13px; line-height:1.5;">
+      <div class="moz-forward-container">
+        <div style="margin:0 0 8px; color:#4b5563;">-------- Przekazana wiadomość --------</div>
+        <table class="moz-email-headers-table" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px; color:#4b5563; font-family:Arial,sans-serif; font-size:13px;">
+          ${row('Temat:', details.subject || '(bez tematu)')}
+          ${row('Data:', formattedDate)}
+          ${row('Od:', details.from || '')}
+          ${row('Do:', details.to || '')}
+          ${cc ? row('DW:', cc) : ''}
+        </table>
+        <div style="color:#1f2937;">${originalHtml}</div>
+      </div>
     </div>`;
 };
 
@@ -268,21 +298,17 @@ export async function composeEmailHtml(client: SupabaseClient, opts: {
   return `${result.html}${opts.quotedHtml || ''}`;
 }
 
-/** Nagłówki wątku dla odpowiedzi na odebraną wiadomość (`In-Reply-To`, `References`). */
-export function replyThreadHeaders(details: MessageDetails): { inReplyTo?: string; references?: string[] } {
-  if (details.type !== 'received') return {};
-  const inReplyTo = (details.originalData?.message_id as string | undefined) || undefined;
-  const rawReferences = details.originalData?.raw_headers?.references;
-  const parsed: string[] = Array.isArray(rawReferences)
-    ? rawReferences.map(String)
-    : typeof rawReferences === 'string'
-      ? rawReferences.match(/<[^>]+>/g) || rawReferences.split(/\s+/).filter(Boolean)
-      : [];
-  return { inReplyTo, references: inReplyTo ? Array.from(new Set([...parsed, inReplyTo])) : parsed };
+/**
+ * Nagłówki wątku (`In-Reply-To`, `References`) — odpowiedź na odebraną albo własną wysłaną wiadomość; przekazanie (`forward`)
+ * zostaje w wątku przez `References` (`src/lib/CRM/messages/mailThread.ts`).
+ */
+export function replyThreadHeaders(details: MessageDetails, mode: 'reply' | 'forward' = 'reply'): { inReplyTo?: string; references?: string[] } {
+  return mailThreadHeaders(details, mode);
 }
 
-/** Adres do odpowiedzi — jak `extractReplyAddress` w `MessagesPageClient`. */
+/** Adres do odpowiedzi — jak `extractReplyAddress` w `MessagesPageClient`; na wysłaną wiadomość — jej adresaci. */
 export function replyAddress(details: MessageDetails): string {
+  if (details.type === 'sent') return sentReplyRecipients(details, details.to || '');
   const original = details.originalData || {};
   const candidate = (details.type === 'contact_form' ? original.email : original.reply_to || original.from_address) || details.from;
   const bracket = String(candidate).match(/<([^>]+)>/);

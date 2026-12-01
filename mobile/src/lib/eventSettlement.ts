@@ -8,8 +8,11 @@
  *   set_employee_sales_commission_terms, settle_commission_deduction, add_event_partner_commission;
  *   sprzedawca zewnętrzny w podsumowaniu (20261106140000_external_seller_profit_commission.sql):
  *   list_event_seller_candidates, add_event_settlement_seller, set_event_settlement_seller_rate,
- *   remove_event_settlement_seller.
- * Ten plik niczego nie liczy — tylko odczytuje wynik bazy i opisuje go po polsku. Bez importów.
+ *   remove_event_settlement_seller;
+ *   „Nowa pozycja” — pracownik i pojazd (20261205120000_event_settlement_crew_cash.sql): event_settlement_cost_presets,
+ *   event_settlement_pay_cost; „Gotówka z zysku” przy pozycji (`cash_payout` w save_event_settlement_line).
+ * Ten plik nie liczy podsumowania — odczytuje wynik bazy i opisuje go po polsku (jedyne działanie: w „Nowa pozycja”
+ * koszt firmy za godzinę / km z bazy × wpisane godziny / km). Bez importów.
  */
 
 export type SettlementStatus = 'draft' | 'submitted' | 'approved';
@@ -25,8 +28,12 @@ export type SettlementSourceType =
   | 'subcontractor_task'
   | 'team'
   | 'markup'
-  | 'commission';
-export type SettlementEditableField = 'included' | 'category' | 'net' | 'confirm' | 'note' | 'name' | 'delete';
+  | 'commission'
+  | 'vehicle'
+  | 'vehicle_toll'
+  | 'vehicle_rental'
+  | 'cash_cost';
+export type SettlementEditableField = 'included' | 'category' | 'net' | 'confirm' | 'note' | 'name' | 'delete' | 'cash';
 export type CommissionStatus = 'planned' | 'approved' | 'paid' | 'cancelled';
 export type CommissionEntryKind = 'accrual' | 'correction' | 'deduction';
 export type CommissionPaymentMethod = 'cash_dividend' | 'invoice' | 'payroll' | 'other';
@@ -57,6 +64,13 @@ export type SettlementLine = {
   updated_at: string | null;
   updated_by_name: string | null;
   editable: SettlementEditableField[];
+  /**
+   * Wypłata gotówką z zysku — podsumowanie dolicza pozycję „Koszt wypłaty gotówką” (CIT i podatek od dywidendy).
+   * Koszt eventu bez faktury i pozycja ręczna: przełącznik (`editable` zawiera 'cash'); zlecenie — forma rozliczenia zlecenia.
+   */
+  cash_payout: boolean;
+  /** Koszt z oferty z rozliczeniem „gotówka, finansowanie z zysku” — gotówka domyślnie włączona (wyłączenie z powodem). */
+  cash_default: boolean;
 };
 
 export type SettlementTotals = {
@@ -263,6 +277,8 @@ export function parseEventSettlement(data: unknown): EventSettlement | null {
       updated_at: text(line.updated_at),
       updated_by_name: text(line.updated_by_name),
       editable: arr<string>(line.editable).filter(Boolean) as SettlementEditableField[],
+      cash_payout: bool(line.cash_payout),
+      cash_default: bool(line.cash_default),
     })),
     totals: parseTotals(raw.totals),
     external: arr<Record<string, unknown>>(raw.external).map(item => ({
@@ -506,7 +522,7 @@ export const SETTLEMENT_CATEGORY_HINTS: Record<SettlementCategory, string> = {
   revenue: 'Liczy się do przychodu netto.',
   subcontractor: 'Zespoły, atrakcje, podwykonawcy, na których nie mamy marży — pomniejsza podstawę prowizji sprzedawców zewnętrznych i zysk.',
   direct_cost: 'Wynajem, zakupy, transport, materiały — pomniejsza zysk (prowizja pracownika).',
-  team: 'Wynagrodzenie ekipy za ten event — pomniejsza zysk.',
+  team: 'Koszt firmy za ekipę tego eventu (czas pracy × stawka z ZUS / podatkami, akord, umowy) — pomniejsza zysk.',
   external_commission: 'Prowizja lub narzut sprzedawcy zewnętrznego — pomniejsza zysk.',
 };
 
@@ -518,9 +534,13 @@ export const SETTLEMENT_SOURCE_LABELS: Record<SettlementSourceType, string> = {
   forecast: 'Prognoza',
   event_cost: 'Koszt eventu',
   subcontractor_task: 'Zlecenie podwykonawcy',
-  team: 'Ewidencja czasu',
+  team: 'Czas pracy i umowy',
   markup: 'Narzut sprzedawcy',
   commission: 'Prowizja wpisana ręcznie',
+  vehicle: 'Logistyka — paliwo',
+  vehicle_toll: 'Logistyka — opłaty drogowe',
+  vehicle_rental: 'Logistyka — wynajem',
+  cash_cost: 'Wypłata gotówką — CIT i dywidenda',
 };
 
 export const SETTLEMENT_VERSION_ACTION_LABELS: Record<SettlementVersion['action'], string> = {
@@ -635,4 +655,238 @@ export function externalCommissionLabel(item: SettlementExternalCommission): str
 export function internalCommissionLabel(item: SettlementInternalCommission): string {
   const share = item.share_percent !== 100 ? ` · udział ${formatPercent(item.share_percent)}` : '';
   return `${formatPercent(item.rate)} od ${formatPln(item.base)}${share}`;
+}
+
+// MARK: „Gotówka z zysku” przy pozycji kosztu
+
+export const SETTLEMENT_CASH_LABEL = 'Gotówka z zysku';
+export const SETTLEMENT_CASH_HINT =
+  'Wypłata gotówką bez faktury ani rachunku — firma płaci ją z zysku po CIT i podatku od dywidendy. Podsumowanie doliczy pozycję „Koszt wypłaty gotówką”.';
+
+// MARK: „Nowa pozycja” — pracownik (koszt firmy z wynagrodzenia) i pojazd (koszt paliwa za km)
+
+export type SettlementPayBasis = 'hourly' | 'monthly' | 'fixed';
+export type SettlementContractKind = 'employment' | 'mandate' | 'other';
+export type SettlementRateBasis = 'net' | 'gross';
+export type SettlementFundingSource = 'company' | 'dividend';
+
+export type SettlementPresetEmployee = {
+  employee_id: string;
+  name: string;
+  /** Osoba jest już w ekipie eventu (pozycja „Ekipa” z czasu pracy, planu etapów albo umowy). */
+  in_crew: boolean;
+  /** Zasada z Personelu: umowa albo profil wynagrodzenia; null — brak (albo kwoty widzi tylko dostęp do wynagrodzeń). */
+  source: 'contract' | 'profile' | null;
+  pay_basis: SettlementPayBasis | null;
+  /** Koszt firmy za godzinę w miesiącu eventu (pensja — według wymiaru czasu pracy w miesiącu). */
+  hourly_cost: number | null;
+  monthly_cost: number | null;
+  /** Umowa z ryczałtem — koszt firmy za event. */
+  fixed_cost: number | null;
+  summary: string;
+};
+
+export type SettlementPresetVehicle = {
+  vehicle_id: string;
+  name: string;
+  /** Pojazd jest w logistyce eventu — koszt paliwa, opłat i wynajmu liczy się już w pozycjach „Logistyka”. */
+  in_logistics: boolean;
+  logistics_net: number | null;
+  /** Paliwo netto za km (spalanie z karty auta × cena z tankowań, po odliczeniu VAT 100% albo 50%). */
+  cost_per_km_net: number | null;
+  summary: string;
+};
+
+export type SettlementCostPresets = {
+  /** „listopad 2026” — miesiąc eventu. */
+  month: string;
+  /** Wymiar czasu pracy w miesiącu eventu (godziny). */
+  norm_hours: number;
+  employees: SettlementPresetEmployee[];
+  vehicles: SettlementPresetVehicle[];
+};
+
+/** Zasada wynagrodzenia wpisana w formularzu (event_settlement_pay_cost). */
+export type SettlementPayInput = {
+  pay_basis: SettlementPayBasis;
+  amount: number;
+  rate_basis: SettlementRateBasis;
+  contract_kind: SettlementContractKind;
+  funding_source: SettlementFundingSource;
+};
+
+export type SettlementPayCost = {
+  pay_basis: SettlementPayBasis;
+  hourly_cost: number | null;
+  monthly_cost: number | null;
+  fixed_cost: number | null;
+  norm_hours: number;
+  month: string;
+  summary: string;
+};
+
+export const SETTLEMENT_PAY_BASIS_LABELS: Record<SettlementPayBasis, string> = {
+  hourly: 'Stawka godzinowa',
+  monthly: 'Pensja miesięczna',
+  fixed: 'Ryczałt za event',
+};
+
+/** Forma wypłaty w „Nowa pozycja” → Pracownik → inna zasada (od niej zależy, ile kosztuje firmę wpisana kwota). */
+export type SettlementPayForm = 'cash' | 'employment' | 'mandate' | 'invoice';
+
+export const SETTLEMENT_PAY_FORMS: { id: SettlementPayForm; label: string; hint: string }[] = [
+  {
+    id: 'cash',
+    label: 'Gotówka z zysku',
+    hint: 'Wypłata gotówką bez umowy i dokumentu — firma płaci ją z zysku po CIT i podatku od dywidendy, więc koszt firmy jest wyższy niż wypłata.',
+  },
+  { id: 'employment', label: 'Umowa o pracę', hint: 'Koszt firmy z ZUS pracodawcy i podatkami.' },
+  { id: 'mandate', label: 'Umowa zlecenie', hint: 'Koszt firmy z ZUS pracodawcy i podatkami.' },
+  { id: 'invoice', label: 'Faktura / rachunek', hint: 'B2B albo umowa o dzieło — kosztem jest kwota netto z faktury (rachunku).' },
+];
+
+/** Pole kwoty: „Kwota za event — wypłata na rękę (zł)”. */
+export function settlementPayAmountLabel(form: SettlementPayForm, basis: SettlementPayBasis): string {
+  const base = basis === 'hourly' ? 'Stawka' : basis === 'monthly' ? 'Pensja miesięczna' : 'Kwota za event';
+  const unit = basis === 'hourly' ? 'zł/h' : basis === 'monthly' ? 'zł / mies.' : 'zł';
+  if (form === 'cash') return `${base} — wypłata gotówką na rękę (${unit})`;
+  if (form === 'invoice') return `${base} — netto z faktury / rachunku (${unit})`;
+  return `${base} (${unit})`;
+}
+
+/** Zasada do event_settlement_pay_cost: gotówka — z zysku (na rękę), umowy — netto albo brutto, faktura — netto. */
+export function settlementPayInput(
+  form: SettlementPayForm,
+  basis: SettlementPayBasis,
+  amount: number,
+  rateBasis: SettlementRateBasis,
+): SettlementPayInput {
+  const contract = form === 'employment' || form === 'mandate';
+  return {
+    pay_basis: basis,
+    amount,
+    rate_basis: contract ? rateBasis : 'net',
+    contract_kind: contract ? form : 'other',
+    funding_source: form === 'cash' ? 'dividend' : 'company',
+  };
+}
+
+const payBasis = (value: unknown): SettlementPayBasis | null =>
+  value === 'hourly' || value === 'monthly' || value === 'fixed' ? value : null;
+
+/** Odczyt event_settlement_cost_presets. */
+export function parseSettlementCostPresets(data: unknown): SettlementCostPresets | null {
+  if (!data || typeof data !== 'object') return null;
+  const raw = data as Record<string, unknown>;
+  return {
+    month: text(raw.month) ?? '',
+    norm_hours: num(raw.norm_hours, 160),
+    employees: arr<Record<string, unknown>>(raw.employees)
+      .filter(item => item && typeof item.employee_id === 'string')
+      .map(item => ({
+        employee_id: String(item.employee_id),
+        name: text(item.name) ?? 'Pracownik',
+        in_crew: bool(item.in_crew),
+        source: item.source === 'contract' || item.source === 'profile' ? item.source : null,
+        pay_basis: payBasis(item.pay_basis),
+        hourly_cost: numOrNull(item.hourly_cost),
+        monthly_cost: numOrNull(item.monthly_cost),
+        fixed_cost: numOrNull(item.fixed_cost),
+        summary: text(item.summary) ?? '',
+      })),
+    vehicles: arr<Record<string, unknown>>(raw.vehicles)
+      .filter(item => item && typeof item.vehicle_id === 'string')
+      .map(item => ({
+        vehicle_id: String(item.vehicle_id),
+        name: text(item.name) ?? 'Pojazd',
+        in_logistics: bool(item.in_logistics),
+        logistics_net: numOrNull(item.logistics_net),
+        cost_per_km_net: numOrNull(item.cost_per_km_net),
+        summary: text(item.summary) ?? '',
+      })),
+  };
+}
+
+/** Odczyt event_settlement_pay_cost. */
+export function parseSettlementPayCost(data: unknown): SettlementPayCost | null {
+  if (!data || typeof data !== 'object') return null;
+  const raw = data as Record<string, unknown>;
+  const basis = payBasis(raw.pay_basis);
+  if (!basis) return null;
+  return {
+    pay_basis: basis,
+    hourly_cost: numOrNull(raw.hourly_cost),
+    monthly_cost: numOrNull(raw.monthly_cost),
+    fixed_cost: numOrNull(raw.fixed_cost),
+    norm_hours: num(raw.norm_hours, 160),
+    month: text(raw.month) ?? '',
+    summary: text(raw.summary) ?? '',
+  };
+}
+
+/** Wpisane godziny („7,5”): więcej niż 0, do 744 (miesiąc), do 0,01 h; `null` — wpis niepoprawny. */
+export function parseSettlementHours(value: string): number | null {
+  const clean = value.replace(/[\s\u00a0h]/g, '').replace(',', '.');
+  if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(clean)) return null;
+  const parsed = Number(clean);
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= 744 ? parsed : null;
+}
+
+/** Wpisane kilometry („120”, „85,5”): więcej niż 0, do 100 000, do 0,1 km; `null` — wpis niepoprawny. */
+export function parseSettlementKm(value: string): number | null {
+  const clean = value.replace(/[\s\u00a0]|km/g, '').replace(',', '.');
+  if (!/^\d{1,6}(?:\.\d)?$/.test(clean)) return null;
+  const parsed = Number(clean);
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= 100000 ? parsed : null;
+}
+
+/** „7,5” (bez zbędnych zer). */
+export function formatSettlementQuantity(value: number): string {
+  return String(Math.round(value * 100) / 100).replace('.', ',');
+}
+
+/** Koszt firmy za pracę w evencie: ryczałt albo koszt za godzinę × godziny, do grosza; `null` — brak danych. */
+export function settlementCrewCost(cost: { hourly_cost: number | null; fixed_cost: number | null }, hours: number | null): number | null {
+  if (cost.fixed_cost != null) return Math.round(cost.fixed_cost * 100) / 100;
+  if (cost.hourly_cost == null || hours == null) return null;
+  return Math.round(cost.hourly_cost * hours * 100) / 100;
+}
+
+/** Nazwa pozycji: „Ekipa: Jan Kowalski — 8 h” albo „Ekipa: Jan Kowalski — ryczałt”. */
+export function settlementCrewLineName(person: string, hours: number | null, fixed: boolean): string {
+  return `Ekipa: ${person} — ${fixed || hours == null ? 'ryczałt' : `${formatSettlementQuantity(hours)} h`}`;
+}
+
+/** Notatka pozycji z wyliczeniem: zasada wynagrodzenia i „8 h × 47,63 zł/h = 381,04 zł”. */
+export function settlementCrewLineNote(
+  summary: string,
+  cost: { hourly_cost: number | null; fixed_cost: number | null },
+  hours: number | null,
+): string {
+  const total = settlementCrewCost(cost, hours);
+  const math =
+    cost.fixed_cost != null
+      ? `ryczałt za event = ${formatPln(total)}`
+      : hours != null && cost.hourly_cost != null
+        ? `${formatSettlementQuantity(hours)} h × ${formatPln(cost.hourly_cost)}/h = ${formatPln(total)}`
+        : '';
+  return [summary, math].filter(Boolean).join(' · ');
+}
+
+/** Paliwo za przejazd: koszt netto za km × km, do grosza; `null` — brak danych. */
+export function settlementVehicleCost(costPerKm: number | null, km: number | null): number | null {
+  if (costPerKm == null || km == null) return null;
+  return Math.round(costPerKm * km * 100) / 100;
+}
+
+/** Nazwa pozycji: „Transport: Bus (WX 1) — 120 km”. */
+export function settlementVehicleLineName(vehicle: string, km: number): string {
+  return `Transport: ${vehicle} — ${formatSettlementQuantity(km)} km`;
+}
+
+/** Notatka pozycji z wyliczeniem: „9 l/100 km × 6,50 zł · VAT odliczony w 100% · 120 km × 0,4756 zł/km = 57,07 zł”. */
+export function settlementVehicleLineNote(vehicle: SettlementPresetVehicle, km: number): string {
+  const total = settlementVehicleCost(vehicle.cost_per_km_net, km);
+  const perKm = vehicle.cost_per_km_net == null ? '' : `${String(vehicle.cost_per_km_net).replace('.', ',')} zł/km`;
+  return [vehicle.summary, perKm ? `${formatSettlementQuantity(km)} km × ${perKm} = ${formatPln(total)} netto` : ''].filter(Boolean).join(' · ');
 }

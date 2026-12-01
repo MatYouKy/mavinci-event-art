@@ -25,6 +25,8 @@ export interface IEmployee {
   phone_private: string | null;
   avatar_url: string | null;
   avatar_metadata: IImageMetadata | null;
+  /** Osobny kadr zdjęcia na stronie /zespół i stronie głównej (brak — strona używa kadru awatara). */
+  team_page_metadata?: IImageMetadata | null;
   background_image_url: string | null;
   background_metadata: IImageMetadata | null;
   role: string;

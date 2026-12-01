@@ -20,7 +20,7 @@ import {
 } from '@/lib/CRM/messages/messagesQueries';
 import { invalidateMail, mailBodies, mailItems, mailRefs, mailSales, mailState } from '@/lib/native/mail';
 import {
-  composeEmailHtml, composeSignatureHtml, emailPreviewDocument, isPlainEmailHtml, messagePreviewHtml, replyAddress, replyQuoteHtml,
+  composeEmailHtml, composeSignatureHtml, emailPreviewDocument, forwardQuoteHtml, isPlainEmailHtml, messagePreviewHtml, replyAddress, replyQuoteHtml,
   replyThreadHeaders,
 } from '@/lib/native/messages';
 
@@ -173,6 +173,8 @@ export async function GET(request: Request) {
 type SendInput = {
   accountId?: string; to?: string; cc?: string; bcc?: string; subject?: string; text?: string; html?: string;
   scheduledAt?: string | null; reply?: { id?: string; type?: string } | null;
+  /** „Przekaż”: przekazywana wiadomość pod treścią (jak w Thunderbirdzie) i w wątku przez `References`. */
+  forward?: { id?: string; type?: string } | null;
   attachments?: Array<{ filename?: string; content?: string; contentType?: string }>;
 };
 
@@ -322,18 +324,21 @@ export async function POST(request: Request) {
         const account = await sendingAccount(ctx, body.accountId);
         if (!account) return failure('Nie masz uprawnień do wysyłania z tej skrzynki.', 403);
         const reply = await replyContext(ctx, body.reply);
+        const forward = reply ? null : await replyContext(ctx, body.forward);
         const html = await composeEmailHtml(ctx.supabase, {
           employeeId: ctx.employee.id, accountId: account.id, subject: String(body.subject || ''),
           text: String(body.text || ''), html: typeof body.html === 'string' ? body.html : undefined,
-          quotedHtml: reply ? replyQuoteHtml(reply) : '',
+          quotedHtml: reply ? replyQuoteHtml(reply) : forward ? forwardQuoteHtml(forward) : '',
         });
+        // Wątek: odpowiedź (także na własną wysłaną wiadomość) — `In-Reply-To` i `References`; przekazanie — `References`.
+        const thread = reply ? replyThreadHeaders(reply) : forward ? replyThreadHeaders(forward, 'forward') : {};
         if (op === 'preview') return nativeJson({ html: emailPreviewDocument(html) });
         // Aplikacja wysyła załączniki bezpośrednio do funkcji poczty (jak przeglądarka) — tu tylko treść i nagłówki wątku.
         if (op === 'compose') {
           return nativeJson({
             html,
             messageId: reply?.type === 'contact_form' ? reply.id : null,
-            ...(reply ? replyThreadHeaders(reply) : {}),
+            ...thread,
           });
         }
         if (!String(body.to || '').trim() || !String(body.subject || '').trim() || !String(body.text || '').trim()) return failure('Wypełnij wszystkie pola');
@@ -357,7 +362,7 @@ export async function POST(request: Request) {
             to: String(body.to).trim(), cc: String(body.cc || '').trim(), bcc: String(body.bcc || '').trim(),
             subject: String(body.subject).trim(), body: html, attachments,
             messageId: reply?.type === 'contact_form' ? reply.id : undefined,
-            ...(reply ? replyThreadHeaders(reply) : {}),
+            ...thread,
           },
         });
         return nativeJson({ ok: true, scheduled: result.scheduled, scheduledAt: result.scheduledAt ?? null });

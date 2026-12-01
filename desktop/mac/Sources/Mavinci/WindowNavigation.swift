@@ -35,7 +35,7 @@ import Combine
     @Published var sellerAppointment: NewSellerPreset?
     /// „Stan systemu i jakość danych” (administrator) — arkusz tego okna (`SystemHealthView.swift`).
     @Published var systemHealthShown = false
-    /// Mavinci → „Skanuj dokument do PDF…” — skaner jako arkusz tego okna (`Scanner/DocumentScanner.swift`).
+    /// Mavinci → „Skanuj dokument…” — okno „Skanuj dokument” otwarte z tego okna (`Scanner/ScanWindow.swift`).
     @Published var documentScanShown = false
     /// Komunikator w tym oknie (`Chat/ChatViews.swift`): panel otwarty, zwinięty i widok (lista, rozmowa, nowa rozmowa).
     @Published var chatOpen = false

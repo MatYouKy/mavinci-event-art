@@ -5,8 +5,8 @@ import { DateTimeField, Label, SelectField, SelectList, SmallButton, kit, useNot
 import { openInCrmWeb } from '../../navigation/navigationRef';
 import { supabase } from '../../lib/supabase';
 import {
-  RENTAL_CHARGE_LABELS, linkRentalInvoice, rentalDateTime, rentalMoney, saveRental, setRentalCharges, type RentalCharge, type RentalChargeKind, type RentalDetail,
-  type RentalInvoice,
+  RENTAL_CHARGE_LABELS, RENTAL_INVOICE_KIND_LABELS, linkRentalInvoice, rentalCanIssueInvoice, rentalDateTime, rentalInvoiceHref, rentalMoney, saveRental,
+  setRentalCharges, type RentalCharge, type RentalChargeKind, type RentalDetail, type RentalInvoice,
 } from '../../lib/rental';
 import { searchRentalInvoices, type RentalInvoiceHit } from '../../lib/rentalApi';
 import { RentalCard, rentalNumber, rentalPlain, ui } from './rentalUi';
@@ -15,13 +15,13 @@ import { colors } from '../../theme';
 /*
  * Rozliczenie wypożyczenia (sprzedaż) — jak `RentalSettlement.tsx` w CRM i sekcja na Macu: netto / rabat / naliczenia / VAT /
  * brutto, kaucja; naliczenia dla klienta („Z rozbieżności” — uszkodzone i brakujące sztuki × wartość odtworzeniowa), kaucja
- * (wpłata, zwrot, rozliczenie) i faktury z Finansów (dołącz po numerze, odłącz; faktura i nowa faktura — w CRM).
+ * (wpłata, zwrot, rozliczenie) i faktury z Finansów (dołącz po numerze, odłącz; faktura i „Wystaw fakturę” — w CRM, formularz
+ * z klientem i pozycjami wybranego rodzaju, po wystawieniu faktura dołącza się sama).
  */
 
 type Notice = ReturnType<typeof useNotice>;
 type ChargeRow = { key: string; item_id: string | null; kind: RentalChargeKind; description: string; amount: string };
 
-const INVOICE_KIND_LABELS: Record<RentalInvoice['kind'], string> = { rental: 'Za wypożyczenie', deposit: 'Kaucja', charges: 'Naliczenia' };
 const CHARGE_OPTIONS = (Object.keys(RENTAL_CHARGE_LABELS) as RentalChargeKind[]).map((kind) => ({ id: kind, label: RENTAL_CHARGE_LABELS[kind] }));
 let chargeCounter = 0;
 const chargeKey = () => `charge-${Date.now()}-${(chargeCounter += 1)}`;
@@ -30,6 +30,8 @@ export default function RentalSettlementCard({ rental, notice, onChanged }: { re
   const sales = rental.sales!;
   const canManage = rental.access.sales_manage && !['settled', 'cancelled'].includes(rental.status);
   const chargesOpen = canManage && ['issued', 'returned'].includes(rental.status);
+  const canAttach = canManage && rental.status !== 'draft';
+  const canInvoice = rentalCanIssueInvoice(rental);
   const toRows = (charges: RentalCharge[]): ChargeRow[] => charges.map((charge) => ({
     key: charge.id || chargeKey(), item_id: charge.item_id, kind: charge.kind, description: charge.description, amount: rentalPlain(charge.amount),
   }));
@@ -182,7 +184,7 @@ export default function RentalSettlementCard({ rental, notice, onChanged }: { re
         <View key={invoice.invoice_id} style={[ui.well, ui.row]}>
           <TouchableOpacity style={ui.flex} onPress={() => openInCrmWeb(`/crm/invoices/${invoice.invoice_id}`)}>
             <Text style={ui.link}>{invoice.invoice_number}</Text>
-            <Text style={ui.mutedXs}>{INVOICE_KIND_LABELS[invoice.kind]} · {rentalMoney(invoice.total_gross)}</Text>
+            <Text style={ui.mutedXs}>{RENTAL_INVOICE_KIND_LABELS[invoice.kind]} · {rentalMoney(invoice.total_gross)}</Text>
           </TouchableOpacity>
           {canManage ? (
             <TouchableOpacity onPress={() => void link(invoice.invoice_id, invoice.kind, false)} accessibilityRole="button">
@@ -191,18 +193,25 @@ export default function RentalSettlementCard({ rental, notice, onChanged }: { re
           ) : null}
         </View>
       ))}
-      {canManage && rental.status !== 'draft' ? (
+      {canAttach || canInvoice ? (
         <>
           <SelectField value={invoiceKind} onChange={(kind) => setInvoiceKind(kind as RentalInvoice['kind'])}
-            options={(Object.keys(INVOICE_KIND_LABELS) as RentalInvoice['kind'][]).map((kind) => ({ id: kind, label: INVOICE_KIND_LABELS[kind] }))} />
-          <TextInput value={invoiceQuery} onChangeText={setInvoiceQuery} placeholder="Dołącz fakturę — wpisz numer…" placeholderTextColor={colors.text.tertiary}
-            style={kit.input} autoCorrect={false} autoCapitalize="characters" />
-          {invoiceHits.length ? (
+            options={(Object.keys(RENTAL_INVOICE_KIND_LABELS) as RentalInvoice['kind'][]).map((kind) => ({ id: kind, label: RENTAL_INVOICE_KIND_LABELS[kind] }))} />
+          {canAttach ? (
+            <TextInput value={invoiceQuery} onChangeText={setInvoiceQuery} placeholder="Dołącz fakturę — wpisz numer…" placeholderTextColor={colors.text.tertiary}
+              style={kit.input} autoCorrect={false} autoCapitalize="characters" />
+          ) : null}
+          {canAttach && invoiceHits.length ? (
             <SelectList searchable={false} selected={[]}
               options={invoiceHits.map((hit) => ({ id: hit.id, label: hit.invoice_number, detail: rentalMoney(hit.total_gross) }))}
               onToggle={(id) => { setInvoiceQuery(''); setInvoiceHits([]); void link(id, invoiceKind, true); }} />
           ) : null}
-          <SmallButton icon="external-link" label="Nowa faktura (CRM)" onPress={() => openInCrmWeb('/crm/invoices/new')} />
+          {canInvoice ? (
+            <>
+              <SmallButton icon="external-link" label="Wystaw fakturę (CRM)" onPress={() => openInCrmWeb(rentalInvoiceHref(rental.id, invoiceKind))} />
+              <Text style={ui.mutedXs}>Formularz w CRM z klientem i pozycjami wybranego rodzaju; po wystawieniu faktura sama dołączy się tutaj.</Text>
+            </>
+          ) : null}
         </>
       ) : null}
     </RentalCard>

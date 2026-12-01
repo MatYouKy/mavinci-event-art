@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Loader2, Search } from 'lucide-react';
+import { ArrowLeft, FilePlus2, Loader2, Search } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
+import { InvoiceFormModal } from '@/components/crm/invoices/tabs/ExternalInvoicesTab/InvoiceFormModal';
 import {
   SETTLEMENT_CATEGORY_HINTS,
   SETTLEMENT_CATEGORY_LABELS,
@@ -61,12 +62,18 @@ function parseCandidates(data: unknown): Candidate[] {
     .filter(row => row.id);
 }
 
+/** Lista rośnie po 30 faktur („Pokaż więcej”) — baza zwraca najwyżej 300. */
+const PAGE = 30;
+const MAX_LIMIT = 300;
+
 /** Faktury kosztowe przypisuje tylko osoba z dostępem do finansów wydarzenia (event_finance_can_access w bazie). */
 export const COST_INVOICE_FORBIDDEN_MESSAGE = 'Faktury kosztowe przypisuje osoba z dostępem do finansów tego eventu.';
 
 /**
- * „Dodaj fakturę kosztową”: wyszukanie faktury (KSeF / spoza KSeF) → opcjonalna część brutto → rodzaj kosztu →
- * link_event_cost_invoice (baza tworzy koszt wydarzenia i pilnuje, by nie przypisać więcej niż 100% faktury).
+ * „Dodaj fakturę kosztową”: wyszukanie faktury (KSeF / spoza KSeF; numer, sprzedawca, NIP, pozycja albo kwota) → opcjonalna
+ * część brutto → rodzaj kosztu → link_event_cost_invoice (baza tworzy koszt wydarzenia i pilnuje, by nie przypisać więcej
+ * niż 100% faktury). Eventy marki bez NIP (np. Event Rulers) widzą faktury działalności. „Dokument spoza KSeF” otwiera
+ * formularz dodania dokumentu (plik, skaner, odczyt AI, duplikaty) — nowy dokument od razu przechodzi do przypisania.
  * Bez dostępu do finansów baza zwraca 42501 — okno pokazuje komunikat, a rodzic ukrywa przycisk (onForbidden).
  */
 export default function CostInvoiceLinkDialog({
@@ -95,6 +102,8 @@ export default function CostInvoiceLinkDialog({
   const [category, setCategory] = useState<LinkCategory>('direct_cost');
   const [name, setName] = useState('');
   const [formError, setFormError] = useState('');
+  const [limit, setLimit] = useState(PAGE);
+  const [creating, setCreating] = useState(false);
   const sequence = useRef(0);
   const onForbiddenRef = useRef(onForbidden);
   onForbiddenRef.current = onForbidden;
@@ -109,6 +118,8 @@ export default function CostInvoiceLinkDialog({
     setCategory('direct_cost');
     setName('');
     setFormError('');
+    setLimit(PAGE);
+    setCreating(false);
   }, [open]);
 
   useEffect(() => {
@@ -119,7 +130,7 @@ export default function CostInvoiceLinkDialog({
       const { data, error } = await supabase.rpc('list_event_cost_invoice_candidates', {
         p_event_id: eventId,
         p_search: search.trim() || null,
-        p_limit: 30,
+        p_limit: limit,
       });
       if (request !== sequence.current) return;
       setLoading(false);
@@ -139,9 +150,52 @@ export default function CostInvoiceLinkDialog({
       setCandidates(parseCandidates(data));
     }, search ? 300 : 0);
     return () => window.clearTimeout(timer);
-  }, [open, eventId, search]);
+  }, [open, eventId, search, limit]);
 
   if (!open) return null;
+
+  /** Nowy dokument spoza KSeF z formularza — od razu do przypisania (część, rodzaj kosztu, nazwa). */
+  const openCreated = async (documentId?: string) => {
+    setCreating(false);
+    if (!documentId) return;
+    const { data } = await supabase.from('external_invoices')
+      .select('id,invoice_number,seller_name,seller_nip,invoice_date,amount_net,amount_gross,label')
+      .eq('id', documentId)
+      .maybeSingle();
+    if (!data) {
+      setSearch('');
+      return;
+    }
+    const row = data as Record<string, unknown>;
+    const gross = toNumber(row.amount_gross) ?? toNumber(row.amount_net) ?? 0;
+    setSelected({
+      source: 'external',
+      id: String(row.id),
+      number: typeof row.invoice_number === 'string' ? row.invoice_number : null,
+      seller_name: typeof row.seller_name === 'string' ? row.seller_name : null,
+      seller_nip: typeof row.seller_nip === 'string' ? row.seller_nip : null,
+      issue_date: typeof row.invoice_date === 'string' ? row.invoice_date : null,
+      net: toNumber(row.amount_net),
+      gross,
+      first_item: typeof row.label === 'string' ? row.label : null,
+      allocated: 0,
+      remaining_gross: gross,
+      linked_to_event: false,
+    });
+    setFormError(gross > 0 ? '' : 'Dokument nie ma kwoty brutto — uzupełnij ją w Finansach, aby przypisać go do eventu.');
+  };
+
+  if (creating) {
+    return (
+      <InvoiceFormModal
+        invoice={null}
+        prefill={{ event_id: eventId }}
+        sellerOptions={[]}
+        onClose={() => setCreating(false)}
+        onSaved={documentId => void openCreated(documentId)}
+      />
+    );
+  }
 
   const close = () => {
     if (!saving) onClose();
@@ -180,7 +234,7 @@ export default function CostInvoiceLinkDialog({
       open
       wide
       title="Dodaj fakturę kosztową"
-      description="Faktury kosztowe marki eventu, najbliższe dacie eventu i jeszcze nie w pełni przypisane."
+      description="Faktury kosztowe działalności eventu, najbliższe dacie eventu i jeszcze nie w pełni przypisane. Szukaj po numerze, sprzedawcy, NIP, pozycji albo kwocie."
       onClose={close}
       busy={saving}
     >
@@ -206,11 +260,22 @@ export default function CostInvoiceLinkDialog({
               id={`${id}-search`}
               data-autofocus
               value={search}
-              onChange={event => setSearch(event.target.value)}
-              placeholder="Numer, sprzedawca, NIP lub pozycja faktury…"
+              onChange={event => {
+                setSearch(event.target.value);
+                setLimit(PAGE);
+              }}
+              placeholder="Numer, sprzedawca, NIP, pozycja albo kwota…"
               className={`${settlementInputClass} pl-9`}
             />
           </div>
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="inline-flex items-center gap-1.5 text-xs text-[#d3bb73] hover:underline"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" aria-hidden />
+            Nie ma jej na liście? Dodaj dokument spoza KSeF (plik, skan, odczyt AI)
+          </button>
           {listError && (
             <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-200">
               {listError}
@@ -267,6 +332,15 @@ export default function CostInvoiceLinkDialog({
                 </li>
               ))}
             </ul>
+          )}
+          {!loading && candidates.length >= limit && limit < MAX_LIMIT && (
+            <button
+              type="button"
+              onClick={() => setLimit(current => Math.min(MAX_LIMIT, current + PAGE))}
+              className={secondaryButtonClass}
+            >
+              Pokaż więcej faktur
+            </button>
           )}
         </div>
       ) : (

@@ -42,6 +42,13 @@ import AppKit
             }
         }
         .defaultSize(width: 1280, height: 880)
+        // „+” na pasku okna i Mavinci → „Skanuj dokument…” (`Scanner/ScanWindow.swift`).
+        WindowGroup("Skanuj dokument", id: FormWindowKind.scan.rawValue, for: UUID.self) { $id in
+            WorkspaceScene(workspace: workspace) {
+                FormWindowHost(id: id).safeAreaInset(edge: .top, spacing: 0) { TestModeBanner() }
+            }
+        }
+        .defaultSize(width: 1080, height: 760)
         // Sygnet na pasku menu (jak dawne „Mavinci Reminders”): stan, wersja, pliki w Finderze, synchronizacja.
         MenuBarExtra {
             MenuBarStatusMenu(workspace: workspace)
@@ -88,8 +95,8 @@ struct MavinciMenuItems: View {
         Button("Przetargi") {workspace.switchSection(.tenders)}.keyboardShortcut("8")
         Button("Powiadomienia") {workspace.notificationsVisible.toggle()}.keyboardShortcut("9")
         Button("Komunikator") { workspace.toggleChat() }.keyboardShortcut("k", modifiers: [.command, .option]).disabled(workspace.employee == nil)
-        // Skaner (ImageCaptureCore): kilka stron w jeden PDF zapisany w wybranym miejscu (`Scanner/DocumentScanner.swift`).
-        Button("Skanuj dokument do PDF…") { workspace.activeNavigation.documentScanShown = true }.disabled(workspace.employee == nil)
+        // Skan (skaner, iPhone / iPad, schowek) zapisany w CRM albo na Macu — okno „Skanuj dokument” (`Scanner/ScanWindow.swift`).
+        Button("Skanuj dokument…") { workspace.activeNavigation.documentScanShown = true }.disabled(workspace.employee == nil)
         Divider()
         // Ustawienia → Oprogramowanie (wersja, co nowego, instalacja) i sprawdzenie wersji.
         CheckUpdatesCommand(updater: workspace.updater, signedIn: workspace.employee != nil)
@@ -130,6 +137,9 @@ struct RootView: View {
     /// Dla paska upuszczania pod kartami (osobny widok AppKit w pasku tytułu — bez środowiska sceny).
     @Environment(\.openWindow) private var openWindow
     @State private var help = false
+    /// Przycisk „+” na pasku okna: „Skanuj dokument” i „Dokument spoza KSeF” — osobne okna (`FormWindows.swift`).
+    @State private var scanRequest: ScanRequest?
+    @State private var externalRequest: ExternalDocumentRequest?
     var body: some View {
         Group {
             if state.employee != nil {
@@ -253,14 +263,15 @@ struct RootView: View {
                         SystemHealthView()
                             .environmentObject(state).environmentObject(nav).environment(\.crmTheme, state.theme).tint(state.theme.accent)
                     }
-                    // Mavinci → „Skanuj dokument do PDF…” — skaner w tym oknie, PDF w wybranym miejscu (domyślnie Pobrane).
-                    .sheet(isPresented: $nav.documentScanShown) {
-                        DocumentScannerSheet(title: "Skanuj dokument do PDF",
-                                             intro: "Zeskanuj jedną albo kilka stron — „Zakończ” łączy je w jeden PDF i pyta, gdzie go zapisać (domyślnie Pobrane).",
-                                             finishLabel: "Zakończ — zapisz PDF") { data, pages in
-                            DocumentScanSaver.save(data, pages: pages, workspace: state)
-                        }
-                        .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
+                    // Mavinci → „Skanuj dokument…” i „+” → „Skanuj dokument…” — okno skanu z wyborem miejsca zapisu (CRM albo ten Mac).
+                    .onChange(of: nav.documentScanShown) { _, shown in
+                        guard shown else { return }
+                        nav.documentScanShown = false
+                        scanRequest = ScanRequest(scanner: true)
+                    }
+                    .formWindow(item: $scanRequest, kind: .scan) { request in ScanWindow(request: request, drive: state.drive) }
+                    .formWindow(item: $externalRequest, kind: .externalDocument) { request in
+                        ExternalDocumentWindow(request: request, store: state.finance.bank)
                     }
                     // „Mianuj sprzedawcą” (karta i lista kontaktów, osoby organizacji) — kreator w tym oknie.
                     .sheet(item: $nav.sellerAppointment) { preset in
@@ -269,6 +280,20 @@ struct RootView: View {
                     }
                     .toolbar {
                         ToolbarItemGroup(placement: .primaryAction) {
+                            // „+”: skan dokumentu (skaner, iPhone / iPad) zapisany w CRM albo na Macu; dokument spoza KSeF.
+                            Menu {
+                                Button { scanRequest = ScanRequest(scanner: true) } label: { Label("Skanuj dokument…", systemImage: "doc.viewfinder") }
+                                Button { scanRequest = ScanRequest(scanner: false) } label: { Label("Zdjęcie lub skan z iPhone'a…", systemImage: "iphone") }
+                                if state.finance.companies.contains(where: \.canManage) {
+                                    Divider()
+                                    Button { externalRequest = ExternalDocumentRequest() } label: { Label("Dokument spoza KSeF…", systemImage: "doc.badge.plus") }
+                                }
+                            } label: {
+                                Label("Dodaj", systemImage: "plus")
+                            }
+                            .menuIndicator(.hidden)
+                            .help("Skanuj dokument i zapisz go w CRM albo na Macu")
+                            .accessibilityLabel("Dodaj — skanuj dokument")
                             if state.chat.available { ChatToolbarButton(store: state.chat, nav: nav) }
                             Button {
                                 withAnimation(.easeInOut(duration:0.18)){nav.notificationsVisible.toggle()}

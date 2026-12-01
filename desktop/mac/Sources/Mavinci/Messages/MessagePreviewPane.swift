@@ -67,8 +67,14 @@ import QuickLook
                     if store.canReply(message) && inbound {
                         Button { actions.reply(message) } label: { Label("Odpowiedz", systemImage: "arrowshape.turn.up.left") }.buttonStyle(.borderedProminent)
                     }
-                    if store.canReply(message) && message.type == "received" {
+                    // Własna wysłana wiadomość: odpowiedź do jej adresatów w tym samym wątku (dopisanie treści) — jak w Thunderbirdzie.
+                    if store.canReply(message) && message.type == "sent" && !message.isDeleted {
+                        Button { actions.reply(message) } label: { Label("Odpowiedz", systemImage: "arrowshape.turn.up.left") }
+                            .help("Wiadomość do adresatów tej wiadomości, w tym samym wątku — z cytatem wysłanej treści")
+                    }
+                    if store.canReply(message) && (message.type == "received" || message.type == "sent") {
                         Button { actions.forward(message) } label: { Label("Przekaż", systemImage: "arrowshape.turn.up.right") }
+                            .help("Przekaż z treścią i załącznikami — wiadomość zostaje w wątku")
                     }
                     if manage && inbound {
                         Button { actions.assign(message) } label: { Label("Przypisz", systemImage: "person.badge.plus") }

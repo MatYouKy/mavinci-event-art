@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 
 // MARK: Pliki wydarzenia (1:1 z `EventFilesExplorer`): drzewo folderów, okruszki, lista / siatka / miniatury, sortowanie,
 // zaznaczanie (⌘ i ⇧ jak w Finderze), kopiuj / wytnij / wklej, zmiana nazwy, usuwanie, nowy folder (z blokadą nazw
-// dokumentacji handlowej), wysyłanie plików przyciskiem i przeciąganiem, podgląd Quick Look i pobieranie do „Pobrane”.
+// dokumentacji handlowej), wysyłanie plików przyciskiem i przeciąganiem, podgląd Quick Look i pobieranie do „Pobrane”,
+// „Wyślij e-mailem” — zaznaczone pliki jako załączniki nowej wiadomości o evencie (`EventCorrespondenceComposeSheet`; można
+// dołożyć kolejne pliki, wiadomość trafia do Korespondencji eventu).
 
 struct FilesTabData: Decodable {
     struct Folder: Decodable, Identifiable, Hashable { var id: String; var name: String; var parentId: String?; var createdAt: String? }
@@ -129,6 +131,7 @@ private struct UploadReply: Decodable { var added: Int; var failed: [String] }
     @State private var preview: URL?
     @State private var uploading: String?
     @State private var dropTargeted = false
+    @State private var mailCompose: EventCorrespondenceCompose?
 
     private struct FolderPrompt: Identifiable { let id = UUID(); var renameID: String?; var kind: String; var parentID: String? }
     private struct DeleteRequest: Identifiable { let id = UUID(); var ids: [String]; var kind: String; var name: String; var count: Int }
@@ -160,6 +163,9 @@ private struct UploadReply: Decodable { var added: Int; var failed: [String] }
         } message: {
             Text(deleting?.kind == "folder" ? "Folder razem z podfolderami i plikami trafi do kosza — przez 30 dni można go przywrócić (Kosz w Finderze)."
                  : "Pliki trafią do kosza — przez 30 dni można je przywrócić (Kosz w Finderze).")
+        }
+        .sheet(item: $mailCompose) { compose in
+            EventCorrespondenceComposeSheet(store: store, eventID: eventID, compose: compose) { await store.loadTab(eventID, "correspondence") }
         }
     }
 
@@ -289,7 +295,11 @@ private struct UploadReply: Decodable { var added: Int; var failed: [String] }
                 Text(uploading).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             if !selectedFiles.isEmpty {
+                Button { Task { await mail(Array(selectedFiles), data) } } label: { Label("Wyślij e-mailem", systemImage: "envelope") }
+                    .help("Wyślij zaznaczone pliki e-mailem — w oknie wiadomości możesz dołożyć kolejne pliki")
                 Menu {
+                    Button("Wyślij e-mailem…") { Task { await mail(Array(selectedFiles), data) } }
+                    Divider()
                     Button("Kopiuj") { clipboard = (cut: false, ids: Array(selectedFiles)); state.succeed("Pliki zostały skopiowane") }
                     Button("Wytnij") { clipboard = (cut: true, ids: Array(selectedFiles)); state.succeed("Pliki zostały wycięte") }
                     Divider()
@@ -467,6 +477,7 @@ private struct UploadReply: Decodable { var added: Int; var failed: [String] }
             folderMenu(folder)
         }
         if !files.isEmpty {
+            Button("Wyślij e-mailem…") { Task { await mail(files.map(\.id), data) } }
             Button("Kopiuj") { clipboard = (cut: false, ids: files.map(\.id)); state.succeed("Pliki zostały skopiowane") }
             Button("Wytnij") { clipboard = (cut: true, ids: files.map(\.id)); state.succeed("Pliki zostały wycięte") }
         }
@@ -617,6 +628,51 @@ private struct UploadReply: Decodable { var added: Int; var failed: [String] }
         } catch {
             state.error = store.failureText(error, "Błąd podczas dodawania plików")
         }
+    }
+
+    /// „Wyślij e-mailem”: zaznaczone pliki (foldery pomijane) pobrane do folderu tymczasowego pod nazwą z eventu i dołączone
+    /// do nowej wiadomości o evencie — limit liczby i rozmiaru jak w oknie wysyłki.
+    private func mail(_ ids: [String], _ data: FilesTabData) async {
+        let chosen = data.files.filter { ids.contains($0.id) }
+        guard !chosen.isEmpty else { state.notice = "Zaznacz pliki do wysłania (foldery nie są dołączane)."; return }
+        if let problem = MailAttachmentLimits.problem(count: chosen.count, bytes: Int(chosen.reduce(0) { $0 + $1.size })) {
+            state.error = problem
+            return
+        }
+        do {
+            let attachments = try await state.withPending("Przygotowywanie załączników…") { try await mailAttachments(chosen) }
+            mailCompose = EventCorrespondenceCompose(reply: nil, attachments: attachments)
+        } catch {
+            state.error = store.failureText(error, "Nie udało się pobrać plików do wiadomości.")
+        }
+    }
+
+    private func mailAttachments(_ files: [FilesTabData.File]) async throws -> [AttachmentFile] {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Mavinci-zalaczniki", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var result: [AttachmentFile] = []
+        for (index, file) in files.enumerated() {
+            let local = try await EventFilesCache.shared.localFile(store, eventID, file)
+            let name = Self.attachmentName(file, local)
+            var target = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: target.path) { target = folder.appendingPathComponent("\(index + 1)-\(name)") }
+            try FileManager.default.copyItem(at: local, to: target)
+            let size = (try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int(file.size)
+            result.append(AttachmentFile(url: target, size: size))
+        }
+        return result
+    }
+
+    /// Nazwa załącznika: nazwa pliku w evencie (z rozszerzeniem oryginału, gdy go brak), bez ukośników i dwukropków.
+    private static func attachmentName(_ file: FilesTabData.File, _ local: URL) -> String {
+        var name = file.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { name = local.lastPathComponent }
+        let ext = local.pathExtension
+        if !ext.isEmpty && (name as NSString).pathExtension.lowercased() != ext.lowercased() { name += "." + ext }
+        return String(name.prefix(200))
     }
 
     private func open(_ file: FilesTabData.File) async {

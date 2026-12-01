@@ -68,6 +68,11 @@ struct ComposeDraft: Identifiable {
     /// Treść z formatowaniem z edytora (`MailRichEditor`); bez niej serwer składa wiadomość z `text`.
     var html: String?
     var reply: MessageDetail?
+    /// „Przekaż”: wiadomość dołączana pod treścią (jak w Thunderbirdzie) — serwer składa ją przy wysyłce (`forward`).
+    var forward: MessageDetail?
+    /// Załączniki na start (np. załączniki przekazywanej wiadomości) i uwaga, czego nie udało się dołączyć.
+    var attachments: [AttachmentFile] = []
+    var attachmentsNote: String?
     var title: String { mode == .reply ? "Odpowiedź" : mode == .forward ? "Przekaż wiadomość" : "Nowa wiadomość" }
 }
 
@@ -604,15 +609,45 @@ struct AttachmentFile: Identifiable, Equatable {
     func newDraft() -> ComposeDraft {
         ComposeDraft(accountId: MailAccount.preferredSender(info?.sendingAccounts ?? [], preferred: [scope.account], employeeID: workspace?.employee?.id))
     }
+    /// Odpowiedź; na własną wysłaną wiadomość — do jej adresatów (jak Thunderbird), w tym samym wątku (serwer: `In-Reply-To`,
+    /// `References` z `sent_emails`), żeby dopisać coś do wysłanej wiadomości.
     func replyDraft(_ message: MessageItem) async -> ComposeDraft? {
         guard let detail = await loadDetail(message) else { workspace?.error = "Nie udało się pobrać pełnej treści wiadomości"; return nil }
-        let subject = message.subject.range(of: #"^re\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil ? message.subject : "Re: \(message.subject.isEmpty ? "(bez tematu)" : message.subject)"
-        return ComposeDraft(mode: .reply, accountId: sendingAccount(for: message), to: detail.replyAddress, subject: subject, reply: detail)
+        let subject = message.subject.range(of: #"^(re|odp)\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil ? message.subject : "Re: \(message.subject.isEmpty ? "(bez tematu)" : message.subject)"
+        let to = message.type == "sent" ? message.to : detail.replyAddress
+        return ComposeDraft(mode: .reply, accountId: sendingAccount(for: message), to: to, subject: subject, reply: detail)
     }
+    /// „Przekaż” (odebrana i wysłana, jak Thunderbird): oryginał pod treścią i stopką (serwer — `forward`), jego załączniki
+    /// pobrane do załączników okna, wiadomość w wątku przez `References`.
     func forwardDraft(_ message: MessageItem) async -> ComposeDraft? {
         guard let detail = await loadDetail(message) else { workspace?.error = "Nie udało się pobrać pełnej treści wiadomości"; return nil }
-        let text = "\n\n--- Przekazana wiadomość ---\nOd: \(message.from)\nData: \(MailDates.list(message.date))\nTemat: \(message.subject)\n\n\(detail.body)"
-        return ComposeDraft(mode: .forward, accountId: sendingAccount(for: message), subject: "Fwd: \(message.subject)", text: text)
+        let subject = message.subject.range(of: #"^(fwd?|pd)\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil ? message.subject : "Fwd: \(message.subject.isEmpty ? "(bez tematu)" : message.subject)"
+        var draft = ComposeDraft(mode: .forward, accountId: sendingAccount(for: message), subject: subject, forward: detail)
+        guard message.type == "received" || message.type == "sent" else { return draft }
+        let result: (urls: [URL], notes: [String])
+        if let workspace {
+            result = await workspace.withPending("Pobieranie załączników…") { await self.forwardFiles(detail) }
+        } else {
+            result = await forwardFiles(detail)
+        }
+        var files: [AttachmentFile] = []
+        let note = AttachmentFile.add(result.urls, to: &files)
+        draft.attachments = files
+        draft.attachmentsNote = (result.notes + [note].compactMap { $0 }).joined(separator: " ").nonEmpty
+        return draft
+    }
+    /// Załączniki przekazywanej wiadomości pobrane do folderu tymczasowego (jak „Pobierz”); uwagi — czego nie dołączono.
+    private func forwardFiles(_ detail: MessageDetail) async -> (urls: [URL], notes: [String]) {
+        let (files, error) = await attachments(for: detail)
+        var urls: [URL] = []
+        var failed: [String] = []
+        for file in files {
+            do { urls.append(try await download(file)) } catch { failed.append(file.filename) }
+        }
+        var notes: [String] = []
+        if let error, !error.isEmpty { notes.append(error) }
+        if !failed.isEmpty { notes.append("Nie udało się dołączyć: \(failed.joined(separator: ", ")).") }
+        return (urls, notes)
     }
     /// Odpowiedź / przekazanie: ze skrzynki, na którą przyszła wiadomość (poza systemową), inaczej od osoby wysyłającej.
     private func sendingAccount(for message: MessageItem) -> String {
@@ -622,6 +657,7 @@ struct AttachmentFile: Identifiable, Equatable {
         var body: [String: JSONValue] = ["accountId": .string(draft.accountId), "subject": .string(draft.subject), "text": .string(draft.text)]
         if let html = draft.html { body["html"] = .string(html) }
         if let reply = draft.reply { body["reply"] = .object(["id": .string(reply.item.id), "type": .string(reply.item.type)]) }
+        if let forward = draft.forward { body["forward"] = .object(["id": .string(forward.item.id), "type": .string(forward.item.type)]) }
         return body
     }
     /// Stopka skrzynki do okna nowej wiadomości (pusta — skrzynka bez stopki albo brak połączenia).

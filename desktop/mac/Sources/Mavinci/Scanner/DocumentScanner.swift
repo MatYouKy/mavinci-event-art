@@ -15,8 +15,9 @@ import UniformTypeIdentifiers
 // „Dodaj stronę”; z podajnika może przyjść kilka stron naraz), strony można obejrzeć, przestawić i usunąć, a „Zakończ”
 // łączy je w jeden PDF (PDFKit, JPEG ~72%, wymiar strony z rozdzielczości skanu; strona PDF z HP WebScan — bez zmian).
 // Strony leżą w katalogu tymczasowym do zamknięcia okna. Ustawienia (skaner, adres IP, źródło, jakość, kolor) zapamiętuje
-// ten Mac. Użycie: umowy stałe (Finanse → Umowy stałe — formularz i „Pliki umowy”) oraz Mavinci → „Skanuj dokument do
-// PDF…” (zapis w wybranym miejscu).
+// ten Mac. Użycie: umowy stałe (Finanse → Umowy stałe — formularz i „Pliki umowy”), „Dodaj dokument spoza KSeF”
+// (`ExternalDocumentWindow`) i okno „Skanuj dokument” (`ScanWindow` — „+” na pasku okna i Mavinci → „Skanuj dokument…”:
+// zapis w CRM albo na Macu).
 
 /// Źródło papieru (`ICScannerFunctionalUnitType`: 0 — szyba, 3 — podajnik).
 enum ScanSource: String, CaseIterable, Identifiable {
@@ -897,30 +898,6 @@ private struct ScanProgressOverlay: View {
             .frame(minWidth: 280)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
-        }
-    }
-}
-
-/// Mavinci → „Skanuj dokument do PDF…”: skan kilku stron i zapis PDF w wybranym miejscu (domyślnie Pobrane).
-enum DocumentScanSaver {
-    @MainActor static func save(_ data: Data, pages: Int, workspace: Workspace) {
-        // Po zamknięciu arkusza skanera — okno zapisu nie nakłada się na arkusz.
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                let panel = NSSavePanel()
-                panel.title = "Zapisz skan"
-                panel.allowedContentTypes = [.pdf]
-                panel.canCreateDirectories = true
-                panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-                panel.nameFieldStringValue = "Skan \(MeetingDates.format(Date(), "yyyy-MM-dd HH.mm")).pdf"
-                guard panel.runModal() == .OK, let url = panel.url else { return }
-                do {
-                    try data.write(to: url, options: .atomic)
-                    workspace.succeed("Zapisano skan (\(DocumentScanner.pagesLabel(pages))) — \(url.lastPathComponent).")
-                } catch {
-                    workspace.error = "Nie udało się zapisać pliku: \(error.localizedDescription)"
-                }
-            }
         }
     }
 }

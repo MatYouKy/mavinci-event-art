@@ -1,10 +1,11 @@
 import SwiftUI
 
 // MARK: Zakładka „Korespondencja” eventu (`EventCorrespondenceTab` w CRM): wiadomości z klientem o evencie — wysłane z eventu
-// (agenda, Karta Weselna, kalkulacja, umowa, oferta i faktura eventu), odpowiedzi w tych wątkach, korespondencja zapytania,
-// dołączone ręcznie — razem z wiadomościami systemowymi (np. potwierdzenie realizacji), z filtrem „Ukryj systemowe”,
-// kierunkiem i wyszukiwaniem. „Napisz do klienta” i „Odpowiedz” wysyłają od osoby wysyłającej (pierwsza skrzynka — własna),
-// a wiadomość trafia do wątku eventu. Prywatność skrzynek jak w Wiadomościach. Serwer: `src/lib/native/eventCorrespondence.ts`
+// (agenda, Karta Weselna, kalkulacja, umowa, oferta i faktura eventu, „Napisz wiadomość o evencie” w Szczegółach, „Wyślij
+// e-mailem” w Plikach), odpowiedzi w tych wątkach, korespondencja zapytania, dołączone ręcznie — razem z wiadomościami
+// systemowymi (np. potwierdzenie realizacji), pogrupowane w wątki (ten sam temat bez „Re:” / „Fwd:” — `EventMailText.threads`,
+// jak `eventMailThreads` w CRM), z filtrem „Ukryj systemowe”, kierunkiem i wyszukiwaniem. „Napisz do klienta” i „Odpowiedz”
+// wysyłają od osoby wysyłającej (pierwsza skrzynka — własna), a wiadomość trafia do wątku eventu. Prywatność skrzynek jak w Wiadomościach. Serwer: `src/lib/native/eventCorrespondence.ts`
 // (zakładka `correspondence`, odczyty `suggestions` / `search` / `composeSetup`, czynności `link` / `exclude` / `preview`,
 // wysyłka `op=correspondenceEmail`).
 
@@ -39,6 +40,21 @@ struct EventCorrespondenceData: Decodable, Equatable {
 /// Wiadomość z wyszukiwania („Dołącz…”) i z „Inne wiadomości z klientem”.
 struct EventMailCandidate: Decodable, Hashable { var key: String; var type: String; var id: String; var subject: String; var from: String; var to: String; var at: String }
 
+/// Wątek korespondencji eventu (`EventMailThread` w CRM): wiadomości o tym samym temacie, od najstarszej.
+struct EventMailThread: Identifiable, Hashable {
+    var key: String
+    var subject: String
+    var messages: [EventCorrespondenceData.Message]
+    var last: EventCorrespondenceData.Message
+    /// Najnowsza odebrana wiadomość z własnych skrzynek — „Odpowiedz w wątku”.
+    var replyTo: EventCorrespondenceData.Message?
+    var received: Int
+    var sent: Int
+    var attachments: Int
+    var system: Bool
+    var id: String { key }
+}
+
 enum EventMailText {
     static let sources: [String: String] = [
         "event": "Wysłana z eventu", "backfill": "Wysłana z eventu", "manual": "Dołączona",
@@ -52,6 +68,58 @@ enum EventMailText {
     static func size(_ bytes: Double?) -> String {
         guard let bytes, bytes > 0 else { return "" }
         return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    /// `eventMailThreadSubject`: temat bez przedrostków odpowiedzi i przekazania („Re: Odp: Oferta” → „Oferta”).
+    static func threadSubject(_ subject: String) -> String {
+        var value = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = #"^\s*(re|odp|fwd?|pd|aw|wg|sv|tr|rv)\s*(\[\d+\])?\s*:\s*"#
+        while let range = value.range(of: prefix, options: [.regularExpression, .caseInsensitive]) {
+            value = String(value[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return value
+    }
+
+    private static func time(_ value: String) -> TimeInterval { MeetingDates.parse(value)?.timeIntervalSince1970 ?? 0 }
+
+    /// `eventMailThreads`: wiadomości o tym samym temacie (bez przedrostków i wielkości liter) — wiadomość bez tematu to osobny
+    /// wątek; wątki od najnowszej wiadomości, wiadomości w wątku od najstarszej.
+    static func threads(_ messages: [EventCorrespondenceData.Message]) -> [EventMailThread] {
+        var order: [String] = []
+        var groups: [String: [EventCorrespondenceData.Message]] = [:]
+        for message in messages {
+            let base = threadSubject(message.subject).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .lowercased(with: Locale(identifier: "pl_PL"))
+            let key = base.isEmpty ? "message:" + message.key : "subject:" + base
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(message)
+        }
+        let threads: [EventMailThread] = order.compactMap { key in
+            let sorted = (groups[key] ?? []).sorted { a, b in
+                let left = time(a.at), right = time(b.at)
+                return left != right ? left < right : a.key < b.key
+            }
+            guard let first = sorted.first, let last = sorted.last else { return nil }
+            let subject = threadSubject(first.subject)
+            return EventMailThread(
+                key: key, subject: subject.isEmpty ? "(bez tematu)" : subject, messages: sorted, last: last,
+                replyTo: sorted.last { $0.accessible && $0.incoming },
+                received: sorted.filter(\.incoming).count, sent: sorted.filter { $0.type == "sent" }.count,
+                attachments: sorted.reduce(0) { $0 + $1.attachments.count }, system: sorted.allSatisfy(\.system))
+        }
+        return threads.sorted { a, b in
+            let left = time(a.last.at), right = time(b.last.at)
+            return left != right ? left > right : a.key < b.key
+        }
+    }
+
+    /// „1 wiadomość”, „3 wiadomości”.
+    static func countLabel(_ count: Int) -> String { count == 1 ? "1 wiadomość" : "\(count) wiadomości" }
+    /// „1 wątek”, „3 wątki”, „5 wątków”.
+    static func threadCountLabel(_ count: Int) -> String {
+        if count == 1 { return "1 wątek" }
+        let few = (2...4).contains(count % 10) && !(12...14).contains(count % 100)
+        return "\(count) \(few ? "wątki" : "wątków")"
     }
 }
 
@@ -112,12 +180,13 @@ enum EventMailText {
 
     private func content(_ data: EventCorrespondenceData) -> some View {
         let messages = visible(data)
+        let threads = EventMailText.threads(messages)
         let systemCount = data.messages.filter(\.system).count
         return VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Korespondencja").font(.title2.weight(.light))
-                    Text("\(data.messages.count) \(data.messages.count == 1 ? "wiadomość" : "wiadomości")\(systemCount > 0 ? " · systemowe: \(systemCount)" : "")")
+                    Text("\(EventMailText.threadCountLabel(EventMailText.threads(data.messages).count)) · \(EventMailText.countLabel(data.messages.count))\(systemCount > 0 ? " · systemowe: \(systemCount)" : "")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -144,15 +213,15 @@ enum EventMailText {
             .padding(.horizontal, 18).padding(.bottom, 10)
             Divider()
             HStack(spacing: 0) {
-                list(data, messages).frame(minWidth: 320, idealWidth: 400, maxWidth: 460)
+                list(data, threads).frame(minWidth: 320, idealWidth: 400, maxWidth: 460)
                 Divider()
-                detail(data, messages.first { $0.key == selection } ?? data.messages.first { $0.key == selection })
+                detail(data, threads.first { $0.key == selection })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
 
-    private func list(_ data: EventCorrespondenceData, _ messages: [EventCorrespondenceData.Message]) -> some View {
+    private func list(_ data: EventCorrespondenceData, _ threads: [EventMailThread]) -> some View {
         List(selection: $selection) {
             if !data.scheduled.isEmpty {
                 Section("Zaplanowane wysyłki") {
@@ -168,15 +237,15 @@ enum EventMailText {
                     }
                 }
             }
-            Section("Wiadomości") {
-                if messages.isEmpty {
+            Section("Wątki") {
+                if threads.isEmpty {
                     Text(data.messages.isEmpty
                          ? "Brak wiadomości o tym evencie w Twoich skrzynkach. Wiadomości wysłane z eventu i odpowiedzi klienta pojawią się tutaj."
                          : "Żadna wiadomość nie pasuje do filtrów.")
                         .font(.callout).foregroundStyle(.secondary).padding(.vertical, 8)
                         .selectionDisabled()
                 }
-                ForEach(messages, id: \.key) { message in row(message).tag(message.key) }
+                ForEach(threads) { thread in row(thread).tag(thread.key) }
             }
             if data.canManage && !data.excluded.isEmpty {
                 Section("Wykluczone (\(data.excluded.count))") {
@@ -197,85 +266,110 @@ enum EventMailText {
         .listStyle(.inset)
     }
 
-    private func row(_ message: EventCorrespondenceData.Message) -> some View {
+    private func row(_ thread: EventMailThread) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: message.incoming ? "arrow.down.left" : "arrow.up.right")
-                .foregroundStyle(message.incoming ? Color.green : theme.accent).frame(width: 16)
+            Image(systemName: thread.last.incoming ? "arrow.down.left" : "arrow.up.right")
+                .foregroundStyle(thread.last.incoming ? Color.green : theme.accent).frame(width: 16)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(message.subject.isEmpty ? "(bez tematu)" : message.subject).fontWeight(.medium).lineLimit(1)
+                    Text(thread.subject).fontWeight(.medium).lineLimit(1)
                     Spacer(minLength: 6)
-                    Text(OfferText.dayTime(message.at)).font(.caption).foregroundStyle(.secondary)
+                    Text(OfferText.dayTime(thread.last.at)).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(message.incoming ? "Od: \(message.from)" : "Do: \(message.to)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(thread.last.incoming ? "Ostatnia od: \(thread.last.from)" : "Ostatnia do: \(thread.last.to)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(EventMailText.sources[message.source] ?? message.source).font(.caption2).foregroundStyle(.secondary)
-                    if message.system { Label("Systemowa", systemImage: "checkmark.shield").font(.caption2).foregroundStyle(.blue) }
-                    if !message.attachments.isEmpty { Label("\(message.attachments.count)", systemImage: "paperclip").font(.caption2).foregroundStyle(.secondary) }
+                    Text(EventMailText.countLabel(thread.messages.count)).font(.caption2).foregroundStyle(theme.accent)
+                    if thread.received > 0 { Label("\(thread.received)", systemImage: "arrow.down.left").font(.caption2).foregroundStyle(.green).help("Odebrane") }
+                    if thread.sent > 0 { Label("\(thread.sent)", systemImage: "arrow.up.right").font(.caption2).foregroundStyle(.secondary).help("Wysłane") }
+                    if thread.system { Label("Systemowe", systemImage: "checkmark.shield").font(.caption2).foregroundStyle(.blue) }
+                    if thread.attachments > 0 { Label("\(thread.attachments)", systemImage: "paperclip").font(.caption2).foregroundStyle(.secondary) }
                 }
             }
         }
         .padding(.vertical, 3)
-        .opacity(message.system ? 0.85 : 1)
+        .opacity(thread.system ? 0.85 : 1)
     }
 
-    @ViewBuilder private func detail(_ data: EventCorrespondenceData, _ message: EventCorrespondenceData.Message?) -> some View {
-        if let message {
+    @ViewBuilder private func detail(_ data: EventCorrespondenceData, _ thread: EventMailThread?) -> some View {
+        if let thread {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(message.subject.isEmpty ? "(bez tematu)" : message.subject).font(.title3.weight(.semibold)).textSelection(.enabled)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Od: \(message.from)").textSelection(.enabled)
-                        Text("Do: \(message.to)").textSelection(.enabled)
-                        Text(OfferText.dayTime(message.at))
-                    }
-                    .font(.callout).foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
-                        Text(EventMailText.sources[message.source] ?? message.source).font(.caption)
-                            .padding(.horizontal, 8).padding(.vertical, 3).background(Color.secondary.opacity(0.12), in: Capsule())
-                        if message.system {
-                            Label("Systemowa", systemImage: "checkmark.shield").font(.caption).foregroundStyle(.blue)
-                                .padding(.horizontal, 8).padding(.vertical, 3).background(Color.blue.opacity(0.1), in: Capsule())
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(thread.subject).font(.title3.weight(.semibold)).textSelection(.enabled)
+                            Text("\(EventMailText.countLabel(thread.messages.count)) · odebrane: \(thread.received) · wysłane: \(thread.sent)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let reply = thread.replyTo {
+                            Button { composing = EventCorrespondenceCompose(reply: reply) } label: { Label("Odpowiedz w wątku", systemImage: "arrowshape.turn.up.left") }
+                                .buttonStyle(.borderedProminent)
                         }
                     }
-                    HStack(spacing: 8) {
-                        if message.accessible && message.incoming {
-                            Button { composing = EventCorrespondenceCompose(reply: message) } label: { Label("Odpowiedz", systemImage: "arrowshape.turn.up.left") }
-                        }
-                        if message.accessible {
-                            Button { Task { await state.openLink("/crm/messages/\(message.id)?type=\(message.type)") } } label: {
-                                Label("Otwórz w Wiadomościach", systemImage: "envelope.open")
-                            }
-                        }
-                        if data.canManage {
-                            Button { Task { await exclude(type: message.type, id: message.id, exclude: true) } } label: {
-                                Label("Wyklucz z eventu", systemImage: "xmark.circle")
-                            }
-                        }
-                    }
-                    if !message.accessible {
-                        Text("Wiadomość ze skrzynki, do której nie masz dostępu — widoczna tutaj jako wiadomość systemowa o evencie.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Divider()
-                    Text(message.body.isEmpty ? "Brak treści wiadomości." : message.body)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                    if !message.attachments.isEmpty {
-                        Divider()
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Załączniki").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            ForEach(message.attachments, id: \.id) { attachment in
-                                Label("\(attachment.filename)\(EventMailText.size(attachment.size).isEmpty ? "" : " · \(EventMailText.size(attachment.size))")",
-                                      systemImage: "paperclip").font(.callout).textSelection(.enabled)
-                            }
-                        }
-                    }
+                    ForEach(thread.messages, id: \.key) { message in messageCard(data, message) }
                 }
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
-            ContentUnavailableView("Wybierz wiadomość", systemImage: "envelope", description: Text("Treść, załączniki i odpowiedź — po zaznaczeniu wiadomości na liście."))
+            ContentUnavailableView("Wybierz wątek", systemImage: "bubble.left.and.bubble.right",
+                                   description: Text("Wiadomości wątku od najstarszej, załączniki i odpowiedź — po zaznaczeniu wątku na liście."))
         }
+    }
+
+    private func messageCard(_ data: EventCorrespondenceData, _ message: EventCorrespondenceData.Message) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: message.incoming ? "arrow.down.left" : "arrow.up.right").foregroundStyle(message.incoming ? Color.green : theme.accent)
+                Text(message.incoming ? message.from : "Do: \(message.to)").fontWeight(.medium).textSelection(.enabled).lineLimit(1)
+                Spacer()
+                Text(OfferText.dayTime(message.at)).font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message.subject.isEmpty ? "(bez tematu)" : message.subject).font(.callout).textSelection(.enabled)
+                Text("Od: \(message.from) · Do: \(message.to)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            HStack(spacing: 8) {
+                Text(EventMailText.sources[message.source] ?? message.source).font(.caption)
+                    .padding(.horizontal, 8).padding(.vertical, 3).background(Color.secondary.opacity(0.12), in: Capsule())
+                if message.system {
+                    Label("Systemowa", systemImage: "checkmark.shield").font(.caption).foregroundStyle(.blue)
+                        .padding(.horizontal, 8).padding(.vertical, 3).background(Color.blue.opacity(0.1), in: Capsule())
+                }
+                Spacer()
+                if message.accessible && message.incoming {
+                    Button { composing = EventCorrespondenceCompose(reply: message) } label: { Label("Odpowiedz", systemImage: "arrowshape.turn.up.left") }
+                }
+                if message.accessible {
+                    Button { Task { await state.openLink("/crm/messages/\(message.id)?type=\(message.type)") } } label: {
+                        Label("Otwórz w Wiadomościach", systemImage: "envelope.open")
+                    }
+                }
+                if data.canManage {
+                    Button { Task { await exclude(type: message.type, id: message.id, exclude: true) } } label: {
+                        Label("Wyklucz z eventu", systemImage: "xmark.circle")
+                    }
+                }
+            }
+            .controlSize(.small)
+            if !message.accessible {
+                Text("Wiadomość ze skrzynki, do której nie masz dostępu — widoczna tutaj jako wiadomość systemowa o evencie.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            Text(message.body.isEmpty ? "Brak treści wiadomości." : message.body)
+                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            if !message.attachments.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Załączniki").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(message.attachments, id: \.id) { attachment in
+                        Label("\(attachment.filename)\(EventMailText.size(attachment.size).isEmpty ? "" : " · \(EventMailText.size(attachment.size))")",
+                              systemImage: "paperclip").font(.callout).textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background((message.incoming ? Color.green : Color.primary).opacity(message.incoming ? 0.06 : 0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func exclude(type: String, id: String, exclude: Bool) async {
@@ -283,7 +377,8 @@ enum EventMailText {
             try await store.tabAction(eventID, "correspondence", "exclude", ["type": .string(type), "messageId": .string(id), "exclude": .bool(exclude)],
                                       reload: ["correspondence"], success: exclude ? "Wiadomość wykluczona z korespondencji eventu" : "Wiadomość przywrócona do korespondencji eventu",
                                       pending: exclude ? "Wykluczanie…" : "Przywracanie…")
-            if exclude && selection == "\(type):\(id)" { selection = nil }
+            // Wątek mógł zniknąć (jedyna wiadomość wykluczona) — zaznaczenie zostaje tylko dla istniejącego wątku.
+            if exclude, let data, !EventMailText.threads(visible(data)).contains(where: { $0.key == selection }) { selection = nil }
         } catch {
             state.error = store.failureText(error, "Nie udało się zmienić korespondencji.")
         }
@@ -330,6 +425,8 @@ extension EventCardStore {
 struct EventCorrespondenceCompose: Identifiable {
     let id = UUID()
     var reply: EventCorrespondenceData.Message?
+    /// Załączniki na start — np. pliki zaznaczone w zakładce Pliki („Wyślij e-mailem”); w oknie można dołożyć kolejne.
+    var attachments: [AttachmentFile] = []
 }
 
 private struct EventCorrespondenceComposeSetup: Decodable {
@@ -340,7 +437,9 @@ private struct EventCorrespondenceComposeSetup: Decodable {
     var subject: String
 }
 
-@MainActor private struct EventCorrespondenceComposeSheet: View {
+/// Okno wiadomości o evencie (`EventMailComposeModal` w CRM): „Napisz do klienta” i „Odpowiedz” w Korespondencji, „Napisz
+/// wiadomość o evencie” w Szczegółach i „Wyślij e-mailem” w Plikach — wysłana wiadomość trafia do wątku eventu.
+@MainActor struct EventCorrespondenceComposeSheet: View {
     @ObservedObject var store: EventCardStore
     let eventID: String
     let compose: EventCorrespondenceCompose
@@ -369,7 +468,7 @@ private struct EventCorrespondenceComposeSetup: Decodable {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(compose.reply == nil ? "Napisz do klienta" : "Odpowiedź", systemImage: compose.reply == nil ? "square.and.pencil" : "arrowshape.turn.up.left")
+                Label(compose.reply == nil ? "Wiadomość o evencie" : "Odpowiedź", systemImage: compose.reply == nil ? "square.and.pencil" : "arrowshape.turn.up.left")
                     .font(.title2.bold())
                 Spacer()
             }
@@ -459,6 +558,8 @@ private struct EventCorrespondenceComposeSetup: Decodable {
 
     private func load() async {
         loadError = nil
+        // Pliki przekazane do okna (np. z zakładki Pliki) — raz, przy pierwszym wczytaniu.
+        if setup == nil && attachments.isEmpty && !compose.attachments.isEmpty { attachments = compose.attachments }
         do {
             let next = try await store.tabQuery(eventID, "correspondence", "composeSetup", as: EventCorrespondenceComposeSetup.self)
             // Pierwsza skrzynka to własna skrzynka osoby wysyłającej (kolejność z serwera, `compareSendingAccounts`).

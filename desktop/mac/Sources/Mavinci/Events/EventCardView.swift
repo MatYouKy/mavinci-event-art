@@ -556,7 +556,7 @@ import AppKit
 
     @ViewBuilder private func tabContent(_ id: String, _ page: EventCardPage, _ event: EventFields) -> some View {
         switch id {
-        case "overview", "details": EventDetailsTab(store: store, eventID: eventID, page: page)
+        case "overview", "details": EventDetailsTab(store: store, eventID: eventID, page: page, navigate: { tab = $0 })
         case "team": EventTeamTab(store: store, eventID: eventID, page: page)
         case "phases": EventPhasesTab(store: store, eventID: eventID)
         case "equipment": EventEquipmentTab(store: store, eventID: eventID)

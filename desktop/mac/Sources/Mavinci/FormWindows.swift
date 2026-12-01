@@ -1,15 +1,17 @@
 import AppKit
 import SwiftUI
 
-// MARK: Formularze w osobnych oknach (wiadomość e-mail, faktura, dokument spoza KSeF)
+// MARK: Formularze w osobnych oknach (wiadomość e-mail, faktura, dokument spoza KSeF, skan dokumentu)
 //
 // Zamiast arkusza przyklejonego do okna — zwykłe okno macOS: skalowanie, przesuwanie, kilka naraz i praca obok głównego okna
 // (np. przewijanie skrzynki przy pisaniu odpowiedzi). Widok, który otwierał arkusz (`.sheet(item:)`), otwiera okno tym samym
 // zapisem: `.formWindow(item:kind:)`. Treść czeka w `FormWindows` pod identyfikatorem, który dostaje scena `WindowGroup`
 // (`MavinciApp`: motyw), razem z obszarem roboczym okna, z którego otwarto formularz (`WindowWorkspaces.swift` — zapis
-// odświeża sekcję tego okna); okno zabiera ją przy otwarciu. `dismiss()` w formularzu zamyka okno. Nowa wiadomość
-// otwiera się zawsze w rozmiarze okna modalnego na środku okna CRM (`FormWindowKind.openSize`), a nie w ostatnim rozmiarze
-// (np. na cały ekran po powiększeniu poprzedniego okna).
+// odświeża sekcję tego okna); okno zabiera ją przy otwarciu. `dismiss()` w formularzu zamyka okno. Każdy formularz
+// (wiadomość, faktura, dokument spoza KSeF, skan) otwiera się zawsze w rozmiarze okna modalnego na środku okna CRM
+// (`FormWindowKind.openSize`), a nie w ostatnim rozmiarze (np. na cały ekran po powiększeniu poprzedniego okna). Okno formularza
+// jest pomocnicze: nie staje się kartą ani osobnym pełnym ekranem — przy CRM na pełnym ekranie otwiera się nad nim
+// (`FormWindowConfigurator`), a okno przywrócone na pełnym ekranie wraca do rozmiaru okna modalnego.
 
 /// Rodzaje okien formularzy — identyfikatory scen w `MavinciApp` (każdy rodzaj pamięta własny rozmiar i położenie okna).
 enum FormWindowKind: String {
@@ -19,9 +21,18 @@ enum FormWindowKind: String {
     case invoice = "form-invoice"
     /// Dokument spoza KSeF — plik, skaner albo iPhone, odczyt AI i duplikaty (`ExternalDocumentWindow`).
     case externalDocument = "form-external-document"
+    /// Skan (skaner, iPhone, schowek) zapisany w CRM albo na Macu (`ScanWindow`).
+    case scan = "form-scan"
 
-    /// Rozmiar treści okna przy każdym otwarciu (jak okno modalne, w granicach ekranu); `nil` — macOS pamięta ostatni rozmiar.
-    var openSize: CGSize? { self == .compose ? CGSize(width: 920, height: 780) : nil }
+    /// Rozmiar treści okna przy każdym otwarciu (jak okno modalne, w granicach ekranu i na środku okna CRM).
+    var openSize: CGSize {
+        switch self {
+        case .compose: return CGSize(width: 920, height: 780)
+        case .invoice: return CGSize(width: 1120, height: 900)
+        case .externalDocument: return CGSize(width: 1240, height: 860)
+        case .scan: return CGSize(width: 1080, height: 760)
+        }
+    }
 }
 
 /// Treść okien formularzy czekająca na otwarcie okna (zabierana raz, przy otwarciu).
@@ -84,6 +95,8 @@ extension EnvironmentValues {
                 theme.page.frame(minWidth: 420, maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
             }
         }
+        // Od pierwszego rysowania (zanim okno się pokaże): okno pomocnicze — bez kart i bez osobnego pełnego ekranu.
+        .background(FormWindowConfigurator())
         .onAppear {
             guard !checked else { return }
             checked = true
@@ -121,8 +134,26 @@ private struct FormWindowPresenter<Item: Identifiable, Panel: View>: ViewModifie
     }
 }
 
+/// Okno formularza jako okno pomocnicze: bez kart (`tabbingMode`) i bez własnego pełnego ekranu — przy oknie CRM na pełnym
+/// ekranie formularz otwiera się nad nim (`fullScreenAuxiliary`), zamiast w osobnej przestrzeni zasłaniającej cały ekran.
+private struct FormWindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> ConfiguratorView { ConfiguratorView() }
+    func updateNSView(_ view: ConfiguratorView, context: Context) {}
+
+    final class ConfiguratorView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.tabbingMode = .disallowed
+            window.collectionBehavior.remove(.fullScreenPrimary)
+            window.collectionBehavior.insert(.fullScreenAuxiliary)
+        }
+    }
+}
+
 /// Rozmiar okna formularza ustawiany raz, przy otwarciu: treść `size` (w granicach ekranu), na środku okna, z którego otwarto
-/// formularz (albo ekranu). Okno w trybie pełnoekranowym zostaje bez zmian.
+/// formularz (albo ekranu). Okno, które trafiło do kart innego okna albo na pełny ekran (np. przywrócone po ponownym
+/// uruchomieniu), najpierw wraca do zwykłego okna.
 private struct FormWindowSizer: NSViewRepresentable {
     let size: CGSize
 
@@ -147,15 +178,29 @@ private struct FormWindowSizer: NSViewRepresentable {
             let anchor = NSApp.orderedWindows.first { $0 !== window && $0.isVisible && !$0.isMiniaturized && $0.level == .normal && !($0 is NSPanel) }
             let size = size
             Task { @MainActor [weak window, weak anchor] in
-                guard let window, !window.styleMask.contains(.fullScreen) else { return }
-                guard let screen = (anchor?.screen ?? window.screen ?? NSScreen.main)?.visibleFrame, screen.width > 0 else { return }
-                let content = NSSize(width: min(size.width, screen.width - 40), height: min(size.height, screen.height - 60))
-                var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
-                let center = anchor.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSPoint(x: screen.midX, y: screen.midY)
-                frame.origin.x = min(max(center.x - frame.width / 2, screen.minX), screen.maxX - frame.width)
-                frame.origin.y = min(max(center.y - frame.height / 2, screen.minY), screen.maxY - frame.height)
-                window.setFrame(frame, display: true, animate: false)
+                guard let window else { return }
+                if (window.tabbedWindows?.count ?? 0) > 1 { window.moveTabToNewWindow(nil) }
+                if window.styleMask.contains(.fullScreen) {
+                    // Wyjście z pełnego ekranu trwa (animacja) — rozmiar okna modalnego dopiero potem.
+                    window.toggleFullScreen(nil)
+                    for _ in 0..<40 {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        if !window.styleMask.contains(.fullScreen) { break }
+                    }
+                    guard !window.styleMask.contains(.fullScreen) else { return }
+                }
+                Self.place(window, size: size, anchor: anchor)
             }
+        }
+
+        private static func place(_ window: NSWindow, size: CGSize, anchor: NSWindow?) {
+            guard let screen = (anchor?.screen ?? window.screen ?? NSScreen.main)?.visibleFrame, screen.width > 0 else { return }
+            let content = NSSize(width: min(size.width, screen.width - 40), height: min(size.height, screen.height - 60))
+            var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
+            let center = anchor.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSPoint(x: screen.midX, y: screen.midY)
+            frame.origin.x = min(max(center.x - frame.width / 2, screen.minX), screen.maxX - frame.width)
+            frame.origin.y = min(max(center.y - frame.height / 2, screen.minY), screen.maxY - frame.height)
+            window.setFrame(frame, display: true, animate: false)
         }
     }
 }

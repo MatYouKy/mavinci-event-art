@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '@/lib/supabase/browser';
 import { X, Send, RefreshCw, Paperclip, Trash2, Sparkles } from 'lucide-react';
 import { generateEmailSignature } from './EmailSignatureGenerator';
@@ -42,6 +42,13 @@ interface ComposeEmailModalProps {
   }>;
   /** Event wiadomości (korespondencja eventu) — „Z plików eventu” w załącznikach. */
   attachmentsEventId?: string | null;
+  /** Załączniki na start (np. pliki zaznaczone w zakładce Pliki eventu) — można dołożyć kolejne albo usunąć. */
+  initialAttachments?: File[];
+  /**
+   * Jak dołączyć wiadomość z `replyContext`: `reply` — cytat odpowiedzi („Dnia …, użytkownik … napisał:”), `forward` —
+   * przekazywana wiadomość („Przekazana wiadomość”: temat, data, nadawca, adresaci i treść — jak „Przekaż” w Thunderbirdzie).
+   */
+  quoteMode?: 'reply' | 'forward';
 }
 
 export interface EmailReplyContext {
@@ -105,6 +112,39 @@ const buildReplyQuoteHtml = (context?: EmailReplyContext) => {
     </div>`;
 };
 
+const addressText = (value?: string | string[] | null) => (Array.isArray(value) ? value.join(', ') : value || '');
+
+/** Przekazywana wiadomość — identyczny układ jak `forwardQuoteHtml` w `src/lib/native/messages.ts` (aplikacja na Maca). */
+const buildForwardQuoteHtml = (context?: EmailReplyContext) => {
+  if (!context) return '';
+  const originalHtml = context.bodyHtml?.trim()
+    ? sanitizeQuotedEmailHtml(context.bodyHtml)
+    : escapeHtml(context.body || '').replace(/\n/g, '<br>');
+  const formattedDate = new Date(context.date).toLocaleString('pl-PL', {
+    timeZone: 'Europe/Warsaw',
+    dateStyle: 'long',
+    timeStyle: 'short',
+  });
+  const cc = addressText(context.cc).trim();
+  const row = (label: string, value: string) =>
+    `<tr><th style="padding:0 8px 0 0; text-align:right; vertical-align:top; font-weight:bold; white-space:nowrap;">${label}</th><td style="vertical-align:top;">${escapeHtml(value)}</td></tr>`;
+
+  return `
+    <div style="margin:24px 0 0; padding:0; color:#4b5563; background:#ffffff; font-family:Arial,sans-serif; font-size:13px; line-height:1.5;">
+      <div class="moz-forward-container">
+        <div style="margin:0 0 8px; color:#4b5563;">-------- Przekazana wiadomość --------</div>
+        <table class="moz-email-headers-table" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px; color:#4b5563; font-family:Arial,sans-serif; font-size:13px;">
+          ${row('Temat:', context.subject || '(bez tematu)')}
+          ${row('Data:', formattedDate)}
+          ${row('Od:', context.from || '')}
+          ${row('Do:', addressText(context.to))}
+          ${cc ? row('DW:', cc) : ''}
+        </table>
+        <div style="color:#1f2937;">${originalHtml}</div>
+      </div>
+    </div>`;
+};
+
 export default function ComposeEmailModal({
   isOpen,
   onClose,
@@ -118,7 +158,13 @@ export default function ComposeEmailModal({
   emailAccounts = [],
   onImproveWithAI,
   attachmentsEventId,
+  initialAttachments,
+  quoteMode = 'reply',
 }: ComposeEmailModalProps) {
+  const forwarding = quoteMode === 'forward' && Boolean(replyContext);
+  // Załączniki na start czytane przy otwarciu okna (nowa tablica przy kolejnym rysowaniu rodzica nie czyści formularza).
+  const initialAttachmentsRef = useRef(initialAttachments);
+  initialAttachmentsRef.current = initialAttachments;
   const [to, setTo] = useState(initialTo);
   const [subject, setSubject] = useState(initialSubject);
   const [body, setBody] = useState('');
@@ -140,7 +186,10 @@ export default function ComposeEmailModal({
   const [improvingWithAI, setImprovingWithAI] = useState(false);
   const [deliveryMode, setDeliveryMode] = useState<'now' | 'scheduled'>('now');
   const [scheduledAt, setScheduledAt] = useState('');
-  const replyQuoteHtml = useMemo(() => buildReplyQuoteHtml(replyContext), [replyContext]);
+  const replyQuoteHtml = useMemo(
+    () => (quoteMode === 'forward' ? buildForwardQuoteHtml(replyContext) : buildReplyQuoteHtml(replyContext)),
+    [quoteMode, replyContext],
+  );
   const selectableEmailAccounts = emailAccounts.filter(
     (account) => account.id !== 'all' && account.id !== 'contact_form' && account.can_send !== false,
   );
@@ -178,7 +227,7 @@ export default function ComposeEmailModal({
       setBody(plainTextToEmailHtml(initialBody || forwardedBody || ''));
       setCc('');
       setBcc('');
-      setAttachments([]);
+      setAttachments(initialAttachmentsRef.current ? [...initialAttachmentsRef.current] : []);
       setDeliveryMode('now');
       setScheduledAt('');
       setSignatureProfileLoaded(false);
@@ -406,7 +455,7 @@ export default function ComposeEmailModal({
       <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-[#d3bb73]/20 bg-[#1c1f33]">
         <div className="flex items-center justify-between border-b border-[#d3bb73]/20 p-6">
           <h2 className="text-2xl font-bold text-white">
-            {replyContext ? 'Odpowiedź' : forwardedBody ? 'Przekaż wiadomość' : 'Nowa wiadomość'}
+            {forwarding || forwardedBody ? 'Przekaż wiadomość' : replyContext ? 'Odpowiedź' : 'Nowa wiadomość'}
           </h2>
           <div className="flex items-center gap-4">
             <button onClick={onClose} className="text-[#e5e4e2]/60 hover:text-white">
@@ -426,7 +475,7 @@ export default function ComposeEmailModal({
             previewHtml={previewHtml}
             previewLoading={loadingSignature}
             signaturePreviewHtml={companySignatureEnabled ? companySignatureHtml : ''}
-            replyContext={replyContext ? {
+            replyContext={replyContext && !forwarding ? {
               from: replyContext.from,
               to: replyContext.to,
               cc: replyContext.cc,
@@ -445,7 +494,9 @@ export default function ComposeEmailModal({
             afterEditor={replyContext ? (
               <details className="mt-3 overflow-hidden rounded-lg border border-[#d3bb73]/15 bg-[#0f1119]">
                 <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-[#e5e4e2]/60 hover:text-[#e5e4e2]">
-                  Cytowana wiadomość — zostanie dołączona pod odpowiedzią i stopką
+                  {forwarding
+                    ? 'Przekazywana wiadomość — zostanie dołączona pod Twoją treścią i stopką (załączniki oryginału są w załącznikach)'
+                    : 'Cytowana wiadomość — zostanie dołączona pod odpowiedzią i stopką'}
                 </summary>
                 <div className="max-h-64 overflow-y-auto border-t border-[#d3bb73]/10 bg-white p-3">
                   <div className="break-words text-sm text-[#1c1f33]" dangerouslySetInnerHTML={{ __html: replyQuoteHtml }} />

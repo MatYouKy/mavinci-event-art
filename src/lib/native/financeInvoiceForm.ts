@@ -11,6 +11,15 @@ import {
   type InvoiceRecipientDraft,
 } from '@/lib/invoices/ksefRecipient';
 import { getInvoicePaymentDueDate } from '@/lib/invoices/paymentTerm';
+import {
+  isRentalInvoiceKind,
+  linkIssuedRentalInvoice,
+  listRentalInvoiceOptions,
+  loadRentalInvoicePrefill,
+  type RentalInvoice,
+  type RentalInvoiceOption,
+  type RentalInvoicePrefill,
+} from '@/lib/CRM/rental/rental';
 
 /*
  * Wystawianie faktury z Maca — jak `/crm/invoices/new` (faktura VAT, pro forma, zaliczkowa, kolejna zaliczka, korekta kwot
@@ -19,6 +28,7 @@ import { getInvoicePaymentDueDate } from '@/lib/invoices/paymentTerm';
  * dane odbiorcy KSeF) i zapis tą samą funkcją bazy (`create_invoice_atomic`, `link_invoice_to_event_settlement`), tokenem
  * pracownika. Serwer sprawdza formularz w tej samej kolejności i tymi samymi komunikatami co przeglądarka; firmę, nabywcę
  * organizację, wydarzenie, dokument korygowany i zamówienie zaliczki odczytuje z bazy, a nie z danych aplikacji.
+ * „Powiąż fakturę z: Wypożyczenie” — dane z `rental_invoice_prefill`, po wystawieniu `rental_link_issued_invoice`.
  */
 
 type Row = Record<string, any>;
@@ -350,6 +360,70 @@ export async function invoiceOrganizationEvents(ctx: NativeContext, organization
     if (preserved) events.unshift(eventOut(preserved));
   }
   return { events };
+}
+
+// MARK: Wypożyczenie
+
+const rentalKindOf = (value: unknown): RentalInvoice['kind'] => {
+  const kind = trimmed(value);
+  return isRentalInvoiceKind(kind) ? kind : 'rental';
+};
+const rentalOptionOut = (option: RentalInvoiceOption) => ({
+  id: str(option.id), number: str(option.number), title: str(option.title), clientName: str(option.client_name), status: str(option.status),
+  startsAt: str(option.starts_at), endsAt: str(option.ends_at), gross: num(option.gross), matchesBuyer: option.matches_buyer === true,
+  invoiced: (Array.isArray(option.invoiced) ? option.invoiced : []).filter(isRentalInvoiceKind),
+});
+
+/** Wypożyczenia do pola „Powiąż fakturę z: Wypożyczenie” — najpierw wybranego nabywcy, wybrane (`keep`) zawsze na liście. */
+export async function invoiceRentals(ctx: NativeContext, organizationParam: unknown, contactParam: unknown, keepParam: unknown) {
+  await issueAccess(ctx);
+  const idOf = (value: unknown) => (UUID.test(trimmed(value)) ? trimmed(value) : null);
+  try {
+    const options = await listRentalInvoiceOptions(ctx.supabase, { organization: idOf(organizationParam), contact: idOf(contactParam), keep: idOf(keepParam) });
+    return { rentals: options.map(rentalOptionOut) };
+  } catch (error) {
+    fail(error instanceof Error ? error.message : 'Nie udało się pobrać wypożyczeń.');
+  }
+}
+
+async function rentalPrefillOf(ctx: NativeContext, id: string, kind: RentalInvoice['kind']): Promise<RentalInvoicePrefill> {
+  if (!UUID.test(id)) fail('Nieprawidłowe wypożyczenie.');
+  try {
+    return await loadRentalInvoicePrefill(ctx.supabase, id, kind);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : 'Nie udało się odczytać wypożyczenia.');
+  }
+}
+
+/** Dane faktury z wypożyczenia (jak `applyRental` w `/crm/invoices/new`): działalność, nabywca, data sprzedaży, pozycje, uwagi. */
+export async function invoiceRental(ctx: NativeContext, idParam: unknown, kindParam: unknown) {
+  await issueAccess(ctx);
+  const prefill = await rentalPrefillOf(ctx, trimmed(idParam), rentalKindOf(kindParam));
+  const organization = prefill.buyer?.organization ?? null;
+  const person = prefill.buyer?.private ?? null;
+  return {
+    rental: {
+      id: str(prefill.rental?.id), number: str(prefill.rental?.number), title: str(prefill.rental?.title),
+      clientName: str(prefill.rental?.client_name), status: str(prefill.rental?.status),
+    },
+    kind: rentalKindOf(prefill.kind),
+    companyId: str(prefill.company_id),
+    organization: organization ? {
+      id: str(organization.id), name: str(organization.name), nip: str(organization.nip), street: str(organization.street),
+      postalCode: str(organization.postal_code), city: str(organization.city), country: str(organization.country) || 'PL', clientType: '',
+      email: str(organization.email), phone: str(organization.phone),
+    } : null,
+    privateBuyer: person ? {
+      firstName: str(person.first_name), lastName: str(person.last_name), street: str(person.street), postalCode: str(person.postal_code),
+      city: str(person.city), email: str(person.email), phone: str(person.phone),
+    } : null,
+    individualId: str(person?.contact_id),
+    saleDate: day(prefill.sale_date) || null,
+    items: (Array.isArray(prefill.items) ? prefill.items : []).map(itemOut),
+    totals: { net: num(prefill.totals?.net), vat: num(prefill.totals?.vat), gross: num(prefill.totals?.gross) },
+    warnings: (Array.isArray(prefill.warnings) ? prefill.warnings : []).map(str),
+    notes: (Array.isArray(prefill.notes) ? prefill.notes : []).map(str),
+  };
 }
 
 // MARK: Numer
@@ -727,6 +801,13 @@ export async function invoiceCreate(ctx: NativeContext, body: Row) {
   // Wydarzenie i strony rozliczenia.
   const selectedEventId = type === 'corrective' ? str(original?.event_id) : advance ? str(advance.source.event_id) : trimmed(form.eventId);
   if (!canUseEvent(access, selectedEventId)) fail('Nie masz uprawnień do wystawienia faktury dla tego eventu.', 403);
+  // Wypożyczenie zamiast wydarzenia — faktura dołączy się do niego po wystawieniu.
+  const rentalId = type !== 'corrective' && !advanceFrom ? trimmed(form.rentalId) : '';
+  const rentalKind = rentalKindOf(form.rentalKind);
+  if (rentalId) {
+    if (selectedEventId) fail('Fakturę można powiązać z eventem albo z wypożyczeniem — nie z oboma.');
+    await rentalPrefillOf(ctx, rentalId, rentalKind);
+  }
   if ((!isPartyDataCorrection && !isPaid && !dueDate) || (isPartyDataCorrection && !getInvoicePaymentDueDate(issueDate, '0'))) {
     fail('Podaj poprawną datę wystawienia i termin płatności w pełnych dniach (0 lub więcej).');
   }
@@ -1086,5 +1167,17 @@ export async function invoiceCreate(ctx: NativeContext, body: Row) {
     const { error: linkError } = await ctx.supabase.rpc('link_invoice_to_event_settlement', { p_invoice_id: invoiceId, p_source_event_id: invoiceEventId });
     if (linkError) warning = 'Faktura powstała, ale nie udało się przypisać jej do wszystkich eventów grupy';
   }
-  return { ok: true, id: str(invoiceId), message: 'Faktura została utworzona', warning };
+  let rentalNumber = '';
+  if (rentalId) {
+    try {
+      rentalNumber = str((await linkIssuedRentalInvoice(ctx.supabase, rentalId, str(invoiceId), rentalKind)).rental_number);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Nie udało się dołączyć faktury do wypożyczenia.';
+      warning = `Faktura została utworzona, ale nie dołączyła się do wypożyczenia: ${text} Dołącz ją w rozliczeniu wypożyczenia.`;
+    }
+  }
+  return {
+    ok: true, id: str(invoiceId), warning, rentalLinked: Boolean(rentalNumber),
+    message: rentalNumber ? `Faktura została utworzona i dołączona do wypożyczenia ${rentalNumber}` : 'Faktura została utworzona',
+  };
 }

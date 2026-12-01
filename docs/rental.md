@@ -5,8 +5,8 @@ Sekcja **Rental** (CRM, Mac, telefon) ma dwie podstrony:
 1. **Wypożyczenia klientom** (`/crm/rental`) — sprzęt i dekoracje z magazynu wypożyczane klientowi bez eventu.
 2. **Wynajem od podwykonawców** (`/crm/rental/subcontractors`, wcześniej Magazyn → Rental) — sprzęt, który wynajmujemy od innych.
 
-Baza: migracje `20261130170000_client_rentals.sql` i `20261202090000_rental_catalog_window.sql` (katalog magazynu, okno zajęcia
-sprzętu od wyjazdu do powrotu). Decyzje właściciela (25.11.2026): własny cennik wypożyczenia + faktura
+Baza: migracje `20261130170000_client_rentals.sql`, `20261202090000_rental_catalog_window.sql` (katalog magazynu, okno zajęcia
+sprzętu od wyjazdu do powrotu) i `20261205100000_rental_invoices.sql` (faktura za wypożyczenie). Decyzje właściciela (25.11.2026): własny cennik wypożyczenia + faktura
 z Finansów, odbiór własny albo dostawa (pojazd z floty i kierowca), protokoły jako PDF do wydruku i podpisu (skan dołączany do
 wypożyczenia), sprzedaż widzi sprzedawca, wydanie i protokoły — magazyn.
 
@@ -76,6 +76,38 @@ Dostawa i odbiór pojazdem (`rental_trips`) rezerwują pojazd od rezerwacji wypo
 - wydanie → opiekun / autor,
 - rozbieżności w zwrocie → opiekun / autor (decyzja o naliczeniach).
 
+## Faktury
+
+Rozliczenie → **Faktury**: faktury dołączone do wypożyczenia (za wypożyczenie, kaucja, naliczenia), „Dołącz fakturę” po numerze
+(sprzedaż) i **„Wystaw fakturę”** z wyborem rodzaju (sprzedaż wypożyczenia albo finanse — wystawianie faktur; od rezerwacji, bez
+anulowanych). „Wystaw fakturę” otwiera formularz faktury z danymi wypożyczenia (`rental_invoice_prefill`) — CRM:
+`/crm/invoices/new?rental=…&rentalKind=…`, Mac: okno faktury, telefon: ten sam formularz w CRM:
+
+- **nabywca** — organizacja klienta; bez organizacji — osoba prywatna z kontaktu wypożyczenia, a klient spoza bazy — z nazwy
+  klienta (adres do uzupełnienia); odbiorca — ten sam co nabywca,
+- **działalność** wypożyczenia (bez działalności — domyślna, do sprawdzenia; działalność bez uprawnień do wystawiania —
+  nic nie jest wybierane za użytkownika),
+- **data sprzedaży** — za wypożyczenie: koniec wypożyczenia; naliczenia: zwrot sprzętu (albo koniec); kaucja: wpłata kaucji,
+- **pozycje** ze stawką VAT wypożyczenia (inna niż 23 / 8 / 5 / 0% — 23% z ostrzeżeniem):
+  - za wypożyczenie — pozycje po rabacie pozycji i rabacie całości (rabat całości rozdzielony na pozycje, reszta groszy na
+    największą — suma = „Pozycje netto − rabat” z rozliczenia), nazwa „Wynajem: Kolumna (3 doby)”, ilość i jednostka z pozycji
+    (gdy kwota nie dzieli się na sztuki co do grosza — jedna pozycja „… — 3 szt.”); pozycje z kwotą 0 zł są pomijane,
+  - naliczenia — każde naliczenie osobno („Uszkodzenie sprzętu: …”, „Niezwrócony sprzęt: …”, „Opóźniony zwrot: …”,
+    „Czyszczenie: …”, inne — sam opis),
+  - kaucja — kwota kaucji jako brutto (netto dobrane tak, by brutto wyszło co do grosza; gdy przez zaokrąglenie VAT się nie da —
+    ostrzeżenie),
+- ostrzeżenia: faktura tego rodzaju już dołączona, organizacja bez NIP, klient spoza bazy, brak pozycji / naliczeń / kaucji;
+  uwagi: rabaty są w cenach, odszkodowanie za uszkodzony lub niezwrócony sprzęt i kaucja zwrotna zwykle nie podlegają VAT —
+  do sprawdzenia z księgowością (formularz ich nie zmienia sam).
+
+W formularzu faktury (CRM i Mac) pole **„Powiąż fakturę z”**: **Event** (eventy wybranego nabywcy, jak dotąd) albo
+**Wypożyczenie** (`rental_invoice_options` — zarezerwowane, wydane, zwrócone i rozliczone, najpierw wypożyczenia wybranego
+nabywcy, przy każdym rodzaje już dołączonych faktur) i rodzaj faktury. Wybór wypożyczenia uzupełnia dane jak wyżej, zmiana
+rodzaju — pozycje i datę sprzedaży, „Wczytaj ponownie pozycje z wypożyczenia” przywraca pozycje po ręcznych zmianach. Event
+i wypożyczenie wykluczają się. Po wystawieniu faktura sama dołącza się do wypożyczenia (`rental_link_issued_invoice` —
+sprzedaż wypożyczenia albo wystawiający fakturę działalności tej faktury, z wpisem w historii); gdy się nie uda, komunikat mówi,
+że faktura powstała i trzeba ją dołączyć w rozliczeniu.
+
 ## Funkcje
 
 Odczyt: `rental_list(filter)`, `rental_get(id)`, `rental_catalog(od, do, wypożyczenie)`, `rental_availability(id)`,
@@ -83,12 +115,15 @@ Odczyt: `rental_list(filter)`, `rental_get(id)`, `rental_catalog(od, do, wypoży
 `rental_item_units(pozycja)`, `rental_vehicle_conflicts(pojazd, od, do, bez)`, `rental_access(id)`.
 Sprzedaż: `rental_save(id, dane)`, `rental_set_items(id, pozycje)`, `rental_set_status(id, status, notatka)`,
 `rental_set_charges(id, naliczenia)`, `rental_link_invoice(id, faktura, rodzaj, dołącz)`.
+Faktury (formularz faktury, sprzedaż wypożyczenia lub wystawiający faktury): `rental_invoice_options(nabywca, osoba, zachowaj)`,
+`rental_invoice_prefill(id, rodzaj)`, `rental_link_issued_invoice(id, faktura, rodzaj)`.
 Magazyn: `rental_issue(id, linie, odbierający, uwagi)`, `rental_return(id, linie, zwracający, uwagi)`,
 `rental_resolve(pozycja, czynność, ilość, egzemplarze, opis)`, `rental_set_warehouse_note(id, uwagi)`.
 Wspólne: `rental_set_trips(id, przejazdy)`, `rental_add_file(...)`, `rental_remove_file(plik)`.
 Dostępność dla eventów: `rental_equipment_demand(sprzęt, od, do)`, `rental_equipment_demands(od, do)`, `rental_vehicle_busy(...)`.
 Wewnętrzne: `private.rental_demand` (zapotrzebowanie w oknie), `private.rental_block(wypożyczenie)` (okno),
-`private.rental_busy` / `private.rental_peaks` (przedziały i szczyt zajętości), `private.rental_availability_json`.
+`private.rental_busy` / `private.rental_peaks` (przedziały i szczyt zajętości), `private.rental_availability_json`,
+`private.rental_days_text` („3 doby”), `private.rental_vat_code` (stawka → kod stawki faktury).
 
 ## Ekrany
 
@@ -96,6 +131,8 @@ Wewnętrzne: `private.rental_demand` (zapotrzebowanie w oknie), `private.rental_
   (`/crm/rental/subcontractors`). PDF protokołu do podpisu: `/bridge/rental/[id]/protocols/[protocolId]`.
 - **Mac**: `desktop/mac/Sources/Mavinci/ClientRentals/` — lista, karta, okna (dane, pozycje z katalogiem magazynu, protokoły, rozbieżności,
   dostawa i odbiór, anulowanie), rozliczenie; dane i zapisy przez `/bridge/native/v1/rental` (`src/lib/native/rental.ts`).
+  Faktura za wypożyczenie — okno faktury (`Finance/InvoiceFormSheet.swift`, `InvoiceFormRequest.rental`) przez
+  `/bridge/native/v1/finance` (`op=invoiceRentals`, `op=invoiceRental`, `invoiceCreate` z `rentalId` / `rentalKind`).
 - **Telefon**: menu „Rental” (`mobile/src/screens/RentalScreen.tsx`, `mobile/src/components/Rental/`) — ta sama lista i karta,
   pozycje z katalogiem magazynu (zakładki „Katalog magazynu” i „Wybrane”, po utworzeniu wypożyczenia katalog otwiera się od razu);
   magazyn wydaje i przyjmuje sprzęt na telefonie (zdjęcia z aparatu do linii protokołu, zdjęcie podpisanego protokołu jako skan),

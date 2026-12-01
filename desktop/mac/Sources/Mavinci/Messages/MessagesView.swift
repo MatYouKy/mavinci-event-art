@@ -466,8 +466,9 @@ struct UnreadRowBackground: View {
             }
             Divider()
             Group {
-                if message.type != "sent" && !deleted && store.canReply(message) { Button("Odpowiedz") { actions.reply(message) } }
-                if message.type == "received" && store.canReply(message) { Button("Przekaż dalej") { actions.forward(message) } }
+                // Odpowiedź na wysłaną wiadomość — do jej adresatów, w tym samym wątku (jak w Thunderbirdzie).
+                if !deleted && store.canReply(message) { Button("Odpowiedz") { actions.reply(message) } }
+                if (message.type == "received" || message.type == "sent") && store.canReply(message) { Button("Przekaż dalej") { actions.forward(message) } }
                 if !deleted && message.type == "received" {
                     Button(message.isStarred ? "Usuń gwiazdkę" : "Oznacz gwiazdką") { actions.star(message) }
                 }

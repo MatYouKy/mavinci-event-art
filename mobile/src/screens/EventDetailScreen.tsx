@@ -68,6 +68,7 @@ import { SalesColleagueEventView } from '@/components/Events/EventDetailScreen/S
 import { eventStepDetailLink } from '../lib/eventStepLinks';
 import type { EventStep } from '../lib/eventSteps';
 import { type EventSummaryState, SummaryTab } from '@/components/Events/EventDetailScreen/SummaryTab';
+import { useNotice } from '@/components/Inquiries/InquiryKit';
 import { fetchEventSettlement } from '../lib/eventSettlementApi';
 
 /*
@@ -185,6 +186,8 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
   // „Wymaga aktualizacji bazy” widać tylko, gdy osoba otworzyła podsumowanie wprost (powiadomienie, krok, „Moje prowizje”).
   const [summary, setSummary] = useState<(EventSummaryState & { eventId: string; loadedAt: number }) | null>(null);
   const summaryVersion = useRef(0);
+  // Okno ładowania i komunikaty zapisów podsumowania — nad całym ekranem (zakładka jest w przewijanej treści).
+  const summaryNotice = useNotice();
   const summaryState = summary?.eventId === eventId ? summary : null;
   const showSummaryTab =
     visibility.values &&
@@ -1456,10 +1459,12 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
               summaryVersion.current++;
               setSummary({ eventId, data: next, status: 'ready', message: null, loading: false, loadedAt: Date.now() });
             }}
+            notice={summaryNotice}
           />
         )}
         <View style={{ height: 40 }} />
       </ScrollView>
+      {summaryNotice.overlay}
     </View>
   );
 }

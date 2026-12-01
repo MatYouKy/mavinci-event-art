@@ -279,12 +279,15 @@ extension WarehouseStore {
 
 // MARK: Karta przewodu
 
+/// Sekcja karty przewodu w edycji — przycisk „Edytuj” jest w nagłówku sekcji.
+enum CableEditSection: Equatable { case basic, purchase }
+
 @MainActor struct CableCardView: View {
     @ObservedObject var store: WarehouseStore
     let cable: WarehouseCable
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
-    @State private var editing = false
+    @State private var section: CableEditSection?
     @State private var draft = CableDraft()
     @State private var saving = false
     @State private var importing = false
@@ -296,7 +299,8 @@ extension WarehouseStore {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                if editing { CableFormFields(store: store, draft: $draft, importing: $importing, creating: false) } else { readOnly }
+                basicCard
+                purchaseCard
                 movements
             }
             .padding(16)
@@ -308,19 +312,14 @@ extension WarehouseStore {
             ToolbarItem(placement: .navigation) {
                 Button { store.openedCableID = nil } label: { Label("Przewody", systemImage: "chevron.left") }.help("Wróć do listy przewodów")
             }
+            // Edycja jest przy sekcjach karty (przycisk „Edytuj” w nagłówku sekcji) — na pasku zostaje menu.
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.canManage {
-                    if editing {
-                        Button("Anuluj") { editing = false }.disabled(saving)
-                        Button { Task { await save() } } label: { Label(saving ? "Zapisywanie…" : "Zapisz", systemImage: "checkmark") }
-                            .buttonStyle(.borderedProminent).keyboardShortcut("s").disabled(saving)
-                    } else {
-                        Button { draft = CableDraft(cable); editing = true } label: { Label("Edytuj", systemImage: "pencil") }.keyboardShortcut("e")
-                        Menu {
-                            Button("Usuń przewód", systemImage: "trash", role: .destructive) { removing = true }
-                            Button("Otwórz w CRM", systemImage: "safari") { state.openCRM("/crm/equipment/cables/\(cable.id)") }
-                        } label: { Label("Więcej", systemImage: "ellipsis.circle") }
-                    }
+                    Menu {
+                        Button("Otwórz w CRM", systemImage: "safari") { state.openCRM("/crm/equipment/cables/\(cable.id)") }
+                        Divider()
+                        Button("Usuń przewód", systemImage: "trash", role: .destructive) { removing = true }.disabled(saving)
+                    } label: { Label("Więcej", systemImage: "ellipsis.circle") }
                 }
             }
         }
@@ -341,7 +340,7 @@ extension WarehouseStore {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
-            WarehouseThumb(url: editing ? draft.thumbnailUrl.nonEmpty : cable.thumbnailUrl, size: 72, symbol: "cable.connector")
+            WarehouseThumb(url: section == .basic ? draft.thumbnailUrl.nonEmpty : cable.thumbnailUrl, size: 72, symbol: "cable.connector")
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 10) {
                     Text(cable.name).font(.title2.weight(.light))
@@ -376,34 +375,61 @@ extension WarehouseStore {
         }
     }
 
-    private var readOnly: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            TeamCard(title: "Podstawowe informacje") {
-                LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
-                    row("Przeznaczenie techniczne", store.cableCategory(cable.cableCategoryId).map { store.cableCategoryLabel($0) } ?? "Nie przypisano")
-                    row("Sposób ewidencji", cable.trackingMode == "individual" ? "Pojedyncze sztuki / bębny" : "Ilościowo")
-                    row("Nazwa", cable.name)
-                    row("Długość (m)", WarehouseLabels.number(cable.lengthMeters))
-                    connectorRow("Złącze IN", cable.connectorIn)
-                    connectorRow("Złącze OUT", cable.connectorOut)
-                    row("Ilość w magazynie", "\(cable.stockQuantity) \(cable.unitLabel)")
-                    row("Jednostka", cable.stockUnit == "meter" ? "Metry" : "Sztuki")
-                    row("Minimalny zapas", "\(cable.minimumStock) \(cable.unitLabel)")
-                    row("Lokalizacja", store.location(cable.locationId)?.name ?? "")
-                    row("Kategoria magazynowa", store.categoryPath(cable.categoryId))
-                    row("Przewód kierunkowy", cable.directional ? "Tak — końcówki IN i OUT nie są zamienne" : "Nie")
-                }
-                row("Opis", cable.description)
-            }
-            TeamCard(title: "Informacje o zakupie") {
-                LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
-                    row("Data zakupu", DayDates.display(cable.purchaseDate))
-                    row("Cena zakupu", cable.purchasePrice.map { "\(WarehouseLabels.number($0)) zł" } ?? "")
-                    row("Wartość bieżąca", cable.currentValue.map { "\(WarehouseLabels.number($0)) zł" } ?? "")
-                }
-                row("Notatki", cable.notes)
+    /// „Edytuj” / „Anuluj” / „Zapisz” w nagłówku sekcji (z uprawnieniem do edycji magazynu).
+    @ViewBuilder private func editButtons(_ part: CableEditSection) -> some View {
+        if store.canManage {
+            SectionEditButtons(editing: section == part, blocked: section != nil && section != part, saving: saving,
+                               edit: { draft = CableDraft(cable); section = part },
+                               cancel: { section = nil },
+                               save: { Task { await save() } })
+        }
+    }
+
+    private var basicCard: some View {
+        WarehouseSectionCard(title: "Podstawowe informacje", actions: { editButtons(.basic) }) {
+            if section == .basic {
+                CableFormFields(store: store, draft: $draft, importing: $importing, creating: false, part: .basic)
+            } else {
+                basicRead
             }
         }
+    }
+
+    private var purchaseCard: some View {
+        WarehouseSectionCard(title: "Informacje o zakupie", actions: { editButtons(.purchase) }) {
+            if section == .purchase {
+                CableFormFields(store: store, draft: $draft, importing: $importing, creating: false, part: .purchase)
+            } else {
+                purchaseRead
+            }
+        }
+    }
+
+    @ViewBuilder private var basicRead: some View {
+        LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
+            row("Przeznaczenie techniczne", store.cableCategory(cable.cableCategoryId).map { store.cableCategoryLabel($0) } ?? "Nie przypisano")
+            row("Sposób ewidencji", cable.trackingMode == "individual" ? "Pojedyncze sztuki / bębny" : "Ilościowo")
+            row("Nazwa", cable.name)
+            row("Długość (m)", WarehouseLabels.number(cable.lengthMeters))
+            connectorRow("Złącze IN", cable.connectorIn)
+            connectorRow("Złącze OUT", cable.connectorOut)
+            row("Ilość w magazynie", "\(cable.stockQuantity) \(cable.unitLabel)")
+            row("Jednostka", cable.stockUnit == "meter" ? "Metry" : "Sztuki")
+            row("Minimalny zapas", "\(cable.minimumStock) \(cable.unitLabel)")
+            row("Lokalizacja", store.location(cable.locationId)?.name ?? "")
+            row("Kategoria magazynowa", store.categoryPath(cable.categoryId))
+            row("Przewód kierunkowy", cable.directional ? "Tak — końcówki IN i OUT nie są zamienne" : "Nie")
+        }
+        row("Opis", cable.description)
+    }
+
+    @ViewBuilder private var purchaseRead: some View {
+        LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
+            row("Data zakupu", DayDates.display(cable.purchaseDate))
+            row("Cena zakupu", cable.purchasePrice.map { "\(WarehouseLabels.number($0)) zł" } ?? "")
+            row("Wartość bieżąca", cable.currentValue.map { "\(WarehouseLabels.number($0)) zł" } ?? "")
+        }
+        row("Notatki", cable.notes)
     }
 
     private var movements: some View {
@@ -452,16 +478,20 @@ extension WarehouseStore {
         saving = true
         defer { saving = false }
         let reply = await store.run("Zapisywanie…", "cableUpdate", ["id": .string(cable.id), "data": .object(draft.json)], success: "Zapisano zmiany")
-        if reply != nil { editing = false }
+        if reply != nil { section = nil }
     }
 }
 
-/// Pola formularza przewodu — wspólne dla karty (edycja) i nowego przewodu.
+/// Pola formularza przewodu — wspólne dla karty (edycja sekcji) i nowego przewodu.
 @MainActor struct CableFormFields: View {
+    /// `all` — obie sekcje w kartach (nowy przewód), `basic` / `purchase` — same pola sekcji (karta przewodu, edycja przy sekcji).
+    enum Part { case all, basic, purchase }
+
     @ObservedObject var store: WarehouseStore
     @Binding var draft: CableDraft
     @Binding var importing: Bool
     let creating: Bool
+    var part: Part = .all
 
     private var grid: [GridItem] { [GridItem(.flexible(), spacing: 14, alignment: .topLeading), GridItem(.flexible(), spacing: 14, alignment: .topLeading)] }
 
@@ -473,84 +503,95 @@ extension WarehouseStore {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            TeamCard(title: "Podstawowe informacje") {
-                HStack(spacing: 12) {
-                    WarehouseThumb(url: draft.thumbnailUrl.nonEmpty, size: 64, symbol: "cable.connector")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Miniatura przewodu").font(.caption).foregroundStyle(.secondary)
-                        HStack {
-                            Button("Wybierz zdjęcie…", systemImage: "photo") { importing = true }
-                            if !draft.thumbnailUrl.isEmpty { Button("Usuń", role: .destructive) { draft.thumbnailUrl = "" } }
-                        }
-                    }
-                }
-                LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
-                    field("Nazwa *") { TextField("", text: $draft.name, prompt: Text("np. XLR 5m")).textFieldStyle(.roundedBorder) }
-                    field("Długość (m)") { TextField("", text: $draft.lengthMeters).textFieldStyle(.roundedBorder) }
-                    field(creating ? "Przeznaczenie techniczne *" : "Przeznaczenie techniczne") {
-                        Picker("", selection: $draft.cableCategoryId) {
-                            Text(creating ? "Wybierz kategorię..." : "Wybierz kategorię").tag("")
-                            if let current = store.cableCategory(draft.cableCategoryId), !store.selectableCableCategories.contains(current) {
-                                Text("\(current.name) (obecne przypisanie)").tag(current.id)
-                            }
-                            ForEach(store.selectableCableCategories) { Text(store.cableCategoryLabel($0)).tag($0.id) }
-                        }
-                        .labelsHidden()
-                        if store.cableCategories.isEmpty {
-                            Text("Brak słownika przeznaczeń technicznych. Uruchom migrację kategorii przewodów.").font(.caption).foregroundStyle(.orange)
-                        }
-                    }
-                    field("Sposób ewidencji") {
-                        Picker("", selection: $draft.trackingMode) {
-                            Text(creating ? "Ilościowo — bez numerów seryjnych" : "Ilościowo").tag("quantity")
-                            Text(creating ? "Pojedyncze sztuki — dla drogich przewodów i bębnów" : "Pojedyncze sztuki / bębny").tag("individual")
-                        }
-                        .labelsHidden()
-                    }
-                    connectorField("Złącze IN", $draft.connectorIn, placeholder: "Wybierz złącze wejściowe")
-                    connectorField("Złącze OUT", $draft.connectorOut, placeholder: "Wybierz złącze wyjściowe")
-                    field(creating ? "Stan początkowy (\(draft.unitLabel)) *" : "Ilość w magazynie (\(draft.unitLabel))") {
-                        TextField("", text: $draft.stockQuantity).textFieldStyle(.roundedBorder)
-                    }
-                    field(creating ? "Jednostka magazynowa" : "Jednostka") {
-                        Picker("", selection: $draft.stockUnit) {
-                            Text(creating ? "Sztuki — gotowe przewody" : "Sztuki").tag("piece")
-                            Text(creating ? "Metry — przewód z rolki" : "Metry z rolki").tag("meter")
-                        }
-                        .labelsHidden()
-                    }
-                    field("Minimalny zapas") { TextField("", text: $draft.minimumStock).textFieldStyle(.roundedBorder) }
-                    field("Lokalizacja") {
-                        Picker("", selection: $draft.locationId) {
-                            Text(creating ? "Brak" : "Wybierz lokalizację").tag("")
-                            ForEach(store.locations) { Text($0.name).tag($0.id) }
-                        }
-                        .labelsHidden()
-                    }
-                    if creating {
-                        field("Kategoria magazynowa") {
-                            Picker("", selection: $draft.categoryId) {
-                                Text("Brak").tag("")
-                                ForEach(store.categoryTree) { c in Text(String(repeating: "   ", count: max(0, c.level - 1)) + c.name).tag(c.id) }
-                            }
-                            .labelsHidden()
-                        }
-                    }
-                }
-                Toggle("Przewód kierunkowy — końcówki IN i OUT nie są zamienne", isOn: $draft.directional)
-                field("Opis") { TextField("", text: $draft.description, axis: .vertical).lineLimit(3...8).textFieldStyle(.roundedBorder) }
+        switch part {
+        case .all:
+            VStack(alignment: .leading, spacing: 16) {
+                TeamCard(title: "Podstawowe informacje") { basicFields }
+                TeamCard(title: "Informacje o zakupie") { purchaseFields }
             }
-            TeamCard(title: "Informacje o zakupie") {
-                LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
-                    field("Data zakupu") { OptionalDateField(title: "Ustaw datę", date: $draft.purchaseDate) }
-                    field("Cena zakupu (zł)") { TextField("", text: $draft.purchasePrice).textFieldStyle(.roundedBorder) }
-                    field(creating ? "Aktualna wartość (zł)" : "Wartość bieżąca") { TextField("", text: $draft.currentValue).textFieldStyle(.roundedBorder) }
-                }
-                field("Notatki") {
-                    TextField("", text: $draft.notes, prompt: Text("Dodatkowe informacje..."), axis: .vertical).lineLimit(3...8).textFieldStyle(.roundedBorder)
+        case .basic:
+            basicFields
+        case .purchase:
+            purchaseFields
+        }
+    }
+
+    @ViewBuilder private var basicFields: some View {
+        HStack(spacing: 12) {
+            WarehouseThumb(url: draft.thumbnailUrl.nonEmpty, size: 64, symbol: "cable.connector")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Miniatura przewodu").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Wybierz zdjęcie…", systemImage: "photo") { importing = true }
+                    if !draft.thumbnailUrl.isEmpty { Button("Usuń", role: .destructive) { draft.thumbnailUrl = "" } }
                 }
             }
+        }
+        LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
+            field("Nazwa *") { TextField("", text: $draft.name, prompt: Text("np. XLR 5m")).textFieldStyle(.roundedBorder) }
+            field("Długość (m)") { TextField("", text: $draft.lengthMeters).textFieldStyle(.roundedBorder) }
+            field(creating ? "Przeznaczenie techniczne *" : "Przeznaczenie techniczne") {
+                Picker("", selection: $draft.cableCategoryId) {
+                    Text(creating ? "Wybierz kategorię..." : "Wybierz kategorię").tag("")
+                    if let current = store.cableCategory(draft.cableCategoryId), !store.selectableCableCategories.contains(current) {
+                        Text("\(current.name) (obecne przypisanie)").tag(current.id)
+                    }
+                    ForEach(store.selectableCableCategories) { Text(store.cableCategoryLabel($0)).tag($0.id) }
+                }
+                .labelsHidden()
+                if store.cableCategories.isEmpty {
+                    Text("Brak słownika przeznaczeń technicznych. Uruchom migrację kategorii przewodów.").font(.caption).foregroundStyle(.orange)
+                }
+            }
+            field("Sposób ewidencji") {
+                Picker("", selection: $draft.trackingMode) {
+                    Text(creating ? "Ilościowo — bez numerów seryjnych" : "Ilościowo").tag("quantity")
+                    Text(creating ? "Pojedyncze sztuki — dla drogich przewodów i bębnów" : "Pojedyncze sztuki / bębny").tag("individual")
+                }
+                .labelsHidden()
+            }
+            connectorField("Złącze IN", $draft.connectorIn, placeholder: "Wybierz złącze wejściowe")
+            connectorField("Złącze OUT", $draft.connectorOut, placeholder: "Wybierz złącze wyjściowe")
+            field(creating ? "Stan początkowy (\(draft.unitLabel)) *" : "Ilość w magazynie (\(draft.unitLabel))") {
+                TextField("", text: $draft.stockQuantity).textFieldStyle(.roundedBorder)
+            }
+            field(creating ? "Jednostka magazynowa" : "Jednostka") {
+                Picker("", selection: $draft.stockUnit) {
+                    Text(creating ? "Sztuki — gotowe przewody" : "Sztuki").tag("piece")
+                    Text(creating ? "Metry — przewód z rolki" : "Metry z rolki").tag("meter")
+                }
+                .labelsHidden()
+            }
+            field("Minimalny zapas") { TextField("", text: $draft.minimumStock).textFieldStyle(.roundedBorder) }
+            field("Lokalizacja") {
+                Picker("", selection: $draft.locationId) {
+                    Text(creating ? "Brak" : "Wybierz lokalizację").tag("")
+                    ForEach(store.locations) { Text($0.name).tag($0.id) }
+                }
+                .labelsHidden()
+            }
+            if creating {
+                field("Kategoria magazynowa") {
+                    Picker("", selection: $draft.categoryId) {
+                        Text("Brak").tag("")
+                        ForEach(store.categoryTree) { c in Text(String(repeating: "   ", count: max(0, c.level - 1)) + c.name).tag(c.id) }
+                    }
+                    .labelsHidden()
+                }
+            }
+        }
+        Toggle("Przewód kierunkowy — końcówki IN i OUT nie są zamienne", isOn: $draft.directional)
+        field("Opis") { TextField("", text: $draft.description, axis: .vertical).lineLimit(3...8).textFieldStyle(.roundedBorder) }
+    }
+
+    @ViewBuilder private var purchaseFields: some View {
+        LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
+            field("Data zakupu") { OptionalDateField(title: "Ustaw datę", date: $draft.purchaseDate) }
+            field("Cena zakupu (zł)") { TextField("", text: $draft.purchasePrice).textFieldStyle(.roundedBorder) }
+            field(creating ? "Aktualna wartość (zł)" : "Wartość bieżąca") { TextField("", text: $draft.currentValue).textFieldStyle(.roundedBorder) }
+        }
+        field("Notatki") {
+            TextField("", text: $draft.notes, prompt: Text("Dodatkowe informacje..."), axis: .vertical).lineLimit(3...8).textFieldStyle(.roundedBorder)
         }
     }
 

@@ -1,8 +1,9 @@
 import SwiftUI
 
 // MARK: „Wystaw fakturę” — natywny odpowiednik `/crm/invoices/new` w arkuszu: faktura VAT, proforma, zaliczkowa, kolejna
-// zaliczka, korekta kwot i korekta danych nabywcy / odbiorcy. Kolejność pól, teksty i reguły jak w CRM; serwer sprawdza
-// formularz i zapisuje fakturę tą samą funkcją bazy. Po wystawieniu otwiera się karta faktury w Finansach.
+// zaliczka, korekta kwot i korekta danych nabywcy / odbiorcy, „Powiąż fakturę z”: event albo wypożyczenie. Kolejność pól,
+// teksty i reguły jak w CRM; serwer sprawdza formularz i zapisuje fakturę tą samą funkcją bazy. Po wystawieniu otwiera się
+// karta faktury w Finansach.
 
 @MainActor struct InvoiceFormSheet: View {
     let request: InvoiceFormRequest
@@ -289,7 +290,7 @@ import SwiftUI
                     .toggleStyle(.checkbox)
             }
         }
-        if !model.privatePerson && !model.organizationID.isEmpty && model.urlEventID == nil && !model.isNextAdvance && !model.isCorrective { relatedEventSection }
+        if model.urlEventID == nil && !model.isNextAdvance && !model.isCorrective { linkSection }
     }
 
     @ViewBuilder private var buyerContent: some View {
@@ -393,8 +394,24 @@ import SwiftUI
         }
     }
 
-    private var relatedEventSection: some View {
+    /// „Powiąż fakturę z”: event nabywcy albo wypożyczenie (klient, działalność, data sprzedaży i pozycje z wypożyczenia).
+    private var linkSection: some View {
         Section {
+            Picker("Powiąż fakturę z", selection: Binding(get: { model.linkTarget }, set: { target in Task { await model.setLinkTarget(target) } })) {
+                Text("Event").tag("event")
+                Text("Wypożyczenie").tag("rental")
+            }
+            .pickerStyle(.segmented)
+            if model.linkTarget == "event" {
+                eventLinkContent
+            } else {
+                rentalLinkContent
+            }
+        }
+    }
+
+    @ViewBuilder private var eventLinkContent: some View {
+        if !model.privatePerson && !model.organizationID.isEmpty {
             Picker("Powiązany event", selection: Binding(get: { model.eventID }, set: { id in Task { await model.loadEvent(id, initial: false) } })) {
                 Text("Brak powiązanego eventu").tag("")
                 ForEach(model.organizationEvents) { event in
@@ -405,7 +422,61 @@ import SwiftUI
                 }
             }
             Text("Jeśli wybierzesz event, PDF faktury zapisze się również w plikach tego eventu.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text(model.privatePerson
+                 ? "Faktury dla osoby prywatnej nie wiążemy z eventem. Możesz powiązać ją z wypożyczeniem."
+                 : "Wybierz organizację nabywcy, aby zobaczyć jej eventy.")
+                .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder private var rentalLinkContent: some View {
+        Picker("Wypożyczenie", selection: Binding(get: { model.rentalID }, set: { id in Task { await model.loadRental(id, kind: model.rentalKind, scope: .all) } })) {
+            Text("Wybierz wypożyczenie…").tag("")
+            ForEach(model.rentalOptions) { option in
+                Text(Self.rentalLabel(option)).tag(option.id)
+            }
+            if !model.rentalID.isEmpty && !model.rentalOptions.contains(where: { $0.id == model.rentalID }) {
+                Text(model.rentalPrefill.map { "\($0.rental.number) · \($0.rental.clientName)" } ?? "Wybrane wypożyczenie").tag(model.rentalID)
+            }
+        }
+        Picker("Rodzaj faktury", selection: Binding(get: { model.rentalKind }, set: { kind in
+            if model.rentalID.isEmpty {
+                model.rentalKind = kind
+            } else {
+                Task { await model.loadRental(model.rentalID, kind: kind, scope: .items) }
+            }
+        })) {
+            ForEach(ClientRentalInvoice.kinds, id: \.0) { Text($0.1).tag($0.0) }
+        }
+        if model.rentalLoading { ProgressView("Wczytywanie danych wypożyczenia…").controlSize(.small) }
+        if let error = model.rentalError { Text(error).font(.caption).foregroundStyle(.orange) }
+        if let error = model.rentalOptionsError { Text(error).font(.caption).foregroundStyle(.orange) }
+        if !model.rentalLoading, let prefill = model.rentalPrefill, prefill.rental.id == model.rentalID {
+            Text("Klient, działalność, data sprzedaży i pozycje pochodzą z wypożyczenia \(prefill.rental.number). Po wystawieniu faktura sama dołączy się do wypożyczenia (Rozliczenie → Faktury).")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(prefill.warnings, id: \.self) { warning in
+                Text(warning).font(.caption).foregroundStyle(.orange)
+            }
+        } else if model.rentalID.isEmpty && !model.rentalLoading {
+            Text(model.organizationID.isEmpty && model.individualID.isEmpty
+                 ? "Wybierz wypożyczenie — klient, działalność, data sprzedaży i pozycje uzupełnią się automatycznie."
+                 : "Wybierz wypożyczenie — klient, działalność, data sprzedaży i pozycje uzupełnią się automatycznie. Na początku listy — wypożyczenia wybranego nabywcy.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// „R/2026/001 · Klient — tytuł · 05.12.2026 – 07.12.2026 · faktura: za wypożyczenie”.
+    private static func rentalLabel(_ option: InvoiceRentalOption) -> String {
+        var text = option.number + " · " + option.clientName
+        if !option.title.isEmpty { text += " — " + option.title }
+        let period = [option.startsAt, option.endsAt].compactMap { ClientRentalFormat.date($0)?.formatted(date: .numeric, time: .omitted) }
+        if !period.isEmpty { text += " · " + period.joined(separator: " – ") }
+        if !option.invoiced.isEmpty {
+            let kinds = option.invoiced.map { kind in (ClientRentalInvoice.kinds.first { $0.0 == kind }?.1 ?? kind).lowercased() }
+            text += " · faktura: " + kinds.joined(separator: ", ")
+        }
+        return text
     }
 
     /// „{nazwa} - {data}” jak lista wydarzeń w CRM.
@@ -485,7 +556,9 @@ import SwiftUI
     // MARK: Pozycje
     private var itemsSection: some View {
         Section {
-            if !model.isCorrective && !model.isNextAdvance { sourcePicker }
+            if !model.isCorrective && !model.isNextAdvance {
+                if model.linkTarget == "rental" { rentalItemsInfo } else { sourcePicker }
+            }
             if !model.isCorrective && model.isNextAdvance {
                 Text("Pozycje i ich nazwy są dziedziczone z zapisanego zamówienia poprzedniej zaliczki. Własna pozycja zbiorcza pozostaje jedną pozycją — nie zastępujemy jej listą z kalkulacji. Ustaw tylko kwotę nowej zaliczki.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -530,6 +603,29 @@ import SwiftUI
         var text = "Uzgodniona kwota: " + InvoiceMath.money(pricing.net, "PLN") + " netto · " + InvoiceMath.money(pricing.gross, "PLN") + " brutto"
         if pricing.discount > 0 { text += " · rabat całej oferty: " + InvoiceMath.money(pricing.discount, "PLN") + " netto" }
         return text + "."
+    }
+
+    /// Pozycje z wypożyczenia (zamiast źródła eventu): kwota, uwagi, ponowne wczytanie.
+    @ViewBuilder private var rentalItemsInfo: some View {
+        if let prefill = model.rentalPrefill, prefill.rental.id == model.rentalID {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Pozycje z wypożyczenia \(prefill.rental.number) — \(Self.rentalKindLabel(prefill.kind))").fontWeight(.medium)
+                Text("Kwota z wypożyczenia: \(InvoiceMath.money(prefill.totals.net, model.currency)) netto · \(InvoiceMath.money(prefill.totals.gross, model.currency)) brutto. Ręczne zmiany pozycji zmienią kwotę faktury.")
+                ForEach(prefill.notes, id: \.self) { note in
+                    Text(note).foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption)
+            Button("Wczytaj ponownie pozycje z wypożyczenia") { Task { await model.loadRental(model.rentalID, kind: model.rentalKind, scope: .items) } }
+                .buttonStyle(.link).disabled(model.rentalLoading)
+        } else {
+            Text(model.rentalLoading ? "Wczytywanie pozycji wypożyczenia…" : "Wybierz wypożyczenie w polu „Powiąż fakturę z” — pozycje uzupełnią się automatycznie.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private static func rentalKindLabel(_ kind: String) -> String {
+        (ClientRentalInvoice.kinds.first { $0.0 == kind }?.1 ?? kind).lowercased()
     }
 
     @ViewBuilder private var sourcePicker: some View {

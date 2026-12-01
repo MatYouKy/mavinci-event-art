@@ -99,7 +99,9 @@ import UniformTypeIdentifiers
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Dodaj dokument spoza KSeF").font(.title2.bold())
-            Text("Faktura zagraniczna, paragon, polisa, umowa albo nota — z pliku, skanera albo iPhone'a. Dane odczyta AI, a CRM sprawdzi, czy taki dokument już nie istnieje.")
+            Text(request.onSaved == nil
+                 ? "Faktura zagraniczna, paragon, polisa, umowa albo nota — z pliku, skanera albo iPhone'a. Dane odczyta AI, a CRM sprawdzi, czy taki dokument już nie istnieje."
+                 : "Po zapisie dokument wróci do „Dodaj fakturę kosztową” w podsumowaniu eventu — tam wybierzesz część i rodzaj kosztu.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -455,8 +457,10 @@ import UniformTypeIdentifiers
                 ProgressView().controlSize(.small).help("Sprawdzanie, czy taki dokument już jest w CRM…")
             }
             Button(model.added > 0 ? "Zamknij" : "Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
-            Button("Zapisz i dodaj następny") { Task { await save(next: true) } }
-                .disabled(model.working != nil)
+            if request.onSaved == nil {
+                Button("Zapisz i dodaj następny") { Task { await save(next: true) } }
+                    .disabled(model.working != nil)
+            }
             Button("Zapisz dokument") { Task { await save(next: false) } }
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.working != nil)
         }

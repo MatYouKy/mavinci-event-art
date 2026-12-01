@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 
 // MARK: Karta sprzętu — 1:1 z `/crm/equipment/[id]`: nagłówek (nazwa, dostępne / wszystkie, marka i model), zakładki Podstawowe,
 // Parametry techniczne (z prądem i wtykami), Informacje zakupowe (z amortyzacją), Skład zestawu, Jednostki (sztuki, statusy,
-// zdarzenia), Galeria, Pliki i Historia zmian; edycja (`equipment_manage`) z zapisem historii i usuwaniem. Karta z kopii na dysku
-// (zbiór `warehouse-details`) — otwiera się od razu, synchronizacja w tle. Bez identyfikatora ta sama karta służy do dodawania
-// sprzętu: wszystkie pola edycji, stan początkowy (jednostki, minimum), galeria i pliki przed zapisem — nie ma osobnego okna.
+// zdarzenia), Galeria, Pliki i Historia zmian; edycja (`equipment_manage`) z zapisem historii i usuwaniem. Edycja jest przy sekcji,
+// której dotyczy (przycisk „Edytuj” w nagłówku karty sekcji, jak „Dodaj partię”; w edycji „Anuluj” i „Zapisz”), usuwanie sprzętu —
+// w menu „Więcej”. Karta z kopii na dysku (zbiór `warehouse-details`) — otwiera się od razu, synchronizacja w tle. Bez
+// identyfikatora ta sama karta służy do dodawania sprzętu: wszystkie pola edycji, stan początkowy (jednostki, minimum), galeria
+// i pliki przed zapisem — nie ma osobnego okna.
 
 /// Formularz edycji karty (liczby jako tekst — wpisywane z przecinkiem lub kropką).
 struct EquipmentDraft: Equatable {
@@ -83,6 +85,59 @@ struct EquipmentDraft: Equatable {
     }
 }
 
+/// Sekcja karty sprzętu w edycji (nowy sprzęt — wszystkie pola od razu, bez przycisków sekcji).
+enum EquipmentEditSection: Equatable { case basic, preCheck, technical, power, purchase }
+
+/// Karta sekcji (wygląd jak `TeamCard`) z przyciskami w nagłówku — edycja przy sekcji, której dotyczy (jak „Dodaj partię”).
+struct WarehouseSectionCard<Actions: View, Content: View>: View {
+    let title: String
+    var symbol: String?
+    let actions: Actions
+    let content: Content
+    @Environment(\.crmTheme) private var theme
+    init(title: String, symbol: String? = nil, @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
+        self.title = title; self.symbol = symbol; self.actions = actions(); self.content = content()
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol).foregroundStyle(theme.accent) }
+                Text(title).font(.title3.weight(.light))
+                Spacer()
+                actions
+            }
+            content
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(theme.card.opacity(theme == .light ? 1 : 0.9), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// Przyciski edycji sekcji w nagłówku jej karty: „Edytuj”, a w edycji „Anuluj” i „Zapisz” (⌘S). Gdy edytowana jest inna sekcja,
+/// „Edytuj” jest nieaktywne — najpierw trzeba zapisać albo anulować tamte zmiany.
+struct SectionEditButtons: View {
+    let editing: Bool
+    let blocked: Bool
+    let saving: Bool
+    let edit: () -> Void
+    let cancel: () -> Void
+    let save: () -> Void
+    var body: some View {
+        if editing {
+            HStack(spacing: 8) {
+                Button("Anuluj", action: cancel).controlSize(.small).keyboardShortcut(.cancelAction).disabled(saving)
+                Button(action: save) { Label(saving ? "Zapisywanie…" : "Zapisz", systemImage: "checkmark") }
+                    .buttonStyle(.borderedProminent).controlSize(.small).keyboardShortcut("s").disabled(saving)
+            }
+        } else {
+            Button(action: edit) { Label("Edytuj", systemImage: "pencil") }
+                .buttonStyle(.borderedProminent).controlSize(.small).disabled(blocked)
+                .help(blocked ? "Najpierw zapisz albo anuluj zmiany w edytowanej sekcji" : "Edytuj tę sekcję")
+        }
+    }
+}
+
 struct UnitEditorRequest: Identifiable {
     let id = UUID()
     let unit: EquipmentUnit?
@@ -95,7 +150,7 @@ struct UnitEditorRequest: Identifiable {
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
     @State private var tab: EquipmentCardTab = .details
-    @State private var editing = false
+    @State private var section: EquipmentEditSection?
     @State private var draft = EquipmentDraft()
     @State private var saving = false
     @State private var removing = false
@@ -120,6 +175,8 @@ struct UnitEditorRequest: Identifiable {
         return store.details[equipmentID]
     }
     private var canEdit: Bool { isNew ? store.access?.canCreate == true : store.canManage }
+    /// Pola sekcji w trybie edycji: nowy sprzęt — wszystkie, zapisany — tylko sekcja otwarta przyciskiem „Edytuj”.
+    private func isEditing(_ part: EquipmentEditSection) -> Bool { isNew || section == part }
     private var dirty: Bool { draft != initialDraft || !pendingImages.isEmpty || !pendingFiles.isEmpty }
 
     /// Karta nowego sprzętu z wartości formularza — flagi kategorii (ilość bez numerów, numery seryjne) jak dla zapisanego sprzętu.
@@ -247,20 +304,15 @@ struct UnitEditorRequest: Identifiable {
             if let preset = store.newEquipmentCategoryID, store.category(preset) != nil { start.categoryId = preset }
             draft = start
             initialDraft = start
-            editing = true
             return
         }
         if let d = detail { quantity = d.cableStockQuantity }
         await store.openDetail(equipmentID)
         if let d = detail { quantity = d.cableStockQuantity }
-        // Po utworzeniu sprzętu karta może otworzyć konkretną zakładkę w trybie edycji (np. skład).
+        // Po utworzeniu sprzętu karta może otworzyć konkretną zakładkę (np. skład — przyciski dodawania są przy jego sekcjach).
         if let intent = store.cardIntent {
             store.cardIntent = nil
             tab = intent.tab
-            if intent.edit, let d = detail, canEdit {
-                draft = EquipmentDraft(d)
-                editing = true
-            }
         }
     }
 
@@ -313,20 +365,15 @@ struct UnitEditorRequest: Identifiable {
         ToolbarItem(placement: .navigation) {
             Button { store.openedID = nil } label: { Label("Magazyn", systemImage: "chevron.left") }.help("Wróć do listy sprzętu")
         }
+        // Edycja jest przy sekcjach karty (przycisk „Edytuj” w nagłówku sekcji) — na pasku zostaje menu.
         ToolbarItemGroup(placement: .primaryAction) {
-            if let d = detail, canEdit {
-                if editing {
-                    Button(role: .destructive) { removing = true } label: { Label("Usuń", systemImage: "trash") }.disabled(saving)
-                    Button("Anuluj") { editing = false; draft = EquipmentDraft(d) }.disabled(saving)
-                    Button { Task { await save() } } label: { Label(saving ? "Zapisywanie…" : "Zapisz", systemImage: "checkmark") }
-                        .buttonStyle(.borderedProminent).keyboardShortcut("s").disabled(saving)
-                } else {
-                    Button { draft = EquipmentDraft(d); editing = true } label: { Label("Edytuj", systemImage: "pencil") }.keyboardShortcut("e")
-                }
-            }
             Menu {
                 Button("Otwórz w CRM", systemImage: "safari") { state.openCRM("/crm/equipment/\(currentID)") }
                 Button("Odśwież", systemImage: "arrow.clockwise") { Task { await store.loadDetail(currentID) } }
+                if detail != nil && canEdit {
+                    Divider()
+                    Button("Usuń sprzęt", systemImage: "trash", role: .destructive) { removing = true }.disabled(saving)
+                }
             } label: { Label("Więcej", systemImage: "ellipsis.circle") }
         }
     }
@@ -339,7 +386,7 @@ struct UnitEditorRequest: Identifiable {
             try await store.post("update", ["id": .string(currentID), "data": .object(draft.json)])
             await store.loadDetail(currentID)
             Task { await store.sync(force: true) }
-            editing = false
+            section = nil
             state.succeed("Zmiany zostały zapisane")
         } catch {
             state.error = store.failureText(error, "Błąd podczas zapisywania")
@@ -397,7 +444,7 @@ struct UnitEditorRequest: Identifiable {
     // MARK: Nagłówek i zakładki
     private func header(_ d: EquipmentDetail) -> some View {
         HStack(spacing: 14) {
-            WarehouseThumb(url: editing ? draft.thumbnailUrl.nonEmpty : d.thumbnailUrl, size: 64)
+            WarehouseThumb(url: isEditing(.basic) ? draft.thumbnailUrl.nonEmpty : d.thumbnailUrl, size: 64)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(isNew ? (d.name.trimmingCharacters(in: .whitespaces).nonEmpty ?? "Nowy sprzęt") : d.name).font(.title2.weight(.light))
@@ -453,7 +500,7 @@ struct UnitEditorRequest: Identifiable {
         case .purchase: purchaseTab(d)
         case .units: if isNew { newUnitsTab(d) } else { unitsTab(d) }
         case .history: historyTab(d)
-        case .components: if isNew { newComponentsTab } else { EquipmentComponentsTab(store: store, detail: d, editing: editing && canEdit) }
+        case .components: if isNew { newComponentsTab } else { EquipmentComponentsTab(store: store, detail: d, canEdit: canEdit) }
         case .gallery: if isNew { PendingGalleryCard(urls: $pendingImages) } else { EquipmentGalleryTab(store: store, detail: d) }
         case .files: if isNew { PendingFilesCard(urls: $pendingFiles) } else { EquipmentFilesTab(store: store, detail: d) }
         }
@@ -478,11 +525,21 @@ struct UnitEditorRequest: Identifiable {
     }
     private var grid: [GridItem] { [GridItem(.flexible(), spacing: 14, alignment: .topLeading), GridItem(.flexible(), spacing: 14, alignment: .topLeading)] }
 
+    /// „Edytuj” / „Anuluj” / „Zapisz” w nagłówku sekcji zapisanego sprzętu (z uprawnieniem do edycji).
+    @ViewBuilder private func editButtons(_ part: EquipmentEditSection, _ d: EquipmentDetail) -> some View {
+        if !isNew && canEdit {
+            SectionEditButtons(editing: section == part, blocked: section != nil && section != part, saving: saving,
+                               edit: { draft = EquipmentDraft(d); section = part },
+                               cancel: { section = nil; draft = EquipmentDraft(d) },
+                               save: { Task { await save() } })
+        }
+    }
+
     // MARK: Podstawowe
     private func detailsTab(_ d: EquipmentDetail) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            TeamCard(title: "Podstawowe informacje") {
-                if editing {
+            WarehouseSectionCard(title: "Podstawowe informacje", actions: { editButtons(.basic, d) }) {
+                if isEditing(.basic) {
                     LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
                         input(isNew ? "Nazwa *" : "Nazwa", $draft.name)
                         VStack(alignment: .leading, spacing: 3) {
@@ -524,8 +581,8 @@ struct UnitEditorRequest: Identifiable {
                 }
             }
             if d.preCheckAvailable {
-                TeamCard(title: "Sprawdzenie przed wydaniem") {
-                    if editing {
+                WarehouseSectionCard(title: "Sprawdzenie przed wydaniem", actions: { editButtons(.preCheck, d) }) {
+                    if isEditing(.preCheck) {
                         Toggle("Tak — sprawdzić stan przed każdym wydaniem.", isOn: $draft.requiresPreCheck)
                         Text("Każdy event z tym sprzętem dostanie krok dla magazynu.").font(.caption).foregroundStyle(.secondary)
                         if draft.requiresPreCheck { input("Instrukcja sprawdzenia", $draft.preCheckInstructions, vertical: true) }
@@ -550,9 +607,16 @@ struct UnitEditorRequest: Identifiable {
         }
     }
     private func technicalTab(_ d: EquipmentDetail) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            technicalCard(d)
+            powerCard(d)
+        }
+    }
+
+    private func technicalCard(_ d: EquipmentDetail) -> some View {
         let cable = d.cable != nil
-        return TeamCard(title: "Parametry techniczne") {
-            if editing {
+        return WarehouseSectionCard(title: "Parametry techniczne", actions: { editButtons(.technical, d) }) {
+            if isEditing(.technical) {
                 LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
                     if cable {
                         input("Długość (m)", $draft.cableLength)
@@ -594,9 +658,12 @@ struct UnitEditorRequest: Identifiable {
                     }
                 }
             }
-            Divider().padding(.vertical, 4)
-            Text("Specyfikacja prądowa").font(.headline.weight(.regular))
-            if editing {
+        }
+    }
+
+    private func powerCard(_ d: EquipmentDetail) -> some View {
+        WarehouseSectionCard(title: "Specyfikacja prądowa", actions: { editButtons(.power, d) }) {
+            if isEditing(.power) {
                 LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
                     input("Pobór mocy (W)", $draft.watts, prompt: "np. 750")
                     input("Prąd (A)", $draft.amps, prompt: "np. 3.2")
@@ -626,13 +693,14 @@ struct UnitEditorRequest: Identifiable {
 
     // MARK: Informacje zakupowe
     private func purchaseTab(_ d: EquipmentDetail) -> some View {
-        let price = editing ? (Double(draft.purchasePrice.replacingOccurrences(of: ",", with: ".")) ?? nil) : d.purchasePrice
-        let date = editing ? draft.purchaseDate.map(DayDates.string) ?? "" : d.purchaseDate
-        let rate = editing ? Double(draft.depreciationRate.replacingOccurrences(of: ",", with: ".")) : d.depreciationRate
+        let editingPurchase = isEditing(.purchase)
+        let price = editingPurchase ? (Double(draft.purchasePrice.replacingOccurrences(of: ",", with: ".")) ?? nil) : d.purchasePrice
+        let date = editingPurchase ? draft.purchaseDate.map(DayDates.string) ?? "" : d.purchaseDate
+        let rate = editingPurchase ? Double(draft.depreciationRate.replacingOccurrences(of: ",", with: ".")) : d.depreciationRate
         let current = EquipmentDetail.depreciated(price: price, date: date, rate: rate)
         return VStack(alignment: .leading, spacing: 16) {
-            TeamCard(title: "Informacje zakupowe") {
-                if editing {
+            WarehouseSectionCard(title: "Informacje zakupowe", actions: { editButtons(.purchase, d) }) {
+                if editingPurchase {
                     LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
                         OptionalDateField(title: "Data zakupu", date: $draft.purchaseDate)
                         OptionalDateField(title: "Gwarancja do", date: $draft.warrantyUntil)
@@ -684,7 +752,7 @@ struct UnitEditorRequest: Identifiable {
             }
         } else {
             let editable = canEdit && !d.flags.readOnly && !d.flags.disableUnits
-            TeamCard(title: "Zarządzanie jednostkami") {
+            TeamCard(title: "Zarządzanie jednostkami", action: addUnitAction(editable)) {
                 HStack(spacing: 14) {
                     stat("Dostępne", d.units.filter { $0.status == "available" }.count, CrmTheme.rgb(0x4ade80))
                     stat("Uszkodzone", d.units.filter { $0.status == "damaged" }.count, CrmTheme.rgb(0xf87171))
@@ -698,7 +766,6 @@ struct UnitEditorRequest: Identifiable {
                         }
                         Button("Usuń zaznaczone (\(selectedUnits.count))", role: .destructive) { removingUnits = Array(selectedUnits) }
                     }
-                    if editable { Button { unitEditor = UnitEditorRequest(unit: nil) } label: { Label("Dodaj jednostkę", systemImage: "plus") }.buttonStyle(.borderedProminent) }
                 }
                 if d.units.isEmpty {
                     VStack(spacing: 6) {
@@ -711,6 +778,12 @@ struct UnitEditorRequest: Identifiable {
                 ForEach(d.units) { unit in unitRow(unit, editable: editable, hideEvents: d.flags.hideEvents) }
             }
         }
+    }
+
+    /// „Dodaj jednostkę” w nagłówku sekcji jednostek (jak „Dodaj partię”).
+    private func addUnitAction(_ editable: Bool) -> (String, () -> Void)? {
+        guard editable else { return nil }
+        return ("Dodaj jednostkę", { unitEditor = UnitEditorRequest(unit: nil) })
     }
 
     /// Nowy sprzęt: stan początkowy jak `/crm/equipment/new` — jednostki z numerami albo ilość bez numerów (kategoria z „simple_quantity”).

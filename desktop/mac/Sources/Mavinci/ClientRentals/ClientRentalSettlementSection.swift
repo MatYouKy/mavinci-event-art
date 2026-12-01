@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: Rozliczenie wypożyczenia (sprzedaż) — 1:1 z `RentalSettlement.tsx`: netto / rabat / naliczenia / VAT / brutto, kaucja,
 // naliczenia dla klienta (podpowiedź „Z rozbieżności”: uszkodzone i brakujące sztuki × wartość odtworzeniowa), kaucja (wpłata,
-// zwrot, rozliczenie) i faktury z Finansów (dołącz po numerze, odłącz, wystaw nową — po wystawieniu dołącza się sama).
+// zwrot, rozliczenie) i faktury z Finansów (dołącz po numerze, odłącz, „Wystaw fakturę” — formularz z klientem, działalnością
+// i pozycjami wybranego rodzaju; po wystawieniu faktura dołącza się sama).
 
 @MainActor struct ClientRentalSettlementSection: View {
     @ObservedObject var store: ClientRentalsStore
@@ -35,6 +36,9 @@ import SwiftUI
     private var sales: ClientRentalSales? { rental.sales }
     private var canManage: Bool { rental.access.salesManage && ![.settled, .cancelled].contains(rental.status) }
     private var chargesOpen: Bool { canManage && [.issued, .returned].contains(rental.status) }
+    private var canAttach: Bool { canManage && rental.status != .draft }
+    /// „Wystaw fakturę”: sprzedaż wypożyczenia albo finanse (podgląd całej sprzedaży), od rezerwacji, bez anulowanych.
+    private var canInvoice: Bool { (rental.access.salesManage || rental.access.salesAll) && ![.draft, .cancelled].contains(rental.status) }
     private var signature: String {
         (sales?.charges ?? []).map { "\($0.id ?? ""):\($0.kind):\($0.amount):\($0.itemId ?? ""):\($0.description)" }.joined(separator: "|")
     }
@@ -79,12 +83,10 @@ import SwiftUI
                 struct Reply: Decodable { var invoices: [ClientRentalInvoiceHit] }
                 invoiceHits = (try? await store.query(["op": "invoices", "q": text], as: Reply.self).invoices) ?? []
             }
-            .formWindow(item: $invoiceForm, kind: .invoice) { [store = self.store, rentalID = rental.id, kind = invoiceKind] request in
-                InvoiceFormSheet(request: request) { id in
-                    Task {
-                        await store.run(["op": .string("invoice"), "id": .string(rentalID), "invoiceId": .string(id), "kind": .string(kind), "link": .bool(true)],
-                                        success: "Dołączono fakturę do wypożyczenia", refreshList: false)
-                    }
+            .formWindow(item: $invoiceForm, kind: .invoice) { [store = self.store, rentalID = rental.id] request in
+                // Serwer dołącza wystawioną fakturę do wypożyczenia — karta odświeża listę faktur.
+                InvoiceFormSheet(request: request) { _ in
+                    Task { await store.loadDetail(rentalID) }
                 }
             }
         }
@@ -192,31 +194,41 @@ import SwiftUI
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
             }
-            if canManage && rental.status != .draft {
+            if canAttach || canInvoice {
                 HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        TextField("Dołącz fakturę — wpisz numer…", text: $invoiceQuery).textFieldStyle(.roundedBorder)
-                        ForEach(invoiceHits) { hit in
-                            Button {
-                                invoiceQuery = ""; invoiceHits = []
-                                Task { await link(hit.id, kind: invoiceKind, attach: true) }
-                            } label: {
-                                HStack {
-                                    Label(hit.invoiceNumber, systemImage: "link")
-                                    Spacer()
-                                    Text(ClientRentalFormat.money(hit.totalGross)).font(.caption).foregroundStyle(.secondary)
+                    if canAttach {
+                        VStack(alignment: .leading, spacing: 2) {
+                            TextField("Dołącz fakturę — wpisz numer…", text: $invoiceQuery).textFieldStyle(.roundedBorder)
+                            ForEach(invoiceHits) { hit in
+                                Button {
+                                    invoiceQuery = ""; invoiceHits = []
+                                    Task { await link(hit.id, kind: invoiceKind, attach: true) }
+                                } label: {
+                                    HStack {
+                                        Label(hit.invoiceNumber, systemImage: "link")
+                                        Spacer()
+                                        Text(ClientRentalFormat.money(hit.totalGross)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain).padding(.vertical, 3).disabled(busy)
                             }
-                            .buttonStyle(.plain).padding(.vertical, 3).disabled(busy)
                         }
                     }
                     Picker("", selection: $invoiceKind) {
                         ForEach(ClientRentalInvoice.kinds, id: \.0) { Text($0.1).tag($0.0) }
                     }
                     .labelsHidden().fixedSize()
-                    Button { invoiceForm = .new(type: "vat", eventID: nil) } label: { Label("Wystaw fakturę", systemImage: "plus") }
-                        .help("Po wystawieniu faktura zostanie dołączona do wypożyczenia")
+                    .help("Rodzaj faktury")
+                    if canInvoice {
+                        Button { invoiceForm = .rental(rentalID: rental.id, kind: invoiceKind) } label: { Label("Wystaw fakturę", systemImage: "plus") }
+                            .help("Formularz faktury z klientem i pozycjami wybranego rodzaju — po wystawieniu faktura dołączy się do wypożyczenia")
+                    }
+                    if !canAttach { Spacer(minLength: 0) }
+                }
+                if canInvoice {
+                    Text("„Wystaw fakturę” otwiera formularz z klientem, działalnością i pozycjami wybranego rodzaju. Po wystawieniu faktura sama dołączy się tutaj.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

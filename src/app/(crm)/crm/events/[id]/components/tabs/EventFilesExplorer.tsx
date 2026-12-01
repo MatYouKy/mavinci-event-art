@@ -23,11 +23,16 @@ import {
   FileText,
   ExternalLink,
   Eye,
+  Mail,
 } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useDialog } from '@/contexts/DialogContext';
 import ResponsiveActionBar, { Action } from '@/components/crm/ResponsiveActionBar';
 import StorageFileThumbnail from '@/components/crm/StorageFileThumbnail';
+import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
+import EventMailComposeModal, { type EventMailCompose } from '@/components/crm/events/correspondence/EventMailComposeModal';
+import { downloadMailAttachment } from '@/components/crm/email/mailAttachmentFiles';
+import { mailAttachmentsProblem } from '@/lib/CRM/messages/mailAttachments';
 
 interface FileItem {
   id: string;
@@ -124,6 +129,9 @@ function EventFilesExplorerContent({
   const [fileUrl, setFileUrl] = useState<string>('');
   const [bulkMenuOpen, setBulkMenuOpen] = useState(false);
   const bulkMenuRef = useRef<HTMLDivElement | null>(null);
+  // „Wyślij e-mailem”: zaznaczone pliki pobrane do przeglądarki i dołączone do nowej wiadomości o evencie.
+  const [mailCompose, setMailCompose] = useState<EventMailCompose | null>(null);
+  const [preparingMail, setPreparingMail] = useState<{ done: number; total: number } | null>(null);
   const [isMobile, setIsMobile] = useState(false);
 
   const [clipboard, setClipboard] = useState<{
@@ -294,6 +302,37 @@ function EventFilesExplorerContent({
 
     setSelectedItems(new Set());
     fetchFiles();
+  };
+
+  /**
+   * „Wyślij e-mailem”: zaznaczone pliki (foldery pomijane) pobrane jak „Z plików eventu” w oknie wysyłki i dołączone do nowej
+   * wiadomości o evencie — w oknie można dołożyć kolejne pliki; wysłana wiadomość trafia do Korespondencji eventu.
+   */
+  const handleSendByEmail = async (ids: string[]) => {
+    if (preparingMail) return;
+    const chosen = files.filter((file) => ids.includes(file.id));
+    if (!chosen.length) {
+      showSnackbar('Zaznacz pliki do wysłania (foldery nie są dołączane).', 'warning');
+      return;
+    }
+    const problem = mailAttachmentsProblem(chosen.length, chosen.reduce((total, file) => total + (file.file_size || 0), 0));
+    if (problem) {
+      showSnackbar(problem, 'error');
+      return;
+    }
+    setPreparingMail({ done: 0, total: chosen.length });
+    try {
+      const attachments: globalThis.File[] = [];
+      for (const [index, file] of chosen.entries()) {
+        attachments.push(await downloadMailAttachment(`event-file:${file.id}`));
+        setPreparingMail({ done: index + 1, total: chosen.length });
+      }
+      setMailCompose({ mode: 'new', attachments });
+    } catch (failure) {
+      showSnackbar(failure instanceof Error ? failure.message : 'Nie udało się pobrać plików do wiadomości.', 'error');
+    } finally {
+      setPreparingMail(null);
+    }
   };
 
   const handleBulkCopy = () => {
@@ -756,6 +795,12 @@ function EventFilesExplorerContent({
     ...(selectedItems.size > 0
       ? [
           {
+            label: 'Wyślij e-mailem',
+            icon: <Mail className="h-4 w-4" />,
+            onClick: () => void handleSendByEmail(Array.from(selectedItems)),
+            variant: 'default' as const,
+          },
+          {
             label: 'Kopiuj',
             icon: <Copy className="h-4 w-4" />,
             onClick: handleBulkCopy,
@@ -787,9 +832,21 @@ function EventFilesExplorerContent({
       : []),
   ];
 
+  const mailLayer = (
+    <>
+      <FullScreenLoader
+        show={preparingMail !== null}
+        title="Przygotowywanie załączników"
+        description={preparingMail ? `Pobieranie plików ${Math.min(preparingMail.done + 1, preparingMail.total)} z ${preparingMail.total}…` : ''}
+      />
+      {mailCompose && <EventMailComposeModal eventId={eventId} compose={mailCompose} onClose={() => setMailCompose(null)} />}
+    </>
+  );
+
   if (isMobile) {
     return (
       <div className="flex h-[600px] flex-col overflow-hidden rounded-xl border border-[#d3bb73]/10 bg-[#1c1f33]">
+        {mailLayer}
         <div className="flex-shrink-0 border-b border-[#d3bb73]/10 p-3">
           <div className="mb-2 flex items-center justify-between">
             {currentFolder ? (
@@ -937,6 +994,7 @@ function EventFilesExplorerContent({
 
   return (
     <div className="flex h-[600px] overflow-hidden rounded-xl border border-[#d3bb73]/10 bg-[#1c1f33]">
+      {mailLayer}
       <div className="w-64 overflow-y-auto border-r border-[#d3bb73]/10 p-4">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-medium text-[#e5e4e2]">Foldery</h3>
@@ -986,6 +1044,16 @@ function EventFilesExplorerContent({
           <div className="flex items-center gap-2">
             {selectedItems.size > 0 && (
               <div className="relative mr-2 flex items-center gap-2" ref={bulkMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => void handleSendByEmail(Array.from(selectedItems))}
+                  disabled={preparingMail !== null}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/20 px-3 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/10 disabled:opacity-50"
+                  title="Wyślij zaznaczone pliki e-mailem — w oknie wiadomości możesz dołożyć kolejne pliki"
+                >
+                  <Mail className="h-4 w-4" />
+                  Wyślij e-mailem
+                </button>
                 <span className="text-xs text-[#e5e4e2]/60">{selectedItems.size}</span>
 
                 <button
@@ -1290,6 +1358,17 @@ function EventFilesExplorerContent({
               >
                 <Download className="h-4 w-4" />
                 Pobierz
+              </button>
+              <button
+                onClick={() => {
+                  const item = contextMenu.item as FileItem;
+                  setContextMenu({ ...contextMenu, isOpen: false });
+                  void handleSendByEmail(selectedItems.has(item.id) ? Array.from(selectedItems) : [item.id]);
+                }}
+                className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#e5e4e2] hover:bg-[#d3bb73]/10"
+              >
+                <Mail className="h-4 w-4" />
+                Wyślij e-mailem
               </button>
               <button
                 onClick={() => {

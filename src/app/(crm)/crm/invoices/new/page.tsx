@@ -25,6 +25,19 @@ import { getNextAdvanceContext, type NextAdvanceContext } from '@/lib/invoices/n
 import { DEFAULT_INVOICE_PAYMENT_TERM_DAYS, getInvoicePaymentDueDate } from '@/lib/invoices/paymentTerm';
 import { getCurrentInvoiceIssuer } from '@/lib/invoices/currentInvoiceIssuer';
 import { fetchInvoiceBuyerLink, type InvoiceBuyerLink } from '@/lib/organizations/invoiceBuyer';
+import {
+  RENTAL_INVOICE_KIND_LABELS,
+  isRentalId,
+  isRentalInvoiceKind,
+  linkIssuedRentalInvoice,
+  listRentalInvoiceOptions,
+  loadRentalInvoicePrefill,
+  rentalDate,
+  rentalErrorMessage,
+  type RentalInvoice,
+  type RentalInvoiceOption,
+  type RentalInvoicePrefill,
+} from '@/lib/CRM/rental/rental';
 
 interface EventOption {
   id: string;
@@ -198,6 +211,22 @@ export default function NewInvoicePage() {
   const [selectedIndividualId, setSelectedIndividualId] = useState('');
 
   const [selectedEventId, setSelectedEventId] = useState<string>(eventId || '');
+  // „Powiąż fakturę z”: event albo wypożyczenie. Rental → Rozliczenie → „Wystaw fakturę” otwiera formularz z `?rental=…&rentalKind=…`
+  // (klient, działalność, data sprzedaży i pozycje z wypożyczenia; po wystawieniu faktura dołącza się do wypożyczenia).
+  const rentalParam = searchParams.get('rental');
+  const rentalKindParam = searchParams.get('rentalKind');
+  const urlRentalId = !eventId && !advanceFrom && urlType !== 'corrective' && isRentalId(rentalParam) ? rentalParam : null;
+  const urlRentalKind: RentalInvoice['kind'] = isRentalInvoiceKind(rentalKindParam) ? rentalKindParam : 'rental';
+  const [linkTarget, setLinkTarget] = useState<'event' | 'rental'>(urlRentalId ? 'rental' : 'event');
+  const [selectedRentalId, setSelectedRentalId] = useState(urlRentalId || '');
+  const [rentalKind, setRentalKind] = useState<RentalInvoice['kind']>(urlRentalKind);
+  const [rentalOptions, setRentalOptions] = useState<RentalInvoiceOption[]>([]);
+  const [rentalOptionsError, setRentalOptionsError] = useState<string | null>(null);
+  const [rentalPrefill, setRentalPrefill] = useState<RentalInvoicePrefill | null>(null);
+  const [rentalLoading, setRentalLoading] = useState(Boolean(urlRentalId));
+  const [rentalError, setRentalError] = useState<string | null>(null);
+  const rentalRequest = useRef(0);
+  const urlRentalApplied = useRef(false);
   const [organizationEvents, setOrganizationEvents] = useState<EventOption[]>([]);
   const [linkedEvent, setLinkedEvent] = useState<EventOption | null>(null);
   const [settlementGroup, setSettlementGroup] = useState<SettlementGroupContext | null>(null);
@@ -234,6 +263,7 @@ export default function NewInvoicePage() {
   });
 
   const isPartyDataCorrection = invoiceType === 'corrective' && correctionKind === 'party_data';
+  const rentalLinkActive = linkTarget === 'rental' && Boolean(selectedRentalId) && !eventId && !advanceFrom && invoiceType !== 'corrective';
   const currencyCode = nextAdvanceContext?.source.currency_code || (invoiceType === 'corrective' ? originalInvoice?.currency_code : null) || 'PLN';
   const currencyLabel = currencyCode === 'PLN' ? 'zł' : currencyCode;
   const sourceBuyer = invoiceType === 'corrective' ? originalInvoice : nextAdvanceContext?.source;
@@ -365,6 +395,25 @@ export default function NewInvoicePage() {
 
     fetchOrganizationEvents(selectedOrgId, selectedEventId || eventId || '');
   }, [selectedOrgId, financeAccessLoading, financeAccess]);
+
+  // Wypożyczenia do „Powiąż fakturę z: Wypożyczenie” — najpierw wybranego nabywcy, wybrane zawsze na liście.
+  useEffect(() => {
+    if (linkTarget !== 'rental' || eventId || advanceFrom || invoiceType === 'corrective'
+      || financeAccessLoading || !financeAccess?.canIssueInvoices) return;
+    let active = true;
+    listRentalInvoiceOptions(supabase, {
+      organization: buyerIsPrivatePerson ? null : selectedOrgId || null,
+      contact: buyerIsPrivatePerson ? selectedIndividualId || null : null,
+      keep: selectedRentalId || null,
+    }).then((options) => {
+      if (!active) return;
+      setRentalOptions(options);
+      setRentalOptionsError(null);
+    }).catch((error) => {
+      if (active) setRentalOptionsError(error instanceof Error ? error.message : 'Nie udało się pobrać wypożyczeń.');
+    });
+    return () => { active = false; };
+  }, [linkTarget, selectedOrgId, selectedIndividualId, buyerIsPrivatePerson, invoiceType === 'corrective', financeAccessLoading, financeAccess]);
 
   useEffect(() => {
     if (financeAccessLoading || !financeAccess?.canIssueInvoices || !canUseInvoiceEvent(selectedEventId)) return;
@@ -567,6 +616,107 @@ export default function NewInvoicePage() {
     } finally {
       if (request === eventCompanyRequest.current) setEventCompanyLoading(false);
     }
+  };
+
+  /**
+   * Dane faktury z wypożyczenia (`rental_invoice_prefill`): `all` — działalność, nabywca, data sprzedaży i pozycje,
+   * `items` — tylko pozycje i data sprzedaży (zmiana rodzaju faktury, ponowne wczytanie).
+   */
+  const applyRental = async (rentalId: string, kind: RentalInvoice['kind'], scope: 'all' | 'items', companies: MyCompany[] = myCompanies) => {
+    const request = ++rentalRequest.current;
+    setSelectedRentalId(rentalId);
+    setRentalKind(kind);
+    setRentalError(null);
+    if (!rentalId) {
+      setRentalPrefill(null);
+      setRentalLoading(false);
+      return;
+    }
+    setRentalLoading(true);
+    try {
+      const prefill = await loadRentalInvoicePrefill(supabase, rentalId, kind);
+      if (request !== rentalRequest.current) return;
+      setRentalPrefill(prefill);
+      if (scope === 'all') {
+        // Działalność wypożyczenia; bez działalności — domyślna do sprawdzenia; bez uprawnień — bez wyboru za użytkownika.
+        const companyId = prefill.company_id || '';
+        if (companyId && companies.some((company) => company.id === companyId)) {
+          setSelectedCompanyId(companyId);
+          setEventCompanyMessage(null);
+        } else if (companyId) {
+          setSelectedCompanyId('');
+          setEventCompanyMessage('Działalność wypożyczenia jest nieaktywna lub nie masz uprawnień do wystawiania jej faktur. Nie wybrano innej firmy automatycznie.');
+        } else {
+          setSelectedCompanyId((current) => current || companies.find((company) => company.is_default)?.id || companies[0]?.id || '');
+          setEventCompanyMessage('Wypożyczenie nie ma przypisanej działalności — sprawdź firmę wystawiającą fakturę.');
+        }
+        // Nabywca z wypożyczenia: organizacja klienta albo osoba prywatna.
+        partyEditRevision.current += 1;
+        partiesPrefilledForEvent.current = null;
+        setBuyerOverrideConfirmed(false);
+        setBillingArrangement('direct');
+        setRecipientDraft(createEmptyInvoiceRecipientDraft());
+        setRecipientPrefillError(null);
+        const organization = prefill.buyer.organization;
+        const person = prefill.buyer.private;
+        if (organization) {
+          setBuyerIsPrivatePerson(false);
+          setSelectedIndividualId('');
+          setOrganizations((current) => (current.some((entry) => entry.id === organization.id) ? current : [{
+            id: organization.id, name: organization.name, nip: organization.nip, street: organization.street || '',
+            postal_code: organization.postal_code || '', city: organization.city || '', country: organization.country || 'PL',
+            email: organization.email || '', phone: organization.phone || '', bank_name: '', bank_account: '',
+          }, ...current]));
+          setSelectedOrgId(organization.id);
+        } else if (person) {
+          setBuyerIsPrivatePerson(true);
+          setSelectedOrgId('');
+          setSelectedIndividualId(person.contact_id || '');
+          setIndividualSearch('');
+          setPrivateBuyer({
+            firstName: person.first_name, lastName: person.last_name, street: person.street, postalCode: person.postal_code,
+            city: person.city, email: person.email, phone: person.phone,
+          });
+        }
+      }
+      // Pozycje wybranego rodzaju faktury zastępują bieżące (po rabatach, stawka VAT wypożyczenia).
+      itemEditRevision.current += 1;
+      setItemSources([]);
+      setPreferredItemSource(null);
+      setSelectedItemSource('manual');
+      setAcceptedPricing(null);
+      setPricingPrefillError(null);
+      if (prefill.items.length) {
+        setItems(prefill.items.map((item, index) => ({ ...item, position_number: index + 1, vat_code: item.vat_code as InvoiceItem['vat_code'] })));
+      }
+      if (prefill.sale_date) setSaleDate(prefill.sale_date);
+    } catch (error) {
+      if (request !== rentalRequest.current) return;
+      setRentalPrefill(null);
+      setRentalError(rentalErrorMessage(error, 'Nie udało się odczytać wypożyczenia.'));
+    } finally {
+      if (request === rentalRequest.current) setRentalLoading(false);
+    }
+  };
+
+  /** „Powiąż fakturę z”: event i wypożyczenie wykluczają się — przełączenie odpina poprzedni wybór (pozycje zostają). */
+  const handleLinkTargetChange = async (target: 'event' | 'rental') => {
+    if (target === linkTarget) return;
+    setLinkTarget(target);
+    if (target === 'rental') {
+      if (selectedEventId) await handleEventChange('');
+      return;
+    }
+    rentalRequest.current += 1;
+    setSelectedRentalId('');
+    setRentalPrefill(null);
+    setRentalError(null);
+    setRentalLoading(false);
+  };
+
+  const rentalOptionLabel = (option: RentalInvoiceOption) => {
+    const invoiced = option.invoiced.length ? ` · faktura: ${option.invoiced.map((kind) => RENTAL_INVOICE_KIND_LABELS[kind].toLowerCase()).join(', ')}` : '';
+    return `${option.number} · ${option.client_name}${option.title ? ` — ${option.title}` : ''} · ${rentalDate(option.starts_at)} – ${rentalDate(option.ends_at)}${invoiced}`;
   };
 
   const handleBuyerSelect = (organizationId: string) => {
@@ -864,7 +1014,7 @@ export default function NewInvoicePage() {
           if (prev) return prev;
           // The linked event (or source invoice) takes precedence over defaults.
           // Keep this empty until its company is known, including invoice numbering.
-          if (eventId || selectedEventId || advanceFrom) return '';
+          if (eventId || selectedEventId || advanceFrom || urlRentalId) return '';
 
           const defaultCompany = companiesList.find((c) => c.is_default);
           return defaultCompany?.id || companiesList[0]?.id || '';
@@ -929,6 +1079,11 @@ export default function NewInvoicePage() {
           applyEventCompany(context, finalCompaniesList);
         }
         if (context?.event_date) setSaleDate(context.event_date.split('T')[0]);
+      }
+
+      if (urlRentalId && !urlRentalApplied.current && invoiceType !== 'corrective') {
+        urlRentalApplied.current = true;
+        await applyRental(urlRentalId, urlRentalKind, 'all', finalCompaniesList);
       }
     } catch (err: any) {
       console.error('Error fetching data:', err);
@@ -1138,6 +1293,14 @@ export default function NewInvoicePage() {
     }
     if (!advanceFrom && invoiceType !== 'corrective' && itemSourcesLoading) {
       showSnackbar('Poczekaj na wczytanie źródeł pozycji i kwot eventu.', 'warning');
+      return;
+    }
+    if (rentalLinkActive && rentalLoading) {
+      showSnackbar('Poczekaj na wczytanie danych wypożyczenia.', 'warning');
+      return;
+    }
+    if (rentalLinkActive && !rentalPrefill) {
+      showSnackbar(rentalError || 'Nie udało się odczytać wypożyczenia. Wybierz je ponownie albo zmień powiązanie na event.', 'error');
       return;
     }
     if (advanceFrom && (advancePrefillLoading || advancePrefillError || !nextAdvanceContext)) {
@@ -1573,7 +1736,23 @@ export default function NewInvoicePage() {
         }
       }
 
-      showSnackbar('Faktura została utworzona', 'success');
+      // Faktura za wypożyczenie dołącza się do wypożyczenia (Rental → Rozliczenie → Faktury).
+      let rentalNumber = '';
+      let rentalLinkFailure: string | null = null;
+      if (rentalLinkActive) {
+        try {
+          rentalNumber = (await linkIssuedRentalInvoice(supabase, selectedRentalId, String(invoiceId), rentalKind)).rental_number;
+        } catch (rentalLinkError) {
+          console.error('Error linking invoice to rental:', rentalLinkError);
+          rentalLinkFailure = rentalErrorMessage(rentalLinkError, 'Nie udało się dołączyć faktury do wypożyczenia.');
+        }
+      }
+
+      if (rentalLinkFailure) {
+        showSnackbar(`Faktura została utworzona, ale nie dołączyła się do wypożyczenia: ${rentalLinkFailure} Dołącz ją w rozliczeniu wypożyczenia.`, 'warning');
+      } else {
+        showSnackbar(rentalNumber ? `Faktura została utworzona i dołączona do wypożyczenia ${rentalNumber}` : 'Faktura została utworzona', 'success');
+      }
       router.push(`/crm/invoices/${invoiceId}`);
     } catch (err: any) {
       console.error('Error creating invoice:', err);
@@ -2177,33 +2356,109 @@ export default function NewInvoicePage() {
                   Potwierdzam, że na tej fakturze nabywcą ma być wybrana powyżej osoba lub organizacja. Odbiorca nie zastępuje nabywcy.
                 </label>
               </div>}
-              {!buyerIsPrivatePerson && selectedOrgId && !eventId && !advanceFrom && invoiceType !== 'corrective' && (
+              {!eventId && !advanceFrom && invoiceType !== 'corrective' && (
                 <div className="rounded-lg border border-[#d3bb73]/20 bg-[#d3bb73]/5 p-4">
-                  <label className="mb-2 block text-sm font-medium text-[#e5e4e2]">
-                    Powiązany event
-                  </label>
-
-                  <select
-                    value={selectedEventId}
-                    onChange={(e) => void handleEventChange(e.target.value)}
-                    className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] px-4 py-3 text-[#e5e4e2]"
-                  >
-                    <option value="">Brak powiązanego eventu</option>
-
-                    {organizationEvents.map((event) => (
-                      <option key={event.id} value={event.id}>
-                        {event.name}
-                        {event.event_date
-                          ? ` - ${new Date(event.event_date).toLocaleDateString('pl-PL')}`
-                          : ''}
-                      </option>
+                  <p id="invoice-link-target" className="mb-2 block text-sm font-medium text-[#e5e4e2]">
+                    Powiąż fakturę z
+                  </p>
+                  <div role="radiogroup" aria-labelledby="invoice-link-target" className="mb-3 inline-flex rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] p-1">
+                    {([['event', 'Event'], ['rental', 'Wypożyczenie']] as const).map(([target, label]) => (
+                      <button key={target} type="button" role="radio" aria-checked={linkTarget === target}
+                        onClick={() => void handleLinkTargetChange(target)}
+                        className={`rounded-md px-4 py-1.5 text-sm transition-colors ${linkTarget === target ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#e5e4e2]/70 hover:text-[#e5e4e2]'}`}>
+                        {label}
+                      </button>
                     ))}
-                  </select>
-
-                  <div className="mt-2 text-xs text-[#e5e4e2]/50">
-                    Jeśli wybierzesz event, PDF faktury zapisze się również w plikach tego
-                    eventu.
                   </div>
+
+                  {linkTarget === 'event' ? (
+                    !buyerIsPrivatePerson && selectedOrgId ? (
+                      <>
+                        <select
+                          value={selectedEventId}
+                          onChange={(e) => void handleEventChange(e.target.value)}
+                          aria-label="Powiązany event"
+                          className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] px-4 py-3 text-[#e5e4e2]"
+                        >
+                          <option value="">Brak powiązanego eventu</option>
+
+                          {organizationEvents.map((event) => (
+                            <option key={event.id} value={event.id}>
+                              {event.name}
+                              {event.event_date
+                                ? ` - ${new Date(event.event_date).toLocaleDateString('pl-PL')}`
+                                : ''}
+                            </option>
+                          ))}
+                        </select>
+
+                        <div className="mt-2 text-xs text-[#e5e4e2]/50">
+                          Jeśli wybierzesz event, PDF faktury zapisze się również w plikach tego
+                          eventu.
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-xs text-[#e5e4e2]/50">
+                        {buyerIsPrivatePerson
+                          ? 'Faktury dla osoby prywatnej nie wiążemy z eventem. Możesz powiązać ją z wypożyczeniem.'
+                          : 'Wybierz organizację nabywcy, aby zobaczyć jej eventy.'}
+                      </p>
+                    )
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="grid gap-3 md:grid-cols-[1fr_auto]">
+                        <select
+                          value={selectedRentalId}
+                          onChange={(e) => void applyRental(e.target.value, rentalKind, 'all')}
+                          aria-label="Wypożyczenie"
+                          className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] px-4 py-3 text-[#e5e4e2]"
+                        >
+                          <option value="">Wybierz wypożyczenie…</option>
+                          {selectedRentalId && !rentalOptions.some((option) => option.id === selectedRentalId) && (
+                            <option value={selectedRentalId}>
+                              {rentalPrefill ? `${rentalPrefill.rental.number} · ${rentalPrefill.rental.client_name}` : 'Wybrane wypożyczenie'}
+                            </option>
+                          )}
+                          {rentalOptions.map((option) => (
+                            <option key={option.id} value={option.id}>{rentalOptionLabel(option)}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={rentalKind}
+                          onChange={(e) => {
+                            const kind = e.target.value as RentalInvoice['kind'];
+                            if (selectedRentalId) void applyRental(selectedRentalId, kind, 'items');
+                            else setRentalKind(kind);
+                          }}
+                          aria-label="Rodzaj faktury wypożyczenia"
+                          className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] px-4 py-3 text-[#e5e4e2]"
+                        >
+                          {(Object.keys(RENTAL_INVOICE_KIND_LABELS) as RentalInvoice['kind'][]).map((kind) => (
+                            <option key={kind} value={kind}>{RENTAL_INVOICE_KIND_LABELS[kind]}</option>
+                          ))}
+                        </select>
+                      </div>
+                      {rentalLoading && <p className="text-xs text-[#e5e4e2]/60">Wczytywanie danych wypożyczenia…</p>}
+                      {rentalError && <p role="alert" className="text-xs text-amber-200">{rentalError}</p>}
+                      {rentalOptionsError && <p role="alert" className="text-xs text-amber-200">{rentalOptionsError}</p>}
+                      {!rentalLoading && rentalPrefill && rentalPrefill.rental.id === selectedRentalId ? (
+                        <div className="space-y-1 text-xs">
+                          <p className="text-[#e5e4e2]/60">
+                            Klient, działalność, data sprzedaży i pozycje pochodzą z wypożyczenia {rentalPrefill.rental.number}. Po wystawieniu
+                            faktura sama dołączy się do wypożyczenia (Rozliczenie → Faktury).
+                          </p>
+                          {rentalPrefill.warnings.map((warning) => (
+                            <p key={warning} role="status" className="text-amber-200">{warning}</p>
+                          ))}
+                        </div>
+                      ) : !selectedRentalId && !rentalLoading ? (
+                        <p className="text-xs text-[#e5e4e2]/50">
+                          Wybierz wypożyczenie — klient, działalność, data sprzedaży i pozycje uzupełnią się automatycznie.
+                          {(selectedOrgId || selectedIndividualId) ? ' Na początku listy — wypożyczenia wybranego nabywcy.' : ''}
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2429,7 +2684,32 @@ export default function NewInvoicePage() {
                 )}
               </div>
 
-              {invoiceType !== 'corrective' && !advanceFrom && (
+              {invoiceType !== 'corrective' && !advanceFrom && linkTarget === 'rental' && (
+                <div className="mb-4 space-y-2 rounded-lg bg-[#d3bb73]/5 p-4">
+                  {rentalPrefill && rentalPrefill.rental.id === selectedRentalId ? (
+                    <>
+                      <p className="text-sm font-medium text-[#e5e4e2]">
+                        Pozycje z wypożyczenia {rentalPrefill.rental.number} — {RENTAL_INVOICE_KIND_LABELS[rentalPrefill.kind].toLowerCase()}
+                      </p>
+                      <p className="text-xs text-[#e5e4e2]/70">
+                        Kwota z wypożyczenia: {rentalPrefill.totals.net.toFixed(2)} {currencyLabel} netto · {rentalPrefill.totals.gross.toFixed(2)} {currencyLabel} brutto. Ręczne zmiany pozycji zmienią kwotę faktury.
+                      </p>
+                      {rentalPrefill.notes.map((note) => (
+                        <p key={note} className="text-xs text-[#e5e4e2]/60">{note}</p>
+                      ))}
+                      <button type="button" onClick={() => void applyRental(selectedRentalId, rentalKind, 'items')} disabled={rentalLoading}
+                        className="text-xs text-[#d3bb73] hover:underline disabled:opacity-50">
+                        Wczytaj ponownie pozycje z wypożyczenia
+                      </button>
+                    </>
+                  ) : (
+                    <p className="text-xs text-[#e5e4e2]/60">
+                      {rentalLoading ? 'Wczytywanie pozycji wypożyczenia…' : 'Wybierz wypożyczenie w polu „Powiąż fakturę z” — pozycje uzupełnią się automatycznie.'}
+                    </p>
+                  )}
+                </div>
+              )}
+              {invoiceType !== 'corrective' && !advanceFrom && linkTarget !== 'rental' && (
                 <div className="mb-4 space-y-3 rounded-lg bg-[#d3bb73]/5 p-4">
                   <label className="block text-sm font-medium text-[#e5e4e2]" htmlFor="invoice-item-source">Podstawa pozycji i kwot zamówienia</label>
                   <select
@@ -2785,6 +3065,9 @@ export default function NewInvoicePage() {
                                   <option value="m">m</option>
                                   <option value="m2">m2</option>
                                   <option value="kg">kg</option>
+                                  {!['szt.', 'godz.', 'usł.', 'm', 'm2', 'kg'].includes(item.unit) && (
+                                    <option value={item.unit}>{item.unit}</option>
+                                  )}
                                 </select>
                               </div>
 

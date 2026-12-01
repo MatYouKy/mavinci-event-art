@@ -2,8 +2,9 @@ import SwiftUI
 
 // MARK: Stan formularza „Wystaw fakturę” — odpowiednik stanu strony `/crm/invoices/new`: firma i numer, nabywca (organizacja,
 // osoba prywatna), wydarzenie z rozliczeniem i grupą rozliczeń, odbiorca KSeF, pozycje ze źródła (kalkulacja / oferta) albo
-// ręczne, pozycja zbiorcza, pro forma i zaliczka (%), kolejna zaliczka, korekta kwot i korekta danych. Zapis — `invoiceCreate`
-// (serwer sprawdza formularz tak jak przeglądarka i zapisuje funkcją `create_invoice_atomic`).
+// ręczne, pozycja zbiorcza, pro forma i zaliczka (%), kolejna zaliczka, korekta kwot i korekta danych, „Powiąż fakturę z”:
+// event albo wypożyczenie (klient, działalność, data sprzedaży i pozycje z wypożyczenia). Zapis — `invoiceCreate` (serwer
+// sprawdza formularz tak jak przeglądarka, zapisuje funkcją `create_invoice_atomic` i dołącza fakturę do wypożyczenia).
 
 @MainActor final class InvoiceFormModel: ObservableObject {
     let request: InvoiceFormRequest
@@ -54,6 +55,16 @@ import SwiftUI
     @Published var serviceRecipientOrganizationID = ""
     @Published var serviceRecipientContactID = ""
 
+    // „Powiąż fakturę z”: event albo wypożyczenie
+    @Published var linkTarget = "event"
+    @Published var rentalID = ""
+    @Published var rentalKind = "rental"
+    @Published var rentalOptions: [InvoiceRentalOption] = []
+    @Published var rentalOptionsError: String?
+    @Published var rentalPrefill: InvoiceRentalPrefill?
+    @Published var rentalLoading = false
+    @Published var rentalError: String?
+
     // Odbiorca KSeF
     @Published var recipient = InvoiceRecipientDraft.same
     @Published var recipientPrefillError: String?
@@ -100,6 +111,11 @@ import SwiftUI
     private var eventRequest = 0
     private var recipientRequest = 0
     private var orgRequest = 0
+    private var rentalRequest = 0
+    private var rentalOptionsRequest = 0
+
+    /// Zakres danych z wypożyczenia: `all` — działalność, nabywca, data sprzedaży i pozycje; `items` — pozycje i data sprzedaży.
+    enum RentalScope { case all, items }
 
     init(request: InvoiceFormRequest, workspace: Workspace?) {
         self.request = request
@@ -114,6 +130,13 @@ import SwiftUI
             relatedID = id
         case .nextAdvance:
             type = "advance"
+        case .rental(let id, let kind):
+            type = "vat"
+            linkTarget = "rental"
+            rentalID = id
+            rentalKind = ClientRentalInvoice.kinds.contains { $0.0 == kind } ? kind : "rental"
+            rentalLoading = true
+            companyLoading = true
         }
     }
 
@@ -135,6 +158,9 @@ import SwiftUI
     var nextAdvanceSource: String? { if case .nextAdvance(let id) = request { return id }; return nil }
     var isNextAdvance: Bool { nextAdvanceSource != nil }
     var urlEventID: String? { if case .new(_, let id) = request { return id }; return nil }
+    var urlRentalID: String? { if case .rental(let id, _) = request { return id }; return nil }
+    /// Faktura dołączy się do wypożyczenia po wystawieniu (nie dotyczy korekty i kolejnej zaliczki).
+    var rentalLinkActive: Bool { linkTarget == "rental" && !rentalID.isEmpty && !isCorrective && !isNextAdvance && urlEventID == nil }
     var urlRelated: Bool { if case .corrective = request { return true }; return false }
     var companies: [InvoiceFormSetup.Company] { setup?.companies ?? [] }
     var company: InvoiceFormSetup.Company? { companies.first { $0.id == companyID } }
@@ -218,6 +244,7 @@ import SwiftUI
         } catch {
             loadError = failureText(error, "Błąd podczas ładowania danych")
             companyLoading = false
+            rentalLoading = false
             return
         }
         if isNextAdvance {
@@ -226,6 +253,11 @@ import SwiftUI
             if !relatedID.isEmpty { await selectOriginal(relatedID) }
         } else if let eventID = urlEventID {
             await loadEvent(eventID, initial: true)
+        } else if let rental = urlRentalID {
+            await loadRental(rental, kind: rentalKind, scope: .all)
+            companyLoading = false
+            // Z danymi wypożyczenia lista wczytała się przy wyborze nabywcy.
+            if rentalPrefill == nil { await loadRentalOptions() }
         } else if companyID.isEmpty {
             await selectCompany(setup?.defaultCompanyId ?? "")
         }
@@ -455,6 +487,7 @@ import SwiftUI
         if id.isEmpty {
             organizationEvents = []
             if eventID.isEmpty { eventID = urlEventID ?? "" }
+            if linkTarget == "rental" { await loadRentalOptions() }
             return
         }
         if !privatePerson && !isCorrective && sourceBuyer == nil {
@@ -463,6 +496,109 @@ import SwiftUI
             if organizationID == id { buyerLink = reply?.link }
         }
         await loadOrganizationEvents()
+        if linkTarget == "rental" { await loadRentalOptions() }
+    }
+
+    // MARK: Wypożyczenie
+    /// „Powiąż fakturę z”: event i wypożyczenie wykluczają się — przełączenie odpina poprzedni wybór (pozycje zostają).
+    func setLinkTarget(_ target: String) async {
+        guard target != linkTarget else { return }
+        linkTarget = target
+        if target == "rental" {
+            if !eventID.isEmpty { await loadEvent("", initial: false) }
+            await loadRentalOptions()
+        } else {
+            rentalRequest += 1
+            rentalID = ""
+            rentalPrefill = nil
+            rentalError = nil
+            rentalLoading = false
+        }
+    }
+
+    /// Wypożyczenia do „Powiąż fakturę z: Wypożyczenie” — najpierw wybranego nabywcy (organizacji albo osoby prywatnej).
+    func loadRentalOptions() async {
+        rentalOptionsRequest += 1
+        let request = rentalOptionsRequest
+        struct Reply: Decodable { var rentals: [InvoiceRentalOption] }
+        var query = ["op": "invoiceRentals", "keep": rentalID]
+        if privatePerson { query["contact"] = individualID } else { query["org"] = organizationID }
+        do {
+            let reply: Reply = try await get(query)
+            guard request == rentalOptionsRequest else { return }
+            rentalOptions = reply.rentals
+            rentalOptionsError = nil
+        } catch {
+            guard request == rentalOptionsRequest else { return }
+            rentalOptionsError = failureText(error, "Nie udało się pobrać wypożyczeń.")
+        }
+    }
+
+    /// Dane faktury z wypożyczenia (jak `applyRental` w `/crm/invoices/new`).
+    func loadRental(_ id: String, kind: String, scope: RentalScope) async {
+        rentalRequest += 1
+        let request = rentalRequest
+        rentalID = id
+        rentalKind = kind
+        rentalError = nil
+        guard !id.isEmpty else {
+            rentalPrefill = nil
+            rentalLoading = false
+            return
+        }
+        rentalLoading = true
+        defer { if request == rentalRequest { rentalLoading = false } }
+        do {
+            let prefill: InvoiceRentalPrefill = try await get(["op": "invoiceRental", "id": id, "kind": kind])
+            guard request == rentalRequest else { return }
+            rentalPrefill = prefill
+            if scope == .all {
+                // Działalność wypożyczenia; bez działalności — domyślna do sprawdzenia; bez uprawnień — bez wyboru za użytkownika.
+                if !prefill.companyId.isEmpty && companies.contains(where: { $0.id == prefill.companyId }) {
+                    await selectCompany(prefill.companyId)
+                    companyMessage = nil
+                } else if !prefill.companyId.isEmpty {
+                    companyID = ""
+                    companyMessage = "Działalność wypożyczenia jest nieaktywna lub nie masz uprawnień do wystawiania jej faktur. Nie wybrano innej firmy automatycznie."
+                } else {
+                    if companyID.isEmpty { await selectCompany(setup?.defaultCompanyId ?? "") }
+                    companyMessage = "Wypożyczenie nie ma przypisanej działalności — sprawdź firmę wystawiającą fakturę."
+                }
+                guard request == rentalRequest else { return }
+                // Nabywca z wypożyczenia: organizacja klienta albo osoba prywatna; odbiorca — ten sam co nabywca.
+                partyRevision += 1
+                partiesPrefilledFor = nil
+                buyerOverrideConfirmed = false
+                billingArrangement = "direct"
+                recipientRequest += 1
+                recipientLoading = false
+                recipientLoadError = nil
+                recipientPrefillError = nil
+                recipient = .same
+                if let organization = prefill.organization {
+                    if !organizations.contains(where: { $0.id == organization.id }) { setup?.organizations.insert(organization, at: 0) }
+                    privatePerson = false
+                    individualID = ""
+                    privateBuyer = InvoicePrivateBuyer()
+                    await setOrganization(organization.id)
+                } else if let person = prefill.privateBuyer {
+                    privatePerson = true
+                    individualID = prefill.individualId
+                    privateBuyer = person
+                    await setOrganization("")
+                }
+                guard request == rentalRequest else { return }
+            }
+            // Pozycje wybranego rodzaju faktury zastępują bieżące (po rabatach, stawka VAT wypożyczenia).
+            itemRevision += 1
+            itemSources = []; itemSource = "manual"; preferredSource = nil; acceptedPricing = nil; pricingError = nil
+            if !prefill.items.isEmpty { items = prefill.items.map { var item = $0; item.id = UUID(); return item } }
+            if let date = prefill.saleDate { saleDate = date }
+        } catch {
+            guard request == rentalRequest else { return }
+            rentalPrefill = nil
+            rentalError = failureText(error, "Nie udało się odczytać wypożyczenia.")
+        }
     }
 
     // MARK: Nabywca
@@ -516,6 +652,7 @@ import SwiftUI
         individualID = contact.id
         privateBuyer = InvoicePrivateBuyer(firstName: contact.firstName, lastName: contact.lastName, street: contact.street,
                                            postalCode: contact.postalCode, city: contact.city, email: contact.email, phone: contact.phone)
+        if linkTarget == "rental" { Task { await loadRentalOptions() } }
     }
 
     /// Nowy nabywca dodany z formularza: świeża lista organizacji i wybór.
@@ -662,7 +799,7 @@ import SwiftUI
     // MARK: Zapis
     var canSubmit: Bool {
         !saving && !companyLoading && !(isCorrective && originalLoading) && !(!isCorrective && itemSourcesLoading)
-            && !(isNextAdvance && (advance == nil || advanceError != nil))
+            && !(isNextAdvance && (advance == nil || advanceError != nil)) && !(rentalLinkActive && rentalLoading)
     }
 
     private var formJSON: JSONValue {
@@ -684,7 +821,7 @@ import SwiftUI
             "items": .array(items.map(\.json)), "simplified": .bool(simplified), "simplifiedName": .string(simplifiedName),
             "advancePercent": .number(advancePercent), "proformaPercent": .number(proformaPercent), "includeNote": .bool(includeNote),
             "note": .string(note), "advanceFrom": .string(nextAdvanceSource ?? ""), "advanceToken": .string(advance?.orderToken ?? ""),
-            "correction": .object(correction),
+            "correction": .object(correction), "rentalId": .string(rentalLinkActive ? rentalID : ""), "rentalKind": .string(rentalKind),
         ])
     }
 
@@ -694,6 +831,11 @@ import SwiftUI
         if companyLoading { problem = "Poczekaj na wczytanie działalności przypisanej do eventu."; return nil }
         if !isNextAdvance && !isCorrective && itemSourcesLoading { problem = "Poczekaj na wczytanie źródeł pozycji i kwot eventu."; return nil }
         if isNextAdvance && (advance == nil || advanceError != nil) { problem = advanceError ?? "Poczekaj na wczytanie zamówienia i wcześniejszych zaliczek."; return nil }
+        if rentalLinkActive && rentalLoading { problem = "Poczekaj na wczytanie danych wypożyczenia."; return nil }
+        if rentalLinkActive && rentalPrefill == nil {
+            problem = rentalError ?? "Nie udało się odczytać wypożyczenia. Wybierz je ponownie albo zmień powiązanie na event."
+            return nil
+        }
         guard let workspace, let api else { return nil }
         guard workspace.canWrite else { problem = "Zapis wymaga połączenia z serwerem CRM."; return nil }
         problem = nil

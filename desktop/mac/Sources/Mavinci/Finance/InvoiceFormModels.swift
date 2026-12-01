@@ -12,12 +12,15 @@ enum InvoiceFormRequest: Identifiable, Equatable {
     case corrective(relatedID: String)
     /// Kolejna faktura zaliczkowa do zamówienia (`?type=advance&advanceFrom=`).
     case nextAdvance(sourceID: String)
+    /// Faktura za wypożyczenie (`?rental=…&rentalKind=…`): klient, działalność i pozycje z wypożyczenia; po wystawieniu dołącza się do niego.
+    case rental(rentalID: String, kind: String)
 
     var id: String {
         switch self {
         case .new(let type, let eventID): return "new-\(type)-\(eventID ?? "")"
         case .corrective(let id): return "corrective-\(id)"
         case .nextAdvance(let id): return "advance-\(id)"
+        case .rental(let id, let kind): return "rental-\(id)-\(kind)"
         }
     }
 }
@@ -213,6 +216,39 @@ struct InvoiceItemSource: Decodable, Equatable, Identifiable {
     var gross: Double
     var discount: Double
     var notice: String
+}
+
+/// Wypożyczenie do pola „Powiąż fakturę z: Wypożyczenie” (`invoiceRentals`) — najpierw wybranego nabywcy.
+struct InvoiceRentalOption: Decodable, Identifiable, Equatable {
+    var id: String
+    var number: String
+    var title: String
+    var clientName: String
+    var status: String
+    var startsAt: String
+    var endsAt: String
+    var gross: Double
+    var matchesBuyer: Bool
+    /// Rodzaje faktur już dołączonych (bez anulowanych).
+    var invoiced: [String]
+}
+
+/// Dane faktury z wypożyczenia (`invoiceRental`, funkcja bazy `rental_invoice_prefill`): działalność, nabywca, data sprzedaży,
+/// pozycje po rabatach ze stawką VAT wypożyczenia, ostrzeżenia i uwagi.
+struct InvoiceRentalPrefill: Decodable, Equatable {
+    struct Rental: Decodable, Equatable { var id: String; var number: String; var title: String; var clientName: String; var status: String }
+    struct Totals: Decodable, Equatable { var net: Double; var vat: Double; var gross: Double }
+    var rental: Rental
+    var kind: String
+    var companyId: String
+    var organization: InvoiceFormSetup.Organization?
+    var privateBuyer: InvoicePrivateBuyer?
+    var individualId: String
+    var saleDate: String?
+    var items: [InvoiceFormItem]
+    var totals: Totals
+    var warnings: [String]
+    var notes: [String]
 }
 
 struct InvoiceFormSetup: Decodable {

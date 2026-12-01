@@ -24,6 +24,12 @@ export const RENTAL_STATUS_LABELS: Record<RentalStatus, string> = {
   cancelled: 'Anulowane',
 };
 
+/** Rodzaj faktury wypożyczenia (`rental_invoices.kind`). */
+export const RENTAL_INVOICE_KIND_LABELS: Record<RentalInvoice['kind'], string> = {
+  rental: 'Za wypożyczenie',
+  deposit: 'Kaucja',
+  charges: 'Naliczenia',
+};
 export const RENTAL_HANDOVER_LABELS: Record<RentalHandover, string> = { pickup: 'Odbiór własny', delivery: 'Dostawa' };
 export const RENTAL_TRIP_LABELS: Record<RentalTripKind, string> = { delivery: 'Dostawa do klienta', collection: 'Odbiór od klienta' };
 export const RENTAL_CHARGE_LABELS: Record<RentalChargeKind, string> = {
@@ -218,6 +224,59 @@ export type RentalInvoice = {
   total_gross: number;
 };
 
+/** Wypożyczenie do pola „Powiąż fakturę z: Wypożyczenie” formularza faktury (`rental_invoice_options`). */
+export type RentalInvoiceOption = {
+  id: string;
+  number: string;
+  title: string;
+  client_name: string;
+  status: RentalStatus;
+  starts_at: string;
+  ends_at: string;
+  organization_id: string | null;
+  contact_id: string | null;
+  gross: number;
+  /** Wypożyczenie wybranego nabywcy (organizacji albo osoby prywatnej) — na początku listy. */
+  matches_buyer: boolean;
+  /** Rodzaje faktur już dołączonych (bez anulowanych). */
+  invoiced: RentalInvoice['kind'][];
+};
+
+/** Pozycja faktury z wypożyczenia — netto po rabatach, stawka VAT wypożyczenia. */
+export type RentalInvoicePrefillItem = {
+  position_number: number;
+  name: string;
+  unit: string;
+  quantity: number;
+  price_net: number;
+  vat_rate: number;
+  vat_code: string;
+};
+
+/** Dane faktury z wypożyczenia (`rental_invoice_prefill`): nabywca, działalność, data sprzedaży, pozycje, ostrzeżenia. */
+export type RentalInvoicePrefill = {
+  rental: { id: string; number: string; title: string; status: RentalStatus; client_name: string; starts_at: string; ends_at: string };
+  kind: RentalInvoice['kind'];
+  company_id: string | null;
+  buyer: {
+    type: 'organization' | 'private';
+    organization: {
+      id: string; name: string; nip: string | null; street: string | null; postal_code: string | null; city: string | null;
+      country: string; email: string | null; phone: string | null;
+    } | null;
+    private: {
+      contact_id: string | null; first_name: string; last_name: string; street: string; postal_code: string; city: string;
+      email: string; phone: string;
+    } | null;
+  };
+  sale_date: string | null;
+  items: RentalInvoicePrefillItem[];
+  totals: { net: number; vat: number; gross: number };
+  invoices: RentalInvoice[];
+  warnings: string[];
+  notes: string[];
+};
+
 export type RentalSales = {
   discount_percent: number;
   vat_rate: number;
@@ -399,6 +458,9 @@ export function rentalErrorMessage(error: unknown, fallback = 'Nie udało się z
   if (/rental_catalog/i.test(message) && /could not find the function|does not exist/i.test(message)) {
     return 'Katalog magazynu nie jest jeszcze włączony w bazie (migracja 20261202090000_rental_catalog_window.sql).';
   }
+  if (/rental_(invoice_options|invoice_prefill|link_issued_invoice)/i.test(message) && /could not find the function|does not exist/i.test(message)) {
+    return 'Faktury za wypożyczenie nie są jeszcze włączone w bazie (migracja 20261205100000_rental_invoices.sql).';
+  }
   if (/could not find the function public\.rental_|function public\.rental_\w+\(.*\) does not exist/i.test(message)) {
     return 'Moduł Rental nie jest jeszcze włączony w bazie (migracja 20261130170000_client_rentals.sql).';
   }
@@ -453,6 +515,34 @@ export const setRentalCharges = (client: SupabaseClient, id: string, charges: Re
 
 export const linkRentalInvoice = (client: SupabaseClient, id: string, invoiceId: string, kind: RentalInvoice['kind'], link: boolean) =>
   rpc<RentalDetail>(client, 'rental_link_invoice', { p_id: id, p_invoice: invoiceId, p_kind: kind, p_link: link });
+
+export const isRentalInvoiceKind = (value: unknown): value is RentalInvoice['kind'] =>
+  value === 'rental' || value === 'deposit' || value === 'charges';
+
+/** Formularz faktury w CRM z danymi wypożyczenia („Wystaw fakturę” w rozliczeniu). */
+export const rentalInvoiceHref = (id: string, kind: RentalInvoice['kind'] = 'rental') =>
+  `/crm/invoices/new?rental=${encodeURIComponent(id)}&rentalKind=${kind}`;
+
+/** „Wystaw fakturę” w rozliczeniu: sprzedaż wypożyczenia albo finanse (podgląd całej sprzedaży), od rezerwacji, bez anulowanych. */
+export const rentalCanIssueInvoice = (rental: Pick<RentalDetail, 'status' | 'access'>) =>
+  (rental.access.sales_manage || rental.access.sales_all) && !['draft', 'cancelled'].includes(rental.status);
+
+/** Wypożyczenia do formularza faktury — najpierw wybranego nabywcy; `keep` — wybrane wypożyczenie zawsze na liście. */
+export async function listRentalInvoiceOptions(
+  client: SupabaseClient, filter: { organization?: string | null; contact?: string | null; keep?: string | null } = {},
+) {
+  return (await rpc<RentalInvoiceOption[] | null>(client, 'rental_invoice_options', {
+    p_organization: filter.organization || null, p_contact: filter.contact || null, p_keep: filter.keep || null,
+  }, 'Nie udało się pobrać wypożyczeń.')) || [];
+}
+
+export const loadRentalInvoicePrefill = (client: SupabaseClient, id: string, kind: RentalInvoice['kind']) =>
+  rpc<RentalInvoicePrefill>(client, 'rental_invoice_prefill', { p_rental: id, p_kind: kind }, 'Nie udało się odczytać wypożyczenia.');
+
+/** Po wystawieniu faktury: dołączenie do wypożyczenia (sprzedaż wypożyczenia albo wystawiający fakturę). */
+export const linkIssuedRentalInvoice = (client: SupabaseClient, id: string, invoiceId: string, kind: RentalInvoice['kind']) =>
+  rpc<{ rental_number: string; invoice_number: string | null; kind: RentalInvoice['kind'] }>(
+    client, 'rental_link_issued_invoice', { p_rental: id, p_invoice: invoiceId, p_kind: kind }, 'Nie udało się dołączyć faktury do wypożyczenia.');
 
 export const issueRental = (client: SupabaseClient, id: string, lines: RentalIssueLine[], person: string, note: string | null) =>
   rpc<string>(client, 'rental_issue', { p_id: id, p_lines: lines, p_person: person, p_note: note });

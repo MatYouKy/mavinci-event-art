@@ -8,6 +8,8 @@ import { colors } from '../theme';
  * strzałki mogą zostać jako dodatek. Bez dodatkowych bibliotek (PanResponder i Animated z React Native): przeciąga się za
  * uchwyt (`handle` w `renderItem`), pozostałe wiersze robią miejsce, po puszczeniu `onMove(from, to)` — element z pozycji
  * `from` trafia na pozycję `to` (jak `splice`). W czasie przeciągania `onDragChange(true)` — ekran wyłącza przewijanie.
+ * Czytnik ekranu (VoiceOver / TalkBack): uchwyt jest „regulowany” — przesunięcie palcem w górę / w dół (albo akcje
+ * „Przesuń niżej / wyżej”) przenosi element o jedno miejsce, bez strzałek na ekranie.
  */
 
 type Layout = { start: number; size: number };
@@ -77,6 +79,13 @@ export default function ReorderableList<T>({ items, keyOf, renderItem, onMove, h
       setDrag(value);
     }
   };
+  // Czytnik ekranu: o jedno miejsce dalej (`1`) albo bliżej (`-1`).
+  const step = (key: string, delta: number) => {
+    const from = latest.current.keys.indexOf(key);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= latest.current.keys.length || latest.current.disabled) return;
+    latest.current.onMove(from, to);
+  };
   const finish = () => {
     const current = latest.current.drag;
     latest.current.drag = null;
@@ -114,7 +123,13 @@ export default function ReorderableList<T>({ items, keyOf, renderItem, onMove, h
         const shift = drag ? reorderShift(index, drag.from, drag.to, activeSize + gap) : 0;
         const translate = active ? offset : shift;
         const handle = disabled ? null : (
-          <View {...responder(key).panHandlers} hitSlop={8} accessibilityLabel="Przeciągnij, żeby zmienić kolejność"
+          <View {...responder(key).panHandlers} hitSlop={8} accessible accessibilityRole="adjustable"
+            accessibilityLabel="Przeciągnij, żeby zmienić kolejność" accessibilityValue={{ text: `Pozycja ${index + 1} z ${items.length}` }}
+            accessibilityActions={[
+              { name: 'increment', label: horizontal ? 'Przesuń w prawo' : 'Przesuń niżej' },
+              { name: 'decrement', label: horizontal ? 'Przesuń w lewo' : 'Przesuń wyżej' },
+            ]}
+            onAccessibilityAction={(event) => step(key, event.nativeEvent.actionName === 'increment' ? 1 : -1)}
             style={{ padding: 6, alignItems: 'center', justifyContent: 'center' }}>
             <Feather name="menu" size={18} color={active ? colors.primary.gold : colors.text.tertiary} />
           </View>

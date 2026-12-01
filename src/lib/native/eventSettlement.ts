@@ -1,7 +1,7 @@
 import 'server-only';
 import type { NativeContext } from './auth';
 import { registerEventActions, registerEventQueries, registerEventTab } from './eventTabs';
-import { parseEventSettlement } from '@/lib/events/settlement/eventSettlement';
+import { parseEventSettlement, parseSettlementCostPresets, parseSettlementPayCost } from '@/lib/events/settlement/eventSettlement';
 
 /**
  * Zakładka „Podsumowanie” (`EventSettlementTab`): stan z `get_event_settlement` i zapisy przez te same funkcje bazy co CRM —
@@ -88,7 +88,9 @@ async function sellers(ctx: NativeContext, eventId: string, params: URLSearchPar
 /** „Dodaj fakturę kosztową”: `list_event_cost_invoice_candidates` (42501 → komunikat i ukrycie przycisku). */
 async function invoices(ctx: NativeContext, eventId: string, params: URLSearchParams) {
   const search = (params.get('search') || '').trim();
-  const { data, error } = await ctx.supabase.rpc('list_event_cost_invoice_candidates', { p_event_id: eventId, p_search: search || null, p_limit: 30 });
+  // „Pokaż więcej”: limit rośnie po 30 (baza zwraca najwyżej 300).
+  const limit = Math.min(300, Math.max(1, Math.floor(Number(params.get('limit')) || 30)));
+  const { data, error } = await ctx.supabase.rpc('list_event_cost_invoice_candidates', { p_event_id: eventId, p_search: search || null, p_limit: limit });
   if (error) {
     if (error.code === '42501') {
       return { forbidden: error.message?.trim() || 'Faktury kosztowe przypisuje osoba z dostępem do finansów tego eventu.', error: null, candidates: [] };
@@ -114,4 +116,42 @@ async function employees(ctx: NativeContext) {
   return { error: null, employees: (data || []).map((row: any) => ({ id: String(row.id), name: [row.name, row.surname].filter(Boolean).join(' ') || 'Pracownik' })) };
 }
 
-registerEventQueries('summary', { sellers, invoices, employees: (ctx) => employees(ctx) });
+/** „Nowa pozycja” → Pracownik / Pojazd: `event_settlement_cost_presets` (jak `ManualLineForm`). */
+async function costPresets(ctx: NativeContext, eventId: string) {
+  const { data, error } = await ctx.supabase.rpc('event_settlement_cost_presets', { p_event_id: eventId });
+  if (error) {
+    return {
+      error: MISSING.has(error.code ?? '')
+        ? 'Wyliczanie kosztu pracownika i pojazdu wymaga aktualizacji bazy danych.'
+        : message(error, 'Nie udało się wczytać pracowników i pojazdów.'),
+      presets: null,
+    };
+  }
+  const presets = parseSettlementCostPresets(data);
+  return presets ? { error: null, presets } : { error: 'Nie udało się wczytać pracowników i pojazdów.', presets: null };
+}
+
+/** „Nowa pozycja” → Pracownik → inna zasada: `event_settlement_pay_cost` (koszt firmy liczy baza, jak w Personelu). */
+async function payCost(ctx: NativeContext, eventId: string, params: URLSearchParams) {
+  const amount = Number((params.get('amount') || '').replace(',', '.'));
+  if (!Number.isFinite(amount) || amount <= 0) return { error: 'Podaj kwotę wynagrodzenia.', cost: null };
+  const pick = (key: string, allowed: string[], fallback: string) => {
+    const value = params.get(key) || '';
+    return allowed.includes(value) ? value : fallback;
+  };
+  const { data, error } = await ctx.supabase.rpc('event_settlement_pay_cost', {
+    p_event_id: eventId,
+    p_pay: {
+      pay_basis: pick('basis', ['hourly', 'monthly', 'fixed'], 'hourly'),
+      amount,
+      rate_basis: pick('rate', ['net', 'gross'], 'net'),
+      contract_kind: pick('contract', ['employment', 'mandate', 'other'], 'other'),
+      funding_source: pick('funding', ['company', 'dividend'], 'company'),
+    },
+  });
+  if (error) return { error: message(error, 'Nie udało się policzyć kosztu firmy.'), cost: null };
+  const cost = parseSettlementPayCost(data);
+  return cost ? { error: null, cost } : { error: 'Nie udało się policzyć kosztu firmy.', cost: null };
+}
+
+registerEventQueries('summary', { sellers, invoices, employees: (ctx) => employees(ctx), costPresets, payCost });

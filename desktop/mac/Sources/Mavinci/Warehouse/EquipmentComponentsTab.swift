@@ -38,7 +38,8 @@ private struct CompatGroup {
 @MainActor struct EquipmentComponentsTab: View {
     @ObservedObject var store: WarehouseStore
     let detail: EquipmentDetail
-    let editing: Bool
+    /// Uprawnienie do edycji składu — przyciski „Dodaj …” są w nagłówkach sekcji, edycja i usuwanie przy elementach.
+    let canEdit: Bool
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
     @State private var adding = false
@@ -47,7 +48,7 @@ private struct CompatGroup {
     @State private var shownComponent: EquipmentComponent?
     @State private var removing: ComponentEditRequest?
 
-    private func action(_ title: String, _ run: @escaping () -> Void) -> (String, () -> Void)? { editing ? (title, run) : nil }
+    private func action(_ title: String, _ run: @escaping () -> Void) -> (String, () -> Void)? { canEdit ? (title, run) : nil }
 
     private var groups: [CompatGroup] {
         var order: [String] = []
@@ -147,7 +148,7 @@ private struct CompatGroup {
             }
             Spacer(minLength: 8)
             Text("x\(c.quantity)").font(.title3.weight(.light).monospacedDigit()).foregroundStyle(theme.accent)
-            if editing { rowActions(ComponentEditRequest(component: c, compatible: nil)) }
+            if canEdit { rowActions(ComponentEditRequest(component: c, compatible: nil)) }
         }
         .padding(10)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
@@ -200,7 +201,7 @@ private struct CompatGroup {
                 if !item.notes.isEmpty { Text(item.notes).font(.caption).italic().foregroundStyle(.secondary) }
             }
             Spacer(minLength: 8)
-            if editing { rowActions(ComponentEditRequest(component: nil, compatible: item)) }
+            if canEdit { rowActions(ComponentEditRequest(component: nil, compatible: item)) }
         }
         .padding(10)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))

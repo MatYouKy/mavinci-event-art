@@ -85,7 +85,8 @@ export type RootStackParamList = {
    */
   Purchases: { employee?: string; year?: number; month?: number; requestId?: number } | undefined;
   /** Dysk → „Skanuj dokument”: zdjęcia stron → PDF w wybranym folderze Finansów (Koszty, Dokumenty spółki, umowa stała). */
-  FinanceScan: undefined;
+  /** `settlementEventId` — skan dokumentu spoza KSeF z podsumowania eventu (po zapisie powrót do przypisania). */
+  FinanceScan: { settlementEventId?: string } | undefined;
   /** Czas pracy → pracownik (administrator): wpisy, czas według zadań, historia zmian; `kind`, `offset` — okres z raportu zespołu. */
   TimeEmployee: { employeeId: string; name?: string; kind?: TimePeriodKind; offset?: number };
   /** PDF na ekranie (iOS; Android otwiera PDF w systemowej przeglądarce — `openPdf` w `lib/driveApi.ts`). */

@@ -7,12 +7,14 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { colors, spacing, borderRadius, typography } from '../theme';
 import ReorderableList from '../components/ReorderableList';
 import {
   DRIVE_SCAN_LIMITS, driveFinanceNodeId, driveMonthName, parseDriveNode, type DriveFolder, type DriveListing,
 } from '../lib/driveShared';
 import { driveErrorMessage, fetchDriveListing, uploadDriveScan } from '../lib/driveApi';
+import { offerSettlementDocument } from '../lib/settlementDocumentBridge';
 
 /*
  * Skaner dokumentów (Dysk → „Skanuj dokument”): zdjęcia stron z aparatu albo z galerii (kolejność zmienia się przeciąganiem),
@@ -20,6 +22,8 @@ import { driveErrorMessage, fetchDriveListing, uploadDriveScan } from '../lib/dr
  * dokument spoza KSeF (AI odczytuje sprzedawcę, numer, datę i kwoty; teczkę wyznacza data dokumentu), kategoria Dokumentów
  * spółki albo umowa stała. Zapisywać może osoba z poziomem „Finanse — zarządzanie” w firmie (pozostali widzą foldery bez
  * przycisku wyboru). Ostatnio wybrany folder pamięta telefon (Koszty — zawsze bieżący miesiąc).
+ * Z podsumowania eventu (`settlementEventId`, „Dodaj fakturę kosztową” → „Zeskanuj dokument spoza KSeF”): po zapisie w Kosztach
+ * powrót do eventu, gdzie nowy dokument od razu przechodzi do przypisania (`settlementDocumentBridge`).
  */
 
 type Page = { key: string; uri: string; mimeType: string; size: number };
@@ -74,6 +78,9 @@ async function sizeOf(uri: string, known?: number | null): Promise<number> {
 
 export default function FinanceScanScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<any>();
+  const route = useRoute<RouteProp<{ FinanceScan: { settlementEventId?: string } | undefined }, 'FinanceScan'>>();
+  const settlementEventId = route.params?.settlementEventId;
   const [pages, setPages] = useState<Page[]>([]);
   const [target, setTarget] = useState<Target | null>(null);
   const [title, setTitle] = useState('');
@@ -210,6 +217,13 @@ export default function FinanceScanScreen() {
         text: stage === 'pages' ? `Wysyłam stronę ${Math.min(done + 1, total)} z ${total}` : costs ? 'Składam PDF i odczytuję dane dokumentu' : 'Składam PDF i zapisuję',
         done, total,
       }));
+      // Skan z podsumowania eventu: dokument spoza KSeF wraca do przypisania w evencie.
+      const record = result.file.record;
+      if (settlementEventId && record?.type === 'external-invoice' && record.id) {
+        offerSettlementDocument(settlementEventId, record.id);
+        navigation.goBack();
+        return;
+      }
       setPages([]);
       setTitle('');
       notify(result.notice ? `Zapisano skan. ${result.notice}` : 'Zapisano skan.');
@@ -233,6 +247,12 @@ export default function FinanceScanScreen() {
           Zrób zdjęcia stron dokumentu spoza KSeF (paragon, faktura zagraniczna, polisa, uchwała, aneks…) i od razu wybierz folder
           w Finansach. Ze zdjęć powstaje jeden PDF.
         </Text>
+        {settlementEventId ? (
+          <Text style={styles.settlementHint}>
+            Skan do podsumowania eventu: zapisz go w Kosztach firmy — AI odczyta dane, a po zapisie wrócisz do eventu, gdzie dokument od razu
+            przypiszesz jako koszt.
+          </Text>
+        ) : null}
 
         <Text style={styles.heading}>STRONY</Text>
         {pages.length ? (
@@ -396,6 +416,7 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   body: { color: colors.text.primary, fontSize: typography.fontSizes.sm },
   muted: { color: colors.text.tertiary, fontSize: typography.fontSizes.xs },
+  settlementHint: { color: colors.primary.gold, fontSize: typography.fontSizes.sm, lineHeight: 19 },
   heading: {
     marginTop: spacing.md, color: colors.text.secondary, fontFamily: typography.fontFamilies.heading, fontSize: typography.fontSizes.xs,
     fontWeight: '400', letterSpacing: 0.4,

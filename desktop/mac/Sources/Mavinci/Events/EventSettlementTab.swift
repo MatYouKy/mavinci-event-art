@@ -17,6 +17,8 @@ struct Settlement: Decodable {
         var auto_included: Bool; var included: Bool; var needs_confirmation: Bool; var confirmed: Bool; var source_changed: Bool
         var previous_source_net: Double?; var auto: Bool; var auto_note: String?; var note: String?; var updated_at: String?; var updated_by_name: String?
         var editable: [String]
+        /// Wypłata gotówką z zysku — osobna pozycja „Koszt wypłaty gotówką” (CIT i dywidenda); `cash_default` — tak przewiduje oferta.
+        var cash_payout: Bool?; var cash_default: Bool?
         var id: String { key }
     }
     struct Totals: Decodable, Hashable {
@@ -84,13 +86,14 @@ enum SettlementText {
         "revenue": "Liczy się do przychodu netto.",
         "subcontractor": "Zespoły, atrakcje, podwykonawcy, na których nie mamy marży — pomniejsza podstawę prowizji sprzedawców zewnętrznych i zysk.",
         "direct_cost": "Wynajem, zakupy, transport, materiały — pomniejsza zysk (prowizja pracownika).",
-        "team": "Wynagrodzenie ekipy za ten event — pomniejsza zysk.",
+        "team": "Koszt firmy za ekipę tego eventu (czas pracy × stawka z ZUS / podatkami, akord, umowy) — pomniejsza zysk.",
         "external_commission": "Prowizja lub narzut sprzedawcy zewnętrznego — pomniejsza zysk.",
     ]
     static let sources = [
         "manual": "Dopisane ręcznie", "invoice": "Faktura sprzedaży", "offer": "Oferta (prognoza)", "cash": "Gotówka", "forecast": "Prognoza",
-        "event_cost": "Koszt eventu", "subcontractor_task": "Zlecenie podwykonawcy", "team": "Ewidencja czasu", "markup": "Narzut sprzedawcy",
-        "commission": "Prowizja wpisana ręcznie",
+        "event_cost": "Koszt eventu", "subcontractor_task": "Zlecenie podwykonawcy", "team": "Czas pracy i umowy", "markup": "Narzut sprzedawcy",
+        "commission": "Prowizja wpisana ręcznie", "vehicle": "Logistyka — paliwo", "vehicle_toll": "Logistyka — opłaty drogowe",
+        "vehicle_rental": "Logistyka — wynajem", "cash_cost": "Wypłata gotówką — CIT i dywidenda",
     ]
     static let versionActions = ["submitted": "Wysłane do zatwierdzenia", "returned": "Zwrócone do poprawy", "approved": "Zatwierdzone", "reopened": "Otwarte ponownie"]
     static let commissionStatuses = ["planned": "Prognoza", "approved": "Do wypłaty", "paid": "Wypłacona", "cancelled": "Anulowana"]
@@ -171,6 +174,78 @@ enum SettlementText {
     static func percentField(_ value: Double?) -> String {
         guard let value else { return "" }
         return (value == value.rounded() ? String(Int(value)) : String(value)).replacingOccurrences(of: ".", with: ",")
+    }
+
+    // MARK: „Gotówka z zysku” i „Nowa pozycja” — pracownik / pojazd (`eventSettlement.ts`)
+
+    static let cashLabel = "Gotówka z zysku"
+    static let cashHint = "Wypłata gotówką bez faktury ani rachunku — firma płaci ją z zysku po CIT i podatku od dywidendy. Podsumowanie doliczy pozycję „Koszt wypłaty gotówką”."
+    static let payBases: [(String, String)] = [("hourly", "Stawka godzinowa"), ("monthly", "Pensja miesięczna"), ("fixed", "Ryczałt za event")]
+    /// `SETTLEMENT_PAY_FORMS`: forma wypłaty (od niej zależy, ile kosztuje firmę wpisana kwota).
+    static let payForms: [(id: String, label: String, hint: String)] = [
+        ("cash", "Gotówka z zysku", "Wypłata gotówką bez umowy i dokumentu — firma płaci ją z zysku po CIT i podatku od dywidendy, więc koszt firmy jest wyższy niż wypłata."),
+        ("employment", "Umowa o pracę", "Koszt firmy z ZUS pracodawcy i podatkami."),
+        ("mandate", "Umowa zlecenie", "Koszt firmy z ZUS pracodawcy i podatkami."),
+        ("invoice", "Faktura / rachunek", "B2B albo umowa o dzieło — kosztem jest kwota netto z faktury (rachunku)."),
+    ]
+    /// `settlementPayAmountLabel`: „Kwota za event — wypłata gotówką na rękę (zł)”.
+    static func payAmountLabel(_ form: String, _ basis: String) -> String {
+        let base = basis == "hourly" ? "Stawka" : basis == "monthly" ? "Pensja miesięczna" : "Kwota za event"
+        let unit = basis == "hourly" ? "zł/h" : basis == "monthly" ? "zł / mies." : "zł"
+        if form == "cash" { return base + " — wypłata gotówką na rękę (" + unit + ")" }
+        if form == "invoice" { return base + " — netto z faktury / rachunku (" + unit + ")" }
+        return base + " (" + unit + ")"
+    }
+
+    /// `parseSettlementHours`: więcej niż 0, do 744, do 0,01 h.
+    static func hours(_ text: String) -> Double? {
+        let clean = text.replacingOccurrences(of: "[\\s\u{00a0}h]", with: "", options: .regularExpression).replacingOccurrences(of: ",", with: ".")
+        guard clean.range(of: "^\\d{1,3}(?:\\.\\d{1,2})?$", options: .regularExpression) != nil, let value = Double(clean), value > 0, value <= 744 else { return nil }
+        return value
+    }
+    /// `parseSettlementKm`: więcej niż 0, do 100 000, do 0,1 km.
+    static func km(_ text: String) -> Double? {
+        let clean = text.replacingOccurrences(of: "[\\s\u{00a0}]|km", with: "", options: .regularExpression).replacingOccurrences(of: ",", with: ".")
+        guard clean.range(of: "^\\d{1,6}(?:\\.\\d)?$", options: .regularExpression) != nil, let value = Double(clean), value > 0, value <= 100000 else { return nil }
+        return value
+    }
+    /// `formatSettlementQuantity`: „7,5”.
+    static func quantity(_ value: Double) -> String {
+        let rounded = (value * 100).rounded() / 100
+        return (rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)).replacingOccurrences(of: ".", with: ",")
+    }
+    /// `settlementCrewCost`: ryczałt albo koszt za godzinę × godziny, do grosza.
+    static func crewCost(hourly: Double?, fixed: Double?, hours: Double?) -> Double? {
+        if let fixed { return (fixed * 100).rounded() / 100 }
+        guard let hourly, let hours else { return nil }
+        return (hourly * hours * 100).rounded() / 100
+    }
+    /// `settlementCrewLineName`: „Ekipa: Jan Kowalski — 8 h” albo „— ryczałt”.
+    static func crewLineName(_ person: String, hours: Double?, fixed: Bool) -> String {
+        "Ekipa: " + person + " — " + (fixed || hours == nil ? "ryczałt" : quantity(hours ?? 0) + " h")
+    }
+    /// `settlementCrewLineNote`: zasada wynagrodzenia i „8 h × 47,63 zł/h = 381,04 zł”.
+    static func crewLineNote(_ summary: String, hourly: Double?, fixed: Double?, hours: Double?) -> String {
+        let total = crewCost(hourly: hourly, fixed: fixed, hours: hours)
+        var math = ""
+        if fixed != nil {
+            math = "ryczałt za event = " + pln(total)
+        } else if let hours, let hourly {
+            math = quantity(hours) + " h × " + pln(hourly) + "/h = " + pln(total)
+        }
+        return [summary, math].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    /// `settlementVehicleCost`: paliwo netto za km × km, do grosza.
+    static func vehicleCost(_ perKm: Double?, _ km: Double?) -> Double? {
+        guard let perKm, let km else { return nil }
+        return (perKm * km * 100).rounded() / 100
+    }
+    /// `settlementVehicleLineName`: „Transport: Bus (WX 1) — 120 km”.
+    static func vehicleLineName(_ vehicle: String, km: Double) -> String { "Transport: " + vehicle + " — " + quantity(km) + " km" }
+    /// `settlementVehicleLineNote`.
+    static func vehicleLineNote(_ summary: String, perKm: Double, km: Double) -> String {
+        let math = quantity(km) + " km × " + String(perKm).replacingOccurrences(of: ".", with: ",") + " zł/km = " + pln(vehicleCost(perKm, km)) + " netto"
+        return [summary, math].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -496,7 +571,7 @@ struct SettlementConfirm: Identifiable {
                 }
             }
             if s.can_edit && manualEditor == "new" {
-                SettlementManualForm(line: nil, busy: busy, save: saveManual, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
+                SettlementManualForm(store: store, eventID: eventID, line: nil, busy: busy, save: saveManual, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
             }
             ForEach(SettlementText.sections.filter { only?.contains($0.0) ?? true }, id: \.0) { section in
                 let items = s.lines.filter { section.0 == "revenue" ? $0.kind == "revenue" : ($0.kind == "cost" && $0.category == section.0) }
@@ -512,7 +587,7 @@ struct SettlementConfirm: Identifiable {
                     }
                     ForEach(items) { line in
                         if s.can_edit && manualEditor == line.key {
-                            SettlementManualForm(line: line, busy: busy, save: saveManual, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
+                            SettlementManualForm(store: store, eventID: eventID, line: line, busy: busy, save: saveManual, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
                         } else {
                             SettlementLineView(line: line, canEdit: s.can_edit, busy: busy, mutate: mutate, ask: { confirm = $0 }, editManual: { manualEditor = line.key })
                         }
@@ -794,6 +869,20 @@ struct SettlementConfirm: Identifiable {
         Task { _ = await save(["included": .bool(next)], next ? "Pozycja wliczona do podsumowania." : "Pozycja wyłączona z podsumowania.") }
     }
 
+    /// „Gotówka z zysku”: wyłączenie gotówki przewidzianej w ofercie obniża koszt (zmienia prowizje) — baza wymaga powodu.
+    private func toggleCash(_ next: Bool) {
+        if !next && !manual && (line.cash_default ?? false) {
+            ask(SettlementConfirm(title: "Wyłączyć gotówkę z zysku?", description: line.name,
+                                  body: "W ofercie ten koszt jest wypłacany gotówką z zysku. Bez tego koszt wypłaty (CIT i podatek od dywidendy) nie doliczy się, a zysk i prowizje wzrosną.",
+                                  confirmLabel: "Wyłącz gotówkę",
+                                  note: .init(label: "Powód", required: true, placeholder: "Np. operator wystawi rachunek", initial: line.note ?? "")) { note, _ in
+                await save(["cash_payout": .bool(false), "note": .string(note)], "Gotówka z zysku wyłączona.")
+            })
+            return
+        }
+        Task { _ = await save(["cash_payout": .bool(next)], next ? "Doliczono koszt wypłaty gotówką z zysku." : "Gotówka z zysku wyłączona.") }
+    }
+
     private func changeCategory(_ category: String) {
         let label = SettlementText.categories[category] ?? category
         ask(SettlementConfirm(title: "Zmienić rodzaj kosztu na „\(label)”?", description: line.name, body: SettlementText.hints[category],
@@ -807,7 +896,7 @@ struct SettlementConfirm: Identifiable {
         let meta = [line.detail, line.date.map { SettlementText.date($0) }, SettlementText.sources[line.source_type] ?? line.source_type].compactMap { $0 }.filter { !$0.isEmpty }
         let showSuggested = line.auto && line.suggested_net != nil && line.suggested_net != line.net_amount
         let showCategorySwitch = !manual && line.kind == "cost" && can("category") && ["subcontractor", "direct_cost"].contains(line.category)
-        let showControls = canEdit && (can("included") || can("net") || can("note") || can("confirm") || showCategorySwitch || (manual && can("delete")))
+        let showControls = canEdit && (can("included") || can("net") || can("note") || can("confirm") || can("cash") || showCategorySwitch || (manual && can("delete")))
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -818,6 +907,7 @@ struct SettlementConfirm: Identifiable {
                         if !line.included { tag("Wyłączone z podsumowania", Color.secondary) }
                         if line.needs_confirmation { tag("Do potwierdzenia netto", CrmTheme.rgb(0xfcd34d)) }
                         if manual && line.kind == "cost" { tag(SettlementText.categories[line.category] ?? line.category, theme.accent) }
+                        if line.cash_payout == true { tag(SettlementText.cashLabel, theme.accent).help(SettlementText.cashHint) }
                     }
                 }
                 Spacer()
@@ -865,6 +955,10 @@ struct SettlementConfirm: Identifiable {
                     .toggleStyle(.switch).controlSize(.mini).disabled(disabled)
                     .help(line.included ? "Wyłącz pozycję z podsumowania" : "Wlicz pozycję do podsumowania")
             }
+            if can("cash") {
+                Toggle(SettlementText.cashLabel, isOn: Binding(get: { line.cash_payout ?? false }, set: { toggleCash($0) }))
+                    .toggleStyle(.switch).controlSize(.mini).disabled(disabled).help(SettlementText.cashHint)
+            }
             if showCategorySwitch {
                 Picker("", selection: Binding(get: { line.category }, set: { value in if value != line.category { changeCategory(value) } })) {
                     Text(SettlementText.categories["subcontractor"] ?? "").tag("subcontractor")
@@ -895,7 +989,7 @@ struct SettlementConfirm: Identifiable {
     private func resetOverride() {
         guard let id = line.line_id else { return }
         ask(SettlementConfirm(title: "Przywrócić wartości automatyczne?", description: line.name,
-                              body: "Zmiany tej pozycji (wliczenie, rodzaj kosztu, kwota netto, potwierdzenie i notatka) zostaną usunięte — pozycja wróci do wartości z dokumentów.",
+                              body: "Zmiany tej pozycji (wliczenie, rodzaj kosztu, kwota netto, potwierdzenie, gotówka z zysku i notatka) zostaną usunięte — pozycja wróci do wartości z dokumentów.",
                               confirmLabel: "Przywróć") { _, _ in
             await mutate("line:" + line.key, "delete_event_settlement_line", ["p_line_id": .string(id)], "Przywrócono wartości automatyczne.")
         })
@@ -951,7 +1045,36 @@ struct SettlementConfirm: Identifiable {
 
 // MARK: Pozycja ręczna (`ManualLineForm`)
 
+/// „Nowa pozycja” → Pracownik / Pojazd: `event_settlement_cost_presets` przez odczyt `costPresets`.
+private struct SettlementCostPresetsReply: Decodable {
+    struct Employee: Decodable, Identifiable, Hashable {
+        var employee_id: String; var name: String; var in_crew: Bool; var source: String?; var pay_basis: String?
+        var hourly_cost: Double?; var monthly_cost: Double?; var fixed_cost: Double?; var summary: String
+        var id: String { employee_id }
+    }
+    struct Vehicle: Decodable, Identifiable, Hashable {
+        var vehicle_id: String; var name: String; var in_logistics: Bool; var logistics_net: Double?; var cost_per_km_net: Double?; var summary: String
+        var id: String { vehicle_id }
+    }
+    struct Presets: Decodable, Hashable { var month: String; var norm_hours: Double; var employees: [Employee]; var vehicles: [Vehicle] }
+    var error: String?
+    var presets: Presets?
+}
+
+/// Koszt firmy dla wpisanej zasady wynagrodzenia: `event_settlement_pay_cost` przez odczyt `payCost`.
+private struct SettlementPayCostReply: Decodable {
+    struct Cost: Decodable, Hashable {
+        var pay_basis: String; var hourly_cost: Double?; var monthly_cost: Double?; var fixed_cost: Double?; var norm_hours: Double; var month: String; var summary: String
+    }
+    var error: String?
+    var cost: Cost?
+}
+
+/// Pozycja dopisana ręcznie: rodzaj, kategoria kosztu, nazwa, netto, notatka i „Gotówka z zysku”. Nowy koszt można wyliczyć:
+/// pracownik — zasada wynagrodzenia z Personelu (albo wpisana) × godziny, koszt firmy liczy baza; pojazd — km × paliwo netto za km.
 @MainActor private struct SettlementManualForm: View {
+    @ObservedObject var store: EventCardStore
+    let eventID: String
     let line: Settlement.Line?
     let busy: String?
     let save: ([String: JSONValue], Bool) async -> Bool
@@ -964,27 +1087,78 @@ struct SettlementConfirm: Identifiable {
     @State private var name = ""
     @State private var net = ""
     @State private var note = ""
+    @State private var cash = false
     @State private var error = ""
     @State private var prepared = false
+    /// Sposób wpisania kosztu: „amount” (kwota), „crew” (pracownik), „vehicle” (pojazd).
+    @State private var mode = "amount"
+    @State private var presets: SettlementCostPresetsReply.Presets?
+    @State private var presetsError = ""
+    @State private var presetsLoading = false
+    @State private var presetsAttempt = 0
+    @State private var employeeID = ""
+    @State private var custom = false
+    @State private var basis = "monthly"
+    @State private var amount = ""
+    @State private var rateBasis = "net"
+    /// Forma wypłaty — domyślnie gotówka z zysku (wpisana kwota to wypłata na rękę, nie koszt firmy).
+    @State private var payForm = "cash"
+    @State private var hours = ""
+    @State private var payCost: SettlementPayCostReply.Cost?
+    @State private var payLoading = false
+    @State private var payError = ""
+    @State private var vehicleID = ""
+    @State private var km = ""
 
     private static let costCategories = ["subcontractor", "direct_cost", "team", "external_commission"]
+    private static let noteLimit = 2000
+
+    private var calculated: Bool { line == nil && kind == "cost" && mode != "amount" }
+    private var employee: SettlementCostPresetsReply.Employee? { presets?.employees.first { $0.employee_id == employeeID } }
+    private var vehicle: SettlementCostPresetsReply.Vehicle? { presets?.vehicles.first { $0.vehicle_id == vehicleID } }
+    private var profileCost: SettlementCostPresetsReply.Employee? {
+        guard let employee, employee.hourly_cost != nil || employee.fixed_cost != nil else { return nil }
+        return employee
+    }
+    private var useCustom: Bool { mode == "crew" && employee != nil && (custom || profileCost == nil) }
+    private var fixed: Bool { useCustom ? basis == "fixed" : profileCost?.fixed_cost != nil }
+    private var crewHourly: Double? { useCustom ? payCost?.hourly_cost : profileCost?.hourly_cost }
+    private var crewFixed: Double? { useCustom ? payCost?.fixed_cost : profileCost?.fixed_cost }
+    private var hasCrewCost: Bool { useCustom ? payCost != nil : profileCost != nil }
+    private var crewTotal: Double? {
+        hasCrewCost ? SettlementText.crewCost(hourly: crewHourly, fixed: crewFixed, hours: fixed ? nil : SettlementText.hours(hours)) : nil
+    }
+    private var vehicleTotal: Double? { vehicle.flatMap { SettlementText.vehicleCost($0.cost_per_km_net, SettlementText.km(km)) } }
+    /// Zmiana zasady wynagrodzenia — ponowne liczenie kosztu firmy (po chwili od ostatniej zmiany).
+    private var payKey: String { useCustom ? [basis, amount, rateBasis, payForm].joined(separator: "|") : "" }
+    private var contractForm: Bool { payForm == "employment" || payForm == "mandate" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(line == nil ? "Nowa pozycja" : "Edytuj pozycję dopisaną ręcznie").font(.callout.weight(.semibold))
-            Picker("Rodzaj", selection: $kind) {
-                Text("Przychód").tag("revenue")
-                Text("Koszt").tag("cost")
+            HStack(spacing: 16) {
+                Picker("Rodzaj", selection: $kind) {
+                    Text("Przychód").tag("revenue")
+                    Text("Koszt").tag("cost")
+                }
+                .pickerStyle(.segmented).frame(width: 260)
+                if kind == "cost" && line == nil {
+                    Picker("Wylicz koszt", selection: $mode) {
+                        Text("Kwota").tag("amount")
+                        Text("Pracownik").tag("crew")
+                        Text("Pojazd").tag("vehicle")
+                    }
+                    .pickerStyle(.segmented).frame(width: 330)
+                }
             }
-            .pickerStyle(.segmented).frame(width: 260)
-            if kind == "cost" {
+            if kind == "cost" && !calculated {
                 Picker("Rodzaj kosztu", selection: $category) {
                     ForEach(Self.costCategories, id: \.self) { Text(SettlementText.categories[$0] ?? $0).tag($0) }
                 }
                 .frame(width: 360)
                 Text(SettlementText.hints[category] ?? "").font(.caption).foregroundStyle(.secondary)
             }
-            if kind == "cost" && category == "external_commission" && line == nil {
+            if kind == "cost" && !calculated && category == "external_commission" && line == nil {
                 // Prowizja lub narzut zawsze dla wskazanej osoby: trafia na jej konto prowizji z rejestrem wypłat i jako koszt do
                 // podsumowania (pozycja „Prowizja: …”). Pozycja bez osoby nie ma właściciela ani wypłat — łatwo ją zapłacić dwa razy.
                 Text("Prowizję lub narzut dodaj osobie: kwota trafi na konto prowizji sprzedawcy (z rejestrem wypłat) i jako koszt do podsumowania. Narzut z oferty z narzutem jest już w podsumowaniu — nie dodawaj go drugi raz.")
@@ -1000,14 +1174,29 @@ struct SettlementConfirm: Identifiable {
                     Text("Ta pozycja nie ma osoby — nie trafia na konto prowizji ani do rejestru wypłat. Lepiej usuń ją i dodaj prowizję wskazanej osobie (Prowizja / narzut sprzedawcy → Wybierz osobę i kwotę…).")
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                TextField(kind == "revenue" ? "Np. dopłata klienta gotówką" : "Np. wynajem namiotu", text: $name).textFieldStyle(.roundedBorder)
-                TextField("Kwota netto (zł), np. 0,00", text: $net).textFieldStyle(.roundedBorder).frame(width: 220)
-                TextField("Notatka (opcjonalnie)", text: $note, axis: .vertical).lineLimit(2...4).textFieldStyle(.roundedBorder)
+                if calculated {
+                    presetsSection
+                } else {
+                    TextField(kind == "revenue" ? "Np. dopłata klienta gotówką" : "Np. wynajem namiotu", text: $name).textFieldStyle(.roundedBorder)
+                    HStack(spacing: 16) {
+                        TextField("Kwota netto (zł), np. 0,00", text: $net).textFieldStyle(.roundedBorder).frame(width: 220)
+                        if kind == "cost" {
+                            Toggle(SettlementText.cashLabel, isOn: $cash).toggleStyle(.switch).controlSize(.small).help(SettlementText.cashHint)
+                        }
+                    }
+                    if kind == "cost" && cash {
+                        Text(SettlementText.cashHint + " Nie włączaj, gdy kwota zawiera już ten koszt (np. wyliczona z wynagrodzenia „wypłata z zysku”).")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                TextField(calculated ? "Notatka (opcjonalnie — wyliczenie dopisze się samo)" : "Notatka (opcjonalnie)", text: $note, axis: .vertical)
+                    .lineLimit(2...4).textFieldStyle(.roundedBorder)
                 if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
                 HStack {
                     Spacer()
                     Button("Anuluj") { close() }.disabled(busy == "manual")
-                    Button(line == nil ? "Dodaj pozycję" : "Zapisz pozycję") { Task { await submit() } }.buttonStyle(.borderedProminent).disabled(busy != nil)
+                    Button(line == nil ? "Dodaj pozycję" : "Zapisz pozycję") { Task { await submit() } }
+                        .buttonStyle(.borderedProminent).disabled(busy != nil || (calculated && presets == nil))
                 }
             }
         }
@@ -1021,22 +1210,212 @@ struct SettlementConfirm: Identifiable {
                 name = line.name
                 net = SettlementText.moneyField(line.net_amount)
                 note = line.note ?? ""
+                cash = line.cash_payout ?? false
+            }
+        }
+        .onChange(of: kind) { _, value in if value == "revenue" { mode = "amount" } }
+        .onChange(of: mode) { _, value in
+            error = ""
+            if value == "crew" { category = "team" }
+            if value == "vehicle" { category = "direct_cost" }
+        }
+        .onChange(of: employeeID) { _, _ in custom = false; error = "" }
+        .onChange(of: vehicleID) { _, _ in error = "" }
+        // Pracownicy i pojazdy — przy pierwszym wyborze „Pracownik” / „Pojazd” (i przy „Spróbuj ponownie”).
+        .task(id: "\(calculated)|\(presetsAttempt)") {
+            guard calculated, presets == nil else { return }
+            presetsLoading = true
+            presetsError = ""
+            let reply = try? await store.tabQuery(eventID, "summary", "costPresets", as: SettlementCostPresetsReply.self)
+            presetsLoading = false
+            presets = reply?.presets
+            presetsError = reply?.presets == nil ? (reply?.error ?? "Nie udało się wczytać pracowników i pojazdów.") : ""
+        }
+        // Koszt firmy dla wpisanej zasady — liczy baza (ZUS, podatki, CIT i dywidenda jak w Personelu).
+        .task(id: payKey) {
+            payCost = nil
+            payError = ""
+            guard useCustom, let value = SettlementText.money(amount), value > 0 else { payLoading = false; return }
+            payLoading = true
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            // `settlementPayInput`: gotówka — z zysku (na rękę), umowy — netto albo brutto, faktura / rachunek — netto.
+            let params = ["basis": basis, "amount": String(value), "rate": contractForm ? rateBasis : "net", "contract": contractForm ? payForm : "other",
+                          "funding": payForm == "cash" ? "dividend" : "company"]
+            let reply = try? await store.tabQuery(eventID, "summary", "payCost", params, as: SettlementPayCostReply.self)
+            guard !Task.isCancelled else { return }
+            payLoading = false
+            payCost = reply?.cost
+            payError = reply?.cost == nil ? (reply?.error ?? "Nie udało się policzyć kosztu firmy.") : ""
+        }
+    }
+
+    @ViewBuilder private var presetsSection: some View {
+        if let presets {
+            if mode == "crew" { crewSection(presets) } else { vehicleSection(presets) }
+        } else if presetsLoading || presetsError.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(mode == "crew" ? "Wczytuję pracowników i zasady wynagrodzenia…" : "Wczytuję pojazdy i koszt paliwa…").font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            HStack {
+                Text(presetsError).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Spróbuj ponownie") { presetsAttempt += 1 }
             }
         }
     }
 
+    @ViewBuilder private func crewSection(_ presets: SettlementCostPresetsReply.Presets) -> some View {
+        Picker("Pracownik", selection: $employeeID) {
+            Text("Wybierz pracownika…").tag("")
+            ForEach(presets.employees.filter { $0.in_crew } + presets.employees.filter { !$0.in_crew }) { item in
+                Text(item.name + (item.in_crew ? " — w ekipie eventu" : "")).tag(item.employee_id)
+            }
+        }
+        .frame(width: 420)
+        if let employee {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(employee.summary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if employee.in_crew {
+                    Label("Ta osoba jest już w ekipie eventu (pozycja „Ekipa: \(employee.name)”). Dodaj tylko pracę, której tam nie ma — inaczej koszt policzy się dwa razy.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                if profileCost != nil {
+                    Toggle("Inna zasada niż w Personelu", isOn: $custom).toggleStyle(.switch).controlSize(.small)
+                        .help("Wpisz stawkę, pensję albo ryczałt tylko dla tej pozycji")
+                }
+            }
+            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        }
+        if useCustom {
+            Picker("Zasada wynagrodzenia", selection: $basis) {
+                ForEach(SettlementText.payBases, id: \.0) { Text($0.1).tag($0.0) }
+            }
+            .pickerStyle(.segmented).frame(width: 520)
+            Picker("Forma wypłaty", selection: $payForm) {
+                ForEach(SettlementText.payForms, id: \.id) { Text($0.label).tag($0.id) }
+            }
+            .pickerStyle(.segmented).frame(width: 620)
+            Text(SettlementText.payForms.first { $0.id == payForm }?.hint ?? "").font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(SettlementText.payAmountLabel(payForm, basis)).font(.caption).foregroundStyle(.secondary)
+                    TextField("Np. " + (basis == "monthly" ? "5000" : basis == "hourly" ? "35" : "600"), text: $amount).textFieldStyle(.roundedBorder).frame(width: 220)
+                }
+                if contractForm {
+                    Picker("Kwota w umowie", selection: $rateBasis) {
+                        Text("Netto (na rękę)").tag("net")
+                        Text("Brutto").tag("gross")
+                    }
+                    .frame(width: 260)
+                }
+            }
+            Group {
+                if payLoading {
+                    HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Liczę koszt firmy…") }
+                } else if !payError.isEmpty {
+                    Text(payError).foregroundStyle(.red)
+                } else if let payCost {
+                    Text(payCost.summary)
+                } else {
+                    Text("Wpisz kwotę — koszt firmy (z ZUS / podatkami albo z CIT i dywidendą) policzy się sam.").foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption).fixedSize(horizontal: false, vertical: true)
+        }
+        if employee != nil {
+            HStack(spacing: 16) {
+                if !fixed { TextField("Godziny pracy w evencie, np. 8", text: $hours).textFieldStyle(.roundedBorder).frame(width: 220) }
+                if let crewTotal {
+                    (Text("Koszt firmy w podsumowaniu: ") + Text(SettlementText.pln(crewTotal)).bold().foregroundColor(theme.accent) + Text(" · Ekipa").foregroundColor(.secondary))
+                        .font(.callout.monospacedDigit())
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func vehicleSection(_ presets: SettlementCostPresetsReply.Presets) -> some View {
+        Picker("Pojazd", selection: $vehicleID) {
+            Text("Wybierz pojazd…").tag("")
+            ForEach(presets.vehicles) { item in Text(item.name + (item.in_logistics ? " — w logistyce eventu" : "")).tag(item.vehicle_id) }
+        }
+        .frame(width: 420)
+        if let vehicle {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(vehicle.summary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if vehicle.in_logistics {
+                    Label("Pojazd jest w logistyce eventu" + (vehicle.logistics_net.map { " (" + SettlementText.pln($0) + " netto)" } ?? "")
+                          + " — paliwo, opłaty i wynajem liczą się już w pozycjach „Logistyka”. Dodaj tylko dodatkowy przejazd.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            if vehicle.cost_per_km_net != nil {
+                HStack(spacing: 16) {
+                    TextField("Kilometry, np. 120", text: $km).textFieldStyle(.roundedBorder).frame(width: 220)
+                    if let vehicleTotal {
+                        (Text("Paliwo: ") + Text(SettlementText.pln(vehicleTotal)).bold().foregroundColor(theme.accent) + Text(" netto · Koszt bezpośredni").foregroundColor(.secondary))
+                            .font(.callout.monospacedDigit())
+                    }
+                }
+            }
+        }
+    }
+
+    private func joinNote(_ auto: String) -> String {
+        String([auto, note.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "\n").prefix(Self.noteLimit))
+    }
+
     private func submit() async {
         guard busy == nil else { return }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 300 else { error = "Podaj nazwę pozycji (do 300 znaków)."; return }
-        guard let value = SettlementText.money(net) else {
-            error = "Podaj kwotę netto (nie ujemną) z dokładnością do grosza, np. 1250,00. Korektę przychodu wystawia się fakturą korygującą."
-            return
+        var trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var value = SettlementText.money(net)
+        var lineNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lineCategory = kind == "revenue" ? "revenue" : category
+        var lineCash = kind == "cost" && cash
+        if calculated && mode == "crew" {
+            guard let employee else { error = "Wybierz pracownika."; return }
+            if useCustom && payLoading { error = "Chwila — liczę koszt firmy."; return }
+            guard hasCrewCost else {
+                error = useCustom ? "Podaj zasadę wynagrodzenia i kwotę — koszt firmy policzy się sam." : "Brak kosztu firmy dla tej osoby."
+                return
+            }
+            let hoursValue = SettlementText.hours(hours)
+            if !fixed && hoursValue == nil { error = "Podaj liczbę godzin pracy w evencie (np. 8 albo 7,5)."; return }
+            guard let total = crewTotal else { error = "Nie udało się policzyć kosztu."; return }
+            trimmed = SettlementText.crewLineName(employee.name, hours: hoursValue, fixed: fixed)
+            value = total
+            lineNote = joinNote(SettlementText.crewLineNote(useCustom ? (payCost?.summary ?? "") : employee.summary, hourly: crewHourly, fixed: crewFixed, hours: hoursValue))
+            lineCategory = "team"
+            // Koszt firmy z wynagrodzenia zawiera już ZUS / podatki albo CIT i dywidendę (wypłata z zysku).
+            lineCash = false
+        } else if calculated && mode == "vehicle" {
+            guard let vehicle else { error = "Wybierz pojazd."; return }
+            guard let perKm = vehicle.cost_per_km_net else { error = "Ten pojazd nie ma kosztu paliwa za km — wybierz „Kwota” i wpisz koszt."; return }
+            guard let kmValue = SettlementText.km(km) else { error = "Podaj liczbę kilometrów (np. 120)."; return }
+            trimmed = SettlementText.vehicleLineName(vehicle.name, km: kmValue)
+            value = SettlementText.vehicleCost(perKm, kmValue)
+            lineNote = joinNote(SettlementText.vehicleLineNote(vehicle.summary, perKm: perKm, km: kmValue))
+            lineCategory = "direct_cost"
+        } else {
+            guard !trimmed.isEmpty, trimmed.count <= 300 else { error = "Podaj nazwę pozycji (do 300 znaków)."; return }
+            guard value != nil else {
+                error = "Podaj kwotę netto (nie ujemną) z dokładnością do grosza, np. 1250,00. Korektę przychodu wystawia się fakturą korygującą."
+                return
+            }
         }
+        guard let amountValue = value else { error = "Nie udało się policzyć kwoty."; return }
         error = ""
         var payload: [String: JSONValue] = [
-            "source_type": .string("manual"), "kind": .string(kind), "category": .string(kind == "revenue" ? "revenue" : category), "name": .string(trimmed),
-            "net_amount": .number(value), "included": .bool(line?.included ?? true), "note": .string(note.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "source_type": .string("manual"), "kind": .string(kind), "category": .string(lineCategory), "name": .string(String(trimmed.prefix(300))),
+            "net_amount": .number(amountValue), "included": .bool(line?.included ?? true), "note": .string(lineNote), "cash_payout": .bool(lineCash),
         ]
         if let id = line?.line_id { payload["line_id"] = .string(id) }
         if await save(payload, line != nil) { close() }
@@ -1340,13 +1719,19 @@ private struct InvoiceCandidates: Decodable {
     var candidates: [Candidate]
 }
 
+/// „Dodaj fakturę kosztową”: lista faktur działalności eventu (event marki bez NIP — wszystkich działalności), wyszukiwanie po
+/// numerze, sprzedawcy, NIP, pozycji albo kwocie, „Pokaż więcej” (po 30, do 300) i „Dokument spoza KSeF” — okno dodania
+/// dokumentu (plik, skaner, iPhone, odczyt AI, duplikaty); zapisany dokument wraca tu do przypisania.
 @MainActor private struct SettlementInvoiceSheet: View {
     @ObservedObject var store: EventCardStore
     let eventID: String
     let mutate: (String, String, [String: JSONValue], String?) async -> Bool
     let onForbidden: () -> Void
+    @EnvironmentObject private var state: Workspace
     @Environment(\.dismiss) private var dismiss
     @Environment(\.crmTheme) private var theme
+    @State private var limit = 30
+    @State private var creating: ExternalDocumentRequest?
     @State private var search = ""
     @State private var candidates: [InvoiceCandidates.Candidate] = []
     @State private var forbidden = ""
@@ -1362,19 +1747,24 @@ private struct InvoiceCandidates: Decodable {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Dodaj fakturę kosztową").font(.title3.bold())
-            Text("Faktury kosztowe marki eventu, najbliższe dacie eventu i jeszcze nie w pełni przypisane.").font(.callout).foregroundStyle(.secondary)
+            Text("Faktury kosztowe działalności eventu, najbliższe dacie eventu i jeszcze nie w pełni przypisane. Szukaj po numerze, sprzedawcy, NIP, pozycji albo kwocie.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !forbidden.isEmpty {
                 Text(forbidden).font(.callout).foregroundStyle(CrmTheme.rgb(0xfcd34d))
                 HStack { Spacer(); Button("Zamknij") { dismiss() } }
             } else if let selected { form(selected) } else { picker }
         }
-        .padding(20).frame(width: 640, height: 580, alignment: .topLeading)
-        .task(id: search) {
+        .padding(20).frame(width: 640, height: 600, alignment: .topLeading)
+        .onChange(of: search) { limit = 30 }
+        .formWindow(item: $creating, kind: .externalDocument) { request in
+            ExternalDocumentWindow(request: request, store: state.finance.bank)
+        }
+        .task(id: "\(search)|\(limit)") {
             guard selected == nil else { return }
             if !search.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
             loading = true
-            let reply = try? await store.tabQuery(eventID, "summary", "invoices", ["search": search], as: InvoiceCandidates.self)
+            let reply = try? await store.tabQuery(eventID, "summary", "invoices", ["search": search, "limit": String(limit)], as: InvoiceCandidates.self)
             guard !Task.isCancelled else { return }
             loading = false
             if let message = reply?.forbidden { forbidden = message; onForbidden(); return }
@@ -1389,7 +1779,11 @@ private struct InvoiceCandidates: Decodable {
 
     private var picker: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Numer, sprzedawca, NIP lub pozycja faktury…", text: $search).textFieldStyle(.roundedBorder)
+            TextField("Numer, sprzedawca, NIP, pozycja albo kwota…", text: $search).textFieldStyle(.roundedBorder)
+            Button { addDocument() } label: {
+                Label("Nie ma jej na liście? Dodaj dokument spoza KSeF (plik, skaner, iPhone, odczyt AI)", systemImage: "doc.badge.plus")
+            }
+            .buttonStyle(.link).font(.callout)
             if !listError.isEmpty { Text(listError).font(.callout).foregroundStyle(.red) }
             if loading && candidates.isEmpty {
                 ProgressView("Szukam faktur…")
@@ -1422,10 +1816,26 @@ private struct InvoiceCandidates: Decodable {
                         .buttonStyle(.plain)
                         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
                     }
+                    if !loading && candidates.count >= limit && limit < 300 {
+                        Button("Pokaż więcej faktur") { limit = min(300, limit + 30) }.padding(.top, 4)
+                    }
                 }
             }
             HStack { Spacer(); Button("Anuluj") { dismiss() } }
         }
+    }
+
+    /// Okno „Dodaj dokument spoza KSeF”; zapisany dokument wraca tu jako wybrana faktura (część, rodzaj kosztu, nazwa).
+    private func addDocument() {
+        creating = ExternalDocumentRequest(onSaved: { saved in
+            let gross = saved.gross ?? saved.net ?? 0
+            selected = InvoiceCandidates.Candidate(
+                source: "external", id: saved.id, number: saved.number, sellerName: saved.seller, sellerNip: saved.nip,
+                issueDate: saved.date, net: saved.net, gross: gross, firstItem: saved.label, allocated: 0, remainingGross: gross,
+                linkedToEvent: false)
+            part = ""
+            error = gross > 0 ? "" : "Dokument nie ma kwoty brutto — uzupełnij ją w Finansach, aby przypisać go do eventu."
+        })
     }
 
     private func form(_ candidate: InvoiceCandidates.Candidate) -> some View {

@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   Clock,
   Mail,
+  MessagesSquare,
   Paperclip,
   MailPlus,
   Plus,
@@ -21,25 +22,23 @@ import {
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
-import ComposeEmailModal, { type EmailReplyContext } from '@/components/crm/ComposeEmailModal';
 import { EmailThreadPicker } from '@/components/crm/inquiries/InquiryCorrespondencePanel';
-import { loadUnifiedEmailAccounts, type UnifiedEmailAccount } from '@/components/crm/UnifiedEmailComposer';
-import { dispatchCrmEmail, formatScheduledEmailDate } from '@/lib/emailScheduling';
+import EventMailComposeModal, { type EventMailCompose } from './EventMailComposeModal';
 import {
   EVENT_MAIL_SCHEDULED_LABELS,
   EVENT_MAIL_SOURCE_LABELS,
+  eventMailCountLabel,
   eventMailMatches,
+  eventMailThreadCountLabel,
+  eventMailThreads,
   excludeEventEmail,
-  linkEventEmail,
   linkEventEmailManually,
   loadEventCorrespondence,
   loadEventCorrespondenceSuggestions,
-  loadEventMailRecipient,
-  replyHeaders,
-  replySubject,
   type EventCorrespondence,
   type EventMailMessage,
   type EventMailSuggestion,
+  type EventMailThread,
 } from '@/lib/CRM/events/eventCorrespondence';
 
 const HIDE_SYSTEM_KEY = 'crm-event-mail-hide-system';
@@ -47,23 +46,15 @@ const button = 'inline-flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 t
 const dateTime = (value: string | null) => (value ? new Date(value).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', dateStyle: 'short', timeStyle: 'short' }) : '');
 const size = (bytes: number | null) => (bytes == null ? '' : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
-function toBase64(buffer: ArrayBuffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 0x8000) as unknown as number[]);
-  }
-  return btoa(binary);
-}
-
-type Compose = { mode: 'new' } | { mode: 'reply'; message: EventMailMessage };
 type Direction = 'all' | 'received' | 'sent';
 
 /**
  * Zakładka „Korespondencja” eventu: wiadomości z klientem o evencie (wysłane z eventu, odpowiedzi w wątkach, korespondencja
- * zapytania, dołączone ręcznie) razem z wiadomościami systemowymi (np. potwierdzenie realizacji) — z filtrem „Ukryj systemowe”,
- * kierunkiem i wyszukiwaniem. „Napisz do klienta” i „Odpowiedz” wysyłają od osoby wysyłającej, a wiadomość trafia do wątku
- * eventu. Prywatność skrzynek jak w Wiadomościach (`get_event_correspondence`). Na Macu: `EventCorrespondenceTab`.
+ * zapytania, dołączone ręcznie) razem z wiadomościami systemowymi (np. potwierdzenie realizacji) — pogrupowane w wątki
+ * (`eventMailThreads`: ten sam temat bez „Re:” / „Fwd:”), z filtrem „Ukryj systemowe”, kierunkiem i wyszukiwaniem.
+ * „Napisz do klienta” i „Odpowiedz” (także w Szczegółach i Plikach eventu — `EventMailComposeModal`) wysyłają od osoby
+ * wysyłającej, a wiadomość trafia do wątku eventu. Prywatność skrzynek jak w Wiadomościach (`get_event_correspondence`).
+ * Na Macu: `EventCorrespondenceTab`.
  */
 export default function EventCorrespondenceTab({ eventId }: { eventId: string }) {
   const { showSnackbar } = useSnackbar();
@@ -75,9 +66,8 @@ export default function EventCorrespondenceTab({ eventId }: { eventId: string })
   const [direction, setDirection] = useState<Direction>('all');
   const [hideSystem, setHideSystem] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const [compose, setCompose] = useState<Compose | null>(null);
-  const [accounts, setAccounts] = useState<UnifiedEmailAccount[]>([]);
-  const [recipient, setRecipient] = useState<{ eventName: string; to: string; name: string } | null>(null);
+  const [openThreads, setOpenThreads] = useState<Set<string>>(new Set());
+  const [compose, setCompose] = useState<EventMailCompose | null>(null);
   const [showPicker, setShowPicker] = useState(false);
   const [suggestions, setSuggestions] = useState<EventMailSuggestion[] | null>(null);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -108,7 +98,6 @@ export default function EventCorrespondenceTab({ eventId }: { eventId: string })
     setSuggestions(null);
     setSuggestionsOpen(false);
     void load();
-    void loadEventMailRecipient(supabase, eventId).then(setRecipient).catch(() => setRecipient(null));
   }, [eventId, load]);
 
   // Nowe odpowiedzi klienta: odświeżenie po powrocie do karty.
@@ -123,6 +112,8 @@ export default function EventCorrespondenceTab({ eventId }: { eventId: string })
     () => messages.filter((message) => eventMailMatches(message, { query, direction, hideSystem })),
     [messages, query, direction, hideSystem],
   );
+  const threads = useMemo(() => eventMailThreads(visible), [visible]);
+  const threadCount = useMemo(() => eventMailThreads(messages).length, [messages]);
   const systemCount = messages.filter((message) => message.system).length;
   const canManage = data?.canManage === true;
 
@@ -139,53 +130,24 @@ export default function EventCorrespondenceTab({ eventId }: { eventId: string })
     }
   };
 
-  const openCompose = async (next: Compose) => {
-    if (!accounts.length) {
-      try { setAccounts(await loadUnifiedEmailAccounts()); } catch { showSnackbar('Błąd podczas ładowania kont email', 'error'); return; }
-    }
-    setCompose(next);
-  };
-
-  const replyContext: EmailReplyContext | undefined = compose?.mode === 'reply'
-    ? { from: compose.message.from, to: compose.message.to, date: compose.message.at, subject: compose.message.subject, body: compose.message.body }
-    : undefined;
-
-  const send = async (draft: {
-    to: string; subject: string; bodyHtml: string; attachments?: File[]; fromAccountId?: string; cc?: string; bcc?: string; scheduledAt?: string | null;
-  }) => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) throw new Error('Brak sesji użytkownika');
-    if (!draft.fromAccountId) throw new Error('Wybierz konto pocztowe nadawcy');
-    const attachments = [];
-    for (const file of draft.attachments || []) {
-      attachments.push({ filename: file.name, content: toBase64(await file.arrayBuffer()), contentType: file.type || 'application/octet-stream' });
-    }
-    const headers = compose?.mode === 'reply' && compose.message.type === 'received' ? await replyHeaders(supabase, compose.message.id) : null;
-    const result = await dispatchCrmEmail({
-      accessToken: session.access_token,
-      functionName: 'send-email',
-      scheduledAt: draft.scheduledAt,
-      metadata: { eventId, actionUrl: `/crm/events/${eventId}?tab=correspondence` },
-      payload: {
-        emailAccountId: draft.fromAccountId,
-        to: draft.to,
-        cc: draft.cc,
-        bcc: draft.bcc,
-        subject: draft.subject,
-        body: draft.bodyHtml,
-        attachments,
-        inReplyTo: headers?.inReplyTo,
-        references: headers?.references,
-      },
+  const toggleMessage = (key: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
     });
-    await linkEventEmail(supabase, eventId, result);
-    showSnackbar(
-      result.scheduled && result.scheduledAt ? `Wiadomość zostanie wysłana ${formatScheduledEmailDate(result.scheduledAt)}` : 'Wiadomość wysłana',
-      'success',
-    );
-    if (result.warning) showSnackbar(String(result.warning), 'warning');
-    setCompose(null);
-    void load();
+
+  // Otwarcie wątku rozwija jego najnowszą wiadomość.
+  const toggleThread = (thread: EventMailThread) => {
+    const opening = !openThreads.has(thread.key);
+    setOpenThreads((current) => {
+      const next = new Set(current);
+      if (opening) next.add(thread.key);
+      else next.delete(thread.key);
+      return next;
+    });
+    if (opening) setOpen((current) => new Set(current).add(thread.last.key));
   };
 
   const toggleSuggestions = async () => {
@@ -214,23 +176,14 @@ export default function EventCorrespondenceTab({ eventId }: { eventId: string })
     <section className="space-y-4">
       <FullScreenLoader show={busy !== null} title={busy || ''} description="Czekamy na potwierdzenie serwera." />
       {compose && (
-        <ComposeEmailModal
-          isOpen
-          onClose={() => setCompose(null)}
-          onSend={send}
-          emailAccounts={accounts}
-          initialTo={compose.mode === 'reply' ? compose.message.from : recipient?.to || ''}
-          initialSubject={compose.mode === 'reply' ? replySubject(compose.message.subject) : recipient?.eventName || ''}
-          replyContext={replyContext}
-          attachmentsEventId={eventId}
-        />
+        <EventMailComposeModal eventId={eventId} compose={compose} onClose={() => setCompose(null)} onSent={() => void load()} />
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-light text-[#e5e4e2]">Korespondencja</h2>
           <p className="text-sm text-[#e5e4e2]/60">
-            {data ? `${messages.length} ${messages.length === 1 ? 'wiadomość' : 'wiadomości'}${systemCount ? ` · systemowe: ${systemCount}` : ''}` : 'Wczytywanie…'}
+            {data ? `${eventMailThreadCountLabel(threadCount)} · ${eventMailCountLabel(messages.length)}${systemCount ? ` · systemowe: ${systemCount}` : ''}` : 'Wczytywanie…'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -243,15 +196,16 @@ export default function EventCorrespondenceTab({ eventId }: { eventId: string })
             </button>
           )}
           <button type="button" className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm font-medium text-[#1c1f33] hover:bg-[#d3bb73]/90"
-            onClick={() => void openCompose({ mode: 'new' })}>
+            onClick={() => setCompose({ mode: 'new' })}>
             <MailPlus className="h-4 w-4" />Napisz do klienta
           </button>
         </div>
       </div>
 
       <p className="text-xs text-[#e5e4e2]/50">
-        Wiadomości wysłane z eventu (agenda, kalkulacja, umowa, oferta i faktura eventu), odpowiedzi klienta w tych wątkach,
-        korespondencja zapytania i wiadomości dołączone ręcznie. Widzisz wiadomości ze swoich skrzynek oraz wiadomości systemowe o evencie.
+        Wątki z klientem o evencie: wiadomości wysłane z eventu (agenda, kalkulacja, umowa, oferta i faktura eventu, „Napisz
+        wiadomość” w Szczegółach, „Wyślij e-mailem” w Plikach), odpowiedzi klienta, korespondencja zapytania i wiadomości dołączone
+        ręcznie. Widzisz wiadomości ze swoich skrzynek oraz wiadomości systemowe o evencie.
       </p>
 
       {showPicker && canManage && (
@@ -308,60 +262,108 @@ export default function EventCorrespondenceTab({ eventId }: { eventId: string })
           {messages.length ? 'Żadna wiadomość nie pasuje do filtrów.' : 'Brak wiadomości o tym evencie w Twoich skrzynkach. Wiadomości wysłane z eventu i odpowiedzi klienta pojawią się tutaj.'}
         </div>
       ) : (
-        <ul className="space-y-2">
-          {visible.map((message) => {
-            const expanded = open.has(message.key);
-            const incoming = message.type === 'received';
+        <ul className="space-y-3">
+          {threads.map((thread) => {
+            const threadOpen = openThreads.has(thread.key);
+            const last = thread.last;
             return (
-              <li key={message.key} className={`rounded-xl border p-4 ${message.system ? 'border-white/5 bg-white/[0.02]' : 'border-[#d3bb73]/15 bg-[#1c1f33]'}`}>
-                <button type="button" className="flex w-full items-start gap-3 text-left" aria-expanded={expanded}
-                  onClick={() => setOpen((current) => { const next = new Set(current); if (next.has(message.key)) next.delete(message.key); else next.add(message.key); return next; })}>
-                  {incoming
-                    ? <ArrowDownLeft className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" aria-label="Odebrana" />
-                    : <ArrowUpRight className="mt-0.5 h-4 w-4 shrink-0 text-[#d3bb73]" aria-label="Wysłana" />}
+              <li key={thread.key} className={`rounded-xl border ${thread.system ? 'border-white/5 bg-white/[0.02]' : 'border-[#d3bb73]/15 bg-[#1c1f33]'}`}>
+                <button type="button" className="flex w-full items-start gap-3 p-4 text-left" aria-expanded={threadOpen} onClick={() => toggleThread(thread)}>
+                  <MessagesSquare className="mt-0.5 h-4 w-4 shrink-0 text-[#d3bb73]" aria-hidden />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                      <p className="min-w-0 truncate font-medium text-[#e5e4e2]">{message.subject || '(bez tematu)'}</p>
-                      <span className="shrink-0 text-xs text-[#e5e4e2]/50">{dateTime(message.at)}</span>
+                      <p className="min-w-0 truncate font-medium text-[#e5e4e2]">{thread.subject}</p>
+                      <span className="shrink-0 text-xs text-[#e5e4e2]/50">{dateTime(last.at)}</span>
                     </div>
-                    <p className="truncate text-xs text-[#e5e4e2]/55">{incoming ? `Od: ${message.from}` : `Do: ${message.to}`}{!incoming && message.from ? ` · z ${message.from}` : ''}</p>
+                    <p className="truncate text-xs text-[#e5e4e2]/55">
+                      {last.type === 'received' ? `Ostatnia od: ${last.from}` : `Ostatnia do: ${last.to}`}
+                    </p>
                     <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
-                      <span className="rounded-full bg-white/5 px-2 py-0.5 text-[#e5e4e2]/60">{EVENT_MAIL_SOURCE_LABELS[message.source]}</span>
-                      {message.system && <span className="inline-flex items-center gap-1 rounded-full bg-sky-400/10 px-2 py-0.5 text-sky-200"><ShieldCheck className="h-3 w-3" aria-hidden />Systemowa</span>}
-                      {message.attachments.length > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-[#e5e4e2]/60"><Paperclip className="h-3 w-3" aria-hidden />{message.attachments.length}</span>}
+                      <span className="rounded-full bg-[#d3bb73]/10 px-2 py-0.5 text-[#d3bb73]">{eventMailCountLabel(thread.messages.length)}</span>
+                      {thread.received > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/10 px-2 py-0.5 text-emerald-200">
+                          <ArrowDownLeft className="h-3 w-3" aria-hidden />odebrane: {thread.received}
+                        </span>
+                      )}
+                      {thread.sent > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-[#e5e4e2]/60">
+                          <ArrowUpRight className="h-3 w-3" aria-hidden />wysłane: {thread.sent}
+                        </span>
+                      )}
+                      {thread.system && <span className="inline-flex items-center gap-1 rounded-full bg-sky-400/10 px-2 py-0.5 text-sky-200"><ShieldCheck className="h-3 w-3" aria-hidden />Systemowe</span>}
+                      {thread.attachments > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-[#e5e4e2]/60"><Paperclip className="h-3 w-3" aria-hidden />{thread.attachments}</span>}
                     </div>
-                    {!expanded && message.body && <p className="mt-2 line-clamp-2 text-sm text-[#e5e4e2]/60">{message.body}</p>}
+                    {!threadOpen && last.body && <p className="mt-2 line-clamp-2 text-sm text-[#e5e4e2]/60">{last.body}</p>}
                   </div>
                 </button>
-                {expanded && (
-                  <div className="mt-3 space-y-3 border-t border-white/5 pt-3">
-                    <p className="break-words text-xs text-[#e5e4e2]/50">{message.from} → {message.to}</p>
-                    <div className="max-h-[28rem] overflow-y-auto whitespace-pre-wrap break-words text-sm text-[#e5e4e2]/80">{message.body || 'Brak treści wiadomości.'}</div>
-                    {message.attachments.length > 0 && (
-                      <ul className="flex flex-wrap gap-2">
-                        {message.attachments.map((attachment) => (
-                          <li key={attachment.id} className="inline-flex items-center gap-1.5 rounded-lg bg-white/5 px-2.5 py-1 text-xs text-[#e5e4e2]/70">
-                            <Paperclip className="h-3 w-3" aria-hidden />{attachment.filename}{attachment.size ? ` · ${size(attachment.size)}` : ''}
+                {threadOpen && (
+                  <div className="space-y-2 border-t border-white/5 p-3">
+                    <ul className="space-y-2">
+                      {thread.messages.map((message) => {
+                        const expanded = open.has(message.key);
+                        const incoming = message.type === 'received';
+                        return (
+                          <li key={message.key} className={`rounded-lg p-3 ${incoming ? 'bg-emerald-400/[0.04]' : 'bg-black/15'}`}>
+                            <button type="button" className="flex w-full items-start gap-3 text-left" aria-expanded={expanded} onClick={() => toggleMessage(message.key)}>
+                              {incoming
+                                ? <ArrowDownLeft className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" aria-label="Odebrana" />
+                                : <ArrowUpRight className="mt-0.5 h-4 w-4 shrink-0 text-[#d3bb73]" aria-label="Wysłana" />}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                                  <p className="min-w-0 truncate text-sm text-[#e5e4e2]">{incoming ? message.from : `Do: ${message.to}`}</p>
+                                  <span className="shrink-0 text-xs text-[#e5e4e2]/50">{dateTime(message.at)}</span>
+                                </div>
+                                <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                                  <span className="rounded-full bg-white/5 px-2 py-0.5 text-[#e5e4e2]/60">{EVENT_MAIL_SOURCE_LABELS[message.source]}</span>
+                                  {message.system && <span className="inline-flex items-center gap-1 rounded-full bg-sky-400/10 px-2 py-0.5 text-sky-200"><ShieldCheck className="h-3 w-3" aria-hidden />Systemowa</span>}
+                                  {message.attachments.length > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-[#e5e4e2]/60"><Paperclip className="h-3 w-3" aria-hidden />{message.attachments.length}</span>}
+                                </div>
+                                {!expanded && message.body && <p className="mt-1.5 line-clamp-2 text-sm text-[#e5e4e2]/60">{message.body}</p>}
+                              </div>
+                            </button>
+                            {expanded && (
+                              <div className="mt-3 space-y-3 border-t border-white/5 pt-3">
+                                <p className="break-words text-xs text-[#e5e4e2]/50">{message.subject || '(bez tematu)'} · {message.from} → {message.to}</p>
+                                <div className="max-h-[28rem] overflow-y-auto whitespace-pre-wrap break-words text-sm text-[#e5e4e2]/80">{message.body || 'Brak treści wiadomości.'}</div>
+                                {message.attachments.length > 0 && (
+                                  <ul className="flex flex-wrap gap-2">
+                                    {message.attachments.map((attachment) => (
+                                      <li key={attachment.id} className="inline-flex items-center gap-1.5 rounded-lg bg-white/5 px-2.5 py-1 text-xs text-[#e5e4e2]/70">
+                                        <Paperclip className="h-3 w-3" aria-hidden />{attachment.filename}{attachment.size ? ` · ${size(attachment.size)}` : ''}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                                <div className="flex flex-wrap gap-2">
+                                  {message.accessible && incoming && (
+                                    <button type="button" className={button} onClick={() => setCompose({ mode: 'reply', message })}><Reply className="h-4 w-4" />Odpowiedz</button>
+                                  )}
+                                  {message.accessible && (
+                                    <Link className={button} href={`/crm/messages/${message.id}?type=${message.type}`}><Mail className="h-4 w-4" />Otwórz w Wiadomościach</Link>
+                                  )}
+                                  {canManage && (
+                                    <button type="button" className={button} disabled={busy !== null}
+                                      onClick={() => void run('Wykluczanie wiadomości', () => excludeEventEmail(supabase, eventId, message.type, message.id, true), 'Wiadomość wykluczona z korespondencji eventu')}>
+                                      <X className="h-4 w-4" />Wyklucz z eventu
+                                    </button>
+                                  )}
+                                </div>
+                                {!message.accessible && (
+                                  <p className="text-xs text-[#e5e4e2]/40">Wiadomość ze skrzynki, do której nie masz dostępu — widoczna tutaj jako wiadomość systemowa o evencie.</p>
+                                )}
+                              </div>
+                            )}
                           </li>
-                        ))}
-                      </ul>
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      {message.accessible && incoming && (
-                        <button type="button" className={button} onClick={() => void openCompose({ mode: 'reply', message })}><Reply className="h-4 w-4" />Odpowiedz</button>
-                      )}
-                      {message.accessible && (
-                        <Link className={button} href={`/crm/messages/${message.id}?type=${message.type}`}><Mail className="h-4 w-4" />Otwórz w Wiadomościach</Link>
-                      )}
-                      {canManage && (
-                        <button type="button" className={button} disabled={busy !== null}
-                          onClick={() => void run('Wykluczanie wiadomości', () => excludeEventEmail(supabase, eventId, message.type, message.id, true), 'Wiadomość wykluczona z korespondencji eventu')}>
-                          <X className="h-4 w-4" />Wyklucz z eventu
+                        );
+                      })}
+                    </ul>
+                    {thread.replyTo && (
+                      <div className="flex justify-end">
+                        <button type="button" onClick={() => setCompose({ mode: 'reply', message: thread.replyTo as EventMailMessage })}
+                          className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm font-medium text-[#1c1f33] hover:bg-[#d3bb73]/90">
+                          <Reply className="h-4 w-4" />Odpowiedz w wątku
                         </button>
-                      )}
-                    </div>
-                    {!message.accessible && (
-                      <p className="text-xs text-[#e5e4e2]/40">Wiadomość ze skrzynki, do której nie masz dostępu — widoczna tutaj jako wiadomość systemowa o evencie.</p>
+                      </div>
                     )}
                   </div>
                 )}

@@ -9,6 +9,8 @@ import AppKit
     @ObservedObject var store: EventCardStore
     let eventID: String
     let page: EventCardPage
+    /// Przejście do zakładki karty (np. „Korespondencja eventu” w Akcjach).
+    var navigate: ((String) -> Void)? = nil
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
     @State private var editingDates = false
@@ -75,7 +77,7 @@ import AppKit
 
     @ViewBuilder private var right: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if flags?.showDetailsAction == true { EventDetailsActionCard(store: store, eventID: eventID, page: page) }
+            if flags?.showDetailsAction == true { EventDetailsActionCard(store: store, eventID: eventID, page: page, navigate: navigate) }
             if flags?.canViewValues == true { budget }
         }
     }

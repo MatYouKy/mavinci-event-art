@@ -14,6 +14,8 @@ import {
   Play,
   Printer,
   Mail,
+  MailPlus,
+  MessagesSquare,
   X,
   CircleDollarSign,
 } from 'lucide-react';
@@ -28,6 +30,7 @@ import { EventCategoryRow } from '@/lib/CRM/events/eventsData.server';
 import { EVENT_STATUS_BADGE_CLASSES } from '@/components/crm/events/eventStatusPalette';
 import EventAcceptanceConfirmationPreview, { useEventAcceptanceConfirmationPreview } from '@/components/crm/events/EventAcceptanceConfirmationPreview';
 import { sendEventAcceptanceConfirmation } from '@/lib/CRM/events/eventAcceptanceConfirmation';
+import EventMailComposeModal from '@/components/crm/events/correspondence/EventMailComposeModal';
 
 export const eventStatusLabels: Record<EventStatus, string> = {
   inquiry: 'Zapytanie',
@@ -103,6 +106,9 @@ interface EventDetailsActionProps {
   offersCount?: number;
   contact?: ContactInfo | null;
   organization?: OrganizationInfo | null;
+  /** Zakładka „Korespondencja” jest dostępna — „Napisz wiadomość o evencie” (wątek w Korespondencji). */
+  canMailEvent?: boolean;
+  onOpenCorrespondence?: () => void;
 }
 
 export default function EventDetailsAction({
@@ -113,6 +119,8 @@ export default function EventDetailsAction({
   offersCount = 0,
   contact,
   organization,
+  canMailEvent = false,
+  onOpenCorrespondence,
 }: EventDetailsActionProps) {
   const router = useRouter();
   const { showSnackbar } = useSnackbar();
@@ -126,6 +134,7 @@ export default function EventDetailsAction({
   const [draftStatus, setDraftStatus] = useState<EventStatus>(event?.status as EventStatus);
   const [savingStatus, setSavingStatus] = useState(false);
   const [showSendConfirmation, setShowSendConfirmation] = useState(false);
+  const [composingMail, setComposingMail] = useState(false);
   const [sendingConfirmationEmail, setSendingConfirmationEmail] = useState(false);
   const sendingConfirmationRef = useRef(false);
   const [confirmationDelivery, setConfirmationDelivery] = useState<{ recipient: string; sentAt: string } | null>(null);
@@ -641,6 +650,23 @@ export default function EventDetailsAction({
           </div>
         )}
 
+        {canMailEvent && (
+          <div className="space-y-1.5">
+            <button type="button" onClick={() => setComposingMail(true)}
+              className="flex w-full items-center gap-2 rounded-lg bg-[#d3bb73]/10 px-3 py-2 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20">
+              <MailPlus className="h-4 w-4" />
+              Napisz wiadomość o evencie
+            </button>
+            {onOpenCorrespondence && (
+              <button type="button" onClick={onOpenCorrespondence}
+                className="inline-flex items-center gap-1.5 text-xs text-[#d3bb73]/80 hover:text-[#d3bb73] hover:underline">
+                <MessagesSquare className="h-3.5 w-3.5" />
+                Korespondencja eventu — wątki z klientem
+              </button>
+            )}
+          </div>
+        )}
+
         {!isReadyForLive && agenda && (
           <button
             onClick={handleShowPdf}
@@ -667,6 +693,10 @@ export default function EventDetailsAction({
           </button>
         )}
       </div>
+
+      {composingMail && (
+        <EventMailComposeModal eventId={event.id} compose={{ mode: 'new' }} onClose={() => setComposingMail(false)} />
+      )}
 
       {showSendConfirmation && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

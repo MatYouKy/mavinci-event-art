@@ -71,7 +71,8 @@ export function InvoiceFormModal({
   sellerOptions: SavedSellerOption[];
   lockedCompanyId?: string;
   onClose: () => void;
-  onSaved: () => void;
+  /** `id` — zapisany dokument (np. podsumowanie eventu przypisuje nowy dokument jako koszt). */
+  onSaved: (id?: string) => void;
 }) {
   const { showSnackbar } = useSnackbar();
   const [saving, setSaving] = useState(false);
@@ -338,12 +339,17 @@ export function InvoiceFormModal({
     };
 
     let result;
+    let savedId: string | undefined = invoice?.id;
 
     if (invoice) {
       const query = supabase.from('external_invoices').update(payload).eq('id', invoice.id);
       result = lockedCompanyId ? await query.eq('my_company_id', lockedCompanyId) : await query;
     } else {
-      result = await supabase.from('external_invoices').insert(payload);
+      // Bez `.single()`: brak prawa odczytu nie może zamienić udanego zapisu w błąd (identyfikator jest wtedy pusty).
+      const inserted = await supabase.from('external_invoices').insert(payload).select('id');
+      result = inserted;
+      const row = Array.isArray(inserted.data) ? inserted.data[0] as { id?: unknown } | undefined : undefined;
+      savedId = typeof row?.id === 'string' ? row.id : undefined;
     }
 
     const { error } = result;
@@ -362,7 +368,7 @@ export function InvoiceFormModal({
       invoice ? 'Dokument został zaktualizowany' : 'Dokument został dodany',
       'success'
     );
-    onSaved();
+    onSaved(savedId);
   };
 
   useEffect(() => {

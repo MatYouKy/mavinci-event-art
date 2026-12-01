@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Image, Linking, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions,
+  ActivityIndicator, Alert, Image, Linking, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
@@ -8,6 +8,8 @@ import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-
 import { NoticeScope, Segmented, SelectList, Sheet, SmallButton, kit, useNotice } from '../components/Inquiries/InquiryKit';
 import { OfferAssumptionsEditor } from '../components/Offers/OfferAssumptionsEditor';
 import { OfferResultPanel } from '../components/Offers/OfferResultPanel';
+import ReorderableList from '../components/ReorderableList';
+import { useContentWidth } from '../hooks/useTabletLayout';
 import { openPdf } from '../lib/driveApi';
 import {
   MANUAL_OFFER_STATUSES, deleteOffer, deleteOfferItem, money, offerDay, offerDayTime, offerDetail, offerStatus, reorderOfferItems, saveOfferDiscount,
@@ -20,9 +22,10 @@ import { colors, glow, shade, spacing, tone, typography, withAlpha } from '../th
  * Strona oferty w telefonie i na tablecie — 1:1 ze stroną oferty w CRM (`/crm/offers/[id]`) i na Macu (`OfferPageView`):
  * nagłówek (numer, źródło, tytuł, status), dokument (PDF, akceptacja rabatu, wysyłka e-mailem z „Redaguj AI”), informacje
  * podstawowe (klient i kontakt, event, termin, miejsce, liczba osób, wycena, okładka, notatki), założenia eventu (trzy karty
- * do PDF i cel z „Zaproponuj z AI”), pozycje z dodatkami, podsumowanie (netto, brutto, VAT, rabaty), kontekst zapytania,
- * historia zmian, zmiana statusu i usuwanie. Pozycje: dodawanie i edycja (`OfferItem`), usuwanie, kolejność; rabat całej oferty
- * (kwota, procent albo cena docelowa) i sposób pokazania rabatu w PDF. Na tablecie dwie kolumny jak na Macu. Po kreatorze (`created`) PDF generuje się
+ * do PDF jedna pod drugą i cel z „Zaproponuj z AI”), pozycje z dodatkami, podsumowanie (netto, brutto, VAT, rabaty), kontekst
+ * zapytania, historia zmian, zmiana statusu i usuwanie. Pozycje: dodawanie i edycja (`OfferItem`), usuwanie, kolejność —
+ * przeciąganie za uchwyt ≡ (`ReorderableList`); rabat całej oferty (kwota, procent albo cena docelowa) i sposób pokazania rabatu
+ * w PDF. Na tablecie dwie kolumny 6 : 4 (szerokość treści bez paska menu). Po kreatorze (`created`) PDF generuje się
  * od razu; „Wyślij ofertę” z karty eventu (`send`) otwiera okno wysyłki. Serwer: `/bridge/native/v1/offers` (`lib/offersApi.ts`).
  */
 
@@ -32,8 +35,9 @@ export default function OfferScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<RouteProp<{ Offer: OfferRouteParams }, 'Offer'>>();
   const { offerId, created = false, message, notReady = 0, send = false } = route.params;
-  const { width } = useWindowDimensions();
-  const wide = width >= 900;
+  // Dwie kolumny 6 : 4 od szerokości treści (bez stałego paska menu tabletu w poziomie): iPad mini w poziomie — tak,
+  // iPad w pionie (do 834 pkt) — jedna kolumna.
+  const wide = useContentWidth() >= 850;
   const notice = useNotice();
   const [detail, setDetail] = useState<OfferDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +47,7 @@ export default function OfferScreen() {
   const [assumptions, setAssumptions] = useState<'edit' | 'ai' | null>(null);
   const [allHistory, setAllHistory] = useState(false);
   const [openItems, setOpenItems] = useState<Record<string, boolean>>({});
+  const [dragging, setDragging] = useState(false);
   const version = useRef(0);
 
   const load = useCallback(async (pull = false) => {
@@ -234,9 +239,9 @@ export default function OfferScreen() {
         ) : null}
       </View>
       {detail.assumptions.items.length ? (
-        <View style={[styles.assumptions, wide && styles.assumptionsRow]}>
+        <View style={styles.assumptions}>
           {detail.assumptions.items.map((item, index) => (
-            <View key={`${item.key}-${index}`} style={[styles.assumption, wide && styles.flex]}>
+            <View key={`${item.key}-${index}`} style={styles.assumption}>
               <View style={styles.assumptionBadge}><Text style={styles.assumptionBadgeText}>{item.badge}</Text></View>
               <Text style={styles.value}>{item.label}</Text>
               {item.detail ? <Text style={styles.muted}>{item.detail}</Text> : null}
@@ -255,11 +260,12 @@ export default function OfferScreen() {
     </View>
   );
 
-  const itemRow = (item: OfferItemView, index: number) => {
+  const itemRow = (item: OfferItemView, handle: React.ReactNode) => {
     const open = openItems[item.id] === true;
     return (
-      <View key={item.id} style={styles.item}>
+      <View style={styles.item}>
         <View style={styles.itemHead}>
+          {handle}
           {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.thumb} resizeMode="cover" /> : (
             <View style={[styles.thumb, styles.thumbEmpty]}><Feather name="package" size={20} color={colors.text.tertiary} /></View>
           )}
@@ -295,14 +301,6 @@ export default function OfferScreen() {
         ) : null}
         {canEdit ? (
           <View style={styles.itemActions}>
-            <TouchableOpacity onPress={() => void move(index, -1)} disabled={index === 0} style={[styles.iconButton, index === 0 && styles.disabled]}
-              accessibilityRole="button" accessibilityLabel={`Przesuń wyżej: ${item.name}`}>
-              <Feather name="arrow-up" size={18} color={colors.primary.gold} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => void move(index, 1)} disabled={index === detail.items.length - 1}
-              style={[styles.iconButton, index === detail.items.length - 1 && styles.disabled]} accessibilityRole="button" accessibilityLabel={`Przesuń niżej: ${item.name}`}>
-              <Feather name="arrow-down" size={18} color={colors.primary.gold} />
-            </TouchableOpacity>
             <View style={styles.flex} />
             <SmallButton label="Edytuj" icon="edit-2" onPress={() => navigation.navigate('OfferItem', { offerId, itemId: item.id })} />
             <SmallButton label="Usuń" icon="trash-2" danger onPress={() => removeItem(item)} />
@@ -312,14 +310,19 @@ export default function OfferScreen() {
     );
   };
 
-  /** Zmiana kolejności pozycji (strzałki; serwer sprawdza, że nikt w międzyczasie jej nie zmienił). */
-  const move = async (index: number, delta: number) => {
+  /**
+   * Przeciągnięcie pozycji za uchwyt ≡ z miejsca `from` na `to`: lista od razu w nowej kolejności, zapis
+   * `reorder_offer_items` (serwer sprawdza, że nikt w międzyczasie nie zmienił kolejności); błąd — oferta od nowa z serwera.
+   */
+  const moveItem = async (from: number, to: number) => {
     const ids = detail.items.map((item) => item.id);
-    const target = index + delta;
-    if (target < 0 || target >= ids.length) return;
-    const next = [...ids];
-    [next[index], next[target]] = [next[target], next[index]];
-    const reply = await notice.run('Zmieniam kolejność…', () => reorderOfferItems(offerId, next, ids));
+    if (from === to || from < 0 || to < 0 || from >= ids.length || to >= ids.length) return;
+    const items = [...detail.items];
+    const [moved] = items.splice(from, 1);
+    items.splice(to, 0, moved);
+    version.current += 1;
+    setDetail({ ...detail, items });
+    const reply = await notice.run('Zmieniam kolejność…', () => reorderOfferItems(offerId, items.map((item) => item.id), ids), 'Kolejność pozycji zapisana');
     if (reply) applyDetail(reply);
     else void load();
   };
@@ -355,7 +358,12 @@ export default function OfferScreen() {
         <Text style={[styles.section, styles.flex]}>Pozycje oferty ({detail.items.length})</Text>
         {canEdit ? <SmallButton label="Dodaj pozycję" icon="plus" primary onPress={() => navigation.navigate('OfferItem', { offerId })} /> : null}
       </View>
-      {detail.items.length ? detail.items.map(itemRow) : <Text style={styles.muted}>Brak pozycji.{canEdit ? ' Dodaj pierwszą pozycję z katalogu.' : ''}</Text>}
+      {canEdit && detail.items.length > 1 ? <Text style={styles.hint}>Kolejność zmienisz, przeciągając pozycję za uchwyt ≡.</Text> : null}
+      {detail.items.length ? (
+        <ReorderableList items={detail.items} keyOf={(item) => item.id} onMove={(from, to) => void moveItem(from, to)}
+          disabled={!canEdit || detail.items.length < 2} onDragChange={setDragging}
+          renderItem={(item, _, handle) => itemRow(item, handle)} />
+      ) : <Text style={styles.muted}>Brak pozycji.{canEdit ? ' Dodaj pierwszą pozycję z katalogu.' : ''}</Text>}
       {canEdit ? <Text style={styles.hint}>Wymagania techniczne, pakiety oferty, logistyka i propozycje dodatkowe — „Otwórz w CRM”.</Text> : null}
     </View>
   );
@@ -445,7 +453,7 @@ export default function OfferScreen() {
 
   return (
     <View style={styles.screen}>
-      <ScrollView contentContainerStyle={[styles.content, wide && styles.contentWide]} keyboardShouldPersistTaps="handled"
+      <ScrollView contentContainerStyle={[styles.content, wide && styles.contentWide]} keyboardShouldPersistTaps="handled" scrollEnabled={!dragging}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary.gold} />}>
         {header}
         {createdCard}
@@ -499,8 +507,9 @@ const styles = StyleSheet.create({
   content: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
   contentWide: { paddingHorizontal: spacing.xl },
   columns: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
-  mainColumn: { flex: 3, gap: spacing.md },
-  sideColumn: { flex: 2, gap: spacing.md, minWidth: 340 },
+  // Lewa kolumna (założenia, pozycje, historia) : prawa (dokument, informacje, podsumowanie) = 6 : 4.
+  mainColumn: { flex: 6, gap: spacing.md, minWidth: 0 },
+  sideColumn: { flex: 4, gap: spacing.md, minWidth: 0 },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: 14, backgroundColor: colors.background.tertiary, borderWidth: 1, borderColor: colors.border.default },
   successCard: { borderColor: withAlpha(colors.status.success, 0.5), backgroundColor: withAlpha(colors.status.success, 0.08) },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
@@ -524,7 +533,6 @@ const styles = StyleSheet.create({
   infoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 4 },
   infoIcon: { marginTop: 2 },
   assumptions: { gap: spacing.sm },
-  assumptionsRow: { flexDirection: 'row', alignItems: 'stretch' },
   assumption: { gap: 4, padding: spacing.sm, borderRadius: 12, backgroundColor: shade(0.18), borderWidth: 1, borderColor: glow(0.06) },
   assumptionBadge: { alignSelf: 'flex-start', minWidth: 44, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, backgroundColor: colors.secondary.burgundy },
   assumptionBadgeText: { color: '#ffffff', fontSize: 15, fontWeight: '700', textAlign: 'center' },
@@ -543,8 +551,6 @@ const styles = StyleSheet.create({
   divider: { height: 1, backgroundColor: colors.border.default, marginVertical: 4 },
   historyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   itemActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
-  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, borderWidth: 1, borderColor: glow(0.12) },
-  disabled: { opacity: 0.35 },
   discount: { gap: spacing.sm, padding: spacing.sm, borderRadius: 12, backgroundColor: shade(0.15) },
   historyDot: { width: 8, height: 8, borderRadius: 4, marginTop: 6, backgroundColor: withAlpha(colors.primary.gold, 0.6) },
 });

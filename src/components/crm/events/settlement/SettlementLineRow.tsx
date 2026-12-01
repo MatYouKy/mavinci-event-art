@@ -2,6 +2,8 @@
 import { useState, type FormEvent } from 'react';
 import { Check, Loader2, Pencil, RotateCcw, StickyNote, Trash2 } from 'lucide-react';
 import {
+  SETTLEMENT_CASH_HINT,
+  SETTLEMENT_CASH_LABEL,
   SETTLEMENT_CATEGORY_HINTS,
   SETTLEMENT_CATEGORY_LABELS,
   SETTLEMENT_SOURCE_LABELS,
@@ -138,6 +140,31 @@ export default function SettlementLineRow({
       note => save({ category, note }, `Rodzaj kosztu: ${SETTLEMENT_CATEGORY_LABELS[category].toLowerCase()}.`),
     );
 
+  // „Gotówka z zysku”: osobna pozycja „Koszt wypłaty gotówką” (CIT i dywidenda). Wyłączenie gotówki, którą przewiduje oferta,
+  // obniża koszt (zmienia prowizje) — baza wymaga powodu.
+  const toggleCash = (next: boolean) => {
+    if (!next && !manual && line.cash_default) {
+      askConfirm(
+        {
+          key: `cash:${line.key}`,
+          title: 'Wyłączyć gotówkę z zysku?',
+          description: line.name,
+          body: (
+            <p className="text-sm text-[#e5e4e2]/70">
+              W ofercie ten koszt jest wypłacany gotówką z zysku. Bez tego koszt wypłaty (CIT i podatek od dywidendy) nie doliczy się,
+              a zysk i prowizje wzrosną.
+            </p>
+          ),
+          confirmLabel: 'Wyłącz gotówkę',
+          note: { label: 'Powód', required: true, initial: line.note ?? '', placeholder: 'Np. operator wystawi rachunek' },
+        },
+        note => save({ cash_payout: false, note }, 'Gotówka z zysku wyłączona.'),
+      );
+      return;
+    }
+    void save({ cash_payout: next }, next ? 'Doliczono koszt wypłaty gotówką z zysku.' : 'Gotówka z zysku wyłączona.');
+  };
+
   const startNet = () => {
     setNetText(moneyInputValue(line.net_amount));
     setNetReason(line.note ?? '');
@@ -172,8 +199,8 @@ export default function SettlementLineRow({
         description: line.name,
         body: (
           <p className="text-sm text-[#e5e4e2]/70">
-            Zmiany tej pozycji (wliczenie, rodzaj kosztu, kwota netto, potwierdzenie i notatka) zostaną usunięte — pozycja wróci do
-            wartości z dokumentów.
+            Zmiany tej pozycji (wliczenie, rodzaj kosztu, kwota netto, potwierdzenie, gotówka z zysku i notatka) zostaną usunięte —
+            pozycja wróci do wartości z dokumentów.
           </p>
         ),
         confirmLabel: 'Przywróć',
@@ -202,7 +229,8 @@ export default function SettlementLineRow({
   const showSuggested = line.auto && line.suggested_net != null && line.suggested_net !== line.net_amount;
   const showCategorySwitch = !manual && line.kind === 'cost' && can('category') && COST_SWITCH.includes(line.category);
   const showControls =
-    canEdit && (can('included') || can('net') || can('note') || can('confirm') || showCategorySwitch || (manual && can('delete')));
+    canEdit &&
+    (can('included') || can('net') || can('note') || can('confirm') || can('cash') || showCategorySwitch || (manual && can('delete')));
 
   return (
     <li className={`rounded-lg px-3 py-3 ${line.included ? 'bg-white/[0.03]' : 'bg-white/[0.015]'}`} aria-busy={saving}>
@@ -221,6 +249,11 @@ export default function SettlementLineRow({
             {manual && line.kind === 'cost' && (
               <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-[#e5e4e2]/60">
                 {SETTLEMENT_CATEGORY_LABELS[line.category] ?? line.category}
+              </span>
+            )}
+            {line.cash_payout && (
+              <span className="rounded-md bg-[#d3bb73]/15 px-2 py-0.5 text-[11px] text-[#d3bb73]" title={SETTLEMENT_CASH_HINT}>
+                {SETTLEMENT_CASH_LABEL}
               </span>
             )}
           </div>
@@ -269,6 +302,15 @@ export default function SettlementLineRow({
               label="Wliczona"
               disabled={disabled}
               title={line.included ? 'Wyłącz pozycję z podsumowania' : 'Wlicz pozycję do podsumowania'}
+            />
+          )}
+          {can('cash') && (
+            <SettlementSwitch
+              checked={line.cash_payout}
+              onChange={toggleCash}
+              label={SETTLEMENT_CASH_LABEL}
+              disabled={disabled}
+              title={SETTLEMENT_CASH_HINT}
             />
           )}
           {showCategorySwitch && (

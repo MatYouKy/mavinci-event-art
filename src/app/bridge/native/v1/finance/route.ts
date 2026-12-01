@@ -28,6 +28,8 @@ import {
   invoiceNumberPeek,
   invoiceOrganizationEvents,
   invoiceOriginal,
+  invoiceRental,
+  invoiceRentals,
   recipientOrganization,
   recipientOrganizations,
 } from '@/lib/native/financeInvoiceForm';
@@ -71,7 +73,8 @@ export const maxDuration = 120;
  * PDF) | POST op=invoicePdf {id} („Generuj / Regeneruj PDF”) | invoiceUpo {id} (UPO z KSeF). Wysyłka do KSeF — trasa CRM
  * `/bridge/ksef/invoices/send` (strumień postępu, token aplikacji).
  * Wystawianie (`src/lib/native/financeInvoiceForm.ts`, jak `/crm/invoices/new`): GET op=invoiceForm&type=…&advanceFrom=… |
- * invoiceEvent&id=…&mode=new|keep | invoiceOrgEvents&org=…&keep=… | invoiceBuyerLink&org=… | invoiceRecipientOrgs |
+ * invoiceEvent&id=…&mode=new|keep | invoiceOrgEvents&org=…&keep=… | invoiceRentals&org=…&contact=…&keep=… |
+ * invoiceRental&id=…&kind=rental|deposit|charges (faktura za wypożyczenie) | invoiceBuyerLink&org=… | invoiceRecipientOrgs |
  * invoiceRecipientOrg&id=… | invoiceOriginal&id=… | invoiceNumber&type=…&company=… | invoiceNumberCheck&company=…&number=… |
  * POST op=invoiceCreate {form}. Faktura z pro formy (`src/lib/native/financeProforma.ts`, jak `ConvertProformaModal`): GET
  * op=proformaSetup&id=… | proformaNumber&id=…&type=vat|advance | POST op=proformaConvert {id, form, recipientUnreadable?}.
@@ -124,6 +127,10 @@ export async function GET(request: Request) {
         return nativeJson(await invoiceEvent(ctx, url.searchParams.get('id'), url.searchParams.get('mode')));
       case 'invoiceOrgEvents':
         return nativeJson(await invoiceOrganizationEvents(ctx, url.searchParams.get('org'), url.searchParams.get('keep')));
+      case 'invoiceRentals':
+        return nativeJson(await invoiceRentals(ctx, url.searchParams.get('org'), url.searchParams.get('contact'), url.searchParams.get('keep')));
+      case 'invoiceRental':
+        return nativeJson(await invoiceRental(ctx, url.searchParams.get('id'), url.searchParams.get('kind')));
       case 'invoiceBuyerLink':
         return nativeJson(await invoiceBuyerLink(ctx, url.searchParams.get('org')));
       case 'invoiceRecipientOrgs':

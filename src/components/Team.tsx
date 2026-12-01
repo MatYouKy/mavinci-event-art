@@ -22,6 +22,10 @@ export default function Team({ teamMembers, isEditMode = false }: { teamMembers:
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [editingImageUrl, setEditingImageUrl] = useState<string | null>(null);
   const [editingMetadata, setEditingMetadata] = useState<ImageMetadata | null>(null);
+  // Lokalna kopia — zapisany kadr widać od razu, bez przeładowania strony.
+  const [members, setMembers] = useState<TeamMember[]>(teamMembers);
+  useEffect(() => setMembers(teamMembers), [teamMembers]);
+  const editingMember = members.find((member) => member.id === editingMemberId);
 
   const { employee: currentEmployee, canManageModule, loading: employeeLoading } = useCurrentEmployee();
   const canEdit = !employeeLoading && canManageModule && canManageModule('employees');
@@ -32,24 +36,24 @@ export default function Team({ teamMembers, isEditMode = false }: { teamMembers:
     setEditingMetadata(member.image_metadata as ImageMetadata | null);
   };
 
+  // Błąd przerywa zapis (ImagePositionEditor zostaje otwarty i pokazuje komunikat).
   const handleSaveImagePosition = async (metadata: ImageMetadata) => {
     if (!editingMemberId) return;
+    const savedId = editingMemberId;
 
-    try {
-      const { error } = await supabase
-        .from('employees')
-        .update({ team_page_metadata: metadata })
-        .eq('id', editingMemberId);
+    const { data, error } = await supabase
+      .from('employees')
+      .update({ team_page_metadata: metadata })
+      .eq('id', savedId)
+      .select('id');
+    if (error) throw new Error(error.message || 'Błąd podczas zapisywania pozycji zdjęcia');
+    if (!data?.length) throw new Error('Nie masz uprawnień do zmiany zdjęć zespołu.');
 
-      if (error) throw error;
-
-      setEditingMemberId(null);
-      setEditingImageUrl(null);
-      setEditingMetadata(null);
-    } catch (error) {
-      console.error('Error saving image position:', error);
-      throw error;
-    }
+    setMembers((current) =>
+      current.map((member) =>
+        member.id === savedId ? { ...member, image_metadata: metadata as TeamMember['image_metadata'] } : member,
+      ),
+    );
   };
 
   return (
@@ -88,7 +92,7 @@ export default function Team({ teamMembers, isEditMode = false }: { teamMembers:
         </div>
 
         <div className="flex flex-wrap justify-center gap-8">
-            {teamMembers.map((member, index) => (
+            {members.map((member, index) => (
             <div
               key={member.id}
               className="group relative w-full sm:w-[calc(50%-1rem)] lg:w-[calc(25%-1.5rem)]"
@@ -244,9 +248,8 @@ export default function Team({ teamMembers, isEditMode = false }: { teamMembers:
             setEditingMetadata(null);
           }}
           title="Ustaw pozycję zdjęcia zespołu"
-          previewAspectRatio="3/4"
-          previewWidth={300}
-          previewHeight={400}
+          name={editingMember?.name}
+          subtitle={editingMember?.position || editingMember?.role}
         />
       )}
     </section>

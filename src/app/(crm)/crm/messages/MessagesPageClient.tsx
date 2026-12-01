@@ -57,11 +57,16 @@ import {
   writeMessageListCache,
 } from '@/lib/CRM/messages/messageListCache';
 import { dispatchCrmEmail, formatScheduledEmailDate } from '@/lib/emailScheduling';
+import { mailThreadHeaders, sentReplyRecipients } from '@/lib/CRM/messages/mailThread';
+import { messageAttachmentFiles } from '@/components/crm/email/mailAttachmentFiles';
+import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 
 const translateSubject = formatSystemSubject;
 
 const extractReplyAddress = (message: MessageDetails | null) => {
   if (!message) return '';
+  // Odpowiedź na własną wysłaną wiadomość — do jej adresatów (jak Thunderbird), żeby dopisać coś w tym samym wątku.
+  if (message.type === 'sent') return sentReplyRecipients(message, message.to || '');
   const original = message.originalData || {};
   const candidate =
     (message.type === 'contact_form' ? original.email : original.reply_to || original.from_address) ||
@@ -71,7 +76,23 @@ const extractReplyAddress = (message: MessageDetails | null) => {
 };
 
 const replySubject = (subject: string) =>
-  /^re\s*:/i.test(subject || '') ? subject : `Re: ${subject || '(bez tematu)'}`;
+  /^(re|odp)\s*:/i.test(subject || '') ? subject : `Re: ${subject || '(bez tematu)'}`;
+
+/** „Fwd: …” bez dublowania przedrostka (także „PD:”). */
+const forwardSubject = (subject: string) =>
+  /^(fwd?|pd)\s*:/i.test(subject || '') ? subject : `Fwd: ${subject || '(bez tematu)'}`;
+
+/** Wiadomość pod odpowiedzią albo przekazaniem (`ComposeEmailModal`: cytat albo „Przekazana wiadomość”). */
+const quoteContext = (message: MessageDetails) => ({
+  from: message.from,
+  to: message.to,
+  cc: message.originalData?.raw_headers?.cc || message.originalData?.cc || null,
+  date: message.date,
+  subject: message.subject,
+  body: message.body,
+  bodyHtml: message.bodyHtml,
+  messageId: message.originalData?.message_id || null,
+});
 
 interface MessagesPageClientProps {
   userId: string;
@@ -124,6 +145,9 @@ export default function MessagesPageClient({
   const [replyToMessage, setReplyToMessage] = useState<any>(null);
 
   const [forwardMessage, setForwardMessage] = useState<any>(null);
+  // „Przekaż”: załączniki oryginału pobrane przed otwarciem okna (jak Thunderbird) i postęp pobierania.
+  const [forwardAttachments, setForwardAttachments] = useState<File[]>([]);
+  const [preparingForward, setPreparingForward] = useState(false);
   const [offset, setOffset] = useState(0);
   const [allMessages, setAllMessages] = useState<MessageListItem[]>([]);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -523,6 +547,7 @@ export default function MessagesPageClient({
       const completeMessage = await loadCompleteMessage(message);
       setReplyToMessage(completeMessage);
       setForwardMessage(null);
+      setForwardAttachments([]);
       setShowNewMessageModal(true);
     } catch (error) {
       console.error('Error loading reply context:', error);
@@ -530,15 +555,31 @@ export default function MessagesPageClient({
     }
   };
 
+  /** „Przekaż” (odebrana i wysłana): oryginał pod treścią, jego załączniki w załącznikach, w wątku przez `References`. */
   const handleForward = async (message: MessageListItem | MessageDetails) => {
+    if (preparingForward) return;
+    setPreparingForward(true);
     try {
       const completeMessage = await loadCompleteMessage(message);
+      let files: File[] = [];
+      if (completeMessage.type === 'received' || completeMessage.type === 'sent') {
+        try {
+          const result = await messageAttachmentFiles(completeMessage.type, completeMessage.id);
+          files = result.files;
+          if (result.note) showSnackbar(result.note, 'warning');
+        } catch (error) {
+          showSnackbar(error instanceof Error ? error.message : 'Nie udało się dołączyć załączników przekazywanej wiadomości', 'warning');
+        }
+      }
+      setForwardAttachments(files);
       setForwardMessage(completeMessage);
       setReplyToMessage(null);
       setShowNewMessageModal(true);
     } catch (error) {
       console.error('Error loading forward context:', error);
       showSnackbar('Nie udało się pobrać pełnej treści wiadomości', 'error');
+    } finally {
+      setPreparingForward(false);
     }
   };
 
@@ -742,25 +783,12 @@ export default function MessagesPageClient({
         }
       }
 
-      let inReplyTo: string | undefined;
-      let references: string[] | undefined;
-      if (replyToMessage?.type === 'received') {
-        const { data: original } = await supabase
-          .from('received_emails')
-          .select('message_id, raw_headers')
-          .eq('id', replyToMessage.id)
-          .maybeSingle();
-        inReplyTo = original?.message_id || undefined;
-        const rawReferences = original?.raw_headers?.references;
-        const parsedReferences = Array.isArray(rawReferences)
-          ? rawReferences.map(String)
-          : typeof rawReferences === 'string'
-            ? rawReferences.match(/<[^>]+>/g) || rawReferences.split(/\s+/).filter(Boolean)
-            : [];
-        references = inReplyTo
-          ? Array.from(new Set([...parsedReferences, inReplyTo]))
-          : parsedReferences;
-      }
+      // Wątek: odpowiedź (na odebraną albo własną wysłaną wiadomość) — `In-Reply-To` i `References`; przekazanie — `References`.
+      const { inReplyTo, references } = replyToMessage
+        ? mailThreadHeaders(replyToMessage, 'reply')
+        : forwardMessage
+          ? mailThreadHeaders(forwardMessage, 'forward')
+          : { inReplyTo: undefined, references: undefined };
 
       const result = await dispatchCrmEmail({
         accessToken: session.access_token,
@@ -791,6 +819,7 @@ export default function MessagesPageClient({
         setShowNewMessageModal(false);
         setReplyToMessage(null);
         setForwardMessage(null);
+        setForwardAttachments([]);
         await revalidateMessages();
         refetchDebounced();
         router.refresh();
@@ -1222,7 +1251,7 @@ export default function MessagesPageClient({
                                   isStarred={message.isStarred}
                                   onReply={() => handleReply(message)}
                                   onForward={
-                                    message.type === 'received'
+                                    message.type === 'received' || message.type === 'sent'
                                       ? () => handleForward(message)
                                       : undefined
                                   }
@@ -1348,12 +1377,15 @@ export default function MessagesPageClient({
         />
       )}
 
+      <FullScreenLoader show={preparingForward} title="Przekazywanie wiadomości" description="Pobieram treść i załączniki wiadomości…" />
+
       <ComposeEmailModal
         isOpen={showNewMessageModal}
         onClose={() => {
           setShowNewMessageModal(false);
           setReplyToMessage(null);
           setForwardMessage(null);
+          setForwardAttachments([]);
         }}
         onSend={handleSendNewMessage}
         initialTo={extractReplyAddress(replyToMessage)}
@@ -1361,32 +1393,17 @@ export default function MessagesPageClient({
           replyToMessage
             ? replySubject(replyToMessage.subject)
             : forwardMessage
-              ? `Fwd: ${forwardMessage.subject}`
+              ? forwardSubject(forwardMessage.subject)
               : ''
         }
         initialBody=""
         replyContext={
-              replyToMessage
-            ? {
-                from: replyToMessage.from,
-                to: replyToMessage.to,
-                cc:
-                  replyToMessage.originalData?.raw_headers?.cc ||
-                  replyToMessage.originalData?.cc ||
-                  null,
-                date: replyToMessage.date,
-                subject: replyToMessage.subject,
-                body: replyToMessage.body,
-                bodyHtml: replyToMessage.bodyHtml,
-                messageId: replyToMessage.originalData?.message_id || null,
-              }
+          replyToMessage || forwardMessage
+            ? quoteContext(replyToMessage || forwardMessage)
             : undefined
         }
-        forwardedBody={
-          forwardMessage
-            ? `\n\n--- Przekazana wiadomość ---\nOd: ${forwardMessage.from}\nData: ${formatDate(forwardMessage.date)}\nTemat: ${forwardMessage.subject}\n\n${forwardMessage.body}`
-            : ''
-        }
+        quoteMode={forwardMessage && !replyToMessage ? 'forward' : 'reply'}
+        initialAttachments={forwardMessage && !replyToMessage ? forwardAttachments : undefined}
         selectedAccountId={replyToMessage?.email_account_id || forwardMessage?.email_account_id || selectedAccount}
         emailAccounts={sendingAccounts}
       />

@@ -239,8 +239,17 @@ struct KitEditorRequest: Identifiable {
                         if !kit.active { WarehouseBadge(text: "NIEAKTYWNY") }
                     }
                     Spacer()
+                    // Edycja przy sekcji, której dotyczy (nazwa, opis, zdjęcie, kategoria, liczba zestawów) — jak „Dodaj partię”.
+                    if store.canManage {
+                        Button { edit() } label: { Label("Edytuj zestaw", systemImage: "pencil") }
+                            .buttonStyle(.borderedProminent).controlSize(.small).keyboardShortcut("e")
+                    }
                 }
-                TeamCard(title: "Pozycje w zestawie (\(kit.items.count))") {
+                WarehouseSectionCard(title: "Pozycje w zestawie (\(kit.items.count))", actions: {
+                    if store.canManage {
+                        Button { edit() } label: { Label("Edytuj pozycje", systemImage: "pencil") }.buttonStyle(.borderedProminent).controlSize(.small)
+                    }
+                }) {
                     if kit.items.isEmpty {
                         Text("Brak pozycji").foregroundStyle(.secondary)
                     } else {
@@ -262,7 +271,6 @@ struct KitEditorRequest: Identifiable {
                 Button { KitChecklist.print(kit: kit, store: store, printer: printerName) } label: { Label("Drukuj checklistę", systemImage: "printer") }
                     .help("Drukuj checklistę")
                 if store.canManage {
-                    Button { edit() } label: { Label("Edytuj", systemImage: "pencil") }.keyboardShortcut("e")
                     Menu {
                         Button("Usuń zestaw", systemImage: "trash", role: .destructive) { remove() }
                         Button("Otwórz w CRM", systemImage: "safari") { state.openCRM("/crm/equipment/kits?edit=\(kit.id)") }

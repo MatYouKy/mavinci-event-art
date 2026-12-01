@@ -3,14 +3,18 @@ import AppKit
 
 // MARK: Szczegóły → „Akcje” (1:1 z `EventDetailsAction`): kategoria (z uprawnieniem do ofert), liczba ofert, status eventu
 // (statusy magazynu ustawia magazyn), potwierdzenie e-mail dla klienta (historia wysyłki, podgląd odbiorcy, wysyłka przez
-// `send-event-confirmation`) i wydruk checklisty sprzętu przy statusie „Gotowy do realizacji”.
+// `send-event-confirmation`), „Napisz wiadomość o evencie” (wątek w zakładce Korespondencja — gdy jest dostępna) i wydruk
+// checklisty sprzętu przy statusie „Gotowy do realizacji”.
 
 @MainActor struct EventDetailsActionCard: View {
     @ObservedObject var store: EventCardStore
     let eventID: String
     let page: EventCardPage
+    /// Przejście do zakładki karty (np. „correspondence”).
+    var navigate: ((String) -> Void)? = nil
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
+    @State private var composingMail = false
     @State private var editingCategory = false
     @State private var categoryID = ""
     @State private var savingCategory = false
@@ -48,6 +52,8 @@ import AppKit
     private var flags: EventCardFlags? { page.flags }
     private var canManageStatus: Bool { flags?.canEventManage == true }
     private var canOffers: Bool { flags?.canOffers == true }
+    /// Zakładka „Korespondencja” jest dostępna — wiadomość o evencie trafia do jej wątków.
+    private var canMailEvent: Bool { flags?.tabs.contains { $0.id == "correspondence" } == true }
     private var categories: [[String: JSONValue]] { (page.categories ?? []).map(\.object) }
     private var details: EventCardDetails? { store.details(eventID) }
     private var category: [String: JSONValue]? { categories.first { $0["id"]?.text == event["category_id"] && !event["category_id"].isEmpty } }
@@ -59,6 +65,7 @@ import AppKit
             if canOffers { offersSection }
             if canManageStatus { statusSection }
             if canManageStatus && Self.acceptedStatuses.contains(event.status) { confirmationSection }
+            if canMailEvent { mailSection }
             if event.status == "ready_for_live" && flags?.canEquipment == true {
                 Button { Task { await printChecklist() } } label: {
                     Label("Drukuj checklistę sprzętu", systemImage: "printer").frame(maxWidth: .infinity)
@@ -72,6 +79,28 @@ import AppKit
             EventConfirmationSheet(store: store, eventID: eventID, alreadySent: details?.confirmation?.delivery != nil).warehouseSheetStyle(state)
         }
         .sheet(item: $preview) { NativeDocumentPreview(preview: $0) }
+        .sheet(isPresented: $composingMail) {
+            EventCorrespondenceComposeSheet(store: store, eventID: eventID, compose: EventCorrespondenceCompose(reply: nil)) {
+                await store.loadTab(eventID, "correspondence")
+            }
+        }
+    }
+
+    // MARK: Wiadomość o evencie
+    private var mailSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { composingMail = true } label: {
+                Label("Napisz wiadomość o evencie", systemImage: "square.and.pencil").frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            .help("Wiadomość od Ciebie (Twoja skrzynka) — z załącznikami z plików eventu; trafi do wątku w zakładce Korespondencja")
+            if let navigate {
+                Button { navigate("correspondence") } label: {
+                    Label("Korespondencja eventu — wątki z klientem", systemImage: "bubble.left.and.bubble.right")
+                }
+                .buttonStyle(.link).linkCursor().font(.caption)
+            }
+        }
     }
 
     // MARK: Kategoria

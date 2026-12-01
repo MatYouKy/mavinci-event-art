@@ -48,6 +48,9 @@ import { useDialog } from '@/contexts/DialogContext';
 import EmailHtmlPreview from '../components/EmailHtmlPreview';
 import MessageAttachments from '../components/MessageAttachments';
 import { dispatchCrmEmail, formatScheduledEmailDate } from '@/lib/emailScheduling';
+import { mailThreadHeaders, sentReplyRecipients } from '@/lib/CRM/messages/mailThread';
+import { messageAttachmentFiles } from '@/components/crm/email/mailAttachmentFiles';
+import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 
 interface PageProps {
   params: { id: string };
@@ -87,6 +90,9 @@ export default function MessageDetailPage({ params }: PageProps) {
   );
   const [showReplyModal, setShowReplyModal] = useState(false);
   const [showForwardModal, setShowForwardModal] = useState(false);
+  // „Przekaż”: załączniki oryginału pobrane przed otwarciem okna (jak Thunderbird).
+  const [forwardAttachments, setForwardAttachments] = useState<File[]>([]);
+  const [preparingForward, setPreparingForward] = useState(false);
   const [aiContext, setAiContext] = useState<EmailAiContext | null>(null);
   const [previousConversationCount, setPreviousConversationCount] = useState(0);
   const [showAssignModal, setShowAssignModal] = useState(false);
@@ -294,17 +300,12 @@ export default function MessageDetailPage({ params }: PageProps) {
         }
       }
 
-      const originalMessageId =
-        message?.type === 'received' ? message.originalData?.message_id || null : null;
-      const rawReferences = message?.originalData?.raw_headers?.references;
-      const parsedReferences = Array.isArray(rawReferences)
-        ? rawReferences.map(String)
-        : typeof rawReferences === 'string'
-          ? rawReferences.match(/<[^>]+>/g) || rawReferences.split(/\s+/).filter(Boolean)
-          : [];
-      const references = originalMessageId
-        ? Array.from(new Set([...parsedReferences, originalMessageId]))
-        : parsedReferences;
+      // Wątek: odpowiedź (na odebraną albo własną wysłaną wiadomość) — `In-Reply-To` i `References`; przekazanie — `References`.
+      const thread: { inReplyTo?: string; references?: string[] } = showReplyModal
+        ? mailThreadHeaders(message, 'reply')
+        : showForwardModal
+          ? mailThreadHeaders(message, 'forward')
+          : {};
 
       const result = await dispatchCrmEmail({
         accessToken: session.access_token,
@@ -324,8 +325,8 @@ export default function MessageDetailPage({ params }: PageProps) {
           body: data.bodyHtml,
           attachments: attachmentsBase64,
           messageId: message?.type === 'contact_form' ? message.id : undefined,
-          inReplyTo: showReplyModal ? originalMessageId : undefined,
-          references: showReplyModal && references.length > 0 ? references : undefined,
+          inReplyTo: thread.inReplyTo,
+          references: thread.references?.length ? thread.references : undefined,
         },
       });
 
@@ -339,6 +340,7 @@ export default function MessageDetailPage({ params }: PageProps) {
         if (result.warning) showSnackbar(String(result.warning), 'warning');
         setShowReplyModal(false);
         setShowForwardModal(false);
+        setForwardAttachments([]);
       } else {
         showSnackbar(`Błąd: ${result.error}`, 'error');
       }
@@ -394,6 +396,40 @@ export default function MessageDetailPage({ params }: PageProps) {
 
   const typeInfo = getTypeLabel(message.type);
 
+  /** Wiadomość pod odpowiedzią („Dnia …, użytkownik … napisał:”) albo przekazaniem („Przekazana wiadomość”). */
+  const quoteContext = {
+    from: message.from,
+    to: message.to,
+    cc: message.originalData?.raw_headers?.cc || message.originalData?.cc || null,
+    date: message.date,
+    subject: message.subject,
+    body: message.body,
+    bodyHtml: message.bodyHtml,
+    messageId: message.type === 'received' || message.type === 'sent' ? message.originalData?.message_id || null : null,
+  };
+
+  /** „Przekaż” (odebrana i wysłana): załączniki oryginału w załącznikach okna, jak w Thunderbirdzie. */
+  const openForward = async () => {
+    if (preparingForward) return;
+    setPreparingForward(true);
+    try {
+      let files: File[] = [];
+      if (message.type === 'received' || message.type === 'sent') {
+        try {
+          const result = await messageAttachmentFiles(message.type, message.id);
+          files = result.files;
+          if (result.note) showSnackbar(result.note, 'warning');
+        } catch (failure) {
+          showSnackbar(failure instanceof Error ? failure.message : 'Nie udało się dołączyć załączników przekazywanej wiadomości', 'warning');
+        }
+      }
+      setForwardAttachments(files);
+      setShowForwardModal(true);
+    } finally {
+      setPreparingForward(false);
+    }
+  };
+
   const aiStatus = aiContext
     ? {
         pending: { label: 'Oczekuje na analizę AI', className: 'border-sky-400/30 bg-sky-400/10 text-sky-200' },
@@ -424,7 +460,9 @@ export default function MessageDetailPage({ params }: PageProps) {
 
               <ResponsiveActionBar
                 actions={[
-                  ...((message.type === 'contact_form' ? selectableEmailAccounts.length > 0 : selectableEmailAccounts.some(account => account.id === message.email_account_id)) && (message.type === 'contact_form' || message.type === 'received')
+                  // Odpowiedź na własną wysłaną wiadomość — do jej adresatów, w tym samym wątku (jak w Thunderbirdzie).
+                  ...((message.type === 'contact_form' ? selectableEmailAccounts.length > 0 : selectableEmailAccounts.some(account => account.id === message.email_account_id))
+                    && (message.type === 'contact_form' || message.type === 'received' || (message.type === 'sent' && !message.isDeleted))
                     ? [
                         {
                           label: 'Odpowiedz',
@@ -503,11 +541,11 @@ export default function MessageDetailPage({ params }: PageProps) {
                         },
                       ]
                     : []),
-                  ...(selectableEmailAccounts.some(account => account.id === message.email_account_id) && message.type === 'received'
+                  ...(selectableEmailAccounts.some(account => account.id === message.email_account_id) && (message.type === 'received' || message.type === 'sent')
                     ? [
                         {
                           label: 'Przekaż',
-                          onClick: () => setShowForwardModal(true),
+                          onClick: () => void openForward(),
                           icon: <Forward className="h-4 w-4" />,
                           variant: 'default' as const,
                           show: true,
@@ -681,6 +719,8 @@ export default function MessageDetailPage({ params }: PageProps) {
         </div>
       </div>
 
+      <FullScreenLoader show={preparingForward} title="Przekazywanie wiadomości" description="Pobieram załączniki wiadomości…" />
+
       <ComposeEmailModal
         isOpen={showReplyModal}
         onClose={() => setShowReplyModal(false)}
@@ -688,31 +728,29 @@ export default function MessageDetailPage({ params }: PageProps) {
         initialTo={
           message.type === 'contact_form'
             ? message.originalData.email
-            : message.from.match(/<([^>]+)>/)?.[1] || message.from
+            : message.type === 'sent'
+              ? sentReplyRecipients(message, message.to || '')
+              : message.from.match(/<([^>]+)>/)?.[1] || message.from
         }
-        initialSubject={/^re\s*:/i.test(message.subject) ? message.subject : `Re: ${formatSystemSubject(message.subject)}`}
+        initialSubject={/^(re|odp)\s*:/i.test(message.subject) ? message.subject : `Re: ${formatSystemSubject(message.subject)}`}
         initialBody=""
-        replyContext={{
-          from: message.from,
-          to: message.to,
-          cc: message.originalData?.raw_headers?.cc || message.originalData?.cc || null,
-          date: message.date,
-          subject: message.subject,
-          body: message.body,
-          bodyHtml: message.bodyHtml,
-          messageId: message.type === 'received' ? message.originalData?.message_id || null : null,
-        }}
+        replyContext={quoteContext}
         selectedAccountId={message.email_account_id || ''}
         emailAccounts={selectableEmailAccounts}
       />
 
       <ComposeEmailModal
         isOpen={showForwardModal}
-        onClose={() => setShowForwardModal(false)}
+        onClose={() => {
+          setShowForwardModal(false);
+          setForwardAttachments([]);
+        }}
         onSend={handleSendReply}
         initialTo=""
-        initialSubject={`Fwd: ${formatSystemSubject(message.subject)}`}
-        forwardedBody={`\n\n--- Przekazana wiadomość ---\nOd: ${message.from}\nData: ${new Date(message.date).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' })}\nTemat: ${formatSystemSubject(message.subject)}\n\n${message.body}`}
+        initialSubject={/^(fwd?|pd)\s*:/i.test(message.subject) ? message.subject : `Fwd: ${formatSystemSubject(message.subject)}`}
+        replyContext={quoteContext}
+        quoteMode="forward"
+        initialAttachments={forwardAttachments}
         selectedAccountId={message.email_account_id || ''}
         emailAccounts={selectableEmailAccounts}
       />

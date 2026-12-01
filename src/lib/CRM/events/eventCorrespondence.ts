@@ -212,6 +212,80 @@ export function replySubject(subject: string) {
   return /^(re|odp)\s*:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
 }
 
+/** Wątek korespondencji eventu: wiadomości o tym samym temacie (bez „Re:”, „Odp:”, „Fwd:”, „PD:”…), od najstarszej. */
+export type EventMailThread = {
+  key: string;
+  /** Temat pierwszej wiadomości bez przedrostków odpowiedzi i przekazania. */
+  subject: string;
+  messages: EventMailMessage[];
+  /** Najnowsza wiadomość wątku. */
+  last: EventMailMessage;
+  /** Najnowsza odebrana wiadomość z własnych skrzynek — „Odpowiedz” w wątku. */
+  replyTo: EventMailMessage | null;
+  received: number;
+  sent: number;
+  attachments: number;
+  /** Same wiadomości systemowe (np. potwierdzenie realizacji). */
+  system: boolean;
+};
+
+const THREAD_PREFIX = /^\s*(re|odp|fwd?|pd|aw|wg|sv|tr|rv)\s*(\[\d+\])?\s*:\s*/i;
+
+/** Temat bez przedrostków odpowiedzi i przekazania („Re: Odp: Oferta” → „Oferta”). */
+export function eventMailThreadSubject(subject: string): string {
+  let value = subject.trim();
+  while (THREAD_PREFIX.test(value)) value = value.replace(THREAD_PREFIX, '').trim();
+  return value;
+}
+
+const time = (value: string) => {
+  const parsed = Date.parse(value || '');
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+/**
+ * Wątki zakładki „Korespondencja” (CRM i Mac — `EventMailText.threads`): wiadomości o tym samym temacie (bez przedrostków
+ * i wielkości liter) — wysyłka z eventu, odpowiedzi klienta i kolejne wiadomości „Napisz do klienta” o evencie. Wiadomość bez
+ * tematu jest osobnym wątkiem. Wątki od najnowszej wiadomości, wiadomości w wątku — od najstarszej.
+ */
+export function eventMailThreads(messages: EventMailMessage[]): EventMailThread[] {
+  const groups = new Map<string, EventMailMessage[]>();
+  for (const message of messages) {
+    const base = eventMailThreadSubject(message.subject).replace(/\s+/g, ' ').toLocaleLowerCase('pl-PL');
+    const key = base ? `subject:${base}` : `message:${message.key}`;
+    const list = groups.get(key);
+    if (list) list.push(message);
+    else groups.set(key, [message]);
+  }
+  return Array.from(groups, ([key, list]): EventMailThread => {
+    const sorted = [...list].sort((a, b) => time(a.at) - time(b.at) || a.key.localeCompare(b.key));
+    const last = sorted[sorted.length - 1];
+    return {
+      key,
+      subject: eventMailThreadSubject(sorted[0].subject) || '(bez tematu)',
+      messages: sorted,
+      last,
+      replyTo: [...sorted].reverse().find((message) => message.accessible && message.type === 'received') ?? null,
+      received: sorted.filter((message) => message.type === 'received').length,
+      sent: sorted.filter((message) => message.type === 'sent').length,
+      attachments: sorted.reduce((total, message) => total + message.attachments.length, 0),
+      system: sorted.every((message) => message.system),
+    };
+  }).sort((a, b) => time(b.last.at) - time(a.last.at) || a.key.localeCompare(b.key));
+}
+
+/** „1 wiadomość”, „3 wiadomości”, „5 wiadomości”. */
+export function eventMailCountLabel(count: number): string {
+  return count === 1 ? '1 wiadomość' : `${count} wiadomości`;
+}
+
+/** „1 wątek”, „3 wątki”, „5 wątków”. */
+export function eventMailThreadCountLabel(count: number): string {
+  if (count === 1) return '1 wątek';
+  const few = [2, 3, 4].includes(count % 10) && ![12, 13, 14].includes(count % 100);
+  return `${count} ${few ? 'wątki' : 'wątków'}`;
+}
+
 export async function loadEventCorrespondence(client: SupabaseClient, eventId: string): Promise<EventCorrespondence> {
   const { data, error } = await client.rpc('get_event_correspondence', { p_event_id: eventId });
   if (error) throw new Error(error.message || 'Nie udało się wczytać korespondencji');

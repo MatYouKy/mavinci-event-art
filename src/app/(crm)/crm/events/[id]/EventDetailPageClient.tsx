@@ -1230,6 +1230,8 @@ export default function EventDetailPageClient({
                     alias: organization?.alias || '',
                     email: organization?.email || '',
                   }}
+                  canMailEvent={canOpenTab('correspondence')}
+                  onOpenCorrespondence={() => navigateToTab('correspondence')}
                 />}
                 {canViewValues && (
                   <>

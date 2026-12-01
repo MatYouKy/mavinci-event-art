@@ -6,7 +6,9 @@ import UniformTypeIdentifiers
 /// w osobnym oknie (`formWindow`) w rozmiarze okna modalnego: okno można skalować i przesuwać, a skrzynka w głównym oknie działa
 /// dalej. U góry nadawca, adresy i temat, niżej treść z formatowaniem jak w Thunderbirdzie (`MailRichEditor`: pogrubienie, listy,
 /// wcięcia, wyrównanie, linki, rozmiar i kolor) i stopką wybranej skrzynki na końcu — tak jak zobaczy ją odbiorca; w odpowiedzi
-/// pod treścią cała wiadomość, na którą odpowiadasz, z jej wcześniejszą korespondencją (podział przesuwany). Pliki przeciągnięte
+/// pod treścią cała wiadomość, na którą odpowiadasz, z jej wcześniejszą korespondencją (podział przesuwany); przy „Przekaż” —
+/// przekazywana wiadomość („Przekazana wiadomość”: temat, data, nadawca, adresaci, treść) i jej załączniki w załącznikach,
+/// jak w Thunderbirdzie. Odpowiedź na własną wysłaną wiadomość idzie do jej adresatów w tym samym wątku. Pliki przeciągnięte
 /// do okna — także na treść — trafiają do załączników; „Z Dysku…” dołącza pliki z Dysku (`MailAttachmentsSection`). Wpisywany
 /// tekst (adresy, temat, treść) ma osobne pola stanu — litera nie przelicza całego okna z podglądem cytatu. Pola „Do”, „DW”
 /// i „UDW” podpowiadają adresatów jak Thunderbird (`RecipientField`).
@@ -51,6 +53,8 @@ import UniformTypeIdentifiers
         let initialHTML = MailEditorText.html(draft.text)
         _html = State(initialValue: initialHTML)
         _editor = StateObject(wrappedValue: MailEditorController(initialHTML: initialHTML))
+        _attachments = State(initialValue: draft.attachments)
+        _attachmentNote = State(initialValue: draft.attachmentsNote)
     }
 
     nonisolated static var defaultSchedule: Date {
@@ -79,7 +83,8 @@ import UniformTypeIdentifiers
     }
 
     var body: some View {
-        let showsReplyAll = draft.reply != nil && !replyAllCandidates.isEmpty
+        // Odpowiedź na własną wysłaną wiadomość idzie już do wszystkich jej adresatów — bez przełącznika.
+        let showsReplyAll = draft.reply != nil && draft.reply?.item.type != "sent" && !replyAllCandidates.isEmpty
         VStack(spacing: 0) {
             if !inWindow || showsReplyAll {
                 HStack {
@@ -100,7 +105,7 @@ import UniformTypeIdentifiers
             Divider()
             VSplitView {
                 editorPane
-                if let reply = draft.reply { quote(reply) }
+                if let reply = draft.reply { quote(reply) } else if let forwarded = draft.forward { forwardQuote(forwarded) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -206,25 +211,49 @@ import UniformTypeIdentifiers
         VStack(alignment: .leading, spacing: 6) {
             Text("Dnia \(MailDates.longText(reply.item.date)), użytkownik \(reply.item.from) napisał:")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            Group {
-                if let html = reply.html {
-                    if reply.plain && theme.scheme == .dark {
-                        EmailWebView(html: theme.darkEmailDocument(html), background: theme.pageRGB, acceptsDrops: false)
-                    } else {
-                        EmailWebView(html: html, acceptsDrops: false)
-                    }
-                } else if !reply.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ScrollView { Text(reply.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12) }
-                } else {
-                    Text("Brak treści wiadomości").italic().foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
+            originalBody(reply)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .frame(minHeight: 180, idealHeight: 360)
+    }
+
+    /// Przekazywana wiadomość (jak „Przekaż” w Thunderbirdzie) — serwer dołącza ją pod treścią i stopką przy wysyłce.
+    private func forwardQuote(_ message: MessageDetail) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("-------- Przekazana wiadomość -------- (zostanie dołączona pod Twoją treścią i stopką)")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 6, verticalSpacing: 2) {
+                GridRow { Text("Temat:").foregroundStyle(.tertiary); Text(message.item.subjectLabel).lineLimit(1) }
+                GridRow { Text("Data:").foregroundStyle(.tertiary); Text(MailDates.longText(message.item.date)) }
+                GridRow { Text("Od:").foregroundStyle(.tertiary); Text(message.item.from).lineLimit(1) }
+                GridRow { Text("Do:").foregroundStyle(.tertiary); Text(message.item.to).lineLimit(2) }
+                if !message.cc.isEmpty { GridRow { Text("DW:").foregroundStyle(.tertiary); Text(message.cc).lineLimit(2) } }
+            }
+            .font(.caption).textSelection(.enabled)
+            originalBody(message)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .frame(minHeight: 200, idealHeight: 380)
+    }
+
+    /// Treść oryginału pod odpowiedzią albo przekazaniem (HTML jak w podglądzie, zwykły tekst — w ciemnym motywie na tle okna).
+    private func originalBody(_ message: MessageDetail) -> some View {
+        Group {
+            if let html = message.html {
+                if message.plain && theme.scheme == .dark {
+                    EmailWebView(html: theme.darkEmailDocument(html), background: theme.pageRGB, acceptsDrops: false)
+                } else {
+                    EmailWebView(html: html, acceptsDrops: false)
+                }
+            } else if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ScrollView { Text(message.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12) }
+            } else {
+                Text("Brak treści wiadomości").italic().foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
     }
 
     /// Załączniki (przeciąganie plików, „Z komputera…” albo „Z Dysku…”) i termin wysyłki.

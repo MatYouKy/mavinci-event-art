@@ -31,9 +31,8 @@ import EmployeeQualificationsTab from '@/components/crm/EmployeeQualificationsTa
 import { Formik, Form } from 'formik';
 import { IUploadImage, IImage, IImageMetadata } from '@/types/image';
 import { ImageEditorField, ImageEditorFieldHandle } from '@/components/ImageEditorField';
-import { AvatarEditorModal } from '@/components/AvatarEditorModal';
+import { AvatarEditorModal, AvatarEditorResult } from '@/components/AvatarEditorModal';
 import { EmployeeAvatar } from '@/components/EmployeeAvatar';
-import ImagePositionEditor from '@/components/crm/ImagePositionEditor';
 import { uploadImage } from '@/lib/storage';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import PrivateTasksBoardTab from '@/components/crm/employee/tabs/PrivateTasksBoardTab';
@@ -88,7 +87,6 @@ export default function EmployeeDetailPage() {
   const [isEditing, setIsEditing] = useState(false);
   const [editedData, setEditedData] = useState<Partial<IEmployee>>({});
   const [showAvatarModal, setShowAvatarModal] = useState(false);
-  const [showAvatarPositionEditor, setShowAvatarPositionEditor] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [accessLevels, setAccessLevels] = useState<
     Array<{ id: string; name: string; description: string }>
@@ -458,26 +456,37 @@ export default function EmployeeDetailPage() {
     }
   };
 
-  const handleSaveAvatarPosition = async (metadata: IImageMetadata) => {
-    try {
-      const { error } = await supabase
-        .from('employees')
-        .update({ avatar_metadata: metadata })
-        .eq('id', employeeId)
-        .eq('is_active', true);
+  // Zdjęcie i dwa kadry z AvatarEditorModal: awatar (CRM, Mac, telefon) i karta na stronie /zespół.
+  // Kadr strony zapisujemy bez `src` — strona bierze wtedy aktualne `avatar_url`, więc nowe zdjęcie od razu się na niej pojawia.
+  const handleSaveAvatar = async ({ file, avatar, site }: AvatarEditorResult) => {
+    const avatarUrl = file ? await uploadImage(file, 'employee-avatars') : employee?.avatar_url;
+    if (!avatarUrl) throw new Error('Najpierw wybierz zdjęcie.');
 
-      if (error) throw error;
+    const avatarMetadata: IImageMetadata = {
+      desktop: { src: avatarUrl, position: avatar, objectFit: 'cover' },
+      mobile: { src: avatarUrl, position: avatar, objectFit: 'cover' },
+    };
+    const teamPageMetadata: IImageMetadata = {
+      desktop: { position: site, objectFit: 'cover' },
+    };
+    const changes = {
+      avatar_url: avatarUrl,
+      avatar_metadata: avatarMetadata,
+      team_page_metadata: teamPageMetadata,
+    };
 
-      if (employee) {
-        setEmployee({
-          ...employee,
-          avatar_metadata: metadata,
-        });
-      }
-    } catch (error: unknown) {
-      console.error('Error saving avatar position:', error);
-      throw error;
-    }
+    const { data: updatedEmployee, error } = await supabase
+      .from('employees')
+      .update(changes)
+      .eq('id', employeeId)
+      .eq('is_active', true)
+      .select('*')
+      .single();
+    if (error) throw new Error(error.message || 'Nie udało się zapisać zdjęcia.');
+
+    setEmployee(updatedEmployee as IEmployee);
+    // Formularz edycji zapisuje cały wiersz — bez tego „Zapisz” przywróciłby stare zdjęcie i kadry.
+    setEditedData((prev) => ({ ...prev, ...changes }));
   };
 
   const getRoleLabel = (role: string) => {
@@ -641,11 +650,13 @@ export default function EmployeeDetailPage() {
                       }}
                       showHoverEffect={isEditing && canEdit}
                     />
-                    {canEdit && employee.avatar_url && (
+                    {canEdit && (
                       <button
-                        onClick={() => setShowAvatarPositionEditor(true)}
+                        type="button"
+                        onClick={() => setShowAvatarModal(true)}
                         className="absolute -bottom-2 -right-2 rounded-full bg-[#d3bb73] p-2 text-[#1c1f33] shadow-lg transition-colors hover:bg-[#d3bb73]/90"
-                        title="Ustaw pozycję avatara"
+                        title="Zdjęcie i kadr"
+                        aria-label="Zdjęcie i kadr"
                       >
                         <Edit className="h-4 w-4" />
                       </button>
@@ -796,24 +807,14 @@ export default function EmployeeDetailPage() {
       <AvatarEditorModal
         open={showAvatarModal}
         onClose={() => setShowAvatarModal(false)}
-        image={avatarImageData}
-        onSave={(payload) => handleSaveImage('avatar', payload)}
-        employeeName={`${employee?.name} ${employee?.surname}`}
+        imageUrl={employee.avatar_url}
+        avatarFrame={employee.avatar_metadata?.desktop?.position}
+        siteFrame={employee.team_page_metadata?.desktop?.position}
+        onSave={handleSaveAvatar}
+        employeeName={`${employee.name ?? ''} ${employee.surname ?? ''}`.trim() || 'Pracownik'}
+        occupation={employee.occupation}
+        showOnWebsite={employee.show_on_website}
       />
-
-      {showAvatarPositionEditor && employee?.avatar_url && (
-        <ImagePositionEditor
-          imageUrl={employee.avatar_url}
-          currentMetadata={employee.avatar_metadata}
-          onSave={handleSaveAvatarPosition}
-          onClose={() => setShowAvatarPositionEditor(false)}
-          title="Ustaw pozycję avatara"
-          previewAspectRatio="1/1"
-          previewWidth={200}
-          previewHeight={200}
-          showCircularPreview={true}
-        />
-      )}
     </div>
   );
 }

@@ -14,10 +14,25 @@ import UniformTypeIdentifiers
 // w bliskiej dacie. Pola i reguły zapisu jak w CRM; AI nie potwierdza płatności — po odczycie trzeba zaznaczyć, że status
 // i data zapłaty są sprawdzone. Duplikat pewny (KSeF albo ten sam numer i wystawca) wymaga „Zapisz mimo to”.
 
-/// Otwarcie okna z działalnością wybraną w Finansach.
+/// Otwarcie okna z działalnością wybraną w Finansach; `initial` — skan z okna „Skanuj dokument” (od razu wysłany i odczytany);
+/// `onSaved` — zapisany dokument wraca do miejsca, z którego otwarto okno (np. „Dodaj fakturę kosztową” w podsumowaniu eventu).
 struct ExternalDocumentRequest: Identifiable {
     let id = UUID()
     var companyID: String?
+    var initial: ExtLocalFile?
+    var onSaved: (@MainActor (ExtSavedDocument) -> Void)?
+}
+
+/// Zapisany dokument (dane z formularza) — dla `ExternalDocumentRequest.onSaved`.
+struct ExtSavedDocument {
+    var id: String
+    var number: String
+    var seller: String
+    var nip: String?
+    var label: String?
+    var date: String
+    var gross: Double?
+    var net: Double?
 }
 
 struct ExtCompany: Decodable, Identifiable, Hashable {
@@ -531,7 +546,21 @@ enum ExtFiles {
             if draft.companyID.isEmpty { draft.companyID = preferred?.id ?? "" }
         } catch {
             loadError = failureText(error, "Nie udało się przygotować formularza dokumentu.")
+            return
         }
+        // Skan z okna „Skanuj dokument”: zdjęcie w limitach odczytu AI, potem wysyłka i odczyt jak plik dodany tutaj.
+        guard var next = request.initial, file == nil else { return }
+        if case .images(let list) = next.content {
+            let name = next.name
+            do {
+                let pages = try ExtFiles.images(list.map { ($0, name) }, limits: limits)
+                next.content = .images(pages)
+            } catch {
+                problem = failureText(error, "Nie udało się przygotować skanu.")
+                return
+            }
+        }
+        await use(next)
     }
 
     // MARK: Pola zależne
@@ -805,6 +834,12 @@ enum ExtFiles {
             pendingPath = nil
             added += 1
             workspace?.succeed(reply.message ?? "Dokument został dodany.")
+            if let onSaved = request.onSaved, let id = reply.id {
+                onSaved(ExtSavedDocument(
+                    id: id, number: draft.number.extTrimmed, seller: draft.sellerName.extTrimmed,
+                    nip: draft.sellerNip.extTrimmed.nonEmpty, label: draft.label.extTrimmed.nonEmpty, date: draft.date,
+                    gross: BankFormat.parse(draft.gross), net: BankFormat.parse(draft.net)))
+            }
             let company = draft.companyID
             if let bank { Task { await bank.externalDocumentAdded(company: company) } }
             if next { reset() }
