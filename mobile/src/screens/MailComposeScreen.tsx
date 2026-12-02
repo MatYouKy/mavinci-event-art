@@ -66,7 +66,8 @@ export default function MailComposeScreen() {
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
   const [copies, setCopies] = useState(false);
-  const [subject, setSubject] = useState('');
+  // Nowa wiadomość z tematem z miejsca, z którego ją otwarto (np. „Napisz” do klienta zapytania bez uprawnień do zapytania).
+  const [subject, setSubject] = useState(params.subject ?? '');
   const [text, setText] = useState('');
   const [files, setFiles] = useState<ComposeFile[]>([]);
   const [filesNote, setFilesNote] = useState('');

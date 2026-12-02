@@ -119,6 +119,8 @@ struct AttachmentFile: Identifiable, Equatable {
     @Published var selectedKey: String?
     @Published var details: [String: MessageDetail] = [:]
     @Published var detailErrors: [String: String] = [:]
+    /// Ocena bezpieczeństwa wiadomości, których treść pobrano na dysk przed wprowadzeniem oceny (`loadSafety`).
+    @Published var safetyReports: [String: MailSafetyReport] = [:]
     @Published var markingAccount: String?
     @Published var markedCount = 0
     @Published var busy = false
@@ -150,6 +152,10 @@ struct AttachmentFile: Identifiable, Equatable {
     func canTrash(_ message: MessageItem) -> Bool {
         message.type == "contact_form" ? (info?.canManage ?? false) : (message.email_account_id.map { info?.trashMailboxIds.contains($0) ?? false } ?? false)
     }
+    /// Spam: odebrana wiadomość w skrzynce, którą pracownik może porządkować (te same uprawnienia co kosz).
+    func canSpam(_ message: MessageItem) -> Bool {
+        message.type == "received" && !message.isDeleted && (message.email_account_id.map { info?.trashMailboxIds.contains($0) ?? false } ?? false)
+    }
     func canReply(_ message: MessageItem) -> Bool {
         canSend && (message.type == "contact_form" || info?.sendingAccounts.contains { $0.id == message.email_account_id } == true)
     }
@@ -178,6 +184,9 @@ struct AttachmentFile: Identifiable, Equatable {
         if account != "all" && account != "contact_form" && m.email_account_id != account { return false }
         if scope.folder == .trash { return m.isDeleted && m.type != "draft" }
         if m.isDeleted { return false }
+        // Spam — tylko w folderze Spam (jak `messageMatchesFolder` w CRM).
+        if scope.folder == .spam { return m.type == "received" && m.spamAt != nil }
+        if m.spamAt != nil { return false }
         if scope.folder == .all { return m.type != "draft" }
         return m.type == (scope.folder == .drafts ? "draft" : scope.folder.rawValue)
     }
@@ -214,7 +223,7 @@ struct AttachmentFile: Identifiable, Equatable {
         mirror = nil; namespace = nil; index = MailIndex(); byKey = [:]; storedBodies = []; unavailableBodies = []; recentLocal = [:]
         threadMetaCache = [:]
         info = nil; infoError = nil; infoAt = nil; unreadTotal = 0; scope = Scope(account: "", folder: .all); items = []; searchResults = nil
-        selectedKey = nil; details = [:]; detailErrors = [:]; searchText = ""; listError = nil; loading = false
+        selectedKey = nil; details = [:]; detailErrors = [:]; safetyReports = [:]; searchText = ""; listError = nil; loading = false
         status.syncing = false; status.lastSync = nil; status.offline = false; status.bodiesStored = 0; status.bodiesTotal = 0
     }
     private func chooseInitialScope() {
@@ -237,11 +246,11 @@ struct AttachmentFile: Identifiable, Equatable {
         status.bodiesTotal = total.count
         status.bodiesStored = total.filter { storedBodies.contains(MailMirror.fileName($0.key)) }.count
     }
-    /// Liczniki jak w CRM: odebrane nieprzeczytane poza koszem (per skrzynka) i nowe formularze; suma bez skrzynek wyciszonych.
+    /// Liczniki jak w CRM: odebrane nieprzeczytane poza koszem i Spamem (per skrzynka) i nowe formularze; suma bez skrzynek wyciszonych.
     private func recount() {
         var byAccount: [String: Int] = [:]
         var contact = 0
-        for m in index.items where !m.isDeleted && !m.isRead {
+        for m in index.items where !m.isDeleted && !m.isRead && m.spamAt == nil {
             if m.type == "received", let account = m.email_account_id { byAccount[account, default: 0] += 1 }
             else if m.type == "contact_form" { contact += 1 }
         }
@@ -739,6 +748,59 @@ struct AttachmentFile: Identifiable, Equatable {
               let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return nil }
         return reply.inquiries.map { ($0.id, $0.title) }
     }
+    // MARK: Spam
+    /// „Oznacz jako spam” (`address`, `domain` albo `none`): wiadomość od razu w Spamie; wcześniejsze od zablokowanego nadawcy
+    /// przenosi serwer (widać po synchronizacji). Zwraca błąd do pokazania w oknie albo `nil`.
+    func markSpam(_ message: MessageItem, block: String) async -> String? {
+        do {
+            let reply = try await perform(["op": .string("spam"), "id": .string(message.id), "block": .string(block)])
+            let now = ISO8601DateFormatter().string(from: Date())
+            mutate(message.key) { $0.spamAt = now; $0.spamReason = "manual"; $0.isRead = true }
+            if selectedKey == message.key { selectedKey = nil }
+            workspace?.succeed(reply["feedback"]?.text.nonEmpty ?? "Przeniesiono do Spamu.")
+            Task { await sync() }
+            return nil
+        } catch {
+            return failureText(error, "Nie udało się przenieść wiadomości do Spamu.")
+        }
+    }
+    /// „To nie spam” — wiadomość wraca do Odebranych, nadawca zostaje odblokowany (jego wiadomości też wracają).
+    func notSpam(_ message: MessageItem) async {
+        guard !trashBusy else { return }
+        trashBusy = true; busy = true
+        workspace?.pending = "Przywracanie ze Spamu…"
+        defer { trashBusy = false; busy = false; workspace?.pending = nil }
+        do {
+            let reply = try await perform(["op": .string("notSpam"), "id": .string(message.id), "unblock": .bool(true)])
+            mutate(message.key) { $0.spamAt = nil; $0.spamReason = nil }
+            if selectedKey == message.key && scope.folder == .spam { selectedKey = nil }
+            workspace?.succeed(reply["feedback"]?.text.nonEmpty ?? "Wiadomość wróciła do Odebranych.")
+            Task { await sync() }
+        } catch {
+            workspace?.error = failureText(error, "Nie udało się przywrócić wiadomości ze Spamu.")
+        }
+    }
+    func spamSenders(account: String) async throws -> [MailSpamSender] {
+        guard let api else { throw AppError.configuration }
+        struct Reply: Decodable { let senders: [MailSpamSender] }
+        return try JSONDecoder().decode(Reply.self, from: try await api.get("/messages", query: ["op": "spamSenders", "account": account])).senders
+    }
+    /// Odblokowanie nadawcy z listy zablokowanych; zwraca komunikat serwera.
+    func unblockSender(_ sender: MailSpamSender) async throws -> String {
+        let reply = try await perform(["op": .string("unblockSender"), "id": .string(sender.id)])
+        Task { await sync() }
+        return reply["feedback"]?.text.nonEmpty ?? "Odblokowano \(sender.value)."
+    }
+    /// Ocena bezpieczeństwa: z treści (nowe pobrania) albo z serwera dla treści zapisanej wcześniej na dysku.
+    func safetyReport(_ key: String) -> MailSafetyReport? { details[key]?.safetyReport ?? safetyReports[key] }
+    func loadSafety(_ message: MessageItem) async {
+        guard message.type == "received", safetyReport(message.key) == nil, let api else { return }
+        struct Reply: Decodable { let report: MailSafetyReport }
+        guard let data = try? await api.get("/messages", query: ["op": "safety", "id": message.id]),
+              let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return }
+        safetyReports[message.key] = reply.report
+    }
+
     /// Czynność zapisująca (przypisanie, zapytanie, zadanie); zwraca komunikat serwera.
     func perform(_ body: [String: JSONValue]) async throws -> [String: JSONValue] {
         guard let api else { throw AppError.configuration }

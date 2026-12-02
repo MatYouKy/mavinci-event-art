@@ -334,7 +334,8 @@ struct InquiryActions {
 
     @ViewBuilder private func card(_ inquiry: Inquiry) -> some View {
         let view = InquiryCardView(inquiry: inquiry, selected: selectedID == inquiry.id, canManage: store.canManage(inquiry),
-                                   canClaim: store.canClaim(inquiry), busy: store.busy.contains(inquiry.id), actions: actions)
+                                   canClaim: store.canClaim(inquiry), busy: store.busy.contains(inquiry.id), actions: actions,
+                                   status: store.statusRequests[inquiry.id] ?? [], me: me)
         if store.canManage(inquiry) {
             view.draggable(inquiry.id) {
                 Text(inquiry.titleLabel).font(.callout.weight(.semibold)).padding(10)
@@ -397,6 +398,9 @@ struct InquiryActions {
     let canClaim: Bool
     let busy: Bool
     let actions: InquiryActions
+    /// Otwarte pytania o postęp przy tym zapytaniu (`InquiryChat.swift`) i bieżący pracownik.
+    var status: [InquiryStatusRequest] = []
+    var me: String?
     @Environment(\.crmTheme) private var theme
 
     var body: some View {
@@ -413,6 +417,7 @@ struct InquiryActions {
                 if busy { ProgressView().controlSize(.mini) }
             }
             FlowBadges(inquiry: inquiry, stage: stage)
+            if !status.isEmpty { InquiryStatusBadge(requests: status, me: me) }
             VStack(alignment: .leading, spacing: 3) {
                 if !inquiry.clientPhone.isEmpty { Label(inquiry.clientPhone, systemImage: "phone").lineLimit(1) }
                 if !inquiry.clientEmail.isEmpty { Label(inquiry.clientEmail, systemImage: "envelope").lineLimit(1) }
@@ -558,11 +563,19 @@ struct FlowBadges: View {
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
     @State private var fullMessage = false
+    /// „Napisz” (`InquiryClientMail`): wiadomość do korespondencji zapytania albo okno nowej wiadomości.
+    @State private var mailTarget: InquiryMailTarget?
+    @State private var composing: ComposeDraft?
 
     var body: some View {
         if let inquiry {
             ScrollView { details(inquiry).padding(18).frame(maxWidth: .infinity, alignment: .leading) }
                 .onChange(of: inquiry.id) { _, _ in fullMessage = false }
+                .sheet(item: $mailTarget) { target in
+                    InquiryEmailSheet(store: store, inquiryID: target.id) { await store.sync(force: true) }
+                        .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
+                }
+                .formWindow(item: $composing, kind: .compose) { draft in ComposeSheet(store: state.messages, draft: draft) }
         } else {
             ContentUnavailableView("Wybierz zapytanie", systemImage: "tray", description: Text("Kliknij kartę w lejku lub wiersz listy."))
         }
@@ -601,9 +614,16 @@ struct FlowBadges: View {
                     HStack { field("Telefon", inquiry.clientPhone); Spacer(); Button("Zadzwoń", systemImage: "phone") { open("tel", inquiry.clientPhone) }.controlSize(.small) }
                 }
                 if !inquiry.clientEmail.isEmpty {
-                    HStack { field("E-mail", inquiry.clientEmail); Spacer(); Button("Napisz", systemImage: "envelope") { open("mailto", inquiry.clientEmail) }.controlSize(.small) }
+                    HStack {
+                        field("E-mail", inquiry.clientEmail)
+                        Spacer()
+                        Button("Napisz", systemImage: "envelope") { mail(inquiry) }.controlSize(.small)
+                            .help(canManage ? "Wiadomość ze skrzynki firmy — trafi do korespondencji zapytania" : "Nowa wiadomość w Mavinci")
+                    }
                 }
             }
+            // Czat zapytania i „Zapytaj o postęp…” (`InquiryChat.swift`).
+            InquiryChatBox(store: store, inquiryID: inquiry.id)
             group("Sprzedaż") {
                 field("Opiekun", inquiry.ownerName.isEmpty ? "Bez opiekuna" : inquiry.ownerName)
                 field("Szacowana wartość", inquiry.estimatedValue.map(InquiryFormat.money) ?? "")
@@ -684,5 +704,11 @@ struct FlowBadges: View {
     private func open(_ scheme: String, _ value: String) {
         var parts = URLComponents(); parts.scheme = scheme; parts.path = value
         if let url = parts.url { NSWorkspace.shared.open(url) }
+    }
+
+    /// „Napisz” w Mavinci (`InquiryClientMail`), nie w programie pocztowym.
+    private func mail(_ inquiry: Inquiry) {
+        if store.canManage(inquiry) { mailTarget = InquiryMailTarget(id: inquiry.id); return }
+        Task { composing = await InquiryClientMail.draft(state, to: inquiry.clientEmail, subject: "Zapytanie: \(inquiry.titleLabel)") }
     }
 }

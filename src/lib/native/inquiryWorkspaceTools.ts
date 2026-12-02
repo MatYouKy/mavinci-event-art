@@ -554,7 +554,12 @@ export async function linkInquiryClient(ctx: NativeContext, body: Row) {
 
 // MARK: Zespół zapytania
 
-const teamPerson = (row: Row) => ({ id: text(row.id), name: fullName(row), active: row.active !== false });
+const teamPerson = (row: Row) => ({
+  id: text(row.id), name: fullName(row), active: row.active !== false,
+  // Współpracownik: kto zaprosił i od kiedy (`get_inquiry_team`, migracja `20261210180000_inquiry_collaboration.sql`).
+  ...(row.addedByName ? { addedByName: text(row.addedByName) } : {}),
+  ...(row.since ? { since: text(row.since) } : {}),
+});
 
 function teamView(data: Row | null, owner: Row | null) {
   return {
@@ -563,6 +568,7 @@ function teamView(data: Row | null, owner: Row | null) {
     candidates: ((data?.candidates || []) as Row[]).map(teamPerson),
     canManageTeam: data?.canManageTeam === true,
     isMember: data?.isMember === true,
+    canLeave: data?.canLeave === true,
   };
 }
 
@@ -582,6 +588,28 @@ export async function setInquiryTeamMember(ctx: NativeContext, body: Row) {
   if (error) fail(error.code === 'PGRST202' ? 'Zarządzanie zespołem wymaga aktualizacji bazy danych.' : error.message || 'Nie udało się zapisać zespołu.');
   const { inquiry } = await inquiryRights(ctx, id).catch(() => ({ inquiry: {} as Row }));
   return teamView(data as Row, one(inquiry.inquiry_owner));
+}
+
+/**
+ * Współpracownik wypisuje się sam z krótką notatką (`leave_inquiry_team`); zapraszający albo opiekun dostaje powiadomienie.
+ * `canView: false` — bez współpracy osoba nie widzi już zapytania (aplikacja wraca do lejka).
+ */
+export async function leaveInquiryTeam(ctx: NativeContext, body: Row) {
+  const id = inquiryId(body.id);
+  const note = text(body.note).replace(/\s+/g, ' ').trim();
+  if (note.length < 3) fail('Napisz krótko, dlaczego się wypisujesz.');
+  if (note.length > 500) fail('Notatka może mieć najwyżej 500 znaków.');
+  const { data, error } = await ctx.supabase.rpc('leave_inquiry_team', { p_inquiry_id: id, p_note: note });
+  if (error) fail(error.code === 'PGRST202' ? 'Wypisanie się ze współpracy wymaga aktualizacji bazy danych.' : error.message || 'Nie udało się wypisać ze współpracy.');
+  const reply = (data || {}) as Row;
+  const notified = text(reply.notifiedName);
+  return {
+    canView: reply.canView !== false,
+    notifiedName: notified || null,
+    message: notified
+      ? `Wypisano Cię ze współpracy. ${notified} dostał(a) powiadomienie z Twoją notatką.`
+      : 'Wypisano Cię ze współpracy. Notatka została zapisana w historii zapytania.',
+  };
 }
 
 // MARK: Zadania zapytania

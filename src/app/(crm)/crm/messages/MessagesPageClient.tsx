@@ -22,6 +22,7 @@ import {
   SlidersHorizontal,
   MessagesSquare,
   ChevronDown,
+  ShieldAlert,
 } from 'lucide-react';
 import ComposeEmailModal from '@/components/crm/ComposeEmailModal';
 import MessageActionsMenu from '@/components/crm/MessageActionsMenu';
@@ -54,6 +55,9 @@ import { MessageMobileFilteredModal } from './components/MessageMobileFilteredMo
 import { MobileSearchModal } from './components/MobileSearchModal';
 import { MessagesSidebar } from './components/MessagesSidebar';
 import { MessagePreviewPane } from './components/MessagePreviewPane';
+import { useMessageSpam } from './components/SpamDialog';
+import { SpamSendersModal } from './components/SpamSendersModal';
+import { SPAM_RETENTION_DAYS } from '@/lib/CRM/messages/mailSafety';
 import { revalidateMessages } from './actions';
 import {
   readMessageListCache,
@@ -652,6 +656,27 @@ export default function MessagesPageClient({
     showSnackbar('Funkcja przenoszenia będzie wkrótce dostępna', 'info');
   };
 
+  /** Spam: odebrana wiadomość w skrzynce, którą pracownik może porządkować (te same uprawnienia co kosz). */
+  const canSpamMessage = (message: { type: string; email_account_id?: string | null; isDeleted?: boolean }) =>
+    message.type === 'received' && !message.isDeleted && Boolean(message.email_account_id && trashMailboxIds.includes(message.email_account_id));
+  const [spamSendersAccount, setSpamSendersAccount] = useState<string | null>(null);
+  /** Po „Oznacz jako spam” / „To nie spam” wiadomość znika z bieżącego folderu; inne od tego nadawcy — po odświeżeniu listy. */
+  const dropFromFolder = (messageId: string) => {
+    setAllMessages((previous) => {
+      const next = previous.filter((message) => !(message.id === messageId && message.type === 'received'));
+      if (!isSearchMode) void writeMessageListCache(userId, selectedAccount, filterType, next);
+      return next;
+    });
+    if (selectedMessageId === messageId) setSelectedMessageId(null);
+    refetchDebounced();
+    void refetchUnreadCounts();
+  };
+  const spam = useMessageSpam({
+    accounts: emailAccounts,
+    onMarked: (target) => dropFromFolder(target.id),
+    onRestored: (target) => dropFromFolder(target.id),
+  });
+
   const [inquiryMessage, setInquiryMessage] = useState<MessageListItem | null>(null);
   const [taskMessage, setTaskMessage] = useState<MessageDetails | null>(null);
   const canCreateTasks = canCreateInModule('tasks');
@@ -1006,7 +1031,7 @@ export default function MessagesPageClient({
   }
 
   const renderMessageRow = (message: MessageListItem, thread?: MailThread<ListedMessage>) => {
-    const typeInfo = getTypeLabel(message.type);
+    const typeInfo = message.spamAt ? { label: 'Spam', color: 'bg-red-700' } : getTypeLabel(message.type);
     const isSelected = selectedMessageId === message.id;
     return (
       <div
@@ -1042,6 +1067,16 @@ export default function MessagesPageClient({
               </span>
               {/* Opiekun zapytania z lejka — przy nadawcy / adresacie; po najechaniu imię, wiadomość i profil. */}
               <MessageOwnerAvatars sales={message.sales} size={18} currentEmployeeId={currentEmployee?.id} />
+              {/* Oznaki oszustwa z nadawcy i tematu (`mailSafety.ts`) — szczegóły w podglądzie („Sprawdź wiadomość”). */}
+              {message.safety && (
+                <span
+                  className={`inline-flex shrink-0 ${message.safety.level === 'dangerous' ? 'text-red-400' : 'text-amber-300'}`}
+                  title={[message.safety.title, ...message.safety.reasons].join('\n')}
+                  aria-label={message.safety.title}
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                </span>
+              )}
               {!message.isRead && (
                 <span
                   className="h-2 w-2 shrink-0 rounded-full bg-[#d3bb73] shadow-[0_0_0_3px_rgba(211,187,115,0.2)]"
@@ -1103,6 +1138,9 @@ export default function MessagesPageClient({
                 canTrash={canTrashMessage(message)}
                 isDeleted={filterType === 'trash' || message.isDeleted}
                 onRestore={() => handleDelete(message.id, message.type, true)}
+                isSpam={Boolean(message.spamAt)}
+                onSpam={canSpamMessage(message) ? () => spam.requestSpam(message) : undefined}
+                onNotSpam={canSpamMessage(message) ? () => { void spam.notSpam(message); } : undefined}
               />
             )}
           </div>
@@ -1355,6 +1393,21 @@ export default function MessagesPageClient({
               } min-h-0 w-full shrink-0 flex-col border-r border-[#d3bb73]/15 lg:w-[390px] xl:w-[430px] 2xl:w-[480px]`}
             >
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                {filterType === 'spam' && !isSearchMode && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-[#d3bb73]/10 bg-red-500/[0.06] px-3 py-2 text-[11px] text-[#e5e4e2]/65">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-red-300" />
+                    <span className="min-w-0 flex-1">Wiadomości w Spamie są usuwane automatycznie po {SPAM_RETENTION_DAYS} dniach.</span>
+                    {selectedAccount !== 'all' && selectedAccount !== 'contact_form' && trashMailboxIds.includes(selectedAccount) && (
+                      <button
+                        type="button"
+                        onClick={() => setSpamSendersAccount(selectedAccount)}
+                        className="rounded-md bg-white/5 px-2 py-1 text-[11px] text-[#d3bb73] hover:bg-white/10"
+                      >
+                        Zablokowani nadawcy
+                      </button>
+                    )}
+                  </div>
+                )}
                 {isLoading && allMessages.length === 0 ? (
                   <div className="p-8 text-center text-[#e5e4e2]/60">
                     <RefreshCw className="mx-auto mb-2 h-8 w-8 animate-spin" />
@@ -1434,6 +1487,10 @@ export default function MessagesPageClient({
                 onCreateTask={canCreateTasks ? handleCreateTask : undefined}
                 onDelete={(message) => handleDelete(message.id, message.type, Boolean(message.isDeleted))}
                 canTrash={Boolean(allMessages.find((message) => message.id === selectedMessageId && canTrashMessage(message)))}
+                canSpam={Boolean(selectedMessage && canSpamMessage(selectedMessage))}
+                onSpam={(message) => spam.requestSpam(message)}
+                onNotSpam={(message) => { void spam.notSpam(message); }}
+                restoringSpamId={spam.restoringId}
               />
             </div>
           </div>
@@ -1462,6 +1519,20 @@ export default function MessagesPageClient({
           canManage={canManage}
         />
       )}
+
+      {spam.dialog}
+      <SpamSendersModal
+        accountId={spamSendersAccount}
+        accountName={(() => {
+          const account = emailAccounts.find((item) => item.id === spamSendersAccount);
+          return account?.display_name || account?.email_address;
+        })()}
+        onClose={() => setSpamSendersAccount(null)}
+        onChanged={() => {
+          refetchDebounced();
+          void refetchUnreadCounts();
+        }}
+      />
 
       <FullScreenLoader show={preparingForward} title="Przekazywanie wiadomości" description="Pobieram treść i załączniki wiadomości…" />
 

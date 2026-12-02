@@ -21,14 +21,16 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import PermissionGate from '../components/PermissionGate';
 import SwipeableRow, { type SwipeAction } from '../components/SwipeableRow';
-import { useNotice } from '../components/Inquiries/InquiryKit';
+import { NoticeScope, useNotice } from '../components/Inquiries/InquiryKit';
+import { SpamSendersSheet, SpamSheet } from '../components/Mail/MailSafety';
+import { SPAM_RETENTION_DAYS } from '../lib/mailSafety';
 import { humanizeMessageEnums } from '../lib/messageLabels';
 import MailboxDrawer, {
   MAIL_SCREEN_FOLDERS, MailboxIconMark, MailboxMark, mailboxesUnread, mailUnreadBadge, type MailScreenFolder,
 } from '../components/Mail/MailboxDrawer';
 import {
-  canTrashMail, fetchMailbox, listMail, loadMailInfo, mailboxes as mailboxList, markAllMailRead, markMailRead, saveMailboxOrder, searchMail,
-  senderName, sendingAccounts, trashMail, type MailFolder, type MailInfo, type MailItem,
+  canSpamMail, canTrashMail, fetchMailbox, listMail, loadMailInfo, mailboxes as mailboxList, markAllMailRead, markMailRead, saveMailboxOrder,
+  searchMail, senderName, sendingAccounts, trashMail, unmarkMailSpam, type MailFolder, type MailInfo, type MailItem,
 } from '../lib/mailApi';
 
 /*
@@ -121,6 +123,9 @@ function MessagesContent() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [query, setQuery] = useState('');
   const [searchActive, setSearchActive] = useState<string | null>(null);
+  // Spam: okno „Oznacz jako spam” (wiadomość) i lista zablokowanych nadawców skrzynki.
+  const [spamTarget, setSpamTarget] = useState<MailItem | null>(null);
+  const [spamSendersOpen, setSpamSendersOpen] = useState(false);
   const scope = `${employee?.id}:${folder}:${mailbox}:${searchActive ?? ''}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -358,6 +363,18 @@ function MessagesContent() {
     if (done) setItems((current) => current.filter((entry) => mailKey(entry) !== mailKey(item)));
   };
 
+  /** Po „Oznacz jako spam” / „To nie spam” wiadomość znika z folderu; inne od nadawcy — po odświeżeniu listy. */
+  const dropMail = (item: MailItem) => setItems((current) => current.filter((entry) => mailKey(entry) !== mailKey(item)));
+
+  const notSpam = async (item: MailItem) => {
+    const result = await notice.run('Przywracanie ze Spamu…', () => unmarkMailSpam(item));
+    if (result) {
+      notice.notify(result.feedback || 'Wiadomość wróciła do Odebranych.');
+      dropMail(item);
+      void fetchMessages('silent');
+    }
+  };
+
   const fetchFromServer = async () => {
     if (account === 'all') return;
     const result = await notice.run('Pobieranie poczty…', () => fetchMailbox(account));
@@ -396,6 +413,14 @@ function MessagesContent() {
         color: colors.background.tertiary, foreground: colors.primary.gold, onPress: () => void toggleRead(item),
       });
     }
+    if (canSpamMail(info, item) && folder !== 'trash') {
+      const inSpam = Boolean(item.spamAt);
+      actions.push({
+        key: 'spam', label: inSpam ? 'Nie spam' : 'Spam', icon: inSpam ? 'check-circle' : 'slash',
+        color: inSpam ? colors.status.success : colors.status.warning,
+        onPress: () => { if (inSpam) void notSpam(item); else setSpamTarget(item); },
+      });
+    }
     if (canTrashMail(info, item)) {
       const restore = folder === 'trash' || Boolean(item.isDeleted);
       actions.push({
@@ -425,6 +450,12 @@ function MessagesContent() {
           <View style={styles.messageHeader}>
             <View style={styles.senderLine}>
               <Text style={[styles.messageSender, unread ? styles.messageTextBold : styles.messageTextRead]} numberOfLines={1}>{person}</Text>
+              {/* Oznaki oszustwa z nadawcy i tematu (`mailSafety.ts`) — szczegóły w wiadomości („Sprawdź wiadomość”). */}
+              {item.safety ? (
+                <Feather name={item.safety.level === 'dangerous' ? 'alert-octagon' : 'alert-triangle'} size={13}
+                  color={item.safety.level === 'dangerous' ? colors.status.error : colors.status.warning}
+                  accessibilityLabel={item.safety.title} />
+              ) : null}
               {/* Opiekun zapytania z lejka przy nadawcy (jak w CRM); bez opiekuna — puste kółko. */}
               {hasMessageInquiry(item.sales) && (owners.length ? owners.map((owner) => (
                 <View key={owner.id} accessibilityLabel={`Opiekun: ${owner.name}`}>
@@ -591,6 +622,7 @@ function MessagesContent() {
   };
 
   return (
+    <NoticeScope value={notice.scope}>
     <View style={styles.container}>
       <View style={styles.searchRow}>
         <TouchableOpacity
@@ -646,6 +678,18 @@ function MessagesContent() {
             <Text style={styles.folderPlace} numberOfLines={1}>· {placeBox}</Text>
             {folder === 'received' && unreadTotal > 0 ? <Text style={styles.folderUnread}>{mailUnreadBadge(unreadTotal)}</Text> : null}
           </TouchableOpacity>
+          {folder === 'spam' && account !== 'all' && info?.trashMailboxIds.includes(account) ? (
+            <TouchableOpacity
+              style={styles.titleAction}
+              onPress={() => setSpamSendersOpen(true)}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={`Zablokowani nadawcy: ${mailboxName(account) || 'skrzynka'}`}
+            >
+              <Feather name="slash" size={14} color={colors.primary.gold} />
+              <Text style={styles.titleActionText}>Zablokowani</Text>
+            </TouchableOpacity>
+          ) : null}
           {canMarkAll ? (
             <TouchableOpacity
               style={styles.titleAction}
@@ -682,7 +726,14 @@ function MessagesContent() {
             <RefreshControl refreshing={refreshing} onRefresh={() => fetchMessages('refresh')} tintColor={colors.primary.gold} />
           }
           contentContainerStyle={[styles.listContent, data.length === 0 && styles.emptyListContent]}
-          ListHeaderComponent={errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
+          ListHeaderComponent={errorMessage || (folder === 'spam' && !searchActive) ? (
+            <>
+              {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
+              {folder === 'spam' && !searchActive ? (
+                <Text style={styles.spamInfo}>Wiadomości w Spamie są usuwane automatycznie po {SPAM_RETENTION_DAYS} dniach.</Text>
+              ) : null}
+            </>
+          ) : null}
           ListFooterComponent={loadingMore ? <ActivityIndicator color={colors.primary.gold} style={styles.more} /> : null}
           ListEmptyComponent={
             <View style={styles.emptyState}>
@@ -692,7 +743,8 @@ function MessagesContent() {
                   ? boxes.length === 0
                     ? 'Brak skrzynek. Sprawdź Ustawienia → Skrzynki pocztowe.'
                     : searchActive ? 'Nie znaleziono wiadomości.'
-                      : folder === 'trash' ? 'Kosz jest pusty' : folder === 'sent' ? 'Brak wysłanych wiadomości' : 'Brak wiadomości e-mail'
+                      : folder === 'trash' ? 'Kosz jest pusty' : folder === 'spam' ? 'Spam jest pusty'
+                        : folder === 'sent' ? 'Brak wysłanych wiadomości' : 'Brak wiadomości e-mail'
                   : 'Brak wiadomości z formularzy'}
               </Text>
             </View>
@@ -724,8 +776,27 @@ function MessagesContent() {
         orderError={orderError}
         onOpenSettings={openSettings}
       />
+      <SpamSheet
+        target={spamTarget}
+        mailboxAddress={info?.accounts.find((box) => box.id === spamTarget?.email_account_id)?.email_address}
+        notice={notice}
+        onClose={() => setSpamTarget(null)}
+        onDone={() => {
+          if (spamTarget) dropMail(spamTarget);
+          setSpamTarget(null);
+          void fetchMessages('silent');
+        }}
+      />
+      <SpamSendersSheet
+        accountId={spamSendersOpen && account !== 'all' ? account : null}
+        accountName={mailboxName(account)}
+        notice={notice}
+        onClose={() => setSpamSendersOpen(false)}
+        onChanged={() => void fetchMessages('silent')}
+      />
       {notice.overlay}
     </View>
+    </NoticeScope>
   );
 }
 
@@ -830,6 +901,7 @@ const styles = StyleSheet.create({
   mailboxLabel: { fontSize: typography.fontSizes.xs, color: colors.primary.gold, marginTop: 2 },
   emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 60, gap: 12 },
   emptyText: { fontSize: typography.fontSizes.sm, color: colors.text.tertiary },
+  spamInfo: { marginHorizontal: spacing.md, marginTop: spacing.sm, fontSize: typography.fontSizes.xs, color: colors.text.tertiary },
   errorText: {
     margin: spacing.md,
     padding: spacing.md,

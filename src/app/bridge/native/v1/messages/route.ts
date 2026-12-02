@@ -8,17 +8,24 @@ import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import {
   emailAccounts,
   listMessages,
+  listSpamSenders,
   mailboxTrashPermissions,
   markMessageRead,
+  markMessageSpam,
   messageDetails,
+  removeSpamSender,
   searchMessages,
+  spamMarkFeedback,
+  spamUnblockFeedback,
+  spamUnmarkFeedback,
   toggleMessageStar,
+  unmarkMessageSpam,
   unreadCountsByAccount,
   type MessageDetails,
   type MessageFolder,
   type MessageListItem,
 } from '@/lib/CRM/messages/messagesQueries';
-import { invalidateMail, mailBodies, mailItems, mailRefs, mailSales, mailState } from '@/lib/native/mail';
+import { invalidateMail, mailBodies, mailItems, mailRefs, mailSafetyReport, mailSales, mailState } from '@/lib/native/mail';
 import {
   composeEmailHtml, composeSignatureHtml, emailPreviewDocument, forwardQuoteHtml, isPlainEmailHtml, messagePreviewHtml, replyAddress, replyQuoteHtml,
   replyThreadHeaders,
@@ -34,10 +41,14 @@ export const maxDuration = 60;
  * bezpośrednio w istniejących trasach `/bridge/messages/*` (przyjmują Bearer), żeby logika była w jednym miejscu.
  * Nowa wiadomość: POST op=signature {accountId} (stopka skrzynki do okna treści), op=preview | compose | send z `text` (zwykły
  * tekst) i `html` (treść z formatowaniem z edytora na Macu — `sanitizeMailContentHtml`).
+ * Spam (Mac i telefon): POST op=spam {id, block: none|address|domain}, op=notSpam {id, unblock}, op=unblockSender {id};
+ * GET op=spamSenders&account=… Odpowiedź z `feedback` — gotowy komunikat, ten sam co w CRM. Ocena bezpieczeństwa
+ * (`safetyReport`) przychodzi w `details` i w treściach (`bodies`); GET op=safety&id=… — dla treści zapisanej wcześniej na Macu.
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
-const folders: MessageFolder[] = ['all', 'contact_form', 'sent', 'received', 'drafts', 'trash'];
+const folders: MessageFolder[] = ['all', 'contact_form', 'sent', 'received', 'drafts', 'spam', 'trash'];
+const spamBlocks = ['none', 'address', 'domain'] as const;
 const failure = (message: string, status = 400) => nativeJson({ error: message }, status);
 const errorText = (error: unknown, fallback: string) =>
   (error as { message?: string })?.message || (typeof error === 'string' ? error : fallback);
@@ -127,6 +138,15 @@ export async function GET(request: Request) {
         });
         const messages = result.messages.filter((message) => messageMatchesFolder(message, account, folder));
         return nativeJson({ messages: messages.map(listItem), total: result.total });
+      }
+      case 'safety': {
+        if (!uuid.test(q('id'))) return failure('Nieprawidłowa wiadomość.');
+        const report = await mailSafetyReport(ctx, q('id'));
+        return report ? nativeJson({ report }) : failure('Nie znaleziono wiadomości lub nie masz do niej dostępu.', 404);
+      }
+      case 'spamSenders': {
+        if (!uuid.test(q('account'))) return failure('Wybierz skrzynkę.');
+        return nativeJson({ senders: await listSpamSenders(ctx.supabase, q('account')) });
       }
       case 'details': {
         const type = q('type');
@@ -232,6 +252,29 @@ export async function POST(request: Request) {
           .update({ deleted_at: op === 'trash' ? new Date().toISOString() : null }).eq('id', input.id).select('id').maybeSingle();
         if (error || !data) return failure(error?.message || 'Brak uprawnień do zmiany tej wiadomości.', 403);
         return nativeJson({ ok: true });
+      }
+      // Spam — błędy bazy (np. „Tej domeny nie można zablokować…”) wracają jako 400 z tekstem do pokazania.
+      case 'spam': {
+        const block = spamBlocks.find((value) => value === input.block) || 'address';
+        if (!uuid.test(input.id)) return failure('Nieprawidłowa wiadomość.');
+        try {
+          const result = await markMessageSpam(ctx.supabase, { id: input.id, block });
+          return nativeJson({ ok: true, ...result, feedback: spamMarkFeedback(result) });
+        } catch (error) { return failure(errorText(error, 'Nie udało się przenieść wiadomości do Spamu.')); }
+      }
+      case 'notSpam': {
+        if (!uuid.test(input.id)) return failure('Nieprawidłowa wiadomość.');
+        try {
+          const result = await unmarkMessageSpam(ctx.supabase, { id: input.id, unblock: input.unblock !== false });
+          return nativeJson({ ok: true, ...result, feedback: spamUnmarkFeedback(result) });
+        } catch (error) { return failure(errorText(error, 'Nie udało się przywrócić wiadomości ze Spamu.')); }
+      }
+      case 'unblockSender': {
+        if (!uuid.test(input.id)) return failure('Nieprawidłowa blokada.');
+        try {
+          const result = await removeSpamSender(ctx.supabase, input.id);
+          return nativeJson({ ok: true, ...result, feedback: spamUnblockFeedback(result) });
+        } catch (error) { return failure(errorText(error, 'Nie udało się odblokować nadawcy.')); }
       }
       case 'assign': {
         if (!rights.canManage) return failure('Brak uprawnień do przypisywania wiadomości.', 403);

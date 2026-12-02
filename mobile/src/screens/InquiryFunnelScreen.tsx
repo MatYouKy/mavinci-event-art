@@ -10,6 +10,11 @@ import { useCrmCall } from '../hooks/useCrmCall';
 import CallOutcomeModal from '../components/CallOutcomeModal';
 import InquiryBoard from '../components/InquiryBoard';
 import NewInquiryModal from './NewInquiryModal';
+import { EmailSheet } from '../components/Inquiries/WorkspaceMail';
+import { supabase } from '../lib/supabase';
+import {
+  inquiryStatusByInquiry, inquiryStatusForMe, inquiryStatusLabel, inquiryStatusWaiting, parseInquiryStatusRequests, type InquiryStatusRequest,
+} from '../lib/inquiryChat';
 import { Chip, InquiryContactSheet, InquiryEditSheet, NoticeScope, Sheet, SmallButton, afterModal } from '../components/Inquiries/InquiryKit';
 import {
   claimInquiry, contactInquiry, inquiryCrmUrl, inquiryRemovalMode, loadFunnel, moveInquiry, removeInquiry, snoozeInquiry, updateInquiry,
@@ -52,6 +57,10 @@ export default function InquiryFunnelScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast>(null);
+  /** Otwarte pytania o postęp według zapytania (`get_inquiry_status_requests`, `docs/inquiry-chat.md`) — oznaczenie na kartach. */
+  const [statusRequests, setStatusRequests] = useState<Record<string, InquiryStatusRequest[]>>({});
+  /** Zapytanie, do którego klienta piszemy ze skrzynki firmy (`EmailSheet`). */
+  const [mailTarget, setMailTarget] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ inquiry: FunnelInquiry; stage?: InquiryStageId } | null>(null);
   const [contactTarget, setContactTarget] = useState<FunnelInquiry | null>(null);
   const [menuTarget, setMenuTarget] = useState<FunnelInquiry | null>(null);
@@ -74,9 +83,11 @@ export default function InquiryFunnelScreen() {
     if (loadingRef.current) return;
     loadingRef.current = true;
     try {
-      const result = await loadFunnel(force);
+      const [result, status] = await Promise.all([loadFunnel(force), supabase.rpc('get_inquiry_status_requests')]);
       setItems(result.items);
       setAccess(result.access);
+      // Przed migracją czatu zapytania (brak funkcji) — lejek bez oznaczeń pytań o postęp.
+      setStatusRequests(status.error ? {} : inquiryStatusByInquiry(parseInquiryStatusRequests(status.data)));
       setLoadError('');
     } catch (cause) {
       setLoadError(cause instanceof Error ? cause.message : 'Nie udało się pobrać zapytań.');
@@ -128,6 +139,7 @@ export default function InquiryFunnelScreen() {
   };
 
   const canManage = (inquiry: FunnelInquiry) => canManageInquiry(access, inquiry);
+  const me = access?.employeeId || null;
   const canClaim = (inquiry: FunnelInquiry) => canClaimInquiry(access, inquiry);
   const claim = (inquiry: FunnelInquiry) => void run('Przejmuję zapytanie…', () => claimInquiry(inquiry.id), 'Zapytanie jest Twoje').then((ok) => { if (ok) setScope('mine'); });
   const snooze = (inquiry: FunnelInquiry) => void run('Odkładam przypomnienie…', () => snoozeInquiry(inquiry.id, 60), 'Przypomnienie odłożone o godzinę');
@@ -153,6 +165,18 @@ export default function InquiryFunnelScreen() {
   };
   /** Karta zapytania (na tablecie jak w CRM `/crm/inquiries/[id]` i na Macu — `InquiryWorkspaceScreen`). */
   const openWorkspace = (inquiry: FunnelInquiry) => navigation.navigate('InquiryDetail', { taskId: inquiry.id });
+  /**
+   * „Napisz” w aplikacji, bez programu pocztowego: z uprawnieniem do zapytania — wiadomość ze skrzynki firmy do korespondencji
+   * zapytania (`EmailSheet`), bez niego — nowa wiadomość w Poczcie z adresem klienta i tematem.
+   */
+  const mail = (inquiry: FunnelInquiry) => {
+    if (!inquiry.clientEmail) return;
+    const open = canManage(inquiry)
+      ? () => setMailTarget(inquiry.id)
+      : () => navigation.navigate('MailCompose', { mode: 'new', to: inquiry.clientEmail, subject: `Zapytanie: ${inquiry.titleLabel}` });
+    // Telefon: szczegóły są w osobnym oknie — najpierw się zamykają (iOS nie pokaże dwóch okien naraz).
+    if (!wide) { setSelectedId(null); afterModal(open); } else open();
+  };
   const call = (inquiry: FunnelInquiry) => {
     if (!inquiry.clientPhone) return;
     void startCall({ phoneNumber: inquiry.clientPhone, displayName: inquiry.clientText || inquiry.titleLabel, inquiryId: inquiry.id });
@@ -172,6 +196,7 @@ export default function InquiryFunnelScreen() {
 
   const card = (inquiry: FunnelInquiry, grip: ReactNode | null) => (
     <InquiryCard inquiry={inquiry} grip={grip} selected={selectedId === inquiry.id} canManage={canManage(inquiry)} canClaim={canClaim(inquiry)}
+      status={statusRequests[inquiry.id]} me={me}
       onPress={() => setSelectedId(inquiry.id)} onClaim={() => claim(inquiry)} onContact={() => setContactTarget(inquiry)} onSnooze={() => snooze(inquiry)}
       onMenu={() => setMenuTarget(inquiry)} />
   );
@@ -249,10 +274,10 @@ export default function InquiryFunnelScreen() {
   );
 
   const inspector = selected ? (
-    <InquiryInspector inquiry={selected} canManage={canManage(selected)} canClaim={canClaim(selected)}
+    <InquiryInspector inquiry={selected} canManage={canManage(selected)} canClaim={canClaim(selected)} status={statusRequests[selected.id]} me={me}
       onClose={() => setSelectedId(null)} onClaim={() => claim(selected)} onContact={() => setContactTarget(selected)} onSnooze={() => snooze(selected)}
       onEdit={() => setEditing({ inquiry: selected })} onRemove={() => void askRemoval(selected)} onWork={() => openWorkspace(selected)}
-      onCall={() => call(selected)} onMail={() => void Linking.openURL(`mailto:${selected.clientEmail}`)}
+      onCall={() => call(selected)} onMail={() => mail(selected)}
       onBrowser={() => void Linking.openURL(inquiryCrmUrl(selected.id))} />
   ) : null;
 
@@ -298,6 +323,12 @@ export default function InquiryFunnelScreen() {
         }} />
       <NewInquiryModal visible={adding} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); notify('Zapytanie dodane'); void load(true); }} />
       <CallOutcomeModal call={pendingCall} visible={showOutcome} onClose={closeOutcome} onSaved={() => void load(true)} />
+      <EmailSheet inquiryId={mailTarget ?? ''} visible={Boolean(mailTarget)} onClose={() => setMailTarget(null)}
+        onSent={(scheduledAt) => {
+          setMailTarget(null);
+          notify(scheduledAt ? `Wiadomość zostanie wysłana ${formatInquiryFull(scheduledAt)}` : 'Wiadomość została wysłana i zapisana jako kontakt');
+          void load(true);
+        }} />
 
       {busy ? (
         <View style={styles.busy} pointerEvents="auto" accessibilityViewIsModal accessibilityLiveRegion="polite">
@@ -327,8 +358,25 @@ function Badges({ inquiry }: { inquiry: FunnelInquiry }) {
   );
 }
 
-function InquiryCard({ inquiry, grip, selected, canManage, canClaim, onPress, onClaim, onContact, onSnooze, onMenu }: {
+/** Pytanie o postęp przy zapytaniu: skierowane do mnie wyróżnione (`docs/inquiry-chat.md`). */
+function StatusBadge({ requests, me }: { requests?: InquiryStatusRequest[]; me: string | null }) {
+  const request = requests?.find((item) => inquiryStatusForMe(item, me)) || requests?.[0];
+  if (!request) return null;
+  const forMe = inquiryStatusForMe(request, me);
+  const more = (requests?.length ?? 0) > 1 ? ` (+${(requests?.length ?? 1) - 1})` : '';
+  return (
+    <View style={[styles.status, forMe && styles.statusMine]}>
+      <Feather name="help-circle" size={13} color={forMe ? '#fde68a' : colors.primary.gold} />
+      <Text style={[styles.statusText, forMe && styles.statusTextMine]} numberOfLines={2}>
+        {`${inquiryStatusLabel(request, me)} · ${inquiryStatusWaiting(request.createdAt)}${more}`}
+      </Text>
+    </View>
+  );
+}
+
+function InquiryCard({ inquiry, grip, selected, canManage, canClaim, status, me, onPress, onClaim, onContact, onSnooze, onMenu }: {
   inquiry: FunnelInquiry; grip: ReactNode | null; selected: boolean; canManage: boolean; canClaim: boolean;
+  status?: InquiryStatusRequest[]; me: string | null;
   onPress: () => void; onClaim: () => void; onContact: () => void; onSnooze: () => void; onMenu: () => void;
 }) {
   const warnings = inquiryWarnings(inquiry);
@@ -348,6 +396,7 @@ function InquiryCard({ inquiry, grip, selected, canManage, canClaim, onPress, on
         {grip}
       </View>
       <Badges inquiry={inquiry} />
+      <StatusBadge requests={status} me={me} />
       <View style={styles.cardLines}>
         {inquiry.clientPhone ? <Line icon="phone" text={inquiry.clientPhone} /> : null}
         {inquiry.clientEmail ? <Line icon="mail" text={inquiry.clientEmail} /> : null}
@@ -400,8 +449,8 @@ function InquiryRow({ inquiry, selected, onPress, onMenu }: { inquiry: FunnelInq
   );
 }
 
-function InquiryInspector({ inquiry, canManage, canClaim, onClose, onClaim, onContact, onSnooze, onEdit, onRemove, onWork, onCall, onMail, onBrowser }: {
-  inquiry: FunnelInquiry; canManage: boolean; canClaim: boolean;
+function InquiryInspector({ inquiry, canManage, canClaim, status, me, onClose, onClaim, onContact, onSnooze, onEdit, onRemove, onWork, onCall, onMail, onBrowser }: {
+  inquiry: FunnelInquiry; canManage: boolean; canClaim: boolean; status?: InquiryStatusRequest[]; me: string | null;
   onClose: () => void; onClaim: () => void; onContact: () => void; onSnooze: () => void; onEdit: () => void; onRemove: () => void; onWork: () => void;
   onCall: () => void; onMail: () => void; onBrowser: () => void;
 }) {
@@ -427,6 +476,7 @@ function InquiryInspector({ inquiry, canManage, canClaim, onClose, onClaim, onCo
       </View>
       <ScrollView contentContainerStyle={styles.inspectorBody}>
         <Badges inquiry={inquiry} />
+        <StatusBadge requests={status} me={me} />
         <TouchableOpacity onPress={onWork} style={styles.primaryWide} accessibilityRole="button">
           <Feather name="layout" size={18} color={colors.background.primary} /><Text style={styles.primaryText}>Obsługa zapytania</Text>
         </TouchableOpacity>
@@ -685,4 +735,8 @@ const styles = StyleSheet.create({
   },
   toastError: { borderColor: colors.status.error },
   toastText: { flex: 1, color: colors.text.primary, fontSize: typography.fontSizes.md },
+  status: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, padding: spacing.xs + 2, borderRadius: borderRadius.md, backgroundColor: glow(0.06) },
+  statusMine: { backgroundColor: 'rgba(251,191,36,0.12)' },
+  statusText: { flex: 1, color: colors.text.secondary, fontSize: typography.fontSizes.xs },
+  statusTextMine: { color: '#fde68a' },
 });

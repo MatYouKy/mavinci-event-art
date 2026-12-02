@@ -24,6 +24,8 @@ struct InquiryIndex: Codable {
     @Published var employees: [MeetingPerson] = []
     /// Karta zapytania do otwarcia od razu (np. z kalendarza — jak `/crm/inquiries/<id>` w CRM).
     @Published var workspaceRequest: String?
+    /// Otwarte pytania o postęp według zapytania (`InquiryChat.swift`) — oznaczenia w lejku; bez kopii na dysku.
+    @Published private(set) var statusRequests: [String: [InquiryStatusRequest]] = [:]
 
     private var namespace: String?
     private var file: SealedFile<InquiryIndex>?
@@ -61,6 +63,10 @@ struct InquiryIndex: Codable {
         if clearDisk, let file { try? file.clear() }
         file = nil; namespace = nil; index = InquiryIndex(); recentLocal = [:]
         inquiries = []; access = nil; syncing = false; lastSync = nil; loadError = nil; busy = []; employees = []; workspaceRequest = nil
+        statusRequests = [:]
+    }
+    func publishStatusRequests(_ next: [String: [InquiryStatusRequest]]) {
+        if next != statusRequests { statusRequests = next }
     }
     private func publish() { inquiries = index.items.sorted { $0.createdAt > $1.createdAt } }
     private func scheduleSave() {
@@ -141,6 +147,7 @@ struct InquiryIndex: Codable {
             }
             index.syncedAt = Date(); lastSync = index.syncedAt; loadError = nil
             scheduleSave()
+            await loadStatusRequests()
         } catch {
             if index.items.isEmpty { loadError = failureText(error, "Nie udało się pobrać zapytań.") }
         }

@@ -21,6 +21,7 @@ import {
   CalendarClock,
   ChevronRight,
   CircleDollarSign,
+  CircleHelp,
   Inbox,
   Info,
   LayoutGrid,
@@ -47,6 +48,15 @@ import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import NewInquiryModal from '@/components/crm/NewInquiryModal';
 import { inquiryCreatedMessage } from '@/lib/CRM/inquiries/inquiryCreatorOwner';
 import InquiryHandoffModal from '@/components/crm/inquiries/InquiryHandoffModal';
+import InquiryMailComposer, { type InquiryMailRequest } from '@/components/crm/inquiries/InquiryMailComposer';
+import {
+  inquiryStatusByInquiry,
+  inquiryStatusForMe,
+  inquiryStatusLabel,
+  inquiryStatusWaiting,
+  parseInquiryStatusRequests,
+  type InquiryStatusRequest,
+} from '@/lib/CRM/inquiries/inquiryChat';
 import type {
   InquiryEmployee,
   InquiryListItem,
@@ -108,8 +118,13 @@ const getInquiryWarnings = (inquiry: InquiryListItem) => {
   return warnings;
 };
 
-function InquiryCard({ inquiry, onDelete, onEdit, onClaim, onHandoff, onCompleteContact, onSnooze, canEdit, canClaim, claiming, actionPending, compact = false }: {
+function InquiryCard({ inquiry, onDelete, onEdit, onClaim, onHandoff, onCompleteContact, onSnooze, onMail, statusRequests, me, canEdit, canClaim, claiming, actionPending, compact = false }: {
   inquiry: InquiryListItem;
+  /** Otwarte pytania o postęp przy tym zapytaniu (`docs/inquiry-chat.md`). */
+  statusRequests?: InquiryStatusRequest[];
+  me: string | null;
+  /** „Napisz” do klienta w CRM (`InquiryMailComposer`), nie w programie pocztowym. */
+  onMail: (inquiry: InquiryListItem) => void;
   onDelete: (inquiry: InquiryListItem) => void;
   onEdit: (inquiry: InquiryListItem) => void;
   onClaim: (inquiry: InquiryListItem) => void;
@@ -126,6 +141,9 @@ function InquiryCard({ inquiry, onDelete, onEdit, onClaim, onHandoff, onComplete
   const stage = stageConfig(inquiry.inquiry_stage);
   const warnings = getInquiryWarnings(inquiry);
   const nextActionOverdue = inquiry.next_action_at && new Date(inquiry.next_action_at).getTime() < Date.now() && isOpenInquiry(inquiry);
+  // Pytanie o postęp: najpierw skierowane do mnie, potem najstarsze.
+  const status = statusRequests?.find((request) => inquiryStatusForMe(request, me)) || statusRequests?.[0];
+  const statusForMe = status ? inquiryStatusForMe(status, me) : false;
 
   return (
     <article className="rounded-xl border border-[#d3bb73]/10 bg-[#1c1f33] p-4 transition-colors hover:border-[#d3bb73]/30">
@@ -163,7 +181,7 @@ function InquiryCard({ inquiry, onDelete, onEdit, onClaim, onHandoff, onComplete
 
       <div className="mt-3 space-y-2 text-xs text-[#e5e4e2]/50">
         {details?.client_phone && <a href={`tel:${details.client_phone}`} className="flex items-center gap-1.5 hover:text-[#d3bb73]"><Phone className="h-3.5 w-3.5" /><span className="truncate">{details.client_phone}</span></a>}
-        {details?.client_email && <a href={`mailto:${details.client_email}`} className="flex items-center gap-1.5 hover:text-[#d3bb73]"><Mail className="h-3.5 w-3.5" /><span className="truncate">{details.client_email}</span></a>}
+        {details?.client_email && <button type="button" onClick={(event) => { event.stopPropagation(); onMail(inquiry); }} title="Napisz do klienta w CRM" className="flex max-w-full items-center gap-1.5 text-left hover:text-[#d3bb73]"><Mail className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{details.client_email}</span></button>}
         {inquiry.inquiry_owner && <div className="flex items-center gap-1.5"><UserRound className="h-3.5 w-3.5 text-[#d3bb73]" /><span className="truncate">{inquiry.inquiry_owner.name} {inquiry.inquiry_owner.surname}</span></div>}
         {inquiry.estimated_value !== null && <div className="flex items-center gap-1.5"><CircleDollarSign className="h-3.5 w-3.5 text-[#d3bb73]" />{formatMoney(inquiry.estimated_value)}</div>}
         {inquiry.next_action_at && (
@@ -174,6 +192,14 @@ function InquiryCard({ inquiry, onDelete, onEdit, onClaim, onHandoff, onComplete
           </div>
         )}
       </div>
+
+      {status && (
+        <Link href={`/crm/inquiries/${inquiry.id}`} title={status.question}
+          className={`mt-3 flex items-start gap-1.5 rounded-lg border p-2.5 text-[11px] ${statusForMe ? 'border-amber-400/40 bg-amber-400/10 text-amber-200' : 'border-[#d3bb73]/20 bg-[#d3bb73]/5 text-[#e5e4e2]/70'}`}>
+          <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{inquiryStatusLabel(status, me)} · {inquiryStatusWaiting(status.createdAt)}{(statusRequests?.length ?? 0) > 1 ? ` (+${(statusRequests?.length ?? 1) - 1})` : ''}</span>
+        </Link>
+      )}
 
       {warnings.length > 0 && (
         <div className="mt-3 rounded-lg border border-amber-400/15 bg-amber-400/5 p-2.5 text-[11px] text-amber-200/75">
@@ -482,6 +508,11 @@ export default function InquiriesPageClient({ initialInquiries, employees }: { i
     return Number.isNaN(date.getTime()) ? undefined : date;
   });
   const [handoffInquiry, setHandoffInquiry] = useState<InquiryListItem | null>(null);
+  /** „Napisz” do klienta (`InquiryMailComposer`): z uprawnieniem do zapytania — do jego korespondencji. */
+  const [mailRequest, setMailRequest] = useState<InquiryMailRequest | null>(null);
+  /** Otwarte pytania o postęp według zapytania (`get_inquiry_status_requests`) — oznaczenie na kartach lejka. */
+  const [statusRequests, setStatusRequests] = useState<Record<string, InquiryStatusRequest[]>>({});
+  const closeMail = useCallback(() => setMailRequest(null), []);
   const [attentionFilter, setAttentionFilter] = useState<AttentionFilter>('all');
   const pipelineScrollRef = useRef<HTMLDivElement>(null);
   const pipelinePanRef = useRef<{
@@ -517,6 +548,18 @@ export default function InquiriesPageClient({ initialInquiries, employees }: { i
       && hasScope('inquiries_manage_team')
     );
   }, [currentEmployee?.is_sales_team_manager, currentEmployeeId, currentSalesTeamId, hasScope, isAdmin]);
+  const openMail = useCallback((inquiry: InquiryListItem) => {
+    const email = inquiry.inquiry_details?.client_email;
+    if (!email) return;
+    setMailRequest({
+      inquiryId: inquiry.id,
+      title: inquiryTitleLabel(inquiry.title),
+      to: email,
+      clientName: inquiry.inquiry_details?.client_text || null,
+      linked: canManageInquiry(inquiry),
+      eventId: inquiry.event_id || null,
+    });
+  }, [canManageInquiry]);
 
   const deleteInquiry = async (inquiry: InquiryListItem) => {
     if (!canManageInquiry(inquiry) || actionPendingId) return;
@@ -566,6 +609,7 @@ export default function InquiriesPageClient({ initialInquiries, employees }: { i
     const membershipPromise = currentEmployeeId
       ? supabase.from('inquiry_team_members').select('inquiry_id').eq('employee_id', currentEmployeeId).eq('is_active', true)
       : Promise.resolve({ data: [], error: null });
+    const statusPromise = supabase.rpc('get_inquiry_status_requests');
     const { data, error } = await supabase.from('tasks').select(`
       id, title, description, priority, status, board_column, due_date, created_at, updated_at,
       inquiry_details, inquiry_stage, inquiry_owner_id, next_action_at, last_contact_at,
@@ -575,7 +619,10 @@ export default function InquiriesPageClient({ initialInquiries, employees }: { i
       inquiry_owner:employees!tasks_inquiry_owner_id_fkey(id, name, surname, avatar_url, sales_team_id, is_sales_team_manager)
     `).eq('is_inquiry', true).is('archived_at', null).order('created_at', { ascending: false });
     const memberships = await membershipPromise;
+    const status = await statusPromise;
     if (request !== inquiryLoadSequence.current) return;
+    // Przed migracją czatu zapytania (brak funkcji) — lejek bez oznaczeń pytań o postęp.
+    setStatusRequests(status.error ? {} : inquiryStatusByInquiry(parseInquiryStatusRequests(status.data)));
     setCollaboratingIds((memberships.data || []).map(row => row.inquiry_id));
     setMembershipError(memberships.error ? 'Nie udało się pobrać zapytań zespołu. Sprawdź, czy baza danych została zaktualizowana, i odśwież listę.' : '');
     if (!error) setInquiries((data ?? []) as unknown as InquiryListItem[]);
@@ -866,12 +913,13 @@ export default function InquiriesPageClient({ initialInquiries, employees }: { i
           <div className="flex min-w-max items-start gap-4">{STAGES.map((stage) => {
           const items = visibleInquiries.filter((inquiry) => inquiry.inquiry_stage === stage.id);
           const value = items.reduce((sum, inquiry) => sum + Number(inquiry.estimated_value ?? 0), 0);
-          return <section key={stage.id} className="w-[310px] shrink-0 rounded-xl border border-[#d3bb73]/10 bg-[#0f1119]/70 p-3"><div className="mb-3 flex items-start justify-between gap-2 px-1"><div><div className="flex items-center gap-2 text-sm font-medium text-[#e5e4e2]"><span className={`h-2.5 w-2.5 rounded-full ${stage.dot}`} />{stage.label}</div><div className="mt-1 text-xs text-[#e5e4e2]/35">{formatMoney(value) || '0 zł'}</div></div><span className="rounded-full bg-[#1c1f33] px-2 py-1 text-xs text-[#e5e4e2]/55">{items.length}</span></div><Droppable droppableId={stage.id}>{(dropProvided, dropSnapshot) => <div ref={dropProvided.innerRef} {...dropProvided.droppableProps} className={`min-h-24 space-y-3 rounded-lg transition-colors ${dropSnapshot.isDraggingOver ? 'bg-[#d3bb73]/5 ring-1 ring-[#d3bb73]/30' : ''}`}>{items.length === 0 && !dropSnapshot.isDraggingOver ? <div className="rounded-lg border border-dashed border-[#d3bb73]/10 px-3 py-8 text-center text-xs text-[#e5e4e2]/25">Przeciągnij tutaj</div> : items.map((inquiry, index) => <Draggable key={inquiry.id} draggableId={inquiry.id} index={index} isDragDisabled={!canManageInquiry(inquiry)}>{(dragProvided, dragSnapshot) => <div data-inquiry-card ref={dragProvided.innerRef} {...dragProvided.draggableProps} {...dragProvided.dragHandleProps} className={`${canManageInquiry(inquiry) ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'} ${dragSnapshot.isDragging ? 'rotate-1 opacity-95 shadow-2xl' : ''}`}><InquiryCard inquiry={inquiry} onDelete={(item) => void deleteInquiry(item)} onEdit={setEditingInquiry} onClaim={(item) => void claimInquiry(item)} onHandoff={setHandoffInquiry} onCompleteContact={(item) => void completeContact(item)} onSnooze={(item) => void snoozeFollowup(item)} canEdit={canManageInquiry(inquiry)} canClaim={canClaim && !inquiry.inquiry_owner_id} claiming={claimingId === inquiry.id} actionPending={actionPendingId === inquiry.id} compact /></div>}</Draggable>)}{dropProvided.placeholder}</div>}</Droppable></section>;
+          return <section key={stage.id} className="w-[310px] shrink-0 rounded-xl border border-[#d3bb73]/10 bg-[#0f1119]/70 p-3"><div className="mb-3 flex items-start justify-between gap-2 px-1"><div><div className="flex items-center gap-2 text-sm font-medium text-[#e5e4e2]"><span className={`h-2.5 w-2.5 rounded-full ${stage.dot}`} />{stage.label}</div><div className="mt-1 text-xs text-[#e5e4e2]/35">{formatMoney(value) || '0 zł'}</div></div><span className="rounded-full bg-[#1c1f33] px-2 py-1 text-xs text-[#e5e4e2]/55">{items.length}</span></div><Droppable droppableId={stage.id}>{(dropProvided, dropSnapshot) => <div ref={dropProvided.innerRef} {...dropProvided.droppableProps} className={`min-h-24 space-y-3 rounded-lg transition-colors ${dropSnapshot.isDraggingOver ? 'bg-[#d3bb73]/5 ring-1 ring-[#d3bb73]/30' : ''}`}>{items.length === 0 && !dropSnapshot.isDraggingOver ? <div className="rounded-lg border border-dashed border-[#d3bb73]/10 px-3 py-8 text-center text-xs text-[#e5e4e2]/25">Przeciągnij tutaj</div> : items.map((inquiry, index) => <Draggable key={inquiry.id} draggableId={inquiry.id} index={index} isDragDisabled={!canManageInquiry(inquiry)}>{(dragProvided, dragSnapshot) => <div data-inquiry-card ref={dragProvided.innerRef} {...dragProvided.draggableProps} {...dragProvided.dragHandleProps} className={`${canManageInquiry(inquiry) ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'} ${dragSnapshot.isDragging ? 'rotate-1 opacity-95 shadow-2xl' : ''}`}><InquiryCard inquiry={inquiry} onDelete={(item) => void deleteInquiry(item)} onEdit={setEditingInquiry} onClaim={(item) => void claimInquiry(item)} onHandoff={setHandoffInquiry} onCompleteContact={(item) => void completeContact(item)} onSnooze={(item) => void snoozeFollowup(item)} onMail={openMail} statusRequests={statusRequests[inquiry.id]} me={currentEmployeeId} canEdit={canManageInquiry(inquiry)} canClaim={canClaim && !inquiry.inquiry_owner_id} claiming={claimingId === inquiry.id} actionPending={actionPendingId === inquiry.id} compact /></div>}</Draggable>)}{dropProvided.placeholder}</div>}</Droppable></section>;
         })}</div></div>
         </DragDropContext>
-      ) : <div className="grid gap-3 lg:grid-cols-2">{visibleInquiries.map((inquiry) => <InquiryCard key={inquiry.id} inquiry={inquiry} onDelete={(item) => void deleteInquiry(item)} onEdit={setEditingInquiry} onClaim={(item) => void claimInquiry(item)} onHandoff={setHandoffInquiry} onCompleteContact={(item) => void completeContact(item)} onSnooze={(item) => void snoozeFollowup(item)} canEdit={canManageInquiry(inquiry)} canClaim={canClaim && !inquiry.inquiry_owner_id} claiming={claimingId === inquiry.id} actionPending={actionPendingId === inquiry.id} />)}</div>}
+      ) : <div className="grid gap-3 lg:grid-cols-2">{visibleInquiries.map((inquiry) => <InquiryCard key={inquiry.id} inquiry={inquiry} onDelete={(item) => void deleteInquiry(item)} onEdit={setEditingInquiry} onClaim={(item) => void claimInquiry(item)} onHandoff={setHandoffInquiry} onCompleteContact={(item) => void completeContact(item)} onSnooze={(item) => void snoozeFollowup(item)} onMail={openMail} statusRequests={statusRequests[inquiry.id]} me={currentEmployeeId} canEdit={canManageInquiry(inquiry)} canClaim={canClaim && !inquiry.inquiry_owner_id} claiming={claimingId === inquiry.id} actionPending={actionPendingId === inquiry.id} />)}</div>}
 
       {(isAdmin || hasScope('inquiries_manage_all')) && <InquiryIntakeReview inquiries={inquiries} onChanged={() => window.location.reload()} />}
+      <InquiryMailComposer request={mailRequest} onClose={closeMail} onSent={() => { setMailRequest(null); void reload(); }} />
       {handoffInquiry?.inquiry_owner_id && <InquiryHandoffModal inquiryId={handoffInquiry.id} ownerId={handoffInquiry.inquiry_owner_id} title={inquiryTitleLabel(handoffInquiry.title)} onClose={() => setHandoffInquiry(null)} onSaved={async () => { await reload(); }} />}
       {editingInquiry && <InquiryEditorModal inquiry={editingInquiry} employees={assignableEmployees} canAssign={canAssign} onClose={() => setEditingInquiry(null)} onSaved={updateInquiry} />}
       <NewInquiryModal

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Inbox, Send, File as FileEdit, Trash2, Mail, FormInput, GripVertical, Loader2 } from 'lucide-react';
+import { Inbox, Send, File as FileEdit, Trash2, Mail, FormInput, GripVertical, Loader2, ShieldAlert } from 'lucide-react';
 import type { MessageFolder, MessageUnreadCounts } from '@/store/api/messagesApi';
 import { InboxContextMenu } from './InboxContextMenu';
 import { useUserPreferences } from '@/app/(crm)/crm/PreferencesClientProvider';
@@ -36,6 +36,7 @@ const folderItems: Array<{
   { key: 'received', label: 'Odebrane', icon: Inbox },
   { key: 'sent', label: 'Wysłane', icon: Send },
   { key: 'drafts', label: 'Wersje robocze', icon: FileEdit },
+  { key: 'spam', label: 'Spam', icon: ShieldAlert },
   { key: 'trash', label: 'Kosz', icon: Trash2 },
 ];
 

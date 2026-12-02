@@ -50,7 +50,7 @@ export type RootStackParamList = {
   /** Wiadomość e-mail; `type` — odebrana (domyślnie) albo wysłana. */
   EmailMessageDetail: { messageId: string; type?: 'received' | 'sent' };
   /** Nowa wiadomość, odpowiedź, odpowiedź wszystkim albo przekazanie (`messageId` + `type` — wiadomość, do której się odnosi). */
-  MailCompose: { mode: MailComposeMode; messageId?: string; type?: 'received' | 'sent' | 'contact_form'; accountId?: string; to?: string } | undefined;
+  MailCompose: { mode: MailComposeMode; messageId?: string; type?: 'received' | 'sent' | 'contact_form'; accountId?: string; to?: string; subject?: string } | undefined;
   InboundEventDetail: { eventId: string };
   ContactMessageDetail: { messageId: string };
   MyCommissions: undefined;

@@ -13,16 +13,17 @@ import { contactInquiry, crmUrl, inquiryCrmUrl, offerPdfLink, updateInquiry } fr
 import { INQUIRY_LOST_CATEGORIES, formatInquiryFull, formatInquiryMoney, isClosedStage, plannedAt, stageOf } from '../lib/inquiryFunnel';
 import {
   NOTE_KINDS, acceptWorkspaceOffer, addWorkspaceNote, changeWorkspaceStage, convertWorkspace, createWorkspaceCalculation, createWorkspaceOffer, duplicateWorkspaceOffer,
-  handOffWorkspace, loadWorkspace, newRequestId, normalizeBrief, preparesRealization, reopenWorkspace, saveWorkspaceBrief, saveWorkspaceTitle, workspaceNotes,
+  handOffWorkspace, leaveWorkspaceTeam, loadWorkspace, newRequestId, setWorkspaceTeamMember, normalizeBrief, preparesRealization, reopenWorkspace, saveWorkspaceBrief, saveWorkspaceTitle, workspaceNotes,
   type InquiryWorkspace, type WorkspaceBrief, type WorkspaceInfo, type WorkspaceOffer,
 } from '../lib/inquiryWorkspace';
 import { navigateToContactMessage, navigateToEmailMessage, navigateToEvent, openInCrmWeb } from '../navigation/navigationRef';
 import { InquiryContactSheet, InquiryEditSheet, NoticeScope, SmallButton, afterModal, kit, useNotice } from '../components/Inquiries/InquiryKit';
 import {
-  AcceptOfferSheet, ActionMenu, BriefSheet, ClientSheet, ConvertSheet, HandoffSheet, ReasonSheet, StageSheet, TitleSheet, type MenuItem,
+  AcceptOfferSheet, ActionMenu, BriefSheet, ClientSheet, ConvertSheet, HandoffSheet, InviteSheet, LeaveSheet, ReasonSheet, StageSheet, TitleSheet, type MenuItem,
 } from '../components/Inquiries/WorkspaceSheets';
 import { TasksTab, TeamTab } from '../components/Inquiries/WorkspaceTabs';
 import { CorrespondenceTab, EmailSheet } from '../components/Inquiries/WorkspaceMail';
+import InquiryChatCard from '../components/Inquiries/InquiryChatCard';
 import { AnalysisTab, GuestsReader } from '../components/Inquiries/WorkspaceAnalysis';
 import { CalculationsList } from '../components/Inquiries/CalculationsList';
 import type { InquiryCalculationParams } from './InquiryCalculationScreen';
@@ -38,7 +39,7 @@ import type { InquiryCalculationParams } from './InquiryCalculationScreen';
  */
 
 type Tab = 'overview' | 'correspondence' | 'analysis' | 'offers' | 'calculations' | 'tasks' | 'notes' | 'team' | 'history';
-type Overlay = null | 'title' | 'stage' | 'handoff' | 'reopen' | 'client' | 'convert' | 'more' | 'contact' | 'newOffer' | 'email';
+type Overlay = null | 'title' | 'stage' | 'handoff' | 'reopen' | 'client' | 'convert' | 'more' | 'contact' | 'newOffer' | 'email' | 'invite' | 'leave';
 /** Czynność przerwana oknem klienta (oferta i wydarzenie wymagają klienta) — wraca po jego zapisaniu. */
 type AfterClient = 'offer' | 'convert' | null;
 type Client360Row = React.ComponentProps<typeof Client360Modal>['client'];
@@ -134,10 +135,14 @@ export default function InquiryWorkspaceScreen() {
     if (!data.client.phone) return;
     void startCall({ phoneNumber: data.client.phone, displayName: data.client.name || info.titleLabel, inquiryId: info.id });
   };
-  /** Napisz: ze skrzynki firmy (trafia do korespondencji zapytania) albo — bez uprawnień do zapytania — z poczty urządzenia. */
+  /**
+   * Napisz — zawsze w aplikacji, bez programu pocztowego: ze skrzynki firmy do korespondencji zapytania albo — bez uprawnień
+   * do zapytania — nowa wiadomość w Poczcie z adresem klienta i tematem.
+   */
   const mail = () => {
+    if (!data.client.email) return;
     if (canManage) { setOverlay('email'); return; }
-    void Linking.openURL(`mailto:${data.client.email}?subject=${encodeURIComponent(`Zapytanie: ${info.titleLabel}`)}`).catch(() => undefined);
+    navigation.navigate('MailCompose', { mode: 'new', to: data.client.email, subject: `Zapytanie: ${info.titleLabel}` });
   };
   /** Liczba osób z korespondencji → ustalenia zapytania (`save_inquiry_brief`). */
   const applyGuests = async (count: number) => Boolean(await act('Zapisuję liczbę osób…',
@@ -383,6 +388,28 @@ export default function InquiryWorkspaceScreen() {
   const salesCard = (
     <Card title="Prowadzenie sprzedaży">
       {summaryRow('Opiekun', info.ownerName || 'Nieprzypisane')}
+      {data.collaboration ? (
+        // Współpracownicy: zaproszenie (powiadomienie) i wypisanie się z notatką (powiadomienie dla zapraszającego).
+        <View style={styles.contactBox}>
+          <View style={styles.clientLine}>
+            <Feather name="users" size={16} color={colors.text.tertiary} />
+            <Text style={[kit.muted, kit.flex]}>Współpracownicy</Text>
+          </View>
+          <Text style={kit.text}>
+            {data.collaboration.members.length
+              ? data.collaboration.members.map((person) => person.name).join(', ')
+              : data.collaboration.canManageTeam && info.ownerId
+                ? 'Zaproś osobę, która ma pomóc przy tym zapytaniu — dostanie powiadomienie.'
+                : 'Nikt jeszcze nie współpracuje przy tym zapytaniu.'}
+          </Text>
+          <View style={kit.row}>
+            {data.collaboration.canManageTeam && info.ownerId ? <SmallButton label="Zaproś…" icon="user-plus" onPress={() => setOverlay('invite')} /> : null}
+            {data.collaboration.canLeave ? <SmallButton label="Wypisz się…" icon="user-minus" onPress={() => setOverlay('leave')} /> : null}
+          </View>
+        </View>
+      ) : null}
+      {/* Czat zapytania i „Zapytaj o postęp…” (administrator, przełożony, kierownik zespołu) — `docs/inquiry-chat.md`. */}
+      <InquiryChatCard inquiryId={info.id} title={info.titleLabel} notify={notify} onChanged={() => { void load(); }} />
       <View style={styles.contactBox}>
         <View style={styles.clientLine}>
           <Feather name={info.lastContactAt ? 'check-circle' : 'phone'} size={16} color={info.lastContactAt ? colors.status.success : colors.text.tertiary} />
@@ -533,6 +560,22 @@ export default function InquiryWorkspaceScreen() {
       <HandoffSheet inquiryId={info.id} title={info.titleLabel} visible={overlay === 'handoff'} onClose={() => setOverlay(null)}
         onSave={async (owner) => Boolean(await act('Zmieniam opiekuna…', () => handOffWorkspace(info.id, owner),
           owner ? 'Zapytanie przekazano nowemu opiekunowi' : 'Zapytanie wróciło do wspólnej puli'))} />
+      <InviteSheet inquiryId={info.id} title={info.titleLabel} visible={overlay === 'invite'} onClose={() => setOverlay(null)}
+        onSave={async (person) => {
+          const reply = await act('Zapraszam do współpracy…', () => setWorkspaceTeamMember(info.id, person.id, true),
+            `Zaproszono ${person.name} do współpracy — dostanie powiadomienie`);
+          if (reply) setTabKey((key) => key + 1);
+          return Boolean(reply);
+        }} />
+      <LeaveSheet title={info.titleLabel} visible={overlay === 'leave'} onClose={() => setOverlay(null)}
+        onSave={async (note) => {
+          const reply = await run('Wypisuję ze współpracy…', () => leaveWorkspaceTeam(info.id, note));
+          if (!reply) return false;
+          notify(reply.message);
+          // Bez współpracy osoba może już nie widzieć zapytania — wtedy powrót do lejka.
+          if (reply.canView) { await load(); setTabKey((key) => key + 1); } else afterModal(() => goBack(navigation));
+          return true;
+        }} />
       <ReasonSheet visible={overlay === 'reopen'} title="Otwórz negocjacje ponownie" prompt="Powód ponownego otwarcia negocjacji" action="Otwórz negocjacje"
         onClose={() => setOverlay(null)} onSave={async (reason) => Boolean(await act('Otwieram negocjacje…', () => reopenWorkspace(info.id, reason), 'Negocjacje otwarte ponownie'))} />
       <AcceptOfferSheet offer={accepting} onClose={() => setAccepting(null)}

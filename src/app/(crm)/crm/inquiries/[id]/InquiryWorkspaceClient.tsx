@@ -24,7 +24,9 @@ import InquiryTeamPanel from '@/components/crm/inquiries/InquiryTeamPanel';
 import InquiryNotesPanel from '@/components/crm/inquiries/InquiryNotesPanel';
 import InquiryStageModal from '@/components/crm/inquiries/InquiryStageModal';
 import InquiryHandoffModal from '@/components/crm/inquiries/InquiryHandoffModal';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import InquiryCollaborators from '@/components/crm/inquiries/InquiryCollaborators';
+import InquiryChatPanel from '@/components/crm/inquiries/InquiryChatPanel';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -56,6 +58,7 @@ import ComposeEmailModal from '@/components/crm/ComposeEmailModal';
 import { CalculationEditor } from '@/components/crm/events/calculations/CalculationEditor';
 import InquiryCalculationsPanel from '@/components/crm/inquiries/InquiryCalculationsPanel';
 import InquirySourceContextPanel from '@/components/crm/inquiries/InquirySourceContextPanel';
+import InquiryMailComposer, { type InquiryMailRequest } from '@/components/crm/inquiries/InquiryMailComposer';
 import { TasksPageClient } from '@/app/(crm)/crm/tasks/TaskPageClient';
 import { useGetTasksListQuery } from '@/store/api/tasksApi';
 import { dispatchCrmEmail, formatScheduledEmailDate } from '@/lib/emailScheduling';
@@ -242,6 +245,9 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
   const [showStageModal, setShowStageModal] = useState(false);
   const [showHandoffModal, setShowHandoffModal] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
+  /** „Napisz” poza głównym widokiem (obok edytora kalkulacji) i bez uprawnień do zapytania (`InquiryMailComposer`). */
+  const [mailRequest, setMailRequest] = useState<InquiryMailRequest | null>(null);
+  const closeMail = useCallback(() => setMailRequest(null), []);
   const [showConversionModal, setShowConversionModal] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -359,6 +365,18 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
   }), [clientEmail, clientName, clientPhone, details.termin, inquiry.due_date, inquiry.id, inquiry.title, inquiry.contact_id]);
 
   const reload = () => router.refresh();
+  /**
+   * „Napisz” do klienta — w CRM, nie w programie pocztowym: z uprawnieniem do zapytania wiadomość trafia do jego korespondencji
+   * (w karcie — „Napisz e-mail”, obok edytora kalkulacji — `InquiryMailComposer`), bez niego — zwykła wiadomość z własnej skrzynki.
+   */
+  const writeClient = (inEditor = false) => {
+    if (!clientEmail) return;
+    if (canManage && !inEditor) { setShowEmailModal(true); return; }
+    setMailRequest({
+      inquiryId: inquiry.id, title: inquiryTitleLabel(inquiry.title), to: clientEmail, clientName,
+      linked: canManage, eventId: inquiry.event_id || null,
+    });
+  };
 
   const startEditingTitle = () => {
     originalTitleRef.current = inquiry.title ?? null;
@@ -720,6 +738,7 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
           clientName={clientName}
           clientEmail={clientEmail}
           clientPhone={clientPhone}
+          onCompose={() => writeClient(true)}
           sourceHref={sourceHref}
           items={[
             { label: 'Termin', value: details.termin || inquiry.due_date, kind: 'date' },
@@ -742,6 +761,8 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
             onBack={() => { setActiveCalculationId(null); reload(); }}
           />
         </div>
+        <InquiryMailComposer request={mailRequest} onClose={closeMail} onSent={() => { setMailRequest(null); reload(); }}
+          onImproveWithAI={async ({ subject, body }) => invokeAssistant({ action: 'improve_email', subject, draft: body })} />
       </div>
     );
   }
@@ -844,7 +865,7 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
               <h2 className="text-lg font-light text-[#e5e4e2]">Klient</h2>
               <div className="mt-4 space-y-3 text-sm text-[#e5e4e2]/65">
                 <div className="flex items-center gap-2"><UserRound className="h-4 w-4 text-[#d3bb73]" />{clientName}</div>
-                {clientEmail && <a href={`mailto:${clientEmail}`} className="flex items-center gap-2 hover:text-[#d3bb73]"><Mail className="h-4 w-4" />{clientEmail}</a>}
+                {clientEmail && <button type="button" onClick={() => writeClient()} title="Napisz do klienta w CRM" className="flex max-w-full items-center gap-2 text-left hover:text-[#d3bb73]"><Mail className="h-4 w-4 shrink-0" /><span className="break-all">{clientEmail}</span></button>}
                 {clientPhone && <a href={`tel:${clientPhone}`} className="flex items-center gap-2 hover:text-[#d3bb73]"><Phone className="h-4 w-4" />{clientPhone}</a>}
               </div>
               {canManage && <button data-crm-action="secondary" type="button"
@@ -902,6 +923,12 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
               <h2 className="text-lg font-light text-[#e5e4e2]">Prowadzenie sprzedaży</h2>
               <div className="mt-4 space-y-3 text-sm">
                 <Row label="Opiekun" value={inquiry.inquiry_owner ? `${inquiry.inquiry_owner.name} ${inquiry.inquiry_owner.surname}` : 'Nieprzypisane'} />
+                {/* Współpracownicy: zaproszenie (powiadomienie) i wypisanie się z notatką (powiadomienie dla zapraszającego). */}
+                {data.team && <InquiryCollaborators inquiryId={inquiry.id} hasOwner={Boolean(inquiry.inquiry_owner_id)} team={data.team}
+                  onChanged={team => setData((current: any) => ({ ...current, team, teamError: '' }))}
+                  onLeft={result => { if (result.canView === false) { router.push('/crm/inquiries'); router.refresh(); } else reload(); }} />}
+                {/* Czat zapytania i „Zapytaj o postęp…” (administrator, przełożony, kierownik zespołu) — `docs/inquiry-chat.md`. */}
+                <InquiryChatPanel inquiryId={inquiry.id} onChanged={reload} />
                 {canLead && inquiry.inquiry_owner_id && !['won','lost'].includes(inquiry.inquiry_stage) && <button type="button" onClick={() => setShowHandoffModal(true)} className="rounded-lg bg-[#d3bb73]/10 px-3 py-2 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/15">Przekaż / oddaj zapytanie</button>}
                 {showHandoffModal && inquiry.inquiry_owner_id && <InquiryHandoffModal inquiryId={inquiry.id} ownerId={inquiry.inquiry_owner_id} title={inquiry.title} onClose={() => setShowHandoffModal(false)} onSaved={() => { router.push('/crm/inquiries'); router.refresh(); }} />}
                 <div className="rounded-lg bg-white/5 p-3">
@@ -951,6 +978,7 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
         onImproveWithAI={async ({ subject, body }) => invokeAssistant({ action: 'improve_email', subject, draft: body })}
         attachmentsEventId={inquiry.event_id || null}
       />
+      <InquiryMailComposer request={mailRequest} onClose={closeMail} onSent={() => { setMailRequest(null); reload(); }} />
     </div>
   );
 }

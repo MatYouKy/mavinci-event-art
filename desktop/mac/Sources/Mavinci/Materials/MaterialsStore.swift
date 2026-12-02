@@ -53,6 +53,9 @@ import UniformTypeIdentifiers
     private var uploadQueue: [MaterialsUploadJob] = []
     private var uploadTemporary: [URL] = []
     private var uploadFolders: [String: [MaterialFolder]] = [:]
+    /// Plik w drodze (do kolejki zapisanej na Macu — `MaterialsUploadJournal`) i sprawdzenie wysyłki przerwanej zamknięciem aplikacji.
+    private var uploadCurrent: MaterialsUploadJob?
+    private var resumeChecked = false
     private var searchTask: Task<Void, Never>?
 
     var api: NativeAPI? { workspace?.nativeAPI() }
@@ -88,7 +91,11 @@ import UniformTypeIdentifiers
 
     func reset(clearDisk: Bool = true) {
         uploadTask?.cancel(); uploadTask = nil
+        // Wylogowanie: kolejka wysyłki tego konta znika też z dysku (bez wznawiania po ponownym uruchomieniu).
+        if clearDisk, let namespace { MaterialsUploadJournal.discard(namespace: namespace) }
         uploadQueue = []; uploadTemporary = []; uploadFolders = [:]; uploading = false; uploader.reset()
+        uploadCurrent = nil; resumeChecked = false
+        MaterialsUploadJournal.update(self, namespace: nil, jobs: [])
         searchTask?.cancel(); searchTask = nil
         if clearDisk {
             try? homeFile?.clear()
@@ -785,17 +792,56 @@ import UniformTypeIdentifiers
     /// Przerwanie wysyłki — plik w drodze i pozostałe w kolejce.
     func cancelUploads() { uploadTask?.cancel() }
 
-    /// Pliki do kolejki: wiersze w panelu (z miejscem docelowym) i start wysyłki, jeśli jeszcze nie trwa.
-    private func enqueue(_ jobs: [MaterialsUploadJob], company: MaterialCompany, temporary: [URL]) {
+    /// Wysyłka przerwana zamknięciem aplikacji, wylogowaniem z macOS albo wyłączeniem Maca — po ponownym uruchomieniu
+    /// i potwierdzeniu połączenia pliki z kolejki zapisanej na Macu wysyłają się dalej (pierwszy obszar, raz na sesję;
+    /// `BackgroundMode`). Plików, których już nie ma na Macu, nie da się wysłać — są pomijane.
+    func resumePendingUploads() {
+        guard !resumeChecked, let workspace, !workspace.isSecondary, workspace.canWrite, let namespace else { return }
+        resumeChecked = true
+        let saved = MaterialsUploadJournal.take(namespace: namespace)
+        guard !saved.isEmpty else { return }
+        var jobs: [MaterialsUploadJob] = []
+        var temporary: [URL] = []
+        var missing = 0
+        for item in saved {
+            guard FileManager.default.fileExists(atPath: item.path) else { missing += 1; continue }
+            let url = URL(fileURLWithPath: item.path)
+            let replace = item.replaceID.map { (id: $0, version: item.replaceVersion ?? 0) }
+            jobs.append(MaterialsUploadJob(url: url, dirs: item.dirs, parent: item.parent, replace: replace,
+                                           company: item.company, companyName: item.companyName))
+            if item.temporary { temporary.append(url) }
+        }
+        guard !jobs.isEmpty else {
+            workspace.notice = "Nie wznowiono wysyłki na Dysk — plików przerwanej wysyłki (\(missing)) nie ma już na tym Macu."
+            return
+        }
+        enqueue(jobs, company: nil, temporary: temporary)
+        let gone = missing > 0 ? " Pominięto pliki, których nie ma już na Macu: \(missing)." : ""
+        let text = "Wznowiono wysyłkę na Dysk przerwaną zamknięciem Mavinci: \(BackgroundMode.files(jobs.count)).\(gone)"
+        workspace.notice = text
+        BackgroundMode.announce(title: "Mavinci wysyła pliki na Dysk", body: text, for: workspace)
+    }
+
+    /// Kolejka tego magazynu (plik w drodze i czekające) na Macu — do wznowienia po zamknięciu aplikacji.
+    private func persistQueue() {
+        MaterialsUploadJournal.update(self, namespace: namespace, jobs: (uploadCurrent.map { [$0] } ?? []) + uploadQueue)
+    }
+
+    /// Pliki do kolejki: wiersze w panelu (z miejscem docelowym) i start wysyłki, jeśli jeszcze nie trwa. `company == nil` — marka
+    /// zapisana w zadaniach (wznowienie wysyłki przerwanej zamknięciem aplikacji).
+    private func enqueue(_ jobs: [MaterialsUploadJob], company: MaterialCompany?, temporary: [URL]) {
         let maxBytes = Int64(home?.maxBytes ?? 2_147_483_648)
-        if uploadFolders[company.id] == nil, home?.company.id == company.id { uploadFolders[company.id] = folders }
         var batch = uploader.batch?.running == true ? uploader.batch! : MaterialsUploadBatch(rows: [], running: true)
         var queued: [MaterialsUploadJob] = []
         for var job in jobs {
-            job.company = company.id
-            job.companyName = company.name
+            if let company {
+                job.company = company.id
+                job.companyName = company.name
+            }
+            if uploadFolders[job.company] == nil, home?.company.id == job.company { uploadFolders[job.company] = folders }
             let size = MaterialMedia.size(of: job.url)
-            let place = ([company.name] + path(of: job.parent).map(\.name) + job.dirs).joined(separator: " / ")
+            let known = uploadFolders[job.company] ?? []
+            let place = ([job.companyName] + Self.folderPath(job.parent, in: known).map(\.name) + job.dirs).joined(separator: " / ")
             let tooBig = size > maxBytes
             batch.rows.append(MaterialsUploadRow(id: job.id, name: job.url.lastPathComponent, size: size, place: place,
                                                  status: tooBig ? .failed : .waiting, error: tooBig ? "Plik jest większy niż 2 GB." : nil))
@@ -805,11 +851,14 @@ import UniformTypeIdentifiers
         uploadQueue += queued
         uploadTemporary += temporary
         uploader.onCancel = { [weak self] in self?.cancelUploads() }
+        persistQueue()
         if uploadTask == nil { runUploads() }
     }
 
     private func runUploads() {
         uploading = true
+        // Postęp na pasku menu — także po zamknięciu okna (`BackgroundMode`).
+        BackgroundActivity.shared.watch(self)
         uploadTask = Task { [weak self] in
             guard let self else { return }
             var cache: [String: String?] = [:]
@@ -820,6 +869,7 @@ import UniformTypeIdentifiers
                 let job = self.uploadQueue.removeFirst()
                 if Task.isCancelled { self.patch(job.id) { $0.status = .cancelled }; continue }
                 self.patch(job.id) { $0.status = .uploading }
+                self.uploadCurrent = job
                 do {
                     var target: String? = job.parent
                     if job.replace == nil { target = try await self.ensureFolders(company: job.company, parent: job.parent, dirs: job.dirs, cache: &cache) }
@@ -841,6 +891,8 @@ import UniformTypeIdentifiers
                     let message = self.failureText(error, "Nie udało się wysłać pliku.")
                     self.patch(job.id) { $0.status = .failed; $0.error = message }
                 }
+                self.uploadCurrent = nil
+                self.persistQueue()
                 // Nowe pliki pojawiają się w otwartym folderze w trakcie wysyłki (co kilka sekund, bez wskaźnika ładowania).
                 if added, !Task.isCancelled, Date().timeIntervalSince(lastRefresh) > 5 {
                     added = false
@@ -858,7 +910,10 @@ import UniformTypeIdentifiers
             self.uploadFolders = [:]
             self.uploading = false
             self.uploader.finish()
-            PortfolioDrop.cleanup(temporary)
+            self.uploadCurrent = nil
+            self.persistQueue()
+            // Zamykanie aplikacji: kopie z przeciągania zostają — wyślą się po ponownym uruchomieniu (kolejka na Macu).
+            if !BackgroundMode.quitting { PortfolioDrop.cleanup(temporary) }
             FinderDomain.signal()
             await self.refresh()
             for id in replaced { self.details[id] = nil; await self.loadDetail(id) }
@@ -881,6 +936,8 @@ import UniformTypeIdentifiers
                 workspace.succeed(done == 1 ? (replacedOnly ? "Podmieniono plik" : "Wgrano plik") : "Wgrano pliki: \(done)")
                 if self.uploader.batch?.id == batchID { self.uploader.reset() }
             }
+            // Okno zamknięte albo praca w innej aplikacji — wynik w powiadomieniu macOS (przerwanie zlecił użytkownik — bez niego).
+            if !cancelled { BackgroundMode.uploadsFinished(workspace, done: done, failed: failed, skipped: skipped) }
         }
     }
 
@@ -992,7 +1049,9 @@ import UniformTypeIdentifiers
             let cancel: [String: JSONValue] = [
                 "fileId": .string(prepared.fileId), "path": .string(prepared.path), "thumbPath": prepared.thumbPath.map { .string($0) } ?? .null,
             ]
-            _ = try? await post("cancelUpload", cancel)
+            // Osobne zadanie: po „Przerwij wysyłkę” i przy zamykaniu aplikacji zapytanie nie jest przerywane razem z wysyłką —
+            // wpis na serwerze znika od razu (inaczej ponowna wysyłka dostałaby nazwę „… (2)”).
+            _ = await Task { try? await self.post("cancelUpload", cancel) }.value
             throw error
         }
     }

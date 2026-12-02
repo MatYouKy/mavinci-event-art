@@ -36,7 +36,7 @@ export function TeamTab({ inquiryId, run, onChanged }: { inquiryId: string; run:
   const save = async (employeeId: string, active: boolean) => {
     if (!employeeId) return;
     const reply = await run('Zapisuję zespół…', () => setWorkspaceTeamMember(inquiryId, employeeId, active),
-      active ? 'Pracownik dołączył do zespołu' : 'Usunięto pracownika z zespołu');
+      active ? 'Zaproszono do współpracy — pracownik dostanie powiadomienie' : 'Usunięto pracownika z zespołu');
     if (reply) { setData(reply); setSelected(''); onChanged(); }
   };
 
@@ -60,7 +60,7 @@ export function TeamTab({ inquiryId, run, onChanged }: { inquiryId: string; run:
               <Feather name="user" size={18} color={colors.text.tertiary} />
               <View style={kit.flex}>
                 <Text style={kit.text}>{person.name}</Text>
-                <Text style={kit.muted}>{person.active === false ? 'Konto nieaktywne' : 'Współpracownik'}</Text>
+                <Text style={kit.muted}>{person.active === false ? 'Konto nieaktywne' : person.addedByName ? `Współpracownik · zaprosił(a): ${person.addedByName}` : 'Współpracownik'}</Text>
               </View>
               {data.canManageTeam ? <SmallButton label="Usuń" icon="x" danger onPress={() => void save(person.id, false)} /> : null}
             </View>
@@ -68,13 +68,13 @@ export function TeamTab({ inquiryId, run, onChanged }: { inquiryId: string; run:
           {!data.members.length ? <Text style={kit.muted}>Nie dodano jeszcze współpracowników.</Text> : null}
           {data.canManageTeam ? (
             <View style={styles.add}>
-              <Text style={[kit.text, { fontWeight: typography.fontWeights.semibold }]}>Dodaj pracownika do zespołu</Text>
+              <Text style={[kit.text, { fontWeight: typography.fontWeights.semibold }]}>Zaproś pracownika do współpracy</Text>
               {!data.owner ? <Text style={kit.muted}>Najpierw przypisz opiekuna zapytania.</Text> : (
                 <>
                   <SelectField value={selected} onChange={setSelected} placeholder="Wybierz pracownika"
                     options={data.candidates.map((person) => ({ id: person.id, label: person.name }))} emptyText="Brak pracowników do dodania." />
                   <View style={kit.row}>
-                    <SmallButton label="Dodaj do zespołu" icon="user-plus" primary disabled={!selected} onPress={() => void save(selected, true)} />
+                    <SmallButton label="Zaproś" icon="user-plus" primary disabled={!selected} onPress={() => void save(selected, true)} />
                   </View>
                   <Text style={kit.muted}>Lista obejmuje aktywnych pracowników z kontem i dostępem do zapytań. Opiekun i osoby już dodane nie są ponownie wyświetlane.</Text>
                 </>

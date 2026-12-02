@@ -43,9 +43,14 @@ import QuickLook
     let actions: MessageActions
     @Environment(\.crmTheme) private var theme
     @State private var addingInquiry = false
+    /// „Sprawdź wiadomość” — szczegóły oceny bezpieczeństwa (przy podejrzanej ocena jest widoczna od razu).
+    @State private var safetyOpen = false
     var body: some View {
         let inbound = !message.isDeleted && message.inbound
         let manage = store.info?.canManage == true
+        let safety = message.type == "received" ? store.safetyReport(message.key) : nil
+        let inSpam = message.spamAt != nil
+        let canSpam = store.canSpam(message)
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
@@ -83,6 +88,10 @@ import QuickLook
                     if inbound && store.info?.canCreateTasks == true {
                         Button { actions.task(message) } label: { Label("Utwórz zadanie", systemImage: "checklist") }
                     }
+                    if safety != nil {
+                        Button { safetyOpen.toggle() } label: { Label(safetyOpen ? "Ukryj ocenę" : "Sprawdź wiadomość", systemImage: "checkmark.shield") }
+                            .help("Ocena bezpieczeństwa: podszywanie się pod firmy, prawdziwe adresy linków, załączniki")
+                    }
                     Spacer()
                     MoreMenu {
                         MessageMenuItems(store: store, message: message, actions: actions)
@@ -90,14 +99,22 @@ import QuickLook
                         .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().help("Więcej czynności")
                 }.controlSize(.small)
                 salesRow(inbound: inbound)
+                if let spamAt = message.spamAt {
+                    SpamNoticeBar(spamAt: spamAt, reason: message.spamReason, onNotSpam: canSpam ? { actions.notSpam(message) } : nil)
+                }
+                if let safety, safety.warns || safetyOpen {
+                    MailSafetyPanel(report: safety, open: $safetyOpen, onSpam: canSpam && !inSpam ? { actions.spam(message) } : nil)
+                }
             }
             .padding(14).crmBar()
+            .task(id: message.key) { await store.loadSafety(message) }
             Group {
                 if let html = detail.html {
+                    // Wiadomość podejrzana lub w Spamie — linki po potwierdzeniu z prawdziwym adresem.
                     if detail.plain && theme.scheme == .dark {
-                        EmailWebView(html: theme.darkEmailDocument(html), background: theme.pageRGB)
+                        EmailWebView(html: theme.darkEmailDocument(html), background: theme.pageRGB, confirmLinks: inSpam || safety?.warns == true)
                     } else {
-                        EmailWebView(html: html)
+                        EmailWebView(html: html, confirmLinks: inSpam || safety?.warns == true)
                     }
                 } else if !detail.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ScrollView { Text(detail.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
@@ -264,6 +281,8 @@ struct EmailWebView: NSViewRepresentable {
     var background: Int?
     /// `false` — podgląd nie przyjmuje przeciąganych plików; trafiają do okna wokół (np. jako załączniki nowej wiadomości).
     var acceptsDrops = true
+    /// Wiadomość podejrzana lub w Spamie: link otwiera się dopiero po potwierdzeniu (`EmailLinkGuard`).
+    var confirmLinks = false
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -276,6 +295,7 @@ struct EmailWebView: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.confirmLinks = confirmLinks
         guard context.coordinator.html != html else { return }
         context.coordinator.html = html
         view.underPageBackgroundColor = background.map { rgb in
@@ -285,11 +305,19 @@ struct EmailWebView: NSViewRepresentable {
     }
     final class Coordinator: NSObject, WKNavigationDelegate {
         var html: String?
+        var confirmLinks = false
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             // Plik upuszczony na podgląd — bez otwierania go w miejscu wiadomości.
             if action.request.url?.isFileURL == true { decisionHandler(.cancel); return }
             if action.navigationType == .linkActivated || action.targetFrame == nil {
-                if let url = action.request.url, ["http", "https", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
+                if let url = action.request.url {
+                    let scheme = url.scheme?.lowercased() ?? ""
+                    if confirmLinks && (scheme == "http" || scheme == "https") {
+                        Task { @MainActor in if EmailLinkGuard.confirm(url) { NSWorkspace.shared.open(url) } }
+                    } else if ["http", "https", "mailto", "tel"].contains(scheme) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
                 decisionHandler(.cancel); return
             }
             decisionHandler(action.request.url?.scheme == "about" || action.navigationType == .other ? .allow : .cancel)

@@ -8,6 +8,11 @@ interface EmailHtmlPreviewProps {
   employeeId?: string | null;
   emailAccountId?: string | null;
   title?: string;
+  /**
+   * Wiadomość podejrzana lub w Spamie: kliknięcie linku najpierw pokazuje prawdziwy adres i pyta o zgodę (`true` — otwórz).
+   * Bez tej funkcji linki otwierają się od razu w nowej karcie.
+   */
+  confirmLink?: (url: string) => Promise<boolean>;
 }
 
 const replaceCidImages = (html: string, replacementSources: string[] = []) => {
@@ -68,8 +73,12 @@ export default function EmailHtmlPreview({
   employeeId,
   emailAccountId,
   title = 'Treść wiadomości email',
+  confirmLink,
 }: EmailHtmlPreviewProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const confirmLinkRef = useRef(confirmLink);
+  confirmLinkRef.current = confirmLink;
+  const guardedDocuments = useRef(new WeakSet<Document>());
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const [iframeHeight, setIframeHeight] = useState(180);
   const [resolvedHtml, setResolvedHtml] = useState(() => replaceCidImages(html));
@@ -143,6 +152,25 @@ export default function EmailHtmlPreview({
     }
   };
 
+  /** Linki w treści: przy `confirmLink` najpierw potwierdzenie z prawdziwym adresem (jeden nasłuch na dokument podglądu). */
+  const guardLinks = () => {
+    const document = iframeRef.current?.contentDocument;
+    if (!document || guardedDocuments.current.has(document)) return;
+    guardedDocuments.current.add(document);
+    document.addEventListener('click', (event) => {
+      const confirm = confirmLinkRef.current;
+      if (!confirm) return;
+      const target = event.target as Element | null;
+      const anchor = target && typeof target.closest === 'function' ? (target.closest('a[href]') as HTMLAnchorElement | null) : null;
+      if (!anchor || !/^https?:/i.test(anchor.href)) return;
+      event.preventDefault();
+      const url = anchor.href;
+      void confirm(url).then((open) => {
+        if (open) window.open(url, '_blank', 'noopener,noreferrer');
+      });
+    }, true);
+  };
+
   return (
     <div className="overflow-hidden rounded-lg border border-[#d3bb73]/15 bg-white shadow-sm">
       <iframe
@@ -150,7 +178,10 @@ export default function EmailHtmlPreview({
         title={title}
         srcDoc={srcDoc}
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-        onLoad={updateHeight}
+        onLoad={() => {
+          updateHeight();
+          guardLinks();
+        }}
         className="block w-full border-0 bg-white"
         style={{ height: `${iframeHeight}px` }}
       />

@@ -2,7 +2,7 @@ import Foundation
 
 /// Wiadomości CRM (`/bridge/native/v1/messages`) — te same dane co strona `/crm/messages`.
 enum MessageFolder: String, CaseIterable, Identifiable {
-    case all, contact_form, received, sent, drafts, trash
+    case all, contact_form, received, sent, drafts, spam, trash
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -11,6 +11,7 @@ enum MessageFolder: String, CaseIterable, Identifiable {
         case .received: return "Odebrane"
         case .sent: return "Wysłane"
         case .drafts: return "Wersje robocze"
+        case .spam: return "Spam"
         case .trash: return "Kosz"
         }
     }
@@ -21,10 +22,11 @@ enum MessageFolder: String, CaseIterable, Identifiable {
         case .received: return "tray"
         case .sent: return "paperplane"
         case .drafts: return "doc"
+        case .spam: return "xmark.shield"
         case .trash: return "trash"
         }
     }
-    static let mailbox: [MessageFolder] = [.received, .sent, .drafts, .trash]
+    static let mailbox: [MessageFolder] = [.received, .sent, .drafts, .spam, .trash]
 }
 
 struct MailAccount: Codable, Identifiable, Equatable {
@@ -196,9 +198,15 @@ struct MessageItem: Codable, Identifiable, Equatable {
     /// `Message-ID` oraz `In-Reply-To` / `References` — wątki na liście (`MailThreads`).
     let messageId: String?
     let threadRefs: [String]?
+    /// Odebrana w Spamie (od kiedy) i powód (`manual`, `sender`, `domain`) — usuwana automatycznie po 60 dniach.
+    var spamAt: String?
+    var spamReason: String?
+    /// Oznaki oszustwa z nadawcy i tematu (`mailSafety.ts` na serwerze); brak — nic podejrzanego.
+    let safety: MailSafetySummary?
     var key: String { "\(type):\(id)" }
     var inbound: Bool { type == "received" || type == "contact_form" }
     var typeLabel: String {
+        if spamAt != nil { return "Spam" }
         switch type {
         case "contact_form": return "Formularz"
         case "sent": return "Wysłane"
@@ -208,7 +216,10 @@ struct MessageItem: Codable, Identifiable, Equatable {
         }
     }
     var counterpart: String { type == "sent" ? "Do: \(to.trimmingCharacters(in: .whitespaces).isEmpty ? "Nie podano odbiorcy" : to)" : from }
-    enum CodingKeys: String, CodingKey { case id, type, from, to, subject, subjectLabel, preview, date, isRead, isStarred, status, assigned_to, assigned_employee, email_account_id, isDeleted, sales, messageId, threadRefs }
+    enum CodingKeys: String, CodingKey {
+        case id, type, from, to, subject, subjectLabel, preview, date, isRead, isStarred, status, assigned_to, assigned_employee, email_account_id, isDeleted, sales,
+             messageId, threadRefs, spamAt, spamReason, safety
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -229,6 +240,9 @@ struct MessageItem: Codable, Identifiable, Equatable {
         sales = try? c.decodeIfPresent(SalesContext.self, forKey: .sales)
         messageId = try? c.decodeIfPresent(String.self, forKey: .messageId)
         threadRefs = try? c.decodeIfPresent([String].self, forKey: .threadRefs)
+        spamAt = try? c.decodeIfPresent(String.self, forKey: .spamAt)
+        spamReason = try? c.decodeIfPresent(String.self, forKey: .spamReason)
+        safety = try? c.decodeIfPresent(MailSafetySummary.self, forKey: .safety)
     }
     /// Zapis w kopii na dysku — bez lejka sprzedaży (przechowywany osobno i odświeżany niezależnie).
     func encode(to encoder: Encoder) throws {
@@ -242,6 +256,8 @@ struct MessageItem: Codable, Identifiable, Equatable {
         try c.encodeIfPresent(assigned_to, forKey: .assigned_to); try c.encodeIfPresent(assigned_employee, forKey: .assigned_employee)
         try c.encodeIfPresent(email_account_id, forKey: .email_account_id); try c.encode(isDeleted, forKey: .isDeleted)
         try c.encodeIfPresent(messageId, forKey: .messageId); try c.encodeIfPresent(threadRefs, forKey: .threadRefs)
+        try c.encodeIfPresent(spamAt, forKey: .spamAt); try c.encodeIfPresent(spamReason, forKey: .spamReason)
+        try c.encodeIfPresent(safety, forKey: .safety)
     }
     static func text(_ value: JSONValue?) -> String {
         switch value {
@@ -267,8 +283,10 @@ struct MessageDetail: Decodable, Equatable {
     let employeeId: String?
     let phone: String?
     let deliveryArchive: JSONValue?
+    /// Ocena bezpieczeństwa odebranej wiadomości (treść pobrana wcześniej jej nie ma — `MessagesStore.loadSafety`).
+    let safetyReport: MailSafetyReport?
     struct Reply: Decodable { let message: MessageDetail }
-    enum CodingKeys: String, CodingKey { case body, html, plain, attachments, attachmentsError, replyAddress, cc, employeeId, phone, deliveryArchive }
+    enum CodingKeys: String, CodingKey { case body, html, plain, attachments, attachmentsError, replyAddress, cc, employeeId, phone, deliveryArchive, safetyReport }
     init(from decoder: Decoder) throws {
         item = try MessageItem(from: decoder)
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -282,6 +300,7 @@ struct MessageDetail: Decodable, Equatable {
         employeeId = try? c.decodeIfPresent(String.self, forKey: .employeeId)
         phone = try? c.decodeIfPresent(String.self, forKey: .phone)
         deliveryArchive = try? c.decodeIfPresent(JSONValue.self, forKey: .deliveryArchive)
+        safetyReport = try? c.decodeIfPresent(MailSafetyReport.self, forKey: .safetyReport)
     }
 }
 

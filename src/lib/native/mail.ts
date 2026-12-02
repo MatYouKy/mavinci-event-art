@@ -6,6 +6,7 @@ import { buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import { formatSystemSubject } from '@/lib/ui/systemLabels';
 import { inboxMailboxIds, mailboxFilter } from '@/lib/CRM/messages/mailboxPreferences';
 import { readMessageSalesContext } from '@/lib/CRM/messages/salesContext';
+import { analyzeMailSafety, mailHeaderSafety } from '@/lib/CRM/messages/mailSafety';
 import { emailPreviewDocument, escapeHtml, isPlainEmailHtml } from './messages';
 
 /*
@@ -65,7 +66,7 @@ async function loadMail(ctx: NativeContext): Promise<Item[]> {
 
   const [received, sent, contact, drafts] = await Promise.all([
     allRows(() => supabase.from('received_emails')
-      .select('id, from_address, to_address, subject, received_date, is_read, is_starred, assigned_to, email_account_id, deleted_at, message_id, assigned_employee:employees!assigned_to(name, surname)')
+      .select('id, from_address, to_address, subject, received_date, is_read, is_starred, assigned_to, email_account_id, deleted_at, message_id, spam_at, spam_reason, assigned_employee:employees!assigned_to(name, surname)')
       .in('email_account_id', accounts)),
     allRows(() => supabase.from('sent_emails')
       .select('id, to_address, subject, sent_at, email_account_id, deleted_at, message_id, in_reply_to, email_references, employees!employee_id(name, surname)')
@@ -94,6 +95,8 @@ async function loadMail(ctx: NativeContext): Promise<Item[]> {
       preview: '', date: m.received_date, isRead: Boolean(m.is_read), isStarred: Boolean(m.is_starred),
       assigned_to: m.assigned_to ?? null, assigned_employee: person(m.assigned_employee), email_account_id: m.email_account_id, isDeleted: Boolean(m.deleted_at),
       messageId: m.message_id || null, threadRefs: (m.message_id && sentRefs.get(m.message_id)) || [],
+      // Spam (folder Spam na Macu) i oznaki oszustwa z nadawcy i tematu (ikona na liście).
+      spamAt: m.spam_at || null, spamReason: m.spam_reason || null, safety: mailHeaderSafety(m.from_address, m.subject),
     });
   }
   for (const m of sent) {
@@ -161,6 +164,16 @@ export async function mailBodies(ctx: NativeContext, refs: MailRef[]) {
       : Promise.resolve({ data: [], error: null }),
   ]);
   for (const result of [received, sent, contact]) if (result.error) throw result.error;
+  // Domeny skrzynek (ocena bezpieczeństwa: wiadomości z własnej domeny nie są sprawdzane pod kątem podszywania się).
+  const accountIds = Array.from(new Set(((received.data || []) as Row[]).map((row) => row.email_account_id).filter(Boolean)));
+  const ownDomains = new Map<string, string>();
+  if (accountIds.length) {
+    const { data: mailboxes } = await supabase.from('employee_email_accounts').select('id, email_address').in('id', accountIds);
+    for (const mailbox of (mailboxes || []) as Row[]) {
+      const domain = String(mailbox.email_address || '').split('@')[1]?.toLowerCase();
+      if (domain) ownDomains.set(mailbox.id, domain);
+    }
+  }
   const files = new Map<string, Row[]>();
   for (const file of (attachments.data || []) as Row[]) {
     const key = `${file.email_type}:${file.email_id}`;
@@ -210,6 +223,11 @@ export async function mailBodies(ctx: NativeContext, refs: MailRef[]) {
         html: await document(html, null, row.email_account_id), plain: isPlainEmailHtml(html),
         replyAddress: (reply.match(/<([^>]+)>/)?.[1] || reply).trim(), cc: row.raw_headers?.cc || null, messageId: row.message_id || null,
         attachments: files.get(`received:${row.id}`) || [],
+        safetyReport: analyzeMailSafety({
+          from: row.from_address, subject: row.subject, text, html,
+          attachments: (files.get(`received:${row.id}`) || []).map((file) => String(file.filename || '')),
+          ownDomains: ownDomains.get(row.email_account_id) ? [ownDomains.get(row.email_account_id)!] : [],
+        }),
       };
     } else if (type === 'sent') {
       const html = row.body || '';
@@ -237,6 +255,28 @@ export async function mailBodies(ctx: NativeContext, refs: MailRef[]) {
   }
   const found = new Set(rows.map(({ type, row }) => `${type}:${row.id}`));
   return { messages: out, more, missing: refs.filter((r) => !found.has(`${r.type}:${r.id}`)).map((r) => `${r.type}:${r.id}`) };
+}
+
+/**
+ * Ocena bezpieczeństwa jednej odebranej wiadomości — Mac ma treść zapisaną na dysku sprzed wprowadzenia oceny (nowe treści
+ * dostają `safetyReport` w `mailBodies`). `null` — brak wiadomości lub dostępu (RLS).
+ */
+export async function mailSafetyReport(ctx: NativeContext, id: string) {
+  const supabase = ctx.supabase;
+  const { data: row, error } = await supabase.from('received_emails')
+    .select('id, from_address, subject, body_text, body_html, email_account_id').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!row) return null;
+  const [files, mailbox] = await Promise.all([
+    supabase.from('email_attachments').select('filename').eq('email_id', id).eq('email_type', 'received'),
+    supabase.from('employee_email_accounts').select('email_address').eq('id', row.email_account_id).maybeSingle(),
+  ]);
+  const domain = String(mailbox.data?.email_address || '').split('@')[1]?.toLowerCase();
+  return analyzeMailSafety({
+    from: row.from_address, subject: row.subject, text: row.body_text, html: row.body_html,
+    attachments: ((files.data || []) as Row[]).map((file) => String(file.filename || '')),
+    ownDomains: domain ? [domain] : [],
+  });
 }
 
 /** Lejek sprzedaży i analiza AI dla wskazanych wiadomości (najwyżej 100 naraz, jak w CRM). */

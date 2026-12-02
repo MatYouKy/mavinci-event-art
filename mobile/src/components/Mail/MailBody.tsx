@@ -71,7 +71,8 @@ const FIT = `(function () {
   fit(); setTimeout(fit, 600); setTimeout(fit, 2000);
 })(); true;`;
 
-export default function MailBody({ html, text }: { html: string | null; text: string }) {
+/** `onOpenLink` — wiadomość podejrzana lub w Spamie: link (http/https) najpierw do potwierdzenia, bez niej — od razu w przeglądarce. */
+export default function MailBody({ html, text, onOpenLink }: { html: string | null; text: string; onOpenLink?: (url: string) => void }) {
   const [height, setHeight] = useState(160);
   const loaded = useRef(false);
   const source = useMemo(() => (html ? { html: mobileMailDocument(html), baseUrl: '' } : null), [html]);
@@ -105,7 +106,8 @@ export default function MailBody({ html, text }: { html: string | null; text: st
         onShouldStartLoadWithRequest={(request) => {
           const url = request.url || '';
           if (!loaded.current || url === 'about:blank' || url.startsWith('about:') || url.startsWith('data:')) return true;
-          if (/^(https?:|mailto:|tel:)/i.test(url)) void Linking.openURL(url).catch(() => undefined);
+          if (onOpenLink && /^https?:/i.test(url)) onOpenLink(url);
+          else if (/^(https?:|mailto:|tel:)/i.test(url)) void Linking.openURL(url).catch(() => undefined);
           return false;
         }}
         accessibilityLabel="Treść wiadomości"

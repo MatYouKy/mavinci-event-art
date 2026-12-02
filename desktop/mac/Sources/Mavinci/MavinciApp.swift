@@ -49,13 +49,12 @@ import AppKit
             }
         }
         .defaultSize(width: 1080, height: 760)
-        // Sygnet na pasku menu (jak dawne „Mavinci Reminders”): stan, wersja, pliki w Finderze, synchronizacja.
+        // Sygnet na pasku menu (jak dawne „Mavinci Reminders”): stan, wersja, pliki w Finderze, synchronizacja, wysyłka na Dysk
+        // i nieprzeczytane — aplikacja działa w tle także bez okna (`Finder/BackgroundMode.swift`).
         MenuBarExtra {
             MenuBarStatusMenu(workspace: workspace)
         } label: {
-            Image(nsImage: MenuBarSignet.image)
-                .renderingMode(.template)
-                .accessibilityLabel("Mavinci")
+            MenuBarLabel()
         }
         .menuBarExtraStyle(.menu)
         // Ustawienia (⌘,): Wygląd, Oprogramowanie, a w kompilacji deweloperskiej także Połączenie (`SettingsWindow.swift`).
@@ -109,12 +108,23 @@ struct MavinciMenuItems: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true)
+        // Uruchomienie przy logowaniu: praca w tle — sygnet na pasku menu, bez okna i bez ikony w Docku (`BackgroundMode`).
+        let background = BackgroundMode.launchedAtLogin
+        if background {
+            NSApp.setActivationPolicy(.accessory)
+        } else {
+            NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true)
+        }
+        BackgroundMode.didFinishLaunching(inBackground: background)
         // Ikona z brandbooka zapamiętana przy poprzednim uruchomieniu — od razu w Docku, bez czekania na sieć.
         Task { @MainActor in BrandStore.applyCached() }
     }
-    /// Zamknięcie okna nie kończy aplikacji — działa dalej na pasku menu (pliki w Finderze, synchronizacja); „Zakończ Mavinci” w menu.
+    /// Zamknięcie okna nie kończy aplikacji — działa dalej w tle na pasku menu (synchronizacja, komunikator, pliki w Finderze,
+    /// wysyłka na Dysk); ikona w Docku znika razem z ostatnim oknem. „Zakończ Mavinci” w menu.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    /// Zakończenie w trakcie wysyłki na Dysk — pytanie i zapis kolejki (pliki wyślą się po ponownym uruchomieniu).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { BackgroundMode.shouldTerminate() }
+    func applicationWillTerminate(_ notification: Notification) { MaterialsUploadJournal.flush() }
     /// Menu ikony w Docku: okna Mavinci (macOS dodaje je sam) i „Nowe okno” — jak w VS Code.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()

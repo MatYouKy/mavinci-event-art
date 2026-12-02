@@ -567,9 +567,10 @@ struct ChatPreview: Identifiable {
                     if !mine && !consecutive && isGroup {
                         Text(sender?.shortName ?? "Ktoś").font(.system(size: 10, weight: .medium)).foregroundStyle(theme.accent.opacity(0.75)).padding(.leading, 6)
                     }
-                    HStack(alignment: .center, spacing: 4) {
+                    // Przycisk reakcji tuż przy krawędzi dymka — dymek ma szerokość treści (najwyżej 260 pt), bez pustego miejsca obok.
+                    HStack(alignment: .center, spacing: 3) {
                         if mine && !selecting { reactButton }
-                        bubble
+                        ChatBubbleWidth(maxWidth: 260) { bubble }
                         if !mine && !selecting { reactButton }
                     }
                     meta
@@ -579,16 +580,6 @@ struct ChatPreview: Identifiable {
             .padding(.top, consecutive ? 2 : 8)
             .contentShape(Rectangle())
             .onTapGesture { if selecting { onToggle() } }
-            if !seen.isEmpty {
-                HStack(spacing: 2) {
-                    Spacer()
-                    ForEach(seen) { item in
-                        ChatAvatar(employee: item.employee, size: 14).help(item.help)
-                    }
-                }
-                .padding(.top, 2)
-                .help(isLastMine ? receiptHelp : "")
-            }
         }
         .onHover { hovering = $0 }
     }
@@ -620,7 +611,6 @@ struct ChatPreview: Identifiable {
             }
         }
         .padding(.bottom, message.reaction != nil ? 12 : 0)
-        .frame(maxWidth: 260, alignment: mine ? .trailing : .leading)
         .opacity(selected ? 0.75 : 1)
         .contextMenu { menu }
     }
@@ -646,10 +636,11 @@ struct ChatPreview: Identifiable {
         }
     }
 
+    /// Godzina, stan wysłania i miniatury osób, które przeczytały rozmowę do tej wiadomości — w jednym wierszu pod dymkiem.
     private var meta: some View {
         HStack(spacing: 4) {
             Text(ChatDates.time(message.created)).font(.system(size: 9)).foregroundStyle(.tertiary)
-                .opacity(isLastMine || hovering ? 1 : 0)
+                .opacity(isLastMine || hovering || !seen.isEmpty ? 1 : 0)
             if isLastMine, let receipt {
                 switch receipt {
                 case .sent:
@@ -664,6 +655,14 @@ struct ChatPreview: Identifiable {
                             .font(.system(size: 9)).foregroundStyle(theme.accent).help(receiptHelp)
                     }
                 }
+            }
+            if !seen.isEmpty {
+                HStack(spacing: 2) {
+                    ForEach(seen) { item in
+                        ChatAvatar(employee: item.employee, size: 14).help(item.help)
+                    }
+                }
+                .help(isLastMine ? receiptHelp : "")
             }
         }
         .padding(.horizontal, 4)
@@ -692,6 +691,21 @@ struct ChatPreview: Identifiable {
         Divider()
         Button("Zaznacz wiadomości", systemImage: "checkmark.circle") { onSelectMode() }
         Button("Usuń u mnie…", systemImage: "trash", role: .destructive) { onDelete() }
+    }
+}
+
+/// Dymek wiadomości: szerokość treści, najwyżej `maxWidth` — w odróżnieniu od `.frame(maxWidth:)` nie rozciąga się do maksimum,
+/// więc przycisk reakcji i godzina są tuż przy krótkim dymku (np. sama emotka).
+struct ChatBubbleWidth: Layout {
+    var maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let bubble = subviews.first else { return .zero }
+        return bubble.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? maxWidth, maxWidth), height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { withMessageSalesContext, type MessageSalesContext } from '@/lib/CRM/messages/salesContext';
 import { readMailboxUnreadCounts } from '@/lib/CRM/messages/unreadCounts';
 import { inboxMailboxIds, mailboxFilter, readMailboxViewPreferences } from '@/lib/CRM/messages/mailboxPreferences';
+import { analyzeMailSafety, mailHeaderSafety, type MailSafetyReport, type MailSafetySummary } from '@/lib/CRM/messages/mailSafety';
 
 /*
  * Wiadomości CRM — odczyty wspólne dla przeglądarki (`src/store/api/messagesApi.ts`, klient przeglądarki)
@@ -10,7 +11,9 @@ import { inboxMailboxIds, mailboxFilter, readMailboxViewPreferences } from '@/li
  */
 
 export type MessageType = 'contact_form' | 'sent' | 'received' | 'draft';
-export type MessageFolder = 'all' | 'contact_form' | 'sent' | 'received' | 'drafts' | 'trash';
+export type MessageFolder = 'all' | 'contact_form' | 'sent' | 'received' | 'drafts' | 'spam' | 'trash';
+/** Powód wiadomości w Spamie: oznaczona przez pracownika albo przeniesiona, bo nadawca (adres / domena) jest zablokowany. */
+export type MessageSpamReason = 'manual' | 'sender' | 'domain';
 
 export interface MessageListItem {
   sales?: MessageSalesContext;
@@ -32,6 +35,11 @@ export interface MessageListItem {
   messageId?: string | null;
   /** `In-Reply-To` i `References`: wysłana — z wysyłki; odebrana — z jej wysłanej kopii w CRM (wiadomość wewnętrzna). */
   threadRefs?: string[];
+  /** Odebrana w folderze Spam (od kiedy) — usuwana automatycznie po 60 dniach. */
+  spamAt?: string | null;
+  spamReason?: MessageSpamReason | null;
+  /** Oznaki oszustwa z nadawcy i tematu (`mailSafety.ts`); brak — nic podejrzanego. */
+  safety?: MailSafetySummary | null;
 }
 
 export interface EmailAttachment {
@@ -48,6 +56,8 @@ export interface MessageDetails extends MessageListItem {
   originalData: any;
   attachments?: EmailAttachment[];
   attachmentsError?: string;
+  /** Pełna ocena bezpieczeństwa odebranej wiadomości (nadawca, treść, linki, załączniki). */
+  safetyReport?: MailSafetyReport;
 }
 
 export interface MessageUnreadCounts {
@@ -106,16 +116,17 @@ export async function listMessages(
   const canViewContactForm = isAdmin || hasMessagesManage || currentEmployee?.can_receive_contact_forms;
 
   const isTrash = filterType === 'trash';
+  const isSpam = filterType === 'spam';
   const isDrafts = filterType === 'drafts';
   const isSentOnly = filterType === 'sent';
   const isReceivedOnly = filterType === 'received';
   const isContactFormOnly = filterType === 'contact_form';
 
   const includeContactForm =
-    !isDrafts && !isSentOnly && !isReceivedOnly &&
+    !isDrafts && !isSentOnly && !isReceivedOnly && !isSpam &&
     (filterType === 'all' || isContactFormOnly || isTrash) &&
     (emailAccountId === 'all' || emailAccountId === 'contact_form');
-  const includeSent = !isDrafts && !isReceivedOnly && !isContactFormOnly && emailAccountId !== 'contact_form';
+  const includeSent = !isDrafts && !isReceivedOnly && !isContactFormOnly && !isSpam && emailAccountId !== 'contact_form';
   const includeReceived = !isDrafts && !isSentOnly && !isContactFormOnly && emailAccountId !== 'contact_form';
 
   if (includeContactForm && canViewContactForm) {
@@ -209,11 +220,16 @@ export async function listMessages(
         email_account_id,
         deleted_at,
         message_id,
+        spam_at,
+        spam_reason,
         assigned_employee:employees!assigned_to(name, surname)
       `)
       .order('received_date', { ascending: false })
       .range(0, offset + limit);
     receivedQuery = isTrash ? receivedQuery.not('deleted_at', 'is', null) : receivedQuery.is('deleted_at', null);
+    // Spam tylko w folderze Spam (i w Koszu, jeśli trafił do kosza); w pozostałych folderach go nie ma.
+    if (isSpam) receivedQuery = receivedQuery.not('spam_at', 'is', null);
+    else if (!isTrash) receivedQuery = receivedQuery.is('spam_at', null);
     if (showOnlyOpened) receivedQuery = receivedQuery.eq('is_read', true);
     if (emailAccountId !== 'all') {
       receivedQuery = receivedQuery.eq('email_account_id', emailAccountId);
@@ -239,6 +255,9 @@ export async function listMessages(
         email_account_id: msg.email_account_id,
         isDeleted: Boolean(msg.deleted_at),
         messageId: msg.message_id || null,
+        spamAt: msg.spam_at || null,
+        spamReason: msg.spam_reason || null,
+        safety: mailHeaderSafety(msg.from_address, msg.subject),
       })));
     }
   }
@@ -279,6 +298,7 @@ export async function listMessages(
       case 'sent': return msg.type === 'sent';
       case 'received': return msg.type === 'received';
       case 'drafts': return msg.type === 'draft';
+      case 'spam': return msg.type === 'received';
       default: return true;
     }
   };
@@ -422,11 +442,17 @@ export async function messageDetails(
       .eq('id', id)
       .single();
     if (data) {
-      const { data: attachments, error: attachmentsError } = await supabase
-        .from('email_attachments')
-        .select('id, filename, content_type, size_bytes, storage_path')
-        .eq('email_id', id)
-        .eq('email_type', 'received');
+      const [{ data: attachments, error: attachmentsError }, { data: mailbox }] = await Promise.all([
+        supabase
+          .from('email_attachments')
+          .select('id, filename, content_type, size_bytes, storage_path')
+          .eq('email_id', id)
+          .eq('email_type', 'received'),
+        data.email_account_id
+          ? supabase.from('employee_email_accounts').select('email_address').eq('id', data.email_account_id).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+      const mailboxDomain = String(mailbox?.email_address || '').split('@')[1]?.toLowerCase() || null;
       messageData = {
         id: data.id,
         type: 'received',
@@ -443,9 +469,19 @@ export async function messageDetails(
         assigned_employee: data.assigned_employee,
         email_account_id: data.email_account_id,
         isDeleted: Boolean(data.deleted_at),
+        spamAt: data.spam_at || null,
+        spamReason: data.spam_reason || null,
         originalData: data,
         attachments: attachments || [],
         attachmentsError: attachmentsError ? 'Nie udało się odczytać listy załączników.' : undefined,
+        safetyReport: analyzeMailSafety({
+          from: data.from_address,
+          subject: data.subject,
+          text: data.body_text,
+          html: data.body_html,
+          attachments: (attachments || []).map((file: { filename: string }) => file.filename),
+          ownDomains: mailboxDomain ? [mailboxDomain] : [],
+        }),
       };
     }
   }
@@ -478,6 +514,90 @@ export async function markMessageRead(
 
 export async function toggleMessageStar(supabase: SupabaseClient, { id, isStarred }: { id: string; isStarred: boolean }): Promise<void> {
   await supabase.from('received_emails').update({ is_starred: !isStarred }).eq('id', id);
+}
+
+/* ---------- Spam (folder CRM, blokada nadawców, usuwanie po 60 dniach — migracja 20261210170000_mail_spam.sql) ---------- */
+
+/** `address` — zablokuj adres nadawcy, `domain` — całą domenę (nie dla poczty ogólnodostępnej i domeny firmy), `none` — tylko ta wiadomość. */
+export type SpamBlock = 'none' | 'address' | 'domain';
+export type SpamMarkResult = { sender: string | null; blocked: string | null; kind: 'address' | 'domain' | null; moved: number };
+export type SpamUnmarkResult = { sender: string | null; unblocked: string[]; restored: number };
+export type SpamUnblockResult = { kind: 'address' | 'domain'; value: string; restored: number };
+export type SpamSender = { id: string; email_account_id: string; kind: 'address' | 'domain'; value: string; created_at: string };
+
+/** Polska odmiana po liczbie: 1 — `forms[0]`, 2–4 (bez 12–14) — `forms[1]`, pozostałe — `forms[2]`. */
+const plural = (count: number, forms: [string, string, string]) => {
+  const tens = count % 100;
+  const units = count % 10;
+  if (count === 1) return forms[0];
+  return units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? forms[1] : forms[2];
+};
+const messagesCount = (count: number, forms: [string, string, string]) => `${count} ${plural(count, forms)}`;
+
+/** Komunikat po „Oznacz jako spam” — ten sam w CRM, na Macu i w telefonie (trasa `/bridge/native/v1/messages`). */
+export function spamMarkFeedback(result: SpamMarkResult): string {
+  const parts = ['Przeniesiono do Spamu.'];
+  if (result.blocked) {
+    parts.push(result.kind === 'domain'
+      ? `Zablokowano domenę ${result.blocked} — kolejne wiadomości z niej trafią od razu do Spamu.`
+      : `Zablokowano nadawcę ${result.blocked} — kolejne wiadomości od niego trafią od razu do Spamu.`);
+  }
+  if (result.moved > 0) {
+    parts.push(`Do Spamu ${plural(result.moved, ['trafiła', 'trafiły', 'trafiło'])} też ${messagesCount(result.moved, ['wcześniejsza wiadomość', 'wcześniejsze wiadomości', 'wcześniejszych wiadomości'])} od tego nadawcy.`);
+  }
+  return parts.join(' ');
+}
+
+/** Komunikat po „To nie spam”. */
+export function spamUnmarkFeedback(result: SpamUnmarkResult): string {
+  const parts = ['Wiadomość wróciła do Odebranych.'];
+  if (result.unblocked.length) parts.push(`Odblokowano: ${result.unblocked.join(', ')}.`);
+  if (result.restored > 0) {
+    parts.push(`Do Odebranych ${plural(result.restored, ['wróciła', 'wróciły', 'wróciło'])} też ${messagesCount(result.restored, ['inna wiadomość', 'inne wiadomości', 'innych wiadomości'])}.`);
+  }
+  return parts.join(' ');
+}
+
+/** Komunikat po odblokowaniu nadawcy z listy zablokowanych. */
+export function spamUnblockFeedback(result: SpamUnblockResult): string {
+  const restored = result.restored > 0
+    ? ` Do Odebranych ${plural(result.restored, ['wróciła', 'wróciły', 'wróciło'])} ${messagesCount(result.restored, ['wiadomość', 'wiadomości', 'wiadomości'])}.`
+    : '';
+  return `Odblokowano ${result.kind === 'domain' ? 'domenę' : 'nadawcę'} ${result.value}.${restored}`;
+}
+
+const rpcError = (error: { message?: string } | null, fallback: string) => new Error(error?.message || fallback);
+
+export async function markMessageSpam(supabase: SupabaseClient, { id, block }: { id: string; block: SpamBlock }): Promise<SpamMarkResult> {
+  const { data, error } = await supabase.rpc('mark_email_spam', { p_email_id: id, p_block: block });
+  if (error || !data) throw rpcError(error, 'Nie udało się przenieść wiadomości do Spamu.');
+  return { sender: data.sender ?? null, blocked: data.blocked ?? null, kind: data.kind ?? null, moved: Number(data.moved) || 0 };
+}
+
+export async function unmarkMessageSpam(supabase: SupabaseClient, { id, unblock = true }: { id: string; unblock?: boolean }): Promise<SpamUnmarkResult> {
+  const { data, error } = await supabase.rpc('unmark_email_spam', { p_email_id: id, p_unblock: unblock });
+  if (error || !data) throw rpcError(error, 'Nie udało się przywrócić wiadomości ze Spamu.');
+  return {
+    sender: data.sender ?? null,
+    unblocked: Array.isArray(data.unblocked) ? data.unblocked.filter((value: unknown): value is string => typeof value === 'string') : [],
+    restored: Number(data.restored) || 0,
+  };
+}
+
+/** Zablokowani nadawcy skrzynki (najnowsi na górze). */
+export async function listSpamSenders(supabase: SupabaseClient, emailAccountId: string): Promise<SpamSender[]> {
+  const { data, error } = await supabase.from('email_spam_senders')
+    .select('id, email_account_id, kind, value, created_at')
+    .eq('email_account_id', emailAccountId)
+    .order('created_at', { ascending: false });
+  if (error) throw rpcError(error, 'Nie udało się odczytać zablokowanych nadawców.');
+  return (data || []) as SpamSender[];
+}
+
+export async function removeSpamSender(supabase: SupabaseClient, id: string): Promise<SpamUnblockResult> {
+  const { data, error } = await supabase.rpc('remove_email_spam_sender', { p_id: id });
+  if (error || !data) throw rpcError(error, 'Nie udało się odblokować nadawcy.');
+  return { kind: data.kind === 'domain' ? 'domain' : 'address', value: String(data.value || ''), restored: Number(data.restored) || 0 };
 }
 
 export async function mailboxTrashPermissions(supabase: SupabaseClient): Promise<string[]> {
@@ -585,6 +705,8 @@ export async function searchMessages(
         assigned_to,
         email_account_id,
         message_id,
+        spam_at,
+        spam_reason,
         assigned_employee:employees!assigned_to(name, surname)
       `)
       .is('deleted_at', null)
@@ -616,12 +738,18 @@ export async function searchMessages(
           assigned_employee: msg.assigned_employee,
           email_account_id: msg.email_account_id,
           messageId: msg.message_id || null,
+          spamAt: msg.spam_at || null,
+          spamReason: msg.spam_reason || null,
+          safety: mailHeaderSafety(msg.from_address, msg.subject),
         })));
     }
   }
 
   allMessages.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  const filteredMessages = filterType === 'all' ? allMessages : allMessages.filter((msg) => msg.type === filterType);
+  // Inne foldery (np. Spam — przekazany z listy CRM) zawęża wywołujący (`messageMatchesFolder`).
+  const filteredMessages = ['contact_form', 'sent', 'received'].includes(filterType)
+    ? allMessages.filter((msg) => msg.type === filterType)
+    : allMessages;
   return { messages: await withMessageSalesContext(supabase, filteredMessages), total: filteredMessages.length };
 }
 

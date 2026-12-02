@@ -79,6 +79,7 @@ export async function fetchUnreadCountServer(userId: string) {
         .in('email_account_id', accountIds)
         .eq('is_read', false)
         .is('deleted_at', null)
+        .is('spam_at', null)
     : { count: 0, error: null };
 
   const { count: emailCount, error: emailErr } = emailResult;

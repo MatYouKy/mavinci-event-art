@@ -16,6 +16,8 @@ import {
   ListTodo,
   Loader2,
   Reply,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserPlus,
 } from 'lucide-react';
@@ -27,6 +29,7 @@ import {
 } from '@/store/api/messagesApi';
 import EmailHtmlPreview from './EmailHtmlPreview';
 import MessageAttachments from './MessageAttachments';
+import { MailSafetyPanel, SpamNotice, useLinkConfirm } from './MailSafetyPanel';
 
 interface MessagePreviewPaneProps {
   message: MessageListItem | null;
@@ -43,6 +46,12 @@ interface MessagePreviewPaneProps {
   onQuickInquiry?: (message: MessageDetails) => Promise<void>;
   onCreateTask?: (message: MessageDetails) => void;
   onDelete: (message: MessageDetails) => void;
+  /** Porządkowanie skrzynki (jak kosz): „Oznacz jako spam” / „To nie spam” przy odebranej wiadomości. */
+  canSpam?: boolean;
+  onSpam?: (message: MessageDetails) => void;
+  onNotSpam?: (message: MessageDetails) => void;
+  /** Id wiadomości, którą właśnie przywracamy ze Spamu. */
+  restoringSpamId?: string | null;
 }
 
 const formatMessageDate = (date: string) =>
@@ -65,9 +74,16 @@ export function MessagePreviewPane({
   onQuickInquiry,
   onCreateTask,
   onDelete,
+  canSpam = false,
+  onSpam,
+  onNotSpam,
+  restoringSpamId = null,
 }: MessagePreviewPaneProps) {
   const router = useRouter();
   const [addingInquiry, setAddingInquiry] = useState(false);
+  // „Sprawdź wiadomość” — szczegóły oceny bezpieczeństwa rozwinięte dla tej wiadomości.
+  const [safetyOpenFor, setSafetyOpenFor] = useState<string | null>(null);
+  const confirmLink = useLinkConfirm();
   const previewable = Boolean(message && message.type !== 'draft');
   const { currentData: details, isFetching, error, refetch } = useGetMessageDetailsQuery(
     {
@@ -130,7 +146,14 @@ export function MessagePreviewPane({
     );
   }
 
+  const isSpam = Boolean(details.spamAt);
   const canActOnInbound = !details.isDeleted && (details.type === 'received' || details.type === 'contact_form');
+  // Sprzedaż (przypisanie, zapytanie, zadanie) — nie dla wiadomości w Spamie.
+  const canSell = canActOnInbound && !isSpam;
+  const safety = details.type === 'received' ? details.safetyReport : undefined;
+  const safetyOpen = safetyOpenFor === details.id;
+  const toggleSafety = () => setSafetyOpenFor(safetyOpen ? null : details.id);
+  const guardLinks = isSpam || (safety && safety.level !== 'safe');
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[#11141f]">
@@ -188,7 +211,7 @@ export function MessagePreviewPane({
                         pin: true,
                       },
                     ] : []),
-                ...(canManage && canActOnInbound ? [
+                ...(canManage && canSell ? [
                       {
                         label: 'Przypisz',
                         onClick: () => { const linked = (message.sales || details.sales)?.inquiries; if (linked?.length === 1) router.push(`/crm/inquiries/${linked[0].id}`); else onAssign(details); },
@@ -201,7 +224,7 @@ export function MessagePreviewPane({
                       },
                     ]
                   : []),
-                ...(canActOnInbound && onCreateTask
+                ...(canSell && onCreateTask
                   ? [
                       {
                         label: 'Utwórz zadanie',
@@ -219,6 +242,34 @@ export function MessagePreviewPane({
                       },
                     ]
                   : []),
+                ...(safety
+                  ? [
+                      {
+                        label: safetyOpen ? 'Ukryj ocenę bezpieczeństwa' : 'Sprawdź wiadomość',
+                        onClick: toggleSafety,
+                        icon: <ShieldCheck className="h-4 w-4" />,
+                      },
+                    ]
+                  : []),
+                ...(canSpam && details.type === 'received' && !details.isDeleted && !isSpam && onSpam
+                  ? [
+                      {
+                        label: 'Oznacz jako spam',
+                        onClick: () => onSpam(details),
+                        icon: <ShieldAlert className="h-4 w-4" />,
+                      },
+                    ]
+                  : []),
+                ...(canSpam && details.type === 'received' && !details.isDeleted && isSpam && onNotSpam
+                  ? [
+                      {
+                        label: 'To nie spam',
+                        onClick: () => onNotSpam(details),
+                        icon: <ShieldCheck className="h-4 w-4" />,
+                        disabled: restoringSpamId === details.id,
+                      },
+                    ]
+                  : []),
                 ...(canTrash
                   ? [
                       {
@@ -233,9 +284,22 @@ export function MessagePreviewPane({
             />
           </div>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        {(isSpam || (safety && (safety.level !== 'safe' || safetyOpen))) && (
+          <div className="mt-3 space-y-2">
+            {isSpam && details.spamAt && (
+              <SpamNotice spamAt={details.spamAt} reason={details.spamReason}
+                busy={restoringSpamId === details.id}
+                onNotSpam={canSpam && !details.isDeleted && onNotSpam ? () => onNotSpam(details) : undefined} />
+            )}
+            {safety && (
+              <MailSafetyPanel report={safety} open={safetyOpen} onToggle={toggleSafety}
+                onSpam={canSpam && !isSpam && !details.isDeleted && onSpam ? () => onSpam(details) : undefined} />
+            )}
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap items-center gap-2 empty:hidden">
           <MessageSalesBadge sales={message.sales || details.sales} onOpen={id => router.push(`/crm/inquiries/${id}`)} />
-          {canActOnInbound && <button type="button" disabled={addingInquiry} className="rounded-lg bg-[#d3bb73]/15 px-3 py-2 text-sm text-[#d3bb73] disabled:cursor-wait disabled:opacity-60" onClick={() => {
+          {canSell && <button type="button" disabled={addingInquiry} className="rounded-lg bg-[#d3bb73]/15 px-3 py-2 text-sm text-[#d3bb73] disabled:cursor-wait disabled:opacity-60" onClick={() => {
             const sales = message.sales || details.sales;
             const linked = sales?.inquiries;
             if (linked?.length === 1 && !canClaimMessageInquiry(sales)) { router.push(`/crm/inquiries/${linked[0].id}`); return; }
@@ -257,6 +321,7 @@ export function MessagePreviewPane({
               employeeId={details.originalData?.employee_id}
               emailAccountId={details.email_account_id}
               title={`Wiadomość: ${formatSystemSubject(details.subject)}`}
+              confirmLink={guardLinks ? confirmLink : undefined}
             />
           ) : details.body?.trim() ? (
             <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[#e5e4e2]">

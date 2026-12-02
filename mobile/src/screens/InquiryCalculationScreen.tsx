@@ -16,6 +16,7 @@ import { NoticeScope, Sheet, SmallButton, afterModal, kit, useNotice } from '../
 import { ActionMenu } from '../components/Inquiries/WorkspaceSheets';
 import { CalculationItemSheet } from '../components/Inquiries/CalculationItemSheet';
 import { CalculationEmailSheet, CalculationImportSheet } from '../components/Inquiries/CalculationSheets';
+import { EmailSheet } from '../components/Inquiries/WorkspaceMail';
 
 /*
  * Edytor kalkulacji zapytania na tablecie — jak `CalculationEditor` z `inquiryContext` w CRM i edytor na Macu (kontekst zapytania
@@ -57,6 +58,8 @@ export default function InquiryCalculationScreen() {
   const [request, setRequest] = useState<ItemRequest | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
+  /** „Napisz” do klienta zapytania ze skrzynki firmy (`EmailSheet` — korespondencja zapytania). */
+  const [mailOpen, setMailOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [lineMenu, setLineMenu] = useState<CalcLine | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -177,6 +180,12 @@ export default function InquiryCalculationScreen() {
     const reply = await run('Usuwanie…', () => removeCalculation(inquiryId, calculationId), 'Kalkulacja została usunięta');
     if (reply) { setDeleting(false); leave(); }
   };
+  /** „Napisz” do klienta w aplikacji: z prawem edycji — ze skrzynki firmy do korespondencji zapytania, w podglądzie — nowa wiadomość w Poczcie. */
+  const writeClient = () => {
+    if (!context.client.email) return;
+    if (readOnly) { navigation.navigate('MailCompose', { mode: 'new', to: context.client.email, subject: `Zapytanie: ${context.title}` }); return; }
+    setMailOpen(true);
+  };
   const openSource = () => {
     if (!context.sourceHref) return;
     const match = SOURCE.exec(context.sourceHref);
@@ -226,7 +235,7 @@ export default function InquiryCalculationScreen() {
           {context.sourceLabel ? <Text style={[kit.muted, { color: colors.primary.gold }]}>Źródło: {context.sourceLabel}</Text> : null}
           {context.client.name ? <View style={styles.inline}><Feather name="user" size={14} color={colors.text.tertiary} /><Text style={kit.text}>{context.client.name}</Text></View> : null}
           {context.client.email ? (
-            <TouchableOpacity onPress={() => void Linking.openURL(`mailto:${context.client.email}`).catch(() => undefined)} style={styles.inline}>
+            <TouchableOpacity onPress={writeClient} style={styles.inline} accessibilityLabel={`Napisz do ${context.client.email}`}>
               <Feather name="mail" size={14} color={colors.primary.gold} /><Text style={kit.link}>{context.client.email}</Text>
             </TouchableOpacity>
           ) : null}
@@ -411,6 +420,8 @@ export default function InquiryCalculationScreen() {
           <CalculationImportSheet inquiryId={inquiryId} existingRefs={items.map((line) => line.sourceRef).filter((ref): ref is string => Boolean(ref))}
             onClose={() => setImportOpen(false)} onImport={importItems} />
         ) : null}
+        <EmailSheet inquiryId={inquiryId} visible={mailOpen} onClose={() => setMailOpen(false)}
+          onSent={(scheduledAt) => { setMailOpen(false); notify(scheduledAt ? 'Wiadomość została zaplanowana' : 'Wiadomość została wysłana i zapisana jako kontakt'); }} />
         {emailOpen ? (
           <CalculationEmailSheet inquiryId={inquiryId} calculationId={calculationId} name={name} hasEvent={Boolean(eventId)} onClose={() => setEmailOpen(false)}
             onSent={(message) => { setEmailOpen(false); notify(message); }} />

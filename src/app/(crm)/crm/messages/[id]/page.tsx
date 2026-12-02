@@ -35,6 +35,8 @@ import {
   UserPlus,
   MailOpen,
   MailCheck,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import ResponsiveActionBar from '@/components/crm/ResponsiveActionBar';
 import { useState, useMemo, useEffect, useRef } from 'react';
@@ -47,6 +49,8 @@ import { supabase } from '@/lib/supabase/browser';
 import { useDialog } from '@/contexts/DialogContext';
 import EmailHtmlPreview from '../components/EmailHtmlPreview';
 import MessageAttachments from '../components/MessageAttachments';
+import { MailSafetyPanel, SpamNotice, useLinkConfirm } from '../components/MailSafetyPanel';
+import { useMessageSpam } from '../components/SpamDialog';
 import { dispatchCrmEmail, formatScheduledEmailDate } from '@/lib/emailScheduling';
 import { mailThreadHeaders, sentReplyRecipients } from '@/lib/CRM/messages/mailThread';
 import { messageAttachmentFiles } from '@/components/crm/email/mailAttachmentFiles';
@@ -126,6 +130,16 @@ export default function MessageDetailPage({ params }: PageProps) {
   const trashBusy = useRef(false);
   const canTrash = message?.type === 'contact_form' ? canManage
     : Boolean(message?.email_account_id && trashMailboxIds.includes(message.email_account_id));
+  // Spam — odebrana wiadomość w skrzynce, którą pracownik może porządkować (jak kosz).
+  const canSpam = message?.type === 'received' && !message.isDeleted
+    && Boolean(message.email_account_id && trashMailboxIds.includes(message.email_account_id));
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const confirmLink = useLinkConfirm();
+  const spam = useMessageSpam({
+    accounts: emailAccountsData?.accounts || [],
+    onMarked: () => router.push('/crm/messages'),
+    onRestored: () => { void refetchMessage(); },
+  });
 
   useEffect(() => {
     if (
@@ -552,6 +566,34 @@ export default function MessageDetailPage({ params }: PageProps) {
                         },
                       ]
                     : []),
+                  ...(message.safetyReport
+                    ? [
+                        {
+                          label: safetyOpen ? 'Ukryj ocenę bezpieczeństwa' : 'Sprawdź wiadomość',
+                          onClick: () => setSafetyOpen((open) => !open),
+                          icon: <ShieldCheck className="h-4 w-4" />,
+                          show: true,
+                        },
+                      ]
+                    : []),
+                  ...(canSpam
+                    ? [
+                        message.spamAt
+                          ? {
+                              label: 'To nie spam',
+                              onClick: () => { void spam.notSpam(message); },
+                              icon: <ShieldCheck className="h-4 w-4" />,
+                              show: true,
+                              disabled: spam.restoringId === message.id,
+                            }
+                          : {
+                              label: 'Oznacz jako spam',
+                              onClick: () => spam.requestSpam(message),
+                              icon: <ShieldAlert className="h-4 w-4" />,
+                              show: true,
+                            },
+                      ]
+                    : []),
                   ...(canTrash
                     ? [
                         {
@@ -619,6 +661,18 @@ export default function MessageDetailPage({ params }: PageProps) {
           </div>
 
           <div className="min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain p-3 sm:p-6">
+            {(message.spamAt || (message.safetyReport && (message.safetyReport.level !== 'safe' || safetyOpen))) && (
+              <div className="mb-4 space-y-2 sm:mb-6">
+                {message.spamAt && (
+                  <SpamNotice spamAt={message.spamAt} reason={message.spamReason} busy={spam.restoringId === message.id}
+                    onNotSpam={canSpam ? () => { void spam.notSpam(message); } : undefined} />
+                )}
+                {message.safetyReport && (
+                  <MailSafetyPanel report={message.safetyReport} open={safetyOpen} onToggle={() => setSafetyOpen((open) => !open)}
+                    onSpam={canSpam && !message.spamAt ? () => spam.requestSpam(message) : undefined} />
+                )}
+              </div>
+            )}
             {aiContext && aiStatus && (
               <div className="mb-4 rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] p-3 sm:mb-6 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -702,6 +756,7 @@ export default function MessageDetailPage({ params }: PageProps) {
                   employeeId={message.originalData?.employee_id}
                   emailAccountId={message.email_account_id}
                   title={`Wiadomość: ${formatSystemSubject(message.subject)}`}
+                  confirmLink={message.spamAt || (message.safetyReport && message.safetyReport.level !== 'safe') ? confirmLink : undefined}
                 />
               ) : message.body && message.body.trim() ? (
                 <p className="whitespace-pre-wrap text-sm text-[#e5e4e2] sm:text-base">
@@ -719,6 +774,7 @@ export default function MessageDetailPage({ params }: PageProps) {
         </div>
       </div>
 
+      {spam.dialog}
       <FullScreenLoader show={preparingForward} title="Przekazywanie wiadomości" description="Pobieram załączniki wiadomości…" />
 
       <ComposeEmailModal

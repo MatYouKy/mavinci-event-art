@@ -48,12 +48,14 @@ struct MessageWindow: View {
 /// Akcja wymagająca arkusza (przypisanie, zapytanie, zadanie). Wysyłka (nowa wiadomość, odpowiedź, przekazanie) — w osobnym
 /// oknie (`ComposeSheet` przez `formWindow`).
 enum MessageSheet: Identifiable {
-    case assign(MessageItem), inquiry(MessageItem), task(MessageItem, MessageDetail?)
+    case assign(MessageItem), inquiry(MessageItem), task(MessageItem, MessageDetail?), spam(MessageItem), spamSenders(String)
     var id: String {
         switch self {
         case .assign(let m): return "assign:\(m.key)"
         case .inquiry(let m): return "inquiry:\(m.key)"
         case .task(let m, _): return "task:\(m.key)"
+        case .spam(let m): return "spam:\(m.key)"
+        case .spamSenders(let account): return "spamSenders:\(account)"
         }
     }
 }
@@ -70,6 +72,10 @@ struct MessageActions {
     let archive: (MessageItem) -> Void
     let move: (MessageItem) -> Void
     let trash: (MessageItem, Bool) -> Void
+    /// „Oznacz jako spam” (okno z blokadą nadawcy), „To nie spam” i zablokowani nadawcy skrzynki.
+    let spam: (MessageItem) -> Void
+    let notSpam: (MessageItem) -> Void
+    let spamSenders: (String) -> Void
     let window: (MessageItem) -> Void
     let browser: (MessageItem) -> Void
     /// „Kopiuj adres e-mail” — nadawca odebranej wiadomości, odbiorcy wysłanej i wersji roboczej.
@@ -114,6 +120,8 @@ enum MessageAddresses {
                 case .assign(let message): AssignMessageSheet(store: store, message: message)
                 case .inquiry(let message): InquiryFromMessageSheet(store: store, message: message)
                 case .task(let message, let detail): TaskFromMessageSheet(store: store, message: message, detail: detail)
+                case .spam(let message): SpamSheet(store: store, message: message)
+                case .spamSenders(let account): SpamSendersSheet(store: store, account: account)
                 }
             }
             .formWindow(item: $composing, kind: .compose) { draft in ComposeSheet(store: store, draft: draft) }
@@ -148,6 +156,9 @@ enum MessageAddresses {
             archive: { _ in state.notice = "Funkcja archiwizacji będzie wkrótce dostępna" },
             move: { _ in state.notice = "Funkcja przenoszenia będzie wkrótce dostępna" },
             trash: { m, restore in trashTarget = (m, restore) },
+            spam: { m in sheet = .spam(m) },
+            notSpam: { m in Task { await store.notSpam(m) } },
+            spamSenders: { account in sheet = .spamSenders(account) },
             window: { m in openWindow(id: "message", value: m.key) },
             browser: { m in store.openInBrowser(m) },
             copyAddress: { m in
@@ -183,7 +194,7 @@ enum MessageAddresses {
                     if let info = store.info {
                         // Szerokości skrzynek i listy zapisują się po chwili od zmiany i wracają po ponownym uruchomieniu.
                         PersistentSplitView(id: "messages", panes: [
-                            .init(view: pane(MailboxList(store: store, info: info)), min: 210, ideal: 250, max: 420),
+                            .init(view: pane(MailboxList(store: store, info: info, actions: actions)), min: 210, ideal: 250, max: 420),
                             .init(view: pane(MessageListPane(store: store, actions: actions)), min: 320, ideal: 430, max: 760),
                             .init(view: pane(MessagePreviewPane(store: store, key: store.selectedKey, actions: actions)), min: 380, ideal: 600),
                         ])
@@ -263,6 +274,7 @@ enum MessageAddresses {
 @MainActor struct MailboxList: View {
     @ObservedObject var store: MessagesStore
     let info: MailboxInfo
+    var actions: MessageActions? = nil
     var body: some View {
         List {
             Section {
@@ -289,6 +301,12 @@ enum MessageAddresses {
                                                 .disabled(store.markingAccount != nil)
                                         }
                                         .help("Kliknij prawym przyciskiem, aby otworzyć menu skrzynki")
+                                } else if folder == .spam, let actions, info.trashMailboxIds.contains(account.id) {
+                                    folderButton(folder.label, symbol: folder.symbol, account: account.id, folder: folder, badge: 0)
+                                        .contextMenu {
+                                            Text("\(account.name) · Spam")
+                                            Button("Zablokowani nadawcy…") { actions.spamSenders(account.id) }
+                                        }
                                 } else {
                                     folderButton(folder.label, symbol: folder.symbol, account: account.id, folder: folder, badge: 0)
                                 }
@@ -372,6 +390,18 @@ enum MessageAddresses {
                 HStack { Image(systemName: "magnifyingglass"); Text("Wyniki wyszukiwania: \(visible.count)"); Spacer(); Button("Wyczyść") { store.clearSearch() } }
                     .font(.callout).padding(.horizontal, 12).padding(.vertical, 6).crmBar()
             }
+            if store.scope.folder == .spam && !store.searchMode {
+                // Spam: usuwanie po 60 dniach i zablokowani nadawcy skrzynki (jak pasek nad listą w CRM).
+                HStack(spacing: 6) {
+                    Image(systemName: "xmark.shield").foregroundStyle(.red)
+                    Text("Wiadomości w Spamie są usuwane automatycznie po \(MailSpamRules.retentionDays) dniach.")
+                    Spacer()
+                    if store.info?.trashMailboxIds.contains(store.scope.account) == true {
+                        Button("Zablokowani nadawcy") { actions.spamSenders(store.scope.account) }.controlSize(.small)
+                    }
+                }
+                .font(.caption).padding(.horizontal, 12).padding(.vertical, 6).crmBar()
+            }
             if store.loading && visible.isEmpty {
                 ProgressView(store.searchMode ? "Wyszukiwanie..." : "Pobieranie wiadomości na dysk…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if visible.isEmpty {
@@ -438,6 +468,13 @@ enum MessageAddresses {
                 }
                 Text(message.counterpart).font(.callout.weight(unread ? .semibold : .regular)).lineLimit(1)
                     .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.72))
+                // Oznaki oszustwa z nadawcy i tematu — szczegóły w podglądzie („Sprawdź wiadomość”).
+                if let safety = message.safety {
+                    Image(systemName: safety.dangerous ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .font(.caption2).foregroundStyle(safety.dangerous ? Color.red : Color.orange)
+                        .help(([safety.title] + safety.reasons).joined(separator: "\n"))
+                        .accessibilityLabel(safety.title)
+                }
                 // Opiekun zapytania z lejka przy nadawcy / adresacie (jak w CRM); po najechaniu — imię, wiadomość, profil.
                 if let actions, let sales = message.sales, sales.hasInquiry {
                     InquiryOwnerAvatars(sales: sales, actions: actions)
@@ -478,6 +515,7 @@ enum MessageAddresses {
         .padding(.vertical, 3)
     }
     private var typeColor: Color {
+        if message.spamAt != nil { return .red }
         switch message.type { case "contact_form": return .blue; case "sent": return .green; case "received": return .purple; case "draft": return .yellow; default: return .gray }
     }
 }
@@ -657,6 +695,13 @@ struct UnreadRowBackground: View {
                 if store.canTrash(message) {
                     Button(deleted ? "Przywróć z kosza" : "Przenieś do kosza", systemImage: deleted ? "arrow.uturn.backward" : "trash",
                            role: deleted ? nil : .destructive) { actions.trash(message, deleted) }
+                }
+                if !deleted && store.canSpam(message) {
+                    if message.spamAt == nil {
+                        Button("Oznacz jako spam", systemImage: "xmark.shield") { actions.spam(message) }
+                    } else {
+                        Button("To nie spam", systemImage: "checkmark.shield") { actions.notSpam(message) }
+                    }
                 }
             }
             Divider()

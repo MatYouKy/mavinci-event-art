@@ -48,6 +48,8 @@ const PAIRS = [
   ['src/lib/CRM/meetings/teamAvailability.ts', 'mobile/src/lib/teamAvailability.ts'],
   ['src/lib/CRM/events/scheduleContext.ts', 'mobile/src/lib/scheduleContext.ts'],
   ['src/lib/CRM/events/eventPreparation.ts', 'mobile/src/lib/eventPreparation.ts'],
+  ['src/lib/CRM/messages/mailSafety.ts', 'mobile/src/lib/mailSafety.ts'],
+  ['src/lib/CRM/inquiries/inquiryChat.ts', 'mobile/src/lib/inquiryChat.ts'],
 ];
 
 let failed = false;

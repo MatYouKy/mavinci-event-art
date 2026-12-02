@@ -2594,3 +2594,43 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM — Ewidencja godzin → „Rozlicz pracownika”:** stawka podpowiadana z warunków (netto), rozpisanie godzin × stawka na miesiące, przy kilku miesiącach „Rozlicz do końca: <miesiąc>”, „Do wypłaty netto — gotówką” przy wypłacie gotówką.
 - **Mac:** to samo w „Umowy i rozliczenia” (`EmployeePersonnelView`, miesiąc i wymiar z serwera `teamPersonnel.ts`) i w „Rozliczeniu czasu pracy” (`TimeCards`, podpowiedź `pay` z `timeTracking.ts`).
 - **Telefon:** bez zmian — nie ma edycji wynagrodzenia ani rozliczania czasu pracy.
+
+### Poczta: folder Spam z blokadą nadawcy i usuwaniem po 60 dniach, ocena bezpieczeństwa wiadomości (u325)
+
+- **Baza (`20261210170000_mail_spam.sql`):** `received_emails.spam_at` / `spam_reason` / `spam_by`, `email_spam_senders` (adres albo domena na skrzynkę), wyzwalacz przy zapisie z synchronizacji (zablokowany nadawca → Spam, usunięta wcześniej → pomijana), bez powiadomień i AI dla Spamu, `mark_email_spam` / `unmark_email_spam` / `remove_email_spam_sender`, liczniki bez Spamu, pg_cron `purge-spam-emails` (60 dni).
+- **Wspólna ocena:** `src/lib/CRM/messages/mailSafety.ts` = `mobile/src/lib/mailSafety.ts` (podszywanie się pod kurierów, sklepy, banki, urzędy i media społecznościowe, linki, sformułowania, załączniki) — `docs/mail-spam.md`.
+- **CRM:** folder Spam, „Oznacz jako spam” (adres / domena / tylko wiadomość), „To nie spam”, „Zablokowani nadawcy”, ostrzeżenie i „Sprawdź wiadomość” w podglądzie i pełnym widoku, ikona na liście, potwierdzenie linku.
+- **Mac:** to samo (`MailSafetyViews.swift`, folder Spam w skrzynkach, menu wiadomości, okno blokady, pasek i lista zablokowanych, ocena z `bodies` albo `op=safety`, linki po potwierdzeniu).
+- **Telefon:** folder Spam w panelu skrzynek, przesunięcie „Spam” / „Nie spam”, okno blokady, „Zablokowani”, w wiadomości ostrzeżenie, „Sprawdź wiadomość”, „Oznacz jako spam” / „To nie spam” w „Więcej”, linki po potwierdzeniu — OTA.
+
+### Zapytania: współpracownicy w „Prowadzeniu sprzedaży” — zaproszenie z powiadomieniem, wypisanie się z notatką (u326)
+
+- **Baza (`20261210180000_inquiry_collaboration.sql`):** zaproszenie (`set_inquiry_team_member`) wysyła powiadomienie zaproszonemu; `leave_inquiry_team` — wypisanie się z notatką (historia zapytania + powiadomienie dla zapraszającego albo opiekuna); `get_inquiry_team` podaje, kto zaprosił, i `canLeave`.
+- **CRM:** „Prowadzenie sprzedaży” → Współpracownicy, „Zaproś…”, „Wypisz się ze współpracy…” (`InquiryCollaborators.tsx`); zakładka Zespół — kto zaprosił.
+- **Mac:** to samo w karcie zapytania (`InquiryInviteSheet`, `InquiryLeaveSheet`), zakładka Zespół — kto zaprosił.
+- **Telefon / tablet:** to samo w karcie zapytania (`InviteSheet`, `LeaveSheet` w `WorkspaceSheets.tsx`), zakładka Zespół — kto zaprosił — OTA.
+- Serwer: `/bridge/native/v1/inquiries` — `collaboration` w `workspace`, `op=workspaceLeave`.
+
+### Mac: praca w tle jak OneDrive — start z systemem, synchronizacja bez okna, wysyłka na Dysk w tle (u327)
+
+- **Mac (`Finder/BackgroundMode.swift`):** „Uruchamiaj przy logowaniu” domyślnie włączone (raz, aplikacja z folderu Aplikacje); start przy logowaniu w tle — bez okna i ikony w Docku, sesja z pęku kluczy. Ikona w Docku tylko z oknem na ekranie; bez okna — sygnet na pasku menu (strzałka: wysyłka na Dysk, kropka: nieprzeczytane w komunikatorze). Synchronizacja bez okna co ~5 min (po wybudzeniu od razu), sygnał zmian dla Findera co 5 min, komunikator i aktualizacje jak z oknem.
+- **Wysyłka na Dysk:** zamknięcie okna (także kolejnego okna lub karty) jej nie przerywa; postęp i „Przerwij wysyłkę” na pasku menu, wynik w powiadomieniu macOS. Kolejka zapisana na Macu (`MaterialsUploadJournal`) — po zakończeniu aplikacji, wylogowaniu z macOS, restarcie czy aktualizacji wysyłka wznawia się po ponownym uruchomieniu; plik w drodze wycofywany na serwerze (`cancelUpload` w osobnym zadaniu). ⌘Q w trakcie wysyłki: „Wysyłaj w tle” / „Zakończ” / „Anuluj”.
+- **CRM / serwer / baza:** bez zmian.
+- **Telefon / tablet:** bez zmian — aplikacja mobilna działa w tle według zasad iOS / Androida (powiadomienia push z serwera).
+- Opis: `docs/mac-background.md`, `desktop/mac/README.md` („Praca w tle — jak OneDrive”).
+
+### Zapytania: „Napisz” w Mavinci zamiast programu pocztowego, adres klienta bez nagłówka; komunikator na Macu — godzina obok avatara, reakcja przy dymku (u328)
+
+- **„Napisz” do klienta zapytania** (lejek — karta i szczegóły, karta zapytania, kontekst obok edytora kalkulacji): okno wiadomości w Mavinci, nie Thunderbird / Poczta. Z uprawnieniem do zapytania — ze skrzynki firmy do korespondencji zapytania (i eventu), zapis jako kontakt; bez niego — nowa wiadomość z Wiadomości z adresem i tematem. `docs/inquiry-mail.md`.
+- **CRM:** `InquiryMailComposer.tsx` (lejek, karta zapytania, `InquirySourceContextPanel` → `onCompose`).
+- **Mac:** `InquiryMail` + `InquiryEmailSheet` (szczegóły w lejku, karta zapytania, kontekst kalkulacji); komunikator — godzina, stan i miniatury „przeczytali” w jednym wierszu, przycisk reakcji tuż przy dymku (`ChatBubbleWidth`).
+- **Telefon / tablet:** `EmailSheet` z lejka i edytora kalkulacji, bez uprawnień — `MailCompose` z tematem (parametr `subject`) — OTA.
+- **Baza (`20261210190000_inquiry_client_address.sql`):** `inquiry_details.client_email` — sam adres, `client_text` — nazwa z nagłówka nadawcy (wyzwalacz `a0_normalize_inquiry_client_address`, przed kartą klienta 360°); poprawka istniejących zapytań bez zakładania kontaktów wstecz.
+
+### Zapytania: czat zapytania w Komunikatorze i „Zapytaj o postęp…” z oczekiwaniem na odpowiedź (u329)
+
+- **Baza (`20261210200000_inquiry_chat.sql`):** rozmowa Komunikatora przypięta do zapytania (`employee_conversations.inquiry_id`; skład: opiekun, współpracownicy, otwierający; tytuł za zapytaniem), `inquiry_status_requests`, `inquiry_chat`, `ask_inquiry_status`, `close_inquiry_status_request`, `get_inquiry_status_requests`; odpowiedź — pierwsza wiadomość pytanego w czacie; przypomnienie po 3 h (dni robocze 8–18, pg_cron). Pytają: administrator, przełożony (`supervisor_id`, także pośredni), kierownik zespołu sprzedaży.
+- **CRM:** „Prowadzenie sprzedaży” → Czat zapytania (`InquiryChatPanel.tsx`): „Otwórz czat”, otwarte pytania, ostatnie odpowiedzi, „Zapytaj o postęp…”, „Zamknij pytanie”; oznaczenie na kartach lejka.
+- **Mac:** to samo w karcie zapytania i w szczegółach lejka (`InquiryChat.swift`), oznaczenie na kartach lejka; serwer `/bridge/native/v1/inquiries` — op `chat`, `statusRequests`, `chatOpen`, `statusAsk`, `statusClose` (`src/lib/native/inquiryChat.ts`).
+- **Telefon / tablet:** `InquiryChatCard.tsx` w karcie zapytania, oznaczenie w lejku (karta i szczegóły) — OTA. Wspólne `inquiryChat.ts` (para w `check-shared-copies.mjs`).
+- Opis: `docs/inquiry-chat.md`.

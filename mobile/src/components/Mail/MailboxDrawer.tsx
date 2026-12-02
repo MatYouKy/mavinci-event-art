@@ -9,18 +9,19 @@ import type { MailAccount, MailInfo } from '../../lib/mailApi';
 /*
  * Panel skrzynek i folderów poczty (jak w Edison Mail i lista skrzynek w CRM / na Macu) — wysuwany z lewej przyciskiem obok
  * wyszukiwarki (`SidePanel`). „Wszystkie skrzynki” i każda skrzynka z liczbą nieprzeczytanych (wyciszona — przekreślony
- * dzwonek), foldery (Odebrane z nieprzeczytanymi, Wysłane, Wszystkie, Kosz, Formularze WWW), „Kolejność” — przeciąganie
+ * dzwonek), foldery (Odebrane z nieprzeczytanymi, Wysłane, Wszystkie, Spam, Kosz, Formularze WWW), „Kolejność” — przeciąganie
  * skrzynek (ta sama kolejność w CRM i na Macu), „Ustawienia skrzynek” (ukrywanie i powiadomienia).
  */
 
 type FeatherName = React.ComponentProps<typeof Feather>['name'];
 
-export type MailScreenFolder = 'received' | 'sent' | 'all' | 'trash' | 'forms';
+export type MailScreenFolder = 'received' | 'sent' | 'all' | 'spam' | 'trash' | 'forms';
 
 export const MAIL_SCREEN_FOLDERS: Array<{ id: MailScreenFolder; label: string; icon: FeatherName }> = [
   { id: 'received', label: 'Odebrane', icon: 'inbox' },
   { id: 'sent', label: 'Wysłane', icon: 'send' },
   { id: 'all', label: 'Wszystkie', icon: 'mail' },
+  { id: 'spam', label: 'Spam', icon: 'slash' },
   { id: 'trash', label: 'Kosz', icon: 'trash-2' },
   { id: 'forms', label: 'Formularze WWW', icon: 'file-text' },
 ];

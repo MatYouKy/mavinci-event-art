@@ -1,7 +1,7 @@
 'use client';
 
 import ResponsiveActionBar from './ResponsiveActionBar';
-import { Reply, Trash2, UserPlus, FolderInput, Forward, Star, Archive, Paperclip, ClipboardList, ListPlus } from 'lucide-react';
+import { Reply, Trash2, UserPlus, FolderInput, Forward, Star, Archive, Paperclip, ClipboardList, ListPlus, ShieldAlert, ShieldCheck } from 'lucide-react';
 
 interface MessageActionsMenuProps {
   messageId: string;
@@ -22,6 +22,10 @@ interface MessageActionsMenuProps {
   canTrash?: boolean;
   isDeleted?: boolean;
   onRestore?: () => void;
+  /** Odebrana w Spamie — zamiast „Oznacz jako spam” jest „To nie spam”. */
+  isSpam?: boolean;
+  onSpam?: () => void;
+  onNotSpam?: () => void;
 }
 
 export default function MessageActionsMenu({
@@ -43,6 +47,9 @@ export default function MessageActionsMenu({
   canTrash = canManage,
   isDeleted = false,
   onRestore,
+  isSpam = false,
+  onSpam,
+  onNotSpam,
 }: MessageActionsMenuProps) {
   return <ResponsiveActionBar alwaysDropdown disabledBackground actions={[
     // Odpowiedź na własną wysłaną wiadomość trafia do jej adresatów w tym samym wątku (jak w Thunderbirdzie).
@@ -55,6 +62,8 @@ export default function MessageActionsMenu({
     { label: 'Utwórz zadanie', icon: <ListPlus className="h-4 w-4" />, onClick: () => onCreateTask?.(), show: messageType !== 'sent' && !isDeleted && Boolean(onCreateTask) },
     { label: 'Archiwizuj', icon: <Archive className="h-4 w-4" />, onClick: () => onArchive?.(), show: !isDeleted && messageType === 'received' && Boolean(onArchive) },
     { label: 'Przenieś do folderu', icon: <FolderInput className="h-4 w-4" />, onClick: onMove, show: !isDeleted && messageType === 'received' },
+    { label: 'Oznacz jako spam', icon: <ShieldAlert className="h-4 w-4" />, onClick: () => onSpam?.(), show: !isDeleted && !isSpam && messageType === 'received' && Boolean(onSpam) },
+    { label: 'To nie spam', icon: <ShieldCheck className="h-4 w-4" />, onClick: () => onNotSpam?.(), show: !isDeleted && isSpam && messageType === 'received' && Boolean(onNotSpam) },
     { label: isDeleted ? 'Przywróć z kosza' : 'Przenieś do kosza', icon: <Trash2 className="h-4 w-4" />, onClick: isDeleted ? () => onRestore?.() : onDelete, show: canTrash && (!isDeleted || Boolean(onRestore)), variant: isDeleted ? 'default' : 'danger' },
   ]} />;
 }

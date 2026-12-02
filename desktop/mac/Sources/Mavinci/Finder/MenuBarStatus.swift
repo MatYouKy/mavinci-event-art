@@ -6,7 +6,8 @@ import SwiftUI
 //
 // Zastępuje dawną aplikację „Mavinci Reminders” (`macos-sync-app`): sygnet na pasku menu ze stanem połączenia i plików
 // w Finderze, wersją aplikacji i skrótami — otwarcie okna, pliki w Finderze, synchronizacja, CRM w przeglądarce,
-// uruchamianie przy logowaniu i zamknięcie.
+// uruchamianie przy logowaniu i zamknięcie. Aplikacja działa w tle także bez okna (`BackgroundMode.swift`): tu widać postęp
+// wysyłki na Dysk (z „Przerwij wysyłkę”) i nieprzeczytane w komunikatorze i powiadomieniach.
 
 struct MenuBarStatusMenu: View {
     @ObservedObject var workspace: Workspace
@@ -55,6 +56,7 @@ struct MenuBarStatusMenu: View {
             Text(version)
             Text(connectionText)
             Text(finderText)
+            MenuBarActivityItems(workspace: workspace, chat: workspace.chat)
             Divider()
             // Nowa wersja i „Sprawdź aktualizacje” — Ustawienia → Oprogramowanie.
             AppUpdateMenuItems(updater: workspace.updater, signedIn: workspace.employee != nil) {
@@ -87,7 +89,8 @@ struct MenuBarStatusMenu: View {
                 Button("Otwórz CRM w przeglądarce") { NSWorkspace.shared.open(url) }
             }
             Divider()
-            Toggle("Uruchamiaj przy logowaniu", isOn: Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
+            // Stan z systemu przy każdym pokazaniu menu — domyślne włączenie (`BackgroundMode`) może nastąpić po zbudowaniu menu.
+            Toggle("Uruchamiaj przy logowaniu", isOn: Binding(get: { launchAtLogin || SMAppService.mainApp.status == .enabled }, set: { setLaunchAtLogin($0) }))
             if let loginItemError { Text(loginItemError) }
             Divider()
             Button("Zakończ Mavinci") { NSApp.terminate(nil) }
@@ -138,13 +141,29 @@ struct MenuBarStatusMenu: View {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
-    /// Okno aplikacji na wierzch — albo nowe, gdy zostało zamknięte (aplikacja działa dalej na pasku menu).
+    /// Okno aplikacji na wierzch — albo nowe, gdy zostało zamknięte (aplikacja działa dalej w tle na pasku menu).
     private func showMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.canBecomeMain }) {
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow(id: "main")
+        BackgroundMode.showMainWindow(using: openWindow)
+    }
+}
+
+/// Praca w tle na pasku menu: wysyłka na Dysk ze wszystkich okien (także zamkniętych) i nieprzeczytane.
+struct MenuBarActivityItems: View {
+    @ObservedObject var workspace: Workspace
+    @ObservedObject var chat: ChatStore
+    @ObservedObject private var activity = BackgroundActivity.shared
+
+    var body: some View {
+        if let uploads = activity.uploads {
+            Divider()
+            Text("Wysyłanie na Dysk: \(uploads.finished) z \(uploads.total)")
+            if let current = uploads.current { Text(current) }
+            Button("Przerwij wysyłkę") { BackgroundMode.cancelUploads() }
+        }
+        if workspace.employee != nil, chat.unreadTotal > 0 || workspace.unread > 0 {
+            Divider()
+            if chat.unreadTotal > 0 { Text("Komunikator — nieprzeczytane: \(chat.unreadTotal)") }
+            if workspace.unread > 0 { Text("Powiadomienia — nieprzeczytane: \(workspace.unread)") }
         }
     }
 }

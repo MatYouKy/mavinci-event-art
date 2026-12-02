@@ -5,7 +5,7 @@ import { colors, ink, tone } from '../../theme';
 import { formatInquiryMoney, plannedAt, stageOf } from '../../lib/inquiryFunnel';
 import {
   TASK_COLUMNS, TASK_PRIORITIES, briefProblem, linkWorkspaceClient, normalizeBrief, warsawDate, warsawDay, workspaceClientSearch, workspaceClientSetup,
-  workspaceConvertSetup, workspaceHandoffCandidates,
+  workspaceConvertSetup, workspaceHandoffCandidates, loadWorkspaceTeam,
   type InquiryWorkspace, type WorkspaceBrief, type WorkspaceClientRecord, type WorkspaceClientSetup, type WorkspaceConvertSetup, type WorkspaceOffer,
   type WorkspacePerson,
 } from '../../lib/inquiryWorkspace';
@@ -204,6 +204,67 @@ export function HandoffSheet({ inquiryId, title, visible, onClose, onSave }: {
       ) : <Text style={kit.muted}>Zapytanie trafi do „Nieprzypisanych”. Inna osoba będzie mogła je przejąć.</Text>}
       <Text style={kit.muted}>Po zmianie opiekuna zapytanie może zniknąć z Twojej listy. Historia, oferty i kalkulacje pozostaną przy zapytaniu.</Text>
       {problem ? <Text style={kit.warningText}>{problem}</Text> : null}
+    </Sheet>
+  );
+}
+
+/** Zaproszenie do współpracy nad zapytaniem: pracownik z dostępem do zapytań; zaproszony dostaje powiadomienie. */
+export function InviteSheet({ inquiryId, title, visible, onClose, onSave }: {
+  inquiryId: string; title: string; visible: boolean; onClose: () => void; onSave: Save<[WorkspacePerson]>;
+}) {
+  const [candidates, setCandidates] = useState<WorkspacePerson[]>([]);
+  const [target, setTarget] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [problem, setProblem] = useState('');
+  const { saving, wrap } = useSaving();
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    setTarget(''); setLoading(true); setProblem('');
+    loadWorkspaceTeam(inquiryId)
+      .then((reply) => { if (active) setCandidates(reply.candidates); })
+      .catch((cause) => { if (active) setProblem(cause instanceof Error ? cause.message : 'Nie udało się pobrać listy pracowników.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [visible, inquiryId]);
+  if (!visible) return null;
+  const person = candidates.find((item) => item.id === target);
+  return (
+    <Sheet visible title="Zaproś do współpracy" subtitle={title} onClose={onClose} width={540}
+      footer={<SheetActions onCancel={onClose} label="Zaproś" saving={saving} disabled={loading || !person}
+        onConfirm={() => { if (person) void wrap(() => onSave(person), onClose); }} />}>
+      <Text style={kit.muted}>
+        Wybrana osoba dostanie powiadomienie i zobaczy zapytanie w zakresie „Współpracuję”. Może się wypisać, podając krótko powód —
+        wtedy dostaniesz powiadomienie z jej notatką.
+      </Text>
+      {loading ? <ActivityIndicator color={colors.primary.gold} /> : (
+        <>
+          <Label>Pracownik</Label>
+          <SelectField value={target} onChange={setTarget} placeholder="Wybierz osobę" options={candidates.map((item) => ({ id: item.id, label: item.name }))}
+            emptyText="Wszyscy pracownicy z dostępem do zapytań już współpracują przy tym zapytaniu." />
+        </>
+      )}
+      {problem ? <Text style={kit.warningText}>{problem}</Text> : null}
+    </Sheet>
+  );
+}
+
+/** Wypisanie się ze współpracy z krótką notatką — zapraszający (albo opiekun) dostaje powiadomienie. */
+export function LeaveSheet({ title, visible, onClose, onSave }: { title: string; visible: boolean; onClose: () => void; onSave: Save<[string]> }) {
+  const [note, setNote] = useState('');
+  const { saving, wrap } = useSaving();
+  useEffect(() => { if (visible) setNote(''); }, [visible]);
+  if (!visible) return null;
+  const trimmed = note.replace(/\s+/g, ' ').trim();
+  return (
+    <Sheet visible title="Wypisz się ze współpracy" subtitle={title} onClose={onClose} width={540}
+      footer={<SheetActions onCancel={onClose} label="Wypisz się" danger saving={saving} disabled={trimmed.length < 3}
+        onConfirm={() => void wrap(() => onSave(trimmed), onClose)} />}>
+      <Text style={kit.muted}>Osoba, która Cię zaprosiła (albo opiekun zapytania), dostanie powiadomienie z Twoją notatką.</Text>
+      <Label>Dlaczego się wypisujesz?</Label>
+      <TextInput value={note} onChangeText={setNote} multiline maxLength={500} style={[kit.input, kit.multiline]}
+        placeholder="Np. nie mam czasu w tym tygodniu — lepiej pomoże ktoś z działu wesel." placeholderTextColor={ink(0.35)} />
+      <Text style={[kit.muted, { textAlign: 'right' }]}>{note.length}/500</Text>
     </Sheet>
   );
 }

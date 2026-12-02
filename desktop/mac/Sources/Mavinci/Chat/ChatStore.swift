@@ -113,6 +113,8 @@ struct ChatError: LocalizedError {
     private func updateBadge() {
         let total = unreadTotal
         NSApp.dockTile.badgeLabel = total > 0 ? (total > 99 ? "99+" : String(total)) : nil
+        // Bez okna (praca w tle) ikony w Docku nie ma — kropka przy sygnecie na pasku menu.
+        if BackgroundActivity.shared.chatUnread != total { BackgroundActivity.shared.chatUnread = total }
     }
 
     // MARK: Serwer (PostgREST i funkcje bazy — token pracownika, RLS jak w CRM)
@@ -799,8 +801,14 @@ extension Workspace {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let conversationID = response.notification.request.content.userInfo["conversation"] as? String
         Task { @MainActor in
-            NSApp.activate(ignoringOtherApps: true)
-            if let conversationID, let workspace = ChatNotifier.shared.store?.workspace { workspace.openChat(conversationID: conversationID) }
+            // Okno na wierzch — także gdy aplikacja działa w tle bez okna (`BackgroundMode`); powiadomienie bez rozmowy
+            // (np. wysyłka na Dysk) otwiera okno Mavinci.
+            guard let conversationID, let workspace = ChatNotifier.shared.store?.workspace else {
+                BackgroundMode.showMainWindow()
+                return
+            }
+            BackgroundMode.show(workspace)
+            workspace.openChat(conversationID: conversationID)
         }
         completionHandler()
     }

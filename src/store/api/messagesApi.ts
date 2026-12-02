@@ -4,9 +4,13 @@ import { inboxMailboxIds, mailboxFilter, readMailboxViewPreferences } from '@/li
 import {
   emailAccounts,
   listMessages,
+  listSpamSenders,
   markMessageRead,
+  markMessageSpam,
   messageDetails,
+  removeSpamSender,
   searchMessages,
+  unmarkMessageSpam,
   unreadCountsByAccount,
   type EmailAttachment,
   type FetchMessagesParams,
@@ -16,6 +20,11 @@ import {
   type MessageListItem,
   type MessageType,
   type MessageUnreadCounts,
+  type SpamBlock,
+  type SpamMarkResult,
+  type SpamSender,
+  type SpamUnblockResult,
+  type SpamUnmarkResult,
 } from '@/lib/CRM/messages/messagesQueries';
 
 // Typy i odczyty wspólne z aplikacją na Maca (`/bridge/native/v1/messages/*`) — `src/lib/CRM/messages/messagesQueries.ts`.
@@ -27,6 +36,12 @@ export type {
   MessageDetails,
   MessageUnreadCounts,
   FetchMessagesParams,
+  MessageSpamReason,
+  SpamBlock,
+  SpamMarkResult,
+  SpamSender,
+  SpamUnblockResult,
+  SpamUnmarkResult,
 } from '@/lib/CRM/messages/messagesQueries';
 
 async function changeMessageTrash(id: string, type: MessageType, action: 'trash' | 'restore') {
@@ -214,6 +229,52 @@ export const messagesApi = api.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [{ type: 'Message', id }, { type: 'Message', id: 'LIST' }, 'MessagesList'],
     }),
 
+    // Spam: „Oznacz jako spam” (z blokadą nadawcy), „To nie spam”, zablokowani nadawcy skrzynki.
+    markMessageSpam: builder.mutation<SpamMarkResult, { id: string; block: SpamBlock }>({
+      queryFn: async ({ id, block }) => {
+        try {
+          const { supabase } = await import('@/lib/supabase/browser');
+          return { data: await markMessageSpam(supabase, { id, block }) };
+        } catch (error) {
+          return { error: { status: 'CUSTOM_ERROR', error: error instanceof Error ? error.message : 'Nie udało się przenieść wiadomości do Spamu.' } };
+        }
+      },
+      invalidatesTags: (result, error, { id }) => [{ type: 'Message', id }, { type: 'Message', id: 'SPAM_SENDERS' }, 'MessagesList'],
+    }),
+    unmarkMessageSpam: builder.mutation<SpamUnmarkResult, { id: string; unblock?: boolean }>({
+      queryFn: async ({ id, unblock = true }) => {
+        try {
+          const { supabase } = await import('@/lib/supabase/browser');
+          return { data: await unmarkMessageSpam(supabase, { id, unblock }) };
+        } catch (error) {
+          return { error: { status: 'CUSTOM_ERROR', error: error instanceof Error ? error.message : 'Nie udało się przywrócić wiadomości ze Spamu.' } };
+        }
+      },
+      invalidatesTags: (result, error, { id }) => [{ type: 'Message', id }, { type: 'Message', id: 'SPAM_SENDERS' }, 'MessagesList'],
+    }),
+    getSpamSenders: builder.query<SpamSender[], string>({
+      queryFn: async (emailAccountId) => {
+        try {
+          const { supabase } = await import('@/lib/supabase/browser');
+          return { data: await listSpamSenders(supabase, emailAccountId) };
+        } catch (error) {
+          return { error: { status: 'CUSTOM_ERROR', error: error instanceof Error ? error.message : 'Nie udało się odczytać zablokowanych nadawców.' } };
+        }
+      },
+      providesTags: [{ type: 'Message', id: 'SPAM_SENDERS' }],
+    }),
+    removeSpamSender: builder.mutation<SpamUnblockResult, string>({
+      queryFn: async (id) => {
+        try {
+          const { supabase } = await import('@/lib/supabase/browser');
+          return { data: await removeSpamSender(supabase, id) };
+        } catch (error) {
+          return { error: { status: 'CUSTOM_ERROR', error: error instanceof Error ? error.message : 'Nie udało się odblokować nadawcy.' } };
+        }
+      },
+      invalidatesTags: [{ type: 'Message', id: 'SPAM_SENDERS' }, 'MessagesList'],
+    }),
+
     searchMessages: builder.query<
       { messages: MessageListItem[]; total: number },
       {
@@ -320,6 +381,7 @@ export const messagesApi = api.injectEndpoints({
                 .in('email_account_id', accountIds)
                 .eq('is_read', false)
                 .is('deleted_at', null)
+                .is('spam_at', null)
             : Promise.resolve({ count: 0, error: null });
 
           const contactCountPromise = canViewContactForms
@@ -367,6 +429,10 @@ export const {
   useToggleStarMessageMutation,
   useDeleteMessageMutation,
   useRestoreMessageMutation,
+  useMarkMessageSpamMutation,
+  useUnmarkMessageSpamMutation,
+  useGetSpamSendersQuery,
+  useRemoveSpamSenderMutation,
   useGetEmailAccountsQuery,
   useGetUnreadCountsByAccountQuery,
   useGetUnreadCountQuery,

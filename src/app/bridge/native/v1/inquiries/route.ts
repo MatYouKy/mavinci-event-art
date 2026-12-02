@@ -31,6 +31,7 @@ import {
   inquiryEmailThread,
   inquiryTasks,
   inquiryTeam,
+  leaveInquiryTeam,
   linkInquiryClient,
   linkInquiryEmail,
   readInquiryGuests,
@@ -40,6 +41,7 @@ import {
   setInquiryTeamMember,
 } from '@/lib/native/inquiryWorkspaceTools';
 import { inquiryCalculationAction, inquiryCalculationQuery, sendInquiryCalculationEmail } from '@/lib/native/eventCalculations';
+import { askInquiryStatus, closeInquiryStatus, inquiryChat, inquiryStatusRequests, openInquiryChat } from '@/lib/native/inquiryChat';
 import { createInquiry, inquirySlaSettings, newInquirySetup, saveInquirySlaSettings } from '@/lib/native/inquiryCreate';
 import { specialDays } from '@/lib/native/eventCreate';
 
@@ -57,12 +59,14 @@ export const maxDuration = 180;
  * Część 2 (`src/lib/native/inquiryWorkspaceTools.ts`): GET op=correspondence | emailSearch | emailThread | emailSetup |
  * analysis | clientSetup | clientSearch | team | tasks | convertSetup; POST op=workspaceLinkEmail | workspaceEmailPreview |
  * workspaceEmailSend | workspaceEmailImprove | workspaceAsk | workspaceGuests | workspaceApprove | workspaceClient |
- * workspaceTeam | workspaceTask | workspaceConvert. Wysyłka e-maili i asystent AI tokenem pracownika (jak przeglądarka).
+ * workspaceTeam | workspaceLeave {note} (wypisanie się ze współpracy) | workspaceTask | workspaceConvert. Wysyłka e-maili i asystent AI tokenem pracownika (jak przeglądarka).
  * Kalkulacje zapytania (`src/lib/native/eventCalculations.ts`, edytor jak w wydarzeniu): GET op=calcQuery&id&query=…;
  * POST op=calcAction {id, action, targetId?, …} | calcEmail {id, calculationId, …}.
  * Nowe zapytanie i SLA (`src/lib/native/inquiryCreate.ts`, jak `NewInquiryModal` i `InquirySlaSettingsModal`): GET
  * op=newSetup | specialDays&from=… (nietypowe dni terminu) | slaSettings; POST op=create {id, form} | slaSave {settings}.
  * Nowe zapytanie — jak w CRM (także z kalendarza) dla każdego pracownika, zapis rozstrzyga RLS; SLA — administrator.
+ * Czat zapytania i pytania o postęp (`src/lib/native/inquiryChat.ts`, `docs/inquiry-chat.md`): GET op=chat&id | statusRequests
+ * (otwarte pytania do lejka); POST op=chatOpen {id} | statusAsk {id, question, to?} | statusClose {id, requestId}.
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -75,7 +79,7 @@ const allowed = (ctx: NativeContext) => can(ctx.employee, 'inquiries_view') || c
 const stageIds = STAGES.map((stage) => stage.id as string);
 const lostCategories = LOST_REASON_CATEGORIES.map(([value]) => value as string);
 const bearer = (request: Request) => /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') || '')?.[1] || '';
-const workspaceRead = new Set(['workspace', 'handoffCandidates', 'correspondence', 'emailSearch', 'emailThread', 'emailSetup', 'analysis', 'clientSetup', 'clientSearch', 'team', 'tasks', 'convertSetup', 'calcQuery']);
+const workspaceRead = new Set(['workspace', 'handoffCandidates', 'correspondence', 'emailSearch', 'emailThread', 'emailSetup', 'analysis', 'clientSetup', 'clientSearch', 'team', 'tasks', 'convertSetup', 'calcQuery', 'chat']);
 const isoOrNull = (value: unknown) => {
   if (value === null || value === undefined || value === '') return null;
   const date = new Date(String(value));
@@ -142,6 +146,10 @@ export async function GET(request: Request) {
         return nativeJson(await inquiryConvertSetup(ctx, q('id')));
       case 'calcQuery':
         return nativeJson(await inquiryCalculationQuery(ctx, q('id'), q('query'), url.searchParams));
+      case 'chat':
+        return nativeJson(await inquiryChat(ctx, q('id')));
+      case 'statusRequests':
+        return nativeJson(await inquiryStatusRequests(ctx));
       default:
         return failure('Nieznana operacja.');
     }
@@ -296,6 +304,10 @@ export async function POST(request: Request) {
         return 'duplicate' in result ? nativeJson(result) : done(result);
       }
       case 'workspaceTeam': return done(await setInquiryTeamMember(ctx, body));
+      case 'workspaceLeave': return done(await leaveInquiryTeam(ctx, body));
+      case 'chatOpen': return nativeJson(await openInquiryChat(ctx, body));
+      case 'statusAsk': return nativeJson(await askInquiryStatus(ctx, body));
+      case 'statusClose': return nativeJson(await closeInquiryStatus(ctx, body));
       case 'workspaceTask': return done(await createInquiryTask(ctx, body));
       case 'workspaceConvert': return done(await convertInquiry(ctx, body));
       // `id` to zapytanie; identyfikator kalkulacji czynności (usuń, duplikuj, wybierz) przychodzi w `targetId`.
@@ -306,7 +318,7 @@ export async function POST(request: Request) {
     }
   } catch (error) {
     console.error('[native-inquiries]', op, error);
-    if (op.startsWith('workspace') || op.startsWith('calc')) return failure(errorText(error, 'Serwer nie wykonał operacji.'), 400);
+    if (op.startsWith('workspace') || op.startsWith('calc') || op.startsWith('chat') || op.startsWith('status')) return failure(errorText(error, 'Serwer nie wykonał operacji.'), 400);
     return failure(errorText(error, 'Serwer nie wykonał operacji.'), 500);
   }
 }

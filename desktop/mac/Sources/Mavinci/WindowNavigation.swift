@@ -114,6 +114,9 @@ extension Workspace {
             Task { @MainActor [weak window] in window?.close() }
             return
         }
+        // Start w tle (przy logowaniu): pierwsze okno się nie pokazuje — Mavinci działa na pasku menu (`BackgroundMode`).
+        if !isSecondary, BackgroundMode.takeLaunchWindow(window) { return }
+        if window.alphaValue == 0 { window.alphaValue = 1 }
         // „Nowa karta”: okno dołącza do grupy kart okna, z którego je otwarto (karty macOS — pasek kart, scalanie, przeciąganie).
         // Karta przeciągnięta z paska kart do osobnego okna ma już własny obszar — nic się nie przenosi.
         if let host = nav.tabHost, host !== window, host.isVisible {
@@ -287,7 +290,9 @@ struct WorkspaceWindowReader: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard window != nil else { return }
+            guard let hosting = window else { return }
+            // Start w tle: okno niewidoczne do podpięcia (`BackgroundMode.prepare`) — bez mignięcia na ekranie.
+            BackgroundMode.prepare(hosting)
             // Po bieżącej aktualizacji widoków — okno jest już na ekranie.
             Task { @MainActor [weak self] in
                 guard let self, let window = self.window else { return }

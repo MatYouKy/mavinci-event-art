@@ -14,6 +14,9 @@ enum LaunchFullScreen {
 
     static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 
+    /// Start w tle (`BackgroundMode`): okno zamknięte zaraz po starcie — pełny ekran dostanie pierwsze okno otwarte przez użytkownika.
+    static func rearm() { handled = false }
+
     /// Wywoływane przy pierwszym podpięciu okna obszaru roboczego (`Workspace.attach`).
     static func apply(to window: NSWindow) {
         guard !handled else { return }

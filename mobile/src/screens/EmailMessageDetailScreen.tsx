@@ -15,10 +15,11 @@ import { colors, spacing, typography, borderRadius } from '../theme';
 import { useAuth } from '../contexts/AuthContext';
 import MailBody from '../components/Mail/MailBody';
 import { AssignSheet, InquiryLinkSheet, MailMenu, TaskSheet, type MenuAction, type MenuDetail } from '../components/Mail/MailSheets';
+import { MailSafetyCard, SpamBanner, SpamSheet, confirmMailLink } from '../components/Mail/MailSafety';
 import { NoticeScope, useNotice } from '../components/Inquiries/InquiryKit';
 import {
-  canReplyMail, canTrashMail, loadMailInfo, mailAttachments, mailDetail, mailSizeLabel, markMailRead, ownsMailbox, senderName, toggleMailStar,
-  trashMail, type MailAttachment, type MailDetail, type MailInfo,
+  canReplyMail, canSpamMail, canTrashMail, loadMailInfo, mailAttachments, mailDetail, mailSizeLabel, markMailRead, ownsMailbox, senderName,
+  toggleMailStar, trashMail, unmarkMailSpam, type MailAttachment, type MailDetail, type MailInfo,
 } from '../lib/mailApi';
 import { mailAddresses } from '../lib/mailThreads';
 
@@ -28,8 +29,10 @@ import { mailAddresses } from '../lib/mailThreads';
  * Załączniki pod treścią (podgląd i pobranie; odebrane pobierane z serwera pocztowego przy pierwszym otwarciu). Na dole:
  * Odpowiedz, Odpowiedz wszystkim, Przekaż i „Więcej” — tam też przypisanie i zapytanie z lejka (informacja, „Dodaj do zapytań
  * i przypisz mnie”, „Otwórz zapytanie”), przeczytana / nieprzeczytana, gwiazdka, przypisanie pracownika, zadanie, powiązanie
- * z zapytaniem, kopiowanie adresu, CRM w przeglądarce, kosz (także na serwerze pocztowym). Otwarcie oznacza wiadomość jako
- * przeczytaną tylko we własnej lub przypisanej skrzynce (jak w CRM).
+ * z zapytaniem, kopiowanie adresu, CRM w przeglądarce, Spam (oznaczenie z blokadą nadawcy, „To nie spam”), „Sprawdź wiadomość”
+ * (ocena bezpieczeństwa: podszywanie się, linki, załączniki — przy podejrzanej widoczna od razu, a linki otwierają się po
+ * potwierdzeniu), kosz (także na serwerze pocztowym). Otwarcie oznacza wiadomość jako przeczytaną tylko we własnej lub
+ * przypisanej skrzynce (jak w CRM).
  */
 
 type EmailDetailRoute = RouteProp<RootStackParamList, 'EmailMessageDetail'>;
@@ -76,6 +79,9 @@ export default function EmailMessageDetailScreen() {
   // Szczegóły nagłówka (Do, DW, skrzynka, pełna data) — po rozwinięciu.
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [sheet, setSheet] = useState<null | 'assign' | 'task' | 'link'>(null);
+  // „Sprawdź wiadomość” (szczegóły oceny bezpieczeństwa) i okno „Oznacz jako spam”.
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const [spamOpen, setSpamOpen] = useState(false);
   const [addingInquiry, setAddingInquiry] = useState(false);
   const inquiryLock = useRef(false);
   const attachmentBusy = useRef(false);
@@ -245,6 +251,15 @@ export default function EmailMessageDetailScreen() {
       ]);
   };
 
+  const notSpam = async () => {
+    if (!message) return;
+    const result = await notice.run('Przywracanie ze Spamu…', () => unmarkMailSpam(message));
+    if (result) {
+      notice.notify(result.feedback || 'Wiadomość wróciła do Odebranych.');
+      void fetchMessage(true);
+    }
+  };
+
   const copyAddress = async () => {
     if (!message) return;
     const addresses = mailAddresses(message.type === 'sent' ? message.to : message.from);
@@ -271,6 +286,11 @@ export default function EmailMessageDetailScreen() {
   const deleted = Boolean(message.isDeleted);
   const canReply = canReplyMail(info, message);
   const canTrash = canTrashMail(info, message);
+  const canSpam = canSpamMail(info, message);
+  const inSpam = Boolean(message.spamAt);
+  const safety = message.type === 'received' ? message.safetyReport : undefined;
+  // Linki z wiadomości podejrzanej albo ze Spamu — po potwierdzeniu z prawdziwym adresem.
+  const guardLinks = inSpam || Boolean(safety && safety.level !== 'safe');
   const sales = message.sales;
   const linked = hasMessageInquiry(sales);
   const mailboxName = info?.accounts.find((account) => account.id === message.email_account_id)?.account_name;
@@ -290,7 +310,7 @@ export default function EmailMessageDetailScreen() {
   else if (message.type === 'received' && !linked) details.push({ key: 'assigned', icon: 'user', text: 'Nikt nie jest przypisany do tej wiadomości.' });
 
   const menu: MenuAction[] = [];
-  if (!deleted && message.type === 'received' && (!sales?.inquiries.length || canClaimMessageInquiry(sales))) {
+  if (!deleted && !inSpam && message.type === 'received' && (!sales?.inquiries.length || canClaimMessageInquiry(sales))) {
     menu.push({
       key: 'inquiry-add', icon: 'inbox',
       label: canClaimMessageInquiry(sales) ? 'Przypisz mnie do zapytania' : 'Dodaj do zapytań i przypisz mnie',
@@ -324,6 +344,14 @@ export default function EmailMessageDetailScreen() {
   }
   menu.push({ key: 'copy', label: message.type === 'sent' && recipients > 1 ? 'Kopiuj adresy e-mail' : 'Kopiuj adres e-mail', icon: 'copy', onPress: () => void copyAddress() });
   menu.push({ key: 'crm', label: 'Otwórz w CRM', icon: 'external-link', onPress: () => openInCrmWeb(`/crm/messages/${message.id}?type=${message.type}`) });
+  if (safety) {
+    menu.push({ key: 'safety', label: safetyOpen ? 'Ukryj ocenę bezpieczeństwa' : 'Sprawdź wiadomość', icon: 'shield', onPress: () => setSafetyOpen((current) => !current) });
+  }
+  if (canSpam) {
+    menu.push(inSpam
+      ? { key: 'not-spam', label: 'To nie spam', icon: 'check-circle', onPress: () => void notSpam() }
+      : { key: 'spam', label: 'Oznacz jako spam', icon: 'slash', danger: true, onPress: () => setSpamOpen(true) });
+  }
   if (canTrash) {
     menu.push({ key: 'trash', label: deleted ? 'Przywróć z kosza' : 'Przenieś do kosza', icon: deleted ? 'rotate-ccw' : 'trash-2', danger: !deleted, onPress: changeTrash });
   }
@@ -394,8 +422,15 @@ export default function EmailMessageDetailScreen() {
             </View>
           ) : null}
           {deleted ? <Text style={styles.deleted}>Wiadomość jest w koszu.</Text> : null}
+          {inSpam && message.spamAt ? (
+            <SpamBanner spamAt={message.spamAt} reason={message.spamReason} onNotSpam={canSpam ? () => void notSpam() : undefined} />
+          ) : null}
+          {safety ? (
+            <MailSafetyCard report={safety} open={safetyOpen} onToggle={() => setSafetyOpen((current) => !current)}
+              onSpam={canSpam && !inSpam ? () => setSpamOpen(true) : undefined} />
+          ) : null}
 
-          <MailBody html={message.html} text={message.body || message.preview || ''} />
+          <MailBody html={message.html} text={message.body || message.preview || ''} onOpenLink={guardLinks ? confirmMailLink : undefined} />
 
           {attachments.length > 0 || attachmentsLoading || attachmentsProblem ? (
             <View style={styles.metaCard}>
@@ -445,6 +480,9 @@ export default function EmailMessageDetailScreen() {
         <TaskSheet message={sheet === 'task' ? message : null} notice={notice} onClose={() => setSheet(null)} onCreated={() => setSheet(null)} />
         <InquiryLinkSheet message={sheet === 'link' ? message : null} notice={notice} onClose={() => setSheet(null)}
           onLinked={() => { setSheet(null); void fetchMessage(true); }} />
+        <SpamSheet target={spamOpen ? message : null} notice={notice}
+          mailboxAddress={info?.accounts.find((account) => account.id === message.email_account_id)?.email_address}
+          onClose={() => setSpamOpen(false)} onDone={() => { setSpamOpen(false); void fetchMessage(true); }} />
         {notice.overlay}
       </View>
     </NoticeScope>

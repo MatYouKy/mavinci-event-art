@@ -97,6 +97,8 @@ struct InquiryPerson: Decodable, Identifiable, Hashable {
     var id: String
     var name: String
     var active: Bool?
+    /// Współpracownik zapytania: kto go zaprosił.
+    var addedByName: String?
 }
 
 struct InquiryTeamData: Decodable {
@@ -106,6 +108,7 @@ struct InquiryTeamData: Decodable {
     var candidates: [InquiryPerson]
     var canManageTeam: Bool
     var isMember: Bool
+    var canLeave: Bool?
 }
 
 struct InquiryTasksData: Decodable {
@@ -930,7 +933,8 @@ private struct InquiryTaskSheet: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(person.name)
-                            Text(person.active == false ? "Konto nieaktywne" : "Współpracownik").font(.caption).foregroundStyle(.secondary)
+                            Text(person.active == false ? "Konto nieaktywne" : person.addedByName.map { "Współpracownik · zaprosił(a): \($0)" } ?? "Współpracownik")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if data.canManageTeam {
@@ -943,7 +947,7 @@ private struct InquiryTaskSheet: View {
                 if data.members.isEmpty { Text("Nie dodano jeszcze współpracowników.").foregroundStyle(.secondary) }
                 if data.canManageTeam {
                     Divider()
-                    Text("Dodaj pracownika do zespołu").font(.callout.weight(.medium))
+                    Text("Zaproś pracownika do współpracy").font(.callout.weight(.medium))
                     if data.owner == nil {
                         Text("Najpierw przypisz opiekuna zapytania.").foregroundStyle(.secondary)
                     } else {
@@ -955,11 +959,11 @@ private struct InquiryTaskSheet: View {
                                 ForEach(candidates) { Text($0.name).tag($0.id) }
                             }
                             .labelsHidden()
-                            Button { Task { await save(selected, active: true) } } label: { Label(busy ? "Zapisywanie…" : "Dodaj do zespołu", systemImage: "person.badge.plus") }
+                            Button { Task { await save(selected, active: true) } } label: { Label(busy ? "Zapisywanie…" : "Zaproś", systemImage: "person.badge.plus") }
                                 .buttonStyle(.borderedProminent).disabled(busy || selected.isEmpty)
                         }
                         if candidates.isEmpty { Text("Brak pracowników pasujących do wyszukiwania.").font(.caption).foregroundStyle(.secondary) }
-                        Text("Lista obejmuje aktywnych pracowników z kontem i dostępem do zapytań. Opiekun i osoby już dodane nie są ponownie wyświetlane.")
+                        Text("Lista obejmuje aktywnych pracowników z kontem i dostępem do zapytań. Opiekun i osoby już dodane nie są ponownie wyświetlane. Zaproszony dostaje powiadomienie i może się wypisać z krótką notatką.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -987,14 +991,163 @@ private struct InquiryTaskSheet: View {
             data = try await store.workspacePost(InquiryTeamData.self, "workspaceTeam", inquiryID,
                                                  ["employeeId": .string(employee), "active": .bool(active)], pending: "Zapisywanie zespołu…")
             selected = ""; search = ""
-            state.succeed(active ? "Pracownik dołączył do zespołu." : "Usunięto pracownika z zespołu.")
+            state.succeed(active ? "Zaproszono do współpracy — pracownik dostanie powiadomienie." : "Usunięto pracownika z zespołu.")
         } catch {
             state.error = store.failureText(error, "Nie udało się zapisać zespołu.")
         }
     }
 }
 
+// MARK: Współpraca — zaproszenie i wypisanie się („Prowadzenie sprzedaży”)
+
+/// Zaproszenie do współpracy: wybór pracownika z dostępem do zapytań; zaproszony dostaje powiadomienie.
+@MainActor struct InquiryInviteSheet: View {
+    @ObservedObject var store: InquiriesStore
+    let inquiryID: String
+    let title: String
+    let saved: () -> Void
+    @EnvironmentObject private var state: Workspace
+    @Environment(\.dismiss) private var dismiss
+    @State private var candidates: [InquiryPerson] = []
+    @State private var search = ""
+    @State private var selected: String?
+    @State private var loading = true
+    @State private var saving = false
+    @State private var problem: String?
+
+    private var visible: [InquiryPerson] {
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return candidates.filter { query.isEmpty || $0.name.lowercased().contains(query) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Zaproś do współpracy").font(.title3.bold())
+            Text(title).foregroundStyle(.secondary)
+            Text("Wybrana osoba dostanie powiadomienie i zobaczy zapytanie w zakresie „Współpracuję”. Może się wypisać, podając krótko powód — wtedy dostaniesz powiadomienie z jej notatką.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("Wyszukaj pracownika", text: $search, prompt: Text("Szukaj po imieniu lub nazwisku")).textFieldStyle(.roundedBorder)
+            if loading {
+                ProgressView("Wczytywanie pracowników…").frame(maxWidth: .infinity, minHeight: 160)
+            } else {
+                List(visible, selection: $selected) { person in Text(person.name).tag(person.id) }
+                    .frame(minHeight: 200)
+                if visible.isEmpty {
+                    Text(candidates.isEmpty ? "Wszyscy pracownicy z dostępem do zapytań już współpracują przy tym zapytaniu." : "Brak pracowników pasujących do wyszukiwania.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let problem { Text(problem).font(.callout).foregroundStyle(.orange) }
+            HStack {
+                Spacer()
+                Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(saving ? "Zapraszanie…" : "Zaproś") { Task { await save() } }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(saving || selected == nil)
+            }
+        }
+        .padding(20).frame(width: 460)
+        .task {
+            do {
+                candidates = try await store.workspaceGet(InquiryTeamData.self, "team", inquiryID).candidates
+            } catch {
+                problem = store.failureText(error, "Nie udało się pobrać listy pracowników.")
+            }
+            loading = false
+        }
+    }
+
+    private func save() async {
+        guard let selected, let person = candidates.first(where: { $0.id == selected }) else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            _ = try await store.workspacePost(InquiryTeamData.self, "workspaceTeam", inquiryID,
+                                              ["employeeId": .string(person.id), "active": .bool(true)], pending: "Zapraszanie do współpracy…")
+            state.succeed("Zaproszono \(person.name) do współpracy — dostanie powiadomienie.")
+            saved()
+            dismiss()
+        } catch {
+            problem = store.failureText(error, "Nie udało się zaprosić pracownika.")
+        }
+    }
+}
+
+/// Wypisanie się ze współpracy z krótką notatką — zapraszający (albo opiekun) dostaje powiadomienie; notatka trafia do historii.
+@MainActor struct InquiryLeaveSheet: View {
+    @ObservedObject var store: InquiriesStore
+    let inquiryID: String
+    let title: String
+    /// `false` — bez współpracy osoba nie widzi już zapytania.
+    let left: (Bool) -> Void
+    @EnvironmentObject private var state: Workspace
+    @Environment(\.dismiss) private var dismiss
+    @State private var note = ""
+    @State private var saving = false
+    @State private var problem: String?
+
+    private var trimmed: String { note.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Wypisz się ze współpracy").font(.title3.bold())
+            Text(title).foregroundStyle(.secondary)
+            Text("Osoba, która Cię zaprosiła (albo opiekun zapytania), dostanie powiadomienie z Twoją notatką.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Dlaczego się wypisujesz?").font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $note)
+                .font(.body).frame(minHeight: 90)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                .onChange(of: note) { _, value in if value.count > 500 { note = String(value.prefix(500)) } }
+            Text("\(note.count)/500").font(.caption2).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .trailing)
+            if let problem { Text(problem).font(.callout).foregroundStyle(.orange) }
+            HStack {
+                Spacer()
+                Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(saving ? "Wypisywanie…" : "Wypisz się", role: .destructive) { Task { await save() } }
+                    .buttonStyle(.borderedProminent).tint(.red).disabled(saving || trimmed.count < 3)
+            }
+        }
+        .padding(20).frame(width: 460)
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        struct Reply: Decodable { let canView: Bool?; let message: String? }
+        do {
+            let reply = try await store.workspacePost(Reply.self, "workspaceLeave", inquiryID, ["note": .string(trimmed)], pending: "Wypisywanie ze współpracy…")
+            state.succeed(reply.message ?? "Wypisano Cię ze współpracy.")
+            dismiss()
+            left(reply.canView ?? true)
+        } catch {
+            problem = store.failureText(error, "Nie udało się wypisać ze współpracy.")
+        }
+    }
+}
+
 // MARK: E-mail do klienta (`ComposeEmailModal` w karcie zapytania)
+
+// MARK: „Napisz” do klienta zapytania
+
+/// Zapytanie, do którego klienta piszemy (`InquiryEmailSheet` z lejka i karty zapytania).
+struct InquiryMailTarget: Identifiable { let id: String }
+
+/// „Napisz” do klienta zapytania — zawsze w Mavinci, bez programu pocztowego. Z uprawnieniem do zapytania wiadomość idzie
+/// ze skrzynki firmy i trafia do korespondencji zapytania (po utworzeniu eventu — także eventu; `InquiryEmailSheet`); bez
+/// niego — okno nowej wiadomości z Wiadomości (`ComposeSheet`) z adresem klienta i tematem.
+enum InquiryClientMail {
+    @MainActor static func draft(_ state: Workspace, to: String, subject: String) async -> ComposeDraft? {
+        if state.messages.info == nil { await state.messages.loadInfo() }
+        var draft = state.messages.newDraft()
+        guard !draft.accountId.isEmpty else {
+            state.notice = "Nie masz skrzynki, z której możesz wysyłać wiadomości — dostęp nadaje administrator."
+            return nil
+        }
+        draft.to = to
+        draft.subject = subject
+        return draft
+    }
+}
 
 @MainActor struct InquiryEmailSheet: View {
     @ObservedObject var store: InquiriesStore

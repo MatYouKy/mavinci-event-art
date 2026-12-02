@@ -272,6 +272,8 @@ struct InquiryCalculationContextPanel: View {
     }
 
     let data: InquiryWorkspaceData
+    /// „Napisz” do klienta w Mavinci (`InquiryClientMail` w karcie zapytania), nie w programie pocztowym.
+    var compose: (() -> Void)?
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
     @State private var expanded = true
@@ -350,7 +352,12 @@ struct InquiryCalculationContextPanel: View {
         VStack(alignment: .leading, spacing: 5) {
             if !info.name.isEmpty { Label(info.name, systemImage: "person").font(.caption) }
             if !info.email.isEmpty {
-                Button { launch("mailto", info.email) } label: { Label(info.email, systemImage: "envelope").font(.caption) }.buttonStyle(.link)
+                if let compose {
+                    Button { compose() } label: { Label(info.email, systemImage: "envelope").font(.caption) }.buttonStyle(.link)
+                        .help("Napisz do klienta w Mavinci")
+                } else {
+                    Label(info.email, systemImage: "envelope").font(.caption).textSelection(.enabled)
+                }
             }
             if !info.phone.isEmpty {
                 Button { launch("tel", info.phone) } label: { Label(info.phone, systemImage: "phone").font(.caption) }.buttonStyle(.link)

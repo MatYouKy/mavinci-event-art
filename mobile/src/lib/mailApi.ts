@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import { CRM_URL } from './eventCardApi';
 import { mailAddresses } from './mailThreads';
 import type { MessageSalesContext } from './messageSalesContext';
+import type { MailSafetyReport, MailSafetySummary } from './mailSafety';
 
 /*
  * Poczta w aplikacji — to samo API co Wiadomości na Macu i strona `/crm/messages` (`/bridge/native/v1/messages`,
@@ -10,12 +11,13 @@ import type { MessageSalesContext } from './messageSalesContext';
  * pocztowy — `/bridge/messages/trash`, jak w Thunderbirdzie), załączniki (`/bridge/messages/attachments`), wysyłka (odpowiedź,
  * odpowiedź wszystkim, przekazanie z załącznikami oryginału, nowa wiadomość; stopka skrzynki i cytat dodaje serwer, wysyłka teraz
  * albo o wybranej porze), przypisanie, zadanie, powiązanie z zapytaniem, pobranie poczty, „oznacz wszystkie jako odczytane”,
- * kolejność skrzynek.
+ * kolejność skrzynek, Spam (oznaczenie z blokadą nadawcy, „To nie spam”, zablokowani nadawcy) i ocena bezpieczeństwa
+ * wiadomości (`safety` na liście, `safetyReport` w treści — `mailSafety.ts`).
  */
 
 const ENDPOINT = `${CRM_URL}/bridge/native/v1/messages`;
 
-export type MailFolder = 'all' | 'received' | 'sent' | 'drafts' | 'trash' | 'contact_form';
+export type MailFolder = 'all' | 'received' | 'sent' | 'drafts' | 'spam' | 'trash' | 'contact_form';
 export type MailType = 'received' | 'sent' | 'contact_form' | 'draft';
 
 export type MailAccount = {
@@ -63,6 +65,11 @@ export type MailItem = {
   messageId?: string | null;
   threadRefs?: string[];
   sales?: MessageSalesContext;
+  /** Odebrana w Spamie (od kiedy) — usuwana automatycznie po 60 dniach. */
+  spamAt?: string | null;
+  spamReason?: 'manual' | 'sender' | 'domain' | null;
+  /** Oznaki oszustwa z nadawcy i tematu; brak — nic podejrzanego. */
+  safety?: MailSafetySummary | null;
 };
 
 export type MailAttachment = { id: string; filename: string; content_type: string | null; size_bytes: number | null; storage_path: string };
@@ -79,6 +86,8 @@ export type MailDetail = MailItem & {
   phone?: string | null;
   attachments?: MailAttachment[];
   attachmentsError?: string;
+  /** Pełna ocena bezpieczeństwa odebranej wiadomości (nadawca, treść, linki, załączniki). */
+  safetyReport?: MailSafetyReport;
 };
 
 export type MailEmployee = { id: string; name: string; surname: string; email: string | null; avatarUrl: string | null };
@@ -225,6 +234,29 @@ export async function markAllMailRead(accountId: string, onProgress?: (count: nu
   await mailPost('touch', {}).catch(() => undefined);
   return { marked, missing };
 }
+
+// MARK: Spam
+
+/** `address` — zablokuj adres nadawcy, `domain` — całą domenę, `none` — tylko ta wiadomość. */
+export type MailSpamBlock = 'none' | 'address' | 'domain';
+export type MailSpamSender = { id: string; email_account_id: string; kind: 'address' | 'domain'; value: string; created_at: string };
+
+/** „Oznacz jako spam” — `feedback`: gotowy komunikat (ten sam co w CRM i na Macu). */
+export const markMailSpam = (item: Pick<MailItem, 'id'>, block: MailSpamBlock) =>
+  mailPost<{ ok: boolean; feedback: string }>('spam', { id: item.id, block });
+
+/** „To nie spam” — wiadomość wraca do Odebranych, a nadawca zostaje odblokowany. */
+export const unmarkMailSpam = (item: Pick<MailItem, 'id'>) =>
+  mailPost<{ ok: boolean; feedback: string }>('notSpam', { id: item.id, unblock: true });
+
+export const loadSpamSenders = (accountId: string) =>
+  mailGet<{ senders: MailSpamSender[] }>('spamSenders', { account: accountId }).then((data) => data.senders || []);
+
+export const unblockSpamSender = (id: string) => mailPost<{ ok: boolean; feedback: string }>('unblockSender', { id });
+
+/** Spam: odebrana wiadomość w skrzynce, którą osoba może porządkować (te same uprawnienia co kosz). */
+export const canSpamMail = (info: MailInfo | null, item: Pick<MailItem, 'type' | 'email_account_id' | 'isDeleted'>) =>
+  item.type === 'received' && !item.isDeleted && Boolean(item.email_account_id && info?.trashMailboxIds.includes(item.email_account_id));
 
 /** Kolejność skrzynek osoby (ta sama w CRM i na Macu) — identyfikatory w nowej kolejności. */
 export const saveMailboxOrder = (ids: string[]) => mailPost<{ ok: boolean }>('order', { ids });

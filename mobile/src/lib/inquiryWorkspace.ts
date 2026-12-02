@@ -91,19 +91,23 @@ export type InquiryWorkspace = {
   activity: WorkspaceActivity[];
   stageHistory: WorkspaceStageChange[];
   teamCount: number;
+  /** „Prowadzenie sprzedaży” → Współpracownicy (starszy serwer — brak): zaproszenie i wypisanie się z notatką. */
+  collaboration?: { members: WorkspacePerson[]; canManageTeam: boolean; canLeave: boolean };
   /** `canLead` — prowadzenie sprzedaży (opiekun z uprawnieniem, menedżer zespołu, „wszystkie”); `canManage` — także zespół zapytania. */
   permissions: { canLead: boolean; canManage: boolean; canAssign: boolean };
   stages: Array<{ id: string; label: string; probability: number }>;
   lostCategories: Array<{ value: string; label: string }>;
 };
 
-export type WorkspacePerson = { id: string; name: string; active?: boolean };
+/** `addedByName` — współpracownik zapytania: kto go zaprosił. */
+export type WorkspacePerson = { id: string; name: string; active?: boolean; addedByName?: string };
 export type WorkspaceTeam = {
   owner: { id: string; name: string } | null;
   members: WorkspacePerson[];
   candidates: WorkspacePerson[];
   canManageTeam: boolean;
   isMember: boolean;
+  canLeave?: boolean;
 };
 export type WorkspaceTask = {
   id: string; title: string; description: string; priority: string; column: string; dueDate: string | null; createdAt: string | null; assignees: string[];
@@ -182,6 +186,9 @@ export const workspaceClientSearch = (id: string, kind: 'contact' | 'organizatio
 export const linkWorkspaceClient = (id: string, body: Record<string, unknown>) => run<WorkspaceClientReply>('workspaceClient', id, body);
 export const loadWorkspaceTeam = (id: string) => inquiriesGet<WorkspaceTeam>('team', { id });
 export const setWorkspaceTeamMember = (id: string, employeeId: string, active: boolean) => run<WorkspaceTeam>('workspaceTeam', id, { employeeId, active });
+/** Wypisanie się ze współpracy z krótką notatką; `canView: false` — bez współpracy osoba nie widzi już zapytania. */
+export const leaveWorkspaceTeam = (id: string, note: string) =>
+  run<{ ok: boolean; canView: boolean; notifiedName: string | null; message: string }>('workspaceLeave', id, { note });
 export const loadWorkspaceTasks = (id: string) => inquiriesGet<WorkspaceTasks>('tasks', { id });
 export const createWorkspaceTask = (id: string, task: { title: string; description: string; priority: string; column: string; dueDate: string | null; assignees: string[] }) =>
   run<{ ok: boolean; taskId: string }>('workspaceTask', id, task);

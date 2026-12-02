@@ -28,6 +28,8 @@ import AppKit
     init() {
         primary = Workspace()
         Self.current = self
+        // Praca w tle (synchronizacja, komunikator, wysyłka na Dysk) — także bez okna (`Finder/BackgroundMode.swift`).
+        BackgroundMode.start(primary)
     }
 
     /// Obszar okna na pierwszym planie (ostatnio aktywnego okna obszaru roboczego) — okna pomocnicze (wiadomość, formularz)
@@ -84,7 +86,10 @@ extension Workspace {
         guard !isSecondary else { return }
         // Obszary otwieranych okien też są w `windowWorkspaces` (`makeWindowWorkspace`) — ich okna zamkną się po podpięciu.
         pendingWorkspaces.removeAll()
+        // Wysyłki na Dysk z tych okien (także z okien już zamkniętych) kończą się razem z sesją.
+        BackgroundMode.cancelKeptUploads()
         for workspace in windowWorkspaces.allObjects {
+            workspace.materials.cancelUploads()
             workspace.closeWindow()
             workspace.shutdown()
         }
@@ -141,7 +146,14 @@ private struct WorkspaceWindowContent: View {
             .task {
                 let reopened = workspace.snapshot != nil
                 (workspace.primary ?? workspace).openWindowAction = openWindow
-                await workspace.restore()
+                // Sesja pierwszego obszaru wraca także wtedy, gdy okno zamknie się od razu (start w tle przy logowaniu, szybkie
+                // zamknięcie) — przerwane w połowie odtwarzanie oznaczyłoby aplikację jako „offline”.
+                if workspace.isSecondary {
+                    await workspace.restore()
+                } else {
+                    let target = workspace
+                    await Task { await target.restore() }.value
+                }
                 // Ponownie otwarte okno pierwszego obszaru (dane sprzed zamknięcia okna) — odświeżenie, jeśli dawno nie było.
                 if reopened { await workspace.refreshIfIdle(after: 30) }
             }

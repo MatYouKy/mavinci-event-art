@@ -139,7 +139,7 @@ function scheduleText(details: Row, fallback: unknown) {
 
 const ACTIVITY_LABELS: Record<string, string> = {
   note: 'Notatka', call_note: 'Rozmowa telefoniczna', contact: 'Kontakt z klientem', email: 'E-mail', handoff: 'Przekazanie do realizacji',
-  stage: 'Zmiana etapu', offer: 'Oferta', calculation: 'Kalkulacja', analysis: 'Analiza AI',
+  stage: 'Zmiana etapu', offer: 'Oferta', calculation: 'Kalkulacja', analysis: 'Analiza AI', status: 'Pytanie o postęp',
 };
 
 export async function inquiryWorkspace(ctx: NativeContext, rawId: unknown) {
@@ -259,6 +259,15 @@ export async function inquiryWorkspace(ctx: NativeContext, rawId: unknown) {
       reason: text(entry.reason), at: entry.created_at, by: person(entry.changed_by_employee),
     })),
     teamCount: team && Array.isArray(team.members) ? team.members.length : 0,
+    // „Prowadzenie sprzedaży” → Współpracownicy: kto pomaga, kto zaprosił, zaproszenie i wypisanie się.
+    collaboration: {
+      members: (Array.isArray(team?.members) ? (team!.members as Row[]) : []).map((member) => ({
+        id: String(member.id), name: `${text(member.name)} ${text(member.surname)}`.trim(), active: member.active !== false,
+        ...(member.addedByName ? { addedByName: text(member.addedByName) } : {}),
+      })),
+      canManageTeam: team?.canManageTeam === true,
+      canLeave: team?.canLeave === true,
+    },
     permissions: rights,
     stages: STAGES.map((stage) => ({ id: stage.id, label: stage.label, probability: stage.defaultProbability })),
     lostCategories: LOST_REASON_CATEGORIES.map(([value, label]) => ({ value, label })),

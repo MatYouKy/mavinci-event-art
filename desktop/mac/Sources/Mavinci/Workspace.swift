@@ -321,6 +321,8 @@ import Network
         primary.pendingWorkspaces.removeAll { $0 === self }
         if primary.keyWorkspace === self { primary.keyWorkspace = nil }
         if chat.workspace === self { chat.workspace = primary.keyWorkspace ?? primary }
+        // Wysyłka na Dysk z tego okna trwa dalej w tle — obszar zostaje w pamięci do jej końca (`BackgroundMode`).
+        BackgroundMode.keepUploading(self)
     }
 
     func login(email: String, password: String) async {

@@ -151,6 +151,13 @@ struct InquiryWorkspaceData: Decodable {
     var activity: [Activity]
     var stageHistory: [StageChange]
     var teamCount: Int
+    /// „Prowadzenie sprzedaży” → Współpracownicy (starszy serwer — brak): zaproszenie i wypisanie się z notatką.
+    struct Collaboration: Decodable {
+        var members: [InquiryPerson]
+        var canManageTeam: Bool
+        var canLeave: Bool
+    }
+    var collaboration: Collaboration?
     var permissions: Permissions
     var stages: [Stage]
     var lostCategories: [LostCategory]
@@ -212,10 +219,12 @@ private enum InquiryWorkspaceTab: String, CaseIterable, Identifiable {
 }
 
 private enum InquiryWorkspaceSheet: Identifiable {
-    case stage, handoff, accept(InquiryWorkspaceData.Offer), reopen, schedule, email, client, convert
+    case stage, handoff, accept(InquiryWorkspaceData.Offer), reopen, schedule, email, client, convert, invite, leave
     var id: String {
         switch self {
         case .stage: return "stage"
+        case .invite: return "invite"
+        case .leave: return "leave"
         case .handoff: return "handoff"
         case .accept(let offer): return "accept-\(offer.id)"
         case .reopen: return "reopen"
@@ -252,6 +261,8 @@ private enum InquiryAfterClient { case offer, convert }
     @State private var tabRefresh = 0
     /// Kalkulacja otwarta w edytorze (`activeCalculationId` w CRM) — edytor zastępuje kartę, kontekst zapytania po lewej.
     @State private var openCalculation: String?
+    /// „Napisz” bez uprawnień do zapytania — okno nowej wiadomości (`InquiryClientMail`).
+    @State private var composing: ComposeDraft?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -280,13 +291,14 @@ private enum InquiryAfterClient { case offer, convert }
         .task(id: inquiryID) { await load() }
         .onChange(of: inquiryID) { _, _ in openCalculation = nil }
         .sheet(item: $sheet) { item in sheetView(item) }
+        .formWindow(item: $composing, kind: .compose) { draft in ComposeSheet(store: state.messages, draft: draft) }
     }
 
     /// Edytor kalkulacji zapytania (`CalculationEditor` z `inquiryContext`) z kontekstem zapytania po lewej.
     private func calculationEditor(_ data: InquiryWorkspaceData, _ calculationID: String) -> some View {
         HStack(spacing: 0) {
             ScrollView {
-                InquiryCalculationContextPanel(data: data).padding(14)
+                InquiryCalculationContextPanel(data: data) { mail(data) }.padding(14)
             }
             .frame(width: 330)
             Divider()
@@ -549,12 +561,8 @@ private enum InquiryAfterClient { case offer, convert }
                 HStack {
                     Text(client.email).textSelection(.enabled).lineLimit(1)
                     Spacer()
-                    if data.permissions.canManage {
-                        Button("Napisz", systemImage: "envelope") { sheet = .email }.controlSize(.small)
-                            .help("Wiadomość ze skrzynki firmy — trafi do korespondencji zapytania")
-                    } else {
-                        Button("Napisz", systemImage: "envelope") { open("mailto", client.email, subject: "Zapytanie: \(info.titleLabel)") }.controlSize(.small)
-                    }
+                    Button("Napisz", systemImage: "envelope") { mail(data) }.controlSize(.small)
+                        .help(data.permissions.canManage ? "Wiadomość ze skrzynki firmy — trafi do korespondencji zapytania" : "Nowa wiadomość w Mavinci")
                 }
             }
             if !client.phone.isEmpty {
@@ -586,6 +594,9 @@ private enum InquiryAfterClient { case offer, convert }
         let open = !["won", "lost"].contains(info.stage)
         return VStack(alignment: .leading, spacing: 10) {
             row("Opiekun", info.ownerName.isEmpty ? "Nieprzypisane" : info.ownerName)
+            if let collaboration = data.collaboration { collaborators(collaboration, hasOwner: info.ownerId != nil) }
+            // Czat zapytania i „Zapytaj o postęp…” (administrator, przełożony, kierownik zespołu) — `InquiryChat.swift`.
+            InquiryChatBox(store: store, inquiryID: inquiryID)
             VStack(alignment: .leading, spacing: 6) {
                 Label(last == nil ? "Kontakt jeszcze niepodjęty" : "Kontakt podjęty", systemImage: last == nil ? "phone" : "checkmark.circle.fill")
                     .foregroundStyle(last == nil ? Color.secondary : Color.green)
@@ -747,16 +758,51 @@ private enum InquiryAfterClient { case offer, convert }
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.accent.opacity(0.12)))
     }
 
+    /// Współpracownicy zapytania: „Zaproś…” (zaproszony dostaje powiadomienie) i „Wypisz się ze współpracy…” (z notatką).
+    private func collaborators(_ collaboration: InquiryWorkspaceData.Collaboration, hasOwner: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Współpracownicy", systemImage: "person.2").foregroundStyle(.secondary)
+                Spacer()
+                if collaboration.canManageTeam && hasOwner {
+                    Button("Zaproś…", systemImage: "person.badge.plus") { sheet = .invite }.buttonStyle(.link)
+                        .help("Zaproś pracownika do współpracy nad zapytaniem — dostanie powiadomienie")
+                }
+            }
+            if collaboration.members.isEmpty {
+                Text(collaboration.canManageTeam && hasOwner ? "Zaproś osobę, która ma pomóc przy tym zapytaniu — dostanie powiadomienie."
+                     : "Nikt jeszcze nie współpracuje przy tym zapytaniu.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(collaboration.members.map(\.name).joined(separator: ", "))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(collaboration.members.compactMap { person in person.addedByName.map { "\(person.name) — zaprosił(a): \($0)" } }.joined(separator: "\n"))
+            }
+            if collaboration.canLeave {
+                Button("Wypisz się ze współpracy…", systemImage: "person.badge.minus") { sheet = .leave }.buttonStyle(.link)
+            }
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private func row(_ label: String, _ value: String) -> some View {
         HStack { Text(label).foregroundStyle(.secondary); Spacer(); Text(value).multilineTextAlignment(.trailing) }
     }
 
-    private func open(_ scheme: String, _ value: String, subject: String? = nil) {
+    private func open(_ scheme: String, _ value: String) {
         var parts = URLComponents()
         parts.scheme = scheme
         parts.path = scheme == "tel" ? value.filter { $0.isNumber || $0 == "+" } : value
-        if let subject { parts.queryItems = [URLQueryItem(name: "subject", value: subject)] }
         if let url = parts.url { NSWorkspace.shared.open(url) }
+    }
+
+    /// „Napisz” w Mavinci (`InquiryClientMail`): z uprawnieniem do zapytania — do jego korespondencji, bez niego — nowa wiadomość.
+    private func mail(_ data: InquiryWorkspaceData) {
+        guard !data.client.email.isEmpty else { return }
+        if data.permissions.canManage { sheet = .email; return }
+        let subject = "Zapytanie: \(data.inquiry.titleLabel)"
+        Task { composing = await InquiryClientMail.draft(state, to: data.client.email, subject: subject) }
     }
 
     // MARK: Czynności
@@ -894,6 +940,15 @@ private enum InquiryAfterClient { case offer, convert }
                 InquiryConvertSheet(store: store, inquiryID: inquiryID) { eventID in
                     Task { await load() }
                     state.showEvent(eventID)
+                }
+            case .invite:
+                InquiryInviteSheet(store: store, inquiryID: inquiryID, title: data.inquiry.titleLabel) {
+                    Task { await load(); tabRefresh += 1 }
+                }
+            case .leave:
+                InquiryLeaveSheet(store: store, inquiryID: inquiryID, title: data.inquiry.titleLabel) { canView in
+                    // Bez współpracy osoba może już nie widzieć zapytania — wtedy powrót do lejka.
+                    if canView { Task { await load(); tabRefresh += 1 } } else { close() }
                 }
             }
         }

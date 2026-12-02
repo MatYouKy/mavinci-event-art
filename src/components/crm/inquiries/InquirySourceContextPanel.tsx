@@ -28,6 +28,8 @@ type InquirySourceContextPanelProps = {
   clientEmail?: string | null;
   clientPhone?: string | null;
   sourceHref?: string | null;
+  /** „Napisz” do klienta w CRM (`InquiryMailComposer`); bez tego adres jest tylko tekstem — nie otwiera programu pocztowego. */
+  onCompose?: () => void;
   items?: ContextItem[];
   defaultOpen?: boolean;
   className?: string;
@@ -53,6 +55,7 @@ export default function InquirySourceContextPanel({
   clientEmail,
   clientPhone,
   sourceHref,
+  onCompose,
   items = [],
   defaultOpen = true,
   className = '',
@@ -86,7 +89,9 @@ export default function InquirySourceContextPanel({
 
           <div className="space-y-2 text-xs text-[#e5e4e2]/65">
             {clientName && <div className="flex items-start gap-2"><UserRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d3bb73]" /><span>{clientName}</span></div>}
-            {clientEmail && <a href={`mailto:${clientEmail}`} className="flex items-start gap-2 hover:text-[#d3bb73]"><Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span className="break-all">{clientEmail}</span></a>}
+            {clientEmail && (onCompose
+              ? <button type="button" onClick={onCompose} title="Napisz do klienta w CRM" className="flex items-start gap-2 text-left hover:text-[#d3bb73]"><Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span className="break-all">{clientEmail}</span></button>
+              : <div className="flex items-start gap-2"><Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span className="break-all">{clientEmail}</span></div>)}
             {clientPhone && <a href={`tel:${clientPhone}`} className="flex items-start gap-2 hover:text-[#d3bb73]"><Phone className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>{clientPhone}</span></a>}
           </div>
 
