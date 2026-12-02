@@ -81,6 +81,8 @@ async function equipmentOf(ctx: NativeContext, offerId: string, packageId: strin
     available: Number(item.available_qty) || 0,
     conflict: item.has_conflict === true,
     shortage: Number(item.shortage_qty) || 0,
+    // Ten sam sprzęt dodany już ręcznie do eventu — oferta go nie zdubluje (`get_offer_equipment_for_reservation`).
+    inEvent: Number(item.in_event_qty) || 0,
   }));
 }
 

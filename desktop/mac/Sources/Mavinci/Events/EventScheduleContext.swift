@@ -63,11 +63,17 @@ struct ScheduleDayContext: Decodable, Hashable {
 
 struct ScheduleIssue: Identifiable, Hashable {
     enum Kind: Hashable { case overlap, travel }
+    /// `conflict` — pewna kolizja; `possible` — w zespole innego eventu bez godzin w fazach (do sprawdzenia); `travel` — przejazd.
+    enum Severity: Hashable { case conflict, possible, travel }
+    struct Span: Hashable { var start: Date; var end: Date }
     var id: String
     var kind: Kind
+    var severity: Severity
     var resourceId: String
     var start: Date
     var end: Date
+    /// Dokładne odcinki kolizji (części godzin w tym evencie, bez przerw między nimi); przejazd — przerwa.
+    var ranges: [Span]
     /// Inny event — tylko gdy osoba może go otworzyć.
     var eventId: String?
     var message: String
@@ -157,17 +163,21 @@ enum ScheduleContextRules {
         return 60
     }
 
-    private static func overlap(_ spans: [(Date, Date)], _ start: Date, _ end: Date) -> (Date, Date)? {
-        var from: Date?, to: Date?
-        for span in spans {
+    /// Wspólne odcinki godzin z zajęciem (scalone, posortowane).
+    private static func intersections(_ spans: [(Date, Date)], _ start: Date, _ end: Date) -> [ScheduleIssue.Span] {
+        let parts = spans.compactMap { span -> ScheduleIssue.Span? in
             let a = max(span.0, start), b = min(span.1, end)
-            if b > a {
-                from = min(from ?? a, a)
-                to = max(to ?? b, b)
+            return b > a ? ScheduleIssue.Span(start: a, end: b) : nil
+        }.sorted { $0.start < $1.start }
+        var merged: [ScheduleIssue.Span] = []
+        for part in parts {
+            if let last = merged.last, part.start <= last.end {
+                merged[merged.count - 1].end = max(last.end, part.end)
+            } else {
+                merged.append(part)
             }
         }
-        guard let from, let to, to > from else { return nil }
-        return (from, to)
+        return merged
     }
 
     /// Kolizje i za krótkie przerwy na przejazd osoby: jej godziny w tym evencie (`own`) wobec zajęć poza nim.
@@ -177,13 +187,17 @@ enum ScheduleContextRules {
         guard !spans.isEmpty, !busy.isEmpty else { return [] }
         var issues: [ScheduleIssue] = []
         for item in busy {
-            guard let hit = overlap(spans, date(item.start), date(item.end)) else { continue }
+            let ranges = intersections(spans, date(item.start), date(item.end))
+            guard let first = ranges.first, let last = ranges.map(\.end).max() else { continue }
             let label = busyLabel(item, context)
-            let team = item.kind == "team" ? " (w zespole, bez godzin w fazach)" : ""
             let tentative = item.tentative ? " (wstępnie)" : ""
-            issues.append(ScheduleIssue(id: "\(employeeId):\(item.key):overlap", kind: .overlap, resourceId: employeeId, start: hit.0, end: hit.1,
-                                        eventId: openable(context, item.eventId),
-                                        message: "Kolizja \(range(hit.0, hit.1)): \(label.title)\(team)\(tentative)", gapMinutes: nil))
+            let possible = item.kind == "team"
+            let message = possible
+                ? "Możliwa kolizja \(range(first.start, last)): \(label.title) — w zespole bez godzin w fazach, ustal godziny\(tentative)"
+                : "Kolizja \(range(first.start, last)): \(label.title)\(tentative)"
+            issues.append(ScheduleIssue(id: "\(employeeId):\(item.key):overlap", kind: .overlap, severity: possible ? .possible : .conflict,
+                                        resourceId: employeeId, start: first.start, end: last, ranges: ranges,
+                                        eventId: openable(context, item.eventId), message: message, gapMinutes: nil))
         }
         let timed = busy.filter { $0.kind != "absence" }
         func check(_ item: ScheduleDayContext.Busy, _ span: (Date, Date), before: Bool) {
@@ -196,8 +210,9 @@ enum ScheduleContextRules {
             let elsewhere = other.place ?? "inne miejsce"
             let here = context.here.place ?? "ten event"
             let route = before ? "\(elsewhere) → \(here)" : "\(here) → \(elsewhere)"
-            issues.append(ScheduleIssue(id: "\(employeeId):\(item.key):travel:\(before ? "in" : "out")", kind: .travel, resourceId: employeeId,
-                                        start: gapStart, end: gapEnd, eventId: openable(context, item.eventId),
+            issues.append(ScheduleIssue(id: "\(employeeId):\(item.key):travel:\(before ? "in" : "out")", kind: .travel, severity: .travel,
+                                        resourceId: employeeId, start: gapStart, end: gapEnd, ranges: [ScheduleIssue.Span(start: gapStart, end: gapEnd)],
+                                        eventId: openable(context, item.eventId),
                                         message: "Za mało czasu na przejazd \(route): \(gap) min przerwy, potrzeba ok. \(needed) min", gapMinutes: gap))
         }
         for span in spans {
@@ -218,11 +233,13 @@ enum ScheduleContextRules {
     static func vehicleIssues(_ vehicleId: String, own: [(Date, Date)], _ context: ScheduleDayContext) -> [ScheduleIssue] {
         let spans = own.filter { $0.1 > $0.0 }
         return context.vehicles.filter { $0.vehicleId == vehicleId }.compactMap { item -> ScheduleIssue? in
-            guard let hit = overlap(spans, date(item.start), date(item.end)) else { return nil }
+            let ranges = intersections(spans, date(item.start), date(item.end))
+            guard let first = ranges.first, let last = ranges.map(\.end).max() else { return nil }
             let name = item.detailed ? eventName(event(context, item.eventId)) : "Inny event"
             let tentative = item.tentative ? " (wstępnie)" : ""
-            return ScheduleIssue(id: "\(vehicleId):\(item.key):overlap", kind: .overlap, resourceId: vehicleId, start: hit.0, end: hit.1,
-                                 eventId: openable(context, item.eventId), message: "Kolizja auta \(range(hit.0, hit.1)): \(name)\(tentative)", gapMinutes: nil)
+            return ScheduleIssue(id: "\(vehicleId):\(item.key):overlap", kind: .overlap, severity: .conflict, resourceId: vehicleId,
+                                 start: first.start, end: last, ranges: ranges, eventId: openable(context, item.eventId),
+                                 message: "Kolizja auta \(range(first.start, last)): \(name)\(tentative)", gapMinutes: nil)
         }.sorted { $0.start < $1.start }
     }
 
@@ -285,71 +302,37 @@ private struct ScheduleMaskedFill: View {
     }
 }
 
-// MARK: „Inne eventy tego dnia” — tory pod fazami
+// MARK: „Inne eventy tego dnia” — niskie tory tuż pod fazami
 
 @MainActor struct ScheduleContextLanes: View {
     let scale: TimelineScale
-    let zoom: TimelineZoom
     let context: ScheduleDayContext
     var personName: (String) -> String?
     var vehicleName: (String) -> String?
     var onOpen: (String) -> Void
-    @State private var open = true
     @Environment(\.crmTheme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button { open.toggle() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2.weight(.semibold))
-                        Text("INNE EVENTY TEGO DNIA").font(.caption.weight(.semibold))
-                        Text("\(context.events.count)").font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Color.primary.opacity(0.1), in: Capsule())
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                Text("Wspólni ludzie, auta albo to samo miejsce · tylko do odczytu").font(.caption2).foregroundStyle(.tertiary)
-                Spacer(minLength: 0)
-            }
-            .frame(width: scale.width, alignment: .leading)
-            if open {
-                ForEach(context.events) { event in lane(event) }
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(context.events) { event in lane(event) }
         }
+        .padding(.bottom, 4)
+        .frame(width: scale.width, alignment: .leading)
     }
 
     private func lane(_ event: ScheduleDayContext.Event) -> some View {
-        let bars = ScheduleContextRules.laneBars(event)
-        let firstX = max(0, scale.x(ScheduleContextRules.date(bars.map(\.start).min() ?? event.start)))
-        let meta = ScheduleContextRules.laneMeta(event, person: personName, vehicle: vehicleName)
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                if event.visible {
-                    Button(ScheduleContextRules.eventName(event)) { onOpen(event.id) }
-                        .buttonStyle(.link).linkCursor().font(.caption.weight(.semibold)).help("Otwórz event")
-                } else {
-                    Text(ScheduleContextRules.eventName(event)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .help("Nie masz dostępu do tego eventu")
-                }
-                if event.samePlace {
-                    Label("To samo miejsce", systemImage: "mappin.and.ellipse").font(.caption2).foregroundStyle(theme.accent)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(theme.accent.opacity(0.12), in: Capsule())
-                }
-                if !meta.isEmpty { Text(meta).font(.caption2).foregroundStyle(.tertiary).lineLimit(1) }
-            }
-            .fixedSize()
-            .offset(x: min(firstX, max(0, scale.width - 420)))
-            ZStack(alignment: .topLeading) {
-                TimelineGrid(scale: scale, zoom: zoom, height: 30)
-                ForEach(bars) { phase in bar(phase, event) }
-            }
-            .frame(width: scale.width, height: 30, alignment: .topLeading)
+        let start = ScheduleContextRules.date(event.start), end = ScheduleContextRules.date(event.end)
+        let x = max(0, scale.x(max(start, scale.start)))
+        let width = max(6, min(scale.width - x, scale.x(min(end, scale.end)) - x))
+        return ZStack(alignment: .topLeading) {
+            // Cały termin innego eventu — tło toru, na nim jego fazy.
+            RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 6))
+                .frame(width: width, height: 28)
+                .offset(x: x)
+            ForEach(ScheduleContextRules.laneBars(event)) { phase in bar(phase, event) }
         }
-        .padding(.vertical, 2)
-        .frame(width: scale.width, alignment: .leading)
+        .frame(width: scale.width, height: 28, alignment: .topLeading)
     }
 
     private func bar(_ phase: ScheduleDayContext.Phase, _ event: ScheduleDayContext.Event) -> some View {
@@ -357,38 +340,51 @@ private struct ScheduleMaskedFill: View {
         let x = max(0, scale.x(max(start, scale.start)))
         let width = max(6, min(scale.width - x, scale.x(min(end, scale.end)) - x))
         let color = event.visible ? (CrmTheme.hex(phase.color) ?? ScheduleGhostColor.event) : ScheduleGhostColor.event
-        let label = event.visible ? (phase.name ?? "Termin eventu") : "Zajęte"
-        let range = ScheduleContextRules.range(start, end)
         let name = ScheduleContextRules.eventName(event)
-        return HStack(spacing: 6) {
-            Text(label).font(.caption.weight(.medium)).lineLimit(1)
-            Text(range).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        let phaseName = event.visible ? (phase.name ?? "Termin eventu") : "Zajęte"
+        let range = ScheduleContextRules.range(start, end)
+        let meta = ScheduleContextRules.laneMeta(event, person: personName, vehicle: vehicleName)
+        return HStack(spacing: 4) {
+            if event.samePlace { Image(systemName: "mappin.and.ellipse").font(.caption2).foregroundStyle(theme.accent) }
+            Text(name).font(.caption.weight(.semibold)).lineLimit(1)
+            Text("· \(phaseName) · \(range)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 6)
-        .frame(width: width, height: 30, alignment: .leading)
+        .padding(.horizontal, 5)
+        .frame(width: width, height: 24, alignment: .leading)
         .background {
-            if event.visible { RoundedRectangle(cornerRadius: 6).fill(color.opacity(0.18)) } else { ScheduleMaskedFill().clipShape(RoundedRectangle(cornerRadius: 6)) }
+            if event.visible { RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.18)) } else { ScheduleMaskedFill().clipShape(RoundedRectangle(cornerRadius: 4)) }
         }
-        .overlay {
-            RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: event.phases.isEmpty ? [4, 3] : []))
-        }
+        .overlay(alignment: .leading) { Rectangle().fill(color).frame(width: 3) }
+        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(color.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: event.phases.isEmpty ? [4, 3] : [])) }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
         .opacity(0.7)
-        .contentShape(RoundedRectangle(cornerRadius: 6))
-        .offset(x: x)
+        .contentShape(RoundedRectangle(cornerRadius: 4))
+        .offset(x: x, y: 2)
         .onTapGesture { if event.visible { onOpen(event.id) } }
-        .help(scheduleLaneHelp(name: name, phase: event.visible ? phase.name : nil, range: range, tentative: event.tentative, canOpen: event.visible))
+        .help(scheduleLaneHelp(name: name, phase: phaseName, range: range, meta: meta, samePlace: event.samePlace, tentative: event.tentative, canOpen: event.visible))
     }
 }
 
-private func scheduleLaneHelp(name: String, phase: String?, range: String, tentative: Bool, canOpen: Bool) -> String {
-    var lines = [phase.map { "\(name) · \($0)" } ?? name, range]
+private func scheduleLaneHelp(name: String, phase: String, range: String, meta: String, samePlace: Bool, tentative: Bool, canOpen: Bool) -> String {
+    var lines = ["\(name) · \(phase)", range]
+    if !meta.isEmpty { lines.append(meta) }
+    if samePlace { lines.append("To samo miejsce") }
     if tentative { lines.append("Wstępnie (zapytanie lub oferta)") }
-    if canOpen { lines.append("Kliknij, aby otworzyć event") }
+    lines.append(canOpen ? "Kliknij, aby otworzyć event" : "Nie masz dostępu do tego eventu")
     return lines.joined(separator: "\n")
 }
 
-// MARK: Zajęcia poza eventem w wierszu osoby albo auta
+private extension ScheduleIssue.Severity {
+    var color: Color {
+        switch self {
+        case .conflict: return CrmTheme.rgb(0xef4444)
+        case .possible, .travel: return CrmTheme.rgb(0xf59e0b)
+        }
+    }
+}
+
+// MARK: Zajęcia poza eventem — wąski wiersz „↳” pod osobą albo autem
 
 @MainActor struct ScheduleRowContext: View {
     struct Item: Identifiable {
@@ -407,62 +403,83 @@ private func scheduleLaneHelp(name: String, phase: String?, range: String, tenta
     let scale: TimelineScale
     let items: [Item]
     let issues: [ScheduleIssue]
-    let rowHeight: CGFloat
     var onOpen: (String) -> Void
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            Rectangle().fill(Color.primary.opacity(0.015)).frame(width: scale.width, height: 22)
             ForEach(items) { item in ghost(item) }
-            ForEach(issues) { issue in marker(issue) }
+            ForEach(issues) { issue in
+                ForEach(Array(issue.ranges.enumerated()), id: \.offset) { index, span in segment(issue, span, badge: index == 0) }
+            }
         }
-        .frame(width: scale.width, height: rowHeight, alignment: .topLeading)
+        .frame(width: scale.width, height: 22, alignment: .topLeading)
     }
 
     private func ghost(_ item: Item) -> some View {
         let x = max(0, scale.x(max(item.start, scale.start)))
         let width = max(6, min(scale.width - x, scale.x(min(item.end, scale.end)) - x))
-        let range = item.detail.components(separatedBy: " · ").last ?? ""
-        return HStack(spacing: 6) {
-            Text(item.title).font(.caption.weight(.medium)).lineLimit(1)
-            Text(range).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        return HStack(spacing: 4) {
+            Text("↳").font(.caption2).foregroundStyle(.tertiary)
+            Text(item.title).font(.caption2.weight(.medium)).lineLimit(1)
+            Text(item.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 6)
-        .frame(width: width, height: rowHeight - 8, alignment: .leading)
+        .padding(.horizontal, 4)
+        .frame(width: width, height: 16, alignment: .leading)
         .background {
-            if item.masked { ScheduleMaskedFill().clipShape(RoundedRectangle(cornerRadius: 5)) } else { RoundedRectangle(cornerRadius: 5).fill(item.color.opacity(0.16)) }
+            if item.masked { ScheduleMaskedFill().clipShape(RoundedRectangle(cornerRadius: 3)) } else { RoundedRectangle(cornerRadius: 3).fill(item.color.opacity(0.14)) }
         }
-        .overlay {
-            RoundedRectangle(cornerRadius: 5).strokeBorder(item.color.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: item.loose ? [4, 3] : []))
-        }
-        .opacity(0.6)
-        .contentShape(RoundedRectangle(cornerRadius: 5))
-        .offset(x: x, y: 4)
+        .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(item.color.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: item.loose ? [4, 3] : [])) }
+        .opacity(0.8)
+        .contentShape(RoundedRectangle(cornerRadius: 3))
+        .offset(x: x, y: 3)
         .onTapGesture { if let id = item.eventId, !item.masked { onOpen(id) } }
-        .help(item.eventId != nil && !item.masked ? "\(item.title)\n\(item.detail)\nKliknij, aby otworzyć event" : "\(item.title)\n\(item.detail)")
+        .help(item.eventId != nil && !item.masked ? "Poza tym eventem: \(item.title)\n\(item.detail)\nKliknij, aby otworzyć event" : "Poza tym eventem: \(item.title)\n\(item.detail)")
     }
 
-    private func marker(_ issue: ScheduleIssue) -> some View {
-        let x = max(0, scale.x(max(issue.start, scale.start)))
-        let width = max(3, min(scale.width - x, scale.x(min(issue.end, scale.end)) - x))
-        let color = issue.kind == .travel ? CrmTheme.rgb(0xf59e0b) : CrmTheme.rgb(0xef4444)
-        let badge = issue.kind == .travel ? "\(issue.gapMinutes ?? 0) min" : "Kolizja"
-        return ZStack(alignment: .top) {
-            Rectangle().fill(color.opacity(0.22))
-                .overlay(alignment: .leading) { Rectangle().fill(color).frame(width: 2) }
-                .overlay(alignment: .trailing) { Rectangle().fill(color).frame(width: 2) }
-                .allowsHitTesting(false)
-            Label(badge, systemImage: issue.kind == .travel ? "car.side" : "exclamationmark.triangle.fill")
-                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 4).padding(.vertical, 1)
-                .background(color, in: RoundedRectangle(cornerRadius: 3))
-                .fixedSize()
-                .padding(.top, 2)
-                .help(issue.message)
+    private func segment(_ issue: ScheduleIssue, _ span: ScheduleIssue.Span, badge: Bool) -> some View {
+        let x = max(0, scale.x(max(span.start, scale.start)))
+        let width = max(3, min(scale.width - x, scale.x(min(span.end, scale.end)) - x))
+        let color = issue.severity.color
+        let label: String = issue.severity == .travel ? "\(issue.gapMinutes ?? 0) min na przejazd" : issue.severity == .possible ? "Sprawdź godziny" : "Kolizja"
+        return ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 3).fill(color.opacity(0.28))
+                .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(color, lineWidth: 1) }
+            if badge {
+                Label(label, systemImage: issue.severity == .travel ? "car.side" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .background(color, in: RoundedRectangle(cornerRadius: 3))
+                    .fixedSize()
+                    .padding(.leading, 2)
+            }
         }
-        .frame(width: width, height: rowHeight)
-        .offset(x: x)
-        .zIndex(40)
+        .frame(width: width, height: 20)
+        .offset(x: x, y: 1)
+        .help(issue.message)
+    }
+}
+
+/// W wierszu osoby albo auta: cienka linia pod godzinami, które kolidują (bez zasłaniania pasków).
+@MainActor struct ScheduleConflictMarks: View {
+    let scale: TimelineScale
+    let issues: [ScheduleIssue]
+    let rowHeight: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(issues) { issue in
+                ForEach(Array(issue.ranges.enumerated()), id: \.offset) { _, span in
+                    let x = max(0, scale.x(max(span.start, scale.start)))
+                    Capsule().fill(issue.severity.color)
+                        .frame(width: max(3, min(scale.width - x, scale.x(min(span.end, scale.end)) - x)), height: 3)
+                        .offset(x: x, y: rowHeight - 3)
+                }
+            }
+        }
+        .frame(width: scale.width, height: rowHeight, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 }
 
@@ -477,19 +494,21 @@ private func scheduleLaneHelp(name: String, phase: String?, range: String, tenta
 
     var body: some View {
         let lines = groups.flatMap { group in group.issues.map { Line(name: group.name, issue: $0) } }
-        let overlaps = lines.filter { $0.issue.kind == .overlap }.count
-        let travel = lines.count - overlaps
-        let summary = [overlaps > 0 ? "kolizje: \(overlaps)" : nil, travel > 0 ? "za mało czasu na przejazd: \(travel)" : nil].compactMap { $0 }.joined(separator: " · ")
+        let overlaps = lines.filter { $0.issue.severity == .conflict }.count
+        let possible = lines.filter { $0.issue.severity == .possible }.count
+        let travel = lines.filter { $0.issue.severity == .travel }.count
+        let summary = [overlaps > 0 ? "kolizje: \(overlaps)" : nil, possible > 0 ? "do sprawdzenia: \(possible)" : nil,
+                       travel > 0 ? "za mało czasu na przejazd: \(travel)" : nil].compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(CrmTheme.rgb(0xf87171))
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(overlaps > 0 ? CrmTheme.rgb(0xf87171) : CrmTheme.rgb(0xf59e0b))
                 Text("Ten sam dzień w innych eventach").font(.callout.weight(.medium))
                 Text(summary).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(expanded ? lines : Array(lines.prefix(4))) { line in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(line.name).font(.caption.weight(.semibold))
-                        .foregroundStyle(line.issue.kind == .travel ? CrmTheme.rgb(0xf59e0b) : CrmTheme.rgb(0xf87171))
+                        .foregroundStyle(line.issue.severity == .conflict ? CrmTheme.rgb(0xf87171) : CrmTheme.rgb(0xf59e0b))
                     Text(line.issue.message).font(.caption).foregroundStyle(.secondary)
                     if let id = line.issue.eventId {
                         Button("otwórz") { onOpen(id) }.buttonStyle(.link).linkCursor().font(.caption)
@@ -502,6 +521,6 @@ private func scheduleLaneHelp(name: String, phase: String?, range: String, tenta
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.red.opacity(0.06))
+        .background((overlaps > 0 ? Color.red : Color.orange).opacity(0.06))
     }
 }

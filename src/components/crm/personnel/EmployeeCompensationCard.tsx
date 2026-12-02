@@ -9,13 +9,19 @@ import {
   loadEmployeeCompensation,
 } from '@/lib/personnel/compensationData';
 import {
+  COMPENSATION_PAY_MODES,
   compensationComparison,
+  compensationPayMode,
+  compensationPayModePatch,
   emptyCompensation,
+  monthlyHourRate,
+  type CompensationPayMode,
   type EmployeeCompensation,
   type CompensationSettings,
 } from '@/lib/personnel/compensation';
 const input = 'mt-1 w-full rounded-lg border border-white/10 bg-[#250914] px-3 py-2 text-sm';
 const fmt = (n: number) => n.toLocaleString('pl-PL', { style: 'currency', currency: 'PLN' });
+const MONTHS = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
 export default function EmployeeCompensationCard({ employeeId }: { employeeId: string }) {
   const { isAdmin, canManageModule, canViewModule, currentEmployee } = useCurrentEmployee();
   // Płace (decyzja D1, 20261101190000 — ta sama reguła co public.compensation_can_access): podgląd — administrator,
@@ -36,6 +42,21 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
   const [saved, setSaved] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  // Wymiar godzin bieżącego miesiąca (`working_time_norm`: dni robocze × 8 h bez świąt) — do pensji rozliczanej godzinowo.
+  const [norm, setNorm] = useState<{ label: string; hours: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const now = new Date();
+    void supabase
+      .rpc('working_time_norm', { p_year: now.getFullYear(), p_month: now.getMonth() + 1 })
+      .then(({ data, error: failure }: { data: unknown; error: unknown }) => {
+        const hours = Number((data as { hours_full_time?: unknown } | null)?.hours_full_time);
+        if (live && !failure && hours > 0) setNorm({ label: `${MONTHS[now.getMonth()]} ${now.getFullYear()}`, hours });
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   useEffect(() => {
     let live = true;
     setProfile(null);
@@ -169,17 +190,22 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
                 Sposób naliczania
                 <select
                   className={input}
-                  value={profile.pay_basis}
-                  onChange={(e) => change({ pay_basis: e.target.value as any })}
+                  value={compensationPayMode(profile)}
+                  onChange={(e) => change(compensationPayModePatch(e.target.value as CompensationPayMode))}
                 >
-                  <option value="hourly">Według godzin</option>
-                  <option value="monthly">Stała kwota miesięczna</option>
+                  {COMPENSATION_PAY_MODES.map((mode) => (
+                    <option key={mode.value} value={mode.value}>
+                      {mode.label}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label className="text-sm">
                 {profile.pay_basis === 'hourly'
                   ? 'Stawka za godzinę (zł)'
-                  : 'Wynagrodzenie miesięczne (zł)'}
+                  : compensationPayMode(profile) === 'monthly_hours'
+                    ? 'Kwota miesięczna (zł) — dzielona przez wymiar godzin'
+                    : 'Wynagrodzenie miesięczne (zł)'}
                 <input
                   required
                   type="number"
@@ -246,6 +272,20 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
               </label>
             </fieldset>
           </form>
+          {compensationPayMode(profile) === 'monthly_hours' && (
+            <p className="mt-3 rounded-lg bg-white/5 p-3 text-sm">
+              {norm && profile.monthly_salary > 0 ? (
+                <>
+                  {norm.label[0].toUpperCase() + norm.label.slice(1)}: {fmt(profile.monthly_salary)} ÷ {norm.hours} h ={' '}
+                  <strong>{fmt(monthlyHourRate(profile.monthly_salary, norm.hours))} / h</strong>
+                  {profile.rate_basis === 'gross' ? ' brutto' : ' netto'}.{' '}
+                </>
+              ) : null}
+              Stawka zmienia się co miesiąc razem z wymiarem godzin (dni robocze × 8 h, bez świąt). Wypłata = godziny z ewidencji
+              czasu pracy × stawka danego miesiąca{profile.payment_method === 'cash' ? ', gotówką' : ''} — „Ewidencja godzin” →
+              „Rozlicz pracownika” podpowiada godziny i kwotę za każdy miesiąc.
+            </p>
+          )}
           {saved && (
             <p role="status" className="mt-3 text-[#d3bb73]">
               Warunki zapisane. Historyczne stawki pozostają bez zmian.
@@ -270,6 +310,7 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
                 <p className="my-3 text-sm">
                   Do wypłaty: <strong>{fmt(comparison.net)}</strong> / miesiąc (
                   {fmt(comparison.net / hours)} / h)
+                  {compensationPayMode(profile) === 'monthly_hours' ? ' — przy przepracowaniu pełnego wymiaru' : ''}
                 </p>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm">

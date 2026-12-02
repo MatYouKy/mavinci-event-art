@@ -13,6 +13,8 @@ export const dynamic = 'force-dynamic';
  * usunięte, wraca sesja administratora zapisana przy wejściu. Bez niej (np. tryb wygasł dawno temu) — strona logowania.
  * Mac i telefon: klucz zastępczy w nagłówku `Authorization` — tylko zakończenie sesji testowej (sesję administratora
  * aplikacja przywraca sama).
+ * `{ ifActive: true }` (strona logowania): bez ciasteczek trybu — nic nie zmienia (`{ active: false }`); z ciasteczkami (także po
+ * zakończeniu sesji na innym urządzeniu albo po 8 godzinach) — zwykłe wyjście z przywróceniem administratora, gdy się da.
  */
 
 const sameOrigin = (request: Request) => {
@@ -39,6 +41,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
   }
   if (!sameOrigin(request)) return NextResponse.json({ error: 'Nieprawidłowe źródło żądania.' }, { status: 403 });
+  let ifActive = false;
+  try {
+    ifActive = ((await request.json()) as { ifActive?: unknown } | null)?.ifActive === true;
+  } catch {
+    ifActive = false;
+  }
+  if (ifActive && !key && !cookieStore.get(TEST_MODE_COOKIE)) {
+    return NextResponse.json({ active: false }, { headers: { 'Cache-Control': 'no-store' } });
+  }
   let adminCookies: Array<{ name: string; value: string }> = [];
   if (key) {
     try {
@@ -57,7 +68,7 @@ export async function POST(request: Request) {
   const secure = new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production';
   const restored = new Set(adminCookies.map((cookie) => cookie.name));
   const response = NextResponse.json(
-    { landing: adminCookies.length ? '/crm/settings?tab=test' : '/login' },
+    { active: true, landing: adminCookies.length ? '/crm/settings?tab=test' : '/login' },
     { headers: { 'Cache-Control': 'no-store' } },
   );
   for (const cookie of cookieStore.getAll()) {

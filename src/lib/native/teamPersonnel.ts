@@ -48,6 +48,8 @@ const RATE_BASIS = ['net', 'gross'] as const;
 const CONTRACT_KIND = ['employment', 'mandate', 'other'] as const;
 const PAYMENT = ['bank', 'cash'] as const;
 const FUNDING = ['company', 'dividend'] as const;
+const PAYOUT = ['fixed', 'hours'] as const;
+const MONTHS = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(value as T) ? (value as T) : fallback;
 
@@ -63,8 +65,23 @@ function profileOf(row: Row | null | undefined, employeeId: string): EmployeeCom
     contract_kind: pick(row.contract_kind, CONTRACT_KIND, base.contract_kind),
     payment_method: pick(row.payment_method, PAYMENT, base.payment_method),
     funding_source: pick(row.funding_source, FUNDING, base.funding_source),
+    monthly_payout: pick(row.monthly_payout, PAYOUT, 'fixed'),
     ...(row.updated_at ? { updated_at: String(row.updated_at) } : {}),
   };
+}
+
+/**
+ * Wymiar godzin bieżącego miesiąca (`working_time_norm`: dni robocze × 8 h bez świąt) — przy pensji rozliczanej godzinowo
+ * (`monthly_payout = 'hours'`) aplikacja pokazuje stawkę miesiąca (kwota ÷ wymiar). `null` — brak danych.
+ */
+async function currentMonthNorm(ctx: NativeContext): Promise<{ label: string; normHours: number } | null> {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw', year: 'numeric', month: 'numeric' }).formatToParts(new Date());
+  const year = Number(parts.find((part) => part.type === 'year')?.value);
+  const month = Number(parts.find((part) => part.type === 'month')?.value);
+  if (!year || !month) return null;
+  const { data, error } = await ctx.supabase.rpc('working_time_norm', { p_year: year, p_month: month });
+  const hours = num((data as Row | null)?.hours_full_time);
+  return error || !(hours > 0) ? null : { label: `${MONTHS[month - 1]} ${year}`, normHours: hours };
 }
 
 async function loadSettings(ctx: NativeContext): Promise<CompensationSettings | null> {
@@ -107,9 +124,10 @@ const settingsView = (settings: CompensationSettings | null) =>
 export async function employeeCompensation(ctx: NativeContext, employeeId: string, hoursParam: string | null) {
   const access = compensationAccess(ctx, employeeId);
   if (!access.canView) return { visible: false };
-  const [settingsResult, profileResult] = await Promise.all([
+  const [settingsResult, profileResult, month] = await Promise.all([
     loadSettings(ctx),
     ctx.supabase.from('employee_compensation').select('*').eq('employee_id', employeeId).maybeSingle(),
+    currentMonthNorm(ctx).catch(() => null),
   ]);
   if (profileResult.error) fail('Nie udało się pobrać ustawień wynagrodzeń.');
   // Własny podgląd bez zapisanych warunków — karty nie ma (jak w CRM).
@@ -128,6 +146,7 @@ export async function employeeCompensation(ctx: NativeContext, employeeId: strin
     settings: settingsView(settings),
     hours,
     comparison: comparisonOf(profile, settings, hours),
+    month,
   };
 }
 
@@ -143,6 +162,8 @@ function profileFromBody(body: Row, employeeId: string): EmployeeCompensation {
     contract_kind: pick(raw.contract_kind, CONTRACT_KIND, base.contract_kind),
     payment_method: pick(raw.payment_method, PAYMENT, base.payment_method),
     funding_source: pick(raw.funding_source, FUNDING, base.funding_source),
+    // Brak w danych (starsza aplikacja) — baza zostawia dotychczasowy sposób wypłaty pensji.
+    ...(PAYOUT.includes(raw.monthly_payout as (typeof PAYOUT)[number]) ? { monthly_payout: raw.monthly_payout as (typeof PAYOUT)[number] } : {}),
   };
 }
 

@@ -21,7 +21,10 @@ import type { TimelineData } from './TimelineTab';
  * kolizje i za mało czasu na przejazd ludzi i aut tego eventu wobec innych eventów tego dnia, spotkań i nieobecności,
  * a w widoku „Fazy” także lista innych eventów tego dnia (wspólni ludzie, auta albo to samo miejsce) — dotknięcie otwiera event,
  * gdy osoba ma do niego dostęp. Na „Osi czasu” inne eventy są torami pod fazami (`PhaseTimelineBoard`).
+ * Kolory jak w CRM: czerwone — kolizja; pomarańczowe — „do sprawdzenia” (w zespole innego eventu bez godzin w fazach) i przejazd.
  */
+
+const SEVERITY_COLORS: Record<ScheduleIssue['severity'], string> = { conflict: '#f87171', possible: '#f59e0b', travel: '#f59e0b' };
 
 const parse = (value: string | null | undefined) => {
   const time = value ? Date.parse(value) : Number.NaN;
@@ -94,8 +97,9 @@ export function DayContextCard({
   const lines = groups.flatMap((group) => group.issues.map((issue) => ({ ...issue, name: group.name })));
   const events = showEvents ? context.events : [];
   if (!lines.length && !events.length) return null;
-  const overlaps = lines.filter((line) => line.kind === 'overlap').length;
-  const travel = lines.length - overlaps;
+  const overlaps = lines.filter((line) => line.severity === 'conflict').length;
+  const possible = lines.filter((line) => line.severity === 'possible').length;
+  const travel = lines.filter((line) => line.severity === 'travel').length;
   const shown = expanded ? lines : lines.slice(0, 4);
   const personName = (id: string) => data.team.find((member) => member.employeeId === id)?.name ?? data.people.find((person) => person.employeeId === id)?.name;
   const vehicleName = (id: string) => data.eventVehicles.find((vehicle) => vehicle.vehicleId === id)?.name ?? data.vehicles.find((vehicle) => vehicle.vehicleId === id)?.name;
@@ -103,13 +107,17 @@ export function DayContextCard({
   return (
     <View style={styles.card}>
       {lines.length ? (
-        <View style={styles.issues}>
+        <View style={[styles.issues, !overlaps && styles.issuesSoft]}>
           <View style={styles.head}>
-            <Feather name="alert-triangle" size={15} color="#f87171" />
+            <Feather name="alert-triangle" size={15} color={overlaps ? SEVERITY_COLORS.conflict : SEVERITY_COLORS.possible} />
             <Text style={styles.headTitle}>Ten sam dzień w innych eventach</Text>
           </View>
           <Text style={styles.meta}>
-            {[overlaps ? `kolizje: ${overlaps}` : null, travel ? `za mało czasu na przejazd: ${travel}` : null].filter(Boolean).join(' · ')}
+            {[
+              overlaps ? `kolizje: ${overlaps}` : null,
+              possible ? `do sprawdzenia: ${possible}` : null,
+              travel ? `za mało czasu na przejazd: ${travel}` : null,
+            ].filter(Boolean).join(' · ')}
           </Text>
           {shown.map((line) => (
             <TouchableOpacity
@@ -120,9 +128,9 @@ export function DayContextCard({
               accessibilityRole={line.eventId ? 'button' : 'text'}
               accessibilityHint={line.eventId ? 'Otwiera ten event' : undefined}
             >
-              <Feather name={line.kind === 'travel' ? 'navigation' : 'alert-circle'} size={13} color={line.kind === 'travel' ? colors.status.warning : '#f87171'} />
+              <Feather name={line.severity === 'travel' ? 'navigation' : 'alert-circle'} size={13} color={SEVERITY_COLORS[line.severity]} />
               <Text style={styles.issueText}>
-                <Text style={[styles.issueName, { color: line.kind === 'travel' ? colors.status.warning : '#f87171' }]}>{line.name}</Text>
+                <Text style={[styles.issueName, { color: SEVERITY_COLORS[line.severity] }]}>{line.name}</Text>
                 {`  ${line.message}`}
               </Text>
               {line.eventId ? <Feather name="chevron-right" size={14} color={colors.text.tertiary} /> : null}
@@ -182,6 +190,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   card: { gap: spacing.sm },
   issues: { gap: 6, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(239,68,68,0.35)', backgroundColor: 'rgba(239,68,68,0.07)' },
+  issuesSoft: { borderColor: 'rgba(245,158,11,0.35)', backgroundColor: 'rgba(245,158,11,0.06)' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   headTitle: { flex: 1, color: colors.text.primary, fontSize: 14, fontWeight: '600' },
   meta: { color: colors.text.tertiary, fontSize: 11 },

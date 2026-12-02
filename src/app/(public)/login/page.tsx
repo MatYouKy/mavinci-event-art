@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock, Mail } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
+import { TEST_MODE_COOKIE, readCookie } from '@/lib/testMode/shared';
 
 export default function CRMLoginPage() {
   const router = useRouter();
@@ -15,9 +16,45 @@ export default function CRMLoginPage() {
   const [resetEmail, setResetEmail] = useState('');
   const [resetSuccess, setResetSuccess] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
+  // Tryb testowy zakończony gdzie indziej (nowe wejście na Macu albo w telefonie, 8 godzin) zostawia w przeglądarce ciasteczka
+  // trybu — logowanie szłoby wtedy przez serwer trybu testowego i kończyło się błędem „Sesja testowa nie istnieje…”.
+  const [testModeEnding, setTestModeEnding] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  // Najpierw wyjście z trybu testowego (`/bridge/test-mode/exit`, tylko gdy ciasteczka trybu są): wraca sesja administratora,
+  // jeśli była zapisana przy wejściu, a jeśli nie — czysta strona logowania. Klient Supabase na tej stronie powstał jeszcze
+  // w trybie testowym, więc po wyjściu strona przeładowuje się w całości.
+  useEffect(() => {
+    let cancelled = false;
+    const ended = new URLSearchParams(window.location.search).get('test') === 'ended';
+    if (ended) setNotice('Tryb testowy został zakończony. Zaloguj się ponownie.');
+    if (readCookie(document.cookie, TEST_MODE_COOKIE)) setTestModeEnding(true);
+    void fetch('/bridge/test-mode/exit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ifActive: true }),
+    })
+      .then((response) => response.json().catch(() => null))
+      .then((body: { active?: boolean; landing?: string } | null) => {
+        if (cancelled) return;
+        // Tylko potwierdzone wyjście z trybu przeładowuje stronę, i to raz (błąd albo brak trybu — zwykłe logowanie, bez pętli).
+        if (!body || body.active !== true || ended) {
+          setTestModeEnding(false);
+          return;
+        }
+        window.location.replace(body.landing === '/crm/settings?tab=test' ? body.landing : '/login?test=ended');
+      })
+      .catch(() => {
+        if (!cancelled) setTestModeEnding(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (testModeEnding) return;
     setError('');
     setLoading(true);
 
@@ -127,6 +164,12 @@ export default function CRMLoginPage() {
                 </div>
               </div>
 
+              {notice && !error && (
+                <div className="rounded-lg border border-[#d3bb73]/20 bg-[#d3bb73]/10 p-3">
+                  <p className="text-center text-sm text-[#d3bb73]">{notice}</p>
+                </div>
+              )}
+
               {error && (
                 <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3">
                   <p className="text-center text-sm text-red-400">{error}</p>
@@ -135,10 +178,10 @@ export default function CRMLoginPage() {
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || testModeEnding}
                 className="w-full rounded-lg bg-[#d3bb73] py-3 font-medium text-[#1c1f33] transition-all duration-300 hover:bg-[#d3bb73]/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {loading ? 'Logowanie...' : 'Zaloguj się'}
+                {testModeEnding ? 'Kończenie trybu testowego…' : loading ? 'Logowanie...' : 'Zaloguj się'}
               </button>
 
               <div className="text-center">

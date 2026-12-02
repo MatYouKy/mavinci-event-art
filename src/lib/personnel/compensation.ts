@@ -39,8 +39,30 @@ export type EmployeeCompensation = {
   contract_kind: 'employment' | 'mandate' | 'other';
   payment_method: 'bank' | 'cash';
   funding_source: 'company' | 'dividend';
+  /**
+   * Przy pensji miesięcznej (`pay_basis = 'monthly'`): `fixed` — stała kwota co miesiąc; `hours` — kwota ÷ wymiar godzin miesiąca
+   * (`working_time_norm`) × godziny z ewidencji czasu pracy. Brak (starsza baza) — jak `fixed`.
+   */
+  monthly_payout?: 'fixed' | 'hours';
   updated_at?: string;
 };
+
+/** „Sposób naliczania” w formularzu: stawka godzinowa, stała pensja albo pensja rozliczana godzinowo (CRM, Mac). */
+export type CompensationPayMode = 'hourly' | 'monthly' | 'monthly_hours';
+export const COMPENSATION_PAY_MODES: ReadonlyArray<{ value: CompensationPayMode; label: string }> = [
+  { value: 'hourly', label: 'Według godzin' },
+  { value: 'monthly', label: 'Stała kwota miesięczna' },
+  { value: 'monthly_hours', label: 'Kwota miesięczna rozliczana godzinowo' },
+];
+export const compensationPayMode = (profile: Pick<EmployeeCompensation, 'pay_basis' | 'monthly_payout'>): CompensationPayMode =>
+  profile.pay_basis === 'hourly' ? 'hourly' : profile.monthly_payout === 'hours' ? 'monthly_hours' : 'monthly';
+export const compensationPayModePatch = (mode: CompensationPayMode): Partial<EmployeeCompensation> =>
+  mode === 'hourly'
+    ? { pay_basis: 'hourly' }
+    : { pay_basis: 'monthly', monthly_payout: mode === 'monthly_hours' ? 'hours' : 'fixed' };
+/** Stawka godzinowa miesiąca przy pensji rozliczanej godzinowo (jak `private.employee_time_pay_suggestion` — do grosza). */
+export const monthlyHourRate = (salary: number, normHours: number) =>
+  normHours > 0 ? Math.round((salary / normHours + Number.EPSILON) * 100) / 100 : 0;
 export const emptyCompensation = (employeeId: string): EmployeeCompensation => ({
   employee_id: employeeId,
   pay_basis: 'hourly',
@@ -50,6 +72,7 @@ export const emptyCompensation = (employeeId: string): EmployeeCompensation => (
   contract_kind: 'mandate',
   payment_method: 'bank',
   funding_source: 'company',
+  monthly_payout: 'fixed',
 });
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export function payrollEstimate(

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { WebView } from 'react-native-webview';
+import PdfPreviewModal from '../../PdfPreviewModal';
 import { colors, spacing } from '../../../theme';
 import { supabase } from '../../../lib/supabase';
 import { isWeddingReceptionGame } from '../../../lib/weddingAttractions';
@@ -392,17 +392,7 @@ export function WeddingCardTab({ card }: { card: WeddingCardData | null }) {
         );
       })}
 
-      <Modal visible={Boolean(pdfUrl)} animationType="slide" onRequestClose={() => setPdfUrl(null)}>
-        <View style={styles.pdfModal}>
-          <View style={styles.pdfHeader}>
-            <Text style={styles.pdfTitle}>Karta weselna PDF</Text>
-            <Pressable onPress={() => setPdfUrl(null)}>
-              <Feather name="x" size={24} color={colors.text.primary} />
-            </Pressable>
-          </View>
-          {pdfUrl ? <WebView source={{ uri: pdfUrl }} style={styles.pdfViewer} startInLoadingState /> : null}
-        </View>
-      </Modal>
+      <PdfPreviewModal url={pdfUrl} title="Karta weselna PDF" onClose={() => setPdfUrl(null)} />
     </View>
   );
 }
@@ -443,8 +433,4 @@ const styles = StyleSheet.create({
   scheduleTitle: { fontFamily: 'MBFAtom', textTransform: 'uppercase', marginTop: 3, fontSize: 13, fontWeight: '400', color: colors.text.primary },
   scheduleMeta: { marginTop: 3, fontSize: 11, color: colors.text.secondary },
   scheduleNotes: { marginTop: 3, fontSize: 11, lineHeight: 16, color: colors.text.tertiary },
-  pdfModal: { flex: 1, backgroundColor: colors.background.primary },
-  pdfHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border.default, backgroundColor: colors.background.secondary },
-  pdfTitle: { fontFamily: 'MBFAtom', textTransform: 'uppercase', fontSize: 15, fontWeight: '400', color: colors.text.primary },
-  pdfViewer: { flex: 1 },
 });

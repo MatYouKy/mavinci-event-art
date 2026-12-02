@@ -11,6 +11,7 @@ import {
   TEST_MODE_DEPARTMENTS,
   enterTestMode,
   exitTestMode,
+  testModeExitText,
   loadPermissionLabels,
   loadTestModeHistory,
   loadTestModeTargets,
@@ -120,10 +121,10 @@ export default function TestModeSection({ onNotify }: { onNotify: (text: string,
     if (busy) return;
     setBusy('exit');
     try {
-      await exitTestMode();
-      onNotify('Zakończono tryb testowy — wróciłeś do swojego widoku.');
-    } catch {
-      onNotify('Nie udało się zakończyć trybu testowego. Spróbuj ponownie.', true);
+      const result = await exitTestMode();
+      onNotify(testModeExitText(result), result !== 'restored');
+    } catch (failure) {
+      onNotify(failure instanceof Error && failure.message ? failure.message : 'Nie udało się zakończyć trybu testowego. Spróbuj ponownie.', true);
     } finally {
       setBusy(null);
     }

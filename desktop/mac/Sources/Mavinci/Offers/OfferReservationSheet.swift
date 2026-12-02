@@ -30,6 +30,8 @@ struct OfferReservationState: Decodable {
         var available: Double
         var conflict: Bool
         var shortage: Double
+        /// Ten sam sprzęt dodany już ręcznie do eventu — pokrywa tyle z oferty (brak — starszy serwer).
+        var inEvent: Double?
         var id: String { key }
     }
     struct Preview: Decodable {
@@ -372,9 +374,17 @@ extension OffersStore {
                 }
             }
             .frame(width: 20)
-            HStack(spacing: 6) {
-                if item.type == "kit" { Image(systemName: "shippingbox").foregroundStyle(theme.accent) }
-                Text(item.name).font(.callout)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    if item.type == "kit" { Image(systemName: "shippingbox").foregroundStyle(theme.accent) }
+                    Text(item.name).font(.callout)
+                }
+                if let inEvent = item.inEvent, inEvent > 0 {
+                    Text(inEvent >= item.required
+                         ? "W evencie już \(OfferText.number(inEvent)) szt. (dodane ręcznie) — oferta nie doda drugiej pozycji"
+                         : "W evencie już \(OfferText.number(inEvent)) szt. (dodane ręcznie) — oferta dopisze tylko \(OfferText.number(item.required - inEvent)) szt.")
+                        .font(.caption2).foregroundStyle(theme.accent)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(OfferText.number(item.required)).font(.callout.weight(.medium)).monospacedDigit().frame(width: 80, alignment: .trailing)

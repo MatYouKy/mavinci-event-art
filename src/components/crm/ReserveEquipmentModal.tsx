@@ -22,6 +22,8 @@ interface EquipmentItem {
   total_qty: number;
   reserved_qty: number;
   available_qty: number;
+  /** Ten sam sprzęt dodany już ręcznie do eventu — pokrywa tyle z oferty, oferta go nie zdubluje. */
+  in_event_qty?: number;
   has_conflict: boolean;
   shortage_qty: number;
   category_id?: string;
@@ -825,6 +827,14 @@ export default function ReserveEquipmentModal({
                                     )}
                                     <span className="text-sm text-[#e5e4e2]">{item.item_name}</span>
                                   </div>
+                                  {(item.in_event_qty ?? 0) > 0 && (
+                                    <div className="mt-0.5 text-[11px] text-[#d3bb73]/80">
+                                      W evencie już {item.in_event_qty} szt. (dodane ręcznie)
+                                      {(item.in_event_qty ?? 0) >= item.required_qty
+                                        ? ' — oferta nie doda drugiej pozycji'
+                                        : ` — oferta dopisze tylko ${item.required_qty - (item.in_event_qty ?? 0)} szt.`}
+                                    </div>
+                                  )}
                                 </td>
 
                                 {/* Wymagane */}

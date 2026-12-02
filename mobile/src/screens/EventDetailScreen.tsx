@@ -5,6 +5,8 @@ import { useOperationalStages } from '../hooks/useOperationalStages';
 import { OPERATIONAL_LABELS, usesOperationalStages } from '../lib/operationalStages';
 import RealizationWorkspace from '../components/Events/RealizationWorkspace';
 import EventCardButton from '../components/Events/EventCardButton';
+import EventPreparationButton from '../components/Events/EventPreparationButton';
+import type { PreparationTab } from '../lib/eventPreparation';
 import EventRenameSheet from '../components/Events/EventRenameSheet';
 import { respondToAssignment } from '../services/assignmentResponse';
 import WarehouseHandoffPanel from '../components/Events/WarehouseHandoffPanel';
@@ -92,6 +94,9 @@ type TabKey =
   | 'files'
   | 'offers'
   | 'summary';
+
+/** „Przygotowanie eventu”: zakładka kroku w CRM → zakładka w aplikacji. */
+const PREPARATION_TABS: Record<PreparationTab, TabKey> = { phases: 'timeline', equipment: 'equipment', team: 'team', logistics: 'fleet' };
 
 interface Props {
   eventId: string;
@@ -1369,6 +1374,13 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
       >
         {activeTab === 'steps' && <RealizationActions eventId={eventId} onChanged={() => void loadAll(true)} />}
         {activeTab === 'steps' && canPrintCard && <EventCardButton eventId={eventId} />}
+        {activeTab === 'steps' && (canPrintCard || scope?.canManageEvent === true) && (
+          <EventPreparationButton
+            eventId={eventId}
+            canOpen={(target) => tabs.some((tab) => tab.key === PREPARATION_TABS[target])}
+            onOpenTab={(target) => openTab(PREPARATION_TABS[target])}
+          />
+        )}
         {activeTab === 'steps' && <EventStepsPanel eventId={eventId} refreshKey={stepsRefreshKey} onChanged={() => void refreshEventState()} stepLink={stepLink} />}
         {activeTab === 'steps' && isEventOrganizer(event.created_by, employee?.id, session?.user?.id) && <TouchableOpacity onPress={() => openInCrmWeb('/crm/events/actions')} style={{ margin: 16, padding: 12, borderRadius: 10, backgroundColor: colors.background.secondary }}><Text style={{ color: colors.primary.gold }}>Moje eventy — następne kroki i przypomnienia →</Text></TouchableOpacity>}
         {activeTab === 'details' && accessResult?.mode === 'error' && (

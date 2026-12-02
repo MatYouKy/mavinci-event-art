@@ -57,6 +57,18 @@ Tryb kończy się sam po 8 godzinach (`test_mode_close_expired` przy kolejnym we
 (Ustawienia → „Tryb testowy” → „Dziennik wejść”: kto, kogo, kiedy, jak zakończono). Administrator ma jedną sesję testową naraz
 (nowe wejście — także na Macu — kończy poprzednią).
 
+### Sesja zakończona na innym urządzeniu albo po 8 godzinach (przeglądarka)
+
+- Zastąpiona sesja („Zastąpiona nowym wejściem”) nie obsługuje już zapytań, ale jej dane zaszyfrowane zostają na dobę — jak po
+  wygaśnięciu (migracja `20261210150000_test_mode_restore_after_replace.sql`; dotąd `test_mode_open` kasował je od razu, a z nimi
+  kopię sesji administratora). „Wyjdź z trybu” w tamtej przeglądarce przywraca więc administratora.
+- Pasek trybu (`TestModeBar`) sprawdza przy powrocie do karty i co minutę `GET /bridge/test-mode/status`; gdy sesja już się
+  skończyła, sam wychodzi z trybu (administrator albo strona logowania).
+- Strona logowania najpierw wywołuje `POST /bridge/test-mode/exit` z `{ ifActive: true }`: bez ciasteczek trybu nic się nie dzieje,
+  z ciasteczkami — wyjście z trybu i pełne przeładowanie (administrator albo czysta strona logowania z informacją „Tryb testowy
+  został zakończony”). Dotąd pozostawione ciasteczka kierowały logowanie przez serwer trybu i kończyło się ono błędem
+  „Sesja testowa nie istnieje albo została zakończona”.
+
 ## Wyjątek: przyjęcie eventu do magazynu przez administratora
 
 W trybie testowym zapis jest wycofywany — z jednym wyjątkiem, który ma się wykonać naprawdę: administrator, oglądając widok
@@ -102,9 +114,17 @@ i liczba uprawnień, „Wejdź jako”, dziennik wejść; sprzedawcy zewnętrzni
    o spotkaniach, bez synchronizacji kontaktów, bez zmiany motywu, „Mavinci” w Plikach i widżety zostają przy sesji
    administratora; komunikator nie wysyła powiadomień push.
 4. Pasek „Tryb testowy · … · Wyjdź z trybu” zawsze na górze, na środku ekranu (`mobile/src/components/TestModeBanner.tsx`).
-   Wyjście (pasek, Ustawienia, „Wyloguj”, a także odrzucone odświeżenie sesji zastępczej — sesja wygasła albo została zakończona):
-   zapytania znów do Supabase, sesja administratora wraca (odświeżona, gdy wygasła), `/bridge/test-mode/exit` kończy sesję
-   testową. Tryb przetrwa ponowne uruchomienie aplikacji (stan z telefonu).
+   Wyjście (pasek, Ustawienia, „Wyloguj”, a także odrzucone odświeżenie sesji zastępczej — sesja wygasła albo została zakończona),
+   po kolei: `/bridge/test-mode/exit` kończy sesję testową (czekamy najwyżej 8 s), zapytania znów do Supabase, wraca sesja
+   administratora zapisana przy wejściu (odświeżona, gdy wygasła). Gdy nie da się jej przywrócić — wylogowanie i ekran logowania
+   („Sesja administratora wygasła w tym czasie — zaloguj się ponownie”); bez sieci — tryb zostaje, „Spróbuj ponownie”.
+   Tryb przetrwa ponowne uruchomienie aplikacji (stan z telefonu).
+5. Dokąd idzie zapytanie do Supabase, decyduje sam klucz w zapytaniu (`isTestModeToken`, `mobile/src/lib/testMode.ts`): klucz
+   zastępczy (`…mavinci-test`, także `refresh_token` w treści odświeżenia) — zawsze przez serwer CRM, prawdziwy klucz — zawsze prosto
+   do Supabase. Dotąd decydował stan w pamięci, więc przy podmianie sesji klucz administratora mógł trafić na serwer trybu
+   („Tryb testowy nie jest włączony”) i wyjście kończyło się kontem bez profilu („Użytkownik”).
+6. Sesja z kluczem zastępczym bez trwającego trybu (np. aplikacja zamknięta w trakcie wyjścia) — `AuthContext` wylogowuje
+   lokalnie (ekran logowania) zamiast pokazywać konto bez profilu.
 
 ## Uwagi
 

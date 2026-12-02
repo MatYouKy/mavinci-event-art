@@ -11,7 +11,8 @@ import {
   Dimensions,
 } from 'react-native';
 
-import { WebView } from 'react-native-webview';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import PdfPreviewModal from '../../PdfPreviewModal';
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, tone } from '../../../theme';
 import { supabase } from '../../../lib/supabase';
@@ -85,6 +86,7 @@ export function ChecklistTab({
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [pdfTitle, setPdfTitle] = useState<string>('Checklist PDF');
+  const insets = useSafeAreaInsets();
 
   const loadedCount = checklist.filter((i) => i.loaded).length;
   const equipmentLoadedCount = equipment.filter((i) => i.is_loaded).length;
@@ -258,29 +260,7 @@ export function ChecklistTab({
       </View>
 
       {/* PDF Preview */}
-      <Modal visible={!!pdfUrl} animationType="slide" onRequestClose={() => setPdfUrl(null)}>
-        <View style={styles.pdfModal}>
-          <View style={styles.pdfHeader}>
-            <Text style={styles.pdfTitle} numberOfLines={1}>
-              {pdfTitle}
-            </Text>
-
-            <TouchableOpacity onPress={() => setPdfUrl(null)}>
-              <Feather name="x" size={26} color={colors.text.primary} />
-            </TouchableOpacity>
-          </View>
-
-          {pdfUrl && (
-            <WebView
-              source={{
-                uri: pdfUrl,
-              }}
-              style={styles.pdfViewer}
-              startInLoadingState
-            />
-          )}
-        </View>
-      </Modal>
+      <PdfPreviewModal url={pdfUrl} title={pdfTitle} onClose={() => setPdfUrl(null)} />
       {/* Image preview modal */}
       <Modal
         visible={!!previewImage}
@@ -298,8 +278,10 @@ export function ChecklistTab({
               />
             )}
             <TouchableOpacity
-              style={styles.imagePreviewClose}
+              style={[styles.imagePreviewClose, { top: insets.top + 12 }]}
               onPress={() => setPreviewImage(null)}
+              accessibilityRole="button"
+              accessibilityLabel="Zamknij podgląd"
             >
               <Feather name="x" size={24} color={colors.white} />
             </TouchableOpacity>
@@ -608,34 +590,4 @@ const styles = StyleSheet.create({
   logisticsMetaRow: { flexDirection: 'row', gap: 12, marginTop: 4 },
   logisticsTime: { fontSize: 11, color: colors.primary.gold, fontWeight: '600' },
   logisticsPerson: { fontSize: 11, color: colors.text.tertiary },
-  pdfModal: {
-    flex: 1,
-    backgroundColor: colors.background.primary,
-  },
-
-  pdfHeader: {
-    height: 60,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    backgroundColor: colors.background.secondary,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.default,
-  },
-
-  pdfTitle: {
-
-    fontFamily: 'MBFAtom',
-    textTransform: 'uppercase',
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '400',
-    color: colors.text.primary,
-    marginRight: 12,
-  },
-
-  pdfViewer: {
-    flex: 1,
-  },
 });

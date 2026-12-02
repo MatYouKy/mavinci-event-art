@@ -54,7 +54,6 @@ export const PhaseTimelineView: React.FC<PhaseTimelineViewProps> = ({
   const suppressClickRef = useRef(false);
   const [hoveredPhase, setHoveredPhase] = useState<string | null>(null);
   const [tooltipState, setTooltipState] = useState<{ x: number; y: number; phase: EventPhase | null }>({ x: 0, y: 0, phase: null });
-  const [currentTime, setCurrentTime] = useState(new Date());
   const [trackWidth, setTrackWidth] = useState(1200);
 
   const totalDuration = timelineBounds.end.getTime() - timelineBounds.start.getTime();
@@ -147,27 +146,6 @@ export const PhaseTimelineView: React.FC<PhaseTimelineViewProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  // Update current time every 60 seconds
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setCurrentTime(new Date());
-    }, 60000);
-
-    return () => clearInterval(interval);
-  }, []);
-
-  // Calculate "NOW" line position
-  const nowPosition = useMemo(() => {
-    const now = currentTime.getTime();
-    const start = timelineBounds.start.getTime();
-    const end = timelineBounds.end.getTime();
-
-    if (now < start || now > end) return null;
-
-    const position = ((now - start) / totalDuration) * 100;
-    return position;
-  }, [currentTime, timelineBounds, totalDuration]);
-
   // Wykryj nakładające się fazy
   const getOverlappingPhases = (phase: EventPhase): EventPhase[] => {
     const phaseStart = new Date(phase.start_time).getTime();
@@ -257,16 +235,17 @@ export const PhaseTimelineView: React.FC<PhaseTimelineViewProps> = ({
     return layout;
   };
 
-  // Stała wysokość dla pojedynczego paska faz (wszystkie nakładają się)
-  const containerHeight = 80;
+  // Stała wysokość dla pojedynczego paska faz (wszystkie nakładają się); pasek tuż pod osią.
+  // Podziałka i „Teraz” przez cały harmonogram — `TimelineGridLayer` w `EventPhasesTimeline`.
+  const containerHeight = 68;
 
   return (
-    <div className="relative h-full py-6">
+    <div className="relative h-full">
       <div ref={containerRef} className="relative">
         {/* Time Axis */}
         <div
           ref={timeAxisRef}
-          className="relative z-10 mb-6 h-10 border-b-2 border-[#d3bb73]/20 bg-[#0f1119]"
+          className="relative z-10 h-10 border-b-2 border-[#d3bb73]/20 bg-[#0f1119]"
         >
           {eventStartDate && eventEndDate && (
             <div
@@ -299,32 +278,6 @@ export const PhaseTimelineView: React.FC<PhaseTimelineViewProps> = ({
             );
           })}
         </div>
-
-        {/* Linie skali przechodzą przez cały obszar faz */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 top-10 z-0">
-          {timeMarkers.map((marker) => {
-            const left =
-              ((marker.getTime() - timelineBounds.start.getTime()) / totalDuration) * 100;
-            return (
-              <div
-                key={`grid-${marker.getTime()}`}
-                className="absolute inset-y-0 border-l border-[#d3bb73]/10"
-                style={{ left: `${left}%` }}
-              />
-            );
-          })}
-        </div>
-
-        {nowPosition !== null && (
-          <div
-            className="pointer-events-none absolute bottom-0 top-0 z-40 w-[2px] bg-red-500"
-            style={{ left: `${nowPosition}%` }}
-          >
-            <div className="absolute left-1/2 top-2 -translate-x-1/2 whitespace-nowrap rounded bg-red-500 px-1 text-[10px] font-bold text-white">
-              Teraz
-            </div>
-          </div>
-        )}
 
         <div className="relative z-10" style={{ minHeight: `${containerHeight}px` }}>
           {phases.map((phase, index) => {
@@ -377,7 +330,7 @@ export const PhaseTimelineView: React.FC<PhaseTimelineViewProps> = ({
                   isDragging ? 'cursor-grabbing shadow-xl' : 'cursor-grab'
                 } ${isSelected ? 'shadow-xl' : isHovered ? 'shadow-lg' : 'shadow'} border-[var(--phase-color-border)] bg-[var(--phase-color)]`}
                 style={{
-                  top: '10px',
+                  top: '4px',
                   left: position.left,
                   width: position.width,
                   height: '60px',

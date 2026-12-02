@@ -47,6 +47,7 @@ const PAIRS = [
   ['src/lib/purchases/purchaseShared.ts', 'mobile/src/lib/purchaseShared.ts'],
   ['src/lib/CRM/meetings/teamAvailability.ts', 'mobile/src/lib/teamAvailability.ts'],
   ['src/lib/CRM/events/scheduleContext.ts', 'mobile/src/lib/scheduleContext.ts'],
+  ['src/lib/CRM/events/eventPreparation.ts', 'mobile/src/lib/eventPreparation.ts'],
 ];
 
 let failed = false;

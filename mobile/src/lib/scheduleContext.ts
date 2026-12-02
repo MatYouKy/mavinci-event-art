@@ -69,11 +69,18 @@ export type ScheduleSpan = { start: number; end: number };
 export type ScheduleIssue = {
   key: string;
   kind: 'overlap' | 'travel';
+  /**
+   * `conflict` — pewna kolizja (godziny w fazie innego eventu, spotkanie, nieobecność, auto); `possible` — osoba jest w zespole
+   * innego eventu bez godzin w jego fazach (godzin nie znamy — do sprawdzenia); `travel` — za mało czasu na przejazd.
+   */
+  severity: 'conflict' | 'possible' | 'travel';
   /** Osoba (`employees.id`) albo auto (`vehicles.id`). */
   resourceId: string;
-  /** Kolizja: wspólny czas; przejazd: przerwa między zajęciami. */
+  /** Kolizja: od pierwszego do ostatniego wspólnego momentu; przejazd: przerwa między zajęciami. */
   start: number;
   end: number;
+  /** Dokładne odcinki: części godzin w tym evencie, które nachodzą na zajęcie (bez przerw między nimi); przejazd — przerwa. */
+  ranges: ScheduleSpan[];
   /** Inny event — tylko gdy osoba może go otworzyć. */
   eventId: string | null;
   message: string;
@@ -287,6 +294,21 @@ export function travelMinutes(a: SchedulePlace, b: SchedulePlace): number | null
 
 const placeName = (place: SchedulePlace | null, fallback: string) => place?.place || fallback;
 
+/** Wspólne odcinki godzin (scalone, posortowane) z zajęciem. */
+function intersections(spans: ScheduleSpan[], item: ScheduleSpan): ScheduleSpan[] {
+  const parts = spans
+    .map((span) => ({ start: Math.max(span.start, item.start), end: Math.min(span.end, item.end) }))
+    .filter((part) => part.end > part.start)
+    .sort((a, b) => a.start - b.start);
+  const merged: ScheduleSpan[] = [];
+  for (const part of parts) {
+    const last = merged[merged.length - 1];
+    if (last && part.start <= last.end) last.end = Math.max(last.end, part.end);
+    else merged.push({ ...part });
+  }
+  return merged;
+}
+
 /**
  * Kolizje i za krótkie przerwy na przejazd osoby: jej godziny w tym evencie (`own`) wobec zajęć poza nim. Kolizja — każde
  * zajęcie nachodzące na godziny w tym evencie (także „w zespole” i nieobecność); przejazd — najbliższe zajęcie przed
@@ -298,28 +320,25 @@ export function personIssues(employeeId: string, own: ScheduleSpan[], context: S
   if (!spans.length || !busy.length) return [];
   const issues: ScheduleIssue[] = [];
   for (const item of busy) {
-    let from = Number.POSITIVE_INFINITY;
-    let to = Number.NEGATIVE_INFINITY;
-    for (const span of spans) {
-      const start = Math.max(span.start, item.start);
-      const end = Math.min(span.end, item.end);
-      if (end > start) {
-        from = Math.min(from, start);
-        to = Math.max(to, end);
-      }
-    }
-    if (to > from) {
-      const label = busyLabel(item, context);
-      issues.push({
-        key: `${employeeId}:${item.key}:overlap`,
-        kind: 'overlap',
-        resourceId: employeeId,
-        start: from,
-        end: to,
-        eventId: openable(context, item.eventId),
-        message: `Kolizja ${scheduleRangeText(from, to)}: ${label.title}${item.kind === 'team' ? ' (w zespole, bez godzin w fazach)' : ''}${item.tentative ? ' (wstępnie)' : ''}`,
-      });
-    }
+    const ranges = intersections(spans, item);
+    if (!ranges.length) continue;
+    const from = ranges[0].start;
+    const to = Math.max(...ranges.map((range) => range.end));
+    const label = busyLabel(item, context);
+    const possible = item.kind === 'team';
+    issues.push({
+      key: `${employeeId}:${item.key}:overlap`,
+      kind: 'overlap',
+      severity: possible ? 'possible' : 'conflict',
+      resourceId: employeeId,
+      start: from,
+      end: to,
+      ranges,
+      eventId: openable(context, item.eventId),
+      message: possible
+        ? `Możliwa kolizja ${scheduleRangeText(from, to)}: ${label.title} — w zespole bez godzin w fazach, ustal godziny${item.tentative ? ' (wstępnie)' : ''}`
+        : `Kolizja ${scheduleRangeText(from, to)}: ${label.title}${item.tentative ? ' (wstępnie)' : ''}`,
+    });
   }
   const timed = busy.filter((item) => item.kind !== 'absence');
   const placeOfBusy = (item: ScheduleBusy): SchedulePlace | null => {
@@ -340,9 +359,11 @@ export function personIssues(employeeId: string, own: ScheduleSpan[], context: S
     issues.push({
       key: `${employeeId}:${item.key}:travel:${before ? 'in' : 'out'}`,
       kind: 'travel',
+      severity: 'travel',
       resourceId: employeeId,
       start: gapStart,
       end: gapEnd,
+      ranges: [{ start: gapStart, end: gapEnd }],
       eventId: openable(context, item.eventId),
       gapMinutes: gap,
       neededMinutes: needed,
@@ -366,23 +387,18 @@ export function vehicleIssues(vehicleId: string, own: ScheduleSpan[], context: S
   const issues: ScheduleIssue[] = [];
   for (const item of context.vehicles) {
     if (item.vehicleId !== vehicleId) continue;
-    let from = Number.POSITIVE_INFINITY;
-    let to = Number.NEGATIVE_INFINITY;
-    for (const span of spans) {
-      const start = Math.max(span.start, item.start);
-      const end = Math.min(span.end, item.end);
-      if (end > start) {
-        from = Math.min(from, start);
-        to = Math.max(to, end);
-      }
-    }
-    if (to > from) {
+    const ranges = intersections(spans, item);
+    if (ranges.length) {
+      const from = ranges[0].start;
+      const to = Math.max(...ranges.map((range) => range.end));
       issues.push({
         key: `${vehicleId}:${item.key}:overlap`,
         kind: 'overlap',
+        severity: 'conflict',
         resourceId: vehicleId,
         start: from,
         end: to,
+        ranges,
         eventId: openable(context, item.eventId),
         message: `Kolizja auta ${scheduleRangeText(from, to)}: ${item.detailed ? contextEventName(contextEvent(context, item.eventId)) : 'Inny event'}${item.tentative ? ' (wstępnie)' : ''}`,
       });

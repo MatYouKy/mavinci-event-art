@@ -30,6 +30,7 @@ import '@/lib/native/eventContract';
 import '@/lib/native/eventClientLocation';
 import '@/lib/native/eventCreate';
 import '@/lib/native/eventBilling';
+import '@/lib/native/eventPreparation';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

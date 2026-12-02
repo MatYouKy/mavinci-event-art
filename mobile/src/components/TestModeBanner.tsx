@@ -3,7 +3,7 @@ import { ActivityIndicator, Modal, Platform, StatusBar, StyleSheet, Text, Toucha
 import { Feather } from '@expo/vector-icons';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { useTestMode } from '../lib/testMode';
-import { exitTestMode } from '../lib/testModeApi';
+import { exitTestMode, testModeExitText } from '../lib/testModeApi';
 
 /*
  * Pasek trybu testowego „widok jako” (`docs/test-mode.md`) — zawsze na górze, na środku ekranu (nad nawigacją): kogo
@@ -25,10 +25,9 @@ export default function TestModeBanner() {
     if (exiting) return;
     setExiting(true);
     try {
-      await exitTestMode();
-      setToast('Zakończono tryb testowy — wróciłeś do swojego widoku.');
-    } catch {
-      setToast('Nie udało się zakończyć trybu testowego. Spróbuj ponownie.');
+      setToast(testModeExitText(await exitTestMode()));
+    } catch (failure) {
+      setToast(failure instanceof Error && failure.message ? failure.message : 'Nie udało się zakończyć trybu testowego. Spróbuj ponownie.');
     } finally {
       setExiting(false);
       if (toastTimer.current) clearTimeout(toastTimer.current);

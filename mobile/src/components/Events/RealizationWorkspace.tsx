@@ -1,6 +1,7 @@
 import { AgendaTab } from './EventDetailScreen/AgendaTab';
 import RealizationActions from './RealizationActions';
 import EventCardButton from './EventCardButton';
+import EventPreparationButton from './EventPreparationButton';
 import EventStepsPanel from './EventStepsPanel';
 import { TeamTab } from './EventDetailScreen/TeamTab';
 import { mergeEventTeam } from '../../lib/eventTeam';
@@ -165,6 +166,8 @@ export default function RealizationWorkspace({
       {tab === 'overview' && (
         <>
           <EventCardButton eventId={data.id} />
+          {/* Zakładki pulpitu realizacji mają te same nazwy co kroki kreatora (phases, equipment, team, logistics). */}
+          <EventPreparationButton eventId={data.id} canOpen={() => true} onOpenTab={(target) => setTab(target)} />
           <EventStepsPanel
             eventId={data.id}
             onChanged={() => void refresh()}

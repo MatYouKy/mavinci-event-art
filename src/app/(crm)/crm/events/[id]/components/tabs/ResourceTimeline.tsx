@@ -17,7 +17,6 @@ import { PhaseAssignmentsData } from './PhaseAssignmentsLoader';
 import { useTimelineDrag } from './useTimelineDrag';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { roleLabels } from '../../helpers/roleLabels';
-import { generateTimeMarkers } from '@/lib/timeline';
 import {
   busyLabel,
   personIssues,
@@ -25,7 +24,7 @@ import {
   vehicleIssues,
   type ScheduleContext,
 } from '@/lib/CRM/events/scheduleContext';
-import { ScheduleRowContext, type ScheduleRowItem } from './ScheduleContextParts';
+import { ScheduleConflictMarks, ScheduleRowContext, type ScheduleRowItem } from './ScheduleContextParts';
 
 interface ResourceTimelineProps {
   eventId: string;
@@ -443,7 +442,6 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const gridContainerRef = useRef<HTMLDivElement>(null);
-  const [gridWidth, setGridWidth] = useState(1200);
   const { showSnackbar } = useSnackbar();
   // Mutations
   const [deleteAssignment] = useDeletePhaseAssignmentMutation();
@@ -998,21 +996,6 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
   const filteredEmployees = employeeRows;
   const filteredVehicles = vehicleRows.filter((r) => r.assignments.length > 0);
   const filteredEquipment = equipmentRows.filter((r) => r.assignments.length > 0);
-  const resourceTimeMarkers = useMemo(
-    () => generateTimeMarkers(timelineBounds, zoomLevel, gridWidth),
-    [timelineBounds, zoomLevel, gridWidth],
-  );
-
-  useEffect(() => {
-    const container = gridContainerRef.current;
-    if (!container) return;
-    const updateWidth = () => setGridWidth(container.getBoundingClientRect().width || 1200);
-    updateWidth();
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [filteredEmployees.length, filteredVehicles.length, filteredEquipment.length]);
-
   const renderResourceRow = useCallback(
     (resource: ResourceRow) => {
       const isEmployee = resource.type === 'employee';
@@ -1071,13 +1054,8 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
       return (
         <div key={resource.id} className="relative overflow-hidden border-b border-[#d3bb73]/10">
           <div ref={containerRef} className="relative" style={{ height: `${heightPx}px` }}>
-            {(contextItems.length > 0 || contextIssues.length > 0) && (
-              <ScheduleRowContext
-                items={contextItems}
-                issues={contextIssues}
-                timelineBounds={timelineBounds}
-                heightPx={heightPx}
-              />
+            {contextIssues.length > 0 && (
+              <ScheduleConflictMarks issues={contextIssues} timelineBounds={timelineBounds} />
             )}
             {resource.assignments.length === 0 && isEmployee && (
               <div className="absolute inset-y-0 left-4 z-30 flex items-center gap-2 text-[#e5e4e2]/55">
@@ -1152,6 +1130,9 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
               );
             })}
           </div>
+          {contextItems.length > 0 && (
+            <ScheduleRowContext items={contextItems} issues={contextIssues} timelineBounds={timelineBounds} />
+          )}
         </div>
       );
     },
@@ -1223,19 +1204,6 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
           }
         }}
       >
-        <div className="pointer-events-none absolute inset-0 z-0">
-          {resourceTimeMarkers.map((marker) => {
-            const left =
-              ((marker.getTime() - timelineBounds.start.getTime()) / totalDuration) * 100;
-            return (
-              <div
-                key={`resource-grid-${marker.getTime()}`}
-                className="absolute inset-y-0 border-l border-[#d3bb73]/10"
-                style={{ left: `${left}%` }}
-              />
-            );
-          })}
-        </div>
         {filteredEmployees.map(renderResourceRow)}
         <h3 className="mt-2 text-sm font-semibold uppercase tracking-wide text-[#e5e4e2]/70">
           Pojazdy

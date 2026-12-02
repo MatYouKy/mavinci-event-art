@@ -13,12 +13,28 @@ struct EmployeeCompensationProfile: Codable, Hashable {
     var contract_kind: String
     var payment_method: String
     var funding_source: String
+    /// Przy pensji miesięcznej: `fixed` — stała kwota; `hours` — kwota ÷ wymiar godzin miesiąca × godziny z ewidencji (brak — starszy serwer).
+    var monthly_payout: String?
     var updated_at: String?
 
     var json: JSONValue {
-        .object(["pay_basis": .string(pay_basis), "rate_basis": .string(rate_basis), "hourly_rate": .number(hourly_rate),
-                 "monthly_salary": .number(monthly_salary), "contract_kind": .string(contract_kind), "payment_method": .string(payment_method),
-                 "funding_source": .string(funding_source)])
+        var fields: [String: JSONValue] = [
+            "pay_basis": .string(pay_basis), "rate_basis": .string(rate_basis), "hourly_rate": .number(hourly_rate),
+            "monthly_salary": .number(monthly_salary), "contract_kind": .string(contract_kind), "payment_method": .string(payment_method),
+            "funding_source": .string(funding_source),
+        ]
+        if let monthly_payout { fields["monthly_payout"] = .string(monthly_payout) }
+        return .object(fields)
+    }
+
+    /// „Sposób naliczania” w formularzu: `hourly`, `monthly` (stała pensja) albo `monthly_hours` (pensja rozliczana godzinowo).
+    var payMode: String {
+        get { pay_basis == "hourly" ? "hourly" : monthly_payout == "hours" ? "monthly_hours" : "monthly" }
+        set {
+            if newValue == "hourly" { pay_basis = "hourly"; return }
+            pay_basis = "monthly"
+            monthly_payout = newValue == "monthly_hours" ? "hours" : "fixed"
+        }
     }
 }
 
@@ -45,6 +61,9 @@ struct EmployeeCompensationReply: Decodable {
     var settings: Settings?
     var hours: Double?
     var comparison: EmployeeCompensationComparison?
+    /// Wymiar godzin bieżącego miesiąca (`working_time_norm`) — stawka pensji rozliczanej godzinowo (brak — starszy serwer).
+    var month: Month?
+    struct Month: Decodable, Hashable { var label: String; var normHours: Double }
 }
 
 struct EmployeeContractSettlement: Decodable, Identifiable, Hashable {
@@ -91,7 +110,8 @@ struct EmployeeContractDetailReply: Decodable {
 
 /// Etykiety jak w CRM (`EmployeeCompensationCard`, `PersonnelContractsRegistry`, `workspace.ts`).
 enum PersonnelText {
-    static let payBases: [(String, String)] = [("hourly", "Według godzin"), ("monthly", "Stała kwota miesięczna")]
+    static let payBases: [(String, String)] = [("hourly", "Według godzin"), ("monthly", "Stała kwota miesięczna"),
+                                               ("monthly_hours", "Kwota miesięczna rozliczana godzinowo")]
     static let rateBases: [(String, String)] = [("net", "Netto — do wypłaty"), ("gross", "Brutto — przed potrąceniami")]
     static let contractKinds: [(String, String)] = [("employment", "Umowa o pracę"), ("mandate", "Umowa zlecenie"), ("other", "Inna — ustalenia indywidualne")]
     static let payments: [(String, String)] = [("bank", "Przelew"), ("cash", "Gotówka")]
@@ -279,8 +299,8 @@ extension TeamStore {
             }
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
                 GridRow {
-                    value("Sposób naliczania", PersonnelText.label(PersonnelText.payBases, profile.pay_basis))
-                    value(profile.pay_basis == "hourly" ? "Stawka za godzinę" : "Wynagrodzenie miesięczne", PersonnelCopy.amount(profile))
+                    value("Sposób naliczania", PersonnelText.label(PersonnelText.payBases, profile.payMode))
+                    value(PersonnelCopy.amountLabel(profile), PersonnelCopy.amount(profile))
                     value("Podana kwota", PersonnelText.label(PersonnelText.rateBases, profile.rate_basis))
                 }
                 GridRow {
@@ -288,6 +308,10 @@ extension TeamStore {
                     value("Sposób wypłaty", PersonnelText.label(PersonnelText.payments, profile.payment_method))
                     value("Źródło finansowania w symulacji", PersonnelText.label(PersonnelText.fundings, profile.funding_source))
                 }
+            }
+            if profile.payMode == "monthly_hours" {
+                Text(PersonnelCopy.monthlyHours(profile, month: reply?.month)).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if reply?.selfOnly == true {
                 Text("Twoje warunki wynagrodzenia — zmienia je kadra albo administrator.").font(.caption).foregroundStyle(.secondary)
@@ -309,12 +333,12 @@ extension TeamStore {
     private var form: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 16) {
-                Picker("Sposób naliczania", selection: binding(\.pay_basis)) {
+                Picker("Sposób naliczania", selection: binding(\.payMode)) {
                     ForEach(PersonnelText.payBases, id: \.0) { Text($0.1).tag($0.0) }
                 }
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 420)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(draft?.pay_basis == "hourly" ? "Stawka za godzinę (zł)" : "Wynagrodzenie miesięczne (zł)").font(.caption).foregroundStyle(.secondary)
+                    Text(draft.map { PersonnelCopy.amountLabel($0) + " (zł)" } ?? "Kwota (zł)").font(.caption).foregroundStyle(.secondary)
                     TextField("0,00", text: Binding(get: { amount }, set: { amount = $0; applyAmount() })).textFieldStyle(.roundedBorder).frame(width: 180)
                 }
             }
@@ -329,6 +353,10 @@ extension TeamStore {
                     .frame(maxWidth: 320)
                 Picker("Źródło finansowania w symulacji", selection: binding(\.funding_source)) { ForEach(PersonnelText.fundings, id: \.0) { Text($0.1).tag($0.0) } }
                     .frame(maxWidth: 420)
+            }
+            if let draft, draft.payMode == "monthly_hours" {
+                Text(PersonnelCopy.monthlyHours(draft, month: reply?.month)).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text("Zapis zmienia warunki od teraz — historyczne stawki w czasie pracy pozostają bez zmian.").font(.caption).foregroundStyle(.secondary)
         }
@@ -440,7 +468,28 @@ enum PersonnelCopy {
     static func amount(_ profile: EmployeeCompensationProfile) -> String {
         let hourly = profile.pay_basis == "hourly"
         let money: String = PersonnelText.money(hourly ? profile.hourly_rate : profile.monthly_salary)
-        return hourly ? "\(money) / h" : "\(money) / mies."
+        if hourly { return "\(money) / h" }
+        return profile.payMode == "monthly_hours" ? "\(money) / mies. ÷ wymiar godzin" : "\(money) / mies."
+    }
+    static func amountLabel(_ profile: EmployeeCompensationProfile) -> String {
+        switch profile.payMode {
+        case "hourly": return "Stawka za godzinę"
+        case "monthly_hours": return "Kwota miesięczna — dzielona przez wymiar godzin"
+        default: return "Wynagrodzenie miesięczne"
+        }
+    }
+    /// Pensja rozliczana godzinowo: stawka bieżącego miesiąca i zasada wypłaty (jak w CRM).
+    static func monthlyHours(_ profile: EmployeeCompensationProfile, month: EmployeeCompensationReply.Month?) -> String {
+        let basis: String = profile.rate_basis == "gross" ? "brutto" : "netto"
+        let cash: String = profile.payment_method == "cash" ? ", gotówką" : ""
+        let rule: String = "Stawka zmienia się co miesiąc razem z wymiarem godzin (dni robocze × 8 h, bez świąt). Wypłata = godziny z ewidencji czasu pracy × stawka danego miesiąca\(cash) — Czas pracy → „Rozlicz pracownika” podpowiada godziny i kwotę za każdy miesiąc."
+        guard let month, month.normHours > 0, profile.monthly_salary > 0 else { return rule }
+        let rate: Double = (profile.monthly_salary / month.normHours * 100).rounded() / 100
+        let salary: String = PersonnelText.money(profile.monthly_salary)
+        let perHour: String = PersonnelText.money(rate)
+        let hours: String = PersonnelView.number(month.normHours)
+        let label: String = month.label.prefix(1).uppercased() + month.label.dropFirst()
+        return "\(label): \(salary) ÷ \(hours) h = \(perHour) / h \(basis). " + rule
     }
     static func perMonth(_ net: Double, _ hours: Double) -> String {
         let perHour: String = PersonnelText.money(net / hours)

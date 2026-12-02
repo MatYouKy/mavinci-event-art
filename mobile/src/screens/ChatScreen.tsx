@@ -42,7 +42,7 @@ import {
 } from '../services/chatNotifications';
 import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
-import { WebView } from 'react-native-webview';
+import PdfPreviewModal from '../components/PdfPreviewModal';
 import {
   CHAT_TYPING_EVENT,
   CHAT_TYPING_SEND_INTERVAL_MS,
@@ -1527,42 +1527,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         </View>
       </Modal>
 
-      <Modal
-  visible={!!previewPdf}
-  animationType="slide"
-  onRequestClose={() => setPreviewPdf(null)}
->
-  <View style={styles.pdfModal}>
-
-    <View style={styles.pdfHeader}>
-      <Text style={styles.pdfTitle}>
-        Dokument PDF
-      </Text>
-
-      <TouchableOpacity
-        onPress={() => setPreviewPdf(null)}
-      >
-        <Feather
-          name="x"
-          size={26}
-          color={colors.text.primary}
-        />
-      </TouchableOpacity>
-    </View>
-
-
-    {previewPdf && (
-      <WebView
-        source={{
-          uri: previewPdf,
-        }}
-        style={styles.pdfViewer}
-        startInLoadingState
-      />
-    )}
-
-  </View>
-</Modal>
+      <PdfPreviewModal url={previewPdf} title="Dokument PDF" onClose={() => setPreviewPdf(null)} />
 
       {/* Input */}
       <View
@@ -2093,33 +2058,5 @@ const styles = StyleSheet.create({
     backgroundColor:'rgba(255,255,255,0.15)',
     alignItems:'center',
     justifyContent:'center',
-  },
-  
-  
-  pdfModal:{
-    flex:1,
-    backgroundColor:colors.background.primary,
-  },
-  
-  pdfHeader:{
-    height:60,
-    flexDirection:'row',
-    alignItems:'center',
-    justifyContent:'space-between',
-    paddingHorizontal:16,
-    backgroundColor:colors.background.secondary,
-  },
-  
-  pdfTitle:{
-  
-    fontFamily: 'MBFAtom',
-    textTransform: 'uppercase',
-    fontSize:15,
-    fontWeight: '400',
-    color:colors.text.primary,
-  },
-  
-  pdfViewer:{
-    flex:1,
   },
 });

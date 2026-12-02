@@ -1,7 +1,9 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import {
   TEST_MODE_CRM_URL,
   currentTestMode,
+  isTestModeToken,
   saveTestMode,
   setTestModeSwitching,
   testModeSwitching,
@@ -138,9 +140,25 @@ const headers = (token: string) => ({
   'x-mavinci-client': 'phone',
 });
 
-/** Zakończenie sesji testowej na serwerze (bez czekania na wynik — serwer i tak kończy ją po 8 godzinach). */
-function closeOnServer(token: string) {
-  void fetch(`${TEST_MODE_CRM_URL}/bridge/test-mode/exit`, { method: 'POST', headers: headers(token), body: '{}' }).catch(() => undefined);
+/**
+ * Zakończenie sesji testowej na serwerze (sesja oglądanej osoby unieważniona). Czekamy najwyżej 8 sekund — bez sieci serwer
+ * i tak kończy ją po 8 godzinach albo przy następnym wejściu.
+ */
+async function closeOnServer(token: string): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
+  try {
+    await fetch(`${TEST_MODE_CRM_URL}/bridge/test-mode/exit`, {
+      method: 'POST',
+      headers: headers(token),
+      body: '{}',
+      signal: controller.signal,
+    });
+  } catch {
+    // Bez sieci albo przekroczony czas — patrz wyżej.
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Wejście w widok pracownika; zwraca opis oglądanej osoby. */
@@ -166,13 +184,17 @@ export async function enterTestMode(employeeId: string): Promise<string> {
   if (!response.ok || !body?.id || !body.proxy?.startsWith('/') || !placeholder?.access_token || !placeholder.refresh_token) {
     throw new Error(body?.error || `Nie udało się włączyć trybu testowego (HTTP ${response.status}).`);
   }
+  // Sesja administratora do przywrócenia — najświeższa (biblioteka mogła ją odświeżyć w trakcie wejścia; stary klucz odświeżania
+  // byłby już zużyty i po wyjściu trzeba by logować się ponownie).
+  const { data: { session: latest } } = await supabase.auth.getSession();
+  const admin = latest && latest.user.id === session.user.id && !isTestModeToken(latest.access_token) ? latest : session;
   const next: TestModeState = {
     id: body.id,
     label: body.label || '',
     expiresAt: (body.expires_at || 0) * 1000,
     proxy: `${TEST_MODE_CRM_URL}${body.proxy}`,
     token: placeholder.access_token,
-    admin: { access_token: session.access_token, refresh_token: session.refresh_token },
+    admin: { access_token: admin.access_token, refresh_token: admin.refresh_token },
   };
   setTestModeSwitching(true);
   try {
@@ -182,14 +204,14 @@ export async function enterTestMode(employeeId: string): Promise<string> {
     if (error) {
       await saveTestMode(null);
       await supabase.auth.setSession(next.admin).catch(() => undefined);
-      closeOnServer(next.token);
+      void closeOnServer(next.token);
       throw new Error('Nie udało się otworzyć widoku tej osoby. Spróbuj ponownie.');
     }
   } catch (error) {
     if (currentTestMode()) {
       await saveTestMode(null).catch(() => undefined);
       await supabase.auth.setSession(next.admin).catch(() => undefined);
-      closeOnServer(next.token);
+      void closeOnServer(next.token);
     }
     throw error instanceof Error ? error : new Error('Nie udało się włączyć trybu testowego.');
   } finally {
@@ -222,27 +244,48 @@ export async function testModeAdminAction<T>(body: Record<string, unknown>): Pro
   return data.result as T;
 }
 
-let exiting: Promise<void> | null = null;
+/** Wynik wyjścia: `restored` — wróciła sesja administratora; `signedOut` — nie dało się jej przywrócić (ekran logowania). */
+export type TestModeExitResult = 'restored' | 'signedOut';
+
+let exiting: Promise<TestModeExitResult> | null = null;
 
 /**
- * Wyjście z trybu testowego: zapytania znów idą do Supabase, wraca sesja administratora (odświeżana, gdy wygasła), sesja
- * testowa kończy się na serwerze. Sesji administratora nie da się przywrócić — wylogowanie (logowanie od nowa).
+ * Wyjście z trybu testowego, po kolei: sesja testowa kończy się na serwerze, zapytania znów idą do Supabase, wraca sesja
+ * administratora zapisana przy wejściu (odświeżana, gdy wygasła). Gdy nie da się jej przywrócić (wygasła albo unieważniona),
+ * klucz zastępczy nie zostaje w kliencie — wylogowanie i ekran logowania (zamiast konta bez profilu). Brak sieci przy
+ * przywracaniu — tryb zostaje, błąd trafia do wywołującego („Spróbuj ponownie”).
  */
-export function exitTestMode(): Promise<void> {
+export function exitTestMode(): Promise<TestModeExitResult> {
   if (exiting) return exiting;
   const current = currentTestMode();
-  if (!current) return Promise.resolve();
+  if (!current) return Promise.resolve('restored');
   setTestModeSwitching(true);
-  exiting = (async () => {
+  exiting = (async (): Promise<TestModeExitResult> => {
+    let restored = false;
+    let retry = false;
     try {
+      await closeOnServer(current.token);
       await saveTestMode(null);
-      const { error } = await supabase.auth.setSession(current.admin);
-      closeOnServer(current.token);
-      if (error) {
+      const { data, error } = await supabase.auth.setSession(current.admin);
+      restored = !error && Boolean(data.session) && !isTestModeToken(data.session?.access_token);
+      retry = Boolean(error) && isAuthRetryableFetchError(error);
+    } catch {
+      restored = false;
+    }
+    try {
+      if (retry) {
+        // Bez połączenia — sesja administratora jest ważna, tylko nie dało się jej sprawdzić; tryb zostaje do ponownej próby.
+        await saveTestMode(current);
+        throw new Error('Brak połączenia — nie udało się wrócić do konta administratora. Spróbuj ponownie.');
+      }
+      if (!restored) {
         // Wylogowanie ma dotrzeć do aplikacji (ekran logowania) — już poza podmianą sesji.
         setTestModeSwitching(false);
+        await saveTestMode(null).catch(() => undefined);
         await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+        return 'signedOut';
       }
+      return 'restored';
     } finally {
       setTestModeSwitching(false);
       exiting = null;
@@ -250,3 +293,9 @@ export function exitTestMode(): Promise<void> {
   })();
   return exiting;
 }
+
+/** Komunikat po wyjściu z trybu (pasek, Ustawienia). */
+export const testModeExitText = (result: TestModeExitResult) =>
+  result === 'restored'
+    ? 'Zakończono tryb testowy — wróciłeś do swojego widoku.'
+    : 'Zakończono tryb testowy. Sesja administratora wygasła w tym czasie — zaloguj się ponownie.';

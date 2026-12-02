@@ -22,6 +22,8 @@ import AppKit
     @State private var busy = false
     @State private var problem = ""
     @State private var hoursEdited = false
+    /// Stawka wpisana ręcznie — podpowiedź z warunków wynagrodzenia jej nie nadpisuje.
+    @State private var rateEdited = false
     @State private var retryKey = ""
     @State private var retryID = ""
     @State private var voiding = false
@@ -118,7 +120,7 @@ import AppKit
         VStack(alignment: .leading, spacing: 12) {
             Text((preview.latest.map { "Kolejne rozliczenie obejmie okres po \(WorkTimeFormat.dateTime($0.until))." }
                   ?? "Pierwsze rozliczenie obejmie dotychczasowy raport do wskazanego momentu.")
-                 + " Kwota dotyczy wypłaty netto. Zapis zachowuje uzgodnienie w raporcie czasu pracy; przelew wykonujesz osobno.")
+                 + WorkTimePayCopy.note(preview.pay))
                 .font(.callout).foregroundStyle(.secondary)
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
                 GridRow {
@@ -138,13 +140,17 @@ import AppKit
                 }
                 GridRow {
                     Text("Stawka netto za godzinę (zł)")
-                    TextField("Stawka", text: $rate).frame(maxWidth: 160).labelsHidden()
+                    TextField("Stawka", text: Binding(get: { rate }, set: { value in
+                        guard value != rate else { return }
+                        rateEdited = true; rate = value
+                    })).frame(maxWidth: 160).labelsHidden()
                 }
             }
             Text((loading ? "Przeliczam raport…"
                   : "Raport od poprzedniego rozliczenia: \(WorkTimeFormat.hours(preview.minutes)) godz. (\(preview.entryCount) zakończonych wpisów).")
                  + " Liczbę godzin możesz uzgodnić ręcznie.")
                 .font(.callout).foregroundStyle(.secondary)
+            if let pay = preview.pay { payView(pay) }
             if preview.crossingCount > 0 {
                 Text("Wpis czasu trwa przez wybrany moment. Zakończ go lub wybierz moment pomiędzy wpisami.").font(.callout).foregroundStyle(workTimeOrange)
             }
@@ -159,7 +165,7 @@ import AppKit
             }
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Do wypłaty netto").font(.caption).foregroundStyle(.secondary)
+                    Text(preview.pay?.paymentMethod == "cash" ? "Do wypłaty netto — gotówką" : "Do wypłaty netto").font(.caption).foregroundStyle(.secondary)
                     Text(WorkTimeFormat.money(amount)).font(.title2.weight(.semibold)).foregroundStyle(theme.accent)
                 }
                 Spacer()
@@ -181,6 +187,45 @@ import AppKit
         .padding(14)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
         .disabled(busy)
+    }
+
+    /// Godziny z ewidencji w podziale na miesiące × stawka miesiąca; kilka miesięcy — „Rozlicz do końca miesiąca” (jak w CRM).
+    private func payView(_ pay: WorkTimePay) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(WorkTimePayCopy.terms(pay)).font(.caption).foregroundStyle(.secondary)
+            if pay.months.isEmpty {
+                Text(WorkTimePayCopy.empty(pay)).font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(pay.months) { month in
+                HStack {
+                    Text(WorkTimePayCopy.month(month, pay: pay))
+                    Spacer()
+                    Text(WorkTimeFormat.money(month.amount)).fontWeight(.semibold)
+                }
+                .font(.callout.monospacedDigit())
+            }
+            if pay.multiMonth {
+                Text("Okres obejmuje kilka miesięcy z różną stawką — podpowiedziana stawka to średnia. Dokładnie: rozlicz każdy miesiąc osobno.")
+                    .font(.caption).foregroundStyle(workTimeOrange).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    ForEach(pay.months.dropLast()) { month in
+                        if let end = MeetingDates.parse(month.lastMoment), end <= Date() {
+                            Button("Rozlicz do końca: \(month.label)") {
+                                hoursEdited = false; rateEdited = false
+                                until = Date(timeIntervalSince1970: floor(end.timeIntervalSince1970))
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+            if pay.rateBasis == "gross" {
+                Text("Warunki wynagrodzenia są w kwocie brutto — wpisz stawkę netto do wypłaty.").font(.caption).foregroundStyle(workTimeOrange)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func history(_ preview: WorkTimeSettlementPreview) -> some View {
@@ -217,7 +262,10 @@ import AppKit
             guard mine == sequence else { return }
             preview = next
             if !hoursEdited { hours = WorkTimeFormat.hours(next.minutes) }
-            if rate.isEmpty, let latest = next.latest { rate = WorkTimeFormat.number(latest.rate) }
+            // Stawka z warunków wynagrodzenia (netto): stawka godzinowa albo pensja ÷ wymiar godzin miesiąca; inaczej — z ostatniego rozliczenia.
+            if !rateEdited, let pay = next.pay, pay.rateBasis == "net", let suggested = pay.hourlyRate, suggested > 0 {
+                rate = WorkTimePayCopy.decimal(suggested)
+            } else if rate.isEmpty, let latest = next.latest { rate = WorkTimeFormat.number(latest.rate) }
         } catch {
             guard mine == sequence else { return }
             problem = store.failureText(error, "Nie udało się pobrać rozliczeń.")
@@ -243,7 +291,7 @@ import AppKit
         Task {
             do {
                 _ = try await state.withPending("Zapisywanie rozliczenia…") { try await store.post("settlementSave", body) }
-                retryKey = ""; retryID = ""; hoursEdited = false; expanded = false; notes = ""
+                retryKey = ""; retryID = ""; hoursEdited = false; rateEdited = false; expanded = false; notes = ""
                 state.succeed("Zapisano rozliczenie do \(WorkTimeFormat.dateTime(untilISO)): \(WorkTimeFormat.money(total)) netto.")
                 busy = false
                 await load()
@@ -273,6 +321,41 @@ import AppKit
                 busy = false
             }
         }
+    }
+}
+
+/// Teksty podpowiedzi wypłaty — składane interpolacją w osobnych funkcjach (bez długich łańcuchów „+” w widokach).
+enum WorkTimePayCopy {
+    static func decimal(_ value: Double) -> String { String(format: "%.2f", value).replacingOccurrences(of: ".", with: ",") }
+    static func note(_ pay: WorkTimePay?) -> String {
+        let how: String = pay?.paymentMethod == "cash" ? "wypłatę gotówką przekazujesz osobno" : "przelew wykonujesz osobno"
+        return " Kwota dotyczy wypłaty netto. Zapis zachowuje uzgodnienie w raporcie czasu pracy; \(how)."
+    }
+    static func terms(_ pay: WorkTimePay) -> String {
+        let basis: String = pay.rateBasis == "gross" ? "brutto" : "netto"
+        let cash: String = pay.paymentMethod == "cash" ? ", wypłata gotówką" : ""
+        if pay.mode == "monthly_hours" {
+            let salary: String = WorkTimeFormat.money(pay.monthlySalary ?? 0)
+            return "Warunki: \(salary) \(basis) / miesiąc ÷ wymiar godzin miesiąca × godziny z ewidencji\(cash)."
+        }
+        let rate: String = WorkTimeFormat.money(pay.hourlyRate ?? 0)
+        return "Warunki: stawka \(rate) / h \(basis)\(cash)."
+    }
+    static func empty(_ pay: WorkTimePay) -> String {
+        guard pay.mode == "monthly_hours" else { return "Brak nowych godzin w ewidencji." }
+        let salary: String = WorkTimeFormat.money(pay.monthlySalary ?? 0)
+        let norm: String = WorkTimeFormat.number(pay.untilNormHours)
+        let rate: String = WorkTimeFormat.money(pay.hourlyRate ?? 0)
+        return "Brak nowych godzin. Stawka w miesiącu \(pay.untilMonthLabel): \(salary) ÷ \(norm) h = \(rate) / h."
+    }
+    static func month(_ month: WorkTimePay.Month, pay: WorkTimePay) -> String {
+        let label: String = month.label.prefix(1).uppercased() + month.label.dropFirst()
+        let hours: String = WorkTimeFormat.number(month.hours)
+        let rate: String = WorkTimeFormat.money(month.hourlyRate)
+        guard pay.mode == "monthly_hours" else { return "\(label): \(hours) h × \(rate) / h" }
+        let salary: String = WorkTimeFormat.money(pay.monthlySalary ?? 0)
+        let norm: String = WorkTimeFormat.number(month.normHours)
+        return "\(label): \(hours) h × \(rate) / h (\(salary) ÷ \(norm) h)"
     }
 }
 

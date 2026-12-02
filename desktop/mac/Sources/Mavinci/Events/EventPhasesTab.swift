@@ -26,7 +26,6 @@ import AppKit
     @State private var deleting: PhasesTabData.Phase?
     @State private var rowHeight: CGFloat = 44
     @State private var applyingTravel = false
-    @State private var importingContract = false
     @AppStorage("mavinci.timeline.dayContext") private var showContext = true
 
     private var data: PhasesTabData? { store.tab(eventID, "phases", as: PhasesTabData.self) }
@@ -123,7 +122,6 @@ import AppKit
             EventPhasesFlowBar(store: store, eventID: eventID, data: data, conflicts: conflictIDs.count,
                                addPhase: { addOpen = true }, applyTravel: { Task { await applyTravel() } })
                 .padding(.horizontal, 16).padding(.bottom, 6)
-            contractBox(data, phases: phases)
             EventArrangementsBanner(store: store, eventID: eventID, area: .timeline).padding(.horizontal, 18).padding(.vertical, 6)
             if !issueGroups.isEmpty {
                 ScheduleIssuesBox(groups: issueGroups, onOpen: { openEvent($0) })
@@ -141,14 +139,24 @@ import AppKit
                     let scale = timelineScale(data, available: geometry.size.width)
                     let width = scale.width
                     ScrollView([.horizontal, .vertical]) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 8) {
                                 Text("FAZY GŁÓWNE").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                if let context, !context.events.isEmpty {
+                                    Text("Pod fazami: inne eventy tego dnia (\(context.events.count)) · tylko do odczytu")
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7).padding(.vertical, 1)
+                                        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [3, 2])) }
+                                        .help("Wyblakłe paski tuż pod fazami — inne eventy tego dnia ze wspólnymi ludźmi, autami albo tym samym miejscem")
+                                }
                                 Spacer()
                                 Label("Przeciągnij fazę, aby zmienić czas · krawędzie zmieniają długość · prawy klik — więcej", systemImage: "arrow.left.and.right")
                                     .font(.caption2).foregroundStyle(.tertiary)
                             }
                             .frame(width: width)
+                            .padding(.bottom, 8)
+                            // Jedna podziałka od osi do zasobów; inne eventy tego dnia tuż pod fazami.
+                            VStack(alignment: .leading, spacing: 0) {
                             TimelineAxis(scale: scale, zoom: zoom, eventStart: MeetingDates.parse(data.event.start), eventEnd: MeetingDates.parse(data.event.end))
                             PhaseLane(scale: scale, zoom: zoom, phases: phases.filter { showWarehouse || !$0.isWarehouse }, conflicts: conflictIDs,
                                       selected: selected?.id,
@@ -157,7 +165,7 @@ import AppKit
                                       onAssign: { assignFor = $0 }, onVehicle: { vehicleFor = $0 },
                                       onChange: { id, start, end in drafts[id] = (start, end) })
                             if let context, !context.events.isEmpty {
-                                ScheduleContextLanes(scale: scale, zoom: zoom, context: context,
+                                ScheduleContextLanes(scale: scale, context: context,
                                                      personName: { personName(data, $0) }, vehicleName: { vehicleName(data, $0) },
                                                      onOpen: { openEvent($0) })
                             }
@@ -170,6 +178,7 @@ import AppKit
                                     .pickerStyle(.segmented).labelsHidden().frame(width: 110)
                             }
                             .frame(width: width)
+                            .padding(.bottom, 6)
                             if let draft = resourceDraft {
                                 HStack(spacing: 8) {
                                     Text("Zmieniony czas przypisania: \(TimelineText.short(MeetingDates.iso(draft.start))) – \(TimelineText.short(MeetingDates.iso(draft.end)))")
@@ -177,12 +186,20 @@ import AppKit
                                     Button("Zapisz") { Task { await saveResourceDraft() } }.buttonStyle(.borderedProminent).controlSize(.small)
                                     Button("Odrzuć") { resourceDraft = nil; state.notice = "Zmiany odrzucone" }.controlSize(.small)
                                 }
+                                .padding(.bottom, 6)
                             }
                             ResourceLanes(scale: scale, zoom: zoom, rows: rows, rowHeight: rowHeight, draft: resourceDraft,
                                           onChange: { id, kind, start, end in resourceDraft = (id, kind, start, end) },
                                           onAlign: { bar, kind in Task { await align(bar, kind) } },
                                           onDelete: { bar, kind in Task { await removeBar(bar, kind) } },
                                           context: context, onOpenEvent: { openEvent($0) })
+                            }
+                            .background(alignment: .topLeading) {
+                                GeometryReader { box in TimelineGrid(scale: scale, zoom: zoom, height: box.size.height) }
+                            }
+                            .overlay(alignment: .topLeading) {
+                                GeometryReader { box in TimelineNowLine(scale: scale, height: box.size.height) }
+                            }
                         }
                         .padding(16)
                         // Przewijanie w dwóch osiach centruje mniejszą treść — oś czasu zawsze od lewego górnego rogu, bez pustego pasa nad fazami.
@@ -239,51 +256,6 @@ import AppKit
         let all = TimelineZoom.allCases
         guard let index = all.firstIndex(of: zoom) else { return }
         zoom = all[max(0, min(all.count - 1, index + delta))]
-    }
-
-    // MARK: Terminy do umowy (montaż, demontaż)
-    private static func normalize(_ name: String) -> String {
-        name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pl_PL"))
-            .replacingOccurrences(of: "ł", with: "l").trimmingCharacters(in: .whitespaces).lowercased()
-    }
-    private func contractBox(_ data: PhasesTabData, phases: [PhasesTabData.Phase]) -> some View {
-        let items: [(key: String, label: String, legacy: String?)] = [("montaz", "Montaż", data.event.plannedSetupAt), ("demontaz", "Demontaż", data.event.plannedTeardownAt)]
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("Terminy montażu i demontażu w umowie").font(.callout.weight(.medium))
-            Text("Umowa pobiera początek najwcześniejszej fazy danego rodzaju. Zmieniaj godziny na osi i zapisz Timeline; wcześniej wystawione dokumenty zachowują swoją treść.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 18) {
-                ForEach(items, id: \.key) { item in
-                    let phase = data.phases.sorted { $0.startDate < $1.startDate }.first { phase in
-                        [phase.typeName ?? "", phase.name].contains { name in
-                            let normalized = Self.normalize(name)
-                            return normalized == item.key || normalized.hasPrefix("\(item.key) ")
-                        }
-                    }
-                    let type = data.phaseTypes.first { Self.normalize($0.name) == item.key }
-                    HStack(spacing: 8) {
-                        if let phase {
-                            Text("\(item.label): \(TimelineText.full(phase.start))")
-                            Button("Edytuj fazę") { editing = phase }.buttonStyle(.link).linkCursor().font(.caption)
-                        } else if let legacy = item.legacy {
-                            Text("\(item.label): \(TimelineText.full(legacy)) — wcześniejszy termin umowy")
-                            if let type, let hours = type.durationHours {
-                                Button("Dodaj do Timeline (\(TimelineText.number(hours)) godz.)") { Task { await importContract(item.label, legacy, type, hours: hours, data: data) } }
-                                    .buttonStyle(.link).linkCursor().font(.caption).disabled(importingContract)
-                            } else {
-                                Button("Dodaj fazę") { addOpen = true }.buttonStyle(.link).linkCursor().font(.caption)
-                            }
-                        } else {
-                            Text("\(item.label): Brak fazy w Timeline")
-                            Button("Dodaj fazę") { addOpen = true }.buttonStyle(.link).linkCursor().font(.caption)
-                        }
-                    }
-                    .font(.callout)
-                }
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.025))
     }
 
     // MARK: Zasoby (`ResourceTimeline`)
@@ -401,23 +373,6 @@ import AppKit
             state.error = store.failureText(error, "Nie udało się zastosować czasów przejazdu.")
         }
     }
-    private func importContract(_ label: String, _ legacy: String, _ type: PhasesTabData.PhaseType, hours: Double, data: PhasesTabData) async {
-        guard !importingContract, let start = MeetingDates.parse(legacy), hours > 0 else {
-            state.error = "Uzupełnij poprawny termin i domyślny czas trwania fazy."
-            return
-        }
-        importingContract = true
-        defer { importingContract = false }
-        let order = (data.phases.compactMap(\.sequenceOrder).max() ?? 0) + 1
-        do {
-            try await store.mutate(eventID, table: "event_phases", action: "insert", data: [
-                "phase_type_id": .string(type.id), "name": .string(label), "start_time": .string(MeetingDates.iso(start)),
-                "end_time": .string(MeetingDates.iso(start.addingTimeInterval(hours * 3600))), "sequence_order": .number(max(0, order)),
-            ], reload: "phases", success: "Termin dodano do Timeline. Umowa korzysta teraz z początku tej fazy.")
-        } catch {
-            state.error = store.failureText(error, "Nie udało się przenieść terminu na Timeline.")
-        }
-    }
     private static func table(_ kind: TimelineResource.Kind) -> String {
         switch kind { case .employee: return "event_phase_assignments"; case .vehicle: return "event_phase_vehicles"; case .equipment: return "event_phase_equipment" }
     }
@@ -500,6 +455,7 @@ extension TimelineText {
 }
 
 /// Linie podziałki i „Teraz” pod paskami (pas faz, wiersze zasobów).
+/// Pionowa podziałka pod całym harmonogramem (`TimelineGridLayer` w CRM) — od osi przez fazy i inne eventy po zasoby.
 @MainActor struct TimelineGrid: View {
     let scale: TimelineScale
     let zoom: TimelineZoom
@@ -509,12 +465,31 @@ extension TimelineText {
             ForEach(scale.markers(zoom), id: \.self) { marker in
                 Rectangle().fill(Color.primary.opacity(0.06)).frame(width: 1, height: height).offset(x: scale.x(marker))
             }
-            let now = Date()
-            if now >= scale.start && now <= scale.end {
-                Rectangle().fill(Color.red.opacity(0.7)).frame(width: 2, height: height).offset(x: scale.x(now))
-            }
         }
         .frame(width: scale.width, height: height, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Linia „Teraz” nad paskami faz i zasobów, przez cały harmonogram (jak w CRM), odświeżana co minutę.
+@MainActor struct TimelineNowLine: View {
+    let scale: TimelineScale
+    let height: CGFloat
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            ZStack(alignment: .topLeading) {
+                if context.date >= scale.start && context.date <= scale.end {
+                    let x = scale.x(context.date)
+                    Rectangle().fill(Color.red.opacity(0.8)).frame(width: 2, height: height).offset(x: x)
+                    Text("Teraz").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .background(Color.red, in: RoundedRectangle(cornerRadius: 3))
+                        .fixedSize()
+                        .offset(x: x + 4, y: 8)
+                }
+            }
+            .frame(width: scale.width, height: height, alignment: .topLeading)
+        }
         .allowsHitTesting(false)
     }
 }
@@ -563,10 +538,9 @@ func timelineDragged(_ mode: TimelineDragMode, start: Date, end: Date, dx: CGFlo
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            TimelineGrid(scale: scale, zoom: zoom, height: 80)
             ForEach(Array(phases.enumerated()), id: \.element.id) { index, phase in bar(phase, index: index) }
         }
-        .frame(width: scale.width, height: 80, alignment: .topLeading)
+        .frame(width: scale.width, height: 68, alignment: .topLeading)
     }
 
     private func range(_ phase: PhasesTabData.Phase) -> (Date, Date) {
@@ -616,7 +590,7 @@ func timelineDragged(_ mode: TimelineDragMode, start: Date, end: Date, dx: CGFlo
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .shadow(color: .black.opacity(isSelected ? 0.35 : 0.15), radius: isSelected ? 6 : 2)
-        .offset(x: x, y: 10)
+        .offset(x: x, y: 4)
         .zIndex(isSelected || preview?.id == phase.id ? 30 : hovered == phase.id ? 20 : Double(10 + index))
         .onHover { hovered = $0 ? phase.id : (hovered == phase.id ? nil : hovered) }
         .gesture(drag(phase, .move))
@@ -707,15 +681,19 @@ private struct TimelineResizeHandle: View {
     }
 
     private func row(_ resource: TimelineResource) -> some View {
+        let extra: (items: [ScheduleRowContext.Item], issues: [ScheduleIssue])? = resource.kind == .equipment ? nil : context.map { contextRow(resource, $0) }
+        return VStack(alignment: .leading, spacing: 0) {
+            mainRow(resource, issues: extra?.issues ?? [])
+            // Zajęcia poza tym eventem i kolizje w dokładnych godzinach — wąski wiersz „↳” pod osobą albo autem.
+            if let extra, !extra.items.isEmpty {
+                ScheduleRowContext(scale: scale, items: extra.items, issues: extra.issues, onOpen: onOpenEvent)
+            }
+        }
+    }
+
+    private func mainRow(_ resource: TimelineResource, issues: [ScheduleIssue]) -> some View {
         ZStack(alignment: .topLeading) {
             Rectangle().fill(Color.primary.opacity(0.025)).frame(width: scale.width, height: rowHeight)
-            TimelineGrid(scale: scale, zoom: zoom, height: rowHeight)
-            if let context, resource.kind != .equipment {
-                let row = contextRow(resource, context)
-                if !row.items.isEmpty || !row.issues.isEmpty {
-                    ScheduleRowContext(scale: scale, items: row.items, issues: row.issues, rowHeight: rowHeight, onOpen: onOpenEvent)
-                }
-            }
             if resource.bars.isEmpty && resource.kind == .employee {
                 HStack(spacing: 8) {
                     EmployeeAvatarView(name: resource.name, url: resource.avatarUrl, crop: resource.avatar, size: min(28, rowHeight - 6))
@@ -733,6 +711,7 @@ private struct TimelineResizeHandle: View {
                 }
             }
             ForEach(resource.bars) { bar in barView(bar, resource) }
+            if !issues.isEmpty { ScheduleConflictMarks(scale: scale, issues: issues, rowHeight: rowHeight) }
         }
         .frame(width: scale.width, height: rowHeight, alignment: .topLeading)
     }

@@ -7,6 +7,7 @@ import EventStepsPanel from '@/components/crm/events/steps/EventStepsPanel';
 import EventKeyFactsCard from '@/components/crm/events/EventKeyFactsCard';
 import { RealizationPanel } from '@/components/crm/events/RealizationPanel';
 import WarehouseHandoffPanel from '@/components/crm/events/WarehouseHandoffPanel';
+import EventPreparationWizard from '@/components/crm/events/preparation/EventPreparationWizard';
 import {
   EVENT_TAB_LABELS,
   canViewEventArea,
@@ -65,6 +66,7 @@ import {
   Wallet,
   ShieldAlert,
   ClipboardCheck,
+  ListChecks,
 } from 'lucide-react';
 import * as Icons from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
@@ -486,6 +488,8 @@ export default function EventDetailPageClient({
 
   const [showAddChecklistModal, setShowAddChecklistModal] = useState(false);
   const [showEditEventModal, setShowEditEventModal] = useState(false);
+  // „Przygotowanie eventu” — kreator kroków obok „Karty imprezy” (panel z boku, niczego nie blokuje).
+  const [showPreparation, setShowPreparation] = useState(false);
   const [showCreateOfferModal, setShowCreateOfferModal] = useState(false);
 
   const [hoveredEmployee, setHoveredEmployee] = useState<string | null>(null);
@@ -873,6 +877,13 @@ export default function EventDetailPageClient({
         show: canPrintCard,
       },
       {
+        label: 'Przygotowanie',
+        onClick: () => setShowPreparation(true),
+        icon: <ListChecks className="h-4 w-4" />,
+        variant: 'default',
+        show: canEventManage || canPrintCard,
+      },
+      {
         label: 'Edytuj',
         onClick: () => setShowEditEventModal(true),
         icon: <Edit className="h-4 w-4" />,
@@ -894,7 +905,7 @@ export default function EventDetailPageClient({
         show: isAdmin,
       },
     ];
-  }, [setShowEditEventModal, handleDeleteEvent, handleDuplicateEvent, isAdmin, canEventManage, canPrintCard, eventId]);
+  }, [setShowEditEventModal, setShowPreparation, handleDeleteEvent, handleDuplicateEvent, isAdmin, canEventManage, canPrintCard, eventId]);
 
   const latestOffer = useMemo(() => {
     if (event?.financial_source === 'calculation') return null;
@@ -1860,6 +1871,15 @@ export default function EventDetailPageClient({
           onSent={handleOfferSent}
         />
       )}
+
+      <EventPreparationWizard
+        eventId={eventId}
+        open={showPreparation}
+        onClose={() => setShowPreparation(false)}
+        refreshToken={effectiveTab ?? ''}
+        canOpenTab={canOpenTab}
+        onOpenTab={navigateToTab}
+      />
     </div>
   );
 }

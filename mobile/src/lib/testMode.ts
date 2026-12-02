@@ -9,12 +9,21 @@ import { useEffect, useState } from 'react';
  * serwera i zmiany konta zablokowane. Natywne API (`/bridge/native/v1/*`) przyjmuje klucz zastępczy wprost (tylko odczyty).
  * Stan jest zapisany na telefonie (także sesja administratora do przywrócenia), więc tryb przetrwa ponowne uruchomienie
  * aplikacji; wyjście — pasek „Wyjdź z trybu” (`TestModeBanner`), Ustawienia albo „Wyloguj”.
+ * O tym, dokąd idzie zapytanie, decyduje sam klucz w zapytaniu (`isTestModeToken`), a nie stan w pamięci: klucz zastępczy
+ * zawsze przez serwer CRM, prawdziwy klucz (np. administratora przywracany przy wyjściu) zawsze prosto do Supabase — także
+ * w chwili podmiany sesji.
  * Bez importu klienta Supabase — importuje go `supabase.ts` (wejście i wyjście z trybu: `testModeApi.ts`).
  */
 
 const SUPABASE_URL = (process.env.EXPO_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
 export const TEST_MODE_CRM_URL = (process.env.EXPO_PUBLIC_CRM_URL || 'https://mavinci.pl').replace(/\/+$/, '');
 const STATE_KEY = 'mavinci.testMode.v1';
+/** Zapytania do bazy w trybie testowym — serwer CRM (`/bridge/test-mode/sb`). */
+export const TEST_MODE_PROXY = `${TEST_MODE_CRM_URL}/bridge/test-mode/sb`;
+
+/** Klucz zastępczy sesji testowej (`nagłówek.treść.mavinci-test`, `src/lib/testMode/shared.ts` w CRM) — nie jest podpisany. */
+export const isTestModeToken = (token: string | null | undefined): token is string =>
+  typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.mavinci-test$/.test(token);
 
 export type TestModeState = {
   /** Sesja testowa na serwerze CRM. */
@@ -106,16 +115,40 @@ export function useTestMode() {
   return { testMode: state, switching };
 }
 
+/** Klucz z nagłówka `Authorization: Bearer …` zapytania. */
+function bearerOf(input: RequestInfo | URL, init?: RequestInit): string | null {
+  try {
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    return /^Bearer\s+(\S+)$/i.exec(headers.get('authorization') || '')?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Klucz odświeżania z treści `/auth/v1/token` (biblioteka Supabase wysyła go w JSON, bez nagłówka z kluczem sesji). */
+function refreshTokenOf(init?: RequestInit): string | null {
+  const body = init?.body;
+  if (typeof body !== 'string' || body.length > 16_384) return null;
+  try {
+    const parsed = JSON.parse(body) as { refresh_token?: unknown } | null;
+    return typeof parsed?.refresh_token === 'string' ? parsed.refresh_token : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * `fetch` klienta Supabase: w trybie testowym zapytania do Supabase idą do serwera CRM (`/bridge/test-mode/sb`), który
- * podstawia klucz oglądanej osoby. Poza trybem — bez zmian. Zapytania do innych adresów (serwer CRM, pliki) — bez zmian.
+ * `fetch` klienta Supabase: zapytanie z kluczem zastępczym (tryb testowy) idzie do serwera CRM (`/bridge/test-mode/sb`), który
+ * podstawia klucz oglądanej osoby. Prawdziwy klucz — prosto do Supabase. Zapytania do innych adresów (serwer CRM, pliki
+ * publiczne) — bez zmian. Decyduje klucz w samym zapytaniu, więc podmiana sesji przy wejściu i wyjściu nie wysyła prawdziwego
+ * klucza na serwer trybu ani klucza zastępczego do Supabase.
  */
 export const testModeFetch: typeof fetch = async (input, init) => {
-  await loadTestMode();
-  const current = state;
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  if (!current || !SUPABASE_URL || !url.startsWith(`${SUPABASE_URL}/`)) return fetch(input, init);
-  const target = `${current.proxy}${url.slice(SUPABASE_URL.length)}`;
+  if (!SUPABASE_URL || !url.startsWith(`${SUPABASE_URL}/`)) return fetch(input, init);
+  const viaTestMode = isTestModeToken(bearerOf(input, init)) || isTestModeToken(refreshTokenOf(init));
+  if (!viaTestMode) return fetch(input, init);
+  const target = `${state?.proxy || TEST_MODE_PROXY}${url.slice(SUPABASE_URL.length)}`;
   if (typeof input === 'string' || input instanceof URL) return fetch(target, init);
   return fetch(new Request(target, input), init);
 };

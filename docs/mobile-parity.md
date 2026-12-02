@@ -2496,3 +2496,101 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac — Harmonogram:** to samo — pole „Inne eventy tego dnia” w pasku, tory pod fazami, paski w wierszach osób i aut, kolizje i przejazdy, lista nad osią; kliknięcie otwiera kartę eventu na Harmonogramie. Dane w zakładce `phases` (`dayContext`, serwer `eventTabs.ts`).
 - **Mobile — Timeline:** przełącznik „Inne eventy (N)” obok widoków (zapamiętany na urządzeniu); karta „Ten sam dzień w innych eventach” z kolizjami i przejazdami; w widoku „Fazy” lista innych eventów tego dnia; na „Osi czasu” tory pod fazami i paski w wierszach osób i aut. Dotknięcie otwiera event (Timeline).
 - Bez migracji funkcji nie ma — CRM, Mac i telefon pokazują harmonogram jak dotąd.
+
+### CRM: harmonogram — jedna podziałka od osi do zasobów, fazy tuż pod osią, inne eventy tuż pod fazami (u313)
+
+- **CRM — Harmonogram:**
+  - Pionowa podziałka i linia „Teraz” biegną bez przerw od osi czasu przez fazy, inne eventy tego dnia aż do zasobów (jedna warstwa `TimelineGridLayer` zamiast osobnych linii w każdej sekcji).
+  - Paski faz przylegają do osi (bez pustego pasa pod podziałką); mniejsze odstępy między fazami, separatorem i zasobami.
+  - „Inne eventy tego dnia” bez osobnego nagłówka i wiersza z opisem: niski tor na każdy event tuż pod fazami. Tło toru to cały termin eventu, na nim jego fazy z nazwą eventu, fazą i godzinami; pinezka — to samo miejsce; miejsce, wspólni ludzie i auta w podpowiedzi. Przy nagłówku „Fazy główne” plakietka z liczbą innych eventów.
+- Mac i telefon — ten sam układ w kolejnym kroku.
+
+### CRM: harmonogram bez okienka „Terminy montażu i demontażu w umowie” (u314)
+
+- **CRM — Harmonogram:** usunięte okienko z terminami montażu i demontażu do umowy. Umowa i tak bierze początek najwcześniejszej fazy Montaż / Demontaż z Timeline, a fazy zmienia się na osi. Przenoszenie dawnych terminów z umowy na Timeline zniknęło razem z okienkiem — żaden event nie ma już takich terminów bez faz.
+- Mac — to samo okienko zniknie razem z układem harmonogramu (kolejny krok).
+
+### Sprzęt z oferty nie dubluje sprzętu dodanego ręcznie (u315, migracja)
+
+- **Baza (`20261210110000_offer_equipment_no_duplicates.sql`):** sprzęt dodany ręcznie do eventu (ten sam sprzęt albo zestaw, bez wynajmu zewnętrznego) pokrywa tyle samo z oferty.
+  - Akceptacja oferty z rezerwacją (`reserve_selected_equipment` — CRM, Mac, telefon) i zapis sprzętu oferty do eventu (`sync_offer_equipment_to_event` — kreatory) dopisują tylko brakującą różnicę. Gdy ręczna pozycja wystarcza, oferta nie dopisuje nic — w checkliście nie ma już tej samej pozycji w „Dodane bezpośrednio” i „Z oferty / importu”.
+  - Najpierw pokrywany jest sprzęt rezerwowany, potem zaakceptowane braki. Sprzęt dodany ręcznie zostaje bez zmian.
+  - Okno „Zarezerwuj sprzęt” nie liczy pokrytej części jako zajętej (koniec z „0 dostępne” dla sprzętu, który już jest w evencie); nowe pole `in_event_qty`.
+  - Jednorazowo: w trwających i przyszłych eventach bez wydanej checklisty pozycje zaakceptowanych ofert dublujące sprzęt dodany ręcznie są zmniejszane albo usuwane (bez pozycji z zaznaczeniami checklisty). Eventy minione bez zmian.
+  - Stara wersja `reserve_selected_equipment` bez pakietu (bez sprawdzania uprawnień, nieużywana) — bez dostępu z aplikacji.
+- **CRM — okno „Zarezerwuj sprzęt”:** przy pozycji „W evencie już N szt. (dodane ręcznie) — oferta nie doda drugiej pozycji / dopisze tylko X szt.”.
+- Mac i telefon: ta sama reguła w bazie; podpowiedź w oknie rezerwacji — razem z kolejnym krokiem.
+
+### CRM: „Przygotowanie eventu” — kreator kroków obok „Karty imprezy” (u316, migracja)
+
+- **Baza (`20261210120000_event_preparation.sql`):** `get_event_preparation(event)` — stan przygotowania w jednym miejscu: fazy (montaż, realizacja, demontaż, dojazd i powrót, nakładanie się), sprzęt (pozycje z oferty i ręczne, braki, wynajem zewnętrzny, przekazanie i przyjęcie w magazynie), stanowiska z zaakceptowanej oferty (obsada produktów, wariant z własną obsadą — jak kalkulacje) i kierownik realizacji, zespół (odpowiedzi, osoby bez godzin w fazach), logistyka (auta, kierowcy, auta poza fazami), wysyłka harmonogramu (odbiorcy, ostatnia wysyłka, zmiany po niej) i czasy ludzi i aut do sprawdzenia kolizji. Tylko dla osób, które widzą event.
+- **Wspólne zasady (`src/lib/CRM/events/eventPreparation.ts`):** 6 kroków w kolejności przygotowania — ramy czasowe → sprzęt → stanowiska i kierownik → ludzie → logistyka → kontrola i wysyłka. Każdy ma stan (gotowe / do uwagi / do zrobienia / nie dotyczy), podsumowanie, fakty i zakładkę, w której się to ustala. Kontrola korzysta z kolizji z innymi eventami tego dnia (`scheduleContext.ts`).
+- **CRM — karta eventu:** przycisk „Przygotowanie” obok „Karty imprezy” (osoby z edycją eventu i kierownicy realizacji) otwiera panel z boku: lista kroków z rozwijanymi szczegółami, „Otwórz: Harmonogram / Sprzęt / Zespół / Logistyka”, „Po co ten krok?”, „Wstecz / Dalej”, licznik „N/M gotowe”. Kreator niczego nie blokuje — każdy krok można otworzyć w dowolnej chwili, panel zostaje przy przełączaniu zakładek i odświeża stan po zmianach w eventie.
+- Mac i telefon — ten sam kreator w kolejnym kroku (ta sama funkcja w bazie i te same zasady).
+
+### Harmonogram: czytelne kolizje — wiersz „poza eventem” pod osobą, dokładne godziny kolizji, „możliwa kolizja” (u317)
+
+- **Wspólne zasady (`scheduleContext.ts`, CRM = mobile):** kolizja ma dokładne odcinki (`ranges`) — tylko części godzin w tym evencie, które nachodzą na zajęcie, bez przerw między nimi (wcześniej jeden pas od pierwszej do ostatniej godziny). Nowe `severity`: `conflict` (godziny w fazie innego eventu, spotkanie, nieobecność, auto), `possible` (osoba w zespole innego eventu bez godzin w jego fazach — „Możliwa kolizja … ustal godziny”), `travel`.
+- **CRM — Harmonogram, zasoby:**
+  - Zajęcia poza tym eventem nie leżą już pod paskami osoby: pod jej wierszem jest wąski wiersz „↳” z nazwą innego eventu i godzinami (przerywany — w zespole bez godzin, w paski — event bez dostępu). Kliknięcie otwiera event.
+  - Kolizje zaznaczone dokładnie w godzinach: w wierszu „↳” czerwone odcinki z „Kolizja”, pomarańczowe „Sprawdź godziny” (możliwa kolizja) i „N min na przejazd”; w wierszu osoby cienka linia pod kolidującymi godzinami. Bez kreskowania całego wiersza.
+  - Lista nad osią: kolizje, „do sprawdzenia” i przejazdy osobno (czerwona tylko przy pewnych kolizjach).
+- **CRM — Przygotowanie eventu:** krok „Kontrola i wysyłka” liczy możliwe kolizje osobno (pomarańczowe).
+- Mac i telefon — ten sam układ w kolejnym kroku (telefon już korzysta ze wspólnych zasad).
+
+### Zestawy w zestawach — etap 1: model i dostępność w bazie (u318, migracja)
+
+- **Baza (`20261210130000_nested_equipment_kits.sql`):** zestaw może zawierać inne zestawy (`equipment_kit_items.child_kit_id`) obok sprzętu i kabli, na najwyżej 5 poziomach.
+  - Zarezerwowanie zestawu zabiera jego zestawy (w ilościach z zestawu) i cały sprzęt w nich — bez pomijania i bez liczenia dwa razy.
+  - `equipment_kit_tree` (zestawy w zestawie z krotnością) i `equipment_kit_leaf_items` (zestaw rozłożony do sprzętu i kabli; bez zagnieżdżeń = dotychczasowa lista składników).
+  - Magazyn: zestaw nie może zawierać siebie ani zestawu, w którym już jest; zestaw będący częścią innych nie może mieć mniej sztuk, niż wymagają zestawy nadrzędne, ani zostać wyłączony.
+  - Rezerwacje: liczba zestawów sprawdzana także dla zestawów w zestawie (rezerwacje zestawów nadrzędnych zabierają ich sztuki), sprzęt — z rozłożenia. Okno „Zarezerwuj sprzęt” liczy zestaw z wolnych zestawów w nim i wolnego sprzętu.
+- Aplikacje bez zmian w tym etapie — żaden zestaw nie zawiera jeszcze zestawów. Kolejne etapy: kreator zestawów w magazynie, produkty, oferty, eventy i checklisty, wynajem, Mac, telefon.
+
+### Mac: harmonogram jak w CRM (jedna podziałka, inne eventy pod fazami, czytelne kolizje), „Przygotowanie eventu”, „W evencie już” (u319)
+
+- **Mac — Harmonogram (`EventPhasesTab`, `EventScheduleContext.swift`):**
+  - Jedna podziałka i linia „Teraz” od osi do zasobów (bez przerw między sekcjami); fazy tuż pod osią.
+  - „Inne eventy tego dnia” bez nagłówka: niski tor na każdy event tuż pod fazami — tło to cały termin eventu, na nim fazy z nazwą eventu, fazą i godzinami, pinezka — to samo miejsce, szczegóły w podpowiedzi. Przy „FAZY GŁÓWNE” plakietka z liczbą innych eventów.
+  - Zajęcia poza eventem w wąskim wierszu „↳” pod osobą albo autem; kolizje w dokładnych godzinach: czerwone „Kolizja”, pomarańczowe „Sprawdź godziny” (w zespole innego eventu bez godzin) i „N min na przejazd”; w wierszu osoby cienka linia pod kolidującymi godzinami. Lista nad osią rozróżnia kolizje, „do sprawdzenia” i przejazdy.
+  - Usunięte okienko „Terminy montażu i demontażu w umowie” (umowa bierze terminy z faz).
+- **Mac — karta eventu:** przycisk „Przygotowanie” w pasku (osoby z edycją eventu i kierownicy realizacji) — te same 6 kroków co w CRM, „Otwórz: …” przełącza zakładkę, „Wstecz / Dalej”, „Po co ten krok?”. Kroki liczy serwer (zakładka `preparation`, `src/lib/native/eventPreparation.ts`) wspólnymi zasadami; CRM korzysta z tego samego `preparationIssues`.
+- **Mac — „Zarezerwuj sprzęt”:** przy pozycji „W evencie już N szt. (dodane ręcznie) — oferta nie doda drugiej pozycji / dopisze tylko X szt.” (`inEvent` z serwera).
+
+### Telefon: oś czasu jak w CRM i na Macu (jedna podziałka, inne eventy pod fazami, wiersz „↳” z kolizjami), „Przygotowanie eventu” (u320)
+
+- **Telefon — Timeline, „Oś czasu” (`PhaseTimelineBoard`):**
+  - Jedna podziałka i linia „Teraz” od osi przez fazy i inne eventy po zasoby (bez przerw między sekcjami); fazy tuż pod osią.
+  - „Inne eventy tego dnia” bez osobnego nagłówka: niskie tory tuż pod fazami (przerywane tło — cały termin innego eventu, na nim jego fazy); nad osią plakietka „Pod fazami: inne eventy tego dnia (N) · tylko do odczytu”.
+  - Zajęcia osób i aut poza eventem w wąskim wierszu „↳” pod osobą albo autem (z opisem); kolizje w dokładnych godzinach: czerwone „Kolizja”, pomarańczowe „Sprawdź godziny” (w zespole innego eventu bez godzin) i „N min na przejazd”; w wierszu osoby cienka linia pod kolidującymi godzinami.
+- **Telefon — lista „Ten sam dzień w innych eventach” (`DayContextCard`):** kolory jak w CRM — kolizje na czerwono, „do sprawdzenia” i przejazdy na pomarańczowo.
+- **Telefon — „Przygotowanie eventu” (`EventPreparationButton`):** w „Krokach realizacji” obok „Karty imprezy” (osoby z edycją eventu i kierownicy realizacji) oraz w pulpicie realizacji — te same 6 kroków co w CRM i na Macu, „Otwórz: …” przełącza zakładkę (Timeline, Sprzęt, Zespół, Flota / Logistyka), „Wstecz / Dalej”, „Po co ten krok?”. Kroki liczy wspólny `mobile/src/lib/eventPreparation.ts` (kopia CRM, para w `check-shared-copies`).
+
+### Uprawnienia: Michał — tylko zakupy, bez wartości finansowych eventów (u321)
+
+- **Baza (`20261210140000_michal_purchases_only.sql`):** z konta Michała zdjęte „Wartości finansowe eventów (budżet, koszty)” (`finances_view`) i pozostałe uprawnienia finansowe / handlowe; zostaje „Zakupy — własne wydatki” (`finances_purchases`). W eventach (CRM, Mac, telefon — ta sama reguła `get_event_access`) nie widzi już „Finanse” (budżet, przychód), „Rozliczenie eventu”, dokumentów handlowych ani zakładki „Podsumowanie”. Zakupy i przypinanie wydatków do eventów działają bez zmian.
+
+### Tryb testowy: logowanie po zakończonej sesji testowej (przeglądarka) i powrót do administratora w telefonie (u322)
+
+- **Przeglądarka:**
+  - Strona logowania najpierw kończy pozostawiony tryb testowy (`POST /bridge/test-mode/exit` z `{ ifActive: true }`) i przeładowuje się — dotąd ciasteczka trybu po sesji zakończonej na innym urządzeniu kierowały logowanie przez serwer trybu („Sesja testowa nie istnieje albo została zakończona”).
+  - Pasek trybu sam wychodzi z trybu, gdy sesja skończyła się gdzie indziej (`GET /bridge/test-mode/status` przy powrocie do karty i co minutę).
+  - Baza (`20261210150000_test_mode_restore_after_replace.sql`): zastąpiona sesja zachowuje na dobę zaszyfrowaną kopię sesji administratora — wyjście z trybu w tamtej przeglądarce wraca do administratora.
+- **Telefon (`mobile/src/lib/testMode.ts`, `testModeApi.ts`, `AuthContext.tsx`):**
+  - Zapytania kieruje sam klucz: klucz zastępczy zawsze przez serwer CRM, prawdziwy zawsze do Supabase.
+  - Wyjście: najpierw koniec sesji na serwerze, potem przywrócenie i sprawdzenie sesji administratora; gdy się nie da — ekran logowania z komunikatem (zamiast konta „Użytkownik” bez profilu); bez sieci — tryb zostaje, „Spróbuj ponownie”.
+  - Pozostały klucz zastępczy bez trybu — wylogowanie lokalne.
+- **Mac:** bez zmian (sesję administratora trzyma aplikacja; zakończenie zastąpionej sesji — jak dotąd).
+
+### Telefon: podgląd PDF — „Zamknij” pod paskiem stanu (u323)
+
+- **Telefon (`mobile/src/components/PdfPreviewModal.tsx`):** wspólny podgląd PDF na cały ekran dla załączników w komunikatorze, checklisty, agendy i karty weselnej. Pasek z tytułem i „X” zaczyna się pod paskiem stanu i wycięciem ekranu (bezpieczne marginesy), przycisk ma pole dotyku 44 × 44 pt — dotąd „X” trafiał pod godzinę i baterię i nie dało się zamknąć podglądu. Podgląd zdjęcia z checklisty: „X” też pod paskiem stanu.
+- CRM i Mac bez zmian (okna podglądu PDF mają własne paski).
+
+### Wynagrodzenie: kwota miesięczna rozliczana godzinowo (np. gotówka), podpowiedź wypłaty z ewidencji czasu (u324)
+
+- **Baza (`20261210160000_monthly_pay_by_hours.sql`):** `employee_compensation.monthly_payout` (`fixed` — stała pensja, `hours` — kwota ÷ wymiar godzin miesiąca × godziny z ewidencji); `save_employee_compensation` zapisuje go (brak w danych — bez zmiany); `get_employee_time_settlement_preview` zwraca `pay` — godziny od poprzedniego rozliczenia w podziale na miesiące, stawka każdego miesiąca (pensja ÷ `month_norm_hours` albo stawka godzinowa) i kwota.
+- **CRM — „Wynagrodzenie i koszt pracy”:** „Sposób naliczania” → „Kwota miesięczna rozliczana godzinowo”; pod formularzem stawka bieżącego miesiąca (kwota ÷ wymiar godzin z `working_time_norm`).
+- **CRM — Ewidencja godzin → „Rozlicz pracownika”:** stawka podpowiadana z warunków (netto), rozpisanie godzin × stawka na miesiące, przy kilku miesiącach „Rozlicz do końca: <miesiąc>”, „Do wypłaty netto — gotówką” przy wypłacie gotówką.
+- **Mac:** to samo w „Umowy i rozliczenia” (`EmployeePersonnelView`, miesiąc i wymiar z serwera `teamPersonnel.ts`) i w „Rozliczeniu czasu pracy” (`TimeCards`, podpowiedź `pay` z `timeTracking.ts`).
+- **Telefon:** bez zmian — nie ma edycji wynagrodzenia ani rozliczania czasu pracy.

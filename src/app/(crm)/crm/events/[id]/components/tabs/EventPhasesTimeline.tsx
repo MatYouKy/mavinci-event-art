@@ -33,6 +33,7 @@ import { PhaseResourcesPanel } from './PhaseResourcesPanel';
 import { ResourceTimeline } from './ResourceTimeline';
 import { PhaseAssignmentsLoader, PhaseAssignmentsData } from './PhaseAssignmentsLoader';
 import { ScheduleContextLanes, ScheduleIssuesPanel } from './ScheduleContextParts';
+import { TimelineGridLayer } from './TimelineGridLayer';
 import { useScheduleContext } from './useScheduleContext';
 import {
   contextRange,
@@ -59,6 +60,7 @@ interface EventPhasesTimelineProps {
   eventId: string;
   eventStartDate: string;
   eventEndDate: string;
+  /** Dawne terminy z umowy — umowa bierze teraz montaż i demontaż z faz Timeline (bez osobnego okienka). */
   initialPlannedSetupAt?: string | null;
   initialPlannedTeardownAt?: string | null;
   onContractScheduleSaved?: (schedule: {
@@ -87,8 +89,6 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
   eventId,
   eventStartDate,
   eventEndDate,
-  initialPlannedSetupAt,
-  initialPlannedTeardownAt,
 }) => {
   const dispatch = useAppDispatch();
   const { data: phases = [], isLoading } = useGetEventPhasesQuery(eventId, {
@@ -134,38 +134,6 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
   >({});
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [phaseAssignments, setPhaseAssignments] = useState<PhaseAssignmentsData[]>([]);
-  const [importingContractPhase, setImportingContractPhase] = useState(false);
-  const importContractPhaseLock = useRef(false);
-  const normalizeContractPhase = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-  const contractSchedule = [
-    { key: 'montaz', label: 'Montaż', legacy: initialPlannedSetupAt },
-    { key: 'demontaz', label: 'Demontaż', legacy: initialPlannedTeardownAt },
-  ].map(item => ({
-    ...item,
-    phase: [...phases].sort((a,b)=>Date.parse(a.start_time)-Date.parse(b.start_time)).find(phase =>
-      [phase.phase_type?.name || '', phase.name].some(name => {
-        const normalized = normalizeContractPhase(name);
-        return normalized === item.key || normalized.startsWith(`${item.key} `);
-      })),
-    type: phaseTypes.find(type=>normalizeContractPhase(type.name) === item.key),
-  }));
-  const importContractPhase = async (item: typeof contractSchedule[number]) => {
-    if (importContractPhaseLock.current || !item.type || !item.legacy) return;
-    const start = new Date(item.legacy);
-    const hours = Number(item.type.default_duration_hours);
-    if (!Number.isFinite(start.getTime()) || !Number.isFinite(hours) || hours <= 0) {
-      showSnackbar('Uzupełnij poprawny termin i domyślny czas trwania fazy.', 'error'); return;
-    }
-    importContractPhaseLock.current = true; setImportingContractPhase(true);
-    try {
-      await createPhase({event_id:eventId,phase_type_id:item.type.id,name:item.label,
-        start_time:start.toISOString(),end_time:new Date(start.getTime()+hours*3600000).toISOString(),
-        sequence_order:Math.max(0,...phases.map(phase=>phase.sequence_order))+1}).unwrap();
-      showSnackbar('Termin dodano do Timeline. Umowa korzysta teraz z początku tej fazy.', 'success');
-    } catch (error: any) {
-      showSnackbar(error?.message || 'Nie udało się przenieść terminu na Timeline.', 'error');
-    } finally { importContractPhaseLock.current = false; setImportingContractPhase(false); }
-  };
 
   // A logistics save can change phase times, not only vehicle assignments.
   useEffect(() => {
@@ -862,19 +830,6 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
         </div>
       </div>
 
-      <div className="border-b border-white/5 bg-white/[0.025] px-4 py-3">
-        <p className="text-sm font-medium text-[#e5e4e2]">Terminy montażu i demontażu w umowie</p>
-        <p className="mt-1 text-xs text-[#e5e4e2]/60">Umowa pobiera początek najwcześniejszej fazy danego rodzaju. Zmieniaj godziny na osi i zapisz Timeline; wcześniej wystawione dokumenty zachowują swoją treść.</p>
-        <div className="mt-3 flex flex-wrap gap-4">
-          {contractSchedule.map(item => <div key={item.key} className="flex flex-wrap items-center gap-2 text-sm text-[#e5e4e2]">
-            <span>{item.label}: {item.phase ? new Date(item.phase.start_time).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'}) : item.legacy ? `${new Date(item.legacy).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'})} — wcześniejszy termin umowy` : 'Brak fazy w Timeline'}</span>
-            {item.phase ? <button type="button" onClick={()=>{setSelectedPhase(item.phase!);setShowEditModal(true);}} className="text-xs text-[#d3bb73]">Edytuj fazę</button>
-              : item.legacy && item.type ? <button type="button" disabled={importingContractPhase || isLoading} onClick={()=>void importContractPhase(item)} className="text-xs text-[#d3bb73] disabled:opacity-40">Dodaj do Timeline ({item.type.default_duration_hours} godz.)</button>
-              : <button type="button" onClick={()=>setShowAddModal(true)} className="text-xs text-[#d3bb73]">Dodaj fazę</button>}
-          </div>)}
-        </div>
-      </div>
-
       {showContext && <ScheduleIssuesPanel groups={scheduleIssueGroups} />}
 
       {/* Timeline View */}
@@ -918,17 +873,30 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
               }}
             >
               {/* Main Phase Timeline */}
-              <div className="mb-6">
-                <div className="mb-2 flex items-center justify-between gap-4 px-6">
+              <div className="mb-2 flex items-center justify-between gap-4 px-6 pt-4">
+                <div className="flex items-center gap-3">
                   <h3 className="text-sm font-semibold uppercase tracking-wide text-[#e5e4e2]/70">
                     Fazy Główne
                   </h3>
-                  <span className="flex items-center gap-1.5 text-[11px] text-[#e5e4e2]/40">
-                    <MoveHorizontal className="h-3.5 w-3.5" />
-                    Przeciągnij tło, aby przesunąć widok · przeciągnij fazę, aby zmienić czas ·
-                    prawy klik edytuje
-                  </span>
+                  {showContext && scheduleContext.events.length > 0 && (
+                    <span
+                      className="rounded-full border border-dashed border-[#e5e4e2]/20 px-2 py-0.5 text-[11px] text-[#e5e4e2]/50"
+                      title="Wyblakłe paski tuż pod fazami — inne eventy tego dnia ze wspólnymi ludźmi, autami albo tym samym miejscem"
+                    >
+                      Pod fazami: inne eventy tego dnia ({scheduleContext.events.length}) · tylko do odczytu
+                    </span>
+                  )}
                 </div>
+                <span className="flex items-center gap-1.5 text-[11px] text-[#e5e4e2]/40">
+                  <MoveHorizontal className="h-3.5 w-3.5" />
+                  Przeciągnij tło, aby przesunąć widok · przeciągnij fazę, aby zmienić czas ·
+                  prawy klik edytuje
+                </span>
+              </div>
+
+              {/* Jedna podziałka od osi do zasobów; inne eventy tego dnia tuż pod fazami. */}
+              <div className="relative">
+                <TimelineGridLayer timelineBounds={timelineBounds} zoomLevel={zoomLevel} />
                 <PhaseTimelineView
                   phases={visiblePhases}
                   timelineBounds={timelineBounds}
@@ -943,38 +911,38 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
                   eventStartDate={eventStartDate}
                   eventEndDate={eventEndDate}
                 />
-              </div>
 
-              {showContext && (
-                <ScheduleContextLanes
-                  context={scheduleContext}
-                  timelineBounds={timelineBounds}
-                  personName={contextPersonName}
-                  vehicleName={contextVehicleName}
-                />
-              )}
+                {showContext && (
+                  <ScheduleContextLanes
+                    context={scheduleContext}
+                    timelineBounds={timelineBounds}
+                    personName={contextPersonName}
+                    vehicleName={contextVehicleName}
+                  />
+                )}
 
-              {/* Separator between main phases and resources */}
-              <div className="mx-6 my-6 border-t-2 border-[#d3bb73]/30"></div>
+                {/* Separator between main phases and resources */}
+                <div className="relative mx-6 my-3 border-t-2 border-[#d3bb73]/30"></div>
 
-              {/* Resource Timeline */}
-              <div className="mb-2 px-6">
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-[#e5e4e2]/70">
-                  Zasoby Eventu
-                </h3>
-              </div>
-              <div className="mt-2">
-                <ResourceTimeline
-                  eventId={eventId}
-                  phases={displayPhases}
-                  phaseAssignments={phaseAssignments}
-                  timelineBounds={timelineBounds}
-                  zoomLevel={zoomLevel}
-                  employees={employees}
-                  vehicles={eventVehicles}
-                  equipment={eventEquipment}
-                  scheduleContext={showContext ? scheduleContext : null}
-                />
+                {/* Resource Timeline */}
+                <div className="relative mb-2 px-6">
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-[#e5e4e2]/70">
+                    Zasoby Eventu
+                  </h3>
+                </div>
+                <div className="relative mt-2">
+                  <ResourceTimeline
+                    eventId={eventId}
+                    phases={displayPhases}
+                    phaseAssignments={phaseAssignments}
+                    timelineBounds={timelineBounds}
+                    zoomLevel={zoomLevel}
+                    employees={employees}
+                    vehicles={eventVehicles}
+                    equipment={eventEquipment}
+                    scheduleContext={showContext ? scheduleContext : null}
+                  />
+                </div>
               </div>
             </div>
           </div>

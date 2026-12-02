@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Modal, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 
 import { colors, spacing } from '../../../theme';
@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../../navigation/RootNavigator';
-import { WebView } from 'react-native-webview';
+import PdfPreviewModal from '../../PdfPreviewModal';
 
 export interface AgendaItem {
   id: string;
@@ -166,28 +166,7 @@ export function AgendaTab({ agenda }: { agenda: AgendaData | null }) {
         )}
       </View>
 
-      <Modal visible={!!pdfUrl} animationType="slide" onRequestClose={() => setPdfUrl(null)}>
-        <View style={styles.pdfModal}>
-          <View style={styles.pdfHeader}>
-            <Text style={styles.pdfTitle}>Agenda PDF</Text>
-
-            <TouchableOpacity onPress={() => setPdfUrl(null)}>
-              <Feather name="x" size={26} color={colors.text.primary} />
-            </TouchableOpacity>
-          </View>
-
-          {pdfUrl && (
-            <WebView
-              source={{
-                uri: pdfUrl,
-              }}
-              style={styles.pdfViewer}
-              originWhitelist={['*']}
-              startInLoadingState
-            />
-          )}
-        </View>
-      </Modal>
+      <PdfPreviewModal url={pdfUrl} title="Agenda PDF" onClose={() => setPdfUrl(null)} originWhitelist={['*']} />
     </>
   );
 }
@@ -287,31 +266,4 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   pdfButtonText: { flex: 1, fontSize: 13, fontWeight: '600', color: colors.primary.gold },
-  pdfModal: {
-    flex: 1,
-    backgroundColor: colors.background.primary,
-  },
-
-  pdfHeader: {
-    height: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    backgroundColor: colors.background.secondary,
-  },
-
-  pdfTitle: {
-
-    fontFamily: 'MBFAtom',
-    textTransform: 'uppercase',
-    fontSize: 16,
-    fontWeight: '400',
-    color: colors.text.primary,
-  },
-
-  pdfViewer: {
-    flex: 1,
-    width: Dimensions.get('window').width,
-  },
 });

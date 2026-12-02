@@ -4,7 +4,7 @@ import { Session } from '@supabase/supabase-js';
 import { removeSyncedCrmContactsFromDevice } from '../services/crmContactSync';
 import { useForegroundEffect } from '../hooks/useForegroundEffect';
 import { disableFilesProvider, ensureFilesProvider, reloadWidgets, signalFilesProvider } from '../lib/filesProvider';
-import { currentTestMode, testModeSwitching } from '../lib/testMode';
+import { currentTestMode, isTestModeToken, loadTestMode, testModeSwitching } from '../lib/testMode';
 import { exitTestMode } from '../lib/testModeApi';
 
 interface AuthContextType {
@@ -17,6 +17,15 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+/** Sesja z kluczem zastępczym, a tryb testowy się nie toczy — wylogowanie lokalne (sesji administratora już nie ma na telefonie). */
+async function dropStaleTestSession() {
+  await loadTestMode();
+  if (currentTestMode() || testModeSwitching()) return;
+  const { data } = await supabase.auth.getSession();
+  if (!isTestModeToken(data.session?.access_token) || currentTestMode() || testModeSwitching()) return;
+  await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -42,8 +51,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (signingOutRef.current) return;
       // Tryb testowy („widok jako”, `src/lib/testMode.ts`): sesja oglądanej osoby wygasła albo została zakończona — wraca
       // sesja administratora; w trakcie podmiany sesji bez chwilowego „wylogowania”.
-      if (event === 'SIGNED_OUT' && currentTestMode() && !testModeSwitching()) { void exitTestMode(); return; }
+      if (event === 'SIGNED_OUT' && currentTestMode() && !testModeSwitching()) { void exitTestMode().catch(() => undefined); return; }
       if (!nextSession && testModeSwitching()) return;
+      // Klucz zastępczy trybu testowego bez trwającego trybu (np. aplikacja zamknięta w trakcie wyjścia z trybu) — konto bez
+      // profilu („Użytkownik”). Wylogowanie lokalne → ekran logowania. Poza blokadą biblioteki (callback działa w jej trakcie).
+      if (nextSession && isTestModeToken(nextSession.access_token)) setTimeout(() => { void dropStaleTestSession(); }, 0);
       setSession(nextSession);
       setSessionReady(true);
     });
@@ -243,7 +255,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     // Tryb testowy: „Wyloguj” kończy tryb i przywraca sesję administratora (jak w CRM i na Macu).
-    if (currentTestMode()) { await exitTestMode(); return; }
+    if (currentTestMode()) {
+      // Brak sieci — tryb zostaje (pasek „Wyjdź z trybu” pozwala spróbować ponownie).
+      await exitTestMode().catch(() => undefined);
+      return;
+    }
     if (signingOutRef.current) return;
     signingOutRef.current = true;
     setSigningOut(true);

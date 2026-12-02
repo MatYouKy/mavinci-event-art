@@ -42,6 +42,11 @@ z „Zarządzaniem pracownikami” bez roli administratora zmienia cudzy profil)
 - **CRM:** karta **„Wynagrodzenie i koszt pracy”** (pensja miesięczna albo stawka godzinowa, porównanie kosztu UoP / zlecenia
   i dywidendy) przeniesiona z „Przeglądu” do tej zakładki, nad rejestr umów; edycja sekcją („Edytuj / Zapisz”).
   Pensję można też zapisać z podsumowania eventu („Zapisz jako wynagrodzenie w karcie pracownika” — `docs/event-settlement-costs.md`).
+- **Kwota miesięczna rozliczana godzinowo** (CRM i Mac, migracja `20261210160000_monthly_pay_by_hours.sql`): „Sposób naliczania” →
+  „Kwota miesięczna rozliczana godzinowo” (`employee_compensation.monthly_payout = 'hours'`), np. 6000 zł netto gotówką — stawka
+  miesiąca = kwota ÷ wymiar godzin (`working_time_norm`: dni robocze × 8 h bez świąt), wypłata = godziny z ewidencji × stawka.
+  Ewidencja godzin → „Rozlicz pracownika” podpowiada stawkę i kwotę za każdy miesiąc (`get_employee_time_settlement_preview` → `pay`),
+  przy kilku miesiącach — „Rozlicz do końca: <miesiąc>”. Koszt pracy w podsumowaniu eventu bez zmian (pensja ÷ wymiar godzin).
 - **Mac (nowe, bez przekierowania do CRM):** `EmployeePersonnelView`
   - „Wynagrodzenie i koszt pracy” — podgląd, edycja sekcji, porównanie dla godzin w miesiącu (liczy serwer `compensationComparison`,
     także dla niezapisanego formularza), skróty „Ewidencja godzin” i (administrator) „Wspólne parametry kosztów”;

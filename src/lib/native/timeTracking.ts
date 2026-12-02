@@ -321,11 +321,29 @@ export async function settlementPreview(ctx: NativeContext, employeeId: string, 
     reportMinutes: Number(row.report_minutes) || 0, createdAt: row.created_at || null, notes: text(row.notes),
     voidedAt: row.voided_at || null, voidReason: text(row.void_reason),
   } : null;
+  // Podpowiedź z warunków wynagrodzenia (`private.employee_time_pay_suggestion`): stawka godzinowa albo pensja ÷ wymiar godzin.
+  const payRow = preview.pay && typeof preview.pay === 'object' ? (preview.pay as Row) : null;
+  const pay = payRow ? {
+    mode: payRow.mode === 'monthly_hours' ? 'monthly_hours' : 'hourly',
+    rateBasis: payRow.rate_basis === 'gross' ? 'gross' : 'net',
+    paymentMethod: payRow.payment_method === 'cash' ? 'cash' : 'bank',
+    monthlySalary: payRow.monthly_salary == null ? null : Number(payRow.monthly_salary) || 0,
+    hourlyRate: payRow.hourly_rate == null ? null : Number(payRow.hourly_rate) || 0,
+    hours: Number(payRow.hours) || 0,
+    amount: payRow.amount == null ? null : Number(payRow.amount) || 0,
+    multiMonth: payRow.multi_month === true,
+    untilMonthLabel: text(payRow.until_month_label),
+    untilNormHours: Number(payRow.until_norm_hours) || 0,
+    months: ((Array.isArray(payRow.months) ? payRow.months : []) as Row[]).map((month) => ({
+      month: text(month.month), label: text(month.label), normHours: Number(month.norm_hours) || 0, hourlyRate: Number(month.hourly_rate) || 0,
+      hours: Number(month.hours) || 0, amount: Number(month.amount) || 0, lastMoment: text(month.last_moment),
+    })),
+  } : null;
   return {
     canManage: preview.can_manage === true, latest: settlement(preview.latest || null), latestChanged: preview.latest_changed === true,
     history: ((Array.isArray(preview.history) ? preview.history : []) as Row[]).map((row) => settlement(row)!),
     minutes: Number(preview.minutes) || 0, entryCount: Number(preview.entry_count) || 0, crossingCount: Number(preview.crossing_count) || 0,
-    signature: text(preview.signature),
+    signature: text(preview.signature), pay,
   };
 }
 

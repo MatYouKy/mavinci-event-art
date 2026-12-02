@@ -237,6 +237,34 @@ struct WorkTimeSettlementPreview: Decodable, Hashable {
     var entryCount: Int
     var crossingCount: Int
     var signature: String
+    /// Podpowiedź z warunków wynagrodzenia (brak — bez warunków z kwotą albo starszy serwer).
+    var pay: WorkTimePay?
+}
+
+/// Podpowiedź wypłaty z warunków wynagrodzenia (`private.employee_time_pay_suggestion`): godziny z ewidencji w podziale na miesiące
+/// × stawka miesiąca — stawka godzinowa albo pensja ÷ wymiar godzin miesiąca.
+struct WorkTimePay: Decodable, Hashable {
+    struct Month: Decodable, Hashable, Identifiable {
+        var month: String
+        var label: String
+        var normHours: Double
+        var hourlyRate: Double
+        var hours: Double
+        var amount: Double
+        var lastMoment: String
+        var id: String { month }
+    }
+    var mode: String
+    var rateBasis: String
+    var paymentMethod: String
+    var monthlySalary: Double?
+    var hourlyRate: Double?
+    var hours: Double
+    var amount: Double?
+    var multiMonth: Bool
+    var untilMonthLabel: String
+    var untilNormHours: Double
+    var months: [Month]
 }
 
 /// Umowa pracownika do rozliczenia czasu (bez szkiców).

@@ -352,6 +352,11 @@ import AppKit
         ToolbarItemGroup(placement: .primaryAction) {
             if store.loading.contains(eventID) { ProgressView().controlSize(.small).help("Odświeżanie karty") }
             if cached != nil {
+                // „Przygotowanie eventu” — kreator kroków (te same co w CRM), obok wydruków.
+                if flags?.canEventManage == true || cached?.page.canPrintCard == true || cached?.page.kind == "realization" {
+                    EventPreparationButton(store: store, eventID: eventID, tabs: Set((flags?.tabs ?? []).map(\.id)), openTab: { id in tab = id })
+                        .environment(\.crmTheme, theme)
+                }
                 // Szuflada wydruków: karta imprezy na żądanie i dokumenty wygenerowane w wydarzeniu (według zakresu pracownika).
                 Button { printsShown.toggle() } label: { Label("Drukuj", systemImage: "printer") }
                     .help("Wydruki: karta imprezy, oferty, kalkulacje, umowy, agenda, checklisty sprzętu (⌥⌘P)")
