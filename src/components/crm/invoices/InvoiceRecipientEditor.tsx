@@ -9,7 +9,7 @@ import {
 } from '@/lib/invoices/ksefRecipient';
 import type { FA3RecipientRole } from '@/lib/ksef/generateFA3XML';
 
-type OrganizationOption = { id: string; name: string; nip: string | null; city: string | null };
+type OrganizationOption = { id: string; name: string; alias?: string | null; nip: string | null; city: string | null };
 
 const inputClass = 'mt-1 w-full rounded-lg border border-[#d3bb73]/15 bg-black/20 px-3 py-2 text-sm text-[#e5e4e2] placeholder:text-[#e5e4e2]/35 focus:outline-none focus:border-[#d3bb73]/40 disabled:opacity-65';
 
@@ -42,7 +42,7 @@ export default function InvoiceRecipientEditor({ value, onChange, disabled = fal
     let active = true;
     void (async () => {
       const { data, error: readError } = await supabase.from('organizations')
-        .select('id,name,nip,city').order('name');
+        .select('id,name,alias,nip,city').order('name');
       if (!active) return;
       if (readError) setError('Nie udało się wczytać organizacji. Możesz wprowadzić dane odbiorcy ręcznie.');
       else setOrganizations((data || []) as OrganizationOption[]);
@@ -111,7 +111,7 @@ export default function InvoiceRecipientEditor({ value, onChange, disabled = fal
   ];
   const query = search.trim().toLocaleLowerCase('pl-PL');
   const visibleOrganizations = organizations.filter((organization) => !query || organization.id === value.organizationId
-    || [organization.name, organization.nip, organization.city].some((part) => part?.toLocaleLowerCase('pl-PL').includes(query)));
+    || [organization.name, organization.alias, organization.nip, organization.city].some((part) => part?.toLocaleLowerCase('pl-PL').includes(query)));
 
   return (
     <section className="rounded-xl bg-[#d3bb73]/5 p-4 text-sm">
@@ -148,7 +148,7 @@ export default function InvoiceRecipientEditor({ value, onChange, disabled = fal
                 <option value="">Wybierz odbiorcę</option>
                 {value.organizationId && !organizations.some((organization) => organization.id === value.organizationId)
                   && <option value={value.organizationId}>{value.data.name || 'Odbiorca przypisany do dokumentu'}</option>}
-                {visibleOrganizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name}{organization.city ? ` · ${organization.city}` : ''}{organization.nip ? ` · ${organization.nip}` : ''}</option>)}
+                {visibleOrganizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name}{organization.alias && organization.alias !== organization.name ? ` (${organization.alias})` : ''}{organization.city ? ` · ${organization.city}` : ''}{organization.nip ? ` · ${organization.nip}` : ''}</option>)}
               </select>
             </label>
           </div>

@@ -11,7 +11,7 @@ import {
   sendWorkspaceEmail, workspaceEmailPreview, workspaceEmailSetup,
   type MailRef, type WorkspaceAttachment, type WorkspaceCorrespondence, type WorkspaceEmailSetup, type WorkspaceMail, type WorkspaceMailHit,
 } from '../../lib/inquiryWorkspace';
-import { navigateToEmailMessage, openInCrmWeb } from '../../navigation/navigationRef';
+import { navigateToEmailMessage } from '../../navigation/navigationRef';
 import RecipientInput from '../RecipientInput';
 import { Chip, DateTimeField, Label, Segmented, SelectField, Sheet, SmallButton, kit } from './InquiryKit';
 
@@ -25,10 +25,9 @@ import { Chip, DateTimeField, Label, Segmented, SelectField, Sheet, SmallButton,
 
 type Run = <T>(label: string, action: () => Promise<T>, success?: string) => Promise<T | null>;
 
-/** Wiadomość: odebrana — w aplikacji (Wiadomości), wysłana — w CRM (pełny podgląd z załącznikami). */
+/** Wiadomość odebrana i wysłana — w aplikacji (Wiadomości: treść, załączniki, odpowiedź, przekazanie). */
 export function openMail(message: MailRef) {
-  if (message.type === 'received') navigateToEmailMessage(message.id);
-  else openInCrmWeb(`/crm/messages/${message.id}?type=sent`);
+  navigateToEmailMessage(message.id, message.type);
 }
 
 const mailDate = (value: string | null | undefined) => formatInquiryFull(value);

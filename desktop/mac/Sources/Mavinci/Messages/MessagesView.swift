@@ -74,6 +74,10 @@ struct MessageActions {
     let browser: (MessageItem) -> Void
     /// „Kopiuj adres e-mail” — nadawca odebranej wiadomości, odbiorcy wysłanej i wersji roboczej.
     let copyAddress: (MessageItem) -> Void
+    /// Opiekun zapytania (dymek przy awatarze): komunikator z tą osobą i jej karta w nowej karcie okna.
+    let chat: (String) -> Void
+    let profile: (String) -> Void
+    let currentEmployeeID: String?
 }
 
 /// Adresy e-mail wiadomości do skopiowania (z „Imię <adres>”, list odbiorców i formularzy).
@@ -153,7 +157,17 @@ enum MessageAddresses {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
                 state.succeed(addresses.count > 1 ? "Skopiowano adresy e-mail: \(text)" : "Skopiowano adres e-mail: \(text)")
-            }
+            },
+            chat: { id in state.openChat(employeeID: id) },
+            profile: { id in
+                // Karta pracownika w nowej karcie okna (ekran Zespołu); bez Zespołu w menu — CRM w przeglądarce.
+                if state.navigation.flatMap(\.flattened).contains(where: { $0.href == "/crm/employees" }) {
+                    state.openInWindow(.employee(id), asTab: true, using: openWindow)
+                } else {
+                    state.openCRM("/crm/employees/\(id)")
+                }
+            },
+            currentEmployeeID: state.employee?.id
         )
     }
 }
@@ -314,6 +328,39 @@ enum MessageAddresses {
 @MainActor struct MessageListPane: View {
     @ObservedObject var store: MessagesStore
     let actions: MessageActions
+    /// Ręcznie rozwinięte / zwinięte wątki; domyślnie zwinięty, chyba że zaznaczona jest odpowiedź z wątku.
+    @State private var threadOpen: [String: Bool] = [:]
+
+    /// Wiersz listy: osobna wiadomość, wiadomość na górze wątku albo odpowiedź pod nią (jak w Thunderbirdzie).
+    private enum Row: Identifiable {
+        case single(MessageItem)
+        case root(MessageItem, MailThread)
+        case reply(MessageItem, last: Bool)
+        var message: MessageItem {
+            switch self { case .single(let m), .root(let m, _), .reply(let m, _): return m }
+        }
+        var id: String { message.key }
+    }
+    private func isOpen(_ thread: MailThread) -> Bool {
+        threadOpen[thread.id] ?? thread.replies.contains { $0.key == store.selectedKey }
+    }
+    private func toggle(_ thread: MailThread) {
+        let open = isOpen(thread)
+        threadOpen[thread.id] = !open
+        // Zwinięcie wątku z zaznaczoną odpowiedzią zaznacza wiadomość na górze wątku (jak Thunderbird).
+        if open, thread.replies.contains(where: { $0.key == store.selectedKey }) { store.select(thread.root.key) }
+    }
+    private func rows(_ threads: [MailThread]) -> [Row] {
+        threads.flatMap { thread -> [Row] in
+            guard !thread.replies.isEmpty else { return [.single(thread.root)] }
+            var rows: [Row] = [.root(thread.root, thread)]
+            if isOpen(thread) {
+                rows += thread.replies.enumerated().map { Row.reply($0.element, last: $0.offset == thread.replies.count - 1) }
+            }
+            return rows
+        }
+    }
+
     var body: some View {
         let visible = store.visibleItems
         VStack(spacing: 0) {
@@ -331,9 +378,26 @@ enum MessageAddresses {
                 ContentUnavailableView("Brak wiadomości", systemImage: "tray").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(selection: Binding(get: { store.selectedKey }, set: { store.select($0) })) {
-                    ForEach(visible, id: \.key) { message in
-                        MessageRow(message: message, store: store, actions: actions).tag(message.key)
-                            .listRowBackground(UnreadRowBackground(unread: !message.isRead))
+                    ForEach(rows(store.visibleThreads)) { row in
+                        let message = row.message
+                        Group {
+                            switch row {
+                            case .single:
+                                MessageRow(message: message, store: store, actions: actions)
+                            case .root(_, let thread):
+                                VStack(alignment: .leading, spacing: 2) {
+                                    MessageRow(message: message, store: store, actions: actions)
+                                    ThreadToggle(thread: thread, open: isOpen(thread)) { toggle(thread) }
+                                }
+                            case .reply(_, let last):
+                                HStack(spacing: 0) {
+                                    ThreadConnector(last: last)
+                                    MessageRow(message: message, store: store, actions: actions)
+                                }
+                            }
+                        }
+                        .tag(message.key)
+                        .listRowBackground(UnreadRowBackground(unread: !message.isRead))
                     }
                     Text("Koniec listy wiadomości").font(.caption2).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(6)
                 }
@@ -374,16 +438,18 @@ enum MessageAddresses {
                 }
                 Text(message.counterpart).font(.callout.weight(unread ? .semibold : .regular)).lineLimit(1)
                     .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.72))
+                // Opiekun zapytania z lejka przy nadawcy / adresacie (jak w CRM); po najechaniu — imię, wiadomość, profil.
+                if let actions, let sales = message.sales, sales.hasInquiry {
+                    InquiryOwnerAvatars(sales: sales, actions: actions)
+                }
                 if message.isStarred { Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow) }
                 Spacer(minLength: 4)
                 Text(MailDates.list(message.date)).font(.caption2.weight(unread ? .semibold : .regular)).monospacedDigit()
                     .foregroundStyle(unread ? theme.accent : Color.secondary)
                     .help(MailDates.medium(message.date))
                 if let store, let actions {
-                    Menu {
+                    MoreMenu {
                         MessageMenuItems(store: store, message: message, actions: actions)
-                    } label: {
-                        Image(systemName: "ellipsis").font(.caption.weight(.semibold))
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -413,6 +479,135 @@ enum MessageAddresses {
     }
     private var typeColor: Color {
         switch message.type { case "contact_form": return .blue; case "sent": return .green; case "received": return .purple; case "draft": return .yellow; default: return .gray }
+    }
+}
+
+/// Opiekunowie zapytań przy nadawcy / adresacie: małe awatary (bez opiekuna — puste kółko), dymek po najechaniu.
+@MainActor struct InquiryOwnerAvatars: View {
+    let sales: SalesContext
+    let actions: MessageActions
+    @Environment(\.crmTheme) private var theme
+    var body: some View {
+        let owners = sales.owners
+        if owners.isEmpty {
+            Circle().strokeBorder(theme.accent.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                .frame(width: 15, height: 15)
+                .help("Zapytanie bez opiekuna")
+                .accessibilityLabel("Zapytanie bez opiekuna")
+        } else {
+            HStack(spacing: -5) {
+                ForEach(owners, id: \.id) { owner in OwnerAvatarPopover(owner: owner, actions: actions) }
+            }
+        }
+    }
+}
+
+/// Awatar opiekuna z dymkiem (jak `MessageOwnerAvatars` w CRM): imię i nazwisko, „Napisz wiadomość” (komunikator)
+/// i „Profil” (karta pracownika w nowej karcie). Dymek otwiera najechanie (z krótką zwłoką) albo kliknięcie i zostaje otwarty,
+/// dopóki kursor jest nad awatarem albo nad dymkiem.
+@MainActor struct OwnerAvatarPopover: View {
+    let owner: SalesInquiry
+    let actions: MessageActions
+    @State private var shown = false
+    @State private var overAvatar = false
+    @State private var overCard = false
+    private var name: String { owner.ownerName ?? "Przypisany pracownik" }
+    var body: some View {
+        EmployeeAvatarView(name: name, url: owner.ownerAvatarUrl, crop: owner.ownerCrop, size: 16)
+            .contentShape(Circle())
+            .onHover { inside in overAvatar = inside; refresh(delay: inside ? 350 : 300) }
+            .onTapGesture { shown = true }
+            .accessibilityLabel("Opiekun: \(name)")
+            .popover(isPresented: $shown, arrowEdge: .bottom) {
+                card.onHover { inside in overCard = inside; refresh(delay: 300) }
+            }
+    }
+    private func refresh(delay milliseconds: Int) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            let over = overAvatar || overCard
+            if over != shown { shown = over }
+        }
+    }
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                EmployeeAvatarView(name: name, url: owner.ownerAvatarUrl, crop: owner.ownerCrop, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.headline).lineLimit(1)
+                    Text("Opiekun zapytania").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let id = owner.ownerId {
+                HStack(spacing: 8) {
+                    if id != actions.currentEmployeeID {
+                        Button {
+                            shown = false
+                            actions.chat(id)
+                        } label: { Label("Napisz wiadomość", systemImage: "bubble.left") }
+                    }
+                    Button {
+                        shown = false
+                        actions.profile(id)
+                    } label: { Label("Profil", systemImage: "arrow.up.forward.square") }
+                    .help("Karta pracownika w nowej karcie")
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(minWidth: 230, alignment: .leading)
+    }
+}
+
+/// „N odpowiedzi ⌄” pod wiadomością na górze wątku — rozwija i zwija odpowiedzi (jak w Thunderbirdzie).
+struct ThreadToggle: View {
+    let thread: MailThread
+    let open: Bool
+    let action: () -> Void
+    @Environment(\.crmTheme) private var theme
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 9))
+                Text(MailThreads.repliesLabel(thread.replies.count))
+                if !open && thread.unreadReplies > 0 {
+                    Text("· \(MailThreads.unreadLabel(thread.unreadReplies))").fontWeight(.semibold).foregroundStyle(theme.accent)
+                }
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4).padding(.vertical, 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(open ? "Zwiń wątek" : "Rozwiń wątek")
+        .accessibilityLabel(open ? "Zwiń wątek" : "Rozwiń wątek")
+        .padding(.bottom, 2)
+    }
+}
+
+/// Linia wątku przy odpowiedzi: przerywana pionowa kreska i kółko (ostatnia odpowiedź — kreska do połowy).
+struct ThreadConnector: View {
+    let last: Bool
+    @Environment(\.crmTheme) private var theme
+    var body: some View {
+        GeometryReader { geometry in
+            let x = geometry.size.width / 2, middle = geometry.size.height / 2
+            Path { path in
+                path.move(to: CGPoint(x: x, y: -6))
+                path.addLine(to: CGPoint(x: x, y: last ? middle : geometry.size.height + 6))
+            }
+            .stroke(theme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            Circle().fill(.background)
+                .overlay(Circle().strokeBorder(theme.accent.opacity(0.75), lineWidth: 1))
+                .frame(width: 7, height: 7)
+                .position(x: x, y: middle)
+        }
+        .frame(width: 20)
+        .accessibilityHidden(true)
     }
 }
 

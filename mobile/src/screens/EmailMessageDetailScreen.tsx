@@ -1,197 +1,151 @@
-import MessageInquiryBadge from '../components/MessageInquiryBadge';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  ActivityIndicator,
-  TouchableOpacity,
-  Linking,
-  Platform,
-  Alert,
-} from 'react-native';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { getBlobUtil } from '../lib/nativeBlobUtil';
 import { decode } from 'base64-arraybuffer';
 import { attachmentPreview, matchesPreviewBytes } from '../lib/attachmentPreview';
-import { readMessageSalesContext, hasMessageInquiry, canClaimMessageInquiry, messageInquirySaveFeedback, salesAiLabel, type MessageSalesContext } from '../lib/messageSalesContext';
-import { navigateToInquiry } from '../navigation/navigationRef';
+import { hasMessageInquiry, canClaimMessageInquiry, messageInquirySaveFeedback, salesAiLabel, salesStageLabel } from '../lib/messageSalesContext';
+import { navigateToInquiry, openInCrmWeb } from '../navigation/navigationRef';
 import { Feather } from '@expo/vector-icons';
-import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { RouteProp, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RootStackParamList } from '../navigation/RootNavigator';
 import { supabase } from '../lib/supabase';
 import { colors, spacing, typography, borderRadius } from '../theme';
 import { useAuth } from '../contexts/AuthContext';
+import MailBody from '../components/Mail/MailBody';
+import { AssignSheet, InquiryLinkSheet, MailMenu, TaskSheet, type MenuAction, type MenuDetail } from '../components/Mail/MailSheets';
+import { NoticeScope, useNotice } from '../components/Inquiries/InquiryKit';
+import {
+  canReplyMail, canTrashMail, loadMailInfo, mailAttachments, mailDetail, mailSizeLabel, markMailRead, ownsMailbox, senderName, toggleMailStar,
+  trashMail, type MailAttachment, type MailDetail, type MailInfo,
+} from '../lib/mailApi';
+import { mailAddresses } from '../lib/mailThreads';
+
+/*
+ * Wiadomość e-mail (odebrana albo wysłana) — najpierw „kto i co”: temat, nadawca (wysłana — adresat) z godziną, a zaraz pod nim
+ * treść HTML (`MailBody`). Szczegóły (pełny adres, Do, DW, skrzynka, pełna data) — po rozwinięciu strzałką przy nadawcy.
+ * Załączniki pod treścią (podgląd i pobranie; odebrane pobierane z serwera pocztowego przy pierwszym otwarciu). Na dole:
+ * Odpowiedz, Odpowiedz wszystkim, Przekaż i „Więcej” — tam też przypisanie i zapytanie z lejka (informacja, „Dodaj do zapytań
+ * i przypisz mnie”, „Otwórz zapytanie”), przeczytana / nieprzeczytana, gwiazdka, przypisanie pracownika, zadanie, powiązanie
+ * z zapytaniem, kopiowanie adresu, CRM w przeglądarce, kosz (także na serwerze pocztowym). Otwarcie oznacza wiadomość jako
+ * przeczytaną tylko we własnej lub przypisanej skrzynce (jak w CRM).
+ */
 
 type EmailDetailRoute = RouteProp<RootStackParamList, 'EmailMessageDetail'>;
 
-interface EmailMessage {
-  id: string;
-  from_address: string;
-  to_address: string;
-  subject: string | null;
-  body_text: string | null;
-  body_html: string | null;
-  received_date: string;
-  is_read: boolean;
-  email_account_id: string;
-  has_attachments: boolean | null;
-  deleted_at: string | null;
-}
-
-interface Attachment {
-  id: string;
-  content_type: string | null;
-  filename: string;
-  size_bytes: number | null;
-  storage_path: string;
-}
-
-function htmlToText(value: string | null) {
+const fullDate = (value: string | null | undefined) => {
   if (!value) return '';
-  return value
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<\/div>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\n[ \t]+/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('pl-PL', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
+/** Data przy nadawcy: dziś — godzina, wcześniej — dzień i miesiąc z godziną. */
+const shortDate = (value: string | null | undefined) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const time = date.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  if (date.toDateString() === new Date().toDateString()) return time;
+  return `${date.toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })}, ${time}`;
+};
+
+/** Inicjały osoby do znaczka: „Mariusz Jegliński” → „MJ”, „biuro@firma.pl” → „B”. */
+const personInitials = (value: string) => {
+  const words = (value || '').split('@')[0].split(/[\s\-_.,"]+/).filter(Boolean);
+  return words.slice(0, 2).map((word) => word.charAt(0)).join('').toLocaleUpperCase('pl-PL') || '@';
+};
 
 export default function EmailMessageDetailScreen() {
   const route = useRoute<EmailDetailRoute>();
   const navigation = useNavigation<any>();
-  const [sales, setSales] = useState<MessageSalesContext>();
-  const [addingInquiry, setAddingInquiry] = useState(false);
-  const inquiryLock = useRef(false);
-  const [message, setMessage] = useState<EmailMessage | null>(null);
+  const insets = useSafeAreaInsets();
+  const { employee } = useAuth();
+  const notice = useNotice();
+  const messageId = route.params.messageId;
+  const type = route.params.type ?? 'received';
+
+  const [info, setInfo] = useState<MailInfo | null>(null);
+  const [message, setMessage] = useState<MailDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [mailboxName, setMailboxName] = useState<string | null>(null);
-  const { employee } = useAuth();
-  const [canTrash, setCanTrash] = useState(false);
-  const [moving, setMoving] = useState(false);
-  const movingRef = useRef(false);
+  const [attachments, setAttachments] = useState<MailAttachment[]>([]);
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+  const [attachmentsProblem, setAttachmentsProblem] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Szczegóły nagłówka (Do, DW, skrzynka, pełna data) — po rozwinięciu.
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [sheet, setSheet] = useState<null | 'assign' | 'task' | 'link'>(null);
+  const [addingInquiry, setAddingInquiry] = useState(false);
+  const inquiryLock = useRef(false);
   const attachmentBusy = useRef(false);
   const [openingAttachment, setOpeningAttachment] = useState<string | null>(null);
   const attachmentGeneration = useRef(0);
   const previewFiles = useRef(new Set<string>());
+  const loadedOnce = useRef(false);
+
   useEffect(() => () => {
     attachmentGeneration.current++;
     const blobUtil = getBlobUtil();
     if (blobUtil) for (const path of previewFiles.current) void blobUtil.fs.unlink(path).catch(() => undefined);
     previewFiles.current.clear();
-  }, [route.params.messageId]);
-  const changeTrash = () => {
-    if (!message || !canTrash || movingRef.current) return;
-    const restore = Boolean(message.deleted_at);
-    Alert.alert(restore ? 'Przywróć wiadomość' : 'Przenieś do kosza',
-      'Zmiana będzie widoczna także na serwerze pocztowym i w Thunderbirdzie.', [
-        { text: 'Anuluj', style: 'cancel' },
-        { text: restore ? 'Przywróć' : 'Przenieś do kosza', style: restore ? 'default' : 'destructive', onPress: async () => {
-          if (movingRef.current) return;
-          movingRef.current = true; setMoving(true);
-          try {
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session) throw new Error('Zaloguj się ponownie.');
-            const response = await fetch('https://mavinci.pl/bridge/messages/trash', {
-              method: 'POST', headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ id: message.id, type: 'received', action: restore ? 'restore' : 'trash' }),
-            });
-            const result = await response.json().catch(() => null);
-            if (!response.ok || !result?.ok) throw new Error(result?.error || 'Nie potwierdzono zmiany. Ponów tę samą czynność.');
-            navigation.goBack();
-          } catch (error) { Alert.alert('Nie udało się potwierdzić zmiany', error instanceof Error ? error.message : 'Spróbuj ponownie.'); }
-          finally { movingRef.current = false; setMoving(false); }
-        } },
-      ]);
-  };
+  }, [messageId]);
 
-  const fetchMessage = useCallback(async () => {
-    setLoading(true);
+  useLayoutEffect(() => {
+    navigation.setOptions({ title: (type === 'sent' ? 'Wiadomość wysłana' : 'Wiadomość e-mail').toLocaleUpperCase('pl-PL') });
+  }, [navigation, type]);
+
+  const loadAttachments = useCallback(async (detail: MailDetail) => {
+    if (detail.type !== 'received' && detail.type !== 'sent') return;
+    setAttachmentsLoading(true);
+    setAttachmentsProblem(null);
+    const result = await mailAttachments(detail);
+    setAttachments(result.files);
+    setAttachmentsProblem(result.problem);
+    setAttachmentsLoading(false);
+  }, []);
+
+  const fetchMessage = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     setError(null);
-    setCanTrash(false);
-
     try {
-      const { data, error: fetchError } = await supabase
-        .from('received_emails')
-        .select('id, from_address, to_address, subject, body_text, body_html, received_date, is_read, email_account_id, has_attachments, deleted_at')
-        .eq('id', route.params.messageId)
-        .maybeSingle();
-
-      if (fetchError) throw fetchError;
-      if (!data) {
-        const { data: contactMessage, error: contactLookupError } = await supabase
-          .from('contact_messages')
-          .select('id')
-          .eq('id', route.params.messageId)
-          .maybeSingle();
-
-        if (contactLookupError) throw contactLookupError;
-        if (contactMessage) {
-          navigation.replace('ContactMessageDetail', { messageId: contactMessage.id });
-          return;
-        }
-
-        setError('Nie znaleziono wiadomości lub nie masz do niej dostępu.');
-        return;
-      }
-      setMessage(data as EmailMessage);
-      const context = await readMessageSalesContext(supabase, [{ type: 'received', id: data.id }]);
-      setSales(context[`received:${data.id}`]);
-
-      const [{ data: account }, { data: files }, { count: assignedCount }, trashAccess] = await Promise.all([
-        supabase.from('employee_email_accounts').select('account_name, employee_id').eq('id', data.email_account_id).maybeSingle(),
-        supabase.from('email_attachments').select('id, filename, size_bytes, storage_path, content_type')
-          .eq('email_id', data.id).eq('email_type', 'received').order('created_at'),
-        employee?.id
-          ? supabase.from('employee_email_account_assignments').select('id', { count: 'exact', head: true })
-              .eq('email_account_id', data.email_account_id).eq('employee_id', employee.id)
-          : Promise.resolve({ count: 0 }),
-        supabase.rpc('get_mailbox_trash_permissions'),
-      ]);
-      setCanTrash(!trashAccess.error && (trashAccess.data || []).includes(data.email_account_id));
-      setMailboxName(account?.account_name || null);
-      setAttachments((files || []) as Attachment[]);
+      const [mailInfo, detail] = await Promise.all([loadMailInfo(), mailDetail(messageId, type)]);
+      setInfo(mailInfo);
+      setMessage(detail);
+      setAttachments(detail.attachments || []);
+      if (!quiet) void loadAttachments(detail);
       // Jak w CRM: status „przeczytana” zmienia tylko właściciel lub osoba przypisana do skrzynki,
       // nie administrator otwierający cudzą wiadomość.
-      const ownsMailbox = Boolean(employee?.id && (account?.employee_id === employee.id || (assignedCount || 0) > 0));
-
-      if (!data.is_read && !data.deleted_at && ownsMailbox) {
-        const { error: updateError } = await supabase
-          .from('received_emails')
-          .update({ is_read: true })
-          .eq('id', data.id);
-
-        if (!updateError) setMessage((current) => current ? { ...current, is_read: true } : current);
+      if (!quiet && detail.type === 'received' && !detail.isRead && !detail.isDeleted && ownsMailbox(mailInfo, detail.email_account_id)) {
+        markMailRead(detail, true)
+          .then(() => setMessage((current) => (current ? { ...current, isRead: true } : current)))
+          .catch(() => undefined);
       }
-    } catch (err) {
-      console.error('Error fetching email details:', err);
-      setError('Nie udało się otworzyć tej wiadomości.');
+    } catch (cause) {
+      const text = cause instanceof Error ? cause.message : '';
+      // Starszy odnośnik do formularza kontaktowego — ekran formularza.
+      if (type === 'received' && /nie znaleziono/i.test(text)) {
+        const { data: contact } = await supabase.from('contact_messages').select('id').eq('id', messageId).maybeSingle();
+        if (contact) {
+          navigation.replace('ContactMessageDetail', { messageId: contact.id });
+          return;
+        }
+      }
+      setError(text || 'Nie udało się otworzyć tej wiadomości.');
     } finally {
       setLoading(false);
     }
-  }, [employee?.id, navigation, route.params.messageId]);
+  }, [loadAttachments, messageId, navigation, type]);
 
-  const downloadAttachment = async (attachment: Attachment) => {
-    const { data, error: signError } = await supabase.storage.from('email-attachments')
-      .createSignedUrl(attachment.storage_path, 300, { download: attachment.filename });
-    if (signError || !data?.signedUrl) throw new Error('Nie udało się pobrać załącznika.');
-    await Linking.openURL(data.signedUrl);
-  };
+  useEffect(() => { void fetchMessage(); }, [fetchMessage]);
 
-  const openAttachment = async (attachment: Attachment, downloadOnly = false) => {
+  // Po powrocie z okna wysyłki lub zapytania — świeże dane (przypisanie, lejek), bez ponownego oznaczania.
+  useFocusEffect(useCallback(() => {
+    if (!loadedOnce.current) { loadedOnce.current = true; return; }
+    void fetchMessage(true);
+  }, [fetchMessage]));
+
+  const openAttachment = async (attachment: MailAttachment, downloadOnly = false) => {
     if (attachmentBusy.current) return;
     attachmentBusy.current = true; setOpeningAttachment(attachment.id);
     const generation = attachmentGeneration.current;
@@ -202,10 +156,14 @@ export default function EmailMessageDetailScreen() {
     try {
       const format = attachmentPreview(attachment.filename, attachment.content_type);
       if (downloadOnly || !format || Platform.OS === 'web' || !ReactNativeBlobUtil) {
-        await downloadAttachment(attachment); return;
+        const { data, error: signError } = await supabase.storage.from('email-attachments')
+          .createSignedUrl(attachment.storage_path, 300, { download: attachment.filename });
+        if (signError || !data?.signedUrl) throw new Error('Nie udało się pobrać załącznika.');
+        await Linking.openURL(data.signedUrl);
+        return;
       }
-      const { data, error } = await supabase.storage.from('email-attachments').createSignedUrl(attachment.storage_path, 300);
-      if (error || !data?.signedUrl) throw new Error('Nie udało się odczytać załącznika.');
+      const { data, error: signError } = await supabase.storage.from('email-attachments').createSignedUrl(attachment.storage_path, 300);
+      if (signError || !data?.signedUrl) throw new Error('Nie udało się odczytać załącznika.');
       // Private temporary copy; never send email documents to a public viewer.
       path = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/mail-preview-${Date.now()}-${Math.random().toString(36).slice(2)}.${format.extension}`;
       headerPath = path + '.header';
@@ -218,8 +176,10 @@ export default function EmailMessageDetailScreen() {
       if (!matchesPreviewBytes(head, format.mime)) throw new Error('Ten plik nie obsługuje szybkiego podglądu. Użyj przycisku pobierania.');
       if (Platform.OS === 'ios') await ReactNativeBlobUtil.ios.openDocument(path);
       else await ReactNativeBlobUtil.android.actionViewIntent(path, format.mime, 'Podgląd załącznika');
-    } catch (error) {
-      if (generation === attachmentGeneration.current) Alert.alert('Podgląd załącznika', error instanceof Error ? error.message : 'Nie udało się otworzyć podglądu. Użyj przycisku pobierania.');
+    } catch (cause) {
+      if (generation === attachmentGeneration.current) {
+        notice.notify(cause instanceof Error ? cause.message : 'Nie udało się otworzyć podglądu. Użyj przycisku pobierania.', true);
+      }
     } finally {
       if (headerPath && ReactNativeBlobUtil) { void ReactNativeBlobUtil.fs.unlink(headerPath).catch(() => undefined); previewFiles.current.delete(headerPath); }
       if (path && ReactNativeBlobUtil && generation !== attachmentGeneration.current) void ReactNativeBlobUtil.fs.unlink(path).catch(() => undefined);
@@ -228,32 +188,72 @@ export default function EmailMessageDetailScreen() {
     }
   };
 
-  useEffect(() => {
-    fetchMessage();
-  }, [fetchMessage]);
-
   const addInquiry = async () => {
     if (!message || !employee?.id || inquiryLock.current) return;
     inquiryLock.current = true; setAddingInquiry(true);
     try {
-      const { data, error } = await supabase.rpc('crm_create_inquiry_from_message', {
-        p_type: 'received', p_id: message.id, p_owner: employee.id,
+      const { data, error: rpcError } = await supabase.rpc('crm_create_inquiry_from_message', {
+        p_type: message.type, p_id: message.id, p_owner: employee.id,
       });
-      if (error) throw error;
+      if (rpcError) throw rpcError;
       if (!data?.id) throw new Error('Serwer nie potwierdził zapisu.');
       if (data.ownerId !== employee.id) Alert.alert('Przypisanie zapytania', messageInquirySaveFeedback(data, employee.id));
-      await fetchMessage();
+      await fetchMessage(true);
       navigateToInquiry(data.id);
-    } catch (error) { Alert.alert('Zapytanie', (error as { message?: string })?.message || 'Nie udało się zapisać zapytania.'); }
-    finally { inquiryLock.current = false; setAddingInquiry(false); }
+    } catch (cause) {
+      notice.notify((cause as { message?: string })?.message || 'Nie udało się zapisać zapytania.', true);
+    } finally {
+      inquiryLock.current = false; setAddingInquiry(false);
+    }
+  };
+
+  const compose = (mode: 'reply' | 'replyAll' | 'forward') => {
+    if (!message) return;
+    navigation.navigate('MailCompose', { mode, messageId: message.id, type: message.type, accountId: message.email_account_id });
+  };
+
+  const changeRead = async (isRead: boolean) => {
+    if (!message) return;
+    const result = await notice.run(isRead ? 'Oznaczanie jako przeczytaną…' : 'Oznaczanie jako nieprzeczytaną…', () => markMailRead(message, isRead));
+    if (result) {
+      setMessage((current) => (current ? { ...current, isRead } : current));
+      if (!isRead) navigation.goBack();
+    }
+  };
+
+  const changeStar = async () => {
+    if (!message) return;
+    const result = await notice.run('Zapisywanie…', () => toggleMailStar(message));
+    if (result) setMessage((current) => (current ? { ...current, isStarred: !current.isStarred } : current));
+  };
+
+  const changeTrash = () => {
+    if (!message) return;
+    const restore = Boolean(message.isDeleted);
+    Alert.alert(restore ? 'Przywróć wiadomość' : 'Przenieś do kosza',
+      message.type === 'received' || message.type === 'sent'
+        ? 'Zmiana będzie widoczna także na serwerze pocztowym i w Thunderbirdzie.' : 'Wiadomość trafi do kosza CRM.', [
+        { text: 'Anuluj', style: 'cancel' },
+        {
+          text: restore ? 'Przywróć' : 'Przenieś do kosza',
+          style: restore ? 'default' : 'destructive',
+          onPress: async () => {
+            const result = await notice.run('Synchronizowanie z serwerem pocztowym…', async () => { await trashMail(message, restore); return true; });
+            if (result) navigation.goBack();
+          },
+        },
+      ]);
+  };
+
+  const copyAddress = async () => {
+    if (!message) return;
+    const addresses = mailAddresses(message.type === 'sent' ? message.to : message.from);
+    await Clipboard.setStringAsync(addresses.join(', '));
+    notice.notify(addresses.length > 1 ? 'Skopiowano adresy e-mail' : 'Skopiowano adres e-mail');
   };
 
   if (loading) {
-    return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={colors.primary.gold} />
-      </View>
-    );
+    return <View style={styles.centered}><ActivityIndicator size="large" color={colors.primary.gold} /></View>;
   }
 
   if (!message || error) {
@@ -261,135 +261,262 @@ export default function EmailMessageDetailScreen() {
       <View style={styles.centered}>
         <Feather name="alert-circle" size={42} color={colors.status.error} />
         <Text style={styles.errorText}>{error || 'Nie znaleziono wiadomości.'}</Text>
-        <TouchableOpacity style={styles.retryButton} onPress={fetchMessage}>
+        <TouchableOpacity style={styles.retryButton} onPress={() => void fetchMessage()}>
           <Text style={styles.retryButtonText}>Spróbuj ponownie</Text>
         </TouchableOpacity>
       </View>
     );
   }
 
-  const body = message.body_text?.trim() || htmlToText(message.body_html) || 'Wiadomość nie zawiera treści tekstowej.';
+  const deleted = Boolean(message.isDeleted);
+  const canReply = canReplyMail(info, message);
+  const canTrash = canTrashMail(info, message);
+  const sales = message.sales;
+  const linked = hasMessageInquiry(sales);
+  const mailboxName = info?.accounts.find((account) => account.id === message.email_account_id)?.account_name;
+  const recipients = mailAddresses(message.to).length + mailAddresses(message.cc).length;
+  const assigned = message.assigned_employee ? `${message.assigned_employee.name} ${message.assigned_employee.surname}`.trim() : '';
+
+  // „Więcej”: najpierw przypisanie i zapytanie z lejka (informacja i czynności), potem pozostałe czynności.
+  const details: MenuDetail[] = [];
+  sales?.inquiries.forEach((inquiry) => {
+    details.push({
+      key: `inquiry-${inquiry.id}`, icon: 'trending-up',
+      text: `W lejku${inquiry.archived ? ' (archiwum)' : ''} · ${salesStageLabel(inquiry)} · ${inquiry.ownerName ? `opiekun: ${inquiry.ownerName}` : 'bez opiekuna'}`,
+    });
+  });
+  if (linked && sales?.aiStatus && salesAiLabel(sales.aiStatus)) details.push({ key: 'ai', icon: 'cpu', text: salesAiLabel(sales.aiStatus) || '' });
+  if (assigned) details.push({ key: 'assigned', icon: 'user-check', text: `Przypisano: ${assigned}` });
+  else if (message.type === 'received' && !linked) details.push({ key: 'assigned', icon: 'user', text: 'Nikt nie jest przypisany do tej wiadomości.' });
+
+  const menu: MenuAction[] = [];
+  if (!deleted && message.type === 'received' && (!sales?.inquiries.length || canClaimMessageInquiry(sales))) {
+    menu.push({
+      key: 'inquiry-add', icon: 'inbox',
+      label: canClaimMessageInquiry(sales) ? 'Przypisz mnie do zapytania' : 'Dodaj do zapytań i przypisz mnie',
+      onPress: () => void addInquiry(),
+    });
+  }
+  sales?.inquiries.forEach((inquiry, index) => {
+    menu.push({
+      key: `inquiry-open-${inquiry.id}`, icon: 'external-link',
+      label: (sales?.inquiries.length || 0) > 1 ? `Otwórz zapytanie ${index + 1}` : 'Otwórz zapytanie',
+      onPress: () => navigateToInquiry(inquiry.id),
+    });
+  });
+  if (info?.canManage && message.type !== 'sent' && !deleted) {
+    // Wiadomość w lejku przypisuje się w zapytaniu (jak w CRM i na Macu).
+    menu.push(linked && sales?.inquiries[0]
+      ? { key: 'assign', label: 'Przypisz pracownika — w zapytaniu', icon: 'user-plus', onPress: () => navigateToInquiry(sales.inquiries[0].id) }
+      : { key: 'assign', label: assigned ? 'Zmień przypisanie' : 'Przypisz pracownika', icon: 'user-plus', onPress: () => setSheet('assign') });
+  }
+  if (message.type === 'received' && !deleted) {
+    menu.push(message.isRead
+      ? { key: 'unread', label: 'Oznacz jako nieprzeczytaną', icon: 'mail', onPress: () => void changeRead(false) }
+      : { key: 'read', label: 'Oznacz jako przeczytaną', icon: 'check', onPress: () => void changeRead(true) });
+    menu.push({ key: 'star', label: message.isStarred ? 'Usuń gwiazdkę' : 'Oznacz gwiazdką', icon: 'star', onPress: () => void changeStar() });
+  }
+  if (info?.canCreateTasks && message.type !== 'sent' && !deleted) {
+    menu.push({ key: 'task', label: 'Utwórz zadanie', icon: 'check-square', onPress: () => setSheet('task') });
+  }
+  if (!deleted && (message.type === 'received' || message.type === 'sent')) {
+    menu.push({ key: 'link', label: 'Powiąż z zapytaniem', icon: 'link', onPress: () => setSheet('link') });
+  }
+  menu.push({ key: 'copy', label: message.type === 'sent' && recipients > 1 ? 'Kopiuj adresy e-mail' : 'Kopiuj adres e-mail', icon: 'copy', onPress: () => void copyAddress() });
+  menu.push({ key: 'crm', label: 'Otwórz w CRM', icon: 'external-link', onPress: () => openInCrmWeb(`/crm/messages/${message.id}?type=${message.type}`) });
+  if (canTrash) {
+    menu.push({ key: 'trash', label: deleted ? 'Przywróć z kosza' : 'Przenieś do kosza', icon: deleted ? 'rotate-ccw' : 'trash-2', danger: !deleted, onPress: changeTrash });
+  }
+
+  const meta = (icon: React.ComponentProps<typeof Feather>['name'], label: string, value: string) => (
+    value ? (
+      <View style={styles.metaRow}>
+        <Feather name={icon} size={15} color={colors.text.tertiary} />
+        <View style={styles.metaContent}>
+          <Text style={styles.metaLabel}>{label}</Text>
+          <Text style={styles.metaValue} selectable>{value}</Text>
+        </View>
+      </View>
+    ) : null
+  );
+
+  // „Kto”: odebrana — nadawca, wysłana — adresaci.
+  const sent = message.type === 'sent';
+  const personRaw = sent ? message.to : message.from;
+  const person = sent ? `Do: ${senderName(personRaw) || personRaw || '—'}` : senderName(personRaw) || personRaw || 'Nieznany nadawca';
+  const personAddress = mailAddresses(personRaw)[0] || '';
+  const showAddress = Boolean(personAddress) && !sent && personAddress !== (senderName(personRaw) || '').toLowerCase();
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.subject}>{message.subject || '(brak tematu)'}</Text>
-      {hasMessageInquiry(sales) && sales?.inquiries.map(i => <TouchableOpacity key={i.id} style={styles.retryButton} onPress={() => navigateToInquiry(i.id)}><MessageInquiryBadge inquiry={i} /><Text style={{ color: colors.text.secondary }}>Otwórz zapytanie</Text></TouchableOpacity>)}
-      {hasMessageInquiry(sales) && !!sales?.aiStatus && <Text style={{ color: colors.text.secondary }}>{salesAiLabel(sales.aiStatus)}</Text>}
-      {!message.deleted_at && (!sales?.inquiries.length || canClaimMessageInquiry(sales)) && <TouchableOpacity disabled={addingInquiry} style={styles.retryButton} onPress={() => void addInquiry()}><Text>{addingInquiry ? 'Zapisywanie…' : canClaimMessageInquiry(sales) ? 'Przypisz mnie do zapytania' : 'Dodaj do zapytań i przypisz mnie'}</Text></TouchableOpacity>}
-      {canTrash && <TouchableOpacity style={styles.retryButton} disabled={moving} onPress={changeTrash}
-        accessibilityRole="button" accessibilityLabel={message.deleted_at ? 'Przywróć z kosza' : 'Przenieś do kosza'}>
-        <Text style={styles.retryButtonText}>{moving ? 'Synchronizowanie…' : message.deleted_at ? 'Przywróć z kosza' : 'Przenieś do kosza'}</Text>
-      </TouchableOpacity>}
-
-      <View style={styles.metaCard}>
-        <View style={styles.metaRow}>
-          <Feather name="user" size={16} color={colors.primary.gold} />
-          <View style={styles.metaContent}>
-            <Text style={styles.metaLabel}>Od</Text>
-            <Text style={styles.metaValue} selectable>{message.from_address}</Text>
-          </View>
-        </View>
-        <View style={styles.metaRow}>
-          <Feather name="corner-down-right" size={16} color={colors.text.tertiary} />
-          <View style={styles.metaContent}>
-            <Text style={styles.metaLabel}>Do</Text>
-            <Text style={styles.metaValue} selectable>{message.to_address}</Text>
-          </View>
-        </View>
-        {!!mailboxName && (
-          <View style={styles.metaRow}>
-            <Feather name="inbox" size={16} color={colors.text.tertiary} />
-            <View style={styles.metaContent}>
-              <Text style={styles.metaLabel}>Skrzynka</Text>
-              <Text style={styles.metaValue}>{mailboxName}</Text>
-            </View>
-          </View>
-        )}
-        <View style={styles.metaRow}>
-          <Feather name="clock" size={16} color={colors.text.tertiary} />
-          <View style={styles.metaContent}>
-            <Text style={styles.metaLabel}>Otrzymano</Text>
-            <Text style={styles.metaValue}>
-              {new Date(message.received_date).toLocaleString('pl-PL', {
-                day: '2-digit',
-                month: 'long',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      {(attachments.length > 0 || message.has_attachments) && (
-        <View style={styles.metaCard}>
-          <Text style={styles.metaLabel}>Załączniki</Text>
-          {attachments.length === 0 ? (
-            <Text style={styles.metaValue}>Załączniki tej wiadomości pojawią się po pierwszym otwarciu jej w CRM.</Text>
-          ) : attachments.map((attachment) => (
-            <View key={attachment.id} style={styles.attachmentRow}>
-              <TouchableOpacity style={[styles.attachmentRow, { flex: 1 }]} disabled={Boolean(openingAttachment)} onPress={() => void openAttachment(attachment)}
-                accessibilityRole="button" accessibilityLabel={`${attachmentPreview(attachment.filename, attachment.content_type) ? 'Podgląd' : 'Pobierz'} załącznika ${attachment.filename}`}>
-                {openingAttachment === attachment.id ? <ActivityIndicator size="small" color={colors.primary.gold} /> : <Feather name="paperclip" size={15} color={colors.primary.gold} />}
-                <Text style={styles.attachmentName} numberOfLines={1}>{attachment.filename}</Text>
+    <NoticeScope value={notice.scope}>
+      <View style={styles.container}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.subjectRow}>
+            <Text style={styles.subject} selectable>{message.subjectLabel || message.subject || '(brak tematu)'}</Text>
+            {message.type === 'received' && !deleted ? (
+              <TouchableOpacity onPress={() => void changeStar()} style={styles.star} accessibilityRole="button"
+                accessibilityLabel={message.isStarred ? 'Usuń gwiazdkę' : 'Oznacz gwiazdką'}>
+                <Feather name="star" size={20} color={message.isStarred ? colors.primary.gold : colors.text.tertiary} />
               </TouchableOpacity>
-              <TouchableOpacity disabled={Boolean(openingAttachment)} onPress={() => void openAttachment(attachment, true)}
-                style={{ padding: spacing.sm }} accessibilityRole="button" accessibilityLabel={`Pobierz załącznik ${attachment.filename}`}>
-                <Feather name="download" size={18} color={colors.primary.gold} />
-              </TouchableOpacity>
-            </View>
-          ))}
-        </View>
-      )}
+            ) : null}
+          </View>
 
-      <View style={styles.bodyCard}>
-        <Text style={styles.bodyText} selectable>{body}</Text>
+          {/* Nadawca i godzina; strzałka rozwija szczegóły (Do, DW, skrzynka, pełna data). */}
+          <TouchableOpacity
+            style={styles.sender}
+            onPress={() => setDetailsOpen((current) => !current)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: detailsOpen }}
+            accessibilityLabel={`${person}, ${fullDate(message.date)}. ${detailsOpen ? 'Zwiń szczegóły' : 'Pokaż szczegóły'}`}
+          >
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{personInitials(senderName(personRaw) || personRaw)}</Text>
+            </View>
+            <View style={styles.senderText}>
+              <View style={styles.senderLine}>
+                <Text style={styles.senderName} numberOfLines={1}>{person}</Text>
+                {linked ? <Text style={styles.funnelChip}>W lejku</Text> : null}
+              </View>
+              {showAddress ? <Text style={styles.senderAddress} numberOfLines={1}>{personAddress}</Text> : null}
+            </View>
+            <Text style={styles.senderDate}>{shortDate(message.date)}</Text>
+            <Feather name={detailsOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.text.tertiary} />
+          </TouchableOpacity>
+
+          {detailsOpen ? (
+            <View style={styles.metaCard}>
+              {meta('user', sent ? 'Wysłał(a)' : 'Od', message.from)}
+              {meta('corner-down-right', 'Do', message.to)}
+              {meta('users', 'DW', message.cc || '')}
+              {meta('inbox', 'Skrzynka', mailboxName || '')}
+              {meta('clock', sent ? 'Wysłano' : 'Otrzymano', fullDate(message.date))}
+            </View>
+          ) : null}
+          {deleted ? <Text style={styles.deleted}>Wiadomość jest w koszu.</Text> : null}
+
+          <MailBody html={message.html} text={message.body || message.preview || ''} />
+
+          {attachments.length > 0 || attachmentsLoading || attachmentsProblem ? (
+            <View style={styles.metaCard}>
+              <View style={styles.attachmentsHead}>
+                <Feather name="paperclip" size={14} color={colors.text.tertiary} />
+                <Text style={[styles.metaLabel, styles.flex]}>Załączniki{attachments.length ? ` (${attachments.length})` : ''}</Text>
+                {attachmentsLoading ? <ActivityIndicator size="small" color={colors.primary.gold} /> : null}
+              </View>
+              {attachmentsProblem ? (
+                <View style={styles.attachmentsHead}>
+                  <Text style={[styles.problemText, styles.flex]}>{attachmentsProblem}</Text>
+                  <TouchableOpacity onPress={() => void loadAttachments(message)} accessibilityRole="button"><Text style={styles.link}>Ponów</Text></TouchableOpacity>
+                </View>
+              ) : null}
+              {attachments.map((attachment) => (
+                <View key={attachment.id} style={styles.attachmentRow}>
+                  <TouchableOpacity style={[styles.attachmentRow, styles.flex]} disabled={Boolean(openingAttachment)} onPress={() => void openAttachment(attachment)}
+                    accessibilityRole="button" accessibilityLabel={`${attachmentPreview(attachment.filename, attachment.content_type) ? 'Podgląd' : 'Pobierz'} załącznika ${attachment.filename}`}>
+                    {openingAttachment === attachment.id ? <ActivityIndicator size="small" color={colors.primary.gold} /> : <Feather name="file" size={15} color={colors.primary.gold} />}
+                    <Text style={styles.attachmentName} numberOfLines={1}>{attachment.filename}</Text>
+                    {attachment.size_bytes ? <Text style={styles.muted}>{mailSizeLabel(attachment.size_bytes)}</Text> : null}
+                  </TouchableOpacity>
+                  <TouchableOpacity disabled={Boolean(openingAttachment)} onPress={() => void openAttachment(attachment, true)}
+                    style={styles.iconButton} accessibilityRole="button" accessibilityLabel={`Pobierz załącznik ${attachment.filename}`}>
+                    <Feather name="download" size={18} color={colors.primary.gold} />
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </ScrollView>
+
+        <View style={[styles.actions, { paddingBottom: insets.bottom + spacing.xs }]}>
+          <ActionButton icon="corner-up-left" label="Odpowiedz" disabled={!canReply || deleted} onPress={() => compose('reply')} />
+          {message.type !== 'contact_form' ? (
+            <ActionButton icon="corner-up-left" double label="Wszystkim" disabled={!canReply || deleted || recipients < 2} onPress={() => compose('replyAll')} />
+          ) : null}
+          {message.type === 'received' || message.type === 'sent' ? (
+            <ActionButton icon="corner-up-right" label="Przekaż" disabled={!canReply} onPress={() => compose('forward')} />
+          ) : null}
+          <ActionButton icon="more-horizontal" label={addingInquiry ? 'Zapisywanie…' : 'Więcej'} disabled={addingInquiry} onPress={() => setMenuOpen(true)} />
+        </View>
+
+        <MailMenu visible={menuOpen} title={message.subject || '(bez tematu)'} details={details} actions={menu} onClose={() => setMenuOpen(false)} />
+        <AssignSheet message={sheet === 'assign' ? message : null} notice={notice} onClose={() => setSheet(null)}
+          onSaved={() => { setSheet(null); void fetchMessage(true); }} />
+        <TaskSheet message={sheet === 'task' ? message : null} notice={notice} onClose={() => setSheet(null)} onCreated={() => setSheet(null)} />
+        <InquiryLinkSheet message={sheet === 'link' ? message : null} notice={notice} onClose={() => setSheet(null)}
+          onLinked={() => { setSheet(null); void fetchMessage(true); }} />
+        {notice.overlay}
       </View>
-    </ScrollView>
+    </NoticeScope>
+  );
+}
+
+function ActionButton({ icon, label, onPress, disabled = false, double = false }: {
+  icon: React.ComponentProps<typeof Feather>['name']; label: string; onPress: () => void; disabled?: boolean; double?: boolean;
+}) {
+  return (
+    <TouchableOpacity style={[styles.action, disabled && styles.actionDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label}>
+      <View style={styles.actionIcon}>
+        <Feather name={icon} size={20} color={colors.primary.gold} />
+        {double ? <Feather name={icon} size={20} color={colors.primary.gold} style={styles.actionIconSecond} /> : null}
+      </View>
+      <Text style={styles.actionText} numberOfLines={1}>{label}</Text>
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background.primary },
   content: { padding: spacing.md, paddingBottom: spacing.xxl, gap: spacing.md },
+  flex: { flex: 1 },
   centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-    padding: spacing.xl,
-    backgroundColor: colors.background.primary,
+    flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xl, backgroundColor: colors.background.primary,
   },
-  subject: {
-    fontSize: typography.fontSizes.xl,
-    fontWeight: typography.fontWeights.bold,
-    lineHeight: 28,
-    color: colors.text.primary,
+  subjectRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  subject: { flex: 1, fontSize: typography.fontSizes.lg, fontWeight: typography.fontWeights.bold, lineHeight: 24, color: colors.text.primary },
+  // Nadawca: znaczek z inicjałami, imię i nazwisko (adres pod spodem), godzina i strzałka szczegółów.
+  sender: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: -spacing.xs },
+  avatar: {
+    width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.primary.gold + '1F', borderWidth: 1, borderColor: colors.primary.gold + '59',
   },
+  avatarText: { color: colors.primary.gold, fontSize: 14, fontWeight: typography.fontWeights.semibold },
+  senderText: { flex: 1, minWidth: 0 },
+  senderLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  senderName: { flexShrink: 1, fontSize: typography.fontSizes.md, fontWeight: typography.fontWeights.semibold, color: colors.text.primary },
+  senderAddress: { fontSize: typography.fontSizes.xs, color: colors.text.tertiary, marginTop: 1 },
+  senderDate: { fontSize: typography.fontSizes.xs, color: colors.text.tertiary },
+  funnelChip: {
+    fontSize: 10, lineHeight: 13, color: colors.primary.gold, backgroundColor: colors.primary.gold + '26',
+    paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: 'hidden',
+  },
+  star: { padding: 4 },
+  deleted: { fontSize: typography.fontSizes.sm, color: colors.status.warning },
   metaCard: {
-    padding: spacing.md,
-    gap: spacing.md,
-    borderRadius: borderRadius.lg,
-    borderWidth: 1,
-    borderColor: colors.border.default,
+    padding: spacing.md, gap: spacing.sm, borderRadius: borderRadius.lg, borderWidth: 1, borderColor: colors.border.default,
     backgroundColor: colors.background.secondary,
   },
   metaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   metaContent: { flex: 1 },
   metaLabel: { fontSize: typography.fontSizes.xs, color: colors.text.tertiary, marginBottom: 2 },
   metaValue: { fontSize: typography.fontSizes.sm, color: colors.text.primary, lineHeight: 20 },
-  bodyCard: {
-    padding: spacing.md,
-    borderRadius: borderRadius.lg,
-    borderWidth: 1,
-    borderColor: colors.border.default,
-    backgroundColor: colors.background.secondary,
-  },
-  bodyText: { fontSize: typography.fontSizes.md, lineHeight: 24, color: colors.text.primary },
+  attachmentsHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   attachmentRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 4 },
   attachmentName: { flex: 1, fontSize: typography.fontSizes.sm, color: colors.text.primary },
+  iconButton: { padding: spacing.sm },
+  problemText: { fontSize: typography.fontSizes.xs, color: colors.status.warning },
+  link: { fontSize: typography.fontSizes.sm, color: colors.primary.gold, fontWeight: typography.fontWeights.semibold },
+  muted: { fontSize: typography.fontSizes.xs, color: colors.text.tertiary },
   errorText: { fontSize: typography.fontSizes.md, color: colors.text.secondary, textAlign: 'center' },
   retryButton: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: borderRadius.md, backgroundColor: colors.primary.gold },
   retryButtonText: { color: colors.background.primary, fontWeight: typography.fontWeights.semibold },
+  actions: {
+    flexDirection: 'row', paddingTop: spacing.xs, paddingHorizontal: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border.default,
+    backgroundColor: colors.background.secondary,
+  },
+  action: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 52 },
+  actionDisabled: { opacity: 0.35 },
+  actionIcon: { flexDirection: 'row', alignItems: 'center' },
+  actionIconSecond: { marginLeft: -12 },
+  actionText: { fontSize: typography.fontSizes.xs, color: colors.text.secondary },
 });

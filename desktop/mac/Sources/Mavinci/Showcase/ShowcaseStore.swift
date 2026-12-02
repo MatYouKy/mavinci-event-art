@@ -636,6 +636,12 @@ enum ShowcaseUploadTarget {
     /// Zdjęcia z Findera lub z okna wyboru (JPEG, PNG, WebP bez zmian; HEIC, TIFF i większe — JPEG) → baza zdjęć (Materiały →
     /// Zdjęcia, ten sam plik drugi raz się nie zapisze) i wersja WebP do pokazu; bez prawa zmian w Materiałach — tylko prezentacja.
     func upload(_ files: [URL], target: ShowcaseUploadTarget, next: String = "zapisz zmiany") async -> [ShowcasePhotoReply] {
+        await uploadReplies(files, target: target, next: next).map(\.reply)
+    }
+
+    /// Z dysku do bazy zdjęć z pełną odpowiedzią (plik w Materiałach). `place` — oglądany folder Materiałów albo główny folder
+    /// marki w oknie wyboru: zdjęcie trafia tam, gdy wolno w nim zmieniać (inaczej do „Zdjęcia” bazy).
+    func uploadReplies(_ files: [URL], target: ShowcaseUploadTarget, place: ShowcasePhotoPlace? = nil, next: String = "zapisz zmiany") async -> [ShowcaseUploadReply] {
         guard let workspace = guardWrite() else { return [] }
         var replies: [ShowcaseUploadReply] = []
         var errors: [String] = []
@@ -643,7 +649,7 @@ enum ShowcaseUploadTarget {
             do {
                 let reply = try await workspace.withPending("Wgrywam zdjęcia do bazy (\(index + 1)/\(files.count))") { () async throws -> ShowcaseUploadReply in
                     let prepared = try await Task.detached(priority: .userInitiated) { try SocialStore.prepare(file) }.value
-                    return try await uploadBytes(prepared.0, mime: prepared.1, name: Self.uploadName(file.lastPathComponent, mime: prepared.1), target: target)
+                    return try await uploadBytes(prepared.0, mime: prepared.1, name: Self.uploadName(file.lastPathComponent, mime: prepared.1), target: target, place: place)
                 }
                 replies.append(reply)
                 remember(urls: reply.urls)
@@ -654,7 +660,7 @@ enum ShowcaseUploadTarget {
         if let first = errors.first { workspace.error = first }
         else if !replies.isEmpty { workspace.succeed(Self.uploadSummary(replies, next: next)) }
         if replies.contains(where: { $0.stored == "materials" }) { FinderDomain.signal() }
-        return replies.map(\.reply)
+        return replies
     }
 
     /// Nazwa w Materiałach zgodna z treścią (HEIC i TIFF zamienione na JPEG dostają „.jpg”).
@@ -679,14 +685,15 @@ enum ShowcaseUploadTarget {
         return text
     }
 
-    private func uploadBytes(_ data: Data, mime: String, name: String, target: ShowcaseUploadTarget) async throws -> ShowcaseUploadReply {
+    private func uploadBytes(_ data: Data, mime: String, name: String, target: ShowcaseUploadTarget, place: ShowcasePhotoPlace?) async throws -> ShowcaseUploadReply {
         guard let api else { throw AppError.configuration }
         guard data.count <= ShowcaseLimits.uploadBytes else {
             throw NativeFailure(status: 413, message: "Zdjęcie może mieć najwyżej 40 MB.", fieldErrors: [:])
         }
         let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
         let fileName = String(name.prefix(200)).addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
-        let suffix = target.query.isEmpty ? "" : "&\(target.query)"
+        var suffix = target.query.isEmpty ? "" : "&\(target.query)"
+        if let folder = place?.folderId { suffix += "&folder=\(folder)" } else if let company = place?.companyId { suffix += "&company=\(company)" }
         guard let url = URL(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/native/v1/showcase?op=upload&base=1&name=\(fileName)\(suffix)") else { throw AppError.configuration }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -769,7 +776,10 @@ enum ShowcaseUploadTarget {
         return try JSONDecoder().decode(Reply.self, from: try await fetch(params)).events
     }
 
-    func photos(source: ShowcasePhotoSource, owner: String?, query text: String, album: String? = nil, offset: Int = 0) async throws -> ShowcasePhotosReply {
+    /// Zdjęcia do wyboru; baza zdjęć: wszystkie, album, folder Materiałów (`folder`) albo główny folder marki (`company`) — z `query`
+    /// w folderze i podfolderach.
+    func photos(source: ShowcasePhotoSource, owner: String?, query text: String, album: String? = nil, folder: String? = nil, company: String? = nil,
+                offset: Int = 0) async throws -> ShowcasePhotosReply {
         var params = ["op": "photos", "source": source.rawValue]
         switch source {
         case .product: if let owner { params["product"] = owner }
@@ -778,7 +788,7 @@ enum ShowcaseUploadTarget {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { params["q"] = trimmed }
             if source == .material {
-                if let album { params["album"] = album }
+                if let folder { params["folder"] = folder } else if let company { params["company"] = company } else if let album { params["album"] = album }
                 if offset > 0 { params["offset"] = String(offset) }
             }
         }

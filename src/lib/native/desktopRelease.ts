@@ -76,6 +76,38 @@ const compareBuilds = (a: string, b: string) => (a.length !== b.length ? a.lengt
 export const isNewerBuild = (release: DesktopRelease, build: string | null | undefined) =>
   /^\d{8,14}$/.test(build || '') ? compareBuilds(release.build, String(build)) > 0 : true;
 
+/**
+ * O ile wydań aplikacja jest do tyłu: wydania nowsze od jej kompilacji, do bieżącego włącznie — z historii wydań
+ * (`<katalog wydań>/<platforma>/history.jsonl`, wiersz na wydanie, dopisuje `yarn release`). Bez historii albo bez numeru
+ * kompilacji — `null` (aplikacja liczy wtedy po numerach wersji w tej samej serii).
+ */
+export async function desktopReleasesBehind(release: DesktopRelease, build: string | null | undefined): Promise<number | null> {
+  if (!/^\d{8,14}$/.test(build || '')) return null;
+  let text: string;
+  try {
+    text = await fs.readFile(path.join(ROOT, release.platform, 'history.jsonl'), 'utf8');
+  } catch {
+    return null;
+  }
+  const builds = new Set<string>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const value = String((JSON.parse(line) as Record<string, unknown>)?.build || '');
+      if (/^\d{8,14}$/.test(value)) builds.add(value);
+    } catch {
+      // Uszkodzony wiersz historii — pomijany.
+    }
+  }
+  if (!builds.size) return null;
+  builds.add(release.build);
+  let count = 0;
+  for (const value of builds) {
+    if (compareBuilds(value, String(build)) > 0 && compareBuilds(value, release.build) <= 0) count += 1;
+  }
+  return count;
+}
+
 // MARK: Podpisane adresy (Dysk → Programy) — pobranie bez nagłówka z tokenem, np. zwykłym linkiem w przeglądarce
 
 const LINK_TTL = 60 * 60;

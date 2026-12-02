@@ -213,20 +213,13 @@ enum FinInvoiceText {
                 if let warning = reply.paymentsError { FinBanner(text: warning).padding(.horizontal, 16).padding(.top, 8) }
                 totals(rows)
                 Divider()
-                HStack(spacing: 0) {
-                    table(rows)
-                        .frame(minWidth: 520, idealWidth: 700)
-                    Divider()
-                    Group {
-                        if let id = store.selectedInvoice {
-                            FinanceInvoiceCard(store: store, invoiceID: id).id(id)
-                        } else {
-                            ContentUnavailableView("Wybierz fakturę", systemImage: "doc.text",
-                                                   description: Text("Zobaczysz dane faktury, pozycje, zapłatę, KSeF i czynności."))
-                        }
-                    }
-                    .frame(minWidth: 380, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
-                }
+                // Lista i karta faktury obok siebie: granicę przeciąga się myszą (jak w Wiadomościach), szerokość listy zapamiętuje się
+                // i wraca po ponownym uruchomieniu. Domyślnie lista mieści wszystkie kolumny bez przewijania w poziomie.
+                PersistentSplitView(id: "finance-invoices", panes: [
+                    .init(view: pane(table(rows)), min: 520, ideal: 900, max: 1600),
+                    .init(view: pane(detailPane), min: 380, ideal: 460),
+                ])
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = store.invoicesError {
                 ContentUnavailableView {
                     Label("Nie udało się pobrać faktur", systemImage: "exclamationmark.triangle")
@@ -251,6 +244,25 @@ enum FinInvoiceText {
     }
 
     private var canIssue: Bool { store.invoices?.companies.contains { $0.canIssue && scopeIDs.contains($0.id) } ?? false }
+
+    /// Karta wybranej faktury albo podpowiedź.
+    @ViewBuilder private var detailPane: some View {
+        if let id = store.selectedInvoice {
+            FinanceInvoiceCard(store: store, invoiceID: id).id(id)
+        } else {
+            ContentUnavailableView("Wybierz fakturę", systemImage: "doc.text",
+                                   description: Text("Zobaczysz dane faktury, pozycje, zapłatę, KSeF i czynności."))
+        }
+    }
+
+    /// Panel `PersistentSplitView` (osobny `NSHostingController`) — z motywem i stanem aplikacji jak reszta ekranu.
+    private func pane<V: View>(_ view: V) -> AnyView {
+        AnyView(view
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.crmTheme, state.theme)
+            .tint(state.theme.accent)
+            .environmentObject(state))
+    }
 
     private var header: some View {
         HStack(spacing: 10) {

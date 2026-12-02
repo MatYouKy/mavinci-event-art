@@ -867,12 +867,10 @@ struct InvoiceEditItem: Identifiable, Equatable {
     private var itemsSection: some View {
         Section {
             ForEach(model.items) { item in InvoiceEditItemRow(model: model, item: item) }
+            // Pod ostatnią pozycją — nowa pozycja pojawia się tuż nad przyciskiem (jak przy wystawianiu faktury).
+            Button { model.addItem() } label: { Label("Dodaj pozycję", systemImage: "plus.circle.fill") }.buttonStyle(.borderless)
         } header: {
-            HStack {
-                Text("Pozycje faktury")
-                Spacer()
-                Button { model.addItem() } label: { Label("Dodaj pozycję", systemImage: "plus") }.buttonStyle(.borderless)
-            }
+            Text("Pozycje faktury")
         }
     }
 

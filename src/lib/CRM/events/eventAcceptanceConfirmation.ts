@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase/browser';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 export interface EventAcceptanceConfirmationPreview {
   eventId: string;
@@ -27,7 +28,7 @@ export async function loadEventAcceptanceConfirmationPreview(
         .eq('id', event.contact_person_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     event.organization_id
-      ? supabase.from('organizations').select('name, email')
+      ? supabase.from('organizations').select('name, alias, email')
         .eq('id', event.organization_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
   ]);
@@ -44,7 +45,7 @@ export async function loadEventAcceptanceConfirmationPreview(
     recipientEmail,
     recipientName: contact?.email
       ? contact.full_name || [contact.first_name, contact.last_name].filter(Boolean).join(' ')
-      : organization?.name || '',
+      : organizationLabel(organization),
   };
 }
 

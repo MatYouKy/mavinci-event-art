@@ -1,6 +1,7 @@
 'use client';
 import { canClaimMessageInquiry, readMessageSalesContext } from '@/lib/CRM/messages/salesContext';
 import MessageSalesBadge from '@/components/crm/MessageSalesBadge';
+import MessageOwnerAvatars from '@/components/crm/MessageOwnerAvatars';
 import { messageMatchesFolder } from '@/lib/CRM/messages/messageFolder';
 
 import { formatSystemSubject } from '@/lib/ui/systemLabels';
@@ -19,6 +20,8 @@ import {
   Calendar,
   X,
   SlidersHorizontal,
+  MessagesSquare,
+  ChevronDown,
 } from 'lucide-react';
 import ComposeEmailModal from '@/components/crm/ComposeEmailModal';
 import MessageActionsMenu from '@/components/crm/MessageActionsMenu';
@@ -59,9 +62,13 @@ import {
 import { dispatchCrmEmail, formatScheduledEmailDate } from '@/lib/emailScheduling';
 import { mailThreadHeaders, sentReplyRecipients } from '@/lib/CRM/messages/mailThread';
 import { messageAttachmentFiles } from '@/components/crm/email/mailAttachmentFiles';
+import { groupMailThreads, mailThreadRepliesLabel, mailThreadUnreadLabel, type MailThread } from '@/lib/CRM/messages/mailThreads';
 import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 
 const translateSubject = formatSystemSubject;
+
+/** Wiadomość na liście z kluczem `typ:id` (wątki — `groupMailThreads`). */
+type ListedMessage = MessageListItem & { key: string };
 
 const extractReplyAddress = (message: MessageDetails | null) => {
   if (!message) return '';
@@ -852,6 +859,32 @@ export default function MessagesPageClient({
     [allMessages, selectedMessageId],
   );
 
+  // Wątki jak w Thunderbirdzie (`src/lib/CRM/messages/mailThreads.ts`): wiadomość, która zaczęła rozmowę, a pod nią
+  // „N odpowiedzi ⌄”; po rozwinięciu odpowiedzi wcięte pod spodem. Wątki od najnowszej wiadomości.
+  const ownMailAddresses = useMemo(
+    () => (accountsData?.accounts || []).map((account) => account.email_address).filter(Boolean),
+    [accountsData?.accounts],
+  );
+  const messageThreads = useMemo(
+    () => groupMailThreads<ListedMessage>(
+      filteredMessages.map((message) => ({ ...message, key: `${message.type}:${message.id}` })),
+      ownMailAddresses,
+    ),
+    [filteredMessages, ownMailAddresses],
+  );
+  // Ręcznie rozwinięte / zwinięte wątki; domyślnie zwinięty, chyba że zaznaczona jest odpowiedź z wątku.
+  const [threadOpen, setThreadOpen] = useState<Record<string, boolean>>({});
+  const isThreadOpen = (thread: MailThread<ListedMessage>) =>
+    threadOpen[thread.key] ?? thread.replies.some((reply) => reply.id === selectedMessageId);
+  const toggleThread = (thread: MailThread<ListedMessage>) => {
+    const open = isThreadOpen(thread);
+    setThreadOpen((previous) => ({ ...previous, [thread.key]: !open }));
+    // Zwinięcie wątku z zaznaczoną odpowiedzią zaznacza wiadomość na górze wątku (jak Thunderbird).
+    if (open && thread.replies.some((reply) => reply.id === selectedMessageId)) {
+      void handleMessageClick(thread.root.id, thread.root.type, thread.root.isRead);
+    }
+  };
+
   const formatDate = (date: string) => {
     const messageDate = new Date(date);
     const now = new Date();
@@ -971,6 +1004,152 @@ export default function MessagesPageClient({
       </div>
     );
   }
+
+  const renderMessageRow = (message: MessageListItem, thread?: MailThread<ListedMessage>) => {
+    const typeInfo = getTypeLabel(message.type);
+    const isSelected = selectedMessageId === message.id;
+    return (
+      <div
+        key={message.id}
+        role="button"
+        tabIndex={0}
+        title="Kliknij, aby wyświetlić podgląd. Kliknij dwukrotnie, aby otworzyć w nowej karcie."
+        onClick={() =>
+          handleMessageClick(message.id, message.type, message.isRead)
+        }
+        onDoubleClick={() => openMessageInNewWindow(message)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            handleMessageClick(message.id, message.type, message.isRead);
+          }
+        }}
+        className={`cursor-default px-2.5 py-2 outline-none transition-colors hover:bg-[#d3bb73]/10 focus-visible:bg-[#d3bb73]/10 ${
+          isSelected
+            ? 'bg-[#d3bb73]/15 shadow-[inset_3px_0_0_#d3bb73]'
+            : !message.isRead
+              ? 'bg-[#d3bb73]/[0.07] shadow-[inset_3px_0_0_rgba(211,187,115,0.45)]'
+              : ''
+        }`}
+      >
+        <div className="mb-0.5 flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`truncate text-[13px] leading-4 ${message.isRead ? 'font-normal text-[#e5e4e2]/75' : 'font-semibold text-white'}`}
+                title={message.type === 'sent' ? `Do: ${message.to?.trim() || 'Nie podano odbiorcy'}` : message.from}
+              >
+                {message.type === 'sent' ? `Do: ${message.to?.trim() || 'Nie podano odbiorcy'}` : message.from}
+              </span>
+              {/* Opiekun zapytania z lejka — przy nadawcy / adresacie; po najechaniu imię, wiadomość i profil. */}
+              <MessageOwnerAvatars sales={message.sales} size={18} currentEmployeeId={currentEmployee?.id} />
+              {!message.isRead && (
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full bg-[#d3bb73] shadow-[0_0_0_3px_rgba(211,187,115,0.2)]"
+                  title="Nieprzeczytana"
+                  aria-label="Nieprzeczytana"
+                />
+              )}
+            </div>
+            <p className={`truncate text-[11px] leading-4 ${message.isRead ? 'text-[#e5e4e2]/55' : 'font-medium text-[#d3bb73]'}`}>
+              {translateSubject(message.subject)}
+            </p>
+          </div>
+          <div
+            className="ml-1 flex shrink-0 items-center gap-0.5"
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <span className={`whitespace-nowrap text-[9px] leading-4 ${message.isRead ? 'text-[#e5e4e2]/45' : 'font-semibold text-[#d3bb73]'}`}
+              title={new Date(message.date).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' })}>
+              {formatDate(message.date)}
+            </span>
+            {(message.type === 'contact_form' || message.type === 'received' || message.type === 'sent') && (
+              <MessageActionsMenu
+                messageId={message.id}
+                messageType={message.type}
+                isStarred={message.isStarred}
+                onReply={() => handleReply(message)}
+                onForward={
+                  message.type === 'received' || message.type === 'sent'
+                    ? () => handleForward(message)
+                    : undefined
+                }
+                onAssign={() =>
+                  handleAssign(
+                    message.id,
+                    message.type as 'contact_form' | 'received',
+                    message.assigned_to || null,
+                  )
+                }
+                onDelete={() => handleDelete(message.id, message.type)}
+                onMove={() => handleMove(message.id)}
+                onCreateInquiry={() => handleCreateInquiry(message)}
+                onCreateTask={
+                  canCreateTasks
+                    ? () => void handleCreateTask(message)
+                    : undefined
+                }
+                onStar={
+                  message.type === 'received'
+                    ? () => handleStar(message.id, message.isStarred)
+                    : undefined
+                }
+                onArchive={
+                  message.type === 'received'
+                    ? () => handleArchive(message)
+                    : undefined
+                }
+                canManage={canManage}
+                canTrash={canTrashMessage(message)}
+                isDeleted={filterType === 'trash' || message.isDeleted}
+                onRestore={() => handleDelete(message.id, message.type, true)}
+              />
+            )}
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] leading-3 ${typeInfo.color} text-white`}
+          >
+            {typeInfo.label}
+          </span>
+          {!message.sales?.inquiries.length && message.assigned_employee && (
+            <span className="max-w-[110px] shrink-0 truncate rounded border border-purple-500/25 bg-purple-500/15 px-1.5 py-0.5 text-[9px] leading-3 text-purple-300">
+              {message.assigned_employee.name} {message.assigned_employee.surname}
+            </span>
+          )}
+          <MessageSalesBadge compact sales={message.sales} onOpen={id => router.push(`/crm/inquiries/${id}`)} />
+          <p className="min-w-0 flex-1 truncate text-[10px] leading-4 text-[#e5e4e2]/40">
+            {message.preview}
+          </p>
+        </div>
+        {thread && thread.replies.length > 0 && (() => {
+          const open = isThreadOpen(thread);
+          return (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleThread(thread);
+              }}
+              onDoubleClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+              aria-expanded={open}
+              title={open ? 'Zwiń wątek' : 'Rozwiń wątek'}
+              className="mt-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] leading-4 text-[#e5e4e2]/55 transition-colors hover:bg-[#d3bb73]/10 hover:text-[#e5e4e2]"
+            >
+              <MessagesSquare className="h-3 w-3" />
+              {mailThreadRepliesLabel(thread.replies.length)}
+              {!open && thread.unreadReplies > 0 && (
+                <span className="font-semibold text-[#d3bb73]">· {mailThreadUnreadLabel(thread.unreadReplies)}</span>
+              )}
+              <ChevronDown className={`h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+            </button>
+          );
+        })()}
+      </div>
+    );
+  };
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-[#0f1119]">
@@ -1188,122 +1367,29 @@ export default function MessagesPageClient({
                   </div>
                 ) : (
                   <div className="divide-y divide-[#d3bb73]/10">
-                    {filteredMessages.map((message) => {
-                      const typeInfo = getTypeLabel(message.type);
-                      const isSelected = selectedMessageId === message.id;
+                    {messageThreads.map((thread) => {
+                      if (!thread.replies.length) return renderMessageRow(thread.root);
+                      const open = isThreadOpen(thread);
                       return (
-                        <div
-                          key={message.id}
-                          role="button"
-                          tabIndex={0}
-                          title="Kliknij, aby wyświetlić podgląd. Kliknij dwukrotnie, aby otworzyć w nowej karcie."
-                          onClick={() =>
-                            handleMessageClick(message.id, message.type, message.isRead)
-                          }
-                          onDoubleClick={() => openMessageInNewWindow(message)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') {
-                              handleMessageClick(message.id, message.type, message.isRead);
-                            }
-                          }}
-                          className={`cursor-default px-2.5 py-2 outline-none transition-colors hover:bg-[#d3bb73]/10 focus-visible:bg-[#d3bb73]/10 ${
-                            isSelected
-                              ? 'bg-[#d3bb73]/15 shadow-[inset_3px_0_0_#d3bb73]'
-                              : !message.isRead
-                                ? 'bg-[#d3bb73]/[0.07] shadow-[inset_3px_0_0_rgba(211,187,115,0.45)]'
-                                : ''
-                          }`}
-                        >
-                          <div className="mb-0.5 flex items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
+                        <div key={`thread:${thread.key}`} className="divide-y divide-[#d3bb73]/[0.06]">
+                          {renderMessageRow(thread.root, thread)}
+                          {open &&
+                            thread.replies.map((reply, index) => (
+                              // Odpowiedzi wcięte pod wiadomością, z przerywaną linią wątku i kółkiem — jak w Thunderbirdzie.
+                              <div key={reply.key} className="relative pl-6">
                                 <span
-                                  className={`truncate text-[13px] leading-4 ${message.isRead ? 'font-normal text-[#e5e4e2]/75' : 'font-semibold text-white'}`}
-                                  title={message.type === 'sent' ? `Do: ${message.to?.trim() || 'Nie podano odbiorcy'}` : message.from}
-                                >
-                                  {message.type === 'sent' ? `Do: ${message.to?.trim() || 'Nie podano odbiorcy'}` : message.from}
-                                </span>
-                                {!message.isRead && (
-                                  <span
-                                    className="h-2 w-2 shrink-0 rounded-full bg-[#d3bb73] shadow-[0_0_0_3px_rgba(211,187,115,0.2)]"
-                                    title="Nieprzeczytana"
-                                    aria-label="Nieprzeczytana"
-                                  />
-                                )}
-                              </div>
-                              <p className={`truncate text-[11px] leading-4 ${message.isRead ? 'text-[#e5e4e2]/55' : 'font-medium text-[#d3bb73]'}`}>
-                                {translateSubject(message.subject)}
-                              </p>
-                            </div>
-                            <div
-                              className="ml-1 flex shrink-0 items-center gap-0.5"
-                              onClick={(event) => event.stopPropagation()}
-                              onDoubleClick={(event) => event.stopPropagation()}
-                            >
-                              <span className={`whitespace-nowrap text-[9px] leading-4 ${message.isRead ? 'text-[#e5e4e2]/45' : 'font-semibold text-[#d3bb73]'}`}
-                                title={new Date(message.date).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' })}>
-                                {formatDate(message.date)}
-                              </span>
-                              {(message.type === 'contact_form' || message.type === 'received' || message.type === 'sent') && (
-                                <MessageActionsMenu
-                                  messageId={message.id}
-                                  messageType={message.type}
-                                  isStarred={message.isStarred}
-                                  onReply={() => handleReply(message)}
-                                  onForward={
-                                    message.type === 'received' || message.type === 'sent'
-                                      ? () => handleForward(message)
-                                      : undefined
-                                  }
-                                  onAssign={() =>
-                                    handleAssign(
-                                      message.id,
-                                      message.type as 'contact_form' | 'received',
-                                      message.assigned_to || null,
-                                    )
-                                  }
-                                  onDelete={() => handleDelete(message.id, message.type)}
-                                  onMove={() => handleMove(message.id)}
-                                  onCreateInquiry={() => handleCreateInquiry(message)}
-                                  onCreateTask={
-                                    canCreateTasks
-                                      ? () => void handleCreateTask(message)
-                                      : undefined
-                                  }
-                                  onStar={
-                                    message.type === 'received'
-                                      ? () => handleStar(message.id, message.isStarred)
-                                      : undefined
-                                  }
-                                  onArchive={
-                                    message.type === 'received'
-                                      ? () => handleArchive(message)
-                                      : undefined
-                                  }
-                                  canManage={canManage}
-                                  canTrash={canTrashMessage(message)}
-                                  isDeleted={filterType === 'trash' || message.isDeleted}
-                                  onRestore={() => handleDelete(message.id, message.type, true)}
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute left-3 top-0 border-l border-dashed border-[#d3bb73]/40 ${
+                                    index === thread.replies.length - 1 ? 'h-1/2' : 'bottom-0'
+                                  }`}
                                 />
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] leading-3 ${typeInfo.color} text-white`}
-                            >
-                              {typeInfo.label}
-                            </span>
-                            {!message.sales?.inquiries.length && message.assigned_employee && (
-                              <span className="max-w-[110px] shrink-0 truncate rounded border border-purple-500/25 bg-purple-500/15 px-1.5 py-0.5 text-[9px] leading-3 text-purple-300">
-                                {message.assigned_employee.name} {message.assigned_employee.surname}
-                              </span>
-                            )}
-                            <MessageSalesBadge sales={message.sales} onOpen={id => router.push(`/crm/inquiries/${id}`)} />
-                            <p className="min-w-0 flex-1 truncate text-[10px] leading-4 text-[#e5e4e2]/40">
-                              {message.preview}
-                            </p>
-                          </div>
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute left-[9px] top-1/2 h-[7px] w-[7px] -translate-y-1/2 rounded-full border border-[#d3bb73]/70 bg-[#0f1119]"
+                                />
+                                {renderMessageRow(reply)}
+                              </div>
+                            ))}
                         </div>
                       );
                     })}

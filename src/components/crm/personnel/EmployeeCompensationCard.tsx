@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { CreditCard as Edit, Loader2, Save } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import {
@@ -26,6 +27,9 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
   const canView = canViewAll || selfOnly;
   const [settings, setSettings] = useState<CompensationSettings | null>(null);
   const [profile, setProfile] = useState<EmployeeCompensation | null>(null);
+  // Edycja sekcji jak w Magazynie: „Edytuj”, potem „Anuluj” (przywraca zapisane warunki) albo „Zapisz”.
+  const [editing, setEditing] = useState(false);
+  const [savedProfile, setSavedProfile] = useState<EmployeeCompensation | null>(null);
   const [original, setOriginal] = useState<string | null>(null);
   const [hours, setHours] = useState(160);
   const [missing, setMissing] = useState(false);
@@ -53,6 +57,8 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
             }
             setSettings(s);
             setProfile(p || emptyCompensation(employeeId));
+            setSavedProfile(p || emptyCompensation(employeeId));
+            setEditing(false);
             setOriginal(p?.updated_at || null);
             if (s) setHours(s.reference_hours);
           }
@@ -89,8 +95,10 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
       });
       if (error) throw error;
       setProfile(data);
+      setSavedProfile(data);
       setOriginal(data.updated_at);
       setSaved(true);
+      setEditing(false);
     } catch (e: any) {
       setError(e.message || 'Nie udało się zapisać');
     } finally {
@@ -99,7 +107,50 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
   };
   return (
     <section className="rounded-xl bg-[#351020] p-4 text-[#e5e4e2] sm:p-6 lg:col-span-2">
-      <h2 className="mb-4 text-lg uppercase">Wynagrodzenie i koszt pracy</h2>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg uppercase">Wynagrodzenie i koszt pracy</h2>
+        {canEdit && profile && (settings || selfOnly) && (
+          <div className="flex items-center gap-2">
+            {editing ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setProfile(savedProfile);
+                    setEditing(false);
+                    setError('');
+                  }}
+                  className="rounded-lg border border-white/10 px-3 py-1.5 text-xs hover:bg-white/5 disabled:opacity-50"
+                >
+                  Anuluj
+                </button>
+                <button
+                  type="submit"
+                  form={`compensation-${employeeId}`}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#d3bb73] px-3 py-1.5 text-xs font-medium text-[#250914] disabled:opacity-60"
+                >
+                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Save className="h-3.5 w-3.5" aria-hidden />}
+                  {busy ? 'Zapisywanie…' : 'Zapisz'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setSaved(false);
+                  setEditing(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#d3bb73]/15 px-3 py-1.5 text-xs text-[#d3bb73] hover:bg-[#d3bb73]/25"
+              >
+                <Edit className="h-3.5 w-3.5" aria-hidden />
+                Edytuj
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       {error && (
         <p role="alert" className="mb-3 text-red-300">
           {error}
@@ -109,9 +160,9 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
         <p>Ładowanie ustawień…</p>
       ) : (
         <>
-          <form onSubmit={save}>
+          <form id={`compensation-${employeeId}`} onSubmit={save}>
             <fieldset
-              disabled={!canEdit || busy}
+              disabled={!canEdit || !editing || busy}
               className="grid gap-4 disabled:opacity-70 sm:grid-cols-2 lg:grid-cols-3"
             >
               <label className="text-sm">
@@ -193,11 +244,6 @@ export default function EmployeeCompensationCard({ employeeId }: { employeeId: s
                   <option value="dividend">Zysk po CIT i dywidendzie</option>
                 </select>
               </label>
-              {canEdit && (
-                <button type="submit" className="rounded-lg bg-[#d3bb73] px-4 py-2 text-[#250914]">
-                  {busy ? 'Zapisywanie…' : 'Zapisz warunki wynagrodzenia'}
-                </button>
-              )}
             </fieldset>
           </form>
           {saved && (

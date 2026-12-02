@@ -16,6 +16,7 @@ import {
   type RentalSaveData,
 } from '@/lib/CRM/rental/rental';
 import { RentalError, RentalField, RentalModal, numberOrNull, rentalInput, rentalPrimaryButton, rentalButton } from './rentalUi';
+import { organizationLabel, organizationSearchOr } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Nowe wypożyczenie i zmiana danych (klient, termin, odbierający, przekazanie, opiekun, firma, kaucja, rabat, uwagi) — `rental_save`.
@@ -102,12 +103,12 @@ export default function RentalFormModal({
     const timer = setTimeout(async () => {
       const pattern = `%${text.replace(/[\\%_]/g, '\\$&')}%`;
       const [organizations, contacts] = await Promise.all([
-        supabase.from('organizations').select('id, name').ilike('name', pattern).order('name').limit(8),
+        supabase.from('organizations').select('id, name, alias').or(organizationSearchOr(text)).order('name').limit(8),
         supabase.from('contacts').select('id, full_name, first_name, last_name').ilike('full_name', pattern).order('full_name').limit(8),
       ]);
       if (!alive) return;
       setHits([
-        ...((organizations.data || []) as any[]).map((row) => ({ kind: 'organization' as const, id: String(row.id), name: String(row.name || '') })),
+        ...((organizations.data || []) as any[]).map((row) => ({ kind: 'organization' as const, id: String(row.id), name: organizationLabel(row) })),
         ...((contacts.data || []) as any[]).map((row) => ({
           kind: 'contact' as const, id: String(row.id), name: String(row.full_name || `${row.first_name || ''} ${row.last_name || ''}`).trim(),
         })),

@@ -4,13 +4,20 @@ import type { NativeContext } from './auth';
 import { can } from './auth';
 import { imageCrop } from './team';
 import { systemLabel } from '@/lib/ui/systemLabels';
+import {
+  VEHICLE_DOCUMENTS_BUCKET, VEHICLE_DOCUMENT_MAX_BYTES, VEHICLE_DOCUMENT_MAX_PARTS, VEHICLE_DOCUMENT_TYPES, compareVehicleDocuments,
+  isVehicleDocumentType, vehicleDocumentExpiry, vehicleDocumentFileProblem, vehicleDocumentMime, vehicleDocumentPartTitle, vehicleDocumentPath,
+  vehicleDocumentTypeLabel,
+} from '@/lib/CRM/fleet/vehicleDocuments';
+import { mergeVehicleDocumentPdf, type VehicleDocumentPdfPart } from '@/lib/CRM/fleet/vehicleDocumentPdf';
 
 /*
  * Flota na Macu (`/crm/fleet`): lista jak `getFleetVehicles` (widok `fleet_vehicles_view`, zdjęcia, przypisania, alerty,
  * wyjazdy doraźne `get_current_vehicle_usages`), karta pojazdu jak `getVehicleDetail` (tankowania, serwis: przeglądy, olej,
  * rozrząd, naprawy; ubezpieczenia, alerty, historia odbiorów i zdań, właściwości, wymagane prawo jazdy, galeria), oś czasu
  * (`get_vehicle_timeline` + `event_timeline_bounds`) oraz zapisy z modali CRM (pojazd, tankowanie, wpis serwisowy, polisa,
- * zdanie pojazdu, właściwość, wymaganie, zdjęcia). Tokenem pracownika — o dostępie decyduje RLS jak w przeglądarce.
+ * zdanie pojazdu, właściwość, wymaganie, zdjęcia, dokumenty pojazdu — `VehicleDocumentsPanel`). Tokenem pracownika — o dostępie
+ * decyduje RLS jak w przeglądarce.
  */
 
 type Row = Record<string, any>;
@@ -238,7 +245,7 @@ export async function fleetVehicle(ctx: NativeContext, id: string) {
   const s = ctx.supabase;
   const [
     vehicleRes, fuelRes, maintenanceRes, inspectionsRes, oilRes, timingRes, insuranceRes, alertsRes, handoverRes,
-    attributesRes, typesRes, licensesRes, categoriesRes, imagesRes, employeesRes, usage,
+    attributesRes, typesRes, licensesRes, categoriesRes, imagesRes, employeesRes, usage, documentsRes,
   ] = await Promise.all([
     s.from('vehicles').select('*').eq('id', id).maybeSingle(),
     s.from('fuel_entries').select('*, employees(name, surname)').eq('vehicle_id', id).order('date', { ascending: false }).order('created_at', { ascending: false }).limit(500),
@@ -258,6 +265,7 @@ export async function fleetVehicle(ctx: NativeContext, id: string) {
     s.from('vehicle_images').select('*').eq('vehicle_id', id).order('sort_order', { ascending: true }),
     s.from('employees').select('id,name,surname').eq('is_active', true).order('surname'),
     currentUsage(ctx, id),
+    s.from('vehicle_documents').select(VEHICLE_DOCUMENT_FIELDS).eq('vehicle_id', id).order('created_at', { ascending: false }).limit(500),
   ]);
   check(vehicleRes.error, 'Nie udało się pobrać pojazdu.');
   const v = vehicleRes.data as Row | null;
@@ -370,6 +378,10 @@ export async function fleetVehicle(ctx: NativeContext, id: string) {
     order: Number(img.sort_order) || 0, createdAt: img.created_at || null,
   }));
 
+  // Dokumenty pojazdu: przed migracją 20261208100000 (albo bez uprawnień) — pusta lista, karta działa dalej.
+  const documents = ((documentsRes.error ? [] : documentsRes.data ?? []) as Array<Row & { type: string }>).sort(compareVehicleDocuments)
+    .map(vehicleDocumentRow);
+
   const adHoc = usage.source === 'ad_hoc';
   const consumption = fuel.filter((f) => f.avgConsumption);
   return {
@@ -411,6 +423,8 @@ export async function fleetVehicle(ctx: NativeContext, id: string) {
     licenses,
     licenseCategories: categories,
     images,
+    documents,
+    documentTypes: VEHICLE_DOCUMENT_TYPES,
     employees: ((employeesRes.error ? [] : employeesRes.data ?? []) as Row[]).map((e) => ({ id: String(e.id), name: person(e) })),
     totals: {
       fuelCost: Math.round(fuel.reduce((sum, f) => sum + f.totalCost, 0) * 100) / 100,
@@ -418,6 +432,21 @@ export async function fleetVehicle(ctx: NativeContext, id: string) {
       insuranceCost: Math.round(insurance.filter((p) => p.status === 'active').reduce((sum, p) => sum + p.premium, 0) * 100) / 100,
       avgConsumption: consumption.length ? Math.round(consumption.reduce((sum, f) => sum + (f.avgConsumption ?? 0), 0) / consumption.length * 10) / 10 : 0,
     },
+  };
+}
+
+const VEHICLE_DOCUMENT_FIELDS = 'id,vehicle_id,type,title,description,document_number,issue_date,expiry_date,file_url,file_name,file_size,'
+  + 'file_type,notes,created_at,uploader:employees!vehicle_documents_uploaded_by_fkey(name,surname)';
+
+/** Wiersz dokumentu dla aplikacji: etykiety rodzaju i terminu z `vehicleDocuments.ts`; ścieżka pliku zostaje na serwerze. */
+function vehicleDocumentRow(d: Row) {
+  const expiry = vehicleDocumentExpiry(d.expiry_date);
+  return {
+    id: String(d.id), type: text(d.type), typeLabel: vehicleDocumentTypeLabel(d.type), title: text(d.title), description: text(d.description),
+    number: text(d.document_number), issued: text(d.issue_date).slice(0, 10), expires: text(d.expiry_date).slice(0, 10),
+    expiryState: expiry.state, expiryLabel: expiry.label, expiryDays: expiry.days, fileName: text(d.file_name), fileSize: num(d.file_size),
+    fileType: text(d.file_type), hasFile: Boolean(textOrNull(d.file_url)), notes: text(d.notes), uploadedBy: person(one(d.uploader)),
+    createdAt: d.created_at || null,
   };
 }
 
@@ -535,9 +564,13 @@ export async function saveVehicle(ctx: NativeContext, id: string | null, data: R
 }
 
 export async function deleteVehicle(ctx: NativeContext, id: string) {
+  // Wpisy dokumentów usuwa baza razem z pojazdem; ich pliki (prywatny magazyn) — po udanym usunięciu pojazdu.
+  const { data: documents } = await ctx.supabase.from('vehicle_documents').select('file_url').eq('vehicle_id', id);
   const { data, error } = await ctx.supabase.from('vehicles').delete().eq('id', id).select('id');
   check(error, 'Błąd podczas usuwania pojazdu');
   if (!data?.length) fail('Nie masz uprawnień do usunięcia tego pojazdu.', 403);
+  const paths = ((documents ?? []) as Row[]).map((row) => textOrNull(row.file_url)).filter((path): path is string => Boolean(path));
+  if (paths.length) await ctx.supabase.storage.from(VEHICLE_DOCUMENTS_BUCKET).remove(paths);
   return { ok: true, message: 'Pojazd został usunięty' };
 }
 
@@ -831,6 +864,127 @@ export async function deleteVehicleImage(ctx: NativeContext, id: string) {
   if (!data?.length) fail('Nie masz uprawnień do usunięcia zdjęcia.', 403);
   if (path) await s.storage.from('vehicle-images').remove([path]);
   return { ok: true, message: 'Zdjęcie zostało usunięte' };
+}
+
+// MARK: Dokumenty pojazdu (`VehicleDocumentsPanel`) — prywatny magazyn `vehicle-documents`, wpis w `vehicle_documents`
+
+/** Pola dokumentu z formularza (rodzaj, tytuł, numer, daty, opis). Rodzaj spoza listy — błąd. */
+function vehicleDocumentFields(data: Row) {
+  const type = text(data.type);
+  if (!isVehicleDocumentType(type)) fail('Wybierz rodzaj dokumentu.');
+  const title = text(data.title).trim().slice(0, 200) || vehicleDocumentTypeLabel(type);
+  const issued = dayOrNull(data.issued);
+  const expires = dayOrNull(data.expires);
+  if (issued && expires && expires < issued) fail('Data ważności nie może być wcześniejsza niż data wydania.');
+  return {
+    type, title, document_number: textOrNull(text(data.number).slice(0, 120)), issue_date: issued, expiry_date: expires,
+    description: textOrNull(text(data.description).slice(0, 4000)),
+  };
+}
+
+/** Nowy dokument z plikiem (multipart `?op=document&vehicleId=…`, pola „file” i „meta” — JSON z polami formularza). */
+export async function uploadVehicleDocument(ctx: NativeContext, vehicleId: string, file: File, meta: Row) {
+  const fields = vehicleDocumentFields(meta);
+  const problem = vehicleDocumentFileProblem(file.name, file.size, file.type);
+  if (problem) fail(problem);
+  const s = ctx.supabase;
+  const contentType = vehicleDocumentMime(file.name, file.type) as string;
+  const part = Number.isInteger(meta.part) && Number.isInteger(meta.parts) ? { index: Number(meta.part), count: Number(meta.parts) } : null;
+  const path = vehicleDocumentPath(vehicleId, file.name, `${Date.now()}-${randomUUID().slice(0, 8)}`);
+  const upload = await s.storage.from(VEHICLE_DOCUMENTS_BUCKET).upload(path, new Uint8Array(await file.arrayBuffer()), { contentType, upsert: false });
+  if (upload.error) fail(upload.error.message || `Nie udało się przesłać pliku ${file.name}.`);
+  const { data, error } = await s.from('vehicle_documents').insert({
+    vehicle_id: vehicleId, ...fields,
+    title: part && part.count > 1 ? vehicleDocumentPartTitle(fields.title, part.index, part.count) : fields.title,
+    file_url: path, file_name: file.name.slice(0, 255), file_size: file.size, file_type: contentType, uploaded_by: ctx.employee.id,
+  }).select('id').single();
+  if (error || !data) {
+    await s.storage.from(VEHICLE_DOCUMENTS_BUCKET).remove([path]);
+    fail(error?.code === '42501' ? 'Nie masz uprawnień do dodawania dokumentów pojazdu.' : error?.message || 'Nie udało się zapisać dokumentu.');
+  }
+  return { ok: true, id: String((data as Row).id), message: 'Dokument został dodany' };
+}
+
+/**
+ * Strony jednego dokumentu wgrane osobno (aplikacja mobilna: zdjęcia kolejnych stron, PDF) → jeden PDF: pliki leżą już
+ * w magazynie (`<pojazd>/…`), serwer łączy je w kolejności z listy (`mergeVehicleDocumentPdf`), zapisuje jeden dokument
+ * i usuwa części — także po błędzie (aplikacja wgra je ponownie przy kolejnej próbie).
+ */
+export async function mergeVehicleDocument(ctx: NativeContext, vehicleId: string, paths: unknown, meta: Row) {
+  const list = [...new Set((Array.isArray(paths) ? paths : []).map((path) => text(path).trim()).filter(Boolean))];
+  if (!list.length) fail('Brak plików do połączenia.');
+  if (list.length > VEHICLE_DOCUMENT_MAX_PARTS) fail(`W jednym dokumencie może być najwyżej ${VEHICLE_DOCUMENT_MAX_PARTS} plików.`);
+  const own = (path: string) => path.startsWith(`${vehicleId}/`) && path.split('/').length === 2 && !path.includes('..');
+  if (!list.every(own)) fail('Nieprawidłowy plik dokumentu.');
+  const s = ctx.supabase;
+  const bucket = s.storage.from(VEHICLE_DOCUMENTS_BUCKET);
+  let target: string | null = null;
+  try {
+    const fields = vehicleDocumentFields(meta);
+    const parts: VehicleDocumentPdfPart[] = [];
+    for (const path of list) {
+      const name = path.split('/').pop() || 'plik';
+      const { data, error } = await bucket.download(path);
+      if (error || !data) fail(`Nie udało się odczytać pliku ${name}.`);
+      parts.push({ name, bytes: new Uint8Array(await data.arrayBuffer()) });
+    }
+    const merged = await mergeVehicleDocumentPdf(parts, fields.title);
+    if (merged.length > VEHICLE_DOCUMENT_MAX_BYTES) {
+      fail('Połączony plik jest większy niż 25 MB — dodaj mniej stron albo zdjęcia w niższej jakości.');
+    }
+    const fileName = `${fields.title}.pdf`;
+    target = vehicleDocumentPath(vehicleId, fileName, `${Date.now()}-${randomUUID().slice(0, 8)}`);
+    const upload = await bucket.upload(target, merged, { contentType: 'application/pdf', upsert: false });
+    if (upload.error) fail(upload.error.message || 'Nie udało się zapisać połączonego pliku.');
+    const { data, error } = await s.from('vehicle_documents').insert({
+      vehicle_id: vehicleId, ...fields, file_url: target, file_name: fileName.slice(0, 255), file_size: merged.length,
+      file_type: 'application/pdf', uploaded_by: ctx.employee.id,
+    }).select('id').single();
+    if (error || !data) {
+      fail(error?.code === '42501' ? 'Nie masz uprawnień do dodawania dokumentów pojazdu.' : error?.message || 'Nie udało się zapisać dokumentu.');
+    }
+    const id = String((data as Row).id);
+    target = null;
+    return { ok: true, id, message: 'Dokument został dodany' };
+  } finally {
+    await bucket.remove(target ? [...list, target] : list);
+  }
+}
+
+/** Zmiana opisu dokumentu (rodzaj, tytuł, numer, daty, opis) — plik bez zmian. */
+export async function saveVehicleDocument(ctx: NativeContext, id: string, data: Row) {
+  const { data: rows, error } = await ctx.supabase.from('vehicle_documents').update(vehicleDocumentFields(data))
+    .eq('id', id).select('id');
+  check(error, 'Nie udało się zapisać dokumentu.');
+  if (!rows?.length) fail('Nie masz uprawnień do edycji tego dokumentu albo dokument został usunięty.', 403);
+  return { ok: true, message: 'Dokument został zapisany' };
+}
+
+/** Usunięcie dokumentu i jego pliku. */
+export async function deleteVehicleDocument(ctx: NativeContext, id: string) {
+  const s = ctx.supabase;
+  const { data: document, error: readError } = await s.from('vehicle_documents').select('id,file_url').eq('id', id).maybeSingle();
+  check(readError, 'Nie udało się usunąć dokumentu.');
+  if (!document) fail('Nie znaleziono dokumentu.', 404);
+  const { data, error } = await s.from('vehicle_documents').delete().eq('id', id).select('id');
+  check(error, 'Nie udało się usunąć dokumentu.');
+  if (!data?.length) fail('Nie masz uprawnień do usunięcia dokumentu.', 403);
+  const path = textOrNull((document as Row).file_url);
+  if (path) await s.storage.from(VEHICLE_DOCUMENTS_BUCKET).remove([path]);
+  return { ok: true, message: 'Dokument został usunięty' };
+}
+
+/** Adres podpisany (5 minut) do podglądu albo pobrania pliku dokumentu. */
+export async function vehicleDocumentUrl(ctx: NativeContext, id: string, download: boolean) {
+  const { data: document, error } = await ctx.supabase.from('vehicle_documents').select('id,file_url,file_name,title').eq('id', id).maybeSingle();
+  check(error, 'Nie udało się otworzyć dokumentu.');
+  const path = textOrNull((document as Row | null)?.file_url);
+  if (!document || !path) fail('Nie znaleziono pliku dokumentu.', 404);
+  const name = text((document as Row).file_name) || path.split('/').pop() || 'dokument';
+  const { data, error: signError } = await ctx.supabase.storage.from(VEHICLE_DOCUMENTS_BUCKET)
+    .createSignedUrl(path, 300, download ? { download: name } : undefined);
+  if (signError || !data?.signedUrl) fail(signError?.message || 'Nie udało się otworzyć dokumentu.');
+  return { url: data.signedUrl, name };
 }
 
 export async function renameVehicleImage(ctx: NativeContext, id: string, title: unknown) {

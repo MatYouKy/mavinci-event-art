@@ -122,7 +122,7 @@ struct OfferTabData: Decodable {
                     .help("Utworzona: " + (Self.day(offer.createdAt) ?? "—"))
             }.width(min: 80, ideal: 100)
             TableColumn("") { (offer: OfferTabData.Offer) in
-                Menu { menu(offer, data) } label: { Image(systemName: "ellipsis") }
+                MoreMenu { menu(offer, data) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Czynności")
             }.width(30)
         }

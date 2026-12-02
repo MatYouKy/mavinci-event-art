@@ -51,7 +51,7 @@ import UniformTypeIdentifiers
                             Text(item.priceText).font(.caption.monospacedDigit())
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        Menu {
+                        MoreMenu {
                             Button("Podgląd", systemImage: "eye") { open = PackageForm(item: item, creating: false, readOnly: true) }
                             if editable {
                                 Button("Edytuj", systemImage: "pencil") { open = PackageForm(item: item, creating: false, readOnly: false) }
@@ -60,7 +60,7 @@ import UniformTypeIdentifiers
                                 Divider()
                                 Button("Usuń", systemImage: "trash", role: .destructive) { removing = item }
                             }
-                        } label: { Image(systemName: "ellipsis.circle") }
+                        }
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     }
                     .padding(8)

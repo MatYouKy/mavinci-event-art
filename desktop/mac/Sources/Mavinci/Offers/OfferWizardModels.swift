@@ -23,6 +23,8 @@ struct OfferWizardSetup: Decodable {
     struct Organization: Decodable, Identifiable, Hashable {
         var id: String
         var name: String
+        /// Alias — nazwa wyświetlana w CRM (pełna nazwa trafia do dokumentów prawnych).
+        var alias: String?
         var nip: String
         var email: String
         var phone: String

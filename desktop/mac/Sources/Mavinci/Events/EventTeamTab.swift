@@ -155,7 +155,7 @@ private let teamPermissions: [(key: String, title: String, detail: String)] = [
 
     @ViewBuilder private func actionsMenu(_ member: EventTeamMember, _ team: EventTeam) -> some View {
         if editable(member, team) || !member.employeeId.isEmpty {
-            Menu { menuItems(member, team) } label: { Image(systemName: "ellipsis") }
+            MoreMenu { menuItems(member, team) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Czynności")
         }
     }

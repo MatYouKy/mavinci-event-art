@@ -227,6 +227,25 @@ struct TeamIndex: Codable {
         Task { await sync(force: true) }
     }
 
+    /// Zdjęcie i kadry — awatar (CRM, Mac, telefon) i karta na stronie (`saveEmployeePhoto`, jak `AvatarEditorModal` w CRM).
+    /// `image` — nowe zdjęcie (JPEG); bez niego zapisują się same kadry.
+    func savePhoto(_ member: TeamMember, image: Data?, avatar: AvatarCrop, site: AvatarCrop) async throws {
+        let frame = { (crop: AvatarCrop) -> JSONValue in
+            .object(["posX": .number(crop.x), "posY": .number(crop.y), "scale": .number(crop.scale)])
+        }
+        var body: [String: JSONValue] = ["id": .string(member.id), "avatar": frame(avatar), "site": frame(site)]
+        if let image { body["image"] = .string(image.base64EncodedString()) }
+        let reply = try await post("photo", body)
+        let url = reply["avatarUrl"]?.text.nonEmpty ?? member.avatarUrl
+        mutate(member.id) { e in
+            e.avatarUrl = url
+            e.avatar = AvatarCrop(x: avatar.x, y: avatar.y, scale: avatar.scale, fit: "cover")
+            e.site = AvatarCrop(x: site.x, y: site.y, scale: site.scale, fit: "cover")
+        }
+        workspace?.succeed(image == nil ? "Zapisano kadr zdjęcia." : "Zapisano nowe zdjęcie pracownika.")
+        Task { await sync(force: true) }
+    }
+
     func resetPassword(_ member: TeamMember, password: String) async throws {
         try await post("resetPassword", ["id": .string(member.id), "password": .string(password)])
         workspace?.succeed("Hasło dla \(member.name) zostało zmienione pomyślnie")

@@ -37,6 +37,7 @@ interface IndividualContact {
 interface Organization {
   id: string;
   name: string;
+  alias?: string | null;
   nip: string | null;
   street: string | null;
   postal_code: string | null;
@@ -165,6 +166,7 @@ export default function EditInvoicePage({ params }: { params: { id: string } }) 
         companiesRes,
         allInvoicesRes,
         individualContactsRes,
+        organizationAliasesRes,
       ] = await Promise.all([
         supabase.from('invoices').select('*').eq('id', params.id).single(),
         supabase
@@ -199,6 +201,7 @@ export default function EditInvoicePage({ params }: { params: { id: string } }) 
           )
           .eq('contact_type', 'individual')
           .order('last_name', { ascending: true }),
+        supabase.from('organizations').select('id, alias'),
       ]);
 
       if (allInvoicesRes.data) {
@@ -322,9 +325,12 @@ export default function EditInvoicePage({ params }: { params: { id: string } }) 
       }
 
       if (businessClientsRes.data) {
+        // Alias tylko do wyszukiwania nabywcy — na fakturze pełna nazwa.
+        const aliasById = new Map(((organizationAliasesRes.data || []) as Array<{ id: string; alias: string | null }>).map((row) => [row.id, row.alias]));
         const formattedClients = businessClientsRes.data.map((client: any) => ({
           id: client.id,
           name: client.name,
+          alias: aliasById.get(client.id) ?? null,
           nip: client.nip,
           street: client.address,
           postal_code: client.postal_code,

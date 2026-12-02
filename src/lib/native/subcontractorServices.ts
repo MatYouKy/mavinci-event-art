@@ -221,7 +221,7 @@ export async function serviceDetails(ctx: NativeContext, idParam: unknown) {
   const id = idOf(idParam);
   const { data, error } = await ctx.supabase.from('subcontractor_service_catalog').select(`
     *,
-    subcontractor:subcontractors(id, company_name, organization:organizations!subcontractors_organization_id_fkey(id, name, email, phone))
+    subcontractor:subcontractors(id, company_name, organization:organizations!subcontractors_organization_id_fkey(id, name, alias, email, phone))
   `).eq('id', id).maybeSingle();
   if (error) fail('Nie znaleziono usługi', 500);
   if (!data) fail('Nie znaleziono usługi', 404);
@@ -253,7 +253,7 @@ export async function serviceDetails(ctx: NativeContext, idParam: unknown) {
     },
     subcontractor: sub ? {
       id: str(sub.id), name: str(sub.company_name),
-      organization: org ? { name: str(org.name), email: str(org.email), phone: str(org.phone) } : null,
+      organization: org ? { name: str(org.alias) || str(org.name), email: str(org.email), phone: str(org.phone) } : null,
     } : null,
     canEdit: can(ctx.employee, 'contacts_manage') || ctx.employee.permissions.includes('equipment_manage'),
   };

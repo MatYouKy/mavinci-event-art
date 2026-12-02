@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import { invalidateTeam, teamAccess } from '@/lib/native/team';
 import {
-  emailAccounts, employeePermissions, qualifications, saveCertification, saveLicense, savePermissions, savePersonalAccount, saveSkill,
+  emailAccounts, employeePermissions, qualifications, saveCertification, saveLicense, savePermissions, savePersonalAccount, saveSkill, deactivatePersonalAccount,
 } from '@/lib/native/teamProfile';
 import {
   approveCommission, commissionAccount, commissionPayroll, deductCommission, payoutCommission, saveCommissionTerms, type CommissionReply,
@@ -167,6 +167,10 @@ export async function POST(request: Request) {
       case 'personalAccount':
         if (!access.isAdmin) return failure('Tylko administrator może zarządzać kontami osobistymi', 403);
         return done(await savePersonalAccount(ctx, employeeId, data));
+
+      case 'personalAccountRemove':
+        if (!access.isAdmin) return failure('Tylko administrator może zarządzać kontami osobistymi', 403);
+        return done(await deactivatePersonalAccount(ctx, employeeId, data));
 
       // Uprawnienia (administrator)
       case 'permissions': {

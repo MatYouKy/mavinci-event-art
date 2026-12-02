@@ -154,14 +154,37 @@ export async function emailAccounts(ctx: NativeContext, employeeId: string) {
   };
 }
 
-/** Konto osobiste pracownika: zapis jak w CRM; puste hasło przy edycji = bez zmiany (hasła nie są odsyłane do aplikacji). */
+/** `ilike` bez znaków wieloznacznych — adres e-mail porównany dosłownie (bez wielkości liter). */
+const literalLike = (value: string) => value.replace(/[\\%_]/g, (match) => `\\${match}`);
+
+/**
+ * Konto osobiste pracownika: zapis jak w CRM; puste hasło przy edycji = bez zmiany (hasła nie są odsyłane do aplikacji).
+ * Pracownik może mieć kilka kont osobistych (np. skrzynka w każdej firmie): `accountId` — edycja tego konta, `newAccount: true` —
+ * nowe konto. Starsza aplikacja (bez obu pól) edytuje jak dotąd pierwsze konto osobiste tej osoby albo zakłada je, gdy go nie ma.
+ */
 export async function savePersonalAccount(ctx: NativeContext, employeeId: string, data: Row) {
   const name = text(data.name).trim();
   const email = text(data.email).trim();
   if (!name || !email) return 'Nazwa konta i adres email są wymagane';
-  const { data: existing, error: readError } = await ctx.supabase.from('employee_email_accounts').select('id')
-    .eq('account_type', 'personal').eq('employee_id', employeeId).eq('is_active', true).limit(1);
-  if (readError) throw readError;
+  const accountId = text(data.accountId).trim();
+  let existing: Row[] = [];
+  if (accountId || data.newAccount !== true) {
+    const personal = () => ctx.supabase.from('employee_email_accounts').select('id')
+      .eq('account_type', 'personal').eq('employee_id', employeeId).eq('is_active', true);
+    const { data: found, error: readError } = accountId
+      ? await personal().eq('id', accountId).limit(1)
+      : await personal().order('created_at', { ascending: true }).limit(1);
+    if (readError) throw readError;
+    existing = (found || []) as Row[];
+    if (accountId && !existing.length) return 'Nie znaleziono tego konta osobistego — odśwież kartę pracownika.';
+  }
+  // Ten sam adres nie może być drugim aktywnym kontem w CRM (wiadomości pobierałyby się dwa razy).
+  const { data: sameAddress, error: sameError } = await ctx.supabase.from('employee_email_accounts').select('id')
+    .eq('is_active', true).ilike('email_address', literalLike(email)).limit(5);
+  if (sameError) throw sameError;
+  if ((sameAddress || []).some((row: Row) => String(row.id) !== String(existing[0]?.id ?? ''))) {
+    return 'To konto email jest już w CRM. Użyj innego adresu albo przypisz dostęp do istniejącego konta.';
+  }
   const payload: Row = {
     account_name: name, from_name: text(data.fromName).trim(), email_address: email, description: text(data.description).trim(),
     imap_host: text(data.imapHost).trim(), imap_port: Number(data.imapPort) || 993, imap_username: text(data.imapUsername).trim(),
@@ -171,13 +194,24 @@ export async function savePersonalAccount(ctx: NativeContext, employeeId: string
   };
   const imapPassword = typeof data.imapPassword === 'string' ? data.imapPassword : '';
   const smtpPassword = typeof data.smtpPassword === 'string' ? data.smtpPassword : '';
-  const current = existing?.[0];
+  const current = existing[0];
   if (imapPassword || !current) payload.imap_password = imapPassword;
   if (smtpPassword || !current) payload.smtp_password = smtpPassword;
   const { error } = current
     ? await ctx.supabase.from('employee_email_accounts').update(payload).eq('id', current.id)
     : await ctx.supabase.from('employee_email_accounts').insert([payload]);
   if (error) return `Błąd podczas zapisywania konta: ${error.message}`;
+  return null;
+}
+
+/** Odłączenie konta osobistego (jak w Ustawieniach → Konta email): konto nieaktywne, pobrane wiadomości zostają. */
+export async function deactivatePersonalAccount(ctx: NativeContext, employeeId: string, data: Row) {
+  const accountId = text(data.accountId).trim();
+  if (!accountId) return 'Wybierz konto.';
+  const { data: updated, error } = await ctx.supabase.from('employee_email_accounts').update({ is_active: false })
+    .eq('id', accountId).eq('account_type', 'personal').eq('employee_id', employeeId).select('id');
+  if (error) return `Błąd podczas odłączania konta: ${error.message}`;
+  if (!updated?.length) return 'Nie znaleziono tego konta osobistego — odśwież kartę pracownika.';
   return null;
 }
 

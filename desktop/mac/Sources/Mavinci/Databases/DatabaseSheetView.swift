@@ -293,7 +293,7 @@ private struct CellRef: Hashable {
                 Text("(\(column.kind.label))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
                 if canManage {
-                    Menu {
+                    MoreMenu {
                         Button("Zmień nazwę", systemImage: "pencil") { columnDraft = column.name; editingColumn = column.id }
                         if let index = columns.firstIndex(of: column) {
                             Button("Przesuń w lewo", systemImage: "arrow.left") { move(column, to: index - 1, columns: columns) }.disabled(index == 0)
@@ -301,7 +301,7 @@ private struct CellRef: Hashable {
                         }
                         Divider()
                         Button("Usuń kolumnę", systemImage: "trash", role: .destructive) { removingColumn = column }
-                    } label: { Image(systemName: "ellipsis") }
+                    }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 }
             }

@@ -9,6 +9,7 @@ import { productConfigurationSnapshot } from '@/lib/CRM/Offers/modularProduct';
 import { productReadiness, READINESS_CHECK_SHORT, type ProductReadiness } from '@/lib/CRM/Offers/productReadiness';
 import { applySeasonPrices, loadSeasonPrices, seasonPriceNotice, seasonVariantPrices } from '@/lib/CRM/Offers/seasonPrices';
 import { productCategoryIds } from '@/lib/CRM/Offers/productCategories';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Oferty na Macu, część E — kreator nowej oferty jak `OfferWizard` w CRM: wybór wydarzenia (lista „Wybierz event dla oferty”),
@@ -55,7 +56,7 @@ export async function offerWizardEvents(ctx: NativeContext) {
   const orgIds = Array.from(new Set(rows.map((row) => row.organization_id).filter(Boolean)));
   const contactIds = Array.from(new Set(rows.map((row) => row.contact_person_id).filter(Boolean)));
   const [orgs, contacts] = await Promise.all([
-    orgIds.length ? ctx.supabase.from('organizations').select('id, name').in('id', orgIds) : Promise.resolve({ data: [] }),
+    orgIds.length ? ctx.supabase.from('organizations').select('id, name, alias').in('id', orgIds) : Promise.resolve({ data: [] }),
     contactIds.length ? ctx.supabase.from('contacts').select('id, full_name, first_name, last_name').in('id', contactIds) : Promise.resolve({ data: [] }),
   ]);
   const orgById = new Map(((orgs.data || []) as Row[]).map((row) => [row.id, row]));
@@ -70,7 +71,7 @@ export async function offerWizardEvents(ctx: NativeContext) {
         date: row.event_date || null,
         client: row.client_type === 'individual'
           ? individual || 'Brak klienta indywidualnego'
-          : text(orgById.get(row.organization_id)?.name) || individual || 'Brak klienta',
+          : organizationLabel(orgById.get(row.organization_id)) || individual || 'Brak klienta',
       };
     }),
   };
@@ -190,7 +191,7 @@ export async function offerWizardSetup(ctx: NativeContext, eventId: string) {
   const initialStep = (clientType === 'business' ? row.organization_id : clientType === 'individual' ? row.contact_person_id : null) ? 2 : 1;
 
   const [orgs, contacts, categories, products, season] = await Promise.all([
-    ctx.supabase.from('organizations').select('id, name, nip, email, phone').order('name'),
+    ctx.supabase.from('organizations').select('id, name, alias, nip, email, phone').order('name'),
     ctx.supabase.from('contacts').select('id, first_name, last_name, full_name, email, phone').eq('contact_type', 'individual').order('last_name'),
     ctx.supabase.from('event_categories').select('id, name').eq('is_active', true).order('order_index'),
     ctx.supabase.from('offer_products').select(WIZARD_PRODUCT_SELECT).eq('is_active', true).order('display_order'),
@@ -218,7 +219,7 @@ export async function offerWizardSetup(ctx: NativeContext, eventId: string) {
     /** „Cennik: Wesela 2027” nad katalogiem (ceny produktów już z cennika) — `null`, gdy cennik nie dotyczy. */
     priceNotice: seasonPriceNotice(season, 'wizard'),
     organizations: ((orgs.data || []) as Row[]).map((org) => ({
-      id: String(org.id), name: text(org.name), nip: text(org.nip), email: text(org.email), phone: text(org.phone),
+      id: String(org.id), name: text(org.name), alias: text(org.alias), nip: text(org.nip), email: text(org.email), phone: text(org.phone),
     })),
     contacts: ((contacts.data || []) as Row[]).map((contact) => ({
       id: String(contact.id),

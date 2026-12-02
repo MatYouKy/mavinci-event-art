@@ -178,7 +178,7 @@ export async function POST(request: Request) {
         brochure.organization_id
           ? admin
               .from('organizations')
-              .select('id,name,email,website')
+              .select('id,name,alias,email,website')
               .eq('id', brochure.organization_id)
               .maybeSingle()
           : Promise.resolve({ data: null, error: null }),
@@ -394,7 +394,7 @@ export async function POST(request: Request) {
         bodyFontUrl,
       },
       organization: organization
-        ? { name: organization.name, email: organization.email, website: organization.website }
+        ? { name: organization.alias || organization.name, email: organization.email, website: organization.website }
         : null,
       contact: contact
         ? {

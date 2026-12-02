@@ -48,6 +48,11 @@ const stripHtml = (html: string) =>
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#0?39;/gi, "'");
+/** `In-Reply-To` + `References` wysłanej wiadomości (bez pustych i powtórzeń). */
+const threadRefs = (row: Row): string[] => {
+  const references = Array.isArray(row.email_references) ? row.email_references.filter((ref: unknown): ref is string => typeof ref === 'string' && !!ref.trim()) : [];
+  return Array.from(new Set([...references, ...(row.in_reply_to ? [String(row.in_reply_to)] : [])]));
+};
 const person = (value: any) => (value && typeof value === 'object' && !Array.isArray(value) ? { name: value.name ?? null, surname: value.surname ?? null } : null);
 
 async function loadMail(ctx: NativeContext): Promise<Item[]> {
@@ -60,10 +65,10 @@ async function loadMail(ctx: NativeContext): Promise<Item[]> {
 
   const [received, sent, contact, drafts] = await Promise.all([
     allRows(() => supabase.from('received_emails')
-      .select('id, from_address, to_address, subject, received_date, is_read, is_starred, assigned_to, email_account_id, deleted_at, assigned_employee:employees!assigned_to(name, surname)')
+      .select('id, from_address, to_address, subject, received_date, is_read, is_starred, assigned_to, email_account_id, deleted_at, message_id, assigned_employee:employees!assigned_to(name, surname)')
       .in('email_account_id', accounts)),
     allRows(() => supabase.from('sent_emails')
-      .select('id, to_address, subject, sent_at, email_account_id, deleted_at, employees!employee_id(name, surname)')
+      .select('id, to_address, subject, sent_at, email_account_id, deleted_at, message_id, in_reply_to, email_references, employees!employee_id(name, surname)')
       .in('email_account_id', accounts)),
     canViewContactForm
       ? allRows(() => supabase.from('contact_messages')
@@ -74,6 +79,13 @@ async function loadMail(ctx: NativeContext): Promise<Item[]> {
       .eq('employee_id', ctx.employee.id).is('deleted_at', null)),
   ]);
 
+  // Wątki na liście (`MailThreads` na Macu, jak `groupMailThreads` w CRM): Message-ID i nagłówki wątku. Odebrana wiadomość
+  // wysłana z CRM (wewnętrzna) bierze `In-Reply-To` / `References` z wysłanej kopii — synchronizacja poczty ich nie zapisuje.
+  const sentRefs = new Map<string, string[]>();
+  for (const m of sent) {
+    const refs = threadRefs(m);
+    if (m.message_id && refs.length) sentRefs.set(m.message_id, refs);
+  }
   const items: Item[] = [];
   const add = (type: string, item: Record<string, unknown>) => items.push({ id: `${type}:${item.id}`, item: { ...item, type } });
   for (const m of received) {
@@ -81,6 +93,7 @@ async function loadMail(ctx: NativeContext): Promise<Item[]> {
       id: m.id, from: m.from_address, to: m.to_address, subject: m.subject, subjectLabel: formatSystemSubject(m.subject),
       preview: '', date: m.received_date, isRead: Boolean(m.is_read), isStarred: Boolean(m.is_starred),
       assigned_to: m.assigned_to ?? null, assigned_employee: person(m.assigned_employee), email_account_id: m.email_account_id, isDeleted: Boolean(m.deleted_at),
+      messageId: m.message_id || null, threadRefs: (m.message_id && sentRefs.get(m.message_id)) || [],
     });
   }
   for (const m of sent) {
@@ -89,6 +102,7 @@ async function loadMail(ctx: NativeContext): Promise<Item[]> {
       id: m.id, from: author ? `${author.name ?? ''} ${author.surname ?? ''}`.trim() : 'System', to: m.to_address, subject: m.subject,
       subjectLabel: formatSystemSubject(m.subject), preview: '', date: m.sent_at, isRead: true, isStarred: false,
       email_account_id: m.email_account_id, isDeleted: Boolean(m.deleted_at),
+      messageId: m.message_id || null, threadRefs: threadRefs(m),
     });
   }
   for (const m of contact) {

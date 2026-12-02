@@ -8,8 +8,8 @@ export interface CalendarEvent {
   created_by?: string | null;
   color?: string;
   location?: string;
-  organization?: { name: string; alias?: string | null } | null;
-  contact_person?: { full_name?: string | null } | null;
+  organization?: { id?: string; name: string; alias?: string | null } | null;
+  contact_person?: { id?: string; full_name?: string | null } | null;
   category?: {
     name: string;
     color?: string;

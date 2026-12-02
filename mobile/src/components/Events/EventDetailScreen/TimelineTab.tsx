@@ -7,7 +7,7 @@ import { supabase } from '../../../lib/supabase';
 import { createRefreshQueue } from '../../../lib/refreshQueue';
 import { useForegroundEffect } from '../../../hooks/useForegroundEffect';
 import { useContentWidth, useTabletLayout } from '../../../hooks/useTabletLayout';
-import { openInCrmWeb } from '../../../navigation/navigationRef';
+import { navigateToEvent, openInCrmWeb } from '../../../navigation/navigationRef';
 import { colors, spacing } from '../../../theme';
 import { NoticeScope, Segmented, SmallButton, useNotice } from '../../Inquiries/InquiryKit';
 import { applyTravelTimes, loadPhasesData, mutatePhaseRow, type PhasesData } from '../../../lib/eventPhaseResources';
@@ -15,6 +15,8 @@ import PhaseTimelineBoard from './PhaseTimelineBoard';
 import { AddPhaseSheet, EditPhaseSheet } from './PhaseEditSheets';
 import { PhaseResources, shortTime } from './PhaseResourceSheets';
 import { PhasesPreparation } from './PhasesPreparation';
+import { DayContextCard } from './DayContextCard';
+import { EMPTY_SCHEDULE_CONTEXT, parseScheduleContext, type ScheduleContext } from '../../../lib/scheduleContext';
 
 /*
  * „Timeline” eventu (CRM: zakładka Harmonogram) — fazy z godzinami, kto w nich pracuje (godziny pracy osoby) i które auta
@@ -27,6 +29,9 @@ import { PhasesPreparation } from './PhasesPreparation';
  * przesuwanie i zmiana długości na osi, „Osoby i auta” fazy (przypisania z konfliktami obsady, godziny pracy, auta z buforem
  * i kolizjami — `PhaseResourceSheets`), „Przygotowanie harmonogramu” krok po kroku z „Czasami przejazdu z logistyki”
  * i wysyłką harmonogramu zespołowi (`PhasesPreparation`) — przez serwer CRM jak na Macu (`eventPhaseResources.ts`).
+ * Kontekst dnia (RPC `get_event_schedule_context`, jak CRM i Mac): „Inne eventy tego dnia” (wspólni ludzie, auta albo to samo
+ * miejsce) — tory na osi czasu albo lista w widoku „Fazy”, zajęcia ludzi i aut poza eventem, kolizje i za mało czasu na przejazd
+ * (`DayContextCard`); przełącznik „Inne eventy” zapamiętany na urządzeniu.
  */
 
 export type Phase = {
@@ -93,6 +98,8 @@ export type TimelineData = {
   eventVehicles: EventVehicle[];
   /** Główne godziny eventu (pas „Agenda” na osi). */
   agenda: { start: string; end: string } | null;
+  /** Kontekst dnia (pusty bez funkcji w bazie albo bez dostępu). */
+  context: ScheduleContext;
 };
 
 type TimelineView = 'axis' | 'cards';
@@ -102,6 +109,8 @@ const VIEW_OPTIONS: ReadonlyArray<{ id: TimelineView; label: string }> = [
 ];
 const VIEW_KEY = 'mavinci.eventTimeline.view';
 let rememberedView: TimelineView | null = null;
+const CONTEXT_KEY = 'mavinci.eventTimeline.dayContext';
+let rememberedContext: boolean | null = null;
 
 const STATUS_LABELS: Record<string, string> = { pending: 'Oczekuje', accepted: 'Potwierdzone', rejected: 'Odrzucone' };
 
@@ -135,7 +144,7 @@ function durationLabel(start: string | null, end: string | null): string | null 
 const WAREHOUSE_PHASES = ['załadunek', 'rozładunek'];
 
 async function fetchTimeline(eventId: string): Promise<TimelineData> {
-  const [phases, event, team, eventVehicles] = await Promise.all([
+  const [phases, event, team, eventVehicles, dayContext] = await Promise.all([
     supabase
       .from('event_phases')
       .select('id, name, description, notes, start_time, end_time, sequence_order, color, phase_type:event_phase_types(name, color)')
@@ -152,6 +161,7 @@ async function fetchTimeline(eventId: string): Promise<TimelineData> {
       .select('id, vehicle_id, status, vehicle_available_from, vehicle_available_until, vehicle:vehicles!event_vehicles_vehicle_id_fkey(name, registration_number, brand, model)')
       .eq('event_id', eventId)
       .order('created_at', { ascending: true }),
+    supabase.rpc('get_event_schedule_context', { p_event_id: eventId }),
   ]);
   if (phases.error) throw phases.error;
   const rows = (phases.data ?? []) as any[];
@@ -268,6 +278,7 @@ async function fetchTimeline(eventId: string): Promise<TimelineData> {
             availableUntil: row.vehicle_available_until ?? null,
           })),
     agenda: eventRow?.event_date ? { start: eventRow.event_date, end: eventRow.event_end_date || eventRow.event_date } : null,
+    context: dayContext.error ? EMPTY_SCHEDULE_CONTEXT : parseScheduleContext(dayContext.data),
   };
 }
 
@@ -317,6 +328,29 @@ export function TimelineTab({
     setView(next);
     void AsyncStorage.setItem(VIEW_KEY, next).catch(() => undefined);
   };
+  // „Inne eventy tego dnia” — domyślnie widoczne, wybór zapamiętany na urządzeniu.
+  const [showContext, setShowContext] = useState(() => rememberedContext ?? true);
+  useEffect(() => {
+    if (rememberedContext != null) return;
+    let active = true;
+    AsyncStorage.getItem(CONTEXT_KEY)
+      .then((saved) => {
+        if (!active || (saved !== 'on' && saved !== 'off')) return;
+        rememberedContext = saved === 'on';
+        setShowContext(rememberedContext);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const toggleContext = () => {
+    const next = !showContext;
+    rememberedContext = next;
+    setShowContext(next);
+    void AsyncStorage.setItem(CONTEXT_KEY, next ? 'on' : 'off').catch(() => undefined);
+  };
+  const openEvent = useCallback((id: string) => navigateToEvent(id, 'timeline'), []);
   const readVersion = useRef(0);
   const phaseIds = useRef<Set<string>>(new Set());
 
@@ -490,6 +524,7 @@ export function TimelineTab({
     ].map((row) => row.phaseId),
   );
   const phases = mineOnly ? data.phases.filter((phase) => myPhaseIds.has(phase.id)) : data.phases;
+  const hasContext = data.context.events.length > 0 || data.context.people.length > 0 || data.context.vehicles.length > 0;
 
   return (
     <View style={styles.container}>
@@ -528,9 +563,23 @@ export function TimelineTab({
         />
       ) : null}
 
-      {data.phases.length > 0 && (
-        <View style={styles.viewRow}>
-          <Segmented value={view} options={VIEW_OPTIONS} onChange={changeView} />
+      {(data.phases.length > 0 || hasContext) && (
+        <View style={[styles.viewRow, styles.viewRowWrap]}>
+          {data.phases.length > 0 ? <Segmented value={view} options={VIEW_OPTIONS} onChange={changeView} /> : null}
+          {hasContext ? (
+            <TouchableOpacity
+              accessibilityRole="switch"
+              accessibilityState={{ checked: showContext }}
+              accessibilityLabel="Inne eventy tego dnia"
+              onPress={toggleContext}
+              style={[styles.chip, styles.contextChip, showContext && styles.chipActive]}
+            >
+              <Feather name="layers" size={13} color={showContext ? colors.primary.gold : colors.text.secondary} />
+              <Text style={[styles.chipText, showContext && styles.chipTextActive]}>
+                Inne eventy{data.context.events.length ? ` (${data.context.events.length})` : ''}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       )}
 
@@ -570,6 +619,10 @@ export function TimelineTab({
         </View>
       ) : null}
 
+      {showContext && hasContext ? (
+        <DayContextCard data={data} context={data.context} showEvents={view === 'cards' || phases.length === 0} onOpenEvent={openEvent} />
+      ) : null}
+
       {phases.length === 0 ? (
         <View style={styles.empty}>
           <Feather name="clock" size={36} color={colors.text.tertiary} />
@@ -587,6 +640,8 @@ export function TimelineTab({
           onEditPhase={setEditingPhase}
           onDeletePhase={removePhase}
           onPhaseResources={canEdit ? (phase) => setResourcesPhaseId(phase.id) : undefined}
+          context={showContext ? data.context : null}
+          onOpenEvent={openEvent}
         />
       ) : (
         <View style={[styles.grid, twoColumns && styles.gridTwo]}>
@@ -766,6 +821,8 @@ const styles = StyleSheet.create({
   },
   filters: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   viewRow: { flexDirection: 'row' },
+  viewRowWrap: { flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  contextChip: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 7,

@@ -140,11 +140,13 @@ if [ "$PUBLISH" != "0" ]; then
   ssh "$REMOTE" mkdir -p "$RELEASES_DIR/mac"
   rsync -av --progress "$OUT/$NAME.dmg" "$OUT/$NAME.zip" "$REMOTE:$RELEASES_DIR/mac/"
   rsync -av "$OUT/latest.json" "$REMOTE:$RELEASES_DIR/mac/latest.json.tmp"
-  # Opis wydania podmieniany na końcu (aplikacje nie zobaczą wersji bez plików); zostaje 5 najnowszych wersji.
-  ssh "$REMOTE" bash -s -- "$RELEASES_DIR/mac" <<'REMOTE_SCRIPT'
+  # Opis wydania podmieniany na końcu (aplikacje nie zobaczą wersji bez plików); zostaje 5 najnowszych wersji. Historia wydań
+  # (wiersz na wydanie: wersja, kompilacja, data) — aplikacje pokazują, o ile wydań nowsza jest dostępna wersja.
+  ssh "$REMOTE" bash -s -- "$RELEASES_DIR/mac" "$VERSION" "$BUILD" <<'REMOTE_SCRIPT'
 set -euo pipefail
 cd "$1"
 mv -f latest.json.tmp latest.json
+printf '{"version":"%s","build":"%s","publishedAt":"%s"}\n' "$2" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> history.jsonl
 ls -1t Mavinci-*.zip 2>/dev/null | tail -n +6 | while read -r zip; do rm -f -- "$zip" "${zip%.zip}.dmg"; done || true
 REMOTE_SCRIPT
   # Numer opublikowanego wydania — następne `yarn release` zacznie od niego.

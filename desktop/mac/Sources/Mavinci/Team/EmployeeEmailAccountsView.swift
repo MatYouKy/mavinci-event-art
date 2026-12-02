@@ -3,7 +3,8 @@ import AppKit
 import UniformTypeIdentifiers
 
 // MARK: Zakładka „Konta Email” — 1:1 z `EmployeeEmailAccountsTab`: email osobisty i preferencja powiadomień, miniatura do stopki,
-// konto osobiste (IMAP/SMTP; hasła nie wracają do aplikacji — puste pole = bez zmiany), dostęp do kont wspólnych i systemowych,
+// konta osobiste — kilka na osobę, np. skrzynka w każdej firmie (IMAP/SMTP; hasła nie wracają do aplikacji — puste pole = bez zmiany),
+// dostęp do kont wspólnych i systemowych,
 // formularz kontaktowy. Tylko administrator.
 
 @MainActor struct EmployeeEmailAccountsView: View {
@@ -22,7 +23,9 @@ import UniformTypeIdentifiers
     @State private var importing = false
     @State private var dropTargeted = false
     @State private var removingThumb = false
+    /// `.some(nil)` — nowe konto osobiste, `.some(konto)` — edycja.
     @State private var editingAccount: EmployeeMailAccount??
+    @State private var removingAccount: EmployeeMailAccount?
     @State private var busy: Set<String> = []
 
     var body: some View {
@@ -38,6 +41,15 @@ import UniformTypeIdentifiers
         .sheet(item: Binding(get: { editingAccount.map { PersonalAccountRequest(account: $0) } }, set: { if $0 == nil { editingAccount = nil } })) { request in
             PersonalAccountSheet(store: store, employeeID: employeeID, account: request.account) { Task { await load() } }
                 .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
+        }
+        .confirmationDialog("Odłączyć konto osobiste?", isPresented: Binding(get: { removingAccount != nil }, set: { if !$0 { removingAccount = nil } }),
+                            titleVisibility: .visible, presenting: removingAccount) { account in
+            Button("Odłącz konto", role: .destructive) {
+                Task { await post("personalAccountRemove", ["data": .object(["accountId": .string(account.id)])], success: "Konto zostało odłączone.") }
+            }
+            Button("Anuluj", role: .cancel) {}
+        } message: { account in
+            Text("\(account.email) zniknie z Wiadomości pracownika i przestanie się synchronizować. Pobrane wiadomości zostają w CRM.")
         }
         .confirmationDialog("Usunąć miniaturkę do stopki email?", isPresented: $removingThumb, titleVisibility: .visible) {
             Button("Usuń", role: .destructive) { Task { await post("signatureRemove", [:], success: "Miniaturka usunięta") } }
@@ -86,10 +98,11 @@ import UniformTypeIdentifiers
             }
             personalEmailCard(data)
             thumbnailCard(data)
-            TeamCard(title: "Konta osobiste", symbol: "envelope", action: (personal.isEmpty ? "Dodaj konto" : "Edytuj", { editingAccount = .some(personal.first) })) {
-                Text("Konta przypisane bezpośrednio do tego pracownika").font(.callout).foregroundStyle(.secondary)
+            // Kilka kont osobistych na osobę (np. dominika@mavinci.pl i kontakt@nastrojowo-event.pl) — „Dodaj konto” dodaje kolejne.
+            TeamCard(title: "Konta osobiste", symbol: "envelope", action: ("Dodaj konto", { editingAccount = .some(nil) })) {
+                Text("Konta przypisane bezpośrednio do tego pracownika — może ich być kilka, np. skrzynka w każdej firmie").font(.callout).foregroundStyle(.secondary)
                 if personal.isEmpty { Text("Brak kont osobistych").foregroundStyle(.secondary) }
-                ForEach(personal) { accountRow($0, assigned: true, toggleable: false) }
+                ForEach(personal) { accountRow($0, assigned: true, toggleable: false, personal: true) }
             }
             TeamCard(title: "Konta wspólne (działowe)", symbol: "envelope") {
                 Text("Konta współdzielone przez zespół. Admin może przypisywać dostęp.").font(.callout).foregroundStyle(.secondary)
@@ -224,7 +237,7 @@ import UniformTypeIdentifiers
     }
 
     // MARK: Konta
-    private func accountRow(_ account: EmployeeMailAccount, assigned: Bool, toggleable: Bool) -> some View {
+    private func accountRow(_ account: EmployeeMailAccount, assigned: Bool, toggleable: Bool, personal: Bool = false) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -241,6 +254,15 @@ import UniformTypeIdentifiers
                 if !account.description.isEmpty { Text(account.description).font(.caption).foregroundStyle(.tertiary) }
             }
             Spacer()
+            if personal {
+                HStack(spacing: 8) {
+                    Button { editingAccount = .some(account) } label: { Label("Edytuj", systemImage: "pencil") }.controlSize(.small)
+                    Button(role: .destructive) { removingAccount = account } label: { Label("Odłącz", systemImage: "minus.circle") }
+                        .controlSize(.small).help("Konto przestanie się synchronizować; pobrane wiadomości zostają")
+                    Text("Właściciel").font(.caption).padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(CrmTheme.rgb(0x60a5fa).opacity(0.15), in: RoundedRectangle(cornerRadius: 6)).foregroundStyle(CrmTheme.rgb(0x60a5fa))
+                }
+            }
             if managing && toggleable {
                 if busy.contains(account.id) { ProgressView().controlSize(.small) }
                 Toggle("", isOn: Binding(get: { assigned }, set: { value in Task { await toggle(account, value) } }))
@@ -266,7 +288,7 @@ import UniformTypeIdentifiers
             Text("Jak to działa?").font(.headline)
             Group {
                 Text("• **Email osobisty:** Admin ustawia prywatny email pracownika i wybiera gdzie wysyłać powiadomienia (służbowy/osobisty/oba/brak)")
-                Text("• **Konta osobiste:** Przypisane automatycznie do właściciela, nie można ich odebrać")
+                Text("• **Konta osobiste:** Przypisane automatycznie do właściciela, nie można ich odebrać. Może ich być kilka — np. osobne skrzynki w każdej firmie („Dodaj konto”)")
                 Text("• **Konta wspólne i systemowe:** Admin przypisuje dostęp ręcznie — kliknij „Zarządzaj dostępem” i zaznacz pole przy koncie")
                 Text("• **Formularz kontaktowy:** Niezależna opcja kontrolująca dostęp do wiadomości z formularza na stronie")
                 Text("• **Efekt w Wiadomościach:** Pracownik widzi tylko wiadomości z kont, do których ma dostęp")
@@ -374,12 +396,15 @@ struct PersonalAccountRequest: Identifiable {
         saving = true
         defer { saving = false }
         do {
-            try await store.profilePost("personalAccount", employeeID, ["data": .object([
+            var fields: [String: JSONValue] = [
                 "name": .string(name), "fromName": .string(fromName), "email": .string(email), "description": .string(description),
                 "imapHost": .string(imapHost), "imapPort": .number(Double(imapPort)), "imapUsername": .string(imapUser), "imapPassword": .string(imapPassword),
                 "imapSsl": .bool(imapSSL), "smtpHost": .string(smtpHost), "smtpPort": .number(Double(smtpPort)), "smtpUsername": .string(smtpUser),
                 "smtpPassword": .string(smtpPassword), "smtpTls": .bool(smtpTLS),
-            ])])
+            ]
+            // Edycja wskazanego konta albo kolejne konto osobiste (pracownik może mieć kilka).
+            if let account { fields["accountId"] = .string(account.id) } else { fields["newAccount"] = .bool(true) }
+            try await store.profilePost("personalAccount", employeeID, ["data": .object(fields)])
             imapPassword = ""; smtpPassword = ""
             state.succeed(account == nil ? "Konto osobiste zostało utworzone." : "Konto osobiste zostało zaktualizowane.")
             saved()

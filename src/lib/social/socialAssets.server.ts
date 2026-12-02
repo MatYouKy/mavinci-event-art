@@ -88,7 +88,7 @@ export async function assetDTOs(ctx: NativeContext, rows: Row[], options: { work
   const organizationIds = Array.from(new Set(rows.map(clientOf).filter((id): id is string => Boolean(id))));
   const [events, organizations, portfolio, usage, names, urls, slideUsage, slotUsage] = await Promise.all([
     Promise.resolve({ data: eventData }),
-    organizationIds.length ? ctx.supabase.from('organizations').select('id, name').in('id', organizationIds) : Promise.resolve({ data: [] }),
+    organizationIds.length ? ctx.supabase.from('organizations').select('id, name, alias').in('id', organizationIds) : Promise.resolve({ data: [] }),
     portfolioIds.length ? ctx.supabase.from('portfolio_projects').select('id, title').in('id', portfolioIds) : Promise.resolve({ data: [] }),
     ctx.supabase.from('social_post_variants').select('asset_id, post_id').in('asset_id', ids),
     employeeNames(ctx.supabase, rows.map((row) => row.created_by)),
@@ -126,7 +126,7 @@ export async function assetDTOs(ctx: NativeContext, rows: Row[], options: { work
       eventName: event ? text(event.name) : null,
       eventDate: event ? text(event.event_date) || null : null,
       organizationId: clientOf(row),
-      organizationName: organizationRows.get(text(clientOf(row)))?.name ?? null,
+      organizationName: (organizationRows.get(text(clientOf(row)))?.alias || organizationRows.get(text(clientOf(row)))?.name) ?? null,
       portfolioProjectId: uuidOrNull(row.portfolio_project_id),
       portfolioTitle: portfolioRows.get(text(row.portfolio_project_id))?.title ?? null,
       visibleBrands: list(row.visible_brands),
@@ -477,7 +477,7 @@ export async function eventsPicker(ctx: NativeContext, params: URLSearchParams) 
   const companyId = uuidOrNull(params.get('company'));
   const q = (params.get('q') || '').trim().slice(0, 80).replace(/[%,()]/g, ' ');
   let query = ctx.supabase.from('events')
-    .select('id, name, event_date, location, my_company_id, organization_id, organization:organizations!events_organization_id_fkey(name), venue:locations(name, city)')
+    .select('id, name, event_date, location, my_company_id, organization_id, organization:organizations!events_organization_id_fkey(name, alias), venue:locations(name, city)')
     .order('event_date', { ascending: false }).limit(40);
   if (companyId) query = query.or(`my_company_id.eq.${companyId},my_company_id.is.null`);
   if (q) query = query.ilike('name', `%${q}%`);
@@ -501,7 +501,7 @@ export async function eventsPicker(ctx: NativeContext, params: URLSearchParams) 
         date: text(row.event_date) || null,
         location: venue ? [text(venue.name), text(venue.city)].filter(Boolean).join(', ') : text(row.location),
         organizationId: uuidOrNull(row.organization_id),
-        organizationName: isObject(row.organization) ? text(row.organization.name) || null : null,
+        organizationName: isObject(row.organization) ? text(row.organization.alias) || text(row.organization.name) || null : null,
         eventConsent: consentDTO(byEvent.get(String(row.id))),
         organizationConsent: consentDTO(byOrganization.get(text(row.organization_id))),
       };

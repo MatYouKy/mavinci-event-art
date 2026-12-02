@@ -383,11 +383,11 @@ extension OffersStore {
             statusBadge(item, accepted: isAccepted).frame(width: 150, alignment: .leading)
             Group {
                 if item.conflict && !isAccepted {
-                    Menu {
+                    MoreMenu {
                         Button { acceptShortage(item) } label: { Label("Zaakceptuj brak", systemImage: "exclamationmark.triangle") }
                         Button { conflict = item } label: { Label("Rozwiąż konflikt", systemImage: "shippingbox") }
                             .disabled(item.type == "kit")
-                    } label: { Image(systemName: "ellipsis.circle") }
+                    }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                         .disabled(confirming)
                 } else {

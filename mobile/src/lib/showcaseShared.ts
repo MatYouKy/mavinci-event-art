@@ -328,6 +328,35 @@ export type ShowcaseAlbumOption = {
 /** Gdzie trafiają zdjęcia z dysku (baza zdjęć: Materiały → marka → Zdjęcia). `null` — brak uprawnień do Materiałów. */
 export type ShowcasePhotoBase = { companyId: string; companyName: string; folderId: string | null; folderName: string } | null;
 
+/**
+ * Folder Materiałów w drzewie bazy zdjęć (okno wyboru zdjęć): `photos` — zdjęcia (JPEG, PNG, WebP) w samym folderze, `total` — razem
+ * z podfolderami, `coverUrl` — miniatura najnowszego z nich (podpisany adres).
+ */
+export type ShowcasePhotoFolder = {
+  id: string;
+  parentId: string | null;
+  name: string;
+  /** Folder domyślny marki: `brand`, `photos`, `video`, `presentations`, `documents`, `social`. */
+  systemKey: string | null;
+  photos: number;
+  total: number;
+  coverUrl: string | null;
+};
+
+/**
+ * Marka w drzewie bazy zdjęć (Materiały): zdjęcia w głównym folderze marki (`photos`), wszystkie (`total`), foldery w kolejności
+ * Materiałów (płasko, z `parentId`). `canUpload` — prawo zmian w Materiałach marki (wgrywanie do oglądanego folderu).
+ */
+export type ShowcasePhotoBrand = {
+  companyId: string;
+  companyName: string;
+  canUpload: boolean;
+  photos: number;
+  total: number;
+  coverUrl: string | null;
+  folders: ShowcasePhotoFolder[];
+};
+
 // Normalizacja -----------------------------------------------------------------------------------------------------------
 
 type Raw = Record<string, unknown>;

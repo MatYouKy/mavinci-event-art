@@ -1852,7 +1852,7 @@ export default function EventDetailPageClient({
           offerNumber={selectedOfferToSend.offer_number}
           eventId={eventId}
           clientEmail={event.contact_person?.email || ''}
-          clientName={event.contact_person?.full_name || event.organization?.name || ''}
+          clientName={event.contact_person?.full_name || organization?.alias || organization?.name || event.organization?.name || ''}
           onClose={() => {
             setShowSendOfferModal(false);
             setSelectedOfferToSend(null);

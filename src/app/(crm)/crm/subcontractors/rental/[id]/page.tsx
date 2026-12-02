@@ -15,6 +15,7 @@ import {
   useDeleteRentalEquipmentMutation,
 } from '../../api/rentalApi';
 import { useGetEquipmentCategoriesQuery } from '@/app/(crm)/crm/equipment/store/equipmentApi';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 export default function RentalEquipmentDetailPage() {
   const router = useRouter();
@@ -216,7 +217,7 @@ export default function RentalEquipmentDetailPage() {
                   <div className="flex items-center justify-between">
                     <span className="text-[#e5e4e2]/60">Organizacja:</span>
                     <span className="text-[#e5e4e2]">
-                      {equipment.subcontractor.organization.name}
+                      {organizationLabel(equipment.subcontractor.organization)}
                     </span>
                   </div>
                   {equipment.subcontractor.organization.email && (

@@ -105,6 +105,32 @@ struct SalesInquiry: Codable, Equatable {
     let ownerId: String?
     let ownerName: String?
     let archived: Bool?
+    /// Zdjęcie opiekuna i jego kadr — awatar przy nadawcy / adresacie na liście (serwer: `ownerAvatarUrl`, `ownerAvatarMetadata`).
+    let ownerAvatarUrl: String?
+    let ownerCrop: AvatarCrop?
+    enum CodingKeys: String, CodingKey { case id, stage, ownerId, ownerName, archived, ownerAvatarUrl, ownerAvatarMetadata, ownerCrop }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        stage = try? c.decodeIfPresent(String.self, forKey: .stage)
+        ownerId = try? c.decodeIfPresent(String.self, forKey: .ownerId)
+        ownerName = try? c.decodeIfPresent(String.self, forKey: .ownerName)
+        archived = try? c.decodeIfPresent(Bool.self, forKey: .archived)
+        ownerAvatarUrl = try? c.decodeIfPresent(String.self, forKey: .ownerAvatarUrl)
+        // Kopia na dysku — gotowy kadr; odpowiedź serwera — `avatar_metadata` opiekuna (jak `EmployeeAvatar` w CRM).
+        ownerCrop = (try? c.decodeIfPresent(AvatarCrop.self, forKey: .ownerCrop))
+            ?? (try? c.decodeIfPresent(TestModeAvatarMetadata.self, forKey: .ownerAvatarMetadata))?.crop
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encodeIfPresent(stage, forKey: .stage)
+        try c.encodeIfPresent(ownerId, forKey: .ownerId)
+        try c.encodeIfPresent(ownerName, forKey: .ownerName)
+        try c.encodeIfPresent(archived, forKey: .archived)
+        try c.encodeIfPresent(ownerAvatarUrl, forKey: .ownerAvatarUrl)
+        try c.encodeIfPresent(ownerCrop, forKey: .ownerCrop)
+    }
 }
 
 struct SalesContext: Codable, Equatable {
@@ -112,6 +138,15 @@ struct SalesContext: Codable, Equatable {
     let aiStatus: String?
     let available: Bool
     var hasInquiry: Bool { available && !inquiries.isEmpty }
+    /// Opiekunowie zapytań bez powtórzeń — awatar przy nadawcy / adresacie (`messageInquiryOwners` w CRM).
+    var owners: [SalesInquiry] {
+        guard hasInquiry else { return [] }
+        var seen = Set<String>()
+        return inquiries.filter { inquiry in
+            guard let id = inquiry.ownerId else { return false }
+            return seen.insert(id).inserted
+        }
+    }
     /// Potwierdzone zapytanie z puli bez opiekuna — można się do niego przypisać (`canClaimMessageInquiry`).
     var canClaim: Bool {
         guard hasInquiry, inquiries.count == 1, let inquiry = inquiries.first else { return false }
@@ -158,6 +193,9 @@ struct MessageItem: Codable, Identifiable, Equatable {
     var isDeleted: Bool
     let status: String?
     var sales: SalesContext?
+    /// `Message-ID` oraz `In-Reply-To` / `References` — wątki na liście (`MailThreads`).
+    let messageId: String?
+    let threadRefs: [String]?
     var key: String { "\(type):\(id)" }
     var inbound: Bool { type == "received" || type == "contact_form" }
     var typeLabel: String {
@@ -170,7 +208,7 @@ struct MessageItem: Codable, Identifiable, Equatable {
         }
     }
     var counterpart: String { type == "sent" ? "Do: \(to.trimmingCharacters(in: .whitespaces).isEmpty ? "Nie podano odbiorcy" : to)" : from }
-    enum CodingKeys: String, CodingKey { case id, type, from, to, subject, subjectLabel, preview, date, isRead, isStarred, status, assigned_to, assigned_employee, email_account_id, isDeleted, sales }
+    enum CodingKeys: String, CodingKey { case id, type, from, to, subject, subjectLabel, preview, date, isRead, isStarred, status, assigned_to, assigned_employee, email_account_id, isDeleted, sales, messageId, threadRefs }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -189,6 +227,8 @@ struct MessageItem: Codable, Identifiable, Equatable {
         isDeleted = (try? c.decodeIfPresent(Bool.self, forKey: .isDeleted)) ?? false
         status = try? c.decodeIfPresent(String.self, forKey: .status)
         sales = try? c.decodeIfPresent(SalesContext.self, forKey: .sales)
+        messageId = try? c.decodeIfPresent(String.self, forKey: .messageId)
+        threadRefs = try? c.decodeIfPresent([String].self, forKey: .threadRefs)
     }
     /// Zapis w kopii na dysku — bez lejka sprzedaży (przechowywany osobno i odświeżany niezależnie).
     func encode(to encoder: Encoder) throws {
@@ -201,6 +241,7 @@ struct MessageItem: Codable, Identifiable, Equatable {
         try c.encodeIfPresent(status, forKey: .status)
         try c.encodeIfPresent(assigned_to, forKey: .assigned_to); try c.encodeIfPresent(assigned_employee, forKey: .assigned_employee)
         try c.encodeIfPresent(email_account_id, forKey: .email_account_id); try c.encode(isDeleted, forKey: .isDeleted)
+        try c.encodeIfPresent(messageId, forKey: .messageId); try c.encodeIfPresent(threadRefs, forKey: .threadRefs)
     }
     static func text(_ value: JSONValue?) -> String {
         switch value {
@@ -296,4 +337,134 @@ func emailAddresses(_ value: String) -> [String] {
         }
     }
     return seen
+}
+
+// MARK: Wątki na liście
+
+/// Wątek na liście wiadomości (jak Thunderbird): wiadomość, która zaczęła rozmowę, i odpowiedzi pod nią (od najstarszej).
+struct MailThread: Identifiable {
+    let root: MessageItem
+    let replies: [MessageItem]
+    /// Najnowsza wiadomość wątku — według niej wątek stoi na liście.
+    let latest: MessageItem
+    let unread: Int
+    let unreadReplies: Int
+    var id: String { root.key }
+}
+
+/// Dane wiadomości potrzebne do łączenia w wątki — liczone raz na wiadomość (`MessagesStore.visibleThreads`).
+struct MailThreadMeta {
+    let time: TimeInterval
+    let subject: String
+    let isReply: Bool
+    let people: Set<String>
+    let messageId: String
+    let refs: [String]
+}
+
+/// Ten sam algorytm co `groupMailThreads` w CRM (`src/lib/CRM/messages/mailThreads.ts`):
+/// 1. nagłówki — ten sam `Message-ID` albo `Message-ID` w `In-Reply-To` / `References` drugiej wiadomości;
+/// 2. temat z „Re:”, „Fwd:”, „Odp:”, „PD:”… — dołącza do wcześniejszej o tym samym temacie (do 90 dni) z tą samą osobą po drugiej
+///    stronie (adres spoza własnych skrzynek; przy wiadomości wewnętrznej — dowolny wspólny adres).
+/// Wersje robocze zawsze osobno. Wątki od najnowszej wiadomości.
+enum MailThreads {
+    private static let prefixPattern = #"^\s*(re|odp|fwd?|pd|aw|wg|sv|tr|rv)\s*(\[\d+\])?\s*:\s*"#
+    private static let subjectWindow: TimeInterval = 90 * 24 * 60 * 60
+
+    static func messageId(_ value: String?) -> String {
+        let raw = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let open = raw.firstIndex(of: "<"), let close = raw[open...].firstIndex(of: ">"), raw.index(after: open) < close {
+            return raw[raw.index(after: open)..<close].trimmingCharacters(in: .whitespaces).lowercased()
+        }
+        return raw.lowercased()
+    }
+    private static func stripPrefix(_ value: String) -> String? {
+        guard let range = value.range(of: prefixPattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        return String(value[range.upperBound...])
+    }
+    static func isReply(_ subject: String) -> Bool { stripPrefix(subject) != nil }
+    /// Temat wątku: bez „Re:”, „Odp:”, „Fwd:”… (także powtórzonych), nadmiarowych spacji i wielkości liter.
+    static func subject(_ subject: String) -> String {
+        var value = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let rest = stripPrefix(value) { value = rest.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+    }
+    static func meta(_ item: MessageItem) -> MailThreadMeta {
+        MailThreadMeta(
+            time: MailDates.parse(item.date)?.timeIntervalSince1970 ?? 0,
+            subject: subject(item.subject),
+            isReply: isReply(item.subject),
+            people: Set(emailAddresses(item.from) + emailAddresses(item.to)),
+            messageId: messageId(item.messageId),
+            refs: (item.threadRefs ?? []).map { messageId($0) }.filter { !$0.isEmpty }
+        )
+    }
+    /// „1 odpowiedź”, „3 odpowiedzi”.
+    static func repliesLabel(_ count: Int) -> String { "\(count) \(count == 1 ? "odpowiedź" : "odpowiedzi")" }
+    /// „1 nowa”, „3 nowe”, „5 nowych”.
+    static func unreadLabel(_ count: Int) -> String {
+        let tens = count % 100, units = count % 10
+        let word = count == 1 ? "nowa" : (2...4).contains(units) && !(12...14).contains(tens) ? "nowe" : "nowych"
+        return "\(count) \(word)"
+    }
+
+    static func group(_ items: [MessageItem], own: Set<String>, meta: (MessageItem) -> MailThreadMeta) -> [MailThread] {
+        let metas = items.map(meta)
+        var parent = Array(items.indices)
+        func find(_ index: Int) -> Int {
+            var current = index
+            while parent[current] != current { parent[current] = parent[parent[current]]; current = parent[current] }
+            return current
+        }
+        func join(_ a: Int, _ b: Int) {
+            let left = find(a), right = find(b)
+            if left != right { parent[max(left, right)] = min(left, right) }
+        }
+        let threadable = items.map { $0.type != "draft" }
+
+        // 1. Nagłówki.
+        var byId: [String: Int] = [:]
+        for index in items.indices where threadable[index] && !metas[index].messageId.isEmpty {
+            if let seen = byId[metas[index].messageId] { join(seen, index) } else { byId[metas[index].messageId] = index }
+        }
+        for index in items.indices where threadable[index] {
+            for ref in metas[index].refs { if let match = byId[ref] { join(index, match) } }
+        }
+
+        // 2. Temat z „Re:” / „Fwd:” + ta sama druga strona rozmowy.
+        var bySubject: [String: [Int]] = [:]
+        for index in items.indices where threadable[index] && !metas[index].subject.isEmpty {
+            bySubject[metas[index].subject, default: []].append(index)
+        }
+        for group in bySubject.values where group.count > 1 {
+            let sorted = group.sorted { metas[$0].time != metas[$1].time ? metas[$0].time < metas[$1].time : $0 < $1 }
+            for (position, index) in sorted.enumerated() where metas[index].isReply {
+                let mine = metas[index].people
+                let external = mine.subtracting(own)
+                let candidates = external.isEmpty ? mine : external
+                if candidates.isEmpty { continue }
+                var previous = position - 1
+                while previous >= 0 {
+                    let other = sorted[previous]
+                    if metas[index].time - metas[other].time > subjectWindow { break }
+                    if !candidates.isDisjoint(with: metas[other].people) { join(index, other); break }
+                    previous -= 1
+                }
+            }
+        }
+
+        var groups: [Int: [Int]] = [:]
+        for index in items.indices { groups[find(index), default: []].append(index) }
+        let threads = groups.values.map { list -> (thread: MailThread, latest: TimeInterval, first: Int) in
+            let sorted = list.sorted { metas[$0].time != metas[$1].time ? metas[$0].time < metas[$1].time : $0 < $1 }
+            let ordered = sorted.map { items[$0] }
+            let replies = Array(ordered.dropFirst())
+            let thread = MailThread(
+                root: ordered[0], replies: replies, latest: ordered[ordered.count - 1],
+                unread: ordered.filter { !$0.isRead }.count, unreadReplies: replies.filter { !$0.isRead }.count
+            )
+            return (thread, metas[sorted[sorted.count - 1]].time, list.min() ?? 0)
+        }
+        return threads.sorted { $0.latest != $1.latest ? $0.latest > $1.latest : $0.first < $1.first }.map { $0.thread }
+    }
 }

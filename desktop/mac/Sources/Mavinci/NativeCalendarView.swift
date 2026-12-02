@@ -157,6 +157,8 @@ struct CalendarDay:Identifiable { let id:Int;let date:Date? }
             Button("Dziś") {month=Date();selectedDate=Date()}
             Button {move(1)} label:{Image(systemName:"chevron.right")}.help("Następny miesiąc")
             Text(CalendarDates.title(month,format:"LLLL yyyy").capitalized).font(.title2.bold()).padding(.leading,12)
+            // Dni robocze, wymiar czasu pracy i święta — pod (i), jak w kalendarzu CRM i w aplikacji mobilnej.
+            CalendarWorkInfoButton(store:workspace.meetings,month:monthStart)
             Spacer()
             if canSeeInquiries {
                 Toggle(isOn:$showInquiries) {Label("Potencjalne zapytania",systemImage:"tray")}.toggleStyle(.button)

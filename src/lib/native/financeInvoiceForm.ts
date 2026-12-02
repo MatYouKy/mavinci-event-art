@@ -100,11 +100,16 @@ const companyOut = (company: Row) => ({
 // MARK: Nabywcy, osoby prywatne, odbiorcy
 
 async function businessClients(ctx: NativeContext) {
-  const { data, error } = await ctx.supabase.rpc('get_business_clients');
+  const [{ data, error }, aliases] = await Promise.all([
+    ctx.supabase.rpc('get_business_clients'),
+    ctx.supabase.from('organizations').select('id, alias'),
+  ]);
   if (error) throw error;
   if (!Array.isArray(data)) throw new Error('Nieprawidłowa odpowiedź listy organizacji.');
+  // Alias tylko do wyszukiwania nabywcy — na fakturze pełna nazwa.
+  const aliasById = new Map(((aliases.data || []) as Row[]).map((row) => [str(row.id), str(row.alias)]));
   return (data as Row[]).map((client) => ({
-    id: str(client.id), name: str(client.name), nip: str(client.nip), street: str(client.address),
+    id: str(client.id), name: str(client.name), alias: aliasById.get(str(client.id)) || '', nip: str(client.nip), street: str(client.address),
     postalCode: str(client.postal_code), city: str(client.city), country: str(client.country) || 'PL',
     clientType: str(client.client_type), email: str(client.email), phone: str(client.phone),
   }));
@@ -164,9 +169,9 @@ export async function recipientOrganization(ctx: NativeContext, idParam: unknown
 /** Organizacje do wyboru odbiorcy (nazwa, NIP, miejscowość). */
 export async function recipientOrganizations(ctx: NativeContext) {
   await issueAccess(ctx);
-  const { data, error } = await ctx.supabase.from('organizations').select('id,name,nip,city').order('name');
+  const { data, error } = await ctx.supabase.from('organizations').select('id,name,alias,nip,city').order('name');
   if (error) fail('Nie udało się wczytać organizacji. Możesz wprowadzić dane odbiorcy ręcznie.', 500);
-  return { organizations: ((data || []) as Row[]).map((row) => ({ id: str(row.id), name: str(row.name), nip: str(row.nip), city: str(row.city) })) };
+  return { organizations: ((data || []) as Row[]).map((row) => ({ id: str(row.id), name: str(row.name), alias: str(row.alias), nip: str(row.nip), city: str(row.city) })) };
 }
 
 export async function invoiceBuyerLink(ctx: NativeContext, organizationId: unknown) {

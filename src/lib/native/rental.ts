@@ -33,6 +33,7 @@ import {
   type RentalResolveAction,
   type RentalStatus,
 } from '@/lib/CRM/rental/rental';
+import { organizationLabel, organizationSearchOr } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Rental → Wypożyczenia klientom na Macu i w telefonie (`/bridge/native/v1/rental`) — te same funkcje bazy co CRM (`src/lib/CRM/rental/rental.ts`,
@@ -125,12 +126,12 @@ export async function rentalGet(ctx: NativeContext, params: URLSearchParams) {
       const text = String(params.get('q') || '').trim().slice(0, 100);
       if (text.length < 2) return { clients: [] };
       const [organizations, contacts] = await Promise.all([
-        s.from('organizations').select('id, name').ilike('name', like(text)).order('name').limit(8),
+        s.from('organizations').select('id, name, alias').or(organizationSearchOr(text)).order('name').limit(8),
         s.from('contacts').select('id, full_name, first_name, last_name').ilike('full_name', like(text)).order('full_name').limit(8),
       ]);
       return {
         clients: [
-          ...((organizations.data || []) as Row[]).map((row) => ({ kind: 'organization', id: String(row.id), name: String(row.name || '') })),
+          ...((organizations.data || []) as Row[]).map((row) => ({ kind: 'organization', id: String(row.id), name: organizationLabel(row) })),
           ...((contacts.data || []) as Row[]).map((row) => ({ kind: 'contact', id: String(row.id), name: String(row.full_name || `${row.first_name || ''} ${row.last_name || ''}`).trim() })),
         ],
       };

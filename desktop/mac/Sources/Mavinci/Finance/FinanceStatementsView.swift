@@ -197,7 +197,7 @@ import UniformTypeIdentifiers
                     .buttonStyle(.borderless).help(file.format == "PDF" ? "Pokaż plik" : "Pobierz plik do Pobranych")
             }
             if canManage {
-                Menu {
+                MoreMenu {
                     if file.hasFile {
                         Button("Pobierz do Pobranych") { Task { if let data = await store.file(kind: "statement", id: file.id) { store.save(data) } } }
                     }
@@ -206,7 +206,7 @@ import UniformTypeIdentifiers
                     Button("Usuń ten plik…", role: .destructive) {
                         Task { if let question = await store.checkRemoval(file) { removing = (file, question) } }
                     }
-                } label: { Image(systemName: "ellipsis.circle") }
+                }
                 .menuStyle(.borderlessButton).fixedSize()
             }
         }

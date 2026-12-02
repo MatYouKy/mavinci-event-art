@@ -74,13 +74,12 @@ struct InvoiceNumberField: View {
                 .padding(8)
                 .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             } else {
-                TextField("Wyszukaj nabywcę po nazwie, NIP lub mieście...", text: $query).textFieldStyle(.roundedBorder)
+                TextField("Wyszukaj nabywcę po aliasie, nazwie, NIP lub mieście...", text: $query).textFieldStyle(.roundedBorder)
                 Button(action: addNew) {
                     Label("Dodaj nowego nabywcę — wprowadź dane ręcznie lub pobierz z GUS", systemImage: "plus.circle")
                 }
                 .buttonStyle(.link)
-                let terms = query.trimmingCharacters(in: .whitespaces).lowercased()
-                let found = model.organizations.filter { terms.isEmpty || $0.name.lowercased().contains(terms) || $0.nip.lowercased().contains(terms) || $0.city.lowercased().contains(terms) }
+                let found = model.organizations.filter { OrganizationNaming.matches(query, name: $0.name, alias: $0.alias, nip: $0.nip, extra: [$0.city]) }
                 if found.isEmpty {
                     Text("Nie znaleziono kontaktów. Spróbuj wyszukać inaczej lub dodaj nowego nabywcę").font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -90,6 +89,7 @@ struct InvoiceNumberField: View {
                                 Button { query = ""; Task { await model.selectBuyer(org.id) } } label: {
                                     HStack(spacing: 8) {
                                         Text(org.name).lineLimit(1)
+                                        if let alias = org.alias, !alias.isEmpty, alias != org.name { Text(alias).font(.caption).foregroundStyle(Color.accentColor) }
                                         if !org.nip.isEmpty { Text("NIP: \(org.nip)").font(.caption).foregroundStyle(.secondary) }
                                         if !org.city.isEmpty { Text(org.city).font(.caption).foregroundStyle(.secondary) }
                                         if org.clientType == "business" { Text("Firma").font(.caption2).foregroundStyle(Color.accentColor) }
@@ -258,10 +258,9 @@ extension InvoiceFormModel: InvoiceRecipientHost {}
     }
 
     @ViewBuilder private var organizationPicker: some View {
-        TextField("Szukaj organizacji — nazwa, NIP lub miejscowość", text: $search).textFieldStyle(.roundedBorder)
-        let terms = search.trimmingCharacters(in: .whitespaces).lowercased()
+        TextField("Szukaj organizacji — alias, nazwa, NIP lub miejscowość", text: $search).textFieldStyle(.roundedBorder)
         let visible = model.recipientOrganizations.filter { org in
-            terms.isEmpty || org.id == draft.organizationId || [org.name, org.nip, org.city].contains { $0.lowercased().contains(terms) }
+            org.id == draft.organizationId || OrganizationNaming.matches(search, name: org.name, alias: org.alias, nip: org.nip, extra: [org.city])
         }
         Picker("Organizacja odbiorcy *", selection: Binding(get: { draft.organizationId }, set: { id in
             Task { await model.selectRecipientOrganization(id, role: nil) }
@@ -271,9 +270,15 @@ extension InvoiceFormModel: InvoiceRecipientHost {}
                 Text(draft.data.name.isEmpty ? "Odbiorca przypisany do dokumentu" : draft.data.name).tag(draft.organizationId)
             }
             ForEach(visible.prefix(300)) { org in
-                Text([org.name, org.city, org.nip].filter { !$0.isEmpty }.joined(separator: " · ")).tag(org.id)
+                Text(recipientLabel(org)).tag(org.id)
             }
         }
+    }
+
+    /// Pełna nazwa odbiorcy (trafia na fakturę), alias w nawiasie — żeby łatwo rozpoznać organizację.
+    private func recipientLabel(_ org: InvoiceRecipientOrganization) -> String {
+        let alias = OrganizationNaming.fullNameHint(name: org.name, alias: org.alias) == nil ? "" : "(\(org.alias ?? ""))"
+        return [org.name, alias, org.city, org.nip].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -337,13 +342,13 @@ extension InvoiceFormModel: InvoiceRecipientHost {}
     }
 
     @ViewBuilder private var organizationSearch: some View {
-        TextField("Wyszukaj organizację nabywcy * — nazwa, NIP, miejscowość lub adres…", text: $search).textFieldStyle(.roundedBorder)
+        TextField("Wyszukaj organizację nabywcy * — alias, nazwa, NIP, miejscowość lub adres…", text: $search).textFieldStyle(.roundedBorder)
         let query = Self.folded(search)
         let words = query.split(separator: " ").map(String.init)
         let nipQuery = search.trimmingCharacters(in: .whitespaces).range(of: "^(PL)?[\\d\\s-]+$", options: [.regularExpression, .caseInsensitive]) != nil
             ? InvoiceMath.normalizeNip(search) : ""
         let visible = sameTaxpayer.filter { org in
-            let haystack = Self.folded([org.name, org.street, org.postalCode, org.city, org.nip].filter { !$0.isEmpty }.joined(separator: " "))
+            let haystack = Self.folded([org.name, org.alias ?? "", org.street, org.postalCode, org.city, org.nip].filter { !$0.isEmpty }.joined(separator: " "))
             return query.isEmpty || words.allSatisfy { haystack.contains($0) } || (!nipQuery.isEmpty && taxpayer.contains(nipQuery))
         }
         if let error = model.setup?.organizationsError {
@@ -438,11 +443,89 @@ struct InvoicePartyComparison: View {
     }
 }
 
-// MARK: Pozycje faktury
+// MARK: Pozycje faktury — lista jak natywna tabela macOS
 
+/// Szerokości kolumn listy pozycji (nagłówek i wiersze mają te same).
+enum InvoiceItemColumns {
+    static let number: CGFloat = 24
+    static let nameMin: CGFloat = 110
+    static let unit: CGFloat = 76
+    static let quantity: CGFloat = 62
+    static let price: CGFloat = 90
+    static let vat: CGFloat = 120
+    static let value: CGFloat = 104
+    static let remove: CGFloat = 20
+    static let spacing: CGFloat = 8
+}
+
+/// Pozycje faktury jak natywna lista macOS: nagłówek kolumn raz, wiersze z numerem i naprzemiennym tłem, wartość brutto w ostatniej
+/// kolumnie; pod ostatnim wierszem „Dodaj pozycję” — nowa pozycja pojawia się tuż nad przyciskiem, bez przewijania do nagłówka.
+@MainActor struct InvoiceItemsTable: View {
+    @ObservedObject var model: InvoiceFormModel
+    let disabled: Bool
+    let canAdd: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if model.items.isEmpty {
+                Text("Brak pozycji — dodaj pierwszą pozycję faktury.").font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 12)
+            }
+            ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                InvoiceItemRow(model: model, item: item, index: index, disabled: disabled)
+                    .background(index % 2 == 1 ? Color.primary.opacity(0.04) : Color.clear)
+                if index < model.items.count - 1 { Divider().opacity(0.6) }
+            }
+            Divider()
+            HStack(spacing: 12) {
+                if canAdd {
+                    Button { model.addItem() } label: { Label("Dodaj pozycję", systemImage: "plus.circle.fill") }
+                        .buttonStyle(.borderless).disabled(disabled)
+                }
+                Spacer()
+                Text(Self.countLabel(model.items.count)).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+        }
+        .background(Color.primary.opacity(0.025))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+    }
+
+    private var header: some View {
+        HStack(spacing: InvoiceItemColumns.spacing) {
+            Text(verbatim: "#").frame(width: InvoiceItemColumns.number, alignment: .trailing)
+            Text("Nazwa *").frame(minWidth: InvoiceItemColumns.nameMin, maxWidth: .infinity, alignment: .leading)
+            Text("J.m.").frame(width: InvoiceItemColumns.unit, alignment: .leading)
+            Text("Ilość *").frame(width: InvoiceItemColumns.quantity, alignment: .trailing)
+            Text("Cena netto *").frame(width: InvoiceItemColumns.price, alignment: .trailing)
+            Text("Cena brutto *").frame(width: InvoiceItemColumns.price, alignment: .trailing)
+            Text("Stawka VAT").frame(width: InvoiceItemColumns.vat, alignment: .leading)
+            Text("Wartość brutto").frame(width: InvoiceItemColumns.value, alignment: .trailing)
+            Color.clear.frame(width: InvoiceItemColumns.remove, height: 1)
+        }
+        .font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color.primary.opacity(0.05))
+    }
+
+    /// „1 pozycja”, „3 pozycje”, „5 pozycji”.
+    static func countLabel(_ count: Int) -> String {
+        let tens = count % 100, units = count % 10
+        if count == 1 { return "1 pozycja" }
+        if (2...4).contains(units) && !(12...14).contains(tens) { return "\(count) pozycje" }
+        return "\(count) pozycji"
+    }
+}
+
+/// Wiersz listy pozycji: numer, nazwa, j.m., ilość, ceny netto i brutto, stawka VAT, wartość brutto, usunięcie; pod spodem
+/// wartość netto i kwota VAT, a przy stawce „zw” — podstawa prawna zwolnienia.
 @MainActor struct InvoiceItemRow: View {
     @ObservedObject var model: InvoiceFormModel
     let item: InvoiceFormItem
+    let index: Int
     let disabled: Bool
 
     private func binding<T>(_ key: WritableKeyPath<InvoiceFormItem, T>) -> Binding<T> {
@@ -458,72 +541,48 @@ struct InvoicePartyComparison: View {
 
     var body: some View {
         let values = InvoiceMath.values(item)
-        VStack(alignment: .leading, spacing: 6) {
-            // Kolumny pozycji rozdzielone pionowymi liniami. Nazwa — tekst od lewej, ze spacjami (w formularzu macOS pole bez
-            // etykiety wyrównuje się do prawej); pola bez pustej etykiety formularza (`labelsHidden`), więc stoją równo.
-            HStack(alignment: .bottom, spacing: 10) {
-                labeled("Nazwa *") {
-                    TextField("", text: binding(\.name)).textFieldStyle(.roundedBorder).labelsHidden().multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: InvoiceItemColumns.spacing) {
+                Text(verbatim: "\(index + 1).").monospacedDigit().foregroundStyle(.secondary)
+                    .frame(width: InvoiceItemColumns.number, alignment: .trailing)
+                // Nazwa — tekst od lewej (w formularzu macOS pole bez etykiety wyrównuje się do prawej).
+                TextField("Nazwa pozycji", text: binding(\.name)).textFieldStyle(.roundedBorder).labelsHidden().multilineTextAlignment(.leading)
+                    .frame(minWidth: InvoiceItemColumns.nameMin, maxWidth: .infinity)
+                Picker("", selection: binding(\.unit)) {
+                    ForEach(InvoiceFormText.units, id: \.self) { Text($0).tag($0) }
+                    if !InvoiceFormText.units.contains(item.unit) { Text(item.unit).tag(item.unit) }
                 }
-                .frame(minWidth: 180)
-                columnDivider
-                labeled("J.m.") {
-                    Picker("", selection: binding(\.unit)) {
-                        ForEach(InvoiceFormText.units, id: \.self) { Text($0).tag($0) }
-                        if !InvoiceFormText.units.contains(item.unit) { Text(item.unit).tag(item.unit) }
+                .labelsHidden().frame(width: InvoiceItemColumns.unit)
+                InvoiceNumberField(title: "", value: binding(\.quantity), width: InvoiceItemColumns.quantity).textFieldStyle(.roundedBorder).labelsHidden()
+                InvoiceNumberField(title: "", value: binding(\.priceNet), width: InvoiceItemColumns.price).textFieldStyle(.roundedBorder).labelsHidden()
+                InvoiceNumberField(title: "", value: gross, width: InvoiceItemColumns.price).textFieldStyle(.roundedBorder).labelsHidden()
+                Picker("", selection: Binding(get: { item.vatCode }, set: { model.changeVat(item.id, $0) })) {
+                    // „0%” i „np.” bez rodzaju tylko jako podpowiedź (gdy przyszły ze źródła) — trzeba wybrać właściwy rodzaj.
+                    ForEach(InvoiceFormText.vatCodes.filter { $0.2 || $0.0 == item.vatCode }, id: \.0) { code in
+                        Text(code.1).tag(code.0)
                     }
-                    .labelsHidden()
                 }
-                .frame(width: 80)
-                columnDivider
-                labeled("Ilość *") { InvoiceNumberField(title: "", value: binding(\.quantity)).textFieldStyle(.roundedBorder).labelsHidden() }.frame(width: 80)
-                columnDivider
-                labeled("Cena netto *") { InvoiceNumberField(title: "", value: binding(\.priceNet)).textFieldStyle(.roundedBorder).labelsHidden() }.frame(width: 100)
-                columnDivider
-                labeled("Cena brutto *") { InvoiceNumberField(title: "", value: gross).textFieldStyle(.roundedBorder).labelsHidden() }.frame(width: 100)
-                columnDivider
-                labeled("Stawka VAT") {
-                    Picker("", selection: Binding(get: { item.vatCode }, set: { model.changeVat(item.id, $0) })) {
-                        // „0%” i „np.” bez rodzaju tylko jako podpowiedź (gdy przyszły ze źródła) — trzeba wybrać właściwy rodzaj.
-                        ForEach(InvoiceFormText.vatCodes.filter { $0.2 || $0.0 == item.vatCode }, id: \.0) { code in
-                            Text(code.1).tag(code.0)
-                        }
-                    }
-                    .labelsHidden()
-                }
-                .frame(width: 170)
-                columnDivider
+                .labelsHidden().frame(width: InvoiceItemColumns.vat)
+                Text(InvoiceMath.money(values.gross, model.currency)).fontWeight(.semibold).monospacedDigit().foregroundStyle(Color.accentColor)
+                    .lineLimit(1).minimumScaleFactor(0.8).frame(width: InvoiceItemColumns.value, alignment: .trailing)
                 Button { model.removeItem(item.id) } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).foregroundStyle(.red).help("Usuń pozycję")
+                    .buttonStyle(.borderless).foregroundStyle(.red).help("Usuń pozycję").frame(width: InvoiceItemColumns.remove)
+            }
+            HStack(spacing: InvoiceItemColumns.spacing) {
+                Color.clear.frame(width: InvoiceItemColumns.number, height: 1)
+                Text("Netto \(InvoiceMath.money(values.net, model.currency)) · VAT \(InvoiceMath.money(values.vat, model.currency))")
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
             if item.vatCode == "zw" {
-                labeled("Podstawa prawna zwolnienia z VAT *") {
-                    TextField("Np. art. 43 ust. 1 pkt … ustawy o VAT", text: binding(\.exemption)).textFieldStyle(.roundedBorder)
-                        .labelsHidden().multilineTextAlignment(.leading)
+                HStack(spacing: InvoiceItemColumns.spacing) {
+                    Color.clear.frame(width: InvoiceItemColumns.number, height: 1)
+                    TextField("Podstawa prawna zwolnienia z VAT * — np. art. 43 ust. 1 pkt … ustawy o VAT", text: binding(\.exemption))
+                        .textFieldStyle(.roundedBorder).labelsHidden().multilineTextAlignment(.leading)
                 }
             }
-            HStack(spacing: 16) {
-                Text("Wartość netto: \(InvoiceMath.money(values.net, model.currency))")
-                Text("Kwota VAT: \(InvoiceMath.money(values.vat, model.currency))")
-                Text("Wartość brutto: \(InvoiceMath.money(values.gross, model.currency))").fontWeight(.semibold).foregroundStyle(Color.accentColor)
-            }
-            .font(.caption).monospacedDigit()
         }
+        .padding(.horizontal, 10).padding(.vertical, 8)
         .disabled(disabled)
-        .padding(10)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func labeled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            content()
-        }
-    }
-
-    /// Pionowa linia między kolumnami pozycji (wysokość etykiety i pola).
-    private var columnDivider: some View {
-        Rectangle().fill(Color.primary.opacity(0.14)).frame(width: 1, height: 38)
     }
 }
 

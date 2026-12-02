@@ -181,8 +181,7 @@ struct DocCardView: View {
                                 .disabled(needsConnection(action) && !workspace.canWrite)
                         }
                         if !menuActions.isEmpty {
-                            Menu { ForEach(menuActions) { action in Button(role: action.isDestructive ? .destructive : nil) { run(action) } label: { Label(action.label, systemImage: action.symbol) }.disabled(needsConnection(action) && !workspace.canWrite) } }
-                            label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
+                            MoreMenu { ForEach(menuActions) { action in Button(role: action.isDestructive ? .destructive : nil) { run(action) } label: { Label(action.label, systemImage: action.symbol) }.disabled(needsConnection(action) && !workspace.canWrite) } }.menuStyle(.borderlessButton).fixedSize()
                         }
                         Spacer()
                     }

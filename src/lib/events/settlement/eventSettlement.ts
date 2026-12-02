@@ -890,3 +890,128 @@ export function settlementVehicleLineNote(vehicle: SettlementPresetVehicle, km: 
   const perKm = vehicle.cost_per_km_net == null ? '' : `${String(vehicle.cost_per_km_net).replace('.', ',')} zł/km`;
   return [vehicle.summary, perKm ? `${formatSettlementQuantity(km)} km × ${perKm} = ${formatPln(total)} netto` : ''].filter(Boolean).join(' · ');
 }
+
+// MARK: Czas pracy wokół eventu („Nowa pozycja” → Pracownik)
+
+/** Wpis czasu pracy osoby z dnia przed eventem, dni eventu albo dnia po nim (event_settlement_time_entries). */
+export type SettlementTimeEntry = {
+  id: string;
+  start_time: string;
+  end_time: string;
+  /** Dzień rozpoczęcia wpisu (czas polski), „2026-11-10”. */
+  day: string;
+  minutes: number;
+  /** Tytuł i opis — tylko dla osoby z dostępem do ewidencji czasu (sprzedawca widzi same godziny). */
+  title: string | null;
+  description: string | null;
+  /** Wpis powiązany z tym eventem — liczy się cały. */
+  linked: boolean;
+  other_event: boolean;
+  other_event_name: string | null;
+  /** Minuty na ten event: cały powiązany wpis albo część wpisu bez eventu w godzinach eventu (jak pozycja „Ekipa”). */
+  event_minutes: number;
+  window_minutes: number;
+  /** Rozliczony okres czasu pracy albo wpis z umowy na konkretną realizację — bez zmiany powiązania. */
+  locked: boolean;
+  locked_reason: string | null;
+};
+
+export type SettlementTimeEntries = {
+  first_day: string;
+  last_day: string;
+  event_first: string;
+  event_last: string;
+  in_crew: boolean;
+  details: boolean;
+  /** Powiązanie wpisów — w szkicu podsumowania. */
+  can_link: boolean;
+  total_minutes: number;
+  event_minutes: number;
+  entries: SettlementTimeEntry[];
+  /** Zapis zasady jako wynagrodzenia w karcie pracownika (administrator, Personel — zarządzanie). */
+  can_save_profile: boolean;
+  /** Obecne wynagrodzenie z karty pracownika (tylko z uprawnieniem do zapisu); `updated_at` — kontrola zmian przy zapisie. */
+  profile: { pay_basis: SettlementPayBasis | null; updated_at: string | null } | null;
+};
+
+/** Odczyt event_settlement_time_entries. */
+export function parseSettlementTimeEntries(data: unknown): SettlementTimeEntries | null {
+  if (!data || typeof data !== 'object') return null;
+  const raw = data as Record<string, unknown>;
+  if (typeof raw.first_day !== 'string' || typeof raw.last_day !== 'string') return null;
+  const profile = raw.profile && typeof raw.profile === 'object' ? (raw.profile as Record<string, unknown>) : null;
+  return {
+    first_day: raw.first_day,
+    last_day: raw.last_day,
+    event_first: text(raw.event_first) ?? raw.first_day,
+    event_last: text(raw.event_last) ?? raw.last_day,
+    in_crew: bool(raw.in_crew),
+    details: bool(raw.details),
+    can_link: bool(raw.can_link),
+    total_minutes: num(raw.total_minutes),
+    event_minutes: num(raw.event_minutes),
+    entries: arr<Record<string, unknown>>(raw.entries)
+      .filter(item => item && typeof item.id === 'string' && typeof item.start_time === 'string' && typeof item.end_time === 'string')
+      .map(item => ({
+        id: String(item.id),
+        start_time: String(item.start_time),
+        end_time: String(item.end_time),
+        day: text(item.day) ?? String(item.start_time).slice(0, 10),
+        minutes: num(item.minutes),
+        title: text(item.title),
+        description: text(item.description),
+        linked: bool(item.linked),
+        other_event: bool(item.other_event),
+        other_event_name: text(item.other_event_name),
+        event_minutes: num(item.event_minutes),
+        window_minutes: num(item.window_minutes),
+        locked: bool(item.locked),
+        locked_reason: text(item.locked_reason),
+      })),
+    can_save_profile: bool(raw.can_save_profile),
+    profile: profile ? { pay_basis: payBasis(profile.pay_basis), updated_at: text(profile.updated_at) } : null,
+  };
+}
+
+const WEEKDAYS = ['niedz.', 'pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.'];
+
+/** „pon. 9.11 · dzień przed eventem” (dzień z bazy, „2026-11-09”). */
+export function settlementTimeDayLabel(day: string, range: { event_first: string; event_last: string }): string {
+  const [y, m, d] = day.split('-').map(Number);
+  if (!y || !m || !d) return day;
+  const date = `${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d}.${String(m).padStart(2, '0')}`;
+  const role = day < range.event_first ? 'dzień przed eventem' : day > range.event_last ? 'dzień po evencie' : 'dzień eventu';
+  return `${date} · ${role}`;
+}
+
+const warsawTime = (iso: string): string => {
+  const time = Date.parse(iso);
+  return Number.isNaN(time)
+    ? ''
+    : new Intl.DateTimeFormat('pl-PL', { timeZone: 'Europe/Warsaw', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(time);
+};
+
+/** „08:00–16:00”. */
+export function settlementTimeRange(entry: Pick<SettlementTimeEntry, 'start_time' | 'end_time'>): string {
+  return `${warsawTime(entry.start_time)}–${warsawTime(entry.end_time)}`;
+}
+
+/** „7,5 h” z minut (do 0,01 h). */
+export function settlementMinutesLabel(minutes: number): string {
+  return `${formatSettlementQuantity(Math.round((minutes / 60) * 100) / 100)} h`;
+}
+
+/** Godziny do pola „Godziny pracy w evencie” z minut („7,5”); pusto przy 0. */
+export function settlementHoursInput(minutes: number): string {
+  return minutes > 0 ? formatSettlementQuantity(Math.round((minutes / 60) * 100) / 100) : '';
+}
+
+/** Zasada z formularza zapisana jako wynagrodzenie w karcie pracownika (event_settlement_save_pay_profile). */
+export function settlementPayProfileInput(
+  form: SettlementPayForm,
+  basis: SettlementPayBasis,
+  amount: number,
+  rateBasis: SettlementRateBasis,
+): SettlementPayInput & { payment_method: 'cash' | 'bank' } {
+  return { ...settlementPayInput(form, basis, amount, rateBasis), payment_method: form === 'cash' ? 'cash' : 'bank' };
+}

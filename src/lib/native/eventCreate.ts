@@ -8,6 +8,7 @@ import { eventMoney } from '@/lib/CRM/events/eventFinancials';
 import { eventContactSchema, eventSaveError, eventWizardSchema, getValidationErrors } from '@/lib/CRM/events/eventWizardValidation';
 import { fetchPublicHolidays, indexHolidays, specialDaysInRange } from '@/lib/CRM/calendar/publicHolidays';
 import { categoryCompanyRule, type EventCategoryCompanyRow } from '@/lib/CRM/events/categoryCompany';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Nowe wydarzenie i edycja danych wydarzenia dla Maca — jak kreator „Nowy event” (`EventWizard`, krok „Szczegóły”:
@@ -330,7 +331,7 @@ async function editSetup(ctx: NativeContext, eventId: string) {
     canEditBudget,
     client: {
       type: source.client_type === 'individual' ? 'individual' : 'business',
-      organization: source.organization?.name ?? null,
+      organization: organizationLabel(source.organization) || null,
       contact: contactRow ? String(contactRow.full_name || `${contactRow.first_name ?? ''} ${contactRow.last_name ?? ''}`.trim()) : null,
     },
     categories: categoryList,

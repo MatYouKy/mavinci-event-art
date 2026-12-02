@@ -101,14 +101,14 @@ import SwiftUI
             Spacer()
             Button { Task { await store.loadDetail(offerID) } } label: { Image(systemName: "arrow.clockwise") }
                 .help("Odśwież ofertę")
-            Menu {
+            MoreMenu {
                 Button { state.openCRM("/crm/offers/\(offerID)") } label: { Label("Otwórz w CRM", systemImage: "safari") }
                 if let detail, detail.canManage, !detail.offer.seller {
                     Divider()
                     Button(role: .destructive) { deleting = true } label: { Label("Usuń…", systemImage: "trash") }
                         .disabled(!state.canWrite)
                 }
-            } label: { Image(systemName: "ellipsis.circle") }
+            }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Więcej czynności")
         }
@@ -576,9 +576,9 @@ struct OfferItemRoute: Identifiable {
 
             VStack(alignment: .trailing, spacing: 2) {
                 if canEdit {
-                    Menu {
+                    MoreMenu {
                         menuItems
-                    } label: { Image(systemName: "ellipsis.circle") }
+                    }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                         .padding(.bottom, 4)
                 }

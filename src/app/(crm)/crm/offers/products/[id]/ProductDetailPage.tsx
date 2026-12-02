@@ -73,6 +73,7 @@ import {
   getOfferRequirementLabel,
   inferOfferRequirementCategory,
 } from '@/lib/CRM/Offers/offerRequirements';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 /** Podgląd zdjęcia wariantu przed zapisem: adres `blob:` (plik z komputera) zwalniamy, miniatury z Dysku nie. */
 const revokePreview = (url: string) => { if (url.startsWith('blob:')) URL.revokeObjectURL(url); };
@@ -575,7 +576,7 @@ export default function ProductDetailPage({ initialProduct, initialCategories }:
       setLoadingSubcontractors(true);
       const { data, error } = await supabase
         .from('organizations')
-        .select('id, name, status, subcontractor_id')
+        .select('id, name, alias, status, subcontractor_id')
         .eq('organization_type', 'subcontractor')
         .eq('status', 'active')
         .order('name');
@@ -681,7 +682,7 @@ export default function ProductDetailPage({ initialProduct, initialCategories }:
     // Wypełnij formularz danymi z usługi/sprzętu podwykonawcy
     setProduct({
       ...product!,
-      name: `${item.name} (${organization.name})`,
+      name: `${item.name} (${organizationLabel(organization)})`,
       description: item.description || '',
       price_net: supplierNet,
       price_gross: defaultSaleGross,
@@ -696,7 +697,7 @@ export default function ProductDetailPage({ initialProduct, initialCategories }:
         ? null
         : (item as any).settlement_method || 'invoice',
       subcontractor_economic_cost: isEquipment ? null : economicCost,
-      tags: [...(product?.tags || []), 'podwykonawca', organization.name, typeLabel],
+      tags: [...(product?.tags || []), 'podwykonawca', organizationLabel(organization), typeLabel],
     });
 
     showSnackbar(`Zaimportowano ${typeLabel.toLowerCase()} od podwykonawcy`, 'success');
@@ -841,7 +842,7 @@ export default function ProductDetailPage({ initialProduct, initialCategories }:
           *,
           category:event_categories(id, name),
           offer_product_variants(*),
-          subcontractor:organizations(id, name)
+          subcontractor:organizations(id, name, alias)
         `,
         )
         .eq('id', productId)
@@ -2181,7 +2182,7 @@ export default function ProductDetailPage({ initialProduct, initialCategories }:
               onEditingChange={editing => setSectionEditing('supplier', editing)}
               onSave={patch => saveProductSection('supplier', patch)}
               
-              renderView={(product) => (<div className="space-y-2 text-sm text-[#e5e4e2]/65"><p>{product.is_subcontractor_service ? 'Usługa realizowana przez podwykonawcę' : 'Realizacja własna'}</p>{product.subcontractor_id && <a href={`/crm/contacts/${product.subcontractor_id}`} target="_blank" rel="noopener noreferrer" className="text-[#d3bb73]">{subcontractors.find(item => item.id === product.subcontractor_id)?.name || 'Otwórz kartę podwykonawcy'}</a>}</div>)}
+              renderView={(product) => (<div className="space-y-2 text-sm text-[#e5e4e2]/65"><p>{product.is_subcontractor_service ? 'Usługa realizowana przez podwykonawcę' : 'Realizacja własna'}</p>{product.subcontractor_id && <a href={`/crm/contacts/${product.subcontractor_id}`} target="_blank" rel="noopener noreferrer" className="text-[#d3bb73]">{organizationLabel(subcontractors.find(item => item.id === product.subcontractor_id), 'Otwórz kartę podwykonawcy')}</a>}</div>)}
               renderEditor={(product, setProduct) => (<>            {/* Sekcja Podwykonawcy */}
             <div className="space-y-3 rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] p-4">
               <label className="flex items-center gap-2">
@@ -2232,7 +2233,7 @@ export default function ProductDetailPage({ initialProduct, initialCategories }:
                       <option value="">-- Wybierz podwykonawcę --</option>
                       {subcontractors.map((org) => (
                         <option key={org.id} value={org.id}>
-                          {org.name}
+                          {organizationLabel(org)}
                         </option>
                       ))}
                     </select>
@@ -2337,7 +2338,7 @@ export default function ProductDetailPage({ initialProduct, initialCategories }:
                     <option value="">-- Wybierz podwykonawcę --</option>
                     {subcontractors.map((org) => (
                       <option key={org.id} value={org.id}>
-                        {org.name}
+                        {organizationLabel(org)}
                       </option>
                     ))}
                   </select>

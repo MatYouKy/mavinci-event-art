@@ -33,6 +33,8 @@ struct AppRelease: Decodable, Equatable, Sendable {
 private struct AppReleaseReply: Decodable {
     let release: AppRelease?
     let newer: Bool
+    /// O ile wydań ta kopia jest do tyłu (historia wydań na serwerze); `nil` — serwer bez historii albo starszy serwer.
+    let behind: Int?
 }
 
 struct AppUpdateError: Error, LocalizedError {
@@ -56,6 +58,23 @@ enum AppUpdateSupport {
             .appendingPathComponent(bundleID, isDirectory: true).appendingPathComponent("Updates", isDirectory: true)
     }
     static var statusFile: URL { folder.appendingPathComponent("install-status.txt") }
+
+    /// O ile wersji nowsza jest `version` od zainstalowanej w tej samej serii (0.23.15 → 0.23.17 — o 2); inna seria — `nil`.
+    static func versionsBehind(_ version: String) -> Int? {
+        let newer = version.split(separator: ".").compactMap { Int($0) }
+        let installed = currentVersion.split(separator: ".").compactMap { Int($0) }
+        guard newer.count >= 2, installed.count >= 2, newer[0] == installed[0], newer[1] == installed[1] else { return nil }
+        let difference = (newer.count > 2 ? newer[2] : 0) - (installed.count > 2 ? installed[2] : 0)
+        return difference > 0 ? difference : nil
+    }
+
+    /// „o 1 wersję”, „o 3 wersje”, „o 5 wersji” (po „nowsza”).
+    static func versionsLabel(_ count: Int) -> String {
+        let tens = count % 100, units = count % 10
+        if count == 1 { return "o 1 wersję" }
+        if (2...4).contains(units) && !(12...14).contains(tens) { return "o \(count) wersje" }
+        return "o \(count) wersji"
+    }
 
     /// Numery kompilacji (RRRRMMDDGGMM): dłuższy jest większy, przy równej długości — kolejność znaków.
     static func isNewer(_ build: String) -> Bool {
@@ -239,6 +258,8 @@ private final class UpdateDownload: NSObject, URLSessionDownloadDelegate, @unche
 
     weak var workspace: Workspace?
     @Published private(set) var available: AppRelease?
+    /// O ile wydań ta kopia jest do tyłu według historii wydań na serwerze (`nil` — brak historii).
+    @Published private(set) var serverBehind: Int?
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var lastCheck: Date?
     /// Błąd ostatniego sprawdzenia na żądanie (Ustawienia → Oprogramowanie); `nil` po udanym sprawdzeniu.
@@ -247,6 +268,19 @@ private final class UpdateDownload: NSObject, URLSessionDownloadDelegate, @unche
     private var schedule: Task<Void, Never>?
     /// Co ile sprawdzać wersję w tle — nowe wydanie z `yarn dmg` widać w stopce paska bocznego najpóźniej po godzinie.
     private static let interval: TimeInterval = 60 * 60
+
+    /// O ile wydań nowsza jest dostępna wersja: historia wydań z serwera, a gdy jej brak (albo zaczęła się później) — różnica
+    /// numerów wersji w tej samej serii; większa z nich. `nil` — nie wiadomo (inna seria bez historii).
+    var releasesBehind: Int? {
+        guard let release = available else { return nil }
+        let local = AppUpdateSupport.versionsBehind(release.version)
+        switch (serverBehind, local) {
+        case let (fromServer?, fromVersions?): return max(fromServer, fromVersions)
+        case let (fromServer?, nil): return fromServer > 0 ? fromServer : nil
+        case let (nil, fromVersions?): return fromVersions
+        default: return nil
+        }
+    }
 
     var busy: Bool {
         switch phase {
@@ -319,6 +353,7 @@ private final class UpdateDownload: NSObject, URLSessionDownloadDelegate, @unche
                 if phase == .ready { phase = .idle }
             }
             available = release
+            serverBehind = release == nil ? nil : reply.behind
             checkError = nil
         } catch {
             if manual { checkError = "Nie udało się sprawdzić aktualizacji: \(friendlyError(error))" }

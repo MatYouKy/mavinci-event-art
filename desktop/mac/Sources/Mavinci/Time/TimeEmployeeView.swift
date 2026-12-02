@@ -279,7 +279,7 @@ import SwiftUI
                     .buttonStyle(.borderless).help("Historia zmian")
             }
             if WorkTimeEntryMenuItems.available(entry, thread: thread, isAdmin: isAdmin, actions: actions) {
-                Menu { WorkTimeEntryMenuItems(entry: entry, thread: thread, isAdmin: isAdmin, actions: actions) } label: { Image(systemName: "ellipsis") }
+                MoreMenu { WorkTimeEntryMenuItems(entry: entry, thread: thread, isAdmin: isAdmin, actions: actions) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
         }

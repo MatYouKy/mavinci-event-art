@@ -5,6 +5,7 @@ import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
 import { sendingAccounts } from './offerActions';
 import { brochureAccess } from './brochures';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Broszury na Macu, część G3 — wysyłka broszury e-mailem (`SendBrochureEmailModal`) i historia wysyłek
@@ -96,7 +97,7 @@ export async function brochureOrganizationMembers(ctx: NativeContext, rawId: str
   await requireSender(ctx);
   const id = uuid(rawId, 'Wybierz organizację.');
   const [organization, links] = await Promise.all([
-    ctx.supabase.from('organizations').select('id,name,email').eq('id', id).maybeSingle(),
+    ctx.supabase.from('organizations').select('id,name,alias,email').eq('id', id).maybeSingle(),
     ctx.supabase.from('contact_organizations').select('contact:contacts(id,full_name,email)').eq('organization_id', id).eq('is_current', true).limit(500),
   ]);
   if (organization.error || !organization.data) fail('Brak dostępu do organizacji.');
@@ -113,9 +114,9 @@ export async function brochureOrganizationMembers(ctx: NativeContext, rawId: str
   }
   const orgEmail = text(org.email).trim().toLowerCase();
   return {
-    organization: { id, name: text(org.name), email: orgEmail },
+    organization: { id, name: organizationLabel(org), email: orgEmail },
     members: [
-      ...(orgEmail ? [{ name: `${text(org.name)} — adres organizacji`, email: orgEmail, contactId: null, organizationId: id }] : []),
+      ...(orgEmail ? [{ name: `${organizationLabel(org)} — adres organizacji`, email: orgEmail, contactId: null, organizationId: id }] : []),
       ...members.values(),
     ],
     truncated: (links.data || []).length === 500,

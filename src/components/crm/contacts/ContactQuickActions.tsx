@@ -14,6 +14,7 @@ import SendOfferEmailModal from '@/components/crm/SendOfferEmailModal';
 import SendBrochureEmailModal from '@/components/crm/brochures/SendBrochureEmailModal';
 import BrochureDeliveryHistory from '@/components/crm/brochures/BrochureDeliveryHistory';
 import type { RecipientContext } from '@/components/crm/brochures/delivery';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 type Offer={id:string;offer_number:string;event_id:string|null;generated_pdf_url:string|null;modified_after_generation:boolean};
 export default function ContactQuickActions({context}:{context:RecipientContext}) {
  const {isAdmin,hasScope,canCreateInModule}=useCurrentEmployee();
@@ -25,8 +26,8 @@ export default function ContactQuickActions({context}:{context:RecipientContext}
   if(working)return;setWorking(true);setError('');
   try{
    if(context.type==='organization'){
-    const {data,error:e}=await supabase.from('organizations').select('name,email,phone').eq('id',context.id).single();if(e)throw e;
-    setInquiryClient({organizationId:context.id,name:context.name||data.name,email:data.email,phone:data.phone});
+    const {data,error:e}=await supabase.from('organizations').select('name,alias,email,phone').eq('id',context.id).single();if(e)throw e;
+    setInquiryClient({organizationId:context.id,name:context.name||organizationLabel(data),email:data.email,phone:data.phone});
    }else{
     const [{data:contact,error:ce},{data:links,error:le}]=await Promise.all([
      supabase.from('contacts').select('full_name,email,phone').eq('id',context.id).single(),
@@ -54,8 +55,8 @@ export default function ContactQuickActions({context}:{context:RecipientContext}
   setOffers(list.map(o=>outdated.has(o.id.toLowerCase())?{...o,modified_after_generation:true}:o));
  }catch{setError('Nie udało się pobrać ofert powiązanych z tym odbiorcą.');}finally{setWorking(false);}};
  const createEvent=async()=>{if(working)return;setError('');if(context.type==='organization'){setEvent({organizationId:context.id});return;}setEventPicker(true);setWorking(true);try{
-  const {data,error:e}=await supabase.from('contact_organizations').select('organization:organizations(id,name)').eq('contact_id',context.id).eq('is_current',true);if(e)throw e;
-  const found=Array.from(new Map((data||[]).map((r:any)=>Array.isArray(r.organization)?r.organization[0]:r.organization).filter(Boolean).map((o:any)=>[o.id,o])).values()) as {id:string;name:string}[];
+  const {data,error:e}=await supabase.from('contact_organizations').select('organization:organizations(id,name,alias)').eq('contact_id',context.id).eq('is_current',true);if(e)throw e;
+  const found=Array.from(new Map((data||[]).map((r:any)=>Array.isArray(r.organization)?r.organization[0]:r.organization).filter(Boolean).map((o:any)=>[o.id,{id:o.id,name:organizationLabel(o)}])).values()) as {id:string;name:string}[];
   setOrganizations(found);setOrganizationId(found.length===1?found[0].id:'');
   if(found.length<=1){setEventPicker(false);setEvent({organizationId:found[0]?.id||''});}
  }catch{setError('Nie udało się pobrać organizacji kontaktu.');}finally{setWorking(false);}};

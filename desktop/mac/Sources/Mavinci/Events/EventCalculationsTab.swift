@@ -310,7 +310,7 @@ enum CalculationPdf {
                 Text(CalculationMath.dateTime(calculation.updatedAt)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
             }.width(min: 110, ideal: 150)
             TableColumn("") { (calculation: CalculationsTabData.Calculation) in
-                Menu { actions(calculation) } label: { Image(systemName: "ellipsis") }
+                MoreMenu { actions(calculation) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Czynności")
             }.width(30)
         }
@@ -546,7 +546,7 @@ struct CalculationItemRequest: Identifiable {
                 }
                 .buttonStyle(.borderedProminent).keyboardShortcut("s", modifiers: .command).disabled(working)
             }
-            Menu {
+            MoreMenu {
                 if !readOnly {
                     Button { Task { await printCalculation() } } label: { Label("Drukuj", systemImage: "printer") }
                 }
@@ -558,7 +558,7 @@ struct CalculationItemRequest: Identifiable {
                     Divider()
                     Button(role: .destructive) { deleting = true } label: { Label("Usuń kalkulację", systemImage: "trash") }
                 }
-            } label: { Image(systemName: "ellipsis.circle") }
+            }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(working)
         }
         .controlSize(.regular)
@@ -744,7 +744,7 @@ struct CalculationItemRequest: Identifiable {
             }
             Text(CalculationMath.money(line.net)).frame(width: 90, alignment: .trailing)
             Text(CalculationMath.money(line.gross)).foregroundStyle(theme.accent).frame(width: 90, alignment: .trailing)
-            Menu { lineActions(line) } label: { Image(systemName: "ellipsis") }
+            MoreMenu { lineActions(line) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 24)
                 .disabled(locked)
         }

@@ -115,7 +115,7 @@ import SwiftUI
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if manage {
-                Menu {
+                MoreMenu {
                     Button("Edytuj", systemImage: "pencil") {
                         form = PreparationForm(itemId: item.id, kind: item.kind, title: item.title, details: item.details ?? "", leadDays: Double(item.leadDays),
                                                anchor: item.anchor, ownerRole: item.ownerRole, supplier: item.supplier ?? "", quantity: item.quantity,
@@ -130,7 +130,7 @@ import SwiftUI
                     }
                     Divider()
                     Button("Usuń", systemImage: "trash", role: .destructive) { removing = item }
-                } label: { Image(systemName: "ellipsis.circle") }
+                }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
         }
@@ -282,13 +282,13 @@ import SwiftUI
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             if editable {
-                                Menu {
+                                MoreMenu {
                                     Button("Edytuj", systemImage: "pencil") { editing = item }
                                     Button("Przenieś wyżej", systemImage: "arrow.up") { move(index, index - 1) }.disabled(index == 0)
                                     Button("Przenieś niżej", systemImage: "arrow.down") { move(index, index + 1) }.disabled(index == extras.requirements.count - 1)
                                     Divider()
                                     Button("Usuń", systemImage: "trash", role: .destructive) { removing = item }
-                                } label: { Image(systemName: "ellipsis.circle") }
+                                }
                                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             }
                         }
@@ -538,13 +538,13 @@ import SwiftUI
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             if editable {
-                                Menu {
+                                MoreMenu {
                                     Button("Edytuj", systemImage: "pencil") { editing = addon }
                                     Button("Przenieś wyżej", systemImage: "arrow.up") { move(index, index - 1) }.disabled(index == 0)
                                     Button("Przenieś niżej", systemImage: "arrow.down") { move(index, index + 1) }.disabled(index == extras.addons.count - 1)
                                     Divider()
                                     Button("Usuń", systemImage: "trash", role: .destructive) { removing = addon }
-                                } label: { Image(systemName: "ellipsis.circle") }
+                                }
                                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             }
                         }

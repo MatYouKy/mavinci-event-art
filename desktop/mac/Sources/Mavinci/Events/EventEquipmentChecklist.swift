@@ -178,7 +178,7 @@ private struct NoteSpec {
 
     private func menu(_ c: EquipmentChecklist) -> some View {
         let reopenable = c.can.reopen ? EquipmentRules.reopenable(c) : nil
-        return Menu {
+        return MoreMenu {
             if c.can.request_unlock {
                 Button("Poproś o odblokowanie wydania", systemImage: "lock.open") { open(.requestUnlock) }.disabled(stageBusy)
             }
@@ -187,7 +187,7 @@ private struct NoteSpec {
             }
             Button("Historia zmian (\(c.log.count))", systemImage: "clock.arrow.circlepath") { historyOpen = true }
             Button("Odśwież", systemImage: "arrow.clockwise") { Task { await store.loadTab(eventID, "equipment-checklist") } }.disabled(stageBusy)
-        } label: { Image(systemName: "ellipsis.circle") }
+        }
             .menuStyle(.borderlessButton).fixedSize()
             .help("Więcej: odblokowanie, cofnięcie etapu, historia")
     }

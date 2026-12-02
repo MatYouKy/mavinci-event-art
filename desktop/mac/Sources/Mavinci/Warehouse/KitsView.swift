@@ -160,7 +160,7 @@ struct KitEditorRequest: Identifiable {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(theme.card.opacity(theme == .light ? 1 : 0.9), in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
-            Menu { menu(kit) } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(8)
+            MoreMenu { menu(kit) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(8)
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { store.openedKitID = kit.id }
@@ -178,7 +178,7 @@ struct KitEditorRequest: Identifiable {
             Spacer()
             Text("\(kit.items.count) pozycji").font(.caption).foregroundStyle(.secondary)
             if kit.quantity > 1 { Text("\(kit.quantity) szt.").font(.callout.monospacedDigit()).foregroundStyle(theme.accent) }
-            Menu { menu(kit) } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            MoreMenu { menu(kit) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(theme.card.opacity(theme == .light ? 1 : 0.9), in: RoundedRectangle(cornerRadius: 10))

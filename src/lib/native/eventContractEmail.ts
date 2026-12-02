@@ -51,13 +51,13 @@ async function sendableContract(ctx: NativeContext, eventId: string, contractId:
 /** Adresat jak w umowie (`setClientEmail` / `setClientName`): osoba kontaktowa, a bez niej organizacja. */
 async function eventClient(ctx: NativeContext, eventId: string) {
   const { data } = await ctx.supabase.from('events')
-    .select('organizations:organizations!events_organization_id_fkey(name, email), contacts:contact_person_id(full_name, email)')
+    .select('organizations:organizations!events_organization_id_fkey(name, alias, email), contacts:contact_person_id(full_name, email)')
     .eq('id', eventId).maybeSingle();
   const organization = one((data as Row | null)?.organizations);
   const contact = one((data as Row | null)?.contacts);
   return {
     email: String(contact?.email || organization?.email || ''),
-    name: String(contact?.full_name || organization?.name || ''),
+    name: String(contact?.full_name || organization?.alias || organization?.name || ''),
   };
 }
 

@@ -5,6 +5,7 @@ import { imageCrop } from './team';
 import { uniquePhaseTypes } from '@/lib/CRM/events/uniquePhaseTypes';
 import { phaseRank, suggestPhaseTimes } from '@/lib/CRM/events/phaseSuggestions';
 import { eventTravelMinutes } from '@/lib/CRM/events/travelPlan';
+import { parseScheduleContext } from '@/lib/CRM/events/scheduleContext';
 
 /*
  * Zakładki karty wydarzenia dla aplikacji na Maca (Harmonogram, Sprzęt, Logistyka, Agenda, Pliki, Zadania, Podwykonawcy, Oferta,
@@ -23,7 +24,7 @@ const one = <T,>(value: T | T[] | null | undefined): T | null => (Array.isArray(
 
 async function phasesTab(ctx: NativeContext, eventId: string) {
   const s = ctx.supabase;
-  const [event, phases, types, team, vehicles, equipment] = await Promise.all([
+  const [event, phases, types, team, vehicles, equipment, dayContext] = await Promise.all([
     s.from('events').select('id, event_date, event_end_date, planned_setup_at, planned_teardown_at, flexible_travel_phases').eq('id', eventId).single(),
     s.from('event_phases').select('*, phase_type:event_phase_types(*)').eq('event_id', eventId).order('start_time', { ascending: true }),
     s.from('event_phase_types').select('*').eq('is_active', true).order('sequence_priority', { ascending: true }),
@@ -32,6 +33,8 @@ async function phasesTab(ctx: NativeContext, eventId: string) {
       .eq('event_id', eventId).order('created_at', { ascending: true }),
     s.from('event_vehicles').select('*').eq('event_id', eventId).order('created_at', { ascending: true }),
     s.from('event_equipment').select('id, equipment_id, kit_id, quantity, equipment:equipment_items(id, name, category:warehouse_categories(name)), kit:equipment_kits(id, name)').eq('event_id', eventId),
+    // Kontekst dnia (inne eventy tego dnia, zajęcia ludzi i aut poza eventem) — bez funkcji w bazie: brak.
+    s.rpc('get_event_schedule_context', { p_event_id: eventId }),
   ]);
   if (event.error) throw event.error;
   if (phases.error) throw phases.error;
@@ -136,6 +139,7 @@ async function phasesTab(ctx: NativeContext, eventId: string) {
         category: one(item?.category as any)?.name ?? null, kind: row.equipment_id ? 'Sprzęt' : 'Zestaw', quantity: row.quantity ?? 1,
       };
     }),
+    dayContext: dayContext.error ? null : parseScheduleContext(dayContext.data),
   };
 }
 

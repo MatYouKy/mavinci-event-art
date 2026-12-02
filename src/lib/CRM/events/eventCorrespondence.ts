@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Korespondencja eventu (zakładka „Korespondencja”, migracja 20261130160000_event_correspondence.sql): wiadomości wysłane
@@ -316,7 +317,7 @@ export async function loadEventCorrespondenceSuggestions(
 /** Adresat „Napisz do klienta”: osoba kontaktowa eventu, a bez niej organizacja. */
 export async function loadEventMailRecipient(client: SupabaseClient, eventId: string) {
   const { data } = await client.from('events')
-    .select('name, organizations:organizations!events_organization_id_fkey(name, email), contacts:contact_person_id(full_name, email)')
+    .select('name, organizations:organizations!events_organization_id_fkey(name, alias, email), contacts:contact_person_id(full_name, email)')
     .eq('id', eventId)
     .maybeSingle();
   const event = (data || {}) as Row;
@@ -326,7 +327,7 @@ export async function loadEventMailRecipient(client: SupabaseClient, eventId: st
   return {
     eventName: text(event.name),
     to: text(contact?.email || organization?.email).trim(),
-    name: text(contact?.full_name || organization?.name).trim(),
+    name: text(contact?.full_name || organizationLabel(organization as { name?: string | null; alias?: string | null } | null)).trim(),
   };
 }
 

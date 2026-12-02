@@ -332,7 +332,7 @@ private struct InactiveBadge: View {
         .background(hover ? theme.accent.opacity(0.08) : theme.card.opacity(theme == .light ? 1 : 0.9), in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
             if canManage {
-                Menu { WarehouseMenu(entry: entry, canManage: canManage, actions: actions) } label: { Image(systemName: "ellipsis") }
+                MoreMenu { WarehouseMenu(entry: entry, canManage: canManage, actions: actions) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(8)
             }
         }
@@ -369,7 +369,7 @@ private struct InactiveBadge: View {
             Spacer()
             Text(entry.stockLabel).font(.callout.weight(.medium).monospacedDigit()).foregroundStyle(entry.isKit ? CrmTheme.rgb(0xc084fc) : entry.stockColor)
             if canManage {
-                Menu { WarehouseMenu(entry: entry, canManage: canManage, actions: actions) } label: { Image(systemName: "ellipsis") }
+                MoreMenu { WarehouseMenu(entry: entry, canManage: canManage, actions: actions) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
         }

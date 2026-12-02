@@ -252,7 +252,7 @@ export default function SalespeoplePage() {
       if (scopeFilter === 'mine' && !isMineProfile(profile)) return false;
       const person = personMap.get(profile.employee_id || profile.contact_id || '');
       const organization = organizationMap.get(profile.organization_id || '');
-      return !query || `${person?.label || ''} ${person?.detail || ''} ${organization?.name || ''}`
+      return !query || `${person?.label || ''} ${person?.detail || ''} ${organization?.alias || ''} ${organization?.name || ''}`
         .toLocaleLowerCase('pl')
         .includes(query);
     });

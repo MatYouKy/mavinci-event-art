@@ -21,11 +21,14 @@ export const maxDuration = 300;
  * Strefa sprzedawcy → „Prezentacje” — jedno API dla CRM (`x-mavinci-client: web`), aplikacji na Maca i (etap 2) iPada.
  * Token pracownika (Bearer), RLS i funkcje bazy (`src/lib/showcase/showcase.server.ts`). Podgląd: `presentations_view` albo
  * dostęp do ofert; przygotowanie: `presentations_manage` albo `offers_manage`.
- * GET op=home | item&id | products&q | realizations&q | events&q | photoBase (baza zdjęć: dokąd trafia zdjęcie z dysku, albumy) |
- *   photos&source=product&product | photos&source=site&realization | photos&source=material&q&album&offset |
+ * GET op=home | item&id | products&q | realizations&q | events&q | photoBase (baza zdjęć: dokąd trafia zdjęcie z dysku, albumy,
+ *   `tree` — marki i foldery Materiałów z liczbą zdjęć) | photos&source=product&product | photos&source=site&realization |
+ *   photos&source=material&q&album&offset | photos&source=material&folder|company&q&offset (folder Materiałów albo główny folder
+ *   marki; z `q` — w folderze i podfolderach) |
  *   photos&source=social&q | photos&source=event&event (starsze wersje aplikacji).
- * POST ?op=upload&item=<karta> | &section=<dział> [&caption] [&base=1&name=<plik>] — bajty zdjęcia (JPEG / PNG / WebP do 40 MB)
- *   → `{photo, urls, stored: materials | presentation, existing, file}` (z `base=1` — do Materiałów → Zdjęcia, karta: odnośnik).
+ * POST ?op=upload&item=<karta> | &section=<dział> [&caption] [&base=1&name=<plik>[&folder=<folder>|&company=<marka>]] — bajty
+ *   zdjęcia (JPEG / PNG / WebP do 40 MB) → `{photo, urls, stored: materials | presentation, existing, file}` (z `base=1` — do
+ *   Materiałów → Zdjęcia albo do oglądanego folderu, gdy wolno w nim zmieniać; karta: odnośnik).
  * POST JSON op=saveSection {id?, version?, title, subtitle, icon, isActive, cover?} | deleteSection {id, withItems} |
  *   reorderSections {ids[]} | reorderItems {sectionId, ids[]} (karta z innego działu przechodzi do tego działu) — kolejność domyślna |
  *   saveLayout {layout: {sections: [{id, hidden}], items: {<dział>: [{id, hidden}]}}} | resetLayout — własny układ pracownika

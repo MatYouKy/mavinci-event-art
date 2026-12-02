@@ -231,7 +231,7 @@ struct TeamBadges: View {
         .frame(maxWidth: .infinity, minHeight: 230, alignment: .top)
         .background(hover ? theme.accent.opacity(0.08) : theme.card.opacity(theme == .light ? 1 : 0.9), in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
-            Menu { TeamMenu(member: member, isAdmin: isAdmin, me: me, actions: actions) } label: { Image(systemName: "ellipsis") }
+            MoreMenu { TeamMenu(member: member, isAdmin: isAdmin, me: me, actions: actions) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(10)
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
@@ -259,7 +259,7 @@ struct TeamBadges: View {
             }
             Spacer(minLength: 8)
             TeamBadges(member: member, showAccess: false)
-            Menu { TeamMenu(member: member, isAdmin: isAdmin, me: me, actions: actions) } label: { Image(systemName: "ellipsis") }
+            MoreMenu { TeamMenu(member: member, isAdmin: isAdmin, me: me, actions: actions) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
         .padding(.horizontal, 12).padding(.vertical, 8)

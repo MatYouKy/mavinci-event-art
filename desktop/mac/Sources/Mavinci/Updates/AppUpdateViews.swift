@@ -51,6 +51,7 @@ struct SidebarUpdateBadge: View {
                     Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(theme.accent)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title(release)).font(.caption.weight(.semibold)).lineLimit(1)
+                        Text(installed).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -63,9 +64,16 @@ struct SidebarUpdateBadge: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
-            .help("Mavinci \(release.version) — Ustawienia → Oprogramowanie: co nowego i instalacja")
-            .accessibilityLabel("\(title(release)). \(subtitle)")
+            .help("Mavinci \(release.version) (zainstalowana \(AppUpdateSupport.currentVersion)) — Ustawienia → Oprogramowanie: co nowego i instalacja")
+            .accessibilityLabel("\(title(release)). \(installed). \(subtitle)")
         }
+    }
+
+    /// „Masz 0.23.15 · nowsza o 2 wersje” — zainstalowana wersja i o ile wydań nowsza jest dostępna.
+    private var installed: String {
+        let current = "Masz \(AppUpdateSupport.currentVersion)"
+        guard let behind = updater.releasesBehind else { return current }
+        return "\(current) · nowsza \(AppUpdateSupport.versionsLabel(behind))"
     }
 
     private var symbol: String {
@@ -115,6 +123,9 @@ struct SoftwareSettings: View {
                         Text("Zainstalowana: \(AppUpdateSupport.currentVersion) (\(AppUpdateSupport.currentBuild))").foregroundStyle(.secondary)
                         if let release {
                             Text("Nowa: \(release.version) (\(release.build))" + (publishedText(release.publishedAt).map { " · \($0)" } ?? ""))
+                            if let behind = updater.releasesBehind {
+                                Text("Nowsza od zainstalowanej \(AppUpdateSupport.versionsLabel(behind))").font(.callout.weight(.medium)).foregroundStyle(theme.accent)
+                            }
                             Text("Pobranie: \(megabytes(release.size))").font(.caption).foregroundStyle(.secondary)
                         } else {
                             Text(currentStatus).font(.callout).foregroundStyle(.secondary)

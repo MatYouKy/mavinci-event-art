@@ -19,6 +19,8 @@ const SWIPE_ACTIVATION_THRESHOLD = 8;
 const SWIPE_DIRECTION_RATIO = 1.4;
 const SWIPE_VELOCITY_THRESHOLD = 0.35;
 const OVERSHOOT_RESISTANCE = 0.2;
+/** Pas w kolorze ostatniej akcji za przyciskami — widoczny tylko przy przeciągnięciu dalej niż szerokość akcji. */
+const OVERSHOOT_FILL = 96;
 
 /** Akcja odsłaniana przesunięciem w lewo (jak w Outlooku): kilka obok siebie, ostatnia przy prawej krawędzi. */
 export interface SwipeAction {
@@ -50,7 +52,9 @@ interface SwipeableRowProps {
   containerStyle?: StyleProp<ViewStyle>;
   rowStyle?: StyleProp<ViewStyle>;
   /**
-   * `slide` (domyślnie) — wiersz przesuwa się w lewo i odsłania akcje. `overlay` — wiersz stoi w miejscu (zdjęcie, nazwa, ilości
+   * `slide` (domyślnie) — wiersz przesuwa się w lewo, a przyciski akcji wsuwają się z prawej razem z nim (jak w Mailu na iPhonie):
+   * krótkie przesunięcie nie pokazuje czerwonego paska, po odsłonięciu widać przyciski z ikonami (np. kosz), a akcja wykonuje się
+   * dopiero po ich naciśnięciu — samo przesunięcie niczego nie usuwa. `overlay` — wiersz stoi w miejscu (zdjęcie, nazwa, ilości
    * zostają widoczne), a akcje wsuwają się z prawej nad jego prawą część; uchwyt ‹‹ jedzie razem z nimi.
    */
   reveal?: 'slide' | 'overlay';
@@ -336,26 +340,7 @@ export default function SwipeableRow({
   }
 
   return (
-    <View
-      style={[
-        styles.container,
-        {
-          backgroundColor: buttons[buttons.length - 1].color,
-        },
-        containerStyle,
-      ]}
-    >
-      <View
-        style={[
-          styles.actionBackground,
-          {
-            width: actionWidth,
-          },
-        ]}
-      >
-        {actionButtons}
-      </View>
-
+    <View style={[styles.container, containerStyle]}>
       <Animated.View
         {...panResponder.panHandlers}
         style={[
@@ -368,6 +353,21 @@ export default function SwipeableRow({
       >
         {children}
         {edge}
+      </Animated.View>
+
+      {/* Przyciski tuż za prawą krawędzią wiersza, przesuwane razem z nim. */}
+      <Animated.View
+        style={[
+          styles.followActions,
+          {
+            width: actionWidth + OVERSHOOT_FILL,
+            right: -(actionWidth + OVERSHOOT_FILL),
+            transform: [{ translateX }],
+          },
+        ]}
+      >
+        {actionButtons}
+        <View style={{ width: OVERSHOOT_FILL, backgroundColor: buttons[buttons.length - 1].color }} pointerEvents="none" />
       </Animated.View>
     </View>
   );
@@ -382,10 +382,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
 
-  actionBackground: {
+  followActions: {
     position: 'absolute',
     top: 0,
-    right: 0,
     bottom: 0,
     flexDirection: 'row',
   },

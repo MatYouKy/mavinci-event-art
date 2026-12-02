@@ -307,9 +307,21 @@ export function navigateToNotifications() {
   }
 }
 
-export function navigateToEmailMessage(messageId: string) {
+/**
+ * Wiadomość otwarta z powiadomienia: pod nią lista poczty (Wiadomości), więc „Wstecz” i gest powrotu wracają do skrzynki,
+ * a nie na zakładkę, która była akurat otwarta. Tylko gdy nad zakładkami nie ma innego ekranu (np. pisanej wiadomości).
+ */
+function showInboxUnderneath() {
+  const root = navigationRef.getRootState();
+  const top = root?.routes[root.index ?? 0]?.name;
+  if (top === 'Main') navigationRef.navigate('Main', { screen: 'Inbox' });
+}
+
+/** `overInbox` — z powiadomienia (lista poczty pod wiadomością); z karty zapytania — powrót do karty. */
+export function navigateToEmailMessage(messageId: string, type: 'received' | 'sent' = 'received', options: { overInbox?: boolean } = {}) {
   if (navigationRef.isReady()) {
-    navigationRef.navigate('EmailMessageDetail', { messageId });
+    if (options.overInbox) showInboxUnderneath();
+    navigationRef.navigate('EmailMessageDetail', { messageId, type });
   }
 }
 
@@ -319,8 +331,9 @@ export function navigateToInboundEvent(eventId: string) {
   }
 }
 
-export function navigateToContactMessage(messageId: string) {
+export function navigateToContactMessage(messageId: string, options: { overInbox?: boolean } = {}) {
   if (navigationRef.isReady()) {
+    if (options.overInbox) showInboxUnderneath();
     navigationRef.navigate('ContactMessageDetail', { messageId });
   }
 }
@@ -425,7 +438,7 @@ export async function routeNotification(
     /\/crm\/messages\/([0-9a-f-]{36})\?[^#]*type=received(?:&|$)/i,
   );
   if (receivedEmailUrlMatch?.[1]) {
-    navigateToEmailMessage(receivedEmailUrlMatch[1]);
+    navigateToEmailMessage(receivedEmailUrlMatch[1], 'received', { overInbox: true });
     return { meetingId: null };
   }
 
@@ -433,7 +446,7 @@ export async function routeNotification(
     /\/crm\/messages\/([0-9a-f-]{36})\?[^#]*type=contact_form(?:&|$)/i,
   );
   if (contactUrlMatch?.[1]) {
-    navigateToContactMessage(contactUrlMatch[1]);
+    navigateToContactMessage(contactUrlMatch[1], { overInbox: true });
     return { meetingId: null };
   }
 
@@ -443,18 +456,18 @@ export async function routeNotification(
   }
 
   if (target.entity_type === 'contact_messages' && target.entity_id) {
-    navigateToContactMessage(target.entity_id);
+    navigateToContactMessage(target.entity_id, { overInbox: true });
     return { meetingId: null };
   }
 
   if (target.entity_type === 'received_email' && target.entity_id) {
-    navigateToEmailMessage(target.entity_id);
+    navigateToEmailMessage(target.entity_id, 'received', { overInbox: true });
     return { meetingId: null };
   }
 
   const emailUrlMatch = url.match(/\/crm\/messages\/([0-9a-f-]{36})/i);
   if (emailUrlMatch?.[1]) {
-    navigateToEmailMessage(emailUrlMatch[1]);
+    navigateToEmailMessage(emailUrlMatch[1], 'received', { overInbox: true });
     return { meetingId: null };
   }
 

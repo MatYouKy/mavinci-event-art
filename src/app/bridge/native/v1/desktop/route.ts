@@ -1,12 +1,12 @@
 import { nativeContext, nativeJson, nativeUnauthorized } from '@/lib/native/auth';
-import { desktopDownload, isNewerBuild, latestDesktopRelease, verifyDesktopLink } from '@/lib/native/desktopRelease';
+import { desktopDownload, desktopReleasesBehind, isNewerBuild, latestDesktopRelease, verifyDesktopLink } from '@/lib/native/desktopRelease';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /*
- * Aplikacja Mavinci na Maca (`src/lib/native/desktopRelease.ts`): GET op=latest[&build] — bieżące wydanie i czy jest nowsze od
- * kompilacji aplikacji; op=download&kind=zip|dmg — paczka aktualizacji (aplikacja na Macu) albo instalator (CRM). Tylko
+ * Aplikacja Mavinci na Maca (`src/lib/native/desktopRelease.ts`): GET op=latest[&build] — bieżące wydanie, czy jest nowsze od
+ * kompilacji aplikacji i o ile wydań (`behind`, z historii wydań; `null` — brak historii); op=download&kind=zip|dmg — paczka aktualizacji (aplikacja na Macu) albo instalator (CRM). Tylko
  * zalogowani pracownicy (token sesji); op=file&kind&build&expires&signature — ten sam plik z podpisanego adresu wydanego
  * zalogowanemu pracownikowi przez Dysk (Programy). Wydania publikuje `yarn dmg`.
  */
@@ -28,6 +28,7 @@ export async function GET(request: Request) {
   if (op === 'latest') {
     if (!release) return nativeJson({ release: null, newer: false });
     const build = url.searchParams.get('build');
+    const newer = isNewerBuild(release, build);
     return nativeJson({
       release: {
         version: release.version,
@@ -40,7 +41,8 @@ export async function GET(request: Request) {
         sha256: release.zip.sha256,
         installerSize: release.dmg.size,
       },
-      newer: isNewerBuild(release, build),
+      newer,
+      behind: newer ? await desktopReleasesBehind(release, build) : 0,
     });
   }
   if (op === 'download') {

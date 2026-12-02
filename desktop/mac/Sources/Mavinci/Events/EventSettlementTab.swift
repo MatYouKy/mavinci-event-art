@@ -247,6 +247,67 @@ enum SettlementText {
         let math = quantity(km) + " km × " + String(perKm).replacingOccurrences(of: ".", with: ",") + " zł/km = " + pln(vehicleCost(perKm, km)) + " netto"
         return [summary, math].filter { !$0.isEmpty }.joined(separator: " · ")
     }
+
+    // MARK: Czas pracy wokół eventu (`settlementTimeDayLabel`, `settlementTimeRange`, `settlementMinutesLabel`)
+
+    private static let weekdays = ["niedz.", "pon.", "wt.", "śr.", "czw.", "pt.", "sob."]
+    /// „pon. 9.11 · dzień przed eventem” (dzień z bazy, „2026-11-09”).
+    static func timeDayLabel(_ day: String, first: String, last: String) -> String {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return day }
+        var components = DateComponents()
+        components.year = parts[0]; components.month = parts[1]; components.day = parts[2]; components.hour = 12
+        guard let date = MeetingDates.calendar.date(from: components) else { return day }
+        let weekday = weekdays[(MeetingDates.calendar.component(.weekday, from: date) + 6) % 7]
+        let role: String = day < first ? "dzień przed eventem" : day > last ? "dzień po evencie" : "dzień eventu"
+        let month: String = String(format: "%02d", parts[1])
+        return "\(weekday) \(parts[2]).\(month) · \(role)"
+    }
+    /// „08:00–16:00” (czas polski).
+    static func timeRange(_ start: String, _ end: String) -> String {
+        let from = MeetingDates.parse(start).map { MeetingDates.time($0) } ?? ""
+        let to = MeetingDates.parse(end).map { MeetingDates.time($0) } ?? ""
+        return from + "–" + to
+    }
+    /// „7,5 h” z minut (do 0,01 h).
+    static func minutesLabel(_ minutes: Double) -> String { quantity((minutes / 60 * 100).rounded() / 100) + " h" }
+    /// Godziny do pola z minut („7,5”); pusto przy 0.
+    static func hoursInput(_ minutes: Double) -> String { minutes > 0 ? quantity((minutes / 60 * 100).rounded() / 100) : "" }
+    /// Wpis czasu pracy: tytuł (sprzedawca bez dostępu do ewidencji widzi same godziny) i opis.
+    static func entryTitle(_ title: String?, details: Bool) -> String { title ?? (details ? "Bez tytułu" : "Wpis czasu pracy") }
+    static func entryDescription(_ description: String?) -> String {
+        guard let description else { return "" }
+        return " — \(description)"
+    }
+    static func otherEvent(_ name: String?) -> String {
+        guard let name else { return "Inny event" }
+        return "Inny event: \(name)"
+    }
+    static func timeNote(canLink: Bool) -> String {
+        let base = "Na event liczy się cały wpis powiązany z eventem, a z wpisu bez eventu — część w godzinach eventu (tak samo liczy pozycja „Ekipa”). Powiąż przygotowanie i powrót z dnia przed i po evencie, jeśli były pracą przy tym evencie."
+        return canLink ? base : "\(base) Wpisy wiąże się, gdy podsumowanie jest w szkicu."
+    }
+    /// „Zapisz jako wynagrodzenie w karcie pracownika” — opis skutku.
+    static func profileHint(monthly: Bool, replaces: Bool, person: String) -> String {
+        let what: String = monthly ? "Pensja" : "Stawka"
+        let replaced: String = replaces ? " (zastąpi obecne wynagrodzenie)" : ""
+        return "\(what) trafi do zakładki „Umowy i rozliczenia” pracownika\(replaced). Czas pracy powiązany z eventem policzy wtedy pozycja „Ekipa: \(person)” — tej pozycji nie trzeba już dodawać."
+    }
+    /// Podpowiedź pod polem godzin: liczone w „Ekipie”, podpowiedź z czasu pracy albo prośba o wpis.
+    static func hoursHint(crewCounts: Bool, eventHours: String?, person: String) -> String {
+        if crewCounts {
+            let hours: String = (eventHours ?? "").isEmpty ? "0 h" : (eventHours ?? "")
+            return "Czas pracy na ten event (\(hours)) liczy już pozycja „Ekipa: \(person)” według wynagrodzenia z Personelu."
+        }
+        guard let eventHours else { return "Wpisz godziny albo powiąż wpisy czasu pracy z eventem." }
+        return "Z czasu pracy na ten event: \(eventHours) — możesz zmienić."
+    }
+    /// Błąd zapisu bez godzin.
+    static func hoursMissing(crewCounts: Bool, eventHours: String, person: String) -> String {
+        guard crewCounts else { return "Podaj liczbę godzin pracy w evencie (np. 8 albo 7,5) — albo powiąż wpisy czasu pracy z eventem." }
+        let hours: String = eventHours.isEmpty ? "0 h" : eventHours
+        return "Czas pracy na ten event (\(hours)) liczy pozycja „Ekipa: \(person)”. Wpisz tylko dodatkowe godziny spoza czasu pracy (np. 2) albo zamknij formularz."
+    }
 }
 
 /// Okno potwierdzenia operacji (`SettlementConfirmDialog`): opis, kluczowe kwoty, notatka (wymagana albo opcjonalna) i dodatkowy wybór.
@@ -571,7 +632,7 @@ struct SettlementConfirm: Identifiable {
                 }
             }
             if s.can_edit && manualEditor == "new" {
-                SettlementManualForm(store: store, eventID: eventID, line: nil, busy: busy, save: saveManual, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
+                SettlementManualForm(store: store, eventID: eventID, line: nil, busy: busy, save: saveManual, mutate: mutate, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
             }
             ForEach(SettlementText.sections.filter { only?.contains($0.0) ?? true }, id: \.0) { section in
                 let items = s.lines.filter { section.0 == "revenue" ? $0.kind == "revenue" : ($0.kind == "cost" && $0.category == section.0) }
@@ -587,7 +648,7 @@ struct SettlementConfirm: Identifiable {
                     }
                     ForEach(items) { line in
                         if s.can_edit && manualEditor == line.key {
-                            SettlementManualForm(store: store, eventID: eventID, line: line, busy: busy, save: saveManual, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
+                            SettlementManualForm(store: store, eventID: eventID, line: line, busy: busy, save: saveManual, mutate: mutate, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
                         } else {
                             SettlementLineView(line: line, canEdit: s.can_edit, busy: busy, mutate: mutate, ask: { confirm = $0 }, editManual: { manualEditor = line.key })
                         }
@@ -1070,6 +1131,158 @@ private struct SettlementPayCostReply: Decodable {
     var cost: Cost?
 }
 
+/// „Nowa pozycja” → Pracownik: czas pracy osoby od dnia przed eventem do dnia po nim (`event_settlement_time_entries`).
+private struct SettlementTimeEntriesReply: Decodable {
+    struct Entry: Decodable, Identifiable, Hashable {
+        var id: String; var start_time: String; var end_time: String; var day: String; var minutes: Double
+        var title: String?; var description: String?; var linked: Bool; var other_event: Bool; var other_event_name: String?
+        var event_minutes: Double; var window_minutes: Double; var locked: Bool; var locked_reason: String?
+    }
+    struct Profile: Decodable, Hashable { var pay_basis: String?; var updated_at: String? }
+    struct Times: Decodable, Hashable {
+        var first_day: String; var last_day: String; var event_first: String; var event_last: String
+        var in_crew: Bool; var details: Bool; var can_link: Bool; var total_minutes: Double; var event_minutes: Double
+        var entries: [Entry]; var can_save_profile: Bool; var profile: Profile?
+    }
+    var error: String?
+    var data: Times?
+}
+
+/// Wpisy czasu pracy osoby z dnia przed eventem, dni eventu i dnia po nim (`SettlementTimeEntries`): ile ma wpisane w czas pracy
+/// i ile przypada na event, z powiązaniem wpisu z eventem (`event_settlement_link_time_entry` — zwraca podsumowanie, więc pozycja
+/// „Ekipa” od razu się przelicza).
+@MainActor private struct SettlementTimeEntriesView: View {
+    @ObservedObject var store: EventCardStore
+    let eventID: String
+    let employeeID: String
+    let busy: String?
+    /// Zmiana wymusza ponowny odczyt (np. po zapisie wynagrodzenia).
+    let reloadKey: Int
+    let mutate: (String, String, [String: JSONValue], String?) async -> Bool
+    let onData: (SettlementTimeEntriesReply.Times?) -> Void
+    @Environment(\.crmTheme) private var theme
+    @State private var times: SettlementTimeEntriesReply.Times?
+    @State private var failure = ""
+    @State private var attempt = 0
+
+    private struct DayGroup: Identifiable {
+        let day: String
+        let entries: [SettlementTimeEntriesReply.Entry]
+        var id: String { day }
+    }
+    private var days: [DayGroup] {
+        var order: [String] = []
+        var groups: [String: [SettlementTimeEntriesReply.Entry]] = [:]
+        for entry in times?.entries ?? [] {
+            if groups[entry.day] == nil { order.append(entry.day) }
+            groups[entry.day, default: []].append(entry)
+        }
+        return order.map { DayGroup(day: $0, entries: groups[$0] ?? []) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Czas pracy wokół eventu").font(.caption.weight(.semibold))
+                Spacer()
+                if let times {
+                    let total: String = SettlementText.minutesLabel(times.total_minutes)
+                    let onEvent: String = SettlementText.minutesLabel(times.event_minutes)
+                    HStack(spacing: 4) {
+                        Text("W czasie pracy: \(total) ·")
+                        Text("Na ten event: \(onEvent)").bold().foregroundStyle(theme.accent)
+                    }
+                    .font(.caption.monospacedDigit())
+                }
+            }
+            if let times {
+                if times.entries.isEmpty {
+                    Text("Brak zakończonych wpisów czasu pracy od dnia przed eventem do dnia po nim.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(days) { group in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(SettlementText.timeDayLabel(group.day, first: times.event_first, last: times.event_last).uppercased())
+                                .font(.caption2).foregroundStyle(.secondary)
+                            VStack(spacing: 0) {
+                                ForEach(group.entries) { entry in row(entry, times) }
+                            }
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+                Text(SettlementText.timeNote(canLink: times.can_link))
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if !failure.isEmpty {
+                HStack {
+                    Text(failure).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Spróbuj ponownie") { attempt += 1 }.controlSize(.small)
+                }
+            } else {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Wczytuję wpisy z dnia przed eventem, dni eventu i dnia po nim…").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .task(id: "\(employeeID)|\(reloadKey)|\(attempt)") { await load() }
+    }
+
+    private func row(_ entry: SettlementTimeEntriesReply.Entry, _ times: SettlementTimeEntriesReply.Times) -> some View {
+        HStack(spacing: 10) {
+            Text(SettlementText.timeRange(entry.start_time, entry.end_time)).monospacedDigit().frame(width: 92, alignment: .leading)
+            Text(SettlementText.minutesLabel(entry.minutes)).monospacedDigit().frame(width: 46, alignment: .leading)
+            (Text(SettlementText.entryTitle(entry.title, details: times.details)) + Text(SettlementText.entryDescription(entry.description)).foregroundColor(.secondary))
+                .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                .help(entry.description ?? "")
+            if entry.linked {
+                Label("Powiązany z eventem", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if entry.other_event {
+                Text(SettlementText.otherEvent(entry.other_event_name)).foregroundStyle(.secondary).lineLimit(1)
+            } else if entry.window_minutes > 0 {
+                Text("W godzinach eventu: \(SettlementText.minutesLabel(entry.window_minutes))").foregroundStyle(theme.accent)
+            }
+            if entry.locked {
+                Label("Bez zmian", systemImage: "lock").foregroundStyle(.secondary).help(entry.locked_reason ?? "")
+            } else if times.can_link && !entry.other_event {
+                Button { Task { await link(entry, !entry.linked) } } label: {
+                    if busy == "time:\(entry.id)" {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Label(entry.linked ? "Odepnij" : "Powiąż z eventem", systemImage: entry.linked ? "xmark.circle" : "link")
+                    }
+                }
+                .buttonStyle(.link).disabled(busy != nil)
+            }
+        }
+        .font(.caption).padding(.horizontal, 8).padding(.vertical, 5)
+    }
+
+    private func load() async {
+        failure = ""
+        do {
+            let reply = try await store.tabQuery(eventID, "summary", "timeEntries", ["employee": employeeID], as: SettlementTimeEntriesReply.self)
+            guard !Task.isCancelled else { return }
+            times = reply.data
+            failure = reply.data == nil ? (reply.error ?? "Nie udało się wczytać czasu pracy.") : ""
+        } catch {
+            guard !Task.isCancelled else { return }
+            times = nil
+            failure = store.failureText(error, "Nie udało się wczytać czasu pracy.")
+        }
+        onData(times)
+    }
+
+    private func link(_ entry: SettlementTimeEntriesReply.Entry, _ next: Bool) async {
+        if await mutate("time:\(entry.id)", "event_settlement_link_time_entry", ["p_entry_id": .string(entry.id), "p_link": .bool(next)],
+                        next ? "Wpis powiązany z eventem." : "Wpis odpięty od eventu.") {
+            attempt += 1
+        }
+    }
+}
+
 /// Pozycja dopisana ręcznie: rodzaj, kategoria kosztu, nazwa, netto, notatka i „Gotówka z zysku”. Nowy koszt można wyliczyć:
 /// pracownik — zasada wynagrodzenia z Personelu (albo wpisana) × godziny, koszt firmy liczy baza; pojazd — km × paliwo netto za km.
 @MainActor private struct SettlementManualForm: View {
@@ -1078,6 +1291,8 @@ private struct SettlementPayCostReply: Decodable {
     let line: Settlement.Line?
     let busy: String?
     let save: ([String: JSONValue], Bool) async -> Bool
+    /// Zapis przez funkcję bazy zwracającą podsumowanie — powiązanie czasu pracy i wynagrodzenie w karcie pracownika.
+    let mutate: (String, String, [String: JSONValue], String?) async -> Bool
     /// Prowizja / narzut sprzedawcy: zamiast pozycji bez osoby — wpis prowizji wskazanej osoby (konto, rejestr wypłat).
     let linkSeller: () -> Void
     let close: () -> Void
@@ -1104,6 +1319,10 @@ private struct SettlementPayCostReply: Decodable {
     /// Forma wypłaty — domyślnie gotówka z zysku (wpisana kwota to wypłata na rękę, nie koszt firmy).
     @State private var payForm = "cash"
     @State private var hours = ""
+    /// Czas pracy wokół eventu: godziny na event podpowiadają się w polu, dopóki ich nie zmienisz.
+    @State private var timeData: SettlementTimeEntriesReply.Times?
+    @State private var hoursTouched = false
+    @State private var timeReload = 0
     @State private var payCost: SettlementPayCostReply.Cost?
     @State private var payLoading = false
     @State private var payError = ""
@@ -1132,6 +1351,15 @@ private struct SettlementPayCostReply: Decodable {
     /// Zmiana zasady wynagrodzenia — ponowne liczenie kosztu firmy (po chwili od ostatniej zmiany).
     private var payKey: String { useCustom ? [basis, amount, rateBasis, payForm].joined(separator: "|") : "" }
     private var contractForm: Bool { payForm == "employment" || payForm == "mandate" }
+    /// Osoba w ekipie z wynagrodzeniem w Personelu: czas pracy na event liczy pozycja „Ekipa” — tu tylko praca spoza czasu pracy.
+    private var crewCounts: Bool { employee != nil && profileCost != nil && (employee?.in_crew == true || timeData?.in_crew == true) }
+    private var eventHoursHint: String { timeData.map { SettlementText.minutesLabel($0.event_minutes) } ?? "" }
+    private var canSaveProfile: Bool {
+        useCustom && basis != "fixed" && timeData?.can_save_profile == true && employee?.source != "contract" && payCost != nil
+    }
+    private var hoursBinding: Binding<String> {
+        Binding(get: { hours }, set: { hours = $0; hoursTouched = true })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1219,7 +1447,9 @@ private struct SettlementPayCostReply: Decodable {
             if value == "crew" { category = "team" }
             if value == "vehicle" { category = "direct_cost" }
         }
-        .onChange(of: employeeID) { _, _ in custom = false; error = "" }
+        .onChange(of: employeeID) { _, _ in custom = false; error = ""; timeData = nil; hoursTouched = false; hours = "" }
+        .onChange(of: timeData) { _, _ in prefillHours() }
+        .onChange(of: crewCounts) { _, _ in prefillHours() }
         .onChange(of: vehicleID) { _, _ in error = "" }
         // Pracownicy i pojazdy — przy pierwszym wyborze „Pracownik” / „Pojazd” (i przy „Spróbuj ponownie”).
         .task(id: "\(calculated)|\(presetsAttempt)") {
@@ -1290,6 +1520,9 @@ private struct SettlementPayCostReply: Decodable {
             }
             .padding(8).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            SettlementTimeEntriesView(store: store, eventID: eventID, employeeID: employee.employee_id, busy: busy, reloadKey: timeReload,
+                                      mutate: mutate) { timeData = $0 }
+                .id(employee.employee_id)
         }
         if useCustom {
             Picker("Zasada wynagrodzenia", selection: $basis) {
@@ -1327,10 +1560,27 @@ private struct SettlementPayCostReply: Decodable {
                 }
             }
             .font(.caption).fixedSize(horizontal: false, vertical: true)
+            if canSaveProfile, let employee {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Button { Task { await saveProfile() } } label: {
+                        Label(busy == "profile" ? "Zapisywanie…" : "Zapisz jako wynagrodzenie w karcie pracownika", systemImage: "person.text.rectangle")
+                    }
+                    .disabled(busy != nil)
+                    Text(SettlementText.profileHint(monthly: basis == "monthly", replaces: timeData?.profile != nil, person: employee.name))
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
-        if employee != nil {
+        if let employee {
+            if !fixed {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(crewCounts ? "Dodatkowe godziny (poza czasem pracy)" : "Godziny pracy w evencie").font(.caption).foregroundStyle(.secondary)
+                    TextField(crewCounts ? "Np. 2" : "Np. 8", text: hoursBinding).textFieldStyle(.roundedBorder).frame(width: 220)
+                    Text(SettlementText.hoursHint(crewCounts: crewCounts, eventHours: timeData == nil ? nil : eventHoursHint, person: employee.name))
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             HStack(spacing: 16) {
-                if !fixed { TextField("Godziny pracy w evencie, np. 8", text: $hours).textFieldStyle(.roundedBorder).frame(width: 220) }
                 if let crewTotal {
                     (Text("Koszt firmy w podsumowaniu: ") + Text(SettlementText.pln(crewTotal)).bold().foregroundColor(theme.accent) + Text(" · Ekipa").foregroundColor(.secondary))
                         .font(.callout.monospacedDigit())
@@ -1373,6 +1623,35 @@ private struct SettlementPayCostReply: Decodable {
         String([auto, note.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "\n").prefix(Self.noteLimit))
     }
 
+    /// Godziny na event z czasu pracy w polu, dopóki ich nie zmienisz (osoba liczona w „Ekipie” — pole na dodatkowe godziny, puste).
+    private func prefillHours() {
+        guard !hoursTouched, !fixed else { return }
+        hours = crewCounts ? "" : timeData.map { SettlementText.hoursInput($0.event_minutes) } ?? ""
+    }
+
+    /// Zasada z formularza jako wynagrodzenie w karcie pracownika (`event_settlement_save_pay_profile`, `settlementPayProfileInput`).
+    private func saveProfile() async {
+        guard let employee, let value = SettlementText.money(amount), value > 0 else { error = "Podaj kwotę wynagrodzenia."; return }
+        error = ""
+        let pay: [String: JSONValue] = [
+            "pay_basis": .string(basis), "amount": .number(value), "rate_basis": .string(contractForm ? rateBasis : "net"),
+            "contract_kind": .string(contractForm ? payForm : "other"), "funding_source": .string(payForm == "cash" ? "dividend" : "company"),
+            "payment_method": .string(payForm == "cash" ? "cash" : "bank"),
+        ]
+        // Kontrola zmian: data ostatniej zmiany wynagrodzenia (brak — nowe wynagrodzenie).
+        var expected = JSONValue.null
+        if let updated = timeData?.profile?.updated_at { expected = .string(updated) }
+        let ok = await mutate("profile", "event_settlement_save_pay_profile", [
+            "p_employee_id": .string(employee.employee_id), "p_pay": .object(pay), "p_expected_updated_at": expected,
+        ], "Wynagrodzenie zapisane w karcie pracownika (\(employee.name) → Umowy i rozliczenia).")
+        guard ok else { return }
+        custom = false
+        hoursTouched = false
+        presets = nil
+        presetsAttempt += 1
+        timeReload += 1
+    }
+
     private func submit() async {
         guard busy == nil else { return }
         var trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1388,7 +1667,10 @@ private struct SettlementPayCostReply: Decodable {
                 return
             }
             let hoursValue = SettlementText.hours(hours)
-            if !fixed && hoursValue == nil { error = "Podaj liczbę godzin pracy w evencie (np. 8 albo 7,5)."; return }
+            if !fixed && hoursValue == nil {
+                error = SettlementText.hoursMissing(crewCounts: crewCounts, eventHours: eventHoursHint, person: employee.name)
+                return
+            }
             guard let total = crewTotal else { error = "Nie udało się policzyć kosztu."; return }
             trimmed = SettlementText.crewLineName(employee.name, hours: hoursValue, fixed: fixed)
             value = total

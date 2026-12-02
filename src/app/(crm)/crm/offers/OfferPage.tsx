@@ -235,7 +235,7 @@ export function OfferPage({
     }
     const event = (offer as any).event;
     if (event?.organization?.name) {
-      return event.organization.name;
+      return event.organization.alias || event.organization.name;
     }
     if (event?.contact?.first_name || event?.contact?.last_name) {
       return `${event.contact.first_name || ''} ${event.contact.last_name || ''}`.trim();
@@ -443,7 +443,7 @@ export function OfferPage({
                         .join(' ');
                     const clientName = event.client_type === 'individual'
                       ? individualName || 'Brak klienta indywidualnego'
-                      : event.organization?.name || individualName || 'Brak klienta';
+                      : event.organization?.alias || event.organization?.name || individualName || 'Brak klienta';
 
                     return (
                       <button

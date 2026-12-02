@@ -16,8 +16,6 @@ import {
   CheckSquare,
   Clock,
   CreditCard as Edit,
-  Save,
-  X,
   Lock,
   Award,
   Trash2,
@@ -42,6 +40,8 @@ import EmployeeEventsTab from '@/components/crm/employee/tabs/EmployeeEventsTab'
 import { EmployeeDocumentsTab } from '@/components/crm/employee/tabs/EmployeeDocumentsTab';
 import { PersonnelContractsPanel } from '@/components/crm/personnel/PersonnelContractsPanel';
 import EmployeeOverviewTab from '@/components/crm/employee/tabs/EmployeeOverviewTab';
+import EmployeeCompensationCard from '@/components/crm/personnel/EmployeeCompensationCard';
+import EmployeeSectionFrame, { type EmployeeSection } from '@/components/crm/employee/components/EmployeeSectionFrame';
 import { useDialog } from '@/contexts/DialogContext';
 import { IEmployee } from '../../employees/type';
 
@@ -84,7 +84,11 @@ export default function EmployeeDetailPage() {
     const tab = profileSearchParams.get('tab');
     return tab === 'permissions' || tab === 'timeline' ? tab : 'overview';
   });
-  const [isEditing, setIsEditing] = useState(false);
+  // Edycja sekcjami: każda karta ma własne „Edytuj / Zapisz” (jak karta sprzętu w Magazynie na Macu).
+  const [editingSection, setEditingSection] = useState<EmployeeSection | null>(null);
+  const [sectionSaving, setSectionSaving] = useState(false);
+  const isEditing = editingSection !== null;
+  const backgroundEditing = editingSection === 'background';
   const [editedData, setEditedData] = useState<Partial<IEmployee>>({});
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -129,6 +133,8 @@ export default function EmployeeDetailPage() {
 
   const canEdit = canManageModule('employees');
   const isOwnProfile = currentEmployee?.id === employeeId;
+  // Zdjęcie i kadry: jak sekcje karty (administrator, „Zarządzanie pracownikami” albo własny profil).
+  const canEditPhoto = canEdit || isOwnProfile;
   const canViewOwnProfile = isOwnProfile || canEdit || isAdmin;
 
   const fetchEmployeeDetails = async (): Promise<boolean> => {
@@ -247,44 +253,80 @@ export default function EmployeeDetailPage() {
     }
   };
 
-  const handleSave = async () => {
-    try {
+  /** Pola sekcji karty pracownika — zapis obejmuje tylko pola edytowanej sekcji. */
+  const SECTION_KEYS: Record<Exclude<EmployeeSection, 'background'>, string[]> = {
+    basic: ['name', 'surname', 'nickname', 'email', 'personal_email', 'notification_email_preference', 'phone_number', 'occupation', 'access_level_id'],
+    address: ['address_street', 'address_postal_code', 'address_city', 'region'],
+    website: ['show_on_website', 'order_index', 'website_bio', 'linkedin_url', 'instagram_url', 'facebook_url'],
+    notes: ['notes'],
+  };
+  const ADMIN_KEYS = new Set(['personal_email', 'notification_email_preference', 'access_level_id', 'show_on_website', 'order_index', 'website_bio',
+    'linkedin_url', 'instagram_url', 'facebook_url']);
+
+  const startSection = (section: EmployeeSection) => {
+    if (!employee || editingSection) return;
+    setEditedData(employee as Partial<IEmployee>);
+    setEditingSection(section);
+  };
+
+  const cancelSection = () => {
+    if (editingSection === 'background') {
+      backgroundEditorRef.current?.closeEditor();
+      setPendingBackgroundImage(null);
+    }
+    setEditingSection(null);
+    if (employee) setEditedData(employee as Partial<IEmployee>);
+  };
+
+  const handleSaveSection = async (section: EmployeeSection) => {
+    if (!employee || sectionSaving) return;
+    const changes: Record<string, unknown> = {};
+    if (section === 'background') {
       const currentBackgroundImage = backgroundEditorRef.current?.getCurrentImage();
-
-      let dataToUpdate: Partial<IEmployee> = {
-        ...editedData,
-      };
-
-      if (currentBackgroundImage?.image_metadata) {
-        dataToUpdate.background_metadata = currentBackgroundImage.image_metadata;
+      if (currentBackgroundImage?.image_metadata) changes.background_metadata = currentBackgroundImage.image_metadata;
+    } else {
+      if (section === 'basic' && (!String(editedData.name ?? '').trim() || !String(editedData.surname ?? '').trim())) {
+        showSnackbar('Imię i nazwisko są wymagane.', 'error');
+        return;
       }
-
-      if (isOwnProfile && !canEdit) {
-        delete dataToUpdate.role;
-        delete dataToUpdate.access_level;
+      const edited = editedData as Record<string, unknown>;
+      const saved = employee as unknown as Record<string, unknown>;
+      for (const key of SECTION_KEYS[section]) {
+        if (ADMIN_KEYS.has(key) && !isAdmin) continue;
+        const raw = edited[key];
+        const next = typeof raw === 'string' ? raw.trim() || null : raw ?? null;
+        const before = typeof saved[key] === 'string' ? String(saved[key]).trim() || null : saved[key] ?? null;
+        if (next !== before) changes[key] = next;
       }
-
-      const { data: updatedEmployee, error } = await supabase
+    }
+    if (!Object.keys(changes).length) {
+      cancelSection();
+      return;
+    }
+    setSectionSaving(true);
+    try {
+      const { data, error } = await supabase
         .from('employees')
-        .update(dataToUpdate)
+        .update(changes)
         .eq('id', employeeId)
         .eq('is_active', true)
-        .select('*')
-        .single();
-
+        .select('*');
       if (error) throw error;
-
-      setEmployee(updatedEmployee as IEmployee);
+      if (!data?.length) throw new Error('Nie masz uprawnień do zmiany tego profilu — zmienia go administrator albo sam pracownik.');
+      const updatedEmployee = data[0] as IEmployee;
+      setEmployee(updatedEmployee);
       setEditedData(updatedEmployee as Partial<IEmployee>);
-      setPendingBackgroundImage(null);
-
-      backgroundEditorRef.current?.closeEditor();
-      setIsEditing(false);
-
+      if (section === 'background') {
+        setPendingBackgroundImage(null);
+        backgroundEditorRef.current?.closeEditor();
+      }
+      setEditingSection(null);
       showSnackbar('Zmiany zapisane pomyślnie', 'success');
     } catch (err) {
       console.error('Error updating employee:', err);
-      showSnackbar('Błąd podczas zapisywania zmian', 'error');
+      showSnackbar(err instanceof Error && err.message ? err.message : 'Błąd podczas zapisywania zmian', 'error');
+    } finally {
+      setSectionSaving(false);
     }
   };
 
@@ -330,57 +372,20 @@ export default function EmployeeDetailPage() {
     }
   };
 
-  const profileActions = useMemo<Action[]>(() => {
-    const canEditHere = (canEdit || isOwnProfile) === true;
-
-    if (!canEditHere) return [];
-
-    // TRYB PODGLĄDU
-    if (!isEditing) {
-      return [
-        {
-          label: 'Edytuj',
-          onClick: () => setIsEditing(true),
-          icon: <Edit className="h-4 w-4" />,
-          variant: 'primary',
-          show: true,
-        },
-      ];
-    }
-
-    // TRYB EDYCJI
-    return [
+  // Edycja — przyciskami „Edytuj” przy sekcjach; w pasku zostaje trwałe usunięcie (administrator, cudzy profil).
+  const profileActions = useMemo<Action[]>(
+    () => [
       {
-        label: 'Zapisz',
-        onClick: handleSave,
-        icon: <Save className="h-4 w-4" />,
-        variant: 'primary',
-        show: true,
-      },
-      {
-        label: isDeleting ? 'Usuwanie...' : 'Usuń',
+        label: isDeleting ? 'Usuwanie...' : 'Usuń pracownika',
         onClick: handleDeleteEmployee,
-        icon: isDeleting ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
-        ) : (
-          <Trash2 className="h-4 w-4" />
-        ),
+        icon: isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />,
         variant: 'danger',
         show: isAdmin === true && !isOwnProfile,
-        disabled: isDeleting,
+        disabled: isDeleting || isEditing,
       },
-      {
-        label: 'Anuluj',
-        onClick: () => {
-          setIsEditing(false);
-          setEditedData(employee as Partial<IEmployee>);
-        },
-        icon: <X className="h-4 w-4" />,
-        variant: 'default',
-        show: true,
-      },
-    ];
-  }, [canEdit, isAdmin, isOwnProfile, isEditing, handleSave, handleDeleteEmployee, employee, isDeleting]);
+    ],
+    [isAdmin, isOwnProfile, handleDeleteEmployee, isDeleting, isEditing],
+  );
 
   const handleSaveImage = async (
     imageType: 'avatar' | 'background',
@@ -475,14 +480,16 @@ export default function EmployeeDetailPage() {
       team_page_metadata: teamPageMetadata,
     };
 
-    const { data: updatedEmployee, error } = await supabase
+    const { data: updatedRows, error } = await supabase
       .from('employees')
       .update(changes)
       .eq('id', employeeId)
       .eq('is_active', true)
-      .select('*')
-      .single();
+      .select('*');
     if (error) throw new Error(error.message || 'Nie udało się zapisać zdjęcia.');
+    // RLS: zdjęcie zmienia administrator albo sam pracownik na swoim profilu.
+    if (!updatedRows?.length) throw new Error('Zdjęcie tego pracownika zmienia administrator albo sam pracownik na swoim profilu.');
+    const updatedEmployee = updatedRows[0];
 
     setEmployee(updatedEmployee as IEmployee);
     // Formularz edycji zapisuje cały wiersz — bez tego „Zapisz” przywróciłby stare zdjęcie i kadry.
@@ -613,18 +620,28 @@ export default function EmployeeDetailPage() {
       >
         {() => (
           <Form>
-            <div className="rounded-xl border border-[#d3bb73]/10 bg-[#1c1f33]">
+            <EmployeeSectionFrame
+              section="background"
+              editing={editingSection}
+              allowed={canEdit}
+              saving={sectionSaving}
+              onEdit={() => startSection('background')}
+              onCancel={cancelSection}
+              onSave={() => void handleSaveSection('background')}
+              editLabel="Edytuj tło"
+              className="rounded-xl border border-[#d3bb73]/10 bg-[#1c1f33]"
+            >
               <div
                 className="relative h-48 overflow-hidden rounded-t-xl"
-                style={{ zIndex: isEditing ? 100 : 1 }}
+                style={{ zIndex: backgroundEditing ? 100 : 1 }}
               >
                 <ImageEditorField
                   ref={backgroundEditorRef}
                   fillParent
                   fieldName="background"
                   image={backgroundImageData}
-                  isAdmin={isEditing && canEdit}
-                  withMenu={isEditing && canEdit}
+                  isAdmin={backgroundEditing && canEdit}
+                  withMenu={backgroundEditing && canEdit}
                   menuPosition="left-top"
                   onImageChange={(image) => {
                     setPendingBackgroundImage(image);
@@ -635,8 +652,8 @@ export default function EmployeeDetailPage() {
                   }}
                 />
               </div>
-              <div className="relative" style={{ zIndex: isEditing ? 50 : 10 }}>
-                <div className="absolute -top-16 left-6" style={{ zIndex: isEditing ? 50 : 10 }}>
+              <div className="relative" style={{ zIndex: backgroundEditing ? 50 : 10 }}>
+                <div className="absolute -top-16 left-6" style={{ zIndex: backgroundEditing ? 50 : 10 }}>
                   <div className="relative">
                     <EmployeeAvatar
                       avatarUrl={employee.avatar_url}
@@ -644,13 +661,11 @@ export default function EmployeeDetailPage() {
                       employeeName={employee.name}
                       size={128}
                       onClick={() => {
-                        if (isEditing && canEdit) {
-                          setShowAvatarModal(true);
-                        }
+                        if (canEditPhoto) setShowAvatarModal(true);
                       }}
-                      showHoverEffect={isEditing && canEdit}
+                      showHoverEffect={canEditPhoto}
                     />
-                    {canEdit && (
+                    {canEditPhoto && (
                       <button
                         type="button"
                         onClick={() => setShowAvatarModal(true)}
@@ -704,7 +719,7 @@ export default function EmployeeDetailPage() {
                   )}
                 </div>
               </div>
-            </div>
+            </EmployeeSectionFrame>
           </Form>
         )}
       </Formik>
@@ -761,19 +776,30 @@ export default function EmployeeDetailPage() {
         />
       )}
 
-      {activeTab === 'personnel' && <PersonnelContractsPanel employeeId={employeeId} onChanged={() => {
-        void supabase.from('employees').select('address_street,address_city,address_postal_code').eq('id', employeeId).single().then(({ data, error }) => {
-          if (error || !data) return;
-          setEmployee(current => current ? { ...current, ...data } : current);
-          if (!isEditing) setEditedData(current => ({ ...current, ...data }));
-        });
-      }}/>}
+      {activeTab === 'personnel' && (
+        <div className="space-y-6">
+          {/* Wynagrodzenie i koszt pracy (pensja miesięczna albo stawka godzinowa) — ta sama karta co na Macu. */}
+          <EmployeeCompensationCard key={`compensation:${employee.id}`} employeeId={employee.id} />
+          <PersonnelContractsPanel employeeId={employeeId} onChanged={() => {
+            void supabase.from('employees').select('address_street,address_city,address_postal_code').eq('id', employeeId).single().then(({ data, error }) => {
+              if (error || !data) return;
+              setEmployee(current => current ? { ...current, ...data } : current);
+              if (!isEditing) setEditedData(current => ({ ...current, ...data }));
+            });
+          }}/>
+        </div>
+      )}
       {activeTab === 'overview' && (
         <EmployeeOverviewTab
           employee={employee}
           editedData={editedData}
           setEditedData={setEditedData}
-          isEditing={isEditing}
+          editingSection={editingSection}
+          sectionSaving={sectionSaving}
+          canEditSections={canEdit || isOwnProfile}
+          onEditSection={startSection}
+          onCancelSection={cancelSection}
+          onSaveSection={(section) => void handleSaveSection(section)}
           isAdmin={isAdmin}
           accessLevels={accessLevels}
           emailAccounts={emailAccounts}

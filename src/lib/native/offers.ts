@@ -62,7 +62,7 @@ function clientName(offer: Row) {
   if (offer.contact?.full_name) return offer.contact.full_name;
   if (offer.contact?.first_name || offer.contact?.last_name) return `${offer.contact.first_name || ''} ${offer.contact.last_name || ''}`.trim();
   const event = offer.event;
-  if (event?.organization?.name) return event.organization.name;
+  if (event?.organization?.name) return event.organization.alias || event.organization.name;
   if (event?.contact?.first_name || event?.contact?.last_name) return `${event.contact.first_name || ''} ${event.contact.last_name || ''}`.trim();
   if (offer.client?.company_name) return offer.client.company_name;
   if (offer.client?.first_name || offer.client?.last_name) return `${offer.client.first_name || ''} ${offer.client.last_name || ''}`.trim();

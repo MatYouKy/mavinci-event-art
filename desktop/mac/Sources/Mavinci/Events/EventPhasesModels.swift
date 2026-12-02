@@ -65,6 +65,8 @@ struct PhasesTabData: Decodable {
     var phaseEquipment: [PhaseEquipment]
     var eventVehicles: [EventVehicle]
     var eventEquipment: [EventEquipment]
+    /// Kontekst dnia (`get_event_schedule_context`): inne eventy tego dnia, zajęcia ludzi i aut poza eventem; brak — starszy serwer.
+    var dayContext: ScheduleDayContext?
 }
 
 enum TimelineZoom: String, CaseIterable, Identifiable {

@@ -41,6 +41,7 @@ import styles from './BrochureEditor.module.css';
 import { buildSalesBrochureHtml, type SalesBrochureSnapshot } from '@/lib/brochures/buildSalesBrochureHtml';
 import { brochurePricePages, brochureSeasonLabel, loadBrochurePriceList, type BrochurePriceListSnapshot } from '@/lib/brochures/brochurePriceList';
 import { brochureAssetKey, brochurePalette, parseDecorativePages, parseComposer, orderedBrochureKeys, resolvedBenefits, BROCHURE_LAYOUTS, type BrochureComposer, type BrochureDecorativePage, type BrochureImageAsset } from '@/lib/brochures/decorativePages';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 type Brochure = {
   id: string;
@@ -104,7 +105,7 @@ type BrochureItem = {
   variant: Variant | null;
 };
 
-type Organization = { id: string; name: string; email: string | null; business_type: string };
+type Organization = { id: string; name: string; alias?: string | null; email: string | null; business_type: string };
 type Company = { id: string; name: string };
 type PriceListOption = { id: string; name: string; companyId: string; season: string; status: string };
 type Employee = { id: string; name: string | null; surname: string | null; email: string | null; phone_number?: string | null };
@@ -321,7 +322,7 @@ export default function BrochureEditorClient({ brochureId }: { brochureId: strin
         id,name,description,offer_short_description,offer_description,offer_compact_description,offer_benefits,offer_image_path,category:event_categories(id,name),
         variants:offer_product_variants(id,name,short_description,description,benefits,offer_image_path,display_order,is_active)
       `).eq('is_active', true).order('display_order'),
-      supabase.from('organizations').select('id,name,email,business_type').eq('status', 'active').order('name').limit(1000),
+      supabase.from('organizations').select('id,name,alias,email,business_type').eq('status', 'active').order('name').limit(1000),
       supabase.from('my_companies').select('id,name').eq('is_active', true).order('is_default', { ascending: false }),
       supabase.from('employees').select('id,name,surname,email,phone_number').eq('is_active', true).order('surname'),
     ]);
@@ -713,7 +714,7 @@ export default function BrochureEditorClient({ brochureId }: { brochureId: strin
                 <Field label="Tytuł okładki"><textarea rows={2} value={brochure.title} disabled={!canManage || Boolean(busy)} onChange={(event) => updateBrochure('title', event.target.value)} className={inputClass} /></Field>
                 <Field label="Podtytuł"><textarea rows={2} value={brochure.subtitle || ''} disabled={!canManage || Boolean(busy)} onChange={(event) => updateBrochure('subtitle', event.target.value || null)} className={inputClass} /></Field>
                 <Field label="Odbiorca"><select value={brochure.audience_type} disabled={!canManage || Boolean(busy)} onChange={(event) => updateBrochure('audience_type', event.target.value)} className={inputClass}><option value="hotel">Hotel</option><option value="venue">Sala / obiekt</option><option value="agency">Agencja</option><option value="corporate">Klient biznesowy</option><option value="wedding">Branża weselna</option><option value="general">Ogólna</option></select></Field>
-                <Field label="Personalizacja dla organizacji"><select value={brochure.organization_id || ''} disabled={!canManage || Boolean(busy)} onChange={(event) => updateBrochure('organization_id', event.target.value || null)} className={inputClass}><option value="">Broszura ogólna</option>{organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}</select></Field>
+                <Field label="Personalizacja dla organizacji"><select value={brochure.organization_id || ''} disabled={!canManage || Boolean(busy)} onChange={(event) => updateBrochure('organization_id', event.target.value || null)} className={inputClass}><option value="">Broszura ogólna</option>{organizations.map((organization) => <option key={organization.id} value={organization.id}>{organizationLabel(organization)}</option>)}</select></Field>
                 <Field label="Marka / działalność"><select value={brochure.my_company_id} disabled={!canManage || Boolean(busy)} onChange={(event) => updateBrochure('my_company_id', event.target.value)} className={inputClass}>{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</select></Field>
                 {'price_list_id' in brochure && <Field label="Cennik — strona „Cennik” przed zakończeniem"><select value={brochure.price_list_id || ''} disabled={!canManage || Boolean(busy)} onChange={(event) => updateBrochure('price_list_id', event.target.value || null)} className={inputClass}><option value="">Bez strony cennika</option>{priceLists.filter((list) => list.companyId === brochure.my_company_id || list.id === brochure.price_list_id).map((list) => <option key={list.id} value={list.id}>{list.name} · {list.season}{list.status === 'draft' ? ' (szkic)' : ''}</option>)}</select><span className="mt-1 block text-xs text-[#e5e4e2]/40">Wszystkie widoczne usługi broszury z cenami z cennika (bez ceny w cenniku — z katalogu).</span></Field>}
                 <Field label="Opiekun"><select value={brochure.contact_employee_id || ''} disabled={!canManage || Boolean(busy)} onChange={(event) => updateBrochure('contact_employee_id', event.target.value || null)} className={inputClass}><option value="">Bez wskazanego opiekuna</option>{employees.map((person) => <option key={person.id} value={person.id}>{[person.name, person.surname].filter(Boolean).join(' ') || person.email}</option>)}</select></Field>

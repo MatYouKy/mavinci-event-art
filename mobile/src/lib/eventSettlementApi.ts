@@ -5,10 +5,12 @@ import {
   type SettlementCostPresets,
   type SettlementPayCost,
   type SettlementPayInput,
+  type SettlementTimeEntries,
   parseEventSettlement,
   parseMyCommissions,
   parseSettlementCostPresets,
   parseSettlementPayCost,
+  parseSettlementTimeEntries,
 } from './eventSettlement';
 
 /*
@@ -121,7 +123,10 @@ export type SettlementRpc =
   | 'set_event_settlement_seller_rate'
   | 'add_event_settlement_seller'
   | 'remove_event_settlement_seller'
-  | 'set_event_sales_shares';
+  | 'set_event_sales_shares'
+  // „Nowa pozycja” → Pracownik: powiązanie wpisu czasu pracy z eventem i zasada jako wynagrodzenie w karcie pracownika.
+  | 'event_settlement_link_time_entry'
+  | 'event_settlement_save_pay_profile';
 
 /**
  * Zapis przez funkcję bazy. Zwraca nowe podsumowanie albo `null`, gdy odpowiedź jest nieczytelna (ekran odczyta je od nowa);
@@ -293,6 +298,18 @@ export async function fetchSettlementCostPresets(eventId: string): Promise<Settl
   const presets = parseSettlementCostPresets(data);
   if (!presets) throw new Error('Nie udało się wczytać pracowników i pojazdów.');
   return presets;
+}
+
+/** Czas pracy osoby od dnia przed eventem do dnia po nim (event_settlement_time_entries) — jak `SettlementTimeEntries` w CRM. */
+export async function fetchSettlementTimeEntries(eventId: string, employeeId: string): Promise<SettlementTimeEntries> {
+  const { data, error } = await supabase.rpc('event_settlement_time_entries', { p_event_id: eventId, p_employee_id: employeeId });
+  if (error) {
+    if (isSettlementRpcMissing(error)) throw new Error(SETTLEMENT_DATABASE_UPDATE_MESSAGE);
+    throw new Error(settlementErrorMessage(error, 'Nie udało się wczytać czasu pracy.'));
+  }
+  const times = parseSettlementTimeEntries(data);
+  if (!times) throw new Error('Nie udało się wczytać czasu pracy.');
+  return times;
 }
 
 /** Koszt firmy dla wpisanej zasady wynagrodzenia (event_settlement_pay_cost) — liczy baza, jak w Personelu. */

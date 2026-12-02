@@ -359,7 +359,7 @@ struct FleetRowActions {
             .frame(width: 170, alignment: .leading)
             FleetStatusBadge(status: vehicle.status, label: vehicle.statusLabel, inUse: vehicle.inUse).frame(width: 150, alignment: .leading)
             FleetAlertChips(alerts: vehicle.alerts).frame(width: 110, alignment: .leading)
-            Menu { FleetRowMenu(vehicle: vehicle, canManage: canManage, actions: actions) } label: { Image(systemName: "ellipsis") }
+            MoreMenu { FleetRowMenu(vehicle: vehicle, canManage: canManage, actions: actions) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 40)
         }
         .font(.callout)

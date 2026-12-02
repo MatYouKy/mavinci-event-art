@@ -187,14 +187,14 @@ import SwiftUI
         }
         .overlay(alignment: .topTrailing) {
             if canManage {
-                Menu {
+                MoreMenu {
                     if archived {
                         Button { route(brochure, "restore") } label: { Label("Przywróć broszurę", systemImage: "arrow.uturn.backward") }
                     } else {
                         Button { route(brochure, "rename") } label: { Label("Zmień nazwę", systemImage: "pencil") }
                         Button(role: .destructive) { route(brochure, "remove") } label: { Label("Usuń broszurę", systemImage: "trash") }
                     }
-                } label: { Image(systemName: "ellipsis.circle") }
+                }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()

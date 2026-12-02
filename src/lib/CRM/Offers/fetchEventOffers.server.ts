@@ -12,7 +12,7 @@ export async function fetchEventOffersServer(client: SupabaseClient, eventId: st
     .select(
       `
       *,
-      organization:organizations!organization_id(name),
+      organization:organizations!organization_id(name, alias),
       contact:contacts!contact_id(first_name, last_name, full_name),
       creator:employees!created_by(name, surname)
     `,

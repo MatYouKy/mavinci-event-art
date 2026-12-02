@@ -4,7 +4,9 @@ import AppKit
 // MARK: Harmonogram (1:1 z `EventPhasesTimeline`): oś faz z przeciąganiem i zmianą długości (zmiany robocze → Zapisz / Odrzuć),
 // nakładanie się faz, zakres agendy i „Teraz”, powiększenie (Całość / Godziny / 15 min), załadunek i rozładunek, terminy
 // montażu i demontażu do umowy, czasy przejazdu z logistyki; zasoby (pracownicy, pojazdy, sprzęt) na osi z przesuwaniem,
-// wyrównaniem do fazy i usuwaniem; panel zasobów fazy; dodawanie, edycja i usuwanie faz; przypisywanie ludzi i pojazdów.
+// wyrównaniem do fazy i usuwaniem; panel zasobów fazy; dodawanie, edycja i usuwanie faz; przypisywanie ludzi i pojazdów;
+// kontekst dnia (`EventScheduleContext.swift`): inne eventy tego dnia pod fazami, zajęcia ludzi i aut poza eventem w ich
+// wierszach, kolizje i za mało czasu na przejazd.
 
 @MainActor struct EventPhasesTab: View {
     @ObservedObject var store: EventCardStore
@@ -25,6 +27,7 @@ import AppKit
     @State private var rowHeight: CGFloat = 44
     @State private var applyingTravel = false
     @State private var importingContract = false
+    @AppStorage("mavinci.timeline.dayContext") private var showContext = true
 
     private var data: PhasesTabData? { store.tab(eventID, "phases", as: PhasesTabData.self) }
 
@@ -76,7 +79,10 @@ import AppKit
             return copy
         }
     }
-    /// Granice osi: fazy, rezerwacje pojazdów i termin wydarzenia ± 15 min.
+    /// Kontekst dnia, gdy włączony „Inne eventy tego dnia”.
+    private func dayContext(_ data: PhasesTabData) -> ScheduleDayContext? { showContext ? data.dayContext : nil }
+
+    /// Granice osi: fazy, rezerwacje pojazdów, termin wydarzenia i kontekst dnia ± 15 min.
     private func bounds(_ data: PhasesTabData) -> (Date, Date) {
         let eventStart = MeetingDates.parse(data.event.start) ?? Date()
         let eventEnd = MeetingDates.parse(data.event.end) ?? eventStart
@@ -85,6 +91,7 @@ import AppKit
         var times: [Date] = phases.map(\.startDate) + phases.map(\.endDate) + [eventStart, eventEnd]
         times += data.phaseVehicles.flatMap { [$0.start, $0.end].compactMap { $0.flatMap(MeetingDates.parse) } }
         times += data.eventVehicles.flatMap { [$0.availableFrom, $0.availableUntil].compactMap { $0.flatMap(MeetingDates.parse) } }
+        if let context = dayContext(data), let extra = ScheduleContextRules.contextRange(context) { times += [extra.0, extra.1] }
         let start = times.min() ?? eventStart, end = times.max() ?? eventEnd
         return (start.addingTimeInterval(-900), end.addingTimeInterval(900))
     }
@@ -108,6 +115,9 @@ import AppKit
     private func content(_ data: PhasesTabData) -> some View {
         let phases = display(data)
         let conflictIDs = conflicts(phases)
+        let rows = resources(data, phases: phases)
+        let context = dayContext(data)
+        let issueGroups = context.map { scheduleIssueGroups(rows, context: $0) } ?? []
         return VStack(alignment: .leading, spacing: 0) {
             header(data, phases: phases, conflicts: !conflictIDs.isEmpty)
             EventPhasesFlowBar(store: store, eventID: eventID, data: data, conflicts: conflictIDs.count,
@@ -115,6 +125,9 @@ import AppKit
                 .padding(.horizontal, 16).padding(.bottom, 6)
             contractBox(data, phases: phases)
             EventArrangementsBanner(store: store, eventID: eventID, area: .timeline).padding(.horizontal, 18).padding(.vertical, 6)
+            if !issueGroups.isEmpty {
+                ScheduleIssuesBox(groups: issueGroups, onOpen: { openEvent($0) })
+            }
             if data.phases.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "clock").font(.system(size: 48)).foregroundStyle(.tertiary)
@@ -143,6 +156,11 @@ import AppKit
                                       onEdit: { editing = $0 }, onDelete: { deleting = $0 },
                                       onAssign: { assignFor = $0 }, onVehicle: { vehicleFor = $0 },
                                       onChange: { id, start, end in drafts[id] = (start, end) })
+                            if let context, !context.events.isEmpty {
+                                ScheduleContextLanes(scale: scale, zoom: zoom, context: context,
+                                                     personName: { personName(data, $0) }, vehicleName: { vehicleName(data, $0) },
+                                                     onOpen: { openEvent($0) })
+                            }
                             Rectangle().fill(theme.accent.opacity(0.3)).frame(width: width, height: 2).padding(.vertical, 8)
                             HStack {
                                 Text("ZASOBY EVENTU").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -160,10 +178,11 @@ import AppKit
                                     Button("Odrzuć") { resourceDraft = nil; state.notice = "Zmiany odrzucone" }.controlSize(.small)
                                 }
                             }
-                            ResourceLanes(scale: scale, zoom: zoom, rows: resources(data, phases: phases), rowHeight: rowHeight, draft: resourceDraft,
+                            ResourceLanes(scale: scale, zoom: zoom, rows: rows, rowHeight: rowHeight, draft: resourceDraft,
                                           onChange: { id, kind, start, end in resourceDraft = (id, kind, start, end) },
                                           onAlign: { bar, kind in Task { await align(bar, kind) } },
-                                          onDelete: { bar, kind in Task { await removeBar(bar, kind) } })
+                                          onDelete: { bar, kind in Task { await removeBar(bar, kind) } },
+                                          context: context, onOpenEvent: { openEvent($0) })
                         }
                         .padding(16)
                         // Przewijanie w dwóch osiach centruje mniejszą treść — oś czasu zawsze od lewego górnego rogu, bez pustego pasa nad fazami.
@@ -191,6 +210,11 @@ import AppKit
                 if store.tabLoading.contains("\(eventID)|phases") { ProgressView().controlSize(.small) }
             }
             Toggle("Pokaż załadunek i rozładunek", isOn: $showWarehouse).toggleStyle(.checkbox).font(.caption)
+            Toggle(isOn: $showContext) {
+                Text(contextToggleLabel(data))
+            }
+            .toggleStyle(.checkbox).font(.caption)
+            .help("Inne eventy tego dnia ze wspólnymi ludźmi, autami albo miejscem — półprzezroczyste, tylko do odczytu")
             Button("Zastosuj czasy przejazdu z logistyki") { Task { await applyTravel() } }.disabled(applyingTravel).controlSize(.small)
             if !drafts.isEmpty {
                 Button { Task { await saveDrafts() } } label: { Label("Zapisz zmiany", systemImage: "square.and.arrow.down") }
@@ -306,6 +330,35 @@ import AppKit
             if !bars.isEmpty { equipment.append(TimelineResource(id: item.id, kind: .equipment, name: item.name, avatarUrl: nil, avatar: nil, category: item.category, bars: bars)) }
         }
         return employees + vehicles + equipment.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    // MARK: Kontekst dnia
+    private func contextToggleLabel(_ data: PhasesTabData) -> String {
+        guard showContext, let count = data.dayContext?.events.count, count > 0 else { return "Inne eventy tego dnia" }
+        return "Inne eventy tego dnia (\(count))"
+    }
+    private func personName(_ data: PhasesTabData, _ id: String) -> String? {
+        (data.team + data.assignments.compactMap(\.employee)).first { $0.id == id }?.name
+    }
+    private func vehicleName(_ data: PhasesTabData, _ id: String) -> String? {
+        data.eventVehicles.first { $0.vehicleId == id }?.name ?? data.phaseVehicles.first { $0.vehicleId == id }?.name
+    }
+    private func openEvent(_ id: String) { state.showEvent(id, cardTab: "phases") }
+    /// Kolizje i przejazdy ludzi i aut (czas z osi, także niezapisany) wobec innych eventów tego dnia.
+    private func scheduleIssueGroups(_ rows: [TimelineResource], context: ScheduleDayContext) -> [ScheduleIssuesBox.IssueGroup] {
+        rows.compactMap { row -> ScheduleIssuesBox.IssueGroup? in
+            let spans = row.bars.map { bar -> (Date, Date) in
+                if let draft = resourceDraft, draft.id == bar.id { return (draft.start, draft.end) }
+                return (bar.start, bar.end)
+            }
+            let issues: [ScheduleIssue]
+            switch row.kind {
+            case .employee: issues = ScheduleContextRules.personIssues(row.id, own: spans, context)
+            case .vehicle: issues = ScheduleContextRules.vehicleIssues(row.id, own: spans, context)
+            case .equipment: issues = []
+            }
+            return issues.isEmpty ? nil : ScheduleIssuesBox.IssueGroup(name: row.name, issues: issues)
+        }
     }
 
     // MARK: Czynności
@@ -631,6 +684,9 @@ private struct TimelineResizeHandle: View {
     var onChange: (String, TimelineResource.Kind, Date, Date) -> Void
     var onAlign: (TimelineResource.Bar, TimelineResource.Kind) -> Void
     var onDelete: (TimelineResource.Bar, TimelineResource.Kind) -> Void
+    /// Kontekst dnia: zajęcia poza eventem, kolizje i przejazdy w wierszach osób i aut; nil — wyłączony.
+    var context: ScheduleDayContext? = nil
+    var onOpenEvent: (String) -> Void = { _ in }
     @State private var preview: (id: String, start: Date, end: Date)?
     @State private var removing: (bar: TimelineResource.Bar, resource: TimelineResource)?
 
@@ -654,6 +710,12 @@ private struct TimelineResizeHandle: View {
         ZStack(alignment: .topLeading) {
             Rectangle().fill(Color.primary.opacity(0.025)).frame(width: scale.width, height: rowHeight)
             TimelineGrid(scale: scale, zoom: zoom, height: rowHeight)
+            if let context, resource.kind != .equipment {
+                let row = contextRow(resource, context)
+                if !row.items.isEmpty || !row.issues.isEmpty {
+                    ScheduleRowContext(scale: scale, items: row.items, issues: row.issues, rowHeight: rowHeight, onOpen: onOpenEvent)
+                }
+            }
             if resource.bars.isEmpty && resource.kind == .employee {
                 HStack(spacing: 8) {
                     EmployeeAvatarView(name: resource.name, url: resource.avatarUrl, crop: resource.avatar, size: min(28, rowHeight - 6))
@@ -673,6 +735,29 @@ private struct TimelineResizeHandle: View {
             ForEach(resource.bars) { bar in barView(bar, resource) }
         }
         .frame(width: scale.width, height: rowHeight, alignment: .topLeading)
+    }
+
+    /// Zajęcia osoby albo auta poza tym eventem i ich kolizje / przejazdy wobec pasków tego wiersza (z podglądem przeciągania).
+    private func contextRow(_ resource: TimelineResource, _ context: ScheduleDayContext) -> (items: [ScheduleRowContext.Item], issues: [ScheduleIssue]) {
+        let spans = resource.bars.map { range($0) }
+        if resource.kind == .vehicle {
+            let items = context.vehicles.filter { $0.vehicleId == resource.id }.map { item -> ScheduleRowContext.Item in
+                let label = ScheduleContextRules.vehicleBusyLabel(item, context)
+                return .init(id: item.key, start: ScheduleContextRules.date(item.start), end: ScheduleContextRules.date(item.end),
+                             title: label.title, detail: label.detail, color: ScheduleGhostColor.event,
+                             loose: item.kind == "team", masked: !item.detailed, eventId: item.eventId)
+            }
+            return (items, ScheduleContextRules.vehicleIssues(resource.id, own: spans, context))
+        }
+        let items = context.people.filter { $0.employeeId == resource.id }.map { item -> ScheduleRowContext.Item in
+            let label = ScheduleContextRules.busyLabel(item, context)
+            let isEvent = item.kind == "phase" || item.kind == "team"
+            let color = item.kind == "meeting" ? ScheduleGhostColor.meeting : item.kind == "absence" ? ScheduleGhostColor.absence : ScheduleGhostColor.event
+            return .init(id: item.key, start: ScheduleContextRules.date(item.start), end: ScheduleContextRules.date(item.end),
+                         title: label.title, detail: label.detail, color: color,
+                         loose: item.kind == "team", masked: isEvent && !item.detailed, eventId: isEvent ? item.eventId : nil)
+        }
+        return (items, ScheduleContextRules.personIssues(resource.id, own: spans, context))
     }
 
     private func overlaps(_ resource: TimelineResource) -> [(Date, Date)] {

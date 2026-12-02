@@ -199,7 +199,7 @@ import SwiftUI
             Button { onOpen(); store.editingTemplateID = item.id } label: { Label("Otwórz w edytorze", systemImage: "doc.richtext") }
                 .buttonStyle(.borderedProminent)
                 .help("Szablon jako kartka A4 w stylach dokumentu — edycja treści, warunków i układu jak w CRM.")
-            Menu {
+            MoreMenu {
                 Button { state.openCRM("/crm/contract-templates/\(item.id)/edit-wysiwyg") } label: { Label("Edytuj treść w CRM", systemImage: "safari") }
                 Divider()
                 if store.canManage {
@@ -226,7 +226,7 @@ import SwiftUI
                     Divider()
                     Button(role: .destructive) { deleting = true } label: { Label("Usuń…", systemImage: "trash") }
                 }
-            } label: { Image(systemName: "ellipsis.circle") }
+            }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Więcej czynności")
             Spacer()

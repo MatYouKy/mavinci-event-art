@@ -50,7 +50,7 @@ LocaleConfig.locales['pl'] = {
 };
 LocaleConfig.defaultLocale = 'pl';
 import { Feather } from '@expo/vector-icons';
-import { colors, spacing, typography, tone } from '../theme';
+import { colors, spacing, typography } from '../theme';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import PermissionGate from '../components/PermissionGate';
@@ -58,8 +58,9 @@ import EventDetailScreen from './EventDetailScreen';
 import TaskDetailScreen from './TaskDetailScreen';
 import NewInquiryModal from './NewInquiryModal';
 import SpecialDayNotice from '../components/SpecialDayNotice';
+import WorkingTimeSheet from '../components/WorkingTimeSheet';
 import { usePublicHolidays } from '../hooks/usePublicHolidays';
-import { holidayDateLabel, toISODate, workingTimeNorm, workingTimeNormSentence } from '../lib/publicHolidays';
+import { toISODate } from '../lib/publicHolidays';
 import { calendarDayKeys } from '../lib/calendarDays';
 import { STATUS_COLORS, STATUS_LABELS } from './EventsScreen';
 import {
@@ -145,10 +146,10 @@ function CalendarContent({ onEventPress }: { onEventPress: (eventId: CalendarEve
   const [selectedDate, setSelectedDate] = useState(toISODate(new Date()));
   const [visibleMonth, setVisibleMonth] = useState(toISODate(new Date()).slice(0, 7));
   const holidays = usePublicHolidays(`${visibleMonth}-01`);
-  const monthNorm = useMemo(
-    () => workingTimeNorm(Number(visibleMonth.slice(0, 4)), Number(visibleMonth.slice(5, 7)), holidays),
-    [visibleMonth, holidays],
-  );
+  // Dni robocze, wymiar czasu pracy i święta — pod ikoną (i) przy nazwie miesiąca, nie na stałe pod kalendarzem.
+  const [workInfoOpen, setWorkInfoOpen] = useState(false);
+  const visibleYear = Number(visibleMonth.slice(0, 4));
+  const visibleMonthNumber = Number(visibleMonth.slice(5, 7));
   const [inquiryModalVisible, setInquiryModalVisible] = useState(false);
 
   const fetchEvents = useCallback(async () => {
@@ -512,16 +513,24 @@ function CalendarContent({ onEventPress }: { onEventPress: (eventId: CalendarEve
           textMonthFontWeight: '700',
           textDayHeaderFontWeight: '600',
         }}
+        renderHeader={() => (
+          <View style={styles.monthHeader}>
+            <Text allowFontScaling={false} style={styles.monthTitle}>
+              {LocaleConfig.locales.pl.monthNames[visibleMonthNumber - 1]} {visibleYear}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setWorkInfoOpen(true)}
+              hitSlop={10}
+              style={styles.monthInfo}
+              accessibilityRole="button"
+              accessibilityLabel="Dni robocze, wymiar czasu pracy i święta w tym miesiącu"
+            >
+              <Feather name="info" size={17} color={colors.primary.gold} />
+            </TouchableOpacity>
+          </View>
+        )}
         style={[styles.calendar, isWideLayout && styles.calendarWide]}
         />
-        <View style={styles.normBox}>
-          <Text style={styles.normText}>{workingTimeNormSentence(monthNorm)}</Text>
-          {monthNorm.holidays.length > 0 && (
-            <Text style={styles.normHolidays}>
-              Dni ustawowo wolne: {monthNorm.holidays.map((h) => `${holidayDateLabel(h)} (${h.name})`).join(', ')}
-            </Text>
-          )}
-        </View>
       </View>
 
       <View style={[styles.eventsSection, isWideLayout && styles.eventsSectionWide]}>
@@ -565,6 +574,14 @@ function CalendarContent({ onEventPress }: { onEventPress: (eventId: CalendarEve
         )}
       </View>
 
+      <WorkingTimeSheet
+        visible={workInfoOpen}
+        onClose={() => setWorkInfoOpen(false)}
+        year={visibleYear}
+        month={visibleMonthNumber}
+        holidays={holidays}
+      />
+
       <NewInquiryModal
         visible={canAddInquiry && inquiryModalVisible}
         onClose={() => setInquiryModalVisible(false)}
@@ -586,9 +603,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.tertiary,
   },
   colleagueBadgeText: { fontSize: 10, color: colors.text.tertiary, fontWeight: '600' },
-  normBox: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: 2 },
-  normText: { fontSize: 12, color: colors.text.secondary },
-  normHolidays: { fontSize: 12, color: tone('#fca5a5') },
+  // Nazwa miesiąca jak w nagłówku kalendarza (16 pt, pogrubiona) i (i) — czas pracy i święta.
+  monthHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 10 },
+  monthTitle: { fontSize: 16, fontWeight: '700', color: colors.text.primary },
+  monthInfo: { padding: 2 },
   container: {
     flex: 1,
     backgroundColor: colors.background.primary,

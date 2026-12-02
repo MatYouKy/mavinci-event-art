@@ -178,7 +178,9 @@ export default function ContactMessageDetailScreen() {
             <Text style={styles.infoValue} selectable>{message.company}</Text>
           </View>
         )}
-        <TouchableOpacity style={styles.infoRow} onPress={() => Linking.openURL(`mailto:${message.email}`)}>
+        {/* Adres — odpowiedź ze skrzynki firmy w aplikacji (stopka, wątek w CRM), jak „Odpowiedz” w CRM i na Macu. */}
+        <TouchableOpacity style={styles.infoRow}
+          onPress={() => navigation.navigate('MailCompose', { mode: 'reply', messageId: message.id, type: 'contact_form' })}>
           <Feather name="mail" size={16} color={colors.primary.gold} />
           <Text style={styles.linkValue} selectable>{message.email}</Text>
         </TouchableOpacity>
@@ -194,6 +196,12 @@ export default function ContactMessageDetailScreen() {
         <Text style={styles.sectionTitle}>Treść wiadomości</Text>
         <Text style={styles.bodyText} selectable>{message.message}</Text>
       </View>
+
+      <TouchableOpacity style={styles.replyButton} accessibilityRole="button"
+        onPress={() => navigation.navigate('MailCompose', { mode: 'reply', messageId: message.id, type: 'contact_form' })}>
+        <Feather name="corner-up-left" size={18} color={colors.background.primary} />
+        <Text style={styles.replyText}>Odpowiedz</Text>
+      </TouchableOpacity>
     </ScrollView>
   );
 }
@@ -225,6 +233,11 @@ const styles = StyleSheet.create({
   linkValue: { flex: 1, fontSize: typography.fontSizes.sm, lineHeight: 20, color: colors.primary.gold },
   bodyText: { fontSize: typography.fontSizes.md, lineHeight: 24, color: colors.text.primary },
   errorText: { fontSize: typography.fontSizes.md, color: colors.text.secondary, textAlign: 'center' },
+  replyButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, minHeight: 48,
+    borderRadius: borderRadius.md, backgroundColor: colors.primary.gold,
+  },
+  replyText: { color: colors.background.primary, fontWeight: typography.fontWeights.semibold, fontSize: typography.fontSizes.md },
   retryButton: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: borderRadius.md, backgroundColor: colors.primary.gold },
   retryButtonText: { color: colors.background.primary, fontWeight: typography.fontWeights.semibold },
 });

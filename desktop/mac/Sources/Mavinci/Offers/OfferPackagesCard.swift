@@ -115,7 +115,7 @@ struct OfferPackageRoute: Identifiable {
                 Text(OfferText.money(package.price_net)).font(.callout.weight(.semibold)).foregroundStyle(theme.accent).monospacedDigit()
                 Text("netto / pakiet").font(.caption2).foregroundStyle(.secondary)
             }
-            Menu {
+            MoreMenu {
                 Button { route = OfferPackageRoute(package: package, editing: false, creating: false) } label: { Label("Podgląd", systemImage: "eye") }
                 if canEdit {
                     Button { route = OfferPackageRoute(package: package.calculated(data?.positions ?? []), editing: true, creating: false) } label: {
@@ -126,7 +126,7 @@ struct OfferPackageRoute: Identifiable {
                     Divider()
                     Button(role: .destructive) { deleting = package } label: { Label("Usuń", systemImage: "trash") }
                 }
-            } label: { Image(systemName: "ellipsis.circle") }
+            }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .disabled(saving)
                 .help("Czynności pakietu")

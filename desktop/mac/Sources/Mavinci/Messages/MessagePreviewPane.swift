@@ -84,9 +84,9 @@ import QuickLook
                         Button { actions.task(message) } label: { Label("Utwórz zadanie", systemImage: "checklist") }
                     }
                     Spacer()
-                    Menu {
+                    MoreMenu {
                         MessageMenuItems(store: store, message: message, actions: actions)
-                    } label: { Image(systemName: "ellipsis.circle") }
+                    }
                         .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().help("Więcej czynności")
                 }.controlSize(.small)
                 salesRow(inbound: inbound)

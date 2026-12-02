@@ -6,6 +6,8 @@ import { Search, Plus, X } from 'lucide-react';
 interface Contact {
   id: string;
   name: string;
+  /** Alias organizacji — do wyszukiwania i podpowiedzi (na fakturze zawsze pełna nazwa). */
+  alias?: string | null;
   nip: string | null;
   street: string | null;
   postal_code: string | null;
@@ -43,6 +45,7 @@ export default function BuyerSearchInput({
     const filtered = contacts.filter(
       (contact) =>
         contact.name.toLowerCase().includes(query) ||
+        contact.alias?.toLowerCase().includes(query) ||
         contact.nip?.toLowerCase().includes(query) ||
         contact.city?.toLowerCase().includes(query),
     );
@@ -145,6 +148,7 @@ export default function BuyerSearchInput({
                       >
                         <div className="font-medium text-[#e5e4e2]">{contact.name}</div>
                         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#e5e4e2]/60">
+                          {contact.alias && contact.alias !== contact.name && <span className="text-[#d3bb73]/80">{contact.alias}</span>}
                           {contact.nip && <span>NIP: {contact.nip}</span>}
                           {contact.city && <span>{contact.city}</span>}
                           {contact.client_type === 'business' && (

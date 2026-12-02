@@ -14,6 +14,32 @@ export type MessageSalesContext = {
 export const hasMessageInquiry = (sales?: MessageSalesContext): boolean =>
   Boolean(sales?.available && sales.inquiries.length > 0);
 
+const SALES_STAGES: Record<string, string> = {
+  new: 'Nowe', contacted: 'Kontakt', qualified: 'Zakwalifikowane', offer: 'Oferta', negotiation: 'Negocjacje', won: 'Wygrane', lost: 'Przegrane',
+};
+
+/** Etap zapytania na plakietce „W lejku · …” („Archiwum” — zarchiwizowane, „Zapytanie” — nieznany etap). */
+export const salesStageLabel = (inquiry: { stage: string | null; archived?: boolean | null }): string =>
+  inquiry.archived ? 'Archiwum' : SALES_STAGES[inquiry.stage || ''] || 'Zapytanie';
+
+export type MessageInquiryOwner = { id: string; name: string; avatarUrl: string | null; avatarMetadata: MessageOwnerAvatarMetadata | null };
+
+/** Opiekunowie zapytań wiadomości bez powtórzeń — awatar przy nadawcy / adresacie na liście (pusto — brak lejka albo bez opiekuna). */
+export function messageInquiryOwners(sales?: MessageSalesContext): MessageInquiryOwner[] {
+  if (!sales || !hasMessageInquiry(sales)) return [];
+  const owners = new Map<string, MessageInquiryOwner>();
+  for (const inquiry of sales.inquiries) {
+    if (!inquiry.ownerId || owners.has(inquiry.ownerId)) continue;
+    owners.set(inquiry.ownerId, {
+      id: inquiry.ownerId,
+      name: inquiry.ownerName || 'Przypisany pracownik',
+      avatarUrl: inquiry.ownerAvatarUrl ?? null,
+      avatarMetadata: inquiry.ownerAvatarMetadata ?? null,
+    });
+  }
+  return Array.from(owners.values());
+}
+
 export const salesAiLabel = (status: string | null) => ({
   pending: 'AI: oczekuje', processing: 'AI: analizuje', classified: 'AI: przeanalizowano',
   manual_review: 'AI: wymaga sprawdzenia', failed: 'AI: analiza nieudana',

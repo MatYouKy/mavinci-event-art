@@ -389,7 +389,7 @@ export function ClientSheet({ inquiryId, visible, onClose, onSaved }: { inquiryI
               {orgMode === 'existing' ? (
                 <>
                   {organization ? <Text style={[kit.text, { color: colors.primary.gold }]}>Wybrano: {organization.name}</Text> : null}
-                  <TextInput value={orgQuery} onChangeText={setOrgQuery} style={kit.input} placeholder="Szukaj organizacji po nazwie" placeholderTextColor={ink(0.35)} autoCorrect={false} />
+                  <TextInput value={orgQuery} onChangeText={setOrgQuery} style={kit.input} placeholder="Szukaj organizacji po aliasie, nazwie lub NIP" placeholderTextColor={ink(0.35)} autoCorrect={false} />
                   {organizations.searching ? <ActivityIndicator color={colors.primary.gold} /> : null}
                   {organizations.results.length ? (
                     <SelectList options={organizations.results.map(record)} selected={organization ? [organization.id] : []} searchable={false}

@@ -19,8 +19,13 @@ import {
   settlementCrewCost,
   settlementCrewLineName,
   settlementCrewLineNote,
+  settlementHoursInput,
+  settlementMinutesLabel,
   settlementPayAmountLabel,
   settlementPayInput,
+  settlementPayProfileInput,
+  settlementTimeDayLabel,
+  settlementTimeRange,
   settlementVehicleCost,
   settlementVehicleLineName,
   settlementVehicleLineNote,
@@ -35,6 +40,7 @@ import {
   type SettlementPayCost,
   type SettlementPayForm,
   type SettlementRateBasis,
+  type SettlementTimeEntries,
 } from '../../../lib/eventSettlement';
 import {
   COST_INVOICE_MAX,
@@ -42,6 +48,7 @@ import {
   activeSettlementEmployees,
   fetchSettlementCostPresets,
   fetchSettlementPayCost,
+  fetchSettlementTimeEntries,
   listCostInvoiceCandidates,
   listSellerCandidates,
   parseSettlementMoney,
@@ -280,6 +287,125 @@ const PAY_BASES: SettlementPayBasis[] = ['hourly', 'monthly', 'fixed'];
  * Pozycja dopisana ręcznie: przychód albo koszt (rodzaj kosztu), nazwa, netto, notatka i „Gotówka z zysku”. Nowy koszt można
  * wyliczyć: pracownik — zasada wynagrodzenia z Personelu (albo wpisana) × godziny, koszt firmy liczy baza; pojazd — km × paliwo.
  */
+/**
+ * „Nowa pozycja” → Pracownik: wpisy czasu pracy osoby z dnia przed eventem, dni eventu i dnia po nim
+ * (event_settlement_time_entries) — ile ma wpisane w czas pracy i ile przypada na event, z powiązaniem wpisu z eventem
+ * (event_settlement_link_time_entry; zwraca podsumowanie, więc pozycja „Ekipa” od razu się przelicza). Jak `SettlementTimeEntries` w CRM.
+ */
+function SettlementTimeEntriesPanel({ eventId, employeeId, run, reloadKey, disabled, onData }: {
+  eventId: string;
+  employeeId: string;
+  run: SettlementRun;
+  reloadKey: number;
+  disabled: boolean;
+  onData: (data: SettlementTimeEntries | null) => void;
+}) {
+  const [state, setState] = useState<{ status: 'loading' | 'ready' | 'error'; data: SettlementTimeEntries | null; error: string }>({
+    status: 'loading', data: null, error: '',
+  });
+  const [request, setRequest] = useState(0);
+  const [pending, setPending] = useState('');
+  useEffect(() => {
+    let active = true;
+    setState((current) => ({ status: 'loading', data: current.data, error: '' }));
+    fetchSettlementTimeEntries(eventId, employeeId).then(
+      (data) => {
+        if (!active) return;
+        setState({ status: 'ready', data, error: '' });
+        onData(data);
+      },
+      (reason: unknown) => {
+        if (!active) return;
+        setState({ status: 'error', data: null, error: reason instanceof Error ? reason.message : 'Nie udało się wczytać czasu pracy.' });
+        onData(null);
+      },
+    );
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventId, employeeId, request, reloadKey]);
+
+  const days = useMemo(() => {
+    const groups = new Map<string, SettlementTimeEntries['entries']>();
+    for (const entry of state.data?.entries ?? []) groups.set(entry.day, [...(groups.get(entry.day) ?? []), entry]);
+    return [...groups.entries()];
+  }, [state.data]);
+
+  const link = async (entryId: string, next: boolean) => {
+    setPending(entryId);
+    try {
+      const ok = await run(next ? 'Wiążę wpis z eventem…' : 'Odpinam wpis…', 'event_settlement_link_time_entry',
+        { p_event_id: eventId, p_entry_id: entryId, p_link: next }, next ? 'Wpis powiązany z eventem.' : 'Wpis odpięty od eventu.');
+      if (ok) setRequest((current) => current + 1);
+    } finally {
+      setPending('');
+    }
+  };
+
+  const data = state.data;
+  return (
+    <View style={styles.summary}>
+      <View style={styles.between}>
+        <Text style={[kit.text, styles.strong]}>Czas pracy wokół eventu</Text>
+        {state.status === 'loading' ? <ActivityIndicator color={colors.primary.gold} /> : null}
+      </View>
+      {data ? (
+        <Text style={kit.text}>
+          W czasie pracy: {settlementMinutesLabel(data.total_minutes)} · Na ten event:{' '}
+          <Text style={styles.accentText}>{settlementMinutesLabel(data.event_minutes)}</Text>
+        </Text>
+      ) : null}
+      {state.status === 'error' ? (
+        <>
+          <ErrorText>{state.error}</ErrorText>
+          <SmallButton label="Spróbuj ponownie" icon="refresh-cw" disabled={disabled} onPress={() => setRequest((current) => current + 1)} />
+        </>
+      ) : null}
+      {data && !days.length ? <Text style={kit.muted}>Brak zakończonych wpisów czasu pracy od dnia przed eventem do dnia po nim.</Text> : null}
+      {data
+        ? days.map(([day, entries]) => (
+          <View key={day} style={styles.timeDay}>
+            <Text style={styles.timeDayLabel}>{settlementTimeDayLabel(day, data).toUpperCase()}</Text>
+            {entries.map((entry) => (
+              <View key={entry.id} style={styles.timeRow}>
+                <View style={styles.between}>
+                  <Text style={kit.text}>{settlementTimeRange(entry)} · {settlementMinutesLabel(entry.minutes)}</Text>
+                  {entry.linked ? <Text style={[kit.muted, styles.ok]}>Powiązany z eventem</Text> : null}
+                </View>
+                <Text style={kit.muted} numberOfLines={2}>
+                  {entry.title ?? (data.details ? 'Bez tytułu' : 'Wpis czasu pracy')}{entry.description ? ` — ${entry.description}` : ''}
+                </Text>
+                {entry.other_event ? (
+                  <Text style={kit.muted}>Inny event{entry.other_event_name ? `: ${entry.other_event_name}` : ''}</Text>
+                ) : !entry.linked && entry.window_minutes > 0 ? (
+                  <Text style={styles.accent}>W godzinach eventu: {settlementMinutesLabel(entry.window_minutes)}</Text>
+                ) : null}
+                {entry.locked ? (
+                  <Text style={kit.muted}>{entry.locked_reason ?? 'Bez zmian.'}</Text>
+                ) : data.can_link && !entry.other_event ? (
+                  <TouchableOpacity onPress={() => void link(entry.id, !entry.linked)} disabled={disabled || Boolean(pending)} style={styles.linkRow}
+                    accessibilityRole="button">
+                    {pending === entry.id ? <ActivityIndicator color={colors.primary.gold} /> : (
+                      <Feather name={entry.linked ? 'x-circle' : 'link'} size={15} color={colors.primary.gold} />
+                    )}
+                    <Text style={styles.link}>{entry.linked ? 'Odepnij od eventu' : 'Powiąż z eventem'}</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ))
+        : null}
+      {data ? (
+        <Text style={kit.muted}>
+          Na event liczy się cały wpis powiązany z eventem, a z wpisu bez eventu — część w godzinach eventu (tak samo liczy pozycja „Ekipa”).
+          Powiąż przygotowanie i powrót z dnia przed i po evencie, jeśli były pracą przy tym evencie.
+          {data.can_link ? '' : ' Wpisy wiąże się, gdy podsumowanie jest w szkicu.'}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 export function SettlementManualLineSheet({ target, eventId, run, onClose }: {
   /** Edytowana pozycja ręczna, `'new'` — nowa, `null` — okno zamknięte. */
   target: SettlementLine | 'new' | null;
@@ -309,6 +435,10 @@ export function SettlementManualLineSheet({ target, eventId, run, onClose }: {
   // Domyślnie gotówka z zysku — wpisana kwota to wypłata na rękę, nie koszt firmy.
   const [payForm, setPayForm] = useState<SettlementPayForm>('cash');
   const [hours, setHours] = useState('');
+  // Czas pracy wokół eventu: godziny na event podpowiadają się w polu, dopóki ich nie zmienisz.
+  const [timeData, setTimeData] = useState<SettlementTimeEntries | null>(null);
+  const [hoursTouched, setHoursTouched] = useState(false);
+  const [timeReload, setTimeReload] = useState(0);
   const [payCost, setPayCost] = useState<{ cost: SettlementPayCost | null; loading: boolean; error: string }>({ cost: null, loading: false, error: '' });
   const [vehicleId, setVehicleId] = useState('');
   const [km, setKm] = useState('');
@@ -326,6 +456,8 @@ export function SettlementManualLineSheet({ target, eventId, run, onClose }: {
     setCustom(false);
     setAmount('');
     setHours('');
+    setTimeData(null);
+    setHoursTouched(false);
     setVehicleId('');
     setKm('');
     setPresets({ status: 'idle', data: null, error: '' });
@@ -384,6 +516,30 @@ export function SettlementManualLineSheet({ target, eventId, run, onClose }: {
   const crewTotal = crewCost ? settlementCrewCost(crewCost, fixed ? null : hoursValue) : null;
   const kmValue = parseSettlementKm(km);
   const vehicleTotal = vehicle ? settlementVehicleCost(vehicle.cost_per_km_net, kmValue) : null;
+  // Osoba w ekipie z wynagrodzeniem w Personelu: czas pracy na event liczy pozycja „Ekipa” — tu tylko praca spoza czasu pracy.
+  const crewCounts = Boolean(employee && profileCost && (employee.in_crew || timeData?.in_crew));
+  const eventHoursHint = timeData ? settlementMinutesLabel(timeData.event_minutes) : '';
+  useEffect(() => {
+    if (hoursTouched || fixed) return;
+    setHours(crewCounts || !timeData ? '' : settlementHoursInput(timeData.event_minutes));
+  }, [timeData, crewCounts, hoursTouched, fixed]);
+  const canSaveProfile = useCustom && basis !== 'fixed' && Boolean(timeData?.can_save_profile) && employee?.source !== 'contract' && Boolean(payCost.cost);
+  // Zasada z formularza jako wynagrodzenie w karcie pracownika (Umowy i rozliczenia) — koszt czasu pracy liczy wtedy „Ekipa”.
+  const saveProfile = async () => {
+    if (!employee || amountValue === null || amountValue <= 0) return setError('Podaj kwotę wynagrodzenia.');
+    setError('');
+    const ok = await run('Zapisuję wynagrodzenie…', 'event_settlement_save_pay_profile', {
+      p_event_id: eventId,
+      p_employee_id: employee.employee_id,
+      p_pay: settlementPayProfileInput(payForm, basis, amountValue, rateBasis),
+      p_expected_updated_at: timeData?.profile?.updated_at ?? null,
+    }, `Wynagrodzenie zapisane w karcie pracownika (${employee.name} → Umowy i rozliczenia).`);
+    if (!ok) return;
+    setCustom(false);
+    setHoursTouched(false);
+    setPresets({ status: 'idle', data: null, error: '' });
+    setTimeReload((current) => current + 1);
+  };
   const employeeOptions = useMemo(() => {
     const list = presets.data?.employees ?? [];
     return [...list.filter((item) => item.in_crew), ...list.filter((item) => !item.in_crew)].map((item) => ({
@@ -416,7 +572,11 @@ export function SettlementManualLineSheet({ target, eventId, run, onClose }: {
       if (!employee) return setError('Wybierz pracownika.');
       if (useCustom && payCost.loading) return setError('Chwila — liczę koszt firmy.');
       if (!crewCost) return setError(useCustom ? 'Podaj zasadę wynagrodzenia i kwotę — koszt firmy policzy się sam.' : 'Brak kosztu firmy dla tej osoby.');
-      if (!fixed && hoursValue === null) return setError('Podaj liczbę godzin pracy w evencie (np. 8 albo 7,5).');
+      if (!fixed && hoursValue === null) {
+        return setError(crewCounts
+          ? `Czas pracy na ten event (${eventHoursHint || '0 h'}) liczy pozycja „Ekipa: ${employee.name}”. Wpisz tylko dodatkowe godziny spoza czasu pracy (np. 2) albo zamknij okno.`
+          : 'Podaj liczbę godzin pracy w evencie (np. 8 albo 7,5) — albo powiąż wpisy czasu pracy z eventem.');
+      }
       if (crewTotal === null) return setError('Nie udało się policzyć kosztu.');
       lineName = settlementCrewLineName(employee.name, hoursValue, fixed);
       value = crewTotal;
@@ -498,7 +658,7 @@ export function SettlementManualLineSheet({ target, eventId, run, onClose }: {
         presetsState ?? (
           <>
             <Label>Pracownik</Label>
-            <SelectField value={employeeId} onChange={(value) => { setEmployeeId(value); setCustom(false); setError(''); }} options={employeeOptions}
+            <SelectField value={employeeId} onChange={(value) => { setEmployeeId(value); setCustom(false); setError(''); setTimeData(null); setHoursTouched(false); setHours(''); }} options={employeeOptions}
               placeholder="Wybierz pracownika…" emptyText="Brak aktywnych pracowników." />
             {employee ? (
               <View style={styles.summary}>
@@ -509,6 +669,10 @@ export function SettlementManualLineSheet({ target, eventId, run, onClose }: {
                   </Text>
                 ) : null}
               </View>
+            ) : null}
+            {employee ? (
+              <SettlementTimeEntriesPanel key={employee.employee_id} eventId={eventId} employeeId={employee.employee_id} run={run} reloadKey={timeReload}
+                disabled={saving} onData={setTimeData} />
             ) : null}
             {profileCost ? (
               <OptionRow value={custom} onChange={setCustom} label="Inna zasada niż w Personelu" hint="Stawka, pensja albo ryczałt tylko dla tej pozycji" disabled={saving} />
@@ -548,13 +712,29 @@ export function SettlementManualLineSheet({ target, eventId, run, onClose }: {
                     {payCost.cost?.summary ?? 'Wpisz kwotę — koszt firmy (z ZUS / podatkami albo z CIT i dywidendą) policzy się sam.'}
                   </Text>
                 )}
+                {canSaveProfile && employee ? (
+                  <>
+                    <SmallButton label="Zapisz jako wynagrodzenie w karcie pracownika" icon="user-check" disabled={saving} onPress={() => void saveProfile()} />
+                    <Text style={kit.muted}>
+                      {basis === 'monthly' ? 'Pensja' : 'Stawka'} trafi do zakładki „Umowy i rozliczenia” pracownika{timeData?.profile ? ' (zastąpi obecne wynagrodzenie)' : ''}.
+                      Czas pracy powiązany z eventem policzy wtedy pozycja „Ekipa: {employee.name}” — tej pozycji nie trzeba już dodawać.
+                    </Text>
+                  </>
+                ) : null}
               </>
             ) : null}
             {employee && !fixed ? (
               <>
-                <Label>Godziny pracy w evencie</Label>
-                <TextInput value={hours} onChangeText={setHours} keyboardType="decimal-pad" editable={!saving} style={kit.input} placeholder="Np. 8"
-                  placeholderTextColor={colors.text.tertiary} />
+                <Label>{crewCounts ? 'Dodatkowe godziny (poza czasem pracy)' : 'Godziny pracy w evencie'}</Label>
+                <TextInput value={hours} onChangeText={(value) => { setHours(value); setHoursTouched(true); }} keyboardType="decimal-pad" editable={!saving}
+                  style={kit.input} placeholder={crewCounts ? 'Np. 2' : 'Np. 8'} placeholderTextColor={colors.text.tertiary} />
+                <Text style={kit.muted}>
+                  {crewCounts
+                    ? `Czas pracy na ten event (${eventHoursHint || '0 h'}) liczy już pozycja „Ekipa: ${employee.name}” według wynagrodzenia z Personelu.`
+                    : timeData
+                      ? `Z czasu pracy na ten event: ${eventHoursHint} — możesz zmienić.`
+                      : 'Wpisz godziny albo powiąż wpisy czasu pracy z eventem.'}
+                </Text>
               </>
             ) : null}
             {employee && crewTotal !== null ? (
@@ -1243,4 +1423,8 @@ const styles = StyleSheet.create({
   shareField: { flexGrow: 1, flexBasis: 120, gap: 4 },
   shareFieldWide: { flexBasis: 220 },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  strong: { fontWeight: '600' },
+  timeDay: { gap: 4, marginTop: spacing.xs },
+  timeDayLabel: { color: colors.text.tertiary, fontSize: 11, letterSpacing: 0.5 },
+  timeRow: { gap: 2, padding: spacing.sm, borderRadius: 10, backgroundColor: shade(0.22) },
 });

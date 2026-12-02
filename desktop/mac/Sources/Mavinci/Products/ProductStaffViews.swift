@@ -109,14 +109,14 @@ import SwiftUI
                 .font(.caption)
             }
             Spacer()
-            Menu {
+            MoreMenu {
                 Button("Podgląd", systemImage: "eye") { form = ProductStaffForm(row: row, readOnly: true, settings: resources.compensation) }
                 if editable {
                     Button("Edytuj", systemImage: "pencil") { form = ProductStaffForm(row: row, readOnly: false, settings: resources.compensation) }
                     Divider()
                     Button("Usuń", systemImage: "trash", role: .destructive) { removing = row }
                 }
-            } label: { Image(systemName: "ellipsis.circle") }
+            }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
         .padding(8)

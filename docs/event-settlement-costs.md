@@ -131,3 +131,36 @@ uzupełnieniu czasu pracy (ze stawkami w Personelu) i logistyki przelicza się s
 - **Kwoty wynagrodzeń** (pensja, stawka, koszt miesięczny) widzi osoba z dostępem do wynagrodzeń w Personelu
   (`compensation_can_access`). Pozostali (np. sprzedawca eventu) widzą koszt firmy za godzinę tylko osób z ekipy tego eventu
   (ten sam, co w pozycjach „Ekipa”), a dla innych osób wpisują zasadę wynagrodzenia sami.
+
+## Czas pracy wokół eventu (1.12.2026, migracja `20261207100000_settlement_time_entries.sql`)
+
+„Nowa pozycja” → **Pracownik** pokazuje pod opisem wynagrodzenia **wpisy czasu pracy osoby z dnia przed eventem, z dni eventu
+i z dnia po nim** (CRM `SettlementTimeEntries`, Mac `SettlementTimeEntriesView`, telefon `SettlementTimeEntriesPanel`;
+baza `event_settlement_time_entries`):
+
+- dni podpisane „dzień przed eventem / dzień eventu / dzień po evencie”, przy wpisie godziny, czas, tytuł i opis;
+- podsumowanie: **„W czasie pracy: 27 h · Na ten event: 13 h”**. Na event liczy się **cały wpis powiązany z eventem** i **część
+  wpisu bez eventu w godzinach eventu** (etapy osoby, etapy eventu albo dni eventu) — dokładnie tak, jak liczy pozycja
+  „Ekipa: …” (`private.event_settlement_crew_lines`);
+- **„Powiąż z eventem” / „Odepnij”** (`event_settlement_link_time_entry`, tylko w szkicu podsumowania) ustawia
+  `time_entries.event_id`. Powiązany wpis liczy się w całości (np. przygotowanie dzień wcześniej), a osoba trafia do ekipy eventu.
+  Odpowiedź to pełne podsumowanie — pozycja „Ekipa” przelicza się od razu. Bez zmiany: wpis z innego eventu, z rozliczonego
+  okresu czasu pracy albo z umowy w Personelu na konkretną realizację (blokady jak w Czasie pracy).
+
+**Godziny w pozycji:**
+
+- osoba **w ekipie z wynagrodzeniem w Personelu** — czas pracy na event liczy już „Ekipa: …”; pole to **„Dodatkowe godziny
+  (poza czasem pracy)”** (puste) — żeby koszt nie policzył się dwa razy;
+- pozostali (bez wynagrodzenia albo spoza ekipy) — pole **„Godziny pracy w evencie”** podpowiada się godzinami „Na ten event”,
+  dopóki ich nie zmienisz.
+
+**„Zapisz jako wynagrodzenie w karcie pracownika”** (przy wpisanej zasadzie — stawka godzinowa albo pensja miesięczna; nie przy
+ryczałcie i nie gdy osoba ma umowę w Personelu): `event_settlement_save_pay_profile` zapisuje zasadę jako wynagrodzenie
+pracownika (`save_employee_compensation`, ta sama karta „Umowy i rozliczenia”) — gotówka z zysku: netto, wypłata gotówką
+z zysku; umowa o pracę / zlecenie: netto albo brutto, przelew; faktura / rachunek: netto, przelew. Potem koszt czasu pracy
+powiązanego z eventem liczy pozycja „Ekipa: …” (i każdy kolejny event tej osoby) — ręcznej pozycji nie trzeba dodawać.
+Zapis: administrator albo osoba z uprawnieniem do zarządzania Personelem.
+
+**Kto widzi wpisy:** podsumowanie wypełnia sprzedawca eventu, finanse albo administrator. Wpisy dowolnej osoby widzi kadra,
+administrator i osoba z dostępem do ewidencji czasu (`private.can_read_employee_time`); osoby z ekipy eventu — także
+sprzedawca, ale bez tytułów i opisów wpisów (same godziny).

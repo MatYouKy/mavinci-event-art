@@ -30,7 +30,7 @@ export const imageCrop = (metadata: Row | null | undefined) => {
   };
 };
 
-const FIELDS = 'id,name,surname,nickname,email,personal_email,notification_email_preference,phone_number,phone_private,avatar_url,avatar_metadata,background_image_url,background_metadata,role,access_level,access_level_id,occupation,region,address_street,address_city,address_postal_code,skills,is_active,notes,created_at,last_active_at,show_on_website,website_bio,linkedin_url,instagram_url,facebook_url,order_index,department,supervisor_id';
+const FIELDS = 'id,name,surname,nickname,email,personal_email,notification_email_preference,phone_number,phone_private,avatar_url,avatar_metadata,background_image_url,background_metadata,role,access_level,access_level_id,occupation,region,address_street,address_city,address_postal_code,skills,is_active,notes,created_at,last_active_at,show_on_website,website_bio,linkedin_url,instagram_url,facebook_url,order_index,department,supervisor_id,team_page_metadata';
 
 export function teamAccess(ctx: NativeContext) {
   const e = ctx.employee;
@@ -56,6 +56,8 @@ export const employeeItem = (row: Row, isAdmin: boolean) => ({
   phone: text(row.phone_number), phonePrivate: text(row.phone_private),
   avatarUrl: row.avatar_url || null, avatar: imageCrop(row.avatar_metadata),
   backgroundUrl: row.background_image_url || null, background: imageCrop(row.background_metadata),
+  // Kadr karty na stronie (/zespół i główna) — edytor zdjęcia na Macu zaczyna od zapisanego kadru.
+  site: imageCrop(row.team_page_metadata),
   role: text(row.role), accessLevel: text(row.access_level), accessLevelId: row.access_level_id || null,
   occupation: text(row.occupation), region: text(row.region),
   street: text(row.address_street), city: text(row.address_city), postalCode: text(row.address_postal_code),

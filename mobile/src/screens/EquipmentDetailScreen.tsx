@@ -1,64 +1,25 @@
-import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Image,
-  ActivityIndicator,
-  RefreshControl,
-  Linking,
-  TouchableOpacity,
-} from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Image, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { colors, spacing } from '../theme';
+
+import ImageGalleryViewer, { type ViewerImage } from '../components/ImageViewer/ImageGalleryViewer';
+import {
+  ComponentsTab, DetailsTab, FilesTab, GalleryTab, HistoryTab, InfoRow, PurchaseTab, Section, TechnicalTab, UnitsTab, equipmentTabs,
+  type EquipmentTabId,
+} from '../components/Equipment/EquipmentDetailTabs';
+import { Chip, useNotice } from '../components/Inquiries/InquiryKit';
+import { useAuth } from '../contexts/AuthContext';
+import { canManage } from '../lib/permissions';
 import { supabase } from '../lib/supabase';
+import { fetchEquipmentDetail, fetchWarehouseNames, type EquipmentDetailData, type WarehouseNames } from '../lib/warehouseApi';
+import { borderRadius, colors, spacing } from '../theme';
 
-interface EquipmentDetail {
-  id: string;
-  name: string;
-  brand: string | null;
-  model: string | null;
-  description: string | null;
-  notes: string | null;
-  thumbnail_url: string | null;
-  weight_kg: number | null;
-  dimensions_cm: { width?: number; height?: number; depth?: number; length?: number } | null;
-  serial_number: string | null;
-  barcode: string | null;
-  user_manual_url: string | null;
-  purchase_date: string | null;
-  purchase_price: number | null;
-  current_value: number | null;
-  warranty_until: string | null;
-  rental_price_per_day: number | null;
-  power_specs: {
-    power_watts?: number;
-    current_amps?: number;
-    voltage_volts?: number;
-    power_phase?: string;
-    power_notes?: string;
-  } | null;
-  cable_specs: {
-    length_meters?: number;
-    connector_in?: string;
-    connector_out?: string;
-  } | null;
-  warehouse_category_id: string | null;
-  storage_location_id: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-interface EquipmentUnit {
-  id: string;
-  serial_number: string | null;
-  internal_id: string | null;
-  status: string;
-  notes: string | null;
-  condition: string | null;
-}
+/*
+ * Karta sprzętu jak `/crm/equipment/[id]` i karta w Magazynie na Macu: zakładki Podstawowe, Parametry techniczne, Informacje
+ * zakupowe, Skład zestawu, Jednostki, Galeria, Pliki, Historia (dane z `/bridge/native/v1/warehouse?op=detail` — ten sam kształt
+ * co na Macu). Zdjęcia otwierają się na całym ekranie z powiększaniem i przewijaniem galerii. Zestaw (`equipment_kits`) — karta
+ * z opisem i składem zestawu.
+ */
 
 interface Props {
   equipmentId: string;
@@ -66,708 +27,385 @@ interface Props {
   onBack: () => void;
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  available: 'Dostępny',
-  in_use: 'W użyciu',
-  reserved: 'Zarezerwowany',
-  damaged: 'Uszkodzony',
-  in_service: 'W serwisie',
-  sold: 'Sprzedany',
-};
-
-const STATUS_COLORS: Record<string, string> = {
-  available: colors.status.success,
-  in_use: colors.status.info,
-  reserved: colors.status.warning,
-  damaged: colors.status.error,
-  in_service: '#f97316',
-  sold: colors.text.tertiary,
-};
+type Viewer = { images: ViewerImage[]; index: number };
 
 export default function EquipmentDetailScreen({ equipmentId, isKit, onBack }: Props) {
-  const [equipment, setEquipment] = useState<EquipmentDetail | null>(null);
-  const [units, setUnits] = useState<EquipmentUnit[]>([]);
-  const [categoryName, setCategoryName] = useState<string | null>(null);
-  const [locationName, setLocationName] = useState<string | null>(null);
-  const [gallery, setGallery] = useState<string[]>([]);
-  const [kitItems, setKitItems] = useState<{ id: string; name: string; quantity: number }[]>([]);
-  // Sprawdzenie stanu przed wydaniem (kroki realizacji, migracja 20261104200000) — osobny odczyt, żeby brak
-  // nowych kolumn przed wdrożeniem migracji nie blokował całej karty sprzętu.
-  const [preCheck, setPreCheck] = useState<{ instructions: string | null } | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  return isKit
+    ? <KitDetail kitId={equipmentId} onBack={onBack} />
+    : <ItemDetail equipmentId={equipmentId} onBack={onBack} />;
+}
+
+// MARK: Sprzęt
+
+function ItemDetail({ equipmentId, onBack }: { equipmentId: string; onBack: () => void }) {
+  const { employee } = useAuth();
+  const manage = canManage(employee, 'equipment');
+  const notice = useNotice();
+  const [detail, setDetail] = useState<EquipmentDetailData | null>(null);
+  const [names, setNames] = useState<WarehouseNames | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [tab, setTab] = useState<EquipmentTabId>('details');
+  const [viewer, setViewer] = useState<Viewer | null>(null);
+  const { notify } = notice;
 
-  const fetchDetail = async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setIsLoading(true);
-
+  /** `initial` — pełny ekran ładowania, `refresh` — przeciągnięcie w dół, `silent` — po zmianie w galerii (okno ładowania już jest). */
+  const load = useCallback(async (mode: 'initial' | 'refresh' | 'silent') => {
+    if (mode === 'initial') setLoading(true);
+    if (mode === 'refresh') setRefreshing(true);
     try {
-      if (isKit) {
-        const { data } = await supabase
-          .from('equipment_kits')
-          .select(`
-            id, name, description, thumbnail_url, warehouse_category_id, is_active,
-            created_at, updated_at,
-            warehouse_categories ( name )
-          `)
-          .eq('id', equipmentId)
-          .maybeSingle();
-
-        if (data) {
-          setEquipment({
-            id: data.id,
-            name: data.name,
-            brand: null,
-            model: null,
-            description: data.description,
-            notes: null,
-            thumbnail_url: data.thumbnail_url,
-            weight_kg: null,
-            dimensions_cm: null,
-            serial_number: null,
-            barcode: null,
-            user_manual_url: null,
-            purchase_date: null,
-            purchase_price: null,
-            current_value: null,
-            warranty_until: null,
-            rental_price_per_day: null,
-            power_specs: null,
-            cable_specs: null,
-            warehouse_category_id: data.warehouse_category_id,
-            storage_location_id: null,
-            is_active: data.is_active,
-            created_at: data.created_at,
-            updated_at: data.updated_at,
-          });
-          setCategoryName((data as any).warehouse_categories?.name ?? null);
-
-          // Fetch kit components
-          const { data: components } = await supabase
-            .from('equipment_kit_items')
-            .select('id, quantity, equipment_items ( name )')
-            .eq('kit_id', equipmentId);
-
-          if (components) {
-            setKitItems(
-              components.map((c: any) => ({
-                id: c.id,
-                name: c.equipment_items?.name ?? 'Nieznany',
-                quantity: c.quantity ?? 1,
-              }))
-            );
-          }
-        }
-      } else {
-        const { data } = await supabase
-          .from('equipment_items')
-          .select(`
-            id, name, brand, model, description, notes, thumbnail_url,
-            weight_kg, dimensions_cm, serial_number, barcode, user_manual_url,
-            purchase_date, purchase_price, current_value, warranty_until,
-            rental_price_per_day, power_specs, cable_specs,
-            warehouse_category_id, storage_location_id, is_active,
-            created_at, updated_at,
-            warehouse_categories ( name )
-          `)
-          .eq('id', equipmentId)
-          .maybeSingle();
-
-        if (data) {
-          setEquipment(data as any);
-          setCategoryName((data as any).warehouse_categories?.name ?? null);
-
-          if (data.storage_location_id) {
-            const { data: loc } = await supabase
-              .from('storage_locations')
-              .select('name')
-              .eq('id', data.storage_location_id)
-              .maybeSingle();
-            setLocationName(loc?.name ?? null);
-          }
-        }
-
-        const { data: preCheckData, error: preCheckError } = await supabase
-          .from('equipment_items')
-          .select('requires_pre_check, pre_check_instructions')
-          .eq('id', equipmentId)
-          .maybeSingle();
-        setPreCheck(
-          !preCheckError && (preCheckData as any)?.requires_pre_check
-            ? { instructions: (preCheckData as any).pre_check_instructions?.trim() || null }
-            : null,
-        );
-
-        // Fetch units
-        const { data: unitsData } = await supabase
-          .from('equipment_units')
-          .select('id, serial_number, internal_id, status, notes, condition')
-          .eq('equipment_id', equipmentId)
-          .order('internal_id');
-
-        setUnits(unitsData ?? []);
-
-        // Fetch gallery
-        const { data: galleryData } = await supabase
-          .from('equipment_images')
-          .select('image_url')
-          .eq('equipment_id', equipmentId)
-          .order('order_index');
-
-        setGallery((galleryData ?? []).map((g: any) => g.image_url));
-      }
-    } catch (error) {
-      console.error('Error fetching equipment detail:', error);
+      const [next, dictionary] = await Promise.all([fetchEquipmentDetail(equipmentId), fetchWarehouseNames().catch(() => null)]);
+      setDetail(next);
+      if (dictionary) setNames(dictionary);
+      setError(null);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Nie udało się wczytać karty sprzętu.';
+      if (mode === 'initial') setError(message);
+      else if (mode === 'refresh') notify(message, true);
+      else throw cause;
     } finally {
-      setIsLoading(false);
-      setRefreshing(false);
+      if (mode === 'initial') setLoading(false);
+      if (mode === 'refresh') setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    fetchDetail();
+    // `notify` ustawia tylko stan komunikatu — bez wpływu na wczytywanie.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [equipmentId]);
 
-  if (isLoading) {
+  useEffect(() => {
+    setDetail(null);
+    setTab('details');
+    void load('initial');
+  }, [load]);
+
+  if (loading && !detail) {
     return (
-      <View style={styles.loadingContainer}>
+      <View style={styles.center}>
         <ActivityIndicator size="large" color={colors.primary.gold} />
       </View>
     );
   }
 
-  if (!equipment) {
+  if (!detail) {
     return (
-      <View style={styles.loadingContainer}>
+      <View style={styles.center}>
         <Feather name="alert-circle" size={48} color={colors.text.tertiary} />
-        <Text style={styles.errorText}>Nie znaleziono sprzętu</Text>
-        <TouchableOpacity style={styles.backBtn} onPress={onBack}>
-          <Text style={styles.backBtnText}>Wróć</Text>
-        </TouchableOpacity>
+        <Text style={styles.errorText}>{error || 'Nie znaleziono sprzętu'}</Text>
+        <View style={styles.row}>
+          <TouchableOpacity style={styles.button} onPress={onBack}>
+            <Text style={styles.buttonText}>Wróć</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.button} onPress={() => void load('initial')}>
+            <Text style={styles.buttonText}>Spróbuj ponownie</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
 
-  const availableUnits = units.filter((u) => u.status === 'available').length;
-  const totalUnits = units.length;
-  const hasPowerSpecs =
-    equipment.power_specs &&
-    (equipment.power_specs.power_watts ||
-      equipment.power_specs.current_amps ||
-      equipment.power_specs.voltage_volts);
-  const hasDimensions =
-    equipment.dimensions_cm &&
-    (equipment.dimensions_cm.width || equipment.dimensions_cm.height || equipment.dimensions_cm.depth || equipment.dimensions_cm.length);
+  const tabs = equipmentTabs(detail);
+  const active = tabs.some((item) => item.id === tab) ? tab : 'details';
+  const simpleStock = Boolean(detail.cable) || detail.flags.simpleQuantity;
+  const available = detail.units.filter((unit) => unit.status === 'available').length;
+  const subtitle = [detail.brand, detail.model].filter(Boolean).join(' ');
+
+  /** Zdjęcie z galerii — cała galeria od tego zdjęcia; inne (miniatura spoza galerii, jednostka, plik) — samo zdjęcie. */
+  const openImage = (uri: string) => {
+    const index = detail.images.findIndex((image) => image.url === uri);
+    if (index >= 0) setViewer({ images: detail.images.map((image) => ({ uri: image.url, title: image.title || detail.name })), index });
+    else setViewer({ images: [{ uri, title: detail.name }], index: 0 });
+  };
 
   return (
     <View style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} style={styles.headerBack}>
+        <TouchableOpacity onPress={onBack} style={styles.headerBack} accessibilityLabel="Wróć">
           <Feather name="arrow-left" size={22} color={colors.text.primary} />
         </TouchableOpacity>
-        <View style={styles.headerInfo}>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {equipment.name}
-          </Text>
-          {(equipment.brand || equipment.model) && (
-            <Text style={styles.headerSubtitle} numberOfLines={1}>
-              {[equipment.brand, equipment.model].filter(Boolean).join(' ')}
-            </Text>
+        <TouchableOpacity
+          onPress={detail.thumbnailUrl ? () => openImage(detail.thumbnailUrl!) : undefined}
+          disabled={!detail.thumbnailUrl}
+          accessibilityLabel="Powiększ zdjęcie"
+        >
+          {detail.thumbnailUrl ? (
+            <Image source={{ uri: detail.thumbnailUrl }} style={styles.headerThumb} />
+          ) : (
+            <View style={[styles.headerThumb, styles.thumbEmpty]}>
+              <Feather name="package" size={18} color={colors.text.tertiary} />
+            </View>
           )}
+        </TouchableOpacity>
+        <View style={styles.headerInfo}>
+          <Text style={styles.headerTitle} numberOfLines={2}>{detail.name}</Text>
+          {subtitle ? <Text style={styles.headerSubtitle} numberOfLines={1}>{subtitle}</Text> : null}
+          {!detail.active ? <Text style={styles.inactive}>NIEAKTYWNY</Text> : null}
         </View>
-        {!isKit && totalUnits > 0 && (
-          <View style={styles.availBadge}>
-            <Text style={styles.availBadgeText}>
-              {availableUnits}/{totalUnits}
-            </Text>
-          </View>
-        )}
+        <View style={styles.availBadge}>
+          <Text style={styles.availBadgeText}>
+            {simpleStock ? `${detail.cableStockQuantity} szt.` : `${available}/${detail.units.length}`}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.tabBar}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
+          {tabs.map((item) => (
+            <Chip key={item.id} label={item.label} active={active === item.id} onPress={() => setTab(item.id)} />
+          ))}
+        </ScrollView>
       </View>
 
       <ScrollView
-        style={styles.scrollView}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => fetchDetail(true)}
-            tintColor={colors.primary.gold}
-          />
-        }
+        style={styles.flex}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load('refresh')} tintColor={colors.primary.gold} />}
       >
-        {/* Thumbnail */}
-        {equipment.thumbnail_url && (
-          <View style={styles.imageSection}>
-            <Image source={{ uri: equipment.thumbnail_url }} style={styles.mainImage} />
-          </View>
-        )}
-
-        {/* Quick info section */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Informacje</Text>
-          <View style={styles.infoGrid}>
-            {categoryName && <InfoRow icon="folder" label="Kategoria" value={categoryName} />}
-            {equipment.brand && <InfoRow icon="tag" label="Marka" value={equipment.brand} />}
-            {equipment.model && <InfoRow icon="cpu" label="Model" value={equipment.model} />}
-            {equipment.serial_number && (
-              <InfoRow icon="hash" label="Nr seryjny" value={equipment.serial_number} />
-            )}
-            {equipment.barcode && <InfoRow icon="maximize" label="Kod kreskowy" value={equipment.barcode} />}
-            {locationName && <InfoRow icon="map-pin" label="Lokalizacja" value={locationName} />}
-          </View>
-        </View>
-
-        {/* Pre-check before every dispatch */}
-        {!isKit && preCheck && (
-          <View style={styles.section}>
-            <View style={styles.preCheckBox}>
-              <View style={styles.preCheckHeader}>
-                <Feather name="alert-triangle" size={16} color={colors.status.warning} />
-                <Text style={styles.preCheckTitle}>Sprawdzić stan przed każdym wydaniem</Text>
-              </View>
-              <Text style={styles.preCheckText}>
-                {preCheck.instructions || 'Instrukcja testu nie została dodana. Sprawdź działanie sprzętu przed wydaniem.'}
-              </Text>
-              <Text style={styles.preCheckHint}>
-                Każdy event z tym sprzętem dostaje krok „Sprawdź stan” dla magazynu.
-              </Text>
-            </View>
-          </View>
-        )}
-
-        {/* Description */}
-        {equipment.description && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Opis</Text>
-            <Text style={styles.descriptionText}>{equipment.description}</Text>
-          </View>
-        )}
-
-        {/* Technical specs */}
-        {(equipment.weight_kg || hasDimensions || equipment.cable_specs) && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Dane techniczne</Text>
-            <View style={styles.infoGrid}>
-              {equipment.weight_kg && (
-                <InfoRow icon="box" label="Waga" value={`${equipment.weight_kg} kg`} />
-              )}
-              {hasDimensions && (
-                <InfoRow
-                  icon="maximize-2"
-                  label="Wymiary"
-                  value={formatDimensions(equipment.dimensions_cm!)}
-                />
-              )}
-              {equipment.cable_specs?.length_meters && (
-                <InfoRow icon="link" label="Długość" value={`${equipment.cable_specs.length_meters} m`} />
-              )}
-              {equipment.cable_specs?.connector_in && (
-                <InfoRow icon="arrow-right-circle" label="Wtyk wejściowy" value={equipment.cable_specs.connector_in} />
-              )}
-              {equipment.cable_specs?.connector_out && (
-                <InfoRow icon="arrow-left-circle" label="Wtyk wyjściowy" value={equipment.cable_specs.connector_out} />
-              )}
-            </View>
-          </View>
-        )}
-
-        {/* Power specs */}
-        {hasPowerSpecs && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Zasilanie</Text>
-            <View style={styles.infoGrid}>
-              {equipment.power_specs!.power_watts && (
-                <InfoRow icon="zap" label="Moc" value={`${equipment.power_specs!.power_watts} W`} />
-              )}
-              {equipment.power_specs!.current_amps && (
-                <InfoRow icon="activity" label="Prąd" value={`${equipment.power_specs!.current_amps} A`} />
-              )}
-              {equipment.power_specs!.voltage_volts && (
-                <InfoRow icon="battery-charging" label="Napięcie" value={`${equipment.power_specs!.voltage_volts} V`} />
-              )}
-              {equipment.power_specs!.power_phase && (
-                <InfoRow
-                  icon="repeat"
-                  label="Faza"
-                  value={equipment.power_specs!.power_phase === 'three_phase' ? '3-fazowe' : '1-fazowe'}
-                />
-              )}
-              {equipment.power_specs!.power_notes && (
-                <InfoRow icon="file-text" label="Uwagi" value={equipment.power_specs!.power_notes} />
-              )}
-            </View>
-          </View>
-        )}
-
-        {/* Purchase / Financial */}
-        {(equipment.purchase_date || equipment.purchase_price || equipment.warranty_until) && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Zakup i gwarancja</Text>
-            <View style={styles.infoGrid}>
-              {equipment.purchase_date && (
-                <InfoRow icon="calendar" label="Data zakupu" value={formatDate(equipment.purchase_date)} />
-              )}
-              {equipment.purchase_price && (
-                <InfoRow icon="dollar-sign" label="Cena zakupu" value={formatCurrency(equipment.purchase_price)} />
-              )}
-              {equipment.current_value && (
-                <InfoRow icon="trending-down" label="Obecna wartość" value={formatCurrency(equipment.current_value)} />
-              )}
-              {equipment.rental_price_per_day && (
-                <InfoRow icon="repeat" label="Cena wynajmu/dzień" value={formatCurrency(equipment.rental_price_per_day)} />
-              )}
-              {equipment.warranty_until && (
-                <InfoRow
-                  icon="shield"
-                  label="Gwarancja do"
-                  value={formatDate(equipment.warranty_until)}
-                  highlight={new Date(equipment.warranty_until) > new Date()}
-                />
-              )}
-            </View>
-          </View>
-        )}
-
-        {/* Units */}
-        {units.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>
-              Jednostki ({availableUnits}/{totalUnits} dostępnych)
-            </Text>
-            {units.map((unit) => (
-              <View key={unit.id} style={styles.unitRow}>
-                <View
-                  style={[styles.unitStatusDot, { backgroundColor: STATUS_COLORS[unit.status] || colors.text.tertiary }]}
-                />
-                <View style={styles.unitInfo}>
-                  <Text style={styles.unitId}>
-                    {unit.internal_id || unit.serial_number || unit.id.slice(0, 8)}
-                  </Text>
-                  <Text style={styles.unitStatus}>
-                    {STATUS_LABELS[unit.status] || unit.status}
-                  </Text>
-                </View>
-                {unit.condition && (
-                  <Text style={styles.unitCondition}>{unit.condition}</Text>
-                )}
-              </View>
-            ))}
-          </View>
-        )}
-
-        {/* Kit components */}
-        {isKit && kitItems.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Składniki zestawu</Text>
-            {kitItems.map((item) => (
-              <View key={item.id} style={styles.kitItemRow}>
-                <Feather name="check-circle" size={14} color={colors.primary.gold} />
-                <Text style={styles.kitItemName}>{item.name}</Text>
-                {item.quantity > 1 && (
-                  <Text style={styles.kitItemQty}>x{item.quantity}</Text>
-                )}
-              </View>
-            ))}
-          </View>
-        )}
-
-        {/* Gallery */}
-        {gallery.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Galeria</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {gallery.map((url, idx) => (
-                <Image key={idx} source={{ uri: url }} style={styles.galleryImage} />
-              ))}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* Manual link */}
-        {equipment.user_manual_url && (
-          <TouchableOpacity
-            style={styles.manualLink}
-            onPress={() => Linking.openURL(equipment.user_manual_url!)}
-          >
-            <Feather name="external-link" size={16} color={colors.primary.gold} />
-            <Text style={styles.manualLinkText}>Instrukcja obsługi</Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Notes */}
-        {equipment.notes && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Notatki</Text>
-            <Text style={styles.descriptionText}>{equipment.notes}</Text>
-          </View>
-        )}
-
-        <View style={{ height: 40 }} />
+        {active === 'details' ? <DetailsTab detail={detail} names={names} onOpenImage={openImage} /> : null}
+        {active === 'technical' ? <TechnicalTab detail={detail} names={names} /> : null}
+        {active === 'purchase' ? <PurchaseTab detail={detail} /> : null}
+        {active === 'components' ? <ComponentsTab detail={detail} onOpenImage={openImage} /> : null}
+        {active === 'units' ? <UnitsTab detail={detail} onOpenImage={openImage} /> : null}
+        {active === 'gallery' ? (
+          <GalleryTab detail={detail} canManage={manage} notice={notice} onChanged={() => load('silent')} />
+        ) : null}
+        {active === 'files' ? <FilesTab detail={detail} onOpenImage={openImage} /> : null}
+        {active === 'history' ? <HistoryTab detail={detail} names={names} /> : null}
+        <View style={styles.bottom} />
       </ScrollView>
+
+      <ImageGalleryViewer
+        images={viewer?.images ?? []}
+        index={viewer ? viewer.index : null}
+        onClose={() => setViewer(null)}
+        onIndexChange={(index) => setViewer((current) => (current ? { ...current, index } : current))}
+      />
+      {notice.overlay}
     </View>
   );
 }
 
-function InfoRow({
-  icon,
-  label,
-  value,
-  highlight,
-}: {
-  icon: string;
-  label: string;
-  value: string;
-  highlight?: boolean;
-}) {
+// MARK: Zestaw
+
+type KitData = {
+  id: string;
+  name: string;
+  description: string;
+  thumbnailUrl: string | null;
+  categoryName: string;
+  active: boolean;
+  items: { id: string; name: string; model: string; notes: string; quantity: number; thumbnailUrl: string | null }[];
+};
+
+function KitDetail({ kitId, onBack }: { kitId: string; onBack: () => void }) {
+  const [kit, setKit] = useState<KitData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [viewer, setViewer] = useState<Viewer | null>(null);
+
+  const load = useCallback(async (refresh: boolean) => {
+    if (refresh) setRefreshing(true);
+    else setLoading(true);
+    try {
+      const [{ data, error: kitError }, { data: rows, error: itemsError }] = await Promise.all([
+        supabase.from('equipment_kits')
+          .select('id, name, description, thumbnail_url, is_active, warehouse_categories ( name )')
+          .eq('id', kitId)
+          .maybeSingle(),
+        // Pozycja zestawu to sprzęt albo przewód (`cable_id`) — kolejność jak w CRM (`order_index`).
+        supabase.from('equipment_kit_items')
+          .select('id, quantity, notes, order_index, equipment_items ( name, model, thumbnail_url ), cables ( name, length_meters, thumbnail_url )')
+          .eq('kit_id', kitId)
+          .order('order_index', { ascending: true }),
+      ]);
+      if (kitError) throw kitError;
+      if (itemsError) throw itemsError;
+      if (!data) {
+        setKit(null);
+        setError('Nie znaleziono zestawu');
+        return;
+      }
+      const row = data as unknown as {
+        id: string; name: string | null; description: string | null; thumbnail_url: string | null; is_active: boolean | null;
+        warehouse_categories: { name: string | null } | { name: string | null }[] | null;
+      };
+      const category = Array.isArray(row.warehouse_categories) ? row.warehouse_categories[0] : row.warehouse_categories;
+      type ItemRow = {
+        id: string;
+        quantity: number | null;
+        notes: string | null;
+        equipment_items: { name: string | null; model: string | null; thumbnail_url: string | null } | null;
+        cables: { name: string | null; length_meters: number | null; thumbnail_url: string | null } | null;
+      };
+      setKit({
+        id: row.id,
+        name: row.name || 'Zestaw',
+        description: row.description || '',
+        thumbnailUrl: row.thumbnail_url || null,
+        categoryName: category?.name || '',
+        active: row.is_active !== false,
+        items: ((rows ?? []) as unknown as ItemRow[]).map((item) => ({
+          id: item.id,
+          name: item.equipment_items?.name || item.cables?.name || 'Nieznany',
+          model: item.equipment_items
+            ? item.equipment_items.model || ''
+            : item.cables ? ['Przewód', item.cables.length_meters != null ? `${item.cables.length_meters} m` : ''].filter(Boolean).join(' · ') : '',
+          notes: item.notes || '',
+          quantity: item.quantity || 1,
+          thumbnailUrl: item.equipment_items?.thumbnail_url || item.cables?.thumbnail_url || null,
+        })),
+      });
+      setError(null);
+    } catch (cause) {
+      setError((cause as { message?: string })?.message || 'Nie udało się wczytać zestawu.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [kitId]);
+
+  useEffect(() => {
+    void load(false);
+  }, [load]);
+
+  if (loading && !kit) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color={colors.primary.gold} />
+      </View>
+    );
+  }
+
+  if (!kit) {
+    return (
+      <View style={styles.center}>
+        <Feather name="alert-circle" size={48} color={colors.text.tertiary} />
+        <Text style={styles.errorText}>{error || 'Nie znaleziono zestawu'}</Text>
+        <View style={styles.row}>
+          <TouchableOpacity style={styles.button} onPress={onBack}>
+            <Text style={styles.buttonText}>Wróć</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.button} onPress={() => void load(false)}>
+            <Text style={styles.buttonText}>Spróbuj ponownie</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  const open = (uri: string, title: string) => setViewer({ images: [{ uri, title }], index: 0 });
+
   return (
-    <View style={styles.infoRow}>
-      <Feather name={icon as any} size={14} color={colors.text.tertiary} />
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={[styles.infoValue, highlight && styles.infoValueHighlight]} numberOfLines={2}>
-        {value}
-      </Text>
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={onBack} style={styles.headerBack} accessibilityLabel="Wróć">
+          <Feather name="arrow-left" size={22} color={colors.text.primary} />
+        </TouchableOpacity>
+        <View style={styles.headerInfo}>
+          <Text style={styles.headerTitle} numberOfLines={2}>{kit.name}</Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>Zestaw</Text>
+          {!kit.active ? <Text style={styles.inactive}>NIEAKTYWNY</Text> : null}
+        </View>
+      </View>
+      <ScrollView
+        style={styles.flex}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary.gold} />}
+      >
+        {kit.thumbnailUrl ? (
+          <TouchableOpacity style={styles.hero} onPress={() => open(kit.thumbnailUrl!, kit.name)} accessibilityLabel="Powiększ zdjęcie">
+            <Image source={{ uri: kit.thumbnailUrl }} style={styles.heroImage} resizeMode="contain" />
+            <View style={styles.zoomHint}>
+              <Feather name="maximize-2" size={13} color="#ffffff" />
+              <Text style={styles.zoomHintText}>Powiększ</Text>
+            </View>
+          </TouchableOpacity>
+        ) : null}
+        <Section title="Informacje">
+          <View style={styles.infoGrid}>
+            <InfoRow icon="folder" label="Kategoria" value={kit.categoryName} />
+            <InfoRow icon="layers" label="Pozycje" value={`${kit.items.length}`} />
+          </View>
+        </Section>
+        {kit.description ? (
+          <Section title="Opis">
+            <Text style={styles.bodyText}>{kit.description}</Text>
+          </Section>
+        ) : null}
+        <Section title="Składniki zestawu">
+          {kit.items.length === 0 ? <Text style={styles.muted}>Zestaw nie ma jeszcze pozycji.</Text> : null}
+          {kit.items.map((item) => (
+            <View key={item.id} style={styles.kitRow}>
+              <TouchableOpacity
+                onPress={item.thumbnailUrl ? () => open(item.thumbnailUrl!, item.name) : undefined}
+                disabled={!item.thumbnailUrl}
+                accessibilityLabel="Powiększ zdjęcie"
+              >
+                {item.thumbnailUrl ? (
+                  <Image source={{ uri: item.thumbnailUrl }} style={styles.kitThumb} />
+                ) : (
+                  <View style={[styles.kitThumb, styles.thumbEmpty]}>
+                    <Feather name="package" size={16} color={colors.text.tertiary} />
+                  </View>
+                )}
+              </TouchableOpacity>
+              <View style={styles.flex}>
+                <Text style={styles.kitName}>{item.name}</Text>
+                {item.model ? <Text style={styles.muted}>{item.model}</Text> : null}
+                {item.notes ? <Text style={styles.muted}>{item.notes}</Text> : null}
+              </View>
+              <Text style={styles.kitQuantity}>×{item.quantity}</Text>
+            </View>
+          ))}
+        </Section>
+        <View style={styles.bottom} />
+      </ScrollView>
+      <ImageGalleryViewer
+        images={viewer?.images ?? []}
+        index={viewer ? viewer.index : null}
+        onClose={() => setViewer(null)}
+      />
     </View>
   );
-}
-
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' });
-}
-
-function formatCurrency(value: number): string {
-  return `${value.toLocaleString('pl-PL', { minimumFractionDigits: 2 })} zł`;
-}
-
-function formatDimensions(dims: { width?: number; height?: number; depth?: number; length?: number }): string {
-  const parts: string[] = [];
-  if (dims.length) parts.push(`${dims.length}`);
-  if (dims.width) parts.push(`${dims.width}`);
-  if (dims.height) parts.push(`${dims.height}`);
-  if (dims.depth) parts.push(`${dims.depth}`);
-  return parts.join(' x ') + ' cm';
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background.primary,
+  container: { flex: 1, backgroundColor: colors.background.primary },
+  flex: { flex: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  center: {
+    flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background.primary, gap: spacing.md,
+    padding: spacing.lg,
   },
-  loadingContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.background.primary,
-    gap: spacing.md,
-  },
-  errorText: {
-    fontSize: 15,
-    color: colors.text.secondary,
-  },
-  backBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: colors.background.secondary,
-    borderRadius: 8,
-    marginTop: spacing.sm,
-  },
-  backBtnText: {
-    color: colors.primary.gold,
-    fontWeight: '600',
-    fontSize: 14,
-  },
+  errorText: { fontSize: 15, color: colors.text.secondary, textAlign: 'center' },
+  button: { paddingHorizontal: 16, paddingVertical: 8, backgroundColor: colors.background.secondary, borderRadius: 8 },
+  buttonText: { color: colors.primary.gold, fontWeight: '600', fontSize: 14 },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    backgroundColor: colors.background.secondary,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.default,
+    flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: spacing.md, paddingVertical: 12,
+    backgroundColor: colors.background.secondary, borderBottomWidth: 1, borderBottomColor: colors.border.default,
   },
-  headerBack: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
+  headerBack: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  headerThumb: { width: 44, height: 44, borderRadius: borderRadius.md, backgroundColor: colors.background.tertiary },
+  thumbEmpty: { alignItems: 'center', justifyContent: 'center' },
+  headerInfo: { flex: 1 },
+  headerTitle: { fontFamily: 'MBFAtom', textTransform: 'uppercase', fontSize: 16, fontWeight: '400', color: colors.text.primary },
+  headerSubtitle: { fontSize: 12, color: colors.text.secondary, marginTop: 1 },
+  inactive: { fontSize: 10, fontWeight: '700', color: colors.text.tertiary, marginTop: 2 },
+  availBadge: { backgroundColor: colors.status.success + '20', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10 },
+  availBadgeText: { fontSize: 12, fontWeight: '700', color: colors.status.success },
+  tabBar: { borderBottomWidth: 1, borderBottomColor: colors.border.default, backgroundColor: colors.background.secondary },
+  tabs: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  bottom: { height: 40 },
+  hero: { alignItems: 'center', paddingVertical: spacing.md, backgroundColor: colors.background.secondary },
+  heroImage: { width: '90%', height: 240, borderRadius: borderRadius.lg },
+  zoomHint: {
+    position: 'absolute', right: spacing.md, bottom: spacing.md, flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: borderRadius.md, backgroundColor: 'rgba(0,0,0,0.55)',
   },
-  headerInfo: {
-    flex: 1,
-  },
-  headerTitle: {
-    fontFamily: 'MBFAtom',
-    textTransform: 'uppercase',
-    fontSize: 16,
-    fontWeight: '400',
-    color: colors.text.primary,
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    color: colors.text.secondary,
-    marginTop: 1,
-  },
-  availBadge: {
-    backgroundColor: colors.status.success + '20',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  availBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.status.success,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  imageSection: {
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    backgroundColor: colors.background.secondary,
-  },
-  mainImage: {
-    width: 200,
-    height: 200,
-    borderRadius: 12,
-    backgroundColor: colors.background.tertiary,
-  },
-  section: {
-    padding: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.default,
-  },
-  sectionTitle: {
-    fontFamily: 'MBFAtom',
-    fontSize: 13,
-    fontWeight: '400',
-    color: colors.primary.gold,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 10,
-  },
-  infoGrid: {
-    gap: 8,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  infoLabel: {
-    fontSize: 12,
-    color: colors.text.tertiary,
-    width: 100,
-  },
-  infoValue: {
-    flex: 1,
-    fontSize: 13,
-    color: colors.text.primary,
-    fontWeight: '500',
-  },
-  infoValueHighlight: {
-    color: colors.status.success,
-  },
-  preCheckBox: {
-    padding: spacing.md,
-    borderRadius: 10,
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
-    gap: 6,
-  },
-  preCheckHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  preCheckTitle: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.text.primary,
-  },
-  preCheckText: {
-    fontSize: 13,
-    color: colors.text.primary,
-    lineHeight: 20,
-  },
-  preCheckHint: {
-    fontSize: 12,
-    color: colors.text.secondary,
-  },
-  descriptionText: {
-    fontSize: 13,
-    color: colors.text.secondary,
-    lineHeight: 20,
-  },
-  unitRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.default,
-    gap: 10,
-  },
-  unitStatusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  unitInfo: {
-    flex: 1,
-  },
-  unitId: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.text.primary,
-  },
-  unitStatus: {
-    fontSize: 11,
-    color: colors.text.tertiary,
-    marginTop: 1,
-  },
-  unitCondition: {
-    fontSize: 11,
-    color: colors.text.secondary,
-    backgroundColor: colors.background.tertiary,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  kitItemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    gap: 8,
-  },
-  kitItemName: {
-    flex: 1,
-    fontSize: 13,
-    color: colors.text.primary,
-  },
-  kitItemQty: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.primary.gold,
-  },
-  galleryImage: {
-    width: 120,
-    height: 90,
-    borderRadius: 8,
-    marginRight: 8,
-    backgroundColor: colors.background.tertiary,
-  },
-  manualLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: spacing.md,
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.default,
-  },
-  manualLinkText: {
-    fontSize: 14,
-    color: colors.primary.gold,
-    fontWeight: '600',
-  },
+  zoomHintText: { color: '#ffffff', fontSize: 11 },
+  infoGrid: { gap: 8 },
+  bodyText: { fontSize: 13, color: colors.text.secondary, lineHeight: 20 },
+  muted: { fontSize: 12, color: colors.text.tertiary },
+  kitRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 6 },
+  kitThumb: { width: 40, height: 40, borderRadius: borderRadius.md, backgroundColor: colors.background.tertiary },
+  kitName: { fontSize: 13, color: colors.text.primary, fontWeight: '500' },
+  kitQuantity: { fontSize: 14, fontWeight: '600', color: colors.primary.gold },
 });

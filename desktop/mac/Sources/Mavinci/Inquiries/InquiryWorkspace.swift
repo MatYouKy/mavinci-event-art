@@ -661,7 +661,7 @@ private enum InquiryAfterClient { case offer, convert }
             }
             Spacer()
             if data.permissions.canManage {
-                Menu {
+                MoreMenu {
                     Button("Otwórz", systemImage: "doc.text") { state.open(.offers, id: offer.id) }
                     Button("Duplikuj", systemImage: "plus.square.on.square") {
                         Task { _ = await run("workspaceDuplicate", ["offerId": .string(offer.id)], pending: "Kopiowanie oferty…", success: "Utworzono kopię oferty") }
@@ -670,7 +670,7 @@ private enum InquiryAfterClient { case offer, convert }
                         Button("Zapisz akceptację klienta…", systemImage: "checkmark.circle") { sheet = .accept(offer) }
                             .disabled(data.inquiry.acceptedOfferId != nil)
                     }
-                } label: { Image(systemName: "ellipsis.circle") }
+                }
                     .menuStyle(.borderlessButton).fixedSize()
             }
         }

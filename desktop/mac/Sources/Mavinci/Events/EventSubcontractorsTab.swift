@@ -214,7 +214,7 @@ enum SubcontractorLabels {
                 EventDotLabel(label: SubcontractorLabels.status(task.paymentStatus), color: SubcontractorLabels.color(task.paymentStatus))
             }.width(min: 80, ideal: 110)
             TableColumn("") { (task: SubcontractorsTabData.Order) in
-                Menu { orderMenu(task) } label: { Image(systemName: "ellipsis") }
+                MoreMenu { orderMenu(task) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Czynności")
             }.width(30)
         }
@@ -334,7 +334,7 @@ enum SubcontractorLabels {
                 Text(SubcontractorLabels.amount(contract.totalValue) + " zł").monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
             }.width(min: 80, ideal: 120)
             TableColumn("") { (contract: SubcontractorsTabData.Contract) in
-                Menu { contractMenu(contract) } label: { Image(systemName: "ellipsis") }
+                MoreMenu { contractMenu(contract) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Czynności")
             }.width(30)
         }

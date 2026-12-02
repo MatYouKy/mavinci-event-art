@@ -18,6 +18,20 @@ import { Feather } from '@expo/vector-icons';
 import EmployeeAvatar from '../../EmployeeAvatar';
 import { supabase } from '../../../lib/supabase';
 import { withOpacity } from '../../../lib/scheduleTimeline';
+import {
+  busyLabel,
+  contextEventName,
+  contextRange,
+  laneBars,
+  laneMeta,
+  personIssues,
+  scheduleRangeText,
+  vehicleBusyLabel,
+  vehicleIssues,
+  type ScheduleContext,
+  type ScheduleContextEvent,
+  type ScheduleIssue,
+} from '../../../lib/scheduleContext';
 import { useContentWidth, useTabletLayout } from '../../../hooks/useTabletLayout';
 import { colors, spacing } from '../../../theme';
 import type { Phase, TimelineData } from './TimelineTab';
@@ -35,6 +49,10 @@ import type { Phase, TimelineData } from './TimelineTab';
  *   (przyciąganie jak w CRM: 1 h / 15 min / 5 min), zmiany robocze → „Zapisz zmiany” / „Odrzuć” (zapis `event_phases`
  *   jak w CRM, RLS). W trybie edycji oś nie przewija się palcem — powiększenie „Całość” pokazuje cały harmonogram.
  * Kolumna nazw zasobów po lewej zostaje na miejscu przy przewijaniu osi.
+ * Kontekst dnia (`get_event_schedule_context`, jak CRM i Mac): „Inne eventy tego dnia” — tory pod fazami z fazami innych
+ * eventów ze wspólnymi ludźmi, autami albo miejscem (półprzezroczyste, tylko do odczytu; dotknięcie otwiera event, gdy jest
+ * dostęp; bez dostępu — „Zajęte”), a w wierszach osób i aut ich zajęcia poza eventem (wyblakłe paski, przerywane — w zespole
+ * bez godzin w fazach), kolizje (czerwone) i za mało czasu na przejazd (pomarańczowe).
  */
 
 type Zoom = 'all' | 'hours' | 'quarter';
@@ -63,6 +81,9 @@ const PHASE_BAR = 60;
 const PHASE_GAP = 6;
 const PHASE_PAD = 10;
 const SECTION = 30;
+const LANE = 44;
+/** Zajęcia poza eventem: inne eventy, spotkania, nieobecności (jak CRM). */
+const GHOST = { event: '#94a3b8', meeting: '#a78bfa', absence: '#f59e0b' } as const;
 const HANDLE = 22;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -211,6 +232,8 @@ function DragArea({
 type ResourceBar = { id: string; phase: Phase | null; start: number; end: number; status?: string; quantity?: number; note?: string | null };
 type ResourceRow = {
   id: string;
+  /** Pracownik (`employees.id`) albo auto z floty (`vehicles.id`) — do kontekstu dnia. */
+  refId: string | null;
   kind: 'employee' | 'vehicle' | 'equipment';
   name: string;
   sublabel: string | null;
@@ -230,6 +253,8 @@ export default function PhaseTimelineBoard({
   onEditPhase,
   onDeletePhase,
   onPhaseResources,
+  context = null,
+  onOpenEvent,
 }: {
   data: TimelineData;
   /** Fazy po filtrze „Moje fazy”. */
@@ -245,6 +270,10 @@ export default function PhaseTimelineBoard({
   onDeletePhase?: (phase: Phase) => void;
   /** „Osoby i auta” w panelu fazy — przypisania osób i aut, godziny pracy (osoby z edycją eventu). */
   onPhaseResources?: (phase: Phase) => void;
+  /** Kontekst dnia (inne eventy tego dnia, zajęcia ludzi i aut poza eventem); null — wyłączony. */
+  context?: ScheduleContext | null;
+  /** Otwarcie innego eventu (tor albo pasek zajęcia). */
+  onOpenEvent?: (eventId: string) => void;
 }) {
   const contentWidth = useContentWidth();
   const { tablet } = useTabletLayout();
@@ -308,10 +337,12 @@ export default function PhaseTimelineBoard({
     for (const vehicle of data.eventVehicles) for (const value of [vehicle.availableFrom, vehicle.availableUntil]) { const time = parse(value); if (time != null) times.push(time); }
     if (agenda?.start != null) times.push(agenda.start);
     if (agenda?.end != null) times.push(agenda.end);
+    const extra = context ? contextRange(context) : null;
+    if (times.length && extra) times.push(extra.start, extra.end);
     if (!times.length) return { start: Date.now(), end: Date.now() + HOUR_MS };
     return { start: Math.min(...times) - 15 * MINUTE_MS, end: Math.max(...times) + 15 * MINUTE_MS };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phases, data.vehicles, data.eventVehicles, data.agenda]);
+  }, [phases, data.vehicles, data.eventVehicles, data.agenda, context]);
 
   const available = Math.max(240, (viewport || contentWidth - labelWidth - spacing.md * 2) - 16);
   const hours = Math.max(1, (bounds.end - bounds.start) / HOUR_MS);
@@ -358,7 +389,7 @@ export default function PhaseTimelineBoard({
     const people = new Map<string, ResourceRow>();
     for (const member of data.team) {
       people.set(member.employeeId, {
-        id: `employee:${member.employeeId}`, kind: 'employee', name: member.name, sublabel: null,
+        id: `employee:${member.employeeId}`, refId: member.employeeId, kind: 'employee', name: member.name, sublabel: null,
         avatarUrl: member.avatarUrl, avatarMetadata: member.avatarMetadata, mine: member.employeeId === currentEmployeeId, bars: [],
       });
     }
@@ -367,7 +398,7 @@ export default function PhaseTimelineBoard({
       let row = people.get(person.employeeId);
       if (!row) {
         row = {
-          id: `employee:${person.employeeId}`, kind: 'employee', name: person.name, sublabel: null,
+          id: `employee:${person.employeeId}`, refId: person.employeeId, kind: 'employee', name: person.name, sublabel: null,
           avatarUrl: person.avatarUrl, avatarMetadata: person.avatarMetadata, mine: person.employeeId === currentEmployeeId, bars: [],
         };
         people.set(person.employeeId, row);
@@ -382,7 +413,7 @@ export default function PhaseTimelineBoard({
       const phase = phaseById.get(vehicle.phaseId);
       let row = vehicles.get(key);
       if (!row) {
-        row = { id: `vehicle:${key}`, kind: 'vehicle', name: vehicle.name, sublabel: null, mine: false, bars: [] };
+        row = { id: `vehicle:${key}`, refId: vehicle.vehicleId, kind: 'vehicle', name: vehicle.name, sublabel: null, mine: false, bars: [] };
         vehicles.set(key, row);
       }
       if (vehicle.driver && !(row.sublabel || '').includes(vehicle.driver)) row.sublabel = row.sublabel ? `${row.sublabel}, ${vehicle.driver}` : `Kierowca: ${vehicle.driver}`;
@@ -405,7 +436,7 @@ export default function PhaseTimelineBoard({
       const end = parse(vehicle.availableUntil);
       if (start == null || end == null || end <= start) continue;
       vehicleRows.push({
-        id: `event-vehicle:${vehicle.id}`, kind: 'vehicle', name: vehicle.name, sublabel: 'Dostępność z logistyki', mine: false,
+        id: `event-vehicle:${vehicle.id}`, refId: vehicle.vehicleId, kind: 'vehicle', name: vehicle.name, sublabel: 'Dostępność z logistyki', mine: false,
         bars: [{ id: `event-vehicle:${vehicle.id}`, phase: null, start, end }],
       });
     }
@@ -415,7 +446,7 @@ export default function PhaseTimelineBoard({
       if (!phase || !visible.has(phase.id)) continue;
       let row = equipment.get(item.itemKey);
       if (!row) {
-        row = { id: `equipment:${item.itemKey}`, kind: 'equipment', name: item.name, sublabel: null, mine: false, bars: [] };
+        row = { id: `equipment:${item.itemKey}`, refId: null, kind: 'equipment', name: item.name, sublabel: null, mine: false, bars: [] };
         equipment.set(item.itemKey, row);
       }
       row.bars.push({ id: item.id, phase, ...barTimes(phase, item.start, item.end), quantity: item.quantity });
@@ -616,9 +647,108 @@ export default function PhaseTimelineBoard({
     return result;
   };
 
-  const resourceLane = (row: ResourceRow) => (
+  // ── Kontekst dnia ───────────────────────────────────────────────────────────────────────────────────────────────
+  const contextLanes = context?.events ?? [];
+  const personName = (id: string) =>
+    data.team.find((member) => member.employeeId === id)?.name ?? data.people.find((person) => person.employeeId === id)?.name;
+  const vehicleName = (id: string) =>
+    data.eventVehicles.find((vehicle) => vehicle.vehicleId === id)?.name ?? data.vehicles.find((vehicle) => vehicle.vehicleId === id)?.name;
+  const spanX = (start: number, end: number) => {
+    if (end <= scale.start || start >= scale.end) return null;
+    const x = Math.max(0, xOf(scale, Math.max(start, scale.start)));
+    return { x, width: Math.max(6, Math.min(width - x, xOf(scale, Math.min(end, scale.end)) - x)) };
+  };
+
+  const laneLabel = (event: ScheduleContextEvent) => {
+    const meta = [event.samePlace ? 'To samo miejsce' : null, laneMeta(event, personName, vehicleName) || null].filter(Boolean).join(' · ');
+    return (
+      <TouchableOpacity key={event.id} disabled={!event.visible || !onOpenEvent} onPress={() => onOpenEvent?.(event.id)}
+        style={[styles.labelCell, { height: LANE }]} accessibilityRole={event.visible && onOpenEvent ? 'button' : 'text'}
+        accessibilityLabel={`${contextEventName(event)}${meta ? `, ${meta}` : ''}`}
+        accessibilityHint={event.visible && onOpenEvent ? 'Otwiera ten event' : undefined}>
+        <View style={[styles.laneDot, event.samePlace && styles.laneDotPlace]}>
+          <Feather name={event.samePlace ? 'map-pin' : 'layers'} size={12} color={event.samePlace ? colors.primary.gold : colors.text.tertiary} />
+        </View>
+        <View style={styles.flex}>
+          <Text style={[styles.laneName, !event.visible && styles.laneMuted]} numberOfLines={1}>{contextEventName(event)}</Text>
+          {meta ? <Text style={styles.labelSub} numberOfLines={1}>{meta}</Text> : null}
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const laneRow = (event: ScheduleContextEvent) => (
+    <View key={event.id} style={[styles.contextLane, { width, height: LANE }]}>
+      {gridLines(LANE)}
+      {laneBars(event).map((bar) => {
+        const place = spanX(bar.start, bar.end);
+        if (!place) return null;
+        const color = event.visible ? bar.color || GHOST.event : GHOST.event;
+        const label = `${event.visible ? bar.name || 'Termin eventu' : 'Zajęte'} · ${scheduleRangeText(bar.start, bar.end)}`;
+        return (
+          <TouchableOpacity key={bar.id} disabled={!event.visible || !onOpenEvent} onPress={() => onOpenEvent?.(event.id)}
+            style={[styles.ghostBar, {
+              left: place.x, width: place.width, top: 7, height: LANE - 14,
+              backgroundColor: event.visible ? withOpacity(color, 0.22) : 'rgba(255,255,255,0.07)',
+              borderColor: withOpacity(color, 0.6), borderStyle: event.phases.length ? 'solid' : 'dashed',
+            }]}
+            accessibilityRole={event.visible && onOpenEvent ? 'button' : 'text'}
+            accessibilityLabel={`${contextEventName(event)}: ${label}`}>
+            {place.width >= 40 ? <Text style={styles.ghostText} numberOfLines={1}>{label}</Text> : null}
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+
+  type RowGhost = { key: string; start: number; end: number; title: string; color: string; loose: boolean; masked: boolean; eventId: string | null };
+  const rowContext = (row: ResourceRow): { ghosts: RowGhost[]; issues: ScheduleIssue[] } => {
+    if (!context || !row.refId || row.kind === 'equipment') return { ghosts: [], issues: [] };
+    const refId = row.refId;
+    const own = row.bars.map((bar) => ({ start: bar.start, end: bar.end }));
+    if (row.kind === 'vehicle') {
+      return {
+        ghosts: context.vehicles.filter((item) => item.vehicleId === refId).map((item) => ({
+          key: item.key, start: item.start, end: item.end, title: vehicleBusyLabel(item, context).title, color: GHOST.event,
+          loose: item.kind === 'team', masked: !item.detailed, eventId: item.detailed ? item.eventId : null,
+        })),
+        issues: vehicleIssues(refId, own, context),
+      };
+    }
+    return {
+      ghosts: context.people.filter((item) => item.employeeId === refId).map((item) => {
+        const isEvent = item.kind === 'phase' || item.kind === 'team';
+        return {
+          key: item.key, start: item.start, end: item.end, title: busyLabel(item, context).title,
+          color: item.kind === 'meeting' ? GHOST.meeting : item.kind === 'absence' ? GHOST.absence : GHOST.event,
+          loose: item.kind === 'team', masked: isEvent && !item.detailed, eventId: isEvent && item.detailed ? item.eventId : null,
+        };
+      }),
+      issues: personIssues(refId, own, context),
+    };
+  };
+
+  const resourceLane = (row: ResourceRow) => {
+    const extra = rowContext(row);
+    return (
     <View key={row.id} style={[styles.resourceLane, { width, height: rowHeight }, row.mine && styles.resourceMine]}>
       {gridLines(rowHeight)}
+      {extra.ghosts.map((ghost) => {
+        const place = spanX(ghost.start, ghost.end);
+        if (!place) return null;
+        return (
+          <TouchableOpacity key={ghost.key} disabled={!ghost.eventId || !onOpenEvent} onPress={() => ghost.eventId && onOpenEvent?.(ghost.eventId)}
+            style={[styles.ghostBar, {
+              left: place.x, width: place.width, top: 3, height: rowHeight - 6,
+              backgroundColor: ghost.masked ? 'rgba(255,255,255,0.07)' : withOpacity(ghost.color, 0.16),
+              borderColor: withOpacity(ghost.color, 0.55), borderStyle: ghost.loose ? 'dashed' : 'solid',
+            }]}
+            accessibilityRole={ghost.eventId && onOpenEvent ? 'button' : 'text'}
+            accessibilityLabel={`${row.name}, poza tym eventem: ${ghost.title}, ${scheduleRangeText(ghost.start, ghost.end)}`}>
+            {place.width >= 40 ? <Text style={styles.ghostText} numberOfLines={1}>{ghost.title}</Text> : null}
+          </TouchableOpacity>
+        );
+      })}
       {row.kind === 'employee' && !row.bars.length ? (
         <View style={styles.noHours} pointerEvents="none">
           <Text style={styles.noHoursText}>Bez ustalonych godzin</Text>
@@ -656,8 +786,21 @@ export default function PhaseTimelineBoard({
           </TouchableOpacity>
         );
       })}
+      {extra.issues.map((issue) => {
+        const place = spanX(issue.start, issue.end);
+        if (!place) return null;
+        const travel = issue.kind === 'travel';
+        return (
+          <View key={issue.key} pointerEvents="none"
+            style={[styles.issueMark, { left: place.x, width: Math.max(3, place.width), height: rowHeight }, travel ? styles.issueTravel : styles.issueOverlap]}
+            accessibilityLabel={issue.message}>
+            {place.width >= 34 ? <Text style={[styles.issueBadge, travel ? styles.issueBadgeTravel : styles.issueBadgeOverlap]}>{travel ? `${issue.gapMinutes} min` : 'Kolizja'}</Text> : null}
+          </View>
+        );
+      })}
     </View>
-  );
+    );
+  };
 
   const resourceLabel = (row: ResourceRow) => (
     <View key={row.id} style={[styles.labelCell, { height: rowHeight }, row.mine && styles.resourceMine]}>
@@ -892,6 +1035,12 @@ export default function PhaseTimelineBoard({
                 <Text style={styles.sectionTitle}>FAZY GŁÓWNE</Text>
                 <Text style={styles.labelSub}>Dotknij fazy — szczegóły i zasoby</Text>
               </View>
+              {contextLanes.length ? (
+                <View style={[styles.sectionHeader, { height: SECTION }]}>
+                  <Text style={styles.sectionTitle} numberOfLines={1}>INNE EVENTY TEGO DNIA</Text>
+                </View>
+              ) : null}
+              {contextLanes.map(laneLabel)}
               <View style={[styles.sectionHeader, { height: SECTION }]}>
                 <Text style={styles.sectionTitle}>ZASOBY EVENTU</Text>
               </View>
@@ -906,6 +1055,12 @@ export default function PhaseTimelineBoard({
                   {gridLines(phaseLaneHeight)}
                   {shownPhases.map(phaseBar)}
                 </View>
+                {contextLanes.length ? (
+                  <View style={[styles.sectionDivider, { width, height: SECTION }]}>
+                    <Text style={styles.laneHint} numberOfLines={1}>Wspólni ludzie, auta albo to samo miejsce · tylko do odczytu</Text>
+                  </View>
+                ) : null}
+                {contextLanes.map(laneRow)}
                 <View style={[styles.sectionDivider, { width, height: SECTION }]}>
                   <View style={styles.dividerLine} />
                 </View>
@@ -1016,6 +1171,20 @@ const styles = StyleSheet.create({
   resourceBar: { position: 'absolute', top: 3, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 6, borderRadius: 6, borderWidth: 1, overflow: 'hidden' },
   resourceBarActive: { borderWidth: 2, zIndex: 2 },
   resourceText: { flexShrink: 1, color: colors.text.primary, fontSize: 11 },
+  contextLane: { borderBottomWidth: 1, borderBottomColor: colors.border.default, backgroundColor: 'rgba(255,255,255,0.015)' },
+  laneHint: { color: colors.text.tertiary, fontSize: 11, paddingLeft: 10 },
+  laneDot: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.06)' },
+  laneDotPlace: { backgroundColor: colors.primary.gold + '1f' },
+  laneName: { color: colors.text.secondary, fontSize: 12, fontWeight: '600' },
+  laneMuted: { color: colors.text.tertiary },
+  ghostBar: { position: 'absolute', justifyContent: 'center', paddingHorizontal: 6, borderRadius: 6, borderWidth: 1, opacity: 0.7, overflow: 'hidden' },
+  ghostText: { color: colors.text.secondary, fontSize: 11 },
+  issueMark: { position: 'absolute', top: 0, alignItems: 'center', borderLeftWidth: 2, borderRightWidth: 2 },
+  issueOverlap: { backgroundColor: 'rgba(239,68,68,0.22)', borderColor: '#ef4444' },
+  issueTravel: { backgroundColor: 'rgba(245,158,11,0.2)', borderColor: '#f59e0b' },
+  issueBadge: { marginTop: 2, paddingHorizontal: 4, borderRadius: 3, overflow: 'hidden', color: '#ffffff', fontSize: 9, fontWeight: '700' },
+  issueBadgeOverlap: { backgroundColor: '#ef4444' },
+  issueBadgeTravel: { backgroundColor: '#f59e0b' },
   noHours: { ...StyleSheet.absoluteFillObject, justifyContent: 'center', paddingLeft: 12 },
   noHoursText: { alignSelf: 'flex-start', color: colors.text.tertiary, fontSize: 11, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden' },
   empty: { color: colors.text.tertiary, fontSize: 12, padding: spacing.md },

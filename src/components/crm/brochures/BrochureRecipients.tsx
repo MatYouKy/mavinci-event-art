@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase/browser';
 import { type Recipient, type RecipientContext, validRecipientEmail } from './delivery';
+import { organizationLabel, organizationSearchOr } from '@/lib/CRM/organizations/organizationName';
 const field='w-full rounded-lg border border-white/5 bg-black/15 px-3 py-2 text-sm text-white focus:outline-none focus:bg-white/5';
 type SearchRow={id:string;name:string;email:string;organizations?:{id:string;name:string}[]};
 export default function BrochureRecipients({value,onChange,context,disabled}:{value:Recipient[];onChange:(v:Recipient[])=>void;context?:RecipientContext;disabled:boolean}) {
@@ -22,9 +23,9 @@ export default function BrochureRecipients({value,onChange,context,disabled}:{va
  useEffect(()=>{
   if(!context)return;let active=true;
   void (async()=>{
-   const {data,error}=await supabase.from(context.type==='organization'?'organizations':'contacts').select(context.type==='organization'?'id,name,email':'id,full_name,email').eq('id',context.id).maybeSingle();
+   const {data,error}=await supabase.from(context.type==='organization'?'organizations':'contacts').select(context.type==='organization'?'id,name,alias,email':'id,full_name,email').eq('id',context.id).maybeSingle();
    if(!active)return;if(error||!data){setError('Nie udało się wczytać odbiorcy.');return;}const row:any=data;
-   if(context.type==='organization')await chooseOrganization({id:row.id,name:row.name,email:row.email||''});
+   if(context.type==='organization')await chooseOrganization({id:row.id,name:organizationLabel(row),email:row.email||''});
    else {
     const {data:links}=await supabase.from('contact_organizations').select('organization_id').eq('contact_id',row.id).eq('is_current',true).limit(2);
     if(!active)return;
@@ -40,10 +41,10 @@ export default function BrochureRecipients({value,onChange,context,disabled}:{va
   let active=true;const timeout=setTimeout(()=>{void(async()=>{
    setLoading(true);setError('');const term=query.trim().replace(/[,%()"\\]/g,' ').slice(0,100);
    const {data,error}=mode==='organization'
-    ?await supabase.from('organizations').select('id,name,email').or(`name.ilike.%${term}%,email.ilike.%${term}%`).order('name').limit(15)
-    :await supabase.from('contacts').select('id,full_name,email,links:contact_organizations(is_current,organization:organizations(id,name))').or(`full_name.ilike.%${term}%,email.ilike.%${term}%`).order('full_name').limit(15);
+    ?await supabase.from('organizations').select('id,name,alias,email').or(organizationSearchOr(term,['email'])).order('name').limit(15)
+    :await supabase.from('contacts').select('id,full_name,email,links:contact_organizations(is_current,organization:organizations(id,name,alias))').or(`full_name.ilike.%${term}%,email.ilike.%${term}%`).order('full_name').limit(15);
    if(!active)return;setLoading(false);if(error){setError('Nie udało się wyszukać odbiorców.');return;}
-   setResults((data||[]).map((r:any)=>({id:r.id,name:r.name||r.full_name,email:r.email||'',organizations:(r.links||[]).filter((l:any)=>l.is_current).map((l:any)=>Array.isArray(l.organization)?l.organization[0]:l.organization).filter(Boolean)})));
+   setResults((data||[]).map((r:any)=>({id:r.id,name:r.full_name??organizationLabel(r),email:r.email||'',organizations:(r.links||[]).filter((l:any)=>l.is_current).map((l:any)=>Array.isArray(l.organization)?l.organization[0]:l.organization).filter(Boolean).map((o:any)=>({id:o.id,name:organizationLabel(o)}))})));
   })();},300);return()=>{active=false;clearTimeout(timeout);};
  },[query,mode]);
  return <fieldset disabled={disabled} className="space-y-3 disabled:opacity-60">

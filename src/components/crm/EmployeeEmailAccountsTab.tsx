@@ -1,11 +1,14 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { Mail, Plus, Trash2, Eye, EyeOff, CreditCard as Edit, CheckSquare, Square, X, Save, Upload, Image as ImageIcon } from 'lucide-react';
+import { Mail, Plus, Trash2, Eye, EyeOff, CreditCard as Edit, CheckSquare, Square, X, Save, Upload, Image as ImageIcon, Pencil } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { uploadImage } from '@/lib/storage';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
+import { useDialog } from '@/contexts/DialogContext';
+import { useSnackbar } from '@/contexts/SnackbarContext';
+import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 
 interface EmailAccount {
   id: string;
@@ -53,6 +56,11 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
     'work' | 'personal' | 'both' | 'none'
   >('work');
   const [showPersonalAccountModal, setShowPersonalAccountModal] = useState(false);
+  // Pracownik może mieć kilka kont osobistych (np. osobne skrzynki dla każdej firmy) — edytowane konto albo `null` (nowe).
+  const [editingPersonalAccountId, setEditingPersonalAccountId] = useState<string | null>(null);
+  const [personalAccountSaving, setPersonalAccountSaving] = useState(false);
+  const { showConfirm } = useDialog();
+  const { showSnackbar } = useSnackbar();
   const [personalAccountData, setPersonalAccountData] = useState({
     account_name: '',
     from_name: '',
@@ -330,6 +338,7 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
   };
 
   const openPersonalAccountModal = (existingAccount?: EmailAccount) => {
+    setEditingPersonalAccountId(existingAccount?.id ?? null);
     if (existingAccount) {
       setPersonalAccountData({
         account_name: existingAccount.account_name,
@@ -371,20 +380,39 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
 
   const savePersonalAccount = async () => {
     if (!isAdmin) {
-      alert('Tylko administrator może zarządzać kontami osobistymi');
+      showSnackbar('Tylko administrator może zarządzać kontami osobistymi', 'error');
       return;
     }
 
-    if (!personalAccountData.account_name || !personalAccountData.email_address) {
-      alert('Nazwa konta i adres email są wymagane');
+    if (!personalAccountData.account_name.trim() || !personalAccountData.email_address.trim()) {
+      showSnackbar('Nazwa konta i adres email są wymagane', 'error');
       return;
     }
 
+    if (personalAccountSaving) return;
+    setPersonalAccountSaving(true);
     try {
-      const existingAccount = personalAccounts.length > 0 ? personalAccounts[0] : null;
+      const existingAccount = editingPersonalAccountId
+        ? personalAccounts.find((account) => account.id === editingPersonalAccountId) ?? null
+        : null;
+      if (editingPersonalAccountId && !existingAccount) throw new Error('Nie znaleziono edytowanego konta — odśwież stronę.');
+
+      // Ten sam adres nie może być drugim aktywnym kontem w CRM (wiadomości pobierałyby się dwa razy).
+      const address = personalAccountData.email_address.trim();
+      const { data: sameAddress, error: sameError } = await supabase
+        .from('employee_email_accounts')
+        .select('id')
+        .eq('is_active', true)
+        .ilike('email_address', address.replace(/[\\%_]/g, (match) => `\\${match}`))
+        .limit(5);
+      if (sameError) throw sameError;
+      if ((sameAddress || []).some((row: { id: string }) => row.id !== existingAccount?.id)) {
+        throw new Error('To konto email jest już w CRM. Użyj innego adresu albo przypisz dostęp do istniejącego konta.');
+      }
 
       const accountPayload = {
         ...personalAccountData,
+        email_address: address,
         account_type: 'personal' as const,
         employee_id: employeeId,
         is_active: true,
@@ -397,19 +425,47 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
           .eq('id', existingAccount.id);
 
         if (error) throw error;
-        alert('✓ Konto osobiste zostało zaktualizowane.');
+        showSnackbar('Konto osobiste zostało zaktualizowane.', 'success');
       } else {
         const { error } = await supabase.from('employee_email_accounts').insert([accountPayload]);
 
         if (error) throw error;
-        alert('✓ Konto osobiste zostało utworzone.');
+        showSnackbar('Konto osobiste zostało dodane.', 'success');
       }
 
       setShowPersonalAccountModal(false);
+      setEditingPersonalAccountId(null);
       await fetchAccountsAndAssignments();
     } catch (err: any) {
       console.error('Error saving personal account:', err);
-      alert('Błąd podczas zapisywania konta: ' + (err?.message || JSON.stringify(err)));
+      showSnackbar('Błąd podczas zapisywania konta: ' + (err?.message || JSON.stringify(err)), 'error');
+    } finally {
+      setPersonalAccountSaving(false);
+    }
+  };
+
+  /** Odłączenie konta osobistego (jak w Ustawieniach → Konta email: konto nieaktywne, pobrane wiadomości zostają). */
+  const deactivatePersonalAccount = async (account: EmailAccount) => {
+    if (!isAdmin) return;
+    const confirmed = await showConfirm({
+      title: 'Odłącz konto osobiste',
+      message: `Odłączyć konto ${account.email_address}? Zniknie z Wiadomości pracownika i przestanie się synchronizować. Pobrane wiadomości zostają w CRM.`,
+      confirmText: 'Odłącz konto',
+    });
+    if (!confirmed) return;
+    try {
+      const { error } = await supabase
+        .from('employee_email_accounts')
+        .update({ is_active: false })
+        .eq('id', account.id)
+        .eq('account_type', 'personal')
+        .eq('employee_id', employeeId);
+      if (error) throw error;
+      showSnackbar('Konto zostało odłączone.', 'success');
+      await fetchAccountsAndAssignments();
+    } catch (err: any) {
+      console.error('Error deactivating personal account:', err);
+      showSnackbar('Błąd podczas odłączania konta: ' + (err?.message || JSON.stringify(err)), 'error');
     }
   };
 
@@ -687,11 +743,12 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
               </div>
               {isAdmin && (
                 <button
-                  onClick={() => openPersonalAccountModal(personalAccounts[0])}
+                  onClick={() => openPersonalAccountModal()}
                   className="flex items-center gap-2 rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-3 py-1.5 text-sm font-medium text-[#e5e4e2] hover:bg-[#1c1f33]"
+                  title="Kolejne konto osobiste, np. skrzynka w innej firmie"
                 >
-                  <Edit className="h-4 w-4" />
-                  {personalAccounts.length > 0 ? 'Edytuj' : 'Dodaj konto'}
+                  <Plus className="h-4 w-4" />
+                  Dodaj konto
                 </button>
               )}
             </div>
@@ -708,6 +765,29 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
                     isAdmin={false}
                     isPersonal={true}
                     isEditing={isEditing}
+                    actions={
+                      isAdmin ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openPersonalAccountModal(account)}
+                            className="flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/20 px-3 py-1.5 text-xs text-[#e5e4e2] hover:bg-[#1c1f33]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edytuj
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deactivatePersonalAccount(account)}
+                            className="flex items-center gap-1.5 rounded-lg border border-red-500/20 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
+                            title="Konto przestanie się synchronizować; pobrane wiadomości zostają"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Odłącz
+                          </button>
+                        </>
+                      ) : null
+                    }
                   />
                 ))}
               </div>
@@ -836,7 +916,8 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
             <span className="font-bold text-[#d3bb73]">•</span>
             <span>
               <strong>Konta osobiste:</strong> Przypisane automatycznie do właściciela, nie można
-              ich odebrać
+              ich odebrać. Pracownik może mieć kilka kont osobistych — np. osobne skrzynki w każdej firmie
+              („Dodaj konto”)
             </span>
           </li>
           <li className="flex gap-2">
@@ -870,13 +951,15 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
         </ul>
       </div>
 
+      <FullScreenLoader show={personalAccountSaving} title="Zapisywanie konta" description="Zapisuję konto osobiste…" />
+
       {/* Modal dodawania/edycji konta osobistego */}
       {showPersonalAccountModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#d3bb73]/20 bg-[#0f1119] shadow-xl">
             <div className="sticky top-0 flex items-center justify-between border-b border-[#d3bb73]/20 bg-[#0f1119] p-6">
               <h3 className="text-xl font-medium text-[#e5e4e2]">
-                {personalAccounts.length > 0 ? 'Edytuj konto osobiste' : 'Dodaj konto osobiste'}
+                {editingPersonalAccountId ? 'Edytuj konto osobiste' : 'Dodaj konto osobiste'}
               </h3>
               <button
                 onClick={() => setShowPersonalAccountModal(false)}
@@ -1178,10 +1261,11 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
               </button>
               <button
                 onClick={savePersonalAccount}
-                className="flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm font-medium text-[#1c1f33] hover:bg-[#d3bb73]/90"
+                disabled={personalAccountSaving}
+                className="flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm font-medium text-[#1c1f33] hover:bg-[#d3bb73]/90 disabled:opacity-60"
               >
                 <Save className="h-4 w-4" />
-                Zapisz
+                {personalAccountSaving ? 'Zapisywanie…' : 'Zapisz'}
               </button>
             </div>
           </div>
@@ -1198,6 +1282,7 @@ function AccountRow({
   isAdmin,
   isPersonal,
   isEditing,
+  actions,
 }: {
   account: EmailAccount;
   isAssigned: boolean;
@@ -1205,6 +1290,8 @@ function AccountRow({
   isAdmin: boolean;
   isPersonal: boolean;
   isEditing: boolean;
+  /** Czynności przy koncie osobistym (Edytuj, Odłącz — administrator). */
+  actions?: React.ReactNode;
 }) {
   const getAccountTypeLabel = (type: string) => {
     switch (type) {
@@ -1291,10 +1378,15 @@ function AccountRow({
             </label>
           </div>
         )}
-        {!isEditing && isPersonal && (
-          <span className="rounded-lg border border-blue-500/20 bg-blue-500/10 px-3 py-1.5 text-xs text-blue-400">
-            Właściciel
-          </span>
+        {isPersonal && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {actions}
+            {!isEditing && (
+              <span className="rounded-lg border border-blue-500/20 bg-blue-500/10 px-3 py-1.5 text-xs text-blue-400">
+                Właściciel
+              </span>
+            )}
+          </div>
         )}
       </div>
     </div>

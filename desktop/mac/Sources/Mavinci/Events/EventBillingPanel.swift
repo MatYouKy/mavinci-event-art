@@ -583,7 +583,7 @@ enum EventBillingText {
 
     private func actionsMenu(_ commission: EventBillingData.Commission) -> some View {
         let canEdit = editable(commission)
-        return Menu {
+        return MoreMenu {
             if commission.automatic {
                 if canEdit && commission.status != "cancelled" {
                     Button("Termin i notatka…", systemImage: "pencil") { sheet = .commission(commission) }
@@ -613,8 +613,6 @@ enum EventBillingText {
                     Button("Anuluj prowizję…", systemImage: "xmark.circle", role: .destructive) { cancellingManual = commission }
                 }
             }
-        } label: {
-            Image(systemName: "ellipsis.circle")
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help("Czynności prowizji")

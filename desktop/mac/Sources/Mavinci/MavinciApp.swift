@@ -42,7 +42,7 @@ import AppKit
             }
         }
         .defaultSize(width: 1280, height: 880)
-        // „+” na pasku okna i Mavinci → „Skanuj dokument…” (`Scanner/ScanWindow.swift`).
+        // Przycisk skanu na pasku okna i Mavinci → „Skanuj dokument…” (`Scanner/ScanWindow.swift`).
         WindowGroup("Skanuj dokument", id: FormWindowKind.scan.rawValue, for: UUID.self) { $id in
             WorkspaceScene(workspace: workspace) {
                 FormWindowHost(id: id).safeAreaInset(edge: .top, spacing: 0) { TestModeBanner() }
@@ -137,7 +137,7 @@ struct RootView: View {
     /// Dla paska upuszczania pod kartami (osobny widok AppKit w pasku tytułu — bez środowiska sceny).
     @Environment(\.openWindow) private var openWindow
     @State private var help = false
-    /// Przycisk „+” na pasku okna: „Skanuj dokument” i „Dokument spoza KSeF” — osobne okna (`FormWindows.swift`).
+    /// Przycisk skanu na pasku okna: „Skanuj dokument”, „Zdjęcie lub skan z iPhone'a” i „Dokument spoza KSeF” — osobne okna (`FormWindows.swift`).
     @State private var scanRequest: ScanRequest?
     @State private var externalRequest: ExternalDocumentRequest?
     var body: some View {
@@ -263,7 +263,7 @@ struct RootView: View {
                         SystemHealthView()
                             .environmentObject(state).environmentObject(nav).environment(\.crmTheme, state.theme).tint(state.theme.accent)
                     }
-                    // Mavinci → „Skanuj dokument…” i „+” → „Skanuj dokument…” — okno skanu z wyborem miejsca zapisu (CRM albo ten Mac).
+                    // Mavinci → „Skanuj dokument…” i przycisk skanu → „Skanuj dokument…” — okno skanu z wyborem miejsca zapisu (CRM albo ten Mac).
                     .onChange(of: nav.documentScanShown) { _, shown in
                         guard shown else { return }
                         nav.documentScanShown = false
@@ -280,7 +280,8 @@ struct RootView: View {
                     }
                     .toolbar {
                         ToolbarItemGroup(placement: .primaryAction) {
-                            // „+”: skan dokumentu (skaner, iPhone / iPad) zapisany w CRM albo na Macu; dokument spoza KSeF.
+                            // Skan i zdjęcie dokumentu (skaner, iPhone / iPad) zapisane w CRM albo na Macu; dokument spoza KSeF. Ikona skanu
+                            // (dokument w wizjerze) zamiast „+”: „+” na paskach dodaje rekordy w sekcjach, a tu chodzi o skan / zdjęcie.
                             Menu {
                                 Button { scanRequest = ScanRequest(scanner: true) } label: { Label("Skanuj dokument…", systemImage: "doc.viewfinder") }
                                 Button { scanRequest = ScanRequest(scanner: false) } label: { Label("Zdjęcie lub skan z iPhone'a…", systemImage: "iphone") }
@@ -289,11 +290,11 @@ struct RootView: View {
                                     Button { externalRequest = ExternalDocumentRequest() } label: { Label("Dokument spoza KSeF…", systemImage: "doc.badge.plus") }
                                 }
                             } label: {
-                                Label("Dodaj", systemImage: "plus")
+                                Label("Skanuj lub zrób zdjęcie", systemImage: "doc.viewfinder")
                             }
                             .menuIndicator(.hidden)
-                            .help("Skanuj dokument i zapisz go w CRM albo na Macu")
-                            .accessibilityLabel("Dodaj — skanuj dokument")
+                            .help("Skanuj dokument skanerem albo zrób zdjęcie iPhone'em i zapisz w CRM albo na Macu; dodaj dokument spoza KSeF")
+                            .accessibilityLabel("Skanuj lub zrób zdjęcie dokumentu")
                             if state.chat.available { ChatToolbarButton(store: state.chat, nav: nav) }
                             Button {
                                 withAnimation(.easeInOut(duration:0.18)){nav.notificationsVisible.toggle()}

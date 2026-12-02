@@ -843,7 +843,7 @@ struct UnitEditorRequest: Identifiable {
                 if !u.notes.isEmpty { Text("Notatki: \(u.notes)").font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
-            Menu {
+            MoreMenu {
                 if !hideEvents { Button("Historia zdarzeń", systemImage: "clock") { eventsFor = u } }
                 if editable {
                     Button("Edytuj", systemImage: "pencil") { unitEditor = UnitEditorRequest(unit: u) }
@@ -853,7 +853,7 @@ struct UnitEditorRequest: Identifiable {
                     Divider()
                     Button("Usuń", systemImage: "trash", role: .destructive) { removingUnits = [u.id] }
                 }
-            } label: { Image(systemName: "ellipsis") }
+            }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
         .padding(10)

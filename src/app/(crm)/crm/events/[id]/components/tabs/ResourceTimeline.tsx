@@ -18,6 +18,14 @@ import { useTimelineDrag } from './useTimelineDrag';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { roleLabels } from '../../helpers/roleLabels';
 import { generateTimeMarkers } from '@/lib/timeline';
+import {
+  busyLabel,
+  personIssues,
+  vehicleBusyLabel,
+  vehicleIssues,
+  type ScheduleContext,
+} from '@/lib/CRM/events/scheduleContext';
+import { ScheduleRowContext, type ScheduleRowItem } from './ScheduleContextParts';
 
 interface ResourceTimelineProps {
   eventId: string;
@@ -28,6 +36,8 @@ interface ResourceTimelineProps {
   employees: any[];
   vehicles: any[];
   equipment: any[];
+  /** Kontekst dnia: zajęcia ludzi i aut poza tym eventem (wyblakłe paski), kolizje i przejazdy; null — wyłączony. */
+  scheduleContext?: ScheduleContext | null;
 }
 
 type ResourceType = 'employee' | 'vehicle' | 'equipment';
@@ -418,6 +428,7 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
   employees,
   vehicles,
   equipment,
+  scheduleContext = null,
 }) => {
   const [rowHeight, setRowHeight] = useState<'compact' | 'normal' | 'expanded'>('compact');
   const [hoveredAssignment, setHoveredAssignment] = useState<string | null>(null);
@@ -1009,11 +1020,67 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
       // Wykryj nakładające się przypisania tylko dla pracowników
       const overlaps = isEmployee ? detectOverlaps(resource.assignments) : [];
 
+      // Kontekst dnia: zajęcia poza tym eventem, kolizje i za mało czasu na przejazd (z niezapisaną zmianą na osi).
+      const ownSpans = resource.assignments
+        .map((assignment) =>
+          editState && editState.assignmentId === assignment.id
+            ? { start: editState.newStart.getTime(), end: editState.newEnd.getTime() }
+            : { start: new Date(assignment.start_time).getTime(), end: new Date(assignment.end_time).getTime() },
+        )
+        .filter((span) => Number.isFinite(span.start) && Number.isFinite(span.end));
+      let contextItems: ScheduleRowItem[] = [];
+      let contextIssues: ReturnType<typeof personIssues> = [];
+      if (scheduleContext && isEmployee) {
+        contextItems = scheduleContext.people
+          .filter((item) => item.employeeId === resource.id)
+          .map((item): ScheduleRowItem => {
+            const label = busyLabel(item, scheduleContext);
+            return {
+              key: item.key,
+              start: item.start,
+              end: item.end,
+              title: label.title,
+              detail: label.detail,
+              kind: item.kind === 'meeting' ? 'meeting' : item.kind === 'absence' ? 'absence' : 'event',
+              loose: item.kind === 'team',
+              masked: (item.kind === 'phase' || item.kind === 'team') && !item.detailed,
+              eventId: item.kind === 'phase' || item.kind === 'team' ? item.eventId : null,
+            };
+          });
+        contextIssues = personIssues(resource.id, ownSpans, scheduleContext);
+      } else if (scheduleContext && resource.type === 'vehicle') {
+        contextItems = scheduleContext.vehicles
+          .filter((item) => item.vehicleId === resource.id)
+          .map((item): ScheduleRowItem => {
+            const label = vehicleBusyLabel(item, scheduleContext);
+            return {
+              key: item.key,
+              start: item.start,
+              end: item.end,
+              title: label.title,
+              detail: label.detail,
+              kind: 'event',
+              loose: item.kind === 'team',
+              masked: !item.detailed,
+              eventId: item.eventId,
+            };
+          });
+        contextIssues = vehicleIssues(resource.id, ownSpans, scheduleContext);
+      }
+
       return (
         <div key={resource.id} className="relative overflow-hidden border-b border-[#d3bb73]/10">
           <div ref={containerRef} className="relative" style={{ height: `${heightPx}px` }}>
+            {(contextItems.length > 0 || contextIssues.length > 0) && (
+              <ScheduleRowContext
+                items={contextItems}
+                issues={contextIssues}
+                timelineBounds={timelineBounds}
+                heightPx={heightPx}
+              />
+            )}
             {resource.assignments.length === 0 && isEmployee && (
-              <div className="absolute inset-y-0 left-4 flex items-center gap-2 text-[#e5e4e2]/55">
+              <div className="absolute inset-y-0 left-4 z-30 flex items-center gap-2 text-[#e5e4e2]/55">
                 <ResourceAvatar avatar_url={resource.avatar_url} name={resource.name} />
                 <span className="text-xs font-medium">{resource.name}</span>
                 <span className="rounded-full border border-[#d3bb73]/20 bg-[#1c1f33] px-2 py-0.5 text-[10px] text-[#d3bb73]/80">
@@ -1103,6 +1170,7 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
       getAssignmentPosition,
       editState,
       detectOverlaps,
+      scheduleContext,
     ],
   );
 

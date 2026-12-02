@@ -69,7 +69,7 @@ import UniformTypeIdentifiers
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if editable {
-                Menu {
+                MoreMenu {
                     Button("Edytuj", systemImage: "pencil") { editing = variant }
                     Button(variant.recommended ? "Usuń rekomendację" : "Rekomenduj", systemImage: "star") {
                         save(extras.variants.map { item in
@@ -82,7 +82,7 @@ import UniformTypeIdentifiers
                     Button("Przenieś niżej", systemImage: "arrow.down") { move(index, index + 1) }.disabled(index == extras.variants.count - 1)
                     Divider()
                     Button("Usuń z listy", systemImage: "trash", role: .destructive) { removing = variant }
-                } label: { Image(systemName: "ellipsis.circle") }
+                }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
         }

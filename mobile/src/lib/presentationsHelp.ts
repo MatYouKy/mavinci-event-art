@@ -65,17 +65,18 @@ export const PRESENTATIONS_HELP: HelpManual = {
     },
     {
       id: 'zdjecia',
-      title: 'Zdjęcia: baza zdjęć i albumy',
+      title: 'Zdjęcia: baza zdjęć, albumy i foldery',
       summary: 'Główna baza zdjęć to Materiały → marka → Zdjęcia. Karta trzyma odnośnik do zdjęcia, bez kopii pliku.',
       steps: [
         'Kliknij „Wybierz…” przy zdjęciu głównym albo w bloku zdjęć.',
-        'Baza zdjęć: wybierz z wszystkich zdjęć albo z albumu.',
-        '„Wgraj z dysku” albo przeciągnij pliki z Findera — trafią do Materiałów → Zdjęcia.',
+        'Baza zdjęć: wybierz z wszystkich zdjęć, z albumu albo z folderu Materiałów — drzewo pod albumami (marka, foldery, podfoldery) z liczbą zdjęć.',
+        '„Wgraj z dysku” albo przeciągnij pliki z Findera — trafią do oglądanego folderu Materiałów (gdy możesz w nim zmieniać), w innym razie do Materiałów → Zdjęcia.',
         'Produkty i Realizacje: wybierz z listy, potem zdjęcia produktu albo realizacji.',
         'Album utworzysz w Materiałach albo w oknie wyboru („+”) — przeciągaj na niego zdjęcia.',
       ],
       notes: [
         'Ten sam plik wgrany drugi raz nie tworzy duplikatu.',
+        'W folderze Materiałów wyszukiwanie obejmuje też jego podfoldery.',
         'Album to odnośniki: usunięcie z albumu nie usuwa pliku z Materiałów.',
         'Do pokazu serwer przygotowuje lekką wersję zdjęcia — iPad ładuje je szybko.',
       ],

@@ -484,7 +484,7 @@ export async function eventConfirmationPreview(ctx: NativeContext, eventId: stri
       ? s.from('contacts').select('full_name, first_name, last_name, email').eq('id', event.contact_person_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     event.organization_id
-      ? s.from('organizations').select('name, email').eq('id', event.organization_id).maybeSingle()
+      ? s.from('organizations').select('name, alias, email').eq('id', event.organization_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
   ]);
   if (contactResult.error || organizationResult.error) throw new Error('Nie udało się odczytać odbiorcy potwierdzenia.');
@@ -497,7 +497,7 @@ export async function eventConfirmationPreview(ctx: NativeContext, eventId: stri
     recipientEmail: contact?.email || organization?.email || null,
     recipientName: contact?.email
       ? contact.full_name || [contact.first_name, contact.last_name].filter(Boolean).join(' ')
-      : organization?.name || '',
+      : organization?.alias || organization?.name || '',
   };
 }
 

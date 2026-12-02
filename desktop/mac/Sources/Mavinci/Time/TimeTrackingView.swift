@@ -283,7 +283,7 @@ let workTimeRed = CrmTheme.rgb(0xf87171)
                         .buttonStyle(.borderless).help("Historia zmian")
                 }
                 if hasMenu {
-                    Menu { menu } label: { Image(systemName: "ellipsis") }
+                    MoreMenu { menu }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 }
             }

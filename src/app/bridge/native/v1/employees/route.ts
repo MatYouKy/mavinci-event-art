@@ -1,6 +1,14 @@
 import { can, nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import { employeeDetail, employeeSchedule, invalidateTeam, teamAccess, teamItems, teamState } from '@/lib/native/team';
 import { resetEmployeePassword } from '@/lib/employees/resetEmployeePassword.server';
+import {
+  compensationCompare,
+  employeeCompensation,
+  employeeContract,
+  employeeContracts,
+  saveCompensation,
+  saveEmployeePhoto,
+} from '@/lib/native/teamPersonnel';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,7 +17,8 @@ export const maxDuration = 60;
 /*
  * Zespół dla aplikacji na Maca — lista jak `/crm/employees`, karta jak `/crm/employees/[id]` (zapis profilu, nieobecności,
  * zmiana hasła, trwałe usuwanie, dodanie pracownika przez funkcję `create-employee`, dział i przełożony —
- * `set_employee_structure`). Tokenem pracownika — RLS jak w CRM.
+ * `set_employee_structure`, zdjęcie i kadry, „Umowy i rozliczenia” — wynagrodzenie i umowy, `teamPersonnel.ts`).
+ * Tokenem pracownika — RLS jak w CRM.
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -52,6 +61,19 @@ export async function GET(request: Request) {
       if (!access.canView && (ids.length !== 1 || ids[0] !== ctx.employee.id)) return failure('Nie masz uprawnień do planu pracowników', 403);
       return nativeJson(await employeeSchedule(ctx, ids, from, to));
     }
+    if (op === 'compensation') {
+      if (!uuid.test(id)) return failure('Nieprawidłowy pracownik.');
+      return nativeJson(await employeeCompensation(ctx, id, url.searchParams.get('hours')));
+    }
+    if (op === 'contracts') {
+      if (!uuid.test(id)) return failure('Nieprawidłowy pracownik.');
+      return nativeJson(await employeeContracts(ctx, id));
+    }
+    if (op === 'contract') {
+      const contract = url.searchParams.get('contract') || '';
+      if (!uuid.test(contract)) return failure('Nieprawidłowa umowa.');
+      return nativeJson(await employeeContract(ctx, contract));
+    }
     if (op === 'createOptions') {
       if (!access.canCreate) return failure('Nie masz uprawnień do dodawania pracowników', 403);
       const [levels, companies] = await Promise.all([
@@ -75,7 +97,8 @@ export async function POST(request: Request) {
   const access = teamAccess(ctx);
   let body: Record<string, any>;
   try {
-    body = await readJson(request, 256_000);
+    // Zdjęcie pracownika (base64, do 10 MB) — reszta operacji to małe formularze.
+    body = await readJson(request, 15_000_000);
   } catch {
     return failure('Nieprawidłowe dane.');
   }
@@ -121,6 +144,22 @@ export async function POST(request: Request) {
         invalidateTeam();
         return nativeJson({ ok: true });
       }
+
+      case 'photo': {
+        if (!uuid.test(id)) return failure('Nieprawidłowy pracownik.');
+        if (id !== me && !access.canManage) return failure('Nie masz uprawnień do zmiany zdjęcia tego pracownika.', 403);
+        const saved = await saveEmployeePhoto(ctx, id, body);
+        invalidateTeam();
+        return nativeJson(saved);
+      }
+
+      case 'compensationCompare':
+        if (!uuid.test(id)) return failure('Nieprawidłowy pracownik.');
+        return nativeJson(await compensationCompare(ctx, id, body));
+
+      case 'compensationSave':
+        if (!uuid.test(id)) return failure('Nieprawidłowy pracownik.');
+        return nativeJson(await saveCompensation(ctx, id, body));
 
       case 'structure': {
         // Dział i przełożony (docs/team-availability.md) — funkcja bazy sprawdza prawa i pętle w piramidzie.

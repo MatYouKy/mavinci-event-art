@@ -25,6 +25,7 @@ import {
   X,
   TrendingUp,
   Loader2,
+  FileText,
 } from 'lucide-react';
 
 import { useVehicleDetail } from '@/app/(crm)/crm/fleet/hooks/useVehicleDetail';
@@ -37,6 +38,7 @@ import AddMaintenanceModal from '@/components/crm/AddMaintenanceModal';
 import AddInsuranceModal from '@/components/crm/AddInsuranceModal';
 import AddFuelEntryModal from '@/components/crm/AddFuelEntryModal';
 import VehicleGallery from '@/components/crm/VehicleGallery';
+import VehicleDocumentsPanel from '@/components/crm/VehicleDocumentsPanel';
 import VehicleAttributesPanel from '@/components/crm/VehicleAttributesPanel';
 import VehicleLicenseRequirementsPanel from '@/components/crm/VehicleLicenseRequirementsPanel';
 import VehicleSingleTimeline from '@/components/crm/VehicleSingleTimeline';
@@ -267,7 +269,7 @@ export default function VehicleDetailPage() {
   ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'fuel' | 'maintenance' | 'insurance' | 'gallery' | 'history' | 'timeline'
+    'overview' | 'fuel' | 'maintenance' | 'insurance' | 'documents' | 'gallery' | 'history' | 'timeline'
   >('overview');
 
   const [showMaintenanceModal, setShowMaintenanceModal] = useState(false);
@@ -647,6 +649,7 @@ export default function VehicleDetailPage() {
               : []),
             { id: 'maintenance', label: 'Serwis i naprawy', icon: Wrench },
             { id: 'insurance', label: 'Ubezpieczenia', icon: Shield },
+            { id: 'documents', label: 'Dokumenty', icon: FileText },
             { id: 'history', label: 'Historia użytkowania', icon: Clock },
             { id: 'gallery', label: 'Galeria', icon: ImageIcon },
           ].map((tab) => (
@@ -1199,6 +1202,8 @@ export default function VehicleDetailPage() {
             <VehicleSingleTimeline vehicleId={vehicleId} />
           </div>
         )}
+
+        {activeTab === 'documents' && <VehicleDocumentsPanel vehicleId={vehicleId} canManage={canManage} />}
 
         {activeTab === 'gallery' && (
           <div className="space-y-4">

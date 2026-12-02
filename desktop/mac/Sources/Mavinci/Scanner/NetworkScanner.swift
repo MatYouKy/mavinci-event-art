@@ -341,17 +341,29 @@ enum NetworkScan {
     /// Błąd połączenia → komunikat dla użytkownika (przerwanie — `CancellationError`).
     static func failure(_ error: Error, host: String) -> Error {
         if error is CancellationError || error is ScanFailure { return error }
+        // macOS 15+ bez zgody na sieć lokalną: URLSession kończy się „brak internetu” ze ścieżką „Local network prohibited”.
+        if LocalNetworkAccess.denied(error) { return ScanFailure(message: localNetworkMessage(host), localNetworkDenied: true) }
         if let url = error as? URLError {
             switch url.code {
             case .cancelled:
                 return CancellationError()
             case .timedOut, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed:
-                return ScanFailure(message: "Skaner \(host) nie odpowiada. Sprawdź, czy jest włączony i w tej samej sieci, oraz czy Mavinci ma dostęp do sieci lokalnej (Ustawienia systemowe → Prywatność i ochrona → Sieć lokalna).")
+                return ScanFailure(message: "Skaner \(host) nie odpowiada. Sprawdź, czy jest włączony i w tej samej sieci, oraz czy Mavinci ma dostęp do sieci lokalnej (Ustawienia systemowe → Prywatność i ochrona → Sieć lokalna).", unreachable: true)
             default:
                 break
             }
         }
         return ScanFailure(message: "Nie udało się połączyć ze skanerem \(host): \(error.localizedDescription)")
+    }
+
+    /// Skaner pod adresem nie odpowiada, a sieć lokalna działa (inny skaner w sieci odpowiedział) — zły adres albo skaner wyłączony.
+    static func silentMessage(_ host: String) -> String {
+        "Skaner \(host) nie odpowiada. Sprawdź adres IP skanera i czy jest włączony — skanery w sieci działają, więc to nie blokada macOS."
+    }
+
+    /// Komunikat, gdy macOS blokuje Mavinci połączenia w sieci lokalnej.
+    static func localNetworkMessage(_ host: String) -> String {
+        "macOS nie pozwala Mavinci łączyć się z urządzeniami w sieci lokalnej, więc skaner \(host) jest niedostępny. Włącz Mavinci w Ustawieniach systemowych → Prywatność i ochrona → Sieć lokalna (albo zezwól w oknie systemowym) i kliknij „Połącz”."
     }
 
     /// Pierwsza wartość elementu (z dowolnym prefiksem przestrzeni nazw) — jak `extractXmlValue` w module skanowania CRM.
@@ -382,7 +394,8 @@ enum NetworkScan {
 // MARK: Skanery AirScan ogłaszane w sieci
 
 /// Skanery AirScan / eSCL ogłaszane przez Bonjour (`_uscan._tcp`) → adres IPv4, port i ścieżka usługi (TXT `rs`). Stan tylko
-/// na własnej kolejce; znalezione usługi trafiają do `onFound` (okno skanera sprawdza je i dokłada do listy).
+/// na własnej kolejce; znalezione usługi trafiają do `onFound` (okno skanera sprawdza je i dokłada do listy), odmowa wyszukiwania
+/// przez macOS (brak zgody na sieć lokalną, `kDNSServiceErr_PolicyDenied`) — do `onDenied`.
 final class ScannerServiceFinder: @unchecked Sendable {
     struct Found: Sendable {
         let base: String
@@ -391,12 +404,17 @@ final class ScannerServiceFinder: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "pl.mavinci.scanner-finder")
     private let onFound: @Sendable (Found) -> Void
+    private let onDenied: @Sendable () -> Void
+    private let onAllowed: @Sendable () -> Void
     private var browser: NWBrowser?
     private var resolving: [String: NWConnection] = [:]
     private var seen: Set<String> = []
+    private var deniedReported = false
 
-    init(onFound: @escaping @Sendable (Found) -> Void) {
+    init(onFound: @escaping @Sendable (Found) -> Void, onDenied: @escaping @Sendable () -> Void = {}, onAllowed: @escaping @Sendable () -> Void = {}) {
         self.onFound = onFound
+        self.onDenied = onDenied
+        self.onAllowed = onAllowed
     }
 
     func start() {
@@ -404,6 +422,7 @@ final class ScannerServiceFinder: @unchecked Sendable {
             guard browser == nil else { return }
             let created = NWBrowser(for: .bonjourWithTXTRecord(type: "_uscan._tcp", domain: nil), using: NWParameters())
             created.browseResultsChangedHandler = { [weak self] _, changes in self?.handle(changes) }
+            created.stateUpdateHandler = { [weak self] state in self?.browserChanged(state) }
             browser = created
             created.start(queue: queue)
         }
@@ -416,6 +435,25 @@ final class ScannerServiceFinder: @unchecked Sendable {
             for connection in resolving.values { connection.cancel() }
             resolving = [:]
         }
+    }
+
+    /// `kDNSServiceErr_PolicyDenied` (-65570) — macOS nie pozwala Mavinci wyszukiwać urządzeń w sieci lokalnej; wyszukiwanie
+    /// gotowe po takiej odmowie — zgoda już jest (`onAllowed`).
+    private func browserChanged(_ state: NWBrowser.State) {
+        var error: NWError?
+        switch state {
+        case .waiting(let reason): error = reason
+        case .failed(let reason): error = reason
+        case .ready:
+            if deniedReported {
+                deniedReported = false
+                onAllowed()
+            }
+        default: break
+        }
+        guard let error, case .dns(let code) = error, code == -65570, !deniedReported else { return }
+        deniedReported = true
+        onDenied()
     }
 
     private func handle(_ changes: Set<NWBrowser.Result.Change>) {

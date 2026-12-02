@@ -321,9 +321,9 @@ struct ChatPreview: Identifiable {
                 }
             }
             Spacer()
-            Menu {
+            MoreMenu {
                 Button("Zaznacz wiadomości", systemImage: "checkmark.circle") { selecting = true }
-            } label: { Image(systemName: "ellipsis") }
+            }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .help("Więcej")
         }

@@ -29,6 +29,7 @@ import {
   VehicleHandoverModal,
   VehicleIssueModal,
 } from '../components/Fleet/FleetOperationModals';
+import VehicleDocumentsSection from '../components/Fleet/VehicleDocumentsSection';
 import { useAuth } from '../contexts/AuthContext';
 import { canManage, canView } from '../lib/permissions';
 import {
@@ -369,6 +370,14 @@ function VehicleDetailsModal({
                 />
               </View>
             )}
+
+            {/* Dokumenty pojazdu (dowód, polisy, przeglądy) — jak zakładka „Dokumenty” w CRM i na Macu. */}
+            <VehicleDocumentsSection
+              key={vehicle.id}
+              vehicleId={vehicle.id}
+              vehicleTitle={getVehicleTitle(vehicle)}
+              canManage={editable}
+            />
           </ScrollView>
 
           {canUseFleet && (

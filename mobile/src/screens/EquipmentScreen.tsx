@@ -9,11 +9,18 @@ import {
   RefreshControl,
   TextInput,
   Image,
-  ScrollView,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing } from '../theme';
 import { supabase } from '../lib/supabase';
+import SidePanel, { PanelIcon, PanelRow, PanelSection } from '../components/SidePanel';
+
+/*
+ * Lista sprzętu z magazynu. Filtry jak panel po lewej w Magazynie na Macu: przycisk obok wyszukiwarki otwiera panel
+ * (`SidePanel`) — Wszystko / Tylko sprzęt / Tylko zestawy, drzewo kategorii z liczbą pozycji (kategoria obejmuje swoje
+ * podkategorie, puste pominięte, gałęzie zwijane) i „Bez kategorii”. Wybrany filtr widać nad listą (× — wyczyść).
+ * Zamiast poziomego paska kategorii, który po wczytaniu listy był ucinany.
+ */
 
 interface WarehouseCategory {
   id: string;
@@ -40,9 +47,18 @@ export interface EquipmentListItem {
 
 interface Props {
   onItemPress?: (item: EquipmentListItem) => void;
+  /** Zmiana — ciche odświeżenie listy (powrót z karty sprzętu, filtry i przewinięcie zostają). */
+  refreshKey?: number;
 }
 
-const ICON_MAP: Record<string, string> = {
+/** Zakres listy jak na Macu: wszystko, tylko sprzęt, tylko zestawy, bez kategorii albo kategoria z podkategoriami. */
+type Scope = 'all' | 'equipment' | 'kits' | 'none' | `cat:${string}`;
+
+type CategoryNode = { category: WarehouseCategory; depth: number; count: number; children: CategoryNode[] };
+
+type FeatherName = React.ComponentProps<typeof Feather>['name'];
+
+const ICON_MAP: Record<string, FeatherName> = {
   'volume-2': 'volume-2',
   lightbulb: 'sun',
   video: 'video',
@@ -53,25 +69,79 @@ const ICON_MAP: Record<string, string> = {
   warehouse: 'home',
 };
 
-export default function EquipmentScreen({ onItemPress }: Props) {
+/** „1 element”, „2 elementy”, „5 elementów”, „22 elementy”. */
+export function elementsLabel(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (count === 1) return '1 element';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} elementy`;
+  return `${count} elementów`;
+}
+
+/** Drzewo kategorii z liczbą pozycji (łącznie z podkategoriami); puste gałęzie pominięte (poza wybraną). */
+export function buildCategoryTree(categories: WarehouseCategory[], items: Pick<EquipmentListItem, 'warehouse_category_id'>[], keep: string | null): CategoryNode[] {
+  const known = new Set(categories.map((category) => category.id));
+  const direct = new Map<string, number>();
+  items.forEach((item) => {
+    if (item.warehouse_category_id) direct.set(item.warehouse_category_id, (direct.get(item.warehouse_category_id) || 0) + 1);
+  });
+  const children = new Map<string, WarehouseCategory[]>();
+  categories.forEach((category) => {
+    const parent = category.parent_id && known.has(category.parent_id) && category.parent_id !== category.id ? category.parent_id : '';
+    children.set(parent, [...(children.get(parent) || []), category]);
+  });
+  const build = (category: WarehouseCategory, depth: number, seen: Set<string>): CategoryNode | null => {
+    if (seen.has(category.id) || depth > 12) return null;
+    const path = new Set(seen).add(category.id);
+    const nested = (children.get(category.id) || [])
+      .map((child) => build(child, depth + 1, path))
+      .filter((node): node is CategoryNode => node !== null);
+    const count = (direct.get(category.id) || 0) + nested.reduce((sum, node) => sum + node.count, 0);
+    if (count === 0 && category.id !== keep && !nested.length) return null;
+    return { category, depth, count, children: nested };
+  };
+  return (children.get('') || [])
+    .map((category) => build(category, 0, new Set()))
+    .filter((node): node is CategoryNode => node !== null);
+}
+
+/** Kategoria z wszystkimi podkategoriami (dowolnej głębokości). */
+export function categoryBranch(categories: Pick<WarehouseCategory, 'id' | 'parent_id'>[], id: string): Set<string> {
+  const result = new Set([id]);
+  const queue = [id];
+  while (queue.length) {
+    const current = queue.pop() as string;
+    categories.forEach((category) => {
+      if (category.parent_id === current && !result.has(category.id)) {
+        result.add(category.id);
+        queue.push(category.id);
+      }
+    });
+  }
+  return result;
+}
+
+export default function EquipmentScreen({ onItemPress, refreshKey = 0 }: Props) {
   const [items, setItems] = useState<EquipmentListItem[]>([]);
   const [categories, setCategories] = useState<WarehouseCategory[]>([]);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [scope, setScope] = useState<Scope>('all');
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const fetchData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setIsLoading(true);
+  /** `load` — pierwsze wczytanie, `refresh` — pociągnięcie listy, `silent` — po powrocie z karty sprzętu. */
+  const fetchData = useCallback(async (mode: 'load' | 'refresh' | 'silent' = 'load') => {
+    if (mode === 'refresh') setRefreshing(true);
+    else if (mode === 'load') setIsLoading(true);
 
     try {
-      // Fetch all categories (for filter chips)
+      // Wszystkie aktywne kategorie (główne i podkategorie) — drzewo filtrów.
       const { data: catsData } = await supabase
         .from('warehouse_categories')
         .select('id, name, icon, color, level, parent_id')
         .eq('is_active', true)
-        .gte('level', 2)
         .order('order_index')
         .order('name');
 
@@ -159,14 +229,59 @@ export default function EquipmentScreen({ onItemPress }: Props) {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
+
+  useEffect(() => {
+    if (refreshKey > 0) void fetchData('silent');
+  }, [refreshKey, fetchData]);
+
+  const selectedCategoryId = scope.startsWith('cat:') ? scope.slice(4) : null;
+  const byId = useMemo(() => new Map(categories.map((category) => [category.id, category])), [categories]);
+
+  // Wybrana kategoria zniknęła (wyłączona w CRM) — wracamy do „Wszystko”.
+  useEffect(() => {
+    if (selectedCategoryId && categories.length && !byId.has(selectedCategoryId)) setScope('all');
+  }, [selectedCategoryId, categories.length, byId]);
+
+  const isUncategorized = useCallback(
+    (item: EquipmentListItem) => !item.warehouse_category_id || !byId.has(item.warehouse_category_id),
+    [byId],
+  );
+  const tree = useMemo(() => buildCategoryTree(categories, items, selectedCategoryId), [categories, items, selectedCategoryId]);
+  const counts = useMemo(() => ({
+    all: items.length,
+    equipment: items.filter((item) => !item.is_kit).length,
+    kits: items.filter((item) => item.is_kit).length,
+    none: items.filter(isUncategorized).length,
+  }), [items, isUncategorized]);
+
+  /** „Dźwięk › Głośniki” — ścieżka kategorii. */
+  const categoryPath = useCallback((id: string) => {
+    const names: string[] = [];
+    let current = byId.get(id);
+    for (let guard = 0; current && guard < 12; guard += 1) {
+      names.unshift(current.name);
+      current = current.parent_id ? byId.get(current.parent_id) : undefined;
+    }
+    return names.join(' › ');
+  }, [byId]);
+
+  const scopeLabel = scope === 'equipment' ? 'Tylko sprzęt'
+    : scope === 'kits' ? 'Tylko zestawy'
+      : scope === 'none' ? 'Bez kategorii'
+        : selectedCategoryId ? categoryPath(selectedCategoryId) || 'Kategoria' : 'Wszystko';
+  const scopeIcon: FeatherName = scope === 'equipment' ? 'package' : scope === 'kits' ? 'archive' : scope === 'none' ? 'help-circle' : 'folder';
 
   const filteredItems = useMemo(() => {
     let result = items;
 
-    if (selectedCategoryId) {
-      result = result.filter((i) => i.warehouse_category_id === selectedCategoryId);
+    if (scope === 'equipment') result = result.filter((i) => !i.is_kit);
+    else if (scope === 'kits') result = result.filter((i) => i.is_kit);
+    else if (scope === 'none') result = result.filter(isUncategorized);
+    else if (selectedCategoryId) {
+      const branch = categoryBranch(categories, selectedCategoryId);
+      result = result.filter((i) => !!i.warehouse_category_id && branch.has(i.warehouse_category_id));
     }
 
     if (searchQuery.trim()) {
@@ -180,29 +295,77 @@ export default function EquipmentScreen({ onItemPress }: Props) {
     }
 
     return result;
-  }, [items, selectedCategoryId, searchQuery]);
+  }, [items, scope, selectedCategoryId, categories, isUncategorized, searchQuery]);
+
+  const openPanel = () => {
+    // Gałąź wybranej kategorii rozwinięta.
+    if (selectedCategoryId) {
+      setExpanded((current) => {
+        const next = new Set(current);
+        let parent = byId.get(selectedCategoryId)?.parent_id;
+        for (let guard = 0; parent && guard < 12; guard += 1) {
+          next.add(parent);
+          parent = byId.get(parent)?.parent_id;
+        }
+        return next;
+      });
+    }
+    setPanelOpen(true);
+  };
+
+  const choose = (next: Scope) => {
+    setScope(next);
+    setPanelOpen(false);
+  };
+
+  const toggleBranch = (id: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const renderNode = (node: CategoryNode): React.ReactNode => {
+    const { category } = node;
+    const selected = selectedCategoryId === category.id;
+    const open = expanded.has(category.id);
+    const icon = (category.icon && ICON_MAP[category.icon]) || 'folder';
+    return (
+      <React.Fragment key={category.id}>
+        <PanelRow
+          leading={(
+            <View style={styles.categoryIcon}>
+              <Feather name={icon} size={node.depth ? 16 : 18} color={selected ? colors.primary.gold : category.color || colors.text.secondary} />
+            </View>
+          )}
+          label={category.name}
+          count={node.count}
+          selected={selected}
+          depth={node.depth}
+          onPress={() => choose(`cat:${category.id}`)}
+          accessibilityLabel={`${category.name}, pozycji: ${node.count}`}
+          trailing={node.children.length ? (
+            <TouchableOpacity
+              onPress={() => toggleBranch(category.id)}
+              hitSlop={8}
+              style={styles.expand}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: open }}
+              accessibilityLabel={`${open ? 'Zwiń' : 'Rozwiń'} ${category.name}`}
+            >
+              <Feather name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.text.secondary} />
+            </TouchableOpacity>
+          ) : <View style={styles.expand} />}
+        />
+        {open ? node.children.map(renderNode) : null}
+      </React.Fragment>
+    );
+  };
 
   const handleItemPress = (item: EquipmentListItem) => {
     if (onItemPress) onItemPress(item);
-  };
-
-  const renderCategoryChip = (cat: WarehouseCategory) => {
-    const isSelected = selectedCategoryId === cat.id;
-    return (
-      <TouchableOpacity
-        key={cat.id}
-        style={[styles.chip, isSelected && styles.chipActive]}
-        onPress={() => setSelectedCategoryId(isSelected ? null : cat.id)}
-        activeOpacity={0.7}
-      >
-        <Text
-          style={[styles.chipText, isSelected && styles.chipTextActive]}
-          numberOfLines={1}
-        >
-          {cat.name}
-        </Text>
-      </TouchableOpacity>
-    );
   };
 
   const renderItem = ({ item }: { item: EquipmentListItem }) => (
@@ -278,48 +441,50 @@ export default function EquipmentScreen({ onItemPress }: Props) {
 
   return (
     <View style={styles.container}>
-      {/* Search */}
-      <View style={styles.searchContainer}>
-        <Feather name="search" size={16} color={colors.text.tertiary} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Szukaj sprzętu..."
-          placeholderTextColor={colors.text.tertiary}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          returnKeyType="search"
-        />
-        {searchQuery.length > 0 && (
-          <TouchableOpacity onPress={() => setSearchQuery('')}>
-            <Feather name="x" size={16} color={colors.text.tertiary} />
-          </TouchableOpacity>
-        )}
+      {/* Filtry (panel) i wyszukiwarka */}
+      <View style={styles.searchRow}>
+        <TouchableOpacity
+          style={[styles.filterButton, scope !== 'all' && styles.filterButtonActive]}
+          onPress={openPanel}
+          accessibilityRole="button"
+          accessibilityLabel={`Filtry: ${scopeLabel}`}
+          accessibilityHint="Otwiera panel z kategoriami i rodzajem pozycji"
+        >
+          <Feather name="sliders" size={18} color={scope !== 'all' ? colors.background.primary : colors.primary.gold} />
+        </TouchableOpacity>
+        <View style={styles.searchContainer}>
+          <Feather name="search" size={16} color={colors.text.tertiary} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Szukaj sprzętu..."
+            placeholderTextColor={colors.text.tertiary}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            returnKeyType="search"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8} accessibilityLabel="Wyczyść wyszukiwanie">
+              <Feather name="x" size={16} color={colors.text.tertiary} />
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
-      {/* Category filter chips */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.chipsContainer}
-        contentContainerStyle={styles.chipsContent}
-      >
-        <TouchableOpacity
-          style={[styles.chip, !selectedCategoryId && styles.chipActive]}
-          onPress={() => setSelectedCategoryId(null)}
-          activeOpacity={0.7}
-        >
-          <Text style={[styles.chipText, !selectedCategoryId && styles.chipTextActive]}>
-            Wszystko
-          </Text>
-        </TouchableOpacity>
-        {categories.map(renderCategoryChip)}
-      </ScrollView>
-
-      {/* Results count */}
+      {/* Wybrany filtr i liczba wyników */}
       <View style={styles.resultsBar}>
-        <Text style={styles.resultsText}>
-          {filteredItems.length} {filteredItems.length === 1 ? 'element' : 'elementów'}
-        </Text>
+        {scope !== 'all' ? (
+          <TouchableOpacity
+            style={styles.activeFilter}
+            onPress={() => setScope('all')}
+            accessibilityRole="button"
+            accessibilityLabel={`Wyczyść filtr: ${scopeLabel}`}
+          >
+            <Feather name={scopeIcon} size={12} color={colors.primary.gold} />
+            <Text style={styles.activeFilterText} numberOfLines={1}>{scopeLabel}</Text>
+            <Feather name="x" size={13} color={colors.primary.gold} />
+          </TouchableOpacity>
+        ) : null}
+        <Text style={styles.resultsText}>{elementsLabel(filteredItems.length)}</Text>
       </View>
 
       {/* Items list */}
@@ -331,7 +496,7 @@ export default function EquipmentScreen({ onItemPress }: Props) {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => fetchData(true)}
+            onRefresh={() => fetchData('refresh')}
             tintColor={colors.primary.gold}
           />
         }
@@ -342,11 +507,32 @@ export default function EquipmentScreen({ onItemPress }: Props) {
             <Text style={styles.emptySubtext}>
               {searchQuery
                 ? `Nie znaleziono "${searchQuery}"`
-                : 'Brak sprzętu w tej kategorii'}
+                : scope === 'all' ? 'Brak sprzętu w magazynie' : `Brak pozycji: ${scopeLabel}`}
             </Text>
           </View>
         }
       />
+
+      <SidePanel visible={panelOpen} onClose={() => setPanelOpen(false)} title="Filtry" label="panel filtrów">
+        <PanelSection title="Widok" />
+        <PanelRow leading={<PanelIcon name="grid" active={scope === 'all'} />} label="Wszystko" count={counts.all}
+          selected={scope === 'all'} onPress={() => choose('all')} />
+        <PanelRow leading={<PanelIcon name="package" active={scope === 'equipment'} />} label="Tylko sprzęt" count={counts.equipment}
+          selected={scope === 'equipment'} onPress={() => choose('equipment')} />
+        <PanelRow leading={<PanelIcon name="archive" active={scope === 'kits'} />} label="Tylko zestawy" count={counts.kits}
+          selected={scope === 'kits'} onPress={() => choose('kits')} />
+
+        <PanelSection
+          title="Kategorie"
+          action={expanded.size ? 'Zwiń' : tree.some((node) => node.children.length) ? 'Rozwiń' : null}
+          onAction={() => setExpanded(expanded.size ? new Set() : new Set(tree.filter((node) => node.children.length).map((node) => node.category.id)))}
+        />
+        {tree.length === 0 ? <Text style={styles.panelHint}>Brak kategorii z pozycjami.</Text> : tree.map(renderNode)}
+        {counts.none > 0 ? (
+          <PanelRow leading={<PanelIcon name="help-circle" active={scope === 'none'} />} label="Bez kategorii" count={counts.none}
+            selected={scope === 'none'} onPress={() => choose('none')} />
+        ) : null}
+      </SidePanel>
     </View>
   );
 }
@@ -362,12 +548,34 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.background.primary,
   },
-  searchContainer: {
+  // Przycisk filtrów i wyszukiwarka węższa o jego szerokość (jak w Poczcie).
+  searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: spacing.sm,
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
     marginBottom: spacing.xs,
+  },
+  filterButton: {
+    width: 44,
+    alignSelf: 'stretch',
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: colors.background.secondary,
+    borderWidth: 1,
+    borderColor: colors.border.default,
+  },
+  filterButtonActive: {
+    backgroundColor: colors.primary.gold,
+    borderColor: colors.primary.gold,
+  },
+  searchContainer: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: colors.background.secondary,
     borderRadius: 10,
     paddingHorizontal: spacing.md,
@@ -381,43 +589,52 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     fontSize: 14,
   },
-  chipsContainer: {
-    maxHeight: 44,
-  },
-  chipsContent: {
+  resultsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexShrink: 0,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
-    gap: 8,
+  },
+  activeFilter: {
     flexDirection: 'row',
-  },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: colors.background.secondary,
-    borderWidth: 1,
-    borderColor: colors.border.default,
-  },
-  chipActive: {
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
     backgroundColor: colors.primary.gold + '20',
-    borderColor: colors.primary.gold,
+    borderWidth: 1,
+    borderColor: colors.primary.gold + '80',
   },
-  chipText: {
+  activeFilterText: {
+    flexShrink: 1,
     fontSize: 12,
-    color: colors.text.secondary,
-    fontWeight: '500',
-  },
-  chipTextActive: {
     color: colors.primary.gold,
     fontWeight: '600',
-  },
-  resultsBar: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
   },
   resultsText: {
     fontSize: 11,
     color: colors.text.tertiary,
+  },
+  categoryIcon: {
+    width: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  expand: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  panelHint: {
+    fontSize: 12,
+    color: colors.text.tertiary,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
   },
   list: {
     paddingHorizontal: spacing.md,

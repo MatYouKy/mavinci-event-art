@@ -9,6 +9,7 @@ import { inquiryTitleLabel, systemLabel } from '@/lib/ui/systemLabels';
 import { cleanInquiryMessage } from '@/lib/CRM/inquiries/cleanInquiryMessage';
 import { parseInquiryContact } from '@/lib/CRM/inquiries/parseInquiryContact';
 import { normalizeEventAssumptionItems } from '@/lib/CRM/Offers/eventAssumptions';
+import { organizationSearchOr } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Karta zapytania na Macu, część 2 — pozostałe zakładki i czynności strony `/crm/inquiries/[id]` tymi samymi zapisami
@@ -462,7 +463,7 @@ export async function searchInquiryClients(ctx: NativeContext, rawId: unknown, k
   await requireManage(ctx, id);
   if (query.trim().length < 2) return { results: [] };
   if (kind === 'organization') {
-    const { data, error } = await ctx.supabase.from('organizations').select('id,name,alias').ilike('name', likePattern(query)).limit(15);
+    const { data, error } = await ctx.supabase.from('organizations').select('id,name,alias').or(organizationSearchOr(query)).order('name').limit(15);
     if (error) fail('Nie udało się wyszukać organizacji.');
     return { results: ((data || []) as Row[]).map((row) => ({ ...organizationView(row), email: '', type: '' })) };
   }

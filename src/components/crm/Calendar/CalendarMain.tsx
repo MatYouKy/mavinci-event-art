@@ -27,8 +27,8 @@ import EmployeeView from './EmployeeView';
 import TimelineView from './TimelineView';
 import MobileCalendarView from './MobileCalendarView';
 import PublicHolidaysPanel from './PublicHolidaysPanel';
+import WorkingTimeInfo from './WorkingTimeInfo';
 import { usePublicHolidays } from '@/hooks/usePublicHolidays';
-import { holidayDateLabel, workingTimeNorm, workingTimeNormSentence } from '@/lib/CRM/calendar/publicHolidays';
 import EventWizard from '../EventWizard';
 import NewMeetingModal from '../NewMeetingModal';
 import NewInquiryModal from '../NewInquiryModal';
@@ -37,6 +37,7 @@ import {
   useGetCalendarEventsQuery,
   useGetCalendarFilterOptionsQuery,
   useGetTimelineResourcesQuery,
+  calendarEventMatchesClients,
 } from '@/store/api/calendarApi';
 import { getWeekBounds } from '@/lib/timeline';
 import { occupiesCalendarDay } from '@/lib/CRM/calendar/calendarDays';
@@ -78,10 +79,6 @@ export default function CalendarMain({
   const [showFilters, setShowFilters] = useState(false);
   const [showHolidays, setShowHolidays] = useState(false);
   const { holidays } = usePublicHolidays(currentDate);
-  const monthNorm = useMemo(
-    () => workingTimeNorm(currentDate.getFullYear(), currentDate.getMonth() + 1, holidays),
-    [currentDate, holidays],
-  );
   const [categories, setCategories] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
@@ -259,9 +256,7 @@ export default function CalendarMain({
     }
 
     if (filters.clients.length > 0) {
-      filtered = filtered.filter(
-        (e) => e.organization?.name && filters.clients.includes(e.organization.name),
-      );
+      filtered = filtered.filter((e) => calendarEventMatchesClients(e, filters.clients));
     }
 
     if (filters.myEvents && currentEmployee) {
@@ -611,9 +606,13 @@ export default function CalendarMain({
             <ChevronLeft className="h-5 w-5" />
           </button>
 
-          <h2 className="min-w-[200px] text-center text-xl font-light text-[#e5e4e2] md:text-2xl">
-            {getDateLabel()}
-          </h2>
+          <div className="flex items-center gap-1">
+            <h2 className="min-w-[200px] text-center text-xl font-light text-[#e5e4e2] md:text-2xl">
+              {getDateLabel()}
+            </h2>
+            {/* Dni robocze, wymiar czasu pracy i święta — pod (i), nie na stałe nad kalendarzem. */}
+            <WorkingTimeInfo date={currentDate} holidays={holidays} onOpenPanel={() => setShowHolidays(true)} />
+          </div>
 
           <button
             onClick={() => handleDateChange('next')}
@@ -848,7 +847,7 @@ export default function CalendarMain({
                           : 'border border-[#d3bb73]/10 bg-[#0f1119] text-[#e5e4e2] hover:bg-[#d3bb73]/5'
                       }`}
                     >
-                      {client.company_name || `${client.first_name} ${client.last_name}`}
+                      {client.name}
                     </button>
                   ))}
                 </div>
@@ -862,16 +861,6 @@ export default function CalendarMain({
         </div>
       )}
 
-      <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[#d3bb73]/10 bg-[#1c1f33] px-3 py-2 text-xs text-[#e5e4e2]/65">
-        <span className="capitalize text-[#e5e4e2]">{currentDate.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' })}:</span>
-        <span>{workingTimeNormSentence(monthNorm)}</span>
-        {monthNorm.holidays.length > 0 && (
-          <span className="text-red-300/90">Dni ustawowo wolne: {monthNorm.holidays.map((h) => `${holidayDateLabel(h)} (${h.name})`).join(', ')}</span>
-        )}
-        <button type="button" onClick={() => setShowHolidays(true)} className="ml-auto text-[#d3bb73] hover:underline">
-          Dni wolne i wymiar czasu pracy
-        </button>
-      </div>
       {showHolidays && <PublicHolidaysPanel initialYear={currentDate.getFullYear()} onClose={() => setShowHolidays(false)} />}
 
       {view === 'month' && (

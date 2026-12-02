@@ -13,6 +13,7 @@ import LoginScreen from '../screens/LoginScreen';
 import MainTabNavigator from './MainTabNavigator';
 import NotificationsScreen from '../screens/NotificationsScreen';
 import EmailMessageDetailScreen from '../screens/EmailMessageDetailScreen';
+import MailComposeScreen, { type MailComposeMode } from '../screens/MailComposeScreen';
 import InboundEventDetailScreen from '../screens/InboundEventDetailScreen';
 import ContactMessageDetailScreen from '../screens/ContactMessageDetailScreen';
 import MyCommissionsScreen from '../screens/MyCommissionsScreen';
@@ -46,7 +47,10 @@ export type RootStackParamList = {
   Login: undefined;
   Main: undefined;
   Notifications: undefined;
-  EmailMessageDetail: { messageId: string };
+  /** Wiadomość e-mail; `type` — odebrana (domyślnie) albo wysłana. */
+  EmailMessageDetail: { messageId: string; type?: 'received' | 'sent' };
+  /** Nowa wiadomość, odpowiedź, odpowiedź wszystkim albo przekazanie (`messageId` + `type` — wiadomość, do której się odnosi). */
+  MailCompose: { mode: MailComposeMode; messageId?: string; type?: 'received' | 'sent' | 'contact_form'; accountId?: string; to?: string } | undefined;
   InboundEventDetail: { eventId: string };
   ContactMessageDetail: { messageId: string };
   MyCommissions: undefined;
@@ -152,6 +156,8 @@ export default function RootNavigator() {
         <View style={{ flex: 1 }}>
           <Stack.Navigator screenOptions={{
             headerShown: false,
+            // Przycisk powrotu „Wstecz” (zamiast nazwy trasy „Main” przy ekranach otwieranych z zakładek).
+            headerBackTitle: 'Wstecz',
             headerTitleStyle: {
               fontFamily: typography.fontFamilies.heading,
               fontWeight: '400',
@@ -178,6 +184,16 @@ export default function RootNavigator() {
                   options={{
                     headerShown: true,
                     title: 'Wiadomość e-mail'.toLocaleUpperCase('pl-PL'),
+                    headerStyle: { backgroundColor: colors.background.secondary },
+                    headerTintColor: colors.text.primary,
+                  }}
+                />
+                <Stack.Screen
+                  name="MailCompose"
+                  component={MailComposeScreen}
+                  options={{
+                    headerShown: true,
+                    title: 'Nowa wiadomość'.toLocaleUpperCase('pl-PL'),
                     headerStyle: { backgroundColor: colors.background.secondary },
                     headerTintColor: colors.text.primary,
                   }}

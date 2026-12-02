@@ -272,7 +272,7 @@ export const offerWizardApi = createApi({
           if (orgIds.length) {
             const { data: orgs, error: e1 } = await supabase
               .from('organizations')
-              .select('id, name')
+              .select('id, name, alias')
               .in('id', orgIds);
             if (e1) return { error: toRtkError(e1) };
             orgsMap = Object.fromEntries((orgs || []).map((o: any) => [o.id, o]));
@@ -536,7 +536,7 @@ export const offerWizardApi = createApi({
         try {
           const { data, error } = await supabase
             .from('organizations')
-            .select('id, name, nip, email, phone')
+            .select('id, name, alias, nip, email, phone')
             .order('name');
 
           if (error) return { error: toRtkError(error) };

@@ -481,7 +481,8 @@ struct ShowcasePhotoReply: Codable, Hashable {
 
 /// Zdjęcie z dysku: `stored == "materials"` — zapisane w bazie zdjęć (Materiały → Zdjęcia), `existing` — ten plik już tam był.
 struct ShowcaseUploadReply: Codable {
-    struct StoredFile: Codable, Hashable { var id: String; var name: String; var folderName: String; var companyName: String }
+    /// Plik w Materiałach; `folderId` — folder, w którym jest (serwer od u300).
+    struct StoredFile: Codable, Hashable { var id: String; var name: String; var folderName: String; var companyName: String; var folderId: String? }
     var photo: ShowcaseMedia
     var urls: [String: ShowcaseURLPair]
     var stored: String?
@@ -500,11 +501,43 @@ struct ShowcaseAlbumOption: Codable, Hashable, Identifiable {
     var thumbnailUrl: String?
 }
 
-/// Dokąd trafiają zdjęcia z dysku (Materiały → marka → Zdjęcia) i albumy bazy zdjęć.
+/// Folder Materiałów w drzewie bazy zdjęć: `photos` — zdjęcia (JPEG, PNG, WebP) w samym folderze, `total` — z podfolderami,
+/// `coverUrl` — miniatura najnowszego z nich.
+struct ShowcasePhotoFolder: Codable, Hashable, Identifiable {
+    var id: String
+    var parentId: String?
+    var name: String
+    /// Folder domyślny marki: `brand`, `photos`, `video`, `presentations`, `documents`, `social`.
+    var systemKey: String?
+    var photos: Int
+    var total: Int
+    var coverUrl: String?
+}
+
+/// Marka w drzewie bazy zdjęć (Materiały): foldery płasko (z `parentId`) w kolejności Materiałów; `canUpload` — prawo zmian.
+struct ShowcasePhotoBrand: Codable, Hashable, Identifiable {
+    var companyId: String
+    var companyName: String
+    var canUpload: Bool
+    var photos: Int
+    var total: Int
+    var coverUrl: String?
+    var folders: [ShowcasePhotoFolder]
+    var id: String { companyId }
+}
+
+/// Miejsce w drzewie Materiałów okna wyboru zdjęć: `companyId == nil` — Materiały (marki), `folderId == nil` — główny folder marki.
+struct ShowcasePhotoPlace: Hashable {
+    var companyId: String?
+    var folderId: String?
+}
+
+/// Dokąd trafiają zdjęcia z dysku (Materiały → marka → Zdjęcia), albumy bazy zdjęć i drzewo Materiałów (`tree` — serwer od u300).
 struct ShowcasePhotoBaseReply: Codable {
     struct Base: Codable, Hashable { var companyId: String; var companyName: String; var folderId: String?; var folderName: String }
     var base: Base?
     var albums: [ShowcaseAlbumOption]
+    var tree: [ShowcasePhotoBrand]? = nil
     var canView: Bool
     var problem: String?
 }

@@ -127,7 +127,7 @@ import SwiftUI
                     .padding(.top, 2)
                 }
                 Spacer(minLength: 8)
-                Menu {
+                MoreMenu {
                     Button { state.showProduct(item.productID) } label: { Label("Otwórz produkt", systemImage: "shippingbox") }
                     Button { state.openCRM("/produkty/\(item.productID)") } label: { Label("Strona produktu", systemImage: "safari") }
                     if mayEdit {
@@ -140,7 +140,7 @@ import SwiftUI
                             .disabled(!canEdit || index == items.count - 1)
                         Button(role: .destructive) { deleting = item } label: { Label("Usuń", systemImage: "trash") }.disabled(!canEdit)
                     }
-                } label: { Image(systemName: "ellipsis.circle") }
+                }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .help("Czynności propozycji")
             }

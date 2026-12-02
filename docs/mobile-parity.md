@@ -2257,3 +2257,242 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Strona** (`src/components/crm/ImagePositionEditor.tsx`, nowe `src/components/team/TeamCardPhoto.tsx` → `TeamCardPhotoPreview`, `TEAM_CARD_LAYOUTS`, `readPhotoFrame`, `usePhotoFrameDrag`, `src/app/(public)/zespol/TeamPageClient.tsx`, `src/components/Team.tsx`): okienko kadru na stronie pokazuje kartę /zespół (kwadrat) i kartę strony głównej (3:4) 1:1 z imieniem i stanowiskiem, przeciąganie i suwaki; po zapisie karta zmienia się od razu (`router.refresh()` odświeża też dane strony), błąd zostawia okno otwarte z komunikatem; zapis bez `src` (zawsze aktualne zdjęcie).
 - **CRM** (`src/components/AvatarEditorModal.tsx`): okienko zdjęcia pracownika ma te same podglądy kart (/zespół i strona główna) obok awatara.
 - **Mac / Mobile**: bez zmian — kadr strony ustawia się tylko na stronie i w CRM. Opis: `docs/employee-photo.md`.
+
+### 2026-12-01 — Wiadomości: wątki jak w Thunderbirdzie, opiekun zapytania przy nadawcy z dymkiem, podgląd bez kodu stylów (u287)
+
+- **CRM** (`src/app/(crm)/crm/messages/MessagesPageClient.tsx`, nowe `src/lib/CRM/messages/mailThreads.ts` → `groupMailThreads`, `src/lib/CRM/messages/messagesQueries.ts` → `messageId`, `threadRefs`, `htmlPreviewText`, nowe `src/components/crm/MessageOwnerAvatars.tsx`, `src/components/crm/MessageSalesBadge.tsx` → `compact`, `src/lib/CRM/messages/salesContext.ts` → `salesStageLabel`, `messageInquiryOwners`): lista w wątkach — wiadomość na górze, „N odpowiedzi ⌄” (· N nowe), po rozwinięciu odpowiedzi wcięte z linią wątku; łączenie po nagłówkach (Message-ID / In-Reply-To / References, odebrane wewnętrzne z wysłanej kopii) i po temacie z „Re:/Fwd:” z tą samą drugą stroną (do 90 dni). Plakietki lejka w rozmiarze „Wysłane / Odebrane”, awatar opiekuna przy nadawcy / adresacie z dymkiem: imię i nazwisko, „Napisz wiadomość” (komunikator), „Profil” (nowa karta). Podgląd wysłanych bez kodu `<style>`.
+- **Mac** (`desktop/mac/Sources/Mavinci/Messages/MessagesView.swift` → `ThreadToggle`, `ThreadConnector`, `InquiryOwnerAvatars`, `OwnerAvatarPopover`, `MessageModels.swift` → `MailThreads`, `MailThread`, `SalesInquiry` z awatarem opiekuna, `MessagesStore.swift` → `visibleThreads`, serwer `src/lib/native/mail.ts` → `messageId`, `threadRefs`): te same wątki i awatar opiekuna z dymkiem („Napisz wiadomość” — komunikator, „Profil” — karta w nowej karcie okna).
+- **Mobile** (`mobile/src/screens/MessagesScreen.tsx`, kopia `mobile/src/lib/mailThreads.ts`, `mobile/src/lib/messageSalesContext.ts`): te same wątki (stuknięcie „N odpowiedzi” rozwija), awatar opiekuna przy nadawcy, plakietki lejka w rozmiarze etykiet. Opis: `docs/messages-threads.md`.
+
+### 2026-12-01 — Mac: większe, wyraźne menu „⋯” w całej aplikacji (u288)
+
+- **Mac** (nowe `desktop/mac/Sources/Mavinci/MoreMenu.swift` → `MoreMenu`; 51 menu „⋯” w 41 widokach: wiadomości, eventy, oferty, produkty, magazyn, zespół, flota, lokalizacje, finanse, czas pracy, zapytania, umowy, komunikator, dokumenty, bazy): wszystkie menu czynności z samą ikoną mają jeden wygląd — wypełnione kółko w kolorze akcentu motywu z ciemnymi kropkami (ok. 20 pt) zamiast cienkiej ikony „⋯”. Menu z podpisem („Więcej”, „Czynności”) na paskach narzędzi bez zmian.
+- **CRM / Mobile**: nie dotyczy — zmiana wyglądu aplikacji na Maca.
+
+### Alias organizacji — wyszukiwanie i wyświetlanie (u289)
+
+- **CRM:** wszędzie, gdzie wybiera się organizację, wyszukiwanie po aliasie, pełnej nazwie i NIP; w listach i kartach alias. Pełna nazwa zostaje na fakturach (nabywca, odbiorca, KSeF), w umowach i w polach „Nazwa pełna / prawna”. Wspólne narzędzie `src/lib/CRM/organizations/organizationName.ts`.
+- **Mac:** `OrganizationNaming.swift` — kreator oferty, nowy event, nabywca i odbiorca faktury, nabywca po korekcie szukają po aliasie; serwer aplikacji (`src/lib/native/*`) zwraca alias jako nazwę organizacji (poza danymi faktur i umów).
+- **Telefon:** kopia `mobile/src/lib/organizationName.ts` (sprawdzana przez `check-shared-copies`); nowy event pokazuje alias i szuka po aliasie, nazwie i NIP; wyszukiwanie organizacji w zapytaniu po aliasie (serwer).
+- Bez migracji. Opis: `docs/organization-alias.md`.
+
+### Podsumowanie eventu — czas pracy wokół eventu (u290)
+
+- **CRM:** „Nowa pozycja” → Pracownik pokazuje wpisy czasu pracy z dnia przed eventem, dni eventu i dnia po nim („W czasie pracy: … · Na ten event: …”), z „Powiąż z eventem / Odepnij” (`event_settlement_link_time_entry`). Godziny w pozycji podpowiadają się z czasu pracy; osoba z ekipy z wynagrodzeniem w Personelu — pole „Dodatkowe godziny (poza czasem pracy)”. „Zapisz jako wynagrodzenie w karcie pracownika” (`event_settlement_save_pay_profile`).
+- **Mac:** to samo w `EventSettlementTab` (`SettlementTimeEntriesView`; serwer aplikacji: zapytanie `timeEntries`, zapisy przez `write`).
+- **Telefon:** to samo w `SettlementManualLineSheet` (`SettlementTimeEntriesPanel`, `fetchSettlementTimeEntries`); wspólna kopia `eventSettlement.ts`.
+- Migracja `20261207100000_settlement_time_entries.sql`. Opis: `docs/event-settlement-costs.md` → „Czas pracy wokół eventu”.
+
+### Karta pracownika — edycja sekcjami, zdjęcie na Macu, „Umowy i rozliczenia” natywnie (u291)
+
+- **CRM:** „Przegląd” edytowany sekcjami („Edytuj / Anuluj / Zapisz” przy każdej karcie, jak w Magazynie; tło — „Edytuj tło”); zdjęcie bez trybu edycji (także własny profil), czytelny komunikat przy braku uprawnień; „Wynagrodzenie i koszt pracy” przeniesione do „Umowy i rozliczenia” z edycją sekcji.
+- **Mac:** te same sekcje (`WarehouseSectionCard` + `SectionEditButtons`), nowe `EmployeePhotoSheet` (zdjęcie, kadr awatara i strony) i natywna zakładka „Umowy i rozliczenia” (`EmployeePersonnelView`: wynagrodzenie z edycją i porównaniem, umowy z filtrami i szczegółami); serwer `src/lib/native/teamPersonnel.ts`.
+- **Telefon:** bez zmian — karta pracownika w telefonie nie ma edycji profilu ani zakładki umów (zdjęcie i kadr awatara czyta jak dotąd).
+- Bez migracji. Opis: `docs/employee-card.md`.
+
+### Finanse → Faktury sprzedaży — regulowana szerokość listy (u292)
+
+- **Mac:** lista faktur i karta faktury w `PersistentSplitView` (jak Wiadomości): granicę przeciąga się myszą, szerokość listy zapamiętuje się (`split-widths-finance-invoices`). Domyślnie lista mieści wszystkie kolumny bez przewijania w poziomie (lista 520–1600 pt, karta od 380 pt).
+- **CRM / telefon:** bez zmian (lista i karta faktury nie są tam obok siebie).
+
+### Pasek okna — przycisk skanu zamiast „+” (u293)
+
+- **Mac:** przycisk na pasku okna ze skanem dokumentu, zdjęciem / skanem z iPhone'a i dokumentem spoza KSeF ma ikonę skanu (`doc.viewfinder`, „Skanuj lub zrób zdjęcie”) zamiast „+”, który na paskach sekcji dodaje rekordy. Podpowiedź opisuje wszystkie trzy czynności.
+- **CRM / telefon:** bez zmian (skan w telefonie — Finanse → Skanuj dokument).
+
+### Mac — poprawka kompilacji (u294)
+
+- **Mac:** długie teksty składane operatorem „+” w `EventSettlementTab` (czas pracy wokół eventu, zapis wynagrodzenia) i `EmployeePersonnelView` (wynagrodzenie, umowy) przeniesione do funkcji z interpolacją (`SettlementText.*`, `PersonnelCopy`) — kompilator przekraczał limit czasu sprawdzania typów. Bez zmian w działaniu.
+
+### Konta email pracownika i zdjęcie — u295
+
+- **CRM i Mac:** kilka kont osobistych na pracownika („Dodaj konto” zawsze dodaje kolejne, „Edytuj” i „Odłącz” przy każdym koncie; ten sam adres nie może być drugim aktywnym kontem). Serwer: `savePersonalAccount` z `accountId`, nowa operacja `personalAccountRemove`.
+- **CRM i Mac:** zdjęcie pracownika można przeciągnąć z dysku na okno „Zdjęcie pracownika”.
+- **Mobile: nie dotyczy** — aplikacja mobilna nie zarządza kontami email pracowników ani zdjęciem w karcie pracownika; Wiadomości na telefonie już pokazują wszystkie skrzynki osoby.
+
+### Flota — dokumenty pojazdu (u296)
+
+- **Migracja** `20261208100000_vehicle_documents.sql`: `vehicle_documents` z `updated_at`, rodzaje `insurance` i `service`, spójne RLS tabeli i prywatnego magazynu `vehicle-documents` (podgląd — podgląd floty, zarządzanie flotą, administrator, kierowca pojazdu; zapis — zarządzanie flotą i administrator), magazyn do 25 MB (PDF, zdjęcia, Word, Excel).
+- **Wspólny kod:** `src/lib/CRM/fleet/vehicleDocuments.ts` = `mobile/src/lib/vehicleDocuments.ts` (nowa para kopii).
+- **CRM:** zakładka „Dokumenty” na karcie pojazdu (`VehicleDocumentsPanel`) — najważniejsze dokumenty, lista z terminem ważności, podgląd, pobranie, edycja, usuwanie, przeciągnij i upuść.
+- **Mac:** zakładka „Dokumenty” (`FleetDocuments.swift`) — Quick Look, pobranie, przeciąganie z Findera; serwer `/bridge/native/v1/fleet`: `documents` w `op=vehicle`, `documentUrl`, multipart `document`, `documentSave`, `documentDelete`.
+- **Mobile:** sekcja „Dokumenty” w szczegółach pojazdu (`VehicleDocumentsSection`) — podgląd dla wszystkich z dostępem, dodawanie (aparat, galeria, pliki), edycja i usuwanie dla zarządzających flotą.
+
+### Mac: skaner — moduł skanowania CRM i dostęp do sieci lokalnej (u297)
+
+- **Mac:** okno skanera dokłada skanery lokalnego modułu skanowania CRM (`scripts/scanner-bridge.mjs`, `127.0.0.1:47831` — ten sam, którego używa przeglądarka) i nimi skanuje (`Scanner/ScannerBridge.swift`); połączenie z 127.0.0.1 nie wymaga zgody macOS na sieć lokalną, więc skaner działa w aplikacji zawsze, gdy działa w przeglądarce. Blokada sieci lokalnej przez macOS jest rozpoznawana (błąd „Local network prohibited”, `localNetworkDenied`, Bonjour `PolicyDenied`) — pasek z przyciskiem do ustawień zamiast „skaner nie odpowiada”. Info.plist: więcej usług Bonjour skanerów i drukarek.
+- **CRM:** bez zmian (przeglądarka już korzysta z modułu). **Mobile: nie dotyczy** — telefon nie skanuje skanerem sieciowym (zdjęcia z aparatu).
+
+### Dokumenty pojazdu — skaner i kilka stron w jednym PDF; Mac: „Dodaj strony” w oknie skanu (u298)
+
+- **CRM:** „Dodaj dokument pojazdu” ma przycisk „Skanuj” (`ScannerCaptureModal` wielostronicowy, jak przy umowach), listę plików w kolejności stron (strzałki, usuwanie) i „Połącz w jeden plik PDF” (domyślnie przy 2+ plikach PDF/JPG/PNG; `src/lib/CRM/fleet/vehicleDocumentPdf.ts`, pdf-lib).
+- **Mac:** to samo w `FleetDocumentSheet` („Skanuj…” — `DocumentScannerSheet`, „Z iPhone'a”, łączenie PDFKit — `Scanner/ScanPages.swift`); okno „Skanuj dokument” — „Dodaj strony” (skaner, iPhone, schowek) do tego samego pliku i pasek stron (kolejność, usuwanie).
+- **Mobile:** zdjęcia kolejnych stron („Kolejna strona”, galeria, pliki), kolejność na liście i „Połącz w jeden plik PDF” — łączy serwer CRM (`documentMerge` w `/bridge/native/v1/fleet`, ten sam kod co CRM). Wspólne: `vehicleDocumentMergeable`, `VEHICLE_DOCUMENT_MAX_PARTS` w `vehicleDocuments.ts` (obie kopie).
+
+### Mobile: karta sprzętu z zakładkami, galerią i powiększaniem zdjęć (u299)
+
+- **Mobile:** karta sprzętu jak w CRM (`/crm/equipment/[id]`) i na Macu — zakładki Podstawowe, Parametry techniczne (wymiary, przewód, zasilanie z nazwami wtyków), Informacje zakupowe (z amortyzacją, domyślnie 10% rocznie), Skład zestawu (komponenty oraz elementy wymagane, zalecane i opcjonalne z grupami alternatyw; bez tej zakładki dla przewodów), Jednostki (podsumowanie statusów, lista, historia jednostki; sprzęt ilościowy — ilość na stanie), Galeria, Pliki (podgląd PDF, zdjęcia w podglądzie), Historia zmian. Dane z `/bridge/native/v1/warehouse?op=detail` (ten sam kształt co na Macu), historia jednostki `op=unitEvents`; nazwy kategorii, lokalizacji i wtyków z bazy (RLS jak w CRM).
+- **Mobile:** każde zdjęcie (miniatura, galeria, komponenty, jednostki, zdarzenia jednostek, pliki-zdjęcia, zestawy) otwiera się na całym ekranie: powiększanie dwoma palcami wokół palców (do 4×), dwukrotne stuknięcie, przesuwanie powiększonego zdjęcia, przewijanie galerii gestem, strzałkami i miniaturami (`components/ImageViewer` — bez nowych modułów natywnych, działa w aktualizacji OTA).
+- **Mobile:** zarządzający magazynem (`equipment_manage`) dodają zdjęcia do galerii (aparat albo kilka z galerii telefonu, iOS — JPEG), ustawiają zdjęcie główne i usuwają zdjęcia (istniejące operacje serwera: multipart `gallery`, `imagePrimary`, `imageDelete`); okno ładowania i komunikat także w podglądzie zdjęć.
+- **Mobile:** karta zestawu — powiększanie zdjęć, pozycje ze sprzętem i przewodami w kolejności z CRM, notatki pozycji.
+- **CRM i Mac: bez zmian** (wzorzec); serwer bez zmian.
+
+### Prezentacje: drzewo Materiałów w oknie „Dodaj zdjęcia” (u300)
+
+- **CRM i Mac:** w oknie wyboru zdjęć (Baza zdjęć) pod albumami jest drzewo Materiałów: marki i foldery, które można rozwijać, z liczbą zdjęć (JPEG, PNG, WebP) razem z podfolderami. Folder pokazuje ścieżkę (Materiały › marka › folder), kafelki podfolderów z okładką (najnowsze zdjęcie) i swoje zdjęcia (po nazwie, stronami po 120). Wyszukiwanie w folderze obejmuje też podfoldery, a w głównym folderze marki — całą markę. „Materiały” pokazują kafelki marek. W CRM na wąskim ekranie (bez paska bocznego) jest przycisk „Materiały”, a po folderach chodzi się kafelkami i ścieżką.
+- **CRM i Mac:** „Wgraj z dysku” i przeciągnięcie plików zapisują zdjęcia w oglądanym folderze, gdy marka pozwala na zmiany w Materiałach. Z głównego folderu marki zdjęcia trafiają do jej „Zdjęć” i okno od razu tam przechodzi. W innym razie zdjęcia idą jak dotąd do bazy (Materiały → marka → Zdjęcia). Zdjęcie „Wgrane teraz” widać we „Wszystkich zdjęciach” i w folderze, do którego trafiło, bez drugiego kafelka tego samego pliku.
+- **Serwer** (`/bridge/native/v1/showcase`): `photoBase` zwraca `tree` (marki: `companyId`, `companyName`, `canUpload`, `photos`, `total`, `coverUrl`, `folders[]`). `photos&source=material` przyjmuje `folder` albo `company` (z `q` — wyszukiwanie w poddrzewie). `upload` przyjmuje `folder` albo `company`, a odpowiedź `file` ma `folderId`. Typy `ShowcasePhotoFolder` i `ShowcasePhotoBrand` są w `showcaseShared.ts` (obie kopie). Pomoc „Zdjęcia: baza zdjęć, albumy i foldery” jest w `presentationsHelp.ts` (obie kopie).
+- **Mobile: nie dotyczy** — aplikacja mobilna nie ma okna wyboru zdjęć do prezentacji. Zmieniła się tylko pomoc i wspólne typy (kopie identyczne).
+
+### Mac: skaner — bez fałszywego „Brak dostępu do sieci lokalnej” (u301)
+
+- **Mac:** okno skanera nie pokazuje już blokady sieci lokalnej, gdy skaner w sieci działa. Pierwsze połączenie zaraz po otwarciu okna potrafi chwilowo dostać od macOS odmowę „Local network prohibited”, zanim macOS rozstrzygnie zgodę. Teraz połączenie po adresie IP ponawia się dwa razy co 2 s, zanim okno uzna blokadę. Każde udane połączenie w sieci (skaner AirScan znaleziony i sprawdzony, skan, wyszukiwanie wpuszczone po odmowie) zdejmuje pasek blokady i raz sprawdza ponownie adres, który wcześniej „blokowało”. Skaner pod wpisanym adresem znaleziony w sieci oznacza pole adresu jako „Połączono”. Gdy sieć działa, a adres nie odpowiada, okno pisze „nie odpowiada — sprawdź adres”, a nie „macOS blokuje”.
+- **CRM: nie dotyczy** (przeglądarka skanuje przez moduł skanowania). **Mobile: nie dotyczy.**
+
+### Mobile: pełna obsługa poczty — odpowiadanie, przekazywanie, nowa wiadomość (u302)
+
+- **Mobile — lista (Wiadomości):** to samo API co Mac i CRM (`/bridge/native/v1/messages`). Foldery: Odebrane (z liczbą nieprzeczytanych), Wysłane, Wszystkie (rozmowy razem z wysłanymi odpowiedziami), Kosz i Formularze WWW. Skrzynki są w kolejności użytkownika, bez ukrytych. Do tego:
+  - wyszukiwanie w skrzynce albo we wszystkich;
+  - wątki jak w Thunderbirdzie;
+  - przesunięcie wiersza: przeczytana / nieprzeczytana, kosz / przywróć (kosz także na serwerze pocztowym);
+  - w wybranej skrzynce „Pobierz pocztę” (zarządzanie wiadomościami) i „Wszystkie przeczytane”;
+  - „Wczytaj więcej” przy przewijaniu;
+  - przycisk „Napisz”.
+- **Mobile — wiadomość (odebrana i wysłana):**
+  - nadawca, adresaci, DW, skrzynka, data, przypisanie, gwiazdka;
+  - treść HTML przygotowana na serwerze (obrazy stopki, linki w przeglądarce);
+  - załączniki pobierane z serwera pocztowego przy pierwszym otwarciu (podgląd, pobranie);
+  - na dole: Odpowiedz, Odpowiedz wszystkim, Przekaż, „Więcej”. W „Więcej”: przeczytana / nieprzeczytana, gwiazdka, przypisz pracownika (wiadomość w lejku — w zapytaniu), utwórz zadanie, powiąż z zapytaniem (cała konwersacja albo ta wiadomość), kopiuj adres, otwórz w CRM, kosz / przywróć;
+  - otwarcie oznacza wiadomość jako przeczytaną tylko we własnej lub przypisanej skrzynce (jak w CRM).
+- **Mobile — okno wysyłki (`MailCompose`):** jak `ComposeEmailModal` w CRM i okno na Macu.
+  - Skrzynka nadawcy: przy odpowiedzi — skrzynka wiadomości, poza systemową.
+  - Do / DW / UDW z podpowiedziami adresatów, temat „Re:” / „Fwd:”, treść.
+  - Stopkę skrzynki i cytat (albo przekazywaną wiadomość) dodaje serwer — „Podgląd”.
+  - Załączniki: pliki, zdjęcia, aparat. Przy przekazaniu dochodzą załączniki oryginału (do 25 MB).
+  - Wysyłka teraz albo zaplanowana; odpowiedź trafia do wątku (In-Reply-To, References).
+  - Zamknięcie z napisaną treścią wymaga potwierdzenia.
+  - „Odpowiedz” jest też w formularzu kontaktowym.
+- **Mobile — korespondencja zapytania:** wysłane wiadomości otwierają się w aplikacji, a nie w CRM.
+- **CRM i Mac: bez zmian** (wzorzec). **Serwer bez zmian** — istniejące operacje: `accounts`, `list`, `search`, `details`, `read`, `star`, `trash`, `assign`, `task`, `link`, `fetch`, `preview`, `send` oraz `/bridge/messages/trash`, `attachments`, `sent-attachments`, `mark-all-read`.
+
+### Mac: aktualizacja — zainstalowana wersja i o ile wydań nowsza jest dostępna (u303)
+
+- **Mac:** karta „Nowa wersja …” w stopce paska bocznego ma teraz trzy wiersze: nowa wersja, „Masz 0.23.15 · nowsza o 2 wersje” (zainstalowana wersja i liczba wydań) i „Zobacz i zainstaluj”. W Ustawieniach → Oprogramowanie pod „Nowa: …” jest wiersz „Nowsza od zainstalowanej o N wersje”.
+- **Liczba wydań:** serwer liczy ją z historii wydań (`op=latest` zwraca `behind`). Bez historii Mac liczy różnicę numerów w tej samej serii (0.23.15 → 0.23.17 — o 2). Gdy znane są obie liczby, karta pokazuje większą.
+- **Historia wydań:** `history.jsonl` w katalogu wydań — `yarn release` dopisuje wiersz z wersją, kompilacją i datą (`desktop/mac/scripts/release.sh`, `src/lib/native/desktopRelease.ts`).
+- **CRM i Mobile: nie dotyczy** (aktualizacje aplikacji na Maca).
+
+### Faktury: pozycje jak natywna lista, „Dodaj pozycję” pod ostatnim wierszem (u304)
+
+- **Mac — wystawianie faktury (`InvoiceFormSheet`):** pozycje są listą jak natywna tabela macOS (`InvoiceItemsTable`, `InvoiceItemRow` w `InvoiceFormParts.swift`):
+  - nagłówek kolumn raz (#, Nazwa, J.m., Ilość, Cena netto, Cena brutto, Stawka VAT, Wartość brutto);
+  - wiersze z numerem i naprzemiennym tłem, wartość brutto w ostatniej kolumnie;
+  - pod wierszem netto i VAT, przy „zw” — podstawa zwolnienia;
+  - „Dodaj pozycję” pod ostatnim wierszem (z liczbą pozycji), a nie w nagłówku sekcji.
+- **Mac — edycja faktury:** „Dodaj pozycję” pod ostatnią pozycją.
+- **CRM — wystawianie faktury (`/crm/invoices/new`):** ten sam układ (wspólna siatka kolumn `INVOICE_ITEM_GRID`, przewijanie w poziomie na wąskim ekranie). „Dodaj pozycję” jest pod listą.
+- **Mobile: nie dotyczy** (wystawianie faktur w CRM i na Macu).
+
+### Mobile: wybór skrzynki w panelu obok wyszukiwarki, jak w Edison Mail (u305)
+
+- **Mobile — Wiadomości:** zamiast paska skrzynek (po wczytaniu listy był ucięty) obok wyszukiwarki jest przycisk skrzynek, a wyszukiwarka jest węższa o jego szerokość.
+  - Przycisk pokazuje wybraną skrzynkę (inicjały; „Wszystkie skrzynki” — ikona warstw) i liczbę nieprzeczytanych w pozostałych skrzynkach.
+  - W Koszu i Formularzach WWW zamiast wyszukiwarki jest nazwa miejsca („Kosz · wszystkie skrzynki”); dotknięcie też otwiera panel.
+- **Mobile — panel skrzynek (`MailboxDrawer`):** wysuwany z lewej, jak w Edison Mail.
+  - „Wszystkie skrzynki” i każda skrzynka: nazwa, adres, liczba nieprzeczytanych, wyciszona — przekreślony dzwonek.
+  - Foldery: Odebrane (z nieprzeczytanymi), Wysłane, Wszystkie, Kosz, Formularze WWW (z nowymi zgłoszeniami).
+  - „Kolejność” — przeciąganie skrzynek za uchwyt; zapis tą samą operacją co na Macu (`order`), więc kolejność jest wspólna z CRM i Makiem.
+  - „Ustawienia skrzynek” — ukrywanie i powiadomienia.
+  - Zamykanie: tło, krzyżyk, przesunięcie panelu w lewo, przycisk Wstecz (Android).
+- Bez zmian na serwerze, w CRM i na Macu.
+
+### Filtry magazynu w panelu, zamykanie galerii zdjęć, czas pracy i święta pod (i) w kalendarzu (u306)
+
+- **Mobile — Magazyn (lista sprzętu):** zamiast poziomego paska kategorii (po wczytaniu listy był ucinany; pokazywał tylko podkategorie, bez kategorii głównych i zestawów) jest przycisk filtrów obok wyszukiwarki. Otwiera panel z lewej, jak panel w Magazynie na Macu:
+  - Wszystko / Tylko sprzęt / Tylko zestawy;
+  - drzewo kategorii z liczbą pozycji: kategoria obejmuje swoje podkategorie, puste są pominięte, gałęzie się zwija i rozwija;
+  - „Bez kategorii”.
+  - Wybrany filtr widać nad listą (np. „Dźwięk › Głośniki ×”, × czyści). Liczba wyników jest odmieniona („2 elementy”).
+  - Po powrocie z karty sprzętu filtr, wyszukiwanie i przewinięcie zostają, a lista odświeża się po cichu.
+- **Mobile — podgląd zdjęć (galeria):** „×” znów zamyka podgląd. Wcześniej pasek miniatur się rozciągał, a powiększone zdjęcie wychodziło poza swoje miejsce i zasłaniało nagłówek z „×” oraz miniatury. Teraz zdjęcie ma dokładnie zmierzone miejsce i jest w nim przycięte.
+- **Mobile — wspólny panel boczny (`SidePanel`):** ten sam panel dla skrzynek poczty i filtrów magazynu (zamykanie tłem, krzyżykiem, przesunięciem w lewo, przyciskiem Wstecz).
+- **Mobile — Kalendarz:** informacja o dniach roboczych i świętach nie wisi już na stałe pod kalendarzem. Jest pod ikoną (i) przy nazwie miesiąca, w oknie „Czas pracy i święta”:
+  - dni robocze, wymiar pełnego etatu i liczba świąt w miesiącu;
+  - uwaga o święcie w sobotę;
+  - lista dni ustawowo wolnych w miesiącu;
+  - wymiar w każdym miesiącu roku z sumą roczną;
+  - wszystkie święta roku.
+- **CRM — Kalendarz:** pasek z wymiarem czasu pracy nad siatką zastąpiony ikoną (i) przy nazwie miesiąca. Okienko pokazuje miesiąc (dni robocze, pełny etat, święta, święto w sobotę), a „Wszystkie dni wolne i wymiar czasu pracy” otwiera dotychczasowy panel roku (dodawanie świąt ręcznie, sprawdzanie aktualności).
+- **Mac — Kalendarz:** ikona (i) przy nazwie miesiąca z tymi samymi informacjami (miesiąc i wymiar w każdym miesiącu roku). Święta pochodzą z `/meetings?op=holidays`, a wymiar liczony jest regułą `workingTimeNorm` (art. 130 KP).
+- Czas pracy (ewidencja) bez zmian — tam wymiar miesiąca zostaje widoczny, bo godziny się do niego odnoszą.
+
+### Mobile: poczta bez zakładek folderów, „Pobierz pocztę” obok wyszukiwarki, odświeżanie na żywo, bezpieczne przesuwanie wierszy (u307)
+
+- **Mobile — Wiadomości:**
+  - Zakładki folderów u góry usunięte. Folder i skrzynkę wybiera się w panelu (przycisk obok wyszukiwarki), a nad listą jest nazwa folderu i skrzynki z liczbą nieprzeczytanych (dotknięcie otwiera panel).
+  - „Wszystkie przeczytane” jest teraz małym przyciskiem w tym wierszu (wybrana skrzynka, Odebrane).
+  - Poczta pobiera się sama: serwer synchronizuje wszystkie skrzynki, a lista w telefonie odświeża się, gdy przyjdzie lub zmieni się wiadomość (Realtime na `received_emails`, `sent_emails`, `contact_messages`, jak w CRM) i po powrocie aplikacji z tła. Wczytane starsze strony i przewinięcie zostają.
+  - „Pobierz pocztę” (sprawdź serwer pocztowy od razu) to ikona po prawej stronie wyszukiwarki, w wybranej skrzynce (Odebrane, Wszystkie; zarządzanie wiadomościami).
+  - Po przeniesieniu do kosza pojawia się komunikat, że wiadomość można przywrócić w folderze Kosz.
+- **Mobile — przesuwanie wierszy w lewo (`SwipeableRow`, wszystkie listy):** przyciski wsuwają się z prawej razem z wierszem, jak w Mailu na iPhonie. Nie ma już czerwonego tła za wierszem przy krótkim przesunięciu. Akcja (np. kosz) wykonuje się dopiero po naciśnięciu przycisku — samo przesunięcie niczego nie usuwa.
+  - W poczcie „Przeczytana / Nieprzeczytana” jest spokojnym przyciskiem (złota ikona), a tylko kosz jest czerwony i stoi przy prawej krawędzi.
+
+### Mobile: treść maila dopasowana do szerokości telefonu, „Wstecz” wraca do poczty, Wiadomości na dolnym pasku (u308)
+
+- **Mobile — treść wiadomości (`MailBody`):** treść nie jest już ucinana z prawej.
+  - Telefon dokłada własny `viewport` (`viewport` z wiadomości jest usuwany) i zawija długie słowa i tekst preformatowany. Obrazy nie są szersze niż ekran.
+  - Gdy treść i tak jest szersza (newslettery i stopki o stałej szerokości, np. 600 px), cała wiadomość jest zmniejszana do szerokości ekranu, jak w aplikacjach pocztowych.
+  - Wysokość liczona jest ze znacznika na końcu treści (z uwzględnieniem skali), więc pod treścią nie zostaje puste miejsce.
+- **Mobile — powrót z wiadomości:**
+  - Przycisk powrotu na ekranach otwieranych nad zakładkami ma napis „Wstecz” zamiast nazwy trasy „Main”.
+  - Wiadomość (i formularz kontaktowy) otwarta z powiadomienia ma pod sobą listę poczty, więc „Wstecz” i gest powrotu wracają do Wiadomości, a nie na zakładkę, która była akurat otwarta. Z karty zapytania powrót bez zmian — do karty.
+- **Mobile — dolny pasek:** zakładka „Wiadomości” (poczta) zaraz za Komunikatorem, z liczbą nieprzeczytanych. Liczba jest jak w CRM: bez skrzynek wyciszonych, z nowymi formularzami (`op=unread`), odświeżana na żywo i po powrocie aplikacji z tła. Ta sama liczba jest przy „Wiadomościach” w menu. Zakładka jest widoczna przy uprawnieniu do wiadomości.
+
+### Mobile: wiadomość e-mail — najpierw „kto i co”, szczegóły po rozwinięciu, załączniki pod treścią, przypisanie w „Więcej” (u309)
+
+- **Mobile — wiadomość (`EmailMessageDetail`):**
+  - Na górze temat (z gwiazdką) i jeden wiersz nadawcy: znaczek z inicjałami, imię i nazwisko (adres pod spodem), godzina i strzałka. Przy wysłanej wiadomości zamiast nadawcy jest adresat („Do: …”). Treść zaczyna się zaraz pod tym wierszem.
+  - Strzałka (albo dotknięcie wiersza nadawcy) rozwija szczegóły: pełny adres nadawcy, Do, DW, skrzynka, pełna data.
+  - Załączniki są pod treścią.
+  - Wiadomość w lejku ma przy nadawcy małą plakietkę „W lejku”.
+- **Mobile — „Więcej”:**
+  - Nad czynnościami są informacje: zapytanie w lejku (etap, opiekun), stan analizy AI i przypisanie („Przypisano: …” albo „Nikt nie jest przypisany”).
+  - Na początku listy: „Dodaj do zapytań i przypisz mnie” / „Przypisz mnie do zapytania” (wcześniej duży przycisk nad treścią), „Otwórz zapytanie” i „Przypisz pracownika” / „Zmień przypisanie”. Pod nimi dotychczasowe czynności.
+  - Długie menu przewija się, a „Anuluj” zostaje widoczne.
+
+### Akceptacja oferty: dostępność sprzętu jak w magazynie — także sprzęt dodany ręcznie do wydarzeń (u310, migracja)
+
+- **Baza (`20261209100000_offer_reservation_availability.sql`):** `get_offer_equipment_for_reservation` (okno „Zarezerwuj sprzęt” przy akceptacji oferty — CRM, Mac, telefon) liczy zajętość tą samą regułą co magazyn, karta wydarzenia i blokada zestawów (`validate_event_kit_inventory`).
+  - Liczą się pozycje wydarzeń nieanulowanych nachodzących na termin ze statusem reserved / in_use, bez usuniętych z oferty i bez wynajmu zewnętrznego: sprzęt bezpośrednio i jako składnik zestawów, kable oraz wypożyczenia klientom.
+  - W tym samym wydarzeniu liczony jest sprzęt dodany ręcznie (zostaje po akceptacji).
+  - Stan: sprawne egzemplarze albo liczba sztuk.
+  - Zestaw: liczba zestawów pomniejszona o zajęte i ograniczona wolnymi składnikami.
+  - Wcześniej okno widziało tylko sprzęt zarezerwowany przy akceptacji innych ofert (`reservation_status` reserved_pending / reserved_confirmed / in_use), więc sprzęt dodany ręcznie do innych wydarzeń (status planned) wyglądał na wolny.
+  - Pola wyniku bez zmian — CRM, Mac i telefon działają bez zmian w kodzie.
+
+### Magazyn dostaje powiadomienie o nowym evencie od razu po akceptacji oferty (u311, migracja)
+
+- **Baza (`20261209110000_warehouse_new_event_notice.sql`):** gdy event zaczyna potrzebować magazynu (w krokach pojawia się „Przyjmuję do przygotowania” — akceptacja oferty ze sprzętem albo sprzęt dodany później), osoby z uprawnieniem „Przyjmowanie eventów w magazynie” dostają jedno powiadomienie (CRM, Mac, telefon — także push).
+  - Sprzedawca jeszcze nie przekazał eventu: „Nowy event dla magazynu” (nazwa, data). Przyjęcie do przygotowania jest możliwe po przekazaniu — wtedy przychodzi dotychczasowe „Event przekazany do magazynu”.
+  - Przekazanie niepotrzebne albo już było: „Event do przyjęcia w magazynie” / „Event przekazany do magazynu”, z tym samym kluczem co przy przekazaniu (bez podwójnych powiadomień).
+  - Najwyżej jedno powiadomienie danego rodzaju na event. Bez eventów minionych, anulowanych i już przyjętych. Odbiorcy jak przy przekazaniu, bez osoby wykonującej zmianę.
+  - Sprawdzenie odbywa się przy zatwierdzeniu transakcji (wyzwalacz odroczony na `event_steps`). Błąd powiadomienia nie cofa zmiany eventu.
+  - Jednorazowo: eventy czekające teraz na magazyn dostają takie powiadomienie.
+- Aplikacje bez zmian — powiadomienie ma ten sam kształt co dotychczasowe powiadomienia magazynu (otwiera Przegląd eventu).
+
+### Harmonogram: inne eventy tego dnia, zajęcia ludzi i aut poza eventem, kolizje i czas na przejazd (u312, migracja)
+
+- **Baza (`20261210100000_event_schedule_context.sql`):** `get_event_schedule_context(event)` dla dni eventu (pełne dni od pierwszej do ostatniej fazy):
+  - inne eventy ze wspólnymi ludźmi (zespół albo obsada faz), autami albo tym samym miejscem — z fazami tych dni;
+  - zajęcia ludzi tego eventu poza nim: godziny w fazach innych eventów, a gdy ktoś jest w zespole innego eventu bez godzin w fazach — cały termin tamtego eventu; do tego spotkania i nieobecności (zasady planu pracowników);
+  - użycie aut tego eventu w innych eventach (od pierwszej do ostatniej fazy z autem albo dostępność z logistyki).
+  - Nazwa, miejsce i nazwy faz innego eventu tylko dla osób, które mogą go otworzyć — pozostałe eventy są „Zajęte” (same godziny). Eventy tylko w tym samym miejscu, bez wspólnych ludzi i aut — tylko te, które osoba widzi.
+- **Wspólne zasady** (`src/lib/CRM/events/scheduleContext.ts` = `mobile/src/lib/scheduleContext.ts`, Mac `EventScheduleContext.swift`): kolizja — zajęcie poza eventem nachodzi na godziny osoby albo auta w tym evencie; przejazd — najbliższe zajęcie przed albo po, w innym miejscu, z przerwą krótszą niż szacowany przejazd (ze współrzędnych miejsc: 1,3 × odległość w linii prostej przy 60 km/h + 15 min; różne miejsca bez współrzędnych — 60 min).
+- **CRM — Harmonogram:**
+  - Przycisk „Inne eventy” z liczbą eventów i ostrzeżeń (wybór zapamiętany w przeglądarce).
+  - Pod „Fazami głównymi” sekcja „Inne eventy tego dnia”: tor na każdy event — nazwa (link), „To samo miejsce”, miejsce, wspólni ludzie i auta; fazy półprzezroczyste, tylko do odczytu, kliknięcie otwiera event.
+  - W wierszach osób i aut zajęcia poza eventem jako wyblakłe paski (przerywane — w zespole bez godzin w fazach, w paski — event bez dostępu, fioletowe — spotkania, pomarańczowe — nieobecności). Kolizje na czerwono, za mało czasu na przejazd na pomarańczowo („25 min”) — także przy niezapisanej zmianie na osi.
+  - Nad osią lista „Ten sam dzień w innych eventach” (kto, co, „otwórz”). Oś obejmuje też te zajęcia (w dniach eventu).
+- **Mac — Harmonogram:** to samo — pole „Inne eventy tego dnia” w pasku, tory pod fazami, paski w wierszach osób i aut, kolizje i przejazdy, lista nad osią; kliknięcie otwiera kartę eventu na Harmonogramie. Dane w zakładce `phases` (`dayContext`, serwer `eventTabs.ts`).
+- **Mobile — Timeline:** przełącznik „Inne eventy (N)” obok widoków (zapamiętany na urządzeniu); karta „Ten sam dzień w innych eventach” z kolizjami i przejazdami; w widoku „Fazy” lista innych eventów tego dnia; na „Osi czasu” tory pod fazami i paski w wierszach osób i aut. Dotknięcie otwiera event (Timeline).
+- Bez migracji funkcji nie ma — CRM, Mac i telefon pokazują harmonogram jak dotąd.

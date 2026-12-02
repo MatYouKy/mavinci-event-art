@@ -32,6 +32,7 @@ import {
   type FinalInvoiceItemInput,
   type SettledInvoiceRef,
 } from '@/lib/invoices/createFinalInvoice';
+import { organizationFullNameHint, organizationLabel, organizationSearchOr } from '@/lib/CRM/organizations/organizationName';
 
 interface FinalInvoiceWizardModalProps {
   onClose: () => void;
@@ -229,6 +230,7 @@ interface EventOpt {
 interface OrgOpt {
   id: string;
   name: string;
+  alias?: string | null;
 }
 
 interface MyCompanyOpt {
@@ -388,8 +390,8 @@ export default function FinalInvoiceWizardModal({
     let cancelled = false;
     (async () => {
       if (initialAdvanceInvoiceId || mode !== 'organization') return;
-      const q = supabase.from('organizations').select('id, name').order('name').limit(50);
-      if (orgQuery.trim()) q.ilike('name', `%${orgQuery.trim()}%`);
+      const q = supabase.from('organizations').select('id, name, alias').order('name').limit(50);
+      if (organizationSearchOr(orgQuery)) q.or(organizationSearchOr(orgQuery));
       const { data } = await q;
       if (!cancelled) setOrgOptions((data ?? []) as OrgOpt[]);
     })();
@@ -1031,7 +1033,8 @@ export default function FinalInvoiceWizardModal({
                             : 'text-[#e5e4e2]'
                         }`}
                       >
-                        {o.name}
+                        {organizationLabel(o)}
+                        {organizationFullNameHint(o) && <span className="ml-2 text-xs text-[#e5e4e2]/45">{organizationFullNameHint(o)}</span>}
                       </button>
                     ))}
                     {orgOptions.length === 0 && (

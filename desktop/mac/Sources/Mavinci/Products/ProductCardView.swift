@@ -139,7 +139,7 @@ enum ProductSectionFields {
                 Button { Task { await store.translate(productID) } } label: { Label("Przetłumacz PL → EN", systemImage: "character.book.closed") }
                     .disabled(editing != nil || !state.canWrite || (store.englishBusy[productID] ?? 0) > 0)
             }
-            Menu {
+            MoreMenu {
                 Button { state.openCRM("/crm/offers/products/\(productID)") } label: { Label("Otwórz w CRM", systemImage: "safari") }
                 if detail?.canEdit == true {
                     Button { duplicating = true } label: { Label("Duplikuj…", systemImage: "plus.square.on.square") }
@@ -147,7 +147,7 @@ enum ProductSectionFields {
                     Divider()
                     Button(role: .destructive) { deleting = true } label: { Label("Usuń…", systemImage: "trash") }
                 }
-            } label: { Image(systemName: "ellipsis.circle") }
+            }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Więcej czynności")
         }

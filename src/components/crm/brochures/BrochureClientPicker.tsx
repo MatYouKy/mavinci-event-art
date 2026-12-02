@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase/browser';
 import type { BrochureClient } from '@/lib/brochures/recipient';
+import { organizationLabel, organizationSearchOr } from '@/lib/CRM/organizations/organizationName';
 
 type OrganizationOption = { id: string; name: string };
 type Result = { id: string; name: string; email: string; organizations: OrganizationOption[] };
@@ -35,20 +36,20 @@ export default function BrochureClientPicker({ value, onChange, disabled }: {
       void (async () => {
         try {
           if (mode === 'organization') {
-            const response = await supabase.from('organizations').select('id,name,email')
-              .or(`name.ilike.%${term}%,email.ilike.%${term}%`).order('name').limit(15);
+            const response = await supabase.from('organizations').select('id,name,alias,email')
+              .or(organizationSearchOr(term, ['email'])).order('name').limit(15);
             if (response.error) throw response.error;
-            if (active) setResults((response.data || []).map(row => ({ ...row, email: row.email || '', organizations: [] })));
+            if (active) setResults((response.data || []).map(row => ({ id: row.id, name: organizationLabel(row), email: row.email || '', organizations: [] })));
           } else {
             const response = await supabase.from('contacts')
-              .select('id,full_name,email,links:contact_organizations(is_current,organization:organizations(id,name))')
+              .select('id,full_name,email,links:contact_organizations(is_current,organization:organizations(id,name,alias))')
               .or(`full_name.ilike.%${term}%,email.ilike.%${term}%`).order('full_name').limit(15);
             if (response.error) throw response.error;
             if (active) setResults(((response.data || []) as unknown as SearchContact[]).map(row => {
               const linked = row.links.filter(link => link.is_current)
                 .flatMap(link => link.organization ? Array.isArray(link.organization) ? link.organization : [link.organization] : []);
               return { id: row.id, name: row.full_name, email: row.email || '',
-                organizations: [...new Map(linked.map(org => [org.id, org])).values()] };
+                organizations: [...new Map(linked.map(org => [org.id, { id: org.id, name: organizationLabel(org) }])).values()] };
             }));
           }
         } catch {
@@ -107,7 +108,7 @@ export default function BrochureClientPicker({ value, onChange, disabled }: {
       </div>
       <input type="search" className={field} value={query} maxLength={100}
         aria-label={mode === 'contact' ? 'Wyszukaj kontakt do broszury' : 'Wyszukaj organizację do broszury'}
-        placeholder={mode === 'contact' ? 'Imię, nazwisko lub e-mail — minimum 2 znaki' : 'Nazwa organizacji lub e-mail — minimum 2 znaki'}
+        placeholder={mode === 'contact' ? 'Imię, nazwisko lub e-mail — minimum 2 znaki' : 'Alias, nazwa, NIP lub e-mail organizacji — minimum 2 znaki'}
         onChange={event => setQuery(event.target.value)} />
       {loading && <p role="status" className="text-xs text-white/50">Wyszukiwanie klientów…</p>}
       {!loading && query.trim().length >= 2 && !error && !results.length && <p className="text-xs text-white/50">Brak pasujących klientów.</p>}

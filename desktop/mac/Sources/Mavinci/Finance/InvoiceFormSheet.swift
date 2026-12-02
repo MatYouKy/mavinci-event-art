@@ -582,19 +582,14 @@ import SwiftUI
                 ForEach(model.correctionLines) { line in InvoiceCorrectionRow(model: model, line: line) }
             } else {
                 DisclosureGroup(isExpanded: $itemsExpanded) {
-                    ForEach(model.items) { item in InvoiceItemRow(model: model, item: item, disabled: model.isNextAdvance) }
+                    InvoiceItemsTable(model: model, disabled: model.isNextAdvance, canAdd: !model.isNextAdvance).padding(.top, 4)
                 } label: {
                     Text(model.simplified ? "Podstawa kwoty — pozycje źródłowe, niewidoczne osobno na fakturze" : "Pozycje i kwoty do sprawdzenia")
                 }
             }
         } header: {
-            HStack {
-                Text(model.isCorrective ? "Pozycje korekty" : model.isNextAdvance ? "Pełne zamówienie" : "Pozycje faktury")
-                Spacer()
-                if !model.isCorrective && !model.isNextAdvance {
-                    Button { model.addItem() } label: { Label("Dodaj pozycję", systemImage: "plus") }.buttonStyle(.borderless)
-                }
-            }
+            // „Dodaj pozycję” jest pod ostatnim wierszem listy (`InvoiceItemsTable`).
+            Text(model.isCorrective ? "Pozycje korekty" : model.isNextAdvance ? "Pełne zamówienie" : "Pozycje faktury")
         }
     }
 

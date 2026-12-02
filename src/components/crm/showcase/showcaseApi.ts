@@ -2,7 +2,7 @@ import { supabase } from '@/lib/supabase/browser';
 import { OFFER_PDF_STEPS } from '@/lib/offer-pdf/progress';
 import { readOfferPdfResult } from '@/lib/offer-pdf/readProgress';
 import type {
-  ShowcaseAlbumOption, ShowcaseItemDetail, ShowcaseMedia, ShowcasePhotoBase, ShowcaseSectionView, ShowcaseUrls,
+  ShowcaseAlbumOption, ShowcaseItemDetail, ShowcaseMedia, ShowcasePhotoBase, ShowcasePhotoBrand, ShowcaseSectionView, ShowcaseUrls,
 } from '@/lib/showcase/showcaseShared';
 
 /*
@@ -20,9 +20,13 @@ export type ShowcasePhotoResult = { photo: ShowcaseMedia; urls: ShowcaseUrls };
 export type ShowcaseUploadResult = ShowcasePhotoResult & {
   stored?: 'materials' | 'presentation';
   existing?: boolean;
-  file?: { id: string; name: string; folderName: string; companyName: string } | null;
+  /** Plik w Materiałach; `folderId` — folder, w którym jest (serwer od u300). */
+  file?: { id: string; name: string; folderName: string; companyName: string; folderId?: string | null } | null;
 };
-export type ShowcasePhotoBaseReply = { base: ShowcasePhotoBase; albums: ShowcaseAlbumOption[]; canView: boolean; problem: string };
+/** Baza zdjęć w oknie wyboru: dokąd trafiają zdjęcia z dysku, albumy, drzewo Materiałów (`tree` — serwer od u300). */
+export type ShowcasePhotoBaseReply = {
+  base: ShowcasePhotoBase; albums: ShowcaseAlbumOption[]; tree?: ShowcasePhotoBrand[]; canView: boolean; problem: string;
+};
 export type { ShowcaseItemDetail, ShowcaseSectionView };
 
 const ENDPOINT = '/bridge/native/v1/showcase';
@@ -63,10 +67,18 @@ export async function showcasePost<T>(op: string, body: Record<string, unknown>)
  * (serwer) → zdjęcie do dodania w edytorze karty albo okładka działu. Bez prawa zmian w Materiałach — zdjęcie zostaje tylko
  * w prezentacji (wtedy potrzebna karta albo dział).
  */
-export async function showcaseUploadPhoto(target: { itemId?: string; sectionId?: string }, file: File): Promise<ShowcaseUploadResult> {
+/**
+ * Zdjęcie z dysku do bazy zdjęć (Materiały) i karty. `place` — oglądany folder Materiałów albo główny folder marki w oknie wyboru:
+ * zdjęcie trafia tam, gdy wolno w nim zmieniać (inaczej do „Zdjęcia” bazy).
+ */
+export async function showcaseUploadPhoto(
+  target: { itemId?: string; sectionId?: string }, file: File, place?: { companyId: string; folderId: string | null } | null,
+): Promise<ShowcaseUploadResult> {
   const query = new URLSearchParams({ op: 'upload', base: '1', name: file.name.slice(0, 200) });
   if (target.itemId) query.set('item', target.itemId);
   if (target.sectionId) query.set('section', target.sectionId);
+  if (place?.folderId) query.set('folder', place.folderId);
+  else if (place) query.set('company', place.companyId);
   const response = await fetch(`${ENDPOINT}?${query.toString()}`, {
     method: 'POST', headers: { ...(await headers(false)), 'Content-Type': file.type || 'application/octet-stream' }, body: file,
   });

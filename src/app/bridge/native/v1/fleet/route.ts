@@ -1,8 +1,8 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import {
   addAttribute, addFuel, addInsurance, addLicense, addMaintenance, deleteAttribute, deleteInsurance, deleteLicense, deleteMaintenance,
-  deleteVehicle, deleteVehicleImage, endUsage, fleetAccess, fleetList, fleetTimeline, fleetVehicle, renameVehicleImage, saveVehicle,
-  setPrimaryVehicleImage, uploadReceipt, uploadVehicleImage,
+  deleteVehicle, deleteVehicleDocument, deleteVehicleImage, endUsage, fleetAccess, fleetList, fleetTimeline, fleetVehicle, mergeVehicleDocument,
+  renameVehicleImage, saveVehicle, saveVehicleDocument, setPrimaryVehicleImage, uploadReceipt, uploadVehicleDocument, uploadVehicleImage, vehicleDocumentUrl,
 } from '@/lib/native/fleet';
 
 export const runtime = 'nodejs';
@@ -10,11 +10,14 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 /*
- * Flota dla aplikacji na Maca (`src/lib/native/fleet.ts`): GET op=list | vehicle&id=… | timeline&from=…&to=…[&id=…];
+ * Flota dla aplikacji na Maca (`src/lib/native/fleet.ts`): GET op=list | vehicle&id=… | timeline&from=…&to=…[&id=…] |
+ * documentUrl&id=…[&download=1] (adres podpisany pliku dokumentu pojazdu);
  * POST (JSON) op=save {id?, data} | delete {id} | fuelAdd {vehicleId, data} | maintenanceAdd {vehicleId, kind, data} |
  * maintenanceDelete {id, source} | insuranceAdd {vehicleId, data} | insuranceDelete {id} | endUsage {vehicleId, data} |
- * attributeAdd / attributeDelete | licenseAdd / licenseDelete | imagePrimary {vehicleId, id} | imageDelete {id} | imageTitle {id, title};
- * POST multipart `?op=image&vehicleId=…` (zdjęcie do galerii) | `?op=receipt&vehicleId=…` (paragon, zwraca adres).
+ * attributeAdd / attributeDelete | licenseAdd / licenseDelete | imagePrimary {vehicleId, id} | imageDelete {id} | imageTitle {id, title} |
+ * documentSave {id, data} | documentDelete {id} | documentMerge {vehicleId, paths, data} (pliki stron w magazynie → jeden PDF);
+ * POST multipart `?op=image&vehicleId=…` (zdjęcie do galerii) | `?op=receipt&vehicleId=…` (paragon, zwraca adres) |
+ * `?op=document&vehicleId=…` (dokument pojazdu: pola „file” i „meta” — JSON z rodzajem, tytułem, numerem, datami i opisem).
  * Tokenem pracownika — dostęp rozstrzyga RLS jak w przeglądarce.
  */
 
@@ -46,6 +49,11 @@ export async function GET(request: Request) {
         if (id && !uuid.test(id)) return failure('Nieprawidłowy pojazd.');
         return nativeJson(await fleetTimeline(ctx, id || null, url.searchParams.get('from') || '', url.searchParams.get('to') || ''));
       }
+      case 'documentUrl': {
+        const id = url.searchParams.get('id') || '';
+        if (!uuid.test(id)) return failure('Nieprawidłowy dokument.');
+        return nativeJson(await vehicleDocumentUrl(ctx, id, url.searchParams.get('download') === '1'));
+      }
       default:
         return failure('Nieznana operacja.');
     }
@@ -63,14 +71,25 @@ export async function POST(request: Request) {
 
   // Pliki: zdjęcie galerii albo paragon tankowania (multipart, pole „file”).
   const uploadOp = url.searchParams.get('op');
-  if (uploadOp === 'image' || uploadOp === 'receipt') {
+  if (uploadOp === 'image' || uploadOp === 'receipt' || uploadOp === 'document') {
     const vehicleId = url.searchParams.get('vehicleId') || '';
     if (!uuid.test(vehicleId)) return failure('Nieprawidłowy pojazd.');
     if (uploadOp === 'image' && !access.canManage) return failure('Nie masz uprawnień do zmiany galerii.', 403);
+    if (uploadOp === 'document' && !access.canManage) return failure('Nie masz uprawnień do dodawania dokumentów pojazdu.', 403);
     try {
       const form = await request.formData();
       const file = form.get('file');
       if (!(file instanceof File)) return failure('Brak pliku.');
+      if (uploadOp === 'document') {
+        let meta: Record<string, any> = {};
+        try {
+          const parsed = JSON.parse(String(form.get('meta') || '{}'));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) meta = parsed;
+        } catch {
+          return failure('Nieprawidłowe dane dokumentu.');
+        }
+        return nativeJson(await uploadVehicleDocument(ctx, vehicleId, file, meta));
+      }
       return nativeJson(uploadOp === 'image' ? await uploadVehicleImage(ctx, vehicleId, file) : await uploadReceipt(ctx, vehicleId, file));
     } catch (error) {
       if (statusOf(error) >= 500) console.error('[native-fleet] upload', error);
@@ -142,6 +161,18 @@ export async function POST(request: Request) {
       case 'imageTitle':
         needs(id, 'Nieprawidłowe zdjęcie.');
         return nativeJson(await renameVehicleImage(ctx, id, body.title));
+      case 'documentSave':
+        needs(id, 'Nieprawidłowy dokument.');
+        if (!access.canManage) return failure('Nie masz uprawnień do edycji dokumentów pojazdu.', 403);
+        return nativeJson(await saveVehicleDocument(ctx, id, data));
+      case 'documentDelete':
+        needs(id, 'Nieprawidłowy dokument.');
+        if (!access.canManage) return failure('Nie masz uprawnień do usuwania dokumentów pojazdu.', 403);
+        return nativeJson(await deleteVehicleDocument(ctx, id));
+      case 'documentMerge':
+        needs(vehicleId, 'Nieprawidłowy pojazd.');
+        if (!access.canManage) return failure('Nie masz uprawnień do dodawania dokumentów pojazdu.', 403);
+        return nativeJson(await mergeVehicleDocument(ctx, vehicleId, body.paths, data));
       default:
         return failure('Nieznana operacja.');
     }

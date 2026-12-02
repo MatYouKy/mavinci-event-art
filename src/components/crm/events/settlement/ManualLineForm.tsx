@@ -17,8 +17,11 @@ import {
   settlementCrewCost,
   settlementCrewLineName,
   settlementCrewLineNote,
+  settlementHoursInput,
+  settlementMinutesLabel,
   settlementPayAmountLabel,
   settlementPayInput,
+  settlementPayProfileInput,
   settlementVehicleCost,
   settlementVehicleLineName,
   settlementVehicleLineNote,
@@ -30,8 +33,10 @@ import {
   type SettlementPayCost,
   type SettlementPayForm,
   type SettlementRateBasis,
+  type SettlementTimeEntries as TimeEntries,
 } from '@/lib/events/settlement/eventSettlement';
 import SettlementSwitch from './SettlementSwitch';
+import SettlementTimeEntries from './SettlementTimeEntries';
 import type { SettlementMutate } from './useEventSettlement';
 import {
   isMissingRpc,
@@ -100,6 +105,10 @@ export default function ManualLineForm({
   // Domyślnie gotówka z zysku — najczęstsza forma wypłaty ekipy; wpisana kwota to wypłata na rękę, nie koszt firmy.
   const [payForm, setPayForm] = useState<SettlementPayForm>('cash');
   const [hours, setHours] = useState('');
+  // Czas pracy wokół eventu: godziny na event podpowiadają się w polu, dopóki ich nie zmienisz.
+  const [timeData, setTimeData] = useState<TimeEntries | null>(null);
+  const [hoursTouched, setHoursTouched] = useState(false);
+  const [timeReload, setTimeReload] = useState(0);
   const [payCost, setPayCost] = useState<{ cost: SettlementPayCost | null; loading: boolean; error: string }>({
     cost: null,
     loading: false,
@@ -182,6 +191,39 @@ export default function ManualLineForm({
   const kmValue = parseSettlementKm(km);
   const vehicleTotal = vehicle ? settlementVehicleCost(vehicle.cost_per_km_net, kmValue) : null;
 
+  // Osoba w ekipie z wynagrodzeniem w Personelu: czas pracy na event (powiązany i w godzinach eventu) liczy pozycja „Ekipa” —
+  // tu tylko praca spoza czasu pracy. Bez wynagrodzenia (albo spoza ekipy) — godziny na event z czasu pracy wchodzą do tej pozycji.
+  const crewCounts = Boolean(employee && profileCost && (employee.in_crew || timeData?.in_crew));
+  const eventHoursHint = timeData ? settlementMinutesLabel(timeData.event_minutes) : '';
+  useEffect(() => {
+    if (hoursTouched || fixed) return;
+    setHours(crewCounts || !timeData ? '' : settlementHoursInput(timeData.event_minutes));
+  }, [timeData, crewCounts, hoursTouched, fixed]);
+  const canSaveProfile =
+    useCustom && basis !== 'fixed' && Boolean(timeData?.can_save_profile) && employee?.source !== 'contract' && Boolean(payCost.cost);
+
+  // Zasada z formularza jako wynagrodzenie w karcie pracownika (Umowy i rozliczenia) — koszt czasu pracy liczy wtedy „Ekipa”.
+  const saveProfile = async () => {
+    if (!employee || amountValue === null || amountValue <= 0) return setError('Podaj kwotę wynagrodzenia.');
+    setError('');
+    const ok = await mutate(
+      'profile',
+      'event_settlement_save_pay_profile',
+      {
+        p_event_id: eventId,
+        p_employee_id: employee.employee_id,
+        p_pay: settlementPayProfileInput(payForm, basis, amountValue, rateBasis),
+        p_expected_updated_at: timeData?.profile?.updated_at ?? null,
+      },
+      `Wynagrodzenie zapisane w karcie pracownika (${employee.name} → Umowy i rozliczenia).`,
+    );
+    if (!ok) return;
+    setCustom(false);
+    setHoursTouched(false);
+    setPresets({ status: 'idle', data: null, error: '' });
+    setTimeReload(current => current + 1);
+  };
+
   const employees = useMemo(() => presets.data?.employees ?? [], [presets.data]);
   const crewFirst = useMemo(() => [...employees].sort((a, b) => Number(b.in_crew) - Number(a.in_crew)), [employees]);
 
@@ -206,7 +248,13 @@ export default function ManualLineForm({
       if (!employee) return setError('Wybierz pracownika.');
       if (useCustom && payCost.loading) return setError('Chwila — liczę koszt firmy.');
       if (!crewCost) return setError(useCustom ? 'Podaj zasadę wynagrodzenia i kwotę — koszt firmy policzy się sam.' : 'Brak kosztu firmy dla tej osoby.');
-      if (!fixed && hoursValue === null) return setError('Podaj liczbę godzin pracy w evencie (np. 8 albo 7,5).');
+      if (!fixed && hoursValue === null) {
+        return setError(
+          crewCounts
+            ? `Czas pracy na ten event (${eventHoursHint || '0 h'}) liczy pozycja „Ekipa: ${employee.name}”. Wpisz tylko dodatkowe godziny spoza czasu pracy (np. 2) albo zamknij formularz.`
+            : 'Podaj liczbę godzin pracy w evencie (np. 8 albo 7,5) — albo powiąż wpisy czasu pracy z eventem.',
+        );
+      }
       if (crewTotal === null) return setError('Nie udało się policzyć kosztu.');
       lineName = settlementCrewLineName(employee.name, hoursValue, fixed);
       value = crewTotal;
@@ -355,6 +403,9 @@ export default function ManualLineForm({
                       setEmployeeId(event.target.value);
                       setCustom(false);
                       setError('');
+                      setTimeData(null);
+                      setHoursTouched(false);
+                      setHours('');
                     }}
                     className={`${settlementInputClass} mt-1 sm:max-w-sm`}
                   >
@@ -387,6 +438,16 @@ export default function ManualLineForm({
                       />
                     )}
                   </div>
+                )}
+                {employee && (
+                  <SettlementTimeEntries
+                    eventId={eventId}
+                    employeeId={employee.employee_id}
+                    busy={busy}
+                    mutate={mutate}
+                    reloadKey={timeReload}
+                    onData={setTimeData}
+                  />
                 )}
                 {useCustom && (
                   <>
@@ -468,19 +529,42 @@ export default function ManualLineForm({
                         'Wpisz kwotę — koszt firmy (z ZUS / podatkami albo z CIT i dywidendą) policzy się sam.'
                       )}
                     </p>
+                    {canSaveProfile && (
+                      <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                        <button type="button" disabled={Boolean(busy)} onClick={() => void saveProfile()} className={secondaryButtonClass}>
+                          {busy === 'profile' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+                          Zapisz jako wynagrodzenie w karcie pracownika
+                        </button>
+                        <span className="flex-1 text-[11px] leading-relaxed text-[#e5e4e2]/45">
+                          {basis === 'monthly' ? 'Pensja' : 'Stawka'} trafi do zakładki „Umowy i rozliczenia” pracownika
+                          {timeData?.profile ? ' (zastąpi obecne wynagrodzenie)' : ''}. Czas pracy powiązany z eventem policzy wtedy pozycja
+                          „Ekipa: {employee?.name}” — tej pozycji nie trzeba już dodawać.
+                        </span>
+                      </div>
+                    )}
                   </>
                 )}
                 {employee && !fixed && (
                   <label className="block text-xs text-[#e5e4e2]/60">
-                    Godziny pracy w evencie
+                    {crewCounts ? 'Dodatkowe godziny (poza czasem pracy)' : 'Godziny pracy w evencie'}
                     <input
                       inputMode="decimal"
                       value={hours}
                       disabled={saving}
-                      onChange={event => setHours(event.target.value)}
-                      placeholder="Np. 8"
+                      onChange={event => {
+                        setHours(event.target.value);
+                        setHoursTouched(true);
+                      }}
+                      placeholder={crewCounts ? 'Np. 2' : 'Np. 8'}
                       className={`${settlementInputClass} mt-1`}
                     />
+                    <span className="mt-1 block text-[11px] leading-relaxed text-[#e5e4e2]/45">
+                      {crewCounts
+                        ? `Czas pracy na ten event (${eventHoursHint || '0 h'}) liczy już pozycja „Ekipa: ${employee.name}” według wynagrodzenia z Personelu.`
+                        : timeData
+                          ? `Z czasu pracy na ten event: ${eventHoursHint} — możesz zmienić.`
+                          : 'Wpisz godziny albo powiąż wpisy czasu pracy z eventem.'}
+                    </span>
                   </label>
                 )}
                 {employee && crewTotal !== null && (

@@ -238,7 +238,7 @@ extension WarehouseStore {
         .background(theme.card.opacity(theme == .light ? 1 : 0.9), in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
             if store.canManage {
-                Menu { menu(cable) } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(8)
+                MoreMenu { menu(cable) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(8)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))

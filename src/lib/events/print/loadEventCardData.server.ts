@@ -109,7 +109,7 @@ export async function loadEventCardData(
     await Promise.all([
       admin
         .from('events')
-        .select('id,name,event_date,event_end_date,my_company_id,location_room_ids,stage_room_id,loading_confirmed,loading_confirmed_at,equipment_checklist_notes,equipment_checklist_note_items,category:event_categories(name),organization:organizations!events_organization_id_fkey(name),location:locations(name,google_maps_url,latitude,longitude),company:my_companies(name,website)')
+        .select('id,name,event_date,event_end_date,my_company_id,location_room_ids,stage_room_id,loading_confirmed,loading_confirmed_at,equipment_checklist_notes,equipment_checklist_note_items,category:event_categories(name),organization:organizations!events_organization_id_fkey(name,alias),location:locations(name,google_maps_url,latitude,longitude),company:my_companies(name,website)')
         .eq('id', eventId)
         .maybeSingle(),
       admin
@@ -496,7 +496,7 @@ export async function loadEventCardData(
       end,
     },
     manager,
-    client: { name: showClientName ? text(event.organization?.name) || text(mainContact?.name) || null : null, contacts: clientContacts },
+    client: { name: showClientName ? text(event.organization?.alias) || text(event.organization?.name) || text(mainContact?.name) || null : null, contacts: clientContacts },
     venue: {
       name: text(location.name) || null,
       address: [text(location.address), text(location.city) && !text(location.address).includes(text(location.city)) ? text(location.city) : ''].filter(Boolean).join(', ') || null,

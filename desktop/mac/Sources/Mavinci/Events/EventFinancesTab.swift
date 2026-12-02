@@ -527,9 +527,9 @@ enum FinanceText {
             Text(FinanceText.day(invoice.issueDate)).monospacedDigit().foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
             EventDotLabel(label: status.0, color: status.1).frame(width: 120, alignment: .leading)
             Text(FinanceText.money(invoice.gross)).monospacedDigit().fontWeight(.medium).frame(width: 120, alignment: .trailing)
-            Menu {
+            MoreMenu {
                 Button("Otwórz fakturę", systemImage: "doc.text.magnifyingglass") { openInvoice(invoice.id) }
-            } label: { Image(systemName: "ellipsis") }
+            }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 28)
         }
         .font(.callout)
@@ -593,7 +593,7 @@ enum FinanceText {
             Text(FinanceText.day(cost.date)).monospacedDigit().foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
             EventDotLabel(label: status.0, color: status.1).frame(width: 120, alignment: .leading)
             Text(FinanceText.money(cost.amount)).monospacedDigit().fontWeight(.semibold).frame(width: 110, alignment: .trailing)
-            Menu { costMenu(cost, d) } label: { Image(systemName: "ellipsis") }
+            MoreMenu { costMenu(cost, d) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 28)
         }
         .font(.callout)

@@ -11,6 +11,7 @@ import { BROCHURE_ICONS } from '@/lib/brochures/brochureIcons';
 import { buildSalesBrochureHtml, type SalesBrochureSnapshot } from '@/lib/brochures/buildSalesBrochureHtml';
 import { brochurePricePages, brochureSeasonLabel, loadBrochurePriceList } from '@/lib/brochures/brochurePriceList';
 import { createHotelBrochureTemplate, HOTEL_TEMPLATE_PRODUCT_IDS } from '@/lib/brochures/hotelTemplate';
+import { organizationLabel, organizationSearchOr } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Broszury na Macu (`/crm/brochures`), część G1: lista (aktywne / archiwum, pusta broszura, szablon „Hotele · 24 strony”,
@@ -88,7 +89,7 @@ export async function brochuresState(ctx: NativeContext) {
   const access = await requireView(ctx);
   const { data, error } = await ctx.supabase
     .from('sales_brochures')
-    .select('id,name,title,audience_type,status,current_pdf_version,modified_after_generation,updated_at,brand_config,organization:organizations(name),items:sales_brochure_items(id,is_visible)')
+    .select('id,name,title,audience_type,status,current_pdf_version,modified_after_generation,updated_at,brand_config,organization:organizations(name,alias),items:sales_brochure_items(id,is_visible)')
     .order('updated_at', { ascending: false });
   if (error) fail(migrationMessage(error, 'Nie udało się pobrać broszur'));
   return {
@@ -98,7 +99,7 @@ export async function brochuresState(ctx: NativeContext) {
       ...recordView(row),
       title: text(row.title),
       audienceType: text(row.audience_type) || 'general',
-      organization: one<Row>(row.organization)?.name || null,
+      organization: organizationLabel(one<Row>(row.organization)) || null,
       pageCount: pageCount(row),
     })),
   };
@@ -295,7 +296,7 @@ export async function brochureEditor(ctx: NativeContext, rawId: string) {
       id,name,offer_image_path,category:event_categories(id,name),
       variants:offer_product_variants(id,name,offer_image_path,display_order,is_active)
     `).eq('is_active', true).order('display_order'),
-    ctx.supabase.from('organizations').select('id,name').eq('status', 'active').order('name').limit(1000),
+    ctx.supabase.from('organizations').select('id,name,alias').eq('status', 'active').order('name').limit(1000),
     ctx.supabase.from('my_companies').select('id,name').eq('is_active', true).order('is_default', { ascending: false }),
     ctx.supabase.from('employees').select('id,name,surname,email').eq('is_active', true).order('surname'),
     ctx.supabase.from('offer_template_categories').select('name,hero_image_path').not('hero_image_path', 'is', null),
@@ -392,7 +393,7 @@ export async function brochureEditor(ctx: NativeContext, rawId: string) {
       ...product,
       imageUrl: product.imagePath ? thumbnails[brochureAssetKey(PRODUCT_BUCKET, product.imagePath)] || null : null,
     })),
-    organizations: (organizationsRes.data || []).map((row: Row) => ({ id: String(row.id), name: text(row.name) })),
+    organizations: (organizationsRes.data || []).map((row: Row) => ({ id: String(row.id), name: organizationLabel(row) })),
     companies: companies.map((company) => ({
       id: String(company.id),
       name: text(company.name),
@@ -562,7 +563,7 @@ export async function brochurePreview(ctx: NativeContext, body: Row, origin: str
   const [itemsRes, contactRes, organizationRes, company] = await Promise.all([
     ctx.supabase.from('sales_brochure_items').select(ITEM_SELECT).eq('brochure_id', id).order('display_order'),
     ctx.supabase.from('employees').select('name,surname,email,phone_number').eq('id', contactId).maybeSingle(),
-    organizationId ? ctx.supabase.from('organizations').select('name').eq('id', organizationId).maybeSingle() : Promise.resolve({ data: null }),
+    organizationId ? ctx.supabase.from('organizations').select('name,alias').eq('id', organizationId).maybeSingle() : Promise.resolve({ data: null }),
     previewCompany(ctx, companyId, origin),
   ]);
   if (itemsRes.error) fail(itemsRes.error.message || 'Nie udało się przygotować podglądu');
@@ -600,7 +601,7 @@ export async function brochurePreview(ctx: NativeContext, body: Row, origin: str
       introduction: text(raw.introduction) || null, closingText: text(raw.closingText) || null, audienceType: text(raw.audienceType) || 'general',
     },
     company,
-    organization: organizationRes.data ? { name: text((organizationRes.data as Row).name) } : null,
+    organization: organizationRes.data ? { name: organizationLabel(organizationRes.data as Row) } : null,
     contact: contact ? { name: [contact.name, contact.surname].filter(Boolean).join(' ') || '', email: contact.email, phone: contact.phone_number } : null,
     coverImageUrl: coverPath ? urls[brochureAssetKey(coverBucket, coverPath)] || null : null,
     composer,
@@ -642,13 +643,13 @@ export async function brochurePagePreview(ctx: NativeContext, body: Row, origin:
   const organizationId = UUID.test(text(body.organizationId)) ? text(body.organizationId) : null;
   const [company, organizationRes] = await Promise.all([
     previewCompany(ctx, companyId, origin),
-    organizationId ? ctx.supabase.from('organizations').select('name').eq('id', organizationId).maybeSingle() : Promise.resolve({ data: null }),
+    organizationId ? ctx.supabase.from('organizations').select('name,alias').eq('id', organizationId).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const urls = page!.imagePath ? await signBrochureAssets(ctx, [{ bucket: page!.imageBucket, path: page!.imagePath }]) : {};
   const html = buildSalesBrochureHtml({
     brochure: { id: 'canvas', name: '', title: '', audienceType: 'general' },
     company: { ...company, primaryColor: composer.accentColor || company.primaryColor, secondaryColor: composer.brandColor || company.secondaryColor },
-    organization: organizationRes.data ? { name: text((organizationRes.data as Row).name) } : null,
+    organization: organizationRes.data ? { name: organizationLabel(organizationRes.data as Row) } : null,
     items: [],
     decorativePages: [{
       ...page!, design: pageDesign(page!), isVisible: true,
@@ -690,20 +691,20 @@ export async function brochureClients(ctx: NativeContext, mode: string, query: s
   const term = query.trim().replace(/[,%()"\\]/g, ' ').trim().slice(0, 100);
   if (term.length < 2) return { results: [] };
   if (mode === 'organization') {
-    const { data, error } = await ctx.supabase.from('organizations').select('id,name,email')
-      .or(`name.ilike.%${term}%,email.ilike.%${term}%`).order('name').limit(15);
+    const { data, error } = await ctx.supabase.from('organizations').select('id,name,alias,email')
+      .or(organizationSearchOr(term, ['email'])).order('name').limit(15);
     if (error) fail('Nie udało się wyszukać klientów. Zmień zapytanie, aby spróbować ponownie.');
-    return { results: (data || []).map((row: Row) => ({ id: String(row.id), name: text(row.name), email: text(row.email), organizations: [] })) };
+    return { results: (data || []).map((row: Row) => ({ id: String(row.id), name: organizationLabel(row), email: text(row.email), organizations: [] })) };
   }
   const { data, error } = await ctx.supabase.from('contacts')
-    .select('id,full_name,email,links:contact_organizations(is_current,organization:organizations(id,name))')
+    .select('id,full_name,email,links:contact_organizations(is_current,organization:organizations(id,name,alias))')
     .or(`full_name.ilike.%${term}%,email.ilike.%${term}%`).order('full_name').limit(15);
   if (error) fail('Nie udało się wyszukać klientów. Zmień zapytanie, aby spróbować ponownie.');
   return {
     results: (data || []).map((row: Row) => {
       const linked = (Array.isArray(row.links) ? row.links : []).filter((link: Row) => link.is_current)
         .flatMap((link: Row) => (link.organization ? (Array.isArray(link.organization) ? link.organization : [link.organization]) : []));
-      const organizations = [...new Map(linked.map((org: Row) => [String(org.id), { id: String(org.id), name: text(org.name) }] as const)).values()];
+      const organizations = [...new Map(linked.map((org: Row) => [String(org.id), { id: String(org.id), name: organizationLabel(org) }] as const)).values()];
       return { id: String(row.id), name: text(row.full_name), email: text(row.email), organizations };
     }),
   };

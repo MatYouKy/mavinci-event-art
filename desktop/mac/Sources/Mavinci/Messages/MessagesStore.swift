@@ -159,6 +159,19 @@ struct AttachmentFile: Identifiable, Equatable {
         guard !query.isEmpty else { return filtered }
         return filtered.filter { [$0.from, $0.to, $0.subject, $0.preview].contains { $0.lowercased().contains(query) } }
     }
+    /// Dane do wątków liczone raz na wiadomość (data, temat, adresy) — lista przelicza wątki przy każdej zmianie.
+    private var threadMetaCache: [String: (fingerprint: String, meta: MailThreadMeta)] = [:]
+    /// Widoczne wiadomości w wątkach jak w CRM (`groupMailThreads`); adresy własnych skrzynek nie są „drugą stroną” rozmowy.
+    var visibleThreads: [MailThread] {
+        let own = Set((info?.accounts ?? []).map { $0.email_address.lowercased() }.filter { !$0.isEmpty })
+        return MailThreads.group(visibleItems, own: own) { item in
+            let fingerprint = "\(item.date)|\(item.subject)|\(item.from)|\(item.to)|\(item.messageId ?? "")|\((item.threadRefs ?? []).joined(separator: " "))"
+            if let cached = threadMetaCache[item.key], cached.fingerprint == fingerprint { return cached.meta }
+            let meta = MailThreads.meta(item)
+            threadMetaCache[item.key] = (fingerprint, meta)
+            return meta
+        }
+    }
     private func matchesScope(_ m: MessageItem) -> Bool {
         let account = scope.account
         if account == "contact_form" && m.type != "contact_form" { return false }
@@ -199,6 +212,7 @@ struct AttachmentFile: Identifiable, Equatable {
         syncTask = nil; prefetchTask = nil; saveTask = nil
         if clearDisk, let mirror { Task.detached { mirror.clear() } }
         mirror = nil; namespace = nil; index = MailIndex(); byKey = [:]; storedBodies = []; unavailableBodies = []; recentLocal = [:]
+        threadMetaCache = [:]
         info = nil; infoError = nil; infoAt = nil; unreadTotal = 0; scope = Scope(account: "", folder: .all); items = []; searchResults = nil
         selectedKey = nil; details = [:]; detailErrors = [:]; searchText = ""; listError = nil; loading = false
         status.syncing = false; status.lastSync = nil; status.offline = false; status.bodiesStored = 0; status.bodiesTotal = 0

@@ -247,7 +247,7 @@ enum LogisticsLabels {
                 }
             }
             .frame(width: 120, alignment: .leading)
-            Menu { vehicleMenu(vehicle, data) } label: { Image(systemName: "ellipsis") }
+            MoreMenu { vehicleMenu(vehicle, data) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 28)
         }
         .font(.callout)

@@ -18,6 +18,7 @@ import { OFFER_IMAGE_SIDES, productMaterialImageSource, type ProductImageSource 
 import { materialFilePlace } from '@/lib/materials/materials.server';
 import { convertOfferImages, materialWebp, offerImagesPending, storeOfferWebp } from './productImages';
 import { duplicateProduct } from './productDuplicate';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Produkty (katalog oferty) na Macu — `/crm/offers?tab=catalog` i karta produktu `/crm/offers/products/[id]`: te same dane
@@ -188,7 +189,7 @@ export async function productDetail(ctx: NativeContext, id: string) {
     ctx.supabase.from('offer_product_equipment').select('id', { count: 'exact', head: true }).eq('product_id', productKey),
     ctx.supabase.from('offer_product_staff').select('id, role, quantity, hourly_rate, estimated_hours, compensation, is_optional, notes, product_variant_id').eq('product_id', productKey),
     ctx.supabase.from('event_categories').select('id, name').eq('is_active', true).order('order_index'),
-    ctx.supabase.from('organizations').select('id, name').eq('organization_type', 'subcontractor').eq('status', 'active').order('name'),
+    ctx.supabase.from('organizations').select('id, name, alias').eq('organization_type', 'subcontractor').eq('status', 'active').order('name'),
   ]);
   if (productRes.error || !productRes.data) fail('Nie znaleziono produktu.');
   const row = productRes.data as Row;
@@ -239,7 +240,7 @@ export async function productDetail(ctx: NativeContext, id: string) {
       })),
     },
     categories: ((categoriesRes.data || []) as Row[]).map((item) => ({ id: String(item.id), name: String(item.name || '') })),
-    subcontractors: ((subcontractorsRes.data || []) as Row[]).map((item) => ({ id: String(item.id), name: String(item.name || '') })),
+    subcontractors: ((subcontractorsRes.data || []) as Row[]).map((item) => ({ id: String(item.id), name: organizationLabel(item) })),
     services,
   };
 }

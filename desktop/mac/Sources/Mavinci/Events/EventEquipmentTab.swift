@@ -858,7 +858,7 @@ struct EquipmentRowActions {
             } else if row.removed && editable {
                 Button("Przywróć") { actions.restore() }.help("Przywróć z oferty")
             }
-            Menu { menuItems } label: { Image(systemName: "ellipsis") }
+            MoreMenu { menuItems }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Czynności")
         }
         .controlSize(.small)

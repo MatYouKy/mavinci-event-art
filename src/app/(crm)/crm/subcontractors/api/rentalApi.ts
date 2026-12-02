@@ -19,6 +19,7 @@ export const rentalApi = createApi({
               organization:organizations!subcontractors_organization_id_fkey(
                 id,
                 name,
+                alias,
                 email,
                 phone
               )
@@ -82,7 +83,8 @@ export const rentalApi = createApi({
               company_name,
               organization:organizations!subcontractors_organization_id_fkey(
                 id,
-                name
+                name,
+                alias
               )
             ),
             warehouse_categories(
@@ -139,6 +141,7 @@ export const rentalApi = createApi({
               organization:organizations!subcontractors_organization_id_fkey(
                 id,
                 name,
+                alias,
                 email,
                 phone
               )

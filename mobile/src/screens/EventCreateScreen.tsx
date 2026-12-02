@@ -18,6 +18,7 @@ import {
 } from '../lib/eventCreateApi';
 import { EVENT_STATUSES, locationLabel, type LocationOption, type PlacePrediction } from '../lib/eventDetailsApi';
 import { warsawDate, warsawDay } from '../lib/inquiryWorkspace';
+import { organizationFullNameHint, organizationLabel, organizationMatches } from '../lib/organizationName';
 import { hasPermission } from '../lib/permissions';
 import { navigateToEvent } from '../navigation/navigationRef';
 import { colors, glow, shade, spacing, tone, typography, withAlpha } from '../theme';
@@ -324,7 +325,8 @@ export default function EventCreateScreen() {
   const companyOptions: SelectOption[] = setup.companies.map((company) => ({ id: company.id, label: company.name, detail: company.nip ? `NIP ${company.nip}` : undefined }));
   const selectedOrganization = setup.organizations.find((entry) => entry.id === form.organizationId) ?? null;
   const selectedContact = contacts.find((entry) => entry.id === form.contactId) ?? null;
-  const orgName = (entry: { name: string; alias: string | null }) => entry.name + (entry.alias ? ` (${entry.alias})` : '');
+  // W aplikacji alias organizacji; pełna nazwa tylko jako podpowiedź (na fakturach i umowach zostaje pełna).
+  const orgName = (entry: { name: string; alias: string | null }) => organizationLabel(entry);
 
   const header = (
     <View style={styles.header}>
@@ -423,13 +425,13 @@ export default function EventCreateScreen() {
             <>
               <View style={styles.search}>
                 <Feather name="search" size={16} color={colors.text.tertiary} />
-                <TextInput value={orgQuery} onChangeText={setOrgQuery} style={styles.searchInput} placeholder="Wyszukaj organizację…"
+                <TextInput value={orgQuery} onChangeText={setOrgQuery} style={styles.searchInput} placeholder="Wyszukaj organizację po aliasie lub nazwie…"
                   placeholderTextColor={colors.text.tertiary} autoCorrect={false} />
               </View>
               <SelectList searchable={false} maxHeight={260} selected={[]} onToggle={pickOrganization} emptyText="Brak pasujących organizacji"
                 options={setup.organizations
-                  .filter((entry) => !orgQuery.trim() || `${entry.name}\n${entry.alias || ''}`.toLocaleLowerCase('pl-PL').includes(orgQuery.trim().toLocaleLowerCase('pl-PL')))
-                  .slice(0, 80).map((entry) => ({ id: entry.id, label: orgName(entry) }))} />
+                  .filter((entry) => organizationMatches(entry, orgQuery))
+                  .slice(0, 80).map((entry) => ({ id: entry.id, label: orgName(entry), detail: organizationFullNameHint(entry) || undefined }))} />
             </>
           )}
           {field('organization_id')}

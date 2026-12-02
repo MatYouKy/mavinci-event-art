@@ -152,7 +152,7 @@ extension CalculationBackend {
             if busy == calculation.id { ProgressView().controlSize(.small) }
             Button { onOpen(calculation.id) } label: { Label("Otwórz", systemImage: "pencil") }
                 .disabled(busy != nil)
-            Menu { actions(calculation) } label: { Image(systemName: "ellipsis.circle") }
+            MoreMenu { actions(calculation) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(busy != nil).help("Czynności")
         }
         .padding(12)

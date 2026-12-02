@@ -21,7 +21,7 @@ type Brochure = {
   current_pdf_version: number;
   modified_after_generation: boolean;
   updated_at: string;
-  organization?: { name: string } | null;
+  organization?: { name: string; alias?: string | null } | null;
   brand_config?: Record<string, unknown>;
   items?: Array<{ id: string; is_visible: boolean }>;
 };
@@ -51,7 +51,7 @@ export default function BrochuresPage() {
     setLoading(true);
     const { data, error } = await supabase
       .from('sales_brochures')
-      .select('id,name,title,audience_type,status,current_pdf_version,modified_after_generation,updated_at,brand_config,organization:organizations(name),items:sales_brochure_items(id,is_visible)')
+      .select('id,name,title,audience_type,status,current_pdf_version,modified_after_generation,updated_at,brand_config,organization:organizations(name,alias),items:sales_brochure_items(id,is_visible)')
       .order('updated_at', { ascending: false });
     if (error) {
       showSnackbar(
@@ -125,7 +125,7 @@ export default function BrochuresPage() {
     const visible = brochures.filter((brochure) => (brochure.status === 'archived') === showArchived);
     if (!normalized) return visible;
     return visible.filter((brochure) =>
-      `${brochure.name} ${brochure.title} ${brochure.organization?.name || ''}`
+      `${brochure.name} ${brochure.title} ${brochure.organization?.alias || ''} ${brochure.organization?.name || ''}`
         .toLowerCase()
         .includes(normalized),
     );
@@ -211,7 +211,7 @@ export default function BrochuresPage() {
                     <span>{pageCount} stron</span>
                     {brochure.organization?.name && (
                       <span className="inline-flex items-center gap-1 text-[#d3bb73]">
-                        <Building2 className="h-3.5 w-3.5" /> {brochure.organization.name}
+                        <Building2 className="h-3.5 w-3.5" /> {brochure.organization.alias || brochure.organization.name}
                       </span>
                     )}
                   </div>

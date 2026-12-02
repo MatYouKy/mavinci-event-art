@@ -10,13 +10,15 @@ import UniformTypeIdentifiers
 // Skanery z dwóch miejsc, na jednej liście: ImageCaptureCore (to samo co „Pobieranie obrazów” i Ustawienia systemowe →
 // Drukarki i skanery — skanery na kablu, udostępnione i AirScan widoczne dla macOS) oraz skaner w sieci po adresie IP, jak
 // w CRM (`NetworkScanner.swift`: eSCL, a HP Photosmart 6510 — HP WebScan; adres domyślnie 192.168.1.17, plus skanery
-// AirScan ogłaszane w sieci) — bez lokalnego modułu NAPS2, którego używa przeglądarka. Skaner bez sterownika dla macOS albo
-// przez macOS niewidoczny skanuje się więc po adresie. Każdy skan dokłada strony do listy („Skanuj pierwszą stronę”, potem
+// AirScan ogłaszane w sieci). Skaner bez sterownika dla macOS albo przez macOS niewidoczny skanuje się więc po adresie.
+// Gdy na tym Macu działa moduł skanowania CRM (NAPS2, którego używa przeglądarka — `ScannerBridge.swift`), jego skanery
+// też są na liście („· moduł skanowania CRM”) — skaner działa w aplikacji zawsze, gdy działa w przeglądarce, także bez zgody
+// macOS na sieć lokalną (o jej braku okno mówi wprost, z przyciskiem do ustawień). Każdy skan dokłada strony do listy („Skanuj pierwszą stronę”, potem
 // „Dodaj stronę”; z podajnika może przyjść kilka stron naraz), strony można obejrzeć, przestawić i usunąć, a „Zakończ”
 // łączy je w jeden PDF (PDFKit, JPEG ~72%, wymiar strony z rozdzielczości skanu; strona PDF z HP WebScan — bez zmian).
 // Strony leżą w katalogu tymczasowym do zamknięcia okna. Ustawienia (skaner, adres IP, źródło, jakość, kolor) zapamiętuje
 // ten Mac. Użycie: umowy stałe (Finanse → Umowy stałe — formularz i „Pliki umowy”), „Dodaj dokument spoza KSeF”
-// (`ExternalDocumentWindow`) i okno „Skanuj dokument” (`ScanWindow` — „+” na pasku okna i Mavinci → „Skanuj dokument…”:
+// (`ExternalDocumentWindow`) i okno „Skanuj dokument” (`ScanWindow` — przycisk skanu na pasku okna i Mavinci → „Skanuj dokument…”:
 // zapis w CRM albo na Macu).
 
 /// Źródło papieru (`ICScannerFunctionalUnitType`: 0 — szyba, 3 — podajnik).
@@ -66,6 +68,10 @@ struct ScannedPage: Identifiable {
 
 struct ScanFailure: LocalizedError {
     let message: String
+    /// Skaner nie odpowiada (brak połączenia) — okno sprawdza wtedy, czy macOS nie blokuje sieci lokalnej.
+    var unreachable = false
+    /// macOS blokuje Mavinci połączenia w sieci lokalnej (Ustawienia systemowe → Prywatność i ochrona → Sieć lokalna).
+    var localNetworkDenied = false
     var errorDescription: String? { message }
 }
 
@@ -88,7 +94,19 @@ struct ScannerChoice: Identifiable, Hashable {
     @Published private(set) var devices: [ICScannerDevice] = []
     /// Skanery sieciowe (adres IP, AirScan ogłaszany w sieci) — `NetworkScanner.swift`.
     @Published private(set) var network: [NetworkScanner] = []
+    /// Skanery lokalnego modułu skanowania CRM (ten sam co w przeglądarce), gdy działa na tym Macu — `ScannerBridge.swift`.
+    @Published private(set) var bridged: [ScannerBridge.Device] = []
+    @Published private(set) var bridgeLoading = false
+    /// Moduł skanowania CRM odpowiada na tym Macu (`nil` — jeszcze nie sprawdzono).
+    @Published private(set) var bridgeAvailable: Bool?
+    /// macOS blokuje Mavinci sieć lokalną (wyszukiwanie AirScan albo połączenie po adresie IP) — pasek z przyciskiem do ustawień.
+    @Published private(set) var localNetworkDenied = false
     @Published private(set) var searching = true
+    /// Sieć lokalna działa (skaner w sieci odpowiedział albo zeskanował) — odmowa macOS przestaje być podejrzewana: pierwsze
+    /// połączenie zaraz po otwarciu okna potrafi chwilowo dostać „Local network prohibited”, zanim macOS rozstrzygnie zgodę.
+    private var localNetworkProven = false
+    /// Ostatnia porażka połączenia po adresie IP wyglądała na blokadę sieci lokalnej (po odblokowaniu — sprawdzamy adres ponownie).
+    private var addressDenied = false
     @Published var selectedID = "" {
         didSet { if selectedID != oldValue { selectionChanged() } }
     }
@@ -121,6 +139,7 @@ struct ScannerChoice: Identifiable, Hashable {
     /// Skan skanerem sieciowym w toku (przerwanie — `cancel`).
     private var networkTask: Task<Void, Never>?
     private var addressTask: Task<Void, Never>?
+    private var bridgeTask: Task<Void, Never>?
     private var finder: ScannerServiceFinder?
 
     nonisolated static let defaultAddress = "192.168.1.17"
@@ -147,11 +166,29 @@ struct ScannerChoice: Identifiable, Hashable {
 
     var selectedDevice: ICScannerDevice? { devices.first { Self.key($0) == selectedID } }
     var selectedNetwork: NetworkScanner? { network.first { $0.id == selectedID } }
-    var hasSelection: Bool { selectedDevice != nil || selectedNetwork != nil }
+    var selectedBridged: ScannerBridge.Device? { bridged.first { $0.choiceID == selectedID } }
+    var hasSelection: Bool { selectedDevice != nil || selectedNetwork != nil || selectedBridged != nil }
     var addressProbing: Bool { if case .probing = addressStatus { return true } else { return false } }
-    /// Lista skanerów: najpierw widoczne dla macOS (ImageCaptureCore), potem sieciowe (adres IP, AirScan w sieci).
+    /// Lista skanerów: najpierw widoczne dla macOS (ImageCaptureCore), potem sieciowe (adres IP, AirScan w sieci), na końcu
+    /// skanery modułu skanowania CRM.
     var choices: [ScannerChoice] {
-        devices.map { ScannerChoice(id: Self.key($0), title: Self.title($0)) } + network.map { ScannerChoice(id: $0.id, title: $0.title) }
+        let local: [ScannerChoice] = devices.map { ScannerChoice(id: Self.key($0), title: Self.title($0)) }
+        let remote: [ScannerChoice] = network.map { ScannerChoice(id: $0.id, title: $0.title) }
+        let bridge: [ScannerChoice] = visibleBridged.map { ScannerChoice(id: $0.choiceID, title: $0.title) }
+        return local + remote + bridge
+    }
+
+    /// Skanery modułu bez tych, które okno ma już samo (ten sam adres IP albo ta sama nazwa w ImageCaptureCore).
+    private var visibleBridged: [ScannerBridge.Device] {
+        bridged.filter { (device: ScannerBridge.Device) -> Bool in
+            if device.choiceID == selectedID { return true }
+            if network.contains(where: { "escl-url:" + $0.base == device.id }) { return false }
+            let names: [String] = devices.compactMap { (scanner: ICScannerDevice) -> String? in
+                let name: String? = scanner.name
+                return name
+            }
+            return !(device.driver == "apple" && names.contains(device.name))
+        }
     }
     var totalBytes: Int { pages.reduce(0) { $0 + $1.bytes } }
     var busy: Bool { phase != .idle }
@@ -182,12 +219,21 @@ struct ScannerChoice: Identifiable, Hashable {
         }
         browser.start()
         // Skanery AirScan ogłaszane w sieci i skaner pod zapamiętanym adresem IP (jak w CRM).
-        let finder = ScannerServiceFinder { [weak self] found in
+        let finder = ScannerServiceFinder(onFound: { [weak self] found in
             Task { @MainActor in self?.serviceFound(found) }
-        }
+        }, onDenied: { [weak self] in
+            Task { @MainActor in
+                // Skaner w sieci już odpowiedział — sieć działa, odmowa wyszukiwania była chwilowa.
+                guard let self, !self.localNetworkProven else { return }
+                self.localNetworkDenied = true
+            }
+        }, onAllowed: { [weak self] in
+            Task { @MainActor in self?.localNetworkWorks() }
+        })
         self.finder = finder
         finder.start()
-        if !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { probeAddress(select: false) }
+        // Skaner pod zapamiętanym adresem — sprawdza też moduł skanowania CRM; bez adresu — sam moduł.
+        if !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { probeAddress(select: false) } else { loadBridge() }
         // Skanery sieciowe zgłaszają się z opóźnieniem — po chwili przestajemy pokazywać „Szukanie…”.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -201,6 +247,7 @@ struct ScannerChoice: Identifiable, Hashable {
         stopped = true
         networkTask?.cancel()
         addressTask?.cancel()
+        bridgeTask?.cancel()
         finder?.stop()
         finder = nil
         if phase == .scanning { sessionDevice?.cancelScan() }
@@ -249,6 +296,8 @@ struct ScannerChoice: Identifiable, Hashable {
         let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
         UserDefaults.standard.set(raw, forKey: Key.address)
         addressTask?.cancel()
+        // Moduł skanowania CRM sprawdza ten sam adres równolegle (gdy działa na tym Macu).
+        loadBridge()
         let target: (base: String, host: String)
         do {
             target = try NetworkScan.base(address: raw)
@@ -258,13 +307,104 @@ struct ScannerChoice: Identifiable, Hashable {
         }
         addressStatus = .probing(target.host)
         addressTask = Task { [weak self] in
+            var retries = 0
+            while true {
+                do {
+                    let found = try await NetworkScan.probe(base: target.base)
+                    guard let self else { return }
+                    self.addressDenied = false
+                    self.addressStatus = .found(found.name)
+                    self.localNetworkWorks()
+                    self.addNetwork(found, select: select)
+                    return
+                } catch is CancellationError {
+                    return
+                } catch {
+                    let failure = error as? ScanFailure
+                    var denied = failure?.localNetworkDenied ?? false
+                    // „Nie odpowiada” — czy to nie macOS blokuje sieć lokalną (wtedy mówimy to wprost)?
+                    if !denied && failure?.unreachable == true {
+                        let port = UInt16(exactly: URLComponents(string: target.base)?.port ?? 80) ?? 80
+                        denied = await LocalNetworkAccess.check(host: target.host, port: port) == .denied
+                    }
+                    guard let self, !Task.isCancelled else { return }
+                    // Odmowa zaraz po otwarciu okna bywa chwilowa (macOS rozstrzyga zgodę) — dwie kolejne próby co 2 s.
+                    if denied && !self.localNetworkProven && retries < 2 {
+                        retries += 1
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        if Task.isCancelled { return }
+                        continue
+                    }
+                    if denied && !self.localNetworkProven {
+                        self.addressDenied = true
+                        self.localNetworkDenied = true
+                        self.addressStatus = .failed(NetworkScan.localNetworkMessage(target.host))
+                    } else {
+                        // Sieć działa (inny skaner odpowiedział) — to nie blokada macOS, tylko ten adres nie odpowiada.
+                        self.addressDenied = false
+                        self.addressStatus = .failed(denied ? NetworkScan.silentMessage(target.host) : error.localizedDescription)
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    /// Połączenie w sieci lokalnej się udało (skaner odpowiedział, zeskanował albo macOS wpuścił wyszukiwanie) — znika pasek
+    /// blokady, a adres IP, który zaraz po otwarciu okna dostał odmowę, sprawdzamy jeszcze raz (raz).
+    private func localNetworkWorks() {
+        let first = !localNetworkProven
+        localNetworkProven = true
+        localNetworkDenied = false
+        if first, addressDenied, !addressProbing {
+            addressDenied = false
+            probeAddress(select: false)
+        }
+    }
+
+    // MARK: Moduł skanowania CRM (jak w przeglądarce)
+
+    /// Skanery modułu skanowania CRM na tym Macu (z wpisanym adresem IP); moduł nie działa — lista bez nich.
+    private func loadBridge() {
+        bridgeTask?.cancel()
+        let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        bridgeLoading = true
+        bridgeTask = Task { [weak self] in
+            let found = await ScannerBridge.devices(address: raw)
+            guard let self, !Task.isCancelled, !self.stopped else { return }
+            self.bridgeLoading = false
+            self.bridgeAvailable = found != nil
+            guard let found else { return }
+            // Trwający skan modułem — jego skaner zostaje na liście.
+            if self.phase != .idle, let current = self.selectedBridged, !found.contains(current) {
+                self.bridged = found + [current]
+            } else {
+                self.bridged = found
+            }
+            if !self.hasSelection { self.selectedID = self.preferredID() ?? "" }
+            if self.selectedBridged != nil { self.selectionChanged() }
+        }
+    }
+
+    private func scanBridge(_ device: ScannerBridge.Device) {
+        error = nil
+        notice = nil
+        remember()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        counter += 1
+        pagesBefore = pages.count
+        scanDPI = dpi
+        phase = .scanning
+        let request = ScannerBridge.Request(
+            deviceID: device.id, address: address.trimmingCharacters(in: .whitespacesAndNewlines), source: source, dpi: dpi, color: color,
+            folder: folder, prefix: "skan-\(counter)"
+        )
+        networkTask = Task { [weak self] in
             do {
-                let found = try await NetworkScan.probe(base: target.base)
-                self?.addressStatus = .found(found.name)
-                self?.addNetwork(found, select: select)
-            } catch is CancellationError {
+                let urls = try await ScannerBridge.scan(request)
+                self?.networkFinished(urls.map { NetworkScan.Page(url: $0) }, failure: nil)
             } catch {
-                self?.addressStatus = .failed(error.localizedDescription)
+                self?.networkFinished([], failure: error)
             }
         }
     }
@@ -274,6 +414,7 @@ struct ScannerChoice: Identifiable, Hashable {
         guard !stopped, !network.contains(where: { $0.base == found.base }) else { return }
         Task { [weak self] in
             guard let scanner = try? await NetworkScan.probe(base: found.base, fallbackName: found.name) else { return }
+            self?.localNetworkWorks()
             self?.addNetwork(scanner, select: false)
         }
     }
@@ -281,6 +422,14 @@ struct ScannerChoice: Identifiable, Hashable {
     private func addNetwork(_ scanner: NetworkScanner, select: Bool) {
         guard !stopped else { return }
         if let index = network.firstIndex(where: { $0.id == scanner.id }) { network[index] = scanner } else { network.append(scanner) }
+        // Skaner pod wpisanym adresem znaleziony w sieci (AirScan) — pole adresu pokazuje połączenie, nie wcześniejszy błąd.
+        if let target = try? NetworkScan.base(address: address), target.host == scanner.host {
+            if case .found = addressStatus {} else {
+                addressTask?.cancel()
+                addressDenied = false
+                addressStatus = .found(scanner.name)
+            }
+        }
         let previous = selectedID
         if select && phase == .idle { selectedID = scanner.id } else if !hasSelection { selectedID = preferredID() ?? scanner.id }
         // Ten sam skaner wybrany jak wcześniej — świeże możliwości (źródła, rozdzielczości).
@@ -291,6 +440,9 @@ struct ScannerChoice: Identifiable, Hashable {
     private func selectionChanged() {
         if let scanner = selectedNetwork {
             apply(sources: scanner.sources, resolutions: scanner.resolutions)
+        } else if selectedBridged != nil {
+            // Moduł nie podaje możliwości skanera — wszystkie źródła i standardowe rozdzielczości (jak w przeglądarce).
+            apply(sources: ScanSource.allCases, resolutions: Self.standardResolutions)
         } else if sessionDevice == nil || sessionDevice !== selectedDevice {
             sources = ScanSource.allCases
             resolutions = Self.standardResolutions
@@ -321,6 +473,7 @@ struct ScannerChoice: Identifiable, Hashable {
         networkTask = Task { [weak self] in
             do {
                 let result = try await NetworkScan.scan(scanner, settings)
+                self?.localNetworkWorks()
                 self?.networkFinished(result, failure: nil)
             } catch {
                 self?.networkFinished([], failure: error)
@@ -347,6 +500,10 @@ struct ScannerChoice: Identifiable, Hashable {
         guard phase == .idle else { return }
         if let scanner = selectedNetwork {
             scanNetwork(scanner)
+            return
+        }
+        if let bridged = selectedBridged {
+            scanBridge(bridged)
             return
         }
         guard let device = selectedDevice else {
@@ -730,9 +887,10 @@ extension DocumentScanner: ICDeviceBrowserDelegate, ICScannerDeviceDelegate {
 
     private var settings: some View {
         Form {
+            if scanner.localNetworkDenied { localNetworkSection }
             Section("Skaner") {
                 if scanner.choices.isEmpty {
-                    let looking = scanner.searching || scanner.addressProbing
+                    let looking = scanner.searching || scanner.addressProbing || scanner.bridgeLoading
                     HStack(spacing: 8) {
                         if looking { ProgressView().controlSize(.small) }
                         Text(looking ? "Szukanie skanerów…" : "Nie znaleziono skanera").foregroundStyle(.secondary)
@@ -740,6 +898,10 @@ extension DocumentScanner: ICDeviceBrowserDelegate, ICScannerDeviceDelegate {
                     if !looking {
                         Text("Wpisz adres IP skanera poniżej (jak w CRM) albo sprawdź, czy skaner jest włączony i w tej samej sieci lub podłączony kablem.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if scanner.bridgeAvailable == false {
+                            Text("W przeglądarce skaner działa przez moduł skanowania CRM — gdy działa na tym Macu (yarn scanner:install), jego skanery pojawią się też tutaj.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                         Button("Drukarki i skanery…") {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.Print-Scan-Settings.extension") { NSWorkspace.shared.open(url) }
                         }
@@ -799,6 +961,27 @@ extension DocumentScanner: ICDeviceBrowserDelegate, ICScannerDeviceDelegate {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+    }
+
+    /// macOS blokuje Mavinci sieć lokalną: co zrobić i przycisk do ustawień; skanery modułu CRM działają mimo to.
+    private var localNetworkSection: some View {
+        Section {
+            Label("Brak dostępu do sieci lokalnej", systemImage: "wifi.exclamationmark").font(.callout.weight(.semibold))
+                .foregroundStyle(CrmTheme.rgb(0xfcd34d))
+            Text("macOS blokuje Mavinci połączenia ze skanerami w sieci. Włącz Mavinci w Ustawieniach systemowych → Prywatność i ochrona → Sieć lokalna, potem kliknij „Połącz”.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !scanner.bridged.isEmpty {
+                Text("Do tego czasu skanuj skanerem „· moduł skanowania CRM” z listy — tak jak w przeglądarce.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button("Otwórz ustawienia…") {
+                    if let url = LocalNetworkAccess.settingsURL { NSWorkspace.shared.open(url) }
+                }
+                Button("Połącz ponownie") { scanner.probeAddress() }
+                    .disabled(scanner.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || scanner.addressProbing || scanner.busy)
+            }
+        }
     }
 
     @ViewBuilder private var pagesArea: some View {

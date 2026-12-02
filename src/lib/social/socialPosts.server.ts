@@ -663,7 +663,7 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
   let event: SocialPostDetail['event'] = null;
   if (isUuid(row.event_id)) {
     const { data: eventData } = await ctx.supabase.from('events')
-      .select('id, name, event_date, location, organization:organizations!events_organization_id_fkey(name), venue:locations(name, city)')
+      .select('id, name, event_date, location, organization:organizations!events_organization_id_fkey(name, alias), venue:locations(name, city)')
       .eq('id', row.event_id).maybeSingle();
     const data = eventData as Row | null;
     if (data) {
@@ -673,7 +673,7 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
         name: text(data.name),
         date: text(data.event_date) || null,
         location: venue ? [text(venue.name), text(venue.city)].filter(Boolean).join(', ') : text(data.location),
-        organizationName: isObject(data.organization) ? text(data.organization.name) || null : null,
+        organizationName: isObject(data.organization) ? text(data.organization.alias) || text(data.organization.name) || null : null,
       };
     }
   }
@@ -1480,7 +1480,7 @@ async function aiContext(ctx: NativeContext, row: Row, settings: Row, draft: AiD
   let month: string | null = null;
   if (isUuid(eventId)) {
     const { data: eventData } = await ctx.supabase.from('events')
-      .select('name, event_date, location, organization:organizations!events_organization_id_fkey(name), category:event_categories(name), place:locations(name, city)')
+      .select('name, event_date, location, organization:organizations!events_organization_id_fkey(name, alias), category:event_categories(name), place:locations(name, city)')
       .eq('id', eventId).maybeSingle();
     const event = eventData as Row | null;
     if (event) {
@@ -1488,7 +1488,7 @@ async function aiContext(ctx: NativeContext, row: Row, settings: Row, draft: AiD
       const named = consents.length ? consents.every((status) => status === 'granted') : eventConsent?.status === 'granted';
       if (named) {
         eventName = text(event.name) || null;
-        clientName = isObject(event.organization) ? text(event.organization.name) || null : null;
+        clientName = isObject(event.organization) ? text(event.organization.alias) || text(event.organization.name) || null : null;
       }
       category = isObject(event.category) ? text(event.category.name) || null : null;
       const place = isObject(event.place) ? event.place : null;

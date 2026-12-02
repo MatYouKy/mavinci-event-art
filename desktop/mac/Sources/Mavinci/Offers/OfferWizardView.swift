@@ -286,9 +286,10 @@ struct OfferWizardRoute: Identifiable {
             }
             if model.clientType == "business" {
                 Text("Wybierz organizację").font(.title3)
-                TextField("", text: $search, prompt: Text("Szukaj organizacji...")).textFieldStyle(.roundedBorder)
+                TextField("", text: $search, prompt: Text("Szukaj organizacji po aliasie, nazwie lub NIP...")).textFieldStyle(.roundedBorder)
                 list(organizations.map { org in
-                    ClientRow(id: org.id, title: org.name, lines: [org.nip.isEmpty ? "" : "NIP: \(org.nip)", org.email].filter { !$0.isEmpty })
+                    ClientRow(id: org.id, title: OrganizationNaming.label(name: org.name, alias: org.alias),
+                              lines: [OrganizationNaming.fullNameHint(name: org.name, alias: org.alias) ?? "", org.nip.isEmpty ? "" : "NIP: \(org.nip)", org.email].filter { !$0.isEmpty })
                 }, selected: model.organizationId) { model.organizationId = $0 }
             }
             if model.clientType == "individual" {
@@ -316,7 +317,7 @@ struct OfferWizardRoute: Identifiable {
     private var query: String { search.trimmingCharacters(in: .whitespaces).lowercased() }
     private var organizations: [OfferWizardSetup.Organization] {
         let all = model.setup?.organizations ?? []
-        return query.isEmpty ? all : all.filter { $0.name.lowercased().contains(query) || $0.nip.lowercased().contains(query) }
+        return query.isEmpty ? all : all.filter { OrganizationNaming.matches(query, name: $0.name, alias: $0.alias, nip: $0.nip) }
     }
     private var contacts: [OfferWizardSetup.Contact] {
         query.isEmpty ? model.contacts : model.contacts.filter { $0.name.lowercased().contains(query) || $0.email.lowercased().contains(query) }

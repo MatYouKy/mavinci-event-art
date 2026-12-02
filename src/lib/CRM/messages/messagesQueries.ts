@@ -28,6 +28,10 @@ export interface MessageListItem {
   assigned_employee?: { name: string; surname: string } | null;
   email_account_id?: string;
   isDeleted?: boolean;
+  /** `Message-ID` (wiadomości e-mail) — wątki na liście (`groupMailThreads`). */
+  messageId?: string | null;
+  /** `In-Reply-To` i `References`: wysłana — z wysyłki; odebrana — z jej wysłanej kopii w CRM (wiadomość wewnętrzna). */
+  threadRefs?: string[];
 }
 
 export interface EmailAttachment {
@@ -155,7 +159,7 @@ export async function listMessages(
   if (includeSent) {
     let sentQuery = supabase
       .from('sent_emails')
-      .select('id, to_address, subject, body, sent_at, email_account_id, deleted_at, employees!employee_id(name, surname, email, id)')
+      .select('id, to_address, subject, body, sent_at, email_account_id, deleted_at, message_id, in_reply_to, email_references, employees!employee_id(name, surname, email, id)')
       .order('sent_at', { ascending: false })
       .range(0, offset + limit);
     sentQuery = isTrash ? sentQuery.not('deleted_at', 'is', null) : sentQuery.is('deleted_at', null);
@@ -171,19 +175,20 @@ export async function listMessages(
       allMessages.push(...sentEmails.map((msg: any) => {
         const employee = msg.employees as any;
         const fromName = employee ? `${employee.name} ${employee.surname}` : 'System';
-        const bodyText = (msg.body || '').replace(/<[^>]*>/g, '');
         return {
           id: msg.id,
           type: 'sent' as const,
           from: fromName,
           to: msg.to_address,
           subject: msg.subject,
-          preview: bodyText.substring(0, 100) + (bodyText.length > 100 ? '...' : ''),
+          preview: htmlPreviewText(msg.body),
           date: msg.sent_at,
           isRead: true,
           isStarred: false,
           email_account_id: msg.email_account_id,
           isDeleted: !!msg.deleted_at,
+          messageId: msg.message_id || null,
+          threadRefs: sentThreadRefs(msg),
         };
       }));
     }
@@ -203,6 +208,7 @@ export async function listMessages(
         assigned_to,
         email_account_id,
         deleted_at,
+        message_id,
         assigned_employee:employees!assigned_to(name, surname)
       `)
       .order('received_date', { ascending: false })
@@ -232,6 +238,7 @@ export async function listMessages(
         assigned_employee: msg.assigned_employee,
         email_account_id: msg.email_account_id,
         isDeleted: Boolean(msg.deleted_at),
+        messageId: msg.message_id || null,
       })));
     }
   }
@@ -248,14 +255,13 @@ export async function listMessages(
     const { data: drafts } = await draftsQuery;
     if (drafts) {
       allMessages.push(...drafts.map((msg: any) => {
-        const bodyText = (msg.body || '').replace(/<[^>]*>/g, '');
         return {
           id: msg.id,
           type: 'draft' as const,
           from: 'Wersja robocza',
           to: msg.to_address || '',
           subject: msg.subject || '(Brak tematu)',
-          preview: bodyText.substring(0, 100) + (bodyText.length > 100 ? '...' : ''),
+          preview: htmlPreviewText(msg.body),
           date: msg.updated_at || msg.created_at,
           isRead: true,
           isStarred: false,
@@ -279,8 +285,62 @@ export async function listMessages(
   const filteredMessages = allMessages.filter(folderMatchesType);
   const pageEnd = offset + limit;
   const hasMore = filteredMessages.length > pageEnd;
-  const messages = await withMessageSalesContext(supabase, filteredMessages.slice(offset, pageEnd));
+  const messages = await withMessageSalesContext(supabase, await withReceivedThreadRefs(supabase, filteredMessages.slice(offset, pageEnd)));
   return { messages, hasMore, total: messages.length };
+}
+
+/**
+ * Podgląd treści HTML na liście (wysłane, wersje robocze): bez bloków `<style>` / `<script>` / `<head>` (inaczej na liście
+ * widać kod stylów stopki, np. „[data-crm-email-content] > :first-child { … }”), bez znaczników, z podstawowymi encjami.
+ */
+function htmlPreviewText(html: string | null | undefined): string {
+  const text = (html || '')
+    .replace(/<(head|style|script|title)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > 100 ? `${text.substring(0, 100)}...` : text;
+}
+
+/** `In-Reply-To` + `References` wysłanej wiadomości (bez pustych). */
+function sentThreadRefs(row: { in_reply_to?: string | null; email_references?: unknown }): string[] {
+  const references = Array.isArray(row.email_references) ? row.email_references.filter((ref): ref is string => typeof ref === 'string' && !!ref.trim()) : [];
+  return Array.from(new Set([...references, ...(row.in_reply_to ? [row.in_reply_to] : [])]));
+}
+
+/**
+ * Odebrana wiadomość wysłana z CRM (do własnej albo innej skrzynki firmy) ma w `sent_emails` kopię z tym samym `Message-ID`
+ * i nagłówkami wątku — synchronizacja poczty przychodzącej ich nie zapisuje. Błąd odczytu nie blokuje listy (wątki po temacie).
+ */
+async function withReceivedThreadRefs(supabase: SupabaseClient, messages: MessageListItem[]): Promise<MessageListItem[]> {
+  const ids = Array.from(new Set(messages.filter((message) => message.type === 'received' && message.messageId).map((message) => message.messageId as string)));
+  if (!ids.length) return messages;
+  let data: unknown[] | null = null;
+  try {
+    const result = await supabase.from('sent_emails').select('message_id, in_reply_to, email_references').in('message_id', ids);
+    if (result.error) return messages;
+    data = result.data;
+  } catch {
+    return messages;
+  }
+  if (!data?.length) return messages;
+  const refs = new Map<string, string[]>();
+  for (const row of data as Array<{ message_id: string | null; in_reply_to: string | null; email_references: unknown }>) {
+    if (!row.message_id) continue;
+    const list = sentThreadRefs(row);
+    if (list.length) refs.set(row.message_id, Array.from(new Set([...(refs.get(row.message_id) || []), ...list])));
+  }
+  if (!refs.size) return messages;
+  return messages.map((message) =>
+    message.type === 'received' && message.messageId && refs.has(message.messageId) ? { ...message, threadRefs: refs.get(message.messageId) } : message,
+  );
 }
 
 /** Szczegóły wiadomości; `null` — brak wiadomości lub brak dostępu. */
@@ -476,7 +536,7 @@ export async function searchMessages(
   if (emailAccountId !== 'contact_form') {
     let sentQuery = supabase
       .from('sent_emails')
-      .select('id, to_address, subject, body, sent_at, email_account_id, employees!employee_id(name, surname, email, id)')
+      .select('id, to_address, subject, body, sent_at, email_account_id, message_id, in_reply_to, email_references, employees!employee_id(name, surname, email, id)')
       .is('deleted_at', null)
       .order('sent_at', { ascending: false });
     if (dateFrom) sentQuery = sentQuery.gte('sent_at', dateFrom);
@@ -500,11 +560,13 @@ export async function searchMessages(
             from: employeeName,
             to: msg.to_address,
             subject: msg.subject || '(Brak tematu)',
-            preview: (msg.body || '').substring(0, 100) + ((msg.body || '').length > 100 ? '...' : ''),
+            preview: htmlPreviewText(msg.body),
             date: msg.sent_at,
             isRead: true,
             isStarred: false,
             email_account_id: msg.email_account_id,
+            messageId: msg.message_id || null,
+            threadRefs: sentThreadRefs(msg),
           };
         }));
     }
@@ -522,6 +584,7 @@ export async function searchMessages(
         is_starred,
         assigned_to,
         email_account_id,
+        message_id,
         assigned_employee:employees!assigned_to(name, surname)
       `)
       .is('deleted_at', null)
@@ -552,6 +615,7 @@ export async function searchMessages(
           assigned_to: msg.assigned_to,
           assigned_employee: msg.assigned_employee,
           email_account_id: msg.email_account_id,
+          messageId: msg.message_id || null,
         })));
     }
   }

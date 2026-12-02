@@ -11,6 +11,7 @@ import {
   type InvoiceRecipientDraft,
 } from '@/lib/invoices/ksefRecipient';
 import { DEFAULT_INVOICE_PAYMENT_TERM_DAYS, getInvoicePaymentDueDate } from '@/lib/invoices/paymentTerm';
+import { organizationLabel, organizationSearchOr } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Faktura końcowa dla Maca — jak `FinalInvoiceWizardModal` w CRM: kontekst (zaliczka z karty, wydarzenie albo podmiot),
@@ -232,10 +233,10 @@ export async function finalSearch(ctx: NativeContext, kindParam: unknown, queryP
     const { data } = await request;
     return { options: rows(data).map((event) => ({ id: str(event.id), name: str(event.name), date: str(event.event_date).slice(0, 10) || null })) };
   }
-  let request = ctx.supabase.from('organizations').select('id, name').order('name').limit(50);
-  if (query) request = request.ilike('name', `%${query}%`);
+  let request = ctx.supabase.from('organizations').select('id, name, alias').order('name').limit(50);
+  if (organizationSearchOr(query)) request = request.or(organizationSearchOr(query));
   const { data } = await request;
-  return { options: rows(data).map((organization) => ({ id: str(organization.id), name: str(organization.name), date: null })) };
+  return { options: rows(data).map((organization) => ({ id: str(organization.id), name: organizationLabel(organization), date: null })) };
 }
 
 /** Zaliczki do rozliczenia w kontekście okna; przy zaliczce z karty — także jej zamówienie i wydarzenie. */

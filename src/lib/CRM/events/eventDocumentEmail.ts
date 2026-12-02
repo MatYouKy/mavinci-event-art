@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 /*
  * Wysyłka dokumentu eventu e-mailem: agenda (zakładka „Agenda”) i Karta Weselna (ta sama zakładka w wydarzeniu weselnym) —
@@ -102,7 +103,7 @@ export async function loadEventDocumentEmailContext(
 ): Promise<EventDocumentEmailContext> {
   const texts = EVENT_DOCUMENT_EMAIL[kind];
   const eventResult = await client.from('events')
-    .select('name, organizations:organizations!events_organization_id_fkey(name, email), contacts:contact_person_id(full_name, email)')
+    .select('name, organizations:organizations!events_organization_id_fkey(name, alias, email), contacts:contact_person_id(full_name, email)')
     .eq('id', eventId)
     .maybeSingle();
   if (eventResult.error || !eventResult.data) throw new Error('Nie znaleziono eventu');
@@ -110,7 +111,7 @@ export async function loadEventDocumentEmailContext(
   const contact = one(event.contacts);
   const organization = one(event.organizations);
   let to = String(contact?.email || organization?.email || '').trim();
-  let recipientName = String(contact?.full_name || organization?.name || '').trim();
+  let recipientName = String(contact?.full_name || organizationLabel(organization)).trim();
 
   let document: EventDocumentEmailContext['document'] = null;
   let stale = false;

@@ -15,6 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
   MoveHorizontal,
+  Layers,
 } from 'lucide-react';
 import {
   useGetEventPhasesQuery,
@@ -31,6 +32,14 @@ import { PhaseTimelineView } from './PhaseTimelineView';
 import { PhaseResourcesPanel } from './PhaseResourcesPanel';
 import { ResourceTimeline } from './ResourceTimeline';
 import { PhaseAssignmentsLoader, PhaseAssignmentsData } from './PhaseAssignmentsLoader';
+import { ScheduleContextLanes, ScheduleIssuesPanel } from './ScheduleContextParts';
+import { useScheduleContext } from './useScheduleContext';
+import {
+  contextRange,
+  personIssues,
+  vehicleIssues,
+  type ScheduleSpan,
+} from '@/lib/CRM/events/scheduleContext';
 import { isWarehousePhase, phaseRank, suggestPhaseTimes } from '@/lib/CRM/events/phaseSuggestions';
 import { AddPhaseModal } from '../Modals/AddPhaseModal';
 import { EditPhaseModal } from '../Modals/EditPhaseModal';
@@ -60,6 +69,19 @@ interface EventPhasesTimelineProps {
 
 type ZoomLevel = 'days' | 'hours' | 'quarter_hours';
 type ResourceFilter = 'all' | 'selected' | 'event';
+
+/** „Inne eventy tego dnia” na harmonogramie — wybór zapamiętany w przeglądarce. */
+const CONTEXT_KEY = 'mavinci.timeline.dayContext';
+const timeOf = (value: unknown) => {
+  const time = typeof value === 'string' && value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(time) ? time : null;
+};
+const personLabel = (employee: any) => `${employee?.name ?? ''} ${employee?.surname ?? ''}`.trim();
+const vehicleLabel = (row: any) => {
+  const vehicle = row?.vehicle ?? null;
+  if (vehicle?.name) return `${vehicle.name}${vehicle.registration_number ? ` (${vehicle.registration_number})` : ''}`;
+  return row?.external_vehicle_name || null;
+};
 
 export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
   eventId,
@@ -199,6 +221,44 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
   const currentPhasesRef = useRef(phases);
   currentPhasesRef.current = phases;
 
+  // Kontekst dnia: inne eventy ze wspólnymi ludźmi, autami albo miejscem; zajęcia ludzi i aut poza tym eventem.
+  const [showContext, setShowContext] = useState(true);
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(CONTEXT_KEY) === 'off') setShowContext(false);
+    } catch {
+      // Bez dostępu do pamięci przeglądarki — domyślnie widoczne.
+    }
+  }, []);
+  const toggleContext = () => {
+    setShowContext((value) => {
+      try {
+        window.localStorage.setItem(CONTEXT_KEY, value ? 'off' : 'on');
+      } catch {
+        // Wybór tylko do końca wizyty.
+      }
+      return !value;
+    });
+  };
+  const contextRefreshKey = useMemo(
+    () =>
+      [
+        phases.map((phase) => `${phase.id}:${phase.start_time}:${phase.end_time}`).join(','),
+        phaseAssignments
+          .map(({ assignments, vehicleAssignments }) =>
+            [
+              ...(assignments ?? []).map((a: any) => `${a?.employee_id}:${a?.assignment_start}:${a?.assignment_end}:${a?.invitation_status}`),
+              ...(vehicleAssignments ?? []).map((v: any) => `${v?.vehicle_id}:${v?.assigned_start}:${v?.assigned_end}`),
+            ].join(','),
+          )
+          .join(';'),
+        eventEmployees.map((row: any) => `${row?.employee?.id}:${row?.status}`).join(','),
+        eventVehicles.map((row: any) => `${row?.vehicle_id}:${row?.vehicle_available_from}:${row?.vehicle_available_until}`).join(','),
+      ].join('|'),
+    [phases, phaseAssignments, eventEmployees, eventVehicles],
+  );
+  const scheduleContext = useScheduleContext(eventId, contextRefreshKey, showContext);
+
   // Data refreshes must not recreate the subscription to the same table.
   useEffect(() => {
     if (!eventId) return;
@@ -272,9 +332,12 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
     const earliestVehicle = vehicleTimes.length > 0 ? Math.min(...vehicleTimes) : Infinity;
     const latestVehicle = vehicleTimes.length > 0 ? Math.max(...vehicleTimes) : -Infinity;
 
+    // Kontekst dnia (inne eventy, zajęcia ludzi i aut tego samego dnia) — oś obejmuje także je.
+    const extra = showContext ? contextRange(scheduleContext) : null;
+
     // Timeline pokazuje od najwcześniejszej fazy/pojazdu do najpóźniejszej
-    const start = new Date(Math.min(earliestPhase, earliestVehicle, eventStart.getTime()));
-    const end = new Date(Math.max(latestPhase, latestVehicle, eventEnd.getTime()));
+    const start = new Date(Math.min(earliestPhase, earliestVehicle, eventStart.getTime(), extra?.start ?? Infinity));
+    const end = new Date(Math.max(latestPhase, latestVehicle, eventEnd.getTime(), extra?.end ?? -Infinity));
 
     // Dodaj bufor 15 minut (900000 ms) z lewej i prawej strony
     const BUFFER_MS = 15 * 60 * 1000; // 15 minut
@@ -282,7 +345,7 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
     const bufferedEnd = new Date(end.getTime() + BUFFER_MS);
 
     return { start: bufferedStart, end: bufferedEnd };
-  }, [eventStartDate, eventEndDate, phases, phaseAssignments, eventVehicles]);
+  }, [eventStartDate, eventEndDate, phases, phaseAssignments, eventVehicles, showContext, scheduleContext]);
 
   const timelineContentWidth = useMemo(() => {
     if (zoomLevel === 'days') return '100%';
@@ -496,6 +559,51 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
     return result;
   }, [eventEmployees, phaseAssignments]);
 
+  // Kolizje i przejazdy ludzi i aut tego eventu wobec innych eventów tego dnia (lista nad osią).
+  const scheduleIssueGroups = useMemo(() => {
+    if (!showContext || (!scheduleContext.people.length && !scheduleContext.vehicles.length)) return [];
+    const people = new Map<string, ScheduleSpan[]>();
+    const vehicles = new Map<string, ScheduleSpan[]>();
+    phaseAssignments.forEach(({ phase, assignments, vehicleAssignments }) => {
+      (assignments ?? []).forEach((a: any) => {
+        if (!a?.employee_id || a.invitation_status === 'rejected') return;
+        const start = timeOf(a.assignment_start || a.phase_work_start || phase.start_time);
+        const end = timeOf(a.assignment_end || a.phase_work_end || phase.end_time);
+        if (start == null || end == null) return;
+        people.set(a.employee_id, [...(people.get(a.employee_id) ?? []), { start, end }]);
+      });
+      (vehicleAssignments ?? []).forEach((v: any) => {
+        const start = timeOf(v?.assigned_start || phase.start_time);
+        const end = timeOf(v?.assigned_end || phase.end_time);
+        if (!v?.vehicle_id || start == null || end == null) return;
+        vehicles.set(v.vehicle_id, [...(vehicles.get(v.vehicle_id) ?? []), { start, end }]);
+      });
+    });
+    const groups: Array<{ id: string; name: string; issues: ReturnType<typeof personIssues> }> = [];
+    people.forEach((spans, id) => {
+      const issues = personIssues(id, spans, scheduleContext);
+      const employee = employees.find((emp: any) => emp?.id === id);
+      if (issues.length) groups.push({ id, name: personLabel(employee) || 'Pracownik', issues });
+    });
+    eventVehicles.forEach((row: any) => {
+      if (!row?.vehicle_id || row.status === 'cancelled') return;
+      // Auto w kilku fazach — jeden ciągły czas od pierwszej do ostatniej (jak wiersz auta na osi); bez faz — dostępność z logistyki.
+      const phased = vehicles.get(row.vehicle_id);
+      const from = phased ? Math.min(...phased.map((span) => span.start)) : timeOf(row.vehicle_available_from);
+      const to = phased ? Math.max(...phased.map((span) => span.end)) : timeOf(row.vehicle_available_until);
+      if (from == null || to == null) return;
+      const issues = vehicleIssues(row.vehicle_id, [{ start: from, end: to }], scheduleContext);
+      if (issues.length) groups.push({ id: row.vehicle_id, name: vehicleLabel(row) || 'Auto', issues });
+    });
+    return groups;
+  }, [showContext, scheduleContext, phaseAssignments, employees, eventVehicles]);
+  const contextPersonName = (id: string) => {
+    const employee = employees.find((emp: any) => emp?.id === id);
+    return employee ? personLabel(employee) || null : null;
+  };
+  const contextVehicleName = (id: string) => vehicleLabel(eventVehicles.find((row: any) => row?.vehicle_id === id));
+  const contextIssueCount = scheduleIssueGroups.reduce((total, group) => total + group.issues.length, 0);
+
   if (isLoading) {
     return (
       <div className="flex h-96 items-center justify-center">
@@ -637,6 +745,32 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
             </>
           )}
 
+          {/* Inne eventy tego dnia */}
+          <button
+            type="button"
+            onClick={toggleContext}
+            aria-pressed={showContext}
+            title="Inne eventy tego dnia ze wspólnymi ludźmi, autami albo miejscem — półprzezroczyste, tylko do odczytu"
+            className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors ${
+              showContext
+                ? 'border-[#d3bb73]/40 bg-[#d3bb73]/10 text-[#d3bb73]'
+                : 'border-[#d3bb73]/20 bg-[#0f1119] text-[#e5e4e2]/60 hover:border-[#d3bb73]/40'
+            }`}
+          >
+            <Layers className="h-4 w-4" />
+            Inne eventy
+            {showContext && scheduleContext.events.length > 0 && (
+              <span className="rounded-full bg-[#d3bb73]/20 px-1.5 text-[11px] font-medium">
+                {scheduleContext.events.length}
+              </span>
+            )}
+            {showContext && contextIssueCount > 0 && (
+              <span className="rounded-full bg-red-500 px-1.5 text-[11px] font-semibold text-white" title="Kolizje i za mało czasu na przejazd">
+                {contextIssueCount}
+              </span>
+            )}
+          </button>
+
           {/* Zoom Controls */}
           <div className="flex items-center gap-1 rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] p-1">
             <button
@@ -741,6 +875,8 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
         </div>
       </div>
 
+      {showContext && <ScheduleIssuesPanel groups={scheduleIssueGroups} />}
+
       {/* Timeline View */}
       {phases.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-12">
@@ -809,6 +945,15 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
                 />
               </div>
 
+              {showContext && (
+                <ScheduleContextLanes
+                  context={scheduleContext}
+                  timelineBounds={timelineBounds}
+                  personName={contextPersonName}
+                  vehicleName={contextVehicleName}
+                />
+              )}
+
               {/* Separator between main phases and resources */}
               <div className="mx-6 my-6 border-t-2 border-[#d3bb73]/30"></div>
 
@@ -828,6 +973,7 @@ export const EventPhasesTimeline: React.FC<EventPhasesTimelineProps> = ({
                   employees={employees}
                   vehicles={eventVehicles}
                   equipment={eventEquipment}
+                  scheduleContext={showContext ? scheduleContext : null}
                 />
               </div>
             </div>

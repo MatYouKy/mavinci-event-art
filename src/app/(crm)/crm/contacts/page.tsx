@@ -29,6 +29,7 @@ import SellerContactBadge, { SellerOrganizationBadge, useSellerContactBadges } f
 import { useClients } from './hooks/useClient';
 import { ClientEntityType, ContactRow } from './types';
 import Image from 'next/image';
+import { organizationMatches } from '@/lib/CRM/organizations/organizationName';
 
 type ViewMode = 'grid' | 'list';
 type TabFilter = 'all' | 'subcontractors';
@@ -208,6 +209,7 @@ export default function ContactsPage() {
     .filter(
       (contact) =>
         contact.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (contact.entityType === 'organization' && organizationMatches(contact.raw as { name?: string | null; alias?: string | null; nip?: string | null }, searchTerm)) ||
         contact.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         contact.phone?.includes(searchTerm) ||
         contact.mobile?.includes(searchTerm),

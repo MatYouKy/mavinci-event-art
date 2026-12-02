@@ -108,7 +108,7 @@ struct ConnectorEditorRequest: Identifiable {
         .background(theme.card.opacity(theme == .light ? 1 : 0.9), in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
             if store.canManage {
-                Menu { menu(c) } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(8)
+                MoreMenu { menu(c) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(8)
             }
         }
         .contextMenu { menu(c) }

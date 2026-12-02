@@ -220,7 +220,7 @@ async function withContacts(ctx: NativeContext, rows: Row[]) {
   const organizationIds = Array.from(new Set(rows.map((row) => row.organizationId).filter(Boolean)));
   const [contacts, organizations] = await Promise.all([
     contactIds.length ? ctx.supabase.from('contacts').select('id, first_name, last_name, full_name, email').in('id', contactIds) : Promise.resolve({ data: [], error: null }),
-    organizationIds.length ? ctx.supabase.from('organizations').select('id, name, email').in('id', organizationIds) : Promise.resolve({ data: [], error: null }),
+    organizationIds.length ? ctx.supabase.from('organizations').select('id, name, alias, email').in('id', organizationIds) : Promise.resolve({ data: [], error: null }),
   ]);
   if (contacts.error || organizations.error) fail('Nie udało się wczytać listy.');
   const contactMap = new Map(((contacts.data || []) as Row[]).map((row) => [row.id, row]));
@@ -232,7 +232,7 @@ async function withContacts(ctx: NativeContext, rows: Row[]) {
       id: row.id,
       label: text(row.label),
       date: row.date || null,
-      company: text(organization?.name).trim() || text(row.company),
+      company: text(organization?.alias).trim() || text(organization?.name).trim() || text(row.company),
       contact: text(contact?.full_name).trim() || [contact?.first_name, contact?.last_name].filter(Boolean).join(' ').trim() || text(row.contact),
       email: text(contact?.email).trim() || text(row.email) || text(organization?.email).trim(),
     };

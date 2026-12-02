@@ -73,6 +73,7 @@ interface IndividualContact {
 interface Organization {
   id: string;
   name: string;
+  alias?: string | null;
   nip: string | null;
   street: string | null;
   postal_code: string | null;
@@ -116,6 +117,16 @@ const netFromGross = (gross: number, vatRate: number) => {
 
 const grossFromNet = (net: number, vatRate: number) => {
   return round2(net * (1 + vatRate / 100));
+};
+
+/** Kolumny listy pozycji faktury: numer, nazwa, j.m., ilość, cena netto, cena brutto, VAT, wartość brutto, usuń (jak na Macu). */
+const INVOICE_ITEM_GRID = 'grid grid-cols-[2rem_minmax(11rem,1fr)_5.5rem_5rem_7rem_7rem_10rem_7.5rem_2rem] gap-2';
+
+/** „1 pozycja”, „3 pozycje”, „5 pozycji”. */
+const invoiceItemsLabel = (count: number) => {
+  const tens = count % 100, units = count % 10;
+  const word = count === 1 ? 'pozycja' : units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? 'pozycje' : 'pozycji';
+  return `${count} ${word}`;
 };
 
 export default function NewInvoicePage() {
@@ -902,12 +913,17 @@ export default function NewInvoicePage() {
     setOrganizationsLoading(true);
     setOrganizationsError(null);
     try {
-      const { data, error } = await supabase.rpc('get_business_clients');
+      const [{ data, error }, aliases] = await Promise.all([
+        supabase.rpc('get_business_clients'),
+        supabase.from('organizations').select('id, alias'),
+      ]);
       if (error) throw error;
       if (!Array.isArray(data)) throw new Error('Nieprawidłowa odpowiedź listy organizacji.');
       if (requestId !== organizationsRequest.current) return;
+      // Alias tylko do wyszukiwania nabywcy — na fakturze pełna nazwa.
+      const aliasById = new Map(((aliases.data || []) as Array<{ id: string; alias: string | null }>).map((row) => [row.id, row.alias]));
       setOrganizations(data.map((client: any) => ({
-        id: client.id, name: client.name, nip: client.nip,
+        id: client.id, name: client.name, alias: aliasById.get(client.id) ?? null, nip: client.nip,
         street: client.address, postal_code: client.postal_code, city: client.city,
         country: client.country || 'PL', client_type: client.client_type,
         email: client.email, phone: client.phone, bank_name: client.bank_name, bank_account: client.bank_account,
@@ -2673,15 +2689,6 @@ export default function NewInvoicePage() {
                 <h3 className="text-lg font-medium text-[#e5e4e2]">
                   {invoiceType === 'corrective' ? 'Pozycje korekty' : advanceFrom ? 'Pełne zamówienie' : 'Pozycje faktury'}
                 </h3>
-                {invoiceType !== 'corrective' && !advanceFrom && (
-                  <button
-                    onClick={addItem}
-                    className="flex items-center gap-2 text-sm text-[#d3bb73] hover:text-[#d3bb73]/80"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Dodaj pozycję
-                  </button>
-                )}
               </div>
 
               {invoiceType !== 'corrective' && !advanceFrom && linkTarget === 'rental' && (
@@ -3028,36 +3035,47 @@ export default function NewInvoicePage() {
                         </div>
                       );
                     })
-                  : items.map((item, index) => {
-                      const { valueNet, vatAmount, valueGross } = calculateItemValues(item);
-                      const vatRate = Number(item.vat_rate ?? 0);
-                      const priceGross = grossFromNet(Number(item.price_net ?? 0), vatRate);
+                  : (
+                    // Pozycje jak natywna lista (Mac — `InvoiceItemsTable`): nagłówek kolumn raz, wiersze z numerem i naprzemiennym tłem,
+                    // wartość brutto w ostatniej kolumnie, „Dodaj pozycję” pod ostatnim wierszem — nowa pozycja pojawia się tuż nad nim.
+                    <div className="overflow-x-auto rounded-lg border border-[#d3bb73]/15">
+                      <div className="min-w-[860px]">
+                        <div className={`${INVOICE_ITEM_GRID} border-b border-[#d3bb73]/15 bg-[#1c1f33] px-3 py-2 text-xs text-[#e5e4e2]/50`}>
+                          <span className="text-right">#</span>
+                          <span>Nazwa *</span>
+                          <span>J.m.</span>
+                          <span className="text-right">Ilość *</span>
+                          <span className="text-right">Cena netto *</span>
+                          <span className="text-right">Cena brutto *</span>
+                          <span>Stawka VAT</span>
+                          <span className="text-right">Wartość brutto</span>
+                          <span className="sr-only">Usuń</span>
+                        </div>
+                        {items.length === 0 && (
+                          <p className="px-3 py-4 text-sm text-[#e5e4e2]/50">Brak pozycji — dodaj pierwszą pozycję faktury.</p>
+                        )}
+                        {items.map((item, index) => {
+                          const { valueNet, vatAmount, valueGross } = calculateItemValues(item);
+                          const vatRate = Number(item.vat_rate ?? 0);
+                          const priceGross = grossFromNet(Number(item.price_net ?? 0), vatRate);
+                          const cell = 'w-full rounded border border-[#d3bb73]/20 bg-[#1c1f33] px-2 py-1.5 text-sm text-[#e5e4e2]';
 
-                      return (
-                        <div
-                          key={index}
-                          className="rounded-lg border border-[#d3bb73]/10 bg-[#0a0d1a] p-4"
-                        >
-                          <div className="flex items-start gap-4">
-                            <div className="grid flex-1 grid-cols-7 gap-4">
-                              <div className="col-span-2">
-                                <label className="mb-1 block text-xs text-[#e5e4e2]/40">
-                                  Nazwa *
-                                </label>
+                          return (
+                            <div key={index} className={`border-b border-[#d3bb73]/10 px-3 py-2 ${index % 2 ? 'bg-[#1c1f33]/40' : 'bg-[#0a0d1a]'}`}>
+                              <div className={`${INVOICE_ITEM_GRID} items-center`}>
+                                <span className="text-right text-xs tabular-nums text-[#e5e4e2]/45">{index + 1}.</span>
                                 <input
                                   type="text"
+                                  aria-label={`Nazwa pozycji ${index + 1}`}
                                   value={item.name}
                                   onChange={(e) => updateItem(index, 'name', e.target.value)}
-                                  className="w-full rounded border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-2 text-sm text-[#e5e4e2]"
+                                  className={cell}
                                 />
-                              </div>
-
-                              <div>
-                                <label className="mb-1 block text-xs text-[#e5e4e2]/40">J.m.</label>
                                 <select
+                                  aria-label={`Jednostka pozycji ${index + 1}`}
                                   value={item.unit}
                                   onChange={(e) => updateItem(index, 'unit', e.target.value)}
-                                  className="w-full rounded border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-2 text-sm text-[#e5e4e2]"
+                                  className={cell}
                                 >
                                   <option value="szt.">szt.</option>
                                   <option value="godz.">godz.</option>
@@ -3069,59 +3087,35 @@ export default function NewInvoicePage() {
                                     <option value={item.unit}>{item.unit}</option>
                                   )}
                                 </select>
-                              </div>
-
-                              <div>
-                                <label className="mb-1 block text-xs text-[#e5e4e2]/40">
-                                  Ilość *
-                                </label>
                                 <input
                                   type="number"
                                   step="0.01"
+                                  aria-label={`Ilość pozycji ${index + 1}`}
                                   value={item.quantity}
-                                  onChange={(e) =>
-                                    updateItem(index, 'quantity', parseFloat(e.target.value))
-                                  }
-                                  className="w-full rounded border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-2 text-sm text-[#e5e4e2]"
+                                  onChange={(e) => updateItem(index, 'quantity', parseFloat(e.target.value))}
+                                  className={`${cell} text-right`}
                                 />
-                              </div>
-
-                              <div>
-                                <label className="mb-1 block text-xs text-[#e5e4e2]/40">
-                                  Cena netto *
-                                </label>
                                 <input
                                   type="number"
                                   step="0.01"
+                                  aria-label={`Cena netto pozycji ${index + 1}`}
                                   value={item.price_net}
-                                  onChange={(e) =>
-                                    updateItem(index, 'price_net', parseFloat(e.target.value))
-                                  }
-                                  className="w-full rounded border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-2 text-sm text-[#e5e4e2]"
+                                  onChange={(e) => updateItem(index, 'price_net', parseFloat(e.target.value))}
+                                  className={`${cell} text-right`}
                                 />
-                              </div>
-
-                              <div>
-                                <label className="mb-1 block text-xs text-[#e5e4e2]/40">
-                                  Cena brutto *
-                                </label>
                                 <input
                                   type="number"
                                   step="0.01"
+                                  aria-label={`Cena brutto pozycji ${index + 1}`}
                                   value={priceGross}
                                   onChange={(e) => {
                                     const gross = Number(e.target.value.replace(',', '.'));
                                     updateItem(index, 'price_net', netFromGross(gross, vatRate));
                                   }}
-                                  className="w-full rounded border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-2 text-sm text-[#e5e4e2]"
+                                  className={`${cell} text-right`}
                                 />
-                              </div>
-
-                              <div>
-                                <label className="mb-1 block text-xs text-[#e5e4e2]/40">
-                                  Stawka VAT
-                                </label>
                                 <select
+                                  aria-label={`Stawka VAT pozycji ${index + 1}`}
                                   value={item.vat_code}
                                   onChange={(e) => {
                                     const newVatCode = e.target.value as InvoiceItem['vat_code'];
@@ -3141,7 +3135,7 @@ export default function NewInvoicePage() {
                                       netFromGross(currentGross, newVatRate),
                                     );
                                   }}
-                                  className="w-full rounded border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-2 text-sm text-[#e5e4e2]"
+                                  className={cell}
                                 >
                                   <option value="23">23%</option>
                                   <option value="8">8%</option>
@@ -3156,53 +3150,57 @@ export default function NewInvoicePage() {
                                   <option value="np II">np II — art. 100 ust. 1 pkt 4 VAT</option>
                                   <option value="oo">oo — odwrotne obciążenie</option>
                                 </select>
+                                <span className="text-right text-sm font-medium tabular-nums text-[#d3bb73]">
+                                  {valueGross.toFixed(2)} {currencyLabel}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => removeItem(index)}
+                                  aria-label={`Usuń pozycję ${index + 1}`}
+                                  title="Usuń pozycję"
+                                  className="rounded p-1 text-red-400 hover:bg-red-500/10"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
                               </div>
+                              <div className={`${INVOICE_ITEM_GRID} mt-1`}>
+                                <span />
+                                <span className="col-span-8 text-xs tabular-nums text-[#e5e4e2]/45">
+                                  Netto {valueNet.toFixed(2)} {currencyLabel} · VAT {vatAmount.toFixed(2)} {currencyLabel}
+                                </span>
+                              </div>
+                              {item.vat_code === 'zw' && (
+                                <div className={`${INVOICE_ITEM_GRID} mt-2`}>
+                                  <span />
+                                  <input
+                                    type="text"
+                                    aria-label={`Podstawa prawna zwolnienia z VAT pozycji ${index + 1}`}
+                                    value={item.vat_exemption_reason || ''}
+                                    onChange={(e) => updateItem(index, 'vat_exemption_reason', e.target.value)}
+                                    placeholder="Podstawa prawna zwolnienia z VAT * — np. art. 43 ust. 1 pkt … ustawy o VAT"
+                                    className={`${cell} col-span-8`}
+                                  />
+                                </div>
+                              )}
                             </div>
-
+                          );
+                        })}
+                        <div className="flex items-center justify-between gap-3 px-3 py-2">
+                          {!advanceFrom ? (
                             <button
-                              onClick={() => removeItem(index)}
-                              className="rounded-lg p-2 text-red-400 hover:bg-red-500/10"
+                              type="button"
+                              onClick={addItem}
+                              className="flex items-center gap-2 text-sm text-[#d3bb73] hover:text-[#d3bb73]/80"
                             >
-                              <Trash2 className="h-4 w-4" />
+                              <Plus className="h-4 w-4" />
+                              Dodaj pozycję
                             </button>
-                          </div>
-
-                          {item.vat_code === 'zw' && (
-                            <div className="mt-3">
-                              <label className="mb-1 block text-xs text-[#e5e4e2]/50">
-                                Podstawa prawna zwolnienia z VAT *
-                              </label>
-                              <input
-                                type="text"
-                                value={item.vat_exemption_reason || ''}
-                                onChange={(e) =>
-                                  updateItem(index, 'vat_exemption_reason', e.target.value)
-                                }
-                                placeholder="Np. art. 43 ust. 1 pkt … ustawy o VAT"
-                                className="w-full rounded border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-2 text-sm text-[#e5e4e2]"
-                              />
-                            </div>
-                          )}
-
-                          <div className="mt-3 grid grid-cols-3 gap-4 border-t border-[#d3bb73]/10 pt-3 text-sm">
-                            <div>
-                              <span className="text-[#e5e4e2]/40">Wartość netto:</span>
-                              <span className="ml-2 text-[#e5e4e2]">{valueNet.toFixed(2)} {currencyLabel}</span>
-                            </div>
-                            <div>
-                              <span className="text-[#e5e4e2]/40">Kwota VAT:</span>
-                              <span className="ml-2 text-[#e5e4e2]">{vatAmount.toFixed(2)} {currencyLabel}</span>
-                            </div>
-                            <div>
-                              <span className="text-[#e5e4e2]/40">Wartość brutto:</span>
-                              <span className="ml-2 font-medium text-[#d3bb73]">
-                                {valueGross.toFixed(2)} {currencyLabel}
-                              </span>
-                            </div>
-                          </div>
+                          ) : <span />}
+                          <span className="text-xs text-[#e5e4e2]/50">{invoiceItemsLabel(items.length)}</span>
                         </div>
-                      );
-                    })}
+                      </div>
+                    </div>
+                  )}
               </fieldset>
               </details>
             </div>}

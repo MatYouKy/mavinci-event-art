@@ -30,6 +30,7 @@ import MessagesScreen from '../screens/MessagesScreen';
 import CustomDrawer, { setMenuBadge } from '../components/CustomDrawer';
 import { useTabletLayout } from '../hooks/useTabletLayout';
 import { useUnreadChatCount } from '../services/chatNotifications';
+import { useUnreadMailCount } from '../hooks/useUnreadMailCount';
 import { consumeNotificationTarget } from '../../App';
 import { routeNotification, navigateToMeeting, NotificationTargetData } from './navigationRef';
 import { handleEventInvitationNotificationAction, handleInquiryFollowupNotificationAction } from '../services/pushNotifications';
@@ -63,6 +64,9 @@ export default function MainTabNavigator() {
   const [currentScreen, setCurrentScreen] = useState('Dashboard');
   const [unreadCount, setUnreadCount] = useState(0);
   const { unreadCount: unreadChatCount } = useUnreadChatCount(canView(employee, 'chat') ? employee?.id : undefined);
+  // Poczta na dolnym pasku obok Komunikatora — z liczbą nieprzeczytanych.
+  const canSeeMail = canView(employee, 'messages');
+  const unreadMailCount = useUnreadMailCount(employee?.id, canSeeMail);
   // Tablet w poziomie: stały pasek boczny (RootNavigator) zastępuje przycisk menu i dolny pasek zakładek.
   const { sidebar } = useTabletLayout();
 
@@ -74,6 +78,10 @@ export default function MainTabNavigator() {
   useEffect(() => {
     setMenuBadge('Messages', unreadChatCount);
   }, [unreadChatCount]);
+
+  useEffect(() => {
+    setMenuBadge('Inbox', unreadMailCount);
+  }, [unreadMailCount]);
 
   useForegroundEffect((signal) => {
     if (!employee?.id) {
@@ -323,16 +331,29 @@ export default function MainTabNavigator() {
           }}
         />
 
-        {/* === Hidden from tab bar, accessible from drawer === */}
+        {/* Poczta — na dolnym pasku zaraz za Komunikatorem (Profil i Ustawienia powyżej nie mają przycisków). */}
         <Tab.Screen
           name="Inbox"
           component={MessagesScreen}
           options={{
             title: 'Wiadomości',
-            tabBarButton: () => null,
-            tabBarIcon: ({ color, size }) => <Feather name="inbox" color={color} size={size} />,
+            tabBarButton: canSeeMail ? undefined : () => null,
+            tabBarItemStyle: canSeeMail ? undefined : { display: 'none' },
+            tabBarIcon: ({ color, size }) => <Feather name="mail" color={color} size={size} />,
+            tabBarBadge:
+              unreadMailCount > 0 ? (unreadMailCount > 99 ? '99+' : unreadMailCount) : undefined,
+            tabBarBadgeStyle: {
+              backgroundColor: colors.status.error,
+              fontSize: 10,
+              fontWeight: 'bold',
+              minWidth: 18,
+              height: 18,
+              lineHeight: 14,
+            },
           }}
         />
+
+        {/* === Hidden from tab bar, accessible from drawer === */}
         <Tab.Screen
           name="Events"
           component={EventsStackNavigator}

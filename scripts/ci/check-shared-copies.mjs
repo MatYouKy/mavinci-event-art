@@ -15,6 +15,8 @@ const PAIRS = [
   ['src/lib/CRM/notifications/notificationFeed.ts', 'mobile/src/lib/notificationFeed.ts'],
   ['src/lib/CRM/messages/attachmentPreview.ts', 'mobile/src/lib/attachmentPreview.ts'],
   ['src/lib/CRM/messages/mailboxPreferences.ts', 'mobile/src/lib/mailboxPreferences.ts'],
+  ['src/lib/CRM/messages/mailThreads.ts', 'mobile/src/lib/mailThreads.ts'],
+  ['src/lib/CRM/organizations/organizationName.ts', 'mobile/src/lib/organizationName.ts'],
   ['src/lib/CRM/chat/chatReadState.ts', 'mobile/src/lib/chatReadState.ts'],
   ['src/lib/CRM/calendar/publicHolidays.ts', 'mobile/src/lib/publicHolidays.ts'],
   ['src/lib/CRM/calendar/calendarDays.ts', 'mobile/src/lib/calendarDays.ts'],
@@ -41,8 +43,10 @@ const PAIRS = [
   ['src/lib/CRM/messages/recipientSuggestions.ts', 'mobile/src/lib/recipientSuggestions.ts'],
   ['src/lib/tenders/tenderFilterConfig.ts', 'mobile/src/lib/tenderFilterConfig.ts'],
   ['src/lib/CRM/rental/rental.ts', 'mobile/src/lib/rental.ts'],
+  ['src/lib/CRM/fleet/vehicleDocuments.ts', 'mobile/src/lib/vehicleDocuments.ts'],
   ['src/lib/purchases/purchaseShared.ts', 'mobile/src/lib/purchaseShared.ts'],
   ['src/lib/CRM/meetings/teamAvailability.ts', 'mobile/src/lib/teamAvailability.ts'],
+  ['src/lib/CRM/events/scheduleContext.ts', 'mobile/src/lib/scheduleContext.ts'],
 ];
 
 let failed = false;

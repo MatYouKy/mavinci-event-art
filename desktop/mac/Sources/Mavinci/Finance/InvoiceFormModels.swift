@@ -258,6 +258,8 @@ struct InvoiceFormSetup: Decodable {
     struct Organization: Decodable, Identifiable, Equatable {
         var id: String; var name: String; var nip: String; var street: String; var postalCode: String; var city: String
         var country: String; var clientType: String; var email: String; var phone: String
+        /// Alias tylko do wyszukiwania i podpowiedzi — na fakturze zawsze pełna nazwa (`name`).
+        var alias: String?
         var address: String { [street, [postalCode, city].filter { !$0.isEmpty }.joined(separator: " ")].filter { !$0.isEmpty }.joined(separator: ", ") }
     }
     struct Individual: Decodable, Identifiable, Equatable {
@@ -372,6 +374,8 @@ struct InvoiceCorrectionLine: Identifiable, Equatable {
 
 struct InvoiceRecipientOrganization: Decodable, Identifiable, Equatable {
     var id: String; var name: String; var nip: String; var city: String
+    /// Alias tylko do wyszukiwania i podpowiedzi — dane odbiorcy na fakturze z pełną nazwą.
+    var alias: String?
 }
 
 // MARK: Słowniki i wyliczenia

@@ -71,7 +71,7 @@ interface EmailAiContext {
     is_market_research: boolean;
     outcome_reason: string | null;
     contact: { id: string; first_name: string; last_name: string; email: string | null } | null;
-    organization: { id: string; name: string } | null;
+    organization: { id: string; name: string; alias?: string | null } | null;
     inquiry: { id: string; title: string; inquiry_stage: string | null; lost_reason: string | null } | null;
   } | null;
 }
@@ -168,7 +168,7 @@ export default function MessageDetailPage({ params }: PageProps) {
             is_market_research,
             outcome_reason,
             contact:contacts(id, first_name, last_name, email),
-            organization:organizations(id, name),
+            organization:organizations(id, name, alias),
             inquiry:tasks(id, title, inquiry_stage, lost_reason)
           )
         `,
@@ -660,7 +660,7 @@ export default function MessageDetailPage({ params }: PageProps) {
                       className="inline-flex items-center gap-1.5 rounded-md border border-[#d3bb73]/20 px-2.5 py-1.5 text-xs text-[#e5e4e2] transition-colors hover:bg-[#d3bb73]/10"
                     >
                       <Building2 className="h-3.5 w-3.5 text-[#d3bb73]" />
-                      {aiContext.conversation.organization.name}
+                      {aiContext.conversation.organization.alias || aiContext.conversation.organization.name}
                     </button>
                   )}
                   {aiContext.conversation?.inquiry && (

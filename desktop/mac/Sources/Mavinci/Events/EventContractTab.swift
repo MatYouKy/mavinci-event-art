@@ -458,7 +458,7 @@ fileprivate extension View {
                     .buttonStyle(.borderedProminent)
                     .help("Składanie i edycja treści na Macu wymaga przeglądarki Chromium i dostępu do kwot.")
             }
-            Menu { moreMenu(contract, data) } label: { Image(systemName: "ellipsis.circle") }
+            MoreMenu { moreMenu(contract, data) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Więcej czynności")
         }
     }

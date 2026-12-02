@@ -32,6 +32,7 @@ import {
   useUpdateServiceCatalogMutation,
   useDeleteServiceCatalogMutation,
 } from '../../api/rentalApi';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 interface ServiceImage {
   url: string;
@@ -453,7 +454,7 @@ export default function ServiceCatalogDetailPage() {
                   <div className="flex items-center justify-between">
                     <span className="text-[#e5e4e2]/60">Organizacja:</span>
                     <span className="text-[#e5e4e2]">
-                      {service.subcontractor.organization.name}
+                      {organizationLabel(service.subcontractor.organization)}
                     </span>
                   </div>
                   {service.subcontractor.organization.email && (

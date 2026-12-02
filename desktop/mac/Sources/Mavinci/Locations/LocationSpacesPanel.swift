@@ -100,10 +100,10 @@ import SwiftUI
             Text(room.notes.nonEmpty ?? "—").foregroundStyle(.secondary).frame(width: 220, alignment: .leading)
             Text(verbatim: "\(room.assetCount)").frame(width: 80, alignment: .leading)
             if canManage {
-                Menu {
+                MoreMenu {
                     Button("Edytuj", systemImage: "pencil") { editingRoom = LocationRoomTarget(id: room.id, room: room) }
                     Button("Usuń", systemImage: "trash", role: .destructive) { removingRoom = room }
-                } label: { Image(systemName: "ellipsis") }
+                }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
             }
         }

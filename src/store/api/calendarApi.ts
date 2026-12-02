@@ -1,6 +1,7 @@
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react';
 import { supabase } from '@/lib/supabase/browser';
 import { fetchSalesColleagueEvents, salesColleagueSellerLabel } from '@/lib/CRM/events/salesColleagueEvents';
+import { organizationLabel } from '@/lib/CRM/organizations/organizationName';
 
 export interface CalendarEvent {
   id: string;
@@ -11,8 +12,8 @@ export interface CalendarEvent {
   created_by?: string | null;
   color?: string;
   location?: string;
-  organization?: { name: string; alias?: string | null } | null;
-  contact_person?: { full_name?: string | null } | null;
+  organization?: { id?: string; name: string; alias?: string | null } | null;
+  contact_person?: { id?: string; full_name?: string | null } | null;
   category?: { name: string; color?: string } | null;
   is_meeting?: boolean;
   is_inquiry?: boolean;
@@ -35,6 +36,16 @@ export interface CalendarFilters {
   employees?: string[];
   current_user_id?: string;
 }
+
+/** Filtr „Klient”: wydarzenie organizacji albo osoby wybranej w filtrze (po identyfikatorze, nie po nazwie). */
+export const calendarEventMatchesClients = (
+  event: { organization?: { id?: string } | null; contact_person?: { id?: string } | null },
+  clients: readonly string[],
+): boolean =>
+  Boolean(
+    (event.organization?.id && clients.includes(event.organization.id)) ||
+      (event.contact_person?.id && clients.includes(event.contact_person.id)),
+  );
 
 export interface CalendarFilterOptions {
   categories: Array<{ id: string; name: string; color: string }>;
@@ -154,10 +165,10 @@ export const calendarApi = createApi({
             color: event.event_categories?.color,
             location: event.location || '',
             organization: event.organizations
-              ? { name: event.organizations.name, alias: event.organizations.alias }
+              ? { id: event.organizations.id, name: event.organizations.name, alias: event.organizations.alias }
               : null,
             contact_person: event.contacts
-              ? { full_name: event.contacts.full_name || [event.contacts.first_name, event.contacts.last_name].filter(Boolean).join(' ') }
+              ? { id: event.contacts.id, full_name: event.contacts.full_name || [event.contacts.first_name, event.contacts.last_name].filter(Boolean).join(' ') }
               : null,
             category: event.event_categories
               ? {
@@ -283,9 +294,7 @@ export const calendarApi = createApi({
           }
 
           if (params.clients && params.clients.length > 0) {
-            filteredEvents = filteredEvents.filter(
-              (event) => event.organization && params.clients!.includes(event.organization.name),
-            );
+            filteredEvents = filteredEvents.filter((event) => calendarEventMatchesClients(event, params.clients!));
           }
 
           if (params.employees && params.employees.length > 0) {
@@ -310,7 +319,7 @@ export const calendarApi = createApi({
     getCalendarFilterOptions: builder.query<CalendarFilterOptions, void>({
       async queryFn() {
         try {
-          const [categoriesResult, clientsResult, employeesResult] = await Promise.all([
+          const [categoriesResult, clientsResult, organizationsResult, employeesResult] = await Promise.all([
             supabase
               .from('event_categories')
               .select('id, name, color')
@@ -318,6 +327,7 @@ export const calendarApi = createApi({
               .order('name'),
 
             supabase.from('contacts').select('id, name:full_name').order('full_name'),
+            supabase.from('organizations').select('id, name, alias').order('name'),
 
             supabase
               .from('employees')
@@ -329,7 +339,11 @@ export const calendarApi = createApi({
           return {
             data: {
               categories: categoriesResult.data || [],
-              clients: (clientsResult.data || []).map(client => ({ ...client, type: 'individual' })),
+              // Klienci: organizacje pod aliasem i osoby — filtr kalendarza porównuje identyfikatory.
+              clients: [
+                ...(organizationsResult.data || []).map((organization) => ({ id: organization.id, name: organizationLabel(organization), type: 'organization' })),
+                ...(clientsResult.data || []).map((client) => ({ id: client.id, name: client.name || '', type: 'individual' })),
+              ].sort((a, b) => a.name.localeCompare(b.name, 'pl')),
               employees: employeesResult.data || [],
             },
           };

@@ -1,6 +1,7 @@
 'use client';
 
 import { Package, Users, Plus } from 'lucide-react';
+import { organizationFullNameHint, organizationLabel, organizationMatches } from '@/lib/CRM/organizations/organizationName';
 
 export interface OfferStep1Props {
   clientType: 'individual' | 'business' | '';
@@ -72,7 +73,7 @@ export function OfferStep1({
           <div className="mb-4">
             <input
               type="text"
-              placeholder="Szukaj organizacji..."
+              placeholder="Szukaj organizacji po aliasie, nazwie lub NIP..."
               value={clientSearchQuery}
               onChange={(e) => setClientSearchQuery(e.target.value)}
               className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#1c1f33] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none"
@@ -80,11 +81,7 @@ export function OfferStep1({
           </div>
           <div className="max-h-64 space-y-2 overflow-y-auto">
             {organizations
-              .filter(
-                (org) =>
-                  org.name.toLowerCase().includes(clientSearchQuery.toLowerCase()) ||
-                  org.nip?.toLowerCase().includes(clientSearchQuery.toLowerCase()),
-              )
+              .filter((org) => organizationMatches(org, clientSearchQuery))
               .map((org) => (
                 <button
                   key={org.id}
@@ -95,7 +92,8 @@ export function OfferStep1({
                       : 'border-[#d3bb73]/20 hover:border-[#d3bb73]/40'
                   }`}
                 >
-                  <h4 className="text-sm font-medium text-[#e5e4e2]">{org.name}</h4>
+                  <h4 className="text-sm font-medium text-[#e5e4e2]">{organizationLabel(org)}</h4>
+                  {organizationFullNameHint(org) && <p className="mt-0.5 text-xs text-[#e5e4e2]/50">{organizationFullNameHint(org)}</p>}
                   {org.nip && <p className="mt-1 text-xs text-[#e5e4e2]/60">NIP: {org.nip}</p>}
                   {org.email && <p className="text-xs text-[#e5e4e2]/60">{org.email}</p>}
                 </button>

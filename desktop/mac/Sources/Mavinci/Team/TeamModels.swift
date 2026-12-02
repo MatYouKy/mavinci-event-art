@@ -16,6 +16,8 @@ struct TeamMember: Codable, Hashable, Identifiable {
     var avatar: AvatarCrop?
     var backgroundUrl: String?
     var background: AvatarCrop?
+    /// Kadr karty na stronie (/zespół i główna, `team_page_metadata`). Opcjonalny: kopia na dysku sprzed tej wersji go nie ma.
+    var site: AvatarCrop?
     var role: String
     var accessLevel: String
     var accessLevelId: String?

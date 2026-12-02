@@ -8,7 +8,7 @@ import EmployeeNotesCardComponent from '../components/EmployeeNotesCardComponent
 import EmployeeEmailAccountsCardComponent from '../components/EmployeeEmailAccountsCardComponent';
 import EmployeeWebsiteVisibilityCardComponent from '../components/EmployeeWebsiteVisibilityCardComponent';
 import EmployeeStructureCard from '../components/EmployeeStructureCard';
-import EmployeeCompensationCard from '@/components/crm/personnel/EmployeeCompensationCard';
+import EmployeeSectionFrame, { type EmployeeSection } from '../components/EmployeeSectionFrame';
 import { supabase } from '@/lib/supabase/browser';
 import CommissionAccountCard from '@/components/crm/commissions/CommissionAccountCard';
 import EmployeeSalesCommissionTermsCard from '@/components/crm/commissions/EmployeeSalesCommissionTermsCard';
@@ -18,7 +18,14 @@ interface EmployeeOverviewTabProps {
   employee: any;
   editedData: any;
   setEditedData: React.Dispatch<React.SetStateAction<any>>;
-  isEditing: boolean;
+  /** Edytowana sekcja (każda karta ma własne „Edytuj / Zapisz”, jak w Magazynie); `null` — podgląd. */
+  editingSection: EmployeeSection | null;
+  sectionSaving: boolean;
+  /** Informacje podstawowe, adres i notatki: „Zarządzanie pracownikami” albo własny profil. */
+  canEditSections: boolean;
+  onEditSection: (section: EmployeeSection) => void;
+  onCancelSection: () => void;
+  onSaveSection: (section: EmployeeSection) => void;
   isAdmin: boolean;
   accessLevels: any[];
   emailAccounts: any[];
@@ -30,7 +37,12 @@ export const EmployeeOverviewTab: React.FC<EmployeeOverviewTabProps> = ({
   employee,
   editedData,
   setEditedData,
-  isEditing,
+  editingSection,
+  sectionSaving,
+  canEditSections,
+  onEditSection,
+  onCancelSection,
+  onSaveSection,
   isAdmin,
   accessLevels,
   emailAccounts,
@@ -53,23 +65,36 @@ export const EmployeeOverviewTab: React.FC<EmployeeOverviewTabProps> = ({
       active = false;
     };
   }, [employee.id]);
+  const frame = (section: EmployeeSection, allowed: boolean) => ({
+    section,
+    editing: editingSection,
+    allowed,
+    saving: sectionSaving,
+    onEdit: () => onEditSection(section),
+    onCancel: onCancelSection,
+    onSave: () => onSaveSection(section),
+  });
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <EmployeeBasicInfoCardComponent
-        employee={employee}
-        editedData={editedData}
-        setEditedData={setEditedData}
-        isEditing={isEditing}
-        isAdmin={isAdmin}
-        accessLevels={accessLevels}
-      />
+      <EmployeeSectionFrame {...frame('basic', canEditSections)}>
+        <EmployeeBasicInfoCardComponent
+          employee={employee}
+          editedData={editedData}
+          setEditedData={setEditedData}
+          isEditing={editingSection === 'basic'}
+          isAdmin={isAdmin}
+          accessLevels={accessLevels}
+        />
+      </EmployeeSectionFrame>
 
-      <EmployeeAddressCardComponent
-        employee={employee}
-        editedData={editedData}
-        setEditedData={setEditedData}
-        isEditing={isEditing}
-      />
+      <EmployeeSectionFrame {...frame('address', canEditSections)}>
+        <EmployeeAddressCardComponent
+          employee={employee}
+          editedData={editedData}
+          setEditedData={setEditedData}
+          isEditing={editingSection === 'address'}
+        />
+      </EmployeeSectionFrame>
 
       {/* Dział i przełożony — zakres planu w Spotkaniach → „Pracownicy” (docs/team-availability.md). */}
       <EmployeeStructureCard key={`structure:${employee.id}`} employeeId={employee.id} />
@@ -77,32 +102,33 @@ export const EmployeeOverviewTab: React.FC<EmployeeOverviewTabProps> = ({
       {!!employee.skills?.length && <EmployeeSkillsCardComponent skills={employee.skills} />}
 
       {isAdmin && (
-        <EmployeeWebsiteVisibilityCardComponent
-          employee={employee}
-          editedData={editedData}
-          setEditedData={setEditedData}
-          isEditing={isEditing}
-        />
+        <EmployeeSectionFrame {...frame('website', isAdmin)}>
+          <EmployeeWebsiteVisibilityCardComponent
+            employee={employee}
+            editedData={editedData}
+            setEditedData={setEditedData}
+            isEditing={editingSection === 'website'}
+          />
+        </EmployeeSectionFrame>
       )}
 
-      {!!employee.notes && (
-        <EmployeeNotesCardComponent
-          employee={employee}
-          editedData={editedData}
-          setEditedData={setEditedData}
-          isEditing={isEditing}
-        />
+      {(!!employee.notes || canEditSections) && (
+        <EmployeeSectionFrame {...frame('notes', canEditSections)}>
+          <EmployeeNotesCardComponent
+            employee={employee}
+            editedData={editedData}
+            setEditedData={setEditedData}
+            isEditing={editingSection === 'notes'}
+          />
+        </EmployeeSectionFrame>
       )}
 
       {!!emailAccounts.length && (
         <EmployeeEmailAccountsCardComponent emailAccounts={emailAccounts} />
       )}
 
-      {sellerEmployeeId === employee.id ? (
-        <CommissionAccountCard accountType="employee" accountId={employee.id} />
-      ) : (
-        <EmployeeCompensationCard key={employee.id} employeeId={employee.id} />
-      )}
+      {/* Wynagrodzenie i koszt pracy (pensja / stawka) — w zakładce „Umowy i rozliczenia”. */}
+      {sellerEmployeeId === employee.id && <CommissionAccountCard accountType="employee" accountId={employee.id} />}
 
       <EmployeeSalesCommissionTermsCard key={`sales-terms:${employee.id}`} employeeId={employee.id} isAdmin={isAdmin} isOwnProfile={isOwnProfile} />
 

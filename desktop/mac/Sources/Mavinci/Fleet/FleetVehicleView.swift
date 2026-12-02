@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: Karta pojazdu — 1:1 z `/crm/fleet/[id]`: nagłówek ze statusem i aktualnym użytkowaniem („Zakończ użytkowanie”), alerty,
 // kafelki (przebieg, średnie zużycie, koszt paliwa, koszt serwisu), zakładki Informacje (z właściwościami i wymaganym prawem
-// jazdy), Timeline, Tankowania, Serwis i naprawy, Ubezpieczenia, Historia użytkowania, Galeria. Edycja i dodawanie pojazdu
+// jazdy), Timeline, Tankowania, Serwis i naprawy, Ubezpieczenia, Dokumenty, Historia użytkowania, Galeria. Edycja i dodawanie pojazdu
 // to ten sam formularz na tej karcie (`FleetVehicleForm`) — bez osobnych stron i okien.
 
 @MainActor struct FleetVehicleView: View {
@@ -412,6 +412,7 @@ import SwiftUI
         case .fuel: FleetFuelTab(store: store, detail: d, add: { sheet = .fuel })
         case .maintenance: FleetMaintenanceTab(store: store, detail: d, add: { sheet = .maintenance })
         case .insurance: FleetInsuranceTab(store: store, detail: d, add: { sheet = .insurance })
+        case .documents: FleetDocumentsTab(store: store, detail: d)
         case .history: FleetHistoryTab(detail: d)
         case .gallery: FleetGalleryTab(store: store, detail: d)
         }

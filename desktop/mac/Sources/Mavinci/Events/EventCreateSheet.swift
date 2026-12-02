@@ -533,18 +533,24 @@ struct EventFormField<Content: View>: View {
                 let selected = setup.organizations.first { $0.id == organizationID }
                 if let selected {
                     HStack {
-                        Label(selected.name + (selected.alias.map { $0.isEmpty ? "" : " (\($0))" } ?? ""), systemImage: "building.2.fill")
+                        Label(OrganizationNaming.label(name: selected.name, alias: selected.alias), systemImage: "building.2.fill")
                             .foregroundStyle(theme.accent)
+                            .help(OrganizationNaming.fullNameHint(name: selected.name, alias: selected.alias) ?? "")
                         Spacer()
                         Button("Zmień") { organizationID = ""; contactID = "" }.buttonStyle(.link)
                     }
                 } else {
-                    TextField("Wyszukaj organizację…", text: $organizationQuery).textFieldStyle(.roundedBorder)
+                    TextField("Wyszukaj organizację po aliasie lub nazwie…", text: $organizationQuery).textFieldStyle(.roundedBorder)
                     FormPickList(query: $organizationQuery, items: setup.organizations,
                                  searchText: { [$0.name, $0.alias ?? ""].joined(separator: "\n") },
                                  empty: "Brak pasujących organizacji") { organization in
                         Button { pickOrganization(organization.id) } label: {
-                            Text(organization.name + (organization.alias.map { $0.isEmpty ? "" : " (\($0))" } ?? ""))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(OrganizationNaming.label(name: organization.name, alias: organization.alias))
+                                if let full = OrganizationNaming.fullNameHint(name: organization.name, alias: organization.alias) {
+                                    Text(full).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.vertical, 4).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

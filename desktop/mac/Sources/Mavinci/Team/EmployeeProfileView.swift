@@ -29,6 +29,9 @@ import AppKit
     }
 }
 
+/// Karta „Przeglądu” w edycji — każda ma własne „Edytuj / Zapisz” (jak sekcje karty sprzętu w Magazynie).
+enum EmployeeEditSection: Hashable { case basic, address, website, notes }
+
 @MainActor struct EmployeeProfileView: View {
     @ObservedObject var store: TeamStore
     let employeeID: String
@@ -37,7 +40,9 @@ import AppKit
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
     @State private var tab: EmployeeTab = .overview
-    @State private var editing = false
+    /// Edytowana sekcja „Przeglądu” — każda karta ma własne „Edytuj / Zapisz” (jak karta sprzętu w Magazynie).
+    @State private var section: EmployeeEditSection?
+    @State private var editingPhoto = false
     @State private var fields: [String: String] = [:]
     @State private var showOnWebsite = false
     @State private var orderIndex = 999
@@ -109,6 +114,12 @@ import AppKit
             AddAbsenceSheet(store: store, employeeID: employeeID)
                 .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
         }
+        .sheet(isPresented: $editingPhoto) {
+            if let member {
+                EmployeePhotoSheet(store: store, member: member)
+                    .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
+            }
+        }
         .sheet(isPresented: $editingStructure) {
             if let member {
                 EmployeeStructureSheet(store: store, member: member)
@@ -135,7 +146,7 @@ import AppKit
             if let initialTab, tab == .overview, initialTab != .overview, tabs.contains(initialTab) { tab = initialTab }
             if !tabs.contains(tab) { tab = .overview }
         }
-        .onChange(of: store.lastSync) { _, _ in if !editing, let member { prepare(member) } }
+        .onChange(of: store.lastSync) { _, _ in if section == nil, let member { prepare(member) } }
     }
 
     // MARK: Pasek narzędzi
@@ -145,23 +156,14 @@ import AppKit
                 .help("Wróć do listy pracowników")
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            if let member, canEditHere {
-                if editing {
-                    Button("Anuluj") { editing = false; errors = [:]; prepare(member) }.disabled(saving)
-                    if isAdmin && !isOwn {
-                        Button(role: .destructive) { actions.remove(member) } label: { Label("Usuń", systemImage: "trash") }.disabled(saving)
-                    }
-                    Button { Task { await save(member) } } label: { Label("Zapisz", systemImage: "checkmark") }
-                        .buttonStyle(.borderedProminent).keyboardShortcut("s").disabled(saving)
-                } else {
-                    Button { prepare(member); editing = true; tab = .overview } label: { Label("Edytuj", systemImage: "pencil") }
-                        .keyboardShortcut("e")
-                }
-            }
+            // Edycja — przyciskami „Edytuj” w nagłówkach kart „Przeglądu” (zakres jednej sekcji, jak w Magazynie).
             if let member {
                 Menu {
                     Button("Otwórz w CRM", systemImage: "safari") { state.openCRM("/crm/employees/\(member.id)") }
                     if isAdmin { Button("Resetuj hasło", systemImage: "key") { actions.resetPassword(member) } }
+                    if isAdmin && !isOwn {
+                        Button("Usuń pracownika…", systemImage: "trash", role: .destructive) { actions.remove(member) }.disabled(saving)
+                    }
                     Button("Odśwież", systemImage: "arrow.clockwise") { Task { await store.sync(force: true); await store.loadDetail(employeeID) } }
                 } label: { Label("Więcej", systemImage: "ellipsis.circle") }
             }
@@ -169,7 +171,7 @@ import AppKit
     }
 
     private func leave() {
-        editing = false
+        section = nil
         store.openedID = nil; store.openedTab = nil; store.openedDate = nil
     }
 
@@ -185,6 +187,17 @@ import AppKit
             HStack(alignment: .top, spacing: 16) {
                 TeamAvatar(member: m, size: 108)
                     .padding(4).background(Circle().fill(theme.card))
+                    .overlay(alignment: .topTrailing) {
+                        // Zdjęcie i kadry (awatar i karta na stronie) — jak ołówek przy zdjęciu w CRM.
+                        if canEditHere {
+                            Button { editingPhoto = true } label: {
+                                Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.black.opacity(0.8))
+                                    .frame(width: 30, height: 30).background(Circle().fill(theme.accent))
+                                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                            }
+                            .buttonStyle(.plain).help("Zdjęcie i kadr").accessibilityLabel("Zdjęcie i kadr")
+                        }
+                    }
                     .offset(y: -54).padding(.bottom, -54)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
@@ -271,19 +284,7 @@ import AppKit
         case .emails: EmployeeEmailAccountsView(store: store, employeeID: m.id)
         case .permissions: EmployeePermissionsView(store: store, employeeID: m.id)
         case .commissions: EmployeeCommissionsView(store: store, employeeID: m.id, employeeName: m.fullName)
-        case .personnel: laterTab(m)
-        }
-    }
-
-    private func laterTab(_ m: TeamMember) -> some View {
-        let query = tab == .permissions ? "?tab=permissions" : ""
-        return card(tab.label) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Ta zakładka trafi do aplikacji w kolejnym etapie. Do tego czasu otwórz ją na karcie pracownika w CRM.")
-                    .foregroundStyle(.secondary)
-                Button("Otwórz w CRM", systemImage: "safari") { state.openCRM("/crm/employees/\(m.id)\(query)") }
-                    .buttonStyle(.borderedProminent)
-            }
+        case .personnel: EmployeePersonnelView(store: store, member: m)
         }
     }
 
@@ -318,7 +319,7 @@ import AppKit
             structureCard(m)
             if !m.skills.isEmpty { skillsCard(m) }
             if isAdmin { websiteCard(m) }
-            if !m.notes.isEmpty || editing { notesCard(m) }
+            if !m.notes.isEmpty || canEditHere { notesCard(m) }
             if let accounts = detail?.emailAccounts, !accounts.isEmpty { emailCard(accounts) }
             compensationCard(m)
         }
@@ -388,8 +389,10 @@ import AppKit
                 } else if account == nil && store.commissionErrors[m.id] == nil && (isOwn || isAdmin) {
                     ProgressView().controlSize(.small)
                 }
-                Text("Warunki wynagrodzenia (umowy i stawki) — w CRM.").font(.callout).foregroundStyle(.secondary)
-                Button("Otwórz w CRM", systemImage: "safari") { state.openCRM("/crm/employees/\(m.id)") }.buttonStyle(.link).linkCursor()
+                if tabs.contains(.personnel) {
+                    Button("Wynagrodzenie i umowy — Umowy i rozliczenia", systemImage: "arrow.right.circle") { tab = .personnel }
+                        .buttonStyle(.link).linkCursor()
+                }
             }
         }
     }
@@ -401,10 +404,21 @@ import AppKit
         }
     }
 
+    /// „Edytuj” / „Anuluj” / „Zapisz” w nagłówku karty (`SectionEditButtons` z Magazynu) — gdy edytowana jest inna sekcja, „Edytuj”
+    /// jest nieaktywne, a zapis obejmuje tylko pola tej karty.
+    @ViewBuilder private func sectionButtons(_ which: EmployeeEditSection, _ m: TeamMember, allowed: Bool) -> some View {
+        if allowed {
+            SectionEditButtons(editing: section == which, blocked: section != nil && section != which, saving: saving,
+                               edit: { prepare(m); errors = [:]; section = which },
+                               cancel: { section = nil; errors = [:]; prepare(m) },
+                               save: { Task { await save(m, which) } })
+        }
+    }
+
     private func basicCard(_ m: TeamMember) -> some View {
-        card("Informacje podstawowe") {
+        WarehouseSectionCard(title: "Informacje podstawowe", actions: { sectionButtons(.basic, m, allowed: canEditHere) }) {
             VStack(alignment: .leading, spacing: 10) {
-                if editing {
+                if section == .basic {
                     field("name", "Imię")
                     field("surname", "Nazwisko")
                     field("nickname", "Pseudonim")
@@ -445,9 +459,9 @@ import AppKit
     }
 
     private func addressCard(_ m: TeamMember) -> some View {
-        card("Adres") {
+        WarehouseSectionCard(title: "Adres", actions: { sectionButtons(.address, m, allowed: canEditHere) }) {
             VStack(alignment: .leading, spacing: 10) {
-                if editing {
+                if section == .address {
                     field("address_street", "Ulica")
                     HStack(alignment: .top, spacing: 10) {
                         field("address_postal_code", "Kod pocztowy")
@@ -477,9 +491,9 @@ import AppKit
     }
 
     private func websiteCard(_ m: TeamMember) -> some View {
-        card("Widoczność na stronie") {
+        WarehouseSectionCard(title: "Widoczność na stronie", actions: { sectionButtons(.website, m, allowed: isAdmin) }) {
             VStack(alignment: .leading, spacing: 10) {
-                if editing {
+                if section == .website {
                     Toggle("Wyświetl na stronie /zespół", isOn: $showOnWebsite)
                     VStack(alignment: .leading, spacing: 3) {
                         Stepper(value: $orderIndex, in: 0...9999) {
@@ -509,8 +523,9 @@ import AppKit
     }
 
     private func notesCard(_ m: TeamMember) -> some View {
-        card("Notatki") {
-            if editing { field("notes", "Notatki", vertical: true) }
+        WarehouseSectionCard(title: "Notatki", actions: { sectionButtons(.notes, m, allowed: canEditHere) }) {
+            if section == .notes { field("notes", "Notatki", vertical: true) }
+            else if m.notes.isEmpty { Text("Brak notatek").font(.callout).foregroundStyle(.secondary) }
             else { Text(m.notes).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
         }
     }
@@ -566,22 +581,31 @@ import AppKit
         fields = original(m); showOnWebsite = m.showOnWebsite; orderIndex = m.orderIndex
     }
 
-    private func save(_ m: TeamMember) async {
+    /// Pola kart „Przeglądu” — zapis obejmuje tylko pola edytowanej sekcji.
+    private static let sectionKeys: [EmployeeEditSection: [String]] = [
+        .basic: ["name", "surname", "nickname", "email", "personal_email", "notification_email_preference", "phone_number", "occupation", "access_level_id"],
+        .address: ["address_street", "address_postal_code", "address_city", "region"],
+        .website: ["website_bio", "linkedin_url", "instagram_url", "facebook_url"],
+        .notes: ["notes"],
+    ]
+
+    private func save(_ m: TeamMember, _ which: EmployeeEditSection) async {
         let adminKeys: Set<String> = ["personal_email", "notification_email_preference", "access_level_id", "website_bio", "linkedin_url", "instagram_url", "facebook_url"]
         let before = original(m)
         var data: [String: JSONValue] = [:]
-        for (key, old) in before where isAdmin || !adminKeys.contains(key) {
+        for key in Self.sectionKeys[which] ?? [] where isAdmin || !adminKeys.contains(key) {
+            let old = before[key] ?? ""
             let value = (fields[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard value != old.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
             data[key] = value.isEmpty ? .null : .string(value)
         }
-        if isAdmin && showOnWebsite != m.showOnWebsite { data["show_on_website"] = .bool(showOnWebsite) }
-        if isAdmin && orderIndex != m.orderIndex { data["order_index"] = .number(Double(orderIndex)) }
+        if which == .website && isAdmin && showOnWebsite != m.showOnWebsite { data["show_on_website"] = .bool(showOnWebsite) }
+        if which == .website && isAdmin && orderIndex != m.orderIndex { data["order_index"] = .number(Double(orderIndex)) }
         var found: [String: String] = [:]
-        if (fields["name"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty { found["name"] = "Imię jest wymagane." }
-        if (fields["surname"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty { found["surname"] = "Nazwisko jest wymagane." }
+        if which == .basic && (fields["name"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty { found["name"] = "Imię jest wymagane." }
+        if which == .basic && (fields["surname"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty { found["surname"] = "Nazwisko jest wymagane." }
         if !found.isEmpty { errors = found; focused = found.keys.sorted().first; return }
-        if data.isEmpty { editing = false; return }
+        if data.isEmpty { section = nil; return }
         let edited = fields.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         let website = showOnWebsite, order = orderIndex, admin = isAdmin
         saving = true
@@ -599,7 +623,7 @@ import AppKit
                     e.linkedin = edited["linkedin_url"] ?? ""; e.instagram = edited["instagram_url"] ?? ""; e.facebook = edited["facebook_url"] ?? ""
                 }
             }
-            editing = false; errors = [:]
+            section = nil; errors = [:]
             state.succeed("Zmiany zapisane pomyślnie")
         } catch let failure as NativeFailure {
             errors = failure.fieldErrors

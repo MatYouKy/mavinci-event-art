@@ -41,7 +41,7 @@ export const offersMeta = (ctx: NativeContext): DocSectionMeta => ({
 const select = [
   'id,offer_number,title,description,status,total_amount,subtotal,discount_amount,tax_amount,valid_until,created_at,updated_at',
   'sent_at,viewed_at,accepted_at,event_id,inquiry_id,approval_status,modified_after_generation,generated_pdf_url,event_date,event_location,notes',
-  'organization:organizations!offers_organization_id_fkey(id,name)',
+  'organization:organizations!offers_organization_id_fkey(id,name,alias)',
   'contact:contacts!offers_contact_id_fkey(id,first_name,last_name,full_name,email,phone,mobile)',
   'event:events!offers_event_id_fkey(id,name,event_date,event_end_date,status,location)',
   'creator:employees!offers_created_by_fkey(name,surname)',
@@ -61,7 +61,7 @@ function card(ctx: NativeContext, o: Obj): DocRecord {
   const organization = o.organization as Obj | null;
   const contact = o.contact as Obj | null;
   const event = o.event as Obj | null;
-  const client = str(organization?.name) || person(contact);
+  const client = str(organization?.alias) || str(organization?.name) || person(contact);
   const total = grosz(o.total_amount);
   const items = ((o.items as Obj[] | null) || []).slice().sort((a, b) => Number(a.display_order || 0) - Number(b.display_order || 0));
   const eventDate = str(event?.event_date) || str(o.event_date);
@@ -89,7 +89,7 @@ function card(ctx: NativeContext, o: Obj): DocRecord {
       id: 'client',
       title: 'Klient',
       rows: rows([
-        ['Organizacja', organization?.name],
+        ['Organizacja', str(organization?.alias) || str(organization?.name)],
         ['Osoba kontaktowa', person(contact)],
         ['Telefon', str(contact?.mobile) || str(contact?.phone), str(contact?.mobile) || str(contact?.phone) ? { type: 'tel', href: `tel:${str(contact?.mobile) || str(contact?.phone)}` } : undefined],
         ['E-mail', contact?.email, contact?.email ? { type: 'mail', href: `mailto:${contact.email}` } : undefined],

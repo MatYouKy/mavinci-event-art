@@ -3,11 +3,12 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: „Skanuj dokument” — skan zapisany w wybranym miejscu (przycisk „+” na pasku okna, Mavinci → „Skanuj dokument…”)
+// MARK: „Skanuj dokument” — skan zapisany w wybranym miejscu (przycisk skanu na pasku okna, Mavinci → „Skanuj dokument…”)
 //
 // Osobne okno macOS (`FormWindows.swift`, rodzaj `.scan`). Z lewej skan z podglądem: skaner podłączony do Maca albo w sieci
 // (`DocumentScannerSheet` — kilka stron w jeden PDF), iPhone lub iPad w pobliżu (Continuity Camera: zdjęcie albo skan
-// dokumentów — `ContinuityCameraImport.swift`) albo schowek. Z prawej miejsce zapisu:
+// dokumentów — `ContinuityCameraImport.swift`) albo schowek. „Dodaj strony” dokłada kolejne strony z każdego z tych źródeł do
+// tego samego pliku (jeden PDF — `ScanPages.swift`); strony można przestawić i usunąć na liście stron. Z prawej miejsce zapisu:
 // - **Dokument spoza KSeF** — skan otwiera się w oknie „Dodaj dokument spoza KSeF” (odczyt AI, duplikaty, formularz),
 // - **Dysk CRM** — folder, do którego można dodawać pliki (te same reguły co Dysk: Koszty miesiąca → dokument spoza KSeF
 //   z odczytem AI, Dokumenty spółki, umowa stała, sprzęt w Magazynie, dokumenty pracownika), ze skrótami „Koszty — bieżący
@@ -110,6 +111,8 @@ private struct ScanEventReply: Decodable {
     @Published private(set) var file: ScanFile?
     @Published private(set) var pdf: PDFDocument?
     @Published private(set) var image: NSImage?
+    /// Miniatury stron PDF (lista stron z przestawianiem i usuwaniem przy dokumencie wielostronicowym).
+    @Published private(set) var thumbnails: [NSImage] = []
     @Published var name = ScanText.defaultName()
     @Published var destination: ScanDestination = .drive {
         didSet { UserDefaults.standard.set(destination.rawValue, forKey: ScanText.destinationKey) }
@@ -132,66 +135,122 @@ private struct ScanEventReply: Decodable {
     }
 
     // MARK: Skan
-    func scanned(_ data: Data, pages: Int) {
-        set(ScanFile(data: data, ext: "pdf", pages: pages))
+    // `append` — „Dodaj strony”: nowe strony trafiają na koniec bieżącego pliku (jeden PDF) zamiast go zastąpić.
+
+    func scanned(_ data: Data, pages: Int, append: Bool = false) {
+        set(ScanFile(data: data, ext: "pdf", pages: pages), append: append)
     }
 
-    func continuity(_ item: ContinuityImport) {
+    func continuity(_ item: ContinuityImport, append: Bool = false) {
         switch item {
         case .pdf(let data):
-            set(ScanFile(data: data, ext: "pdf", pages: PDFDocument(data: data)?.pageCount ?? 1))
+            set(ScanFile(data: data, ext: "pdf", pages: PDFDocument(data: data)?.pageCount ?? 1), append: append)
         case .image(let data):
-            photo(data)
+            photo(data, append: append)
         }
     }
 
     /// Schowek: PDF, zdjęcie albo plik PDF / zdjęcie skopiowany w Finderze.
-    func paste() {
+    func paste(append: Bool = false) {
         let board = NSPasteboard.general
         if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], let url = urls.first {
             guard urls.count == 1, let data = try? Data(contentsOf: url) else {
                 problem = "Wklej jeden plik PDF albo jedno zdjęcie."
                 return
             }
-            if ExtFiles.isPDF(data) { set(ScanFile(data: data, ext: "pdf", pages: PDFDocument(data: data)?.pageCount ?? 1)) } else { photo(data) }
+            if ExtFiles.isPDF(data) {
+                set(ScanFile(data: data, ext: "pdf", pages: PDFDocument(data: data)?.pageCount ?? 1), append: append)
+            } else {
+                photo(data, append: append)
+            }
             return
         }
         if let data = board.data(forType: .pdf), ExtFiles.isPDF(data) {
-            set(ScanFile(data: data, ext: "pdf", pages: PDFDocument(data: data)?.pageCount ?? 1))
+            set(ScanFile(data: data, ext: "pdf", pages: PDFDocument(data: data)?.pageCount ?? 1), append: append)
             return
         }
         for type in [NSPasteboard.PasteboardType("public.jpeg"), .png] {
-            if let data = board.data(forType: type), !data.isEmpty { photo(data); return }
+            if let data = board.data(forType: type), !data.isEmpty { photo(data, append: append); return }
         }
         if let picture = NSImage(pasteboard: board), let data = ExtFiles.jpeg(from: picture) {
-            photo(data)
+            photo(data, append: append)
             return
         }
         problem = "W schowku nie ma pliku PDF ani zdjęcia. Skopiuj skan albo zdjęcie (także na iPhonie — wspólny schowek)."
     }
 
     /// Zdjęcie: JPEG i PNG bez zmian, inne formaty (HEIC, TIFF) — JPEG.
-    private func photo(_ data: Data) {
-        if ExtFiles.isJPEG(data) { set(ScanFile(data: data, ext: "jpg", pages: 1)); return }
-        if ExtFiles.isPNG(data) { set(ScanFile(data: data, ext: "png", pages: 1)); return }
+    private func photo(_ data: Data, append: Bool) {
+        if ExtFiles.isJPEG(data) { set(ScanFile(data: data, ext: "jpg", pages: 1), append: append); return }
+        if ExtFiles.isPNG(data) { set(ScanFile(data: data, ext: "png", pages: 1), append: append); return }
         guard let jpeg = ExtFiles.jpeg(data, maxPixel: nil) else {
             problem = "Nie udało się odczytać zdjęcia — zapisz je jako JPG albo PNG."
             return
         }
-        set(ScanFile(data: jpeg, ext: "jpg", pages: 1))
+        set(ScanFile(data: jpeg, ext: "jpg", pages: 1), append: append)
     }
 
-    private func set(_ next: ScanFile) {
+    /// Nowy plik albo — przy „Dodaj strony” — bieżący plik z dołączonymi stronami (jeden PDF).
+    private func set(_ next: ScanFile, append: Bool = false) {
+        guard append, let current = file else {
+            apply(next)
+            return
+        }
+        do {
+            let merged = try ScanPages.merge([current.data, next.data])
+            let count = PDFDocument(data: merged)?.pageCount ?? current.pages + next.pages
+            apply(ScanFile(data: merged, ext: "pdf", pages: count))
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func apply(_ next: ScanFile) {
         file = next
-        pdf = next.ext == "pdf" ? PDFDocument(data: next.data) : nil
+        let document = next.ext == "pdf" ? PDFDocument(data: next.data) : nil
+        pdf = document
         image = next.ext == "pdf" ? nil : NSImage(data: next.data)
+        thumbnails = document.map { ($0.pageCount > 1) ? ScanPages.thumbnails($0) : [] } ?? []
         problem = nil
+    }
+
+    // MARK: Strony
+
+    /// Zmiana stron bieżącego PDF (przestawienie, usunięcie); bez stron — skan znika.
+    private func editPages(_ change: (PDFDocument) -> Void) {
+        guard let file, file.ext == "pdf", let document = PDFDocument(data: file.data) else { return }
+        change(document)
+        if document.pageCount == 0 {
+            clear()
+            return
+        }
+        guard let data = document.dataRepresentation() else {
+            problem = "Nie udało się zmienić stron skanu."
+            return
+        }
+        apply(ScanFile(data: data, ext: "pdf", pages: document.pageCount))
+    }
+
+    func movePage(_ index: Int, by offset: Int) {
+        editPages { document in
+            let target = index + offset
+            guard index >= 0, index < document.pageCount, target >= 0, target < document.pageCount else { return }
+            document.exchangePage(at: index, withPageAt: target)
+        }
+    }
+
+    func removePage(_ index: Int) {
+        editPages { document in
+            guard index >= 0, index < document.pageCount else { return }
+            document.removePage(at: index)
+        }
     }
 
     func clear() {
         file = nil
         pdf = nil
         image = nil
+        thumbnails = []
     }
 
     // MARK: Zapis
@@ -311,6 +370,8 @@ private struct ScanEventReply: Decodable {
     @Environment(\.crmTheme) private var theme
     @StateObject private var model = ScanModel()
     @State private var scanning = false
+    /// Skaner otwarty z „Dodaj strony” — zeskanowane strony trafią na koniec bieżącego pliku.
+    @State private var scanningAppends = false
     @State private var prepared = false
     @State private var external: ExternalDocumentRequest?
 
@@ -368,7 +429,7 @@ private struct ScanEventReply: Decodable {
             model.workspace = state
             let saved = ScanDestination(rawValue: UserDefaults.standard.string(forKey: ScanText.destinationKey) ?? "")
             model.destination = saved.flatMap { destinations.contains($0) ? $0 : nil } ?? destinations.first ?? .mac
-            if request.scanner { scanning = true }
+            if request.scanner { scanningAppends = false; scanning = true }
             if drive.root == nil { await drive.loadRoot(quiet: true) }
             if driveSections.contains(where: { $0.section == .finance }) {
                 await drive.loadListing(DriveSection.finance.rawValue, quiet: drive.listings[DriveSection.finance.rawValue] != nil, expandPath: false)
@@ -380,8 +441,8 @@ private struct ScanEventReply: Decodable {
         .sheet(isPresented: $scanning) {
             DocumentScannerSheet(title: "Skanuj dokument",
                                  intro: "Połóż dokument na szybie albo w podajniku. Kilka stron połączy się w jeden PDF — potem wybierzesz, gdzie go zapisać.",
-                                 finishLabel: "Zakończ — połącz w PDF") { data, pages in
-                model.scanned(data, pages: pages)
+                                 finishLabel: scanningAppends ? "Zakończ — dodaj strony" : "Zakończ — połącz w PDF") { data, pages in
+                model.scanned(data, pages: pages, append: scanningAppends)
             }
         }
         .formWindow(item: $external, kind: .externalDocument) { request in
@@ -418,26 +479,63 @@ private struct ScanEventReply: Decodable {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if model.thumbnails.count > 1 {
+                Divider()
+                pageStrip
+            }
             if model.file != nil {
                 Divider()
                 HStack(spacing: 8) {
-                    Text("Zeskanuj ponownie:").font(.caption).foregroundStyle(.secondary)
-                    sources
+                    Label("Dodaj strony:", systemImage: "plus.rectangle.on.rectangle").font(.caption).foregroundStyle(.secondary)
+                    sources(append: true)
                     Spacer(minLength: 0)
                 }
                 .controlSize(.small)
                 .padding(.horizontal, 14).padding(.vertical, 8)
+                .help("Kolejne strony trafią na koniec tego pliku — zapiszesz jeden PDF. Inny dokument: „Usuń skan” i skanuj od nowa.")
             }
         }
+    }
+
+    /// Strony pliku: kolejność (strzałki) i usuwanie — zapis zawsze jako jeden PDF w tej kolejności.
+    private var pageStrip: some View {
+        ScrollView(.horizontal, showsIndicators: true) {
+            HStack(spacing: 10) {
+                ForEach(Array(model.thumbnails.enumerated()), id: \.offset) { index, thumbnail in
+                    VStack(spacing: 4) {
+                        Image(nsImage: thumbnail).resizable().scaledToFit()
+                            .frame(width: 70, height: 90)
+                            .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 3))
+                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(theme.accent.opacity(0.25)))
+                        Text("Strona \(index + 1)").font(.caption2)
+                        HStack(spacing: 4) {
+                            Button { model.movePage(index, by: -1) } label: { Image(systemName: "arrow.left") }
+                                .help("Wcześniej").disabled(index == 0)
+                            Button { model.movePage(index, by: 1) } label: { Image(systemName: "arrow.right") }
+                                .help("Później").disabled(index == model.thumbnails.count - 1)
+                            Button(role: .destructive) { model.removePage(index) } label: { Image(systemName: "trash") }
+                                .help("Usuń stronę")
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
+                    .padding(6)
+                    .background(theme.card, in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        .frame(height: 150)
+        .disabled(model.working != nil)
     }
 
     private var emptyScan: some View {
         VStack(spacing: 14) {
             Image(systemName: "doc.viewfinder").font(.system(size: 46, weight: .light)).foregroundStyle(theme.accent)
             Text("Skan dokumentu").font(.title3).textCase(.uppercase)
-            Text("Skaner podłączony do Maca albo w sieci (kilka stron w jeden PDF), iPhone lub iPad w pobliżu — „Zrób zdjęcie” albo „Skanuj dokumenty” — albo skan ze schowka.")
+            Text("Skaner podłączony do Maca albo w sieci (kilka stron w jeden PDF), iPhone lub iPad w pobliżu — „Zrób zdjęcie” albo „Skanuj dokumenty” — albo skan ze schowka. Kolejne strony dodasz potem przyciskami „Dodaj strony” — zapiszą się w jednym pliku.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
-            sources
+            sources(append: false)
         }
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -448,14 +546,15 @@ private struct ScanEventReply: Decodable {
         }
     }
 
-    private var sources: some View {
+    /// Źródła skanu; `append` — strony dokładane do bieżącego pliku („Dodaj strony”).
+    private func sources(append: Bool) -> some View {
         HStack(spacing: 8) {
-            Button { scanning = true } label: { Label("Skaner…", systemImage: "scanner") }
-                .help("Skaner podłączony do Maca albo w sieci — kilka stron w jeden PDF")
-            ContinuityCameraButton { item in model.continuity(item) }
+            Button { scanningAppends = append; scanning = true } label: { Label("Skaner…", systemImage: "scanner") }
+                .help(append ? "Kolejne strony ze skanera — na koniec tego pliku" : "Skaner podłączony do Maca albo w sieci — kilka stron w jeden PDF")
+            ContinuityCameraButton { item in model.continuity(item, append: append) }
                 .fixedSize()
-            Button { model.paste() } label: { Label("Wklej", systemImage: "doc.on.clipboard") }
-                .help("PDF albo zdjęcie ze schowka — także skopiowane na iPhonie (wspólny schowek)")
+            Button { model.paste(append: append) } label: { Label("Wklej", systemImage: "doc.on.clipboard") }
+                .help(append ? "Strona ze schowka — na koniec tego pliku" : "PDF albo zdjęcie ze schowka — także skopiowane na iPhonie (wspólny schowek)")
         }
         .disabled(model.working != nil)
     }

@@ -1,7 +1,12 @@
 import 'server-only';
 import type { NativeContext } from './auth';
 import { registerEventActions, registerEventQueries, registerEventTab } from './eventTabs';
-import { parseEventSettlement, parseSettlementCostPresets, parseSettlementPayCost } from '@/lib/events/settlement/eventSettlement';
+import {
+  parseEventSettlement,
+  parseSettlementCostPresets,
+  parseSettlementPayCost,
+  parseSettlementTimeEntries,
+} from '@/lib/events/settlement/eventSettlement';
 
 /**
  * Zakładka „Podsumowanie” (`EventSettlementTab`): stan z `get_event_settlement` i zapisy przez te same funkcje bazy co CRM —
@@ -40,6 +45,8 @@ const WRITES = new Set([
   'submit_event_settlement', 'approve_event_settlement', 'return_event_settlement', 'reopen_event_settlement',
   'save_event_settlement_line', 'delete_event_settlement_line', 'link_event_cost_invoice', 'add_event_settlement_seller',
   'remove_event_settlement_seller', 'set_event_settlement_seller_rate', 'set_event_sales_shares',
+  // „Nowa pozycja” → Pracownik: powiązanie wpisu czasu pracy z eventem i zapis zasady jako wynagrodzenia w karcie pracownika.
+  'event_settlement_link_time_entry', 'event_settlement_save_pay_profile',
 ]);
 
 async function write(ctx: NativeContext, eventId: string, body: Record<string, any>) {
@@ -154,4 +161,21 @@ async function payCost(ctx: NativeContext, eventId: string, params: URLSearchPar
   return cost ? { error: null, cost } : { error: 'Nie udało się policzyć kosztu firmy.', cost: null };
 }
 
-registerEventQueries('summary', { sellers, invoices, employees: (ctx) => employees(ctx), costPresets, payCost });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** „Nowa pozycja” → Pracownik: czas pracy osoby od dnia przed eventem do dnia po nim (`event_settlement_time_entries`). */
+async function timeEntries(ctx: NativeContext, eventId: string, params: URLSearchParams) {
+  const employeeId = params.get('employee') || '';
+  if (!UUID.test(employeeId)) return { error: 'Wybierz pracownika.', data: null };
+  const { data, error } = await ctx.supabase.rpc('event_settlement_time_entries', { p_event_id: eventId, p_employee_id: employeeId });
+  if (error) {
+    return {
+      error: MISSING.has(error.code ?? '') ? 'Czas pracy wokół eventu wymaga aktualizacji bazy danych.' : message(error, 'Nie udało się wczytać czasu pracy.'),
+      data: null,
+    };
+  }
+  const parsed = parseSettlementTimeEntries(data);
+  return parsed ? { error: null, data: parsed } : { error: 'Nie udało się wczytać czasu pracy.', data: null };
+}
+
+registerEventQueries('summary', { sellers, invoices, employees: (ctx) => employees(ctx), costPresets, payCost, timeEntries });

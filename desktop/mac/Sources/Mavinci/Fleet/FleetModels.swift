@@ -323,8 +323,44 @@ struct FleetVehicleDetail: Decodable {
     let licenses: [FleetLicense]
     let licenseCategories: [FleetLicenseCategory]
     let images: [FleetImage]
+    /// Dokumenty pojazdu; `nil` — serwer CRM sprzed dokumentów (karta pokazuje prośbę o aktualizację).
+    let documents: [FleetDocument]?
+    let documentTypes: [FleetDocumentType]?
     let employees: [FleetEmployee]
     let totals: FleetTotals
+}
+
+// MARK: Dokumenty pojazdu (`VehicleDocumentsPanel`, `vehicleDocuments.ts`)
+
+struct FleetDocument: Decodable, Hashable, Identifiable {
+    let id: String
+    let type: String
+    let typeLabel: String
+    let title: String
+    let description: String
+    let number: String
+    let issued: String
+    let expires: String
+    /// `none` | `valid` | `expiring` | `expired` — liczone na serwerze (`vehicleDocumentExpiry`).
+    let expiryState: String
+    let expiryLabel: String
+    let expiryDays: Int?
+    let fileName: String
+    let fileSize: Int?
+    let fileType: String
+    let hasFile: Bool
+    let notes: String
+    let uploadedBy: String
+    let createdAt: String?
+}
+
+struct FleetDocumentType: Decodable, Hashable, Identifiable {
+    let value: String
+    let label: String
+    let hint: String
+    /// Dowód, polisa, przegląd — brak widać na karcie.
+    let essential: Bool
+    var id: String { value }
 }
 
 // MARK: Oś czasu
@@ -360,7 +396,7 @@ struct FleetTimelineData: Decodable {
 
 /// Zakładki karty pojazdu (`/crm/fleet/[id]`).
 enum FleetVehicleTab: String, CaseIterable, Identifiable {
-    case overview, timeline, fuel, maintenance, insurance, history, gallery
+    case overview, timeline, fuel, maintenance, insurance, documents, history, gallery
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -369,6 +405,7 @@ enum FleetVehicleTab: String, CaseIterable, Identifiable {
         case .fuel: return "Tankowania"
         case .maintenance: return "Serwis i naprawy"
         case .insurance: return "Ubezpieczenia"
+        case .documents: return "Dokumenty"
         case .history: return "Historia użytkowania"
         case .gallery: return "Galeria"
         }
@@ -380,6 +417,7 @@ enum FleetVehicleTab: String, CaseIterable, Identifiable {
         case .fuel: return "fuelpump"
         case .maintenance: return "wrench.and.screwdriver"
         case .insurance: return "shield"
+        case .documents: return "doc.text"
         case .history: return "clock"
         case .gallery: return "photo.on.rectangle"
         }

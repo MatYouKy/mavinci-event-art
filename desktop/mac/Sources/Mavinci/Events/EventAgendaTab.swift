@@ -364,7 +364,7 @@ private struct AgendaTimeField: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if editable {
-                Menu { menu(index) } label: { Image(systemName: "ellipsis") }
+                MoreMenu { menu(index) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 28)
             }
         }

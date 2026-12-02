@@ -72,6 +72,9 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
   const [target, setTarget] = useState<FrameTarget>('avatar');
   const [legacy, setLegacy] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Plik przeciągany z dysku nad okno (podświetlenie „Upuść zdjęcie”); licznik — wejścia/wyjścia z elementów potomnych.
+  const [dropActive, setDropActive] = useState(false);
+  const dropDepth = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const drag = usePhotoFrameDrag();
 
@@ -85,6 +88,8 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
     setSite(siteRead.frame);
     setLegacy(avatarRead.legacy || siteRead.legacy);
     setTarget('avatar');
+    setDropActive(false);
+    dropDepth.current = 0;
     // Tylko przy otwarciu — kolejne odświeżenia danych pracownika nie kasują ustawianego kadru.
   }, [open]);
 
@@ -102,10 +107,26 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
   const frame = target === 'avatar' ? avatar : site;
   const setFrame = target === 'avatar' ? setAvatar : setSite;
 
-  const pickFile = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = event.target.files?.[0];
-    event.target.value = '';
-    if (!picked) return;
+  // Plik upuszczony poza oknem nie może otworzyć się w karcie przeglądarki (wyjście z CRM bez zapisu).
+  useEffect(() => {
+    if (!open) return;
+    const keepPage = (event: DragEvent) => {
+      // Okno zdjęcia obsłużyło już zdarzenie (preventDefault) — poza nim upuszczenie jest zablokowane.
+      if (event.defaultPrevented || !Array.from(event.dataTransfer?.types ?? []).includes('Files')) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', keepPage);
+    window.addEventListener('drop', keepPage);
+    return () => {
+      window.removeEventListener('dragover', keepPage);
+      window.removeEventListener('drop', keepPage);
+    };
+  }, [open]);
+
+  /** Wspólne dla „Wybierz zdjęcie…” i przeciągnięcia pliku na okno. */
+  const acceptFile = (picked: File | null | undefined) => {
+    if (!picked || saving) return;
     if (!picked.type.startsWith('image/')) {
       showSnackbar('Wybierz plik ze zdjęciem (JPG, PNG, WebP).', 'error');
       return;
@@ -120,6 +141,40 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
     setSite({ ...DEFAULT_PHOTO_FRAME });
     setLegacy(false);
     setTarget('avatar');
+  };
+
+  const pickFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = event.target.files?.[0];
+    event.target.value = '';
+    acceptFile(picked);
+  };
+
+  // Przeciąganie pliku z dysku (Finder, Eksplorator, pulpit) na okno — tylko pliki; przesuwanie kadru w podglądzie to zdarzenia wskaźnika.
+  const draggingFiles = (event: React.DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  const onFileDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    dropDepth.current += 1;
+    if (!saving) setDropActive(true);
+  };
+  const onFileDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = saving ? 'none' : 'copy';
+  };
+  const onFileDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!draggingFiles(event)) return;
+    dropDepth.current = Math.max(0, dropDepth.current - 1);
+    if (dropDepth.current === 0) setDropActive(false);
+  };
+  const onFileDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    dropDepth.current = 0;
+    setDropActive(false);
+    const files = Array.from(event.dataTransfer.files);
+    // Kilka plików naraz — bierzemy pierwsze zdjęcie.
+    acceptFile(files.find((item) => item.type.startsWith('image/')) ?? files[0]);
   };
 
   const startAvatarDrag = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -165,7 +220,20 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
         },
       }}
     >
-      <div className="p-6">
+      <div
+        className="relative p-6"
+        onDragEnter={onFileDragEnter}
+        onDragOver={onFileDragOver}
+        onDragLeave={onFileDragLeave}
+        onDrop={onFileDrop}
+      >
+        {dropActive && (
+          <div className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#d3bb73] bg-[#1c1f33]/95 text-center">
+            <ImagePlus className="h-10 w-10 text-[#d3bb73]" />
+            <span className="text-base text-[#e5e4e2]">Upuść zdjęcie, aby je wczytać</span>
+            <span className="text-xs text-[#e5e4e2]/50">JPG, PNG albo WebP, do 25 MB</span>
+          </div>
+        )}
         <div className="mb-5 flex items-center justify-between">
           <h3 className="text-xl font-light text-[#e5e4e2]">Zdjęcie pracownika</h3>
           <button
@@ -183,7 +251,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
           <>
             <p className="mb-4 text-sm text-[#e5e4e2]/60">
               Przeciągnij zdjęcie w podglądzie albo użyj suwaków. Kadr awatara i kadr strony ustawiasz osobno —
-              kliknij podgląd, który chcesz zmienić.
+              kliknij podgląd, który chcesz zmienić. Nowe zdjęcie możesz też upuścić na to okno.
             </p>
             {legacy && (
               <p className="mb-4 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
@@ -297,10 +365,16 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
             </div>
           </>
         ) : (
-          <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-[#e5e4e2]/60">
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            disabled={saving}
+            className="flex w-full flex-col items-center gap-3 rounded-xl border-2 border-dashed border-[#d3bb73]/25 py-10 text-center text-sm text-[#e5e4e2]/60 transition-colors hover:border-[#d3bb73]/50 hover:bg-[#d3bb73]/5 disabled:opacity-40"
+          >
             <ImagePlus className="h-10 w-10 text-[#d3bb73]/60" />
             Pracownik nie ma jeszcze zdjęcia.
-          </div>
+            <span className="text-xs text-[#e5e4e2]/40">Przeciągnij tu plik ze zdjęciem albo kliknij, aby wybrać z dysku.</span>
+          </button>
         )}
 
         <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={pickFile} />

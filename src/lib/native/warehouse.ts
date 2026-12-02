@@ -333,7 +333,7 @@ async function loadCables(ctx: NativeContext): Promise<Item[]> {
 /** Sprzęt wynajmu od podwykonawców (`subcontractor_rental_equipment`) jak `getAllRentalEquipment` i karta `/crm/subcontractors/rental/[id]`. */
 async function loadRental(ctx: NativeContext): Promise<Item[]> {
   const rows = await pages(() => ctx.supabase.from('subcontractor_rental_equipment').select(`*,
-    subcontractor:subcontractors(id,company_name,organization:organizations!subcontractors_organization_id_fkey(id,name,email,phone))`));
+    subcontractor:subcontractors(id,company_name,organization:organizations!subcontractors_organization_id_fkey(id,name,alias,email,phone))`));
   return rows.map((row) => ({
     id: String(row.id),
     item: {
@@ -348,7 +348,7 @@ async function loadRental(ctx: NativeContext): Promise<Item[]> {
         .map((img: Row) => ({ url: String(img.url), title: text(img.title), primary: img.isPrimary === true })),
       specifications: row.specifications && typeof row.specifications === 'object' ? JSON.stringify(row.specifications) : '',
       subcontractorId: row.subcontractor?.id || row.subcontractor_id || null,
-      company: text(row.subcontractor?.company_name), organization: text(row.subcontractor?.organization?.name),
+      company: text(row.subcontractor?.company_name), organization: text(row.subcontractor?.organization?.alias) || text(row.subcontractor?.organization?.name),
       email: text(row.subcontractor?.organization?.email), phone: text(row.subcontractor?.organization?.phone),
       createdAt: row.created_at || null,
     },

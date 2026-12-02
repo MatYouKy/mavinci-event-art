@@ -1,6 +1,7 @@
 // store/rtk/fleetApi.ts
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react';
 import { supabase } from '@/lib/supabase/browser';
+import { VEHICLE_DOCUMENTS_BUCKET } from '@/lib/CRM/fleet/vehicleDocuments';
 
 import type {
   FleetVehicleVM,
@@ -207,8 +208,14 @@ export const fleetApi = createApi({
 
     deleteVehicle: builder.mutation<null, { vehicleId: string }>({
       async queryFn({ vehicleId }) {
-        const { error } = await supabase.from('vehicles').delete().eq('id', vehicleId);
+        // Wpisy dokumentów usuwa baza razem z pojazdem; ich pliki (prywatny magazyn) — po udanym usunięciu pojazdu.
+        const { data: documents } = await supabase.from('vehicle_documents').select('file_url').eq('vehicle_id', vehicleId);
+        const { data: removed, error } = await supabase.from('vehicles').delete().eq('id', vehicleId).select('id');
         if (error) return { error: { status: 'FETCH_ERROR', message: error.message } };
+        const paths = ((documents || []) as { file_url: string | null }[])
+          .map((row) => row.file_url)
+          .filter((path): path is string => Boolean(path));
+        if (removed?.length && paths.length) await supabase.storage.from(VEHICLE_DOCUMENTS_BUCKET).remove(paths);
         return { data: null }; // ✅ nigdy undefined
       },
       // możesz invalidować, ale dla UX lepiej usunąć z cache ręcznie w komponencie (patrz niżej)
