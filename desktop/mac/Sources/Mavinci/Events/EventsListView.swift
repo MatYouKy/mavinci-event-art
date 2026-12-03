@@ -162,10 +162,9 @@ struct EventSettlementCell: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                // „Dodaj event” jest w nagłówku listy (po prawej) — pasek okna przy skanie, komunikatorze i powiadomieniach
+                // zostaje na czynności całej aplikacji.
                 Button { categoriesShown = true } label: { Label("Kategorie", systemImage: "tag") }.help("Kategorie eventów")
-                if store.access?.canCreate == true {
-                    Button { creating = true } label: { Label("Nowy event", systemImage: "plus") }.help("Nowy event — kreator jak w CRM")
-                }
                 Button { inspectorShown.toggle() } label: { Label("Karta", systemImage: "sidebar.trailing") }
                     .help("Pokaż lub ukryj kartę eventu (⌥⌘I)").keyboardShortcut("i", modifiers: [.command, .option])
             }
@@ -191,7 +190,7 @@ struct EventSettlementCell: View {
         }
     }
 
-    // MARK: Nagłówek: tytuł z liczbą, wyszukiwanie, „Pokaż”, kategoria
+    // MARK: Nagłówek: tytuł z liczbą, „Dodaj event” po prawej, wyszukiwanie, „Pokaż”, kategoria
 
     private var countText: String {
         let base = "\(visible.count) z \(store.events.count)"
@@ -205,6 +204,12 @@ struct EventSettlementCell: View {
                 Text(countText).foregroundStyle(.secondary)
                 Spacer()
                 if store.syncing { ProgressView().controlSize(.small).help("Synchronizacja eventów") }
+                if store.access?.canCreate == true {
+                    Button { creating = true } label: { Label("Dodaj event", systemImage: "plus") }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut("n")
+                        .help("Dodaj event — kreator jak w CRM (⌘N)")
+                }
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {

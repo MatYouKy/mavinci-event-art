@@ -5,7 +5,9 @@ import SwiftUI
 // zapisują się od razu (`save_offer_recommendations` ze sprawdzeniem, że nikt w międzyczasie nie zmienił propozycji).
 // Propozycje z konfiguratorem (scena, LED) zmienia się w oknie edycji panelem konfiguratora (`ModularConfigurator.swift`).
 // „Przenieś do głównej listy…” — propozycja staje się pozycją oferty z ilością, konfiguracją i ceną z propozycji
-// (`op=recommendationToItem`; kierunek odwrotny — „Przenieś do proponowanych…” w menu pozycji oferty).
+// (`op=recommendationToItem`; kierunek odwrotny — „Przenieś do proponowanych…” w menu pozycji oferty). Oba kierunki także
+// uchwytem: propozycja przeciągnięta na „Pozycje oferty” i pozycja przeciągnięta tutaj — z tym samym potwierdzeniem
+// (`OfferDragPayload`, `Offers/OfferReorder.swift`).
 
 @MainActor struct OfferRecommendationsCard: View {
     @ObservedObject var store: OffersStore
@@ -20,7 +22,8 @@ import SwiftUI
     @State private var deleting: OfferRecommendationView?
     /// „Przenieś do głównej listy” — propozycja czekająca na potwierdzenie.
     @State private var movingToMain: OfferRecommendationView?
-    @State private var dropTarget: String?
+    /// Pozycja oferty przeciągnięta na propozycje — czeka na potwierdzenie „Przenieś do proponowanych”.
+    @State private var movingFromItems: OfferDetail.Item?
 
     private var reloadKey: String {
         "\(detail.offer.updatedAt ?? "")|\(detail.offer.contentRevision ?? 0)|\(detail.items.map(\.id).joined(separator: ","))"
@@ -29,14 +32,18 @@ import SwiftUI
     private var mayEdit: Bool { detail.canEdit && data?.canEdit == true }
     private var canEdit: Bool { mayEdit && !saving && state.canWrite }
     private var vatRate: Double { data?.vatRate ?? detail.vatRate }
+    /// Klucz listy przeciągania (`LiveReorderList`) — pozycje tej oferty rozpoznają ją po tekście uchwytu.
+    private var listKey: String { "offer-recommendations-\(detail.offer.id)" }
+    private var subtitle: String {
+        let base = "Proponowane produkty z indywidualnymi cenami. Poza wyceną i rezerwacją sprzętu; w PDF po kalkulacji i pakietach."
+        return mayEdit ? "\(base) Przeciągnij propozycję za uchwyt na „Pozycje oferty”, aby dodać ją do wyceny." : base
+    }
 
     var body: some View {
         let addButton: AnyView? = mayEdit
             ? AnyView(Button { adding = true } label: { Label("Dodaj produkt", systemImage: "plus") }.disabled(!canEdit))
             : nil
-        OfferCard(title: "Zobacz, co warto dobrać do takiego eventu",
-                  subtitle: "Proponowane produkty z indywidualnymi cenami. Poza wyceną i rezerwacją sprzętu; w PDF po kalkulacji i pakietach.",
-                  symbol: "sparkles", trailing: addButton) {
+        OfferCard(title: "Zobacz, co warto dobrać do takiego eventu", subtitle: subtitle, symbol: "sparkles", trailing: addButton) {
             if let loadError, data == nil {
                 HStack {
                     Text(loadError).font(.callout).foregroundStyle(.red)
@@ -48,17 +55,18 @@ import SwiftUI
                     ProgressView().controlSize(.small)
                     Text("Wczytywanie…").font(.callout).foregroundStyle(.secondary)
                 }
-            } else if items.isEmpty {
-                Text("Wybierz produkty warte zaproponowania klientowi, np. telewizor, oświetlenie lub podest. Pusta sekcja nie pojawi się w PDF.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                VStack(spacing: 10) {
-                    ForEach(items) { item in
-                        let index = items.firstIndex { $0.id == item.id } ?? 0
-                        row(item, index: index)
-                            .offerDropTarget(id: item.id, enabled: canEdit, targeted: $dropTarget) { dragged in reorder(dragged, onto: item.id) }
-                    }
-                }
+                let ids = items.map(\.id)
+                LiveReorderList(list: listKey, items: items, enabled: canEdit,
+                                accepts: { text in OfferDragPayload(text)?.isItem == true },
+                                onReorder: { order in await saveOrder(order) },
+                                onForeignDrop: { text, _ in dropFromItems(text) },
+                                row: { item in row(item, index: ids.firstIndex(of: item.id) ?? 0) },
+                                empty: {
+                                    Text("Wybierz produkty warte zaproponowania klientowi, np. telewizor, oświetlenie lub podest. Pusta sekcja nie pojawi się w PDF.")
+                                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                                })
             }
         }
         .task(id: reloadKey) { if !saving && editItem == nil && !adding { await load() } }
@@ -83,7 +91,7 @@ import SwiftUI
         } message: {
             Text("„\(deleting?.name ?? "")” zniknie z sekcji propozycji w ofercie.")
         }
-        .confirmationDialog("Przenieść produkt do głównej listy?",
+        .confirmationDialog(OfferMoveText.toMainTitle,
                             isPresented: Binding(get: { movingToMain != nil }, set: { if !$0 { movingToMain = nil } }),
                             titleVisibility: .visible) {
             Button("Przenieś do głównej listy") {
@@ -92,7 +100,18 @@ import SwiftUI
             }
             Button("Anuluj", role: .cancel) { movingToMain = nil }
         } message: {
-            Text("„\(movingToMain?.name ?? "")” trafi do wyceny oferty z ilością, konfiguracją i ceną z propozycji i zniknie z sekcji propozycji.")
+            Text(OfferMoveText.toMain(movingToMain?.name ?? ""))
+        }
+        .confirmationDialog(OfferMoveText.toProposalsTitle,
+                            isPresented: Binding(get: { movingFromItems != nil }, set: { if !$0 { movingFromItems = nil } }),
+                            titleVisibility: .visible) {
+            Button("Przenieś do proponowanych") {
+                if let moved = movingFromItems { Task { await moveToProposals(moved) } }
+                movingFromItems = nil
+            }
+            Button("Anuluj", role: .cancel) { movingFromItems = nil }
+        } message: {
+            Text(OfferMoveText.toProposals(movingFromItems?.name ?? ""))
         }
     }
 
@@ -100,8 +119,14 @@ import SwiftUI
         let gross = item.net * (1 + vatRate / 100)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                if canEdit && items.count > 1 {
-                    OfferDragHandle(id: item.id, label: item.name)
+                // Uchwyt: kolejność (kilka propozycji) i przeniesienie na „Pozycje oferty” (do wyceny).
+                if canEdit && (items.count > 1 || !item.productID.isEmpty) {
+                    LiveReorderHandle(list: listKey, id: item.id, ids: items.map(\.id),
+                                      payload: OfferDragPayload.recommendation(id: item.id, name: item.name).text,
+                                      help: "Przeciągnij, aby zmienić kolejność albo przenieść na „Pozycje oferty” (do wyceny)") {
+                        LiveReorderPreview(title: item.name, subtitle: "\(OfferText.number(item.quantity)) \(item.unit) × \(OfferText.number(item.days)) dni · \(OfferText.money(item.net)) netto · poza wyceną",
+                                           symbol: "sparkles")
+                    }
                 }
                 ProductThumb(path: item.imagePath, url: item.imageUrl).frame(width: 64, height: 84)
                 VStack(alignment: .leading, spacing: 4) {
@@ -174,12 +199,20 @@ import SwiftUI
         Task { await report(persist(next, success: "Kolejność propozycji zapisana")) }
     }
 
-    /// Upuszczenie przeciągniętej propozycji na innej — nowa kolejność zapisana od razu.
-    private func reorder(_ dragged: String, onto target: String) -> Bool {
-        guard canEdit, let order = OfferReorder.order(items.map(\.id), moving: dragged, onto: target) else { return false }
-        let next = order.compactMap { id in items.first { $0.id == id } }
-        Task { await report(persist(next, success: "Kolejność propozycji zapisana")) }
+    /// Pozycja oferty z produktem z katalogu upuszczona na propozycjach — potwierdzenie „Przenieś do proponowanych”.
+    private func dropFromItems(_ text: String) -> Bool {
+        guard canEdit, case .item(let id)? = OfferDragPayload(text),
+              let item = detail.items.first(where: { $0.id == id }), item.productId != nil else { return false }
+        movingFromItems = item
         return true
+    }
+
+    /// Kolejność po przeciągnięciu — zapisana od razu; lista pokazuje ją do końca zapisu.
+    private func saveOrder(_ order: [String]) async {
+        let current = items
+        let next = order.compactMap { id in current.first { $0.id == id } }
+        guard canEdit, next.count == current.count, next.map(\.id) != current.map(\.id) else { return }
+        report(await persist(next, success: "Kolejność propozycji zapisana"))
     }
 
     /// Propozycja z okna dodawania (jak `onAddRecommendation`) — zapisana od razu.
@@ -199,6 +232,17 @@ import SwiftUI
         saving = true
         await store.change(detail.offer.id, "recommendationToItem", ["recommendationId": .string(item.id)],
                            pending: "Przenoszenie do głównej listy…", success: "„\(item.name)” jest teraz w głównej liście oferty")
+        saving = false
+        await load()
+    }
+
+    /// „Przenieś do proponowanych” (pozycja przeciągnięta na propozycje): serwer przenosi pozycję w jednej transakcji jak z menu
+    /// pozycji; potem świeża lista propozycji (także po błędzie).
+    private func moveToProposals(_ item: OfferDetail.Item) async {
+        guard canEdit else { return }
+        saving = true
+        await store.change(detail.offer.id, "itemToRecommendation", ["itemId": .string(item.id)],
+                           pending: "Przenoszenie do proponowanych…", success: "„\(item.name)” jest teraz w propozycjach — poza wyceną oferty")
         saving = false
         await load()
     }

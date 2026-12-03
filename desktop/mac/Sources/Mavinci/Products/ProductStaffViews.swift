@@ -20,10 +20,7 @@ import SwiftUI
         ProductPanel(title: "Wymagani pracownicy",
                      subtitle: variantName.map { inherited ? "\($0) dziedziczy personel produktu bazowego" : "Własny personel wariantu: \($0)" }
                         ?? "Role, liczba osób i koszty, również za realizację oraz przy wypłacie gotówką.") {
-            if !resources.staff.requiredSkills.isEmpty {
-                Label("\(resources.staff.requiredSkills.count) wymaganych umiejętności", systemImage: "exclamationmark.circle")
-                    .font(.caption).foregroundStyle(.orange)
-            }
+            // Wymagane umiejętności opisuje ramka w treści — nagłówek mieści się w kolumnie bocznej (pod „Ceny i koszty”).
             ProductScopeButtons(canEdit: resources.canEdit && state.canWrite, variant: variantName != nil, inherited: inherited,
                                 customize: { variantAction("variantCustomize", success: "Wariant ma teraz własną obsadę") },
                                 inherit: { variantAction("variantInherit", success: "Przywrócono dziedziczenie z produktu bazowego") },
@@ -102,11 +99,12 @@ import SwiftUI
                     }
                     Text(row.cost.map { "\(ProductText.number($0)) zł kosztu" } ?? "Koszt nieustalony")
                         .foregroundStyle(row.cost == nil ? Color.orange : Color.primary)
-                    if let compensation = row.compensation {
-                        Text(ProductStaffCost.settlementLabel(compensation.settlement_method)).foregroundStyle(.secondary)
-                    }
                 }
                 .font(.caption)
+                // Sposób rozliczenia w osobnym wierszu — mieści się w kolumnie bocznej.
+                if let compensation = row.compensation {
+                    Text(ProductStaffCost.settlementLabel(compensation.settlement_method)).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             MoreMenu {

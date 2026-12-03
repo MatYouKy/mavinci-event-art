@@ -3,7 +3,8 @@ import SwiftUI
 // MARK: Karta produktu, część B — zakres konfiguracji wariantu, sprzęt i zasoby (z wyborem z magazynu), Mavinci LIVE.
 // Obsada: `ProductStaffViews.swift`, klauzule: `ProductClausesViews.swift`.
 
-/// Sekcje części B na karcie produktu; dane w zakresie produktu bazowego albo wybranego wariantu.
+/// Sekcje części B na karcie produktu (do wczytania danych); dane w zakresie produktu bazowego albo wybranego wariantu.
+/// Obsada jest w kolumnie bocznej karty pod „Ceny i koszty” (`ProductCardView.sideSections`).
 @MainActor struct ProductResourcesBlock: View {
     @ObservedObject var store: ProductsStore
     let productID: String
@@ -16,7 +17,6 @@ import SwiftUI
                     if !resources.variants.isEmpty { ProductScopeCard(store: store, productID: productID, resources: resources) }
                     if !resources.packages {
                         ProductEquipmentSection(store: store, productID: productID, resources: resources).id("product-section-equipment")
-                        ProductStaffSection(store: store, productID: productID, resources: resources).id("product-section-staff")
                     }
                     ProductLiveSection(store: store, productID: productID, resources: resources)
                     ProductClausesSection(store: store, productID: productID, resources: resources).id("product-section-clauses")
@@ -232,7 +232,7 @@ struct ProductScopeButtons: View {
                 HStack(spacing: 6) {
                     Text(row.name).lineLimit(1)
                     if row.isKit {
-                        Text("ZESTAW").font(.caption2.weight(.bold)).padding(.horizontal, 5).padding(.vertical, 1)
+                        Text("ZESTAW").font(.caption2.weight(.bold)).lineLimit(1).fixedSize().padding(.horizontal, 5).padding(.vertical, 1)
                             .background(Color.purple.opacity(0.2), in: Capsule()).foregroundStyle(Color.purple)
                     }
                 }
@@ -241,7 +241,7 @@ struct ProductScopeButtons: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(row.category ?? "Bez kategorii").font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 110, alignment: .leading)
-            Text(row.optional ? "Opcjonalny" : "Wymagany").font(.caption2.weight(.medium))
+            Text(row.optional ? "Opcjonalny" : "Wymagany").font(.caption2.weight(.medium)).lineLimit(1).fixedSize()
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background((row.optional ? Color.secondary : Color.orange).opacity(0.15), in: Capsule())
                 .foregroundStyle(row.optional ? Color.secondary : Color.orange)

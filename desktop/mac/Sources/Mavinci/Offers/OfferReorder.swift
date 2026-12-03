@@ -1,54 +1,68 @@
 import SwiftUI
 
-// MARK: Przeciąganie kolejności (jak uchwyt `GripVertical` z `@hello-pangea/dnd` w CRM) — pozycje oferty i propozycje
-// dodatkowe. Uchwyt przenosi identyfikator wiersza; upuszczenie na innym wierszu ustawia przeciągany wiersz w jego miejscu.
+// MARK: Przeciąganie pozycji oferty i propozycji dodatkowych („Zobacz, co warto dobrać do takiego eventu”)
+// Obie listy to `LiveReorderList` (`LiveReorder.swift` — przesuwanie „jak w przeglądarce”). Uchwyt przenosi `OfferDragPayload`,
+// więc wiersz można też upuścić na drugiej liście: propozycję w wycenie („Przenieś do głównej listy”) albo pozycję w propozycjach
+// („Przenieś do proponowanych”) — z tym samym potwierdzeniem co w menu wiersza.
 
-/// Uchwyt do przeciągania wiersza.
-struct OfferDragHandle: View {
+/// Wiersz oferty przeciągany uchwytem: pozycja (`offer_items`) albo propozycja dodatkowa (z nazwą do potwierdzenia, bo lista
+/// pozycji nie ma danych propozycji). Lista rozpoznaje po nim kolejność we własnej liście i przeniesienie z drugiej.
+enum OfferDragPayload: Equatable {
+    case item(String)
+    case recommendation(id: String, name: String)
+
+    static let itemPrefix = "mavinci-offer-item:"
+    static let recommendationPrefix = "mavinci-offer-rec:"
+
+    var isItem: Bool {
+        if case .item = self { return true }
+        return false
+    }
+
+    var isRecommendation: Bool {
+        if case .recommendation = self { return true }
+        return false
+    }
+
+    var text: String {
+        switch self {
+        case .item(let id): return "\(Self.itemPrefix)\(id)"
+        case .recommendation(let id, let name): return "\(Self.recommendationPrefix)\(id)\n\(name)"
+        }
+    }
+
+    init?(_ text: String) {
+        if text.hasPrefix(Self.itemPrefix) {
+            let id = String(text.dropFirst(Self.itemPrefix.count))
+            guard !id.isEmpty else { return nil }
+            self = .item(id)
+        } else if text.hasPrefix(Self.recommendationPrefix) {
+            let parts = text.dropFirst(Self.recommendationPrefix.count).split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let id = parts.first, !id.isEmpty else { return nil }
+            self = .recommendation(id: String(id), name: parts.count > 1 ? String(parts[1]) : "")
+        } else {
+            return nil
+        }
+    }
+}
+
+/// Teksty potwierdzeń przeniesienia między listami (menu wiersza i przeciąganie uchwytem).
+enum OfferMoveText {
+    static let toMainTitle = "Przenieść produkt do głównej listy?"
+    static let toProposalsTitle = "Przenieść pozycję do proponowanych?"
+
+    static func toMain(_ name: String) -> String {
+        "„\(name)” trafi do wyceny oferty z ilością, konfiguracją i ceną z propozycji i zniknie z sekcji propozycji."
+    }
+
+    static func toProposals(_ name: String) -> String {
+        "„\(name)” zniknie z wyceny oferty i trafi do sekcji „Zobacz, co warto dobrać do takiego eventu” z tą samą ilością, konfiguracją i ceną po rabacie. Koszty wewnętrzne, notatki i przypisanie do pakietów oferty nie przechodzą."
+    }
+}
+
+/// Propozycja upuszczona na liście pozycji — czeka na potwierdzenie „Przenieś do głównej listy”.
+struct OfferProposalDrop: Identifiable, Equatable {
     let id: String
-    let label: String
-
-    var body: some View {
-        Image(systemName: "line.3.horizontal")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .frame(width: 22, height: 28)
-            .contentShape(Rectangle())
-            .draggable(id) {
-                Label(label, systemImage: "line.3.horizontal")
-                    .font(.callout)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-            }
-            .help("Przeciągnij, aby zmienić kolejność")
-    }
-}
-
-enum OfferReorder {
-    /// Nowa kolejność po upuszczeniu `dragged` na wierszu `target` (w dół — za nim, w górę — przed nim); `nil` — bez zmian.
-    static func order(_ ids: [String], moving dragged: String, onto target: String) -> [String]? {
-        guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: target), from != to else { return nil }
-        var next = ids
-        next.remove(at: from)
-        next.insert(dragged, at: to)
-        return next
-    }
-}
-
-extension View {
-    /// Wiersz jako miejsce upuszczenia z podświetleniem; `onDrop` zwraca, czy przeciągnięty wiersz należy do tej listy.
-    func offerDropTarget(id: String, enabled: Bool, targeted: Binding<String?>, onDrop: @escaping (String) -> Bool) -> some View {
-        self
-            .overlay {
-                if targeted.wrappedValue == id {
-                    RoundedRectangle(cornerRadius: 9).stroke(Color.accentColor, lineWidth: 2)
-                }
-            }
-            .dropDestination(for: String.self) { ids, _ in
-                guard enabled, let dragged = ids.first, dragged != id else { return false }
-                return onDrop(dragged)
-            } isTargeted: { inside in
-                if inside { targeted.wrappedValue = id } else if targeted.wrappedValue == id { targeted.wrappedValue = nil }
-            }
-    }
+    let name: String
+    var label: String { name.isEmpty ? "Propozycja" : name }
 }

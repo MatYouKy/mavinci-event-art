@@ -2623,7 +2623,7 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **„Napisz” do klienta zapytania** (lejek — karta i szczegóły, karta zapytania, kontekst obok edytora kalkulacji): okno wiadomości w Mavinci, nie Thunderbird / Poczta. Z uprawnieniem do zapytania — ze skrzynki firmy do korespondencji zapytania (i eventu), zapis jako kontakt; bez niego — nowa wiadomość z Wiadomości z adresem i tematem. `docs/inquiry-mail.md`.
 - **CRM:** `InquiryMailComposer.tsx` (lejek, karta zapytania, `InquirySourceContextPanel` → `onCompose`).
-- **Mac:** `InquiryMail` + `InquiryEmailSheet` (szczegóły w lejku, karta zapytania, kontekst kalkulacji); komunikator — godzina, stan i miniatury „przeczytali” w jednym wierszu, przycisk reakcji tuż przy dymku (`ChatBubbleWidth`).
+- **Mac:** `InquiryClientMail` + `InquiryEmailSheet` (szczegóły w lejku, karta zapytania, kontekst kalkulacji); komunikator — godzina, stan i miniatury „przeczytali” w jednym wierszu, przycisk reakcji tuż przy dymku (`ChatBubbleWidth`).
 - **Telefon / tablet:** `EmailSheet` z lejka i edytora kalkulacji, bez uprawnień — `MailCompose` z tematem (parametr `subject`) — OTA.
 - **Baza (`20261210190000_inquiry_client_address.sql`):** `inquiry_details.client_email` — sam adres, `client_text` — nazwa z nagłówka nadawcy (wyzwalacz `a0_normalize_inquiry_client_address`, przed kartą klienta 360°); poprawka istniejących zapytań bez zakładania kontaktów wstecz.
 
@@ -2634,3 +2634,41 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac:** to samo w karcie zapytania i w szczegółach lejka (`InquiryChat.swift`), oznaczenie na kartach lejka; serwer `/bridge/native/v1/inquiries` — op `chat`, `statusRequests`, `chatOpen`, `statusAsk`, `statusClose` (`src/lib/native/inquiryChat.ts`).
 - **Telefon / tablet:** `InquiryChatCard.tsx` w karcie zapytania, oznaczenie w lejku (karta i szczegóły) — OTA. Wspólne `inquiryChat.ts` (para w `check-shared-copies.mjs`).
 - Opis: `docs/inquiry-chat.md`.
+
+### Zestawy w zestawach — poprawka: zapytania z zestawem i jego składnikami znów działają (u330, migracja)
+
+- **Baza (`20261210210000_nested_kits_embed_fix.sql`):** po etapie 1 między `equipment_kits` a `equipment_kit_items` były dwa klucze obce (`kit_id`, `child_kit_id`), więc każde zapytanie z osadzeniem `equipment_kits(…, equipment_kit_items(…))` kończyło się błędem „Could not embed because more than one relationship was found…” — w CRM, na Macu i w telefonie (m.in. dodawanie sprzętu i zestawów, karta zestawu).
+  - Klucz obcy `child_kit_id` zastąpiony wyzwalaczami o tym samym działaniu: `equipment_kit_items_child_kit_exists` (zestaw w zestawie musi istnieć; blokada FOR KEY SHARE jak przy kluczu obcym) i `equipment_kits_child_restrict` (zestawu użytego w innym nie da się usunąć ani zmienić mu id — jak ON DELETE RESTRICT, komunikat po polsku).
+  - Zasada na kolejne etapy: zestawy w zestawie wczytujemy osobno (po `child_kit_id`) albo z `equipment_kit_tree` / `equipment_kit_leaf_items` — bez osadzania `equipment_kits` w `equipment_kit_items`.
+- Aplikacje bez zmian (także starsze wersje na telefonach i Macach) — wystarczy migracja.
+
+### Mac: propozycje ↔ pozycje oferty przeciąganiem uchwytu ≡ (u331)
+
+- **Mac** (`Offers/OfferReorder.swift`, `OfferPageView.swift`, `OfferRecommendationsCard.swift`): uchwyt ≡ przenosi wiersz także na drugą listę.
+  - Propozycja upuszczona na „Pozycje oferty” (na pozycji albo w pustej liście) → „Przenieść produkt do głównej listy?” — to samo co w menu propozycji (`op=recommendationToItem`: ilość, konfiguracja i cena z propozycji).
+  - Pozycja z produktem z katalogu upuszczona na propozycjach → „Przenieść pozycję do proponowanych?” (`op=itemToRecommendation`).
+  - Kolejność w obrębie listy bez zmian. Uchwyt widać także przy jednej pozycji lub propozycji, gdy można ją przenieść; podpowiedź w podtytułach obu kart. Wspólne teksty potwierdzeń (`OfferMoveText`), dane przeciągania `OfferDragPayload`.
+  - Typowy przypadek: zaakceptowana oferta → „Aktualizuj zaakceptowaną ofertę” → propozycję przeciągnij do pozycji → „Zapisz aktualizację” z powodem → status „Zaakceptowana”.
+- **CRM:** bez zmian — przenoszenie z menu wiersza („Przenieś do głównej listy” / „Przenieś do proponowanych”); listy mają osobne konteksty przeciągania (`@hello-pangea/dnd`, a między nimi edytory wymagań i pakietów).
+- **Telefon:** nie dotyczy — aplikacja nie edytuje propozycji dodatkowych oferty.
+
+### Mac: przeciąganie kolejności „jak w przeglądarce” — wiersz się podnosi, pozostałe rozsuwają się na żywo (u332)
+
+- **Mac** (nowy `LiveReorder.swift`: `LiveReorderList`, `LiveReorderHandle`, `LiveReorderPreview`, `LiveReorderSession`): uchwyt ≡ podnosi wiersz — za kursorem idzie karta wiersza (nazwa i krótki opis), a w liście zostaje przygaszone miejsce z przerywaną ramką, które przesuwa się między pozostałymi wierszami z animacją (jak `@hello-pangea/dnd` w CRM).
+  - Puszczenie w liście (także między wierszami) zapisuje kolejność; lista pokazuje ją od razu, bez mignięcia starej kolejności przed odpowiedzią serwera. Puszczenie poza listą albo Esc — wiersz wraca na miejsce.
+  - Miejsce wstawienia liczone względem układu z chwili podniesienia, więc wiersze różnej wysokości nie „skaczą”.
+  - Przeniesienie na drugą listę (propozycja ↔ pozycja oferty, u331) działa dalej: lista docelowa podświetla wiersz albo całą listę pod kursorem, po upuszczeniu — to samo potwierdzenie co w menu.
+  - Użyte w: „Pozycje oferty”, „Zobacz, co warto dobrać do takiego eventu” (strona oferty) i pozycje oferty w pokazie (`ShowcaseOffer.swift`). Usunięte `OfferDragHandle` / `offerDropTarget` / `OfferReorder` (zastąpione przez `LiveReorder`).
+- **CRM:** bez zmian (wzorzec — `@hello-pangea/dnd`). **Telefon:** bez zmian (`ReorderableList`).
+
+### Mac: karta produktu — sprzęt na całą szerokość, „Wymagani pracownicy” pod „Ceny i koszty” (u333)
+
+- **Mac** (`Products/ProductCardView.swift`, `ProductResourcesSections.swift`, `ProductStaffViews.swift`): „Bazowy sprzęt produktu” / „Sprzęt wariantu” zajmuje całą szerokość kolumny treści (wcześniej w bardzo szerokim oknie dzielił ją z obsadą — ucięte nazwy, łamane „Wymagany”).
+  - „Wymagani pracownicy” — w kolumnie bocznej zaraz pod „Ceny i koszty” (koszt obsady wchodzi do kosztów i marży produktu); w wąskim oknie w tej samej kolejności pod treścią. Przy pakietach obsada zostaje w pakiecie.
+  - Oznaczenia „Wymagany” / „Opcjonalny” i „ZESTAW” nie łamią się. W obsadzie sposób rozliczenia w osobnym wierszu, a wymagane umiejętności tylko w ramce „Sprzęt wymaga specjalnych umiejętności” (nagłówek mieści się w kolumnie bocznej).
+- **CRM:** bez zmian — sprzęt i obsada są tam jedna pod drugą na całą szerokość. **Telefon:** nie dotyczy.
+
+### Mac: „Dodaj event” po prawej w nagłówku listy eventów (u334)
+
+- **Mac** (`Events/EventsListView.swift`): przycisk „Dodaj event” (wyróżniony, ⌘N) po prawej w nagłówku listy, obok liczby eventów — zamiast samej ikony „+” na pasku okna. Pasek okna przy skanie, komunikatorze i powiadomieniach zostaje na czynności całej aplikacji; na nim zostają tylko „Kategorie” i „Karta” listy.
+- **CRM / telefon:** bez zmian.

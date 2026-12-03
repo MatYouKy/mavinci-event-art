@@ -408,32 +408,43 @@ struct OfferItemRoute: Identifiable {
     @State private var deleting: OfferDetail.Item?
     /// „Przenieś do proponowanych” — pozycja czekająca na potwierdzenie.
     @State private var movingToProposals: OfferDetail.Item?
+    /// Propozycja przeciągnięta na listę pozycji — czeka na potwierdzenie „Przenieś do głównej listy”.
+    @State private var movingFromProposals: OfferProposalDrop?
     @State private var route: OfferItemRoute?
-    @State private var dropTarget: String?
 
     private var canEdit: Bool { detail.canEdit && state.canWrite }
+    /// Klucz listy przeciągania (`LiveReorderList`) — propozycje tej oferty rozpoznają ją po tekście uchwytu.
+    private var listKey: String { "offer-items-\(detail.offer.id)" }
+
+    private var subtitle: String? {
+        if canEdit {
+            return detail.items.isEmpty
+                ? "Dodaj pozycję albo przeciągnij tu propozycję z sekcji „Zobacz, co warto dobrać do takiego eventu”"
+                : "Kolejność zmienisz, przeciągając uchwyt, lub z menu pozycji; propozycję przeciągnij na listę, aby dodać ją do wyceny"
+        }
+        return detail.items.isEmpty ? nil : "\(detail.items.count) poz. · kolejność jak w PDF"
+    }
 
     var body: some View {
         let addButton: AnyView? = canEdit
             ? AnyView(Button { route = OfferItemRoute(itemID: nil) } label: { Label("Dodaj pozycję", systemImage: "plus") })
             : nil
-        OfferCard(title: "Pozycje oferty",
-                  subtitle: detail.items.isEmpty ? nil : canEdit ? "Kolejność zmienisz, przeciągając uchwyt, lub z menu pozycji" : "\(detail.items.count) poz. · kolejność jak w PDF",
-                  trailing: addButton) {
-            if detail.items.isEmpty {
-                Text("Brak pozycji w ofercie").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 20)
-            } else {
-                VStack(spacing: 10) {
-                    ForEach(detail.items) { item in
-                        let index = detail.items.firstIndex { $0.id == item.id } ?? 0
-                        OfferItemRow(store: store, offerID: detail.offer.id, item: item, vatRate: detail.vatRate, canEdit: canEdit,
-                                     first: index == 0, last: index == detail.items.count - 1,
-                                     onMove: { step in move(index, step) }, onDelete: { deleting = item },
-                                     onEdit: { route = OfferItemRoute(itemID: item.id) }, onMoveToProposals: { movingToProposals = item })
-                            .offerDropTarget(id: item.id, enabled: canEdit, targeted: $dropTarget) { dragged in reorder(dragged, onto: item.id) }
-                    }
-                }
-            }
+        let ids = detail.items.map(\.id)
+        OfferCard(title: "Pozycje oferty", subtitle: subtitle, trailing: addButton) {
+            LiveReorderList(list: listKey, items: detail.items, enabled: canEdit,
+                            accepts: { text in OfferDragPayload(text)?.isRecommendation == true },
+                            onReorder: { order in await saveOrder(order) },
+                            onForeignDrop: { text, _ in dropFromProposals(text) },
+                            row: { item in
+                                let index = ids.firstIndex(of: item.id) ?? 0
+                                OfferItemRow(store: store, offerID: detail.offer.id, item: item, vatRate: detail.vatRate, canEdit: canEdit,
+                                             first: index == 0, last: index == ids.count - 1, list: listKey, order: ids,
+                                             onMove: { step in move(index, step) }, onDelete: { deleting = item },
+                                             onEdit: { route = OfferItemRoute(itemID: item.id) }, onMoveToProposals: { movingToProposals = item })
+                            },
+                            empty: {
+                                Text("Brak pozycji w ofercie").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 20)
+                            })
         }
         .sheet(item: $route) { route in OfferItemSheet(store: store, offerID: detail.offer.id, itemID: route.itemID) }
         .confirmationDialog("Czy na pewno chcesz usunąć tę pozycję?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -448,7 +459,7 @@ struct OfferItemRoute: Identifiable {
         } message: {
             Text("Tej operacji nie można cofnąć.")
         }
-        .confirmationDialog("Przenieść pozycję do proponowanych?",
+        .confirmationDialog(OfferMoveText.toProposalsTitle,
                             isPresented: Binding(get: { movingToProposals != nil }, set: { if !$0 { movingToProposals = nil } }),
                             titleVisibility: .visible) {
             Button("Przenieś do proponowanych") {
@@ -462,20 +473,40 @@ struct OfferItemRoute: Identifiable {
             }
             Button("Anuluj", role: .cancel) { movingToProposals = nil }
         } message: {
-            Text("„\(movingToProposals?.name ?? "")” zniknie z wyceny oferty i trafi do sekcji „Zobacz, co warto dobrać do takiego eventu” z tą samą ilością, konfiguracją i ceną po rabacie. Koszty wewnętrzne, notatki i przypisanie do pakietów oferty nie przechodzą.")
+            Text(OfferMoveText.toProposals(movingToProposals?.name ?? ""))
+        }
+        .confirmationDialog(OfferMoveText.toMainTitle,
+                            isPresented: Binding(get: { movingFromProposals != nil }, set: { if !$0 { movingFromProposals = nil } }),
+                            titleVisibility: .visible) {
+            Button("Przenieś do głównej listy") {
+                if let moved = movingFromProposals {
+                    Task {
+                        await store.change(detail.offer.id, "recommendationToItem", ["recommendationId": .string(moved.id)],
+                                           pending: "Przenoszenie do głównej listy…", success: "„\(moved.label)” jest teraz w głównej liście oferty")
+                    }
+                }
+                movingFromProposals = nil
+            }
+            Button("Anuluj", role: .cancel) { movingFromProposals = nil }
+        } message: {
+            Text(OfferMoveText.toMain(movingFromProposals?.label ?? ""))
         }
     }
 
-    /// Upuszczenie przeciągniętej pozycji na innej (`reorder_offer_items` z kontrolą bieżącej kolejności).
-    private func reorder(_ dragged: String, onto target: String) -> Bool {
-        let expected = detail.items.map(\.id)
-        guard canEdit, let next = OfferReorder.order(expected, moving: dragged, onto: target) else { return false }
-        Task {
-            await store.change(detail.offer.id, "itemsReorder",
-                               ["itemIds": .array(next.map { JSONValue.string($0) }), "expectedIds": .array(expected.map { JSONValue.string($0) })],
-                               success: "Kolejność pozycji zaktualizowana")
-        }
+    /// Propozycja upuszczona na liście pozycji — potwierdzenie „Przenieś do głównej listy”.
+    private func dropFromProposals(_ text: String) -> Bool {
+        guard canEdit, case .recommendation(let id, let name)? = OfferDragPayload(text) else { return false }
+        movingFromProposals = OfferProposalDrop(id: id, name: name)
         return true
+    }
+
+    /// Kolejność po przeciągnięciu (`reorder_offer_items` z kontrolą bieżącej kolejności); lista pokazuje ją do końca zapisu.
+    private func saveOrder(_ order: [String]) async {
+        let expected = detail.items.map(\.id)
+        guard canEdit, order != expected, Set(order) == Set(expected) else { return }
+        await store.change(detail.offer.id, "itemsReorder",
+                           ["itemIds": .array(order.map { JSONValue.string($0) }), "expectedIds": .array(expected.map { JSONValue.string($0) })],
+                           success: "Kolejność pozycji zaktualizowana")
     }
 
     /// Przesunięcie pozycji o jedno miejsce (`reorder_offer_items` z kontrolą bieżącej kolejności).
@@ -501,6 +532,9 @@ struct OfferItemRoute: Identifiable {
     var canEdit = false
     var first = true
     var last = true
+    /// Lista przeciągania (`LiveReorderList`) i jej kolejność — do uchwytu.
+    var list = ""
+    var order: [String] = []
     var onMove: (Int) -> Void = { _ in }
     var onDelete: () -> Void = {}
     var onEdit: () -> Void = {}
@@ -520,11 +554,20 @@ struct OfferItemRoute: Identifiable {
     }
     /// Pole „Pokaż warianty” wyłączone (zapisane `show_product_variants_in_pdf = false`).
     private var variantsHidden: Bool { !item.layout.showVariants && !item.layout.hasAddons }
+    /// Opis karty przeciąganej pozycji.
+    private var dragSummary: String {
+        "\(OfferText.number(item.quantity)) \(item.unit) × \(OfferText.number(item.days)) dni · \(OfferText.pln(item.net)) netto"
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            if canEdit && !(first && last) {
-                OfferDragHandle(id: item.id, label: item.name)
+            // Uchwyt: kolejność (kilka pozycji) i przeniesienie do propozycji (pozycja z produktem z katalogu).
+            if canEdit && (!(first && last) || item.productId != nil) {
+                LiveReorderHandle(list: list, id: item.id, ids: order, payload: OfferDragPayload.item(item.id).text,
+                                  help: item.productId == nil ? "Przeciągnij, aby zmienić kolejność"
+                                      : "Przeciągnij, aby zmienić kolejność albo przenieść do propozycji („Zobacz, co warto dobrać…”)") {
+                    LiveReorderPreview(title: item.name, subtitle: dragSummary, symbol: "shippingbox")
+                }
             }
             Group {
                 if let path = item.imagePath, let url = item.imageUrl {

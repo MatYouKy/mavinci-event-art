@@ -179,8 +179,9 @@ enum ProductSectionFields {
     }
 
     /// Treść produktu: zdjęcie i nazwa, informacje, prezentacja w PDF, zdjęcia, warianty, pakiety, dodatki, powiązane usługi,
-    /// wymagania, sprzęt, obsada, Mavinci LIVE, klauzule i wersja angielska. Bardzo szerokie okno — dodatki z powiązanymi
-    /// usługami i sprzęt z obsadą obok siebie.
+    /// wymagania, sprzęt, Mavinci LIVE, klauzule i wersja angielska. Bardzo szerokie okno — dodatki z powiązanymi usługami
+    /// obok siebie. Sprzęt zawsze na całą szerokość kolumny (nazwy, kategorie i dostępność bez ścisku), obsada — w kolumnie
+    /// bocznej pod „Ceny i koszty”.
     @ViewBuilder func mainSections(_ detail: ProductDetail, pairs: Bool) -> some View {
         ProductHeroSection(store: store, detail: detail, editing: editing != nil) { imageSheet = true }
             .id("product-section-hero")
@@ -188,15 +189,20 @@ enum ProductSectionFields {
         presentationSection(detail).id("product-section-presentation")
         ProductImageCropsSection(store: store, productID: productID, detail: detail, locked: editing != nil || !state.canWrite)
         extrasSections(pairs: pairs)
-        resourcesSections(pairs: pairs)
+        resourcesSections()
         ProductEnglishSection(store: store, productID: productID, canEdit: detail.canEdit, locked: editing != nil || !state.canWrite,
                               revision: ProductValue.text(detail.product, "updated_at"))
     }
 
-    /// Kolumna boczna (po gotowości do oferty): wycena, ceny i koszty, warunki techniczne, przygotowanie, podwykonawca, tagi.
+    /// Kolumna boczna (po gotowości do oferty): wycena, ceny i koszty, obsada, warunki techniczne, przygotowanie, podwykonawca,
+    /// tagi.
     @ViewBuilder func sideSections(_ detail: ProductDetail) -> some View {
         if !detail.packagePricing { pricingUnitsSection(detail) }
         pricingSection(detail).id("product-section-pricing")
+        // Obsada pod „Ceny i koszty” — jej koszt wchodzi do kosztów i marży produktu (przy pakietach obsada jest w pakiecie).
+        if let resources = store.resources[productID], !resources.packages {
+            ProductStaffSection(store: store, productID: productID, resources: resources).id("product-section-staff")
+        }
         // Ceny produktu w cennikach sezonowych marek (edycja — Oferty → Cenniki).
         ProductSeasonPricesSection(productID: productID)
         technicalSection(detail)
@@ -221,16 +227,12 @@ enum ProductSectionFields {
         }
     }
 
-    /// Zakres wariantów, sprzęt, obsada, Mavinci LIVE i klauzule (dane `op=resources`).
-    @ViewBuilder func resourcesSections(pairs: Bool) -> some View {
+    /// Zakres wariantów, sprzęt, Mavinci LIVE i klauzule (dane `op=resources`); obsada — w kolumnie bocznej (`sideSections`).
+    @ViewBuilder func resourcesSections() -> some View {
         if let resources = store.resources[productID] {
             if !resources.variants.isEmpty { ProductScopeCard(store: store, productID: productID, resources: resources) }
             if !resources.packages {
-                ProductPair(wide: pairs) {
-                    ProductEquipmentSection(store: store, productID: productID, resources: resources).id("product-section-equipment")
-                } right: {
-                    ProductStaffSection(store: store, productID: productID, resources: resources).id("product-section-staff")
-                }
+                ProductEquipmentSection(store: store, productID: productID, resources: resources).id("product-section-equipment")
             }
             ProductLiveSection(store: store, productID: productID, resources: resources)
             ProductClausesSection(store: store, productID: productID, resources: resources).id("product-section-clauses")

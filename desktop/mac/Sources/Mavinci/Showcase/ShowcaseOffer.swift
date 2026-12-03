@@ -683,7 +683,6 @@ struct ShowcaseOfferAddButton: View {
     @State private var customDiscount = ""
     @State private var agreedText: [String: String] = [:]
     @State private var guestsText = ""
-    @State private var dropTarget: String?
     @State private var addingLine = false
     @State private var assumptionsOpen = false
     @State private var locationHits: [ShowcaseOfferLocation] = []
@@ -1193,13 +1192,15 @@ struct ShowcaseOfferAddButton: View {
     // MARK: Pozycje
     private var linesSection: some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                if draft.lines.isEmpty {
-                    Text("Dodaj pozycję z katalogu („Dodaj pozycję”) albo przyciskiem „Do oferty” przy wariancie i pakiecie na kartach pokazu.").font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(draft.lines) { line in lineRow(line) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Kolejność przeciąganiem „jak w przeglądarce” (`LiveReorder.swift`).
+            LiveReorderList(list: Self.linesList, items: draft.lines, spacing: 8,
+                            onReorder: { order in
+                                update { next in next.lines = order.compactMap { key in next.lines.first { $0.key == key } } }
+                            },
+                            row: { line in lineRow(line) },
+                            empty: {
+                                Text("Dodaj pozycję z katalogu („Dodaj pozycję”) albo przyciskiem „Do oferty” przy wariancie i pakiecie na kartach pokazu.").font(.callout).foregroundStyle(.secondary)
+                            })
             .padding(4)
         } label: {
             HStack {
@@ -1224,11 +1225,16 @@ struct ShowcaseOfferAddButton: View {
         }
     }
 
+    private static let linesList = "showcase-offer-lines"
+
     private func lineRow(_ line: ShowcaseOfferLine) -> some View {
         let view = preview?.lines.first { $0.key == line.key }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
-                OfferDragHandle(id: line.key, label: line.label)
+                LiveReorderHandle(list: Self.linesList, id: line.key, ids: draft.lines.map(\.key)) {
+                    LiveReorderPreview(title: view?.name ?? line.label, subtitle: line.itemTitle.isEmpty ? nil : "z karty „\(line.itemTitle)”",
+                                       symbol: "list.bullet.rectangle")
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(view?.name ?? line.label).font(.body.weight(.medium))
                     if !line.itemTitle.isEmpty { Text("z karty „\(line.itemTitle)”").font(.caption).foregroundStyle(.secondary) }
@@ -1269,12 +1275,6 @@ struct ShowcaseOfferAddButton: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 9).fill(Color.secondary.opacity(0.07)))
-        .offerDropTarget(id: line.key, enabled: true, targeted: $dropTarget) { dragged in
-            let ids = offer.draft.lines.map(\.key)
-            guard let order = OfferReorder.order(ids, moving: dragged, onto: line.key) else { return false }
-            update { next in next.lines = order.compactMap { key in next.lines.first { $0.key == key } } }
-            return true
-        }
     }
 
     private func quantityText(_ value: Double) -> String {
