@@ -180,6 +180,11 @@ export async function libraryList(ctx: NativeContext, params: URLSearchParams) {
   if (used === 'unused') assets = assets.filter((asset) => asset.usedIn === 0);
   const total = filtered ? assets.length : count ?? assets.length;
   if (filtered) assets = assets.slice(offset, offset + limit);
+  // Wersja robocza zdjęć na stronie (podpisane linki): zdjęcie wybrane z biblioteki w kreatorze posta (CRM, Mac) od razu
+  // trafia do kadrowania i podglądu — bez niej edytor pokazywał „Zdjęcie nie ma jeszcze wersji roboczej” do zapisu posta.
+  const workPaths = new Map(((data || []) as Row[]).map((row) => [String(row.id), text(row.work_path)]));
+  const workUrls = await signedUrls(ctx.supabase, assets.map((asset) => workPaths.get(asset.id) || null));
+  assets = assets.map((asset) => ({ ...asset, workUrl: workUrls.get(workPaths.get(asset.id) || '') || null }));
   const { count: proposals } = await ctx.supabase.from('social_assets').select('id', { count: 'exact', head: true })
     .eq('company_id', company.id).eq('status', 'proposed');
   return { companies, company, access, assets, total, offset, limit, proposals: proposals || 0 };

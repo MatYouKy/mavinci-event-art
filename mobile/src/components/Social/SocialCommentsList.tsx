@@ -120,6 +120,26 @@ export default function SocialCommentsList({ companyId, postId, onOpenPost, refr
           </View>
         );
       })}
+      {!postId && !!data?.mentions?.length && (
+        <View style={{ gap: spacing.xs }}>
+          <Text style={styles.title}>Oznaczyli nas</Text>
+          {data.mentions.map((mention) => (
+            <View key={mention.id} style={styles.thread}>
+              <Text style={styles.meta}>
+                <Text style={styles.author}>{mention.authorName || (mention.authorUsername ? `@${mention.authorUsername}` : 'Ktoś')}</Text>
+                {` · ${mention.kind === 'mention' ? 'wspomina o nas' : 'oznacza nas'} · ${mention.platform === 'facebook' ? 'Facebook' : 'Instagram'}`}
+                {mention.mentionedAt ? ` · ${new Date(mention.mentionedAt).toLocaleDateString('pl-PL')}` : ''}
+              </Text>
+              {!!mention.message && <Text style={styles.body} numberOfLines={3}>{mention.message}</Text>}
+              {!!mention.permalink && (
+                <TouchableOpacity onPress={() => void Linking.openURL(mention.permalink as string)} accessibilityRole="link">
+                  <Text style={styles.link}>Otwórz na platformie</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          ))}
+        </View>
+      )}
       <Modal visible={busy !== null} transparent animationType="fade">
         <View style={styles.backdrop}><View style={styles.modal}><ActivityIndicator color={colors.primary.gold} size="large" /><Text style={styles.body}>{busy}…</Text></View></View>
       </Modal>

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
-import { errorMessage, runSocialPublishing, syncSocialComments } from '@/lib/social/socialMeta.server';
+import {
+  errorMessage, runSocialPublishing, syncSocialCollaborators, syncSocialComments, syncSocialMentions,
+} from '@/lib/social/socialMeta.server';
 import { syncSocialMetrics } from '@/lib/social/socialMetrics.server';
 import { generateDueSocialReports } from '@/lib/social/socialReport.server';
 
@@ -39,7 +41,11 @@ export async function POST(request: NextRequest) {
       });
     }
     if (task === 'comments') {
-      return NextResponse.json({ ok: true, ...(await syncSocialComments({ limit: 100 })) });
+      // Co 15 minut: komentarze, oznaczenia naszych kont i stan zaproszeń współtwórców (błąd jednego nie zatrzymuje reszty).
+      const comments = await syncSocialComments({ limit: 100 });
+      const mentions = await syncSocialMentions().catch((error) => ({ mentions: 0, mentionErrors: [errorMessage(error)] }));
+      const collaborators = await syncSocialCollaborators().catch((error) => ({ collaborators: 0, collaboratorErrors: [errorMessage(error)] }));
+      return NextResponse.json({ ok: true, ...comments, ...mentions, ...collaborators });
     }
     if (task === 'metrics') {
       return NextResponse.json({ ok: true, ...(await syncSocialMetrics({ limit: 60 })) });

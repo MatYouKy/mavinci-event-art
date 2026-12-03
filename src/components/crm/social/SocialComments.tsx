@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { CornerDownRight, ExternalLink, Facebook, Heart, Images, Instagram, Linkedin, MessagesSquare, RefreshCw, Reply } from 'lucide-react';
+import { AtSign, CornerDownRight, ExternalLink, Facebook, Heart, Images, Instagram, Linkedin, MessagesSquare, RefreshCw, Reply } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
-import { SOCIAL_COMMENT_PLATFORM_LABELS, SOCIAL_LIMITS, SOCIAL_REPLY_AUTHOR, SOCIAL_REPLY_SUCCESS } from '@/lib/social/socialShared';
+import {
+  SOCIAL_COMMENT_PLATFORM_LABELS, SOCIAL_LIMITS, SOCIAL_REPLY_AUTHOR, SOCIAL_REPLY_SUCCESS, type SocialMention,
+} from '@/lib/social/socialShared';
 import { socialGet, socialPost, type SocialComment, type SocialComments as SocialCommentsData, type SocialCommentThread } from './socialApi';
 import { cardClass, dateTimeLabel, errorMessage, inputClass, primaryButton, secondaryButton } from './socialUi';
 
@@ -128,7 +130,39 @@ export default function SocialComments({ companyId, postId, onOpenPost, onChange
           );
         })}
       </div>
+      {!postId && data?.mentions && data.mentions.length > 0 && (
+        <div className="space-y-2 border-t border-[#d3bb73]/10 pt-4">
+          <h3 className="flex items-center gap-2 text-sm font-medium"><AtSign className="h-4 w-4 text-[#d3bb73]" />Oznaczyli nas</h3>
+          <div className="grid gap-2 xl:grid-cols-2">
+            {data.mentions.map((mention) => <MentionLine key={mention.id} mention={mention} />)}
+          </div>
+        </div>
+      )}
     </section>
+  );
+}
+
+/** Oznaczenie naszego konta przez inne konto (Instagram — zdjęcie albo @wzmianka, Facebook — post oznaczający stronę). */
+function MentionLine({ mention }: { mention: SocialMention }) {
+  const Icon = mention.platform === 'facebook' ? Facebook : Instagram;
+  const who = mention.authorName || (mention.authorUsername ? `@${mention.authorUsername}` : 'Ktoś');
+  return (
+    <div className="flex gap-2 rounded-lg bg-white/[0.03] p-3 text-sm">
+      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d3bb73]/70" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 text-xs">
+          <span className="font-medium">{who}</span>
+          <span className="text-[#e5e4e2]/40">{mention.kind === 'mention' ? 'wspomina o nas' : 'oznacza nas'}</span>
+          {mention.mentionedAt && <span className="text-[#e5e4e2]/40">{dateTimeLabel(mention.mentionedAt)}</span>}
+        </div>
+        {mention.message && <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words text-[#e5e4e2]/75">{mention.message}</p>}
+      </div>
+      {mention.permalink && (
+        <a href={mention.permalink} target="_blank" rel="noopener noreferrer" aria-label="Otwórz na platformie" className="shrink-0 text-[#d3bb73] hover:text-[#d3bb73]/80">
+          <ExternalLink className="h-4 w-4" />
+        </a>
+      )}
+    </div>
   );
 }
 

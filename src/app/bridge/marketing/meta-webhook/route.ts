@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
-import { publicationsForExternalIds, syncSocialComments } from '@/lib/social/socialMeta.server';
+import { publicationsForExternalIds, recordInstagramMention, syncSocialComments } from '@/lib/social/socialMeta.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,8 +42,15 @@ export async function POST(request: NextRequest) {
     // Komentarze opublikowanych postów social media: strona (pole `feed`, komentarz) i Instagram (pole `comments`).
     // Treść pobieramy z Graph API (te same reguły co odświeżanie), webhook wskazuje tylko, który post odświeżyć.
     const commentTargets = { facebook: [] as string[], instagram: [] as string[] };
+    // @wzmianki naszego konta Instagram (pole `mentions` w subskrypcji webhooków aplikacji Meta) — do „Oznaczyli nas”.
+    const mentionTargets: Array<{ account: string; media: string; comment: string | null }> = [];
     for (const entry of payload.entry || []) {
       for (const change of entry.changes || []) {
+        if (payload.object === 'instagram' && change.field === 'mentions' && change.value?.media_id && entry.id) {
+          mentionTargets.push({
+            account: String(entry.id), media: String(change.value.media_id), comment: change.value.comment_id ? String(change.value.comment_id) : null,
+          });
+        }
         if (payload.object === 'page' && change.field === 'feed' && change.value?.item === 'comment' && change.value?.post_id) {
           commentTargets.facebook.push(String(change.value.post_id));
         }
@@ -58,6 +65,13 @@ export async function POST(request: NextRequest) {
         if (publicationIds.length) await syncSocialComments({ publicationIds: publicationIds.slice(0, 20) });
       } catch (commentError) {
         console.error('[meta marketing webhook] comments', commentError);
+      }
+    }
+    for (const target of mentionTargets.slice(0, 20)) {
+      try {
+        await recordInstagramMention(target.account, target.media, target.comment);
+      } catch (mentionError) {
+        console.error('[meta marketing webhook] mentions', mentionError);
       }
     }
     if (payload.object !== 'page') return NextResponse.json({ received: true });

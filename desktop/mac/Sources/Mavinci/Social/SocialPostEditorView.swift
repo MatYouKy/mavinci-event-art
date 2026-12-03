@@ -43,6 +43,8 @@ private struct SocialPostDraft: Equatable {
     var templateID: String?
     var eventID: String?
     var eventName: String?
+    /// Oznaczenia: lokalizacja, współtwórcy, konta na zdjęciach i w relacji (zapis razem z postem).
+    var tags = SocialPostTags.empty
     var headline = ""
     var subline = ""
     /// Styl grafiki i napis nad tytułem — wspólne dla wszystkich formatów posta.
@@ -72,6 +74,7 @@ private struct SocialPostDraft: Equatable {
         templateID = detail.post.templateId
         eventID = detail.event?.id ?? detail.post.eventId
         eventName = detail.event?.name
+        tags = detail.post.tags ?? .empty
         headline = detail.variants.first?.headline ?? ""
         subline = detail.variants.first?.subline ?? ""
         style = detail.variants.first.map { SocialGraphicStyle(raw: $0.style) } ?? (detail.template?.graphicStyle ?? .classic)
@@ -667,6 +670,15 @@ private enum SocialPickerTarget: Identifiable {
                 TextField("Jubileusz 30 lat · Hotel Marina", text: $draft.subline).textFieldStyle(.roundedBorder).disabled(!editable)
             }
             card {
+                SocialTagsSection(
+                    tags: $draft.tags, editable: editable, channels: draft.channels,
+                    photoCount: canvasOf(detail).map(\.tileCount) ?? (1 + draft.slides.count),
+                    places: detail.places ?? [], suggestion: detail.placeSuggestion,
+                    onAddPlace: { facebook, name in await store.savePlace(companyID: detail.company.id, facebook: facebook, name: name) },
+                    onDeletePlace: { place in await store.deletePlace(place, companyID: detail.company.id) }
+                )
+            }
+            card {
                 Text("Zgoda klienta").font(.headline)
                 let assets = uniqueAssets()
                 if assets.isEmpty { Text("Dodaj zdjęcie, żeby sprawdzić zgodę.").font(.caption).foregroundStyle(.secondary) }
@@ -678,7 +690,8 @@ private enum SocialPickerTarget: Identifiable {
                         SocialConsentBadge(consent: asset.consent, compact: true)
                     }
                 }
-                Text("Zgodę ustawisz w Bibliotece (zdjęcie, event albo klient).").font(.caption2).foregroundStyle(.secondary)
+                Text("Informacja — zgoda nie blokuje akceptacji ani publikacji. Ustawisz ją w Bibliotece (zdjęcie, event albo klient).")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
             let problems = uniqueProblems(detail)
             if !problems.isEmpty {
@@ -1462,6 +1475,7 @@ private enum SocialPickerTarget: Identifiable {
             "hashtags": .array(socialHashtags(draft.hashtags).map(JSONValue.string)),
             "templateId": draft.templateID.map(JSONValue.string) ?? .null,
             "eventId": draft.eventID.map(JSONValue.string) ?? .null,
+            "tags": draft.tags.json,
             "variants": .array(variants),
             // Karuzela: kolejność = pozycje; kadr tylko w zmienionych formatach (`null` — propozycja), pozostałe — zapisane kadry.
             "slides": .array(draft.slides.map { item in

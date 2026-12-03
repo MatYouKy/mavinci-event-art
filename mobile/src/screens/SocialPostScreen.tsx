@@ -14,10 +14,11 @@ import {
   SOCIAL_CHANNEL_LABELS, SOCIAL_FORMAT_INFO, SOCIAL_GRAPHIC_STYLES, SOCIAL_GRAPHIC_STYLE_HINTS, SOCIAL_GRAPHIC_STYLE_LIST, SOCIAL_KICKER_SUGGESTIONS,
   SOCIAL_LIMITS, SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS,
   SOCIAL_METRICS, SOCIAL_METRIC_LABELS, SOCIAL_PUBLICATION_STATUS_LABELS, formatSocialNumber, formatSocialPercent, normalizeHashtags, socialConsentAllows, socialDateLabel, socialPostEditable, socialPublicationText,
-  type SocialFormat, type SocialGraphicStyle, type SocialPostAction,
+  type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
 } from '../lib/socialShared';
 import SocialAssistantCard from '../components/Social/SocialAssistantCard';
 import SocialCommentsList from '../components/Social/SocialCommentsList';
+import SocialTagsSection from '../components/Social/SocialTagsSection';
 import {
   sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialGet, socialManualChannel, socialPost, type SocialCanvasShape, type SocialPostDetail,
 } from '../lib/socialApi';
@@ -27,7 +28,7 @@ import { SocialStatusBadge } from './SocialMediaScreen';
 
 /*
  * Karta posta social media w aplikacji: grafiki wygenerowane na serwerze (te same pliki co w CRM i na Macu), opis
- * i hashtagi, braki (grafiki, zgoda klienta), uwagi akceptującego. Twórca: styl grafiki, napis nad tytułem, tytuł i podpis
+ * i hashtagi, oznaczenia (lokalizacja, współtwórcy, konta na zdjęciach i w relacji), braki (grafiki), uwagi akceptującego. Twórca: styl grafiki, napis nad tytułem, tytuł i podpis
  * grafiki (nowa grafika po zapisie), opis, hashtagi,
  * asystent AI (opisy, poprawki, hashtagi), „Wyślij do akceptacji”. Akceptujący: „Zatwierdź” (nie własny post) i „Do poprawy”. Publikujący: „Opublikuj teraz”,
  * „Zaplanuj publikację”, „Wstrzymaj publikację”, „Ponów publikację” (Meta, LinkedIn) i „Oznacz jako opublikowany”. Wyniki kanałów
@@ -90,6 +91,9 @@ export default function SocialPostScreen() {
   /** Zdjęcie dużej grafiki (siatka / panorama) — zmiana z biblioteki; kadr — propozycja serwera w proporcjach miejsca. */
   const [mainAsset, setMainAsset] = useState<{ id: string; image: string | null } | null>(null);
   const [mainChanged, setMainChanged] = useState(false);
+  // Oznaczenia (lokalizacja, współtwórcy, konta) — wysyłane przy zapisie tylko po zmianie.
+  const [tags, setTags] = useState<SocialPostTags>(EMPTY_SOCIAL_TAGS);
+  const [tagsChanged, setTagsChanged] = useState(false);
 
   const apply = (value: SocialPostDetail) => {
     setDetail(value);
@@ -116,6 +120,8 @@ export default function SocialPostScreen() {
     const main = value.variants.find((variant) => variant.format === '4:5') || value.variants[0];
     setMainAsset(main?.assetId ? { id: main.assetId, image: main.asset?.thumbnailUrl || null } : null);
     setMainChanged(false);
+    setTags(value.post.tags || EMPTY_SOCIAL_TAGS);
+    setTagsChanged(false);
     setDirty(false);
   };
 
@@ -185,6 +191,7 @@ export default function SocialPostScreen() {
       // Układ i kolaż (kadry zapisane w CRM albo na Macu zostają; nowe zdjęcia — propozycja kadru w proporcjach miejsca).
       ...(layoutChanged ? { layout: layoutChoice ? { ...layoutChoice, ...(layoutRefresh ? { refresh: true } : {}) } : null } : {}),
       ...(layoutChanged || collageChanged ? { slots: collage.map((item) => ({ slot: item.slot, assetId: item.assetId })) } : {}),
+      ...(tagsChanged ? { tags } : {}),
     });
     if (!quiet) Alert.alert('Social media', detail.canvas ? 'Zapisano post i pocięto grafikę na kafelki.' : 'Zapisano post i wygenerowano grafiki.');
     return result;
@@ -675,7 +682,14 @@ export default function SocialPostScreen() {
             </Text>
           ))}
           {!assets.length && <Text style={styles.muted}>Post nie ma jeszcze zdjęcia.</Text>}
+          <Text style={styles.muted}>Informacja — zgoda nie blokuje akceptacji ani publikacji.</Text>
         </View>
+
+        <SocialTagsSection tags={tags} editable={editable} channels={detail.post.channels}
+          photoCount={canvas ? canvas.tiles : 1 + slides.length} places={detail.places || []} placeSuggestion={detail.placeSuggestion || null}
+          companyId={detail.company.id} onBusy={setBusy}
+          onChange={(next) => { setTags(next); setTagsChanged(true); setDirty(true); }}
+          onPlaces={(places) => setDetail((current) => (current ? { ...current, places } : current))} />
 
         <View style={styles.section}>
           {canvas ? (

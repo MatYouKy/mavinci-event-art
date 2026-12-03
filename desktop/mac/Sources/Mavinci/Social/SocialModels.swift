@@ -1054,6 +1054,8 @@ struct SocialPostFull: Codable, Hashable {
     var publishAttempts: Int?
     var publishError: String?
     var createdAt: String
+    /// Oznaczenia: lokalizacja, współtwórcy, konta na zdjęciach i w relacji (u338; starszy serwer — brak).
+    var tags: SocialPostTags?
 }
 
 struct SocialProblems: Codable, Hashable {
@@ -1172,6 +1174,8 @@ struct SocialCommentsReply: Codable, Hashable {
     var unanswered: Int
     var canReply: Bool
     var replyChannels: SocialReplyChannels
+    /// Oznaczenia naszych kont przez inne konta (widok marki; starszy serwer — brak).
+    var mentions: [SocialMention]?
 
     func canReply(to thread: SocialCommentThread) -> Bool {
         guard canReply else { return false }
@@ -1266,6 +1270,9 @@ struct SocialPostDetail: Codable {
     var grid: [SocialGridItem]
     var publicationText: String
     var settings: SocialSettings
+    /// Miejsca marki do lokalizacji posta i podpowiedź z miejsca eventu (u338; starszy serwer — brak).
+    var places: [SocialPlace]?
+    var placeSuggestion: SocialPlace?
 
     func variant(_ format: SocialFormat) -> SocialVariant? { variants.first { $0.format == format } }
     var formatsWithPhoto: [SocialFormat] { variants.filter { $0.assetId != nil }.map(\.format) }

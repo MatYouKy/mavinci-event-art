@@ -16,8 +16,12 @@ import {
   isSocialGraphicStyle, normalizeHashtags, socialCanPublishNow, socialCommentPlatform, socialConsentAllows, socialPostActions,
   socialPublicationText, socialEngagementRate, socialMetricsFromRow,
   type SocialAccess, type SocialChannel, type SocialCommentPlatform, type SocialMetricValues, type SocialCrop, type SocialFormat, type SocialGraphicStyle, type SocialPostAction,
-  type SocialPostStatus,
+  type SocialPostStatus, SOCIAL_NOTIFICATION_PREFERENCES, SOCIAL_TAG_LIMITS, type SocialMention, type SocialNotificationPreferences,
+  type SocialPlace, type SocialPostTags,
 } from './socialShared';
+import {
+  MENTION_FIELDS, PLACE_FIELDS, mentionDTO, placeDTO, suggestedPlace, tagsCopy, tagsFromRow, tagsPatch,
+} from './socialTags.server';
 import { createZip } from './zip.server';
 import { LINKEDIN_TEXT_LIMIT } from './socialLinkedIn.server';
 import {
@@ -25,8 +29,8 @@ import {
   socialCanvasTileCount, socialCropFitsAspect, socialLayoutPreset, socialLayoutSlotAspect, socialLayoutSlots, type SocialCanvas, type SocialLayoutDefinition,
 } from './socialLayout';
 import {
-  INSTAGRAM_CAPTION_LIMIT, errorMessage, instagramRecentMedia, metaStatusDTO, replyAsBrand, runSocialPublishing, socialMetaAccount,
-  syncSocialComments,
+  INSTAGRAM_CAPTION_LIMIT, errorMessage, instagramRecentMedia, metaStatusDTO, replyAsBrand, resolveFacebookPage, runSocialPublishing,
+  socialMetaAccount, syncSocialComments, syncSocialMentions,
   type SocialMetaAccount, type SocialMetaStatus,
 } from './socialMeta.server';
 
@@ -47,7 +51,7 @@ import {
  * Te same funkcje obsługują web CRM, Maca i telefon (`/bridge/native/v1/social`).
  */
 
-const POST_FIELDS = 'id, company_id, title, status, channels, scheduled_at, caption, hashtags, template_id, event_id, portfolio_project_id, ai_suggestions, author_id, revision, submitted_at, submitted_by, reviewed_at, reviewed_by, review_note, approved_revision, published_at, published_by, published_url, cancelled_at, created_at, updated_at, updated_by, scheduled_by, publish_attempts, publish_error';
+const POST_FIELDS = 'id, company_id, title, status, channels, scheduled_at, caption, hashtags, template_id, event_id, portfolio_project_id, ai_suggestions, author_id, revision, submitted_at, submitted_by, reviewed_at, reviewed_by, review_note, approved_revision, published_at, published_by, published_url, cancelled_at, created_at, updated_at, updated_by, scheduled_by, publish_attempts, publish_error, location_page_id, location_name, collaborators, user_tags, story_tags';
 const VARIANT_FIELDS = 'id, post_id, format, asset_id, crop, headline, subline, style, kicker, layout_id, layout, rendered_path, render_hash, rendered_at, updated_at';
 const SLOT_FIELDS = 'id, post_id, slot, format, asset_id, crop, updated_at';
 const LAYOUT_FIELDS = 'id, company_id, name, definition, is_archived, updated_at';
@@ -456,6 +460,8 @@ export type SocialPostDetail = {
     scheduledByName: string | null;
     publishAttempts: number;
     createdAt: string;
+    /** Oznaczenia: lokalizacja, współtwórcy, konta na zdjęciach i w relacji (u338). */
+    tags: SocialPostTags;
   };
   access: SocialAccess;
   actions: SocialPostAction[];
@@ -488,6 +494,9 @@ export type SocialPostDetail = {
   grid: Array<{ id: string; status: SocialPostStatus; imageUrl: string | null; date: string | null; source: 'crm' | 'instagram'; permalink: string | null }>;
   publicationText: string;
   settings: ReturnType<typeof settingsDTO>;
+  /** Miejsca marki do lokalizacji posta; `placeSuggestion` — miejsce pasujące do lokalizacji eventu (post bez lokalizacji). */
+  places: SocialPlace[];
+  placeSuggestion: SocialPlace | null;
 };
 
 export type SocialPublicationDTO = {
@@ -660,6 +669,7 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
     postLayout.outdated = Boolean(option) && JSON.stringify(parseSocialLayout(option!.definition)) !== JSON.stringify(parseSocialLayout(postLayout.definition));
   }
 
+  const places = await placesFor(ctx, companyId);
   let event: SocialPostDetail['event'] = null;
   if (isUuid(row.event_id)) {
     const { data: eventData } = await ctx.supabase.from('events')
@@ -731,6 +741,7 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
       scheduledByName: row.scheduled_by ? names.get(String(row.scheduled_by).toLowerCase()) || null : null,
       publishAttempts: Number(row.publish_attempts) || 0,
       createdAt: text(row.created_at),
+      tags: tagsFromRow(row),
     },
     access,
     actions: socialPostActions({
@@ -789,6 +800,8 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
     ].slice(0, 12),
     publicationText: socialPublicationText(text(row.caption), hashtags),
     settings: settingsDTO(settings.data as Row | null),
+    places,
+    placeSuggestion: row.location_page_id ? null : suggestedPlace(places, event?.location),
   };
 }
 
@@ -860,6 +873,7 @@ function postPatch(body: Row): Row {
   if ('templateId' in body) patch.template_id = uuidOrNull(body.templateId);
   if ('eventId' in body) patch.event_id = uuidOrNull(body.eventId);
   if ('portfolioProjectId' in body) patch.portfolio_project_id = uuidOrNull(body.portfolioProjectId);
+  if ('tags' in body) Object.assign(patch, tagsPatch(body.tags));
   return patch;
 }
 
@@ -1373,6 +1387,7 @@ export async function duplicatePost(ctx: NativeContext, id: string) {
     channels: row.channels,
     caption: row.caption,
     hashtags: row.hashtags,
+    ...tagsCopy(row),
     template_id: row.template_id,
     event_id: row.event_id,
     portfolio_project_id: row.portfolio_project_id,
@@ -1902,6 +1917,8 @@ export async function socialComments(ctx: NativeContext, params: URLSearchParams
   return {
     companyId,
     threads,
+    /** Oznaczenia naszych kont przez inne konta (widok marki). */
+    mentions: postId ? [] : await mentionsFor(ctx, companyId),
     unanswered: unanswered.count || 0,
     canReply: access.create,
     replyChannels: {
@@ -1926,6 +1943,7 @@ export async function refreshComments(ctx: NativeContext, body: Row) {
     if (!companyId) fail('Wybierz markę.');
     await requireAccess(ctx, companyId, 'view');
     await syncSocialComments({ companyId, limit: 40 });
+    await syncSocialMentions({ companyId }).catch((mentionError) => console.error('[social-mentions]', mentionError));
     params.set('company', companyId);
     if (body.filter === 'unanswered') params.set('filter', 'unanswered');
   }
@@ -1956,4 +1974,88 @@ export async function replyComment(ctx: NativeContext, body: Row) {
     if (body.filter === 'unanswered') params.set('filter', 'unanswered');
   } else params.set('post', String(comment.post_id));
   return socialComments(ctx, params);
+}
+
+// Oznaczenia (u338): miejsca marki, oznaczenia naszych kont, wyłączniki powiadomień w profilu ---------------------------
+
+async function placesFor(ctx: NativeContext, companyId: string): Promise<SocialPlace[]> {
+  const { data, error } = await ctx.supabase.from('social_places').select(PLACE_FIELDS).eq('company_id', companyId).order('name');
+  if (error) {
+    console.error('[social-places]', error.message);
+    return [];
+  }
+  return ((data || []) as Row[]).map(placeDTO);
+}
+
+async function mentionsFor(ctx: NativeContext, companyId: string): Promise<SocialMention[]> {
+  const { data, error } = await ctx.supabase.from('social_mentions').select(MENTION_FIELDS).eq('company_id', companyId)
+    .order('mentioned_at', { ascending: false, nullsFirst: false }).limit(30);
+  if (error) {
+    console.error('[social-mentions]', error.message);
+    return [];
+  }
+  return ((data || []) as Row[]).map(mentionDTO);
+}
+
+/** Miejsca marki do wyboru jako lokalizacja posta. */
+export async function socialPlaces(ctx: NativeContext, params: URLSearchParams) {
+  const companies = await socialCompanies(ctx);
+  const company = companies.find((item) => item.id === uuidOrNull(params.get('company'))) || companies[0];
+  if (!company) fail('Nie masz dostępu do social media.', 403);
+  await requireAccess(ctx, company.id, 'view');
+  return { companyId: company.id, places: await placesFor(ctx, company.id) };
+}
+
+/**
+ * Nowe miejsce: link albo numer ID strony na Facebooku i nazwa (bez nazwy — nazwa strony z Facebooka). Ta sama strona
+ * jeszcze raz — aktualizacja nazwy i adresu. Dodaje każdy, kto tworzy posty marki.
+ */
+export async function savePlace(ctx: NativeContext, body: Row) {
+  const companyId = uuidOrNull(body.companyId);
+  if (!companyId) fail('Wybierz markę.');
+  await requireAccess(ctx, companyId, 'create');
+  const page = await resolveFacebookPage(companyId, text(body.facebook));
+  const name = (text(body.name).trim().replace(/\s+/g, ' ') || page.name || '').slice(0, SOCIAL_TAG_LIMITS.placeName);
+  if (!name) fail('Podaj nazwę miejsca, np. „Hotel Gołębiewski, Karpacz”.');
+  const { data, error } = await ctx.supabase.from('social_places').upsert({
+    company_id: companyId, name, page_id: page.pageId, address: page.address, has_location: page.hasLocation,
+  }, { onConflict: 'company_id,page_id' }).select(PLACE_FIELDS).single();
+  check(error, 'Nie udało się zapisać miejsca.');
+  return { place: placeDTO(data as Row), places: await placesFor(ctx, companyId) };
+}
+
+/** Usunięcie miejsca z listy — posty z tą lokalizacją ją zachowują (nazwa i ID strony są zapisane w poście). */
+export async function deletePlace(ctx: NativeContext, body: Row) {
+  const id = uuidOrNull(body.id);
+  if (!id) fail('Nie znaleziono miejsca.', 404);
+  const { data: row } = await ctx.supabase.from('social_places').select('id, company_id').eq('id', id).maybeSingle();
+  if (!row) fail('Nie znaleziono miejsca.', 404);
+  const companyId = String((row as Row).company_id);
+  await requireAccess(ctx, companyId, 'create');
+  const { error } = await ctx.supabase.from('social_places').delete().eq('id', id);
+  check(error, 'Nie udało się usunąć miejsca.');
+  return { places: await placesFor(ctx, companyId) };
+}
+
+const notificationPreferencesDTO = (value: unknown): SocialNotificationPreferences => ({
+  socialPosts: !isObject(value) || value.socialPosts !== false,
+  socialComments: !isObject(value) || value.socialComments !== false,
+  socialMentions: !isObject(value) || value.socialMentions !== false,
+});
+
+/** Wyłączniki powiadomień social media w profilu (Mac, telefon; CRM zapisuje je razem z pozostałymi preferencjami). */
+export async function notificationPreferences(ctx: NativeContext) {
+  const { data, error } = await ctx.supabase.rpc('my_social_notification_preferences');
+  check(error, 'Nie udało się wczytać ustawień powiadomień.');
+  return { preferences: notificationPreferencesDTO(data) };
+}
+
+export async function saveNotificationPreferences(ctx: NativeContext, body: Row) {
+  const values: Row = {};
+  for (const item of SOCIAL_NOTIFICATION_PREFERENCES) {
+    if (typeof body[item.key] === 'boolean') values[item.key] = body[item.key];
+  }
+  const { data, error } = await ctx.supabase.rpc('set_my_social_notification_preferences', { p_values: values });
+  check(error, 'Nie udało się zapisać ustawień powiadomień.');
+  return { preferences: notificationPreferencesDTO(data) };
 }

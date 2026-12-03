@@ -2672,3 +2672,36 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **Mac** (`Events/EventsListView.swift`): przycisk „Dodaj event” (wyróżniony, ⌘N) po prawej w nagłówku listy, obok liczby eventów — zamiast samej ikony „+” na pasku okna. Pasek okna przy skanie, komunikatorze i powiadomieniach zostaje na czynności całej aplikacji; na nim zostają tylko „Kategorie” i „Karta” listy.
 - **CRM / telefon:** bez zmian.
+
+### Kreator posta: zdjęcie z biblioteki od razu w kadrowaniu i podglądzie (u335)
+
+- **Serwer CRM** (`src/lib/social/socialAssets.server.ts` → `libraryList`): lista biblioteki zwraca też wersję roboczą zdjęć z bieżącej strony (`workUrl`, podpisany link). Wcześniej zdjęcie wybrane z biblioteki w kreatorze posta (okładka, format, karuzela, kolaż) miało tylko miniaturę — edytor pokazywał „Zdjęcie nie ma jeszcze wersji roboczej”, a podgląd na żywo był pusty do zapisu posta. Zdjęcie wgrane w oknie wyboru działało (wraca z wersją roboczą).
+- **CRM i Mac:** poprawione samym wdrożeniem serwera (`yarn deploy`) — oba pobierają bibliotekę z `op=library`. **Telefon:** bez zmian (kreator w aplikacji używa miniatur).
+
+### Karta eventu: pojazdy w „najważniejszych faktach” bez błędu kolumny (u336)
+
+- **CRM** (`EventKeyFactsCard.tsx`) i **serwer Maca** (`src/lib/native/eventCard.ts`): zapytanie o pojazdy eventu pobierało nieistniejącą kolumnę `event_vehicles.external_vehicle_name` — baza zwracała błąd (kilkadziesiąt razy dziennie w logach), a lista pojazdów w faktach eventu była pusta. Pojazd zewnętrzny opisuje firma wypożyczająca (`external_company_name`), inaczej „Pojazd zewnętrzny”.
+- **Telefon:** nie dotyczy (nie pobiera tej kolumny).
+
+### Zadania tylko z Ohio: przywrócenie 3 zadań przed usunięciem starego projektu (u337, migracja)
+
+- **Baza (`20261210220000_restore_ohio_only_tasks.sql`):** kopiuje 1:1 ze starego projektu Supabase w Ohio 3 ręczne zadania, których nie ma we Frankfurcie: „Dodawanie Semantyki do strony”, „Dodawanie Produktów do sklepu For DJ” i „Projektor Gobo” — z 14 komentarzami, 4 przypisaniami i 1 załącznikiem (plik jest już w `event-files` we Frankfurcie). Te same id, autorzy i daty.
+  - Wstawianie z wyłączonymi triggerami (`session_replication_role = replica`): bez powiadomień o starych przypisaniach i komentarzach, bez zmiany autora i terminu, bez przeliczania workflow eventu i wpisu w dzienniku eventu. Pracowników i event migracja sprawdza sama; jeśli nie uda się wyłączyć triggerów — przerywa się bez zmian.
+  - Idempotentna; w bazie bez tych pracowników i eventu (np. lokalnej) tylko wypisuje komunikat.
+- Aplikacje bez zmian.
+
+### Social media: oznaczenia w postach (lokalizacja, konta, współtwórcy), „Oznaczyli nas”, wyłączniki powiadomień; zgoda klienta bez blokady (u338)
+
+- **Baza (`20261210230000_social_tags_mentions_notifications.sql`):**
+  - `social_places` — miejsca marki (strona na Facebooku z adresem: hotel, sala, plener) do lokalizacji postów; dodaje i usuwa każdy, kto tworzy posty marki (`social_media_can(…, 'create')`).
+  - `social_posts`: `location_page_id` + `location_name`, `collaborators` (do 3 kont Instagram), `user_tags` (`[{username, photo}]` — konto i numer zdjęcia), `story_tags`; sprawdzenie nazw kont w bazie. Zmiana oznaczeń to zmiana treści (`social_posts_guard`): po akceptacji post wraca do szkicu, jak przy opisie.
+  - `social_publications.collaborators` — stan zaproszeń współtwórców z Instagrama; `social_mentions` — oznaczenia naszych kont przez inne konta.
+  - Powiadomienia: `enqueue_crm_business_notification` pomija odbiorców z wyłączonym rodzajem (`employees.preferences.notifications.socialPosts` / `socialComments` / `socialMentions`, brak klucza — włączone); nowe rodzaje `social_mention` (wszyscy z dostępem do social media marki) i `social_collab` (autor, planujący, publikujący). RPC `my_social_notification_preferences` / `set_my_social_notification_preferences` (Mac, telefon).
+  - `social_post_problems`: **zgoda klienta na zdjęcie nie blokuje już akceptacji ani publikacji** (zostaje informacją w Bibliotece); przed publikacją dalej sprawdzamy, czy zdjęcie nie jest w archiwum.
+- **Serwer CRM** (`socialTags.server.ts` (nowy), `socialMeta.server.ts`, `socialPosts.server.ts`, `socialShared.ts` + kopia w `mobile/`, `bridge/native/v1/social`, `bridge/social/worker`, `bridge/marketing/meta-webhook`):
+  - Karta posta: `post.tags`, `places`, `placeSuggestion` (miejsce pasujące do lokalizacji eventu); zapis `tags` w `savePost`; kopia posta kopiuje oznaczenia. Operacje `places`, `placeSave` (link albo numer ID strony; nazwa i adres odczytane z Facebooka tokenem strony marki), `placeDelete`, `notificationPreferences` (odczyt i zapis).
+  - Publikacja: Instagram — `location_id` i `collaborators` (post i karuzela; siatka profilu — kafelek 1), `user_tags` na zdjęciach (miejsce na zdjęciu rozłożone automatycznie w dolnej części; karuzela — według numeru zdjęcia), relacja — `user_tags` bez naklejki; Facebook — `place` (zdjęcie i post z kilkoma zdjęciami). Instagram odrzucił oznaczenia (np. konto prywatne) — publikacja bez nich, informacja przy kanale („Opublikowano bez oznaczeń — …”).
+  - Co 15 minut (zadanie `comments`): oznaczenia naszych kont (Instagram `/tags`, Facebook `/tagged`; pierwszy odczyt bez powiadomień, potem nowe z 14 dni) i stan zaproszeń współtwórców; webhook Instagram `mentions` (gdy włączony w aplikacji Meta) — @wzmianki w opisach i komentarzach. „Odśwież” w komentarzach marki odświeża też oznaczenia.
+- **CRM:** kreator posta — karta „Oznaczenia” (`SocialTagsCard.tsx`, nowy): lokalizacja z listy miejsc z „+ Nowe miejsce” i podpowiedzią miejsca eventu, współtwórcy, konta na zdjęciach (numer zdjęcia przy karuzeli), konta w relacji. Komentarze marki — „Oznaczyli nas”. Ustawienia → Preferencje powiadomień → „Social media” (trzy wyłączniki, osoby z dostępem do social media).
+- **Mac:** to samo w kreatorze (`Social/SocialTags.swift`, nowy: sekcja „Oznaczenia”, arkusz „Nowe miejsce”), „Oznaczyli nas” w komentarzach marki, Ustawienia → „Powiadomienia”.
+- **Telefon:** karta posta — sekcja „Oznaczenia” (`components/Social/SocialTagsSection.tsx`, nowy), komentarze marki — „Oznaczyli nas”, Ustawienia → „Social media — powiadomienia” (`components/SocialNotificationsSection.tsx`, nowy).

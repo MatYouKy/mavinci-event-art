@@ -5,8 +5,8 @@ import {
 } from '@/lib/social/socialAssets.server';
 import { httpStatus, isUuid } from '@/lib/social/socialCommon.server';
 import {
-  assistPost, brandbookOptions, createPost, deletePost, duplicatePost, graphicOverlay, postPackage, publishNow, refreshComments, renderPost,
-  replyComment,
+  assistPost, brandbookOptions, createPost, deletePlace, deletePost, duplicatePost, graphicOverlay, notificationPreferences, postPackage,
+  publishNow, refreshComments, renderPost, replyComment, saveNotificationPreferences, savePlace, socialPlaces,
   savePost, saveSettings, saveTemplate, schedulePost, schedulePublication, socialComments, socialHome, socialPost, suggestPost,
   transitionPost,
 } from '@/lib/social/socialPosts.server';
@@ -81,6 +81,10 @@ export async function GET(request: Request) {
         return nativeJson(await brandbookOptions(ctx, params.get('company') || ''));
       case 'comments':
         return nativeJson(await socialComments(ctx, params));
+      case 'places':
+        return nativeJson(await socialPlaces(ctx, params));
+      case 'notificationPreferences':
+        return nativeJson(await notificationPreferences(ctx));
       case 'layouts':
         return nativeJson(await socialLayouts(ctx, params.get('company') || '', params.get('template')));
       case 'stats':
@@ -178,6 +182,12 @@ export async function POST(request: Request) {
         return nativeJson(await refreshComments(ctx, body));
       case 'reply':
         return nativeJson(await replyComment(ctx, body));
+      case 'placeSave':
+        return nativeJson(await savePlace(ctx, body));
+      case 'placeDelete':
+        return nativeJson(await deletePlace(ctx, body));
+      case 'notificationPreferences':
+        return nativeJson(await saveNotificationPreferences(ctx, body));
       case 'metricsRefresh':
         if (isUuid(body.postId)) {
           await refreshPostMetrics(ctx, String(body.postId).toLowerCase());

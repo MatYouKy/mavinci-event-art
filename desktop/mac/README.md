@@ -1800,3 +1800,11 @@ Zasady w bazie (migracja `20261203100000_event_steps_relay.sql`, opis: `docs/mob
    eventu”, „zmieniono termin”.
 4. **Kategorie wydarzeń** → edycja kategorii: **Kroki realizacji** — Prosty / Standard / Pełny z opisem (zmiana przelicza kroki
    eventów kategorii); serwer `/bridge/native/v1/event-categories` (`stepProfile`, `supportsStepProfile`).
+
+## Aktualizacja — Social media: oznaczenia w postach, „Oznaczyli nas” i powiadomienia (u338)
+
+- **Kreator posta → „Oznaczenia”** (`Social/SocialTags.swift`, 1:1 z CRM `SocialTagsCard.tsx`): lokalizacja z listy miejsc marki (strona na Facebooku z adresem; „Nowe miejsce…” — link albo numer ID strony, nazwa opcjonalna; kosz — usunięcie z listy, posty zachowują lokalizację), podpowiedź „Użyj miejsca eventu”, współtwórcy Instagram (do 3), konta oznaczone na zdjęciach (przy karuzeli i dużej grafice — numer zdjęcia) i w relacji. Zapis razem z postem; zmiana oznaczeń po akceptacji cofa post do szkicu (jak opis). Ostrzeżenia, gdy kanał nie obsługuje oznaczenia albo strona nie ma adresu.
+- **Komentarze marki → „Oznaczyli nas”**: zdjęcia i posty innych kont z oznaczeniem naszego Instagrama lub strony na Facebooku, z linkiem do platformy.
+- **Ustawienia → „Powiadomienia”** (osoby z dostępem do social media): posty (akceptacja i publikacja), komentarze, oznaczenia i współpraca — wyłączenie dotyczy tylko zalogowanej osoby, także w CRM i w telefonie.
+- Zgoda klienta na zdjęcie jest tylko informacją — nie blokuje akceptacji ani publikacji.
+- Serwer: `op=places`, `placeSave`, `placeDelete`, `notificationPreferences`; publikacja z `location_id`, `collaborators` i `user_tags` (Instagram) oraz `place` (Facebook).

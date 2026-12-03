@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabase/browser';
 import type { SocialLayoutDefinition } from '@/lib/social/socialLayout';
-import type { SocialAccess, SocialAssetSource, SocialAssetStatus, SocialBrandInterest, SocialChannel, SocialCommentPlatform, SocialConsentSource, SocialConsentStatus, SocialCrop, SocialCrops, SocialFormat, SocialGraphicStyle, SocialMetricValues, SocialPostAction, SocialPostStatus } from '@/lib/social/socialShared';
+import type { SocialAccess, SocialAssetSource, SocialAssetStatus, SocialBrandInterest, SocialChannel, SocialCommentPlatform, SocialConsentSource, SocialConsentStatus, SocialCrop, SocialCrops, SocialFormat, SocialGraphicStyle, SocialMention, SocialMetricValues, SocialPlace, SocialPostAction, SocialPostStatus, SocialPostTags } from '@/lib/social/socialShared';
 import type { SocialTemplateSettings } from '@/lib/social/socialGraphic';
 
 /*
@@ -96,6 +96,8 @@ export type SocialCommentThread = SocialComment & {
 export type SocialComments = {
   companyId: string; threads: SocialCommentThread[]; unanswered: number; canReply: boolean;
   replyChannels: { facebook: boolean; instagram: boolean; linkedin?: boolean };
+  /** Oznaczenia naszych kont przez inne konta (widok marki; brak — starszy serwer). */
+  mentions?: SocialMention[];
 };
 export type SocialConsentState = { status: string; channels: string[]; source: SocialConsentSource };
 export type SocialAsset = {
@@ -161,6 +163,8 @@ export type SocialPostDetail = {
     caption: string; hashtags: string[]; templateId: string | null; portfolioProjectId: string | null; aiSuggestions: SocialAiSuggestion[];
     submittedAt: string | null; reviewedAt: string | null; reviewedByName: string | null; reviewNote: string | null; publishedByName: string | null;
     scheduledByName: string | null; publishAttempts: number; createdAt: string;
+    /** Oznaczenia posta (brak — starszy serwer). */
+    tags?: SocialPostTags;
   };
   access: SocialAccess; actions: SocialPostAction[]; canPublishNow: boolean; variants: SocialVariant[];
   /** Karuzela (brak — starszy serwer). */
@@ -184,6 +188,9 @@ export type SocialPostDetail = {
   portfolio: { id: string; title: string } | null;
   grid: Array<{ id: string; status: SocialPostStatus; imageUrl: string | null; date: string | null; source?: 'crm' | 'instagram'; permalink?: string | null }>;
   publicationText: string; settings: SocialSettings;
+  /** Miejsca marki do lokalizacji posta i podpowiedź z miejsca eventu (brak — starszy serwer). */
+  places?: SocialPlace[];
+  placeSuggestion?: SocialPlace | null;
 };
 export type SocialConsent = { id: string; eventId: string | null; organizationId: string | null; status: string; channels: string[]; note: string; decidedAt: string | null };
 export type SocialEventOption = {

@@ -912,6 +912,31 @@ struct SocialLibraryFilter: Equatable {
 
     /// Asystent AI włączony z kreatora (akceptujący, zgoda z datą i osobą) — ustawienia marki w pamięci bez przeładowania
     /// posta, więc niezapisane zmiany w kreatorze zostają.
+    // MARK: Oznaczenia (u338) — miejsca marki do lokalizacji postów
+
+    /// Nowe miejsce (link albo numer ID strony na Facebooku i nazwa) — lista trafia do zapamiętanych kart postów marki.
+    func savePlace(companyID: String, facebook: String, name: String) async -> SocialPlace? {
+        let body: [String: JSONValue] = ["companyId": .string(companyID), "facebook": .string(facebook), "name": .string(name)]
+        guard let data = await run("Dodaję miejsce", "placeSave", body, success: "Dodano miejsce do listy"),
+              let reply = try? JSONDecoder().decode(SocialPlacesReply.self, from: data) else { return nil }
+        replacePlaces(companyID: companyID, reply.places)
+        return reply.place
+    }
+
+    func deletePlace(_ place: SocialPlace, companyID: String) async {
+        guard let data = await run("Usuwam miejsce", "placeDelete", ["id": .string(place.id)], success: "Usunięto miejsce z listy"),
+              let reply = try? JSONDecoder().decode(SocialPlacesReply.self, from: data) else { return }
+        replacePlaces(companyID: companyID, reply.places)
+    }
+
+    private func replacePlaces(companyID: String, _ places: [SocialPlace]) {
+        for (id, cached) in details where cached.post.companyId == companyID {
+            var next = cached
+            next.places = places
+            details[id] = next
+        }
+    }
+
     func enableAssistant(companyID: String) async {
         let body: [String: JSONValue] = ["companyId": .string(companyID), "aiCaptionsEnabled": .bool(true)]
         guard let data = await run("Włączam asystenta AI", "settings", body, success: "Asystent AI włączony") else { return }

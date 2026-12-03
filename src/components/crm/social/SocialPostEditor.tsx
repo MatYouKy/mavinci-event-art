@@ -14,7 +14,7 @@ import {
   SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, SOCIAL_FORMATS, SOCIAL_FORMAT_INFO, SOCIAL_KICKER_SUGGESTIONS, SOCIAL_LIMITS,
   SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS, channelFormat, effectiveCrop, isSocialCrop, isSocialSlideFormat, normalizeHashtags,
   socialPostEditable, socialPublicationText, type SocialChannel, type SocialCrop, type SocialFormat, type SocialGraphicStyle,
-  type SocialPostAction,
+  type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
 } from '@/lib/social/socialShared';
 import {
   downloadSocialPackage, socialGet, socialPost, type SocialAsset, type SocialEventOption, type SocialPostDetail,
@@ -28,6 +28,7 @@ import {
   type SocialCanvas, type SocialLayoutDefinition,
 } from '@/lib/social/socialLayout';
 import SocialAssistant from './SocialAssistant';
+import SocialTagsCard from './SocialTagsCard';
 import SocialComments from './SocialComments';
 import { MetaPublishPanel } from './SocialMetaPanel';
 import SocialLibrary, { EventPicker } from './SocialLibrary';
@@ -62,6 +63,8 @@ type Draft = {
   templateId: string | null;
   eventId: string | null;
   eventName: string | null;
+  /** Oznaczenia: lokalizacja, współtwórcy, konta na zdjęciach i w relacji (zapis razem z postem). */
+  tags: SocialPostTags;
   headline: string;
   subline: string;
   /** Styl grafiki i napis nad tytułem — wspólne dla wszystkich formatów posta. */
@@ -108,6 +111,7 @@ function draftFrom(detail: SocialPostDetail): Draft {
     templateId: detail.post.templateId,
     eventId: detail.event?.id || detail.post.eventId,
     eventName: detail.event?.name || null,
+    tags: detail.post.tags || EMPTY_SOCIAL_TAGS,
     headline: first?.headline || '',
     subline: first?.subline || '',
     style: first?.style || detail.template?.defaultStyle || 'classic',
@@ -265,6 +269,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
       hashtags: normalizeHashtags(draft.hashtags),
       templateId: draft.templateId,
       eventId: draft.eventId,
+      tags: draft.tags,
       variants: SOCIAL_FORMATS.filter((format) => draft.variants[format].enabled).map((format) => ({
         format,
         assetId: draft.variants[format].asset?.id || null,
@@ -702,6 +707,11 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                 </label>
               </section>
 
+              <SocialTagsCard tags={draft.tags} onChange={(tags) => change({ tags })} editable={editable} channels={draft.channels}
+                photoCount={canvas ? socialCanvasTiles(canvas).length : 1 + draft.slides.length}
+                places={detail.places || []} placeSuggestion={detail.placeSuggestion || null} companyId={detail.company.id} run={run}
+                onPlaces={(places) => setDetail((current) => (current ? { ...current, places } : current))} />
+
               <section className={`${cardClass} space-y-2 p-4`}>
                 <h3 className="text-sm font-medium">Zgoda klienta</h3>
                 {consentAssets.length === 0 ? <p className="text-xs text-[#e5e4e2]/45">Dodaj zdjęcie, żeby sprawdzić zgodę.</p> : consentAssets.map((asset) => (
@@ -711,7 +721,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                     <ConsentBadge consent={asset.consent} compact />
                   </div>
                 ))}
-                <p className="text-[11px] text-[#e5e4e2]/40">Zgodę ustawisz w Bibliotece (zdjęcie, event albo klient).</p>
+                <p className="text-[11px] text-[#e5e4e2]/40">Informacja — zgoda nie blokuje akceptacji ani publikacji. Ustawisz ją w Bibliotece (zdjęcie, event albo klient).</p>
               </section>
 
               {(detail.problems.submit.length > 0 || detail.problems.publish.length > 0) && (

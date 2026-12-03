@@ -17,6 +17,7 @@ import { CRM_THEMES, CRM_THEME_PALETTES, type CrmTheme } from '../theme/crmTheme
 import { supabase } from '../lib/supabase';
 import { APP_VERSION, appUpdateLabel } from '../lib/appVersion';
 import MailboxPreferencesSection from '../components/MailboxPreferencesSection';
+import SocialNotificationsSection from '../components/SocialNotificationsSection';
 import FilesAppSection from '../components/FilesAppSection';
 import TestModeSection from '../components/TestModeSection';
 import { useTestMode } from '../lib/testMode';
@@ -165,6 +166,8 @@ export default function SettingsScreen() {
         </View>
 
         <MailboxPreferencesSection />
+
+        <SocialNotificationsSection />
 
         {/* Tryb testowy: „Mavinci” w Plikach należy do sesji administratora; wyjście z trybu — sekcja „Tryb testowy” i pasek. */}
         {testMode ? null : <FilesAppSection onNotify={notify} />}

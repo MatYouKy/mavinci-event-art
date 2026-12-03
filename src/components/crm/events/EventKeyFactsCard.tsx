@@ -142,7 +142,7 @@ export default function EventKeyFactsCard({
         supabase
           .from('event_vehicles')
           .select(
-            'id, status, is_external, external_vehicle_name, external_company_name, vehicle:vehicles!event_vehicles_vehicle_id_fkey(name, registration_number), driver:employees!event_vehicles_driver_id_fkey(name, surname)',
+            'id, status, is_external, external_company_name, vehicle:vehicles!event_vehicles_vehicle_id_fkey(name, registration_number), driver:employees!event_vehicles_driver_id_fkey(name, surname)',
           )
           .eq('event_id', eventId)
           .order('created_at', { ascending: true }),
@@ -166,7 +166,7 @@ export default function EventKeyFactsCard({
               const vehicle = Array.isArray(row.vehicle) ? row.vehicle[0] : row.vehicle;
               const driver = Array.isArray(row.driver) ? row.driver[0] : row.driver;
               const label = row.is_external
-                ? [row.external_vehicle_name, row.external_company_name].filter(Boolean).join(' · ') || 'Pojazd zewnętrzny'
+                ? row.external_company_name || 'Pojazd zewnętrzny'
                 : [vehicle?.name, vehicle?.registration_number].filter(Boolean).join(' · ') || 'Pojazd';
               const driverName = driver ? [driver.name, driver.surname].filter(Boolean).join(' ') : null;
               return { id: String(row.id), label, driver: driverName || null };

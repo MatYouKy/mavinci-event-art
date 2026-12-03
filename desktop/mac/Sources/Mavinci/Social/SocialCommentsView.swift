@@ -32,6 +32,9 @@ import SwiftUI
                 } else {
                     ForEach(reply.threads) { thread in threadView(thread, reply: reply) }
                 }
+                if postID == nil, let mentions = reply.mentions, !mentions.isEmpty {
+                    SocialMentionsList(mentions: mentions)
+                }
             } else if let error = store.commentsError {
                 Text(error).font(.callout).foregroundStyle(.red)
             } else {

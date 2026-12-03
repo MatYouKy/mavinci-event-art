@@ -772,3 +772,120 @@ export function socialBrandSum(days: readonly SocialBrandDay[], key: keyof Socia
   }
   return total;
 }
+
+// Oznaczenia posta (Instagram i Facebook) --------------------------------------------------------------------------------
+
+/**
+ * Oznaczenia posta: lokalizacja (strona na Facebooku z adresem — Instagram `location_id`, Facebook `place`), współtwórcy
+ * Instagram (do 3 kont; post trafia też na ich profil po przyjęciu zaproszenia), oznaczone konta na zdjęciach posta
+ * (numer zdjęcia: 1 — okładka, kolejne — karuzela) i w relacji (bez naklejki — API Instagrama nie publikuje naklejek).
+ */
+export type SocialPostTags = {
+  location: { pageId: string; name: string } | null;
+  collaborators: string[];
+  userTags: Array<{ username: string; photo: number }>;
+  storyTags: string[];
+};
+
+export const EMPTY_SOCIAL_TAGS: SocialPostTags = { location: null, collaborators: [], userTags: [], storyTags: [] };
+
+/** Miejsce marki do wyboru jako lokalizacja (hotel, sala, plener) — `hasLocation: false` — strona bez adresu (Instagram jej nie przyjmie). */
+export type SocialPlace = { id: string; name: string; pageId: string; address: string; hasLocation: boolean | null };
+
+/** Oznaczenie naszego konta przez kogoś innego (zdjęcie lub post na Instagramie albo Facebooku). */
+export type SocialMention = {
+  id: string;
+  platform: 'instagram' | 'facebook';
+  kind: 'tag' | 'mention';
+  authorName: string | null;
+  authorUsername: string | null;
+  message: string | null;
+  permalink: string | null;
+  mentionedAt: string | null;
+};
+
+export const SOCIAL_TAG_LIMITS = { collaborators: 3, userTags: 20, storyTags: 20, photos: 20, placeName: 120, placeAddress: 200 } as const;
+
+/** Nazwa konta Instagram z „@konto”, linku do profilu albo samej nazwy (małe litery); null — to nie jest nazwa konta. */
+export function socialUsername(value: string): string | null {
+  let name = String(value || '').trim();
+  const link = name.match(/instagram\.com\/([^/?#\s]+)/i);
+  if (link) name = link[1];
+  name = name.replace(/^@+/, '').trim().toLowerCase();
+  return /^[a-z0-9._]{1,30}$/.test(name) ? name : null;
+}
+
+/** Konta z tekstu (przecinki, spacje, nowe wiersze) bez powtórzeń; `invalid` — wpisy, które nie są nazwą konta Instagram. */
+export function socialUsernames(value: string | readonly string[]): { usernames: string[]; invalid: string[] } {
+  const parts = (typeof value === 'string' ? value.split(/[\s,;]+/) : value.flatMap((item) => String(item).split(/[\s,;]+/)))
+    .map((item) => item.trim()).filter(Boolean);
+  const usernames: string[] = [];
+  const invalid: string[] = [];
+  for (const part of parts) {
+    const name = socialUsername(part);
+    if (!name) invalid.push(part);
+    else if (!usernames.includes(name)) usernames.push(name);
+  }
+  return { usernames, invalid };
+}
+
+/**
+ * ID strony na Facebooku z numeru, linku z `id=` (profile.php?id=…) albo końcówki „-123456789” w adresie strony;
+ * null — adres z nazwą strony (np. facebook.com/hotelxyz), ID odczytuje serwer z Facebooka.
+ */
+export function facebookPageIdFromInput(value: string): string | null {
+  const input = String(value || '').trim();
+  if (/^[0-9]{5,25}$/.test(input)) return input;
+  const param = input.match(/[?&]id=([0-9]{5,25})(?:[&#]|$)/);
+  if (param) return param[1];
+  const suffix = input.match(/facebook\.com\/(?:pages\/)?[^/?#]*?-([0-9]{5,25})\/?(?:[?#]|$)/i)
+    || input.match(/facebook\.com\/pages\/[^/?#]+\/([0-9]{5,25})\/?(?:[?#]|$)/i);
+  return suffix ? suffix[1] : null;
+}
+
+/** Nazwa strony z adresu facebook.com/<nazwa> (bez ID) — do odczytu ID z Facebooka. */
+export function facebookPageSlugFromInput(value: string): string | null {
+  const match = String(value || '').trim().match(/^(?:https?:\/\/)?(?:[a-z]+\.)?facebook\.com\/([A-Za-z0-9.\-]{2,100})\/?(?:[?#]|$)/i);
+  if (!match || ['profile.php', 'pages', 'people', 'groups', 'events'].includes(match[1].toLowerCase())) return null;
+  return match[1];
+}
+
+/** Gdzie działa które oznaczenie — podpowiedzi w edytorze posta. */
+export const SOCIAL_TAG_HINTS = {
+  location: 'Instagram (post i karuzela) i Facebook. Relacja bez lokalizacji — API Instagrama nie publikuje naklejek.',
+  collaborators: 'Instagram — post i karuzela, do 3 kont. Po przyjęciu zaproszenia post widać też na ich profilu.',
+  userTags: 'Instagram — tylko konta publiczne. Na Facebooku oznaczanie osób przez API nie jest możliwe.',
+  storyTags: 'Instagram — relacja. Oznaczenie bez naklejki (konto dostaje powiadomienie).',
+} as const;
+
+/** Krótki opis oznaczeń posta (lista, nagłówek sekcji), np. „Hotel X · 2 współtwórców · 3 oznaczenia”. */
+export function socialTagsSummary(tags: SocialPostTags | null | undefined): string {
+  if (!tags) return '';
+  const tagged = tags.userTags.length + tags.storyTags.length;
+  return [
+    tags.location?.name || '',
+    tags.collaborators.length ? `${tags.collaborators.length} ${tags.collaborators.length === 1 ? 'współtwórca' : 'współtwórców'}` : '',
+    tagged ? `${tagged} ${tagged === 1 ? 'oznaczenie' : tagged % 10 >= 2 && tagged % 10 <= 4 && (tagged % 100 < 12 || tagged % 100 > 14) ? 'oznaczenia' : 'oznaczeń'}` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/** Wyłączniki powiadomień social media w profilu (employees.preferences.notifications; brak klucza — włączone). */
+export const SOCIAL_NOTIFICATION_PREFERENCES = [
+  {
+    key: 'socialPosts',
+    label: 'Posty: akceptacja i publikacja',
+    description: 'Post czeka na akceptację, został zatwierdzony albo odesłany do poprawy, publikacja się nie udała.',
+  },
+  {
+    key: 'socialComments',
+    label: 'Komentarze pod naszymi postami',
+    description: 'Nowe komentarze na Facebooku, Instagramie i LinkedIn pod postami opublikowanymi z CRM.',
+  },
+  {
+    key: 'socialMentions',
+    label: 'Oznaczenia i współpraca',
+    description: 'Ktoś oznaczył nasze konto na Instagramie albo Facebooku; współtwórca przyjął lub odrzucił zaproszenie.',
+  },
+] as const;
+export type SocialNotificationKey = (typeof SOCIAL_NOTIFICATION_PREFERENCES)[number]['key'];
+export type SocialNotificationPreferences = Record<SocialNotificationKey, boolean>;

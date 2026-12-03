@@ -4,13 +4,14 @@ import SwiftUI
 // MARK: Okno Ustawień (⌘,, zębatka w stopce paska bocznego)
 //
 // Zakładki: „Wygląd” (`Theme.swift`), „Oprogramowanie” (wersja, nowe wydania z `yarn dmg`, instalacja — `Updates/AppUpdateViews.swift`),
+// „Powiadomienia” (social media: posty, komentarze, oznaczenia — `Social/SocialTags.swift`; osoby z dostępem do social media),
 // „Tryb testowy” (tylko administrator i w trakcie trybu — widok pracownika, `TestMode/TestMode.swift`) i — tylko w kompilacji
 // deweloperskiej (Mavinci-Dev, `swift build -c debug`) — „Połączenie” do testów z innym serwerem.
 // Zainstalowana aplikacja ma połączenie wbudowane w program (`EmbeddedConnection.swift`) i nie pokazuje go nigdzie.
 // Wybrana zakładka jest zapamiętana; stopka paska bocznego, menu Mavinci i pasek menu otwierają okno od razu na „Oprogramowaniu”.
 
 enum SettingsTab: String {
-    case appearance, software, testMode, connection
+    case appearance, software, notifications, testMode, connection
 
     /// Klucz bez kropek — `@AppStorage` widzi wtedy zmianę zapisaną z innego miejsca (KVO), także przy otwartym oknie.
     static let storageKey = "mavinciSettingsTab"
@@ -18,6 +19,10 @@ enum SettingsTab: String {
     /// Zakładki tej kompilacji; „Tryb testowy” — dla administratora i w trakcie trybu testowego (wyjście z trybu).
     @MainActor static func visible(for state: Workspace) -> [SettingsTab] {
         var tabs: [SettingsTab] = [.appearance, .software]
+        // Powiadomienia social media (u338) — osoby z dostępem do social media i administrator.
+        if let employee = state.employee, employee.isAdmin || (employee.permissions ?? []).contains(where: { $0.hasPrefix("marketing_social") }) {
+            tabs.append(.notifications)
+        }
         if state.employee?.isAdmin == true || state.testMode != nil { tabs.append(.testMode) }
         #if DEBUG
         tabs.append(.connection)
@@ -56,6 +61,11 @@ struct SettingsTabs: View {
             SoftwareSettings(updater: updater)
                 .tabItem { Label("Oprogramowanie", systemImage: "arrow.down.app") }
                 .tag(SettingsTab.software)
+            if SettingsTab.visible(for: state).contains(.notifications) {
+                SocialNotificationSettings()
+                    .tabItem { Label("Powiadomienia", systemImage: "bell.badge") }
+                    .tag(SettingsTab.notifications)
+            }
             if SettingsTab.visible(for: state).contains(.testMode) {
                 TestModeSettings()
                     .tabItem { Label("Tryb testowy", systemImage: "testtube.2") }

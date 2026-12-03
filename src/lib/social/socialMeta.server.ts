@@ -3,15 +3,16 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { decryptMarketingCredentials } from '@/lib/marketing/crypto.server';
 import { META_SOCIAL_SCOPES, MetaGraphError, hasMetaScope, metaGraph, missingMetaScopes } from '@/lib/marketing/metaGraph.server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
-import { SOCIAL_BUCKET, downloadSocialFile, isObject, text, type Row } from './socialCommon.server';
+import { SOCIAL_BUCKET, downloadSocialFile, fail, isObject, text, type Row } from './socialCommon.server';
+import { TAG_FIELDS, instagramUserTags, tagsFromRow } from './socialTags.server';
 import { parseSocialLayout, socialCanvasTileCount } from './socialLayout';
 import {
   LINKEDIN_TEXT_LIMIT, LinkedInUncertainError, linkedInComments, linkedInRecentPost, loadLinkedInAccount, publishLinkedInPost, replyOnLinkedIn,
   type LinkedInAccount,
 } from './socialLinkedIn.server';
 import {
-  SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, channelFormat, isSocialFormat, socialChannelPlatform, socialPublicationText, type SocialChannel,
-  type SocialFormat,
+  SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, channelFormat, facebookPageIdFromInput, facebookPageSlugFromInput, isSocialFormat,
+  socialChannelPlatform, socialPublicationText, type SocialChannel, type SocialFormat,
 } from './socialShared';
 
 /*
@@ -386,6 +387,25 @@ async function publishChannel(
   const imageUrls: string[] = [];
   for (const path of channel === 'instagram_story' ? paths.slice(0, 1) : paths.slice(0, 10)) imageUrls.push(await signedImageUrl(admin, path));
   const imageUrl = imageUrls[0];
+  // Oznaczenia (u338): lokalizacja i współtwórcy — post i karuzela (siatka profilu: tylko kafelek 1 z opisem); konta na
+  // zdjęciach — według numeru zdjęcia (siatka: numer kafelka); relacja — konta bez miejsca na zdjęciu (bez naklejki).
+  // Instagram nie przyjął oznaczeń (np. konto prywatne) — kontener bez nich, a publikacja dostaje informację w `error`.
+  const tags = tagsFromRow(post);
+  const placeId = tile <= 1 ? tags.location?.pageId || null : null;
+  const collaborators = tile <= 1 && tags.collaborators.length ? JSON.stringify(tags.collaborators) : null;
+  const photoTags = (photo: number) => tagsJson(instagramUserTags(tags.userTags.filter((tag) => tag.photo === photo).map((tag) => tag.username)));
+  let taggingProblem: string | null = null;
+  const createMedia = async (params: Record<string, string | boolean | null>, label: string) => {
+    try {
+      return await metaGraph<{ id?: string }>(`${account.instagramId}/media`, { token, method: 'POST', label, params, timeoutMs: 90_000 });
+    } catch (error) {
+      if (!TAG_PARAMS.some((key) => params[key] != null) || (error instanceof MetaGraphError && error.transient)) throw error;
+      taggingProblem = taggingProblem || errorMessage(error);
+      const plain = Object.fromEntries(Object.entries(params).filter(([key]) => !TAG_PARAMS.includes(key)));
+      return metaGraph<{ id?: string }>(`${account.instagramId}/media`, { token, method: 'POST', label, params: plain, timeoutMs: 90_000 });
+    }
+  };
+  const taggingNote = () => (taggingProblem ? `Opublikowano bez oznaczeń — ${taggingProblem}`.slice(0, 1000) : null);
 
   if (channel === 'facebook_feed' && imageUrls.length > 1) {
     // Kilka zdjęć: najpierw zdjęcia bez publikacji, potem jeden post z nimi (niepewny wynik — tylko przy samym poście).
@@ -399,34 +419,50 @@ async function publishChannel(
     }
     const params: Record<string, string> = { message };
     mediaIds.forEach((id, index) => { params[`attached_media[${index}]`] = JSON.stringify({ media_fbid: id }); });
+    if (placeId) params.place = placeId;
     let created: { id?: string };
     try {
       created = await metaGraph(`${account.pageId}/feed`, { token, method: 'POST', label: 'Facebook', params, timeoutMs: 90_000 });
     } catch (error) {
-      throw uncertain(error);
+      // Nieprawidłowa lokalizacja (kod 100) — Facebook odrzuca żądanie bez tworzenia posta: ponawiamy bez niej.
+      if (!placeId || !(error instanceof MetaGraphError) || error.code !== 100) throw uncertain(error);
+      taggingProblem = errorMessage(error);
+      delete params.place;
+      try {
+        created = await metaGraph(`${account.pageId}/feed`, { token, method: 'POST', label: 'Facebook', params, timeoutMs: 90_000 });
+      } catch (retryError) {
+        throw uncertain(retryError);
+      }
     }
     const externalId = text(created.id);
     if (!externalId) throw new Error('Facebook nie zwrócił identyfikatora posta.');
     await updatePublication(admin, publication.id, {
       status: 'published', external_id: externalId, permalink: await facebookPermalink(token, externalId),
-      published_at: new Date().toISOString(), error: null,
+      published_at: new Date().toISOString(), error: taggingNote(),
     });
     return;
   }
 
   if (channel === 'facebook_feed') {
     let result: { id?: string; post_id?: string };
+    const params: Record<string, string | boolean> = { url: imageUrl, caption: message, published: true };
+    if (placeId) params.place = placeId;
     try {
-      result = await metaGraph(`${account.pageId}/photos`, {
-        token, method: 'POST', label: 'Facebook', params: { url: imageUrl, caption: message, published: true }, timeoutMs: 90_000,
-      });
+      result = await metaGraph(`${account.pageId}/photos`, { token, method: 'POST', label: 'Facebook', params, timeoutMs: 90_000 });
     } catch (error) {
-      throw uncertain(error);
+      if (!placeId || !(error instanceof MetaGraphError) || error.code !== 100) throw uncertain(error);
+      taggingProblem = errorMessage(error);
+      delete params.place;
+      try {
+        result = await metaGraph(`${account.pageId}/photos`, { token, method: 'POST', label: 'Facebook', params, timeoutMs: 90_000 });
+      } catch (retryError) {
+        throw uncertain(retryError);
+      }
     }
     const externalId = text(result.post_id) || `${account.pageId}_${text(result.id)}`;
     await updatePublication(admin, publication.id, {
       status: 'published', external_id: externalId, permalink: await facebookPermalink(token, externalId),
-      published_at: new Date().toISOString(), error: null,
+      published_at: new Date().toISOString(), error: taggingNote(),
     });
     return;
   }
@@ -435,30 +471,25 @@ async function publishChannel(
   if (!container && channel === 'instagram_feed' && imageUrls.length > 1) {
     // Karuzela: kontener każdego zdjęcia, potem kontener karuzeli z opisem (jego identyfikator — do wznowienia publikacji).
     const children: string[] = [];
-    for (const url of imageUrls) {
-      const child = await metaGraph<{ id?: string }>(`${account.instagramId}/media`, {
-        token, method: 'POST', label: 'Instagram', params: { image_url: url, is_carousel_item: true }, timeoutMs: 90_000,
-      });
+    for (const [index, url] of imageUrls.entries()) {
+      const child = await createMedia({ image_url: url, is_carousel_item: true, user_tags: photoTags(index + 1) }, 'Instagram');
       if (!text(child.id)) throw new Error('Instagram nie przyjął zdjęcia karuzeli.');
       children.push(text(child.id));
     }
     for (const child of children) await waitForContainer(token, child);
-    const created = await metaGraph<{ id?: string }>(`${account.instagramId}/media`, {
-      token, method: 'POST', label: 'Instagram', params: { media_type: 'CAROUSEL', children: children.join(','), caption: message }, timeoutMs: 90_000,
-    });
+    const created = await createMedia({
+      media_type: 'CAROUSEL', children: children.join(','), caption: message, location_id: placeId, collaborators,
+    }, 'Instagram');
     container = text(created.id);
     if (!container) throw new Error('Instagram nie zwrócił identyfikatora karuzeli.');
     await updatePublication(admin, publication.id, { container_id: container });
   }
   if (!container) {
-    const created = await metaGraph<{ id?: string }>(`${account.instagramId}/media`, {
-      token,
-      method: 'POST',
-      label: 'Instagram',
-      // Kafelek siatki bez hashtagów — bez opisu.
-      params: channel === 'instagram_story' ? { image_url: imageUrl, media_type: 'STORIES' } : message ? { image_url: imageUrl, caption: message } : { image_url: imageUrl },
-      timeoutMs: 90_000,
-    });
+    // Kafelek siatki bez hashtagów — bez opisu.
+    const created = await createMedia(channel === 'instagram_story'
+      ? { image_url: imageUrl, media_type: 'STORIES', user_tags: tagsJson(tags.storyTags.map((username) => ({ username }))) }
+      : { image_url: imageUrl, ...(message ? { caption: message } : {}), user_tags: photoTags(tile || 1), location_id: placeId, collaborators },
+    'Instagram');
     container = text(created.id);
     if (!container) throw new Error('Instagram nie zwrócił identyfikatora kontenera.');
     await updatePublication(admin, publication.id, { container_id: container });
@@ -475,7 +506,7 @@ async function publishChannel(
   const mediaId = text(media.id);
   await updatePublication(admin, publication.id, {
     status: 'published', external_id: mediaId || null, permalink: mediaId ? await instagramPermalink(token, mediaId) : null,
-    published_at: new Date().toISOString(), error: null,
+    published_at: new Date().toISOString(), error: taggingNote(),
   });
 }
 
@@ -528,7 +559,7 @@ async function publishLinkedInChannel(
 async function publishClaimedPost(admin: SupabaseClient, postId: string, actorId: string | null): Promise<SocialPublishResult> {
   const errors: string[] = [];
   try {
-    const { data } = await admin.from('social_posts').select('id, company_id, channels, caption, hashtags, publish_attempts')
+    const { data } = await admin.from('social_posts').select(`id, company_id, channels, caption, hashtags, publish_attempts, ${TAG_FIELDS}`)
       .eq('id', postId).maybeSingle();
     const post = data as Row | null;
     if (!post) throw new Error('Nie znaleziono posta.');
@@ -886,4 +917,234 @@ export async function publicationsForExternalIds(admin: SupabaseClient, ids: { f
     found.push(...((data || []) as Row[]).map((row) => String(row.id)));
   }
   return Array.from(new Set(found));
+}
+
+// Oznaczenia (u338): lokalizacja, oznaczone konta i współtwórcy w publikacji, oznaczenia naszych kont, stan współpracy ----
+
+const TAG_PARAMS = ['user_tags', 'location_id', 'collaborators'];
+const tagsJson = (value: unknown[]) => (value.length ? JSON.stringify(value) : null);
+
+/**
+ * Strona na Facebooku do lokalizacji posta — z numeru ID, linku z ID albo nazwy strony w adresie (odczyt tokenem strony
+ * marki). `hasLocation: false` — strona bez adresu (Instagram jej nie przyjmie); null — nie udało się sprawdzić.
+ */
+export async function resolveFacebookPage(companyId: string, input: string): Promise<{
+  pageId: string; name: string | null; address: string; hasLocation: boolean | null;
+}> {
+  const pageId = facebookPageIdFromInput(input);
+  const slug = pageId ? null : facebookPageSlugFromInput(input);
+  if (!pageId && !slug) fail('Wklej link do strony miejsca na Facebooku albo jej numer ID (na Facebooku: Informacje → Przejrzystość strony).');
+  const account = await loadMetaAccount(createSupabaseAdminClient(), companyId);
+  const unchecked = () => ({ pageId: pageId as string, name: null, address: '', hasLocation: null });
+  if (!account.pageToken) {
+    if (pageId) return unchecked();
+    fail('Bez połączenia z Meta nie odczytam strony po nazwie — wklej numer ID strony (Informacje → Przejrzystość strony).');
+  }
+  try {
+    const page = await metaGraph<{ id?: string; name?: string; location?: Row }>((pageId || slug) as string, {
+      token: account.pageToken as string, label: 'Facebook', params: { fields: 'id,name,location' },
+    });
+    const id = text(page.id);
+    if (!/^[0-9]{5,25}$/.test(id)) throw new Error('Facebook nie zwrócił ID strony.');
+    const location = isObject(page.location) ? page.location : null;
+    const address = location
+      ? [text(location.street), [text(location.zip), text(location.city)].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+      : '';
+    return {
+      pageId: id,
+      name: text(page.name) || null,
+      address: address.slice(0, 200),
+      hasLocation: Boolean(location && (location.latitude != null || text(location.street) || text(location.city))),
+    };
+  } catch {
+    if (pageId) return unchecked();
+    fail('Nie udało się odczytać strony z Facebooka — wklej numer ID strony (na Facebooku: Informacje → Przejrzystość strony).');
+  }
+}
+
+/**
+ * Zapis oznaczeń naszych kont. Pierwszy odczyt platformy marki — bez powiadomień (stare oznaczenia); później powiadamiamy
+ * o nowych z ostatnich 14 dni (`notify: true` — zawsze, np. wzmianka z webhooka).
+ */
+async function saveMentions(admin: SupabaseClient, companyId: string, found: Row[], notify = false): Promise<number> {
+  const unique = Array.from(new Map(found.map((row) => [`${row.platform}:${row.external_id}`, row])).values());
+  if (!unique.length) return 0;
+  const platforms = Array.from(new Set(unique.map((row) => text(row.platform))));
+  const { data: known, error: knownError } = await admin.from('social_mentions').select('platform, external_id')
+    .eq('company_id', companyId).in('platform', platforms);
+  if (knownError) throw new Error(`Nie udało się odczytać oznaczeń: ${knownError.message}`);
+  const knownKeys = new Set(((known || []) as Row[]).map((row) => `${row.platform}:${row.external_id}`));
+  const knownPlatforms = new Set(((known || []) as Row[]).map((row) => text(row.platform)));
+  const fresh = unique.filter((row) => !knownKeys.has(`${row.platform}:${row.external_id}`));
+  if (!fresh.length) return 0;
+  const cutoff = Date.now() - 14 * 86_400_000;
+  const now = new Date().toISOString();
+  const rows = fresh.map((row) => {
+    const time = Date.parse(text(row.mentioned_at));
+    const quiet = !notify && (!knownPlatforms.has(text(row.platform)) || (Number.isFinite(time) && time < cutoff));
+    return { ...row, company_id: companyId, notified_at: quiet ? now : null };
+  });
+  const { data: inserted, error } = await admin.from('social_mentions')
+    .upsert(rows, { onConflict: 'company_id,platform,external_id', ignoreDuplicates: true }).select('id, notified_at');
+  if (error) throw new Error(`Nie udało się zapisać oznaczeń: ${error.message}`);
+  const ids = ((inserted || []) as Row[]).filter((row) => !row.notified_at).map((row) => String(row.id));
+  if (ids.length) {
+    const { error: notifyError } = await admin.rpc('social_mentions_notify', { p_ids: ids });
+    if (notifyError) console.error('[social-mentions] notify', notifyError.message);
+  }
+  return ids.length;
+}
+
+/** Oznaczenia naszych kont przez inne konta: Instagram — zdjęcia (`/tags`), Facebook — posty oznaczające stronę (`/tagged`). */
+export async function syncSocialMentions(options: { companyId?: string } = {}) {
+  const admin = createSupabaseAdminClient();
+  let query = admin.from('marketing_integrations').select('company_id').eq('provider', 'meta').eq('status', 'connected');
+  if (options.companyId) query = query.eq('company_id', options.companyId);
+  const { data, error } = await query;
+  if (error) throw new Error(`Nie udało się pobrać połączeń Meta: ${error.message}`);
+  const errors: string[] = [];
+  let mentions = 0;
+  const companies = Array.from(new Set(((data || []) as Row[]).map((row) => text(row.company_id)).filter(Boolean)));
+  for (const companyId of companies) {
+    const account = await loadMetaAccount(admin, companyId);
+    if (!account.connected || !account.pageToken) continue;
+    const token = account.pageToken;
+    const found: Row[] = [];
+    if (account.instagramId && hasMetaScope(account.scopes, 'instagram_basic')) {
+      try {
+        const media = await metaGraph<{ data?: Row[] }>(`${account.instagramId}/tags`, {
+          token, label: 'Instagram — oznaczenia', params: { fields: 'id,caption,permalink,timestamp,username', limit: 25 },
+        });
+        for (const item of media.data || []) {
+          if (!text(item.id)) continue;
+          found.push({
+            platform: 'instagram', kind: 'tag', external_id: text(item.id), author_name: null,
+            author_username: text(item.username) || null, message: text(item.caption).slice(0, 2000) || null,
+            permalink: text(item.permalink) || null, mentioned_at: text(item.timestamp) || null,
+          });
+        }
+      } catch (tagError) {
+        errors.push(errorMessage(tagError));
+      }
+    }
+    if (account.pageId) {
+      try {
+        const posts = await metaGraph<{ data?: Row[] }>(`${account.pageId}/tagged`, {
+          token, label: 'Facebook — oznaczenia', params: { fields: 'id,message,permalink_url,created_time,from{id,name}', limit: 25 },
+        });
+        for (const item of posts.data || []) {
+          if (!text(item.id) || (isObject(item.from) && text(item.from.id) === account.pageId)) continue;
+          found.push({
+            platform: 'facebook', kind: 'tag', external_id: text(item.id), author_username: null,
+            author_name: isObject(item.from) ? text(item.from.name) || null : null, message: text(item.message).slice(0, 2000) || null,
+            permalink: text(item.permalink_url) || null, mentioned_at: text(item.created_time) || null,
+          });
+        }
+      } catch (tagError) {
+        errors.push(errorMessage(tagError));
+      }
+    }
+    try {
+      mentions += await saveMentions(admin, companyId, found);
+    } catch (saveError) {
+      errors.push(errorMessage(saveError));
+    }
+  }
+  return { mentions, mentionErrors: errors };
+}
+
+/** Webhook Instagram `mentions`: @wzmianka naszego konta w opisie (media) albo w komentarzu cudzego posta. */
+export async function recordInstagramMention(igUserId: string, mediaId: string, commentId: string | null) {
+  if (!/^[0-9]{1,30}$/.test(igUserId) || !/^[0-9]{1,30}$/.test(mediaId) || (commentId && !/^[0-9]{1,30}$/.test(commentId))) return 0;
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin.from('marketing_integrations').select('company_id, settings').eq('provider', 'meta').eq('status', 'connected');
+  const integration = ((data || []) as Row[]).find((row) => isObject(row.settings) && text(row.settings.instagram_account_id) === igUserId);
+  if (!integration) return 0;
+  const companyId = text(integration.company_id);
+  const account = await loadMetaAccount(admin, companyId);
+  if (!account.pageToken || account.instagramId !== igUserId) return 0;
+  const token = account.pageToken;
+  let found: Row | null = null;
+  if (commentId) {
+    const result = await metaGraph<{ mentioned_comment?: Row }>(igUserId, {
+      token, label: 'Instagram — wzmianka', params: { fields: `mentioned_comment.comment_id(${commentId}){id,text,timestamp,username,media{permalink}}` },
+    });
+    const comment = result.mentioned_comment;
+    if (isObject(comment)) {
+      found = {
+        platform: 'instagram', kind: 'mention', external_id: `comment:${text(comment.id) || commentId}`, author_name: null,
+        author_username: text(comment.username) || null, message: text(comment.text).slice(0, 2000) || null,
+        permalink: isObject(comment.media) ? text(comment.media.permalink) || null : null, mentioned_at: text(comment.timestamp) || null,
+      };
+    }
+  } else {
+    const result = await metaGraph<{ mentioned_media?: Row }>(igUserId, {
+      token, label: 'Instagram — wzmianka', params: { fields: `mentioned_media.media_id(${mediaId}){id,caption,permalink,timestamp,username}` },
+    });
+    const media = result.mentioned_media;
+    if (isObject(media)) {
+      found = {
+        platform: 'instagram', kind: 'mention', external_id: `media:${text(media.id) || mediaId}`, author_name: null,
+        author_username: text(media.username) || null, message: text(media.caption).slice(0, 2000) || null,
+        permalink: text(media.permalink) || null, mentioned_at: text(media.timestamp) || null,
+      };
+    }
+  }
+  return found ? saveMentions(admin, companyId, [found], true) : 0;
+}
+
+/** Stan zaproszeń współtwórców opublikowanych postów Instagram (14 dni) — przyjęcie i odmowa trafiają do powiadomień. */
+export async function syncSocialCollaborators(options: { companyId?: string } = {}) {
+  const admin = createSupabaseAdminClient();
+  let query = admin.from('social_publications').select('id, post_id, company_id, external_id, collaborators')
+    .eq('status', 'published').eq('channel', 'instagram_feed').lte('tile', 1).not('external_id', 'is', null)
+    .gte('published_at', new Date(Date.now() - 14 * 86_400_000).toISOString());
+  if (options.companyId) query = query.eq('company_id', options.companyId);
+  const { data, error } = await query.order('published_at', { ascending: false }).limit(60);
+  if (error) throw new Error(`Nie udało się pobrać publikacji: ${error.message}`);
+  const publications = (data || []) as Row[];
+  if (!publications.length) return { collaborators: 0, collaboratorErrors: [] as string[] };
+  const { data: postData } = await admin.from('social_posts').select('id, collaborators')
+    .in('id', Array.from(new Set(publications.map((row) => String(row.post_id)))));
+  const invited = new Map(((postData || []) as Row[]).map((row) => [String(row.id), Array.isArray(row.collaborators) ? row.collaborators.map(text) : []]));
+  const accounts = new Map<string, SocialMetaAccount>();
+  const errors: string[] = [];
+  let changed = 0;
+  for (const publication of publications) {
+    if (!(invited.get(String(publication.post_id)) || []).length) continue;
+    const companyId = String(publication.company_id);
+    let account = accounts.get(companyId);
+    if (!account) {
+      account = await loadMetaAccount(admin, companyId);
+      accounts.set(companyId, account);
+    }
+    if (!account.pageToken) continue;
+    try {
+      const result = await metaGraph<{ data?: Row[] }>(`${text(publication.external_id)}/collaborators`, {
+        token: account.pageToken, label: 'Instagram — współtwórcy',
+      });
+      const current = (result.data || []).map((item) => {
+        const status = text(item.invite_status).toLowerCase();
+        return {
+          username: text(item.username).toLowerCase(),
+          status: status.startsWith('acc') ? 'accepted' : status.startsWith('dec') ? 'declined' : 'pending',
+        };
+      }).filter((item) => /^[a-z0-9._]{1,30}$/.test(item.username));
+      const previous = new Map((Array.isArray(publication.collaborators) ? publication.collaborators : [])
+        .filter(isObject).map((item: Row) => [text(item.username), text(item.status)]));
+      for (const item of current) {
+        if (item.status !== 'pending' && previous.get(item.username) !== item.status) {
+          const { error: notifyError } = await admin.rpc('social_collab_notify', {
+            p_publication_id: publication.id, p_username: item.username, p_status: item.status,
+          });
+          if (notifyError) console.error('[social-collaborators] notify', notifyError.message);
+          changed += 1;
+        }
+      }
+      await updatePublication(admin, String(publication.id), { collaborators: current, collaborators_synced_at: new Date().toISOString() });
+    } catch (collabError) {
+      errors.push(errorMessage(collabError));
+    }
+  }
+  return { collaborators: changed, collaboratorErrors: errors };
 }

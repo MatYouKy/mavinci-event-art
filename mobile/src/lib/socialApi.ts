@@ -3,7 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { supabase } from './supabase';
 import type {
   SocialAccess, SocialAssetStatus, SocialBrandInterest, SocialChannel, SocialCommentPlatform, SocialConsentSource, SocialCrop, SocialFormat,
-  SocialGraphicStyle, SocialMetricValues, SocialPostAction, SocialPostStatus,
+  SocialGraphicStyle, SocialMention, SocialMetricValues, SocialPlace, SocialPostAction, SocialPostStatus, SocialPostTags,
 } from './socialShared';
 
 /*
@@ -91,6 +91,8 @@ export type SocialCommentThread = SocialComment & {
 export type SocialComments = {
   companyId: string; threads: SocialCommentThread[]; unanswered: number; canReply: boolean;
   replyChannels: { facebook: boolean; instagram: boolean; linkedin?: boolean };
+  /** Oznaczenia naszych kont przez inne konta (widok marki; starszy serwer — brak). */
+  mentions?: SocialMention[];
 };
 export type SocialHome = {
   companies: Array<{ id: string; name: string; isDefault: boolean }>;
@@ -154,6 +156,8 @@ export type SocialPostDetail = {
     caption: string; hashtags: string[]; templateId: string | null; aiSuggestions: SocialAiSuggestion[]; reviewNote: string | null;
     reviewedByName: string | null; publishedUrl: string | null; eventId: string | null;
     scheduledByName?: string | null; publishError?: string | null;
+    /** Oznaczenia: lokalizacja, współtwórcy, konta na zdjęciach i w relacji (starszy serwer — brak). */
+    tags?: SocialPostTags;
   };
   access: SocialAccess;
   actions: SocialPostAction[];
@@ -178,6 +182,9 @@ export type SocialPostDetail = {
   publishResult?: { status: string; error: string | null };
   history: Array<{ kind: string; actorName: string | null; note: string | null; revision: number | null; createdAt: string }>;
   event: { id: string; name: string; date: string | null; location: string; organizationName: string | null } | null;
+  /** Miejsca marki do lokalizacji posta i podpowiedź z miejsca eventu (starszy serwer — brak). */
+  places?: SocialPlace[];
+  placeSuggestion?: SocialPlace | null;
   publicationText: string;
   settings: { aiCaptionsEnabled: boolean };
   template: { id: string; name: string; ready: boolean; problems: string[]; defaultStyle?: SocialGraphicStyle } | null;

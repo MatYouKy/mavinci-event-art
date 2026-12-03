@@ -42,6 +42,7 @@ import { useSnackbar } from '@/contexts/SnackbarContext';
 import ChangePasswordModal from '@/components/crm/ChangePasswordModal';
 import AddSystemEmailModal from '@/components/crm/AddSystemEmailModal';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
+import { SOCIAL_NOTIFICATION_PREFERENCES } from '@/lib/social/socialShared';
 import { invalidateSellerSidebarBadge, useSellerSidebarBadge, type SellerSidebarScope } from '@/lib/seller/sidebarBadge';
 import { CalendarSettings } from './calendar-icam/CalendarSettings';
 import OpenAiUsagePanel from './OpenAiUsagePanel';
@@ -67,6 +68,10 @@ export interface NotificationPreferences {
   customSoundUrl?: string | null;
   sellerSidebarScope?: SellerSidebarScope;
   autoStartTaskTimer?: boolean;
+  /** Social media (brak — włączone): posty (akceptacja, publikacja), komentarze, oznaczenia i współpraca. */
+  socialPosts?: boolean;
+  socialComments?: boolean;
+  socialMentions?: boolean;
   categories: {
     messages: boolean;
     events: boolean;
@@ -1013,6 +1018,29 @@ export default function SettingsPage() {
                   </button>
                 )}
               </section>
+
+              {Boolean(employee?.permissions?.some((permission: string) => permission === 'admin' || permission.startsWith('marketing_social'))) && (
+                <section className="rounded-lg bg-[#0f1119] p-4" aria-label="Powiadomienia social media">
+                  <h4 className="text-sm font-medium text-[#e5e4e2]">Social media</h4>
+                  <p className="mt-2 text-xs leading-5 text-[#e5e4e2]/60">
+                    Wybierz, o czym chcesz dostawać powiadomienia w CRM, na Macu i w telefonie. Wyłączenie dotyczy tylko Twojego konta
+                    i nie zmienia uprawnień. Użyj „Zapisz zmiany” poniżej.
+                  </p>
+                  <div className="mt-3 space-y-2">
+                    {SOCIAL_NOTIFICATION_PREFERENCES.map((item) => (
+                      <label key={item.key} className="flex cursor-pointer items-start justify-between gap-4 rounded-lg bg-white/[0.03] p-3 hover:bg-white/[0.06]">
+                        <span>
+                          <span className="block text-sm text-[#e5e4e2]">{item.label}</span>
+                          <span className="mt-1 block text-xs leading-5 text-[#e5e4e2]/50">{item.description}</span>
+                        </span>
+                        <input type="checkbox" checked={preferences.notifications?.[item.key] ?? true}
+                          onChange={(event) => updateNotificationPreference(item.key, event.target.checked)}
+                          disabled={saving} className="mt-1 h-4 w-4 shrink-0 accent-[#d3bb73]" aria-label={item.label} />
+                      </label>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               <div className="space-y-4">
                 <h4 className="text-sm font-medium text-[#e5e4e2]">Kanały powiadomień</h4>
