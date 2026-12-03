@@ -7,6 +7,7 @@ import { Providers } from './providers';
 import '@/index.css';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import InquiryCta from '@/components/inquiry/InquiryCta';
 import { SITE, buildSiteGraph, officialProfiles } from '@/lib/SEO/site';
 import { getPublicGlobalConfig } from '@/lib/SEO/publicData';
 import { JsonLd } from '@/components/Layout/JsonLd';
@@ -79,6 +80,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <Navbar initialNotifications={notifications} initialEmployee={employee as IEmployee} />
               {children as React.ReactNode}
               <Footer profiles={officialProfiles(globalConfig)} />
+              <InquiryCta />
             </EditModeProvider>
           </AuthProvider>
         </Providers>

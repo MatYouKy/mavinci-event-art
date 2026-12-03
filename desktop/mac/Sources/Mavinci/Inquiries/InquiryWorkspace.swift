@@ -54,6 +54,13 @@ struct InquiryWorkspaceData: Decodable {
         var guestsHint: String
         var scope: String
         var budget: String
+        // Kreator na stronie WWW (u352) — puste dla innych zapytań; opcjonalne dla starszego serwera.
+        var webEstimate: String?
+        var webEstimateDetails: String?
+        var contactPreference: String?
+        var venue: String?
+        var origin: String?
+        var sameDay: String?
     }
     struct Question: Codable, Hashable {
         var question: String
@@ -510,10 +517,18 @@ private enum InquiryAfterClient { case offer, convert }
             let summary = data.summary
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
                 summaryRow("Termin", summary.schedule)
+                if let sameDay = summary.sameDay, !sameDay.isEmpty { summaryRow("Ten dzień", sameDay) }
                 summaryRow("Miejsce", summary.location)
                 summaryRow("Liczba osób", summary.guests.isEmpty ? "Nie ustalono" : summary.guests)
                 summaryRow("Zakres", summary.scope)
                 summaryRow("Budżet / wartość", summary.budget)
+                if let estimate = summary.webEstimate, !estimate.isEmpty { summaryRow("Widełki ze strony", estimate) }
+                if let contact = summary.contactPreference, !contact.isEmpty { summaryRow("Preferowany kontakt", contact) }
+                if let venue = summary.venue, !venue.isEmpty { summaryRow("Obiekt (od klienta)", venue) }
+                if let origin = summary.origin, !origin.isEmpty { summaryRow("Skąd przyszedł", origin) }
+            }
+            if let details = summary.webEstimateDetails, !details.isEmpty {
+                Text(details).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if !summary.guestsHint.isEmpty { Text(summary.guestsHint).font(.caption).foregroundStyle(.orange) }
             if data.permissions.canManage {

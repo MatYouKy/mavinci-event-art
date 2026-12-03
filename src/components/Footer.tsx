@@ -200,7 +200,7 @@ export default function Footer({ profiles = [SITE.facebook] }: { profiles?: stri
       {!isEditMode && (
         <button
           onClick={scrollToTop}
-          className="group fixed bottom-4 right-4 z-50 flex h-10 w-10 items-center justify-center rounded-full bg-[#d3bb73] shadow-lg shadow-[#d3bb73]/30 transition-all duration-300 hover:scale-110 hover:bg-[#d3bb73]/90 sm:bottom-6 sm:right-6 sm:h-12 sm:w-12"
+          className="group fixed bottom-20 right-4 z-50 flex h-10 w-10 items-center justify-center rounded-full bg-[#d3bb73] shadow-lg shadow-[#d3bb73]/30 transition-all duration-300 hover:scale-110 hover:bg-[#d3bb73]/90 sm:bottom-6 sm:right-6 sm:h-12 sm:w-12"
           aria-label="Scroll to top"
         >
           <ArrowUp className="h-5 w-5 text-[#1c1f33] transition-transform duration-300 group-hover:-translate-y-1 sm:h-6 sm:w-6" />

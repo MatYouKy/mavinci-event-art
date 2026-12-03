@@ -1848,3 +1848,12 @@ Zasady w bazie (migracja `20261203100000_event_steps_relay.sql`, opis: `docs/mob
 
 - Sekcja harmonogramu (`WebsiteSeoScheduleView.swift`): podsumowanie (w indeksie, czeka na Google, do zgłoszenia, błędy), baner „Wszystkie strony zgłoszone” / „Indeksowanie zakończone”, „Błędy i problemy” z opisem, co się stało, datą i „Sprawdź w Google”, dziennik harmonogramu (zgłoszenia, strony w indeksie, błędy i ich ustąpienie, nieudane listy, fazy).
 
+
+## Aktualizacja — zapytanie z kreatora na stronie WWW (u352)
+
+- Zapytanie → „Ustalenia”: przy terminie „Ten dzień” (inne eventy w dniu terminu), a dla zapytań z kreatora na stronie — „Widełki ze strony” (pokazane klientowi albo tylko dla sprzedaży, odpowiedź klienta) z pozycjami i założeniami szacunku, „Preferowany kontakt”, „Obiekt (od klienta)”, „Skąd przyszedł” (podstrona wejścia, źródło wizyty, kampania).
+- „Automatyzacja SLA”: przełącznik „Asystent widełek na stronie WWW” (jak w CRM).
+
+## Aktualizacja — Siri i zegarek: klucz do szybkiego wpisu głosem (u354)
+
+- Ustawienia → „Siri i zegarek” (`Voice/VoiceShortcutSettings.swift`): osobisty klucz do skrótu „Zapisz w Mavinci” (spotkanie, zadanie albo zapytanie dyktowane po naciśnięciu przycisku czynności na Apple Watch albo po frazie „Cześć Mavinci” na iPhonie), kopiowanie klucza i adresu, wyłączanie kluczy, instrukcja ustawienia skrótu. Opis: `docs/voice-capture.md`.

@@ -15,7 +15,7 @@ const defaultProcess = [
     step: 1,
     title: 'Konsultacja i wybór motywu',
     description:
-      'Omawiamy charakter wydarzenia, liczbę gości, budżet i preferencje. Proponujemy motyw przewodni lub rozwijamy Twój pomysł. Bezpłatna wycena w 24h.',
+      'Omawiamy charakter wydarzenia, liczbę gości, budżet i preferencje. Proponujemy motyw przewodni lub rozwijamy Twój pomysł. Bezpłatna wycena bez zobowiązań.',
   },
   {
     step: 2,

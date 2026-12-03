@@ -495,7 +495,7 @@ export function UslugiPageClient({ initialCategories = [], initialSearch = '' }:
             </div>
 
             <p className="mt-6 text-sm text-[#e5e4e2]/40">
-              Odpowiedź w 24h • Bezpłatna konsultacja techniczna • Wycena bez zobowiązań
+              Bezpłatna konsultacja techniczna • Wycena bez zobowiązań
             </p>
           </div>
         </section>

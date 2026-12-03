@@ -84,7 +84,11 @@ export type InquiryWorkspace = {
   inquiry: WorkspaceInfo;
   message: { full: string; clean: string; trimmed: boolean; sourceHref: string | null };
   client: { name: string; email: string; phone: string; contactName: string; organizationName: string };
-  summary: { schedule: string; location: string; guests: string; guestsHint: string; scope: string; budget: string };
+  summary: {
+    schedule: string; location: string; guests: string; guestsHint: string; scope: string; budget: string;
+    // Kreator na stronie WWW (u352) — puste dla innych zapytań; brak u starszego serwera.
+    webEstimate?: string; webEstimateDetails?: string; contactPreference?: string; venue?: string; origin?: string; sameDay?: string;
+  };
   brief: WorkspaceBrief;
   offers: WorkspaceOffer[];
   calculations: WorkspaceCalculation[];

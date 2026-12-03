@@ -3,6 +3,7 @@
 
 import CrmThemePicker from '@/components/crm/settings/CrmThemePicker';
 import DesktopAppDownload from '@/components/crm/settings/DesktopAppDownload';
+import VoiceShortcutKeys from '@/components/crm/settings/VoiceShortcutKeys';
 import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -676,6 +677,8 @@ export default function SettingsPage() {
           <CrmThemePicker employeeId={employee?.id} />
 
           <DesktopAppDownload />
+
+          <VoiceShortcutKeys />
           </div>
 
           <div className="space-y-6">

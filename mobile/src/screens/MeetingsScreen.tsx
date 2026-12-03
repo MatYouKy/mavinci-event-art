@@ -37,6 +37,7 @@ import CalendarTimeline, { type CalendarEntry } from '../components/Timeline/Cal
 import TeamAvailabilityTimeline from '../components/Timeline/TeamAvailabilityTimeline';
 import MeetingConflictsNotice from '../components/Meetings/MeetingConflictsNotice';
 import MeetingChatCard from '../components/Meetings/MeetingChatCard';
+import VoiceCapture from '../components/Voice/VoiceCapture';
 import { Segmented, afterModal } from '../components/Inquiries/InquiryKit';
 import { HOUR, SCREEN_VIEWS, addDays, formatEntryTime, startOfDay, useScreenTimeline, type ScreenView } from '../lib/scheduleTimeline';
 import { notifyMeetingContacts, type MeetingMailBefore } from '../lib/teamAvailabilityApi';
@@ -1044,16 +1045,20 @@ const renderMeetingCard = ({ item }: { item: Meeting }) => {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Spotkania</Text>
-        <TouchableOpacity
-          style={styles.addButton}
-          onPress={() => {
-            setEditingMeeting(null);
-            resetForm();
-            setShowNewMeeting(true);
-          }}
-        >
-          <Feather name="plus" size={20} color={colors.background.primary} />
-        </TouchableOpacity>
+        <View style={styles.headerActions}>
+          {/* Szybki wpis głosem (u354) — po zapisie spotkania lista odświeża się od razu. */}
+          <VoiceCapture variant="icon" onSaved={(reply) => { if (reply.kind === 'meeting') void fetchMeetings(true); }} />
+          <TouchableOpacity
+            style={styles.addButton}
+            onPress={() => {
+              setEditingMeeting(null);
+              resetForm();
+              setShowNewMeeting(true);
+            }}
+          >
+            <Feather name="plus" size={20} color={colors.background.primary} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={styles.viewSwitch}>
@@ -1938,6 +1943,12 @@ const styles = StyleSheet.create({
     fontSize: typography.fontSizes.xl,
     fontWeight: '400',
     color: colors.text.primary,
+  },
+
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
 
   addButton: {

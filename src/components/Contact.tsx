@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Mail, Phone, MapPin } from 'lucide-react';
 import { SITE } from '@/lib/SEO/site';
 import ContactForm from './ContactForm';
+import InquiryWizard from './inquiry/InquiryWizard';
 import CityMapEmbed from './CityMapEmbed/CityMapEmbed';
 
 export default function Contact() {
@@ -57,7 +58,7 @@ export default function Contact() {
           <div className="space-y-8 animate-[fadeInLeft_0.8s_ease-out]">
             <div className="prose prose-invert max-w-none">
               <p className="text-[#e5e4e2]/80 text-lg font-light leading-relaxed mb-6">
-                Skontaktuj się z nami - otrzymasz bezpłatną wycenę w 24h.
+                Skontaktuj się z nami — przygotujemy bezpłatną wycenę bez zobowiązań.
               </p>
               <div className="mb-8">
                 <p className="text-[#d3bb73] text-sm font-light tracking-wider uppercase mb-3">
@@ -141,7 +142,15 @@ export default function Contact() {
             </div>
           </div>
 
-          <ContactForm category={formCategory} />
+          {formCategory === 'team_join' ? <ContactForm category="team_join" /> : (
+            <div className="animate-[fadeInRight_0.8s_ease-out]">
+              <div className="mb-6">
+                <h3 className="mb-2 text-2xl font-light text-[#e5e4e2]">Zapytaj o termin i orientacyjny koszt</h3>
+                <p className="text-sm text-[#e5e4e2]/70">Trzy krótkie kroki. Nie musisz znać wszystkich szczegółów.</p>
+              </div>
+              <InquiryWizard section="home-contact" />
+            </div>
+          )}
         </div>
       </div>
 

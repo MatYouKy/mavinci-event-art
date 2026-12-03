@@ -338,10 +338,16 @@ export default function InquiryWorkspaceScreen() {
   const briefCard = (
     <Card title="Ustalenia">
       {summaryRow('Termin', data.summary.schedule)}
+      {data.summary.sameDay ? summaryRow('Ten dzień', data.summary.sameDay) : null}
       {summaryRow('Miejsce', data.summary.location)}
       {summaryRow('Liczba osób', data.summary.guests || 'Nie ustalono')}
       {summaryRow('Zakres', data.summary.scope)}
       {summaryRow('Budżet / wartość', data.summary.budget)}
+      {data.summary.webEstimate ? summaryRow('Widełki ze strony', data.summary.webEstimate) : null}
+      {data.summary.webEstimateDetails ? <Text style={kit.muted} selectable>{data.summary.webEstimateDetails}</Text> : null}
+      {data.summary.contactPreference ? summaryRow('Preferowany kontakt', data.summary.contactPreference) : null}
+      {data.summary.venue ? summaryRow('Obiekt (od klienta)', data.summary.venue) : null}
+      {data.summary.origin ? summaryRow('Skąd przyszedł', data.summary.origin) : null}
       {data.summary.guestsHint ? <Text style={kit.warningText}>{data.summary.guestsHint}</Text> : null}
       {canManage ? <GuestsReader key={`guests-${tabKey}`} inquiryId={info.id} onApply={applyGuests} /> : null}
       {data.brief.conversationNotes ? (

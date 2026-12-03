@@ -739,7 +739,7 @@ export default function IntegracjePage({ serverData = [] }: Props) {
               Zaplanujmy Twoja integracje!
             </h2>
             <p className="mx-auto mb-8 max-w-2xl text-lg text-[#e5e4e2]/70">
-              Skontaktuj sie z nami - przygotujemy indywidualny scenariusz integracji dopasowany do Twojego zespolu. Bezplatna konsultacja i wycena w 24h.
+              Skontaktuj się z nami — przygotujemy indywidualny scenariusz integracji dopasowany do Twojego zespołu. Bezpłatna konsultacja i wycena bez zobowiązań.
             </p>
             <div className="flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
               <a href="/#kontakt" className="rounded-lg bg-[#d3bb73] px-8 py-3.5 font-medium text-[#1c1f33] transition-colors hover:bg-[#d3bb73]/90">

@@ -19,6 +19,7 @@ import { APP_VERSION, appUpdateLabel } from '../lib/appVersion';
 import MailboxPreferencesSection from '../components/MailboxPreferencesSection';
 import SocialNotificationsSection from '../components/SocialNotificationsSection';
 import FilesAppSection from '../components/FilesAppSection';
+import VoiceShortcutSection from '../components/Voice/VoiceShortcutSection';
 import TestModeSection from '../components/TestModeSection';
 import { useTestMode } from '../lib/testMode';
 import { roleLabel } from '../lib/roleLabels';
@@ -171,6 +172,9 @@ export default function SettingsScreen() {
 
         {/* Tryb testowy: „Mavinci” w Plikach należy do sesji administratora; wyjście z trybu — sekcja „Tryb testowy” i pasek. */}
         {testMode ? null : <FilesAppSection onNotify={notify} />}
+
+        {/* Siri i Apple Watch — klucz skrótu do szybkiego wpisu głosem (u354); w trybie testowym zapis jest zablokowany. */}
+        {testMode ? null : <VoiceShortcutSection onNotify={notify} />}
 
         {/* Sign Out */}
         {testMode ? null : (

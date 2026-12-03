@@ -15,7 +15,7 @@ const defaultProcess = [
     step: 1,
     title: 'Brief i konsultacja',
     description:
-      'Omawiamy cel transmisji, platformy docelowe, liczbę kamer, scenografię i oczekiwania wizualne. Bezpłatna wycena w 24h.',
+      'Omawiamy cel transmisji, platformy docelowe, liczbę kamer, scenografię i oczekiwania wizualne. Bezpłatna wycena bez zobowiązań.',
   },
   {
     step: 2,

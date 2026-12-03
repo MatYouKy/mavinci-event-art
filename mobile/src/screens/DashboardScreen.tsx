@@ -21,6 +21,7 @@ import { colors, spacing, typography, borderRadius, tone } from '../theme';
 import SalesDaySection from '../components/SalesDaySection';
 import MyScheduleSection from '../components/MyScheduleSection';
 import MyEventStepsSection from '../components/Events/MyEventStepsSection';
+import VoiceCapture from '../components/Voice/VoiceCapture';
 import { navigateToEventsList } from '../navigation/navigationRef';
 
 const TABLET_BREAKPOINT = 768;
@@ -517,6 +518,9 @@ export default function DashboardScreen() {
         <Text style={styles.greeting}>Witaj,</Text>
         <Text style={styles.name}>{employee?.nickname || employee?.name}</Text>
       </View>
+
+      {/* Szybki wpis głosem: spotkanie, zadanie albo zapytanie (u354). */}
+      <VoiceCapture />
 
       {!!(loadError || stageError) && (
         <Text accessibilityRole="alert" style={{ color: colors.status.error, padding: 16 }}>

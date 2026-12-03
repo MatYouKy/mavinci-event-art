@@ -12,6 +12,7 @@ const labels = {
     trade: 'Targi', trade_show: 'Targi', team: 'Integracja zespołu', team_building: 'Integracja zespołu',
     integration: 'Spotkanie integracyjne', wedding: 'Wesele', birthday: 'Urodziny',
     concert: 'Koncert', festival: 'Festiwal', other: 'Inny event',
+    themed_party: 'Wieczór tematyczny', quiz: 'Teleturniej lub quiz', private: 'Impreza prywatna',
     contact_form: 'Formularz kontaktowy', event_inquiry: 'Zapytanie o event',
     team_join: 'Zgłoszenie do zespołu', new_lead: 'Nowe zapytanie', lead_created: 'Nowe zapytanie',
     inquiry_created: 'Nowe zapytanie', form_submission: 'Wysłany formularz',
@@ -158,7 +159,9 @@ export function inquirySourceLabel(details?: InquiryLabelDetails | null): string
   if (source === 'manual' && details?.source_name) return details.source_name;
   const page = details?.source_page;
   const pages: Record<string, string> = { '/': 'Strona główna', '/kontakt': 'Kontakt', '/contact': 'Kontakt', '/oferta': 'Oferta', '/uslugi': 'Usługi', '/zespol': 'Zespół', '/team': 'Zespół' };
-  return `${systemLabel(source, 'source')}${page && pages[page] ? ` · ${pages[page]}` : ''}`;
+  // Kreator na stronie (u352) zapisuje podstronę wejścia — pokazujemy ścieżkę, gdy nie ma krótkiej nazwy.
+  const pageLabel = page ? pages[page] || (/^\/[\w\-/]{1,120}$/.test(page) ? page : '') : '';
+  return `${systemLabel(source, 'source')}${pageLabel ? ` · ${pageLabel}` : ''}`;
 }
 
 export function inquiryTypeLabels(title: string, details?: InquiryLabelDetails | null): string[] {

@@ -21,7 +21,7 @@ export default function IntegrationsCityCTA({ cityCases, content }: Props) {
 
   const description =
     content?.cta_description ||
-    `Skontaktuj sie z nami - przygotujemy indywidualny scenariusz integracji dopasowany do Twojego zespolu ${prep} ${capitalize(cityCases.locative)}. Bezplatna konsultacja i wycena w 24h.`;
+    `Skontaktuj się z nami — przygotujemy indywidualny scenariusz integracji dopasowany do Twojego zespołu ${prep} ${capitalize(cityCases.locative)}. Bezpłatna konsultacja i wycena bez zobowiązań.`;
 
   const phone = content?.cta_phone || '+48 123 456 789';
 
@@ -48,13 +48,13 @@ export default function IntegrationsCityCTA({ cityCases, content }: Props) {
         </div>
 
         <div className="mt-10 flex flex-wrap justify-center gap-6 text-sm text-[#e5e4e2]/50">
-          <span>Bezplatna konsultacja</span>
+          <span>Bezpłatna konsultacja</span>
           <span className="text-[#d3bb73]/30">|</span>
-          <span>Wycena w 24h</span>
+          <span>Wycena bez zobowiązań</span>
           <span className="text-[#d3bb73]/30">|</span>
-          <span>Doswiadczeni animatorzy</span>
+          <span>Doświadczeni animatorzy</span>
           <span className="text-[#d3bb73]/30">|</span>
-          <span>Realizacja w calej Polsce</span>
+          <span>Realizacja w całej Polsce</span>
         </div>
       </div>
     </section>

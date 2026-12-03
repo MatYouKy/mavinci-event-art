@@ -17,6 +17,8 @@ struct InquirySlaSettings: Decodable {
     var requireNextActionAfterContact: Bool
     var defaultNextActionHours: Double
     var autoPromoteCustomerLifecycle: Bool
+    /// „Asystent widełek na stronie WWW” (u352); brak u starszego serwera — włączony.
+    var webEstimateEnabled: Bool?
 }
 
 @MainActor final class InquirySlaModel: ObservableObject {
@@ -28,6 +30,7 @@ struct InquirySlaSettings: Decodable {
     @Published var requireNextAction = true
     @Published var defaultNextActionHours = ""
     @Published var autoPromote = true
+    @Published var webEstimate = true
     @Published var unassignedMinutes = ""
     @Published var firstContactMinutes = ""
     @Published var repeatMinutes = ""
@@ -64,6 +67,7 @@ struct InquirySlaSettings: Decodable {
             requireNextAction = s.requireNextActionAfterContact
             defaultNextActionHours = Self.display(s.defaultNextActionHours)
             autoPromote = s.autoPromoteCustomerLifecycle
+            webEstimate = s.webEstimateEnabled ?? true
             unassignedMinutes = Self.display(s.unassignedMinutes)
             firstContactMinutes = Self.display(s.firstContactMinutes)
             repeatMinutes = Self.display(s.repeatMinutes)
@@ -86,7 +90,7 @@ struct InquirySlaSettings: Decodable {
         let settings: [String: JSONValue] = [
             "isEnabled": .bool(isEnabled), "assignmentMode": .string(assignmentMode),
             "requireNextActionAfterContact": .bool(requireNextAction), "defaultNextActionHours": .number(Self.atLeastOne(defaultNextActionHours)),
-            "autoPromoteCustomerLifecycle": .bool(autoPromote),
+            "autoPromoteCustomerLifecycle": .bool(autoPromote), "webEstimateEnabled": .bool(webEstimate),
             "unassignedMinutes": .number(Self.atLeastOne(unassignedMinutes)), "firstContactMinutes": .number(Self.atLeastOne(firstContactMinutes)),
             "repeatMinutes": .number(Self.atLeastOne(repeatMinutes)), "escalationMinutes": .number(Self.atLeastOne(escalationMinutes)),
             "maxOwnerReminders": .number(Self.atLeastOne(maxOwnerReminders)),
@@ -185,6 +189,14 @@ struct InquirySlaSettings: Decodable {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Aktualizuj etap klienta automatycznie")
                         Text("Wygrana oznacza klienta, a kwalifikacja — potencjalnego klienta.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section {
+                Toggle(isOn: $model.webEstimate) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Asystent widełek na stronie WWW")
+                        Text("Kreator zapytania pokazuje klientowi orientacyjny koszt z cennika; widełki trafiają do zapytania.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

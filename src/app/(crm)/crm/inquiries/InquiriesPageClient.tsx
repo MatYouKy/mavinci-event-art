@@ -81,6 +81,7 @@ type InquirySlaSettings = {
   require_next_action_after_contact: boolean;
   default_next_action_hours: number;
   auto_promote_customer_lifecycle: boolean;
+  web_estimate_enabled: boolean;
 };
 
 const stageConfig = (stage: InquiryStage) => STAGES.find((item) => item.id === stage) ?? STAGES[0];
@@ -434,6 +435,7 @@ function InquirySlaSettingsModal({ onClose }: { onClose: () => void }) {
       require_next_action_after_contact: settings.require_next_action_after_contact,
       default_next_action_hours: settings.default_next_action_hours,
       auto_promote_customer_lifecycle: settings.auto_promote_customer_lifecycle,
+      web_estimate_enabled: settings.web_estimate_enabled !== false,
       updated_at: new Date().toISOString(),
     }).eq('id', 1);
     setSaving(false);
@@ -462,6 +464,7 @@ function InquirySlaSettingsModal({ onClose }: { onClose: () => void }) {
             <label className="flex items-center justify-between gap-4 rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] p-4"><span><span className="block text-sm text-[#e5e4e2]">Wymagaj kolejnego działania po kontakcie</span><span className="mt-1 block text-xs text-[#e5e4e2]/45">Jeśli pracownik nie poda terminu, CRM zaplanuje go automatycznie.</span></span><input type="checkbox" checked={settings.require_next_action_after_contact} onChange={(event) => setSettings({ ...settings, require_next_action_after_contact: event.target.checked })} className="h-5 w-5" /></label>
             {settings.require_next_action_after_contact && <label className="block"><span className="mb-2 block text-xs text-[#e5e4e2]/55">Domyślny kolejny kontakt po</span><div className="relative"><input type="number" min="1" max="720" value={settings.default_next_action_hours} onChange={(event) => updateNumber('default_next_action_hours', event.target.value)} className="w-full rounded-lg border border-[#d3bb73]/15 bg-[#0f1119] px-3 py-2.5 pr-16 text-sm text-[#e5e4e2]" /><span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#e5e4e2]/35">godz.</span></div></label>}
             <label className="flex items-center justify-between gap-4 rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] p-4"><span><span className="block text-sm text-[#e5e4e2]">Aktualizuj etap klienta automatycznie</span><span className="mt-1 block text-xs text-[#e5e4e2]/45">Wygrana oznacza klienta, a kwalifikacja — potencjalnego klienta.</span></span><input type="checkbox" checked={settings.auto_promote_customer_lifecycle} onChange={(event) => setSettings({ ...settings, auto_promote_customer_lifecycle: event.target.checked })} className="h-5 w-5" /></label>
+            <label className="flex items-center justify-between gap-4 rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] p-4"><span><span className="block text-sm text-[#e5e4e2]">Asystent widełek na stronie WWW</span><span className="mt-1 block text-xs text-[#e5e4e2]/45">Kreator zapytania pokazuje klientowi orientacyjny koszt z cennika; widełki trafiają do zapytania.</span></span><input type="checkbox" checked={settings.web_estimate_enabled !== false} onChange={(event) => setSettings({ ...settings, web_estimate_enabled: event.target.checked })} className="h-5 w-5" /></label>
             <div className="grid gap-4 sm:grid-cols-2">
               {([
                 ['unassigned_minutes', 'Nieprzypisane po', 'min'],

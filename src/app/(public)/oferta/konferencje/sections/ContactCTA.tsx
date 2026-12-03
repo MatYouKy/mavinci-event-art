@@ -22,7 +22,7 @@ export const ContactCTA: FC<ContactCTAProps> = ({ setIsContactFormOpen }) => {
 
         {/* Podtytuł */}
         <p className="text-lg sm:text-xl text-[#e5e4e2]/70 mb-6 sm:mb-8">
-          Odpowiadamy w ciągu 24 godzin
+          Zapytaj o termin i orientacyjny koszt
         </p>
 
         {/* Przycisk */}

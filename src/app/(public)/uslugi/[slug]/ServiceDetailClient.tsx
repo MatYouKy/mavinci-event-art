@@ -348,7 +348,7 @@ export default function ServiceDetailClient({
                   Zapytaj o wycenę
                 </button>
                 <p className="mt-4 text-center text-xs text-[#e5e4e2]/40">
-                  Odpowiedź w 24h • Bezpłatna konsultacja
+                  Bezpłatna konsultacja • Wycena bez zobowiązań
                 </p>
               </div>
             </div>

@@ -21,7 +21,7 @@ export default function StreamingCityCTA({ cityCases, content }: Props) {
 
   const description =
     content?.cta_description ||
-    `Skontaktuj się z nami - przygotujemy indywidualną wycenę transmisji dopasowaną do Twojego wydarzenia ${prep} ${capitalize(cityCases.locative)}. Bezpłatna konsultacja i oferta w 24h.`;
+    `Skontaktuj się z nami - przygotujemy indywidualną wycenę transmisji dopasowaną do Twojego wydarzenia ${prep} ${capitalize(cityCases.locative)}. Bezpłatna konsultacja i oferta bez zobowiązań.`;
 
   const phone = content?.cta_phone || '+48 123 456 789';
 
@@ -48,13 +48,13 @@ export default function StreamingCityCTA({ cityCases, content }: Props) {
         </div>
 
         <div className="mt-10 flex flex-wrap justify-center gap-6 text-sm text-[#e5e4e2]/50">
-          <span>Bezplatna konsultacja</span>
+          <span>Bezpłatna konsultacja</span>
           <span className="text-[#d3bb73]/30">|</span>
-          <span>Wycena w 24h</span>
+          <span>Wycena bez zobowiązań</span>
           <span className="text-[#d3bb73]/30">|</span>
-          <span>Doswiadczony zespol</span>
+          <span>Doświadczony zespół</span>
           <span className="text-[#d3bb73]/30">|</span>
-          <span>Wlasny sprzet</span>
+          <span>Własny sprzęt</span>
         </div>
       </div>
     </section>

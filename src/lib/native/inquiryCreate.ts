@@ -249,7 +249,8 @@ export async function createInquiry(ctx: NativeContext, body: Row) {
 }
 
 const SLA_COLUMNS = 'id, is_enabled, unassigned_minutes, first_contact_minutes, repeat_minutes, escalation_minutes, max_owner_reminders, '
-  + 'offer_followup_days, assignment_mode, require_next_action_after_contact, default_next_action_hours, auto_promote_customer_lifecycle';
+  + 'offer_followup_days, assignment_mode, require_next_action_after_contact, default_next_action_hours, auto_promote_customer_lifecycle, '
+  + 'web_estimate_enabled';
 
 function slaOut(row: Row) {
   return {
@@ -264,6 +265,7 @@ function slaOut(row: Row) {
     requireNextActionAfterContact: row.require_next_action_after_contact === true,
     defaultNextActionHours: Number(row.default_next_action_hours),
     autoPromoteCustomerLifecycle: row.auto_promote_customer_lifecycle === true,
+    webEstimateEnabled: row.web_estimate_enabled !== false,
   };
 }
 
@@ -297,6 +299,8 @@ export async function saveInquirySlaSettings(ctx: NativeContext, body: Row) {
     require_next_action_after_contact: input.requireNextActionAfterContact === true,
     default_next_action_hours: atLeastOne(input.defaultNextActionHours),
     auto_promote_customer_lifecycle: input.autoPromoteCustomerLifecycle === true,
+    // „Asystent widełek na stronie WWW” (u352) — starsza aplikacja bez tego pola nie wyłącza asystenta.
+    ...(typeof input.webEstimateEnabled === 'boolean' ? { web_estimate_enabled: input.webEstimateEnabled } : {}),
     updated_at: new Date().toISOString(),
   }).eq('id', 1).select('id');
   if (error) fail(error.message || 'Nie udało się zapisać ustawień SLA', error.code === '42501' ? 403 : 400);

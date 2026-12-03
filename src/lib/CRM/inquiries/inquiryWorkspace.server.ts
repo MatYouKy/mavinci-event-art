@@ -4,6 +4,7 @@ import { cookies } from 'next/headers';
 import { createSupabaseServerClient } from '@/lib/supabase/server.app';
 import { getCurrentEmployeeServerCached } from '@/lib/CRM/auth/getCurrentEmployeeServer';
 import { getEmailAccounts } from '@/lib/CRM/messages/getEmailAccounts.server';
+import { sameDayEventsText } from '@/lib/CRM/inquiries/sameDayEvents';
 
 export async function fetchInquiryWorkspaceServer(inquiryId: string) {
   const supabase = createSupabaseServerClient(cookies());
@@ -31,7 +32,7 @@ export async function fetchInquiryWorkspaceServer(inquiryId: string) {
     ? getEmailAccounts(currentEmployee.id)
     : Promise.resolve({ accounts: [] as any[] });
 
-  const [tasksResult, offersResult, calculationsResult, historyResult, emailAccountsResult, categoriesResult, companiesResult, employeesResult, analysesResult, activityResult, teamResult] = await Promise.all([
+  const [tasksResult, offersResult, calculationsResult, historyResult, emailAccountsResult, categoriesResult, companiesResult, employeesResult, analysesResult, activityResult, teamResult, sameDay] = await Promise.all([
     supabase
       .from('tasks')
       .select(`
@@ -81,6 +82,8 @@ export async function fetchInquiryWorkspaceServer(inquiryId: string) {
     supabase.from('inquiry_analyses').select('*').eq('inquiry_id', inquiryId).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30),
     supabase.from('inquiry_activity').select('*').eq('inquiry_id', inquiryId).order('created_at', { ascending: false }).limit(200),
     supabase.rpc('get_inquiry_team', { p_inquiry_id: inquiryId }),
+    // Inne eventy w dniu terminu zapytania (u352) — tylko w CRM.
+    sameDayEventsText(supabase, (inquiry.inquiry_details as Record<string, unknown> | null)?.termin, inquiry.event_id),
   ]);
 
   for (const result of [tasksResult, offersResult, calculationsResult, historyResult, categoriesResult, companiesResult, employeesResult, analysesResult, activityResult]) {
@@ -92,6 +95,7 @@ export async function fetchInquiryWorkspaceServer(inquiryId: string) {
     team: teamResult.error ? null : teamResult.data,
     teamError: teamResult.error ? (teamResult.error.code === 'PGRST202' ? 'Zakładka Zespół wymaga aktualizacji bazy danych.' : 'Nie udało się pobrać zespołu zapytania.') : '',
     viewerId: currentEmployee?.id || '',
+    sameDay,
     analyses: analysesResult.data || [],
     activity: activityResult.data || [],
     tasks: tasksResult.data || [],

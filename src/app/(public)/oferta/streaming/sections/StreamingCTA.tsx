@@ -77,7 +77,7 @@ export default function StreamingCTA({
         <div className="mt-12 flex flex-wrap items-center justify-center gap-4">
           {[
             'Bezpłatna konsultacja',
-            'Wycena w 24h',
+            'Wycena bez zobowiązań',
             'Doświadczony zespół',
             'Sprzęt na miejscu',
           ].map((feature) => (

@@ -7,6 +7,7 @@ import { inquiryTitleLabel, inquirySourceLabel, systemLabel } from '@/lib/ui/sys
 import InquiryAnalysisPanel from '@/components/crm/inquiries/InquiryAnalysisPanel';
 import InquiryContextEditor from '@/components/crm/inquiries/InquiryContextEditor';
 import { useInquiryCorrespondence } from '@/lib/CRM/inquiries/useInquiryCorrespondence';
+import { webIntakeView } from '@/lib/CRM/inquiries/webIntake';
 import InquiryCorrespondencePanel from '@/components/crm/inquiries/InquiryCorrespondencePanel';
 import InquiryTypeBadges from '@/components/crm/inquiries/InquiryTypeBadges';
 import InquiryOffersPanel from '@/components/crm/inquiries/InquiryOffersPanel';
@@ -314,6 +315,7 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
     && approvedSummary.correspondence_signature === correspondence.signature);
   const { currentData: inquiryTasks } = useGetTasksListQuery({ inquiryId: inquiry.id }, { refetchOnMountOrArgChange: true });
   const details = inquiry.inquiry_details || {};
+  const webIntake = useMemo(() => webIntakeView(details), [details]);
   const canLead = !inquiry.archived_at && (isAdmin
     || hasScope('inquiries_manage_all')
     || (inquiry.inquiry_owner_id === employee?.id && (hasScope('inquiries_manage') || hasScope('inquiries_manage_own')))
@@ -821,6 +823,31 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
 
             </section>
 
+            {(webIntake.estimate || webIntake.contactPreference || webIntake.origin || webIntake.venue) && (
+              <section className="rounded-xl border border-[#d3bb73]/10 bg-[#1c1f33] p-5">
+                <h2 className="text-lg font-light text-[#e5e4e2]">Ze strony WWW</h2>
+                <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                  {webIntake.contactPreference && <Info icon={Phone} label="Preferowany kontakt" value={webIntake.contactPreference} />}
+                  {webIntake.venue && <Info icon={MapPin} label="Obiekt podany przez klienta" value={webIntake.venue} />}
+                  {webIntake.origin && <div className="sm:col-span-2"><Info icon={Target} label="Skąd przyszedł" value={webIntake.origin} /></div>}
+                </div>
+                {webIntake.estimate && (
+                  <div className="mt-4 rounded-lg border border-[#d3bb73]/15 bg-[#0f1119] p-4">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#e5e4e2]/45">
+                      <Sparkles className="h-4 w-4 text-[#d3bb73]" />Widełki asystenta (z cennika, netto)
+                      <span className={`rounded-full px-2 py-0.5 ${webIntake.estimate.shownToClient ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'bg-white/5 text-white/55'}`}>{webIntake.estimate.shownToClient ? 'pokazane klientowi' : 'tylko dla sprzedaży'}</span>
+                    </div>
+                    <p className="mt-2 text-xl text-[#e5e4e2]">{webIntake.estimate.range}</p>
+                    {webIntake.estimate.feedback && <p className="mt-1 text-sm text-[#d3bb73]">Klient: {webIntake.estimate.feedback}</p>}
+                    {webIntake.estimate.summary && <p className="mt-3 text-sm leading-6 text-[#e5e4e2]/70">{webIntake.estimate.summary}</p>}
+                    {webIntake.estimate.items.length > 0 && <ul className="mt-3 space-y-1 text-xs text-[#e5e4e2]/60">{webIntake.estimate.items.map((item) => <li key={item}>• {item}</li>)}</ul>}
+                    {webIntake.estimate.notes.map((note) => <p key={note} className="mt-2 text-xs text-[#e5e4e2]/50">{note}</p>)}
+                    <p className="mt-3 text-xs text-[#e5e4e2]/40">Szacunek dla rozmowy, nie oferta. Pozycje dobrało AI z katalogu, kwoty policzył CRM z cen katalogowych.</p>
+                  </div>
+                )}
+              </section>
+            )}
+
             <button type="button" onClick={() => setActiveTab('analysis')} className="flex w-full items-center gap-3 rounded-xl bg-white/5 p-4 text-left text-sm text-[#d3bb73] hover:bg-white/10">
               <Sparkles className="h-5 w-5 shrink-0" />
               <span>Otwórz analizę, ustalenia i rozmowę z AI</span>
@@ -886,7 +913,8 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
               <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
                 <div><Info icon={MapPin} label="Miejsce" value={details.location_text} />
                   {details.location_id && <Link href={`/crm/locations/${details.location_id}`} className="mt-1 inline-block text-xs text-[#d3bb73] hover:underline">Otwórz lokalizację</Link>}</div>
-                <Info icon={CalendarClock} label="Termin / szacowane godziny" value={formatInquirySchedule(details, inquiry.due_date)} />
+                <div><Info icon={CalendarClock} label="Termin / szacowane godziny" value={formatInquirySchedule(details, inquiry.due_date)} />
+                  {data.sameDay && <p className="mt-1 text-xs text-[#d3bb73]/80">{data.sameDay}</p>}</div>
                 <div className="space-y-2"><Info icon={UserRound} label="Liczba osób" value={details.guest_count == null ? 'Nie ustalono' : `${details.guest_count} osób`} />
                   {details.guest_count == null && details.guest_count_text && <p className="text-xs text-white/55">Z wiadomości: {details.guest_count_text} — wymaga ustalenia liczby do wyceny.</p>}
                   {canManage && <div className="flex flex-wrap gap-3 text-xs text-[#d3bb73]">

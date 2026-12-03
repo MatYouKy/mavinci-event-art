@@ -7,6 +7,8 @@ import { LOST_REASON_CATEGORIES, STAGES } from '@/lib/CRM/inquiries/pipeline';
 import { cleanInquiryMessage } from '@/lib/CRM/inquiries/cleanInquiryMessage';
 import { parseInquiryContact } from '@/lib/CRM/inquiries/parseInquiryContact';
 import { formatEventAssumptionItems, normalizeEventAssumptionItems } from '@/lib/CRM/Offers/eventAssumptions';
+import { webEstimateDetails, webEstimateLine, webIntakeView } from '@/lib/CRM/inquiries/webIntake';
+import { sameDayEventsText } from '@/lib/CRM/inquiries/sameDayEvents';
 
 /*
  * Karta zapytania na Macu — odpowiednik strony `/crm/inquiries/[id]` (`InquiryWorkspaceClient`, dane jak
@@ -145,7 +147,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
 export async function inquiryWorkspace(ctx: NativeContext, rawId: unknown) {
   const id = inquiryId(rawId);
   const inquiry = await loadInquiry(ctx, id);
-  const [offersRes, calculationsRes, historyRes, activityRes, teamRes] = await Promise.all([
+  const [offersRes, calculationsRes, historyRes, activityRes, teamRes, sameDay] = await Promise.all([
     ctx.supabase.from('offers')
       .select('id, title, event_id, guest_count, offer_number, status, total_amount, package_mode, accepted_package_id, pricing_source, offer_packages!offer_packages_offer_id_fkey(id,name,price_net), valid_until, created_at')
       .eq('inquiry_id', id).order('created_at', { ascending: false }),
@@ -158,6 +160,8 @@ export async function inquiryWorkspace(ctx: NativeContext, rawId: unknown) {
     ctx.supabase.from('inquiry_activity').select('id, kind, body, created_at, metadata')
       .eq('inquiry_id', id).order('created_at', { ascending: false }).limit(200),
     ctx.supabase.rpc('get_inquiry_team', { p_inquiry_id: id }),
+    // Inne eventy w dniu terminu (u352) — tylko w CRM.
+    sameDayEventsText(ctx.supabase, (inquiry.inquiry_details as Row | null)?.termin, inquiry.event_id),
   ]);
   for (const result of [offersRes, calculationsRes, historyRes, activityRes]) if (result.error) throw result.error;
   const team = teamRes.error ? null : (teamRes.data as Row | null);
@@ -172,6 +176,7 @@ export async function inquiryWorkspace(ctx: NativeContext, rawId: unknown) {
   const clientName = text(contact?.full_name) || text(organization?.alias) || text(organization?.name) || parsed.fullName || inquiryTitleLabel(inquiry.title);
   const message = text(details.source_message_content) || text(inquiry.description);
   const clean = cleanInquiryMessage(message);
+  const web = webIntakeView(details);
   const budgetMin = details.preliminary_budget_min;
   const budgetMax = details.preliminary_budget_max;
   const budget = budgetMin != null && budgetMax != null && Number(budgetMin) !== Number(budgetMax)
@@ -220,6 +225,13 @@ export async function inquiryWorkspace(ctx: NativeContext, rawId: unknown) {
       guestsHint: details.guest_count == null && details.guest_count_text ? `Z wiadomości: ${details.guest_count_text} — wymaga ustalenia liczby do wyceny.` : '',
       scope: text(details.scope) || (details.event_type ? systemLabel(details.event_type, 'eventType') : ''),
       budget,
+      // Kreator na stronie WWW (u352): widełki asystenta, preferowany kontakt, obiekt, skąd przyszedł; inne eventy tego dnia.
+      webEstimate: webEstimateLine(web),
+      webEstimateDetails: webEstimateDetails(web),
+      contactPreference: web.contactPreference,
+      venue: web.venue,
+      origin: web.origin,
+      sameDay,
     },
     brief: briefOf(inquiry),
     offers: ((offersRes.data || []) as Row[]).map((offer) => ({
