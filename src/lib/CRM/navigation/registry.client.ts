@@ -60,6 +60,7 @@ export const NavigationIcons = {
   campaigns: Megaphone,
   social: Images,
   portfolio: Award,
+  articles: BookOpen,
   inquiries: Inbox,
   tasks: CheckSquare,
   employees: Users,

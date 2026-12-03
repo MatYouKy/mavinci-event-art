@@ -101,22 +101,24 @@ export function CarouselView({ sources, width, light = false }: { sources: Array
   );
 }
 
-function Avatar({ logoUrl }: { logoUrl: string | null }) {
+/** Zdjęcie profilowe konta (z Meta albo z ustawień marki — wypełnia koło) albo logo z szablonu (mieści się w kole). */
+function Avatar({ logoUrl, photoUrl }: { logoUrl: string | null; photoUrl?: string | null }) {
   return (
     <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#1c1f33] ring-2 ring-pink-500/60">
-      {logoUrl ? <img src={logoUrl} alt="" className="h-6 w-6 object-contain" /> : null}
+      {photoUrl ? <img src={photoUrl} alt="" className="h-full w-full object-cover" />
+        : logoUrl ? <img src={logoUrl} alt="" className="h-6 w-6 object-contain" /> : null}
     </span>
   );
 }
 
-export function InstagramFeedPreview({ source, slides = [], account, logoUrl, caption }: {
-  source: GraphicSource | null; slides?: Array<GraphicSource | null>; account: string; logoUrl: string | null; caption: string;
+export function InstagramFeedPreview({ source, slides = [], account, logoUrl, photoUrl, caption }: {
+  source: GraphicSource | null; slides?: Array<GraphicSource | null>; account: string; logoUrl: string | null; photoUrl?: string | null; caption: string;
 }) {
   const width = 340;
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="mx-auto overflow-hidden rounded-xl border border-white/10 bg-black text-white" style={{ width }}>
-      <div className="flex items-center gap-2 px-3 py-2"><Avatar logoUrl={logoUrl} /><span className="flex-1 text-sm font-semibold">{account}</span><MoreHorizontal className="h-4 w-4" /></div>
+      <div className="flex items-center gap-2 px-3 py-2"><Avatar logoUrl={logoUrl} photoUrl={photoUrl} /><span className="flex-1 text-sm font-semibold">{account}</span><MoreHorizontal className="h-4 w-4" /></div>
       {slides.length ? <CarouselView sources={[source, ...slides]} width={width} /> : <GraphicView source={source} width={width} />}
       <div className="flex items-center gap-4 px-3 py-2"><Heart className="h-5 w-5" /><MessageCircle className="h-5 w-5" /><Send className="h-5 w-5" /><span className="flex-1" /><Bookmark className="h-5 w-5" /></div>
       <div className="px-3 pb-3 text-[13px] leading-snug">
@@ -212,7 +214,7 @@ export function CanvasGridPreview({ tiles, grid }: { tiles: GraphicSource[]; gri
   );
 }
 
-export function StoryPreview({ source, account, logoUrl }: { source: GraphicSource | null; account: string; logoUrl: string | null }) {
+export function StoryPreview({ source, account, logoUrl, photoUrl }: { source: GraphicSource | null; account: string; logoUrl: string | null; photoUrl?: string | null }) {
   const width = 260;
   const height = Math.round((width * 16) / 9);
   return (
@@ -220,7 +222,7 @@ export function StoryPreview({ source, account, logoUrl }: { source: GraphicSour
       <GraphicView source={source} width={width} />
       <div className="absolute left-0 top-0 w-full p-2">
         <div className="mb-2 h-0.5 w-full rounded bg-white/40"><div className="h-full w-1/3 rounded bg-white" /></div>
-        <div className="flex items-center gap-2 text-xs text-white"><Avatar logoUrl={logoUrl} /><span className="font-semibold">{account}</span><span className="text-white/60">2 godz.</span></div>
+        <div className="flex items-center gap-2 text-xs text-white"><Avatar logoUrl={logoUrl} photoUrl={photoUrl} /><span className="font-semibold">{account}</span><span className="text-white/60">2 godz.</span></div>
       </div>
       <div className="absolute bottom-0 left-0 flex w-full items-center gap-2 p-2">
         <span className="flex-1 rounded-full border border-white/50 px-3 py-1.5 text-[11px] text-white/80">Wyślij wiadomość</span>
@@ -252,14 +254,16 @@ function FacebookPhotos({ sources, width }: { sources: Array<GraphicSource | nul
   );
 }
 
-export function FacebookPreview({ source, slides = [], account, logoUrl, caption }: {
-  source: GraphicSource | null; slides?: Array<GraphicSource | null>; account: string; logoUrl: string | null; caption: string;
+export function FacebookPreview({ source, slides = [], account, logoUrl, photoUrl, caption }: {
+  source: GraphicSource | null; slides?: Array<GraphicSource | null>; account: string; logoUrl: string | null; photoUrl?: string | null; caption: string;
 }) {
   const width = 360;
   return (
     <div className="mx-auto overflow-hidden rounded-xl border border-black/10 bg-white text-[#050505]" style={{ width }}>
       <div className="flex items-center gap-2 p-3">
-        <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#1c1f33]">{logoUrl && <img src={logoUrl} alt="" className="h-7 w-7 object-contain" />}</span>
+        <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#1c1f33]">
+          {photoUrl ? <img src={photoUrl} alt="" className="h-full w-full object-cover" /> : logoUrl && <img src={logoUrl} alt="" className="h-7 w-7 object-contain" />}
+        </span>
         <span className="flex-1"><span className="block text-sm font-semibold">{account}</span><span className="flex items-center gap-1 text-[11px] text-[#65676b]">Teraz · <Globe2 className="h-3 w-3" /></span></span>
         <MoreHorizontal className="h-5 w-5 text-[#65676b]" />
       </div>
@@ -302,7 +306,7 @@ export function LinkedInPreview({ source, slides = [], account, logoUrl, caption
   );
 }
 
-/** Nazwa konta w podglądach: z adresu Instagrama marki albo nazwa marki. */
+/** Nazwa konta w podglądach, gdy Meta nie podała prawdziwej: z nazwy marki (małe litery, bez spacji). */
 export function useAccountName(companyName: string) {
   return useMemo(() => companyName.toLowerCase().replace(/[^a-z0-9._]+/g, '') || 'marka', [companyName]);
 }

@@ -18,6 +18,7 @@ import {
   MessagesSquare,
   X,
   CircleDollarSign,
+  Images,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -411,6 +412,9 @@ export default function EventDetailsAction({
 
   const canEquipment =
     employee?.permissions?.includes('equipment_manage') || employee?.permissions?.includes('admin');
+  // Po realizacji: szkic do portfolio z danymi eventu (tytuł, data, miejsce, miasto) — realizacje zasilają strony miast.
+  const canPortfolio = ['completed', 'invoiced', 'settled'].includes(String(event.status))
+    && Boolean(employee?.permissions?.includes('website_edit') || employee?.permissions?.includes('admin'));
 
   const canOffers =
     employee?.permissions?.includes('offers_manage') || employee?.permissions?.includes('admin');
@@ -665,6 +669,15 @@ export default function EventDetailsAction({
               </button>
             )}
           </div>
+        )}
+
+        {canPortfolio && (
+          <button type="button" onClick={() => router.push(`/crm/marketing/portfolio?event=${event.id}`)}
+            className="flex w-full items-center gap-2 rounded-lg bg-[#d3bb73]/10 px-3 py-2 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20"
+            title="Szkic realizacji z tytułem, datą, miejscem i miastem eventu — do uzupełnienia zdjęciami i opisem">
+            <Images className="h-4 w-4" />
+            Dodaj realizację do portfolio
+          </button>
         )}
 
         {!isReadyForLive && agenda && (

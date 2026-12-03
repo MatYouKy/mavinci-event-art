@@ -1,9 +1,9 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, FlatList, Image, Linking, Modal, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { colors, spacing, borderRadius, typography } from '../theme';
 import { PORTFOLIO_LIMITS, PORTFOLIO_STATUS_LABELS, type PortfolioStatus } from '../lib/portfolioShared';
 import { portfolioErrorMessage, portfolioGet, portfolioPost, type PortfolioDetail, type PortfolioHome, type PortfolioListItem } from '../lib/portfolioApi';
@@ -60,6 +60,17 @@ export default function PortfolioScreen() {
     }
   }, []);
 
+  // Szkic z karty eventu („Dodaj realizację do portfolio”) — jeden raz na wydarzenie.
+  const route = useRoute<any>();
+  const fromEvent = useRef<string | null>(null);
+  const createRef = useRef<(body: { title?: string; eventId?: string }) => Promise<void>>();
+  useEffect(() => {
+    const eventId = route.params?.eventId as string | undefined;
+    if (!eventId || fromEvent.current === eventId || !createRef.current) return;
+    fromEvent.current = eventId;
+    void createRef.current({ eventId });
+  }, [route.params?.eventId]);
+
   // Po powrocie z karty realizacji — świeży stan listy (publikacja, zmiany).
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
@@ -84,6 +95,7 @@ export default function PortfolioScreen() {
       setBusy(null);
     }
   };
+  createRef.current = create;
 
   if (loading && !home) {
     return <View style={styles.center}><ActivityIndicator color={colors.primary.gold} size="large" /></View>;

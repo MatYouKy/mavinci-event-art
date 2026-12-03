@@ -696,7 +696,7 @@ const TechnicalOfferBrochure = ({
                   <p className="text-lg leading-relaxed text-[#e5e4e2]/80">
                     {renderEditableText(
                       'sound_desc',
-                      'Systemy line array premium od L-Acoustics, d&b audiotechnik, Meyer Sound. Mikrofony bezprzewodowe Shure Axient Digital i Sennheiser Digital 6000.',
+                      'System liniowy Meyer Sound LINA z subwooferami Meyer Sound. Mikrofony bezprzewodowe Shure i Sennheiser.',
                       'text-[#e5e4e2]/80 text-lg leading-relaxed',
                       true,
                     )}

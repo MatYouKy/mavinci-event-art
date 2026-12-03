@@ -25,6 +25,7 @@ import SocialPostScreen from '../screens/SocialPostScreen';
 import SocialQuickPostScreen from '../screens/SocialQuickPostScreen';
 import PortfolioScreen from '../screens/PortfolioScreen';
 import PortfolioItemScreen from '../screens/PortfolioItemScreen';
+import SeoIndexingScreen from '../screens/SeoIndexingScreen';
 import PresentationsScreen from '../screens/PresentationsScreen';
 import PresentationScreen from '../screens/PresentationScreen';
 import ShowcaseOfferScreen, { type ShowcaseOfferRouteParams } from '../screens/ShowcaseOfferScreen';
@@ -67,8 +68,12 @@ export type RootStackParamList = {
     companyId?: string | null; assetId?: string; assetThumb?: string | null; eventId?: string | null; eventName?: string | null;
   } | undefined;
   /** Marketing → Realizacje: portfolio strony (kopie robocze, SEO, publikacja). */
-  Portfolio: undefined;
+  /** `eventId` — szkic realizacji z karty eventu („Dodaj realizację do portfolio”). */
+  Portfolio: { eventId?: string } | undefined;
   PortfolioItem: { id: string };
+  /** Strona → „Zgłoszenia w Google”: lista stron do zgłoszenia na dziś, plan kolejnych dni, harmonogram (powiadomienie `/crm/page/seo`). */
+  /** `site` — domena strony marki (eventrulers.pl…; bez niej — mavinci.pl). */
+  SeoIndexing: { site?: string } | undefined;
   /** Strefa sprzedawcy → Prezentacje: działy i karty na spotkania z klientami (podgląd jak u klienta). */
   Presentations: undefined;
   Presentation: { id: string; title?: string };
@@ -310,6 +315,16 @@ export default function RootNavigator() {
                   options={{
                     headerShown: true,
                     title: 'Realizacja'.toLocaleUpperCase('pl-PL'),
+                    headerStyle: { backgroundColor: colors.background.secondary },
+                    headerTintColor: colors.text.primary,
+                  }}
+                />
+                <Stack.Screen
+                  name="SeoIndexing"
+                  component={SeoIndexingScreen}
+                  options={{
+                    headerShown: true,
+                    title: 'Zgłoszenia w Google'.toLocaleUpperCase('pl-PL'),
                     headerStyle: { backgroundColor: colors.background.secondary },
                     headerTintColor: colors.text.primary,
                   }}

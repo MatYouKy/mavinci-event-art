@@ -33,6 +33,7 @@ import {
   socialMetaAccount, syncSocialComments, syncSocialMentions,
   type SocialMetaAccount, type SocialMetaStatus,
 } from './socialMeta.server';
+import { brandAppearance, type SocialBrandAppearance } from './socialAppearance.server';
 
 /*
  * Posty social media: kalendarz (lista w zakresie dat + szkice bez terminu + czekające na akceptację), karta posta
@@ -497,6 +498,8 @@ export type SocialPostDetail = {
   /** Miejsca marki do lokalizacji posta; `placeSuggestion` — miejsce pasujące do lokalizacji eventu (post bez lokalizacji). */
   places: SocialPlace[];
   placeSuggestion: SocialPlace | null;
+  /** Prawdziwe dane kont marki do podglądów (Meta) i zdjęcie profilowe marki z ustawień. */
+  appearance: SocialBrandAppearance;
 };
 
 export type SocialPublicationDTO = {
@@ -695,7 +698,10 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
 
   // Siatka profilu: posty marki z CRM i — gdy Instagram jest połączony — prawdziwe ostatnie posty z profilu
   // (wtedy z CRM tylko jeszcze nieopublikowane: zatwierdzone, zaplanowane, publikowane).
-  const instagramGrid = metaAccount ? await instagramRecentMedia(metaAccount, companyId) : null;
+  const [instagramGrid, appearance] = await Promise.all([
+    metaAccount ? instagramRecentMedia(metaAccount, companyId) : Promise.resolve(null),
+    brandAppearance(companyId, metaAccount, settings.data as Row | null),
+  ]);
   const { data: gridRows } = await ctx.supabase.from('social_posts').select('id, status, scheduled_at, published_at')
     .eq('company_id', companyId).neq('id', id)
     .in('status', instagramGrid ? ['approved', 'scheduled', 'publishing'] : ['published', 'approved', 'scheduled', 'publishing'])
@@ -802,6 +808,7 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
     settings: settingsDTO(settings.data as Row | null),
     places,
     placeSuggestion: row.location_page_id ? null : suggestedPlace(places, event?.location),
+    appearance,
   };
 }
 

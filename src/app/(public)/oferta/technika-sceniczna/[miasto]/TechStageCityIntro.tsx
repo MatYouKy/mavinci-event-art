@@ -35,7 +35,7 @@ const PAGE_SLUG = 'technika-sceniczna';
 const DEFAULT_HEADING = 'Profesjonalna technika sceniczna {{prep}} {{locative}}';
 
 const DEFAULT_TEXT =
-  'Zapewniamy kompleksową obsługę techniczną wydarzeń {{prep}} {{locative}} i okolicach. Dostarczamy profesjonalne nagłośnienie koncertowe i konferencyjne, oświetlenie sceniczne i architekturalne, ekrany LED i multimedia, konstrukcje sceniczne oraz rigging. Nasz zespół certyfikowanych techników i inżynierów dźwięku zapewnia pełne wsparcie - od projektu technicznego i rideru, przez montaż i konfigurację, po realizację podczas wydarzenia i demontaż. Pracujemy na własnym sprzęcie renomowanych marek: L-Acoustics, d&b audiotechnik, MA Lighting, Robe, Clay Paky.';
+  'Zapewniamy kompleksową obsługę techniczną wydarzeń {{prep}} {{locative}} i okolicach. Dostarczamy profesjonalne nagłośnienie koncertowe i konferencyjne, oświetlenie sceniczne i architekturalne, ekrany LED i multimedia, konstrukcje sceniczne oraz rigging. Nasi realizatorzy zapewniają pełne wsparcie - od projektu technicznego i rideru, przez montaż i konfigurację, po realizację podczas wydarzenia i demontaż. Pracujemy na własnym sprzęcie, w tym na systemie liniowym Meyer Sound LINA.';
 
 export default function TechStageCityIntro({ cityCases, content, citySlug }: Props) {
   const { canEdit } = useWebsiteEdit();

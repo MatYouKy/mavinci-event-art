@@ -205,7 +205,7 @@ export default function SocialMediaWorkspace() {
               </select>
             )}
             <button type="button" className={secondaryButton} onClick={() => void load()} disabled={loading}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Odśwież</button>
-            {access?.approve && <button type="button" className={secondaryButton} onClick={() => setSettingsOpen(true)}><Settings2 className="h-4 w-4" />Szablony i AI</button>}
+            {access?.approve && <button type="button" className={secondaryButton} onClick={() => setSettingsOpen(true)}><Settings2 className="h-4 w-4" />Wygląd marki, szablony i AI</button>}
             {access?.approve && <button type="button" className={secondaryButton} onClick={() => setLayoutsOpen(true)}><LayoutTemplate className="h-4 w-4" />Układy grafik</button>}
             {access?.create && <button type="button" className={secondaryButton} onClick={() => void createCanvas()} title="Jedna duża grafika pocięta na kafelki siatki profilu albo slajdy panoramy"><Grid3x3 className="h-4 w-4" />Siatka / panorama</button>}
             {access?.create && <button type="button" className={primaryButton} onClick={() => void createPost()}><Plus className="h-4 w-4" />Nowy post</button>}

@@ -18,7 +18,7 @@ type Run = <T>(title: string, action: () => Promise<T>, success?: string) => Pro
  * Nowe miejsce: link albo numer ID strony na Facebooku (+ nazwa) — od razu zapisane na liście marki.
  */
 export default function SocialTagsCard({
-  tags, onChange, editable, channels, photoCount, places, placeSuggestion, companyId, run, onPlaces,
+  tags, onChange, editable, channels, photoCount, places, placeSuggestion, companyId, run, onPlaces, embedded = false,
 }: {
   tags: SocialPostTags;
   onChange: (tags: SocialPostTags) => void;
@@ -30,6 +30,8 @@ export default function SocialTagsCard({
   companyId: string;
   run: Run;
   onPlaces: (places: SocialPlace[]) => void;
+  /** Część większej karty (pod opisem posta) — bez własnej ramki i tła. */
+  embedded?: boolean;
 }) {
   const { showConfirm } = useDialog();
   const [adding, setAdding] = useState(false);
@@ -84,7 +86,7 @@ export default function SocialTagsCard({
   );
 
   return (
-    <section className="space-y-3 rounded-xl border border-[#d3bb73]/10 bg-[#1c1f33] p-4">
+    <section className={embedded ? 'space-y-3 border-t border-[#d3bb73]/10 pt-4' : 'space-y-3 rounded-xl border border-[#d3bb73]/10 bg-[#1c1f33] p-4'}>
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-medium">Oznaczenia</h3>
         <span className="truncate text-[11px] text-[#e5e4e2]/45">{socialTagsSummary(tags)}</span>

@@ -20,6 +20,7 @@ import CasinoCityIntro from './CasinoCityIntro';
 import CasinoCityProduct from './CasinoCityProduct';
 import CasinoCityPortfolio from './CasinoCityPortfolio';
 import CasinoCityPlanning from './CasinoCityPlanning';
+import { CITY_NOINDEX, cityIndexable } from '@/lib/SEO/cityIndexing.server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -29,9 +30,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const data = await getCasinoCityData(params.miasto);
   if (!data) return { title: 'Nie znaleziono strony | MAVINCI', robots: { index: false, follow: true } };
   const { metaTitle, description, keywords, canonicalUrl, ogImage } = data;
+  const indexable = await cityIndexable('kasyno', params.miasto);
   return {
     title: { absolute: metaTitle }, description, keywords,
     alternates: { canonical: canonicalUrl },
+    ...(indexable ? {} : { robots: CITY_NOINDEX }),
     openGraph: {
       type: 'website', locale: 'pl_PL', url: canonicalUrl,
       title: metaTitle, description, siteName: SITE.name,

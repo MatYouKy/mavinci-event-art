@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash, randomBytes } from 'node:crypto';
 import type { NativeContext } from '@/lib/native/auth';
 import { SITE } from '@/lib/SEO/site';
+import { regionSlug } from '@/lib/SEO/regions';
 import { employeeNames, fail, isObject, isUuid, sniffImageType, socialAccess, text, uuidOrNull, type Row } from '@/lib/social/socialCommon.server';
 import { assetImport } from '@/lib/social/socialAssets.server';
 import { createPost } from '@/lib/social/socialPosts.server';
@@ -157,8 +158,24 @@ const eventDTO = (row: Row | null | undefined) => {
     date: text(row.event_date) || null,
     location: venue ? [text(venue.name), text(venue.city)].filter(Boolean).join(', ') : text(row.location),
     category: isObject(row.category) ? text(row.category.name) || null : null,
+    /** Miasto miejsca wydarzenia (karta miejsca) — do „Miasta wydarzenia” realizacji. */
+    city: venue ? text(venue.city) || null : null,
   };
 };
+
+/**
+ * Miasto wydarzenia jako miasto ze stron ofert (`schema_org_places`): najpierw miasto z karty miejsca, potem nazwa miasta
+ * w adresie wydarzenia. Dzięki temu realizacja trafia na strony miasta i województwa (audyt SEO, u343).
+ */
+async function eventCitySlug(ctx: NativeContext, city: string | null, location: string) {
+  const { data } = await ctx.supabase.from('schema_org_places').select('locality, name').eq('is_global', true).eq('is_active', true);
+  const places = ((data || []) as Row[]).map((row) => ({ slug: text(row.locality), key: regionSlug(text(row.name)) })).filter((row) => row.slug && row.key);
+  const wanted = regionSlug(city || '');
+  const exact = wanted ? places.find((place) => place.key === wanted) : null;
+  if (exact) return exact.slug;
+  const words = ` ${regionSlug(location).replace(/[^a-z0-9-]+/g, ' ')} `;
+  return places.find((place) => words.includes(` ${place.key} `))?.slug || null;
+}
 
 /** Lista realizacji (kopie robocze + stan publikacji), kategorie i miasta do formularza. */
 export async function portfolioHome(ctx: NativeContext) {
@@ -281,6 +298,7 @@ export async function portfolioCreate(ctx: NativeContext, body: Row) {
     content.eventDate = event.date ? event.date.slice(0, 10) : null;
     content.location = event.location.slice(0, PORTFOLIO_LIMITS.location);
     content.category = (event.category || '').slice(0, PORTFOLIO_LIMITS.category);
+    content.eventCitySlug = await eventCitySlug(ctx, event.city, event.location);
   }
   const title = text(body.title).trim();
   if (title) content.title = title.slice(0, PORTFOLIO_LIMITS.title);

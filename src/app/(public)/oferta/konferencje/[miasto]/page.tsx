@@ -25,6 +25,7 @@ import { cookies } from 'next/headers';
 import { FAQSection } from '../sections/FAQ/FAQSection';
 import Stats from '@/components/Stats';
 import { loadCityCasesFromDb } from '@/lib/Pages/polishCityCases.server';
+import { CITY_NOINDEX, cityIndexable } from '@/lib/SEO/cityIndexing.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -69,7 +70,8 @@ export async function generateMetadata({ params }: { params: { miasto: string } 
   if (!data) return { title: 'Nie znaleziono strony | MAVINCI', robots: { index: false } };
   const { metaTitle: title, description, canonicalUrl: url } = data;
   const image = data.cityPageSeo?.og_image || data.image;
-  return { title: { absolute: title }, description, alternates: { canonical: url },
+  const indexable = await cityIndexable('konferencje', params.miasto);
+  return { title: { absolute: title }, description, alternates: { canonical: url }, ...(indexable ? {} : { robots: CITY_NOINDEX }),
     openGraph: { type: 'website', title, description, url, siteName: SITE.name, locale: 'pl_PL',
       images: [{ url: image, alt: data.title }] },
     twitter: { card: 'summary_large_image', title, description, images: [image] } };

@@ -17,7 +17,7 @@ import PageLayout from '@/components/Layout/PageLayout';
 import HomeExpertise from '@/components/HomeExpertise';
 import HomeQuestions from '@/components/HomeQuestions';
 import { SITE, ORGANIZATION_ID, WEBSITE_ID } from '@/lib/SEO/site';
-import { getPublicPageMetadata, publicSupabase } from '@/lib/SEO/publicData';
+import { getPublicGlobalConfig, getPublicPageMetadata, publicSupabase } from '@/lib/SEO/publicData';
 import { getPremiumConferenceCategories } from '@/lib/Pages/Home/getPremiumCategories';
 import { getHeroServices } from '@/lib/Pages/Home/getHeroServices';
 import { servicePages } from '@/lib/Pages/Services/servicePages';
@@ -35,11 +35,12 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 const getHomeMetadata = cache(async () => {
-  const metadata = await getPublicPageMetadata('home');
+  const [metadata, config] = await Promise.all([getPublicPageMetadata('home'), getPublicGlobalConfig()]);
   return {
     title: metadata?.title || SITE.title,
     description: metadata?.description || SITE.description,
-    image: metadata?.og_image || `${SITE.url}/logo-mavinci-crm.png`,
+    // Miniaturka linku: strona główna, potem domyślna strony (Social media → Wygląd marki), potem logo.
+    image: metadata?.og_image || config?.default_image || `${SITE.url}/logo-mavinci-crm.png`,
   };
 });
 

@@ -1273,6 +1273,8 @@ struct SocialPostDetail: Codable {
     /// Miejsca marki do lokalizacji posta i podpowiedź z miejsca eventu (u338; starszy serwer — brak).
     var places: [SocialPlace]?
     var placeSuggestion: SocialPlace?
+    /// Prawdziwe dane kont marki do podglądów (Meta) i zdjęcie profilowe marki z ustawień (u341; starszy serwer — brak).
+    var appearance: SocialBrandAppearance?
 
     func variant(_ format: SocialFormat) -> SocialVariant? { variants.first { $0.format == format } }
     var formatsWithPhoto: [SocialFormat] { variants.filter { $0.assetId != nil }.map(\.format) }

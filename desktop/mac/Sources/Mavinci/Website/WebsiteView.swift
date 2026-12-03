@@ -31,6 +31,7 @@ import Charts
                 case .marketing: MarketingWorkspaceView(store: store)
                 case .analytics: WebsiteAnalyticsView(store: store)
                 case .schema: WebsiteSchemaView(store: store)
+                case .seo: WebsiteSeoView(store: store)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

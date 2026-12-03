@@ -89,7 +89,7 @@ export default function EditableHeroSectionClient({
             src={initialImageUrl}
             width={100}
             height={100}
-            alt="Hero background"
+            alt={initialTitle ? `${initialTitle} — realizacja MAVINCI` : 'Realizacja MAVINCI — scena, światło i technika eventowa'}
             className="h-full w-full object-cover"
             style={{
               transform: `translate(${initialPosition.posX}%, ${initialPosition.posY}%) scale(${initialPosition.scale})`,

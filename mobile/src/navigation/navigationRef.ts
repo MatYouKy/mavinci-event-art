@@ -206,6 +206,12 @@ export function routeSalesUrl(url: string | null | undefined): boolean {
     return true;
   }
   if (/^\/crm\/(offers|invoices|settings|salespeople)(\/|\?|$)/i.test(url)) { openInCrmWeb(url); return true; }
+  // SEO i indeksowanie (lista stron do zgłoszenia w Google na dziś) — ekran „Zgłoszenia w Google”.
+  if (/^\/crm\/page\/seo(\/|\?|$)/i.test(url)) {
+    const site = url.match(/[?&]site=([a-z0-9.-]+)/i)?.[1]?.toLowerCase();
+    if (navigationRef.isReady()) navigationRef.navigate('SeoIndexing', site && site !== 'mavinci.pl' ? { site } : { site: '' });
+    return true;
+  }
   if (/^\/crm\/marketing\/social(\/|\?|$)/i.test(url)) {
     // Akceptacja, plan, publikacja, komentarze i raport tygodniowy — w aplikacji (karta posta albo ekran Social media).
     const post = url.match(new RegExp(`[?&]post=(${UUID})`, 'i'));

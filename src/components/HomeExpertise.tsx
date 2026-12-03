@@ -2,20 +2,15 @@ import Link from 'next/link';
 import { ArrowRight, ArrowUpRight, Volume2, MonitorPlay, Radio, MapPin, Plus } from 'lucide-react';
 import HomeExpertiseMotion from './HomeExpertiseMotion';
 import styles from './HomeExpertise.module.css';
+import { REGION_HUBS } from '@/lib/SEO/regions';
 
 const services = [
   { href: '/uslugi/systemy-line-array-meyer-sound-lina', icon: Volume2, label: 'Dźwięk',
     title: 'Meyer Sound LINA', text: 'Własne nagłośnienie i realizatorzy, którzy dobierają system do Twojego wydarzenia.' },
-  { href: '/uslugi/ekrany-led-do-konferencji-i-gall', icon: MonitorPlay, label: 'Obraz',
+  { href: '/uslugi/ekrany-led-do-konferencji-i-gal', icon: MonitorPlay, label: 'Obraz',
     title: 'LED i multimedia', text: 'Prezentacje, oprawa sceny i realizacja wizji. Obraz spójny z programem.' },
   { href: '/oferta/streaming', icon: Radio, label: 'Transmisja',
     title: 'Streaming na żywo', text: 'Realizacja wielokamerowa, dźwięk i nagrania dla uczestników online.' },
-];
-
-const cities = [
-  ['olsztyn', 'Olsztyn'], ['ostroda', 'Ostróda'], ['ilawa', 'Iława'], ['elblag', 'Elbląg'],
-  ['mragowo', 'Mrągowo'], ['mikolajki', 'Mikołajki'], ['gizycko', 'Giżycko'],
-  ['elk', 'Ełk'], ['ketrzyn', 'Kętrzyn'], ['szczytno', 'Szczytno'],
 ];
 
 /** Sized files are generated in advance: no full-resolution downloads or resize service. */
@@ -102,12 +97,17 @@ export default function HomeExpertise() {
         <div className={styles.region} data-expertise-reveal>
           <div className={styles.regionIntro}>
             <MapPin size={19} aria-hidden="true" />
-            <p>Warmia i Mazury oraz cała Polska.<span>Biuro i magazyn: ul. Towarowa 20B, Olsztyn.</span></p>
+            <p>Olsztyn, Warmia i Mazury oraz cała Polska.<span>Biuro i magazyn: ul. Towarowa 20B, Olsztyn.</span></p>
           </div>
           <details className={styles.cities}>
-            <summary>Obsługa konferencji w regionie <Plus size={18} aria-hidden="true" /></summary>
-            <nav aria-label="Obsługa konferencji na Warmii i Mazurach" className={styles.cityLinks}>
-              {cities.map(([slug, name]) => <Link key={slug} href={`/oferta/konferencje/${slug}`} prefetch={false}>{name}</Link>)}
+            <summary>Obsługa konferencji w regionie i w Polsce <Plus size={18} aria-hidden="true" /></summary>
+            {/* Huby województw (/obszar-dzialania/…) i główne miasta — lokalnie Warmia i Mazury, z dojazdem Pomorze, Mazowsze, Kujawy. */}
+            {REGION_HUBS.map((hub) => <nav key={hub.slug} aria-label={`Obsługa konferencji — ${hub.name}`} className={styles.cityLinks}>
+              <Link href={`/obszar-dzialania/${hub.slug}`} prefetch={false}><strong>{hub.name}</strong></Link>
+              {hub.featured.map(([slug, name]) => <Link key={slug} href={`/oferta/konferencje/${slug}`} prefetch={false}>{name}</Link>)}
+            </nav>)}
+            <nav aria-label="Obszar działania" className={styles.cityLinks}>
+              <Link href="/obszar-dzialania" prefetch={false}><strong>Cały obszar działania</strong></Link>
             </nav>
           </details>
         </div>

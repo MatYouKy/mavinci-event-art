@@ -151,7 +151,7 @@ export default function Hero({ initialHeroImage = null }: { initialHeroImage?: S
           <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-light text-white mb-6 md:mb-8 leading-tight">
             Agencja eventowa w Olsztynie
             <br />
-            <span className="text-[#d3bb73]">Eventy i własna technika</span>
+            <span className="text-[#d3bb73]">Eventy i własna technika w całej Polsce</span>
           </h1>
 
           <p className="text-base sm:text-lg md:text-xl text-white/80 font-light mb-8 md:mb-12 max-w-2xl leading-relaxed">
@@ -162,6 +162,7 @@ export default function Hero({ initialHeroImage = null }: { initialHeroImage?: S
             <Link href="/oferta" className="underline underline-offset-4 hover:text-white">Organizacja eventów firmowych</Link>
             <Link href="/oferta/technika-sceniczna/olsztyn" className="underline underline-offset-4 hover:text-white">Technika i nagłośnienie w Olsztynie</Link>
             <Link href="/oferta/konferencje/olsztyn" className="underline underline-offset-4 hover:text-white">Obsługa konferencji w Olsztynie</Link>
+            <Link href="/obszar-dzialania" className="underline underline-offset-4 hover:text-white">Eventy w całej Polsce</Link>
           </nav>
 
           <div className="flex flex-col sm:flex-row gap-4" role="group" aria-label="Akcje główne">

@@ -694,3 +694,28 @@ export async function updateExternalCampaignStatus(
     .eq('external_campaign_id', campaign.external_campaign_id);
   if (error) throw error;
 }
+
+/**
+ * Token i właściwość Google Search Console marki (Strona → „SEO i indeksowanie”: stan indeksu adresów, URL Inspection API).
+ * Odświeża token jak synchronizacja; błąd — opis do pokazania zamiast wyjątku.
+ */
+export async function googleSearchConsoleAccess(companyId: string): Promise<{ accessToken: string; siteUrl: string; canWrite: boolean } | { error: string }> {
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin.from('marketing_integrations')
+    .select('id, company_id, provider, settings, credentials_encrypted, status, last_error, scopes')
+    .eq('company_id', companyId).eq('provider', 'google').maybeSingle();
+  if (error || !data || !data.credentials_encrypted) return { error: 'Google nie jest połączony z marką — połącz konto w ustawieniach marketingu.' };
+  const siteUrl = String((data.settings as Record<string, any> | null)?.search_console_site_url || '').trim();
+  if (!siteUrl) return { error: 'Wybierz właściwość Search Console w ustawieniach integracji Google.' };
+  try {
+    const credentials = await refreshGoogleCredentials(data as IntegrationRow,
+      decryptMarketingCredentials<GoogleCredentials>(String(data.credentials_encrypted)));
+    if (!credentials.access_token) return { error: 'Autoryzacja Google wygasła — kliknij „Odśwież dostęp” w ustawieniach integracji Google.' };
+    // Wysyłanie mapy strony wymaga pełnego zakresu `webmasters` (połączenia sprzed u346 mają tylko odczyt).
+    const scopes = Array.isArray(data.scopes) ? (data.scopes as unknown[]).map(String) : [];
+    return { accessToken: credentials.access_token, siteUrl, canWrite: scopes.includes('https://www.googleapis.com/auth/webmasters') };
+  } catch (cause) {
+    return { error: cause instanceof Error && cause.message ? cause.message : 'Autoryzacja Google wygasła — połącz konto ponownie.' };
+  }
+}
+

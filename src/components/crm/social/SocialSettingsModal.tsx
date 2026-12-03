@@ -11,6 +11,7 @@ import {
 } from '@/lib/social/socialShared';
 import { socialGet, socialPost, type SocialBrandbook, type SocialSettings, type SocialTemplate } from './socialApi';
 import { errorMessage, inputClass, primaryButton, secondaryButton } from './socialUi';
+import SocialAppearanceSection from './SocialAppearanceSection';
 
 /*
  * Ustawienia social media marki (akceptujący): opisy AI (zgoda na przekazanie treści realizacji bez danych osobowych),
@@ -92,9 +93,11 @@ export default function SocialSettingsModal({ companyId, settings, templates: in
   );
 
   return (
-    <Modal open onClose={onClose} title="Social media — szablony i AI" scrollBody>
+    <Modal open onClose={onClose} title="Social media — wygląd marki, szablony i AI" scrollBody>
       <div className="space-y-6">
-        <section className="space-y-3">
+        <SocialAppearanceSection companyId={companyId} />
+
+        <section className="space-y-3 border-t border-[#d3bb73]/10 pt-5">
           <h3 className="flex items-center gap-2 text-lg font-light"><Sparkles className="h-4 w-4 text-[#d3bb73]" />Opisy AI i hashtagi</h3>
           <label className="flex items-start gap-3 rounded-lg bg-[#0f1119] p-3 text-sm">
             <input type="checkbox" checked={ai} onChange={(e) => setAi(e.target.checked)} className="mt-1" />

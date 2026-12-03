@@ -75,6 +75,8 @@ import Network
     let social = SocialStore()
     /// Realizacje (`/crm/marketing/portfolio`) — portfolio strony: kopie robocze, zdjęcia, SEO i publikacja; kopia na dysku.
     let portfolio = PortfolioStore()
+    /// Poradniki (`/crm/marketing/poradniki`) — artykuły na stronę mavinci.pl/poradniki.
+    let articles = ArticlesStore()
     /// Prezentacje (`/crm/presentations`, Strefa sprzedawcy) — działy i karty na spotkania z klientami; kopia na dysku.
     let showcase = ShowcaseStore()
     /// Materiały (dział Dysku) — baza plików firmy: foldery marek, wysyłka z Findera, kosz; kopia drzewa i miniatur na dysku.
@@ -213,6 +215,7 @@ import Network
         mailCampaigns.workspace = self
         social.workspace = self
         portfolio.workspace = self
+        articles.workspace = self
         showcase.workspace = self
         materials.workspace = self
         drive.workspace = self
@@ -598,7 +601,7 @@ import Network
         verifiedConnection = false; offline = false; syncing = false; acting = false; editing = false; refreshQueued = false
         moduleErrors = [:]; compatibilityMode = false; notice = nil; snack = nil; pending = nil
         if forget { native.clear() } else { native.close() }
-        messages.reset(); meetings.reset(); inquiries.reset(); companyTasks.reset(); myTasks.reset(); contacts.reset(); team.reset(); warehouse.reset(); contracts.reset(); products.reset(); offers.reset(); events.reset(); eventCards.reset(); sellers.reset(); chat.reset(); appleCalendar.reset(); fleet.reset(); clientRentals.reset(); purchases.reset(); timeTracking.reset(); databases.reset(); locations.reset(); website.reset(); mailCampaigns.reset(); social.reset(); portfolio.reset(); showcase.reset(); materials.reset(); drive.reset(); finance.reset()
+        messages.reset(); meetings.reset(); inquiries.reset(); companyTasks.reset(); myTasks.reset(); contacts.reset(); team.reset(); warehouse.reset(); contracts.reset(); products.reset(); offers.reset(); events.reset(); eventCards.reset(); sellers.reset(); chat.reset(); appleCalendar.reset(); fleet.reset(); clientRentals.reset(); purchases.reset(); timeTracking.reset(); databases.reset(); locations.reset(); website.reset(); mailCampaigns.reset(); social.reset(); portfolio.reset(); articles.reset(); showcase.reset(); materials.reset(); drive.reset(); finance.reset()
         navigation = []; dashboard = nil; dashboardLoadedAt = nil; dashboardError = nil
         scheduleRows = nil; scheduleFailed = false
         if forget, let cacheNamespace { for name in ["dashboard", "schedule"] { try? SealedFile<Data>(namespace: "\(name)-\(cacheNamespace)").clear() } }

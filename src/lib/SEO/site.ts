@@ -14,8 +14,8 @@ export const SITE = {
   },
   registeredOffice: { street: 'ul. Marcina Kasprzaka 15/66', postalCode: '10-057', city: 'Olsztyn' },
   facebook: 'https://www.facebook.com/Mavincieventart',
-  title: 'Agencja eventowa Olsztyn – eventy i technika | MAVINCI',
-  description: 'MAVINCI w Olsztynie: organizacja imprez firmowych, integracji i konferencji. Własne nagłośnienie, oświetlenie i ekrany LED. Zapytaj o obsługę swojego wydarzenia.',
+  title: 'Agencja eventowa Olsztyn – eventy i technika w całej Polsce | MAVINCI',
+  description: 'MAVINCI z Olsztyna: imprezy firmowe, integracje i konferencje na Warmii i Mazurach oraz w całej Polsce. Własne nagłośnienie Meyer Sound, światło i ekrany LED.',
 } as const;
 
 export const ORGANIZATION_ID = `${SITE.url}/#organization`;
@@ -59,8 +59,12 @@ export function buildSiteGraph(config?: Record<string, any> | null) {
         geo: { '@type': 'GeoCoordinates', latitude: SITE.office.latitude, longitude: SITE.office.longitude },
         hasMap: SITE.office.mapsUrl,
         branchOf: { '@id': ORGANIZATION_ID },
+        // Lokalnie Olsztyn i Warmia z Mazurami, z dojazdem — Pomorze, Mazowsze, Kujawy i cała Polska (bez oddziałów).
         areaServed: [{ '@type': 'City', name: 'Olsztyn' },
           { '@type': 'AdministrativeArea', name: 'województwo warmińsko-mazurskie' },
+          { '@type': 'AdministrativeArea', name: 'województwo pomorskie' },
+          { '@type': 'AdministrativeArea', name: 'województwo mazowieckie' },
+          { '@type': 'AdministrativeArea', name: 'województwo kujawsko-pomorskie' },
           { '@type': 'Country', name: 'Polska' }] },
       { '@type': 'WebSite', '@id': WEBSITE_ID, url: SITE.url, name: SITE.name,
         alternateName: 'MAVINCI', inLanguage: 'pl-PL', publisher: { '@id': ORGANIZATION_ID } },

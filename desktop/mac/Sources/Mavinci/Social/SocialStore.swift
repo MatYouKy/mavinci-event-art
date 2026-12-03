@@ -929,6 +929,15 @@ struct SocialLibraryFilter: Equatable {
         replacePlaces(companyID: companyID, reply.places)
     }
 
+    /// Wygląd marki po zmianie w ustawieniach — w zapamiętanych kartach postów marki (podglądy bez przeładowania).
+    func applyAppearance(_ appearance: SocialBrandAppearance, companyID: String) {
+        for (id, cached) in details where cached.post.companyId == companyID {
+            var next = cached
+            next.appearance = appearance
+            details[id] = next
+        }
+    }
+
     private func replacePlaces(companyID: String, _ places: [SocialPlace]) {
         for (id, cached) in details where cached.post.companyId == companyID {
             var next = cached

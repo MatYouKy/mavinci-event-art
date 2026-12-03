@@ -1808,3 +1808,43 @@ Zasady w bazie (migracja `20261203100000_event_steps_relay.sql`, opis: `docs/mob
 - **Ustawienia → „Powiadomienia”** (osoby z dostępem do social media): posty (akceptacja i publikacja), komentarze, oznaczenia i współpraca — wyłączenie dotyczy tylko zalogowanej osoby, także w CRM i w telefonie.
 - Zgoda klienta na zdjęcie jest tylko informacją — nie blokuje akceptacji ani publikacji.
 - Serwer: `op=places`, `placeSave`, `placeDelete`, `notificationPreferences`; publikacja z `location_id`, `collaborators` i `user_tags` (Instagram) oraz `place` (Facebook).
+
+## Aktualizacja — Wiadomości: odpowiedź i przekazanie jak w Thunderbirdzie (u339)
+
+- Jeden edytor: treść, stopka skrzynki i pod nią cytowana albo przekazywana wiadomość (do skrócenia i poprawek; formatowanie działa także w cytacie). Cytat z serwera (`op=quote`), do wysyłki idzie wersja z edytora (`quotedHtml`).
+- Pola nadawcy, adresów i tematu zawsze widoczne w całości; treść zajmuje resztę okna.
+- Brakujące pola — czerwona ramka i podpowiedź przy polu (nadawca, „Do”, temat, treść, termin wysyłki); przekazanie bez własnej treści jest dozwolone.
+
+## Aktualizacja — Social media: „Oznaczenia” pod opisem posta (u340)
+
+- Sekcja „Oznaczenia” (lokalizacja, współtwórcy, konta na zdjęciach i w relacji) jest w kolumnie grafiki zaraz pod opisem i hashtagami — przed asystentem opisu, żeby nie umknęła przy przygotowaniu posta (wcześniej w kolumnie ustawień).
+
+## Aktualizacja — Social media: wygląd marki (u341)
+
+- „Wygląd marki, szablony i AI” → „Wygląd marki” (`Social/SocialAppearance.swift`): konta z Meta (nazwa, zdjęcie, „Odśwież z Meta”), zdjęcie profilowe marki (wybór pliku → kadr 1080×1080 na serwerze; „Ustaw na Facebooku” z potwierdzeniem; „Użyj też jako ikony strony”), link do strony www (tytuł, opis, miniaturka 1200×630, ikona) z podglądem jak po wklejeniu na Facebooku.
+- Podglądy postów: prawdziwa nazwa i zdjęcie profilowe kont z Meta (potem zdjęcie marki z ustawień, potem logo szablonu).
+
+## Aktualizacja — Event → „Dodaj realizację do portfolio” (u343)
+
+- W „Akcjach” zrealizowanego eventu (Zrealizowany / Zafakturowany / Rozliczony, uprawnienie do strony www): szkic realizacji z tytułem, datą, miejscem i miastem eventu — otwiera Realizacje.
+
+## Aktualizacja — Marketing → Poradniki (u344)
+
+- Nowa sekcja „Poradniki” (`Articles/`): lista artykułów strony mavinci.pl/poradniki, edytor (tytuł, adres, wstęp, treść w Markdownie z podglądem, okładka 1200×630, miasta powiązane), „Szkic z AI”, publikacja, wycofanie i usunięcie z potwierdzeniem.
+
+## Aktualizacja — Strona → „SEO i indeksowanie” (u345)
+
+- Nowa zakładka Strony: lista kontrolna SEO i adresy z map strony do zgłoszenia w Google Search Console — „Otwórz w Search Console” (kopiuje adres i otwiera „Sprawdź adres URL”), „Zgłoszona” / „Cofnij zgłoszenie”, licznik dziennych zgłoszeń, a przy połączonym Google — „Sprawdź w Google” (stan indeksu).
+
+## Aktualizacja — SEO i indeksowanie → „Harmonogram zgłoszeń do Google” (u349)
+
+- Na górze zakładki „SEO i indeksowanie” (`Website/WebsiteSeoScheduleView.swift`): ustawienia harmonogramu (codziennie o godzinie 8–14, 1–12 stron, „Powiadamiaj mnie”), lista stron na dziś od najważniejszych dla ruchu z postępem i „Zgłoś w Google”, „Przygotuj listę na dziś teraz” (w tle — stan co 5 s), plan na 7 kolejnych dni i „Wymagają poprawki”. Powiadomienie o liście (`/crm/page/seo`) otwiera Stronę → SEO i indeksowanie.
+
+## Aktualizacja — SEO i indeksowanie: strony marek (u350)
+
+- Nad sekcjami zakładki „SEO i indeksowanie” wybór strony marki (mavinci.pl, eventrulers.pl, nastrojowo-event.pl… — z „Moje firmy”, `WebsiteStore.seoSite`); harmonogram, lista dnia, adresy, mapa strony i analiza AI dotyczą wybranej domeny. Powiadomienie o liście z `?site=` otwiera właściwą stronę.
+
+## Aktualizacja — SEO i indeksowanie: zakończenie, błędy, dziennik (u351)
+
+- Sekcja harmonogramu (`WebsiteSeoScheduleView.swift`): podsumowanie (w indeksie, czeka na Google, do zgłoszenia, błędy), baner „Wszystkie strony zgłoszone” / „Indeksowanie zakończone”, „Błędy i problemy” z opisem, co się stało, datą i „Sprawdź w Google”, dziennik harmonogramu (zgłoszenia, strony w indeksie, błędy i ich ustąpienie, nieudane listy, fazy).
+

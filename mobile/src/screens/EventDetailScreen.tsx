@@ -1,4 +1,4 @@
-import { openInCrmWeb } from '../navigation/navigationRef';
+import { navigationRef, openInCrmWeb } from '../navigation/navigationRef';
 import { isEventOrganizer, showEventInvitation } from '../lib/eventInvitation';
 import RealizationActions from '../components/Events/RealizationActions';
 import { useOperationalStages } from '../hooks/useOperationalStages';
@@ -1261,6 +1261,15 @@ function StandardEventDetailScreen({ eventId, onBack, initialTab, canPrintCard }
         </View>
       </View>
 
+      {/* Po realizacji: szkic do portfolio z danymi eventu — realizacje zasilają strony miast na mavinci.pl. */}
+      {['completed', 'invoiced', 'settled'].includes(String(event.status)) && (isAdmin(employee) || hasPermission(employee, 'website_edit')) && (
+        <TouchableOpacity style={styles.portfolioLink} accessibilityRole="button"
+          onPress={() => navigationRef.navigate('Portfolio', { eventId })}>
+          <Feather name="image" size={15} color={colors.primary.gold} />
+          <Text style={styles.portfolioLinkText}>Dodaj realizację do portfolio</Text>
+        </TouchableOpacity>
+      )}
+
       <EventRenameSheet
         visible={renaming}
         eventId={eventId}
@@ -1554,6 +1563,8 @@ const styles = StyleSheet.create({
   headerCategory: { fontSize: 11, color: colors.text.secondary },
   headerStatus: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   headerStatusText: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
+  portfolioLink: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 44, paddingHorizontal: 16 },
+  portfolioLinkText: { color: colors.primary.gold, fontSize: 13, fontWeight: '600' },
 
   // Tabs
   tabBar: {

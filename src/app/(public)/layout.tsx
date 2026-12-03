@@ -16,25 +16,32 @@ import { IEmployee } from '@/app/(crm)/crm/employees/type';
 import { cookies } from 'next/headers';
 import BrandThemeProvider from '@/components/BrandThemeProvider';
 
-export const metadata: Metadata = {
-  metadataBase: new URL(SITE.url),
-  // Existing CMS page titles already contain the brand.
-  title: { default: SITE.title, template: '%s' },
-  description: SITE.description,
-  authors: [{ name: SITE.name }], creator: SITE.name, publisher: SITE.name,
-  robots: { index: true, follow: true, googleBot: {
-    index: true, follow: true, 'max-video-preview': -1,
-    'max-image-preview': 'large', 'max-snippet': -1,
-  } },
-  openGraph: { type: 'website', locale: 'pl_PL', siteName: SITE.name,
-    title: SITE.title, description: SITE.description,
-    images: [{ url: '/logo-mavinci-crm.png', alt: SITE.name }] },
-  twitter: { card: 'summary_large_image', title: SITE.title,
-    description: SITE.description, images: ['/logo-mavinci-crm.png'] },
-  verification: { google: process.env.GOOGLE_SITE_VERIFICATION || 'qIraUGTmchH_bL3HeOYo_16-6U7R1os1yMel7' },
-  icons: { icon: [{ url: '/signature.png', type: 'image/png' }],
-    shortcut: '/signature.png', apple: '/signature.png' },
-};
+/** Ikona strony i domyślna miniaturka linku z ustawień (Social media → Ustawienia → Wygląd marki), inaczej pliki strony. */
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await getPublicGlobalConfig();
+  const https = (value: unknown) => (typeof value === 'string' && /^https:\/\/\S+$/.test(value) ? value : null);
+  const icon = https(config?.favicon_url) || '/signature.png';
+  const shareImage = https(config?.default_image) || '/logo-mavinci-crm.png';
+  return {
+    metadataBase: new URL(SITE.url),
+    // Existing CMS page titles already contain the brand.
+    title: { default: SITE.title, template: '%s' },
+    description: SITE.description,
+    authors: [{ name: SITE.name }], creator: SITE.name, publisher: SITE.name,
+    robots: { index: true, follow: true, googleBot: {
+      index: true, follow: true, 'max-video-preview': -1,
+      'max-image-preview': 'large', 'max-snippet': -1,
+    } },
+    openGraph: { type: 'website', locale: 'pl_PL', siteName: SITE.name,
+      title: SITE.title, description: SITE.description,
+      images: [{ url: shareImage, alt: SITE.name }] },
+    twitter: { card: 'summary_large_image', title: SITE.title,
+      description: SITE.description, images: [shareImage] },
+    verification: { google: process.env.GOOGLE_SITE_VERIFICATION || 'qIraUGTmchH_bL3HeOYo_16-6U7R1os1yMel7' },
+    icons: { icon: [{ url: icon, type: 'image/png' }],
+      shortcut: icon, apple: icon },
+  };
+}
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 

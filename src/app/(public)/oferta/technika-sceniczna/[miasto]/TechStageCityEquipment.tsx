@@ -10,45 +10,42 @@ type Props = {
   content: any;
 };
 
+// Domyślna lista (bez treści z bazy) — tylko sprzęt z magazynu MAVINCI; nagłośnienie główne: Meyer Sound.
 const defaultEquipment = [
   {
     category: 'Nagłośnienie',
     items: [
-      'L-Acoustics KARA II / A15 (systemy liniowe)',
-      'd&b audiotechnik Y-Series / V-Series',
-      'JBL VTX A12 / V25',
-      'Subwoofery SB28 / KS28',
-      'Monitory sceniczne d&b M4 / Shure PSM1000',
+      'Meyer Sound LINA (system liniowy)',
+      'Subwoofery Meyer Sound',
+      'Mikrofony bezprzewodowe Shure i Sennheiser',
+      'Odsłuchy sceniczne i nagłośnienie konferencyjne',
+      'Realizator dźwięku na miejscu',
     ],
   },
   {
     category: 'Oświetlenie',
     items: [
-      'Robe BMFL Spot / WashBeam',
-      'Clay Paky Sharpy Plus / Scenius',
-      'Martin ERA 800 / MAC Quantum Profile',
-      'ETC Source Four LED Series 3',
-      'Astera Titan Tube / AX1 (bezprzewodowe LED)',
+      'Głowy ruchome (spot, wash, beam)',
+      'Oświetlenie dekoracyjne i architektoniczne LED',
+      'Sterowanie ChamSys',
+      'Efekty sceniczne dobierane do wydarzenia',
     ],
   },
   {
     category: 'Multimedia i wyświetlanie',
     items: [
-      'Ściany LED P1.9 / P2.6 / P3.9 / P5.9',
-      'Projektory laserowe Panasonic 20 000+ lm',
-      'Serwery medialne Disguise / Resolume',
-      'Splinery, matrice HDMI/SDI, konwertery',
-      'Kamery PTZ i systemy IMAG',
+      'Ekrany LED wewnętrzne i zewnętrzne',
+      'Totemy i telewizory',
+      'Kamery i streaming',
+      'Obsługa prezentacji i multimediów',
     ],
   },
   {
     category: 'Scena i konstrukcje',
     items: [
-      'Sceny mobilne Stageco / Prolyte',
-      'Podesty sceniczne 1x1m / 2x1m',
-      'Kratownice aluminiowe 290mm / 400mm',
-      'Motory łańcuchowe CM Lodestar 0.5-2t',
-      'Ground support do 12m wysokości',
+      'Podesty sceniczne Alustage',
+      'Konstrukcje aluminiowe (kratownice)',
+      'Montaż i demontaż przez naszą ekipę',
     ],
   },
 ];

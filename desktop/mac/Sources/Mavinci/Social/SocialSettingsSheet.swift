@@ -1,6 +1,7 @@
 import SwiftUI
 
-// MARK: Social media → „Szablony i AI” (akceptujący) — 1:1 z CRM (`SocialSettingsModal`): opisy AI (zgoda na przekazanie treści
+// MARK: Social media → „Wygląd marki, szablony i AI” (akceptujący) — 1:1 z CRM (`SocialSettingsModal`): wygląd marki
+// (`SocialAppearance.swift` — konta z Meta, zdjęcie profilowe, link do strony www), opisy AI (zgoda na przekazanie treści
 // realizacji bez danych osobowych), analiza AI raportu tygodniowego (zgoda na zagregowane wyniki), stałe hashtagi i styl opisów
 // oraz szablony grafik — wyłącznie logo, fonty i kolory z księgi znaku marki — z domyślnym stylem grafik nowych postów.
 
@@ -28,12 +29,14 @@ import SwiftUI
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Social media — szablony i AI").font(.title2.weight(.light))
+                Text("Social media — wygląd marki, szablony i AI").font(.title2.weight(.light))
                 Spacer()
                 Button("Zamknij") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    SocialAppearanceSection(store: store)
+                    Divider()
                     aiSection
                     Divider()
                     templateSection
@@ -42,7 +45,7 @@ import SwiftUI
             }
         }
         .padding(20)
-        .frame(width: 760, height: 760)
+        .frame(width: 820, height: 820)
         .task {
             if let home = store.home {
                 ai = home.settings.aiCaptionsEnabled

@@ -18,6 +18,12 @@ const LABELS: Record<string, string> = {
   portfolio: 'Portfolio',
   uslugi: 'Usługi',
   'dla-agencji-i-hoteli': 'Dla agencji i hoteli',
+  'obszar-dzialania': 'Obszar działania',
+  'agencja-eventowa': 'Agencja eventowa',
+  lokalizacje: 'Lokalizacje',
+  poradniki: 'Poradniki',
+  'warminsko-mazurskie': 'Warmińsko-mazurskie', pomorskie: 'Pomorskie', mazowieckie: 'Mazowieckie',
+  'kujawsko-pomorskie': 'Kujawsko-pomorskie',
   olsztyn: 'Olsztyn', ostroda: 'Ostróda', ilawa: 'Iława', gizycko: 'Giżycko',
   elk: 'Ełk', ketrzyn: 'Kętrzyn', mragowo: 'Mrągowo', mikolajki: 'Mikołajki',
   elblag: 'Elbląg', szczytno: 'Szczytno',
@@ -27,6 +33,11 @@ const LABELS: Record<string, string> = {
   lomza: 'Łomża', plock: 'Płock', ostroleka: 'Ostrołęka', lochow: 'Łochów',
   serock: 'Serock', warszawa: 'Warszawa', krakow: 'Kraków', wroclaw: 'Wrocław',
   poznan: 'Poznań', lodz: 'Łódź', rzeszow: 'Rzeszów', katowice: 'Katowice',
+  warchaly: 'Warchały', ciechanow: 'Ciechanów', mlawa: 'Mława', nidzica: 'Nidzica', jachranka: 'Jachranka',
+  // Strony marek (harmonogram zgłoszeń SEO): Event Rulers, Nastrojowo.
+  'o-mnie': 'O mnie', wypozyczalnia: 'Wypożyczalnia', swiatlo: 'Światło', 'balonowe-tlo': 'Balonowe tło',
+  'warsztaty-i-szkolenia': 'Warsztaty i szkolenia', 'dobry-poczatek': 'Dobry początek', 'polityka-prywatnosci': 'Polityka prywatności',
+  studniowka: 'Studniówka', 'dj-na-wesele': 'DJ na wesele', 'imprezy-okolicznosciowe': 'Imprezy okolicznościowe',
 };
 
 function startCaseFromSlug(slug: string) {
@@ -36,6 +47,12 @@ function startCaseFromSlug(slug: string) {
     .filter(Boolean)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+}
+
+/** Nazwa części adresu (miasto, oferta, sekcja) — okruszki i harmonogram zgłoszeń SEO (`indexPriority.ts`); bez znanej nazwy —
+ * `fallback` albo wielkie litery słów sluga. */
+export function pathLabel(part: string, fallback: (slug: string) => string = startCaseFromSlug) {
+  return LABELS[part] || fallback(part);
 }
 
 export function buildBreadcrumbList(pathname?: string, labels: Record<string, string> = {}) {

@@ -66,6 +66,17 @@ import AppKit
             if canManageStatus { statusSection }
             if canManageStatus && Self.acceptedStatuses.contains(event.status) { confirmationSection }
             if canMailEvent { mailSection }
+            // Po realizacji: szkic do portfolio z danymi eventu (tytuł, data, miejsce, miasto) — realizacje zasilają strony miast.
+            if ["completed", "invoiced", "settled"].contains(event.status) && state.employee?.has("website_edit") == true {
+                Button {
+                    state.openCRMLink("/crm/marketing/portfolio")
+                    Task { await state.portfolio.create(title: nil, eventID: eventID) }
+                } label: {
+                    Label("Dodaj realizację do portfolio", systemImage: "photo.on.rectangle.angled").frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .help("Szkic realizacji z tytułem, datą, miejscem i miastem eventu — do uzupełnienia zdjęciami i opisem")
+            }
             if event.status == "ready_for_live" && flags?.canEquipment == true {
                 Button { Task { await printChecklist() } } label: {
                     Label("Drukuj checklistę sprzętu", systemImage: "printer").frame(maxWidth: .infinity)

@@ -5,7 +5,7 @@ import SwiftUI
 // przez `/bridge/native/v1/website` (token pracownika).
 
 enum WebsiteTab: String, CaseIterable, Identifiable {
-    case structure, marketing, analytics, schema
+    case structure, marketing, analytics, schema, seo
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -13,6 +13,7 @@ enum WebsiteTab: String, CaseIterable, Identifiable {
         case .marketing: return "Marketing i ADS"
         case .analytics: return "Analityka"
         case .schema: return "Schema.org"
+        case .seo: return "SEO i indeksowanie"
         }
     }
     var symbol: String {
@@ -21,6 +22,7 @@ enum WebsiteTab: String, CaseIterable, Identifiable {
         case .marketing: return "gauge.with.needle"
         case .analytics: return "chart.bar"
         case .schema: return "curlybraces"
+        case .seo: return "magnifyingglass"
         }
     }
 }
@@ -30,6 +32,8 @@ enum WebsiteTab: String, CaseIterable, Identifiable {
     @Published var tab: WebsiteTab = .structure
     /// Analiza jednej podstrony (`/crm/page/analytics?url=…`); `nil` — wszystkie strony.
     @Published var analyticsURL: String?
+    /// SEO i indeksowanie: domena strony marki (`/crm/page/seo?site=…`); pusta — mavinci.pl.
+    @Published var seoSite = ""
     @Published private(set) var pages: WebsitePagesState?
     @Published var pagesError: String?
     @Published private(set) var loadingPages = false
@@ -50,7 +54,7 @@ enum WebsiteTab: String, CaseIterable, Identifiable {
     var access: WebsiteAccess? { pages?.access ?? analytics?.access ?? schema?.access }
 
     func reset() {
-        tab = .structure; analyticsURL = nil; pages = nil; pagesError = nil; analytics = nil; analyticsError = nil; online = nil
+        tab = .structure; analyticsURL = nil; seoSite = ""; pages = nil; pagesError = nil; analytics = nil; analyticsError = nil; online = nil
         schema = nil; schemaError = nil; marketing = nil; marketingError = nil
     }
 

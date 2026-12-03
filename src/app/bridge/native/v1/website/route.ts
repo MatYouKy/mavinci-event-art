@@ -4,6 +4,9 @@ import {
   marketingMessageRead, marketingOverview, marketingSelectCompany, marketingSync, onlineUsers, resetAnalytics, saveSchemaGlobal, schemaOrg,
   searchCities, updateCityCase, updatePlace, websiteAnalytics, websitePages,
 } from '@/lib/native/website';
+import { websiteSeo, websiteSeoInspect, websiteSeoRequested, websiteSeoSitemapSubmit } from '@/lib/native/websiteSeo.server';
+import { seoAiReports, seoAiRun } from '@/lib/native/websiteSeoAi.server';
+import { seoPlanPrepare, seoPlanStatus, seoScheduleSave, seoWithSchedule } from '@/lib/native/websiteSeoSchedule.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,7 +14,14 @@ export const maxDuration = 300;
 
 /*
  * Strona dla aplikacji na Maca (`src/lib/native/website.ts`): GET op=pages&days | analytics&range[&from&to][&url] | online |
- * schema | cities&query | cityCases | citySearch&input&sessiontoken | cityPlace&placeId&sessiontoken | marketing[&companyId];
+ * schema | cities&query | cityCases | citySearch&input&sessiontoken | cityPlace&placeId&sessiontoken | marketing[&companyId] |
+ * seo[&site] (SEO i indeksowanie strony marki — mavinci.pl albo domena marki z „Moje firmy”: lista kontrolna, adresy z map strony,
+ * stan zgłoszeń i indeksu Google — `websiteSeo.server.ts`); seoAi[&site][&id] (analizy AI SEO — `websiteSeoAi.server.ts`);
+ * seoPlanStatus[&site] (stan listy zgłoszeń na dziś); operacje SEO poniżej przyjmują `site` w treści;
+ * POST op=seoRequested {urls, requested} | seoInspect {urls} (URL Inspection API, do 40 adresów) | seoSitemapSubmit (mapa → Google) |
+ * seoAiRun (analiza AI: Search Console, treść stron, konkurencja z wyszukiwania w sieci) |
+ * seoSchedule {enabled?, dailyLimit?, sendHour?, notifyMe?} | seoPlanPrepare (harmonogram zgłoszeń — `websiteSeoSchedule.server.ts`;
+ * odpowiedzi op=seo i operacji SEO zawierają `schedule`);
  * POST op=resetAnalytics {password} | schemaGlobal {id, values} | placeAdd | placeUpdate {id} | placeDelete {id} | cityAdd |
  * caseAdd | caseUpdate {id} | caseDelete {id} | marketingCompany {companyId} | marketingSync {companyId} |
  * marketingCampaign {companyId, campaignId, status} | marketingMessageRead {companyId, messageId} | marketingAnalysis {companyId}.
@@ -38,6 +48,12 @@ export async function GET(request: Request) {
         return nativeJson(await websiteAnalytics(ctx, Number(q('range')) || 30, q('from') || null, q('to') || null, q('url') || null));
       case 'online':
         return nativeJson(await onlineUsers(ctx));
+      case 'seo':
+        return nativeJson(await seoWithSchedule(ctx, websiteSeo(ctx, q('site') || null)));
+      case 'seoPlanStatus':
+        return nativeJson(await seoPlanStatus(ctx, q('site') || null));
+      case 'seoAi':
+        return nativeJson(await seoAiReports(ctx, q('id') || null, q('site') || null));
       case 'schema':
         return nativeJson(await schemaOrg(ctx));
       case 'cities':
@@ -78,6 +94,22 @@ export async function POST(request: Request) {
   };
   try {
     switch (String(body.op || '')) {
+      case 'seoRequested':
+        return nativeJson(await seoWithSchedule(ctx, websiteSeoRequested(ctx, body)));
+      case 'seoInspect':
+        return nativeJson(await seoWithSchedule(ctx, websiteSeoInspect(ctx, body)));
+      case 'seoSitemapSubmit':
+        return nativeJson(await seoWithSchedule(ctx, websiteSeoSitemapSubmit(ctx, body)));
+      case 'seoSchedule': {
+        const site = await seoScheduleSave(ctx, body);
+        return nativeJson(await seoWithSchedule(ctx, websiteSeo(ctx, site)));
+      }
+      case 'seoPlanPrepare': {
+        const site = await seoPlanPrepare(ctx, body);
+        return nativeJson(await seoWithSchedule(ctx, websiteSeo(ctx, site)));
+      }
+      case 'seoAiRun':
+        return nativeJson(await seoAiRun(ctx, String(body.site || '') || null));
       case 'resetAnalytics':
         return nativeJson(await resetAnalytics(ctx, body));
       case 'schemaGlobal':

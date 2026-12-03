@@ -2,6 +2,7 @@ import { getPublishedConferenceCities, publicSupabase } from '@/lib/SEO/publicDa
 import { SITE } from '@/lib/SEO/site';
 import { getConferenceCitySourceData } from '@/lib/conferences-data';
 import { selectConferenceReferences } from '@/lib/SEO/conferencePortfolio';
+import { cityIndexGate } from '@/lib/SEO/cityIndexing.server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -27,7 +28,8 @@ export async function GET() {
     ]);
     if ([metadata, localHeroes, sharedHero, cases].some(result => result.error)) throw new Error('Sitemap source unavailable');
     const commonRows = [...source.services, ...source.caseStudies, ...source.advantages, ...source.process, ...source.faq];
-    const urls = cities.map(city => {
+    const indexable = await cityIndexGate();
+    const urls = cities.filter(city => indexable('konferencje', city.locality)).map(city => {
       const slug = `oferta/konferencje/${city.locality}`;
       const localHero = (localHeroes.data || []).find(row => row.page_slug === slug);
       const rows = [city, ...commonRows,

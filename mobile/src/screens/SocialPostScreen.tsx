@@ -685,12 +685,6 @@ export default function SocialPostScreen() {
           <Text style={styles.muted}>Informacja — zgoda nie blokuje akceptacji ani publikacji.</Text>
         </View>
 
-        <SocialTagsSection tags={tags} editable={editable} channels={detail.post.channels}
-          photoCount={canvas ? canvas.tiles : 1 + slides.length} places={detail.places || []} placeSuggestion={detail.placeSuggestion || null}
-          companyId={detail.company.id} onBusy={setBusy}
-          onChange={(next) => { setTags(next); setTagsChanged(true); setDirty(true); }}
-          onPlaces={(places) => setDetail((current) => (current ? { ...current, places } : current))} />
-
         <View style={styles.section}>
           {canvas ? (
             <>
@@ -746,6 +740,13 @@ export default function SocialPostScreen() {
             <Feather name="copy" size={14} color={colors.primary.gold} /><Text style={styles.linkText}>Kopiuj opis</Text>
           </TouchableOpacity>
         </View>
+
+        {/* Oznaczenia zaraz pod opisem — lokalizacja, współtwórcy i konta to część udostępniania posta. */}
+        <SocialTagsSection tags={tags} editable={editable} channels={detail.post.channels}
+          photoCount={canvas ? canvas.tiles : 1 + slides.length} places={detail.places || []} placeSuggestion={detail.placeSuggestion || null}
+          companyId={detail.company.id} onBusy={setBusy}
+          onChange={(next) => { setTags(next); setTagsChanged(true); setDirty(true); }}
+          onPlaces={(places) => setDetail((current) => (current ? { ...current, places } : current))} />
 
         {editable && (
           <View style={styles.section}>

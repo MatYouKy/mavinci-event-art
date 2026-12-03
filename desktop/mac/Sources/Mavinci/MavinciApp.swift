@@ -230,6 +230,7 @@ struct RootView: View {
                         else if nav.screen == .campaigns { MailCampaignsView(store: state.mailCampaigns) }
                         else if nav.screen == .socialMedia { SocialMediaView(store: state.social) }
                         else if nav.screen == .portfolio { PortfolioView(store: state.portfolio) }
+                        else if nav.screen == .articles { ArticlesView(store: state.articles) }
                         else if nav.screen == .presentations { ShowcaseView(store: state.showcase) }
                         else if nav.screen == .materials { DriveView(store: state.drive, materials: state.materials) }
                         else if nav.screen == .finance { FinanceView(store: state.finance, bank: state.finance.bank) }

@@ -23,6 +23,7 @@ struct NavItem: Codable, Identifiable, Hashable {
         case "campaigns": return "megaphone"
         case "social": return "photo.on.rectangle.angled"
         case "portfolio": return "rosette"
+        case "articles": return "book"
         case "inquiries": return "tray"
         case "tasks": return "checklist"
         case "employees": return "person.3"
@@ -113,6 +114,8 @@ struct NavItem: Codable, Identifiable, Hashable {
         case "/crm/marketing/social": return .socialMedia
         // Marketing → Realizacje: portfolio strony — kopie robocze, zdjęcia, SEO, publikacja (`Portfolio/`).
         case "/crm/marketing/portfolio": return .portfolio
+        // Marketing → Poradniki: artykuły na stronę mavinci.pl/poradniki — kopie robocze, AI, publikacja (`Articles/`).
+        case "/crm/marketing/poradniki": return .articles
         // Dysk: Eventy, Materiały (baza plików marek), Oferty, Kalkulacje, Umowy i Magazyn — jak w Finderze (`Drive/`, `Materials/`).
         case "/crm/materials": return .materials
         // Finanse: Centrum finansów, Terminy i monity, Zamknięcie miesięcy (`Finance/`); faktury i KSeF — w CRM.
@@ -126,7 +129,7 @@ struct NavItem: Codable, Identifiable, Hashable {
 /// Ekrany natywne, które nie są zbiorami danych obszaru roboczego (`Module`).
 enum CrmScreen: String {
     case messages, meetings, companyTasks, myTasks, team, warehouse, kits, cables, rental, connectors, warehouseCategories, contracts, contractTemplates
-    case products, offerTemplates, brochures, sellers, fleet, timeTracking, databases, locations, website, campaigns, finance, socialMedia, portfolio
+    case products, offerTemplates, brochures, sellers, fleet, timeTracking, databases, locations, website, campaigns, finance, socialMedia, portfolio, articles
     /// Cenniki sezonowe ofert (`/crm/offers?tab=pricelists`).
     case priceLists
     case presentations, materials

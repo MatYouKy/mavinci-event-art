@@ -221,6 +221,12 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
   }, [dirty]);
 
   const account = useAccountName(detail?.company.name || '');
+  // Podglądy z prawdziwymi danymi kont (Meta), potem zdjęcie profilowe marki z ustawień, potem logo szablonu.
+  const appearance = detail?.appearance;
+  const igAccount = appearance?.instagram?.username || account;
+  const igPhoto = appearance?.instagram?.pictureUrl || appearance?.profileImageUrl || null;
+  const fbAccount = appearance?.facebook?.name || detail?.company.name || account;
+  const fbPhoto = appearance?.facebook?.pictureUrl || appearance?.profileImageUrl || null;
   const editable = Boolean(detail && draft && detail.access.create && socialPostEditable(detail.post.status));
 
   const change = (patch: Partial<Draft>) => {
@@ -707,11 +713,6 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                 </label>
               </section>
 
-              <SocialTagsCard tags={draft.tags} onChange={(tags) => change({ tags })} editable={editable} channels={draft.channels}
-                photoCount={canvas ? socialCanvasTiles(canvas).length : 1 + draft.slides.length}
-                places={detail.places || []} placeSuggestion={detail.placeSuggestion || null} companyId={detail.company.id} run={run}
-                onPlaces={(places) => setDetail((current) => (current ? { ...current, places } : current))} />
-
               <section className={`${cardClass} space-y-2 p-4`}>
                 <h3 className="text-sm font-medium">Zgoda klienta</h3>
                 {consentAssets.length === 0 ? <p className="text-xs text-[#e5e4e2]/45">Dodaj zdjęcie, żeby sprawdzić zgodę.</p> : consentAssets.map((asset) => (
@@ -987,6 +988,12 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                     onSettings={(settings) => setDetail((current) => (current ? { ...current, settings } : current))} />
                 )}
               </div>
+
+              {/* Oznaczenia zaraz pod opisem — lokalizacja, współtwórcy i konta to część udostępniania posta. */}
+              <SocialTagsCard embedded tags={draft.tags} onChange={(tags) => change({ tags })} editable={editable} channels={draft.channels}
+                photoCount={canvas ? socialCanvasTiles(canvas).length : 1 + draft.slides.length}
+                places={detail.places || []} placeSuggestion={detail.placeSuggestion || null} companyId={detail.company.id} run={run}
+                onPlaces={(places) => setDetail((current) => (current ? { ...current, places } : current))} />
             </section>
 
             <aside className={`${cardClass} space-y-3 p-4`}>
@@ -1000,20 +1007,20 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                 <>
                   {previewTab === 'grid' && <CanvasGridPreview tiles={tileSources} grid={detail.grid} />}
                   {previewTab === 'feed' && (
-                    <InstagramFeedPreview source={tileSources[0] || null} slides={canvas.mode === 'panorama' ? tileSources.slice(1) : []} account={account}
+                    <InstagramFeedPreview source={tileSources[0] || null} slides={canvas.mode === 'panorama' ? tileSources.slice(1) : []} account={igAccount} photoUrl={igPhoto}
                       logoUrl={detail.template?.logoUrl || null} caption={publicationText} />
                   )}
                   {previewTab === 'feed' && canvas.mode === 'grid' && <p className="text-[11px] text-[#e5e4e2]/45">W feedzie kafelki pojawiają się jako osobne posty — kafelek 1 (najnowszy) z opisem, pozostałe z hashtagami.</p>}
-                  {previewTab === 'facebook' && <FacebookPreview source={tileSources[0] || null} slides={tileSources.slice(1)} account={account} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
+                  {previewTab === 'facebook' && <FacebookPreview source={tileSources[0] || null} slides={tileSources.slice(1)} account={fbAccount} photoUrl={fbPhoto} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
                   {previewTab === 'linkedin' && <LinkedInPreview source={tileSources[0] || null} slides={tileSources.slice(1)} account={detail.meta?.linkedin?.organizationName || detail.company.name} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
                 </>
               ) : (<>
-              {preview === 'feed' && <InstagramFeedPreview source={feedFormat ? variantSource(feedFormat) : null} slides={feedSlides} account={account} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
+              {preview === 'feed' && <InstagramFeedPreview source={feedFormat ? variantSource(feedFormat) : null} slides={feedSlides} account={igAccount} photoUrl={igPhoto} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
               {preview === 'grid' && <ProfileGridPreview current={feedFormat ? variantSource(feedFormat) : null} grid={detail.grid} />}
               {preview === 'story' && (storyFormat
-                ? <StoryPreview source={variantSource(storyFormat)} account={account} logoUrl={detail.template?.logoUrl || null} />
+                ? <StoryPreview source={variantSource(storyFormat)} account={igAccount} photoUrl={igPhoto} logoUrl={detail.template?.logoUrl || null} />
                 : <p className="p-6 text-center text-sm text-[#e5e4e2]/45">Włącz format „Relacja 9:16” i kanał „Instagram — relacja”, żeby zobaczyć relację.</p>)}
-              {preview === 'facebook' && <FacebookPreview source={fbFormat ? variantSource(fbFormat) : null} slides={fbSlides} account={account} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
+              {preview === 'facebook' && <FacebookPreview source={fbFormat ? variantSource(fbFormat) : null} slides={fbSlides} account={fbAccount} photoUrl={fbPhoto} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
               {preview === 'linkedin' && <LinkedInPreview source={linkedinFormat ? variantSource(linkedinFormat) : null} slides={linkedinSlides} account={detail.meta?.linkedin?.organizationName || detail.company.name} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
               </>)}
               <p className="text-[11px] text-[#e5e4e2]/40">Podglądy pokazują grafiki w proporcjach platform. Ostateczny plik generuje serwer — identyczny w CRM, na Macu i w telefonie.</p>

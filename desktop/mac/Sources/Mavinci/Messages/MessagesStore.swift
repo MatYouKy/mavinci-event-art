@@ -70,6 +70,8 @@ struct ComposeDraft: Identifiable {
     var reply: MessageDetail?
     /// „Przekaż”: wiadomość dołączana pod treścią (jak w Thunderbirdzie) — serwer składa ją przy wysyłce (`forward`).
     var forward: MessageDetail?
+    /// Cytat odpowiedzi / przekazywana wiadomość edytowane w oknie (jak w Thunderbirdzie); `nil` — cytat składa serwer.
+    var quoteHTML: String?
     /// Załączniki na start (np. załączniki przekazywanej wiadomości) i uwaga, czego nie udało się dołączyć.
     var attachments: [AttachmentFile] = []
     var attachmentsNote: String?
@@ -681,7 +683,23 @@ struct AttachmentFile: Identifiable, Equatable {
         if let html = draft.html { body["html"] = .string(html) }
         if let reply = draft.reply { body["reply"] = .object(["id": .string(reply.item.id), "type": .string(reply.item.type)]) }
         if let forward = draft.forward { body["forward"] = .object(["id": .string(forward.item.id), "type": .string(forward.item.type)]) }
+        if let quote = draft.quoteHTML, draft.reply != nil || draft.forward != nil { body["quotedHtml"] = .string(quote) }
         return body
+    }
+    /// Cytat odpowiedzi albo przekazywana wiadomość do edytora — w jednym oknie z treścią, jak w Thunderbirdzie (`nil` — błąd).
+    func quote(_ draft: ComposeDraft) async -> String? {
+        guard let api else { return nil }
+        var body: [String: JSONValue] = ["op": .string("quote")]
+        if let reply = draft.reply {
+            body["reply"] = .object(["id": .string(reply.item.id), "type": .string(reply.item.type)])
+        } else if let forward = draft.forward {
+            body["forward"] = .object(["id": .string(forward.item.id), "type": .string(forward.item.type)])
+        } else {
+            return nil
+        }
+        guard let data = try? await api.post("/messages", body),
+              let reply = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { return nil }
+        return reply["html"]?.text
     }
     /// Stopka skrzynki do okna nowej wiadomości (pusta — skrzynka bez stopki albo brak połączenia).
     func signature(accountId: String) async -> String {

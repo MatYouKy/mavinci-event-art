@@ -24,7 +24,8 @@ export const GOOGLE_SCOPES = [
   'openid',
   'email',
   'profile',
-  'https://www.googleapis.com/auth/webmasters.readonly',
+  // Pełny dostęp Search Console: odczyt (wyszukiwania, stan indeksu adresów) i wysyłanie mapy strony (Strona → SEO).
+  'https://www.googleapis.com/auth/webmasters',
   'https://www.googleapis.com/auth/adwords',
 ];
 

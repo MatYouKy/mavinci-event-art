@@ -61,7 +61,7 @@ export default function AgencyPartnersPage() {
         <section className="mt-16"><h2 className="text-3xl font-light uppercase">Dobierz zakres do swojego projektu</h2>
           <ul className="mt-6 list-disc space-y-3 pl-5 text-lg leading-relaxed text-white/75">
             <li><Link href="/uslugi/systemy-line-array-meyer-sound-lina" className="underline">Nagłośnienie Meyer Sound</Link> — dobór systemu i realizacja dźwięku.</li>
-            <li><Link href="/uslugi/ekrany-led-do-konferencji-i-gall" className="underline">Ekrany LED</Link>, prezentacje, multimedia i realizacja wizji.</li>
+            <li><Link href="/uslugi/ekrany-led-do-konferencji-i-gal" className="underline">Ekrany LED</Link>, prezentacje, multimedia i realizacja wizji.</li>
             <li><Link href="/oferta/streaming" className="underline">Streaming konferencji</Link> i realizacja wielokamerowa.</li>
             <li><Link href="/oferta/technika-sceniczna" className="underline">Technika sceniczna</Link>, oświetlenie i obsługa programu.</li>
             <li>Program wieczorny: <Link href="/oferta/dj-eventowy" className="underline">DJ</Link>, <Link href="/oferta/quizy-teleturnieje" className="underline">quizy i teleturnieje</Link>, <Link href="/oferta/kasyno" className="underline">kasyno eventowe</Link> i <Link href="/oferta/wieczory-tematyczne" className="underline">wieczory tematyczne</Link>.</li>

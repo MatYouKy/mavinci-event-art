@@ -14,8 +14,12 @@ import RecipientInput from '@/components/crm/RecipientInput';
 import { compareSendingAccounts } from '@/lib/CRM/messages/sendingAccount';
 import EmailAttachmentsField from '@/components/crm/email/EmailAttachmentsField';
 import { addMailFiles, draggingMailFiles, droppedMailFiles } from '@/components/crm/email/mailAttachmentFiles';
+import EmailQuoteFrame from './email/EmailQuoteFrame';
 
 const ReactQuill = dynamic(() => import('react-quill'), { ssr: false });
+
+/** Czerwona obwódka pustego wymaganego pola (bez konfliktu z kolorem ramki pola). */
+const invalidRing = (error?: string) => (error ? ' ring-2 ring-red-400/70' : '');
 
 export interface UnifiedEmailDraft {
   fromAccountId: string;
@@ -114,6 +118,14 @@ interface UnifiedEmailComposerProps {
   afterEditor?: ReactNode;
   /** Stopka wybranej skrzynki pokazana pod treścią (tak jak zobaczy ją odbiorca); pusta — bez podglądu stopki. */
   signaturePreviewHtml?: string;
+  /**
+   * Cytat odpowiedzi albo przekazywana wiadomość — w tym samym oknie treści, pod stopką, jak w Thunderbirdzie (do skrócenia
+   * i poprawek; `onQuoteChange` — wersja po edycji). Brak — okno bez cytatu.
+   */
+  quoteHtml?: string;
+  onQuoteChange?: (html: string) => void;
+  /** Puste wymagane pola po próbie wysyłki — czerwona ramka i podpowiedź przy polu (zamiast komunikatu w okienku). */
+  fieldErrors?: Partial<Record<'fromAccountId' | 'to' | 'subject' | 'messageHtml', string>>;
   children?: ReactNode;
   accountHelp?: ReactNode;
   replyContext?: UnifiedReplyContext;
@@ -355,6 +367,9 @@ export default function UnifiedEmailComposer({
   editorAction,
   afterEditor,
   signaturePreviewHtml,
+  quoteHtml,
+  onQuoteChange,
+  fieldErrors,
   children,
   accountHelp,
   replyContext,
@@ -495,7 +510,8 @@ export default function UnifiedEmailComposer({
               value={draft.fromAccountId}
               onChange={(event) => change({ fromAccountId: event.target.value })}
               disabled={disabled || accountsLoading}
-              className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-3 text-white focus:border-[#d3bb73] focus:outline-none disabled:opacity-50"
+              aria-invalid={Boolean(fieldErrors?.fromAccountId)}
+              className={`w-full rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-3 text-white focus:border-[#d3bb73] focus:outline-none disabled:opacity-50${invalidRing(fieldErrors?.fromAccountId)}`}
             >
               <option value="">
                 {accountsLoading ? 'Pobieranie dostępnych skrzynek…' : 'Wybierz skrzynkę'}
@@ -506,6 +522,7 @@ export default function UnifiedEmailComposer({
                 </option>
               ))}
             </select>
+            {fieldErrors?.fromAccountId && <p role="alert" className="mt-1 text-xs text-red-300">{fieldErrors.fromAccountId}</p>}
             {accountHelp || (
               <p className="mt-1 text-xs text-[#e5e4e2]/45">
                 Wybrana skrzynka określa nadawcę, adres odpowiedzi i właściwą stopkę firmową.
@@ -529,8 +546,9 @@ export default function UnifiedEmailComposer({
               disabled={disabled}
               ariaLabel="Do"
               placeholder="Imię, nazwisko, firma albo adres — kilka adresów po przecinku"
-              className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-3 text-white focus:border-[#d3bb73] focus:outline-none disabled:opacity-50"
+              className={`w-full rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-3 text-white focus:border-[#d3bb73] focus:outline-none disabled:opacity-50${invalidRing(fieldErrors?.to)}`}
             />
+            {fieldErrors?.to && <p role="alert" className="mt-1 text-xs text-red-300">{fieldErrors.to}</p>}
             {recipientHint}
             {recipientSuggestions}
           </div>
@@ -572,8 +590,10 @@ export default function UnifiedEmailComposer({
               onChange={(event) => change({ subject: event.target.value })}
               disabled={disabled}
               placeholder="Temat wiadomości"
-              className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-3 text-white focus:border-[#d3bb73] focus:outline-none disabled:opacity-50"
+              aria-invalid={Boolean(fieldErrors?.subject)}
+              className={`w-full rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-3 text-white focus:border-[#d3bb73] focus:outline-none disabled:opacity-50${invalidRing(fieldErrors?.subject)}`}
             />
+            {fieldErrors?.subject && <p role="alert" className="mt-1 text-xs text-red-300">{fieldErrors.subject}</p>}
           </div>
 
           <div>
@@ -581,7 +601,8 @@ export default function UnifiedEmailComposer({
               <label className="block text-sm text-[#e5e4e2]/70">Wiadomość</label>
               {editorAction}
             </div>
-            <div className="unified-email-editor overflow-hidden rounded-lg border border-[#d3bb73]/25 bg-[#2c0b18] focus-within:border-[#e2cd8d]">
+            {/* Odpowiedź / przekazanie: treść, stopka i cytat w jednym oknie przewijanym jako całość (jak w Thunderbirdzie). */}
+            <div className={`unified-email-editor ${quoteHtml !== undefined ? 'unified-email-editor--document max-h-[65vh] overflow-y-auto' : 'overflow-hidden'} rounded-lg border border-[#d3bb73]/25 bg-[#2c0b18] focus-within:border-[#e2cd8d]${invalidRing(fieldErrors?.messageHtml)}`}>
               <ReactQuill
                 theme="snow"
                 value={draft.messageHtml}
@@ -591,8 +612,17 @@ export default function UnifiedEmailComposer({
                 formats={emailEditorFormats}
                 placeholder="Wpisz treść wiadomości..."
               />
+              {quoteHtml !== undefined && (
+                <div className="bg-white text-[#1c1f33] [color-scheme:light]">
+                  {signaturePreviewHtml?.trim() ? (
+                    <div className="pointer-events-none select-none px-4 pt-3" dangerouslySetInnerHTML={{ __html: signaturePreviewHtml }} />
+                  ) : null}
+                  <EmailQuoteFrame html={quoteHtml} onChange={onQuoteChange} label="Cytowana wiadomość" />
+                </div>
+              )}
             </div>
-            {signaturePreviewHtml?.trim() ? (
+            {fieldErrors?.messageHtml && <p role="alert" className="mt-1 text-xs text-red-300">{fieldErrors.messageHtml}</p>}
+            {quoteHtml === undefined && signaturePreviewHtml?.trim() ? (
               <div className="mt-2 overflow-x-auto rounded-lg bg-white px-4 py-3 text-[#1c1f33] [color-scheme:light]">
                 <p className="mb-2 text-[11px] uppercase text-[#1c1f33]/45">Stopka na końcu wiadomości</p>
                 <div className="pointer-events-none select-none" dangerouslySetInnerHTML={{ __html: signaturePreviewHtml }} />
@@ -686,18 +716,26 @@ export default function UnifiedEmailComposer({
       )}
 
       <style jsx global>{`
+        /* Kolory z motywu CRM (burgund, granat, ciemny, jasny — styles/crm-themes.css). */
         .unified-email-editor .ql-toolbar.ql-snow {
           border: 0;
           border-bottom: 1px solid rgba(211, 187, 115, 0.28);
-          background: #351020;
+          background: var(--brand-burgundy-850, #351020);
         }
         .unified-email-editor .ql-container.ql-snow {
           border: 0;
-          background:
-            radial-gradient(circle at 88% 0%, rgba(127, 23, 52, 0.18), transparent 18rem),
-            #2c0b18;
+          background: var(--brand-burgundy-900, #2c0b18);
           font-family: Arial, sans-serif;
           font-size: 14px;
+        }
+        .unified-email-editor--document .ql-toolbar.ql-snow {
+          position: sticky;
+          top: 0;
+          z-index: 1;
+        }
+        .unified-email-editor--document .ql-editor {
+          max-height: none;
+          min-height: 160px;
         }
         .unified-email-editor .ql-editor {
           min-height: 220px;

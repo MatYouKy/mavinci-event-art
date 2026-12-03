@@ -106,6 +106,8 @@ export interface MenuItem {
 export const SOCIAL_MEDIA_PERMISSIONS = ['marketing_social_view', 'marketing_social_create', 'marketing_social_approve', 'marketing_social_publish'];
 /** Realizacje (Marketing → portfolio strony) — jak w CRM: edycja strony (`website_edit` albo `page_manage`). */
 export const PORTFOLIO_PERMISSIONS = ['website_edit', 'page_manage'];
+/** Strona → „Zgłoszenia w Google” (lista na dziś, plan, harmonogram) — jak SEO i indeksowanie w CRM: edycja strony. */
+export const SEO_INDEXING_PERMISSIONS = ['website_edit', 'page_manage'];
 /** Strefa sprzedawcy → Prezentacje — jak w CRM: podgląd z dostępem do ofert albo „Prezentacje — podgląd”, przygotowanie — „Prezentacje — przygotowanie”. */
 export const PRESENTATIONS_PERMISSIONS = ['presentations_view', 'presentations_manage', 'offers_view', 'offers_create', 'offers_manage'];
 /** Rental → Wypożyczenia klientom — jak w CRM: sprzedaż (oferty) albo magazyn; co kto widzi i robi — baza (`rental_access`). */
@@ -152,6 +154,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { icon: 'shopping-cart', label: 'Zakupy', screen: 'Purchases', visibleFor: (employee) => canOpenPurchases(employee) },
   { icon: 'image', label: 'Social media', screen: 'SocialMedia', anyPermissions: SOCIAL_MEDIA_PERMISSIONS },
   { icon: 'award', label: 'Realizacje', screen: 'Portfolio', anyPermissions: PORTFOLIO_PERMISSIONS },
+  { icon: 'search', label: 'Zgłoszenia w Google', screen: 'SeoIndexing', anyPermissions: SEO_INDEXING_PERMISSIONS },
   { icon: 'user', label: 'Profil', screen: 'Profile' },
   { icon: 'settings', label: 'Ustawienia', screen: 'Settings' },
 ];

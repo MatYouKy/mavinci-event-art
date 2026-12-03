@@ -11,6 +11,9 @@ import WebKit
 // (serwer zostawia tylko znaczniki formatowania — `sanitizeMailContentHtml`) i zwykły tekst. Pliki upuszczone na treść trafiają
 // do załączników (okno wiadomości). Wklejony tekst zachowuje pogrubienia, kursywę, podkreślenia, listy, wyrównanie i linki
 // (bez obcych krojów, kolorów tła i obrazów).
+// Odpowiedź i przekazanie (u339) — jak w Thunderbirdzie jeden dokument: treść, stopka i pod nią cytowana albo przekazywana
+// wiadomość (`setQuote`), którą można skrócić lub poprawić; pasek formatowania działa w treści i w cytacie. Cytat idzie do wysyłki
+// osobno (`currentQuote`) — serwer kładzie go pod treścią i stopką w szablonie skrzynki.
 
 /// Stan formatowania w miejscu kursora (podświetlenie przycisków paska).
 struct MailEditorState: Equatable {
@@ -38,6 +41,11 @@ struct MailEditorState: Equatable {
     private var ready = false
     private var signatureHTML = ""
     private var appliedSignature: String?
+    /// Cytat odpowiedzi / przekazywana wiadomość: wstawiany raz (później edytuje go użytkownik) i bieżąca wersja z edytora
+    /// (`nil` — okno bez cytatu albo cytat jeszcze niewczytany).
+    private var quoteHTML: String?
+    private var quoteApplied = false
+    private(set) var currentQuote: String?
 
     init(initialHTML: String) {
         self.initialHTML = initialHTML
@@ -69,6 +77,20 @@ struct MailEditorState: Equatable {
         run("return window.__mail ? window.__mail.setSignature(html) : false", ["html": signatureHTML])
     }
 
+    /// Cytat pod stopką — tylko pierwszy raz (zmiany wprowadza potem użytkownik w edytorze).
+    fileprivate func setQuote(_ html: String?) {
+        guard let html, quoteHTML == nil else { return }
+        quoteHTML = html
+        applyQuote()
+    }
+
+    private func applyQuote() {
+        guard ready, !quoteApplied, let quoteHTML else { return }
+        quoteApplied = true
+        currentQuote = quoteHTML
+        run("return window.__mail ? window.__mail.setQuote(html) : false", ["html": quoteHTML])
+    }
+
     fileprivate func receive(_ body: Any) {
         guard let message = body as? [String: Any], let type = message["type"] as? String else { return }
         switch type {
@@ -76,7 +98,9 @@ struct MailEditorState: Equatable {
             ready = true
             run("return window.__mail ? window.__mail.setContent(html) : false", ["html": initialHTML])
             applySignature()
+            applyQuote()
         case "change":
+            if quoteApplied, let quote = message["quote"] as? String { currentQuote = quote }
             onChange?(message["html"] as? String ?? "", message["text"] as? String ?? "")
         case "state":
             let next = MailEditorState(
@@ -103,10 +127,12 @@ private final class MailEditorMessages: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// Pole treści wiadomości: edytor z formatowaniem i stopka skrzynki pod treścią.
+/// Pole treści wiadomości: edytor z formatowaniem, stopka skrzynki pod treścią i — przy odpowiedzi lub przekazaniu — cytat.
 struct MailRichEditor: NSViewRepresentable {
     @ObservedObject var controller: MailEditorController
     let signatureHTML: String
+    /// Cytat odpowiedzi / przekazywana wiadomość pod stopką (`nil` — bez cytatu albo jeszcze niewczytany).
+    var quoteHTML: String? = nil
     let onChange: (_ html: String, _ text: String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -127,6 +153,7 @@ struct MailRichEditor: NSViewRepresentable {
         controller.webView = view
         controller.onChange = onChange
         controller.setSignature(signatureHTML)
+        controller.setQuote(quoteHTML)
         view.loadHTMLString(MailEditorDocument.html, baseURL: nil)
         return view
     }
@@ -135,6 +162,7 @@ struct MailRichEditor: NSViewRepresentable {
         controller.webView = view
         controller.onChange = onChange
         controller.setSignature(signatureHTML)
+        controller.setQuote(quoteHTML)
     }
 
     static func dismantleNSView(_ view: MailEditorWebView, coordinator: Coordinator) {
@@ -327,8 +355,10 @@ enum MailEditorDocument {
   #editor:empty::before { content: attr(data-placeholder); color: #9aa0a6; }
   #signature { cursor: default; -webkit-user-select: none; user-select: none; }
   #signature img { max-width: 100%; height: auto; }
+  #quote { outline: none; }
+  #quote img { max-width: 100%; height: auto; }
 </style></head>
-<body><div id="page"><div id="editor" contenteditable="true" spellcheck="true" data-placeholder="Wpisz treść wiadomości…"></div><div id="signature" title="Stopka wybranej skrzynki — dodawana automatycznie"></div></div>
+<body><div id="page"><div id="editor" contenteditable="true" spellcheck="true" data-placeholder="Wpisz treść wiadomości…"></div><div id="signature" title="Stopka wybranej skrzynki — dodawana automatycznie"></div><div id="quote" contenteditable="true" spellcheck="false" hidden></div></div>
 </body></html>
 """#
 
@@ -336,14 +366,23 @@ enum MailEditorDocument {
 (function () {
   const editor = document.getElementById('editor');
   const signature = document.getElementById('signature');
+  const quote = document.getElementById('quote');
   const page = document.getElementById('page');
+  let hasQuote = false;
   const post = (type, body) => {
     try { window.webkit.messageHandlers.mailEditor.postMessage(Object.assign({ type }, body || {})); } catch (error) {}
   };
   let savedRange = null;
   let timer = null;
   let lastState = '';
-  const inEditor = (node) => Boolean(node) && (node === editor || editor.contains(node));
+  // Edytowalne części dokumentu: treść i (przy odpowiedzi / przekazaniu) cytat pod stopką.
+  const regionOf = (node) => {
+    if (!node) return null;
+    if (node === editor || editor.contains(node)) return editor;
+    if (hasQuote && (node === quote || quote.contains(node))) return quote;
+    return null;
+  };
+  const inEditor = (node) => Boolean(regionOf(node));
   document.execCommand('defaultParagraphSeparator', false, 'div');
 
   // HTML do wysyłki: odstępy zapisane w stylach, tak jak w oknie treści (programy poczty nie znają arkusza edytora).
@@ -356,13 +395,13 @@ enum MailEditorDocument {
     return clone.innerHTML;
   }
   function plainText() { return (editor.innerText || '').replace(/ /g, ' '); }
-  function notifyNow() { clearTimeout(timer); timer = null; post('change', { html: serialize(), text: plainText() }); }
+  function notifyNow() { clearTimeout(timer); timer = null; post('change', { html: serialize(), text: plainText(), quote: hasQuote ? quote.innerHTML : null }); }
   function notify() { clearTimeout(timer); timer = setTimeout(notifyNow, 150); }
 
   function anchorAtSelection() {
     const selection = document.getSelection();
     let node = selection && selection.rangeCount ? selection.getRangeAt(0).commonAncestorContainer : null;
-    while (node && node !== editor) { if (node.nodeName === 'A') return node; node = node.parentNode; }
+    while (node && node !== editor && node !== quote) { if (node.nodeName === 'A') return node; node = node.parentNode; }
     return null;
   }
   function alignment() {
@@ -386,17 +425,20 @@ enum MailEditorDocument {
     if (key !== lastState) { lastState = key; post('state', state); }
   }
   function restore() {
-    if (document.activeElement !== editor) editor.focus();
-    if (savedRange && inEditor(savedRange.startContainer)) {
+    const region = savedRange ? regionOf(savedRange.startContainer) : null;
+    const target = region || editor;
+    if (document.activeElement !== target) target.focus();
+    if (savedRange && region) {
       const selection = document.getSelection();
       selection.removeAllRanges();
       selection.addRange(savedRange);
     }
   }
-  function focusEnd() {
-    editor.focus();
+  function focusEnd(target) {
+    const region = target === quote && hasQuote ? quote : editor;
+    region.focus();
     const range = document.createRange();
-    range.selectNodeContents(editor);
+    range.selectNodeContents(region);
     range.collapse(false);
     const selection = document.getSelection();
     selection.removeAllRanges();
@@ -441,7 +483,7 @@ enum MailEditorDocument {
       else target.appendChild(copy);
     });
   }
-  editor.addEventListener('paste', (event) => {
+  function onPaste(event) {
     const data = event.clipboardData;
     if (!data) return;
     event.preventDefault();
@@ -455,12 +497,12 @@ enum MailEditorDocument {
     } else if (text) {
       document.execCommand('insertText', false, text);
     }
-  });
-  editor.addEventListener('drop', (event) => {
+  }
+  function onDrop(event) {
     // Pliki obsługuje aplikacja (załączniki); obrazy przeciągnięte ze stron nie trafiają do treści.
     if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) event.preventDefault();
-  });
-  editor.addEventListener('keydown', (event) => {
+  }
+  function onKeyDown(event) {
     if (event.metaKey && !event.altKey && !event.ctrlKey) {
       const key = event.key.toLowerCase();
       const command = { b: 'bold', i: 'italic', u: 'underline' }[key];
@@ -476,13 +518,19 @@ enum MailEditorDocument {
       }
       done();
     }
+  }
+  [editor, quote].forEach((region) => {
+    region.addEventListener('paste', onPaste);
+    region.addEventListener('drop', onDrop);
+    region.addEventListener('keydown', onKeyDown);
+    region.addEventListener('input', done);
   });
-  editor.addEventListener('input', done);
   document.addEventListener('selectionchange', reportState);
+  // Klik poza edytowalnymi częściami (stopka, margines): kursor na końcu treści albo — poniżej początku cytatu — na końcu cytatu.
   page.addEventListener('mousedown', (event) => {
     if (inEditor(event.target)) return;
     event.preventDefault();
-    focusEnd();
+    focusEnd(hasQuote && event.clientY >= quote.getBoundingClientRect().top ? quote : editor);
   });
   signature.addEventListener('click', (event) => event.preventDefault());
 
@@ -508,6 +556,12 @@ enum MailEditorDocument {
       signature.innerHTML = safeSignature(html);
       signature.hidden = !signature.innerHTML.trim();
     },
+    setQuote(html) {
+      quote.innerHTML = safeSignature(html);
+      hasQuote = true;
+      quote.hidden = false;
+      notifyNow();
+    },
     exec(command) {
       restore();
       if (command === 'unlink') {
@@ -525,7 +579,7 @@ enum MailEditorDocument {
       document.execCommand('styleWithCSS', false, false);
       document.execCommand('fontSize', false, '7');
       const spans = [];
-      editor.querySelectorAll('font[size="7"]').forEach((font) => {
+      document.querySelectorAll('#editor font[size="7"], #quote font[size="7"]').forEach((font) => {
         font.querySelectorAll('[style]').forEach((inner) => {
           inner.style.fontSize = '';
           if (!inner.getAttribute('style')) inner.removeAttribute('style');

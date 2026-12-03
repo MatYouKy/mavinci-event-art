@@ -10,41 +10,42 @@ type Props = {
   content: any;
 };
 
+// Domyślne pytania (bez treści z bazy) — tylko to, co potwierdzamy; nagłośnienie główne: Meyer Sound.
 const defaultFAQ = [
   {
     question: 'Jakie systemy nagłośnienia oferujecie?',
     answer:
-      'Pracujemy na systemach liniowych L-Acoustics (KARA II, A15), d&b audiotechnik (V-Series, Y-Series) oraz JBL VTX. Dobieramy system do wielkości wydarzenia i charakterystyki akustycznej pomieszczenia - od 50 do 50 000 osób.',
+      'Pracujemy na systemie liniowym Meyer Sound LINA z subwooferami Meyer Sound. Mniejsze sale i konferencje nagłaśniamy kompaktowym zestawem; system dobieramy do liczby gości i akustyki pomieszczenia.',
   },
   {
-    question: 'Czy zapewniacie oświetlenie na eventy plenerowe?',
+    question: 'Czy zapewniacie technikę na wydarzenia plenerowe?',
     answer:
-      'Tak, posiadamy kompletne zestawy oświetlenia outdoorowego z klasą ochrony IP65. Moving heady, wash, blinder i efekty specjalne przystosowane do pracy na zewnątrz. Dysponujemy również generatorami i UPS-ami.',
+      'Tak. Na plener dobieramy nagłośnienie, oświetlenie i ekrany LED zewnętrzne, a zasilanie, zadaszenie i wariant na wypadek pogody ustalamy z organizatorem przed wydarzeniem.',
   },
   {
-    question: 'Jak duże ekrany LED możecie dostarczyć?',
+    question: 'Jakie ekrany LED możecie dostarczyć?',
     answer:
-      'Realizujemy ściany LED od 4m2 do ponad 200m2. Pixel pitch od 1.9mm (prezentacje, konferencje) do 5.9mm (outdoor, koncerty). Montaż w dowolnej konfiguracji - prostej, łukowej, podwieszanej.',
+      'Dostarczamy ekrany LED wewnętrzne i zewnętrzne, totemy i telewizory. Wielkość i ustawienie ekranu dobieramy do sali, odległości widzów i programu wydarzenia.',
   },
   {
-    question: 'Czy budujecie sceny mobilne?',
+    question: 'Czy zapewniacie scenę?',
     answer:
-      'Tak. Dysponujemy scenami mobilnymi od 6x4m do 16x12m z pełnym zadaszeniem. Podesty sceniczne, schody, barierki, rampy dla niepełnosprawnych. Montaż w 4-8h w zależności od rozmiaru.',
+      'Tak. Budujemy sceny z podestów Alustage w konfiguracji dopasowanej do sali lub pleneru, ze schodami i konstrukcjami aluminiowymi pod oświetlenie.',
   },
   {
-    question: 'Jakie certyfikaty posiada wasz zespół?',
+    question: 'Kto obsługuje sprzęt podczas wydarzenia?',
     answer:
-      'Nasi technicy posiadają uprawnienia UDT do obsługi urządzeń do podnoszenia, certyfikaty riggerskie (PLASA), szkolenia z pracy na wysokości, certyfikaty producentów sprzętu (L-Acoustics, MA Lighting, Robe).',
+      'Sprzęt montują i obsługują nasi realizatorzy dźwięku, światła i obrazu — od próby przed wydarzeniem po demontaż.',
   },
   {
     question: 'Ile czasu potrzebujecie na montaż?',
     answer:
-      'Zależy od skali: mały event konferencyjny to 3-4h, średni event korporacyjny to 6-8h, duży koncert to 1-2 dni montażu. Zawsze planujemy soundcheck minimum 2h przed otwarciem drzwi.',
+      'Zależy od skali: konferencja to zwykle kilka godzin, większe wydarzenie z ekranem LED i sceną — dłużej. Czas na montaż i próbę ustalamy z obiektem przed wydarzeniem.',
   },
   {
-    question: 'Czy obsługujecie eventy wielodniowe i festiwale?',
+    question: 'Czy obsługujecie wydarzenia wielodniowe?',
     answer:
-      'Tak, specjalizujemy się w obsłudze festiwali i eventów wielodniowych. Zapewniamy zmianowy grafik techników, serwis 24/7, magazyn zapasowego sprzętu na miejscu i pełną koordynację techniczną.',
+      'Tak. Przy wydarzeniach wielodniowych planujemy grafik realizatorów i noclegi ekipy, a koszt uwzględniamy w ofercie.',
   },
 ];
 

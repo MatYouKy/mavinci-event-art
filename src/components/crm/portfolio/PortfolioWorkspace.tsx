@@ -87,6 +87,16 @@ export default function PortfolioWorkspace() {
     }
   };
 
+  // Szkic realizacji z karty wydarzenia: /crm/marketing/portfolio?event=<id> — jeden raz, potem adres z ?id=.
+  const fromEvent = useRef<string | null>(null);
+  useEffect(() => {
+    const eventId = searchParams?.get('event');
+    if (!eventId || fromEvent.current === eventId) return;
+    fromEvent.current = eventId;
+    void create({ eventId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
   const items = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('pl');
     return (home?.items || [])

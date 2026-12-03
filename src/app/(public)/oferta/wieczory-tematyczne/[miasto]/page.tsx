@@ -12,6 +12,7 @@ import ThemedPartyCityThemes from './ThemedPartyCityThemes';
 import ThemedPartyCitySharedGallery from './ThemedPartyCitySharedGallery';
 import { ThemedPartyIntro, ThemedPartyPlanning, ThemedPartyPortfolio, ThemedPartyTechnical, ThemedPartyQuestions, ThemedPartyRelated } from './ThemedPartyCitySections';
 import ThemedPartyCityCTA from './ThemedPartyCityCTA';
+import { CITY_NOINDEX, cityIndexable } from '@/lib/SEO/cityIndexing.server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -19,10 +20,11 @@ export const revalidate = 0;
 export async function generateMetadata({ params }: { params: { miasto: string } }): Promise<Metadata> {
   const data = await getThemedPartyCityData(params.miasto);
   if (!data) return { title: 'Nie znaleziono lokalizacji | MAVINCI', robots: { index: false } };
+  const indexable = await cityIndexable('wieczory-tematyczne', params.miasto);
   return {
     title: { absolute: data.metaTitle }, description: data.description, keywords: data.keywords,
     alternates: { canonical: data.canonicalUrl },
-    robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large' } },
+    robots: indexable ? { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large' } } : CITY_NOINDEX,
     openGraph: { type: 'website', url: data.canonicalUrl, title: data.metaTitle, description: data.description,
       locale: 'pl_PL', siteName: 'MAVINCI Event & ART', images: [{ url: data.ogImage, alt: data.heroSettings.alt_text || data.title }] },
     twitter: { card: 'summary_large_image', title: data.metaTitle, description: data.description, images: [data.ogImage] },

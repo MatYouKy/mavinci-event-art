@@ -27,8 +27,8 @@ import {
 } from '@/lib/CRM/messages/messagesQueries';
 import { invalidateMail, mailBodies, mailItems, mailRefs, mailSafetyReport, mailSales, mailState } from '@/lib/native/mail';
 import {
-  composeEmailHtml, composeSignatureHtml, emailPreviewDocument, forwardQuoteHtml, isPlainEmailHtml, messagePreviewHtml, replyAddress, replyQuoteHtml,
-  replyThreadHeaders,
+  clientQuotedHtml, composeEmailHtml, composeSignatureHtml, emailPreviewDocument, forwardQuoteHtml, isPlainEmailHtml, messagePreviewHtml,
+  replyAddress, replyQuoteHtml, replyThreadHeaders,
 } from '@/lib/native/messages';
 
 export const runtime = 'nodejs';
@@ -196,6 +196,8 @@ type SendInput = {
   /** „Przekaż”: przekazywana wiadomość pod treścią (jak w Thunderbirdzie) i w wątku przez `References`. */
   forward?: { id?: string; type?: string } | null;
   attachments?: Array<{ filename?: string; content?: string; contentType?: string }>;
+  /** Cytat edytowany w oknie wiadomości (Mac, jak w Thunderbirdzie); brak — cytat składa serwer, pusty — bez cytatu. */
+  quotedHtml?: string;
 };
 
 async function replyContext(ctx: NativeContext, reply: SendInput['reply']): Promise<MessageDetails | null> {
@@ -360,6 +362,12 @@ export async function POST(request: Request) {
         if (!account) return failure('Nie masz uprawnień do wysyłania z tej skrzynki.', 403);
         return nativeJson({ html: await composeSignatureHtml(ctx.supabase, ctx.employee.id, account.id) });
       }
+      case 'quote': {
+        // Cytat odpowiedzi albo przekazywana wiadomość do edytora na Macu — w jednym oknie z treścią, jak w Thunderbirdzie.
+        const reply = await replyContext(ctx, input?.reply);
+        const forward = reply ? null : await replyContext(ctx, input?.forward);
+        return nativeJson({ html: reply ? replyQuoteHtml(reply) : forward ? forwardQuoteHtml(forward) : '' });
+      }
       case 'preview':
       case 'compose':
       case 'send': {
@@ -368,10 +376,14 @@ export async function POST(request: Request) {
         if (!account) return failure('Nie masz uprawnień do wysyłania z tej skrzynki.', 403);
         const reply = await replyContext(ctx, body.reply);
         const forward = reply ? null : await replyContext(ctx, body.forward);
+        // Cytat z okna wiadomości (Mac — edytowany jak w Thunderbirdzie), inaczej składany tutaj (przeglądarka, telefon, starsze wersje).
+        const quotedHtml = !reply && !forward ? ''
+          : typeof body.quotedHtml === 'string' ? clientQuotedHtml(body.quotedHtml)
+            : reply ? replyQuoteHtml(reply) : forwardQuoteHtml(forward as NonNullable<typeof forward>);
         const html = await composeEmailHtml(ctx.supabase, {
           employeeId: ctx.employee.id, accountId: account.id, subject: String(body.subject || ''),
           text: String(body.text || ''), html: typeof body.html === 'string' ? body.html : undefined,
-          quotedHtml: reply ? replyQuoteHtml(reply) : forward ? forwardQuoteHtml(forward) : '',
+          quotedHtml,
         });
         // Wątek: odpowiedź (także na własną wysłaną wiadomość) — `In-Reply-To` i `References`; przekazanie — `References`.
         const thread = reply ? replyThreadHeaders(reply) : forward ? replyThreadHeaders(forward, 'forward') : {};
@@ -384,7 +396,9 @@ export async function POST(request: Request) {
             ...thread,
           });
         }
-        if (!String(body.to || '').trim() || !String(body.subject || '').trim() || !String(body.text || '').trim()) return failure('Wypełnij wszystkie pola');
+        // Przekazanie może nie mieć własnej treści (jak w Thunderbirdzie) — wystarczy przekazywana wiadomość.
+        const hasContent = Boolean(String(body.text || '').trim()) || Boolean(forward && quotedHtml.trim());
+        if (!String(body.to || '').trim() || !String(body.subject || '').trim() || !hasContent) return failure('Wypełnij wszystkie pola');
         let scheduledAt: string | null = null;
         if (body.scheduledAt) {
           const date = new Date(body.scheduledAt);

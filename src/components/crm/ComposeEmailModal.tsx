@@ -190,6 +190,12 @@ export default function ComposeEmailModal({
     () => (quoteMode === 'forward' ? buildForwardQuoteHtml(replyContext) : buildReplyQuoteHtml(replyContext)),
     [quoteMode, replyContext],
   );
+  // Cytat po edycji w oknie treści (jak w Thunderbirdzie); `null` — bez zmian (nowy kontekst odpowiedzi wczytuje go od nowa).
+  const [editedQuote, setEditedQuote] = useState<string | null>(null);
+  useEffect(() => { setEditedQuote(null); }, [replyQuoteHtml]);
+  const finalQuoteHtml = editedQuote === null ? replyQuoteHtml : sanitizeQuotedEmailHtml(editedQuote);
+  // Puste wymagane pola po próbie wysyłki — czerwona ramka przy polu zamiast komunikatu w okienku.
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<'fromAccountId' | 'to' | 'subject' | 'messageHtml', string>>>({});
   const selectableEmailAccounts = emailAccounts.filter(
     (account) => account.id !== 'all' && account.id !== 'contact_form' && account.can_send !== false,
   );
@@ -343,7 +349,7 @@ export default function ComposeEmailModal({
         messageHtml: body,
       },
       purpose: 'general',
-      quotedHtml: replyQuoteHtml,
+      quotedHtml: finalQuoteHtml,
     });
   };
 
@@ -369,16 +375,26 @@ export default function ComposeEmailModal({
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   };
 
-  const handleSend = async () => {
-    if (!to || !subject || !hasUnifiedEmailBody(body)) {
-      alert('Wypełnij wszystkie pola');
-      return;
-    }
+  useEffect(() => {
+    setFieldErrors((current) => {
+      const next = { ...current };
+      if (next.to && to.trim()) delete next.to;
+      if (next.subject && subject.trim()) delete next.subject;
+      if (next.messageHtml && hasUnifiedEmailBody(body)) delete next.messageHtml;
+      if (next.fromAccountId && effectiveAccountId) delete next.fromAccountId;
+      return Object.keys(next).length === Object.keys(current).length ? current : next;
+    });
+  }, [to, subject, body, effectiveAccountId]);
 
-    if (!effectiveAccountId && selectableEmailAccounts.length > 0) {
-      alert('Wybierz konto, z którego chcesz wysłać wiadomość');
-      return;
-    }
+  const handleSend = async () => {
+    const errors: Partial<Record<'fromAccountId' | 'to' | 'subject' | 'messageHtml', string>> = {};
+    if (!effectiveAccountId && selectableEmailAccounts.length > 0) errors.fromAccountId = 'Wybierz skrzynkę, z której wysyłasz wiadomość.';
+    if (!to.trim()) errors.to = 'Podaj adresata wiadomości.';
+    if (!subject.trim()) errors.subject = 'Podaj temat wiadomości.';
+    // Przekazanie może iść bez własnego tekstu (jak w Thunderbirdzie) — treścią jest przekazywana wiadomość.
+    if (!hasUnifiedEmailBody(body) && !forwarding) errors.messageHtml = 'Napisz treść wiadomości.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
 
     if (loadingSignature || !signatureProfileLoaded) {
       alert('Poczekaj chwilę — przygotowujemy stopkę wybranego konta.');
@@ -475,6 +491,9 @@ export default function ComposeEmailModal({
             previewHtml={previewHtml}
             previewLoading={loadingSignature}
             signaturePreviewHtml={companySignatureEnabled ? companySignatureHtml : ''}
+            quoteHtml={replyContext ? replyQuoteHtml : undefined}
+            onQuoteChange={setEditedQuote}
+            fieldErrors={fieldErrors}
             replyContext={replyContext && !forwarding ? {
               from: replyContext.from,
               to: replyContext.to,
@@ -492,16 +511,11 @@ export default function ComposeEmailModal({
               </button>
             ) : null}
             afterEditor={replyContext ? (
-              <details className="mt-3 overflow-hidden rounded-lg border border-[#d3bb73]/15 bg-[#0f1119]">
-                <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-[#e5e4e2]/60 hover:text-[#e5e4e2]">
-                  {forwarding
-                    ? 'Przekazywana wiadomość — zostanie dołączona pod Twoją treścią i stopką (załączniki oryginału są w załącznikach)'
-                    : 'Cytowana wiadomość — zostanie dołączona pod odpowiedzią i stopką'}
-                </summary>
-                <div className="max-h-64 overflow-y-auto border-t border-[#d3bb73]/10 bg-white p-3">
-                  <div className="break-words text-sm text-[#1c1f33]" dangerouslySetInnerHTML={{ __html: replyQuoteHtml }} />
-                </div>
-              </details>
+              <p className="mt-2 text-xs text-[#e5e4e2]/50">
+                {forwarding
+                  ? 'Pod stopką — przekazywana wiadomość (załączniki oryginału są w załącznikach); możesz ją skrócić albo poprawić.'
+                  : 'Pod stopką — cytowana wiadomość; możesz ją skrócić albo poprawić.'}
+              </p>
             ) : null}
             attachments={attachments}
             onAttachmentsChange={setAttachments}

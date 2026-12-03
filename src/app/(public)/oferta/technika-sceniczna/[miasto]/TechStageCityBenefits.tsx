@@ -30,9 +30,9 @@ const defaultBenefits: Omit<Benefit, 'id'>[] = [
     city_slug: null,
   },
   {
-    title: 'Certyfikowani technicy',
+    title: 'Doświadczeni realizatorzy',
     description:
-      'Zespół z uprawnieniami UDT, certyfikatami producentów (L-Acoustics, MA Lighting, Robe) i wieloletnim doświadczeniem w realizacjach live.',
+      'Realizatorzy dźwięku, światła i obrazu z wieloletnim doświadczeniem w wydarzeniach live — pracujemy na własnym systemie Meyer Sound LINA.',
     order_index: 2,
     city_slug: null,
   },
@@ -44,7 +44,7 @@ const defaultBenefits: Omit<Benefit, 'id'>[] = [
     city_slug: null,
   },
   {
-    title: 'Realizacje 50–50 000 osób',
+    title: 'Realizacje 50–5 000 osób',
     description:
       'Skalowalne rozwiązania dla eventów kameralnych, konferencji korporacyjnych i wielkich festiwali. Dobieramy sprzęt do potrzeb i budżetu.',
     order_index: 4,

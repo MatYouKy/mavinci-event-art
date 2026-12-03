@@ -4,11 +4,13 @@ import UniformTypeIdentifiers
 
 /// Nowa wiadomość, odpowiedź i przekazanie — pola, stopka skrzynki, cytat i planowanie jak w `ComposeEmailModal`. Otwierana
 /// w osobnym oknie (`formWindow`) w rozmiarze okna modalnego: okno można skalować i przesuwać, a skrzynka w głównym oknie działa
-/// dalej. U góry nadawca, adresy i temat, niżej treść z formatowaniem jak w Thunderbirdzie (`MailRichEditor`: pogrubienie, listy,
-/// wcięcia, wyrównanie, linki, rozmiar i kolor) i stopką wybranej skrzynki na końcu — tak jak zobaczy ją odbiorca; w odpowiedzi
-/// pod treścią cała wiadomość, na którą odpowiadasz, z jej wcześniejszą korespondencją (podział przesuwany); przy „Przekaż” —
-/// przekazywana wiadomość („Przekazana wiadomość”: temat, data, nadawca, adresaci, treść) i jej załączniki w załącznikach,
-/// jak w Thunderbirdzie. Odpowiedź na własną wysłaną wiadomość idzie do jej adresatów w tym samym wątku. Pliki przeciągnięte
+/// dalej. U góry nadawca, adresy i temat (zawsze w całości — treść zajmuje resztę okna), niżej jeden edytor jak w Thunderbirdzie
+/// (`MailRichEditor`: pogrubienie, listy, wcięcia, wyrównanie, linki, rozmiar i kolor): treść, stopka wybranej skrzynki — tak jak
+/// zobaczy ją odbiorca — i pod nią cytowana wiadomość z wcześniejszą korespondencją albo przy „Przekaż” przekazywana wiadomość
+/// („Przekazana wiadomość”: temat, data, nadawca, adresaci, treść; jej załączniki — w załącznikach). Cytat można skrócić
+/// albo poprawić w tym samym oknie. Brakujące pola (nadawca, „Do”, temat, treść) dostają czerwoną ramkę z podpowiedzią,
+/// bez okna z komunikatem; przekazanie może nie mieć własnej treści. Odpowiedź na własną wysłaną wiadomość idzie do jej
+/// adresatów w tym samym wątku. Pliki przeciągnięte
 /// do okna — także na treść — trafiają do załączników; „Z Dysku…” dołącza pliki z Dysku (`MailAttachmentsSection`). Wpisywany
 /// tekst (adresy, temat, treść) ma osobne pola stanu — litera nie przelicza całego okna z podglądem cytatu. Pola „Do”, „DW”
 /// i „UDW” podpowiadają adresatów jak Thunderbird (`RecipientField`).
@@ -39,6 +41,13 @@ import UniformTypeIdentifiers
     @State private var previewLoading = false
     @State private var sending = false
     @State private var problem: String?
+    /// Cytat odpowiedzi / przekazywana wiadomość z serwera do edytora (`nil` — jeszcze nie ma albo nie udało się wczytać).
+    @State private var quote: String?
+    @State private var quoteFailed = false
+    /// Puste wymagane pola po próbie wysyłki — czerwona ramka i podpowiedź pod polem.
+    @State private var missing: Set<ComposeField> = []
+    @State private var scheduleInvalid = false
+    @FocusState private var subjectFocused: Bool
     /// Pole adresu z otwartą listą podpowiedzi (`RecipientField`) — wtedy ↩ i Esc obsługuje lista, nie przyciski okna.
     @State private var recipientField: String?
 
@@ -79,6 +88,7 @@ import UniformTypeIdentifiers
     private var current: ComposeDraft {
         var value = draft
         value.to = to; value.cc = cc; value.bcc = bcc; value.subject = subject; value.text = text; value.html = html
+        value.quoteHTML = editor.currentQuote
         return value
     }
 
@@ -102,14 +112,15 @@ import UniformTypeIdentifiers
                 .padding([.horizontal, .top], 20).padding(.bottom, inWindow ? 0 : 8)
             }
             fields
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             Divider()
-            VSplitView {
-                editorPane
-                if let reply = draft.reply { quote(reply) } else if let forwarded = draft.forward { forwardQuote(forwarded) }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            editorPane
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             attachmentsAndSchedule
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             HStack {
                 Button { Task { await showPreview() } } label: {
                     if previewLoading { ProgressView().controlSize(.small) } else { Label("Podgląd", systemImage: "eye") }
@@ -154,11 +165,15 @@ import UniformTypeIdentifiers
                 } else {
                     Picker("Od:", selection: $draft.accountId) { ForEach(accounts) { Text(label($0)).tag($0.id) } }
                         .labelsHidden().frame(maxWidth: 560, alignment: .leading)
+                        .composeRequired(missing.contains(.account), "Wybierz skrzynkę, z której wysyłasz wiadomość.")
+                        .onChange(of: draft.accountId) { _, _ in missing.remove(.account) }
                 }
             }
             GridRow {
                 Text("Do:").foregroundStyle(.secondary)
                 RecipientField("Do:", text: $to, prompt: "Imię, nazwisko, firma albo adres e-mail", field: "to", openField: $recipientField)
+                    .composeRequired(missing.contains(.to), "Podaj adresata wiadomości.")
+                    .onChange(of: to) { _, value in if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.remove(.to) } }
             }
             GridRow {
                 Text("DW:").foregroundStyle(.secondary)
@@ -171,6 +186,9 @@ import UniformTypeIdentifiers
             GridRow {
                 Text("Temat:").foregroundStyle(.secondary)
                 TextField("Temat:", text: $subject, prompt: Text("Temat wiadomości")).textFieldStyle(.roundedBorder).labelsHidden()
+                    .focused($subjectFocused)
+                    .composeRequired(missing.contains(.subject), "Podaj temat wiadomości.")
+                    .onChange(of: subject) { _, value in if !value.trimmingCharacters(in: .whitespaces).isEmpty { missing.remove(.subject) } }
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
@@ -181,79 +199,42 @@ import UniformTypeIdentifiers
     private var editorPane: some View {
         VStack(alignment: .leading, spacing: 6) {
             MailEditorToolbar(controller: editor)
-            MailRichEditor(controller: editor, signatureHTML: signature) { html, text in
+            MailRichEditor(controller: editor, signatureHTML: signature, quoteHTML: quote) { html, text in
                 self.html = html
                 self.text = text
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.remove(.text) }
             }
-            .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(missing.contains(.text) ? Color.red.opacity(0.85) : Color.primary.opacity(0.12),
+                                                                    lineWidth: missing.contains(.text) ? 1.5 : 1))
+            if missing.contains(.text) { Text("Napisz treść wiadomości.").font(.caption).foregroundStyle(.red) }
             Text(signatureNote).font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
-        .frame(minHeight: 240, idealHeight: 340)
+        .frame(minHeight: 230)
         .task(id: draft.accountId) {
             signatureLoaded = false
             signature = draft.accountId.isEmpty ? "" : await store.signature(accountId: draft.accountId)
             signatureLoaded = true
         }
+        .task {
+            // Odpowiedź / przekazanie: cytat w tym samym edytorze pod stopką (jak w Thunderbirdzie).
+            guard quote == nil, draft.reply != nil || draft.forward != nil else { return }
+            if let html = await store.quote(draft) { quote = html } else { quoteFailed = true }
+        }
     }
 
     private var signatureNote: String {
+        let quoted = draft.reply != nil || draft.forward != nil
+        let quoteNote: String = !quoted ? ""
+            : quoteFailed ? " Nie udało się wczytać cytowanej wiadomości — zostanie dołączona pod stopką przy wysyłce."
+            : draft.forward != nil ? " Pod stopką — przekazywana wiadomość; możesz ją skrócić albo poprawić."
+            : " Pod stopką — cytowana wiadomość; możesz ją skrócić albo poprawić."
         if signatureLoaded && signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "Ta skrzynka nie ma stopki. Pełny wygląd wiadomości (z szablonem skrzynki) pokazuje „Podgląd”."
+            return "Ta skrzynka nie ma stopki.\(quoteNote) Pełny wygląd wiadomości (z szablonem skrzynki) pokazuje „Podgląd”."
         }
-        return "Na końcu treści jest stopka wybranej skrzynki — tak zobaczy ją odbiorca. Pełny wygląd z szablonem skrzynki pokazuje „Podgląd”."
-    }
-
-    /// Wiadomość, na którą odpowiadasz — w całości, z jej wcześniejszą korespondencją (serwer dołącza cytat przy wysyłce).
-    private func quote(_ reply: MessageDetail) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Dnia \(MailDates.longText(reply.item.date)), użytkownik \(reply.item.from) napisał:")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            originalBody(reply)
-        }
-        .padding(.horizontal, 20).padding(.vertical, 12)
-        .frame(minHeight: 180, idealHeight: 360)
-    }
-
-    /// Przekazywana wiadomość (jak „Przekaż” w Thunderbirdzie) — serwer dołącza ją pod treścią i stopką przy wysyłce.
-    private func forwardQuote(_ message: MessageDetail) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("-------- Przekazana wiadomość -------- (zostanie dołączona pod Twoją treścią i stopką)")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 6, verticalSpacing: 2) {
-                GridRow { Text("Temat:").foregroundStyle(.tertiary); Text(message.item.subjectLabel).lineLimit(1) }
-                GridRow { Text("Data:").foregroundStyle(.tertiary); Text(MailDates.longText(message.item.date)) }
-                GridRow { Text("Od:").foregroundStyle(.tertiary); Text(message.item.from).lineLimit(1) }
-                GridRow { Text("Do:").foregroundStyle(.tertiary); Text(message.item.to).lineLimit(2) }
-                if !message.cc.isEmpty { GridRow { Text("DW:").foregroundStyle(.tertiary); Text(message.cc).lineLimit(2) } }
-            }
-            .font(.caption).textSelection(.enabled)
-            originalBody(message)
-        }
-        .padding(.horizontal, 20).padding(.vertical, 12)
-        .frame(minHeight: 200, idealHeight: 380)
-    }
-
-    /// Treść oryginału pod odpowiedzią albo przekazaniem (HTML jak w podglądzie, zwykły tekst — w ciemnym motywie na tle okna).
-    private func originalBody(_ message: MessageDetail) -> some View {
-        Group {
-            if let html = message.html {
-                if message.plain && theme.scheme == .dark {
-                    EmailWebView(html: theme.darkEmailDocument(html), background: theme.pageRGB, acceptsDrops: false)
-                } else {
-                    EmailWebView(html: html, acceptsDrops: false)
-                }
-            } else if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ScrollView { Text(message.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12) }
-            } else {
-                Text("Brak treści wiadomości").italic().foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
+        return "Na końcu treści jest stopka wybranej skrzynki — tak zobaczy ją odbiorca.\(quoteNote) Pełny wygląd z szablonem skrzynki pokazuje „Podgląd”."
     }
 
     /// Załączniki (przeciąganie plików, „Z komputera…” albo „Z Dysku…”) i termin wysyłki.
@@ -264,7 +245,11 @@ import UniformTypeIdentifiers
             HStack(spacing: 12) {
                 Picker("Wysyłka", selection: $scheduled) { Text("Wyślij teraz").tag(false); Text("Zaplanuj wysyłkę").tag(true) }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
-                if scheduled { DatePicker("Termin wysyłki", selection: $scheduledAt, in: Date()...).labelsHidden() }
+                if scheduled {
+                    DatePicker("Termin wysyłki", selection: $scheduledAt, in: Date()...).labelsHidden()
+                        .composeRequired(scheduleInvalid, "Termin wysyłki musi przypadać w przyszłości.")
+                        .onChange(of: scheduledAt) { _, _ in scheduleInvalid = false }
+                }
                 Spacer()
             }
         }
@@ -311,12 +296,19 @@ import UniformTypeIdentifiers
     }
     private func send() async {
         let draft = current
-        let to = draft.to.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !to.isEmpty, !draft.subject.trimmingCharacters(in: .whitespaces).isEmpty,
-              !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { problem = "Wypełnij wszystkie pola"; return }
-        guard accounts.contains(where: { $0.id == draft.accountId }) else { problem = "Wybierz konto, z którego chcesz wysłać wiadomość"; return }
-        if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
-        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
+        // Brakujące pola — czerwona ramka i podpowiedź przy polu (bez okna z komunikatem); przekazanie może nie mieć własnej treści.
+        var empty: Set<ComposeField> = []
+        if !accounts.contains(where: { $0.id == draft.accountId }) { empty.insert(.account) }
+        if draft.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { empty.insert(.to) }
+        if draft.subject.trimmingCharacters(in: .whitespaces).isEmpty { empty.insert(.subject) }
+        if draft.forward == nil && draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { empty.insert(.text) }
+        missing = empty
+        scheduleInvalid = scheduled && scheduledAt.timeIntervalSinceNow < 30
+        if !empty.isEmpty || scheduleInvalid {
+            if empty.contains(.subject) && !empty.contains(.to) { subjectFocused = true }
+            return
+        }
+        if let limit = MailAttachmentLimits.problem(attachments) { attachmentNote = limit; return }
         sending = true; defer { sending = false }
         do {
             let notice = try await store.send(draft, attachments: attachments, scheduledAt: scheduled ? scheduledAt : nil)
@@ -324,6 +316,19 @@ import UniformTypeIdentifiers
             dismiss()
         } catch {
             problem = store.failureText(error, "Nie udało się wysłać wiadomości")
+        }
+    }
+}
+
+/// Wymagane pola okna wiadomości (czerwona ramka po próbie wysyłki).
+private enum ComposeField: Hashable { case account, to, subject, text }
+
+private extension View {
+    /// Puste wymagane pole: czerwona ramka i podpowiedź pod polem (jak w formularzach CRM) — bez okna z komunikatem.
+    func composeRequired(_ missing: Bool, _ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            self.overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.red.opacity(missing ? 0.85 : 0), lineWidth: 1.5).allowsHitTesting(false))
+            if missing { Text(message).font(.caption).foregroundStyle(.red) }
         }
     }
 }

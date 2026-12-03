@@ -155,6 +155,16 @@ export const forwardQuoteHtml = (details: MessageDetails) => {
 };
 
 /**
+ * Cytat z okna wiadomości na Macu (u339) — edytowany w jednym oknie z treścią, jak w Thunderbirdzie. Ta sama ochrona co cytat
+ * składany na serwerze (bez skryptów, formularzy, arkuszy stylów i zdarzeń); bez tekstu i obrazów — wiadomość bez cytatu.
+ */
+export const clientQuotedHtml = (html: string) => {
+  const cleaned = sanitizeQuotedEmailHtml(String(html || '').slice(0, 3_000_000));
+  const hasText = cleaned.replace(/<[^>]*>/g, '').replace(/&nbsp;|\s/g, '').length > 0;
+  return hasText || /<img\b/i.test(cleaned) ? cleaned : '';
+};
+
+/**
  * Zwykły tekst (np. wiadomość z zapytania w aplikacji) → wiersze bez dodatkowych odstępów: każdy wiersz to akapit z `margin:0`
  * (pusta linia = pusty wiersz), więc wiadomość wygląda jak pole treści — bez domyślnych marginesów akapitów w programach poczty.
  */

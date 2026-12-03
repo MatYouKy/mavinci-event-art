@@ -2,6 +2,7 @@ import { getPublishedThemedPartyCities } from '@/lib/SEO/themedPartyData.server'
 import { SITE } from '@/lib/SEO/site';
 import { getPublishedThemedPartyScenarios } from '@/lib/SEO/themedPartyScenarios.server';
 import { publicSupabase } from '@/lib/SEO/publicData';
+import { cityIndexGate } from '@/lib/SEO/cityIndexing.server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -14,7 +15,8 @@ export async function GET() {
     ]);
     if (editorial.error) throw new Error('Nie udało się pobrać dat aktualizacji treści lokalnych.');
     // Slugs are validated by the shared publication predicate. No artificial daily lastmod.
-    const cityUrls = cities.map(city => {
+    const indexable = await cityIndexGate();
+    const cityUrls = cities.filter(city => indexable('wieczory-tematyczne', city.locality)).map(city => {
       const changed = (editorial.data || []).find(row => row.city === city.locality)?.updated_at;
       const dates = [Date.parse(city.created_at || ''), Date.parse(changed || '')].filter(value => Number.isFinite(value) && value <= Date.now());
       const lastmod = dates.length ? `<lastmod>${new Date(Math.max(...dates)).toISOString()}</lastmod>` : '';

@@ -80,7 +80,7 @@ import SwiftUI
             }
             Button { Task { await store.load() } } label: { Label("Odśwież", systemImage: "arrow.clockwise") }
             if home.access.approve {
-                Button { store.settingsShown = true } label: { Label("Szablony i AI", systemImage: "slider.horizontal.3") }
+                Button { store.settingsShown = true } label: { Label("Wygląd marki, szablony i AI", systemImage: "slider.horizontal.3") }
                 Button { store.layoutsShown = true } label: { Label("Układy grafik", systemImage: "rectangle.3.group") }
             }
             if home.access.create {

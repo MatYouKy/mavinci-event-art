@@ -14,6 +14,9 @@ import {
   generateReport, refreshBrandStats, refreshCompanyMetrics, refreshPostMetrics, saveBrandTermsStats, socialStats,
 } from '@/lib/social/socialReport.server';
 import { archiveLayout, deleteLayout, saveLayout, socialLayouts } from '@/lib/social/socialLayouts.server';
+import {
+  BRAND_IMAGE_MAX_BYTES, brandImage, brandSettings, saveBrandProfile, saveSiteShare, setFacebookPicture,
+} from '@/lib/social/socialAppearance.server';
 import { pdfContentDisposition } from '@/lib/print/pdfRenderer.server';
 import { SOCIAL_LIMITS } from '@/lib/social/socialShared';
 
@@ -27,8 +30,12 @@ export const maxDuration = 300;
  * GET op=home&company&from&to | post&id | library&company&status&event&consent&used&q&offset&limit | asset&id |
  *   events&company&q | eventImages&event | portfolio&q | brandbook&company | package&id (ZIP: grafiki + opis.txt) |
  *   comments&post | comments&company&filter=unanswered (wątki komentarzy Facebook i Instagram) |
- *   stats&company&days=7|28|90&report (zakładka „Statystyki” i raport tygodniowy „Trendy i rekomendacje”).
+ *   stats&company&days=7|28|90&report (zakładka „Statystyki” i raport tygodniowy „Trendy i rekomendacje”) |
+ *   appearance&company&refresh=1 (wygląd marki: zdjęcie profilowe, dane kont z Meta, link do strony www — `socialAppearance.server.ts`).
  * POST ?op=upload&id=<zdjęcie> — bajty zdjęcia (po assetCreate; Mac i telefon).
+ * POST ?op=brandImage&company&kind=profile|share — bajty obrazu (do 15 MB) → publiczne adresy (zapis: brandProfile / siteShare).
+ * POST JSON op=brandProfile {companyId, imageUrl, iconUrl, applyToSite} | facebookPicture {companyId} |
+ *   siteShare {companyId, title, description, imageUrl, iconUrl} — wygląd marki i linku do strony www.
  * POST JSON op=createPost {companyId, channels, scheduledAt, eventId, assetId, formats, headline, subline, title, graphicStyle, kicker} |
  *   savePost {id, updatedAt, …pola, variants[{format, assetId, crop, headline, subline, style, kicker}], render} | renderPost {id} |
  *   overlay {companyId, templateId, format, headline, subline, style, kicker} → PNG: warstwa grafiki bez zdjęcia (podgląd kadru
@@ -89,6 +96,8 @@ export async function GET(request: Request) {
         return nativeJson(await socialLayouts(ctx, params.get('company') || '', params.get('template')));
       case 'stats':
         return nativeJson(await socialStats(ctx, params));
+      case 'appearance':
+        return nativeJson(await brandSettings(ctx, params.get('company'), params.get('refresh') === '1'));
       case 'package': {
         if (!isUuid(id)) return failure('Nie znaleziono posta.', 404);
         const { fileName, zip } = await postPackage(ctx, id);
@@ -123,6 +132,17 @@ export async function POST(request: Request) {
     } catch (error) {
       if (httpStatus(error) >= 500) console.error('[native-social] upload', error);
       return failure(errorText(error, 'Nie udało się wgrać zdjęcia.'), httpStatus(error));
+    }
+  }
+  // Zdjęcie profilowe marki albo miniaturka linku do strony: POST ?op=brandImage&company&kind=profile|share (do 15 MB).
+  if (url.searchParams.get('op') === 'brandImage') {
+    if (Number(request.headers.get('content-length') || 0) > BRAND_IMAGE_MAX_BYTES) return failure('Obraz może mieć najwyżej 15 MB.', 413);
+    try {
+      const bytes = Buffer.from(await request.arrayBuffer());
+      return nativeJson(await brandImage(ctx, url.searchParams.get('company'), url.searchParams.get('kind'), bytes));
+    } catch (error) {
+      if (httpStatus(error) >= 500) console.error('[native-social] brandImage', error);
+      return failure(errorText(error, 'Nie udało się zapisać obrazu.'), httpStatus(error));
     }
   }
   let body: Record<string, any>;
@@ -188,6 +208,12 @@ export async function POST(request: Request) {
         return nativeJson(await deletePlace(ctx, body));
       case 'notificationPreferences':
         return nativeJson(await saveNotificationPreferences(ctx, body));
+      case 'brandProfile':
+        return nativeJson(await saveBrandProfile(ctx, body));
+      case 'facebookPicture':
+        return nativeJson(await setFacebookPicture(ctx, body));
+      case 'siteShare':
+        return nativeJson(await saveSiteShare(ctx, body));
       case 'metricsRefresh':
         if (isUuid(body.postId)) {
           await refreshPostMetrics(ctx, String(body.postId).toLowerCase());

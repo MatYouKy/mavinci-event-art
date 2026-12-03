@@ -670,15 +670,6 @@ private enum SocialPickerTarget: Identifiable {
                 TextField("Jubileusz 30 lat · Hotel Marina", text: $draft.subline).textFieldStyle(.roundedBorder).disabled(!editable)
             }
             card {
-                SocialTagsSection(
-                    tags: $draft.tags, editable: editable, channels: draft.channels,
-                    photoCount: canvasOf(detail).map(\.tileCount) ?? (1 + draft.slides.count),
-                    places: detail.places ?? [], suggestion: detail.placeSuggestion,
-                    onAddPlace: { facebook, name in await store.savePlace(companyID: detail.company.id, facebook: facebook, name: name) },
-                    onDeletePlace: { place in await store.deletePlace(place, companyID: detail.company.id) }
-                )
-            }
-            card {
                 Text("Zgoda klienta").font(.headline)
                 let assets = uniqueAssets()
                 if assets.isEmpty { Text("Dodaj zdjęcie, żeby sprawdzić zgodę.").font(.caption).foregroundStyle(.secondary) }
@@ -886,7 +877,17 @@ private enum SocialPickerTarget: Identifiable {
             let count = socialHashtags(draft.hashtags).count
             Text("Hashtagi (\(count)/30)").font(.caption).foregroundStyle(count > 30 ? Color.red : Color.secondary)
             TextField("#mavinci #eventy #gala", text: $draft.hashtags).textFieldStyle(.roundedBorder).disabled(!editable)
+            // Oznaczenia zaraz pod opisem — lokalizacja, współtwórcy i konta to część udostępniania posta.
+            Divider()
+            SocialTagsSection(
+                tags: $draft.tags, editable: editable, channels: draft.channels,
+                photoCount: canvasOf(detail).map(\.tileCount) ?? (1 + draft.slides.count),
+                places: detail.places ?? [], suggestion: detail.placeSuggestion,
+                onAddPlace: { facebook, name in await store.savePlace(companyID: detail.company.id, facebook: facebook, name: name) },
+                onDeletePlace: { place in await store.deletePlace(place, companyID: detail.company.id) }
+            )
             if editable {
+                Divider()
                 SocialAssistantPanel(store: store, detail: detail, draft: assistantDraft, onUse: { suggestion, withGraphic in
                     draft.caption = suggestion.caption
                     if !suggestion.hashtags.isEmpty { draft.hashtags = suggestion.hashtags.joined(separator: " ") }
@@ -1209,6 +1210,11 @@ private enum SocialPickerTarget: Identifiable {
         let account = detail.company.name.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" }
         let text = socialPublicationText(draft.caption, socialHashtags(draft.hashtags))
         let logo = detail.template?.logoUrl
+        // Prawdziwe dane kont (Meta), potem zdjęcie profilowe marki z ustawień, potem logo szablonu.
+        let igAccount = detail.appearance?.instagram?.username ?? account
+        let igPhoto = detail.appearance?.instagram?.pictureUrl ?? detail.appearance?.profileImageUrl
+        let fbAccount = detail.appearance?.facebook?.name ?? detail.company.name
+        let fbPhoto = detail.appearance?.facebook?.pictureUrl ?? detail.appearance?.profileImageUrl
         let canvas = canvasOf(detail)
         // Duża grafika: siatka — profil i feed (osobne posty), panorama — karuzela na Instagramie, Facebooku i LinkedIn.
         let tabs: [SocialPreviewTab] = canvas.map { shape -> [SocialPreviewTab] in shape.isGrid ? [.grid, .feed] : [.feed, .facebook, .linkedin] } ?? SocialPreviewTab.allCases
@@ -1235,13 +1241,13 @@ private enum SocialPickerTarget: Identifiable {
                 case .grid:
                     SocialCanvasGridPreview(tiles: tiles, grid: detail.grid)
                 case .feed:
-                    SocialFeedPreview(graphic: first, format: .portrait, account: account, logo: logo, caption: text, slides: canvas.isGrid ? [] : rest)
+                    SocialFeedPreview(graphic: first, format: .portrait, account: igAccount, logo: logo, caption: text, slides: canvas.isGrid ? [] : rest, photo: igPhoto)
                     if canvas.isGrid {
                         Text("W feedzie kafelki pojawiają się jako osobne posty — kafelek 1 (najnowszy) z opisem, pozostałe z hashtagami.")
                             .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 case .facebook:
-                    SocialFacebookPreview(graphic: first, format: .portrait, account: detail.company.name, logo: logo, caption: text, slides: rest)
+                    SocialFacebookPreview(graphic: first, format: .portrait, account: fbAccount, logo: logo, caption: text, slides: rest, photo: fbPhoto)
                 case .linkedin:
                     SocialLinkedInPreview(graphic: first, format: .portrait, account: detail.meta?.linkedin?.organizationName ?? detail.company.name,
                                           logo: logo, caption: text, slides: rest)
@@ -1251,16 +1257,16 @@ private enum SocialPickerTarget: Identifiable {
             } else {
             switch current {
             case .feed:
-                SocialFeedPreview(graphic: feed.flatMap { graphic(detail, $0) }, format: feed ?? .portrait, account: account, logo: logo, caption: text,
-                                  slides: slideGraphics(detail, feed))
+                SocialFeedPreview(graphic: feed.flatMap { graphic(detail, $0) }, format: feed ?? .portrait, account: igAccount, logo: logo, caption: text,
+                                  slides: slideGraphics(detail, feed), photo: igPhoto)
             case .grid:
                 SocialGridPreview(graphic: feed.flatMap { graphic(detail, $0) }, format: feed ?? .portrait, grid: detail.grid)
             case .story:
-                if let story { SocialStoryPreview(graphic: graphic(detail, story), account: account, logo: logo) }
+                if let story { SocialStoryPreview(graphic: graphic(detail, story), account: igAccount, logo: logo, photo: igPhoto) }
                 else { Text("Włącz format „Relacja 9:16” i kanał „Instagram — relacja”, żeby zobaczyć relację.").font(.callout).foregroundStyle(.secondary).padding(20) }
             case .facebook:
-                SocialFacebookPreview(graphic: facebook.flatMap { graphic(detail, $0) }, format: facebook ?? .portrait, account: detail.company.name, logo: logo, caption: text,
-                                      slides: slideGraphics(detail, facebook))
+                SocialFacebookPreview(graphic: facebook.flatMap { graphic(detail, $0) }, format: facebook ?? .portrait, account: fbAccount, logo: logo, caption: text,
+                                      slides: slideGraphics(detail, facebook), photo: fbPhoto)
             case .linkedin:
                 SocialLinkedInPreview(graphic: linkedin.flatMap { graphic(detail, $0) }, format: linkedin ?? .portrait,
                                       account: detail.meta?.linkedin?.organizationName ?? detail.company.name, logo: logo, caption: text,
@@ -1785,10 +1791,13 @@ struct SocialGraphicView: View {
 
 private struct SocialAvatar: View {
     let logo: String?
+    /// Zdjęcie profilowe konta (Meta albo ustawienia marki) — wypełnia koło; brak — logo szablonu w kole.
+    var photo: String? = nil
     var body: some View {
         ZStack {
             Circle().fill(Color(white: 0.15))
-            if let logo { SocialImageView(url: logo, contentMode: .fit).padding(5) }
+            if let photo { SocialImageView(url: photo, contentMode: .fill).clipShape(Circle()) }
+            else if let logo { SocialImageView(url: logo, contentMode: .fit).padding(5) }
         }
         .frame(width: 30, height: 30)
         .overlay(Circle().stroke(Color.pink.opacity(0.7), lineWidth: 2))
@@ -1844,10 +1853,12 @@ struct SocialFeedPreview: View {
     let caption: String
     /// Kolejne zdjęcia karuzeli (pusto — pojedyncze zdjęcie).
     var slides: [SocialGraphicSource?] = []
+    /// Zdjęcie profilowe konta (Meta albo ustawienia marki).
+    var photo: String? = nil
     var body: some View {
         let width: Double = 340
         VStack(alignment: .leading, spacing: 0) {
-            HStack { SocialAvatar(logo: logo); Text(account).font(.callout.weight(.semibold)); Spacer(); Image(systemName: "ellipsis") }.padding(8)
+            HStack { SocialAvatar(logo: logo, photo: photo); Text(account).font(.callout.weight(.semibold)); Spacer(); Image(systemName: "ellipsis") }.padding(8)
             if slides.isEmpty {
                 SocialGraphicView(source: graphic, width: width, height: width / format.aspect)
             } else {
@@ -1932,13 +1943,14 @@ struct SocialStoryPreview: View {
     let graphic: SocialGraphicSource?
     let account: String
     let logo: String?
+    var photo: String? = nil
     var body: some View {
         let width: Double = 260
         ZStack(alignment: .top) {
             SocialGraphicView(source: graphic, width: width, height: width * 16 / 9)
             VStack(spacing: 6) {
                 Capsule().fill(Color.white.opacity(0.4)).frame(height: 2).overlay(alignment: .leading) { Capsule().fill(Color.white).frame(width: width / 3, height: 2) }
-                HStack(spacing: 6) { SocialAvatar(logo: logo); Text(account).font(.caption.weight(.semibold)); Text("2 godz.").font(.caption).opacity(0.7); Spacer() }
+                HStack(spacing: 6) { SocialAvatar(logo: logo, photo: photo); Text(account).font(.caption.weight(.semibold)); Text("2 godz.").font(.caption).opacity(0.7); Spacer() }
                 Spacer()
                 HStack(spacing: 8) {
                     Text("Wyślij wiadomość").font(.caption2).padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
@@ -2039,11 +2051,12 @@ struct SocialFacebookPreview: View {
     let caption: String
     /// Kolejne zdjęcia (Facebook: pierwsze duże, pod nim do trzech mniejszych, na ostatnim „+N”).
     var slides: [SocialGraphicSource?] = []
+    var photo: String? = nil
     var body: some View {
         let width: Double = 360
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                SocialAvatar(logo: logo)
+                SocialAvatar(logo: logo, photo: photo)
                 VStack(alignment: .leading, spacing: 1) { Text(account).font(.callout.weight(.semibold)); Text("Teraz · 🌐").font(.caption2).foregroundStyle(.gray) }
                 Spacer()
                 Image(systemName: "ellipsis").foregroundStyle(.gray)

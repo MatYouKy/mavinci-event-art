@@ -155,6 +155,14 @@ export const allNavigation: NavigationItemDTO[] = [
         module: 'marketing_portfolio',
         anyPermissions: ['website_edit', 'page_manage'],
       },
+      {
+        key: 'marketing-campaigns',
+        name: 'Poradniki',
+        href: '/crm/marketing/poradniki',
+        iconKey: 'articles',
+        module: 'marketing_articles',
+        anyPermissions: ['website_edit', 'page_manage'],
+      },
     ],
   },
   {

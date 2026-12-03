@@ -191,7 +191,24 @@ export type SocialPostDetail = {
   /** Miejsca marki do lokalizacji posta i podpowiedź z miejsca eventu (brak — starszy serwer). */
   places?: SocialPlace[];
   placeSuggestion?: SocialPlace | null;
+  /** Prawdziwe dane kont marki do podglądów (brak — starszy serwer). */
+  appearance?: SocialBrandAppearance;
 };
+/** Konto marki z Meta (nazwa i zdjęcie profilowe; adres zdjęcia z Meta wygasa — serwer odświeża co godzinę). */
+export type SocialBrandProfile = { name: string; username: string | null; pictureUrl: string | null; link: string | null };
+/** Dane kont marki do podglądów postów i zdjęcie profilowe marki z ustawień. */
+export type SocialBrandAppearance = {
+  profileImageUrl: string | null; profileIconUrl: string | null; facebook: SocialBrandProfile | null; instagram: SocialBrandProfile | null;
+};
+/** Link do strony www marki: tytuł i opis strony głównej, miniaturka (og:image) i ikona strony (favicon). */
+export type SocialSiteShare = {
+  url: string; host: string; title: string; description: string; imageUrl: string | null; iconUrl: string | null;
+  defaults: { title: string; description: string; imageUrl: string; iconUrl: string }; updatedAt: string | null;
+};
+export type SocialBrandSettings = SocialBrandAppearance & {
+  site: SocialSiteShare | null; canEditSite: boolean; canSetFacebookPicture: boolean; metaConnected: boolean;
+};
+export type SocialLinkRefresh = { status: 'refreshed' | 'skipped' | 'failed'; error: string | null };
 export type SocialConsent = { id: string; eventId: string | null; organizationId: string | null; status: string; channels: string[]; note: string; decidedAt: string | null };
 export type SocialEventOption = {
   id: string; name: string; date: string | null; location: string; organizationId: string | null; organizationName: string | null;
@@ -244,6 +261,14 @@ export async function downloadSocialPackage(id: string, fallbackName: string) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/** Zdjęcie profilowe marki (`profile` → kwadrat i ikona) albo miniaturka linku do strony (`share` → 1200×630). */
+export async function uploadBrandImage(companyId: string, kind: 'profile' | 'share', file: File): Promise<{ imageUrl: string; iconUrl?: string }> {
+  const query = new URLSearchParams({ op: 'brandImage', company: companyId, kind });
+  return parse(await fetch(`${ENDPOINT}?${query.toString()}`, {
+    method: 'POST', headers: { ...(await headers(false)), 'Content-Type': file.type || 'application/octet-stream' }, body: file,
+  }));
 }
 
 /** Zdjęcie z dysku: wpis w bibliotece → plik do `social-media` → analiza na serwerze. */

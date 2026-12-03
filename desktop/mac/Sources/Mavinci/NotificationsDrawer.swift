@@ -142,6 +142,14 @@ import AppKit
                 }
                 // Stan systemu: /crm/settings/system-health — integracje, jakość danych i bezpieczeństwo (administrator).
                 if section=="settings",next=="system-health"{return showSystemHealth()}
+                // SEO i indeksowanie: /crm/page/seo — zakładka „SEO i indeksowanie” na ekranie Strona (lista stron do zgłoszenia w Google);
+                // `?site=` — strona marki (eventrulers.pl, nastrojowo-event.pl…); bez niej albo mavinci.pl — strona MAVINCI.
+                if section=="page",next=="seo"{
+                    let site=(q["site"] ?? "").lowercased()
+                    website.seoSite = site=="mavinci.pl" ? "" : site
+                    website.tab = .seo
+                    return showScreen(.website,fallback:raw)
+                }
                 // Social media: /crm/marketing/social?post=<id>[&tab=comments] — post w kreatorze (bez id — kalendarz albo komentarze);
                 // ?tab=stats&report=<id> — raport tygodniowy w zakładce Statystyki.
                 if section=="marketing",next=="social"{

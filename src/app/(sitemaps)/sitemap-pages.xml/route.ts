@@ -1,4 +1,7 @@
 import { getPublishedCasinoRules } from '@/lib/SEO/casinoRules.server';
+import { REGION_HUBS, REGION_HUBS_UPDATED } from '@/lib/SEO/regions';
+import { publicSupabase } from '@/lib/SEO/publicData';
+import { getPublishedArticles } from '@/lib/articles/articlesPublic.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,14 +43,27 @@ ${urlsXml}
 
 export async function GET() {
   try {
-  const rules = await getPublishedCasinoRules();
+  const [rules, articles, home] = await Promise.all([
+    getPublishedCasinoRules(), getPublishedArticles(),
+    // Strona główna: zmiana tytułu, opisu albo miniaturki (metadane „home” i ustawienia globalne strony).
+    Promise.all([
+      publicSupabase().from('schema_org_page_metadata').select('updated_at').eq('page_slug', 'home').maybeSingle(),
+      publicSupabase().from('schema_org_global').select('updated_at').limit(1).maybeSingle(),
+    ]).then((rows) => rows.map((row) => String(row.data?.updated_at || '').slice(0, 10)).filter(Boolean).sort().pop() || undefined)
+      .catch(() => undefined),
+  ]);
+  const articlesUpdated = articles.map((article) => article.updatedAt.slice(0, 10)).sort().pop();
 
   const urls: SitemapUrl[] = [
-    { loc: `${BASE_URL}/`, changefreq: 'weekly', priority: 1.0 },
+    { loc: `${BASE_URL}/`, lastmod: home, changefreq: 'weekly', priority: 1.0 },
 
     { loc: `${BASE_URL}/o-nas`, changefreq: 'monthly', priority: 0.8 },
     { loc: `${BASE_URL}/agencja-eventowa`, changefreq: 'weekly', priority: 0.9 },
     { loc: `${BASE_URL}/zespol`, changefreq: 'monthly', priority: 0.8 },
+    { loc: `${BASE_URL}/obszar-dzialania`, lastmod: REGION_HUBS_UPDATED, changefreq: 'monthly', priority: 0.8 },
+    ...REGION_HUBS.map((hub): SitemapUrl => ({ loc: `${BASE_URL}/obszar-dzialania/${hub.slug}`, lastmod: REGION_HUBS_UPDATED, changefreq: 'monthly', priority: 0.8 })),
+    { loc: `${BASE_URL}/poradniki`, lastmod: articlesUpdated || REGION_HUBS_UPDATED, changefreq: 'weekly', priority: 0.7 },
+    ...articles.map((article): SitemapUrl => ({ loc: `${BASE_URL}/poradniki/${article.slug}`, lastmod: article.updatedAt.slice(0, 10), changefreq: 'monthly', priority: 0.6 })),
 
     { loc: `${BASE_URL}/oferta`, changefreq: 'weekly', priority: 0.9 },
     { loc: `${BASE_URL}/oferta/konferencje`, changefreq: 'weekly', priority: 0.9 },

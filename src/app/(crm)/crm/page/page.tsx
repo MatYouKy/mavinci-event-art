@@ -248,6 +248,13 @@ export default function PageManagementPage() {
               Marketing i ADS
             </button>
             <Link
+              href="/crm/page/seo"
+              className="flex items-center gap-2 rounded-lg border border-[#d3bb73]/20 bg-[#351020] px-4 py-2 text-sm text-[#e5e4e2] transition-colors hover:border-[#d3bb73]/40 hover:bg-[#5a1d37]"
+            >
+              <Search className="w-4 h-4" />
+              SEO i indeksowanie
+            </Link>
+            <Link
               href="/crm/page/schema-org"
               className="flex items-center gap-2 rounded-lg border border-[#d3bb73]/20 bg-[#351020] px-4 py-2 text-sm text-[#e5e4e2] transition-colors hover:border-[#d3bb73]/40 hover:bg-[#5a1d37]"
             >

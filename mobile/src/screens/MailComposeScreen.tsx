@@ -29,6 +29,7 @@ import { borderRadius, colors, ink, spacing, typography } from '../theme';
  */
 
 export type MailComposeMode = 'new' | 'reply' | 'replyAll' | 'forward';
+type ComposeField = 'account' | 'to' | 'subject' | 'text';
 type ComposeRoute = RouteProp<RootStackParamList, 'MailCompose'>;
 
 type ComposeFile = { uri: string; name: string; mimeType: string; size: number; original?: boolean };
@@ -75,6 +76,8 @@ export default function MailComposeScreen() {
   const [scheduledAt, setScheduledAt] = useState(new Date(plannedAt(1, 8)));
   const [preview, setPreview] = useState<string | null>(null);
   const [problem, setProblem] = useState('');
+  // Puste albo błędne wymagane pola po próbie wysyłki — czerwona ramka i podpowiedź przy polu (jak na Macu i w CRM).
+  const [invalid, setInvalid] = useState<Partial<Record<ComposeField, string>>>({});
   const [quoteOpen, setQuoteOpen] = useState(false);
   const sent = useRef(false);
   const cacheFiles = useRef<string[]>([]);
@@ -196,11 +199,35 @@ export default function MailComposeScreen() {
     }
   };
 
+  const fieldProblems = (): Partial<Record<ComposeField, string>> => {
+    const next: Partial<Record<ComposeField, string>> = {};
+    if (!accounts.some((account) => account.id === accountId)) next.account = 'Wybierz skrzynkę, z której wysyłasz wiadomość.';
+    if (!to.trim()) next.to = 'Podaj adresata wiadomości.';
+    else if (!validAddressList(to)) next.to = 'Sprawdź adresy — kilka adresów oddziel przecinkiem.';
+    if (!subject.trim()) next.subject = 'Podaj temat wiadomości.';
+    // Przekazanie może iść bez własnego tekstu (jak w Thunderbirdzie) — treścią jest przekazywana wiadomość.
+    if (!text.trim() && mode !== 'forward') next.text = 'Napisz treść wiadomości.';
+    return next;
+  };
+
+  useEffect(() => {
+    setInvalid((current) => {
+      if (!Object.keys(current).length) return current;
+      const next = { ...current };
+      if (next.account && accounts.some((account) => account.id === accountId)) delete next.account;
+      if (next.to && to.trim() && validAddressList(to)) delete next.to;
+      if (next.subject && subject.trim()) delete next.subject;
+      if (next.text && text.trim()) delete next.text;
+      return Object.keys(next).length === Object.keys(current).length ? current : next;
+    });
+  }, [accounts, accountId, to, subject, text]);
+
   const validate = (): string => {
-    if (!accounts.some((account) => account.id === accountId)) return 'Wybierz skrzynkę, z której chcesz wysłać wiadomość.';
-    if (!to.trim() || !subject.trim() || !text.trim()) return 'Uzupełnij adresata, temat i treść wiadomości.';
-    if (!validAddressList(to) || (copies && cc.trim() && !validAddressList(cc)) || (copies && bcc.trim() && !validAddressList(bcc))) {
-      return 'Sprawdź adresy e-mail (kilka adresów oddziel przecinkiem).';
+    const fields = fieldProblems();
+    setInvalid(fields);
+    if (Object.keys(fields).length) return 'Uzupełnij pola zaznaczone na czerwono.';
+    if ((copies && cc.trim() && !validAddressList(cc)) || (copies && bcc.trim() && !validAddressList(bcc))) {
+      return 'Sprawdź adresy e-mail w DW / UDW (kilka adresów oddziel przecinkiem).';
     }
     if (when === 'later' && scheduledAt.getTime() < Date.now() + 60_000) return 'Termin wysyłki musi przypadać w przyszłości.';
     if (tooLarge) return 'Łączny rozmiar załączników przekracza 25 MB.';
@@ -209,7 +236,7 @@ export default function MailComposeScreen() {
 
   const showPreview = async () => {
     setProblem('');
-    if (!accountId) { setProblem('Wybierz skrzynkę nadawcy.'); return; }
+    if (!accountId) { setInvalid((current) => ({ ...current, account: 'Wybierz skrzynkę, z której wysyłasz wiadomość.' })); return; }
     const html = await notice.run('Przygotowywanie podglądu ze stopką…', () => previewMail(draft()));
     if (html !== null) setPreview(html);
   };
@@ -257,13 +284,17 @@ export default function MailComposeScreen() {
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Label>Od</Label>
-        <SelectField value={accountId} onChange={setAccountId} placeholder="Wybierz skrzynkę"
-          options={accounts.map((account) => ({
-            id: account.id, label: account.account_name || account.email_address, detail: account.email_address,
-          }))} />
+        <View style={invalid.account ? styles.invalidBox : null}>
+          <SelectField value={accountId} onChange={setAccountId} placeholder="Wybierz skrzynkę"
+            options={accounts.map((account) => ({
+              id: account.id, label: account.account_name || account.email_address, detail: account.email_address,
+            }))} />
+        </View>
+        {invalid.account ? <Text style={styles.fieldError}>{invalid.account}</Text> : null}
         <Label>Do</Label>
-        <RecipientInput value={to} onChangeText={setTo} style={kit.input} placeholder="Imię, nazwisko, firma albo adres e-mail"
+        <RecipientInput value={to} onChangeText={setTo} style={[kit.input, invalid.to ? styles.invalid : null]} placeholder="Imię, nazwisko, firma albo adres e-mail"
           placeholderTextColor={ink(0.35)} accessibilityLabel="Do" />
+        {invalid.to ? <Text style={styles.fieldError}>{invalid.to}</Text> : null}
         {copies ? (
           <>
             <Label>DW</Label>
@@ -275,10 +306,13 @@ export default function MailComposeScreen() {
           <TouchableOpacity onPress={() => setCopies(true)} accessibilityRole="button"><Text style={kit.link}>Dodaj DW / UDW</Text></TouchableOpacity>
         )}
         <Label>Temat</Label>
-        <TextInput value={subject} onChangeText={setSubject} style={kit.input} placeholder="Temat wiadomości" placeholderTextColor={ink(0.35)} />
+        <TextInput value={subject} onChangeText={setSubject} style={[kit.input, invalid.subject ? styles.invalid : null]} placeholder="Temat wiadomości" placeholderTextColor={ink(0.35)} />
+        {invalid.subject ? <Text style={styles.fieldError}>{invalid.subject}</Text> : null}
         <Label>Wiadomość</Label>
-        <TextInput value={text} onChangeText={setText} multiline style={[kit.input, styles.message]} placeholder="Treść wiadomości"
+        <TextInput value={text} onChangeText={setText} multiline style={[kit.input, styles.message, invalid.text ? styles.invalid : null]}
+          placeholder={mode === 'forward' ? 'Treść wiadomości (opcjonalnie)' : 'Treść wiadomości'}
           placeholderTextColor={ink(0.35)} autoFocus={mode === 'reply' || mode === 'replyAll'} textAlignVertical="top" />
+        {invalid.text ? <Text style={styles.fieldError}>{invalid.text}</Text> : null}
         <Text style={kit.muted}>
           Stopka wybranej skrzynki{original ? (mode === 'forward' ? ' i przekazywana wiadomość' : ' i cytat wiadomości') : ''} zostaną dodane pod treścią — zobacz „Podgląd”.
         </Text>
@@ -356,6 +390,9 @@ const styles = StyleSheet.create({
   problem: { fontSize: typography.fontSizes.md, color: colors.text.secondary, textAlign: 'center' },
   content: { padding: spacing.md, gap: spacing.sm, paddingBottom: spacing.xxl },
   message: { minHeight: 200, paddingTop: spacing.sm },
+  invalid: { borderColor: colors.status.error, borderWidth: 1.5 },
+  invalidBox: { borderRadius: borderRadius.lg, borderWidth: 1.5, borderColor: colors.status.error },
+  fieldError: { fontSize: typography.fontSizes.xs, color: colors.status.error, marginTop: -2 },
   quote: { borderRadius: borderRadius.lg, borderWidth: 1, borderColor: colors.border.default, backgroundColor: colors.background.secondary, overflow: 'hidden' },
   quoteHead: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md },
   quoteTitle: { fontSize: typography.fontSizes.sm, color: colors.text.primary, fontWeight: typography.fontWeights.semibold },
