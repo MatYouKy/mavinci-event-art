@@ -2989,3 +2989,35 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **`cad-service/`** — `models.py` (zamiana modelu od producenta: GLB, USDZ, podgląd PNG, dopasowanie jednostki i osi do wymiarów z karty), `usdz.py` (zapis USDZ bez bibliotek USD), `server.py` (usługa HTTP z limitem czasu i pamięci na zadanie), polecenia `model` i `serwer`, `deploy/` (PM2, instalacja na serwerze przy `yarn deploy`).
 - **Rzuty obiektu** — migracja `20261212180000_location_plans.sql` (tabela `location_plans`, magazyn `location-plans`; odczyt — pracownicy CRM, zmiany — administrator i „Lokalizacje — zarządzanie”), wspólny moduł `src/lib/CRM/locations/locationPlans.ts` (dopasowanie części rzutu do sal po nazwie), serwer `locationPlans.ts` i `/bridge/native/v1/location-plans` (lista, wgranie, zmiana nazwy, usunięcie), CRM — sekcja „Rzuty obiektu” w lokalizacji (`LocationPlansSection.tsx`), Mac — ta sama sekcja (`Locations/LocationPlansSection.swift`); telefon — później.
 - **`cad-service/`** (cd.) — `plans.py` (rzut obiektu: części sal, ściany przesuwne, podgląd, DXF w metrach z DWG/PDF), `package.py` (paczka wizualizacji → Capture, MAPP 3D, GLB, rzut PNG), modele z karty sprzętu w scenie (`model_glb`), usługa: `POST /v1/rzut`, `POST /v1/pakiet`; testy: 48.
+
+### Wizualizator: projekt Hotel Omega, mikrofony i podłoga sal łączonych (u377)
+
+- **`cad-service/`** — mikrofony MAPP 3D w salach łączonych: po jednym w środku każdej części, a strefy widowni mają pole `czesc` (`export_mapp_project.py`). Podłoga w 3D powstaje z obrysów części sal (`venue.floor_areas`, `geometry.floor_mesh`, `triangulate_polygon`, także wielokąty wklęsłe) zamiast prostokąta. Podpisy sąsiednich głośników na rzucie PNG są łączone („SUB 1–6”, `preview.speaker_labels`). `render_preview` dostał kąt kamery i szeroki kadr, a domyślny podgląd jest bez zmian. Testy: 51.
+- **Hotel Omega** — projekt: scena 8 × 4 m w Concordii, LED 5 × 3 m, rampa na windach, LINA 2 × 4, 6 × 900-LFC, opóźnienia w Nautica I–III, 3 telewizory w Nautica III, 22 stoły. Pliki leżą w Pobranych (`hotel-omega/projekt/`, poza repo); `docs/wizualizator.md` — „Projekt Hotel Omega”.
+- **CRM / Mac / telefon** — bez zmian w tym etapie.
+
+### Wizualizator: skala rysunku przy rzucie z PDF (u378)
+
+- **`cad-service/`** — `POST /v1/rzut` i `rzut --skala N`: PDF bez opisanych wymiarów można przeczytać w skali 1:N. Komunikat podpowiada skalę albo DXF. Testy: 52.
+- **Serwer CRM** — `/bridge/native/v1/location-plans?op=upload&skala=N`; PDF bez wymiarów zwraca błąd z `needsScale: true`. `locationPlanScale` (N albo „1:N”, 5–5000) jest we wspólnym module `locationPlans.ts`.
+- **CRM i Mac** — „Rzuty obiektu”: zamiast samego błędu pytanie o skalę rysunku („Skala 1:…”) i ponowne wgranie tego samego pliku (`LocationPlansSection.tsx`, `Locations/LocationPlansSection.swift`).
+- **Hotel Omega** — projekt w Pobranych (`hotel-omega/projekt/`) w wersji 2: 6 stołów po 10 osób w Concordii i 16 po 8 osób w Nautica, zaraz za przejściem; telewizory przy samej ścianie obok przejścia.
+- **Telefon** — bez zmian (rzuty obiektu na telefonie — później).
+
+### Wizualizacje w Strefie sprzedawcy i link dla klienta (u379)
+
+- **Dane** — migracja `20261212190000_visualizations.sql`: tabela `visualizations` (scena z wersją, rzut i części sal, oferta / event / zapytanie, ostatnie przeliczenie, link dla klienta), magazyn `visualizations`, `visualizations_can(view|edit|manage)` i `location_plans.lines_path`.
+- **Wspólny moduł** `src/lib/CRM/visualizations/visualizationScene.ts`: rodzaje elementów, parametry, obrysy na rzucie, sprawdzenie sceny, przejście do układu wizualizatora (`cadScene`) i opisy. Mac ma kopię reguł w `Visualizations/VisualizationModels.swift`.
+- **Serwer CRM** — `src/lib/native/visualizations.ts` i `/bridge/native/v1/visualizations`: lista, szczegóły, katalog, sprzęt bez wpisu, lokalizacje z rzutami, oferty i eventy, tworzenie, zapis z wersją, kopia, usuwanie, przeliczenie (`/v1/pakiet`), „Wyślij do magazynu” (folder „Wizualizacja” w plikach eventu), link. Rzuty obiektu zapisują przy wgraniu linie dla edytora.
+- **CRM** — Strefa sprzedawcy → „Wizualizacje” (`/crm/visualizations`): `VisualizationsWorkspace`, edytor `VisualizationEditor` z rzutem `VisualizationCanvas`.
+- **Mac** — ten sam ekran natywny: `Visualizations/VisualizationsView.swift`, edytor `VisualizationEditorView.swift`, rzut `VisualizationCanvasView.swift`, `VisualizationsStore.swift`; „Podgląd 3D” — USDZ w Quick Look.
+- **Link dla klienta** — `/wizualizacja/<token>`: obracany widok, scena, sala, rzut, AR na iPhonie, marka z księgi znaku (`SharedVisualizationView`, `visualizationShare.server.ts`).
+- **`cad-service/`** — rzut obiektu zwraca linie dla edytora (`plan_lines`, `rzut_linie.json`); paczka — widoki z GLB (`render_views`: scena z widowni, całość, 8 ujęć dookoła, USDZ całości). Testy: 52.
+- **Telefon** — bez zmian w tym etapie: wizualizacje (podgląd, AR, pokaz na iPadzie) dojdą na końcu, gdy wersja na komputer będzie kompletna.
+
+### Wizualizator: bryła ze zdjęcia przodu (u380)
+
+- **`cad-service/`** — `models.photo_box` i `convert_model`: zdjęcie przodu (JPG, PNG, WebP) z wymiarami karty daje prostopadłościan ze zdjęciem na przedniej ścianie (GLB, USDZ, podgląd); `POST /v1/model` przyjmuje zdjęcia. Testy: 53.
+- **Wspólny moduł** (`visualProfile.ts` = `equipmentVisualProfile.ts`) — zdjęcia na liście plików „Model 3D”, podpowiedź i opis „Bryła” w faktach modelu.
+- **CRM i Mac** — „Model 3D” na karcie sprzętu przyjmuje zdjęcie przodu (`VisualModelSection.tsx` przez wspólny moduł, `EquipmentVisualModelSection.swift`).
+- **Telefon** — wspólny moduł skopiowany; model 3D na telefonie — później.

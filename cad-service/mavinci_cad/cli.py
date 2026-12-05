@@ -98,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("rzut", help="Rzut obiektu dla lokalizacji: podsumowanie, części sal i podgląd PNG (DWG, DXF, PDF).")
     p.add_argument("plik")
     p.add_argument("--jednostki", help="Wymuś jednostki rysunku: mm, cm, dm, m, in, ft.")
+    p.add_argument("--skala", type=float, help="PDF bez opisanych wymiarów: skala rysunku N (dla 1:N).")
     p.add_argument("--wyjscie", default="rzut")
     p.add_argument("--nazwa", default="rzut")
 
@@ -191,7 +192,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "rzut":
             from .plans import process_plan
 
-            report = process_plan(Path(args.plik), Path(args.wyjscie), args.nazwa, units=args.jednostki)
+            report = process_plan(Path(args.plik), Path(args.wyjscie), args.nazwa, units=args.jednostki,
+                                  scale=args.skala)
             print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
         elif args.cmd == "pakiet":
             from .package import build_package

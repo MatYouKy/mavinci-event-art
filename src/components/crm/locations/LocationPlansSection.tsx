@@ -8,13 +8,15 @@ import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useDialog } from '@/contexts/DialogContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import {
-  LOCATION_PLAN_EXTENSIONS, LOCATION_PLAN_HINT, LOCATION_PLAN_MAX_MB, locationPlanExtensionOk, locationPlanSummary, type LocationPlan,
+  LOCATION_PLAN_EXTENSIONS, LOCATION_PLAN_HINT, LOCATION_PLAN_MAX_MB, LOCATION_PLAN_SCALE_MAX, LOCATION_PLAN_SCALE_MIN,
+  locationPlanExtensionOk, locationPlanScale, locationPlanSummary, type LocationPlan,
 } from '@/lib/CRM/locations/locationPlans';
 
 /*
  * Lokalizacja → „Rzuty obiektu”: rzut od hotelu albo architekta (DXF, DWG, PDF) przetwarza wizualizator na serwerze — podgląd,
  * części sal (warstwa CZESCI_SAL) dopasowane do sal lokalizacji po nazwie, ściany przesuwne (sale łączone). Wgrywanie, zmiana
  * nazwy i usuwanie: administrator albo „Lokalizacje — zarządzanie”. Serwer: `/bridge/native/v1/location-plans`.
+ * PDF bez opisanych wymiarów: sekcja pyta o skalę rysunku (1:N) i wgrywa plik ponownie.
  */
 
 type PlanWithLinks = LocationPlan & { links: { preview: string | null; source: string | null; dxf: string | null } };
@@ -26,6 +28,13 @@ interface Props {
 const ENDPOINT = '/bridge/native/v1/location-plans';
 const BUTTON = 'flex items-center gap-2 rounded-lg border border-[#d3bb73]/20 px-3 py-1.5 text-sm text-[#e5e4e2] hover:bg-[#d3bb73]/10';
 
+/** Błąd z serwera; `needsScale` — PDF bez opisanych wymiarów, trzeba podać skalę rysunku. */
+class PlanCallError extends Error {
+  constructor(message: string, readonly needsScale = false) {
+    super(message);
+  }
+}
+
 async function call(input: string, init: RequestInit = {}) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) throw new Error('Sesja wygasła — zaloguj się ponownie.');
@@ -34,7 +43,7 @@ async function call(input: string, init: RequestInit = {}) {
     headers: { ...(init.headers || {}), Authorization: `Bearer ${session.access_token}`, 'X-Mavinci-Client': 'web' },
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload?.error || 'Nie udało się wykonać operacji.');
+  if (!response.ok) throw new PlanCallError(payload?.error || 'Nie udało się wykonać operacji.', payload?.needsScale === true);
   return payload;
 }
 
@@ -50,6 +59,7 @@ export function LocationPlansSection({ locationId }: Props) {
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   const [canManage, setCanManage] = useState(false);
+  const [scaleAsk, setScaleAsk] = useState<{ file: File; value: string } | null>(null);
 
   const load = useCallback(async () => {
     const [{ data: location }, { data: manage }] = await Promise.all([
@@ -73,7 +83,7 @@ export function LocationPlansSection({ locationId }: Props) {
     load();
   }, [load]);
 
-  const upload = async (file: File) => {
+  const upload = async (file: File, scale?: number) => {
     if (!locationPlanExtensionOk(file.name)) {
       showSnackbar(`Nieobsługiwany plik ${file.name}. ${LOCATION_PLAN_HINT}`, 'error');
       return;
@@ -84,11 +94,13 @@ export function LocationPlansSection({ locationId }: Props) {
     }
     showLoader('Wczytuję rzut obiektu', 'Wizualizator czyta rysunek i robi podgląd — przy dużym pliku to może potrwać...');
     try {
-      const reply = await call(`${ENDPOINT}?op=upload&locationId=${encodeURIComponent(locationId)}`, {
+      const scaleQuery = scale ? `&skala=${encodeURIComponent(String(scale))}` : '';
+      const reply = await call(`${ENDPOINT}?op=upload&locationId=${encodeURIComponent(locationId)}${scaleQuery}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) },
         body: file,
       });
+      setScaleAsk(null);
       setPlans(reply.plans || []);
       const plan: PlanWithLinks | undefined = reply.plan;
       const unmatched = plan?.parts.filter((part) => !part.roomId).map((part) => part.name) ?? [];
@@ -98,10 +110,24 @@ export function LocationPlansSection({ locationId }: Props) {
         showSnackbar('Rzut obiektu zapisany', 'success');
       }
     } catch (error) {
-      showSnackbar((error as Error).message || 'Nie udało się przesłać rzutu.', 'error');
+      if (error instanceof PlanCallError && error.needsScale) {
+        setScaleAsk({ file, value: '100' });
+      } else {
+        showSnackbar((error as Error).message || 'Nie udało się przesłać rzutu.', 'error');
+      }
     } finally {
       hideLoader();
     }
+  };
+
+  const uploadWithScale = () => {
+    if (!scaleAsk) return;
+    const scale = locationPlanScale(scaleAsk.value);
+    if (scale === null) {
+      showSnackbar(`Podaj skalę rysunku od ${LOCATION_PLAN_SCALE_MIN} do ${LOCATION_PLAN_SCALE_MAX} (np. 100 dla 1:100).`, 'error');
+      return;
+    }
+    upload(scaleAsk.file, scale);
   };
 
   const post = async (body: Record<string, unknown>, pending: string, success: string) => {
@@ -158,6 +184,30 @@ export function LocationPlansSection({ locationId }: Props) {
       <p className="mb-4 text-sm text-[#e5e4e2]/60">
         Rzut sali do wizualizacji — jeden plik na obiekt (np. sale łączone na jednym rysunku). {LOCATION_PLAN_HINT}
       </p>
+      {scaleAsk && (
+        <div className="mb-4 rounded-lg border border-[#d3bb73]/30 bg-[#0f1119] p-4">
+          <p className="text-sm text-[#e5e4e2]">
+            W „{scaleAsk.file.name}” nie ma opisanych wymiarów, więc wizualizator nie zna skali rysunku. Podaj skalę z tabelki
+            rysunku albo wgraj rzut w DXF.
+          </p>
+          <form
+            className="mt-3 flex flex-wrap items-center gap-2"
+            onSubmit={(e) => { e.preventDefault(); uploadWithScale(); }}
+          >
+            <label htmlFor={`plan-scale-${locationId}`} className="text-sm text-[#e5e4e2]/80">Skala 1:</label>
+            <input
+              id={`plan-scale-${locationId}`}
+              inputMode="numeric"
+              autoFocus
+              value={scaleAsk.value}
+              onChange={(e) => setScaleAsk({ ...scaleAsk, value: e.target.value })}
+              className="w-24 rounded-lg border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-1.5 text-sm text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none"
+            />
+            <button type="submit" className={BUTTON}><Upload className="h-4 w-4" />Wczytaj ze skalą</button>
+            <button type="button" className={BUTTON} onClick={() => setScaleAsk(null)}>Anuluj</button>
+          </form>
+        </div>
+      )}
       {loading ? (
         <div className="flex justify-center py-6"><div className="h-6 w-6 animate-spin rounded-full border-b-2 border-[#d3bb73]" /></div>
       ) : unavailable ? (

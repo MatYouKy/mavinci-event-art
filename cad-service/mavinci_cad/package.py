@@ -8,7 +8,8 @@ Paczka to ZIP:
   (``venue.parts``), a rzut ma warstwę ``CZESCI_SAL`` — sale łączone liczone od nowa (``rooms.venue_for``).
 
 Wynik jak ``build.build_outputs``: MVR dla Capture (3DS i wariant GLB), projekt MAPP 3D z rysunkiem i tabelą
-głośników, GLB dla przeglądarki, rzut PNG i scena JSON.
+głośników, GLB dla przeglądarki, rzut PNG i scena JSON. Do tego (``render_views``): widok sceny z widowni, widok całości
+z góry, 8 widoków dookoła (obracany podgląd w linku dla klienta) i USDZ całości (Quick Look na Macu, AR na iPhonie).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from .build import build_outputs
+from .geometry import COLORS
 from .plans import PLAN_FORMATS, plan_to_dxf
 from .rooms import load_object, venue_for
 from .scene import Scene
@@ -26,6 +28,65 @@ from .venue import VenueTransform
 
 MAX_FILES = 400
 MAX_BYTES = 1024 * 1024 * 1024
+TURNTABLE_VIEWS = 8
+VENUE_NODES = ("Sala — ściany", "Sala — rzut", "Sala — podłoga")
+
+
+def _pick(scene, keep):
+    import trimesh
+
+    out = trimesh.Scene()
+    for node in scene.graph.nodes_geometry:
+        matrix, geom = scene.graph[node]
+        mesh = scene.geometry[geom]
+        centre = trimesh.transform_points(mesh.bounds.mean(axis=0, keepdims=True), matrix)[0]
+        if keep(str(node), centre):
+            out.add_geometry(mesh, node_name=str(node), transform=matrix)
+    return out
+
+
+def _slab(scene, x0, x1, z0, z1, height, thickness, rgba, name):
+    """Prostopadłościan w układzie GLB (x — X sceny, y — wysokość, z — −Y sceny)."""
+    import numpy as np
+    import trimesh
+
+    mesh = trimesh.creation.box(extents=(x1 - x0, thickness, z1 - z0))
+    mesh.apply_translation(((x0 + x1) / 2, height - thickness / 2, (z0 + z1) / 2))
+    mesh.visual.face_colors = np.tile(np.array([round(c * 255) for c in rgba], dtype=np.uint8), (len(mesh.faces), 1))
+    scene.add_geometry(mesh, node_name=name)
+
+
+def render_views(glb_path: Path, out: Path, name: str) -> dict[str, str]:
+    """Widoki 3D z GLB sceny (bez ścian sali): scena z widowni, całość z góry, obrót dookoła; USDZ całości."""
+    import trimesh
+
+    from .models import render_preview, to_usdz
+
+    src = trimesh.load(glb_path, force="scene")
+    files: dict[str, str] = {}
+    whole = _pick(src, lambda n, c: not n.startswith("Sala — ściany"))
+    if not whole.geometry:
+        return files
+    (out / f"{name}_scena.usdz").write_bytes(to_usdz(whole))
+    files["scena_usdz"] = f"{name}_scena.usdz"
+    render_preview(whole, out / f"{name}_widok_calosc.png", size_px=900, width_px=1500, azimuth_deg=62.0,
+                   elevation_deg=40.0)
+    files["widok_calosc"] = f"{name}_widok_calosc.png"
+    # Scena z widowni: sprzęt do 4 m przed sceną (bez stołów), podłoga pod nim.
+    near = _pick(src, lambda n, c: not n.startswith(VENUE_NODES) and not n.startswith(("Stół", "Krzes"))
+                 and c[0] <= 4.0)
+    if near.geometry:
+        lo, hi = near.bounds
+        _slab(near, lo[0] - 1.0, hi[0] + 1.0, lo[2] - 1.0, hi[2] + 1.0, 0.0, 0.02, COLORS["floor"], "Podłoga")
+        render_preview(near, out / f"{name}_widok_scena.png", size_px=900, width_px=1500, azimuth_deg=72.0,
+                       elevation_deg=9.0)
+        files["widok_scena"] = f"{name}_widok_scena.png"
+    for k in range(TURNTABLE_VIEWS):
+        key = f"obrot_{k}"
+        render_preview(whole, out / f"{name}_{key}.png", size_px=720, width_px=1200, supersample=1,
+                       azimuth_deg=90.0 + k * 360.0 / TURNTABLE_VIEWS, elevation_deg=28.0)
+        files[key] = f"{name}_{key}.png"
+    return files
 
 
 def _extract(path: Path, work: Path) -> None:
@@ -89,6 +150,8 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
         "scena": f"{name}_scena.json",
     }
     files = {key: file for key, file in files.items() if (out / file).is_file()}
+    if "web_glb" in files:
+        files.update(render_views(out / files["web_glb"], out, name))
     summary = {
         "scena": scene.name,
         "pliki": files,

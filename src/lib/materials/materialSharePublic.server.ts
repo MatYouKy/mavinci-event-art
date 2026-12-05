@@ -74,7 +74,8 @@ async function linkByToken(admin: SupabaseClient, token: string) {
 }
 
 /** Marka linku z księgi znaku: nazwa i kontakt, domyślne logo, kolor akcentu, font nagłówków. */
-async function brandOf(admin: SupabaseClient, companyId: string): Promise<ShareBrand> {
+/** Marka firmy z księgi znaku (logo, akcent, font nagłówków, kontakt) — też dla linku wizualizacji (`visualizationShare.server.ts`). */
+export async function brandOf(admin: SupabaseClient, companyId: string): Promise<ShareBrand> {
   const [company, logos, colors, fonts] = await Promise.all([
     admin.from('my_companies').select('name,email,phone,website,logo_url').eq('id', companyId).maybeSingle(),
     admin.from('company_brandbook_logos').select('url,is_default,background,order_index').eq('company_id', companyId)

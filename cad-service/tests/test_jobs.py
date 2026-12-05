@@ -81,8 +81,16 @@ def test_plan_parts_and_preview(tmp_path):
     assert [p["nazwa"] for p in report["czesci"]] == ["Sala A", "Sala B"]
     assert report["czesci"][0]["wysokosc_m"] == 4.0 and report["czesci"][0]["pole_m2"] == 192.0
     assert report["sciany_przesuwne"] == {"PODZIAL_A_B": ["Sala A", "Sala B"]} and report["sciany"] == ["SCIANY"]
-    assert report["pliki"] == {"podglad": "rzut_podglad.png"} and report["ostrzezenia"] == []
+    assert report["pliki"] == {"podglad": "rzut_podglad.png", "linie": "rzut_linie.json"} and report["ostrzezenia"] == []
     assert (tmp_path / "out" / "rzut_podglad.png").read_bytes()[:4] == b"\x89PNG"
+    # Linie dla edytora wizualizacji: metry w układzie rysunku, płaskie listy x1,y1,x2,y2.
+    lines = json.loads((tmp_path / "out" / "rzut_linie.json").read_text(encoding="utf-8"))
+    assert lines["format"] == "mavinci-rzut-linie" and lines["uciete"] is False
+    assert set(lines["linie"]) == {"sciany", "podzialy", "drzwi", "inne"}
+    assert all(len(v) % 4 == 0 for v in lines["linie"].values())
+    assert len(lines["linie"]["sciany"]) >= 16 and len(lines["linie"]["podzialy"]) == 4
+    x0, y0, x1, y1 = lines["zakres"]
+    assert x1 > x0 and y1 > y0
     bare = tmp_path / "bez.dxf"
     doc = ezdxf.new("R2013", setup=False, units=6)
     doc.modelspace().add_line((0, 0), (10, 0), dxfattribs={"layer": "SCIANY"})
@@ -109,8 +117,15 @@ def _package(tmp_path: Path, *, parts: list[str] | None = None) -> Path:
 def test_package_builds_files_with_models(tmp_path):
     report = build_package(_package(tmp_path, parts=["Sala B"]), tmp_path / "out", "w")
     out = tmp_path / "out"
+    views = {f"obrot_{k}" for k in range(8)} | {"widok_calosc", "widok_scena", "scena_usdz"}
     assert set(report["pliki"]) == {"capture_mvr", "capture_mvr_glb", "mapp3d", "mapp3d_dxf", "mapp3d_glosniki",
-                                    "web_glb", "rzut_png", "scena"}
+                                    "web_glb", "rzut_png", "scena"} | views
+    from PIL import Image
+
+    assert Image.open(out / report["pliki"]["obrot_0"]).size == (1200, 720)
+    assert Image.open(out / report["pliki"]["widok_scena"]).size == (1500, 900)
+    with zipfile.ZipFile(out / report["pliki"]["scena_usdz"]) as zf:
+        assert zf.namelist()[0].endswith(".usda")
     for key in ("capture_mvr", "capture_mvr_glb", "mapp3d"):
         assert validate_file(out / report["pliki"][key])["poprawny"], key
     web = trimesh.load(out / report["pliki"]["web_glb"], force="scene")
@@ -163,3 +178,16 @@ def test_server_plan_and_package(cad_server, tmp_path):
         assert any(n.endswith(".xml") for n in zf.namelist())
     assert _post(cad_server + "/v1/rzut", b"x", "plan.skp")[0] == 400
     assert _post(cad_server + "/v1/inne", b"x", "a.zip")[0] == 404
+
+
+def test_plan_job_scale_parameter():
+    """Rzut z PDF bez opisanych wymiarów: skala z CRM jako N albo 1:N, poza zakresem — błąd."""
+    from mavinci_cad.server import _job_args
+
+    assert _job_args("rzut", {}) == []
+    assert _job_args("rzut", {"skala": ["100"]}) == ["--skala", "100"]
+    assert _job_args("rzut", {"skala": ["1:50"], "jednostki": ["cm"]}) == ["--jednostki", "cm", "--skala", "50"]
+    assert _job_args("rzut", {"skala": ["1 : 200"]}) == ["--skala", "200"]
+    for bad in ("0", "1:2", "abc", "1:99999"):
+        with pytest.raises(ValueError, match="Parametr skala"):
+            _job_args("rzut", {"skala": [bad]})

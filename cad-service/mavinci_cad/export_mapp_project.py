@@ -276,7 +276,10 @@ def audience_zones(scene: Scene, venue_segments=None, wall_layers=None) -> list[
         else:  # nazwa części sali, a gdy parkiet ją dzieli — z numerem kawałka
             seen[label] = seen.get(label, 0) + 1
             name = f"Widownia {label}" + (f" {seen[label]}" if per_label[label] > 1 else "")
-        zones.append({"nazwa": name, "punkty": poly, "wysokosc_uszu": SEATED_EAR_M})
+        zone = {"nazwa": name, "punkty": poly, "wysokosc_uszu": SEATED_EAR_M}
+        if label is not None:
+            zone["czesc"] = label
+        zones.append(zone)
     for k, (name, poly) in enumerate(standing, 1):
         zones.append({"nazwa": f"Parkiet {k}" if len(standing) > 1 else "Parkiet", "punkty": poly,
                       "wysokosc_uszu": STANDING_EAR_M, "element": name})
@@ -284,7 +287,7 @@ def audience_zones(scene: Scene, venue_segments=None, wall_layers=None) -> list[
 
 
 def microphones(zones: list[dict]) -> list[dict]:
-    """Wirtualne mikrofony: środek i tył widowni siedzącej, środek każdego parkietu."""
+    """Wirtualne mikrofony: środek i tył widowni siedzącej, środek każdej części sal łączonych, środek każdego parkietu."""
     mics = []
     seated = [z for z in zones if z["wysokosc_uszu"] == SEATED_EAR_M]
     if seated:
@@ -311,6 +314,15 @@ def microphones(zones: list[dict]) -> list[dict]:
             back = tuple((centre + np.asarray(far)) / 2)
         mics.append({"nazwa": "Sala — środek", "x": float(middle[0]), "y": float(middle[1]), "z": SEATED_EAR_M})
         mics.append({"nazwa": "Sala — tył", "x": float(back[0]), "y": float(back[1]), "z": SEATED_EAR_M})
+        # Sale łączone: dodatkowo mikrofon w środku każdej części (największy kawałek, gdy parkiet ją dzieli).
+        parts = list(dict.fromkeys(z["czesc"] for z in seated if z.get("czesc")))
+        if len(parts) > 1:
+            for label in parts:
+                zone = max((z for z in seated if z.get("czesc") == label), key=lambda z: _area(z["punkty"]))
+                centre = tuple(np.mean(zone["punkty"], axis=0))
+                if _inside(zone["punkty"], centre):
+                    mics.append({"nazwa": f"{label} — środek", "x": float(centre[0]), "y": float(centre[1]),
+                                 "z": SEATED_EAR_M})
     for z in zones:
         if z["wysokosc_uszu"] == STANDING_EAR_M:
             pts = np.asarray(z["punkty"])

@@ -1,0 +1,545 @@
+import 'server-only';
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { NativeContext } from './auth';
+import { CadServiceError, runCadJob } from './cadService';
+import { storagePath } from './eventFiles';
+import { createZip } from '@/lib/social/zip.server';
+import {
+  VISUAL_MODEL_BUCKET, visualCatalogItem, visualModelFromRow, visualProfileForKind, visualProfileFromRow,
+} from '@/lib/CRM/equipment/visualProfile';
+import { LOCATION_PLAN_BUCKET, planNameKey } from '@/lib/CRM/locations/locationPlans';
+import {
+  VISUALIZATION_BUCKET, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
+  checkVisualizationScene, emptyScene, sceneEquipmentIds, visualizationFileName, visualizationSummary,
+  type SceneCatalogItem, type SceneKind, type VisualizationScene,
+} from '@/lib/CRM/visualizations/visualizationScene';
+
+/*
+ * Wizualizacje (Strefa sprzedawcy; CRM `VisualizationsWorkspace`, Mac `Visualizations/`): lista, scena na rzucie obiektu,
+ * katalog sprzętu, przeliczenie w wizualizatorze (cad-service `POST /v1/pakiet` → pliki w magazynie `visualizations`),
+ * „Wyślij do magazynu” (folder „Wizualizacja” w plikach eventu) i link dla klienta. Tokenem pracownika — RLS jak w CRM
+ * (migracja 20261212190000). Serwer: `/bridge/native/v1/visualizations`.
+ */
+
+type Row = Record<string, any>;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LINK_TTL = 3600;
+const EQUIPMENT_FIELDS = 'id,name,brand,model,dimensions_cm,weight_kg,total_quantity,deleted_at';
+const MIME: Record<string, string> = {
+  png: 'image/png', json: 'application/json', glb: 'model/gltf-binary', usdz: 'model/vnd.usdz+zip', csv: 'text/csv',
+  dxf: 'image/vnd.dxf', mvr: 'application/octet-stream', mapp: 'application/octet-stream', zip: 'application/zip',
+};
+
+export class VisualizationError extends Error {
+  constructor(message: string, readonly status = 400, readonly extra: Record<string, unknown> = {}) {
+    super(message);
+  }
+}
+const fail = (message: string, status = 400, extra: Record<string, unknown> = {}): never => {
+  throw new VisualizationError(message, status, extra);
+};
+const checkId = (value: unknown, what = 'wizualizacja') => {
+  const id = String(value ?? '');
+  if (!UUID.test(id)) fail(`Nieprawidłowa ${what}.`);
+  return id;
+};
+const optionalId = (value: unknown, what: string) => (value === null || value === undefined || value === '' ? null : checkId(value, what));
+const mime = (path: string) => MIME[path.split('.').pop()?.toLowerCase() || ''] || 'application/octet-stream';
+
+async function rights(ctx: NativeContext) {
+  const s = ctx.supabase;
+  const [view, edit, manage] = await Promise.all(['view', 'edit', 'manage'].map((scope) => s.rpc('visualizations_can', { p_scope: scope })));
+  if (view.error) fail('Wizualizacje nie są jeszcze włączone w bazie — uruchom migrację 20261212190000.', 503, { unavailable: true });
+  return { view: view.data === true, edit: edit.data === true, manage: manage.data === true };
+}
+const canEditRow = (r: { edit: boolean; manage: boolean }, row: Row, ctx: NativeContext) =>
+  r.manage || (r.edit && row.created_by === ctx.employee.id);
+
+function sceneOf(row: Row): VisualizationScene {
+  const check = checkVisualizationScene(row.scene);
+  return check.scene ?? emptyScene();
+}
+
+// MARK: Lista
+
+export async function listVisualizations(ctx: NativeContext) {
+  const r = await rights(ctx);
+  if (!r.view) fail('Nie masz dostępu do wizualizacji.', 403);
+  const { data, error } = await ctx.supabase.from('visualizations')
+    .select('id,name,scene,revision,built_revision,build,share_token,updated_at,created_by,location_id,offer_id,event_id,locations:location_id(name),offers:offer_id(offer_number,title),events:event_id(name,event_date),employees:created_by(name,surname)')
+    .order('updated_at', { ascending: false }).limit(500);
+  if (error) throw error;
+  const rows = data || [];
+  const thumbs = rows.map((row: Row) => row.build?.files?.widok_calosc || row.build?.files?.rzut_png).filter(Boolean) as string[];
+  const signed = thumbs.length ? (await ctx.supabase.storage.from(VISUALIZATION_BUCKET).createSignedUrls(thumbs, LINK_TTL)).data || [] : [];
+  const url = (path?: string) => (path ? signed.find((entry) => entry.path === path)?.signedUrl || null : null);
+  return {
+    canCreate: r.edit,
+    visualizations: rows.map((row: Row) => ({
+      id: row.id,
+      name: row.name,
+      summary: visualizationSummary(sceneOf(row)),
+      locationName: row.locations?.name ?? null,
+      offer: row.offer_id ? { id: row.offer_id, number: row.offers?.offer_number ?? null, title: row.offers?.title ?? null } : null,
+      event: row.event_id ? { id: row.event_id, name: row.events?.name ?? null, date: row.events?.event_date ?? null } : null,
+      author: row.employees ? `${row.employees.name || ''} ${row.employees.surname || ''}`.trim() : null,
+      updatedAt: row.updated_at,
+      upToDate: row.built_revision != null && row.built_revision === row.revision,
+      shared: !!row.share_token,
+      thumbnail: url(row.build?.files?.widok_calosc || row.build?.files?.rzut_png),
+      canEdit: canEditRow(r, row, ctx),
+    })),
+  };
+}
+
+// MARK: Rzuty i powiązania
+
+/** Lokalizacje z rzutami obiektu (do wyboru przy tworzeniu wizualizacji). */
+export async function visualizationLocations(ctx: NativeContext) {
+  const { data, error } = await ctx.supabase.from('location_plans')
+    .select('id,name,location_id,report,sort_order,locations:location_id(name)').order('sort_order');
+  if (error) throw error;
+  type Entry = { id: string; name: string; plans: { id: string; name: string; parts: string[] }[] };
+  const byLocation = new Map<string, Entry>();
+  for (const row of (data || []) as Row[]) {
+    const entry: Entry = byLocation.get(row.location_id) ?? { id: row.location_id, name: row.locations?.name || 'Lokalizacja', plans: [] };
+    const parts = Array.isArray(row.report?.czesci) ? row.report.czesci.map((p: Row) => String(p.nazwa || '')).filter(Boolean) : [];
+    entry.plans.push({ id: row.id, name: row.name, parts });
+    byLocation.set(row.location_id, entry);
+  }
+  return { locations: Array.from(byLocation.values()).sort((a, b) => a.name.localeCompare(b.name, 'pl')) };
+}
+
+/** Oferty i eventy do przypięcia (wyszukiwanie po numerze, tytule, nazwie). */
+export async function visualizationLinks(ctx: NativeContext, query: string) {
+  const q = query.trim().replace(/[%_,()]/g, ' ').slice(0, 80);
+  const s = ctx.supabase;
+  let offers = s.from('offers').select('id,offer_number,title,event_id,inquiry_id,created_at').order('created_at', { ascending: false }).limit(30);
+  let events = s.from('events').select('id,name,event_date').order('event_date', { ascending: false }).limit(30);
+  if (q) {
+    offers = offers.or(`offer_number.ilike.%${q}%,title.ilike.%${q}%`);
+    events = events.ilike('name', `%${q}%`);
+  }
+  const [o, e] = await Promise.all([offers, events]);
+  return {
+    offers: (o.data || []).map((row: Row) => ({ id: row.id, number: row.offer_number ?? null, title: row.title ?? null, eventId: row.event_id ?? null })),
+    events: (e.data || []).map((row: Row) => ({ id: row.id, name: row.name ?? 'Event', date: row.event_date ?? null })),
+  };
+}
+
+// MARK: Katalog sprzętu
+
+function fallbackItem(equipment: Row): SceneCatalogItem {
+  const item = visualCatalogItem(equipment as Row & { id: string }, visualProfileForKind('prop'));
+  return { ...item, kind: 'prop', defaults: {}, hasModel: false, fallback: true };
+}
+
+/** Katalog edytora: sprzęt z wpisem „Wizualizacja” (rodzaj, wymiary, model 3D); pozycje z brakami są pominięte. */
+export async function visualizationCatalog(ctx: NativeContext) {
+  const { data, error } = await ctx.supabase.from('equipment_visual_profiles')
+    .select(`*, equipment_items:equipment_id(${EQUIPMENT_FIELDS})`);
+  if (error) throw error;
+  const items: SceneCatalogItem[] = [];
+  for (const row of (data || []) as Row[]) {
+    const equipment = row.equipment_items as Row | null;
+    const profile = visualProfileFromRow(row);
+    if (!equipment || equipment.deleted_at || !profile) continue;
+    const entry = visualCatalogItem(equipment as Row & { id: string }, profile);
+    if (entry.problems.length) continue;
+    items.push({ equipmentId: entry.equipmentId, kind: entry.kind as SceneKind, defaults: entry.defaults, catalog: entry.catalog,
+      hasModel: !!visualModelFromRow(row), fallback: false });
+  }
+  items.sort((a, b) => a.catalog.name.localeCompare(b.catalog.name, 'pl'));
+  return { items };
+}
+
+/** Sprzęt bez wpisu „Wizualizacja” — jako „inny element” (prostopadłościan z wymiarów karty). */
+export async function visualizationEquipmentSearch(ctx: NativeContext, query: string) {
+  const q = query.trim().replace(/[%_,()]/g, ' ').slice(0, 80);
+  if (q.length < 2) return { items: [] };
+  const { data, error } = await ctx.supabase.from('equipment_items').select(EQUIPMENT_FIELDS)
+    .is('deleted_at', null).or(`name.ilike.%${q}%,brand.ilike.%${q}%,model.ilike.%${q}%`).order('name').limit(30);
+  if (error) throw error;
+  return { items: (data || []).map(fallbackItem).filter((item) => item.catalog.size_m) };
+}
+
+/** Wpisy katalogu dla sprzętu ze sceny (z wpisem — jak w katalogu, bez wpisu — prostopadłościan) i ścieżki modeli 3D. */
+async function sceneCatalog(ctx: NativeContext, ids: string[]) {
+  const catalog: Record<string, SceneCatalogItem> = {};
+  const models: Record<string, string> = {};
+  if (!ids.length) return { catalog, models };
+  const s = ctx.supabase;
+  const [profiles, equipment] = await Promise.all([
+    s.from('equipment_visual_profiles').select(`*, equipment_items:equipment_id(${EQUIPMENT_FIELDS})`).in('equipment_id', ids),
+    s.from('equipment_items').select(EQUIPMENT_FIELDS).in('id', ids),
+  ]);
+  if (profiles.error) throw profiles.error;
+  if (equipment.error) throw equipment.error;
+  for (const row of (profiles.data || []) as Row[]) {
+    const item = row.equipment_items as Row | null;
+    const profile = visualProfileFromRow(row);
+    if (!item || item.deleted_at || !profile) continue;
+    const entry = visualCatalogItem(item as Row & { id: string }, profile);
+    const model = visualModelFromRow(row);
+    catalog[entry.equipmentId] = { equipmentId: entry.equipmentId, kind: entry.kind as SceneKind, defaults: entry.defaults,
+      catalog: entry.catalog, hasModel: !!model, fallback: false };
+    if (model) models[entry.equipmentId] = model.glbPath;
+  }
+  for (const row of (equipment.data || []) as Row[]) {
+    if (!catalog[row.id] && !row.deleted_at) catalog[row.id] = fallbackItem(row);
+  }
+  return { catalog, models };
+}
+
+// MARK: Szczegóły
+
+async function readRow(ctx: NativeContext, id: string) {
+  const { data, error } = await ctx.supabase.from('visualizations')
+    .select('*, locations:location_id(name), offers:offer_id(offer_number,title,event_id,inquiry_id), events:event_id(name,event_date)')
+    .eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!data) fail('Nie znaleziono wizualizacji.', 404);
+  return data as Row;
+}
+
+async function planDetail(ctx: NativeContext, planId: string | null) {
+  if (!planId) return null;
+  const { data: row, error } = await ctx.supabase.from('location_plans').select('*').eq('id', planId).maybeSingle();
+  if (error) throw error;
+  if (!row) return null;
+  const paths = [row.preview_path, row.lines_path].filter(Boolean) as string[];
+  const { data: signed } = await ctx.supabase.storage.from(LOCATION_PLAN_BUCKET).createSignedUrls(paths, LINK_TTL);
+  const url = (path: string | null) => (path ? signed?.find((entry) => entry.path === path)?.signedUrl || null : null);
+  const report = (row.report || {}) as Row;
+  return {
+    id: row.id as string,
+    name: row.name as string,
+    locationId: row.location_id as string,
+    preview: url(row.preview_path),
+    lines: url(row.lines_path ?? null),
+    parts: (Array.isArray(report.czesci) ? report.czesci : []).map((p: Row) => ({
+      name: String(p.nazwa || ''), heightM: typeof p.wysokosc_m === 'number' ? p.wysokosc_m : null,
+      outline: Array.isArray(p.obrys) ? p.obrys : [],
+    })),
+    partitions: (report.sciany_przesuwne && typeof report.sciany_przesuwne === 'object' ? report.sciany_przesuwne : {}) as Record<string, string[]>,
+  };
+}
+
+async function buildLinks(ctx: NativeContext, row: Row) {
+  const files = (row.build?.files || {}) as Record<string, string>;
+  const paths = Object.values(files);
+  if (!paths.length) return null;
+  const { data: signed } = await ctx.supabase.storage.from(VISUALIZATION_BUCKET).createSignedUrls(paths, LINK_TTL);
+  const out: Record<string, { url: string | null; name: string; label: string }> = {};
+  for (const [key, path] of Object.entries(files)) {
+    out[key] = {
+      url: signed?.find((entry) => entry.path === path)?.signedUrl || null,
+      name: visualizationFileName(row.name, key, path),
+      label: VISUALIZATION_FILE_LABELS[key] ?? key,
+    };
+  }
+  return out;
+}
+
+export async function getVisualization(ctx: NativeContext, id: string, origin: string) {
+  const r = await rights(ctx);
+  const row = await readRow(ctx, checkId(id));
+  const scene = sceneOf(row);
+  const [plan, { catalog }, files] = await Promise.all([
+    planDetail(ctx, row.plan_id ?? null), sceneCatalog(ctx, sceneEquipmentIds(scene)), buildLinks(ctx, row),
+  ]);
+  return {
+    visualization: {
+      id: row.id,
+      name: row.name,
+      locationId: row.location_id ?? null,
+      locationName: row.locations?.name ?? null,
+      planId: row.plan_id ?? null,
+      parts: row.parts || [],
+      scene,
+      revision: row.revision,
+      offer: row.offer_id ? { id: row.offer_id, number: row.offers?.offer_number ?? null, title: row.offers?.title ?? null } : null,
+      event: row.event_id ? { id: row.event_id, name: row.events?.name ?? null, date: row.events?.event_date ?? null } : null,
+      build: row.build ? {
+        revision: row.build.revision ?? null, builtAt: row.build.builtAt ?? null, files, summary: row.build.summary ?? null,
+        problems: row.build.problems ?? [],
+      } : null,
+      upToDate: row.built_revision != null && row.built_revision === row.revision,
+      shareUrl: row.share_token ? `${origin.replace(/\/+$/, '')}/wizualizacja/${row.share_token}` : null,
+      sentToEventAt: row.sent_to_event_at ?? null,
+      updatedAt: row.updated_at,
+      canEdit: canEditRow(r, row, ctx),
+    },
+    plan,
+    catalog,
+  };
+}
+
+// MARK: Zapis
+
+function cleanName(value: unknown) {
+  const name = String(value ?? '').trim().slice(0, 200);
+  if (!name) fail('Podaj nazwę wizualizacji.');
+  return name;
+}
+
+async function checkPlan(ctx: NativeContext, planId: string | null, parts: unknown) {
+  if (!planId) return { locationId: null as string | null, parts: [] as string[] };
+  const { data, error } = await ctx.supabase.from('location_plans').select('id,location_id,report').eq('id', planId).maybeSingle();
+  if (error) throw error;
+  if (!data) fail('Nie znaleziono rzutu obiektu.');
+  const known = (Array.isArray(data!.report?.czesci) ? data!.report.czesci : []).map((p: Row) => String(p.nazwa || ''));
+  const chosen = (Array.isArray(parts) ? parts : []).map(String).filter(Boolean);
+  const unknown = chosen.filter((name) => !known.some((k: string) => planNameKey(k) === planNameKey(name)));
+  if (unknown.length) fail(`Rzut nie ma części: ${unknown.join(', ')}.`);
+  return { locationId: data!.location_id as string, parts: Array.from(new Set(chosen)).slice(0, 50) };
+}
+
+async function linkIds(ctx: NativeContext, body: Row) {
+  const offerId = optionalId(body.offerId, 'oferta');
+  let eventId = optionalId(body.eventId, 'event');
+  let inquiryId: string | null = null;
+  if (offerId) {
+    const { data, error } = await ctx.supabase.from('offers').select('id,event_id,inquiry_id').eq('id', offerId).maybeSingle();
+    if (error) throw error;
+    if (!data) fail('Nie znaleziono oferty.');
+    inquiryId = data!.inquiry_id ?? null;
+    if (!eventId) eventId = data!.event_id ?? null;
+  }
+  return { offer_id: offerId, event_id: eventId, inquiry_id: inquiryId };
+}
+
+export async function createVisualization(ctx: NativeContext, body: Row) {
+  const r = await rights(ctx);
+  if (!r.edit) fail('Nie masz uprawnień do tworzenia wizualizacji.', 403);
+  const planId = optionalId(body.planId, 'rzut');
+  const plan = await checkPlan(ctx, planId, body.parts);
+  const links = await linkIds(ctx, body);
+  const { data, error } = await ctx.supabase.from('visualizations').insert({
+    name: cleanName(body.name), plan_id: planId, location_id: plan.locationId, parts: plan.parts, scene: emptyScene(), ...links,
+  }).select('id').single();
+  if (error) fail(error.message || 'Nie udało się utworzyć wizualizacji.');
+  return { ok: true, id: (data as Row).id as string };
+}
+
+/** Zmiana nazwy, rzutu, części sal, powiązań albo sceny. Scena tylko z aktualną wersją (`revision`) — inaczej konflikt. */
+export async function updateVisualization(ctx: NativeContext, body: Row) {
+  const id = checkId(body.id);
+  const row = await readRow(ctx, id);
+  const patch: Row = {};
+  if (body.name !== undefined) patch.name = cleanName(body.name);
+  if (body.planId !== undefined || body.parts !== undefined) {
+    const planId = body.planId !== undefined ? optionalId(body.planId, 'rzut') : row.plan_id ?? null;
+    const plan = await checkPlan(ctx, planId, body.parts !== undefined ? body.parts : row.parts);
+    Object.assign(patch, { plan_id: planId, location_id: plan.locationId ?? row.location_id ?? null, parts: plan.parts });
+  }
+  if (body.offerId !== undefined || body.eventId !== undefined) {
+    Object.assign(patch, await linkIds(ctx, {
+      offerId: body.offerId !== undefined ? body.offerId : row.offer_id, eventId: body.eventId !== undefined ? body.eventId : row.event_id,
+    }));
+  }
+  if (body.scene !== undefined) {
+    const check = checkVisualizationScene(body.scene);
+    if (!check.scene) fail(check.error);
+    patch.scene = check.scene;
+  }
+  if (!Object.keys(patch).length) return { ok: true, revision: row.revision };
+  let query = ctx.supabase.from('visualizations').update(patch).eq('id', id);
+  if (patch.scene !== undefined || patch.plan_id !== undefined) {
+    const expected = Number(body.revision);
+    if (!Number.isInteger(expected)) fail('Brak wersji sceny.');
+    query = query.eq('revision', expected);
+  }
+  const { data, error } = await query.select('revision');
+  if (error) fail(error.message || 'Nie udało się zapisać wizualizacji.');
+  if (!data?.length) {
+    const current = await readRow(ctx, id);
+    if (patch.scene !== undefined && current.revision !== Number(body.revision)) {
+      fail('Ktoś zmienił tę wizualizację w międzyczasie — wczytaj ją ponownie.', 409, { conflict: true, revision: current.revision });
+    }
+    fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
+  }
+  return { ok: true, revision: (data![0] as Row).revision as number };
+}
+
+async function removeFolder(ctx: NativeContext, prefix: string, keep?: string) {
+  const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
+  const { data: folders } = await bucket.list(prefix, { limit: 1000 });
+  for (const folder of folders || []) {
+    if (keep && folder.name === keep) continue;
+    const path = `${prefix}/${folder.name}`;
+    const { data: files } = await bucket.list(path, { limit: 1000 });
+    const names = (files || []).map((file) => `${path}/${file.name}`);
+    if (names.length) await bucket.remove(names);
+  }
+}
+
+export async function deleteVisualization(ctx: NativeContext, body: Row) {
+  const id = checkId(body.id);
+  await readRow(ctx, id);
+  const { data, error } = await ctx.supabase.from('visualizations').delete().eq('id', id).select('id');
+  if (error) fail(error.message || 'Nie udało się usunąć wizualizacji.');
+  if (!data?.length) fail('Nie masz uprawnień do usunięcia tej wizualizacji.', 403);
+  try {
+    await removeFolder(ctx, id);
+  } catch (err) {
+    console.error('[visualizations] remove files', err);
+  }
+  return { ok: true };
+}
+
+// MARK: Przeliczenie w wizualizatorze
+
+async function download(ctx: NativeContext, bucket: string, path: string) {
+  const { data, error } = await ctx.supabase.storage.from(bucket).download(path);
+  if (error || !data) fail(`Nie udało się pobrać pliku ${path.split('/').pop()}.`);
+  return Buffer.from(await data!.arrayBuffer());
+}
+
+/**
+ * Paczka dla wizualizatora (ZIP: `scena.json`, rzut DXF, modele 3D sprzętu) → `POST /v1/pakiet` → pliki w magazynie
+ * `visualizations/<id>/<wersja>/…` (starsze wersje usunięte) i podsumowanie w `build`.
+ */
+export async function buildVisualization(ctx: NativeContext, body: Row) {
+  const id = checkId(body.id);
+  const r = await rights(ctx);
+  const row = await readRow(ctx, id);
+  if (!canEditRow(r, row, ctx)) fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
+  const scene = sceneOf(row);
+  if (!scene.items.length) fail('Scena jest pusta — dodaj elementy.');
+  const { catalog, models } = await sceneCatalog(ctx, sceneEquipmentIds(scene));
+  const files: { name: string; data: Buffer }[] = [];
+  const modelPaths: Record<string, string> = {};
+  for (const [key, path] of Object.entries(models)) {
+    try {
+      files.push({ name: `modele/${key}.glb`, data: await download(ctx, VISUAL_MODEL_BUCKET, path) });
+      modelPaths[key] = `modele/${key}.glb`;
+    } catch {
+      // Bez modelu sprzęt stoi w scenie jako bryła zastępcza.
+    }
+  }
+  let parts: string[] = [];
+  if (row.plan_id) {
+    const { data: plan, error } = await ctx.supabase.from('location_plans').select('dxf_path,source_path,source_name').eq('id', row.plan_id).maybeSingle();
+    if (error) throw error;
+    const path = plan?.dxf_path || (String(plan?.source_name || '').toLowerCase().endsWith('.dxf') ? plan?.source_path : null);
+    if (path) {
+      files.push({ name: 'rzut.dxf', data: await download(ctx, LOCATION_PLAN_BUCKET, path) });
+      parts = row.parts || [];
+    }
+  }
+  const entries = Object.fromEntries(Object.values(catalog).map((item) => [item.equipmentId, item.catalog]));
+  const cad = cadScene(row.name, scene, entries, { parts }, modelPaths);
+  files.unshift({ name: 'scena.json', data: Buffer.from(JSON.stringify(cad.scene), 'utf8') });
+  let job;
+  try {
+    job = await runCadJob('/v1/pakiet', new Uint8Array(createZip(files)), 'wizualizacja.zip');
+  } catch (error) {
+    if (error instanceof CadServiceError) fail(error.message, 502);
+    throw error;
+  }
+  const revision = row.revision as number;
+  const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
+  const stored: Record<string, string> = {};
+  const stamp = Date.now().toString(36);
+  for (const [key, bytes] of Object.entries(job!.files)) {
+    const file = String((job!.report.pliki as Row)?.[key] || `${key}.bin`).replace(/^wizualizacja_/, '');
+    const path = `${id}/${revision}-${stamp}/${file}`;
+    const { error } = await bucket.upload(path, bytes, { contentType: mime(path), upsert: true, cacheControl: '31536000' });
+    if (error) fail(`Błąd podczas zapisywania plików wizualizacji: ${error.message}`);
+    stored[key] = path;
+  }
+  const report = job!.report as Row;
+  const build = {
+    revision,
+    builtAt: new Date().toISOString(),
+    files: stored,
+    summary: { mapp3d: report.mapp3d ?? null, magazyn: report.magazyn ?? null, saleLaczone: report.sale_laczone ?? null },
+    problems: [...cad.problems, ...((report.ostrzezenia as string[]) || [])].slice(0, 50),
+  };
+  const { data: updated, error } = await ctx.supabase.from('visualizations')
+    .update({ build, built_revision: revision }).eq('id', id).select('id');
+  if (error || !updated?.length) fail(error?.message || 'Nie udało się zapisać przeliczenia.');
+  try {
+    await removeFolder(ctx, id, `${revision}-${stamp}`);
+  } catch (err) {
+    console.error('[visualizations] old files', err);
+  }
+  return { ok: true, revision, problems: build.problems };
+}
+
+// MARK: Wyślij do magazynu
+
+/** Kopiuje pliki z ostatniego przeliczenia do folderu „Wizualizacja” w plikach eventu (pliki o tych samych nazwach zastępuje). */
+export async function sendVisualizationToEvent(ctx: NativeContext, body: Row) {
+  const id = checkId(body.id);
+  const row = await readRow(ctx, id);
+  const eventId = optionalId(body.eventId, 'event') ?? row.event_id ?? row.offers?.event_id ?? null;
+  if (!eventId) fail('Przypnij wizualizację do eventu albo oferty z eventem.');
+  if (row.built_revision == null || row.built_revision !== row.revision) fail('Najpierw przelicz wizualizację — scena zmieniła się od ostatnich plików.');
+  const files = (row.build?.files || {}) as Record<string, string>;
+  const s = ctx.supabase;
+  const { data: folders, error: folderError } = await s.from('event_folders').select('id,name,parent_folder_id').eq('event_id', eventId);
+  if (folderError) fail('Nie masz dostępu do plików tego eventu.', 403);
+  let folderId = (folders || []).find((f: Row) => !f.parent_folder_id && f.name === VISUALIZATION_EVENT_FOLDER)?.id as string | undefined;
+  if (!folderId) {
+    const { data, error } = await s.from('event_folders')
+      .insert({ event_id: eventId, parent_folder_id: null, name: VISUALIZATION_EVENT_FOLDER, created_by: ctx.employee.authUserId || ctx.employee.id })
+      .select('id').single();
+    if (error || !data) fail('Nie udało się utworzyć folderu „Wizualizacja” w plikach eventu.');
+    folderId = (data as Row).id;
+  }
+  const { data: existing } = await s.from('event_files').select('id,name').eq('event_id', eventId).eq('folder_id', folderId);
+  let copied = 0;
+  for (const key of VISUALIZATION_WAREHOUSE_FILES) {
+    const source = files[key];
+    if (!source) continue;
+    const bytes = await download(ctx, VISUALIZATION_BUCKET, source);
+    const name = visualizationFileName(row.name, key, source);
+    const path = storagePath(eventId, name);
+    const { error: uploadError } = await s.storage.from('event-files').upload(path, bytes, { contentType: mime(source), upsert: false });
+    if (uploadError) fail(`Nie udało się zapisać ${name} w plikach eventu: ${uploadError.message}`);
+    const old = (existing || []).filter((f: Row) => f.name === name).map((f: Row) => f.id);
+    if (old.length) await s.from('event_files').delete().eq('event_id', eventId).in('id', old);
+    const { error } = await s.from('event_files').insert({
+      event_id: eventId, folder_id: folderId, name, original_name: name, file_path: path, file_size: bytes.byteLength,
+      mime_type: mime(source), thumbnail_url: null, uploaded_by: ctx.employee.authUserId || ctx.employee.id,
+    });
+    if (error) {
+      await s.storage.from('event-files').remove([path]);
+      fail(`Nie udało się dodać ${name} do plików eventu.`);
+    }
+    copied++;
+  }
+  await s.from('visualizations').update({ sent_to_event_at: new Date().toISOString(), sent_to_event_by: ctx.employee.id, event_id: eventId }).eq('id', id);
+  return { ok: true, copied, eventId, folder: VISUALIZATION_EVENT_FOLDER };
+}
+
+// MARK: Link dla klienta
+
+export async function shareVisualization(ctx: NativeContext, body: Row, origin: string) {
+  const id = checkId(body.id);
+  const row = await readRow(ctx, id);
+  const enabled = body.enabled === true;
+  if (enabled && !row.build?.files) fail('Najpierw przelicz wizualizację — link pokazuje rzut i widoki z ostatniego przeliczenia.');
+  const token = enabled ? row.share_token || randomBytes(32).toString('base64url') : null;
+  const { data, error } = await ctx.supabase.from('visualizations')
+    .update({ share_token: token, shared_at: enabled ? new Date().toISOString() : null }).eq('id', id).select('id');
+  if (error || !data?.length) fail(error?.message || 'Nie masz uprawnień do zmiany tej wizualizacji.', 403);
+  return { ok: true, shareUrl: token ? `${origin.replace(/\/+$/, '')}/wizualizacja/${token}` : null };
+}
+
+/** Kopia wizualizacji (nowa nazwa, ta sama scena i rzut, bez plików i linku). */
+export async function duplicateVisualization(ctx: NativeContext, body: Row) {
+  const row = await readRow(ctx, checkId(body.id));
+  const r = await rights(ctx);
+  if (!r.edit) fail('Nie masz uprawnień do tworzenia wizualizacji.', 403);
+  const { data, error } = await ctx.supabase.from('visualizations').insert({
+    name: `${row.name} (kopia)`.slice(0, 200), plan_id: row.plan_id, location_id: row.location_id, parts: row.parts || [],
+    scene: sceneOf(row), offer_id: row.offer_id, event_id: row.event_id, inquiry_id: row.inquiry_id,
+  }).select('id').single();
+  if (error) fail(error.message || 'Nie udało się skopiować wizualizacji.');
+  return { ok: true, id: (data as Row).id as string };
+}
+
+export const newSceneItemId = () => randomUUID().replace(/-/g, '').slice(0, 16);

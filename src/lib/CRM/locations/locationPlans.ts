@@ -8,9 +8,22 @@
 export const LOCATION_PLAN_BUCKET = 'location-plans';
 export const LOCATION_PLAN_EXTENSIONS = ['.dxf', '.dwg', '.pdf'];
 export const LOCATION_PLAN_MAX_MB = 100;
+/** PDF bez opisanych wymiarów: skala rysunku N (dla 1:N) podana przy wgrywaniu. */
+export const LOCATION_PLAN_SCALE_MIN = 5;
+export const LOCATION_PLAN_SCALE_MAX = 5000;
+
+/** Skala z pola „1:…” — liczba N albo zapis „1:N”; `null`, gdy nie da się odczytać albo poza zakresem. */
+export function locationPlanScale(value: unknown): number | null {
+  const text = String(value ?? '').replace(/\s+/g, '').replace(',', '.');
+  const match = /^(?:1:)?(\d+(?:\.\d+)?)$/.exec(text);
+  if (!match) return null;
+  const scale = Number(match[1]);
+  return scale >= LOCATION_PLAN_SCALE_MIN && scale <= LOCATION_PLAN_SCALE_MAX ? scale : null;
+}
+
 export const LOCATION_PLAN_HINT =
-  'DXF, DWG albo PDF z programu CAD (nie skan), do 100 MB. Części sal na warstwie CZESCI_SAL (obrys i nazwa jak sala w CRM) '
-  + 'pozwalają łączyć sale w wizualizacji.';
+  'DXF, DWG albo PDF z programu CAD (nie skan), do 100 MB; PDF bez opisanych wymiarów — podasz skalę rysunku. Części sal '
+  + 'na warstwie CZESCI_SAL (obrys i nazwa jak sala w CRM) pozwalają łączyć sale w wizualizacji.';
 
 export interface LocationPlanPart {
   name: string;

@@ -22,6 +22,7 @@ export type NavKey =
   | 'personnel-contracts'
   | 'salespeople'
   | 'presentations'
+  | 'visualizations'
   | 'offers'
   | 'contacts'
   | 'contracts'
@@ -219,6 +220,16 @@ export const allNavigation: NavigationItemDTO[] = [
         name: 'Prezentacje',
         href: '/crm/presentations',
         iconKey: 'presentations',
+        module: 'presentations',
+        anyPermissions: ['presentations_view', 'presentations_manage', 'offers_view', 'offers_create', 'offers_manage'],
+      },
+      {
+        // Wizualizacje: scena na rzucie sali, widoki dla klienta, pliki Capture i MAPP 3D dla magazynu — uprawnienia jak Prezentacje
+        // (RLS: `visualizations_can`, migracja 20261212190000).
+        key: 'visualizations',
+        name: 'Wizualizacje',
+        href: '/crm/visualizations',
+        iconKey: 'visualizations',
         module: 'presentations',
         anyPermissions: ['presentations_view', 'presentations_manage', 'offers_view', 'offers_create', 'offers_manage'],
       },

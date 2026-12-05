@@ -21,8 +21,11 @@ PLAN_FORMATS = {".dxf", ".dwg", ".pdf"}
 PREVIEW_BACKGROUND = "#fbfbf8"
 
 
-def plan_to_dxf(src: Path, work: Path, *, units: str | None = None):
-    """Rzut w DXF (DWG — LibreDWG, PDF — skala z opisów wymiarów) i odczyt sali. Zwraca (dxf, venue, uwagi)."""
+def plan_to_dxf(src: Path, work: Path, *, units: str | None = None, scale: float | None = None):
+    """Rzut w DXF (DWG — LibreDWG, PDF — skala z opisów wymiarów albo ``scale`` = N dla 1:N) i odczyt sali.
+
+    Zwraca (dxf, venue, uwagi).
+    """
     ext = src.suffix.lower()
     notes: list[str] = []
     if ext == ".dxf":
@@ -37,12 +40,40 @@ def plan_to_dxf(src: Path, work: Path, *, units: str | None = None):
         notes.append(f"DWG {conv.version_name} odczytany przez LibreDWG.")
         return conv.dxf_path, read_venue(conv.dxf_path, units=units), notes
     if ext == ".pdf":
-        from .pdf_plan import pdf_to_dxf
+        from .pdf_plan import PT_M, pdf_to_dxf
 
-        info = pdf_to_dxf(src, work / (src.stem + ".dxf"))
-        notes.append(f"PDF: skala {info['skala']['skala_na_papierze']} z opisów wymiarów; warstwy = style kresek.")
+        info = pdf_to_dxf(src, work / (src.stem + ".dxf"), m_per_pt=PT_M * scale if scale else None)
+        how = "podana ręcznie" if scale else "z opisów wymiarów"
+        notes.append(f"PDF: skala {info['skala']['skala_na_papierze']} {how}; warstwy = style kresek.")
         return work / (src.stem + ".dxf"), read_venue(work / (src.stem + ".dxf")), notes
     raise ValueError(f"Nieobsługiwany format rzutu {ext or '(brak)'}. Obsługiwane: DXF, DWG, PDF (wektorowy).")
+
+
+LINES_FORMAT = "mavinci-rzut-linie"
+MAX_LINE_SEGMENTS = 40000
+_DOOR_LAYERS = ("DRZWI", "OKN", "DOOR", "WINDOW")
+
+
+def plan_lines(venue, walls: list[str], partitions: dict) -> dict:
+    """Linie rzutu dla edytora wizualizacji (CRM, Mac): odcinki w metrach w układzie rysunku, płaska lista
+    x1,y1,x2,y2 na grupę — ściany, ściany przesuwne, drzwi i okna, reszta (najpierw ściany, razem do 40 tys.)."""
+    groups: dict[str, list[np.ndarray]] = {"sciany": [], "podzialy": [], "drzwi": [], "inne": []}
+    for name, segs in venue.segments.items():
+        if not len(segs):
+            continue
+        key = ("sciany" if name in walls else "podzialy" if name in partitions
+               else "drzwi" if name.upper().startswith(_DOOR_LAYERS) else "inne")
+        groups[key].append(np.asarray(segs, dtype=float)[:, :, :2].reshape(-1, 4))
+    budget, cut, lines = MAX_LINE_SEGMENTS, False, {}
+    for key in ("sciany", "podzialy", "drzwi", "inne"):
+        arr = np.concatenate(groups[key]) if groups[key] else np.zeros((0, 4))
+        if len(arr) > budget:
+            arr, cut = arr[:budget], True
+        budget -= len(arr)
+        lines[key] = [round(float(v), 3) for v in arr.reshape(-1)]
+    lo, hi = venue.bounds(scene=False)
+    return {"format": LINES_FORMAT, "version": 1, "zakres": [round(float(v), 3) for v in (*lo, *hi)],
+            "linie": lines, "uciete": cut}
 
 
 def _area(points) -> float:
@@ -93,14 +124,15 @@ def render_plan(venue, obj: dict | None, path: Path, *, title: str) -> None:
     plt.close(fig)
 
 
-def process_plan(src: str | Path, out_dir: str | Path, name: str, *, units: str | None = None) -> dict:
+def process_plan(src: str | Path, out_dir: str | Path, name: str, *, units: str | None = None,
+                 scale: float | None = None) -> dict:
     """Rzut obiektu: podsumowanie, części sal (``CZESCI_SAL``) i ściany przesuwne, podgląd PNG, DXF (gdy zamieniany)."""
     src = Path(src)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     files: dict[str, str] = {}
     with tempfile.TemporaryDirectory(prefix="mavinci-plan-") as tmp:
-        dxf, venue, notes = plan_to_dxf(src, Path(tmp), units=units)
+        dxf, venue, notes = plan_to_dxf(src, Path(tmp), units=units, scale=scale)
         if dxf != src:
             shutil.copyfile(dxf, out / f"{name}.dxf")
             files["dxf"] = f"{name}.dxf"
@@ -111,7 +143,11 @@ def process_plan(src: str | Path, out_dir: str | Path, name: str, *, units: str 
             if "CZESCI_SAL" not in str(exc) or "nie ma części" not in str(exc):
                 warnings.append(f"Części sal: {exc}")
         render_plan(venue, obj, out / f"{name}_podglad.png", title=src.stem)
+        walls = list((obj or {}).get("walls") or venue.wall_layers() + venue.column_layers())
+        lines = plan_lines(venue, walls, (obj or {}).get("partitions") or {})
+        (out / f"{name}_linie.json").write_text(json.dumps(lines, separators=(",", ":")), encoding="utf-8")
     files["podglad"] = f"{name}_podglad.png"
+    files["linie"] = f"{name}_linie.json"
     parts = [{"nazwa": n, "wysokosc_m": p.get("height_m"), "pole_m2": round(_area(p["area"]), 2), "obrys": p["area"]}
              for n, p in ((obj or {}).get("parts") or {}).items()]
     report = {

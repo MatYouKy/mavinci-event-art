@@ -181,3 +181,52 @@ def test_model_textures_capped(tmp_path):
     assert mesh.visual.material.baseColorTexture.size == (MAX_TEXTURE_PX, MAX_TEXTURE_PX // 4)
     usdz = zipfile.ZipFile(io.BytesIO((tmp_path / "out" / "d.usdz").read_bytes()))
     assert Image.open(io.BytesIO(usdz.read("textures/t0.png"))).size == (MAX_TEXTURE_PX, MAX_TEXTURE_PX // 4)
+
+
+def test_render_preview_camera_and_wide_frame(tmp_path):
+    """Widoki sceny: kąt kamery i kadr szerszy niż wysoki; bez tych opcji podgląd jak dotąd (kwadrat 3/4)."""
+    from PIL import Image
+
+    from mavinci_cad.models import render_preview
+
+    mesh = trimesh.creation.box(extents=(4.0, 1.0, 0.5))
+    mesh.visual.face_colors = [40, 40, 40, 255]
+    scene = trimesh.Scene(mesh)
+    render_preview(scene, tmp_path / "kwadrat.png", size_px=120)
+    render_preview(scene, tmp_path / "szeroki.png", size_px=120, width_px=300, azimuth_deg=0.0, elevation_deg=10.0)
+    assert Image.open(tmp_path / "kwadrat.png").size == (120, 120)
+    wide = np.asarray(Image.open(tmp_path / "szeroki.png").convert("L"))
+    assert wide.shape == (120, 300)
+    cols = np.where((wide < 120).any(axis=0))[0]
+    assert cols.max() - cols.min() > 200  # skrzynia 4 m widziana z boku wypełnia szeroki kadr
+    render_preview(scene, tmp_path / "czolo.png", size_px=120, width_px=300, azimuth_deg=90.0, elevation_deg=10.0)
+    front = np.asarray(Image.open(tmp_path / "czolo.png").convert("L"))
+    cols = np.where((front < 120).any(axis=0))[0]
+    assert cols.max() - cols.min() < 100  # ta sama skrzynia od czoła (z +X) jest wąska
+
+
+def test_photo_box_from_front_photo(tmp_path):
+    """Edytor urządzenia: zdjęcie przodu + wymiary karty → bryła z teksturą na przedniej ścianie (GLB, USDZ, podgląd)."""
+    from PIL import Image
+
+    from mavinci_cad.models import convert_model
+
+    photo = tmp_path / "przod.jpg"
+    img = Image.new("RGB", (400, 1000), (20, 20, 20))
+    for y in range(300, 700):
+        for x in range(50, 350):
+            img.putpixel((x, y), (230, 30, 30))
+    img.save(photo)
+    report = convert_model(photo, tmp_path / "out", "model", dims_m=(0.32, 0.30, 0.52))
+    assert report["zdjecie"] is True and report["format"] == "zdjecie" and report["zrodlo"] == "przod.jpg"
+    assert report["tekstury"] == 1 and report["roznica_proc"] < 1.0
+    assert report["wymiary_m"] == pytest.approx({"w": 0.32, "d": 0.30, "h": 0.52}, abs=0.01)
+    glb = trimesh.load(tmp_path / "out" / "model.glb", force="scene")
+    lo, hi = glb.bounds
+    assert lo[1] == pytest.approx(0.0, abs=1e-3) and hi[2] > 0.15  # podstawa na podłodze, przód w +Z
+    with zipfile.ZipFile(tmp_path / "out" / "model.usdz") as zf:
+        assert any(n.endswith(".png") for n in zf.namelist())
+    preview = np.asarray(Image.open(tmp_path / "out" / "model_podglad.png").convert("RGB"), dtype=int)
+    assert ((preview[:, :, 0] > 150) & (preview[:, :, 1] < 80)).sum() > 50  # czerwony znak ze zdjęcia widać z przodu
+    with pytest.raises(ValueError, match="wymiary"):
+        convert_model(photo, tmp_path / "out2", "model")

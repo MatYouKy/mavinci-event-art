@@ -410,10 +410,69 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
 
 # --- sala --------------------------------------------------------------------------------------
 
+def triangulate_polygon(poly) -> list[tuple[int, int, int]]:
+    """Trójkąty wielokąta prostego (wypukłego lub nie) metodą obcinania uszu; indeksy wierzchołków."""
+    pts = np.asarray(poly, dtype=float)[:, :2]
+    n = len(pts)
+    if n >= 2 and np.allclose(pts[0], pts[-1]):
+        n -= 1
+    if n < 3:
+        return []
+    signed = 0.5 * sum(pts[i, 0] * pts[(i + 1) % n, 1] - pts[(i + 1) % n, 0] * pts[i, 1] for i in range(n))
+    idx = list(range(n)) if signed > 0 else list(range(n - 1, -1, -1))
+
+    def cross(o, a, b):
+        return (pts[a, 0] - pts[o, 0]) * (pts[b, 1] - pts[o, 1]) - (pts[a, 1] - pts[o, 1]) * (pts[b, 0] - pts[o, 0])
+
+    tris: list[tuple[int, int, int]] = []
+    while len(idx) > 3:
+        m = len(idx)
+        for k in range(m):
+            a, b, c = idx[k - 1], idx[k], idx[(k + 1) % m]
+            if cross(a, b, c) <= 1e-12:
+                continue  # wierzchołek wklęsły albo współliniowy
+            if any(cross(a, b, q) >= 0 and cross(b, c, q) >= 0 and cross(c, a, q) >= 0
+                   for q in idx if q not in (a, b, c)):
+                continue
+            tris.append((a, b, c))
+            idx.pop(k)
+            break
+        else:  # wielokąt zdegenerowany — reszta wachlarzem
+            tris += [(idx[0], idx[k], idx[k + 1]) for k in range(1, len(idx) - 1)]
+            return tris
+    tris.append((idx[0], idx[1], idx[2]))
+    return tris
+
+
+def floor_mesh(polygons, thickness: float = 0.01) -> trimesh.Trimesh:
+    """Podłoga z obrysów części sali: wierzch w z=0, grubość ``thickness`` w dół."""
+    meshes = []
+    for poly in polygons:
+        pts = np.asarray(poly, dtype=float)[:, :2]
+        if len(pts) >= 2 and np.allclose(pts[0], pts[-1]):
+            pts = pts[:-1]
+        tris = triangulate_polygon(pts)
+        if not tris:
+            continue
+        n = len(pts)
+        verts = np.vstack([np.c_[pts, np.zeros(n)], np.c_[pts, np.full(n, -thickness)]])
+        faces = [t for t in tris] + [(c + n, b + n, a + n) for a, b, c in tris]
+        for i in range(n):
+            j = (i + 1) % n
+            faces += [(i, j, j + n), (i, j + n, i + n)]
+        mesh = trimesh.Trimesh(vertices=verts, faces=np.asarray(faces), process=False)
+        mesh.fix_normals()
+        meshes.append(mesh)
+    return trimesh.util.concatenate(meshes) if meshes else box((0.01, 0.01, 0.01), (0, 0, -0.005))
+
+
 def venue_parts(scene_segments: dict[str, np.ndarray], wall_layers: list[str], height: float,
                 floor_rect: tuple[float, float, float, float] | None, *, max_plan_segments: int = 20000,
-                ) -> tuple[list[Part], Geometry]:
-    """Bryły sali: ściany i słupy (wyciągnięte do wysokości), podłoga, pozostałe linie rzutu."""
+                floor_polygons: list | None = None) -> tuple[list[Part], Geometry]:
+    """Bryły sali: ściany i słupy (wyciągnięte do wysokości), podłoga, pozostałe linie rzutu.
+
+    ``floor_polygons`` (sale łączone: obrysy części w układzie sceny) zastępują prostokąt ``floor_rect``.
+    """
     geo = Geometry()
     parts: list[Part] = []
     walls = [scene_segments[n] for n in wall_layers if n in scene_segments and len(scene_segments[n])]
@@ -428,7 +487,11 @@ def venue_parts(scene_segments: dict[str, np.ndarray], wall_layers: list[str], h
         geo.register("venue:plan", lambda: _extrude(plan_segs, 0.004, 0.03))
         parts.append(Part("Sala — rzut", np.eye(4), "venue:plan", "SceneObject", COLORS["plan"],
                           layer="Sala", outline="none"))
-    if floor_rect:
+    if floor_polygons:
+        geo.register("venue:floor", lambda: floor_mesh(floor_polygons))
+        parts.append(Part("Sala — podłoga", np.eye(4), "venue:floor", "SceneObject", COLORS["floor"],
+                          layer="Sala", outline="none"))
+    elif floor_rect:
         x0, y0, x1, y1 = floor_rect
         geo.register("venue:floor", lambda: box((x1 - x0, y1 - y0, 0.01), ((x0 + x1) / 2, (y0 + y1) / 2, -0.005)))
         parts.append(Part("Sala — podłoga", np.eye(4), "venue:floor", "SceneObject", COLORS["floor"],

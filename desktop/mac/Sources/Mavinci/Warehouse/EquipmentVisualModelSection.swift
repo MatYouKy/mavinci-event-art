@@ -16,9 +16,10 @@ struct EquipmentVisualModelLinks: Hashable {
 
 enum VisualModelLabels {
     /// Rozszerzenia jak `VISUAL_MODEL_EXTENSIONS` w `visualProfile.ts`.
-    static let extensions = ["glb", "gltf", "obj", "stl", "ply", "3mf", "off", "3dxml", "zip"]
+    /// Pliki modeli i zdjęcie przodu (bryła z wymiarów karty ze zdjęciem na przedniej ścianie) — jak `VISUAL_MODEL_EXTENSIONS` w CRM.
+    static let extensions = ["glb", "gltf", "obj", "stl", "ply", "3mf", "off", "3dxml", "zip", "jpg", "jpeg", "png", "webp"]
     static let maxMB = 250
-    static let hint = "GLB / glTF, OBJ (z teksturami — spakowany w ZIP), STL, PLY, 3MF. Z SketchUp, Revit, Archicad, 3ds Max czy Rhino wyeksportuj model do glTF albo OBJ."
+    static let hint = "GLB / glTF, OBJ (z teksturami — spakowany w ZIP), STL, PLY, 3MF. Z SketchUp, Revit, Archicad, 3ds Max czy Rhino wyeksportuj model do glTF albo OBJ. Bez modelu od producenta: zdjęcie przodu (JPG, PNG) — bryła z wymiarów karty ze zdjęciem na przedniej ścianie."
     static let units: [(value: String, label: String)] = [("m", "metry"), ("cm", "centymetry"), ("mm", "milimetry"), ("in", "cale"), ("ft", "stopy")]
 
     static func size(_ s: EquipmentVisualModelSize) -> String {
@@ -44,7 +45,8 @@ enum VisualModelLabels {
         }
         let file = [r.unit.isEmpty ? "" : unit(r.unit), r.upAxis.isEmpty ? "" : "oś \(r.upAxis) w górę",
                     r.rotationDeg == 0 ? "" : "obrót \(decimal(r.rotationDeg))°"].filter { !$0.isEmpty }.joined(separator: ", ")
-        if !file.isEmpty { rows.append(("Plik od producenta", file)) }
+        if r.format == "zdjecie" { rows.append(("Bryła", "wymiary z karty, zdjęcie na przedniej ścianie")) }
+        else if !file.isEmpty { rows.append(("Plik od producenta", file)) }
         rows.append(("Siatka", "\(triangles(r.triangles)) trójkątów" + (r.textures > 0 ? ", tekstury: \(r.textures)" : "")))
         return rows
     }

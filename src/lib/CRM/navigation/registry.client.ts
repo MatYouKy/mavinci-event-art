@@ -66,6 +66,7 @@ export const NavigationIcons = {
   employees: Users,
   salespeople: BadgePercent,
   presentations: Presentation,
+  visualizations: Box,
   offers: FileText,
   contacts: UserRound,
   contracts: ScrollText,

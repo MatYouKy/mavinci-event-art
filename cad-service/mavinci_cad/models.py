@@ -35,6 +35,9 @@ from trimesh.visual.material import PBRMaterial, SimpleMaterial
 from .usdz import UsdMaterial, UsdMesh, check_usdz, write_usdz
 
 MODEL_FORMATS = {".glb", ".gltf", ".obj", ".stl", ".ply", ".3mf", ".off", ".3dxml"}
+# Zdjęcie przodu sprzętu (edytor urządzenia): bryła z wymiarów karty, zdjęcie na przedniej ścianie.
+PHOTO_FORMATS = {".jpg", ".jpeg", ".png", ".webp"}
+PHOTO_BODY = (38, 38, 42, 255)
 UNITS = {"m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254, "ft": 0.3048}
 UNIT_NAMES = {"m": "metry", "cm": "centymetry", "mm": "milimetry", "in": "cale", "ft": "stopy"}
 DEFAULT_UP = {".glb": 1, ".gltf": 1, ".obj": 1, ".stl": 2, ".ply": 2, ".3mf": 2, ".off": 2, ".3dxml": 2}
@@ -282,12 +285,13 @@ def _face_colors(mesh: trimesh.Trimesh) -> np.ndarray:
     return base
 
 
-def render_preview(scene: trimesh.Scene, path: str | Path, *, size_px: int = 800, supersample: int | None = None) -> None:
+def render_preview(scene: trimesh.Scene, path: str | Path, *, size_px: int = 800, supersample: int | None = None,
+                   azimuth_deg: float = 35.0, elevation_deg: float = 20.0, width_px: int | None = None) -> None:
     """Podgląd 3/4 z przodu (przód modelu = +Z): rzut prostokątny, bufor głębokości, cieniowanie płaskie,
     jasne tło (sprzęt bywa czarny). Rysuje własny prosty rasteryzator — bez OpenGL na serwerze."""
     from PIL import Image
 
-    az, el = math.radians(35.0), math.radians(20.0)
+    az, el = math.radians(azimuth_deg), math.radians(elevation_deg)
     view = np.array([math.sin(az) * math.cos(el), math.sin(el), math.cos(az) * math.cos(el)])  # do widza
     right = np.cross([0.0, 1.0, 0.0], view)
     right /= np.linalg.norm(right)
@@ -309,21 +313,22 @@ def render_preview(scene: trimesh.Scene, path: str | Path, *, size_px: int = 800
     pts = tri.reshape(-1, 3)
     sx, sy, depth = pts @ right, pts @ up, pts @ view
     n = size_px * supersample
+    nw = (width_px or size_px) * supersample
     lo_x, hi_x, lo_y, hi_y = sx.min(), sx.max(), sy.min(), sy.max()
-    scale = 0.84 * n / max(hi_x - lo_x, hi_y - lo_y, 1e-9)
-    px = (sx - (lo_x + hi_x) / 2) * scale + n / 2
+    scale = 0.84 * min(nw / max(hi_x - lo_x, 1e-9), n / max(hi_y - lo_y, 1e-9))  # kwadrat: jak dotąd
+    px = (sx - (lo_x + hi_x) / 2) * scale + nw / 2
     py = n / 2 - (sy - (lo_y + hi_y) / 2) * scale
     px, py, depth = px.reshape(-1, 3), py.reshape(-1, 3), depth.reshape(-1, 3)
     bg = np.array([int(PREVIEW_BACKGROUND[i:i + 2], 16) / 255 for i in (1, 3, 5)])
-    image = np.tile(bg, (n, n, 1))
-    zbuf = np.full((n, n), -np.inf)
+    image = np.tile(bg, (n, nw, 1))
+    zbuf = np.full((n, nw), -np.inf)
     for k in range(len(tri)):
         x0, x1, x2 = px[k]
         y0, y1, y2 = py[k]
         area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
         if abs(area) < 1e-12:
             continue
-        ix0, ix1 = max(int(min(x0, x1, x2)), 0), min(int(max(x0, x1, x2)) + 1, n)
+        ix0, ix1 = max(int(min(x0, x1, x2)), 0), min(int(max(x0, x1, x2)) + 1, nw)
         iy0, iy1 = max(int(min(y0, y1, y2)), 0), min(int(max(y0, y1, y2)) + 1, n)
         if ix0 >= ix1 or iy0 >= iy1:
             continue
@@ -341,17 +346,66 @@ def render_preview(scene: trimesh.Scene, path: str | Path, *, size_px: int = 800
         image[iy0:iy1, ix0:ix1][closer] = col[k]
     out = Image.fromarray((image * 255).round().astype(np.uint8), "RGB")
     if supersample > 1:
-        out = out.resize((size_px, size_px), Image.LANCZOS)
+        out = out.resize((width_px or size_px, size_px), Image.LANCZOS)
     out.save(path, format="PNG", optimize=True)
+
+
+def photo_box(image_path: str | Path, dims_m: tuple[float, float, float]) -> trimesh.Scene:
+    """Sprzęt bez modelu od producenta: prostopadłościan z wymiarów karty (szerokość, głębokość, wysokość [m]) w układzie
+    glTF (Y w górę, przód +Z, podstawa w y=0), zdjęcie przodu na przedniej ścianie — przycięte do jej proporcji, bez
+    rozciągania — reszta ciemna jak obudowa."""
+    from PIL import Image, ImageOps
+
+    w, d, h = (float(v) for v in dims_m)
+    if min(w, d, h) <= 0:
+        raise ValueError("Do bryły ze zdjęcia potrzebne są wymiary sprzętu na karcie (szerokość, głębokość, wysokość).")
+    with Image.open(image_path) as raw:
+        image = ImageOps.exif_transpose(raw).convert("RGB")
+    ratio = w / h
+    iw, ih = image.size
+    if iw / ih > ratio:
+        cut = int(round(ih * ratio))
+        image = image.crop(((iw - cut) // 2, 0, (iw - cut) // 2 + cut, ih))
+    else:
+        cut = int(round(iw / ratio))
+        image = image.crop((0, (ih - cut) // 2, iw, (ih - cut) // 2 + cut))
+    image.thumbnail((MAX_TEXTURE_PX, MAX_TEXTURE_PX))
+    body = trimesh.creation.box(extents=(w, h, d))
+    body.apply_translation((0, h / 2, 0))
+    body.visual.face_colors = np.tile(np.array(PHOTO_BODY, dtype=np.uint8), (len(body.faces), 1))
+    z = d / 2 + min(0.002, d * 0.01)
+    front = trimesh.Trimesh(
+        vertices=np.array([[-w / 2, 0, z], [w / 2, 0, z], [w / 2, h, z], [-w / 2, h, z]], dtype=float),
+        faces=np.array([[0, 1, 2], [0, 2, 3]]), process=False)
+    front.visual = trimesh.visual.TextureVisuals(
+        uv=np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=float),
+        material=trimesh.visual.material.PBRMaterial(baseColorTexture=image, metallicFactor=0.0, roughnessFactor=0.8))
+    scene = trimesh.Scene()
+    scene.add_geometry(body, node_name="Obudowa")
+    scene.add_geometry(front, node_name="Przód — zdjęcie")
+    return scene
 
 
 def convert_model(src: str | Path, out_dir: str | Path, name: str, *,
                   dims_m: tuple[float, float, float] | None = None, unit: str | None = None,
                   up: str | None = None, rotation_deg: float = 0.0) -> dict:
-    """Pełna zamiana: GLB, USDZ, podgląd PNG i raport (zapisany też jako JSON)."""
+    """Pełna zamiana: GLB, USDZ, podgląd PNG i raport (zapisany też jako JSON). Zdjęcie przodu (JPG, PNG, WebP) z wymiarami
+    karty daje bryłę ze zdjęciem (`photo_box`)."""
     src = Path(src)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    if src.suffix.lower() in PHOTO_FORMATS:
+        if dims_m is None or not all(v and v > 0 for v in dims_m):
+            raise ValueError("Do bryły ze zdjęcia potrzebne są wymiary sprzętu na karcie (szerokość, głębokość, wysokość).")
+        with tempfile.TemporaryDirectory(prefix="mavinci-photo-") as tmp:
+            box = Path(tmp) / f"{src.stem}.glb"
+            box.write_bytes(photo_box(src, dims_m).export(file_type="glb"))
+            report = convert_model(box, out, name, dims_m=dims_m, unit="m", up="Y", rotation_deg=rotation_deg)
+        report["zrodlo"] = src.name
+        report["format"] = "zdjecie"
+        report["zdjecie"] = True
+        (out / f"{name}_raport.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return report
     scene, ext, warnings = load_model(src)
     fit = fit_model(np.asarray(scene.extents, dtype=float), ext, dims_m, unit=unit, up=up)
     model = normalize(scene, fit, rotation_deg)

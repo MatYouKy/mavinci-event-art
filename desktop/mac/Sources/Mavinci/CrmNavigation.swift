@@ -29,6 +29,7 @@ struct NavItem: Codable, Identifiable, Hashable {
         case "employees": return "person.3"
         case "salespeople": return "person.crop.circle.badge.checkmark"
         case "presentations": return "ipad.landscape"
+        case "visualizations": return "cube.transparent"
         case "offers": return "doc.text"
         case "fileText": return "doc.plaintext"
         case "fileType": return "doc.richtext"
@@ -98,6 +99,8 @@ struct NavItem: Codable, Identifiable, Hashable {
         case "/crm/salespeople": return .sellers
         // Strefa sprzedawcy → Prezentacje: działy, karty, podgląd jak na iPadzie (`Showcase/`).
         case "/crm/presentations": return .presentations
+        // Strefa sprzedawcy → Wizualizacje: scena na rzucie sali, przeliczenie, pliki dla magazynu, link dla klienta (`Visualizations/`).
+        case "/crm/visualizations": return .visualizations
         // Flota: lista, karty pojazdów, oś czasu (`Fleet/`).
         case "/crm/fleet": return .fleet
         // Czas pracy: licznik, wpisy, raport zespołu, strony pracowników, rozliczenia (`Time/`).
@@ -133,6 +136,8 @@ enum CrmScreen: String {
     /// Cenniki sezonowe ofert (`/crm/offers?tab=pricelists`).
     case priceLists
     case presentations, materials
+    /// Strefa sprzedawcy → Wizualizacje (`/crm/visualizations`, `VisualizationsStore`).
+    case visualizations
     /// Rental → Wypożyczenia klientom (`/crm/rental`, `ClientRentalsStore`); `rental` — wynajem od podwykonawców.
     case clientRentals
     /// Zakupy (`/crm/purchases`, `PurchasesStore`) — własne wydatki pracownika i rozliczenia do zatwierdzenia.

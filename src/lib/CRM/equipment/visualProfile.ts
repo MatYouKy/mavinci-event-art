@@ -432,11 +432,12 @@ export function visualCatalog(items: VisualCatalogItem[], generatedAt: string): 
 
 /** Prywatny magazyn plików modeli: `<id sprzętu>/<znacznik>-model.glb|.usdz` i `<znacznik>-podglad.png`. */
 export const VISUAL_MODEL_BUCKET = 'equipment-models';
-/** Pliki, które zamienia wizualizator na serwerze (cad-service, `models.py`). */
-export const VISUAL_MODEL_EXTENSIONS = ['.glb', '.gltf', '.obj', '.stl', '.ply', '.3mf', '.off', '.3dxml', '.zip'];
+/** Pliki, które zamienia wizualizator na serwerze (cad-service, `models.py`); zdjęcie przodu — bryła z wymiarów karty. */
+export const VISUAL_MODEL_EXTENSIONS = ['.glb', '.gltf', '.obj', '.stl', '.ply', '.3mf', '.off', '.3dxml', '.zip', '.jpg', '.jpeg', '.png', '.webp'];
 export const VISUAL_MODEL_MAX_MB = 250;
 export const VISUAL_MODEL_HINT =
-  'GLB / glTF, OBJ (z teksturami — spakowany w ZIP), STL, PLY, 3MF. Z SketchUp, Revit, Archicad, 3ds Max czy Rhino wyeksportuj model do glTF albo OBJ.';
+  'GLB / glTF, OBJ (z teksturami — spakowany w ZIP), STL, PLY, 3MF. Z SketchUp, Revit, Archicad, 3ds Max czy Rhino wyeksportuj model do glTF albo OBJ. '
+  + 'Bez modelu od producenta: zdjęcie przodu (JPG, PNG) — bryła z wymiarów karty ze zdjęciem na przedniej ścianie.';
 export const VISUAL_MODEL_UNITS: VisualOption<string>[] = [
   { value: 'm', label: 'metry' },
   { value: 'cm', label: 'centymetry' },
@@ -572,7 +573,8 @@ export function visualModelFacts(model: VisualModel): { label: string; value: st
   }
   const unit = [r.unit && visualModelUnitLabel(r.unit), r.upAxis && `oś ${r.upAxis} w górę`, r.rotationDeg ? `obrót ${r.rotationDeg}°` : '']
     .filter(Boolean).join(', ');
-  if (unit) facts.push({ label: 'Plik od producenta', value: unit });
+  if (r.format === 'zdjecie') facts.push({ label: 'Bryła', value: 'wymiary z karty, zdjęcie na przedniej ścianie' });
+  else if (unit) facts.push({ label: 'Plik od producenta', value: unit });
   facts.push({ label: 'Siatka', value: `${String(r.triangles).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} trójkątów${r.textures ? `, tekstury: ${r.textures}` : ''}` });
   return facts;
 }

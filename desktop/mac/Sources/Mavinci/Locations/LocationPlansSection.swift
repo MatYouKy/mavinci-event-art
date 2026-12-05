@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 // przetwarza wizualizator na serwerze: podgląd, części sal (warstwa CZESCI_SAL) dopasowane do sal po nazwie, ściany przesuwne.
 // Wgrywanie (plik prosto z dysku), zmiana nazwy i usuwanie: administrator albo „Lokalizacje — zarządzanie”.
 // Serwer: `/bridge/native/v1/location-plans` (lista `GET ?locationId=…`, `op=upload|rename|delete`).
+// PDF bez opisanych wymiarów: serwer odpowiada `needsScale`, sekcja pyta o skalę rysunku (1:N) i wgrywa plik ponownie (`skala=N`).
 
 struct LocationPlanPart: Decodable, Hashable {
     let name: String
@@ -52,6 +53,8 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
     @State private var removing: LocationPlanRow?
     @State private var renaming: LocationPlanRow?
     @State private var newName = ""
+    @State private var scaleFile: URL?
+    @State private var scaleText = "100"
 
     static let extensions = ["dxf", "dwg", "pdf"]
     static let maxMB = 100
@@ -59,7 +62,7 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
-                Text("Rzut sali do wizualizacji — jeden plik na obiekt (np. sale łączone na jednym rysunku). DXF, DWG albo PDF z programu CAD (nie skan), do \(Self.maxMB) MB. Części sal na warstwie CZESCI_SAL (obrys i nazwa jak sala w CRM) pozwalają łączyć sale w wizualizacji.")
+                Text("Rzut sali do wizualizacji — jeden plik na obiekt (np. sale łączone na jednym rysunku). DXF, DWG albo PDF z programu CAD (nie skan), do \(Self.maxMB) MB; PDF bez opisanych wymiarów — podasz skalę rysunku. Części sal na warstwie CZESCI_SAL (obrys i nazwa jak sala w CRM) pozwalają łączyć sale w wizualizacji.")
                 .font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if canManage && !unavailable {
@@ -99,6 +102,20 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
             }
             Button("Anuluj", role: .cancel) {}
         } message: { Text("Rzut „\(removing?.name ?? "")” zostanie usunięty razem z plikami.") }
+        .alert("Skala rysunku", isPresented: Binding(get: { scaleFile != nil }, set: { if !$0 { scaleFile = nil } })) {
+            TextField("1:", text: $scaleText)
+            Button("Wczytaj ze skalą") {
+                guard let url = scaleFile else { return }
+                guard let scale = Self.scale(scaleText) else {
+                    workspace.error = "Podaj skalę rysunku od 5 do 5000 (np. 100 dla 1:100)."
+                    return
+                }
+                Task { await upload(url, scale: scale) }
+            }
+            Button("Anuluj", role: .cancel) {}
+        } message: {
+            Text("W „\(scaleFile?.lastPathComponent ?? "")” nie ma opisanych wymiarów, więc wizualizator nie zna skali rysunku. Wpisz skalę z tabelki rysunku (np. 100 dla 1:100) albo wgraj rzut w DXF.")
+        }
         .alert("Nazwa rzutu", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Nazwa", text: $newName)
             Button("Zapisz") {
@@ -114,6 +131,17 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
     }
 
     private func roomName(_ id: String?) -> String? { rooms.first { $0.id == id }?.name }
+
+    /// Skala z pola — liczba N albo „1:N”, od 5 do 5000 (jak `locationPlanScale` w CRM).
+    static func scale(_ text: String) -> Double? {
+        var value = text.filter { !$0.isWhitespace }.replacingOccurrences(of: ",", with: ".")
+        if value.hasPrefix("1:") { value.removeFirst(2) }
+        guard let number = Double(value), number.isFinite, (5...5000).contains(number) else { return nil }
+        return number
+    }
+
+    /// PDF bez opisanych wymiarów — serwer prosi o skalę rysunku.
+    private struct ScaleNeeded: Error {}
 
     private func row(_ plan: LocationPlanRow) -> some View {
         HStack(alignment: .top, spacing: 16) {
@@ -188,6 +216,7 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
         if http.statusCode == 401 { throw AppError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {
             let object = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+            if case .bool(true) = object["needsScale"] { throw ScaleNeeded() }
             throw NativeFailure(status: http.statusCode, message: object["error"]?.text.nonEmpty ?? "Nie udało się wykonać operacji.", fieldErrors: [:])
         }
     }
@@ -212,7 +241,7 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
         loading = false
     }
 
-    private func upload(_ url: URL) async {
+    private func upload(_ url: URL, scale: Double? = nil) async {
         guard Self.extensions.contains(url.pathExtension.lowercased()) else {
             workspace.error = "Nieobsługiwany plik \(url.lastPathComponent) — rzut w DXF, DWG albo PDF."
             return
@@ -226,7 +255,9 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
                     workspace.error = "\(url.lastPathComponent) przekracza \(Self.maxMB) MB."
                     return
                 }
-                var request = try await request([URLQueryItem(name: "op", value: "upload"), URLQueryItem(name: "locationId", value: locationID)])
+                var query = [URLQueryItem(name: "op", value: "upload"), URLQueryItem(name: "locationId", value: locationID)]
+                if let scale { query.append(URLQueryItem(name: "skala", value: String(format: "%g", scale))) }
+                var request = try await request(query)
                 let ascii = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
                 request.httpMethod = "POST"
                 request.timeoutInterval = 600
@@ -243,6 +274,9 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
                 } else {
                     workspace.snack = Snack(kind: .info, text: "Rzut zapisany. Części bez sali o tej nazwie: \(unmatched.joined(separator: ", ")).")
                 }
+            } catch is ScaleNeeded {
+                scaleText = "100"
+                scaleFile = url
             } catch {
                 workspace.error = failureText(error, "Nie udało się przesłać rzutu.")
             }

@@ -121,6 +121,10 @@ Karta sprzętu → „Wizualizacja” → „Model 3D” (pod wpisem katalogu, w
 
 Nie sprawdzone przed pierwszym prawdziwym modelem: USDZ w Quick Look na Macu (plik zgodny ze specyfikacją — archiwum bez kompresji, dane od pełnych 64 bajtów, materiały `UsdPreviewSurface` — ale bez narzędzi Apple do kontroli).
 
+### Edytor urządzenia: bryła ze zdjęcia (u380)
+
+Sprzęt bez modelu od producenta (np. Portmany, telewizory, kolumny QSC) dostaje wygląd ze zdjęcia: w „Model 3D” zamiast pliku modelu przeciąga się zdjęcie przodu (JPG, PNG, WebP). Wizualizator (`models.photo_box`) robi prostopadłościan z wymiarów karty, a zdjęcie — przycięte do proporcji frontu, bez rozciągania — kładzie na przedniej ścianie. Reszta bryły jest ciemna jak obudowa. Dalej plik idzie jak zwykły model: GLB, USDZ, podgląd i opis „Bryła: wymiary z karty, zdjęcie na przedniej ścianie”. Bryła trafia do wizualizacji, Capture (wariant GLB), linku dla klienta i AR. Wymaga wymiarów na karcie; „Obróć o 180°” działa jak przy modelu.
+
 ## Rzuty obiektu (u376)
 
 Lokalizacja → „Rzuty obiektu”: rzut od hotelu albo architekta (DXF, DWG, wektorowy PDF, do 100 MB) — jeden plik na obiekt, np. Nautica I–III i Concordia na jednym rysunku:
@@ -131,6 +135,8 @@ Lokalizacja → „Rzuty obiektu”: rzut od hotelu albo architekta (DXF, DWG, w
 - **CRM**: sekcja „Rzuty obiektu” na stronie lokalizacji (`LocationPlansSection.tsx`, serwer `/bridge/native/v1/location-plans`): przeciągnięcie albo wybór pliku, podgląd, części z salami, ściany przesuwne, pobranie pliku i DXF, zmiana nazwy, usunięcie. Mac — ta sama sekcja (`Locations/LocationPlansSection.swift`); telefon — później.
 
 DWG na serwerze wymaga LibreDWG (`MAVINCI_DWG2DXF`); bez niego wizualizator prosi o eksport do DXF albo PDF.
+
+PDF bez opisanych wymiarów (linii wymiarowych z kreskami 45° i liczbą, np. matryce hotelu) nie zdradza skali. Wtedy CRM i Mac pytają o skalę rysunku („Skala 1:…”, np. 100) i wgrywają plik ponownie (`skala=N`, u378). Do wizualizacji i sal łączonych najlepszy jest jednak DXF z częściami sal na warstwie `CZESCI_SAL` — dla Hotelu Omega to `hotel-omega/hotel_omega_nautica_concordia.dxf` z Pobranych.
 
 ## Paczka wizualizacji (u376, serwer)
 
@@ -165,6 +171,46 @@ Przy scenie wybiera się części sal (np. Nautica III + Concordia, albo całoś
 - wysokość sali to największa znana wysokość wybranych części; brak wysokości jest wypisany w raporcie (dla Nautica i Sportina na razie 4 m).
 
 Polecenia: `python -m mavinci_cad obiekt rzut.dxf --czesci "Nautica 3,Concordia"` (które ściany są otwarte) i `buduj scena.json --obiekt rzut.dxf --czesci …`. Próba na Hotelu Omega (scena 6 × 4 m przy prawej ścianie Concordii, LINA w gronach na 900-LFC, opóźnienia przy przejściu): całość — 4 powierzchnie (Nautica I 89,97 m², II 120,12 m², III 109,56 m², Concordia 257,06 m² — bez pasa za sceną i pierwszego metra przed nią); sama Concordia — ściana przejścia zamknięta i 1 powierzchnia; projekty MAPP 3D poprawne w kontroli. W edytorze na Macu (etap 3) wybór części będzie przy wyborze sali.
+
+## Projekt Hotel Omega: scena w Concordii, stoły w Nautica (u377)
+
+Pierwszy pełny projekt z elementów, które już są (05.12.2026, skrypt poza repo, pliki w Pobranych: `hotel-omega/projekt/`, opis w `OPIS_PROJEKTU.md`):
+
+- sale połączone: Nautica I–III i Concordia; scena 8 × 4 m, 50 cm, przy wschodniej ścianie Concordii; ekran LED 5 × 3 m na scenie;
+- rampa 10 m (Quadro 290) na dwóch windach LW 265 D; K10 stoją na rampie, a P1 wiszą poza szerokością ekranu — przy suficie 4 m nic nie zasłania LED;
+- LINA 2 × 4 podwieszone pod rampą, 6 × 900-LFC centralnie przed sceną, po dwa opóźnienia w każdej Nautica (czasy w raporcie);
+- 3 telewizory w Nautica III z obrazem ekranu LED;
+- 22 stoły okrągłe (188 miejsc): 4 na końcu Concordii, reszta w Nautica;
+- obciążenie wind (reakcje podpór) i kontrola kolizji stołów, ścian i drzwi.
+
+Przy tej okazji w cad-service:
+
+- **mikrofony MAPP 3D w salach łączonych** — oprócz „Sala — środek” i „Sala — tył” jest mikrofon w środku każdej części („Nautica 2 — środek”). Strefy widowni mają pole `czesc`;
+- **podłoga w 3D z obrysów części sal** (`venue.floor_areas` z `venue_for`, `geometry.floor_mesh`, także wielokąty wklęsłe) zamiast prostokąta obejmującego. GLB i MVR pokazują kształt sal, np. skos Nautica I i przesunięcie Concordii;
+- **podpisy głośników na rzucie PNG** — sąsiednie głośniki mają jeden podpis („SUB 1–6”) zamiast nakładających się napisów;
+- **`render_preview`** — kąt kamery (`azimuth_deg`, `elevation_deg`) i kadr szerszy niż wysoki (`width_px`) do widoków sceny. Bez tych opcji podgląd modelu wygląda jak dotąd.
+
+## Wizualizacje w Strefie sprzedawcy (u379)
+
+Strefa sprzedawcy → **Wizualizacje** (CRM `/crm/visualizations`, Mac — ten sam ekran natywny; telefon i iPad — na końcu):
+
+- **lista** — widok, sala, oferta / event, stan plików, link dla klienta; „Nowa wizualizacja”: nazwa, lokalizacja z rzutem obiektu, części sal (zaznaczone łączą się), oferta; kopia i usuwanie;
+- **edytor** — rzut obiektu (linie z wizualizatora: ściany, ściany przesuwne, drzwi; części sal — wybrane jaśniej) i paleta: scena, schody, ekran LED, kratownica, winda, oświetlenie, nagłośnienie, stanowisko DJ, stoły, parkiet, inny sprzęt. Sprzęt pochodzi z katalogu wizualizatora (karta sprzętu → „Wizualizacja”); sprzęt bez wpisu dodaje się jako „inny sprzęt” (prostopadłościan z wymiarów karty);
+- **obsługa rzutu** — przeciąganie (co 5 cm), uchwyt obrotu (co 15°), klawisze (Delete, R, strzałki), cofanie, „Rozstaw stoły…”. Panel elementu: położenie, kierunek, wysokość, parametry (wymiary sceny z podestów, kabinety LED, odcinki kratownicy, skrzynie, stoły), ostrzeżenie o suficie. Panel sali: części sal, oferta, event, sprzęt w scenie wobec stanu magazynu i miejsca przy stołach;
+- **zapis** — automatyczny, z wersją sceny (`revision`; zapis z innego miejsca w międzyczasie daje konflikt i „Wczytaj ponownie”);
+- **„Przelicz”** — serwer CRM składa paczkę (scena w układzie wizualizatora — punkt 0 i kierunek widowni z pierwszej sceny, rzut DXF, modele 3D z kart sprzętu) → `POST /v1/pakiet`. Pliki trafiają do magazynu `visualizations/<id>/<wersja>/` (starsze wersje są usuwane): Capture (MVR), MAPP 3D, GLB, USDZ, rzut, widoki, obrót. Podsumowanie MAPP 3D, braki w magazynie i uwagi są w panelu „Pliki i widoki”; na Macu jest też „Podgląd 3D” (USDZ w Quick Look);
+- **„Wyślij do magazynu”** — pliki z aktualnego przeliczenia trafiają do folderu „Wizualizacja” w plikach eventu (event z wizualizacji albo z oferty; pliki o tych samych nazwach są zastępowane). Widać je w CRM, na Macu i w Finderze;
+- **dane** — migracja `20261212190000_visualizations.sql`: tabela `visualizations` i magazyn `visualizations`. Podgląd ma każdy, kto widzi Prezentacje; tworzyć może osoba z przygotowaniem prezentacji albo ofert; zmieniać — autor, a cudze wizualizacje „Prezentacje — przygotowanie” / „Oferty — zarządzanie”. Do tego `location_plans.lines_path` (linie rzutu dla edytora; zapisywane przy wgraniu rzutu). Wspólny moduł `src/lib/CRM/visualizations/visualizationScene.ts`, serwer `src/lib/native/visualizations.ts` i `/bridge/native/v1/visualizations`, Mac `Visualizations/`.
+
+## Link dla klienta (u379)
+
+„Utwórz link” w edytorze daje adres `/wizualizacja/<token>` (32 losowe bajty; „Wyłącz link” go unieważnia). Strona bez logowania i poza wyszukiwarkami pokazuje:
+
+- obracany widok sceny (8 ujęć dookoła — przeciąganie albo „Obracaj”);
+- scenę z widowni, całą salę i rzut;
+- na iPhonie i iPadzie — „postaw scenę w swoim otoczeniu” (AR Quick Look z USDZ).
+
+Barwy, logo, font nagłówków i kontakt pochodzą z księgi znaku firmy z oferty (albo firmy domyślnej). Adresy plików są podpisane na godzinę i odświeżane przy każdym wejściu (`src/lib/visualizations/visualizationShare.server.ts`).
 
 ## Ograniczenia, które trzeba znać
 

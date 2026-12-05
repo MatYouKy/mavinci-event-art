@@ -6,6 +6,8 @@ oś Y w prawo (patrząc z widowni na scenę).
 
 from __future__ import annotations
 
+import math
+import re
 from pathlib import Path
 
 import matplotlib
@@ -41,6 +43,30 @@ def _footprint(part: Part, geo: Geometry) -> np.ndarray:
     lo, hi = geo.mesh(part.geom_key).bounds
     corners = np.array([[lo[0], lo[1], 0, 1], [hi[0], lo[1], 0, 1], [hi[0], hi[1], 0, 1], [lo[0], hi[1], 0, 1]])
     return _paper((part.matrix @ corners.T).T[:, :3])
+
+
+def speaker_labels(points: list[tuple[float, float, str]], join_m: float = 0.9) -> list[tuple[float, float, str]]:
+    """Podpisy głośników na rzucie: sąsiednie (np. rząd subów) jednym podpisem — „SUB 1–6” zamiast nakładek."""
+    groups: list[list[tuple[int, float, float, str]]] = []
+    for k, (u, v, name) in enumerate(points):
+        near = [g for g in groups if any(math.hypot(u - q[1], v - q[2]) < join_m for q in g)]
+        merged = [(k, u, v, name)]
+        for g in near:
+            merged += g
+            groups.remove(g)
+        groups.append(merged)
+    groups.sort(key=lambda g: min(q[0] for q in g))
+    out = []
+    for g in groups:
+        g.sort()  # kolejność jak w scenie
+        names = list(dict.fromkeys(q[3] for q in g))
+        found = [re.fullmatch(r"(.*?)(\d+)", n) for n in names]
+        if len(names) > 2 and all(found) and len({f.group(1) for f in found}) == 1:
+            nums = sorted(int(f.group(2)) for f in found)
+            if nums == list(range(nums[0], nums[-1] + 1)):
+                names = [f"{found[0].group(1)}{nums[0]}–{nums[-1]}"]
+        out.append((sum(q[1] for q in g) / len(g), sum(q[2] for q in g) / len(g), " + ".join(names)))
+    return out
 
 
 def render_top_view(scene: Scene, parts: list[Part], geo: Geometry, venue_segments: dict | None,
@@ -97,17 +123,16 @@ def render_top_view(scene: Scene, parts: list[Part], geo: Geometry, venue_segmen
         ax.add_collection(PatchCollection(patches, facecolors=[c for c, _ in colors], edgecolors="#212529",
                                           linewidths=0.4, zorder=3))
 
-    labels: dict[tuple[float, float], list[str]] = {}
+    points: list[tuple[float, float, str]] = []
     for item in scene.by_kind("speaker"):
         m = item.matrix()
         p0 = _paper((m @ np.array([[0, 0, 0, 1.0]]).T).T[:, :3])[0]
         p1 = _paper((m @ np.array([[1.6, 0, 0, 1.0]]).T).T[:, :3])[0]
         ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle="-|>", mutation_scale=12, color="#d62828", lw=1.4, zorder=8))
-        labels.setdefault((round(float(p0[0]), 1), round(float(p0[1]), 1)), []).append(
-            item.params.get("mapp_name", item.name))
-    for (u, v), names in labels.items():
+        points.append((float(p0[0]), float(p0[1]), item.params.get("mapp_name", item.name)))
+    for u, v, text in speaker_labels(points):
         side = 1 if u >= 0 else -1
-        ax.text(u + side * 0.55, v, " + ".join(names), fontsize=7.5, color="#9d0208", va="center",
+        ax.text(u + side * 0.55, v, text, fontsize=7.5, color="#9d0208", va="center",
                 ha="left" if side > 0 else "right", zorder=10,
                 bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.85, "pad": 1.0})
 

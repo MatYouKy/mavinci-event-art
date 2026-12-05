@@ -3,7 +3,7 @@
     MAVINCI_CAD_TOKEN=… python -m mavinci_cad serwer --port 8765
 
 * ``GET /v1/zdrowie`` — czy usługa działa;
-* ``POST /v1/rzut`` — rzut obiektu (DXF, DWG, wektorowy PDF; parametr ``jednostki``): podsumowanie, części sal
+* ``POST /v1/rzut`` — rzut obiektu (DXF, DWG, wektorowy PDF; parametry ``jednostki`` i ``skala`` — N dla PDF 1:N): podsumowanie, części sal
   (``CZESCI_SAL``), ściany przesuwne, podgląd PNG, DXF w metrach (gdy plik był DWG albo PDF);
 * ``POST /v1/pakiet`` — paczka wizualizacji (ZIP: ``scena.json``, rzut, ``modele/*.glb``): MVR dla Capture, projekt
   MAPP 3D z tabelą głośników, GLB dla przeglądarki, rzut PNG (``package.py``);
@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .models import MODEL_FORMATS
+from .models import MODEL_FORMATS, PHOTO_FORMATS
 
 VERSION = 1
 MAX_UPLOAD = 250 * 1024 * 1024
@@ -68,7 +68,7 @@ class UploadTooLarge(ValueError):
 PLAN_FORMATS = {".dxf", ".dwg", ".pdf"}
 # Zadania: adres → (polecenie CLI, dozwolone rozszerzenia, opis do komunikatów)
 JOBS = {
-    "/v1/model": ("model", MODEL_FORMATS | {".zip"}, "modelu"),
+    "/v1/model": ("model", MODEL_FORMATS | PHOTO_FORMATS | {".zip"}, "modelu"),
     "/v1/rzut": ("rzut", PLAN_FORMATS, "rzutu"),
     "/v1/pakiet": ("pakiet", {".zip"}, "wizualizacji"),
 }
@@ -82,7 +82,7 @@ def check_name(filename: str, allowed: set[str]) -> str:
 
 
 def check_model_name(filename: str) -> str:
-    return check_name(filename, MODEL_FORMATS | {".zip"})
+    return check_name(filename, MODEL_FORMATS | PHOTO_FORMATS | {".zip"})
 
 
 def _job_args(command: str, query: dict) -> list[str]:
@@ -106,7 +106,15 @@ def _job_args(command: str, query: dict) -> list[str]:
         units = (query.get("jednostki") or [""])[0].strip() or None
         if units is not None and units not in ("mm", "cm", "dm", "m", "in", "ft"):
             raise ValueError("Parametr jednostki: mm, cm, dm, m, in albo ft.")
-        return ["--jednostki", units] if units else []
+        args = ["--jednostki", units] if units else []
+        raw = (query.get("skala") or [""])[0].strip().replace(" ", "")
+        if raw:
+            match = re.fullmatch(r"(?:1:)?(\d+(?:[.,]\d+)?)", raw)
+            scale = float(match.group(1).replace(",", ".")) if match else 0.0
+            if not 5 <= scale <= 5000:
+                raise ValueError("Parametr skala: N dla rysunku 1:N, od 5 do 5000 (np. 100).")
+            args += ["--skala", f"{scale:g}"]
+        return args
     return []
 
 

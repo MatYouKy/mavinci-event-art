@@ -557,8 +557,16 @@ def test_pdf_plan_without_dimensions_needs_scale(tmp_path):
     from mavinci_cad.pdf_plan import PdfPlanError, pdf_to_dxf
 
     _vector_plan_pdf(tmp_path / "plan.pdf", with_dimensions=False)
-    with pytest.raises(PdfPlanError, match="podaj skalę ręcznie"):
+    with pytest.raises(PdfPlanError, match=r"podaj skalę ręcznie \(np. 1:100\) albo wgraj rzut w DXF"):
         pdf_to_dxf(tmp_path / "plan.pdf", tmp_path / "plan.dxf")
+    # Rzut obiektu (lokalizacja): skala podana w CRM jako 1:N.
+    from mavinci_cad.plans import process_plan
+
+    with pytest.raises(PdfPlanError):
+        process_plan(tmp_path / "plan.pdf", tmp_path / "rzut", "rzut")
+    report = process_plan(tmp_path / "plan.pdf", tmp_path / "rzut", "rzut", scale=100)
+    assert any("1:100 podana ręcznie" in w for w in report["ostrzezenia"])
+    assert (tmp_path / "rzut" / "rzut.dxf").exists()
     info = pdf_to_dxf(tmp_path / "plan.pdf", tmp_path / "plan.dxf", m_per_pt=0.1 * 25.4 / 72)
     assert info["skala"]["recznie"] is True and info["zakres_m"][2] - info["zakres_m"][0] == pytest.approx(10.0, abs=0.02)
 
@@ -628,6 +636,13 @@ def test_joined_rooms_open_and_close_partitions():
     scene.add(Item("dance_floor", "Parkiet", x=20.0, params={"length": 4.0, "width": 4.0}))
     names = [z["nazwa"] for z in audience_zones(scene)]
     assert names[-1] == "Parkiet" and all(n.startswith(("Widownia B", "Widownia C")) for n in names[:-1])
+    # Mikrofony: środek i tył całości, środek każdej części (w jej strefie), parkiet.
+    zones = audience_zones(scene)
+    mics = microphones(zones)
+    assert [m["nazwa"] for m in mics] == ["Sala — środek", "Sala — tył", "B — środek", "C — środek", "Parkiet"]
+    for m in mics[2:4]:
+        part = m["nazwa"].split(" — ")[0]
+        assert any(z.get("czesc") == part and _inside_zone(z["punkty"], (m["x"], m["y"])) for z in zones)
 
 
 def _joined_plan(path, *, partition_x: float = 8.0, stray_label: bool = False):
@@ -698,3 +713,38 @@ def test_glb_is_deterministic(outputs, tmp_path):
     parts, geo = expand_scene(scene)
     export_glb([(parts, geo)], tmp_path / "b.glb")
     assert (tmp_path / "a.glb").read_bytes() == (tmp_path / "b.glb").read_bytes()
+
+
+def test_floor_from_room_outlines():
+    """Sale łączone: podłoga w 3D z obrysów części (także wklęsłych), a nie z prostokąta obejmującego."""
+    from mavinci_cad.geometry import floor_mesh, triangulate_polygon, venue_parts
+
+    ell = [(0, 0), (6, 0), (6, 2), (2, 2), (2, 5), (0, 5)]  # litera L, 6·2 + 2·3 = 18 m²
+    tris = triangulate_polygon(ell)
+    pts = np.asarray(ell, dtype=float)
+    def tri_area(a, b, c):
+        (ux, uy), (vx, vy) = pts[b] - pts[a], pts[c] - pts[a]
+        return abs(ux * vy - uy * vx) / 2
+
+    area = sum(tri_area(a, b, c) for a, b, c in tris)
+    assert len(tris) == 4 and area == pytest.approx(18.0)
+    assert len(triangulate_polygon(list(reversed(ell)) + [ell[-1]])) == 4  # kierunek i domknięcie bez znaczenia
+    mesh = floor_mesh([ell, [(6, 0), (9, 0), (9, 5), (6, 5)]])
+    assert mesh.is_watertight and mesh.volume == pytest.approx((18.0 + 15.0) * 0.01)
+    assert mesh.bounds[1][2] == pytest.approx(0.0)
+    parts, geo = venue_parts({}, [], 3.0, (0, 0, 20, 20), floor_polygons=[ell])
+    assert [p.name for p in parts] == ["Sala — podłoga"]
+    assert geo.cache["venue:floor"].area < 2 * 18.0 + 1.0
+
+
+def test_speaker_labels_merge_rows():
+    """Rząd subów na rzucie: jeden podpis „SUB 1–6”; odległe głośniki osobno, ten sam punkt łączony „+”."""
+    from mavinci_cad.preview import speaker_labels
+
+    row = [(k * 0.7, 0.5, f"SUB {k + 1}") for k in range(6)]
+    labels = speaker_labels(row + [(10.0, 0.5, "MAIN L"), (10.0, 0.5, "FF L"), (20.0, 3.0, "DELAY")])
+    texts = sorted(t for _, _, t in labels)
+    assert texts == ["DELAY", "MAIN L + FF L", "SUB 1–6"]
+    sub = next(lab for lab in labels if lab[2] == "SUB 1–6")
+    assert sub[0] == pytest.approx(1.75) and sub[1] == pytest.approx(0.5)
+    assert [t for *_, t in speaker_labels([(0, 0, "A 1"), (0.5, 0, "A 3")])] == ["A 1 + A 3"]

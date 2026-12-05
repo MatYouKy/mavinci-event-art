@@ -52,9 +52,14 @@ export async function listLocationPlans(ctx: NativeContext, locationId: string) 
  * Wgranie rzutu: wizualizator na serwerze liczy części sal i podgląd, pliki trafiają do `location-plans`, wiersz do
  * `location_plans`. `name` — puste: z części sal („Nautica 1, … i Concordia”) albo z nazwy pliku.
  */
+/**
+ * Wgranie rzutu. PDF bez opisanych wymiarów (wizualizator nie zna skali) zwraca `needsScale` — CRM i Mac pytają wtedy
+ * o skalę rysunku i wgrywają plik ponownie z `scale` (N dla 1:N).
+ */
 export async function uploadLocationPlan(
   ctx: NativeContext, locationId: string, file: { name: string; bytes: Uint8Array }, name?: string | null,
-): Promise<{ error: string } | { plan: LocationPlan }> {
+  scale?: number | null,
+): Promise<{ error: string; needsScale?: boolean } | { plan: LocationPlan }> {
   const sourceName = file.name.slice(-255);
   if (!locationPlanExtensionOk(sourceName)) return { error: `Nieobsługiwany plik ${sourceName} — rzut w DXF, DWG albo PDF.` };
   if (file.bytes.byteLength > LOCATION_PLAN_MAX_MB * 1024 * 1024) return { error: `${sourceName} przekracza ${LOCATION_PLAN_MAX_MB} MB.` };
@@ -66,11 +71,18 @@ export async function uploadLocationPlan(
   if (rpcError) return { error: rpcError.message || 'Rzuty obiektu nie są jeszcze dostępne — uruchom migrację 20261212180000.' };
   if (!exists) return { error: 'Nie znaleziono lokalizacji.' };
   if (!canManage) return { error: 'Nie masz uprawnień do zmiany lokalizacji.' };
+  const isPdf = sourceName.toLowerCase().endsWith('.pdf');
+  const query = new URLSearchParams();
+  if (isPdf && scale) query.set('skala', String(scale));
   let job;
   try {
-    job = await runCadJob('/v1/rzut', file.bytes, sourceName);
+    job = await runCadJob('/v1/rzut', file.bytes, sourceName, query);
   } catch (error) {
-    if (error instanceof CadServiceError) return { error: error.message };
+    if (error instanceof CadServiceError) {
+      // Komunikat wizualizatora (pdf_plan.py): „… podaj skalę ręcznie (np. 1:100) albo wgraj rzut w DXF.”
+      const needsScale = isPdf && !scale && /podaj skalę ręcznie/.test(error.message);
+      return needsScale ? { error: error.message, needsScale } : { error: error.message };
+    }
     throw error;
   }
   if (!job.files.podglad) return { error: 'Wizualizator nie zwrócił podglądu rzutu.' };
@@ -90,16 +102,34 @@ export async function uploadLocationPlan(
       return { error: `Błąd podczas zapisywania rzutu: ${error.message}` };
     }
   }
+  // Linie rzutu dla edytora wizualizacji (migracja 20261212190000: kolumna `lines_path`, JSON w magazynie) — bez nich rzut
+  // i tak się zapisuje (edytor pokaże wtedy podgląd PNG).
+  let linesPath: string | null = null;
+  if (job.files.linie) {
+    const path = `${folder}/linie.json`;
+    const { error } = await bucket.upload(path, job.files.linie, { contentType: 'application/json', cacheControl: '31536000', upsert: false });
+    if (!error) {
+      linesPath = path;
+      uploads.push([path, job.files.linie, 'application/json']);
+    }
+  }
   const parts = Array.isArray(job.report.czesci) ? (job.report.czesci as { nazwa?: unknown }[]) : [];
   const partNames = parts.map((part) => (typeof part.nazwa === 'string' ? part.nazwa : '')).filter(Boolean);
   const matched = matchPlanRooms(partNames, rooms);
   const report = { ...job.report };
   delete (report as Record<string, unknown>).pliki;
-  const { data: row, error } = await s.from('location_plans').insert({
+  const values: Record<string, unknown> = {
     id, location_id: locationId, name: (name || '').trim().slice(0, 200) || defaultPlanName(partNames, sourceName),
     source_name: sourceName, source_path: uploads[0][0], preview_path: uploads[1][0], dxf_path: job.files.dxf ? `${folder}/rzut.dxf` : null,
     report, room_ids: Object.values(matched).filter((roomId): roomId is string => !!roomId),
-  }).select('*').maybeSingle();
+  };
+  if (linesPath) values.lines_path = linesPath;
+  let { data: row, error } = await s.from('location_plans').insert(values).select('*').maybeSingle();
+  if (error && linesPath && (error.code === '42703' || error.code === 'PGRST204')) {
+    // Baza bez migracji 20261212190000 — rzut bez linii dla edytora.
+    delete values.lines_path;
+    ({ data: row, error } = await s.from('location_plans').insert(values).select('*').maybeSingle());
+  }
   if (error || !row) {
     await bucket.remove(uploads.map(([p]) => p));
     return { error: error?.message || 'Nie masz uprawnień do zmiany lokalizacji.' };

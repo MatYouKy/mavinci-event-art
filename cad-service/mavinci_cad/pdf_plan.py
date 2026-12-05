@@ -166,7 +166,8 @@ def calibrate_scale(strokes: PdfStrokes, unit: str = "cm") -> dict:
             if span >= 5 and value > 0:
                 ratios.append((value, span))
     if not ratios:
-        raise PdfPlanError("Nie znaleziono opisanych wymiarów (linia wymiarowa z kreskami 45° i liczbą) — podaj skalę ręcznie.")
+        raise PdfPlanError("Nie znaleziono opisanych wymiarów (linia wymiarowa z kreskami 45° i liczbą), więc nie wiadomo, "
+                           "w jakiej skali jest rysunek — podaj skalę ręcznie (np. 1:100) albo wgraj rzut w DXF.")
     values = np.asarray([v for v, _ in ratios])
     spans = np.asarray([s for _, s in ratios])
     arr = values / spans
@@ -175,7 +176,8 @@ def calibrate_scale(strokes: PdfStrokes, unit: str = "cm") -> dict:
     chosen = np.abs(arr / best - 1) <= 0.01
     group = arr[chosen]
     if len(group) < 4 or len(group) / len(arr) < 0.25:
-        raise PdfPlanError(f"Opisy wymiarów nie dają jednej skali ({len(group)} z {len(arr)} zgodnych) — podaj skalę ręcznie.")
+        raise PdfPlanError(f"Opisy wymiarów nie dają jednej skali ({len(group)} z {len(arr)} zgodnych) — podaj skalę ręcznie "
+                           "(np. 1:100) albo wgraj rzut w DXF.")
     # Średnia ważona długością odcinków — długie wymiary są najdokładniejsze (opis zaokrąglony do 1 cm).
     m_per_pt = float(values[chosen].sum() / spans[chosen].sum()) * UNIT_M[unit]
     paper = m_per_pt / PT_M

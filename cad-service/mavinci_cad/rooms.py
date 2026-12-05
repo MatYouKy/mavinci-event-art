@@ -216,6 +216,7 @@ def venue_for(data: dict, parts: list[str] | None, transform: VenueTransform, *,
         "wall_layers": list(data.get("walls") or []) + closed,
         "audience_areas": areas,
         "audience_names": chosen,
+        "floor_areas": [list(map(list, a)) for a in areas],  # podłoga w 3D: obrysy części, nie prostokąt
         "parts": chosen,
         "closed": closed,
         "open": opened,
