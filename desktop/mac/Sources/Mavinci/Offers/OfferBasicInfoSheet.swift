@@ -3,8 +3,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // MARK: „Informacje podstawowe” — edycja jak `OfferBasicInfo` w CRM: tytuł, liczba osób i stoły, klient (organizacja z osobą
-// kontaktową albo klient indywidualny), wydarzenie, termin (z zapytania — tylko podgląd), źródło wyceny i kalkulacja, grafika
-// hero, miejsce, ważność, zachowane ustalenia ze starszych ofert i notatki. Zapis `op=basicSave`.
+// kontaktową albo klient indywidualny), wydarzenie, termin (z zapytania — pickery, zmiana zapisuje się w zapytaniu, u357),
+// źródło wyceny i kalkulacja, grafika hero, miejsce, ważność, zachowane ustalenia ze starszych ofert i notatki. Zapis
+// `op=basicSave`.
 
 /// Wybór z długiej listy (organizacje, klienci, wydarzenia): pole wyszukiwania pokazuje wybraną pozycję, a lista podpowiedzi
 /// rozwija się pod nim dopiero po kliknięciu lub wpisaniu tekstu i zwija po wyborze.
@@ -137,6 +138,9 @@ struct OfferPickList<Item: Identifiable & Hashable>: View where Item.ID == Strin
     @State private var eventID: String?
     @State private var hasDate = false
     @State private var eventDate = Date()
+    /// Termin z zapytania (u357) — zmieniony wysyła się w `fields.schedule` i zapisuje w zapytaniu.
+    @State private var schedule = EventSchedule.empty
+    @State private var initialSchedule = EventSchedule.empty
     @State private var location = ""
     @State private var guests = ""
     @State private var perTable = "10"
@@ -269,12 +273,18 @@ struct OfferPickList<Item: Identifiable & Hashable>: View where Item.ID == Strin
                     }), prompt: "Wyszukaj event po nazwie lub dacie…", clearable: true, title: { $0.name }, detail: { $0.detail })
                 }
                 if data.fromInquiry {
-                    HStack(spacing: 24) {
-                        ProductField(label: "Początek eventu") { Text(data.scheduleStart) }
-                        ProductField(label: "Koniec eventu") { Text(data.scheduleEnd) }
+                    if data.inquirySchedule?.editable == true {
+                        EventScheduleFields(schedule: $schedule)
+                        Text("Termin jest wspólny dla zapytania i jego ofert — po zapisie zmieni się także w zapytaniu.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 24) {
+                            ProductField(label: "Początek eventu") { Text(data.scheduleStart) }
+                            ProductField(label: "Koniec eventu") { Text(data.scheduleEnd) }
+                        }
+                        Text("Termin pobierany z zapytania. Zmienia go osoba prowadząca zapytanie (karta zapytania → „Termin i miejsce”).")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("Termin pobierany z zapytania. Początek i koniec zmienisz w jego sekcji „Miejsce i termin”.")
-                        .font(.caption).foregroundStyle(.secondary)
                 } else {
                     HStack {
                         Toggle("Początek eventu", isOn: $hasDate)
@@ -448,6 +458,8 @@ struct OfferPickList<Item: Identifiable & Hashable>: View where Item.ID == Strin
             individualID = next.clientType == "individual" ? next.contactId : nil
             eventID = next.eventId
             if let raw = next.eventDate, let date = OfferText.date(raw) { hasDate = true; eventDate = date } else { hasDate = false }
+            schedule = next.inquirySchedule?.schedule ?? .empty
+            initialSchedule = schedule
             location = next.location
             guests = next.guestCount.map { String(Int($0)) } ?? ""
             perTable = String(Int(next.guestsPerTable))
@@ -549,7 +561,14 @@ struct OfferPickList<Item: Identifiable & Hashable>: View where Item.ID == Strin
             "heroAlt": .string(heroAlt),
             "infoSections": .array(sections.map { .object(["key": .string($0.key), "title": .string($0.title), "content": .string($0.content)]) }),
         ]
-        if data?.fromInquiry == true { fields["eventDate"] = .null }
+        if data?.fromInquiry == true {
+            fields["eventDate"] = .null
+            // Termin z zapytania — tylko po zmianie (zapis w zapytaniu, wspólny dla jego ofert).
+            if data?.inquirySchedule?.editable == true, schedule.key != initialSchedule.key {
+                if !schedule.termin.isEmpty, let issue = schedule.problem { problem = issue; return }
+                fields["schedule"] = schedule.json
+            }
+        }
         var body: [String: JSONValue] = ["fields": .object(fields), "refreshCalculation": .bool(refreshCalculation)]
         if let heroData { body["hero"] = .object(["data": .string(heroData.base64EncodedString())]) }
         else if removeHero { body["hero"] = .object(["remove": .bool(true)]) }

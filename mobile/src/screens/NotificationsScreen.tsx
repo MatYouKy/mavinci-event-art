@@ -22,6 +22,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { colors, spacing, typography, borderRadius } from '../theme';
 import { getMessageTypeLabel, humanizeMessageEnums } from '../lib/messageLabels';
+import SwipeableRow, { type SwipeAction } from '../components/SwipeableRow';
 
 interface NotificationMetadata {
   assignment_id?: string;
@@ -61,6 +62,8 @@ export default function NotificationsScreen() {
   const pagesRef = useRef(1);
   const [hasMore, setHasMore] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  // Licznik w nagłówku (u364): wszystkie powiadomienia i osobno nieprzeczytane — samo „(0)” wyglądało jak brak powiadomień.
+  const [totalCount, setTotalCount] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
 
@@ -119,6 +122,7 @@ export default function NotificationsScreen() {
       if (signal.aborted) return;
       setHasMore(result.hasMore);
       setUnreadCount(result.unread);
+      setTotalCount(result.total);
       const formattedNotifications = result.rows.map((item: any) => ({
         ...item.notifications, is_read: item.is_read, recipient_id: item.id,
       }));
@@ -201,6 +205,36 @@ export default function NotificationsScreen() {
     } catch (error) {
       console.error('Error marking notification as read:', error);
     }
+  };
+
+  // Przesunięcie powiadomienia (u363, jak w poczcie): w prawo — przeczytane / nieprzeczytane, w lewo — to samo i „Usuń”.
+  // Zmiana od razu na liście; błąd zapisu — powrót i komunikat. Usunięcie jak w CRM (wpis odbiorcy, tylko u Ciebie).
+  const setReadState = async (notification: Notification, read: boolean) => {
+    if (notification.is_read === read) return;
+    setNotifications((prev) => prev.map((n) => (n.id === notification.id ? { ...n, is_read: read } : n)));
+    setUnreadCount((count) => Math.max(0, count + (read ? -1 : 1)));
+    const { error } = await supabase
+      .from('notification_recipients')
+      .update({ is_read: read, read_at: read ? new Date().toISOString() : null })
+      .eq('id', notification.recipient_id);
+    if (error) {
+      setNotifications((prev) => prev.map((n) => (n.id === notification.id ? { ...n, is_read: notification.is_read } : n)));
+      setUnreadCount((count) => Math.max(0, count + (read ? 1 : -1)));
+      Alert.alert('Nie udało się zmienić powiadomienia', error.message);
+      return;
+    }
+    void fetchNotifications();
+  };
+
+  const deleteNotification = async (notification: Notification) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== notification.id));
+    if (!notification.is_read) setUnreadCount((count) => Math.max(0, count - 1));
+    setTotalCount((count) => Math.max(0, count - 1));
+    const { error } = await supabase.from('notification_recipients').delete().eq('id', notification.recipient_id);
+    if (error) {
+      Alert.alert('Nie udało się usunąć powiadomienia', error.message);
+    }
+    void fetchNotifications();
   };
 
   const markAllAsRead = async () => {
@@ -542,69 +576,90 @@ export default function NotificationsScreen() {
       item.category === 'webhook'
     );
 
+    const readAction: SwipeAction = {
+      key: 'read',
+      label: item.is_read ? 'Nieprzeczyt.' : 'Przeczytane',
+      icon: item.is_read ? 'mail' : 'check',
+      color: colors.background.tertiary,
+      foreground: colors.primary.gold,
+      onPress: () => void setReadState(item, !item.is_read),
+    };
+    const deleteAction: SwipeAction = {
+      key: 'delete', label: 'Usuń', icon: 'trash-2', color: colors.status.error, onPress: () => void deleteNotification(item),
+    };
+
     return (
-      <TouchableOpacity
-        style={[
-          styles.notificationItem,
-          !item.is_read && styles.unreadNotification,
-          hasInvitation && item.metadata?.requires_response && styles.invitationNotification,
-        ]}
-        onPress={() => handleNotificationPress(item)}
+      <SwipeableRow
+        leadingActions={[readAction]}
+        actions={[readAction, deleteAction]}
+        actionWidth={80}
+        containerStyle={styles.swipeContainer}
+        rowStyle={styles.swipeRow}
       >
-        <View style={styles.notificationIcon}>
-          <Feather
-            name={
-              hasInvitation && item.metadata?.requires_response
-                ? 'user-plus'
-                : item.metadata?.inbound_event_id
-                  ? 'file-text'
-                  : item.related_entity_type === 'contact_messages'
-                    ? 'message-square'
-                    : item.related_entity_type === 'event'
-                      ? 'star'
-                      : item.related_entity_type === 'task'
-                        ? 'check-square'
-                        : item.related_entity_type === 'vehicle'
-                          ? 'truck'
-                          : item.category === 'webhook'
-                            ? 'globe'
-                            : item.is_read
-                              ? 'check-circle'
-                              : 'bell'
-            }
-            color={
-              hasInvitation && item.metadata?.requires_response
-                ? '#f59e0b'
-                : item.is_read
-                  ? colors.text.tertiary
-                  : colors.primary.gold
-            }
-            size={24}
-          />
-        </View>
-        <View style={styles.notificationContent}>
-          <Text style={styles.notificationTitle}>{humanizeMessageEnums(item.title)}</Text>
-          <Text style={styles.notificationMessage} numberOfLines={2}>
-            {humanizeMessageEnums(item.message)}
-          </Text>
-          {!!messageType && (
-            <View style={styles.messageTypeBadge}>
-              <Text style={styles.messageTypeBadgeText}>{getMessageTypeLabel(messageType)}</Text>
-            </View>
-          )}
-          {renderInvitationActions(item)}
-          <View style={styles.notificationFooter}>
-            <Text style={styles.notificationTime}>{timeText}</Text>
-            {isNavigable && (
-              <View style={styles.navigateHint}>
-                <Text style={styles.navigateHintText}>Otwórz</Text>
-                <Feather name="chevron-right" size={12} color={colors.primary.gold} />
+        <TouchableOpacity
+          style={[
+            styles.notificationItem,
+            !item.is_read && styles.unreadNotification,
+            hasInvitation && item.metadata?.requires_response && styles.invitationNotification,
+          ]}
+          onPress={() => handleNotificationPress(item)}
+          accessibilityHint="Przesuń w prawo — przeczytane, w lewo — przeczytane albo usuń."
+        >
+          <View style={styles.notificationIcon}>
+            <Feather
+              name={
+                hasInvitation && item.metadata?.requires_response
+                  ? 'user-plus'
+                  : item.metadata?.inbound_event_id
+                    ? 'file-text'
+                    : item.related_entity_type === 'contact_messages'
+                      ? 'message-square'
+                      : item.related_entity_type === 'event'
+                        ? 'star'
+                        : item.related_entity_type === 'task'
+                          ? 'check-square'
+                          : item.related_entity_type === 'vehicle'
+                            ? 'truck'
+                            : item.category === 'webhook'
+                              ? 'globe'
+                              : item.is_read
+                                ? 'check-circle'
+                                : 'bell'
+              }
+              color={
+                hasInvitation && item.metadata?.requires_response
+                  ? '#f59e0b'
+                  : item.is_read
+                    ? colors.text.tertiary
+                    : colors.primary.gold
+              }
+              size={24}
+            />
+          </View>
+          <View style={styles.notificationContent}>
+            <Text style={styles.notificationTitle}>{humanizeMessageEnums(item.title)}</Text>
+            <Text style={styles.notificationMessage} numberOfLines={2}>
+              {humanizeMessageEnums(item.message)}
+            </Text>
+            {!!messageType && (
+              <View style={styles.messageTypeBadge}>
+                <Text style={styles.messageTypeBadgeText}>{getMessageTypeLabel(messageType)}</Text>
               </View>
             )}
+            {renderInvitationActions(item)}
+            <View style={styles.notificationFooter}>
+              <Text style={styles.notificationTime}>{timeText}</Text>
+              {isNavigable && (
+                <View style={styles.navigateHint}>
+                  <Text style={styles.navigateHintText}>Otwórz</Text>
+                  <Feather name="chevron-right" size={12} color={colors.primary.gold} />
+                </View>
+              )}
+            </View>
           </View>
-        </View>
-        {!item.is_read && <View style={styles.unreadDot} />}
-      </TouchableOpacity>
+          {!item.is_read && <View style={styles.unreadDot} />}
+        </TouchableOpacity>
+      </SwipeableRow>
     );
   };
 
@@ -620,11 +675,22 @@ export default function NotificationsScreen() {
     <View style={styles.container}>
       {notifications.length > 0 && (
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>
-            Powiadomienia ({unreadCount})
-          </Text>
-          <TouchableOpacity onPress={markAllAsRead} style={styles.markAllButton}>
-            <Text style={styles.markAllText}>Oznacz wszystkie</Text>
+          <View style={styles.headerText}>
+            <Text style={styles.headerTitle}>
+              Powiadomienia ({totalCount})
+            </Text>
+            <Text style={[styles.headerSubtitle, unreadCount > 0 && styles.headerSubtitleUnread]}>
+              {unreadCount > 0 ? `Nieprzeczytane: ${unreadCount}` : 'Wszystkie przeczytane'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={markAllAsRead}
+            disabled={unreadCount === 0}
+            style={[styles.markAllButton, unreadCount === 0 && styles.markAllDisabled]}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: unreadCount === 0 }}
+          >
+            <Text style={styles.markAllText}>Przeczytaj wszystkie</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -684,8 +750,22 @@ const styles = StyleSheet.create({
     fontWeight: '400',
     color: colors.text.primary,
   },
+  headerText: {
+    flex: 1,
+    gap: 2,
+  },
+  headerSubtitle: {
+    fontSize: typography.fontSizes.sm,
+    color: colors.text.tertiary,
+  },
+  headerSubtitleUnread: {
+    color: colors.primary.gold,
+  },
   markAllButton: {
     padding: spacing.sm,
+  },
+  markAllDisabled: {
+    opacity: 0.4,
   },
   markAllText: {
     fontSize: typography.fontSizes.sm,
@@ -695,6 +775,13 @@ const styles = StyleSheet.create({
   listContent: {
     padding: spacing.md,
     gap: spacing.sm,
+  },
+  swipeContainer: {
+    borderRadius: borderRadius.md,
+  },
+  // Tło pod kartą zasłania przyciski przesunięcia (karta nieprzeczytana jest półprzezroczysta).
+  swipeRow: {
+    backgroundColor: colors.background.primary,
   },
   notificationItem: {
     flexDirection: 'row',

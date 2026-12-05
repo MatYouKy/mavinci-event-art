@@ -191,6 +191,8 @@ export type ShowcaseItemSummary = {
   /** Klucz zdjęcia na liście (`showcaseMediaKey`) — adres w `urls`. */
   thumbKey: string | null;
   productNames: string[];
+  /** Produkty karty (katalog) — „Karta z produktu” pomija produkty z kartą w dziale. Starszy serwer — brak pola. */
+  productIds?: string[];
   blockCount: number;
   problems: number;
   updatedAt: string;
@@ -658,6 +660,31 @@ export function showcaseLayoutReorder<H extends Pick<ShowcaseHome, 'sections' | 
 export function showcaseLayoutHide<H extends Pick<ShowcaseHome, 'sections' | 'items'>>(home: H, kind: 'section' | 'item', id: string, hidden: boolean): H {
   if (kind === 'section') return { ...home, sections: home.sections.map((section) => (section.id === id ? { ...section, hiddenForMe: hidden } : section)) };
   return { ...home, items: home.items.map((item) => (item.id === id ? { ...item, hiddenForMe: hidden } : item)) };
+}
+
+/**
+ * „Karta z produktu”: produkty, które mają już kartę w dziale `sectionId` (pomijane na liście — bez dubli w dziale), i działy
+ * z kartą produktu poza nim (podpowiedź przy produkcie, np. „karta w: Wesela”). Starszy serwer bez `productIds` — nic nie pomija.
+ */
+export function showcaseProductCards(home: Pick<ShowcaseHome, 'sections' | 'items'> | null, sectionId: string | null) {
+  const titles = new Map((home?.sections || []).map((section) => [section.id, section.title]));
+  const inSection: string[] = [];
+  const elsewhere: Record<string, string[]> = {};
+  for (const item of home?.items || []) {
+    for (const productId of item.productIds || []) {
+      if (item.sectionId === sectionId) {
+        if (!inSection.includes(productId)) inSection.push(productId);
+        continue;
+      }
+      const title = titles.get(item.sectionId);
+      if (!title) continue;
+      const list = elsewhere[productId] || [];
+      if (!list.includes(title)) elsewhere[productId] = [...list, title];
+    }
+  }
+  const notes: Record<string, string> = {};
+  for (const [productId, list] of Object.entries(elsewhere)) notes[productId] = `karta w: ${list.join(', ')}`;
+  return { inSection, notes };
 }
 
 /** Na spotkaniu: bez działów i kart ukrytych w układzie pracownika (karty ukrytego działu też znikają). */

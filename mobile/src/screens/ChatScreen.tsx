@@ -27,13 +27,19 @@ import { Feather } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { colors, spacing, typography, tone } from '../theme';
+import { colors, spacing, typography } from '../theme';
 import { supabase, supabaseUrl, supabaseAnonKey } from '../lib/supabase';
 import { currentTestMode } from '../lib/testMode';
 import { useAuth } from '../contexts/AuthContext';
 import EmployeeAvatar from '../components/EmployeeAvatar';
 import ChatVideoPreview from '../components/ChatVideoPreview';
-import ChatMessageText, { showChatMessageActions } from '../components/ChatMessageText';
+import ChatMessageText, { copyChatMessage, showChatMessageActions } from '../components/ChatMessageText';
+import ChatReactionMenu, {
+  CHAT_REACTIONS,
+  ChatReactionSheet,
+  type ChatBubbleFrame,
+  type ChatMenuAction,
+} from '../components/ChatReactionMenu';
 import { Conversation } from './ChatListScreen';
 import {
   notifyChatConversationOpened,
@@ -97,6 +103,15 @@ interface Props {
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const MESSAGE_PAGE_SIZE = 20;
+// Dwa dotknięcia wiadomości w tym czasie — reakcja ❤️ (jak w Messengerze).
+const DOUBLE_TAP_MS = 280;
+const HEART = CHAT_REACTIONS[0];
+
+// Treść do skopiowania: tekst wiadomości albo podpis załącznika (nie sama nazwa pliku).
+function messageText(message: { message_type: string; content: string; attachment_filename?: string | null }): string {
+  if (message.message_type === 'text') return message.content || '';
+  return message.content && message.content !== (message.attachment_filename || '') ? message.content : '';
+}
 
 function getMessageType(mimeType: string): string {
   if (mimeType.startsWith('image/')) return 'image';
@@ -142,12 +157,12 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [savingPhoto, setSavingPhoto] = useState(false);
   const savingPhotoRef = useRef(false);
-  const savePreviewPhoto = async () => {
-    if (!previewImage || savingPhotoRef.current) return;
+  const savePhoto = async (url: string) => {
+    if (savingPhotoRef.current) return;
     savingPhotoRef.current = true;
     setSavingPhoto(true);
     try {
-      await saveChatPhoto(previewImage);
+      await saveChatPhoto(url);
       Alert.alert('Zapisano zdjęcie', 'Zdjęcie znajdziesz w galerii telefonu.');
     } catch (error) {
       if (error instanceof PhotoPermissionError) {
@@ -163,6 +178,9 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       setSavingPhoto(false);
     }
   };
+  const savePreviewPhoto = async () => {
+    if (previewImage) await savePhoto(previewImage);
+  };
 
   const [previewVideo, setPreviewVideo] = useState<string | null>(null);
   const [previewPdf, setPreviewPdf] = useState<string | null>(null);
@@ -170,7 +188,11 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
   const [showMenu, setShowMenu] = useState(false);
-  const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
+  // Reakcje jak w Messengerze: pasek nad wiadomością (przytrzymanie albo mała buźka obok dymka), kto zareagował
+  // (dotknięcie reakcji pod dymkiem). Dotknięta wiadomość pokazuje godzinę i buźkę także przy własnej wiadomości.
+  const [reactionMenu, setReactionMenu] = useState<{ id: string; frame: ChatBubbleFrame; withActions: boolean } | null>(null);
+  const [reactionSheetMsgId, setReactionSheetMsgId] = useState<string | null>(null);
+  const [activeMsgId, setActiveMsgId] = useState<string | null>(null);
   // Ile klawiatura zasłania od dołu ekranu (`keyboardCover`); 0 — klawiatura schowana.
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const bottomInsetRef = useRef(insets.bottom);
@@ -768,42 +790,48 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     setSelectedIds(new Set());
   };
 
-  const deleteSelectedForMe = async () => {
-    if (selectedIds.size === 0 || !employee) return;
-
+  // „Usuń u mnie” — wiadomości znikają tylko u Ciebie (zaznaczone albo jedna z menu przytrzymania).
+  const hideForMe = (ids: string[], onHidden?: () => void) => {
+    if (ids.length === 0 || !employee) return;
+    const one = ids.length === 1;
     Alert.alert(
-      'Usuń wiadomości',
-      `Usunąć ${selectedIds.size} wiadomości? Zostaną ukryte tylko u Ciebie.`,
+      one ? 'Usuń wiadomość' : 'Usuń wiadomości',
+      one ? 'Usunąć tę wiadomość? Zostanie ukryta tylko u Ciebie.' : `Usunąć ${ids.length} wiadomości? Zostaną ukryte tylko u Ciebie.`,
       [
         { text: 'Anuluj', style: 'cancel' },
         {
           text: 'Usuń',
           style: 'destructive',
-          onPress: async () => {
+          onPress: () => {
             const storageKey = `chat_deleted_${employee.id}`;
             setDeletedIds((prev) => {
               const next = new Set(prev);
-              selectedIds.forEach((id) => next.add(id));
+              ids.forEach((id) => next.add(id));
               AsyncStorage.setItem(storageKey, JSON.stringify(Array.from(next))).catch(() => {});
               return next;
             });
-            exitSelectMode();
+            onHidden?.();
           },
         },
       ],
     );
   };
 
-  const REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
-  const [removeReactionMsgId, setRemoveReactionMsgId] = useState<string | null>(null);
+  const deleteSelectedForMe = () => hideForMe(Array.from(selectedIds), exitSelectMode);
 
-  const setReaction = async (messageId: string, emoji: string) => {
-    setReactionPickerMsgId(null);
-    const msgIndex = messages.findIndex((m) => m.id === messageId);
-    if (msgIndex === -1 || !employee) return;
+  const bubbleRefs = useRef(new Map<string, View>());
+  const lastTapRef = useRef<{ id: string; at: number } | null>(null);
+  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const tapTimer = tapTimerRef;
+    return () => {
+      if (tapTimer.current) clearTimeout(tapTimer.current);
+    };
+  }, []);
 
-    await saveReaction(messageId, emoji);
-  };
+  // Twoja reakcja na wiadomość — podświetlona w pasku; cudzej reakcji nie podświetlamy (jak w Messengerze).
+  const myReaction = (message: Message) =>
+    employee && message.reactions?.user_id === employee.id ? message.reactions.emoji : null;
 
   // Reakcja na własną lub cudzą wiadomość — zapis przez serwer, widoczna u wszystkich uczestników.
   const saveReaction = async (messageId: string, emoji: string | null) => {
@@ -821,24 +849,97 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     }
   };
 
-  const removeReaction = async (messageId: string) => {
-    setRemoveReactionMsgId(null);
-    const msgIndex = messages.findIndex((m) => m.id === messageId);
-    if (msgIndex === -1) return;
-
-    await saveReaction(messageId, null);
+  // Pasek reakcji nad dymkiem: z czynnościami pod spodem (przytrzymanie) albo sam (mała buźka obok dymka).
+  const openReactionMenu = (message: Message, withActions: boolean) => {
+    setActiveMsgId(null);
+    Keyboard.dismiss();
+    const node = bubbleRefs.current.get(message.id);
+    const fallback = () => {
+      const text = messageText(message);
+      if (withActions && text) showChatMessageActions(text);
+    };
+    if (!node) {
+      fallback();
+      return;
+    }
+    node.measureInWindow((x, y, width, height) => {
+      if (!width || !height) {
+        fallback();
+        return;
+      }
+      setReactionMenu({ id: message.id, frame: { x, y, width, height }, withActions });
+    });
   };
 
   const handleLongPress = (id: string) => {
     if (isSelectMode) {
       toggleSelectMessage(id);
-    } else {
-      const message = messages.find(item => item.id === id);
-      if (!message) return;
-      setReactionPickerMsgId(null);
-      showChatMessageActions(message.content, () => setReactionPickerMsgId(id));
+      return;
     }
+    const message = messages.find((item) => item.id === id);
+    if (!message) return;
+    // Wiadomość jeszcze się wysyła — reakcja nie ma czego się złapać, zostaje kopiowanie.
+    if (message.pending) {
+      const text = messageText(message);
+      if (text) showChatMessageActions(text);
+      return;
+    }
+    openReactionMenu(message, true);
   };
+
+  // Dotknięcie — godzina wiadomości (i buźka obok własnej); dwa szybkie dotknięcia — ❤️, kolejne dwa — zdejmują serce.
+  const handleMessagePress = (message: Message) => {
+    if (isSelectMode) {
+      toggleSelectMessage(message.id);
+      return;
+    }
+    if (tapTimerRef.current) {
+      clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = null;
+    }
+    const now = Date.now();
+    const last = lastTapRef.current;
+    if (last && last.id === message.id && now - last.at < DOUBLE_TAP_MS) {
+      lastTapRef.current = null;
+      if (!message.pending) void saveReaction(message.id, myReaction(message) === HEART ? null : HEART);
+      return;
+    }
+    lastTapRef.current = { id: message.id, at: now };
+    tapTimerRef.current = setTimeout(() => {
+      tapTimerRef.current = null;
+      setActiveMsgId((current) => (current === message.id ? null : message.id));
+    }, DOUBLE_TAP_MS);
+  };
+
+  // Czynności pod wiadomością w menu przytrzymania (jak w Messengerze: kopiuj, zapisz, zaznacz, usuń).
+  const messageActions = (message: Message): ChatMenuAction[] => {
+    const actions: ChatMenuAction[] = [];
+    const text = messageText(message);
+    if (text) actions.push({ key: 'copy', label: 'Kopiuj', icon: 'copy', onPress: () => { void copyChatMessage(text); } });
+    if (message.message_type === 'image' && message.attachment_url) {
+      const url = message.attachment_url;
+      actions.push({ key: 'save', label: 'Zapisz zdjęcie', icon: 'download', onPress: () => { void savePhoto(url); } });
+    }
+    actions.push({
+      key: 'select',
+      label: 'Zaznacz',
+      icon: 'check-circle',
+      onPress: () => {
+        setIsSelectMode(true);
+        setSelectedIds(new Set([message.id]));
+      },
+    });
+    actions.push({ key: 'hide', label: 'Usuń u mnie', icon: 'trash-2', destructive: true, onPress: () => hideForMe([message.id]) });
+    return actions;
+  };
+
+  // Wiadomość z otwartym menu albo listą reakcji zniknęła (usunięta, odświeżona) — zamknij je.
+  useEffect(() => {
+    if (reactionMenu && !messages.some((m) => m.id === reactionMenu.id)) setReactionMenu(null);
+    if (reactionSheetMsgId && !messages.find((m) => m.id === reactionSheetMsgId)?.reactions?.emoji) {
+      setReactionSheetMsgId(null);
+    }
+  }, [messages, reactionMenu, reactionSheetMsgId]);
 
   const showAttachmentOptions = () => {
     Alert.alert('Dodaj załącznik', 'Wybierz źródło', [
@@ -1027,6 +1128,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       return (
         <TouchableOpacity
           onPress={() => setPreviewImage(item.attachment_url)}
+          onLongPress={() => handleLongPress(item.id)}
           activeOpacity={0.8}
         >
           <Image
@@ -1042,6 +1144,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       return (
         <TouchableOpacity
           onPress={() => openAttachment(item)}
+          onLongPress={() => handleLongPress(item.id)}
           style={styles.videoPlaceholder}
           activeOpacity={0.7}
         >
@@ -1064,6 +1167,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
             openAttachment(item);
           }
         }}
+        onLongPress={() => handleLongPress(item.id)}
         style={[
           styles.fileAttachment,
           isMine ? styles.fileAttachmentMine : styles.fileAttachmentTheirs,
@@ -1131,6 +1235,46 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     return readAt ? `✓✓ Wyświetlono ${formatMessageTime(readAt)}` : '✓✓ Wyświetlono';
   };
 
+  // Wnętrze dymka — w liście i na wierzchu menu reakcji (ten sam wygląd).
+  const bubbleStyle = (item: Message, isMine: boolean) => [
+    styles.bubble,
+    isMine ? styles.bubbleMine : styles.bubbleTheirs,
+    !!item.attachment_url && styles.bubbleWithAttachment,
+    item.pending && styles.bubblePending,
+  ];
+  const renderBubbleContent = (item: Message, isMine: boolean) => {
+    const hasTextContent = item.message_type === 'text' && !!item.content;
+    const hasCaption =
+      item.message_type !== 'text' &&
+      !!item.content &&
+      item.content !== (item.attachment_filename || '');
+    return (
+      <>
+        {!!item.attachment_url && renderAttachment(item, isMine)}
+
+        {hasCaption && (
+          <ChatMessageText
+            content={item.content}
+            style={[styles.messageText, isMine && styles.messageTextMine, { marginTop: 6 }]}
+            onLongPress={() => handleLongPress(item.id)}
+            onPress={() => handleMessagePress(item)}
+            onSelect={isSelectMode ? () => toggleSelectMessage(item.id) : undefined}
+          />
+        )}
+
+        {hasTextContent && (
+          <ChatMessageText
+            content={item.content}
+            style={[styles.messageText, isMine && styles.messageTextMine]}
+            onLongPress={() => handleLongPress(item.id)}
+            onPress={() => handleMessagePress(item)}
+            onSelect={isSelectMode ? () => toggleSelectMessage(item.id) : undefined}
+          />
+        )}
+      </>
+    );
+  };
+
   const renderMessage = ({ item, index }: { item: Message; index: number }) => {
     const isMine = item.sender_id === employee?.id;
     const sender = senders.get(item.sender_id) || conversation.participants.find(participant => participant.employee_id === item.sender_id)?.employee;
@@ -1151,13 +1295,11 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       new Date(item.created_at).getTime() -
         new Date(visibleMessages[index - 1].created_at).getTime() <
         60000;
-    const hasAttachment = !!item.attachment_url;
-    const hasTextContent = item.message_type === 'text' && !!item.content;
-    const hasCaption =
-      item.message_type !== 'text' &&
-      !!item.content &&
-      item.content !== (item.attachment_filename || '');
     const isSelected = selectedIds.has(item.id);
+    const isActive = activeMsgId === item.id;
+    // Mała buźka obok dymka (jak w Messengerze): przy cudzych wiadomościach zawsze, przy własnej — po dotknięciu.
+    const showReactButton = !isSelectMode && !item.pending && (!isMine || isActive);
+    const reaction = item.reactions?.emoji ? item.reactions : null;
 
     return (
       <View>
@@ -1211,41 +1353,23 @@ export default function ChatScreen({ conversation, onBack }: Props) {
             <View
               style={[
                 styles.bubbleContainer,
-                item.reactions &&
-                  Object.keys(item.reactions).length > 0 &&
-                  styles.bubbleContainerWithReactions,
+                reaction && styles.bubbleContainerWithReactions,
               ]}
             >
-              <View
-                style={[
-                  styles.bubble,
-                  isMine ? styles.bubbleMine : styles.bubbleTheirs,
-                  hasAttachment && styles.bubbleWithAttachment,
-                  item.pending && styles.bubblePending,
-                ]}
+              <Pressable
+                ref={(node) => {
+                  if (node) bubbleRefs.current.set(item.id, node);
+                  else bubbleRefs.current.delete(item.id);
+                }}
+                collapsable={false}
+                onPress={() => handleMessagePress(item)}
+                onLongPress={() => handleLongPress(item.id)}
+                style={({ pressed }) => [bubbleStyle(item, isMine), pressed && !item.pending && styles.bubblePressed]}
               >
-                {hasAttachment && renderAttachment(item, isMine)}
+                {renderBubbleContent(item, isMine)}
+              </Pressable>
 
-                {hasCaption && (
-                  <ChatMessageText
-                    content={item.content}
-                    style={[styles.messageText, isMine && styles.messageTextMine, { marginTop: 6 }]}
-                    onLongPress={() => handleLongPress(item.id)}
-                    onSelect={isSelectMode ? () => toggleSelectMessage(item.id) : undefined}
-                  />
-                )}
-
-                {hasTextContent && (
-                  <ChatMessageText
-                    content={item.content}
-                    style={[styles.messageText, isMine && styles.messageTextMine]}
-                    onLongPress={() => handleLongPress(item.id)}
-                    onSelect={isSelectMode ? () => toggleSelectMessage(item.id) : undefined}
-                  />
-                )}
-              </View>
-
-              {item.reactions && item.reactions.emoji && (
+              {reaction && (
                 <View
                   style={[
                     styles.reactionsOverlay,
@@ -1254,47 +1378,24 @@ export default function ChatScreen({ conversation, onBack }: Props) {
                 >
                   <TouchableOpacity
                     activeOpacity={0.8}
-                    onLongPress={() => setRemoveReactionMsgId(item.id)}
+                    onPress={() => setReactionSheetMsgId(item.id)}
+                    onLongPress={() => setReactionSheetMsgId(item.id)}
+                    disabled={isSelectMode}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Reakcja ${reaction.emoji}`}
+                    accessibilityHint="Pokazuje, kto zareagował"
                     style={[
                       styles.reactionBadge,
-                      employee &&
-                        item.reactions.user_id === employee.id &&
-                        styles.reactionBadgeActive,
+                      employee && reaction.user_id === employee.id && styles.reactionBadgeActive,
                     ]}
                   >
-                    <Text style={styles.reactionBadgeEmoji}>{item.reactions.emoji}</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {removeReactionMsgId === item.id && (
-                <View style={[styles.reactionPicker, isMine && styles.reactionPickerMine]}>
-                  <TouchableOpacity
-                    onPress={() => removeReaction(item.id)}
-                    style={styles.removeReactionButton}
-                  >
-                    <Text style={styles.removeReactionText}>Usuń reakcję</Text>
+                    <Text style={styles.reactionBadgeEmoji}>{reaction.emoji}</Text>
                   </TouchableOpacity>
                 </View>
               )}
             </View>
 
-            {/* Reaction picker overlay */}
-            {reactionPickerMsgId === item.id && (
-              <View style={[styles.reactionPicker, isMine && styles.reactionPickerMine]}>
-                {REACTION_EMOJIS.map((emoji) => (
-                  <TouchableOpacity
-                    key={emoji}
-                    onPress={() => setReaction(item.id, emoji)}
-                    style={styles.reactionPickerItem}
-                  >
-                    <Text style={styles.reactionPickerEmoji}>{emoji}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-
-            {(showAvatar || isLastMine) && (
+            {(showAvatar || isLastMine || isActive) && (
               <View style={[styles.messageMetaRow, isMine && styles.messageMetaRowMine]}>
                 <Text style={[styles.messageTime, isMine && styles.messageTimeMine]}>
                   {formatMessageTime(item.created_at)}
@@ -1316,6 +1417,18 @@ export default function ChatScreen({ conversation, onBack }: Props) {
               </View>
             )}
           </View>
+
+          {showReactButton && (
+            <TouchableOpacity
+              onPress={() => openReactionMenu(item, false)}
+              hitSlop={8}
+              style={[styles.reactButton, isMine ? styles.reactButtonMine : styles.reactButtonTheirs]}
+              accessibilityRole="button"
+              accessibilityLabel="Dodaj reakcję"
+            >
+              <Feather name="smile" size={16} color={colors.text.tertiary} />
+            </TouchableOpacity>
+          )}
         </TouchableOpacity>
       </View>
     );
@@ -1326,6 +1439,12 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   // paskiem; lista wiadomości kurczy się nad polem. (Wcześniej na Androidzie KeyboardAvoidingView liczył położenie ekranu bez
   // nagłówka aplikacji nad nim — pole zostawało pod klawiaturą.)
   const keyboardOverlap = keyboardHeight > 0 ? Math.max(keyboardHeight - tabBarHeight, 0) : 0;
+  const reactionMenuMessage = reactionMenu ? visibleMessages.find((m) => m.id === reactionMenu.id) ?? null : null;
+  const reactionSheetMessage = reactionSheetMsgId ? visibleMessages.find((m) => m.id === reactionSheetMsgId) ?? null : null;
+  const reactorId = reactionSheetMessage?.reactions?.user_id;
+  const reactor = reactorId
+    ? senders.get(reactorId) || conversation.participants.find((participant) => participant.employee_id === reactorId)?.employee
+    : undefined;
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -1394,14 +1513,12 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         <FlatList
           ref={flatListRef}
           data={visibleMessages}
-          extraData={{ employeeId: employee?.id, senders, participantsState, selectedIds }}
+          extraData={{ employeeId: employee?.id, senders, participantsState, selectedIds, activeMsgId, isSelectMode }}
           renderItem={renderMessage}
           keyboardShouldPersistTaps="handled"
           initialNumToRender={MESSAGE_PAGE_SIZE}
           onScrollBeginDrag={() => {
             userHasScrolledRef.current = true;
-            setReactionPickerMsgId(null);
-            setRemoveReactionMsgId(null);
           }}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.messagesList}
@@ -1528,6 +1645,40 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       </Modal>
 
       <PdfPreviewModal url={previewPdf} title="Dokument PDF" onClose={() => setPreviewPdf(null)} />
+
+      {reactionMenuMessage && reactionMenu && (
+        <ChatReactionMenu
+          frame={reactionMenu.frame}
+          isMine={reactionMenuMessage.sender_id === employee?.id}
+          current={myReaction(reactionMenuMessage)}
+          bubble={
+            <View style={bubbleStyle(reactionMenuMessage, reactionMenuMessage.sender_id === employee?.id)}>
+              {renderBubbleContent(reactionMenuMessage, reactionMenuMessage.sender_id === employee?.id)}
+            </View>
+          }
+          actions={reactionMenu.withActions ? messageActions(reactionMenuMessage) : []}
+          onReact={(emoji) => { void saveReaction(reactionMenuMessage.id, emoji); }}
+          onClose={() => setReactionMenu(null)}
+        />
+      )}
+
+      <ChatReactionSheet
+        reaction={reactionSheetMessage?.reactions?.emoji ? reactionSheetMessage.reactions : null}
+        name={reactionSheetMessage?.reactions ? participantName(reactionSheetMessage.reactions.user_id) : ''}
+        avatar={reactor ? (
+          <EmployeeAvatar
+            avatarUrl={reactor.avatar_url}
+            avatarMetadata={reactor.avatar_metadata}
+            employeeName={reactor.nickname || reactor.name || 'Pracownik'}
+            size={32}
+          />
+        ) : null}
+        mine={!!employee && reactionSheetMessage?.reactions?.user_id === employee.id}
+        onRemove={() => {
+          if (reactionSheetMessage) void saveReaction(reactionSheetMessage.id, null);
+        }}
+        onClose={() => setReactionSheetMsgId(null)}
+      />
 
       {/* Input */}
       <View
@@ -1699,6 +1850,9 @@ const styles = StyleSheet.create({
   },
   bubblePending: {
     opacity: 0.65,
+  },
+  bubblePressed: {
+    opacity: 0.85,
   },
   messageText: {
     fontSize: typography.fontSizes.md,
@@ -1943,31 +2097,23 @@ const styles = StyleSheet.create({
     fontSize: typography.fontSizes.sm,
     color: colors.text.primary,
   },
-  // Reaction styles
-  reactionPicker: {
-    flexDirection: 'row' as const,
+  // Reakcje: mała buźka obok dymka zajmuje odstęp z boku wiadomości (ujemny margines), więc nie zwęża dymka.
+  reactButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignSelf: 'center' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
     backgroundColor: colors.background.secondary,
-    borderRadius: 20,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginTop: 4,
-    alignSelf: 'flex-start' as const,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 6,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border.default,
   },
-  reactionPickerMine: {
-    alignSelf: 'flex-end' as const,
+  reactButtonTheirs: {
+    marginLeft: 6,
+    marginRight: -34,
   },
-  reactionPickerItem: {
-    padding: 4,
-  },
-  reactionPickerEmoji: {
-    fontSize: 20,
+  reactButtonMine: {
+    marginRight: 6,
+    marginLeft: -34,
   },
   bubbleContainer: {
     position: 'relative' as const,
@@ -2023,18 +2169,6 @@ const styles = StyleSheet.create({
   reactionBadgeEmoji: {
     fontSize: 14,
     lineHeight: 18,
-  },
-  removeReactionButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: colors.background.secondary,
-    borderWidth: 1,
-    borderColor: 'rgba(239,68,68,0.2)',
-  },
-  removeReactionText: {
-    fontSize: 12,
-    color: tone('#f87171'),
   },
   previewOverlay: {
     flex:1,

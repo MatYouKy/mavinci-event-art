@@ -31,6 +31,8 @@ export type VoiceParsed = {
   source: string;
   priority: string;
   notes: string;
+  /** Pracownicy do dodania do zadania („dodaj do zadania Mariusza Jeglińskiego”) — imię i nazwisko w mianowniku (u359). */
+  assignees: string[];
 };
 
 export type VoiceOption = { label: string; date: string };
@@ -182,6 +184,37 @@ export const matchLocation = <T extends { id: string; name: string }>(place: str
 /** Kontakt z CRM po imieniu i nazwisku (odmiana — wspólny początek słowa). */
 export const matchContact = <T extends { id: string; name: string }>(person: string, contacts: T[]): T | null => bestMatch(person, contacts);
 
+/**
+ * Pracownicy z wypowiedzi (u359): każde imię i nazwisko jednoznacznie w zespole (imię i nazwisko albo pseudonim);
+ * mówiący jest przypisany zawsze, więc nie wraca na liście. `unknown` — nie znaleziono albo kilka osób pasuje (nie zgadujemy).
+ */
+export function matchEmployees(
+  spoken: string[],
+  team: Array<{ id: string; name: string; nickname?: string }>,
+  selfId: string,
+): { ids: string[]; names: string[]; unknown: string[] } {
+  const result = { ids: [] as string[], names: [] as string[], unknown: [] as string[] };
+  const byName = team.map((person) => ({ id: person.id, name: person.name }));
+  const byNickname = team.filter((person) => person.nickname).map((person) => ({ id: person.id, name: person.nickname || '' }));
+  // Najpierw całe słowa („Mariusz” nie trafia w „Mariuszewska”), potem odmiana („Mariusza Jeglińskiego”).
+  const exact = (said: string, list: Array<{ id: string; name: string }>) => {
+    const wanted = tokens(said);
+    const hits = wanted.length ? list.filter((item) => wanted.every((word) => tokens(item.name).includes(word))) : [];
+    return hits.length === 1 ? hits[0] : null;
+  };
+  for (const raw of spoken) {
+    const said = raw.trim();
+    if (!said) continue;
+    const found = exact(said, byName) || exact(said, byNickname) || bestMatch(said, byName) || bestMatch(said, byNickname);
+    const person = found ? team.find((item) => item.id === found.id) : null;
+    if (!person) { result.unknown.push(said); continue; }
+    if (person.id === selfId || result.ids.includes(person.id)) continue;
+    result.ids.push(person.id);
+    result.names.push(person.name);
+  }
+  return result;
+}
+
 /** Numer telefonu → ostatnie 9 cyfr (porównanie z kontaktami niezależnie od +48, spacji i myślników); null, gdy to nie numer. */
 export function phoneKey(value: string | null | undefined): string | null {
   const text = (value || '').trim();
@@ -200,9 +233,11 @@ export function meetingSpeech(input: { date: string; times: VoiceTimes; place: s
 }
 
 /** „Zapisano zadanie: Wysłać ofertę do Hotelu Omega, termin: piątek 18 grudnia, 12:00.” */
-export function taskSpeech(input: { title: string; date: string | null; time: string | null; person: string }): string {
+export function taskSpeech(input: { title: string; date: string | null; time: string | null; person: string; assignees?: string[]; unknown?: string[] }): string {
   const due = input.date ? `termin: ${dayLabel(input.date)}${input.time ? `, ${input.time}` : ''}` : 'bez terminu';
-  return `Zapisano zadanie: ${input.title}, ${due}${input.person ? `, dotyczy: ${input.person}` : ''}.`;
+  const people = input.assignees?.length ? `, przypisano: ${input.assignees.join(', ')}` : '';
+  const unknown = input.unknown?.length ? ` Nie znalazłem w zespole: ${input.unknown.join(', ')} — dodaj w aplikacji.` : '';
+  return `Zapisano zadanie: ${input.title}, ${due}${input.person ? `, dotyczy: ${input.person}` : ''}${people}.${unknown}`;
 }
 
 /** „Zapisano zapytanie: Konferencja 120 osób, klient: Jan Kowalski, termin: czwartek 14 maja.” */

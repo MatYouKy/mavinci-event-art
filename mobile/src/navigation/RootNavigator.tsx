@@ -8,6 +8,7 @@ import { Feather } from '@expo/vector-icons';
 import { appPalette, colors, typography } from '../theme';
 import { TabletSidebar } from '../components/CustomDrawer';
 import { useTabletLayout } from '../hooks/useTabletLayout';
+import StackBackButton, { usesStackBackButton } from './StackBackButton';
 
 import LoginScreen from '../screens/LoginScreen';
 import MainTabNavigator from './MainTabNavigator';
@@ -159,7 +160,7 @@ export default function RootNavigator() {
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.background.primary }}>
         {showSidebar && <TabletSidebar currentScreen={route.menu} onNavigate={navigateFromMenu} />}
         <View style={{ flex: 1 }}>
-          <Stack.Navigator screenOptions={{
+          <Stack.Navigator screenOptions={({ navigation }) => ({
             headerShown: false,
             // Przycisk powrotu „Wstecz” (zamiast nazwy trasy „Main” przy ekranach otwieranych z zakładek).
             headerBackTitle: 'Wstecz',
@@ -167,7 +168,13 @@ export default function RootNavigator() {
               fontFamily: typography.fontFamilies.heading,
               fontWeight: '400',
             },
-          }}>
+            // iOS 26: systemowy „Wstecz” działał tylko raz (react-native-screens 4.16) — własny przycisk (`StackBackButton.tsx`).
+            ...(usesStackBackButton ? {
+              headerLeft: ({ canGoBack, tintColor }: { canGoBack?: boolean; tintColor?: string }) => (canGoBack
+                ? <StackBackButton tintColor={tintColor} onPress={() => navigation.goBack()} />
+                : null),
+            } : {}),
+          })}>
             {session ? (
               <>
                 <Stack.Screen name="Main" component={MainTabNavigator} />

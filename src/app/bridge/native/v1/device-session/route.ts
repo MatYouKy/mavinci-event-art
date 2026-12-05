@@ -6,7 +6,8 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 /*
- * POST — osobna sesja dla rozszerzenia „Mavinci” w aplikacji Pliki (iPhone, iPad): `{ session }` (JSON sesji Supabase tego
+ * POST — osobna sesja dla rozszerzenia „Mavinci” w aplikacji Pliki (iPhone, iPad) i dla Mavinci na Apple Watch (u365):
+ * `{ session }` (JSON sesji Supabase tego
  * samego konta). Token pracownika (Bearer), nagłówek `x-mavinci-client: phone`. Szczegóły: `src/lib/native/deviceSession.server.ts`.
  */
 
@@ -18,6 +19,6 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof DeviceSessionError) return nativeJson({ error: error.message }, error.status);
     console.error('[native device-session]', error);
-    return nativeJson({ error: 'Nie udało się przygotować dostępu dla aplikacji Pliki.' }, 500);
+    return nativeJson({ error: 'Nie udało się przygotować dostępu (Pliki, Apple Watch).' }, 500);
   }
 }

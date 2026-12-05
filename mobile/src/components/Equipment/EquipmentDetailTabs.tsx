@@ -15,16 +15,21 @@ import {
   type EquipmentDetailData, type WarehouseCompatible, type WarehouseFile, type WarehouseNames, type WarehouseUnit,
   type WarehouseUnitEvent,
 } from '../../lib/warehouseApi';
+import {
+  VISUAL_AXIS_ROLES, visualCaptureText, visualDimensionLabel, visualFixtureMountLabel, visualFixtureTypeLabel, visualKindLabel, visualMappText,
+  visualSpeakerStackLabel, type VisualAxis,
+} from '../../lib/equipmentVisualProfile';
 import { borderRadius, colors, spacing, tone, withAlpha } from '../../theme';
 
 /*
  * Zakładki karty sprzętu w telefonie — jak `/crm/equipment/[id]` i `EquipmentCardView` na Macu: Podstawowe, Parametry
- * techniczne, Informacje zakupowe, Skład zestawu (bez przewodów), Jednostki, Galeria, Pliki, Historia. Zdjęcia (miniatura,
+ * techniczne, Informacje zakupowe, Skład zestawu (bez przewodów), Jednostki, Galeria, Pliki, Wizualizacja (katalog wizualizatora —
+ * odczyt; wpis zmienia się w CRM albo na Macu), Historia. Zdjęcia (miniatura,
  * galeria, jednostki, zdarzenia jednostek, pliki-zdjęcia) otwierają się w podglądzie z powiększaniem. Zarządzający magazynem
  * dodają zdjęcia do galerii (aparat, galeria telefonu), ustawiają zdjęcie główne i usuwają zdjęcia.
  */
 
-export type EquipmentTabId = 'details' | 'technical' | 'purchase' | 'components' | 'units' | 'gallery' | 'files' | 'history';
+export type EquipmentTabId = 'details' | 'technical' | 'purchase' | 'components' | 'units' | 'gallery' | 'files' | 'visual' | 'history';
 
 export function equipmentTabs(detail: EquipmentDetailData): { id: EquipmentTabId; label: string }[] {
   const units = detail.cable ? detail.cableStockQuantity : detail.units.length;
@@ -36,6 +41,7 @@ export function equipmentTabs(detail: EquipmentDetailData): { id: EquipmentTabId
     { id: 'units', label: `Jednostki (${units})` },
     { id: 'gallery', label: `Galeria (${detail.images.length})` },
     { id: 'files', label: `Pliki (${detail.files.length})` },
+    { id: 'visual', label: 'Wizualizacja' },
     { id: 'history', label: 'Historia' },
   ];
   // Przewód nie ma składu zestawu (jak w CRM).
@@ -670,6 +676,61 @@ export function FilesTab({ detail, onOpenImage }: { detail: EquipmentDetailData;
           {preview ? <WebView source={{ uri: preview.url }} style={styles.flex} startInLoadingState /> : null}
         </View>
       </Modal>
+    </Section>
+  );
+}
+
+// MARK: Wizualizacja
+
+/** Katalog wizualizatora (odczyt) — jak zakładka „Wizualizacja” w CRM i na Macu (`visualProfile.ts`). */
+export function VisualTab({ detail }: { detail: EquipmentDetailData }) {
+  const visual = detail.visual ?? null;
+  if (!visual) {
+    return (
+      <Section title="Wizualizacja">
+        <Empty icon="box" text="Ten sprzęt nie jest jeszcze w katalogu wizualizatora" />
+        <Text style={styles.muted}>Wpis dodaje się na karcie sprzętu w CRM albo na Macu.</Text>
+      </Section>
+    );
+  }
+  const dimension = (axis: VisualAxis) => {
+    const value = detail.dimensions?.[axis];
+    return value != null && value > 0 ? `${numberLabel(value)} cm` : 'brak na karcie';
+  };
+  const changed = [dateTimeLabel(visual.updatedAt), visual.updatedBy].filter(Boolean).join(' · ');
+  return (
+    <Section title="Wizualizacja">
+      <View style={styles.infoGrid}>
+        <InfoRow icon="box" label="Czym jest" value={visualKindLabel(visual.kind)} />
+        {VISUAL_AXIS_ROLES.map((role) => (
+          <InfoRow
+            key={role.key}
+            icon="maximize-2"
+            label={`${role.label} (${role.hint})`}
+            value={`${dimension(visual.axes[role.key])} — „${visualDimensionLabel(visual.axes[role.key])}” z karty`}
+          />
+        ))}
+        {visual.kind === 'fixture' ? (
+          <>
+            <InfoRow icon="sun" label="Bryła" value={visualFixtureTypeLabel(visual.fixtureType)} />
+            <InfoRow icon="anchor" label="Mocowanie" value={visualFixtureMountLabel(visual.fixtureMount)} />
+            <InfoRow icon="sliders" label="Typ w Capture" value={visualCaptureText(visual) || 'niewskazany'} />
+          </>
+        ) : null}
+        {visual.kind === 'speaker' ? (
+          <>
+            <InfoRow icon="speaker" label="Model w MAPP 3D" value={visualMappText(visual)} />
+            <InfoRow
+              icon="grid"
+              label="Grona w MAPP 3D"
+              value={visual.mappModel ? (visual.mappArrayFrame ? `rama ${visual.mappArrayFrame}` : 'bez gron') : ''}
+            />
+            <InfoRow icon="layers" label="Ustawienie" value={visualSpeakerStackLabel(visual.speakerStack)} />
+          </>
+        ) : null}
+        <InfoRow icon="file-text" label="Notatka" value={visual.notes} />
+      </View>
+      {changed ? <Text style={styles.muted}>Ostatnia zmiana: {changed}</Text> : null}
     </Section>
   );
 }

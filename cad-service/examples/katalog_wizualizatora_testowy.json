@@ -1,0 +1,371 @@
+{
+  "format": "mavinci-visual-catalog",
+  "version": 1,
+  "generatedAt": "2026-12-05T00:00:00.000Z",
+  "items": [
+    {
+      "equipmentId": "1fdfe18f-c1fd-4eb4-8f7c-fd8ffc526142",
+      "kind": "fixture",
+      "defaults": {
+        "type": "moving_head",
+        "mount": "hanging"
+      },
+      "catalog": {
+        "key": "1fdfe18f-c1fd-4eb4-8f7c-fd8ffc526142",
+        "name": "A.LEDA Bee Eyes K10",
+        "brand": "A.LEDA",
+        "model": "K10",
+        "equipment_id": "1fdfe18f-c1fd-4eb4-8f7c-fd8ffc526142",
+        "size_m": {
+          "w": 0.22,
+          "d": 0.3,
+          "h": 0.38
+        },
+        "weight_kg": 15,
+        "quantity_owned": 4,
+        "capture": {
+          "gdtf_manufacturer": "Clay Paky",
+          "gdtf_name": "A.leda B-EYE K10",
+          "dmx_mode": "Standard [Control=Dual]",
+          "dmx_channels": 21
+        },
+        "mapp": {},
+        "note": "Typ w Capture wskazany ręcznie („Identyfikuj…”) — do potwierdzenia, czy to oryginał Clay Paky."
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "470b908a-272b-447f-9f63-26809efef07b",
+      "kind": "stage",
+      "defaults": {},
+      "catalog": {
+        "key": "470b908a-272b-447f-9f63-26809efef07b",
+        "name": "Blat Podest Sceniczny 1m x 2m",
+        "brand": "Alustage",
+        "model": "ALUDECK",
+        "equipment_id": "470b908a-272b-447f-9f63-26809efef07b",
+        "size_m": {
+          "w": 1,
+          "d": 2,
+          "h": 0.09
+        },
+        "weight_kg": 32.45,
+        "quantity_owned": 16,
+        "capture": {},
+        "mapp": {},
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "bd744b17-3574-4f67-a7be-d1ed68596f6d",
+      "kind": "prop",
+      "defaults": {},
+      "catalog": {
+        "key": "bd744b17-3574-4f67-a7be-d1ed68596f6d",
+        "name": "HAZER  CAMEO INSTANT HAZER 1500 T PRO",
+        "brand": "Cameo",
+        "model": "INSTANT HAZER 1500 T PRO",
+        "equipment_id": "bd744b17-3574-4f67-a7be-d1ed68596f6d",
+        "size_m": {
+          "w": 0.415,
+          "d": 0.555,
+          "h": 0.266
+        },
+        "weight_kg": 18.2,
+        "quantity_owned": 1,
+        "capture": {},
+        "mapp": {},
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "b3ad5957-b855-4cd8-b4d1-66221e10bcbb",
+      "kind": "speaker",
+      "defaults": {
+        "stack": "stand"
+      },
+      "catalog": {
+        "key": "b3ad5957-b855-4cd8-b4d1-66221e10bcbb",
+        "name": "Kolumna Aktywna QSC K10.2",
+        "brand": "QSC",
+        "model": "K10.2",
+        "equipment_id": "b3ad5957-b855-4cd8-b4d1-66221e10bcbb",
+        "size_m": {
+          "w": 0.32,
+          "d": 0.3,
+          "h": 0.519
+        },
+        "weight_kg": 14.5,
+        "quantity_owned": 2,
+        "capture": {},
+        "mapp": {
+          "proxy": "ULTRA-X40 (110 x 50)"
+        },
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "6be5c33b-6f0c-4c3e-98d7-fdbbde714565",
+      "kind": "speaker",
+      "defaults": {
+        "stack": "stand"
+      },
+      "catalog": {
+        "key": "6be5c33b-6f0c-4c3e-98d7-fdbbde714565",
+        "name": "Kolumna RCF ART932-a",
+        "brand": "RCF",
+        "model": "ART932-a",
+        "equipment_id": "6be5c33b-6f0c-4c3e-98d7-fdbbde714565",
+        "size_m": {
+          "w": 0.37,
+          "d": 0.363,
+          "h": 0.642
+        },
+        "weight_kg": 18.8,
+        "quantity_owned": 2,
+        "capture": {},
+        "mapp": {
+          "proxy": "ULTRA-X40 (110 x 50)"
+        },
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "2957dbf1-41aa-4914-a48c-536919a2aa8a",
+      "kind": "led_wall",
+      "defaults": {},
+      "catalog": {
+        "key": "2957dbf1-41aa-4914-a48c-536919a2aa8a",
+        "name": "LED OUTDOOR",
+        "brand": "LED STAR",
+        "model": "LED P2.6",
+        "equipment_id": "2957dbf1-41aa-4914-a48c-536919a2aa8a",
+        "size_m": {
+          "w": 0.5,
+          "d": 0.082,
+          "h": 0.5
+        },
+        "weight_kg": 7,
+        "quantity_owned": 68,
+        "capture": {},
+        "mapp": {},
+        "note": "Kabinet 50 × 50 cm; na karcie „Wysokość” 8,2 cm to grubość kabinetu."
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "34ce539e-7a97-4479-8bbc-62a47e14465a",
+      "kind": "fixture",
+      "defaults": {
+        "type": "par",
+        "mount": "standing"
+      },
+      "catalog": {
+        "key": "34ce539e-7a97-4479-8bbc-62a47e14465a",
+        "name": "LED PAR - RGBWA + UV 6 in 1",
+        "brand": "SHEHDS - Ledbar",
+        "model": "7x18w",
+        "equipment_id": "34ce539e-7a97-4479-8bbc-62a47e14465a",
+        "size_m": {
+          "w": 0.178,
+          "d": 0.179,
+          "h": 0.113
+        },
+        "weight_kg": 0.9,
+        "quantity_owned": 40,
+        "capture": {
+          "gdtf_manufacturer": "Shehds",
+          "gdtf_name": "LED Flat Par 7x18W RGBWA+UV Light",
+          "dmx_mode": "10 Channel",
+          "dmx_channels": 10
+        },
+        "mapp": {},
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "e28be140-25d2-4a99-8138-a815776aef6a",
+      "kind": "fixture",
+      "defaults": {
+        "type": "moving_head",
+        "mount": "standing"
+      },
+      "catalog": {
+        "key": "e28be140-25d2-4a99-8138-a815776aef6a",
+        "name": "Light4Me Spot Focus 60 LED",
+        "brand": "Light4Me",
+        "model": "Focus 60",
+        "equipment_id": "e28be140-25d2-4a99-8138-a815776aef6a",
+        "size_m": {
+          "w": 0.225,
+          "d": 0.23,
+          "h": 0.32
+        },
+        "weight_kg": 5.5,
+        "quantity_owned": 6,
+        "capture": {
+          "gdtf_manufacturer": "Light4Me",
+          "gdtf_name": "Focus 60 LED Spot",
+          "dmx_mode": "Standard",
+          "dmx_channels": 13
+        },
+        "mapp": {},
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "decaa66a-7f2b-4b7a-9b66-926688631067",
+      "kind": "stairs",
+      "defaults": {},
+      "catalog": {
+        "key": "decaa66a-7f2b-4b7a-9b66-926688631067",
+        "name": "SCHODY MODUŁOWE 40cm",
+        "brand": "ALUSTAGE",
+        "model": "SM-04",
+        "equipment_id": "decaa66a-7f2b-4b7a-9b66-926688631067",
+        "size_m": {
+          "w": 0.99,
+          "d": 0.4,
+          "h": 0.4
+        },
+        "weight_kg": 19.7,
+        "quantity_owned": 1,
+        "capture": {},
+        "mapp": {},
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "7728fd07-2db3-4359-8350-e72908bceb89",
+      "kind": "dj_booth",
+      "defaults": {},
+      "catalog": {
+        "key": "7728fd07-2db3-4359-8350-e72908bceb89",
+        "name": "STÓŁ  DJ120 MKII",
+        "brand": "STAND4ME",
+        "model": "DJ120 MKII",
+        "equipment_id": "7728fd07-2db3-4359-8350-e72908bceb89",
+        "size_m": {
+          "w": 1.22,
+          "d": 0.32,
+          "h": 0.93
+        },
+        "weight_kg": 10,
+        "quantity_owned": 2,
+        "capture": {},
+        "mapp": {},
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "2f90d735-9e51-49a2-b4d3-fb2f0f22b0aa",
+      "kind": "speaker",
+      "defaults": {
+        "stack": "ground"
+      },
+      "catalog": {
+        "key": "2f90d735-9e51-49a2-b4d3-fb2f0f22b0aa",
+        "name": "Subwoofer Meyer Sound",
+        "brand": "Meyer Sound",
+        "model": "900 LFC",
+        "equipment_id": "2f90d735-9e51-49a2-b4d3-fb2f0f22b0aa",
+        "size_m": {
+          "w": 0.698,
+          "d": 0.632,
+          "h": 0.621
+        },
+        "weight_kg": 61.7,
+        "quantity_owned": 6,
+        "capture": {},
+        "mapp": {
+          "model": "900-LFC",
+          "groundstack": "900-LFC front facing"
+        },
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "278b281c-9ddf-4dc3-80df-1e78c7eadc57",
+      "kind": "speaker",
+      "defaults": {
+        "stack": "ground"
+      },
+      "catalog": {
+        "key": "278b281c-9ddf-4dc3-80df-1e78c7eadc57",
+        "name": "System Liniowy - LINA",
+        "brand": "Meyer Sound",
+        "model": "LINA",
+        "equipment_id": "278b281c-9ddf-4dc3-80df-1e78c7eadc57",
+        "size_m": {
+          "w": 0.515,
+          "d": 0.389,
+          "h": 0.213
+        },
+        "weight_kg": 19.5,
+        "quantity_owned": 12,
+        "capture": {},
+        "mapp": {
+          "model": "LINA",
+          "array_frame": "MG-MINA forward"
+        },
+        "note": "W MAPP 3D LINA stoi w systemie Groundstacked tylko na 750-LFC — grono na 900-LFC to system z ramą MG-MINA forward (sprawdzone w MAPP 3D 1.26.1)."
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "2290e482-0bf4-4e89-ac22-c3b6c402ccb0",
+      "kind": "truss",
+      "defaults": {},
+      "catalog": {
+        "key": "2290e482-0bf4-4e89-ac22-c3b6c402ccb0",
+        "name": "TRAWERS 2m System Quadro 290 Black",
+        "brand": "ALUSTAGE",
+        "model": "AL34200",
+        "equipment_id": "2290e482-0bf4-4e89-ac22-c3b6c402ccb0",
+        "size_m": {
+          "w": 0.29,
+          "d": 2,
+          "h": 0.29
+        },
+        "weight_kg": 13.2,
+        "quantity_owned": 17,
+        "capture": {},
+        "mapp": {},
+        "note": null
+      },
+      "problems": []
+    },
+    {
+      "equipmentId": "8fe80664-954d-4783-b881-d592ab8af9e8",
+      "kind": "lift",
+      "defaults": {},
+      "catalog": {
+        "key": "8fe80664-954d-4783-b881-d592ab8af9e8",
+        "name": "Winda - LW 265 D Truss Lift 220kg 6,5m",
+        "brand": "Work Pro",
+        "model": "LW 265 D",
+        "equipment_id": "8fe80664-954d-4783-b881-d592ab8af9e8",
+        "size_m": {
+          "w": 0.4,
+          "d": 0.4,
+          "h": 1.8
+        },
+        "weight_kg": 93.4,
+        "quantity_owned": 2,
+        "capture": {},
+        "mapp": {},
+        "note": null
+      },
+      "problems": []
+    }
+  ]
+}

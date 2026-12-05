@@ -2829,3 +2829,163 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Siri i Apple Watch:** skrót „Zapisz w Mavinci” (`/bridge/public/voice`, osobisty klucz) — przycisk czynności, komplikacja, na iPhonie fraza „Cześć Mavinci” (Skróty głosowe; Siri nie przyjmuje poleceń głosowych po polsku); potwierdzenie odczytane głosem.
 - **CRM** (Ustawienia → Ogólne → „Siri i Apple Watch”) i **Mac** (Ustawienia → „Siri i zegarek”): te same klucze i instrukcja. Szybki wpis tekstem w CRM i na Macu — nie (zapis ręczny jest tam pełnym formularzem).
 - **Serwer i baza:** `src/lib/voice/` (`voiceParse.ts` — termin, godziny, lokalizacja, kontakt; `voiceCapture.server.ts` — AI, zapis, klucze), `/bridge/native/v1/voice`, migracja `20261212110000_voice_capture.sql` (`employee_shortcut_keys`, `voice_capture_requests`, `save_voice_meeting`, `save_voice_task`, `save_voice_inquiry`). Opis: `docs/voice-capture.md`.
+
+### Prezentacje: „Karta z produktu” bez dubli w dziale (u356)
+
+- **CRM i Mac:** w oknie „Karta z produktu” nie ma produktów, które mają już kartę w wybranym dziale (także ukrytą) — pod listą „Mają już kartę w dziale „…”: nazwy”; produkt z kartą w innym dziale ma dopisek „karta w: Wesela” i można go dodać (`showcaseProductCards` w `showcaseShared.ts`, Mac — `ShowcaseStore.productCards`). Serwer (`createItem` z `productId`) odrzuca drugą kartę tego samego produktu w dziale (409 z nazwą istniejącej karty); `home` zwraca `productIds` kart.
+- **Telefon:** bez zmian (przygotowanie kart — CRM i Mac); kopia `mobile/src/lib/showcaseShared.ts` zgodna.
+
+### Termin eventu z pickerami: oferta z zapytania i karta zapytania (u357)
+
+- **Mac:** karta zapytania — nowa karta „Termin i miejsce” na górze prawej kolumny (widoczna bez przewijania wiadomości) z „Zmień termin i miejsce…” (okno z pickerami, `op=workspaceSchedule`); w Ustaleniach termin z pickerami zamiast wpisywania godzin (`Inquiries/EventScheduleFields.swift`: dzień z kalendarza, Jednodniowy / Wielodniowy, dzień zakończenia, godziny od / do z zegara, „Kończy się następnego dnia” → event do następnego dnia). Oferta z zapytania → Informacje podstawowe: termin edytowalny tymi samymi polami (zapis w zapytaniu przez `basicSave` → `fields.schedule`; bez uprawnień do zapytania — podgląd).
+- **CRM:** oferta z zapytania → Informacje podstawowe: termin edytowalny (`OfferInquirySchedule.tsx`, pola daty i godziny przeglądarki), zapis w zapytaniu (`/bridge/native/v1/inquiries` `op=workspaceSchedule`). Karta zapytania — bez zmian (termin i godziny już w „Klient” → Edytuj).
+- **Telefon / tablet:** bez zmian w aplikacji; serwer zapisuje „Kończy się następnego dnia” jako event do następnego dnia (wcześniej baza odrzucała taki zapis przy evencie jednodniowym), a ustalenia podają godzinę rozpoczęcia także z terminu „YYYY-MM-DDTHH:MM”.
+- **Serwer:** `src/lib/CRM/inquiries/inquirySchedule.ts` (odczyt, reguły jak `save_inquiry_brief`, zapis), `saveInquirySchedule` w `inquiryWorkspace.ts`, `offerEditor.inquirySchedule` i `saveOfferBasic` w `offerEdit.ts`. Bez migracji.
+
+### Stopka do Thunderbirda: link do zdjęcia i HTML stopki (u358)
+
+- **CRM** (karta pracownika → Konta Email) i **Mac** (to samo): przy miniaturce do stopki „Kopiuj link do zdjęcia” (publiczny adres pliku, który CRM dołącza do stopki), przy koncie osobistym „Stopka do Thunderbirda” — ten sam HTML co stopka w wiadomościach z CRM, z logo i miniaturą jako publiczne adresy (`buildCompanySignatureHtml({ imageLinks: true })`; Mac — `GET /bridge/native/v1/employees/profile?op=signatureHtml&id&account`). Thunderbird pobiera obrazy z adresów i dołącza je do wiadomości jak CRM.
+- **Telefon:** bez zmian (konta email pracownika — CRM i Mac).
+
+### Wątki poczty: najnowsza wiadomość, „Wstecz” na iOS 26, osoby w zadaniu głosem (u359)
+
+- **Wątki** (Mac, CRM, telefon): kliknięcie wiadomości na górze zwiniętego wątku pokazuje najnowszą wiadomość wątku, jak Thunderbird — Mac i CRM: zaznaczony zostaje wiersz wątku, w podglądzie (i odczytana) najnowsza wiadomość, po rozwinięciu wątku zaznaczenie przechodzi na nią (`MessagesStore.threadPreview` / `previewKey`, `MessagesPageClient` — `threadPreview`); telefon — otwiera się najnowsza wiadomość. Rozwinięty wątek — wiadomość z klikniętego wiersza.
+- **Telefon, iOS 26:** „Wstecz” w nagłówku ekranów głównego stosu (wiadomość e-mail i pozostałe) działał tylko raz — react-native-screens 4.16 wyłącza dotyk systemowego przycisku przy stuknięciu i nie włącza go po powrocie na ekran bez przycisku powrotu. Własny przycisk „Wstecz” na iOS 26+ (`navigation/StackBackButton.tsx`), gest od krawędzi bez zmian; starszy iOS i Android — przycisk systemowy. Docelowo — nowsza wersja react-native-screens przy kolejnej kompilacji aplikacji.
+- **Głosem:** zadania się zapisują (błąd typu priorytetu — migracja `20261212120000_voice_task_assignees.sql`); „dodaj do zadania Mariusza Jeglińskiego” — pracownicy w zadaniu (zadanie firmowe, push przy wpisie z aplikacji). Przykład w „Głosem”. Opis: `docs/voice-capture.md`.
+
+### Komunikator: reakcja przy wewnętrznej krawędzi dymka (u360)
+
+- **CRM i Mac:** reakcja (np. ❤️) przy krawędzi dymka od strony rozmowy, jak w aplikacji na telefon — własna wiadomość (złota, po prawej) ma reakcję w lewym dolnym rogu, cudza (po lewej) — w prawym dolnym (`ChatConversationView.renderReactions`, `Chat/ChatThreadView.swift`). Telefon — bez zmian (już tak było).
+
+### Komunikator na telefonie: reakcje jak w Messengerze (u361)
+
+- **Telefon** (`ChatScreen`, nowy `components/ChatReactionMenu.tsx`):
+  - mała buźka obok dymka — przy cudzych wiadomościach zawsze, przy własnej po dotknięciu wiadomości; dotknięcie buźki otwiera pasek reakcji nad wiadomością (❤️ 😂 😮 😢 😡 👍 i „+” z większym wyborem emotek);
+  - przytrzymanie wiadomości (tekst, zdjęcie, film, plik) — przyciemnione tło, wiadomość na wierzchu, nad nią pasek reakcji, pod nią czynności: „Kopiuj”, „Zapisz zdjęcie”, „Zaznacz”, „Usuń u mnie” (zamiast dotychczasowego okna „Wiadomość” → „Dodaj reakcję”);
+  - Twoja reakcja jest w pasku podświetlona — ponowne dotknięcie ją zdejmuje, inna emotka ją zmienia;
+  - dwa szybkie dotknięcia wiadomości — ❤️ (kolejne dwa zdejmują serce); jedno dotknięcie — godzina wiadomości;
+  - dotknięcie reakcji pod dymkiem — kto zareagował; swoją reakcję usuwasz jednym dotknięciem („Dotknij, aby usunąć”);
+  - dotknięcie poza paskiem zamyka go; wiadomość, która się jeszcze wysyła, nie przyjmuje reakcji (zostaje kopiowanie).
+- Zapis bez zmian (`set_chat_message_reaction`, jedna reakcja na wiadomość) — reakcje widać tak samo w CRM i na Macu. **CRM i Mac** — bez zmian (buźka przy najechaniu na wiadomość już jest).
+
+### Mavinci na Apple Watch (u362)
+
+- **Zegarek** (nowe — `mobile/watch/`, `mobile/plugins/withMavinciWatch.js`): aplikacja Mavinci na Apple Watch (watchOS 10+) — „Powiedz” albo Spotkanie / Zadanie / Zapytanie, dyktowanie, zapis w CRM z potwierdzeniem (wibracja) i wyborem terminu; komplikacja z sygnetem Mavinci na tarczy i w Smart Stacku. Wymaga nowej wersji aplikacji na iPhone'a (EAS Build).
+- **Telefon (iPhone)**: łączy zegarek sam przy otwarciu aplikacji — klucz „Apple Watch” przez WatchConnectivity (`modules/mavinci-watch`, `src/lib/watchLink.ts`, `AuthContext`); Ustawienia → „Siri i Apple Watch”: stan zegarka, „Połącz zegarek”, „Odłącz zegarek”. Wylogowanie odłącza zegarek. Android — bez zmian.
+- **Serwer**: `x-mavinci-client: watch` na `/bridge/public/voice` → opis wpisu „Dodano głosem (Apple Watch)” (dziennik: `shortcut`, `parsed.via = 'watch'`); `keyCreate` zwraca `id` nowego klucza.
+- **CRM i Mac**: klucz „Apple Watch” widać na liście kluczy (wyłączenie — zegarek poprosi o nowy przy otwarciu aplikacji na iPhonie); poza tym bez zmian. Opis: `docs/voice-capture.md`.
+
+### Powiadomienia na telefonie: przesuwanie jak w poczcie (u363)
+
+- **Telefon** (`NotificationsScreen`): dotknięcie — otwiera to, czego dotyczy powiadomienie (jak dotąd); przesunięcie w prawo — „Przeczytane” / „Nieprzeczyt.”; przesunięcie w lewo — „Przeczytane” / „Nieprzeczyt.” i „Usuń” (wpis odbiorcy, tylko u Ciebie — jak usuwanie w centrum powiadomień CRM). Zmiana od razu na liście i w liczniku; błąd zapisu — powrót i komunikat.
+- **Poczta na telefonie** (`MessagesScreen`): przesunięcie w prawo — przeczytana / nieprzeczytana (jak w Mailu na iPhonie); w lewo — bez zmian.
+- `components/SwipeableRow.tsx`: `leadingActions` — akcje odsłaniane przesunięciem w prawo (przy lewej krawędzi); bez nich zachowanie wierszy bez zmian.
+- **CRM i Mac** — bez zmian (CRM: usuwanie i oznaczanie w centrum powiadomień; Mac: „Przeczytaj wszystkie”).
+
+### Powiadomienia na telefonie: licznik w nagłówku (u364)
+
+- **Telefon** (`NotificationsScreen`): nagłówek „Powiadomienia (N)” pokazuje liczbę wszystkich powiadomień (wcześniej — tylko nieprzeczytanych, więc „(0)” przy samych przeczytanych wyglądało jak brak powiadomień), pod nim „Nieprzeczytane: N” (złote) albo „Wszystkie przeczytane”. „Przeczytaj wszystkie” (jak na Macu) — nieaktywne, gdy nie ma nieprzeczytanych. CRM i Mac — bez zmian (licznik nieprzeczytanych).
+
+### Eventy i spotkania na zegarku (u365)
+
+- **Zegarek** (`mobile/watch/MavinciWatch` — `AgendaViews.swift`, `WatchAgenda.swift`, `WatchSession.swift`): pod stroną „Zapisz” (koronka albo przesunięcie w pionie) — „Eventy” (trwające i na 30 dni) i „Spotkania” (Twoje, na 14 dni), pogrupowane według dnia; dotknięcie — szczegóły. Dane jak widżety Mavinci (`/bridge/native/v1/widgets?op=events|meetings`, uprawnienia jak w CRM) z osobną sesją zegarka; ostatnia lista zostaje na zegarku (bez internetu — „Bez połączenia · dane z …”). Wymaga nowej wersji aplikacji (EAS Build) razem z u362.
+- **Telefon (iPhone)**: łącząc zegarek, tworzy mu osobną sesję (`/bridge/native/v1/device-session`, jak dla rozszerzenia Plików) i wysyła ją z kluczem (`src/lib/watchLink.ts`, `modules/mavinci-watch`); zegarek bez sesji — połączenie od nowa. Ustawienia → „Siri i Apple Watch” — opis rozszerzony o eventy i spotkania.
+- **Serwer**: komunikaty `device-session` bez wzmianki tylko o Plikach (Pliki, Apple Watch). CRM i Mac — bez zmian.
+
+### Wizualizator: konwerter planów sal i test zgodności z Capture i MAPP 3D (u366)
+
+- **Nowe — `cad-service/`** (usługa w Pythonie):
+  - plany sal z DWG (LibreDWG 0.15) i DXF (ezdxf);
+  - scena wizualizatora w JSON (układ współrzędnych jak w MAPP 3D);
+  - rozstawienie stołów okrągłych i prostokątnych z krzesłami;
+  - eksport MVR 1.4 dla Capture (geometria 3DS jak w eksporcie Capture albo GLB; urządzenia z zastępczym GDTF do dopasowania; powiązanie z magazynem CRM w `UserData`);
+  - eksport DXF 2013 z samymi liniami + tabela głośników CSV dla MAPP 3D (Meyer Sound; głośniki punktowe innych producentów jako ULTRA-X40);
+  - GLB dla przeglądarki i rzut PNG.
+
+  Opis: `cad-service/README.md`, `docs/wizualizator.md`.
+- **CRM, Mac, telefon** — bez zmian (edytor na Macu i katalog w CRM to kolejne etapy). Usługa nie jest jeszcze wdrażana na serwer (`deploy.sh` bez zmian).
+
+### Audyt sprzętu magazynu — dane i dokumentacja producentów (u367)
+
+- **Baza** — `supabase/migrations/20261212130000_equipment_audit_u367.sql` (tylko dane): 64 pozycje magazynu, 126 pól — wymiary, waga, instrukcje i karty producentów, zasilanie, poprawki marki i modelu. Każda zmiana ma wpis w historii karty (autor „System”). Pole zmienione w międzyczasie w CRM jest pomijane; ponowne uruchomienie nic nie zmienia. Raport ze źródłami: dokument „Audyt sprzętu — magazyn Mavinci”.
+- **CRM** — zakładka „Historia” karty sprzętu ma polskie nazwy pól zapisywanych przez kartę i audyt (Marka, Kategoria, Waga (kg), Wymiary (cm), Specyfikacja prądowa, Instrukcja obsługi, Cena wynajmu za dzień).
+- **Mac** — historia zmian: dodane „Wymiary (cm)” i „Instrukcja obsługi”.
+- **Telefon** — historia zmian karty sprzętu: dodane „Wymiary (cm)” i „Instrukcja obsługi” (`mobile/src/lib/warehouseApi.ts`, aktualizacja OTA).
+
+### Wizualizator: ściany sali i czytelny rzut w Capture (u368)
+
+- **`cad-service/`** (po pierwszym imporcie `test_capture.mvr` w Capture):
+  - ściany i słupy sali trafiają do pliku — wcześniej zamiast nich do wysokości sali (4,5 m) wyciągane były drzwi, okna i dekoracje (`geometry.py`, budowa siatek od razu przy rejestracji);
+  - geometria 3DS ma flagi widoczności krawędzi — Capture rysuje same kontury, bez przekątnych na podłodze, podestach, parkiecie i blatach (`export_3ds.py`, `export_mvr.py`);
+  - testy: 18 (nowe — ściany tylko z warstw ścian i słupów, flagi krawędzi); pliki w `cad-service/wynik-testu/` wygenerowane ponownie.
+- **CRM, Mac, telefon** — bez zmian.
+
+### Wizualizator: urządzenia w Capture rozpoznawane z katalogu (u369)
+
+- **`cad-service/`**:
+  - katalog sprzętu: obok nazwy typu w bibliotece Capture (`capture.gdtf_manufacturer` / `capture.gdtf_name`) także tryb DMX (`capture.dmx_mode` / `capture.dmx_channels`); zastępczy GDTF w MVR ma ten tryb, a `GDTFMode` urządzeń go wskazuje (`export_mvr.py`, `scene.py`);
+  - scena testowa: nazwy i tryby z biblioteki Capture — Clay Paky A.leda B-EYE K10, Light4Me Focus 60 LED Spot, Shehds LED Flat Par 7x18W RGBWA+UV Light (`demo.py`); Capture sam proponuje Focus 60 i Shehds, K10 wskazuje się raz w oknie „Identyfikuj urządzenia”;
+  - GLB powtarzalny (nazwy siatek bez adresów pamięci, `export_glb.py`); testy: 20; pliki w `cad-service/wynik-testu/` i `examples/scena_testowa.json` wygenerowane ponownie.
+- **CRM, Mac, telefon** — bez zmian.
+
+### Wizualizator: tabela głośników zgodna z MAPP 3D (u370)
+
+- **`cad-service/`** (po imporcie `test_mapp3d.dxf` i próbnym wstawieniu głośników w MAPP 3D 1.26.1):
+  - tabela głośników podaje położenie punktu odniesienia MAPP 3D — przód skrzyni, środek szerokości, dół (przy podwieszeniu góra) — oraz nazwę tego punktu („Front Center Bottom”, „Front Center Top”, „Front”), typ obiektu w MAPP 3D i elementy systemu; wcześniej podawała środek podstawy, więc głośnik w MAPP 3D stał o pół głębokości za rysunkiem (`export_mapp.py`);
+  - stos jest jednym systemem Groundstacked, gdy katalog podaje `mapp.groundstack` (2 × 900-LFC: „900-LFC front facing”); inaczej każda skrzynia ma własny wiersz (LINA na 900-LFC — w MAPP 3D LINA stoi tylko na 750-LFC) (`export_mapp.py`, `demo.py`, `scene.py`);
+  - dane testowe z magazynu jak po migracji u367: wymiary QSC K10.2 i RCF ART 932-A, waga hazera, marka wind (`examples/crm_sprzet_testowy.json`, `demo.py`);
+  - testy: 23 (nowe — punkty odniesienia sprawdzone w MAPP 3D, stosy bez systemu w MAPP 3D, format liczb); pliki w `cad-service/wynik-testu/` i `examples/scena_testowa.json` wygenerowane ponownie.
+- **CRM, Mac, telefon** — bez zmian.
+
+### Wizualizator: gotowy projekt MAPP 3D (u371)
+
+- **`cad-service/`**:
+  - nowy eksport `_mapp3d.mapp` — projekt MAPP 3D gotowy do predykcji: rysunek DXF, wszystkie skrzynie ze sceny (stosy jako Groundstacked, gdy MAPP 3D ma taki system, reszta jako pojedyncze głośniki), powierzchnie do predykcji (parkiet 1,7 m, reszta sali 1,2 m), mikrofony i GALAXY 816 z wyjściem na każdy zestaw (`export_mapp_project.py`, szablon procesora `data/mapp3d_szablon.zip` z projektu zapisanego w MAPP 3D 1.26.1); sprawdzone w MAPP 3D — otwiera się, liczy predykcję, ponowny zapis nie zmienia danych;
+  - tabela głośników: pojedyncze skrzynie w domyślnym punkcie MAPP 3D „Front of Loudspeaker” (środek przedniej ściany), kolumna z wyjściem procesora, model zastępczy pod pełną nazwą „ULTRA-X40 (110 x 50)” (`export_mapp.py`, `demo.py`);
+  - `sprawdz` czyta też pliki `.mapp` (`validate.py`, `cli.py`); testy: 27; pliki w `cad-service/wynik-testu/` (nowy `test_mapp3d.mapp`) i `examples/scena_testowa.json` wygenerowane ponownie.
+- **CRM, Mac, telefon** — bez zmian.
+
+### Wizualizator: rzut sali z PDF i strefy widowni na tarasie (u372)
+
+- **`cad-service/`** (próba na prawdziwym rzucie — PDF z ArchiCAD, taras budynku F):
+  - nowe polecenie `pdf2dxf` i odczyt planu z wektorowego PDF w `sala` / `buduj --sala`: warstwa = styl kreski, skala z opisów wymiarów (kreski 45°), przycięcie obszaru, pomijanie warstw, podgląd warstw w PNG (`pdf_plan.py`, `cli.py`; zależność pdfplumber, MIT);
+  - scena: `venue.layers` — warstwy planu do użycia, `venue.audience_areas` — strefy widowni (taras, plener, sala o nieregularnym kształcie) dla powierzchni predykcji MAPP 3D; mikrofony zawsze w strefie (`build.py`, `export_mapp_project.py`);
+  - testy: 30 (nowe — PDF ze skalą z wymiarów i bez wymiarów, strefy widowni z parkietem i strefa niewypukła).
+- **CRM, Mac, telefon** — bez zmian.
+
+### Wizualizator: katalog wizualizatora w CRM (u373)
+
+- **Baza** — migracja `20261212140000_equipment_visual_profiles.sql`: tabela `equipment_visual_profiles` (jeden wpis na sprzęt: rodzaj elementu w wizualizatorze, który wymiar z karty to szerokość / głębokość / wysokość, bryła i mocowanie urządzenia, typ z biblioteki Capture z trybem DMX, model Meyer Sound albo model zastępczy w MAPP 3D z elementem Groundstacked, ustawienie głośnika, notatka); odczyt — aktywni pracownicy, zmiany — administrator i `equipment_manage`, portal sprzedawców bez dostępu; wpisy dla 14 pozycji sprawdzonych w Capture i MAPP 3D (z historią karty).
+- **Wspólny moduł** `src/lib/CRM/equipment/visualProfile.ts` = `mobile/src/lib/equipmentVisualProfile.ts` (para w `check-shared-copies.mjs`): etykiety, odczyt wiersza, sprawdzenie formularza, opis do historii, wpis katalogu dla cad-service.
+- **CRM** — karta sprzętu → zakładka „Wizualizacja” (`tabs/VisualTab.tsx`): dodawanie, edycja, usuwanie wpisu z uprawnieniem do magazynu; zmiana w historii karty („Wizualizacja”).
+- **Serwer** (`src/lib/native/warehouse.ts`, `bridge/native/v1/warehouse`): wpis w karcie (`visual`, także w zbiorze `warehouse-details`), zapis i usunięcie `op=visual` z historią, cały katalog `GET op=visualCatalog` (format `mavinci-visual-catalog`); przed migracją karty działają bez wpisów.
+- **Mac** — zakładka „Wizualizacja” na karcie sprzętu (`EquipmentVisualTab.swift`, model w `WarehouseModels.swift`): podgląd, dodawanie, edycja, usuwanie; jak w CRM.
+- **Telefon** — zakładka „Wizualizacja” na karcie sprzętu (odczyt; `EquipmentDetailTabs.tsx`, `EquipmentDetailScreen.tsx`, `warehouseApi.ts`), etykieta w historii.
+- **`cad-service/`** — `catalog_from_visual` czyta katalog z CRM (`scene.py`); `examples/katalog_wizualizatora_testowy.json` z wpisów migracji; test: katalog z CRM = katalog sceny testowej (testy: 32).
+
+### Wizualizator: grona głośników i sale Hotelu Omega (u374)
+
+- **Baza** — migracja `20261212150000_equipment_visual_array_frame.sql`: w katalogu wizualizatora rama do gron w MAPP 3D (`mapp_array_frame`, tylko głośnik z modelem Meyer Sound); LINA dostaje ramę „MG-MINA forward” i poprawioną notatkę (tylko gdy wpis jest jak po migracji 20261212140000), z historią karty. Migracja `20261212160000_hotel_omega_room_dimensions.sql`: wymiary sal Hotelu Omega (Concordia z wysokością 4 m, Nautica 1–3, Sportina 1–2) — tylko pola, których jeszcze nie ma.
+- **Wspólny moduł** (`visualProfile.ts` = `equipmentVisualProfile.ts`): pole „Rama do gron”, sprawdzenie, opis w historii („grona: rama …”), `mapp.array_frame` w katalogu dla cad-service.
+- **CRM** — zakładka „Wizualizacja”: pole „Rama do gron” z podpowiedzią i wiersz „Grona w MAPP 3D”.
+- **Mac** — zakładka „Wizualizacja”: to samo pole i wiersz (`EquipmentVisualTab.swift`, `WarehouseModels.swift`).
+- **Telefon** — wiersz „Grona w MAPP 3D” w zakładce „Wizualizacja” (`EquipmentDetailTabs.tsx`).
+- **`cad-service/`** — grona (`arrays.py`): skrzynie z ramą w katalogu są w MAPP 3D jednym „Flown Loudspeaker System” z ramą i kątami (`FlownLSArray`, format z projektu zapisanego w MAPP 3D 1.26.1), także grono stojące na subie; wybór grono / osobno (`params["array"]`) i kąty (`params["splays"]`); skok LINA 0,22 m i rama 0,04 m zmierzone w MAPP 3D; scena testowa z gronami 4 × LINA; testy: 33.
+
+### Wizualizator: sale łączone (u375)
+
+- **`cad-service/`** — sale łączone (`rooms.py`): opis obiektu w samym rzucie DXF — części sal jako zamknięte obrysy na warstwie `CZESCI_SAL` z opisem „nazwa; wysokość”, każda ściana przesuwna na własnej warstwie `PODZIAL…` (które części rozdziela — z rysunku); albo JSON `mavinci-obiekt`. Wybór części (`venue_for`, `buduj --obiekt … --czesci …`, nowe polecenie `obiekt`): ściany przesuwne między wybranymi częściami otwarte, na granicy — ściany w Capture, GLB i MAPP 3D; powierzchnie predykcji MAPP 3D tylko w wybranych częściach, nazwane jak część (`venue.audience_names`); raport `sale_laczone`. Testy: 35.
+- **Hotel Omega** — rzut sal łączonych Nautica I–III + Concordia i opis części we wszystkich rzutach (pliki w Pobranych, `hotel-omega/`, poza repo); `docs/wizualizator.md` — „Sale łączone”, założenie, jak sale leżą względem siebie.
+- **CRM / Mac / telefon** — bez zmian: rzut DXF z opisem części dodaje się do sali jak dotąd („Przeciągnij rzuty i plany”); wybór części sal przyjdzie z edytorem na Macu (etap 3).
+
+### Wizualizator: model 3D sprzętu, rzuty obiektu i serwer wizualizatora (u376)
+
+- **Baza** — migracja `20261212170000_equipment_visual_models.sql`: prywatny magazyn `equipment-models` (odczyt — pracownicy CRM, zapis i usuwanie — administrator i „Magazyn — zarządzanie”, bez portalu sprzedawców) i pola modelu 3D we wpisie katalogu wizualizatora (ścieżki GLB, USDZ i podglądu, nazwa pliku od producenta, raport zamiany, data) — komplet albo nic.
+- **Wspólny moduł** (`visualProfile.ts` = `equipmentVisualProfile.ts`): typ `VisualModel`, raport, opis do karty (`visualModelFacts`) i historii, ścieżki plików, obsługiwane formaty, raport po obrocie.
+- **Serwer CRM** — `cadService.ts` (usługa `mavinci-cad` na tym samym serwerze, token `MAVINCI_CAD_TOKEN`); magazyn: wgranie modelu (`op=visualModel`, plik w treści żądania do 250 MB, przekazywany strumieniem), adresy plików (`GET op=visualModel`, `op=visualModelLinks`), obrót (`op=visualModelRotate`), usunięcie (`op=visualModelDelete`), model w karcie (`visualModel`); usunięcie wpisu katalogu usuwa pliki modelu; historia „Model 3D”.
+- **CRM** — „Wizualizacja” → „Model 3D” (`VisualModelSection.tsx`): przeciągnięcie albo wybór pliku, jednostka i oś pliku, podgląd, opis, ostrzeżenia, pobranie GLB/USDZ, „Obróć o 180°”, usunięcie; historia „Model 3D”.
+- **Mac** — to samo (`EquipmentVisualModelSection.swift`, modele w `WarehouseModels.swift`) i „Podgląd 3D” (USDZ w Quick Look).
+- **Telefon** — bez zmian w tym etapie: model 3D (podgląd, AR na iPhonie) dojdzie na końcu, gdy wersja na komputer będzie kompletna (decyzja z 2026-12-05). Wspólny moduł skopiowany.
+- **`cad-service/`** — `models.py` (zamiana modelu od producenta: GLB, USDZ, podgląd PNG, dopasowanie jednostki i osi do wymiarów z karty), `usdz.py` (zapis USDZ bez bibliotek USD), `server.py` (usługa HTTP z limitem czasu i pamięci na zadanie), polecenia `model` i `serwer`, `deploy/` (PM2, instalacja na serwerze przy `yarn deploy`).
+- **Rzuty obiektu** — migracja `20261212180000_location_plans.sql` (tabela `location_plans`, magazyn `location-plans`; odczyt — pracownicy CRM, zmiany — administrator i „Lokalizacje — zarządzanie”), wspólny moduł `src/lib/CRM/locations/locationPlans.ts` (dopasowanie części rzutu do sal po nazwie), serwer `locationPlans.ts` i `/bridge/native/v1/location-plans` (lista, wgranie, zmiana nazwy, usunięcie), CRM — sekcja „Rzuty obiektu” w lokalizacji (`LocationPlansSection.tsx`), Mac — ta sama sekcja (`Locations/LocationPlansSection.swift`); telefon — później.
+- **`cad-service/`** (cd.) — `plans.py` (rzut obiektu: części sal, ściany przesuwne, podgląd, DXF w metrach z DWG/PDF), `package.py` (paczka wizualizacji → Capture, MAPP 3D, GLB, rzut PNG), modele z karty sprzętu w scenie (`model_glb`), usługa: `POST /v1/rzut`, `POST /v1/pakiet`; testy: 48.

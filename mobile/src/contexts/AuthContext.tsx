@@ -4,6 +4,7 @@ import { Session } from '@supabase/supabase-js';
 import { removeSyncedCrmContactsFromDevice } from '../services/crmContactSync';
 import { useForegroundEffect } from '../hooks/useForegroundEffect';
 import { disableFilesProvider, ensureFilesProvider, reloadWidgets, signalFilesProvider } from '../lib/filesProvider';
+import { ensureWatchLink, unlinkWatch } from '../lib/watchLink';
 import { currentTestMode, isTestModeToken, loadTestMode, testModeSwitching } from '../lib/testMode';
 import { exitTestMode } from '../lib/testModeApi';
 
@@ -135,10 +136,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [employee?.id, userId]);
 
-  // Bez sesji (wylogowanie, także wymuszone) — sesja rozszerzenia unieważniona, lokalizacja usunięta.
+  // Bez sesji (wylogowanie, także wymuszone) — sesja rozszerzenia unieważniona, lokalizacja usunięta, zegarek odłączony.
   useEffect(() => {
-    if (sessionReady && !userId && !signingOut && !currentTestMode() && !testModeSwitching()) void disableFilesProvider();
+    if (sessionReady && !userId && !signingOut && !currentTestMode() && !testModeSwitching()) {
+      void disableFilesProvider();
+      void unlinkWatch();
+    }
   }, [sessionReady, userId, signingOut]);
+
+  // Mavinci na Apple Watch: zegarek z Mavinci dostaje klucz szybkiego wpisu tego konta (także gdy prosi o nowy).
+  // Tryb testowy — zegarek zostaje przy koncie administratora.
+  useForegroundEffect(() => {
+    if (!employee?.id || currentTestMode()) return;
+    void ensureWatchLink(employee);
+  }, [employee?.id]);
 
   useForegroundEffect((signal) => {
     if (!employee?.id) return;
@@ -269,6 +280,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await removeSyncedCrmContactsFromDevice();
       await disableFilesProvider();
+      await unlinkWatch();
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) throw error;
       setSession(null);

@@ -50,6 +50,7 @@ const PAIRS = [
   ['src/lib/CRM/events/eventPreparation.ts', 'mobile/src/lib/eventPreparation.ts'],
   ['src/lib/CRM/messages/mailSafety.ts', 'mobile/src/lib/mailSafety.ts'],
   ['src/lib/CRM/inquiries/inquiryChat.ts', 'mobile/src/lib/inquiryChat.ts'],
+  ['src/lib/CRM/equipment/visualProfile.ts', 'mobile/src/lib/equipmentVisualProfile.ts'],
 ];
 
 let failed = false;

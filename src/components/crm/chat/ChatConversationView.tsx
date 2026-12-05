@@ -709,6 +709,8 @@ export default function ChatConversationView({
     await saveReaction(messageId, null);
   };
 
+  // Reakcja przy wewnętrznej krawędzi dymka (u360, jak w aplikacji na telefon i na Macu): własna wiadomość — po lewej,
+  // cudza — po prawej. Po tej stronie jest pas na przycisk reakcji (`pl-9` / `pr-9`), więc odstęp 2rem = krawędź dymka.
   const renderReactions = (msg: ChatMessage, isMine: boolean) => {
     const reaction = msg.reactions as { emoji: string; user_id: string } | null;
     if (!reaction || !reaction.emoji) return null;
@@ -716,7 +718,7 @@ export default function ChatConversationView({
     return (
       <div
         className={`absolute bottom-0 z-30 flex translate-y-[15%] ${
-          isMine ? '-right-1' : '-left-1'
+          isMine ? 'left-8' : 'right-8'
         }`}
       >
         <div className="relative">
@@ -739,7 +741,7 @@ export default function ChatConversationView({
             <div
               onClick={(e) => e.stopPropagation()}
               className={`absolute -top-9 z-50 whitespace-nowrap rounded-lg border border-red-500/20 bg-[#1c1f33] px-3 py-1.5 text-xs text-red-400 shadow-2xl ${
-                isMine ? 'right-0' : 'left-0'
+                isMine ? 'left-0' : 'right-0'
               }`}
             >
               <button

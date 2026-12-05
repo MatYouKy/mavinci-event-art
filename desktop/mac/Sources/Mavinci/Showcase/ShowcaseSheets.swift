@@ -786,6 +786,11 @@ private enum ShowcasePickerDrag {
     let single: Bool
     let title: String
     let confirm: String?
+    /// Pominięte na liście (np. produkty z kartą w tym dziale) — pod listą „hiddenNote: nazwy”.
+    var hide: [String] = []
+    var hiddenNote = ""
+    /// Dopisek przy pozycji (np. „karta w: Wesela”).
+    var notes: [String: String] = [:]
     let onPick: ([ShowcaseListPick]) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.crmTheme) private var theme
@@ -796,16 +801,22 @@ private enum ShowcasePickerDrag {
     @State private var selected: [ShowcaseListPick] = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let visible = options.filter { !hide.contains($0.id) }
+        let hidden = options.filter { hide.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(title).font(.title3.weight(.semibold))
                 Spacer()
                 Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             TextField(realizations ? "Szukaj realizacji" : "Szukaj produktu w katalogu", text: $query).textFieldStyle(.roundedBorder)
-            List(options, id: \.id) { option in row(option) }
-                .overlay { if options.isEmpty { Text(problem ?? "Brak wyników.").font(.callout).foregroundStyle(.secondary) } }
+            List(visible, id: \.id) { option in row(option) }
+                .overlay { if visible.isEmpty { Text(problem ?? "Brak wyników.").font(.callout).foregroundStyle(.secondary) } }
             HStack {
+                if !hidden.isEmpty && !hiddenNote.isEmpty {
+                    Text("\(hiddenNote): \(hidden.map(\.title).joined(separator: ", "))")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
                 Spacer()
                 Button(confirm ?? (single ? "Wybierz" : "Dodaj (\(selected.count))")) {
                     let picked = selected
@@ -840,7 +851,8 @@ private enum ShowcasePickerDrag {
                     .clipShape(RoundedRectangle(cornerRadius: 5))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.title).lineLimit(1)
-                    Text(added ? "Już w karcie" : (subtitles[option.id] ?? "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(added ? "Już w karcie" : [subtitles[option.id], notes[option.id]].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent) }
@@ -1082,7 +1094,10 @@ private enum ShowcasePickerDrag {
         .padding(20)
         .frame(width: 560, height: 300)
         .sheet(isPresented: $productPicker) {
-            ShowcaseListPickerSheet(store: store, realizations: false, exclude: [], single: true, title: "Karta z produktu", confirm: "Utwórz kartę") { picked in
+            // Bez dubli w dziale: produkty z kartą w tym dziale są pominięte (nazwy pod listą), z kartą w innym dziale — dopisek.
+            let cards = store.productCards(in: section?.id)
+            ShowcaseListPickerSheet(store: store, realizations: false, exclude: [], single: true, title: "Karta z produktu", confirm: "Utwórz kartę",
+                                    hide: cards.inSection, hiddenNote: "Mają już kartę w dziale „\(section?.title ?? "")”", notes: cards.notes) { picked in
                 if let first = picked.first { create(first.id) }
             }
             .environment(\.crmTheme, theme)

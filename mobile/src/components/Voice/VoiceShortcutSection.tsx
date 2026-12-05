@@ -4,12 +4,23 @@ import * as Clipboard from 'expo-clipboard';
 import { Feather } from '@expo/vector-icons';
 import { borderRadius, colors, spacing, typography } from '../../theme';
 import { shortcutKeys, voicePost, type ShortcutKey, type ShortcutSetup } from '../../lib/voiceApi';
+import { useAuth } from '../../contexts/AuthContext';
+import { useForegroundEffect } from '../../hooks/useForegroundEffect';
+import { linkWatch, unlinkWatch, watchState, watchStatus, watchSupported, type WatchState } from '../../lib/watchLink';
 
 /*
- * Ustawienia → „Siri i Apple Watch” (u354, docs/voice-capture.md): osobisty klucz do skrótu „Zapisz w Mavinci” — szybki wpis
- * głosem (spotkanie, zadanie, zapytanie) przyciskiem czynności na zegarku albo frazą „Cześć Mavinci” na iPhonie. Klucz widać tylko raz, przy
- * tworzeniu (kopiuj do skrótu); w bazie jest jego skrót. Te same klucze w CRM (Ustawienia → Ogólne) i na Macu.
+ * Ustawienia → „Siri i Apple Watch” (u354, docs/voice-capture.md): aplikacja Mavinci na Apple Watch (u362 — łączy się sama,
+ * kluczem „Apple Watch”; tu stan zegarka, „Połącz zegarek” i „Odłącz zegarek”) oraz osobisty klucz do skrótu
+ * „Zapisz w Mavinci” — szybki wpis głosem (spotkanie, zadanie, zapytanie) przyciskiem czynności albo frazą „Cześć Mavinci”
+ * na iPhonie. Klucz widać tylko raz, przy tworzeniu (kopiuj do skrótu); w bazie jest jego skrót. Te same klucze w CRM
+ * (Ustawienia → Ogólne) i na Macu.
  */
+
+const WATCH_TEXT: Record<Exclude<WatchState, 'linked' | 'unlinked'>, string> = {
+  unsupported: 'Apple Watch łączy się tylko z iPhone’em.',
+  unpaired: 'Brak sparowanego Apple Watch.',
+  not_installed: 'Zainstaluj Mavinci na zegarku: aplikacja Watch na iPhonie → Mavinci → Instaluj. Potem wróć tutaj — zegarek połączy się sam.',
+};
 
 const date = (value: string | null) => (value ? new Date(value).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' }) : '');
 
@@ -20,6 +31,9 @@ export default function VoiceShortcutSection({ onNotify }: { onNotify: (text: st
   const [busy, setBusy] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
   const [error, setError] = useState('');
+  const { employee } = useAuth();
+  const [watch, setWatch] = useState<WatchState | null>(null);
+  const [watchBusy, setWatchBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -32,6 +46,43 @@ export default function VoiceShortcutSection({ onNotify }: { onNotify: (text: st
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
+
+  const loadWatch = useCallback(async () => {
+    if (!watchSupported) return;
+    setWatch(watchState(await watchStatus(), employee?.id));
+  }, [employee?.id]);
+  // Stan zegarka po powrocie do aplikacji (np. po instalacji Mavinci w aplikacji Watch).
+  useForegroundEffect(() => { void loadWatch(); }, [loadWatch]);
+
+  const connectWatch = async () => {
+    if (watchBusy || !employee) return;
+    setWatchBusy(true);
+    try {
+      await linkWatch(employee);
+      onNotify('Zegarek połączony.');
+      await load();
+    } catch (failure) {
+      onNotify(failure instanceof Error ? failure.message : 'Nie udało się połączyć zegarka.', true);
+    } finally {
+      setWatchBusy(false);
+      await loadWatch();
+    }
+  };
+
+  const disconnectWatch = () => Alert.alert('Odłączyć zegarek?', 'Mavinci na zegarku przestanie zapisywać wpisy, dopóki nie połączysz go ponownie.', [
+    { text: 'Anuluj', style: 'cancel' },
+    { text: 'Odłącz', style: 'destructive', onPress: async () => {
+      setWatchBusy(true);
+      try {
+        await unlinkWatch(employee?.id);
+        onNotify('Zegarek odłączony.');
+        await load();
+      } finally {
+        setWatchBusy(false);
+        await loadWatch();
+      }
+    } },
+  ]);
 
   const create = async () => {
     if (busy) return;
@@ -74,10 +125,45 @@ export default function VoiceShortcutSection({ onNotify }: { onNotify: (text: st
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Siri i Apple Watch</Text>
+      {Platform.OS === 'ios' ? (
+        <View style={[styles.card, styles.watchCard]}>
+          <View style={styles.keyRow}>
+            <Feather name="watch" size={18} color={colors.primary.gold} />
+            <Text style={[styles.text, styles.flex]}>Mavinci na Apple Watch</Text>
+            {watch === 'linked' ? <Feather name="check-circle" size={16} color={colors.primary.gold} /> : null}
+          </View>
+          {!watchSupported ? (
+            <Text style={styles.detail}>Aplikacja na zegarek wymaga nowej wersji Mavinci na iPhone’a (z App Store albo TestFlight).</Text>
+          ) : watch === null ? (
+            <ActivityIndicator color={colors.primary.gold} />
+          ) : watch === 'linked' ? (
+            <>
+              <Text style={styles.detail}>
+                Zegarek połączony. Na zegarku otwórz Mavinci: „Powiedz” albo Spotkanie, Zadanie, Zapytanie — dyktujesz jednym
+                zdaniem, CRM zapisuje wpis. Przewiń koronką w dół: najbliższe eventy (30 dni) i Twoje spotkania (14 dni).
+                Komplikację Mavinci dodasz na tarczy (przytrzymaj tarczę → Edytuj).
+              </Text>
+              <TouchableOpacity onPress={disconnectWatch} disabled={watchBusy}>
+                <Text style={styles.danger}>Odłącz zegarek</Text>
+              </TouchableOpacity>
+            </>
+          ) : watch === 'unlinked' ? (
+            <>
+              <Text style={styles.detail}>Mavinci jest na zegarku, ale nie jest połączone z Twoim kontem.</Text>
+              <TouchableOpacity style={styles.primary} onPress={() => void connectWatch()} disabled={watchBusy}>
+                {watchBusy ? <ActivityIndicator color={colors.background.primary} /> : <Feather name="link" size={16} color={colors.background.primary} />}
+                <Text style={styles.primaryText}>Połącz zegarek</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <Text style={styles.detail}>{WATCH_TEXT[watch]}</Text>
+          )}
+        </View>
+      ) : null}
       <View style={styles.card}>
         <Text style={styles.text}>
           Skrót „Zapisz w Mavinci”: naciskasz przycisk czynności na zegarku albo mówisz na iPhonie „Cześć Mavinci”, dyktujesz
-          spotkanie, zadanie albo zapytanie — CRM zapisze je i odczyta potwierdzenie.
+          spotkanie, zadanie albo zapytanie — CRM zapisze je i odczyta potwierdzenie. Skrót ustawiasz raz, z kluczem poniżej.
         </Text>
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {!keys && !error ? <ActivityIndicator color={colors.primary.gold} /> : null}
@@ -135,6 +221,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.secondary, padding: spacing.lg, borderRadius: borderRadius.md, borderWidth: 1,
     borderColor: colors.border.default, gap: spacing.md,
   },
+  watchCard: { marginBottom: spacing.md },
   flex: { flex: 1 },
   text: { fontSize: typography.fontSizes.sm, color: colors.text.primary, lineHeight: 20 },
   detail: { fontSize: typography.fontSizes.xs, color: colors.text.tertiary, lineHeight: 18 },

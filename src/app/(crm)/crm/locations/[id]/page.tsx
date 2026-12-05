@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { LocationTechnicalDetails } from '@/components/crm/locations/LocationTechnicalDetails';
 import { LocationRooms } from '@/components/crm/locations/LocationRooms';
 import { LocationOfferBackground } from '@/components/crm/locations/LocationOfferBackground';
+import { LocationPlansSection } from '@/components/crm/locations/LocationPlansSection';
 import { supabase } from '@/lib/supabase/browser';
 import { MapPin, ArrowLeft, Edit, ExternalLink, Building2, Mail, Phone, Globe } from 'lucide-react';
 
@@ -253,6 +254,7 @@ export default function LocationDetailsPage() {
         </div>
         <LocationOfferBackground locationId={locationId} onGalleryChange={() => setMaterialsVersion((version) => version + 1)} />
         <LocationRooms locationId={locationId} />
+        <LocationPlansSection locationId={locationId} />
         <LocationTechnicalDetails key={`technical:${materialsVersion}`} locationId={locationId} />
       </div>
     </div>

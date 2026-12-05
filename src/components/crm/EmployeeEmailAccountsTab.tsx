@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { Mail, Plus, Trash2, Eye, EyeOff, CreditCard as Edit, CheckSquare, Square, X, Save, Upload, Image as ImageIcon, Pencil } from 'lucide-react';
+import { Mail, Plus, Trash2, Eye, EyeOff, CreditCard as Edit, CheckSquare, Square, X, Save, Upload, Image as ImageIcon, Pencil, Copy } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { uploadImage } from '@/lib/storage';
 import { useRouter } from 'next/navigation';
@@ -9,6 +9,7 @@ import Image from 'next/image';
 import { useDialog } from '@/contexts/DialogContext';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
+import { buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 
 interface EmailAccount {
   id: string;
@@ -293,6 +294,47 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
       alert('Błąd podczas wgrywania zdjęcia: ' + (err?.message || JSON.stringify(err)));
     } finally {
       setUploadingThumb(false);
+    }
+  };
+
+  /**
+   * Schowek po pobraniu treści (Safari wymaga zapisu w geście kliknięcia — `ClipboardItem` z obietnicą); błąd z `reason`
+   * „empty” — brak treści do skopiowania.
+   */
+  const copyWhenReady = async (text: Promise<string>) => {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })]);
+    } else {
+      await navigator.clipboard.writeText(await text);
+    }
+  };
+
+  // Link do miniaturki (u358) — ten sam plik, który CRM dołącza do stopki wiadomości (np. do stopki w Thunderbirdzie).
+  const copyThumbLink = async () => {
+    if (!employee?.signature_thumb) return;
+    try {
+      await navigator.clipboard.writeText(employee.signature_thumb);
+      showSnackbar('Skopiowano link do zdjęcia ze stopki.', 'success');
+    } catch {
+      showSnackbar('Nie udało się skopiować linku.', 'error');
+    }
+  };
+
+  /**
+   * Stopka do Thunderbirda (u358): ten sam HTML co w wiadomościach z CRM, a logo i miniatura jako publiczne adresy —
+   * Thunderbird pobiera obrazy i dołącza je do wiadomości tak jak CRM.
+   */
+  const copyThunderbirdSignature = async (account: EmailAccount) => {
+    const html = buildCompanySignatureHtml({ employeeId, emailAccountId: account.id, imageLinks: true }).then((signature) => {
+      if (!signature.html.trim()) throw new Error('empty');
+      return signature.html;
+    });
+    try {
+      await copyWhenReady(html);
+      showSnackbar('Skopiowano stopkę. W Thunderbirdzie: Ustawienia kont → konto → „Tekst podpisu” → zaznacz „Użyj HTML” i wklej.', 'success');
+    } catch {
+      const empty = await html.then(() => false, (error: unknown) => error instanceof Error && error.message === 'empty');
+      showSnackbar(empty ? 'To konto nie ma stopki do skopiowania.' : 'Nie udało się skopiować stopki.', empty ? 'warning' : 'error');
     }
   };
 
@@ -714,13 +756,24 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
                         </>
                       )}
                       {employee?.signature_thumb && !pendingThumbFile && (
-                        <button
-                          onClick={removeSignatureThumb}
-                          className="flex items-center gap-2 text-xs text-red-400 hover:text-red-300"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          Usuń miniaturkę
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void copyThumbLink()}
+                            title={employee.signature_thumb}
+                            className="flex items-center gap-2 rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-3 py-1.5 text-xs text-[#e5e4e2] hover:bg-[#1c1f33]"
+                          >
+                            <Copy className="h-3 w-3" />
+                            Kopiuj link do zdjęcia
+                          </button>
+                          <button
+                            onClick={removeSignatureThumb}
+                            className="flex items-center gap-2 text-xs text-red-400 hover:text-red-300"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Usuń miniaturkę
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -766,7 +819,18 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
                     isPersonal={true}
                     isEditing={isEditing}
                     actions={
-                      isAdmin ? (
+                      <>
+                        {/* Stopka jak w wiadomościach z CRM — do wklejenia w Thunderbirdzie (u358). */}
+                        <button
+                          type="button"
+                          onClick={() => void copyThunderbirdSignature(account)}
+                          title="Ten sam HTML co stopka w wiadomościach z CRM — do wklejenia w Thunderbirdzie"
+                          className="flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/20 px-3 py-1.5 text-xs text-[#e5e4e2] hover:bg-[#1c1f33]"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          Stopka do Thunderbirda
+                        </button>
+                        {isAdmin ? (
                         <>
                           <button
                             type="button"
@@ -786,7 +850,8 @@ export default function EmployeeEmailAccountsTab({ employeeId, employeeEmail, is
                             Odłącz
                           </button>
                         </>
-                      ) : null
+                        ) : null}
+                      </>
                     }
                   />
                 ))}

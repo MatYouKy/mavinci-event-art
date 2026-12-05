@@ -524,7 +524,11 @@ export default function MessagesPageClient({
     isRead: boolean,
   ) => {
     setSelectedMessageId(messageId);
+    await markMessageRead(messageId, messageType, isRead);
+  };
 
+  /** Odczytana po wyświetleniu w podglądzie (także najnowsza wiadomość zwiniętego wątku). */
+  const markMessageRead = async (messageId: string, messageType: MessageType, isRead: boolean) => {
     if (!isRead && (messageType === 'contact_form' || messageType === 'received')) {
       // Natychmiastowy feedback. Błąd zewnętrznego IMAP nie powinien
       // przywracać wiadomości do stanu nieprzeczytanego w CRM.
@@ -879,9 +883,14 @@ export default function MessagesPageClient({
     });
   }, [allMessages, searchQuery, selectedAccount, filterType]);
 
+  // Zwinięty wątek (u359): kliknięcie wiadomości na górze wątku pokazuje w podglądzie najnowszą wiadomość wątku, jak Thunderbird;
+  // zaznaczony zostaje wiersz wątku. Ważne, dopóki zaznaczony jest ten wątek.
+  const [threadPreview, setThreadPreview] = useState<{ root: string; shown: string } | null>(null);
+  const shownMessageId = threadPreview && threadPreview.root === selectedMessageId ? threadPreview.shown : selectedMessageId;
   const selectedMessage = useMemo(
-    () => allMessages.find((message) => message.id === selectedMessageId) || null,
-    [allMessages, selectedMessageId],
+    () => allMessages.find((message) => message.id === shownMessageId)
+      || allMessages.find((message) => message.id === selectedMessageId) || null,
+    [allMessages, shownMessageId, selectedMessageId],
   );
 
   // Wątki jak w Thunderbirdzie (`src/lib/CRM/messages/mailThreads.ts`): wiadomość, która zaczęła rozmowę, a pod nią
@@ -908,6 +917,23 @@ export default function MessagesPageClient({
     if (open && thread.replies.some((reply) => reply.id === selectedMessageId)) {
       void handleMessageClick(thread.root.id, thread.root.type, thread.root.isRead);
     }
+    // Rozwinięcie wątku, którego najnowsza wiadomość jest w podglądzie — zaznaczenie przechodzi na nią.
+    if (!open && selectedMessageId === thread.root.id && shownMessageId && shownMessageId !== thread.root.id) {
+      setThreadPreview(null);
+      setSelectedMessageId(shownMessageId);
+    }
+  };
+  /** Wiersz listy: zwinięty wątek — podgląd najnowszej wiadomości wątku; pozostałe — ta wiadomość. */
+  const openMessageRow = (message: MessageListItem, thread?: MailThread<ListedMessage>) => {
+    if (thread && thread.replies.length > 0 && message.id === thread.root.id && !isThreadOpen(thread)) {
+      const latest = thread.latest;
+      setThreadPreview({ root: message.id, shown: latest.id });
+      setSelectedMessageId(message.id);
+      void markMessageRead(latest.id, latest.type, latest.isRead);
+      return;
+    }
+    setThreadPreview(null);
+    void handleMessageClick(message.id, message.type, message.isRead);
   };
 
   const formatDate = (date: string) => {
@@ -1039,14 +1065,10 @@ export default function MessagesPageClient({
         role="button"
         tabIndex={0}
         title="Kliknij, aby wyświetlić podgląd. Kliknij dwukrotnie, aby otworzyć w nowej karcie."
-        onClick={() =>
-          handleMessageClick(message.id, message.type, message.isRead)
-        }
+        onClick={() => openMessageRow(message, thread)}
         onDoubleClick={() => openMessageInNewWindow(message)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            handleMessageClick(message.id, message.type, message.isRead);
-          }
+          if (event.key === 'Enter') openMessageRow(message, thread);
         }}
         className={`cursor-default px-2.5 py-2 outline-none transition-colors hover:bg-[#d3bb73]/10 focus-visible:bg-[#d3bb73]/10 ${
           isSelected
@@ -1486,7 +1508,7 @@ export default function MessagesPageClient({
                 onQuickInquiry={handleQuickInquiry}
                 onCreateTask={canCreateTasks ? handleCreateTask : undefined}
                 onDelete={(message) => handleDelete(message.id, message.type, Boolean(message.isDeleted))}
-                canTrash={Boolean(allMessages.find((message) => message.id === selectedMessageId && canTrashMessage(message)))}
+                canTrash={Boolean(selectedMessage && canTrashMessage(selectedMessage))}
                 canSpam={Boolean(selectedMessage && canSpamMessage(selectedMessage))}
                 onSpam={(message) => spam.requestSpam(message)}
                 onNotSpam={(message) => { void spam.notSpam(message); }}

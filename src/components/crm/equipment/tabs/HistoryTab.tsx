@@ -38,6 +38,17 @@ const FIELD_LABELS: Record<string, string> = {
   thumbnail: 'Miniatura',
   requires_pre_check: 'Sprawdzenie stanu przed wydaniem',
   pre_check_instructions: 'Instrukcja sprawdzenia',
+  // Pola zapisywane przez kartę sprzętu (CRM, Mac) i audyt magazynu (u367).
+  warehouse_category_id: 'Kategoria',
+  brand: 'Marka',
+  weight_kg: 'Waga (kg)',
+  dimensions_cm: 'Wymiary (cm)',
+  power_specs: 'Specyfikacja prądowa',
+  user_manual_url: 'Instrukcja obsługi',
+  rental_price_per_day: 'Cena wynajmu za dzień',
+  // Katalog wizualizatora (zakładka „Wizualizacja”, u373).
+  visual_profile: 'Wizualizacja',
+  visual_model: 'Model 3D',
 };
 
 const CHANGE_TYPE_CONFIG = {

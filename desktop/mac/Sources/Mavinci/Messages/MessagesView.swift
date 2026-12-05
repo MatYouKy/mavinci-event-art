@@ -196,7 +196,7 @@ enum MessageAddresses {
                         PersistentSplitView(id: "messages", panes: [
                             .init(view: pane(MailboxList(store: store, info: info, actions: actions)), min: 210, ideal: 250, max: 420),
                             .init(view: pane(MessageListPane(store: store, actions: actions)), min: 320, ideal: 430, max: 760),
-                            .init(view: pane(MessagePreviewPane(store: store, key: store.selectedKey, actions: actions)), min: 380, ideal: 600),
+                            .init(view: pane(MessagePreviewPane(store: store, key: store.previewKey, actions: actions)), min: 380, ideal: 600),
                         ])
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if let error = store.infoError {
@@ -367,6 +367,16 @@ enum MessageAddresses {
         threadOpen[thread.id] = !open
         // Zwinięcie wątku z zaznaczoną odpowiedzią zaznacza wiadomość na górze wątku (jak Thunderbird).
         if open, thread.replies.contains(where: { $0.key == store.selectedKey }) { store.select(thread.root.key) }
+        // Rozwinięcie wątku z najnowszą wiadomością w podglądzie — zaznaczenie przechodzi na nią.
+        if !open, store.selectedKey == thread.root.key, let shown = store.previewKey, shown != thread.root.key { store.select(shown) }
+    }
+    /// Kliknięcie wiersza: wiadomość na górze zwiniętego wątku — podgląd najnowszej wiadomości wątku (u359, jak Thunderbird).
+    private func choose(_ key: String?, _ threads: [MailThread]) {
+        if let key, let thread = threads.first(where: { $0.root.key == key && !$0.replies.isEmpty }), !isOpen(thread) {
+            store.selectThread(key, showing: thread.latest.key)
+        } else {
+            store.select(key)
+        }
     }
     private func rows(_ threads: [MailThread]) -> [Row] {
         threads.flatMap { thread -> [Row] in
@@ -407,8 +417,9 @@ enum MessageAddresses {
             } else if visible.isEmpty {
                 ContentUnavailableView("Brak wiadomości", systemImage: "tray").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(selection: Binding(get: { store.selectedKey }, set: { store.select($0) })) {
-                    ForEach(rows(store.visibleThreads)) { row in
+                let threads = store.visibleThreads
+                List(selection: Binding(get: { store.selectedKey }, set: { choose($0, threads) })) {
+                    ForEach(rows(threads)) { row in
                         let message = row.message
                         Group {
                             switch row {

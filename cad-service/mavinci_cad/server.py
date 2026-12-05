@@ -1,0 +1,272 @@
+"""Usługa HTTP wizualizatora — działa na serwerze obok CRM (tylko 127.0.0.1, wywołuje ją CRM).
+
+    MAVINCI_CAD_TOKEN=… python -m mavinci_cad serwer --port 8765
+
+* ``GET /v1/zdrowie`` — czy usługa działa;
+* ``POST /v1/rzut`` — rzut obiektu (DXF, DWG, wektorowy PDF; parametr ``jednostki``): podsumowanie, części sal
+  (``CZESCI_SAL``), ściany przesuwne, podgląd PNG, DXF w metrach (gdy plik był DWG albo PDF);
+* ``POST /v1/pakiet`` — paczka wizualizacji (ZIP: ``scena.json``, rzut, ``modele/*.glb``): MVR dla Capture, projekt
+  MAPP 3D z tabelą głośników, GLB dla przeglądarki, rzut PNG (``package.py``);
+* ``POST /v1/model`` — model 3D sprzętu: treść żądania to plik (GLB, OBJ, STL, ZIP …; z ``Content-Length``
+  albo strumieniem ``Transfer-Encoding: chunked``), nazwa pliku w nagłówku ``X-Filename`` (URL-encoded), parametry
+  w adresie: ``w``, ``d``, ``h`` (wymiary z karty, m), ``jednostka``, ``os``, ``obrot``. Odpowiedź: raport i pliki
+  (GLB, USDZ, podgląd PNG) w base64.
+
+Plik trafia od razu na dysk (bez trzymania w pamięci) i jest przetwarzany w osobnym procesie z limitem czasu
+i pamięci — plik od producenta może być uszkodzony albo bardzo duży, a usługa ma działać dalej. Jedno zadanie
+naraz (kolejne czeka). Dostęp tylko z nagłówkiem ``Authorization: Bearer <MAVINCI_CAD_TOKEN>``.
+"""
+
+from __future__ import annotations
+
+import base64
+import hmac
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from .models import MODEL_FORMATS
+
+VERSION = 1
+MAX_UPLOAD = 250 * 1024 * 1024
+CHUNK = 1024 * 1024
+JOB_TIMEOUT_S = 300
+JOB_MEMORY = 3 * 1024 * 1024 * 1024
+PARALLEL_JOBS = 1
+QUEUE_WAIT_S = 300
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _limits() -> None:  # pragma: no cover - wykonywane w procesie potomnym
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_AS, (JOB_MEMORY, JOB_MEMORY))
+    resource.setrlimit(resource.RLIMIT_CPU, (JOB_TIMEOUT_S, JOB_TIMEOUT_S + 5))
+
+
+def _number(query: dict, key: str) -> float | None:
+    value = (query.get(key) or [""])[0].strip().replace(",", ".")
+    if not value:
+        return None
+    number = float(value)
+    if not (0 < number < 1000) and key != "obrot":
+        raise ValueError(f"Parametr {key}: poza zakresem.")
+    return number
+
+
+class UploadTooLarge(ValueError):
+    pass
+
+
+PLAN_FORMATS = {".dxf", ".dwg", ".pdf"}
+# Zadania: adres → (polecenie CLI, dozwolone rozszerzenia, opis do komunikatów)
+JOBS = {
+    "/v1/model": ("model", MODEL_FORMATS | {".zip"}, "modelu"),
+    "/v1/rzut": ("rzut", PLAN_FORMATS, "rzutu"),
+    "/v1/pakiet": ("pakiet", {".zip"}, "wizualizacji"),
+}
+
+
+def check_name(filename: str, allowed: set[str]) -> str:
+    ext = Path(filename).suffix.lower()
+    if ext not in allowed:
+        raise ValueError(f"Nieobsługiwany format {ext or '(brak)'}. Obsługiwane: " + ", ".join(sorted(allowed)) + ".")
+    return ext
+
+
+def check_model_name(filename: str) -> str:
+    return check_name(filename, MODEL_FORMATS | {".zip"})
+
+
+def _job_args(command: str, query: dict) -> list[str]:
+    if command == "model":
+        dims = [_number(query, k) for k in ("w", "d", "h")]
+        unit = (query.get("jednostka") or [""])[0].strip() or None
+        up = (query.get("os") or [""])[0].strip().upper() or None
+        if up is not None and up not in ("X", "Y", "Z"):
+            raise ValueError("Parametr os: X, Y albo Z.")
+        if unit is not None and unit not in ("m", "cm", "mm", "in", "ft"):
+            raise ValueError("Parametr jednostka: m, cm, mm, in albo ft.")
+        args = ["--obrot", str(_number(query, "obrot") or 0.0)]
+        if all(v is not None for v in dims):
+            args += ["--wymiary", ",".join(str(v) for v in dims)]
+        if unit:
+            args += ["--jednostka", unit]
+        if up:
+            args += ["--os", up]
+        return args
+    if command == "rzut":
+        units = (query.get("jednostki") or [""])[0].strip() or None
+        if units is not None and units not in ("mm", "cm", "dm", "m", "in", "ft"):
+            raise ValueError("Parametr jednostki: mm, cm, dm, m, in albo ft.")
+        return ["--jednostki", units] if units else []
+    return []
+
+
+def run_job(path: str, source: Path | bytes, filename: str, query: dict) -> dict:
+    """Zadanie w procesie potomnym (``python -m mavinci_cad <polecenie>``); ``source`` — plik na dysku (albo bajty).
+    Zwraca raport polecenia i pliki wyniku w base64."""
+    command, allowed, what = JOBS[path]
+    ext = check_name(filename, allowed)
+    extra = _job_args(command, query)
+    with tempfile.TemporaryDirectory(prefix="mavinci-cad-job-") as tmp:
+        src = Path(tmp) / f"zrodlo{ext}"
+        if isinstance(source, bytes):
+            src.write_bytes(source)
+        else:
+            os.replace(source, src)
+        out = Path(tmp) / "wynik"
+        name = {"model": "model", "rzut": "rzut", "pakiet": "wizualizacja"}[command]
+        cmd = [sys.executable, "-m", "mavinci_cad", command, str(src), "--wyjscie", str(out), "--nazwa", name, *extra]
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "MPLBACKEND": "Agg", "MPLCONFIGDIR": tmp,
+               "HOME": tmp, "LANG": "C.UTF-8"}
+        if os.environ.get("MAVINCI_DWG2DXF"):
+            env["MAVINCI_DWG2DXF"] = os.environ["MAVINCI_DWG2DXF"]
+        try:
+            proc = subprocess.run(cmd, cwd=PACKAGE_ROOT, env=env, capture_output=True, timeout=JOB_TIMEOUT_S,
+                                  preexec_fn=_limits if os.name == "posix" else None, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(f"Przetwarzanie {what} trwało za długo — uprość plik.") from exc
+        if proc.returncode != 0:
+            message = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+            text = next((line[len("Błąd: "):] for line in reversed(message) if line.startswith("Błąd: ")), None)
+            raise ValueError(text or f"Nie udało się przetworzyć {what} (za mało pamięci albo uszkodzony plik).")
+        report = json.loads(proc.stdout.decode("utf-8"))
+        report["zrodlo"] = Path(filename).name
+        files = {key: base64.b64encode((out / file).read_bytes()).decode("ascii")
+                 for key, file in report["pliki"].items()}
+    return {"raport": report, "pliki": files}
+
+
+def run_model_job(source: Path | bytes, filename: str, query: dict) -> dict:
+    return run_job("/v1/model", source, filename, query)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "MavinciCAD/1"
+    token: str | None = None
+    jobs = threading.BoundedSemaphore(PARALLEL_JOBS)
+
+    def log_message(self, fmt, *args):  # bez treści żądań w logach — tylko metoda, ścieżka i kod
+        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def _send(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorized(self) -> bool:
+        if self.token is None:
+            return True
+        given = self.headers.get("Authorization", "")
+        return hmac.compare_digest(given.encode(), f"Bearer {self.token}".encode())
+
+    def do_GET(self):  # noqa: N802 - nazwa z BaseHTTPRequestHandler
+        if urlparse(self.path).path == "/v1/zdrowie":
+            return self._send(200, {"ok": True, "wersja": VERSION})
+        return self._send(404, {"blad": "Nie ma takiego adresu."})
+
+    def _receive(self, target: Path) -> int:
+        """Treść żądania prosto do pliku (``Content-Length`` albo ``chunked``), z limitem rozmiaru."""
+        total = 0
+        with open(target, "wb") as out:
+            if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+                while True:
+                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if size == 0:
+                        while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                            pass
+                        break
+                    total += size
+                    if total > MAX_UPLOAD:
+                        raise UploadTooLarge()
+                    remaining = size
+                    while remaining:
+                        part = self.rfile.read(min(CHUNK, remaining))
+                        if not part:
+                            raise ValueError("Przerwane przesyłanie pliku.")
+                        out.write(part)
+                        remaining -= len(part)
+                    self.rfile.readline()  # CRLF po kawałku
+                return total
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if length > MAX_UPLOAD:
+                raise UploadTooLarge()
+            while total < length:
+                part = self.rfile.read(min(CHUNK, length - total))
+                if not part:
+                    raise ValueError("Przerwane przesyłanie pliku.")
+                out.write(part)
+                total += len(part)
+        return total
+
+    def do_POST(self):  # noqa: N802
+        url = urlparse(self.path)
+        if url.path not in JOBS:
+            return self._send(404, {"blad": "Nie ma takiego adresu."})
+        if not self._authorized():
+            return self._send(401, {"blad": "Brak dostępu."})
+        filename = unquote(self.headers.get("X-Filename", "")).strip()
+        filename = re.sub(r"[\\/\x00-\x1f]", "_", filename)[-200:] or "plik"
+        try:
+            check_name(filename, JOBS[url.path][1])
+        except ValueError as exc:
+            self.close_connection = True
+            return self._send(400, {"blad": str(exc)})
+        with tempfile.TemporaryDirectory(prefix="mavinci-cad-upload-") as tmp:
+            upload = Path(tmp) / "plik"
+            try:
+                size = self._receive(upload)
+            except UploadTooLarge:
+                self.close_connection = True
+                return self._send(413, {"blad": f"Plik jest za duży (limit {MAX_UPLOAD // (1024 * 1024)} MB)."})
+            except ValueError as exc:
+                self.close_connection = True
+                return self._send(400, {"blad": str(exc)})
+            if size <= 0:
+                return self._send(400, {"blad": "Brak pliku."})
+            if not self.jobs.acquire(timeout=QUEUE_WAIT_S):
+                return self._send(503, {"blad": "Wizualizator jest zajęty — spróbuj za chwilę."})
+            try:
+                result = run_job(url.path, upload, filename, parse_qs(url.query))
+            except ValueError as exc:
+                return self._send(400, {"blad": str(exc)})
+            except TimeoutError as exc:
+                return self._send(504, {"blad": str(exc)})
+            finally:
+                self.jobs.release()
+        return self._send(200, result)
+
+
+def make_server(host: str, port: int, token: str | None) -> ThreadingHTTPServer:
+    handler = type("MavinciHandler", (Handler,), {"token": token})
+    server = ThreadingHTTPServer((host, port), handler)
+    server.daemon_threads = True
+    return server
+
+
+def serve(host: str, port: int, *, require_token: bool = True) -> None:
+    token = os.environ.get("MAVINCI_CAD_TOKEN") or None
+    if require_token and not token:
+        raise ValueError("Brak MAVINCI_CAD_TOKEN — usługa wymaga tokenu (lokalnie: --bez-tokenu).")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        sys.stderr.write("Uwaga: usługa nasłuchuje poza localhost.\n")
+    server = make_server(host, port, token)
+    sys.stderr.write(f"Wizualizator: http://{host}:{port}/v1/zdrowie\n")
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()

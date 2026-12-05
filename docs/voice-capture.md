@@ -5,6 +5,9 @@ zdaniem potwierdzenia. Szczegóły można dopisać później.
 
 ## Gdzie
 
+- **Aplikacja Mavinci na Apple Watch** (u362, watchOS 10+): ikona Mavinci na zegarku i komplikacja z sygnetem na tarczy;
+  „Powiedz” albo Spotkanie / Zadanie / Zapytanie → dyktowanie → zapis; niżej (koronka) najbliższe eventy i Twoje spotkania
+  (u365). Łączy się sama z kontem zalogowanym w aplikacji na iPhonie (szczegóły niżej).
 - **Apple Watch i iPhone — skrót „Zapisz w Mavinci”**: przycisk czynności na zegarku (Ultra), komplikacja Skróty na
   tarczy, na iPhonie fraza **„Cześć Mavinci”** (Skróty głosowe) albo przycisk czynności iPhone'a. Skrót wysyła tekst do
   `POST /bridge/public/voice` z osobistym kluczem (`Authorization: Bearer mvk_…`).
@@ -34,7 +37,13 @@ zdaniem potwierdzenia. Szczegóły można dopisać później.
    - **spotkanie** — organizator i rozpoznane kontakty, przypomnienia jak w nowym spotkaniu (24 h, 2 h, 30 min), notatka
      z transkrypcją i tym, co do uzupełnienia; wymaga dostępu do kalendarza;
    - **zadanie** — prywatne zadanie w „Moje zadania”, przypisane do Ciebie, termin (dzień albo dzień i godzina), opis
-     z transkrypcją i powiązaniem (kontakt, zapytanie z ostatniej rozmowy);
+     z transkrypcją i powiązaniem (kontakt, zapytanie z ostatniej rozmowy). **Osoby w zadaniu** (u359): „dodaj do zadania
+     Mariusza Jeglińskiego”, „przypisz Mariusza”, „dla Mariusza” — AI zna imiona aktywnych pracowników, serwer dopasowuje
+     osobę jednoznacznie (imię i nazwisko, odmiana, samo imię albo pseudonim, gdy pasuje jedna osoba). Zadanie z innymi
+     osobami jest zadaniem firmowym (jak w „Zadaniach” w CRM; Ty jako właściciel i przypisany), wymaga prawa tworzenia
+     zadań (administrator, „Zadania — tworzenie” albo „Zadania — zarządzanie”). Osoba nieznaleziona albo niejednoznaczna —
+     zadanie zapisuje się bez niej, a odpowiedź i opis mówią, kogo dodać w aplikacji. Powiadomienie w CRM — zawsze; push
+     na telefon — przy wpisie z aplikacji (skrót Siri nie ma sesji potrzebnej do pushu);
    - **zapytanie** — jak „Zapisz zapytanie” w CRM: etap „Nowe”, źródło (domyślnie telefon), klient, termin, miejsce, liczba
      gości, zakres, budżet; wymaga klienta (osoba, firma albo numer) i uprawnień do dodawania zapytań.
 4. Dziennik `voice_capture_requests` (transkrypcja, rozpoznanie, wynik) — 90 dni. Limity: 30 wpisów na godzinę na osobę,
@@ -71,9 +80,53 @@ Odpowiedź serwera: `status` (`created`, `needs_choice`, `failed`), `kind`, `spe
   Treść wpisu i tak jest po polsku: dyktuje ją czynność „Podyktuj tekst” (język: polski), nie Siri.
 - Aplikacja Mavinci nie może nasłuchiwać frazy w tle — iOS na to nie pozwala.
 
+## Aplikacja Mavinci na Apple Watch (u362)
+
+- **Na zegarku** (`mobile/watch/MavinciWatch`, SwiftUI): nagłówek MAVINCI, przycisk „Powiedz” (rodzaj rozpozna serwer) i trzy
+  przyciski — Spotkanie, Zadanie, Zapytanie (dopisują to słowo na początku wypowiedzi). Każdy otwiera systemowe pole tekstu
+  z dyktowaniem; po zatwierdzeniu „Zapisuję…”, potem zdanie potwierdzenia z wibracją albo wybór terminu (jak w skrócie).
+  Zapis: `POST /bridge/public/voice` z kluczem i nagłówkiem `x-mavinci-client: watch` — w opisie wpisu „Dodano głosem
+  (Apple Watch)”, w dzienniku źródło `shortcut` z `parsed.via = 'watch'` (bez migracji).
+- **Eventy i spotkania** (u365, `AgendaViews.swift`, `WatchAgenda.swift`, `WatchSession.swift`): strony pod „Zapisz”
+  (koronka albo przesunięcie w pionie) — „Eventy”: trwające i na 30 dni, „Spotkania”: Twoje (autor albo uczestnik) na
+  14 dni; pogrupowane według dnia („Trwa”, „Dziś”, „Jutro”, „środa, 26.11”), dotknięcie — szczegóły (termin, miejsce,
+  klient, kategoria, etap; przy spotkaniu — organizator, uczestnicy, odpowiedź). Dane jak widżety Mavinci
+  (`/bridge/native/v1/widgets?op=events|meetings`) z osobną sesją zegarka (`/bridge/native/v1/device-session`, jak
+  rozszerzenie Plików) — uprawnienia jak w CRM. Zegarek odświeża sesję sam; ten sam kontekst dostarczony ponownie nie
+  nadpisuje odświeżonej sesji (`linkId`). Ostatnia lista zostaje na zegarku — bez internetu „Bez połączenia · dane z …”.
+  Sesja unieważniona — zegarek prosi iPhone'a o nowe połączenie; odłączenie — sesja wylogowana.
+- **Komplikacja** (`mobile/watch/MavinciWatchWidgets`, WidgetKit): okrągła, narożna, prostokątna (też w Smart Stacku)
+  i w linii — sygnet Mavinci (symbol z Findera na Macu), dotknięcie otwiera aplikację. Na tarczy: przytrzymaj tarczę →
+  Edytuj → Komplikacje → Mavinci.
+- **Połączenie z kontem**: zegarek się nie loguje. Zalogowana aplikacja na iPhonie (`src/lib/watchLink.ts`, przy każdym
+  otwarciu) — gdy Mavinci jest na zegarku, a zegarek nie ma klucza tego konta albo prosi o nowy — tworzy klucz
+  „Apple Watch” (widoczny na liście kluczy w CRM, na Macu i w telefonie), wyłącza poprzednie klucze zegarka i przekazuje
+  nowy przez WatchConnectivity (`modules/mavinci-watch`, kontekst aplikacji — dostarczany także po instalacji aplikacji
+  na zegarku). Zegarek trzyma klucz w pęku kluczy. Klucz odrzucony przez serwer (401) — zegarek go usuwa i prosi
+  iPhone'a o nowy (`transferUserInfo`). Ustawienia telefonu → „Siri i Apple Watch”: stan zegarka, „Połącz zegarek”,
+  „Odłącz zegarek” (wyłącza klucz i łączenie samo do ponownego „Połącz zegarek”). Wylogowanie na iPhonie wyłącza klucz
+  i odłącza zegarek; po zalogowaniu zegarek połączy się sam. Tryb testowy — bez zmian na zegarku.
+- **Instalacja**: aplikacja na zegarek jest częścią aplikacji Mavinci na iPhone'a (nowa wersja — EAS Build, aktualizacja
+  OTA jej nie doda). Z „Automatyczną instalacją aplikacji” (aplikacja Watch na iPhonie → Ogólne) pojawia się na zegarku
+  sama; inaczej: aplikacja Watch → Mavinci → Instaluj.
+- **Budowanie**: `mobile/plugins/withMavinciWatch.js` — cele `MavinciWatch` (watchOS 10, `com.mavinci.crm.watchkitapp`,
+  osadzony w „Embed Watch Content”) i `MavinciWatchWidgets` (`com.mavinci.crm.watchkitapp.widgets`), ikona — ikona
+  aplikacji zmniejszona do koła tarczy, krój MBF Atom, wersja i numer kompilacji z Info.plist aplikacji na iPhone'a
+  (faza skryptu), profile EAS (`appExtensions`). W App Store Connect przed wysłaniem do recenzji potrzebne są zrzuty ekranu
+  z zegarka (TestFlight — bez nich).
+- Przycisk czynności (Ultra) i fraza „Cześć Mavinci” na iPhonie — skrót „Zapisz w Mavinci” (niżej).
+
 ## Przykłady
 
 - „Spotkanie w środę 16.12 od 12 do 13 w hotelu Omega z Janem Kowalskim”
 - „Zadanie: wysłać ofertę do Hotelu Omega do piątku”
 - „Zapytanie od Jana Kowalskiego z Hotelu Omega: konferencja 14 maja, 120 osób, nagłośnienie i ekran LED”
 - „Zadanie z ostatnim numerem: oddzwonić jutro o 10”
+- „Zadanie: przygotować sprzęt na piątek, dodaj do zadania Mariusza Jeglińskiego”
+
+## Poprawki
+
+- u365: eventy i spotkania na zegarku (osobna sesja zegarka).
+- u362: aplikacja Mavinci na Apple Watch i komplikacja (wcześniej zegarek miał tylko skrót do zbudowania ręcznie).
+- u359: zadania głosem nie zapisywały się (`priority` w `tasks` ma typ `task_priority`) — migracja
+  `20261212120000_voice_task_assignees.sql`; tamże osoby w zadaniu i odporne na puste role sprawdzenie uprawnień zapytania.

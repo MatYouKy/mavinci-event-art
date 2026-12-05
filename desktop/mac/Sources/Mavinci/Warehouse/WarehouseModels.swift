@@ -153,6 +153,60 @@ struct EquipmentHistoryEntry: Codable, Hashable, Identifiable {
     var at: String?
     var author: String
 }
+/// Katalog wizualizatora (`equipment_visual_profiles`): który wymiar z karty (`width`, `length`, `height`) to szerokość, głębokość
+/// i wysokość w wizualizatorze.
+struct EquipmentVisualAxes: Codable, Hashable {
+    var width: String
+    var depth: String
+    var height: String
+}
+/// Wpis katalogu wizualizatora (zakładka „Wizualizacja”) — jak `EquipmentVisualRecord` w `visualProfile.ts`.
+struct EquipmentVisualProfile: Codable, Hashable {
+    var kind: String
+    var axes: EquipmentVisualAxes
+    var fixtureType: String?
+    var fixtureMount: String?
+    var captureManufacturer: String
+    var captureName: String
+    var captureMode: String
+    var captureChannels: Int?
+    var mappModel: String
+    var mappProxy: String
+    var mappGroundstack: String
+    /// Rama do gron w MAPP 3D (np. „MG-MINA forward”); brak w kopii karty sprzed u374.
+    var mappArrayFrame: String? = nil
+    var speakerStack: String?
+    var notes: String
+    var updatedAt: String?
+    var updatedBy: String
+}
+/// Model 3D sprzętu — jak `VisualModel` w `visualProfile.ts`: pliki w magazynie `equipment-models` i raport zamiany.
+struct EquipmentVisualModelSize: Codable, Hashable {
+    var w: Double
+    var d: Double
+    var h: Double
+}
+struct EquipmentVisualModelReport: Codable, Hashable {
+    var format: String
+    var triangles: Int
+    var textures: Int
+    /// Jednostka i oś pionowa pliku od producenta, obrót wokół pionu.
+    var unit: String
+    var upAxis: String
+    var rotationDeg: Double
+    var size: EquipmentVisualModelSize?
+    var cardSize: EquipmentVisualModelSize?
+    var differencePct: Double?
+    var warnings: [String]
+}
+struct EquipmentVisualModel: Codable, Hashable {
+    var glbPath: String
+    var usdzPath: String
+    var previewPath: String
+    var sourceName: String
+    var updatedAt: String?
+    var report: EquipmentVisualModelReport
+}
 struct EquipmentDetail: Codable, Hashable {
     var id: String
     var name: String
@@ -189,6 +243,10 @@ struct EquipmentDetail: Codable, Hashable {
     var images: [EquipmentImage]
     var files: [EquipmentFile]
     var history: [EquipmentHistoryEntry]
+    /// Wpis katalogu wizualizatora; `nil` — sprzęt nie jest w katalogu (albo karta z kopii sprzed u373).
+    var visual: EquipmentVisualProfile? = nil
+    /// Model 3D z katalogu wizualizatora; `nil` — bez modelu (albo karta z kopii sprzed u376).
+    var visualModel: EquipmentVisualModel? = nil
 
     var availableUnits: Int { units.filter { $0.status == "available" }.count }
     /// Ilość bez numerów sztuk: przewód (specyfikacja kabla) albo kategoria z flagą „simple_quantity”.
@@ -425,20 +483,20 @@ struct UnitEvent: Codable, Hashable, Identifiable {
 }
 
 enum EquipmentCardTab: String, CaseIterable, Identifiable {
-    case details, technical, purchase, components, units, gallery, files, history
+    case details, technical, purchase, components, units, gallery, files, visual, history
     var id: String { rawValue }
     var label: String {
         switch self {
         case .details: return "Podstawowe"; case .technical: return "Parametry techniczne"; case .purchase: return "Informacje zakupowe"
         case .components: return "Skład zestawu"; case .units: return "Jednostki"; case .gallery: return "Galeria"
-        case .files: return "Pliki"; case .history: return "Historia"
+        case .files: return "Pliki"; case .visual: return "Wizualizacja"; case .history: return "Historia"
         }
     }
     var symbol: String {
         switch self {
         case .details: return "info.circle"; case .technical: return "wrench.and.screwdriver"; case .purchase: return "banknote"
         case .components: return "square.stack.3d.up"; case .units: return "shippingbox"; case .gallery: return "photo.on.rectangle"
-        case .files: return "doc"; case .history: return "clock.arrow.circlepath"
+        case .files: return "doc"; case .visual: return "cube.transparent"; case .history: return "clock.arrow.circlepath"
         }
     }
 }
@@ -474,9 +532,11 @@ enum WarehouseLabels {
     /// Nazwy pól w historii zmian.
     static func field(_ name: String) -> String {
         ["name": "Nazwa", "warehouse_category_id": "Kategoria", "brand": "Marka", "model": "Model", "description": "Opis",
-         "weight_kg": "Waga (kg)", "purchase_date": "Data zakupu", "purchase_price": "Cena zakupu", "rental_price_per_day": "Cena wynajmu za dzień",
+         "weight_kg": "Waga (kg)", "dimensions_cm": "Wymiary (cm)", "user_manual_url": "Instrukcja obsługi",
+         "purchase_date": "Data zakupu", "purchase_price": "Cena zakupu", "rental_price_per_day": "Cena wynajmu za dzień",
          "serial_number": "Numer seryjny", "power_specs": "Specyfikacja prądowa", "requires_pre_check": "Sprawdzenie przed wydaniem",
-         "pre_check_instructions": "Instrukcja sprawdzenia"][name] ?? name
+         "pre_check_instructions": "Instrukcja sprawdzenia", "visual_profile": "Wizualizacja",
+         "visual_model": "Model 3D"][name] ?? name
     }
     /// Typ powiązania (`compatibility_type`): etykieta na liście i w formularzu, kolor plakietki.
     static let compatibilityTypes: [InquiryOption] = [

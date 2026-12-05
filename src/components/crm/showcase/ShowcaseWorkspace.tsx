@@ -9,7 +9,7 @@ import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
 import {
-  SHOWCASE_ICONS, SHOWCASE_LIMITS, showcaseLayoutHide, showcaseLayoutOf, showcaseLayoutReorder, showcaseMediaKey, showcaseVisibleForMe,
+  SHOWCASE_ICONS, SHOWCASE_LIMITS, showcaseLayoutHide, showcaseLayoutOf, showcaseLayoutReorder, showcaseMediaKey, showcaseProductCards, showcaseVisibleForMe,
   type ShowcaseHome, type ShowcaseIcon, type ShowcaseItemDetail, type ShowcaseItemSummary, type ShowcaseMedia, type ShowcaseSectionView, type ShowcaseUrls,
 } from '@/lib/showcase/showcaseShared';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
@@ -341,6 +341,8 @@ export default function ShowcaseWorkspace() {
     return <main className="text-[#e5e4e2]"><div className={`${cardClass} p-6 text-sm text-[#e5e4e2]/70`}>{error}</div></main>;
   }
   const urls = { ...(home?.urls || {}), ...extraUrls };
+  // „Karta z produktu” bez dubli w dziale: produkty z kartą w tym dziale są pominięte (nazwy pod listą), z kartą w innym — dopisek.
+  const productCards = showcaseProductCards(home, selected?.id || null);
   // Otwarta karta: działy zwijają się do paska ikon, żeby edytor miał pełną szerokość (MacBook Air 13″ / Pro 16″ z menu CRM).
   const rail = Boolean(manage && openId && home);
   const railOnly = rail ? 'lg:hidden' : '';
@@ -503,6 +505,7 @@ export default function ShowcaseWorkspace() {
       )}
       {productPicker && (
         <ShowcaseListPicker mode="products" single title="Karta z produktu" confirmText="Utwórz kartę" onClose={() => setProductPicker(false)}
+          hide={productCards.inSection} hiddenNote={`Mają już kartę w dziale „${selected?.title || ''}”`} notes={productCards.notes}
           onPick={(picked) => { if (picked[0]) void create({ productId: picked[0].id }); }} />
       )}
 

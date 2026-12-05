@@ -9,14 +9,18 @@ import { errorMessage, showcaseGet, type ShowcaseProductOption, type ShowcaseRea
 
 /*
  * Wybór produktów z katalogu (Oferty → Produkty) albo realizacji ze strony do karty prezentacji. Już dodane są zaznaczone
- * i pomijane. `single` — jeden produkt („Utwórz z produktu”).
+ * i pomijane. `single` — jeden produkt („Utwórz z produktu”). `hide` — pozycje pominięte na liście (produkty z kartą w dziale;
+ * pod listą `hiddenNote: nazwy`), `notes` — dopisek przy pozycji (np. „karta w: Wesela”).
  */
 
 type Option = { id: string; title: string; subtitle: string; thumbnailUrl: string | null };
 
-export default function ShowcaseListPicker({ mode, exclude = [], single = false, title, confirmText, onClose, onPick }: {
+export default function ShowcaseListPicker({ mode, exclude = [], hide = [], hiddenNote = '', notes = {}, single = false, title, confirmText, onClose, onPick }: {
   mode: 'products' | 'realizations';
   exclude?: string[];
+  hide?: string[];
+  hiddenNote?: string;
+  notes?: Record<string, string>;
   single?: boolean;
   title: string;
   confirmText?: string;
@@ -60,6 +64,8 @@ export default function ShowcaseListPicker({ mode, exclude = [], single = false,
     return current.some((item) => item.id === option.id) ? current.filter((item) => item.id !== option.id) : [...current, option];
   });
   const Icon = mode === 'products' ? Package : Award;
+  const visible = options.filter((option) => !hide.includes(option.id));
+  const hidden = options.filter((option) => hide.includes(option.id));
 
   return (
     <Modal open onClose={onClose} title={title} scrollBody>
@@ -70,7 +76,7 @@ export default function ShowcaseListPicker({ mode, exclude = [], single = false,
             placeholder={mode === 'products' ? 'Szukaj produktu w katalogu' : 'Szukaj realizacji'} />
         </label>
         <div className="max-h-[52vh] space-y-1 overflow-y-auto">
-          {options.map((option) => {
+          {visible.map((option) => {
             const added = exclude.includes(option.id);
             const active = selected.some((item) => item.id === option.id);
             return (
@@ -80,14 +86,15 @@ export default function ShowcaseListPicker({ mode, exclude = [], single = false,
                   : <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded bg-[#0f1119]"><Icon className="h-4 w-4 text-[#d3bb73]/40" /></span>}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{option.title}</span>
-                  <span className="block truncate text-xs text-[#e5e4e2]/45">{added ? 'Już w karcie' : option.subtitle}</span>
+                  <span className="block truncate text-xs text-[#e5e4e2]/45">{added ? 'Już w karcie' : [option.subtitle, notes[option.id]].filter(Boolean).join(' · ')}</span>
                 </span>
                 {active && <Check className="h-4 w-4 shrink-0 text-[#d3bb73]" />}
               </button>
             );
           })}
-          {!options.length && <p className="p-3 text-sm text-[#e5e4e2]/45">{problem || 'Brak wyników.'}</p>}
+          {!visible.length && <p className="p-3 text-sm text-[#e5e4e2]/45">{problem || 'Brak wyników.'}</p>}
         </div>
+        {hidden.length > 0 && hiddenNote && <p className="text-xs text-[#e5e4e2]/45">{hiddenNote}: {hidden.map((option) => option.title).join(', ')}</p>}
         <div className="flex justify-end gap-2 border-t border-[#d3bb73]/10 pt-3">
           <button type="button" className={secondaryButton} onClick={onClose}>Anuluj</button>
           <button type="button" className={primaryButton} disabled={!selected.length} onClick={() => onPick(selected.map((item) => ({ id: item.id, title: item.title, thumbnailUrl: item.thumbnailUrl })))}>

@@ -9,12 +9,14 @@ export const maxDuration = 60;
 const headers = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' };
 
 /**
- * Skrót Siri „Zapisz w Mavinci” (iPhone, Apple Watch) — szybki wpis głosem: spotkanie, zadanie albo zapytanie (u354,
- * `docs/voice-capture.md`). Nagłówek `Authorization: Bearer <osobisty klucz>`; treść `{ text, phone? }` albo po pytaniu
- * o termin `{ option, requestId? }`. Odpowiedź dla skrótu: `status`, `speech` (do odczytania), `options` (do wyboru).
+ * Skrót Siri „Zapisz w Mavinci” (iPhone, Apple Watch) i aplikacja Mavinci na Apple Watch (u362, `x-mavinci-client: watch`)
+ * — szybki wpis głosem: spotkanie, zadanie albo zapytanie (u354, `docs/voice-capture.md`). Nagłówek
+ * `Authorization: Bearer <osobisty klucz>`; treść `{ text, phone? }` albo po pytaniu o termin `{ option, requestId? }`.
+ * Odpowiedź: `status`, `speech` (do odczytania), `options` (do wyboru).
  */
 export async function POST(request: NextRequest) {
   const key = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') || '')?.[1] || '';
+  const watch = request.headers.get('x-mavinci-client') === 'watch';
   let body: Record<string, unknown>;
   try {
     const raw = await request.text();
@@ -30,7 +32,7 @@ export async function POST(request: NextRequest) {
     }
     const result = body.option !== undefined && body.option !== null && body.option !== ''
       ? await voiceChoose({ employeeId, requestId: body.requestId, option: body.option })
-      : await voiceCapture({ employeeId, text: body.text, clipboard: body.phone ?? body.clipboard, source: 'shortcut' });
+      : await voiceCapture({ employeeId, text: body.text, clipboard: body.phone ?? body.clipboard, source: watch ? 'watch' : 'shortcut' });
     invalidateVoiceRecord(result);
     return NextResponse.json(result, { headers });
   } catch (error) {

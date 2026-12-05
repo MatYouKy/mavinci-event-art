@@ -119,6 +119,14 @@ struct AttachmentFile: Identifiable, Equatable {
     @Published var dateFrom: Date?
     @Published var dateTo: Date?
     @Published var selectedKey: String?
+    /// Zwinięty wątek (u359): zaznaczona wiadomość na górze wątku, a w podglądzie najnowsza wiadomość wątku — jak Thunderbird.
+    struct ThreadPreview: Equatable { let root: String; let shown: String }
+    @Published private(set) var threadPreview: ThreadPreview?
+    /// Wiadomość w podglądzie: zaznaczona albo — przy zwiniętym wątku — jego najnowsza wiadomość.
+    var previewKey: String? {
+        if let threadPreview, threadPreview.root == selectedKey, item(threadPreview.shown) != nil { return threadPreview.shown }
+        return selectedKey
+    }
     @Published var details: [String: MessageDetail] = [:]
     @Published var detailErrors: [String: String] = [:]
     /// Ocena bezpieczeństwa wiadomości, których treść pobrano na dysk przed wprowadzeniem oceny (`loadSafety`).
@@ -509,6 +517,17 @@ struct AttachmentFile: Identifiable, Equatable {
     // MARK: Podgląd
     func select(_ key: String?) {
         selectedKey = key
+        threadPreview = nil
+        show(key)
+    }
+    /// Zwinięty wątek: zaznaczony wiersz wątku, w podglądzie (i odczytana) najnowsza wiadomość.
+    func selectThread(_ root: String, showing latest: String) {
+        selectedKey = root
+        threadPreview = ThreadPreview(root: root, shown: latest)
+        show(latest)
+    }
+    /// Wiadomość w podglądzie: odczytana, treść z dysku albo z serwera, powiązania sprzedażowe.
+    private func show(_ key: String?) {
         guard let key, let message = item(key) else { return }
         if !message.isRead && message.inbound {
             mutate(key) { $0.isRead = true }

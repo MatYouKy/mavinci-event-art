@@ -24,6 +24,7 @@ export function TabCarousel({ activeTab, setActiveTab, equipment, units }: TabCa
     { id: 'units', label: `Jednostki (${units || 0})` },
     { id: 'gallery', label: `Galeria (${equipment?.equipment_images?.length || 0})` },
     { id: 'files', label: `Pliki (${equipment?.equipment_files?.length || 0})` },
+    { id: 'visual', label: 'Wizualizacja' },
     { id: 'history', label: 'Historia' },
   ];
 

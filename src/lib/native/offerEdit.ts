@@ -17,6 +17,9 @@ import {
 } from '@/lib/CRM/Offers/eventAssumptions';
 import { getCalculationNumber } from '@/lib/CRM/calculations/calculationNumber';
 import { locationSelectorLabel } from '@/lib/CRM/Offers/offerVenueBackground';
+import { inquirySchedule } from '@/lib/CRM/inquiries/inquirySchedule';
+import { inquiryRights, saveInquirySchedule } from './inquiryWorkspace';
+import { invalidateInquiries } from './inquiries';
 
 /*
  * Oferty na Macu, część B — edycja treści oferty jak w CRM: informacje podstawowe (`OfferBasicInfo.handleSave`), założenia
@@ -106,6 +109,11 @@ export async function offerEditor(ctx: NativeContext, id: string) {
     ctx.supabase.from('locations').select('id, name, city, postal_code, address, formatted_address').order('name'),
     calculations(ctx, offer.event_id || null, offer.inquiry_id || offer.inquiry?.id || null),
   ]);
+  // Termin z zapytania do pól z pickerami (u357) — zmienia go osoba prowadząca zapytanie, zapis w zapytaniu (`saveOfferBasic`).
+  const inquiryKey = offer.inquiry_id || offer.inquiry?.id || null;
+  const scheduleEditable = inquiryKey
+    ? await inquiryRights(ctx, String(inquiryKey)).then(({ rights }) => rights.canManage, () => false)
+    : false;
   const location = offer.event?.location;
   const relationLocation = typeof location === 'string'
     ? location
@@ -125,6 +133,7 @@ export async function offerEditor(ctx: NativeContext, id: string) {
     fromInquiry: schedule.fromInquiry,
     scheduleStart: schedule.startLabel || 'Nie ustalono',
     scheduleEnd: schedule.endLabel || 'Nie ustalono',
+    inquirySchedule: inquiryKey ? { ...inquirySchedule(details), editable: scheduleEditable } : null,
     location: text(offer.event_location || relationLocation || details.location_text),
     guestCount: offer.guest_count ?? null,
     guestsPerTable: offer.guests_per_table ?? 10,
@@ -215,7 +224,8 @@ export async function saveOfferBasic(ctx: NativeContext, body: Row) {
   const calculationId = optionalUuid(input.calculationId);
   if (pricingSource === 'calculation' && !calculationId) fail('Wybierz kalkulację, która ma stanowić podstawę wyceny');
 
-  // Termin z zapytania zmienia się w zapytaniu; w pozostałych ofertach zapisuje się w ofercie (nie zmienia wydarzenia).
+  // Termin z zapytania zapisuje się w zapytaniu (`fields.schedule`, wspólny dla zapytania i jego ofert); w pozostałych ofertach
+  // — w ofercie (nie zmienia wydarzenia).
   const fromInquiry = Boolean(offer.inquiry_id || offer.inquiry?.id);
   let eventDate = offer.event_date || null;
   if (!fromInquiry) {
@@ -247,6 +257,12 @@ export async function saveOfferBasic(ctx: NativeContext, body: Row) {
   if (location.length > 500) fail('Nazwa miejsca jest za długa.');
   const locationId = await placeLocationId(ctx, id, text(offer.event_location), location);
   const heroAlt = text(input.heroAlt).trim().slice(0, 300);
+  // Termin z zapytania (u357): aplikacja przysyła go tylko po zmianie; zapis w zapytaniu przed zmianą oferty.
+  const inquiryKey = offer.inquiry_id || offer.inquiry?.id || null;
+  if (fromInquiry && inquiryKey && input.schedule && typeof input.schedule === 'object') {
+    await saveInquirySchedule(ctx, { id: String(inquiryKey), schedule: input.schedule });
+    invalidateInquiries();
+  }
   const sections = infoSections(input.infoSections).map((section) => ({
     key: section.key, title: section.title.trim().slice(0, 120), content: section.content.trim().slice(0, 4000),
   }));

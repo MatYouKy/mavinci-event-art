@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import {
-  createEquipment, equipmentDetail, invalidateWarehouse, isWarehouseSet, saveEquipment, warehouseAccess, warehouseDictionaries, warehouseSetItems,
-  warehouseSetKeys, warehouseSetState,
+  createEquipment, deleteVisualModel, equipmentDetail, invalidateWarehouse, isWarehouseSet, rotateVisualModel, saveEquipment, saveVisualProfile,
+  uploadVisualModel, visualCatalogExport, visualModelLinks, warehouseAccess, warehouseDictionaries, warehouseSetItems, warehouseSetKeys,
+  warehouseSetState,
 } from '@/lib/native/warehouse';
+import { VISUAL_MODEL_MAX_MB } from '@/lib/CRM/equipment/visualProfile';
 import {
   addCompatible, addComponent, createCable, deleteCable, deleteCompatible, deleteComponent, deleteConnector, deleteFile, deleteImage,
   deleteRental, deleteWarehouseCategory, renameFile, saveCableCategory, saveConnector, saveKit, saveWarehouseCategory, setPrimaryImage,
@@ -18,6 +20,9 @@ export const maxDuration = 60;
  * Magazyn dla aplikacji na Maca — katalog (`/crm/equipment`), karta sprzętu (`/crm/equipment/[id]`), jednostki i ich zdarzenia
  * (`UnitsTab`, `UnitEventsModal`), skład zestawu, galeria, pliki, zestawy (`/crm/equipment/kits`), duplikowanie i usuwanie jak w CRM.
  * Zbiory (katalog, karty, zestawy, przewody) synchronizowane przyrostowo na dysk Maca. Tokenem pracownika — RLS jak w przeglądarce.
+ * Katalog wizualizatora: wpis na karcie (`op=visual`) i cały katalog dla cad-service i edytora sceny (`GET op=visualCatalog`).
+ * Model 3D sprzętu: wgranie (multipart `op=visualModel`), adresy plików (`GET op=visualModel`), obrót (`op=visualModelRotate`)
+ * i usunięcie (`op=visualModelDelete`).
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -58,6 +63,13 @@ export async function GET(request: Request) {
       if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
       const detail = await equipmentDetail(ctx, id);
       return detail ? nativeJson(detail) : failure('Nie znaleziono sprzętu.', 404);
+    }
+    if (op === 'visualCatalog') {
+      return nativeJson(await visualCatalogExport(ctx));
+    }
+    if (op === 'visualModel') {
+      if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
+      return nativeJson(await visualModelLinks(ctx, id));
     }
     if (op === 'unitEvents') {
       if (!uuid.test(id)) return failure('Nieprawidłowa jednostka.');
@@ -100,6 +112,38 @@ export async function POST(request: Request) {
     } catch (error) {
       console.error('[native-warehouse] upload', error);
       return failure(errorText(error, 'Nie udało się przesłać pliku.'), 500);
+    }
+  }
+
+  // Model 3D sprzętu: treść żądania to plik (`?op=visualModel&id=…`, nazwa w nagłówku `X-Filename`, opcjonalnie `unit`, `up`,
+  // `rotation` w adresie) — przekazywany strumieniem do wizualizatora na serwerze (GLB, USDZ, podgląd) → `equipment-models`.
+  // Odpowiedź: model i adresy plików.
+  if (uploadOp === 'visualModel') {
+    if (!access.canManage) return failure('Nie masz uprawnień do zmiany sprzętu.', 403);
+    const equipmentId = url.searchParams.get('id') || '';
+    if (!uuid.test(equipmentId)) return failure('Nieprawidłowy sprzęt.');
+    let raw = '';
+    try {
+      raw = decodeURIComponent(request.headers.get('x-filename') || '');
+    } catch {
+      raw = '';
+    }
+    const name = Array.from(raw, (ch) => (ch.charCodeAt(0) < 32 || ch === '/' || ch === '\\' ? '_' : ch)).join('').trim().slice(-200);
+    const length = Number(request.headers.get('content-length') || 0);
+    if (!name || !request.body) return failure('Brak pliku.');
+    if (!length) return failure('Brak rozmiaru pliku (Content-Length).', 411);
+    if (length > VISUAL_MODEL_MAX_MB * 1024 * 1024) return failure(`${name} przekracza ${VISUAL_MODEL_MAX_MB} MB.`, 413);
+    const param = (key: string) => (url.searchParams.get(key) || '').trim();
+    const unit = ['m', 'cm', 'mm', 'in', 'ft'].includes(param('unit')) ? param('unit') : null;
+    const up = ['X', 'Y', 'Z'].includes(param('up').toUpperCase()) ? param('up').toUpperCase() : null;
+    const rotation = [90, 180, 270].includes(Number(param('rotation'))) ? Number(param('rotation')) : null;
+    try {
+      const result = await uploadVisualModel(ctx, equipmentId, name, request.body, { unit, up, rotation });
+      if ('error' in result) return failure(result.error);
+      return nativeJson({ ok: true, ...(await visualModelLinks(ctx, equipmentId)) });
+    } catch (error) {
+      console.error('[native-warehouse] visual model', error);
+      return failure(errorText(error, 'Nie udało się przesłać modelu.'), 500);
     }
   }
 
@@ -154,7 +198,8 @@ export async function POST(request: Request) {
   const op = String(body.op || '');
   const id = String(body.id || '');
   const data = body.data && typeof body.data === 'object' ? (body.data as Record<string, any>) : {};
-  if (op !== 'items' && !access.canManage && !((op === 'create' || op === 'cableCreate') && access.canCreate)) return failure('Nie masz uprawnień do zmiany magazynu.', 403);
+  const readOnly = op === 'items' || op === 'visualModelLinks';
+  if (!readOnly && !access.canManage && !((op === 'create' || op === 'cableCreate') && access.canCreate)) return failure('Nie masz uprawnień do zmiany magazynu.', 403);
   try {
     switch (op) {
       case 'items':
@@ -171,6 +216,36 @@ export async function POST(request: Request) {
         if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
         const problem = await saveEquipment(ctx, id, data);
         return problem ? failure(problem) : nativeJson({ ok: true });
+      }
+
+      case 'visual': {
+        // Katalog wizualizatora: `data.profile` — zapis wpisu, `null` — usunięcie (zakładka „Wizualizacja” na karcie).
+        if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
+        if (!('profile' in data)) return failure('Nieprawidłowe dane.');
+        const problem = await saveVisualProfile(ctx, id, data);
+        return problem ? failure(problem) : nativeJson({ ok: true });
+      }
+
+      case 'visualModelLinks': {
+        // Adresy plików modelu 3D (Mac — podgląd, Quick Look, pobieranie); odczyt dla każdego z dostępem do magazynu.
+        if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
+        return nativeJson(await visualModelLinks(ctx, id));
+      }
+
+      case 'visualModelDelete': {
+        if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
+        const problem = await deleteVisualModel(ctx, id);
+        return problem ? failure(problem) : nativeJson({ ok: true });
+      }
+
+      case 'visualModelRotate': {
+        // Obrót modelu 3D wokół pionu o 90°, 180° albo 270° (np. przód modelu wyszedł z tyłu).
+        if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
+        const degrees = Number(data.degrees);
+        if (![90, 180, 270].includes(degrees)) return failure('Nieprawidłowy obrót.');
+        const result = await rotateVisualModel(ctx, id, degrees);
+        if ('error' in result) return failure(result.error);
+        return nativeJson({ ok: true, ...(await visualModelLinks(ctx, id)) });
       }
 
       case 'delete': {

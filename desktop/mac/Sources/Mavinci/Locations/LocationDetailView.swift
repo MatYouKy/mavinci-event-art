@@ -3,7 +3,8 @@ import MapKit
 
 // MARK: Szczegóły obiektu — 1:1 z `/crm/locations/[id]`: nazwa i adres, „Edytuj”, szczegóły (adres, miasto, kraj,
 // współrzędne, Google Maps, kontakt), notatki, mapa, informacje (utworzono, zaktualizowano, Google Place ID),
-// „Tło ofert” (`LocationOfferBackground` — `LocationOfferBackgroundPanel`), „Sale i przestrzenie zewnętrzne” (`LocationRooms`)
+// „Tło ofert” (`LocationOfferBackground` — `LocationOfferBackgroundPanel`), „Sale i przestrzenie zewnętrzne” (`LocationRooms`),
+// „Rzuty obiektu” (`LocationPlansSection`)
 // i „Informacje techniczne obiektu” (`LocationTechnicalDetails`).
 
 /// Sala do edycji w arkuszu: istniejąca albo nowa (identyfikator nadany od razu — ponowienie zapisu nie dubluje sali).
@@ -96,6 +97,9 @@ struct LocationRoomTarget: Identifiable {
                 }
                 LocationOfferBackgroundPanel(store: store, locationID: locationID, detail: detail, canManage: canManage)
                 rooms(detail)
+                LocationPanel(title: "Rzuty obiektu", symbol: "map") {
+                    LocationPlansSection(locationID: locationID, rooms: detail.rooms.map { (id: $0.id, name: $0.name) }, canManage: canManage)
+                }
                 technical(detail)
             }
             .padding(16)

@@ -1,0 +1,319 @@
+# Mavinci CAD — plany sal i eksport wizualizatora
+
+Usługa w Pythonie dla wizualizatora sceny:
+
+- czyta plany sal z **DWG** (LibreDWG) i **DXF** (ezdxf): jednostki, warstwy, bloki, łuki, polilinie, splajny;
+- trzyma scenę w jednym pliku JSON (ten sam format dla Maca, iPada, przeglądarki i serwera);
+- rozstawia stoły okrągłe i prostokątne z krzesłami, z odstępami i omijaniem słupów;
+- eksportuje:
+  - **Capture** — MVR 1.4 (geometria 3DS jak w eksporcie samego Capture albo GLB),
+  - **MAPP 3D** — gotowy projekt `.mapp` (rysunek, głośniki, powierzchnie do predykcji, mikrofony), a do tego DXF 2013 z samymi liniami, w metrach, i tabela głośników CSV,
+  - **przeglądarka klienta** — GLB (three.js),
+  - **rzut z góry** — PNG.
+
+Nie wymyślamy formatów od nowa: MVR/GDTF (DIN SPEC 15800/15801), DXF, glTF 2.0 i gotowe biblioteki.
+
+## Układ współrzędnych
+
+Taki jak w MAPP 3D, żeby nie trzeba było niczego przeliczać:
+
+| Oś | Kierunek |
+|----|----------|
+| X | od sceny w stronę widowni |
+| Y | w lewo patrząc ze sceny (czyli w prawo patrząc z widowni na scenę) |
+| Z | w górę |
+| 0,0,0 | środek przedniej krawędzi sceny na poziomie podłogi sali |
+
+Jednostka: metr (w MVR milimetry, jak wymaga specyfikacja). Element zwrócony przodem do widowni ma obrót `rz = 0°`; dodatni obrót kieruje przód w stronę +Y. `tilt` > 0 pochyla przód w dół.
+
+Plan sali z DWG/DXF jest w swoim układzie. Przy imporcie podaje się punkt zero (środek przedniej krawędzi sceny na rysunku) i kierunek do widowni — `VenueTransform`.
+
+## Instalacja
+
+Python 3.10 lub nowszy:
+
+```bash
+cd cad-service
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### LibreDWG (tylko do plików DWG)
+
+Sprawdzona wersja: **LibreDWG 0.15**. Program `dwg2dxf` musi być w `PATH` albo w zmiennej `MAVINCI_DWG2DXF`.
+
+```bash
+git clone --branch 0.15 --depth 1 https://github.com/LibreDWG/libredwg.git
+cd libredwg
+git submodule update --init --depth 1 jsmn
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release -DDISABLE_WERROR=On
+make -j4 dwg2dxf dxf2dwg dwgread
+sudo cp dwg2dxf dxf2dwg dwgread /usr/local/bin/ && sudo cp libredwg.so* /usr/local/lib/ && sudo ldconfig
+```
+
+Na Macu: `brew install libredwg` (Homebrew ma tę samą wersję 0.15).
+
+LibreDWG jest na licencji GPLv3, więc działa jako osobny program, uruchamiany przez usługę (limit czasu, pamięci i rozmiaru wyniku). Nie wbudowujemy go w aplikacje — konwersja DWG działa na serwerze.
+
+## Polecenia
+
+```bash
+# DWG → DXF
+python -m mavinci_cad dwg2dxf plan.dwg -o plan.dxf
+
+# Podsumowanie planu: jednostki, warstwy, ściany, słupy, co pominięto
+python -m mavinci_cad sala plan.dwg --punkt-zero 8.0,19.5 --kierunek-widowni 270
+
+# Eksporty ze sceny JSON (i planu sali)
+python -m mavinci_cad buduj scena.json --sala plan.dwg --wyjscie wynik --nazwa wesele
+
+# Sale łączone: które ściany przesuwne są otwarte dla wybranych części (bez --czesci — wszystkie)
+python -m mavinci_cad obiekt hotel_omega_nautica_concordia.dxf --czesci "Nautica 3,Concordia" --punkt-zero 46.6,1.825 --kierunek-widowni 180
+python -m mavinci_cad buduj scena.json --obiekt hotel_omega_nautica_concordia.dxf --czesci "Nautica 3,Concordia" --wyjscie wynik
+
+# Scena testowa w syntetycznej sali (DXF → DWG → DXF przez LibreDWG)
+python -m mavinci_cad demo --wyjscie wynik-testu
+
+# Model 3D sprzętu od producenta → GLB, USDZ i podgląd PNG dopasowane do wymiarów z karty (szer.,głęb.,wys. w m)
+python -m mavinci_cad model lina.zip --wymiary 0.515,0.389,0.213 --wyjscie modele --nazwa lina
+
+# Rzut obiektu dla lokalizacji (DWG, DXF, PDF): podsumowanie, części sal, ściany przesuwne, podgląd PNG
+python -m mavinci_cad rzut hotel_omega_nautica_concordia.dxf --wyjscie rzut
+
+# Paczka wizualizacji z CRM (ZIP: scena.json, rzut, modele/*.glb) → Capture, MAPP 3D, GLB, rzut PNG
+python -m mavinci_cad pakiet wizualizacja.zip --wyjscie wynik
+
+# Usługa HTTP dla CRM (na serwerze, tylko localhost; token w zmiennej środowiska)
+MAVINCI_CAD_TOKEN=… python -m mavinci_cad serwer --port 8765
+
+# Kontrola plików
+python -m mavinci_cad sprawdz wynik/wesele_capture.mvr wynik/wesele_mapp3d.mapp wynik/wesele_mapp3d.dxf wynik/wesele_web.glb
+
+# Testy
+python -m pytest
+```
+
+Plan sali — co jest czytane:
+
+- linie, polilinie (także z łukami), łuki, okręgi, elipsy, splajny, ściany 3D;
+- bloki — rozbijane rekurencyjnie (elementy z warstwy 0 dostają warstwę wstawienia);
+- warstwy wyłączone i zamrożone są pomijane;
+- opisy, wymiary, kreskowania, obrazy i bryły ACIS są pomijane i liczone w podsumowaniu;
+- ściany i słupy są rozpoznawane po nazwach warstw (`mur`, `ścian`, `wall`, `słup`, `column` …), a w scenie można wskazać warstwy ręcznie (`venue.wall_layers`);
+- rysunek bez zapisanych jednostek dostaje jednostki z wymiarów (z ostrzeżeniem), można je wymusić: `--jednostki mm`.
+
+Uwaga dla rysunków z odnośnikami zewnętrznymi (XREF): trzeba je wcześniej związać w AutoCAD (Bind), bo plik DWG nie zawiera ich geometrii.
+
+### Plan sali w PDF
+
+Architekci często wysyłają rzut tylko jako PDF. Wektorowy PDF (eksport z ArchiCAD, AutoCAD, Revit — nie skan) zamienia się na DXF w metrach:
+
+```bash
+python -m mavinci_cad pdf2dxf rzut.pdf -o rzut.dxf --obszar 110,245,2930,2140 --podglad warstwy.png
+```
+
+- Kreski czyta pdfplumber (pdfminer.six). Krzywe są przybliżane odcinkami, a opisy pomijane.
+- PDF nie ma warstw CAD, więc **warstwą jest styl kreski** (kolor i grubość), np. `PDF_800000_1_91` (ciemnoczerwona, 1,91 pt). Architekt rysuje tym samym stylem te same rzeczy (ściany, balustrady, osie, kreskowanie). `--podglad` zapisuje PNG z każdą warstwą osobno — z niego wybiera się ściany i warstwy do wizualizacji.
+- **Skala** pochodzi z opisów wymiarów: liczba nad poziomą linią wymiarową z kreskami 45° (ArchiCAD, AutoCAD) daje centymetry na punkt PDF. Wynik to wartość z największym poparciem (zgodne w ±1%) — średnia ważona długością wymiarów. Skali z tabelki rysunkowej nie bierzemy, bo PDF bywa wydrukowany w innym formacie: rzut z tabelką „1:100” na arkuszu A0 miał w praktyce 1:52. Bez opisanych wymiarów polecenie prosi o skalę: `--m-na-pt`.
+- `--obszar x0,y0,x1,y1` (pt od lewego górnego rogu strony) odcina tabelkę i ramkę; `--pomin` pomija warstwy, np. kreskowanie (w rzucie z próby było to 98 tys. odcinków).
+- `sala` i `buduj --sala` przyjmują też PDF (skala z wymiarów, bez przycinania). Wybór warstw jest w scenie: `venue.layers` — warstwy planu do użycia, `venue.wall_layers` — ściany.
+
+Sprawdzone na rzucie piętra z ArchiCAD (A0, 119 tys. odcinków, 22 style kresek): skala z 41 zgodnych wymiarów (z 72) różni się o 0,01% od wymiaru całkowitego 37,50 m; taras i budynek trafiły na miejsce, a projekt MAPP 3D z tego rzutu liczy predykcję na tarasie.
+
+### Sale łączone
+
+Część obiektów ma sale, które łączy się w jedną przez otwarcie ścian przesuwnych — np. Hotel Omega: od lewej Nautica I, II, III i przylegająca do nich Concordia. Opis takiego obiektu siedzi w samym rzucie DXF (`rooms.py`), więc do sali w CRM wystarcza jeden plik:
+
+- ściany stałe — zwykłe warstwy ścian (`SCIANY`, `MURY` …);
+- **każda ściana przesuwna na własnej warstwie** z nazwą od `PODZIAL` (np. `PODZIAL_NAUTICA_1_2`) — które części rozdziela, wynika z rysunku (ściana leży na granicy dwóch obrysów, z tolerancją 0,3 m na grubość ściany);
+- **każda część sali** — zamknięta polilinia na warstwie `CZESCI_SAL` (wypukły obrys, z niego strefa predykcji) i tekst w środku na tej samej warstwie: nazwa, po średniku wysokość, np. „Concordia; 4 m”. Warstwę można wyłączyć — wizualizator i tak ją czyta, a nie rysuje.
+
+Gdy rzutu nie da się poprawić (np. DWG od hotelu), to samo podaje się w pliku JSON `mavinci-obiekt` (przykład w `rooms.py`); `--obiekt` przyjmuje DXF albo JSON.
+
+Wybór części (`--czesci`, w scenie `venue.parts`) decyduje o całej reszcie:
+
+- ściana przesuwna między dwiema wybranymi częściami jest **otwarta** — zostaje tylko linią na podłodze;
+- ściana na granicy wyboru jest **zamknięta** — staje się ścianą w 3D (Capture, GLB) i w MAPP 3D;
+- strefy predykcji w MAPP 3D są tylko w wybranych częściach, po jednej na część, z jej nazwą (np. „Widownia Concordia”), od 1 m przed sceną;
+- wysokość sali to największa znana wysokość wybranych części (bez żadnej — 4 m); brak wysokości jest wypisany w `uwagi` i w raporcie (`sale_laczone`);
+- części muszą łączyć się ścianami przesuwnymi (np. Nautica I + Concordia bez Nautica II i III to błąd — to nie jest jedna sala).
+
+Bez `--obiekt` warstwy `PODZIAL*` nie są rozpoznawane jako ściany — sala jest wtedy połączona w całość.
+
+## Modele 3D sprzętu
+
+`models.py` zamienia model od producenta na model do wizualizacji. Producenci udostępniają modele (np. Meyer Sound — Revit, SketchUp, Archicad, 3ds Max, MicroStation, Rhino przez bimobject.com i rysunki AutoCAD 3D); program, w którym je otworzysz, eksportuje do formatu wymiany.
+
+- **Wejście:** GLB / glTF, OBJ (z MTL i teksturami), STL, PLY, 3MF, OFF, 3DXML albo ZIP z modelem i teksturami (np. OBJ + MTL + PNG). FBX, DAE, 3DS, SKP, RVT, MAX i 3DM trzeba najpierw wyeksportować (najlepiej do glTF/GLB). Limity: plik do 250 MB (przez usługę), 500 tys. trójkątów (ostrzeżenie od 150 tys.), ZIP do 400 plików i 1 GB po rozpakowaniu.
+- **Jednostki i ułożenie:** producenci zapisują modele w mm, cm, m albo calach, z osią Z albo Y w górę. Gdy karta ma wymiary, wybierana jest jednostka i ułożenie (obrót, bez odbicia), przy których wymiary modelu najlepiej zgadzają się z kartą; różnica powyżej 5% daje ostrzeżenie. Przodu (+Z czy −Z) z wymiarów nie da się odczytać — `--obrot 180`. Bez wymiarów: jednostkę i oś można podać (`--jednostka`, `--os`), inaczej przyjmowane z formatu i wielkości (z ostrzeżeniem).
+- **Wynik** — układ glTF: metry, Y w górę, przód w stronę +Z, początek na środku podstawy:
+  - `.glb` — przeglądarka (three.js), Capture (MVR), edytor;
+  - `.usdz` — Apple: Quick Look na Macu, AR Quick Look na iPhonie, RealityKit (`usdz.py`: warstwa USDA, materiały `UsdPreviewSurface`, tekstury PNG, archiwum bez kompresji z danymi od pełnych 64 bajtów — `check_usdz` to sprawdza);
+  - tekstury w GLB i USDZ zmniejszane do 2048 px (dłuższy bok) — więcej nie widać w wizualizacji, a pliki rosną;
+  - `_podglad.png` — obraz 800 × 800 do karty sprzętu (3/4 z przodu, jasne tło; własny rasteryzator z buforem głębokości — serwer nie ma OpenGL);
+  - `_raport.json` — format, trójkąty, tekstury, jednostka, oś pionowa w pliku, wymiary modelu i karty, różnica, ostrzeżenia.
+- OBJ: tekstura zastępuje kolor `Kd` (tak pokazują programy 3D), więc w GLB kolor bazowy jest biały.
+- **W scenie:** wpis katalogu z `model_glb` (ścieżka do GLB po zamianie) stawia model zamiast bryły zastępczej — głośnik, urządzenie oświetleniowe (korpus pod punktem montażu, jak bryły zastępcze), stanowisko DJ, inne elementy. Model trafia do GLB dla przeglądarki i do MVR z kolorami ścian (kolor materiału albo tekstury w środku ściany; same tekstury — później). Osie: glTF (Y w górę, przód +Z) → element sceny (Z w górę, przód +X do widowni, lewa strona urządzenia +Y).
+
+## Usługa HTTP (serwer)
+
+`server.py` — usługa dla CRM na tym samym serwerze: `python -m mavinci_cad serwer` (domyślnie `127.0.0.1:8765`), dostęp tylko z nagłówkiem `Authorization: Bearer <MAVINCI_CAD_TOKEN>`.
+
+- `GET /v1/zdrowie` — `{"ok": true, "wersja": 1}`;
+- `POST /v1/rzut[?jednostki=…]` — rzut obiektu (DXF, DWG, wektorowy PDF): `raport` (podsumowanie sali, części sal z nazwą, wysokością, polem i obrysem, ściany przesuwne, ostrzeżenia) i `pliki` (`podglad` PNG, `dxf` — gdy plik był DWG albo PDF). DWG wymaga LibreDWG na serwerze (`MAVINCI_DWG2DXF`) — bez niego komunikat, żeby wyeksportować DXF albo PDF;
+- `POST /v1/pakiet` — paczka wizualizacji (`package.py`): ZIP z `scena.json`, opcjonalnie `rzut.dxf|.dwg|.pdf` (części sal wybrane w `venue.parts` liczone od nowa jak w „Sale łączone”) i `modele/*.glb`; `pliki`: `capture_mvr`, `capture_mvr_glb`, `mapp3d`, `mapp3d_dxf`, `mapp3d_glosniki`, `web_glb`, `rzut_png`, `scena`;
+- `POST /v1/model?w=…&d=…&h=…[&jednostka=…&os=…&obrot=…]` — treść żądania to plik modelu (z `Content-Length` albo strumieniem `chunked`, do 250 MB), nazwa w nagłówku `X-Filename`; odpowiedź: `raport` i `pliki` (`glb`, `usdz`, `podglad` w base64); błąd — `{"blad": "…"}` z kodem 400/401/413/503/504.
+
+Plik trafia od razu na dysk, kawałkami (usługa nie trzyma go w pamięci), a potem jest przetwarzany w osobnym procesie (`python -m mavinci_cad model …`) z limitem czasu (300 s), procesora i pamięci (3 GB) — uszkodzony albo ogromny plik od producenta nie zatrzymuje usługi. Jedno zadanie naraz, kolejne czeka do 5 minut. Pliki są tylko w katalogu tymczasowym zadania.
+
+### Serwer (VPS)
+
+`yarn deploy` wysyła `cad-service/` na serwer (bez `.venv`) i uruchamia `deploy/install.sh`:
+
+- środowisko `.venv` i biblioteki z `requirements-server.txt` (instalowane ponownie tylko po zmianie tego pliku);
+- usługa PM2 **`mavinci-cad`** (`deploy/ecosystem.config.cjs`): `127.0.0.1:8765`, token z `.env` CRM;
+- sprawdzenie `GET /v1/zdrowie`.
+
+Skrypt nie zatrzymuje wdrożenia CRM — gdy czegoś brakuje, wypisuje, co zrobić. Przy pierwszym wdrożeniu sam:
+
+1. doinstalowuje Pythona z modułem venv (`apt-get install python3 python3-venv`, gdy działa jako root — `yarn deploy` łączy się jako root); wymagany Python 3.10 lub nowszy;
+2. losuje token `MAVINCI_CAD_TOKEN` i dopisuje go do `.env` CRM (`/var/www/mavinci/frontend/.env`), gdy go tam nie ma — wartość nigdzie się nie wyświetla, a CRM wczytuje ją przy przeładowaniu w tym samym wdrożeniu;
+3. pokazuje obecne limity nginx (`client_max_body_size`, `proxy_read_timeout`, `proxy_send_timeout`).
+
+Ręcznie zostaje tylko nginx (konfiguracji serwera nie ma w repozytorium, a błędna zmiana zatrzymałaby stronę): w bloku serwera mavinci.pl `client_max_body_size 260m; proxy_read_timeout 900s; proxy_send_timeout 900s;`, potem `nginx -t && systemctl reload nginx` — inaczej modele powyżej obecnego limitu i długie zamiany się nie udadzą.
+
+Opcjonalnie w `.env` CRM: `MAVINCI_CAD_URL` (domyślnie `http://127.0.0.1:8765`). Podgląd pracy usługi: `pm2 logs mavinci-cad`.
+
+## Capture (MVR)
+
+Plik ma taką strukturę, jaką zapisuje sam Capture:
+
+- **Geometria.**
+  - 3DS w milimetrach. Zapis 3DS jest bajt w bajt zgodny z plikami z eksportu Capture — sprawdzone na 891 siatkach z przykładowego MVR Capture 2023.1.6.
+  - Flagi widoczności krawędzi (bit 0 = CA, bit 1 = BC, bit 2 = AB): przekątne płaskich ścian są ukryte, więc w widokach siatki Capture rysuje same kontury — bez „krzyży” na podłodze, podestach i blatach. Capture zapisuje takie flagi we własnym eksporcie.
+  - Wariant `_glb.mvr` ma geometrię glTF; Capture wczytuje GLB w MVR od wersji 2023.1.2.
+- **Bryły powtarzalne** (podesty, kabinety LED, segmenty kratownicy, skrzynie) są zapisane jako Symdef + Symbol. Każda sztuka jest osobnym obiektem, więc liczy się w inwentaryzacji Capture.
+- **Urządzenia oświetleniowe** są zapisane jako `Fixture` z zastępczym plikiem GDTF `Producent@Model@Mavinci.gdtf` (tak jak w eksporcie Capture). Przy imporcie Capture proponuje dopasowanie do swojej biblioteki. Wybrane dopasowanie warto wpisać do katalogu (`capture.gdtf_manufacturer` / `capture.gdtf_name`, a do tego tryb `capture.dmx_mode` / `capture.dmx_channels`) — to jest powiązanie sprzętu CRM z biblioteką Capture. Typu spoza biblioteki Capture nie doda — trzeba go wskazać w oknie „Identyfikuj urządzenia” przyciskiem „Identyfikuj…”.
+- **Mocowanie urządzeń** jest jak w GDTF: urządzenie wiszące ma macierz bez obrotu, a stojące jest obrócone o 180° wokół X.
+- **Identyfikatory UUID** są stałe dla tego samego elementu sceny. Ponowny eksport aktualizuje te same obiekty.
+- **Powiązanie z CRM:** w `UserData` zapisane jest powiązanie każdego obiektu z pozycją magazynu (`equipment_id`).
+
+Warstwy w Capture: Sala, Scena, Ekran LED, Konstrukcje, Oświetlenie, Nagłośnienie, Meble, Parkiet, Efekty i dodatki.
+
+## MAPP 3D
+
+Główny plik to **gotowy projekt `_mapp3d.mapp`** — otwiera się w MAPP 3D (File → Open Project) i od razu da się liczyć predykcję (Predict). Sprawdzone w MAPP 3D 1.26.1: projekt się otwiera, predykcja liczy się na wszystkich powierzchniach, a zapis z MAPP 3D zostawia głośniki, geometrię i mikrofony bez zmian.
+
+W projekcie są:
+
+- **rysunek** `_mapp3d.dxf` jako warstwa „Layer 1 (DXF)”, w metrach (jak po File → Import → DXF);
+- **wszystkie głośniki** z wizualizatora, w liczbie skrzyń jak w scenie — stos 2 × 900-LFC jako system Groundstacked, każda LINA i każdy głośnik punktowy jako Individual Loudspeaker;
+- **powierzchnie do predykcji** (Geometry, Predict i Through włączone) — Free Draw na podłodze sali z przesunięciem na wysokość uszu, jak radzi pomoc MAPP 3D:
+  - parkiet — widownia stojąca, 1,7 m;
+  - reszta sali od 1 m przed sceną do tylnej ściany, 0,5 m od ścian — widownia siedząca, 1,2 m (wycięta wokół parkietu na wypukłe kawałki, bez nakładania);
+  - sala o nieregularnym kształcie, taras, plener — strefy widowni podane w scenie: `venue.audience_areas` (wielokąty w układzie sceny, każdy wypukły; też przycięte do 1 m przed sceną);
+  - bez rzutu sali — prostokąt wokół stołów i parkietu z zapasem 1,5 m;
+- **mikrofony**: środek i tył sali (1,2 m) oraz środek parkietu (1,7 m) — Measurement View działa od razu; gdy punkt wypada poza strefami (np. wygięty taras), mikrofon staje w strefie;
+- **procesor GALAXY 816 1**: każdy zestaw (pozycja sceny) na własnym wyjściu nazwanym jak zestaw (SUB L, MAIN L…); powyżej 16 zestawów — wspólne wyjście 16 i uwaga w raporcie;
+- siatka dopasowana do rysunku (zapas 5 m) i widok startowy na całą salę.
+
+Plik `.mapp` to archiwum ZIP z plikami XML. Procesor (`deviceconfiguration.xml`, `compassimport.xml`) i ustawienia domyślne pochodzą z szablonu `mavinci_cad/data/mapp3d_szablon.zip` — projektu zapisanego w MAPP 3D 1.26.1 (bez danych projektu). Pobór prądu skrzyń jest w tabeli `MAPP_CURRENT_A` (wartości z MAPP 3D); dla modelu spoza tabeli raport ma uwagę.
+
+Rysunek `_mapp3d.dxf` jest też osobno — do importu w innym projekcie MAPP 3D. MAPP 3D importuje DXF 2013 i nie przyjmuje polilinii, łuków, okręgów, ścian 3D, kreskowań, wymiarów, splajnów ani elips. Dlatego plik zawiera **wyłącznie odcinki (LINE)**, w metrach, bez bloków.
+
+- Rysunek jest już w układzie sceny. MAPP 3D zachowuje położenie i obrót rysunku, a punkt zero jest tam, gdzie zwykle w MAPP 3D: na środku przedniej krawędzi sceny, na podłodze.
+- Przy imporcie wybierz jednostki: **metry**.
+- Warstwy:
+  - `SALA_*` — rzut; ściany i słupy wyciągnięte do wysokości sali;
+  - `SCENA`, `EKRAN_LED`, `KONSTRUKCJE`, `OSWIETLENIE`, `NAGLOSNIENIE`, `MEBLE`, `PARKIET`, `EFEKTY`;
+  - `NAGLOSNIENIE_KIERUNEK` — strzałki 2 m w kierunku każdego zestawu;
+  - `ODNIESIENIE_0` — osie w punkcie zero.
+
+Tabela `_mapp3d_glosniki.csv` (separator `;`, przecinek dziesiętny) opisuje te same obiekty co projekt — do ręcznego wstawiania (Insert → Loudspeaker System…) w innym projekcie:
+
+- nazwa, typ w MAPP 3D, model, elementy systemu, sprzęt z magazynu;
+- punkt odniesienia (Reference Point), X, Y, Z tego punktu, z (Pan) i y (Tilt, dodatni w dół); x (Roll) zostaje 0;
+- procesor i wyjście.
+
+Punkty odniesienia (sprawdzone w MAPP 3D 1.26.1 — wstawiony głośnik pokrywa się z rysunkiem):
+
+- **Individual Loudspeaker** — „Front of Loudspeaker” (domyślny w oknie): środek przedniej ściany skrzyni. Tak MAPP 3D zapisuje położenie w pliku projektu;
+- **Groundstacked Loudspeaker System** — „Front”: przód podstawy, środek szerokości, poziom podłogi stosu;
+- MAPP 3D obraca głośnik wokół punktu odniesienia (Pan, potem Tilt), a przy zmianie punktu w Object Settings przelicza współrzędne i zostawia głośnik na miejscu.
+
+Stos jest jednym systemem Groundstacked, gdy katalog podaje `mapp.groundstack` — nazwę elementu nad podstawą z listy MAPP 3D (np. `"900-LFC front facing"` przy podstawie 900-LFC). Bez niej każda skrzynia jest osobnym głośnikiem Individual Loudspeaker.
+
+**Grona** (`arrays.py`): głośnik z ramą do gron w katalogu (`mapp.array_frame`, np. `"MG-MINA forward"` dla LINA) stoi w scenie jako grono — w MAPP 3D jeden „Flown Loudspeaker System” z ramą i kątami między skrzyniami (`params["splays"]`, jeden kąt na skrzynię). `params["array"] = False` — skrzynie osobno. Grono stojące (np. 3 × LINA na 900-LFC — w MAPP 3D LINA stoi w systemie Groundstacked tylko na 750-LFC) ma ramę u góry, a dół leży na wierzchu suba. Skok skrzyń i położenie ramy zmierzone w MAPP 3D 1.26.1 dla LINA z ramą MG-MINA forward: 0,22 m i 0,04 m nad górną skrzynią (`MAPP_ARRAY_PITCH`, `MAPP_FRAME_OFFSET`); dla innych ram i modeli tabela pisze „nie sprawdzone w MAPP 3D”. Podwieszenia bez ramy w katalogu idą skrzynia po skrzyni.
+
+MAPP 3D liczy tylko głośniki Meyer Sound. Głośniki punktowe innych producentów dostają model zastępczy **ULTRA-X40 (110 x 50)** do szacunków (`mapp.proxy` w katalogu), z adnotacją „Zastępstwo” (w projekcie — w notatce głośnika). Środek przedniej ściany liczony jest z wymiarów prawdziwej skrzyni, więc model zastępczy stoi w miejscu prawdziwego głośnika.
+
+## Format sceny (JSON)
+
+```json
+{
+  "format": "mavinci-wizualizator", "version": 1,
+  "name": "…", "venue": {"file": "plan.dwg", "transform": {"origin": [8.0, 19.5], "audience_deg": 270}, "height": 4.5,
+                         "layers": ["MURY", "SCHODY"], "wall_layers": ["MURY"],
+                         "audience_areas": [[[1, -6], [15, -6], [15, 6], [1, 6]]]},
+  "catalog": {"lina": {"equipment_id": "…", "size_m": {"w": 0.515, "d": 0.389, "h": 0.213}, "mapp": {"model": "LINA"}},
+              "lfc900": {"equipment_id": "…", "size_m": {"w": 0.698, "d": 0.632, "h": 0.621},
+                         "mapp": {"model": "900-LFC", "groundstack": "900-LFC front facing"}}},
+  "items": [{"kind": "speaker", "name": "LINA L", "x": 0.47, "y": -3.55, "z": 1.24, "rz": 5, "catalog": "lina",
+             "params": {"count": 4, "stack": "ground", "mapp_name": "MAIN L"}}]
+}
+```
+
+Przy salach łączonych `venue` uzupełnia `buduj --obiekt` (albo `rooms.venue_for`): `parts` — wybrane części, `audience_areas` i `audience_names` — ich obrysy i nazwy, `wall_layers` — ściany stałe i zamknięte ściany przesuwne, `open` / `closed` — stan ścian przesuwnych, `uwagi`.
+
+Rodzaje elementów:
+
+- `stage` (siatka podestów);
+- `stairs`, `led_wall` (kabinety), `truss` (segmenty), `lift`;
+- `fixture` (`mount`: `hanging` albo `standing`);
+- `speaker` (`stack`: `ground`, `stand` albo `flown`; przy ramie do gron w katalogu `array` — grono albo skrzynie osobno, `splays` — kąty między skrzyniami);
+- `dj_booth`, `table_round`, `table_rect`, `dance_floor`, `prop`.
+
+Katalog powstaje z magazynu CRM (`equipment_items`). Przy każdej pozycji trzeba podać, jak wymiary z CRM (`width` / `height` / `length`) przechodzą na szerokość, głębokość i wysokość — w CRM bywają zapisane wymiary w różnej orientacji.
+
+Te dane trzyma CRM: karta sprzętu → „Wizualizacja” (tabela `equipment_visual_profiles`, `docs/wizualizator.md`). Cały katalog daje `GET /bridge/native/v1/warehouse?op=visualCatalog` (format `mavinci-visual-catalog`, klucz pozycji = id sprzętu w CRM). `catalog_from_visual(dane)` zamienia go na pozycje katalogu sceny, rodzaj elementu (`kinds`) i domyślne `params` (`defaults`: mocowanie i bryła urządzenia, ustawienie głośnika). Sprzęt bez kompletu wymiarów na karcie zatrzymuje odczyt (z `strict=False` trafia do `skipped`). Przykład: `examples/katalog_wizualizatora_testowy.json` — wpisy z migracji katalogu dla sprzętu sceny testowej.
+
+## Scena testowa
+
+`python -m mavinci_cad demo` tworzy **syntetyczną** salę 16 × 24 m. Nie jest to rzut istniejącego obiektu.
+
+Sala zawiera:
+
+- ściany z otworami;
+- słupy z kreskowaniem;
+- okna;
+- drzwi jako bloki (skalowane i obracane);
+- bar z łukiem, splajn i elipsę;
+- opisy i wymiar;
+- zamrożoną warstwę.
+
+Na scenie testowej stoi sprzęt z magazynu (`examples/crm_sprzet_testowy.json`):
+
+- 12 podestów ALUDECK;
+- ekran LED 8 × 5 kabinetów;
+- kratownica 4 × 2 m na dwóch wieżach LW 265 D;
+- ruchome głowy;
+- podświetlenie ścian;
+- Meyer Sound LINA i 900-LFC;
+- dogłośnienie i opóźnienia (QSC, RCF — w MAPP 3D jako ULTRA-X40 (110 x 50));
+- stoły na 100 miejsc.
+
+Ustawienia są przykładowe — służą do sprawdzenia zgodności plików, to nie jest projekt nagłośnienia ani oświetlenia.
+
+## Licencje bibliotek
+
+| Biblioteka | Licencja |
+|------------|----------|
+| ezdxf | MIT |
+| trimesh | MIT |
+| numpy | BSD |
+| matplotlib | licencja PSF |
+| pdfplumber, pdfminer.six (plany w PDF) | MIT |
+| pymvr (testy) | MIT |
+| LibreDWG | GPLv3 — osobny program, patrz wyżej |

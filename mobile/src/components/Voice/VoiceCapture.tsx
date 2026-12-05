@@ -17,6 +17,7 @@ const EXAMPLES = [
   'Zadanie: wysłać ofertę do Hotelu Omega do piątku',
   'Zapytanie od Jana Kowalskiego: konferencja 14 maja, 120 osób',
   'Zadanie z ostatnim numerem: oddzwonić jutro o 10',
+  'Zadanie: przygotować sprzęt na piątek, dodaj do zadania Mariusza Jeglińskiego',
 ];
 
 export default function VoiceCapture({ variant = 'card', onSaved }: { variant?: 'card' | 'icon'; onSaved?: (reply: VoiceReply) => void }) {

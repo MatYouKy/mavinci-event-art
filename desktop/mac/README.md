@@ -1857,3 +1857,19 @@ Zasady w bazie (migracja `20261203100000_event_steps_relay.sql`, opis: `docs/mob
 ## Aktualizacja — Siri i zegarek: klucz do szybkiego wpisu głosem (u354)
 
 - Ustawienia → „Siri i zegarek” (`Voice/VoiceShortcutSettings.swift`): osobisty klucz do skrótu „Zapisz w Mavinci” (spotkanie, zadanie albo zapytanie dyktowane po naciśnięciu przycisku czynności na Apple Watch albo po frazie „Cześć Mavinci” na iPhonie), kopiowanie klucza i adresu, wyłączanie kluczy, instrukcja ustawienia skrótu. Opis: `docs/voice-capture.md`.
+
+## Aktualizacja — Prezentacje: „Karta z produktu” bez dubli w dziale (u356)
+
+- `Showcase/ShowcaseSheets.swift` (`ShowcaseListPickerSheet`: `hide`, `hiddenNote`, `notes`), `ShowcaseStore.productCards(in:)`, `ShowcaseItemSummary.productIds`: produkty z kartą w wybranym dziale nie pokazują się w „Karta z produktu” (nazwy pod listą), z kartą w innym dziale — dopisek „karta w: …”.
+
+## Aktualizacja — termin eventu z pickerami (u357)
+
+- `Inquiries/EventScheduleFields.swift` (`EventSchedule`, `EventScheduleFields`): dzień z kalendarza, Jednodniowy / Wielodniowy, dzień zakończenia, godziny od / do z zegara; koniec przed początkiem — „Kończy się następnego dnia”. Używane w Ustaleniach zapytania, w oknie „Zmień termin i miejsce…” (karta „Termin i miejsce” na górze prawej kolumny karty zapytania, `op=workspaceSchedule`) i w Informacjach podstawowych oferty z zapytania (zapis w zapytaniu, `fields.schedule`; bez uprawnień do zapytania — podgląd).
+
+## Aktualizacja — stopka do Thunderbirda (u358)
+
+- Karta pracownika → Konta Email (`Team/EmployeeEmailAccountsView.swift`): „Kopiuj link do zdjęcia” przy miniaturce do stopki i „Stopka do Thunderbirda” przy koncie osobistym (`op=signatureHtml` — HTML jak w wiadomościach z CRM, obrazy jako publiczne adresy).
+
+## Aktualizacja — wątki: najnowsza wiadomość w podglądzie (u359)
+
+- Wiadomości (`Messages/MessagesView.swift`, `MessagesStore.swift`): kliknięcie wiadomości na górze zwiniętego wątku pokazuje w podglądzie najnowszą wiadomość wątku (jak Thunderbird; `selectThread`, `previewKey`); rozwinięcie wątku przenosi zaznaczenie na nią.

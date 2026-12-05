@@ -1,0 +1,188 @@
+{
+  "opis": "Wyciąg z magazynu CRM (equipment_items) użyty w scenie testowej: id, nazwa, marka, model, wymiary [cm], waga, liczba sztuk. Bez cen i danych osobowych. Stan po migracji 20261212130000_equipment_audit_u367 (audyt sprzętu): poprawione wymiary QSC K10.2 i RCF ART 932-A, waga hazera, marka wind.",
+  "pobrano": "2026-12-05",
+  "sprzet": [
+    {
+      "id": "470b908a-272b-447f-9f63-26809efef07b",
+      "name": "Blat Podest Sceniczny 1m x 2m",
+      "brand": "Alustage",
+      "model": "ALUDECK",
+      "dimensions_cm": {
+        "width": 100,
+        "height": 9,
+        "length": 200
+      },
+      "weight_kg": 32.45,
+      "total_quantity": 16
+    },
+    {
+      "id": "decaa66a-7f2b-4b7a-9b66-926688631067",
+      "name": "SCHODY MODUŁOWE 40cm",
+      "brand": "ALUSTAGE",
+      "model": "SM-04",
+      "dimensions_cm": {
+        "width": 99,
+        "height": 40,
+        "length": 40
+      },
+      "weight_kg": 19.7,
+      "total_quantity": 1
+    },
+    {
+      "id": "2957dbf1-41aa-4914-a48c-536919a2aa8a",
+      "name": "LED OUTDOOR",
+      "brand": "LED STAR",
+      "model": "LED P2.6",
+      "dimensions_cm": {
+        "width": 50,
+        "height": 8.2,
+        "length": 50
+      },
+      "weight_kg": 7.0,
+      "total_quantity": 68
+    },
+    {
+      "id": "2290e482-0bf4-4e89-ac22-c3b6c402ccb0",
+      "name": "TRAWERS 2m System Quadro 290 Black",
+      "brand": "ALUSTAGE",
+      "model": "AL34200",
+      "dimensions_cm": {
+        "width": 29,
+        "height": 29,
+        "length": 200
+      },
+      "weight_kg": 13.2,
+      "total_quantity": 17
+    },
+    {
+      "id": "8fe80664-954d-4783-b881-d592ab8af9e8",
+      "name": "Winda - LW 265 D Truss Lift 220kg 6,5m",
+      "brand": "Work Pro",
+      "model": "LW 265 D",
+      "dimensions_cm": {
+        "width": 40,
+        "height": 180,
+        "length": 40
+      },
+      "weight_kg": 93.4,
+      "total_quantity": 2
+    },
+    {
+      "id": "1fdfe18f-c1fd-4eb4-8f7c-fd8ffc526142",
+      "name": "A.LEDA Bee Eyes K10",
+      "brand": "A.LEDA",
+      "model": "K10",
+      "dimensions_cm": {
+        "width": 22,
+        "height": 38,
+        "length": 30
+      },
+      "weight_kg": 15.0,
+      "total_quantity": 4
+    },
+    {
+      "id": "e28be140-25d2-4a99-8138-a815776aef6a",
+      "name": "Light4Me Spot Focus 60 LED",
+      "brand": "Light4Me",
+      "model": "Focus 60",
+      "dimensions_cm": {
+        "width": 22.5,
+        "height": 32,
+        "length": 23
+      },
+      "weight_kg": 5.5,
+      "total_quantity": 6
+    },
+    {
+      "id": "34ce539e-7a97-4479-8bbc-62a47e14465a",
+      "name": "LED PAR - RGBWA + UV 6 in 1",
+      "brand": "SHEHDS - Ledbar",
+      "model": "7x18w",
+      "dimensions_cm": {
+        "width": 17.8,
+        "height": 11.3,
+        "length": 17.9
+      },
+      "weight_kg": 0.9,
+      "total_quantity": 40
+    },
+    {
+      "id": "278b281c-9ddf-4dc3-80df-1e78c7eadc57",
+      "name": "System Liniowy - LINA",
+      "brand": "Meyer Sound",
+      "model": "LINA",
+      "dimensions_cm": {
+        "width": 51.5,
+        "height": 21.3,
+        "length": 38.9
+      },
+      "weight_kg": 19.5,
+      "total_quantity": 12
+    },
+    {
+      "id": "2f90d735-9e51-49a2-b4d3-fb2f0f22b0aa",
+      "name": "Subwoofer Meyer Sound",
+      "brand": "Meyer Sound",
+      "model": "900 LFC",
+      "dimensions_cm": {
+        "width": 69.8,
+        "height": 62.1,
+        "length": 63.2
+      },
+      "weight_kg": 61.7,
+      "total_quantity": 6
+    },
+    {
+      "id": "b3ad5957-b855-4cd8-b4d1-66221e10bcbb",
+      "name": "Kolumna Aktywna QSC K10.2",
+      "brand": "QSC",
+      "model": "K10.2",
+      "dimensions_cm": {
+        "width": 32,
+        "height": 51.9,
+        "length": 30
+      },
+      "weight_kg": 14.5,
+      "total_quantity": 2
+    },
+    {
+      "id": "6be5c33b-6f0c-4c3e-98d7-fdbbde714565",
+      "name": "Kolumna RCF ART932-a",
+      "brand": "RCF",
+      "model": "ART932-a",
+      "dimensions_cm": {
+        "width": 37,
+        "height": 64.2,
+        "length": 36.3
+      },
+      "weight_kg": 18.8,
+      "total_quantity": 2
+    },
+    {
+      "id": "7728fd07-2db3-4359-8350-e72908bceb89",
+      "name": "STÓŁ  DJ120 MKII",
+      "brand": "STAND4ME",
+      "model": "DJ120 MKII",
+      "dimensions_cm": {
+        "width": 122,
+        "height": 93,
+        "length": 32
+      },
+      "weight_kg": 10.0,
+      "total_quantity": 2
+    },
+    {
+      "id": "bd744b17-3574-4f67-a7be-d1ed68596f6d",
+      "name": "HAZER  CAMEO INSTANT HAZER 1500 T PRO",
+      "brand": "Cameo ",
+      "model": "INSTANT HAZER 1500 T PRO",
+      "dimensions_cm": {
+        "width": 41.5,
+        "height": 26.6,
+        "length": 55.5
+      },
+      "weight_kg": 18.2,
+      "total_quantity": 1
+    }
+  ]
+}

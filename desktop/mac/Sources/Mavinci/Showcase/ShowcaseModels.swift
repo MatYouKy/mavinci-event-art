@@ -328,6 +328,8 @@ struct ShowcaseItemSummary: Codable, Hashable, Identifiable {
     var version: Int
     var thumbKey: String?
     var productNames: [String]
+    /// Produkty karty (katalog) — „Karta z produktu” pomija produkty z kartą w dziale. Starszy serwer — brak pola.
+    var productIds: [String]?
     var blockCount: Int
     var problems: Int
     var updatedAt: String

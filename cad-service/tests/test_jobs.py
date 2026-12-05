@@ -1,0 +1,165 @@
+"""Rzut obiektu (plans.py), paczka wizualizacji (package.py), model sprzętu w scenie i usługa HTTP dla tych zadań."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import threading
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+import ezdxf
+import numpy as np
+import pytest
+import trimesh
+from trimesh.visual.material import PBRMaterial
+
+from mavinci_cad.models import convert_model, device_mesh
+from mavinci_cad.package import build_package
+from mavinci_cad.plans import process_plan
+from mavinci_cad.server import make_server
+from mavinci_cad.validate import validate_file
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "scena_testowa.json"
+
+
+def _plan(path: Path) -> Path:
+    """Dwie części sal (A | B) ze ścianą przesuwną, metry — jak rzuty Hotelu Omega."""
+    doc = ezdxf.new("R2013", setup=False, units=6)
+    msp = doc.modelspace()
+    doc.layers.add("SCIANY")
+    doc.layers.add("CZESCI_SAL").off()
+    for a, b in (((0, 0), (24, 0)), ((24, 0), (24, 16)), ((24, 16), (0, 16)), ((0, 16), (0, 0))):
+        msp.add_line(a, b, dxfattribs={"layer": "SCIANY"})
+    msp.add_line((12, 0), (12, 16), dxfattribs={"layer": "PODZIAL_A_B"})
+    for name, pts in (("Sala A; 4 m", [(0, 0), (12, 0), (12, 16), (0, 16)]), ("Sala B", [(12, 0), (24, 0), (24, 16), (12, 16)])):
+        msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "CZESCI_SAL"})
+        c = np.mean(pts, axis=0)
+        msp.add_text(name, height=0.3, dxfattribs={"layer": "CZESCI_SAL"}).set_placement(
+            tuple(c), align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+    doc.saveas(path)
+    return path
+
+
+def _speaker_glb(path: Path) -> Path:
+    """Skrzynia z maskownicą z przodu (+Z) i znaczkiem po lewej stronie urządzenia (+X w glTF)."""
+    scene = trimesh.Scene()
+    cab = trimesh.creation.box((0.515, 0.213, 0.389))
+    cab.apply_translation((0, 0.1065, 0))
+    cab.visual = trimesh.visual.TextureVisuals(material=PBRMaterial(baseColorFactor=[20, 20, 22, 255]))
+    grille = trimesh.creation.box((0.49, 0.19, 0.01))
+    grille.apply_translation((0, 0.1065, 0.1995))
+    grille.visual = trimesh.visual.TextureVisuals(material=PBRMaterial(baseColorFactor=[200, 200, 200, 255]))
+    mark = trimesh.creation.box((0.05, 0.05, 0.05))
+    mark.apply_translation((0.3, 0.1, 0))
+    mark.visual = trimesh.visual.TextureVisuals(material=PBRMaterial(baseColorFactor=[255, 0, 0, 255]))
+    for name, mesh in (("obudowa", cab), ("maskownica", grille), ("znak", mark)):
+        scene.add_geometry(mesh, node_name=name)
+    scene.export(path)
+    return path
+
+
+def test_device_mesh_in_scene_axes(tmp_path):
+    """glTF (Y w górę, przód +Z) → element sceny (Z w górę, przód +X do widowni, lewa strona urządzenia +Y)."""
+    mesh = device_mesh(_speaker_glb(tmp_path / "g.glb"))
+    lo, hi = mesh.bounds
+    assert lo[2] == pytest.approx(0.0) and hi[2] == pytest.approx(0.213)
+    colors = np.asarray(mesh.visual.face_colors)
+    grille = mesh.triangles_center[(colors[:, 0] == 200)]
+    red = mesh.triangles_center[(colors[:, 0] == 255) & (colors[:, 1] == 0)]
+    assert grille[:, 0].min() > 0.19  # maskownica z przodu (+X)
+    assert red[:, 1].min() > 0.25  # znak po lewej stronie urządzenia (+Y)
+    hanging = device_mesh(tmp_path / "g.glb", hanging=True)
+    assert hanging.bounds[1][2] == pytest.approx(0.0) and hanging.bounds[0][2] == pytest.approx(-0.213)
+
+
+def test_plan_parts_and_preview(tmp_path):
+    report = process_plan(_plan(tmp_path / "omega.dxf"), tmp_path / "out", "rzut")
+    assert [p["nazwa"] for p in report["czesci"]] == ["Sala A", "Sala B"]
+    assert report["czesci"][0]["wysokosc_m"] == 4.0 and report["czesci"][0]["pole_m2"] == 192.0
+    assert report["sciany_przesuwne"] == {"PODZIAL_A_B": ["Sala A", "Sala B"]} and report["sciany"] == ["SCIANY"]
+    assert report["pliki"] == {"podglad": "rzut_podglad.png"} and report["ostrzezenia"] == []
+    assert (tmp_path / "out" / "rzut_podglad.png").read_bytes()[:4] == b"\x89PNG"
+    bare = tmp_path / "bez.dxf"
+    doc = ezdxf.new("R2013", setup=False, units=6)
+    doc.modelspace().add_line((0, 0), (10, 0), dxfattribs={"layer": "SCIANY"})
+    doc.saveas(bare)
+    assert process_plan(bare, tmp_path / "out2", "rzut")["czesci"] == []
+
+
+def _package(tmp_path: Path, *, parts: list[str] | None = None) -> Path:
+    scene = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    lina = scene["catalog"]["lina"]["size_m"]
+    convert_model(_speaker_glb(tmp_path / "zrodlo.glb"), tmp_path / "m", "lina", dims_m=(lina["w"], lina["d"], lina["h"]))
+    scene["catalog"]["lina"]["model_glb"] = "modele/lina.glb"
+    if parts is not None:
+        scene["venue"] = {"transform": {"origin": [12.0, 8.0], "audience_deg": 0.0}, "parts": parts}
+    path = tmp_path / "paczka.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("scena.json", json.dumps(scene))
+        zf.write(tmp_path / "m" / "lina.glb", "modele/lina.glb")
+        if parts is not None:
+            zf.write(_plan(tmp_path / "rzut.dxf"), "rzut.dxf")
+    return path
+
+
+def test_package_builds_files_with_models(tmp_path):
+    report = build_package(_package(tmp_path, parts=["Sala B"]), tmp_path / "out", "w")
+    out = tmp_path / "out"
+    assert set(report["pliki"]) == {"capture_mvr", "capture_mvr_glb", "mapp3d", "mapp3d_dxf", "mapp3d_glosniki",
+                                    "web_glb", "rzut_png", "scena"}
+    for key in ("capture_mvr", "capture_mvr_glb", "mapp3d"):
+        assert validate_file(out / report["pliki"][key])["poprawny"], key
+    web = trimesh.load(out / report["pliki"]["web_glb"], force="scene")
+    assert any(getattr(m.visual, "kind", None) == "vertex" for m in web.geometry.values())  # model LINA z kolorami
+    assert report["sale_laczone"]["czesci"] == ["Sala B"] and report["sale_laczone"]["zamkniete_sciany"] == ["PODZIAL_A_B"]
+    saved = json.loads((out / report["pliki"]["scena"]).read_text(encoding="utf-8"))
+    assert saved["catalog"]["lina"]["model_glb"] == "modele/lina.glb"
+
+
+def test_package_rejects_bad_content(tmp_path):
+    path = tmp_path / "zla.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("../scena.json", "{}")
+    with pytest.raises(ValueError, match="Niedozwolona ścieżka"):
+        build_package(path, tmp_path / "o", "w")
+    with zipfile.ZipFile(path, "w") as zf:
+        scene = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        scene["catalog"]["lina"]["model_glb"] = "../../etc/passwd"
+        zf.writestr("scena.json", json.dumps(scene))
+    with pytest.raises(ValueError, match="brak modelu 3D"):
+        build_package(path, tmp_path / "o", "w")
+
+
+@pytest.fixture()
+def cad_server():
+    server = make_server("127.0.0.1", 0, "sekret")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def _post(url, data, name):
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Authorization": "Bearer sekret", "X-Filename": name})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read())
+
+
+def test_server_plan_and_package(cad_server, tmp_path):
+    code, body = _post(cad_server + "/v1/rzut", _plan(tmp_path / "o.dxf").read_bytes(), "Hotel%20Omega.dxf")
+    assert code == 200 and body["raport"]["zrodlo"] == "Hotel Omega.dxf" and len(body["raport"]["czesci"]) == 2
+    assert base64.b64decode(body["pliki"]["podglad"])[:4] == b"\x89PNG"
+    code, body = _post(cad_server + "/v1/pakiet", _package(tmp_path).read_bytes(), "wizualizacja.zip")
+    assert code == 200 and set(body["pliki"]) >= {"capture_mvr", "mapp3d", "web_glb", "rzut_png"}
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(body["pliki"]["mapp3d"]))) as zf:
+        assert any(n.endswith(".xml") for n in zf.namelist())
+    assert _post(cad_server + "/v1/rzut", b"x", "plan.skp")[0] == 400
+    assert _post(cad_server + "/v1/inne", b"x", "a.zip")[0] == 404

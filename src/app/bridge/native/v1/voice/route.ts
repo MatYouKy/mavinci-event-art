@@ -1,8 +1,8 @@
-import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
+import { nativeContext, nativeJson, nativeUnauthorized, readJson, type NativeContext } from '@/lib/native/auth';
 import { invalidateVoiceRecord } from '@/lib/voice/voiceInvalidate.server';
 import { SITE } from '@/lib/SEO/site';
 import {
-  createShortcutKey, revokeShortcutKey, shortcutKeys, shortcutSetup, voiceCapture, voiceChoose, type VoiceReply,
+  createShortcutKey, revokeShortcutKey, shortcutKeys, shortcutSetup, voiceCapture, voiceChoose, type VoicePush, type VoiceReply,
 } from '@/lib/voice/voiceCapture.server';
 
 export const runtime = 'nodejs';
@@ -17,6 +17,11 @@ export const maxDuration = 60;
 
 const failure = (message: string, status = 400) => nativeJson({ error: message }, status);
 const errorText = (error: unknown, fallback: string) => (error as { message?: string })?.message || fallback;
+
+/** Push o przypisaniu do zadania głosem (u359) — jak zapis zadania z aplikacji (`send-task-assignment-push`, sesja pracownika). */
+const pushFor = (ctx: NativeContext): VoicePush => async (ids) => {
+  await Promise.allSettled(ids.map((assignment_id) => ctx.supabase.functions.invoke('send-task-assignment-push', { body: { assignment_id } })));
+};
 
 /** Po zapisie — odświeżenie list (Mac, telefon) i odpowiedź. */
 function settled(result: VoiceReply) {
@@ -49,9 +54,9 @@ export async function POST(request: Request) {
   try {
     switch (String(body.op || '')) {
       case 'capture':
-        return settled(await voiceCapture({ employeeId: ctx.employee.id, text: body.text, clipboard: body.phone, source: 'app' }));
+        return settled(await voiceCapture({ employeeId: ctx.employee.id, text: body.text, clipboard: body.phone, source: 'app', push: pushFor(ctx) }));
       case 'choose':
-        return settled(await voiceChoose({ employeeId: ctx.employee.id, requestId: body.requestId, option: body.option }));
+        return settled(await voiceChoose({ employeeId: ctx.employee.id, requestId: body.requestId, option: body.option, push: pushFor(ctx) }));
       case 'keyCreate':
         return nativeJson({ ...(await createShortcutKey(ctx.employee.id, body.label)), setup: shortcutSetup(SITE.url) });
       case 'keyRevoke':

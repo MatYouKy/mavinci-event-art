@@ -1,10 +1,11 @@
 import { supabase } from './supabase';
 import { CRM_URL } from './eventCardApi';
+import type { EquipmentVisualRecord } from './equipmentVisualProfile';
 
 /*
  * Karta sprzętu w aplikacji — to samo API co Magazyn na Macu (`/bridge/native/v1/warehouse`, `src/lib/native/warehouse.ts`
  * i `warehouseOps.ts`): pełna karta jak `/crm/equipment/[id]` (dane, parametry, zakup, skład zestawu, jednostki, galeria, pliki,
- * historia zmian — `op=detail`), historia jednostki (`op=unitEvents`) oraz galeria dla zarządzających magazynem (dodanie zdjęcia,
+ * historia zmian, wpis katalogu wizualizatora — `op=detail`), historia jednostki (`op=unitEvents`) oraz galeria dla zarządzających magazynem (dodanie zdjęcia,
  * zdjęcie główne, usunięcie). Token sesji pracownika i `x-mavinci-client: phone` — uprawnienia jak w CRM (RLS).
  */
 
@@ -115,6 +116,8 @@ export type EquipmentDetailData = {
   images: WarehouseImage[];
   files: WarehouseFile[];
   history: WarehouseHistoryEntry[];
+  /** Katalog wizualizatora (zakładka „Wizualizacja”); `null` albo brak — sprzęt nie jest w katalogu. */
+  visual?: EquipmentVisualRecord | null;
 };
 
 export type WarehouseUnitEvent = {
@@ -256,6 +259,8 @@ const HISTORY_FIELDS: Record<string, string> = {
   model: 'Model',
   description: 'Opis',
   weight_kg: 'Waga (kg)',
+  dimensions_cm: 'Wymiary (cm)',
+  user_manual_url: 'Instrukcja obsługi',
   purchase_date: 'Data zakupu',
   purchase_price: 'Cena zakupu',
   rental_price_per_day: 'Cena wynajmu za dzień',
@@ -263,6 +268,7 @@ const HISTORY_FIELDS: Record<string, string> = {
   power_specs: 'Specyfikacja prądowa',
   requires_pre_check: 'Sprawdzenie przed wydaniem',
   pre_check_instructions: 'Instrukcja sprawdzenia',
+  visual_profile: 'Wizualizacja',
 };
 export const historyField = (field: string) => HISTORY_FIELDS[field] ?? field;
 

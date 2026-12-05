@@ -4,7 +4,8 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import type { NativeContext } from '@/lib/native/auth';
 
 /*
- * Osobna sesja dla rozszerzenia „Mavinci” w aplikacji Pliki na iPhonie i iPadzie (File Provider, osobny proces).
+ * Osobna sesja dla rozszerzenia „Mavinci” w aplikacji Pliki na iPhonie i iPadzie (File Provider, osobny proces) i dla
+ * aplikacji Mavinci na Apple Watch (u365 — eventy i spotkania na zegarku; `mobile/src/lib/watchLink.ts`).
  *
  * Aplikacja na telefonie odświeża swoją sesję Supabase sama, a token odświeżania można użyć tylko raz — gdyby rozszerzenie
  * odświeżało tę samą sesję, jeden z procesów unieważniałby drugiemu tokeny (i wylogowywał aplikację). Dlatego rozszerzenie
@@ -24,20 +25,20 @@ export class DeviceSessionError extends Error {
 export type DeviceSession = { session: Record<string, unknown> };
 
 export async function createDeviceSession(ctx: NativeContext): Promise<DeviceSession> {
-  if (ctx.client !== 'phone') throw new DeviceSessionError('Osobną sesję dla aplikacji Pliki tworzy tylko aplikacja na telefon i tablet.', 400);
+  if (ctx.client !== 'phone') throw new DeviceSessionError('Osobną sesję (Pliki, Apple Watch) tworzy tylko aplikacja na telefon i tablet.', 400);
   const { data: auth, error: authError } = await ctx.supabase.auth.getUser();
   const user = auth?.user;
   if (authError || !user) throw new DeviceSessionError('Sesja wygasła. Zaloguj się ponownie.', 401);
   if (user.id !== ctx.employee.authUserId) throw new DeviceSessionError('Sesja nie należy do tego pracownika.', 403);
   const email = (user.email || '').trim();
-  if (!email) throw new DeviceSessionError('Konto bez adresu e-mail — Mavinci w aplikacji Pliki wymaga logowania e-mailem.', 400);
+  if (!email) throw new DeviceSessionError('Konto bez adresu e-mail — Mavinci w aplikacji Pliki i na zegarku wymaga logowania e-mailem.', 400);
 
   const admin = createSupabaseAdminClient();
   const { data: link, error: linkError } = await admin.auth.admin.generateLink({ type: 'magiclink', email });
   const tokenHash = link?.properties?.hashed_token;
   if (linkError || !tokenHash || link.user?.id !== user.id) {
     console.error('[native device-session] link', linkError?.message || 'brak tokenu');
-    throw new DeviceSessionError('Nie udało się przygotować dostępu dla aplikacji Pliki.', 500);
+    throw new DeviceSessionError('Nie udało się przygotować dostępu (Pliki, Apple Watch).', 500);
   }
   const anon = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -46,7 +47,7 @@ export async function createDeviceSession(ctx: NativeContext): Promise<DeviceSes
   const session = verified?.session;
   if (verifyError || !session || session.user?.id !== user.id) {
     console.error('[native device-session] verify', verifyError?.message || 'brak sesji');
-    throw new DeviceSessionError('Nie udało się przygotować dostępu dla aplikacji Pliki.', 500);
+    throw new DeviceSessionError('Nie udało się przygotować dostępu (Pliki, Apple Watch).', 500);
   }
   return { session: session as unknown as Record<string, unknown> };
 }

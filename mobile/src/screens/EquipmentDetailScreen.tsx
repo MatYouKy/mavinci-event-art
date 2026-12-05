@@ -4,7 +4,7 @@ import { Feather } from '@expo/vector-icons';
 
 import ImageGalleryViewer, { type ViewerImage } from '../components/ImageViewer/ImageGalleryViewer';
 import {
-  ComponentsTab, DetailsTab, FilesTab, GalleryTab, HistoryTab, InfoRow, PurchaseTab, Section, TechnicalTab, UnitsTab, equipmentTabs,
+  ComponentsTab, DetailsTab, FilesTab, GalleryTab, HistoryTab, InfoRow, PurchaseTab, Section, TechnicalTab, UnitsTab, VisualTab, equipmentTabs,
   type EquipmentTabId,
 } from '../components/Equipment/EquipmentDetailTabs';
 import { Chip, useNotice } from '../components/Inquiries/InquiryKit';
@@ -168,6 +168,7 @@ function ItemDetail({ equipmentId, onBack }: { equipmentId: string; onBack: () =
           <GalleryTab detail={detail} canManage={manage} notice={notice} onChanged={() => load('silent')} />
         ) : null}
         {active === 'files' ? <FilesTab detail={detail} onOpenImage={openImage} /> : null}
+        {active === 'visual' ? <VisualTab detail={detail} /> : null}
         {active === 'history' ? <HistoryTab detail={detail} names={names} /> : null}
         <View style={styles.bottom} />
       </ScrollView>

@@ -1,0 +1,700 @@
+"""Testy konwertera i eksportów (pytest)."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import math
+import shutil
+import subprocess
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+import ezdxf
+import numpy as np
+import pytest
+
+from mavinci_cad.arrays import array_reference, box_matrices, speaker_array
+from mavinci_cad.build import build_outputs
+from mavinci_cad.demo import EXAMPLES, build_test_scene
+from mavinci_cad.dwg import DwgError, dwg_to_dxf, sniff_dwg
+from mavinci_cad.export_3ds import LIMIT, edge_flags, read_3ds, write_3ds
+from mavinci_cad.export_mapp import (MAPP_FLOWN, MAPP_GROUNDSTACK, MAPP_INDIVIDUAL, REF_FRONT_FACE, REF_SYSTEM, _pl,
+                                     speaker_rows, validate_mapp_dxf)
+from mavinci_cad.export_mapp_project import (STANDING_EAR_M, SEATED_EAR_M, _area, assign_outputs, audience_zones,
+                                             export_mapp_project, loudspeaker_xml, microphones, output_labels,
+                                             validate_mapp_project)
+from mavinci_cad.geometry import expand_scene, venue_parts
+from mavinci_cad.layout import RoundTable, layout_round_tables, min_center_distance
+from mavinci_cad.rooms import load_object, venue_for
+from mavinci_cad.scene import CatalogEntry, Item, Scene, catalog_from_visual
+from mavinci_cad.testhall import HALL_HEIGHT_M, STAGE_REFERENCE, expected_scene_bounds, write_test_hall
+from mavinci_cad.validate import validate_glb, validate_mvr
+from mavinci_cad.venue import VenueTransform, read_venue
+
+
+@pytest.fixture(scope="module")
+def hall(tmp_path_factory) -> Path:
+    return write_test_hall(tmp_path_factory.mktemp("sala") / "sala.dxf", dxfversion="R2000")
+
+
+@pytest.fixture(scope="module")
+def outputs(tmp_path_factory, hall):
+    out = tmp_path_factory.mktemp("wynik")
+    venue = read_venue(hall, transform=STAGE_REFERENCE)
+    scene = build_test_scene()
+    scene.venue = {"file": hall.name, "transform": STAGE_REFERENCE.to_json(), "height": HALL_HEIGHT_M,
+                   "wall_layers": venue.wall_layers() + venue.column_layers()}
+    report = build_outputs(scene, venue, out, "t")
+    return out, report, scene
+
+
+# --- 3DS ----------------------------------------------------------------------------------------
+
+def test_3ds_roundtrip():
+    rng = np.random.default_rng(1)
+    verts = rng.normal(size=(50, 3)).astype(np.float32) * 1000
+    faces = rng.integers(0, 50, size=(80, 3))
+    objs = read_3ds(write_3ds([(verts, faces)]))
+    assert len(objs) == 1
+    assert np.array_equal(objs[0]["vertices"], verts)
+    assert np.array_equal(objs[0]["faces"], faces)
+
+
+def test_3ds_splits_large_meshes():
+    n = LIMIT + 500
+    verts = np.arange(n * 3, dtype=np.float32).reshape(n, 3)
+    faces = np.stack([np.arange(n - 2), np.arange(1, n - 1), np.arange(2, n)], axis=1)
+    objs = read_3ds(write_3ds([(verts, faces)]))
+    assert len(objs) > 1
+    assert sum(len(o["faces"]) for o in objs) == len(faces)
+    assert all(len(o["vertices"]) <= LIMIT for o in objs)
+    rebuilt = np.concatenate([o["vertices"][o["faces"]] for o in objs])
+    assert np.array_equal(rebuilt, verts[faces])
+
+
+def test_3ds_edge_flags_hide_coplanar_diagonals():
+    import trimesh
+
+    # Kwadrat z dwóch trójkątów: przekątna 0–2 to CA w pierwszym i AB w drugim — obie ukryte.
+    square = np.array([[0, 0, 0], [1000, 0, 0], [1000, 1000, 0], [0, 1000, 0]], dtype=float)
+    assert edge_flags(square, np.array([[0, 1, 2], [0, 2, 3]])).tolist() == [0x6, 0x3]
+    # Zagięty kwadrat (90°): wspólna krawędź zostaje widoczna.
+    bent = square.copy()
+    bent[3] = [0, 0, 1000]
+    assert edge_flags(bent, np.array([[0, 1, 2], [0, 2, 3]])).tolist() == [0x7, 0x7]
+    # Prostopadłościan: 12 krawędzi bryły widocznych z obu stron, przekątne ukryte.
+    box = trimesh.creation.box((1000, 2000, 3000))
+    flags = edge_flags(box.vertices, box.faces)
+    assert sum(bin(int(x)).count("1") for x in flags) == 24
+    # Siatka z powielonymi wierzchołkami daje ten sam wynik.
+    soup = box.vertices[box.faces].reshape(-1, 3)
+    assert edge_flags(soup, np.arange(len(soup)).reshape(-1, 3)).tolist() == flags.tolist()
+    # Płaski okrąg (wachlarz): widoczny tylko obwód.
+    disc = trimesh.creation.cylinder(radius=500, height=10, sections=24)
+    top = disc.faces[np.isclose(disc.face_normals[:, 2], 1)]
+    top_flags = edge_flags(disc.vertices, top)
+    assert sum(bin(int(x)).count("1") for x in top_flags) == 24
+    # Zapis i odczyt zachowują flagi.
+    assert read_3ds(write_3ds([(box.vertices, box.faces)], face_flags=[flags]))[0]["flags"].tolist() == flags.tolist()
+
+
+# --- plan sali ----------------------------------------------------------------------------------
+
+def test_venue_reads_test_hall(hall):
+    venue = read_venue(hall, transform=STAGE_REFERENCE)
+    assert venue.unit_name == "mm" and venue.unit_to_m == pytest.approx(0.001)
+    assert venue.wall_layers() == ["A-MURY"]
+    assert venue.column_layers() == ["A-SLUPY"]
+    for kind in ("HATCH", "TEXT", "MTEXT", "DIMENSION", "ukryta warstwa"):
+        assert venue.skipped[kind] > 0, kind
+    assert "A-MEBLE-ISTNIEJACE" not in venue.segments  # warstwa zamrożona
+    walls = venue.scene_segments(["A-MURY"])["A-MURY"].reshape(-1, 3)
+    (xmin, xmax), (ymin, ymax) = expected_scene_bounds()
+    assert walls[:, 0].min() == pytest.approx(xmin - 0.3)
+    assert walls[:, 0].max() == pytest.approx(xmax + 0.3)
+    assert walls[:, 1].min() == pytest.approx(ymin - 0.3)
+    assert walls[:, 1].max() == pytest.approx(ymax + 0.3)
+    columns = venue.scene_segments(["A-SLUPY"])["A-SLUPY"].reshape(-1, 3)
+    centers = {(round(x, 2), round(y, 2)) for x, y in zip(columns[:, 0], columns[:, 1])}
+    assert (5.25, -4.25) in centers and (11.75, 4.25) in centers
+    # Blok drzwi na warstwie 0 dziedziczy warstwę wstawienia.
+    assert "0" not in venue.segments and "A-DRZWI" in venue.segments
+
+
+def test_venue_walls_only_from_wall_layers(hall):
+    venue = read_venue(hall, transform=STAGE_REFERENCE)
+    segs = venue.scene_segments()
+    walls = venue.wall_layers() + venue.column_layers()
+    lo, hi = venue.bounds()
+    parts, geo = venue_parts(segs, walls, HALL_HEIGHT_M, (float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])))
+    meshes = {p.name: geo.mesh(p.geom_key) for p in parts}
+
+    def boxes(layers):
+        s = np.concatenate([segs[n] for n in layers])
+        return int((np.linalg.norm(s[:, 1, :2] - s[:, 0, :2], axis=1) > 1e-6).sum())
+
+    other = [n for n in segs if n not in walls]
+    # Ściany: tylko warstwy ścian i słupów, do wysokości sali; drzwi, okna i dekoracje — płaski rzut.
+    assert len(meshes["Sala — ściany"].faces) == 12 * boxes([n for n in walls if n in segs])
+    assert meshes["Sala — ściany"].bounds[1][2] == pytest.approx(HALL_HEIGHT_M)
+    assert len(meshes["Sala — rzut"].faces) == 12 * boxes(other)
+    assert meshes["Sala — rzut"].bounds[1][2] < 0.01
+
+
+def test_units_override(hall):
+    mm = read_venue(hall)
+    cm = read_venue(hall, units="cm")
+    # Ściany to same odcinki proste (łuki dzielą się zależnie od przyjętej skali).
+    assert np.allclose(cm.segments["A-MURY"], mm.segments["A-MURY"] * 10)
+    assert cm.unit_name == "cm"
+
+
+def test_not_a_dwg(tmp_path):
+    bad = tmp_path / "x.dwg"
+    bad.write_bytes(b"PK\x03\x04 nie dwg")
+    with pytest.raises(DwgError):
+        sniff_dwg(bad)
+
+
+@pytest.mark.skipif(not (shutil.which("dwg2dxf") and shutil.which("dxf2dwg")), reason="brak LibreDWG")
+def test_dwg_roundtrip(tmp_path, hall):
+    dwg = tmp_path / "sala.dwg"
+    subprocess.run(["dxf2dwg", "-y", "-o", str(dwg), str(hall)], check=True, capture_output=True, timeout=120)
+    conv = dwg_to_dxf(dwg, tmp_path / "z_dwg.dxf")
+    a = read_venue(hall)
+    b = read_venue(conv.dxf_path)
+    assert a.layers() == b.layers()
+    for name in a.layers():
+        sa = np.sort(np.round(a.segments[name].reshape(-1, 6), 4), axis=0)
+        sb = np.sort(np.round(b.segments[name].reshape(-1, 6), 4), axis=0)
+        assert np.allclose(sa, sb, atol=1e-3), name
+
+
+# --- rozstawienie stołów ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("pattern", ["grid", "hex"])
+def test_layout_spacing(pattern):
+    table = RoundTable(diameter=1.8, seats=10, chair_zone=0.55)
+    zone = (0.0, 0.0, 20.0, 12.0)
+    column = (9.75, 5.75, 10.25, 6.25)
+    tables = layout_round_tables(zone, table, aisle=0.6, obstacles=[column], clearance=0.3, pattern=pattern)
+    r = table.footprint_radius
+    assert tables
+    assert min_center_distance(tables) >= 2 * r + 0.6 - 1e-6
+    for t in tables:
+        assert zone[0] + r - 1e-9 <= t.x <= zone[2] - r + 1e-9
+        assert zone[1] + r - 1e-9 <= t.y <= zone[3] - r + 1e-9
+        dx = max(column[0] - t.x, 0, t.x - column[2])
+        dy = max(column[1] - t.y, 0, t.y - column[3])
+        assert np.hypot(dx, dy) >= r + 0.3 - 1e-9
+    assert [t.number for t in tables] == list(range(1, len(tables) + 1))
+
+
+# --- scena i eksporty ------------------------------------------------------------------------------
+
+def test_scene_json_roundtrip(tmp_path):
+    scene = build_test_scene()
+    scene.save(tmp_path / "s.json")
+    again = Scene.load(tmp_path / "s.json")
+    assert [i.id for i in again.items] == [i.id for i in scene.items]
+    assert again.catalog["lina"].mapp == {"model": "LINA", "array_frame": "MG-MINA forward"}
+
+
+def test_visual_catalog_from_crm_matches_test_scene():
+    """Katalog wizualizatora z CRM (wpisy z migracji 20261212140000, przeliczone modułem CRM) = katalog sceny testowej."""
+    data = json.loads((EXAMPLES / "katalog_wizualizatora_testowy.json").read_text(encoding="utf-8"))
+    visual = catalog_from_visual(data)
+    scene = build_test_scene()
+    by_id = {entry.equipment_id: entry for entry in scene.catalog.values()}
+    assert visual.skipped == {} and set(visual.entries) == set(by_id)
+    for key, entry in visual.entries.items():
+        ref = by_id[key]
+        assert entry.key == entry.equipment_id == key
+        for name in ("name", "brand", "model", "size_m", "weight_kg", "quantity_owned", "capture", "mapp"):
+            assert getattr(entry, name) == getattr(ref, name), (ref.key, name)
+    # Rodzaj elementu i domyślne mocowanie urządzeń — jak w scenie testowej.
+    for item in scene.items:
+        if not item.catalog:
+            continue
+        key = scene.catalog[item.catalog].equipment_id
+        assert visual.kinds[key] == item.kind, item.name
+        if item.kind == "fixture":
+            assert visual.defaults[key] == {"type": item.params["type"], "mount": item.params["mount"]}, item.name
+
+
+def test_visual_catalog_skips_equipment_without_dimensions():
+    data = {"format": "mavinci-visual-catalog", "version": 1, "items": [
+        {"equipmentId": "a", "kind": "prop", "defaults": {}, "problems": ["Brak wymiaru „Wysokość” na karcie sprzętu."],
+         "catalog": {"key": "a", "name": "Bez wysokości", "equipment_id": "a", "size_m": None}},
+        {"equipmentId": "b", "kind": "prop", "defaults": {}, "problems": [],
+         "catalog": {"key": "b", "name": "Skrzynia", "equipment_id": "b", "size_m": {"w": 0.5, "d": 0.4, "h": 0.3}}},
+    ]}
+    with pytest.raises(ValueError, match="Wysokość"):
+        catalog_from_visual(data)
+    visual = catalog_from_visual(data, strict=False)
+    assert list(visual.entries) == ["b"] and list(visual.skipped) == ["a"]
+    assert visual.entries["b"].size_m == {"w": 0.5, "d": 0.4, "h": 0.3}
+    with pytest.raises(ValueError, match="katalog wizualizatora"):
+        catalog_from_visual({"format": "mavinci-wizualizator"})
+
+
+def test_inventory_matches_warehouse(outputs):
+    _, report, _ = outputs
+    rows = {r["id_sprzetu"]: r for r in report["magazyn"]}
+    assert all(r["wystarczy"] for r in rows.values())
+    assert rows["470b908a-272b-447f-9f63-26809efef07b"]["uzyte"] == 12  # podesty 1×2 m
+    assert rows["2957dbf1-41aa-4914-a48c-536919a2aa8a"]["uzyte"] == 40  # kabinety LED
+    assert rows["278b281c-9ddf-4dc3-80df-1e78c7eadc57"]["uzyte"] == 8   # LINA
+
+
+def test_mvr_valid(outputs):
+    out, _, _ = outputs
+    for name in ("t_capture.mvr", "t_capture_glb.mvr"):
+        report = validate_mvr(out / name)
+        assert report["poprawny"], report["problemy"]
+        assert report["wersja_mvr"] == "1.4"
+        if "obiekty" in report["pymvr"]:
+            assert report["pymvr"]["obiekty"]["Fixture"] == 16
+            assert report["pymvr"]["obiekty"]["Truss"] == 4
+
+
+def test_mvr_geometry_hides_flat_diagonals(outputs):
+    out, _, _ = outputs
+    with zipfile.ZipFile(out / "t_capture.mvr") as z:
+        meshes = [o for name in z.namelist() if name.endswith(".3ds") for o in read_3ds(z.read(name))]
+    flags = np.concatenate([o["flags"] for o in meshes])
+    assert len(flags) and (flags < 0x7).any()
+    for o in meshes:
+        assert edge_flags(o["vertices"], o["faces"]).tolist() == o["flags"].tolist()
+
+
+def test_mvr_matrices_and_ids(outputs):
+    out, _, scene = outputs
+    with zipfile.ZipFile(out / "t_capture.mvr") as z:
+        root = ET.fromstring(z.read("GeneralSceneDescription.xml"))
+        assert all(n == n.split("/")[-1] for n in z.namelist())
+    fixtures = list(root.iter("Fixture"))
+    hanging = [f for f in fixtures if "A.leda B-EYE K10" in f.findtext("GDTFSpec")]
+    standing = [f for f in fixtures if "Focus 60 LED Spot" in f.findtext("GDTFSpec")]
+    assert len(hanging) == 4 and len(standing) == 4
+    assert hanging[0].findtext("Matrix").startswith("{1,0,0}{0,1,0}{0,0,1}")
+    assert standing[0].findtext("Matrix").startswith("{1,0,0}{0,-1,0}{0,0,-1}")
+    # 3,655 m → 3655 mm
+    assert hanging[0].findtext("Matrix").endswith(",3655}")
+    ids = [f.findtext("FixtureID") for f in fixtures]
+    assert len(set(ids)) == len(ids)
+
+
+def test_mvr_fixture_modes_match_gdtf(outputs):
+    out, _, _ = outputs
+    with zipfile.ZipFile(out / "t_capture.mvr") as z:
+        root = ET.fromstring(z.read("GeneralSceneDescription.xml"))
+        modes = {}
+        for f in root.iter("Fixture"):
+            spec, mode = f.findtext("GDTFSpec"), f.findtext("GDTFMode")
+            with zipfile.ZipFile(io.BytesIO(z.read(spec))) as g:
+                ft = ET.fromstring(g.read("description.xml")).find("FixtureType")
+            declared = {m.get("Name"): len(m.findall("DMXChannels/DMXChannel")) for m in ft.iter("DMXMode")}
+            assert mode in declared, (spec, mode)
+            modes[(ft.get("Manufacturer"), ft.get("Name"))] = (mode, declared[mode])
+    # Nazwy i tryby jak w bibliotece Capture (dopasowanie z importu 2026-12-05).
+    assert modes == {
+        ("Clay Paky", "A.leda B-EYE K10"): ("Standard [Control=Dual]", 21),
+        ("Light4Me", "Focus 60 LED Spot"): ("Standard", 13),
+        ("Shehds", "LED Flat Par 7x18W RGBWA+UV Light"): ("10 Channel", 10),
+    }
+
+
+def test_mvr_is_deterministic(outputs, tmp_path):
+    out, _, scene = outputs
+    from mavinci_cad.export_mvr import export_mvr
+
+    parts, geo = expand_scene(scene)
+    export_mvr(scene, parts, geo, tmp_path / "a.mvr")
+    export_mvr(scene, parts, geo, tmp_path / "b.mvr")
+    with zipfile.ZipFile(tmp_path / "a.mvr") as a, zipfile.ZipFile(tmp_path / "b.mvr") as b:
+        assert a.read("GeneralSceneDescription.xml") == b.read("GeneralSceneDescription.xml")
+
+
+def test_mapp_dxf_and_table(outputs):
+    out, report, _ = outputs
+    check = validate_mapp_dxf(out / "t_mapp3d.dxf")
+    assert check["wersja"] == "AC1027"
+    assert check["jednostki"] == 6
+    assert check["tylko_linie"] and check["bledy_audytu"] == 0
+    assert check["bloki_uzytkownika"] == []
+    with open(out / "t_mapp3d_glosniki.csv", encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh, delimiter=";"))
+    # Na stronę: stos 2 × 900-LFC (jeden system), na nim grono 4 × LINA (rama MG-MINA forward — w MAPP 3D LINA
+    # stoi w systemie Groundstacked tylko na 750-LFC), dogłośnienie i opóźnienie.
+    assert len(rows) == 8
+    models = {r["Nazwa w MAPP 3D"]: r for r in rows}
+    sub = models["SUB R"]
+    assert (sub["Typ w MAPP 3D"], sub["Model w MAPP 3D"], sub["Punkt odniesienia w MAPP 3D"]) == \
+        ("Groundstacked Loudspeaker System", "900-LFC", "Front")
+    assert sub["Liczba skrzyń"] == "2" and sub["Elementy"] == "podstawa 900-LFC, wyżej 1 × 900-LFC front facing"
+    main = models["MAIN L"]
+    assert (main["Typ w MAPP 3D"], main["Model w MAPP 3D"], main["Punkt odniesienia w MAPP 3D"]) == \
+        ("Flown Loudspeaker System", "LINA", "Front")
+    assert main["Liczba skrzyń"] == "4" and main["Elementy"] == "rama MG-MINA forward, 4 × LINA"
+    assert main["Procesor / wyjście"] == "GALAXY 816 1 / MAIN L"
+    # rama: 1,242 m (wierzch 2 × 900-LFC) + 4 × 0,22 m (skok LINA w MAPP 3D) + 0,04 m
+    assert main["Z [m]"] == "2,162"
+    assert models["FF L"]["Model w MAPP 3D"] == "ULTRA-X40 (110 x 50)"
+    assert models["FF L"]["Zastępstwo"].startswith("tak")
+    assert models["DELAY L"]["z (Pan) [°]"] == "15,0" and models["DELAY L"]["y (Tilt, w dół) [°]"] == "8,0"
+
+
+def test_mapp_reference_points_checked_in_mapp():
+    """Wartości z projektu zapisanego przez MAPP 3D 1.26.1 po wstawieniu głośników na rysunek DXF."""
+    scene = build_test_scene()
+    for item in scene.items:
+        if item.catalog == "lina":
+            item.params["array"] = False  # wtedy wstawione na próbę: każda LINA osobno
+    rows = {r["nazwa"]: r for r in speaker_rows(scene)}
+    checked = {
+        "SUB L": (0.666, -3.55, 0.0),          # GroundStackedLSArray, ReferencePoint Front
+        "MAIN L 1": (0.665, -3.533, 1.34845),  # IndividualLS LINA, Pan 5° — w pliku środek przedniej ściany
+    }
+    for name, xyz in checked.items():
+        r = rows[name]
+        assert (r["x"], r["y"], r["z"]) == pytest.approx(xyz, abs=6e-4), name
+    # DELAY L (Pan 15°, Tilt 8°): MAPP 3D przeliczył „Front Center Bottom” na środek przedniej ściany
+    # ULTRA-X40 wzdłuż osi skrzyni — ta oś musi się zgadzać z obrotem wizualizatora (Pan, potem Tilt w dół).
+    axis = np.array([10.2121, -7.49279, 2.05558]) - np.array([10.174, -7.503, 1.775])
+    item = next(i for i in scene.items if i.params.get("mapp_name") == "DELAY L")
+    assert item.matrix()[:3, 2] == pytest.approx(axis / np.linalg.norm(axis), abs=3e-3)
+    assert rows["DELAY L"]["obrot_z"] == 15.0 and rows["DELAY L"]["pochylenie"] == 8.0
+
+
+def test_mapp_rows_for_stacks_without_mapp_system():
+    entry = {
+        "box": CatalogEntry(key="box", name="Skrzynia", size_m={"w": 0.5, "d": 0.4, "h": 0.3}, mapp={"model": "LINA"}),
+        "inny": CatalogEntry(key="inny", name="Kolumna", size_m={"w": 0.3, "d": 0.3, "h": 0.5}),
+    }
+    scene = Scene(name="t", catalog=entry)
+    scene.add(Item("speaker", "Wisząca", x=2.0, z=6.0, catalog="box", params={"count": 3, "stack": "flown"}))
+    scene.add(Item("speaker", "Stos", x=1.0, y=1.0, rz=90.0, catalog="box", params={"count": 2, "stack": "ground"}))
+    scene.add(Item("speaker", "Obca", catalog="inny", params={"count": 1, "stack": "stand"}))
+    rows = {r["nazwa"]: r for r in speaker_rows(scene)}
+    assert [rows[f"Wisząca {k}"]["z"] for k in (1, 2, 3)] == pytest.approx([5.85, 5.55, 5.25])
+    assert {rows[f"Wisząca {k}"]["punkt_odniesienia"] for k in (1, 2, 3)} == {REF_FRONT_FACE}
+    assert rows["Wisząca 1"]["x"] == pytest.approx(2.2) and rows["Wisząca 2"]["elementy"] == "skrzynia 2 z 3 (od góry)"
+    assert {rows[f"Stos {k}"]["typ_mapp"] for k in (1, 2)} == {MAPP_INDIVIDUAL}
+    assert (rows["Stos 2"]["x"], rows["Stos 2"]["y"], rows["Stos 2"]["z"]) == pytest.approx((1.0, 1.2, 0.45))
+    assert rows["Stos 2"]["punkt_odniesienia"] == REF_FRONT_FACE and rows["Stos 2"]["liczba"] == 1
+    assert rows["Obca"]["model_mapp"] == "ULTRA-X40 (110 x 50)" and rows["Obca"]["zastepstwo"].startswith("tak")
+    assert [rows[n]["wyjscie"] for n in ("Wisząca 1", "Stos 1", "Obca")] == \
+        ["GALAXY 816 1 / Wisząca", "GALAXY 816 1 / Stos", "GALAXY 816 1 / Obca"]
+    scene.catalog["box"].mapp["groundstack"] = "LINA"
+    stack = [r for r in speaker_rows(scene) if r["nazwa"] == "Stos"]
+    assert len(stack) == 1 and stack[0]["typ_mapp"] == MAPP_GROUNDSTACK and stack[0]["punkt_odniesienia"] == REF_SYSTEM
+    assert stack[0]["liczba"] == 2 and (stack[0]["x"], stack[0]["y"], stack[0]["z"]) == pytest.approx((1.0, 1.2, 0.0))
+
+
+def test_speaker_array_like_mapp():
+    """Grono 3 × LINA z ramą MG-MINA forward — liczby z MAPP 3D 1.26.1 („Distance to base” 0,26 / 0,48 / 0,70 m)."""
+    lina = CatalogEntry(key="lina", name="LINA", size_m={"w": 0.515, "d": 0.389, "h": 0.213},
+                        mapp={"model": "LINA", "array_frame": "MG-MINA forward"})
+    scene = Scene(name="t", catalog={"lina": lina})
+    for n in (1, 2, 3):
+        item = Item("speaker", f"w{n}", catalog="lina", params={"count": n, "stack": "flown"})
+        if n > 1:
+            arr = speaker_array(item, lina)
+            assert array_reference(arr, 0.389, flown=False)[2] == pytest.approx({2: 0.48, 3: 0.70}[n])
+    stand = scene.add(Item("speaker", "Na subie", x=1.0, z=0.621, catalog="lina", params={"count": 3, "stack": "ground"}))
+    hang = scene.add(Item("speaker", "Wisi", x=3.0, z=6.0, tilt=4.0, catalog="lina",
+                          params={"count": 3, "stack": "flown", "splays": [0, 0.5, 0.5]}))
+    rows = {r["nazwa"]: r for r in speaker_rows(scene)}
+    assert rows["Na subie"]["typ_mapp"] == MAPP_FLOWN and rows["Na subie"]["liczba"] == 3
+    assert (rows["Na subie"]["x"], rows["Na subie"]["z"]) == pytest.approx((1.1945, 0.621 + 0.70))
+    assert rows["Wisi"]["elementy"] == "rama MG-MINA forward, 3 × LINA, kąty 0,0° / 0,5° / 0,5°"
+    assert rows["Wisi"]["katy"] == [0.0, 0.5, 0.5] and rows["Wisi"]["pochylenie"] == 4.0
+    # Skrzynie w 3D: pierwsza pod ramą, każda niżej o skok i obrócona o sumę kątów (dodatni = w dół).
+    arr = speaker_array(hang, lina)
+    mats = box_matrices(arr, 0.389, 0.213, flown=True)
+    fronts = [m @ np.array([0.389 / 2, 0, 0.213, 1.0]) for m in mats]
+    assert fronts[0][:3] == pytest.approx((0.1945, 0, 0)) and fronts[1][2] == pytest.approx(-0.22)
+    down = [(m[:3, :3] @ np.array([1.0, 0, 0]))[2] for m in mats]
+    assert down[0] == pytest.approx(0) and down[2] == pytest.approx(-math.sin(math.radians(1.0)))
+    # Bez grona: skrzynie osobno; zła liczba kątów — błąd.
+    stand.params["array"] = False
+    assert sum(r["zestaw"] == "Na subie" for r in speaker_rows(scene)) == 3
+    hang.params["splays"] = [0, 1]
+    with pytest.raises(ValueError, match="3 kątów"):
+        speaker_rows(scene)
+    # Projekt MAPP 3D: rama jako pierwszy element (bez procesora), kąty przy skrzyniach.
+    hang.params["splays"] = [0, 0.5, 0.5]
+    root = ET.fromstring(loudspeaker_xml([rows["Wisi"]], ["Wisi"], "t")[0])
+    array = root.find("FlownLSArray")
+    names = [(e.findtext("Name"), e.findtext("ProcessorName") or "", e.findtext("SplayAngle"))
+             for e in array.findall("FlownLSElement")]
+    assert names == [("MG-MINA forward", "", "0"), ("LINA", "GALAXY 816 1", "0"), ("LINA", "GALAXY 816 1", "0.5"),
+                     ("LINA", "GALAXY 816 1", "0.5")]
+    assert array.findtext("ReferencePoint") == "Front" and array.findtext("TiltAngle") == "4"
+    assert array.findtext("ecTotal_230") == "3.48"
+
+
+def test_mapp_project(outputs):
+    """Projekt .mapp: części jak w zapisie MAPP 3D, wszystkie skrzynie, predykcja na widowni, mikrofony."""
+    out, report, _ = outputs
+    check = validate_mapp_project(out / "t_mapp3d.mapp")
+    assert check["poprawny"], check["problemy"]
+    assert (check["glosniki_indywidualne"], check["systemy_groundstacked"], check["grona"], check["skrzynie"]) == (4, 2, 2, 16)
+    assert check["powierzchnie_predykcji"] == 4 and check["mikrofony"] == 3
+    assert check["rysunek"] == ["t_mapp3d.dxf"]
+    info = report["mapp3d"]["projekt"]
+    assert list(info["wyjscia"]) == ["SUB L", "MAIN L", "FF L", "DELAY L", "SUB R", "MAIN R", "FF R", "DELAY R"]
+    assert info["pobor_pradu_230V_A"] == pytest.approx(2 * 5.0 + 8 * 1.16 + 4 * 1.0 + 0.3)
+    assert info["uwagi"] == []
+    with zipfile.ZipFile(out / "t_mapp3d.mapp") as z:
+        assert z.namelist() == ["compassimport.xml", "deviceconfiguration.xml", "geometry.xml", "loudspeaker.xml",
+                                "measurementviewer.xml", "microphone.xml", "project.xml", "t_mapp3d.dxf"]
+        assert z.read("t_mapp3d.dxf") == (out / "t_mapp3d.dxf").read_bytes()
+        speakers = ET.fromstring(z.read("loudspeaker.xml"))
+        project = ET.fromstring(z.read("project.xml"))
+        device = ET.fromstring(z.read("deviceconfiguration.xml"))
+    main = next(ls for ls in speakers.iter("FlownLSArray") if ls.findtext("Name") == "MAIN L")
+    # Rama nad gronem 4 × LINA stojącym na 2 × 900-LFC: wierzch subów 1,242 m + 4 × 0,22 m + 0,04 m.
+    assert [float(main.findtext(t)) for t in ("X", "Y", "Z")] == pytest.approx([0.665, -3.533, 2.162], abs=6e-4)
+    assert (main.findtext("AnchorPoint"), main.findtext("ToeAngle"), main.findtext("ReferencePoint")) == ("0", "5", "Front")
+    elements = main.findall("FlownLSElement")
+    assert [e.findtext("Name") for e in elements] == ["MG-MINA forward"] + ["LINA"] * 4
+    assert elements[0].findtext("OutputChannelName") == "" and elements[1].findtext("OutputChannelName") == "MAIN L"
+    sub = next(ls for ls in speakers.iter("GroundStackedLSArray") if ls.findtext("Name") == "SUB L")
+    assert sub.findtext("ReferencePoint") == "Front"
+    assert [e.findtext("Name") for e in sub.iter("GroundStackedLSElement")] == ["900-LFC", "900-LFC front facing"]
+    assert device.find("SignalProcessor").findtext("Output2_Label") == "MAIN L"
+    assert device.find("SNAPSHOT").findtext("Output2_Label") == "Output Channel 2"  # nastawy fabryczne bez zmian
+    dxf_layer = [layer for layer in project.iter("layer") if layer.findtext("dxfFileName")]
+    assert len(dxf_layer) == 1 and dxf_layer[0].findtext("dxfUnits") == "Meters"
+    names = [e.findtext("dxfSublayerName") for e in dxf_layer[0].iter("DXFSubLayer")]
+    assert "NAGLOSNIENIE" in names and names == sorted(names)
+    assert project.findtext("gridLimits/xMax") == "25" and project.findtext("gridLimits/yMin") == "-15"
+
+
+def test_mapp_project_is_deterministic(outputs, tmp_path):
+    out, _, scene = outputs
+    rows = speaker_rows(scene)
+    when = datetime(2026, 12, 5, 12, 0, 0)
+    for name in ("a.mapp", "b.mapp"):
+        export_mapp_project(scene, rows, out / "t_mapp3d.dxf", tmp_path / name, zones=[], mics=[], when=when)
+    assert (tmp_path / "a.mapp").read_bytes() == (tmp_path / "b.mapp").read_bytes()
+
+
+def test_audience_zones_cut_out_rotated_dance_floor():
+    scene = Scene(name="t")
+    scene.add(Item("dance_floor", "Parkiet", x=4.0, y=-1.0, rz=30.0, params={"length": 5.0, "width": 4.0}))
+    walls = {"MURY": np.array([[[-2.0, -8.5, 0.0], [20.5, -8.5, 0.0]], [[20.5, -8.5, 0.0], [20.5, 8.5, 0.0]],
+                               [[20.5, 8.5, 0.0], [-2.0, 8.5, 0.0]]])}
+    zones = audience_zones(scene, walls, ["MURY"])
+    room = (20.0 - 1.0) * (8.0 - -8.0)
+    seated = [z for z in zones if z["wysokosc_uszu"] == SEATED_EAR_M]
+    standing = [z for z in zones if z["wysokosc_uszu"] == STANDING_EAR_M]
+    # wierzchołki zaokrąglone do 0,1 mm
+    assert len(standing) == 1 and _area(standing[0]["punkty"]) == pytest.approx(20.0, abs=5e-3)
+    assert sum(_area(z["punkty"]) for z in seated) == pytest.approx(room - 20.0, abs=5e-3)
+    assert all(_area(z["punkty"]) > 0 for z in zones)  # przeciwnie do ruchu wskazówek — normalna w górę
+    mics = microphones(zones)
+    assert [m["nazwa"] for m in mics] == ["Sala — środek", "Sala — tył", "Parkiet"]
+    assert mics[-1]["z"] == STANDING_EAR_M
+
+
+def _vector_plan_pdf(path: Path, with_dimensions: bool = True) -> None:
+    """Rzut 1:100 jak z ArchiCAD: sala 10 × 6 m, kreskowanie, linie wymiarowe z kreskami 45° i opisami w cm."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    matplotlib.rcParams["pdf.fonttype"] = 42
+    fig = plt.figure(figsize=(160 / 25.4, 110 / 25.4))
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(0, 160)
+    ax.set_ylim(0, 110)
+    ax.set_axis_off()
+    ax.plot([20, 120, 120, 20, 20], [20, 20, 80, 80, 20], color="black", lw=2.0)  # ściany (mm na papierze)
+    for x in range(25, 120, 5):
+        ax.plot([x, x], [21, 79], color="0.5", lw=0.3)  # kreskowanie
+    if with_dimensions:
+        def row(y, ticks, labels):
+            ax.plot([ticks[0], ticks[-1]], [y, y], color="black", lw=0.1)
+            for t in ticks:
+                ax.plot([t - 1, t + 1], [y - 1, y + 1], color="black", lw=0.7)
+            for (a, b), text in zip(zip(ticks[:-1], ticks[1:]), labels):
+                ax.text((a + b) / 2, y + 0.4, text, ha="center", va="bottom", fontsize=6)
+        row(12, [20, 70, 120], ["500", "500"])
+        row(6, [20, 120], ["1 000"])
+        row(88, [20, 45, 70, 95, 120], ["250", "250", "250", "250"])
+    fig.savefig(path)
+    plt.close(fig)
+
+
+def test_pdf_plan_scale_from_dimensions(tmp_path):
+    pytest.importorskip("pdfplumber")
+    from mavinci_cad.pdf_plan import pdf_to_dxf
+    from mavinci_cad.venue import VenueTransform, read_venue
+
+    _vector_plan_pdf(tmp_path / "plan.pdf")
+    info = pdf_to_dxf(tmp_path / "plan.pdf", tmp_path / "plan.dxf")
+    assert info["skala"]["skala_na_papierze"] == "1:100" and info["skala"]["wymiary_zgodne"] == 7
+    assert info["skala"]["m_na_pt"] == pytest.approx(0.1 * 25.4 / 72, rel=1e-3)
+    walls = next(r["warstwa"] for r in info["warstwy"] if r["grubosc_pt"] == 2.0)
+    hatch = next(r["warstwa"] for r in info["warstwy"] if r["kolor"] == "#808080")
+    venue = read_venue(tmp_path / "plan.dxf")
+    pts = venue.segments[walls].reshape(-1, 3)
+    assert np.ptp(pts[:, 0]) == pytest.approx(10.0, abs=0.01) and np.ptp(pts[:, 1]) == pytest.approx(6.0, abs=0.01)
+    skipped = pdf_to_dxf(tmp_path / "plan.pdf", tmp_path / "bez.dxf", skip_layers=[hatch])
+    assert hatch not in read_venue(tmp_path / "bez.dxf").segments
+    assert next(r for r in skipped["warstwy"] if r["warstwa"] == hatch)["pominieta"] is True
+
+
+def test_pdf_plan_without_dimensions_needs_scale(tmp_path):
+    pytest.importorskip("pdfplumber")
+    from mavinci_cad.pdf_plan import PdfPlanError, pdf_to_dxf
+
+    _vector_plan_pdf(tmp_path / "plan.pdf", with_dimensions=False)
+    with pytest.raises(PdfPlanError, match="podaj skalę ręcznie"):
+        pdf_to_dxf(tmp_path / "plan.pdf", tmp_path / "plan.dxf")
+    info = pdf_to_dxf(tmp_path / "plan.pdf", tmp_path / "plan.dxf", m_per_pt=0.1 * 25.4 / 72)
+    assert info["skala"]["recznie"] is True and info["zakres_m"][2] - info["zakres_m"][0] == pytest.approx(10.0, abs=0.02)
+
+
+def test_audience_areas_from_scene():
+    """Taras albo sala o nieregularnym kształcie: strefy widowni podane w scenie (wypukłe), parkiet wycięty."""
+    scene = Scene(name="t")
+    scene.venue = {"audience_areas": [[[0, -3], [10, -3], [10, 3], [0, 3]], [[10, -3], [20, -6], [20, 0], [10, 3]]]}
+    scene.add(Item("dance_floor", "Parkiet", x=2.0, params={"length": 4.0, "width": 4.0}))
+    zones = audience_zones(scene)
+    standing = [z for z in zones if z["wysokosc_uszu"] == STANDING_EAR_M]
+    seated = [z for z in zones if z["wysokosc_uszu"] == SEATED_EAR_M]
+    assert sum(_area(z["punkty"]) for z in standing) == pytest.approx(16.0)
+    # strefy od 1 m przed sceną: 9 × 6 + 10 × 6 − parkiet
+    assert sum(_area(z["punkty"]) for z in seated) == pytest.approx(9 * 6 + 60 - 16.0)
+    mics = {m["nazwa"]: m for m in microphones(zones)}
+    assert all(any(_inside_zone(z["punkty"], (m["x"], m["y"])) for z in zones) for m in mics.values())
+    scene.venue["audience_areas"].append([[0, 0], [4, 0], [2, 1], [4, 4], [0, 4]])
+    with pytest.raises(ValueError, match="nie jest wypukła"):
+        audience_zones(scene)
+
+
+def _inside_zone(poly, point):
+    from mavinci_cad.export_mapp_project import _inside
+
+    return _inside(poly, point)
+
+
+def _joined_rooms() -> dict:
+    """Trzy części w rzędzie (jak Nautica I–III i Concordia, mniejsze): A | B | C, ściany przesuwne między nimi."""
+    return {
+        "format": "mavinci-obiekt", "version": 1, "name": "t", "plan": "t.dxf", "walls": ["SCIANY"],
+        "parts": {
+            "A": {"area": [[0, 0], [8, 0], [8, 10], [3, 10], [0, 6]], "height_m": None},
+            "B": {"area": [[8, 0], [16, 0], [16, 10], [8, 10]], "height_m": 3.5},
+            "C": {"area": [[16.15, -4], [40, -4], [40, 8], [16.15, 8]], "height_m": 4.0},
+        },
+        "partitions": {"PODZIAL_A_B": ["A", "B"], "PODZIAL_B_C": ["B", "C"]},
+    }
+
+
+def test_joined_rooms_open_and_close_partitions():
+    """Sale łączone: otwarte ściany przesuwne między wybranymi częściami, zamknięte na granicy wyboru."""
+    data = _joined_rooms()
+    stage = VenueTransform(origin=(36.0, 2.0), audience_deg=180.0)  # scena przy prawej ścianie C, widownia w lewo
+    whole = venue_for(data, None, stage)
+    assert whole["wall_layers"] == ["SCIANY"] and whole["open"] == ["PODZIAL_A_B", "PODZIAL_B_C"]
+    assert whole["height"] == 4.0 and whole["uwagi"] == ["Brak wysokości: A — przyjęto 4 m."]
+    # Strefy w układzie sceny: X od sceny w stronę widowni — prawy dolny róg C (40, −4) jest 4 m za sceną.
+    assert whole["audience_areas"][2][1] == pytest.approx([-4.0, 6.0])
+    only_c = venue_for(data, ["C"], stage)
+    assert only_c["wall_layers"] == ["SCIANY", "PODZIAL_B_C"] and only_c["open"] == []
+    two = venue_for(data, ["B", "C"], stage)
+    assert two["wall_layers"] == ["SCIANY", "PODZIAL_A_B"] and two["open"] == ["PODZIAL_B_C"] and two["uwagi"] == []
+    with pytest.raises(ValueError, match="nie łączą się"):
+        venue_for(data, ["A", "C"], stage)
+    with pytest.raises(ValueError, match="Nieznane"):
+        venue_for(data, ["D"], stage)
+    # Predykcja w MAPP 3D: powierzchnie tylko w wybranych częściach (przed sceną).
+    scene = Scene(name="t")
+    scene.venue = two
+    zones = audience_zones(scene)
+    assert [z["nazwa"] for z in zones] == ["Widownia B", "Widownia C"]
+    # C: 23,85 × 12 m bez pasa za sceną (4 m) i pierwszego metra przed nią (AUDIENCE_START_M)
+    assert [round(_area(z["punkty"]), 2) for z in zones] == pytest.approx([80.0, round(23.85 * 12 - 5 * 12, 2)])
+    # Parkiet na granicy B | C dzieli obie strefy; nazwy zostają przy częściach.
+    scene.add(Item("dance_floor", "Parkiet", x=20.0, params={"length": 4.0, "width": 4.0}))
+    names = [z["nazwa"] for z in audience_zones(scene)]
+    assert names[-1] == "Parkiet" and all(n.startswith(("Widownia B", "Widownia C")) for n in names[:-1])
+
+
+def _joined_plan(path, *, partition_x: float = 8.0, stray_label: bool = False):
+    """Rzut dwóch części A | B (metry) z opisem obiektu jak w rzutach Hotelu Omega."""
+    doc = ezdxf.new("R2013", setup=False, units=6)
+    msp = doc.modelspace()
+    doc.layers.add("SCIANY")
+    doc.layers.add("CZESCI_SAL").off()
+    for a, b in (((0, 0), (16, 0)), ((16, 0), (16, 10)), ((16, 10), (0, 10)), ((0, 10), (0, 0))):
+        msp.add_line(a, b, dxfattribs={"layer": "SCIANY"})
+    msp.add_line((partition_x, 0), (partition_x, 10), dxfattribs={"layer": "PODZIAL_A_B"})
+    for name, pts, at in (("A", [(0, 0), (8, 0), (8, 10), (0, 10)], (4, 5)),
+                          ("B; 3,5 m", [(8, 0), (16, 0), (16, 10), (8, 10)], (12, 5))):
+        msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "CZESCI_SAL"})
+        msp.add_text(name, height=0.3, dxfattribs={"layer": "CZESCI_SAL"}).set_placement(
+            at, align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
+    if stray_label:
+        msp.add_text("C", height=0.3, dxfattribs={"layer": "CZESCI_SAL"}).set_placement((30, 5))
+    doc.saveas(path)
+    return path
+
+
+def test_joined_rooms_from_dxf(tmp_path):
+    """Opis sal łączonych z samego rzutu: obrysy części na CZESCI_SAL, ściany przesuwne na warstwach PODZIAL*."""
+    data = load_object(_joined_plan(tmp_path / "plan.dxf"))
+    assert data["walls"] == ["SCIANY"] and data["partitions"] == {"PODZIAL_A_B": ["A", "B"]}
+    assert data["parts"]["A"]["height_m"] is None and data["parts"]["B"]["height_m"] == 3.5
+    assert data["parts"]["B"]["area"] == [[8.0, 0.0], [16.0, 0.0], [16.0, 10.0], [8.0, 10.0]]
+    assert "CZESCI_SAL" not in read_venue(tmp_path / "plan.dxf").layers()  # wyłączona — nie rysuje się
+    only_a = venue_for(data, ["A"], VenueTransform())
+    assert only_a["wall_layers"] == ["SCIANY", "PODZIAL_A_B"] and only_a["height"] == 4.0
+    assert only_a["uwagi"] == ["Brak wysokości: A — przyjęto 4 m."]
+    assert venue_for(data, None, VenueTransform())["height"] == 3.5
+    with pytest.raises(ValueError, match="przylega do 0 części"):
+        load_object(_joined_plan(tmp_path / "zla.dxf", partition_x=4.0))
+    with pytest.raises(ValueError, match="poza obrysami"):
+        load_object(_joined_plan(tmp_path / "opis.dxf", stray_label=True))
+
+
+def test_processor_outputs_limit():
+    rows = [{"zestaw": f"Zestaw {k}"} for k in range(18)]
+    outputs, notes = assign_outputs(rows)
+    labels = output_labels(outputs)
+    assert outputs["Zestaw 15"] == 16 and outputs["Zestaw 17"] == 16 and len(notes) == 1
+    assert labels[16] == "Wspólne" and labels[1] == "Zestaw 0"
+
+
+def test_polish_number_format():
+    assert _pl(-0.0004, 3) == "0,000"
+    assert _pl(-0.004, 3) == "-0,004"
+    assert _pl(1.2424, 3) == "1,242"
+    assert _pl(-0.001, 2) == "0,00"
+
+
+def test_glb(outputs):
+    out, _, _ = outputs
+    report = validate_glb(out / "t_web.glb")
+    assert report["bryly"] < report["wezly"]  # instancje identycznych brył
+    assert report["wysokosc_os_y_m"] == pytest.approx(HALL_HEIGHT_M, abs=0.05)
+
+
+def test_glb_is_deterministic(outputs, tmp_path):
+    out, _, scene = outputs
+    from mavinci_cad.export_glb import export_glb
+
+    parts, geo = expand_scene(scene)
+    export_glb([(parts, geo)], tmp_path / "a.glb")
+    parts, geo = expand_scene(scene)
+    export_glb([(parts, geo)], tmp_path / "b.glb")
+    assert (tmp_path / "a.glb").read_bytes() == (tmp_path / "b.glb").read_bytes()

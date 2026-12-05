@@ -599,14 +599,16 @@ struct ChatPreview: Identifiable {
                          : AnyShapeStyle(Color.primary.opacity(0.09)),
                     in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(selected ? theme.accent.opacity(0.6) : Color.clear, lineWidth: 2))
-        .overlay(alignment: mine ? .bottomTrailing : .bottomLeading) {
+        // Reakcja przy wewnętrznej krawędzi dymka (u360, jak w CRM i w aplikacji na telefon): własna wiadomość — po lewej,
+        // cudza — po prawej.
+        .overlay(alignment: mine ? .bottomLeading : .bottomTrailing) {
             if let reaction = message.reaction {
                 Text(reaction.emoji).font(.system(size: 12))
                     .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 22)
                     .background(theme.card, in: Capsule())
                     .overlay(Capsule().strokeBorder(reaction.userID == me ? theme.accent.opacity(0.7) : Color.primary.opacity(0.15)))
                     .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
-                    .offset(x: mine ? 6 : -6, y: 13)
+                    .offset(x: mine ? -6 : 6, y: 13)
                     .help(reaction.userID == me ? "Twoja reakcja — usuniesz ją prawym przyciskiem wiadomości" : "Reakcja")
             }
         }

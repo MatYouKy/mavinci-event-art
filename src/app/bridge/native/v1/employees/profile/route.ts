@@ -7,6 +7,7 @@ import {
 import {
   approveCommission, commissionAccount, commissionPayroll, deductCommission, payoutCommission, saveCommissionTerms, type CommissionReply,
 } from '@/lib/native/teamCommissions';
+import { composeSignatureHtml } from '@/lib/native/messages';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +17,7 @@ export const maxDuration = 60;
  * Zakładki karty pracownika w aplikacji na Maca: Kwalifikacje, Konta Email, Uprawnienia (`src/lib/native/teamProfile.ts`) i Prowizje
  * (`src/lib/native/teamCommissions.ts`). Zapisy jak w CRM, tokenem pracownika (RLS). Kwalifikacje zmienia `employees_manage`, konta
  * e-mail i uprawnienia — administrator; dostęp do prowizji i ich rozliczanie sprawdza baza (finanse wydarzeń albo własne konto).
+ * GET op=signatureHtml&id&account — stopka konta pracownika z obrazami jako publiczne adresy (do Thunderbirda, u358).
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -41,6 +43,13 @@ export async function GET(request: Request) {
     if (op === 'emails') {
       if (!access.isAdmin) return failure('Tylko administrator może zarządzać kontami email pracownika.', 403);
       return nativeJson(await emailAccounts(ctx, id));
+    }
+    // Stopka konta jak w wiadomościach z CRM, z obrazami jako publiczne adresy — do wklejenia w Thunderbirdzie (u358).
+    if (op === 'signatureHtml') {
+      if (!access.isAdmin) return failure('Tylko administrator może zarządzać kontami email pracownika.', 403);
+      const account = url.searchParams.get('account') || '';
+      if (!uuid.test(account)) return failure('Nieprawidłowe konto.');
+      return nativeJson({ html: await composeSignatureHtml(ctx.supabase, id, account, true) });
     }
     if (op === 'permissions') {
       if (!access.isAdmin) return failure('Tylko administrator może zarządzać uprawnieniami.', 403);

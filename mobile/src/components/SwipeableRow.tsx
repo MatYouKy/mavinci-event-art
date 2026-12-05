@@ -46,6 +46,11 @@ interface SwipeableRowProps {
   disabled?: boolean;
   /** Kilka akcji (np. Edytuj, Usuń). */
   actions?: SwipeAction[];
+  /**
+   * Akcje odsłaniane przesunięciem w prawo, przy lewej krawędzi (jak „Przeczytane” w Mailu na iPhonie) — tylko `reveal="slide"`.
+   * Pierwsza akcja stoi przy lewej krawędzi. Bez nich przesunięcie w prawo tylko lekko odchyla wiersz (jak dotąd).
+   */
+  leadingActions?: SwipeAction[];
   /** Uchwyt przy prawej krawędzi wiersza: podpowiada przesunięcie, dotknięcie odsłania i chowa akcje. */
   edgeHint?: boolean;
   /** Wygląd kontenera (np. zaokrąglenie) i wiersza (tło zasłaniające akcje). */
@@ -69,6 +74,7 @@ export default function SwipeableRow({
   actionWidth: singleActionWidth = DEFAULT_ACTION_WIDTH,
   disabled = false,
   actions,
+  leadingActions,
   edgeHint = false,
   containerStyle,
   rowStyle,
@@ -80,6 +86,9 @@ export default function SwipeableRow({
     : [{ key: 'delete', label: actionLabel, icon: actionIcon, color: actionColor, onPress: () => onDelete?.() }];
   /** Szerokość odsłanianego pasa akcji. */
   const actionWidth = singleActionWidth * buttons.length;
+  const leading: SwipeAction[] = !overlay && leadingActions?.length ? leadingActions : [];
+  /** Szerokość pasa akcji z lewej (0 — brak akcji z lewej). */
+  const leadingWidth = singleActionWidth * leading.length;
   const translateX = useRef(new Animated.Value(0)).current;
 
   /**
@@ -94,6 +103,8 @@ export default function SwipeableRow({
   const currentXRef = useRef(0);
 
   const isOpenRef = useRef(false);
+  /** Pozycja otwartego wiersza: `-actionWidth` (akcje z prawej) albo `leadingWidth` (akcje z lewej). */
+  const openValueRef = useRef(0);
   const animationRef = useRef<Animated.CompositeAnimation | null>(null);
   const isDraggingRef = useRef(false);
 
@@ -118,6 +129,7 @@ export default function SwipeableRow({
 
     isDraggingRef.current = false;
     isOpenRef.current = toValue !== 0;
+    openValueRef.current = toValue;
 
     const animation = Animated.spring(translateX, {
       toValue,
@@ -151,6 +163,10 @@ export default function SwipeableRow({
     animateTo(-actionWidth);
   };
 
+  const openLeading = () => {
+    animateTo(leadingWidth);
+  };
+
   const isHorizontalGesture = (gestureState: PanResponderGestureState) => {
     const absX = Math.abs(gestureState.dx);
     const absY = Math.abs(gestureState.dy);
@@ -163,10 +179,12 @@ export default function SwipeableRow({
 
   const clampDragPosition = (position: number) => {
     /**
-     * Nie pozwalamy przesuwać w prawo poza pozycję 0.
+     * Bez akcji z lewej nie pozwalamy przesuwać w prawo poza pozycję 0; z akcjami — opór po ich szerokości.
      */
     if (position > 0) {
-      return position * OVERSHOOT_RESISTANCE;
+      if (!leadingWidth) return position * OVERSHOOT_RESISTANCE;
+      if (position > leadingWidth) return leadingWidth + (position - leadingWidth) * OVERSHOOT_RESISTANCE;
+      return position;
     }
 
     /**
@@ -208,6 +226,27 @@ export default function SwipeableRow({
     isDraggingRef.current = false;
 
     const finalPosition = currentXRef.current;
+    const startPosition = gestureStartXRef.current;
+
+    // Przesunięcie przez środek z otwartego wiersza (np. z akcji z prawej w lewo do prawej) — tylko zamyka.
+    if ((startPosition < 0 && finalPosition > 0) || (startPosition > 0 && finalPosition < 0)) {
+      close();
+      return;
+    }
+
+    if (leadingWidth && finalPosition > 0) {
+      if (gestureState.vx <= -SWIPE_VELOCITY_THRESHOLD) {
+        close();
+        return;
+      }
+      if (gestureState.vx >= SWIPE_VELOCITY_THRESHOLD || finalPosition >= leadingWidth / 2) {
+        openLeading();
+        return;
+      }
+      close();
+      return;
+    }
+
     const draggedPastHalf = finalPosition <= -(actionWidth / 2);
 
     const fastSwipeLeft =
@@ -253,7 +292,7 @@ export default function SwipeableRow({
 
         onPanResponderTerminate: () => {
           isDraggingRef.current = false;
-          animateTo(isOpenRef.current ? -actionWidth : 0);
+          animateTo(isOpenRef.current ? openValueRef.current : 0);
         },
 
         /**
@@ -265,7 +304,7 @@ export default function SwipeableRow({
 
         onShouldBlockNativeResponder: () => true,
       }),
-    [actionWidth, disabled],
+    [actionWidth, leadingWidth, disabled],
   );
 
   const handleActionPress = (action: SwipeAction) => {
@@ -273,7 +312,7 @@ export default function SwipeableRow({
     action.onPress();
   };
 
-  const actionButtons = buttons.map((action) => (
+  const renderButton = (action: SwipeAction) => (
     <TouchableOpacity
       key={action.key}
       style={[
@@ -298,7 +337,8 @@ export default function SwipeableRow({
         {action.label}
       </Text>
     </TouchableOpacity>
-  ));
+  );
+  const actionButtons = buttons.map(renderButton);
 
   const edge = edgeHint ? (
     <TouchableOpacity
@@ -369,6 +409,23 @@ export default function SwipeableRow({
         {actionButtons}
         <View style={{ width: OVERSHOOT_FILL, backgroundColor: buttons[buttons.length - 1].color }} pointerEvents="none" />
       </Animated.View>
+
+      {/* Akcje z lewej (przesunięcie w prawo): tuż przed lewą krawędzią wiersza, przesuwane razem z nim. */}
+      {leading.length ? (
+        <Animated.View
+          style={[
+            styles.followActions,
+            {
+              width: leadingWidth + OVERSHOOT_FILL,
+              left: -(leadingWidth + OVERSHOOT_FILL),
+              transform: [{ translateX }],
+            },
+          ]}
+        >
+          <View style={{ width: OVERSHOOT_FILL, backgroundColor: leading[0].color }} pointerEvents="none" />
+          {leading.map(renderButton)}
+        </Animated.View>
+      ) : null}
     </View>
   );
 }

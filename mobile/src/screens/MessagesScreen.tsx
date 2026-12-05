@@ -433,7 +433,8 @@ function MessagesContent() {
       <TouchableOpacity
         style={[styles.messageRow, row.kind === 'reply' && styles.replyRow, unread && styles.messageUnread]}
         activeOpacity={0.7}
-        onPress={() => open(item)}
+        // Zwinięty wątek: najnowsza wiadomość wątku (u359, jak Thunderbird i CRM); rozwinięty — wiadomość z wiersza.
+        onPress={() => open(thread && !expanded ? thread.latest : item)}
       >
         {unread && <View style={styles.unreadBar} />}
         {row.kind === 'reply' && (
@@ -500,7 +501,9 @@ function MessagesContent() {
       </TouchableOpacity>
     );
     return actions.length ? (
-      <SwipeableRow actions={actions} actionWidth={80} rowStyle={{ backgroundColor: colors.background.primary }}>{content}</SwipeableRow>
+      // Przesunięcie w prawo — przeczytana / nieprzeczytana (u363, jak w Mailu na iPhonie i w powiadomieniach); w lewo — wszystkie akcje.
+      <SwipeableRow actions={actions} leadingActions={actions.filter((action) => action.key === 'read')} actionWidth={80}
+        rowStyle={{ backgroundColor: colors.background.primary }}>{content}</SwipeableRow>
     ) : content;
   };
 

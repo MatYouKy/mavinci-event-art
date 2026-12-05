@@ -9,6 +9,7 @@ import { parseInquiryContact } from '@/lib/CRM/inquiries/parseInquiryContact';
 import { formatEventAssumptionItems, normalizeEventAssumptionItems } from '@/lib/CRM/Offers/eventAssumptions';
 import { webEstimateDetails, webEstimateLine, webIntakeView } from '@/lib/CRM/inquiries/webIntake';
 import { sameDayEventsText } from '@/lib/CRM/inquiries/sameDayEvents';
+import { inquirySchedule, inquiryScheduleDetails, type InquiryScheduleDetails } from '@/lib/CRM/inquiries/inquirySchedule';
 
 /*
  * Karta zapytania na Macu — odpowiednik strony `/crm/inquiries/[id]` (`InquiryWorkspaceClient`, dane jak
@@ -89,17 +90,22 @@ async function permissions(ctx: NativeContext, inquiry: Row, team: Row | null) {
   return { canLead, canManage: !archived && (canLead || Boolean(team?.isMember)), canAssign: access.canAssign };
 }
 
-/** Ustalenia zapytania jak `createInquiryBriefDraft` w CRM (tekst do formularza). */
+/**
+ * Ustalenia zapytania jak `createInquiryBriefDraft` w CRM (tekst do formularza). Termin jak pola z pickerami
+ * (`inquirySchedule`, u357): dzień bez godziny, godzina rozpoczęcia także z terminu „YYYY-MM-DDTHH:MM”, starsze „kończy się
+ * następnego dnia” — event do następnego dnia (`eventEndNextDay` zostaje dla starszych aplikacji, zawsze `false`).
+ */
 function briefOf(inquiry: Row) {
   const details: Row = inquiry.inquiry_details && typeof inquiry.inquiry_details === 'object' ? inquiry.inquiry_details : {};
   const value = (key: string) => (details[key] === null || details[key] === undefined ? '' : String(details[key]));
+  const schedule = inquirySchedule(details);
   return {
-    termin: details.termin !== undefined ? value('termin') : text(inquiry.due_date),
-    eventSingleDay: details.event_single_day !== undefined ? details.event_single_day === true : !details.event_end_date && !details.event_end_next_day,
-    eventEndDate: value('event_end_date'),
-    eventStartTime: value('event_start_time'),
-    eventEndTime: value('event_end_time'),
-    eventEndNextDay: details.event_end_next_day === true,
+    termin: details.termin !== undefined ? schedule.termin : text(inquiry.due_date),
+    eventSingleDay: schedule.eventSingleDay,
+    eventEndDate: schedule.eventEndDate,
+    eventStartTime: schedule.eventStartTime,
+    eventEndTime: schedule.eventEndTime,
+    eventEndNextDay: false,
     locationText: value('location_text'),
     locationId: value('location_id'),
     guestCount: value('guest_count'),
@@ -324,18 +330,6 @@ export async function saveInquiryBrief(ctx: NativeContext, body: Row) {
   const inquiry = await requireManage(ctx, id);
   const brief: Row = body.brief && typeof body.brief === 'object' ? body.brief : {};
   const details: Row = inquiry.inquiry_details && typeof inquiry.inquiry_details === 'object' ? inquiry.inquiry_details : {};
-  const date = (value: unknown) => {
-    const raw = text(value).trim();
-    if (!raw) return null;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) fail('Nieprawidłowa data.');
-    return raw;
-  };
-  const time = (value: unknown) => {
-    const raw = text(value).trim();
-    if (!raw) return null;
-    if (!/^\d{2}:\d{2}$/.test(raw)) fail('Nieprawidłowa godzina.');
-    return raw;
-  };
   const amount = (value: unknown) => {
     const raw = text(value).replace(/\s/g, '').replace(',', '.');
     if (!raw) return null;
@@ -344,21 +338,15 @@ export async function saveInquiryBrief(ctx: NativeContext, body: Row) {
   };
   const guests = text(brief.guestCount).trim();
   if (guests && (!/^\d{1,6}$/.test(guests) || Number(guests) < 1)) fail('Liczba osób musi być liczbą całkowitą.');
-  const singleDay = brief.eventSingleDay !== false;
-  const start = time(brief.eventStartTime);
-  const end = time(brief.eventEndTime);
+  const schedule = scheduleFields(brief);
   const notes = text(brief.conversationNotes);
   const nextDetails = {
     ...details,
     location_text: text(brief.locationText).trim(),
     // Lokalizacja z bazy zostaje, dopóki nie zmienił się jej opis.
     location_id: text(brief.locationText).trim() === text(details.location_text).trim() ? details.location_id || null : null,
-    event_start_time: start,
-    event_end_time: end,
-    event_end_next_day: Boolean(end && brief.eventEndNextDay === true && singleDay),
-    event_single_day: singleDay,
-    event_end_date: singleDay ? null : date(brief.eventEndDate),
-    termin: date(brief.termin),
+    // Termin (u357): dzień bez godziny (także z terminu z godziną), „następnego dnia” — event do następnego dnia.
+    ...schedule,
     scope: text(brief.scope).trim(),
     guest_count: guests ? Number(guests) : null,
     preliminary_budget_min: amount(brief.budgetMin),
@@ -372,6 +360,42 @@ export async function saveInquiryBrief(ctx: NativeContext, body: Row) {
     p_contact_note: notes !== text(details.conversation_notes) ? notes : null,
   });
   rpcError(error, 'Nie udało się zapisać ustaleń zapytania.');
+  return { ok: true, revision: Number((data as Row | null)?.brief_revision || 0) };
+}
+
+/** Pola terminu z formularza (`inquiryScheduleDetails`) — błąd danych jako komunikat dla pracownika. */
+function scheduleFields(input: Row): InquiryScheduleDetails {
+  try {
+    return inquiryScheduleDetails(input);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : 'Nieprawidłowy termin eventu.');
+  }
+}
+
+/**
+ * Termin (i miejsce) eventu bez reszty ustaleń — „Termin i miejsce” na karcie zapytania na Macu, termin w ofercie z zapytania
+ * (CRM i Mac — `op=workspaceSchedule`, oferta na Macu przez `saveOfferBasic`). Ta sama funkcja bazy co ustalenia
+ * (`save_inquiry_brief`, aktualna wersja ustaleń — zmieniają się tylko pola terminu i miejsca).
+ */
+export async function saveInquirySchedule(ctx: NativeContext, body: Row) {
+  const id = inquiryId(body.id);
+  const inquiry = await requireManage(ctx, id);
+  const details: Row = inquiry.inquiry_details && typeof inquiry.inquiry_details === 'object' ? inquiry.inquiry_details : {};
+  const nextDetails: Row = { ...details, ...scheduleFields(body.schedule && typeof body.schedule === 'object' ? body.schedule : {}) };
+  if (typeof body.locationText === 'string') {
+    const location = body.locationText.trim();
+    if (location.length > 500) fail('Nazwa miejsca jest za długa.');
+    nextDetails.location_text = location;
+    // Lokalizacja z bazy zostaje, dopóki nie zmienił się jej opis.
+    nextDetails.location_id = location === text(details.location_text).trim() ? details.location_id || null : null;
+  }
+  const { data, error } = await ctx.supabase.rpc('save_inquiry_brief', {
+    p_inquiry: id,
+    p_expected_revision: Number(inquiry.brief_revision || 1),
+    p_details: nextDetails,
+    p_contact_note: null,
+  });
+  rpcError(error, 'Nie udało się zapisać terminu eventu.');
   return { ok: true, revision: Number((data as Row | null)?.brief_revision || 0) };
 }
 

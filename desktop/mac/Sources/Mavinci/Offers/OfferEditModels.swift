@@ -40,6 +40,18 @@ struct OfferEditorData: Decodable {
         var title: String
         var content: String
     }
+    /// Termin z zapytania do pól z pickerami (u357); `editable` — pracownik prowadzi zapytanie i może zmienić jego termin.
+    struct InquirySchedule: Decodable {
+        var termin: String
+        var eventSingleDay: Bool
+        var eventEndDate: String
+        var eventStartTime: String
+        var eventEndTime: String
+        var editable: Bool
+        var schedule: EventSchedule {
+            EventSchedule(termin: termin, singleDay: eventSingleDay, endDate: eventEndDate, startTime: eventStartTime, endTime: eventEndTime)
+        }
+    }
     var title: String
     var inheritedTitle: String
     var clientType: String
@@ -50,6 +62,8 @@ struct OfferEditorData: Decodable {
     var fromInquiry: Bool
     var scheduleStart: String
     var scheduleEnd: String
+    /// Starszy serwer — brak (termin tylko do podglądu).
+    var inquirySchedule: InquirySchedule?
     var location: String
     var guestCount: Double?
     var guestsPerTable: Double

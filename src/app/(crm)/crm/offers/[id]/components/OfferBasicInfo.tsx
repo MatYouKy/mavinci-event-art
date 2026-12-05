@@ -15,6 +15,8 @@ import ClientSelectorTabs from '@/components/crm/ClientSelectorTabs';
 import LocationSelector from '@/components/crm/LocationSelector';
 import SearchCombobox from '@/components/crm/SearchCombobox';
 import { resolveOfferSchedule } from '@/lib/CRM/Offers/offerSchedule';
+import { inquirySchedule, inquiryScheduleKey, inquiryScheduleProblem, type InquirySchedule } from '@/lib/CRM/inquiries/inquirySchedule';
+import OfferInquirySchedule from './OfferInquirySchedule';
 import { getOfferLineDiscounts, getOfferPricingTotals } from '@/lib/CRM/Offers/offerTotals';
 import { getCalculationNumber } from '@/lib/CRM/calculations/calculationNumber';
 import { optimizeOfferImage } from '@/lib/optimizeOfferImage';
@@ -61,6 +63,24 @@ const normalizeInfoPageSections = (value: unknown): OfferInfoPageSection[] => {
     };
   });
 };
+
+/**
+ * Termin z zapytania (u357) — zapis w zapytaniu, wspólny dla zapytania i jego ofert: to samo API co Mac
+ * (`/bridge/native/v1/inquiries`, `op=workspaceSchedule`, token sesji pracownika, `x-mavinci-client: web`). Uprawnienia
+ * do zapytania sprawdza serwer (osoba bez nich dostaje komunikat, a oferta się nie zapisuje).
+ */
+async function saveInquiryScheduleFromOffer(inquiryId: string, value: InquirySchedule) {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error('Sesja wygasła. Zaloguj się ponownie.');
+  const response = await fetch('/bridge/native/v1/inquiries', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'x-mavinci-client': 'web', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ op: 'workspaceSchedule', id: inquiryId, schedule: value }),
+  });
+  const reply = (await response.json().catch(() => null)) as { error?: string } | null;
+  if (!response.ok) throw new Error(reply?.error || 'Nie udało się zapisać terminu w zapytaniu.');
+}
 
 const OfferBasicInfo = forwardRef<OfferBasicInfoHandle, OfferBasicInfoProps>(
   ({ offer, canEdit = false, onUpdate }, ref) => {
@@ -129,6 +149,8 @@ const OfferBasicInfo = forwardRef<OfferBasicInfoHandle, OfferBasicInfoProps>(
       || offer.inquiry?.due_date
       || '';
     const schedule = resolveOfferSchedule(offer);
+    // Termin z zapytania do edycji (u357): dzień, jednodniowy / wielodniowy, godziny.
+    const [scheduleDraft, setScheduleDraft] = useState<InquirySchedule>(() => inquirySchedule(offer.inquiry?.inquiry_details));
 
     const [formData, setFormData] = useState({
       title: offer.title || inheritedOfferTitle,
@@ -232,6 +254,7 @@ const OfferBasicInfo = forwardRef<OfferBasicInfoHandle, OfferBasicInfoProps>(
         pricing_source: offer.pricing_source === 'calculation' ? 'calculation' : 'offer',
         accepted_calculation_id: offer.source_calculation_id || '',
       });
+      setScheduleDraft(inquirySchedule(offer.inquiry?.inquiry_details));
       setHeroFile(null);
       setRemoveHero(false);
       setHeroDragActive(false);
@@ -378,7 +401,17 @@ const OfferBasicInfo = forwardRef<OfferBasicInfoHandle, OfferBasicInfoProps>(
         if ((guestCount != null && (!Number.isInteger(guestCount) || guestCount < 1 || guestCount > 100000)) || (tableCount != null && (!Number.isInteger(tableCount) || tableCount < 1 || tableCount > 100000)) || !Number.isInteger(guestsPerTable) || guestsPerTable < 1 || guestsPerTable > 100) {
           showSnackbar('Podaj poprawną liczbę osób i stołów oraz od 1 do 100 osób przy stole.', 'warning'); return;
         }
+        // Termin z zapytania (u357) — tylko po zmianie, zapis w zapytaniu przed zmianą oferty.
+        const inquiryKey = String(offer.inquiry?.id || offer.inquiry_id || '').trim();
+        const scheduleChanged = schedule.fromInquiry && Boolean(inquiryKey)
+          && inquiryScheduleKey(scheduleDraft) !== inquiryScheduleKey(inquirySchedule(offer.inquiry?.inquiry_details));
+        const scheduleProblem = scheduleChanged ? inquiryScheduleProblem(scheduleDraft) : null;
+        if (scheduleProblem) {
+          showSnackbar(scheduleProblem, 'warning');
+          return;
+        }
         setLoading(true);
+        if (scheduleChanged) await saveInquiryScheduleFromOffer(inquiryKey, scheduleDraft);
         const eventDateChanged = !schedule.fromInquiry && formData.event_date !== utcToLocalDatetimeString(offerEventDate);
         if (eventDateChanged) {
           // Sprawdzamy dostępność kolumny przed zmianą kalkulacji, wydarzenia lub plików.
@@ -461,7 +494,8 @@ const OfferBasicInfo = forwardRef<OfferBasicInfoHandle, OfferBasicInfoProps>(
       } finally {
         setLoading(false);
       }
-    }, [canEdit, loading, eventCalculations, formData, heroFile, offer.hero_image_path, offer.id, offerEventDate, onUpdate, removeHero, showSnackbar]);
+    }, [canEdit, loading, eventCalculations, formData, heroFile, offer.hero_image_path, offer.id, offer.inquiry, offer.inquiry_id, offerEventDate, onUpdate,
+      removeHero, schedule.fromInquiry, scheduleDraft, showSnackbar]);
 
     // 👇 tu udostępniamy submit() na zewnątrz
     useImperativeHandle(
@@ -853,15 +887,7 @@ const OfferBasicInfo = forwardRef<OfferBasicInfoHandle, OfferBasicInfoProps>(
             />
           </div>
 
-          {schedule.fromInquiry ? <div className="grid gap-4 sm:grid-cols-2">
-            <label className="text-xs text-[#e5e4e2]/60">Początek eventu
-              <input readOnly value={schedule.startLabel || 'Nie ustalono'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#0f1118] px-3 py-2.5 text-sm text-[#e5e4e2]" />
-            </label>
-            <label className="text-xs text-[#e5e4e2]/60">Koniec eventu
-              <input readOnly value={schedule.endLabel || 'Nie ustalono'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#0f1118] px-3 py-2.5 text-sm text-[#e5e4e2]" />
-            </label>
-            <p className="text-[11px] text-[#e5e4e2]/45 sm:col-span-2">Termin pobierany z zapytania. Początek i koniec zmienisz w jego sekcji „Miejsce i termin”.</p>
-          </div> : (
+          {schedule.fromInquiry ? <OfferInquirySchedule value={scheduleDraft} onChange={setScheduleDraft} disabled={loading} /> : (
           <div>
             <label htmlFor="offer-event-date" className="mb-2 flex items-center gap-2 text-xs text-[#e5e4e2]/60">
               <Calendar className="h-4 w-4 text-[#d3bb73]" />

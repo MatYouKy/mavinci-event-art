@@ -18,6 +18,11 @@ interface BuildOptions {
   companyId?: string | null;
   employeeId?: string | null;
   emailAccountId?: string | null;
+  /**
+   * Logo i miniatura jako publiczne adresy zamiast osadzonych danych — stopka do innego programu pocztowego (Thunderbird
+   * pobiera obrazy z adresów i dołącza je do wiadomości, jak CRM), u358.
+   */
+  imageLinks?: boolean;
 }
 
 interface BuildResult {
@@ -278,12 +283,13 @@ const loadCompanyContext = async (opts: BuildOptions): Promise<CompanyContext | 
   const colors = (colorsRes.data ?? []) as Array<{ hex: string; role: string }>;
 
   const rawLogo = logos.find((l) => l.is_default)?.url || logos[0]?.url || company.logo_url || '';
-  const companyLogoDataUri = await fetchAsDataUri(toPublicLogoUrl(rawLogo));
+  const embed = (url: string) => (opts.imageLinks ? url : fetchAsDataUri(url));
+  const companyLogoDataUri = await embed(toPublicLogoUrl(rawLogo));
 
   const signatureThumbSource =
     employee?.signature_thumb || employeeSignature?.avatar_url || employee?.avatar_url || '';
   const signatureThumbDataUri = signatureThumbSource
-    ? await fetchAsDataUri(signatureThumbSource)
+    ? await embed(signatureThumbSource)
     : '';
 
   return {

@@ -1,0 +1,180 @@
+# Wizualizator sceny — założenia i stan prac
+
+Szybkie składanie wizualizacji dla klienta:
+
+- pakiety i warianty (np. DJ eventowy) wstawiają domyślne ustawienie;
+- scena z podestów z siatki, ekran LED i konstrukcje;
+- swobodne przesuwanie elementów (dla oka, nie dla precyzji);
+- plan sali z DWG/DXF;
+- rzut z góry ze stołami okrągłymi i prostymi, krzesłami i odstępami.
+
+Główna praca odbywa się na Macu, a prezentacja i drobne zmiany na iPadzie. Klient dostaje link do uproszczonej wersji w przeglądarce.
+
+## Zasada: nie wymyślamy formatów od nowa
+
+| Cel | Format | Narzędzie |
+|-----|--------|-----------|
+| Plan sali | DWG → DXF | LibreDWG 0.15 (GPLv3, osobny program na serwerze) |
+| Odczyt DXF | DXF | ezdxf (MIT) |
+| Capture (oświetlenie, inwentaryzacja) | MVR 1.4 + GDTF | jak eksport samego Capture; kontrola: pymvr |
+| MAPP 3D (dźwięk) | DXF 2013, same linie, metry + tabela głośników | ezdxf |
+| Przeglądarka klienta | GLB (glTF 2.0) | trimesh → three.js |
+| Mac / iPad | ta sama scena JSON, RealityKit | GLB/USDZ |
+
+## Układ współrzędnych — jeden dla wszystkiego
+
+Układ jest taki jak w MAPP 3D:
+
+- X — od sceny w stronę widowni;
+- Y — w lewo patrząc ze sceny;
+- Z — w górę;
+- jednostka — metr;
+- 0,0,0 — środek przedniej krawędzi sceny na podłodze sali.
+
+Plik DXF dla MAPP 3D nie wymaga przesuwania, bo MAPP 3D zachowuje położenie rysunku. Gotowy projekt `.mapp` z eksportu ma już rysunek, głośniki, powierzchnie do predykcji i mikrofony. Współrzędne w tabeli głośników wpisuje się wprost — to położenie punktu odniesienia MAPP 3D podanego w tabeli: „Front of Loudspeaker” (domyślny; środek przedniej ściany skrzyni) dla pojedynczej skrzyni, „Front” (przód podstawy, środek szerokości, podłoga) dla systemu Groundstacked.
+
+## Sprzęt: CRM ↔ Capture ↔ MAPP 3D
+
+Katalog wizualizatora powstaje z magazynu CRM (`equipment_items`: wymiary w cm, waga, liczba sztuk) i z wpisów katalogu (`equipment_visual_profiles`, karta sprzętu → zakładka „Wizualizacja”). Dla każdej pozycji katalogu:
+
+- **orientacja wymiarów** — jak `width` / `height` / `length` z CRM przechodzą na szerokość, głębokość i wysokość (w CRM bywają zapisane w różnej orientacji);
+- **Capture** — producent i model w zastępczym pliku GDTF. Capture przy imporcie MVR proponuje dopasowanie do swojej biblioteki, a wybrane dopasowanie zapisujemy w katalogu. Przy ponownym eksporcie stałe UUID aktualizują te same obiekty. W `UserData` pliku MVR jest powiązanie obiekt → `equipment_id`;
+- **MAPP 3D** — model Meyer Sound (LINA, 900-LFC, a wkrótce ULTRA-X40). Głośniki punktowe innych producentów mają w MAPP 3D model zastępczy ULTRA-X40 (110 x 50) do szacunków. Stos skrzyń jest jednym systemem Groundstacked tylko wtedy, gdy MAPP 3D ma taki system (np. 2 × 900-LFC: podstawa 900-LFC, wyżej „900-LFC front facing”) — w katalogu `mapp.groundstack`. LINA w MAPP 3D stoi w systemie Groundstacked tylko na 750-LFC — grono LINA (także na 900-LFC) jest systemem z ramą „MG-MINA forward” (katalog `mapp.array_frame`, niżej „Grona głośników”).
+
+## Grona głośników (u374)
+
+Głośniki, które łączy się w grona (np. LINA), mają w katalogu wizualizatora **ramę do gron** (karta sprzętu → „Wizualizacja” → „Rama do gron”, kolumna `mapp_array_frame`, migracja `20261212150000_equipment_visual_array_frame.sql`). Skrzynie takiego modelu ustawione w scenie razem są jednym gronem — w scenie jest wybór „grono / osobno” (`params["array"]`, domyślnie grono) i kąty między skrzyniami (`params["splays"]`, jeden kąt na skrzynię, pierwszy między ramą a górną skrzynią).
+
+Sprawdzone w MAPP 3D 1.26.1 (05.12.2026):
+
+- w systemie Groundstacked LINA stoi tylko na 750-LFC — lista podstaw to MG-LEOPARD (Ground Stack), 900-LFC, 500-HP, 600-HP, 700-HP, 1100-LFC, 2100-LFC, VLFC, MG-MICA (Ground Stack), MG-M'elodie (Ground Stack) i 750-LFC, bez siatki MG-MINA; na 900-LFC jako elementy wyżej są tylko 900-LFC i LEOPARD;
+- grono LINA to „Flown Loudspeaker System” z ramą „MG-MINA forward” (w pliku: `FlownLSArray`, pierwszy element to rama bez procesora, dalej skrzynie z kątem względem poprzedniej);
+- „Distance to base” dla 1, 2 i 3 × LINA przy kątach 0°: 0,26 / 0,48 / 0,70 m — skok skrzyń 0,22 m, punkt odniesienia ramy 0,04 m nad górą pierwszej skrzyni; punkt „Front” leży przy przedniej ścianie skrzyń.
+
+Grono stojące na subie (np. 3 × LINA na 900-LFC) jest więc w MAPP 3D systemem z ramą u góry, ustawionym tak, żeby dół grona leżał na wierzchu suba. W rzeczywistości siatka MG-MINA/LINA stoi pod skrzyniami — skrzynie są w projekcie ok. 4 cm niżej niż na scenie, co dla predykcji nie ma znaczenia. Wizualizator rysuje grono tak samo (skrzynie co 0,22 m, każda obrócona o sumę kątów). Wartości dla innych ram i modeli trzeba sprawdzić w MAPP 3D przed użyciem — do tego czasu tabela głośników oznacza je „rama i skok skrzyń nie sprawdzone w MAPP 3D”.
+
+Taras budynku F (u374): `taras_grona_mapp3d.mapp` w Pobranych (`mavinci-mapp-test/taras/`) ma po stronie 900-LFC i na nim grono 3 × LINA (MAIN L, MAIN R) zamiast trzech osobnych skrzyń.
+
+## Etapy
+
+1. **Konwerter i test zgodności (u366)** — `cad-service/`:
+   - DWG/DXF → plan sali;
+   - scena JSON;
+   - rozstawienie stołów;
+   - eksport MVR (3DS jak w Capture i wariant GLB), DXF + CSV dla MAPP 3D, GLB, PNG;
+   - scena testowa w syntetycznej sali ze sprzętem z magazynu;
+   - plany w wektorowym PDF (u372);
+   - testy (30).
+
+   Capture (2026-12-05): plik testowy wczytany — położenie, skala, kierunek widowni i warstwy zgodne z rzutem. Poprawki po tym imporcie (u368):
+   - ściany i słupy sali nie trafiały do pliku — zamiast nich do wysokości sali wyciągane były drzwi, okna i dekoracje;
+   - Capture rysował wszystkie krawędzie trójkątów („krzyże” na podłodze, podeście i parkiecie, promienie na blatach) — przekątne płaskich ścian są teraz ukryte flagami krawędzi 3DS, tak jak w plikach z eksportu Capture.
+
+   Ponowny import w Capture (2026-12-05): ściany, słupy, drzwi i okna na miejscu, rzut z samymi konturami, widoki z przodu i z boku poprawne. W projekcie jest 8 z 16 urządzeń. W oknie „Identyfikuj urządzenia” Capture zaproponował dla Bee Eyes K10 urządzenie Vello Light „LED Bee Eyes … IP” (21 kanałów, do sprawdzenia), a dla Spot Focus 60 LED — Light4Me „Focus 60 LED Spot” (13 kanałów). Dla „LED PAR 7x18W RGBWA+UV” (SHEHDS) nie było propozycji; bez wskazania typu przyciskiem „Identyfikuj…” Capture pominął te 8 reflektorów.
+
+   Import z identyfikacją (Claude, 2026-12-05): w projekcie Capture jest 16 z 16 urządzeń — Clay Paky „A.leda B-EYE K10” (Standard [Control=Dual], 21 kanałów; waga 15 kg jak w CRM), Light4Me „Focus 60 LED Spot” (Standard, 13), Shehds „LED Flat Par 7x18W RGBWA+UV Light” (10 Channel, 10; wymiary 17,9 × 11,3 × 17,8 cm i 0,9 kg jak w CRM). Te nazwy i tryby są w katalogu sceny testowej (u369): przy imporcie Capture sam proponuje Focus 60 i Shehds; dla K10 propozycji nie ma (także z trybem „Standard”) — typ wskazuje się raz przyciskiem „Identyfikuj…”.
+
+   MAPP 3D (Claude, 2026-12-05, MAPP 3D 1.26.1): `test_mapp3d.dxf` wczytany w metrach bez błędów. Sala, scena, stoły, kratownica i zarysy głośników są na miejscu; punkt zero leży na środku przedniej krawędzi sceny, a zarys SUB L w miejscu z tabeli. Głośniki wstawione na próbę (DELAY L — ULTRA-X40 z obrotem 15° i pochyleniem 8°, SUB L — Groundstacked 2 × 900-LFC, MAIN L 1 — LINA) pokazały, że MAPP 3D liczy położenie od przodu skrzyni, a tabela podawała środek podstawy — głośnik stał o pół głębokości za rysunkiem (przy domyślnym „Front of Loudspeaker” także o pół wysokości za nisko). Poprawka (u370):
+   - tabela podaje X, Y, Z punktu odniesienia MAPP 3D i nazwę tego punktu, typ obiektu w MAPP 3D i elementy systemu; współrzędne z dokładnością do milimetra;
+   - stos 2 × 900-LFC to jeden system Groundstacked, a każda LINA jest osobnym wierszem (Individual Loudspeaker);
+   - dane testowe z magazynu jak po migracji u367 — QSC K10.2 (dogłośnienie) stoi pionowo, RCF ART 932-A bez zamiany wymiarów w katalogu.
+
+   Po poprawce wstawione głośniki pokrywają się z rysunkiem w widoku z góry i z boku. Kierunki obrotu i pochylenia są zgodne (dodatni Tilt = w dół).
+
+   Gotowy projekt MAPP 3D (u371, 2026-12-05): eksport tworzy `_mapp3d.mapp`. Format odczytany z projektu zapisanego w MAPP 3D 1.26.1 — archiwum ZIP z plikami XML i rysunkiem DXF. W projekcie są:
+   - rysunek z eksportu;
+   - wszystkie skrzynie ze sceny: 2 × 900-LFC jako Groundstacked, każda LINA i każdy głośnik punktowy osobno;
+   - powierzchnie do predykcji: parkiet 1,7 m (widownia stojąca), reszta sali 1,2 m (siedząca);
+   - trzy mikrofony (środek i tył sali, parkiet);
+   - GALAXY 816 z osobnym wyjściem na każdy zestaw (SUB L, MAIN L, FF L, DELAY L…).
+
+   Sprawdzone w MAPP 3D: projekt się otwiera z widokiem na całą salę, predykcja się liczy, Measurement View działa, a ponowny zapis z MAPP 3D nie zmienia głośników, geometrii ani mikrofonów. Tabela głośników podaje teraz dla pojedynczych skrzyń domyślny punkt „Front of Loudspeaker” — przy ręcznym wstawianiu nie trzeba nic przestawiać.
+
+   Prawdziwy rzut (u372, 2026-12-05): rzut piętra budynku F z tarasem — PDF z ArchiCAD (A0, 119 tys. odcinków, bez warstw). Konwerter dostał odczyt wektorowego PDF (`pdf2dxf`): warstwa = styl kreski, skala z opisów wymiarów. Tabelka podaje 1:100, a arkusz jest wydrukowany w 1:52 — skala z 41 zgodnych wymiarów różni się o 0,01% od wymiaru całkowitego 37,50 m. Wybrane warstwy (ściany, obrys tarasu, balustrady, meble) trafiły na miejsce. Strefy widowni na tarasie podaje się w scenie (`venue.audience_areas`, trzy wypukłe części tarasu). Projekt MAPP 3D z przykładowym ustawieniem na tarasie (DJ na zachodnim końcu, 2 × 900-LFC + 3 × LINA, opóźnienia przy zgięciu) otwiera się i liczy predykcję na całym tarasie. Rzut i scena próby nie są w repozytorium (rzut architekta, prawa autorskie) — pliki są w Pobranych, `mavinci-mapp-test/taras/`.
+
+   Do zrobienia przez użytkownika: potwierdzenie, że Wasze K10 to Clay Paky A.leda B-EYE K10 (a nie zamiennik).
+2. **Katalog wizualizatora w CRM (u373)** — migracja `20261212140000_equipment_visual_profiles.sql`:
+   - tabela `equipment_visual_profiles` — jeden wpis na sprzęt: czym sprzęt jest w wizualizatorze (głośnik, urządzenie oświetleniowe, podest, schody, kabinet LED, segment kratownicy, wieża, stanowisko DJ, inny element), który wymiar z karty to szerokość, głębokość i wysokość, bryła i domyślne mocowanie urządzenia, typ z biblioteki Capture (producent, nazwa, tryb DMX, kanały), model Meyer Sound albo model zastępczy w MAPP 3D, element nad podstawą (Groundstacked), domyślne ustawienie głośnika i notatka. Zasady pilnują ograniczenia tabeli i ten sam moduł w CRM, na serwerze i w telefonie (`src/lib/CRM/equipment/visualProfile.ts`, kopia `mobile/src/lib/equipmentVisualProfile.ts`);
+   - odczyt — aktywni pracownicy CRM; zmiany — administrator i „Magazyn — zarządzanie”; portal sprzedawców bez dostępu;
+   - karta sprzętu → „Wizualizacja”: w CRM i na Macu dodawanie, edycja i usuwanie wpisu, w telefonie odczyt. Każda zmiana trafia do historii karty („Wizualizacja”) jako opis jednym wierszem;
+   - migracja wpisuje 14 pozycji sprawdzonych w Capture i MAPP 3D (scena testowa) — tylko istniejący sprzęt bez wpisu;
+   - cały katalog dla cad-service i edytora: `GET /bridge/native/v1/warehouse?op=visualCatalog` (format `mavinci-visual-catalog`: wymiary w metrach z orientacją z wpisu, typy Capture, modele MAPP 3D, domyślne ustawienia, braki — np. wymiar na karcie). W cad-service czyta go `catalog_from_visual`; test sprawdza, że katalog z CRM (`examples/katalog_wizualizatora_testowy.json`, z wpisów migracji) daje ten sam sprzęt co katalog sceny testowej (testy: 32).
+
+   Domyślne ustawienia pakietów i wariantów (np. DJ eventowy) przechodzą do etapu 3 — ustawienie zapisuje się z edytora („zapisz jako ustawienie domyślne”), bo dopiero tam jest scena do zapisania.
+3. **Modele 3D i wizualizacje** (plan z 2026-12-05) — wizualizacja to narzędzie sprzedaży: **Strefa sprzedawcy → Wizualizacje** (obok Sprzedawców i Prezentacji; CRM i Mac, pokaz na iPadzie — na końcu). Wizualizacja jest zapisana w CRM (format sceny z cad-service, odnośniki do rzutu obiektu i modeli sprzętu), przypięta do zapytania i oferty, a po akceptacji widoczna w evencie. Magazyn nie układa scen — dostaje gotowe pliki: **„Wyślij do magazynu”** liczy na serwerze plik do Capture (MVR) i projekt MAPP 3D z tabelą głośników i zapisuje je w plikach eventu (folder „Wizualizacja”, także w Finderze: Mavinci → Eventy). Pliki liczy wizualizator na serwerze (cad-service, ten sam `yarn deploy`). Kolejność:
+   1. **serwer wizualizatora i model 3D sprzętu (u376)** — model zostaje na karcie sprzętu w magazynie (dane sprzętu), wizualizacje go używają; niżej, „Model 3D sprzętu”;
+   2. **rzuty obiektu w lokalizacji** — rzut (DWG, DXF, PDF, także model 3D sali: IFC, FBX, OBJ, glTF) wgrywany raz do lokalizacji; części rzutu (`CZESCI_SAL`) dopasowane do sal CRM po nazwach, podgląd PNG robiony na serwerze;
+   3. **edytor urządzenia (Mac)** — dopasowanie modelu do wymiarów z karty, punkt odniesienia MAPP 3D i punkty mocowania, tekstury i kolory (np. maskownica, logo); sprzęt bez modelu — prostopadłościan z wymiarów ze zdjęciem z karty na froncie;
+   4. **Wizualizacje w Strefie sprzedawcy** (CRM i Mac) — lista wizualizacji, edytor sceny (przeciąganie sprzętu z katalogu, wybór sali i jej części — sale łączone, scena z siatki podestów, ekran LED, kratownice, stoły), domyślne ustawienia pakietów i wariantów, wizualizacja w pokazie i w ofercie, „Wyślij do magazynu” (MVR, MAPP 3D do plików eventu).
+4. **Link dla klienta** — GLB i strona z three.js.
+5. **iPad** — prezentacja i drobne zmiany.
+
+## Model 3D sprzętu (u376)
+
+Karta sprzętu → „Wizualizacja” → „Model 3D” (pod wpisem katalogu, więc najpierw wpis z rodzajem sprzętu i wymiarami):
+
+- **wgranie** (CRM i Mac — przeciągnięcie albo wybór pliku): GLB / glTF, OBJ (z MTL i teksturami — w ZIP), STL, PLY, 3MF, OFF, 3DXML, do 250 MB. Plik idzie w treści żądania i serwer CRM przekazuje go wizualizatorowi strumieniem (bez trzymania w pamięci); tekstury w wyniku do 2048 px. Modele producentów (np. Meyer Sound przez bimobject.com: Revit, SketchUp, Archicad, 3ds Max, MicroStation, Rhino) eksportuje się z tych programów do glTF albo OBJ;
+- **zamiana na serwerze** (cad-service `models.py`, usługa `mavinci-cad`): jednostka (mm, cm, m, cale) i oś pionowa pliku dobrane tak, żeby wymiary modelu zgadzały się z kartą (różnica ponad 5% — ostrzeżenie), wynik w układzie glTF (metry, Y w górę, przód +Z, początek na środku podstawy) jako GLB, USDZ i podgląd PNG. Gdy dopasowanie trzeba poprawić — „Jednostka pliku” i „Oś w górę” przy wgrywaniu, „Obróć o 180°”, gdy przód wyszedł z tyłu (obrót z zapisanego GLB, bez ponownego wgrywania);
+- **podgląd**: CRM — obraz, opis (plik, wymiary modelu i karty z różnicą, jednostka i oś pliku, liczba trójkątów i tekstur), ostrzeżenia, pobranie GLB i USDZ; Mac — to samo i „Podgląd 3D” (USDZ w Quick Look). Telefon (podgląd i AR na iPhonie) — na końcu, gdy wersja na komputer będzie kompletna (decyzja z 2026-12-05);
+- **dane**: migracja `20261212170000_equipment_visual_models.sql` — prywatny magazyn `equipment-models` (`<id sprzętu>/<znacznik>-model.glb|.usdz`, `-podglad.png`; odczyt — pracownicy CRM, zapis i usuwanie — administrator i „Magazyn — zarządzanie”) i pola modelu we wpisie katalogu (ścieżki, nazwa pliku od producenta, raport, data). Usunięcie wpisu katalogu usuwa też model. Zmiany modelu w historii karty („Model 3D”);
+- **serwer**: CRM wysyła plik do usługi `mavinci-cad` na tym samym serwerze (`127.0.0.1:8765`, token `MAVINCI_CAD_TOKEN` w `.env` CRM, `src/lib/native/cadService.ts`); usługę stawia `yarn deploy` (`cad-service/deploy/install.sh`, PM2) — sam doinstalowuje `python3-venv` i dopisuje token do `.env` CRM; ręcznie tylko limity nginx (`cad-service/README.md` → „Serwer (VPS)”).
+
+Nie sprawdzone przed pierwszym prawdziwym modelem: USDZ w Quick Look na Macu (plik zgodny ze specyfikacją — archiwum bez kompresji, dane od pełnych 64 bajtów, materiały `UsdPreviewSurface` — ale bez narzędzi Apple do kontroli).
+
+## Rzuty obiektu (u376)
+
+Lokalizacja → „Rzuty obiektu”: rzut od hotelu albo architekta (DXF, DWG, wektorowy PDF, do 100 MB) — jeden plik na obiekt, np. Nautica I–III i Concordia na jednym rysunku:
+
+- **serwer**: wizualizator (`POST /v1/rzut`, cad-service `plans.py`) czyta rysunek, robi podgląd PNG (ściany, ściany przesuwne kreskowane, nazwy i pola części sal) i — dla DWG i PDF — DXF w metrach; części sal z warstwy `CZESCI_SAL` (nazwa, wysokość, pole, obrys) i ściany przesuwne między nimi;
+- **dopasowanie do sal**: części mają nazwy jak sale lokalizacji w CRM („Nautica 1”, „Concordia”) — dopasowanie bez wielkości liter i polskich znaków; część bez sali o tej nazwie jest oznaczona;
+- **dane**: migracja `20261212180000_location_plans.sql` — tabela `location_plans` (plik źródłowy, DXF, podgląd, raport, dopasowane sale, kolejność) i prywatny magazyn `location-plans` (`<lokalizacja>/<rzut>/…`); odczyt — pracownicy CRM, zmiany — administrator i „Lokalizacje — zarządzanie”;
+- **CRM**: sekcja „Rzuty obiektu” na stronie lokalizacji (`LocationPlansSection.tsx`, serwer `/bridge/native/v1/location-plans`): przeciągnięcie albo wybór pliku, podgląd, części z salami, ściany przesuwne, pobranie pliku i DXF, zmiana nazwy, usunięcie. Mac — ta sama sekcja (`Locations/LocationPlansSection.swift`); telefon — później.
+
+DWG na serwerze wymaga LibreDWG (`MAVINCI_DWG2DXF`); bez niego wizualizator prosi o eksport do DXF albo PDF.
+
+## Paczka wizualizacji (u376, serwer)
+
+Wizualizacja ze Strefy sprzedawcy trafi do wizualizatora jako paczka ZIP (`POST /v1/pakiet`, cad-service `package.py`): `scena.json`, rzut obiektu i modele 3D sprzętu (`modele/<klucz>.glb`). Wynik: MVR dla Capture (3DS i wariant GLB), projekt MAPP 3D z tabelą głośników, GLB dla przeglądarki, rzut PNG i scena. Części sal wybrane w scenie (`venue.parts`) są liczone od nowa z rzutu (sale łączone). Modele z karty sprzętu stoją w scenie zamiast brył zastępczych (z kolorami modelu). Z tego skorzysta „Wyślij do magazynu” i link dla klienta.
+
+## Sale Hotelu Omega (u374, u375)
+
+Rzuty z matryc hotelu (PDF od hotelu: „Concordia”, „Nautica”, „Sportina”) — wymiary z opisów, w metrach, początek w lewym dolnym narożniku sali jak na matrycy. Pliki w Pobranych, `hotel-omega/`:
+
+- `hotel_omega_nautica_concordia.dxf` / `.png` — **sale łączone**: od lewej Nautica I, II, III i Concordia, razem 50,90 × 17,85 m; ściany przesuwne między nimi na osobnych warstwach (`PODZIAL_NAUTICA_1_2`, `PODZIAL_NAUTICA_2_3`, `PODZIAL_NAUTICA_CONCORDIA`), przejście Nautica III → Concordia 6,00 m;
+- `hotel_omega_concordia.dxf` / `.png` — Concordia 25,15 × 12,95 m (wysokość 4 m); na lewej ścianie ściana mobilna 6 m do sal Nautica, drzwi na taras 2 × 95 cm i 2 × przesuwne 300 cm, drzwi do Nautica 140 cm i do lobby 200 cm;
+- `hotel_omega_nautica.dxf` / `.png` — Nautica I–III razem 25,60 × 13,20 m, podział ścianami przesuwnymi (8,20 / 9,10 / 8,30 m), skos na końcu Nautica I, ściana przesuwna do Concordii 7,30 m, drzwi na taras 190 cm i trzy drzwi do foyer 170 cm;
+- `hotel_omega_sportina.dxf` / `.png` — Sportina II i I razem 25,20 × 10,40 m (`PODZIAL_SPORTINA`), trzy drzwi do foyer i drzwi do lobby po 180 cm, magazyn 140 cm.
+
+Warstwy DXF: `SCIANY`, `SCIANA_MOBILNA` (na rzucie jednej sali: ściana do sąsiedniej sali — w wizualizatorze ściana), `PODZIAL_*` (każda ściana przesuwna osobno), `DRZWI`, `OPISY` i wyłączona `CZESCI_SAL` (obrys każdej części i opis „nazwa; wysokość”). Wizualizator czyta je bez ostrzeżeń (`sala`).
+
+Migracja `20261212160000_hotel_omega_room_dimensions.sql` wpisuje do sal lokalizacji „Hotel Omega” długość, szerokość i powierzchnię (Concordia także wysokość 4 m) — tylko tam, gdzie tych pól jeszcze nie ma. Rzuty (DXF dla wizualizatora i PNG do podglądu) dodaje się w CRM: karta lokalizacji → sala → „Edytuj” → „Przeciągnij rzuty i plany”. Rzut sal łączonych pasuje do każdej z sal Nautica I–III i Concordia.
+
+Rozbieżności w matrycach: skos Nautica I wychodzi 8,56 m (opis 8,30 m), górny odcinek prawej ściany Nautica ma opis 160 cm, a na rysunku ok. 100 cm; ściana przesuwna Concordia ma 6,00 m, a od strony Nautica 7,30 m. Podział Sportina II | I nie ma wymiaru — 14,16 m od lewej ściany odczytane z rysunku.
+
+Jak złożony jest rzut łączony (założenie do potwierdzenia na miejscu): matryce nie pokazują, jak sale leżą względem siebie, więc ściany przesuwne Nautica III i Concordii są wyrównane od strony tarasu — górny koniec przejścia jest w tym samym miejscu po obu stronach, a drzwi na taras w Nautica III wychodzą nad Concordią na zewnątrz. Przejście ma 6,00 m (rzut Concordii), dolne 1,30 m z 7,30 m od strony Nautica jest ścianą. Ściana między salami ma 0,15 m. Concordia zaczyna się więc 4,65 m niżej (bliżej lobby) niż Nautica.
+
+## Sale łączone (u375)
+
+Wizualizacja i predykcja biorą pod uwagę łączenie sal. Opis siedzi w samym rzucie DXF (cad-service, `rooms.py`): każda część sali to zamknięty obrys na warstwie `CZESCI_SAL` z opisem „nazwa; wysokość”, a każda ściana przesuwna leży na własnej warstwie `PODZIAL…`. Które części rozdziela, wynika z rysunku. Gdy rzutu od obiektu nie da się poprawić, to samo podaje się w JSON (`mavinci-obiekt`).
+
+Przy scenie wybiera się części sal (np. Nautica III + Concordia, albo całość):
+
+- ściany przesuwne między wybranymi częściami są otwarte (linie na podłodze), a te na granicy wyboru — zamknięte, czyli ściany w Capture, w GLB i w MAPP 3D;
+- powierzchnie predykcji w MAPP 3D są tylko w wybranych częściach, po jednej na część i z jej nazwą („Widownia Nautica 3”, „Widownia Concordia”);
+- części muszą się łączyć (Nautica I + Concordia bez Nautica II i III to błąd);
+- wysokość sali to największa znana wysokość wybranych części; brak wysokości jest wypisany w raporcie (dla Nautica i Sportina na razie 4 m).
+
+Polecenia: `python -m mavinci_cad obiekt rzut.dxf --czesci "Nautica 3,Concordia"` (które ściany są otwarte) i `buduj scena.json --obiekt rzut.dxf --czesci …`. Próba na Hotelu Omega (scena 6 × 4 m przy prawej ścianie Concordii, LINA w gronach na 900-LFC, opóźnienia przy przejściu): całość — 4 powierzchnie (Nautica I 89,97 m², II 120,12 m², III 109,56 m², Concordia 257,06 m² — bez pasa za sceną i pierwszego metra przed nią); sama Concordia — ściana przejścia zamknięta i 1 powierzchnia; projekty MAPP 3D poprawne w kontroli. W edytorze na Macu (etap 3) wybór części będzie przy wyborze sali.
+
+## Ograniczenia, które trzeba znać
+
+- LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.
+- Plan w PDF musi być wektorowy (nie skan). Warstwy to style kresek, więc ściany i warstwy do wizualizacji wybiera się z podglądu warstw. Skala wymaga opisanych wymiarów z kreskami 45° — inaczej podaje się ją ręcznie.
+- MAPP 3D nie przyjmuje polilinii, łuków, okręgów ani bloków. Dlatego eksport ma wyłącznie odcinki, a głośniki wstawia się w MAPP 3D ręcznie z tabeli.
+- Grona: rama i skok skrzyń są sprawdzone w MAPP 3D tylko dla LINA z ramą MG-MINA forward przy kątach 0°. Przy kątach innych niż 0° dół grona stojącego przesuwa się nieco względem suba (MAPP liczy kąty od ramy w dół), a pochylenie całego grona obraca je wokół ramy. Podwieszenia głośników bez ramy w katalogu idą skrzynia po skrzyni („Front of Loudspeaker”).
+- Sale łączone: obrys każdej części sali musi być wypukły (z niego jest powierzchnia predykcji), a części łączą się tylko ścianami przesuwnymi. Wysokość całej sali jest jedna — największa znana z wybranych części.
+- Powierzchnie do predykcji to płaskie strefy na podłodze sali (bez balkonów i podwyższeń widowni). Podział na widownię siedzącą i stojącą wynika z parkietu w scenie — inny układ trzeba na razie poprawić w MAPP 3D.
+- Zastępczy GDTF niesie tylko nazwę typu. Kanały DMX i geometrię urządzenia daje biblioteka Capture po dopasowaniu.
+- Capture nie wczytuje plików GDTF i nie pozwala budować własnych urządzeń. Typ, którego nie ma w bibliotece, trzeba przy imporcie zastąpić urządzeniem z biblioteki (także ogólnym, z biblioteki generycznej) albo zgłosić brak na library@capture.se. Wybrany zamiennik zapisujemy w katalogu (`capture.gdtf_manufacturer` / `capture.gdtf_name`, tryb: `capture.dmx_mode` / `capture.dmx_channels` — Capture czyta nazwę trybu i liczbę kanałów z GDTF w MVR).
+- „Anuluj” w oknie „Identyfikuj urządzenia” przerywa import — Capture pokazuje wtedy „Wczytywanie nie powiodło się”.
+- Od Capture 2025 ręczne identyfikacje z importu MVR są zapamiętywane, więc typ wskazany raz (np. K10) przy kolejnych importach dopasowuje się sam. Mavinci ma licencję Capture 2026 Solo (odblokowana 2026-12-05 na MacBooku; aplikacja to Capture 2026.1.8, choć w systemie nazywa się „Capture 2024”). Bez licencji Capture działa jako Demo (bez zapisu, sesja do 90 minut).

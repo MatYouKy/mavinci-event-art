@@ -39,7 +39,7 @@ function messageParts(content: string): Part[] {
   return parts;
 }
 
-async function copyMessage(content: string) {
+export async function copyChatMessage(content: string) {
   try {
     const copied = await Clipboard.setStringAsync(content);
     if (!copied) throw new Error('Clipboard unavailable');
@@ -51,7 +51,7 @@ async function copyMessage(content: string) {
 
 export function showChatMessageActions(content: string, onReact?: () => void) {
   const actions: AlertButton[] = [];
-  if (content) actions.push({ text: 'Kopiuj treść', onPress: () => { void copyMessage(content); } });
+  if (content) actions.push({ text: 'Kopiuj treść', onPress: () => { void copyChatMessage(content); } });
   if (onReact) actions.push({ text: 'Dodaj reakcję', onPress: onReact });
   actions.push({ text: 'Anuluj', style: 'cancel' });
   Alert.alert('Wiadomość', undefined, actions);
@@ -69,11 +69,13 @@ interface Props {
   content: string;
   style?: StyleProp<TextStyle>;
   onLongPress?: () => void;
+  /** Dotknięcie tekstu (poza linkiem) — np. godzina wiadomości i podwójne dotknięcie z reakcją ❤️ w komunikatorze. */
+  onPress?: () => void;
   onSelect?: () => void;
 }
 
 // Use the same gestures for text and links. Selection mode must never open a URL.
-function ChatMessageText({ content, style, onLongPress, onSelect }: Props) {
+function ChatMessageText({ content, style, onLongPress, onPress, onSelect }: Props) {
   const parts = useMemo(() => messageParts(content), [content]);
   const longPress = (event: GestureResponderEvent) => {
     event.stopPropagation();
@@ -85,8 +87,12 @@ function ChatMessageText({ content, style, onLongPress, onSelect }: Props) {
     <Text
       style={style}
       onLongPress={longPress}
-      onPress={onSelect ? (event) => { event.stopPropagation(); onSelect(); } : undefined}
-      accessibilityHint={onSelect ? 'Dotknij, aby zmienić zaznaczenie' : 'Przytrzymaj, aby skopiować treść wiadomości'}
+      onPress={onSelect
+        ? (event) => { event.stopPropagation(); onSelect(); }
+        : onPress ? (event) => { event.stopPropagation(); onPress(); } : undefined}
+      accessibilityHint={onSelect
+        ? 'Dotknij, aby zmienić zaznaczenie'
+        : onLongPress ? 'Przytrzymaj, aby zareagować lub skopiować treść' : 'Przytrzymaj, aby skopiować treść wiadomości'}
     >
       {onSelect ? content : parts.map((part, index) => part.url ? (
         <Text

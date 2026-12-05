@@ -1,0 +1,128 @@
+"""Rzut obiektu dla lokalizacji w CRM: DWG, DXF albo wektorowy PDF → podsumowanie, części sal i podgląd PNG.
+
+Jeden rzut na obiekt (np. Hotel Omega: Nautica I–III i Concordia na jednym rysunku). Części sal z warstwy
+``CZESCI_SAL`` (``rooms.py``) mają nazwy jak sale w CRM — CRM dopasowuje je po nazwie. DWG i PDF są
+zamieniane na DXF w metrach (``rzut.dxf`` w wyniku); DXF zostaje bez zmian.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from .rooms import PARTITION_PREFIX, load_object
+from .venue import read_venue
+
+PLAN_FORMATS = {".dxf", ".dwg", ".pdf"}
+PREVIEW_BACKGROUND = "#fbfbf8"
+
+
+def plan_to_dxf(src: Path, work: Path, *, units: str | None = None):
+    """Rzut w DXF (DWG — LibreDWG, PDF — skala z opisów wymiarów) i odczyt sali. Zwraca (dxf, venue, uwagi)."""
+    ext = src.suffix.lower()
+    notes: list[str] = []
+    if ext == ".dxf":
+        return src, read_venue(src, units=units), notes
+    if ext == ".dwg":
+        from .dwg import DwgError, dwg_to_dxf
+
+        try:
+            conv = dwg_to_dxf(src, work / (src.stem + ".dxf"))
+        except DwgError as exc:
+            raise ValueError(f"Nie udało się odczytać DWG: {exc} Wyeksportuj rzut do DXF albo PDF.") from exc
+        notes.append(f"DWG {conv.version_name} odczytany przez LibreDWG.")
+        return conv.dxf_path, read_venue(conv.dxf_path, units=units), notes
+    if ext == ".pdf":
+        from .pdf_plan import pdf_to_dxf
+
+        info = pdf_to_dxf(src, work / (src.stem + ".dxf"))
+        notes.append(f"PDF: skala {info['skala']['skala_na_papierze']} z opisów wymiarów; warstwy = style kresek.")
+        return work / (src.stem + ".dxf"), read_venue(work / (src.stem + ".dxf")), notes
+    raise ValueError(f"Nieobsługiwany format rzutu {ext or '(brak)'}. Obsługiwane: DXF, DWG, PDF (wektorowy).")
+
+
+def _area(points) -> float:
+    pts = np.asarray(points, dtype=float)
+    x, y = pts[:, 0], pts[:, 1]
+    return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
+
+
+def render_plan(venue, obj: dict | None, path: Path, *, title: str) -> None:
+    """Podgląd rzutu z góry: ściany, ściany przesuwne (kreskowane), reszta cienko, nazwy i pola części sal."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+
+    walls = set(venue.wall_layers() + venue.column_layers())
+    fig, ax = plt.subplots(figsize=(16, 10), dpi=110, facecolor=PREVIEW_BACKGROUND)
+    ax.set_facecolor(PREVIEW_BACKGROUND)
+    ax.set_aspect("equal")
+    for name, segs in venue.segments.items():
+        lines = segs[:, :, :2]
+        if name in walls:
+            style = {"colors": "#2b2d42", "linewidths": 2.2, "zorder": 3}
+        elif name.upper().startswith(PARTITION_PREFIX):
+            style = {"colors": "#e07b00", "linewidths": 1.8, "linestyles": "--", "zorder": 2}
+        else:
+            style = {"colors": "#9a9a9a", "linewidths": 0.6, "zorder": 1}
+        ax.add_collection(LineCollection(lines, **style))
+    for name, part in ((obj or {}).get("parts") or {}).items():
+        pts = np.asarray(part["area"], dtype=float)
+        ax.fill(pts[:, 0], pts[:, 1], color="#d3bb73", alpha=0.08, zorder=0)
+        height = ", wys. " + f"{part['height_m']:g}".replace(".", ",") + " m" if part.get("height_m") else ""
+        ax.text(pts[:, 0].mean(), pts[:, 1].mean(), f"{name}\n{_area(pts):.0f} m²{height}",
+                ha="center", va="center", fontsize=10, color="#444444", zorder=4)
+    lo, hi = venue.bounds(scene=False)
+    span = max(hi - lo)
+    ax.set_xlim(lo[0] - 0.04 * span, hi[0] + 0.04 * span)
+    ax.set_ylim(lo[1] - 0.08 * span, hi[1] + 0.04 * span)
+    bar = 10.0 if span > 30 else 5.0 if span > 12 else 1.0
+    x0, y0 = lo[0], lo[1] - 0.05 * span
+    ax.plot([x0, x0 + bar], [y0, y0], color="#2b2d42", lw=3, solid_capstyle="butt")
+    ax.text(x0 + bar / 2, y0 - 0.015 * span, f"{bar:g} m", ha="center", va="top", fontsize=9)
+    size = hi - lo
+    ax.set_title(f"{title} — {size[0]:.2f} × {size[1]:.2f} m".replace(".", ","), fontsize=12)
+    ax.axis("off")
+    fig.savefig(path, bbox_inches="tight", facecolor=PREVIEW_BACKGROUND)
+    plt.close(fig)
+
+
+def process_plan(src: str | Path, out_dir: str | Path, name: str, *, units: str | None = None) -> dict:
+    """Rzut obiektu: podsumowanie, części sal (``CZESCI_SAL``) i ściany przesuwne, podgląd PNG, DXF (gdy zamieniany)."""
+    src = Path(src)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    files: dict[str, str] = {}
+    with tempfile.TemporaryDirectory(prefix="mavinci-plan-") as tmp:
+        dxf, venue, notes = plan_to_dxf(src, Path(tmp), units=units)
+        if dxf != src:
+            shutil.copyfile(dxf, out / f"{name}.dxf")
+            files["dxf"] = f"{name}.dxf"
+        obj, warnings = None, list(notes) + list(venue.warnings)
+        try:
+            obj = load_object(dxf, units=units)
+        except ValueError as exc:
+            if "CZESCI_SAL" not in str(exc) or "nie ma części" not in str(exc):
+                warnings.append(f"Części sal: {exc}")
+        render_plan(venue, obj, out / f"{name}_podglad.png", title=src.stem)
+    files["podglad"] = f"{name}_podglad.png"
+    parts = [{"nazwa": n, "wysokosc_m": p.get("height_m"), "pole_m2": round(_area(p["area"]), 2), "obrys": p["area"]}
+             for n, p in ((obj or {}).get("parts") or {}).items()]
+    report = {
+        "zrodlo": src.name,
+        "format": src.suffix.lower().lstrip("."),
+        "sala": venue.summary(),
+        "czesci": parts,
+        "sciany_przesuwne": (obj or {}).get("partitions") or {},
+        "sciany": (obj or {}).get("walls") or venue.wall_layers() + venue.column_layers(),
+        "ostrzezenia": warnings,
+        "pliki": files,
+    }
+    (out / f"{name}_raport.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return report

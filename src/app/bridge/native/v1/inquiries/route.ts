@@ -14,6 +14,7 @@ import {
   markInquiryContacted,
   reopenInquiryNegotiation,
   saveInquiryBrief,
+  saveInquirySchedule,
   saveInquiryTitle,
 } from '@/lib/native/inquiryWorkspace';
 import {
@@ -55,7 +56,9 @@ export const maxDuration = 180;
  * (`snooze_inquiry_followup`), usunięcie lub archiwizacja (`remove_inquiry`). Tokenem pracownika — RLS jak w przeglądarce.
  * Karta zapytania (`/crm/inquiries/[id]`, `src/lib/native/inquiryWorkspace.ts`): GET op=workspace | handoffCandidates;
  * POST op=workspaceTitle | workspaceBrief | workspaceContacted | workspaceStage | workspaceReopen | workspaceNote |
- * workspaceHandoff | workspaceOffer | workspaceCalculation | workspaceAccept | workspaceDuplicate.
+ * workspaceHandoff | workspaceOffer | workspaceCalculation | workspaceAccept | workspaceDuplicate |
+ * workspaceSchedule {id, schedule: {termin, eventSingleDay, eventEndDate, eventStartTime, eventEndTime}, locationText?} — sam
+ * termin (i miejsce) eventu: „Termin i miejsce” na Macu, termin w ofercie z zapytania w CRM (u357).
  * Część 2 (`src/lib/native/inquiryWorkspaceTools.ts`): GET op=correspondence | emailSearch | emailThread | emailSetup |
  * analysis | clientSetup | clientSearch | team | tasks | convertSetup; POST op=workspaceLinkEmail | workspaceEmailPreview |
  * workspaceEmailSend | workspaceEmailImprove | workspaceAsk | workspaceGuests | workspaceApprove | workspaceClient |
@@ -283,6 +286,7 @@ export async function POST(request: Request) {
       }
       case 'workspaceTitle': return done(await saveInquiryTitle(ctx, body));
       case 'workspaceBrief': return done(await saveInquiryBrief(ctx, body));
+      case 'workspaceSchedule': return done(await saveInquirySchedule(ctx, body));
       case 'workspaceContacted': return done(await markInquiryContacted(ctx, body));
       case 'workspaceStage': return done(await changeInquiryStage(ctx, body));
       case 'workspaceReopen': return done(await reopenInquiryNegotiation(ctx, body));

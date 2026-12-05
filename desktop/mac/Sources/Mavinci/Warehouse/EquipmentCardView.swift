@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 // której dotyczy (przycisk „Edytuj” w nagłówku karty sekcji, jak „Dodaj partię”; w edycji „Anuluj” i „Zapisz”), usuwanie sprzętu —
 // w menu „Więcej”. Karta z kopii na dysku (zbiór `warehouse-details`) — otwiera się od razu, synchronizacja w tle. Bez
 // identyfikatora ta sama karta służy do dodawania sprzętu: wszystkie pola edycji, stan początkowy (jednostki, minimum), galeria
-// i pliki przed zapisem — nie ma osobnego okna.
+// i pliki przed zapisem — nie ma osobnego okna. Zakładka „Wizualizacja” (katalog wizualizatora) — `EquipmentVisualTab`.
 
 /// Formularz edycji karty (liczby jako tekst — wpisywane z przecinkiem lub kropką).
 struct EquipmentDraft: Equatable {
@@ -465,7 +465,7 @@ struct UnitEditorRequest: Identifiable {
     }
 
     private func tabs(_ d: EquipmentDetail) -> [EquipmentCardTab] {
-        EquipmentCardTab.allCases.filter { !(d.cable != nil && $0 == .components) && !(isNew && $0 == .history) }
+        EquipmentCardTab.allCases.filter { !(d.cable != nil && $0 == .components) && !(isNew && ($0 == .history || $0 == .visual)) }
     }
     private func tabLabel(_ t: EquipmentCardTab, _ d: EquipmentDetail) -> String {
         switch t {
@@ -503,6 +503,7 @@ struct UnitEditorRequest: Identifiable {
         case .components: if isNew { newComponentsTab } else { EquipmentComponentsTab(store: store, detail: d, canEdit: canEdit) }
         case .gallery: if isNew { PendingGalleryCard(urls: $pendingImages) } else { EquipmentGalleryTab(store: store, detail: d) }
         case .files: if isNew { PendingFilesCard(urls: $pendingFiles) } else { EquipmentFilesTab(store: store, detail: d) }
+        case .visual: EquipmentVisualTab(store: store, detail: d, canEdit: canEdit)
         }
     }
 

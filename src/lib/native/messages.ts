@@ -278,9 +278,12 @@ export function sanitizeMailContentHtml(input: string) {
   return output.trim();
 }
 
-/** Stopka wybranej skrzynki do okna nowej wiadomości (na końcu treści, tak jak zobaczy ją odbiorca). */
-export async function composeSignatureHtml(client: SupabaseClient, employeeId: string, accountId: string) {
-  const signature = await buildCompanySignatureHtml({ client, employeeId, emailAccountId: accountId });
+/**
+ * Stopka wybranej skrzynki do okna nowej wiadomości (na końcu treści, tak jak zobaczy ją odbiorca). `imageLinks` — obrazy
+ * jako publiczne adresy (stopka do Thunderbirda w karcie pracownika → Konta Email, u358).
+ */
+export async function composeSignatureHtml(client: SupabaseClient, employeeId: string, accountId: string, imageLinks = false) {
+  const signature = await buildCompanySignatureHtml({ client, employeeId, emailAccountId: accountId, imageLinks });
   return upgradeInsecureMedia(removeActiveEmailContent(signature.html || ''));
 }
 

@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 // MARK: Zakładka „Konta Email” — 1:1 z `EmployeeEmailAccountsTab`: email osobisty i preferencja powiadomień, miniatura do stopki,
 // konta osobiste — kilka na osobę, np. skrzynka w każdej firmie (IMAP/SMTP; hasła nie wracają do aplikacji — puste pole = bez zmiany),
 // dostęp do kont wspólnych i systemowych,
-// formularz kontaktowy. Tylko administrator.
+// formularz kontaktowy. Tylko administrator. „Kopiuj link do zdjęcia” i „Stopka do Thunderbirda” (u358) — ten sam plik i ten sam
+// HTML co stopka w wiadomościach z CRM (`op=signatureHtml`, obrazy jako publiczne adresy), do stopki w innym programie.
 
 @MainActor struct EmployeeEmailAccountsView: View {
     @ObservedObject var store: TeamStore
@@ -27,6 +28,8 @@ import UniformTypeIdentifiers
     @State private var editingAccount: EmployeeMailAccount??
     @State private var removingAccount: EmployeeMailAccount?
     @State private var busy: Set<String> = []
+    /// Konto, którego stopka właśnie się kopiuje.
+    @State private var copyingSignature: String?
 
     var body: some View {
         Group {
@@ -210,12 +213,36 @@ import UniformTypeIdentifiers
                         if pendingThumb != nil {
                             Button("Anuluj") { pendingThumb = nil; pendingPreview = nil }
                             Button { Task { await saveThumb() } } label: { Label("Zapisz miniaturkę", systemImage: "checkmark") }.buttonStyle(.borderedProminent)
-                        } else if data.signatureThumb?.isEmpty == false {
+                        } else if let url = data.signatureThumb, !url.isEmpty {
+                            Button { copy(url, "Skopiowano link do zdjęcia ze stopki.") } label: { Label("Kopiuj link do zdjęcia", systemImage: "doc.on.doc") }
+                                .help(url)
                             Button(role: .destructive) { removingThumb = true } label: { Label("Usuń miniaturkę", systemImage: "trash") }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func copy(_ text: String, _ message: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        state.succeed(message)
+    }
+
+    /// Stopka konta jak w wiadomościach z CRM, z logo i miniaturą jako publiczne adresy — Thunderbird pobiera obrazy
+    /// i dołącza je do wiadomości tak jak CRM.
+    private func copySignature(_ account: EmployeeMailAccount) async {
+        guard let api = state.nativeAPI() else { state.error = "Brak połączenia z serwerem CRM."; return }
+        copyingSignature = account.id
+        defer { copyingSignature = nil }
+        do {
+            let data = try await api.get("/employees/profile", query: ["op": "signatureHtml", "id": employeeID, "account": account.id])
+            let html = (try JSONDecoder().decode([String: JSONValue].self, from: data))["html"]?.text ?? ""
+            if html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { state.error = "To konto nie ma stopki do skopiowania."; return }
+            copy(html, "Skopiowano stopkę. W Thunderbirdzie: Ustawienia kont → konto → „Tekst podpisu” → zaznacz „Użyj HTML” i wklej.")
+        } catch {
+            state.error = store.failureText(error, "Nie udało się pobrać stopki.")
         }
     }
 
@@ -256,6 +283,11 @@ import UniformTypeIdentifiers
             Spacer()
             if personal {
                 HStack(spacing: 8) {
+                    Button { Task { await copySignature(account) } } label: {
+                        if copyingSignature == account.id { ProgressView().controlSize(.small) } else { Label("Stopka do Thunderbirda", systemImage: "doc.on.doc") }
+                    }
+                    .controlSize(.small).disabled(copyingSignature != nil)
+                    .help("Ten sam HTML co stopka w wiadomościach z CRM — do wklejenia w Thunderbirdzie")
                     Button { editingAccount = .some(account) } label: { Label("Edytuj", systemImage: "pencil") }.controlSize(.small)
                     Button(role: .destructive) { removingAccount = account } label: { Label("Odłącz", systemImage: "minus.circle") }
                         .controlSize(.small).help("Konto przestanie się synchronizować; pobrane wiadomości zostają")

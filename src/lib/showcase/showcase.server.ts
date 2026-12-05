@@ -334,6 +334,7 @@ export async function showcaseHome(ctx: NativeContext): Promise<ShowcaseHome> {
       version: Number(row.version) || 1,
       thumbKey: thumb ? showcaseMediaKey(thumb) : null,
       productNames: productIds.map((id) => basics.get(id)?.name).filter((name): name is string => Boolean(name)),
+      productIds,
       blockCount: content.blocks.length,
       problems: showcaseProblemCount({ title: text(row.title), productIds, content }),
       updatedAt: text(row.updated_at),
@@ -684,6 +685,11 @@ export async function showcaseCreateItem(ctx: NativeContext, body: Row) {
   } else if (productId) {
     const [product] = await catalogProducts(ctx, [productId]);
     if (!product) fail('Nie znaleziono produktu w katalogu.', 404);
+    // Bez dubli w dziale: produkt z kartą w tym dziale (także ukrytą) — lista w CRM i na Macu go pomija, tu ochrona przed starszą listą.
+    const { data: existing, error: existingError } = await ctx.supabase.from('sales_showcase_items').select('title')
+      .eq('section_id', section.id).contains('product_ids', [product.id]).limit(1);
+    check(existingError, 'Nie udało się sprawdzić kart działu.');
+    if (existing?.length) fail(`Ten produkt ma już kartę w tym dziale: „${text((existing[0] as Row).title)}”.`, 409);
     content = contentFromProduct(product);
     productIds = [product.id];
     if (!title) title = showcaseLine(product.name, SHOWCASE_LIMITS.title);

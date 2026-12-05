@@ -226,9 +226,10 @@ private enum InquiryWorkspaceTab: String, CaseIterable, Identifiable {
 }
 
 private enum InquiryWorkspaceSheet: Identifiable {
-    case stage, handoff, accept(InquiryWorkspaceData.Offer), reopen, schedule, email, client, convert, invite, leave
+    case stage, handoff, accept(InquiryWorkspaceData.Offer), reopen, schedule, email, client, convert, invite, leave, eventDate
     var id: String {
         switch self {
+        case .eventDate: return "eventDate"
         case .stage: return "stage"
         case .invite: return "invite"
         case .leave: return "leave"
@@ -481,6 +482,8 @@ private enum InquiryAfterClient { case offer, convert }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 16) {
+                // Termin i miejsce na górze (u357) — widoczne bez przewijania długiej wiadomości; zmiana z pickerami.
+                card("Termin i miejsce") { eventDateView(data) }
                 card("Klient") { clientView(data) }
                 card("Prowadzenie sprzedaży") { salesView(data) }
             }
@@ -516,9 +519,6 @@ private enum InquiryAfterClient { case offer, convert }
         } else {
             let summary = data.summary
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
-                summaryRow("Termin", summary.schedule)
-                if let sameDay = summary.sameDay, !sameDay.isEmpty { summaryRow("Ten dzień", sameDay) }
-                summaryRow("Miejsce", summary.location)
                 summaryRow("Liczba osób", summary.guests.isEmpty ? "Nie ustalono" : summary.guests)
                 summaryRow("Zakres", summary.scope)
                 summaryRow("Budżet / wartość", summary.budget)
@@ -556,6 +556,20 @@ private enum InquiryAfterClient { case offer, convert }
             if data.permissions.canManage {
                 Button("Uzupełnij / edytuj ustalenia") { brief = data.brief }.buttonStyle(.link)
             }
+        }
+    }
+
+    /// „Termin i miejsce”: termin z godzinami, inne eventy tego dnia, miejsce; „Zmień termin i miejsce…” — okno z pickerami.
+    @ViewBuilder private func eventDateView(_ data: InquiryWorkspaceData) -> some View {
+        let summary = data.summary
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+            summaryRow("Termin", summary.schedule.isEmpty ? "Nie ustalono" : summary.schedule)
+            if let sameDay = summary.sameDay, !sameDay.isEmpty { summaryRow("Ten dzień", sameDay) }
+            summaryRow("Miejsce", summary.location.isEmpty ? "Nie ustalono" : summary.location)
+        }
+        if data.permissions.canManage {
+            Button("Zmień termin i miejsce…", systemImage: "calendar.badge.clock") { sheet = .eventDate }
+                .buttonStyle(.link).font(.callout)
         }
     }
 
@@ -831,7 +845,9 @@ private enum InquiryAfterClient { case offer, convert }
     }
 
     private func saveBrief(_ data: InquiryWorkspaceData) async {
-        guard let brief, let encoded = try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(brief)) else { return }
+        guard let brief else { return }
+        if !brief.termin.isEmpty, let problem = brief.schedule.problem { state.error = problem; return }
+        guard let encoded = try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(brief)) else { return }
         if await run("workspaceBrief", ["brief": encoded, "revision": .number(Double(data.inquiry.briefRevision))],
                      pending: "Zapisywanie ustaleń…", success: "Ustalenia i notatka zostały zapisane") != nil {
             self.brief = nil
@@ -965,7 +981,67 @@ private enum InquiryAfterClient { case offer, convert }
                     // Bez współpracy osoba może już nie widzieć zapytania — wtedy powrót do lejka.
                     if canView { Task { await load(); tabRefresh += 1 } } else { close() }
                 }
+            case .eventDate:
+                InquiryEventDateSheet(brief: data.brief) { schedule, location in
+                    await run("workspaceSchedule", ["schedule": schedule.json, "locationText": .string(location)],
+                              pending: "Zapisywanie terminu…", success: "Termin i miejsce zostały zapisane") != nil
+                }
             }
+        }
+    }
+}
+
+extension InquiryWorkspaceData.Brief {
+    /// Termin do pól z pickerami (`EventScheduleFields`); „następnego dnia” serwer podaje już jako event do następnego dnia.
+    var schedule: EventSchedule {
+        get { EventSchedule(termin: termin, singleDay: eventSingleDay, endDate: eventEndDate, startTime: eventStartTime, endTime: eventEndTime) }
+        set {
+            termin = newValue.termin
+            eventSingleDay = newValue.singleDay
+            eventEndDate = newValue.singleDay ? "" : newValue.endDate
+            eventStartTime = newValue.startTime
+            eventEndTime = newValue.endTime
+            eventEndNextDay = false
+        }
+    }
+}
+
+/// „Zmień termin i miejsce…” (u357): termin z pickerami i miejsce — bez otwierania całych ustaleń (`op=workspaceSchedule`).
+private struct InquiryEventDateSheet: View {
+    let brief: InquiryWorkspaceData.Brief
+    let save: (EventSchedule, String) async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var schedule = EventSchedule.empty
+    @State private var location = ""
+    @State private var saving = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Termin i miejsce eventu").font(.title3.bold())
+            EventScheduleFields(schedule: $schedule)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Miejsce").foregroundStyle(.secondary)
+                TextField("Miejsce", text: $location, prompt: Text("Nazwa obiektu, miasto")).textFieldStyle(.roundedBorder)
+            }
+            Text("Termin jest wspólny dla zapytania i jego ofert.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(saving ? "Zapisywanie…" : "Zapisz") {
+                    Task {
+                        saving = true
+                        defer { saving = false }
+                        if await save(schedule, location.trimmingCharacters(in: .whitespacesAndNewlines)) { dismiss() }
+                    }
+                }
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .disabled(saving || (!schedule.termin.isEmpty && schedule.problem != nil))
+            }
+        }
+        .padding(20).frame(width: 620)
+        .onAppear {
+            schedule = brief.schedule
+            location = brief.locationText
         }
     }
 }
@@ -975,32 +1051,11 @@ private enum InquiryAfterClient { case offer, convert }
 private struct InquiryBriefForm: View {
     @Binding var brief: InquiryWorkspaceData.Brief
 
-    private static let dayFormat: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = MeetingDates.zone
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
-    private func day(_ keyPath: WritableKeyPath<InquiryWorkspaceData.Brief, String>) -> Binding<Date> {
-        Binding(get: { Self.dayFormat.date(from: String(brief[keyPath: keyPath].prefix(10))) ?? Date() },
-                set: { brief[keyPath: keyPath] = Self.dayFormat.string(from: $0) })
-    }
-
     var body: some View {
         Form {
             Section("Termin") {
-                Toggle("Termin ustalony", isOn: Binding(get: { !brief.termin.isEmpty }, set: { brief.termin = $0 ? Self.dayFormat.string(from: Date()) : "" }))
-                if !brief.termin.isEmpty {
-                    DatePicker("Data", selection: day(\.termin), displayedComponents: .date)
-                    Toggle("Jednodniowe", isOn: $brief.eventSingleDay)
-                    if !brief.eventSingleDay { DatePicker("Do dnia", selection: day(\.eventEndDate), displayedComponents: .date) }
-                    MeetingTextField("Od godziny", text: $brief.eventStartTime, prompt: "np. 18:00")
-                    MeetingTextField("Do godziny", text: $brief.eventEndTime, prompt: "np. 23:30")
-                    if brief.eventSingleDay && !brief.eventEndTime.isEmpty { Toggle("Kończy się następnego dnia", isOn: $brief.eventEndNextDay) }
-                }
+                // Dzień z kalendarza i godziny z zegara (u357) — jak „Zmień termin i miejsce…” i termin w ofercie z zapytania.
+                EventScheduleFields(schedule: $brief.schedule)
             }
             Section("Event") {
                 MeetingTextField("Miejsce", text: $brief.locationText, prompt: "Nazwa obiektu, miasto")

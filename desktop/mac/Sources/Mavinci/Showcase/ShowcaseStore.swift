@@ -217,6 +217,24 @@ enum ShowcaseUploadTarget {
         return list.first { $0.id == sectionID } ?? list.first
     }
 
+    /// „Karta z produktu” (`showcaseProductCards` w `showcaseShared.ts`): produkty z kartą w dziale — pomijane na liście (bez dubli
+    /// w dziale), i dopisek „karta w: …” przy produktach z kartą w innym dziale. Starszy serwer bez `productIds` — nic nie pomija.
+    func productCards(in sectionID: String?) -> (inSection: [String], notes: [String: String]) {
+        let titles = Dictionary((home?.sections ?? []).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        var inSection: [String] = []
+        var elsewhere: [String: [String]] = [:]
+        for item in home?.items ?? [] {
+            for productID in item.productIds ?? [] {
+                if item.sectionId == sectionID {
+                    if !inSection.contains(productID) { inSection.append(productID) }
+                } else if let title = titles[item.sectionId], !(elsewhere[productID] ?? []).contains(title) {
+                    elsewhere[productID, default: []].append(title)
+                }
+            }
+        }
+        return (inSection, elsewhere.mapValues { "karta w: " + $0.joined(separator: ", ") })
+    }
+
     /// Karty działu w kolejności pokazu.
     func items(in sectionID: String) -> [ShowcaseItemSummary] {
         let locale = Locale(identifier: "pl_PL")
