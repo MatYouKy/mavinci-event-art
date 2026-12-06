@@ -131,7 +131,7 @@ import SwiftUI
         OfferHistoryCard(detail: detail)
     }
 
-    /// Kolumna boczna: informacje podstawowe, akcje, kontekst zapytania i podsumowanie.
+    /// Kolumna boczna: informacje podstawowe, akcje, kontekst zapytania, podsumowanie i wizualizacje oferty.
     @ViewBuilder func sideColumn(_ detail: OfferDetail) -> some View {
         let editBasic: (() -> Void)? = editable(detail) ? { basicSheet = true } : nil
         let offerID = detail.offer.id
@@ -146,6 +146,8 @@ import SwiftUI
         if !detail.offer.seller { OfferActionsCard(store: store, detail: detail) }
         if let inquiry = detail.inquiry { OfferInquiryContextCard(inquiry: inquiry) }
         OfferSummaryCard(store: store, detail: detail)
+        // Wizualizacje przypięte do oferty i nowa z ofertą (`Visualizations/VisualizationCreateSheet.swift`).
+        if !detail.offer.seller { OfferVisualizationsCard(offerID: detail.offer.id) }
     }
 
     /// Edycja treści jak `canEditCrmContent` w CRM (zarządzający, nie zaakceptowana, nie z portalu sprzedawcy) i połączenie.

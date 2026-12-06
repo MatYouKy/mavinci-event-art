@@ -1,8 +1,9 @@
 import SwiftUI
 
 // Wizualizacje (Strefa sprzedawcy, `/bridge/native/v1/visualizations`) — te same dane i reguły co w CRM
-// (`src/lib/CRM/visualizations/visualizationScene.ts`): elementy w układzie rzutu (metry, Y w górę jak w DXF), kierunek
-// w stopniach (0° = +X rzutu, przeciwnie do wskazówek zegara). Scena (`stage`) wyznacza punkt 0 i kierunek widowni.
+// (`src/lib/CRM/visualizations/visualizationScene.ts`, bryły 3D — `visualizationSolids.ts`): elementy w układzie rzutu
+// (metry, Y w górę jak w DXF), kierunek w stopniach (0° = +X rzutu, przeciwnie do wskazówek zegara). Scena (`stage`)
+// wyznacza punkt 0 i kierunek widowni. Bez rzutu obiektu scena ma salę z wymiarów (`room`, środek w 0,0).
 
 enum SceneParam: Codable, Equatable, Hashable {
     case number(Double), text(String), flag(Bool)
@@ -26,7 +27,8 @@ enum SceneParam: Codable, Equatable, Hashable {
 }
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
-    case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, dance_floor, prop
+    case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor, prop,
+         column, window, door
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -42,16 +44,41 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .table_rect: return "Stół prostokątny"
         case .dance_floor: return "Parkiet"
         case .prop: return "Inny sprzęt"
+        case .buffet: return "Bufet"
+        case .seating: return "Krzesła w rzędach"
+        case .decor: return "Dekoracja"
+        case .column: return "Słup"
+        case .window: return "Okno"
+        case .door: return "Drzwi"
         }
     }
-    /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet); `.prop` — dowolny sprzęt.
+    /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
     var equipmentKind: SceneKind? {
         switch self {
-        case .table_round, .table_rect, .dance_floor: return nil
+        case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .column, .window, .door: return nil
         default: return self
         }
     }
+    /// Grupa palety (drzewo „Dodaj”, jak `SCENE_KINDS[].group` w CRM).
+    var group: SceneGroup {
+        switch self {
+        case .stage, .stairs, .dj_booth, .dance_floor: return .scena
+        case .led_wall: return .multimedia
+        case .truss, .lift: return .konstrukcje
+        case .fixture: return .oswietlenie
+        case .speaker: return .naglosnienie
+        case .table_round, .table_rect, .buffet, .seating: return .meble
+        case .decor, .prop: return .dekoracje
+        case .column, .window, .door: return .sala
+        }
+    }
+    /// Stawiane na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem).
+    var stackable: Bool { self == .decor || self == .prop }
+    /// Przyciągane do ścian sali.
+    var onWall: Bool { self == .window || self == .door }
     var needsEquipment: Bool { equipmentKind != nil }
+    /// Rodzaje bez wysokości podstawy (jak pola w panelu elementu): przesuwane tylko po podłodze.
+    static let lockedHeight: Set<SceneKind> = [.stage, .table_round, .table_rect, .buffet, .seating, .dance_floor, .lift, .column, .window, .door]
     /// Kolory warstw jak na rzucie z wizualizatora (`preview.py`) i w CRM.
     var color: Color {
         switch self {
@@ -66,6 +93,12 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .table_round, .table_rect: return Color(red: 0.79, green: 0.64, blue: 0.42)
         case .dance_floor: return Color(red: 0.74, green: 0.88, blue: 1.0)
         case .prop: return Color(red: 0.42, green: 0.46, blue: 0.49)
+        case .buffet: return Color(red: 0.79, green: 0.64, blue: 0.42)
+        case .seating: return Color(red: 0.24, green: 0.25, blue: 0.29)
+        case .decor: return Color(red: 0.68, green: 0.71, blue: 0.74)
+        case .column: return Color(red: 0.65, green: 0.65, blue: 0.63)
+        case .window: return Color(red: 0.62, green: 0.79, blue: 0.88)
+        case .door: return Color(red: 0.55, green: 0.43, blue: 0.39)
         }
     }
     var symbol: String {
@@ -82,7 +115,67 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .table_rect: return "rectangle"
         case .dance_floor: return "square.dashed"
         case .prop: return "shippingbox"
+        case .buffet: return "fork.knife"
+        case .seating: return "chair"
+        case .decor: return "sparkles"
+        case .column: return "cylinder"
+        case .window: return "window.casement"
+        case .door: return "door.left.hand.open"
         }
+    }
+}
+
+/// Grupy palety edytora (jak `SCENE_GROUPS` w CRM).
+enum SceneGroup: String, CaseIterable, Identifiable {
+    case scena, multimedia, konstrukcje, oswietlenie, naglosnienie, meble, dekoracje, sala
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .scena: return "Scena i parkiet"
+        case .multimedia: return "Multimedia"
+        case .konstrukcje: return "Konstrukcje"
+        case .oswietlenie: return "Oświetlenie"
+        case .naglosnienie: return "Nagłośnienie"
+        case .meble: return "Stoły i krzesła"
+        case .dekoracje: return "Dekoracje i dodatki"
+        case .sala: return "Sala"
+        }
+    }
+    var kinds: [SceneKind] { SceneKind.allCases.filter { $0.group == self } }
+}
+
+/// Gotowe dekoracje i dodatki (rodzaj `decor`, jak `DECOR_PRESETS` w CRM): kształt, szerokość (w poprzek), głębokość
+/// (w przód), wysokość, kolor.
+struct DecorPreset: Identifiable {
+    let id: String
+    let label: String
+    let shape: String
+    let width: Double
+    let depth: Double
+    let height: Double
+    let color: String
+    static let all: [DecorPreset] = [
+        DecorPreset(id: "bemar", label: "Bemar", shape: "box", width: 0.55, depth: 0.35, height: 0.3, color: "#b8bec6"),
+        DecorPreset(id: "kwiaty", label: "Kompozycja kwiatowa", shape: "cylinder", width: 0.45, depth: 0.45, height: 0.6, color: "#6a994e"),
+        DecorPreset(id: "koktajlowy", label: "Stolik koktajlowy", shape: "cylinder", width: 0.6, depth: 0.6, height: 1.1, color: "#f4f1ea"),
+        DecorPreset(id: "scianka", label: "Ścianka", shape: "box", width: 3, depth: 0.1, height: 2.4, color: "#e9ecef"),
+        DecorPreset(id: "rollup", label: "Roll-up", shape: "box", width: 0.85, depth: 0.3, height: 2, color: "#d3bb73"),
+        DecorPreset(id: "element", label: "Element (bryła)", shape: "box", width: 1, depth: 1, height: 1, color: "#adb5bd"),
+    ]
+}
+
+extension NSColor {
+    /// Kolor `#rrggbb` (dekoracje); `nil` — inny zapis.
+    convenience init?(hex: String) {
+        let text = hex.trimmingCharacters(in: .whitespaces).lowercased()
+        guard text.count == 7, text.hasPrefix("#"), let value = UInt32(text.dropFirst(), radix: 16) else { return nil }
+        self.init(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255, blue: CGFloat(value & 0xff) / 255, alpha: 1)
+    }
+    /// Zapis `#rrggbb` (sRGB).
+    var hexString: String {
+        let c = usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+        func part(_ v: CGFloat) -> Int { Int((min(1, max(0, v)) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", part(c.redComponent), part(c.greenComponent), part(c.blueComponent))
     }
 }
 
@@ -125,6 +218,38 @@ extension SceneKind {
             .init(key: "length", label: "Długość", min: 1, max: 40, step: 0.5, unit: "m"),
             .init(key: "width", label: "Szerokość", min: 1, max: 40, step: 0.5, unit: "m"),
         ]
+        case .buffet: return [
+            .init(key: "length", label: "Długość", min: 0.8, max: 12, step: 0.1, unit: "m"),
+            .init(key: "width", label: "Szerokość", min: 0.4, max: 2, step: 0.1, unit: "m"),
+            .init(key: "height", label: "Wysokość", min: 0.6, max: 1.2, step: 0.05, unit: "m"),
+            .init(key: "dishes", label: "Bemary", min: 0, max: 16, step: 1, unit: nil),
+        ]
+        case .seating: return [
+            .init(key: "rows", label: "Rzędy", min: 1, max: 60, step: 1, unit: nil),
+            .init(key: "seats", label: "Miejsca w rzędzie", min: 1, max: 80, step: 1, unit: nil),
+            .init(key: "chair_width", label: "Szerokość miejsca", min: 0.4, max: 1, step: 0.05, unit: "m"),
+            .init(key: "row_pitch", label: "Odstęp rzędów", min: 0.7, max: 1.6, step: 0.05, unit: "m"),
+            .init(key: "aisle", label: "Przejście w środku", min: 0, max: 5, step: 0.1, unit: "m"),
+            .init(key: "curve", label: "Łuk rzędów (promień, 0 — proste)", min: 0, max: 80, step: 0.5, unit: "m"),
+        ]
+        case .decor: return [
+            .init(key: "width", label: "Szerokość", min: 0.05, max: 30, step: 0.05, unit: "m"),
+            .init(key: "depth", label: "Głębokość", min: 0.05, max: 30, step: 0.05, unit: "m"),
+            .init(key: "height", label: "Wysokość", min: 0.01, max: 10, step: 0.05, unit: "m"),
+        ]
+        case .column: return [
+            .init(key: "width", label: "Szerokość", min: 0.1, max: 3, step: 0.05, unit: "m"),
+            .init(key: "depth", label: "Głębokość", min: 0.1, max: 3, step: 0.05, unit: "m"),
+        ]
+        case .window: return [
+            .init(key: "width", label: "Szerokość", min: 0.3, max: 20, step: 0.1, unit: "m"),
+            .init(key: "height", label: "Wysokość", min: 0.3, max: 6, step: 0.1, unit: "m"),
+            .init(key: "sill", label: "Parapet", min: 0, max: 4, step: 0.05, unit: "m"),
+        ]
+        case .door: return [
+            .init(key: "width", label: "Szerokość", min: 0.6, max: 8, step: 0.1, unit: "m"),
+            .init(key: "height", label: "Wysokość", min: 1.8, max: 6, step: 0.1, unit: "m"),
+        ]
         default: return []
         }
     }
@@ -145,10 +270,185 @@ struct SceneItem: Codable, Identifiable, Equatable {
     func number(_ key: String, _ fallback: Double) -> Double { params[key]?.number ?? fallback }
 }
 
+/// Sala bez rzutu obiektu (jak `SceneRoom` w CRM): prostokąt długość (X) × szerokość (Y) ze środkiem w 0,0 albo własny
+/// kształt — `outline` (narożniki w układzie rzutu) i `arcs` (strzałka łuku każdej ściany od narożnika i do i+1, dodatnia
+/// na zewnątrz sali). Przy kształcie długość i szerokość to wymiary obrysu.
+struct SceneRoom: Codable, Equatable {
+    var length: Double
+    var width: Double
+    var height: Double
+    /// Sale z karty lokalizacji, z których wzięto wymiary (puste — wymiary szacunkowe).
+    var rooms: [String]
+    var outline: [[Double]]?
+    var arcs: [Double]?
+
+    init(length: Double, width: Double, height: Double, rooms: [String] = [], outline: [[Double]]? = nil, arcs: [Double]? = nil) {
+        self.length = length; self.width = width; self.height = height; self.rooms = rooms; self.outline = outline; self.arcs = arcs
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        length = try c.decode(Double.self, forKey: .length)
+        width = try c.decode(Double.self, forKey: .width)
+        height = try c.decode(Double.self, forKey: .height)
+        rooms = (try? c.decodeIfPresent([String].self, forKey: .rooms)) ?? []
+        outline = try? c.decodeIfPresent([[Double]].self, forKey: .outline)
+        arcs = try? c.decodeIfPresent([Double].self, forKey: .arcs)
+    }
+
+    /// Sala, gdy nic nie wiadomo (do poprawienia w edytorze).
+    static let standard = SceneRoom(length: 20, width: 12, height: 4)
+    /// Wysokość sali, gdy rzut ani sala jej nie podają (jak `build.py` w cad-service).
+    static let defaultCeiling = 4.0
+    static let maxVertices = 200
+    /// Zakresy wymiarów jak `ROOM_LIMITS` w CRM.
+    static let limits: [(key: WritableKeyPath<SceneRoom, Double>, label: String, min: Double, max: Double)] = [
+        (\.length, "Długość", 2, 300), (\.width, "Szerokość", 2, 300), (\.height, "Wysokość", 2, 40),
+    ]
+    var hasShape: Bool { (outline?.count ?? 0) >= 3 }
+
+    /// Narożniki i łuki do edycji kształtu (prostokąt z wymiarów, gdy kształtu jeszcze nie ma).
+    var editable: (outline: [CGPoint], arcs: [Double]) {
+        if let outline, outline.count >= 3 {
+            let pts = outline.map { CGPoint(x: $0.first ?? 0, y: $0.count > 1 ? $0[1] : 0) }
+            return (pts, pts.indices.map { i in (arcs?.count ?? 0) > i ? arcs![i] : 0 })
+        }
+        let x = length / 2, y = width / 2
+        return ([CGPoint(x: -x, y: -y), CGPoint(x: x, y: -y), CGPoint(x: x, y: y), CGPoint(x: -x, y: y)], [0, 0, 0, 0])
+    }
+
+    /// Ten sam kształt z nowymi narożnikami i łukami.
+    func with(outline points: [CGPoint], arcs values: [Double]) -> SceneRoom {
+        var next = self
+        next.outline = points.map { [Double($0.x), Double($0.y)] }
+        next.arcs = values.contains { $0 != 0 } ? values : nil
+        return next
+    }
+
+    private static func ccw(_ pts: [CGPoint]) -> Bool {
+        var area = 0.0
+        for i in pts.indices { let a = pts[i], b = pts[(i + 1) % pts.count]; area += Double(a.x * b.y - b.x * a.y) }
+        return area > 0
+    }
+
+    /// Normalna ściany a→b na zewnątrz sali.
+    private static func outward(_ a: CGPoint, _ b: CGPoint, ccw: Bool) -> CGPoint {
+        let chord = max(1e-9, hypot(b.x - a.x, b.y - a.y))
+        return ccw ? CGPoint(x: (b.y - a.y) / chord, y: (a.x - b.x) / chord) : CGPoint(x: (a.y - b.y) / chord, y: (b.x - a.x) / chord)
+    }
+
+    /// Środek ściany i (na łuku — jego szczyt), jak `roomEdgeMidpoint` w CRM.
+    func edgeMidpoint(_ i: Int) -> CGPoint {
+        let (pts, values) = editable
+        let a = pts[i], b = pts[(i + 1) % pts.count]
+        let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        guard values[i] != 0 else { return mid }
+        let n = Self.outward(a, b, ccw: Self.ccw(pts))
+        let sagitta = CGFloat(values[i])
+        return CGPoint(x: mid.x + n.x * sagitta, y: mid.y + n.y * sagitta)
+    }
+
+    /// Obrys sali jako wielokąt (łuki rozpisane na odcinki co ok. 0,4 m), jak `roomPolygon` w CRM.
+    var polygon: [CGPoint] {
+        let (pts, values) = editable
+        guard hasShape else { return pts }
+        let ccw = Self.ccw(pts)
+        var out: [CGPoint] = []
+        for i in pts.indices {
+            let a = pts[i], b = pts[(i + 1) % pts.count]
+            out.append(a)
+            let sagitta = values[i]
+            let chord = Double(hypot(b.x - a.x, b.y - a.y))
+            guard sagitta != 0, chord > 1e-6 else { continue }
+            let n = Self.outward(a, b, ccw: ccw)
+            let h = abs(sagitta), sign: Double = sagitta > 0 ? 1 : -1, d = chord / 2
+            let r = (d * d + h * h) / (2 * h)
+            let mx = Double(a.x + b.x) / 2, my = Double(a.y + b.y) / 2
+            let cx = mx + Double(n.x) * sign * (h - r), cy = my + Double(n.y) * sign * (h - r)
+            let start = atan2(Double(a.y) - cy, Double(a.x) - cx)
+            let span = 2 * asin(min(1, d / r))
+            let apexX = mx + Double(n.x) * sign * h, apexY = my + Double(n.y) * sign * h
+            let turn = (Double(a.x) - cx) * (apexY - cy) - (Double(a.y) - cy) * (apexX - cx)
+            let dir: Double = turn < 0 ? -1 : 1
+            let steps = max(4, min(48, Int((span * r / 0.4).rounded(.up))))
+            for k in 1..<steps {
+                let angle = start + dir * span * Double(k) / Double(steps)
+                out.append(CGPoint(x: cx + r * cos(angle), y: cy + r * sin(angle)))
+            }
+        }
+        return out
+    }
+
+    var bounds: CGRect {
+        let pts = polygon
+        let xs = pts.map(\.x), ys = pts.map(\.y)
+        guard let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() else { return .zero }
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+    }
+
+    /// Ściany sali jako odcinki (płaska lista x1, y1, x2, y2).
+    var wallSegments: [Double] {
+        let pts = polygon
+        return pts.indices.flatMap { i -> [Double] in
+            let a = pts[i], b = pts[(i + 1) % pts.count]
+            return [Double(a.x), Double(a.y), Double(b.x), Double(b.y)]
+        }
+    }
+
+    /// Gotowe kształty z wymiarów (jak `roomPreset` w CRM): prostokąt, litera L, wnęka w ścianie +Y, łuk na ścianie +X.
+    static func preset(_ kind: String, length: Double, width: Double) -> (outline: [CGPoint], arcs: [Double]) {
+        let x = (length / 2 * 100).rounded() / 100, y = (width / 2 * 100).rounded() / 100
+        switch kind {
+        case "l":
+            return ([CGPoint(x: -x, y: -y), CGPoint(x: x, y: -y), CGPoint(x: x, y: 0), CGPoint(x: 0, y: 0), CGPoint(x: 0, y: y), CGPoint(x: -x, y: y)],
+                    [0, 0, 0, 0, 0, 0])
+        case "niche":
+            let n = (length / 6 * 100).rounded() / 100, depth = (width / 4 * 100).rounded() / 100
+            return ([CGPoint(x: -x, y: -y), CGPoint(x: x, y: -y), CGPoint(x: x, y: y), CGPoint(x: n, y: y), CGPoint(x: n, y: y + depth),
+                     CGPoint(x: -n, y: y + depth), CGPoint(x: -n, y: y), CGPoint(x: -x, y: y)], [0, 0, 0, 0, 0, 0, 0, 0])
+        case "arc":
+            return ([CGPoint(x: -x, y: -y), CGPoint(x: x, y: -y), CGPoint(x: x, y: y), CGPoint(x: -x, y: y)], [0, (width / 4 * 100).rounded() / 100, 0, 0])
+        default:
+            return ([CGPoint(x: -x, y: -y), CGPoint(x: x, y: -y), CGPoint(x: x, y: y), CGPoint(x: -x, y: y)], [0, 0, 0, 0])
+        }
+    }
+
+    /// Wymiary w zakresach (zaokrąglone do cm), kształt: 3–200 narożników, łuki najwyżej pół ściany, długość i szerokość
+    /// z obrysu — jak `checkSceneRoom` w CRM; `nil` — poza zakresem, z komunikatem.
+    func checked() -> (room: SceneRoom?, error: String?) {
+        var out = self
+        for limit in Self.limits {
+            let v = self[keyPath: limit.key]
+            guard v.isFinite, v >= limit.min, v <= limit.max else { return (nil, "\(limit.label) sali od \(Int(limit.min)) do \(Int(limit.max)) m.") }
+            out[keyPath: limit.key] = (v * 100).rounded() / 100
+        }
+        if let outline {
+            guard outline.count >= 3, outline.count <= Self.maxVertices else { return (nil, "Kształt sali: od 3 do \(Self.maxVertices) narożników.") }
+            guard outline.allSatisfy({ $0.count > 1 && $0[0].isFinite && $0[1].isFinite && abs($0[0]) <= 1000 && abs($0[1]) <= 1000 }) else {
+                return (nil, "Kształt sali: narożnik poza zakresem.")
+            }
+            let pts = outline.map { CGPoint(x: (($0.first ?? 0) * 1000).rounded() / 1000, y: (($0.count > 1 ? $0[1] : 0) * 1000).rounded() / 1000) }
+            let values = pts.indices.map { i -> Double in
+                let a = pts[i], b = pts[(i + 1) % pts.count]
+                let limit = Double(hypot(b.x - a.x, b.y - a.y)) / 2
+                let v = (arcs?.count ?? 0) > i ? arcs![i] : 0
+                return ((max(-limit, min(limit, v.isFinite ? v : 0))) * 1000).rounded() / 1000
+            }
+            out = out.with(outline: pts, arcs: values)
+            let b = out.bounds
+            guard b.width >= 2, b.height >= 2, b.width <= 300, b.height <= 300 else { return (nil, "Kształt sali: wymiary obrysu od 2 do 300 m.") }
+            out.length = (Double(b.width) * 100).rounded() / 100
+            out.width = (Double(b.height) * 100).rounded() / 100
+        }
+        return (out, nil)
+    }
+}
+
 struct VisualizationSceneDoc: Codable, Equatable {
     var format = "mavinci-wizualizacja"
     var version = 1
     var items: [SceneItem]
+    /// Sala z wymiarów — tylko bez rzutu obiektu.
+    var room: SceneRoom? = nil
 }
 
 struct SceneSize: Codable, Equatable { let w: Double; let d: Double; let h: Double }
@@ -269,11 +569,37 @@ struct PlanLinesFile: Codable, Equatable {
     let linie: Groups
 }
 
+/// Sala z karty lokalizacji (`locations.rooms`) z wymiarami z „Danych technicznych”.
+struct VisualizationLocationRoom: Codable, Equatable {
+    let id: String
+    let name: String
+    let length: Double?
+    let width: Double?
+    let height: Double?
+    var sized: Bool { (length ?? 0) > 0 && (width ?? 0) > 0 }
+}
+
 struct VisualizationLocation: Codable, Identifiable, Equatable {
     struct Plan: Codable, Identifiable, Equatable { let id: String; let name: String; let parts: [String] }
     let id: String
     let name: String
+    let rooms: [VisualizationLocationRoom]
     let plans: [Plan]
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        rooms = (try? c.decodeIfPresent([VisualizationLocationRoom].self, forKey: .rooms)) ?? []
+        plans = (try? c.decodeIfPresent([Plan].self, forKey: .plans)) ?? []
+    }
+}
+
+/// Podpowiedź do nowej wizualizacji z oferty (`op=locations&offerId=…`).
+struct VisualizationSuggestion: Codable, Equatable {
+    let name: String?
+    let locationId: String?
+    let rooms: [String]
+    let offer: VisualizationOfferRef
 }
 
 struct VisualizationLinks: Codable, Equatable { let offers: [VisualizationOfferLink]; let events: [VisualizationEventRef] }
@@ -314,6 +640,10 @@ enum SceneGeometry {
             let r = item.number("diameter", 1.8) / 2
             return .circle(center: CGPoint(x: item.x, y: item.y), radius: r + (item.number("seats", 0) > 0 ? chairZone : 0), inner: r)
         }
+        if (item.kind == .decor || item.kind == .column) && item.params["shape"]?.string == "cylinder" {
+            let r = max(item.number("width", 0.5), item.number("depth", 0.5)) / 2
+            return .circle(center: CGPoint(x: item.x, y: item.y), radius: r, inner: r)
+        }
         var x0 = -size.d / 2, x1 = size.d / 2, y0 = -size.w / 2, y1 = size.w / 2
         switch item.kind {
         case .stage:
@@ -333,6 +663,17 @@ enum SceneGeometry {
             x0 = 0; x1 = item.number("length", 6); y0 = -item.number("width", 6) / 2; y1 = -y0
         case .lift:
             x0 = -0.8; x1 = 0.8; y0 = -0.8; y1 = 0.8
+        case .buffet:
+            x0 = -item.number("width", 0.8) / 2; x1 = -x0; y0 = -item.number("length", 2.4) / 2; y1 = -y0
+        case .seating:
+            let chairs = seatingChairs(item)
+            let xs = chairs.map { $0.lx }, ys = chairs.map { $0.ly }
+            x0 = (xs.min() ?? 0) - 0.3; x1 = (xs.max() ?? 0) + 0.3
+            y0 = (ys.min() ?? 0) - 0.3; y1 = (ys.max() ?? 0) + 0.3
+        case .decor, .column:
+            x0 = -item.number("depth", 0.5) / 2; x1 = -x0; y0 = -item.number("width", 0.5) / 2; y1 = -y0
+        case .window, .door:
+            x0 = -0.08; x1 = 0.08; y0 = -item.number("width", 1) / 2; y1 = -y0
         default:
             break
         }
@@ -355,8 +696,98 @@ enum SceneGeometry {
         case .fixture: return item.params["mount"]?.string == "hanging" ? item.z : item.z + size.h
         case .table_round, .table_rect: return 0.76
         case .dance_floor: return 0.01
+        case .buffet: return item.number("height", 0.9) + (item.number("dishes", 0) > 0 ? 0.3 : 0)
+        case .seating: return 0.9
+        case .decor: return item.z + item.number("height", 1)
+        case .column: return 0
+        case .window: return item.number("sill", 0.9) + item.number("height", 1.5)
+        case .door: return item.number("height", 2.1)
         default: return item.z + size.h
         }
+    }
+
+    /// Krzesła bloku w rzędach w układzie elementu (jak `seatingChairs` w CRM): pierwszy rząd w x = 0, kolejne do tyłu,
+    /// miejsca w poprzek z przejściem w środku; łuk — rzędy na okręgach wokół punktu przed blokiem, przodem do niego.
+    static func seatingChairs(_ item: SceneItem) -> [(lx: Double, ly: Double, face: Double)] {
+        let rows = max(1, Int(item.number("rows", 8).rounded()))
+        let seats = max(1, Int(item.number("seats", 12).rounded()))
+        let w = item.number("chair_width", 0.5), pitch = item.number("row_pitch", 0.9)
+        let aisle = item.number("aisle", 0), curve = item.number("curve", 0)
+        let left = aisle > 0 ? (seats + 1) / 2 : seats
+        func lateral(_ k: Int) -> Double {
+            if aisle <= 0 { return (Double(seats - 1) / 2 - Double(k)) * w }
+            return k < left ? aisle / 2 + w / 2 + Double(left - 1 - k) * w : -(aisle / 2 + w / 2 + Double(k - left) * w)
+        }
+        func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+        var out: [(lx: Double, ly: Double, face: Double)] = []
+        for r in 0..<rows {
+            for k in 0..<seats {
+                let s = lateral(k)
+                if curve > 0 {
+                    let radius = curve + Double(r) * pitch
+                    let a = s / radius
+                    let lx = curve - radius * cos(a), ly = radius * sin(a)
+                    out.append((r3(lx), r3(ly), normalize(atan2(-ly, curve - lx) * 180 / .pi)))
+                } else {
+                    out.append((r3(-Double(r) * pitch), r3(s), 0))
+                }
+            }
+        }
+        return out
+    }
+
+    /// Punkt w układzie elementu (x — w przód, y — w lewo).
+    private static func local(_ item: SceneItem, _ x: Double, _ y: Double) -> (lx: Double, ly: Double) {
+        let t = item.rotation * .pi / 180
+        let dx = x - item.x, dy = y - item.y
+        return (dx * cos(t) + dy * sin(t), -dx * sin(t) + dy * cos(t))
+    }
+
+    /// Wysokość powierzchni pod punktem (stoły, bufety, scena, dekoracje); 0 — podłoga (jak `surfaceTop` w CRM).
+    static func surfaceTop(_ x: Double, _ y: Double, items: [SceneItem], except: String? = nil) -> Double {
+        var top = 0.0
+        for item in items where item.id != except {
+            let (lx, ly) = local(item, x, y)
+            var h: Double?
+            switch item.kind {
+            case .table_round:
+                if hypot(lx, ly) <= item.number("diameter", 1.8) / 2 { h = tableHeight }
+            case .table_rect:
+                if abs(lx) <= item.number("width", 0.8) / 2 && abs(ly) <= item.number("length", 1.8) / 2 { h = tableHeight }
+            case .buffet:
+                if abs(lx) <= item.number("width", 0.8) / 2 && abs(ly) <= item.number("length", 2.4) / 2 { h = item.number("height", 0.9) }
+            case .stage:
+                if lx <= 0 && lx >= -item.number("depth", 4) && abs(ly) <= item.number("width", 6) / 2 { h = item.number("height", 0.4) }
+            case .decor:
+                let inside = item.params["shape"]?.string == "cylinder"
+                    ? hypot(lx, ly) <= max(item.number("width", 1), item.number("depth", 1)) / 2
+                    : abs(lx) <= item.number("depth", 1) / 2 && abs(ly) <= item.number("width", 1) / 2
+                if inside { h = item.z + item.number("height", 1) }
+            default:
+                break
+            }
+            if let h, h > top { top = h }
+        }
+        return (top * 1000).rounded() / 1000
+    }
+
+    /// Okno / drzwi przy najbliższej ścianie do `maxDistance` m: punkt na ścianie i kierunek prostopadły (jak `snapToWall`).
+    static func snapToWall(_ x: Double, _ y: Double, walls: [Double], maxDistance: Double = 0.8) -> (x: Double, y: Double, rotation: Double)? {
+        var best: (x: Double, y: Double, rotation: Double, d: Double)?
+        var i = 0
+        while i + 3 < walls.count {
+            let ax = walls[i], ay = walls[i + 1], bx = walls[i + 2], by = walls[i + 3]
+            i += 4
+            let vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy
+            guard len2 > 1e-9 else { continue }
+            let t = max(0, min(1, ((x - ax) * vx + (y - ay) * vy) / len2))
+            let px = ax + vx * t, py = ay + vy * t
+            let d = hypot(x - px, y - py)
+            if d <= maxDistance, best.map({ d < $0.d }) ?? true {
+                best = ((px * 1000).rounded() / 1000, (py * 1000).rounded() / 1000, normalize(atan2(vy, vx) * 180 / .pi + 90), d)
+            }
+        }
+        return best.map { ($0.x, $0.y, $0.rotation) }
     }
 
     static func contains(_ shape: SceneShape, _ p: CGPoint) -> Bool {
@@ -383,7 +814,7 @@ enum SceneGeometry {
     }
 
     /// Nowy element (jak `newSceneItem` w CRM): parametry domyślne rodzaju i sprzętu.
-    static func newItem(_ kind: SceneKind, at point: CGPoint, rotation: Double, entry: SceneCatalogItem?, stageHeight: Double) -> SceneItem {
+    static func newItem(_ kind: SceneKind, at point: CGPoint, rotation: Double, entry: SceneCatalogItem?, stageHeight: Double, preset: String? = nil) -> SceneItem {
         var params: [String: SceneParam] = [:]
         var z = 0.0
         var name = entry?.catalog.name ?? kind.label
@@ -413,6 +844,20 @@ enum SceneGeometry {
             params["length"] = .number(1.8); params["width"] = .number(0.8); params["seats_per_side"] = .number(3); params["sides"] = .number(2)
             name = "Stół prostokątny"
         case .dance_floor: params["length"] = .number(6); params["width"] = .number(6); name = "Parkiet"
+        case .buffet:
+            params = ["length": .number(2.4), "width": .number(0.8), "height": .number(0.9), "dishes": .number(3), "dish_shape": .text("rect")]
+            name = "Bufet"
+        case .seating:
+            params = ["rows": .number(8), "seats": .number(12), "chair_width": .number(0.5), "row_pitch": .number(0.9), "aisle": .number(1.2), "curve": .number(0)]
+            name = "Krzesła"
+        case .decor:
+            let d = DecorPreset.all.first { $0.id == preset } ?? DecorPreset.all[DecorPreset.all.count - 1]
+            params = ["shape": .text(d.shape), "width": .number(d.width), "depth": .number(d.depth), "height": .number(d.height),
+                      "color": .text(d.color), "preset": .text(d.id)]
+            name = d.label
+        case .column: params = ["shape": .text("box"), "width": .number(0.4), "depth": .number(0.4)]; name = "Słup"
+        case .window: params = ["width": .number(1.5), "height": .number(1.5), "sill": .number(0.9)]; name = "Okno"
+        case .door: params = ["width": .number(1), "height": .number(2.1)]; name = "Drzwi"
         default: break
         }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
@@ -426,8 +871,41 @@ enum SceneGeometry {
         for item in items {
             if item.kind == .table_round { tables += 1; seats += Int(item.number("seats", 0)) }
             if item.kind == .table_rect { tables += 1; seats += Int(item.number("seats_per_side", 0) * item.number("sides", 2)) }
+            if item.kind == .seating { seats += Int(item.number("rows", 8).rounded()) * Int(item.number("seats", 12).rounded()) }
         }
         return (tables, seats)
+    }
+
+    /// Sala z sal lokalizacji (jak `roomFromLocationRooms` w CRM): jedna — jej wymiary; kilka — obok siebie (długość
+    /// najdłuższej, szerokości zsumowane), wysokość najniższa znana; `nil` — żadna nie ma długości i szerokości.
+    static func room(from rooms: [VisualizationLocationRoom]) -> SceneRoom? {
+        let sized = rooms.filter(\.sized)
+        guard !sized.isEmpty else { return nil }
+        let heights = rooms.compactMap(\.height).filter { $0 > 0 }
+        func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { min(hi, max(lo, (v * 100).rounded() / 100)) }
+        return SceneRoom(length: clamp(sized.compactMap(\.length).max() ?? 0, 2, 300),
+                         width: clamp(sized.compactMap(\.width).reduce(0, +), 2, 300),
+                         height: clamp(heights.min() ?? SceneRoom.defaultCeiling, 2, 40),
+                         rooms: Array(rooms.map(\.name).filter { !$0.isEmpty }.prefix(20)))
+    }
+
+    /// Wysokość sali: najniższa z wybranych części rzutu, sala z wymiarów albo domyślna (jak `sceneCeiling` w CRM).
+    /// Zakres sali: linie rzutu, obrysy części rzutu albo sala z wymiarów (jak `venueBounds` w CRM).
+    static func venueBounds(lines: PlanLinesFile?, plan: VisualizationPlan?, room: SceneRoom?) -> CGRect? {
+        if let z = lines?.zakres, z.count == 4 { return CGRect(x: z[0], y: z[1], width: z[2] - z[0], height: z[3] - z[1]) }
+        let pts = (plan?.parts ?? []).flatMap(\.outline).filter { $0.count > 1 }
+        if let x0 = pts.map({ $0[0] }).min(), let x1 = pts.map({ $0[0] }).max(), let y0 = pts.map({ $0[1] }).min(), let y1 = pts.map({ $0[1] }).max() {
+            return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
+        return room?.bounds
+    }
+
+    static func ceiling(_ plan: VisualizationPlan?, chosen: [String], room: SceneRoom?) -> Double {
+        if let plan, !plan.parts.isEmpty {
+            let heights = plan.parts.filter { chosen.isEmpty || chosen.contains($0.name) }.compactMap(\.heightM).filter { $0 > 0 }
+            return heights.min() ?? SceneRoom.defaultCeiling
+        }
+        return room?.height ?? SceneRoom.defaultCeiling
     }
 
     /// Sprzęt w scenie: ile sztuk (skrzynie, kabinety, odcinki, podesty) — jak `sceneEquipmentCounts` w CRM.
@@ -453,6 +931,135 @@ enum SceneGeometry {
 }
 
 struct SceneEquipmentCount: Identifiable, Equatable { let id: String; let name: String; let count: Int; let owned: Int? }
+
+// MARK: Bryły 3D (jak `sceneItemSolids` w CRM, `visualizationSolids.ts`)
+
+/// Bryła elementu w układzie rzutu: środek (z — wysokość środka), wymiary (wzdłuż kierunku, w poprzek, wysokość; walec —
+/// średnica, średnica, wysokość), kierunek przodu i pochylenie przodu w dół w stopniach.
+struct SceneSolid: Equatable {
+    enum Shape { case box, cylinder }
+    let shape: Shape
+    let x: Double, y: Double, z: Double
+    let forward: Double, lateral: Double, height: Double
+    let yaw: Double
+    let pitch: Double
+    let color: NSColor
+    let opacity: Double
+}
+
+extension SceneGeometry {
+    static let tableHeight = 0.76
+    private static let cloth = NSColor(red: 0.957, green: 0.945, blue: 0.918, alpha: 1)
+    private static let chairColor = NSColor(red: 0.24, green: 0.25, blue: 0.29, alpha: 1)
+    private static let metal = NSColor(red: 0.42, green: 0.46, blue: 0.49, alpha: 1)
+    private static let dish = NSColor(red: 0.72, green: 0.75, blue: 0.78, alpha: 1)
+
+    static func solids(_ item: SceneItem, _ entry: SceneCatalogEntry?, ceiling: Double = SceneRoom.defaultCeiling) -> [SceneSolid] {
+        let size = entry?.size ?? defaultSize
+        let color = NSColor(item.kind.color)
+        let t = item.rotation * .pi / 180
+        let c = cos(t), s = sin(t)
+        var out: [SceneSolid] = []
+        func add(_ shape: SceneSolid.Shape, _ lx: Double, _ ly: Double, _ lz: Double, _ sx: Double, _ sy: Double, _ sz: Double,
+                 _ fill: NSColor? = nil, yaw: Double = 0, pitch: Double = 0, opacity: Double = 1) {
+            guard sx > 0, sy > 0, sz > 0 else { return }
+            out.append(SceneSolid(shape: shape, x: item.x + lx * c - ly * s, y: item.y + lx * s + ly * c, z: lz,
+                                  forward: sx, lateral: sy, height: sz, yaw: item.rotation + yaw, pitch: pitch,
+                                  color: fill ?? color, opacity: opacity))
+        }
+        func chair(_ lx: Double, _ ly: Double, _ face: Double) {
+            let f = face * .pi / 180
+            add(.box, lx, ly, 0.225, 0.42, 0.42, 0.45, chairColor, yaw: face)
+            add(.box, lx - cos(f) * 0.19, ly - sin(f) * 0.19, 0.67, 0.05, 0.42, 0.44, chairColor, yaw: face)
+        }
+        switch item.kind {
+        case .stage:
+            let depth = item.number("depth", 4), width = item.number("width", 6), height = item.number("height", 0.4)
+            add(.box, -depth / 2, 0, height / 2, depth, width, height)
+        case .stairs:
+            let steps = max(1, Int(item.number("steps", 2).rounded()))
+            let stepDepth = size.d / Double(steps), stepHeight = size.h / Double(steps)
+            for k in 0..<steps {
+                let h = Double(k + 1) * stepHeight
+                add(.box, size.d / 2 - (Double(k) + 0.5) * stepDepth, 0, item.z + h / 2, stepDepth, size.w, h)
+            }
+        case .led_wall:
+            let width = item.number("cols", 8) * size.w, height = item.number("rows", 5) * size.h
+            add(.box, -size.d / 2, 0, item.z + height / 2, size.d, width, height)
+        case .truss:
+            add(.box, 0, 0, item.z, size.w, item.number("count", 4) * size.d, size.w)
+        case .lift:
+            let height = item.number("height", 3.35)
+            add(.box, 0, 0, 0.04, 1.6, 0.1, 0.08, metal)
+            add(.box, 0, 0, 0.04, 0.1, 1.6, 0.08, metal)
+            add(.box, 0, 0, height / 2, 0.22, 0.22, height, metal)
+            add(.box, 0, 0, height - 0.04, 0.5, 0.5, 0.08, metal)
+        case .fixture:
+            let hanging = item.params["mount"]?.string == "hanging"
+            add(.box, 0, 0, hanging ? item.z - size.h / 2 : item.z + size.h / 2, size.d, size.w, size.h)
+        case .speaker:
+            let count = max(1, Int(item.number("count", 1).rounded()))
+            let stack = item.params["stack"]?.string ?? "ground"
+            if stack == "stand" && item.z > 0.1 { add(.cylinder, 0, 0, item.z / 2, 0.05, 0.05, item.z, metal) }
+            for k in 0..<count {
+                let z = stack == "flown" ? item.z - (Double(k) + 0.5) * size.h : item.z + (Double(k) + 0.5) * size.h
+                add(.box, 0, 0, z, size.d, size.w, size.h, pitch: item.tilt)
+            }
+        case .table_round:
+            let diameter = item.number("diameter", 1.8)
+            let seats = max(0, Int(item.number("seats", 10).rounded()))
+            add(.cylinder, 0, 0, tableHeight / 2, diameter, diameter, tableHeight, cloth)
+            let r = diameter / 2 + chairZone / 2
+            for k in 0..<seats {
+                let a = Double(k) / Double(seats) * 360
+                chair(cos(a * .pi / 180) * r, sin(a * .pi / 180) * r, a + 180)
+            }
+        case .table_rect:
+            let length = item.number("length", 1.8), width = item.number("width", 0.8)
+            let perSide = max(0, Int(item.number("seats_per_side", 3).rounded()))
+            let sides = max(0, Int(item.number("sides", 2).rounded()))
+            add(.box, 0, 0, tableHeight / 2, width, length, tableHeight, cloth)
+            for side in 0..<min(2, sides) {
+                let lx = (side == 0 ? 1.0 : -1.0) * (width / 2 + chairZone / 2)
+                for k in 0..<perSide {
+                    chair(lx, -length / 2 + (Double(k) + 0.5) * length / Double(perSide), side == 0 ? 180 : 0)
+                }
+            }
+        case .dance_floor:
+            let length = item.number("length", 6), width = item.number("width", 6)
+            add(.box, length / 2, 0, 0.01, length, width, 0.02, opacity: 0.8)
+        case .prop, .dj_booth:
+            add(.box, 0, 0, item.z + size.h / 2, size.d, size.w, size.h)
+        case .buffet:
+            let length = item.number("length", 2.4), width = item.number("width", 0.8), height = item.number("height", 0.9)
+            add(.box, 0, 0, height / 2, width, length, height, cloth)
+            let dishes = max(0, Int(item.number("dishes", 0).rounded()))
+            let round = item.params["dish_shape"]?.string == "round"
+            for k in 0..<dishes {
+                let w = min(round ? 0.45 : 0.55, length / Double(dishes) * 0.9)
+                let ly = -length / 2 + (Double(k) + 0.5) * length / Double(dishes)
+                add(round ? .cylinder : .box, 0, ly, height + 0.15, round ? w : 0.35, w, 0.3, dish)
+            }
+        case .seating:
+            for c in seatingChairs(item) { chair(c.lx, c.ly, c.face) }
+        case .decor:
+            let height = item.number("height", 1)
+            let fill = item.params["color"]?.string.flatMap { NSColor(hex: $0) } ?? color
+            add(item.params["shape"]?.string == "cylinder" ? .cylinder : .box, 0, 0, item.z + height / 2,
+                item.number("depth", 1), item.number("width", 1), height, fill)
+        case .column:
+            add(item.params["shape"]?.string == "cylinder" ? .cylinder : .box, 0, 0, ceiling / 2,
+                item.number("depth", 0.4), item.number("width", 0.4), ceiling)
+        case .window:
+            let height = item.number("height", 1.5)
+            add(.box, 0, 0, item.number("sill", 0.9) + height / 2, 0.1, item.number("width", 1.5), height, opacity: 0.55)
+        case .door:
+            let height = item.number("height", 2.1)
+            add(.box, 0, 0, height / 2, 0.12, item.number("width", 1), height)
+        }
+        return out
+    }
+}
 
 enum VisualizationFiles {
     static let images = ["widok_scena", "widok_calosc", "rzut_png"]

@@ -33,6 +33,7 @@ import OfferRecommendationsEditor from './components/OfferRecommendationsEditor'
 import OfferRequirementsEditor from './components/OfferRequirementsEditor';
 import SellerOfferWorkflow from '@/components/seller/SellerOfferWorkflow';
 import OfferSeasonPricePanel from '@/components/crm/offers/OfferSeasonPricePanel';
+import OfferVisualizationsPanel from '@/components/crm/visualizations/OfferVisualizationsPanel';
 import { useDispatch } from 'react-redux';
 import { eventsApi } from '@/app/(crm)/crm/events/store/api/eventsApi';
 
@@ -367,6 +368,8 @@ export default function OfferDetailPage() {
       ]}
     />}
     <OfferDetails offer={offer} canEdit={canSendManage && !sellerOffer} onSaved={refetch} />
+    {/* Wizualizacje przypięte do oferty i nowa z ofertą (Strefa sprzedawcy → Wizualizacje). */}
+    <OfferVisualizationsPanel offerId={offer.id} />
   </>;
 
   return (

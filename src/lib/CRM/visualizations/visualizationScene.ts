@@ -3,7 +3,9 @@
  * scena na rzucie obiektu. Elementy stoją w układzie rzutu (metry jak w DXF rzutu, kierunek w stopniach: 0° = oś +X
  * rzutu, przeciwnie do wskazówek zegara). Scena (element `stage`) wyznacza punkt 0 i kierunek widowni — przy przeliczeniu
  * (`cadScene`) wszystko przechodzi do układu wizualizatora (cad-service: 0,0 = środek przedniej krawędzi sceny, +X do
- * widowni, jak w MAPP 3D). Ten sam moduł w CRM i na serwerze; Mac ma kopię reguł w `Visualizations/VisualizationModels.swift`.
+ * widowni, jak w MAPP 3D). Bez rzutu obiektu scena ma salę z wymiarów (`room`: długość wzdłuż X, szerokość wzdłuż Y, wysokość;
+ * środek sali w 0,0) — z sal lokalizacji albo wpisaną szacunkowo. Ten sam moduł w CRM i na serwerze; Mac ma kopię reguł
+ * w `Visualizations/VisualizationModels.swift`.
  */
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -18,7 +20,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
-  | 'table_round' | 'table_rect' | 'dance_floor' | 'prop';
+  | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'prop' | 'column' | 'window' | 'door';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -40,11 +42,41 @@ export interface SceneItem {
   params: Record<string, SceneParamValue>;
 }
 
+/**
+ * Sala bez rzutu obiektu: prostokąt długość × szerokość ze środkiem w 0,0 rzutu albo własny kształt (`outline` — wierzchołki
+ * w układzie rzutu, `arcs` — łuk każdej ściany od wierzchołka i do i+1: strzałka łuku w metrach, dodatnia na zewnątrz sali).
+ * Przy kształcie długość i szerokość to wymiary obrysu.
+ */
+export interface SceneRoom {
+  /** Długość wzdłuż osi X rzutu [m]. */
+  length: number;
+  /** Szerokość wzdłuż osi Y rzutu [m]. */
+  width: number;
+  /** Wysokość do sufitu [m]. */
+  height: number;
+  /** Sale z karty lokalizacji, z których wzięto wymiary (puste — wymiary wpisane szacunkowo). */
+  rooms: string[];
+  outline?: [number, number][] | null;
+  arcs?: number[] | null;
+}
+
 export interface VisualizationScene {
   format: typeof VISUALIZATION_SCENE_FORMAT;
   version: number;
   items: SceneItem[];
+  /** Sala z wymiarów — tylko bez rzutu obiektu (z rzutem sala to linie i części rzutu). */
+  room?: SceneRoom | null;
 }
+
+export const ROOM_LIMITS = {
+  length: { min: 2, max: 300, label: 'Długość' },
+  width: { min: 2, max: 300, label: 'Szerokość' },
+  height: { min: 2, max: 40, label: 'Wysokość' },
+} as const;
+/** Sala, gdy nic nie wiadomo (do poprawienia w edytorze). */
+export const DEFAULT_ROOM: SceneRoom = { length: 20, width: 12, height: 4, rooms: [] };
+/** Wysokość sali, gdy rzut ani sala jej nie podają — jak `build.py` w cad-service. */
+export const DEFAULT_CEILING_M = 4;
 
 export interface SceneCatalogEntry {
   /** Klucz = id sprzętu. Pola jak `CatalogEntry` w cad-service (`VisualCatalogEntry` z `visualProfile.ts`). */
@@ -73,6 +105,19 @@ export interface SceneCatalogItem {
   fallback: boolean;
 }
 
+/** Grupy palety edytora (drzewo „Dodaj”). */
+export type SceneGroup = 'scena' | 'multimedia' | 'konstrukcje' | 'oswietlenie' | 'naglosnienie' | 'meble' | 'dekoracje' | 'sala';
+export const SCENE_GROUPS: { id: SceneGroup; label: string }[] = [
+  { id: 'scena', label: 'Scena i parkiet' },
+  { id: 'multimedia', label: 'Multimedia' },
+  { id: 'konstrukcje', label: 'Konstrukcje' },
+  { id: 'oswietlenie', label: 'Oświetlenie' },
+  { id: 'naglosnienie', label: 'Nagłośnienie' },
+  { id: 'meble', label: 'Stoły i krzesła' },
+  { id: 'dekoracje', label: 'Dekoracje i dodatki' },
+  { id: 'sala', label: 'Sala' },
+];
+
 export interface SceneKindInfo {
   kind: SceneKind;
   label: string;
@@ -80,23 +125,49 @@ export interface SceneKindInfo {
   equipmentKind: SceneKind | 'any' | null;
   layer: string;
   color: string;
+  group: SceneGroup;
 }
 
 /** Rodzaje elementów w kolejności palety edytora; kolory jak warstwy rzutu z wizualizatora (`preview.py`). */
 export const SCENE_KINDS: SceneKindInfo[] = [
-  { kind: 'stage', label: 'Scena', equipmentKind: 'stage', layer: 'Scena', color: '#3a3a3c' },
-  { kind: 'stairs', label: 'Schody', equipmentKind: 'stairs', layer: 'Scena', color: '#55555a' },
-  { kind: 'led_wall', label: 'Ekran LED', equipmentKind: 'led_wall', layer: 'Ekran LED', color: '#1d3557' },
-  { kind: 'truss', label: 'Kratownica', equipmentKind: 'truss', layer: 'Konstrukcje', color: '#8d99ae' },
-  { kind: 'lift', label: 'Winda / wieża', equipmentKind: 'lift', layer: 'Konstrukcje', color: '#6c757d' },
-  { kind: 'fixture', label: 'Oświetlenie', equipmentKind: 'fixture', layer: 'Oświetlenie', color: '#e9c46a' },
-  { kind: 'speaker', label: 'Nagłośnienie', equipmentKind: 'speaker', layer: 'Nagłośnienie', color: '#d62828' },
-  { kind: 'dj_booth', label: 'Stanowisko DJ', equipmentKind: 'dj_booth', layer: 'Scena', color: '#495057' },
-  { kind: 'table_round', label: 'Stół okrągły', equipmentKind: null, layer: 'Meble', color: '#c9a36b' },
-  { kind: 'table_rect', label: 'Stół prostokątny', equipmentKind: null, layer: 'Meble', color: '#c9a36b' },
-  { kind: 'dance_floor', label: 'Parkiet', equipmentKind: null, layer: 'Parkiet', color: '#bde0fe' },
-  { kind: 'prop', label: 'Inny sprzęt', equipmentKind: 'any', layer: 'Efekty i dodatki', color: '#6c757d' },
+  { kind: 'stage', label: 'Scena', equipmentKind: 'stage', layer: 'Scena', color: '#3a3a3c', group: 'scena' },
+  { kind: 'stairs', label: 'Schody', equipmentKind: 'stairs', layer: 'Scena', color: '#55555a', group: 'scena' },
+  { kind: 'dj_booth', label: 'Stanowisko DJ', equipmentKind: 'dj_booth', layer: 'Scena', color: '#495057', group: 'scena' },
+  { kind: 'dance_floor', label: 'Parkiet', equipmentKind: null, layer: 'Parkiet', color: '#bde0fe', group: 'scena' },
+  { kind: 'led_wall', label: 'Ekran LED', equipmentKind: 'led_wall', layer: 'Ekran LED', color: '#1d3557', group: 'multimedia' },
+  { kind: 'truss', label: 'Kratownica', equipmentKind: 'truss', layer: 'Konstrukcje', color: '#8d99ae', group: 'konstrukcje' },
+  { kind: 'lift', label: 'Winda / wieża', equipmentKind: 'lift', layer: 'Konstrukcje', color: '#6c757d', group: 'konstrukcje' },
+  { kind: 'fixture', label: 'Oświetlenie', equipmentKind: 'fixture', layer: 'Oświetlenie', color: '#e9c46a', group: 'oswietlenie' },
+  { kind: 'speaker', label: 'Nagłośnienie', equipmentKind: 'speaker', layer: 'Nagłośnienie', color: '#d62828', group: 'naglosnienie' },
+  { kind: 'table_round', label: 'Stół okrągły', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
+  { kind: 'table_rect', label: 'Stół prostokątny', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
+  { kind: 'buffet', label: 'Bufet', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
+  { kind: 'seating', label: 'Krzesła w rzędach', equipmentKind: null, layer: 'Meble', color: '#3d3f4a', group: 'meble' },
+  { kind: 'decor', label: 'Dekoracja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#adb5bd', group: 'dekoracje' },
+  { kind: 'prop', label: 'Inny sprzęt', equipmentKind: 'any', layer: 'Efekty i dodatki', color: '#6c757d', group: 'dekoracje' },
+  { kind: 'column', label: 'Słup', equipmentKind: null, layer: 'Sala', color: '#a5a5a0', group: 'sala' },
+  { kind: 'window', label: 'Okno', equipmentKind: null, layer: 'Sala', color: '#9ecae1', group: 'sala' },
+  { kind: 'door', label: 'Drzwi', equipmentKind: null, layer: 'Sala', color: '#8d6e63', group: 'sala' },
 ];
+
+/** Gotowe dekoracje i dodatki (rodzaj `decor`): kształt, wymiary (szerokość w poprzek, głębokość w przód) i kolor. */
+export const DECOR_PRESETS = [
+  { id: 'bemar', label: 'Bemar', shape: 'box', width: 0.55, depth: 0.35, height: 0.3, color: '#b8bec6' },
+  { id: 'kwiaty', label: 'Kompozycja kwiatowa', shape: 'cylinder', width: 0.45, depth: 0.45, height: 0.6, color: '#6a994e' },
+  { id: 'koktajlowy', label: 'Stolik koktajlowy', shape: 'cylinder', width: 0.6, depth: 0.6, height: 1.1, color: '#f4f1ea' },
+  { id: 'scianka', label: 'Ścianka', shape: 'box', width: 3, depth: 0.1, height: 2.4, color: '#e9ecef' },
+  { id: 'rollup', label: 'Roll-up', shape: 'box', width: 0.85, depth: 0.3, height: 2, color: '#d3bb73' },
+  { id: 'element', label: 'Element (bryła)', shape: 'box', width: 1, depth: 1, height: 1, color: '#adb5bd' },
+] as const;
+export type DecorPreset = (typeof DECOR_PRESETS)[number];
+export const DECOR_SHAPES = [{ value: 'box', label: 'Prostopadłościan' }, { value: 'cylinder', label: 'Walec' }];
+export const DISH_SHAPES = [{ value: 'rect', label: 'Prostokątne' }, { value: 'round', label: 'Okrągłe' }];
+/** Rodzaje bez wysokości podstawy (przesuwane po podłodze). */
+export const LOCKED_HEIGHT_KINDS: SceneKind[] = ['stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door'];
+/** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
+export const STACKABLE_KINDS: SceneKind[] = ['decor', 'prop'];
+/** Rodzaje przyciągane do ścian sali. */
+export const WALL_KINDS: SceneKind[] = ['window', 'door'];
 
 export const sceneKindInfo = (kind: SceneKind) => SCENE_KINDS.find((k) => k.kind === kind) ?? SCENE_KINDS[SCENE_KINDS.length - 1];
 export const sceneKindLabel = (kind: SceneKind) => sceneKindInfo(kind).label;
@@ -144,7 +215,76 @@ export const SCENE_NUMBER_PARAMS: Partial<Record<SceneKind, SceneNumberParam[]>>
     { key: 'length', label: 'Długość', min: 1, max: 40, step: 0.5, unit: 'm' },
     { key: 'width', label: 'Szerokość', min: 1, max: 40, step: 0.5, unit: 'm' },
   ],
+  buffet: [
+    { key: 'length', label: 'Długość', min: 0.8, max: 12, step: 0.1, unit: 'm' },
+    { key: 'width', label: 'Szerokość', min: 0.4, max: 2, step: 0.1, unit: 'm' },
+    { key: 'height', label: 'Wysokość', min: 0.6, max: 1.2, step: 0.05, unit: 'm' },
+    { key: 'dishes', label: 'Bemary', min: 0, max: 16, step: 1 },
+  ],
+  seating: [
+    { key: 'rows', label: 'Rzędy', min: 1, max: 60, step: 1 },
+    { key: 'seats', label: 'Miejsca w rzędzie', min: 1, max: 80, step: 1 },
+    { key: 'chair_width', label: 'Szerokość miejsca', min: 0.4, max: 1, step: 0.05, unit: 'm' },
+    { key: 'row_pitch', label: 'Odstęp rzędów', min: 0.7, max: 1.6, step: 0.05, unit: 'm' },
+    { key: 'aisle', label: 'Przejście w środku', min: 0, max: 5, step: 0.1, unit: 'm' },
+    { key: 'curve', label: 'Łuk rzędów (promień, 0 — proste)', min: 0, max: 80, step: 0.5, unit: 'm' },
+  ],
+  decor: [
+    { key: 'width', label: 'Szerokość', min: 0.05, max: 30, step: 0.05, unit: 'm' },
+    { key: 'depth', label: 'Głębokość', min: 0.05, max: 30, step: 0.05, unit: 'm' },
+    { key: 'height', label: 'Wysokość', min: 0.01, max: 10, step: 0.05, unit: 'm' },
+  ],
+  column: [
+    { key: 'width', label: 'Szerokość', min: 0.1, max: 3, step: 0.05, unit: 'm' },
+    { key: 'depth', label: 'Głębokość', min: 0.1, max: 3, step: 0.05, unit: 'm' },
+  ],
+  window: [
+    { key: 'width', label: 'Szerokość', min: 0.3, max: 20, step: 0.1, unit: 'm' },
+    { key: 'height', label: 'Wysokość', min: 0.3, max: 6, step: 0.1, unit: 'm' },
+    { key: 'sill', label: 'Parapet', min: 0, max: 4, step: 0.05, unit: 'm' },
+  ],
+  door: [
+    { key: 'width', label: 'Szerokość', min: 0.6, max: 8, step: 0.1, unit: 'm' },
+    { key: 'height', label: 'Wysokość', min: 1.8, max: 6, step: 0.1, unit: 'm' },
+  ],
 };
+
+/**
+ * Krzesła bloku w rzędach (rodzaj `seating`) w układzie elementu: przód bloku (pierwszy rząd) w x = 0, kolejne rzędy do tyłu,
+ * miejsca w poprzek (y), z przejściem w środku. Łuk: rzędy na okręgach wokół punktu przed blokiem (x = promień), krzesła
+ * przodem do niego. `face` — kierunek przodu krzesła względem elementu [°].
+ */
+export function seatingChairs(item: SceneItem): { lx: number; ly: number; face: number }[] {
+  const p = item.params;
+  const rows = Math.max(1, Math.round(num(p.rows, 8)));
+  const seats = Math.max(1, Math.round(num(p.seats, 12)));
+  const w = num(p.chair_width, 0.5);
+  const pitch = num(p.row_pitch, 0.9);
+  const aisle = num(p.aisle, 0);
+  const curve = num(p.curve, 0);
+  const left = aisle > 0 ? Math.ceil(seats / 2) : seats;
+  // Przesunięcie w poprzek k-tego miejsca (dodatnie — w lewo).
+  const lateral = (k: number) => {
+    if (aisle <= 0) return ((seats - 1) / 2 - k) * w;
+    return k < left ? aisle / 2 + w / 2 + (left - 1 - k) * w : -(aisle / 2 + w / 2 + (k - left) * w);
+  };
+  const out: { lx: number; ly: number; face: number }[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let k = 0; k < seats; k++) {
+      const s = lateral(k);
+      if (curve > 0) {
+        const radius = curve + r * pitch;
+        const a = s / radius;
+        const lx = curve - radius * Math.cos(a);
+        const ly = radius * Math.sin(a);
+        out.push({ lx: round(lx), ly: round(ly), face: normalizeDegrees((Math.atan2(-ly, curve - lx) * 180) / Math.PI) });
+      } else {
+        out.push({ lx: round(-r * pitch), ly: round(s), face: 0 });
+      }
+    }
+  }
+  return out;
+}
 
 /** Krzesła wokół stołu: strefa krzeseł jak `RoundTable.chair_zone` w cad-service. */
 export const CHAIR_ZONE_M = 0.55;
@@ -160,14 +300,215 @@ export const normalizeDegrees = (deg: number) => {
   return round(d > 180 ? d - 360 : d, 2);
 };
 
-export function emptyScene(): VisualizationScene {
-  return { format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: [] };
+export function emptyScene(room: SceneRoom | null = null): VisualizationScene {
+  return { format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: [], ...(room ? { room } : {}) };
+}
+
+/** Sala lokalizacji (`locations.rooms`, wymiary z „Danych technicznych” sali). */
+export interface LocationRoomSize {
+  id: string;
+  name: string;
+  length: number | null;
+  width: number | null;
+  height: number | null;
+}
+
+/**
+ * Sala do wizualizacji bez rzutu z wybranych sal lokalizacji: jedna sala — jej wymiary; kilka — obok siebie (długość
+ * najdłuższej, szerokości zsumowane — jak sale łączone ścianami przesuwnymi), wysokość najniższa znana. Sale bez wymiarów
+ * nie wchodzą do sumy; `null` — żadna wybrana sala nie ma długości i szerokości.
+ */
+export function roomFromLocationRooms(rooms: LocationRoomSize[]): SceneRoom | null {
+  const sized = rooms.filter((r) => r.length && r.width && r.length > 0 && r.width > 0);
+  if (!sized.length) return null;
+  const heights = rooms.map((r) => r.height).filter((h): h is number => !!h && h > 0);
+  const clamp = (v: number, k: keyof typeof ROOM_LIMITS) => Math.min(ROOM_LIMITS[k].max, Math.max(ROOM_LIMITS[k].min, round(v, 2)));
+  return {
+    length: clamp(Math.max(...sized.map((r) => r.length!)), 'length'),
+    width: clamp(sized.reduce((sum, r) => sum + r.width!, 0), 'width'),
+    height: clamp(heights.length ? Math.min(...heights) : DEFAULT_CEILING_M, 'height'),
+    rooms: rooms.map((r) => r.name).filter(Boolean).slice(0, 20),
+  };
+}
+
+/** Sala z żądania (tworzenie, zapis sceny): wymiary w zakresie — inaczej błąd po polsku. */
+export function checkSceneRoom(input: unknown): { room: SceneRoom | null; error: string | null } {
+  if (input === null || input === undefined) return { room: null, error: null };
+  if (typeof input !== 'object') return { room: null, error: 'Nieprawidłowe wymiary sali.' };
+  const raw = input as Record<string, unknown>;
+  const out: Partial<SceneRoom> = {};
+  for (const key of ['length', 'width', 'height'] as const) {
+    const n = Number(raw[key]);
+    const spec = ROOM_LIMITS[key];
+    if (!Number.isFinite(n) || n < spec.min || n > spec.max) {
+      return { room: null, error: `${spec.label} sali od ${spec.min} do ${spec.max} m.` };
+    }
+    out[key] = round(n, 2);
+  }
+  const rooms = Array.isArray(raw.rooms) ? raw.rooms.map((r) => String(r ?? '').trim().slice(0, 120)).filter(Boolean).slice(0, 20) : [];
+  const room: SceneRoom = { length: out.length!, width: out.width!, height: out.height!, rooms };
+  if (raw.outline !== undefined && raw.outline !== null) {
+    if (!Array.isArray(raw.outline) || raw.outline.length < 3 || raw.outline.length > ROOM_MAX_VERTICES) {
+      return { room: null, error: `Kształt sali: od 3 do ${ROOM_MAX_VERTICES} narożników.` };
+    }
+    const outline: [number, number][] = [];
+    for (const v of raw.outline) {
+      const x = Number(Array.isArray(v) ? v[0] : NaN);
+      const y = Number(Array.isArray(v) ? v[1] : NaN);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1000 || Math.abs(y) > 1000) return { room: null, error: 'Kształt sali: narożnik poza zakresem.' };
+      outline.push([round(x), round(y)]);
+    }
+    const arcs = outline.map((a, i) => {
+      const value = Array.isArray(raw.arcs) ? Number(raw.arcs[i] ?? 0) : 0;
+      const b = outline[(i + 1) % outline.length];
+      const limit = Math.hypot(b[0] - a[0], b[1] - a[1]) / 2;
+      return Number.isFinite(value) ? round(Math.max(-limit, Math.min(limit, value)), 3) : 0;
+    });
+    room.outline = outline;
+    room.arcs = arcs.some((a) => a !== 0) ? arcs : null;
+    const [x0, y0, x1, y1] = roomBounds(room);
+    if (x1 - x0 > ROOM_LIMITS.length.max || y1 - y0 > ROOM_LIMITS.width.max || x1 - x0 < ROOM_LIMITS.length.min || y1 - y0 < ROOM_LIMITS.width.min) {
+      return { room: null, error: `Kształt sali: wymiary obrysu od ${ROOM_LIMITS.length.min} do ${ROOM_LIMITS.length.max} m.` };
+    }
+    room.length = round(x1 - x0, 2);
+    room.width = round(y1 - y0, 2);
+  }
+  return { room, error: null };
+}
+
+export const ROOM_MAX_VERTICES = 200;
+
+/** Narożniki i łuki ścian sali bez rzutu do edycji kształtu (prostokąt z wymiarów, gdy kształtu jeszcze nie ma). */
+export function roomOutline(room: SceneRoom): { outline: [number, number][]; arcs: number[] } {
+  if (room.outline && room.outline.length >= 3) {
+    return { outline: room.outline.map((p) => [p[0], p[1]] as [number, number]), arcs: room.outline.map((_, i) => room.arcs?.[i] ?? 0) };
+  }
+  const x = room.length / 2;
+  const y = room.width / 2;
+  return { outline: [[-x, -y], [x, -y], [x, y], [-x, y]], arcs: [0, 0, 0, 0] };
+}
+
+/** Środek ściany i (od narożnika i do i+1), na łuku — jego szczyt. */
+export function roomEdgeMidpoint(outline: [number, number][], arcs: number[], i: number): [number, number] {
+  const n = outline.length;
+  const a = outline[i];
+  const b = outline[(i + 1) % n];
+  const mx = (a[0] + b[0]) / 2;
+  const my = (a[1] + b[1]) / 2;
+  const sagitta = arcs[i] ?? 0;
+  const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (!sagitta || chord < 1e-6) return [mx, my];
+  let area = 0;
+  for (let k = 0; k < n; k++) area += outline[k][0] * outline[(k + 1) % n][1] - outline[(k + 1) % n][0] * outline[k][1];
+  const ccw = area > 0;
+  const nx = (ccw ? b[1] - a[1] : a[1] - b[1]) / chord;
+  const ny = (ccw ? a[0] - b[0] : b[0] - a[0]) / chord;
+  return [mx + nx * sagitta, my + ny * sagitta];
+}
+
+/**
+ * Obrys sali bez rzutu jako wielokąt (łuki rozpisane na odcinki co ok. 0,4 m): własny kształt albo prostokąt
+ * długość × szerokość ze środkiem w 0,0.
+ */
+export function roomPolygon(room: SceneRoom): [number, number][] {
+  const outline = room.outline && room.outline.length >= 3 ? room.outline : null;
+  if (!outline) {
+    const x = room.length / 2;
+    const y = room.width / 2;
+    return [[-x, -y], [x, -y], [x, y], [-x, y]];
+  }
+  let area = 0;
+  for (let i = 0; i < outline.length; i++) {
+    const [ax, ay] = outline[i];
+    const [bx, by] = outline[(i + 1) % outline.length];
+    area += ax * by - bx * ay;
+  }
+  const ccw = area > 0;
+  const out: [number, number][] = [];
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i];
+    const b = outline[(i + 1) % outline.length];
+    out.push(a);
+    const sagitta = room.arcs?.[i] ?? 0;
+    const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!sagitta || chord < 1e-6) continue;
+    // Normalna na zewnątrz sali: po prawej od kierunku ściany przy obiegu przeciwnym do wskazówek zegara.
+    const nx = (ccw ? b[1] - a[1] : a[1] - b[1]) / chord;
+    const ny = (ccw ? a[0] - b[0] : b[0] - a[0]) / chord;
+    const h = Math.abs(sagitta);
+    const sign = Math.sign(sagitta);
+    const d = chord / 2;
+    const r = (d * d + h * h) / (2 * h);
+    const mx = (a[0] + b[0]) / 2;
+    const my = (a[1] + b[1]) / 2;
+    const cx = mx + nx * sign * (h - r);
+    const cy = my + ny * sign * (h - r);
+    const startAngle = Math.atan2(a[1] - cy, a[0] - cx);
+    const span = 2 * Math.asin(Math.min(1, d / r));
+    const apex = [mx + nx * sign * h, my + ny * sign * h];
+    const dir = Math.sign((a[0] - cx) * (apex[1] - cy) - (a[1] - cy) * (apex[0] - cx)) || 1;
+    const steps = Math.max(4, Math.min(48, Math.ceil((span * r) / 0.4)));
+    for (let k = 1; k < steps; k++) {
+      const angle = startAngle + dir * span * (k / steps);
+      out.push([round(cx + r * Math.cos(angle)), round(cy + r * Math.sin(angle))]);
+    }
+  }
+  return out;
+}
+
+/** Wysokość sali do sprawdzenia sufitu i ścian w 3D: najniższa z wybranych części rzutu, sala z wymiarów albo domyślna. */
+export function sceneCeiling(
+  planParts: { name: string; heightM: number | null }[] | null, chosen: string[], room: SceneRoom | null | undefined,
+): number {
+  if (planParts && planParts.length) {
+    const heights = planParts.filter((p) => !chosen.length || chosen.includes(p.name)).map((p) => p.heightM).filter((h): h is number => !!h && h > 0);
+    return heights.length ? Math.min(...heights) : DEFAULT_CEILING_M;
+  }
+  return room?.height ?? DEFAULT_CEILING_M;
+}
+
+/** Zakres sali bez rzutu w układzie rzutu: [x0, y0, x1, y1]. */
+export function roomBounds(room: SceneRoom): [number, number, number, number] {
+  if (!room.outline || room.outline.length < 3) return [-room.length / 2, -room.width / 2, room.length / 2, room.width / 2];
+  const pts = roomPolygon(room);
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+/** Ściany sali bez rzutu jako odcinki (płaska lista x1, y1, x2, y2). */
+export function roomWallSegments(room: SceneRoom): number[] {
+  const pts = roomPolygon(room);
+  return pts.flatMap((a, i) => {
+    const b = pts[(i + 1) % pts.length];
+    return [a[0], a[1], b[0], b[1]];
+  });
+}
+
+/** Gotowe kształty sali z wymiarów (do dalszej edycji narożników i łuków). */
+export function roomPreset(kind: 'rect' | 'l' | 'niche' | 'arc', length: number, width: number): { outline: [number, number][]; arcs: number[] } {
+  const x = round(length / 2, 2);
+  const y = round(width / 2, 2);
+  switch (kind) {
+    case 'l':
+      return { outline: [[-x, -y], [x, -y], [x, 0], [0, 0], [0, y], [-x, y]], arcs: [0, 0, 0, 0, 0, 0] };
+    case 'niche': {
+      // Wnęka w ścianie +Y: 1/3 długości, 1/4 szerokości w głąb.
+      const n = round(length / 6, 2);
+      const depth = round(width / 4, 2);
+      return { outline: [[-x, -y], [x, -y], [x, y], [n, y], [n, y + depth], [-n, y + depth], [-n, y], [-x, y]], arcs: [0, 0, 0, 0, 0, 0, 0, 0] };
+    }
+    case 'arc':
+      return { outline: [[-x, -y], [x, -y], [x, y], [-x, y]], arcs: [0, round(width / 4, 2), 0, 0] };
+    default:
+      return { outline: [[-x, -y], [x, -y], [x, y], [-x, y]], arcs: [0, 0, 0, 0] };
+  }
 }
 
 /** Nowy element w punkcie rzutu: parametry domyślne rodzaju i wpisu katalogu. */
 export function newSceneItem(
   kind: SceneKind, at: { x: number; y: number; rotation?: number }, entry: SceneCatalogItem | null, id: string,
-  stageHeight = 0,
+  stageHeight = 0, preset: string | null = null,
 ): SceneItem {
   const params: Record<string, SceneParamValue> = {};
   let z = 0;
@@ -226,6 +567,32 @@ export function newSceneItem(
       params.width = 6;
       name = 'Parkiet';
       break;
+    case 'buffet':
+      Object.assign(params, { length: 2.4, width: 0.8, height: 0.9, dishes: 3, dish_shape: 'rect' });
+      name = 'Bufet';
+      break;
+    case 'seating':
+      Object.assign(params, { rows: 8, seats: 12, chair_width: 0.5, row_pitch: 0.9, aisle: 1.2, curve: 0 });
+      name = 'Krzesła';
+      break;
+    case 'decor': {
+      const d = DECOR_PRESETS.find((x) => x.id === preset) ?? DECOR_PRESETS[DECOR_PRESETS.length - 1];
+      Object.assign(params, { shape: d.shape, width: d.width, depth: d.depth, height: d.height, color: d.color, preset: d.id });
+      name = d.label;
+      break;
+    }
+    case 'column':
+      Object.assign(params, { shape: 'box', width: 0.4, depth: 0.4 });
+      name = 'Słup';
+      break;
+    case 'window':
+      Object.assign(params, { width: 1.5, height: 1.5, sill: 0.9 });
+      name = 'Okno';
+      break;
+    case 'door':
+      Object.assign(params, { width: 1, height: 2.1 });
+      name = 'Drzwi';
+      break;
     default:
       break;
   }
@@ -247,6 +614,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
   if (item.kind === 'table_round') {
     const r = num(p.diameter, 1.8) / 2;
     return { type: 'circle', center: { x: item.x, y: item.y }, radius: r + (num(p.seats, 0) > 0 ? CHAIR_ZONE_M : 0), inner: r };
+  }
+  if ((item.kind === 'decor' || item.kind === 'column') && p.shape === 'cylinder') {
+    const r = Math.max(num(p.width, 0.5), num(p.depth, 0.5)) / 2;
+    return { type: 'circle', center: { x: item.x, y: item.y }, radius: r, inner: r };
   }
   // Prostokąt w układzie elementu: x — w przód (kierunek), y — w lewo.
   let x0 = -size.d / 2;
@@ -281,6 +652,21 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Krzyżak podpór windy (`lift_mesh`: 1,6 m).
       x0 = -0.8; x1 = 0.8; y0 = -0.8; y1 = 0.8;
       break;
+    case 'buffet':
+      x0 = -num(p.width, 0.8) / 2; x1 = -x0; y0 = -num(p.length, 2.4) / 2; y1 = -y0;
+      break;
+    case 'seating': {
+      const chairs = seatingChairs(item);
+      x0 = Math.min(...chairs.map((c) => c.lx)) - 0.3; x1 = Math.max(...chairs.map((c) => c.lx)) + 0.3;
+      y0 = Math.min(...chairs.map((c) => c.ly)) - 0.3; y1 = Math.max(...chairs.map((c) => c.ly)) + 0.3;
+      break;
+    }
+    case 'decor': case 'column':
+      x0 = -num(p.depth, 0.5) / 2; x1 = -x0; y0 = -num(p.width, 0.5) / 2; y1 = -y0;
+      break;
+    case 'window': case 'door':
+      x0 = -0.08; x1 = 0.08; y0 = -num(p.width, 1) / 2; y1 = -y0;
+      break;
     default:
       break;
   }
@@ -304,6 +690,12 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'fixture': return p.mount === 'hanging' ? item.z : item.z + size.h;
     case 'table_round': case 'table_rect': return 0.76;
     case 'dance_floor': return 0.01;
+    case 'buffet': return num(p.height, 0.9) + (num(p.dishes, 0) > 0 ? 0.3 : 0);
+    case 'seating': return 0.9;
+    case 'decor': return item.z + num(p.height, 1);
+    case 'column': return 0;
+    case 'window': return num(p.sill, 0.9) + num(p.height, 1.5);
+    case 'door': return num(p.height, 2.1);
     default: return item.z + size.h;
   }
 }
@@ -364,10 +756,21 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     if (kind === 'speaker') {
       params.stack = ['ground', 'stand', 'flown'].includes(String(source.stack)) ? String(source.stack) : 'ground';
     }
+    if (kind === 'decor' || kind === 'column') params.shape = source.shape === 'cylinder' ? 'cylinder' : 'box';
+    if (kind === 'decor') {
+      params.color = typeof source.color === 'string' && /^#[0-9a-f]{6}$/i.test(source.color) ? source.color.toLowerCase() : '#adb5bd';
+      if (typeof source.preset === 'string' && /^[a-z_]{1,30}$/.test(source.preset)) params.preset = source.preset;
+    }
+    if (kind === 'buffet') params.dish_shape = source.dish_shape === 'round' ? 'round' : 'rect';
     const name = String(v.name ?? '').trim().slice(0, 120) || info.label;
     items.push({ id, kind, name, equipmentId, x: round(x), y: round(y), z: round(z), rotation: normalizeDegrees(rotation), tilt: round(tilt, 2), params });
   }
-  return { scene: { format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items }, error: null };
+  const room = checkSceneRoom(raw.room);
+  if (room.error) return { scene: null, error: room.error };
+  return {
+    scene: { format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items, ...(room.room ? { room: room.room } : {}) },
+    error: null,
+  };
 }
 
 /** Sprzęt użyty w scenie (do katalogu przy przeliczeniu). */
@@ -381,6 +784,7 @@ export function sceneSeats(scene: VisualizationScene) {
   for (const item of scene.items) {
     if (item.kind === 'table_round') { tables++; seats += num(item.params.seats, 0); }
     if (item.kind === 'table_rect') { tables++; seats += num(item.params.seats_per_side, 0) * num(item.params.sides, 2); }
+    if (item.kind === 'seating') seats += Math.round(num(item.params.rows, 8)) * Math.round(num(item.params.seats, 12));
   }
   return { seats, tables };
 }
@@ -420,7 +824,7 @@ export interface CadSceneResult {
  */
 export function cadScene(
   name: string, scene: VisualizationScene, catalog: Record<string, SceneCatalogEntry>,
-  venue: { parts: string[] } | null, models: Record<string, string> = {},
+  venue: { parts: string[]; room?: SceneRoom | null; ceiling?: number } | null, models: Record<string, string> = {},
 ): CadSceneResult {
   const problems: string[] = [];
   const stage = scene.items.find((item) => item.kind === 'stage');
@@ -443,7 +847,51 @@ export function cadScene(
   const items: Record<string, unknown>[] = [];
   let tableNumber = 0;
   const stageHeight = stage ? num(stage.params.height, 0.4) : 0;
+  const ceiling = venue?.ceiling ?? DEFAULT_CEILING_M;
+  let chairs = 0;
+  /** Element bez odpowiednika w wizualizatorze → prostopadłościan `prop` z wymiarami (krzesło, bemar, dekoracja, słup). */
+  const prop = (item: SceneItem, n: number, name: string, lx: number, ly: number, z: number, face: number, size: { w: number; d: number; h: number }) => {
+    const r = (item.rotation * Math.PI) / 180;
+    const at = local(item.x + lx * Math.cos(r) - ly * Math.sin(r), item.y + lx * Math.sin(r) + ly * Math.cos(r));
+    items.push({
+      kind: 'prop', name: name.slice(0, 120), x: at.x, y: at.y, z: round(z), rz: normalizeDegrees(item.rotation + face - audience), tilt: 0,
+      catalog: null, params: { size: { w: round(size.w), d: round(size.d), h: round(size.h) } }, id: `${item.id}-${n}`,
+    });
+  };
   for (const item of scene.items) {
+    const p0 = item.params;
+    if (item.kind === 'buffet') {
+      const length = num(p0.length, 2.4);
+      const height = num(p0.height, 0.9);
+      prop(item, 0, item.name, 0, 0, 0, 0, { w: length, d: num(p0.width, 0.8), h: height });
+      const dishes = Math.max(0, Math.round(num(p0.dishes, 0)));
+      const round_ = p0.dish_shape === 'round';
+      for (let k = 0; k < dishes; k++) {
+        const w = Math.min(round_ ? 0.45 : 0.55, (length / dishes) * 0.9);
+        prop(item, k + 1, 'Bemar', 0, -length / 2 + ((k + 0.5) * length) / dishes, height, 0, { w, d: round_ ? w : 0.35, h: 0.3 });
+      }
+      continue;
+    }
+    if (item.kind === 'seating') {
+      const list = seatingChairs(item);
+      if (chairs + list.length > MAX_CAD_CHAIRS) {
+        problems.push(`${item.name}: za dużo krzeseł do przeliczenia (najwyżej ${MAX_CAD_CHAIRS} w scenie) — pominięte.`);
+        continue;
+      }
+      list.forEach((c, k) => prop(item, k, 'Krzesło', c.lx, c.ly, 0, c.face, { w: 0.45, d: 0.45, h: 0.85 }));
+      chairs += list.length;
+      continue;
+    }
+    if (item.kind === 'decor') {
+      prop(item, 0, item.name, 0, 0, item.z, 0, { w: num(p0.width, 1), d: num(p0.depth, 1), h: num(p0.height, 1) });
+      continue;
+    }
+    if (item.kind === 'column') {
+      prop(item, 0, item.name, 0, 0, 0, 0, { w: num(p0.width, 0.4), d: num(p0.depth, 0.4), h: ceiling });
+      continue;
+    }
+    // Okna i drzwi: w rzucie sali bez rzutu obiektu (`sceneOpenings`); rzut obiektu ma własne.
+    if (item.kind === 'window' || item.kind === 'door') continue;
     const entry = item.equipmentId ? catalog[item.equipmentId] ?? null : null;
     if (item.equipmentId && !entry) {
       problems.push(`${item.name}: sprzętu nie ma już w magazynie — pominięty.`);
@@ -516,16 +964,35 @@ export function cadScene(
     items.push(out);
   }
   const transform = { origin: [round(origin.x), round(origin.y)], audience_deg: normalizeDegrees(audience), floor_z: 0 };
+  // Sala bez rzutu (`room`): ściany z rzutu prostokąta (`roomPlanDxf`) do wysokości sali.
+  const roomHeight = venue?.room ? { height: venue.room.height } : {};
   return {
     scene: {
       format: 'mavinci-wizualizator', version: 1, coordinates: 'MAPP 3D: X do widowni, Y w lewo, Z w górę, metry',
       name: name.slice(0, 200),
-      venue: { transform, ...(venue && venue.parts.length ? { parts: venue.parts } : {}) },
+      venue: { transform, ...roomHeight, ...(venue && venue.parts.length ? { parts: venue.parts } : {}) },
       catalog: usedCatalog, items,
       notes: [`Scena ${stageHeight ? `${stageHeight} m` : 'bez sceny'}; elementy z edytora wizualizacji Mavinci.`],
     },
     problems,
   };
+}
+
+/** Najwięcej krzeseł z bloków w rzędach w jednym przeliczeniu (każde to osobny obiekt w Capture i GLB). */
+export const MAX_CAD_CHAIRS = 3000;
+
+/** Okna i drzwi z edytora jako odcinki na rzucie (do rzutu sali bez rzutu obiektu). */
+export function sceneOpenings(scene: VisualizationScene): { layer: 'OKNA' | 'DRZWI'; segment: [number, number, number, number] }[] {
+  return scene.items.filter((item) => item.kind === 'window' || item.kind === 'door').map((item) => {
+    const half = num(item.params.width, 1) / 2;
+    const r = (item.rotation * Math.PI) / 180;
+    const dx = -Math.sin(r) * half;
+    const dy = Math.cos(r) * half;
+    return {
+      layer: item.kind === 'window' ? 'OKNA' as const : 'DRZWI' as const,
+      segment: [round(item.x - dx), round(item.y - dy), round(item.x + dx), round(item.y + dy)] as [number, number, number, number],
+    };
+  });
 }
 
 // MARK: Pliki z wizualizatora
@@ -555,12 +1022,32 @@ export function visualizationFileName(name: string, key: string, path: string): 
   return `${base} — ${label[key] ?? key}.${ext}`;
 }
 
+/**
+ * Rzut sali bez rzutu obiektu (DXF R12 w metrach: ściany z obrysu — warstwa `SCIANY`, okna i drzwi z edytora — `OKNA`,
+ * `DRZWI`) dla wizualizatora, który z rzutu buduje ściany, podłogę i salę w MAPP 3D. Układ jak w edytorze.
+ */
+export function roomPlanDxf(room: SceneRoom, openings: { layer: 'OKNA' | 'DRZWI'; segment: [number, number, number, number] }[] = []): string {
+  const lines: string[] = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$INSUNITS', '70', '6', '0', 'ENDSEC',
+    '0', 'SECTION', '2', 'ENTITIES'];
+  const line = (layer: string, ax: number, ay: number, bx: number, by: number) =>
+    lines.push('0', 'LINE', '8', layer, '10', String(ax), '20', String(ay), '30', '0', '11', String(bx), '21', String(by), '31', '0');
+  const walls = roomWallSegments(room);
+  for (let i = 0; i + 3 < walls.length; i += 4) line('SCIANY', walls[i], walls[i + 1], walls[i + 2], walls[i + 3]);
+  for (const o of openings) line(o.layer, ...o.segment);
+  lines.push('0', 'ENDSEC', '0', 'EOF');
+  return `${lines.join('\n')}\n`;
+}
+
+const metresText = (v: number) => String(round(v, 2)).replace('.', ',');
+
 /** Krótki opis wizualizacji do listy. */
 export function visualizationSummary(scene: VisualizationScene): string {
   const { seats, tables } = sceneSeats(scene);
   const stage = scene.items.find((i) => i.kind === 'stage');
   const parts = [`${scene.items.length} el.`];
+  if (scene.room) parts.push(`sala ${metresText(scene.room.length)} × ${metresText(scene.room.width)} × ${metresText(scene.room.height)} m`);
   if (stage) parts.push(`scena ${num(stage.params.width, 6)} × ${num(stage.params.depth, 4)} m`);
   if (tables) parts.push(`${tables} stołów, ${seats} miejsc`);
+  else if (seats) parts.push(`${seats} miejsc`);
   return parts.join(' · ');
 }

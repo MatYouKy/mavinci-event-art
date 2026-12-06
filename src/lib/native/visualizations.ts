@@ -9,16 +9,18 @@ import {
 } from '@/lib/CRM/equipment/visualProfile';
 import { LOCATION_PLAN_BUCKET, planNameKey } from '@/lib/CRM/locations/locationPlans';
 import {
-  VISUALIZATION_BUCKET, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
-  checkVisualizationScene, emptyScene, sceneEquipmentIds, visualizationFileName, visualizationSummary,
-  type SceneCatalogItem, type SceneKind, type VisualizationScene,
+  DEFAULT_ROOM, VISUALIZATION_BUCKET, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
+  DEFAULT_CEILING_M, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentIds, sceneOpenings,
+  visualizationFileName, visualizationSummary,
+  type LocationRoomSize, type SceneCatalogItem, type SceneKind, type SceneRoom, type VisualizationScene,
 } from '@/lib/CRM/visualizations/visualizationScene';
 
 /*
  * Wizualizacje (Strefa sprzedawcy; CRM `VisualizationsWorkspace`, Mac `Visualizations/`): lista, scena na rzucie obiektu,
  * katalog sprzętu, przeliczenie w wizualizatorze (cad-service `POST /v1/pakiet` → pliki w magazynie `visualizations`),
  * „Wyślij do magazynu” (folder „Wizualizacja” w plikach eventu) i link dla klienta. Tokenem pracownika — RLS jak w CRM
- * (migracja 20261212190000). Serwer: `/bridge/native/v1/visualizations`.
+ * (migracja 20261212190000). Serwer: `/bridge/native/v1/visualizations`. Bez rzutu obiektu scena ma salę z wymiarów
+ * (`scene.room` — z sal lokalizacji albo szacunkowa); przy przeliczeniu wizualizator dostaje rzut prostokąta tej sali.
  */
 
 type Row = Record<string, any>;
@@ -62,12 +64,15 @@ function sceneOf(row: Row): VisualizationScene {
 
 // MARK: Lista
 
-export async function listVisualizations(ctx: NativeContext) {
+/** Lista wizualizacji; `offerId` — tylko przypięte do tej oferty (karta „Wizualizacje” na stronie oferty). */
+export async function listVisualizations(ctx: NativeContext, offerId: string | null = null) {
   const r = await rights(ctx);
   if (!r.view) fail('Nie masz dostępu do wizualizacji.', 403);
-  const { data, error } = await ctx.supabase.from('visualizations')
+  let query = ctx.supabase.from('visualizations')
     .select('id,name,scene,revision,built_revision,build,share_token,updated_at,created_by,location_id,offer_id,event_id,locations:location_id(name),offers:offer_id(offer_number,title),events:event_id(name,event_date),employees:created_by(name,surname)')
     .order('updated_at', { ascending: false }).limit(500);
+  if (offerId) query = query.eq('offer_id', checkId(offerId, 'oferta'));
+  const { data, error } = await query;
   if (error) throw error;
   const rows = data || [];
   const thumbs = rows.map((row: Row) => row.build?.files?.widok_calosc || row.build?.files?.rzut_png).filter(Boolean) as string[];
@@ -94,20 +99,73 @@ export async function listVisualizations(ctx: NativeContext) {
 
 // MARK: Rzuty i powiązania
 
-/** Lokalizacje z rzutami obiektu (do wyboru przy tworzeniu wizualizacji). */
-export async function visualizationLocations(ctx: NativeContext) {
-  const { data, error } = await ctx.supabase.from('location_plans')
-    .select('id,name,location_id,report,sort_order,locations:location_id(name)').order('sort_order');
-  if (error) throw error;
-  type Entry = { id: string; name: string; plans: { id: string; name: string; parts: string[] }[] };
+const positive = (value: unknown) => {
+  const n = typeof value === 'number' ? value : Number(String(value ?? '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** Sale z karty lokalizacji (`locations.rooms`) z wymiarami z „Danych technicznych” sali. */
+function locationRooms(raw: unknown): LocationRoomSize[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((room: Row) => ({
+    id: String(room?.id ?? ''),
+    name: String(room?.name ?? '').trim().slice(0, 120),
+    length: positive(room?.technical?.length_m),
+    width: positive(room?.technical?.width_m),
+    height: positive(room?.technical?.height_m),
+  })).filter((room) => room.name);
+}
+
+/** Podpowiedź z oferty: nazwa (tytuł oferty / eventu), lokalizacja oferty albo eventu i sale eventu. */
+async function offerSuggestion(ctx: NativeContext, offerId: string) {
+  const { data, error } = await ctx.supabase.from('offers')
+    .select('id,title,offer_number,location_id,event_id,events:event_id(name,location_id,location_room_ids)').eq('id', offerId).maybeSingle();
+  if (error || !data) return null;
+  const row = data as Row;
+  const event = (row.events ?? null) as Row | null;
+  const locationId = (row.location_id ?? event?.location_id ?? null) as string | null;
+  const roomIds = event && event.location_id && event.location_id === locationId && Array.isArray(event.location_room_ids)
+    ? (event.location_room_ids as unknown[]).map(String) : [];
+  const name = String(row.title || event?.name || row.offer_number || '').trim().slice(0, 200);
+  return { name: name || null, locationId, roomIds, offer: { id: row.id as string, number: row.offer_number ?? null, title: row.title ?? null } };
+}
+
+/**
+ * Lokalizacje do nowej wizualizacji: wszystkie (z salami i ich wymiarami) i rzuty obiektu z częściami sal. `offerId` —
+ * podpowiedź z oferty (nazwa, lokalizacja, sale eventu).
+ */
+export async function visualizationLocations(ctx: NativeContext, offerId: string | null = null) {
+  const s = ctx.supabase;
+  const [locations, plans, suggestion] = await Promise.all([
+    s.from('locations').select('id,name,rooms').order('name').limit(2000),
+    s.from('location_plans').select('id,name,location_id,report,sort_order,locations:location_id(name)').order('sort_order'),
+    offerId ? offerSuggestion(ctx, checkId(offerId, 'oferta')) : Promise.resolve(null),
+  ]);
+  if (plans.error) throw plans.error;
+  if (locations.error) console.error('[visualizations] locations', locations.error);
+  type Entry = { id: string; name: string; rooms: LocationRoomSize[]; plans: { id: string; name: string; parts: string[] }[] };
   const byLocation = new Map<string, Entry>();
-  for (const row of (data || []) as Row[]) {
-    const entry: Entry = byLocation.get(row.location_id) ?? { id: row.location_id, name: row.locations?.name || 'Lokalizacja', plans: [] };
+  for (const row of (locations.data || []) as Row[]) {
+    byLocation.set(row.id, { id: row.id, name: String(row.name || 'Lokalizacja'), rooms: locationRooms(row.rooms), plans: [] });
+  }
+  for (const row of (plans.data || []) as Row[]) {
+    const entry: Entry = byLocation.get(row.location_id) ?? { id: row.location_id, name: row.locations?.name || 'Lokalizacja', rooms: [], plans: [] };
     const parts = Array.isArray(row.report?.czesci) ? row.report.czesci.map((p: Row) => String(p.nazwa || '')).filter(Boolean) : [];
     entry.plans.push({ id: row.id, name: row.name, parts });
     byLocation.set(row.location_id, entry);
   }
-  return { locations: Array.from(byLocation.values()).sort((a, b) => a.name.localeCompare(b.name, 'pl')) };
+  const list = Array.from(byLocation.values()).sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+  let suggested: { name: string | null; locationId: string | null; rooms: string[]; offer: { id: string; number: string | null; title: string | null } } | null = null;
+  if (suggestion) {
+    const location = suggestion.locationId ? byLocation.get(suggestion.locationId) : undefined;
+    suggested = {
+      name: suggestion.name,
+      locationId: location ? location.id : null,
+      rooms: location ? location.rooms.filter((room) => suggestion.roomIds.includes(room.id)).map((room) => room.name) : [],
+      offer: suggestion.offer,
+    };
+  }
+  return { locations: list, suggested };
 }
 
 /** Oferty i eventy do przypięcia (wyszukiwanie po numerze, tytule, nazwie). */
@@ -309,20 +367,46 @@ async function linkIds(ctx: NativeContext, body: Row) {
   return { offer_id: offerId, event_id: eventId, inquiry_id: inquiryId };
 }
 
+/**
+ * Nowa wizualizacja: z rzutem obiektu (`planId`, części sal) albo bez — wtedy lokalizacja (opcjonalnie) i sala z wymiarów
+ * (`room`: z sal lokalizacji albo szacunkowa; bez — domyślna 20 × 12 × 4 m). Ponowne „Utwórz” z tą samą nazwą w ciągu
+ * 20 s (podwójne kliknięcie, wolne łącze) zwraca już utworzoną wizualizację zamiast drugiej.
+ */
 export async function createVisualization(ctx: NativeContext, body: Row) {
   const r = await rights(ctx);
   if (!r.edit) fail('Nie masz uprawnień do tworzenia wizualizacji.', 403);
+  const name = cleanName(body.name);
   const planId = optionalId(body.planId, 'rzut');
   const plan = await checkPlan(ctx, planId, body.parts);
+  let locationId = plan.locationId;
+  let room: SceneRoom | null = null;
+  if (!planId) {
+    locationId = optionalId(body.locationId, 'lokalizacja');
+    if (locationId) {
+      const { data, error } = await ctx.supabase.from('locations').select('id').eq('id', locationId).maybeSingle();
+      if (error) throw error;
+      if (!data) fail('Nie znaleziono lokalizacji.');
+    }
+    const checked = checkSceneRoom(body.room ?? DEFAULT_ROOM);
+    if (checked.error) fail(checked.error);
+    room = checked.room;
+  }
   const links = await linkIds(ctx, body);
+  const since = new Date(Date.now() - 20_000).toISOString();
+  const { data: recent } = await ctx.supabase.from('visualizations').select('id')
+    .eq('created_by', ctx.employee.id).eq('name', name).gte('created_at', since).limit(1);
+  if (recent?.length) return { ok: true, id: (recent[0] as Row).id as string, existing: true };
   const { data, error } = await ctx.supabase.from('visualizations').insert({
-    name: cleanName(body.name), plan_id: planId, location_id: plan.locationId, parts: plan.parts, scene: emptyScene(), ...links,
+    name, plan_id: planId, location_id: locationId, parts: plan.parts, scene: emptyScene(room), ...links,
   }).select('id').single();
   if (error) fail(error.message || 'Nie udało się utworzyć wizualizacji.');
-  return { ok: true, id: (data as Row).id as string };
+  return { ok: true, id: (data as Row).id as string, existing: false };
 }
 
-/** Zmiana nazwy, rzutu, części sal, powiązań albo sceny. Scena tylko z aktualną wersją (`revision`) — inaczej konflikt. */
+/**
+ * Zmiana nazwy, rzutu, części sal, powiązań, sceny albo całej sali (`venue`: rzut i części albo lokalizacja i sala
+ * z wymiarów / kształtu — elementy przesuwa klient). Scena i sala tylko z aktualną wersją (`revision`) — inaczej konflikt.
+ */
 export async function updateVisualization(ctx: NativeContext, body: Row) {
   const id = checkId(body.id);
   const row = await readRow(ctx, id);
@@ -338,10 +422,35 @@ export async function updateVisualization(ctx: NativeContext, body: Row) {
       offerId: body.offerId !== undefined ? body.offerId : row.offer_id, eventId: body.eventId !== undefined ? body.eventId : row.event_id,
     }));
   }
-  if (body.scene !== undefined) {
+  if (body.venue !== undefined) {
+    // Zmiana sali: rzut obiektu z częściami albo lokalizacja (opcjonalnie) i sala z wymiarów / kształtu.
+    const venue = (body.venue && typeof body.venue === 'object' ? body.venue : {}) as Row;
+    const planId = optionalId(venue.planId, 'rzut');
+    const plan = await checkPlan(ctx, planId, venue.parts);
+    let locationId = plan.locationId;
+    let room: VisualizationScene['room'] = null;
+    if (!planId) {
+      locationId = optionalId(venue.locationId, 'lokalizacja');
+      if (locationId) {
+        const { data, error } = await ctx.supabase.from('locations').select('id').eq('id', locationId).maybeSingle();
+        if (error) throw error;
+        if (!data) fail('Nie znaleziono lokalizacji.');
+      }
+      const checked = checkSceneRoom(venue.room ?? DEFAULT_ROOM);
+      if (checked.error) fail(checked.error);
+      room = checked.room;
+    }
+    Object.assign(patch, { plan_id: planId, location_id: locationId, parts: plan.parts });
+    const base = body.scene !== undefined ? body.scene : sceneOf(row);
+    const check = checkVisualizationScene(base);
+    if (!check.scene) fail(check.error);
+    patch.scene = { ...check.scene!, room };
+  } else if (body.scene !== undefined) {
     const check = checkVisualizationScene(body.scene);
     if (!check.scene) fail(check.error);
-    patch.scene = check.scene;
+    // Z rzutem obiektu sala to rzut — wymiary sali (`room`) tylko bez rzutu.
+    const planAfter = 'plan_id' in patch ? patch.plan_id : row.plan_id;
+    patch.scene = planAfter ? { ...check.scene!, room: null } : check.scene;
   }
   if (!Object.keys(patch).length) return { ok: true, revision: row.revision };
   let query = ctx.supabase.from('visualizations').update(patch).eq('id', id);
@@ -419,17 +528,29 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
     }
   }
   let parts: string[] = [];
+  let room: SceneRoom | null = null;
+  let ceiling = DEFAULT_CEILING_M;
   if (row.plan_id) {
-    const { data: plan, error } = await ctx.supabase.from('location_plans').select('dxf_path,source_path,source_name').eq('id', row.plan_id).maybeSingle();
+    const { data: plan, error } = await ctx.supabase.from('location_plans').select('dxf_path,source_path,source_name,report').eq('id', row.plan_id).maybeSingle();
     if (error) throw error;
     const path = plan?.dxf_path || (String(plan?.source_name || '').toLowerCase().endsWith('.dxf') ? plan?.source_path : null);
     if (path) {
       files.push({ name: 'rzut.dxf', data: await download(ctx, LOCATION_PLAN_BUCKET, path) });
       parts = row.parts || [];
     }
+    // Wysokość słupów z edytora: najniższa z wybranych części rzutu (jak sufit w edytorze).
+    const heights = (Array.isArray(plan?.report?.czesci) ? plan!.report.czesci : [])
+      .filter((part: Row) => !parts.length || parts.includes(String(part.nazwa || '')))
+      .map((part: Row) => Number(part.wysokosc_m)).filter((h: number) => Number.isFinite(h) && h > 0);
+    if (heights.length) ceiling = Math.min(...heights);
+  } else if (scene.room) {
+    // Sala z wymiarów albo kształtu: rzut sali z oknami i drzwiami z edytora (ściany, podłoga, sala w MAPP 3D).
+    room = scene.room;
+    ceiling = room.height;
+    files.push({ name: 'rzut.dxf', data: Buffer.from(roomPlanDxf(room, sceneOpenings(scene)), 'utf8') });
   }
   const entries = Object.fromEntries(Object.values(catalog).map((item) => [item.equipmentId, item.catalog]));
-  const cad = cadScene(row.name, scene, entries, { parts }, modelPaths);
+  const cad = cadScene(row.name, scene, entries, { parts, room, ceiling }, modelPaths);
   files.unshift({ name: 'scena.json', data: Buffer.from(JSON.stringify(cad.scene), 'utf8') });
   let job;
   try {

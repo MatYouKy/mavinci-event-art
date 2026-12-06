@@ -1,0 +1,609 @@
+/*
+ * Lekki renderer WebGL2 edytora wizualizacji (CRM, `VisualizationCanvas`): prostopadłościany i walce elementów sceny
+ * (instancje — jedno wywołanie rysowania na rodzaj bryły), sala (ściany, ściany przesuwne, podłoga części sal, linie rzutu,
+ * siatka 1 m) i wybór elementu promieniem z kamery. Bez zewnętrznych bibliotek 3D (projekt nie ma three.js); Mac rysuje
+ * to samo w SceneKit (`VisualizationCanvasView.swift`).
+ *
+ * Układ GL: x = X rzutu, y = wysokość (Z rzutu), z = −Y rzutu. Macierze kolumnowo (jak w WebGL).
+ */
+
+import { sceneItemSolids, triangulatePolygon, type SceneSolid } from '@/lib/CRM/visualizations/visualizationSolids';
+import {
+  roomBounds, roomPolygon, roomWallSegments, type SceneCatalogEntry, type SceneItem, type SceneRoom,
+} from '@/lib/CRM/visualizations/visualizationScene';
+
+export type Vec3 = [number, number, number];
+export type Mat4 = Float32Array;
+
+export const toGl = (x: number, y: number, z: number): Vec3 => [x, z, -y];
+export const fromGl = (v: Vec3): Vec3 => [v[0], -v[2], v[1]];
+
+// MARK: Macierze
+
+export function multiply(a: Mat4, b: Mat4): Mat4 {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+  }
+  return out;
+}
+
+export function perspective(fovy: number, aspect: number, near: number, far: number): Mat4 {
+  const out = new Float32Array(16);
+  const f = 1 / Math.tan(fovy / 2);
+  const nf = 1 / (near - far);
+  out[0] = f / aspect;
+  out[5] = f;
+  out[10] = (far + near) * nf;
+  out[11] = -1;
+  out[14] = 2 * far * near * nf;
+  return out;
+}
+
+export function ortho(left: number, right: number, bottom: number, top: number, near: number, far: number): Mat4 {
+  const out = new Float32Array(16);
+  const lr = 1 / (left - right);
+  const bt = 1 / (bottom - top);
+  const nf = 1 / (near - far);
+  out[0] = -2 * lr;
+  out[5] = -2 * bt;
+  out[10] = 2 * nf;
+  out[12] = (left + right) * lr;
+  out[13] = (top + bottom) * bt;
+  out[14] = (far + near) * nf;
+  out[15] = 1;
+  return out;
+}
+
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const normalize = (a: Vec3): Vec3 => {
+  const l = Math.hypot(a[0], a[1], a[2]);
+  return l > 1e-12 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0];
+};
+
+export function lookAt(eye: Vec3, center: Vec3, up: Vec3): Mat4 {
+  const z = normalize(sub(eye, center));
+  const x = normalize(cross(up, z));
+  const y = normalize(cross(z, x));
+  const out = new Float32Array(16);
+  out.set([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]);
+  return out;
+}
+
+export function invert(a: Mat4): Mat4 | null {
+  const [a00, a01, a02, a03, a10, a11, a12, a13, a20, a21, a22, a23, a30, a31, a32, a33] = Array.from(a);
+  const b00 = a00 * a11 - a01 * a10;
+  const b01 = a00 * a12 - a02 * a10;
+  const b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11;
+  const b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30;
+  const b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31;
+  const b10 = a21 * a33 - a23 * a31;
+  const b11 = a22 * a33 - a23 * a32;
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (!det) return null;
+  det = 1 / det;
+  const out = new Float32Array(16);
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+/** Punkt × macierz z dzieleniem przez w. */
+export function project(m: Mat4, p: Vec3): [number, number, number, number] {
+  const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
+  const y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+  const z = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];
+  const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+  return [x / w, y / w, z / w, w];
+}
+
+// MARK: Bryły
+
+/** Macierz bryły: przesunięcie · obrót wokół pionu (kierunek) · pochylenie przodu · skala (przód, wysokość, bok). */
+export function solidMatrix(s: SceneSolid): Mat4 {
+  const [cx, cy, cz] = toGl(s.center[0], s.center[1], s.center[2]);
+  const t = (s.yaw * Math.PI) / 180;
+  const f = (-s.pitch * Math.PI) / 180;
+  const ct = Math.cos(t);
+  const st = Math.sin(t);
+  const cf = Math.cos(f);
+  const sf = Math.sin(f);
+  const [fx, lat, up] = s.size;
+  const out = new Float32Array(16);
+  out.set([
+    cf * ct * fx, sf * fx, -cf * st * fx, 0,
+    -sf * ct * up, cf * up, sf * st * up, 0,
+    st * lat, 0, ct * lat, 0,
+    cx, cy, cz, 1,
+  ]);
+  return out;
+}
+
+/** Przecięcie promienia z bryłą (jednostkowy sześcian w układzie bryły; walec jak sześcian). Odległość albo `null`. */
+export function raySolid(origin: Vec3, dir: Vec3, s: SceneSolid): number | null {
+  const [cx, cy, cz] = toGl(s.center[0], s.center[1], s.center[2]);
+  const t = (-s.yaw * Math.PI) / 180;
+  const f = (s.pitch * Math.PI) / 180;
+  const local = (v: Vec3, point: boolean): Vec3 => {
+    const x0 = point ? v[0] - cx : v[0];
+    const y0 = point ? v[1] - cy : v[1];
+    const z0 = point ? v[2] - cz : v[2];
+    // Obrót wokół pionu o −kierunek, potem pochylenie z powrotem.
+    const x1 = x0 * Math.cos(t) + z0 * Math.sin(t);
+    const z1 = -x0 * Math.sin(t) + z0 * Math.cos(t);
+    const x2 = x1 * Math.cos(f) - y0 * Math.sin(f);
+    const y2 = x1 * Math.sin(f) + y0 * Math.cos(f);
+    return [x2 / s.size[0], y2 / s.size[2], z1 / s.size[1]];
+  };
+  const o = local(origin, true);
+  const d = local(dir, false);
+  let tmin = -Infinity;
+  let tmax = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-12) {
+      if (o[i] < -0.5 || o[i] > 0.5) return null;
+      continue;
+    }
+    const t1 = (-0.5 - o[i]) / d[i];
+    const t2 = (0.5 - o[i]) / d[i];
+    tmin = Math.max(tmin, Math.min(t1, t2));
+    tmax = Math.min(tmax, Math.max(t1, t2));
+  }
+  if (tmax < Math.max(0, tmin)) return null;
+  return tmin >= 0 ? tmin : tmax;
+}
+
+/** Element pod kursorem: najbliższy z trafionych (promień w układzie GL). */
+export function pickItem(
+  origin: Vec3, dir: Vec3, items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null, ceiling?: number,
+): { id: string; distance: number; point: Vec3 } | null {
+  let best: { id: string; distance: number; point: Vec3 } | null = null;
+  for (const item of items) {
+    for (const solid of sceneItemSolids(item, entryOf(item), ceiling)) {
+      const t = raySolid(origin, dir, solid);
+      if (t !== null && (!best || t < best.distance)) {
+        best = { id: item.id, distance: t, point: [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t] };
+      }
+    }
+  }
+  return best;
+}
+
+// MARK: Sala
+
+export interface VenueInput {
+  /** Linie rzutu (płaskie listy x1, y1, x2, y2). */
+  lines: { zakres: [number, number, number, number]; linie: { sciany: number[]; podzialy: number[]; drzwi: number[]; inne: number[] } } | null;
+  parts: { name: string; outline: [number, number][] }[];
+  chosen: string[];
+  room: SceneRoom | null | undefined;
+  ceiling: number;
+}
+
+export interface VenueMeshes {
+  walls: Float32Array;
+  partitions: Float32Array;
+  floor: Float32Array;
+  floorOther: Float32Array;
+  lines: { color: [number, number, number, number]; data: Float32Array }[];
+  bounds: [number, number, number, number] | null;
+}
+
+const MAX_GRID_LINES = 400;
+
+function hex(color: string, alpha = 1): [number, number, number, number] {
+  const v = color.replace('#', '');
+  return [parseInt(v.slice(0, 2), 16) / 255, parseInt(v.slice(2, 4), 16) / 255, parseInt(v.slice(4, 6), 16) / 255, alpha];
+}
+
+/** Ściany z odcinków rzutu: pionowe prostokąty od podłogi do sufitu (pozycja + normalna, 6 wierzchołków na odcinek). */
+function extrude(flat: number[], height: number): Float32Array {
+  const count = Math.floor(flat.length / 4);
+  const out = new Float32Array(count * 36);
+  let o = 0;
+  for (let i = 0; i < count; i++) {
+    const [x1, y1, x2, y2] = [flat[i * 4], flat[i * 4 + 1], flat[i * 4 + 2], flat[i * 4 + 3]];
+    const n = normalize(toGl(-(y2 - y1), x2 - x1, 0));
+    const a = toGl(x1, y1, 0);
+    const b = toGl(x2, y2, 0);
+    const c = toGl(x2, y2, height);
+    const d = toGl(x1, y1, height);
+    for (const p of [a, b, c, a, c, d]) {
+      out.set([p[0], p[1], p[2], n[0], n[1], n[2]], o);
+      o += 6;
+    }
+  }
+  return out;
+}
+
+function floorOf(polys: [number, number][][]): Float32Array {
+  const data: number[] = [];
+  for (const poly of polys) {
+    const idx = triangulatePolygon(poly);
+    for (const i of idx) {
+      const p = toGl(poly[i][0], poly[i][1], 0);
+      data.push(p[0], p[1], p[2], 0, 1, 0);
+    }
+  }
+  return new Float32Array(data);
+}
+
+function lineData(flat: number[], z: number): Float32Array {
+  const count = Math.floor(flat.length / 4);
+  const out = new Float32Array(count * 6);
+  for (let i = 0; i < count; i++) {
+    const a = toGl(flat[i * 4], flat[i * 4 + 1], z);
+    const b = toGl(flat[i * 4 + 2], flat[i * 4 + 3], z);
+    out.set([a[0], a[1], a[2], b[0], b[1], b[2]], i * 6);
+  }
+  return out;
+}
+
+/** Sala w 3D: z rzutu obiektu (linie i części sal) albo z wymiarów sali (`room`); siatka 1 m na podłodze. */
+export function venueMeshes(v: VenueInput): VenueMeshes {
+  let walls: number[] = [];
+  let partitions: number[] = [];
+  const doors = v.lines?.linie.drzwi ?? [];
+  const other = v.lines?.linie.inne ?? [];
+  let bounds: [number, number, number, number] | null = null;
+  const chosenPolys: [number, number][][] = [];
+  const otherPolys: [number, number][][] = [];
+  if (v.lines || v.parts.length) {
+    walls = v.lines?.linie.sciany ?? [];
+    partitions = v.lines?.linie.podzialy ?? [];
+    for (const part of v.parts) {
+      if (part.outline.length < 3) continue;
+      (v.chosen.length === 0 || v.chosen.includes(part.name) ? chosenPolys : otherPolys).push(part.outline);
+    }
+    if (v.lines) bounds = v.lines.zakres;
+    else {
+      const pts = v.parts.flatMap((p) => p.outline);
+      if (pts.length) {
+        const xs = pts.map((p) => p[0]);
+        const ys = pts.map((p) => p[1]);
+        bounds = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      }
+    }
+    if (!chosenPolys.length && !otherPolys.length && bounds) {
+      const [x0, y0, x1, y1] = bounds;
+      chosenPolys.push([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+    }
+  } else if (v.room) {
+    bounds = roomBounds(v.room);
+    walls = roomWallSegments(v.room);
+    chosenPolys.push(roomPolygon(v.room));
+  }
+  const lines: VenueMeshes['lines'] = [];
+  if (bounds) {
+    const [x0, y0, x1, y1] = bounds;
+    const extent = Math.max(x1 - x0, y1 - y0);
+    const step = extent / 1 > MAX_GRID_LINES / 2 ? Math.ceil(extent / (MAX_GRID_LINES / 2)) : 1;
+    const grid: number[] = [];
+    for (let x = Math.ceil(x0 / step) * step; x <= x1 + 1e-9; x += step) grid.push(x, y0, x, y1);
+    for (let y = Math.ceil(y0 / step) * step; y <= y1 + 1e-9; y += step) grid.push(x0, y, x1, y);
+    lines.push({ color: hex('#cfcbbf', 0.8), data: lineData(grid, 0.003) });
+  }
+  lines.push({ color: hex('#b8b5aa'), data: lineData(other, 0.006) });
+  lines.push({ color: hex('#2a9d8f'), data: lineData(doors, 0.008) });
+  lines.push({ color: hex('#e07a1f'), data: lineData(partitions, 0.01) });
+  lines.push({ color: hex('#1f2330'), data: lineData(walls, 0.012) });
+  return {
+    walls: extrude(walls, v.ceiling),
+    partitions: extrude(partitions, v.ceiling),
+    floor: floorOf(chosenPolys),
+    floorOther: floorOf(otherPolys),
+    lines,
+    bounds,
+  };
+}
+
+// MARK: Renderer
+
+const LIT_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec4 aM0;
+layout(location=3) in vec4 aM1;
+layout(location=4) in vec4 aM2;
+layout(location=5) in vec4 aM3;
+layout(location=6) in vec4 aColor;
+uniform mat4 uViewProj;
+out vec3 vNormal;
+out vec4 vColor;
+void main() {
+  mat4 m = mat4(aM0, aM1, aM2, aM3);
+  gl_Position = uViewProj * (m * vec4(aPos, 1.0));
+  vNormal = mat3(m) * aNormal;
+  vColor = aColor;
+}`;
+
+const LIT_FS = `#version 300 es
+precision highp float;
+in vec3 vNormal;
+in vec4 vColor;
+uniform vec3 uLight;
+out vec4 outColor;
+void main() {
+  vec3 n = normalize(vNormal);
+  float d = abs(dot(n, uLight));
+  outColor = vec4(vColor.rgb * (0.58 + 0.42 * d), vColor.a);
+}`;
+
+const LINE_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uViewProj;
+void main() { gl_Position = uViewProj * vec4(aPos, 1.0); }`;
+
+const LINE_FS = `#version 300 es
+precision highp float;
+uniform vec4 uColor;
+out vec4 outColor;
+void main() { outColor = uColor; }`;
+
+/** Sześcian jednostkowy (−0,5…0,5): pozycja + normalna, 36 wierzchołków. */
+function unitBox(): Float32Array {
+  const faces: [Vec3, Vec3, Vec3][] = [
+    [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    [[0, 1, 0], [1, 0, 0], [0, 0, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+    [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [1, 0, 0], [0, 1, 0]],
+  ];
+  const out: number[] = [];
+  for (const [n, u, w] of faces) {
+    const corner = (a: number, b: number): Vec3 => [
+      n[0] * 0.5 + u[0] * a + w[0] * b, n[1] * 0.5 + u[1] * a + w[1] * b, n[2] * 0.5 + u[2] * a + w[2] * b,
+    ];
+    const q = [corner(-0.5, -0.5), corner(0.5, -0.5), corner(0.5, 0.5), corner(-0.5, 0.5)];
+    for (const k of [0, 1, 2, 0, 2, 3]) out.push(...q[k], ...n);
+  }
+  return new Float32Array(out);
+}
+
+/** Walec jednostkowy (średnica 1, wysokość 1, oś pionowa): pozycja + normalna. */
+function unitCylinder(segments = 28): Float32Array {
+  const out: number[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a0 = (i / segments) * Math.PI * 2;
+    const a1 = ((i + 1) / segments) * Math.PI * 2;
+    const p0: Vec3 = [Math.cos(a0) * 0.5, 0, Math.sin(a0) * 0.5];
+    const p1: Vec3 = [Math.cos(a1) * 0.5, 0, Math.sin(a1) * 0.5];
+    const n0: Vec3 = [Math.cos(a0), 0, Math.sin(a0)];
+    const n1: Vec3 = [Math.cos(a1), 0, Math.sin(a1)];
+    const v = (p: Vec3, y: number): Vec3 => [p[0], y, p[2]];
+    out.push(...v(p0, -0.5), ...n0, ...v(p1, -0.5), ...n1, ...v(p1, 0.5), ...n1);
+    out.push(...v(p0, -0.5), ...n0, ...v(p1, 0.5), ...n1, ...v(p0, 0.5), ...n0);
+    out.push(0, 0.5, 0, 0, 1, 0, ...v(p0, 0.5), 0, 1, 0, ...v(p1, 0.5), 0, 1, 0);
+    out.push(0, -0.5, 0, 0, -1, 0, ...v(p1, -0.5), 0, -1, 0, ...v(p0, -0.5), 0, -1, 0);
+  }
+  return new Float32Array(out);
+}
+
+interface Batch { vao: WebGLVertexArrayObject; instances: WebGLBuffer; count: number; vertices: number }
+type BatchKey = 'box' | 'cylinder' | 'boxClear' | 'cylinderClear';
+interface Static { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; vertices: number }
+
+export interface RenderSolid { solid: SceneSolid; selected: boolean }
+
+const SELECT = hex('#d3bb73');
+
+export class SceneRenderer {
+  private gl: WebGL2RenderingContext;
+  private lit: WebGLProgram;
+  private flat: WebGLProgram;
+  private batches: Record<BatchKey, Batch>;
+  private statics: { walls: Static; partitions: Static; floor: Static; floorOther: Static };
+  private lines: { color: [number, number, number, number]; data: Static }[] = [];
+  private uLitViewProj: WebGLUniformLocation | null;
+  private uLight: WebGLUniformLocation | null;
+  private uLineViewProj: WebGLUniformLocation | null;
+  private uLineColor: WebGLUniformLocation | null;
+  showWalls = true;
+
+  constructor(canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: false });
+    if (!gl) throw new Error('Przeglądarka nie obsługuje WebGL2 — edytor 3D nie zadziała.');
+    this.gl = gl;
+    this.lit = this.program(LIT_VS, LIT_FS);
+    this.flat = this.program(LINE_VS, LINE_FS);
+    this.uLitViewProj = gl.getUniformLocation(this.lit, 'uViewProj');
+    this.uLight = gl.getUniformLocation(this.lit, 'uLight');
+    this.uLineViewProj = gl.getUniformLocation(this.flat, 'uViewProj');
+    this.uLineColor = gl.getUniformLocation(this.flat, 'uColor');
+    const box = unitBox();
+    const cylinder = unitCylinder();
+    this.batches = {
+      box: this.batch(box), cylinder: this.batch(cylinder), boxClear: this.batch(box), cylinderClear: this.batch(cylinder),
+    };
+    this.statics = { walls: this.staticMesh(), partitions: this.staticMesh(), floor: this.staticMesh(), floorOther: this.staticMesh() };
+  }
+
+  private program(vs: string, fs: string): WebGLProgram {
+    const gl = this.gl;
+    const compile = (type: number, source: string) => {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) || 'Błąd shadera');
+      return shader;
+    };
+    const program = gl.createProgram()!;
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'Błąd programu');
+    return program;
+  }
+
+  private batch(mesh: Float32Array): Batch {
+    const gl = this.gl;
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    const vertices = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    const instances = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+    for (let i = 0; i < 5; i++) {
+      gl.enableVertexAttribArray(2 + i);
+      gl.vertexAttribPointer(2 + i, 4, gl.FLOAT, false, 80, i * 16);
+      gl.vertexAttribDivisor(2 + i, 1);
+    }
+    gl.bindVertexArray(null);
+    return { vao, instances, count: 0, vertices: mesh.length / 6 };
+  }
+
+  private staticMesh(stride = 24): Static {
+    const gl = this.gl;
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    const buffer = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+    if (stride === 24) {
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+    }
+    gl.bindVertexArray(null);
+    return { vao, buffer, vertices: 0 };
+  }
+
+  private upload(target: Static, data: Float32Array, stride: number) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    target.vertices = data.length / (stride / 4);
+  }
+
+  setVenue(meshes: VenueMeshes) {
+    this.upload(this.statics.walls, meshes.walls, 24);
+    this.upload(this.statics.partitions, meshes.partitions, 24);
+    this.upload(this.statics.floor, meshes.floor, 24);
+    this.upload(this.statics.floorOther, meshes.floorOther, 24);
+    const gl = this.gl;
+    for (const line of this.lines) {
+      gl.deleteBuffer(line.data.buffer);
+      gl.deleteVertexArray(line.data.vao);
+    }
+    this.lines = meshes.lines.filter((l) => l.data.length).map((l) => {
+      const mesh = this.staticMesh(12);
+      this.upload(mesh, l.data, 12);
+      return { color: l.color, data: mesh };
+    });
+  }
+
+  setSolids(solids: RenderSolid[]) {
+    const groups: Record<BatchKey, number[]> = { box: [], cylinder: [], boxClear: [], cylinderClear: [] };
+    for (const { solid, selected } of solids) {
+      let color = hex(solid.color, solid.opacity);
+      if (selected) color = [color[0] * 0.45 + SELECT[0] * 0.55, color[1] * 0.45 + SELECT[1] * 0.55, color[2] * 0.45 + SELECT[2] * 0.55, color[3]];
+      const key = `${solid.shape === 'cylinder' ? 'cylinder' : 'box'}${color[3] < 1 ? 'Clear' : ''}` as BatchKey;
+      groups[key].push(...solidMatrix(solid), ...color);
+    }
+    const gl = this.gl;
+    for (const key of Object.keys(groups) as BatchKey[]) {
+      const batch = this.batches[key];
+      gl.bindBuffer(gl.ARRAY_BUFFER, batch.instances);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(groups[key]), gl.DYNAMIC_DRAW);
+      batch.count = groups[key].length / 20;
+    }
+  }
+
+  private drawStatic(mesh: Static, color: [number, number, number, number]) {
+    if (!mesh.vertices) return;
+    const gl = this.gl;
+    gl.bindVertexArray(mesh.vao);
+    // Bez bufora instancji: macierz jednostkowa i kolor jako stałe atrybuty.
+    gl.vertexAttrib4f(2, 1, 0, 0, 0);
+    gl.vertexAttrib4f(3, 0, 1, 0, 0);
+    gl.vertexAttrib4f(4, 0, 0, 1, 0);
+    gl.vertexAttrib4f(5, 0, 0, 0, 1);
+    gl.vertexAttrib4f(6, color[0], color[1], color[2], color[3]);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.vertices);
+  }
+
+  render(viewProj: Mat4, width: number, height: number) {
+    const gl = this.gl;
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0.957, 0.953, 0.933, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1, 1);
+
+    gl.useProgram(this.lit);
+    gl.uniformMatrix4fv(this.uLitViewProj, false, viewProj);
+    const light = normalize([0.35, 0.85, 0.4]);
+    gl.uniform3f(this.uLight, light[0], light[1], light[2]);
+    this.drawStatic(this.statics.floor, [1, 1, 1, 1]);
+    this.drawStatic(this.statics.floorOther, hex('#dedcd3'));
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    for (const key of ['box', 'cylinder'] as const) {
+      const b = this.batches[key];
+      if (!b.count) continue;
+      gl.bindVertexArray(b.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, b.vertices, b.count);
+    }
+
+    gl.useProgram(this.flat);
+    gl.uniformMatrix4fv(this.uLineViewProj, false, viewProj);
+    for (const line of this.lines) {
+      gl.uniform4f(this.uLineColor, line.color[0], line.color[1], line.color[2], line.color[3]);
+      gl.bindVertexArray(line.data.vao);
+      gl.drawArrays(gl.LINES, 0, line.data.vertices);
+    }
+
+    // Przezroczyste: parkiet, ściany sali, ściany przesuwne — bez zapisu głębi.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.useProgram(this.lit);
+    for (const key of ['boxClear', 'cylinderClear'] as const) {
+      const b = this.batches[key];
+      if (!b.count) continue;
+      gl.bindVertexArray(b.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, b.vertices, b.count);
+    }
+    if (this.showWalls) {
+      this.drawStatic(this.statics.walls, [0.62, 0.64, 0.7, 0.28]);
+      this.drawStatic(this.statics.partitions, [0.88, 0.48, 0.12, 0.18]);
+    }
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+  }
+
+  dispose() {
+    const ext = this.gl.getExtension('WEBGL_lose_context');
+    ext?.loseContext();
+  }
+}

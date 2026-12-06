@@ -3021,3 +3021,19 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Wspólny moduł** (`visualProfile.ts` = `equipmentVisualProfile.ts`) — zdjęcia na liście plików „Model 3D”, podpowiedź i opis „Bryła” w faktach modelu.
 - **CRM i Mac** — „Model 3D” na karcie sprzętu przyjmuje zdjęcie przodu (`VisualModelSection.tsx` przez wspólny moduł, `EquipmentVisualModelSection.swift`).
 - **Telefon** — wspólny moduł skopiowany; model 3D na telefonie — później.
+
+### Wizualizacje: edytor 3D, sala bez rzutu, wizualizacja z oferty (u381)
+
+- **Wspólny moduł** `visualizationScene.ts`: sala z wymiarów w scenie (`room`, `checkSceneRoom`, `roomFromLocationRooms`, `sceneCeiling`, `roomPlanDxf`), opis z wymiarami sali; nowy `visualizationSolids.ts` — bryły elementów do 3D i podział podłogi na trójkąty (Mac: `SceneGeometry.solids`).
+- **Serwer CRM** — `op=locations`: wszystkie lokalizacje z salami i ich wymiarami, rzuty i podpowiedź z oferty (`offerId`); `op=list&offerId=…`; tworzenie z lokalizacją bez rzutu i salą z wymiarów, bez dubli (ta sama nazwa tego samego pracownika w ciągu 20 s); przeliczenie sali bez rzutu z rzutem prostokąta (`roomPlanDxf`).
+- **CRM** — edytor w 3D (`VisualizationCanvas` + `sceneGl.ts`, WebGL2): widoki 3D / Z góry / Przód / Bok, przesuwanie, obracanie, wysokość; panel sali z wymiarami; `VisualizationCreateDialog` (nazwa, lokalizacja, rzut i sale albo wymiary); karta „Wizualizacje” na stronie oferty (`OfferVisualizationsPanel`); wyśrodkowany pusty stan listy.
+- **Mac** — edytor w SceneKit (`VisualizationCanvasView.swift`: `VisualizationSceneController`, `VisualizationSceneCoordinator`), arkusz `VisualizationCreateSheet.swift` z postępem w arkuszu, karta `OfferVisualizationsCard` w kolumnie bocznej oferty, `Workspace.showVisualization`, wyśrodkowany pusty stan.
+- **Telefon** — bez zmian w tym etapie (wizualizacje na telefonie i iPadzie — na końcu).
+
+### Wizualizacje: zmiana sali, kształt sali, paleta-drzewo, bufety, krzesła w rzędach (u382)
+
+- **Wspólny moduł** `visualizationScene.ts`: nowe rodzaje `buffet`, `seating`, `decor`, `column`, `window`, `door` (grupy palety `SCENE_GROUPS`, gotowe dekoracje `DECOR_PRESETS`), krzesła w rzędach (`seatingChairs`), sala z obrysem i łukami (`room.outline` / `room.arcs`, `roomPolygon`, `roomWallSegments`, `roomPreset`), rzut sali z oknami i drzwiami (`roomPlanDxf(room, openings)`), rozpisanie bufetów, krzeseł, dekoracji i słupów na bryły dla wizualizatora; `visualizationSolids.ts` — bryły nowych rodzajów, `surfaceTop` (stawianie na stołach), `snapToWall`. Mac: `SceneKind`, `SceneGroup`, `DecorPreset`, `SceneRoom` i `SceneGeometry` w `VisualizationModels.swift`.
+- **Serwer CRM** — `op=update` z `venue` (zmiana rzutu, części, lokalizacji i sali); „Przelicz” z wysokością sali i rzutem sali z kształtem, oknami i drzwiami.
+- **CRM** — `VisualizationPalette.tsx` (drzewo z szukaniem, przeciąganie na scenę), w edytorze „Zmień salę…” (`VisualizationCreateDialog` w trybie sali), kształty sali i edycja narożników na widoku, łuki ścian, okno „Rozstaw stoły” z kształtem stołów, pola nowych rodzajów.
+- **Mac** — `VisualizationPaletteView.swift` (to samo drzewo, `.draggable` na scenę), w `VisualizationCanvasView.swift` upuszczanie z palety, uchwyty narożników, stawianie na stołach i przyciąganie do ścian; w edytorze „Zmień salę…” (`VisualizationCreateSheet` z `venue`), kształty i łuki sali, arkusz stołów z kształtem, pola dekoracji, słupów i bufetów; `VisualizationsStore`: `choosePalette`, `addTables`, `setRoomShape`, `applyRoomPreset`, `changeVenue`.
+- **Telefon** — bez zmian w tym etapie (wizualizacje na telefonie i iPadzie — na końcu).

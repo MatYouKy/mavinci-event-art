@@ -1,16 +1,18 @@
 import SwiftUI
 
-// Edytor wizualizacji na Macu (jak `VisualizationEditor` w CRM): paleta elementów, rzut (`VisualizationCanvasView`),
-// właściwości zaznaczonego elementu albo sala, oferta / event i sprzęt w scenie; pliki z wizualizatora (widoki, pobieranie,
-// model 3D w Quick Look), „Wyślij do magazynu” i link dla klienta. Zapis automatyczny — `VisualizationsStore`.
+// Edytor wizualizacji na Macu (jak `VisualizationEditor` w CRM): paleta elementów, scena w 3D (`VisualizationCanvasView` —
+// widoki 3D, Z góry, Przód, Bok), właściwości zaznaczonego elementu albo sala (rzut z częściami albo wymiary sali), oferta /
+// event i sprzęt w scenie; pliki z wizualizatora (widoki, pobieranie, model 3D w Quick Look), „Wyślij do magazynu” i link
+// dla klienta. Zapis automatyczny — `VisualizationsStore`.
 
 struct VisualizationEditorView: View {
     @ObservedObject var store: VisualizationsStore
     @EnvironmentObject private var workspace: Workspace
-    @State private var viewport = CanvasViewport()
+    @StateObject private var scene = VisualizationSceneController()
     @State private var name = ""
     @State private var picker: (kind: SceneKind, replace: String?)?
     @State private var tablesOpen = false
+    @State private var venueOpen = false
     @State private var linkMode: VisualizationLinkMode?
     @State private var quickLook: URL?
 
@@ -21,8 +23,9 @@ struct VisualizationEditorView: View {
         VStack(alignment: .leading, spacing: 10) {
             toolbar
             HStack(alignment: .top, spacing: 10) {
-                palette.frame(width: 190)
-                VisualizationCanvasView(store: store, viewport: $viewport)
+                VisualizationPaletteView(store: store, center: { scene.center }, pickOther: { picker = (.prop, nil) }, openTables: { tablesOpen = true })
+                    .frame(width: 230)
+                VisualizationCanvasView(store: store, controller: scene)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 ScrollView { inspector.padding(.bottom, 12) }.frame(width: 320)
             }
@@ -34,15 +37,22 @@ struct VisualizationEditorView: View {
             if let picker {
                 VisualizationCatalogSheet(store: store, kind: picker.kind) { entry in
                     if let replace = picker.replace { store.replaceEquipment(replace, with: entry) }
-                    else { store.add(picker.kind, entry: entry, at: CGPoint(x: viewport.cx, y: viewport.cy)) }
+                    else { store.add(picker.kind, entry: entry, at: scene.center) }
                     self.picker = nil
                 }
             }
         }
         .sheet(isPresented: $tablesOpen) {
-            VisualizationTablesSheet { count, perRow, diameter, seats, gap in
-                store.addTables(count: count, perRow: perRow, diameter: diameter, seats: seats, gap: gap, at: CGPoint(x: viewport.cx, y: viewport.cy))
-            }
+            VisualizationTablesSheet { spec in store.addTables(spec, at: scene.center) }
+        }
+        .sheet(isPresented: $venueOpen) {
+            VisualizationCreateSheet(store: store, venue: VisualizationVenueChoice(planID: detail?.planId, parts: detail?.parts ?? [],
+                                                                                   locationID: detail?.locationId, room: plan == nil ? store.room : nil),
+                                     onVenue: { choice in
+                                         venueOpen = false
+                                         scene.shapeEdit = false
+                                         Task { await store.changeVenue(choice) }
+                                     }) { _ in venueOpen = false }
         }
         .sheet(item: $linkMode) { mode in
             VisualizationLinkSheet(store: store, mode: mode)
@@ -85,36 +95,6 @@ struct VisualizationEditorView: View {
         }
     }
 
-    // MARK: Paleta
-
-    private var palette: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Dodaj").font(.headline).padding(.bottom, 4)
-            ForEach(SceneKind.allCases) { kind in
-                Button {
-                    if kind.needsEquipment { picker = (kind, nil) } else { store.add(kind, entry: nil, at: CGPoint(x: viewport.cx, y: viewport.cy)) }
-                } label: {
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 2).fill(kind.color).frame(width: 12, height: 12)
-                        Text(kind.label)
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, 4)
-                .disabled(!store.canEdit)
-            }
-            Divider().padding(.vertical, 6)
-            Button { tablesOpen = true } label: { Label("Rozstaw stoły…", systemImage: "square.grid.3x3") }
-                .buttonStyle(.plain).disabled(!store.canEdit)
-            Spacer()
-        }
-        .padding(12)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.08)))
-    }
-
     // MARK: Prawy panel
 
     @ViewBuilder private var inspector: some View {
@@ -132,13 +112,89 @@ struct VisualizationEditorView: View {
     private var ceiling: Double? {
         let chosen = detail?.parts ?? []
         let heights = (plan?.parts ?? []).filter { chosen.isEmpty || chosen.contains($0.name) }.compactMap(\.heightM)
+        if plan == nil, let room = store.room { return room.height }
         return heights.min()
     }
+
+    /// Wymiary sali bez rzutu (długość × szerokość × wysokość) — zapis razem ze sceną.
+    @ViewBuilder private var roomEditor: some View {
+        if let room = store.room {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Sala bez rzutu obiektu" + (room.rooms.isEmpty ? (room.hasShape ? " — własny kształt" : " — wymiary szacunkowe") : " (\(room.rooms.joined(separator: ", ")))")
+                     + (room.hasShape ? ": obrys \(format(room.length)) × \(format(room.width)) m, wysokość (Z)." : ": długość (X) × szerokość (Y) × wysokość (Z)."))
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ForEach(Array(SceneRoom.limits.indices).filter { !room.hasShape || $0 == 2 }, id: \.self) { index in
+                        let limit = SceneRoom.limits[index]
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(limit.label) [m]").font(.caption2).foregroundStyle(.secondary)
+                            TextField(limit.label, value: Binding(get: { room[keyPath: limit.key] }, set: { value in
+                                var next = room
+                                next[keyPath: limit.key] = value
+                                store.setRoom(next)
+                            }), format: .number.precision(.fractionLength(0...2)))
+                            .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit)
+                        }
+                    }
+                }
+                if store.canEdit {
+                    Text("Kształt sali — gotowy na start, potem narożniki i łuki:").font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        ForEach(["rect", "l", "niche", "arc"], id: \.self) { kind in
+                            Button(kind == "rect" ? "Prostokąt" : kind == "l" ? "Litera L" : kind == "niche" ? "Z wnęką" : "Z łukiem") { store.applyRoomPreset(kind) }
+                        }
+                    }
+                    .controlSize(.small)
+                    Toggle(isOn: $scene.shapeEdit) { Label(scene.shapeEdit ? "Zakończ edycję kształtu" : "Edytuj narożniki na widoku", systemImage: "pencil.and.outline") }
+                        .toggleStyle(.button)
+                }
+                if room.hasShape {
+                    DisclosureGroup("Ściany i łuki (\(room.editable.outline.count))") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Łuk — strzałka w metrach: dodatnia wygina ścianę na zewnątrz, ujemna do środka sali.").font(.caption2).foregroundStyle(.secondary)
+                            ForEach(Array(room.editable.outline.indices), id: \.self) { i in
+                                arcRow(room, i)
+                            }
+                        }
+                    }
+                    .font(.caption)
+                }
+                if let locationID = detail?.locationId {
+                    Button { workspace.showLocation(locationID) } label: { Label("Dodaj rzut obiektu w lokalizacji", systemImage: "mappin.and.ellipse") }
+                        .buttonStyle(.link).font(.caption)
+                }
+            }
+        }
+    }
+
+    /// Ściana i z długością i łukiem (strzałka w metrach, najwyżej pół ściany).
+    private func arcRow(_ room: SceneRoom, _ i: Int) -> some View {
+        let (pts, arcs) = room.editable
+        let a = pts[i], b = pts[(i + 1) % pts.count]
+        let length = Double(hypot(b.x - a.x, b.y - a.y))
+        return HStack {
+            Text("Ściana \(i + 1) · \(format(length)) m").frame(maxWidth: .infinity, alignment: .leading)
+            TextField("Łuk", value: Binding(get: { arcs[i] }, set: { value in
+                var next = arcs
+                next[i] = max(-length / 2, min(length / 2, value))
+                store.setRoomShape(room.with(outline: pts, arcs: next), commit: true)
+            }), format: .number.precision(.fractionLength(0...2)))
+            .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 70).disabled(!store.canEdit)
+        }
+    }
+
+    private func format(_ value: Double) -> String { String(format: "%g", (value * 100).rounded() / 100).replacingOccurrences(of: ".", with: ",") }
 
     private var scenePanel: some View {
         LocationPanel(title: "Sala", symbol: "map") {
             VStack(alignment: .leading, spacing: 8) {
-                Text([detail?.locationName ?? "Bez lokalizacji", plan?.name].compactMap { $0 }.joined(separator: " · ")).font(.callout)
+                HStack {
+                    Text([detail?.locationName ?? "Bez lokalizacji", plan?.name].compactMap { $0 }.joined(separator: " · ")).font(.callout)
+                    Spacer()
+                    if store.canEdit {
+                        Button { venueOpen = true } label: { Label("Zmień salę…", systemImage: "arrow.left.arrow.right") }.controlSize(.small)
+                    }
+                }
                 if let plan, !plan.parts.isEmpty {
                     Text("Części sal w wizualizacji (sale łączone — ściany przesuwne między nimi otwarte):").font(.caption).foregroundStyle(.secondary)
                     ForEach(plan.parts, id: \.name) { part in
@@ -151,6 +207,8 @@ struct VisualizationEditorView: View {
                         }
                         .disabled(!store.canEdit)
                     }
+                } else if plan == nil, store.room != nil {
+                    roomEditor
                 } else if plan == nil {
                     Text("Bez rzutu obiektu — dodaj rzut w lokalizacji („Rzuty obiektu”), żeby ustawić scenę w sali.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -327,7 +385,7 @@ struct VisualizationItemPanel: View {
                     }
                     GridRow {
                         field("Kierunek [°]", value({ $0.rotation }, { $0.rotation = SceneGeometry.normalize($1) }))
-                        if ![SceneKind.stage, .table_round, .table_rect, .dance_floor, .lift].contains(item.kind) {
+                        if !SceneKind.lockedHeight.contains(item.kind) {
                             field(item.kind == .truss ? "Wysokość (środek) [m]" : "Wysokość podstawy [m]", value({ $0.z }, { $0.z = min(50, max(-5, $1)) }))
                         }
                     }
@@ -357,6 +415,34 @@ struct VisualizationItemPanel: View {
                         Text("Na podłodze (stos)").tag("ground"); Text("Na statywie").tag("stand"); Text("Podwieszony").tag("flown")
                     }
                     .disabled(!store.canEdit)
+                }
+                if item.kind == .decor || item.kind == .column {
+                    Picker("Kształt", selection: Binding(get: { item.params["shape"]?.string ?? "box" }, set: { v in store.update(item.id) { $0.params["shape"] = .text(v) } })) {
+                        Text("Prostopadłościan").tag("box"); Text("Walec").tag("cylinder")
+                    }
+                    .disabled(!store.canEdit)
+                }
+                if item.kind == .decor {
+                    ColorPicker("Kolor", selection: Binding(get: {
+                        Color(nsColor: item.params["color"]?.string.flatMap { NSColor(hex: $0) } ?? NSColor(item.kind.color))
+                    }, set: { color in
+                        let hex = NSColor(color).hexString
+                        if hex != item.params["color"]?.string { store.update(item.id) { $0.params["color"] = .text(hex) } }
+                    }), supportsOpacity: false)
+                    .disabled(!store.canEdit)
+                }
+                if item.kind == .buffet {
+                    Picker("Bemary", selection: Binding(get: { item.params["dish_shape"]?.string ?? "rect" }, set: { v in store.update(item.id) { $0.params["dish_shape"] = .text(v) } })) {
+                        Text("Prostokątne").tag("rect"); Text("Okrągłe").tag("round")
+                    }
+                    .disabled(!store.canEdit)
+                }
+                if item.kind == .seating {
+                    Text("\(Int(item.number("rows", 8).rounded()) * Int(item.number("seats", 12).rounded())) miejsc. Blok stoi przodem do sceny; łuk — rzędy na okręgu wokół punktu przed blokiem.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if item.kind.onWall {
+                    Text("Przy przesuwaniu przyciąga się do najbliższej ściany (z Option — bez przyciągania).").font(.caption).foregroundStyle(.secondary)
                 }
                 let top = SceneGeometry.top(item, entry?.catalog)
                 Text("Góra elementu: \(format(top)) m" + (ceiling.map { " · sufit \(format($0)) m" } ?? ""))
@@ -437,37 +523,51 @@ struct VisualizationCatalogSheet: View {
 }
 
 struct VisualizationTablesSheet: View {
-    let add: (Int, Int, Double, Int, Double) -> Void
+    let add: (VisualizationTableSpec) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var count = 10
-    @State private var perRow = 4
-    @State private var diameter = 1.8
-    @State private var seats = 10
-    @State private var gap = 0.8
+    @State private var spec = VisualizationTableSpec()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Rozstaw stoły okrągłe").font(.title3.weight(.light))
-            Form {
-                Stepper("Liczba stołów: \(count)", value: $count, in: 1...100)
-                Stepper("W rzędzie: \(perRow)", value: $perRow, in: 1...20)
-                TextField("Średnica [m]", value: $diameter, format: .number.precision(.fractionLength(1)))
-                Stepper("Miejsca przy stole: \(seats)", value: $seats, in: 0...16)
-                TextField("Przejście między krzesłami [m]", value: $gap, format: .number.precision(.fractionLength(1)))
+            Text("Rozstaw stoły").font(.title3.weight(.light))
+            Picker("Kształt", selection: $spec.shape) {
+                Text("Okrągłe").tag(VisualizationTableSpec.Shape.round)
+                Text("Prostokątne").tag(VisualizationTableSpec.Shape.rect)
             }
-            Text("Stoły pojawią się w środku widoku — potem przesuniesz je pojedynczo.").font(.caption).foregroundStyle(.secondary)
+            .pickerStyle(.segmented)
+            Form {
+                Stepper("Liczba stołów: \(spec.count)", value: $spec.count, in: 1...100)
+                Stepper("W rzędzie: \(spec.perRow)", value: $spec.perRow, in: 1...20)
+                if spec.shape == .round {
+                    TextField("Średnica [m]", value: $spec.diameter, format: .number.precision(.fractionLength(1)))
+                    Stepper("Miejsca przy stole: \(spec.seats)", value: $spec.seats, in: 0...16)
+                } else {
+                    TextField("Długość [m]", value: $spec.length, format: .number.precision(.fractionLength(1)))
+                    TextField("Szerokość [m]", value: $spec.width, format: .number.precision(.fractionLength(1)))
+                    Stepper("Miejsca z boku: \(spec.seatsPerSide)", value: $spec.seatsPerSide, in: 0...12)
+                    Stepper("Strony z krzesłami: \(spec.sides)", value: $spec.sides, in: 0...2)
+                }
+                TextField("Przejście między krzesłami [m]", value: $spec.gap, format: .number.precision(.fractionLength(1)))
+            }
+            Text("Stoły pojawią się w środku widoku — potem przesuniesz je pojedynczo. Krzesła w rzędach (konferencja, teatr) — „Krzesła w rzędach” w palecie.")
+                .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Anuluj", role: .cancel) { dismiss() }
                 Button("Dodaj stoły") {
-                    add(count, perRow, min(3, max(0.6, diameter)), seats, min(5, max(0.4, gap)))
+                    var clean = spec
+                    clean.diameter = min(3, max(0.6, spec.diameter))
+                    clean.length = min(6, max(0.6, spec.length))
+                    clean.width = min(2, max(0.5, spec.width))
+                    clean.gap = min(5, max(0.4, spec.gap))
+                    add(clean)
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 440)
     }
 }
 

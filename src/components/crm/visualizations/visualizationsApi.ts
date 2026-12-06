@@ -1,7 +1,7 @@
 'use client';
 
 import { supabase } from '@/lib/supabase/browser';
-import type { SceneCatalogItem, VisualizationScene } from '@/lib/CRM/visualizations/visualizationScene';
+import type { LocationRoomSize, SceneCatalogItem, VisualizationScene } from '@/lib/CRM/visualizations/visualizationScene';
 
 /* Wizualizacje w CRM — wywołania `/bridge/native/v1/visualizations` tokenem sesji (te same co Mac). */
 
@@ -103,7 +103,21 @@ export interface PlanLines {
   uciete: boolean;
 }
 
-export interface LocationWithPlans { id: string; name: string; plans: { id: string; name: string; parts: string[] }[] }
+export interface LocationWithPlans {
+  id: string;
+  name: string;
+  /** Sale z karty lokalizacji (wymiary z „Danych technicznych”). */
+  rooms: LocationRoomSize[];
+  /** Rzuty obiektu z częściami sal. */
+  plans: { id: string; name: string; parts: string[] }[];
+}
+/** Podpowiedź do nowej wizualizacji z oferty (`op=locations&offerId=…`). */
+export interface VisualizationSuggestion {
+  name: string | null;
+  locationId: string | null;
+  rooms: string[];
+  offer: { id: string; number: string | null; title: string | null };
+}
 export interface OfferLink { id: string; number: string | null; title: string | null; eventId: string | null }
 export interface EventLink { id: string; name: string; date: string | null }
 

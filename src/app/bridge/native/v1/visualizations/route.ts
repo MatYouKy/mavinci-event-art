@@ -10,10 +10,11 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /*
- * Wizualizacje (Strefa sprzedawcy; CRM i Mac). GET: `op=list` (domyślnie), `op=get&id=…`, `op=catalog` (sprzęt z katalogu
- * wizualizatora), `op=equipment&q=…` (sprzęt bez wpisu — „inny element”), `op=locations` (lokalizacje z rzutami),
- * `op=links&q=…` (oferty i eventy do przypięcia). POST JSON `op`: `create`, `update` (scena z `revision`), `delete`,
- * `duplicate`, `build` (przeliczenie w wizualizatorze — do kilku minut), `send` (pliki do eventu), `share` (link dla klienta).
+ * Wizualizacje (Strefa sprzedawcy; CRM i Mac). GET: `op=list` (domyślnie; `offerId` — przypięte do oferty), `op=get&id=…`,
+ * `op=catalog` (sprzęt z katalogu wizualizatora), `op=equipment&q=…` (sprzęt bez wpisu — „inny element”), `op=locations`
+ * (lokalizacje z salami i rzutami; `offerId` — podpowiedź z oferty), `op=links&q=…` (oferty i eventy do przypięcia). POST JSON `op`: `create`, `update` (scena z `revision`), `delete`,
+ * `duplicate`, `build` (przeliczenie w wizualizatorze — do kilku minut), `send` (pliki do eventu), `share` (link dla klienta);
+ * `update` z `venue` zmienia salę (rzut i części albo lokalizacja i sala z wymiarów / kształtu).
  * Tokenem pracownika — RLS jak w CRM (migracja 20261212190000, `src/lib/native/visualizations.ts`).
  */
 
@@ -34,11 +35,11 @@ export async function GET(request: Request) {
   const op = params.get('op') || 'list';
   try {
     switch (op) {
-      case 'list': return nativeJson(await listVisualizations(ctx));
+      case 'list': return nativeJson(await listVisualizations(ctx, params.get('offerId')));
       case 'get': return nativeJson(await getVisualization(ctx, params.get('id') || '', requestOrigin(request)));
       case 'catalog': return nativeJson(await visualizationCatalog(ctx));
       case 'equipment': return nativeJson(await visualizationEquipmentSearch(ctx, params.get('q') || ''));
-      case 'locations': return nativeJson(await visualizationLocations(ctx));
+      case 'locations': return nativeJson(await visualizationLocations(ctx, params.get('offerId')));
       case 'links': return nativeJson(await visualizationLinks(ctx, params.get('q') || ''));
       default: return nativeJson({ error: 'Nieznana operacja.' }, 400);
     }

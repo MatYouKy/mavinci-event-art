@@ -4,20 +4,20 @@ import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Box, CheckCircle2, Copy, Link2, Plus, Search, Trash2 } from 'lucide-react';
-import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
+import VisualizationCreateDialog from './VisualizationCreateDialog';
 import VisualizationEditor from './VisualizationEditor';
 import {
-  errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
-  type LocationWithPlans, type OfferLink, type VisualizationListItem,
+  errorText, eventLabel, offerLabel, visualizationGet, visualizationPost, type VisualizationListItem,
 } from './visualizationsApi';
 
 /*
  * Strefa sprzedawcy → „Wizualizacje”: lista wizualizacji (widok, sala, oferta / event, stan plików, link) i nowa wizualizacja
- * (lokalizacja → rzut obiektu → części sal → oferta). `?id=…` otwiera edytor.
+ * (`VisualizationCreateDialog`: nazwa, lokalizacja, rzut i sale albo wymiary sali). Ofertę przypina się w edytorze albo
+ * tworząc wizualizację z karty „Wizualizacje” na stronie oferty. `?id=…` otwiera edytor.
  */
 
 export default function VisualizationsWorkspace() {
@@ -111,8 +111,10 @@ export default function VisualizationsWorkspace() {
       ) : unavailable ? (
         <div className={`${cardClass} p-6 text-sm text-[#e5e4e2]/70`}>Wizualizacje nie są jeszcze włączone w bazie (migracja 20261212190000).</div>
       ) : filtered.length === 0 ? (
-        <div className={`${cardClass} p-10 text-center text-sm text-[#e5e4e2]/60`}>
-          {items.length ? 'Brak wizualizacji pasujących do wyszukiwania.' : canCreate ? 'Nie ma jeszcze wizualizacji — utwórz pierwszą.' : 'Nie ma jeszcze wizualizacji.'}
+        <div className={`${cardClass} flex min-h-[40vh] flex-col items-center justify-center gap-3 p-10 text-center text-sm text-[#e5e4e2]/60`}>
+          <Box className="h-10 w-10 text-[#e5e4e2]/30" />
+          <p className="text-lg font-light text-[#e5e4e2]/80">{items.length ? 'Brak wyników' : 'Nie ma jeszcze wizualizacji'}</p>
+          <p>{items.length ? 'Brak wizualizacji pasujących do wyszukiwania.' : canCreate ? 'Utwórz pierwszą — „Nowa wizualizacja”.' : ''}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -142,107 +144,14 @@ export default function VisualizationsWorkspace() {
           ))}
         </div>
       )}
-      {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); open(id); }} />}
+      {creating && (
+        <VisualizationCreateDialog
+          existing={items}
+          onClose={() => setCreating(false)}
+          onCreated={(id) => { setCreating(false); open(id); }}
+          onOpen={(id) => { setCreating(false); open(id); }}
+        />
+      )}
     </main>
-  );
-}
-
-function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
-  const { showSnackbar } = useSnackbar();
-  const [locations, setLocations] = useState<LocationWithPlans[]>([]);
-  const [name, setName] = useState('');
-  const [locationId, setLocationId] = useState('');
-  const [planId, setPlanId] = useState('');
-  const [parts, setParts] = useState<string[]>([]);
-  const [offerQuery, setOfferQuery] = useState('');
-  const [offers, setOffers] = useState<OfferLink[]>([]);
-  const [offer, setOffer] = useState<OfferLink | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    visualizationGet('locations').then((data) => setLocations(data.locations || [])).catch(() => setLocations([]));
-  }, []);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      visualizationGet('links', { q: offerQuery }).then((data) => setOffers(data.offers || [])).catch(() => undefined);
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [offerQuery]);
-
-  const location = locations.find((l) => l.id === locationId);
-  const plan = location?.plans.find((p) => p.id === planId);
-
-  const create = async () => {
-    if (!name.trim()) { showSnackbar('Podaj nazwę wizualizacji.', 'error'); return; }
-    setBusy(true);
-    try {
-      const reply = await visualizationPost('create', { name, planId: planId || null, parts, offerId: offer?.id ?? null });
-      onCreated(reply.id);
-    } catch (error) {
-      showSnackbar(errorText(error, 'Nie udało się utworzyć wizualizacji.'), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal open onClose={onClose} title="Nowa wizualizacja">
-      <div className="space-y-4">
-        <label className="block">
-          <span className="text-xs text-[#e5e4e2]/60">Nazwa</span>
-          <input autoFocus className={inputClass} value={name} maxLength={200} placeholder="np. Gala firmowa — Hotel Omega" onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="block">
-          <span className="text-xs text-[#e5e4e2]/60">Lokalizacja z rzutem obiektu</span>
-          <select className={inputClass} value={locationId} onChange={(e) => { setLocationId(e.target.value); const l = locations.find((x) => x.id === e.target.value); setPlanId(l?.plans[0]?.id || ''); setParts(l?.plans[0]?.parts || []); }}>
-            <option value="">Bez rzutu (pusta sala)</option>
-            {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
-          {!locations.length && <span className="mt-1 block text-xs text-[#e5e4e2]/50">Rzuty dodaje się w lokalizacji → „Rzuty obiektu” (najlepiej DXF z częściami sal).</span>}
-        </label>
-        {location && location.plans.length > 1 && (
-          <label className="block">
-            <span className="text-xs text-[#e5e4e2]/60">Rzut</span>
-            <select className={inputClass} value={planId} onChange={(e) => { setPlanId(e.target.value); setParts(location.plans.find((p) => p.id === e.target.value)?.parts || []); }}>
-              {location.plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </label>
-        )}
-        {plan && plan.parts.length > 0 && (
-          <div>
-            <span className="text-xs text-[#e5e4e2]/60">Sale (zaznaczone łączą się — ściany przesuwne między nimi otwarte)</span>
-            <div className="mt-1 flex flex-wrap gap-3">
-              {plan.parts.map((part) => (
-                <label key={part} className="flex items-center gap-2 text-sm text-[#e5e4e2]">
-                  <input type="checkbox" checked={parts.includes(part)} onChange={(e) => setParts(e.target.checked ? [...parts, part] : parts.filter((p) => p !== part))} />{part}
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-        <div>
-          <span className="text-xs text-[#e5e4e2]/60">Oferta (opcjonalnie)</span>
-          {offer ? (
-            <div className="flex items-center gap-2">
-              <span className="flex-1 text-sm text-[#e5e4e2]">{offerLabel(offer)}</span>
-              <button type="button" className={secondaryButton} onClick={() => setOffer(null)}>Zmień</button>
-            </div>
-          ) : (
-            <>
-              <input className={inputClass} placeholder="Numer albo tytuł oferty…" value={offerQuery} onChange={(e) => setOfferQuery(e.target.value)} />
-              <div className="mt-1 max-h-40 overflow-y-auto">
-                {offers.slice(0, 8).map((o) => (
-                  <button key={o.id} type="button" onClick={() => setOffer(o)} className="block w-full rounded px-2 py-1 text-left text-sm text-[#e5e4e2] hover:bg-[#d3bb73]/10">{offerLabel(o)}</button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-        <div className="flex justify-end gap-2">
-          <button type="button" className={secondaryButton} onClick={onClose}>Anuluj</button>
-          <button type="button" className={primaryButton} disabled={busy} onClick={create}><Plus className="h-4 w-4" />Utwórz</button>
-        </div>
-      </div>
-    </Modal>
   );
 }

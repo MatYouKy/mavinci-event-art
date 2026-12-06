@@ -1,0 +1,183 @@
+import SwiftUI
+
+// Paleta edytora wizualizacji jako drzewo (Mac, jak `VisualizationPalette` w CRM): grupy (Scena i parkiet, Multimedia,
+// Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
+// z katalogu wizualizatora. Kliknięcie dodaje element w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia.
+
+/// Pozycja palety: rodzaj, sprzęt z katalogu albo gotowa dekoracja; przy przeciąganiu zapisana jako tekst.
+struct VisualizationPaletteChoice: Equatable {
+    let kind: SceneKind
+    var equipmentID: String? = nil
+    var preset: String? = nil
+
+    private static let prefix = "mavinci-scene"
+
+    init(kind: SceneKind, equipmentID: String? = nil, preset: String? = nil) {
+        self.kind = kind; self.equipmentID = equipmentID; self.preset = preset
+    }
+
+    init?(_ payload: String) {
+        let parts = payload.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4, parts[0] == Self.prefix, let kind = SceneKind(rawValue: parts[1]) else { return nil }
+        self.kind = kind
+        equipmentID = parts[2].isEmpty ? nil : parts[2]
+        preset = parts[3].isEmpty ? nil : parts[3]
+    }
+
+    var payload: String { [Self.prefix, kind.rawValue, equipmentID ?? "", preset ?? ""].joined(separator: "|") }
+}
+
+private struct PaletteLeaf: Identifiable {
+    enum Action { case tables, other }
+    let id: String
+    let label: String
+    let color: Color
+    var choice: VisualizationPaletteChoice? = nil
+    var action: Action? = nil
+    var disabled = false
+}
+
+private struct PaletteBranch: Identifiable {
+    let id: String
+    let label: String
+    let leaves: [PaletteLeaf]
+}
+
+private struct PaletteGroup: Identifiable {
+    let id: String
+    let label: String
+    let branches: [PaletteBranch]
+}
+
+struct VisualizationPaletteView: View {
+    @ObservedObject var store: VisualizationsStore
+    /// Środek widoku — tam trafia element dodany kliknięciem.
+    let center: () -> CGPoint
+    let pickOther: () -> Void
+    let openTables: () -> Void
+    @State private var query = ""
+    @State private var expanded: Set<String> = ["scena", "meble"]
+    /// Rodzaje rozwinięte albo zwinięte ręcznie (domyślnie rozwinięte do 6 pozycji).
+    @State private var toggled: Set<String> = []
+
+    private var tree: [PaletteGroup] {
+        SceneGroup.allCases.map { group in
+            var branches: [PaletteBranch] = []
+            var loose: [PaletteLeaf] = []
+            for kind in group.kinds {
+                if let equipment = kind.equipmentKind, equipment != .prop {
+                    let entries = store.fullCatalog.filter { $0.sceneKind == kind }
+                    let leaves = entries.isEmpty
+                        ? [PaletteLeaf(id: "\(kind.rawValue):none", label: "Brak w katalogu — wpis „Wizualizacja” na karcie sprzętu", color: kind.color, disabled: true)]
+                        : entries.map { PaletteLeaf(id: "\(kind.rawValue):\($0.equipmentId)", label: $0.catalog.name, color: kind.color,
+                                                    choice: VisualizationPaletteChoice(kind: kind, equipmentID: $0.equipmentId)) }
+                    branches.append(PaletteBranch(id: kind.rawValue, label: kind.label, leaves: leaves))
+                } else if kind == .prop {
+                    loose.append(PaletteLeaf(id: "prop", label: "Inny sprzęt z magazynu…", color: kind.color, action: .other))
+                } else if kind == .decor {
+                    for preset in DecorPreset.all {
+                        loose.append(PaletteLeaf(id: "decor:\(preset.id)", label: preset.label, color: Color(nsColor: NSColor(hex: preset.color) ?? .gray),
+                                                 choice: VisualizationPaletteChoice(kind: .decor, preset: preset.id)))
+                    }
+                } else {
+                    loose.append(PaletteLeaf(id: kind.rawValue, label: kind.label, color: kind.color, choice: VisualizationPaletteChoice(kind: kind)))
+                }
+            }
+            if group == .meble { loose.append(PaletteLeaf(id: "tables", label: "Rozstaw stoły…", color: .accentColor, action: .tables)) }
+            if branches.count == 1 && loose.isEmpty {
+                return PaletteGroup(id: group.rawValue, label: group.label, branches: [PaletteBranch(id: "\(group.rawValue)-all", label: "", leaves: branches[0].leaves)])
+            }
+            if !loose.isEmpty { branches.append(PaletteBranch(id: "\(group.rawValue)-loose", label: "", leaves: loose)) }
+            return PaletteGroup(id: group.rawValue, label: group.label, branches: branches)
+        }
+    }
+
+    private var filtered: [PaletteGroup] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return tree }
+        return tree.compactMap { group in
+            let branches = group.branches.compactMap { branch -> PaletteBranch? in
+                let leaves = branch.leaves.filter { !$0.disabled && "\(branch.label) \($0.label)".lowercased().contains(q) }
+                return leaves.isEmpty ? nil : PaletteBranch(id: branch.id, label: branch.label, leaves: leaves)
+            }
+            return branches.isEmpty ? nil : PaletteGroup(id: group.id, label: group.label, branches: branches)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Dodaj").font(.headline)
+            TextField("Szukaj elementu…", text: $query).textFieldStyle(.roundedBorder).controlSize(.small)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(filtered) { group in
+                        DisclosureGroup(isExpanded: Binding(get: { !query.isEmpty || expanded.contains(group.id) }, set: { open in
+                            if open { expanded.insert(group.id) } else { expanded.remove(group.id) }
+                        })) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                ForEach(group.branches) { branch in
+                                    if branch.label.isEmpty {
+                                        ForEach(branch.leaves) { leaf in leafRow(leaf) }
+                                    } else {
+                                        DisclosureGroup(isExpanded: Binding(get: { !query.isEmpty || ((branch.leaves.count <= 6) != toggled.contains(branch.id)) }, set: { _ in
+                                            if toggled.contains(branch.id) { toggled.remove(branch.id) } else { toggled.insert(branch.id) }
+                                        })) {
+                                            VStack(alignment: .leading, spacing: 1) { ForEach(branch.leaves) { leaf in leafRow(leaf) } }
+                                        } label: {
+                                            HStack {
+                                                Text(branch.label)
+                                                Spacer()
+                                                Text("\(branch.leaves.filter { !$0.disabled }.count)").font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(group.label.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                    }
+                    if filtered.isEmpty {
+                        Text("Nic nie pasuje do „\(query)”.").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
+                    }
+                }
+                .padding(.trailing, 4)
+            }
+        }
+        .padding(12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.08)))
+    }
+
+    @ViewBuilder private func leafRow(_ leaf: PaletteLeaf) -> some View {
+        let row = Button {
+            guard store.canEdit, !leaf.disabled else { return }
+            switch leaf.action {
+            case .tables?: openTables()
+            case .other?: pickOther()
+            case nil: if let choice = leaf.choice { store.choosePalette(choice, at: center(), dropped: false) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if leaf.action == .tables {
+                    Image(systemName: "square.grid.3x3").frame(width: 10)
+                } else {
+                    RoundedRectangle(cornerRadius: 2).fill(leaf.color).frame(width: 10, height: 10)
+                }
+                Text(leaf.label).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(leaf.disabled ? Color.secondary : leaf.action != nil ? Color.accentColor : Color.primary)
+        .padding(.vertical, 2)
+        .disabled(!store.canEdit || leaf.disabled)
+        .help(leaf.choice != nil ? "Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu" : "")
+        if let choice = leaf.choice, store.canEdit {
+            row.draggable(choice.payload)
+        } else {
+            row
+        }
+    }
+}

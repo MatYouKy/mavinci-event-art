@@ -1,0 +1,327 @@
+/*
+ * Bryły elementów wizualizacji do edytora 3D (CRM `VisualizationCanvas` → `sceneGl.ts`; Mac — kopia reguł
+ * `SceneGeometry.solids` w `Visualizations/VisualizationModels.swift`). Proste prostopadłościany i walce z wymiarów karty
+ * sprzętu i parametrów elementu — podgląd do ustawiania sceny; dokładne modele 3D liczy wizualizator przy „Przelicz”.
+ * Układ rzutu: metry, Z w górę, kierunek elementu w stopniach (0° = +X rzutu, przeciwnie do wskazówek zegara).
+ */
+
+import {
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, roomBounds, sceneKindInfo, seatingChairs, type SceneCatalogEntry, type SceneItem, type SceneRoom,
+} from './visualizationScene';
+
+export interface SceneSolid {
+  shape: 'box' | 'cylinder';
+  /** Środek bryły w układzie rzutu [m] (z — wysokość środka). */
+  center: [number, number, number];
+  /** Wymiary [m]: wzdłuż kierunku elementu, w poprzek, wysokość (walec: średnica, średnica, wysokość). */
+  size: [number, number, number];
+  /** Obrót wokół osi pionowej [°] — kierunek przodu bryły. */
+  yaw: number;
+  /** Pochylenie przodu w dół [°] (głośniki). */
+  pitch: number;
+  /** Kolor `#rrggbb`. */
+  color: string;
+  /** Krycie 0–1 (parkiet półprzezroczysty). */
+  opacity: number;
+}
+
+const DEFAULT_SIZE = { w: 0.5, d: 0.5, h: 0.5 };
+export const TABLE_HEIGHT_M = 0.76;
+const CLOTH = '#f4f1ea';
+const CHAIR = '#3d3f4a';
+const METAL = '#6c757d';
+
+const num = (value: unknown, fallback: number) => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const DISH = '#b8bec6';
+
+/** Bryły elementu w układzie rzutu (z kierunkiem i pochyleniem elementu); słupy sięgają sufitu (`ceiling`). */
+export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null, ceiling = DEFAULT_CEILING_M): SceneSolid[] {
+  const size = entry?.size_m ?? DEFAULT_SIZE;
+  const p = item.params;
+  const color = sceneKindInfo(item.kind).color;
+  const t = (item.rotation * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const out: SceneSolid[] = [];
+  /** Bryła w układzie elementu: lx — w przód, ly — w lewo, lz — środek bryły nad podłogą. */
+  const add = (
+    shape: SceneSolid['shape'], lx: number, ly: number, lz: number, sx: number, sy: number, sz: number,
+    fill = color, extra: { yaw?: number; pitch?: number; opacity?: number } = {},
+  ) => {
+    if (sx <= 0 || sy <= 0 || sz <= 0) return;
+    out.push({
+      shape, center: [item.x + lx * c - ly * s, item.y + lx * s + ly * c, lz], size: [sx, sy, sz],
+      yaw: item.rotation + (extra.yaw ?? 0), pitch: extra.pitch ?? 0, color: fill, opacity: extra.opacity ?? 1,
+    });
+  };
+  /** Krzesło (siedzisko i oparcie) w punkcie lx, ly, przodem do środka stołu (`face` — kierunek przodu względem elementu). */
+  const chair = (lx: number, ly: number, face: number) => {
+    const f = (face * Math.PI) / 180;
+    add('box', lx, ly, 0.225, 0.42, 0.42, 0.45, CHAIR, { yaw: face });
+    add('box', lx - Math.cos(f) * 0.19, ly - Math.sin(f) * 0.19, 0.67, 0.05, 0.42, 0.44, CHAIR, { yaw: face });
+  };
+
+  switch (item.kind) {
+    case 'stage': {
+      const depth = num(p.depth, 4);
+      const width = num(p.width, 6);
+      const height = num(p.height, 0.4);
+      add('box', -depth / 2, 0, height / 2, depth, width, height);
+      break;
+    }
+    case 'stairs': {
+      const steps = Math.max(1, Math.round(num(p.steps, 2)));
+      const stepDepth = size.d / steps;
+      const stepHeight = size.h / steps;
+      // Najniższy stopień z przodu (w stronę kierunku elementu).
+      for (let k = 0; k < steps; k++) {
+        const h = (k + 1) * stepHeight;
+        add('box', size.d / 2 - (k + 0.5) * stepDepth, 0, item.z + h / 2, stepDepth, size.w, h);
+      }
+      break;
+    }
+    case 'led_wall': {
+      const width = num(p.cols, 8) * size.w;
+      const height = num(p.rows, 5) * size.h;
+      add('box', -size.d / 2, 0, item.z + height / 2, size.d, width, height);
+      break;
+    }
+    case 'truss': {
+      const length = num(p.count, 4) * size.d;
+      add('box', 0, 0, item.z, size.w, length, size.w);
+      break;
+    }
+    case 'lift': {
+      const height = num(p.height, 3.35);
+      add('box', 0, 0, 0.04, 1.6, 0.1, 0.08, METAL);
+      add('box', 0, 0, 0.04, 0.1, 1.6, 0.08, METAL);
+      add('box', 0, 0, height / 2, 0.22, 0.22, height, METAL);
+      add('box', 0, 0, height - 0.04, 0.5, 0.5, 0.08, METAL);
+      break;
+    }
+    case 'fixture': {
+      const hanging = p.mount === 'hanging';
+      add('box', 0, 0, hanging ? item.z - size.h / 2 : item.z + size.h / 2, size.d, size.w, size.h);
+      break;
+    }
+    case 'speaker': {
+      const count = Math.max(1, Math.round(num(p.count, 1)));
+      const stack = String(p.stack || 'ground');
+      if (stack === 'stand' && item.z > 0.1) add('cylinder', 0, 0, item.z / 2, 0.05, 0.05, item.z, METAL);
+      for (let k = 0; k < count; k++) {
+        const z = stack === 'flown' ? item.z - (k + 0.5) * size.h : item.z + (k + 0.5) * size.h;
+        add('box', 0, 0, z, size.d, size.w, size.h, color, { pitch: item.tilt });
+      }
+      break;
+    }
+    case 'table_round': {
+      const diameter = num(p.diameter, 1.8);
+      const seats = Math.max(0, Math.round(num(p.seats, 10)));
+      add('cylinder', 0, 0, TABLE_HEIGHT_M / 2, diameter, diameter, TABLE_HEIGHT_M, CLOTH);
+      const r = diameter / 2 + CHAIR_ZONE_M / 2;
+      for (let k = 0; k < seats; k++) {
+        const a = (k / seats) * 360;
+        const ar = (a * Math.PI) / 180;
+        chair(Math.cos(ar) * r, Math.sin(ar) * r, a + 180);
+      }
+      break;
+    }
+    case 'table_rect': {
+      const length = num(p.length, 1.8);
+      const width = num(p.width, 0.8);
+      const perSide = Math.max(0, Math.round(num(p.seats_per_side, 3)));
+      const sides = Math.max(0, Math.round(num(p.sides, 2)));
+      add('box', 0, 0, TABLE_HEIGHT_M / 2, width, length, TABLE_HEIGHT_M, CLOTH);
+      for (let side = 0; side < Math.min(2, sides); side++) {
+        const lx = (side === 0 ? 1 : -1) * (width / 2 + CHAIR_ZONE_M / 2);
+        for (let k = 0; k < perSide; k++) {
+          const ly = -length / 2 + ((k + 0.5) * length) / perSide;
+          chair(lx, ly, side === 0 ? 180 : 0);
+        }
+      }
+      break;
+    }
+    case 'dance_floor': {
+      const length = num(p.length, 6);
+      const width = num(p.width, 6);
+      add('box', length / 2, 0, 0.01, length, width, 0.02, color, { opacity: 0.8 });
+      break;
+    }
+    case 'buffet': {
+      const length = num(p.length, 2.4);
+      const width = num(p.width, 0.8);
+      const height = num(p.height, 0.9);
+      add('box', 0, 0, height / 2, width, length, height, CLOTH);
+      const dishes = Math.max(0, Math.round(num(p.dishes, 0)));
+      const round = p.dish_shape === 'round';
+      for (let k = 0; k < dishes; k++) {
+        const w = Math.min(round ? 0.45 : 0.55, (length / dishes) * 0.9);
+        const ly = -length / 2 + ((k + 0.5) * length) / dishes;
+        add(round ? 'cylinder' : 'box', 0, ly, height + 0.15, round ? w : 0.35, w, 0.3, DISH);
+      }
+      break;
+    }
+    case 'seating':
+      for (const c of seatingChairs(item)) chair(c.lx, c.ly, c.face);
+      break;
+    case 'decor': {
+      const height = num(p.height, 1);
+      const fill = typeof p.color === 'string' && /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : color;
+      add(p.shape === 'cylinder' ? 'cylinder' : 'box', 0, 0, item.z + height / 2, num(p.depth, 1), num(p.width, 1), height, fill);
+      break;
+    }
+    case 'column':
+      add(p.shape === 'cylinder' ? 'cylinder' : 'box', 0, 0, ceiling / 2, num(p.depth, 0.4), num(p.width, 0.4), ceiling);
+      break;
+    case 'window': {
+      const height = num(p.height, 1.5);
+      add('box', 0, 0, num(p.sill, 0.9) + height / 2, 0.1, num(p.width, 1.5), height, color, { opacity: 0.55 });
+      break;
+    }
+    case 'door': {
+      const height = num(p.height, 2.1);
+      add('box', 0, 0, height / 2, 0.12, num(p.width, 1), height);
+      break;
+    }
+    default:
+      add('box', 0, 0, item.z + size.h / 2, size.d, size.w, size.h);
+      break;
+  }
+  return out;
+}
+
+/** Ucho trójkątów wielokąta (podłoga części sal): indeksy wierzchołków, wielokąt prosty, dowolny kierunek obiegu. */
+export function triangulatePolygon(points: [number, number][]): number[] {
+  const n = points.length;
+  if (n < 3) return [];
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[(i + 1) % n];
+    area += x0 * y1 - x1 * y0;
+  }
+  const ccw = area > 0;
+  const idx = Array.from({ length: n }, (_, i) => i);
+  const out: number[] = [];
+  const cross = (a: number[], b: number[], c: number[]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const inside = (p: number[], a: number[], b: number[], c: number[]) => {
+    const d1 = cross(a, b, p);
+    const d2 = cross(b, c, p);
+    const d3 = cross(c, a, p);
+    return ccw ? d1 >= 0 && d2 >= 0 && d3 >= 0 : d1 <= 0 && d2 <= 0 && d3 <= 0;
+  };
+  let guard = 0;
+  while (idx.length > 3 && guard++ < n * n) {
+    let cut = false;
+    for (let i = 0; i < idx.length; i++) {
+      const ia = idx[(i + idx.length - 1) % idx.length];
+      const ib = idx[i];
+      const ic = idx[(i + 1) % idx.length];
+      const a = points[ia];
+      const b = points[ib];
+      const c = points[ic];
+      const turn = cross(a, b, c);
+      if (ccw ? turn <= 0 : turn >= 0) continue;
+      if (idx.some((j) => j !== ia && j !== ib && j !== ic && inside(points[j], a, b, c))) continue;
+      out.push(ia, ib, ic);
+      idx.splice(i, 1);
+      cut = true;
+      break;
+    }
+    if (!cut) break;
+  }
+  if (idx.length === 3) out.push(idx[0], idx[1], idx[2]);
+  return out;
+}
+
+// MARK: Stawianie na stołach i przyciąganie do ścian
+
+/** Punkt (x, y) w układzie elementu (x — w przód, y — w lewo). */
+const toLocal = (item: SceneItem, x: number, y: number) => {
+  const t = (item.rotation * Math.PI) / 180;
+  const dx = x - item.x;
+  const dy = y - item.y;
+  return { lx: dx * Math.cos(t) + dy * Math.sin(t), ly: -dx * Math.sin(t) + dy * Math.cos(t) };
+};
+
+/**
+ * Wysokość powierzchni pod punktem (stoły, bufety, scena, dekoracje — np. stolik koktajlowy); 0 — podłoga. Dla dekoracji
+ * i innego sprzętu stawianych na stołach (`STACKABLE_KINDS`).
+ */
+export function surfaceTop(x: number, y: number, items: SceneItem[], exceptId: string | null = null): number {
+  let top = 0;
+  for (const item of items) {
+    if (item.id === exceptId) continue;
+    const p = item.params;
+    const { lx, ly } = toLocal(item, x, y);
+    let h: number | null = null;
+    switch (item.kind) {
+      case 'table_round':
+        if (Math.hypot(lx, ly) <= num(p.diameter, 1.8) / 2) h = TABLE_HEIGHT_M;
+        break;
+      case 'table_rect':
+        if (Math.abs(lx) <= num(p.width, 0.8) / 2 && Math.abs(ly) <= num(p.length, 1.8) / 2) h = TABLE_HEIGHT_M;
+        break;
+      case 'buffet':
+        if (Math.abs(lx) <= num(p.width, 0.8) / 2 && Math.abs(ly) <= num(p.length, 2.4) / 2) h = num(p.height, 0.9);
+        break;
+      case 'stage':
+        if (lx <= 0 && lx >= -num(p.depth, 4) && Math.abs(ly) <= num(p.width, 6) / 2) h = num(p.height, 0.4);
+        break;
+      case 'decor': {
+        const inside = p.shape === 'cylinder'
+          ? Math.hypot(lx, ly) <= Math.max(num(p.width, 1), num(p.depth, 1)) / 2
+          : Math.abs(lx) <= num(p.depth, 1) / 2 && Math.abs(ly) <= num(p.width, 1) / 2;
+        if (inside) h = item.z + num(p.height, 1);
+        break;
+      }
+      default:
+        break;
+    }
+    if (h !== null && h > top) top = h;
+  }
+  return Math.round(top * 1000) / 1000;
+}
+
+/**
+ * Okno / drzwi przy najbliższej ścianie (do `maxDistance` m): punkt na ścianie i kierunek prostopadły do niej. Ściany —
+ * płaska lista odcinków (x1, y1, x2, y2).
+ */
+export function snapToWall(x: number, y: number, walls: number[], maxDistance = 0.8): { x: number; y: number; rotation: number } | null {
+  let best: { x: number; y: number; rotation: number; d: number } | null = null;
+  for (let i = 0; i + 3 < walls.length; i += 4) {
+    const [ax, ay, bx, by] = [walls[i], walls[i + 1], walls[i + 2], walls[i + 3]];
+    const vx = bx - ax;
+    const vy = by - ay;
+    const len2 = vx * vx + vy * vy;
+    if (len2 < 1e-9) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / len2));
+    const px = ax + vx * t;
+    const py = ay + vy * t;
+    const d = Math.hypot(x - px, y - py);
+    if (d <= maxDistance && (!best || d < best.d)) {
+      const angle = (Math.atan2(vy, vx) * 180) / Math.PI + 90;
+      const normalized = ((angle % 360) + 540) % 360 - 180;
+      best = { x: Math.round(px * 1000) / 1000, y: Math.round(py * 1000) / 1000, rotation: Math.round(normalized * 100) / 100, d };
+    }
+  }
+  return best ? { x: best.x, y: best.y, rotation: best.rotation } : null;
+}
+
+/** Zakres sali [x0, y0, x1, y1]: linie rzutu, obrysy części rzutu albo sala z wymiarów; `null` — brak sali. */
+export function venueBounds(
+  lines: { zakres: [number, number, number, number] } | null, parts: { outline: [number, number][] }[], room: SceneRoom | null | undefined,
+): [number, number, number, number] | null {
+  if (lines) return lines.zakres;
+  const pts = parts.flatMap((p) => p.outline);
+  if (pts.length) {
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }
+  return room ? roomBounds(room) : null;
+}
