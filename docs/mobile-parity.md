@@ -3274,3 +3274,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `Visualizations/VisualizationStructures.swift` (`SceneLibrary.Info`, `Screen`, rodzaj elementu), `VisualizationModels.swift` (osadzenie, inny sprzęt z modelem, `SceneGeometry.screen` na szybie); `scripts/build-app.sh` (zasoby `RCF/` i `Sony/`).
 - **Wizualizator** — `structures.py` (`LIBRARY` z `kind` i `screen`, `library_model(entry, kind)`), `geometry.py` (osadzenie, inny sprzęt z modelem, `_picture_front`), GLB w `mavinci_cad/data/rcf/` i `data/sony/`, test `test_library_sub_and_tv`, README.
 - **Telefon, migracja** — bez zmian.
+
+## Pusty rzut w edytorach układu sal i podziału rzutu (u418)
+
+- **CRM** — `src/components/crm/locations/RoomLayoutEditor.tsx` i `PlanDrawingEditor.tsx`: zawartość okna jako osobny komponent wewnątrz `OverlayPortal` (portal pokazuje dzieci dopiero w drugim renderze — wcześniej pomiar płótna, kółko myszy i fokus ruszały, zanim płótno było w dokumencie: płótno 1 × 1 px, pusty rzut).
+- **Mac, telefon, wizualizator, migracja** — bez zmian (na Macu edytor działał).

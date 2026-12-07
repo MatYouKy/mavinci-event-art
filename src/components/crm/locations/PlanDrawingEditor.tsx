@@ -60,7 +60,16 @@ const BUTTON = 'flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/20 
 const TOOL = (on: boolean) => `flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-sm ${on
   ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#e5e4e2] hover:bg-[#d3bb73]/10'}`;
 
-export default function PlanDrawingEditor({ plan, rooms, roomName = null, saving, onClose, onSave }: Props) {
+/**
+ * Okno nad stroną (`OverlayPortal`). Zawartość jest osobnym komponentem: portal pokazuje dzieci dopiero w drugim renderze, a efekty
+ * edytora (rozmiar płótna, kółko myszy, fokus) muszą ruszyć, gdy płótno już jest — inaczej płótno zostaje 1 × 1 px i rzut jest
+ * pusty (u418).
+ */
+export default function PlanDrawingEditor(props: Props) {
+  return <OverlayPortal><DrawingEditor {...props} /></OverlayPortal>;
+}
+
+function DrawingEditor({ plan, rooms, roomName = null, saving, onClose, onSave }: Props) {
   const roomMode = !!roomName;
   const roomNames = useMemo(() => rooms.map((r) => r.name), [rooms]);
   const lines = usePlanLines(plan.links.lines);
@@ -433,85 +442,83 @@ export default function PlanDrawingEditor({ plan, rooms, roomName = null, saving
   };
 
   return (
-    <OverlayPortal>
-      <div ref={root} data-app-overlay="true" className="fixed inset-0 z-50 flex flex-col bg-[#0f1119] text-[#e5e4e2] outline-none" onKeyDown={onKey} tabIndex={-1}>
-        <div className="flex flex-wrap items-center gap-3 border-b border-[#d3bb73]/20 px-5 py-3">
-          <h2 className="text-xl font-light">{roomMode ? `Obrys sali — ${roomName}` : `Podziel na sale — ${plan.name}`}</h2>
-          <div className="flex-1" />
-          <button type="button" className={BUTTON} onClick={onClose} disabled={saving}><X className="h-4 w-4" />Anuluj</button>
-          <button type="button" className="rounded-lg bg-[#d3bb73] px-4 py-1.5 text-sm font-medium text-[#1c1f33] disabled:opacity-40"
-            onClick={save} disabled={saving || problems.length > 0}>{saving ? 'Zapisywanie…' : roomMode ? 'Zapisz obrys' : 'Zapisz podział'}</button>
-        </div>
-        <div className="flex min-h-0 flex-1">
-          <div ref={box} className="relative min-w-0 flex-1">
-            <canvas ref={canvas} width={Math.max(1, w * dpr)} height={Math.max(1, h * dpr)} style={{ width: w, height: h }}
-              className={`absolute inset-0 touch-none ${tool === 'select' ? 'cursor-default' : 'cursor-crosshair'}`}
-              onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble}
-              onPointerLeave={() => setHover(null)} onContextMenu={(e) => e.preventDefault()} aria-label="Rzut — rysowanie sal" />
-            {plan.links.lines && !lines && (
-              <div className="absolute left-4 top-4 rounded-lg bg-[#1c1f33]/90 px-3 py-2 text-sm">Wczytuję linie rzutu…</div>
-            )}
-            <button type="button" className={`${BUTTON} absolute bottom-4 left-4 bg-[#1c1f33]/90`} onClick={fit}><Maximize2 className="h-4 w-4" />Dopasuj widok</button>
-          </div>
-          <aside className="w-[340px] shrink-0 space-y-5 overflow-y-auto border-l border-[#d3bb73]/20 bg-[#1c1f33] p-4">
-            <div className="flex gap-1 rounded-xl bg-[#0f1119] p-1">
-              <button type="button" className={TOOL(tool === 'select')} onClick={() => { setTool('select'); setPoly([]); }}><MousePointerClick className="h-4 w-4" />Zaznacz</button>
-              <button type="button" className={TOOL(tool === 'rect')} onClick={() => { setTool('rect'); setPoly([]); }}><Square className="h-4 w-4" />Prostokąt</button>
-              <button type="button" className={TOOL(tool === 'poly')} onClick={() => { setTool('poly'); setPoly([]); }}><PenLine className="h-4 w-4" />Wielokąt</button>
-            </div>
-            <p className="text-xs leading-relaxed text-[#e5e4e2]/60">
-              {tool === 'rect' && 'Przeciągnij po rzucie od narożnika do narożnika sali (wnętrze, od ściany do ściany).'}
-              {tool === 'poly' && 'Klikaj kolejne narożniki sali. Zamknij obrys klikając pierwszy punkt, dwukrotnym kliknięciem albo Enterem; Backspace — cofnij punkt, Esc — przerwij.'}
-              {tool === 'select' && 'Przeciągnij salę albo jej narożnik. Dwuklik na krawędzi — nowy narożnik, Alt + klik na narożniku — usuń go.'}
-              {' '}Punkty przyciągają się do końców linii rzutu (Alt — bez przyciągania), Shift — krawędź pozioma albo pionowa. Kółko — powiększenie, prawy przycisk albo puste miejsce — przesuwanie.
-            </p>
-            {roomMode && (
-              <button type="button" className={BUTTON} onClick={outlineFromPlan} disabled={!lines}><Square className="h-4 w-4" />Obrys z rzutu (wnętrze ścian)</button>
-            )}
-            <section className="space-y-2">
-              <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">{roomMode ? 'Obrys sali' : `Sale na rzucie (${parts.length})`}</h3>
-              {!parts.length && <p className="text-sm text-[#e5e4e2]/50">{roomMode ? 'Narysuj obrys sali na rzucie.' : 'Narysuj sale na rzucie — prostokątem albo wielokątem.'}</p>}
-              {parts.map((part, i) => {
-                const area = Math.abs(ringArea(part.outline));
-                const match = known.has(planNameKey(cleanName(part.name)));
-                return (
-                  <div key={i} className={`space-y-1.5 rounded-lg border p-2.5 ${i === selected ? 'border-[#d3bb73]/60' : 'border-[#d3bb73]/10'}`}
-                    onClick={() => { setSelected(i); setTool('select'); }}>
-                    <div className="flex items-center gap-2">
-                      <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: PART_COLORS[i % PART_COLORS.length] }} />
-                      {roomMode ? <span className="flex-1 text-sm">{part.name}</span> : (
-                        <input value={part.name} maxLength={150} list="plan-drawing-rooms" onChange={(e) => rename(i, e.target.value)}
-                          className="min-w-0 flex-1 rounded-md border border-[#d3bb73]/20 bg-[#0f1119] px-2 py-1 text-sm focus:border-[#d3bb73] focus:outline-none" />
-                      )}
-                      {!roomMode && <button type="button" className="text-red-300 hover:text-red-200" aria-label={`Usuń salę ${part.name}`} onClick={(e) => { e.stopPropagation(); removePart(i); }}><Trash2 className="h-4 w-4" /></button>}
-                    </div>
-                    <div className="text-xs text-[#e5e4e2]/60">{metres(area, 1)} m² · {part.outline.length} narożniki</div>
-                    {!roomMode && !match && <div className="text-xs text-amber-300">Brak sali o tej nazwie w lokalizacji — dopasowanie po nazwie.</div>}
-                    {!isConvex(part.outline) && <div className="text-xs text-amber-300">Obrys niewypukły — w MAPP 3D strefa predykcji ma być wypukła.</div>}
-                  </div>
-                );
-              })}
-              <datalist id="plan-drawing-rooms">{roomNames.map((n) => <option key={n} value={n} />)}</datalist>
-            </section>
-            {!roomMode && (
-              <section className="space-y-2">
-                <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Styki sal</h3>
-                {!pairs.length && <p className="text-sm text-[#e5e4e2]/50">Sale, które stykają się krawędziami (do 0,6 m), pojawią się tu — zaznacz ścianę przesuwną, jeśli da się je połączyć.</p>}
-                {pairs.map(([key, p]) => (
-                  <label key={key} className="flex items-start gap-2 text-sm">
-                    <input type="checkbox" className="mt-0.5 accent-[#d3bb73]" checked={!fixed.has(key)}
-                      onChange={(e) => { const next = new Set(fixed); if (e.target.checked) next.delete(key); else next.add(key); setFixed(next); }} />
-                    <span>{p.a} | {p.b}<span className="block text-xs text-[#e5e4e2]/50">{metres(p.length)} m, odstęp {metres(p.gap)} m — {fixed.has(key) ? 'ściana stała' : 'ściana przesuwna'}</span></span>
-                  </label>
-                ))}
-              </section>
-            )}
-            {problems.map((p) => (
-              <div key={p} className="flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 p-2 text-xs text-amber-200"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{p}</div>
-            ))}
-          </aside>
-        </div>
+    <div ref={root} data-app-overlay="true" className="fixed inset-0 z-50 flex flex-col bg-[#0f1119] text-[#e5e4e2] outline-none" onKeyDown={onKey} tabIndex={-1}>
+      <div className="flex flex-wrap items-center gap-3 border-b border-[#d3bb73]/20 px-5 py-3">
+        <h2 className="text-xl font-light">{roomMode ? `Obrys sali — ${roomName}` : `Podziel na sale — ${plan.name}`}</h2>
+        <div className="flex-1" />
+        <button type="button" className={BUTTON} onClick={onClose} disabled={saving}><X className="h-4 w-4" />Anuluj</button>
+        <button type="button" className="rounded-lg bg-[#d3bb73] px-4 py-1.5 text-sm font-medium text-[#1c1f33] disabled:opacity-40"
+          onClick={save} disabled={saving || problems.length > 0}>{saving ? 'Zapisywanie…' : roomMode ? 'Zapisz obrys' : 'Zapisz podział'}</button>
       </div>
-    </OverlayPortal>
+      <div className="flex min-h-0 flex-1">
+        <div ref={box} className="relative min-w-0 flex-1">
+          <canvas ref={canvas} width={Math.max(1, w * dpr)} height={Math.max(1, h * dpr)} style={{ width: w, height: h }}
+            className={`absolute inset-0 touch-none ${tool === 'select' ? 'cursor-default' : 'cursor-crosshair'}`}
+            onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble}
+            onPointerLeave={() => setHover(null)} onContextMenu={(e) => e.preventDefault()} aria-label="Rzut — rysowanie sal" />
+          {plan.links.lines && !lines && (
+            <div className="absolute left-4 top-4 rounded-lg bg-[#1c1f33]/90 px-3 py-2 text-sm">Wczytuję linie rzutu…</div>
+          )}
+          <button type="button" className={`${BUTTON} absolute bottom-4 left-4 bg-[#1c1f33]/90`} onClick={fit}><Maximize2 className="h-4 w-4" />Dopasuj widok</button>
+        </div>
+        <aside className="w-[340px] shrink-0 space-y-5 overflow-y-auto border-l border-[#d3bb73]/20 bg-[#1c1f33] p-4">
+          <div className="flex gap-1 rounded-xl bg-[#0f1119] p-1">
+            <button type="button" className={TOOL(tool === 'select')} onClick={() => { setTool('select'); setPoly([]); }}><MousePointerClick className="h-4 w-4" />Zaznacz</button>
+            <button type="button" className={TOOL(tool === 'rect')} onClick={() => { setTool('rect'); setPoly([]); }}><Square className="h-4 w-4" />Prostokąt</button>
+            <button type="button" className={TOOL(tool === 'poly')} onClick={() => { setTool('poly'); setPoly([]); }}><PenLine className="h-4 w-4" />Wielokąt</button>
+          </div>
+          <p className="text-xs leading-relaxed text-[#e5e4e2]/60">
+            {tool === 'rect' && 'Przeciągnij po rzucie od narożnika do narożnika sali (wnętrze, od ściany do ściany).'}
+            {tool === 'poly' && 'Klikaj kolejne narożniki sali. Zamknij obrys klikając pierwszy punkt, dwukrotnym kliknięciem albo Enterem; Backspace — cofnij punkt, Esc — przerwij.'}
+            {tool === 'select' && 'Przeciągnij salę albo jej narożnik. Dwuklik na krawędzi — nowy narożnik, Alt + klik na narożniku — usuń go.'}
+            {' '}Punkty przyciągają się do końców linii rzutu (Alt — bez przyciągania), Shift — krawędź pozioma albo pionowa. Kółko — powiększenie, prawy przycisk albo puste miejsce — przesuwanie.
+          </p>
+          {roomMode && (
+            <button type="button" className={BUTTON} onClick={outlineFromPlan} disabled={!lines}><Square className="h-4 w-4" />Obrys z rzutu (wnętrze ścian)</button>
+          )}
+          <section className="space-y-2">
+            <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">{roomMode ? 'Obrys sali' : `Sale na rzucie (${parts.length})`}</h3>
+            {!parts.length && <p className="text-sm text-[#e5e4e2]/50">{roomMode ? 'Narysuj obrys sali na rzucie.' : 'Narysuj sale na rzucie — prostokątem albo wielokątem.'}</p>}
+            {parts.map((part, i) => {
+              const area = Math.abs(ringArea(part.outline));
+              const match = known.has(planNameKey(cleanName(part.name)));
+              return (
+                <div key={i} className={`space-y-1.5 rounded-lg border p-2.5 ${i === selected ? 'border-[#d3bb73]/60' : 'border-[#d3bb73]/10'}`}
+                  onClick={() => { setSelected(i); setTool('select'); }}>
+                  <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: PART_COLORS[i % PART_COLORS.length] }} />
+                    {roomMode ? <span className="flex-1 text-sm">{part.name}</span> : (
+                      <input value={part.name} maxLength={150} list="plan-drawing-rooms" onChange={(e) => rename(i, e.target.value)}
+                        className="min-w-0 flex-1 rounded-md border border-[#d3bb73]/20 bg-[#0f1119] px-2 py-1 text-sm focus:border-[#d3bb73] focus:outline-none" />
+                    )}
+                    {!roomMode && <button type="button" className="text-red-300 hover:text-red-200" aria-label={`Usuń salę ${part.name}`} onClick={(e) => { e.stopPropagation(); removePart(i); }}><Trash2 className="h-4 w-4" /></button>}
+                  </div>
+                  <div className="text-xs text-[#e5e4e2]/60">{metres(area, 1)} m² · {part.outline.length} narożniki</div>
+                  {!roomMode && !match && <div className="text-xs text-amber-300">Brak sali o tej nazwie w lokalizacji — dopasowanie po nazwie.</div>}
+                  {!isConvex(part.outline) && <div className="text-xs text-amber-300">Obrys niewypukły — w MAPP 3D strefa predykcji ma być wypukła.</div>}
+                </div>
+              );
+            })}
+            <datalist id="plan-drawing-rooms">{roomNames.map((n) => <option key={n} value={n} />)}</datalist>
+          </section>
+          {!roomMode && (
+            <section className="space-y-2">
+              <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Styki sal</h3>
+              {!pairs.length && <p className="text-sm text-[#e5e4e2]/50">Sale, które stykają się krawędziami (do 0,6 m), pojawią się tu — zaznacz ścianę przesuwną, jeśli da się je połączyć.</p>}
+              {pairs.map(([key, p]) => (
+                <label key={key} className="flex items-start gap-2 text-sm">
+                  <input type="checkbox" className="mt-0.5 accent-[#d3bb73]" checked={!fixed.has(key)}
+                    onChange={(e) => { const next = new Set(fixed); if (e.target.checked) next.delete(key); else next.add(key); setFixed(next); }} />
+                  <span>{p.a} | {p.b}<span className="block text-xs text-[#e5e4e2]/50">{metres(p.length)} m, odstęp {metres(p.gap)} m — {fixed.has(key) ? 'ściana stała' : 'ściana przesuwna'}</span></span>
+                </label>
+              ))}
+            </section>
+          )}
+          {problems.map((p) => (
+            <div key={p} className="flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 p-2 text-xs text-amber-200"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{p}</div>
+          ))}
+        </aside>
+      </div>
+    </div>
   );
 }

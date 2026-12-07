@@ -67,7 +67,16 @@ function useLinesMap(urls: string[]) {
   return map;
 }
 
-export default function RoomLayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
+/**
+ * Okno nad stroną (`OverlayPortal`). Zawartość jest osobnym komponentem: portal pokazuje dzieci dopiero w drugim renderze, a efekty
+ * edytora (rozmiar płótna, kółko myszy, fokus) muszą ruszyć, gdy płótno już jest — inaczej płótno zostaje 1 × 1 px i rzut jest
+ * pusty (u418).
+ */
+export default function RoomLayoutEditor(props: Props) {
+  return <OverlayPortal><LayoutEditor {...props} /></OverlayPortal>;
+}
+
+function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
   const outlines = useMemo(() => new Map(rooms.map((room) => [room.id, layoutRoomOutline(room)])), [rooms]);
   const [placed, setPlaced] = useState<LayoutRoom[]>(() => (layout?.drawing?.rooms ?? []).filter((r) => outlines.get(r.roomId)));
   const [gap, setGap] = useState(layout?.drawing?.gap ?? 0);
@@ -319,94 +328,92 @@ export default function RoomLayoutEditor({ layout, rooms, saving, onClose, onSav
   };
 
   return (
-    <OverlayPortal>
-      <div ref={root} data-app-overlay="true" tabIndex={-1} onKeyDown={onKey} className="fixed inset-0 z-50 flex flex-col bg-[#0f1119] text-[#e5e4e2] outline-none">
-        <div className="flex flex-wrap items-center gap-3 border-b border-[#d3bb73]/20 px-5 py-3">
-          <h2 className="text-xl font-light">{layout ? `Układ sal — ${layout.name}` : 'Nowy układ sal'}</h2>
-          <div className="flex-1" />
-          <button type="button" className={BUTTON} onClick={onClose} disabled={saving}><X className="h-4 w-4" />Anuluj</button>
-          <button type="button" className="rounded-lg bg-[#d3bb73] px-4 py-1.5 text-sm font-medium text-[#1c1f33] disabled:opacity-40"
-            onClick={save} disabled={saving || !placed.length}>{saving ? 'Zapisywanie…' : 'Zapisz układ'}</button>
-        </div>
-        <div className="flex min-h-0 flex-1">
-          <aside className="w-[280px] shrink-0 space-y-3 overflow-y-auto border-r border-[#d3bb73]/20 bg-[#1c1f33] p-4">
-            <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Sale lokalizacji</h3>
-            <p className="text-xs text-[#e5e4e2]/55">Zaznacz sale do układu. Sala z rzutem sali ma jego linie i obrys; bez rzutu — prostokąt z długości i szerokości z danych sali.</p>
-            {rooms.map((room) => {
-              const outline = outlines.get(room.id);
-              const on = placed.some((p) => p.roomId === room.id);
-              const b = outline ? ringsBounds([outline]) : null;
-              return (
-                <label key={room.id} className={`flex items-start gap-2 rounded-lg border p-2 text-sm ${on ? 'border-[#d3bb73]/50' : 'border-[#d3bb73]/10'} ${outline ? '' : 'opacity-50'}`}>
-                  <input type="checkbox" className="mt-0.5 accent-[#d3bb73]" checked={on} disabled={!outline || (!on && placed.length >= LAYOUT_MAX_ROOMS)}
-                    onChange={(e) => (e.target.checked ? addRoom(room) : removeRoom(room.id))} />
-                  <span className="min-w-0">
-                    <span className="block">{room.name}</span>
-                    <span className="block text-xs text-[#e5e4e2]/50">
-                      {room.plan ? 'rzut sali' : outline ? 'z wymiarów' : 'brak rzutu i wymiarów'}
-                      {b ? ` · ${metres(b[2] - b[0])} × ${metres(b[3] - b[1])} m` : ''}
-                    </span>
-                  </span>
-                </label>
-              );
-            })}
-          </aside>
-          <div ref={box} className="relative min-w-0 flex-1">
-            <canvas ref={canvas} width={Math.max(1, w * dpr)} height={Math.max(1, h * dpr)} style={{ width: w, height: h }} className="absolute inset-0 touch-none"
-              onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onContextMenu={(e) => e.preventDefault()} aria-label="Układ sal" />
-            {!placed.length && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-[#495057]">Zaznacz sale po lewej — pojawią się tutaj.</div>
-            )}
-            <button type="button" className={`${BUTTON} absolute bottom-4 left-4 bg-[#1c1f33]/90`} onClick={fit} disabled={!placed.length}><Maximize2 className="h-4 w-4" />Dopasuj widok</button>
-          </div>
-          <aside className="w-[320px] shrink-0 space-y-5 overflow-y-auto border-l border-[#d3bb73]/20 bg-[#1c1f33] p-4">
-            <label className="block space-y-1 text-sm">
-              <span className="text-[#e5e4e2]/70">Nazwa układu</span>
-              <input className={INPUT} value={name} maxLength={200} placeholder={fallbackName} onChange={(e) => setName(e.target.value)} />
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span className="text-[#e5e4e2]/70">Grubość ściany między salami [m] (przyciąganie)</span>
-              <input className={INPUT} value={gapText} inputMode="decimal" onChange={(e) => setGapText(e.target.value)}
-                onBlur={() => { const v = parseMetres(gapText); const next = v === null ? gap : Math.min(CONTACT_MAX_GAP_M, Math.max(0, v)); setGap(next); setGapText(metres(next)); }} />
-            </label>
-            <p className="text-xs leading-relaxed text-[#e5e4e2]/55">
-              Przeciągnij salę — przyciąga się krawędzią do innej sali (z odstępem jak grubość ściany) i wyrównuje narożniki; Alt — bez przyciągania.
-              Strzałki — 1 cm (Shift — 10 cm), R — obrót o 90°. Kółko — powiększenie, puste miejsce — przesuwanie widoku.
-            </p>
-            {selectedEntry && (
-              <section className="space-y-2 rounded-lg border border-[#d3bb73]/30 p-3">
-                <h3 className="text-sm text-[#d3bb73]">{roomName(selectedEntry.roomId)}</h3>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['x', 'y', 'rotation'] as const).map((key) => (
-                    <label key={`${selectedEntry.roomId}-${key}`} className="space-y-1 text-xs">
-                      <span className="text-[#e5e4e2]/60">{key === 'rotation' ? 'Obrót [°]' : `Środek ${key.toUpperCase()} [m]`}</span>
-                      <input className={INPUT} defaultValue={metres(selectedEntry[key], key === 'rotation' ? 1 : 2)} inputMode="decimal"
-                        key={`${selectedEntry[key]}`}
-                        onBlur={(e) => { const v = parseMetres(e.target.value); if (v !== null) update(selectedEntry.roomId, { [key]: v }); }}
-                        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
-                    </label>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <button type="button" className={BUTTON} onClick={() => update(selectedEntry.roomId, { rotation: selectedEntry.rotation + 90 })}><RotateCcw className="h-4 w-4" />90°</button>
-                  <button type="button" className={BUTTON} onClick={() => update(selectedEntry.roomId, { rotation: selectedEntry.rotation - 90 })}><RotateCw className="h-4 w-4" />90°</button>
-                  <button type="button" className={`${BUTTON} text-red-300`} onClick={() => removeRoom(selectedEntry.roomId)}>Usuń z układu</button>
-                </div>
-              </section>
-            )}
-            <section className="space-y-2">
-              <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Styki sal</h3>
-              {!pairs.length && <p className="text-sm text-[#e5e4e2]/50">Ustaw sale ścianą do ściany — styk (do 0,6 m) pojawi się tu i na rzucie.</p>}
-              {pairs.map(([key, p]) => (
-                <label key={key} className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" className="mt-0.5 accent-[#d3bb73]" checked={!fixed.has(key)} onChange={() => toggleContact(key)} />
-                  <span>{roomName(p.a)} | {roomName(p.b)}<span className="block text-xs text-[#e5e4e2]/50">{metres(p.length)} m, odstęp {metres(p.gap)} m — {fixed.has(key) ? 'ściana stała' : 'ściana przesuwna'}</span></span>
-                </label>
-              ))}
-            </section>
-          </aside>
-        </div>
+    <div ref={root} data-app-overlay="true" tabIndex={-1} onKeyDown={onKey} className="fixed inset-0 z-50 flex flex-col bg-[#0f1119] text-[#e5e4e2] outline-none">
+      <div className="flex flex-wrap items-center gap-3 border-b border-[#d3bb73]/20 px-5 py-3">
+        <h2 className="text-xl font-light">{layout ? `Układ sal — ${layout.name}` : 'Nowy układ sal'}</h2>
+        <div className="flex-1" />
+        <button type="button" className={BUTTON} onClick={onClose} disabled={saving}><X className="h-4 w-4" />Anuluj</button>
+        <button type="button" className="rounded-lg bg-[#d3bb73] px-4 py-1.5 text-sm font-medium text-[#1c1f33] disabled:opacity-40"
+          onClick={save} disabled={saving || !placed.length}>{saving ? 'Zapisywanie…' : 'Zapisz układ'}</button>
       </div>
-    </OverlayPortal>
+      <div className="flex min-h-0 flex-1">
+        <aside className="w-[280px] shrink-0 space-y-3 overflow-y-auto border-r border-[#d3bb73]/20 bg-[#1c1f33] p-4">
+          <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Sale lokalizacji</h3>
+          <p className="text-xs text-[#e5e4e2]/55">Zaznacz sale do układu. Sala z rzutem sali ma jego linie i obrys; bez rzutu — prostokąt z długości i szerokości z danych sali.</p>
+          {rooms.map((room) => {
+            const outline = outlines.get(room.id);
+            const on = placed.some((p) => p.roomId === room.id);
+            const b = outline ? ringsBounds([outline]) : null;
+            return (
+              <label key={room.id} className={`flex items-start gap-2 rounded-lg border p-2 text-sm ${on ? 'border-[#d3bb73]/50' : 'border-[#d3bb73]/10'} ${outline ? '' : 'opacity-50'}`}>
+                <input type="checkbox" className="mt-0.5 accent-[#d3bb73]" checked={on} disabled={!outline || (!on && placed.length >= LAYOUT_MAX_ROOMS)}
+                  onChange={(e) => (e.target.checked ? addRoom(room) : removeRoom(room.id))} />
+                <span className="min-w-0">
+                  <span className="block">{room.name}</span>
+                  <span className="block text-xs text-[#e5e4e2]/50">
+                    {room.plan ? 'rzut sali' : outline ? 'z wymiarów' : 'brak rzutu i wymiarów'}
+                    {b ? ` · ${metres(b[2] - b[0])} × ${metres(b[3] - b[1])} m` : ''}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </aside>
+        <div ref={box} className="relative min-w-0 flex-1">
+          <canvas ref={canvas} width={Math.max(1, w * dpr)} height={Math.max(1, h * dpr)} style={{ width: w, height: h }} className="absolute inset-0 touch-none"
+            onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onContextMenu={(e) => e.preventDefault()} aria-label="Układ sal" />
+          {!placed.length && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-[#495057]">Zaznacz sale po lewej — pojawią się tutaj.</div>
+          )}
+          <button type="button" className={`${BUTTON} absolute bottom-4 left-4 bg-[#1c1f33]/90`} onClick={fit} disabled={!placed.length}><Maximize2 className="h-4 w-4" />Dopasuj widok</button>
+        </div>
+        <aside className="w-[320px] shrink-0 space-y-5 overflow-y-auto border-l border-[#d3bb73]/20 bg-[#1c1f33] p-4">
+          <label className="block space-y-1 text-sm">
+            <span className="text-[#e5e4e2]/70">Nazwa układu</span>
+            <input className={INPUT} value={name} maxLength={200} placeholder={fallbackName} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span className="text-[#e5e4e2]/70">Grubość ściany między salami [m] (przyciąganie)</span>
+            <input className={INPUT} value={gapText} inputMode="decimal" onChange={(e) => setGapText(e.target.value)}
+              onBlur={() => { const v = parseMetres(gapText); const next = v === null ? gap : Math.min(CONTACT_MAX_GAP_M, Math.max(0, v)); setGap(next); setGapText(metres(next)); }} />
+          </label>
+          <p className="text-xs leading-relaxed text-[#e5e4e2]/55">
+            Przeciągnij salę — przyciąga się krawędzią do innej sali (z odstępem jak grubość ściany) i wyrównuje narożniki; Alt — bez przyciągania.
+            Strzałki — 1 cm (Shift — 10 cm), R — obrót o 90°. Kółko — powiększenie, puste miejsce — przesuwanie widoku.
+          </p>
+          {selectedEntry && (
+            <section className="space-y-2 rounded-lg border border-[#d3bb73]/30 p-3">
+              <h3 className="text-sm text-[#d3bb73]">{roomName(selectedEntry.roomId)}</h3>
+              <div className="grid grid-cols-3 gap-2">
+                {(['x', 'y', 'rotation'] as const).map((key) => (
+                  <label key={`${selectedEntry.roomId}-${key}`} className="space-y-1 text-xs">
+                    <span className="text-[#e5e4e2]/60">{key === 'rotation' ? 'Obrót [°]' : `Środek ${key.toUpperCase()} [m]`}</span>
+                    <input className={INPUT} defaultValue={metres(selectedEntry[key], key === 'rotation' ? 1 : 2)} inputMode="decimal"
+                      key={`${selectedEntry[key]}`}
+                      onBlur={(e) => { const v = parseMetres(e.target.value); if (v !== null) update(selectedEntry.roomId, { [key]: v }); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+                  </label>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <button type="button" className={BUTTON} onClick={() => update(selectedEntry.roomId, { rotation: selectedEntry.rotation + 90 })}><RotateCcw className="h-4 w-4" />90°</button>
+                <button type="button" className={BUTTON} onClick={() => update(selectedEntry.roomId, { rotation: selectedEntry.rotation - 90 })}><RotateCw className="h-4 w-4" />90°</button>
+                <button type="button" className={`${BUTTON} text-red-300`} onClick={() => removeRoom(selectedEntry.roomId)}>Usuń z układu</button>
+              </div>
+            </section>
+          )}
+          <section className="space-y-2">
+            <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Styki sal</h3>
+            {!pairs.length && <p className="text-sm text-[#e5e4e2]/50">Ustaw sale ścianą do ściany — styk (do 0,6 m) pojawi się tu i na rzucie.</p>}
+            {pairs.map(([key, p]) => (
+              <label key={key} className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5 accent-[#d3bb73]" checked={!fixed.has(key)} onChange={() => toggleContact(key)} />
+                <span>{roomName(p.a)} | {roomName(p.b)}<span className="block text-xs text-[#e5e4e2]/50">{metres(p.length)} m, odstęp {metres(p.gap)} m — {fixed.has(key) ? 'ściana stała' : 'ściana przesuwna'}</span></span>
+              </label>
+            ))}
+          </section>
+        </aside>
+      </div>
+    </div>
   );
 }
