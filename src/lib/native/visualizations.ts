@@ -190,12 +190,14 @@ export async function visualizationLocations(ctx: NativeContext, offerId: string
   const s = ctx.supabase;
   const [locations, plans, suggestion] = await Promise.all([
     s.from('locations').select('id,name,rooms').order('name').limit(2000),
-    s.from('location_plans').select('id,name,location_id,report,sort_order,locations:location_id(name)').order('sort_order'),
+    // Wszystkie kolumny — `kind` (u412) jest dopiero po migracji 20261212250000.
+    s.from('location_plans').select('*,locations:location_id(name)').order('sort_order').order('created_at'),
     offerId ? offerSuggestion(ctx, checkId(offerId, 'oferta')) : Promise.resolve(null),
   ]);
   if (plans.error) throw plans.error;
   if (locations.error) console.error('[visualizations] locations', locations.error);
-  type Entry = { id: string; name: string; rooms: LocationRoomSize[]; plans: { id: string; name: string; parts: string[] }[] };
+  type PlanKind = 'object' | 'room' | 'layout';
+  type Entry = { id: string; name: string; rooms: LocationRoomSize[]; plans: { id: string; name: string; parts: string[]; kind: PlanKind }[] };
   const byLocation = new Map<string, Entry>();
   for (const row of (locations.data || []) as Row[]) {
     byLocation.set(row.id, { id: row.id, name: String(row.name || 'Lokalizacja'), rooms: locationRooms(row.rooms), plans: [] });
@@ -203,9 +205,13 @@ export async function visualizationLocations(ctx: NativeContext, offerId: string
   for (const row of (plans.data || []) as Row[]) {
     const entry: Entry = byLocation.get(row.location_id) ?? { id: row.location_id, name: row.locations?.name || 'Lokalizacja', rooms: [], plans: [] };
     const parts = Array.isArray(row.report?.czesci) ? row.report.czesci.map((p: Row) => String(p.nazwa || '')).filter(Boolean) : [];
-    entry.plans.push({ id: row.id, name: row.name, parts });
+    const kind: PlanKind = row.kind === 'room' || row.kind === 'layout' ? row.kind : 'object';
+    entry.plans.push({ id: row.id, name: row.name, parts, kind });
     byLocation.set(row.location_id, entry);
   }
+  // Najpierw układy sal i rzuty obiektu (wiele sal), potem rzuty pojedynczych sal (u412).
+  const rank: Record<PlanKind, number> = { layout: 0, object: 1, room: 2 };
+  for (const entry of byLocation.values()) entry.plans.sort((a, b) => rank[a.kind] - rank[b.kind]);
   const list = Array.from(byLocation.values()).sort((a, b) => a.name.localeCompare(b.name, 'pl'));
   let suggested: { name: string | null; locationId: string | null; rooms: string[]; offer: { id: string; number: string | null; title: string | null } } | null = null;
   if (suggestion) {

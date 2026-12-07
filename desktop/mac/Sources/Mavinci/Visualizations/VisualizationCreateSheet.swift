@@ -71,7 +71,7 @@ struct VisualizationCreateSheet: View {
                 choose(id, wanted: id == suggestion?.locationId ? suggestion?.rooms ?? [] : [])
             })) {
                 Text(loaded ? "Bez lokalizacji — sala z wymiarów" : "Wczytuję lokalizacje…").tag("")
-                if !withPlans.isEmpty { Section("Z rzutem obiektu") { ForEach(withPlans) { Text($0.name).tag($0.id) } } }
+                if !withPlans.isEmpty { Section("Z rzutem") { ForEach(withPlans) { Text($0.name).tag($0.id) } } }
                 if !withRooms.isEmpty { Section("Z salami (bez rzutu)") { ForEach(withRooms) { Text($0.name).tag($0.id) } } }
                 if !others.isEmpty { Section("Pozostałe") { ForEach(others) { Text($0.name).tag($0.id) } } }
             }
@@ -90,11 +90,11 @@ struct VisualizationCreateSheet: View {
                 }
             }
             if let location, location.plans.count > 1 {
-                Picker("Rzut obiektu", selection: Binding(get: { planID }, set: { id in
+                Picker("Rzut", selection: Binding(get: { planID }, set: { id in
                     planID = id
                     parts = Set(location.plans.first { $0.id == id }?.parts ?? [])
                 })) {
-                    ForEach(location.plans) { Text($0.name).tag($0.id) }
+                    ForEach(location.plans) { Text($0.label).tag($0.id) }
                 }
             }
             if let plan, !plan.parts.isEmpty {
@@ -251,11 +251,16 @@ struct VisualizationCreateSheet: View {
         return "  \(m(length)) × \(m(width)) m"
     }
 
-    /// Wybór lokalizacji: pierwszy rzut z częściami (podpowiedziane albo wszystkie) albo sale i wymiary sali.
+    /// Wybór lokalizacji: rzut z najwięcej podpowiedzianymi salami (przy remisie — pierwszy: układ sal, rzut obiektu, rzut sali)
+    /// i jego części (podpowiedziane albo wszystkie) albo sale i wymiary sali.
     private func choose(_ id: String, wanted: [String]) {
         locationID = id
         let next = locations.first { $0.id == id }
-        let firstPlan = next?.plans.first
+        func hits(_ plan: VisualizationLocation.Plan) -> Int { plan.parts.filter { part in wanted.contains { Self.key($0) == Self.key(part) } }.count }
+        let firstPlan = next?.plans.reduce(nil as VisualizationLocation.Plan?) { best, plan in
+            guard let best else { return plan }
+            return hits(plan) > hits(best) ? plan : best
+        }
         planID = firstPlan?.id ?? ""
         if let firstPlan {
             let matched = firstPlan.parts.filter { part in wanted.contains { Self.key($0) == Self.key(part) } }

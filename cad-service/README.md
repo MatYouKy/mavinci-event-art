@@ -82,6 +82,9 @@ python -m mavinci_cad model lina.zip --wymiary 0.515,0.389,0.213 --wyjscie model
 # Rzut obiektu dla lokalizacji (DWG, DXF, PDF): podsumowanie, części sal, ściany przesuwne, podgląd PNG
 python -m mavinci_cad rzut hotel_omega_nautica_concordia.dxf --wyjscie rzut
 
+# Układ sal albo podział rzutu z CRM (ZIP: uklad.json, rzuty DXF) → rzut obiektu z częściami sal i ścianami przesuwnymi
+python -m mavinci_cad uklad uklad.zip --wyjscie rzut
+
 # Paczka wizualizacji z CRM (ZIP: scena.json, rzut, modele/*.glb, grafika/*.png) → Capture, MAPP 3D, GLB, rzut PNG
 python -m mavinci_cad pakiet wizualizacja.zip --wyjscie wynik
 
@@ -142,6 +145,16 @@ Wybór części (`--czesci`, w scenie `venue.parts`) decyduje o całej reszcie:
 
 Bez `--obiekt` warstwy `PODZIAL*` nie są rozpoznawane jako ściany — sala jest wtedy połączona w całość.
 
+### Układ sal i podział rzutu (u412)
+
+Gdy rzut od hotelu nie ma warstw `CZESCI_SAL` i `PODZIAL*`, CRM składa je sam (`room_layout.py`, polecenie `uklad`, `POST /v1/uklad`): paczka ZIP z `uklad.json` (`mavinci-uklad`, opis w docstringu modułu) i rzutami DXF w metrach.
+
+- **Układ sal** — rzuty poszczególnych sal (i sale z samych wymiarów — prostokąty, których obrys jest ścianą `SCIANY`) ustawione na wspólnym rzucie: rzut przesunięty i obrócony (`R(obrot)·(p − srodek) + przesuniecie`, obrót przeciwnie do ruchu wskazówek zegara);
+- **podział rzutu** — jeden rzut obiektu bez przesunięcia i sale narysowane na nim w CRM;
+- **ściany przesuwne** — odcinek na środku styku obrysów dwóch sal (warstwa `PODZIAL_<n>`); odcinki warstw ścian leżące wzdłuż niego (do 5°) w pasie `pas_m` (0,05–0,6 m) i w jego zasięgu są wycinane, więc po otwarciu ściany przesuwnej sale są jedną salą, a zamknięta ściana przesuwna jest ścianą jak w „Sale łączone”;
+- warstwa `CZESCI_SAL` rzutów jest pomijana (części są w `sale`), ich warstwy `PODZIAL*` zostają liniami `PRZESUWNE_Z_RZUTU`; złożony DXF ma części na wyłączonej warstwie `CZESCI_SAL` (opis „nazwa; wysokość m” w środku obrysu);
+- wynik jak z `/v1/rzut`: `raport` (części, ściany przesuwne, ostrzeżenia, `uklad`: liczba rzutów, sal i ścian przesuwnych) i `pliki` (`dxf`, `podglad`, `linie`); części i ściany przesuwne są sprawdzane jak w rzucie od architekta — np. ściana przesuwna, która nie leży między dwiema salami, to błąd.
+
 ## Modele 3D sprzętu
 
 `models.py` zamienia model od producenta na model do wizualizacji. Producenci udostępniają modele (np. Meyer Sound — Revit, SketchUp, Archicad, 3ds Max, MicroStation, Rhino przez bimobject.com i rysunki AutoCAD 3D); program, w którym je otworzysz, eksportuje do formatu wymiany.
@@ -163,6 +176,7 @@ Bez `--obiekt` warstwy `PODZIAL*` nie są rozpoznawane jako ściany — sala jes
 
 - `GET /v1/zdrowie` — `{"ok": true, "wersja": 1}`;
 - `POST /v1/rzut[?jednostki=…&skala=N]` — rzut obiektu (DXF, DWG, wektorowy PDF; `skala` — N dla PDF w skali 1:N bez opisanych wymiarów): `raport` (podsumowanie sali, części sal z nazwą, wysokością, polem i obrysem, ściany przesuwne, ostrzeżenia) i `pliki` (`podglad` PNG, `linie` — linie rzutu dla edytora wizualizacji w JSON `mavinci-rzut-linie`, `dxf` — gdy plik był DWG albo PDF). DWG wymaga LibreDWG na serwerze (`MAVINCI_DWG2DXF`) — bez niego komunikat, żeby wyeksportować DXF albo PDF;
+- `POST /v1/uklad` — układ sal albo podział rzutu (`room_layout.py`, ZIP z `uklad.json` i rzutami DXF): `raport` i `pliki` (`dxf`, `podglad`, `linie`) jak z `/v1/rzut` (opis wyżej, „Układ sal i podział rzutu”);
 - `POST /v1/pakiet` — paczka wizualizacji (`package.py`): ZIP z `scena.json`, opcjonalnie `rzut.dxf|.dwg|.pdf` (części sal wybrane w `venue.parts` liczone od nowa jak w „Sale łączone”), `modele/*.glb` i `grafika/*.png` (grafiki na frontach ekranów LED, telewizorów i ścianek — `params.image` elementu; na froncie mozaika do 120 kratek w 48 kolorach, `geometry.picture_mesh`; brak pliku — ostrzeżenie); `pliki`: `capture_mvr`, `capture_mvr_glb`, `mapp3d`, `mapp3d_dxf`, `mapp3d_glosniki`, `web_glb`, `rzut_png`, `scena` oraz widoki z GLB (`render_views`): `widok_scena` (scena z widowni), `widok_calosc` (cała sala z góry), `obrot_0…7` (8 widoków dookoła — obracany podgląd w linku dla klienta) i `scena_usdz` (Quick Look na Macu, AR na iPhonie; od u403 bez nakrycia stołów); od u410 kopie ze znakiem wodnym dla linku klienta: `widok_scena_znak`, `widok_calosc_znak`, `rzut_png_znak`, `obrot_0_znak…obrot_7_znak` (JPEG, `watermark.py`: ukośne rzędy adresu strony — `znak.tekst` w `scena.json`, domyślnie www.mavinci.pl, bez „https://” — i półprzezroczyste logo marki na środku — `znak.logo`: `znak/logo.png|jpg|webp` w paczce; czcionka DejaVu Sans Bold z matplotlib); pliki bez znaku zostają dla zespołu; widoki rysuje `models.render_preview` (trójkąty o ramce do 4 × 4 px liczone razem, bryły powtórzone w węzłach — raz; obraz piksel w piksel jak wcześniej);
 - `POST /v1/model?w=…&d=…&h=…[&jednostka=…&os=…&obrot=…]` — treść żądania to plik modelu (z `Content-Length` albo strumieniem `chunked`, do 250 MB), nazwa w nagłówku `X-Filename`; odpowiedź: `raport` i `pliki` (`glb`, `usdz`, `podglad` w base64); błąd — `{"blad": "…"}` z kodem 400/401/413/503/504.
 

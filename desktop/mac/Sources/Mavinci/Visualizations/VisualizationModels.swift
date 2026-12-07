@@ -1691,7 +1691,15 @@ struct VisualizationLocationRoom: Codable, Equatable {
 }
 
 struct VisualizationLocation: Codable, Identifiable, Equatable {
-    struct Plan: Codable, Identifiable, Equatable { let id: String; let name: String; let parts: [String] }
+    struct Plan: Codable, Identifiable, Equatable {
+        let id: String
+        let name: String
+        let parts: [String]
+        /// `object`, `room`, `layout` (u412; starszy serwer — bez).
+        let kind: String?
+        /// Na liście wyboru: rodzaj rzutu przed nazwą (jak `planOptionLabel` w CRM).
+        var label: String { kind == "layout" ? "Układ sal: \(name)" : kind == "room" ? "Rzut sali: \(name)" : name }
+    }
     let id: String
     let name: String
     let rooms: [VisualizationLocationRoom]

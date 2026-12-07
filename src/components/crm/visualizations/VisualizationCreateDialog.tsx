@@ -32,10 +32,21 @@ const key = (value: string) => value.trim().toLowerCase();
 const metres = (value: number) => `${String(Math.round(value * 100) / 100).replace('.', ',')}`;
 const label = 'text-xs text-[#e5e4e2]/60';
 
-/** Wybór dla lokalizacji: pierwszy rzut z częściami (podpowiedziane albo wszystkie) albo sale i wymiary sali. */
+/** Rzut z najwięcej podpowiedzianymi salami (np. sale eventu), przy remisie — pierwszy (układ sal, rzut obiektu, rzut sali). */
+function bestPlan(location: LocationWithPlans | null, wanted: string[]) {
+  if (!location?.plans.length) return null;
+  const hits = (plan: LocationWithPlans['plans'][number]) => plan.parts.filter((part) => wanted.some((w) => key(w) === key(part))).length;
+  return location.plans.reduce((best, plan) => (hits(plan) > hits(best) ? plan : best), location.plans[0]);
+}
+
+/** Rodzaj rzutu w liście wyboru (u412). */
+export const planOptionLabel = (plan: { name: string; kind?: 'object' | 'room' | 'layout' }) =>
+  plan.kind === 'layout' ? `Układ sal: ${plan.name}` : plan.kind === 'room' ? `Rzut sali: ${plan.name}` : plan.name;
+
+/** Wybór dla lokalizacji: rzut z częściami (podpowiedziane albo wszystkie) albo sale i wymiary sali. */
 function selectionFor(list: LocationWithPlans[], locationId: string, wanted: string[]) {
   const location = list.find((l) => l.id === locationId) ?? null;
-  const plan = location?.plans[0] ?? null;
+  const plan = bestPlan(location, wanted);
   let parts: string[] = [];
   if (plan) {
     const matched = plan.parts.filter((part) => wanted.some((w) => key(w) === key(part)));
@@ -222,7 +233,7 @@ export default function VisualizationCreateDialog({ offerId = null, existing = [
           <span className={label}>Lokalizacja (opcjonalnie)</span>
           <select className={inputClass} value={locationId} disabled={busy || locations === null} onChange={(e) => chooseLocation(e.target.value)}>
             <option value="">{locations === null ? 'Wczytuję lokalizacje…' : 'Bez lokalizacji — sala z wymiarów'}</option>
-            {groups.plans.length > 0 && <optgroup label="Z rzutem obiektu">{groups.plans.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</optgroup>}
+            {groups.plans.length > 0 && <optgroup label="Z rzutem">{groups.plans.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</optgroup>}
             {groups.rooms.length > 0 && <optgroup label="Z salami (bez rzutu)">{groups.rooms.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</optgroup>}
             {groups.other.length > 0 && <optgroup label="Pozostałe">{groups.other.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</optgroup>}
           </select>
@@ -250,10 +261,10 @@ export default function VisualizationCreateDialog({ offerId = null, existing = [
         )}
         {location && location.plans.length > 1 && (
           <label className="block">
-            <span className={label}>Rzut obiektu</span>
+            <span className={label}>Rzut</span>
             <select className={inputClass} value={planId} disabled={busy}
               onChange={(e) => { setPlanId(e.target.value); setParts(location.plans.find((p) => p.id === e.target.value)?.parts || []); }}>
-              {location.plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {location.plans.map((p) => <option key={p.id} value={p.id}>{planOptionLabel(p)}</option>)}
             </select>
           </label>
         )}

@@ -102,6 +102,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--wyjscie", default="rzut")
     p.add_argument("--nazwa", default="rzut")
 
+    p = sub.add_parser("uklad", help="Układ sal albo podział rzutu (ZIP: uklad.json, rzuty DXF) → rzut obiektu z częściami sal.")
+    p.add_argument("plik")
+    p.add_argument("--wyjscie", default="rzut")
+    p.add_argument("--nazwa", default="rzut")
+
     p = sub.add_parser("pakiet", help="Paczka wizualizacji (ZIP: scena.json, rzut, modele) → Capture, MAPP 3D, GLB, rzut PNG.")
     p.add_argument("plik")
     p.add_argument("--wyjscie", default="wizualizacja")
@@ -194,6 +199,11 @@ def main(argv: list[str] | None = None) -> int:
 
             report = process_plan(Path(args.plik), Path(args.wyjscie), args.nazwa, units=args.jednostki,
                                   scale=args.skala)
+            print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+        elif args.cmd == "uklad":
+            from .room_layout import compose_layout
+
+            report = compose_layout(Path(args.plik), Path(args.wyjscie), args.nazwa)
             print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
         elif args.cmd == "pakiet":
             from .package import build_package

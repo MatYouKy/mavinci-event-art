@@ -44,6 +44,20 @@ def _plan(path: Path) -> Path:
     return path
 
 
+def _layout(tmp_path: Path) -> Path:
+    """Paczka układu sal (u412): rzut obiektu bez przesunięcia i dwie sale z wymiarów obok, ze ścianą przesuwną."""
+    spec = {"format": "mavinci-uklad", "version": 1, "nazwa": "Układ",
+            "rzuty": [{"plik": "rzuty/0.dxf", "obrot": 0, "srodek": [0, 0], "przesuniecie": [0, 0]}],
+            "sale": [{"nazwa": "C", "obrys": [[24, 0], [30, 0], [30, 8], [24, 8]], "sciany": True},
+                     {"nazwa": "D", "obrys": [[30, 0], [36, 0], [36, 8], [30, 8]], "wysokosc_m": 3, "sciany": True}],
+            "sciany_przesuwne": [{"miedzy": ["C", "D"], "odcinek": [30, 0, 30, 8], "pas_m": 0.1}]}
+    path = tmp_path / "uklad.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("uklad.json", json.dumps(spec))
+        zf.write(_plan(tmp_path / "uklad_rzut.dxf"), "rzuty/0.dxf")
+    return path
+
+
 def _speaker_glb(path: Path) -> Path:
     """Skrzynia z maskownicą z przodu (+Z) i znaczkiem po lewej stronie urządzenia (+X w glTF)."""
     scene = trimesh.Scene()
@@ -332,9 +346,11 @@ from pathlib import Path
 from mavinci_cad.models import convert_model
 from mavinci_cad.package import build_package
 from mavinci_cad.plans import process_plan
-package, plan, model, photo, out = (Path(a) for a in sys.argv[2:7])
+from mavinci_cad.room_layout import compose_layout
+package, plan, model, photo, out, layout = (Path(a) for a in sys.argv[2:8])
 build_package(package, out / "paczka", "w")
 process_plan(plan, out / "rzut", "rzut")
+compose_layout(layout, out / "uklad", "rzut")
 convert_model(model, out / "model", "model", dims_m=(0.389, 0.515, 0.213))
 convert_model(photo, out / "zdjecie", "zdjecie", dims_m=(0.32, 0.30, 0.52))
 print("OK")
@@ -381,7 +397,7 @@ def test_jobs_need_only_server_requirements(tmp_path):
     photo = tmp_path / "przod.jpg"
     Image.new("RGB", (200, 400), (30, 30, 30)).save(photo)
     args = [json.dumps(blocked), str(_package(tmp_path, parts=["Sala B"])), str(_plan(tmp_path / "plan.dxf")),
-            str(_speaker_glb(tmp_path / "glosnik.glb")), str(photo), str(tmp_path / "wynik")]
+            str(_speaker_glb(tmp_path / "glosnik.glb")), str(photo), str(tmp_path / "wynik"), str(_layout(tmp_path))]
     root = Path(__file__).resolve().parent.parent
     run = subprocess.run([sys.executable, "-c", _SERVER_RUN, *args], cwd=root, capture_output=True, text=True, timeout=600,
                          env={**__import__("os").environ, "PYTHONPATH": str(root)})
@@ -406,6 +422,11 @@ def test_server_plan_and_package(cad_server, tmp_path):
     assert code == 200 and set(body["pliki"]) >= {"capture_mvr", "mapp3d", "web_glb", "rzut_png"}
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(body["pliki"]["mapp3d"]))) as zf:
         assert any(n.endswith(".xml") for n in zf.namelist())
+    code, body = _post(cad_server + "/v1/uklad", _layout(tmp_path).read_bytes(), "uklad.zip")
+    assert code == 200 and [p["nazwa"] for p in body["raport"]["czesci"]] == ["C", "D"], body
+    assert body["raport"]["sciany_przesuwne"] == {"PODZIAL_1": ["C", "D"]} and set(body["pliki"]) == {"dxf", "podglad", "linie"}
+    assert base64.b64decode(body["pliki"]["dxf"]).lstrip()[:1] == b"0"
+    assert _post(cad_server + "/v1/uklad", b"x", "uklad.dxf")[0] == 400
     assert _post(cad_server + "/v1/rzut", b"x", "plan.skp")[0] == 400
     assert _post(cad_server + "/v1/inne", b"x", "a.zip")[0] == 404
 

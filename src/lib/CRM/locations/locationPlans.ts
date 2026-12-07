@@ -3,7 +3,11 @@
  * plik od hotelu albo architekta (DXF, DWG, wektorowy PDF) przetworzony przez wizualizator na serwerze — części sal
  * (warstwa CZESCI_SAL) z nazwą, wysokością, polem i obrysem, ściany przesuwne między nimi, podgląd PNG. Części są
  * dopasowane do sal lokalizacji po nazwie. Ten sam moduł w CRM, na serwerze (i w telefonie — później).
+ * Od u412 (migracja 20261212250000) rodzaje: rzut obiektu (`object`, w CRM można na nim narysować sale — podział), rzut
+ * sali (`room`, jeden na salę, z obrysem sali) i układ sal (`layout`, sale ustawione obok siebie w CRM) — `roomLayout.ts`.
  */
+
+import { drawingFromRow, type LayoutDrawing, type SplitDrawing } from './roomLayout';
 
 export const LOCATION_PLAN_BUCKET = 'location-plans';
 export const LOCATION_PLAN_EXTENSIONS = ['.dxf', '.dwg', '.pdf'];
@@ -22,8 +26,11 @@ export function locationPlanScale(value: unknown): number | null {
 }
 
 export const LOCATION_PLAN_HINT =
-  'DXF, DWG albo PDF z programu CAD (nie skan), do 100 MB; PDF bez opisanych wymiarów — podasz skalę rysunku. Części sal '
-  + 'na warstwie CZESCI_SAL (obrys i nazwa jak sala w CRM) pozwalają łączyć sale w wizualizacji.';
+  'DXF, DWG albo PDF z programu CAD (nie skan), do 100 MB; PDF bez opisanych wymiarów — podasz skalę rysunku. Sale na '
+  + 'rzucie obiektu narysujesz w CRM („Podziel na sale”) — albo są w pliku na warstwie CZESCI_SAL (obrys i nazwa jak sala w CRM).';
+
+/** Rodzaj rzutu (u412): z pliku dla obiektu, rzut jednej sali, układ sal złożony w CRM. */
+export type LocationPlanKind = 'object' | 'room' | 'layout';
 
 export interface LocationPlanPart {
   name: string;
@@ -37,11 +44,21 @@ export interface LocationPlanPart {
 export interface LocationPlan {
   id: string;
   locationId: string;
+  /** Od u412; starszy serwer — zawsze `object`. */
+  kind: LocationPlanKind;
+  /** Rzut sali (`kind: room`) — sala lokalizacji. */
+  roomId: string | null;
+  /** Narysowane w CRM: podział rzutu albo obrys sali (`split`), układ sal (`layout`). */
+  drawing: SplitDrawing | LayoutDrawing | null;
   name: string;
   sourceName: string;
   sourcePath: string;
   dxfPath: string | null;
+  /** DXF z pliku przed podziałem w CRM (kolejny podział liczy się od niego). */
+  baseDxfPath: string | null;
   previewPath: string;
+  /** Linie rzutu dla edytorów (JSON z wizualizatora). */
+  linesPath: string | null;
   roomIds: string[];
   parts: LocationPlanPart[];
   /** Ściana przesuwna (warstwa) → dwie części, które rozdziela. */
@@ -89,14 +106,20 @@ export function locationPlanFromRow(row: Record<string, unknown> | null | undefi
   }
   const sala = (report.sala && typeof report.sala === 'object' ? report.sala : {}) as Record<string, unknown>;
   const size = Array.isArray(sala.zakres_m) && sala.zakres_m.length === 2 ? (sala.zakres_m as number[]) : null;
+  const kind: LocationPlanKind = row.kind === 'room' || row.kind === 'layout' ? row.kind : 'object';
   return {
     id: row.id,
     locationId: text(row.location_id),
+    kind,
+    roomId: kind === 'room' ? text(row.room_id) || null : null,
+    drawing: drawingFromRow(row.drawing),
     name: text(row.name),
     sourceName: text(row.source_name),
     sourcePath: text(row.source_path),
     dxfPath: text(row.dxf_path) || null,
+    baseDxfPath: text(row.base_dxf_path) || null,
     previewPath: text(row.preview_path),
+    linesPath: text(row.lines_path) || null,
     roomIds: Array.isArray(row.room_ids) ? (row.room_ids as unknown[]).filter((id): id is string => typeof id === 'string') : [],
     parts,
     partitions,

@@ -5,6 +5,8 @@
 * ``GET /v1/zdrowie`` — czy usługa działa i których bibliotek z ``requirements-server.txt`` brakuje (``brak``);
 * ``POST /v1/rzut`` — rzut obiektu (DXF, DWG, wektorowy PDF; parametry ``jednostki`` i ``skala`` — N dla PDF 1:N): podsumowanie, części sal
   (``CZESCI_SAL``), ściany przesuwne, podgląd PNG, DXF w metrach (gdy plik był DWG albo PDF);
+* ``POST /v1/uklad`` — układ sal albo podział rzutu (ZIP: ``uklad.json`` i rzuty DXF, ``room_layout.py``): rzut obiektu z częściami sal
+  i ścianami przesuwnymi jak z ``/v1/rzut`` (DXF, podgląd, linie, raport);
 * ``POST /v1/pakiet`` — paczka wizualizacji (ZIP: ``scena.json``, rzut, ``modele/*.glb``): MVR dla Capture, projekt
   MAPP 3D z tabelą głośników, GLB dla przeglądarki, rzut PNG (``package.py``);
 * ``POST /v1/model`` — model 3D sprzętu: treść żądania to plik (GLB, OBJ, STL, ZIP …; z ``Content-Length``
@@ -103,6 +105,7 @@ JOBS = {
     "/v1/model": ("model", MODEL_FORMATS | PHOTO_FORMATS | {".zip"}, "modelu"),
     "/v1/rzut": ("rzut", PLAN_FORMATS, "rzutu"),
     "/v1/pakiet": ("pakiet", {".zip"}, "wizualizacji"),
+    "/v1/uklad": ("uklad", {".zip"}, "układu sal"),
 }
 
 
@@ -163,7 +166,7 @@ def run_job(path: str, source: Path | bytes, filename: str, query: dict) -> dict
         else:
             os.replace(source, src)
         out = Path(tmp) / "wynik"
-        name = {"model": "model", "rzut": "rzut", "pakiet": "wizualizacja"}[command]
+        name = {"model": "model", "rzut": "rzut", "uklad": "rzut", "pakiet": "wizualizacja"}[command]
         cmd = [sys.executable, "-m", "mavinci_cad", command, str(src), "--wyjscie", str(out), "--nazwa", name, *extra]
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "MPLBACKEND": "Agg", "MPLCONFIGDIR": tmp,
                "HOME": tmp, "LANG": "C.UTF-8", **JOB_THREAD_ENV}

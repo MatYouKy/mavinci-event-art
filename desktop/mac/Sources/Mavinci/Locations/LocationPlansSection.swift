@@ -1,34 +1,80 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Lokalizacja → „Rzuty obiektu” (w `LocationPanel` na `LocationDetailView`) — jak `LocationPlansSection` w CRM. Rzut od hotelu albo architekta (DXF, DWG, PDF, do 100 MB)
-// przetwarza wizualizator na serwerze: podgląd, części sal (warstwa CZESCI_SAL) dopasowane do sal po nazwie, ściany przesuwne.
-// Wgrywanie (plik prosto z dysku), zmiana nazwy i usuwanie: administrator albo „Lokalizacje — zarządzanie”.
-// Serwer: `/bridge/native/v1/location-plans` (lista `GET ?locationId=…`, `op=upload|rename|delete`).
-// PDF bez opisanych wymiarów: serwer odpowiada `needsScale`, sekcja pyta o skalę rysunku (1:N) i wgrywa plik ponownie (`skala=N`).
+// Lokalizacja → „Rzuty i układ sal” (w `LocationPanel` na `LocationDetailView`) — jak `LocationPlansSection` w CRM (u377, od u412
+// w trzech częściach):
+// * Rzuty sal — rzut każdej sali osobno (DXF, DWG, PDF z dysku — przeciągnięty na salę — albo z materiałów sali) z obrysem
+//   sali („Obrys sali”, `PlanDrawingSheet`); sala bez rzutu wchodzi do układu jako prostokąt z wymiarów.
+// * Układy sal — sale ustawione obok siebie, ściany przesuwne na stykach (`RoomLayoutSheet`); wizualizator składa z nich
+//   rzut obiektu z częściami sal, który wybiera się w wizualizacji.
+// * Rzuty obiektu — rzut od hotelu albo architekta; „Podziel na sale” — sale i ściany przesuwne narysowane na rzucie.
+// Zmiany: administrator albo „Lokalizacje — zarządzanie”. Serwer: `/bridge/native/v1/location-plans` (lista `GET ?locationId=…`,
+// `op=upload` z `roomId`, `material`, `drawing`, `layout`, `rename`, `delete`). PDF bez opisanych wymiarów: serwer odpowiada
+// `needsScale`, sekcja pyta o skalę rysunku (1:N) i wgrywa plik ponownie (`skala=N`).
 
 struct LocationPlanPart: Decodable, Hashable {
     let name: String
     let heightM: Double?
     let areaM2: Double
     let roomId: String?
+    /// Obrys części w układzie rzutu (starszy serwer — bez).
+    let outline: [[Double]]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        heightM = try c.decodeIfPresent(Double.self, forKey: .heightM)
+        areaM2 = (try? c.decode(Double.self, forKey: .areaM2)) ?? 0
+        roomId = try c.decodeIfPresent(String.self, forKey: .roomId)
+        outline = (try? c.decodeIfPresent([[Double]].self, forKey: .outline)) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, heightM, areaM2, roomId, outline }
+
+    var ring: PlanRing { outline.filter { $0.count >= 2 }.map { CGPoint(x: $0[0], y: $0[1]) } }
 }
 
 struct LocationPlanLinks: Decodable, Hashable {
     let preview: String?
     let source: String?
     let dxf: String?
+    /// Linie rzutu dla edytorów (od u412).
+    let lines: String?
 }
 
-struct LocationPlanRow: Decodable, Hashable, Identifiable {
+struct LocationPlanRow: Decodable, Identifiable, Equatable {
     let id: String
     let name: String
     let sourceName: String
+    /// `object`, `room`, `layout` (u412; starszy serwer — `object`).
+    let kind: String
+    let roomId: String?
+    let roomIds: [String]
     let parts: [LocationPlanPart]
     let partitions: [String: [String]]
     let sizeM: [Double]?
     let warnings: [String]
     let links: LocationPlanLinks
+    /// Narysowane w CRM: `split` (części, `sliding`) albo `layout` (`rooms`, `sliding`, `gap`).
+    let drawing: JSONValue?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        sourceName = (try? c.decode(String.self, forKey: .sourceName)) ?? ""
+        kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "object"
+        roomId = try? c.decodeIfPresent(String.self, forKey: .roomId)
+        roomIds = (try? c.decodeIfPresent([String].self, forKey: .roomIds)) ?? []
+        parts = (try? c.decode([LocationPlanPart].self, forKey: .parts)) ?? []
+        partitions = (try? c.decode([String: [String]].self, forKey: .partitions)) ?? [:]
+        sizeM = try? c.decodeIfPresent([Double].self, forKey: .sizeM)
+        warnings = (try? c.decode([String].self, forKey: .warnings)) ?? []
+        links = try c.decode(LocationPlanLinks.self, forKey: .links)
+        drawing = try? c.decodeIfPresent(JSONValue.self, forKey: .drawing)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, sourceName, kind, roomId, roomIds, parts, partitions, sizeM, warnings, links, drawing }
 
     /// Opis jednym wierszem jak `locationPlanSummary` w CRM.
     var summary: String {
@@ -37,11 +83,60 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
         return [size, partsText].compactMap { $0 }.joined(separator: " · ")
     }
     static func metres(_ value: Double) -> String { String(format: "%.2f", value).replacingOccurrences(of: ".", with: ",") }
+
+    /// Pary z rysunku (`drawing.sliding`).
+    var drawingSliding: [[String]] { drawing?.object["sliding"]?.array.map { $0.array.map(\.text) } ?? [] }
+}
+
+/// Rozszerzenia rzutów (DXF, DWG, PDF).
+private let planFileExtensions = ["dxf", "dwg", "pdf"]
+
+/// Plik rzutu z materiałów sali.
+private struct PlanAsset: Hashable {
+    let path: String
+    let name: String
+}
+
+/// Sala lokalizacji dla sekcji rzutów: wymiary i pliki rzutów z materiałów sali.
+private struct PlanRoom: Identifiable {
+    let id: String
+    let name: String
+    let lengthM: Double?
+    let widthM: Double?
+    let assets: [PlanAsset]
+
+    init(_ room: CrmLocationRoom) {
+        id = room.id
+        name = room.name
+        func positive(_ key: String) -> Double? {
+            guard case .number(let value)? = room.technical[key], value.isFinite, value > 0 else { return nil }
+            return value
+        }
+        lengthM = positive("length_m")
+        widthM = positive("width_m")
+        assets = (room.technical["assets"]?.array ?? []).compactMap { asset -> PlanAsset? in
+            let o = asset.object
+            let path = o["path"]?.text ?? ""
+            guard o["kind"]?.text == "plan", planFileExtensions.contains((path as NSString).pathExtension.lowercased()) else { return nil }
+            return PlanAsset(path: path, name: o["name"]?.text.nonEmpty ?? (path as NSString).lastPathComponent)
+        }
+    }
+}
+
+private struct DrawingTarget: Identifiable {
+    let id = UUID()
+    let plan: LocationPlanRow
+    let roomName: String?
+}
+
+private struct LayoutTarget: Identifiable {
+    let id = UUID()
+    let layout: LocationPlanRow?
 }
 
 @MainActor struct LocationPlansSection: View {
     let locationID: String
-    let rooms: [(id: String, name: String)]
+    let rooms: [CrmLocationRoom]
     let canManage: Bool
     @EnvironmentObject private var workspace: Workspace
     @Environment(\.crmTheme) private var theme
@@ -49,85 +144,292 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
     @State private var loading = true
     @State private var unavailable = false
     @State private var importing = false
-    @State private var dropping = false
+    @State private var importRoom: String?
+    @State private var dropping: String?
     @State private var removing: LocationPlanRow?
     @State private var renaming: LocationPlanRow?
     @State private var newName = ""
-    @State private var scaleFile: URL?
+    @State private var scaleAsk: ScaleAsk?
     @State private var scaleText = "100"
+    @State private var drawingTarget: DrawingTarget?
+    @State private var layoutTarget: LayoutTarget?
 
-    static let extensions = ["dxf", "dwg", "pdf"]
+    /// PDF bez opisanych wymiarów: plik z dysku (sala albo obiekt) albo plik z materiałów sali.
+    private enum ScaleAsk {
+        case file(URL, roomID: String?)
+        case material(roomID: String, path: String, name: String)
+        var name: String {
+            switch self {
+            case .file(let url, _): return url.lastPathComponent
+            case .material(_, _, let name): return name
+            }
+        }
+    }
+
+    static let extensions = planFileExtensions
     static let maxMB = 100
 
+    private var planRooms: [PlanRoom] { rooms.map(PlanRoom.init) }
+    private var roomPlans: [String: LocationPlanRow] {
+        Dictionary(plans.filter { $0.kind == "room" && $0.roomId != nil }.map { ($0.roomId!, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+    private var layouts: [LocationPlanRow] { plans.filter { $0.kind == "layout" } }
+    private var objects: [LocationPlanRow] { plans.filter { $0.kind != "room" && $0.kind != "layout" } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 8) {
-                Text("Rzut sali do wizualizacji — jeden plik na obiekt (np. sale łączone na jednym rysunku). DXF, DWG albo PDF z programu CAD (nie skan), do \(Self.maxMB) MB; PDF bez opisanych wymiarów — podasz skalę rysunku. Części sal na warstwie CZESCI_SAL (obrys i nazwa jak sala w CRM) pozwalają łączyć sale w wizualizacji.")
-                .font(.callout).foregroundStyle(.secondary)
-                Spacer()
-                if canManage && !unavailable {
-                    Button { importing = true } label: { Label("Wgraj rzut…", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(.borderedProminent).controlSize(.small)
-                }
-            }
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Rzuty do wizualizacji: każda sala osobno, układ sal, które łączą się w większą (ściany przesuwne), albo rzut całego obiektu podzielony na sale. DXF, DWG albo PDF z programu CAD (nie skan), do \(Self.maxMB) MB; PDF bez opisanych wymiarów — podasz skalę rysunku.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if loading {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity)
             } else if unavailable {
                 Text("Rzuty obiektu nie są jeszcze włączone w bazie (migracja 20261212180000).").foregroundStyle(.secondary)
-            } else if plans.isEmpty {
-                Text(canManage ? "Przeciągnij tu rzut (DXF, DWG, PDF) albo wybierz „Wgraj rzut…”." : "Brak rzutów obiektu.")
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 20)
             } else {
-                ForEach(plans) { plan in row(plan) }
+                roomsSection
+                layoutsSection
+                objectsSection
             }
         }
-        .overlay {
-            if dropping && canManage {
-                RoundedRectangle(cornerRadius: 12).fill(theme.accent.opacity(0.14))
-                    .overlay { Label("Upuść rzut", systemImage: "square.and.arrow.down").font(.title3).foregroundStyle(theme.accent) }
-            }
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard canManage, let url = urls.first(where: \.isFileURL) else { return false }
-            Task { await upload(url) }
-            return true
-        } isTargeted: { dropping = $0 }
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.extensions.compactMap { UTType(filenameExtension: $0) }) { result in
-            if case .success(let url) = result { Task { await upload(url) } }
+            if case .success(let url) = result { Task { await upload(url, roomID: importRoom) } }
         }
-        .confirmationDialog("Usuń rzut", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            Button("Usuń rzut", role: .destructive) {
+        .confirmationDialog("Usuń", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            Button("Usuń", role: .destructive) {
                 guard let plan = removing else { return }
-                Task { await post(["op": "delete", "id": plan.id], pending: "Usuwanie rzutu…", success: "Rzut usunięty") }
+                Task { await post(["op": .string("delete"), "id": .string(plan.id)], pending: "Usuwanie…", success: plan.kind == "layout" ? "Układ sal usunięty" : "Rzut usunięty") }
             }
             Button("Anuluj", role: .cancel) {}
-        } message: { Text("Rzut „\(removing?.name ?? "")” zostanie usunięty razem z plikami.") }
-        .alert("Skala rysunku", isPresented: Binding(get: { scaleFile != nil }, set: { if !$0 { scaleFile = nil } })) {
+        } message: {
+            Text("\(removing.map(Self.what) ?? "Rzut") zostanie usunięty razem z plikami.")
+        }
+        .alert("Skala rysunku", isPresented: Binding(get: { scaleAsk != nil }, set: { if !$0 { scaleAsk = nil } })) {
             TextField("1:", text: $scaleText)
             Button("Wczytaj ze skalą") {
-                guard let url = scaleFile else { return }
+                guard let ask = scaleAsk else { return }
                 guard let scale = Self.scale(scaleText) else {
                     workspace.error = "Podaj skalę rysunku od 5 do 5000 (np. 100 dla 1:100)."
                     return
                 }
-                Task { await upload(url, scale: scale) }
+                Task {
+                    switch ask {
+                    case .file(let url, let room): await upload(url, roomID: room, scale: scale)
+                    case .material(let room, let path, let name): await fromMaterial(room, path: path, name: name, scale: scale)
+                    }
+                }
             }
             Button("Anuluj", role: .cancel) {}
         } message: {
-            Text("W „\(scaleFile?.lastPathComponent ?? "")” nie ma opisanych wymiarów, więc wizualizator nie zna skali rysunku. Wpisz skalę z tabelki rysunku (np. 100 dla 1:100) albo wgraj rzut w DXF.")
+            Text("W „\(scaleAsk?.name ?? "")” nie ma opisanych wymiarów, więc wizualizator nie zna skali rysunku. Wpisz skalę z tabelki rysunku (np. 100 dla 1:100) albo wgraj rzut w DXF.")
         }
-        .alert("Nazwa rzutu", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .alert("Nazwa", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Nazwa", text: $newName)
             Button("Zapisz") {
                 guard let plan = renaming else { return }
                 let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !name.isEmpty && name != plan.name {
-                    Task { await post(["op": "rename", "id": plan.id, "name": name], pending: "Zapisywanie…", success: "Nazwa rzutu zmieniona") }
+                    Task { await post(["op": .string("rename"), "id": .string(plan.id), "name": .string(name)], pending: "Zapisywanie…", success: "Nazwa zmieniona") }
                 }
             }
             Button("Anuluj", role: .cancel) {}
         }
+        .sheet(item: $drawingTarget) { target in
+            PlanDrawingSheet(
+                model: PlanDrawingModel(
+                    parts: Self.drawingParts(target.plan), sliding: target.plan.drawing == nil ? Array(target.plan.partitions.values) : target.plan.drawingSliding,
+                    rooms: planRooms.map { PlanDrawingRoom(name: $0.name, lengthM: $0.lengthM, widthM: $0.widthM) },
+                    roomName: target.roomName, linesURL: target.plan.links.lines),
+                title: target.roomName.map { "Obrys sali — \($0)" } ?? "Podziel na sale — \(target.plan.name)"
+            ) { drawing in
+                await saveEditor(["op": .string("drawing"), "id": .string(target.plan.id), "drawing": drawing],
+                                 pending: target.roomName == nil ? "Zapisywanie podziału rzutu…" : "Zapisywanie obrysu sali…",
+                                 success: target.roomName == nil ? "Podział rzutu zapisany" : "Obrys sali zapisany")
+            }
+            .environmentObject(workspace).environment(\.crmTheme, theme).tint(theme.accent)
+        }
+        .sheet(item: $layoutTarget) { target in
+            RoomLayoutSheet(model: layoutModel(target.layout)) { name, drawing in
+                var message: [String: JSONValue] = ["op": .string("layout"), "locationId": .string(locationID), "name": .string(name), "drawing": drawing]
+                if let layout = target.layout { message["id"] = .string(layout.id) }
+                return await saveEditor(message, pending: "Zapisywanie układu sal…", success: "Układ sal zapisany")
+            }
+            .environmentObject(workspace).environment(\.crmTheme, theme).tint(theme.accent)
+        }
         .task(id: locationID) { await load() }
+    }
+
+    private static func what(_ plan: LocationPlanRow) -> String {
+        switch plan.kind {
+        case "room": return "Rzut sali „\(plan.name)”"
+        case "layout": return "Układ sal „\(plan.name)”"
+        default: return "Rzut „\(plan.name)”"
+        }
+    }
+
+    /// Sale do edytora: z rysunku w CRM, inaczej z rzutu (części z pliku).
+    private static func drawingParts(_ plan: LocationPlanRow) -> [PlanSplitPart] {
+        if let raw = plan.drawing?.object, raw["format"]?.text == "split" {
+            return (raw["parts"]?.array ?? []).compactMap { part in
+                let o = part.object
+                let ring = (o["outline"]?.array ?? []).compactMap { p -> CGPoint? in
+                    let xy = p.array
+                    guard xy.count == 2 else { return nil }
+                    return CGPoint(x: xy[0].number, y: xy[1].number)
+                }
+                return ring.count >= 3 ? PlanSplitPart(name: o["name"]?.text ?? "", outline: ring) : nil
+            }
+        }
+        return plan.parts.filter { $0.ring.count >= 3 }.map { PlanSplitPart(name: $0.name, outline: $0.ring) }
+    }
+
+    private func layoutModel(_ layout: LocationPlanRow?) -> RoomLayoutModel {
+        let plansByRoom = roomPlans
+        let rooms: [RoomLayoutRoom] = planRooms.map { room in
+            if let plan = plansByRoom[room.id] {
+                let part = plan.parts.first { RoomLayoutGeometry.nameKey($0.name) == RoomLayoutGeometry.nameKey(room.name) } ?? plan.parts.first
+                if let ring = part?.ring, ring.count >= 3 {
+                    return RoomLayoutRoom(id: room.id, name: room.name, outline: ring, linesURL: plan.links.lines, hasPlan: true)
+                }
+            }
+            let outline = room.lengthM.flatMap { l in room.widthM.map { w in RoomLayoutGeometry.rect(0, 0, l, w) } }
+            return RoomLayoutRoom(id: room.id, name: room.name, outline: outline, linesURL: nil, hasPlan: false)
+        }
+        let raw = layout?.drawing?.object ?? [:]
+        let placed = (raw["rooms"]?.array ?? []).compactMap { item -> PlanLayoutRoom? in
+            let o = item.object
+            guard let id = o["roomId"]?.text, !id.isEmpty else { return nil }
+            return PlanLayoutRoom(roomId: id, x: o["x"]?.number ?? 0, y: o["y"]?.number ?? 0, rotation: o["rotation"]?.number ?? 0)
+        }
+        return RoomLayoutModel(rooms: rooms, layoutID: layout?.id, name: layout?.name ?? "", placed: placed,
+                               sliding: layout?.drawingSliding ?? [], gap: raw["gap"]?.number ?? 0)
+    }
+
+    // MARK: Części sekcji
+
+    private var roomsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Rzuty sal").font(.headline).foregroundStyle(theme.accent)
+            Text("Przeciągnij rzut na salę (DXF, DWG, PDF) albo wybierz plik z materiałów sali. Rzut sali ma obrys sali — popraw go w „Obrys sali”. Sala bez rzutu wchodzi do układu jako prostokąt z długości i szerokości.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if planRooms.isEmpty {
+                Text("Dodaj sale w „Sale i przestrzenie zewnętrzne”.").foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
+                    ForEach(planRooms) { room in roomCard(room) }
+                }
+            }
+        }
+    }
+
+    private func roomCard(_ room: PlanRoom) -> some View {
+        let plan = roomPlans[room.id]
+        let inLayouts = layouts.filter { $0.roomIds.contains(room.id) }.map(\.name)
+        let target = "room:\(room.id)"
+        let status: String = {
+            if let plan {
+                let area = plan.parts.first.map { " · obrys \(Int($0.areaM2.rounded())) m²" } ?? ""
+                return "Rzut sali\(area)\(plan.drawing == nil ? "" : " (narysowany w CRM)")"
+            }
+            if let l = room.lengthM, let w = room.widthM { return "Bez rzutu — z wymiarów \(LocationPlanRow.metres(l)) × \(LocationPlanRow.metres(w)) m" }
+            return "Bez rzutu i wymiarów"
+        }()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(room.name)
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                    if !inLayouts.isEmpty { Text("W układzie: \(inLayouts.joined(separator: ", "))").font(.caption).foregroundStyle(.tertiary) }
+                }
+                Spacer()
+                if let address = plan?.links.preview, let url = URL(string: address) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image { image.resizable().scaledToFit() } else { ProgressView().controlSize(.mini) }
+                    }
+                    .frame(width: 84, height: 56)
+                    .background(Color(red: 0.984, green: 0.984, blue: 0.973), in: RoundedRectangle(cornerRadius: 4))
+                }
+            }
+            ForEach(Array((plan?.warnings ?? []).prefix(2)), id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+            if canManage {
+                HStack(spacing: 6) {
+                    Button(plan == nil ? "Wgraj rzut sali…" : "Wymień rzut…", systemImage: "square.and.arrow.up") { importRoom = room.id; importing = true }
+                    if !room.assets.isEmpty {
+                        Menu("Z materiałów sali") {
+                            ForEach(room.assets, id: \.path) { asset in
+                                Button(asset.name) { Task { await fromMaterial(room.id, path: asset.path, name: asset.name) } }
+                            }
+                        }
+                        .fixedSize()
+                    }
+                    if let plan {
+                        Button("Obrys sali", systemImage: "ruler") { drawingTarget = DrawingTarget(plan: plan, roomName: room.name) }.disabled(plan.links.lines == nil)
+                        if let dxf = plan.links.dxf.flatMap(URL.init(string:)) {
+                            Button("DXF", systemImage: "arrow.down.circle") { NSWorkspace.shared.open(dxf) }
+                        }
+                        Button("Usuń rzut", systemImage: "trash", role: .destructive) { removing = plan }
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(dropping == target ? theme.accent.opacity(0.14) : Color.primary.opacity(0.03)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(dropping == target ? theme.accent : Color.clear))
+        .dropDestination(for: URL.self) { urls, _ in
+            guard canManage, let url = urls.first(where: \.isFileURL) else { return false }
+            Task { await upload(url, roomID: room.id) }
+            return true
+        } isTargeted: { on in
+            if on { dropping = target } else if dropping == target { dropping = nil }
+        }
+    }
+
+    private var layoutsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Układy sal").font(.headline).foregroundStyle(theme.accent)
+                Spacer()
+                if canManage && !planRooms.isEmpty {
+                    Button("Nowy układ sal", systemImage: "plus") { layoutTarget = LayoutTarget(layout: nil) }.controlSize(.small)
+                }
+            }
+            Text("Sale ustawione obok siebie jak w obiekcie; na stykach sal — ściany przesuwne. W wizualizacji wybiera się układ i sale, które mają być otwarte razem.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if layouts.isEmpty {
+                Text("Brak układów sal.").foregroundStyle(.secondary)
+            } else {
+                ForEach(layouts) { plan in row(plan) }
+            }
+        }
+    }
+
+    private var objectsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Rzuty obiektu").font(.headline).foregroundStyle(theme.accent)
+                Spacer()
+                if canManage {
+                    Button("Wgraj rzut obiektu…", systemImage: "square.and.arrow.up") { importRoom = nil; importing = true }.controlSize(.small)
+                }
+            }
+            Text("Jeden plik na obiekt albo jego część (np. kilka sal na jednym rysunku). „Podziel na sale” — narysuj sale na rzucie i zaznacz ściany przesuwne.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if objects.isEmpty {
+                Text(canManage ? "Przeciągnij tu rzut obiektu (DXF, DWG, PDF) albo wybierz „Wgraj rzut obiektu…”." : "Brak rzutów obiektu.")
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 20)
+            } else {
+                ForEach(objects) { plan in row(plan) }
+            }
+        }
+        .padding(dropping == "object" ? 6 : 0)
+        .background(RoundedRectangle(cornerRadius: 12).fill(dropping == "object" ? theme.accent.opacity(0.14) : Color.clear))
+        .dropDestination(for: URL.self) { urls, _ in
+            guard canManage, let url = urls.first(where: \.isFileURL) else { return false }
+            Task { await upload(url, roomID: nil) }
+            return true
+        } isTargeted: { on in
+            if on { dropping = "object" } else if dropping == "object" { dropping = nil }
+        }
     }
 
     private func roomName(_ id: String?) -> String? { rooms.first { $0.id == id }?.name }
@@ -158,7 +460,8 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
             VStack(alignment: .leading, spacing: 8) {
                 Text(plan.name).font(.title3.weight(.light))
                 Text(plan.summary).font(.callout).foregroundStyle(.secondary)
-                Text("Plik: \(plan.sourceName)").font(.caption).foregroundStyle(.secondary)
+                Text(plan.kind == "layout" ? "Układ \(plan.roomIds.count) sal z CRM" : "Plik: \(plan.sourceName)\(plan.drawing == nil ? "" : " · sale narysowane w CRM")")
+                    .font(.caption).foregroundStyle(.secondary)
                 ForEach(plan.parts, id: \.name) { part in
                     HStack {
                         Text(part.name)
@@ -176,16 +479,24 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
                 ForEach(plan.warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
                 HStack(spacing: 8) {
                     if let source = plan.links.source.flatMap(URL.init(string:)) {
-                        Button { NSWorkspace.shared.open(source) } label: { Label("Plik", systemImage: "arrow.down.circle") }.controlSize(.small)
+                        Button { NSWorkspace.shared.open(source) } label: { Label("Plik", systemImage: "arrow.down.circle") }
                     }
                     if let dxf = plan.links.dxf.flatMap(URL.init(string:)) {
-                        Button { NSWorkspace.shared.open(dxf) } label: { Label("DXF (metry)", systemImage: "arrow.down.circle") }.controlSize(.small)
+                        Button { NSWorkspace.shared.open(dxf) } label: { Label("DXF (metry)", systemImage: "arrow.down.circle") }
+                    }
+                    if canManage && plan.kind == "object" {
+                        Button { drawingTarget = DrawingTarget(plan: plan, roomName: nil) } label: { Label("Podziel na sale", systemImage: "pencil.and.outline") }
+                            .disabled(plan.links.lines == nil)
+                    }
+                    if canManage && plan.kind == "layout" {
+                        Button { layoutTarget = LayoutTarget(layout: plan) } label: { Label("Edytuj układ", systemImage: "square.grid.3x1.below.line.grid.1x2") }
                     }
                     if canManage {
-                        Button { newName = plan.name; renaming = plan } label: { Label("Nazwa", systemImage: "pencil") }.controlSize(.small)
-                        Button(role: .destructive) { removing = plan } label: { Label("Usuń", systemImage: "trash") }.controlSize(.small)
+                        Button { newName = plan.name; renaming = plan } label: { Label("Nazwa", systemImage: "pencil") }
+                        Button(role: .destructive) { removing = plan } label: { Label("Usuń", systemImage: "trash") }
                     }
                 }
+                .controlSize(.small)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -197,6 +508,11 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
     private struct ListReply: Decodable {
         let plans: [LocationPlanRow]
         let unavailable: Bool?
+    }
+
+    private struct ChangeReply: Decodable {
+        let plan: LocationPlanRow?
+        let plans: [LocationPlanRow]
     }
 
     private func request(_ query: [URLQueryItem]) async throws -> URLRequest {
@@ -241,12 +557,22 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
         loading = false
     }
 
-    private func upload(_ url: URL, scale: Double? = nil) async {
+    private func finish(_ reply: ChangeReply, success: String) {
+        plans = reply.plans
+        let unmatched = reply.plan?.kind == "object" ? (reply.plan?.parts.filter { $0.roomId == nil }.map(\.name) ?? []) : []
+        if unmatched.isEmpty {
+            workspace.succeed(success)
+        } else {
+            workspace.snack = Snack(kind: .info, text: "\(success). Sale bez sali o tej nazwie w lokalizacji: \(unmatched.joined(separator: ", ")).")
+        }
+    }
+
+    private func upload(_ url: URL, roomID: String?, scale: Double? = nil) async {
         guard Self.extensions.contains(url.pathExtension.lowercased()) else {
             workspace.error = "Nieobsługiwany plik \(url.lastPathComponent) — rzut w DXF, DWG albo PDF."
             return
         }
-        await workspace.withPending("Wczytywanie rzutu…") {
+        await workspace.withPending(roomID == nil ? "Wczytywanie rzutu obiektu…" : "Wczytywanie rzutu sali…") {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
@@ -256,6 +582,7 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
                     return
                 }
                 var query = [URLQueryItem(name: "op", value: "upload"), URLQueryItem(name: "locationId", value: locationID)]
+                if let roomID { query.append(URLQueryItem(name: "roomId", value: roomID)) }
                 if let scale { query.append(URLQueryItem(name: "skala", value: String(format: "%g", scale))) }
                 var request = try await request(query)
                 let ascii = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
@@ -265,33 +592,61 @@ struct LocationPlanRow: Decodable, Hashable, Identifiable {
                 request.setValue(url.lastPathComponent.addingPercentEncoding(withAllowedCharacters: ascii) ?? "rzut", forHTTPHeaderField: "X-Filename")
                 let (data, response) = try await URLSession.shared.upload(for: request, fromFile: url)
                 try check(data, response)
-                struct Reply: Decodable { let plan: LocationPlanRow?; let plans: [LocationPlanRow] }
-                let reply = try JSONDecoder().decode(Reply.self, from: data)
-                plans = reply.plans
-                let unmatched = reply.plan?.parts.filter { $0.roomId == nil }.map(\.name) ?? []
-                if unmatched.isEmpty {
-                    workspace.succeed("Rzut obiektu zapisany")
-                } else {
-                    workspace.snack = Snack(kind: .info, text: "Rzut zapisany. Części bez sali o tej nazwie: \(unmatched.joined(separator: ", ")).")
-                }
+                finish(try JSONDecoder().decode(ChangeReply.self, from: data), success: roomID == nil ? "Rzut obiektu zapisany" : "Rzut sali zapisany")
             } catch is ScaleNeeded {
                 scaleText = "100"
-                scaleFile = url
+                scaleAsk = .file(url, roomID: roomID)
             } catch {
                 workspace.error = failureText(error, "Nie udało się przesłać rzutu.")
             }
         }
     }
 
-    private func post(_ body: [String: String], pending: String, success: String) async {
+    private func fromMaterial(_ roomID: String, path: String, name: String, scale: Double? = nil) async {
+        var body: [String: JSONValue] = ["op": .string("material"), "locationId": .string(locationID), "roomId": .string(roomID), "path": .string(path)]
+        if let scale { body["skala"] = .number(scale) }
+        await workspace.withPending("Wczytywanie rzutu sali z materiałów…") {
+            do {
+                let data = try await send(body, timeout: 600)
+                finish(try JSONDecoder().decode(ChangeReply.self, from: data), success: "Rzut sali zapisany")
+            } catch is ScaleNeeded {
+                scaleText = "100"
+                scaleAsk = .material(roomID: roomID, path: path, name: name)
+            } catch {
+                workspace.error = failureText(error, "Nie udało się wczytać rzutu z materiałów.")
+            }
+        }
+    }
+
+    private func send(_ body: [String: JSONValue], timeout: TimeInterval = 60) async throws -> Data {
+        var request = try await request([])
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try check(data, response)
+        return data
+    }
+
+    /// Zapis z edytora (podział, obrys, układ): wizualizator składa rzut; `true` — zapisane (okno edytora się zamyka).
+    private func saveEditor(_ body: [String: JSONValue], pending: String, success: String) async -> Bool {
         await workspace.withPending(pending) {
             do {
-                var request = try await request([])
-                request.httpMethod = "POST"
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = try JSONEncoder().encode(body)
-                let (data, response) = try await URLSession.shared.data(for: request)
-                try check(data, response)
+                let data = try await send(body, timeout: 600)
+                finish(try JSONDecoder().decode(ChangeReply.self, from: data), success: success)
+                return true
+            } catch {
+                workspace.error = failureText(error, "Nie udało się zapisać rzutu.")
+                return false
+            }
+        }
+    }
+
+    private func post(_ body: [String: JSONValue], pending: String, success: String) async {
+        await workspace.withPending(pending) {
+            do {
+                _ = try await send(body)
                 workspace.succeed(success)
             } catch {
                 workspace.error = failureText(error, "Nie udało się zapisać zmian.")

@@ -215,8 +215,8 @@ export interface LocationWithPlans {
   name: string;
   /** Sale z karty lokalizacji (wymiary z „Danych technicznych”). */
   rooms: LocationRoomSize[];
-  /** Rzuty obiektu z częściami sal. */
-  plans: { id: string; name: string; parts: string[] }[];
+  /** Rzuty z częściami sal: układy sal, rzuty obiektu, rzuty sal (`kind` od u412; starszy serwer — bez). */
+  plans: { id: string; name: string; parts: string[]; kind?: 'object' | 'room' | 'layout' }[];
 }
 /** Podpowiedź do nowej wizualizacji z oferty (`op=locations&offerId=…`). */
 export interface VisualizationSuggestion {

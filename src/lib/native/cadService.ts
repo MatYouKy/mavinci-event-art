@@ -24,7 +24,7 @@ function config() {
   return { url: (process.env.MAVINCI_CAD_URL?.trim() || DEFAULT_URL).replace(/\/+$/, ''), token };
 }
 
-type CadJob = '/v1/model' | '/v1/rzut' | '/v1/pakiet';
+type CadJob = '/v1/model' | '/v1/rzut' | '/v1/uklad' | '/v1/pakiet';
 
 /**
  * Zadanie wizualizatora: plik (bajty albo strumień — plik prosto z żądania, bez trzymania w pamięci serwera CRM; usługa
