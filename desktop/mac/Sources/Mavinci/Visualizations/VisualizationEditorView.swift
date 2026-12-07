@@ -624,6 +624,7 @@ struct VisualizationEditorView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if let build = detail?.build {
                     viewsState
+                    buildNote(build)
                     let files = build.files ?? [:]
                     ForEach(VisualizationFiles.images, id: \.self) { key in
                         if let file = files[key], let address = file.url, let url = URL(string: address) {
@@ -676,20 +677,38 @@ struct VisualizationEditorView: View {
         }
     }
 
-    /// Stan widoków (u395): odświeżane w tle po zapisie, aktualne, po zapisie albo nieaktualne (bez prawa zmiany).
+    /// Stan widoków (u395): odświeżane w tle po zapisie, aktualne, po zapisie, przeliczenie się nie udało (u405) albo nieaktualne
+    /// (bez prawa zmiany).
     @ViewBuilder private var viewsState: some View {
         let upToDate = detail?.upToDate == true
-        if store.refreshing || (store.canEdit && !upToDate && !store.hasChanges && !store.items.isEmpty) {
+        let failed = store.openedBuildFailure != nil
+        if store.refreshing || (!failed && store.canEdit && !upToDate && !store.hasChanges && !store.items.isEmpty) {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Text("odświeżam w tle").font(.caption).foregroundStyle(Color.accentColor)
             }
+        } else if failed && !upToDate && !store.hasChanges {
+            Label("nie udało się przeliczyć", systemImage: "exclamationmark.octagon").font(.caption).foregroundStyle(.red)
         } else if upToDate {
             Label("aktualne", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
         } else if store.hasChanges {
             Label("odświeżę po zapisie", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
         } else {
             Label("nieaktualne", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+        }
+    }
+
+    /// Nieaktualne widoki: z kiedy są i — gdy ostatnie przeliczenie się nie udało — powód z wizualizatora (u405).
+    @ViewBuilder private func buildNote(_ build: VisualizationBuild) -> some View {
+        let built = build.builtAt.flatMap(ISO8601DateFormatter.visualizationDate)?.formatted(date: .abbreviated, time: .shortened)
+        if detail?.upToDate != true && !store.refreshing {
+            if let failure = store.openedBuildFailure {
+                Label(failure + (built.map { " Widoki i pliki są z \($0) — nie pokazują obecnego ustawienia." } ?? "")
+                      + " Spróbuj ponownie przyciskiem „Przelicz”.", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.red)
+            } else if let built {
+                Text("Widoki i pliki z \(built) — po przeliczeniu pokażą obecne ustawienie.").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 

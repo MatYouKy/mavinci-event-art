@@ -2,7 +2,7 @@
 
     MAVINCI_CAD_TOKEN=… python -m mavinci_cad serwer --port 8765
 
-* ``GET /v1/zdrowie`` — czy usługa działa;
+* ``GET /v1/zdrowie`` — czy usługa działa i których bibliotek z ``requirements-server.txt`` brakuje (``brak``);
 * ``POST /v1/rzut`` — rzut obiektu (DXF, DWG, wektorowy PDF; parametry ``jednostki`` i ``skala`` — N dla PDF 1:N): podsumowanie, części sal
   (``CZESCI_SAL``), ściany przesuwne, podgląd PNG, DXF w metrach (gdy plik był DWG albo PDF);
 * ``POST /v1/pakiet`` — paczka wizualizacji (ZIP: ``scena.json``, rzut, ``modele/*.glb``): MVR dla Capture, projekt
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import hmac
+import importlib.util
 import json
 import os
 import re
@@ -35,6 +36,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .models import MODEL_FORMATS, PHOTO_FORMATS
 
 VERSION = 1
+# Moduły bibliotek z requirements-server.txt (pillow → PIL). Brak którejś wychodzi w ``GET /v1/zdrowie`` (``deploy/install.sh``
+# ostrzega przy wdrożeniu), a nie dopiero przy „Przelicz” (u405: brak scipy).
+SERVER_MODULES = ("ezdxf", "numpy", "trimesh", "matplotlib", "pdfplumber", "PIL", "lxml", "networkx", "scipy")
 MAX_UPLOAD = 250 * 1024 * 1024
 CHUNK = 1024 * 1024
 JOB_TIMEOUT_S = 300
@@ -54,6 +58,11 @@ JOB_SIGNALS = {
     11: "błąd biblioteki (naruszenie pamięci)",
     6: "przerwane przez bibliotekę",
 }
+
+
+def missing_modules() -> list[str]:
+    """Biblioteki z requirements-server.txt, których nie da się zaimportować w środowisku usługi."""
+    return [name for name in SERVER_MODULES if importlib.util.find_spec(name) is None]
 
 
 def job_failure(code: int, stderr: list[str], what: str) -> str:
@@ -208,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802 - nazwa z BaseHTTPRequestHandler
         if urlparse(self.path).path == "/v1/zdrowie":
-            return self._send(200, {"ok": True, "wersja": VERSION})
+            return self._send(200, {"ok": True, "wersja": VERSION, "brak": missing_modules()})
         return self._send(404, {"blad": "Nie ma takiego adresu."})
 
     def _receive(self, target: Path) -> int:

@@ -3187,3 +3187,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationMeyerArray.swift` (nowy: `MeyerArrayView` — rysunek w `Canvas` i wiersze, to samo), `VisualizationMeyer.swift` (`MeyerLink.row`, `sideOutline`, krótkie nazwy orientacji ramy), `VisualizationEditorView.swift` (`meyerRows`, `meyerFrame`, `meyerRowsHint`, wysokość grona w podsumowaniu).
 - **Wizualizator** — bez zmian (parametry sceny te same).
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.
+
+### Wizualizacje: przeliczanie na serwerze — brak scipy, stan nieudanego przeliczenia (u405)
+
+- **Wizualizator** — `requirements-server.txt`, `requirements.txt`, `pyproject.toml` (scipy — trimesh korzysta z niego przy kopiowaniu siatek z kolorami i porządkowaniu normalnych; na serwerze go nie było i „Przelicz” kończył się błędem `No module named 'scipy'`), `server.py` (`GET /v1/zdrowie` z listą brakujących bibliotek `brak`), `deploy/install.sh` (ostrzeżenie przy brakach), testy `test_jobs_need_only_server_requirements` (paczka, rzut i model w procesie bez bibliotek spoza requirements-server.txt), `test_health_lists_server_requirements`, README.
+- **CRM** — `VisualizationEditor.tsx` (`buildError`: „nie udało się przeliczyć”, powód i data widoków zamiast „odświeżam w tle” bez końca).
+- **Mac** — `VisualizationsStore.swift` (`buildFailures`, `openedBuildFailure`), `VisualizationEditorView.swift` (`viewsState`, `buildNote`).
+- **Telefon** — bez zmian. Bez migracji.

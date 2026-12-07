@@ -233,6 +233,88 @@ def _post(url, data, name):
         return err.code, json.loads(err.read())
 
 
+SERVER_REQUIREMENTS = Path(__file__).resolve().parent.parent / "requirements-server.txt"
+
+# Zadania jak na serwerze, w osobnym procesie, w którym moduły spoza requirements-server.txt (i ich zależności) „nie istnieją”.
+_SERVER_RUN = r"""
+import importlib.abc, json, sys
+blocked = set(json.loads(sys.argv[1]))
+class Missing(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if name.split(".")[0] in blocked:
+            raise ModuleNotFoundError(f"No module named {name.split('.')[0]!r}", name=name)
+        return None
+sys.meta_path.insert(0, Missing())
+from pathlib import Path
+from mavinci_cad.models import convert_model
+from mavinci_cad.package import build_package
+from mavinci_cad.plans import process_plan
+package, plan, model, photo, out = (Path(a) for a in sys.argv[2:7])
+build_package(package, out / "paczka", "w")
+process_plan(plan, out / "rzut", "rzut")
+convert_model(model, out / "model", "model", dims_m=(0.389, 0.515, 0.213))
+convert_model(photo, out / "zdjecie", "zdjecie", dims_m=(0.32, 0.30, 0.52))
+print("OK")
+"""
+
+
+def _server_distributions() -> set[str]:
+    """Pakiety z requirements-server.txt z ich zależnościami (bez dodatków „extra”) — to, co `deploy/install.sh` stawia na serwerze."""
+    from importlib import metadata
+
+    requirements = pytest.importorskip("packaging.requirements")
+    utils = pytest.importorskip("packaging.utils")
+    lines = [line.split("#")[0].strip() for line in SERVER_REQUIREMENTS.read_text(encoding="utf-8").splitlines()]
+    todo = [requirements.Requirement(line) for line in lines if line]
+    seen: set[str] = set()
+    while todo:
+        req = todo.pop()
+        name = utils.canonicalize_name(req.name)
+        if name in seen or (req.marker is not None and not req.marker.evaluate({"extra": ""})):
+            continue
+        seen.add(name)
+        try:
+            todo += [requirements.Requirement(r) for r in metadata.requires(req.name) or []]
+        except metadata.PackageNotFoundError:
+            pytest.skip(f"{req.name} nie jest tu zainstalowany z opisem pakietu — nie da się sprawdzić jego zależności")
+    return seen
+
+
+def test_jobs_need_only_server_requirements(tmp_path):
+    """Paczka, rzut i model sprzętu liczą się z samymi bibliotekami z requirements-server.txt. Tutaj jest ich więcej — trimesh
+    po cichu korzystał ze scipy (kopie siatek z kolorami ścian, porządkowanie normalnych), a na serwerze scipy nie było
+    i „Przelicz” kończył się błędem „No module named 'scipy'” (u405)."""
+    import subprocess
+    import sys
+    from importlib import metadata
+
+    from PIL import Image
+    from packaging.utils import canonicalize_name
+
+    allowed = _server_distributions()
+    blocked = sorted(module for module, dists in metadata.packages_distributions().items()
+                     if module != "mavinci_cad" and not any(canonicalize_name(d) in allowed for d in dists))
+    assert "pytest" in blocked  # sprawdzenie samego testu: narzędzia testowe nie są na serwerze
+    photo = tmp_path / "przod.jpg"
+    Image.new("RGB", (200, 400), (30, 30, 30)).save(photo)
+    args = [json.dumps(blocked), str(_package(tmp_path, parts=["Sala B"])), str(_plan(tmp_path / "plan.dxf")),
+            str(_speaker_glb(tmp_path / "glosnik.glb")), str(photo), str(tmp_path / "wynik")]
+    root = Path(__file__).resolve().parent.parent
+    run = subprocess.run([sys.executable, "-c", _SERVER_RUN, *args], cwd=root, capture_output=True, text=True, timeout=600,
+                         env={**__import__("os").environ, "PYTHONPATH": str(root)})
+    assert run.returncode == 0 and run.stdout.strip().endswith("OK"), (run.stderr or run.stdout)[-1500:]
+
+
+def test_health_lists_server_requirements():
+    """``GET /v1/zdrowie`` sprawdza każdą bibliotekę z requirements-server.txt."""
+    from mavinci_cad.server import SERVER_MODULES, missing_modules
+
+    names = {line.split("#")[0].strip().split(">")[0].split("=")[0].strip().lower()
+             for line in SERVER_REQUIREMENTS.read_text(encoding="utf-8").splitlines() if line.split("#")[0].strip()}
+    assert {"pillow" if m == "PIL" else m.lower() for m in SERVER_MODULES} == names
+    assert missing_modules() == []
+
+
 def test_server_plan_and_package(cad_server, tmp_path):
     code, body = _post(cad_server + "/v1/rzut", _plan(tmp_path / "o.dxf").read_bytes(), "Hotel%20Omega.dxf")
     assert code == 200 and body["raport"]["zrodlo"] == "Hotel Omega.dxf" and len(body["raport"]["czesci"]) == 2

@@ -7,3 +7,5 @@ pdfplumber>=0.11
 pillow>=10
 lxml>=5
 networkx>=3
+# trimesh korzysta ze scipy przy kopiowaniu siatek z kolorami i porządkowaniu normalnych (u405)
+scipy>=1.10

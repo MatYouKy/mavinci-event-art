@@ -280,6 +280,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
    */
   const background = useRef<{ running: boolean; again: boolean; timer: number | null }>({ running: false, again: false, timer: null });
   const [refreshing, setRefreshing] = useState(false);
+  /** Ostatnie przeliczenie się nie udało (powód z wizualizatora) — widoki, pliki i link są ze starszego przeliczenia (u405). */
+  const [buildError, setBuildError] = useState<string | null>(null);
   const refreshViews = useCallback(async () => {
     const state = background.current;
     if (state.running) { state.again = true; return; }
@@ -290,9 +292,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         state.again = false;
         await visualizationPost('build', { id });
       } while (state.again);
+      setBuildError(null);
       await load(true);
     } catch (error) {
-      showSnackbar(errorText(error, 'Nie udało się odświeżyć widoków — użyj „Przelicz”.'), 'warning');
+      const text = errorText(error, 'Nie udało się odświeżyć widoków — użyj „Przelicz”.');
+      setBuildError(text);
+      showSnackbar(text, 'warning');
     } finally {
       state.running = false;
       setRefreshing(false);
@@ -1181,11 +1186,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     showLoader('Przeliczam wizualizację', 'Wizualizator liczy pliki dla Capture i MAPP 3D, widoki i model 3D — to może potrwać kilka minut...');
     try {
       const reply = await visualizationPost('build', { id });
+      setBuildError(null);
       await load(true);
       if (reply.problems?.length) showSnackbar(`Przeliczono z uwagami: ${reply.problems[0]}`, 'warning', 8000);
       else showSnackbar('Wizualizacja przeliczona', 'success');
     } catch (error) {
-      showSnackbar(errorText(error, 'Nie udało się przeliczyć wizualizacji.'), 'error');
+      const text = errorText(error, 'Nie udało się przeliczyć wizualizacji.');
+      setBuildError(text);
+      showSnackbar(text, 'error');
     } finally {
       hideLoader();
       state.running = false;
@@ -1671,8 +1679,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           <div className={`${cardClass} space-y-3 p-4`}>
             <div className="flex items-center justify-between">
               <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Pliki i widoki</h3>
-              {refreshing || (canEdit && !viz.upToDate && !dirty && items.length > 0)
+              {refreshing || (!buildError && canEdit && !viz.upToDate && !dirty && items.length > 0)
                 ? <span className="flex items-center gap-1 text-xs text-[#d3bb73]"><RefreshCw className="h-3.5 w-3.5 animate-spin" />odświeżam w tle</span>
+                : buildError && !viz.upToDate && !dirty
+                  ? <span className="flex items-center gap-1 text-xs text-red-300"><AlertTriangle className="h-3.5 w-3.5" />nie udało się przeliczyć</span>
                 : viz.build && (viz.upToDate
                   ? <span className="flex items-center gap-1 text-xs text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" />aktualne</span>
                   : dirty
@@ -1680,6 +1690,15 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                     : <span className="flex items-center gap-1 text-xs text-amber-300"><AlertTriangle className="h-3.5 w-3.5" />nieaktualne</span>)}
             </div>
             {!viz.build && <p className="text-sm text-[#e5e4e2]/60">{canEdit ? 'Widoki 3D, rzut i pliki dla Capture i MAPP 3D przygotują się same po zapisie sceny.' : 'Widoki przygotuje przypisany pracownik.'}</p>}
+            {buildError && !viz.upToDate && !refreshing && (
+              <p className="flex items-start gap-1 text-xs text-red-300">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{buildError} {viz.build?.builtAt ? `Widoki i pliki są z ${new Date(viz.build.builtAt).toLocaleString('pl-PL')} — nie pokazują obecnego ustawienia.` : ''} Spróbuj ponownie przyciskiem „Przelicz”.</span>
+              </p>
+            )}
+            {!buildError && viz.build && !viz.upToDate && !refreshing && viz.build.builtAt && (
+              <p className="text-xs text-[#e5e4e2]/50">Widoki i pliki z {new Date(viz.build.builtAt).toLocaleString('pl-PL')} — po przeliczeniu pokażą obecne ustawienie.</p>
+            )}
             {(['widok_scena', 'widok_calosc', 'rzut_png'] as const).map((key) => files[key]?.url && (
               <a key={key} href={files[key].url!} target="_blank" rel="noreferrer"
                 className={`block overflow-hidden rounded-lg bg-[#eceef2] transition-opacity ${refreshing || !viz.upToDate ? 'opacity-60' : ''}`}>

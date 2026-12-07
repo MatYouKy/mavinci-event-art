@@ -163,6 +163,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var saving = false
     /// Widoki zawsze aktualne (u395): wizualizacja przeliczana w tle (`nil` — nic), kolejna w kolejce, zaplanowany start.
     @Published private(set) var refreshingID: String?
+    /// Ostatnie przeliczenie wizualizacji się nie udało (id → powód z wizualizatora) — widoki, pliki i link są ze starszego
+    /// przeliczenia (u405; wcześniej nagłówek pokazywał wtedy „odświeżam w tle” bez końca).
+    @Published private(set) var buildFailures: [String: String] = [:]
     private var refreshQueued: String?
     private var refreshTask: Task<Void, Never>?
     /// Pytanie „Zapisać zmiany?” przed wyjściem z wizualizacji.
@@ -249,7 +252,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     func reset() {
-        refreshTask?.cancel(); refreshTask = nil; refreshQueued = nil; refreshingID = nil
+        refreshTask?.cancel(); refreshTask = nil; refreshQueued = nil; refreshingID = nil; buildFailures = [:]
         scope = .mine; locationFilter = ""; ownersEnabled = false; me = nil
         list = []; payload = nil; items = []; room = nil; shapes = []; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
@@ -1611,12 +1614,15 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             let reply = try await workspace.withPending("Przeliczanie wizualizacji — widoki, Capture, MAPP 3D…") {
                 try await self.requestBuild(id)
             }
+            buildFailures[id] = nil
             await loadDetail(id, keepItems: true)
             let problems = reply["problems"]?.array.map(\.text) ?? []
             if let first = problems.first { workspace.snack = Snack(kind: .info, text: "Przeliczono z uwagami: \(first)") }
             else { workspace.succeed("Wizualizacja przeliczona") }
         } catch {
-            workspace.error = failureText(error, "Nie udało się przeliczyć wizualizacji.")
+            let text = failureText(error, "Nie udało się przeliczyć wizualizacji.")
+            buildFailures[id] = text
+            workspace.error = text
         }
         await finishRefresh()
     }
@@ -1625,6 +1631,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     /// Przeliczana w tle jest otwarta wizualizacja (nagłówek „Pliki i widoki”: „odświeżam w tle”).
     var refreshing: Bool { refreshingID != nil && refreshingID == openedID }
+
+    /// Powód nieudanego ostatniego przeliczenia otwartej wizualizacji (`nil` — udało się albo jeszcze nie było).
+    var openedBuildFailure: String? { openedID.flatMap { buildFailures[$0] } }
 
     /// Przeliczenie w tle 1,5 s po zapisie i przy otwarciu nieaktualnej wizualizacji (tylko z prawem zmiany) — widoki, rzut,
     /// pliki Capture i MAPP 3D i link dla klienta zawsze ze sceny zapisanej. Jedno naraz; zapis w trakcie — jeszcze raz po nim.
@@ -1646,9 +1655,12 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         refreshingID = id
         do {
             _ = try await requestBuild(id)
+            buildFailures[id] = nil
             if openedID == id { await loadDetail(id, keepItems: true) }
         } catch {
-            if openedID == id { workspace?.snack = Snack(kind: .info, text: "Nie udało się odświeżyć widoków — użyj „Przelicz”.") }
+            let text = failureText(error, "Nie udało się odświeżyć widoków — użyj „Przelicz”.")
+            buildFailures[id] = text
+            if openedID == id { workspace?.snack = Snack(kind: .info, text: text) }
         }
         await finishRefresh()
     }

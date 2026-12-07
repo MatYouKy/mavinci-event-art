@@ -136,7 +136,7 @@ def _post(url, data, *, token="sekret-testowy", name="lina.stl"):
 
 def test_server_converts_model(cad_server, tmp_path):
     with urllib.request.urlopen(cad_server + "/v1/zdrowie", timeout=10) as resp:
-        assert json.loads(resp.read()) == {"ok": True, "wersja": 1}
+        assert json.loads(resp.read()) == {"ok": True, "wersja": 1, "brak": []}
     stl = _stl_mm_z_up(tmp_path / "lina.stl").read_bytes()
     assert _post(cad_server + "/v1/model", stl, token="zly")[0] == 401
     code, body = _post(cad_server + "/v1/model?w=0.515&d=0.389&h=0.213", stl)

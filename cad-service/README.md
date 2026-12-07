@@ -174,7 +174,7 @@ Zadanie liczy w jednym wątku (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_N
 
 `yarn deploy` wysyła `cad-service/` na serwer (bez `.venv`) i uruchamia `deploy/install.sh`:
 
-- środowisko `.venv` i biblioteki z `requirements-server.txt` (instalowane ponownie tylko po zmianie tego pliku);
+- środowisko `.venv` i biblioteki z `requirements-server.txt` (instalowane ponownie tylko po zmianie tego pliku); `GET /v1/zdrowie` podaje w `brak` biblioteki, których nie da się zaimportować, a skrypt wtedy ostrzega. Test `test_jobs_need_only_server_requirements` liczy paczkę, rzut i model z samymi bibliotekami z tego pliku (i ich zależnościami) — u405: trimesh korzystał po cichu ze scipy, którego na serwerze nie było, i „Przelicz” kończył się błędem `No module named 'scipy'`;
 - usługa PM2 **`mavinci-cad`** (`deploy/ecosystem.config.cjs`): `127.0.0.1:8765`, token z `.env` CRM;
 - sprawdzenie `GET /v1/zdrowie`.
 
@@ -324,5 +324,6 @@ Ustawienia są przykładowe — służą do sprawdzenia zgodności plików, to n
 | numpy | BSD |
 | matplotlib | licencja PSF |
 | pdfplumber, pdfminer.six (plany w PDF) | MIT |
+| scipy (dla trimesh) | BSD |
 | pymvr (testy) | MIT |
 | LibreDWG | GPLv3 — osobny program, patrz wyżej |

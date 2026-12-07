@@ -63,8 +63,13 @@ if command -v nginx >/dev/null 2>&1; then
 fi
 pm2 startOrReload deploy/ecosystem.config.cjs --update-env >/dev/null && pm2 save >/dev/null 2>&1
 for _ in 1 2 3 4 5; do
-  if curl -fsS --max-time 3 http://127.0.0.1:8765/v1/zdrowie >/dev/null 2>&1; then
-    echo "✅ Wizualizator działa (mavinci-cad, 127.0.0.1:8765)."
+  if HEALTH="$(curl -fsS --max-time 3 http://127.0.0.1:8765/v1/zdrowie 2>/dev/null)"; then
+    MISSING="$(printf '%s' "$HEALTH" | .venv/bin/python -c 'import json, sys; print(" ".join(json.load(sys.stdin).get("brak", [])))' 2>/dev/null)"
+    if [ -n "$MISSING" ]; then
+      echo "⚠️  Wizualizator działa, ale brakuje bibliotek: $MISSING — „Przelicz” się nie uda. Usuń .venv/.requirements i wdróż ponownie."
+    else
+      echo "✅ Wizualizator działa (mavinci-cad, 127.0.0.1:8765)."
+    fi
     exit 0
   fi
   sleep 2
