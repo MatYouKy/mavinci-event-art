@@ -335,7 +335,8 @@ export function insidePolygon(poly: Polygon, x: number, y: number): boolean {
  */
 export function speakerCoverage(item: SceneItem, entry: SceneCatalogEntry | null, standing: Polygon[], maxLength = 60): SpeakerCoverage | null {
   if (item.kind !== 'speaker') return null;
-  const cabinets = sceneItemSolids(item, entry).filter((s) => s.shape === 'box');
+  // Skrzynie: bryły głośnika bez części dodatkowych (dalsze siatki skrzyni Meyer Sound, rama, łączniki).
+  const cabinets = sceneItemSolids(item, entry).filter((s) => s.shape === 'box' && !s.detail);
   if (!cabinets.length) return null;
   const h = entry?.coverage?.h ?? null;
   const v = entry?.coverage?.v ?? null;

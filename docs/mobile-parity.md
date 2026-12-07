@@ -3124,3 +3124,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — to samo: `VisualizationsStore.swift` (`scheduleRefresh`, `refreshingID`, `requestBuild`), `VisualizationEditorView.swift` (stan panelu), `VisualizationDecorViews.swift` (`DecorSnapshot`, `DecorSnapshotView`, `FeatherMark`, `hoverPopover`, siatka).
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.
 
+### Wizualizacje: bryły i olinowanie Meyer Sound (u396)
+
+- **CRM** — `visualizationMeyer.ts` (bryły LINA, 900-LFC i ramy MG-MINA/LINA z rysunków producenta, olinowanie GuideALinks), `visualizationSolids.ts` (`meyerSolids`), `visualizationScene.ts` (parametry `grid`, `top`, `splays`, `base`, `ground_frame`; góra i obrys; `cadScene`), `visualizationLayout.ts` (pokrycie bez części dodatkowych), `sceneGl.ts` (pochylenie siatek), `VisualizationEditor.tsx` (`MeyerRigPanel`).
+- **Mac** — to samo: `VisualizationMeyer.swift` (`SceneMeyer`), `VisualizationModels.swift` (`meyerSolids`, góra, obrys, `mapp` w katalogu), `VisualizationCanvasView.swift` (siatki Meyer Sound z pochyleniem), `VisualizationEditorView.swift` (olinowanie w inspektorze), `VisualizationLayout.swift`.
+- **Wizualizator** — `cad-service/mavinci_cad/meyer.py`, `arrays.py`, `geometry.py`, `export_mapp.py`, testy.
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.

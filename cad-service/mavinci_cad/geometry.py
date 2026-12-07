@@ -17,6 +17,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
+from . import meyer
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix
@@ -361,8 +362,26 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         stack = p.get("stack", "ground")
         if stack not in ("ground", "stand", "flown"):
             raise ValueError(f"{item.name}: stack musi być 'ground', 'stand' albo 'flown'.")
-        key = _model_key(geo, entry) or geo.register(_key("cab", s["w"], s["d"], s["h"]),
-                                                     lambda: cabinet_mesh(s["w"], s["d"], s["h"]))
+        uploaded = _model_key(geo, entry)
+        rig = meyer.rig(item, entry)
+        if rig:
+            # Meyer Sound (meyer.py): skrzynie z rysunków producenta (albo model z karty), rama MG-MINA/LINA i łączniki
+            # GuideALinks w położeniach z olinowania — jak w edytorze wizualizacji.
+            speaker_array(item, entry)  # te same błędy parametrów grona co w tabeli MAPP 3D
+            model = rig.model
+            key = uploaded or geo.register(_key("meyer", model), lambda: meyer.cabinet_mesh(model))
+            lift = item_matrix(0, 0, -rig.cabinet.height / 2) if uploaded else np.eye(4)  # model z karty: dół w z = 0
+            for pose in rig.cabinets:
+                part(entry.label(), meyer.pose_matrix(pose) @ lift, key, color=COLORS["speaker"])
+            if rig.grid:
+                part(meyer.GRID_LABEL, meyer.grid_matrix(rig.grid), geo.register("meyer:grid", meyer.grid_mesh),
+                     color=COLORS["speaker"], catalog=None)
+            if rig.links:
+                links = rig.links
+                part(meyer.LINKS_LABEL, np.eye(4), geo.register(meyer.links_key(links), lambda: meyer.links_mesh(links)),
+                     color=COLORS["speaker"], outline="none", catalog=None)
+            return out
+        key = uploaded or geo.register(_key("cab", s["w"], s["d"], s["h"]), lambda: cabinet_mesh(s["w"], s["d"], s["h"]))
         arr = speaker_array(item, entry)
         if arr:
             # Grono (arrays.py): skrzynie wiszą od ramy z kątami między skrzyniami, jak w MAPP 3D.

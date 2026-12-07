@@ -12,6 +12,7 @@ import {
   ROOM_MAX_SHAPES, checkRoomShape, composeRoomRegion, regionTriangles, segmentsBounds, type RoomRegion, type SceneRoomShape,
 } from './visualizationRoomShapes';
 import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
+import { formatSplays, meyerRig } from './visualizationMeyer';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
 export const VISUALIZATION_SCENE_VERSION = 1;
@@ -809,6 +810,14 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
     case 'speaker_line':
       x0 = -0.06; x1 = 0.06; y0 = -num(p.length, 8) / 2; y1 = -y0;
       break;
+    case 'speaker': {
+      // Meyer Sound: obrys skrzyń, ramy i uchwytów z olinowania (`visualizationMeyer.ts`).
+      const rig = meyerRig(item, entry);
+      if (rig) {
+        x0 = rig.bounds.x0; x1 = rig.bounds.x1; y0 = -rig.bounds.half; y1 = rig.bounds.half;
+      }
+      break;
+    }
     default:
       break;
   }
@@ -828,7 +837,12 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'led_wall': return item.z + num(p.rows, 5) * size.h;
     case 'truss': return item.z + size.w / 2;
     case 'lift': return num(p.height, 3.35);
-    case 'speaker': return p.stack === 'flown' ? item.z : item.z + num(p.count, 1) * size.h;
+    case 'speaker': {
+      // Meyer Sound: góra brył i ramy z olinowania (`visualizationMeyer.ts`).
+      const rig = meyerRig(item, entry);
+      if (rig) return item.z + rig.bounds.z1;
+      return p.stack === 'flown' ? item.z : item.z + num(p.count, 1) * size.h;
+    }
     case 'fixture': return p.mount === 'hanging' ? item.z : item.z + size.h;
     case 'table_round': case 'table_rect': return 0.76;
     case 'dance_floor': return 0.01;
@@ -900,6 +914,24 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     }
     if (kind === 'speaker') {
       params.stack = ['ground', 'stand', 'flown'].includes(String(source.stack)) ? String(source.stack) : 'ground';
+      // Olinowanie Meyer Sound (`visualizationMeyer.ts`): orientacja ramy, kąt górnej LINA pod ramą, rama pod stosem, etykieta
+      // łącznika dolnej LINA na ramie i kąty między skrzyniami od góry (dopasowanie do łączników — przy rysowaniu).
+      if (source.grid !== undefined) params.grid = source.grid === 'up' ? 'up' : 'down';
+      if (source.ground_frame !== undefined) params.ground_frame = source.ground_frame !== false;
+      for (const [key, max, text] of [['top', 20, 'kąt górnej skrzyni pod ramą'], ['base', 11, 'etykieta łącznika dolnej skrzyni']] as const) {
+        if (source[key] === undefined) continue;
+        const n = Number(source[key]);
+        if (!Number.isFinite(n) || n < 0 || n > max) return { scene: null, error: `${info.label}: ${text} od 0 do ${max}.` };
+        params[key] = round(n, 1);
+      }
+      if (source.splays !== undefined && source.splays !== '') {
+        const list = typeof source.splays === 'string' ? source.splays.trim().split(/\s+/) : null;
+        const values = (list ?? []).map(Number);
+        if (!list || list.length > 23 || values.some((n) => !Number.isFinite(n) || n < 0 || n > 20)) {
+          return { scene: null, error: `${info.label}: kąty między skrzyniami od 0 do 20° (najwyżej 23 kąty).` };
+        }
+        params.splays = formatSplays(values);
+      }
     }
     if (kind === 'decor' || kind === 'column') params.shape = source.shape === 'cylinder' ? 'cylinder' : 'box';
     if (kind === 'decor') {
@@ -1193,9 +1225,19 @@ export function cadScene(
       case 'fixture':
         Object.assign(params, { type: p.type || 'moving_head', mount: p.mount === 'hanging' ? 'hanging' : 'standing' });
         break;
-      case 'speaker':
+      case 'speaker': {
         Object.assign(params, { count: num(p.count, 1), stack: p.stack || 'ground', mapp_name: item.name.slice(0, 30) });
+        // Grono LINA na ramie (`visualizationMeyer.ts`, `arrays.py`): orientacja ramy, kąty od góry (pierwszy — górna LINA pod
+        // ramą, w stosie 0), etykieta łącznika dolnej LINA na ramie i rama pod stosem.
+        const rig = meyerRig(item, entry);
+        if (rig?.array) {
+          Object.assign(params, {
+            grid: rig.params.grid, splays: [rig.flown ? rig.params.top : 0, ...rig.params.splays],
+            base: rig.params.base, ground_frame: rig.params.groundFrame,
+          });
+        }
         break;
+      }
       case 'table_round':
         tableNumber++;
         Object.assign(params, { diameter: num(p.diameter, 1.8), seats: num(p.seats, 10), number: tableNumber });

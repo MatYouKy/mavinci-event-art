@@ -10,6 +10,10 @@ import {
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
+import { MEYER_GRID_BOX, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerRig, type MeyerRig } from './visualizationMeyer';
+
+/** Siatka bryły (trójkąty: pozycje i normalne) — część kompozycji dekoracji albo bryły Meyer Sound. */
+export type SolidMesh = Pick<DecorPart, 'positions' | 'normals'>;
 
 export interface SceneSolid {
   shape: 'box' | 'cylinder';
@@ -26,11 +30,13 @@ export interface SceneSolid {
   /** Krycie 0–1 (parkiet półprzezroczysty). */
   opacity: number;
   /**
-   * Siatka kompozycji dekoracji (`visualizationDecor.ts`): trójkąty w układzie elementu stojącego w `origin` i obróconego o `yaw`;
-   * `center` i `size` to wtedy prostopadłościan obejmujący siatkę (zaznaczanie, wysokość). `key` — ta sama siatka w wielu
-   * elementach (rysowana raz, jako instancje).
+   * Siatka kompozycji dekoracji (`visualizationDecor.ts`) albo bryły Meyer Sound (`visualizationMeyer.ts`): trójkąty w układzie
+   * stojącym w `origin`, obróconym o `yaw` i pochylonym o `pitch`; `center` i `size` to wtedy prostopadłościan obejmujący siatkę
+   * (zaznaczanie, wysokość). `key` — ta sama siatka w wielu elementach (rysowana raz, jako instancje).
    */
-  mesh?: { key: string; part: DecorPart; origin: [number, number, number] };
+  mesh?: { key: string; part: SolidMesh; origin: [number, number, number] };
+  /** Część bryły bez znaczenia dla pokrycia (dalsze części skrzyni Meyer Sound, rama, łączniki) — nie jest osobną skrzynią. */
+  detail?: boolean;
 }
 
 const DEFAULT_SIZE = { w: 0.5, d: 0.5, h: 0.5 };
@@ -122,6 +128,11 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       const count = Math.max(1, Math.round(num(p.count, 1)));
       const stack = String(p.stack || 'ground');
       if (stack === 'stand' && item.z > 0.1) add('cylinder', 0, 0, item.z / 2, 0.05, 0.05, item.z, METAL);
+      const rig = meyerRig(item, entry);
+      if (rig) {
+        meyerSolids(item, rig, out);
+        break;
+      }
       for (let k = 0; k < count; k++) {
         const z = stack === 'flown' ? item.z - (k + 0.5) * size.h : item.z + (k + 0.5) * size.h;
         add('box', 0, 0, z, size.d, size.w, size.h, color, { pitch: item.tilt });
@@ -227,6 +238,55 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       break;
   }
   return out;
+}
+
+/**
+ * Bryły głośnika Meyer Sound (`visualizationMeyer.ts`): siatki skrzyń z rysunków producenta i ramy MG-MINA/LINA, łączniki
+ * GuideALinks jako pręty po obu stronach skrzyń. Pierwsza część każdej skrzyni to skrzynia (pokrycie, zaznaczanie), dalsze części,
+ * rama i łączniki — `detail`.
+ */
+function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[]) {
+  const t = (item.rotation * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const at = (lx: number, ly: number, lz: number): [number, number, number] => [item.x + lx * c - ly * s, item.y + lx * s + ly * c, item.z + lz];
+  const meshes = meyerMeshes(rig.model);
+  const size: [number, number, number] = [rig.cabinet.depth, rig.cabinet.overall, rig.cabinet.height];
+  for (const pose of rig.cabinets) {
+    const center = at(pose.x, 0, pose.z);
+    meshes.forEach((mesh, i) => out.push({
+      shape: 'box', center, size, yaw: item.rotation, pitch: pose.a, color: mesh.color, opacity: 1,
+      mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
+    }));
+  }
+  if (rig.grid) {
+    const g = rig.grid;
+    const box = MEYER_GRID_BOX;
+    const [cx, cz] = meyerGridPoint(g, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2);
+    const origin = at(g.x, 0, g.z);
+    for (const mesh of meyerMeshes('grid')) {
+      out.push({
+        shape: 'box', center: at(cx, 0, cz), size: [box.x1 - box.x0, box.half * 2, box.z1 - box.z0],
+        yaw: item.rotation + (g.reversed ? 180 : 0), pitch: g.reversed ? -g.a : g.a, color: mesh.color, opacity: 1,
+        mesh: { key: mesh.key, part: mesh, origin }, detail: true,
+      });
+    }
+  }
+  for (const link of rig.links) {
+    const dx = link.to[0] - link.from[0];
+    const dz = link.to[1] - link.from[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-4) continue;
+    // Pręt wzdłuż osi „w górę” bryły pochylonej tak, by oś szła od sworznia do sworznia.
+    const pitch = (Math.atan2(dx, dz) * 180) / Math.PI;
+    for (const side of [1, -1]) {
+      out.push({
+        shape: 'box', center: at((link.from[0] + link.to[0]) / 2, side * MEYER_LINK.offset, (link.from[1] + link.to[1]) / 2),
+        size: [MEYER_LINK.width, MEYER_LINK.thickness, length + MEYER_LINK.width], yaw: item.rotation, pitch,
+        color: MEYER_LINK.color, opacity: 1, detail: true,
+      });
+    }
+  }
 }
 
 /** Ucho trójkątów wielokąta (podłoga części sal): indeksy wierzchołków, wielokąt prosty, dowolny kierunek obiegu. */

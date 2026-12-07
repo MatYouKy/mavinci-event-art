@@ -1,0 +1,553 @@
+/*
+ * Meyer Sound w wizualizacjach (`docs/wizualizator.md` → „Meyer Sound — bryły i olinowanie”): bryły LINA, 900-LFC i ramy
+ * MG-MINA/LINA/750-LFC z rysunków wymiarowych producenta oraz olinowanie QuickFly (GuideALinks) — grono podwieszone pod ramą
+ * i stos na ramie (groundstack) z kątami jak na łącznikach. Wspólne dla edytora CRM (`visualizationSolids.ts`) i serwera
+ * (`cadScene` w `visualizationScene.ts`); Mac — te same reguły w `Visualizations/VisualizationMeyer.swift`, wizualizator
+ * (cad-service) — `mavinci_cad/meyer.py`. Bez importów w czasie działania — plik działa w przeglądarce i na serwerze.
+ *
+ * Źródła (docs.meyersound.com): LINA — karta katalogowa (515 × 213 × 389 mm, korpus 471 mm, profil boczny zwężony o 10°,
+ * tył 149 mm, środek ciężkości 193 mm za frontem), instrukcja obsługi (przedni GuideALink — oś obrotu między skrzyniami,
+ * tylny — kąty 0; 0,5; 1–11°; rama „Maximum Downtilt” — górna LINA 0° i −5°, „Maximum Uptilt” — −5° i −10°; groundstack
+ * na ramie — etykiety tylnego łącznika 0–11 = −5°…+6°, najwyżej 6 skrzyń) i instrukcja ramy MG-MINA/LINA/750-LFC
+ * (PN 05.207.101.02: 610 × 524 × 76 mm, 15,74 kg, 11 otworów środkowych co 51 mm, do 16 LINA przy 5:1); 900-LFC — karta
+ * katalogowa (698 × 621 × 632 mm, korpus 622 mm, 61,7 kg bez olinowania, gniazdo statywu Ø35/Ø38 mm). Położenia sworzni
+ * i łączników zmierzone na rysunkach w skali (±1 mm); skok skrzyń 0,22 m i punkt ramy 0,04 m nad górną skrzynią —
+ * z MAPP 3D 1.26.1 (`cad-service/mavinci_cad/arrays.py`).
+ *
+ * Układ skrzyni: środek bryły w (0, 0, 0), x — w przód, y — w lewo, z — w górę [m]. Układ elementu jak w edytorze: x — w przód
+ * (kierunek elementu), z — w górę od `item.z`. Kąty skrzyń: dodatnie — przód w dół (jak pochylenie elementu); w opisach dla
+ * ludzi jak u Meyer Sound: downtilt ze znakiem minus.
+ */
+
+import type { SceneCatalogEntry, SceneItem } from './visualizationScene';
+
+export type MeyerModel = 'LINA' | '900-LFC';
+export type MeyerGridOrientation = 'down' | 'up';
+type V3 = [number, number, number];
+type P2 = [number, number];
+
+export interface MeyerCabinet {
+  model: MeyerModel;
+  /** Głębokość z maskownicą, szerokość korpusu, szerokość z olinowaniem lub uchwytami, wysokość [m]. */
+  depth: number;
+  width: number;
+  overall: number;
+  height: number;
+  weight: number;
+}
+
+export const MEYER_CABINETS: Record<MeyerModel, MeyerCabinet> = {
+  LINA: { model: 'LINA', depth: 0.389, width: 0.471, overall: 0.515, height: 0.213, weight: 19.5 },
+  '900-LFC': { model: '900-LFC', depth: 0.632, width: 0.622, overall: 0.698, height: 0.621, weight: 61.7 },
+};
+
+/** Rama MG-MINA/LINA/750-LFC (PN 40.207.101.01). */
+export const MEYER_GRID = { label: 'MG-MINA/LINA', length: 0.61, width: 0.524, height: 0.076, weight: 15.74 };
+
+/** Kąty między LINA na tylnym GuideALinku [°] (te same etykiety ma łącznik przy groundstacku na ramie). */
+export const LINA_SPLAYS = [0, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+/** Kąt górnej LINA pod ramą [°, + w dół] dla orientacji ramy. */
+export const LINA_GRID_TOP: Record<MeyerGridOrientation, number[]> = { down: [0, 5], up: [5, 10] };
+export const LINA_GRID_ORIENTATIONS: { value: MeyerGridOrientation; label: string; hint: string }[] = [
+  { value: 'down', label: 'Maksymalny downtilt', hint: 'łączniki ramy nad przodem skrzyń, rama wystaje do tyłu' },
+  { value: 'up', label: 'Maksymalny uptilt', hint: 'łączniki ramy nad tyłem skrzyń, rama wystaje do przodu' },
+];
+/** Najwięcej LINA: podwieszonych na ramie (5:1) i w stosie na ramie (instrukcja LINA). */
+export const LINA_FLOWN_MAX = 16;
+export const LINA_GROUND_MAX = 6;
+/** Etykieta tylnego łącznika dolnej LINA na ramie (groundstack) dla 0° — etykieta 0 = −5°, 11 = +6°. */
+export const LINA_BASE_LEVEL = 5;
+
+// MARK: Wymiary z rysunków (m)
+
+/** LINA: profil boczny — przód pełnej wysokości na 23 mm, dalej zwężenie o 5° z góry i z dołu; tył 149 mm. */
+const L = {
+  hd: 0.1945, hh: 0.1065, hw: 0.2355, taper: 0.1715, slope: 0.032 / 0.366, pitch: 0.22,
+  /** Sworznie GuideALinks: przednie 27 mm za frontem, 17,5 mm od góry i dołu; tylne 52,5 mm przed tyłem, 16,5 mm od krawędzi. */
+  frontX: 0.1675, frontZ: 0.089, rearX: -0.142, rearZ: 0.0626,
+  /** Łączniki w kanale ramy olinowania (między korpusem a płytą boczną). */
+  linkY: 0.2395,
+  /** Szczelina między skrzyniami przy 0° (skok 0,22 m − 0,213 m) — też nad ramą w groundstacku. */
+  gap: 0.007,
+};
+/** Rama: łącznik przy końcu ramy — oś 57 mm od końca i 14,4 mm nad spodem, sworznie łącznika co 39,4 mm; łącznik środkowy
+ * 309,5 mm dalej (sworznie co 67 mm). Groundstack: przedni otwór 50,7 mm od końca ramy, tylny 311,7 mm za nim. */
+const G = {
+  end: 0.057, back: 0.553, up: 0.0144, top: 0.0616, half: 0.262, inner: 0.2395,
+  endLink: 0.0394, middle: 0.3095, stackFront: 0.0507, stackSpan: 0.3117,
+};
+
+const COLORS = {
+  body: '#2a2c30', grille: '#141517', rig: '#4a4e55', grid: '#33363c', pin: '#a9aeb5', amp: '#3b3e44', handle: '#8c929a', hole: '#0e0f11',
+};
+
+// MARK: Model z katalogu
+
+/** Model Meyer Sound z katalogu wizualizatora (`mapp.model`); `null` — inny głośnik. */
+export function meyerModel(entry: Pick<SceneCatalogEntry, 'mapp'> | null | undefined): MeyerModel | null {
+  const raw = String(entry?.mapp?.model ?? '').trim().toUpperCase().replace(/\s+/g, '-');
+  if (raw === 'LINA') return 'LINA';
+  if (raw === '900-LFC') return '900-LFC';
+  return null;
+}
+
+/** Rama do gron z katalogu to MG-MINA/LINA (w MAPP 3D „MG-MINA forward”). */
+export function meyerHasGrid(entry: Pick<SceneCatalogEntry, 'mapp'> | null | undefined): boolean {
+  return /^MG-MINA/i.test(String(entry?.mapp?.array_frame ?? '').trim());
+}
+
+// MARK: Siatki brył
+
+export interface MeyerMesh {
+  /** Klucz siatki — ta sama siatka w wielu skrzyniach (instancje w edytorze). */
+  key: string;
+  color: string;
+  positions: Float32Array;
+  normals: Float32Array;
+  min: V3;
+  max: V3;
+}
+
+class Mesh {
+  pos: number[] = [];
+  nrm: number[] = [];
+
+  /** Wielokąt płaski (wypukły) z normalną na zewnątrz — kierunek obiegu poprawiany według `outward`. */
+  face(points: V3[], outward: V3) {
+    let n: V3 = [0, 0, 0];
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      n = [n[0] + (a[1] - b[1]) * (a[2] + b[2]), n[1] + (a[2] - b[2]) * (a[0] + b[0]), n[2] + (a[0] - b[0]) * (a[1] + b[1])];
+    }
+    const len = Math.hypot(n[0], n[1], n[2]);
+    if (len < 1e-12) return;
+    n = [n[0] / len, n[1] / len, n[2] / len];
+    const pts = n[0] * outward[0] + n[1] * outward[1] + n[2] * outward[2] < 0 ? [...points].reverse() : points;
+    if (pts !== points) n = [-n[0], -n[1], -n[2]];
+    for (let i = 1; i + 1 < pts.length; i++) {
+      for (const p of [pts[0], pts[i], pts[i + 1]]) {
+        this.pos.push(p[0], p[1], p[2]);
+        this.nrm.push(n[0], n[1], n[2]);
+      }
+    }
+  }
+
+  /** Prostopadłościan [x0, x1] × [y0, y1] × [z0, z1]. */
+  box(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) {
+    this.prism([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], y0, y1);
+  }
+
+  /** Bryła z wypukłego wielokąta w płaszczyźnie x–z, wyciągnięta od y0 do y1. */
+  prism(profile: P2[], y0: number, y1: number) {
+    const cx = profile.reduce((s, p) => s + p[0], 0) / profile.length;
+    const cz = profile.reduce((s, p) => s + p[1], 0) / profile.length;
+    for (let i = 0; i < profile.length; i++) {
+      const [ax, az] = profile[i];
+      const [bx, bz] = profile[(i + 1) % profile.length];
+      this.face([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [(ax + bx) / 2 - cx, 0, (az + bz) / 2 - cz]);
+    }
+    this.face(profile.map(([x, z]): V3 => [x, y0, z]), [0, -1, 0]);
+    this.face(profile.map(([x, z]): V3 => [x, y1, z]), [0, 1, 0]);
+  }
+
+  /** Walec od p0 do p1 o promieniu r. */
+  cylinder(p0: V3, p1: V3, r: number, segments = 12) {
+    const axis: V3 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    const len = Math.hypot(axis[0], axis[1], axis[2]);
+    if (len < 1e-9) return;
+    const w: V3 = [axis[0] / len, axis[1] / len, axis[2] / len];
+    const helper: V3 = Math.abs(w[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    const u0: V3 = [w[1] * helper[2] - w[2] * helper[1], w[2] * helper[0] - w[0] * helper[2], w[0] * helper[1] - w[1] * helper[0]];
+    const ul = Math.hypot(u0[0], u0[1], u0[2]);
+    const u: V3 = [u0[0] / ul, u0[1] / ul, u0[2] / ul];
+    const v: V3 = [w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]];
+    const ring = (p: V3): V3[] => Array.from({ length: segments }, (_, k) => {
+      const t = (k / segments) * Math.PI * 2;
+      const c = Math.cos(t) * r;
+      const s = Math.sin(t) * r;
+      return [p[0] + u[0] * c + v[0] * s, p[1] + u[1] * c + v[1] * s, p[2] + u[2] * c + v[2] * s];
+    });
+    const a = ring(p0);
+    const b = ring(p1);
+    for (let k = 0; k < segments; k++) {
+      const k1 = (k + 1) % segments;
+      const t = ((k + 0.5) / segments) * Math.PI * 2;
+      this.face([a[k], a[k1], b[k1], b[k]], [u[0] * Math.cos(t) + v[0] * Math.sin(t), u[1] * Math.cos(t) + v[1] * Math.sin(t), u[2] * Math.cos(t) + v[2] * Math.sin(t)]);
+    }
+    this.face(a, [-w[0], -w[1], -w[2]]);
+    this.face(b, w);
+  }
+}
+
+/** Części jednej bryły według koloru (każda część — jedna siatka). */
+class Parts {
+  private meshes = new Map<string, Mesh>();
+  constructor(private prefix: string) {}
+  of(color: string): Mesh {
+    const found = this.meshes.get(color);
+    if (found) return found;
+    const mesh = new Mesh();
+    this.meshes.set(color, mesh);
+    return mesh;
+  }
+  done(): MeyerMesh[] {
+    return Array.from(this.meshes.entries()).filter(([, m]) => m.pos.length).map(([color, m], i) => {
+      const min: V3 = [Infinity, Infinity, Infinity];
+      const max: V3 = [-Infinity, -Infinity, -Infinity];
+      for (let k = 0; k < m.pos.length; k += 3) {
+        for (let d = 0; d < 3; d++) {
+          min[d] = Math.min(min[d], m.pos[k + d]);
+          max[d] = Math.max(max[d], m.pos[k + d]);
+        }
+      }
+      return { key: `${this.prefix}:${i}`, color, positions: new Float32Array(m.pos), normals: new Float32Array(m.nrm), min, max };
+    });
+  }
+}
+
+/** Górna krawędź profilu LINA w punkcie x (dolna — symetrycznie). */
+const linaTop = (x: number) => (x >= L.taper ? L.hh : L.hh - (L.taper - x) * L.slope);
+
+function linaMeshes(): MeyerMesh[] {
+  const parts = new Parts('meyer:LINA');
+  const front = 0.1915;
+  const rear = -0.1825;
+  const profile = (x0: number, x1: number, inset: number): P2[] => [
+    [x1, -L.hh + inset], [x1, L.hh - inset], [L.taper, L.hh - inset], [x0, linaTop(x0) - inset], [x0, -linaTop(x0) + inset], [L.taper, -L.hh + inset],
+  ];
+  // Korpus (sklejka brzozowa, czarne wykończenie), maskownica stalowa z czarną siatką.
+  parts.of(COLORS.body).prism(profile(rear, front, 0), -L.hw, L.hw);
+  parts.of(COLORS.grille).box(front, L.hd, -0.2295, 0.2295, -0.1005, 0.1005);
+  // Ramy olinowania po bokach (płyty z sworzniami przednich i tylnych GuideALinks) i wnęki uchwytów.
+  for (const side of [1, -1]) {
+    const y0 = side * L.hw;
+    const y1 = side * 0.2435;
+    parts.of(COLORS.rig).prism(profile(-0.1915, 0.1915, 0.003), Math.min(y0, y1), Math.max(y0, y1));
+    const out = side * 0.2445;
+    parts.of(COLORS.hole).box(-0.075, 0.095, Math.min(y1, out), Math.max(y1, out), -0.04, 0.045);
+    for (const [x, z] of [[L.frontX, L.frontZ], [L.frontX, -L.frontZ], [L.rearX, L.rearZ], [L.rearX, -L.rearZ]]) {
+      parts.of(COLORS.pin).cylinder([x, y1, z], [x, side * 0.2575, z], 0.0085, 10);
+    }
+  }
+  // Tył: moduł wzmacniacza — płyta, panel użytkownika ze złączami i radiator.
+  parts.of(COLORS.amp).box(-0.1885, rear, -0.19, 0.19, -0.062, 0.062);
+  parts.of(COLORS.amp).box(-0.1925, -0.1885, 0.045, 0.185, -0.055, 0.055);
+  for (const [y, z] of [[0.15, 0.025], [0.105, 0.025], [0.128, -0.03]]) parts.of(COLORS.pin).cylinder([-0.1925, y, z], [-0.1945, y, z], 0.011, 10);
+  for (let i = 0; i < 14; i++) {
+    const y = -0.185 + i * 0.016;
+    parts.of(COLORS.amp).box(-L.hd, -0.1885, y, y + 0.004, -0.055, 0.055);
+  }
+  return parts.done();
+}
+
+function lfcMeshes(): MeyerMesh[] {
+  const parts = new Parts('meyer:900-LFC');
+  // Korpus, maskownica z ramką, płozy na górze i na dole (stos skrzyń).
+  parts.of(COLORS.body).box(-0.31, 0.31, -0.311, 0.311, -0.3005, 0.2985);
+  parts.of(COLORS.grille).box(0.31, 0.316, -0.294, 0.294, -0.2855, 0.2835);
+  for (const x of [0.208, -0.208]) {
+    parts.of(COLORS.rig).box(x - 0.0135, x + 0.0135, -0.278, 0.278, 0.2985, 0.3105);
+    parts.of(COLORS.rig).box(x - 0.0135, x + 0.0135, -0.278, 0.278, -0.3105, -0.3005);
+  }
+  // Uchwyty boczne (rurka na wspornikach) — szerokość z uchwytami 698 mm.
+  for (const side of [1, -1]) {
+    parts.of(COLORS.handle).cylinder([0.283, side * 0.3365, 0.0035], [-0.13, side * 0.3365, 0.0035], 0.0125, 12);
+    for (const x of [0.283, -0.13]) {
+      const y0 = side * 0.311;
+      const y1 = side * 0.349;
+      parts.of(COLORS.rig).box(x - 0.015, x + 0.015, Math.min(y0, y1), Math.max(y0, y1), -0.0315, 0.0385);
+    }
+  }
+  // Gniazdo statywu na górze (Ø35 mm w Europie).
+  parts.of(COLORS.rig).cylinder([0, 0, 0.2985], [0, 0, 0.3015], 0.055, 24);
+  parts.of(COLORS.hole).cylinder([0, 0, 0.2985], [0, 0, 0.302], 0.0175, 16);
+  // Tył: moduł wzmacniacza (panel użytkownika i radiator) w górnej części.
+  parts.of(COLORS.amp).box(-0.314, -0.31, -0.28, 0.28, 0.0985, 0.2745);
+  parts.of(COLORS.amp).box(-0.316, -0.314, 0.13, 0.28, 0.11, 0.265);
+  for (let i = 0; i < 24; i++) {
+    const y = -0.275 + i * 0.0165;
+    parts.of(COLORS.amp).box(-0.316, -0.314, y, y + 0.004, 0.105, 0.268);
+  }
+  return parts.done();
+}
+
+/** Rama MG-MINA/LINA w układzie ramy: początek w osi łącznika przy końcu ramy, x — w stronę tego końca, z — w górę. */
+function gridMeshes(): MeyerMesh[] {
+  const parts = new Parts('meyer:grid');
+  const z0 = -G.up;
+  const z1 = G.top;
+  const zc = (z0 + z1) / 2;
+  for (const side of [1, -1]) {
+    const a = side * G.inner;
+    const b = side * G.half;
+    parts.of(COLORS.grid).box(-G.back, G.end, Math.min(a, b), Math.max(a, b), z0, z1);
+    // Boczne punkty podwieszenia (otwory na szekle) przy końcach belek.
+    for (const x of [0.02, -0.516]) parts.of(COLORS.hole).cylinder([x, side * 0.2385, zc], [x, side * 0.2622, zc], 0.016, 14);
+  }
+  parts.of(COLORS.grid).box(G.end - 0.02, G.end, -G.inner, G.inner, z0, z1);
+  parts.of(COLORS.grid).box(-G.back, -G.back + 0.02, -G.inner, G.inner, z0, z1);
+  // Belka środkowa z 11 otworami co 51 mm (środkowe punkty podwieszenia).
+  parts.of(COLORS.grid).box(-G.back + 0.02, G.end - 0.02, -0.0254, 0.0254, z0, z1);
+  const middle = (G.end - G.back) / 2;
+  for (let k = 0; k < 11; k++) {
+    const x = middle + (k - 5) * 0.0508;
+    parts.of(COLORS.hole).cylinder([x, -0.0264, zc], [x, 0.0264, zc], 0.012, 12);
+  }
+  return parts.done();
+}
+
+const meshCache = new Map<string, MeyerMesh[]>();
+/** Siatki skrzyni modelu (w układzie skrzyni) albo ramy (`grid`, w układzie ramy). */
+export function meyerMeshes(kind: MeyerModel | 'grid'): MeyerMesh[] {
+  let found = meshCache.get(kind);
+  if (!found) {
+    found = kind === 'LINA' ? linaMeshes() : kind === '900-LFC' ? lfcMeshes() : gridMeshes();
+    meshCache.set(kind, found);
+  }
+  return found;
+}
+
+// MARK: Olinowanie
+
+export interface MeyerPose {
+  /** Środek skrzyni w układzie elementu (x — w przód, z — w górę od `item.z`) [m]. */
+  x: number;
+  z: number;
+  /** Kąt skrzyni [°] (+ przód w dół), z pochyleniem elementu. */
+  a: number;
+}
+
+export interface MeyerLink { from: P2; to: P2 }
+
+export interface MeyerRigParams {
+  grid: MeyerGridOrientation;
+  /** Grono podwieszone: kąt górnej LINA pod ramą [°, + w dół]. */
+  top: number;
+  /** Groundstack na ramie: etykieta tylnego łącznika dolnej LINA (5 = 0°). */
+  base: number;
+  /** Groundstack: na ramie MG-MINA/LINA (`false` — skrzynie wprost na podłożu). */
+  groundFrame: boolean;
+  /** Kąty między kolejnymi skrzyniami od góry [°] (n − 1). */
+  splays: number[];
+}
+
+export interface MeyerRig {
+  model: MeyerModel;
+  cabinet: MeyerCabinet;
+  /** Grono LINA na ramie (podwieszone albo stos z GuideALinks); `false` — skrzynie jedna na drugiej. */
+  array: boolean;
+  flown: boolean;
+  params: MeyerRigParams;
+  /** Skrzynie od góry. */
+  cabinets: MeyerPose[];
+  /** Rama: początek jej układu (oś łącznika przy końcu ramy), odwrócona (koniec z łącznikami do tyłu), kąt [°]. */
+  grid: { x: number; z: number; reversed: boolean; a: number } | null;
+  /** Łączniki (po obu stronach skrzyń) w płaszczyźnie x–z elementu. */
+  links: MeyerLink[];
+  /** Zakres w układzie elementu [m]: x (wzdłuż kierunku), y (pół szerokości), z (od `item.z`). */
+  bounds: { x0: number; x1: number; half: number; z0: number; z1: number };
+  /** Ostrzeżenia (limity producenta). */
+  warnings: string[];
+}
+
+const snap = (value: number, allowed: number[]) =>
+  allowed.reduce((best, v) => (Math.abs(v - value) < Math.abs(best - value) ? v : best), allowed[0]);
+
+const numOf = (value: unknown, fallback: number) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = typeof value === 'number' ? value : Number(String(value).replace(',', '.'));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+/** Kąty z parametru `splays` (liczby rozdzielone spacjami, od góry). */
+export function parseSplays(value: unknown): number[] {
+  if (typeof value !== 'string' || !value.trim()) return [];
+  return value.trim().split(/[\s;]+/).map((t) => Number(t.replace(',', '.'))).map((n) => (Number.isFinite(n) ? n : 0));
+}
+
+/** Parametr `splays` z listy kątów (bez zbędnych zer na końcu liczb). */
+export const formatSplays = (splays: number[]) => splays.map((a) => String(Math.round(a * 10) / 10)).join(' ');
+
+/** Parametry olinowania elementu: dopasowane do łączników LINA (kąty z dozwolonych, n − 1 kątów między skrzyniami). */
+export function meyerRigParams(item: Pick<SceneItem, 'params'>, count: number): MeyerRigParams {
+  const p = item.params;
+  const grid: MeyerGridOrientation = p.grid === 'up' ? 'up' : 'down';
+  const raw = parseSplays(p.splays);
+  const splays = Array.from({ length: Math.max(0, count - 1) }, (_, k) => snap(raw[k] ?? 0, LINA_SPLAYS));
+  return {
+    grid,
+    top: snap(numOf(p.top, LINA_GRID_TOP[grid][0]), LINA_GRID_TOP[grid]),
+    base: snap(numOf(p.base, LINA_BASE_LEVEL), LINA_SPLAYS),
+    groundFrame: p.ground_frame !== false,
+    splays,
+  };
+}
+
+/** Punkt skrzyni (px, pz) w układzie elementu dla położenia skrzyni. */
+export function meyerPoint(pose: MeyerPose, px: number, pz: number): P2 {
+  const t = (pose.a * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  return [pose.x + px * c + pz * s, pose.z - px * s + pz * c];
+}
+
+/** Skrzynia pod kątem `a`, której punkt (px, pz) leży w `at`. */
+function through(at: P2, px: number, pz: number, a: number): MeyerPose {
+  const t = (a * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  return { x: at[0] - (px * c + pz * s), z: at[1] - (-px * s + pz * c), a };
+}
+
+const add2 = (p: P2, dx: number, dz: number): P2 => [p[0] + dx, p[1] + dz];
+
+/** Punkt ramy (px, pz w układzie ramy) w układzie elementu — rama odwrócona ma oś x ramy w stronę tyłu skrzyń. */
+export function meyerGridPoint(grid: { x: number; z: number; reversed: boolean; a: number }, px: number, pz: number): P2 {
+  return meyerPoint({ x: grid.x, z: grid.z, a: grid.a }, grid.reversed ? -px : px, pz);
+}
+
+/** Zakres ramy w jej układzie [m]: x od końca bez łączników do końca z łącznikami, z od spodu do góry. */
+export const MEYER_GRID_BOX = { x0: -G.back, x1: G.end, z0: -G.up, z1: G.top, half: G.half };
+
+/** Łączniki: szerokość pręta w płaszczyźnie x–z, grubość i odległość od osi skrzyń [m]. */
+export const MEYER_LINK = { width: 0.025, thickness: 0.008, offset: L.linkY, color: COLORS.rig };
+
+/**
+ * Olinowanie elementu `speaker` z modelem Meyer Sound (`null` — inny głośnik). Grono LINA (rama MG-MINA w katalogu, co najmniej
+ * dwie skrzynie, podwieszone albo na podłodze): skrzynie na GuideALinks — każda kolejna obraca się wokół przedniego sworznia
+ * o kąt z tylnego łącznika; podwieszone wiszą pod ramą (orientacja i kąt górnej LINA), stojące stoją na ramie (kąt dolnej LINA
+ * z etykiety łącznika) albo wprost na podłożu. Inne ustawienia — skrzynie jedna na drugiej (stos) albo jedna pod drugą.
+ * Pochylenie elementu obraca całość wokół punktu elementu (jak w wizualizatorze i w MAPP 3D).
+ */
+export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entry: Pick<SceneCatalogEntry, 'mapp'> | null | undefined): MeyerRig | null {
+  if (item.kind !== 'speaker') return null;
+  const model = meyerModel(entry);
+  if (!model) return null;
+  const cabinet = MEYER_CABINETS[model];
+  const count = Math.max(1, Math.round(numOf(item.params.count, 1)));
+  const stack = String(item.params.stack || 'ground');
+  const params = meyerRigParams(item, count);
+  const array = model === 'LINA' && meyerHasGrid(entry) && count >= 2 && (stack === 'flown' || stack === 'ground')
+    && item.params.array !== false;
+  const flown = stack === 'flown';
+  const cabinets: MeyerPose[] = [];
+  const links: MeyerLink[] = [];
+  const warnings: string[] = [];
+  let grid: MeyerRig['grid'] = null;
+  const front = (pose: MeyerPose, top: boolean) => meyerPoint(pose, L.frontX, top ? L.frontZ : -L.frontZ);
+  const rear = (pose: MeyerPose, top: boolean) => meyerPoint(pose, L.rearX, top ? L.rearZ : -L.rearZ);
+
+  if (array && flown) {
+    // Górna LINA na łącznikach ramy; rama nad nią (orientacja: łączniki nad przodem albo nad tyłem skrzyń).
+    let first: MeyerPose;
+    if (params.grid === 'down') {
+      const pin: P2 = [L.frontX, -L.hh + L.frontZ];
+      first = through(pin, L.frontX, L.frontZ, params.top);
+      const g = add2(pin, 0, G.endLink);
+      grid = { x: g[0], z: g[1], reversed: false, a: 0 };
+      links.push({ from: g, to: pin }, { from: add2(g, -G.middle, 0), to: rear(first, true) });
+    } else {
+      const pin: P2 = [L.rearX, -L.hh + L.rearZ];
+      first = through(pin, L.rearX, L.rearZ, params.top);
+      const g = add2(pin, 0, G.endLink);
+      grid = { x: g[0], z: g[1], reversed: true, a: 0 };
+      links.push({ from: g, to: pin }, { from: add2(g, G.middle, 0), to: front(first, true) });
+    }
+    cabinets.push(first);
+    for (let k = 1; k < count; k++) {
+      const upper = cabinets[k - 1];
+      const hinge = meyerPoint(upper, L.frontX, L.frontZ - L.pitch);
+      const lower = through(hinge, L.frontX, L.frontZ, upper.a + params.splays[k - 1]);
+      links.push({ from: front(upper, false), to: hinge }, { from: rear(upper, false), to: rear(lower, true) });
+      cabinets.push(lower);
+    }
+    if (count > LINA_FLOWN_MAX) warnings.push(`Rama MG-MINA/LINA unosi najwyżej ${LINA_FLOWN_MAX} LINA (współczynnik 5:1).`);
+  } else if (array) {
+    // Groundstack: dolna LINA na ramie (albo wprost na podłożu), kolejne wyżej na GuideALinks.
+    const fromBottom: MeyerPose[] = [];
+    if (params.groundFrame) {
+      // Przedni otwór ramy: tam, gdzie przy 0° wypada dolny sworzeń przedniego łącznika dolnej LINA (7 mm nad ramą).
+      const hole: P2 = [L.frontX, MEYER_GRID.height + L.gap + L.hh + L.frontZ - L.pitch];
+      fromBottom.push(through(hole, L.frontX, L.frontZ - L.pitch, LINA_BASE_LEVEL - params.base));
+      const gridFront = hole[0] + G.stackFront;
+      grid = { x: gridFront - G.end, z: G.up, reversed: false, a: 0 };
+      links.push({ from: front(fromBottom[0], false), to: hole }, { from: rear(fromBottom[0], false), to: add2(hole, -G.stackSpan, 0) });
+      if (count > LINA_GROUND_MAX) warnings.push(`Na ramie MG-MINA/LINA stoi najwyżej ${LINA_GROUND_MAX} LINA (więcej — tylko ze środkiem ciężkości nad środkiem ramy, sprawdź w MAPP 3D).`);
+    } else {
+      fromBottom.push({ x: 0, z: L.gap + L.hh, a: 0 });
+    }
+    for (let j = 1; j < count; j++) {
+      const lower = fromBottom[j - 1];
+      // Kąt między skrzyniami od góry: para (górna k − 1, dolna k) ma kąt splays[k − 1].
+      const splay = params.splays[count - 1 - j];
+      const hinge = meyerPoint(lower, L.frontX, L.frontZ);
+      const upper = through(hinge, L.frontX, L.frontZ - L.pitch, lower.a - splay);
+      links.push({ from: front(upper, false), to: hinge }, { from: rear(upper, false), to: rear(lower, true) });
+      fromBottom.push(upper);
+    }
+    cabinets.push(...fromBottom.reverse());
+  } else {
+    const h = cabinet.height;
+    for (let k = 0; k < count; k++) cabinets.push({ x: 0, z: flown ? -(k + 0.5) * h : (count - k - 0.5) * h, a: 0 });
+  }
+
+  // Pochylenie elementu: obrót całości wokół punktu elementu.
+  const t = numOf(item.tilt, 0);
+  const tr = (t * Math.PI) / 180;
+  const ct = Math.cos(tr);
+  const st = Math.sin(tr);
+  const turn = (p: P2): P2 => [p[0] * ct + p[1] * st, -p[0] * st + p[1] * ct];
+  const tilted = cabinets.map((pose) => {
+    const [x, z] = turn([pose.x, pose.z]);
+    return { x, z, a: pose.a + t };
+  });
+  const tiltedLinks = links.map((link) => ({ from: turn(link.from), to: turn(link.to) }));
+  if (grid) {
+    const [x, z] = turn([grid.x, grid.z]);
+    grid = { x, z, reversed: grid.reversed, a: t };
+  }
+
+  // Zakres: narożniki skrzyń i ramy po obrocie.
+  const xs: number[] = [];
+  const zs: number[] = [];
+  const corner = (pose: MeyerPose, px: number, pz: number) => {
+    const [x, z] = meyerPoint(pose, px, pz);
+    xs.push(x);
+    zs.push(z);
+  };
+  for (const pose of tilted) {
+    for (const px of [-cabinet.depth / 2, cabinet.depth / 2]) for (const pz of [-cabinet.height / 2, cabinet.height / 2]) corner(pose, px, pz);
+  }
+  if (grid) {
+    for (const px of [G.end, -G.back]) {
+      for (const pz of [-G.up, G.top]) {
+        const [x, z] = meyerGridPoint(grid, px, pz);
+        xs.push(x);
+        zs.push(z);
+      }
+    }
+  }
+  return {
+    model, cabinet, array, flown, params, cabinets: tilted, grid, links: tiltedLinks, warnings,
+    bounds: {
+      x0: Math.min(...xs), x1: Math.max(...xs), half: Math.max(cabinet.overall / 2, grid ? G.half : 0),
+      z0: Math.min(...zs), z1: Math.max(...zs),
+    },
+  };
+}
+
+// MARK: Opis
+
+/** Kąt dla ludzi jak u Meyer Sound: downtilt ze znakiem minus („−5°”, „+6°”, „0°”). */
+export function meyerAngleText(down: number): string {
+  const v = Math.round(-down * 10) / 10;
+  const text = String(Math.abs(v)).replace('.', ',');
+  return v === 0 ? '0°' : `${v < 0 ? '−' : '+'}${text}°`;
+}
+
+/** Kąt między skrzyniami („0,5°”). */
+export const meyerSplayText = (splay: number) => `${String(Math.round(splay * 10) / 10).replace('.', ',')}°`;
+
+/** Etykieta tylnego łącznika dolnej LINA na ramie i kąt („5 — 0°”). */
+export const linaBaseText = (label: number) => `${String(label).replace('.', ',')} — ${meyerAngleText(LINA_BASE_LEVEL - label)}`;

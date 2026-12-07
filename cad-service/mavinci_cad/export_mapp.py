@@ -15,7 +15,8 @@ Współrzędne w tabeli to punkt odniesienia MAPP 3D (sprawdzone w MAPP 3D 1.26.
   ściany skrzyni — tak MAPP 3D zapisuje położenie w pliku projektu,
 * Groundstacked Loudspeaker System — „Front”: przód podstawy, środek szerokości, podłoga stosu,
 * Flown Loudspeaker System (grono, arrays.py) — „Front” ramy: przód skrzyń, 0,04 m nad górną
-  skrzynią przy ramie MG-MINA forward.
+  skrzynią przy ramie MG-MINA forward; LINA na ramie MG-MINA (meyer.py) — 0,04 m nad przodem górnej skrzyni w jej
+  układzie, kąt górnej skrzyni (pod ramą albo w stosie na ramie) jako pochylenie ramy.
 MAPP 3D obraca głośnik wokół punktu odniesienia: najpierw y (Tilt, dodatni w dół),
 potem z (Pan) — tak samo jak wizualizator (obrót wokół Z · pochylenie wokół lokalnego Y).
 Skrzynie z ramą do gron w katalogu (np. LINA) są jednym gronem z kątami między skrzyniami —
@@ -41,6 +42,8 @@ import numpy as np
 from ezdxf import bbox as dxf_bbox
 
 from .arrays import array_reference, speaker_array
+from .meyer import describe as meyer_describe
+from .meyer import mapp_frame as meyer_mapp_frame
 from .export_mapp_project import (PROCESSOR, assign_outputs, audience_zones, export_mapp_project, microphones,
                                   output_labels)
 from .geometry import Geometry, Part
@@ -174,6 +177,14 @@ def speaker_rows(scene: Scene) -> list[dict]:
             }
 
         arr = speaker_array(item, entry)
+        if arr and arr.rig:
+            # LINA na ramie MG-MINA (meyer.py): kąt górnej skrzyni jako pochylenie ramy, punkt ramy nad przodem górnej skrzyni.
+            top, katy, reference = meyer_mapp_frame(arr.rig)
+            r = row(name, MAPP_FLOWN, REF_SYSTEM, meyer_describe(arr.rig, arr.frame), count, reference)
+            r["katy"] = katy
+            r["pochylenie"] = round(item.tilt + top, 4)
+            rows.append(r)
+            continue
         if arr:
             angles = ", kąty " + " / ".join(f"{_pl(a, 1)}°" for a in arr.splays) if any(arr.splays) else ""
             unchecked = "" if arr.checked else " (rama i skok skrzyń nie sprawdzone w MAPP 3D)"

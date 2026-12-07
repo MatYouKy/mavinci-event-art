@@ -1057,8 +1057,10 @@ struct SceneCatalogEntry: Codable, Equatable {
     var coverage: SceneCoverage? = nil
     /// Pobór mocy jednej sztuki z karty sprzętu [W] — tylko edytor (źródła prądu).
     var powerW: Double? = nil
+    /// MAPP 3D z karty („Wizualizacja”): model Meyer Sound, rama do gron… — bryły i olinowanie Meyer Sound (`VisualizationMeyer.swift`).
+    var mapp: [String: String]? = nil
     enum CodingKeys: String, CodingKey {
-        case key, name, brand, model, coverage
+        case key, name, brand, model, coverage, mapp
         case powerW = "power_w"
         case equipmentID = "equipment_id"
         case size = "size_m"
@@ -1334,6 +1336,11 @@ enum SceneGeometry {
             x0 = -item.number("length", 10) / 2; x1 = -x0; y0 = -item.number("width", 8) / 2; y1 = -y0
         case .speaker_line:
             x0 = -0.06; x1 = 0.06; y0 = -item.number("length", 8) / 2; y1 = -y0
+        case .speaker:
+            // Meyer Sound: obrys skrzyń, ramy i uchwytów z olinowania (`VisualizationMeyer.swift`).
+            if let rig = SceneMeyer.rig(item, entry) {
+                x0 = rig.x0; x1 = rig.x1; y0 = -rig.half; y1 = rig.half
+            }
         default:
             break
         }
@@ -1352,7 +1359,10 @@ enum SceneGeometry {
         case .led_wall: return item.z + item.number("rows", 5) * size.h
         case .truss: return item.z + size.w / 2
         case .lift: return item.number("height", 3.35)
-        case .speaker: return item.params["stack"]?.string == "flown" ? item.z : item.z + item.number("count", 1) * size.h
+        case .speaker:
+            // Meyer Sound: góra brył i ramy z olinowania (`VisualizationMeyer.swift`).
+            if let rig = SceneMeyer.rig(item, entry) { return item.z + rig.z1 }
+            return item.params["stack"]?.string == "flown" ? item.z : item.z + item.number("count", 1) * size.h
         case .fixture: return item.params["mount"]?.string == "hanging" ? item.z : item.z + size.h
         case .table_round, .table_rect: return 0.76
         case .dance_floor: return 0.01
@@ -1631,6 +1641,8 @@ struct SceneSolid: Equatable {
     var meshKey: String? = nil
     var meshPart = 0
     var origin: SIMD3<Double>? = nil
+    /// Część bryły bez znaczenia dla pokrycia (dalsze części skrzyni Meyer Sound, rama, łączniki) — nie jest osobną skrzynią.
+    var detail = false
 }
 
 extension SceneGeometry {
@@ -1689,6 +1701,10 @@ extension SceneGeometry {
             let count = max(1, Int(item.number("count", 1).rounded()))
             let stack = item.params["stack"]?.string ?? "ground"
             if stack == "stand" && item.z > 0.1 { add(.cylinder, 0, 0, item.z / 2, 0.05, 0.05, item.z, metal) }
+            if let rig = SceneMeyer.rig(item, entry) {
+                out += meyerSolids(item, rig)
+                break
+            }
             for k in 0..<count {
                 let z = stack == "flown" ? item.z - (Double(k) + 0.5) * size.h : item.z + (Double(k) + 0.5) * size.h
                 add(.box, 0, 0, z, size.d, size.w, size.h, pitch: item.tilt)
@@ -1762,6 +1778,55 @@ extension SceneGeometry {
                                       forward: part.max.x - part.min.x, lateral: part.max.y - part.min.y, height: part.max.z - part.min.z,
                                       yaw: item.rotation, pitch: 0, color: NSColor(hex: part.color) ?? .white, opacity: part.material.opacity,
                                       meshKey: key, meshPart: index, origin: SIMD3(item.x, item.y, item.z)))
+            }
+        }
+        return out
+    }
+
+    /// Bryły głośnika Meyer Sound (`VisualizationMeyer.swift`, jak `meyerSolids` w CRM): siatki skrzyń z rysunków producenta
+    /// i ramy MG-MINA/LINA, łączniki GuideALinks jako pręty po obu stronach skrzyń. Pierwsza część każdej skrzyni to skrzynia
+    /// (pokrycie, zaznaczanie), dalsze części, rama i łączniki — `detail`.
+    static func meyerSolids(_ item: SceneItem, _ rig: MeyerRig) -> [SceneSolid] {
+        let t = item.rotation * .pi / 180
+        let c = cos(t), s = sin(t)
+        func at(_ lx: Double, _ ly: Double, _ lz: Double) -> SIMD3<Double> {
+            SIMD3(item.x + lx * c - ly * s, item.y + lx * s + ly * c, item.z + lz)
+        }
+        var out: [SceneSolid] = []
+        let meshes = SceneMeyer.meshes(rig.model.rawValue)
+        for pose in rig.cabinets {
+            let center = at(pose.x, 0, pose.z)
+            for (index, mesh) in meshes.enumerated() {
+                out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: rig.cabinet.depth,
+                                      lateral: rig.cabinet.overall, height: rig.cabinet.height, yaw: item.rotation, pitch: pose.a,
+                                      color: mesh.color, opacity: 1, meshKey: mesh.key, origin: center, detail: index > 0))
+            }
+        }
+        if let g = rig.grid {
+            let box = SceneMeyer.gridBox
+            let mid = SceneMeyer.gridPoint(g, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2)
+            let center = at(mid.x, 0, mid.y)
+            let origin = at(g.x, 0, g.z)
+            for mesh in SceneMeyer.meshes("grid") {
+                out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: box.x1 - box.x0, lateral: box.half * 2,
+                                      height: box.z1 - box.z0, yaw: item.rotation + (g.reversed ? 180 : 0), pitch: g.reversed ? -g.a : g.a,
+                                      color: mesh.color, opacity: 1, meshKey: mesh.key, origin: origin, detail: true))
+            }
+        }
+        let link = SceneMeyer.link
+        let linkColor = NSColor(hex: link.color) ?? .darkGray
+        for l in rig.links {
+            let d = l.to - l.from
+            let length = (d * d).sum().squareRoot()
+            guard length > 1e-4 else { continue }
+            // Pręt wzdłuż osi „w górę” bryły pochylonej tak, by oś szła od sworznia do sworznia.
+            let pitch = atan2(d.x, d.y) * 180 / .pi
+            let mid = (l.from + l.to) / 2
+            for side in [1.0, -1.0] {
+                let center = at(mid.x, side * link.offset, mid.y)
+                out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: link.width, lateral: link.thickness,
+                                      height: length + link.width, yaw: item.rotation, pitch: pitch, color: linkColor, opacity: 1,
+                                      detail: true))
             }
         }
         return out

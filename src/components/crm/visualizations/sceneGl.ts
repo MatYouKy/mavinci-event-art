@@ -8,8 +8,7 @@
  * Układ GL: x = X rzutu, y = wysokość (Z rzutu), z = −Y rzutu. Macierze kolumnowo (jak w WebGL).
  */
 
-import { sceneItemSolids, triangulatePolygon, type SceneSolid } from '@/lib/CRM/visualizations/visualizationSolids';
-import type { DecorPart } from '@/lib/CRM/visualizations/visualizationDecor';
+import { sceneItemSolids, triangulatePolygon, type SceneSolid, type SolidMesh } from '@/lib/CRM/visualizations/visualizationSolids';
 import {
   roomBounds, roomFloorTriangles, roomWallSegments, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -444,8 +443,8 @@ interface Batch { vao: WebGLVertexArrayObject; instances: WebGLBuffer; count: nu
 /** Siatka kompozycji (jedna część jednego materiału) z instancjami; `clear` — rysowana w przebiegu przezroczystym. */
 interface MeshBatch extends Batch { mesh: WebGLBuffer; clear: boolean }
 
-/** Trójkąty części kompozycji w układzie bryły GL (przód, góra, prawo — jak `solidMatrix`): pozycja + normalna. */
-function meshData(part: DecorPart): Float32Array {
+/** Trójkąty siatki (część kompozycji, bryła Meyer Sound) w układzie bryły GL (przód, góra, prawo — jak `solidMatrix`): pozycja + normalna. */
+function meshData(part: SolidMesh): Float32Array {
   const n = part.positions.length / 3;
   const out = new Float32Array(n * 6);
   for (let i = 0; i < n; i++) {
@@ -596,16 +595,16 @@ export class SceneRenderer {
 
   setSolids(solids: RenderSolid[]) {
     const groups: Record<BatchKey, number[]> = { box: [], cylinder: [], boxClear: [], cylinderClear: [] };
-    const meshGroups = new Map<string, { part: DecorPart; clear: boolean; data: number[] }>();
+    const meshGroups = new Map<string, { part: SolidMesh; clear: boolean; data: number[] }>();
     for (const { solid, selected } of solids) {
       let color = hex(solid.color, solid.opacity);
       if (selected) color = [color[0] * 0.45 + SELECT[0] * 0.55, color[1] * 0.45 + SELECT[1] * 0.55, color[2] * 0.45 + SELECT[2] * 0.55, color[3]];
       if (solid.mesh) {
-        // Siatka w układzie elementu: przesunięcie i obrót bez skali.
+        // Siatka w swoim układzie: przesunięcie, obrót i pochylenie (skrzynie Meyer Sound) bez skali.
         const clear = color[3] < 1;
         const key = `${solid.mesh.key}${clear ? ':clear' : ''}`;
         const group = meshGroups.get(key) ?? { part: solid.mesh.part, clear, data: [] };
-        group.data.push(...solidMatrix({ ...solid, center: solid.mesh.origin, size: [1, 1, 1], pitch: 0 }), ...color);
+        group.data.push(...solidMatrix({ ...solid, center: solid.mesh.origin, size: [1, 1, 1] }), ...color);
         meshGroups.set(key, group);
         continue;
       }

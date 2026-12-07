@@ -294,7 +294,8 @@ enum SceneLayout {
     /// Oś i krawędzie pokrycia głośnika do wysokości uszu (jak `speakerCoverage` w CRM).
     static func coverage(_ item: SceneItem, _ entry: SceneCatalogEntry?, standing: [LayoutPolygon], maxLength: Double = 60) -> Coverage? {
         guard item.kind == .speaker else { return nil }
-        let cabinets = SceneGeometry.solids(item, entry).filter { $0.shape == .box }
+        // Skrzynie: bryły głośnika bez części dodatkowych (dalsze siatki skrzyni Meyer Sound, rama, łączniki).
+        let cabinets = SceneGeometry.solids(item, entry).filter { $0.shape == .box && !$0.detail }
         guard !cabinets.isEmpty else { return nil }
         let h = entry?.coverage?.h, v = entry?.coverage?.v
         var rays: [Ray] = []

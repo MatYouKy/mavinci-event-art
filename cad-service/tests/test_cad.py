@@ -29,6 +29,7 @@ from mavinci_cad.export_mapp_project import (STANDING_EAR_M, SEATED_EAR_M, _area
                                              validate_mapp_project)
 from mavinci_cad.geometry import expand_scene, venue_parts
 from mavinci_cad.layout import RoundTable, layout_round_tables, min_center_distance
+from mavinci_cad import meyer
 from mavinci_cad.rooms import load_object, venue_for
 from mavinci_cad.scene import CatalogEntry, Item, Scene, catalog_from_visual
 from mavinci_cad.testhall import HALL_HEIGHT_M, STAGE_REFERENCE, expected_scene_bounds, write_test_hall
@@ -340,10 +341,11 @@ def test_mapp_dxf_and_table(outputs):
     main = models["MAIN L"]
     assert (main["Typ w MAPP 3D"], main["Model w MAPP 3D"], main["Punkt odniesienia w MAPP 3D"]) == \
         ("Flown Loudspeaker System", "LINA", "Front")
-    assert main["Liczba skrzyń"] == "4" and main["Elementy"] == "rama MG-MINA forward, 4 × LINA"
+    assert main["Liczba skrzyń"] == "4" and main["Elementy"] == \
+        "stos na ramie MG-MINA/LINA (dolna LINA 0°, łącznik 5), 4 × LINA; w MAPP 3D rama MG-MINA forward nad gronem"
     assert main["Procesor / wyjście"] == "GALAXY 816 1 / MAIN L"
-    # rama: 1,242 m (wierzch 2 × 900-LFC) + 4 × 0,22 m (skok LINA w MAPP 3D) + 0,04 m
-    assert main["Z [m]"] == "2,162"
+    # rama: 1,242 m (wierzch 2 × 900-LFC) + 0,076 m (rama MG-MINA/LINA pod stosem) + 4 × 0,22 m (skok LINA w MAPP 3D) + 0,04 m
+    assert main["Z [m]"] == "2,238"
     assert models["FF L"]["Model w MAPP 3D"] == "ULTRA-X40 (110 x 50)"
     assert models["FF L"]["Zastępstwo"].startswith("tak")
     assert models["DELAY L"]["z (Pan) [°]"] == "15,0" and models["DELAY L"]["y (Tilt, w dół) [°]"] == "8,0"
@@ -407,12 +409,17 @@ def test_speaker_array_like_mapp():
             arr = speaker_array(item, lina)
             assert array_reference(arr, 0.389, flown=False)[2] == pytest.approx({2: 0.48, 3: 0.70}[n])
     stand = scene.add(Item("speaker", "Na subie", x=1.0, z=0.621, catalog="lina", params={"count": 3, "stack": "ground"}))
+    loose = scene.add(Item("speaker", "Bez ramy", x=2.0, z=0.621, catalog="lina",
+                           params={"count": 3, "stack": "ground", "ground_frame": False}))
     hang = scene.add(Item("speaker", "Wisi", x=3.0, z=6.0, tilt=4.0, catalog="lina",
                           params={"count": 3, "stack": "flown", "splays": [0, 0.5, 0.5]}))
     rows = {r["nazwa"]: r for r in speaker_rows(scene)}
     assert rows["Na subie"]["typ_mapp"] == MAPP_FLOWN and rows["Na subie"]["liczba"] == 3
-    assert (rows["Na subie"]["x"], rows["Na subie"]["z"]) == pytest.approx((1.1945, 0.621 + 0.70))
-    assert rows["Wisi"]["elementy"] == "rama MG-MINA forward, 3 × LINA, kąty 0,0° / 0,5° / 0,5°"
+    # Stos na ramie MG-MINA/LINA (0,076 m) — rama w MAPP 3D nad gronem; bez ramy — jak „Distance to base” z MAPP 3D.
+    assert (rows["Na subie"]["x"], rows["Na subie"]["z"]) == pytest.approx((1.1945, 0.621 + 0.076 + 0.70))
+    assert (rows["Bez ramy"]["x"], rows["Bez ramy"]["z"]) == pytest.approx((2.1945, 0.621 + 0.70))
+    assert rows["Bez ramy"]["elementy"] == "stos bez ramy, 3 × LINA; w MAPP 3D rama MG-MINA forward nad gronem"
+    assert rows["Wisi"]["elementy"] == "rama MG-MINA forward (maksymalny downtilt, górna LINA 0°), 3 × LINA, kąty 0,5° / 0,5°"
     assert rows["Wisi"]["katy"] == [0.0, 0.5, 0.5] and rows["Wisi"]["pochylenie"] == 4.0
     # Skrzynie w 3D: pierwsza pod ramą, każda niżej o skok i obrócona o sumę kątów (dodatni = w dół).
     arr = speaker_array(hang, lina)
@@ -439,6 +446,66 @@ def test_speaker_array_like_mapp():
     assert array.findtext("ecTotal_230") == "3.48"
 
 
+def test_meyer_lina_rig():
+    """Olinowanie LINA z rysunków Meyer Sound (meyer.py, jak edytor w CRM): skok 0,22 m, przedni sworzeń jako oś obrotu,
+    rama MG-MINA/LINA w obu orientacjach, stos na ramie z etykietą łącznika, kąty tylko z GuideALinks."""
+    lina = CatalogEntry(key="lina", name="LINA", brand="Meyer Sound", model="LINA", size_m={"w": 0.515, "d": 0.389, "h": 0.213},
+                        mapp={"model": "LINA", "array_frame": "MG-MINA forward"})
+    lfc = CatalogEntry(key="lfc", name="Sub", brand="Meyer Sound", model="900 LFC", size_m={"w": 0.698, "d": 0.632, "h": 0.621},
+                       mapp={"model": "900-LFC", "groundstack": "900-LFC front facing"})
+
+    def dist(a, b):
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+
+    hang = Item("speaker", "Wisi", catalog="lina", params={"count": 3, "stack": "flown"})
+    r = meyer.rig(hang, lina)
+    assert r.array and r.flown and [round(c.z, 4) for c in r.cabinets] == [-0.1065, -0.3265, -0.5465]
+    assert r.grid == pytest.approx((0.1675, 0.0219, False))
+    assert dist(*r.links[0]) == pytest.approx(0.0394) and dist(*r.links[1]) == pytest.approx(0.067, abs=1.5e-3)
+    assert dist(*r.links[2]) == pytest.approx(0.042)  # przedni łącznik między skrzyniami
+    # Maksymalny uptilt, górna LINA −10°: łącznik środkowy ramy ma swoje 67 mm, front skrzyni poniżej spodu ramy.
+    r = meyer.rig(Item("speaker", "Up", catalog="lina", params={"count": 2, "stack": "flown", "grid": "up", "splays": [10, 0]}), lina)
+    assert r.grid[2] and r.cabinets[0].a == 10 and dist(*r.links[1]) == pytest.approx(0.067, abs=1.5e-3)
+    assert meyer.point(r.cabinets[0], 0.1945, 0.1065)[1] < r.grid[1] - 0.0144
+    # 11° między skrzyniami: tył skrzyń się nie przenika (zwężenie 5° + 5° i szczelina 7 mm z przodu).
+    r = meyer.rig(Item("speaker", "Max", catalog="lina", params={"count": 2, "stack": "flown", "splays": [0, 11]}), lina)
+    assert meyer.point(r.cabinets[0], -0.1945, -0.0745)[1] > meyer.point(r.cabinets[1], -0.1945, 0.0745)[1]
+    # Stos na ramie: dolna LINA 0,083 m nad podłożem przy etykiecie 5; etykieta 11 (+6°) — tył tuż nad ramą.
+    r = meyer.rig(Item("speaker", "Stos", catalog="lina", params={"count": 4, "stack": "ground"}), lina)
+    assert r.cabinets[-1].z - 0.1065 == pytest.approx(0.083) and r.cabinets[0].z + 0.1065 == pytest.approx(0.076 + 4 * 0.22)
+    r = meyer.rig(Item("speaker", "Stos", catalog="lina", params={"count": 3, "stack": "ground", "base": 11,
+                                                                  "splays": [0, 2, 3]}), lina)
+    assert [c.a for c in r.cabinets] == [-11, -9, -6]
+    assert 0 < meyer.point(r.cabinets[-1], -0.1945, -0.0745)[1] - 0.076 < 0.002
+    with pytest.raises(ValueError, match="GuideALinks"):
+        meyer.rig(Item("speaker", "Zły", catalog="lina", params={"count": 2, "stack": "flown", "splays": [0, 1.5]}), lina)
+    with pytest.raises(ValueError, match="górnej LINA"):
+        meyer.rig(Item("speaker", "Zły", catalog="lina", params={"count": 2, "stack": "flown", "grid": "up", "splays": [0, 0]}), lina)
+    with pytest.raises(ValueError, match="pierwszy kąt to 0"):
+        meyer.rig(Item("speaker", "Zły", catalog="lina", params={"count": 2, "stack": "ground", "splays": [5, 0]}), lina)
+    # MAPP 3D: górna LINA −5° pod ramą idzie do pochylenia ramy (kąt przy ramie 0), punkt ramy nad przodem górnej skrzyni.
+    scene = Scene(name="t", catalog={"lina": lina, "lfc": lfc})
+    scene.add(Item("speaker", "Pięć", x=1.0, z=6.0, tilt=2.0, catalog="lina",
+                   params={"count": 2, "stack": "flown", "splays": [5, 1]}))
+    row = speaker_rows(scene)[0]
+    assert row["pochylenie"] == pytest.approx(7.0) and row["katy"] == [0.0, 1.0]
+    top = meyer.rig(scene.items[0], lina).cabinets[0]
+    x, z = meyer.point(top, 0.1945, 0.1065 + 0.04)
+    expected = scene.items[0].matrix() @ np.array([x, 0.0, z, 1.0])
+    assert (row["x"], row["z"]) == pytest.approx((expected[0], expected[2]), abs=1e-4)
+    # Bryły: skrzynie z rysunków (kolory ścian), rama i łączniki jako osobne części; 900-LFC 632 × 698 × 621 mm.
+    scene.add(Item("speaker", "Sub", x=3.0, catalog="lfc", params={"count": 2, "stack": "ground"}))
+    parts, geo = expand_scene(scene)
+    names = [p.name for p in parts]
+    assert names.count("Meyer Sound LINA") == 2 and names.count(meyer.GRID_LABEL) == 1 and names.count(meyer.LINKS_LABEL) == 1
+    assert names.count("Meyer Sound 900 LFC") == 2
+    sub = next(p for p in parts if p.name == "Meyer Sound 900 LFC")
+    mesh = geo.mesh(sub.geom_key)
+    assert mesh.visual.kind == "face" and mesh.extents == pytest.approx((0.632, 0.698, 0.621))
+    assert geo.mesh(parts[0].geom_key).extents == pytest.approx((0.389, 0.515, 0.213))
+    assert next(p for p in parts if p.name == meyer.LINKS_LABEL).outline == "none"
+
+
 def test_mapp_project(outputs):
     """Projekt .mapp: części jak w zapisie MAPP 3D, wszystkie skrzynie, predykcja na widowni, mikrofony."""
     out, report, _ = outputs
@@ -459,8 +526,9 @@ def test_mapp_project(outputs):
         project = ET.fromstring(z.read("project.xml"))
         device = ET.fromstring(z.read("deviceconfiguration.xml"))
     main = next(ls for ls in speakers.iter("FlownLSArray") if ls.findtext("Name") == "MAIN L")
-    # Rama nad gronem 4 × LINA stojącym na 2 × 900-LFC: wierzch subów 1,242 m + 4 × 0,22 m + 0,04 m.
-    assert [float(main.findtext(t)) for t in ("X", "Y", "Z")] == pytest.approx([0.665, -3.533, 2.162], abs=6e-4)
+    # Rama nad gronem 4 × LINA stojącym na ramie MG-MINA/LINA na 2 × 900-LFC: wierzch subów 1,242 m + rama 0,076 m
+    # + 4 × 0,22 m + 0,04 m.
+    assert [float(main.findtext(t)) for t in ("X", "Y", "Z")] == pytest.approx([0.665, -3.533, 2.238], abs=6e-4)
     assert (main.findtext("AnchorPoint"), main.findtext("ToeAngle"), main.findtext("ReferencePoint")) == ("0", "5", "Front")
     elements = main.findall("FlownLSElement")
     assert [e.findtext("Name") for e in elements] == ["MG-MINA forward"] + ["LINA"] * 4

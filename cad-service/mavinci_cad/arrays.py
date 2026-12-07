@@ -17,6 +17,12 @@ MAPP 3D (sprawdzone w 1.26.1, 05.12.2026):
 
 Wizualizator rysuje grono tak jak MAPP 3D: skrzynie wiszą od ramy, każda obrócona o sumę kątów
 (dodatni = w dół), przednia górna krawędź przy przedniej dolnej krawędzi poprzedniej, co skok.
+
+LINA z ramą MG-MINA (``meyer.py``, jak edytor w CRM): olinowanie QuickFly z rysunków Meyer Sound — skrzynie obracają się
+wokół przedniego sworznia GuideALinks, kąty tylko z łączników (0; 0,5; 1–11°), pierwszy kąt to górna LINA pod ramą
+(``params["grid"]``: ``"down"`` — 0° albo 5°, ``"up"`` — 5° albo 10°), stos na podłodze stoi na ramie
+(``params["ground_frame"]``, kąt dolnej LINA z etykiety ``params["base"]``). W MAPP 3D kąt górnej skrzyni idzie do
+pochylenia ramy (kąt między ramą a górną skrzynią 0 — tylko ten sprawdzony), punkt ramy — 0,04 m nad przodem górnej skrzyni.
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import meyer
 from .scene import CatalogEntry, Item
 
 # Skok skrzyń w gronie [m] i położenie punktu odniesienia ramy nad górną skrzynią [m] — z MAPP 3D 1.26.1.
@@ -43,6 +50,7 @@ class SpeakerArray:
     offset: float
     splays: list[float]
     checked: bool  # skok i rama sprawdzone w MAPP 3D (inaczej: wysokość skrzyni z CRM, rama bez przesunięcia)
+    rig: meyer.Rig | None = None  # LINA z ramą MG-MINA: olinowanie z rysunków Meyer Sound (meyer.py)
 
 
 def speaker_array(item: Item, entry: CatalogEntry | None) -> SpeakerArray | None:
@@ -54,6 +62,13 @@ def speaker_array(item: Item, entry: CatalogEntry | None) -> SpeakerArray | None
     count = int(item.params.get("count", 1))
     if not model or not frame or count < 2 or item.params.get("array", True) is False:
         return None
+    if meyer.meyer_model(entry) == "LINA" and meyer.has_grid(entry):
+        rig = meyer.rig(item, entry)
+        if rig is None or not rig.array:
+            return None
+        return SpeakerArray(frame=frame, model=model, count=count, pitch=MAPP_ARRAY_PITCH["LINA"],
+                            offset=MAPP_FRAME_OFFSET.get(frame, meyer.MAPP_FRAME_OFFSET),
+                            splays=[rig.top if rig.flown else 0.0] + rig.splays, checked=frame in MAPP_FRAME_OFFSET, rig=rig)
     raw = item.params.get("splays")
     splays = [0.0] * count if raw is None else [float(a) for a in raw]
     if len(splays) != count:

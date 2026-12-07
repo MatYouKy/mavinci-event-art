@@ -377,6 +377,8 @@ final class VisualizationSCNView: SCNView {
     private var materials: [String: SCNMaterial] = [:]
     /// Siatki kompozycji dekoracji (ustawienia + część) — wspólne dla wszystkich stołów z tą samą kompozycją.
     private var decorGeometries: [String: SCNGeometry] = [:]
+    /// Geometrie części brył Meyer Sound (`SceneMeyer`) według klucza siatki — stałe, wspólne dla wszystkich skrzyń.
+    private var meyerGeometries: [String: SCNGeometry] = [:]
     private static let itemMask = 1
     private static let venueMask = 2
     private static let handleMask = 4
@@ -507,15 +509,23 @@ final class VisualizationSCNView: SCNView {
         let root = SCNNode()
         root.name = "item:\(item.id)"
         for solid in SceneGeometry.solids(item, entry(item), ceiling: key.ceiling > 0 ? key.ceiling : SceneRoom.defaultCeiling) {
-            if let meshKey = solid.meshKey, let decor = item.decor, let origin = solid.origin {
-                // Kompozycja dekoracji: siatka w układzie elementu (wspólna geometria, własny materiał — zaznaczenie, przygaszenie).
+            if let meshKey = solid.meshKey, let origin = solid.origin {
+                // Siatka kompozycji dekoracji albo bryły Meyer Sound w swoim układzie (wspólna geometria, własny materiał —
+                // zaznaczenie, przygaszenie), obrócona o kierunek i pochylona o kąt skrzyni.
+                let geometry: SCNGeometry
+                if let mesh = SceneMeyer.mesh(forKey: meshKey) {
+                    geometry = meyerGeometry(meshKey, mesh)
+                } else if let decor = item.decor {
+                    geometry = decorGeometry(meshKey, decor, part: solid.meshPart)
+                } else {
+                    continue
+                }
                 let color = key.selected ? (solid.color.blended(withFraction: 0.55, of: Self.gold) ?? Self.gold) : solid.color
                 let opacity = key.dimmed ? solid.opacity * 0.3 : solid.opacity
-                let geometry = decorGeometry(meshKey, decor, part: solid.meshPart)
                 geometry.materials = [material(color, opacity: opacity, doubleSided: true)]
                 let node = SCNNode(geometry: geometry)
                 node.position = Self.scn(origin.x, origin.y, origin.z)
-                node.eulerAngles = SCNVector3(x: 0, y: CGFloat(solid.yaw * .pi / 180), z: 0)
+                node.eulerAngles = SCNVector3(x: 0, y: CGFloat(solid.yaw * .pi / 180), z: CGFloat(-solid.pitch * .pi / 180))
                 node.categoryBitMask = Self.itemMask
                 if opacity < 1 { node.renderingOrder = 5 }
                 root.addChildNode(node)
@@ -545,6 +555,14 @@ final class VisualizationSCNView: SCNView {
             root.addChildNode(label)
         }
         return root
+    }
+
+    /// Geometria części bryły Meyer Sound (kopia wspólnej siatki — materiał ustawia każdy węzeł osobno).
+    private func meyerGeometry(_ key: String, _ mesh: MeyerMesh) -> SCNGeometry {
+        if let cached = meyerGeometries[key] { return (cached.copy() as? SCNGeometry) ?? cached }
+        let geometry = SceneMeyer.geometry(mesh)
+        meyerGeometries[key] = geometry
+        return (geometry.copy() as? SCNGeometry) ?? geometry
     }
 
     /// Geometria części kompozycji (kopia wspólnej siatki — materiał ustawia każdy węzeł osobno).

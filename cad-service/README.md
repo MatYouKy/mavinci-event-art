@@ -247,6 +247,8 @@ Stos jest jednym systemem Groundstacked, gdy katalog podaje `mapp.groundstack` �
 
 **Grona** (`arrays.py`): głośnik z ramą do gron w katalogu (`mapp.array_frame`, np. `"MG-MINA forward"` dla LINA) stoi w scenie jako grono — w MAPP 3D jeden „Flown Loudspeaker System” z ramą i kątami między skrzyniami (`params["splays"]`, jeden kąt na skrzynię). `params["array"] = False` — skrzynie osobno. Grono stojące (np. 3 × LINA na 900-LFC — w MAPP 3D LINA stoi w systemie Groundstacked tylko na 750-LFC) ma ramę u góry, a dół leży na wierzchu suba. Skok skrzyń i położenie ramy zmierzone w MAPP 3D 1.26.1 dla LINA z ramą MG-MINA forward: 0,22 m i 0,04 m nad górną skrzynią (`MAPP_ARRAY_PITCH`, `MAPP_FRAME_OFFSET`); dla innych ram i modeli tabela pisze „nie sprawdzone w MAPP 3D”. Podwieszenia bez ramy w katalogu idą skrzynia po skrzyni.
 
+**Meyer Sound** (`meyer.py`, te same liczby co `visualizationMeyer.ts` w CRM i `VisualizationMeyer.swift` na Macu): LINA i 900-LFC są bryłami z rysunków wymiarowych producenta (kolory ścian), grono LINA z ramą MG-MINA ma olinowanie QuickFly — skrzynie obracają się wokół przedniego sworznia GuideALinks, kąty tylko z łączników (0; 0,5; 1–11°), rama MG-MINA/LINA (610 × 524 × 76 mm) nad gronem w orientacji `grid` = `down` (górna LINA 0° albo 5° w dół) albo `up` (5° albo 10°), stos na podłodze stoi na ramie (`ground_frame`, domyślnie tak; kąt dolnej LINA z etykiety łącznika `base`: 0–11 = −5°…+6°). Rama i łączniki to osobne części („Rama MG-MINA/LINA”, „Łączniki GuideALinks”). W MAPP 3D kąt górnej skrzyni idzie do pochylenia systemu (kąt przy ramie 0), punkt ramy — 0,04 m nad przodem górnej skrzyni.
+
 MAPP 3D liczy tylko głośniki Meyer Sound. Głośniki punktowe innych producentów dostają model zastępczy **ULTRA-X40 (110 x 50)** do szacunków (`mapp.proxy` w katalogu), z adnotacją „Zastępstwo” (w projekcie — w notatce głośnika). Środek przedniej ściany liczony jest z wymiarów prawdziwej skrzyni, więc model zastępczy stoi w miejscu prawdziwego głośnika.
 
 ## Format sceny (JSON)
@@ -272,7 +274,7 @@ Rodzaje elementów:
 - `stage` (siatka podestów);
 - `stairs`, `led_wall` (kabinety), `truss` (segmenty), `lift`;
 - `fixture` (`mount`: `hanging` albo `standing`);
-- `speaker` (`stack`: `ground`, `stand` albo `flown`; przy ramie do gron w katalogu `array` — grono albo skrzynie osobno, `splays` — kąty między skrzyniami);
+- `speaker` (`stack`: `ground`, `stand` albo `flown`; przy ramie do gron w katalogu `array` — grono albo skrzynie osobno, `splays` — kąty między skrzyniami; LINA z ramą MG-MINA także `grid`, `base` i `ground_frame` — `meyer.py`);
 - `dj_booth`, `table_round`, `table_rect`, `dance_floor`, `prop`.
 
 Katalog powstaje z magazynu CRM (`equipment_items`). Przy każdej pozycji trzeba podać, jak wymiary z CRM (`width` / `height` / `length`) przechodzą na szerokość, głębokość i wysokość — w CRM bywają zapisane wymiary w różnej orientacji.
