@@ -8,7 +8,11 @@
  *   trafia w `R(obrót)·(p − środek) + (x, y)`, środek — środek prostokąta opisanego na obrysie sali.
  * * Styki (`contacts`) — równoległe krawędzie obrysów dwóch sal naprzeciw siebie, w odstępie do 0,6 m i na długości od 0,5 m;
  *   ściana przesuwna leży na środku styku. Para sal ze ścianą przesuwną — `sliding` (w podziale — nazwy części, w układzie —
- *   identyfikatory sal).
+ *   identyfikatory sal). Od u421 sala z matrycy ma przejścia (ściana przesuwna do innej sali, podział do sąsiedniej części):
+ *   styk takiej sali jest tylko tam, gdzie leży jej przejście, a gdzie indziej sale stykają się ścianą stałą.
+ * * Łączenie przejściem (`joinPassage`, u421) — druga sala obrócona i przesunięta tak, że jej przejście staje naprzeciw
+ *   przejścia pierwszej (w odstępie grubości ściany), wyrównane do końca przy drzwiach o tym samym opisie (np. „taras”) albo do
+ *   środka.
  */
 
 export type Pt = [number, number];
@@ -35,6 +39,11 @@ export interface SplitPart { name: string; outline: Ring }
 export interface SplitDrawing { format: 'split'; parts: SplitPart[]; sliding: [string, string][] }
 export interface LayoutRoom { roomId: string; x: number; y: number; rotation: number }
 export interface LayoutDrawing { format: 'layout'; rooms: LayoutRoom[]; sliding: [string, string][]; gap: number }
+
+/** Przejście sali (u421): odcinek obrysu (x1, y1, x2, y2) do innej sali — `to`: nazwa sali albo części z pliku. */
+export interface RoomPassage { to: string; segment: Rect }
+/** Drzwi z podpisem (matryca) — odcinek w ścianie. */
+export interface RoomDoor { label: string; segment: Rect }
 
 export interface Contact {
   a: string;
@@ -119,6 +128,23 @@ export function unplacePoint(p: Pt, rotation: number, centre: Pt, offset: Pt): P
 export const placeRing = (ring: Ring, rotation: number, centre: Pt, offset: Pt): Ring =>
   ring.map((p) => placePoint(p, rotation, centre, offset));
 
+export function placeRect(r: Rect, rotation: number, centre: Pt, offset: Pt): Rect {
+  const a = placePoint([r[0], r[1]], rotation, centre, offset);
+  const b = placePoint([r[2], r[3]], rotation, centre, offset);
+  return [a[0], a[1], b[0], b[1]];
+}
+
+/** Część wspólna list przedziałów (posortowanych lub nie). */
+function intersectSpans(a: [number, number][], b: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [a0, a1] of a) for (const [b0, b1] of b) {
+    const lo = Math.max(a0, b0);
+    const hi = Math.min(a1, b1);
+    if (hi > lo) out.push([lo, hi]);
+  }
+  return out.sort((x, y) => x[0] - y[0]);
+}
+
 export const normalizeRotation = (deg: number) => round((((deg % 360) + 360) % 360), 3);
 
 export const pairKey = (a: string, b: string) => (a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
@@ -127,8 +153,8 @@ export const pairKey = (a: string, b: string) => (a < b ? `${a}\u0000${b}` : `${
  * Styki obrysów sal: krawędzie dwóch sal równoległe (do 2°) i naprzeciw siebie, odstęp do 0,6 m (mogą zachodzić do 5 cm),
  * wspólna długość od 0,5 m. Odcinek — na środku między krawędziami, na wspólnej długości.
  */
-export function contacts(outlines: { key: string; ring: Ring }[]): Contact[] {
-  const rings = outlines.map((o) => ({ key: o.key, ring: ccwRing(o.ring) }));
+export function contacts(outlines: { key: string; ring: Ring; passages?: Rect[] }[]): Contact[] {
+  const rings = outlines.map((o) => ({ key: o.key, ring: ccwRing(o.ring), passages: o.passages }));
   const found: Contact[] = [];
   for (let i = 0; i < rings.length; i++) {
     for (let j = i + 1; j < rings.length; j++) {
@@ -159,22 +185,161 @@ export function contacts(outlines: { key: string; ring: Ring }[]): Contact[] {
           const lo = Math.max(0, Math.min(t0, t1));
           const hi = Math.min(el, Math.max(t0, t1));
           if (hi - lo < CONTACT_MIN_OVERLAP_M) continue;
+          // Sala z przejściami (matryca): styk tylko na jej przejściach leżących przy tej krawędzi.
+          let spans: [number, number][] = [[lo, hi]];
+          for (const segs of [rings[i].passages, rings[j].passages]) {
+            if (!segs) continue;
+            const cover: [number, number][] = [];
+            for (const s of segs) {
+              const q0 = (s[0] - a0[0]) * nx + (s[1] - a0[1]) * ny;
+              const q1 = (s[2] - a0[0]) * nx + (s[3] - a0[1]) * ny;
+              if (Math.max(q0, q1) > CONTACT_OVERLAP_M + 0.05 || Math.min(q0, q1) < -CONTACT_MAX_GAP_M - 0.05) continue;
+              const p0 = (s[0] - a0[0]) * ux + (s[1] - a0[1]) * uy;
+              const p1 = (s[2] - a0[0]) * ux + (s[3] - a0[1]) * uy;
+              cover.push([Math.min(p0, p1), Math.max(p0, p1)]);
+            }
+            spans = intersectSpans(spans, cover);
+          }
           const at = (t: number) => d0 + ((d1 - d0) * (t - t0)) / (t1 - t0);
-          const g0 = at(lo);
-          const g1 = at(hi);
-          found.push({
-            a: rings[i].key,
-            b: rings[j].key,
-            segment: [round(a0[0] + ux * lo + (nx * g0) / 2), round(a0[1] + uy * lo + (ny * g0) / 2),
-              round(a0[0] + ux * hi + (nx * g1) / 2), round(a0[1] + uy * hi + (ny * g1) / 2)],
-            gap: round(Math.max(0, -(g0 + g1) / 2)),
-            length: round(hi - lo),
-          });
+          for (const [s0, s1] of spans) {
+            if (s1 - s0 < CONTACT_MIN_OVERLAP_M) continue;
+            const g0 = at(s0);
+            const g1 = at(s1);
+            found.push({
+              a: rings[i].key,
+              b: rings[j].key,
+              segment: [round(a0[0] + ux * s0 + (nx * g0) / 2), round(a0[1] + uy * s0 + (ny * g0) / 2),
+                round(a0[0] + ux * s1 + (nx * g1) / 2), round(a0[1] + uy * s1 + (ny * g1) / 2)],
+              gap: round(Math.max(0, -(g0 + g1) / 2)),
+              length: round(s1 - s0),
+            });
+          }
         }
       }
     }
   }
   return found;
+}
+
+/** Odległość punktu od odcinka. */
+function segmentDistance(p: Pt, s: Rect): number {
+  const dx = s[2] - s[0];
+  const dy = s[3] - s[1];
+  const len2 = dx * dx + dy * dy;
+  const t = len2 ? Math.max(0, Math.min(1, ((p[0] - s[0]) * dx + (p[1] - s[1]) * dy) / len2)) : 0;
+  return Math.hypot(p[0] - (s[0] + t * dx), p[1] - (s[1] + t * dy));
+}
+
+const STOP_WORDS = new Set(['drzwi', 'przesuwne', 'przesuwna', 'sciana', 'mobilna', 'do', 'na', 'i', 'z', 'ze', 'wejscie']);
+/** Słowa opisu drzwi do porównań („Drzwi przesuwne taras 150cm” → taras). */
+export function doorWords(label: string): Set<string> {
+  const words = label.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l').replace(/Ł/g, 'l').toLowerCase()
+    .split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP_WORDS.has(w) && !/\d/.test(w));
+  return new Set(words);
+}
+
+/** Najbliższe drzwi (do 8 m) od punktu — słowa ich opisu. */
+function wordsNear(p: Pt, doors: RoomDoor[]): Set<string> {
+  let best: RoomDoor | null = null;
+  let bestD = 8;
+  for (const d of doors) {
+    const dist = segmentDistance(p, d.segment);
+    if (dist <= bestD) {
+      bestD = dist;
+      best = d;
+    }
+  }
+  return best ? doorWords(best.label) : new Set();
+}
+
+/** Normalna na zewnątrz sali przy odcinku (krawędź obrysu najbliżej środka odcinka). */
+function outwardNormal(ring: Ring, s: Rect): Pt {
+  const R = ccwRing(ring);
+  const mid: Pt = [(s[0] + s[2]) / 2, (s[1] + s[3]) / 2];
+  let best: Pt = [0, 0];
+  let bestD = Infinity;
+  for (let i = 0; i < R.length; i++) {
+    const a = R[i];
+    const b = R[(i + 1) % R.length];
+    const d = segmentDistance(mid, [a[0], a[1], b[0], b[1]]);
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len > 1e-9 && d < bestD) {
+      bestD = d;
+      best = [(b[1] - a[1]) / len, -(b[0] - a[0]) / len];
+    }
+  }
+  return best;
+}
+
+export type PassageAlign = 'auto' | 'start' | 'centre' | 'end';
+
+/** Wynik łączenia: obrót (°) wokół `pivot`, potem przesunięcie; wyrównanie i jego powód (słowo z opisu drzwi). */
+export interface PassageJoin { rotation: number; pivot: Pt; shift: Pt; align: Exclude<PassageAlign, 'auto'>; word: string | null }
+
+/**
+ * Łączenie sal przejściem (u421): sala `moving` (jej przejście `moving.segment`, obrys, drzwi — w układzie sal) obraca się tak,
+ * by jej przejście było naprzeciw przejścia sali `fixed` (normalne na zewnątrz przeciwne), i przesuwa na odstęp `gap`.
+ * Wzdłuż: `start` / `end` — końce przejść po tej samej stronie, `centre` — środki; `auto` — koniec, przy którym obie sale
+ * mają drzwi o tym samym słowie w opisie (np. „taras”), inaczej środek.
+ */
+export function joinPassage(
+  fixed: { ring: Ring; segment: Rect; doors: RoomDoor[] },
+  moving: { ring: Ring; segment: Rect; doors: RoomDoor[] },
+  gap: number,
+  align: PassageAlign = 'auto',
+): PassageJoin {
+  const nA = outwardNormal(fixed.ring, fixed.segment);
+  const nB = outwardNormal(moving.ring, moving.segment);
+  let rotation = ((Math.atan2(-nA[1], -nA[0]) - Math.atan2(nB[1], nB[0])) * 180) / Math.PI;
+  const quarter = Math.round(rotation / 90) * 90;
+  if (Math.abs(rotation - quarter) < 0.5) rotation = quarter;
+  rotation = normalizeRotation(rotation);
+  const pivot: Pt = [(moving.segment[0] + moving.segment[2]) / 2, (moving.segment[1] + moving.segment[3]) / 2];
+  const turn = (p: Pt): Pt => placePoint(p, rotation, pivot, pivot);
+  const b0 = turn([moving.segment[0], moving.segment[1]]);
+  const b1 = turn([moving.segment[2], moving.segment[3]]);
+  const a0: Pt = [fixed.segment[0], fixed.segment[1]];
+  const a1: Pt = [fixed.segment[2], fixed.segment[3]];
+  const la = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
+  const u: Pt = [(a1[0] - a0[0]) / la, (a1[1] - a0[1]) / la];
+  const tOf = (p: Pt) => (p[0] - a0[0]) * u[0] + (p[1] - a0[1]) * u[1];
+  const tb0 = tOf(b0);
+  const tb1 = tOf(b1);
+  const [bLo, bHi] = tb0 <= tb1 ? [b0, b1] : [b1, b0];
+  const tbLo = Math.min(tb0, tb1);
+  const tbHi = Math.max(tb0, tb1);
+  let chosen: Exclude<PassageAlign, 'auto'> = align === 'auto' ? 'centre' : align;
+  let word: string | null = null;
+  if (align === 'auto') {
+    const doorsB = moving.doors.map((d) => {
+      const p = turn([d.segment[0], d.segment[1]]);
+      const q = turn([d.segment[2], d.segment[3]]);
+      return { label: d.label, segment: [p[0], p[1], q[0], q[1]] as Rect };
+    });
+    const wordsA = [wordsNear(a0, fixed.doors), wordsNear(a1, fixed.doors)];
+    const wordsB = [wordsNear(bLo, doorsB), wordsNear(bHi, doorsB)];
+    for (const [k, side] of [[0, 'start'], [1, 'end']] as const) {
+      const common = [...wordsA[k]].sort().find((w) => wordsB[k].has(w));
+      if (common) {
+        chosen = side;
+        word = common;
+        break;
+      }
+    }
+  }
+  const along = chosen === 'start' ? 0 - tbLo : chosen === 'end' ? la - tbHi : la / 2 - (tbLo + tbHi) / 2;
+  const mid: Pt = [(b0[0] + b1[0]) / 2, (b0[1] + b1[1]) / 2];
+  const across = gap - ((mid[0] - a0[0]) * nA[0] + (mid[1] - a0[1]) * nA[1]);
+  return {
+    rotation, pivot, align: chosen, word,
+    shift: [round(u[0] * along + nA[0] * across), round(u[1] * along + nA[1] * across)],
+  };
+}
+
+/** Położenie sali po łączeniu (obrót wokół `pivot`, potem przesunięcie) — dla każdej sali grupy. */
+export function applyJoin(entry: LayoutRoom, join: PassageJoin): LayoutRoom {
+  const p = placePoint([entry.x, entry.y], join.rotation, join.pivot, join.pivot);
+  return { ...entry, x: round(p[0] + join.shift[0]), y: round(p[1] + join.shift[1]), rotation: normalizeRotation(entry.rotation + join.rotation) };
 }
 
 /** Pas wycinania ścian wzdłuż ściany przesuwnej (wizualizator): pół odstępu i 15 cm na grubość ścian, 0,05–0,6 m. */

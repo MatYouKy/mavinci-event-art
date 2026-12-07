@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Maximize2, RotateCcw, RotateCw, X } from 'lucide-react';
+import { Link2, Maximize2, RotateCcw, RotateCw, X } from 'lucide-react';
 import OverlayPortal from '@/components/UI/OverlayPortal';
-import { defaultPlanName } from '@/lib/CRM/locations/locationPlans';
+import { defaultPlanName, planNameKey } from '@/lib/CRM/locations/locationPlans';
 import {
-  CONTACT_MAX_GAP_M, contacts, insideRing, LAYOUT_MAX_ROOMS, normalizeRotation, pairKey, placeRing, rectRing, ringCentre, ringsBounds,
-  snapRoomMove, type LayoutDrawing, type LayoutRoom, type PlanLinesLike, type Pt, type Ring,
+  applyJoin, CONTACT_MAX_GAP_M, contacts, insideRing, joinPassage, LAYOUT_MAX_ROOMS, normalizeRotation, pairKey, placePoint, placeRect,
+  placeRing, rectRing, ringCentre, ringsBounds, snapRoomMove, type LayoutDrawing, type LayoutRoom, type PassageAlign, type PlanLinesLike,
+  type Pt, type Rect, type Ring, type RoomDoor, type RoomPassage,
 } from '@/lib/CRM/locations/roomLayout';
 import { drawPlan, fitViewport, metres, parseMetres, planPaths, toScreen, toWorld, traceRing, useCanvasSize, zoomAt, type PlanPaths, type Viewport } from './planCanvas';
 
@@ -17,13 +18,23 @@ import { drawPlan, fitViewport, metres, parseMetres, planPaths, toScreen, toWorl
  * strzałki — 1 cm (z Shiftem 10 cm), R — obrót o 90°. Styki sal (krawędzie naprzeciw siebie, do 0,6 m) — ściany przesuwne
  * (domyślnie; kliknięcie styku albo pole na liście — ściana stała). Zapis: `op=layout` — wizualizator składa z układu rzut
  * obiektu z częściami sal, który wybiera się w wizualizacji jak każdy rzut. Mac — `RoomLayoutSheet.swift`.
+ * Od u421: sale z jednego pliku (matryca kilku sal, np. Nautica I–III) stoją jak na matrycy i przesuwają się razem; sala
+ * z matrycy styka się z inną tylko na swoim przejściu („Ściana przesuwna Concordia”); „Połącz z …” stawia salę z drugiej
+ * matrycy przejściem do przejścia (wyrównanie przy drzwiach o tym samym opisie, np. „taras”, albo do środka — do zmiany).
  */
 
 export interface LayoutRoomInfo {
   id: string;
   name: string;
-  /** Rzut sali (obrys w układzie rzutu i linie); bez rzutu — prostokąt z wymiarów. */
-  plan: { outline: Ring; linesUrl: string | null } | null;
+  /**
+   * Rzut sali (obrys w układzie rzutu i linie); bez rzutu — prostokąt z wymiarów. `group` — sale z jednego pliku (wspólny układ
+   * rzutu), `passages` — przejścia z matrycy (`undefined` — rzut bez tych danych), `own` — rzut wgrany do tej sali.
+   */
+  plan: {
+    outline: Ring; linesUrl: string | null; group?: string; passages?: RoomPassage[]; doors?: RoomDoor[]; own?: boolean;
+    /** Sala, do której wgrano plik (gdy `own` = false). */
+    from?: string;
+  } | null;
   lengthM: number | null;
   widthM: number | null;
 }
@@ -38,7 +49,14 @@ interface Props {
 
 type Drag =
   | { mode: 'pan'; sx: number; sy: number; ox: number; oy: number }
-  | { mode: 'room'; roomId: string; start: Pt; x: number; y: number };
+  | { mode: 'room'; roomId: string; start: Pt; x: number; y: number; origins: Map<string, Pt> };
+
+/** Ostatnie łączenie przejściem — do zmiany wyrównania. */
+type JoinState = { fixed: string; fixedPassage: number; moving: string; movingPassage: number; align: Exclude<PassageAlign, 'auto'>; word: string | null };
+
+const JOIN_ALIGN: { value: Exclude<PassageAlign, 'auto'>; label: string }[] = [
+  { value: 'start', label: 'Jeden koniec' }, { value: 'centre', label: 'Środek' }, { value: 'end', label: 'Drugi koniec' },
+];
 
 const SNAP_PX = 14;
 const COLORS = ['#d3bb73', '#4dabf7', '#69db7c', '#f783ac', '#ffa94d', '#9775fa', '#3bc9db', '#e599f7'];
@@ -106,10 +124,19 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
     const outline = outlines.get(entry.roomId);
     return outline ? placeRing(outline, rotation, ringCentre(outline), [x, y]) : null;
   }, [outlines]);
+  const info = useCallback((id: string) => rooms.find((r) => r.id === id), [rooms]);
+  const groupOf = useCallback((id: string) => info(id)?.plan?.group ?? id, [info]);
+  /** Przejścia sali w układzie (`undefined` — sala bez danych o przejściach). */
+  const passagesOf = useCallback((entry: LayoutRoom, x = entry.x, y = entry.y, rotation = entry.rotation): Rect[] | undefined => {
+    const room = info(entry.roomId);
+    const outline = outlines.get(entry.roomId);
+    if (!room?.plan?.passages || !outline) return undefined;
+    return room.plan.passages.map((p) => placeRect(p.segment, rotation, ringCentre(outline), [x, y]));
+  }, [info, outlines]);
   const rings = useMemo(() => placed.flatMap((entry) => {
     const ring = ringOf(entry);
-    return ring ? [{ key: entry.roomId, ring }] : [];
-  }), [placed, ringOf]);
+    return ring ? [{ key: entry.roomId, ring, passages: passagesOf(entry) }] : [];
+  }), [placed, ringOf, passagesOf]);
 
   // Pary sal ze ścianą stałą (styk bez ściany przesuwnej).
   const [fixed, setFixed] = useState<Set<string>>(() => {
@@ -156,6 +183,7 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
     for (let x = Math.ceil(wx0 / step) * step; x <= wx1; x += step) { const [sx] = toScreen(view, x, 0); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); }
     for (let y = Math.ceil(wy0 / step) * step; y <= wy1; y += step) { const [, sy] = toScreen(view, 0, y); ctx.moveTo(0, sy); ctx.lineTo(w, sy); }
     ctx.stroke();
+    const drawn = new Set<string>();
     placed.forEach((entry, i) => {
       const ring = ringOf(entry);
       const outline = outlines.get(entry.roomId);
@@ -166,7 +194,11 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
       ctx.fillStyle = `${color}2e`;
       ctx.fill();
       const paths = pathsByRoom.get(entry.roomId);
-      if (paths) drawPlan(ctx, view, dpr, paths, { rotation: entry.rotation, centre: ringCentre(outline), offset: [entry.x, entry.y] }, 0.9);
+      // Linie pliku raz na grupę (sale z jednej matrycy mają wspólny rysunek).
+      if (paths && !drawn.has(groupOf(entry.roomId))) {
+        drawn.add(groupOf(entry.roomId));
+        drawPlan(ctx, view, dpr, paths, { rotation: entry.rotation, centre: ringCentre(outline), offset: [entry.x, entry.y] }, 0.9);
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       traceRing(ctx, view, ring);
       ctx.lineWidth = entry.roomId === selected ? 3 : 1.8;
@@ -234,7 +266,9 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
     if (hit) {
       const entry = placed.find((p) => p.roomId === hit.key)!;
       setSelected(hit.key);
-      drag.current = { mode: 'room', roomId: hit.key, start: world, x: entry.x, y: entry.y };
+      const group = groupOf(hit.key);
+      const origins = new Map<string, Pt>(placed.filter((p) => groupOf(p.roomId) === group).map((p) => [p.roomId, [p.x, p.y]]));
+      drag.current = { mode: 'room', roomId: hit.key, start: world, x: entry.x, y: entry.y, origins };
       return;
     }
     setSelected(null);
@@ -256,12 +290,19 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
     let y = d.y + world[1] - d.start[1];
     const ring = ringOf(entry, x, y);
     if (ring && !event.altKey) {
-      const others = rings.filter((r) => r.key !== d.roomId).map((r) => r.ring);
+      const group = groupOf(d.roomId);
+      const others = rings.filter((r) => groupOf(r.key) !== group).map((r) => r.ring);
       const [dx, dy] = snapRoomMove(ring, others, gap, SNAP_PX / view.scale);
       x += dx;
       y += dy;
     }
-    setPlaced(placed.map((p) => (p.roomId === d.roomId ? { ...p, x: Math.round(x * 1e4) / 1e4, y: Math.round(y * 1e4) / 1e4 } : p)));
+    // Sale z tego samego pliku przesuwają się razem.
+    const dx = x - d.x;
+    const dy = y - d.y;
+    setPlaced(placed.map((p) => {
+      const o = d.origins.get(p.roomId);
+      return o ? { ...p, x: Math.round((o[0] + dx) * 1e4) / 1e4, y: Math.round((o[1] + dy) * 1e4) / 1e4 } : p;
+    }));
   };
 
   const onUp = () => { drag.current = null; };
@@ -278,17 +319,97 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
     return () => el.removeEventListener('wheel', wheel);
   }, []);
 
-  const update = (roomId: string, patch: Partial<LayoutRoom>) =>
-    setPlaced((list) => list.map((p) => (p.roomId === roomId ? { ...p, ...patch, rotation: normalizeRotation(patch.rotation ?? p.rotation) } : p)));
+  /** Położenie albo obrót sali; sale z tego samego pliku — razem (przesunięcie, obrót wokół środka tej sali). */
+  const update = (roomId: string, patch: Partial<LayoutRoom>) => setPlaced((list) => {
+    const entry = list.find((p) => p.roomId === roomId);
+    if (!entry) return list;
+    const group = groupOf(roomId);
+    const dx = (patch.x ?? entry.x) - entry.x;
+    const dy = (patch.y ?? entry.y) - entry.y;
+    const turn = patch.rotation === undefined ? 0 : patch.rotation - entry.rotation;
+    return list.map((p) => {
+      if (groupOf(p.roomId) !== group) return p;
+      const at = turn ? placePoint([p.x, p.y], turn, [entry.x, entry.y], [entry.x, entry.y]) : [p.x, p.y];
+      return { ...p, x: Math.round((at[0] + dx) * 1e4) / 1e4, y: Math.round((at[1] + dy) * 1e4) / 1e4, rotation: normalizeRotation(p.rotation + turn) };
+    });
+  });
 
-  const addRoom = (room: LayoutRoomInfo) => {
+  const [join, setJoin] = useState<JoinState | null>(null);
+  const nameMatches = (name: string, target: string) => {
+    const a = planNameKey(name);
+    const b = planNameKey(target);
+    return !!b && (a === b || a.startsWith(`${b} `));
+  };
+  /** Przejście sali `partner` prowadzące z powrotem do sali `roomId` (indeks; −1 — brak). */
+  const passageBack = (partner: LayoutRoomInfo, roomId: string) =>
+    (partner.plan?.passages ?? []).findIndex((p) => nameMatches(info(roomId)?.name ?? '', p.to));
+  /** Sale, do których prowadzi przejście (nazwa sali albo jej początek: „Nautica” → Nautica 3 z przejściem z powrotem). */
+  const partnersOf = (roomId: string, passage: RoomPassage): LayoutRoomInfo[] => {
+    const named = rooms.filter((r) => r.id !== roomId && groupOf(r.id) !== groupOf(roomId) && outlines.get(r.id) && nameMatches(r.name, passage.to));
+    const back = named.filter((r) => passageBack(r, roomId) >= 0);
+    return back.length ? back : named;
+  };
+  /** Druga sala (z grupą) obrócona i przesunięta: przejście naprzeciw przejścia wybranej sali (`joinPassage`). */
+  const runJoin = (state: Omit<JoinState, 'align' | 'word'>, align: PassageAlign) => {
+    let list = placed;
+    if (!list.some((p) => p.roomId === state.moving)) {
+      const room = info(state.moving);
+      const entry = room ? newEntry(room, list) : null;
+      if (!entry || list.length >= LAYOUT_MAX_ROOMS) return;
+      list = [...list, entry];
+      // Pozostałe sale z tego samego pliku zostają poza układem (można je zaznaczyć — staną jak na matrycy).
+    }
+    const fixedEntry = list.find((p) => p.roomId === state.fixed);
+    const movingEntry = list.find((p) => p.roomId === state.moving);
+    const fixedRoom = info(state.fixed);
+    const movingRoom = info(state.moving);
+    const fo = outlines.get(state.fixed);
+    const mo = outlines.get(state.moving);
+    const fp = fixedRoom?.plan?.passages?.[state.fixedPassage];
+    const mp = movingRoom?.plan?.passages?.[state.movingPassage];
+    if (!fixedEntry || !movingEntry || !fo || !mo || !fp || !mp) return;
+    const fRing = ringOf(fixedEntry);
+    const mRing = ringOf(movingEntry);
+    if (!fRing || !mRing) return;
+    const placeIn = (e: LayoutRoom, o: Ring) => (r: Rect) => placeRect(r, e.rotation, ringCentre(o), [e.x, e.y]);
+    const fPlace = placeIn(fixedEntry, fo);
+    const mPlace = placeIn(movingEntry, mo);
+    const result = joinPassage(
+      { ring: fRing, segment: fPlace(fp.segment), doors: (fixedRoom?.plan?.doors ?? []).map((d) => ({ label: d.label, segment: fPlace(d.segment) })) },
+      { ring: mRing, segment: mPlace(mp.segment), doors: (movingRoom?.plan?.doors ?? []).map((d) => ({ label: d.label, segment: mPlace(d.segment) })) },
+      gap, align,
+    );
+    const group = groupOf(state.moving);
+    const next = list.map((p) => (groupOf(p.roomId) === group ? applyJoin(p, result) : p));
+    setPlaced(next);
+    setSelected(state.fixed);
+    setJoin({ ...state, align: result.align, word: result.word });
+    const nextRings = next.flatMap((entry) => { const r = ringOf(entry); return r ? [r] : []; });
+    setView(fitViewport(ringsBounds(nextRings), w, h, 60));
+  };
+
+  /** Położenie nowej sali: jak na wspólnym pliku z salą już w układzie, inaczej po prawej stronie dotychczasowych. */
+  const newEntry = (room: LayoutRoomInfo, list: LayoutRoom[]): LayoutRoom | null => {
     const outline = outlines.get(room.id);
-    if (!outline || placed.length >= LAYOUT_MAX_ROOMS) return;
+    if (!outline) return null;
+    const mate = list.find((p) => p.roomId !== room.id && groupOf(p.roomId) === groupOf(room.id));
+    const mateOutline = mate ? outlines.get(mate.roomId) : null;
+    if (mate && mateOutline) {
+      const at = placePoint(ringCentre(outline), mate.rotation, ringCentre(mateOutline), [mate.x, mate.y]);
+      return { roomId: room.id, x: Math.round(at[0] * 1e4) / 1e4, y: Math.round(at[1] * 1e4) / 1e4, rotation: mate.rotation };
+    }
     const b = ringsBounds([outline])!;
-    const all = ringsBounds(rings.map((r) => r.ring));
+    const all = ringsBounds(list.flatMap((entry) => { const r = ringOf(entry); return r ? [r] : []; }));
     const x = all ? all[2] + 1 + (b[2] - b[0]) / 2 : 0;
     const y = all ? (all[1] + all[3]) / 2 : 0;
-    const next = [...placed, { roomId: room.id, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, rotation: 0 }];
+    return { roomId: room.id, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, rotation: 0 };
+  };
+
+  const addRoom = (room: LayoutRoomInfo) => {
+    if (placed.length >= LAYOUT_MAX_ROOMS) return;
+    const entry = newEntry(room, placed);
+    if (!entry) return;
+    const next = [...placed, entry];
     setPlaced(next);
     setSelected(room.id);
     const nextRings = next.flatMap((entry) => { const r = ringOf(entry); return r ? [r] : []; });
@@ -298,6 +419,7 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
   const removeRoom = (roomId: string) => {
     setPlaced(placed.filter((p) => p.roomId !== roomId));
     if (selected === roomId) setSelected(null);
+    if (join && (join.fixed === roomId || join.moving === roomId)) setJoin(null);
   };
 
   const onKey = (event: ReactKeyboardEvent) => {
@@ -339,7 +461,7 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
       <div className="flex min-h-0 flex-1">
         <aside className="w-[280px] shrink-0 space-y-3 overflow-y-auto border-r border-[#d3bb73]/20 bg-[#1c1f33] p-4">
           <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Sale lokalizacji</h3>
-          <p className="text-xs text-[#e5e4e2]/55">Zaznacz sale do układu. Sala z rzutem sali ma jego linie i obrys; bez rzutu — prostokąt z długości i szerokości z danych sali.</p>
+          <p className="text-xs text-[#e5e4e2]/55">Zaznacz sale do układu. Sala z rzutem sali ma jego linie i obrys; bez rzutu — prostokąt z długości i szerokości z danych sali. Sale z jednej matrycy stają jak na matrycy.</p>
           {rooms.map((room) => {
             const outline = outlines.get(room.id);
             const on = placed.some((p) => p.roomId === room.id);
@@ -351,7 +473,7 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
                 <span className="min-w-0">
                   <span className="block">{room.name}</span>
                   <span className="block text-xs text-[#e5e4e2]/50">
-                    {room.plan ? 'rzut sali' : outline ? 'z wymiarów' : 'brak rzutu i wymiarów'}
+                    {room.plan ? (room.plan.own === false ? `z rzutu sali ${room.plan.from ?? ''}`.trim() : 'rzut sali') : outline ? 'z wymiarów' : 'brak rzutu i wymiarów'}
                     {b ? ` · ${metres(b[2] - b[0])} × ${metres(b[3] - b[1])} m` : ''}
                   </span>
                 </span>
@@ -400,6 +522,44 @@ function LayoutEditor({ layout, rooms, saving, onClose, onSave }: Props) {
                 <button type="button" className={BUTTON} onClick={() => update(selectedEntry.roomId, { rotation: selectedEntry.rotation - 90 })}><RotateCw className="h-4 w-4" />90°</button>
                 <button type="button" className={`${BUTTON} text-red-300`} onClick={() => removeRoom(selectedEntry.roomId)}>Usuń z układu</button>
               </div>
+              {placed.some((p) => p.roomId !== selectedEntry.roomId && groupOf(p.roomId) === groupOf(selectedEntry.roomId)) && (
+                <p className="text-xs text-[#e5e4e2]/55">Sale z tej samej matrycy przesuwają się i obracają razem.</p>
+              )}
+              {(info(selectedEntry.roomId)?.plan?.passages ?? []).map((p, index) => {
+                // Podział do sali z tej samej matrycy — nie do łączenia.
+                if (!planNameKey(p.to) || rooms.some((r) => groupOf(r.id) === groupOf(selectedEntry.roomId) && nameMatches(r.name, p.to))) return null;
+                const partners = partnersOf(selectedEntry.roomId, p);
+                const length = Math.hypot(p.segment[2] - p.segment[0], p.segment[3] - p.segment[1]);
+                return (
+                  <div key={`${index}-${p.to}`} className="space-y-1 border-t border-[#d3bb73]/15 pt-2 text-sm">
+                    <p>Przejście do „{p.to}” · {metres(length)} m</p>
+                    {!partners.length && <p className="text-xs text-[#e5e4e2]/50">W lokalizacji nie ma sali „{p.to}” z rzutem albo wymiarami.</p>}
+                    {partners.map((r) => {
+                      const back = passageBack(r, selectedEntry.roomId);
+                      return (
+                        <button key={r.id} type="button" className={BUTTON} disabled={back < 0 || (!placed.some((q) => q.roomId === r.id) && placed.length >= LAYOUT_MAX_ROOMS)}
+                          title={back < 0 ? `Rzut sali ${r.name} nie ma przejścia do tej sali.` : undefined}
+                          onClick={() => runJoin({ fixed: selectedEntry.roomId, fixedPassage: index, moving: r.id, movingPassage: back }, 'auto')}>
+                          <Link2 className="h-4 w-4" />{placed.some((q) => q.roomId === r.id) ? `Połącz z ${r.name}` : `Dodaj i połącz z ${r.name}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              {join && (join.fixed === selectedEntry.roomId || join.moving === selectedEntry.roomId) && (
+                <div className="space-y-1 border-t border-[#d3bb73]/15 pt-2">
+                  <p className="text-xs text-[#e5e4e2]/60">
+                    {roomName(join.moving)} ↔ {roomName(join.fixed)}: {join.word ? `przejścia wyrównane do końca przy drzwiach „${join.word}”` : join.align === 'centre' ? 'przejścia wyrównane do środka' : 'przejścia wyrównane do końca'}.
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {JOIN_ALIGN.map((a) => (
+                      <button key={a.value} type="button" className={`${BUTTON} ${join.align === a.value ? 'border-[#d3bb73] text-[#d3bb73]' : ''}`}
+                        onClick={() => runJoin(join, a.value)}>{a.label}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           )}
           <section className="space-y-2">

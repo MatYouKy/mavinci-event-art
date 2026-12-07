@@ -4,12 +4,12 @@ import type { NativeContext } from './auth';
 import { CadServiceError, runCadJob } from './cadService';
 import { createZip } from '@/lib/social/zip.server';
 import {
-  defaultPlanName, LOCATION_PLAN_BUCKET, LOCATION_PLAN_MAX_MB, locationPlanExtensionOk, locationPlanFromRow, matchPlanRooms,
-  planNameKey, type LocationPlan,
+  defaultPlanName, layoutRoomSource, LOCATION_PLAN_BUCKET, LOCATION_PLAN_MAX_MB, locationPlanExtensionOk, locationPlanFromRow,
+  matchPlanRooms, planNameKey, type LocationPlan,
 } from '@/lib/CRM/locations/locationPlans';
 import {
-  checkLayoutDrawing, checkSplitDrawing, contacts, placeRing, rectRing, ringCentre, slidingBand, slidingContacts,
-  wallsInnerRect, type LayoutDrawing, type PlanLinesLike, type Ring, type SplitDrawing,
+  checkLayoutDrawing, checkSplitDrawing, contacts, placePoint, placeRect, placeRing, rectRing, ringCentre, slidingBand, slidingContacts,
+  wallsInnerRect, type LayoutDrawing, type PlanLinesLike, type Rect, type Ring, type SplitDrawing,
 } from '@/lib/CRM/locations/roomLayout';
 
 /*
@@ -139,6 +139,22 @@ const reportWithoutFiles = (report: Record<string, unknown>) => {
   return copy;
 };
 const reportParts = (report: Row | null | undefined) => (Array.isArray(report?.czesci) ? (report!.czesci as Row[]) : []);
+
+/**
+ * Dane pliku zachowane w rzucie sali po złożeniu z obrysem sali (u421): wszystkie części pliku (matryca kilku sal — inne sale
+ * korzystają z nich w układzie), podziały z położeniem, przejścia do innych sal, drzwi z opisem, opis matrycy. Z raportu
+ * wgranego pliku albo z dotychczasowego wiersza (po zmianie obrysu).
+ */
+function fileExtras(report: Row | null | undefined): Row {
+  const r = (report || {}) as Row;
+  const out: Row = {};
+  const parts = r.czesci_pliku ?? r.czesci;
+  if (Array.isArray(parts)) out.czesci_pliku = parts;
+  const pairs = r.sciany_przesuwne_pliku ?? r.sciany_przesuwne;
+  if (pairs && typeof pairs === 'object') out.sciany_przesuwne_pliku = pairs;
+  for (const key of ['podzialy_odcinki', 'przejscia', 'drzwi', 'matryca']) if (r[key] !== undefined) out[key] = r[key];
+  return out;
+}
 const partOutline = (part: Row | undefined): Ring | null => {
   const ring = Array.isArray(part?.obrys)
     ? (part!.obrys as unknown[]).flatMap((p) => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [[Number(p[0]), Number(p[1])] as [number, number]] : []))
@@ -173,6 +189,9 @@ function roomOutlineFrom(report: Row, lines: PlanLinesLike | null, roomName: str
   const rect = wallsInnerRect(lines);
   return { outline: rect ? rectRing(rect[0], rect[1], rect[2], rect[3]) : null, ready: false };
 }
+
+/** Rzut wgrany do tej sali (bez względu na to, czy da się z niego wziąć obrys). */
+const plansById = (plans: LocationPlan[], roomId: string) => plans.find((p) => p.kind === 'room' && p.roomId === roomId) ?? null;
 
 const fileBase = (row: Row): string | null => row.base_dxf_path || row.dxf_path
   || (String(row.source_name || '').toLowerCase().endsWith('.dxf') ? row.source_path : null) || null;
@@ -260,7 +279,7 @@ export async function uploadLocationPlan(
   const values: Row = {
     name: room ? room.name : (name || '').trim().slice(0, 200) || defaultPlanName(parts, sourceName),
     source_name: sourceName, source_path: paths.source, preview_path: paths.preview,
-    dxf_path: paths.dxf ?? paths.base, report: reportWithoutFiles(final.report),
+    dxf_path: paths.dxf ?? paths.base, report: { ...reportWithoutFiles(final.report), ...(final !== job ? fileExtras(job.report) : {}) },
     room_ids: room ? [room.id] : Object.values(matched).filter((rid): rid is string => !!rid),
   };
   if (paths.lines || previous) values.lines_path = paths.lines;
@@ -374,7 +393,8 @@ export async function saveLocationPlanDrawing(ctx: NativeContext, planId: string
     sciany_przesuwne: sliding.map((c) => ({ miedzy: [c.a, c.b], odcinek: c.segment, pas_m: slidingBand(c.gap) })),
   }, [{ name: 'rzuty/0.dxf', data: bytes }]), 'uklad.zip');
   if ('error' in job) return job;
-  return saveComposed(ctx, row, job, { base_dxf_path: base, drawing: drawing.parts.length ? drawing : null }, rooms);
+  const extras = row.kind === 'room' ? { report: { ...reportWithoutFiles(job.report), ...fileExtras(row.report) } } : {};
+  return saveComposed(ctx, row, job, { base_dxf_path: base, drawing: drawing.parts.length ? drawing : null, ...extras }, rooms);
 }
 
 /**
@@ -402,17 +422,23 @@ export async function saveLocationLayout(
     if (found.kind !== 'layout' || found.location_id !== locationId) return { error: 'To nie jest układ sal tej lokalizacji.' };
     row = found;
   }
-  const plansByRoom = new Map(((roomPlans.data || []) as Row[]).map((plan) => [String(plan.room_id), plan]));
-  const placed: { roomId: string; name: string; ring: Ring; heightM: number | null; walls: boolean; plan: Row | null; centre: [number, number] }[] = [];
+  // Rzut każdej sali: własny albo z pliku innej sali (matryca kilku sal) — `layoutRoomSource`, jak w edytorach (u421).
+  const rowsById = new Map(((roomPlans.data || []) as Row[]).map((plan) => [String(plan.id), plan]));
+  const plans = ((roomPlans.data || []) as Row[]).map((plan) => locationPlanFromRow(plan, rooms)).filter((p): p is LocationPlan => !!p);
+  const placed: {
+    roomId: string; name: string; ring: Ring; heightM: number | null; walls: boolean; plan: Row | null; centre: [number, number];
+    group: string; passages?: Rect[];
+  }[] = [];
   for (const entry of drawing.rooms) {
     const room = rooms.find((r) => r.id === entry.roomId);
     if (!room) return { error: 'W układzie jest sala, której nie ma już w lokalizacji — usuń ją z układu.' };
-    const plan = plansByRoom.get(room.id) ?? null;
+    const source = layoutRoomSource(room, plans);
+    const plan = source ? rowsById.get(source.planId) ?? null : null;
     let outline: Ring | null = null;
-    if (plan) {
-      const parts = reportParts(plan.report);
-      outline = partOutline(parts.find((p) => planNameKey(String(p.nazwa || '')) === planNameKey(room.name)) ?? parts[0]);
-      if (!outline) return { error: `Rzut sali „${room.name}” nie ma obrysu — narysuj obrys sali.` };
+    if (source && plan) {
+      outline = source.outline;
+    } else if (plansById(plans, room.id)) {
+      return { error: `Rzut sali „${room.name}” nie ma obrysu — narysuj obrys sali.` };
     } else if (room.lengthM && room.widthM) {
       outline = rectRing(0, 0, room.lengthM, room.widthM);
     } else {
@@ -422,21 +448,29 @@ export async function saveLocationLayout(
     placed.push({
       roomId: room.id, name: room.name, ring: placeRing(outline, entry.rotation, centre, [entry.x, entry.y]),
       heightM: room.heightM ?? (plan ? partHeight(room.name, [], plan.report) : null), walls: !plan, plan, centre,
+      group: source?.group ?? room.id,
+      passages: source?.passages?.map((p) => placeRect(p.segment, entry.rotation, centre, [entry.x, entry.y])),
     });
   }
   const files: { name: string; data: Uint8Array }[] = [];
   const planSpecs: Row[] = [];
+  const drawn = new Set<string>();
   for (const [index, item] of placed.entries()) {
     if (!item.plan) continue;
+    const entry = drawing.rooms[index];
+    // Sale z jednego pliku w tym samym położeniu — rysunek raz (inaczej ściany i linie byłyby podwójne).
+    const origin = placePoint([0, 0], entry.rotation, item.centre, [entry.x, entry.y]);
+    const key = `${item.group}|${entry.rotation.toFixed(3)}|${origin[0].toFixed(3)}|${origin[1].toFixed(3)}`;
+    if (drawn.has(key)) continue;
+    drawn.add(key);
     const base = fileBase(item.plan);
     const bytes = base ? await downloadFile(ctx, LOCATION_PLAN_BUCKET, base) : null;
     if (!bytes) return { error: `Nie udało się pobrać rzutu sali „${item.name}”.` };
-    const entry = drawing.rooms[index];
     files.push({ name: `rzuty/${index}.dxf`, data: bytes });
     planSpecs.push({ plik: `rzuty/${index}.dxf`, obrot: entry.rotation, srodek: item.centre, przesuniecie: [entry.x, entry.y] });
   }
   const names = new Map(placed.map((p) => [p.roomId, p.name]));
-  const sliding = slidingContacts(contacts(placed.map((p) => ({ key: p.roomId, ring: p.ring }))), drawing.sliding);
+  const sliding = slidingContacts(contacts(placed.map((p) => ({ key: p.roomId, ring: p.ring, passages: p.passages }))), drawing.sliding);
   const title = name.trim().slice(0, 200) || (row?.name as string | undefined) || defaultPlanName(placed.map((p) => p.name), 'Układ sal');
   const spec = {
     nazwa: title, rzuty: planSpecs,

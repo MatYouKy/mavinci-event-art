@@ -3289,3 +3289,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **Wizualizator** — `cad-service/mavinci_cad/pdf_matrix.py` (nowy: matryca sali z PDF → DXF w metrach z wymiarów, części, drzwi, przejścia), `plans.py` (`plan_to_dxf` najpierw sprawdza matrycę; raport rzutu: `przejscia`, `podzialy_odcinki`, `drzwi`, `matryca`), test `test_pdf_matrix`, README.
 - **CRM, Mac, telefon, migracja** — bez zmian (CRM i Mac dostają te dane w raporcie rzutu — od u421).
+
+## Łączenie sal z matryc przejściem (u421)
+
+- **CRM** — `lib/CRM/locations/roomLayout.ts` (przejścia i drzwi sal, styk tylko na przejściu, `joinPassage`, `applyJoin`), `locationPlans.ts` (rzut sali z matrycy kilku sal dla pozostałych sal pliku — `layoutRoomSource`, numer rzymski = arabski w nazwach), `RoomLayoutEditor.tsx` (grupy sal z jednego pliku, „Połącz z …”, wyrównanie), `LocationPlansSection.tsx`.
+- **Serwer** — `lib/native/locationPlans.ts`: dane matrycy w raporcie rzutu sali, składanie układu z `layoutRoomSource` (sale z jednego pliku, styki na przejściach).
+- **Mac** — `Locations/RoomLayoutGeometry.swift`, `RoomLayoutSheet.swift`, `LocationPlansSection.swift` — to samo co CRM.
+- **Telefon** — bez układów sal (jak dotąd). **Wizualizator, migracja** — bez zmian.

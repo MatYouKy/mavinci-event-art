@@ -34,6 +34,19 @@ struct LocationPlanPart: Decodable, Hashable {
     var ring: PlanRing { outline.filter { $0.count >= 2 }.map { CGPoint(x: $0[0], y: $0[1]) } }
 }
 
+/// Przejście z pliku (matryca: „Ściana przesuwna Concordia”) — sala `to`, część pliku, odcinek x1, y1, x2, y2 (u421).
+struct LocationPlanPassage: Decodable, Hashable {
+    let to: String
+    let part: String?
+    let segment: [Double]
+}
+
+/// Drzwi z podpisem (matryca).
+struct LocationPlanDoor: Decodable, Hashable {
+    let label: String
+    let segment: [Double]
+}
+
 struct LocationPlanLinks: Decodable, Hashable {
     let preview: String?
     let source: String?
@@ -57,6 +70,14 @@ struct LocationPlanRow: Decodable, Identifiable, Equatable {
     let links: LocationPlanLinks
     /// Narysowane w CRM: `split` (części, `sliding`) albo `layout` (`rooms`, `sliding`, `gap`).
     let drawing: JSONValue?
+    /// Części z pliku (u421) — rzut sali z matrycy kilku sal ma w `parts` tylko swoją salę, a tu wszystkie części pliku.
+    let sourceParts: [LocationPlanPart]
+    /// Podziały między częściami pliku (warstwa → dwie części) i ich położenie (warstwa → odcinek).
+    let filePartitions: [String: [String]]
+    let partitionLines: [String: [Double]]
+    /// Przejścia do innych sal z pliku; `nil` — rzut bez tych danych (styki w układzie bez ograniczeń).
+    let passages: [LocationPlanPassage]?
+    let doors: [LocationPlanDoor]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -72,9 +93,17 @@ struct LocationPlanRow: Decodable, Identifiable, Equatable {
         warnings = (try? c.decode([String].self, forKey: .warnings)) ?? []
         links = try c.decode(LocationPlanLinks.self, forKey: .links)
         drawing = try? c.decodeIfPresent(JSONValue.self, forKey: .drawing)
+        sourceParts = (try? c.decodeIfPresent([LocationPlanPart].self, forKey: .sourceParts)) ?? parts
+        filePartitions = (try? c.decodeIfPresent([String: [String]].self, forKey: .filePartitions)) ?? partitions
+        partitionLines = (try? c.decodeIfPresent([String: [Double]].self, forKey: .partitionLines)) ?? [:]
+        passages = try? c.decodeIfPresent([LocationPlanPassage].self, forKey: .passages)
+        doors = (try? c.decodeIfPresent([LocationPlanDoor].self, forKey: .doors)) ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, sourceName, kind, roomId, roomIds, parts, partitions, sizeM, warnings, links, drawing }
+    private enum CodingKeys: String, CodingKey {
+        case id, name, sourceName, kind, roomId, roomIds, parts, partitions, sizeM, warnings, links, drawing
+        case sourceParts, filePartitions, partitionLines, passages, doors
+    }
 
     /// Opis jednym wierszem jak `locationPlanSummary` w CRM.
     var summary: String {
@@ -86,6 +115,77 @@ struct LocationPlanRow: Decodable, Identifiable, Equatable {
 
     /// Pary z rysunku (`drawing.sliding`).
     var drawingSliding: [[String]] { drawing?.object["sliding"]?.array.map { $0.array.map(\.text) } ?? [] }
+}
+
+/// Sala w układzie sal: z którego rzutu bierze obrys, przejścia i drzwi (u421, jak `LayoutRoomSource` w CRM).
+struct LayoutRoomSource {
+    let plan: LocationPlanRow
+    /// Sale z jednego pliku (matryca kilku sal) — wspólny układ rzutu; w układzie sal razem.
+    let group: String
+    let partName: String
+    let outline: PlanRing
+    /// Przejścia z obrysu tej części; `nil` — rzut bez tych danych.
+    let passages: [PlanPassage]?
+    let doors: [PlanDoor]
+    /// Rzut wgrany do tej sali (`false` — z rzutu innej sali z tego samego pliku).
+    let own: Bool
+
+    private static func distance(_ ring: PlanRing, _ p: CGPoint) -> Double {
+        var best = Double.infinity
+        for i in ring.indices {
+            let a = ring[i], b = ring[(i + 1) % ring.count]
+            let dx = Double(b.x - a.x), dy = Double(b.y - a.y)
+            let len2 = dx * dx + dy * dy
+            let t = len2 > 0 ? max(0, min(1, (Double(p.x - a.x) * dx + Double(p.y - a.y) * dy) / len2)) : 0
+            best = min(best, hypot(Double(p.x) - (Double(a.x) + t * dx), Double(p.y) - (Double(a.y) + t * dy)))
+        }
+        return best
+    }
+
+    /// Klucz pliku z częściami (nazwy i obrysy) — ta sama matryca wgrana do kilku sal daje jedną grupę.
+    private static func groupKey(_ parts: [LocationPlanPart]) -> String {
+        var items: [String] = []
+        for part in parts {
+            let points: [String] = part.outline.map { (xy: [Double]) -> String in
+                xy.map { String(format: "%.3f", $0) }.joined(separator: ",")
+            }
+            items.append(part.name + ":" + points.joined(separator: ";"))
+        }
+        return "plik:" + items.joined(separator: "|")
+    }
+
+    /// Jak `layoutRoomSource` w CRM: własny rzut sali, a bez niego — rzut innej sali z tego samego pliku z częścią o nazwie tej sali.
+    static func find(roomID: String, roomName: String, plans: [LocationPlanRow]) -> LayoutRoomSource? {
+        let key = RoomLayoutGeometry.nameKey(roomName)
+        let roomPlans = plans.filter { $0.kind == "room" }
+        let own = roomPlans.first { $0.roomId == roomID }
+        let candidates = own.map { [$0] } ?? roomPlans.filter { plan in plan.sourceParts.contains { RoomLayoutGeometry.nameKey($0.name) == key } }
+        for plan in candidates {
+            let named = plan.sourceParts.first { RoomLayoutGeometry.nameKey($0.name) == key } ?? plan.parts.first { RoomLayoutGeometry.nameKey($0.name) == key }
+            guard let part = named ?? (own != nil ? plan.parts.first : nil), part.ring.count >= 3 else { continue }
+            let outline: PlanRing = (own != nil && plan.parts.count == 1 && plan.parts[0].ring.count >= 3) ? plan.parts[0].ring : part.ring
+            var passages: [PlanPassage]?
+            if let list = plan.passages {
+                let partKey = RoomLayoutGeometry.nameKey(part.name)
+                var out: [PlanPassage] = list.filter { p in
+                    guard p.segment.count == 4 else { return false }
+                    if let owner = p.part, !owner.isEmpty { return RoomLayoutGeometry.nameKey(owner) == partKey }
+                    let mid = CGPoint(x: (p.segment[0] + p.segment[2]) / 2, y: (p.segment[1] + p.segment[3]) / 2)
+                    return distance(outline, mid) <= 0.3
+                }.map { PlanPassage(to: $0.to, segment: $0.segment) }
+                for (layer, pair) in plan.filePartitions.sorted(by: { $0.key < $1.key }) where pair.count == 2 {
+                    guard let segment = plan.partitionLines[layer], segment.count == 4,
+                          let index = pair.firstIndex(where: { RoomLayoutGeometry.nameKey($0) == partKey }) else { continue }
+                    out.append(PlanPassage(to: pair[1 - index], segment: segment))
+                }
+                passages = out
+            }
+            let group: String = plan.sourceParts.count > 1 ? groupKey(plan.sourceParts) : plan.id
+            let doors = plan.doors.filter { $0.segment.count == 4 }.map { PlanDoor(label: $0.label, segment: $0.segment) }
+            return LayoutRoomSource(plan: plan, group: group, partName: part.name, outline: outline, passages: passages, doors: doors, own: plan.id == own?.id)
+        }
+        return nil
+    }
 }
 
 /// Rozszerzenia rzutów (DXF, DWG, PDF).
@@ -282,16 +382,16 @@ private struct LayoutTarget: Identifiable {
     }
 
     private func layoutModel(_ layout: LocationPlanRow?) -> RoomLayoutModel {
-        let plansByRoom = roomPlans
+        // Rzut sali w układzie: własny albo z pliku innej sali (matryca kilku sal) — `LayoutRoomSource`, jak w CRM i na serwerze.
         let rooms: [RoomLayoutRoom] = planRooms.map { room in
-            if let plan = plansByRoom[room.id] {
-                let part = plan.parts.first { RoomLayoutGeometry.nameKey($0.name) == RoomLayoutGeometry.nameKey(room.name) } ?? plan.parts.first
-                if let ring = part?.ring, ring.count >= 3 {
-                    return RoomLayoutRoom(id: room.id, name: room.name, outline: ring, linesURL: plan.links.lines, hasPlan: true)
-                }
+            if let source = LayoutRoomSource.find(roomID: room.id, roomName: room.name, plans: plans) {
+                let from: String? = source.own ? nil : planRooms.first(where: { $0.id == source.plan.roomId })?.name
+                return RoomLayoutRoom(id: room.id, name: room.name, outline: source.outline, linesURL: source.plan.links.lines, hasPlan: true,
+                                      group: source.group, passages: source.passages, doors: source.doors, own: source.own, from: from)
             }
             let outline = room.lengthM.flatMap { l in room.widthM.map { w in RoomLayoutGeometry.rect(0, 0, l, w) } }
-            return RoomLayoutRoom(id: room.id, name: room.name, outline: outline, linesURL: nil, hasPlan: false)
+            return RoomLayoutRoom(id: room.id, name: room.name, outline: outline, linesURL: nil, hasPlan: false,
+                                  group: room.id, passages: nil, doors: [], own: true, from: nil)
         }
         let raw = layout?.drawing?.object ?? [:]
         let placed = (raw["rooms"]?.array ?? []).compactMap { item -> PlanLayoutRoom? in

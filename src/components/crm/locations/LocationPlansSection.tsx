@@ -9,7 +9,7 @@ import { useDialog } from '@/contexts/DialogContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import {
   LOCATION_PLAN_EXTENSIONS, LOCATION_PLAN_HINT, LOCATION_PLAN_MAX_MB, LOCATION_PLAN_SCALE_MAX, LOCATION_PLAN_SCALE_MIN,
-  locationPlanExtensionOk, locationPlanScale, locationPlanSummary, planNameKey, type LocationPlan,
+  layoutRoomSource, locationPlanExtensionOk, locationPlanScale, locationPlanSummary, type LocationPlan,
 } from '@/lib/CRM/locations/locationPlans';
 import type { LayoutDrawing, SplitPart } from '@/lib/CRM/locations/roomLayout';
 import PlanDrawingEditor from './PlanDrawingEditor';
@@ -238,12 +238,16 @@ export function LocationPlansSection({ locationId }: Props) {
   });
 
   const roomName = (id: string | null) => rooms.find((room) => room.id === id)?.name;
+  // Rzut sali w układzie: własny albo z pliku innej sali (matryca kilku sal) — `layoutRoomSource`, jak na serwerze.
   const layoutRooms: LayoutRoomInfo[] = rooms.map((room) => {
-    const plan = roomPlans.get(room.id);
-    const part = plan ? plan.parts.find((p) => planNameKey(p.name) === planNameKey(room.name)) ?? plan.parts[0] : undefined;
+    const source = layoutRoomSource(room, plans);
+    const plan = source ? plans.find((p) => p.id === source.planId) : undefined;
     return {
       id: room.id, name: room.name, lengthM: room.lengthM, widthM: room.widthM,
-      plan: plan && part && part.outline.length >= 3 ? { outline: part.outline, linesUrl: plan.links.lines ?? null } : null,
+      plan: source && plan ? {
+        outline: source.outline, linesUrl: plan.links.lines ?? null, group: source.group, passages: source.passages, doors: source.doors,
+        own: source.own, from: source.own ? undefined : roomName(plan.roomId) ?? undefined,
+      } : null,
     };
   });
 
