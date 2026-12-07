@@ -13,7 +13,8 @@
 
 import { axisCoords, mirrorItem, mirroredName } from './visualizationLayout';
 import {
-  SCENE_GROUP_MAX_DEPTH, normalizeDegrees, sceneItemShape, sceneKindInfo, type SceneAxis, type SceneCatalogEntry, type SceneItem, type SceneKind,
+  SCENE_GROUP_MAX_DEPTH, normalizeDegrees, sceneItemShape, sceneKindInfo, withItemDmx, type SceneAxis, type SceneCatalogEntry, type SceneItem,
+  type SceneKind,
 } from './visualizationScene';
 
 export const groupPath = (item: SceneItem): string[] => item.groups ?? [];
@@ -308,7 +309,9 @@ function copyUnits(
         }
         return remap.get(g)!;
       });
-      created.push(withGroups(place(item, newId()), [...unit.context, ...own]));
+      // Kopia urządzenia bez adresu DMX (u408) — adres ma jedno urządzenie; nowe dostaje go w „Adresy DMX”.
+      const copy = place(item, newId());
+      created.push(withGroups(copy.kind === 'fixture' ? { ...copy, params: withItemDmx(copy.params, null) } : copy, [...unit.context, ...own]));
     }
   }
   return { items: [...items, ...created], names: nextNames, created: created.map((i) => i.id) };

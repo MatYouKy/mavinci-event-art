@@ -935,6 +935,35 @@ export function checkSceneFloor(raw: unknown): { floor: SceneFloor | null; error
 /** Klucze nawierzchni parkietu w `params` (płaskie wartości jak inne parametry elementu). */
 export const FLOOR_PARAM_KEYS = ['floor_kind', 'floor_color', 'floor_image', 'floor_tile_x', 'floor_tile_y'] as const;
 
+// MARK: Adres DMX urządzeń (u408)
+
+/** Adres DMX urządzenia oświetleniowego: uniwersum (od 1) i adres startowy w uniwersum (1–512). */
+export interface DmxPatch { universe: number; address: number }
+/** Najwyższe uniwersum w edytorze i kanały w uniwersum. */
+export const DMX_LIMITS = { universes: 256, channels: 512 } as const;
+export const DMX_PARAM_KEYS = ['dmx_universe', 'dmx_address'] as const;
+
+/** Adres DMX urządzenia (`params.dmx_universe`, `dmx_address`); `null` — bez adresu (niezaadresowane). */
+export function itemDmx(item: { kind: SceneKind; params: Record<string, unknown> }): DmxPatch | null {
+  if (item.kind !== 'fixture') return null;
+  const universe = Number(item.params.dmx_universe);
+  const address = Number(item.params.dmx_address);
+  if (!Number.isInteger(universe) || universe < 1 || universe > DMX_LIMITS.universes) return null;
+  if (!Number.isInteger(address) || address < 1 || address > DMX_LIMITS.channels) return null;
+  return { universe, address };
+}
+
+/** Parametry urządzenia z adresem DMX `patch` (`null` — bez adresu): pozostałe parametry bez zmian. */
+export function withItemDmx(params: Record<string, SceneParamValue>, patch: DmxPatch | null): Record<string, SceneParamValue> {
+  const out = { ...params };
+  for (const key of DMX_PARAM_KEYS) delete out[key];
+  if (patch) {
+    out.dmx_universe = patch.universe;
+    out.dmx_address = patch.address;
+  }
+  return out;
+}
+
 /** Nawierzchnia parkietu (`params.floor_*`); `null` — parkiet jak dotąd (strefa na rzucie, bez nawierzchni). */
 export function itemFloor(item: Pick<SceneItem, 'kind' | 'params'>): SceneFloor | null {
   if (item.kind !== 'dance_floor' || item.params.floor_kind === undefined) return null;
@@ -1237,6 +1266,14 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' ? 'hanging' : 'standing';
       params.type = typeof source.type === 'string' && /^[a-z_]{1,30}$/.test(source.type) ? source.type : 'moving_head';
+      // Adres DMX (u408): uniwersum i adres startowy — patch do testu oświetlenia (MVR dla Capture).
+      if ((source.dmx_universe ?? '') !== '' || (source.dmx_address ?? '') !== '') {
+        const patch = itemDmx({ kind, params: source });
+        if (!patch) {
+          return { scene: null, error: `${info.label}: adres DMX — uniwersum od 1 do ${DMX_LIMITS.universes}, adres od 1 do ${DMX_LIMITS.channels}.` };
+        }
+        Object.assign(params, withItemDmx({}, patch));
+      }
     }
     if (kind === 'speaker') {
       params.stack = ['ground', 'stand', 'flown'].includes(String(source.stack)) ? String(source.stack) : 'ground';
@@ -1588,9 +1625,13 @@ export function cadScene(
       case 'lift':
         params.height = num(p.height, 3.35);
         break;
-      case 'fixture':
+      case 'fixture': {
         Object.assign(params, { type: p.type || 'moving_head', mount: p.mount === 'hanging' ? 'hanging' : 'standing' });
+        // Adres DMX (u408) — w MVR dla Capture (`Addresses`), urządzenia przychodzą z patchem.
+        const dmx = itemDmx(item);
+        if (dmx) params.dmx = [dmx.universe, dmx.address];
         break;
+      }
       case 'speaker': {
         Object.assign(params, { count: num(p.count, 1), stack: p.stack || 'ground', mapp_name: item.name.slice(0, 30) });
         // Grono LINA na ramie (`visualizationMeyer.ts`, `arrays.py`): orientacja ramy, kąty od góry (pierwszy — górna LINA pod

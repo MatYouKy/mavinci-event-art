@@ -978,6 +978,60 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     func selectAll() { selection = inMode(items.map(\.id)) }
 
+    /// Sam element (np. wiersz w „Adresy DMX”).
+    func selectOnly(_ id: String) { selection = inMode([id]) }
+
+    // MARK: Adresy DMX (u408)
+
+    /// Patch urządzeń oświetleniowych sceny (panel „Adresy DMX”, pola adresu w panelu urządzenia).
+    var dmxRows: [SceneDmx.Row] { SceneDmx.rows(items, entry: entry) }
+
+    /// Adres DMX urządzenia (`nil` — bez adresu); cofanie ⌘Z.
+    func setDmx(_ id: String, _ patch: DmxPatch?) {
+        guard canEdit else { return }
+        update(id) { SceneDmx.apply(patch, to: &$0) }
+    }
+
+    /// Pierwszy wolny adres dla urządzenia (z pominięciem adresów pozostałych); brak miejsca — komunikat w pasku.
+    func freeDmx(for id: String) -> DmxPatch? {
+        let patch = SceneDmx.freePatch(items, entry: entry, id: id)
+        if patch == nil { workspace?.snack = Snack(kind: .info, text: "Brak wolnego miejsca na to urządzenie do uniwersum \(SceneDmx.universes).") }
+        return patch
+    }
+
+    /// Adresowanie po kolei: wszystkie od 1.001 albo tylko urządzenia bez adresu (i z adresem do poprawy).
+    func autoPatchDmx(_ mode: SceneDmx.PatchMode) {
+        guard canEdit else { return }
+        let result = SceneDmx.autoPatch(items, entry: entry, mode: mode)
+        guard result.patched + result.left > 0 else {
+            workspace?.snack = Snack(kind: .info, text: "Wszystkie urządzenia mają już adresy.")
+            return
+        }
+        apply(result.items)
+        if result.left > 0 {
+            workspace?.snack = Snack(kind: .info, text: "Zaadresowano \(result.patched), bez miejsca: \(result.left).")
+        } else {
+            workspace?.succeed("Zaadresowano urządzeń: \(result.patched)")
+        }
+    }
+
+    /// Wszystkie urządzenia bez adresów (cofanie ⌘Z).
+    func clearDmx() {
+        guard canEdit else { return }
+        apply(SceneDmx.cleared(items))
+    }
+
+    /// Lista adresów do schowka (kolumny rozdzielone tabulatorem — konsola, arkusz).
+    func copyDmxList(_ rows: [SceneDmx.Row]) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(SceneDmx.listText(rows), forType: .string)
+        workspace?.succeed("Lista adresów DMX w schowku")
+    }
+
+    func dmxFieldError() {
+        workspace?.snack = Snack(kind: .error, text: "Adres DMX: uniwersum od 1 do \(SceneDmx.universes), adres od 1 do \(SceneDmx.channels).")
+    }
+
     var units: [SceneGroups.Unit] { SceneGroups.units(items, selection) }
 
     /// Zaznaczenie słowami: „Grupa 1” (5 el.), „Stół 3”, „4 elementy”.

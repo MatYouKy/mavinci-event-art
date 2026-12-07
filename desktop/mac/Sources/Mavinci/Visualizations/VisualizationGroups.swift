@@ -386,6 +386,8 @@ enum SceneGroups {
                 }
                 var placed = place(item)
                 placed.id = newID()
+                // Kopia urządzenia bez adresu DMX (u408) — adres ma jedno urządzenie; nowe dostaje go w „Adresy DMX”.
+                if placed.kind == .fixture { SceneDmx.apply(nil, to: &placed) }
                 created.append(with(placed, unit.context + own))
             }
         }

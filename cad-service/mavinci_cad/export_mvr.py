@@ -8,7 +8,9 @@ Struktura pliku odwzorowuje to, co zapisuje sam Capture (eksport MVR 1.4):
   proponuje dopasowanie do swojej biblioteki,
 * identyfikatory UUID są stałe dla tego samego elementu sceny, więc ponowny eksport
   aktualizuje te same obiekty,
-* w UserData zapisane jest powiązanie obiektów z magazynem CRM.
+* w UserData zapisane jest powiązanie obiektów z magazynem CRM,
+* urządzenia z adresem DMX z edytora (``params.dmx`` — uniwersum i adres, u408) mają ``Addresses``: adres bezwzględny
+  (uniwersum − 1) × 512 + adres — Capture importuje urządzenia zaadresowane (test oświetlenia z konsoli).
 """
 
 from __future__ import annotations
@@ -58,6 +60,17 @@ def _matrix_text(m: np.ndarray) -> str:
     o = m[:3, 3] * 1000.0  # MVR: 1 jednostka = 1 mm
     rows = [r[:, 0], r[:, 1], r[:, 2], o]
     return "".join("{" + ",".join(_fmt(v) for v in row) + "}" for row in rows)
+
+
+def fixture_dmx(params: dict) -> tuple[int, int] | None:
+    """Adres DMX urządzenia z ``params.dmx`` (``[uniwersum, adres]``: uniwersum od 1, adres 1–512); ``None`` — bez adresu."""
+    value = params.get("dmx") if isinstance(params, dict) else None
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    universe, address = value
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (universe, address)):
+        return None
+    return (universe, address) if universe >= 1 and 1 <= address <= 512 else None
 
 
 def _safe_name(text: str) -> str:
@@ -180,6 +193,10 @@ def export_mvr(
                 ET.SubElement(el, "GDTFMode").text = mode
                 ET.SubElement(el, "FixtureID").text = str(fixture_no)
                 ET.SubElement(el, "UnitNumber").text = str(fixture_no - 100)
+                dmx = fixture_dmx(p.item.params) if p.item else None
+                if dmx:
+                    # MVR: Address — adres bezwzględny (liczba) albo „uniwersum.adres”; break 0 — jedyny break trybu.
+                    ET.SubElement(ET.SubElement(el, "Addresses"), "Address", attrib={"break": "0"}).text = str((dmx[0] - 1) * 512 + dmx[1])
             else:
                 geoms = ET.SubElement(el, "Geometries")
                 gkey = (id(g), p.geom_key)

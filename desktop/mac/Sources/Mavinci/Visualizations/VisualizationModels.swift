@@ -1491,8 +1491,10 @@ struct SceneCatalogEntry: Codable, Equatable {
     var powerW: Double? = nil
     /// MAPP 3D z karty („Wizualizacja”): model Meyer Sound, rama do gron… — bryły i olinowanie Meyer Sound (`VisualizationMeyer.swift`).
     var mapp: [String: String]? = nil
+    /// Capture z karty („Wizualizacja”): typ w bibliotece Capture, tryb i liczba kanałów DMX — adresy DMX (`VisualizationDmx.swift`).
+    var capture: [String: SceneParam]? = nil
     enum CodingKeys: String, CodingKey {
-        case key, name, brand, model, coverage, mapp
+        case key, name, brand, model, coverage, mapp, capture
         case powerW = "power_w"
         case equipmentID = "equipment_id"
         case size = "size_m"

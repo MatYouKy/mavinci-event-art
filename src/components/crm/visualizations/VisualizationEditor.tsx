@@ -20,8 +20,8 @@ import {
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
-  stageTopColor, stageTopCover,
-  type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
+  stageTopColor, stageTopCover, withItemDmx,
+  type DmxPatch, type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
   type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
@@ -58,6 +58,8 @@ import VisualizationCreateDialog, { type VenueChoice } from './VisualizationCrea
 import DecorComposer, { type DecorComposerResult } from './DecorComposer';
 import MeyerArrayView, { type MeyerArrayFrame, type MeyerArrayRow } from './MeyerArrayView';
 import { FloorSurfaceEditor } from './FloorSurface';
+import { DmxCard, FixtureDmxFields } from './VisualizationDmx';
+import { dmxRows, freePatch, type DmxRow } from '@/lib/CRM/visualizations/visualizationDmx';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
@@ -1426,6 +1428,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               axis={axis} onMirror={mirror} standing={standing}
               reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(selected.id, v)}
               surface={{ url: (path) => graphicUrls[path] ?? null, upload: uploadFloorSample }}
+              dmx={selected.kind === 'fixture' ? { rows: dmxRows(items, catalogEntry), free: () => freePatch(latest.current, catalogEntry, selected.id) } : null}
               graphic={canHaveGraphic(selected) ? {
                 url: itemGraphic(selected) ? graphicUrls[itemGraphic(selected)!] ?? null : null, has: !!itemGraphic(selected),
                 onChoose: () => chooseGraphic(selected.id), onRemove: () => removeGraphic(selected.id),
@@ -1681,6 +1684,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             )}
           </div>
 
+          {mode === 'arrange' && (
+            <DmxCard items={items} entryOf={catalogEntry} canEdit={canEdit} onApply={(next) => apply(next)}
+              onSelect={(itemId) => setSelection([itemId])} notify={showSnackbar} />
+          )}
+
           <div className={`${cardClass} space-y-3 p-4`}>
             <div className="flex items-center justify-between">
               <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Pliki i widoki</h3>
@@ -1842,8 +1850,10 @@ const withoutParam = (params: Record<string, SceneParamValue>, key: string): Rec
 
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
-  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables, surface,
+  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables, surface, dmx,
 }: {
+  /** Adres DMX urządzenia (u408): patch sceny i pierwszy wolny adres; `null` — element bez adresu DMX. */
+  dmx: { rows: DmxRow[]; free: () => DmxPatch | null } | null;
   /** Nawierzchnia parkietu (u407): adres próbki ze zdjęcia i zapis nowej próbki w magazynie wizualizacji. */
   surface: { url: (path: string) => string | null; upload: (blob: Blob) => Promise<string | null> };
   /** Nakrycie stołu (u402): sprzęt z magazynu do wyboru, nazwy sprzętu, wybrany sprzęt do katalogu, „Na wszystkie stoły”. */
@@ -2031,6 +2041,10 @@ function ItemPanel({
             {FIXTURE_MOUNTS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </label>
+      )}
+      {item.kind === 'fixture' && dmx && (
+        <FixtureDmxFields item={item} rows={dmx.rows} canEdit={canEdit} free={dmx.free}
+          onPatch={(patch) => onChange({ params: withItemDmx(item.params, patch) })} />
       )}
       {(item.kind === 'decor' || item.kind === 'column') && (
         <label className="block">

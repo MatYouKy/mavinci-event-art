@@ -310,6 +310,37 @@ def test_mvr_fixture_modes_match_gdtf(outputs):
     }
 
 
+def test_mvr_dmx_addresses(outputs, tmp_path):
+    """Adresy DMX z edytora (u408, ``params.dmx``) w MVR: ``Addresses`` z adresem bezwzględnym (uniwersum − 1) × 512 + adres;
+    bez adresu albo z błędnym — urządzenie bez ``Addresses``."""
+    import copy
+
+    from mavinci_cad.export_mvr import export_mvr, fixture_dmx
+
+    assert fixture_dmx({"dmx": [1, 1]}) == (1, 1) and fixture_dmx({"dmx": (3, 512)}) == (3, 512)
+    for bad in ({}, {"dmx": [0, 5]}, {"dmx": [1, 513]}, {"dmx": [1, 0]}, {"dmx": [1]}, {"dmx": ["1", 5]}, {"dmx": [True, 5]}, {"dmx": "1.5"}):
+        assert fixture_dmx(bad) is None, bad
+    _, _, base = outputs
+    scene = copy.deepcopy(base)
+    fixtures = [i for i in scene.items if i.kind == "fixture"]
+    patches = [[1, 1], [1, 22], [2, 1], [1, 600]]
+    for item, patch in zip(fixtures, patches):
+        item.params["dmx"] = patch
+    parts, geo = expand_scene(scene)
+    export_mvr(scene, parts, geo, tmp_path / "dmx.mvr")
+    with zipfile.ZipFile(tmp_path / "dmx.mvr") as z:
+        root = ET.fromstring(z.read("GeneralSceneDescription.xml"))
+    found = []
+    for f in root.iter("Fixture"):
+        addresses = f.findall("Addresses/Address")
+        if addresses:
+            assert len(addresses) == 1 and addresses[0].get("break") == "0"
+            assert [c.tag for c in f].index("Addresses") == [c.tag for c in f].index("UnitNumber") + 1
+            found.append(int(addresses[0].text))
+    assert sorted(found) == [1, 22, 513]
+    assert len(list(root.iter("Fixture"))) == len(fixtures)
+    assert validate_mvr(tmp_path / "dmx.mvr")["poprawny"]
+
 def test_mvr_is_deterministic(outputs, tmp_path):
     out, _, scene = outputs
     from mavinci_cad.export_mvr import export_mvr

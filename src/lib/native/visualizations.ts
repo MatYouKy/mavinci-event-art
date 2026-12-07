@@ -12,7 +12,7 @@ import { LOCATION_PLAN_BUCKET, planNameKey } from '@/lib/CRM/locations/locationP
 import {
   DEFAULT_ROOM, VISUALIZATION_BUCKET, VISUALIZATION_SCENE_FORMAT, VISUALIZATION_SCENE_VERSION, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
   DEFAULT_CEILING_M, GRAPHIC_FOLDER, GRAPHIC_MAX_BYTES, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentIds,
-  sceneGraphics, sceneOpenings,
+  itemDmx, sceneGraphics, sceneOpenings, withItemDmx, withItemFloor,
   visualizationFileName, visualizationSummary,
   type LocationRoomSize, type SceneCatalogItem, type SceneKind, type SceneRoom, type VisualizationScene,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -1118,11 +1118,16 @@ export async function saveVisualizationBlock(ctx: NativeContext, body: Row) {
     format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: body.items, groupNames: body.groupNames,
   });
   if (!check.scene) fail(check.error);
-  // Grafiki na ekranach są plikami jednej wizualizacji — grupa w bibliotece bez nich.
+  // Grafiki na ekranach i próbki podłogi parkietu są plikami jednej wizualizacji, a adres DMX — jednego urządzenia (u408): grupa
+  // w bibliotece bez nich (parkiet z próbką — bez nawierzchni).
   const items = check.scene!.items.map((item) => {
-    if (item.params.image === undefined) return item;
-    const params = { ...item.params };
+    const photo = item.params.floor_image !== undefined;
+    const patched = itemDmx(item) !== null;
+    if (item.params.image === undefined && !photo && !patched) return item;
+    let params = { ...item.params };
     delete params.image;
+    if (photo) params = withItemFloor(params, null);
+    if (patched) params = withItemDmx(params, null);
     return { ...item, params };
   });
   if (!items.length) fail('Grupa nie ma elementów.');

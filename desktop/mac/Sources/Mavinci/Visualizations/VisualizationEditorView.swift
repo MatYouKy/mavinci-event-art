@@ -214,6 +214,7 @@ struct VisualizationEditorView: View {
             }
             if store.editorMode == .arrange { VisualizationGroupsPanel(store: store) { scene.repeatOpen = true } }
             powerPanel
+            if store.editorMode == .arrange { VisualizationDmxPanel(store: store) }
             filesPanel
             sharePanel
         }
@@ -846,6 +847,7 @@ struct VisualizationItemPanel: View {
                         Text("Wisząca").tag("hanging"); Text("Stojąca").tag("standing")
                     }
                     .disabled(!store.canEdit)
+                    FixtureDmxFields(store: store, item: item)
                 }
                 if item.kind == .speaker {
                     Picker("Ustawienie", selection: Binding(get: { item.params["stack"]?.string ?? "ground" }, set: { v in store.update(item.id) { $0.params["stack"] = .text(v) } })) {
