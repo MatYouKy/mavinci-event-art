@@ -1,9 +1,10 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import { requestOrigin } from '@/lib/native/desktopRelease';
 import {
-  VisualizationError, buildVisualization, createVisualization, deleteVisualization, duplicateVisualization, getVisualization,
-  listVisualizations, sendVisualizationToEvent, shareVisualization, updateVisualization, visualizationCatalog,
-  visualizationEquipmentSearch, visualizationLinks, visualizationLocations,
+  VisualizationError, buildVisualization, createVisualization, deleteVisualization, deleteVisualizationBlock, duplicateVisualization,
+  getVisualization, listVisualizations, renameVisualizationBlock, saveVisualizationBlock, sendVisualizationToEvent, shareVisualization,
+  updateVisualization, updateVisualizationPower, visualizationBlocks, visualizationCatalog, visualizationEquipmentSearch, visualizationLinks,
+  visualizationLocations,
 } from '@/lib/native/visualizations';
 
 export const runtime = 'nodejs';
@@ -14,7 +15,10 @@ export const dynamic = 'force-dynamic';
  * `op=catalog` (sprzęt z katalogu wizualizatora), `op=equipment&q=…` (sprzęt bez wpisu — „inny element”), `op=locations`
  * (lokalizacje z salami i rzutami; `offerId` — podpowiedź z oferty), `op=links&q=…` (oferty i eventy do przypięcia). POST JSON `op`: `create`, `update` (scena z `revision`), `delete`,
  * `duplicate`, `build` (przeliczenie w wizualizatorze — do kilku minut), `send` (pliki do eventu), `share` (link dla klienta);
- * `update` z `venue` zmienia salę (rzut i części albo lokalizacja i sala z wymiarów / kształtu).
+ * `update` z `venue` zmienia salę (rzut i części albo lokalizacja i sala z wymiarów / kształtu); `power` — źródła prądu
+ * w lokalizacji (`place`, `unplace`, `add`; administrator albo `locations_manage`). Biblioteka grup (migracja 20261212220000):
+ * GET `op=blocks` (zapisane grupy z elementami i katalogiem), POST `block_save` (`name`, `items`, `groupNames` — układ grupy
+ * względem osi sceny), `block_rename` (`id`, `name`), `block_delete` (`id`).
  * Tokenem pracownika — RLS jak w CRM (migracja 20261212190000, `src/lib/native/visualizations.ts`).
  */
 
@@ -41,6 +45,7 @@ export async function GET(request: Request) {
       case 'equipment': return nativeJson(await visualizationEquipmentSearch(ctx, params.get('q') || ''));
       case 'locations': return nativeJson(await visualizationLocations(ctx, params.get('offerId')));
       case 'links': return nativeJson(await visualizationLinks(ctx, params.get('q') || ''));
+      case 'blocks': return nativeJson(await visualizationBlocks(ctx));
       default: return nativeJson({ error: 'Nieznana operacja.' }, 400);
     }
   } catch (error) {
@@ -67,6 +72,10 @@ export async function POST(request: Request) {
       case 'build': return nativeJson(await buildVisualization(ctx, body));
       case 'send': return nativeJson(await sendVisualizationToEvent(ctx, body));
       case 'share': return nativeJson(await shareVisualization(ctx, body, requestOrigin(request)));
+      case 'power': return nativeJson(await updateVisualizationPower(ctx, body));
+      case 'block_save': return nativeJson(await saveVisualizationBlock(ctx, body));
+      case 'block_rename': return nativeJson(await renameVisualizationBlock(ctx, body));
+      case 'block_delete': return nativeJson(await deleteVisualizationBlock(ctx, body));
       default: return nativeJson({ error: 'Nieznana operacja.' }, 400);
     }
   } catch (error) {

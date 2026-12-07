@@ -1,28 +1,36 @@
 'use client';
 
 import {
-  useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type PointerEvent as ReactPointerEvent,
+  useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Eye, EyeOff, Maximize2 } from 'lucide-react';
+import { CircleDashed, Crosshair, Eye, EyeOff, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
   LOCKED_HEIGHT_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, normalizeDegrees, roomBounds, roomEdgeMidpoint, roomOutline,
-  sceneCeiling, type SceneCatalogItem, type SceneItem, type ScenePoint, type SceneRoom,
+  sceneCeiling, type SceneAxis, type SceneCatalogItem, type SceneItem, type ScenePoint, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
+import {
+  RING_KINDS, axisCoords, axisSegment, clearanceCheck, snapToAxis, snapToSpeakerLine, speakerCoverage, standingAreas,
+} from '@/lib/CRM/visualizations/visualizationLayout';
 import {
   TABLE_HEIGHT_M, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
+import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualizationGroups';
 import {
-  SceneRenderer, fromGl, invert, lookAt, multiply, ortho, perspective, pickItem, project, raySolid, toGl, venueMeshes,
+  SceneRenderer, fromGl, invert, lookAt, multiply, ortho, perspective, pickItem, project, raySolid, segmentData, toGl, venueMeshes,
   type Mat4, type Vec3,
 } from './sceneGl';
 import { PALETTE_MIME, type PaletteChoice } from './VisualizationPalette';
+import type { VisualizationPowerPoint } from '@/lib/CRM/visualizations/visualizationPower';
 import type { PlanLines, VisualizationPlan } from './visualizationsApi';
 
 /*
  * Edytor sceny w 3D (CRM; Mac — `VisualizationCanvasView.swift` w SceneKit): sala z rzutu obiektu albo z wymiarów,
  * elementy sceny jako bryły, cztery widoki tej samej sceny — 3D (perspektywa), Z góry (rzut), Przód (od widowni), Bok.
- * Element: kliknięcie zaznacza, przeciągnięcie przesuwa (co 5 cm, z Alt — dowolnie; na widoku z przodu i z boku także
- * wysokość), Cmd/Ctrl + przeciągnięcie obraca (co 15°, z Shift — co 1°). Tło: w 3D przeciągnięcie obraca widok, prawy
+ * Element: pierwsze kliknięcie zaznacza, przeciągnięcie zaznaczonego przesuwa (co 5 cm, z Alt — dowolnie; na widoku
+ * z przodu i z boku także wysokość), Cmd/Ctrl + przeciągnięcie zaznaczonego obraca (co 15°, z Shift — co 1°). Przy
+ * przesuwaniu element przyciąga się do osi symetrii, a głośnik frontem do linii głośników. Warstwy: oś symetrii,
+ * pierścienie przejść wokół stołów (kolizje na czerwono) i pokrycie głośników (oś i krawędzie do wysokości uszu). Tło: w 3D przeciągnięcie obraca widok, prawy
  * przycisk albo Shift — przesuwa; w rzutach przeciągnięcie przesuwa; kółko / gest — przybliża. Ostatni widok zostaje
  * w przeglądarce. Element z palety można upuścić na scenę. Dekoracje i inny sprzęt stają na stołach, bufetach i scenie,
  * okna i drzwi przyciągają się do ścian. Kształt sali (bez rzutu obiektu): narożniki do przeciągania, punkt na środku
@@ -32,7 +40,7 @@ import type { PlanLines, VisualizationPlan } from './visualizationsApi';
 export interface CanvasView { center: () => ScenePoint; fit: () => void }
 export type SceneViewMode = 'perspective' | 'top' | 'front' | 'side';
 export const SCENE_VIEW_MODES: { mode: SceneViewMode; label: string }[] = [
-  { mode: 'perspective', label: '3D' }, { mode: 'top', label: 'Z góry' }, { mode: 'front', label: 'Przód' }, { mode: 'side', label: 'Bok' },
+  { mode: 'perspective', label: '3D' }, { mode: 'top', label: '2D' }, { mode: 'front', label: 'Przód' }, { mode: 'side', label: 'Bok' },
 ];
 
 interface Props {
@@ -43,10 +51,13 @@ interface Props {
   parts: string[];
   /** Sala z wymiarów (bez rzutu obiektu). */
   room: SceneRoom | null;
-  selectedId: string | null;
+  /** Zaznaczone elementy (kliknięcie — cała najwyższa grupa albo element, ⌘/Ctrl/Shift — dodaj / odejmij, dwuklik — sam element). */
+  selection: string[];
   readOnly: boolean;
   viewRef: MutableRefObject<CanvasView | null>;
-  onSelect: (id: string | null) => void;
+  onSelect: (ids: string[]) => void;
+  /** Prawy przycisk bez przeciągania: menu w punkcie okna; `hit` — element pod kursorem. */
+  onMenu: (at: { x: number; y: number }, hit: string | null) => void;
   /** Zmiana elementów: `commit` — koniec przeciągania (zapis i krok cofania). */
   onChange: (items: SceneItem[], commit: boolean) => void;
   /** Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi. */
@@ -56,18 +67,56 @@ interface Props {
   onRoomChange: (room: SceneRoom, commit: boolean) => void;
   /** Element z palety upuszczony na podłogę w punkcie rzutu. */
   onDrop: (choice: PaletteChoice, at: ScenePoint) => void;
+  /** Oś symetrii (ręczna albo oś sceny) i przejście między stołami [m]. */
+  axis: SceneAxis;
+  passage: number;
+  /** Wskazanie na widoku (punkt osi, miejsce źródła prądu): następne kliknięcie w podłogę; `pickHint` — podpowiedź. */
+  picking: boolean;
+  pickHint: string | null;
+  onPick: (at: ScenePoint) => void;
+  /** Źródła prądu z lokalizacji (ustawione — znaczniki) i linie element → najbliższe źródło. */
+  power: VisualizationPowerPoint[];
+  powerLinks: number[];
+  /** Powód blokady edycji (np. wizualizacja zmieniona gdzie indziej) — w podpowiedzi. */
+  lockedReason: string | null;
 }
+
+/** Warstwy pomocnicze widoku (zapamiętane w przeglądarce). */
+interface Layers { axis: boolean; rings: boolean; coverage: boolean; power: boolean }
+const LAYERS_KEY = 'mavinci.visualizations.layers';
+const DEFAULT_LAYERS: Layers = { axis: true, rings: false, coverage: false, power: true };
+function readLayers(): Layers {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(LAYERS_KEY) : null;
+    const value = raw ? (JSON.parse(raw) as Partial<Layers>) : {};
+    return {
+      axis: value.axis ?? DEFAULT_LAYERS.axis, rings: value.rings ?? DEFAULT_LAYERS.rings, coverage: value.coverage ?? DEFAULT_LAYERS.coverage,
+      power: value.power ?? DEFAULT_LAYERS.power,
+    };
+  } catch {
+    return DEFAULT_LAYERS;
+  }
+}
+const metres = (v: number) => (Math.round(v * 100) / 100).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 interface Camera { target: Vec3; azimuth: number; elevation: number; distance: number; span: number }
 
 type Drag =
-  | { mode: 'orbit' | 'pan'; x: number; y: number; moved: boolean }
+  | { mode: 'orbit' | 'pan'; x: number; y: number; moved: boolean; button: number }
   | {
     mode: 'move'; id: string; point: Vec3; normal: Vec3; start: Vec3; origin: Vec3; lockZ: boolean; moved: boolean;
     /** Stawiana na stołach (leżała na podłodze albo na powierzchni) / przyciągana do ścian. */
     stack: boolean; wall: boolean;
+    /** Pozostałe zaznaczone elementy przesuwane razem (położenie wyjściowe). */
+    others: { id: string; origin: Vec3; lockZ: boolean }[];
   }
-  | { mode: 'rotate'; id: string; moved: boolean }
+  | {
+    mode: 'rotate'; id: string; moved: boolean;
+    /** Kliknięcie ⌘ bez obracania odejmuje element od zaznaczenia. */
+    toggle: boolean;
+    /** Kilka elementów: obrót wokół środka zaznaczenia o kąt od kierunku startowego. */
+    group: { center: [number, number]; start: number; origins: { id: string; x: number; y: number; rotation: number }[] } | null;
+  }
   | { mode: 'vertex'; index: number; moved: boolean };
 
 const VIEW_KEY = 'mavinci.visualizations.view';
@@ -128,8 +177,11 @@ function cameraMatrices(mode: SceneViewMode, cam: Camera, audience: number, widt
 }
 
 export default function VisualizationCanvas({
-  items, catalog, plan, lines, parts, room, selectedId, readOnly, viewRef, onSelect, onChange, walls: wallLines, shapeEdit, onRoomChange, onDrop,
+  items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, shapeEdit, onRoomChange, onDrop,
+  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks,
 }: Props) {
+  const selectedId = selection.length === 1 ? selection[0] : null;
+  const selectedSet = useMemo(() => new Set(selection), [selection]);
   const wrap = useRef<HTMLDivElement>(null);
   const glCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
@@ -138,6 +190,14 @@ export default function VisualizationCanvas({
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<SceneViewMode>(readMode);
   const [walls, setWalls] = useState(true);
+  const [layers, setLayers] = useState<Layers>(readLayers);
+  const [conflicts, setConflicts] = useState(0);
+  const readout = useRef<HTMLDivElement>(null);
+  const toggleLayer = (key: keyof Layers) => setLayers((current) => {
+    const next = { ...current, [key]: !current[key] };
+    try { window.localStorage.setItem(LAYERS_KEY, JSON.stringify(next)); } catch { /* bez pamięci warstw */ }
+    return next;
+  });
   const camera = useRef<Camera>({ target: [0, 0, 0], azimuth: -35, elevation: 38, distance: 30, span: 15 });
   const drag = useRef<Drag | null>(null);
   const frame = useRef<number | null>(null);
@@ -157,8 +217,9 @@ export default function VisualizationCanvas({
     lines, parts: (plan?.parts ?? []).map((p) => ({ name: p.name, outline: p.outline })), chosen: parts, room: plan ? null : room, ceiling,
   }), [lines, plan, parts, room, ceiling]);
 
-  const state = useRef({ mode, audience, size, items, selectedId, entryOf, plan, venue });
-  state.current = { mode, audience, size, items, selectedId, entryOf, plan, venue };
+  const placedPower = useMemo(() => (layers.power ? power.filter((p) => p.at) : []), [power, layers.power]);
+  const state = useRef({ mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower });
+  state.current = { mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower };
 
   // MARK: Rysowanie
 
@@ -200,6 +261,17 @@ export default function VisualizationCanvas({
       if (!at) continue;
       ctx.fillStyle = '#1f2330';
       ctx.fillText(String(table), at.x, at.y);
+    }
+    ctx.font = '600 10px system-ui, sans-serif';
+    for (const point of s.placedPower) {
+      const at = toScreen(point.at!.x, point.at!.y, 0.75);
+      if (!at) continue;
+      const text = point.voltage === 230 ? '230 V' : `400 V${typeof point.rating === 'number' ? ` ${point.rating} A` : ''}`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeText(text, at.x, at.y - 8);
+      ctx.fillStyle = point.voltage === 230 ? '#1c7ed6' : '#c92a2a';
+      ctx.fillText(text, at.x, at.y - 8);
     }
     const selected = s.items.find((item) => item.id === s.selectedId);
     if (selected) {
@@ -266,16 +338,83 @@ export default function VisualizationCanvas({
   const handles = useMemo(() => (editingShape && room ? shapeHandles(room) : null), [editingShape, room]);
 
   useEffect(() => {
-    const solids = items.flatMap((item) => sceneItemSolids(item, entryOf(item), ceiling).map((solid) => ({ solid, selected: !editingShape && item.id === selectedId })));
+    const solids = items.flatMap((item) => sceneItemSolids(item, entryOf(item), ceiling).map((solid) => ({ solid, selected: !editingShape && selectedSet.has(item.id) })));
     if (handles) solids.push(...[...handles.vertices, ...handles.edges].map((solid) => ({ solid, selected: false })));
+    // Źródła prądu: słupki (230 V — niebieskie, 400 V — czerwone), nie do zaznaczania.
+    for (const point of placedPower) {
+      solids.push({ solid: {
+        shape: point.voltage === 230 ? 'cylinder' : 'box', center: [point.at!.x, point.at!.y, 0.3], size: [0.3, 0.3, 0.6], yaw: point.at!.rotation, pitch: 0,
+        color: point.voltage === 230 ? '#1c7ed6' : '#e03131', opacity: 1,
+      }, selected: false });
+    }
     renderer.current?.setSolids(solids);
     requestDraw();
-  }, [items, selectedId, entryOf, requestDraw, ceiling, handles, editingShape]);
+  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, editingShape, placedPower]);
 
   useEffect(() => {
     if (renderer.current) renderer.current.showWalls = walls;
     requestDraw();
   }, [walls, requestDraw]);
+
+  // Warstwy pomocnicze: oś symetrii, pierścienie przejść, pokrycie głośników.
+  useEffect(() => {
+    const groups: { color: string; alpha?: number; data: Float32Array }[] = [];
+    const xs = items.map((i) => i.x);
+    const ys = items.map((i) => i.y);
+    const bounds: [number, number, number, number] = venue.bounds
+      ?? (xs.length ? [Math.min(...xs) - 5, Math.min(...ys) - 5, Math.max(...xs) + 5, Math.max(...ys) + 5] : [-10, -10, 10, 10]);
+    if (layers.axis) {
+      const seg = axisSegment(axis, bounds);
+      if (seg.length) groups.push({ color: '#d6336c', alpha: 0.85, data: segmentData([seg[0], seg[1], 0.02, seg[2], seg[3], 0.02]) });
+    }
+    let found = 0;
+    // Zaznaczony stół, bufet albo blok krzeseł pokazuje swój pierścień także bez warstwy „Przejścia”.
+    const ringOf = !layers.rings && selectedId && items.some((i) => i.id === selectedId && RING_KINDS.includes(i.kind)) ? selectedId : null;
+    if (layers.rings || ringOf) {
+      const result = clearanceCheck(items, entryOf, passage, wallLines);
+      if (layers.rings) found = result.conflicts;
+      for (const conflict of [false, true]) {
+        const flat: number[] = [];
+        for (const ring of result.rings.filter((r) => r.conflict === conflict && (!ringOf || r.id === ringOf))) {
+          ring.points.forEach(([x, y], k) => {
+            const [nx, ny] = ring.points[(k + 1) % ring.points.length];
+            flat.push(x, y, 0.015, nx, ny, 0.015);
+          });
+        }
+        groups.push({ color: conflict ? '#e03131' : '#2f9e44', alpha: 0.9, data: segmentData(flat) });
+      }
+    }
+    if (layers.coverage) {
+      const standing = standingAreas(items);
+      const reach = Math.min(80, Math.max(20, Math.hypot(bounds[2] - bounds[0], bounds[3] - bounds[1])));
+      const aim: number[] = [];
+      const edges: number[] = [];
+      const marks: number[] = [];
+      for (const item of items) {
+        const cover = speakerCoverage(item, entryOf(item), standing, reach);
+        if (!cover) continue;
+        for (const ray of cover.rays) {
+          (ray.aim ? aim : edges).push(...ray.from, ...ray.to);
+          if (ray.aim && ray.hit) {
+            const [x, y, z] = ray.to;
+            marks.push(x - 0.25, y, z, x + 0.25, y, z, x, y - 0.25, z, x, y + 0.25, z);
+          }
+        }
+        if (cover.footprint) cover.footprint.forEach((pt, k) => marks.push(...pt, ...cover.footprint![(k + 1) % cover.footprint!.length]));
+      }
+      groups.push({ color: '#e8590c', alpha: 0.95, data: segmentData(aim) });
+      groups.push({ color: '#e8590c', alpha: 0.45, data: segmentData(edges) });
+      groups.push({ color: '#c92a2a', alpha: 0.9, data: segmentData(marks) });
+    }
+    if (layers.power && powerLinks.length) {
+      const flat: number[] = [];
+      for (let k = 0; k + 3 < powerLinks.length; k += 4) flat.push(powerLinks[k], powerLinks[k + 1], 0.03, powerLinks[k + 2], powerLinks[k + 3], 0.03);
+      groups.push({ color: '#f59f00', alpha: 0.8, data: segmentData(flat) });
+    }
+    setConflicts(found);
+    renderer.current?.setOverlay(groups);
+    requestDraw();
+  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId]);
 
   // MARK: Widok
 
@@ -406,40 +545,114 @@ export default function VisualizationCanvas({
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     event.currentTarget.setPointerCapture?.(event.pointerId);
+    if (picking && event.button === 0) {
+      const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
+      if (p) onPick({ x: snap(p[0], 0.05), y: snap(p[1], 0.05) });
+      drag.current = null;
+      return;
+    }
     if (editingShape) {
       if (shapeDown(event)) return;
       const s0 = state.current;
-      drag.current = { mode: s0.mode !== 'perspective' || event.button !== 0 || event.shiftKey ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: true };
+      drag.current = {
+        mode: s0.mode !== 'perspective' || event.button !== 0 || event.shiftKey ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: true, button: event.button,
+      };
       return;
     }
     const r = ray(event.clientX, event.clientY);
     const hit = r && event.button === 0 ? pickItem(r.origin, r.dir, live.current, entryOf, ceiling) : null;
     const s = state.current;
     if (hit) {
-      onSelect(hit.id);
-      const item = live.current.find((i) => i.id === hit.id)!;
-      if (readOnly) { drag.current = null; return; }
-      if (event.metaKey || event.ctrlKey) {
-        drag.current = { mode: 'rotate', id: item.id, moved: false };
+      const chosen = s.selectedSet;
+      const mod = event.metaKey || event.ctrlKey;
+      // ⌘ / Ctrl / Shift + kliknięcie: dodaje albo odejmuje element (całą najwyższą grupę); ⌘ + przeciągnięcie zaznaczonego obraca.
+      if (mod || event.shiftKey) {
+        if (mod && chosen.has(hit.id) && !readOnly) {
+          const others = live.current.filter((i) => chosen.has(i.id));
+          let group: Extract<Drag, { mode: 'rotate' }>['group'] = null;
+          const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
+          if (others.length > 1 && p) {
+            const xs = others.map((i) => i.x);
+            const ys = others.map((i) => i.y);
+            const center: [number, number] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+            group = {
+              center, start: (Math.atan2(p[1] - center[1], p[0] - center[0]) * 180) / Math.PI,
+              origins: others.map((i) => ({ id: i.id, x: i.x, y: i.y, rotation: i.rotation })),
+            };
+          }
+          drag.current = { mode: 'rotate', id: hit.id, moved: false, toggle: true, group };
+          return;
+        }
+        toggleUnit(hit.id);
+        drag.current = null;
         return;
       }
+      // Pierwsze kliknięcie tylko zaznacza — przesuwa się dopiero zaznaczony element (bez przypadkowych przesunięć).
+      if (!chosen.has(hit.id) || readOnly) {
+        onSelect(clickSelection(live.current, hit.id));
+        drag.current = null;
+        return;
+      }
+      const item = live.current.find((i) => i.id === hit.id)!;
       const at = fromGl(hit.point);
       const horizontal = s.mode === 'perspective' || s.mode === 'top';
       const a = rad(sideAngle(s.mode, s.audience));
       const normal: Vec3 = horizontal ? [0, 0, 1] : [Math.cos(a), Math.sin(a), 0];
       const stackable = horizontal && STACKABLE_KINDS.includes(item.kind)
         && Math.abs(item.z - surfaceTop(item.x, item.y, live.current, item.id)) < 0.01;
+      const others = live.current.filter((i) => i.id !== item.id && chosen.has(i.id))
+        .map((i) => ({ id: i.id, origin: [i.x, i.y, i.z] as Vec3, lockZ: horizontal || LOCKED_Z.has(i.kind) }));
+      const alone = others.length === 0;
       drag.current = {
         mode: 'move', id: item.id, point: at, normal, start: at, origin: [item.x, item.y, item.z],
-        lockZ: horizontal || LOCKED_Z.has(item.kind), moved: false, stack: stackable, wall: horizontal && WALL_KINDS.includes(item.kind),
+        lockZ: horizontal || LOCKED_Z.has(item.kind), moved: false, stack: alone && stackable, wall: alone && horizontal && WALL_KINDS.includes(item.kind),
+        others,
       };
       return;
     }
     const pan = s.mode !== 'perspective' || event.button !== 0 || event.shiftKey;
-    drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false };
+    drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button };
+  };
+
+  /** Dodanie albo odjęcie elementu (całej najwyższej grupy) od zaznaczenia. */
+  const toggleUnit = (id: string) => {
+    const unit = clickSelection(live.current, id);
+    const chosen = state.current.selectedSet;
+    if (unit.every((u) => chosen.has(u))) onSelect([...chosen].filter((u) => !unit.includes(u)));
+    else onSelect([...chosen, ...unit.filter((u) => !chosen.has(u))]);
+  };
+
+  /** Dwuklik: sam element (także w grupie). */
+  const onDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (picking || editingShape) return;
+    const r = ray(event.clientX, event.clientY);
+    const hit = r ? pickItem(r.origin, r.dir, live.current, entryOf, ceiling) : null;
+    if (hit) onSelect([hit.id]);
+  };
+
+  /** Położenie kursora w metrach (rzut: X, Y i odległość od osi; przód i bok: w poprzek i wysokość). */
+  const showReadout = (clientX: number, clientY: number) => {
+    const el = readout.current;
+    if (!el) return;
+    const s = state.current;
+    if (s.mode === 'front' || s.mode === 'side') {
+      const a = rad(sideAngle(s.mode, s.audience));
+      const p = onPlane(clientX, clientY, camera.current.target, [Math.cos(a), Math.sin(a), 0]);
+      if (!p) { el.textContent = ''; return; }
+      const c = axisCoords(s.axis, p[0], p[1]);
+      el.textContent = s.mode === 'front'
+        ? `od osi ${metres(Math.abs(c.across))} m ${c.across >= 0 ? 'w lewo' : 'w prawo'} · wysokość ${metres(p[2])} m`
+        : `od sceny ${metres(c.along)} m · wysokość ${metres(p[2])} m`;
+      return;
+    }
+    const p = onPlane(clientX, clientY, [0, 0, 0], [0, 0, 1]);
+    if (!p) { el.textContent = ''; return; }
+    const c = axisCoords(s.axis, p[0], p[1]);
+    el.textContent = `X ${metres(p[0])} · Y ${metres(p[1])} m · od osi ${metres(Math.abs(c.across))} m ${c.across >= 0 ? 'w lewo' : 'w prawo'}, od sceny ${metres(c.along)} m`;
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    showReadout(event.clientX, event.clientY);
     const d = drag.current;
     if (!d) return;
     const s = state.current;
@@ -494,9 +707,41 @@ export default function VisualizationCanvas({
       let rotation: number | null = null;
       const id = d.id;
       if (d.stack) z = surfaceTop(x, y, live.current, id);
+      if (d.others.length) {
+        // Kilka elementów: przesunięcie razem (co 5 cm, bez przyciągania pojedynczych elementów).
+        const dx = x - d.origin[0];
+        const dy = y - d.origin[1];
+        const dz = z - d.origin[2];
+        const moved = new Map(d.others.map((o) => [o.id, o]));
+        d.moved = true;
+        onChange(live.current.map((item) => {
+          if (item.id === id) return { ...item, x, y, z };
+          const o = moved.get(item.id);
+          if (!o) return item;
+          return {
+            ...item, x: Math.round((o.origin[0] + dx) * 1000) / 1000, y: Math.round((o.origin[1] + dy) * 1000) / 1000,
+            z: o.lockZ ? item.z : Math.min(50, Math.max(-5, Math.round((o.origin[2] + dz) * 1000) / 1000)),
+          };
+        }), false);
+        return;
+      }
       if (d.wall && !event.altKey) {
         const stuck = snapToWall(x, y, wallLines);
         if (stuck) { x = stuck.x; y = stuck.y; rotation = stuck.rotation; }
+      } else if (d.lockZ && !event.altKey && s.mode !== 'front' && s.mode !== 'side') {
+        // Głośnik frontem do linii głośników, a każdy element — do osi symetrii (z bliska).
+        const moving = live.current.find((i) => i.id === id);
+        let snapped = false;
+        if (moving?.kind === 'speaker') {
+          const depth = entryOf(moving)?.size_m?.d ?? 0.5;
+          const t = rad(moving.rotation);
+          const onLine = snapToSpeakerLine(x, y, live.current, { dx: Math.cos(t) * depth / 2, dy: Math.sin(t) * depth / 2 });
+          if (onLine) { x = onLine.x; y = onLine.y; snapped = true; }
+        }
+        if (!snapped && moving?.kind !== 'speaker_line') {
+          const onAxis = snapToAxis(x, y, s.axis);
+          if (onAxis) { x = onAxis.x; y = onAxis.y; }
+        }
       }
       d.moved = true;
       onChange(live.current.map((item) => (item.id === id ? { ...item, x, y, z, rotation: rotation ?? item.rotation } : item)), false);
@@ -509,17 +754,51 @@ export default function VisualizationCanvas({
     const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
     if (!p) return;
     const step = event.shiftKey ? 1 : 15;
-    const angle = (Math.atan2(p[1] - item.y, p[0] - item.x) * 180) / Math.PI;
     d.moved = true;
+    const g = d.group;
+    if (g) {
+      // Kilka elementów: obrót wokół środka zaznaczenia (położenie i kierunek każdego).
+      const angle = (Math.atan2(p[1] - g.center[1], p[0] - g.center[0]) * 180) / Math.PI;
+      const delta = Math.round((angle - g.start) / step) * step;
+      const t = (delta * Math.PI) / 180;
+      const c = Math.cos(t);
+      const sn = Math.sin(t);
+      const origins = new Map(g.origins.map((o) => [o.id, o]));
+      onChange(live.current.map((i) => {
+        const o = origins.get(i.id);
+        if (!o) return i;
+        const dx = o.x - g.center[0];
+        const dy = o.y - g.center[1];
+        return {
+          ...i, x: Math.round((g.center[0] + dx * c - dy * sn) * 1000) / 1000, y: Math.round((g.center[1] + dx * sn + dy * c) * 1000) / 1000,
+          rotation: normalizeDegrees(o.rotation + delta),
+        };
+      }), false);
+      return;
+    }
+    const angle = (Math.atan2(p[1] - item.y, p[0] - item.x) * 180) / Math.PI;
     onChange(live.current.map((i) => (i.id === id ? { ...i, rotation: normalizeDegrees(Math.round(angle / step) * step) } : i)), false);
   };
 
-  const onPointerUp = () => {
+  /** Koniec gestu; `cancelled` (przerwany wskaźnik) — zmiany zostają, bez menu i bez zmiany zaznaczenia. */
+  const endDrag = (event: ReactPointerEvent<HTMLCanvasElement>, cancelled: boolean) => {
     const d = drag.current;
     drag.current = null;
     if (!d) return;
     if (d.mode === 'orbit' || d.mode === 'pan') {
-      if (!d.moved) onSelect(null);
+      if (d.moved || cancelled) return;
+      if (d.button === 2) {
+        // Prawy przycisk bez przeciągania — menu (element pod kursorem).
+        const r = ray(event.clientX, event.clientY);
+        const hit = r && !editingShape ? pickItem(r.origin, r.dir, live.current, entryOf, ceiling) : null;
+        onMenu({ x: event.clientX, y: event.clientY }, hit?.id ?? null);
+        return;
+      }
+      if (d.button === 0) onSelect([]);
+      return;
+    }
+    if (d.mode === 'rotate' && !d.moved) {
+      if (d.toggle && !cancelled) toggleUnit(d.id);
       return;
     }
     if (d.mode === 'vertex') {
@@ -580,13 +859,15 @@ export default function VisualizationCanvas({
     return () => el.removeEventListener('wheel', onWheel);
   }, [requestDraw]);
 
-  const hint = editingShape
+  const hint = lockedReason ? lockedReason : picking && pickHint
+    ? pickHint
+    : editingShape
     ? 'Kształt sali: przeciągnij narożnik (złoty) · kliknij punkt na środku ściany — nowy narożnik · Alt + kliknięcie — usuń narożnik. Łuki ścian — w panelu „Sala”.'
     : mode === 'perspective'
-    ? 'Element: przeciągnij — przesuń · Cmd/Ctrl — obróć · Alt — bez przyciągania. Tło: obróć widok, Shift / prawy przycisk — przesuń, kółko — przybliż.'
+    ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, Shift / prawy — przesuń.'
     : mode === 'top'
-      ? 'Element: przeciągnij — przesuń · Cmd/Ctrl — obróć · Alt — bez przyciągania. Tło: przesuń widok, kółko — przybliż.'
-      : 'Element: przeciągnij — przesuń i zmień wysokość · Cmd/Ctrl — obróć. Tło: przesuń widok, kółko — przybliż.';
+      ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: przesuń widok.'
+      : 'Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość · Cmd/Ctrl/Shift + klik — dodaj · prawy przycisk — menu. Tło: przesuń widok.';
 
   return (
     <div ref={wrap} className="relative h-full w-full overflow-hidden rounded-lg bg-[#f4f3ee]">
@@ -596,8 +877,10 @@ export default function VisualizationCanvas({
         className="block touch-none select-none"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerLeave={() => { if (readout.current) readout.current.textContent = ''; }}
+        onPointerUp={(event) => endDrag(event, false)}
+        onPointerCancel={(event) => endDrag(event, true)}
+        onDoubleClick={onDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
         onDragOver={onDragOver}
         onDrop={onDropItem}
@@ -607,23 +890,41 @@ export default function VisualizationCanvas({
       <canvas ref={overlay} style={{ width: size.w, height: size.h }} className="pointer-events-none absolute left-0 top-0" />
       <div className="absolute left-2 top-2 flex overflow-hidden rounded-lg border border-[#1f2330]/15 bg-white/90 text-xs shadow-sm">
         {SCENE_VIEW_MODES.map((m) => (
-          <button key={m.mode} type="button" onClick={() => switchMode(m.mode)}
+          <button key={m.mode} type="button" onClick={() => switchMode(m.mode)} title={m.mode === 'top' ? 'Rzut z góry (2D)' : undefined}
             className={`px-3 py-1.5 ${mode === m.mode ? 'bg-[#1c1f33] text-[#d3bb73]' : 'text-[#1f2330] hover:bg-[#1f2330]/5'}`}>
             {m.label}
           </button>
         ))}
       </div>
-      <div className="absolute right-2 top-2 flex gap-1">
+      <div className="absolute right-2 top-2 flex flex-wrap justify-end gap-1">
         <button type="button" onClick={() => setWalls((w) => !w)} title={walls ? 'Ukryj ściany' : 'Pokaż ściany'}
           className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
           {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
         </button>
+        {([
+          { key: 'axis', label: 'Oś', title: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
+          { key: 'rings', label: 'Przejścia', title: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },
+          { key: 'coverage', label: 'Pokrycie', title: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
+          { key: 'power', label: 'Prąd', title: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
+        ] as const).map(({ key, label: text, title, Icon }) => (
+          <button key={key} type="button" onClick={() => toggleLayer(key)} title={title}
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${layers[key]
+              ? 'border-[#1c1f33] bg-[#1c1f33] text-[#d3bb73]' : 'border-[#1f2330]/15 bg-white/90 text-[#1f2330] hover:bg-white'}`}>
+            <Icon className="h-3.5 w-3.5" />{text}
+          </button>
+        ))}
         <button type="button" onClick={() => fit()} title="Cała sala"
           className="rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-[#1f2330] shadow-sm hover:bg-white">
           <Maximize2 className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="pointer-events-none absolute bottom-2 left-2 max-w-[80%] rounded bg-white/85 px-2 py-1 text-[11px] text-[#1f2330]">{hint}</div>
+      {layers.rings && (
+        <div className={`pointer-events-none absolute right-2 top-12 rounded px-2 py-1 text-[11px] ${conflicts ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#2f9e44]'}`}>
+          {conflicts ? `Za mało przejścia: ${elementsLabel(conflicts)}` : 'Przejścia bez kolizji'}
+        </div>
+      )}
+      <div ref={readout} className="pointer-events-none absolute bottom-9 left-2 rounded bg-white/85 px-2 text-[11px] tabular-nums text-[#1f2330] empty:hidden" />
+      <div className={`pointer-events-none absolute bottom-2 left-2 max-w-[80%] rounded px-2 py-1 text-[11px] ${lockedReason ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#1f2330]'}`}>{hint}</div>
       {failed && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#f4f3ee] p-6 text-center text-sm text-[#1f2330]">{failed}</div>
       )}

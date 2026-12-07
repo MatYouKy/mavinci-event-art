@@ -5,11 +5,16 @@ import SwiftUI
 // Scena wizualizacji w 3D na Macu (SceneKit; jak `VisualizationCanvas` w CRM, który rysuje to samo w WebGL): sala z rzutu
 // obiektu (ściany, ściany przesuwne, podłoga części sal, linie rzutu) albo z wymiarów sali, siatka 1 m, elementy sceny jako
 // bryły (`SceneGeometry.solids`). Cztery widoki tej samej sceny: 3D (perspektywa), Z góry (rzut), Przód (od widowni), Bok.
-// Element: kliknięcie zaznacza, przeciągnięcie przesuwa (co 5 cm, z Option — dowolnie; z przodu i z boku także wysokość),
-// Command + przeciągnięcie obraca (co 15°, z Shift — co 1°). Tło: w 3D przeciągnięcie obraca widok, prawy przycisk albo
+// Element: pierwsze kliknięcie zaznacza (element w grupie — całą najwyższą grupę), przeciągnięcie zaznaczonego przesuwa całe
+// zaznaczenie (co 5 cm, z Option — dowolnie; z przodu i z boku także wysokość), Command + przeciągnięcie zaznaczonego obraca (co 15°,
+// z Shift — co 1°; kilka elementów — wokół środka zaznaczenia). Command / Shift + kliknięcie dodaje albo odejmuje element, dwuklik
+// zaznacza sam element z grupy, prawy przycisk (bez przeciągania) otwiera menu: grupowanie, wyrównanie, rozmieszczanie, powielanie. Przy przesuwaniu element
+// przyciąga się do osi symetrii, a głośnik frontem do linii głośników. Warstwy: oś symetrii, pierścienie przejść wokół
+// stołów (kolizje na czerwono), pokrycie głośników (oś i krawędzie do wysokości uszu). Pod kursorem — położenie w metrach. Tło: w 3D przeciągnięcie obraca widok, prawy przycisk albo
 // Shift — przesuwa; w rzutach przeciągnięcie przesuwa. Gładzik: dwa palce — przesuwanie, szczypanie (albo Option + dwa
-// palce) — przybliżanie; kółko myszy — przybliżanie. Klawisze: Delete — usuń, strzałki — przesuń o 10 cm (z Shift o 1 m),
-// R / Shift+R — obróć o 15°, PageUp / PageDown — wyżej / niżej o 10 cm. Ostatni widok zostaje w ustawieniach.
+// palce) — przybliżanie; kółko myszy — przybliżanie. Klawisze: Delete — usuń (z pytaniem), strzałki — przesuń o 10 cm (z Shift
+// o 1 m), R / Shift+R — obróć o 15°, PageUp / PageDown — wyżej / niżej o 10 cm, ⌘G / ⇧⌘G — grupuj / rozgrupuj, ⌘D — powiel,
+// ⌘A — zaznacz wszystko, Esc — bez zaznaczenia. Ostatni widok zostaje w ustawieniach.
 // Element z palety można upuścić na scenę; dekoracje i inny sprzęt stają na stołach, bufetach i scenie, okna i drzwi
 // przyciągają się do ścian (z Option — bez przyciągania). Kształt sali bez rzutu: narożniki (złote) do przeciągania,
 // kliknięcie środka ściany (biały punkt) dodaje narożnik, Option + kliknięcie narożnika go usuwa.
@@ -20,16 +25,16 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .perspective: return "3D"
-        case .top: return "Z góry"
+        case .top: return "2D"
         case .front: return "Przód"
         case .side: return "Bok"
         }
     }
     var hint: String {
         switch self {
-        case .perspective: return "Element: przeciągnij — przesuń · ⌘ — obróć · ⌥ — bez przyciągania. Tło: obróć widok, ⇧ / prawy przycisk — przesuń."
-        case .top: return "Element: przeciągnij — przesuń · ⌘ — obróć · ⌥ — bez przyciągania. Tło: przesuń widok."
-        case .front, .side: return "Element: przeciągnij — przesuń i zmień wysokość · ⌘ — obróć. Tło: przesuń widok."
+        case .perspective: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, ⇧ / prawy — przesuń."
+        case .top: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: przesuń widok."
+        case .front, .side: return "Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość · ⌘ / ⇧ + klik — dodaj · prawy przycisk — menu. Tło: przesuń widok."
         }
     }
 }
@@ -42,6 +47,19 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
     @Published var walls = true
     /// Edycja kształtu sali bez rzutu (narożniki na widoku).
     @Published var shapeEdit = false
+    /// Warstwy pomocnicze (zapamiętane): oś symetrii, pierścienie przejść, pokrycie głośników.
+    @Published var showAxis: Bool { didSet { UserDefaults.standard.set(showAxis, forKey: "visualizations.layer.axis") } }
+    @Published var showRings: Bool { didSet { UserDefaults.standard.set(showRings, forKey: "visualizations.layer.rings") } }
+    @Published var showCoverage: Bool { didSet { UserDefaults.standard.set(showCoverage, forKey: "visualizations.layer.coverage") } }
+    @Published var showPower: Bool { didSet { UserDefaults.standard.set(showPower, forKey: "visualizations.layer.power") } }
+    /// Wskazanie na widoku (punkt osi, miejsce źródła prądu): następne kliknięcie w podłogę.
+    @Published var pick: ScenePick?
+    /// „Powiel…” z menu pod prawym przyciskiem (arkusz w edytorze).
+    @Published var repeatOpen = false
+    /// Elementy bez wystarczającego przejścia (warstwa „Przejścia”).
+    @Published var conflicts = 0
+    /// Położenie kursora w metrach (osobny obiekt — zmienia się przy każdym ruchu myszy).
+    let readout = VisualizationReadout()
     weak var coordinator: VisualizationSceneCoordinator?
     /// Punkt, na który patrzy kamera (układ rzutu, metry).
     var target = SIMD3<Double>(0, 0, 0)
@@ -52,6 +70,11 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
 
     init() {
         mode = SceneViewMode(rawValue: UserDefaults.standard.string(forKey: Self.modeKey) ?? "") ?? .perspective
+        let defaults = UserDefaults.standard
+        showAxis = defaults.object(forKey: "visualizations.layer.axis") as? Bool ?? true
+        showRings = defaults.bool(forKey: "visualizations.layer.rings")
+        showCoverage = defaults.bool(forKey: "visualizations.layer.coverage")
+        showPower = defaults.object(forKey: "visualizations.layer.power") as? Bool ?? true
     }
 
     /// Środek widoku w układzie rzutu — tam pojawia się nowy element.
@@ -68,6 +91,24 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
     var hint: String {
         shapeEdit ? "Kształt sali: przeciągnij narożnik (złoty) · kliknij biały punkt na ścianie — nowy narożnik · ⌥ + klik — usuń narożnik. Łuki — w panelu „Sala”."
             : mode.hint
+    }
+}
+
+@MainActor final class VisualizationReadout: ObservableObject {
+    @Published var text = ""
+}
+
+private struct ReadoutLabel: View {
+    @ObservedObject var readout: VisualizationReadout
+    var body: some View {
+        if !readout.text.isEmpty {
+            Text(readout.text)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.19))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -88,6 +129,7 @@ struct VisualizationCanvasView: View {
                     return true
                 }
         }
+            // Przyciski na jasnym tle sceny — zawsze w jasnym wyglądzie (w ciemnym motywie napisy byłyby białe na białym).
             .overlay(alignment: .topLeading) {
                 Picker("Widok", selection: Binding(get: { controller.mode }, set: { controller.setMode($0) })) {
                     ForEach(SceneViewMode.allCases) { Text($0.label).tag($0) }
@@ -95,28 +137,77 @@ struct VisualizationCanvasView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                .help("3D — perspektywa · 2D — rzut z góry · Przód — od widowni · Bok — z lewej strony sceny")
+                .padding(4)
+                .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                .environment(\.colorScheme, .light)
                 .padding(8)
             }
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 6) {
-                    Toggle(isOn: $controller.walls) { Label("Ściany", systemImage: controller.walls ? "eye" : "eye.slash") }
-                        .toggleStyle(.button)
-                    Button { controller.fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                        .help("Cała sala")
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Toggle(isOn: $controller.walls) { Label("Ściany", systemImage: controller.walls ? "eye" : "eye.slash") }
+                        Toggle(isOn: $controller.showAxis) { Label("Oś", systemImage: "scope") }
+                            .help("Oś symetrii — elementy przyciągają się do niej")
+                        Toggle(isOn: $controller.showRings) { Label("Przejścia", systemImage: "circle.dashed") }
+                            .help("Pierścienie przejść wokół stołów (przejście \(String(format: "%g", store.passage).replacingOccurrences(of: ".", with: ",")) m) — kolizje na czerwono")
+                        Toggle(isOn: $controller.showCoverage) { Label("Pokrycie", systemImage: "dot.radiowaves.right") }
+                            .help("Oś i krawędzie pokrycia głośników do wysokości uszu widowni")
+                        Toggle(isOn: $controller.showPower) { Label("Prąd", systemImage: "powerplug") }
+                            .help("Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła")
+                        Button { controller.fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                            .help("Cała sala")
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .padding(4)
+                    .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                    if controller.showRings {
+                        Text(conflictsText)
+                            .font(.caption2)
+                            .foregroundStyle(controller.conflicts == 0 ? Color(red: 0.18, green: 0.62, blue: 0.27) : Color.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(controller.conflicts == 0 ? Color.white.opacity(0.85) : Color(red: 0.88, green: 0.19, blue: 0.19),
+                                        in: RoundedRectangle(cornerRadius: 4))
+                            .allowsHitTesting(false)
+                    }
                 }
-                .controlSize(.small)
+                .environment(\.colorScheme, .light)
                 .padding(8)
             }
             .overlay(alignment: .bottomLeading) {
-                Text(controller.hint)
-                    .font(.caption2)
-                    .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.19))
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                    .padding(8)
-                    .allowsHitTesting(false)
+                VStack(alignment: .leading, spacing: 4) {
+                    ReadoutLabel(readout: controller.readout)
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.19))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
+                        .allowsHitTesting(false)
+                }
+                .padding(8)
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+extension VisualizationCanvasView {
+    var conflictsText: String {
+        let n = controller.conflicts
+        if n == 0 { return "Przejścia bez kolizji" }
+        return "Za mało przejścia: " + SceneGroups.elementsLabel(n)
+    }
+
+    var hint: String {
+        switch controller.pick {
+        case .axis?: return "Kliknij na podłodze punkt osi symetrii (kierunek osi — w panelu „Sala”). Esc — anuluj."
+        case .place?: return "Kliknij na podłodze miejsce tego źródła prądu (zapis w lokalizacji). Esc — anuluj."
+        case .add(let voltage, let rating)?:
+            let what = voltage == 230 ? "gniazda 230 V" : "przyłącza 400 V \(rating) A"
+            return "Kliknij na podłodze miejsce nowego " + what + " (zapis w karcie sali lokalizacji). Esc — anuluj."
+        case nil: break
+        }
+        return controller.hint
     }
 }
 
@@ -155,6 +246,15 @@ final class VisualizationSCNView: SCNView {
         handler?.sync()
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+    override func mouseMoved(with event: NSEvent) { handler?.hover(event) }
+    override func mouseExited(with event: NSEvent) { handler?.hoverEnded() }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         handler?.pointerDown(event, secondary: false)
@@ -188,12 +288,24 @@ final class VisualizationSCNView: SCNView {
         let lockZ: Bool
         let stack: Bool
         let wall: Bool
+        /// Pozostałe zaznaczone elementy przesuwane razem (położenie wyjściowe, blokada wysokości).
+        let others: [(id: String, origin: SIMD3<Double>, lockZ: Bool)]
+    }
+
+    /// Obrót: jeden element — kierunek na kursor; kilka — wokół środka zaznaczenia o kąt od kierunku startowego.
+    private struct RotateDrag {
+        let id: String
+        /// ⌘ + kliknięcie bez obracania odejmuje element od zaznaczenia.
+        let toggle: Bool
+        let center: CGPoint?
+        let start: Double
+        let origins: [(id: String, x: Double, y: Double, rotation: Double)]
     }
 
     private enum Drag {
-        case camera(orbit: Bool, last: CGPoint, moved: Bool)
+        case camera(orbit: Bool, last: CGPoint, moved: Bool, secondary: Bool)
         case move(MoveDrag, moved: Bool)
-        case rotate(id: String, moved: Bool)
+        case rotate(RotateDrag, moved: Bool)
         case vertex(index: Int, moved: Bool)
     }
 
@@ -203,6 +315,18 @@ final class VisualizationSCNView: SCNView {
         let selected: Bool
         let number: Int?
         let ceiling: Double
+    }
+
+    private struct OverlayKey: Equatable {
+        let items: [SceneItem]
+        let axis: SceneAxis?
+        let passage: Double
+        let walls: [Double]
+        let layers: [Bool]
+        let bounds: CGRect?
+        let power: [VisualizationPowerPoint]
+        /// Zaznaczony stół, bufet albo blok krzeseł — jego pierścień także bez warstwy „Przejścia”.
+        let ringOf: String?
     }
 
     private struct VenueKey: Equatable {
@@ -223,6 +347,9 @@ final class VisualizationSCNView: SCNView {
     private let wallsRoot = SCNNode()
     private let handlesRoot = SCNNode()
     private var handlesRoom: SceneRoom?
+    /// Warstwy pomocnicze (oś, przejścia, pokrycie) — przebudowywane, gdy zmieni się ich klucz.
+    private let overlayRoot = SCNNode()
+    private var overlayKey: OverlayKey?
     private var itemNodes: [String: (key: ItemKey, node: SCNNode)] = [:]
     private var venueKey: VenueKey?
     private var bounds: CGRect?
@@ -273,6 +400,7 @@ final class VisualizationSCNView: SCNView {
         scene.rootNode.addChildNode(venueRoot)
         scene.rootNode.addChildNode(itemsRoot)
         scene.rootNode.addChildNode(handlesRoot)
+        scene.rootNode.addChildNode(overlayRoot)
         sync()
     }
 
@@ -303,6 +431,7 @@ final class VisualizationSCNView: SCNView {
         wallsRoot.isHidden = !controller.walls
         syncItems()
         syncHandles()
+        syncOverlay()
         let boundsKey = bounds.map { "\($0.minX),\($0.minY),\($0.maxX),\($0.maxY)" } ?? ""
         if fittedKey != boundsKey, store.payload != nil, let size = view?.bounds.size, size.width > 200 {
             let first = fittedKey == nil
@@ -323,7 +452,7 @@ final class VisualizationSCNView: SCNView {
             seen.insert(item.id)
             var tableNumber: Int?
             if item.kind == .table_round || item.kind == .table_rect { number += 1; tableNumber = number }
-            let key = ItemKey(item: item, size: entry(item)?.size, selected: item.id == store.selectedID && !controller.shapeEdit, number: tableNumber,
+            let key = ItemKey(item: item, size: entry(item)?.size, selected: store.selection.contains(item.id) && !controller.shapeEdit, number: tableNumber,
                               ceiling: item.kind == .column ? store.ceiling : 0)
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
@@ -394,6 +523,123 @@ final class VisualizationSCNView: SCNView {
         node.scale = SCNVector3(x: scale, y: scale, z: scale)
         node.eulerAngles = SCNVector3(x: -.pi / 2, y: 0, z: 0)
         return node
+    }
+
+    // MARK: Warstwy pomocnicze
+
+    /// Linie w przestrzeni (pary punktów w układzie rzutu) jednym węzłem, w stałym kolorze, rysowane na końcu.
+    private func overlayLines(_ points: [LayoutPoint3], color: NSColor, opacity: Double) -> SCNNode? {
+        guard points.count >= 2 else { return nil }
+        let vertices = points.map { Self.scn($0.x, $0.y, $0.z) }
+        let indices = (0..<Int32(vertices.count - vertices.count % 2)).map { $0 }
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices)], elements: [SCNGeometryElement(indices: indices, primitiveType: .line)])
+        let m = SCNMaterial()
+        m.diffuse.contents = color
+        m.lightingModel = .constant
+        m.transparency = CGFloat(opacity)
+        m.writesToDepthBuffer = false
+        geometry.materials = [m]
+        let node = SCNNode(geometry: geometry)
+        node.renderingOrder = 30
+        node.categoryBitMask = Self.venueMask
+        return node
+    }
+
+    /// Zaznaczony element z pierścieniem przejścia (bez warstwy „Przejścia” — tylko jego pierścień).
+    private var selectedRing: String? {
+        guard !controller.showRings, let id = store.selectedID,
+              let item = store.items.first(where: { $0.id == id }), SceneLayout.ringKinds.contains(item.kind) else { return nil }
+        return id
+    }
+
+    private func syncOverlay() {
+        let key = OverlayKey(items: store.items, axis: controller.showAxis ? store.axis.axis : nil, passage: store.passage, walls: store.wallSegments,
+                             layers: [controller.showAxis, controller.showRings, controller.showCoverage, controller.showPower], bounds: bounds,
+                             power: controller.showPower ? store.power?.points ?? [] : [], ringOf: selectedRing)
+        guard key != overlayKey else { return }
+        overlayKey = key
+        overlayRoot.childNodes.forEach { $0.removeFromParentNode() }
+        var area = CGRect(x: -10, y: -10, width: 20, height: 20)
+        if let bounds {
+            area = bounds
+        } else if let x0 = store.items.map(\.x).min(), let x1 = store.items.map(\.x).max(),
+                  let y0 = store.items.map(\.y).min(), let y1 = store.items.map(\.y).max() {
+            area = CGRect(x: x0 - 5, y: y0 - 5, width: x1 - x0 + 10, height: y1 - y0 + 10)
+        }
+        if let axis = key.axis, let segment = SceneLayout.axisSegment(axis, bounds: area),
+           let node = overlayLines([LayoutPoint3(Double(segment.0.x), Double(segment.0.y), 0.02), LayoutPoint3(Double(segment.1.x), Double(segment.1.y), 0.02)],
+                                   color: NSColor(red: 0.84, green: 0.20, blue: 0.42, alpha: 1), opacity: 0.85) {
+            overlayRoot.addChildNode(node)
+        }
+        var found = 0
+        if controller.showRings || key.ringOf != nil {
+            let result = SceneLayout.clearance(store.items, entry: entry, passage: store.passage, walls: store.wallSegments)
+            if controller.showRings { found = result.conflicts }
+            for conflict in [false, true] {
+                var points: [LayoutPoint3] = []
+                for ring in result.rings where ring.conflict == conflict && (key.ringOf == nil || ring.id == key.ringOf) {
+                    for (k, p) in ring.points.enumerated() {
+                        let q = ring.points[(k + 1) % ring.points.count]
+                        points.append(LayoutPoint3(Double(p.x), Double(p.y), 0.015))
+                        points.append(LayoutPoint3(Double(q.x), Double(q.y), 0.015))
+                    }
+                }
+                let color = conflict ? NSColor(red: 0.88, green: 0.19, blue: 0.19, alpha: 1) : NSColor(red: 0.18, green: 0.62, blue: 0.27, alpha: 1)
+                if let node = overlayLines(points, color: color, opacity: 0.9) { overlayRoot.addChildNode(node) }
+            }
+        }
+        if controller.showCoverage {
+            let standing = SceneLayout.standingAreas(store.items)
+            let reach = min(80, max(20, hypot(Double(area.width), Double(area.height))))
+            var aim: [LayoutPoint3] = [], edges: [LayoutPoint3] = [], marks: [LayoutPoint3] = []
+            for item in store.items {
+                guard let cover = SceneLayout.coverage(item, entry(item), standing: standing, maxLength: reach) else { continue }
+                for ray in cover.rays {
+                    if ray.aim { aim += [ray.from, ray.to] } else { edges += [ray.from, ray.to] }
+                    if ray.aim && ray.hit {
+                        let p: LayoutPoint3 = ray.to
+                        let dx = LayoutPoint3(0.25, 0, 0), dy = LayoutPoint3(0, 0.25, 0)
+                        marks.append(p - dx); marks.append(p + dx)
+                        marks.append(p - dy); marks.append(p + dy)
+                    }
+                }
+                if let footprint = cover.footprint {
+                    for (k, p) in footprint.enumerated() { marks += [p, footprint[(k + 1) % footprint.count]] }
+                }
+            }
+            let orange = NSColor(red: 0.91, green: 0.35, blue: 0.05, alpha: 1)
+            if let node = overlayLines(aim, color: orange, opacity: 0.95) { overlayRoot.addChildNode(node) }
+            if let node = overlayLines(edges, color: orange, opacity: 0.45) { overlayRoot.addChildNode(node) }
+            if let node = overlayLines(marks, color: NSColor(red: 0.79, green: 0.16, blue: 0.16, alpha: 1), opacity: 0.9) { overlayRoot.addChildNode(node) }
+        }
+        // Źródła prądu: słupki (230 V — niebieskie walce, 400 V — czerwone prostopadłościany), podpis i linie od sprzętu.
+        if controller.showPower {
+            let blue = NSColor(red: 0.11, green: 0.49, blue: 0.84, alpha: 1), red = NSColor(red: 0.88, green: 0.19, blue: 0.19, alpha: 1)
+            for point in key.power {
+                guard let at = point.at else { continue }
+                let geometry: SCNGeometry = point.voltage == 230 ? SCNCylinder(radius: 0.15, height: 0.6) : SCNBox(width: 0.3, height: 0.6, length: 0.3, chamferRadius: 0.02)
+                geometry.materials = [material(point.voltage == 230 ? blue : red)]
+                let node = SCNNode(geometry: geometry)
+                node.position = Self.scn(at.x, at.y, 0.3)
+                node.categoryBitMask = Self.venueMask
+                overlayRoot.addChildNode(node)
+                let label = textNode(point.voltage == 230 ? "230 V" : point.label.components(separatedBy: " · ").first ?? "400 V",
+                                     color: point.voltage == 230 ? blue : red, height: 0.28)
+                label.position = Self.scn(at.x, at.y + 0.45, 0.62)
+                label.categoryBitMask = Self.venueMask
+                overlayRoot.addChildNode(label)
+            }
+            var links: [LayoutPoint3] = []
+            for (from, to) in store.powerLoad.links {
+                links.append(LayoutPoint3(Double(from.x), Double(from.y), 0.03))
+                links.append(LayoutPoint3(Double(to.x), Double(to.y), 0.03))
+            }
+            if let node = overlayLines(links, color: NSColor(red: 0.96, green: 0.62, blue: 0.0, alpha: 1), opacity: 0.8) { overlayRoot.addChildNode(node) }
+        }
+        // Zmiana stanu poza aktualizacją widoku SwiftUI.
+        if found != controller.conflicts {
+            DispatchQueue.main.async { [weak self] in self?.controller.conflicts = found }
+        }
     }
 
     // MARK: Uchwyty kształtu sali
@@ -698,6 +944,12 @@ final class VisualizationSCNView: SCNView {
     func pointerDown(_ event: NSEvent, secondary: Bool) {
         guard let view else { return }
         let p = view.convert(event.locationInWindow, from: nil)
+        if let pick = controller.pick, !secondary {
+            if let at = floorPoint(p) { store.handlePick(pick, at: at) }
+            controller.pick = nil
+            drag = nil
+            return
+        }
         if let room = shapeRoom {
             // Edycja kształtu: narożnik (przeciąganie, Option — usuń) albo środek ściany (nowy narożnik); reszta — widok.
             if !secondary, let handle = hitHandle(p) {
@@ -724,34 +976,78 @@ final class VisualizationSCNView: SCNView {
                 drag = .vertex(index: handle.index + 1, moved: true)
                 return
             }
-            drag = .camera(orbit: controller.mode == .perspective && !secondary && !event.modifierFlags.contains(.shift), last: p, moved: true)
+            drag = .camera(orbit: controller.mode == .perspective && !secondary && !event.modifierFlags.contains(.shift), last: p, moved: true,
+                           secondary: secondary)
             return
         }
         if !secondary, let hit = hitItem(p), let item = store.items.first(where: { $0.id == hit.id }) {
-            store.selectedID = item.id
-            guard store.canEdit else { drag = nil; return }
-            if event.modifierFlags.contains(.command) {
-                drag = .rotate(id: item.id, moved: false)
-                return
-            }
-            let mode = controller.mode
-            let horizontal = mode == .perspective || mode == .top
-            let a = sideAngle(mode) * .pi / 180
-            let resting = abs(item.z - SceneGeometry.surfaceTop(item.x, item.y, items: store.items, except: item.id)) < 0.01
-            drag = .move(MoveDrag(id: item.id, point: hit.point, normal: horizontal ? SIMD3(0, 0, 1) : SIMD3(cos(a), sin(a), 0), start: hit.point,
-                                  origin: SIMD3(item.x, item.y, item.z), lockZ: horizontal || SceneKind.lockedHeight.contains(item.kind),
-                                  stack: horizontal && item.kind.stackable && resting, wall: horizontal && item.kind.onWall), moved: false)
+            itemDown(event, item: item, hit: hit.point, at: p)
             return
         }
         let orbit = controller.mode == .perspective && !secondary && !event.modifierFlags.contains(.shift)
-        drag = .camera(orbit: orbit, last: p, moved: false)
+        drag = .camera(orbit: orbit, last: p, moved: false, secondary: secondary)
+    }
+
+    /// Kliknięcie elementu: zaznacza całą najwyższą grupę (pierwsze kliknięcie tylko zaznacza — bez przypadkowych przesunięć),
+    /// ⌘ / ⇧ — dodaje albo odejmuje, dwuklik — sam element; przeciągnięcie zaznaczonego przesuwa całe zaznaczenie, ⌘ — obraca.
+    private func itemDown(_ event: NSEvent, item: SceneItem, hit: SIMD3<Double>, at p: CGPoint) {
+        let command = event.modifierFlags.contains(.command)
+        let shift = event.modifierFlags.contains(.shift)
+        let chosen = store.selection
+        if event.clickCount == 2 && !command && !shift {
+            store.selection = [item.id]
+            drag = nil
+            return
+        }
+        if command || shift {
+            if command && chosen.contains(item.id) && store.canEdit {
+                drag = .rotate(rotation(of: item, at: p), moved: false)
+                return
+            }
+            store.toggleUnit(item.id)
+            drag = nil
+            return
+        }
+        guard chosen.contains(item.id), store.canEdit else {
+            store.selectUnit(of: item.id)
+            drag = nil
+            return
+        }
+        let mode = controller.mode
+        let horizontal = mode == .perspective || mode == .top
+        let a = sideAngle(mode) * .pi / 180
+        var others: [(id: String, origin: SIMD3<Double>, lockZ: Bool)] = []
+        for other in store.items where other.id != item.id && chosen.contains(other.id) {
+            others.append((id: other.id, origin: SIMD3(other.x, other.y, other.z), lockZ: horizontal || SceneKind.lockedHeight.contains(other.kind)))
+        }
+        let alone = others.isEmpty
+        let resting = abs(item.z - SceneGeometry.surfaceTop(item.x, item.y, items: store.items, except: item.id)) < 0.01
+        let normal: SIMD3<Double> = horizontal ? SIMD3(0, 0, 1) : SIMD3(cos(a), sin(a), 0)
+        drag = .move(MoveDrag(id: item.id, point: hit, normal: normal, start: hit, origin: SIMD3(item.x, item.y, item.z),
+                              lockZ: horizontal || SceneKind.lockedHeight.contains(item.kind),
+                              stack: alone && horizontal && item.kind.stackable && resting, wall: alone && horizontal && item.kind.onWall,
+                              others: others), moved: false)
+    }
+
+    /// Obrót zaznaczenia: jeden element albo kilka wokół środka (kąt startowy od środka do kursora).
+    private func rotation(of item: SceneItem, at p: CGPoint) -> RotateDrag {
+        let chosen = store.items.filter { store.selection.contains($0.id) }
+        guard chosen.count > 1, let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)),
+              let x0 = chosen.map(\.x).min(), let x1 = chosen.map(\.x).max(), let y0 = chosen.map(\.y).min(), let y1 = chosen.map(\.y).max() else {
+            return RotateDrag(id: item.id, toggle: true, center: nil, start: 0, origins: [])
+        }
+        let center = CGPoint(x: (x0 + x1) / 2, y: (y0 + y1) / 2)
+        let start = atan2(at.y - Double(center.y), at.x - Double(center.x)) * 180 / .pi
+        var origins: [(id: String, x: Double, y: Double, rotation: Double)] = []
+        for other in chosen { origins.append((id: other.id, x: other.x, y: other.y, rotation: other.rotation)) }
+        return RotateDrag(id: item.id, toggle: true, center: center, start: start, origins: origins)
     }
 
     func pointerDragged(_ event: NSEvent) {
         guard let view, let current = drag else { return }
         let p = view.convert(event.locationInWindow, from: nil)
         switch current {
-        case .camera(let orbit, let last, let moved):
+        case .camera(let orbit, let last, let moved, let secondary):
             let dx = Double(p.x - last.x), dy = Double(p.y - last.y)
             if orbit {
                 controller.azimuth -= dx * 0.4
@@ -759,7 +1055,7 @@ final class VisualizationSCNView: SCNView {
             } else {
                 pan(dx: dx, dy: dy)
             }
-            drag = .camera(orbit: orbit, last: p, moved: moved || abs(dx) + abs(dy) > 0)
+            drag = .camera(orbit: orbit, last: p, moved: moved || abs(dx) + abs(dy) > 0, secondary: secondary)
             applyCamera()
         case .move(let m, _):
             guard let at = onPlane(p, point: m.point, normal: m.normal) else { return }
@@ -771,8 +1067,26 @@ final class VisualizationSCNView: SCNView {
             var z = m.lockZ ? m.origin.z : min(50, max(-5, snap(m.origin.z + at.z - m.start.z)))
             var rotation: Double?
             if m.stack { z = SceneGeometry.surfaceTop(x, y, items: store.items, except: m.id) }
+            if !m.others.isEmpty {
+                moveTogether(m, x: x, y: y, z: z)
+                drag = .move(m, moved: true)
+                return
+            }
             if m.wall, !free, let stuck = SceneGeometry.snapToWall(x, y, walls: store.wallSegments) {
                 x = stuck.x; y = stuck.y; rotation = stuck.rotation
+            } else if !m.wall, !free, m.lockZ, controller.mode == .perspective || controller.mode == .top,
+                      let moving = store.items.first(where: { $0.id == m.id }) {
+                // Głośnik frontem do linii głośników, a każdy element — do osi symetrii (z bliska).
+                var snapped = false
+                if moving.kind == .speaker {
+                    let depth = entry(moving)?.size?.d ?? 0.5, t = moving.rotation * .pi / 180
+                    if let onLine = SceneLayout.snapToSpeakerLine(x, y, items: store.items, front: (cos(t) * depth / 2, sin(t) * depth / 2)) {
+                        x = Double(onLine.x); y = Double(onLine.y); snapped = true
+                    }
+                }
+                if !snapped, moving.kind != .speaker_line, let onAxis = SceneLayout.snapToAxis(x, y, store.axis.axis) {
+                    x = Double(onAxis.x); y = Double(onAxis.y)
+                }
             }
             store.drag(store.items.map { item in
                 guard item.id == m.id else { return item }
@@ -791,28 +1105,113 @@ final class VisualizationSCNView: SCNView {
             pts[index] = CGPoint(x: ((at.x / step).rounded() * step * 1000).rounded() / 1000, y: ((at.y / step).rounded() * step * 1000).rounded() / 1000)
             store.setRoomShape(room.with(outline: pts, arcs: editable.arcs), commit: false)
             drag = .vertex(index: index, moved: true)
-        case .rotate(let id, _):
-            guard let item = store.items.first(where: { $0.id == id }), let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
+        case .rotate(let r, _):
+            guard let item = store.items.first(where: { $0.id == r.id }), let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
             let step = event.modifierFlags.contains(.shift) ? 1.0 : 15.0
-            let angle = atan2(at.y - item.y, at.x - item.x) * 180 / .pi
-            store.drag(store.items.map { candidate in
-                guard candidate.id == id else { return candidate }
-                var next = candidate
-                next.rotation = SceneGeometry.normalize((angle / step).rounded() * step)
-                return next
-            }, finished: false)
-            drag = .rotate(id: id, moved: true)
+            if let center = r.center {
+                rotateTogether(r, center: center, at: at, step: step)
+            } else {
+                let angle = atan2(at.y - item.y, at.x - item.x) * 180 / .pi
+                store.drag(store.items.map { candidate in
+                    guard candidate.id == r.id else { return candidate }
+                    var next = candidate
+                    next.rotation = SceneGeometry.normalize((angle / step).rounded() * step)
+                    return next
+                }, finished: false)
+            }
+            drag = .rotate(r, moved: true)
         }
+    }
+
+    /// Kilka elementów: przesunięcie razem (co 5 cm, bez przyciągania pojedynczych elementów).
+    private func moveTogether(_ m: MoveDrag, x: Double, y: Double, z: Double) {
+        let dx = x - m.origin.x
+        let dy = y - m.origin.y
+        let dz = z - m.origin.z
+        var moved: [String: (origin: SIMD3<Double>, lockZ: Bool)] = [:]
+        for other in m.others { moved[other.id] = (origin: other.origin, lockZ: other.lockZ) }
+        store.drag(store.items.map { item in
+            var next = item
+            if item.id == m.id {
+                next.x = x; next.y = y; next.z = z
+                return next
+            }
+            guard let o = moved[item.id] else { return item }
+            next.x = ((o.origin.x + dx) * 1000).rounded() / 1000
+            next.y = ((o.origin.y + dy) * 1000).rounded() / 1000
+            if !o.lockZ { next.z = min(50, max(-5, ((o.origin.z + dz) * 1000).rounded() / 1000)) }
+            return next
+        }, finished: false)
+    }
+
+    /// Kilka elementów: obrót wokół środka zaznaczenia (położenie i kierunek każdego).
+    private func rotateTogether(_ r: RotateDrag, center: CGPoint, at: SIMD3<Double>, step: Double) {
+        let cx = Double(center.x)
+        let cy = Double(center.y)
+        let angle = atan2(at.y - cy, at.x - cx) * 180 / .pi
+        let delta = ((angle - r.start) / step).rounded() * step
+        let t = delta * .pi / 180
+        let c = cos(t), s = sin(t)
+        var origins: [String: (x: Double, y: Double, rotation: Double)] = [:]
+        for o in r.origins { origins[o.id] = (x: o.x, y: o.y, rotation: o.rotation) }
+        store.drag(store.items.map { item in
+            guard let o = origins[item.id] else { return item }
+            let dx = o.x - cx
+            let dy = o.y - cy
+            var next = item
+            next.x = ((cx + dx * c - dy * s) * 1000).rounded() / 1000
+            next.y = ((cy + dx * s + dy * c) * 1000).rounded() / 1000
+            next.rotation = SceneGeometry.normalize(o.rotation + delta)
+            return next
+        }, finished: false)
+    }
+
+    /// Położenie kursora w metrach (rzut: X, Y i odległość od osi; przód i bok: w poprzek i wysokość).
+    func hover(_ event: NSEvent) {
+        guard let view else { return }
+        let p = view.convert(event.locationInWindow, from: nil)
+        let axis = store.axis.axis
+        func m(_ v: Double) -> String { String(format: "%.2f", v).replacingOccurrences(of: ".", with: ",") }
+        var text = ""
+        if controller.mode == .front || controller.mode == .side {
+            let a = sideAngle(controller.mode) * .pi / 180
+            if let at = onPlane(p, point: controller.target, normal: SIMD3(cos(a), sin(a), 0)) {
+                let c = SceneLayout.coords(axis, at.x, at.y)
+                let side = c.across >= 0 ? "w lewo" : "w prawo"
+                if controller.mode == .front {
+                    text = "od osi \(m(abs(c.across))) m \(side) · wysokość \(m(at.z)) m"
+                } else {
+                    text = "od sceny \(m(c.along)) m · wysokość \(m(at.z)) m"
+                }
+            }
+        } else if let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) {
+            let c = SceneLayout.coords(axis, at.x, at.y)
+            let side = c.across >= 0 ? "w lewo" : "w prawo"
+            text = "X \(m(at.x)) · Y \(m(at.y)) m · od osi \(m(abs(c.across))) m \(side), od sceny \(m(c.along)) m"
+        }
+        if controller.readout.text != text { controller.readout.text = text }
+    }
+
+    func hoverEnded() {
+        if !controller.readout.text.isEmpty { controller.readout.text = "" }
     }
 
     func pointerUp(_ event: NSEvent) {
         guard let current = drag else { return }
         drag = nil
         switch current {
-        case .camera(_, _, let moved):
-            if !moved { store.selectedID = nil }
-        case .move(_, let moved), .rotate(_, let moved):
+        case .camera(_, _, let moved, let secondary):
+            if moved { break }
+            // Prawy przycisk bez przeciągania — menu; lewy w tło — bez zaznaczenia.
+            if secondary { showMenu(event) } else { store.selection = [] }
+        case .move(_, let moved):
             if moved { store.drag(store.items, finished: true) }
+        case .rotate(let r, let moved):
+            if moved {
+                store.drag(store.items, finished: true)
+            } else if r.toggle {
+                store.toggleUnit(r.id)
+            }
         case .vertex(_, let moved):
             if moved, let room = store.room { store.setRoomShape(room, commit: true) }
         }
@@ -874,23 +1273,133 @@ final class VisualizationSCNView: SCNView {
     // MARK: Klawisze
 
     func key(_ event: NSEvent) -> Bool {
-        // Przy edycji kształtu sali klawisze nie ruszają (niewidocznie) zaznaczonego elementu.
-        guard let id = store.selectedID, store.canEdit, shapeRoom == nil else { return false }
+        if event.keyCode == 53 {
+            if controller.pick != nil { controller.pick = nil; return true }
+            if !store.selection.isEmpty { store.selection = []; return true }
+            return false
+        }
         let shift = event.modifierFlags.contains(.shift)
+        let command = event.modifierFlags.contains(.command)
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if command && chars == "a" && shapeRoom == nil {
+            store.selectAll()
+            return true
+        }
+        // Przy edycji kształtu sali klawisze nie ruszają (niewidocznie) zaznaczonych elementów.
+        guard store.canEdit, shapeRoom == nil, !store.selection.isEmpty else { return false }
+        if command {
+            switch chars {
+            case "g":
+                if shift { store.ungroup() } else { store.group() }
+                return true
+            case "d":
+                store.duplicateSelection()
+                return true
+            default:
+                return false
+            }
+        }
         switch event.keyCode {
         case 51, 117:
-            store.remove(id)
+            store.askRemoval()
         case 116, 121:
-            store.raise(id, by: event.keyCode == 116 ? 0.1 : -0.1)
+            store.raiseSelection(by: event.keyCode == 116 ? 0.1 : -0.1)
         case 123, 124, 125, 126:
             let step = shift ? 1.0 : 0.1
-            let dx = event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0
-            let dy = event.keyCode == 126 ? step : event.keyCode == 125 ? -step : 0
-            store.update(id) { $0.x = (($0.x + dx) * 1000).rounded() / 1000; $0.y = (($0.y + dy) * 1000).rounded() / 1000 }
+            var dx = 0.0, dy = 0.0
+            if event.keyCode == 123 { dx = -step } else if event.keyCode == 124 { dx = step }
+            if event.keyCode == 126 { dy = step } else if event.keyCode == 125 { dy = -step }
+            store.updateSelection { item in
+                item.x = ((item.x + dx) * 1000).rounded() / 1000
+                item.y = ((item.y + dy) * 1000).rounded() / 1000
+            }
         default:
-            guard let chars = event.charactersIgnoringModifiers?.lowercased(), chars == "r" else { return false }
-            store.update(id) { $0.rotation = SceneGeometry.normalize($0.rotation + (shift ? -15 : 15)) }
+            guard chars == "r" else { return false }
+            store.rotateSelection(by: shift ? -15 : 15)
         }
         return true
     }
+
+    // MARK: Menu pod prawym przyciskiem
+
+    /// Menu: element spoza zaznaczenia zaznacza się (cała grupa); grupowanie, wyrównanie (patrząc ze sceny), rozmieszczanie
+    /// w równych odstępach, oś, powielanie, obrót, usuwanie.
+    private func showMenu(_ event: NSEvent) {
+        guard let view else { return }
+        let p = view.convert(event.locationInWindow, from: nil)
+        if shapeRoom == nil, let hit = hitItem(p), !store.selection.contains(hit.id) { store.selectUnit(of: hit.id) }
+        let store = self.store
+        let controller = self.controller
+        let edit = store.canEdit && shapeRoom == nil
+        let menu = NSMenu(title: "Scena")
+        menu.autoenablesItems = false
+        if store.selection.isEmpty {
+            menu.addItem(menuItem("Zaznacz wszystko", key: "a", enabled: !store.items.isEmpty) { store.selectAll() })
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+            return
+        }
+        let units = store.units
+        let many = units.count >= 2
+        let title = NSMenuItem(title: store.selectionTitle, action: nil, keyEquivalent: "")
+        title.isEnabled = false
+        menu.addItem(title)
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Grupuj", key: "g", enabled: edit && many) { store.group() })
+        menu.addItem(menuItem("Rozgrupuj", key: "g", shift: true, enabled: edit && units.contains { $0.group }) { store.ungroup() })
+        if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }), !SceneGroups.path(item).isEmpty {
+            menu.addItem(menuItem("Zaznacz całą grupę", enabled: true) { store.selectUnit(of: id) })
+        }
+        menu.addItem(.separator())
+        let align = NSMenu(title: "Wyrównaj")
+        align.autoenablesItems = false
+        for mode in SceneGroups.AlignMode.allCases {
+            align.addItem(menuItem(mode.label, enabled: edit && many) { store.align(mode) })
+        }
+        let alignItem = NSMenuItem(title: "Wyrównaj (patrząc ze sceny)", action: nil, keyEquivalent: "")
+        alignItem.submenu = align
+        menu.addItem(alignItem)
+        let spread = NSMenu(title: "Rozmieść")
+        spread.autoenablesItems = false
+        spread.addItem(menuItem("W poprzek", enabled: edit && units.count >= 3) { store.distribute(across: true) })
+        spread.addItem(menuItem("W głąb (od sceny)", enabled: edit && units.count >= 3) { store.distribute(across: false) })
+        let spreadItem = NSMenuItem(title: "Rozmieść w równych odstępach", action: nil, keyEquivalent: "")
+        spreadItem.submenu = spread
+        menu.addItem(spreadItem)
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Wyśrodkuj na osi", enabled: edit) { store.centerSelection() })
+        menu.addItem(menuItem("Powiel symetrycznie", enabled: edit) { store.mirrorSelection() })
+        menu.addItem(menuItem("Powiel…", enabled: edit) { controller.repeatOpen = true })
+        menu.addItem(menuItem("Powiel obok", key: "d", enabled: edit) { store.duplicateSelection() })
+        menu.addItem(menuItem("Obróć o 90°", enabled: edit) { store.rotateSelection(by: 90) })
+        if store.blocks != nil {
+            menu.addItem(menuItem("Zapisz w bibliotece…", enabled: store.canSaveBlocks) { store.askSaveBlock() })
+        }
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Usuń…", enabled: edit) { store.askRemoval() })
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    /// Pozycja menu z czynnością (skrót tylko jako podpowiedź — działa na widoku sceny).
+    private func menuItem(_ title: String, key: String = "", shift: Bool = false, enabled: Bool,
+                          _ action: @escaping @MainActor () -> Void) -> NSMenuItem {
+        let target = VisualizationMenuAction(action)
+        let item = NSMenuItem(title: title, action: #selector(VisualizationMenuAction.run(_:)), keyEquivalent: key)
+        if !key.isEmpty { item.keyEquivalentModifierMask = shift ? [.command, .shift] : [.command] }
+        item.target = target
+        // `target` w NSMenuItem jest słaby — czynność trzyma `representedObject`.
+        item.representedObject = target
+        item.isEnabled = enabled
+        return item
+    }
+}
+
+/// Czynność pozycji menu pod prawym przyciskiem (cel `NSMenuItem`).
+@MainActor final class VisualizationMenuAction: NSObject {
+    private let action: @MainActor () -> Void
+
+    init(_ action: @escaping @MainActor () -> Void) {
+        self.action = action
+    }
+
+    @objc func run(_ sender: Any?) { action() }
 }

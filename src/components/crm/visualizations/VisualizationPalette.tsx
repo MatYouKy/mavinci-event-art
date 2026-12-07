@@ -1,28 +1,43 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ChevronRight, LayoutGrid, Search } from 'lucide-react';
+import { ChevronRight, LayoutGrid, Library, Pencil, Search, Trash2 } from 'lucide-react';
 import {
   DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, type SceneCatalogItem, type SceneGroup, type SceneKind,
 } from '@/lib/CRM/visualizations/visualizationScene';
+import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { inputClass } from '../social/socialUi';
 
 /*
  * Paleta edytora wizualizacji jako drzewo (CRM; Mac — `VisualizationPaletteView`): grupy (Scena i parkiet, Multimedia,
  * Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
- * z katalogu wizualizatora. Kliknięcie dodaje element w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia.
- * Szukanie filtruje liście drzewa.
+ * z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami). Kliknięcie dodaje element
+ * w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Szukanie filtruje liście drzewa.
  */
 
-export interface PaletteChoice { kind: SceneKind; equipmentId?: string | null; preset?: string | null }
+/** Pozycja palety: rodzaj (sprzęt z katalogu, gotowa dekoracja) albo grupa z biblioteki (`block` — wtedy `kind` bez znaczenia). */
+export interface PaletteChoice { kind: SceneKind; equipmentId?: string | null; preset?: string | null; block?: string | null }
 export const PALETTE_MIME = 'application/x-mavinci-scene';
 
-interface Leaf { id: string; label: string; choice?: PaletteChoice; action?: 'tables' | 'other'; disabled?: boolean; color: string }
+interface Leaf {
+  id: string; label: string; choice?: PaletteChoice; action?: 'tables' | 'other'; disabled?: boolean; color: string;
+  /** Grupa z biblioteki: opis i czy wolno zmienić nazwę / usunąć. */
+  block?: SceneBlock;
+}
 interface Branch { id: string; label: string; leaves: Leaf[] }
-interface Group { id: SceneGroup; label: string; branches: Branch[] }
+interface Group { id: SceneGroup | 'library'; label: string; branches: Branch[] }
 
-function buildTree(catalog: SceneCatalogItem[]): Group[] {
-  return SCENE_GROUPS.map((group) => {
+const LIBRARY_COLOR = '#d3bb73';
+
+function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[]): Group[] {
+  const library: Group = {
+    id: 'library', label: 'Zapisane grupy', branches: [{
+      id: 'library-all', label: '', leaves: blocks.length
+        ? blocks.map((block) => ({ id: `block:${block.id}`, label: block.name, color: LIBRARY_COLOR, choice: { kind: 'prop', block: block.id }, block }))
+        : [{ id: 'block:none', label: 'Brak — zaznacz grupę na scenie i „Zapisz w bibliotece…”', color: LIBRARY_COLOR, disabled: true }],
+    }],
+  };
+  return [library, ...SCENE_GROUPS.map((group): Group => {
     const kinds = SCENE_KINDS.filter((k) => k.group === group.id);
     const branches: Branch[] = [];
     const loose: Leaf[] = [];
@@ -48,19 +63,26 @@ function buildTree(catalog: SceneCatalogItem[]): Group[] {
     if (branches.length === 1 && !loose.length) return { id: group.id, label: group.label, branches: [{ ...branches[0], id: `${group.id}-all`, label: '' }] };
     if (loose.length) branches.push({ id: `${group.id}-loose`, label: '', leaves: loose });
     return { id: group.id, label: group.label, branches };
-  });
+  })];
 }
 
-export default function VisualizationPalette({ catalog, disabled, onPick, onTables, onOther }: {
+export default function VisualizationPalette({ catalog, blocks, disabled, onPick, onTables, onOther, onRenameBlock, onDeleteBlock }: {
   catalog: SceneCatalogItem[];
+  /** Biblioteka grup (`null` — bez migracji albo bez dostępu: sekcji nie ma). */
+  blocks: SceneBlock[] | null;
   disabled: boolean;
   onPick: (choice: PaletteChoice) => void;
   onTables: () => void;
   onOther: () => void;
+  onRenameBlock: (block: SceneBlock) => void;
+  onDeleteBlock: (block: SceneBlock) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [open, setOpen] = useState<Record<string, boolean>>({ scena: true, meble: true });
-  const tree = useMemo(() => buildTree(catalog), [catalog]);
+  const [open, setOpen] = useState<Record<string, boolean>>({ library: true, scena: true, meble: true });
+  const tree = useMemo(() => {
+    const all = buildTree(catalog, blocks ?? []);
+    return blocks ? all : all.filter((g) => g.id !== 'library');
+  }, [catalog, blocks]);
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => (q
     ? tree.map((g) => ({
@@ -77,7 +99,23 @@ export default function VisualizationPalette({ catalog, disabled, onPick, onTabl
     else if (leaf.choice) onPick(leaf.choice);
   };
 
-  const leafButton = (leaf: Leaf, indent: string) => (
+  const leafButton = (leaf: Leaf, indent: string) => (leaf.block ? (
+    <div key={leaf.id} className="group/block flex items-center">
+      {plainLeaf(leaf, indent)}
+      {leaf.block.canEdit && (
+        <span className="hidden shrink-0 items-center group-hover/block:flex">
+          <button type="button" className="p-1 text-[#e5e4e2]/50 hover:text-[#d3bb73]" title="Zmień nazwę" onClick={() => onRenameBlock(leaf.block!)}>
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" className="p-1 text-[#e5e4e2]/50 hover:text-red-300" title="Usuń z biblioteki" onClick={() => onDeleteBlock(leaf.block!)}>
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </span>
+      )}
+    </div>
+  ) : plainLeaf(leaf, indent));
+
+  const plainLeaf = (leaf: Leaf, indent: string) => (
     <button key={leaf.id} type="button" disabled={disabled || leaf.disabled}
       draggable={!disabled && !leaf.disabled && !!leaf.choice}
       onDragStart={(e) => {
@@ -86,9 +124,13 @@ export default function VisualizationPalette({ catalog, disabled, onPick, onTabl
         e.dataTransfer.effectAllowed = 'copy';
       }}
       onClick={() => run(leaf)}
-      title={leaf.choice ? 'Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu' : undefined}
-      className={`flex w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm ${indent} ${leaf.disabled ? 'text-[#e5e4e2]/35' : 'text-[#e5e4e2] hover:bg-[#d3bb73]/10'} ${leaf.action ? 'text-[#d3bb73]' : ''} disabled:cursor-default`}>
-      {leaf.action === 'tables' ? <LayoutGrid className="h-3.5 w-3.5 shrink-0" /> : <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: leaf.color }} />}
+      title={leaf.block
+        ? `${leaf.block.summary ?? `${leaf.block.count} el.`}${leaf.block.author ? ` · ${leaf.block.author}` : ''} — kliknij: w środku widoku, przeciągnij na scenę: w wybranym miejscu`
+        : leaf.choice ? 'Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu' : undefined}
+      className={`flex w-full min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left text-sm ${indent} ${leaf.disabled ? 'text-[#e5e4e2]/35' : 'text-[#e5e4e2] hover:bg-[#d3bb73]/10'} ${leaf.action ? 'text-[#d3bb73]' : ''} disabled:cursor-default`}>
+      {leaf.action === 'tables' ? <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+        : leaf.block ? <Library className="h-3.5 w-3.5 shrink-0 text-[#d3bb73]" />
+        : <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: leaf.color }} />}
       <span className="truncate">{leaf.label}</span>
     </button>
   );

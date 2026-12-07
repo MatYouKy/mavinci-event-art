@@ -589,6 +589,27 @@ def test_audience_areas_from_scene():
         audience_zones(scene)
 
 
+def test_audience_areas_from_editor():
+    """Powierzchnie predykcji z edytora wizualizacji: nazwy jak w edytorze, strefa stojąca z uszami na 1,7 m."""
+    scene = Scene(name="t")
+    scene.venue = {
+        "audience_areas": [[[2, -4], [12, -4], [12, 4], [2, 4]], [[12, -4], [16, -4], [16, 4], [12, 4]]],
+        "audience_names": ["Goście", "Strefa barowa"], "audience_kinds": ["seated", "standing"], "audience_source": "editor",
+    }
+    zones = {z["nazwa"]: z for z in audience_zones(scene)}
+    assert set(zones) == {"Goście", "Strefa barowa"}
+    assert zones["Goście"]["wysokosc_uszu"] == SEATED_EAR_M and _area(zones["Goście"]["punkty"]) == pytest.approx(80.0)
+    assert zones["Strefa barowa"]["wysokosc_uszu"] == STANDING_EAR_M and _area(zones["Strefa barowa"]["punkty"]) == pytest.approx(32.0)
+    mics = microphones(list(zones.values()))
+    assert any(m["z"] == STANDING_EAR_M for m in mics) and any(m["z"] == SEATED_EAR_M for m in mics)
+    scene.venue["audience_kinds"] = ["seated", "lezaca"]
+    with pytest.raises(ValueError, match="nieznany rodzaj"):
+        audience_zones(scene)
+    scene.venue["audience_kinds"] = ["seated"]
+    with pytest.raises(ValueError, match="audience_kinds"):
+        audience_zones(scene)
+
+
 def _inside_zone(poly, point):
     from mavinci_cad.export_mapp_project import _inside
 

@@ -28,7 +28,7 @@ enum SceneParam: Codable, Equatable, Hashable {
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
     case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor, prop,
-         column, window, door
+         column, window, door, speaker_line, audience
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -50,12 +50,14 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .column: return "Słup"
         case .window: return "Okno"
         case .door: return "Drzwi"
+        case .speaker_line: return "Linia głośników"
+        case .audience: return "Powierzchnia predykcji"
         }
     }
     /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
     var equipmentKind: SceneKind? {
         switch self {
-        case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .column, .window, .door: return nil
+        case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .column, .window, .door, .speaker_line, .audience: return nil
         default: return self
         }
     }
@@ -66,7 +68,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .led_wall: return .multimedia
         case .truss, .lift: return .konstrukcje
         case .fixture: return .oswietlenie
-        case .speaker: return .naglosnienie
+        case .speaker, .speaker_line, .audience: return .naglosnienie
         case .table_round, .table_rect, .buffet, .seating: return .meble
         case .decor, .prop: return .dekoracje
         case .column, .window, .door: return .sala
@@ -78,7 +80,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
     var onWall: Bool { self == .window || self == .door }
     var needsEquipment: Bool { equipmentKind != nil }
     /// Rodzaje bez wysokości podstawy (jak pola w panelu elementu): przesuwane tylko po podłodze.
-    static let lockedHeight: Set<SceneKind> = [.stage, .table_round, .table_rect, .buffet, .seating, .dance_floor, .lift, .column, .window, .door]
+    static let lockedHeight: Set<SceneKind> = [.stage, .table_round, .table_rect, .buffet, .seating, .dance_floor, .lift, .column, .window, .door,
+                                               .speaker_line, .audience]
     /// Kolory warstw jak na rzucie z wizualizatora (`preview.py`) i w CRM.
     var color: Color {
         switch self {
@@ -99,6 +102,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .column: return Color(red: 0.65, green: 0.65, blue: 0.63)
         case .window: return Color(red: 0.62, green: 0.79, blue: 0.88)
         case .door: return Color(red: 0.55, green: 0.43, blue: 0.39)
+        case .speaker_line: return Color(red: 0.91, green: 0.35, blue: 0.05)
+        case .audience: return Color(red: 0.30, green: 0.67, blue: 0.97)
         }
     }
     var symbol: String {
@@ -121,6 +126,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .column: return "cylinder"
         case .window: return "window.casement"
         case .door: return "door.left.hand.open"
+        case .speaker_line: return "line.diagonal"
+        case .audience: return "person.3"
         }
     }
 }
@@ -250,6 +257,11 @@ extension SceneKind {
             .init(key: "width", label: "Szerokość", min: 0.6, max: 8, step: 0.1, unit: "m"),
             .init(key: "height", label: "Wysokość", min: 1.8, max: 6, step: 0.1, unit: "m"),
         ]
+        case .audience: return [
+            .init(key: "length", label: "Głębokość (od sceny)", min: 1, max: 300, step: 0.5, unit: "m"),
+            .init(key: "width", label: "Szerokość", min: 1, max: 300, step: 0.5, unit: "m"),
+        ]
+        case .speaker_line: return [.init(key: "length", label: "Długość", min: 0.5, max: 100, step: 0.1, unit: "m")]
         default: return []
         }
     }
@@ -266,6 +278,8 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var rotation: Double
     var tilt: Double
     var params: [String: SceneParam]
+    /// Grupy elementu od najwyższej do najniższej (grupy w grupach, ⌘G); `nil` — element poza grupami.
+    var groups: [String]? = nil
 
     func number(_ key: String, _ fallback: Double) -> Double { params[key]?.number ?? fallback }
 }
@@ -443,15 +457,54 @@ struct SceneRoom: Codable, Equatable {
     }
 }
 
+/// Oś symetrii sceny: punkt i kierunek (jak kierunek sceny — od sceny do widowni).
+struct SceneAxis: Codable, Equatable {
+    var x: Double
+    var y: Double
+    var rotation: Double
+}
+
 struct VisualizationSceneDoc: Codable, Equatable {
     var format = "mavinci-wizualizacja"
     var version = 1
     var items: [SceneItem]
     /// Sala z wymiarów — tylko bez rzutu obiektu.
     var room: SceneRoom? = nil
+    /// Oś symetrii ustawiona ręcznie (brak — oś sceny) i przejście między stołami [m] (brak — 0,9 m).
+    var axis: SceneAxis? = nil
+    var clearance: Double? = nil
+    /// Nazwy grup (`SceneItem.groups`); grupa bez nazwy — „Grupa”.
+    var groupNames: [String: String]? = nil
+}
+
+/// Przejście między stołami i wysokość uszu na powierzchniach predykcji (jak w CRM i cad-service).
+enum SceneClearance {
+    static let standard = 0.9
+    static let range = 0.3...3.0
+    /// Elementy z przejściem dookoła (pierścienie przejść) — mogą mieć własne `params["passage"]` (jak `PASSAGE_KINDS` w CRM).
+    static let kinds: Set<SceneKind> = [.table_round, .table_rect, .buffet, .seating]
+    /// Ściana sali w `SceneLayout.Ring.blockers`.
+    static let wall = "wall"
+
+    /// Przejście wokół elementu [m]: własne (np. stół przy scenie z szerszym przejściem) albo przejście sali.
+    static func passage(_ item: SceneItem, fallback: Double) -> Double {
+        guard let own = item.params["passage"]?.number, own.isFinite, range.contains(own) else { return fallback }
+        return own
+    }
+}
+
+enum AudienceKind: String, CaseIterable, Identifiable {
+    case seated, standing
+    var id: String { rawValue }
+    var ear: Double { self == .standing ? 1.7 : 1.2 }
+    var label: String { self == .standing ? "Stojąca (uszy 1,7 m)" : "Siedząca (uszy 1,2 m)" }
+    static func of(_ item: SceneItem) -> AudienceKind { item.params["ear"]?.string == "standing" ? .standing : .seated }
 }
 
 struct SceneSize: Codable, Equatable { let w: Double; let d: Double; let h: Double }
+
+/// Kąty pokrycia głośnika z karty producenta [°].
+struct SceneCoverage: Codable, Equatable { let h: Double?; let v: Double? }
 
 struct SceneCatalogEntry: Codable, Equatable {
     let key: String
@@ -461,8 +514,12 @@ struct SceneCatalogEntry: Codable, Equatable {
     let equipmentID: String
     let size: SceneSize?
     let quantityOwned: Int?
+    var coverage: SceneCoverage? = nil
+    /// Pobór mocy jednej sztuki z karty sprzętu [W] — tylko edytor (źródła prądu).
+    var powerW: Double? = nil
     enum CodingKeys: String, CodingKey {
-        case key, name, brand, model
+        case key, name, brand, model, coverage
+        case powerW = "power_w"
         case equipmentID = "equipment_id"
         case size = "size_m"
         case quantityOwned = "quantity_owned"
@@ -561,6 +618,8 @@ struct VisualizationPayload: Codable, Equatable {
     let visualization: VisualizationDetail
     let plan: VisualizationPlan?
     let catalog: [String: SceneCatalogItem]
+    /// Źródła prądu z lokalizacji (u384); brak — starszy serwer.
+    var power: VisualizationPower? = nil
 }
 
 struct PlanLinesFile: Codable, Equatable {
@@ -674,6 +733,10 @@ enum SceneGeometry {
             x0 = -item.number("depth", 0.5) / 2; x1 = -x0; y0 = -item.number("width", 0.5) / 2; y1 = -y0
         case .window, .door:
             x0 = -0.08; x1 = 0.08; y0 = -item.number("width", 1) / 2; y1 = -y0
+        case .audience:
+            x0 = -item.number("length", 10) / 2; x1 = -x0; y0 = -item.number("width", 8) / 2; y1 = -y0
+        case .speaker_line:
+            x0 = -0.06; x1 = 0.06; y0 = -item.number("length", 8) / 2; y1 = -y0
         default:
             break
         }
@@ -702,6 +765,8 @@ enum SceneGeometry {
         case .column: return 0
         case .window: return item.number("sill", 0.9) + item.number("height", 1.5)
         case .door: return item.number("height", 2.1)
+        case .audience: return AudienceKind.of(item).ear
+        case .speaker_line: return 0
         default: return item.z + size.h
         }
     }
@@ -858,6 +923,8 @@ enum SceneGeometry {
         case .column: params = ["shape": .text("box"), "width": .number(0.4), "depth": .number(0.4)]; name = "Słup"
         case .window: params = ["width": .number(1.5), "height": .number(1.5), "sill": .number(0.9)]; name = "Okno"
         case .door: params = ["width": .number(1), "height": .number(2.1)]; name = "Drzwi"
+        case .audience: params = ["length": .number(10), "width": .number(8), "ear": .text("seated")]; name = "Widownia"
+        case .speaker_line: params = ["length": .number(8)]; name = "Linia głośników"
         default: break
         }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
@@ -953,6 +1020,8 @@ extension SceneGeometry {
     private static let chairColor = NSColor(red: 0.24, green: 0.25, blue: 0.29, alpha: 1)
     private static let metal = NSColor(red: 0.42, green: 0.46, blue: 0.49, alpha: 1)
     private static let dish = NSColor(red: 0.72, green: 0.75, blue: 0.78, alpha: 1)
+    /// Strefa stojąca (powierzchnia predykcji 1,7 m).
+    static let standing = NSColor(red: 0.94, green: 0.55, blue: 0.0, alpha: 1)
 
     static func solids(_ item: SceneItem, _ entry: SceneCatalogEntry?, ceiling: Double = SceneRoom.defaultCeiling) -> [SceneSolid] {
         let size = entry?.size ?? defaultSize
@@ -1056,6 +1125,12 @@ extension SceneGeometry {
         case .door:
             let height = item.number("height", 2.1)
             add(.box, 0, 0, height / 2, 0.12, item.number("width", 1), height)
+        case .audience:
+            // Powierzchnia predykcji: płaska strefa na podłodze (siedząca — niebieska, stojąca — pomarańczowa).
+            add(.box, 0, 0, 0.012, item.number("length", 10), item.number("width", 8), 0.02,
+                AudienceKind.of(item) == .standing ? standing : nil, opacity: 0.32)
+        case .speaker_line:
+            add(.box, 0, 0, 0.02, 0.08, item.number("length", 8), 0.03)
         }
         return out
     }

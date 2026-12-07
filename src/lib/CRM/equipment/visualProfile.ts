@@ -42,6 +42,9 @@ export interface EquipmentVisualProfile {
   mappGroundstack: string;
   mappArrayFrame: string;
   speakerStack: VisualSpeakerStack | null;
+  /** Głośnik: kąt pokrycia z karty producenta [°] — poziomy i pionowy (pusty: nieznany albo zależny od grona, np. subwoofer). */
+  coverageH: number | null;
+  coverageV: number | null;
   notes: string;
 }
 
@@ -106,7 +109,9 @@ export const VISUAL_MAPP_SUGGESTIONS = {
   arrayFrames: ['MG-MINA forward'],
 };
 
-export const VISUAL_LIMITS = { captureManufacturer: 120, captureName: 200, captureMode: 200, mapp: 120, notes: 2000, channels: 512 };
+export const VISUAL_LIMITS = {
+  captureManufacturer: 120, captureName: 200, captureMode: 200, mapp: 120, notes: 2000, channels: 512, coverageH: 360, coverageV: 180,
+};
 
 const KIND_VALUES = VISUAL_KINDS.map((option) => option.value);
 const AXIS_VALUES: VisualAxis[] = ['width', 'length', 'height'];
@@ -151,6 +156,8 @@ export function visualProfileForKind(kind: VisualKind, base?: EquipmentVisualPro
     mappGroundstack: speaker ? from?.mappGroundstack ?? '' : '',
     mappArrayFrame: speaker ? from?.mappArrayFrame ?? '' : '',
     speakerStack: speaker ? from?.speakerStack ?? 'ground' : null,
+    coverageH: speaker ? from?.coverageH ?? null : null,
+    coverageV: speaker ? from?.coverageV ?? null : null,
     notes: from?.notes ?? '',
   };
 }
@@ -159,6 +166,7 @@ export function visualProfileForKind(kind: VisualKind, base?: EquipmentVisualPro
 export function visualProfileFromRow(row: Record<string, unknown> | null | undefined): EquipmentVisualRecord | null {
   if (!row || !isKind(row.kind)) return null;
   const axis = (value: unknown, fallback: VisualAxis) => (isAxis(value) ? value : fallback);
+  const angle = (value: unknown) => (value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value));
   const channels = Number(row.capture_channels);
   const author = (row.employees && typeof row.employees === 'object' ? row.employees : {}) as { name?: unknown; surname?: unknown };
   return {
@@ -179,6 +187,8 @@ export function visualProfileFromRow(row: Record<string, unknown> | null | undef
     mappGroundstack: clean(row.mapp_groundstack),
     mappArrayFrame: clean(row.mapp_array_frame),
     speakerStack: isSpeakerStack(row.speaker_stack) ? row.speaker_stack : null,
+    coverageH: angle(row.coverage_h_deg),
+    coverageV: angle(row.coverage_v_deg),
     notes: typeof row.notes === 'string' ? row.notes : '',
     updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
     updatedBy: [clean(author.name), clean(author.surname)].filter(Boolean).join(' '),
@@ -248,6 +258,12 @@ export function checkVisualProfile(input: unknown): VisualProfileCheck {
     profile.mappGroundstack = groundstack;
     profile.mappArrayFrame = arrayFrame;
     profile.speakerStack = data.speakerStack;
+    for (const [key, max, text] of [['coverageH', VISUAL_LIMITS.coverageH, 'poziomy'], ['coverageV', VISUAL_LIMITS.coverageV, 'pionowy']] as const) {
+      const raw = data[key];
+      const value = raw == null || raw === '' ? null : Number(String(raw).replace(',', '.').trim());
+      if (value != null && (!Number.isFinite(value) || value < 1 || value > max)) return fail(`Kąt pokrycia ${text}: od 1 do ${max}°.`);
+      profile[key] = value == null ? null : Math.round(value * 10) / 10;
+    }
   }
   return { profile, error: null };
 }
@@ -271,8 +287,19 @@ export function visualProfileColumns(profile: EquipmentVisualProfile) {
     mapp_groundstack: orNull(profile.mappGroundstack),
     mapp_array_frame: orNull(profile.mappArrayFrame),
     speaker_stack: profile.speakerStack,
+    coverage_h_deg: profile.coverageH,
+    coverage_v_deg: profile.coverageV,
     notes: orNull(profile.notes),
   };
+}
+
+/** Pokrycie głośnika jednym wierszem: „90° × 90°”, „100° poziomo”; pusty — brak kątów. */
+export function visualCoverageText(profile: Pick<EquipmentVisualProfile, 'coverageH' | 'coverageV'>): string {
+  const deg = (value: number) => `${String(value).replace('.', ',')}°`;
+  if (profile.coverageH != null && profile.coverageV != null) return `${deg(profile.coverageH)} × ${deg(profile.coverageV)}`;
+  if (profile.coverageH != null) return `${deg(profile.coverageH)} poziomo`;
+  if (profile.coverageV != null) return `${deg(profile.coverageV)} pionowo`;
+  return '';
 }
 
 /** Typ z biblioteki Capture jednym wierszem: „Light4Me Focus 60 LED Spot, tryb Standard, 13 kan. DMX”. */
@@ -309,6 +336,8 @@ export function visualProfileSummary(profile: EquipmentVisualProfile | null): st
   if (profile.kind === 'speaker') {
     parts.push(`MAPP 3D: ${visualMappText(profile)}`);
     if (profile.mappArrayFrame) parts.push(`grona: rama ${profile.mappArrayFrame}`);
+    const coverage = visualCoverageText(profile);
+    if (coverage) parts.push(`pokrycie ${coverage}`);
     parts.push(visualSpeakerStackLabel(profile.speakerStack).toLowerCase());
   }
   if (profile.notes) parts.push(`notatka: ${profile.notes}`);
@@ -353,6 +382,8 @@ export interface VisualCatalogItem {
   catalog: VisualCatalogEntry;
   /** Braki, przez które sprzętu nie da się postawić w wizualizatorze (np. brak wymiaru na karcie). */
   problems: string[];
+  /** Głośnik: kąty pokrycia [°] — dla edytora wizualizacji (nie dla cad-service). */
+  coverage: { h: number | null; v: number | null } | null;
 }
 
 /** Wpis katalogu wizualizatora dla sprzętu z wpisem w `equipment_visual_profiles` — jak `catalog_from_crm` w cad-service. */
@@ -412,6 +443,8 @@ export function visualCatalogItem(item: VisualCatalogSource, profile: EquipmentV
       note: profile.notes || null,
     },
     problems,
+    coverage: profile.kind === 'speaker' && (profile.coverageH != null || profile.coverageV != null)
+      ? { h: profile.coverageH, v: profile.coverageV } : null,
   };
 }
 

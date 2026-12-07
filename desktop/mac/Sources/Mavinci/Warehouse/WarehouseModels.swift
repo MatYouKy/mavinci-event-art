@@ -176,6 +176,9 @@ struct EquipmentVisualProfile: Codable, Hashable {
     /// Rama do gron w MAPP 3D (np. „MG-MINA forward”); brak w kopii karty sprzed u374.
     var mappArrayFrame: String? = nil
     var speakerStack: String?
+    /// Kąty pokrycia głośnika z karty producenta [°]; brak w kopii karty sprzed u383.
+    var coverageH: Double? = nil
+    var coverageV: Double? = nil
     var notes: String
     var updatedAt: String?
     var updatedBy: String

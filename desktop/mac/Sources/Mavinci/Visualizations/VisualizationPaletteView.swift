@@ -2,29 +2,46 @@ import SwiftUI
 
 // Paleta edytora wizualizacji jako drzewo (Mac, jak `VisualizationPalette` w CRM): grupy (Scena i parkiet, Multimedia,
 // Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
-// z katalogu wizualizatora. Kliknięcie dodaje element w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia.
+// z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami). Kliknięcie dodaje element
+// w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia.
 
-/// Pozycja palety: rodzaj, sprzęt z katalogu albo gotowa dekoracja; przy przeciąganiu zapisana jako tekst.
+/// Pozycja palety: rodzaj, sprzęt z katalogu, gotowa dekoracja albo grupa z biblioteki (`block`); przy przeciąganiu zapisana
+/// jako tekst.
 struct VisualizationPaletteChoice: Equatable {
     let kind: SceneKind
     var equipmentID: String? = nil
     var preset: String? = nil
+    var block: String? = nil
 
     private static let prefix = "mavinci-scene"
+    private static let blockPrefix = "mavinci-block"
 
     init(kind: SceneKind, equipmentID: String? = nil, preset: String? = nil) {
         self.kind = kind; self.equipmentID = equipmentID; self.preset = preset
     }
 
+    init(block: String) {
+        kind = .prop
+        self.block = block
+    }
+
     init?(_ payload: String) {
         let parts = payload.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 2, parts[0] == Self.blockPrefix, !parts[1].isEmpty {
+            kind = .prop
+            block = parts[1]
+            return
+        }
         guard parts.count == 4, parts[0] == Self.prefix, let kind = SceneKind(rawValue: parts[1]) else { return nil }
         self.kind = kind
         equipmentID = parts[2].isEmpty ? nil : parts[2]
         preset = parts[3].isEmpty ? nil : parts[3]
     }
 
-    var payload: String { [Self.prefix, kind.rawValue, equipmentID ?? "", preset ?? ""].joined(separator: "|") }
+    var payload: String {
+        if let block { return Self.blockPrefix + "|" + block }
+        return [Self.prefix, kind.rawValue, equipmentID ?? "", preset ?? ""].joined(separator: "|")
+    }
 }
 
 private struct PaletteLeaf: Identifiable {
@@ -35,6 +52,8 @@ private struct PaletteLeaf: Identifiable {
     var choice: VisualizationPaletteChoice? = nil
     var action: Action? = nil
     var disabled = false
+    /// Grupa z biblioteki (opis, zmiana nazwy i usunięcie w menu pozycji).
+    var block: SceneBlock? = nil
 }
 
 private struct PaletteBranch: Identifiable {
@@ -56,12 +75,26 @@ struct VisualizationPaletteView: View {
     let pickOther: () -> Void
     let openTables: () -> Void
     @State private var query = ""
-    @State private var expanded: Set<String> = ["scena", "meble"]
+    @State private var expanded: Set<String> = ["library", "scena", "meble"]
     /// Rodzaje rozwinięte albo zwinięte ręcznie (domyślnie rozwinięte do 6 pozycji).
     @State private var toggled: Set<String> = []
 
+    /// „Zapisane grupy” — biblioteka grup (bez migracji albo bez dostępu — bez sekcji).
+    private var library: PaletteGroup? {
+        guard let blocks = store.blocks else { return nil }
+        var leaves: [PaletteLeaf] = []
+        for block in blocks {
+            leaves.append(PaletteLeaf(id: "block:\(block.id)", label: block.name, color: .accentColor,
+                                      choice: VisualizationPaletteChoice(block: block.id), block: block))
+        }
+        if leaves.isEmpty {
+            leaves.append(PaletteLeaf(id: "block:none", label: "Brak — zaznacz grupę na scenie i „Zapisz w bibliotece…”", color: .accentColor, disabled: true))
+        }
+        return PaletteGroup(id: "library", label: "Zapisane grupy", branches: [PaletteBranch(id: "library-all", label: "", leaves: leaves)])
+    }
+
     private var tree: [PaletteGroup] {
-        SceneGroup.allCases.map { group in
+        let groups = SceneGroup.allCases.map { group in
             var branches: [PaletteBranch] = []
             var loose: [PaletteLeaf] = []
             for kind in group.kinds {
@@ -90,6 +123,8 @@ struct VisualizationPaletteView: View {
             if !loose.isEmpty { branches.append(PaletteBranch(id: "\(group.rawValue)-loose", label: "", leaves: loose)) }
             return PaletteGroup(id: group.rawValue, label: group.label, branches: branches)
         }
+        guard let library else { return groups }
+        return [library] + groups
     }
 
     private var filtered: [PaletteGroup] {
@@ -161,6 +196,8 @@ struct VisualizationPaletteView: View {
             HStack(spacing: 6) {
                 if leaf.action == .tables {
                     Image(systemName: "square.grid.3x3").frame(width: 10)
+                } else if leaf.block != nil {
+                    Image(systemName: "books.vertical").foregroundStyle(Color.accentColor).frame(width: 10)
                 } else {
                     RoundedRectangle(cornerRadius: 2).fill(leaf.color).frame(width: 10, height: 10)
                 }
@@ -173,11 +210,26 @@ struct VisualizationPaletteView: View {
         .foregroundStyle(leaf.disabled ? Color.secondary : leaf.action != nil ? Color.accentColor : Color.primary)
         .padding(.vertical, 2)
         .disabled(!store.canEdit || leaf.disabled)
-        .help(leaf.choice != nil ? "Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu" : "")
+        .help(help(leaf))
+        .contextMenu {
+            if let block = leaf.block, block.canEdit {
+                Button("Zmień nazwę…") { store.blockSheet = .rename(block) }
+                Button("Usuń z biblioteki…", role: .destructive) { store.pendingBlockRemoval = block }
+            }
+        }
         if let choice = leaf.choice, store.canEdit {
             row.draggable(choice.payload)
         } else {
             row
         }
+    }
+
+    private func help(_ leaf: PaletteLeaf) -> String {
+        guard leaf.choice != nil else { return "" }
+        let hint = "Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu"
+        guard let block = leaf.block else { return hint }
+        var text = block.summary ?? "\(block.count) el."
+        if let author = block.author, !author.isEmpty { text += " · " + author }
+        return text + ". " + hint
     }
 }

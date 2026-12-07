@@ -2,11 +2,30 @@ import SwiftUI
 
 // Strefa sprzedawcy → „Wizualizacje” na Macu — jak `VisualizationsWorkspace` / `VisualizationEditor` w CRM:
 // lista, nowa wizualizacja (nazwa, lokalizacja → rzut i części sal albo sale i wymiary sali; z oferty — oferta przypięta),
-// edytor sceny w 3D z zapisem automatycznym (z wersją sceny), cofanie, przeliczenie w wizualizatorze (do kilku minut),
-// „Wyślij do magazynu”, link dla klienta.
+// edytor sceny w 3D z zapisem przyciskiem „Zapisz” (⌘S, z wersją sceny — konflikt z zapisem z drugiego miejsca to pytanie,
+// nie blokada edycji), pytanie o niezapisane zmiany przy wyjściu z wizualizacji i przy zamykaniu aplikacji, cofanie,
+// przeliczenie w wizualizatorze (do kilku minut), „Wyślij do magazynu”, link dla klienta.
 // Serwer: `/bridge/native/v1/visualizations` (`src/lib/native/visualizations.ts`), token pracownika — RLS jak w CRM.
 
-enum VisualizationSaveState: Equatable { case saved, dirty, saving, failed, conflict }
+enum VisualizationSaveState: Equatable { case saved, dirty, saving }
+
+/// Arkusz z nazwą grupy w bibliotece: zapis zaznaczenia albo zmiana nazwy zapisanej grupy.
+enum VisualizationBlockSheet: Identifiable {
+    case save(String)
+    case rename(SceneBlock)
+    var id: String {
+        switch self {
+        case .save: return "save"
+        case .rename(let block): return "rename-" + block.id
+        }
+    }
+}
+
+/// Wyjście z wizualizacji z niezapisanymi zmianami: dokąd (inna wizualizacja albo lista — `nil`).
+struct VisualizationLeave: Identifiable, Equatable {
+    let target: String?
+    var id: String { target ?? "" }
+}
 
 /// Sala wybrana w „Zmień salę…”: rzut z częściami albo lokalizacja (opcjonalnie) i sala z wymiarów.
 struct VisualizationVenueChoice {
@@ -53,11 +72,32 @@ struct VisualizationCreateRequest {
     @Published private(set) var items: [SceneItem] = []
     /// Sala z wymiarów (bez rzutu obiektu) — zapisywana razem ze sceną.
     @Published private(set) var room: SceneRoom?
+    /// Oś symetrii ustawiona ręcznie (brak — oś sceny) i przejście między stołami — zapisywane razem ze sceną.
+    @Published private(set) var axisSetting: SceneAxis?
+    /// Źródła prądu z lokalizacji (zapis w lokalizacji, poza sceną i cofaniem).
+    @Published private(set) var power: VisualizationPower?
+    @Published private(set) var clearanceSetting: Double?
     @Published private(set) var catalog: [String: SceneCatalogItem] = [:]
     @Published private(set) var fullCatalog: [SceneCatalogItem] = []
     @Published private(set) var lines: PlanLinesFile?
-    @Published var selectedID: String?
-    @Published private(set) var saveState: VisualizationSaveState = .saved
+    /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
+    @Published var selection: Set<String> = []
+    /// Nazwy grup (`scene.groupNames`) — zapisywane razem ze sceną (poza cofaniem).
+    @Published private(set) var groupNames: [String: String] = [:]
+    /// Pytanie „Usunąć …?” (Delete / Backspace, menu, panel).
+    @Published var pendingRemoval: [String]?
+    /// Biblioteka grup (`nil` — bez migracji albo bez dostępu: sekcji nie ma) i prawo zapisu nowych grup.
+    @Published private(set) var blocks: [SceneBlock]?
+    @Published private(set) var canSaveBlocks = false
+    @Published var blockSheet: VisualizationBlockSheet?
+    @Published var pendingBlockRemoval: SceneBlock?
+    /// Scena zapisana na serwerze (punkt odniesienia „niezapisanych zmian”); `nil` — nic nie jest otwarte.
+    @Published private(set) var savedDoc: VisualizationSceneDoc?
+    @Published private(set) var saving = false
+    /// Pytanie „Zapisać zmiany?” przed wyjściem z wizualizacji.
+    @Published var leave: VisualizationLeave?
+    /// Zapis odrzucony — ktoś w międzyczasie zapisał tę wizualizację (pytanie: moja wersja albo zapisana).
+    @Published var conflictOpen = false
     @Published var creating = false
     /// Trwa tworzenie wizualizacji — kolejne „Utwórz” nic nie robi (arkusz pokazuje postęp).
     @Published private(set) var creatingNow = false
@@ -65,13 +105,31 @@ struct VisualizationCreateRequest {
     private var undoStack: [[SceneItem]] = []
     private var redoStack: [[SceneItem]] = []
     private var dragBase: [SceneItem]?
-    private var saveTask: Task<Void, Never>?
-    private var savingNow = false
 
     var api: NativeAPI? { workspace?.nativeAPI() }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
-    var canEdit: Bool { (payload?.visualization.canEdit ?? false) && saveState != .conflict && (workspace?.canWrite ?? false) }
+    var canEdit: Bool { (payload?.visualization.canEdit ?? false) && (workspace?.canWrite ?? false) }
+    /// Jeden zaznaczony element (panel elementu); przypisanie zaznacza tylko ten element.
+    var selectedID: String? {
+        get { selection.count == 1 ? selection.first : nil }
+        set { selection = newValue.map { [$0] } ?? [] }
+    }
+    /// Scena w edytorze w postaci do zapisu (sala z wymiarów tylko bez rzutu obiektu, nazwy tylko istniejących grup).
+    var currentDoc: VisualizationSceneDoc {
+        let names = SceneGroups.usedNames(items, groupNames)
+        return VisualizationSceneDoc(items: items, room: payload?.plan == nil ? room : nil, axis: axisSetting, clearance: clearanceSetting,
+                                     groupNames: names.isEmpty ? nil : names)
+    }
+    /// Zmiany w scenie od ostatniego zapisu (cofnięcie do zapisanego stanu — bez zmian).
+    var hasChanges: Bool {
+        guard openedID != nil, let savedDoc else { return false }
+        return currentDoc != savedDoc
+    }
+    var saveState: VisualizationSaveState {
+        if saving { return .saving }
+        return hasChanges ? .dirty : .saved
+    }
     var stage: SceneItem? { items.first { $0.kind == .stage } }
     var filtered: [VisualizationListItem] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -82,8 +140,9 @@ struct VisualizationCreateRequest {
     }
 
     func reset() {
-        list = []; payload = nil; items = []; room = nil; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selectedID = nil
-        undoStack = []; redoStack = []; saveTask?.cancel(); saveState = .saved
+        list = []; payload = nil; items = []; room = nil; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
+        groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
+        undoStack = []; redoStack = []; dragBase = nil; savedDoc = nil; leave = nil; conflictOpen = false
     }
 
     func failureText(_ error: Error, _ fallback: String) -> String {
@@ -125,33 +184,67 @@ struct VisualizationCreateRequest {
         }
     }
 
+    /// Otwiera wizualizację (`nil` — lista). Otwarta wizualizacja z niezapisanymi zmianami — najpierw pytanie (`leave`);
+    /// ta sama wizualizacja zostaje bez zmian (odświeżenie — `loadDetail`).
     func open(_ id: String?) async {
-        if let saveTask { saveTask.cancel(); await flush() }
+        if let id, id == openedID, payload != nil { return }
+        if hasChanges {
+            leave = VisualizationLeave(target: id)
+            return
+        }
+        await openNow(id)
+    }
+
+    /// Odpowiedź na pytanie o niezapisane zmiany: zapis (dalej tylko, gdy się udał) albo porzucenie zmian, potem otwarcie.
+    func resolveLeave(_ request: VisualizationLeave, save shouldSave: Bool) async {
+        leave = nil
+        if shouldSave, !(await save()) { return }
+        await openNow(request.target)
+    }
+
+    private func openNow(_ id: String?) async {
         openedID = id
-        selectedID = nil
+        selection = []
+        groupNames = [:]
+        pendingRemoval = nil
         payload = nil
         items = []
         room = nil
         lines = nil
+        axisSetting = nil
+        clearanceSetting = nil
+        savedDoc = nil
+        undoStack = []; redoStack = []; dragBase = nil
         guard let id else { await load(); return }
         await loadDetail(id, keepItems: false)
         if fullCatalog.isEmpty { await loadCatalog() }
+        await loadBlocks()
     }
 
+    /// Szczegóły z serwera; `keepItems` — scena w edytorze zostaje (odświeżenie, zmiana nazwy, powiązania). Bez niezapisanych
+    /// zmian odświeżenie bierze scenę zapisaną w międzyczasie gdzie indziej; z nimi zostaje wersja, od której zaczęła się edycja
+    /// (zapis na niej pokaże konflikt zamiast po cichu zastąpić cudze zmiany).
     func loadDetail(_ id: String, keepItems: Bool) async {
         do {
             let data = try await get(["op": "get", "id": id])
             let detail = try JSONDecoder().decode(VisualizationPayload.self, from: data)
             guard openedID == id else { return }
+            let replace = !keepItems || (!hasChanges && detail.visualization.revision != revision)
             payload = detail
-            revision = detail.visualization.revision
+            power = detail.power
             catalog.merge(detail.catalog) { _, new in new }
-            if !keepItems {
+            if replace {
+                revision = detail.visualization.revision
                 items = detail.visualization.scene.items
                 // Bez rzutu i bez zapisanej sali (starsze wizualizacje) — sala domyślna do poprawienia.
                 room = detail.visualization.scene.room ?? (detail.plan == nil ? SceneRoom.standard : nil)
-                undoStack = []; redoStack = []
-                saveState = .saved
+                axisSetting = detail.visualization.scene.axis
+                clearanceSetting = detail.visualization.scene.clearance
+                groupNames = detail.visualization.scene.groupNames ?? [:]
+                undoStack = []; redoStack = []; dragBase = nil
+                let present = Set(items.map(\.id))
+                selection = selection.filter { present.contains($0) }
+                savedDoc = currentDoc
             }
             if let address = detail.plan?.lines, let url = URL(string: address) {
                 let (bytes, _) = try await URLSession.shared.data(from: url)
@@ -215,10 +308,9 @@ struct VisualizationCreateRequest {
             redoStack = []
         }
         items = next
-        markDirty()
     }
 
-    /// Przeciąganie na rzucie: na żywo bez zapisu, na końcu jeden krok cofania i zapis.
+    /// Przeciąganie na rzucie: na żywo, na końcu jeden krok cofania.
     func drag(_ next: [SceneItem], finished: Bool) {
         if !finished {
             if dragBase == nil { dragBase = items }
@@ -229,7 +321,6 @@ struct VisualizationCreateRequest {
         dragBase = nil
         redoStack = []
         items = next
-        markDirty()
     }
 
     func update(_ id: String, _ change: (inout SceneItem) -> Void) {
@@ -239,37 +330,32 @@ struct VisualizationCreateRequest {
         apply(next)
     }
 
-    func remove(_ id: String) {
-        apply(items.filter { $0.id != id })
-        if selectedID == id { selectedID = nil }
-    }
-
-    func duplicate(_ id: String) {
-        guard var copy = items.first(where: { $0.id == id }) else { return }
-        copy.id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16))
-        copy.x += 0.5; copy.y -= 0.5
-        apply(items + [copy])
-        selectedID = copy.id
+    /// Zmiana wszystkich zaznaczonych elementów (strzałki).
+    func updateSelection(_ change: (inout SceneItem) -> Void) {
+        guard canEdit, !selection.isEmpty else { return }
+        var next = items
+        for index in next.indices where selection.contains(next[index].id) { change(&next[index]) }
+        apply(next)
     }
 
     func undo() {
         guard let prev = undoStack.popLast() else { return }
         redoStack.append(items)
         items = prev
-        markDirty()
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(items)
         items = next
-        markDirty()
     }
 
-    /// Wysokość podstawy o `delta` (PageUp / PageDown) — elementy z wysokością podstawy.
-    func raise(_ id: String, by delta: Double) {
-        guard let item = items.first(where: { $0.id == id }), !SceneKind.lockedHeight.contains(item.kind) else { return }
-        update(id) { $0.z = min(50, max(-5, (($0.z + delta) * 1000).rounded() / 1000)) }
+    /// Wysokość podstawy zaznaczonych o `delta` (PageUp / PageDown) — elementy z wysokością podstawy.
+    func raiseSelection(by delta: Double) {
+        updateSelection { item in
+            guard !SceneKind.lockedHeight.contains(item.kind) else { return }
+            item.z = min(50, max(-5, ((item.z + delta) * 1000).rounded() / 1000))
+        }
     }
 
     /// Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi.
@@ -303,6 +389,10 @@ struct VisualizationCreateRequest {
     /// Pozycja palety (kliknięcie albo upuszczenie na scenę): element bez sprzętu, gotowa dekoracja albo sprzęt z katalogu.
     func choosePalette(_ choice: VisualizationPaletteChoice, at point: CGPoint, dropped: Bool = true) {
         guard canEdit else { return }
+        if let block = choice.block {
+            insertBlock(block, at: point)
+            return
+        }
         if choice.kind.equipmentKind == nil {
             add(choice.kind, entry: nil, at: point, preset: choice.preset, dropped: dropped)
             return
@@ -335,19 +425,23 @@ struct VisualizationCreateRequest {
                 ? ["diameter": .number(spec.diameter), "seats": .number(Double(spec.seats))]
                 : ["length": .number(spec.length), "width": .number(spec.width), "seats_per_side": .number(Double(spec.seatsPerSide)), "sides": .number(Double(spec.sides))]
             item.name = "Stół \(start + k + 1)"
+            // Przejście inne niż w sali — własne przejście stołów (pierścienie pokażą to samo, co rozstaw).
+            if abs(spec.gap - passage) > 0.005 {
+                let own = min(SceneClearance.range.upperBound, max(SceneClearance.range.lowerBound, spec.gap))
+                item.params["passage"] = .number((own * 100).rounded() / 100)
+            }
             created.append(item)
         }
         apply(items + created)
     }
 
-    /// Kształt sali bez rzutu (narożniki, łuki) z edytora albo panelu: na żywo bez zapisu, `commit` — sprawdzenie i zapis.
+    /// Kształt sali bez rzutu (narożniki, łuki) z edytora albo panelu: na żywo, `commit` — koniec zmiany ze sprawdzeniem.
     func setRoomShape(_ next: SceneRoom, commit: Bool) {
         guard payload?.plan == nil else { return }
         guard commit else { room = next; return }
         let checked = next.checked()
         guard let valid = checked.room else { workspace?.error = checked.error; return }
         room = valid
-        markDirty()
     }
 
     /// Gotowy kształt sali („Prostokąt”, „Litera L”, „Z wnęką”, „Z łukiem”).
@@ -366,11 +460,10 @@ struct VisualizationCreateRequest {
         setRoomShape(current.with(outline: preset.outline, arcs: preset.arcs), commit: true)
     }
 
-    /// Zmiana sali (rzut i części albo lokalizacja i sala z wymiarów): zapis, ponowne wczytanie i przesunięcie elementów
-    /// o różnicę środków starej i nowej sali.
+    /// Zmiana sali (rzut i części albo lokalizacja i sala z wymiarów): zapis razem z bieżącą sceną (niezapisane zmiany nie
+    /// giną), ponowne wczytanie i przesunięcie elementów o różnicę środków starej i nowej sali (do zapisania).
     func changeVenue(_ venue: VisualizationVenueChoice) async {
         guard let workspace, let id = openedID else { return }
-        await flush()
         let before = SceneGeometry.venueBounds(lines: lines, plan: payload?.plan, room: payload?.plan == nil ? room : nil)
         do {
             var body: [String: JSONValue] = [
@@ -378,26 +471,330 @@ struct VisualizationCreateRequest {
                 "locationId": venue.locationID.map(JSONValue.string) ?? JSONValue.null,
             ]
             if let room = venue.room { body["room"] = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(room)) }
+            let scene = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(currentDoc))
+            let base = revision
             let reply = try await workspace.withPending("Zmieniam salę…") {
-                try await self.post("update", ["id": .string(id), "revision": .number(Double(self.revision)), "venue": .object(body)])
+                try await self.post("update", ["id": .string(id), "revision": .number(Double(base)), "venue": .object(body), "scene": scene])
             }
             revision = Int(reply["revision"]?.number ?? Double(revision))
             await loadDetail(id, keepItems: false)
+            var shifted = false
             if let before, !items.isEmpty,
                let after = SceneGeometry.venueBounds(lines: lines, plan: payload?.plan, room: payload?.plan == nil ? room : nil) {
                 let dx = Double(after.midX - before.midX), dy = Double(after.midY - before.midY)
                 if abs(dx) > 0.01 || abs(dy) > 0.01 {
+                    if let manual = axisSetting {
+                        axisSetting = SceneAxis(x: ((manual.x + dx) * 1000).rounded() / 1000, y: ((manual.y + dy) * 1000).rounded() / 1000, rotation: manual.rotation)
+                    }
                     apply(items.map { item in
                         var next = item
                         next.x = ((item.x + dx) * 1000).rounded() / 1000
                         next.y = ((item.y + dy) * 1000).rounded() / 1000
                         return next
                     })
+                    shifted = true
                 }
             }
-            workspace.succeed("Sala zmieniona")
+            workspace.succeed(shifted ? "Sala zmieniona — elementy przesunięte do nowej sali (zapisz zmiany)" : "Sala zmieniona")
         } catch {
             workspace.error = failureText(error, "Nie udało się zmienić sali.")
+        }
+    }
+
+    // MARK: Oś symetrii, przejścia
+
+    /// Środek sali (oś bez sceny, „Środek sali”).
+    var venueCenter: CGPoint {
+        guard let b = SceneGeometry.venueBounds(lines: lines, plan: payload?.plan, room: payload?.plan == nil ? room : nil) else { return .zero }
+        return CGPoint(x: b.midX, y: b.midY)
+    }
+
+    /// Oś symetrii: ręczna albo oś sceny (bez sceny — środek sali).
+    var axis: (axis: SceneAxis, manual: Bool) { SceneLayout.axis(items: items, manual: axisSetting, fallback: venueCenter) }
+
+    var passage: Double { clearanceSetting ?? SceneClearance.standard }
+
+    /// Pierścienie przejść i kolizje (warstwa „Przejścia”, panel stołu).
+    var clearance: (rings: [SceneLayout.Ring], conflicts: Int) {
+        SceneLayout.clearance(items, entry: { item in item.equipmentId.flatMap { self.catalog[$0]?.catalog } }, passage: passage, walls: wallSegments)
+    }
+
+    /// Przejście wokół stołu, bufetu albo bloku krzeseł: własne (w zakresie przejść) albo `nil` — jak w sali.
+    func setPassage(_ id: String, _ value: Double?) {
+        guard canEdit else { return }
+        update(id) { item in
+            guard let value, value.isFinite else { item.params["passage"] = nil; return }
+            let clamped = min(SceneClearance.range.upperBound, max(SceneClearance.range.lowerBound, value))
+            item.params["passage"] = .number((clamped * 100).rounded() / 100)
+        }
+    }
+
+    func setAxis(_ next: SceneAxis?) {
+        guard canEdit else { return }
+        axisSetting = next.map { SceneAxis(x: ($0.x * 1000).rounded() / 1000, y: ($0.y * 1000).rounded() / 1000, rotation: SceneGeometry.normalize($0.rotation)) }
+    }
+
+    func setClearance(_ value: Double) {
+        guard canEdit, value.isFinite else { return }
+        let clamped = min(SceneClearance.range.upperBound, max(SceneClearance.range.lowerBound, (value * 100).rounded() / 100))
+        guard clamped != clearanceSetting else { return }
+        clearanceSetting = clamped
+    }
+
+    // MARK: Zaznaczenie i grupy
+
+    private func entry(_ item: SceneItem) -> SceneCatalogEntry? { item.equipmentId.flatMap { catalog[$0]?.catalog } }
+
+    /// Kliknięcie elementu: zaznacza całą najwyższą grupę albo sam element.
+    func selectUnit(of id: String) {
+        selection = Set(SceneGroups.clickSelection(items, id))
+    }
+
+    /// ⌘ / ⇧ + kliknięcie: dodaje albo odejmuje element (całą najwyższą grupę).
+    func toggleUnit(_ id: String) {
+        let unit = SceneGroups.clickSelection(items, id)
+        if unit.allSatisfy({ selection.contains($0) }) {
+            selection.subtract(unit)
+        } else {
+            selection.formUnion(unit)
+        }
+    }
+
+    func selectAll() { selection = Set(items.map(\.id)) }
+
+    var units: [SceneGroups.Unit] { SceneGroups.units(items, selection) }
+
+    /// Zaznaczenie słowami: „Grupa 1” (5 el.), „Stół 3”, „4 elementy”.
+    var selectionTitle: String {
+        let list = units
+        if list.count == 1, list[0].group {
+            let name = groupNames[list[0].key] ?? "Grupa"
+            return "„\(name)” (\(list[0].items.count) el.)"
+        }
+        if selection.count == 1, let id = selection.first, let item = items.first(where: { $0.id == id }) { return "„\(item.name)”" }
+        return SceneGroups.elementsLabel(selection.count)
+    }
+
+    private func notice(_ text: String) {
+        workspace?.snack = Snack(kind: .info, text: text)
+    }
+
+    func group() {
+        guard canEdit else { return }
+        let id = SceneGroups.newID()
+        switch SceneGroups.group(items, selection, id: id) {
+        case .failure(let text):
+            notice(text)
+        case .items(let next):
+            groupNames[id] = SceneGroups.nextName(SceneGroups.usedNames(items, groupNames))
+            apply(next)
+        }
+    }
+
+    func ungroup() {
+        guard canEdit else { return }
+        switch SceneGroups.ungroup(items, selection) {
+        case .failure(let text): notice(text)
+        case .items(let next): apply(next)
+        }
+    }
+
+    /// Rozwiązanie jednej grupy z listy „Grupy” (elementy zostają).
+    func dissolve(_ group: String) {
+        guard canEdit else { return }
+        apply(SceneGroups.dissolve(items, [group]))
+    }
+
+    func renameGroup(_ group: String, _ name: String) {
+        guard canEdit else { return }
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SceneGroups.nameLimit))
+        groupNames[group] = clean.isEmpty ? "Grupa" : clean
+    }
+
+    func selectGroup(_ group: String) { selection = Set(SceneGroups.members(items, group)) }
+
+    func align(_ mode: SceneGroups.AlignMode) {
+        guard canEdit, let next = SceneGroups.align(items, selection, mode, axis: axis.axis, entry: entry) else { return }
+        apply(next)
+    }
+
+    func distribute(across: Bool) {
+        guard canEdit, let next = SceneGroups.distribute(items, selection, across: across, axis: axis.axis, entry: entry) else { return }
+        apply(next)
+    }
+
+    func centerSelection() {
+        guard canEdit, let next = SceneGroups.centerOnAxis(items, selection, axis: axis.axis, entry: entry) else { return }
+        apply(next)
+    }
+
+    func rotateSelection(by delta: Double) {
+        guard canEdit, !selection.isEmpty else { return }
+        apply(SceneGroups.rotate(items, selection, by: delta, entry: entry))
+    }
+
+    private func applyCopies(_ result: SceneGroups.CopyResult?) {
+        guard let result else { return }
+        groupNames = result.names
+        apply(result.items)
+        selection = Set(result.created)
+    }
+
+    /// Kopia zaznaczenia obok (⌘D, „Powiel obok”).
+    func duplicateSelection() {
+        guard canEdit, !selection.isEmpty else { return }
+        applyCopies(SceneGroups.duplicateNearby(items, selection, names: groupNames))
+    }
+
+    /// Kopia zaznaczenia po drugiej stronie osi (położenie i kierunek odbite).
+    func mirrorSelection() {
+        guard canEdit, !selection.isEmpty else { return }
+        applyCopies(SceneGroups.mirror(items, selection, names: groupNames, axis: axis.axis))
+    }
+
+    /// „Powiel…”: kilka kopii zaznaczenia obok siebie (kierunek względem sceny, odstęp między obrysami).
+    func repeatSelection(copies: Int, direction: SceneGroups.Direction, gap: Double) {
+        guard canEdit, !selection.isEmpty else { return }
+        applyCopies(SceneGroups.duplicate(items, selection, names: groupNames, copies: copies, direction: direction, gap: gap,
+                                          axis: axis.axis, entry: entry))
+    }
+
+    // MARK: Biblioteka grup
+
+    /// Biblioteka grup i wpisy katalogu dla sprzętu w niej (bez migracji albo bez dostępu — bez sekcji „Zapisane grupy”).
+    func loadBlocks() async {
+        struct Reply: Decodable {
+            let blocks: [SceneBlock]
+            let catalog: [String: SceneCatalogItem]?
+            let canCreate: Bool?
+            let unavailable: Bool?
+        }
+        guard let data = try? await get(["op": "blocks"]), let reply = try? JSONDecoder().decode(Reply.self, from: data),
+              reply.unavailable != true else {
+            blocks = nil
+            canSaveBlocks = false
+            return
+        }
+        for (id, item) in reply.catalog ?? [:] where catalog[id] == nil { catalog[id] = item }
+        blocks = reply.blocks
+        canSaveBlocks = reply.canCreate ?? false
+    }
+
+    /// Grupa z biblioteki w punkcie (kliknięcie — środek widoku, upuszczenie — miejsce), ustawiona względem osi tej wizualizacji.
+    func insertBlock(_ id: String, at point: CGPoint) {
+        guard canEdit, let block = blocks?.first(where: { $0.id == id }) else { return }
+        let placed = SceneGroups.placeBlock(block, at: point, axis: axis.axis, names: groupNames)
+        groupNames = placed.names
+        apply(items + placed.items)
+        selection = Set(placed.created)
+    }
+
+    /// „Zapisz w bibliotece…”: nazwa z zaznaczonej grupy (albo pierwszego elementu).
+    func askSaveBlock() {
+        guard !selection.isEmpty, canSaveBlocks else { return }
+        let list = units
+        var name = "Grupa"
+        if list.count == 1, list[0].group {
+            name = groupNames[list[0].key] ?? "Grupa"
+        } else if let first = items.first(where: { selection.contains($0.id) }) {
+            name = first.name
+        }
+        blockSheet = .save(name)
+    }
+
+    func saveBlock(name: String) async {
+        guard let workspace,
+              let draft = SceneGroups.blockDraft(items, selection, names: groupNames, name: name, axis: axis.axis, entry: entry) else { return }
+        do {
+            let encodedItems = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(draft.items))
+            let encodedNames = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(draft.groupNames))
+            _ = try await workspace.withPending("Zapisuję grupę w bibliotece…") {
+                try await self.post("block_save", ["name": .string(name), "items": encodedItems, "groupNames": encodedNames])
+            }
+            await loadBlocks()
+            workspace.succeed("Grupa „\(name)” zapisana w bibliotece — paleta → „Zapisane grupy”")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się zapisać grupy.")
+        }
+    }
+
+    func renameBlock(_ block: SceneBlock, name: String) async {
+        guard let workspace, name != block.name else { return }
+        do {
+            _ = try await workspace.withPending("Zmieniam nazwę grupy…") {
+                try await self.post("block_rename", ["id": .string(block.id), "name": .string(name)])
+            }
+            await loadBlocks()
+            workspace.succeed("Nazwa grupy zmieniona")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się zmienić nazwy grupy.")
+        }
+    }
+
+    func deleteBlock(_ block: SceneBlock) async {
+        guard let workspace else { return }
+        do {
+            _ = try await workspace.withPending("Usuwam grupę z biblioteki…") {
+                try await self.post("block_delete", ["id": .string(block.id)])
+            }
+            await loadBlocks()
+            workspace.succeed("Grupa usunięta z biblioteki")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się usunąć grupy.")
+        }
+    }
+
+    /// Delete / Backspace, menu, panel: pytanie przed usunięciem zaznaczonych.
+    func askRemoval() {
+        guard canEdit, !selection.isEmpty else { return }
+        pendingRemoval = items.map(\.id).filter { selection.contains($0) }
+    }
+
+    func remove(_ ids: [String]) {
+        guard canEdit else { return }
+        let drop = Set(ids)
+        apply(items.filter { !drop.contains($0.id) })
+        selection.subtract(drop)
+    }
+
+    // MARK: Źródła prądu
+
+    /// Pobór sprzętu przypisany do najbliższych ustawionych źródeł.
+    var powerLoad: ScenePower.Load {
+        ScenePower.load(items, entry: { item in item.equipmentId.flatMap { self.catalog[$0]?.catalog } }, points: power?.points ?? [])
+    }
+
+    /// Wskazanie na widoku: oś symetrii albo miejsce źródła prądu (zapis w lokalizacji).
+    func handlePick(_ pick: ScenePick, at point: CGPoint) {
+        let rotation = axis.axis.rotation
+        switch pick {
+        case .axis:
+            setAxis(SceneAxis(x: Double(point.x), y: Double(point.y), rotation: rotation))
+        case .place(let key):
+            Task { await powerOp(["action": .string("place"), "key": .string(key), "at": spot(point, rotation)]) }
+        case .add(let voltage, let rating):
+            Task { await powerOp(["action": .string("add"), "voltage": .number(Double(voltage)), "rating": .number(Double(rating)),
+                                  "quantity": .number(1), "at": spot(point, rotation)]) }
+        }
+    }
+
+    private func spot(_ point: CGPoint, _ rotation: Double) -> JSONValue {
+        .object(["x": .number(Double(point.x)), "y": .number(Double(point.y)), "rotation": .number(rotation)])
+    }
+
+    /// Zmiana źródła prądu w lokalizacji (położenie, zdjęcie z planu, nowe źródło) — od razu.
+    func powerOp(_ body: [String: JSONValue]) async {
+        guard let workspace, let id = openedID else { return }
+        var payload = body
+        payload["id"] = .string(id)
+        do {
+            let reply = try await workspace.withPending("Zapisuję źródło prądu…") { try await self.post("power", payload) }
+            if let value = reply["power"] {
+                power = try JSONDecoder().decode(VisualizationPower.self, from: JSONEncoder().encode(value))
+            }
+            workspace.succeed("Źródło prądu zapisane w lokalizacji")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się zapisać źródła prądu.")
         }
     }
 
@@ -411,55 +808,64 @@ struct VisualizationCreateRequest {
         }
         guard clamped != room else { return }
         room = clamped
-        markDirty()
     }
 
     // MARK: Zapis
 
-    private func markDirty() {
-        if saveState != .conflict { saveState = .dirty }
-        saveTask?.cancel()
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            guard !Task.isCancelled else { return }
-            await self?.save()
-        }
-    }
-
-    /// Zapisuje od razu, jeśli są niezapisane zmiany (przed przeliczeniem, zmianą sal, wyjściem z edytora).
-    func flush() async {
-        saveTask?.cancel()
-        if saveState == .dirty || saveState == .failed { await save() }
-        while savingNow { try? await Task.sleep(nanoseconds: 100_000_000) }
-    }
-
-    private func save() async {
-        guard let id = openedID, saveState != .conflict, !savingNow else { return }
-        savingNow = true
-        defer { savingNow = false }
-        let snapshot = items
-        let roomSnapshot = payload?.plan == nil ? room : nil
-        saveState = .saving
+    /// Zapis sceny („Zapisz”, ⌘S) — z salą bez rzutu, osią i przejściem; z wersją sceny, od której zaczęła się edycja.
+    /// `true` — zapisane albo nie było czego zapisywać. Wersja zapisana w międzyczasie gdzie indziej — pytanie (`conflictOpen`).
+    @discardableResult func save() async -> Bool {
+        guard let workspace, let id = openedID, !saving else { return false }
+        let snapshot = currentDoc
+        guard snapshot != savedDoc else { return true }
+        saving = true
+        defer { saving = false }
         do {
-            let doc = VisualizationSceneDoc(items: snapshot, room: roomSnapshot)
-            let scene = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(doc))
-            let reply = try await post("update", ["id": .string(id), "revision": .number(Double(revision)), "scene": scene])
+            let scene = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(snapshot))
+            let base = revision
+            let reply = try await workspace.withPending("Zapisuję wizualizację…") {
+                try await self.post("update", ["id": .string(id), "revision": .number(Double(base)), "scene": scene])
+            }
+            guard openedID == id else { return true }
             revision = Int(reply["revision"]?.number ?? Double(revision))
-            if items == snapshot && (payload?.plan != nil || room == roomSnapshot) { saveState = .saved } else { markDirty() }
+            savedDoc = snapshot
+            workspace.succeed("Wizualizacja zapisana")
+            return true
         } catch let failure as NativeFailure where failure.status == 409 {
-            saveState = .conflict
-            workspace?.error = failure.message
+            conflictOpen = true
+            return false
         } catch {
-            saveState = .failed
-            workspace?.error = failureText(error, "Nie udało się zapisać wizualizacji.")
+            workspace.error = failureText(error, "Nie udało się zapisać wizualizacji.")
+            return false
         }
+    }
+
+    /// Konflikt przy zapisie: moja scena na aktualnej wersji z serwera (zmiany z drugiego miejsca zostaną zastąpione).
+    @discardableResult func overwrite() async -> Bool {
+        guard let id = openedID else { return false }
+        do {
+            let data = try await get(["op": "get", "id": id])
+            let detail = try JSONDecoder().decode(VisualizationPayload.self, from: data)
+            guard openedID == id else { return false }
+            revision = detail.visualization.revision
+        } catch {
+            workspace?.error = failureText(error, "Nie udało się pobrać aktualnej wersji.")
+            return false
+        }
+        return await save()
+    }
+
+    /// Konflikt przy zapisie albo „Wczytaj zapisaną”: moje zmiany przepadają, scena z serwera.
+    func discardChanges() async {
+        guard let id = openedID else { return }
+        await loadDetail(id, keepItems: false)
     }
 
     // MARK: Sale, nazwa, powiązania
 
+    /// Części sal rzutu — od razu na serwerze (scena w edytorze zostaje, także z niezapisanymi zmianami).
     func setParts(_ parts: [String]) async {
         guard let id = openedID, let plan = payload?.plan else { return }
-        await flush()
         do {
             let reply = try await post("update", ["id": .string(id), "revision": .number(Double(revision)), "planId": .string(plan.id),
                                                   "parts": .array(parts.map(JSONValue.string))])
@@ -543,7 +949,8 @@ struct VisualizationCreateRequest {
     /// Przeliczenie trwa do kilku minut — własne żądanie z długim czasem oczekiwania (sesja NativeAPI kończy po 3 minutach).
     func build() async {
         guard let workspace, let id = openedID, let api else { return }
-        await flush()
+        // Przeliczenie liczy scenę zapisaną na serwerze — niezapisane zmiany najpierw do zapisu.
+        if hasChanges, !(await save()) { return }
         do {
             let reply: [String: JSONValue] = try await workspace.withPending("Przeliczanie wizualizacji — widoki, Capture, MAPP 3D…") {
                 guard let url = URL(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/native/v1/visualizations") else {
@@ -601,6 +1008,52 @@ struct VisualizationCreateRequest {
             }
         } catch {
             workspace.error = failureText(error, "Nie udało się zmienić linku.")
+        }
+    }
+}
+
+// MARK: Zakończenie aplikacji z niezapisanymi zmianami
+
+extension VisualizationsStore {
+    /// Zakończenie aplikacji, gdy w którymś oknie jest wizualizacja z niezapisanymi zmianami: „Zapisz”, „Anuluj” albo
+    /// „Nie zapisuj”; potem dalsze sprawdzenie przed zakończeniem (`BackgroundMode` — wysyłka na Dysk). `nil` — nie ma
+    /// czego zapisywać.
+    static func confirmQuit() -> NSApplication.TerminateReply? {
+        guard let primary = WorkspaceHub.current?.primary else { return nil }
+        let workspaces = [primary] + primary.windowWorkspaces.allObjects
+        let stores = workspaces.map { $0.visualizations }.filter { $0.hasChanges }
+        guard let first = stores.first else { return nil }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        let name = first.payload?.visualization.name ?? "wizualizacja"
+        alert.messageText = stores.count == 1 ? "Zapisać zmiany w wizualizacji „\(name)”?" : "Zapisać zmiany w wizualizacjach (\(stores.count))?"
+        alert.informativeText = "Jeśli nie zapiszesz, zmiany zostaną utracone."
+        alert.addButton(withTitle: "Zapisz")
+        alert.addButton(withTitle: "Anuluj").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "Nie zapisuj").hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            Task { @MainActor in
+                for store in stores {
+                    let saved = await store.save()
+                    if !saved {
+                        store.workspace?.activeNavigation.window?.makeKeyAndOrderFront(nil)
+                        NSApp.reply(toApplicationShouldTerminate: false)
+                        return
+                    }
+                }
+                switch BackgroundMode.shouldTerminate() {
+                case .terminateNow: NSApp.reply(toApplicationShouldTerminate: true)
+                case .terminateCancel: NSApp.reply(toApplicationShouldTerminate: false)
+                default: break
+                }
+            }
+            return .terminateLater
+        case .alertThirdButtonReturn:
+            return BackgroundMode.shouldTerminate()
+        default:
+            first.workspace?.activeNavigation.window?.makeKeyAndOrderFront(nil)
+            return .terminateCancel
         }
     }
 }

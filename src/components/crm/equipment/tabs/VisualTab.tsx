@@ -12,7 +12,7 @@ import {
   VISUAL_AXIS_ROLES, VISUAL_CARD_DIMENSIONS, VISUAL_MODEL_BUCKET, VISUAL_FIXTURE_MOUNTS, VISUAL_FIXTURE_TYPES, VISUAL_KINDS, VISUAL_LIMITS, VISUAL_MAPP_DEFAULT_PROXY,
   VISUAL_MAPP_SUGGESTIONS, VISUAL_SPEAKER_STACKS, checkVisualProfile, visualCaptureText, visualDimensionLabel, visualFixtureMountLabel,
   visualFixtureTypeLabel, visualKindLabel, visualMappText, visualProfileColumns, visualProfileForKind, visualProfileFromRow,
-  visualModelFromRow, visualProfileSummary, visualSpeakerStackLabel,
+  visualCoverageText, visualModelFromRow, visualProfileSummary, visualSpeakerStackLabel,
   type EquipmentVisualAxes, type EquipmentVisualProfile, type EquipmentVisualRecord, type VisualAxis, type VisualFixtureMount,
   type VisualFixtureType, type VisualKind, type VisualModel, type VisualSpeakerStack,
 } from '@/lib/CRM/equipment/visualProfile';
@@ -401,6 +401,16 @@ export function VisualTab({ equipment, canManage }: VisualTabProps) {
                   ))}
                 </select>
               </div>
+              <div>
+                <label className={LABEL}>Kąt pokrycia z karty producenta [°]</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" min={1} max={VISUAL_LIMITS.coverageH} step={1} className={FIELD} placeholder="poziomo"
+                    value={draft.coverageH ?? ''} onChange={(e) => update({ coverageH: e.target.value === '' ? null : Number(e.target.value) })} />
+                  <input type="number" min={1} max={VISUAL_LIMITS.coverageV} step={1} className={FIELD} placeholder="pionowo"
+                    value={draft.coverageV ?? ''} onChange={(e) => update({ coverageV: e.target.value === '' ? null : Number(e.target.value) })} />
+                </div>
+                <p className={HINT}>Z danych producenta — w edytorze wizualizacji pokazuje krawędzie pokrycia. Pionowy pusty dla grona (zależy od kątów między skrzyniami) i subwooferów.</p>
+              </div>
             </>
           )}
 
@@ -461,6 +471,7 @@ export function VisualTab({ equipment, canManage }: VisualTabProps) {
         : 'bez gron (skrzynie osobno albo Groundstacked)']);
     }
     rows.push(['Domyślne ustawienie', visualSpeakerStackLabel(record.speakerStack)]);
+    rows.push(['Kąt pokrycia', visualCoverageText(record) || 'nieznany']);
   }
   if (record.notes) rows.push(['Notatka', record.notes]);
   const changed = [formatDateTime(record.updatedAt), record.updatedBy].filter(Boolean).join(' · ');

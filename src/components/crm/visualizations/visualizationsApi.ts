@@ -2,6 +2,7 @@
 
 import { supabase } from '@/lib/supabase/browser';
 import type { LocationRoomSize, SceneCatalogItem, VisualizationScene } from '@/lib/CRM/visualizations/visualizationScene';
+import type { VisualizationPower } from '@/lib/CRM/visualizations/visualizationPower';
 
 /* Wizualizacje w CRM — wywołania `/bridge/native/v1/visualizations` tokenem sesji (te same co Mac). */
 
@@ -94,6 +95,8 @@ export interface VisualizationPayload {
   visualization: VisualizationDetail;
   plan: VisualizationPlan | null;
   catalog: Record<string, SceneCatalogItem>;
+  /** Źródła prądu z lokalizacji (u384); brak — starszy serwer. */
+  power?: VisualizationPower;
 }
 
 export interface PlanLines {

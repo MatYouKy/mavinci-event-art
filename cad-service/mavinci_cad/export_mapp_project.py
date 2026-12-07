@@ -219,15 +219,31 @@ def _explicit_areas(scene: Scene) -> list[list[tuple[float, float]]] | None:
 
 def _explicit_labelled(scene: Scene) -> list[tuple[str | None, list[tuple[float, float]]]] | None:
     """Jak `_explicit_areas`, z nazwą strefy (`venue.audience_names`, np. części sal łączonych)."""
+    zones = _explicit_zones(scene)
+    return None if zones is None else [(name, poly) for name, poly, _ in zones]
+
+
+AUDIENCE_KINDS = ("seated", "standing")
+
+
+def _explicit_zones(scene: Scene) -> list[tuple[str | None, list[tuple[float, float]], str]] | None:
+    """Strefy widowni ze sceny z nazwą i rodzajem (`venue.audience_kinds`: `seated` — uszy 1,2 m, `standing` — 1,7 m;
+    bez listy — wszystkie siedzące). Każda wypukła, przycięta do AUDIENCE_START_M od sceny."""
     areas = (scene.venue or {}).get("audience_areas")
     if not areas:
         return None
     names = list((scene.venue or {}).get("audience_names") or [])
     if names and len(names) != len(areas):
         raise ValueError("venue.audience_names: podaj nazwę dla każdej strefy widowni.")
+    kinds = list((scene.venue or {}).get("audience_kinds") or [])
+    if kinds and len(kinds) != len(areas):
+        raise ValueError("venue.audience_kinds: podaj rodzaj dla każdej strefy widowni.")
     out = []
     start = [(AUDIENCE_START_M, -1e6), (1e6, -1e6), (1e6, 1e6), (AUDIENCE_START_M, 1e6)]
     for k, area in enumerate(areas, 1):
+        kind = str(kinds[k - 1]) if kinds else "seated"
+        if kind not in AUDIENCE_KINDS:
+            raise ValueError(f"Strefa widowni {k}: nieznany rodzaj {kind!r} (seated albo standing).")
         poly = _clean([(float(p[0]), float(p[1])) for p in area])
         if len(poly) < 3 or _area(poly) <= 0:
             raise ValueError(f"Strefa widowni {k}: za mało punktów albo zerowe pole.")
@@ -235,7 +251,7 @@ def _explicit_labelled(scene: Scene) -> list[tuple[str | None, list[tuple[float,
             raise ValueError(f"Strefa widowni {k} nie jest wypukła — podziel ją na wypukłe części.")
         clipped = _clean(_intersect_convex(poly, start))
         if len(clipped) >= 3 and _area(clipped) > 0.25:
-            out.append((str(names[k - 1]) if names else None, clipped))
+            out.append((str(names[k - 1]) if names else None, clipped, kind))
     return out
 
 
@@ -244,15 +260,21 @@ def audience_zones(scene: Scene, venue_segments=None, wall_layers=None) -> list[
 
     Strefy widowni: podane w scenie (`venue.audience_areas`), a bez nich sala od AUDIENCE_START_M
     przed sceną do tylnej ściany, między ścianami bocznymi (bez stref za sceną). Bez rzutu sali —
-    prostokąt wokół stołów i parkietu z marginesem 1,5 m.
+    prostokąt wokół stołów i parkietu z marginesem 1,5 m. Strefy z edytora wizualizacji
+    (`venue.audience_source = "editor"`) mają nazwy jak w edytorze, a stojące (`audience_kinds`) — uszy 1,7 m.
     """
-    labelled = _explicit_labelled(scene)
-    if labelled is None:
+    explicit = _explicit_zones(scene)
+    editor = (scene.venue or {}).get("audience_source") == "editor"
+    fixed_standing: list = []
+    if explicit is None:
         rect = _room_rect(scene, venue_segments, wall_layers)
         if rect is None:
             return []
         x0, y0, x1, y1 = rect
         labelled = [(None, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])]
+    else:
+        labelled = [(name, poly) for name, poly, kind in explicit if kind == "seated"]
+        fixed_standing = [(name, poly) for name, poly, kind in explicit if kind == "standing"]
     areas = [poly for _, poly in labelled]
     seated = list(labelled)
     standing = []
@@ -273,9 +295,9 @@ def audience_zones(scene: Scene, venue_segments=None, wall_layers=None) -> list[
     for k, (label, poly) in enumerate(seated, 1):
         if label is None:
             name = f"Widownia siedząca {k}" if len(seated) > 1 else "Widownia siedząca"
-        else:  # nazwa części sali, a gdy parkiet ją dzieli — z numerem kawałka
+        else:  # nazwa części sali (z edytora — strefy), a gdy parkiet ją dzieli — z numerem kawałka
             seen[label] = seen.get(label, 0) + 1
-            name = f"Widownia {label}" + (f" {seen[label]}" if per_label[label] > 1 else "")
+            name = ("" if editor else "Widownia ") + label + (f" {seen[label]}" if per_label[label] > 1 else "")
         zone = {"nazwa": name, "punkty": poly, "wysokosc_uszu": SEATED_EAR_M}
         if label is not None:
             zone["czesc"] = label
@@ -283,6 +305,13 @@ def audience_zones(scene: Scene, venue_segments=None, wall_layers=None) -> list[
     for k, (name, poly) in enumerate(standing, 1):
         zones.append({"nazwa": f"Parkiet {k}" if len(standing) > 1 else "Parkiet", "punkty": poly,
                       "wysokosc_uszu": STANDING_EAR_M, "element": name})
+    names = [z["nazwa"] for z in zones]
+    for k, (label, poly) in enumerate(fixed_standing, 1):
+        name = label or (f"Widownia stojąca {k}" if len(fixed_standing) > 1 else "Widownia stojąca")
+        while name in names:
+            name = f"{name} {k}"
+        names.append(name)
+        zones.append({"nazwa": name, "punkty": poly, "wysokosc_uszu": STANDING_EAR_M})
     return zones
 
 

@@ -122,8 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Zamknięcie okna nie kończy aplikacji — działa dalej w tle na pasku menu (synchronizacja, komunikator, pliki w Finderze,
     /// wysyłka na Dysk); ikona w Docku znika razem z ostatnim oknem. „Zakończ Mavinci” w menu.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    /// Zakończenie w trakcie wysyłki na Dysk — pytanie i zapis kolejki (pliki wyślą się po ponownym uruchomieniu).
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { BackgroundMode.shouldTerminate() }
+    /// Zakończenie z niezapisaną wizualizacją — pytanie „Zapisać zmiany?”; w trakcie wysyłki na Dysk — pytanie i zapis kolejki
+    /// (pliki wyślą się po ponownym uruchomieniu).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        VisualizationsStore.confirmQuit() ?? BackgroundMode.shouldTerminate()
+    }
     func applicationWillTerminate(_ notification: Notification) { MaterialsUploadJournal.flush() }
     /// Menu ikony w Docku: okna Mavinci (macOS dodaje je sam) i „Nowe okno” — jak w VS Code.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {

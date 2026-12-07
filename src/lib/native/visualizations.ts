@@ -1,6 +1,7 @@
 import 'server-only';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { NativeContext } from './auth';
+import { can } from './auth';
 import { CadServiceError, runCadJob } from './cadService';
 import { storagePath } from './eventFiles';
 import { createZip } from '@/lib/social/zip.server';
@@ -9,11 +10,16 @@ import {
 } from '@/lib/CRM/equipment/visualProfile';
 import { LOCATION_PLAN_BUCKET, planNameKey } from '@/lib/CRM/locations/locationPlans';
 import {
-  DEFAULT_ROOM, VISUALIZATION_BUCKET, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
+  DEFAULT_ROOM, VISUALIZATION_BUCKET, VISUALIZATION_SCENE_FORMAT, VISUALIZATION_SCENE_VERSION, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
   DEFAULT_CEILING_M, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentIds, sceneOpenings,
   visualizationFileName, visualizationSummary,
   type LocationRoomSize, type SceneCatalogItem, type SceneKind, type SceneRoom, type VisualizationScene,
 } from '@/lib/CRM/visualizations/visualizationScene';
+import {
+  POWER_POINT_LIMITS, POWER_RATINGS_400, cleanSpot, roomCentres, spotOf,
+  type PowerSpot, type VisualizationPower, type VisualizationPowerPoint,
+} from '@/lib/CRM/visualizations/visualizationPower';
+import { BLOCK_MAX_ITEMS, BLOCK_NAME_MAX, blockSummary, type SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 
 /*
  * Wizualizacje (Strefa sprzedawcy; CRM `VisualizationsWorkspace`, Mac `Visualizations/`): lista, scena na rzucie obiektu,
@@ -26,7 +32,17 @@ import {
 type Row = Record<string, any>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINK_TTL = 3600;
-const EQUIPMENT_FIELDS = 'id,name,brand,model,dimensions_cm,weight_kg,total_quantity,deleted_at';
+const EQUIPMENT_FIELDS = 'id,name,brand,model,dimensions_cm,weight_kg,total_quantity,deleted_at,power_specs';
+
+/** Pobór mocy z karty sprzętu [W]: moc albo prąd × napięcie (domyślnie 230 V); `null` — brak danych. */
+function powerWatts(equipment: Row | null | undefined): number | null {
+  const specs = (equipment?.power_specs && typeof equipment.power_specs === 'object' ? equipment.power_specs : {}) as Row;
+  const watts = Number(specs.power_watts);
+  if (specs.power_watts != null && Number.isFinite(watts) && watts > 0) return watts;
+  const amps = Number(specs.current_amps);
+  const volts = Number(specs.voltage_volts) || 230;
+  return specs.current_amps != null && Number.isFinite(amps) && amps > 0 ? Math.round(amps * volts) : null;
+}
 const MIME: Record<string, string> = {
   png: 'image/png', json: 'application/json', glb: 'model/gltf-binary', usdz: 'model/vnd.usdz+zip', csv: 'text/csv',
   dxf: 'image/vnd.dxf', mvr: 'application/octet-stream', mapp: 'application/octet-stream', zip: 'application/zip',
@@ -189,7 +205,7 @@ export async function visualizationLinks(ctx: NativeContext, query: string) {
 
 function fallbackItem(equipment: Row): SceneCatalogItem {
   const item = visualCatalogItem(equipment as Row & { id: string }, visualProfileForKind('prop'));
-  return { ...item, kind: 'prop', defaults: {}, hasModel: false, fallback: true };
+  return { ...item, catalog: { ...item.catalog, power_w: powerWatts(equipment) }, kind: 'prop', defaults: {}, hasModel: false, fallback: true };
 }
 
 /** Katalog edytora: sprzęt z wpisem „Wizualizacja” (rodzaj, wymiary, model 3D); pozycje z brakami są pominięte. */
@@ -204,8 +220,8 @@ export async function visualizationCatalog(ctx: NativeContext) {
     if (!equipment || equipment.deleted_at || !profile) continue;
     const entry = visualCatalogItem(equipment as Row & { id: string }, profile);
     if (entry.problems.length) continue;
-    items.push({ equipmentId: entry.equipmentId, kind: entry.kind as SceneKind, defaults: entry.defaults, catalog: entry.catalog,
-      hasModel: !!visualModelFromRow(row), fallback: false });
+    items.push({ equipmentId: entry.equipmentId, kind: entry.kind as SceneKind, defaults: entry.defaults,
+      catalog: { ...entry.catalog, coverage: entry.coverage, power_w: powerWatts(equipment) }, hasModel: !!visualModelFromRow(row), fallback: false });
   }
   items.sort((a, b) => a.catalog.name.localeCompare(b.catalog.name, 'pl'));
   return { items };
@@ -240,7 +256,7 @@ async function sceneCatalog(ctx: NativeContext, ids: string[]) {
     const entry = visualCatalogItem(item as Row & { id: string }, profile);
     const model = visualModelFromRow(row);
     catalog[entry.equipmentId] = { equipmentId: entry.equipmentId, kind: entry.kind as SceneKind, defaults: entry.defaults,
-      catalog: entry.catalog, hasModel: !!model, fallback: false };
+      catalog: { ...entry.catalog, coverage: entry.coverage, power_w: powerWatts(item) }, hasModel: !!model, fallback: false };
     if (model) models[entry.equipmentId] = model.glbPath;
   }
   for (const row of (equipment.data || []) as Row[]) {
@@ -303,8 +319,8 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
   const r = await rights(ctx);
   const row = await readRow(ctx, checkId(id));
   const scene = sceneOf(row);
-  const [plan, { catalog }, files] = await Promise.all([
-    planDetail(ctx, row.plan_id ?? null), sceneCatalog(ctx, sceneEquipmentIds(scene)), buildLinks(ctx, row),
+  const [plan, { catalog }, files, power] = await Promise.all([
+    planDetail(ctx, row.plan_id ?? null), sceneCatalog(ctx, sceneEquipmentIds(scene)), buildLinks(ctx, row), visualizationPower(ctx, row, scene),
   ]);
   return {
     visualization: {
@@ -330,7 +346,190 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
     },
     plan,
     catalog,
+    power,
   };
+}
+
+// MARK: Źródła prądu (lokalizacja)
+
+const POWER_LISTS = [{ voltage: 230 as const, key: 'power_230v_points' }, { voltage: 400 as const, key: 'power_400v_points' }];
+const canManagePower = (ctx: NativeContext) => ctx.employee.isAdmin || can(ctx.employee, 'locations_manage');
+
+/** Układ położeń wizualizacji: rzut obiektu (id rzutu) albo sala z wymiarów (środki sal lokalizacji w scenie). */
+function powerFrame(row: Row, scene: VisualizationScene, rooms: LocationRoomSize[]) {
+  if (row.plan_id) return { frame: 'plan' as const, planId: String(row.plan_id), centres: new Map<string, { x: number; y: number; width: number }>() };
+  if (scene.room && scene.room.rooms.length) {
+    const centres = roomCentres(rooms, scene.room.rooms);
+    if (centres.size) return { frame: 'room' as const, planId: null, centres };
+  }
+  return null;
+}
+
+async function readLocationPower(ctx: NativeContext, locationId: string) {
+  const { data, error } = await ctx.supabase.from('locations').select('id,rooms,updated_at').eq('id', locationId).maybeSingle();
+  if (error) throw error;
+  if (!data) fail('Nie znaleziono lokalizacji.', 404);
+  return data as Row;
+}
+
+function powerPoints(location: Row, frame: NonNullable<ReturnType<typeof powerFrame>>): VisualizationPowerPoint[] {
+  const out: VisualizationPowerPoint[] = [];
+  for (const room of (Array.isArray(location.rooms) ? location.rooms : []) as Row[]) {
+    const roomId = String(room?.id ?? '');
+    const technical = (room?.technical && typeof room.technical === 'object' ? room.technical : {}) as Row;
+    // Sala z wymiarów: tylko sale wizualizacji; rzut obiektu: wszystkie sale obiektu.
+    const centre = frame.frame === 'room' ? frame.centres.get(roomId) : null;
+    if (frame.frame === 'room' && !centre) continue;
+    for (const list of POWER_LISTS) {
+      for (const point of (Array.isArray(technical[list.key]) ? technical[list.key] : []) as Row[]) {
+        const placement = (point?.placement && typeof point.placement === 'object' ? point.placement : {}) as Row;
+        let at: PowerSpot | null = null;
+        if (frame.frame === 'plan') {
+          at = spotOf(((placement.plans && typeof placement.plans === 'object' ? placement.plans : {}) as Row)[frame.planId!]);
+        } else {
+          const local = spotOf(placement.room);
+          at = local && centre ? cleanSpot({ x: centre.x + local.x, y: centre.y + local.y, rotation: local.rotation }) : null;
+        }
+        const rating = list.voltage === 230 ? 16 : point.rating_a === 'other' ? 'other' : Number(point.rating_a) || null;
+        out.push({
+          key: `${roomId}:${list.voltage}:${String(point.id)}`, roomId, roomName: String(room?.name ?? ''), voltage: list.voltage,
+          rating, quantity: Number.isInteger(point.quantity) ? point.quantity : null,
+          detail: String((list.voltage === 230 ? point.circuit : point.connector) ?? '').slice(0, 200),
+          position: String(point.position ?? '').slice(0, 1000), at,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Źródła prądu dla edytora: punkty z kart sal lokalizacji z położeniem w układzie tej wizualizacji. */
+async function visualizationPower(ctx: NativeContext, row: Row, scene: VisualizationScene): Promise<VisualizationPower> {
+  const editable = canManagePower(ctx);
+  if (!row.location_id) return { points: [], editable: false, frame: null, note: 'Bez lokalizacji — źródła prądu zapisują się w lokalizacji (wybierz salę).' };
+  const location = await readLocationPower(ctx, String(row.location_id));
+  const frame = powerFrame(row, scene, locationRooms(location.rooms));
+  if (!frame) return { points: [], editable: false, frame: null, note: 'Sale lokalizacji bez wymiarów — uzupełnij wymiary sali albo dodaj rzut obiektu.' };
+  return {
+    points: powerPoints(location, frame), editable, frame: frame.frame,
+    note: editable ? null : 'Położenie źródeł zmienia osoba z uprawnieniem do lokalizacji.',
+  };
+}
+
+/**
+ * Zmiana źródeł prądu z edytora (zapis w lokalizacji, z kontrolą zmian): `place` — położenie punktu w układzie wizualizacji,
+ * `unplace` — zdjęcie z planu, `add` — nowe gniazdo 230 V albo przyłącze 400 V w sali pod wskazanym punktem.
+ */
+export async function updateVisualizationPower(ctx: NativeContext, body: Row) {
+  if (!canManagePower(ctx)) fail('Źródła prądu zmienia osoba z uprawnieniem do lokalizacji (lokalizacje — zarządzanie).', 403);
+  const row = await readRow(ctx, checkId(body.id));
+  if (!row.location_id) fail('Wizualizacja nie ma lokalizacji.');
+  const scene = sceneOf(row);
+  const location = await readLocationPower(ctx, String(row.location_id));
+  const rooms = (Array.isArray(location.rooms) ? location.rooms : []) as Row[];
+  const frame = powerFrame(row, scene, locationRooms(rooms));
+  if (!frame) fail('Sale lokalizacji bez wymiarów — uzupełnij wymiary sali albo dodaj rzut obiektu.');
+  const at = body.at === undefined || body.at === null ? null : spotOf(body.at);
+  if (at && (Math.abs(at.x) > 100000 || Math.abs(at.y) > 100000)) fail('Położenie poza zakresem.');
+  /** Położenie w układzie zapisu (rzut albo sala) dla sali `roomId`. */
+  const stored = (roomId: string, spot: PowerSpot): PowerSpot => {
+    if (frame!.frame === 'plan') return cleanSpot(spot);
+    const centre = frame!.centres.get(roomId);
+    if (!centre) fail('Ta sala nie należy do sali wizualizacji.');
+    return cleanSpot({ x: spot.x - centre!.x, y: spot.y - centre!.y, rotation: spot.rotation });
+  };
+  const withPlacement = (point: Row, roomId: string, spot: PowerSpot | null): Row => {
+    const placement = { ...((point.placement && typeof point.placement === 'object' ? point.placement : {}) as Row) };
+    if (frame!.frame === 'plan') {
+      const plans = { ...((placement.plans && typeof placement.plans === 'object' ? placement.plans : {}) as Row) };
+      if (spot) plans[frame!.planId!] = stored(roomId, spot); else delete plans[frame!.planId!];
+      if (Object.keys(plans).length) placement.plans = plans; else delete placement.plans;
+    } else if (spot) {
+      placement.room = stored(roomId, spot);
+    } else {
+      delete placement.room;
+    }
+    const next = { ...point };
+    if (Object.keys(placement).length) next.placement = placement; else delete next.placement;
+    return next;
+  };
+
+  let nextRooms: Row[];
+  const action = String(body.action ?? '');
+  if (action === 'place' || action === 'unplace') {
+    const [roomId, voltage, pointId] = String(body.key ?? '').split(':');
+    const list = POWER_LISTS.find((l) => String(l.voltage) === voltage);
+    if (!list || !roomId || !pointId) fail('Nieprawidłowe źródło prądu.');
+    if (action === 'place' && !at) fail('Wskaż miejsce na planie.');
+    let found = false;
+    nextRooms = rooms.map((room) => {
+      if (String(room?.id) !== roomId) return room;
+      const technical = { ...((room.technical && typeof room.technical === 'object' ? room.technical : {}) as Row) };
+      const points = (Array.isArray(technical[list!.key]) ? technical[list!.key] : []) as Row[];
+      technical[list!.key] = points.map((point) => {
+        if (String(point?.id) !== pointId) return point;
+        found = true;
+        return withPlacement(point, roomId, action === 'place' ? at : null);
+      });
+      return { ...room, technical };
+    });
+    if (!found) fail('Tego źródła nie ma już w lokalizacji — odśwież.', 404);
+  } else if (action === 'add') {
+    if (!at) fail('Wskaż miejsce na planie.');
+    const voltage = Number(body.voltage) === 400 ? 400 : 230;
+    const rating = voltage === 400 ? Number(body.rating) : 16;
+    if (voltage === 400 && !(POWER_RATINGS_400 as readonly number[]).includes(rating)) fail('Wybierz 16, 32 albo 63 A.');
+    const quantity = Number(body.quantity ?? 1);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000) fail('Liczba gniazd od 1 do 1000.');
+    // Sala pod punktem: część rzutu o tej nazwie albo pas sali w sali z wymiarów; inaczej pierwsza sala wizualizacji.
+    let roomId: string | null = null;
+    if (frame!.frame === 'plan') {
+      const plan = await planDetail(ctx, frame!.planId);
+      const inside = (poly: number[][], x: number, y: number) => {
+        let hit = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const [xi, yi] = poly[i];
+          const [xj, yj] = poly[j];
+          if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+        }
+        return hit;
+      };
+      const part = plan?.parts.find((p) => p.outline.length >= 3 && inside(p.outline, at!.x, at!.y));
+      const byName = (name: string) => rooms.find((r) => String(r?.name ?? '').trim().toLowerCase() === name.trim().toLowerCase());
+      const room = (part && byName(part.name)) || (row.parts || []).map((name: string) => byName(name)).find(Boolean) || (rooms.length === 1 ? rooms[0] : null);
+      roomId = room ? String(room.id) : null;
+      if (!roomId) fail('Nie wiem, w której sali jest to miejsce — dodaj źródło w karcie sali lokalizacji.');
+    } else {
+      for (const [id, centre] of frame!.centres) {
+        if (Math.abs(at!.y - centre.y) <= centre.width / 2 + 0.5) { roomId = id; break; }
+      }
+      roomId = roomId ?? Array.from(frame!.centres.keys())[0];
+    }
+    const list = POWER_LISTS.find((l) => l.voltage === voltage)!;
+    nextRooms = rooms.map((room) => {
+      if (String(room?.id) !== roomId) return room;
+      const technical = { ...((room.technical && typeof room.technical === 'object' ? room.technical : {}) as Row) };
+      if (technical.power_supply === 'unavailable') fail(`${String(room.name)}: w karcie sali jest „Brak zasilania” — popraw to w lokalizacji.`);
+      const flag = voltage === 230 ? 'power_230v' : 'power_400v';
+      if (technical[flag] === false) fail(`${String(room.name)}: w karcie sali ${voltage} V jest oznaczone jako „Brak” — popraw to w lokalizacji.`);
+      const points = (Array.isArray(technical[list.key]) ? technical[list.key] : []) as Row[];
+      if (points.length >= (voltage === 230 ? POWER_POINT_LIMITS.v230 : POWER_POINT_LIMITS.v400)) fail('Ta sala ma już najwięcej opisanych punktów.');
+      const point: Row = {
+        id: randomUUID(), position: `Wskazane na planie w wizualizacji „${String(row.name).slice(0, 200)}”`, quantity,
+        ...(voltage === 400 ? { rating_a: rating } : {}),
+      };
+      technical[list.key] = [...points, withPlacement(point, roomId!, at)];
+      technical[flag] = true;
+      return { ...room, technical };
+    });
+  } else {
+    fail('Nieznana zmiana źródeł prądu.');
+  }
+  const { data, error } = await ctx.supabase.from('locations').update({ rooms: nextRooms! })
+    .eq('id', location.id).eq('updated_at', location.updated_at).select('id');
+  if (error) fail(error.message || 'Nie udało się zapisać źródła prądu.');
+  if (!data?.length) fail('Lokalizacja zmieniła się w międzyczasie albo nie masz uprawnień — odśwież.', 409);
+  return { ok: true, power: await visualizationPower(ctx, row, scene) };
 }
 
 // MARK: Zapis
@@ -661,6 +860,93 @@ export async function duplicateVisualization(ctx: NativeContext, body: Row) {
   }).select('id').single();
   if (error) fail(error.message || 'Nie udało się skopiować wizualizacji.');
   return { ok: true, id: (data as Row).id as string };
+}
+
+// MARK: Biblioteka grup
+
+const BLOCK_FIELDS = 'id,name,items,group_names,summary,created_at,created_by,employees:created_by(name,surname)';
+const missingTable = (error: { code?: string } | null) => error?.code === 'PGRST205' || error?.code === '42P01';
+const BLOCKS_MISSING = 'Biblioteka grup nie jest jeszcze włączona w bazie — uruchom migrację 20261212220000.';
+
+/** Elementy grupy sprawdzone jak scena (rodzaje, liczby, grupy); `null` — zapis z błędem albo bez elementów. */
+function blockOf(row: Row, r: { edit: boolean; manage: boolean }, ctx: NativeContext): SceneBlock | null {
+  const check = checkVisualizationScene({
+    format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: row.items, groupNames: row.group_names,
+  });
+  if (!check.scene || !check.scene.items.length) return null;
+  return {
+    id: row.id, name: row.name, summary: row.summary ?? null, count: check.scene.items.length, items: check.scene.items,
+    groupNames: check.scene.groupNames ?? {}, author: row.employees ? `${row.employees.name || ''} ${row.employees.surname || ''}`.trim() || null : null,
+    createdAt: row.created_at ?? null, canEdit: canEditRow(r, row, ctx),
+  };
+}
+
+const blockName = (value: unknown) => {
+  const name = String(value ?? '').trim().slice(0, BLOCK_NAME_MAX);
+  if (!name) fail('Podaj nazwę grupy.');
+  return name;
+};
+
+/** Biblioteka grup: zapisane grupy (z elementami) i wpisy katalogu dla sprzętu w nich. */
+export async function visualizationBlocks(ctx: NativeContext) {
+  const r = await rights(ctx);
+  if (!r.view) fail('Nie masz dostępu do wizualizacji.', 403);
+  const { data, error } = await ctx.supabase.from('visualization_blocks').select(BLOCK_FIELDS).order('name').limit(300);
+  if (error) {
+    if (missingTable(error)) return { blocks: [], catalog: {}, canCreate: false, unavailable: true };
+    throw error;
+  }
+  const blocks = ((data || []) as Row[]).map((row) => blockOf(row, r, ctx)).filter((b): b is SceneBlock => !!b);
+  const ids = [...new Set(blocks.flatMap((b) => b.items.map((i) => i.equipmentId).filter((v): v is string => !!v)))];
+  const { catalog } = await sceneCatalog(ctx, ids);
+  return { blocks, catalog, canCreate: r.edit || r.manage, unavailable: false };
+}
+
+/** Nowa grupa w bibliotece: elementy w układzie grupy (sprawdzone jak scena), nazwa, opis z rodzajów elementów. */
+export async function saveVisualizationBlock(ctx: NativeContext, body: Row) {
+  const r = await rights(ctx);
+  if (!r.edit && !r.manage) fail('Nie masz uprawnień do zapisu grup w bibliotece.', 403);
+  const name = blockName(body.name);
+  const check = checkVisualizationScene({
+    format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: body.items, groupNames: body.groupNames,
+  });
+  if (!check.scene) fail(check.error);
+  const items = check.scene!.items;
+  if (!items.length) fail('Grupa nie ma elementów.');
+  if (items.length > BLOCK_MAX_ITEMS) fail(`Grupa w bibliotece może mieć najwyżej ${BLOCK_MAX_ITEMS} elementów.`);
+  const { data, error } = await ctx.supabase.from('visualization_blocks')
+    .insert({ name, items, group_names: check.scene!.groupNames ?? {}, summary: blockSummary(items).slice(0, 300) })
+    .select(BLOCK_FIELDS).single();
+  if (error) {
+    if (missingTable(error)) fail(BLOCKS_MISSING, 503, { unavailable: true });
+    fail(error.message || 'Nie udało się zapisać grupy.');
+  }
+  return { ok: true, block: blockOf(data as Row, r, ctx) };
+}
+
+/** Zmiana nazwy grupy w bibliotece (autor albo `manage`). */
+export async function renameVisualizationBlock(ctx: NativeContext, body: Row) {
+  const id = checkId(body.id, 'grupa');
+  const name = blockName(body.name);
+  const { data, error } = await ctx.supabase.from('visualization_blocks').update({ name }).eq('id', id).select('id');
+  if (error) {
+    if (missingTable(error)) fail(BLOCKS_MISSING, 503, { unavailable: true });
+    fail(error.message || 'Nie udało się zmienić nazwy grupy.');
+  }
+  if (!data?.length) fail('Nie masz uprawnień do zmiany tej grupy.', 403);
+  return { ok: true };
+}
+
+/** Usunięcie grupy z biblioteki (autor albo `manage`); wizualizacje, w których ją wstawiono, się nie zmieniają. */
+export async function deleteVisualizationBlock(ctx: NativeContext, body: Row) {
+  const id = checkId(body.id, 'grupa');
+  const { data, error } = await ctx.supabase.from('visualization_blocks').delete().eq('id', id).select('id');
+  if (error) {
+    if (missingTable(error)) fail(BLOCKS_MISSING, 503, { unavailable: true });
+    fail(error.message || 'Nie udało się usunąć grupy.');
+  }
+  if (!data?.length) fail('Nie masz uprawnień do usunięcia tej grupy.', 403);
+  return { ok: true };
 }
 
 export const newSceneItemId = () => randomUUID().replace(/-/g, '').slice(0, 16);

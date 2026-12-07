@@ -16,7 +16,7 @@ import {
   type WarehouseUnitEvent,
 } from '../../lib/warehouseApi';
 import {
-  VISUAL_AXIS_ROLES, visualCaptureText, visualDimensionLabel, visualFixtureMountLabel, visualFixtureTypeLabel, visualKindLabel, visualMappText,
+  VISUAL_AXIS_ROLES, visualCaptureText, visualCoverageText, visualDimensionLabel, visualFixtureMountLabel, visualFixtureTypeLabel, visualKindLabel, visualMappText,
   visualSpeakerStackLabel, type VisualAxis,
 } from '../../lib/equipmentVisualProfile';
 import { borderRadius, colors, spacing, tone, withAlpha } from '../../theme';
@@ -726,6 +726,7 @@ export function VisualTab({ detail }: { detail: EquipmentDetailData }) {
               value={visual.mappModel ? (visual.mappArrayFrame ? `rama ${visual.mappArrayFrame}` : 'bez gron') : ''}
             />
             <InfoRow icon="layers" label="Ustawienie" value={visualSpeakerStackLabel(visual.speakerStack)} />
+            <InfoRow icon="radio" label="Kąt pokrycia" value={visualCoverageText(visual)} />
           </>
         ) : null}
         <InfoRow icon="file-text" label="Notatka" value={visual.notes} />

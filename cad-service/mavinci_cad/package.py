@@ -131,7 +131,10 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
             chosen = (scene.venue or {}).get("parts")
             if chosen:
                 obj = load_object(dxf)
-                scene.venue = {**(scene.venue or {}), **venue_for(obj, list(chosen), transform, plan_file=plans[0].name)}
+                # Powierzchnie predykcji z edytora wizualizacji mają pierwszeństwo przed obrysami części sal.
+                editor = {key: value for key, value in (scene.venue or {}).items()
+                          if key.startswith("audience_") and (scene.venue or {}).get("audience_source") == "editor"}
+                scene.venue = {**(scene.venue or {}), **venue_for(obj, list(chosen), transform, plan_file=plans[0].name), **editor}
         report = build_outputs(scene, venue, out, name, title=scene.name)
     # Ścieżki modeli w zapisanej scenie — jak w paczce, nie z katalogu tymczasowego.
     saved = json.loads((out / f"{name}_scena.json").read_text(encoding="utf-8"))

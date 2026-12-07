@@ -48,6 +48,18 @@ enum VisualLabels {
     static let mappGroundstacks = ["900-LFC front facing"]
     static let mappArrayFrames = ["MG-MINA forward"]
 
+    static func degrees(_ value: Double) -> String { String(format: "%g", value).replacingOccurrences(of: ".", with: ",") }
+
+    /// Pokrycie jednym wierszem — jak `visualCoverageText` w CRM.
+    static func coverage(_ p: EquipmentVisualProfile) -> String {
+        switch (p.coverageH, p.coverageV) {
+        case let (h?, v?): return "\(degrees(h))° × \(degrees(v))°"
+        case let (h?, nil): return "\(degrees(h))° poziomo"
+        case let (nil, v?): return "\(degrees(v))° pionowo"
+        default: return ""
+        }
+    }
+
     static func label(_ options: [VisualOption], _ value: String?) -> String { options.first { $0.value == value }?.label ?? "" }
     static func kind(_ value: String) -> String { label(kinds, value) }
     static func dimension(_ value: String) -> String { label(cardDimensions, value) }
@@ -85,6 +97,8 @@ struct EquipmentVisualDraft: Equatable {
     var mappGroundstack = ""
     var mappArrayFrame = ""
     var speakerStack = "ground"
+    var coverageH = ""
+    var coverageV = ""
     var notes = ""
 
     init() {}
@@ -99,12 +113,18 @@ struct EquipmentVisualDraft: Equatable {
         mappGroundstack = p.mappGroundstack
         mappArrayFrame = p.mappArrayFrame ?? ""
         speakerStack = p.speakerStack ?? "ground"
+        coverageH = p.coverageH.map { VisualLabels.degrees($0) } ?? ""
+        coverageV = p.coverageV.map { VisualLabels.degrees($0) } ?? ""
         notes = p.notes
     }
 
     /// Profil dla `op=visual` — pola jak `EquipmentVisualProfile` w `visualProfile.ts`; pola innych rodzajów serwer czyści.
     var json: JSONValue {
         let channels = captureChannels.trimmingCharacters(in: .whitespaces)
+        func angle(_ text: String) -> JSONValue {
+            let clean = text.trimmingCharacters(in: .whitespaces)
+            return clean.isEmpty ? .null : .string(clean)
+        }
         return .object([
             "kind": .string(kind),
             "axes": .object(["width": .string(axisWidth), "depth": .string(axisDepth), "height": .string(axisHeight)]),
@@ -115,6 +135,7 @@ struct EquipmentVisualDraft: Equatable {
             "mappGroundstack": .string(meyerModel ? mappGroundstack : ""),
             "mappArrayFrame": .string(meyerModel ? mappArrayFrame : ""),
             "speakerStack": .string(speakerStack),
+            "coverageH": angle(coverageH), "coverageV": angle(coverageV),
             "notes": .string(notes),
         ])
     }
@@ -228,6 +249,7 @@ struct EquipmentVisualDraft: Equatable {
                                        : "rama \(frame) — skrzynie ustawione razem są jednym gronem"))
             }
             rows.append(SummaryRow(label: "Domyślne ustawienie", value: VisualLabels.label(VisualLabels.speakerStacks, v.speakerStack)))
+            rows.append(SummaryRow(label: "Kąt pokrycia", value: VisualLabels.coverage(v).nonEmpty ?? "nieznany"))
         }
         if !v.notes.isEmpty { rows.append(SummaryRow(label: "Notatka", value: v.notes)) }
         return rows
@@ -334,7 +356,11 @@ struct EquipmentVisualDraft: Equatable {
                 field("Model zastępczy", d.mappProxy, suggestions: [VisualLabels.defaultProxy])
             }
             picker("Domyślne ustawienie", d.speakerStack, VisualLabels.speakerStacks)
+            field("Kąt pokrycia poziomo [°]", d.coverageH, prompt: "z karty producenta, np. 90")
+            field("Kąt pokrycia pionowo [°]", d.coverageV, prompt: "puste dla grona i subwoofera")
         }
+        Text("Kąty z danych producenta — w edytorze wizualizacji pokazują krawędzie pokrycia głośnika.")
+            .font(.caption).foregroundStyle(.secondary)
         if d.wrappedValue.meyerModel {
             Text("Wpisana rama — skrzynie ustawione razem są w MAPP 3D jednym gronem z ramą i kątami (w scenie można wybrać skrzynie osobno).")
                 .font(.caption).foregroundStyle(.secondary)

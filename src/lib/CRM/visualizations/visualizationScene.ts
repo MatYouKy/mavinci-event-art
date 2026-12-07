@@ -20,7 +20,8 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
-  | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'prop' | 'column' | 'window' | 'door';
+  | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'prop' | 'column' | 'window' | 'door'
+  | 'audience' | 'speaker_line';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -40,6 +41,8 @@ export interface SceneItem {
   /** Pochylenie przodu w dół [°] (głośniki). */
   tilt: number;
   params: Record<string, SceneParamValue>;
+  /** Grupy elementu od najwyższej do najniższej (grupy w grupach, ⌘G); brak — element poza grupami. */
+  groups?: string[];
 }
 
 /**
@@ -60,13 +63,48 @@ export interface SceneRoom {
   arcs?: number[] | null;
 }
 
+/** Oś symetrii sceny: punkt i kierunek (jak kierunek sceny — od sceny do widowni). */
+export interface SceneAxis {
+  x: number;
+  y: number;
+  rotation: number;
+}
+
 export interface VisualizationScene {
   format: typeof VISUALIZATION_SCENE_FORMAT;
   version: number;
   items: SceneItem[];
   /** Sala z wymiarów — tylko bez rzutu obiektu (z rzutem sala to linie i części rzutu). */
   room?: SceneRoom | null;
+  /** Oś symetrii ustawiona ręcznie; brak — oś sceny (środek przedniej krawędzi, kierunek widowni). */
+  axis?: SceneAxis | null;
+  /** Przejście między stołami [m] (pierścienie przejść w edytorze); brak — `CLEARANCE_DEFAULT_M`. */
+  clearance?: number | null;
+  /** Nazwy grup (`SceneItem.groups`); grupa bez nazwy — „Grupa”. */
+  groupNames?: Record<string, string> | null;
 }
+
+/** Grupy w grupach — najwyżej tyle poziomów; nazwa grupy — najwyżej tyle znaków. */
+export const SCENE_GROUP_MAX_DEPTH = 8;
+export const SCENE_GROUP_NAME_MAX = 80;
+
+/** Przejście między stołami (za oparciami krzeseł) — obsługa i goście; zakres w edytorze. */
+export const CLEARANCE_DEFAULT_M = 0.9;
+export const CLEARANCE_LIMITS = { min: 0.3, max: 3 };
+/** Elementy z przejściem dookoła (pierścienie przejść): stoły, bufety, krzesła w rzędach — mogą mieć własne `params.passage`. */
+export const PASSAGE_KINDS: SceneKind[] = ['table_round', 'table_rect', 'buffet', 'seating'];
+/** Przejście wokół elementu [m]: własne (`params.passage`, np. stół przy scenie z szerszym przejściem) albo przejście sali. */
+export function itemPassage(item: SceneItem, fallback: number): number {
+  const own = item.params.passage;
+  return typeof own === 'number' && Number.isFinite(own) && own >= CLEARANCE_LIMITS.min && own <= CLEARANCE_LIMITS.max ? own : fallback;
+}
+/** Wysokość uszu na powierzchniach predykcji MAPP 3D (jak `SEATED_EAR_M` / `STANDING_EAR_M` w cad-service). */
+export const AUDIENCE_EAR_M = { seated: 1.2, standing: 1.7 } as const;
+export type AudienceKind = keyof typeof AUDIENCE_EAR_M;
+export const AUDIENCE_KINDS: { value: AudienceKind; label: string }[] = [
+  { value: 'seated', label: 'Siedząca (uszy 1,2 m)' }, { value: 'standing', label: 'Stojąca (uszy 1,7 m)' },
+];
+export const audienceKind = (item: SceneItem): AudienceKind => (item.params.ear === 'standing' ? 'standing' : 'seated');
 
 export const ROOM_LIMITS = {
   length: { min: 2, max: 300, label: 'Długość' },
@@ -91,6 +129,10 @@ export interface SceneCatalogEntry {
   capture: Record<string, string | number>;
   mapp: Record<string, string>;
   note: string | null;
+  /** Pokrycie głośnika z karty producenta [°] (katalog wizualizatora) — tylko edytor, nie idzie do cad-service. */
+  coverage?: { h: number | null; v: number | null } | null;
+  /** Pobór mocy jednej sztuki z karty sprzętu [W] (moc albo prąd × napięcie) — tylko edytor (źródła prądu). */
+  power_w?: number | null;
 }
 
 /** Pozycja katalogu w edytorze: rodzaj elementu z karty („Wizualizacja”) albo „inny element” dla sprzętu bez wpisu. */
@@ -139,6 +181,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'lift', label: 'Winda / wieża', equipmentKind: 'lift', layer: 'Konstrukcje', color: '#6c757d', group: 'konstrukcje' },
   { kind: 'fixture', label: 'Oświetlenie', equipmentKind: 'fixture', layer: 'Oświetlenie', color: '#e9c46a', group: 'oswietlenie' },
   { kind: 'speaker', label: 'Nagłośnienie', equipmentKind: 'speaker', layer: 'Nagłośnienie', color: '#d62828', group: 'naglosnienie' },
+  { kind: 'speaker_line', label: 'Linia głośników', equipmentKind: null, layer: 'Predykcja', color: '#e8590c', group: 'naglosnienie' },
+  { kind: 'audience', label: 'Powierzchnia predykcji', equipmentKind: null, layer: 'Predykcja', color: '#4dabf7', group: 'naglosnienie' },
   { kind: 'table_round', label: 'Stół okrągły', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
   { kind: 'table_rect', label: 'Stół prostokątny', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
   { kind: 'buffet', label: 'Bufet', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
@@ -163,7 +207,9 @@ export type DecorPreset = (typeof DECOR_PRESETS)[number];
 export const DECOR_SHAPES = [{ value: 'box', label: 'Prostopadłościan' }, { value: 'cylinder', label: 'Walec' }];
 export const DISH_SHAPES = [{ value: 'rect', label: 'Prostokątne' }, { value: 'round', label: 'Okrągłe' }];
 /** Rodzaje bez wysokości podstawy (przesuwane po podłodze). */
-export const LOCKED_HEIGHT_KINDS: SceneKind[] = ['stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door'];
+export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
+  'stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door', 'audience', 'speaker_line',
+];
 /** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
 export const STACKABLE_KINDS: SceneKind[] = ['decor', 'prop'];
 /** Rodzaje przyciągane do ścian sali. */
@@ -246,6 +292,13 @@ export const SCENE_NUMBER_PARAMS: Partial<Record<SceneKind, SceneNumberParam[]>>
   door: [
     { key: 'width', label: 'Szerokość', min: 0.6, max: 8, step: 0.1, unit: 'm' },
     { key: 'height', label: 'Wysokość', min: 1.8, max: 6, step: 0.1, unit: 'm' },
+  ],
+  audience: [
+    { key: 'length', label: 'Głębokość (od sceny)', min: 1, max: 300, step: 0.5, unit: 'm' },
+    { key: 'width', label: 'Szerokość', min: 1, max: 300, step: 0.5, unit: 'm' },
+  ],
+  speaker_line: [
+    { key: 'length', label: 'Długość', min: 0.5, max: 100, step: 0.1, unit: 'm' },
   ],
 };
 
@@ -593,6 +646,14 @@ export function newSceneItem(
       Object.assign(params, { width: 1, height: 2.1 });
       name = 'Drzwi';
       break;
+    case 'audience':
+      Object.assign(params, { length: 10, width: 8, ear: 'seated' });
+      name = 'Widownia';
+      break;
+    case 'speaker_line':
+      params.length = 8;
+      name = 'Linia głośników';
+      break;
     default:
       break;
   }
@@ -667,6 +728,12 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
     case 'window': case 'door':
       x0 = -0.08; x1 = 0.08; y0 = -num(p.width, 1) / 2; y1 = -y0;
       break;
+    case 'audience':
+      x0 = -num(p.length, 10) / 2; x1 = -x0; y0 = -num(p.width, 8) / 2; y1 = -y0;
+      break;
+    case 'speaker_line':
+      x0 = -0.06; x1 = 0.06; y0 = -num(p.length, 8) / 2; y1 = -y0;
+      break;
     default:
       break;
   }
@@ -696,6 +763,8 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'column': return 0;
     case 'window': return num(p.sill, 0.9) + num(p.height, 1.5);
     case 'door': return num(p.height, 2.1);
+    case 'audience': return AUDIENCE_EAR_M[audienceKind(item)];
+    case 'speaker_line': return 0;
     default: return item.z + size.h;
   }
 }
@@ -762,13 +831,71 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (typeof source.preset === 'string' && /^[a-z_]{1,30}$/.test(source.preset)) params.preset = source.preset;
     }
     if (kind === 'buffet') params.dish_shape = source.dish_shape === 'round' ? 'round' : 'rect';
+    if (kind === 'audience') params.ear = source.ear === 'standing' ? 'standing' : 'seated';
+    if (PASSAGE_KINDS.includes(kind) && source.passage !== undefined && source.passage !== null) {
+      const n = Number(source.passage);
+      if (!Number.isFinite(n) || n < CLEARANCE_LIMITS.min || n > CLEARANCE_LIMITS.max) {
+        return { scene: null, error: `${info.label}: przejście wokół od ${CLEARANCE_LIMITS.min} do ${CLEARANCE_LIMITS.max} m.` };
+      }
+      params.passage = round(n, 2);
+    }
+    let groups: string[] | null = null;
+    if (v.groups !== undefined && v.groups !== null) {
+      const list = v.groups;
+      if (!Array.isArray(list) || list.length > SCENE_GROUP_MAX_DEPTH || list.some((g) => typeof g !== 'string' || !ID.test(g))
+        || new Set(list).size !== list.length) {
+        return { scene: null, error: 'Nieprawidłowe grupy elementów sceny.' };
+      }
+      if (list.length) groups = list as string[];
+    }
     const name = String(v.name ?? '').trim().slice(0, 120) || info.label;
-    items.push({ id, kind, name, equipmentId, x: round(x), y: round(y), z: round(z), rotation: normalizeDegrees(rotation), tilt: round(tilt, 2), params });
+    items.push({
+      id, kind, name, equipmentId, x: round(x), y: round(y), z: round(z), rotation: normalizeDegrees(rotation), tilt: round(tilt, 2), params,
+      ...(groups ? { groups } : {}),
+    });
+  }
+  // Grupa ma w każdym elemencie te same grupy nad sobą (drzewo grup).
+  const above = new Map<string, string>();
+  for (const item of items) {
+    const path = item.groups ?? [];
+    for (let k = 0; k < path.length; k++) {
+      const before = path.slice(0, k).join('/');
+      const known = above.get(path[k]);
+      if (known === undefined) above.set(path[k], before);
+      else if (known !== before) return { scene: null, error: 'Nieprawidłowe grupy elementów sceny.' };
+    }
+  }
+  const groupNames: Record<string, string> = {};
+  if (raw.groupNames && typeof raw.groupNames === 'object' && !Array.isArray(raw.groupNames)) {
+    for (const [group, value] of Object.entries(raw.groupNames as Record<string, unknown>)) {
+      if (!above.has(group) || typeof value !== 'string') continue;
+      const clean = value.trim().slice(0, SCENE_GROUP_NAME_MAX);
+      if (clean) groupNames[group] = clean;
+    }
   }
   const room = checkSceneRoom(raw.room);
   if (room.error) return { scene: null, error: room.error };
+  let axis: SceneAxis | null = null;
+  if (raw.axis !== undefined && raw.axis !== null) {
+    const a = raw.axis as Record<string, unknown>;
+    const values = ['x', 'y', 'rotation'].map((key) => Number(a && typeof a === 'object' ? a[key] : NaN));
+    if (values.some((n) => !Number.isFinite(n) || Math.abs(n) > COORD_LIMIT)) return { scene: null, error: 'Nieprawidłowa oś symetrii.' };
+    axis = { x: round(values[0]), y: round(values[1]), rotation: normalizeDegrees(values[2]) };
+  }
+  let clearance: number | null = null;
+  if (raw.clearance !== undefined && raw.clearance !== null) {
+    const n = Number(raw.clearance);
+    if (!Number.isFinite(n) || n < CLEARANCE_LIMITS.min || n > CLEARANCE_LIMITS.max) {
+      return { scene: null, error: `Przejście między stołami od ${CLEARANCE_LIMITS.min} do ${CLEARANCE_LIMITS.max} m.` };
+    }
+    clearance = round(n, 2);
+  }
   return {
-    scene: { format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items, ...(room.room ? { room: room.room } : {}) },
+    scene: {
+      format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items, ...(room.room ? { room: room.room } : {}),
+      ...(axis ? { axis } : {}), ...(clearance !== null ? { clearance } : {}),
+      ...(Object.keys(groupNames).length ? { groupNames } : {}),
+    },
     error: null,
   };
 }
@@ -849,6 +976,7 @@ export function cadScene(
   const stageHeight = stage ? num(stage.params.height, 0.4) : 0;
   const ceiling = venue?.ceiling ?? DEFAULT_CEILING_M;
   let chairs = 0;
+  const areas: { name: string; kind: AudienceKind; points: number[][] }[] = [];
   /** Element bez odpowiednika w wizualizatorze → prostopadłościan `prop` z wymiarami (krzesło, bemar, dekoracja, słup). */
   const prop = (item: SceneItem, n: number, name: string, lx: number, ly: number, z: number, face: number, size: { w: number; d: number; h: number }) => {
     const r = (item.rotation * Math.PI) / 180;
@@ -892,6 +1020,21 @@ export function cadScene(
     }
     // Okna i drzwi: w rzucie sali bez rzutu obiektu (`sceneOpenings`); rzut obiektu ma własne.
     if (item.kind === 'window' || item.kind === 'door') continue;
+    // Linia głośników — tylko pomoc w edytorze; powierzchnie predykcji idą do `venue.audience_areas`.
+    if (item.kind === 'speaker_line') continue;
+    if (item.kind === 'audience') {
+      const half = { x: num(p0.length, 10) / 2, y: num(p0.width, 8) / 2 };
+      const r = (item.rotation * Math.PI) / 180;
+      areas.push({
+        name: item.name,
+        kind: audienceKind(item),
+        points: [[-half.x, -half.y], [half.x, -half.y], [half.x, half.y], [-half.x, half.y]].map(([lx, ly]) => {
+          const at = local(item.x + lx * Math.cos(r) - ly * Math.sin(r), item.y + lx * Math.sin(r) + ly * Math.cos(r));
+          return [at.x, at.y];
+        }),
+      });
+      continue;
+    }
     const entry = item.equipmentId ? catalog[item.equipmentId] ?? null : null;
     if (item.equipmentId && !entry) {
       problems.push(`${item.name}: sprzętu nie ma już w magazynie — pominięty.`);
@@ -902,8 +1045,11 @@ export function cadScene(
       continue;
     }
     if (entry) {
-      const { key, ...rest } = entry;
-      usedCatalog[key] = { key, ...rest, ...(models[key] ? { model_glb: models[key] } : {}) };
+      // Pokrycie (`coverage`) i pobór (`power_w`) zna tylko edytor — cad-service przyjmuje wyłącznie pola `CatalogEntry`.
+      const fields: Record<string, unknown> = { ...entry };
+      delete fields.coverage;
+      delete fields.power_w;
+      usedCatalog[entry.key] = { ...fields, ...(models[entry.key] ? { model_glb: models[entry.key] } : {}) };
     }
     const at = local(item.x, item.y);
     const p = item.params;
@@ -970,7 +1116,14 @@ export function cadScene(
     scene: {
       format: 'mavinci-wizualizator', version: 1, coordinates: 'MAPP 3D: X do widowni, Y w lewo, Z w górę, metry',
       name: name.slice(0, 200),
-      venue: { transform, ...roomHeight, ...(venue && venue.parts.length ? { parts: venue.parts } : {}) },
+      venue: {
+        transform, ...roomHeight, ...(venue && venue.parts.length ? { parts: venue.parts } : {}),
+        // Powierzchnie predykcji z edytora zastępują strefy z rzutu i części sal (`audience_source`).
+        ...(areas.length ? {
+          audience_areas: areas.map((a) => a.points), audience_names: areas.map((a) => a.name.slice(0, 60)),
+          audience_kinds: areas.map((a) => a.kind), audience_source: 'editor',
+        } : {}),
+      },
       catalog: usedCatalog, items,
       notes: [`Scena ${stageHeight ? `${stageHeight} m` : 'bez sceny'}; elementy z edytora wizualizacji Mavinci.`],
     },

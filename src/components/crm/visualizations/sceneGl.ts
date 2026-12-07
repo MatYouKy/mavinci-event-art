@@ -262,6 +262,18 @@ function lineData(flat: number[], z: number): Float32Array {
   return out;
 }
 
+/** Odcinki w przestrzeni (płaska lista x1, y1, z1, x2, y2, z2 w układzie rzutu) → wierzchołki GL. */
+export function segmentData(flat: number[]): Float32Array {
+  const count = Math.floor(flat.length / 6);
+  const out = new Float32Array(count * 6);
+  for (let i = 0; i < count; i++) {
+    const a = toGl(flat[i * 6], flat[i * 6 + 1], flat[i * 6 + 2]);
+    const b = toGl(flat[i * 6 + 3], flat[i * 6 + 4], flat[i * 6 + 5]);
+    out.set([a[0], a[1], a[2], b[0], b[1], b[2]], i * 6);
+  }
+  return out;
+}
+
 /** Sala w 3D: z rzutu obiektu (linie i części sal) albo z wymiarów sali (`room`); siatka 1 m na podłodze. */
 export function venueMeshes(v: VenueInput): VenueMeshes {
   let walls: number[] = [];
@@ -415,6 +427,8 @@ export class SceneRenderer {
   private batches: Record<BatchKey, Batch>;
   private statics: { walls: Static; partitions: Static; floor: Static; floorOther: Static };
   private lines: { color: [number, number, number, number]; data: Static }[] = [];
+  /** Linie pomocnicze edytora (oś, przejścia, pokrycie głośników) — rysowane na końcu, półprzezroczyste. */
+  private overlay: { color: [number, number, number, number]; data: Static }[] = [];
   private uLitViewProj: WebGLUniformLocation | null;
   private uLight: WebGLUniformLocation | null;
   private uLineViewProj: WebGLUniformLocation | null;
@@ -518,6 +532,19 @@ export class SceneRenderer {
     });
   }
 
+  setOverlay(groups: { color: string; alpha?: number; data: Float32Array }[]) {
+    const gl = this.gl;
+    for (const line of this.overlay) {
+      gl.deleteBuffer(line.data.buffer);
+      gl.deleteVertexArray(line.data.vao);
+    }
+    this.overlay = groups.filter((g) => g.data.length).map((g) => {
+      const mesh = this.staticMesh(12);
+      this.upload(mesh, g.data, 12);
+      return { color: hex(g.color, g.alpha ?? 1), data: mesh };
+    });
+  }
+
   setSolids(solids: RenderSolid[]) {
     const groups: Record<BatchKey, number[]> = { box: [], cylinder: [], boxClear: [], cylinderClear: [] };
     for (const { solid, selected } of solids) {
@@ -596,6 +623,15 @@ export class SceneRenderer {
     if (this.showWalls) {
       this.drawStatic(this.statics.walls, [0.62, 0.64, 0.7, 0.28]);
       this.drawStatic(this.statics.partitions, [0.88, 0.48, 0.12, 0.18]);
+    }
+    if (this.overlay.length) {
+      gl.useProgram(this.flat);
+      gl.uniformMatrix4fv(this.uLineViewProj, false, viewProj);
+      for (const line of this.overlay) {
+        gl.uniform4f(this.uLineColor, line.color[0], line.color[1], line.color[2], line.color[3]);
+        gl.bindVertexArray(line.data.vao);
+        gl.drawArrays(gl.LINES, 0, line.data.vertices);
+      }
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);

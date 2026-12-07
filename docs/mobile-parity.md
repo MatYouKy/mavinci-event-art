@@ -3037,3 +3037,43 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `VisualizationPalette.tsx` (drzewo z szukaniem, przeciąganie na scenę), w edytorze „Zmień salę…” (`VisualizationCreateDialog` w trybie sali), kształty sali i edycja narożników na widoku, łuki ścian, okno „Rozstaw stoły” z kształtem stołów, pola nowych rodzajów.
 - **Mac** — `VisualizationPaletteView.swift` (to samo drzewo, `.draggable` na scenę), w `VisualizationCanvasView.swift` upuszczanie z palety, uchwyty narożników, stawianie na stołach i przyciąganie do ścian; w edytorze „Zmień salę…” (`VisualizationCreateSheet` z `venue`), kształty i łuki sali, arkusz stołów z kształtem, pola dekoracji, słupów i bufetów; `VisualizationsStore`: `choosePalette`, `addTables`, `setRoomShape`, `applyRoomPreset`, `changeVenue`.
 - **Telefon** — bez zmian w tym etapie (wizualizacje na telefonie i iPadzie — na końcu).
+
+### Wizualizacje: oś symetrii, przejścia, predykcja, zaznaczanie (u383)
+
+- **Wspólny moduł** `visualizationScene.ts`: rodzaje `audience` (powierzchnia predykcji, `ear`: siedząca 1,2 m / stojąca 1,7 m) i `speaker_line`, w scenie `axis` i `clearance`, w katalogu edytora `coverage`; `cadScene` — powierzchnie do `venue.audience_areas` z nazwami i rodzajami (`audience_source: "editor"`), bez pokrycia w katalogu dla cad-service. Nowy `visualizationLayout.ts` — oś (położenie, odbicie, przyciąganie), pierścienie przejść z kolizjami, linia głośników, pokrycie głośników (Mac: `VisualizationLayout.swift`). Katalog wizualizatora (`visualProfile.ts` = `equipmentVisualProfile.ts`): kąty pokrycia głośnika (`coverage_h_deg`, `coverage_v_deg`, migracja `20261212200000_equipment_visual_coverage.sql`).
+- **`cad-service/`** — `audience_zones`: rodzaje stref z edytora (stojące z uszami 1,7 m), nazwy z edytora; paczka zachowuje powierzchnie z edytora przy rzucie z częściami sal. Testy: 54.
+- **CRM** — pierwsze kliknięcie zaznacza, przeciąga się zaznaczony element; warstwy „Oś”, „Przejścia”, „Pokrycie”, położenie pod kursorem, widok „2D”; panel „Sala”: oś symetrii i przejście; panel elementu: położenie względem osi, „Na oś”, „Powiel symetrycznie”, pokrycie głośnika, rodzaj widowni; przy konflikcie „Zachowaj moje zmiany”; karta sprzętu → „Wizualizacja”: kąty pokrycia.
+- **Mac** — to samo w `VisualizationCanvasView.swift` (jasne przyciski widoku i warstw, śledzenie kursora, warstwy w SceneKit), `VisualizationEditorView.swift`, `VisualizationsStore.swift` (oś, przejście, odbicie, „Zachowaj moje zmiany”), karta sprzętu (`EquipmentVisualTab.swift`): kąty pokrycia.
+- **Telefon** — wspólny moduł skopiowany; karta sprzętu pokazuje kąt pokrycia (`EquipmentDetailTabs.tsx`). Wizualizacje na telefonie i iPadzie — na końcu.
+
+### Wizualizacje i lokalizacje: źródła prądu na planie (u384)
+
+- **Baza** — migracja `20261212210000_location_power_placement.sql`: w `locations.rooms[].technical` / `technical_details` lista gniazd 230 V (`power_230v_points`) i położenie punktów na planie (`placement.room`, `placement.plans`), sprawdzane w `validate_location_power_connection_details` (bez zmiany istniejących danych).
+- **Wspólny moduł** `visualizationPower.ts` — punkty źródeł, limity mocy, pobór sprzętu przypisany do najbliższego źródła, środki sal w sali z wymiarów (Mac: `VisualizationPower.swift`); w katalogu edytora `power_w` (pobór z karty sprzętu, nie idzie do cad-service).
+- **Serwer CRM** — `op=get` zwraca `power` (punkty z położeniem w układzie wizualizacji, czy wolno zmieniać), `op=power` (`place`, `unplace`, `add`; zapis w lokalizacji z kontrolą zmian, administrator albo `locations_manage`).
+- **CRM** — edytor: panel „Źródła prądu”, wskazywanie na widoku, słupki i linie „Prąd”; karta lokalizacji (`LocationPowerDetails.tsx`): lista gniazd 230 V, znak „na planie wizualizacji”, położenie zachowane przy edycji.
+- **Mac** — to samo w edytorze wizualizacji (`VisualizationEditorView.swift`, `VisualizationCanvasView.swift`, `VisualizationsStore.swift`) i w formularzu sali (`LocationsModels.swift`, `LocationTechnicalEditor.swift`: gniazda 230 V, położenie zachowane).
+- **Telefon** — bez zmian (lokalizacje na telefonie nie edytują przyłączy; wizualizacje na telefonie i iPadzie — na końcu).
+
+### Wizualizacje: zapis przyciskiem „Zapisz”, przejście przy stołach (u387)
+
+- **Wspólny moduł** `visualizationScene.ts`: `PASSAGE_KINDS`, `itemPassage`, w sprawdzeniu sceny `params.passage` stołów, bufetów i bloków krzeseł (0,3–3 m); `visualizationLayout.ts`: pierścienie z przejściem każdego elementu, `blockers` (co zabiera przejście, `CLEARANCE_WALL`) i `passage` w wyniku (Mac: `SceneClearance.passage`, `SceneLayout.Ring.blockers`).
+- **CRM** — `VisualizationEditor.tsx`: bez zapisu automatycznego — „Zapisz” / Cmd/Ctrl+S, „Niezapisane zmiany”, konflikt jako pytanie (moja wersja / zapisana / anuluj), pytanie przy powrocie do listy, przy zamknięciu karty i odnośnikach w aplikacji, przeliczenie zapisuje najpierw, zmiana sali z bieżącą sceną; panel stołu: przejście wokół i stan pierścienia; „Rozstaw stoły”: przejście z sali. `VisualizationCanvas.tsx`: pierścień zaznaczonego stołu bez warstwy „Przejścia”.
+- **Mac** — to samo: `VisualizationsStore.swift` (zapis, konflikt, `leave`, pytanie przy zakończeniu aplikacji — `confirmQuit` w `MavinciApp.swift`), `VisualizationEditorView.swift` (przycisk „Zapisz” ⌘S, pytania, kropka w przycisku zamknięcia okna, przejście w panelu stołu i w „Rozstaw stoły”), `VisualizationCanvasView.swift` (pierścień zaznaczonego stołu, bez blokady przy konflikcie), `VisualizationLayout.swift`, `VisualizationModels.swift`.
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu).
+
+### Wizualizacje: zaznaczanie wielu elementów, grupy, menu pod prawym przyciskiem (u388)
+
+- **Wspólny moduł** `visualizationScene.ts`: `SceneItem.groups` (grupy od najwyższej), `scene.groupNames`, sprawdzenie drzewa grup (`SCENE_GROUP_MAX_DEPTH` 8); nowy `visualizationGroups.ts` — zaznaczenie kliknięciem, jednostki zaznaczenia, grupowanie / rozgrupowanie, drzewo grup, wyrównanie i równe odstępy w układzie osi, wyśrodkowanie na osi, kopie (obok, „Powiel…”, symetrycznie) z nowymi grupami, obrót zaznaczenia (Mac: `VisualizationGroups.swift`). Grupy nie idą do cad-service.
+- **CRM** — `VisualizationCanvas.tsx`: zaznaczenie wielu (Cmd/Ctrl/Shift + klik, dwuklik — element w grupie), przesuwanie i obracanie zaznaczenia, prawy przycisk bez przeciągania — menu; `VisualizationEditor.tsx`: panel „Zaznaczenie”, sekcja „Grupy”, „Powiel…”, usuwanie z pytaniem, Cmd/Ctrl+G / +Shift+G / +A / +D; nowy `VisualizationSceneMenu.tsx` (menu jak `InboxContextMenu`).
+- **Mac** — to samo: `VisualizationsStore.swift` (`selection`, `groupNames`, operacje, `pendingRemoval`), `VisualizationCanvasView.swift` (gesty, menu `NSMenu`, klawisze ⌘G / ⇧⌘G / ⌘D / ⌘A, Delete z pytaniem), `VisualizationEditorView.swift` (panele „Zaznaczenie” i „Grupy”, arkusz „Powiel…”, pytanie o usunięcie), `VisualizationModels.swift`.
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu).
+
+### Wizualizacje: biblioteka grup (u389)
+
+- **Baza** — migracja `20261212220000_visualization_blocks.sql`: tabela `visualization_blocks` (nazwa, elementy w układzie grupy względem osi sceny, nazwy grup, opis), RLS jak `visualizations` (`visualizations_can`: `view` — odczyt, `edit` — zapis, autor albo `manage` — nazwa i usunięcie), bez portalu sprzedawców.
+- **Serwer CRM** — `src/lib/native/visualizations.ts`: `op=blocks`, `block_save`, `block_rename`, `block_delete` (route `/bridge/native/v1/visualizations`); elementy sprawdzane jak scena.
+- **Wspólny moduł** `visualizationGroups.ts`: `SceneBlock`, `blockFromSelection` (zaznaczenie w układzie grupy), `placeBlock` (wstawienie względem osi sceny, nowe id i nazwy kopii), `blockSummary` (Mac: `VisualizationGroups.swift` — `SceneBlock`, `blockDraft`, `placeBlock`).
+- **CRM** — `VisualizationPalette.tsx`: „Zapisane grupy” (klik, przeciąganie, zmiana nazwy, usunięcie); `VisualizationEditor.tsx`: „Zapisz w bibliotece…” w panelu zaznaczenia, w sekcji „Grupy” i w menu, okno nazwy.
+- **Mac** — to samo: `VisualizationPaletteView.swift` (sekcja, przeciąganie `mavinci-block|id`, menu pozycji), `VisualizationsStore.swift` (biblioteka, zapis, wstawianie), `VisualizationEditorView.swift` (arkusz nazwy, pytanie o usunięcie, przyciski), `VisualizationCanvasView.swift` (pozycja menu).
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu).

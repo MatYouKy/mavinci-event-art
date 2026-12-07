@@ -3,7 +3,8 @@ import SwiftUI
 // Edytor wizualizacji na Macu (jak `VisualizationEditor` w CRM): paleta elementów, scena w 3D (`VisualizationCanvasView` —
 // widoki 3D, Z góry, Przód, Bok), właściwości zaznaczonego elementu albo sala (rzut z częściami albo wymiary sali), oferta /
 // event i sprzęt w scenie; pliki z wizualizatora (widoki, pobieranie, model 3D w Quick Look), „Wyślij do magazynu” i link
-// dla klienta. Zapis automatyczny — `VisualizationsStore`.
+// dla klienta. Zapis przyciskiem „Zapisz” (⌘S) — `VisualizationsStore`; przy wyjściu z niezapisanymi zmianami pytanie
+// „Zapisać zmiany?”, w przycisku zamknięcia okna kropka (jak w dokumentach macOS).
 
 struct VisualizationEditorView: View {
     @ObservedObject var store: VisualizationsStore
@@ -43,7 +44,7 @@ struct VisualizationEditorView: View {
             }
         }
         .sheet(isPresented: $tablesOpen) {
-            VisualizationTablesSheet { spec in store.addTables(spec, at: scene.center) }
+            VisualizationTablesSheet(passage: store.passage) { spec in store.addTables(spec, at: scene.center) }
         }
         .sheet(isPresented: $venueOpen) {
             VisualizationCreateSheet(store: store, venue: VisualizationVenueChoice(planID: detail?.planId, parts: detail?.parts ?? [],
@@ -58,6 +59,75 @@ struct VisualizationEditorView: View {
             VisualizationLinkSheet(store: store, mode: mode)
         }
         .quickLookPreview($quickLook)
+        .background(WindowEditedMarker(edited: store.hasChanges).frame(width: 0, height: 0))
+        .confirmationDialog("Zapisać zmiany w wizualizacji „\(detail?.name ?? "")”?",
+                            isPresented: Binding(get: { store.leave != nil }, set: { if !$0 { store.leave = nil } }),
+                            titleVisibility: .visible, presenting: store.leave) { request in
+            Button("Zapisz") { Task { await store.resolveLeave(request, save: true) } }
+            Button("Nie zapisuj", role: .destructive) { Task { await store.resolveLeave(request, save: false) } }
+            Button("Anuluj", role: .cancel) {}
+        } message: { _ in
+            Text("Wizualizacja ma niezapisane zmiany. Jeśli nie zapiszesz, zmiany zostaną utracone.")
+        }
+        .confirmationDialog("Usunąć z wizualizacji?", isPresented: Binding(get: { store.pendingRemoval != nil }, set: { if !$0 { store.pendingRemoval = nil } }),
+                            titleVisibility: .visible, presenting: store.pendingRemoval) { ids in
+            Button("Usuń", role: .destructive) { store.remove(ids) }
+            Button("Anuluj", role: .cancel) {}
+        } message: { ids in
+            Text(removalText(ids))
+        }
+        .sheet(item: $store.blockSheet) { sheet in
+            switch sheet {
+            case .save(let name):
+                VisualizationBlockNameSheet(title: "Zapisz w bibliotece", initial: name, confirm: "Zapisz",
+                                            note: "Zaznaczenie: \(store.selectionTitle). Grupa zapisuje się względem osi sceny — w innej wizualizacji stanie tak samo względem jej sceny (paleta → „Zapisane grupy”).") { value in
+                    Task { await store.saveBlock(name: value) }
+                }
+            case .rename(let block):
+                VisualizationBlockNameSheet(title: "Zmień nazwę grupy w bibliotece", initial: block.name, confirm: "Zmień nazwę",
+                                            note: "Nazwa w palecie „Zapisane grupy”.") { value in
+                    Task { await store.renameBlock(block, name: value) }
+                }
+            }
+        }
+        .confirmationDialog("Usunąć grupę z biblioteki?", isPresented: Binding(get: { store.pendingBlockRemoval != nil }, set: { if !$0 { store.pendingBlockRemoval = nil } }),
+                            titleVisibility: .visible, presenting: store.pendingBlockRemoval) { block in
+            Button("Usuń", role: .destructive) { Task { await store.deleteBlock(block) } }
+            Button("Anuluj", role: .cancel) {}
+        } message: { block in
+            Text("„\(block.name)” zniknie z palety „Zapisane grupy”. Wizualizacje, w których ją wstawiono, się nie zmienią.")
+        }
+        .sheet(isPresented: $scene.repeatOpen) {
+            VisualizationRepeatSheet(passage: store.passage, title: store.selectionTitle) { copies, direction, gap in
+                store.repeatSelection(copies: copies, direction: direction, gap: gap)
+            }
+        }
+        .confirmationDialog("Ktoś zapisał tę wizualizację w międzyczasie", isPresented: $store.conflictOpen, titleVisibility: .visible) {
+            Button("Zapisz moją wersję") { Task { await store.overwrite() } }
+            Button("Wczytaj zapisaną wersję", role: .destructive) { Task { await store.discardChanges() } }
+            Button("Anuluj", role: .cancel) {}
+        } message: {
+            Text("Zapis z drugiego okna albo z CRM. „Zapisz moją wersję” zastąpi tamte zmiany, „Wczytaj zapisaną wersję” porzuci Twoje. Anuluj — edytujesz dalej, zapiszesz później.")
+        }
+    }
+
+    private func removalText(_ ids: [String]) -> String {
+        let list = SceneGroups.units(store.items, Set(ids))
+        if list.count == 1, list[0].group {
+            let name = store.groupNames[list[0].key] ?? "Grupa"
+            return "Grupa „\(name)” (\(list[0].items.count) el.) zniknie ze sceny. Cofniesz to ⌘Z."
+        }
+        if ids.count == 1, let item = store.items.first(where: { $0.id == ids[0] }) { return "„\(item.name)” zniknie ze sceny. Cofniesz to ⌘Z." }
+        return "Zaznaczone elementy (\(ids.count)) znikną ze sceny. Cofniesz to ⌘Z."
+    }
+
+    /// „Zapisz” / ⌘S: najpierw kończy edycję pola tekstowego (wpisana wartość trafia do sceny), potem zapis.
+    private func saveNow() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        Task {
+            await Task.yield()
+            await store.save()
+        }
     }
 
     // MARK: Pasek
@@ -65,10 +135,8 @@ struct VisualizationEditorView: View {
     private var saveText: String {
         switch store.saveState {
         case .saved: return "Zapisano"
-        case .dirty: return "Zmiany…"
+        case .dirty: return "Niezapisane zmiany"
         case .saving: return "Zapisywanie…"
-        case .failed: return "Nie zapisano"
-        case .conflict: return "Zmieniona gdzie indziej"
         }
     }
 
@@ -78,32 +146,43 @@ struct VisualizationEditorView: View {
             TextField("Nazwa", text: $name).textFieldStyle(.roundedBorder).frame(maxWidth: 320)
                 .disabled(!store.canEdit)
                 .onSubmit { Task { await store.rename(name) } }
-            Text(saveText).font(.caption).foregroundStyle(store.saveState == .failed || store.saveState == .conflict ? Color.red : Color.secondary)
-            if store.saveState == .conflict, let id = store.openedID {
-                Button("Wczytaj ponownie") { Task { await store.loadDetail(id, keepItems: false) } }
-            }
+            Text(saveText).font(.caption).foregroundStyle(store.hasChanges ? Color.orange : Color.secondary)
             Spacer()
             Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward") }.disabled(!store.canEdit || !store.canUndo).help("Cofnij")
             Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward") }.disabled(!store.canEdit || !store.canRedo).help("Ponów")
+            Button { saveNow() } label: { Label("Zapisz", systemImage: "square.and.arrow.down") }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!store.canEdit || !store.hasChanges || store.saving)
+                .help("Zapisz wizualizację (⌘S)")
             Button { Task { await store.build() } } label: { Label("Przelicz", systemImage: "arrow.triangle.2.circlepath") }
                 .buttonStyle(.borderedProminent).disabled(!store.canEdit || store.items.isEmpty)
+                .help(store.hasChanges ? "Zapisuje zmiany i przelicza wizualizację" : "Widoki, pliki Capture i MAPP 3D")
             Button {
                 if detail?.event != nil || detail?.offer != nil { Task { await store.send(eventID: nil) } } else { linkMode = .send }
             } label: { Label("Wyślij do magazynu", systemImage: "paperplane") }
-                .disabled(!(detail?.upToDate ?? false))
-                .help(detail?.upToDate == true ? "Pliki do folderu „Wizualizacja” w plikach eventu" : "Najpierw przelicz wizualizację")
+                .disabled(!(detail?.upToDate ?? false) || store.hasChanges)
+                .help(sendHelp)
         }
+    }
+
+    private var sendHelp: String {
+        if store.hasChanges { return "Najpierw zapisz i przelicz wizualizację" }
+        return detail?.upToDate == true ? "Pliki do folderu „Wizualizacja” w plikach eventu" : "Najpierw przelicz wizualizację"
     }
 
     // MARK: Prawy panel
 
     @ViewBuilder private var inspector: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }) {
+            if store.selection.count > 1 {
+                VisualizationSelectionPanel(store: store) { scene.repeatOpen = true }
+            } else if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }) {
                 VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id) }
             } else {
                 scenePanel
             }
+            VisualizationGroupsPanel(store: store) { scene.repeatOpen = true }
+            powerPanel
             filesPanel
             sharePanel
         }
@@ -120,8 +199,7 @@ struct VisualizationEditorView: View {
     @ViewBuilder private var roomEditor: some View {
         if let room = store.room {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Sala bez rzutu obiektu" + (room.rooms.isEmpty ? (room.hasShape ? " — własny kształt" : " — wymiary szacunkowe") : " (\(room.rooms.joined(separator: ", ")))")
-                     + (room.hasShape ? ": obrys \(format(room.length)) × \(format(room.width)) m, wysokość (Z)." : ": długość (X) × szerokość (Y) × wysokość (Z)."))
+                Text(roomText(room))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     ForEach(Array(SceneRoom.limits.indices).filter { !room.hasShape || $0 == 2 }, id: \.self) { index in
@@ -213,6 +291,8 @@ struct VisualizationEditorView: View {
                     Text("Bez rzutu obiektu — dodaj rzut w lokalizacji („Rzuty obiektu”), żeby ustawić scenę w sali.").font(.caption).foregroundStyle(.secondary)
                 }
                 Divider()
+                axisEditor
+                Divider()
                 linkRow("Oferta", detail?.offer?.label) { linkMode = .offer } clear: { Task { await store.link(offerID: .some(nil)) } }
                 linkRow("Event", detail?.event?.label) { linkMode = .event } clear: { Task { await store.link(eventID: .some(nil)) } }
                 Divider()
@@ -228,6 +308,170 @@ struct VisualizationEditorView: View {
                 }
             }
         }
+    }
+
+    private func roomText(_ room: SceneRoom) -> String {
+        var text = "Sala bez rzutu obiektu"
+        if !room.rooms.isEmpty {
+            text += " (" + room.rooms.joined(separator: ", ") + ")"
+        } else {
+            text += room.hasShape ? " — własny kształt" : " — wymiary szacunkowe"
+        }
+        if room.hasShape {
+            text += ": obrys \(format(room.length)) × \(format(room.width)) m, wysokość (Z)."
+        } else {
+            text += ": długość (X) × szerokość (Y) × wysokość (Z)."
+        }
+        return text
+    }
+
+    private func axisText(_ info: (axis: SceneAxis, manual: Bool)) -> String {
+        let kind: String
+        if info.manual {
+            kind = "własna (punkt \(format(info.axis.x)), \(format(info.axis.y)) m)"
+        } else if store.items.contains(where: { $0.kind == .stage }) {
+            kind = "oś sceny (środek przedniej krawędzi)"
+        } else {
+            kind = "środek sali"
+        }
+        return "Oś symetrii — " + kind + ". Elementy przyciągają się do osi; „Powiel symetrycznie” w panelu elementu."
+    }
+
+    /// Oś symetrii (oś sceny, środek sali, wskazana na widoku; kierunek) i przejście między stołami.
+    private var axisEditor: some View {
+        let info = store.axis
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(axisText(info))
+                .font(.caption).foregroundStyle(.secondary)
+            if store.canEdit {
+                HStack(spacing: 4) {
+                    Button("Oś sceny") { store.setAxis(nil) }.disabled(!info.manual)
+                    Button("Środek sali") {
+                        let c = store.venueCenter
+                        store.setAxis(SceneAxis(x: Double(c.x), y: Double(c.y), rotation: info.axis.rotation))
+                    }
+                    Toggle(isOn: Binding(get: { scene.pick == .axis }, set: { scene.pick = $0 ? .axis : nil })) {
+                        Label("Wskaż na widoku", systemImage: "scope")
+                    }
+                    .toggleStyle(.button)
+                }
+                .controlSize(.small)
+            }
+            if info.manual {
+                HStack {
+                    Text("Kierunek osi [°]").font(.caption)
+                    Spacer()
+                    TextField("Kierunek", value: Binding(get: { info.axis.rotation }, set: { value in
+                        var next = info.axis
+                        next.rotation = value
+                        store.setAxis(next)
+                    }), format: .number.precision(.fractionLength(0...2)))
+                    .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
+                }
+            }
+            HStack {
+                Text("Przejście między stołami [m]").font(.caption)
+                Spacer()
+                TextField("Przejście", value: Binding(get: { store.passage }, set: { store.setClearance($0) }),
+                          format: .number.precision(.fractionLength(0...2)))
+                .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
+            }
+            Text("Pierścienie przejść (przycisk „Przejścia” na widoku): krzesła i połowa przejścia — nachodzące pierścienie, za mało miejsca do sceny, słupa albo ściany są czerwone.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Źródła prądu
+
+    @State private var addRating = 32
+
+    private var powerPanel: some View {
+        let load = store.powerLoad
+        let power = store.power
+        return LocationPanel(title: "Źródła prądu", symbol: "powerplug") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(powerSummary(load))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let note = power?.note { Text(note).font(.caption).foregroundStyle(.orange) }
+                ForEach(power?.points ?? []) { point in
+                    powerRow(point, slot: load.perPoint[point.key], editable: power?.editable == true)
+                }
+                if let power, power.frame != nil, power.points.isEmpty {
+                    Text("W karcie sal lokalizacji nie ma jeszcze opisanych gniazd ani przyłączy.").font(.caption).foregroundStyle(.secondary)
+                }
+                if let power, power.editable, power.frame != nil {
+                    HStack(spacing: 4) {
+                        Toggle(isOn: Binding(get: { scene.pick == .add(voltage: 230, rating: 16) }, set: { scene.pick = $0 ? .add(voltage: 230, rating: 16) : nil })) {
+                            Label("Gniazdo 230 V", systemImage: "plus")
+                        }
+                        Toggle(isOn: Binding(get: { scene.pick == .add(voltage: 400, rating: addRating) },
+                                             set: { scene.pick = $0 ? .add(voltage: 400, rating: addRating) : nil })) {
+                            Label("Przyłącze 400 V", systemImage: "plus")
+                        }
+                        Picker("", selection: $addRating) { ForEach(ScenePower.ratings400, id: \.self) { Text("\($0) A").tag($0) } }
+                            .labelsHidden().frame(width: 70)
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                }
+                if let locationID = detail?.locationId {
+                    Button { workspace.showLocation(locationID) } label: { Label("Opis źródeł w karcie lokalizacji", systemImage: "mappin.and.ellipse") }
+                        .buttonStyle(.link).font(.caption)
+                }
+            }
+        }
+    }
+
+    /// Obciążenie punktu jednym wierszem: „Obciążenie 4,2 kW z 22,2 kW · 3 el., najdalej 12,5 m”.
+    private func loadText(_ point: VisualizationPowerPoint, _ slot: ScenePower.Slot?) -> String {
+        guard let slot else { return "Bez sprzętu w pobliżu" }
+        var text = "Obciążenie " + ScenePower.kilowatts(slot.watts)
+        if let capacity = point.capacity {
+            text += " z " + ScenePower.kilowatts(capacity)
+            if point.voltage == 230 { text += " (obwód 16 A)" }
+        }
+        text += " · \(slot.items) el., najdalej \(format(slot.farthest)) m"
+        return text
+    }
+
+    /// Pobór sprzętu w scenie jednym wierszem (panel „Źródła prądu”).
+    private func powerSummary(_ load: ScenePower.Load) -> String {
+        var text = "Pobór sprzętu w scenie: " + ScenePower.kilowatts(load.total)
+        if load.unknown > 0 { text += " · bez danych o poborze: \(load.unknown) el. (karta sprzętu → parametry techniczne)" }
+        return text + ". Każdy element liczy się do najbliższego ustawionego źródła (linie — „Prąd” na widoku)."
+    }
+
+    private func powerRow(_ point: VisualizationPowerPoint, slot: ScenePower.Slot?, editable: Bool) -> some View {
+        let over = slot.map { s in point.capacity.map { s.watts > $0 } ?? false } ?? false
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "powerplug").foregroundStyle(point.voltage == 230 ? Color.blue : Color.red)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(point.roomName) · \(point.label)").font(.callout)
+                    Text(point.position).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(point.position)
+                    if point.at != nil {
+                        Text(loadText(point, slot))
+                            .font(.caption).foregroundStyle(over ? Color.red : Color.secondary)
+                    } else {
+                        Text("Nie ustawione na planie").font(.caption).foregroundStyle(.orange)
+                    }
+                }
+            }
+            if editable {
+                HStack(spacing: 4) {
+                    Toggle(isOn: Binding(get: { scene.pick == .place(point.key) }, set: { scene.pick = $0 ? .place(point.key) : nil })) {
+                        Label(point.at == nil ? "Ustaw na widoku" : "Przenieś", systemImage: "scope")
+                    }
+                    .toggleStyle(.button)
+                    if point.at != nil {
+                        Button("Zdejmij z planu") { Task { await store.powerOp(["action": .string("unplace"), "key": .string(point.key)]) } }
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 
     private func linkRow(_ title: String, _ value: String?, pick: @escaping () -> Void, clear: @escaping () -> Void) -> some View {
@@ -345,6 +589,25 @@ struct VisualizationEditorView: View {
     }
 }
 
+/// Kropka w przycisku zamknięcia okna przy niezapisanych zmianach (jak w dokumentach macOS); znika z edytorem.
+private struct WindowEditedMarker: NSViewRepresentable {
+    let edited: Bool
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let edited = edited
+        // Okno jest znane dopiero po podpięciu widoku; zmiana poza aktualizacją widoku SwiftUI.
+        DispatchQueue.main.async { [weak view] in
+            if let window = view?.window, window.isDocumentEdited != edited { window.isDocumentEdited = edited }
+        }
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: ()) {
+        view.window?.isDocumentEdited = false
+    }
+}
+
 // MARK: Właściwości elementu
 
 struct VisualizationItemPanel: View {
@@ -362,6 +625,15 @@ struct VisualizationItemPanel: View {
     var body: some View {
         LocationPanel(title: item.kind.label, symbol: item.kind.symbol) {
             VStack(alignment: .leading, spacing: 8) {
+                if let top = SceneGroups.path(item).first {
+                    HStack {
+                        Text("W grupie „\(store.groupNames[top] ?? "Grupa")”").font(.caption).lineLimit(1)
+                        Spacer()
+                        Button("Zaznacz grupę") { store.selectUnit(of: item.id) }.buttonStyle(.link).font(.caption)
+                    }
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+                }
                 TextField("Nazwa", text: Binding(get: { item.name }, set: { v in store.update(item.id) { $0.name = String(v.prefix(120)) } }))
                     .textFieldStyle(.roundedBorder).disabled(!store.canEdit)
                 if item.kind.needsEquipment {
@@ -399,6 +671,9 @@ struct VisualizationItemPanel: View {
                             }))
                         }
                     }
+                }
+                if SceneClearance.kinds.contains(item.kind) {
+                    passageTools
                 }
                 if item.kind == .stage {
                     Toggle("Wysłona", isOn: Binding(get: { item.params["skirt"]?.bool ?? true }, set: { v in store.update(item.id) { $0.params["skirt"] = .flag(v) } }))
@@ -444,17 +719,125 @@ struct VisualizationItemPanel: View {
                 if item.kind.onWall {
                     Text("Przy przesuwaniu przyciąga się do najbliższej ściany (z Option — bez przyciągania).").font(.caption).foregroundStyle(.secondary)
                 }
+                if item.kind == .audience {
+                    Picker("Widownia", selection: Binding(get: { AudienceKind.of(item) }, set: { v in store.update(item.id) { $0.params["ear"] = .text(v.rawValue) } })) {
+                        ForEach(AudienceKind.allCases) { Text($0.label).tag($0) }
+                    }
+                    .disabled(!store.canEdit)
+                    Text("Powierzchnia predykcji w projekcie MAPP 3D. Gdy są w scenie, zastępują strefy liczone z sali.").font(.caption).foregroundStyle(.secondary)
+                }
+                if item.kind == .speaker_line {
+                    Text("Głośnik przesuwany w pobliżu linii przyciąga się do niej frontem (z Option — bez przyciągania). Linia nie trafia do plików.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if item.kind == .speaker {
+                    Text(coverageText).font(.caption).foregroundStyle(.secondary)
+                }
+                axisTools
                 let top = SceneGeometry.top(item, entry?.catalog)
                 Text("Góra elementu: \(format(top)) m" + (ceiling.map { " · sufit \(format($0)) m" } ?? ""))
                     .font(.caption).foregroundStyle(ceiling.map { top > $0 - 0.1 } == true ? Color.red : Color.secondary)
                 if store.canEdit {
                     HStack {
-                        Button { store.duplicate(item.id) } label: { Label("Powiel", systemImage: "plus.square.on.square") }
-                        Button(role: .destructive) { store.remove(item.id) } label: { Label("Usuń", systemImage: "trash") }
+                        Button { store.duplicateSelection() } label: { Label("Powiel", systemImage: "plus.square.on.square") }
+                        Button(role: .destructive) { store.askRemoval() } label: { Label("Usuń", systemImage: "trash") }
                     }
                 }
             }
         }
+    }
+
+    /// Przejście wokół stołu, bufetu albo bloku krzeseł: jak w sali albo własne (np. szersze przy scenie) i stan pierścienia.
+    private var passageTools: some View {
+        let own = item.params["passage"]?.number
+        let ring = store.clearance.rings.first { $0.id == item.id }
+        let conflict = ring?.conflict ?? false
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Przejście wokół [m]").font(.caption)
+                Spacer()
+                TextField("Przejście", value: Binding(get: { own ?? store.passage }, set: { store.setPassage(item.id, $0) }),
+                          format: .number.precision(.fractionLength(0...2)))
+                .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
+            }
+            Toggle(passageDefaultText, isOn: Binding(get: { own == nil }, set: { same in
+                store.setPassage(item.id, same ? nil : store.passage)
+            }))
+            .font(.caption)
+            .disabled(!store.canEdit)
+            Text(passageStatus(ring))
+                .font(.caption)
+                .foregroundStyle(conflict ? Color.red : Color.secondary)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(conflict ? Color.red.opacity(0.08) : Color.secondary.opacity(0.08)))
+    }
+
+    private var passageDefaultText: String { "Jak w sali (\(format(store.passage)) m)" }
+
+    /// Stan pierścienia: zachowane przejście albo co je zabiera (inne stoły, przeszkody, ściana).
+    private func passageStatus(_ ring: SceneLayout.Ring?) -> String {
+        guard let ring else { return "Bez krzeseł — bez pierścienia przejścia." }
+        guard ring.conflict else { return "Przejście zachowane — pierścień zielony (warstwa „Przejścia”)." }
+        var names: [String] = []
+        for id in ring.blockers {
+            if id == SceneClearance.wall {
+                names.append("ściana sali")
+            } else if let other = store.items.first(where: { $0.id == id }) {
+                names.append(other.name)
+            }
+        }
+        return "Za mało przejścia: " + names.joined(separator: ", ") + "."
+    }
+
+    /// Położenie względem osi symetrii: od osi (w lewo patrząc ze sceny — plus) i od sceny; „Na oś”, „Powiel symetrycznie”.
+    private var axisTools: some View {
+        let axis = store.axis.axis
+        let c = SceneLayout.coords(axis, item.x, item.y)
+        func move(along: Double, across: Double) {
+            let p = SceneLayout.point(axis, along: along, across: across)
+            store.update(item.id) { $0.x = Double(p.x); $0.y = Double(p.y) }
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Względem osi symetrii (w lewo patrząc ze sceny — plus)").font(.caption).foregroundStyle(.secondary)
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    field("Od osi [m]", Binding(get: { (c.across * 1000).rounded() / 1000 }, set: { move(along: c.along, across: $0) }))
+                    field("Od sceny [m]", Binding(get: { (c.along * 1000).rounded() / 1000 }, set: { move(along: $0, across: c.across) }))
+                }
+            }
+            if store.canEdit {
+                HStack {
+                    Button { move(along: c.along, across: 0) } label: { Label("Na oś", systemImage: "scope") }
+                    Button { store.mirrorSelection() } label: { Label("Powiel symetrycznie", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+                        .help("Kopia po drugiej stronie osi (położenie i kierunek odbite)")
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    /// Pokrycie z karty producenta i odległość, w której oś głośnika trafia w wysokość uszu.
+    private var coverageText: String {
+        let angles = entry?.catalog.coverage
+        var text: String
+        if let angles, angles.h != nil || angles.v != nil {
+            let h = angles.h.map { "\(format($0))° poziomo" }, v = angles.v.map { "\(format($0))° pionowo" }
+            text = "Pokrycie z karty: " + [h, v].compactMap { $0 }.joined(separator: " × ") + "."
+        } else {
+            text = "Brak kąta pokrycia na karcie (Magazyn → sprzęt → Wizualizacja) — widać tylko oś skrzyni."
+        }
+        let cover = SceneLayout.coverage(item, entry?.catalog, standing: SceneLayout.standingAreas(store.items))
+        if let distances = cover?.distances, !distances.isEmpty {
+            var seen = Set<Double>()
+            let unique = distances.filter { seen.insert($0).inserted }
+            text += " Oś trafia w widownię (uszy) w odległości " + unique.map { "\(format($0)) m" }.joined(separator: ", ") + "."
+        } else {
+            text += " Oś nie trafia w wysokość uszu — pochyl głośnik."
+        }
+        return text
     }
 
     private func field(_ title: String, _ binding: Binding<Double>) -> some View {
@@ -466,6 +849,234 @@ struct VisualizationItemPanel: View {
     }
 
     private func format(_ value: Double) -> String { String(format: "%g", (value * 100).rounded() / 100).replacingOccurrences(of: ".", with: ",") }
+}
+
+// MARK: Zaznaczenie i grupy
+
+/// Kilka zaznaczonych elementów albo grupa: grupowanie, wyrównanie (patrząc ze sceny), rozmieszczanie, oś, powielanie, usuwanie.
+struct VisualizationSelectionPanel: View {
+    @ObservedObject var store: VisualizationsStore
+    let repeatSelection: () -> Void
+
+    private var title: String {
+        let list = store.units
+        if list.count == 1, list[0].group { return store.groupNames[list[0].key] ?? "Grupa" }
+        return "Zaznaczenie"
+    }
+
+    private var summary: String {
+        let count = store.selection.count
+        let units = store.units.count
+        var text = SceneGroups.elementsLabel(count)
+        if units > 1 { text += " · \(units) części (grupy przesuwają się w całości)" }
+        return text + ". ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — element w grupie, prawy przycisk — menu."
+    }
+
+    var body: some View {
+        let units = store.units
+        let many = units.count >= 2
+        let hasGroup = units.contains { $0.group }
+        return LocationPanel(title: title, symbol: "square.on.square.dashed") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(summary).font(.caption).foregroundStyle(.secondary)
+                if store.canEdit {
+                    HStack {
+                        Button { store.group() } label: { Label("Grupuj", systemImage: "rectangle.3.group") }
+                            .keyboardShortcut("g", modifiers: .command).disabled(!many)
+                        Button { store.ungroup() } label: { Label("Rozgrupuj", systemImage: "rectangle.split.3x1") }
+                            .keyboardShortcut("g", modifiers: [.command, .shift]).disabled(!hasGroup)
+                    }
+                    Text("Wyrównaj (patrząc ze sceny)").font(.caption).foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
+                        ForEach(SceneGroups.AlignMode.allCases) { mode in
+                            Button(mode.label) { store.align(mode) }.disabled(!many)
+                        }
+                    }
+                    .controlSize(.small)
+                    Text("Rozmieść w równych odstępach (co najmniej 3 części)").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("W poprzek") { store.distribute(across: true) }
+                        Button("W głąb (od sceny)") { store.distribute(across: false) }
+                    }
+                    .controlSize(.small)
+                    .disabled(units.count < 3)
+                    HStack {
+                        Button { store.centerSelection() } label: { Label("Wyśrodkuj na osi", systemImage: "scope") }
+                        Button { store.mirrorSelection() } label: { Label("Powiel symetrycznie", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+                    }
+                    .controlSize(.small)
+                    HStack {
+                        Button { repeatSelection() } label: { Label("Powiel…", systemImage: "square.stack.3d.down.right") }
+                        Button { store.duplicateSelection() } label: { Label("Powiel obok", systemImage: "plus.square.on.square") }
+                        Button { store.rotateSelection(by: 90) } label: { Label("Obróć o 90°", systemImage: "rotate.right") }
+                    }
+                    .controlSize(.small)
+                    HStack {
+                        if store.blocks != nil && store.canSaveBlocks {
+                            Button { store.askSaveBlock() } label: { Label("Zapisz w bibliotece…", systemImage: "books.vertical") }
+                        }
+                        Button(role: .destructive) { store.askRemoval() } label: { Label("Usuń", systemImage: "trash") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Sekcja „Grupy”: drzewo grup sceny (grupy w grupach z wcięciem), nazwa, zaznaczenie, powielanie, rozgrupowanie.
+struct VisualizationGroupsPanel: View {
+    @ObservedObject var store: VisualizationsStore
+    let repeatSelection: () -> Void
+
+    var body: some View {
+        let rows = SceneGroups.tree(store.items, store.groupNames)
+        let active = SceneGroups.selectedGroup(store.items, store.selection)
+        return LocationPanel(title: "Grupy", symbol: "rectangle.3.group") {
+            VStack(alignment: .leading, spacing: 4) {
+                if rows.isEmpty {
+                    Text("Zaznacz kilka elementów (⌘ + kliknięcie) i ⌘G — np. stół bufetowy z dekoracjami. Grupa przesuwa się, wyrównuje i powiela w całości; grupy można łączyć w większe grupy.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(rows) { row in
+                    HStack(spacing: 4) {
+                        VisualizationGroupName(name: row.name, editable: store.canEdit) { store.renameGroup(row.id, $0) }
+                        Text("\(row.count) el.").font(.caption).foregroundStyle(.secondary)
+                        Button { store.selectGroup(row.id) } label: { Image(systemName: "cursorarrow.click") }.help("Zaznacz grupę")
+                        if store.canEdit {
+                            Button {
+                                store.selectGroup(row.id)
+                                repeatSelection()
+                            } label: { Image(systemName: "square.stack.3d.down.right") }.help("Powiel…")
+                            if store.blocks != nil && store.canSaveBlocks {
+                                Button {
+                                    store.selectGroup(row.id)
+                                    store.blockSheet = .save(row.name)
+                                } label: { Image(systemName: "books.vertical") }.help("Zapisz w bibliotece…")
+                            }
+                            Button { store.dissolve(row.id) } label: { Image(systemName: "rectangle.split.3x1") }.help("Rozgrupuj (elementy zostają)")
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.leading, CGFloat(row.depth) * 14)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(row.id == active ? Color.accentColor.opacity(0.15) : Color.clear))
+                }
+            }
+        }
+    }
+}
+
+/// Nazwa grupy: zapis po Enter albo wyjściu z pola.
+private struct VisualizationGroupName: View {
+    let name: String
+    let editable: Bool
+    let commit: (String) -> Void
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Nazwa grupy", text: $draft)
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .disabled(!editable)
+            .onAppear { draft = name }
+            .onChange(of: name) { _, new in if !focused { draft = new } }
+            .onChange(of: focused) { _, now in if !now { finish() } }
+            .onSubmit { finish() }
+    }
+
+    private func finish() {
+        let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty || clean == name { draft = name } else { commit(clean) }
+    }
+}
+
+/// Nazwa grupy w bibliotece (zapis zaznaczenia albo zmiana nazwy).
+struct VisualizationBlockNameSheet: View {
+    let title: String
+    let initial: String
+    let confirm: String
+    let note: String
+    let done: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+
+    private var clean: String { String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SceneGroups.blockNameLimit)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.title3.weight(.light))
+            TextField("Nazwa", text: $name).textFieldStyle(.roundedBorder)
+                .onSubmit { finish() }
+            Text(note).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Anuluj", role: .cancel) { dismiss() }
+                Button(confirm) { finish() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(clean.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear { name = initial }
+    }
+
+    private func finish() {
+        guard !clean.isEmpty else { return }
+        let value = clean
+        dismiss()
+        done(value)
+    }
+}
+
+/// „Powiel…”: kilka kopii zaznaczenia obok siebie — kierunek względem sceny i odstęp między obrysami (z krzesłami).
+struct VisualizationRepeatSheet: View {
+    let passage: Double
+    let title: String
+    let apply: (Int, SceneGroups.Direction, Double) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var copies = 1
+    @State private var direction = SceneGroups.Direction.right
+    @State private var gap: Double
+
+    init(passage: Double, title: String, apply: @escaping (Int, SceneGroups.Direction, Double) -> Void) {
+        self.passage = passage
+        self.title = title
+        self.apply = apply
+        _gap = State(initialValue: passage)
+    }
+
+    private var note: String {
+        let value = String(format: "%g", passage).replacingOccurrences(of: ".", with: ",")
+        return "Kopie stają jedna za drugą: obrys zaznaczenia (z krzesłami) i odstęp — np. przejście \(value) m. Grupa kopiuje się jako nowa grupa („Bufet 2”, „Bufet 3”…), element z grupy zostaje w tej samej grupie."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Powiel").font(.title3.weight(.light))
+            Text("Zaznaczenie: " + title).font(.callout)
+            Form {
+                Stepper("Liczba kopii: \(copies)", value: $copies, in: 1...50)
+                Picker("Kierunek", selection: $direction) {
+                    ForEach(SceneGroups.Direction.allCases) { Text($0.label).tag($0) }
+                }
+                TextField("Odstęp między obrysami [m]", value: $gap, format: .number.precision(.fractionLength(0...2)))
+            }
+            Text(note).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Anuluj", role: .cancel) { dismiss() }
+                Button("Powiel") {
+                    apply(copies, direction, min(20, max(0, (gap * 100).rounded() / 100)))
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
 }
 
 // MARK: Arkusze
@@ -523,9 +1134,19 @@ struct VisualizationCatalogSheet: View {
 }
 
 struct VisualizationTablesSheet: View {
+    /// Przejście sali — domyślne przejście między stołami (jak pierścienie „Przejścia”).
+    let passage: Double
     let add: (VisualizationTableSpec) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var spec = VisualizationTableSpec()
+    @State private var spec: VisualizationTableSpec
+
+    init(passage: Double, add: @escaping (VisualizationTableSpec) -> Void) {
+        self.passage = passage
+        self.add = add
+        var start = VisualizationTableSpec()
+        start.gap = passage
+        _spec = State(initialValue: start)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -547,8 +1168,10 @@ struct VisualizationTablesSheet: View {
                     Stepper("Miejsca z boku: \(spec.seatsPerSide)", value: $spec.seatsPerSide, in: 0...12)
                     Stepper("Strony z krzesłami: \(spec.sides)", value: $spec.sides, in: 0...2)
                 }
-                TextField("Przejście między krzesłami [m]", value: $spec.gap, format: .number.precision(.fractionLength(1)))
+                TextField("Przejście między stołami [m]", value: $spec.gap, format: .number.precision(.fractionLength(0...2)))
             }
+            Text(passageNote)
+                .font(.caption).foregroundStyle(.secondary)
             Text("Stoły pojawią się w środku widoku — potem przesuniesz je pojedynczo. Krzesła w rzędach (konferencja, teatr) — „Krzesła w rzędach” w palecie.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -559,7 +1182,7 @@ struct VisualizationTablesSheet: View {
                     clean.diameter = min(3, max(0.6, spec.diameter))
                     clean.length = min(6, max(0.6, spec.length))
                     clean.width = min(2, max(0.5, spec.width))
-                    clean.gap = min(5, max(0.4, spec.gap))
+                    clean.gap = min(5, max(SceneClearance.range.lowerBound, spec.gap))
                     add(clean)
                     dismiss()
                 }
@@ -568,6 +1191,12 @@ struct VisualizationTablesSheet: View {
         }
         .padding(20)
         .frame(width: 440)
+    }
+
+    /// Przejście za oparciami krzeseł — to samo, co pierścienie „Przejścia”; inne niż w sali zostaje przejściem tych stołów.
+    private var passageNote: String {
+        let room = String(format: "%g", passage).replacingOccurrences(of: ".", with: ",")
+        return "Przejście za oparciami krzeseł — jak pierścienie „Przejścia” (w sali \(room) m). Inne niż w sali zostaje własnym przejściem tych stołów."
     }
 }
 

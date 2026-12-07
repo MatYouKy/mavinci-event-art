@@ -139,8 +139,20 @@ struct CrmLocationAsset: Identifiable, Equatable {
 }
 
 /// Punkt / grupa przyłączy 400 V w formularzu.
+/// Gniazda 230 V w jednym miejscu (u384) — jak `PowerSocket230` w CRM; położenie na planie z wizualizacji zostaje bez zmian.
+struct CrmSocketDraft: Identifiable, Equatable {
+    var id = UUID().uuidString.lowercased()
+    var quantity = ""
+    var circuit = ""
+    var position = ""
+    var notes = ""
+    var placement: JSONValue? = nil
+}
+
 struct CrmPowerPointDraft: Identifiable, Equatable {
     var id = UUID().uuidString.lowercased()
+    /// Położenie na planie z edytora wizualizacji (u384) — zachowywane przy edycji.
+    var placement: JSONValue? = nil
     var quantity = ""
     var rating = ""
     var connector = ""
@@ -162,7 +174,7 @@ struct CrmTechnicalDraft: Equatable {
     ]
     private static let managed: Set<String> = [
         "description", "restrictions", "difficulties", "length_m", "width_m", "height_m", "area_m2", "capacity", "power_supply",
-        "power_230v", "power_230v_notes", "power_400v", "power_400v_points", "power_kw", "power_notes", "assets",
+        "power_230v", "power_230v_notes", "power_230v_points", "power_400v", "power_400v_points", "power_kw", "power_notes", "assets",
     ]
 
     var base: [String: JSONValue]
@@ -175,6 +187,7 @@ struct CrmTechnicalDraft: Equatable {
     var powerKw = ""
     var powerNotes = ""
     var points: [CrmPowerPointDraft] = []
+    var sockets: [CrmSocketDraft] = []
     var assets: [CrmLocationAsset] = []
 
     init(_ json: [String: JSONValue]) {
@@ -195,9 +208,16 @@ struct CrmTechnicalDraft: Equatable {
             case .string(let other): rating = other == "other" ? "other" : ""
             default: rating = ""
             }
-            return CrmPowerPointDraft(id: point["id"]?.text.nonEmpty ?? UUID().uuidString.lowercased(), quantity: Self.format(point["quantity"]),
+            return CrmPowerPointDraft(id: point["id"]?.text.nonEmpty ?? UUID().uuidString.lowercased(), placement: point["placement"],
+                                      quantity: Self.format(point["quantity"]),
                                       rating: rating, connector: point["connector"]?.text ?? "", position: point["position"]?.text ?? "",
                                       distance: Self.format(point["distance_to_stage_m"]), notes: point["notes"]?.text ?? "")
+        }
+        sockets = (json["power_230v_points"]?.array ?? []).map { value in
+            let socket = value.object
+            return CrmSocketDraft(id: socket["id"]?.text.nonEmpty ?? UUID().uuidString.lowercased(), quantity: Self.format(socket["quantity"]),
+                                  circuit: socket["circuit"]?.text ?? "", position: socket["position"]?.text ?? "", notes: socket["notes"]?.text ?? "",
+                                  placement: socket["placement"])
         }
         assets = (json["assets"]?.array ?? []).compactMap { CrmLocationAsset($0) }
     }
@@ -217,6 +237,7 @@ struct CrmTechnicalDraft: Equatable {
     var unavailable: Bool { powerSupply == "unavailable" }
     var shows230Notes: Bool { power230 == true || !power230Notes.isEmpty }
     var shows400: Bool { power400 == true || !points.isEmpty }
+    var shows230List: Bool { power230 == true || !sockets.isEmpty }
 
     /// Komunikat jak w bazie / formularzu CRM albo `nil`, gdy można zapisać.
     func problem(pendingFiles: Int) -> String? {
@@ -256,6 +277,21 @@ struct CrmTechnicalDraft: Equatable {
                 }
             }
         }
+        if !unavailable && power230 != false {
+            if sockets.count > 40 { return "Możesz opisać maksymalnie 40 punktów gniazd 230 V." }
+            for (index, socket) in sockets.enumerated() {
+                let label = "Gniazda \(index + 1)"
+                let position = socket.position.trimmingCharacters(in: .whitespacesAndNewlines)
+                if position.isEmpty || position.count > 1000 { return "\(label): podaj miejsce gniazd 230 V (do 1000 znaków)." }
+                if socket.circuit.count > 200 { return "\(label): opis obwodu / fazy może mieć do 200 znaków." }
+                if socket.notes.count > 2000 { return "\(label): uwagi mogą mieć do 2000 znaków." }
+                if !socket.quantity.trimmingCharacters(in: .whitespaces).isEmpty {
+                    guard let value = Self.parse(socket.quantity), value >= 1, value <= 1000, value == value.rounded() else {
+                        return "\(label): liczba gniazd musi być liczbą całkowitą od 1 do 1000."
+                    }
+                }
+            }
+        }
         if assets.count + pendingFiles > 30 { return "Możesz dodać maksymalnie 30 materiałów." }
         return nil
     }
@@ -272,6 +308,7 @@ struct CrmTechnicalDraft: Equatable {
         if !powerNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out["power_notes"] = .string(powerNotes) }
         if unavailable {
             out["power_400v_points"] = .array([])
+            if base["power_230v_points"] != nil || !sockets.isEmpty { out["power_230v_points"] = .array([]) }
         } else {
             if let power230 { out["power_230v"] = .bool(power230) }
             if let power400 { out["power_400v"] = .bool(power400) }
@@ -284,8 +321,19 @@ struct CrmTechnicalDraft: Equatable {
                 if !point.connector.trimmingCharacters(in: .whitespaces).isEmpty { item["connector"] = .string(point.connector.trimmingCharacters(in: .whitespaces)) }
                 if let distance = Self.parse(point.distance) { item["distance_to_stage_m"] = .number(distance) }
                 if !point.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { item["notes"] = .string(point.notes) }
+                if let placement = point.placement, placement != .null { item["placement"] = placement }
                 return .object(item)
             })
+            if base["power_230v_points"] != nil || !sockets.isEmpty {
+                out["power_230v_points"] = .array(power230 == false ? [] : sockets.map { socket in
+                    var item: [String: JSONValue] = ["id": .string(socket.id), "position": .string(socket.position.trimmingCharacters(in: .whitespacesAndNewlines))]
+                    if let quantity = Self.parse(socket.quantity) { item["quantity"] = .number(quantity) }
+                    if !socket.circuit.trimmingCharacters(in: .whitespaces).isEmpty { item["circuit"] = .string(socket.circuit.trimmingCharacters(in: .whitespaces)) }
+                    if !socket.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { item["notes"] = .string(socket.notes) }
+                    if let placement = socket.placement, placement != .null { item["placement"] = placement }
+                    return .object(item)
+                })
+            }
         }
         let all = assets + added
         if !all.isEmpty || base["assets"] != nil { out["assets"] = .array(all.map(\.json)) }

@@ -4,23 +4,38 @@ import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  AlertTriangle, ArrowLeft, ArrowLeftRight, CheckCircle2, Copy, Download, Link2, MapPin, Maximize2, PenLine, Plus, Redo2, RefreshCw, Search,
-  Send, Trash2, Undo2, X,
+  AlertTriangle, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Copy, Crosshair, Download, FlipHorizontal2, Group, Layers, Link2, MapPin, Maximize2,
+  MousePointerClick, PenLine, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat, RotateCw, Save, Search, Send, Trash2, Undo2, Ungroup, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
+import { useDialog } from '@/contexts/DialogContext';
 import {
-  CHAIR_ZONE_M, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS, LOCKED_HEIGHT_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, SPEAKER_STACKS,
-  STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, newSceneItem, normalizeDegrees,
-  roomBounds, roomPreset, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
-  type SceneCatalogItem, type SceneItem, type SceneKind, type ScenePoint, type SceneRoom,
+  AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS,
+  LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, SPEAKER_STACKS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
+  VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, itemPassage, newSceneItem, normalizeDegrees, roomBounds, roomPreset,
+  roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
+  type SceneAxis, type SceneCatalogItem, type SceneItem, type SceneKind, type SceneParamValue, type ScenePoint, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
+import {
+  CLEARANCE_WALL, axisCoords, axisPoint, clearanceCheck, sceneAxis, speakerCoverage, standingAreas, type Polygon,
+} from '@/lib/CRM/visualizations/visualizationLayout';
+import {
+  POWER_RATINGS_400, powerCapacityW, powerLoad, powerPointLabel, type VisualizationPower,
+} from '@/lib/CRM/visualizations/visualizationPower';
+import {
+  ALIGN_MODES, BLOCK_NAME_MAX, SCENE_DIRECTIONS, alignSelection, blockFromSelection, centerOnAxis, clickSelection, distributeSelection,
+  duplicateNearby, duplicateSelection, elementsLabel, groupPath, groupSelection, groupTree, groupMembers, dissolve, mirrorSelection, nextGroupName,
+  placeBlock, rotateSelection, selectionUnits, ungroupSelection, usedGroupNames, type AlignMode, type CopyResult, type SceneBlock,
+  type SceneDirection, type SceneGroupRow,
+} from '@/lib/CRM/visualizations/visualizationGroups';
 import { snapToWall, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
 import VisualizationCanvas, { type CanvasView } from './VisualizationCanvas';
 import VisualizationCreateDialog, { type VenueChoice } from './VisualizationCreateDialog';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
+import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
 import {
   VisualizationCallError, errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
   type EventLink, type OfferLink, type PlanLines, type VisualizationPayload,
@@ -29,12 +44,23 @@ import {
 /*
  * Edytor wizualizacji (CRM): scena w 3D (`VisualizationCanvas` — widoki 3D, Z góry, Przód, Bok) na rzucie obiektu z częściami
  * sal albo w sali z wymiarów, paleta elementów i sprzęt z katalogu wizualizatora, właściwości zaznaczonego elementu, zapis
- * automatyczny (z wersją sceny), cofanie, rozstawianie stołów, przeliczenie w wizualizatorze (widoki, Capture, MAPP 3D),
- * „Wyślij do magazynu” i link dla klienta. Skróty: Delete — usuń, R / Shift+R — obróć o 15°, strzałki — przesuń o 10 cm
- * (z Shift o 1 m), PageUp / PageDown — wyżej / niżej o 10 cm, Cmd/Ctrl+D — powiel, Cmd/Ctrl+Z — cofnij.
+ * przyciskiem „Zapisz” (Cmd/Ctrl+S; z wersją sceny — zapis z drugiego miejsca to pytanie, nie blokada edycji), pytanie
+ * o niezapisane zmiany przy wyjściu, cofanie, rozstawianie stołów, przeliczenie w wizualizatorze (widoki, Capture, MAPP 3D),
+ * „Wyślij do magazynu” i link dla klienta. Zaznaczenie wielu elementów (Cmd/Ctrl/Shift + klik), grupy (`visualizationGroups.ts`,
+ * sekcja „Grupy”), menu pod prawym przyciskiem (wyrównanie, rozmieszczanie, powielanie). Skróty: Delete / Backspace — usuń
+ * (z pytaniem), R / Shift+R — obróć o 15°, strzałki — przesuń o 10 cm (z Shift o 1 m), PageUp / PageDown — wyżej / niżej
+ * o 10 cm, Cmd/Ctrl+D — powiel, Cmd/Ctrl+G — grupuj, Cmd/Ctrl+Shift+G — rozgrupuj, Cmd/Ctrl+A — zaznacz wszystko,
+ * Cmd/Ctrl+Z — cofnij, Cmd/Ctrl+S — zapisz.
  */
 
-type SaveState = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
+type SceneSettings = { axis: SceneAxis | null; clearance: number | null };
+/** Scena w edytorze jako tekst — porównanie z zapisaną (niezapisane zmiany; cofnięcie do zapisanego stanu — bez zmian). */
+const sceneKey = (items: SceneItem[], room: SceneRoom | null, settings: SceneSettings, names: Record<string, string>) =>
+  JSON.stringify({ items, room, settings, names: usedGroupNames(items, names) });
+const LEAVE_MESSAGE = 'Wizualizacja ma niezapisane zmiany. Wyjść bez zapisywania?';
+/** Wskazanie na widoku: punkt osi symetrii, miejsce źródła prądu z lokalizacji albo nowego źródła. */
+type ScenePick = { kind: 'axis' } | { kind: 'place'; key: string } | { kind: 'add'; voltage: 230 | 400; rating: number };
+const kilowatts = (watts: number) => `${(Math.round(watts / 100) / 10).toLocaleString('pl-PL')} kW`;
 const newId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}${Math.random()}`).replace(/-/g, '').slice(0, 16);
 const metres = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString('pl-PL')} m`;
 const label = 'text-xs text-[#e5e4e2]/60';
@@ -45,13 +71,29 @@ const ROOM_SHAPES: { id: 'rect' | 'l' | 'niche' | 'arc'; label: string }[] = [
 export default function VisualizationEditor({ id, onBack }: { id: string; onBack: () => void }) {
   const { showSnackbar } = useSnackbar();
   const { showLoader, hideLoader } = useGlobalLoader();
+  const { showDialog, hideDialog, showConfirm } = useDialog();
   const [payload, setPayload] = useState<VisualizationPayload | null>(null);
   const [lines, setLines] = useState<PlanLines | null>(null);
   const [items, setItems] = useState<SceneItem[]>([]);
   const [catalog, setCatalog] = useState<Record<string, SceneCatalogItem>>({});
   const [fullCatalog, setFullCatalog] = useState<SceneCatalogItem[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [saveState, setSaveState] = useState<SaveState>('saved');
+  /** Zaznaczone elementy (kliknięcie — cała najwyższa grupa; Cmd/Ctrl/Shift — dodaj). */
+  const [selection, setSelection] = useState<string[]>([]);
+  const selectedId = selection.length === 1 ? selection[0] : null;
+  /** Nazwy grup (`scene.groupNames`) — zapisywane razem ze sceną. */
+  const [groupNames, setGroupNames] = useState<Record<string, string>>({});
+  const namesRef = useRef(groupNames);
+  namesRef.current = groupNames;
+  /** Menu pod prawym przyciskiem (punkt okna) i „Powiel…” (kopie zaznaczenia). */
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [repeatOpen, setRepeatOpen] = useState(false);
+  /** Biblioteka grup (`null` — bez migracji albo bez dostępu), zapis zaznaczenia / zmiana nazwy grupy z biblioteki. */
+  const [blocks, setBlocks] = useState<SceneBlock[] | null>(null);
+  const [canSaveBlocks, setCanSaveBlocks] = useState(false);
+  const [blockDialog, setBlockDialog] = useState<{ mode: 'save'; name: string } | { mode: 'rename'; block: SceneBlock } | null>(null);
+  /** Scena zapisana na serwerze (`sceneKey`) — punkt odniesienia niezapisanych zmian; `null` — jeszcze nie wczytana. */
+  const [savedKey, setSavedKey] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [picker, setPicker] = useState<{ kind: SceneKind; replace?: string } | null>(null);
   const [tablesOpen, setTablesOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
@@ -63,28 +105,59 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [room, setRoom] = useState<SceneRoom | null>(null);
   const roomRef = useRef<SceneRoom | null>(null);
   roomRef.current = room;
+  /** Oś symetrii (ręczna — inaczej oś sceny) i przejście między stołami — zapisywane razem ze sceną. */
+  const [settings, setSettings] = useState<SceneSettings>({ axis: null, clearance: null });
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  /** Wskazanie na widoku — następne kliknięcie w scenie ustawia punkt osi albo miejsce źródła prądu. */
+  const [scenePick, setScenePick] = useState<ScenePick | null>(null);
+  /** Źródła prądu z lokalizacji (zapis w lokalizacji, poza sceną). */
+  const [power, setPower] = useState<VisualizationPower | null>(null);
+  const [addRating, setAddRating] = useState(32);
   const revision = useRef(0);
   const undo = useRef<SceneItem[][]>([]);
   const redo = useRef<SceneItem[][]>([]);
   const latest = useRef<SceneItem[]>([]);
-  const saving = useRef<Promise<void> | null>(null);
+  const savingRef = useRef(false);
+  const savedKeyRef = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
+  /** Wyjście potwierdzone — bez pytania przy opuszczaniu strony. */
+  const leavingRef = useRef(false);
   const viewRef = useRef<CanvasView | null>(null);
   latest.current = items;
+  savedKeyRef.current = savedKey;
+  const currentKey = useMemo(() => sceneKey(items, room, settings, groupNames), [items, room, settings, groupNames]);
+  const dirty = savedKey !== null && currentKey !== savedKey;
+  dirtyRef.current = dirty;
 
+  /**
+   * Szczegóły z serwera; `keepItems` — scena w edytorze zostaje (zmiana nazwy, powiązania, przeliczenie). Bez niezapisanych
+   * zmian bierze scenę zapisaną w międzyczasie gdzie indziej; z nimi zostaje wersja, od której zaczęła się edycja (zapis na
+   * niej pokaże konflikt zamiast po cichu zastąpić cudze zmiany).
+   */
   const load = useCallback(async (keepItems = false) => {
     try {
       const data = (await visualizationGet('get', { id })) as VisualizationPayload;
+      const replace = !keepItems || (!dirtyRef.current && data.visualization.revision !== revision.current);
       setPayload(data);
       setName(data.visualization.name);
-      revision.current = data.visualization.revision;
       setCatalog((current) => ({ ...current, ...data.catalog }));
-      if (!keepItems) {
-        setItems(data.visualization.scene.items);
+      setPower(data.power ?? null);
+      if (replace) {
+        const scene = data.visualization.scene;
         // Bez rzutu i bez zapisanej sali (starsze wizualizacje) — sala domyślna do poprawienia.
-        setRoom(data.visualization.scene.room ?? (data.plan ? null : { ...DEFAULT_ROOM }));
+        const nextRoom = scene.room ?? (data.plan ? null : { ...DEFAULT_ROOM });
+        const nextSettings: SceneSettings = { axis: scene.axis ?? null, clearance: scene.clearance ?? null };
+        const nextNames = scene.groupNames ?? {};
+        revision.current = data.visualization.revision;
+        setItems(scene.items);
+        setRoom(nextRoom);
+        setSettings(nextSettings);
+        setGroupNames(nextNames);
+        setSavedKey(sceneKey(scene.items, nextRoom, nextSettings, nextNames));
+        setSelection((current) => current.filter((id) => scene.items.some((i) => i.id === id)));
         undo.current = [];
         redo.current = [];
-        setSaveState('saved');
       }
       if (data.plan?.lines) {
         fetch(data.plan.lines).then((r) => (r.ok ? r.json() : null)).then((json) => setLines(json)).catch(() => setLines(null));
@@ -96,12 +169,27 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
   }, [id, showSnackbar]);
 
+  /** Biblioteka grup i wpisy katalogu dla sprzętu w niej (bez migracji — bez sekcji „Zapisane grupy”). */
+  const loadBlocks = useCallback(async () => {
+    try {
+      const data = await visualizationGet('blocks');
+      if (data.unavailable) { setBlocks(null); setCanSaveBlocks(false); return; }
+      setCatalog((current) => ({ ...(data.catalog || {}), ...current }));
+      setBlocks(data.blocks || []);
+      setCanSaveBlocks(!!data.canCreate);
+    } catch {
+      setBlocks(null);
+      setCanSaveBlocks(false);
+    }
+  }, []);
+
   useEffect(() => {
     load();
     visualizationGet('catalog').then((data) => setFullCatalog(data.items || [])).catch(() => setFullCatalog([]));
-  }, [load]);
+    loadBlocks();
+  }, [load, loadBlocks]);
 
-  const canEdit = !!payload?.visualization.canEdit && saveState !== 'conflict';
+  const canEdit = !!payload?.visualization.canEdit;
   const viz = payload?.visualization;
   const plan = payload?.plan ?? null;
   const stage = items.find((i) => i.kind === 'stage');
@@ -109,43 +197,117 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   // MARK: Zapis
 
-  const save = useCallback(async () => {
-    if (saving.current) await saving.current;
-    const snapshot = latest.current;
-    const roomSnapshot = roomRef.current;
-    const run = (async () => {
-      setSaveState('saving');
-      try {
-        const reply = await visualizationPost('update', {
-          id, revision: revision.current,
-          scene: { format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: snapshot, ...(roomSnapshot ? { room: roomSnapshot } : {}) },
-        });
-        revision.current = reply.revision;
-        setSaveState(latest.current === snapshot && roomRef.current === roomSnapshot ? 'saved' : 'dirty');
-      } catch (error) {
-        if (error instanceof VisualizationCallError && error.status === 409) {
-          setSaveState('conflict');
-          showSnackbar(error.message, 'error');
-        } else {
-          setSaveState('error');
-          showSnackbar(errorText(error, 'Nie udało się zapisać wizualizacji.'), 'error');
-        }
-      }
-    })();
-    saving.current = run;
-    await run;
-    saving.current = null;
-  }, [id, showSnackbar]);
+  /** Scena do zapisu: elementy, sala bez rzutu, oś, przejście i nazwy grup. */
+  const sceneDoc = (sceneItems: SceneItem[], sceneRoom: SceneRoom | null, sceneSettings: SceneSettings, names: Record<string, string>) => {
+    const used = usedGroupNames(sceneItems, names);
+    return {
+      format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: sceneItems, ...(sceneRoom ? { room: sceneRoom } : {}),
+      ...(sceneSettings.axis ? { axis: sceneSettings.axis } : {}),
+      ...(sceneSettings.clearance != null ? { clearance: sceneSettings.clearance } : {}),
+      ...(Object.keys(used).length ? { groupNames: used } : {}),
+    };
+  };
 
+  /**
+   * Zapis sceny („Zapisz”, Cmd/Ctrl+S) z wersją, od której zaczęła się edycja. `true` — zapisane albo nie było czego zapisywać.
+   * Wersja zapisana w międzyczasie gdzie indziej — pytanie: moja wersja albo zapisana.
+   */
+  const save = async (): Promise<boolean> => {
+    if (savingRef.current) return false;
+    const snapshot = { items: latest.current, room: roomRef.current, settings: settingsRef.current, names: namesRef.current };
+    const key = sceneKey(snapshot.items, snapshot.room, snapshot.settings, snapshot.names);
+    if (key === savedKeyRef.current) return true;
+    savingRef.current = true;
+    setSaving(true);
+    showLoader('Zapisuję wizualizację', 'Proszę chwilę poczekać...');
+    try {
+      const reply = await visualizationPost('update', {
+        id, revision: revision.current, scene: sceneDoc(snapshot.items, snapshot.room, snapshot.settings, snapshot.names),
+      });
+      revision.current = reply.revision;
+      setSavedKey(key);
+      showSnackbar('Wizualizacja zapisana', 'success');
+      return true;
+    } catch (error) {
+      if (error instanceof VisualizationCallError && error.status === 409) askConflict();
+      else showSnackbar(errorText(error, 'Nie udało się zapisać wizualizacji.'), 'error');
+      return false;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+      hideLoader();
+    }
+  };
+
+  /** „Zapisz” / Cmd+S: najpierw kończy edycję pola (wpisana wartość trafia do sceny), potem zapis. */
+  const requestSave = () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    window.setTimeout(() => { void save(); }, 0);
+  };
+
+  /** Konflikt: moja scena na aktualnej wersji z serwera (zmiany z drugiego miejsca zostaną zastąpione). */
+  const overwrite = async () => {
+    try {
+      const data = (await visualizationGet('get', { id })) as VisualizationPayload;
+      revision.current = data.visualization.revision;
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się pobrać aktualnej wersji.'), 'error');
+      return;
+    }
+    await save();
+  };
+
+  const askConflict = () => showDialog({
+    title: 'Ktoś zapisał tę wizualizację w międzyczasie',
+    message: 'Zapis z drugiego okna albo z aplikacji na Macu. „Zapisz moją wersję” zastąpi tamte zmiany, „Wczytaj zapisaną wersję” porzuci Twoje. Anuluj — edytujesz dalej, zapiszesz później.',
+    type: 'warning',
+    buttons: [
+      { label: 'Anuluj', variant: 'secondary', onClick: hideDialog },
+      { label: 'Wczytaj zapisaną wersję', variant: 'danger', onClick: () => { hideDialog(); void load(); } },
+      { label: 'Zapisz moją wersję', variant: 'primary', onClick: () => { hideDialog(); void overwrite(); } },
+    ],
+  });
+
+  /** Powrót do listy: niezapisane zmiany — pytanie „Zapisać zmiany?” (Zapisz / Nie zapisuj / Anuluj). */
+  const leave = () => {
+    if (!dirtyRef.current) { onBack(); return; }
+    showDialog({
+      title: `Zapisać zmiany w wizualizacji „${payload?.visualization.name ?? ''}”?`,
+      message: 'Wizualizacja ma niezapisane zmiany. Jeśli nie zapiszesz, zmiany zostaną utracone.',
+      type: 'confirm',
+      buttons: [
+        { label: 'Anuluj', variant: 'secondary', onClick: hideDialog },
+        { label: 'Nie zapisuj', variant: 'danger', onClick: () => { hideDialog(); leavingRef.current = true; onBack(); } },
+        { label: 'Zapisz', variant: 'primary', onClick: () => { hideDialog(); void save().then((ok) => { if (ok) { leavingRef.current = true; onBack(); } }); } },
+      ],
+    });
+  };
+
+  // Zamknięcie karty / odświeżenie strony i odnośniki w aplikacji (menu, karta lokalizacji) z niezapisanymi zmianami — pytanie.
   useEffect(() => {
-    if (saveState !== 'dirty') return;
-    const timer = setTimeout(() => { save(); }, 1200);
-    return () => clearTimeout(timer);
-  }, [items, saveState, save]);
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current || leavingRef.current) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    const beforeNavigation = (event: MouseEvent) => {
+      if (!dirtyRef.current || leavingRef.current || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const anchor = event.target.closest('a[href]');
+      if (!anchor || anchor.getAttribute('target') === '_blank' || anchor.hasAttribute('download')) return;
+      const url = new URL(anchor.getAttribute('href') || '', window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      if (!window.confirm(LEAVE_MESSAGE)) { event.preventDefault(); event.stopPropagation(); return; }
+      leavingRef.current = true;
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    document.addEventListener('click', beforeNavigation, true);
+    return () => { window.removeEventListener('beforeunload', beforeUnload); document.removeEventListener('click', beforeNavigation, true); };
+  }, []);
 
-  const flush = async () => {
-    if (saveState === 'dirty' || saveState === 'error') await save();
-    else if (saving.current) await saving.current;
+  const changeSettings = (patch: Partial<SceneSettings>) => {
+    setSettings((current) => ({ ...current, ...patch }));
   };
 
   const apply = useCallback((next: SceneItem[], commit = true) => {
@@ -155,7 +317,6 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       redo.current = [];
     }
     setItems(next);
-    setSaveState((s) => (s === 'conflict' ? s : 'dirty'));
   }, []);
 
   const dragBase = useRef<SceneItem[] | null>(null);
@@ -170,7 +331,6 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     undo.current.push(base);
     redo.current = [];
     setItems(next);
-    setSaveState((s) => (s === 'conflict' ? s : 'dirty'));
   };
 
   const doUndo = () => {
@@ -178,51 +338,248 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!prev) return;
     redo.current.push(latest.current);
     setItems(prev);
-    setSaveState('dirty');
   };
   const doRedo = () => {
     const next = redo.current.pop();
     if (!next) return;
     undo.current.push(latest.current);
     setItems(next);
-    setSaveState('dirty');
   };
 
   const update = (itemId: string, patch: Partial<SceneItem> | ((item: SceneItem) => SceneItem)) =>
     apply(latest.current.map((item) => (item.id === itemId ? (typeof patch === 'function' ? patch(item) : { ...item, ...patch }) : item)));
-  const remove = (itemId: string) => {
-    apply(latest.current.filter((item) => item.id !== itemId));
-    setSelectedId(null);
+  /** Zmiana wszystkich zaznaczonych elementów (strzałki, PageUp / PageDown). */
+  const updateSelected = (change: (item: SceneItem) => SceneItem) => {
+    const chosen = new Set(selection);
+    apply(latest.current.map((item) => (chosen.has(item.id) ? change(item) : item)));
   };
-  const duplicate = (itemId: string) => {
-    const item = latest.current.find((i) => i.id === itemId);
-    if (!item) return;
-    const copy = { ...item, id: newId(), x: item.x + 0.5, y: item.y - 0.5, params: { ...item.params } };
-    apply([...latest.current, copy]);
-    setSelectedId(copy.id);
+
+  // MARK: Zaznaczenie i grupy
+
+  /** Zaznaczenie słowami: „Grupa 1 (5 el.)”, „Stół 3”, „4 elementy”; `accusative` — do pytania „Usunąć …?”. */
+  const selectionLabel = (ids: string[], accusative = false) => {
+    const found = selectionUnits(latest.current, ids);
+    if (found.length === 1 && found[0].group) {
+      return `${accusative ? 'grupę ' : ''}„${namesRef.current[found[0].key] || 'Grupa'}” (${found[0].items.length} el.)`;
+    }
+    if (ids.length === 1) return `„${latest.current.find((i) => i.id === ids[0])?.name ?? 'element'}”`;
+    return elementsLabel(ids.length);
+  };
+
+  /** Usunięcie zaznaczonych (Delete / Backspace, menu, panel) — z pytaniem (jedno naraz). */
+  const askingRef = useRef(false);
+  const askRemove = async (ids: string[] = selection) => {
+    if (!ids.length || !canEdit || askingRef.current) return;
+    askingRef.current = true;
+    let confirmed: boolean | void = false;
+    try {
+      confirmed = await showConfirm({ title: 'Usuń z wizualizacji', message: `Usunąć ${selectionLabel(ids, true)}?`, confirmText: 'Usuń', cancelText: 'Anuluj' });
+    } finally {
+      askingRef.current = false;
+    }
+    if (!confirmed) return;
+    const drop = new Set(ids);
+    apply(latest.current.filter((item) => !drop.has(item.id)));
+    setSelection([]);
+  };
+
+  /** Kopie (⌘D, „Powiel…”, „Powiel symetrycznie”): nowe elementy i grupy, zaznaczone kopie. */
+  const applyCopies = (result: CopyResult | null) => {
+    if (!result) return;
+    setGroupNames(result.names);
+    apply(result.items);
+    setSelection(result.created);
+  };
+  const duplicate = () => applyCopies(selection.length ? duplicateNearby(latest.current, selection, namesRef.current, newId) : null);
+  const mirror = () => applyCopies(selection.length ? mirrorSelection(latest.current, selection, namesRef.current, axis, newId) : null);
+  const repeat = (copies: number, direction: SceneDirection, gap: number) => {
+    setRepeatOpen(false);
+    applyCopies(duplicateSelection(latest.current, selection, namesRef.current, copies, direction, gap, axis, catalogEntry, newId));
+  };
+
+  const group = () => {
+    const groupId = newId();
+    const result = groupSelection(latest.current, selection, groupId);
+    if (!result.items) { showSnackbar(result.error, 'warning'); return; }
+    setGroupNames((names) => ({ ...names, [groupId]: nextGroupName(usedGroupNames(latest.current, names)) }));
+    apply(result.items);
+  };
+  const ungroup = () => {
+    const result = ungroupSelection(latest.current, selection);
+    if (!result.items) { showSnackbar(result.error, 'warning'); return; }
+    apply(result.items);
+  };
+  /** Rozwiązanie jednej grupy z listy „Grupy”. */
+  const dissolveGroup = (groupId: string) => apply(dissolve(latest.current, new Set([groupId])));
+  const renameGroup = (groupId: string, name: string) => {
+    const clean = name.trim().slice(0, 80);
+    setGroupNames((names) => ({ ...names, [groupId]: clean || 'Grupa' }));
+  };
+  const alignTo = (mode: AlignMode) => {
+    const next = alignSelection(latest.current, selection, mode, axis, catalogEntry);
+    if (next) apply(next);
+  };
+  const distribute = (across: boolean) => {
+    const next = distributeSelection(latest.current, selection, across, axis, catalogEntry);
+    if (next) apply(next);
+  };
+  const centerSelection = () => {
+    const next = centerOnAxis(latest.current, selection, axis, catalogEntry);
+    if (next) apply(next);
+  };
+  const rotateBy = (delta: number) => apply(rotateSelection(latest.current, selection, delta, catalogEntry));
+
+  // MARK: Biblioteka grup
+
+  /** Grupa z biblioteki w punkcie (domyślnie środek widoku), ustawiona względem osi tej wizualizacji. */
+  const insertBlock = (blockId: string, at?: ScenePoint) => {
+    const block = blocks?.find((b) => b.id === blockId);
+    if (!block) return;
+    const point = at ?? viewRef.current?.center() ?? { x: 0, y: 0 };
+    const placed = placeBlock(block, point, axis, namesRef.current, newId);
+    setGroupNames(placed.names);
+    apply([...latest.current, ...placed.items]);
+    setSelection(placed.created);
+  };
+
+  /** „Zapisz w bibliotece…” — nazwa z zaznaczonej grupy (albo pierwszego elementu). */
+  const askSaveBlock = () => {
+    if (!selection.length) return;
+    const found = selectionUnits(latest.current, selection);
+    const first = latest.current.find((i) => i.id === selection[0]);
+    const name = found.length === 1 && found[0].group ? namesRef.current[found[0].key] || 'Grupa' : first?.name || 'Grupa';
+    setBlockDialog({ mode: 'save', name });
+  };
+
+  const saveBlock = async (name: string) => {
+    const draft = blockFromSelection(latest.current, selection, namesRef.current, name, axis, catalogEntry, newId);
+    if (!draft) return;
+    setBlockDialog(null);
+    showLoader('Zapisuję grupę w bibliotece', 'Proszę chwilę poczekać...');
+    try {
+      await visualizationPost('block_save', { name, items: draft.items, groupNames: draft.groupNames });
+      await loadBlocks();
+      showSnackbar(`Grupa „${name}” zapisana w bibliotece — paleta → „Zapisane grupy”`, 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się zapisać grupy.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+
+  const renameBlock = async (block: SceneBlock, name: string) => {
+    setBlockDialog(null);
+    if (name === block.name) return;
+    showLoader('Zmieniam nazwę grupy', 'Proszę chwilę poczekać...');
+    try {
+      await visualizationPost('block_rename', { id: block.id, name });
+      await loadBlocks();
+      showSnackbar('Nazwa grupy zmieniona', 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się zmienić nazwy grupy.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+
+  const deleteBlock = async (block: SceneBlock) => {
+    const confirmed = await showConfirm({
+      title: 'Usuń z biblioteki', message: `Usunąć grupę „${block.name}” z biblioteki? Wizualizacje, w których ją wstawiono, się nie zmienią.`,
+      confirmText: 'Usuń', cancelText: 'Anuluj',
+    });
+    if (!confirmed) return;
+    showLoader('Usuwam grupę z biblioteki', 'Proszę chwilę poczekać...');
+    try {
+      await visualizationPost('block_delete', { id: block.id });
+      await loadBlocks();
+      showSnackbar('Grupa usunięta z biblioteki', 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się usunąć grupy.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+
+  /** Menu pod prawym przyciskiem: element spoza zaznaczenia zaznacza się (cała grupa) przed otwarciem menu. */
+  const openMenu = (at: { x: number; y: number }, hit: string | null) => {
+    if (hit && !selection.includes(hit)) setSelection(clickSelection(latest.current, hit));
+    setMenuAt(at);
+  };
+
+  const menuEntries = (): SceneMenuEntry[] => {
+    const mod = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+';
+    if (!selection.length) {
+      return [{ kind: 'item', label: 'Zaznacz wszystko', shortcut: `${mod}A`, disabled: !items.length, onSelect: () => setSelection(items.map((i) => i.id)) }];
+    }
+    const many = units.length >= 2;
+    const single = selection.length === 1 ? items.find((i) => i.id === selection[0]) : undefined;
+    const entries: SceneMenuEntry[] = [
+      { kind: 'item', label: 'Grupuj', shortcut: `${mod}G`, disabled: !canEdit || !many, onSelect: group },
+      { kind: 'item', label: 'Rozgrupuj', shortcut: `⇧${mod}G`, disabled: !canEdit || !units.some((u) => u.group), onSelect: ungroup },
+    ];
+    if (single && groupPath(single).length) {
+      entries.push({ kind: 'item', label: 'Zaznacz całą grupę', onSelect: () => setSelection(clickSelection(items, single.id)) });
+    }
+    entries.push({ kind: 'separator' }, { kind: 'header', label: 'Wyrównaj (patrząc ze sceny)' });
+    for (const m of ALIGN_MODES) entries.push({ kind: 'item', label: m.label, disabled: !canEdit || !many, onSelect: () => alignTo(m.mode) });
+    entries.push(
+      { kind: 'header', label: 'Rozmieść w równych odstępach' },
+      { kind: 'item', label: 'W poprzek', disabled: !canEdit || units.length < 3, onSelect: () => distribute(true) },
+      { kind: 'item', label: 'W głąb (od sceny)', disabled: !canEdit || units.length < 3, onSelect: () => distribute(false) },
+      { kind: 'separator' },
+      { kind: 'item', label: 'Wyśrodkuj na osi', disabled: !canEdit, onSelect: centerSelection },
+      { kind: 'item', label: 'Powiel symetrycznie', disabled: !canEdit, onSelect: mirror },
+      { kind: 'item', label: 'Powiel…', disabled: !canEdit, onSelect: () => setRepeatOpen(true) },
+      { kind: 'item', label: 'Powiel obok', shortcut: `${mod}D`, disabled: !canEdit, onSelect: duplicate },
+      { kind: 'item', label: 'Obróć o 90°', disabled: !canEdit, onSelect: () => rotateBy(90) },
+      ...(blocks ? [{ kind: 'item' as const, label: 'Zapisz w bibliotece…', disabled: !canSaveBlocks, onSelect: askSaveBlock }] : []),
+      { kind: 'separator' },
+      { kind: 'item', label: 'Usuń…', shortcut: '⌫', danger: true, disabled: !canEdit, onSelect: () => { void askRemove(); } },
+    );
+    return entries;
   };
 
   // Skróty klawiszowe (poza polami formularzy).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      // Zapis także z pola formularza (wpisana wartość trafia najpierw do sceny).
+      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        if (canEdit && dirtyRef.current && !savingRef.current) requestSave();
+        return;
+      }
       const target = event.target as HTMLElement;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-      const mod = event.metaKey || event.ctrlKey;
+      if (event.key === 'Escape' && scenePick) { setScenePick(null); return; }
       if (mod && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         if (event.shiftKey) doRedo(); else doUndo();
         return;
       }
-      // Przy edycji kształtu sali klawisze nie ruszają (niewidocznie) zaznaczonego elementu.
-      if (!selectedId || !canEdit || shapeEdit) return;
-      if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); remove(selectedId); }
-      else if (mod && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicate(selectedId); }
-      else if (event.key.toLowerCase() === 'r') { update(selectedId, (i) => ({ ...i, rotation: normalizeDegrees(i.rotation + (event.shiftKey ? -15 : 15)) })); }
-      else if (event.key === 'Escape') setSelectedId(null);
+      if (mod && event.key.toLowerCase() === 'a' && !shapeEdit) {
+        event.preventDefault();
+        setSelection(latest.current.map((i) => i.id));
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'g') {
+        event.preventDefault();
+        if (canEdit && !shapeEdit && selection.length) { if (event.shiftKey) ungroup(); else group(); }
+        return;
+      }
+      // Przy edycji kształtu sali klawisze nie ruszają (niewidocznie) zaznaczonych elementów.
+      if (!selection.length || !canEdit || shapeEdit) {
+        if (event.key === 'Escape') setSelection([]);
+        return;
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); void askRemove(); }
+      else if (mod && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicate(); }
+      else if (!mod && event.key.toLowerCase() === 'r') { rotateBy(event.shiftKey ? -15 : 15); }
+      else if (event.key === 'Escape') setSelection([]);
       else if (event.key === 'PageUp' || event.key === 'PageDown') {
         event.preventDefault();
         const dz = event.key === 'PageUp' ? 0.1 : -0.1;
-        update(selectedId, (i) => (LOCKED_HEIGHT_KINDS.includes(i.kind)
+        updateSelected((i) => (LOCKED_HEIGHT_KINDS.includes(i.kind)
           ? i : { ...i, z: Math.min(50, Math.max(-5, Math.round((i.z + dz) * 1000) / 1000)) }));
       }
       else if (event.key.startsWith('Arrow')) {
@@ -230,7 +587,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         const step = event.shiftKey ? 1 : 0.1;
         const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
         const dy = event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0;
-        update(selectedId, (i) => ({ ...i, x: Math.round((i.x + dx) * 1000) / 1000, y: Math.round((i.y + dy) * 1000) / 1000 }));
+        updateSelected((i) => ({ ...i, x: Math.round((i.x + dx) * 1000) / 1000, y: Math.round((i.y + dy) * 1000) / 1000 }));
       }
     };
     window.addEventListener('keydown', onKey);
@@ -261,12 +618,13 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     if (entry) setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }));
     apply([...latest.current, item]);
-    setSelectedId(item.id);
+    setSelection([item.id]);
   };
 
   /** Pozycja palety: kliknięcie (środek widoku) albo upuszczenie na scenę (`at`). */
   const choosePalette = (choice: PaletteChoice, at?: ScenePoint) => {
     if (!canEdit) return;
+    if (choice.block) { insertBlock(choice.block, at); return; }
     const info = sceneKindInfo(choice.kind);
     if (info.equipmentKind === null) { add(choice.kind, null, choice.preset ?? null, at); return; }
     const entry = choice.equipmentId ? allCatalog[choice.equipmentId] : null;
@@ -285,7 +643,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     setPicker(null);
   };
 
-  /** Rozstawienie stołów w siatce w środku widoku (okrągłe albo prostokątne). */
+  /** Rozstawienie stołów w siatce w środku widoku (okrągłe albo prostokątne); przejście inne niż w sali — własne stołów. */
   const addTables = (spec: TableSpec) => {
     const center = viewRef.current?.center() ?? { x: 0, y: 0 };
     const chairs = spec.seats > 0 ? 2 * CHAIR_ZONE_M : 0;
@@ -304,6 +662,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       item.params = spec.shape === 'round'
         ? { diameter: spec.diameter, seats: spec.seats }
         : { length: spec.length, width: spec.width, seats_per_side: spec.seatsPerSide, sides: spec.sides };
+      if (Math.abs(spec.gap - passage) > 0.005) {
+        item.params.passage = Math.round(Math.min(CLEARANCE_LIMITS.max, Math.max(CLEARANCE_LIMITS.min, spec.gap)) * 100) / 100;
+      }
       item.name = `Stół ${start + k + 1}`;
       created.push(item);
     }
@@ -313,9 +674,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   // MARK: Rzut, części sal, powiązania
 
+  /** Części sal rzutu — od razu na serwerze (scena w edytorze zostaje, także z niezapisanymi zmianami). */
   const setParts = async (parts: string[]) => {
     if (!plan) return;
-    await flush();
     try {
       const reply = await visualizationPost('update', { id, revision: revision.current, planId: plan.id, parts });
       revision.current = reply.revision;
@@ -330,16 +691,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!room || !Number.isFinite(value)) return;
     const spec = ROOM_LIMITS[key];
     setRoom({ ...room, [key]: Math.min(spec.max, Math.max(spec.min, Math.round(value * 100) / 100)) });
-    setSaveState((s) => (s === 'conflict' ? s : 'dirty'));
   };
 
-  /** Kształt sali (narożniki, łuki) z edytora albo panelu; `commit` — koniec przeciągania: sprawdzenie i zapis. */
+  /** Kształt sali (narożniki, łuki) z edytora albo panelu; `commit` — koniec przeciągania ze sprawdzeniem. */
   const changeShape = (next: SceneRoom, commit: boolean) => {
     if (!commit) { setRoom(next); return; }
     const checked = checkSceneRoom(next);
     if (!checked.room) { showSnackbar(checked.error || 'Nieprawidłowy kształt sali.', 'error'); return; }
     setRoom(checked.room);
-    setSaveState((s) => (s === 'conflict' ? s : 'dirty'));
   };
 
   const shapePreset = (kind: 'rect' | 'l' | 'niche' | 'arc') => {
@@ -355,13 +714,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   /** Środek sali przed zmianą — po wczytaniu nowej sali elementy przesuwają się o różnicę środków. */
   const recentre = useRef<ScenePoint | null>(null);
 
+  /** Zmiana sali: zapis razem z bieżącą sceną (niezapisane zmiany nie giną); przesunięcie elementów — do zapisania. */
   const changeVenue = async (venue: VenueChoice) => {
     setVenueOpen(false);
-    await flush();
     const before = venueBounds(lines, (plan?.parts ?? []).map((p) => ({ outline: p.outline })), plan ? null : room);
     showLoader('Zmieniam salę', 'Proszę chwilę poczekać...');
     try {
-      const reply = await visualizationPost('update', { id, revision: revision.current, venue });
+      const scene = sceneDoc(latest.current, roomRef.current, settingsRef.current, namesRef.current);
+      const reply = await visualizationPost('update', { id, revision: revision.current, venue, scene });
       revision.current = reply.revision;
       recentre.current = before ? { x: (before[0] + before[2]) / 2, y: (before[1] + before[3]) / 2 } : null;
       setLines(null);
@@ -387,6 +747,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const dy = (after[1] + after[3]) / 2 - from.y;
     if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
     apply(latest.current.map((i) => ({ ...i, x: Math.round((i.x + dx) * 1000) / 1000, y: Math.round((i.y + dy) * 1000) / 1000 })));
+    const manual = settingsRef.current.axis;
+    if (manual) setSettings((current) => ({ ...current, axis: { ...manual, x: Math.round((manual.x + dx) * 1000) / 1000, y: Math.round((manual.y + dy) * 1000) / 1000 } }));
   }, [payload, lines, room, apply]);
 
   const rename = async () => {
@@ -413,7 +775,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   // MARK: Przeliczenie, magazyn, link
 
   const build = async () => {
-    await flush();
+    // Przeliczenie liczy scenę zapisaną na serwerze — niezapisane zmiany najpierw do zapisu.
+    if (dirtyRef.current && !(await save())) return;
     showLoader('Przeliczam wizualizację', 'Wizualizator liczy pliki dla Capture i MAPP 3D, widoki i model 3D — to może potrwać kilka minut...');
     try {
       const reply = await visualizationPost('build', { id });
@@ -460,16 +823,66 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     for (const item of fullCatalog) map[item.equipmentId] = item;
     return map;
   }, [catalog, fullCatalog]);
+  const catalogEntry = useCallback((i: SceneItem) => (i.equipmentId ? allCatalog[i.equipmentId]?.catalog ?? null : null), [allCatalog]);
   const entries = useMemo(() => Object.fromEntries(Object.values(allCatalog).map((i) => [i.equipmentId, i.catalog])), [allCatalog]);
   const counts = useMemo(() => sceneEquipmentCounts({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items }, entries), [items, entries]);
   const seats = sceneSeats({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items });
   const selected = items.find((i) => i.id === selectedId) || null;
+  /** Środek sali (oś bez sceny, „Środek sali”). */
+  const venueCenter = useMemo(() => {
+    const b = venueBounds(lines, (plan?.parts ?? []).map((p) => ({ outline: p.outline })), plan ? null : room);
+    if (b) return { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 };
+    return { x: 0, y: 0 };
+  }, [lines, plan, room]);
+  const axis = useMemo(() => sceneAxis({ items, axis: settings.axis }, venueCenter), [items, settings.axis, venueCenter]);
+  const passage = settings.clearance ?? CLEARANCE_DEFAULT_M;
+  const standing = useMemo(() => standingAreas(items), [items]);
+  /** Pierścienie przejść (panel stołu: przejście zachowane albo co je zabiera). */
+  const clearance = useMemo(() => clearanceCheck(items, catalogEntry, passage, walls), [items, catalogEntry, passage, walls]);
+  const units = useMemo(() => selectionUnits(items, selection), [items, selection]);
+  const groups = useMemo(() => groupTree(items, groupNames), [items, groupNames]);
+  const passageStatus = (item: SceneItem): { conflict: boolean; text: string } => {
+    const ring = clearance.rings.find((r) => r.id === item.id);
+    if (!ring) return { conflict: false, text: 'Bez krzeseł — bez pierścienia przejścia.' };
+    if (!ring.conflict) return { conflict: false, text: 'Przejście zachowane — pierścień zielony (warstwa „Przejścia”).' };
+    const names = ring.blockers.map((b) => (b === CLEARANCE_WALL ? 'ściana sali' : items.find((i) => i.id === b)?.name ?? '')).filter(Boolean);
+    return { conflict: true, text: `Za mało przejścia: ${names.join(', ')}.` };
+  };
+  const powerUse = useMemo(() => powerLoad(items, (i) => (i.equipmentId ? allCatalog[i.equipmentId]?.catalog ?? null : null), power?.points ?? []),
+    [items, allCatalog, power]);
+  /** Zmiana źródła prądu w lokalizacji (położenie, zdjęcie z planu, nowe źródło) — od razu, poza cofaniem sceny. */
+  const powerOp = async (body: Record<string, unknown>) => {
+    showLoader('Zapisuję źródło prądu', 'Zapis w lokalizacji...');
+    try {
+      const reply = await visualizationPost('power', { id, ...body });
+      setPower(reply.power ?? null);
+      showSnackbar('Źródło prądu zapisane w lokalizacji', 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się zapisać źródła prądu.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+  const onPick = (at: ScenePoint) => {
+    const current = scenePick;
+    setScenePick(null);
+    if (!current) return;
+    if (current.kind === 'axis') { changeSettings({ axis: { x: at.x, y: at.y, rotation: axis.rotation } }); return; }
+    const spot = { x: at.x, y: at.y, rotation: axis.rotation };
+    if (current.kind === 'place') powerOp({ action: 'place', key: current.key, at: spot });
+    else powerOp({ action: 'add', voltage: current.voltage, rating: current.rating, quantity: 1, at: spot });
+  };
+  const pickHint = !scenePick ? null : scenePick.kind === 'axis'
+    ? 'Kliknij na podłodze punkt osi symetrii (kierunek osi — w panelu „Sala”). Esc — anuluj.'
+    : scenePick.kind === 'place'
+      ? 'Kliknij na podłodze miejsce tego źródła prądu (zapis w lokalizacji). Esc — anuluj.'
+      : `Kliknij na podłodze miejsce nowego ${scenePick.voltage === 230 ? 'gniazda 230 V' : `przyłącza 400 V ${scenePick.rating} A`} (zapis w karcie sali lokalizacji). Esc — anuluj.`;
 
   if (!payload || !viz) {
     return <div className="flex h-64 items-center justify-center"><div className="h-6 w-6 animate-spin rounded-full border-b-2 border-[#d3bb73]" /></div>;
   }
 
-  const saveText = { saved: 'Zapisano', dirty: 'Zmiany…', saving: 'Zapisywanie…', error: 'Nie zapisano', conflict: 'Zmieniona gdzie indziej' }[saveState];
+  const saveText = saving ? 'Zapisywanie…' : dirty ? 'Niezapisane zmiany' : 'Zapisano';
   const files = viz.build?.files || {};
   const heightLimit = plan?.parts.filter((p) => viz.parts.length === 0 || viz.parts.includes(p.name)).map((p) => p.heightM).filter((h): h is number => !!h);
   const ceiling = heightLimit && heightLimit.length ? Math.min(...heightLimit) : !plan && room ? room.height : null;
@@ -477,18 +890,22 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   return (
     <div className="flex h-[calc(100vh-7rem)] min-h-[560px] flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={secondaryButton} onClick={async () => { await flush(); onBack(); }}><ArrowLeft className="h-4 w-4" />Wizualizacje</button>
+        <button type="button" className={secondaryButton} onClick={leave}><ArrowLeft className="h-4 w-4" />Wizualizacje</button>
         <input className={`${inputClass} max-w-xs font-medium`} value={name} disabled={!canEdit} onChange={(e) => setName(e.target.value)}
           onBlur={rename} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} aria-label="Nazwa wizualizacji" />
-        <span className={`text-xs ${saveState === 'error' || saveState === 'conflict' ? 'text-red-300' : 'text-[#e5e4e2]/50'}`}>{saveText}</span>
-        {saveState === 'conflict' && <button type="button" className={secondaryButton} onClick={() => load()}><RefreshCw className="h-4 w-4" />Wczytaj ponownie</button>}
+        <span className={`text-xs ${dirty ? 'text-amber-300' : 'text-[#e5e4e2]/50'}`}>{saveText}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <button type="button" className={secondaryButton} onClick={doUndo} disabled={!canEdit || !undo.current.length} title="Cofnij (Cmd/Ctrl+Z)"><Undo2 className="h-4 w-4" /></button>
           <button type="button" className={secondaryButton} onClick={doRedo} disabled={!canEdit || !redo.current.length} title="Ponów (Cmd/Ctrl+Shift+Z)"><Redo2 className="h-4 w-4" /></button>
           <button type="button" className={secondaryButton} onClick={() => viewRef.current?.fit()} title="Cała sala"><Maximize2 className="h-4 w-4" /></button>
-          <button type="button" className={primaryButton} onClick={build} disabled={!canEdit || !items.length}><RefreshCw className="h-4 w-4" />Przelicz</button>
-          <button type="button" className={secondaryButton} disabled={!viz.upToDate}
-            onClick={() => (viz.event || viz.offer ? send() : setLinkOpen('send'))} title={viz.upToDate ? '' : 'Najpierw przelicz wizualizację'}>
+          <button type="button" className={secondaryButton} onClick={requestSave} disabled={!canEdit || !dirty || saving} title="Zapisz wizualizację (Cmd/Ctrl+S)">
+            <Save className="h-4 w-4" />Zapisz
+          </button>
+          <button type="button" className={primaryButton} onClick={build} disabled={!canEdit || !items.length}
+            title={dirty ? 'Zapisuje zmiany i przelicza wizualizację' : 'Widoki, pliki Capture i MAPP 3D'}><RefreshCw className="h-4 w-4" />Przelicz</button>
+          <button type="button" className={secondaryButton} disabled={!viz.upToDate || dirty}
+            onClick={() => (viz.event || viz.offer ? send() : setLinkOpen('send'))}
+            title={dirty ? 'Najpierw zapisz i przelicz wizualizację' : viz.upToDate ? '' : 'Najpierw przelicz wizualizację'}>
             <Send className="h-4 w-4" />Wyślij do magazynu
           </button>
         </div>
@@ -497,23 +914,37 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       <div className="flex min-h-0 flex-1 gap-3">
         {/* Paleta (drzewo) */}
         <div className={`${cardClass} w-56 shrink-0 p-3`}>
-          <VisualizationPalette catalog={fullCatalog} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
-            onTables={() => setTablesOpen(true)} onOther={() => setPicker({ kind: 'prop' })} />
+          <VisualizationPalette catalog={fullCatalog} blocks={blocks} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
+            onTables={() => setTablesOpen(true)} onOther={() => setPicker({ kind: 'prop' })}
+            onRenameBlock={(block) => setBlockDialog({ mode: 'rename', block })} onDeleteBlock={(block) => { void deleteBlock(block); }} />
         </div>
 
         {/* Scena w 3D */}
         <div className="min-w-0 flex-1">
           <VisualizationCanvas items={items} catalog={allCatalog} plan={plan} lines={lines} parts={viz.parts} room={plan ? null : room}
-            selectedId={selectedId} readOnly={!canEdit} viewRef={viewRef} onSelect={setSelectedId} onChange={onCanvasChange}
-            walls={walls} shapeEdit={shapeEdit} onRoomChange={changeShape} onDrop={(choice, at) => choosePalette(choice, at)} />
+            selection={selection} readOnly={!canEdit} viewRef={viewRef} onSelect={setSelection} onMenu={openMenu} onChange={onCanvasChange}
+            walls={walls} shapeEdit={shapeEdit} onRoomChange={changeShape} onDrop={(choice, at) => choosePalette(choice, at)}
+            axis={axis} passage={passage} picking={!!scenePick && (scenePick.kind === 'axis' ? canEdit : !!power?.editable)} pickHint={pickHint} onPick={onPick}
+            power={power?.points ?? []} powerLinks={powerUse.links} lockedReason={null} />
         </div>
 
         {/* Właściwości i wyniki */}
         <div className="w-80 shrink-0 space-y-3 overflow-y-auto">
-          {selected ? (
+          {selection.length > 1 ? (
+            <SelectionPanel count={selection.length} units={units.length} canEdit={canEdit}
+              title={units.length === 1 && units[0].group ? groupNames[units[0].key] || 'Grupa' : 'Zaznaczenie'}
+              hasGroup={units.some((u) => u.group)} onGroup={group} onUngroup={ungroup} onAlign={alignTo} onDistribute={distribute}
+              onCenter={centerSelection} onMirror={mirror} onRepeat={() => setRepeatOpen(true)} onDuplicate={duplicate} onRotate={() => rotateBy(90)}
+              onRemove={() => { void askRemove(); }} onSaveBlock={blocks && canSaveBlocks ? askSaveBlock : null} />
+          ) : selected ? (
             <ItemPanel item={selected} entry={selected.equipmentId ? allCatalog[selected.equipmentId] ?? null : null} canEdit={canEdit}
-              ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => remove(selected.id)}
-              onDuplicate={() => duplicate(selected.id)} onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id })} />
+              ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => { void askRemove(); }}
+              onDuplicate={duplicate} onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id })}
+              axis={axis} onMirror={mirror} standing={standing}
+              passage={passage} passageStatus={PASSAGE_KINDS.includes(selected.kind) ? passageStatus(selected) : null}
+              group={groupPath(selected).length ? {
+                name: groupNames[groupPath(selected)[0]] || 'Grupa', onSelect: () => setSelection(clickSelection(items, selected.id)),
+              } : null} />
           ) : (
             <div className={`${cardClass} space-y-3 p-4`}>
               <div className="flex items-center justify-between gap-2">
@@ -589,6 +1020,26 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                 </div>
               )}
               {!plan && !room && <p className="text-xs text-[#e5e4e2]/60">Bez rzutu obiektu — dodaj rzut w lokalizacji („Rzuty obiektu”), żeby ustawić scenę w sali.</p>}
+              <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
+                <p className={label}>
+                  Oś symetrii — {axis.manual ? `własna (punkt ${metres(axis.x)}, ${metres(axis.y)})` : items.some((i) => i.kind === 'stage') ? 'oś sceny (środek przedniej krawędzi)' : 'środek sali'}.
+                  {' '}Elementy przyciągają się do osi; „Powiel symetrycznie” w panelu elementu.
+                </p>
+                {canEdit && (
+                  <div className="flex flex-wrap gap-1">
+                    <button type="button" className={secondaryButton} disabled={!settings.axis} onClick={() => changeSettings({ axis: null })}>Oś sceny</button>
+                    <button type="button" className={secondaryButton} onClick={() => changeSettings({ axis: { x: Math.round(venueCenter.x * 1000) / 1000, y: Math.round(venueCenter.y * 1000) / 1000, rotation: axis.rotation } })}>Środek sali</button>
+                    <button type="button" className={scenePick?.kind === 'axis' ? primaryButton : secondaryButton} onClick={() => setScenePick((v) => (v?.kind === 'axis' ? null : { kind: 'axis' }))}><Crosshair className="h-4 w-4" />Wskaż na widoku</button>
+                  </div>
+                )}
+                {settings.axis && (
+                  <RoomDimension text="Kierunek osi [°]" value={settings.axis.rotation} min={0} max={359.99} disabled={!canEdit}
+                    onCommit={(v) => changeSettings({ axis: { ...settings.axis!, rotation: normalizeDegrees(v) } })} />
+                )}
+                <RoomDimension text="Przejście między stołami [m]" value={passage} min={CLEARANCE_LIMITS.min} max={CLEARANCE_LIMITS.max} disabled={!canEdit}
+                  onCommit={(v) => changeSettings({ clearance: v })} />
+                <p className="text-[11px] text-[#e5e4e2]/50">Pierścienie przejść (przycisk „Przejścia” na widoku): krzesła i połowa przejścia — nachodzące pierścienie, za mało miejsca do sceny, słupa albo ściany są czerwone.</p>
+              </div>
               <div className="space-y-1 border-t border-[#d3bb73]/10 pt-3">
                 <p className={label}>Oferta</p>
                 <div className="flex items-center gap-2">
@@ -615,6 +1066,77 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               </div>
             </div>
           )}
+
+          <GroupsCard rows={groups} canEdit={canEdit} active={units.length === 1 && units[0].group ? units[0].key : null}
+            onSelect={(groupId) => setSelection(groupMembers(items, groupId))} onRename={renameGroup} onDissolve={dissolveGroup}
+            onRepeat={(groupId) => { setSelection(groupMembers(items, groupId)); setRepeatOpen(true); }}
+            onSaveBlock={blocks && canSaveBlocks ? (groupId) => {
+              setSelection(groupMembers(items, groupId));
+              setBlockDialog({ mode: 'save', name: groupNames[groupId] || 'Grupa' });
+            } : null} />
+
+          <div className={`${cardClass} space-y-3 p-4`}>
+            <div className="flex items-center gap-2">
+              <PlugZap className="h-4 w-4 text-[#d3bb73]" />
+              <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Źródła prądu</h3>
+            </div>
+            <p className="text-xs text-[#e5e4e2]/60">
+              Pobór sprzętu w scenie: {kilowatts(powerUse.total)}{powerUse.unknown ? ` · bez danych o poborze: ${powerUse.unknown} el. (karta sprzętu → parametry techniczne)` : ''}.
+              {' '}Każdy element liczy się do najbliższego ustawionego źródła (linie — przycisk „Prąd” na widoku).
+            </p>
+            {power?.note && <p className="text-xs text-amber-300">{power.note}</p>}
+            {(power?.points ?? []).map((point) => {
+              const slot = powerUse.perPoint[point.key];
+              const capacity = powerCapacityW(point);
+              const over = slot && capacity != null && slot.watts > capacity;
+              return (
+                <div key={point.key} className="space-y-1 rounded-lg bg-[#0f1119]/50 p-2 text-sm text-[#e5e4e2]">
+                  <div className="flex items-start gap-2">
+                    <Plug className={`mt-0.5 h-4 w-4 shrink-0 ${point.voltage === 230 ? 'text-sky-300' : 'text-red-300'}`} />
+                    <div className="min-w-0 flex-1">
+                      <p>{point.roomName} · {powerPointLabel(point)}</p>
+                      <p className="truncate text-xs text-[#e5e4e2]/50" title={point.position}>{point.position}</p>
+                      {point.at ? (
+                        <p className={`text-xs ${over ? 'text-red-300' : 'text-[#e5e4e2]/70'}`}>
+                          {slot ? `Obciążenie ${kilowatts(slot.watts)}${capacity != null ? ` z ${kilowatts(capacity)}${point.voltage === 230 ? ' (obwód 16 A)' : ''}` : ''} · ${slot.items} el., najdalej ${metres(slot.farthest)}` : 'Bez sprzętu w pobliżu'}
+                        </p>
+                      ) : <p className="text-xs text-amber-300">Nie ustawione na planie</p>}
+                    </div>
+                  </div>
+                  {power?.editable && (
+                    <div className="flex flex-wrap gap-1">
+                      <button type="button" className={scenePick?.kind === 'place' && scenePick.key === point.key ? primaryButton : secondaryButton}
+                        onClick={() => setScenePick((v) => (v?.kind === 'place' && v.key === point.key ? null : { kind: 'place', key: point.key }))}>
+                        <Crosshair className="h-4 w-4" />{point.at ? 'Przenieś' : 'Ustaw na widoku'}
+                      </button>
+                      {point.at && <button type="button" className={secondaryButton} onClick={() => powerOp({ action: 'unplace', key: point.key })}>Zdejmij z planu</button>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {power && power.frame && !power.points.length && <p className="text-xs text-[#e5e4e2]/60">W karcie sal lokalizacji nie ma jeszcze opisanych gniazd ani przyłączy.</p>}
+            {power?.editable && power.frame && (
+              <div className="flex flex-wrap items-center gap-1 border-t border-[#d3bb73]/10 pt-2">
+                <button type="button" className={scenePick?.kind === 'add' && scenePick.voltage === 230 ? primaryButton : secondaryButton}
+                  onClick={() => setScenePick((v) => (v?.kind === 'add' && v.voltage === 230 ? null : { kind: 'add', voltage: 230, rating: 16 }))}>
+                  <Plus className="h-4 w-4" />Gniazdo 230 V
+                </button>
+                <button type="button" className={scenePick?.kind === 'add' && scenePick.voltage === 400 ? primaryButton : secondaryButton}
+                  onClick={() => setScenePick((v) => (v?.kind === 'add' && v.voltage === 400 ? null : { kind: 'add', voltage: 400, rating: addRating }))}>
+                  <Plus className="h-4 w-4" />Przyłącze 400 V
+                </button>
+                <select className={`${inputClass} w-24 py-1 text-xs`} value={addRating} onChange={(e) => setAddRating(Number(e.target.value))} aria-label="Prąd znamionowy przyłącza">
+                  {POWER_RATINGS_400.map((a) => <option key={a} value={a}>{a} A</option>)}
+                </select>
+              </div>
+            )}
+            {viz.locationId && (
+              <Link href={`/crm/locations/${viz.locationId}`} className="inline-flex items-center gap-1 text-xs text-[#d3bb73] hover:underline">
+                <MapPin className="h-3.5 w-3.5" />Opis źródeł w karcie lokalizacji
+              </Link>
+            )}
+          </div>
 
           <div className={`${cardClass} space-y-3 p-4`}>
             <div className="flex items-center justify-between">
@@ -671,7 +1193,25 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       {picker && (
         <CatalogPicker kind={picker.kind} items={fullCatalog} onPick={pick} onClose={() => setPicker(null)} />
       )}
-      {tablesOpen && <TablesDialog onClose={() => setTablesOpen(false)} onAdd={addTables} />}
+      {tablesOpen && <TablesDialog passage={passage} onClose={() => setTablesOpen(false)} onAdd={addTables} />}
+      {repeatOpen && selection.length > 0 && (
+        <RepeatDialog passage={passage} label={`Zaznaczenie: ${selectionLabel(selection)}`} onClose={() => setRepeatOpen(false)} onRepeat={repeat} />
+      )}
+      {blockDialog && (
+        <BlockNameDialog title={blockDialog.mode === 'save' ? 'Zapisz w bibliotece' : 'Zmień nazwę grupy w bibliotece'}
+          initial={blockDialog.mode === 'save' ? blockDialog.name : blockDialog.block.name}
+          note={blockDialog.mode === 'save'
+            ? `Zaznaczenie: ${selectionLabel(selection)}. Grupa zapisuje się względem osi sceny — w innej wizualizacji stanie tak samo względem jej sceny (paleta → „Zapisane grupy”).`
+            : 'Nazwa w palecie „Zapisane grupy”.'}
+          confirm={blockDialog.mode === 'save' ? 'Zapisz' : 'Zmień nazwę'}
+          onClose={() => setBlockDialog(null)}
+          onConfirm={(name) => {
+            if (blockDialog.mode === 'save') void saveBlock(name); else void renameBlock(blockDialog.block, name);
+          }} />
+      )}
+      {menuAt && (
+        <VisualizationSceneMenu at={menuAt} title={selection.length ? selectionLabel(selection) : 'Scena'} entries={menuEntries()} onClose={() => setMenuAt(null)} />
+      )}
       {venueOpen && (
         <VisualizationCreateDialog mode="venue" initial={{ locationId: viz.locationId, planId: viz.planId, parts: viz.parts, room: plan ? null : room }}
           onClose={() => setVenueOpen(false)} onCreated={() => setVenueOpen(false)} onVenue={changeVenue} />
@@ -718,12 +1258,26 @@ function RoomDimension({ text, value, min, max, disabled, onCommit }: {
 
 // MARK: Właściwości elementu
 
-function ItemPanel({ item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment }: {
+/** Parametry bez jednego klucza (np. własne przejście — powrót do przejścia sali). */
+const withoutParam = (params: Record<string, SceneParamValue>, key: string): Record<string, SceneParamValue> =>
+  Object.fromEntries(Object.entries(params).filter(([k]) => k !== key));
+
+function ItemPanel({
+  item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
+}: {
   item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; ceiling: number | null;
   onChange: (patch: Partial<SceneItem>) => void; onRemove: () => void; onDuplicate: () => void; onEquipment: () => void;
+  axis: SceneAxis; onMirror: () => void; standing: Polygon[];
+  /** Przejście sali; stan pierścienia stołu, bufetu albo bloku krzeseł (`null` — element bez przejścia). */
+  passage: number; passageStatus: { conflict: boolean; text: string } | null;
+  /** Element w grupie (zaznaczony dwuklikiem): najwyższa grupa i jej zaznaczenie. */
+  group: { name: string; onSelect: () => void } | null;
 }) {
   const info = sceneKindInfo(item.kind);
   const top = sceneItemTop(item, entry?.catalog ?? null);
+  const onAxis = axisCoords(axis, item.x, item.y);
+  const coverage = item.kind === 'speaker' ? speakerCoverage(item, entry?.catalog ?? null, standing) : null;
+  const angles = entry?.catalog.coverage;
   const numberField = (labelText: string, value: number, onValue: (v: number) => void, step = 0.05, unit = 'm') => (
     <label className="block">
       <span className={label}>{labelText}{unit ? ` [${unit}]` : ''}</span>
@@ -738,6 +1292,12 @@ function ItemPanel({ item, entry, canEdit, ceiling, onChange, onRemove, onDuplic
         <span className="h-3 w-3 rounded-sm" style={{ background: info.color }} />
         <h3 className="font-atom text-sm uppercase text-[#d3bb73]">{info.label}</h3>
       </div>
+      {group && (
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0f1119]/50 px-2 py-1.5 text-xs text-[#e5e4e2]/80">
+          <span className="truncate">W grupie „{group.name}”</span>
+          <button type="button" className="shrink-0 text-[#d3bb73] hover:underline" onClick={group.onSelect}>Zaznacz grupę</button>
+        </div>
+      )}
       <label className="block">
         <span className={label}>Nazwa</span>
         <input className={inputClass} disabled={!canEdit} value={item.name} maxLength={120} onChange={(e) => onChange({ name: e.target.value })} />
@@ -763,6 +1323,21 @@ function ItemPanel({ item, entry, canEdit, ceiling, onChange, onRemove, onDuplic
           numberField(item.kind === 'truss' ? 'Wysokość (środek)' : 'Wysokość podstawy', item.z, (v) => onChange({ z: v }))}
         {item.kind === 'speaker' && numberField('Pochylenie', item.tilt, (v) => onChange({ tilt: v }), 1, '°')}
       </div>
+      <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+        <p className={label}>Względem osi symetrii (w lewo patrząc ze sceny — plus)</p>
+        <div className="grid grid-cols-2 gap-2">
+          {numberField('Od osi', Math.round(onAxis.across * 1000) / 1000, (v) => onChange(axisPoint(axis, onAxis.along, v)))}
+          {numberField('Od sceny', Math.round(onAxis.along * 1000) / 1000, (v) => onChange(axisPoint(axis, v, onAxis.across)))}
+        </div>
+        {canEdit && (
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className={secondaryButton} onClick={() => onChange(axisPoint(axis, onAxis.along, 0))}><Crosshair className="h-4 w-4" />Na oś</button>
+            <button type="button" className={secondaryButton} onClick={onMirror} title="Kopia po drugiej stronie osi (położenie i kierunek odbite)">
+              <FlipHorizontal2 className="h-4 w-4" />Powiel symetrycznie
+            </button>
+          </div>
+        )}
+      </div>
       <div className="grid grid-cols-2 gap-2">
         {(SCENE_NUMBER_PARAMS[item.kind] || []).map((spec) => (
           <label key={spec.key} className="block">
@@ -774,6 +1349,18 @@ function ItemPanel({ item, entry, canEdit, ceiling, onChange, onRemove, onDuplic
           </label>
         ))}
       </div>
+      {passageStatus && (
+        <div className={`space-y-2 rounded-lg p-2 ${passageStatus.conflict ? 'bg-red-500/10' : 'bg-[#0f1119]/50'}`}>
+          <RoomDimension text="Przejście wokół" value={itemPassage(item, passage)} min={CLEARANCE_LIMITS.min} max={CLEARANCE_LIMITS.max} disabled={!canEdit}
+            onCommit={(v) => setParam('passage', v)} />
+          <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+            <input type="checkbox" disabled={!canEdit} checked={typeof item.params.passage !== 'number'}
+              onChange={(e) => onChange({ params: e.target.checked ? withoutParam(item.params, 'passage') : { ...item.params, passage } })} />
+            Jak w sali ({metres(passage)})
+          </label>
+          <p className={`text-xs ${passageStatus.conflict ? 'text-red-300' : 'text-[#e5e4e2]/60'}`}>{passageStatus.text}</p>
+        </div>
+      )}
       {item.kind === 'stage' && (
         <label className="flex items-center gap-2 text-sm text-[#e5e4e2]">
           <input type="checkbox" disabled={!canEdit} checked={item.params.skirt !== false} onChange={(e) => setParam('skirt', e.target.checked)} />Wysłona
@@ -816,6 +1403,24 @@ function ItemPanel({ item, entry, canEdit, ceiling, onChange, onRemove, onDuplic
         </p>
       )}
       {(item.kind === 'window' || item.kind === 'door') && <p className="text-xs text-[#e5e4e2]/60">Przy przesuwaniu przyciąga się do najbliższej ściany (z Alt — bez przyciągania).</p>}
+      {item.kind === 'audience' && (
+        <label className="block">
+          <span className={label}>Widownia</span>
+          <select className={inputClass} disabled={!canEdit} value={String(item.params.ear || 'seated')} onChange={(e) => setParam('ear', e.target.value)}>
+            {AUDIENCE_KINDS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </select>
+          <span className="mt-1 block text-[11px] text-[#e5e4e2]/50">Powierzchnia predykcji w projekcie MAPP 3D. Gdy są w scenie, zastępują strefy liczone z sali.</span>
+        </label>
+      )}
+      {item.kind === 'speaker_line' && <p className="text-xs text-[#e5e4e2]/60">Głośnik przesuwany w pobliżu linii przyciąga się do niej frontem (z Alt — bez przyciągania). Linia nie trafia do plików.</p>}
+      {item.kind === 'speaker' && (
+        <p className="text-xs text-[#e5e4e2]/60">
+          {angles && (angles.h || angles.v)
+            ? `Pokrycie z karty: ${angles.h ? `${angles.h}° poziomo` : ''}${angles.h && angles.v ? ' × ' : ''}${angles.v ? `${angles.v}° pionowo` : ''}.`
+            : 'Brak kąta pokrycia na karcie (Magazyn → sprzęt → Wizualizacja) — widać tylko oś skrzyni.'}
+          {coverage?.distances.length ? ` Oś trafia w widownię (uszy) w odległości ${Array.from(new Set(coverage.distances)).map((d) => metres(d)).join(', ')}.` : ' Oś nie trafia w wysokość uszu — pochyl głośnik.'}
+        </p>
+      )}
       {item.kind === 'speaker' && (
         <label className="block">
           <span className={label}>Ustawienie</span>
@@ -834,6 +1439,192 @@ function ItemPanel({ item, entry, canEdit, ceiling, onChange, onRemove, onDuplic
         </div>
       )}
     </div>
+  );
+}
+
+// MARK: Zaznaczenie i grupy
+
+function SelectionPanel({
+  title, count, units, hasGroup, canEdit, onGroup, onUngroup, onAlign, onDistribute, onCenter, onMirror, onRepeat, onDuplicate, onRotate, onRemove,
+  onSaveBlock,
+}: {
+  title: string; count: number; units: number; hasGroup: boolean; canEdit: boolean;
+  onGroup: () => void; onUngroup: () => void; onAlign: (mode: AlignMode) => void; onDistribute: (across: boolean) => void;
+  onCenter: () => void; onMirror: () => void; onRepeat: () => void; onDuplicate: () => void; onRotate: () => void; onRemove: () => void;
+  /** „Zapisz w bibliotece…” (`null` — bez biblioteki albo bez uprawnień). */
+  onSaveBlock: (() => void) | null;
+}) {
+  const small = 'rounded-md border border-[#d3bb73]/20 px-2 py-1 text-xs text-[#d3bb73] hover:bg-[#d3bb73]/10 disabled:opacity-40';
+  return (
+    <div className={`${cardClass} space-y-3 p-4`}>
+      <div className="flex items-center gap-2">
+        <Layers className="h-4 w-4 text-[#d3bb73]" />
+        <h3 className="truncate font-atom text-sm uppercase text-[#d3bb73]">{title}</h3>
+      </div>
+      <p className="text-xs text-[#e5e4e2]/60">
+        {elementsLabel(count)}{units > 1 ? ` · ${units} części (grupy przesuwają się w całości)` : ''}.
+        {' '}Cmd/Ctrl/Shift + klik — dodaj albo odejmij, dwuklik — element w grupie, prawy przycisk — menu.
+      </p>
+      {canEdit && (
+        <>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className={secondaryButton} disabled={units < 2} onClick={onGroup} title="Cmd/Ctrl+G"><Group className="h-4 w-4" />Grupuj</button>
+            <button type="button" className={secondaryButton} disabled={!hasGroup} onClick={onUngroup} title="Cmd/Ctrl+Shift+G"><Ungroup className="h-4 w-4" />Rozgrupuj</button>
+          </div>
+          <div className="space-y-1">
+            <p className={label}>Wyrównaj (patrząc ze sceny)</p>
+            <div className="grid grid-cols-3 gap-1">
+              {ALIGN_MODES.map((m) => (
+                <button key={m.mode} type="button" className={small} disabled={units < 2} onClick={() => onAlign(m.mode)}>{m.label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <p className={label}>Rozmieść w równych odstępach (co najmniej 3 części)</p>
+            <div className="flex gap-1">
+              <button type="button" className={small} disabled={units < 3} onClick={() => onDistribute(true)}>W poprzek</button>
+              <button type="button" className={small} disabled={units < 3} onClick={() => onDistribute(false)}>W głąb (od sceny)</button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className={secondaryButton} onClick={onCenter}><Crosshair className="h-4 w-4" />Wyśrodkuj na osi</button>
+            <button type="button" className={secondaryButton} onClick={onMirror}><FlipHorizontal2 className="h-4 w-4" />Powiel symetrycznie</button>
+            <button type="button" className={secondaryButton} onClick={onRepeat}><Repeat className="h-4 w-4" />Powiel…</button>
+            <button type="button" className={secondaryButton} onClick={onDuplicate} title="Cmd/Ctrl+D"><Copy className="h-4 w-4" />Powiel obok</button>
+            <button type="button" className={secondaryButton} onClick={onRotate}><RotateCw className="h-4 w-4" />Obróć o 90°</button>
+            {onSaveBlock && <button type="button" className={secondaryButton} onClick={onSaveBlock}><BookmarkPlus className="h-4 w-4" />Zapisz w bibliotece…</button>}
+            <button type="button" className={dangerButton} onClick={onRemove}><Trash2 className="h-4 w-4" />Usuń</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Nazwa grupy: wpisywanie bez przeskakiwania, zapis po wyjściu z pola albo Enter. */
+function GroupName({ value, disabled, onCommit }: { value: string; disabled: boolean; onCommit: (name: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  return (
+    <input className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 text-sm text-[#e5e4e2] hover:border-[#d3bb73]/20 focus:border-[#d3bb73]/40 focus:outline-none"
+      value={draft} disabled={disabled} maxLength={80} aria-label="Nazwa grupy"
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => { if (draft.trim() !== value) onCommit(draft); else setDraft(value); }}
+      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+  );
+}
+
+/** Sekcja „Grupy”: drzewo grup sceny (grupy w grupach z wcięciem), nazwa, zaznaczenie, powielanie, rozgrupowanie. */
+function GroupsCard({ rows, canEdit, active, onSelect, onRename, onDissolve, onRepeat, onSaveBlock }: {
+  rows: SceneGroupRow[]; canEdit: boolean; active: string | null;
+  onSelect: (id: string) => void; onRename: (id: string, name: string) => void; onDissolve: (id: string) => void; onRepeat: (id: string) => void;
+  /** „Zapisz w bibliotece…” (`null` — bez biblioteki albo bez uprawnień). */
+  onSaveBlock: ((id: string) => void) | null;
+}) {
+  return (
+    <div className={`${cardClass} space-y-2 p-4`}>
+      <div className="flex items-center gap-2">
+        <Group className="h-4 w-4 text-[#d3bb73]" />
+        <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Grupy</h3>
+      </div>
+      {!rows.length && (
+        <p className="text-xs text-[#e5e4e2]/60">
+          Zaznacz kilka elementów (Cmd/Ctrl/Shift + klik) i Cmd/Ctrl+G — np. stół bufetowy z dekoracjami. Grupa przesuwa się, wyrównuje
+          i powiela w całości; grupy można łączyć w większe grupy.
+        </p>
+      )}
+      {rows.map((row) => (
+        <div key={row.id} className={`flex items-center gap-1 rounded-md py-0.5 pr-1 ${row.id === active ? 'bg-[#d3bb73]/10' : ''}`}
+          style={{ paddingLeft: 4 + row.depth * 14 }}>
+          <GroupName value={row.name} disabled={!canEdit} onCommit={(name) => onRename(row.id, name)} />
+          <span className="shrink-0 text-xs text-[#e5e4e2]/50">{row.count} el.</span>
+          <button type="button" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" title="Zaznacz grupę" onClick={() => onSelect(row.id)}>
+            <MousePointerClick className="h-4 w-4" />
+          </button>
+          {canEdit && (
+            <>
+              <button type="button" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" title="Powiel…" onClick={() => onRepeat(row.id)}>
+                <Repeat className="h-4 w-4" />
+              </button>
+              {onSaveBlock && (
+                <button type="button" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" title="Zapisz w bibliotece…" onClick={() => onSaveBlock(row.id)}>
+                  <BookmarkPlus className="h-4 w-4" />
+                </button>
+              )}
+              <button type="button" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" title="Rozgrupuj (elementy zostają)" onClick={() => onDissolve(row.id)}>
+                <Ungroup className="h-4 w-4" />
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Nazwa grupy w bibliotece (zapis zaznaczenia albo zmiana nazwy). */
+function BlockNameDialog({ title, initial, note, confirm, onClose, onConfirm }: {
+  title: string; initial: string; note: string; confirm: string; onClose: () => void; onConfirm: (name: string) => void;
+}) {
+  const [name, setName] = useState(initial);
+  const clean = name.trim().slice(0, BLOCK_NAME_MAX);
+  return (
+    <Modal open onClose={onClose} title={title}>
+      <div className="space-y-3">
+        <label className="block">
+          <span className={label}>Nazwa</span>
+          <input autoFocus className={inputClass} value={name} maxLength={BLOCK_NAME_MAX} onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && clean) onConfirm(clean); }} />
+        </label>
+        <p className="text-xs text-[#e5e4e2]/60">{note}</p>
+        <div className="flex justify-end gap-2">
+          <button type="button" className={secondaryButton} onClick={onClose}>Anuluj</button>
+          <button type="button" className={primaryButton} disabled={!clean} onClick={() => onConfirm(clean)}><BookmarkPlus className="h-4 w-4" />{confirm}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** „Powiel…”: kilka kopii zaznaczenia obok siebie — kierunek względem sceny i odstęp między obrysami (z krzesłami). */
+function RepeatDialog({ passage, label: what, onClose, onRepeat }: {
+  passage: number; label: string; onClose: () => void; onRepeat: (copies: number, direction: SceneDirection, gap: number) => void;
+}) {
+  const [copies, setCopies] = useState(1);
+  const [direction, setDirection] = useState<SceneDirection>('right');
+  const [gap, setGap] = useState(passage);
+  return (
+    <Modal open onClose={onClose} title="Powiel">
+      <div className="space-y-3">
+        <p className="text-sm text-[#e5e4e2]">{what}</p>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className={label}>Liczba kopii</span>
+            <input type="number" className={inputClass} min={1} max={50} step={1} value={copies}
+              onChange={(e) => { const v = Math.round(Number(e.target.value)); setCopies(Math.min(50, Math.max(1, Number.isFinite(v) ? v : 1))); }} />
+          </label>
+          <label className="block">
+            <span className={label}>Odstęp między obrysami [m]</span>
+            <input type="number" className={inputClass} min={0} max={20} step={0.05} value={gap}
+              onChange={(e) => { const v = Number(e.target.value); setGap(Math.min(20, Math.max(0, Number.isFinite(v) ? v : 0))); }} />
+          </label>
+          <label className="col-span-2 block">
+            <span className={label}>Kierunek</span>
+            <select className={inputClass} value={direction} onChange={(e) => setDirection(e.target.value as SceneDirection)}>
+              {SCENE_DIRECTIONS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="text-xs text-[#e5e4e2]/60">
+          Kopie stają jedna za drugą: obrys zaznaczenia (z krzesłami) i odstęp — np. przejście {metres(passage)}. Grupa kopiuje się jako nowa
+          grupa („Bufet 2”, „Bufet 3”…), element z grupy zostaje w tej samej grupie.
+        </p>
+        <div className="flex justify-end gap-2">
+          <button type="button" className={secondaryButton} onClick={onClose}>Anuluj</button>
+          <button type="button" className={primaryButton} onClick={() => onRepeat(copies, direction, Math.round(gap * 100) / 100)}><Repeat className="h-4 w-4" />Powiel</button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -896,9 +1687,9 @@ export interface TableSpec {
   gap: number;
 }
 
-function TablesDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (spec: TableSpec) => void }) {
+function TablesDialog({ passage, onClose, onAdd }: { passage: number; onClose: () => void; onAdd: (spec: TableSpec) => void }) {
   const [spec, setSpec] = useState<TableSpec>({
-    shape: 'round', count: 10, perRow: 4, diameter: 1.8, seats: 10, length: 1.8, width: 0.8, seatsPerSide: 3, sides: 2, gap: 0.8,
+    shape: 'round', count: 10, perRow: 4, diameter: 1.8, seats: 10, length: 1.8, width: 0.8, seatsPerSide: 3, sides: 2, gap: passage,
   });
   const field = (text: string, key: keyof Omit<TableSpec, 'shape'>, step: number, min: number, max: number) => (
     <label className="block">
@@ -924,8 +1715,11 @@ function TablesDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (spec: T
           {round ? field('Miejsca przy stole', 'seats', 1, 0, 16) : field('Szerokość [m]', 'width', 0.1, 0.5, 2)}
           {!round && field('Miejsca z boku', 'seatsPerSide', 1, 0, 12)}
           {!round && field('Strony z krzesłami', 'sides', 1, 0, 2)}
-          {field('Przejście między krzesłami [m]', 'gap', 0.1, 0.4, 5)}
+          {field('Przejście między stołami [m]', 'gap', 0.05, CLEARANCE_LIMITS.min, 5)}
         </div>
+        <p className="text-xs text-[#e5e4e2]/60">
+          Przejście za oparciami krzeseł — jak pierścienie „Przejścia” (w sali {metres(passage)}). Inne niż w sali zostaje własnym przejściem tych stołów.
+        </p>
         <p className="text-xs text-[#e5e4e2]/60">Stoły pojawią się w środku widoku — potem przesuniesz je pojedynczo. Krzesła w rzędach (konferencja, teatr) — „Krzesła w rzędach” w palecie.</p>
         <div className="flex justify-end gap-2">
           <button type="button" className={secondaryButton} onClick={onClose}>Anuluj</button>

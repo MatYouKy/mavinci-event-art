@@ -37,6 +37,8 @@ const num = (value: unknown, fallback: number) => {
 };
 
 const DISH = '#b8bec6';
+/** Strefa stojąca (powierzchnia predykcji 1,7 m). */
+export const STANDING = '#f08c00';
 
 /** Bryły elementu w układzie rzutu (z kierunkiem i pochyleniem elementu); słupy sięgają sufitu (`ceiling`). */
 export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null, ceiling = DEFAULT_CEILING_M): SceneSolid[] {
@@ -187,6 +189,13 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       add('box', 0, 0, height / 2, 0.12, num(p.width, 1), height);
       break;
     }
+    case 'audience':
+      // Powierzchnia predykcji: płaska strefa na podłodze (siedząca — niebieska, stojąca — pomarańczowa).
+      add('box', 0, 0, 0.012, num(p.length, 10), num(p.width, 8), 0.02, p.ear === 'standing' ? STANDING : color, { opacity: 0.32 });
+      break;
+    case 'speaker_line':
+      add('box', 0, 0, 0.02, 0.08, num(p.length, 8), 0.03, color);
+      break;
     default:
       add('box', 0, 0, item.z + size.h / 2, size.d, size.w, size.h);
       break;

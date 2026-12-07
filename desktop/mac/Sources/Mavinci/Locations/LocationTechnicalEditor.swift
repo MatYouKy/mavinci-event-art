@@ -32,6 +32,7 @@ private struct PendingMaterial: Identifiable, Equatable {
     @State private var problem: String?
     @State private var supplyChange: String?
     @State private var dropping400 = false
+    @State private var dropping230 = false
 
     init(store: LocationsStore, locationID: String, roomID: String?, room: CrmLocationRoom?, initial: [String: JSONValue]) {
         self.store = store
@@ -80,8 +81,12 @@ private struct PendingMaterial: Identifiable, Equatable {
             Button("Oznacz brak zasilania", role: .destructive) { applySupply("unavailable") }
             Button("Anuluj", role: .cancel) {}
         } message: {
-            Text("Ta zmiana usunie z formularza szczegółowy opis 230 V oraz listę przyłączy 400 V. Pozostałe uwagi zostaną zachowane. Zmiana trafi do bazy dopiero po zapisaniu formularza.")
+            Text("Ta zmiana usunie z formularza szczegółowy opis 230 V, listę gniazd 230 V oraz listę przyłączy 400 V. Pozostałe uwagi zostaną zachowane. Zmiana trafi do bazy dopiero po zapisaniu formularza.")
         }
+        .confirmationDialog("Usunąć opisane gniazda 230 V?", isPresented: $dropping230, titleVisibility: .visible) {
+            Button("Usuń listę i oznacz brak", role: .destructive) { draft.power230 = false; draft.sockets = [] }
+            Button("Anuluj", role: .cancel) {}
+        } message: { Text("Oznaczenie „Brak” usunie z formularza listę gniazd 230 V. Zmiana trafi do bazy dopiero po zapisaniu formularza.") }
         .confirmationDialog("Usunąć opisane przyłącza 400 V?", isPresented: $dropping400, titleVisibility: .visible) {
             Button("Usuń listę i oznacz brak", role: .destructive) { draft.power400 = false; draft.points = [] }
             Button("Anuluj", role: .cancel) {}
@@ -119,22 +124,24 @@ private struct PendingMaterial: Identifiable, Equatable {
         Binding(get: { value.wrappedValue.map { $0 ? "yes" : "no" } ?? "" }, set: { choice in
             let next: Bool? = choice.isEmpty ? nil : choice == "yes"
             if is400 && next == false && !draft.points.isEmpty { dropping400 = true; return }
+            if !is400 && next == false && !draft.sockets.isEmpty { dropping230 = true; return }
             value.wrappedValue = next
             if is400 && next == false { draft.points = [] }
+            if !is400 && next == false { draft.sockets = [] }
         })
     }
 
     private func applySupply(_ supply: String) {
         draft.powerSupply = supply
         if supply == "unavailable" {
-            draft.power230 = nil; draft.power400 = nil; draft.powerKw = ""; draft.power230Notes = ""; draft.points = []
+            draft.power230 = nil; draft.power400 = nil; draft.powerKw = ""; draft.power230Notes = ""; draft.points = []; draft.sockets = []
         }
     }
 
     private var powerSection: some View {
         Section {
             Picker("Dostęp do zasilania", selection: Binding(get: { draft.powerSupply }, set: { supply in
-                if supply == "unavailable" && (!draft.points.isEmpty || !draft.power230Notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                if supply == "unavailable" && (!draft.points.isEmpty || !draft.sockets.isEmpty || !draft.power230Notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                     supplyChange = supply
                 } else {
                     applySupply(supply)
@@ -165,6 +172,7 @@ private struct PendingMaterial: Identifiable, Equatable {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                if draft.shows230List { points230 }
                 if draft.shows400 { points400 }
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -190,7 +198,7 @@ private struct PendingMaterial: Identifiable, Equatable {
                 let point = pointBinding(item.id)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Punkt / grupa przyłączy \(index + 1)").font(.callout.weight(.semibold))
+                        Text("Punkt / grupa przyłączy \(index + 1)\(planMark(item.placement))").font(.callout.weight(.semibold))
                         Spacer()
                         Button("Usuń ten punkt", role: .destructive) { draft.points.removeAll { $0.id == item.id } }.buttonStyle(.link)
                     }
@@ -223,6 +231,50 @@ private struct PendingMaterial: Identifiable, Equatable {
                 Text("Do 20 punktów lub grup przyłączy.").font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var points230: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("230 V — gniazda (do planu wizualizacji)").fontWeight(.semibold)
+            Text("Każde miejsce z gniazdami dodaj osobno — w edytorze wizualizacji ustawisz je na planie sali. Gniazda dodane z edytora pojawiają się tutaj.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(draft.sockets) { item in
+                let index = draft.sockets.firstIndex(where: { $0.id == item.id }) ?? 0
+                let socket = socket230Binding(item.id)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Gniazda \(index + 1)\(planMark(item.placement))").font(.callout.weight(.semibold))
+                        Spacer()
+                        Button("Usuń te gniazda", role: .destructive) { draft.sockets.removeAll { $0.id == item.id } }.buttonStyle(.link)
+                    }
+                    HStack(spacing: 10) {
+                        TextField("Liczba gniazd (szt.)", text: socket.quantity, prompt: Text("Do potwierdzenia"))
+                        TextField("Obwód / faza", text: socket.circuit, prompt: Text("Np. L1, osobny obwód 16 A"))
+                    }
+                    TextField("Miejsce gniazd *", text: socket.position, prompt: Text("Np. ściana za sceną, przy drzwiach technicznych"), axis: .vertical)
+                        .lineLimit(1...3)
+                    TextField("Uwagi", text: socket.notes, axis: .vertical).lineLimit(1...3)
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            }
+            if draft.sockets.isEmpty { Text("Nie opisano jeszcze żadnych gniazd 230 V.").font(.callout).foregroundStyle(.secondary) }
+            HStack {
+                Button("+ Dodaj gniazda 230 V") { draft.sockets.append(CrmSocketDraft()) }.disabled(draft.sockets.count >= 40)
+                Text("Do 40 miejsc z gniazdami.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Znak przy punkcie ustawionym na planie w edytorze wizualizacji.
+    private func planMark(_ placement: JSONValue?) -> String {
+        guard let placement, placement != .null else { return "" }
+        return " · na planie wizualizacji"
+    }
+
+    private func socket230Binding(_ id: String) -> Binding<CrmSocketDraft> {
+        Binding(get: { draft.sockets.first { $0.id == id } ?? CrmSocketDraft(id: id) },
+                set: { value in if let index = draft.sockets.firstIndex(where: { $0.id == id }) { draft.sockets[index] = value } })
     }
 
     /// Pole punktu 400 V po identyfikatorze (lista może się zmieniać w trakcie edycji).
