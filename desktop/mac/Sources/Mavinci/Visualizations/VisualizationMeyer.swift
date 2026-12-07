@@ -39,6 +39,9 @@ struct MeyerPose: Equatable {
 struct MeyerLink {
     let from: SIMD2<Double>
     let to: SIMD2<Double>
+    /// Skrzynia (od góry, od 0), której kąt ustawia ten łącznik — wiersz w olinowaniu: w gronie podwieszonym łączniki nad skrzynią
+    /// (górna — łączniki ramy), w stosie łączniki pod skrzynią (dolna — łączniki ramy).
+    var row: Int? = nil
 }
 
 struct MeyerRigParams {
@@ -99,9 +102,10 @@ enum SceneMeyer {
     static let gridHeight = 0.076
     /// Kąty między LINA na tylnym GuideALinku [°] (te same etykiety ma łącznik przy groundstacku na ramie).
     static let splays: [Double] = [0, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    static let orientations: [(value: String, label: String, hint: String)] = [
-        ("down", "Maksymalny downtilt", "łączniki ramy nad przodem skrzyń, rama wystaje do tyłu"),
-        ("up", "Maksymalny uptilt", "łączniki ramy nad tyłem skrzyń, rama wystaje do przodu"),
+    /// Orientacja ramy grona podwieszonego: nazwa, nazwa krótka (wiersz ramy przy rysunku grona — „Rama: downtilt”) i opis.
+    static let orientations: [(value: String, label: String, short: String, hint: String)] = [
+        ("down", "Maksymalny downtilt", "downtilt", "łączniki ramy nad przodem skrzyń, rama wystaje do tyłu"),
+        ("up", "Maksymalny uptilt", "uptilt", "łączniki ramy nad tyłem skrzyń, rama wystaje do przodu"),
     ]
     static let flownMax = 16
     static let groundMax = 6
@@ -141,6 +145,19 @@ enum SceneMeyer {
 
     /// Zakres ramy modelu w jej układzie [m].
     static func gridBox(for model: String) -> Box { model == lfcGridLabel ? lfcGridBox : minaGridBox }
+
+    /// Obrys skrzyni z boku w układzie skrzyni [m] (x — w przód, z — w górę), jak `meyerSideOutline` w CRM: LINA — przód pełnej
+    /// wysokości (213 mm), dalej zwężenie do tyłu (149 mm, głębokość z maskownicą i radiatorem 389 mm); 900-LFC — prostokąt.
+    /// Rysunek grona z boku w olinowaniu; pierwsze dwa punkty — front (dół, góra).
+    static func sideOutline(_ model: MeyerModel) -> [SIMD2<Double>] {
+        if model == .lina {
+            let back = linaTop(-hd)
+            return [SIMD2(hd, -hh), SIMD2(hd, hh), SIMD2(taper, hh), SIMD2(-hd, back), SIMD2(-hd, -back), SIMD2(taper, -hh)]
+        }
+        let c = cabinets[model] ?? MeyerCabinet(model: model, depth: 0, width: 0, overall: 0, height: 0, weight: 0)
+        return [SIMD2(c.depth / 2, -c.height / 2), SIMD2(c.depth / 2, c.height / 2), SIMD2(-c.depth / 2, c.height / 2),
+                SIMD2(-c.depth / 2, -c.height / 2)]
+    }
 
     private static let colors = (body: "#2a2c30", grille: "#141517", rig: "#4a4e55", grid: "#33363c", pin: "#a9aeb5",
                                  amp: "#3b3e44", handle: "#8c929a", hole: "#0e0f11")
@@ -554,20 +571,21 @@ enum SceneMeyer {
                 first = through(pin, frontX, frontZ, params.top)
                 let g = pin + SIMD2(0, gEndLink)
                 grid = MeyerGrid(x: g.x, z: g.y, reversed: false, a: 0, model: gridLabel)
-                links += [MeyerLink(from: g, to: pin), MeyerLink(from: g - SIMD2(gMiddle, 0), to: rear(first, true))]
+                links += [MeyerLink(from: g, to: pin, row: 0), MeyerLink(from: g - SIMD2(gMiddle, 0), to: rear(first, true), row: 0)]
             } else {
                 let pin = SIMD2(rearX, -hh + rearZ)
                 first = through(pin, rearX, rearZ, params.top)
                 let g = pin + SIMD2(0, gEndLink)
                 grid = MeyerGrid(x: g.x, z: g.y, reversed: true, a: 0, model: gridLabel)
-                links += [MeyerLink(from: g, to: pin), MeyerLink(from: g + SIMD2(gMiddle, 0), to: front(first, true))]
+                links += [MeyerLink(from: g, to: pin, row: 0), MeyerLink(from: g + SIMD2(gMiddle, 0), to: front(first, true), row: 0)]
             }
             poses.append(first)
             for k in 1..<count {
                 let upper = poses[k - 1]
                 let hinge = point(upper, frontX, frontZ - pitch)
                 let lower = through(hinge, frontX, frontZ, upper.a + params.splays[k - 1])
-                links += [MeyerLink(from: front(upper, false), to: hinge), MeyerLink(from: rear(upper, false), to: rear(lower, true))]
+                links += [MeyerLink(from: front(upper, false), to: hinge, row: k),
+                          MeyerLink(from: rear(upper, false), to: rear(lower, true), row: k)]
                 poses.append(lower)
             }
             if count > flownMax { warnings.append("Rama MG-MINA/LINA unosi najwyżej \(flownMax) LINA (współczynnik 5:1).") }
@@ -580,7 +598,8 @@ enum SceneMeyer {
                 let bottom = through(hole, frontX, frontZ - pitch, baseLevel - params.base)
                 fromBottom.append(bottom)
                 grid = MeyerGrid(x: hole.x + gStackFront - gEnd, z: gUp, reversed: false, a: 0, model: gridLabel)
-                links += [MeyerLink(from: front(bottom, false), to: hole), MeyerLink(from: rear(bottom, false), to: hole - SIMD2(gStackSpan, 0))]
+                links += [MeyerLink(from: front(bottom, false), to: hole, row: count - 1),
+                          MeyerLink(from: rear(bottom, false), to: hole - SIMD2(gStackSpan, 0), row: count - 1)]
                 if count > groundMax {
                     warnings.append("Na ramie MG-MINA/LINA stoi najwyżej \(groundMax) LINA (więcej — tylko ze środkiem ciężkości nad środkiem ramy, sprawdź w MAPP 3D).")
                 }
@@ -593,7 +612,9 @@ enum SceneMeyer {
                 let splay = params.splays[count - 1 - j]
                 let hinge = point(lower, frontX, frontZ)
                 let upper = through(hinge, frontX, frontZ - pitch, lower.a - splay)
-                links += [MeyerLink(from: front(upper, false), to: hinge), MeyerLink(from: rear(upper, false), to: rear(lower, true))]
+                let row = count - 1 - j
+                links += [MeyerLink(from: front(upper, false), to: hinge, row: row),
+                          MeyerLink(from: rear(upper, false), to: rear(lower, true), row: row)]
                 fromBottom.append(upper)
             }
             poses = fromBottom.reversed()
@@ -620,7 +641,7 @@ enum SceneMeyer {
             let p = turn(SIMD2(pose.x, pose.z))
             return MeyerPose(x: p.x, z: p.y, a: pose.a + t)
         }
-        let turnedLinks = links.map { MeyerLink(from: turn($0.from), to: turn($0.to)) }
+        let turnedLinks = links.map { MeyerLink(from: turn($0.from), to: turn($0.to), row: $0.row) }
         if let g = grid {
             let p = turn(SIMD2(g.x, g.z))
             grid = MeyerGrid(x: p.x, z: p.y, reversed: g.reversed, a: t, model: g.model)

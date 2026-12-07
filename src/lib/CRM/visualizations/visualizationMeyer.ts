@@ -55,9 +55,10 @@ export const MEYER_GRID = { label: 'MG-MINA/LINA', length: 0.61, width: 0.524, h
 export const LINA_SPLAYS = [0, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 /** Kąt górnej LINA pod ramą [°, + w dół] dla orientacji ramy. */
 export const LINA_GRID_TOP: Record<MeyerGridOrientation, number[]> = { down: [0, 5], up: [5, 10] };
-export const LINA_GRID_ORIENTATIONS: { value: MeyerGridOrientation; label: string; hint: string }[] = [
-  { value: 'down', label: 'Maksymalny downtilt', hint: 'łączniki ramy nad przodem skrzyń, rama wystaje do tyłu' },
-  { value: 'up', label: 'Maksymalny uptilt', hint: 'łączniki ramy nad tyłem skrzyń, rama wystaje do przodu' },
+/** Orientacja ramy grona podwieszonego: nazwa, nazwa krótka (wiersz ramy przy rysunku grona — „Rama: downtilt”) i opis. */
+export const LINA_GRID_ORIENTATIONS: { value: MeyerGridOrientation; label: string; short: string; hint: string }[] = [
+  { value: 'down', label: 'Maksymalny downtilt', short: 'downtilt', hint: 'łączniki ramy nad przodem skrzyń, rama wystaje do tyłu' },
+  { value: 'up', label: 'Maksymalny uptilt', short: 'uptilt', hint: 'łączniki ramy nad tyłem skrzyń, rama wystaje do przodu' },
 ];
 /** Najwięcej LINA: podwieszonych na ramie (5:1) i w stosie na ramie (instrukcja LINA). */
 export const LINA_FLOWN_MAX = 16;
@@ -396,7 +397,13 @@ export interface MeyerPose {
   a: number;
 }
 
-export interface MeyerLink { from: P2; to: P2 }
+export interface MeyerLink {
+  from: P2;
+  to: P2;
+  /** Skrzynia (od góry, od 0), której kąt ustawia ten łącznik — wiersz w olinowaniu: w gronie podwieszonym łączniki nad skrzynią
+   * (górna — łączniki ramy), w stosie łączniki pod skrzynią (dolna — łączniki ramy). */
+  row?: number;
+}
 
 export interface MeyerRigParams {
   grid: MeyerGridOrientation;
@@ -503,6 +510,18 @@ export const MEYER_GRID_BOXES: Record<MeyerGridModel, { x0: number; x1: number; 
   'MG-LEOPARD/900': LFC.grid,
 };
 
+/** Obrys skrzyni z boku w układzie skrzyni [m] (x — w przód, z — w górę): LINA — przód pełnej wysokości (213 mm), dalej zwężenie
+ * do tyłu (149 mm, głębokość z maskownicą i radiatorem 389 mm); 900-LFC — prostokąt. Rysunek grona z boku w olinowaniu; pierwsze
+ * dwa punkty — front (dół, góra). */
+export function meyerSideOutline(model: MeyerModel): P2[] {
+  if (model === 'LINA') {
+    const rear = linaTop(-L.hd);
+    return [[L.hd, -L.hh], [L.hd, L.hh], [L.taper, L.hh], [-L.hd, rear], [-L.hd, -rear], [L.taper, -L.hh]];
+  }
+  const c = MEYER_CABINETS[model];
+  return [[c.depth / 2, -c.height / 2], [c.depth / 2, c.height / 2], [-c.depth / 2, c.height / 2], [-c.depth / 2, -c.height / 2]];
+}
+
 /** Wózek MCF-900: obrys w układzie dolnej 900-LFC, podniesienie stosu (spód skrzyni nad podłożem) i najwięcej skrzyń. */
 export const MEYER_CASTER = { label: 'MCF-900', box: LFC.caster, lift: LFC.casterLift, max: LFC.casterMax };
 
@@ -545,20 +564,20 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
       first = through(pin, L.frontX, L.frontZ, params.top);
       const g = add2(pin, 0, G.endLink);
       grid = { x: g[0], z: g[1], reversed: false, a: 0, model: 'MG-MINA/LINA' };
-      links.push({ from: g, to: pin }, { from: add2(g, -G.middle, 0), to: rear(first, true) });
+      links.push({ from: g, to: pin, row: 0 }, { from: add2(g, -G.middle, 0), to: rear(first, true), row: 0 });
     } else {
       const pin: P2 = [L.rearX, -L.hh + L.rearZ];
       first = through(pin, L.rearX, L.rearZ, params.top);
       const g = add2(pin, 0, G.endLink);
       grid = { x: g[0], z: g[1], reversed: true, a: 0, model: 'MG-MINA/LINA' };
-      links.push({ from: g, to: pin }, { from: add2(g, G.middle, 0), to: front(first, true) });
+      links.push({ from: g, to: pin, row: 0 }, { from: add2(g, G.middle, 0), to: front(first, true), row: 0 });
     }
     cabinets.push(first);
     for (let k = 1; k < count; k++) {
       const upper = cabinets[k - 1];
       const hinge = meyerPoint(upper, L.frontX, L.frontZ - L.pitch);
       const lower = through(hinge, L.frontX, L.frontZ, upper.a + params.splays[k - 1]);
-      links.push({ from: front(upper, false), to: hinge }, { from: rear(upper, false), to: rear(lower, true) });
+      links.push({ from: front(upper, false), to: hinge, row: k }, { from: rear(upper, false), to: rear(lower, true), row: k });
       cabinets.push(lower);
     }
     if (count > LINA_FLOWN_MAX) warnings.push(`Rama MG-MINA/LINA unosi najwyżej ${LINA_FLOWN_MAX} LINA (współczynnik 5:1).`);
@@ -571,7 +590,10 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
       fromBottom.push(through(hole, L.frontX, L.frontZ - L.pitch, LINA_BASE_LEVEL - params.base));
       const gridFront = hole[0] + G.stackFront;
       grid = { x: gridFront - G.end, z: G.up, reversed: false, a: 0, model: 'MG-MINA/LINA' };
-      links.push({ from: front(fromBottom[0], false), to: hole }, { from: rear(fromBottom[0], false), to: add2(hole, -G.stackSpan, 0) });
+      links.push(
+        { from: front(fromBottom[0], false), to: hole, row: count - 1 },
+        { from: rear(fromBottom[0], false), to: add2(hole, -G.stackSpan, 0), row: count - 1 },
+      );
       if (count > LINA_GROUND_MAX) warnings.push(`Na ramie MG-MINA/LINA stoi najwyżej ${LINA_GROUND_MAX} LINA (więcej — tylko ze środkiem ciężkości nad środkiem ramy, sprawdź w MAPP 3D).`);
     } else {
       fromBottom.push({ x: 0, z: L.gap + L.hh, a: 0 });
@@ -582,7 +604,8 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
       const splay = params.splays[count - 1 - j];
       const hinge = meyerPoint(lower, L.frontX, L.frontZ);
       const upper = through(hinge, L.frontX, L.frontZ - L.pitch, lower.a - splay);
-      links.push({ from: front(upper, false), to: hinge }, { from: rear(upper, false), to: rear(lower, true) });
+      const row = count - 1 - j;
+      links.push({ from: front(upper, false), to: hinge, row }, { from: rear(upper, false), to: rear(lower, true), row });
       fromBottom.push(upper);
     }
     cabinets.push(...fromBottom.reverse());
@@ -606,7 +629,7 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
     const [x, z] = turn([pose.x, pose.z]);
     return { x, z, a: pose.a + t };
   });
-  const tiltedLinks = links.map((link) => ({ from: turn(link.from), to: turn(link.to) }));
+  const tiltedLinks = links.map((link) => ({ ...link, from: turn(link.from), to: turn(link.to) }));
   if (grid) {
     const [x, z] = turn([grid.x, grid.z]);
     grid = { x, z, reversed: grid.reversed, a: t, model: grid.model };

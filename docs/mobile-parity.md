@@ -3180,3 +3180,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationTableware.swift` (to samo, te same liczby).
 - **Wizualizator** — `tableware.py` (to samo; lżejsza wersja do plików), `geometry.py` (stół, krzesło i nakrycie jako osobne bryły, w GLB instancje), `package.py` (USDZ bez nakrycia, widok sceny bez nakrycia), `models.py` (podgląd: drobne trójkąty razem, bryły liczone raz — obraz bez zmian, szybciej), test `test_tableware.py`, README.
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.
+
+### Wizualizacje: olinowanie LINA — rysunek grona z boku i kąty skrzynia po skrzyni (u404)
+
+- **CRM** — `MeyerArrayView.tsx` (nowy: grono z boku w SVG z wymiarów Meyer Sound, wiersz na skrzynię od góry z kątem do wybrania i kątem skrzyni, wiersz ramy nad gronem podwieszonym albo pod stosem, skala dobrana do wierszy, linie od skrzyń do wierszy, podświetlenie skrzyni, jej osi i łączników), `visualizationMeyer.ts` (`MeyerLink.row` — wiersz skrzyni, której kąt ustawia łącznik; `meyerSideOutline`; krótkie nazwy orientacji ramy), `VisualizationEditor.tsx` (`MeyerRigPanel`: wiersze zamiast siatki pól, wysokość grona).
+- **Mac** — `VisualizationMeyerArray.swift` (nowy: `MeyerArrayView` — rysunek w `Canvas` i wiersze, to samo), `VisualizationMeyer.swift` (`MeyerLink.row`, `sideOutline`, krótkie nazwy orientacji ramy), `VisualizationEditorView.swift` (`meyerRows`, `meyerFrame`, `meyerRowsHint`, wysokość grona w podsumowaniu).
+- **Wizualizator** — bez zmian (parametry sceny te same).
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.

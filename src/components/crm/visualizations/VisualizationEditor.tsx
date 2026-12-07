@@ -56,6 +56,7 @@ import VisualizationAssignDialog from './VisualizationAssignDialog';
 import VisualizationCanvas, { type CanvasView } from './VisualizationCanvas';
 import VisualizationCreateDialog, { type VenueChoice } from './VisualizationCreateDialog';
 import DecorComposer, { type DecorComposerResult } from './DecorComposer';
+import MeyerArrayView, { type MeyerArrayFrame, type MeyerArrayRow } from './MeyerArrayView';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
@@ -2134,9 +2135,10 @@ function ItemPanel({
 // MARK: Olinowanie Meyer Sound
 
 /**
- * Bryły i olinowanie Meyer Sound (`visualizationMeyer.ts`): grono LINA na ramie MG-MINA/LINA — orientacja ramy i kąt górnej LINA
- * (podwieszone), rama pod stosem i etykieta łącznika dolnej LINA (na podłodze), kąty tylnych GuideALinks między skrzyniami;
- * kąty skrzyń, masa i limity producenta. 900-LFC: stos na wózku MCF-900, olinowanie MRK-900 (w stosie do wyboru, domyślnie bez —
+ * Bryły i olinowanie Meyer Sound (`visualizationMeyer.ts`): grono LINA na ramie MG-MINA/LINA — rysunek grona z boku i kąty
+ * skrzynia po skrzyni od góry (`MeyerArrayView`): w gronie podwieszonym rama (orientacja) nad listą, górna LINA — kąt pod ramą,
+ * kolejne — kąt tylnego GuideALinka do skrzyni wyżej; w stosie kolejne — kąt do skrzyni niżej, dolna — etykieta łącznika na ramie,
+ * rama (albo podłoże) pod listą; kąt każdej skrzyni, wysokość, masa i limity producenta. 900-LFC: stos na wózku MCF-900, olinowanie MRK-900 (w stosie do wyboru, domyślnie bez —
  * jak w magazynie), grono pod ramą MG-LEOPARD/900 (z katalogu).
  */
 function MeyerRigPanel({ item, catalog, canEdit, onParams }: {
@@ -2181,60 +2183,62 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams }: {
   };
   const kg = (v: number) => (Math.round(v * 100) / 100).toLocaleString('pl-PL');
   const weight = count * rig.cabinet.weight + (rig.grid ? MEYER_GRID.weight : 0);
+  const splayOptions = LINA_SPLAYS.map((v) => ({ value: String(v), label: meyerSplayText(v) }));
+  // Wiersz skrzyni k (od góry): kąt łącznika od strony ramy — w gronie do skrzyni wyżej, w stosie do skrzyni niżej.
+  const rows: MeyerArrayRow[] = rig.cabinets.map((_, k): MeyerArrayRow => {
+    if (rig.flown) {
+      return k === 0
+        ? {
+          value: String(p.top), options: LINA_GRID_TOP[p.grid].map((a) => ({ value: String(a), label: meyerAngleText(a) })),
+          onChange: (v) => onParams({ top: Number(v) }), title: 'Kąt górnej LINA pod ramą',
+        }
+        : {
+          value: String(p.splays[k - 1]), options: splayOptions, onChange: (v) => setSplay(k - 1, Number(v)),
+          title: `Kąt między skrzynią ${k} a ${k + 1} — tylny GuideALink`,
+        };
+    }
+    if (k < count - 1) {
+      return {
+        value: String(p.splays[k]), options: splayOptions, onChange: (v) => setSplay(k, Number(v)),
+        title: `Kąt między skrzynią ${k + 1} a ${k + 2} — tylny GuideALink`,
+      };
+    }
+    return p.groundFrame
+      ? {
+        value: String(p.base), options: LINA_SPLAYS.map((v) => ({ value: String(v), label: linaBaseText(v) })),
+        onChange: (v) => onParams({ base: Number(v) }), title: 'Tylny łącznik dolnej LINA na ramie (etykieta — kąt)',
+      }
+      : { value: null, options: [], onChange: () => undefined, title: 'Dolna LINA na podłożu', note: 'na podłożu' };
+  });
+  const frame: MeyerArrayFrame = rig.flown
+    ? {
+      kind: 'select', title: 'Orientacja ramy MG-MINA/LINA', value: p.grid,
+      options: LINA_GRID_ORIENTATIONS.map((o) => ({ value: o.value, label: `Rama: ${o.short}`, title: `${o.label}: ${o.hint}` })),
+      onChange: (v) => {
+        const grid = v === 'up' ? 'up' : 'down';
+        onParams({ grid, top: LINA_GRID_TOP[grid][0] });
+      },
+    }
+    : {
+      kind: 'toggle', title: 'Stos na ramie MG-MINA/LINA (groundstack)', label: 'Rama pod stosem', checked: p.groundFrame,
+      onChange: (checked) => onParams({ ground_frame: checked }),
+    };
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
       <p className={label}>
         Olinowanie Meyer Sound — {rig.flown ? 'grono pod ramą MG-MINA/LINA' : rig.grid ? 'stos na ramie MG-MINA/LINA' : 'stos bez ramy'}
       </p>
-      {rig.flown ? (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block">
-            <span className={label}>Orientacja ramy</span>
-            <select className={inputClass} disabled={!canEdit} value={p.grid}
-              onChange={(e) => { const grid = e.target.value === 'up' ? 'up' : 'down'; onParams({ grid, top: LINA_GRID_TOP[grid][0] }); }}>
-              {LINA_GRID_ORIENTATIONS.map((o) => <option key={o.value} value={o.value} title={o.hint}>{o.label}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className={label}>Górna LINA pod ramą</span>
-            <select className={inputClass} disabled={!canEdit} value={String(p.top)} onChange={(e) => onParams({ top: Number(e.target.value) })}>
-              {LINA_GRID_TOP[p.grid].map((a) => <option key={a} value={a}>{meyerAngleText(a)}</option>)}
-            </select>
-          </label>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
-            <input type="checkbox" disabled={!canEdit} checked={p.groundFrame} onChange={(e) => onParams({ ground_frame: e.target.checked })} />
-            Na ramie MG-MINA/LINA (groundstack)
-          </label>
-          {p.groundFrame && (
-            <label className="block">
-              <span className={label}>Dolna LINA — tylny łącznik (etykieta — kąt)</span>
-              <select className={inputClass} disabled={!canEdit} value={String(p.base)} onChange={(e) => onParams({ base: Number(e.target.value) })}>
-                {LINA_SPLAYS.map((v) => <option key={v} value={v}>{linaBaseText(v)}</option>)}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
-      <div>
-        <span className={label}>Kąty między skrzyniami — tylne GuideALinks, od góry</span>
-        <div className="mt-1 grid grid-cols-3 gap-1">
-          {p.splays.map((splay, k) => (
-            <label key={k} className="block">
-              <span className="text-[11px] text-[#e5e4e2]/50">{k + 1}–{k + 2}</span>
-              <select className={inputClass} disabled={!canEdit} value={String(splay)} onChange={(e) => setSplay(k, Number(e.target.value))}>
-                {LINA_SPLAYS.map((v) => <option key={v} value={v}>{meyerSplayText(v)}</option>)}
-              </select>
-            </label>
-          ))}
-        </div>
-      </div>
+      <MeyerArrayView rig={rig} rows={rows} frame={frame} canEdit={canEdit} />
       <p className="text-xs text-[#e5e4e2]/60">
-        Skrzynie od góry: {rig.cabinets.map((c) => meyerAngleText(c.a)).join(', ')}.
-        {rig.flown ? ' Pochylenie (wyżej) przechyla ramę z gronem — silniki albo zawiesia różnej długości.' : ''}
+        {rig.flown ? 'Przy każdej skrzyni kąt do skrzyni wyżej, przy górnej — kąt pod ramą.'
+          : p.groundFrame ? 'Przy każdej skrzyni kąt do skrzyni niżej, przy dolnej — tylny łącznik na ramie.'
+            : 'Przy każdej skrzyni kąt do skrzyni niżej; dolna stoi na podłożu.'}
+        {' '}Rysunek z boku, przód w prawo; po prawej kąt skrzyni (downtilt z minusem).
+      </p>
+      <p className="text-xs text-[#e5e4e2]/60">
+        Wysokość grona{rig.grid ? ' z ramą' : ''}: {metres(rig.bounds.z1 - rig.bounds.z0)}.
         {' '}Masa: {kg(weight)} kg ({count} × {kg(rig.cabinet.weight)} kg{rig.grid ? ` + rama ${kg(MEYER_GRID.weight)} kg` : ''}).
+        {rig.flown ? ' Pochylenie (wyżej) przechyla ramę z gronem — silniki albo zawiesia różnej długości.' : ''}
       </p>
       {rig.warnings.map((w) => <p key={w} className="text-xs text-amber-300">{w}</p>)}
     </div>

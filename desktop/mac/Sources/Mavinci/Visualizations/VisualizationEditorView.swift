@@ -1005,10 +1005,11 @@ struct VisualizationItemPanel: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 
-    /// Olinowanie Meyer Sound (jak `MeyerRigPanel` w CRM): grono LINA na ramie MG-MINA/LINA — orientacja ramy i kąt górnej LINA
-    /// (podwieszone), rama pod stosem i etykieta łącznika dolnej LINA (na podłodze), kąty tylnych GuideALinks; kąty skrzyń, masa
-    /// i limity producenta. 900-LFC: stos na wózku MCF-900, olinowanie MRK-900 (w stosie do wyboru, domyślnie bez — jak
-    /// w magazynie), grono pod ramą MG-LEOPARD/900 (z katalogu).
+    /// Olinowanie Meyer Sound (jak `MeyerRigPanel` w CRM): grono LINA na ramie MG-MINA/LINA — rysunek grona z boku i kąty skrzynia
+    /// po skrzyni od góry (`MeyerArrayView`): w gronie podwieszonym rama (orientacja) nad listą, górna LINA — kąt pod ramą, kolejne
+    /// — kąt tylnego GuideALinka do skrzyni wyżej; w stosie kolejne — kąt do skrzyni niżej, dolna — etykieta łącznika na ramie, rama
+    /// (albo podłoże) pod listą; kąt każdej skrzyni, wysokość, masa i limity producenta. 900-LFC: stos na wózku MCF-900,
+    /// olinowanie MRK-900 (w stosie do wyboru, domyślnie bez — jak w magazynie), grono pod ramą MG-LEOPARD/900 (z katalogu).
     @ViewBuilder
     private func meyerRigTools(_ rig: MeyerRig) -> some View {
         if rig.model == .lfc {
@@ -1035,51 +1036,62 @@ struct VisualizationItemPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Olinowanie Meyer Sound — " + (rig.flown ? "grono pod ramą MG-MINA/LINA" : rig.grid != nil ? "stos na ramie MG-MINA/LINA" : "stos bez ramy"))
                     .font(.caption).foregroundStyle(.secondary)
-                if rig.flown {
-                    Picker("Orientacja ramy", selection: Binding(get: { rig.params.grid }, set: { v in
-                        store.update(item.id) {
-                            $0.params["grid"] = .text(v)
-                            $0.params["top"] = .number(SceneMeyer.gridTop(v)[0])
-                        }
-                    })) {
-                        ForEach(SceneMeyer.orientations, id: \.value) { o in Text(o.label).tag(o.value).help(o.hint) }
-                    }
-                    Picker("Górna LINA pod ramą", selection: Binding(get: { rig.params.top }, set: { v in
-                        store.update(item.id) { $0.params["top"] = .number(v) }
-                    })) {
-                        ForEach(SceneMeyer.gridTop(rig.params.grid), id: \.self) { Text(SceneMeyer.angleText($0)).tag($0) }
-                    }
-                } else {
-                    Toggle("Na ramie MG-MINA/LINA (groundstack)", isOn: Binding(get: { rig.params.groundFrame }, set: { v in
-                        store.update(item.id) { $0.params["ground_frame"] = .flag(v) }
-                    }))
-                    if rig.params.groundFrame {
-                        Picker("Dolna LINA — tylny łącznik", selection: Binding(get: { rig.params.base }, set: { v in
-                            store.update(item.id) { $0.params["base"] = .number(v) }
-                        })) {
-                            ForEach(SceneMeyer.splays, id: \.self) { Text(SceneMeyer.baseText($0)).tag($0) }
-                        }
-                    }
-                }
-                Text("Kąty między skrzyniami — tylne GuideALinks, od góry").font(.caption).foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 6)], alignment: .leading, spacing: 6) {
-                    ForEach(rig.params.splays.indices, id: \.self) { k in
-                        Picker("\(k + 1)–\(k + 2)", selection: Binding(get: { rig.params.splays[k] }, set: { v in
-                            var next = rig.params.splays
-                            next[k] = v
-                            store.update(item.id) { $0.params["splays"] = .text(SceneMeyer.formatSplays(next)) }
-                        })) {
-                            ForEach(SceneMeyer.splays, id: \.self) { Text(SceneMeyer.splayText($0)).tag($0) }
-                        }
-                    }
-                }
+                MeyerArrayView(rig: rig, rows: meyerRows(rig), frame: meyerFrame(rig), canEdit: store.canEdit)
+                Text(meyerRowsHint(rig)).font(.caption).foregroundStyle(.secondary)
                 Text(meyerSummary(rig)).font(.caption).foregroundStyle(.secondary)
                 ForEach(rig.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
             }
-            .disabled(!store.canEdit)
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
         }
+    }
+
+    /// Wiersze skrzyń od góry (jak `rows` w `MeyerRigPanel` w CRM): kąt łącznika od strony ramy — w gronie do skrzyni wyżej
+    /// (górna — kąt pod ramą), w stosie do skrzyni niżej (dolna — etykieta tylnego łącznika na ramie albo podłoże).
+    private func meyerRows(_ rig: MeyerRig) -> [MeyerArrayView.Row] {
+        typealias Row = MeyerArrayView.Row
+        let p = rig.params, count = rig.cabinets.count, id = item.id
+        let splays = SceneMeyer.splays.map { (value: $0, label: SceneMeyer.splayText($0)) }
+        func setSplay(_ k: Int, _ v: Double) {
+            var next = p.splays
+            guard k < next.count else { return }
+            next[k] = v
+            store.update(id) { $0.params["splays"] = .text(SceneMeyer.formatSplays(next)) }
+        }
+        return (0..<count).map { k -> Row in
+            if rig.flown {
+                if k == 0 {
+                    return Row(value: p.top, options: SceneMeyer.gridTop(p.grid).map { (value: $0, label: SceneMeyer.angleText($0)) },
+                               title: "Kąt górnej LINA pod ramą", set: { v in store.update(id) { $0.params["top"] = .number(v) } })
+                }
+                return Row(value: p.splays[k - 1], options: splays, title: "Kąt między skrzynią \(k) a \(k + 1) — tylny GuideALink",
+                           set: { setSplay(k - 1, $0) })
+            }
+            if k < count - 1 {
+                return Row(value: p.splays[k], options: splays, title: "Kąt między skrzynią \(k + 1) a \(k + 2) — tylny GuideALink",
+                           set: { setSplay(k, $0) })
+            }
+            if p.groundFrame {
+                return Row(value: p.base, options: SceneMeyer.splays.map { (value: $0, label: SceneMeyer.baseText($0)) },
+                           title: "Tylny łącznik dolnej LINA na ramie (etykieta — kąt)",
+                           set: { v in store.update(id) { $0.params["base"] = .number(v) } })
+            }
+            return Row(value: nil, options: [], title: "Dolna LINA na podłożu", note: "na podłożu", set: { _ in })
+        }
+    }
+
+    /// Wiersz ramy: orientacja ramy grona podwieszonego (z nią kąt górnej LINA wraca do pierwszego dozwolonego) albo stos na ramie.
+    private func meyerFrame(_ rig: MeyerRig) -> MeyerArrayView.Frame {
+        let id = item.id
+        if rig.flown {
+            return .orientation(rig.params.grid, { v in
+                store.update(id) {
+                    $0.params["grid"] = .text(v)
+                    $0.params["top"] = .number(SceneMeyer.gridTop(v)[0])
+                }
+            })
+        }
+        return .stand(rig.params.groundFrame, { v in store.update(id) { $0.params["ground_frame"] = .flag(v) } })
     }
 
     /// Bryła Meyer Sound bez grona: skąd bryła i czego brakuje do grona z kątami (LINA) albo do ramy (900-LFC).
@@ -1101,14 +1113,22 @@ struct VisualizationItemPanel: View {
         return text
     }
 
-    /// Kąty skrzyń od góry (jak u Meyer Sound) i masa grona z ramą.
+    /// Co ustawia wybór przy skrzyni (jak w `MeyerRigPanel` w CRM).
+    private func meyerRowsHint(_ rig: MeyerRig) -> String {
+        let rows = rig.flown ? "Przy każdej skrzyni kąt do skrzyni wyżej, przy górnej — kąt pod ramą."
+            : rig.params.groundFrame ? "Przy każdej skrzyni kąt do skrzyni niżej, przy dolnej — tylny łącznik na ramie."
+            : "Przy każdej skrzyni kąt do skrzyni niżej; dolna stoi na podłożu."
+        return rows + " Rysunek z boku, przód w prawo; po prawej kąt skrzyni (downtilt z minusem)."
+    }
+
+    /// Wysokość grona (z ramą) i masa grona z ramą (kąty skrzyń — przy wierszach w `MeyerArrayView`).
     private func meyerSummary(_ rig: MeyerRig) -> String {
         let count = rig.cabinets.count
         let weight = Double(count) * rig.cabinet.weight + (rig.grid != nil ? SceneMeyer.gridWeight : 0)
-        var text = "Skrzynie od góry: " + rig.cabinets.map { SceneMeyer.angleText($0.a) }.joined(separator: ", ") + "."
-        if rig.flown { text += " Pochylenie (wyżej) przechyla ramę z gronem — silniki albo zawiesia różnej długości." }
+        var text = "Wysokość grona" + (rig.grid != nil ? " z ramą" : "") + ": \(format(rig.z1 - rig.z0)) m."
         text += " Masa: \(format(weight)) kg (\(count) × \(format(rig.cabinet.weight)) kg"
             + (rig.grid != nil ? " + rama \(format(SceneMeyer.gridWeight)) kg" : "") + ")."
+        if rig.flown { text += " Pochylenie (wyżej) przechyla ramę z gronem — silniki albo zawiesia różnej długości." }
         return text
     }
 
