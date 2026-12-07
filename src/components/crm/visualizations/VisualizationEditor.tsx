@@ -4,8 +4,10 @@ import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  AlertTriangle, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Copy, Crosshair, Download, FlipHorizontal2, Group, Layers, Link2, MapPin, Maximize2,
-  Minus, MousePointerClick, PenLine, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat, RotateCw, Save, Search, Send, Square, Trash2, Undo2, Ungroup, X,
+  AlertTriangle, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
+  Download, FlipHorizontal2, Group, Layers, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
+  RotateCw, Save, Search, Send, Square, Trash2, Undo2, Ungroup, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -14,8 +16,8 @@ import { useDialog } from '@/contexts/DialogContext';
 import {
   AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS,
   LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, SPEAKER_STACKS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
-  VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, itemPassage, newRoomShape, newSceneItem, normalizeDegrees, roomBaseBounds,
-  roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
+  ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newSceneItem, normalizeDegrees,
+  roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   type SceneAxis, type SceneCatalogItem, type SceneItem, type SceneKind, type SceneParamValue, type ScenePoint, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
@@ -32,7 +34,9 @@ import {
 } from '@/lib/CRM/visualizations/visualizationGroups';
 import { snapToWall, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
 import {
-  ROOM_MAX_SHAPES, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, type RoomShapeKind, type RoomShapeOp, type SceneRoomShape,
+  ROOM_MAX_SHAPES, ROOM_SHAPE_ALIGNS, ROOM_SHAPE_COLORS, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, ROOM_SHAPE_OPS, alignRoomShape,
+  composeVenueRegion, newRoomShape, ringsBounds, venueBases,
+  type RoomShapeAlign, type RoomShapeKind, type RoomShapeOp, type SceneRoomShape,
 } from '@/lib/CRM/visualizations/visualizationRoomShapes';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
 import VisualizationCanvas, { type CanvasView } from './VisualizationCanvas';
@@ -54,14 +58,16 @@ import {
  * sekcja „Grupy”), menu pod prawym przyciskiem (wyrównanie, rozmieszczanie, powielanie). Skróty: Delete / Backspace — usuń
  * (z pytaniem), R / Shift+R — obróć o 15°, strzałki — przesuń o 10 cm (z Shift o 1 m), PageUp / PageDown — wyżej / niżej
  * o 10 cm, Cmd/Ctrl+D — powiel, Cmd/Ctrl+G — grupuj, Cmd/Ctrl+Shift+G — rozgrupuj, Cmd/Ctrl+A — zaznacz wszystko,
- * Cmd/Ctrl+Z — cofnij (elementy, kształt sali i jej kształty, nazwy grup), Cmd/Ctrl+Shift+Z — ponów, Cmd/Ctrl+S — zapisz.
- * Sala bez rzutu: kształty dodawane i odejmowane (`visualizationRoomShapes.ts`) — sala bazowa zostaje.
+ * Cmd/Ctrl+Z — cofnij (elementy, kształt sali i obszary, nazwy grup), Cmd/Ctrl+Shift+Z — ponów, Cmd/Ctrl+S — zapisz.
+ * Dwa tryby: „Sala” — kształt sali, obszary rysowane przeciąganiem (dodaj / odejmij / część wspólna,
+ * `visualizationRoomShapes.ts`), elementy sali (słupy, okna, drzwi) i źródła prądu; „Aranżacja” — reszta sceny, sala
+ * zablokowana. Nowa, pusta wizualizacja zaczyna w trybie „Sala”.
  */
 
 type SceneSettings = { axis: SceneAxis | null; clearance: number | null };
 /** Scena w edytorze jako tekst — porównanie z zapisaną (niezapisane zmiany; cofnięcie do zapisanego stanu — bez zmian). */
-const sceneKey = (items: SceneItem[], room: SceneRoom | null, settings: SceneSettings, names: Record<string, string>) =>
-  JSON.stringify({ items, room, settings, names: usedGroupNames(items, names) });
+const sceneKey = (items: SceneItem[], room: SceneRoom | null, settings: SceneSettings, names: Record<string, string>, shapes: SceneRoomShape[]) =>
+  JSON.stringify({ items, room, settings, names: usedGroupNames(items, names), shapes });
 const LEAVE_MESSAGE = 'Wizualizacja ma niezapisane zmiany. Wyjść bez zapisywania?';
 /** Wskazanie na widoku: punkt osi symetrii, miejsce źródła prądu z lokalizacji albo nowego źródła. */
 type ScenePick = { kind: 'axis' } | { kind: 'place'; key: string } | { kind: 'add'; voltage: 230 | 400; rating: number };
@@ -69,8 +75,15 @@ const kilowatts = (watts: number) => `${(Math.round(watts / 100) / 10).toLocaleS
 const newId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}${Math.random()}`).replace(/-/g, '').slice(0, 16);
 const metres = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString('pl-PL')} m`;
 const label = 'text-xs text-[#e5e4e2]/60';
-/** Stan do cofania: elementy, sala bez rzutu (narożniki, łuki, kształty) i nazwy grup. */
-type EditorSnapshot = { items: SceneItem[]; room: SceneRoom | null; names: Record<string, string> };
+/** Stan do cofania: elementy, sala bez rzutu (narożniki, łuki), obszary sali i nazwy grup. */
+type EditorSnapshot = { items: SceneItem[]; room: SceneRoom | null; shapes: SceneRoomShape[]; names: Record<string, string> };
+/** Tryb edytora: sala (kształt, obszary, elementy sali, źródła prądu) albo aranżacja (reszta sceny). */
+type EditorMode = 'room' | 'arrange';
+const isRoomKind = (kind: SceneKind) => ROOM_KINDS.includes(kind);
+const MODES: { mode: EditorMode; label: string; hint: string }[] = [
+  { mode: 'room', label: 'Sala', hint: 'Kształt sali, obszary (dodaj, odejmij, część wspólna), słupy, okna, drzwi i źródła prądu. Reszta sceny jest wtedy zablokowana.' },
+  { mode: 'arrange', label: 'Aranżacja', hint: 'Scena, sprzęt, stoły, dekoracje i grupy. Sala (kształt, obszary, słupy, okna, drzwi, źródła prądu) jest wtedy zablokowana.' },
+];
 
 export default function VisualizationEditor({ id, onBack }: { id: string; onBack: () => void }) {
   const { showSnackbar } = useSnackbar();
@@ -101,8 +114,16 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [picker, setPicker] = useState<{ kind: SceneKind; replace?: string } | null>(null);
   const [tablesOpen, setTablesOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
-  /** Edycja kształtu sali bez rzutu (narożniki na widoku). */
-  const [shapeEdit, setShapeEdit] = useState(false);
+  /** Tryb edytora („Sala” / „Aranżacja”); pierwsze wczytanie: pusta scena — „Sala”. */
+  const [mode, setMode] = useState<EditorMode>('arrange');
+  const modeChosen = useRef(false);
+  /** Rysowanie obszaru w trybie „Sala”: rodzaj (`null` — bez rysowania; przeciąganie po podłodze obraca widok) i działanie. */
+  const [drawKind, setDrawKind] = useState<RoomShapeKind | null>(null);
+  const [drawOp, setDrawOp] = useState<RoomShapeOp>('add');
+  /** Obszary sali (dodane, odjęte, części wspólne) — zapisywane razem ze sceną. */
+  const [shapes, setShapes] = useState<SceneRoomShape[]>([]);
+  const shapesRef = useRef(shapes);
+  shapesRef.current = shapes;
   const [linkOpen, setLinkOpen] = useState<'offer' | 'event' | 'send' | null>(null);
   const [name, setName] = useState('');
   /** Sala z wymiarów (bez rzutu obiektu) — zapisywana razem ze sceną. */
@@ -130,7 +151,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const viewRef = useRef<CanvasView | null>(null);
   latest.current = items;
   savedKeyRef.current = savedKey;
-  const currentKey = useMemo(() => sceneKey(items, room, settings, groupNames), [items, room, settings, groupNames]);
+  const currentKey = useMemo(() => sceneKey(items, room, settings, groupNames, shapes), [items, room, settings, groupNames, shapes]);
   const dirty = savedKey !== null && currentKey !== savedKey;
   dirtyRef.current = dirty;
 
@@ -153,15 +174,21 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         const nextRoom = scene.room ?? (data.plan ? null : { ...DEFAULT_ROOM });
         const nextSettings: SceneSettings = { axis: scene.axis ?? null, clearance: scene.clearance ?? null };
         const nextNames = scene.groupNames ?? {};
+        const nextShapes = scene.shapes ?? [];
         revision.current = data.visualization.revision;
         setItems(scene.items);
         setRoom(nextRoom);
         setSettings(nextSettings);
         setGroupNames(nextNames);
-        setSavedKey(sceneKey(scene.items, nextRoom, nextSettings, nextNames));
+        setShapes(nextShapes);
+        setSavedKey(sceneKey(scene.items, nextRoom, nextSettings, nextNames, nextShapes));
         setSelection((current) => current.filter((id) => scene.items.some((i) => i.id === id)));
         undo.current = [];
         redo.current = [];
+        if (!modeChosen.current) {
+          modeChosen.current = true;
+          setMode(scene.items.length ? 'arrange' : 'room');
+        }
       }
       if (data.plan?.lines) {
         fetch(data.plan.lines).then((r) => (r.ok ? r.json() : null)).then((json) => setLines(json)).catch(() => setLines(null));
@@ -201,14 +228,17 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   // MARK: Zapis
 
-  /** Scena do zapisu: elementy, sala bez rzutu, oś, przejście i nazwy grup. */
-  const sceneDoc = (sceneItems: SceneItem[], sceneRoom: SceneRoom | null, sceneSettings: SceneSettings, names: Record<string, string>) => {
+  /** Scena do zapisu: elementy, sala bez rzutu, oś, przejście, nazwy grup i obszary sali. */
+  const sceneDoc = (
+    sceneItems: SceneItem[], sceneRoom: SceneRoom | null, sceneSettings: SceneSettings, names: Record<string, string>, sceneShapes: SceneRoomShape[],
+  ) => {
     const used = usedGroupNames(sceneItems, names);
     return {
       format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: sceneItems, ...(sceneRoom ? { room: sceneRoom } : {}),
       ...(sceneSettings.axis ? { axis: sceneSettings.axis } : {}),
       ...(sceneSettings.clearance != null ? { clearance: sceneSettings.clearance } : {}),
       ...(Object.keys(used).length ? { groupNames: used } : {}),
+      ...(sceneShapes.length ? { shapes: sceneShapes } : {}),
     };
   };
 
@@ -218,15 +248,17 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
    */
   const save = async (): Promise<boolean> => {
     if (savingRef.current) return false;
-    const snapshot = { items: latest.current, room: roomRef.current, settings: settingsRef.current, names: namesRef.current };
-    const key = sceneKey(snapshot.items, snapshot.room, snapshot.settings, snapshot.names);
+    const snapshot = {
+      items: latest.current, room: roomRef.current, settings: settingsRef.current, names: namesRef.current, shapes: shapesRef.current,
+    };
+    const key = sceneKey(snapshot.items, snapshot.room, snapshot.settings, snapshot.names, snapshot.shapes);
     if (key === savedKeyRef.current) return true;
     savingRef.current = true;
     setSaving(true);
     showLoader('Zapisuję wizualizację', 'Proszę chwilę poczekać...');
     try {
       const reply = await visualizationPost('update', {
-        id, revision: revision.current, scene: sceneDoc(snapshot.items, snapshot.room, snapshot.settings, snapshot.names),
+        id, revision: revision.current, scene: sceneDoc(snapshot.items, snapshot.room, snapshot.settings, snapshot.names, snapshot.shapes),
       });
       revision.current = reply.revision;
       setSavedKey(key);
@@ -315,7 +347,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   };
 
   /** Stan przed zmianą (do cofania). */
-  const snapshot = (): EditorSnapshot => ({ items: latest.current, room: roomRef.current, names: namesRef.current });
+  const snapshot = (): EditorSnapshot => ({ items: latest.current, room: roomRef.current, shapes: shapesRef.current, names: namesRef.current });
   const record = (before: EditorSnapshot) => {
     undo.current.push(before);
     if (undo.current.length > 100) undo.current.shift();
@@ -324,12 +356,13 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const restore = (state: EditorSnapshot) => {
     setItems(state.items);
     setRoom(state.room);
+    setShapes(state.shapes);
     setGroupNames(state.names);
   };
 
   const apply = useCallback((next: SceneItem[], commit = true) => {
     if (commit) {
-      undo.current.push({ items: latest.current, room: roomRef.current, names: namesRef.current });
+      undo.current.push({ items: latest.current, room: roomRef.current, shapes: shapesRef.current, names: namesRef.current });
       if (undo.current.length > 100) undo.current.shift();
       redo.current = [];
     }
@@ -518,14 +551,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   /** Menu pod prawym przyciskiem: element spoza zaznaczenia zaznacza się (cała grupa) przed otwarciem menu. */
   const openMenu = (at: { x: number; y: number }, hit: string | null) => {
-    if (hit && !selection.includes(hit)) setSelection(clickSelection(latest.current, hit));
+    if (hit && !selection.includes(hit)) selectInMode(mode === 'room' ? [hit] : clickSelection(latest.current, hit));
     setMenuAt(at);
   };
 
   const menuEntries = (): SceneMenuEntry[] => {
     const mod = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+';
     if (!selection.length) {
-      return [{ kind: 'item', label: 'Zaznacz wszystko', shortcut: `${mod}A`, disabled: !items.length, onSelect: () => setSelection(items.map((i) => i.id)) }];
+      return [{ kind: 'item', label: 'Zaznacz wszystko', shortcut: `${mod}A`, disabled: !items.length, onSelect: () => selectInMode(items.map((i) => i.id)) }];
     }
     const many = units.length >= 2;
     const single = selection.length === 1 ? items.find((i) => i.id === selection[0]) : undefined;
@@ -568,23 +601,23 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const target = event.target as HTMLElement;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
       if (event.key === 'Escape' && scenePick) { setScenePick(null); return; }
+      if (event.key === 'Escape' && drawKind) { setDrawKind(null); return; }
       if (mod && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         if (event.shiftKey) doRedo(); else doUndo();
         return;
       }
-      if (mod && event.key.toLowerCase() === 'a' && !shapeEdit) {
+      if (mod && event.key.toLowerCase() === 'a') {
         event.preventDefault();
-        setSelection(latest.current.map((i) => i.id));
+        selectInMode(latest.current.map((i) => i.id));
         return;
       }
       if (mod && event.key.toLowerCase() === 'g') {
         event.preventDefault();
-        if (canEdit && !shapeEdit && selection.length) { if (event.shiftKey) ungroup(); else group(); }
+        if (canEdit && mode === 'arrange' && selection.length) { if (event.shiftKey) ungroup(); else group(); }
         return;
       }
-      // Przy edycji kształtu sali klawisze nie ruszają (niewidocznie) zaznaczonych elementów.
-      if (!selection.length || !canEdit || shapeEdit) {
+      if (!selection.length || !canEdit) {
         if (event.key === 'Escape') setSelection([]);
         return;
       }
@@ -612,8 +645,22 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   // MARK: Dodawanie elementów
 
-  /** Ściany sali (odcinki) — przyciąganie okien i drzwi. */
-  const walls = useMemo(() => (plan ? lines?.linie.sciany ?? [] : room ? roomWallSegments(room) : []), [plan, lines, room]);
+  /** Sale bazowe pod obszary: sala bez rzutu — jej obrys; z rzutem — wybrane części sal albo zakres rzutu. */
+  const baseRings = useMemo(() => (plan
+    ? venueBases(plan.parts.map((p) => ({ name: p.name, outline: p.outline })), viz?.parts ?? [], lines?.zakres ?? null)
+    : room ? [roomPolygon(room)] : []), [plan, viz?.parts, lines, room]);
+  /** Zakres sali bazowej (nowy obszar z przycisku, wyrównanie do sali). */
+  const baseBounds = useMemo<[number, number, number, number]>(() => {
+    if (!plan && room) return roomBaseBounds(room);
+    return ringsBounds(baseRings) ?? [-10, -6, 10, 6];
+  }, [plan, room, baseRings]);
+
+  /** Ściany sali (odcinki) — przyciąganie okien i drzwi, przejścia; z obszarami sali. */
+  const walls = useMemo(() => {
+    if (!plan) return room ? roomWallSegments(room, shapes) : [];
+    const own = lines?.linie.sciany ?? [];
+    return shapes.length ? [...own, ...composeVenueRegion(baseRings, shapes).shapeWalls] : own;
+  }, [plan, lines, room, shapes, baseRings]);
 
   /**
    * Nowy element w punkcie (domyślnie środek widoku): kierunek jak scena (krzesła w rzędach — przodem do sceny), dekoracje
@@ -728,38 +775,75 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const before = roomBase.current ?? snapshot();
     roomBase.current = null;
     const checked = checkSceneRoom(next);
-    if (!checked.room) {
+    const withShapes = checked.room ? checkSceneShapes(shapesRef.current, checked.room) : null;
+    if (!checked.room || withShapes?.error) {
       setRoom(before.room);
-      showSnackbar(checked.error || 'Nieprawidłowy kształt sali.', 'error');
+      showSnackbar(checked.error || withShapes?.error || 'Nieprawidłowy kształt sali.', 'error');
       return;
     }
     record(before);
     setRoom(checked.room);
   };
 
-  /** Sala bazowa znów prostokątem (bez narożników i łuków, wymiary obrysu); kształty zostają. */
+  /**
+   * Obszary sali z widoku (rysowanie, przesuwanie, rozmiar) albo panelu: na żywo, `commit` — koniec zmiany ze sprawdzeniem
+   * (nieprawidłowe — powrót do stanu sprzed zmiany) i jeden krok cofania.
+   */
+  const changeShapes = (next: SceneRoomShape[], commit: boolean) => {
+    if (!commit) {
+      if (!roomBase.current) roomBase.current = snapshot();
+      setShapes(next);
+      return;
+    }
+    const before = roomBase.current ?? snapshot();
+    roomBase.current = null;
+    const checked = checkSceneShapes(next, plan ? null : roomRef.current);
+    if (checked.error) {
+      setShapes(before.shapes);
+      showSnackbar(checked.error, 'error');
+      return;
+    }
+    if (JSON.stringify(checked.shapes) === JSON.stringify(before.shapes)) { setShapes(checked.shapes); return; }
+    record(before);
+    setShapes(checked.shapes);
+  };
+
+  /** Sala bazowa znów prostokątem (bez narożników i łuków, wymiary obrysu); obszary zostają. */
   const resetOutline = () => {
     if (!room?.outline) return;
     const [x0, y0, x1, y1] = roomBaseBounds(room);
     changeShape({ ...room, outline: null, arcs: null, length: Math.round((x1 - x0) * 100) / 100, width: Math.round((y1 - y0) * 100) / 100 }, true);
   };
 
-  /** „Dodaj” / „Odejmij” kształt sali — od razu widoczny, edycja kształtu na widoku włącza się. */
+  /** „Dodaj” / „Odejmij” / „Część wspólna” z przycisku — obszar od razu widoczny, do przesunięcia na widoku. */
   const addRoomShape = (op: RoomShapeOp, kind: RoomShapeKind) => {
-    if (!room) return;
-    const list = room.shapes ?? [];
-    if (list.length >= ROOM_MAX_SHAPES) { showSnackbar(`Najwyżej ${ROOM_MAX_SHAPES} kształtów sali.`, 'error'); return; }
-    changeShape({ ...room, shapes: [...list, newRoomShape(room, op, kind, `k${newId().slice(0, 10)}`)] }, true);
-    setShapeEdit(true);
+    if (!canEdit) return;
+    const list = shapesRef.current;
+    if (list.length >= ROOM_MAX_SHAPES) { showSnackbar(`Najwyżej ${ROOM_MAX_SHAPES} obszarów sali.`, 'error'); return; }
+    changeShapes([...list, newRoomShape(baseBounds, op, kind, `k${newId().slice(0, 10)}`)], true);
   };
   const updateRoomShape = (shapeId: string, patch: Partial<SceneRoomShape>) => {
-    if (!room?.shapes) return;
-    changeShape({ ...room, shapes: room.shapes.map((s) => (s.id === shapeId ? { ...s, ...patch } : s)) }, true);
+    changeShapes(shapesRef.current.map((s) => (s.id === shapeId ? { ...s, ...patch } : s)), true);
   };
   const removeRoomShape = (shapeId: string) => {
-    if (!room?.shapes) return;
-    const rest = room.shapes.filter((s) => s.id !== shapeId);
-    changeShape({ ...room, shapes: rest.length ? rest : null }, true);
+    changeShapes(shapesRef.current.filter((s) => s.id !== shapeId), true);
+  };
+  const alignShape = (shapeId: string, how: RoomShapeAlign) => {
+    changeShapes(shapesRef.current.map((s) => (s.id === shapeId ? alignRoomShape(s, baseBounds, how) : s)), true);
+  };
+
+  /** Zmiana trybu: zaznaczenie, rysowanie i wskazywanie na widoku — od nowa (elementy drugiego trybu są zablokowane). */
+  const switchMode = (next: EditorMode) => {
+    if (next === mode) return;
+    setMode(next);
+    setSelection([]);
+    setDrawKind(null);
+    setScenePick(null);
+  };
+  /** Zaznaczenie z widoku tylko w elementach bieżącego trybu (grupa z elementami sali i aranżacji — bez tych drugich). */
+  const selectInMode = (ids: string[]) => {
+    const allowed = new Set(latest.current.filter((i) => isRoomKind(i.kind) === (mode === 'room')).map((i) => i.id));
+    setSelection(ids.filter((itemId) => allowed.has(itemId)));
   };
 
   /** Środek sali przed zmianą — po wczytaniu nowej sali elementy przesuwają się o różnicę środków. */
@@ -771,12 +855,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const before = venueBounds(lines, (plan?.parts ?? []).map((p) => ({ outline: p.outline })), plan ? null : room);
     showLoader('Zmieniam salę', 'Proszę chwilę poczekać...');
     try {
-      const scene = sceneDoc(latest.current, roomRef.current, settingsRef.current, namesRef.current);
+      const scene = sceneDoc(latest.current, roomRef.current, settingsRef.current, namesRef.current, shapesRef.current);
       const reply = await visualizationPost('update', { id, revision: revision.current, venue, scene });
       revision.current = reply.revision;
       recentre.current = before ? { x: (before[0] + before[2]) / 2, y: (before[1] + before[3]) / 2 } : null;
       setLines(null);
-      setShapeEdit(false);
+      setDrawKind(null);
       await load();
       showSnackbar('Sala zmieniona', 'success');
     } catch (error) {
@@ -793,11 +877,15 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (current?.lines && !lines) return;
     recentre.current = null;
     const after = venueBounds(lines, (current?.parts ?? []).map((p) => ({ outline: p.outline })), current ? null : room);
-    if (!after || !latest.current.length) return;
+    if (!after || (!latest.current.length && !shapesRef.current.length)) return;
     const dx = (after[0] + after[2]) / 2 - from.x;
     const dy = (after[1] + after[3]) / 2 - from.y;
     if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
     apply(latest.current.map((i) => ({ ...i, x: Math.round((i.x + dx) * 1000) / 1000, y: Math.round((i.y + dy) * 1000) / 1000 })));
+    // Obszary sali przesuwają się razem z elementami.
+    if (shapesRef.current.length) {
+      setShapes(shapesRef.current.map((s) => ({ ...s, x: Math.round((s.x + dx) * 1000) / 1000, y: Math.round((s.y + dy) * 1000) / 1000 })));
+    }
     const manual = settingsRef.current.axis;
     if (manual) setSettings((current) => ({ ...current, axis: { ...manual, x: Math.round((manual.x + dx) * 1000) / 1000, y: Math.round((manual.y + dy) * 1000) / 1000 } }));
   }, [payload, lines, room, apply]);
@@ -881,10 +969,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const selected = items.find((i) => i.id === selectedId) || null;
   /** Środek sali (oś bez sceny, „Środek sali”). */
   const venueCenter = useMemo(() => {
-    const b = venueBounds(lines, (plan?.parts ?? []).map((p) => ({ outline: p.outline })), plan ? null : room);
+    const b = venueBounds(lines, (plan?.parts ?? []).map((p) => ({ outline: p.outline })), plan ? null : room, shapes);
     if (b) return { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 };
     return { x: 0, y: 0 };
-  }, [lines, plan, room]);
+  }, [lines, plan, room, shapes]);
   const axis = useMemo(() => sceneAxis({ items, axis: settings.axis }, venueCenter), [items, settings.axis, venueCenter]);
   const passage = settings.clearance ?? CLEARANCE_DEFAULT_M;
   const standing = useMemo(() => standingAreas(items), [items]);
@@ -945,6 +1033,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         <input className={`${inputClass} max-w-xs font-medium`} value={name} disabled={!canEdit} onChange={(e) => setName(e.target.value)}
           onBlur={rename} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} aria-label="Nazwa wizualizacji" />
         <span className={`text-xs ${dirty ? 'text-amber-300' : 'text-[#e5e4e2]/50'}`}>{saveText}</span>
+        <div className="flex overflow-hidden rounded-lg border border-[#d3bb73]/30 text-sm" role="tablist" aria-label="Tryb edytora">
+          {MODES.map((m) => (
+            <VisualizationHint key={m.mode} placement="bottom" title={m.label} text={m.hint}>
+              <button type="button" role="tab" aria-selected={mode === m.mode} onClick={() => switchMode(m.mode)}
+                className={`px-3 py-1.5 ${mode === m.mode ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>{m.label}</button>
+            </VisualizationHint>
+          ))}
+        </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <VisualizationHint placement="bottom" title="Cofnij (Cmd/Ctrl+Z)" text="Ostatnia zmiana sceny: elementy, kształt sali i jej kształty, grupy.">
             <button type="button" aria-label="Cofnij" className={secondaryButton} onClick={doUndo} disabled={!canEdit || !undo.current.length}><Undo2 className="h-4 w-4" /></button>
@@ -971,7 +1067,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       <div className="flex min-h-0 flex-1 gap-3">
         {/* Paleta (drzewo) */}
         <div className={`${cardClass} w-56 shrink-0 p-3`}>
-          <VisualizationPalette catalog={fullCatalog} blocks={blocks} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
+          <VisualizationPalette mode={mode} catalog={fullCatalog} blocks={blocks} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
+            header={mode === 'room' ? <RoomDrawTools canEdit={canEdit} kind={drawKind} op={drawOp} onKind={setDrawKind} onOp={setDrawOp} /> : null}
             onTables={() => setTablesOpen(true)} onOther={() => setPicker({ kind: 'prop' })}
             onRenameBlock={(block) => setBlockDialog({ mode: 'rename', block })} onDeleteBlock={(block) => { void deleteBlock(block); }} />
         </div>
@@ -979,8 +1076,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         {/* Scena w 3D */}
         <div className="min-w-0 flex-1">
           <VisualizationCanvas items={items} catalog={allCatalog} plan={plan} lines={lines} parts={viz.parts} room={plan ? null : room}
-            selection={selection} readOnly={!canEdit} viewRef={viewRef} onSelect={setSelection} onMenu={openMenu} onChange={onCanvasChange}
-            walls={walls} shapeEdit={shapeEdit} onRoomChange={changeShape} onDrop={(choice, at) => choosePalette(choice, at)}
+            selection={selection} readOnly={!canEdit} viewRef={viewRef} onSelect={selectInMode} onMenu={openMenu} onChange={onCanvasChange}
+            walls={walls} editorMode={mode} onRoomChange={changeShape} onDrop={(choice, at) => choosePalette(choice, at)}
+            shapes={shapes} onShapesChange={changeShapes} baseRings={baseRings} drawTool={drawKind ? { kind: drawKind, op: drawOp } : null}
+            newShapeId={() => `k${newId().slice(0, 10)}`}
             axis={axis} passage={passage} picking={!!scenePick && (scenePick.kind === 'axis' ? canEdit : !!power?.editable)} pickHint={pickHint} onPick={onPick}
             power={power?.points ?? []} powerLinks={powerUse.links} lockedReason={null} />
         </div>
@@ -1005,11 +1104,22 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           ) : (
             <div className={`${cardClass} space-y-3 p-4`}>
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Sala</h3>
-                {canEdit && <button type="button" className={secondaryButton} onClick={() => setVenueOpen(true)}><ArrowLeftRight className="h-4 w-4" />Zmień salę…</button>}
+                <h3 className="font-atom text-sm uppercase text-[#d3bb73]">{mode === 'room' ? 'Sala' : 'Scena'}</h3>
+                {canEdit && mode === 'room' && <button type="button" className={secondaryButton} onClick={() => setVenueOpen(true)}><ArrowLeftRight className="h-4 w-4" />Zmień salę…</button>}
               </div>
               <p className="text-sm text-[#e5e4e2]">{viz.locationName || 'Bez lokalizacji'}{plan ? ` · ${plan.name}` : ''}</p>
-              {plan && plan.parts.length > 0 && (
+              {mode === 'arrange' && (
+                <p className="text-xs text-[#e5e4e2]/60">
+                  Kształt sali, obszary, słupy, okna, drzwi i źródła prądu — w trybie „Sala” (przełącznik u góry); tutaj są zablokowane.
+                </p>
+              )}
+              {mode === 'room' && (
+                <p className="text-xs text-[#e5e4e2]/60">
+                  Wybierz w palecie „Prostokąt” albo „Owal” i przeciągnij po podłodze: Dodaj, Odejmij albo Część wspólna. Obszary przyciągają się
+                  do ścian, narożników i innych obszarów (Alt — bez przyciągania). Słupy, okna i drzwi — z palety. Reszta sceny jest zablokowana.
+                </p>
+              )}
+              {mode === 'room' && plan && plan.parts.length > 0 && (
                 <div className="space-y-1">
                   <p className={label}>Części sal w wizualizacji (sale łączone — ściany przesuwne między nimi otwarte):</p>
                   {plan.parts.map((part) => (
@@ -1021,7 +1131,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                   ))}
                 </div>
               )}
-              {!plan && room && (
+              {mode === 'room' && !plan && room && (
                 <div className="space-y-2">
                   <p className={label}>
                     Sala bez rzutu obiektu{room.rooms.length ? ` (${room.rooms.join(', ')})` : room.outline ? ' — własny kształt' : ' — wymiary szacunkowe'}:
@@ -1033,22 +1143,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                         disabled={!canEdit} onCommit={(v) => changeRoom(key, v)} />
                     ))}
                   </div>
-                  {canEdit && (
-                    <div className="flex flex-wrap gap-2">
-                      <VisualizationHint title="Edycja kształtu na widoku"
-                        text="Złote narożniki — przeciągnij (Alt + klik — usuń), białe środki ścian — nowy narożnik. Kształty sali: środek — przesuń (Alt + klik — usuń), biały narożnik — rozmiar.">
-                        <button type="button" className={shapeEdit ? primaryButton : secondaryButton} onClick={() => setShapeEdit((v) => !v)}>
-                          <PenLine className="h-4 w-4" />{shapeEdit ? 'Zakończ edycję kształtu' : 'Edytuj kształt na widoku'}
-                        </button>
-                      </VisualizationHint>
-                      {room.outline && (
-                        <VisualizationHint title="Przywróć prostokąt" text="Sala bazowa znów prostokątem z wymiarów obrysu (bez narożników i łuków). Kształty sali zostają.">
-                          <button type="button" className={secondaryButton} onClick={resetOutline}><Square className="h-4 w-4" />Przywróć prostokąt</button>
-                        </VisualizationHint>
-                      )}
-                    </div>
+                  <p className="text-[11px] text-[#e5e4e2]/50">
+                    Na widoku: złote narożniki sali — przeciągnij (Alt + klik — usuń), białe środki ścian — nowy narożnik.
+                  </p>
+                  {canEdit && room.outline && (
+                    <VisualizationHint title="Przywróć prostokąt" text="Sala bazowa znów prostokątem z wymiarów obrysu (bez narożników i łuków). Obszary zostają.">
+                      <button type="button" className={secondaryButton} onClick={resetOutline}><Square className="h-4 w-4" />Przywróć prostokąt</button>
+                    </VisualizationHint>
                   )}
-                  <RoomShapesCard shapes={room.shapes ?? []} canEdit={canEdit} onAdd={addRoomShape} onChange={updateRoomShape} onRemove={removeRoomShape} />
                   {room.outline && (
                     <details className="rounded-lg bg-[#0f1119]/50 p-2">
                       <summary className="cursor-pointer text-xs text-[#e5e4e2]/70">Ściany i łuki ({room.outline.length})</summary>
@@ -1079,6 +1181,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                 </div>
               )}
               {!plan && !room && <p className="text-xs text-[#e5e4e2]/60">Bez rzutu obiektu — dodaj rzut w lokalizacji („Rzuty obiektu”), żeby ustawić scenę w sali.</p>}
+              {mode === 'room' && (plan || room) && (
+                <RoomShapesCard shapes={shapes} canEdit={canEdit} onAdd={addRoomShape} onChange={updateRoomShape} onRemove={removeRoomShape}
+                  onAlign={alignShape} onPlan={!!plan} />
+              )}
+              {mode === 'arrange' && (<>
               <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
                 <p className={label}>
                   Oś symetrii — {axis.manual ? `własna (punkt ${metres(axis.x)}, ${metres(axis.y)})` : items.some((i) => i.kind === 'stage') ? 'oś sceny (środek przedniej krawędzi)' : 'środek sali'}.
@@ -1123,16 +1230,17 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                 ))}
                 {!items.length && <p className="text-[#e5e4e2]/60">Dodaj scenę z palety po lewej — wyznacza punkt 0 i kierunek widowni.</p>}
               </div>
+              </>)}
             </div>
           )}
 
-          <GroupsCard rows={groups} canEdit={canEdit} active={units.length === 1 && units[0].group ? units[0].key : null}
+          {mode === 'arrange' && <GroupsCard rows={groups} canEdit={canEdit} active={units.length === 1 && units[0].group ? units[0].key : null}
             onSelect={(groupId) => setSelection(groupMembers(items, groupId))} onRename={renameGroup} onDissolve={dissolveGroup}
             onRepeat={(groupId) => { setSelection(groupMembers(items, groupId)); setRepeatOpen(true); }}
             onSaveBlock={blocks && canSaveBlocks ? (groupId) => {
               setSelection(groupMembers(items, groupId));
               setBlockDialog({ mode: 'save', name: groupNames[groupId] || 'Grupa' });
-            } : null} />
+            } : null} />}
 
           <div className={`${cardClass} space-y-3 p-4`}>
             <div className="flex items-center gap-2">
@@ -1144,6 +1252,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               {' '}Każdy element liczy się do najbliższego ustawionego źródła (linie — przycisk „Prąd” na widoku).
             </p>
             {power?.note && <p className="text-xs text-amber-300">{power.note}</p>}
+            {mode === 'arrange' && power?.editable && <p className="text-xs text-[#e5e4e2]/50">Ustawianie i dodawanie źródeł — w trybie „Sala”.</p>}
             {(power?.points ?? []).map((point) => {
               const slot = powerUse.perPoint[point.key];
               const capacity = powerCapacityW(point);
@@ -1162,7 +1271,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                       ) : <p className="text-xs text-amber-300">Nie ustawione na planie</p>}
                     </div>
                   </div>
-                  {power?.editable && (
+                  {power?.editable && mode === 'room' && (
                     <div className="flex flex-wrap gap-1">
                       <button type="button" className={scenePick?.kind === 'place' && scenePick.key === point.key ? primaryButton : secondaryButton}
                         onClick={() => setScenePick((v) => (v?.kind === 'place' && v.key === point.key ? null : { kind: 'place', key: point.key }))}>
@@ -1175,7 +1284,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               );
             })}
             {power && power.frame && !power.points.length && <p className="text-xs text-[#e5e4e2]/60">W karcie sal lokalizacji nie ma jeszcze opisanych gniazd ani przyłączy.</p>}
-            {power?.editable && power.frame && (
+            {power?.editable && power.frame && mode === 'room' && (
               <div className="flex flex-wrap items-center gap-1 border-t border-[#d3bb73]/10 pt-2">
                 <button type="button" className={scenePick?.kind === 'add' && scenePick.voltage === 230 ? primaryButton : secondaryButton}
                   onClick={() => setScenePick((v) => (v?.kind === 'add' && v.voltage === 230 ? null : { kind: 'add', voltage: 230, rating: 16 }))}>
@@ -1582,19 +1691,64 @@ const GROUP_HINTS = {
   dissolve: 'Usuwa grupę, elementy zostają na miejscu (grupy w niej idą piętro wyżej).',
 };
 
-/** Kształty sali bez rzutu: „Dodaj” / „Odejmij” prostokąt albo owal, wymiary, obrót, położenie, zmiana rodzaju, usunięcie. */
-function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove }: {
+/** Ikony wyrównania obszaru do sali (jak na widoku „Z góry”). */
+const ALIGN_ICONS: Record<RoomShapeAlign, typeof Square> = {
+  left: AlignHorizontalJustifyStart, centerX: AlignHorizontalJustifyCenter, right: AlignHorizontalJustifyEnd,
+  top: AlignVerticalJustifyStart, centerY: AlignVerticalJustifyCenter, bottom: AlignVerticalJustifyEnd,
+};
+
+/** Rysowanie obszarów sali (tryb „Sala”): działanie (Dodaj / Odejmij / Część wspólna) i rodzaj; przeciąganie po podłodze rysuje. */
+function RoomDrawTools({ canEdit, kind, op, onKind, onOp }: {
+  canEdit: boolean; kind: RoomShapeKind | null; op: RoomShapeOp;
+  onKind: (kind: RoomShapeKind | null) => void; onOp: (op: RoomShapeOp) => void;
+}) {
+  return (
+    <div className="space-y-2 border-b border-[#d3bb73]/10 pb-3">
+      <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Rysuj obszar</h3>
+      <div className="grid grid-cols-3 overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
+        {ROOM_SHAPE_OPS.map((o) => (
+          <VisualizationHint key={o.op} className="w-full" title={o.label} text={o.hint}>
+            <button type="button" disabled={!canEdit} onClick={() => onOp(o.op)}
+              className={`w-full px-1 py-1 leading-tight ${op === o.op ? 'bg-[#d3bb73]/25 text-[#e5e4e2]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
+              {o.label}
+            </button>
+          </VisualizationHint>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-1">
+        {(['rect', 'ellipse'] as const).map((k) => (
+          <VisualizationHint key={k} className="w-full" title={k === 'rect' ? 'Prostokąt' : 'Owal'}
+            text="Przeciągnij po podłodze. Shift — kwadrat / koło, Alt — od środka i bez przyciągania. Esc albo ponowne kliknięcie — koniec rysowania.">
+            <button type="button" disabled={!canEdit} onClick={() => onKind(kind === k ? null : k)}
+              className={`flex w-full items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-xs ${kind === k
+                ? 'border-[#d3bb73] bg-[#d3bb73] text-[#1c1f33]' : 'border-[#d3bb73]/20 text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
+              {k === 'rect' ? <Square className="h-3.5 w-3.5" /> : <Circle className="h-3.5 w-3.5" />}{k === 'rect' ? 'Prostokąt' : 'Owal'}
+            </button>
+          </VisualizationHint>
+        ))}
+      </div>
+      <p className="text-[11px] text-[#e5e4e2]/50">
+        {kind
+          ? `Przeciągnij po podłodze — ${ROOM_SHAPE_OPS.find((o) => o.op === op)?.label.toLowerCase()} ${ROOM_SHAPE_LABELS[kind]}.`
+          : 'Wybierz prostokąt albo owal i przeciągnij po podłodze. Bez narzędzia przeciąganie obraca widok.'}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Obszary sali (tryb „Sala”): lista z działaniem (Dodaj / Odejmij / Część wspólna), rodzajem, wymiarami, obrotem, położeniem,
+ * wyrównaniem do sali i usunięciem; przyciski dodają obszar bez rysowania.
+ */
+function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, onPlan }: {
   shapes: SceneRoomShape[]; canEdit: boolean;
   onAdd: (op: RoomShapeOp, kind: RoomShapeKind) => void;
   onChange: (id: string, patch: Partial<SceneRoomShape>) => void;
   onRemove: (id: string) => void;
+  onAlign: (id: string, how: RoomShapeAlign) => void;
+  /** Obszary na rzucie obiektu (ściany z rzutu zostają). */
+  onPlan: boolean;
 }) {
-  const choices: { op: RoomShapeOp; kind: RoomShapeKind; hint: string }[] = [
-    { op: 'add', kind: 'rect', hint: 'Dobudówka albo wnęka za ścianą — prostokąt wystający za salę.' },
-    { op: 'add', kind: 'ellipse', hint: 'Półokrągła wnęka (apsyda) albo zaokrąglona dobudówka.' },
-    { op: 'cut', kind: 'rect', hint: 'Ścięty narożnik (sala w kształcie litery L), filar, klatka schodowa.' },
-    { op: 'cut', kind: 'ellipse', hint: 'Okrągły słup, atrium albo zaokrąglony narożnik.' },
-  ];
   const fields: { key: 'length' | 'width' | 'rotation' | 'x' | 'y'; text: string; min: number; max: number; unit?: string }[] = [
     { key: 'length', text: 'Długość', min: ROOM_SHAPE_LIMITS.min, max: ROOM_SHAPE_LIMITS.max },
     { key: 'width', text: 'Szerokość', min: ROOM_SHAPE_LIMITS.min, max: ROOM_SHAPE_LIMITS.max },
@@ -1602,58 +1756,74 @@ function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove }: {
     { key: 'x', text: 'X', min: -1000, max: 1000 },
     { key: 'y', text: 'Y', min: -1000, max: 1000 },
   ];
+  const opLabel = (op: RoomShapeOp) => (op === 'add' ? 'Dodany' : op === 'cut' ? 'Odjęty' : 'Część wspólna:');
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
-      <p className="text-xs font-medium text-[#e5e4e2]/80">Kształty sali</p>
+      <p className="text-xs font-medium text-[#e5e4e2]/80">Obszary sali ({shapes.length})</p>
       <p className="text-[11px] text-[#e5e4e2]/50">
-        Dodaj albo odejmij kształt — sala zostaje, a każdy kształt przesuniesz, zmienisz i usuniesz osobno. Odejmowane wycinają też
-        z dodanych. Na widoku (edycja kształtu): środek kształtu — przesuń (Alt + klik — usuń), biały narożnik — rozmiar.
+        Sala = (sala{onPlan ? ' z rzutu' : ''} + dodane) ∩ części wspólne − odjęte. Obszary mogą na siebie nachodzić; każdy przesuniesz, zmienisz
+        i usuniesz osobno. Na widoku: środek obszaru — przesuń (Alt + klik — usuń), biały narożnik — rozmiar.
+        {onPlan ? ' Na rzucie obiektu ściany z rzutu zostają, dochodzą ściany z krawędzi obszarów.' : ''}
       </p>
       {canEdit && (
-        <div className="grid grid-cols-2 gap-1">
-          {choices.map((choice) => (
-            <VisualizationHint key={`${choice.op}-${choice.kind}`} title={`${choice.op === 'add' ? 'Dodaj' : 'Odejmij'} ${ROOM_SHAPE_LABELS[choice.kind]}`} text={choice.hint}>
-              <button type="button" onClick={() => onAdd(choice.op, choice.kind)}
-                className="flex w-full items-center gap-1 rounded-md border border-[#d3bb73]/20 px-2 py-1 text-xs text-[#d3bb73] hover:bg-[#d3bb73]/10">
-                {choice.op === 'add' ? <Plus className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
-                {choice.op === 'add' ? 'Dodaj' : 'Odejmij'} {ROOM_SHAPE_LABELS[choice.kind]}
+        <div className="grid grid-cols-3 gap-1">
+          {ROOM_SHAPE_OPS.map((o) => (['rect', 'ellipse'] as const).map((kind) => (
+            <VisualizationHint key={`${o.op}-${kind}`} className="w-full" title={`${o.label}: ${ROOM_SHAPE_LABELS[kind]}`} text={`${o.hint} Bez rysowania — obszar od razu na widoku.`}>
+              <button type="button" onClick={() => onAdd(o.op, kind)}
+                className="flex w-full items-center gap-1 rounded-md border border-[#d3bb73]/20 px-1.5 py-1 text-[11px] text-[#d3bb73] hover:bg-[#d3bb73]/10">
+                {o.op === 'add' ? <Plus className="h-3 w-3 shrink-0" /> : o.op === 'cut' ? <Minus className="h-3 w-3 shrink-0" /> : <CircleDashed className="h-3 w-3 shrink-0" />}
+                <span className="truncate">{kind === 'rect' ? 'Prostokąt' : 'Owal'}</span>
               </button>
             </VisualizationHint>
-          ))}
+          )))}
         </div>
       )}
       {shapes.map((shape, index) => (
         <div key={shape.id} className="space-y-1 rounded-md border border-[#d3bb73]/10 p-2">
           <div className="flex items-center gap-2">
-            <span className={`text-xs font-medium ${shape.op === 'add' ? 'text-[#69db7c]' : 'text-[#ff8787]'}`}>
-              {index + 1}. {shape.op === 'add' ? 'Dodany' : 'Odjęty'} {ROOM_SHAPE_LABELS[shape.kind]}
+            <span className="text-xs font-medium" style={{ color: ROOM_SHAPE_COLORS[shape.op] }}>
+              {index + 1}. {opLabel(shape.op)} {ROOM_SHAPE_LABELS[shape.kind]}
             </span>
             {canEdit && (
-              <div className="ml-auto flex items-center gap-1">
-                <div className="flex overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
-                  {(['add', 'cut'] as const).map((op) => (
-                    <button key={op} type="button" onClick={() => onChange(shape.id, { op })}
-                      className={`px-2 py-0.5 ${shape.op === op ? 'bg-[#d3bb73]/20 text-[#e5e4e2]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
-                      {op === 'add' ? 'Dodaj' : 'Odejmij'}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
-                  {(['rect', 'ellipse'] as const).map((kind) => (
-                    <button key={kind} type="button" onClick={() => onChange(shape.id, { kind })}
-                      className={`px-2 py-0.5 ${shape.kind === kind ? 'bg-[#d3bb73]/20 text-[#e5e4e2]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
-                      {ROOM_SHAPE_LABELS[kind]}
-                    </button>
-                  ))}
-                </div>
-                <VisualizationHint title="Usuń kształt" text="Sala bez tego kształtu (Cmd/Ctrl+Z cofa).">
-                  <button type="button" aria-label="Usuń kształt" className="p-1 text-[#ff8787] hover:text-[#e5e4e2]" onClick={() => onRemove(shape.id)}>
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </VisualizationHint>
-              </div>
+              <VisualizationHint title="Usuń obszar" text="Sala bez tego obszaru (Cmd/Ctrl+Z cofa).">
+                <button type="button" aria-label="Usuń obszar" className="ml-auto p-1 text-[#ff8787] hover:text-[#e5e4e2]" onClick={() => onRemove(shape.id)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </VisualizationHint>
             )}
           </div>
+          {canEdit && (
+            <div className="flex flex-wrap items-center gap-1">
+              <div className="flex overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
+                {ROOM_SHAPE_OPS.map((o) => (
+                  <button key={o.op} type="button" onClick={() => onChange(shape.id, { op: o.op })}
+                    className={`px-1.5 py-0.5 ${shape.op === o.op ? 'bg-[#d3bb73]/20 text-[#e5e4e2]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
+                {(['rect', 'ellipse'] as const).map((kind) => (
+                  <button key={kind} type="button" onClick={() => onChange(shape.id, { kind })}
+                    className={`px-1.5 py-0.5 ${shape.kind === kind ? 'bg-[#d3bb73]/20 text-[#e5e4e2]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
+                    {ROOM_SHAPE_LABELS[kind]}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center">
+                {ROOM_SHAPE_ALIGNS.map((a) => {
+                  const Icon = ALIGN_ICONS[a.mode];
+                  return (
+                    <VisualizationHint key={a.mode} title={a.label} text="Krawędź albo środek obszaru do krawędzi albo środka sali (jak na widoku „Z góry”).">
+                      <button type="button" aria-label={a.label} className="p-1 text-[#d3bb73] hover:text-[#e5e4e2]" onClick={() => onAlign(shape.id, a.mode)}>
+                        <Icon className="h-3.5 w-3.5" />
+                      </button>
+                    </VisualizationHint>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-5 gap-1">
             {fields.map((field) => (
               <RoomDimension key={field.key} text={field.text} unit={field.unit} value={shape[field.key]} min={field.min} max={field.max}

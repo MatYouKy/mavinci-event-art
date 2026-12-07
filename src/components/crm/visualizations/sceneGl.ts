@@ -11,6 +11,9 @@ import { sceneItemSolids, triangulatePolygon, type SceneSolid } from '@/lib/CRM/
 import {
   roomBounds, roomFloorTriangles, roomWallSegments, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
+import {
+  composeVenueRegion, regionTriangles, ringsBounds, venueBases, type SceneRoomShape,
+} from '@/lib/CRM/visualizations/visualizationRoomShapes';
 
 export type Vec3 = [number, number, number];
 export type Mat4 = Float32Array;
@@ -200,6 +203,8 @@ export interface VenueInput {
   parts: { name: string; outline: [number, number][] }[];
   chosen: string[];
   room: SceneRoom | null | undefined;
+  /** Obszary sali z trybu „Sala” (sala bez rzutu i rzut obiektu). */
+  shapes: SceneRoomShape[];
   ceiling: number;
 }
 
@@ -314,10 +319,20 @@ export function venueMeshes(v: VenueInput): VenueMeshes {
       const [x0, y0, x1, y1] = bounds;
       chosenPolys.push([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
     }
+    // Obszary na rzucie: podłoga wybranych części z obszarami, ściany z rzutu i z krawędzi obszarów.
+    if (v.shapes.length) {
+      const region = composeVenueRegion(venueBases(v.parts, v.chosen, v.lines?.zakres ?? bounds), v.shapes);
+      roomFloor = regionTriangles(region.rings);
+      walls = [...walls, ...region.shapeWalls];
+      const reach = ringsBounds(region.rings);
+      if (reach && bounds) {
+        bounds = [Math.min(bounds[0], reach[0]), Math.min(bounds[1], reach[1]), Math.max(bounds[2], reach[2]), Math.max(bounds[3], reach[3])];
+      }
+    }
   } else if (v.room) {
-    bounds = roomBounds(v.room);
-    walls = roomWallSegments(v.room);
-    roomFloor = roomFloorTriangles(v.room);
+    bounds = roomBounds(v.room, v.shapes);
+    walls = roomWallSegments(v.room, v.shapes);
+    roomFloor = roomFloorTriangles(v.room, v.shapes);
   }
   const lines: VenueMeshes['lines'] = [];
   if (bounds) {

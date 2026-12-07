@@ -6,7 +6,7 @@ import {
 } from 'react';
 import { CircleDashed, Crosshair, Eye, EyeOff, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
-  LOCKED_HEIGHT_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, normalizeDegrees, roomBounds, roomEdgeMidpoint, roomOutline,
+  LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, normalizeDegrees, roomBounds, roomEdgeMidpoint, roomOutline,
   sceneCeiling, type SceneAxis, type SceneCatalogItem, type SceneItem, type ScenePoint, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
@@ -16,7 +16,10 @@ import {
   TABLE_HEIGHT_M, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
 import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualizationGroups';
-import { roomShapeCorner, roomShapeRing } from '@/lib/CRM/visualizations/visualizationRoomShapes';
+import {
+  ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing, roomSnapTargets, snapRoomPoint, snapRoomShapeMove,
+  type RoomShapeKind, type RoomShapeOp, type Ring, type SceneRoomShape, type SnapTargets,
+} from '@/lib/CRM/visualizations/visualizationRoomShapes';
 import {
   SceneRenderer, fromGl, invert, lookAt, multiply, ortho, perspective, pickItem, project, raySolid, segmentData, toGl, venueMeshes,
   type Mat4, type Vec3,
@@ -64,9 +67,20 @@ interface Props {
   onChange: (items: SceneItem[], commit: boolean) => void;
   /** Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi. */
   walls: number[];
-  /** Edycja kształtu sali bez rzutu (narożniki i łuki, kształty dodawane i odejmowane). */
-  shapeEdit: boolean;
+  /**
+   * Tryb edytora: „Sala” — uchwyty sali bez rzutu (narożniki), obszary (rysowanie, przesuwanie, rozmiar), tylko elementy
+   * sali do zaznaczania, reszta przygaszona; „Aranżacja” — elementy sali zablokowane.
+   */
+  editorMode: 'room' | 'arrange';
   onRoomChange: (room: SceneRoom, commit: boolean) => void;
+  /** Obszary sali i ich zmiana: na żywo, `commit` — koniec przeciągania (sprawdzenie i krok cofania). */
+  shapes: SceneRoomShape[];
+  onShapesChange: (shapes: SceneRoomShape[], commit: boolean) => void;
+  /** Sale bazowe (przyciąganie obszarów do narożników). */
+  baseRings: Ring[];
+  /** Rysowanie obszaru przeciąganiem po podłodze (`null` — bez rysowania) i id nowego obszaru. */
+  drawTool: { kind: RoomShapeKind; op: RoomShapeOp } | null;
+  newShapeId: () => string;
   /** Element z palety upuszczony na podłogę w punkcie rzutu. */
   onDrop: (choice: PaletteChoice, at: ScenePoint) => void;
   /** Oś symetrii (ręczna albo oś sceny) i przejście między stołami [m]. */
@@ -120,9 +134,11 @@ type Drag =
     group: { center: [number, number]; start: number; origins: { id: string; x: number; y: number; rotation: number }[] } | null;
   }
   | { mode: 'vertex'; index: number; moved: boolean }
-  /** Kształt sali: przesuwanie za środek (`offset` — środek minus punkt chwycenia) albo rozmiar za narożnik. */
-  | { mode: 'shape'; index: number; offset: [number, number]; moved: boolean }
-  | { mode: 'shapeSize'; index: number; moved: boolean };
+  /** Obszar sali: przesuwanie za środek (`offset` — środek minus punkt chwycenia) albo rozmiar za narożnik; przyciąganie. */
+  | { mode: 'shape'; index: number; offset: [number, number]; moved: boolean; targets: SnapTargets }
+  | { mode: 'shapeSize'; index: number; moved: boolean; targets: SnapTargets }
+  /** Rysowanie nowego obszaru od punktu `start`. */
+  | { mode: 'draw'; start: [number, number]; kind: RoomShapeKind; op: RoomShapeOp; id: string; moved: boolean; targets: SnapTargets };
 
 const VIEW_KEY = 'mavinci.visualizations.view';
 const FOV = (45 * Math.PI) / 180;
@@ -130,22 +146,19 @@ const FAR = 1000;
 /** Elementy bez wysokości podstawy (jak pola w panelu elementu). */
 const LOCKED_Z = new Set<string>(LOCKED_HEIGHT_KINDS);
 const VERTEX_SIZE = 0.4;
-/** Kolory kształtów sali na widoku: dodawane — zielone, odejmowane — czerwone. */
-const SHAPE_COLORS = { add: '#2f9e44', cut: '#e03131' } as const;
 /**
- * Uchwyty kształtu sali: narożniki (złote) i środki ścian (białe) sali bazowej, środki kształtów (przesuwanie; kolor jak
- * kształt) i ich narożniki (białe — rozmiar), jako bryły do rysowania i trafiania.
+ * Uchwyty trybu „Sala”: narożniki (złote) i środki ścian (białe) sali bez rzutu, środki obszarów (przesuwanie; kolor jak
+ * obszar) i ich narożniki (białe — rozmiar), jako bryły do rysowania i trafiania.
  */
-function shapeHandles(room: SceneRoom): { vertices: SceneSolid[]; edges: SceneSolid[]; centers: SceneSolid[]; corners: SceneSolid[] } {
-  const { outline, arcs } = roomOutline(room);
+function shapeHandles(room: SceneRoom | null, shapes: SceneRoomShape[]): { vertices: SceneSolid[]; edges: SceneSolid[]; centers: SceneSolid[]; corners: SceneSolid[] } {
   const solid = (x: number, y: number, shape: SceneSolid['shape'], size: number, color: string): SceneSolid => ({
     shape, center: [x, y, size / 2], size: [size, size, size], yaw: 0, pitch: 0, color, opacity: 1,
   });
-  const shapes = room.shapes ?? [];
+  const base = room ? roomOutline(room) : { outline: [] as [number, number][], arcs: [] as number[] };
   return {
-    vertices: outline.map(([x, y]) => solid(x, y, 'box', VERTEX_SIZE, '#d3bb73')),
-    edges: outline.map((_, i) => { const [x, y] = roomEdgeMidpoint(outline, arcs, i); return solid(x, y, 'cylinder', 0.3, '#ffffff'); }),
-    centers: shapes.map((s) => solid(s.x, s.y, 'cylinder', 0.5, SHAPE_COLORS[s.op])),
+    vertices: base.outline.map(([x, y]) => solid(x, y, 'box', VERTEX_SIZE, '#d3bb73')),
+    edges: base.outline.map((_, i) => { const [x, y] = roomEdgeMidpoint(base.outline, base.arcs, i); return solid(x, y, 'cylinder', 0.3, '#ffffff'); }),
+    centers: shapes.map((s) => solid(s.x, s.y, 'cylinder', 0.5, ROOM_SHAPE_COLORS[s.op])),
     corners: shapes.map((s) => { const [x, y] = roomShapeCorner(s); return solid(x, y, 'box', 0.3, '#ffffff'); }),
   };
 }
@@ -190,7 +203,8 @@ function cameraMatrices(mode: SceneViewMode, cam: Camera, audience: number, widt
 }
 
 export default function VisualizationCanvas({
-  items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, shapeEdit, onRoomChange, onDrop,
+  items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
+  shapes, onShapesChange, baseRings, drawTool, newShapeId,
   axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
@@ -220,15 +234,21 @@ export default function VisualizationCanvas({
   live.current = items;
   const liveRoom = useRef(room);
   liveRoom.current = room;
-  const editingShape = shapeEdit && !plan && !!room && !readOnly;
+  const liveShapes = useRef(shapes);
+  liveShapes.current = shapes;
+  /** Tryb „Sala”: zaznaczanie tylko elementów sali, reszta przygaszona; edycja (uchwyty, rysowanie) — z prawem zmian. */
+  const inRoom = editorMode === 'room';
+  const editingRoom = inRoom && !readOnly;
+  /** Element do zaznaczania w bieżącym trybie (sala: słupy, okna, drzwi; aranżacja: reszta). */
+  const hittable = useCallback((item: SceneItem) => ROOM_KINDS.includes(item.kind) === inRoom, [inRoom]);
 
   const entryOf = useCallback((item: SceneItem) => (item.equipmentId ? catalog[item.equipmentId]?.catalog ?? null : null), [catalog]);
   const stage = items.find((item) => item.kind === 'stage');
   const audience = stage?.rotation ?? 0;
   const ceiling = sceneCeiling(plan?.parts ?? null, parts, plan ? null : room);
   const venue = useMemo(() => venueMeshes({
-    lines, parts: (plan?.parts ?? []).map((p) => ({ name: p.name, outline: p.outline })), chosen: parts, room: plan ? null : room, ceiling,
-  }), [lines, plan, parts, room, ceiling]);
+    lines, parts: (plan?.parts ?? []).map((p) => ({ name: p.name, outline: p.outline })), chosen: parts, room: plan ? null : room, shapes, ceiling,
+  }), [lines, plan, parts, room, shapes, ceiling]);
 
   const placedPower = useMemo(() => (layers.power ? power.filter((p) => p.at) : []), [power, layers.power]);
   const state = useRef({ mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower });
@@ -348,10 +368,16 @@ export default function VisualizationCanvas({
     requestDraw();
   }, [venue, requestDraw]);
 
-  const handles = useMemo(() => (editingShape && room ? shapeHandles(room) : null), [editingShape, room]);
+  const handles = useMemo(() => (editingRoom ? shapeHandles(plan ? null : room, shapes) : null), [editingRoom, plan, room, shapes]);
 
   useEffect(() => {
-    const solids = items.flatMap((item) => sceneItemSolids(item, entryOf(item), ceiling).map((solid) => ({ solid, selected: !editingShape && selectedSet.has(item.id) })));
+    // W trybie „Sala” elementy aranżacji przygaszone (nie do zaznaczania).
+    const solids = items.flatMap((item) => {
+      const dim = inRoom && !ROOM_KINDS.includes(item.kind);
+      return sceneItemSolids(item, entryOf(item), ceiling).map((solid) => ({
+        solid: dim ? { ...solid, opacity: solid.opacity * 0.3 } : solid, selected: selectedSet.has(item.id),
+      }));
+    });
     if (handles) solids.push(...[...handles.vertices, ...handles.edges, ...handles.centers, ...handles.corners].map((solid) => ({ solid, selected: false })));
     // Źródła prądu: słupki (230 V — niebieskie, 400 V — czerwone), nie do zaznaczania.
     for (const point of placedPower) {
@@ -362,7 +388,7 @@ export default function VisualizationCanvas({
     }
     renderer.current?.setSolids(solids);
     requestDraw();
-  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, editingShape, placedPower]);
+  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, inRoom, placedPower]);
 
   useEffect(() => {
     if (renderer.current) renderer.current.showWalls = walls;
@@ -419,18 +445,18 @@ export default function VisualizationCanvas({
       groups.push({ color: '#e8590c', alpha: 0.45, data: segmentData(edges) });
       groups.push({ color: '#c92a2a', alpha: 0.9, data: segmentData(marks) });
     }
-    // Edycja kształtu sali: obrysy kształtów dodawanych (zielone) i odejmowanych (czerwone).
-    if (editingShape && room?.shapes?.length) {
-      for (const op of ['add', 'cut'] as const) {
+    // Tryb „Sala”: obrysy obszarów dodanych (zielone), odjętych (czerwone) i części wspólnych (niebieskie).
+    if (inRoom && shapes.length) {
+      for (const op of ['add', 'cut', 'intersect'] as const) {
         const flat: number[] = [];
-        for (const shape of room.shapes.filter((s) => s.op === op)) {
+        for (const shape of shapes.filter((s) => s.op === op)) {
           const ring = roomShapeRing(shape);
           ring.forEach(([x, y], k) => {
             const [nx, ny] = ring[(k + 1) % ring.length];
             flat.push(x, y, 0.02, nx, ny, 0.02);
           });
         }
-        if (flat.length) groups.push({ color: SHAPE_COLORS[op], alpha: 0.95, data: segmentData(flat) });
+        if (flat.length) groups.push({ color: ROOM_SHAPE_COLORS[op], alpha: 0.95, data: segmentData(flat) });
       }
     }
     if (layers.power && powerLinks.length) {
@@ -441,14 +467,14 @@ export default function VisualizationCanvas({
     setConflicts(found);
     renderer.current?.setOverlay(groups);
     requestDraw();
-  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId, editingShape, room]);
+  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId, inRoom, shapes]);
 
   // MARK: Widok
 
   const bounds = useCallback((): [number, number, number, number] => {
     const s = state.current;
     if (s.venue.bounds) return s.venue.bounds;
-    if (!s.plan && room) return roomBounds(room);
+    if (!s.plan && room) return roomBounds(room, liveShapes.current);
     if (!s.items.length) return [-10, -10, 10, 10];
     const xs = s.items.map((i) => i.x);
     const ys = s.items.map((i) => i.y);
@@ -486,10 +512,10 @@ export default function VisualizationCanvas({
     if (failed || size.w <= 200 || fitted.current === boundsKey) return;
     const first = fitted.current === null;
     fitted.current = boundsKey;
-    // Przy edycji kształtu sali kadr zostaje — przeciągany narożnik nie „ucieka” spod kursora.
-    if (editingShape && !first) return;
+    // W trybie „Sala” kadr zostaje — przeciągany narożnik albo rysowany obszar nie „ucieka” spod kursora.
+    if (inRoom && !first) return;
     fit();
-  }, [fit, failed, size.w, boundsKey, editingShape]);
+  }, [fit, failed, size.w, boundsKey, inRoom]);
 
   useEffect(() => {
     viewRef.current = { center: () => ({ x: camera.current.target[0], y: camera.current.target[1] }), fit: () => fit() };
@@ -533,38 +559,43 @@ export default function VisualizationCanvas({
     return [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
   };
 
+  /** Cele przyciągania obszarów: narożniki sal bazowych, ściany z rzutu, krawędzie i środki innych obszarów. */
+  const snapTargets = (except: string | null) => roomSnapTargets(baseRings, plan ? lines?.linie.sciany ?? [] : [], liveShapes.current, except);
+
   /**
-   * Edycja kształtu: środek kształtu sali (przeciąganie, Alt — usuń kształt), narożnik kształtu (rozmiar), narożnik sali
+   * Tryb „Sala”: narożnik obszaru (rozmiar), środek obszaru (przeciąganie, Alt — usuń obszar), narożnik sali bez rzutu
    * (przeciąganie, Alt — usuń) albo środek ściany (nowy narożnik).
    */
   const shapeDown = (event: ReactPointerEvent<HTMLCanvasElement>): boolean => {
-    const current = liveRoom.current;
-    if (!handles || !current || event.button !== 0) return false;
+    if (!handles || event.button !== 0) return false;
     const r = ray(event.clientX, event.clientY);
     if (!r) return false;
     const nearest = (list: SceneSolid[]) => list.reduce<{ index: number; t: number } | null>((best, solid, index) => {
       const t = raySolid(r.origin, r.dir, solid);
       return t !== null && (!best || t < best.t) ? { index, t } : best;
     }, null);
-    const shapes = current.shapes ?? [];
+    const list = liveShapes.current;
     const corner = nearest(handles.corners);
-    if (corner && shapes[corner.index]) {
-      drag.current = { mode: 'shapeSize', index: corner.index, moved: false };
+    if (corner && list[corner.index]) {
+      drag.current = { mode: 'shapeSize', index: corner.index, moved: false, targets: snapTargets(list[corner.index].id) };
       return true;
     }
     const center = nearest(handles.centers);
-    if (center && shapes[center.index]) {
+    if (center && list[center.index]) {
       if (event.altKey) {
-        const rest = shapes.filter((_, i) => i !== center.index);
-        onRoomChange({ ...current, shapes: rest.length ? rest : null }, true);
+        onShapesChange(list.filter((_, i) => i !== center.index), true);
         drag.current = null;
         return true;
       }
       const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
-      const shape = shapes[center.index];
-      drag.current = { mode: 'shape', index: center.index, offset: p ? [shape.x - p[0], shape.y - p[1]] : [0, 0], moved: false };
+      const shape = list[center.index];
+      drag.current = {
+        mode: 'shape', index: center.index, offset: p ? [shape.x - p[0], shape.y - p[1]] : [0, 0], moved: false, targets: snapTargets(shape.id),
+      };
       return true;
     }
+    const current = liveRoom.current;
+    if (plan || !current) return false;
     const { outline, arcs } = roomOutline(current);
     const vertex = nearest(handles.vertices);
     if (vertex) {
@@ -600,16 +631,21 @@ export default function VisualizationCanvas({
       drag.current = null;
       return;
     }
-    if (editingShape) {
+    if (editingRoom) {
       if (shapeDown(event)) return;
-      const s0 = state.current;
-      drag.current = {
-        mode: s0.mode !== 'perspective' || event.button !== 0 || event.shiftKey ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: true, button: event.button,
-      };
-      return;
+      // Rysowanie obszaru: przeciągnięcie po podłodze od punktu (z przyciąganiem do ścian, narożników i obszarów).
+      if (drawTool && event.button === 0) {
+        const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
+        if (p) {
+          const targets = snapTargets(null);
+          const start = snapRoomPoint(p[0], p[1], targets, 0.05);
+          drag.current = { mode: 'draw', start: [start.x, start.y], kind: drawTool.kind, op: drawTool.op, id: newShapeId(), moved: false, targets };
+          return;
+        }
+      }
     }
     const r = ray(event.clientX, event.clientY);
-    const hit = r && event.button === 0 ? pickItem(r.origin, r.dir, live.current, entryOf, ceiling) : null;
+    const hit = r && event.button === 0 ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
     const s = state.current;
     if (hit) {
       const chosen = s.selectedSet;
@@ -638,7 +674,7 @@ export default function VisualizationCanvas({
       }
       // Pierwsze kliknięcie tylko zaznacza — przesuwa się dopiero zaznaczony element (bez przypadkowych przesunięć).
       if (!chosen.has(hit.id) || readOnly) {
-        onSelect(clickSelection(live.current, hit.id));
+        onSelect(inRoom ? [hit.id] : clickSelection(live.current, hit.id));
         drag.current = null;
         return;
       }
@@ -673,9 +709,9 @@ export default function VisualizationCanvas({
 
   /** Dwuklik: sam element (także w grupie). */
   const onDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
-    if (picking || editingShape) return;
+    if (picking || (editingRoom && drawTool)) return;
     const r = ray(event.clientX, event.clientY);
-    const hit = r ? pickItem(r.origin, r.dir, live.current, entryOf, ceiling) : null;
+    const hit = r ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
     if (hit) onSelect([hit.id]);
   };
 
@@ -747,25 +783,40 @@ export default function VisualizationCanvas({
       return;
     }
     if (d.mode === 'shape' || d.mode === 'shapeSize') {
-      const current = liveRoom.current;
+      const list = liveShapes.current;
       const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
-      const shape = current?.shapes?.[d.index];
-      if (!current?.shapes || !shape || !p) return;
-      const step = event.altKey ? 0.001 : 0.05;
+      const shape = list[d.index];
+      if (!shape || !p) return;
+      // Alt — bez przyciągania, co 1 mm; inaczej przyciąganie do ścian, narożników i obszarów, poza nimi co 5 cm.
+      const free = event.altKey;
       let next = shape;
       if (d.mode === 'shape') {
-        next = { ...shape, x: snap(p[0] + d.offset[0], step), y: snap(p[1] + d.offset[1], step) };
+        const x = p[0] + d.offset[0];
+        const y = p[1] + d.offset[1];
+        next = free ? { ...shape, x: snap(x, 0.001), y: snap(y, 0.001) } : { ...shape, ...snapRoomShapeMove(shape, x, y, d.targets, 0.05) };
       } else {
-        // Narożnik w układzie kształtu (bez obrotu): rozmiar symetrycznie wokół środka.
+        // Narożnik w układzie obszaru (bez obrotu): rozmiar symetrycznie wokół środka.
+        const corner = free ? { x: p[0], y: p[1] } : snapRoomPoint(p[0], p[1], d.targets, 0.05);
         const t = (shape.rotation * Math.PI) / 180;
-        const dx = p[0] - shape.x;
-        const dy = p[1] - shape.y;
+        const dx = corner.x - shape.x;
+        const dy = corner.y - shape.y;
         const lx = dx * Math.cos(t) + dy * Math.sin(t);
         const ly = -dx * Math.sin(t) + dy * Math.cos(t);
+        const step = free ? 0.001 : 0.01;
         next = { ...shape, length: Math.max(0.1, snap(2 * Math.abs(lx), step)), width: Math.max(0.1, snap(2 * Math.abs(ly), step)) };
       }
       d.moved = true;
-      onRoomChange({ ...current, shapes: current.shapes.map((s, i) => (i === d.index ? next : s)) }, false);
+      onShapesChange(list.map((s, i) => (i === d.index ? next : s)), false);
+      return;
+    }
+    if (d.mode === 'draw') {
+      const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
+      if (!p) return;
+      const end = snapRoomPoint(p[0], p[1], d.targets, 0.05);
+      const shape = roomShapeFromDrag(d.start, [end.x, end.y], d.kind, d.op, d.id, event.shiftKey, event.altKey);
+      const rest = liveShapes.current.filter((s) => s.id !== d.id);
+      d.moved = true;
+      onShapesChange(shape ? [...rest, shape] : rest, false);
       return;
     }
     if (d.mode === 'move') {
@@ -861,7 +912,7 @@ export default function VisualizationCanvas({
       if (d.button === 2) {
         // Prawy przycisk bez przeciągania — menu (element pod kursorem).
         const r = ray(event.clientX, event.clientY);
-        const hit = r && !editingShape ? pickItem(r.origin, r.dir, live.current, entryOf, ceiling) : null;
+        const hit = r ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
         onMenu({ x: event.clientX, y: event.clientY }, hit?.id ?? null);
         return;
       }
@@ -872,8 +923,12 @@ export default function VisualizationCanvas({
       if (d.toggle && !cancelled) toggleUnit(d.id);
       return;
     }
-    if (d.mode === 'vertex' || d.mode === 'shape' || d.mode === 'shapeSize') {
+    if (d.mode === 'vertex') {
       if (d.moved && liveRoom.current) onRoomChange(liveRoom.current, true);
+      return;
+    }
+    if (d.mode === 'shape' || d.mode === 'shapeSize' || d.mode === 'draw') {
+      if (d.moved) onShapesChange(liveShapes.current, true);
       return;
     }
     if (d.moved) onChange(live.current, true);
@@ -932,8 +987,10 @@ export default function VisualizationCanvas({
 
   const hint = lockedReason ? lockedReason : picking && pickHint
     ? pickHint
-    : editingShape
-    ? 'Kształt sali: przeciągnij narożnik (złoty) · kliknij punkt na środku ściany — nowy narożnik · Alt + kliknięcie — usuń narożnik. Łuki ścian — w panelu „Sala”.'
+    : editingRoom && drawTool
+    ? 'Rysowanie obszaru: przeciągnij po podłodze (Shift — kwadrat / koło, Alt — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania.'
+    : editingRoom
+    ? `Sala: środek obszaru — przesuń (Alt — bez przyciągania, Alt + klik — usuń), biały narożnik — rozmiar${plan ? '' : ' · złoty narożnik sali — przeciągnij, środek ściany — nowy narożnik'} · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie.`
     : mode === 'perspective'
     ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, Shift / prawy — przesuń.'
     : mode === 'top'

@@ -45,8 +45,6 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
     static let modeKey = "visualizations.viewMode"
     @Published private(set) var mode: SceneViewMode
     @Published var walls = true
-    /// Edycja kształtu sali bez rzutu (narożniki na widoku).
-    @Published var shapeEdit = false
     /// Warstwy pomocnicze (zapamiętane): oś symetrii, pierścienie przejść, pokrycie głośników.
     @Published var showAxis: Bool { didSet { UserDefaults.standard.set(showAxis, forKey: "visualizations.layer.axis") } }
     @Published var showRings: Bool { didSet { UserDefaults.standard.set(showRings, forKey: "visualizations.layer.rings") } }
@@ -88,10 +86,7 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
 
     func fit() { coordinator?.fit(mode) }
 
-    var hint: String {
-        shapeEdit ? "Kształt sali: przeciągnij narożnik (złoty) · kliknij biały punkt na ścianie — nowy narożnik · ⌥ + klik — usuń narożnik. Łuki — w panelu „Sala”."
-            : mode.hint
-    }
+    var hint: String { mode.hint }
 }
 
 @MainActor final class VisualizationReadout: ObservableObject {
@@ -213,7 +208,13 @@ extension VisualizationCanvasView {
             return "Kliknij na podłodze miejsce nowego " + what + " (zapis w karcie sali lokalizacji). Esc — anuluj."
         case nil: break
         }
-        return controller.hint
+        guard store.editorMode == .room, store.canEdit else { return controller.hint }
+        if let kind = store.drawKind {
+            let what = "\(store.drawOp.label.lowercased()), \(SceneRoomShape.kindLabel(kind))"
+            return "Rysowanie obszaru (\(what)): przeciągnij po podłodze (⇧ — kwadrat / koło, ⌥ — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania."
+        }
+        let base = store.payload?.plan == nil ? " · złoty narożnik sali — przeciągnij, biały punkt na ścianie — nowy narożnik" : ""
+        return "Sala: środek obszaru — przesuń (⌥ — bez przyciągania, ⌥ + klik — usuń), biały narożnik — rozmiar\(base) · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie."
     }
 }
 
@@ -314,14 +315,18 @@ final class VisualizationSCNView: SCNView {
         case rotate(RotateDrag, moved: Bool)
         case vertex(index: Int, moved: Bool)
         /// Kształt sali: przesuwanie za środek (`offset` — środek minus punkt chwycenia) albo rozmiar za narożnik.
-        case shape(index: Int, offset: CGPoint, moved: Bool)
-        case shapeSize(index: Int, moved: Bool)
+        case shape(index: Int, offset: CGPoint, moved: Bool, targets: SceneRoomShapes.SnapTargets)
+        case shapeSize(index: Int, moved: Bool, targets: SceneRoomShapes.SnapTargets)
+        /// Rysowanie nowego obszaru od punktu `start` (tryb „Sala”).
+        case draw(start: CGPoint, kind: SceneRoomShape.Kind, op: SceneRoomShape.Op, id: String, moved: Bool, targets: SceneRoomShapes.SnapTargets)
     }
 
     private struct ItemKey: Equatable {
         let item: SceneItem
         let size: SceneSize?
         let selected: Bool
+        /// Tryb „Sala”: elementy aranżacji przygaszone.
+        let dimmed: Bool
         let number: Int?
         let ceiling: Double
     }
@@ -344,6 +349,7 @@ final class VisualizationSCNView: SCNView {
         let chosen: [String]
         let room: SceneRoom?
         let ceiling: Double
+        let shapes: [SceneRoomShape]
     }
 
     private let store: VisualizationsStore
@@ -355,7 +361,11 @@ final class VisualizationSCNView: SCNView {
     private let venueRoot = SCNNode()
     private let wallsRoot = SCNNode()
     private let handlesRoot = SCNNode()
-    private var handlesRoom: SceneRoom?
+    private var handlesKey: HandlesKey?
+    private struct HandlesKey: Equatable {
+        let room: SceneRoom?
+        let shapes: [SceneRoomShape]
+    }
     /// Warstwy pomocnicze (oś, przejścia, pokrycie) — przebudowywane, gdy zmieni się ich klucz.
     private let overlayRoot = SCNNode()
     private var overlayKey: OverlayKey?
@@ -372,9 +382,6 @@ final class VisualizationSCNView: SCNView {
     private static let far = 1000.0
     private static let gold = NSColor(red: 0.83, green: 0.73, blue: 0.45, alpha: 1)
     private static let ink = NSColor(red: 0.12, green: 0.14, blue: 0.19, alpha: 1)
-    /// Kształty sali: dodawane (zielone) i odejmowane (czerwone), jak w CRM.
-    private static let shapeAdd = NSColor(red: 0.18, green: 0.62, blue: 0.27, alpha: 1)
-    private static let shapeCut = NSColor(red: 0.88, green: 0.19, blue: 0.19, alpha: 1)
 
     init(store: VisualizationsStore, controller: VisualizationSceneController) {
         self.store = store
@@ -435,7 +442,7 @@ final class VisualizationSCNView: SCNView {
         let chosen = store.payload?.visualization.parts ?? []
         let room = plan == nil ? store.room : nil
         let key = VenueKey(lines: store.lines, parts: plan?.parts ?? [], chosen: chosen, room: room,
-                           ceiling: SceneGeometry.ceiling(plan, chosen: chosen, room: room))
+                           ceiling: SceneGeometry.ceiling(plan, chosen: chosen, room: room), shapes: store.shapes)
         if key != venueKey {
             venueKey = key
             buildVenue(key)
@@ -448,8 +455,8 @@ final class VisualizationSCNView: SCNView {
         if fittedKey != boundsKey, store.payload != nil, let size = view?.bounds.size, size.width > 200 {
             let first = fittedKey == nil
             fittedKey = boundsKey
-            // Przy edycji kształtu sali kadr zostaje — przeciągany narożnik nie „ucieka” spod kursora.
-            if shapeRoom != nil && !first { applyCamera() } else { fit(controller.mode) }
+            // W trybie „Sala” kadr zostaje — przeciągany narożnik albo rysowany obszar nie „ucieka” spod kursora.
+            if store.editorMode == .room && !first { applyCamera() } else { fit(controller.mode) }
         } else {
             applyCamera()
         }
@@ -464,7 +471,8 @@ final class VisualizationSCNView: SCNView {
             seen.insert(item.id)
             var tableNumber: Int?
             if item.kind == .table_round || item.kind == .table_rect { number += 1; tableNumber = number }
-            let key = ItemKey(item: item, size: entry(item)?.size, selected: store.selection.contains(item.id) && !controller.shapeEdit, number: tableNumber,
+            let key = ItemKey(item: item, size: entry(item)?.size, selected: store.selection.contains(item.id),
+                              dimmed: store.editorMode == .room && !item.kind.roomElement, number: tableNumber,
                               ceiling: item.kind == .column ? store.ceiling : 0)
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
@@ -505,12 +513,13 @@ final class VisualizationSCNView: SCNView {
                 geometry = SCNCylinder(radius: CGFloat(solid.forward / 2), height: CGFloat(solid.height))
             }
             let color = key.selected ? (solid.color.blended(withFraction: 0.55, of: Self.gold) ?? Self.gold) : solid.color
-            geometry.materials = [material(color, opacity: solid.opacity)]
+            let opacity = key.dimmed ? solid.opacity * 0.3 : solid.opacity
+            geometry.materials = [material(color, opacity: opacity)]
             let node = SCNNode(geometry: geometry)
             node.position = Self.scn(solid.x, solid.y, solid.z)
             node.eulerAngles = SCNVector3(x: 0, y: CGFloat(solid.yaw * .pi / 180), z: CGFloat(-solid.pitch * .pi / 180))
             node.categoryBitMask = Self.itemMask
-            if solid.opacity < 1 { node.renderingOrder = 5 }
+            if opacity < 1 { node.renderingOrder = 5 }
             root.addChildNode(node)
         }
         if let number = key.number {
@@ -654,16 +663,19 @@ final class VisualizationSCNView: SCNView {
         }
     }
 
-    // MARK: Uchwyty kształtu sali
+    // MARK: Uchwyty trybu „Sala”
 
-    private var shapeRoom: SceneRoom? { controller.shapeEdit && store.payload?.plan == nil && store.canEdit ? store.room : nil }
+    /// Tryb „Sala” z prawem zmian: uchwyty, rysowanie obszarów.
+    private var editingRoom: Bool { store.editorMode == .room && store.canEdit }
+    /// Sala bez rzutu z narożnikami do przeciągania (tylko w trybie „Sala”).
+    private var shapeRoom: SceneRoom? { editingRoom && store.payload?.plan == nil ? store.room : nil }
 
     private func syncHandles() {
-        let room = shapeRoom
-        guard room != handlesRoom else { return }
-        handlesRoom = room
+        let key: HandlesKey? = editingRoom ? HandlesKey(room: shapeRoom, shapes: store.shapes) : nil
+        guard key != handlesKey else { return }
+        handlesKey = key
         handlesRoot.childNodes.forEach { $0.removeFromParentNode() }
-        guard let room else { return }
+        guard key != nil else { return }
         // Uchwyty widać także przez ściany (bez testu głębi, rysowane na końcu).
         func onTop(_ color: NSColor) -> SCNMaterial {
             let m = SCNMaterial()
@@ -672,8 +684,9 @@ final class VisualizationSCNView: SCNView {
             m.readsFromDepthBuffer = false
             return m
         }
-        let (pts, _) = room.editable
+        let pts = shapeRoom?.editable.outline ?? []
         for (i, p) in pts.enumerated() {
+            guard let room = shapeRoom else { break }
             let box = SCNBox(width: 0.4, height: 0.4, length: 0.4, chamferRadius: 0.04)
             box.materials = [onTop(Self.gold)]
             let node = SCNNode(geometry: box)
@@ -692,9 +705,10 @@ final class VisualizationSCNView: SCNView {
             edge.renderingOrder = 19
             handlesRoot.addChildNode(edge)
         }
-        // Kształty sali: obrysy (dodawane — zielone, odejmowane — czerwone), środek do przesuwania, biały narożnik — rozmiar.
-        for (i, shape) in (room.shapes ?? []).enumerated() {
-            let color: NSColor = shape.op == .add ? Self.shapeAdd : Self.shapeCut
+        // Obszary sali: obrysy (dodane — zielone, odjęte — czerwone, części wspólne — niebieskie), środek do przesuwania,
+        // biały narożnik — rozmiar.
+        for (i, shape) in store.shapes.enumerated() {
+            let color = shape.op.color
             let ring = shape.ring
             var flat: [Double] = []
             for k in ring.indices {
@@ -831,9 +845,18 @@ final class VisualizationSCNView: SCNView {
                 let x0 = Double(b.minX), x1 = Double(b.maxX), y0 = Double(b.minY), y1 = Double(b.maxY)
                 floors.append(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true))
             }
+            // Obszary na rzucie: podłoga wybranych części z obszarami, ściany z rzutu i z krawędzi obszarów.
+            if !key.shapes.isEmpty {
+                let bases = SceneRoomShapes.venueBases(parts: key.parts, chosen: key.chosen, zakres: key.lines?.zakres)
+                let region = SceneRoomRegion.compose(bases: bases, shapes: key.shapes)
+                floors = floors.filter { !$0.chosen }
+                if let node = floorNode(rings: region.rings, color: .white) { venueRoot.addChildNode(node) }
+                walls += region.shapeWalls
+                if let reach = SceneRoomShapes.bounds(region.rings) { bounds = bounds.map { $0.union(reach) } ?? reach }
+            }
         } else if let room = key.room {
-            // Sala z wymiarów albo z własnym kształtem (narożniki, łuki) i kształtami dodawanymi i odejmowanymi.
-            let region = room.region
+            // Sala z wymiarów albo z własnym kształtem (narożniki, łuki) i obszarami z trybu „Sala”.
+            let region = room.region(key.shapes)
             bounds = SceneRoomRegion.bounds(region.walls) ?? room.baseBounds
             walls = region.walls
             if let node = floorNode(rings: region.rings, color: .white) { venueRoot.addChildNode(node) }
@@ -980,21 +1003,31 @@ final class VisualizationSCNView: SCNView {
         return CGPoint(x: snap(at.x), y: snap(at.y))
     }
 
+    /// Element pod kursorem — tylko z bieżącego trybu (sala: słupy, okna, drzwi; aranżacja: reszta), najbliższy.
     private func hitItem(_ p: CGPoint) -> (id: String, point: SIMD3<Double>)? {
         guard let view else { return nil }
         let results = view.hitTest(p, options: [
-            .categoryBitMask: Self.itemMask, .searchMode: SCNHitTestSearchMode.closest.rawValue, .ignoreHiddenNodes: true,
+            .categoryBitMask: Self.itemMask, .searchMode: SCNHitTestSearchMode.all.rawValue, .ignoreHiddenNodes: true, .sortResults: true,
         ])
+        let allowed = Set(store.items.filter { store.allowed($0) }.map(\.id))
         for result in results {
             var node: SCNNode? = result.node
             while let current = node {
                 if let name = current.name, name.hasPrefix("item:") {
-                    return (String(name.dropFirst(5)), Self.plan(result.worldCoordinates))
+                    let id = String(name.dropFirst(5))
+                    if allowed.contains(id) { return (id, Self.plan(result.worldCoordinates)) }
+                    break
                 }
                 node = current.parent
             }
         }
         return nil
+    }
+
+    /// Cele przyciągania obszarów: narożniki sal bazowych, ściany z rzutu, krawędzie i środki innych obszarów.
+    private func snapTargets(except: String?) -> SceneRoomShapes.SnapTargets {
+        let planWalls = store.payload?.plan != nil ? (store.lines?.linie.sciany ?? []) : []
+        return SceneRoomShapes.snapTargets(bases: store.baseRings, walls: planWalls, shapes: store.shapes, except: except)
     }
 
     // MARK: Mysz i gładzik
@@ -1008,33 +1041,31 @@ final class VisualizationSCNView: SCNView {
             drag = nil
             return
         }
-        if let room = shapeRoom {
-            // Edycja kształtu: kształt sali (środek — przesuwanie, Option — usuń; narożnik — rozmiar), narożnik sali
-            // (przeciąganie, Option — usuń) albo środek ściany (nowy narożnik); reszta — widok.
-            if !secondary, let handle = hitHandle(p), handle.kind == "shape" || handle.kind == "size" {
-                let shapes = room.shapes ?? []
-                guard handle.index < shapes.count else { return }
+        if editingRoom && !secondary {
+            // Tryb „Sala”: obszar (narożnik — rozmiar, środek — przesuwanie, ⌥ — usuń), narożnik sali bez rzutu (przeciąganie,
+            // ⌥ — usuń), środek ściany (nowy narożnik), rysowanie obszaru; reszta — elementy sali i widok.
+            if let handle = hitHandle(p), handle.kind == "shape" || handle.kind == "size" {
+                let list = store.shapes
+                guard handle.index < list.count else { return }
+                let shape = list[handle.index]
+                let targets = snapTargets(except: shape.id)
                 if handle.kind == "size" {
-                    drag = .shapeSize(index: handle.index, moved: false)
+                    drag = .shapeSize(index: handle.index, moved: false, targets: targets)
                     return
                 }
                 if event.modifierFlags.contains(.option) {
-                    var next = room
-                    let rest = shapes.enumerated().filter { $0.offset != handle.index }.map { $0.element }
-                    next.shapes = rest.isEmpty ? nil : rest
-                    store.setRoomShape(next, commit: true)
+                    store.removeRoomShape(shape.id)
                     drag = nil
                     return
                 }
-                let shape = shapes[handle.index]
                 var offset = CGPoint.zero
                 if let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) {
                     offset = CGPoint(x: shape.x - at.x, y: shape.y - at.y)
                 }
-                drag = .shape(index: handle.index, offset: offset, moved: false)
+                drag = .shape(index: handle.index, offset: offset, moved: false, targets: targets)
                 return
             }
-            if !secondary, let handle = hitHandle(p) {
+            if let room = shapeRoom, let handle = hitHandle(p), handle.kind == "vertex" || handle.kind == "edge" {
                 var (pts, arcs) = room.editable
                 if handle.kind == "vertex" {
                     if event.modifierFlags.contains(.option) {
@@ -1048,7 +1079,7 @@ final class VisualizationSCNView: SCNView {
                     }
                     return
                 }
-                guard pts.count < SceneRoom.maxVertices else { return }
+                guard pts.count < SceneRoom.maxVertices, handle.index < pts.count else { return }
                 let a = pts[handle.index], b = pts[(handle.index + 1) % pts.count]
                 let mid = CGPoint(x: (((a.x + b.x) / 2 / 0.05).rounded() * 50).rounded() / 1000, y: (((a.y + b.y) / 2 / 0.05).rounded() * 50).rounded() / 1000)
                 pts.insert(mid, at: handle.index + 1)
@@ -1058,9 +1089,12 @@ final class VisualizationSCNView: SCNView {
                 drag = .vertex(index: handle.index + 1, moved: true)
                 return
             }
-            drag = .camera(orbit: controller.mode == .perspective && !secondary && !event.modifierFlags.contains(.shift), last: p, moved: true,
-                           secondary: secondary)
-            return
+            if let kind = store.drawKind, let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) {
+                let targets = snapTargets(except: nil)
+                let start = SceneRoomShapes.snap(CGPoint(x: at.x, y: at.y), targets, step: 0.05)
+                drag = .draw(start: start, kind: kind, op: store.drawOp, id: store.newShapeID(), moved: false, targets: targets)
+                return
+            }
         }
         if !secondary, let hit = hitItem(p), let item = store.items.first(where: { $0.id == hit.id }) {
             itemDown(event, item: item, hit: hit.point, at: p)
@@ -1187,34 +1221,48 @@ final class VisualizationSCNView: SCNView {
             pts[index] = CGPoint(x: ((at.x / step).rounded() * step * 1000).rounded() / 1000, y: ((at.y / step).rounded() * step * 1000).rounded() / 1000)
             store.setRoomShape(room.with(outline: pts, arcs: editable.arcs), commit: false)
             drag = .vertex(index: index, moved: true)
-        case .shape(let index, let offset, _):
-            guard let room = store.room, var shapes = room.shapes, index < shapes.count,
-                  let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
-            let step = event.modifierFlags.contains(.option) ? 0.001 : 0.05
-            func snap(_ v: Double) -> Double { ((v / step).rounded() * step * 1000).rounded() / 1000 }
-            shapes[index].x = snap(at.x + Double(offset.x))
-            shapes[index].y = snap(at.y + Double(offset.y))
-            var next = room
-            next.shapes = shapes
-            store.setRoomShape(next, commit: false)
-            drag = .shape(index: index, offset: offset, moved: true)
-        case .shapeSize(let index, _):
-            guard let room = store.room, var shapes = room.shapes, index < shapes.count,
-                  let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
-            let step = event.modifierFlags.contains(.option) ? 0.001 : 0.05
-            func snap(_ v: Double) -> Double { ((v / step).rounded() * step * 1000).rounded() / 1000 }
-            // Narożnik w układzie kształtu (bez obrotu): rozmiar symetrycznie wokół środka.
+        case .shape(let index, let offset, _, let targets):
+            var shapes = store.shapes
+            guard index < shapes.count, let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
+            // ⌥ — bez przyciągania, co 1 mm; inaczej przyciąganie do ścian, narożników i obszarów, poza nimi co 5 cm.
+            let x = at.x + Double(offset.x), y = at.y + Double(offset.y)
+            if event.modifierFlags.contains(.option) {
+                shapes[index].x = (x * 1000).rounded() / 1000
+                shapes[index].y = (y * 1000).rounded() / 1000
+            } else {
+                let snapped = SceneRoomShapes.snapMove(shapes[index], x: x, y: y, targets, step: 0.05)
+                shapes[index].x = Double(snapped.x)
+                shapes[index].y = Double(snapped.y)
+            }
+            store.setShapes(shapes, commit: false)
+            drag = .shape(index: index, offset: offset, moved: true, targets: targets)
+        case .shapeSize(let index, _, let targets):
+            var shapes = store.shapes
+            guard index < shapes.count, let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
+            let free = event.modifierFlags.contains(.option)
+            let raw = CGPoint(x: at.x, y: at.y)
+            let corner = free ? raw : SceneRoomShapes.snap(raw, targets, step: 0.05)
+            let step = free ? 0.001 : 0.01
+            func size(_ v: Double) -> Double { max(0.1, ((v / step).rounded() * step * 1000).rounded() / 1000) }
+            // Narożnik w układzie obszaru (bez obrotu): rozmiar symetrycznie wokół środka.
             let shape = shapes[index]
             let t = shape.rotation * .pi / 180
-            let dx = at.x - shape.x, dy = at.y - shape.y
+            let dx = Double(corner.x) - shape.x, dy = Double(corner.y) - shape.y
             let lx = dx * cos(t) + dy * sin(t)
             let ly = -dx * sin(t) + dy * cos(t)
-            shapes[index].length = max(0.1, snap(2 * abs(lx)))
-            shapes[index].width = max(0.1, snap(2 * abs(ly)))
-            var next = room
-            next.shapes = shapes
-            store.setRoomShape(next, commit: false)
-            drag = .shapeSize(index: index, moved: true)
+            shapes[index].length = size(2 * abs(lx))
+            shapes[index].width = size(2 * abs(ly))
+            store.setShapes(shapes, commit: false)
+            drag = .shapeSize(index: index, moved: true, targets: targets)
+        case .draw(let start, let kind, let op, let id, _, let targets):
+            guard let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
+            let end = SceneRoomShapes.snap(CGPoint(x: at.x, y: at.y), targets, step: 0.05)
+            let flags = event.modifierFlags
+            let shape = SceneRoomShapes.fromDrag(start, end, kind: kind, op: op, id: id, square: flags.contains(.shift), fromCenter: flags.contains(.option))
+            var rest = store.shapes.filter { $0.id != id }
+            if let shape { rest.append(shape) }
+            store.setShapes(rest, commit: false)
+            drag = .draw(start: start, kind: kind, op: op, id: id, moved: true, targets: targets)
         case .rotate(let r, _):
             guard let item = store.items.first(where: { $0.id == r.id }), let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
             let step = event.modifierFlags.contains(.shift) ? 1.0 : 15.0
@@ -1322,8 +1370,10 @@ final class VisualizationSCNView: SCNView {
             } else if r.toggle {
                 store.toggleUnit(r.id)
             }
-        case .vertex(_, let moved), .shape(_, _, let moved), .shapeSize(_, let moved):
+        case .vertex(_, let moved):
             if moved, let room = store.room { store.setRoomShape(room, commit: true) }
+        case .shape(_, _, let moved, _), .shapeSize(_, let moved, _), .draw(_, _, _, _, let moved, _):
+            if moved { store.setShapes(store.shapes, commit: true) }
         }
     }
 
@@ -1385,13 +1435,14 @@ final class VisualizationSCNView: SCNView {
     func key(_ event: NSEvent) -> Bool {
         if event.keyCode == 53 {
             if controller.pick != nil { controller.pick = nil; return true }
+            if store.drawKind != nil { store.drawKind = nil; return true }
             if !store.selection.isEmpty { store.selection = []; return true }
             return false
         }
         let shift = event.modifierFlags.contains(.shift)
         let command = event.modifierFlags.contains(.command)
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if command && chars == "a" && shapeRoom == nil {
+        if command && chars == "a" {
             store.selectAll()
             return true
         }
@@ -1400,11 +1451,12 @@ final class VisualizationSCNView: SCNView {
             if shift { store.redo() } else { store.undo() }
             return true
         }
-        // Przy edycji kształtu sali klawisze nie ruszają (niewidocznie) zaznaczonych elementów.
-        guard store.canEdit, shapeRoom == nil, !store.selection.isEmpty else { return false }
+        // Zaznaczenie ma tylko elementy bieżącego trybu (grupy — w aranżacji).
+        guard store.canEdit, !store.selection.isEmpty else { return false }
         if command {
             switch chars {
             case "g":
+                guard store.editorMode == .arrange else { return false }
                 if shift { store.ungroup() } else { store.group() }
                 return true
             case "d":
@@ -1442,10 +1494,10 @@ final class VisualizationSCNView: SCNView {
     private func showMenu(_ event: NSEvent) {
         guard let view else { return }
         let p = view.convert(event.locationInWindow, from: nil)
-        if shapeRoom == nil, let hit = hitItem(p), !store.selection.contains(hit.id) { store.selectUnit(of: hit.id) }
+        if let hit = hitItem(p), !store.selection.contains(hit.id) { store.selectUnit(of: hit.id) }
         let store = self.store
         let controller = self.controller
-        let edit = store.canEdit && shapeRoom == nil
+        let edit = store.canEdit
         let menu = NSMenu(title: "Scena")
         menu.autoenablesItems = false
         if store.selection.isEmpty {

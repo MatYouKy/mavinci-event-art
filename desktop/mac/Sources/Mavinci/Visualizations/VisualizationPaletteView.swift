@@ -93,8 +93,10 @@ struct VisualizationPaletteView: View {
         return PaletteGroup(id: "library", label: "Zapisane grupy", branches: [PaletteBranch(id: "library-all", label: "", leaves: leaves)])
     }
 
+    /// Tryb „Sala” — tylko elementy sali (grupa „Sala”), aranżacja — wszystko poza nimi (jak w CRM).
     private var tree: [PaletteGroup] {
-        let groups = SceneGroup.allCases.map { group in
+        let room = store.editorMode == .room
+        let groups = SceneGroup.allCases.filter { ($0 == .sala) == room }.map { group in
             var branches: [PaletteBranch] = []
             var loose: [PaletteLeaf] = []
             for kind in group.kinds {
@@ -123,7 +125,7 @@ struct VisualizationPaletteView: View {
             if !loose.isEmpty { branches.append(PaletteBranch(id: "\(group.rawValue)-loose", label: "", leaves: loose)) }
             return PaletteGroup(id: group.rawValue, label: group.label, branches: branches)
         }
-        guard let library else { return groups }
+        guard let library, !room else { return groups }
         return [library] + groups
     }
 
@@ -141,12 +143,12 @@ struct VisualizationPaletteView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Dodaj").font(.headline)
+            Text(store.editorMode == .room ? "Elementy sali" : "Dodaj").font(.headline)
             TextField("Szukaj elementu…", text: $query).textFieldStyle(.roundedBorder).controlSize(.small)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(filtered) { group in
-                        DisclosureGroup(isExpanded: Binding(get: { !query.isEmpty || expanded.contains(group.id) }, set: { open in
+                        DisclosureGroup(isExpanded: Binding(get: { !query.isEmpty || store.editorMode == .room || expanded.contains(group.id) }, set: { open in
                             if open { expanded.insert(group.id) } else { expanded.remove(group.id) }
                         })) {
                             VStack(alignment: .leading, spacing: 1) {

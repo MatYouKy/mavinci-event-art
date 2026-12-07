@@ -9,8 +9,7 @@
  */
 
 import {
-  ROOM_MAX_SHAPES, checkRoomShape, composeRoomRegion, regionTriangles, segmentsBounds,
-  type RoomRegion, type RoomShapeKind, type RoomShapeOp, type SceneRoomShape,
+  ROOM_MAX_SHAPES, checkRoomShape, composeRoomRegion, regionTriangles, segmentsBounds, type RoomRegion, type SceneRoomShape,
 } from './visualizationRoomShapes';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -53,8 +52,8 @@ export interface SceneItem {
 /**
  * Sala bez rzutu obiektu: prostokąt długość × szerokość ze środkiem w 0,0 rzutu albo własny kształt (`outline` — wierzchołki
  * w układzie rzutu, `arcs` — łuk każdej ściany od wierzchołka i do i+1: strzałka łuku w metrach, dodatnia na zewnątrz sali).
- * Przy kształcie długość i szerokość to wymiary obrysu. `shapes` — dodawane i odejmowane prostokąty i owale
- * (`visualizationRoomShapes.ts`): sala bazowa zostaje, ściany i podłoga to (sala ∪ dodane) − odejmowane.
+ * Przy kształcie długość i szerokość to wymiary obrysu. Obszary dodawane, odejmowane i części wspólne — `scene.shapes`
+ * (`visualizationRoomShapes.ts`): sala bazowa zostaje.
  */
 export interface SceneRoom {
   /** Długość wzdłuż osi X rzutu [m]. */
@@ -67,7 +66,6 @@ export interface SceneRoom {
   rooms: string[];
   outline?: [number, number][] | null;
   arcs?: number[] | null;
-  shapes?: SceneRoomShape[] | null;
 }
 
 /** Oś symetrii sceny: punkt i kierunek (jak kierunek sceny — od sceny do widowni). */
@@ -89,6 +87,11 @@ export interface VisualizationScene {
   clearance?: number | null;
   /** Nazwy grup (`SceneItem.groups`); grupa bez nazwy — „Grupa”. */
   groupNames?: Record<string, string> | null;
+  /**
+   * Obszary sali z trybu „Sala” (dodane, odjęte, części wspólne) — na sali bez rzutu i na rzucie obiektu
+   * (`visualizationRoomShapes.ts`).
+   */
+  shapes?: SceneRoomShape[] | null;
 }
 
 /** Grupy w grupach — najwyżej tyle poziomów; nazwa grupy — najwyżej tyle znaków. */
@@ -221,6 +224,8 @@ export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
 export const STACKABLE_KINDS: SceneKind[] = ['decor', 'prop'];
 /** Rodzaje przyciągane do ścian sali. */
 export const WALL_KINDS: SceneKind[] = ['window', 'door'];
+/** Elementy sali (grupa „Sala”: słup, okno, drzwi) — edytowane w trybie „Sala”, w aranżacji zablokowane. */
+export const ROOM_KINDS: SceneKind[] = ['column', 'window', 'door'];
 
 export const sceneKindInfo = (kind: SceneKind) => SCENE_KINDS.find((k) => k.kind === kind) ?? SCENE_KINDS[SCENE_KINDS.length - 1];
 export const sceneKindLabel = (kind: SceneKind) => sceneKindInfo(kind).label;
@@ -433,31 +438,34 @@ export function checkSceneRoom(input: unknown): { room: SceneRoom | null; error:
     room.length = round(x1 - x0, 2);
     room.width = round(y1 - y0, 2);
   }
-  if (raw.shapes !== undefined && raw.shapes !== null) {
-    if (!Array.isArray(raw.shapes) || raw.shapes.length > ROOM_MAX_SHAPES) {
-      return { room: null, error: `Kształty sali: najwyżej ${ROOM_MAX_SHAPES}.` };
-    }
-    const shapes: SceneRoomShape[] = [];
-    const ids = new Set<string>();
-    for (const [index, value] of raw.shapes.entries()) {
-      const shape = checkRoomShape(value, index);
-      if (typeof shape === 'string') return { room: null, error: shape };
-      if (ids.has(shape.id)) shape.id = `k${index + 1}`;
-      while (ids.has(shape.id)) shape.id = `${shape.id}x`;
-      ids.add(shape.id);
-      shapes.push(shape);
-    }
-    if (shapes.length) {
-      const region = composeRoomRegion(roomPolygon(room), shapes);
-      const bounds = segmentsBounds(region.walls);
-      if (!bounds) return { room: null, error: 'Kształty sali: odejmowane kształty wycinają całą salę.' };
-      if (bounds[2] - bounds[0] > ROOM_LIMITS.length.max || bounds[3] - bounds[1] > ROOM_LIMITS.width.max) {
-        return { room: null, error: `Sala z kształtami: najwyżej ${ROOM_LIMITS.length.max} × ${ROOM_LIMITS.width.max} m.` };
-      }
-      room.shapes = shapes;
+  return { room, error: null };
+}
+
+/**
+ * Obszary sali z żądania (zapis sceny): najwyżej 30, każdy sprawdzony (`checkRoomShape`), powtórzone id — nowe. Z salą bez
+ * rzutu: nie da się wyciąć całej sali, sala z obszarami do 300 × 300 m.
+ */
+export function checkSceneShapes(input: unknown, room: SceneRoom | null): { shapes: SceneRoomShape[]; error: string | null } {
+  if (input === undefined || input === null) return { shapes: [], error: null };
+  if (!Array.isArray(input) || input.length > ROOM_MAX_SHAPES) return { shapes: [], error: `Obszary sali: najwyżej ${ROOM_MAX_SHAPES}.` };
+  const shapes: SceneRoomShape[] = [];
+  const ids = new Set<string>();
+  for (const [index, value] of input.entries()) {
+    const shape = checkRoomShape(value, index);
+    if (typeof shape === 'string') return { shapes: [], error: shape };
+    if (ids.has(shape.id)) shape.id = `k${index + 1}`;
+    while (ids.has(shape.id)) shape.id = `${shape.id}x`;
+    ids.add(shape.id);
+    shapes.push(shape);
+  }
+  if (room && shapes.length) {
+    const bounds = segmentsBounds(composeRoomRegion(roomPolygon(room), shapes).walls);
+    if (!bounds) return { shapes: [], error: 'Obszary sali: odejmowane obszary wycinają całą salę.' };
+    if (bounds[2] - bounds[0] > ROOM_LIMITS.length.max || bounds[3] - bounds[1] > ROOM_LIMITS.width.max) {
+      return { shapes: [], error: `Sala z obszarami: najwyżej ${ROOM_LIMITS.length.max} × ${ROOM_LIMITS.width.max} m.` };
     }
   }
-  return { room, error: null };
+  return { shapes, error: null };
 }
 
 export const ROOM_MAX_VERTICES = 200;
@@ -560,56 +568,42 @@ export function roomBaseBounds(room: SceneRoom): [number, number, number, number
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
-/** Sala z kształtami (ściany i pierścienie granicy) — liczona raz dla obiektu sali (sala w edytorze się nie zmienia, tylko podmienia). */
-const regionCache = new WeakMap<SceneRoom, RoomRegion>();
-export function roomRegion(room: SceneRoom): RoomRegion {
-  let region = regionCache.get(room);
+/** Bez obszarów (wspólna pusta lista — klucz pamięci podręcznej). */
+const NO_SHAPES: SceneRoomShape[] = [];
+/**
+ * Sala bez rzutu z obszarami (ściany i pierścienie granicy) — liczona raz dla pary obiektów sala + lista obszarów (w edytorze
+ * się nie zmieniają, tylko podmieniają).
+ */
+const regionCache = new WeakMap<SceneRoom, WeakMap<SceneRoomShape[], RoomRegion>>();
+export function roomRegion(room: SceneRoom, shapes: SceneRoomShape[] | null | undefined = NO_SHAPES): RoomRegion {
+  const list = shapes && shapes.length ? shapes : NO_SHAPES;
+  let byShapes = regionCache.get(room);
+  if (!byShapes) {
+    byShapes = new WeakMap();
+    regionCache.set(room, byShapes);
+  }
+  let region = byShapes.get(list);
   if (!region) {
-    region = composeRoomRegion(roomPolygon(room), room.shapes ?? []);
-    regionCache.set(room, region);
+    region = composeRoomRegion(roomPolygon(room), list);
+    byShapes.set(list, region);
   }
   return region;
 }
 
-/** Zakres sali bez rzutu w układzie rzutu (z kształtami): [x0, y0, x1, y1]. */
-export function roomBounds(room: SceneRoom): [number, number, number, number] {
-  if (!room.shapes?.length) return roomBaseBounds(room);
-  return segmentsBounds(roomRegion(room).walls) ?? roomBaseBounds(room);
+/** Zakres sali bez rzutu w układzie rzutu (z obszarami): [x0, y0, x1, y1]. */
+export function roomBounds(room: SceneRoom, shapes?: SceneRoomShape[] | null): [number, number, number, number] {
+  if (!shapes?.length) return roomBaseBounds(room);
+  return segmentsBounds(roomRegion(room, shapes).walls) ?? roomBaseBounds(room);
 }
 
-/** Ściany sali bez rzutu jako odcinki (płaska lista x1, y1, x2, y2), z kształtami. */
-export function roomWallSegments(room: SceneRoom): number[] {
-  return roomRegion(room).walls;
+/** Ściany sali bez rzutu jako odcinki (płaska lista x1, y1, x2, y2), z obszarami. */
+export function roomWallSegments(room: SceneRoom, shapes?: SceneRoomShape[] | null): number[] {
+  return roomRegion(room, shapes).walls;
 }
 
-/** Podłoga sali bez rzutu: trójkąty (kolejne trójki punktów), z dodanymi i odjętymi kształtami. */
-export function roomFloorTriangles(room: SceneRoom): [number, number][] {
-  return regionTriangles(roomRegion(room).rings);
-}
-
-/**
- * Nowy kształt sali („Dodaj” / „Odejmij” w panelu „Sala”) — od razu widoczny, do przesunięcia na widoku: dodany prostokąt
- * wystaje za ścianę +Y (dobudówka, wnęka), dodany owal — półkole za ścianą +X, odjęty prostokąt — ścięty narożnik +X +Y,
- * odjęty owal — otwór w środku sali (słup, atrium).
- */
-export function newRoomShape(room: SceneRoom, op: RoomShapeOp, kind: RoomShapeKind, id: string): SceneRoomShape {
-  const [x0, y0, x1, y1] = roomBaseBounds(room);
-  const length = x1 - x0;
-  const width = y1 - y0;
-  const cx = round((x0 + x1) / 2, 2);
-  const cy = round((y0 + y1) / 2, 2);
-  const size = (v: number) => Math.max(1, round(v, 1));
-  if (op === 'add' && kind === 'rect') {
-    const w = size(width / 4);
-    return { id, op, kind, x: cx, y: round(y1 + w / 4, 2), length: size(length / 3), width: w, rotation: 0 };
-  }
-  if (op === 'add') {
-    const d = size(width / 2);
-    return { id, op, kind, x: round(x1, 2), y: cy, length: d, width: d, rotation: 0 };
-  }
-  if (kind === 'rect') return { id, op, kind, x: round(x1, 2), y: round(y1, 2), length: size(length / 3), width: size(width / 3), rotation: 0 };
-  const d = size(Math.min(length, width) / 4);
-  return { id, op, kind, x: cx, y: cy, length: d, width: d, rotation: 0 };
+/** Podłoga sali bez rzutu: trójkąty (kolejne trójki punktów), z obszarami. */
+export function roomFloorTriangles(room: SceneRoom, shapes?: SceneRoomShape[] | null): [number, number][] {
+  return regionTriangles(roomRegion(room, shapes).rings);
 }
 
 
@@ -931,6 +925,10 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
   }
   const room = checkSceneRoom(raw.room);
   if (room.error) return { scene: null, error: room.error };
+  // Obszary sali; starsze zapisy (u390) — w `room.shapes`.
+  const legacyShapes = raw.room && typeof raw.room === 'object' ? (raw.room as Record<string, unknown>).shapes : undefined;
+  const shapes = checkSceneShapes(raw.shapes ?? legacyShapes, room.room);
+  if (shapes.error) return { scene: null, error: shapes.error };
   let axis: SceneAxis | null = null;
   if (raw.axis !== undefined && raw.axis !== null) {
     const a = raw.axis as Record<string, unknown>;
@@ -950,7 +948,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     scene: {
       format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items, ...(room.room ? { room: room.room } : {}),
       ...(axis ? { axis } : {}), ...(clearance !== null ? { clearance } : {}),
-      ...(Object.keys(groupNames).length ? { groupNames } : {}),
+      ...(Object.keys(groupNames).length ? { groupNames } : {}), ...(shapes.shapes.length ? { shapes: shapes.shapes } : {}),
     },
     error: null,
   };
@@ -1235,12 +1233,14 @@ export function visualizationFileName(name: string, key: string, path: string): 
  * Rzut sali bez rzutu obiektu (DXF R12 w metrach: ściany z obrysu — warstwa `SCIANY`, okna i drzwi z edytora — `OKNA`,
  * `DRZWI`) dla wizualizatora, który z rzutu buduje ściany, podłogę i salę w MAPP 3D. Układ jak w edytorze.
  */
-export function roomPlanDxf(room: SceneRoom, openings: { layer: 'OKNA' | 'DRZWI'; segment: [number, number, number, number] }[] = []): string {
+export function roomPlanDxf(
+  room: SceneRoom, openings: { layer: 'OKNA' | 'DRZWI'; segment: [number, number, number, number] }[] = [], shapes: SceneRoomShape[] = [],
+): string {
   const lines: string[] = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$INSUNITS', '70', '6', '0', 'ENDSEC',
     '0', 'SECTION', '2', 'ENTITIES'];
   const line = (layer: string, ax: number, ay: number, bx: number, by: number) =>
     lines.push('0', 'LINE', '8', layer, '10', String(ax), '20', String(ay), '30', '0', '11', String(bx), '21', String(by), '31', '0');
-  const walls = roomWallSegments(room);
+  const walls = roomWallSegments(room, shapes);
   for (let i = 0; i + 3 < walls.length; i += 4) line('SCIANY', walls[i], walls[i + 1], walls[i + 2], walls[i + 3]);
   for (const o of openings) line(o.layer, ...o.segment);
   lines.push('0', 'ENDSEC', '0', 'EOF');
@@ -1255,7 +1255,7 @@ export function visualizationSummary(scene: VisualizationScene): string {
   const stage = scene.items.find((i) => i.kind === 'stage');
   const parts = [`${scene.items.length} el.`];
   if (scene.room) {
-    const [x0, y0, x1, y1] = roomBounds(scene.room);
+    const [x0, y0, x1, y1] = roomBounds(scene.room, scene.shapes);
     parts.push(`sala ${metresText(x1 - x0)} × ${metresText(y1 - y0)} × ${metresText(scene.room.height)} m`);
   }
   if (stage) parts.push(`scena ${num(stage.params.width, 6)} × ${num(stage.params.depth, 4)} m`);

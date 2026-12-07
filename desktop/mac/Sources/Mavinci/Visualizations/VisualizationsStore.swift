@@ -60,6 +60,18 @@ struct VisualizationCreateRequest {
     var offerID: String?
 }
 
+/// Tryb edytora: „Sala” (kształt sali, obszary, słupy, okna, drzwi, źródła prądu) albo „Aranżacja” (reszta sceny).
+enum VisualizationEditorMode: String, CaseIterable, Identifiable {
+    case room, arrange
+    var id: String { rawValue }
+    var label: String { self == .room ? "Sala" : "Aranżacja" }
+    var hint: String {
+        self == .room
+            ? "Kształt sali, obszary (dodaj, odejmij, część wspólna), słupy, okna, drzwi i źródła prądu. Reszta sceny jest wtedy zablokowana."
+            : "Scena, sprzęt, stoły, dekoracje i grupy. Sala (kształt, obszary, słupy, okna, drzwi, źródła prądu) jest wtedy zablokowana."
+    }
+}
+
 @MainActor final class VisualizationsStore: ObservableObject {
     weak var workspace: Workspace?
     @Published private(set) var list: [VisualizationListItem] = []
@@ -72,6 +84,13 @@ struct VisualizationCreateRequest {
     @Published private(set) var items: [SceneItem] = []
     /// Sala z wymiarów (bez rzutu obiektu) — zapisywana razem ze sceną.
     @Published private(set) var room: SceneRoom?
+    /// Obszary sali z trybu „Sala” (dodane, odjęte, części wspólne) — na sali bez rzutu i na rzucie obiektu.
+    @Published private(set) var shapes: [SceneRoomShape] = []
+    /// Tryb edytora; nowa, pusta wizualizacja zaczyna w trybie „Sala”.
+    @Published private(set) var editorMode: VisualizationEditorMode = .arrange
+    /// Rysowanie obszaru w trybie „Sala”: rodzaj (`nil` — bez rysowania) i działanie.
+    @Published var drawKind: SceneRoomShape.Kind?
+    @Published var drawOp: SceneRoomShape.Op = .add
     /// Oś symetrii ustawiona ręcznie (brak — oś sceny) i przejście między stołami — zapisywane razem ze sceną.
     @Published private(set) var axisSetting: SceneAxis?
     /// Źródła prądu z lokalizacji (zapis w lokalizacji, poza sceną i cofaniem).
@@ -102,10 +121,11 @@ struct VisualizationCreateRequest {
     /// Trwa tworzenie wizualizacji — kolejne „Utwórz” nic nie robi (arkusz pokazuje postęp).
     @Published private(set) var creatingNow = false
     private var revision = 0
-    /// Stan do cofania: elementy, sala bez rzutu (narożniki, łuki, kształty) i nazwy grup.
+    /// Stan do cofania: elementy, sala bez rzutu (narożniki, łuki), obszary sali i nazwy grup.
     private struct Snapshot {
         var items: [SceneItem]
         var room: SceneRoom?
+        var shapes: [SceneRoomShape]
         var groupNames: [String: String]
     }
     private var undoStack: [Snapshot] = []
@@ -116,8 +136,14 @@ struct VisualizationCreateRequest {
     /// Cofanie okna edytora (Edycja → Cofnij / Ponów, ⌘Z / ⇧⌘Z): każdy krok sceny to krok w menedżerze okna, który
     /// wywołuje `stepBack` / `stepForward` (`VisualizationEditorView` przekazuje `@Environment(\.undoManager)`).
     weak var undoManager: UndoManager?
-    /// Ściany sali bez rzutu z kształtami — liczone raz na zmianę sali (przyciąganie, przejścia).
-    private var wallCache: (room: SceneRoom, walls: [Double])?
+    /// Ściany sali z obszarami — liczone raz na zmianę sali, obszarów albo części rzutu (przyciąganie, przejścia).
+    private var wallCache: (key: WallKey, walls: [Double])?
+    private struct WallKey: Equatable {
+        let room: SceneRoom?
+        let shapes: [SceneRoomShape]
+        let parts: [String]
+        let lines: Int
+    }
 
     var api: NativeAPI? { workspace?.nativeAPI() }
     var canUndo: Bool { !undoStack.isEmpty }
@@ -132,7 +158,7 @@ struct VisualizationCreateRequest {
     var currentDoc: VisualizationSceneDoc {
         let names = SceneGroups.usedNames(items, groupNames)
         return VisualizationSceneDoc(items: items, room: payload?.plan == nil ? room : nil, axis: axisSetting, clearance: clearanceSetting,
-                                     groupNames: names.isEmpty ? nil : names)
+                                     groupNames: names.isEmpty ? nil : names, shapes: shapes.isEmpty ? nil : shapes)
     }
     /// Zmiany w scenie od ostatniego zapisu (cofnięcie do zapisanego stanu — bez zmian).
     var hasChanges: Bool {
@@ -153,7 +179,7 @@ struct VisualizationCreateRequest {
     }
 
     func reset() {
-        list = []; payload = nil; items = []; room = nil; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
+        list = []; payload = nil; items = []; room = nil; shapes = []; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
         clearHistory(); savedDoc = nil; leave = nil; conflictOpen = false
     }
@@ -223,6 +249,7 @@ struct VisualizationCreateRequest {
         payload = nil
         items = []
         room = nil
+        shapes = []
         lines = nil
         axisSetting = nil
         clearanceSetting = nil
@@ -230,6 +257,8 @@ struct VisualizationCreateRequest {
         clearHistory()
         guard let id else { await load(); return }
         await loadDetail(id, keepItems: false)
+        editorMode = items.isEmpty ? .room : .arrange
+        drawKind = nil
         if fullCatalog.isEmpty { await loadCatalog() }
         await loadBlocks()
     }
@@ -254,6 +283,7 @@ struct VisualizationCreateRequest {
                 axisSetting = detail.visualization.scene.axis
                 clearanceSetting = detail.visualization.scene.clearance
                 groupNames = detail.visualization.scene.groupNames ?? [:]
+                shapes = detail.visualization.scene.shapes ?? []
                 clearHistory()
                 let present = Set(items.map(\.id))
                 selection = selection.filter { present.contains($0) }
@@ -314,7 +344,7 @@ struct VisualizationCreateRequest {
 
     // MARK: Edycja sceny
 
-    private var snapshot: Snapshot { Snapshot(items: items, room: room, groupNames: groupNames) }
+    private var snapshot: Snapshot { Snapshot(items: items, room: room, shapes: shapes, groupNames: groupNames) }
 
     /// Krok cofania (stan sprzed zmiany) — także w menedżerze cofania okna (Edycja → Cofnij, ⌘Z).
     private func record(_ before: Snapshot) {
@@ -327,6 +357,7 @@ struct VisualizationCreateRequest {
     private func restore(_ state: Snapshot) {
         items = state.items
         room = state.room
+        shapes = state.shapes
         groupNames = state.groupNames
     }
 
@@ -404,14 +435,35 @@ struct VisualizationCreateRequest {
         }
     }
 
-    /// Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi; sala bez rzutu — z kształtami, liczone raz na zmianę.
+    /// Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi, przejścia: z rzutem — ściany rzutu i krawędzie
+    /// obszarów, bez rzutu — sala z obszarami; liczone raz na zmianę.
     var wallSegments: [Double] {
-        if payload?.plan != nil { return lines?.linie.sciany ?? [] }
-        guard let room else { return [] }
-        if let cache = wallCache, cache.room == room { return cache.walls }
-        let walls = room.wallSegments
-        wallCache = (room: room, walls: walls)
+        let plan = payload?.plan
+        let own = plan != nil ? (lines?.linie.sciany ?? []) : []
+        let key = WallKey(room: plan == nil ? room : nil, shapes: shapes, parts: payload?.visualization.parts ?? [], lines: own.count)
+        if let cache = wallCache, cache.key == key { return cache.walls }
+        var walls: [Double] = []
+        if plan != nil {
+            walls = shapes.isEmpty ? own : own + SceneRoomRegion.compose(bases: baseRings, shapes: shapes).shapeWalls
+        } else if let room {
+            walls = room.region(shapes).walls
+        }
+        wallCache = (key: key, walls: walls)
         return walls
+    }
+
+    /// Sale bazowe pod obszary: sala bez rzutu — jej obrys; z rzutem — wybrane części sal albo zakres rzutu.
+    var baseRings: [[CGPoint]] {
+        if let plan = payload?.plan {
+            return SceneRoomShapes.venueBases(parts: plan.parts, chosen: payload?.visualization.parts ?? [], zakres: lines?.zakres)
+        }
+        return room.map { [$0.polygon] } ?? []
+    }
+
+    /// Zakres sali bazowej (nowy obszar z przycisku, wyrównanie do sali).
+    var baseBounds: CGRect {
+        if payload?.plan == nil, let room { return room.baseBounds }
+        return SceneRoomShapes.bounds(baseRings) ?? CGRect(x: -10, y: -6, width: 20, height: 12)
     }
 
     /// Wysokość sali (słupy, sufit) — jak `sceneCeiling` w CRM.
@@ -497,9 +549,10 @@ struct VisualizationCreateRequest {
         let before = roomBase ?? snapshot
         roomBase = nil
         let checked = next.checked()
-        guard let valid = checked.room else {
+        let withShapes = checked.room.map { SceneRoomShapes.checked(shapes, room: $0) }
+        guard let valid = checked.room, withShapes?.error == nil else {
             room = before.room
-            workspace?.error = checked.error
+            workspace?.error = checked.error ?? withShapes?.error
             return
         }
         guard valid != before.room else { room = valid; return }
@@ -507,7 +560,29 @@ struct VisualizationCreateRequest {
         room = valid
     }
 
-    /// Sala bazowa znów prostokątem (bez narożników i łuków, wymiary obrysu); kształty zostają.
+    /// Obszary sali z widoku (rysowanie, przesuwanie, rozmiar) albo panelu: na żywo, `commit` — koniec zmiany ze sprawdzeniem
+    /// (nieprawidłowe — powrót do stanu sprzed zmiany) i jeden krok cofania.
+    func setShapes(_ next: [SceneRoomShape], commit: Bool) {
+        guard canEdit else { return }
+        guard commit else {
+            if roomBase == nil { roomBase = snapshot }
+            shapes = next
+            return
+        }
+        let before = roomBase ?? snapshot
+        roomBase = nil
+        let checked = SceneRoomShapes.checked(next, room: payload?.plan == nil ? room : nil)
+        guard let valid = checked.shapes else {
+            shapes = before.shapes
+            workspace?.error = checked.error
+            return
+        }
+        guard valid != before.shapes else { shapes = valid; return }
+        record(before)
+        shapes = valid
+    }
+
+    /// Sala bazowa znów prostokątem (bez narożników i łuków, wymiary obrysu); obszary zostają.
     func resetOutline() {
         guard let current = room, current.hasShape else { return }
         let b = current.baseBounds
@@ -518,34 +593,32 @@ struct VisualizationCreateRequest {
         setRoomShape(next, commit: true)
     }
 
-    /// „Dodaj” / „Odejmij” kształt sali — od razu widoczny (edycję na widoku włącza widok).
+    /// „Dodaj” / „Odejmij” / „Część wspólna” z przycisku — obszar od razu widoczny, do przesunięcia na widoku.
     func addRoomShape(_ op: SceneRoomShape.Op, _ kind: SceneRoomShape.Kind) {
-        guard canEdit, let current = room else { return }
-        var list = current.shapes ?? []
-        guard list.count < SceneRoomShape.maxCount else {
-            workspace?.error = "Najwyżej \(SceneRoomShape.maxCount) kształtów sali."
+        guard canEdit else { return }
+        guard shapes.count < SceneRoomShapes.maxCount else {
+            workspace?.error = "Najwyżej \(SceneRoomShapes.maxCount) obszarów sali."
             return
         }
-        list.append(current.newShape(op, kind, id: "k" + String(SceneGroups.newID().prefix(10))))
-        var next = current
-        next.shapes = list
-        setRoomShape(next, commit: true)
+        setShapes(shapes + [SceneRoomShapes.new(op, kind, in: baseBounds, id: newShapeID())], commit: true)
     }
 
+    func newShapeID() -> String { "k" + String(SceneGroups.newID().prefix(10)) }
+
     func updateRoomShape(_ id: String, _ change: (inout SceneRoomShape) -> Void) {
-        guard canEdit, let current = room, var list = current.shapes, let index = list.firstIndex(where: { $0.id == id }) else { return }
-        change(&list[index])
-        var next = current
-        next.shapes = list
-        setRoomShape(next, commit: true)
+        guard let index = shapes.firstIndex(where: { $0.id == id }) else { return }
+        var next = shapes
+        change(&next[index])
+        setShapes(next, commit: true)
     }
 
     func removeRoomShape(_ id: String) {
-        guard canEdit, let current = room, let list = current.shapes else { return }
-        let rest = list.filter { $0.id != id }
-        var next = current
-        next.shapes = rest.isEmpty ? nil : rest
-        setRoomShape(next, commit: true)
+        setShapes(shapes.filter { $0.id != id }, commit: true)
+    }
+
+    func alignRoomShape(_ id: String, _ mode: SceneRoomShapes.Align) {
+        let bounds = baseBounds
+        updateRoomShape(id) { $0 = SceneRoomShapes.align($0, to: bounds, mode) }
     }
 
     /// Zmiana sali (rzut i części albo lokalizacja i sala z wymiarów): zapis razem z bieżącą sceną (niezapisane zmiany nie
@@ -567,7 +640,7 @@ struct VisualizationCreateRequest {
             revision = Int(reply["revision"]?.number ?? Double(revision))
             await loadDetail(id, keepItems: false)
             var shifted = false
-            if let before, !items.isEmpty,
+            if let before, !items.isEmpty || !shapes.isEmpty,
                let after = SceneGeometry.venueBounds(lines: lines, plan: payload?.plan, room: payload?.plan == nil ? room : nil) {
                 let dx = Double(after.midX - before.midX), dy = Double(after.midY - before.midY)
                 if abs(dx) > 0.01 || abs(dy) > 0.01 {
@@ -580,6 +653,13 @@ struct VisualizationCreateRequest {
                         next.y = ((item.y + dy) * 1000).rounded() / 1000
                         return next
                     })
+                    // Obszary sali przesuwają się razem z elementami.
+                    shapes = shapes.map { shape in
+                        var next = shape
+                        next.x = ((shape.x + dx) * 1000).rounded() / 1000
+                        next.y = ((shape.y + dy) * 1000).rounded() / 1000
+                        return next
+                    }
                     shifted = true
                 }
             }
@@ -633,14 +713,31 @@ struct VisualizationCreateRequest {
 
     private func entry(_ item: SceneItem) -> SceneCatalogEntry? { item.equipmentId.flatMap { catalog[$0]?.catalog } }
 
-    /// Kliknięcie elementu: zaznacza całą najwyższą grupę albo sam element.
+    /// Element do zaznaczania w bieżącym trybie (sala: słupy, okna, drzwi; aranżacja: reszta).
+    func allowed(_ item: SceneItem) -> Bool { item.kind.roomElement == (editorMode == .room) }
+
+    /// Zmiana trybu: zaznaczenie i rysowanie od nowa (elementy drugiego trybu są zablokowane).
+    func setEditorMode(_ mode: VisualizationEditorMode) {
+        guard mode != editorMode else { return }
+        editorMode = mode
+        selection = []
+        drawKind = nil
+    }
+
+    /// Element z listy w bieżącym trybie (grupa z elementami sali i aranżacji — bez tych drugich).
+    private func inMode(_ ids: [String]) -> Set<String> {
+        let allowedIDs = Set(items.filter { allowed($0) }.map(\.id))
+        return Set(ids.filter { allowedIDs.contains($0) })
+    }
+
+    /// Kliknięcie elementu: zaznacza całą najwyższą grupę albo sam element (w trybie „Sala” — zawsze sam element).
     func selectUnit(of id: String) {
-        selection = Set(SceneGroups.clickSelection(items, id))
+        selection = inMode(editorMode == .room ? [id] : SceneGroups.clickSelection(items, id))
     }
 
     /// ⌘ / ⇧ + kliknięcie: dodaje albo odejmuje element (całą najwyższą grupę).
     func toggleUnit(_ id: String) {
-        let unit = SceneGroups.clickSelection(items, id)
+        let unit = inMode(editorMode == .room ? [id] : SceneGroups.clickSelection(items, id))
         if unit.allSatisfy({ selection.contains($0) }) {
             selection.subtract(unit)
         } else {
@@ -648,7 +745,7 @@ struct VisualizationCreateRequest {
         }
     }
 
-    func selectAll() { selection = Set(items.map(\.id)) }
+    func selectAll() { selection = inMode(items.map(\.id)) }
 
     var units: [SceneGroups.Unit] { SceneGroups.units(items, selection) }
 
@@ -699,7 +796,7 @@ struct VisualizationCreateRequest {
         groupNames[group] = clean.isEmpty ? "Grupa" : clean
     }
 
-    func selectGroup(_ group: String) { selection = Set(SceneGroups.members(items, group)) }
+    func selectGroup(_ group: String) { selection = inMode(SceneGroups.members(items, group)) }
 
     func align(_ mode: SceneGroups.AlignMode) {
         guard canEdit, let next = SceneGroups.align(items, selection, mode, axis: axis.axis, entry: entry) else { return }

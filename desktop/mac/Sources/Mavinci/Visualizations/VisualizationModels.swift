@@ -78,6 +78,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
     var stackable: Bool { self == .decor || self == .prop }
     /// Przyciągane do ścian sali.
     var onWall: Bool { self == .window || self == .door }
+    /// Element sali (grupa „Sala”: słup, okno, drzwi) — edytowany w trybie „Sala”, w aranżacji zablokowany (jak `ROOM_KINDS` w CRM).
+    var roomElement: Bool { self == .column || self == .window || self == .door }
     var needsEquipment: Bool { equipmentKind != nil }
     /// Rodzaje bez wysokości podstawy (jak pola w panelu elementu): przesuwane tylko po podłodze.
     static let lockedHeight: Set<SceneKind> = [.stage, .table_round, .table_rect, .buffet, .seating, .dance_floor, .lift, .column, .window, .door,
@@ -284,10 +286,35 @@ struct SceneItem: Codable, Identifiable, Equatable {
     func number(_ key: String, _ fallback: Double) -> Double { params[key]?.number ?? fallback }
 }
 
-/// Kształt sali bez rzutu (jak `SceneRoomShape` w CRM, `visualizationRoomShapes.ts`): dodawany albo odejmowany prostokąt
-/// lub owal — sala bazowa zostaje, kształt przesuwa się, zmienia i usuwa osobno.
+/// Obszar sali z trybu „Sala” (jak `SceneRoomShape` w CRM, `visualizationRoomShapes.ts`): prostokąt albo owal — dodany,
+/// odjęty albo część wspólna. Sala bazowa zostaje, obszar przesuwa się, zmienia i usuwa osobno.
 struct SceneRoomShape: Codable, Equatable, Identifiable {
-    enum Op: String, Codable, CaseIterable { case add, cut }
+    enum Op: String, Codable, CaseIterable, Identifiable {
+        case add, cut, intersect
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .add: return "Dodaj"
+            case .cut: return "Odejmij"
+            case .intersect: return "Część wspólna"
+            }
+        }
+        var hint: String {
+            switch self {
+            case .add: return "Obszar dochodzi do sali (dobudówka, wnęka, taras)."
+            case .cut: return "Obszar wycina salę (ścięty narożnik, filar, klatka schodowa, atrium) — także z dodanych."
+            case .intersect: return "Zostaje tylko część sali wspólna z obszarem (np. sala przycięta do półkola)."
+            }
+        }
+        /// Kolor na widoku: dodane — zielone, odjęte — czerwone, części wspólne — niebieskie (jak `ROOM_SHAPE_COLORS` w CRM).
+        var color: NSColor {
+            switch self {
+            case .add: return NSColor(red: 0.18, green: 0.62, blue: 0.27, alpha: 1)
+            case .cut: return NSColor(red: 0.88, green: 0.19, blue: 0.19, alpha: 1)
+            case .intersect: return NSColor(red: 0.11, green: 0.49, blue: 0.84, alpha: 1)
+            }
+        }
+    }
     enum Kind: String, Codable, CaseIterable { case rect, ellipse }
     var id: String
     var op: Op
@@ -301,11 +328,18 @@ struct SceneRoomShape: Codable, Equatable, Identifiable {
     /// Obrót [°], przeciwnie do wskazówek zegara.
     var rotation: Double
 
-    static let maxCount = 30
     static let sizeRange = 0.1...300.0
 
     static func kindLabel(_ kind: Kind) -> String { kind == .rect ? "prostokąt" : "owal" }
-    var title: String { (op == .add ? "Dodany " : "Odjęty ") + Self.kindLabel(kind) }
+    var title: String {
+        let prefix: String
+        switch op {
+        case .add: prefix = "Dodany "
+        case .cut: prefix = "Odjęty "
+        case .intersect: prefix = "Część wspólna: "
+        }
+        return prefix + Self.kindLabel(kind)
+    }
 
     /// Obrys na rzucie (przeciwnie do wskazówek zegara; owal — 48 boków).
     var ring: [CGPoint] {
@@ -356,12 +390,229 @@ struct SceneRoomShape: Codable, Equatable, Identifiable {
     }
 }
 
-/// Sala z kształtami (jak `composeRoomRegion` w CRM): (sala bazowa ∪ dodane) − odejmowane. Krawędzie wszystkich obrysów
-/// dzielą się w punktach przecięć; kawałek jest ścianą, gdy po jednej stronie jest sala, a po drugiej nie. Ściany — odcinki
-/// z salą po lewej stronie, pierścienie — zewnętrzne przeciwnie do wskazówek zegara, otwory zgodnie z nimi.
+/// Obszary sali: nowe z przycisku, rysowane przeciąganiem, przyciąganie, wyrównanie, sprawdzenie (jak funkcje
+/// w `visualizationRoomShapes.ts` i `checkSceneShapes` w CRM).
+enum SceneRoomShapes {
+    static let maxCount = 30
+    /// Zasięg przyciągania do ścian, narożników i innych obszarów [m].
+    static let snapDistance = 0.25
+
+    private static func r2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+    private static func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+
+    /// Sale bazowe z rzutem obiektu: wybrane części sal (bez wyboru — wszystkie), bez części — prostokąt zakresu rzutu.
+    static func venueBases(parts: [VisualizationPlanPart], chosen: [String], zakres: [Double]?) -> [[CGPoint]] {
+        var picked: [[CGPoint]] = []
+        for part in parts where part.outline.count >= 3 && (chosen.isEmpty || chosen.contains(part.name)) {
+            picked.append(part.outline.filter { $0.count > 1 }.map { CGPoint(x: $0[0], y: $0[1]) })
+        }
+        if !picked.isEmpty { return picked }
+        guard let z = zakres, z.count == 4 else { return [] }
+        return [[CGPoint(x: z[0], y: z[1]), CGPoint(x: z[2], y: z[1]), CGPoint(x: z[2], y: z[3]), CGPoint(x: z[0], y: z[3])]]
+    }
+
+    /// Zakres pierścieni.
+    static func bounds(_ rings: [[CGPoint]]) -> CGRect? {
+        let pts = rings.flatMap { $0 }
+        guard let x0 = pts.map(\.x).min(), let x1 = pts.map(\.x).max(), let y0 = pts.map(\.y).min(), let y1 = pts.map(\.y).max() else { return nil }
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+    }
+
+    /// Zakres obszaru (obrys po obrocie).
+    static func bounds(of shape: SceneRoomShape) -> CGRect { bounds([shape.ring]) ?? .zero }
+
+    /// Nowy obszar z przycisku w zakresie sali bazowej (jak `newRoomShape` w CRM).
+    static func new(_ op: SceneRoomShape.Op, _ kind: SceneRoomShape.Kind, in b: CGRect, id: String) -> SceneRoomShape {
+        let x0 = Double(b.minX), x1 = Double(b.maxX), y0 = Double(b.minY), y1 = Double(b.maxY)
+        let length = x1 - x0, width = y1 - y0
+        func size(_ v: Double) -> Double { max(1, (v * 10).rounded() / 10) }
+        let cx = r2((x0 + x1) / 2), cy = r2((y0 + y1) / 2)
+        switch (op, kind) {
+        case (.intersect, _):
+            return SceneRoomShape(id: id, op: op, kind: kind, x: cx, y: cy, length: size(length), width: size(width), rotation: 0)
+        case (.add, .rect):
+            let w = size(width / 4)
+            return SceneRoomShape(id: id, op: op, kind: kind, x: cx, y: r2(y1 + w / 4), length: size(length / 3), width: w, rotation: 0)
+        case (.add, .ellipse):
+            let d = size(width / 2)
+            return SceneRoomShape(id: id, op: op, kind: kind, x: r2(x1), y: cy, length: d, width: d, rotation: 0)
+        case (.cut, .rect):
+            return SceneRoomShape(id: id, op: op, kind: kind, x: r2(x1), y: r2(y1), length: size(length / 3), width: size(width / 3), rotation: 0)
+        case (.cut, .ellipse):
+            let d = size(min(length, width) / 4)
+            return SceneRoomShape(id: id, op: op, kind: kind, x: cx, y: cy, length: d, width: d, rotation: 0)
+        }
+    }
+
+    /// Obszar rysowany przeciąganiem od `start` do `end` (jak `roomShapeFromDrag` w CRM): `square` — kwadrat / koło (⇧),
+    /// `fromCenter` — od środka (⌥); `nil` — krótszy niż 0,1 m.
+    static func fromDrag(_ start: CGPoint, _ end: CGPoint, kind: SceneRoomShape.Kind, op: SceneRoomShape.Op, id: String,
+                         square: Bool, fromCenter: Bool) -> SceneRoomShape? {
+        var dx = Double(end.x - start.x), dy = Double(end.y - start.y)
+        if square {
+            let side = max(abs(dx), abs(dy))
+            dx = (dx < 0 ? -1 : 1) * side
+            dy = (dy < 0 ? -1 : 1) * side
+        }
+        let length = fromCenter ? 2 * abs(dx) : abs(dx)
+        let width = fromCenter ? 2 * abs(dy) : abs(dy)
+        guard length >= SceneRoomShape.sizeRange.lowerBound, width >= SceneRoomShape.sizeRange.lowerBound else { return nil }
+        let x = fromCenter ? Double(start.x) : Double(start.x) + dx / 2
+        let y = fromCenter ? Double(start.y) : Double(start.y) + dy / 2
+        return SceneRoomShape(id: id, op: op, kind: kind, x: r3(x), y: r3(y), length: r3(min(300, length)), width: r3(min(300, width)), rotation: 0)
+    }
+
+    /// Cele przyciągania: narożniki sal bazowych i ścian, krawędzie i środki innych obszarów.
+    struct SnapTargets {
+        var points: [CGPoint] = []
+        var xs: [Double] = []
+        var ys: [Double] = []
+    }
+
+    static func snapTargets(bases: [[CGPoint]], walls: [Double], shapes: [SceneRoomShape], except: String?) -> SnapTargets {
+        var t = SnapTargets()
+        for base in bases { t.points += base }
+        var i = 0
+        while i + 3 < walls.count {
+            t.points.append(CGPoint(x: walls[i], y: walls[i + 1]))
+            t.points.append(CGPoint(x: walls[i + 2], y: walls[i + 3]))
+            i += 4
+        }
+        t.xs = t.points.map { Double($0.x) }
+        t.ys = t.points.map { Double($0.y) }
+        for shape in shapes where shape.id != except {
+            let b = bounds(of: shape)
+            t.xs += [Double(b.minX), Double(b.maxX), shape.x]
+            t.ys += [Double(b.minY), Double(b.maxY), shape.y]
+            t.points.append(CGPoint(x: shape.x, y: shape.y))
+            if shape.kind == .rect { t.points += shape.ring }
+        }
+        return t
+    }
+
+    private static func nearest(_ value: Double, _ list: [Double], tolerance: Double) -> Double? {
+        var found: Double?
+        var distance = tolerance
+        for v in list {
+            let d = abs(v - value)
+            if d <= distance { distance = d; found = v }
+        }
+        return found
+    }
+
+    /// Punkt z przyciąganiem: narożnik w zasięgu, inaczej osobno X i Y do krawędzi; bez przyciągania — siatka `step`.
+    static func snap(_ p: CGPoint, _ targets: SnapTargets, step: Double) -> CGPoint {
+        func grid(_ v: Double) -> Double { r3((v / step).rounded() * step) }
+        var best: CGPoint?
+        var bestD = snapDistance
+        for t in targets.points {
+            let d = Double(hypot(t.x - p.x, t.y - p.y))
+            if d <= bestD { bestD = d; best = t }
+        }
+        if let best { return CGPoint(x: r3(Double(best.x)), y: r3(Double(best.y))) }
+        let sx = nearest(Double(p.x), targets.xs, tolerance: snapDistance)
+        let sy = nearest(Double(p.y), targets.ys, tolerance: snapDistance)
+        let x = sx.map { r3($0) } ?? grid(Double(p.x))
+        let y = sy.map { r3($0) } ?? grid(Double(p.y))
+        return CGPoint(x: x, y: y)
+    }
+
+    /// Przesuwany obszar: krawędzie i środek przyciągają się (osobno w X i Y) do krawędzi sali i innych obszarów.
+    static func snapMove(_ shape: SceneRoomShape, x: Double, y: Double, _ targets: SnapTargets, step: Double) -> CGPoint {
+        var moved = shape
+        moved.x = x
+        moved.y = y
+        let b = bounds(of: moved)
+        func pick(_ values: [Double], _ list: [Double]) -> Double? {
+            var shift: Double?
+            var distance = snapDistance
+            for value in values {
+                for v in list {
+                    let d = abs(v - value)
+                    if d <= distance { distance = d; shift = v - value }
+                }
+            }
+            return shift
+        }
+        func grid(_ v: Double) -> Double { r3((v / step).rounded() * step) }
+        let dx = pick([Double(b.minX), Double(b.maxX), x], targets.xs)
+        let dy = pick([Double(b.minY), Double(b.maxY), y], targets.ys)
+        return CGPoint(x: dx.map { r3(x + $0) } ?? grid(x), y: dy.map { r3(y + $0) } ?? grid(y))
+    }
+
+    enum Align: String, CaseIterable, Identifiable {
+        case left, centerX, right, top, centerY, bottom
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .left: return "Do lewej krawędzi sali"
+            case .centerX: return "Na środek sali (w poziomie)"
+            case .right: return "Do prawej krawędzi sali"
+            case .top: return "Do górnej krawędzi sali"
+            case .centerY: return "Na środek sali (w pionie)"
+            case .bottom: return "Do dolnej krawędzi sali"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .left: return "align.horizontal.left"
+            case .centerX: return "align.horizontal.center"
+            case .right: return "align.horizontal.right"
+            case .top: return "align.vertical.top"
+            case .centerY: return "align.vertical.center"
+            case .bottom: return "align.vertical.bottom"
+            }
+        }
+    }
+
+    /// Wyrównanie obszaru do krawędzi albo środka sali bazowej (jak na widoku „Z góry”: X w prawo, Y w górę).
+    static func align(_ shape: SceneRoomShape, to b: CGRect, _ mode: Align) -> SceneRoomShape {
+        let s = bounds(of: shape)
+        var dx = 0.0, dy = 0.0
+        switch mode {
+        case .left: dx = Double(b.minX - s.minX)
+        case .right: dx = Double(b.maxX - s.maxX)
+        case .centerX: dx = Double(b.midX - s.midX)
+        case .bottom: dy = Double(b.minY - s.minY)
+        case .top: dy = Double(b.maxY - s.maxY)
+        case .centerY: dy = Double(b.midY - s.midY)
+        }
+        var out = shape
+        out.x = r3(shape.x + dx)
+        out.y = r3(shape.y + dy)
+        return out
+    }
+
+    /// Obszary do zapisu (jak `checkSceneShapes` w CRM): najwyżej 30, każdy w zakresach; z salą bez rzutu — nie da się
+    /// wyciąć całej sali, sala z obszarami do 300 × 300 m.
+    static func checked(_ list: [SceneRoomShape], room: SceneRoom?) -> (shapes: [SceneRoomShape]?, error: String?) {
+        guard list.count <= maxCount else { return (nil, "Obszary sali: najwyżej \(maxCount).") }
+        var out: [SceneRoomShape] = []
+        var ids = Set<String>()
+        for (index, shape) in list.enumerated() {
+            let result = shape.checked(index)
+            guard var valid = result.shape else { return (nil, result.error) }
+            if ids.contains(valid.id) { valid.id = "k\(index + 1)" }
+            while ids.contains(valid.id) { valid.id += "x" }
+            ids.insert(valid.id)
+            out.append(valid)
+        }
+        if let room, !out.isEmpty {
+            guard let b = SceneRoomRegion.bounds(room.region(out).walls) else { return (nil, "Obszary sali: odejmowane obszary wycinają całą salę.") }
+            guard b.width <= 300, b.height <= 300 else { return (nil, "Sala z obszarami: najwyżej 300 × 300 m.") }
+        }
+        return (out, nil)
+    }
+}
+
+/// Sala z obszarami (jak `composeVenueRegion` w CRM): ((sale bazowe ∪ dodane) ∩ części wspólne) − odejmowane. Krawędzie
+/// wszystkich obrysów dzielą się w punktach przecięć; kawałek jest ścianą, gdy po jednej stronie jest sala, a po drugiej nie.
+/// Ściany — odcinki z salą po lewej stronie (`shapeWalls` — tylko z krawędzi obszarów, do ścian z rzutu obiektu),
+/// pierścienie — zewnętrzne przeciwnie do wskazówek zegara, otwory zgodnie z nimi.
 enum SceneRoomRegion {
     struct Result {
         var walls: [Double]
+        var shapeWalls: [Double]
         var rings: [[CGPoint]]
     }
 
@@ -414,22 +665,31 @@ enum SceneRoomRegion {
         let poly: Int
     }
 
-    static func compose(base: [CGPoint], shapes: [SceneRoomShape]) -> Result {
+    static func compose(base: [CGPoint], shapes: [SceneRoomShape]) -> Result { compose(bases: [base], shapes: shapes) }
+
+    static func compose(bases: [[CGPoint]], shapes: [SceneRoomShape]) -> Result {
+        let usable = bases.filter { $0.count >= 3 }
         if shapes.isEmpty {
             var walls: [Double] = []
-            for i in base.indices {
-                let a = base[i], b = base[(i + 1) % base.count]
-                walls += [Double(a.x), Double(a.y), Double(b.x), Double(b.y)]
+            for base in usable {
+                for i in base.indices {
+                    let a = base[i], b = base[(i + 1) % base.count]
+                    walls += [Double(a.x), Double(a.y), Double(b.x), Double(b.y)]
+                }
             }
-            return Result(walls: walls, rings: [area(base) >= 0 ? base : base.reversed()])
+            return Result(walls: walls, shapeWalls: [], rings: usable.map { area($0) >= 0 ? $0 : $0.reversed() })
         }
-        var polys: [(ring: [CGPoint], add: Bool)] = [(ring: base, add: true)]
-        for shape in shapes { polys.append((ring: shape.ring, add: shape.op == .add)) }
-        let adds = polys.filter { $0.add }.map { $0.ring }
-        let cuts = polys.filter { !$0.add }.map { $0.ring }
+        var polys: [(ring: [CGPoint], op: SceneRoomShape.Op)] = usable.map { (ring: $0, op: SceneRoomShape.Op.add) }
+        for shape in shapes { polys.append((ring: shape.ring, op: shape.op)) }
+        let adds = polys.filter { $0.op == .add }.map { $0.ring }
+        let meets = polys.filter { $0.op == .intersect }.map { $0.ring }
+        let cuts = polys.filter { $0.op == .cut }.map { $0.ring }
         func inRegion(_ x: Double, _ y: Double) -> Bool {
-            adds.contains { inside($0, x, y) } && !cuts.contains { inside($0, x, y) }
+            guard adds.contains(where: { inside($0, x, y) }) else { return false }
+            guard meets.allSatisfy({ inside($0, x, y) }) else { return false }
+            return !cuts.contains { inside($0, x, y) }
         }
+        let baseCount = usable.count
         var edges: [Edge] = []
         for (index, p) in polys.enumerated() {
             for i in p.ring.indices {
@@ -437,7 +697,7 @@ enum SceneRoomRegion {
                 edges.append(Edge(ax: Double(a.x), ay: Double(a.y), bx: Double(b.x), by: Double(b.y), poly: index))
             }
         }
-        var segments: [[Double]] = []
+        var segments: [Segment] = []
         for e in edges {
             let rx = e.bx - e.ax, ry = e.by - e.ay
             let len2 = rx * rx + ry * ry
@@ -478,12 +738,22 @@ enum SceneRoomRegion {
                 let mx = e.ax + rx * (t0 + t1) / 2, my = e.ay + ry * (t0 + t1) / 2
                 let left = inRegion(mx + nx, my + ny)
                 let right = inRegion(mx - nx, my - ny)
-                if left != right { segments.append(left ? [px0, py0, px1, py1] : [px1, py1, px0, py0]) }
+                if left != right {
+                    segments.append(Segment(points: left ? [px0, py0, px1, py1] : [px1, py1, px0, py0], shape: e.poly >= baseCount))
+                }
                 t0 = t1; px0 = px1; py0 = py1
             }
         }
-        let walls = mergeNear(segments)
-        return Result(walls: walls.flatMap { $0 }, rings: chain(walls))
+        let merged = mergeNear(segments)
+        let walls = merged.map { $0.points }
+        let shapeWalls = merged.filter { $0.shape }.flatMap { $0.points }
+        return Result(walls: walls.flatMap { $0 }, shapeWalls: shapeWalls, rings: chain(walls))
+    }
+
+    /// Odcinek granicy; `shape` — z krawędzi obszaru (nie sali bazowej).
+    private struct Segment {
+        let points: [Double]
+        let shape: Bool
     }
 
     private struct Cell: Hashable { let x: Int, y: Int }
@@ -491,7 +761,7 @@ enum SceneRoomRegion {
     private struct SegmentKey: Hashable { let ax: Double, ay: Double, bx: Double, by: Double }
 
     /// Końce odcinków bliższe niż 0,2 mm — jeden punkt; odcinki zerowe i powtórzone — bez powtórzeń.
-    private static func mergeNear(_ segments: [[Double]]) -> [[Double]] {
+    private static func mergeNear(_ segments: [Segment]) -> [Segment] {
         var cells: [Cell: Key] = [:]
         func point(_ x: Double, _ y: Double) -> Key {
             let ix = Int((x * grid).rounded()), iy = Int((y * grid).rounded())
@@ -505,14 +775,14 @@ enum SceneRoomRegion {
             return key
         }
         var seen = Set<SegmentKey>()
-        var out: [[Double]] = []
+        var out: [Segment] = []
         for s in segments {
-            let a = point(s[0], s[1]), b = point(s[2], s[3])
+            let a = point(s.points[0], s.points[1]), b = point(s.points[2], s.points[3])
             if a == b { continue }
             let key = SegmentKey(ax: a.x, ay: a.y, bx: b.x, by: b.y)
             if seen.contains(key) { continue }
             seen.insert(key)
-            out.append([a.x, a.y, b.x, b.y])
+            out.append(Segment(points: [a.x, a.y, b.x, b.y], shape: s.shape))
         }
         return out
     }
@@ -558,8 +828,8 @@ enum SceneRoomRegion {
 
 /// Sala bez rzutu obiektu (jak `SceneRoom` w CRM): prostokąt długość (X) × szerokość (Y) ze środkiem w 0,0 albo własny
 /// kształt — `outline` (narożniki w układzie rzutu) i `arcs` (strzałka łuku każdej ściany od narożnika i do i+1, dodatnia
-/// na zewnątrz sali). Przy kształcie długość i szerokość to wymiary obrysu. `shapes` — dodawane i odejmowane prostokąty
-/// i owale (`SceneRoomRegion`): sala bazowa zostaje.
+/// na zewnątrz sali). Przy kształcie długość i szerokość to wymiary obrysu. Obszary (dodane, odjęte, części wspólne) —
+/// `VisualizationSceneDoc.shapes` (`SceneRoomRegion`): sala bazowa zostaje.
 struct SceneRoom: Codable, Equatable {
     var length: Double
     var width: Double
@@ -568,7 +838,6 @@ struct SceneRoom: Codable, Equatable {
     var rooms: [String]
     var outline: [[Double]]?
     var arcs: [Double]?
-    var shapes: [SceneRoomShape]?
 
     init(length: Double, width: Double, height: Double, rooms: [String] = [], outline: [[Double]]? = nil, arcs: [Double]? = nil) {
         self.length = length; self.width = width; self.height = height; self.rooms = rooms; self.outline = outline; self.arcs = arcs
@@ -581,7 +850,6 @@ struct SceneRoom: Codable, Equatable {
         rooms = (try? c.decodeIfPresent([String].self, forKey: .rooms)) ?? []
         outline = try? c.decodeIfPresent([[Double]].self, forKey: .outline)
         arcs = try? c.decodeIfPresent([Double].self, forKey: .arcs)
-        shapes = try? c.decodeIfPresent([SceneRoomShape].self, forKey: .shapes)
     }
 
     /// Sala, gdy nic nie wiadomo (do poprawienia w edytorze).
@@ -675,45 +943,23 @@ struct SceneRoom: Codable, Equatable {
         return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
-    /// Sala z kształtami: ściany i pierścienie granicy (jak `roomRegion` w CRM).
-    var region: SceneRoomRegion.Result { SceneRoomRegion.compose(base: polygon, shapes: shapes ?? []) }
+    /// Sala z obszarami: ściany i pierścienie granicy (jak `roomRegion` w CRM).
+    func region(_ shapes: [SceneRoomShape]) -> SceneRoomRegion.Result { SceneRoomRegion.compose(base: polygon, shapes: shapes) }
 
-    /// Zakres sali z kształtami.
-    var bounds: CGRect {
-        guard let shapes, !shapes.isEmpty else { return baseBounds }
-        return SceneRoomRegion.bounds(region.walls) ?? baseBounds
+    /// Zakres sali bez obszarów (jak `baseBounds`).
+    var bounds: CGRect { baseBounds }
+
+    /// Zakres sali z obszarami.
+    func bounds(_ shapes: [SceneRoomShape]) -> CGRect {
+        guard !shapes.isEmpty else { return baseBounds }
+        return SceneRoomRegion.bounds(region(shapes).walls) ?? baseBounds
     }
 
-    /// Ściany sali jako odcinki (płaska lista x1, y1, x2, y2), z kształtami.
-    var wallSegments: [Double] { region.walls }
-
-    /// Nowy kształt („Dodaj” / „Odejmij”, jak `newRoomShape` w CRM): dodany prostokąt wystaje za ścianę +Y, dodany owal —
-    /// półkole za ścianą +X, odjęty prostokąt — ścięty narożnik +X +Y, odjęty owal — otwór w środku sali.
-    func newShape(_ op: SceneRoomShape.Op, _ kind: SceneRoomShape.Kind, id: String) -> SceneRoomShape {
-        let b = baseBounds
-        let x0 = Double(b.minX), x1 = Double(b.maxX), y0 = Double(b.minY), y1 = Double(b.maxY)
-        let length = x1 - x0, width = y1 - y0
-        func r2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
-        func size(_ v: Double) -> Double { max(1, (v * 10).rounded() / 10) }
-        let cx = r2((x0 + x1) / 2), cy = r2((y0 + y1) / 2)
-        switch (op, kind) {
-        case (.add, .rect):
-            let w = size(width / 4)
-            return SceneRoomShape(id: id, op: op, kind: kind, x: cx, y: r2(y1 + w / 4), length: size(length / 3), width: w, rotation: 0)
-        case (.add, .ellipse):
-            let d = size(width / 2)
-            return SceneRoomShape(id: id, op: op, kind: kind, x: r2(x1), y: cy, length: d, width: d, rotation: 0)
-        case (.cut, .rect):
-            return SceneRoomShape(id: id, op: op, kind: kind, x: r2(x1), y: r2(y1), length: size(length / 3), width: size(width / 3), rotation: 0)
-        case (.cut, .ellipse):
-            let d = size(min(length, width) / 4)
-            return SceneRoomShape(id: id, op: op, kind: kind, x: cx, y: cy, length: d, width: d, rotation: 0)
-        }
-    }
+    /// Ściany sali bazowej jako odcinki (płaska lista x1, y1, x2, y2).
+    var wallSegments: [Double] { region([]).walls }
 
     /// Wymiary w zakresach (zaokrąglone do cm), kształt: 3–200 narożników, łuki najwyżej pół ściany, długość i szerokość
-    /// z obrysu, najwyżej 30 kształtów, sala z kształtami do 300 × 300 m — jak `checkSceneRoom` w CRM; `nil` — poza zakresem,
-    /// z komunikatem.
+    /// z obrysu — jak `checkSceneRoom` w CRM; `nil` — poza zakresem, z komunikatem.
     func checked() -> (room: SceneRoom?, error: String?) {
         var out = self
         for limit in Self.limits {
@@ -739,26 +985,6 @@ struct SceneRoom: Codable, Equatable {
             out.length = (Double(b.width) * 100).rounded() / 100
             out.width = (Double(b.height) * 100).rounded() / 100
         }
-        if let list = shapes {
-            guard list.count <= SceneRoomShape.maxCount else { return (nil, "Kształty sali: najwyżej \(SceneRoomShape.maxCount).") }
-            var checkedShapes: [SceneRoomShape] = []
-            var ids = Set<String>()
-            for (index, shape) in list.enumerated() {
-                let result = shape.checked(index)
-                guard var valid = result.shape else { return (nil, result.error) }
-                if ids.contains(valid.id) { valid.id = "k\(index + 1)" }
-                while ids.contains(valid.id) { valid.id += "x" }
-                ids.insert(valid.id)
-                checkedShapes.append(valid)
-            }
-            out.shapes = checkedShapes.isEmpty ? nil : checkedShapes
-            if !checkedShapes.isEmpty {
-                guard let b = SceneRoomRegion.bounds(out.region.walls) else {
-                    return (nil, "Kształty sali: odejmowane kształty wycinają całą salę.")
-                }
-                guard b.width <= 300, b.height <= 300 else { return (nil, "Sala z kształtami: najwyżej 300 × 300 m.") }
-            }
-        }
         return (out, nil)
     }
 }
@@ -781,6 +1007,8 @@ struct VisualizationSceneDoc: Codable, Equatable {
     var clearance: Double? = nil
     /// Nazwy grup (`SceneItem.groups`); grupa bez nazwy — „Grupa”.
     var groupNames: [String: String]? = nil
+    /// Obszary sali z trybu „Sala” (dodane, odjęte, części wspólne) — na sali bez rzutu i na rzucie obiektu.
+    var shapes: [SceneRoomShape]? = nil
 }
 
 /// Przejście między stołami i wysokość uszu na powierzchniach predykcji (jak w CRM i cad-service).

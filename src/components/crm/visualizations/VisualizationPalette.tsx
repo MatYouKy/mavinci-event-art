@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, LayoutGrid, Library, Pencil, Search, Trash2 } from 'lucide-react';
 import {
   DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, type SceneCatalogItem, type SceneGroup, type SceneKind,
@@ -13,7 +13,8 @@ import VisualizationHint from './VisualizationHint';
  * Paleta edytora wizualizacji jako drzewo (CRM; Mac — `VisualizationPaletteView`): grupy (Scena i parkiet, Multimedia,
  * Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
  * z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami). Kliknięcie dodaje element
- * w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Szukanie filtruje liście drzewa.
+ * w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Szukanie filtruje liście drzewa. W trybie „Sala” paleta
+ * ma tylko elementy sali (grupa „Sala”), w aranżacji — wszystko poza nimi.
  */
 
 /** Pozycja palety: rodzaj (sprzęt z katalogu, gotowa dekoracja) albo grupa z biblioteki (`block` — wtedy `kind` bez znaczenia). */
@@ -67,7 +68,13 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[]): Group[] {
   })];
 }
 
-export default function VisualizationPalette({ catalog, blocks, disabled, onPick, onTables, onOther, onRenameBlock, onDeleteBlock }: {
+export default function VisualizationPalette({
+  mode, header, catalog, blocks, disabled, onPick, onTables, onOther, onRenameBlock, onDeleteBlock,
+}: {
+  /** Tryb edytora: „Sala” — tylko elementy sali (słup, okno, drzwi), „Aranżacja” — wszystko poza nimi. */
+  mode: 'room' | 'arrange';
+  /** Nad paletą (tryb „Sala”: rysowanie obszarów). */
+  header?: ReactNode;
   catalog: SceneCatalogItem[];
   /** Biblioteka grup (`null` — bez migracji albo bez dostępu: sekcji nie ma). */
   blocks: SceneBlock[] | null;
@@ -81,9 +88,9 @@ export default function VisualizationPalette({ catalog, blocks, disabled, onPick
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({ library: true, scena: true, meble: true });
   const tree = useMemo(() => {
-    const all = buildTree(catalog, blocks ?? []);
+    const all = buildTree(catalog, blocks ?? []).filter((g) => (mode === 'room' ? g.id === 'sala' : g.id !== 'sala'));
     return blocks ? all : all.filter((g) => g.id !== 'library');
-  }, [catalog, blocks]);
+  }, [catalog, blocks, mode]);
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => (q
     ? tree.map((g) => ({
@@ -142,14 +149,15 @@ export default function VisualizationPalette({ catalog, blocks, disabled, onPick
 
   return (
     <div className="flex h-full flex-col gap-2">
-      <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Dodaj</h3>
+      {header}
+      <h3 className="font-atom text-sm uppercase text-[#d3bb73]">{mode === 'room' ? 'Elementy sali' : 'Dodaj'}</h3>
       <div className="relative">
         <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#e5e4e2]/40" />
         <input className={`${inputClass} py-1.5 pl-8 text-xs`} placeholder="Szukaj elementu…" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
         {filtered.map((group) => {
-          const expanded = !!q || !!open[group.id];
+          const expanded = !!q || mode === 'room' || !!open[group.id];
           return (
             <div key={group.id}>
               <button type="button" onClick={() => setOpen((o) => ({ ...o, [group.id]: !o[group.id] }))}

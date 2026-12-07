@@ -1,14 +1,16 @@
 /**
- * Kształty sali bez rzutu obiektu: dodawane i odejmowane prostokąty i owale (panel „Sala” → „Kształty sali”: „Dodaj” /
- * „Odejmij”). Sala bazowa (wymiary albo narożniki i łuki) zostaje bez zmian, a każdy kształt przesuwa się, zmienia i usuwa
- * osobno. Sala = (sala bazowa ∪ dodane) − odejmowane: odejmowane wycinają zawsze, także z dodanych.
+ * Obszary sali (tryb „Sala” edytora, `scene.shapes`): prostokąty i owale rysowane przeciąganiem po podłodze — „Dodaj”,
+ * „Odejmij” albo „Część wspólna”. Sala bazowa (sala bez rzutu: wymiary albo narożniki i łuki; z rzutem obiektu: wybrane
+ * części sal albo zakres rzutu) zostaje bez zmian, a każdy obszar przesuwa się, zmienia i usuwa osobno.
+ * Sala = ((sala bazowa ∪ dodane) ∩ części wspólne) − odejmowane: odejmowane wycinają zawsze, także z dodanych.
  *
- * Wynik: ściany — odcinki granicy (sala po lewej stronie odcinka) i pierścienie granicy (zewnętrzne przeciwnie do
- * wskazówek zegara, otwory — zgodnie z nimi), z których podłoga dzieli się na trójkąty (otwory dołączone mostkiem do obrysu,
- * jak w earcut). Ten sam algorytm na Macu: `SceneRoomRegion` w `VisualizationModels.swift`.
+ * Wynik: ściany — odcinki granicy (sala po lewej stronie odcinka; `shapeWalls` — tylko z krawędzi obszarów, do dołożenia
+ * do ścian z rzutu obiektu) i pierścienie granicy (zewnętrzne przeciwnie do wskazówek zegara, otwory — zgodnie z nimi),
+ * z których podłoga dzieli się na trójkąty (otwory dołączone mostkiem do obrysu, jak w earcut). Ten sam algorytm na Macu:
+ * `SceneRoomRegion` w `VisualizationModels.swift`.
  */
 
-export type RoomShapeOp = 'add' | 'cut';
+export type RoomShapeOp = 'add' | 'cut' | 'intersect';
 export type RoomShapeKind = 'rect' | 'ellipse';
 
 export interface SceneRoomShape {
@@ -31,6 +33,8 @@ export type Ring = [number, number][];
 export interface RoomRegion {
   /** Ściany: odcinki granicy sali (płaska lista x1, y1, x2, y2; sala po lewej stronie odcinka). */
   walls: number[];
+  /** Ściany z krawędzi obszarów (bez krawędzi sali bazowej) — z rzutem obiektu dochodzą do ścian z rzutu. */
+  shapeWalls: number[];
   /** Pierścienie granicy: zewnętrzne przeciwnie do wskazówek zegara, otwory — zgodnie z nimi. */
   rings: Ring[];
 }
@@ -38,6 +42,16 @@ export interface RoomRegion {
 export const ROOM_MAX_SHAPES = 30;
 export const ROOM_SHAPE_LIMITS = { min: 0.1, max: 300 };
 export const ROOM_SHAPE_LABELS: Record<RoomShapeKind, string> = { rect: 'prostokąt', ellipse: 'owal' };
+/** Działania obszarów w kolejności przycisków, z opisem do dymków. */
+export const ROOM_SHAPE_OPS: { op: RoomShapeOp; label: string; hint: string }[] = [
+  { op: 'add', label: 'Dodaj', hint: 'Obszar dochodzi do sali (dobudówka, wnęka, taras).' },
+  { op: 'cut', label: 'Odejmij', hint: 'Obszar wycina salę (ścięty narożnik, filar, klatka schodowa, atrium) — także z dodanych.' },
+  { op: 'intersect', label: 'Część wspólna', hint: 'Zostaje tylko część sali wspólna z obszarem (np. sala przycięta do półkola).' },
+];
+/** Kolory obszarów na widoku: dodawane — zielone, odejmowane — czerwone, części wspólne — niebieskie. */
+export const ROOM_SHAPE_COLORS: Record<RoomShapeOp, string> = { add: '#2f9e44', cut: '#e03131', intersect: '#1c7ed6' };
+/** Przyciąganie obszarów do ścian, narożników i innych obszarów [m]. */
+export const ROOM_SNAP_M = 0.25;
 
 /** Owal jako wielokąt (48 boków). */
 const ELLIPSE_STEPS = 48;
@@ -103,7 +117,7 @@ export function insideRing(ring: Ring, x: number, y: number): boolean {
 /** Kształt z żądania (zapis sceny): rodzaj, położenie, wymiary 0,1–300 m — inaczej błąd po polsku. */
 export function checkRoomShape(value: unknown, index: number): SceneRoomShape | string {
   const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-  const op: RoomShapeOp | null = raw.op === 'add' ? 'add' : raw.op === 'cut' ? 'cut' : null;
+  const op: RoomShapeOp | null = raw.op === 'add' || raw.op === 'cut' || raw.op === 'intersect' ? raw.op : null;
   const kind: RoomShapeKind | null = raw.kind === 'rect' ? 'rect' : raw.kind === 'ellipse' ? 'ellipse' : null;
   const label = `Kształt sali ${index + 1}`;
   if (!op || !kind) return `${label}: nieznany rodzaj.`;
@@ -137,29 +151,41 @@ export function segmentsBounds(flat: number[]): [number, number, number, number]
 
 interface Edge { ax: number; ay: number; bx: number; by: number; poly: number }
 
-/**
- * Sala z kształtami: granica (sala bazowa ∪ dodane) − odejmowane. Krawędzie wszystkich obrysów dzielą się w punktach
- * przecięć (i na końcach odcinków współliniowych); kawałek jest ścianą, gdy po jednej stronie jest sala, a po drugiej nie.
- * Bez kształtów — obrys sali bazowej bez zmian.
- */
+/** Sala z obszarami dla jednej sali bazowej (sala bez rzutu). */
 export function composeRoomRegion(base: Ring, shapes: SceneRoomShape[]): RoomRegion {
+  return composeVenueRegion([base], shapes);
+}
+
+/**
+ * Sala z obszarami: granica ((sale bazowe ∪ dodane) ∩ części wspólne) − odejmowane. Krawędzie wszystkich obrysów dzielą się
+ * w punktach przecięć (i na końcach odcinków współliniowych); kawałek jest ścianą, gdy po jednej stronie jest sala, a po
+ * drugiej nie. Bez obszarów — obrysy sal bazowych bez zmian.
+ */
+export function composeVenueRegion(bases: Ring[], shapes: SceneRoomShape[]): RoomRegion {
+  const usable = bases.filter((b) => b.length >= 3);
   if (!shapes.length) {
-    const walls = base.flatMap((a, i) => {
+    const walls = usable.flatMap((base) => base.flatMap((a, i) => {
       const b = base[(i + 1) % base.length];
       return [a[0], a[1], b[0], b[1]];
-    });
-    return { walls, rings: [ringArea(base) >= 0 ? base : [...base].reverse()] };
+    }));
+    return { walls, shapeWalls: [], rings: usable.map((base) => (ringArea(base) >= 0 ? base : [...base].reverse())) };
   }
-  const polys = [{ ring: base, add: true }, ...shapes.map((s) => ({ ring: roomShapeRing(s), add: s.op === 'add' }))];
-  const adds = polys.filter((p) => p.add).map((p) => p.ring);
-  const cuts = polys.filter((p) => !p.add).map((p) => p.ring);
-  const inside = (x: number, y: number) => adds.some((r) => insideRing(r, x, y)) && !cuts.some((r) => insideRing(r, x, y));
+  const polys = [
+    ...usable.map((ring) => ({ ring, op: 'add' as RoomShapeOp })),
+    ...shapes.map((s) => ({ ring: roomShapeRing(s), op: s.op })),
+  ];
+  const adds = polys.filter((p) => p.op === 'add').map((p) => p.ring);
+  const meets = polys.filter((p) => p.op === 'intersect').map((p) => p.ring);
+  const cuts = polys.filter((p) => p.op === 'cut').map((p) => p.ring);
+  const inside = (x: number, y: number) => adds.some((r) => insideRing(r, x, y)) && meets.every((r) => insideRing(r, x, y))
+    && !cuts.some((r) => insideRing(r, x, y));
+  const fromShape = (poly: number) => poly >= usable.length;
   const edges: Edge[] = [];
   polys.forEach((p, poly) => p.ring.forEach((a, i) => {
     const b = p.ring[(i + 1) % p.ring.length];
     edges.push({ ax: a[0], ay: a[1], bx: b[0], by: b[1], poly });
   }));
-  const segments: [number, number, number, number][] = [];
+  const segments: Segment[] = [];
   for (const e of edges) {
     const rx = e.bx - e.ax;
     const ry = e.by - e.ay;
@@ -209,21 +235,25 @@ export function composeRoomRegion(base: Ring, shapes: SceneRoomShape[]): RoomReg
       const my = e.ay + (ry * (t0 + t1)) / 2;
       const left = inside(mx + nx, my + ny);
       const right = inside(mx - nx, my - ny);
-      if (left !== right) segments.push(left ? [px0, py0, px1, py1] : [px1, py1, px0, py0]);
+      if (left !== right) segments.push({ points: left ? [px0, py0, px1, py1] : [px1, py1, px0, py0], shape: fromShape(e.poly) });
       t0 = t1;
       px0 = px1;
       py0 = py1;
     }
   }
-  const walls = mergeNearPoints(segments);
-  return { walls: walls.flat(), rings: chainRings(walls) };
+  const merged = mergeNearPoints(segments);
+  const walls = merged.map((s) => s.points);
+  return { walls: walls.flat(), shapeWalls: merged.filter((s) => s.shape).flatMap((s) => s.points), rings: chainRings(walls) };
 }
+
+/** Odcinek granicy; `shape` — z krawędzi obszaru (nie sali bazowej). */
+interface Segment { points: [number, number, number, number]; shape: boolean }
 
 /**
  * Końce odcinków bliższe niż 0,2 mm — jeden punkt (ten sam punkt policzony z dwóch krawędzi może wypaść w sąsiednich
  * oczkach siatki); odcinki zerowe i powtórzone (wspólne krawędzie kształtów) — bez powtórzeń.
  */
-function mergeNearPoints(segments: [number, number, number, number][]): [number, number, number, number][] {
+function mergeNearPoints(segments: Segment[]): Segment[] {
   const cells = new Map<string, [number, number]>();
   const point = (x: number, y: number): [number, number] => {
     const ix = Math.round(x * GRID);
@@ -239,16 +269,16 @@ function mergeNearPoints(segments: [number, number, number, number][]): [number,
     return p;
   };
   const seen = new Set<string>();
-  const out: [number, number, number, number][] = [];
+  const out: Segment[] = [];
   for (const s of segments) {
-    const a = point(s[0], s[1]);
-    const b = point(s[2], s[3]);
+    const a = point(s.points[0], s.points[1]);
+    const b = point(s.points[2], s.points[3]);
     if (a === b) continue;
-    const segment: [number, number, number, number] = [a[0], a[1], b[0], b[1]];
-    const key = segment.join(',');
+    const points: [number, number, number, number] = [a[0], a[1], b[0], b[1]];
+    const key = points.join(',');
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(segment);
+    out.push({ points, shape: s.shape });
   }
   return out;
 }
@@ -416,4 +446,176 @@ export function regionTriangles(rings: Ring[]): [number, number][] {
     for (const i of earClip(poly)) out.push(poly[i]);
   });
   return out;
+}
+
+// MARK: Sala bazowa, nowe obszary, przyciąganie, wyrównanie
+
+/**
+ * Sale bazowe z rzutem obiektu: wybrane części sal (bez wyboru — wszystkie), bez części — prostokąt zakresu rzutu.
+ */
+export function venueBases(
+  parts: { name: string; outline: [number, number][] }[], chosen: string[], zakres: [number, number, number, number] | null,
+): Ring[] {
+  const picked = parts.filter((p) => p.outline.length >= 3 && (!chosen.length || chosen.includes(p.name))).map((p) => p.outline);
+  if (picked.length) return picked;
+  if (!zakres) return [];
+  const [x0, y0, x1, y1] = zakres;
+  return [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
+}
+
+/** Zakres pierścieni [x0, y0, x1, y1] (lista punktów jak odcinki — para po parze); `null` — brak punktów. */
+export function ringsBounds(rings: Ring[]): [number, number, number, number] | null {
+  return segmentsBounds(rings.flatMap((ring) => ring.flatMap((p) => [p[0], p[1]])));
+}
+
+/** Zakres obszaru (obrys po obrocie). */
+export function roomShapeBounds(shape: SceneRoomShape): [number, number, number, number] {
+  const ring = roomShapeRing(shape);
+  const xs = ring.map((p) => p[0]);
+  const ys = ring.map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * Nowy obszar z przycisku (bez rysowania) w zakresie sali bazowej [x0, y0, x1, y1] — od razu widoczny: dodany prostokąt
+ * wystaje za krawędź +Y (dobudówka, wnęka), dodany owal — półkole za krawędzią +X, odjęty prostokąt — ścięty narożnik +X +Y,
+ * odjęty owal — otwór w środku (słup, atrium), część wspólna — owal na całą salę (sala przycięta do owalu).
+ */
+export function newRoomShape(bounds: [number, number, number, number], op: RoomShapeOp, kind: RoomShapeKind, id: string): SceneRoomShape {
+  const [x0, y0, x1, y1] = bounds;
+  const length = x1 - x0;
+  const width = y1 - y0;
+  const cx = r2((x0 + x1) / 2);
+  const cy = r2((y0 + y1) / 2);
+  const size = (v: number) => Math.max(1, Math.round(v * 10) / 10);
+  if (op === 'intersect') return { id, op, kind, x: cx, y: cy, length: size(length), width: size(width), rotation: 0 };
+  if (op === 'add' && kind === 'rect') {
+    const w = size(width / 4);
+    return { id, op, kind, x: cx, y: r2(y1 + w / 4), length: size(length / 3), width: w, rotation: 0 };
+  }
+  if (op === 'add') {
+    const d = size(width / 2);
+    return { id, op, kind, x: r2(x1), y: cy, length: d, width: d, rotation: 0 };
+  }
+  if (kind === 'rect') return { id, op, kind, x: r2(x1), y: r2(y1), length: size(length / 3), width: size(width / 3), rotation: 0 };
+  const d = size(Math.min(length, width) / 4);
+  return { id, op, kind, x: cx, y: cy, length: d, width: d, rotation: 0 };
+}
+
+/**
+ * Obszar rysowany przeciąganiem od punktu `start` do `end` (bez obrotu): `square` — kwadrat / koło (Shift), `fromCenter` —
+ * od środka (Alt / Option). `null` — za mały (krótsze niż 0,1 m).
+ */
+export function roomShapeFromDrag(
+  start: [number, number], end: [number, number], kind: RoomShapeKind, op: RoomShapeOp, id: string, square: boolean, fromCenter: boolean,
+): SceneRoomShape | null {
+  let dx = end[0] - start[0];
+  let dy = end[1] - start[1];
+  if (square) {
+    const side = Math.max(Math.abs(dx), Math.abs(dy));
+    dx = Math.sign(dx || 1) * side;
+    dy = Math.sign(dy || 1) * side;
+  }
+  const length = fromCenter ? 2 * Math.abs(dx) : Math.abs(dx);
+  const width = fromCenter ? 2 * Math.abs(dy) : Math.abs(dy);
+  if (length < ROOM_SHAPE_LIMITS.min || width < ROOM_SHAPE_LIMITS.min) return null;
+  const x = fromCenter ? start[0] : start[0] + dx / 2;
+  const y = fromCenter ? start[1] : start[1] + dy / 2;
+  return { id, op, kind, x: r3(x), y: r3(y), length: r3(Math.min(ROOM_SHAPE_LIMITS.max, length)), width: r3(Math.min(ROOM_SHAPE_LIMITS.max, width)), rotation: 0 };
+}
+
+/** Punkty i linie do przyciągania obszarów: narożniki sal bazowych i ścian, krawędzie i środki innych obszarów. */
+export interface SnapTargets { points: [number, number][]; xs: number[]; ys: number[] }
+
+export function roomSnapTargets(bases: Ring[], walls: number[], shapes: SceneRoomShape[], except: string | null): SnapTargets {
+  const points: [number, number][] = [];
+  for (const base of bases) for (const p of base) points.push([p[0], p[1]]);
+  for (let i = 0; i + 3 < walls.length; i += 4) points.push([walls[i], walls[i + 1]], [walls[i + 2], walls[i + 3]]);
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  for (const shape of shapes) {
+    if (shape.id === except) continue;
+    const [x0, y0, x1, y1] = roomShapeBounds(shape);
+    xs.push(x0, x1, shape.x);
+    ys.push(y0, y1, shape.y);
+    points.push([shape.x, shape.y]);
+    for (const p of roomShapeRing(shape)) if (shape.kind === 'rect') points.push([p[0], p[1]]);
+  }
+  return { points, xs, ys };
+}
+
+/**
+ * Punkt obszaru z przyciąganiem: najbliższy narożnik w zasięgu `tolerance` (oba wymiary), inaczej osobno X i Y do najbliższej
+ * krawędzi; bez przyciągania — siatka `step`. Wynik z informacją, czy coś przyciągnęło (linie pomocnicze na widoku).
+ */
+export function snapRoomPoint(
+  x: number, y: number, targets: SnapTargets, step: number, tolerance = ROOM_SNAP_M,
+): { x: number; y: number; snapX: number | null; snapY: number | null } {
+  const grid = (v: number) => Math.round(Math.round(v / step) * step * 1000) / 1000;
+  let best: [number, number] | null = null;
+  let bestD = tolerance;
+  for (const p of targets.points) {
+    const d = Math.hypot(p[0] - x, p[1] - y);
+    if (d <= bestD) { bestD = d; best = p; }
+  }
+  if (best) return { x: r3(best[0]), y: r3(best[1]), snapX: best[0], snapY: best[1] };
+  const nearest = (value: number, list: number[]) => {
+    let found: number | null = null;
+    let distance = tolerance;
+    for (const v of list) {
+      const d = Math.abs(v - value);
+      if (d <= distance) { distance = d; found = v; }
+    }
+    return found;
+  };
+  const sx = nearest(x, targets.xs);
+  const sy = nearest(y, targets.ys);
+  return { x: sx !== null ? r3(sx) : grid(x), y: sy !== null ? r3(sy) : grid(y), snapX: sx, snapY: sy };
+}
+
+/**
+ * Obszar przesuwany za środek: krawędzie i środek obszaru przyciągają się (osobno w X i Y) do krawędzi sali i innych
+ * obszarów; bez przyciągania — środek na siatce `step`.
+ */
+export function snapRoomShapeMove(shape: SceneRoomShape, x: number, y: number, targets: SnapTargets, step: number, tolerance = ROOM_SNAP_M): { x: number; y: number } {
+  const [bx0, by0, bx1, by1] = roomShapeBounds({ ...shape, x, y });
+  const pick = (values: number[], list: number[]) => {
+    let shift: number | null = null;
+    let distance = tolerance;
+    for (const value of values) {
+      for (const v of list) {
+        const d = Math.abs(v - value);
+        if (d <= distance) { distance = d; shift = v - value; }
+      }
+    }
+    return shift;
+  };
+  const grid = (v: number) => Math.round(Math.round(v / step) * step * 1000) / 1000;
+  const dx = pick([bx0, bx1, x], targets.xs);
+  const dy = pick([by0, by1, y], targets.ys);
+  return { x: dx !== null ? r3(x + dx) : grid(x), y: dy !== null ? r3(y + dy) : grid(y) };
+}
+
+export type RoomShapeAlign = 'left' | 'right' | 'bottom' | 'top' | 'centerX' | 'centerY';
+export const ROOM_SHAPE_ALIGNS: { mode: RoomShapeAlign; label: string }[] = [
+  { mode: 'left', label: 'Do lewej krawędzi sali' }, { mode: 'centerX', label: 'Na środek sali (w poziomie)' },
+  { mode: 'right', label: 'Do prawej krawędzi sali' }, { mode: 'top', label: 'Do górnej krawędzi sali' },
+  { mode: 'centerY', label: 'Na środek sali (w pionie)' }, { mode: 'bottom', label: 'Do dolnej krawędzi sali' },
+];
+
+/** Wyrównanie obszaru do krawędzi albo środka sali bazowej [x0, y0, x1, y1] (jak na widoku „Z góry”: X w prawo, Y w górę). */
+export function alignRoomShape(shape: SceneRoomShape, bounds: [number, number, number, number], mode: RoomShapeAlign): SceneRoomShape {
+  const [sx0, sy0, sx1, sy1] = roomShapeBounds(shape);
+  const [x0, y0, x1, y1] = bounds;
+  let dx = 0;
+  let dy = 0;
+  if (mode === 'left') dx = x0 - sx0;
+  else if (mode === 'right') dx = x1 - sx1;
+  else if (mode === 'centerX') dx = (x0 + x1) / 2 - (sx0 + sx1) / 2;
+  else if (mode === 'bottom') dy = y0 - sy0;
+  else if (mode === 'top') dy = y1 - sy1;
+  else dy = (y0 + y1) / 2 - (sy0 + sy1) / 2;
+  return { ...shape, x: r3(shape.x + dx), y: r3(shape.y + dy) };
 }

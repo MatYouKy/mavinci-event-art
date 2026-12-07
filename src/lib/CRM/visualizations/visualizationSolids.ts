@@ -8,6 +8,7 @@
 import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, roomBounds, sceneKindInfo, seatingChairs, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from './visualizationScene';
+import type { SceneRoomShape } from './visualizationRoomShapes';
 
 export interface SceneSolid {
   shape: 'box' | 'cylinder';
@@ -321,9 +322,10 @@ export function snapToWall(x: number, y: number, walls: number[], maxDistance = 
   return best ? { x: best.x, y: best.y, rotation: best.rotation } : null;
 }
 
-/** Zakres sali [x0, y0, x1, y1]: linie rzutu, obrysy części rzutu albo sala z wymiarów; `null` — brak sali. */
+/** Zakres sali [x0, y0, x1, y1]: linie rzutu, obrysy części rzutu albo sala z wymiarów (z obszarami); `null` — brak sali. */
 export function venueBounds(
   lines: { zakres: [number, number, number, number] } | null, parts: { outline: [number, number][] }[], room: SceneRoom | null | undefined,
+  shapes?: SceneRoomShape[] | null,
 ): [number, number, number, number] | null {
   if (lines) return lines.zakres;
   const pts = parts.flatMap((p) => p.outline);
@@ -332,5 +334,5 @@ export function venueBounds(
     const ys = pts.map((p) => p[1]);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
-  return room ? roomBounds(room) : null;
+  return room ? roomBounds(room, shapes) : null;
 }

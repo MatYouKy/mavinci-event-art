@@ -743,10 +743,11 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
       .map((part: Row) => Number(part.wysokosc_m)).filter((h: number) => Number.isFinite(h) && h > 0);
     if (heights.length) ceiling = Math.min(...heights);
   } else if (scene.room) {
-    // Sala z wymiarów albo kształtu: rzut sali z oknami i drzwiami z edytora (ściany, podłoga, sala w MAPP 3D).
+    // Sala z wymiarów albo kształtu: rzut sali (z obszarami z trybu „Sala”) z oknami i drzwiami z edytora (ściany, podłoga,
+    // sala w MAPP 3D). Obszary na rzucie obiektu — w plikach od kolejnego etapu (wizualizator).
     room = scene.room;
     ceiling = room.height;
-    files.push({ name: 'rzut.dxf', data: Buffer.from(roomPlanDxf(room, sceneOpenings(scene)), 'utf8') });
+    files.push({ name: 'rzut.dxf', data: Buffer.from(roomPlanDxf(room, sceneOpenings(scene), scene.shapes ?? []), 'utf8') });
   }
   const entries = Object.fromEntries(Object.values(catalog).map((item) => [item.equipmentId, item.catalog]));
   const cad = cadScene(row.name, scene, entries, { parts, room, ceiling }, modelPaths);
