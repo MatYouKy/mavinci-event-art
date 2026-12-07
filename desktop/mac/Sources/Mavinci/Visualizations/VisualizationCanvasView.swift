@@ -342,6 +342,8 @@ final class VisualizationSCNView: SCNView {
         /// Grafika na froncie (ścieżka) i czy jej obraz jest już wczytany (u398).
         let graphic: String?
         let pictureReady: Bool
+        /// Parkiet z próbką podłogi ze zdjęcia: czy obraz próbki jest już wczytany (u407).
+        let surfaceReady: Bool
     }
 
     private struct OverlayKey: Equatable {
@@ -368,6 +370,8 @@ final class VisualizationSCNView: SCNView {
         let shapes: [SceneRoomShape]
         /// Podłoga sali (u399): wzór na podłodze wybranych części / sali.
         let floor: SceneFloor?
+        /// Podłoga ze zdjęcia (u407): czy obraz próbki jest już wczytany.
+        let floorReady: Bool
     }
 
     private let store: VisualizationsStore
@@ -475,7 +479,8 @@ final class VisualizationSCNView: SCNView {
         let chosen = store.payload?.visualization.parts ?? []
         let room = plan == nil ? store.room : nil
         let key = VenueKey(lines: store.lines, parts: plan?.parts ?? [], chosen: chosen, room: room,
-                           ceiling: SceneGeometry.ceiling(plan, chosen: chosen, room: room), shapes: store.shapes, floor: store.floorSetting)
+                           ceiling: SceneGeometry.ceiling(plan, chosen: chosen, room: room), shapes: store.shapes, floor: store.floorSetting,
+                           floorReady: store.floorSetting?.sample.map { store.graphicImages[$0.image] != nil } ?? false)
         if key != venueKey {
             venueKey = key
             buildVenue(key)
@@ -508,7 +513,8 @@ final class VisualizationSCNView: SCNView {
             let key = ItemKey(item: item, size: entry(item)?.size, selected: store.selection.contains(item.id),
                               dimmed: store.editorMode == .room && !item.kind.roomElement, number: tableNumber,
                               ceiling: item.kind == .column ? store.ceiling : 0,
-                              graphic: graphic, pictureReady: graphic.map { store.graphicImages[$0] != nil } ?? false)
+                              graphic: graphic, pictureReady: graphic.map { store.graphicImages[$0] != nil } ?? false,
+                              surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false)
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
             let node = itemNode(item, key: key)
@@ -581,6 +587,7 @@ final class VisualizationSCNView: SCNView {
             root.addChildNode(node)
         }
         if let picture = pictureNode(item, key: key) { root.addChildNode(picture) }
+        if let top = floorTopNode(item, key: key) { root.addChildNode(top) }
         if let number = key.number {
             let label = textNode("\(number)", color: Self.ink, height: 0.32)
             label.position = Self.scn(item.x, item.y, SceneGeometry.tableHeight + 0.006)
@@ -620,6 +627,63 @@ final class VisualizationSCNView: SCNView {
         node.eulerAngles = SCNVector3(x: 0, y: CGFloat(screen.yaw * .pi / 180 + .pi / 2), z: 0)
         node.categoryBitMask = Self.itemMask
         if key.dimmed { node.renderingOrder = 5 }
+        return node
+    }
+
+    /// Nawierzchnia parkietu (u407, jak `itemFloorTop` w CRM): wzór (deski, płytki…) albo próbka ze zdjęcia powtarzana na wierzchu
+    /// płyty — wzdłuż parkietu co `tile.x`, w poprzek co `tile.y` (obraz prosto patrząc z góry: prawo wzdłuż, góra w lewo parkietu).
+    /// Płaszczyzna 6 mm nad płytą (SceneKit nie ma przesunięcia głębi jak WebGL — bliżej migotałaby z płytą z daleka).
+    private func floorTopNode(_ item: SceneItem, key: ItemKey) -> SCNNode? {
+        guard let floor = SceneFloor.of(item) else { return nil }
+        let length = item.number("length", 6), width = item.number("width", 6)
+        guard length > 0, width > 0 else { return nil }
+        let image: CGImage
+        let period: (x: Double, y: Double)
+        if let sample = floor.sample {
+            guard let loaded = store.graphicImages[sample.image] else { return nil }
+            image = loaded
+            period = (sample.tile.x, sample.tile.y)
+        } else {
+            let cacheKey = "floor:\(floor.kind.rawValue)#\(floor.resolvedColor)"
+            if let cached = pictureCache[cacheKey] {
+                image = cached
+            } else {
+                guard let made = SceneFloorPattern.image(floor) else { return nil }
+                if pictureCache.count > 32 { pictureCache.removeAll() }
+                pictureCache[cacheKey] = made
+                image = made
+            }
+            let p = SceneFloorPattern.period(floor.kind)
+            period = (p, p)
+        }
+        let plane = SCNPlane(width: CGFloat(length), height: CGFloat(width))
+        let m = SCNMaterial()
+        m.diffuse.contents = image
+        m.diffuse.wrapS = .repeat
+        m.diffuse.wrapT = .repeat
+        m.diffuse.mipFilter = .linear
+        m.diffuse.maxAnisotropy = 8
+        // Powtórzenia wzdłuż i w poprzek; próbki liczone od narożnika na początku parkietu po jego prawej stronie (jak w CRM
+        // i w plikach) — przesunięcie o całą szerokość, bo płaszczyzna liczy obraz od lewej krawędzi.
+        var repeatTransform = SCNMatrix4MakeScale(CGFloat(length / period.x), CGFloat(width / period.y), 1)
+        repeatTransform.m42 = -CGFloat(width / period.y)
+        m.diffuse.contentsTransform = repeatTransform
+        m.lightingModel = .lambert
+        // Zaznaczony parkiet — wierzch w złotym odcieniu (płyta pod spodem jest zakryta).
+        if key.selected { m.multiply.contents = NSColor.white.blended(withFraction: 0.55, of: Self.gold) ?? Self.gold }
+        m.transparency = key.dimmed ? 0.3 : 1
+        if key.dimmed { m.writesToDepthBuffer = false }
+        plane.materials = [m]
+        let surface = SCNNode(geometry: plane)
+        // Płaszczyzna SceneKit leży w XY — położona na wierzchu: jej +Y w lewo parkietu (−Z sceny), środek w połowie długości.
+        surface.eulerAngles = SCNVector3(x: -.pi / 2, y: 0, z: 0)
+        surface.position = SCNVector3(x: CGFloat(length / 2), y: 0, z: 0)
+        surface.categoryBitMask = Self.itemMask
+        if key.dimmed { surface.renderingOrder = 5 }
+        let node = SCNNode()
+        node.position = Self.scn(item.x, item.y, item.z + 0.02 + 0.006)
+        node.eulerAngles = SCNVector3(x: 0, y: CGFloat(item.rotation * .pi / 180), z: 0)
+        node.addChildNode(surface)
         return node
     }
 
@@ -947,6 +1011,24 @@ final class VisualizationSCNView: SCNView {
     /// Materiał podłogi ze wzorem: obraz powtarzany co okres wzoru; współrzędne tekstury z położenia na rzucie (w układzie kształtu
     /// podłogi — punkty ścieżki to metry rzutu), jak w CRM.
     private func floorMaterial(_ floor: SceneFloor) -> SCNMaterial? {
+        if floor.kind == .photo {
+            // Próbka ze zdjęcia (u407): obraz powtarzany co `tile.x` wzdłuż osi X rzutu i co `tile.y` wzdłuż Y — prosto patrząc z góry
+            // (jak `setFloor(…, upright)` w CRM); do wczytania obrazu — średni kolor próbki.
+            guard let sample = floor.sample, let image = store.graphicImages[sample.image] else {
+                return material(NSColor(hex: floor.resolvedColor) ?? .white)
+            }
+            let m = SCNMaterial()
+            m.diffuse.contents = image
+            m.diffuse.wrapS = .repeat
+            m.diffuse.wrapT = .repeat
+            m.diffuse.mipFilter = .linear
+            m.diffuse.maxAnisotropy = 8
+            m.lightingModel = .lambert
+            let scale = String(format: "%.6f", 1 / sample.tile.x)
+            let ratio = String(format: "%.6f", -sample.tile.x / sample.tile.y)
+            m.shaderModifiers = [.geometry: "_geometry.texcoords[0] = _geometry.position.xy * \(scale);\n_geometry.texcoords[0].y *= \(ratio);"]
+            return m
+        }
         let key = "\(floor.kind.rawValue)#\(floor.resolvedColor)"
         let image: CGImage
         if let cached = floorImage, cached.key == key {

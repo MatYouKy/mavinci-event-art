@@ -429,10 +429,14 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uTex;
 uniform vec4 uCrop;
+uniform vec4 uTint;
 out vec4 outColor;
-void main() { outColor = vec4(texture(uTex, uCrop.xy + vUv * uCrop.zw).rgb, 1.0); }`;
+void main() { outColor = vec4(mix(texture(uTex, uCrop.xy + vUv * uCrop.zw).rgb, uTint.rgb, uTint.a), 1.0); }`;
 
-/** Podłoga sali ze wzorem (u399, `floorPattern.ts`): tekstura powtarzana co `uPeriod` metrów w układzie rzutu, światło jak bryły. */
+/**
+ * Podłoga sali ze wzorem (u399, `floorPattern.ts`) albo z próbki zdjęcia (u407): tekstura powtarzana co `uPeriod` metrów w układzie
+ * rzutu (x, y; ujemne y — obraz prosto patrząc z góry), światło jak bryły.
+ */
 const FLOOR_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
@@ -446,7 +450,7 @@ precision highp float;
 in vec3 vPos;
 in vec3 vNormal;
 uniform sampler2D uTex;
-uniform float uPeriod;
+uniform vec2 uPeriod;
 uniform vec3 uLight;
 out vec4 outColor;
 void main() {
@@ -458,7 +462,13 @@ void main() {
  * Grafika na froncie elementu (ekran LED, telewizor, ścianka) w układzie sceny: `corners` — lewy dół, prawy dół,
  * prawy góra, lewy góra (patrząc na front); `width`/`height` — wymiary frontu do przycięcia obrazu.
  */
-export interface ScenePicture { url: string; corners: [Vec3, Vec3, Vec3, Vec3]; width: number; height: number }
+export interface ScenePicture {
+  url: string; corners: [Vec3, Vec3, Vec3, Vec3]; width: number; height: number;
+  /** Obraz powtarzany (nawierzchnia parkietu, u407): ile razy wzdłuż szerokości i wysokości; brak — jeden obraz przycięty do frontu. */
+  repeat?: [number, number];
+  /** Zaznaczony element, którego wierzch zakrywa obraz (parkiet z nawierzchnią) — obraz w złotym odcieniu jak zaznaczone bryły. */
+  selected?: boolean;
+}
 
 /** Wycinek obrazu wypełniający front (jak „cover”): przesunięcie i skala UV. */
 export function coverCrop(imageWidth: number, imageHeight: number, width: number, height: number): [number, number, number, number] {
@@ -553,8 +563,9 @@ export class SceneRenderer {
   private tex: WebGLProgram;
   private uTexViewProj: WebGLUniformLocation | null;
   private uTexCrop: WebGLUniformLocation | null;
+  private uTexTint: WebGLUniformLocation | null;
   private textures = new Map<string, { texture: WebGLTexture | null; width: number; height: number }>();
-  private pictures: { url: string; width: number; height: number; data: Static }[] = [];
+  private pictures: { url: string; width: number; height: number; repeat: [number, number] | null; selected: boolean; data: Static }[] = [];
   /** Wczytana tekstura — widok do narysowania od nowa. */
   onTexture: (() => void) | null = null;
   /** Podłoga sali ze wzorem (u399): program, tekstura i okres [m]; `null` — podłoga jasna. */
@@ -562,7 +573,7 @@ export class SceneRenderer {
   private uFloorViewProj: WebGLUniformLocation | null;
   private uFloorPeriod: WebGLUniformLocation | null;
   private uFloorLight: WebGLUniformLocation | null;
-  private floorTexture: { texture: WebGLTexture; period: number } | null = null;
+  private floorTexture: { texture: WebGLTexture; period: [number, number] } | null = null;
   showWalls = true;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -579,6 +590,7 @@ export class SceneRenderer {
     this.tex = this.program(TEX_VS, TEX_FS);
     this.uTexViewProj = gl.getUniformLocation(this.tex, 'uViewProj');
     this.uTexCrop = gl.getUniformLocation(this.tex, 'uCrop');
+    this.uTexTint = gl.getUniformLocation(this.tex, 'uTint');
     this.floorProgram = this.program(FLOOR_VS, FLOOR_FS);
     this.uFloorViewProj = gl.getUniformLocation(this.floorProgram, 'uViewProj');
     this.uFloorPeriod = gl.getUniformLocation(this.floorProgram, 'uPeriod');
@@ -687,8 +699,11 @@ export class SceneRenderer {
     });
   }
 
-  /** Wzór podłogi sali (obraz powtarzany co `period` m); `null` — podłoga jasna, bez wzoru. */
-  setFloor(pattern: { image: TexImageSource; period: number } | null) {
+  /**
+   * Wzór podłogi sali (obraz powtarzany co `period` m — jedna liczba albo [x, y]; `upright` — zdjęcie prosto patrząc z góry, u407);
+   * `null` — podłoga jasna, bez wzoru.
+   */
+  setFloor(pattern: { image: TexImageSource; period: number | [number, number]; upright?: boolean } | null) {
     const gl = this.gl;
     if (this.floorTexture) gl.deleteTexture(this.floorTexture.texture);
     this.floorTexture = null;
@@ -706,7 +721,8 @@ export class SceneRenderer {
     const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number));
     gl.bindTexture(gl.TEXTURE_2D, null);
-    this.floorTexture = { texture, period: pattern.period };
+    const [px, py] = typeof pattern.period === 'number' ? [pattern.period, pattern.period] : pattern.period;
+    this.floorTexture = { texture, period: [px, pattern.upright ? -py : py] };
   }
 
   /** Grafiki na frontach elementów; tekstury wczytywane w tle (po wczytaniu — `onTexture`). */
@@ -733,7 +749,7 @@ export class SceneRenderer {
       gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
       gl.bindVertexArray(null);
       this.loadTexture(p.url);
-      return { url: p.url, width: p.width, height: p.height, data: { vao, buffer, vertices: 6 } };
+      return { url: p.url, width: p.width, height: p.height, repeat: p.repeat ?? null, selected: p.selected === true, data: { vao, buffer, vertices: 6 } };
     });
     // Tekstury grafik, których już nie ma w scenie — zwolnione.
     const used = new Set(pictures.map((p) => p.url));
@@ -837,9 +853,14 @@ export class SceneRenderer {
     gl.polygonOffset(-1, -2);
     for (const picture of ready) {
       const texture = this.textures.get(picture.url)!;
-      const crop = coverCrop(texture.width, texture.height, picture.width, picture.height);
+      const crop = picture.repeat ? [0, 0, picture.repeat[0], picture.repeat[1]] : coverCrop(texture.width, texture.height, picture.width, picture.height);
       gl.uniform4f(this.uTexCrop, crop[0], crop[1], crop[2], crop[3]);
+      gl.uniform4f(this.uTexTint, SELECT[0], SELECT[1], SELECT[2], picture.selected ? 0.55 : 0);
       gl.bindTexture(gl.TEXTURE_2D, texture.texture);
+      // Nawierzchnia parkietu — obraz powtarzany; grafiki na frontach — bez zawijania (brzegi bez przebarwień).
+      const wrap = picture.repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
       gl.bindVertexArray(picture.data.vao);
       gl.drawArrays(gl.TRIANGLES, 0, picture.data.vertices);
     }
@@ -887,7 +908,7 @@ export class SceneRenderer {
       // Podłoga ze wzorem (deski, płytki…) — współrzędne tekstury z położenia na rzucie.
       gl.useProgram(this.floorProgram);
       gl.uniformMatrix4fv(this.uFloorViewProj, false, viewProj);
-      gl.uniform1f(this.uFloorPeriod, this.floorTexture.period);
+      gl.uniform2f(this.uFloorPeriod, this.floorTexture.period[0], this.floorTexture.period[1]);
       gl.uniform3f(this.uFloorLight, light[0], light[1], light[2]);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.floorTexture.texture);

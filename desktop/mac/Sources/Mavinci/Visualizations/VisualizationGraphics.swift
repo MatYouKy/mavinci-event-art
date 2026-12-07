@@ -79,7 +79,7 @@ enum SceneFloorPattern {
     /// Okres wzoru [m].
     static func period(_ kind: FloorKind) -> Double {
         switch kind {
-        case .carpet: return 1
+        case .carpet, .photo: return 1
         case .concrete: return 4
         case .wood, .tile: return 2.4
         }
@@ -184,6 +184,10 @@ enum SceneFloorPattern {
             ctx.setFillColor(color(1))
             ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
             grain(60000, 0.07)
+        case .photo:
+            // Ze zdjęcia (u407) — obraz próbki rysuje edytor; tu tylko średni kolor (na czas wczytywania próbki).
+            ctx.setFillColor(color(1))
+            ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
         case .concrete:
             ctx.setFillColor(color(1))
             ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))

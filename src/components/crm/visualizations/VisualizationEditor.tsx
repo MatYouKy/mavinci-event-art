@@ -19,7 +19,7 @@ import {
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
-  FLOOR_KINDS, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, floorColor, stageCover, stageCoverColor, stageCoverSides, stageDecks,
+  FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
   stageTopColor, stageTopCover,
   type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
   type ScenePoint, type SceneReference, type SceneRoom,
@@ -57,6 +57,7 @@ import VisualizationCanvas, { type CanvasView } from './VisualizationCanvas';
 import VisualizationCreateDialog, { type VenueChoice } from './VisualizationCreateDialog';
 import DecorComposer, { type DecorComposerResult } from './DecorComposer';
 import MeyerArrayView, { type MeyerArrayFrame, type MeyerArrayRow } from './MeyerArrayView';
+import { FloorSurfaceEditor } from './FloorSurface';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
@@ -524,6 +525,21 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     delete params.image;
     return { ...item, params };
   });
+  /** Próbka podłogi ze zdjęcia (u407) do magazynu wizualizacji — ścieżka do `floor.image` / `params.floor_image`. */
+  const uploadFloorSample = async (blob: Blob): Promise<string | null> => {
+    showLoader('Wgrywam próbkę podłogi', 'Proszę chwilę poczekać...');
+    try {
+      const result = await uploadVisualizationGraphic(id, blob, FLOOR_SAMPLE_MAX_PX);
+      if (result.url) setGraphicUrls((current) => ({ ...current, [result.path]: result.url! }));
+      showSnackbar('Próbka podłogi gotowa — zapisz wizualizację.', 'success');
+      return result.path;
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się wgrać próbki podłogi.'), 'error');
+      return null;
+    } finally {
+      hideLoader();
+    }
+  };
   /** Elementy z linią odniesienia: przesunięcie w poprzek linii tak, by najbliższa krawędź była `value` m od niej. */
   const setReferenceDistance = (itemId: string, value: number) => {
     const ref = settingsRef.current.reference;
@@ -1409,6 +1425,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               onDuplicate={duplicate} onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id })}
               axis={axis} onMirror={mirror} standing={standing}
               reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(selected.id, v)}
+              surface={{ url: (path) => graphicUrls[path] ?? null, upload: uploadFloorSample }}
               graphic={canHaveGraphic(selected) ? {
                 url: itemGraphic(selected) ? graphicUrls[itemGraphic(selected)!] ?? null : null, has: !!itemGraphic(selected),
                 onChoose: () => chooseGraphic(selected.id), onRemove: () => removeGraphic(selected.id),
@@ -1519,23 +1536,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                     onCommit={(v) => changeSettings({ axis: { ...settings.axis!, rotation: normalizeDegrees(v) } })} />
                 )}
               </div>
-              <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
-                <div className="grid grid-cols-[1fr_auto] items-end gap-2">
-                  <label className="block">
-                    <span className={label}>Podłoga sali</span>
-                    <select className={inputClass} disabled={!canEdit} value={settings.floor?.kind ?? ''}
-                      onChange={(e) => changeSettings({ floor: e.target.value ? { kind: e.target.value as SceneFloor['kind'] } : null })}>
-                      <option value="">Nieopisana (jasna)</option>
-                      {FLOOR_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-                    </select>
-                  </label>
-                  {settings.floor && (
-                    <input type="color" aria-label="Kolor podłogi" disabled={!canEdit}
-                      className="h-9 w-12 cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
-                      value={floorColor(settings.floor)} onChange={(e) => changeSettings({ floor: { ...settings.floor!, color: e.target.value } })} />
-                  )}
-                </div>
-                <p className="text-[11px] text-[#e5e4e2]/50">Wzór na podłodze w widoku i w plikach dla klienta: deski 15 × 120 cm, płytki 60 × 60 cm z fugą, wykładzina albo beton.</p>
+              <div className="border-t border-[#d3bb73]/10 pt-3">
+                <FloorSurfaceEditor title="Podłoga sali" none="Nieopisana (jasna)" value={settings.floor} canEdit={canEdit}
+                  onChange={(floor) => changeSettings({ floor })} upload={uploadFloorSample}
+                  sampleUrl={settings.floor?.image ? graphicUrls[settings.floor.image] ?? null : null}
+                  hint="Wzór na podłodze w widoku, w linku i w plikach dla klienta: deski 15 × 120 cm, płytki 60 × 60 cm z fugą, wykładzina, beton albo próbka ze zdjęcia powtarzana na całej podłodze sali." />
               </div>
               <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
                 <p className={label}>
@@ -1837,8 +1842,10 @@ const withoutParam = (params: Record<string, SceneParamValue>, key: string): Rec
 
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
-  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables,
+  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables, surface,
 }: {
+  /** Nawierzchnia parkietu (u407): adres próbki ze zdjęcia i zapis nowej próbki w magazynie wizualizacji. */
+  surface: { url: (path: string) => string | null; upload: (blob: Blob) => Promise<string | null> };
   /** Nakrycie stołu (u402): sprzęt z magazynu do wyboru, nazwy sprzętu, wybrany sprzęt do katalogu, „Na wszystkie stoły”. */
   tableWare: TableWare | null; nameOf: (equipmentId: string) => string | null; onWare: (entry: SceneCatalogItem) => void;
   onDressTables: (() => void) | null;
@@ -2120,6 +2127,17 @@ function ItemPanel({
               </div>
             </div>
             <p className="text-[11px] text-[#e5e4e2]/50">Wpisz odległość — element przesunie się w poprzek linii (np. 3 m od ściany przy ekranie).</p>
+          </div>
+        );
+      })()}
+      {item.kind === 'dance_floor' && (() => {
+        const floor = itemFloor(item);
+        return (
+          <div className="rounded-lg bg-[#0f1119]/50 p-2">
+            <FloorSurfaceEditor title="Nawierzchnia parkietu" none="Bez nawierzchni (strefa na rzucie)" value={floor} canEdit={canEdit}
+              onChange={(next) => onChange({ params: withItemFloor(item.params, next) })} upload={surface.upload}
+              sampleUrl={floor?.image ? surface.url(floor.image) : null}
+              hint="Nawierzchnia na całym parkiecie w widoku, w linku i w plikach: wzór albo próbka ze zdjęcia powtarzana wzdłuż parkietu." />
           </div>
         );
       })()}

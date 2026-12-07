@@ -7,14 +7,14 @@ import {
 import { CircleDashed, Crosshair, Eye, EyeOff, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance,
-  floorColor, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
+  floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
   type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
   RING_KINDS, axisCoords, axisSegment, clearanceCheck, snapToAxis, snapToSpeakerLine, speakerCoverage, standingAreas,
 } from '@/lib/CRM/visualizations/visualizationLayout';
 import {
-  TABLE_HEIGHT_M, itemScreen, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
+  TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
 import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualizationGroups';
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
@@ -30,7 +30,7 @@ import {
   type Mat4, type ScenePicture, type Vec3,
 } from './sceneGl';
 import { PALETTE_MIME, type PaletteChoice } from './VisualizationPalette';
-import { floorPattern } from './floorPattern';
+import { floorPattern, floorPatternUrl, floorPeriod } from './floorPattern';
 import type { VisualizationPowerPoint } from '@/lib/CRM/visualizations/visualizationPower';
 import type { PlanLines, VisualizationPlan } from './visualizationsApi';
 import VisualizationHint from './VisualizationHint';
@@ -428,12 +428,27 @@ export default function VisualizationCanvas({
     requestDraw();
   }, [venue, requestDraw]);
 
-  // Podłoga sali ze wzorem — obraz rysowany raz na rodzaj i kolor.
-  const floorKey = floor ? `${floor.kind}:${floorColor(floor)}` : '';
+  // Podłoga sali ze wzorem — obraz rysowany raz na rodzaj i kolor; ze zdjęcia (u407) — próbka z magazynu wizualizacji powtarzana
+  // co jej wymiar na podłodze (do wczytania — podłoga jasna).
+  const sample = floorSample(floor);
+  const floorKey = JSON.stringify(sample
+    ? { url: graphics[sample.image] ?? null, x: sample.tile.x, y: sample.tile.y }
+    : floor ? { kind: floor.kind, color: floorColor(floor) } : null);
   useEffect(() => {
-    const [kind, color] = floorKey.split(':');
-    renderer.current?.setFloor(kind ? floorPattern({ kind: kind as SceneFloor['kind'], color }) : null);
+    const spec = JSON.parse(floorKey) as { url?: string | null; x?: number; y?: number; kind?: SceneFloor['kind']; color?: string } | null;
+    renderer.current?.setFloor(spec?.kind ? floorPattern({ kind: spec.kind, color: spec.color }) : null);
     requestDraw();
+    if (!spec?.url) return;
+    let alive = true;
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      if (!alive) return;
+      renderer.current?.setFloor({ image, period: [spec.x ?? 1, spec.y ?? 1], upright: true });
+      requestDraw();
+    };
+    image.src = spec.url;
+    return () => { alive = false; };
   }, [floorKey, requestDraw]);
 
   // Grafiki na frontach ekranów, telewizorów i ścianek (tekstury wczytywane w tle — po wczytaniu widok od nowa).
@@ -444,6 +459,19 @@ export default function VisualizationCanvas({
     const pictures: ScenePicture[] = [];
     for (const item of items) {
       if (hidden?.(item)) continue;
+      // Nawierzchnia parkietu (u407): wzór albo próbka ze zdjęcia powtarzana na wierzchu płyty.
+      const top = itemFloorTop(item);
+      if (top) {
+        const photo = floorSample(top.floor);
+        const url = photo ? graphics[photo.image] : floorPatternUrl(top.floor);
+        const [px, py] = photo ? [photo.tile.x, photo.tile.y] : [floorPeriod(top.floor.kind), floorPeriod(top.floor.kind)];
+        if (url) {
+          const [a, b, c, d] = top.corners.map(([x, y, z]) => toGl(x, y, z));
+          pictures.push({
+            url, corners: [a, b, c, d], width: top.length, height: top.width, repeat: [top.length / px, top.width / py], selected: selectedSet.has(item.id),
+          });
+        }
+      }
       const path = itemGraphic(item);
       const url = path ? graphics[path] : null;
       const screen = url ? itemScreen(item, entryOf(item)) : null;
@@ -453,7 +481,7 @@ export default function VisualizationCanvas({
     }
     renderer.current?.setPictures(pictures);
     requestDraw();
-  }, [items, graphics, entryOf, requestDraw, hidden]);
+  }, [items, graphics, entryOf, requestDraw, hidden, selectedSet]);
 
   const handles = useMemo(() => (editingRoom ? shapeHandles(plan ? null : room, shapes) : null), [editingRoom, plan, room, shapes]);
 

@@ -200,6 +200,34 @@ def test_package_graphics_on_screens(tmp_path):
     assert bounds[:, 1].min() == pytest.approx(0.4, abs=1e-3) and bounds[:, 1].max() == pytest.approx(2.9, abs=1e-3)
 
 
+def test_package_floor_samples(tmp_path):
+    """Próbki podłogi ze zdjęcia (u407): nawierzchnia parkietu i podłoga sali z plików paczki (jak grafiki), w zapisanej scenie
+    ścieżki z paczki; brak pliku — ostrzeżenie, podłoga w kolorze próbki."""
+    scene = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    sample = {"kind": "photo", "color": "#776655", "angle": 0, "tile": [0.6, 0.6]}
+    scene["venue"]["floor"] = {**sample, "image": "grafika/00112233445566ff.png"}
+    parkiet = next(i for i in scene["items"] if i["kind"] == "dance_floor")
+    parkiet["params"]["floor"] = {**sample, "image": "grafika/0123456789abcdef.png"}
+    path = tmp_path / "paczka.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("scena.json", json.dumps(scene))
+        zf.write(_graphic(tmp_path / "g.png"), "grafika/0123456789abcdef.png")
+    report = build_package(path, tmp_path / "out", "p")
+    out = tmp_path / "out"
+    assert [w for w in report["ostrzezenia"] if "próbki" in w] == [
+        "Podłoga sali: brak próbki podłogi grafika/00112233445566ff.png w paczce — podłoga w kolorze próbki."]
+    saved = json.loads((out / report["pliki"]["scena"]).read_text(encoding="utf-8"))
+    saved_floor = next(i for i in saved["items"] if i["kind"] == "dance_floor")["params"]["floor"]
+    assert saved_floor["image"] == "grafika/0123456789abcdef.png" and saved_floor["tile"] == [0.6, 0.6]
+    assert "image" not in saved["venue"]["floor"] and saved["venue"]["floor"]["kind"] == "photo"
+    web = trimesh.load(out / report["pliki"]["web_glb"], force="scene")
+    node = next(name for name in web.graph.nodes_geometry if name.startswith(parkiet["name"]))
+    mesh = web.geometry[web.graph[node][1]]
+    colors = {tuple(int(v) for v in c[:3]) for c in np.asarray(mesh.visual.vertex_colors)}
+    assert {(220, 0, 0), (0, 0, 220), (255, 255, 255)} <= colors
+    for key in ("capture_mvr", "capture_mvr_glb"):
+        assert validate_file(out / report["pliki"][key])["poprawny"], key
+
 def test_package_rejects_bad_content(tmp_path):
     path = tmp_path / "zla.zip"
     with zipfile.ZipFile(path, "w") as zf:

@@ -205,10 +205,15 @@ def stage_top_mesh(width: float, depth: float, height: float, side_cover: str, s
     return box((o - x0, 2 * y, top - bottom), ((x0 + o) / 2, 0.0, height + (bottom + top) / 2))
 
 
-# Podłoga sali (`venue.floor`, jak w edytorze): rodzaj i kolor; deski i płytki jako wzór kolorów ścian na wierzchu podłogi.
-FLOOR_KINDS = {"wood": "#a47148", "tile": "#d8d4cc", "carpet": "#4b5160", "concrete": "#a9a7a2"}
+# Podłoga sali (`venue.floor`, jak w edytorze): rodzaj i kolor; deski i płytki jako wzór kolorów ścian na wierzchu podłogi;
+# ze zdjęcia (u407) — próbka powtarzana na całej podłodze jako mozaika kolorowych kratek (też nawierzchnia parkietu).
+FLOOR_KINDS = {"wood": "#a47148", "tile": "#d8d4cc", "carpet": "#4b5160", "concrete": "#a9a7a2", "photo": "#b9b4ab"}
 TILE_SIZE, TILE_GROUT = 0.6, 0.003
 PLANK_WIDTH, PLANK_LENGTH, PLANK_SEAM = 0.15, 1.2, 0.0015
+FLOOR_TILE_LIMITS = (0.05, 20.0)   # wymiar próbki na podłodze [m], jak `FLOOR_TILE_LIMITS` w CRM
+FLOOR_SAMPLE_CELLS = 40_000        # najwięcej kratek mozaiki na całej podłodze (więcej powtórzeń — kolor średni próbki)
+FLOOR_SAMPLE_SIDE = 48             # najwięcej kratek na boku próbki
+FLOOR_SAMPLE_COLORS = 32           # kolory mozaiki po redukcji (USDZ i 3DS — materiał na kolor)
 
 
 def floor_spec(spec) -> tuple[str, str, float] | None:
@@ -221,6 +226,63 @@ def floor_spec(spec) -> tuple[str, str, float] | None:
     except (TypeError, ValueError):
         angle = 0.0
     return spec["kind"], _hex(spec.get("color")) or FLOOR_KINDS[spec["kind"]], angle if math.isfinite(angle) else 0.0
+
+
+def floor_sample(spec) -> tuple[str, float, float] | None:
+    """Próbka podłogi ze zdjęcia (u407) z ``{"kind": "photo", "image": plik PNG z paczki, "tile": [x, y]}``: plik i wymiar próbki
+    na podłodze [m] — wzdłuż osi X wzoru i w poprzek; ``None`` — bez próbki (podłoga w kolorze średnim próbki)."""
+    if not isinstance(spec, dict) or spec.get("kind") != "photo":
+        return None
+    image = spec.get("image")
+    if not isinstance(image, str) or not image or not Path(image).is_file():
+        return None
+    try:
+        x, y = (float(v) for v in spec.get("tile"))
+    except (TypeError, ValueError):
+        return None
+    lo, hi = FLOOR_TILE_LIMITS
+    if not (lo <= x <= hi and lo <= y <= hi):
+        return None
+    return image, x, y
+
+
+def _sample_grid(path: str, px: float, py: float, area: float) -> tuple[np.ndarray, list[tuple[int, int, int, int]]] | None:
+    """Próbka jako siatka kratek (wiersz 0 — góra zdjęcia) i ich kolory: tyle kratek na próbce, by cała podłoga miała najwyżej
+    ``FLOOR_SAMPLE_CELLS``, proporcje kratek jak wymiar próbki; ``None`` — powtórzeń więcej niż kratek (wzór drobniejszy niż
+    kratka — kolor średni)."""
+    from PIL import Image, ImageOps
+
+    tiles = area / (px * py)
+    if tiles > FLOOR_SAMPLE_CELLS:
+        return None
+    budget = FLOOR_SAMPLE_CELLS / max(tiles, 1e-9)
+    nu = int(min(FLOOR_SAMPLE_SIDE, max(1, round(math.sqrt(budget * px / py)))))
+    nv = int(min(FLOOR_SAMPLE_SIDE, max(1, round(math.sqrt(budget * py / px)))))
+    with Image.open(path) as raw:
+        if raw.width * raw.height > PICTURE_MAX_PIXELS:
+            raise ValueError("Próbka podłogi ma za dużo pikseli (najwyżej 4096 × 4096).")
+        image = ImageOps.exif_transpose(raw).convert("RGB")
+    small = image.resize((nu, nv), Image.Resampling.BOX)
+    small = small.quantize(colors=FLOOR_SAMPLE_COLORS, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+    pixels = np.asarray(small, dtype=np.uint8).reshape(nv * nu, 3)
+    colors, index = np.unique(pixels, axis=0, return_inverse=True)
+    return index.reshape(nv, nu), [(int(r), int(g), int(b), 255) for r, g, b in colors]
+
+
+def _sample_rects(grid: np.ndarray, px: float, py: float, x0: float, y0: float, x1: float, y1: float) -> tuple[np.ndarray, np.ndarray]:
+    """Kratki mozaiki próbki zachodzące na zakres (x0, y0, x1, y1): (x0, x1, y0, y1) i kolor. Próbka powtarzana co ``px`` wzdłuż X
+    i ``py`` wzdłuż Y, prosto patrząc z góry (prawo obrazu w +X, góra w +Y — jak w edytorze)."""
+    nv, nu = grid.shape
+    cw, ch = px / nu, py / nv
+    i = np.arange(int(np.floor(x0 / cw)), int(np.ceil(x1 / cw)))
+    j = np.arange(int(np.floor(y0 / ch)), int(np.ceil(y1 / ch)))
+    if not len(i) or not len(j):
+        return np.empty((0, 4)), np.empty(0, dtype=np.int64)
+    ii, jj = np.meshgrid(i, j, indexing="ij")
+    ii, jj = ii.ravel(), jj.ravel()
+    rects = np.column_stack([ii * cw, (ii + 1) * cw, jj * ch, (jj + 1) * ch])
+    # Kratka nad osią X (y od j·ch) — wiersz od dołu obrazu: y rośnie w górę obrazu.
+    return rects, grid[(-jj - 1) % nv, ii % nu]
 
 
 def _tone(color: str, factor: float, toward: tuple[float, float, float] | None = None, mix: float = 0.0) -> tuple[int, int, int, int]:
@@ -276,23 +338,33 @@ def _clip(poly: list[tuple[float, float]], a, b) -> list[tuple[float, float]]:
     return out
 
 
-def floor_pattern_mesh(polygons, kind: str, color: str, angle: float = 0.0, thickness: float = 0.01) -> trimesh.Trimesh:
+def floor_pattern_mesh(polygons, kind: str, color: str, angle: float = 0.0, thickness: float = 0.01,
+                       sample: tuple[str, float, float] | None = None) -> trimesh.Trimesh:
     """Podłoga z obrysów (jak ``floor_mesh``) z wzorem na wierzchu: płytki 60 × 60 cm z fugą 3 mm albo deski 15 × 120 cm
     przesunięte w rzędach (wzdłuż kierunku ``angle`` [°]) — każdy trójkąt wierzchu przycięty do płytek / desek, odcienie jak
-    w edytorze; wykładzina i beton — jeden kolor. Kolory ścian (GLB, USDZ, widoki)."""
+    w edytorze; ze zdjęcia (``sample`` z ``floor_sample``) — próbka powtarzana co jej wymiar jako mozaika kolorowych kratek;
+    wykładzina, beton i zdjęcie bez próbki — jeden kolor. Kolory ścian (GLB, USDZ, widoki)."""
     base = floor_mesh(polygons, thickness)
     a = math.radians(angle)
     ca, sa = math.cos(a), math.sin(a)
     top = np.all(np.abs(base.vertices[base.faces][:, :, 2]) < 1e-9, axis=1)
+    grid = None
     if kind == "tile":
-        tones = [_tone(color, f) for f in (0.965, 1.0, 1.035)]
-        joint = _tone(color, 1.0, (0.49, 0.48, 0.455), 0.55)
+        palette = [_tone(color, f) for f in (0.965, 1.0, 1.035)] + [_tone(color, 1.0, (0.49, 0.48, 0.455), 0.55)]
     elif kind == "wood":
-        tones = [_tone(color, f) for f in (0.86, 0.92, 0.97, 1.02, 1.07)]
-        joint = _tone(color, 0.62)
+        palette = [_tone(color, f) for f in (0.86, 0.92, 0.97, 1.02, 1.07)] + [_tone(color, 0.62)]
+    elif kind == "photo" and sample is not None:
+        image, px, py = sample
+        try:
+            made = _sample_grid(image, px, py, float(base.area_faces[top].sum()))
+        except (OSError, ValueError):  # uszkodzony plik próbki (paczka sprawdza wcześniej) — podłoga w kolorze próbki
+            made = None
+        if made is None:
+            return _painted(base, color)
+        grid, palette = made
     else:
         return _painted(base, color)
-    tris, cols = [], []
+    quads, quad_cols, tris, cols = [], [], [], []
     for face in base.faces[top]:
         # Trójkąt w układzie wzoru (oś X wzoru wzdłuż kierunku `angle`).
         g = base.vertices[face][:, :2]
@@ -301,38 +373,49 @@ def floor_pattern_mesh(polygons, kind: str, color: str, angle: float = 0.0, thic
             t = t[::-1]
         edges = [(t[i], t[(i + 1) % 3]) for i in range(3)]
         lo, hi = t.min(axis=0), t.max(axis=0)
-        rects = _floor_rects(kind, lo[0], lo[1], hi[0], hi[1])
-        if not rects:
+        if grid is not None:
+            r, tone = _sample_rects(grid, px, py, lo[0], lo[1], hi[0], hi[1])
+        else:
+            rects = _floor_rects(kind, lo[0], lo[1], hi[0], hi[1])
+            # Fuga / szczelina (odcień −1) — ostatni kolor palety.
+            r = np.asarray([rc[:4] for rc in rects], dtype=float).reshape(-1, 4)
+            tone = np.asarray([rc[4] for rc in rects], dtype=np.int64) % len(palette)
+        if not len(r):
             continue
-        r = np.asarray([rc[:4] for rc in rects])
         corners = np.stack([np.c_[r[:, 0], r[:, 2]], np.c_[r[:, 1], r[:, 2]], np.c_[r[:, 1], r[:, 3]], np.c_[r[:, 0], r[:, 3]]], axis=1)
         side = np.stack([(b[0] - a[0]) * (corners[:, :, 1] - a[1]) - (b[1] - a[1]) * (corners[:, :, 0] - a[0]) for a, b in edges], axis=2)
         inside = np.all(side >= -1e-12, axis=(1, 2))
         outside = np.any(np.all(side < 0, axis=1), axis=1) | (r[:, 1] <= lo[0]) | (r[:, 0] >= hi[0]) | (r[:, 3] <= lo[1]) | (r[:, 2] >= hi[1])
-        for k, rc in enumerate(rects):
-            if outside[k] and not inside[k]:
-                continue
+        # Prostokąty w całości w trójkącie — bez przycinania (dwa trójkąty każdy).
+        quads.append(corners[inside])
+        quad_cols.append(tone[inside])
+        for k in np.flatnonzero(~inside & ~outside):
             poly = [tuple(c) for c in corners[k]]
-            if not inside[k]:
-                for a, b in edges:
-                    poly = _clip(poly, a, b)
-                    if len(poly) < 3:
-                        break
+            for a, b in edges:
+                poly = _clip(poly, a, b)
                 if len(poly) < 3:
-                    continue
-            rgba = joint if rc[4] < 0 else tones[rc[4]]
+                    break
+            if len(poly) < 3:
+                continue
             for i in range(1, len(poly) - 1):
                 (ax, ay), (bx, by), (cx, cy) = poly[0], poly[i], poly[i + 1]
                 if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 1e-10:  # trójkąt zdegenerowany po przycięciu
                     continue
-                tris.append([(ax * ca - ay * sa, ax * sa + ay * ca, 0.0), (bx * ca - by * sa, bx * sa + by * ca, 0.0),
-                             (cx * ca - cy * sa, cx * sa + cy * ca, 0.0)])
-                cols.append(rgba)
+                tris.append([(ax, ay), (bx, by), (cx, cy)])
+                cols.append(int(tone[k]))
+    flat = np.concatenate(quads) if quads else np.empty((0, 4, 2))
+    pattern = np.concatenate([flat[:, [0, 1, 2]], flat[:, [0, 2, 3]], np.asarray(tris, dtype=float).reshape(-1, 3, 2)])
+    pattern_cols = np.concatenate([np.tile(np.concatenate(quad_cols) if quad_cols else np.empty(0, dtype=np.int64), 2),
+                                   np.asarray(cols, dtype=np.int64)])
+    # Z układu wzoru z powrotem na rzut (obrót o `angle`), wierzch w z = 0.
+    rotated = np.stack([pattern[..., 0] * ca - pattern[..., 1] * sa, pattern[..., 0] * sa + pattern[..., 1] * ca,
+                        np.zeros(pattern.shape[:2])], axis=-1)
     rest = base.faces[~top]
     side_tris = base.vertices[rest]
     under = _tone(color, 0.8)
-    all_tris = np.concatenate([np.asarray(tris, dtype=float).reshape(-1, 3, 3), side_tris]) if tris else side_tris
-    colors = np.asarray(cols + [under] * len(rest), dtype=np.uint8)
+    all_tris = np.concatenate([rotated, side_tris])
+    colors = np.concatenate([np.asarray(palette, dtype=np.uint8).reshape(-1, 4)[pattern_cols.astype(np.int64)],
+                             np.tile(np.asarray(under, dtype=np.uint8), (len(rest), 1))])
     mesh = trimesh.Trimesh(vertices=all_tris.reshape(-1, 3), faces=np.arange(len(all_tris) * 3).reshape(-1, 3), process=False)
     mesh.visual = trimesh.visual.ColorVisuals(mesh, face_colors=colors)
     return mesh
@@ -702,6 +785,21 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
 
     if item.kind == "dance_floor":
         length, width = _num(p["length"], "length"), _num(p["width"], "width")
+        surface = floor_spec(p.get("floor"))
+        if surface and length > 0 and width > 0:
+            # Nawierzchnia z edytora (u407): wzór albo próbka ze zdjęcia na wierzchu płyty 5 mm — próbki od narożnika (0, −szer./2),
+            # jak w edytorze; oś X wzoru wzdłuż parkietu.
+            sample = floor_sample(p.get("floor"))
+            kind, color, _ = surface
+
+            def surfaced() -> trimesh.Trimesh:
+                mesh = floor_pattern_mesh([[(0.0, 0.0), (length, 0.0), (length, width), (0.0, width)]], kind, color, 0.0, 0.005, sample)
+                mesh.apply_translation((0.0, -width / 2, 0.005))
+                return mesh
+
+            key = geo.register(_key("floor", length, width, kind, color, *(sample or ())), surfaced)
+            part(item.name, np.eye(4), key, color=tuple(c / 255 for c in _hex_rgba(color)))
+            return out
         key = geo.register(_key("floor", length, width), lambda: box((length, width, 0.005), (length / 2, 0, 0.0025)))
         part(item.name, np.eye(4), key, color=COLORS["dance_floor"])
         return out
@@ -801,7 +899,8 @@ def venue_parts(scene_segments: dict[str, np.ndarray], wall_layers: list[str], h
         floor_polygons = [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]
     if floor_polygons:
         polys = floor_polygons
-        geo.register("venue:floor", lambda: floor_pattern_mesh(polys, *spec) if spec else floor_mesh(polys))
+        sample = floor_sample(floor)
+        geo.register("venue:floor", lambda: floor_pattern_mesh(polys, *spec, sample=sample) if spec else floor_mesh(polys))
         parts.append(Part("Sala — podłoga", np.eye(4), "venue:floor", "SceneObject", color, layer="Sala", outline="none"))
     elif floor_rect:
         x0, y0, x1, y1 = floor_rect

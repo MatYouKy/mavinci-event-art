@@ -659,6 +659,76 @@ def test_floor_pattern():
     assert floor.color == pytest.approx((0x11 / 255, 0x22 / 255, 0x33 / 255, 1.0)) and geo.cache["venue:floor"].bounds[1][0] == pytest.approx(20)
 
 
+
+def _floor_sample_png(path: Path) -> Path:
+    """Próbka 64 × 64 px w ćwiartkach: lewa góra czerwona, prawa góra zielona, lewy dół niebieski, prawy dół żółty."""
+    from PIL import Image
+
+    image = Image.new("RGB", (64, 64), (200, 0, 0))
+    image.paste((0, 160, 0), (32, 0, 64, 32))
+    image.paste((0, 0, 200), (0, 32, 32, 64))
+    image.paste((230, 200, 0), (32, 32, 64, 64))
+    image.save(path)
+    return path
+
+
+def test_floor_sample(tmp_path):
+    """Podłoga ze zdjęcia (u407): próbka powtarzana co jej wymiar jako mozaika kratek, prosto patrząc z góry (prawo obrazu w +X,
+    góra w +Y — jak w edytorze), pole jak obrys; zły wymiar albo brak pliku — bez próbki; wzór drobniejszy niż kratka — kolor
+    próbki; nawierzchnia parkietu na płycie 5 mm, próbki od narożnika (0, −szer./2)."""
+    from mavinci_cad.geometry import FLOOR_SAMPLE_CELLS, FLOOR_SAMPLE_COLORS, floor_pattern_mesh, floor_sample, floor_spec
+
+    png = str(_floor_sample_png(tmp_path / "probka.png"))
+    spec = {"kind": "photo", "color": "#776655", "angle": 0, "image": png, "tile": [1.0, 0.5]}
+    assert floor_spec(spec) == ("photo", "#776655", 0.0)
+    assert floor_sample(spec) == (png, 1.0, 0.5)
+    for bad in ({**spec, "tile": [0.01, 0.5]}, {**spec, "tile": [1.0]}, {**spec, "tile": None}, {**spec, "tile": [float("nan"), 1.0]},
+                {**spec, "image": str(tmp_path / "brak.png")}, {**spec, "kind": "tile"}):
+        assert floor_sample(bad) is None
+
+    def color_at(mesh, x, y):
+        top = np.flatnonzero(mesh.triangles_center[:, 2] > -1e-9)
+        c = mesh.triangles_center[top]
+        k = top[int(np.argmin((c[:, 0] - x) ** 2 + (c[:, 1] - y) ** 2))]
+        return tuple(int(v) for v in mesh.visual.face_colors[k][:3])
+
+    red, green, blue, yellow = (200, 0, 0), (0, 160, 0), (0, 0, 200), (230, 200, 0)
+    mesh = floor_pattern_mesh([[(0, 0), (4, 0), (4, 2), (0, 2)]], "photo", "#776655", 0.0, sample=floor_sample(spec))
+    top = mesh.triangles_center[:, 2] > -1e-9
+    assert mesh.area_faces[top].sum() == pytest.approx(8.0)
+    assert np.all(mesh.face_normals[top][:, 2] > 0.99)
+    assert 4 <= len(np.unique(mesh.visual.face_colors[top], axis=0)) <= FLOOR_SAMPLE_COLORS
+    assert top.sum() < 3 * FLOOR_SAMPLE_CELLS
+    # Próbka 1 × 0,5 m: od osi X w górę — dół obrazu, w prawo — lewa strona; powtórzona co 1 m i co 0,5 m.
+    assert [color_at(mesh, x, y) for x, y in ((0.25, 0.375), (0.75, 0.375), (0.25, 0.125), (0.75, 0.125))] == [red, green, blue, yellow]
+    assert [color_at(mesh, x, y) for x, y in ((3.25, 1.875), (2.75, 1.125))] == [red, yellow]
+    # Obrót wzoru o 90°: oś X próbki wzdłuż +Y rzutu.
+    turned = floor_pattern_mesh([[(-2, 0), (0, 0), (0, 4), (-2, 4)]], "photo", "#776655", 90.0, sample=floor_sample(spec))
+    assert [color_at(turned, -x, y) for y, x in ((0.25, 0.375), (0.75, 0.125))] == [red, yellow]
+    # Wzór drobniejszy niż kratka mozaiki na tej podłodze (4 mln próbek) — jeden kolor próbki.
+    fine = floor_pattern_mesh([[(0, 0), (100, 0), (100, 100), (0, 100)]], "photo", "#776655", 0.0,
+                              sample=floor_sample({**spec, "tile": [0.05, 0.05]}))
+    assert np.unique(fine.visual.face_colors[fine.triangles_center[:, 2] > -1e-9], axis=0).tolist() == [[0x77, 0x66, 0x55, 255]]
+    # Bez próbki i z uszkodzonym plikiem — kolor próbki.
+    (tmp_path / "zla.png").write_bytes(b"nie obraz")
+    for sample in (None, (str(tmp_path / "zla.png"), 1.0, 0.5)):
+        plain = floor_pattern_mesh([[(0, 0), (4, 0), (4, 2), (0, 2)]], "photo", "#776655", 0.0, sample=sample)
+        assert len(np.unique(plain.visual.face_colors, axis=0)) == 1
+
+    # Nawierzchnia parkietu (``params.floor``): na płycie 5 mm, wzdłuż parkietu (obrócony o 90°), próbki od narożnika (0, −szer./2).
+    scene = Scene(name="t")
+    scene.add(Item("dance_floor", "Parkiet", x=1.0, y=2.0, rz=90.0, params={"length": 4.0, "width": 2.2, "floor": spec}))
+    scene.add(Item("dance_floor", "Parkiet bez nawierzchni", params={"length": 4.0, "width": 2.0}))
+    parts, geo = expand_scene(scene)
+    surfaced = next(p for p in parts if p.name == "Parkiet")
+    floor = geo.mesh(surfaced.geom_key)
+    assert np.allclose(floor.bounds, [[0.0, -1.1, 0.0], [4.0, 1.1, 0.005]])
+    assert surfaced.color == pytest.approx((0x77 / 255, 0x66 / 255, 0x55 / 255, 1.0))
+    assert [color_at(floor, x, y) for x, y in ((0.25, -1.1 + 0.375), (0.75, -1.1 + 0.125), (3.75, 1.1 - 0.325))] == [red, yellow, green]
+    assert np.allclose(surfaced.matrix[:3, 3], [1.0, 2.0, 0.0])
+    plain = next(p for p in parts if p.name == "Parkiet bez nawierzchni")
+    assert len(geo.mesh(plain.geom_key).faces) == 12
+
 def test_mapp_project(outputs):
     """Projekt .mapp: części jak w zapisie MAPP 3D, wszystkie skrzynie, predykcja na widowni, mikrofony."""
     out, report, _ = outputs

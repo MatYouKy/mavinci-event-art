@@ -434,31 +434,18 @@ struct VisualizationEditorView: View {
         }
     }
 
-    /// Podłoga sali (u399): rodzaj (deski, płytki, wykładzina, beton) i kolor — wzór na podłodze w widoku i w plikach.
+    /// Podłoga sali (u399): rodzaj (deski, płytki, wykładzina, beton) i kolor — wzór na podłodze w widoku i w plikach; od u407
+    /// także próbka ze zdjęcia (`FloorSurfacePicker`).
     private var floorEditor: some View {
         let floor = store.floorSetting
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Picker("Podłoga sali", selection: Binding(get: { floor?.kind }, set: { v in store.setFloor(v.map { SceneFloor(kind: $0) }) })) {
-                    Text("Nieopisana (jasna)").tag(FloorKind?.none)
-                    ForEach(FloorKind.allCases) { Text($0.label).tag(FloorKind?.some($0)) }
-                }
-                .disabled(!store.canEdit)
-                if let floor {
-                    ColorPicker("Kolor podłogi", selection: Binding(get: {
-                        Color(nsColor: NSColor(hex: floor.resolvedColor) ?? .white)
-                    }, set: { color in
-                        let hex = NSColor(color).hexString
-                        if hex != floor.resolvedColor { store.setFloor(SceneFloor(kind: floor.kind, color: hex)) }
-                    }), supportsOpacity: false)
-                    .labelsHidden()
-                    .disabled(!store.canEdit)
-                }
-            }
-            Text("Wzór na podłodze w widoku i w plikach dla klienta: deski 15 × 120 cm, płytki 60 × 60 cm z fugą, wykładzina albo beton.")
-                .font(.caption2).foregroundStyle(.secondary)
-        }
+        return FloorSurfacePicker(
+            title: "Podłoga sali", none: "Nieopisana (jasna)", value: floor, canEdit: store.canEdit,
+            sampleImage: floor?.sample.flatMap { store.graphicImages[$0.image] },
+            hint: "Wzór na podłodze w widoku, w linku i w plikach dla klienta: deski 15 × 120 cm, płytki 60 × 60 cm z fugą, wykładzina, "
+                + "beton albo próbka ze zdjęcia powtarzana na całej podłodze sali.",
+            set: { store.setFloor($0) }, upload: { await store.uploadFloorSample($0) })
     }
+
 
     /// Linia odniesienia (u398): ściana, od której liczą się odległości (panel elementu, pozycja kursora pod widokiem).
     private var referenceEditor: some View {
@@ -851,6 +838,9 @@ struct VisualizationItemPanel: View {
                 if item.kind == .stage {
                     stageTools
                 }
+                if item.kind == .dance_floor {
+                    danceFloorTools
+                }
                 if item.kind == .fixture {
                     Picker("Mocowanie", selection: Binding(get: { item.params["mount"]?.string ?? "standing" }, set: { v in store.update(item.id) { $0.params["mount"] = .text(v) } })) {
                         Text("Wisząca").tag("hanging"); Text("Stojąca").tag("standing")
@@ -1171,6 +1161,17 @@ struct VisualizationItemPanel: View {
             text += " Oś nie trafia w wysokość uszu — pochyl głośnik."
         }
         return text
+    }
+
+    /// Nawierzchnia parkietu (u407): wzór albo próbka ze zdjęcia na całym parkiecie (`params["floor_*"]`).
+    private var danceFloorTools: some View {
+        let floor = SceneFloor.of(item)
+        let id = item.id
+        return FloorSurfacePicker(
+            title: "Nawierzchnia parkietu", none: "Bez nawierzchni (strefa na rzucie)", value: floor, canEdit: store.canEdit,
+            sampleImage: floor?.sample.flatMap { store.graphicImages[$0.image] },
+            hint: "Nawierzchnia na całym parkiecie w widoku, w linku i w plikach: wzór albo próbka ze zdjęcia powtarzana wzdłuż parkietu.",
+            set: { next in store.update(id) { SceneFloor.apply(next, to: &$0) } }, upload: { await store.uploadFloorSample($0) })
     }
 
     /// Podesty jak w magazynie (np. 1 × 2 m), obicie boków (u399) i pokrycie wierzchu (u401, jak w CRM): ułożenie podestów,

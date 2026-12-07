@@ -1318,9 +1318,11 @@ enum SceneStage {
 }
 
 /// Podłoga sali (u399, jak `SceneFloor` w CRM): rodzaj i kolor — wzór w edytorze (`SceneFloorPattern`), w plikach wizualizatora
-/// wzór kolorów (`geometry.floor_pattern_mesh`). Brak — podłoga jasna.
+/// wzór kolorów (`geometry.floor_pattern_mesh`). Brak — podłoga jasna. Od u407 także „Ze zdjęcia”: próbka wycięta ze zdjęcia
+/// (PNG w magazynie wizualizacji, jak grafiki ekranów) powtarzana co jej wymiar na podłodze; ta sama podłoga może być nawierzchnią
+/// parkietu (`params["floor_*"]`).
 enum FloorKind: String, Codable, CaseIterable, Identifiable {
-    case wood, tile, carpet, concrete
+    case wood, tile, carpet, concrete, photo
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -1328,6 +1330,7 @@ enum FloorKind: String, Codable, CaseIterable, Identifiable {
         case .tile: return "Płytki 60 × 60 cm"
         case .carpet: return "Wykładzina"
         case .concrete: return "Beton / żywica"
+        case .photo: return "Ze zdjęcia (próbka)"
         }
     }
     var color: String {
@@ -1336,19 +1339,68 @@ enum FloorKind: String, Codable, CaseIterable, Identifiable {
         case .tile: return "#d8d4cc"
         case .carpet: return "#4b5160"
         case .concrete: return "#a9a7a2"
+        case .photo: return "#b9b4ab"
         }
     }
 }
 
+/// Wymiar próbki podłogi na podłodze [m]: `x` — wzdłuż osi X rzutu (parkiet: wzdłuż jego długości), `y` — w poprzek.
+struct SceneFloorTile: Codable, Equatable {
+    var x: Double
+    var y: Double
+}
+
 struct SceneFloor: Codable, Equatable {
     var kind: FloorKind
-    /// `#rrggbb`; brak — kolor domyślny rodzaju.
+    /// `#rrggbb`; brak — kolor domyślny rodzaju. Ze zdjęcia — średni kolor próbki (tło do wczytania obrazu).
     var color: String? = nil
+    /// Ze zdjęcia (u407): próbka — ścieżka PNG w magazynie wizualizacji (`grafika/…png`).
+    var image: String? = nil
+    /// Ze zdjęcia: wymiar próbki na podłodze.
+    var tile: SceneFloorTile? = nil
+
+    /// Wymiar próbki [m] i najdłuższy bok próbki po przygotowaniu [px] (jak `FLOOR_TILE_LIMITS`, `FLOOR_SAMPLE_MAX_PX` w CRM).
+    static let tileLimits = (min: 0.05, max: 20.0)
+    static let sampleMaxPixels = 1024
 
     /// Kolor podłogi: własny albo domyślny rodzaju.
     var resolvedColor: String {
         if let color, NSColor(hex: color) != nil { return color.lowercased() }
         return kind.color
+    }
+
+    /// Podłoga ze zdjęcia gotowa do rysowania: plik próbki i jej wymiar; inaczej `nil`.
+    var sample: (image: String, tile: SceneFloorTile)? {
+        guard kind == .photo, let image, let tile, tile.x > 0, tile.y > 0 else { return nil }
+        return (image, tile)
+    }
+
+    /// Nawierzchnia parkietu (`params["floor_*"]`, jak `itemFloor` w CRM); `nil` — parkiet bez nawierzchni (strefa na rzucie).
+    static func of(_ item: SceneItem) -> SceneFloor? {
+        guard item.kind == .dance_floor, let raw = item.params["floor_kind"]?.string, let kind = FloorKind(rawValue: raw) else { return nil }
+        var floor = SceneFloor(kind: kind, color: item.params["floor_color"]?.string)
+        if kind == .photo {
+            let limits = tileLimits
+            guard let image = item.params["floor_image"]?.string, SceneGraphics.isPath(image),
+                  let x = item.params["floor_tile_x"]?.number, let y = item.params["floor_tile_y"]?.number,
+                  (limits.min...limits.max).contains(x), (limits.min...limits.max).contains(y) else { return nil }
+            floor.image = image
+            floor.tile = SceneFloorTile(x: x, y: y)
+        }
+        return floor
+    }
+
+    /// Nawierzchnia parkietu w parametrach (jak `withItemFloor` w CRM): klucze `floor_*` od nowa; `nil` — bez nawierzchni.
+    static func apply(_ floor: SceneFloor?, to item: inout SceneItem) {
+        for key in ["floor_kind", "floor_color", "floor_image", "floor_tile_x", "floor_tile_y"] { item.params[key] = nil }
+        guard let floor else { return }
+        item.params["floor_kind"] = .text(floor.kind.rawValue)
+        if let color = floor.color { item.params["floor_color"] = .text(color) }
+        if let sample = floor.sample {
+            item.params["floor_image"] = .text(sample.image)
+            item.params["floor_tile_x"] = .number(sample.tile.x)
+            item.params["floor_tile_y"] = .number(sample.tile.y)
+        }
     }
 }
 
@@ -1366,10 +1418,15 @@ enum SceneGraphics {
 
     /// Grafika elementu (ścieżka `grafika/<16 znaków 0-9a-f>.png`) albo `nil`.
     static func path(_ item: SceneItem) -> String? {
-        guard canHave(item), let value = item.params["image"]?.string, value.hasPrefix("grafika/"), value.hasSuffix(".png") else { return nil }
-        let hash = value.dropFirst("grafika/".count).dropLast(".png".count)
-        guard hash.count == 16, hash.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else { return nil }
+        guard canHave(item), let value = item.params["image"]?.string, isPath(value) else { return nil }
         return value
+    }
+
+    /// Ścieżka pliku w magazynie wizualizacji (`grafika/<16 znaków 0-9a-f>.png`, jak `GRAPHIC_PATH` w CRM) — grafika albo próbka podłogi.
+    static func isPath(_ value: String) -> Bool {
+        guard value.hasPrefix("grafika/"), value.hasSuffix(".png") else { return false }
+        let hash = value.dropFirst("grafika/".count).dropLast(".png".count)
+        return hash.count == 16 && hash.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
     }
 }
 
@@ -2198,7 +2255,10 @@ extension SceneGeometry {
             table(round: false, width: width, length: length, dress: SceneTableware.dressing(item.params), seats: seats)
         case .dance_floor:
             let length = item.number("length", 6), width = item.number("width", 6)
-            add(.box, length / 2, 0, 0.01, length, width, 0.02, opacity: 0.8)
+            // Z nawierzchnią (u407) — płyta w kolorze nawierzchni, wzór albo próbka ze zdjęcia na wierzchu (`floorTop`).
+            let surface = SceneFloor.of(item)
+            add(.box, length / 2, 0, 0.01, length, width, 0.02, surface.flatMap { NSColor(hex: $0.resolvedColor) },
+                opacity: surface == nil ? 0.8 : 1)
         case .prop, .dj_booth:
             add(.box, 0, 0, item.z + size.h / 2, size.d, size.w, size.h)
         case .buffet:

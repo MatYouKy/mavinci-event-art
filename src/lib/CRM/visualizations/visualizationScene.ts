@@ -96,20 +96,30 @@ export interface SceneReference {
 
 /**
  * Podłoga sali (u399): rodzaj i kolor — w edytorze wzór (deski 15 × 120 cm, płytki 60 × 60 cm z fugą, wykładzina, beton),
- * w plikach wizualizatora wzór kolorów (`geometry.floor_pattern_mesh`). Brak — podłoga jasna, jak dotąd.
+ * w plikach wizualizatora wzór kolorów (`geometry.floor_pattern_mesh`). Brak — podłoga jasna, jak dotąd. Od u407 także
+ * „Ze zdjęcia”: wycięta ze zdjęcia próbka podłogi (PNG w magazynie wizualizacji, jak grafiki ekranów) powtarzana co wymiar
+ * próbki na podłodze; ta sama podłoga może być nawierzchnią parkietu (`params.floor_*`).
  */
-export type FloorKind = 'wood' | 'tile' | 'carpet' | 'concrete';
+export type FloorKind = 'wood' | 'tile' | 'carpet' | 'concrete' | 'photo';
 export const FLOOR_KINDS: { value: FloorKind; label: string; color: string }[] = [
   { value: 'wood', label: 'Drewno (deski)', color: '#a47148' },
   { value: 'tile', label: 'Płytki 60 × 60 cm', color: '#d8d4cc' },
   { value: 'carpet', label: 'Wykładzina', color: '#4b5160' },
   { value: 'concrete', label: 'Beton / żywica', color: '#a9a7a2' },
+  { value: 'photo', label: 'Ze zdjęcia (próbka)', color: '#b9b4ab' },
 ];
 export interface SceneFloor {
   kind: FloorKind;
-  /** `#rrggbb`; brak — kolor domyślny rodzaju. */
+  /** `#rrggbb`; brak — kolor domyślny rodzaju. Ze zdjęcia — średni kolor próbki (tło do wczytania obrazu). */
   color?: string;
+  /** Ze zdjęcia (u407): próbka — ścieżka PNG w magazynie wizualizacji (`grafika/…png`). */
+  image?: string;
+  /** Ze zdjęcia: wymiar próbki na podłodze [m] — `x` wzdłuż osi X rzutu (parkiet: wzdłuż jego długości), `y` w poprzek. */
+  tile?: { x: number; y: number };
 }
+/** Wymiar próbki podłogi na podłodze [m] i najdłuższy bok próbki po przygotowaniu [px] (u407). */
+export const FLOOR_TILE_LIMITS = { min: 0.05, max: 20 };
+export const FLOOR_SAMPLE_MAX_PX = 1024;
 
 /** Kolor podłogi: własny albo domyślny rodzaju. */
 export const floorColor = (floor: SceneFloor) =>
@@ -879,8 +889,75 @@ export function itemGraphic(item: Pick<SceneItem, 'kind' | 'params'>): string | 
 }
 
 /** Wszystkie grafiki sceny (do podpisanych adresów i paczki wizualizatora). */
-export const sceneGraphics = (scene: Pick<VisualizationScene, 'items'>) =>
-  Array.from(new Set(scene.items.map(itemGraphic).filter((v): v is string => !!v)));
+export const sceneGraphics = (scene: Pick<VisualizationScene, 'items' | 'floor'>) => Array.from(new Set([
+  ...scene.items.map(itemGraphic), ...scene.items.map((item) => itemFloor(item)?.image), scene.floor?.image,
+].filter((v): v is string => !!v)));
+
+// MARK: Podłoga ze zdjęcia i nawierzchnia parkietu (u407)
+
+/**
+ * Podłoga dla wizualizatora (`venue.floor`, nawierzchnia parkietu `params.floor`): rodzaj, kolor, kąt osi X wzoru w układzie
+ * sceny [°]; ze zdjęcia także próbka (`grafika/…png` w paczce) i jej wymiar [m] (`tile`: wzdłuż osi X wzoru, w poprzek).
+ */
+export function cadFloor(floor: SceneFloor, angle: number) {
+  const sample = floorSample(floor);
+  return {
+    kind: floor.kind, color: floorColor(floor), angle,
+    ...(sample ? { image: sample.image, tile: [sample.tile.x, sample.tile.y] } : {}),
+  };
+}
+
+/** Podłoga ze zdjęcia gotowa do rysowania: plik próbki i jej wymiar na podłodze; inaczej `null`. */
+export const floorSample = (floor: SceneFloor | null | undefined) =>
+  (floor?.kind === 'photo' && floor.image && floor.tile ? { image: floor.image, tile: floor.tile } : null);
+
+/** Podłoga z danych (sala `scene.floor` albo nawierzchnia parkietu): rodzaj, kolor, a ze zdjęcia — próbka i jej wymiar. */
+export function checkSceneFloor(raw: unknown): { floor: SceneFloor | null; error: string | null } {
+  if (raw === undefined || raw === null) return { floor: null, error: null };
+  const a = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const kind = FLOOR_KINDS.find((k) => k.value === a.kind)?.value;
+  if (!kind) return { floor: null, error: 'Nieznany rodzaj podłogi.' };
+  const floor: SceneFloor = { kind, ...(typeof a.color === 'string' && HEX_COLOR.test(a.color) ? { color: a.color.toLowerCase() } : {}) };
+  if (kind === 'photo') {
+    const tile = (a.tile && typeof a.tile === 'object' ? a.tile : {}) as Record<string, unknown>;
+    const x = Number(tile.x);
+    const y = Number(tile.y);
+    if (typeof a.image !== 'string' || !GRAPHIC_PATH.test(a.image)) return { floor: null, error: 'Podłoga ze zdjęcia: brak próbki.' };
+    if (![x, y].every((n) => Number.isFinite(n) && n >= FLOOR_TILE_LIMITS.min && n <= FLOOR_TILE_LIMITS.max)) {
+      return { floor: null, error: `Podłoga ze zdjęcia: wymiar próbki od ${FLOOR_TILE_LIMITS.min} do ${FLOOR_TILE_LIMITS.max} m.` };
+    }
+    floor.image = a.image;
+    floor.tile = { x: round(x, 3), y: round(y, 3) };
+  }
+  return { floor, error: null };
+}
+
+/** Klucze nawierzchni parkietu w `params` (płaskie wartości jak inne parametry elementu). */
+export const FLOOR_PARAM_KEYS = ['floor_kind', 'floor_color', 'floor_image', 'floor_tile_x', 'floor_tile_y'] as const;
+
+/** Nawierzchnia parkietu (`params.floor_*`); `null` — parkiet jak dotąd (strefa na rzucie, bez nawierzchni). */
+export function itemFloor(item: Pick<SceneItem, 'kind' | 'params'>): SceneFloor | null {
+  if (item.kind !== 'dance_floor' || item.params.floor_kind === undefined) return null;
+  const p = item.params;
+  return checkSceneFloor({
+    kind: p.floor_kind, color: p.floor_color, image: p.floor_image, tile: { x: p.floor_tile_x, y: p.floor_tile_y },
+  }).floor;
+}
+
+/** Parametry parkietu z nawierzchnią `floor` (`null` — bez nawierzchni): pozostałe parametry bez zmian. */
+export function withItemFloor(params: Record<string, SceneParamValue>, floor: SceneFloor | null): Record<string, SceneParamValue> {
+  const out = { ...params };
+  for (const key of FLOOR_PARAM_KEYS) delete out[key];
+  if (!floor) return out;
+  out.floor_kind = floor.kind;
+  if (floor.color) out.floor_color = floor.color;
+  if (floor.kind === 'photo' && floor.image && floor.tile) {
+    out.floor_image = floor.image;
+    out.floor_tile_x = floor.tile.x;
+    out.floor_tile_y = floor.tile.y;
+  }
+  return out;
+}
 
 export interface ScenePoint { x: number; y: number }
 export type SceneShape =
@@ -1198,6 +1275,14 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (typeof source.library === 'string' && UUID.test(source.library)) params.library = source.library;
     }
     if (kind === 'buffet') params.dish_shape = source.dish_shape === 'round' ? 'round' : 'rect';
+    // Nawierzchnia parkietu (u407): jak podłoga sali — wzór albo próbka ze zdjęcia.
+    if (kind === 'dance_floor' && source.floor_kind !== undefined) {
+      const surface = checkSceneFloor({
+        kind: source.floor_kind, color: source.floor_color, image: source.floor_image, tile: { x: source.floor_tile_x, y: source.floor_tile_y },
+      });
+      if (surface.error) return { scene: null, error: `${info.label}: ${surface.error.charAt(0).toLowerCase()}${surface.error.slice(1)}` };
+      Object.assign(params, withItemFloor({}, surface.floor));
+    }
     if (kind === 'audience') params.ear = source.ear === 'standing' ? 'standing' : 'seated';
     // Nakrycie stołów (u402): obrus, krzesła, zastawa i kieliszki; rzędy krzeseł — rodzaj i kolor krzeseł.
     if (kind === 'table_round' || kind === 'table_rect' || kind === 'seating') {
@@ -1267,13 +1352,9 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     }
     reference = { x1: round(values[0]), y1: round(values[1]), x2: round(values[2]), y2: round(values[3]) };
   }
-  let floor: SceneFloor | null = null;
-  if (raw.floor !== undefined && raw.floor !== null) {
-    const a = raw.floor as Record<string, unknown>;
-    const kind = FLOOR_KINDS.find((k) => a && typeof a === 'object' && k.value === a.kind)?.value;
-    if (!kind) return { scene: null, error: 'Nieznany rodzaj podłogi.' };
-    floor = { kind, ...(typeof a.color === 'string' && /^#[0-9a-f]{6}$/i.test(a.color) ? { color: a.color.toLowerCase() } : {}) };
-  }
+  const checkedFloor = checkSceneFloor(raw.floor);
+  if (checkedFloor.error) return { scene: null, error: checkedFloor.error };
+  const floor = checkedFloor.floor;
   let clearance: number | null = null;
   if (raw.clearance !== undefined && raw.clearance !== null) {
     const n = Number(raw.clearance);
@@ -1541,9 +1622,12 @@ export function cadScene(
           number: tableNumber, chair_offset: CHAIR_ZONE_M / 2, ...tableDressingCad(p),
         });
         break;
-      case 'dance_floor':
+      case 'dance_floor': {
         Object.assign(params, { length: num(p.length, 6), width: num(p.width, 6) });
+        const surface = itemFloor(item);
+        if (surface) params.floor = cadFloor(surface, 0);
         break;
+      }
       default:
         break;
     }
@@ -1563,7 +1647,7 @@ export function cadScene(
       venue: {
         transform, ...roomHeight, ...(venue && venue.parts.length ? { parts: venue.parts } : {}),
         // Podłoga sali (wzór w plikach): kierunek desek i płytek jak na rzucie (osie rzutu w układzie sceny).
-        ...(scene.floor ? { floor: { kind: scene.floor.kind, color: floorColor(scene.floor), angle: normalizeDegrees(-audience) } } : {}),
+        ...(scene.floor ? { floor: cadFloor(scene.floor, normalizeDegrees(-audience)) } : {}),
         // Powierzchnie predykcji z edytora zastępują strefy z rzutu i części sal (`audience_source`).
         ...(areas.length ? {
           audience_areas: areas.map((a) => a.points), audience_names: areas.map((a) => a.name.slice(0, 60)),

@@ -2,7 +2,8 @@
  * Wzór podłogi sali w edytorze (u399; Mac — `SceneFloorPattern` w `VisualizationGraphics.swift`, ten sam rysunek): obraz
  * powtarzany co `period` metrów na podłodze — deski 15 × 120 cm przesunięte w rzędach, płytki 60 × 60 cm z fugą 3 mm,
  * wykładzina, beton / żywica — w kolorze podłogi (`floorColor`). W plikach wizualizatora wzór kolorów ścian
- * (`geometry.floor_pattern_mesh`, te same wymiary desek i płytek).
+ * (`geometry.floor_pattern_mesh`, te same wymiary desek i płytek). Podłoga ze zdjęcia (u407) — próbka z magazynu wizualizacji,
+ * nie wzór (`VisualizationCanvas`); `floorPatternUrl` — wzór jako obraz na nawierzchnię parkietu.
  */
 
 import { floorColor, type SceneFloor } from '@/lib/CRM/visualizations/visualizationScene';
@@ -140,4 +141,17 @@ export function floorPattern(floor: SceneFloor): { image: HTMLCanvasElement; per
     grain(30000, 0.05);
   }
   return { image: canvas, period };
+}
+
+const patternUrls = new Map<string, string>();
+/** Wzór podłogi jako adres obrazu (nawierzchnia parkietu, u407 — obraz w teksturach grafik); liczony raz na rodzaj i kolor. */
+export function floorPatternUrl(floor: SceneFloor): string | null {
+  if (floor.kind === 'photo') return null;
+  const key = `${floor.kind}:${floorColor(floor)}`;
+  let url = patternUrls.get(key);
+  if (!url) {
+    url = floorPattern(floor).image.toDataURL('image/png');
+    patternUrls.set(key, url);
+  }
+  return url;
 }

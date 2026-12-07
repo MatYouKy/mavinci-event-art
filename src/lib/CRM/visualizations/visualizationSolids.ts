@@ -6,8 +6,8 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, roomBounds, sceneKindInfo, seatingChairs, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover,
-  stageDecks, type SceneCatalogEntry, type SceneItem, type SceneRoom,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, itemFloor, roomBounds, sceneKindInfo, seatingChairs, stageCover, stageCoverColor,
+  stageCoverSides, stageTopColor, stageTopCover, stageDecks, type SceneCatalogEntry, type SceneFloor, type SceneItem, type SceneRoom,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
@@ -271,7 +271,9 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
     case 'dance_floor': {
       const length = num(p.length, 6);
       const width = num(p.width, 6);
-      add('box', length / 2, 0, 0.01, length, width, 0.02, color, { opacity: 0.8 });
+      // Z nawierzchnią (u407) — płyta w kolorze nawierzchni, wzór albo próbka ze zdjęcia na wierzchu (`itemFloorTop`).
+      const surface = itemFloor(item);
+      add('box', length / 2, 0, DANCE_FLOOR_TOP_M / 2, length, width, DANCE_FLOOR_TOP_M, surface ? floorColor(surface) : color, { opacity: surface ? 1 : 0.8 });
       break;
     }
     case 'buffet': {
@@ -522,6 +524,29 @@ const toLocal = (item: SceneItem, x: number, y: number) => {
 
 /** Przód grafiki przed frontem elementu [m] — żeby nie migotała z jego ścianą. */
 const SCREEN_GAP_M = 0.003;
+/** Wysokość płyty parkietu [m]. */
+const DANCE_FLOOR_TOP_M = 0.02;
+
+/**
+ * Wierzch parkietu z nawierzchnią (u407): narożniki w układzie rzutu — lewy dół, prawy dół, prawy góra, lewy góra patrząc z góry
+ * wzdłuż parkietu (długość w prawo) — tuż nad płytą, długość, szerokość i nawierzchnia (wzór albo próbka ze zdjęcia powtarzana
+ * na wierzchu jak na podłodze sali); `null` — parkiet bez nawierzchni.
+ */
+export function itemFloorTop(item: SceneItem): {
+  corners: [[number, number, number], [number, number, number], [number, number, number], [number, number, number]];
+  length: number; width: number; floor: SceneFloor;
+} | null {
+  const floor = itemFloor(item);
+  if (!floor) return null;
+  const length = num(item.params.length, 6);
+  const width = num(item.params.width, 6);
+  const t = (item.rotation * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const z = item.z + DANCE_FLOOR_TOP_M + SCREEN_GAP_M;
+  const at = (lx: number, ly: number): [number, number, number] => [item.x + lx * c - ly * s, item.y + lx * s + ly * c, z];
+  return { corners: [at(0, -width / 2), at(length, -width / 2), at(length, width / 2), at(0, width / 2)], length, width, floor };
+}
 
 /**
  * Front elementu z grafiką (`params.image`, u398): ekran LED, inny sprzęt (np. telewizor), ścianka. Narożniki w układzie rzutu

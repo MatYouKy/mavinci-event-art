@@ -97,6 +97,19 @@ def render_views(glb_path: Path, out: Path, name: str, floor: dict | None = None
     return files
 
 
+def _readable_image(path: Path) -> bool:
+    """Plik jest obrazem do odczytu (próbka podłogi): nagłówek i wymiary w granicach jak grafiki na ekranach."""
+    from PIL import Image
+
+    from .geometry import PICTURE_MAX_PIXELS
+
+    try:
+        with Image.open(path) as image:
+            return image.width * image.height <= PICTURE_MAX_PIXELS
+    except (OSError, ValueError):
+        return False
+
+
 def _extract(path: Path, work: Path) -> None:
     with zipfile.ZipFile(path) as zf:
         infos = [i for i in zf.infolist() if not i.is_dir()]
@@ -141,6 +154,19 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
                 notes.append(f"{item.name}: brak grafiki {image} w paczce — element bez grafiki.")
                 continue
             item.params["image"] = str(picture)
+        # Podłoga sali i nawierzchnie parkietów ze zdjęcia (u407): próbka z paczki — jak grafiki; bez pliku — kolor średni próbki.
+        floors = [("Podłoga sali", (scene.venue or {}).get("floor"))]
+        floors += [(item.name, item.params.get("floor")) for item in scene.items if item.kind == "dance_floor"]
+        for label, floor in floors:
+            if not isinstance(floor, dict) or "image" not in floor:
+                continue
+            image = floor.get("image")
+            sample = (work / str(image)).resolve() if isinstance(image, str) and GRAPHIC_PATH.fullmatch(image) else None
+            if sample is None or root not in sample.parents or not sample.is_file() or not _readable_image(sample):
+                floor.pop("image", None)
+                notes.append(f"{label}: brak próbki podłogi {image} w paczce — podłoga w kolorze próbki.")
+                continue
+            floor["image"] = str(sample)
         plans = sorted(p for p in work.iterdir() if p.is_file() and p.stem == "rzut" and p.suffix.lower() in PLAN_FORMATS)
         venue = None
         if plans:
@@ -167,6 +193,12 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
     for item in saved.get("items", []):
         if isinstance((item.get("params") or {}).get("image"), str):
             item["params"]["image"] = f"grafika/{Path(item['params']['image']).name}"
+        floor = (item.get("params") or {}).get("floor")
+        if isinstance(floor, dict) and isinstance(floor.get("image"), str):
+            floor["image"] = f"grafika/{Path(floor['image']).name}"
+    venue_floor = (saved.get("venue") or {}).get("floor")
+    if isinstance(venue_floor, dict) and isinstance(venue_floor.get("image"), str):
+        venue_floor["image"] = f"grafika/{Path(venue_floor['image']).name}"
     (out / f"{name}_scena.json").write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     files = {
         "capture_mvr": f"{name}_capture.mvr",

@@ -437,6 +437,25 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Próbka podłogi ze zdjęcia (u407): zapis PNG na serwerze (jak grafiki ekranów, `op=graphic`) — ścieżka do `floor.image`
+    /// albo `params["floor_image"]`; `nil` — błąd (komunikat w pasku).
+    func uploadFloorSample(_ png: Data) async -> String? {
+        guard let workspace, canEdit, let id = openedID else { return nil }
+        do {
+            let reply = try await workspace.withPending("Wgrywanie próbki podłogi…") { () async throws -> [String: JSONValue] in
+                try await self.postGraphic(id, png: png)
+            }
+            guard openedID == id, let path = reply["path"]?.text.nonEmpty else { return nil }
+            if let image = SceneGraphicFile.image(png) { graphicImages[path] = image }
+            if let address = reply["url"]?.text.nonEmpty, let link = URL(string: address) { graphicURLs[path] = link }
+            workspace.succeed("Próbka podłogi gotowa — zapisz wizualizację")
+            return path
+        } catch {
+            workspace.error = failureText(error, "Nie udało się wgrać próbki podłogi.")
+            return nil
+        }
+    }
+
     func removeGraphic(_ itemID: String) {
         guard canEdit else { return }
         update(itemID) { $0.params["image"] = nil }
