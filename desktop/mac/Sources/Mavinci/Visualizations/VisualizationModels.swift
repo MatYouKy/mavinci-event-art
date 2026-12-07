@@ -1146,7 +1146,8 @@ enum SceneReferenceLine {
 
 /// Scena (u399, jak `stageDecks` / `stageCover` w `visualizationScene.ts` i `stage_cover_mesh` w wizualizatorze): podesty jak
 /// w magazynie (np. 1 × 2 m; `deck_turn` — dłuższym bokiem w poprzek), obicie (`cover`; dawniej `skirt` — wysłona tak / nie):
-/// wysłona w fałdach, koc — gładki materiał, HIPS — płyty na długość podestów; strony (`cover_sides`) i kolor (`cover_color`).
+/// wysłona w fałdach na bokach, koc i HIPS — jednolity panel boku bez łączeń podestów (u401); strony (`cover_sides`) i kolor
+/// (`cover_color`); wierzch sceny osobno (`top_cover`: podesty, koc albo HIPS; `top_color`, u401).
 enum SceneStage {
     enum Cover: String, CaseIterable, Identifiable {
         /// `bare` — bez obicia (w scenie „none”; nazwa bez kolizji z `Optional.none`).
@@ -1164,6 +1165,26 @@ enum SceneStage {
             switch self {
             case .skirt: return "#141416"
             case .molton, .bare: return "#1d1d20"
+            case .hips: return "#f2f2f0"
+            }
+        }
+    }
+    /// Pokrycie wierzchu sceny (`top_cover`, u401): podesty bez pokrycia albo koc / HIPS na całym wierzchu.
+    enum Top: String, CaseIterable, Identifiable {
+        /// `bare` — podesty (w scenie „none”).
+        case bare = "none", molton, hips
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .bare: return "Podesty (sklejka)"
+            case .molton: return "Koc"
+            case .hips: return "HIPS"
+            }
+        }
+        var color: String {
+            switch self {
+            case .bare: return "#3b2f27"
+            case .molton: return "#1d1d20"
             case .hips: return "#f2f2f0"
             }
         }
@@ -1194,6 +1215,8 @@ enum SceneStage {
     static let rim = 0.03
     static let leg = 0.05
     static let pleat = 0.12
+    /// Płyta obicia (koc, HIPS) na wierzchu sceny: od, do [m] nad wysokością sceny (sklejka podestów kończy się 2 mm wyżej).
+    static let topCover = (bottom: 0.0025, top: 0.006)
 
     static func cover(_ p: [String: SceneParam]) -> Cover {
         if let raw = p["cover"]?.string, let found = Cover(rawValue: raw) { return found }
@@ -1206,6 +1229,14 @@ enum SceneStage {
     static func color(_ p: [String: SceneParam]) -> String {
         if let own = p["cover_color"]?.string, NSColor(hex: own) != nil { return own.lowercased() }
         return cover(p).color
+    }
+
+    static func top(_ p: [String: SceneParam]) -> Top { p["top_cover"]?.string.flatMap(Top.init(rawValue:)) ?? .bare }
+
+    /// Kolor pokrycia wierzchu `#rrggbb`: własny (`top_color`) albo domyślny rodzaju.
+    static func topCoverColor(_ p: [String: SceneParam]) -> String {
+        if let own = p["top_color"]?.string, NSColor(hex: own) != nil { return own.lowercased() }
+        return top(p).color
     }
 
     /// Podesty sceny: wymiar podestu wzdłuż szerokości (`across`) i głębokości (`along`), liczba w poprzek i w głąb, czy scena
@@ -1231,14 +1262,19 @@ enum SceneStage {
                       fits: fits, decks: decks)
     }
 
-    /// Obicie od podłogi do ramy podestów (front x = 0, scena w stronę −x, boki y = ±szerokość/2): wysłona — panel i fałdy co
-    /// 12 cm, koc — gładki panel, HIPS — płyty na długość podestów ze szczelinami 3 mm.
+    /// Obicie sceny (front x = 0, scena w stronę −x, boki y = ±szerokość/2; jak `stageCoverSolids` w CRM). Boki: wysłona — panel
+    /// od podłogi do ramy podestów i fałdy co 12 cm; koc i HIPS (u401) — jednolity gładki panel na całą długość boku (koc 10 mm,
+    /// HIPS 6 mm) do wierzchu sceny. Wierzch (`top_cover`, u401): koc albo HIPS — płyta na całym wierzchu, przy bokach z kocem /
+    /// HIPS-em do ich zewnętrznej strony, przy wysłonie i bez obicia — do krawędzi podestów.
     static func coverPanels(_ item: SceneItem, layout: Layout) -> [Panel] {
         let kind = cover(item.params)
-        guard kind != .bare else { return [] }
+        let topKind = top(item.params)
         let fill = NSColor(hex: color(item.params)) ?? .black
-        let width = layout.width, depth = layout.depth
-        let t = 0.01, z0 = 0.005, z1 = max(item.number("height", 0.4) - 0.002, 0.012)
+        let width = layout.width, depth = layout.depth, height = item.number("height", 0.4)
+        let wrap = kind == .molton || kind == .hips
+        let thick = kind == .hips ? 0.006 : 0.01
+        let t = 0.01, z0 = 0.005
+        let z1 = wrap ? height + (topKind != .bare ? topCover.top : 0.002) : max(height - 0.002, 0.012)
         let zc = (z0 + z1) / 2, zh = z1 - z0
         var edges: [(alongY: Bool, at: Double, from: Double, to: Double, out: Double)] = [
             (true, t / 2 + 0.001, -width / 2 - t, width / 2 + t, 1),
@@ -1250,6 +1286,7 @@ enum SceneStage {
         }
         if side == .all { edges.append((true, -depth - t / 2 - 0.001, -width / 2 - t, width / 2 + t, -1)) }
         var out: [Panel] = []
+        if kind == .bare { edges.removeAll() }
         func panel(_ alongY: Bool, _ at: Double, _ a: Double, _ b: Double, _ thick: Double) {
             guard b - a > 1e-4 else { return }
             if alongY {
@@ -1259,17 +1296,7 @@ enum SceneStage {
             }
         }
         for edge in edges {
-            if kind == .hips {
-                let step = edge.alongY ? layout.across : layout.along
-                let stop = edge.alongY ? width / 2 : 0
-                var pos = edge.alongY ? -width / 2 : -depth
-                while pos < stop - 1e-6 {
-                    panel(edge.alongY, edge.at, pos + 0.0015, min(pos + step, stop) - 0.0015, 0.006)
-                    pos += step
-                }
-                continue
-            }
-            panel(edge.alongY, edge.at, edge.from, edge.to, t)
+            panel(edge.alongY, edge.at, edge.from, edge.to, thick)
             if kind == .skirt {
                 var k = edge.from + pleat / 2
                 while k < edge.to - 0.02 {
@@ -1277,6 +1304,14 @@ enum SceneStage {
                     k += pleat
                 }
             }
+        }
+        if topKind != .bare {
+            // Płyta na wierzchu: do zewnętrznej strony boków z kocem / HIPS-em, inaczej do krawędzi podestów.
+            let o = wrap ? 0.001 + t / 2 + thick / 2 : 0
+            let x0 = -depth - (side == .all ? o : 0)
+            let y = width / 2 + (side != .front ? o : 0)
+            out.append(Panel(lx: (x0 + o) / 2, ly: 0, lz: height + (topCover.bottom + topCover.top) / 2, sx: o - x0, sy: 2 * y,
+                             sz: topCover.top - topCover.bottom, color: NSColor(hex: topCoverColor(item.params)) ?? fill))
         }
         return out
     }

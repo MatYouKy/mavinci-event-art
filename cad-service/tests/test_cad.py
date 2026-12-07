@@ -588,7 +588,7 @@ def test_meyer_lfc_rigging():
 def test_stage_decks_and_cover():
     """Scena (u399): podesty 1 × 2 m z ramą aluminiową, sklejką i nogami (kolory ścian, szczeliny między podestami), obicie —
     wysłona w fałdach, koc albo płyty HIPS na wybranych stronach, kolor z edytora; dawne ``skirt`` dalej działa."""
-    from mavinci_cad.geometry import DECK_FRAME, DECK_TOP, STAGE_COVERS, _hex_rgba
+    from mavinci_cad.geometry import DECK_FRAME, DECK_TOP, STAGE_COVERS, STAGE_TOP_COVERS, _hex_rgba
 
     def stage(params):
         scene = Scene(name="t")
@@ -606,17 +606,35 @@ def test_stage_decks_and_cover():
     assert deck.bounds[0][2] == pytest.approx(0.0)  # nogi do podłogi
     _, plain = stage({"skirt": False})
     assert not [k for k in plain.cache if k.startswith("cover")]
-    for cover, sides, count in (("molton", "front", 1), ("hips", "three", 6 + 2 + 2), ("skirt", "all", None)):
+    for cover, sides, count in (("molton", "front", 1), ("hips", "three", 3), ("skirt", "all", None)):
         parts, geo = stage({"cover": cover, "cover_sides": sides, "cover_color": "#aa0000"})
         part = next(p for p in parts if p.name == STAGE_COVERS[cover][0])
         assert part.color == pytest.approx((170 / 255, 0, 0, 1.0))
         mesh = geo.mesh(part.geom_key)
-        pieces = len(mesh.split(only_watertight=False))
+        pieces = mesh.split(only_watertight=False)
         if count:
-            assert pieces == count  # koc — jeden panel z przodu; HIPS — płyty na podest (front 6 × 1 m, boki 2 × 2 m)
+            # Koc i HIPS (u401) jednolite: jeden panel na każdy obity bok (bez szczelin między podestami), do wierzchu sceny.
+            assert len(pieces) == count
+            assert mesh.bounds[1][2] == pytest.approx(0.602) and mesh.bounds[0][2] == pytest.approx(0.005)
         else:
-            assert pieces > 4 * 10  # wysłona dookoła z fałdami
-        assert mesh.bounds[1][2] == pytest.approx(0.598) and mesh.bounds[0][2] == pytest.approx(0.005)
+            assert len(pieces) > 4 * 10  # wysłona dookoła z fałdami
+            assert mesh.bounds[1][2] == pytest.approx(0.598) and mesh.bounds[0][2] == pytest.approx(0.005)
+    # Pokrycie wierzchu (u401): płyta na całym wierzchu w swoim kolorze; przy kocu / HIPS-ie na bokach — do ich zewnętrznej strony.
+    for cover, sides, top, o in (("hips", "three", "molton", 0.009), ("skirt", "three", "hips", 0.0), ("none", "all", "hips", 0.0),
+                                 ("molton", "all", "hips", 0.011)):
+        parts, geo = stage({"cover": cover, "cover_sides": sides, "top_cover": top, "top_color": "#00aa00"})
+        part = next(p for p in parts if p.name == STAGE_TOP_COVERS[top][0])
+        assert part.color == pytest.approx((0, 170 / 255, 0, 1.0))
+        mesh = geo.mesh(part.geom_key)
+        back = 4.0 + (o if sides == "all" else 0.0)
+        assert mesh.bounds[0] == pytest.approx([-back, -3.0 - o, 0.6025]) and mesh.bounds[1] == pytest.approx([o, 3.0 + o, 0.606])
+        if cover in ("molton", "hips"):
+            side = geo.mesh(next(p for p in parts if p.name == STAGE_COVERS[cover][0]).geom_key)
+            assert side.bounds[1][2] == pytest.approx(0.606)  # boki do wierzchu płyty
+    parts, _ = stage({"cover": "skirt"})
+    assert not [p for p in parts if p.name in ("Koc na wierzchu sceny", "HIPS na wierzchu sceny")]
+    with pytest.raises(ValueError, match="top_cover"):
+        stage({"top_cover": "dywan"})
     with pytest.raises(ValueError, match="cover"):
         stage({"cover": "brokat"})
 

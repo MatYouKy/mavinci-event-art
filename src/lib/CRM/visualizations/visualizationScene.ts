@@ -655,9 +655,11 @@ export function roomFloorTriangles(room: SceneRoom, shapes?: SceneRoomShape[] | 
 // MARK: Scena — podesty i obicie (u399)
 
 /**
- * Obicie sceny (`cover`; dawniej `skirt` — wysłona tak / nie): wysłona — tkanina w fałdach, koc — gładki materiał, HIPS — płyty
- * na długość podestów, bez — widać nogi podestów. Strony (`cover_sides`): przód i boki, tylko przód albo dookoła; kolor
- * (`cover_color`). Te same reguły w aplikacji na Maca (`SceneStage`) i w wizualizatorze (`geometry.py`).
+ * Obicie boków sceny (`cover`; dawniej `skirt` — wysłona tak / nie): wysłona — tkanina w fałdach; koc (gładki materiał) i HIPS
+ * (płyty) — jednolity panel na całą długość boku, bez łączeń podestów (u401); bez — widać nogi podestów. Strony (`cover_sides`):
+ * przód i boki, tylko przód albo dookoła; kolor (`cover_color`). Wierzch sceny osobno (`top_cover`, u401): podesty (sklejka), koc
+ * albo HIPS na całym wierzchu, kolor (`top_color`). Te same reguły w aplikacji na Maca (`SceneStage`) i w wizualizatorze
+ * (`geometry.py`).
  */
 export type StageCover = 'none' | 'skirt' | 'molton' | 'hips';
 export const STAGE_COVERS: { value: StageCover; label: string; color: string }[] = [
@@ -665,6 +667,13 @@ export const STAGE_COVERS: { value: StageCover; label: string; color: string }[]
   { value: 'molton', label: 'Koc (gładki materiał)', color: '#1d1d20' },
   { value: 'hips', label: 'HIPS (płyty)', color: '#f2f2f0' },
   { value: 'none', label: 'Bez obicia (widać nogi)', color: '#1d1d20' },
+];
+/** Wierzch sceny (u401): podesty bez pokrycia albo koc / HIPS na całym wierzchu (bez łączeń podestów). */
+export type StageTopCover = 'none' | 'molton' | 'hips';
+export const STAGE_TOP_COVERS: { value: StageTopCover; label: string; color: string }[] = [
+  { value: 'none', label: 'Podesty (sklejka)', color: '#3b2f27' },
+  { value: 'molton', label: 'Koc', color: '#1d1d20' },
+  { value: 'hips', label: 'HIPS', color: '#f2f2f0' },
 ];
 export type StageCoverSides = 'three' | 'front' | 'all';
 export const STAGE_COVER_SIDES: { value: StageCoverSides; label: string }[] = [
@@ -689,6 +698,15 @@ export const stageCoverSides = (p: Record<string, SceneParamValue>): StageCoverS
 export function stageCoverColor(p: Record<string, SceneParamValue>): string {
   if (typeof p.cover_color === 'string' && HEX_COLOR.test(p.cover_color)) return p.cover_color.toLowerCase();
   return STAGE_COVERS.find((c) => c.value === stageCover(p))!.color;
+}
+
+export const stageTopCover = (p: Record<string, SceneParamValue>): StageTopCover =>
+  STAGE_TOP_COVERS.find((c) => c.value === p.top_cover)?.value ?? 'none';
+
+/** Kolor pokrycia wierzchu: własny (`top_color`) albo domyślny rodzaju. */
+export function stageTopColor(p: Record<string, SceneParamValue>): string {
+  if (typeof p.top_color === 'string' && HEX_COLOR.test(p.top_color)) return p.top_color.toLowerCase();
+  return STAGE_TOP_COVERS.find((c) => c.value === stageTopCover(p))!.color;
 }
 
 /**
@@ -1123,6 +1141,12 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.cover_sides = String(source.cover_sides);
       }
       if (typeof source.cover_color === 'string' && HEX_COLOR.test(source.cover_color)) params.cover_color = source.cover_color.toLowerCase();
+      // Pokrycie wierzchu (u401).
+      if (source.top_cover !== undefined) {
+        if (!STAGE_TOP_COVERS.some((c) => c.value === source.top_cover)) return { scene: null, error: `${info.label}: nieznane pokrycie wierzchu sceny.` };
+        params.top_cover = String(source.top_cover);
+      }
+      if (typeof source.top_color === 'string' && HEX_COLOR.test(source.top_color)) params.top_color = source.top_color.toLowerCase();
       if (source.deck_turn !== undefined) params.deck_turn = source.deck_turn === true;
     }
     // Grafika na froncie (`GRAPHIC_KINDS`): ścieżka pliku w magazynie wizualizacji.
@@ -1452,10 +1476,12 @@ export function cadScene(
           continue;
         }
         const cover = stageCover(p);
+        const top = stageTopCover(p);
         Object.assign(params, {
           width: layout.width, depth: layout.depth, height: num(p.height, 0.4),
           deck: { w: layout.across, d: layout.along, t: entry!.size_m!.h }, skirt: cover === 'skirt',
           cover, cover_sides: stageCoverSides(p), ...(typeof p.cover_color === 'string' ? { cover_color: stageCoverColor(p) } : {}),
+          ...(top !== 'none' ? { top_cover: top, ...(typeof p.top_color === 'string' ? { top_color: stageTopColor(p) } : {}) } : {}),
         });
         out.z = 0;
         break;

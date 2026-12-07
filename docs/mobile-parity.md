@@ -3159,3 +3159,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — to samo: `VisualizationStructures.swift` (nowy: `SceneStructures`, `SceneLibrary`), `VisualizationModels.swift` (bryły i ramka windy), `VisualizationMeyer.swift` (`parseGlb` z prefiksem kluczy), `VisualizationCanvasView.swift` (siatki konstrukcji i gotowych modeli, światło wypełniające), `scripts/build-app.sh` (kopiuje `ULTRA-X40.glb` i `RCF/ART-932-A.glb`).
 - **Wizualizator** — `structures.py` (nowy, te same liczby co CRM), `geometry.py` (kratownica, winda, urządzenia i gotowe modele głośników w częściach sceny; usunięte stare `truss_mesh`, `lift_mesh`, `fixture_mesh`, `rod`), `data/meyer/ULTRA-X40.glb`, `data/rcf/ART-932-A.glb`, testy (`test_structures_match_editor`, `test_library_speaker_models`, `test_structures_in_scene`), README.
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.
+
+### Wizualizacje: obicie boków sceny jednolite, pokrycie wierzchu kocem albo HIPS-em (u401)
+
+- **CRM** — `visualizationScene.ts` (`top_cover` / `top_color`: `STAGE_TOP_COVERS`, `stageTopCover`, `stageTopColor`, sprawdzanie sceny, parametry dla wizualizatora), `visualizationSolids.ts` (`stageCoverSolids`: koc i HIPS na bokach — jeden panel na bok bez szczelin między podestami, do wierzchu; płyta koca / HIPS-u na całym wierzchu w swoim kolorze), `VisualizationEditor.tsx` (panel sceny: „Obicie boków”, „Wierzch sceny”, „Kolor wierzchu”, podpowiedź).
+- **Mac** — `VisualizationModels.swift` (`SceneStage.Top`, `top`, `topColor`, `coverPanels`), `VisualizationEditorView.swift` (to samo w panelu sceny).
+- **Wizualizator** — `geometry.py` (`stage_cover_mesh` bez szczelin, `stage_top_mesh`, `STAGE_TOP_COVERS`, część „Koc / HIPS na wierzchu sceny”), test `test_stage_decks_and_cover`, README.
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.

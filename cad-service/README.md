@@ -277,7 +277,7 @@ Przy salach łączonych `venue` uzupełnia `buduj --obiekt` (albo `rooms.venue_f
 
 Rodzaje elementów:
 
-- `stage` (siatka podestów `deck` — rama aluminiowa, sklejka antypoślizgowa, nogi, szczeliny 4 mm między podestami; obicie `cover`: `skirt` — wysłona w fałdach, `molton` — koc, gładki, `hips` — płyty HIPS na długość podestów, `none` — bez, dawne `skirt: false`; `cover_sides`: `three` — przód i boki, `front`, `all`; `cover_color`);
+- `stage` (siatka podestów `deck` — rama aluminiowa, sklejka antypoślizgowa, nogi, szczeliny 4 mm między podestami; obicie boków `cover`: `skirt` — wysłona w fałdach, `molton` — koc, `hips` — płyty HIPS (koc i HIPS — jeden panel na bok, bez łączeń podestów, od u401), `none` — bez, dawne `skirt: false`; pokrycie wierzchu `top_cover` (u401): `molton` albo `hips` — płyta na całym wierzchu w kolorze `top_color` (część „Koc / HIPS na wierzchu sceny”), brak — sklejka podestów; `cover_sides`: `three` — przód i boki, `front`, `all`; `cover_color`);
 - `stairs`, `led_wall` (kabinety), `truss` (segmenty `segments`, bok `section`, `black`), `lift` (`height` — widły);
 - `fixture` (`type`: `moving_head` albo `par`; `mount`: `hanging` albo `standing`);
 - `speaker` (`stack`: `ground`, `stand` albo `flown`; przy ramie do gron w katalogu `array` — grono albo skrzynie osobno, `splays` — kąty między skrzyniami; LINA z ramą MG-MINA także `grid`, `base` i `ground_frame`, 900-LFC na podłodze — `caster` i `rigging` — olinowanie MRK-900, podwieszone zawsze — `meyer.py`);

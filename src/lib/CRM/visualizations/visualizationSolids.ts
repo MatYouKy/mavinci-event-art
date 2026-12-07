@@ -6,7 +6,7 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, roomBounds, sceneKindInfo, seatingChairs, stageCover, stageCoverColor, stageCoverSides,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, roomBounds, sceneKindInfo, seatingChairs, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover,
   stageDecks, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
@@ -62,6 +62,8 @@ const DECK_RIM = 0.03;
 const DECK_LEG = 0.05;
 /** Fałdy wysłony co 12 cm. */
 const SKIRT_PLEAT = 0.12;
+/** Płyta obicia (koc, HIPS) na wierzchu sceny: od, do [m] nad wysokością sceny (sklejka podestów kończy się 2 mm wyżej). */
+const STAGE_TOP_COVER: [number, number] = [0.0025, 0.006];
 /** Strefa stojąca (powierzchnia predykcji 1,7 m). */
 export const STANDING = '#f08c00';
 
@@ -129,7 +131,7 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
           }
         }
       }
-      stageCoverSolids(stageCover(p), stageCoverSides(p), stageCoverColor(p), layout, height, add);
+      stageCoverSolids(stageCover(p), stageCoverSides(p), stageCoverColor(p), stageTopCover(p), stageTopColor(p), layout, height, add);
       break;
     }
     case 'stairs': {
@@ -359,49 +361,55 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[]) {
 }
 
 /**
- * Obicie sceny (jak `stage_cover_mesh` w wizualizatorze) od podłogi do ramy podestów: wysłona — panel i fałdy co 12 cm, koc —
- * gładki panel, HIPS — płyty na długość podestów ze szczelinami 3 mm. Front x = 0, scena w stronę −x, boki y = ±szerokość/2.
+ * Obicie sceny (jak `stage_cover_mesh` w wizualizatorze). Boki: wysłona — panel od podłogi do ramy podestów i fałdy co 12 cm; koc
+ * i HIPS (u401) — jednolity gładki panel na całą długość boku (koc 10 mm, HIPS 6 mm), bez łączeń podestów, do wierzchu sceny.
+ * Wierzch (`top`, u401): koc albo HIPS — płyta 3,5 mm na całym wierzchu, bez łączeń podestów; przy bokach z kocem / HIPS-em
+ * sięga do ich zewnętrznej strony, przy wysłonie i bez obicia — do krawędzi podestów. Front x = 0, scena w stronę −x,
+ * boki y = ±szerokość/2.
  */
 function stageCoverSolids(
-  cover: ReturnType<typeof stageCover>, sides: ReturnType<typeof stageCoverSides>, color: string, layout: ReturnType<typeof stageDecks>,
-  height: number, add: (shape: SceneSolid['shape'], lx: number, ly: number, lz: number, sx: number, sy: number, sz: number, fill?: string) => void,
+  cover: ReturnType<typeof stageCover>, sides: ReturnType<typeof stageCoverSides>, color: string, top: ReturnType<typeof stageTopCover>,
+  topColor: string, layout: ReturnType<typeof stageDecks>, height: number,
+  add: (shape: SceneSolid['shape'], lx: number, ly: number, lz: number, sx: number, sy: number, sz: number, fill?: string) => void,
 ) {
-  if (cover === 'none') return;
-  const { width, depth, across, along } = layout;
+  const { width, depth } = layout;
   const t = 0.01;
-  const z0 = 0.005;
-  const z1 = Math.max(height - 0.002, 0.012);
-  const zc = (z0 + z1) / 2;
-  const zh = z1 - z0;
-  // Krawędź: oś panelu (y — wzdłuż frontu / tyłu, x — wzdłuż boku), położenie w poprzek, od, do, strona na zewnątrz.
-  const edges: { axis: 'x' | 'y'; at: number; from: number; to: number; out: number }[] = [
-    { axis: 'y', at: t / 2 + 0.001, from: -width / 2 - t, to: width / 2 + t, out: 1 },
-  ];
-  if (sides !== 'front') {
-    edges.push({ axis: 'x', at: width / 2 + t / 2 + 0.001, from: -depth, to: 0, out: 1 });
-    edges.push({ axis: 'x', at: -width / 2 - t / 2 - 0.001, from: -depth, to: 0, out: -1 });
+  const panels = cover === 'molton' || cover === 'hips';
+  const thick = cover === 'hips' ? 0.006 : t;
+  if (cover !== 'none') {
+    const z0 = 0.005;
+    const z1 = panels ? height + (top !== 'none' ? STAGE_TOP_COVER[1] : 0.002) : Math.max(height - 0.002, 0.012);
+    const zc = (z0 + z1) / 2;
+    const zh = z1 - z0;
+    // Krawędź: oś panelu (y — wzdłuż frontu / tyłu, x — wzdłuż boku), położenie w poprzek, od, do, strona na zewnątrz.
+    const edges: { axis: 'x' | 'y'; at: number; from: number; to: number; out: number }[] = [
+      { axis: 'y', at: t / 2 + 0.001, from: -width / 2 - t, to: width / 2 + t, out: 1 },
+    ];
+    if (sides !== 'front') {
+      edges.push({ axis: 'x', at: width / 2 + t / 2 + 0.001, from: -depth, to: 0, out: 1 });
+      edges.push({ axis: 'x', at: -width / 2 - t / 2 - 0.001, from: -depth, to: 0, out: -1 });
+    }
+    if (sides === 'all') edges.push({ axis: 'y', at: -depth - t / 2 - 0.001, from: -width / 2 - t, to: width / 2 + t, out: -1 });
+    const panel = (axis: 'x' | 'y', at: number, a: number, b: number, th: number) => {
+      if (b - a <= 1e-4) return;
+      if (axis === 'y') add('box', at, (a + b) / 2, zc, th, b - a, zh, color);
+      else add('box', (a + b) / 2, at, zc, b - a, th, zh, color);
+    };
+    for (const edge of edges) {
+      panel(edge.axis, edge.at, edge.from, edge.to, thick);
+      if (cover === 'skirt') {
+        for (let k = edge.from + SKIRT_PLEAT / 2; k < edge.to - 0.02; k += SKIRT_PLEAT) {
+          panel(edge.axis, edge.at + edge.out * (t / 2 + 0.008), k - 0.025, k + 0.025, 0.016);
+        }
+      }
+    }
   }
-  if (sides === 'all') edges.push({ axis: 'y', at: -depth - t / 2 - 0.001, from: -width / 2 - t, to: width / 2 + t, out: -1 });
-  const panel = (axis: 'x' | 'y', at: number, a: number, b: number, thick: number) => {
-    if (b - a <= 1e-4) return;
-    if (axis === 'y') add('box', at, (a + b) / 2, zc, thick, b - a, zh, color);
-    else add('box', (a + b) / 2, at, zc, b - a, thick, zh, color);
-  };
-  for (const edge of edges) {
-    if (cover === 'hips') {
-      const step = edge.axis === 'y' ? across : along;
-      const stop = edge.axis === 'y' ? width / 2 : 0;
-      for (let pos = edge.axis === 'y' ? -width / 2 : -depth; pos < stop - 1e-6; pos += step) {
-        panel(edge.axis, edge.at, pos + 0.0015, Math.min(pos + step, stop) - 0.0015, 0.006);
-      }
-      continue;
-    }
-    panel(edge.axis, edge.at, edge.from, edge.to, t);
-    if (cover === 'skirt') {
-      for (let k = edge.from + SKIRT_PLEAT / 2; k < edge.to - 0.02; k += SKIRT_PLEAT) {
-        panel(edge.axis, edge.at + edge.out * (t / 2 + 0.008), k - 0.025, k + 0.025, 0.016);
-      }
-    }
+  if (top !== 'none') {
+    const o = panels ? 0.001 + t / 2 + thick / 2 : 0;
+    const x0 = -depth - (sides === 'all' ? o : 0);
+    const y = width / 2 + (sides !== 'front' ? o : 0);
+    const [b, z] = STAGE_TOP_COVER;
+    add('box', (x0 + o) / 2, 0, height + (b + z) / 2, o - x0, 2 * y, z - b, topColor);
   }
 }
 

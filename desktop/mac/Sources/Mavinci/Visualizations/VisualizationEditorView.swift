@@ -1129,10 +1129,12 @@ struct VisualizationItemPanel: View {
         return text
     }
 
-    /// Podesty jak w magazynie (np. 1 × 2 m) i obicie sceny (u399, jak w CRM): ułożenie podestów, rodzaj obicia, strony, kolor.
+    /// Podesty jak w magazynie (np. 1 × 2 m), obicie boków (u399) i pokrycie wierzchu (u401, jak w CRM): ułożenie podestów,
+    /// rodzaj obicia, strony, kolor; wierzch — podesty, koc albo HIPS z kolorem.
     private var stageTools: some View {
         let layout = SceneStage.layout(item, entry?.catalog)
         let cover = SceneStage.cover(item.params)
+        let top = SceneStage.top(item.params)
         func setCover(_ change: @escaping (inout SceneItem) -> Void) {
             store.update(item.id) { target in
                 change(&target)
@@ -1150,7 +1152,7 @@ struct VisualizationItemPanel: View {
                 store.update(item.id) { $0.params["deck_turn"] = .flag(v) }
             }))
             .disabled(!store.canEdit)
-            Picker("Obicie", selection: Binding(get: { cover }, set: { v in setCover { $0.params["cover"] = .text(v.rawValue) } })) {
+            Picker("Obicie boków", selection: Binding(get: { cover }, set: { v in setCover { $0.params["cover"] = .text(v.rawValue) } })) {
                 ForEach(SceneStage.Cover.allCases) { Text($0.label).tag($0) }
             }
             .disabled(!store.canEdit)
@@ -1169,7 +1171,22 @@ struct VisualizationItemPanel: View {
                 }), supportsOpacity: false)
                 .disabled(!store.canEdit)
             }
-            Text("Wysłona — tkanina w fałdach na rzepach, koc — gładki materiał, HIPS — płyty na długość podestów. Bez obicia widać nogi podestów.")
+            Picker("Wierzch sceny", selection: Binding(get: { top }, set: { v in
+                store.update(item.id) { $0.params["top_cover"] = .text(v.rawValue) }
+            })) {
+                ForEach(SceneStage.Top.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            if top != .bare {
+                ColorPicker("Kolor wierzchu", selection: Binding(get: {
+                    Color(nsColor: NSColor(hex: SceneStage.topCoverColor(item.params)) ?? .black)
+                }, set: { color in
+                    let hex = NSColor(color).hexString
+                    if hex != SceneStage.topCoverColor(item.params) { store.update(item.id) { $0.params["top_color"] = .text(hex) } }
+                }), supportsOpacity: false)
+                .disabled(!store.canEdit)
+            }
+            Text("Boki: wysłona — tkanina w fałdach na rzepach, koc i HIPS — jednolity panel na całą długość boku, bez łączeń podestów; bez obicia widać nogi podestów. Wierzch: koc albo HIPS przykrywa wszystkie blaty jednolicie, w swoim kolorze.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(8)

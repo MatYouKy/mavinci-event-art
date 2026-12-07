@@ -142,10 +142,13 @@ def deck_mesh(w: float, d: float, t: float, height: float, leg: float = DECK_LEG
     return trimesh.util.concatenate(parts)
 
 
-# Obicie sceny (`cover`, jak w edytorze): wysłona — tkanina w fałdach, koc — gładki materiał, HIPS — płyty na długość podestów.
+# Obicie boków sceny (`cover`, jak w edytorze): wysłona — tkanina w fałdach, koc — gładki materiał, HIPS — płyty (koc i HIPS
+# jednolite, bez łączeń podestów — u401); pokrycie wierzchu (`top_cover`, u401): koc albo HIPS na całym wierzchu.
 STAGE_COVERS = {"skirt": ("Wysłona sceny", "#141416"), "molton": ("Koc sceny", "#1d1d20"), "hips": ("HIPS sceny", "#f2f2f0")}
+STAGE_TOP_COVERS = {"molton": ("Koc na wierzchu sceny", "#1d1d20"), "hips": ("HIPS na wierzchu sceny", "#f2f2f0")}
 STAGE_COVER_SIDES = ("three", "front", "all")
 SKIRT_PLEAT = 0.12  # co ile fałda wysłony [m]
+STAGE_TOP_COVER = (0.0025, 0.006)  # płyta koca / HIPS na wierzchu: od, do [m] nad wysokością sceny (sklejka kończy się 2 mm wyżej)
 
 
 def _cover_edges(width: float, depth: float, sides: str, t: float) -> list[tuple[str, float, float, float]]:
@@ -158,43 +161,48 @@ def _cover_edges(width: float, depth: float, sides: str, t: float) -> list[tuple
     return out
 
 
-def stage_cover_mesh(kind: str, width: float, depth: float, height: float, sides: str, across: float, along: float,
+def stage_cover_mesh(kind: str, width: float, depth: float, height: float, sides: str, top: bool = False,
                      t: float = 0.01) -> trimesh.Trimesh:
-    """Obicie sceny (front x=0, scena od x=−depth do 0, boki y=±width/2) od podłogi do ramy podestów: wysłona — panel i fałdy
-    co 12 cm, koc — gładki panel, HIPS — płyty na długość podestów (``across`` wzdłuż frontu, ``along`` wzdłuż boków)
-    ze szczelinami 3 mm. Jeden kolor (część „Wysłona / Koc / HIPS sceny”)."""
-    z0, z1 = 0.005, max(height - 0.002, 0.012)
+    """Obicie boków sceny (front x=0, scena od x=−depth do 0, boki y=±width/2): wysłona — panel od podłogi do ramy podestów
+    i fałdy co 12 cm; koc i HIPS (od u401) — jednolity gładki panel na całą długość boku (koc 10 mm, HIPS 6 mm), bez łączeń
+    podestów, do wierzchu sceny (``top`` — nad płytą pokrycia wierzchu). Jeden kolor (część „Wysłona / Koc / HIPS sceny”)."""
+    panels = kind != "skirt"
+    thick = 0.006 if kind == "hips" else t
+    z0 = 0.005
+    z1 = height + (STAGE_TOP_COVER[1] if top else 0.002) if panels else max(height - 0.002, 0.012)
     zc, zh = (z0 + z1) / 2, z1 - z0
     parts = []
 
-    def panel(axis, at, a, b, thick, out=0.0):
+    def panel(axis, at, a, b, th, out=0.0):
         mid, length = (a + b) / 2, b - a
         if length <= 1e-4:
             return
         if axis == "y":  # panel wzdłuż Y (front, tył)
-            parts.append(box((thick, length, zh), (at + out, mid, zc)))
+            parts.append(box((th, length, zh), (at + out, mid, zc)))
         else:  # panel wzdłuż X (boki)
-            parts.append(box((length, thick, zh), (mid, at + out, zc)))
+            parts.append(box((length, th, zh), (mid, at + out, zc)))
 
     for axis, at, a, b in _cover_edges(width, depth, sides, t):
         outward = 1.0 if at > 0 else -1.0
-        if kind == "hips":
-            step = across if axis == "y" else along
-            start = -width / 2 if axis == "y" else -depth
-            stop = width / 2 if axis == "y" else 0.0
-            pos = start
-            while pos < stop - 1e-6:
-                end = min(pos + step, stop)
-                panel(axis, at, pos + 0.0015, end - 0.0015, 0.006)
-                pos = end
-            continue
-        panel(axis, at, a, b, t)
+        panel(axis, at, a, b, thick)
         if kind == "skirt":
             k = a + SKIRT_PLEAT / 2
             while k < b - 0.02:
                 panel(axis, at, k - 0.025, k + 0.025, 0.016, out=outward * (t / 2 + 0.008))
                 k += SKIRT_PLEAT
     return concat(parts)
+
+
+def stage_top_mesh(width: float, depth: float, height: float, side_cover: str, sides: str, t: float = 0.01) -> trimesh.Trimesh:
+    """Pokrycie wierzchu sceny kocem albo HIPS-em (``top_cover``, u401): płyta 3,5 mm na całym wierzchu, bez łączeń podestów;
+    przy bokach z kocem / HIPS-em sięga do ich zewnętrznej strony, przy wysłonie i bez obicia — do krawędzi podestów."""
+    o = 0.0
+    if side_cover in ("molton", "hips"):
+        o = 0.001 + t / 2 + (0.006 if side_cover == "hips" else t) / 2
+    x0 = -depth - (o if sides == "all" else 0.0)
+    y = width / 2 + (o if sides != "front" else 0.0)
+    bottom, top = STAGE_TOP_COVER
+    return box((o - x0, 2 * y, top - bottom), ((x0 + o) / 2, 0.0, height + (bottom + top) / 2))
 
 
 # Podłoga sali (`venue.floor`, jak w edytorze): rodzaj i kolor; deski i płytki jako wzór kolorów ścian na wierzchu podłogi.
@@ -559,12 +567,22 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         sides = p.get("cover_sides", "three")
         if sides not in STAGE_COVER_SIDES:
             raise ValueError(f"{item.name}: cover_sides musi być 'three', 'front' albo 'all'.")
+        top_cover = p.get("top_cover") or "none"
+        if top_cover not in ("none", *STAGE_TOP_COVERS):
+            raise ValueError(f"{item.name}: top_cover musi być 'none', 'molton' albo 'hips'.")
         if cover != "none":
             label, default = STAGE_COVERS[cover]
             rgba = tuple(c / 255 for c in _hex_rgba(_hex(p.get("cover_color")) or default))
-            ckey = geo.register(_key("cover", cover, sides, width, depth, height, dw, dd),
-                                lambda: stage_cover_mesh(cover, width, depth, height, sides, dw, dd))
+            covered = top_cover != "none"
+            ckey = geo.register(_key("cover2", cover, sides, width, depth, height, covered),
+                                lambda: stage_cover_mesh(cover, width, depth, height, sides, top=covered))
             part(label, np.eye(4), ckey, color=rgba, outline="none", catalog=p.get("skirt_catalog") if cover == "skirt" else None)
+        if top_cover != "none":
+            label, default = STAGE_TOP_COVERS[top_cover]
+            rgba = tuple(c / 255 for c in _hex_rgba(_hex(p.get("top_color")) or default))
+            tkey = geo.register(_key("stagetop", cover, sides, width, depth, height),
+                                lambda: stage_top_mesh(width, depth, height, cover, sides))
+            part(label, np.eye(4), tkey, color=rgba, outline="none")
         return out
 
     if item.kind == "stairs":

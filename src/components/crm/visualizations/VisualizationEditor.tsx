@@ -19,7 +19,8 @@ import {
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
-  FLOOR_KINDS, STAGE_COVERS, STAGE_COVER_SIDES, floorColor, stageCover, stageCoverColor, stageCoverSides, stageDecks,
+  FLOOR_KINDS, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, floorColor, stageCover, stageCoverColor, stageCoverSides, stageDecks,
+  stageTopColor, stageTopCover,
   type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
   type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -1891,9 +1892,10 @@ function ItemPanel({
         </div>
       )}
       {item.kind === 'stage' && (() => {
-        // Podesty jak w magazynie (np. 1 × 2 m) i obicie sceny (u399).
+        // Podesty jak w magazynie (np. 1 × 2 m), obicie boków (u399) i pokrycie wierzchu (u401).
         const layout = stageDecks(item, entry?.catalog ?? null);
         const cover = stageCover(item.params);
+        const top = stageTopCover(item.params);
         const setCover = (patch: Record<string, SceneParamValue>) => {
           const params = { ...item.params, ...patch };
           delete params.skirt;
@@ -1914,7 +1916,7 @@ function ItemPanel({
               Podesty dłuższym bokiem w poprzek sceny
             </label>
             <label className="block">
-              <span className={label}>Obicie sceny</span>
+              <span className={label}>Obicie boków</span>
               <select className={inputClass} disabled={!canEdit} value={cover} onChange={(e) => setCover({ cover: e.target.value })}>
                 {STAGE_COVERS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
               </select>
@@ -1934,8 +1936,23 @@ function ItemPanel({
                 </label>
               </div>
             )}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className={label}>Wierzch sceny</span>
+                <select className={inputClass} disabled={!canEdit} value={top} onChange={(e) => setParam('top_cover', e.target.value)}>
+                  {STAGE_TOP_COVERS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                </select>
+              </label>
+              {top !== 'none' && (
+                <label className="block">
+                  <span className={label}>Kolor wierzchu</span>
+                  <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+                    value={stageTopColor(item.params)} onChange={(e) => setParam('top_color', e.target.value)} />
+                </label>
+              )}
+            </div>
             <p className="text-[11px] text-[#e5e4e2]/50">
-              Wysłona — tkanina w fałdach na rzepach, koc — gładki materiał, HIPS — płyty na długość podestów. Bez obicia widać nogi podestów.
+              Boki: wysłona — tkanina w fałdach na rzepach, koc i HIPS — jednolity panel na całą długość boku, bez łączeń podestów; bez obicia widać nogi podestów. Wierzch: koc albo HIPS przykrywa wszystkie blaty jednolicie, w swoim kolorze.
             </p>
           </div>
         );
