@@ -19,6 +19,7 @@ import {
 import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualizationGroups';
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
 import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
+import { libraryModel, loadLibraryModel } from '@/lib/CRM/visualizations/visualizationLibrary';
 import {
   CORNER_ANGLE_STEP, CORNER_ANGLE_STEP_SHIFT, CORNER_ANGLE_TOLERANCE, ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing,
   roomSnapTargets, snapCornerAngles, snapRoomPoint, snapRoomShapeMove,
@@ -212,7 +213,7 @@ function cameraMatrices(mode: SceneViewMode, cam: Camera, audience: number, widt
     proj = ortho(-cam.span * aspect, cam.span * aspect, -cam.span, cam.span, 1, FAR * 3);
   }
   const view = lookAt(eye, toGl(tx, ty, tz), up);
-  return { view, viewProj: multiply(proj, view) };
+  return { view, viewProj: multiply(proj, view), eye };
 }
 
 /** Linia odniesienia przedłużona do zakresu sali (z zapasem) — odcinek x1, y1, x2, y2. */
@@ -298,8 +299,8 @@ export default function VisualizationCanvas({
     const s = state.current;
     if (!r || !canvas || s.size.w < 10 || s.size.h < 10) return;
     const dpr = window.devicePixelRatio || 1;
-    const { viewProj } = cameraMatrices(s.mode, camera.current, s.audience, s.size.w, s.size.h);
-    r.render(viewProj, Math.round(s.size.w * dpr), Math.round(s.size.h * dpr));
+    const { viewProj, eye } = cameraMatrices(s.mode, camera.current, s.audience, s.size.w, s.size.h);
+    r.render(viewProj, Math.round(s.size.w * dpr), Math.round(s.size.h * dpr), eye);
     const ctx = overlay.current?.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -452,6 +453,9 @@ export default function VisualizationCanvas({
     for (const item of items) {
       const rig = meyerRig(item, entryOf(item));
       if (rig) meyerMeshKinds(rig).forEach((kind) => void loadMeyerCad(kind));
+      // Gotowe modele głośników (ULTRA-X40, ART 932-A) — z plików CAD producentów.
+      const model = !rig && item.kind === 'speaker' ? libraryModel(entryOf(item)) : null;
+      if (model) void loadLibraryModel(model);
     }
   }, [items, entryOf]);
 

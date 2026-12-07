@@ -487,7 +487,7 @@ ROT_X_180 = np.diag([1.0, -1.0, -1.0, 1.0])
 def device_mesh(path: str | Path, *, hanging: bool = False) -> trimesh.Trimesh:
     """Model 3D z karty sprzętu (GLB po ``convert_model``) jako jedna siatka elementu sceny z kolorami ścian
     (kolor materiału albo tekstury w środku ściany). Dół na z = 0, środek podstawy w (0, 0). ``hanging`` —
-    urządzenie oświetleniowe: korpus pod punktem montażu (jak bryły zastępcze, `geometry.fixture_mesh`)."""
+    urządzenie oświetleniowe: korpus pod punktem montażu (jak bryły zastępcze, `structures.fixture_mesh`)."""
     scene = trimesh.load(str(path), force="scene")
     meshes = []
     for _, mesh in scene_meshes(scene):

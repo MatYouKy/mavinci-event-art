@@ -342,6 +342,11 @@ const cadListeners = new Set<() => void>();
 export function setMeyerCadMeshes(kind: MeyerMeshKind, meshes: MeyerMesh[]) {
   if (!meshes.length) return;
   cadMeshes.set(kind, meshes);
+  notifyCadMeshes();
+}
+
+/** Wczytany model z pliku CAD (Meyer Sound albo gotowy model głośnika z `visualizationLibrary.ts`) — edytor rysuje scenę od nowa. */
+export function notifyCadMeshes() {
   cadVersion += 1;
   cadListeners.forEach((listener) => listener());
 }

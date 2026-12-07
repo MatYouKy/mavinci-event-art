@@ -371,24 +371,38 @@ layout(location=5) in vec4 aM3;
 layout(location=6) in vec4 aColor;
 uniform mat4 uViewProj;
 out vec3 vNormal;
+out vec3 vWorld;
 out vec4 vColor;
 void main() {
   mat4 m = mat4(aM0, aM1, aM2, aM3);
-  gl_Position = uViewProj * (m * vec4(aPos, 1.0));
+  vec4 world = m * vec4(aPos, 1.0);
+  gl_Position = uViewProj * world;
   vNormal = mat3(m) * aNormal;
+  vWorld = world.xyz;
   vColor = aColor;
 }`;
 
+// Oświetlenie (u400): światło główne i wypełniające, niebo z góry (półkula), połysk zależny od kierunku patrzenia —
+// ciemne bryły (kratownice, głośniki, urządzenia) pokazują kształt jak na wizualizacji, nie jako płaska czerń.
 const LIT_FS = `#version 300 es
 precision highp float;
 in vec3 vNormal;
+in vec3 vWorld;
 in vec4 vColor;
 uniform vec3 uLight;
+uniform vec3 uEye;
 out vec4 outColor;
 void main() {
   vec3 n = normalize(vNormal);
-  float d = abs(dot(n, uLight));
-  outColor = vec4(vColor.rgb * (0.58 + 0.42 * d), vColor.a);
+  vec3 v = normalize(uEye - vWorld);
+  if (dot(n, v) < 0.0) n = -n;
+  float d = max(dot(n, uLight), 0.0);
+  float fill = max(dot(n, normalize(vec3(-0.55, 0.35, -0.6))), 0.0);
+  float sky = 0.5 + 0.5 * n.y;
+  vec3 lit = vColor.rgb * (0.4 + 0.16 * sky + 0.44 * d + 0.12 * fill);
+  vec3 halfway = uLight + v;
+  float spec = dot(halfway, halfway) > 1e-6 ? pow(max(dot(n, normalize(halfway)), 0.0), 40.0) * 0.2 : 0.0;
+  outColor = vec4(min(lit + vec3(spec), vec3(1.0)), vColor.a);
 }`;
 
 const LINE_VS = `#version 300 es
@@ -532,6 +546,7 @@ export class SceneRenderer {
   private overlay: { color: [number, number, number, number]; data: Static }[] = [];
   private uLitViewProj: WebGLUniformLocation | null;
   private uLight: WebGLUniformLocation | null;
+  private uEye: WebGLUniformLocation | null;
   private uLineViewProj: WebGLUniformLocation | null;
   private uLineColor: WebGLUniformLocation | null;
   /** Grafiki na ekranach: program z teksturą, tekstury według adresu (wczytywane raz), prostokąty do rysowania. */
@@ -558,6 +573,7 @@ export class SceneRenderer {
     this.flat = this.program(LINE_VS, LINE_FS);
     this.uLitViewProj = gl.getUniformLocation(this.lit, 'uViewProj');
     this.uLight = gl.getUniformLocation(this.lit, 'uLight');
+    this.uEye = gl.getUniformLocation(this.lit, 'uEye');
     this.uLineViewProj = gl.getUniformLocation(this.flat, 'uViewProj');
     this.uLineColor = gl.getUniformLocation(this.flat, 'uColor');
     this.tex = this.program(TEX_VS, TEX_FS);
@@ -853,7 +869,8 @@ export class SceneRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, mesh.vertices);
   }
 
-  render(viewProj: Mat4, width: number, height: number) {
+  /** Rysuje scenę; `eye` — położenie kamery w układzie GL (połysk brył). */
+  render(viewProj: Mat4, width: number, height: number, eye: Vec3 = [0, 1000, 0]) {
     const gl = this.gl;
     gl.viewport(0, 0, width, height);
     gl.clearColor(0.957, 0.953, 0.933, 1);
@@ -881,6 +898,7 @@ export class SceneRenderer {
     gl.useProgram(this.lit);
     gl.uniformMatrix4fv(this.uLitViewProj, false, viewProj);
     gl.uniform3f(this.uLight, light[0], light[1], light[2]);
+    gl.uniform3f(this.uEye, eye[0], eye[1], eye[2]);
     if (!this.floorTexture) this.drawStatic(this.statics.floor, [1, 1, 1, 1]);
     this.drawStatic(this.statics.floorOther, hex('#dedcd3'));
     gl.disable(gl.POLYGON_OFFSET_FILL);

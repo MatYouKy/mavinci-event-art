@@ -392,8 +392,9 @@ enum SceneMeyer {
     }
 
     /// GLB modelu Meyer (trójkąty bez indeksów, POSITION i NORMAL — float32, materiał na kolor) → siatki w układzie skrzyni
-    /// albo ramy; `nil` — plik nie w tym formacie. glTF: x — w lewo, y — w górę, z — w przód.
-    static func parseGlb(_ data: Data, kind: String) -> [MeyerMesh]? {
+    /// albo ramy; `nil` — plik nie w tym formacie. glTF: x — w lewo, y — w górę, z — w przód. Klucze części
+    /// `<prefix>:<kind>:<numer>` (gotowe modele głośników `SceneLibrary` — `prefix` „library”).
+    static func parseGlb(_ data: Data, kind: String, prefix: String = "meyer") -> [MeyerMesh]? {
         let bytes = [UInt8](data)
         func u32(_ at: Int) -> Int? {
             guard at >= 0, at + 4 <= bytes.count else { return nil }
@@ -433,7 +434,7 @@ enum SceneMeyer {
                 let v = Int((min(1, max(0, component)) * 255).rounded())
                 return (v < 16 ? "0" : "") + String(v, radix: 16)
             }.joined()
-            out.append(MeyerMesh(key: "meyer:\(kind):\(out.count)", color: NSColor(hex: hex) ?? .black, positions: positions,
+            out.append(MeyerMesh(key: "\(prefix):\(kind):\(out.count)", color: NSColor(hex: hex) ?? .black, positions: positions,
                                  normals: normals))
         }
         return out.isEmpty ? nil : out

@@ -990,8 +990,8 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       x0 = 0; x1 = num(p.length, 6); y0 = -num(p.width, 6) / 2; y1 = -y0;
       break;
     case 'lift':
-      // Krzyżak podpór windy (`lift_mesh`: 1,6 m).
-      x0 = -0.8; x1 = 0.8; y0 = -0.8; y1 = 0.8;
+      // Podpory windy (Work Pro LW 265 D, `liftMeshes`: 1,8 × 1,8 m).
+      x0 = -0.9; x1 = 0.9; y0 = -0.9; y1 = 0.9;
       break;
     case 'buffet':
       x0 = -num(p.width, 0.8) / 2; x1 = -x0; y0 = -num(p.length, 2.4) / 2; y1 = -y0;

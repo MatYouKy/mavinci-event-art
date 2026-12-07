@@ -28,23 +28,31 @@ const hex2 = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255).toStri
  * albo ramy. glTF: x — w lewo, y — w górę, z — w przód; układ skrzyni: x — w przód, y — w lewo, z — w górę.
  */
 export function parseMeyerGlb(data: ArrayBuffer, kind: MeyerMeshKind): MeyerMesh[] {
+  return parseModelGlb(data, `meyer-cad:${kind}`, MEYER_CAD_FILES[kind]);
+}
+
+/**
+ * GLB modelu z pliku CAD producenta (Meyer Sound, gotowe modele głośników z `visualizationLibrary.ts`) → siatki w układzie
+ * skrzyni; klucze siatek `${prefix}:${numer}`, `file` — nazwa pliku w komunikatach o błędach.
+ */
+export function parseModelGlb(data: ArrayBuffer, prefix: string, file: string): MeyerMesh[] {
   const dv = new DataView(data);
   if (data.byteLength < 20 || dv.getUint32(0, true) !== GLB_MAGIC || dv.getUint32(4, true) !== 2) {
-    throw new Error(`Model ${MEYER_CAD_FILES[kind]} nie jest plikiem GLB 2.0.`);
+    throw new Error(`Model ${file} nie jest plikiem GLB 2.0.`);
   }
   const jsonLength = dv.getUint32(12, true);
-  if (dv.getUint32(16, true) !== CHUNK_JSON) throw new Error(`Model ${MEYER_CAD_FILES[kind]}: brak opisu JSON.`);
+  if (dv.getUint32(16, true) !== CHUNK_JSON) throw new Error(`Model ${file}: brak opisu JSON.`);
   const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 20, jsonLength))) as GltfDocument;
   const binHeader = 20 + jsonLength;
-  if (dv.getUint32(binHeader + 4, true) !== CHUNK_BIN) throw new Error(`Model ${MEYER_CAD_FILES[kind]}: brak danych binarnych.`);
+  if (dv.getUint32(binHeader + 4, true) !== CHUNK_BIN) throw new Error(`Model ${file}: brak danych binarnych.`);
   const binStart = binHeader + 8;
   const binEnd = binStart + dv.getUint32(binHeader, true);
   const vec3 = (index: number): Float32Array => {
     const a = doc.accessors[index];
     const view = doc.bufferViews[a?.bufferView];
-    if (!a || !view || a.componentType !== 5126 || a.type !== 'VEC3') throw new Error(`Model ${MEYER_CAD_FILES[kind]}: nieobsługiwane dane.`);
+    if (!a || !view || a.componentType !== 5126 || a.type !== 'VEC3') throw new Error(`Model ${file}: nieobsługiwane dane.`);
     const start = binStart + (view.byteOffset ?? 0) + (a.byteOffset ?? 0);
-    if (start + a.count * 12 > binEnd) throw new Error(`Model ${MEYER_CAD_FILES[kind]}: uszkodzone dane.`);
+    if (start + a.count * 12 > binEnd) throw new Error(`Model ${file}: uszkodzone dane.`);
     return new Float32Array(data.slice(start, start + a.count * 12));
   };
   return (doc.meshes[0]?.primitives ?? []).filter((p) => (p.mode ?? 4) === 4).map((prim, i) => {
@@ -67,7 +75,7 @@ export function parseMeyerGlb(data: ArrayBuffer, kind: MeyerMeshKind): MeyerMesh
       }
     }
     const rgb = doc.materials[prim.material]?.pbrMetallicRoughness?.baseColorFactor ?? [0.16, 0.17, 0.19, 1];
-    return { key: `meyer-cad:${kind}:${i}`, color: `#${hex2(rgb[0])}${hex2(rgb[1])}${hex2(rgb[2])}`, positions, normals, min, max };
+    return { key: `${prefix}:${i}`, color: `#${hex2(rgb[0])}${hex2(rgb[1])}${hex2(rgb[2])}`, positions, normals, min, max };
   });
 }
 

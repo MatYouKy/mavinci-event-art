@@ -349,6 +349,29 @@ Barwy, logo, font nagłówków i kontakt pochodzą z księgi znaku firmy z ofert
 - **Podesty sceny** — scena jest pokazana z podestów jak w magazynie (wymiary z karty podestu, np. 1 × 2 m): każdy podest to rama aluminiowa, sklejka antypoślizgowa w ramie, nogi pod narożnikami i szczelina 4 mm do sąsiada. „Podesty dłuższym bokiem w poprzek sceny” (`deck_turn`) obraca ułożenie; panel pokazuje liczbę podestów, a gdy szerokość albo głębokość nie składa się z całych podestów — ostrzega (ostatni rząd węższy, „Przelicz” pomija taką scenę).
 - **Obicie sceny** (`cover`, dawne `skirt` dalej działa): wysłona — tkanina w fałdach co 12 cm, koc — gładki materiał, HIPS — płyty na długość podestów ze szczelinami, bez obicia — widać nogi; strony: przód i boki (domyślnie), tylko przód albo dookoła; kolor obicia. To samo w edytorze i w plikach (część „Wysłona / Koc / HIPS sceny”; wysłona z pozycją magazynu `skirt_catalog`, jak dotąd).
 
+## Kratownice, windy i oświetlenie z kart producentów (u400)
+
+Zamiast prostopadłościanów — bryły z kart producentów, te same w edytorze CRM (`visualizationStructures.ts`), na Macu (`VisualizationStructures.swift`) i w plikach wizualizatora (`mavinci_cad/structures.py`; test `test_structures_match_editor` — liczby jak w CRM, zgodność siatek sprawdzona do 1e-7 m).
+
+- **Kratownica** — Alustage System Quadro 290 (karta producenta: bok 290 mm, rury główne 50 × 2 mm, diagonale 20 × 2 mm, złącze stożkowe SZ02.10): każdy segment z karty (np. 0,75 / 1 / 1,5 / 2 m) to 4 rury główne, gniazda złączy na końcach ze sworzniami, poprzeczki 75 mm od końców i diagonale w zygzak ok. 45° (przęsło ≈ rozstaw rur: 2 m — 8 przęseł, 1 m — 4, 0,75 m — 3), sąsiednie ściany spotykają się w tych samych węzłach. Kolor czarny (wersja Black), sworznie stalowe. Element „Kratownica” rysuje tyle segmentów, ile „Odcinków”.
+- **Winda** — Work Pro LW 265 D (karta: 1,8–6,5 m, 220 kg, 5 sekcji, podpory 1,8 × 1,8 m, gniazdo 35 mm): 4 podpory po przekątnych ze stopami śrubowymi i zastrzałami, obudowa podstawy, 5 sekcji masztu wysuwanych po równo, kołnierze sekcji, korba z bębnem z tyłu, płyta i widły na kratownicę 290 na wysokości „Wysokość” (widły 14 cm wyżej). Ramka elementu na rzucie — 1,8 × 1,8 m (było 1,6 m).
+- **Oświetlenie** — z wymiarów karty urządzenia: głowa ruchoma (podstawa ze ściętymi narożnikami i wyświetlaczem z przodu, obrotnica, jarzmo, głowica pochylona 45° w przód — u stojącej w górę, u wiszącej w dół) z 7 soczewkami LED, gdy nazwa karty to wash / B-EYE / Bee Eye / K10–K20 (A.LEDA Bee Eyes K10), albo z jedną soczewką (Light4Me Focus 60 Spot); PAR płaski (korpus ze ściętymi narożnikami, 7 diod, pałąk ze stopką i pokrętłami — SHEHDS 7 × 18 W). Wiszące — pod punktem montażu, stojące — na nim. Model 3D wgrany na kartę sprzętu nadal ma pierwszeństwo w plikach wizualizatora.
+- **Światło w edytorze CRM** — światło główne i wypełniające, niebo z góry i połysk zależny od kierunku patrzenia (ciemne kratownice, głośniki i urządzenia pokazują kształt); na Macu — dodatkowe światło wypełniające.
+- **Biblioteka Capture** — eksport MVR z Capture zapisuje geometrię kratownic (np. DT34/3 2,5 m — 960 trójkątów), ale urządzenia tylko jako zastępcze GDTF bez brył; biblioteki Capture (plik biblioteki, bryły w projektach `.c2p`) nie rozpakowujemy — to zamknięty format i treść licencjonowana przez Capture. Kratownice, windy i urządzenia są więc zbudowane z kart producentów (szczegółowość jak w Capture: segment 2 m — ok. 1100 trójkątów), a w plikach dla Capture (MVR) dalej idą jako „Truss” i urządzenia z typem z biblioteki Capture (Capture podstawia swoje bryły).
+
+## Gotowe modele głośników (u400)
+
+Z plików CAD producentów przesłanych przez użytkownika (DWG → DXF LibreDWG, własny tesselator ACIS jak w u397, ściany niewidoczne usunięte, siatki uproszczone):
+
+| Model | Plik | Wymiary (szer. × wys. × głęb.) | Trójkąty | Rozmiar |
+|---|---|---|---|---|
+| Meyer Sound ULTRA-X40 | `ULTRA-X40-Compact-Loudspeaker.dwg` — skrzynia (bez uchwytu montażowego z pliku) | 318 × 567 × 358 mm | 333 | 25 kB |
+| RCF ART 932-A | `LINE_ART_3D-ART_932-A.dxf` (w pliku „ART912” — ta sama obudowa 12″ serii ART 9) | 370 × 642 × 363 mm | 6998 | 494 kB |
+
+- Pliki: `public/models/meyer/ULTRA-X40.glb`, `public/models/rcf/ART-932-A.glb`; kopie w `cad-service/mavinci_cad/data/` (test `test_library_speaker_models` pilnuje identyczności), Mac kopiuje je przy budowaniu do zasobów `Meyer/` i `RCF/`. Układ skrzyni jak modele Meyer: środek w (0, 0, 0), x — przód.
+- Dopasowanie do karty (`libraryModel`): ULTRA-X40 — model Meyer w MAPP 3D „ULTRA-X40…” albo marka Meyer i model ULTRA-X40 (zastępczy „ULTRA-X40 (110 x 50)” innych głośników to pole `proxy` — nie zmienia ich wyglądu); ART 932-A — marka RCF i model ART 932 albo ART 912.
+- Edytor CRM wczytuje model po pierwszym takim głośniku w scenie (do tego czasu — prostopadłościan z karty), Mac czyta go z zasobów aplikacji, wizualizator stawia go w Capture, GLB, USDZ i widokach w miejscu każdej skrzyni (wyśrodkowany w wymiarach karty). Gdy ULTRA-X40 będzie w magazynie: karta sprzętu → „Wizualizacja” → model Meyer Sound w MAPP 3D „ULTRA-X40 (110 x 50)” (albo marka i model na karcie).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

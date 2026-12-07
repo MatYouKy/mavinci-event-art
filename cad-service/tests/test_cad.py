@@ -972,3 +972,94 @@ def test_speaker_labels_merge_rows():
     sub = next(lab for lab in labels if lab[2] == "SUB 1–6")
     assert sub[0] == pytest.approx(1.75) and sub[1] == pytest.approx(0.5)
     assert [t for *_, t in speaker_labels([(0, 0, "A 1"), (0.5, 0, "A 3")])] == ["A 1 + A 3"]
+
+
+def test_structures_match_editor():
+    """Kratownica Alustage Quadro 290, winda Work Pro LW 265 D i urządzenia (structures.py — te same liczby co
+    `visualizationStructures.ts` w CRM): zakresy brył, liczba przęseł diagonali, odwrócenie urządzenia wiszącego, wygląd głowicy."""
+    from mavinci_cad import structures
+
+    assert [structures.truss_bays(L, 0.29) for L in (0.5, 0.75, 1, 1.5, 2, 3)] == [1, 3, 4, 6, 8, 12]
+    truss = structures.truss_parts(2.0, 0.29)
+    assert [c for c, _, _ in truss] == ["#1e1f22", "#b8bdc3"] and sum(len(p) for _, p, _ in truss) == 3 * 1088
+    pts = np.concatenate([p for _, p, _ in truss])
+    assert pts.min(0) == pytest.approx([-0.161, -1.0, -0.149], abs=1e-6) and pts.max(0) == pytest.approx([0.161, 1.0, 0.149], abs=1e-6)
+    for _, pos, nrm in truss:
+        assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+    for height in (1.0, 1.8, 3.35, 6.5):
+        pts = np.concatenate([p for _, p, _ in structures.lift_parts(height)])
+        assert pts[:, 2].min() == pytest.approx(0.0) and pts[:, 2].max() == pytest.approx(height + 0.14)
+        assert abs(pts[:, 0]).max() < 0.93 and abs(pts[:, 1]).max() < 0.93
+    standing = np.concatenate([p for _, p, _ in structures.fixture_parts("moving_head", "cells", "standing", 0.22, 0.30, 0.38)])
+    hanging = np.concatenate([p for _, p, _ in structures.fixture_parts("moving_head", "cells", "hanging", 0.22, 0.30, 0.38)])
+    assert standing[:, 2].min() == pytest.approx(0.0) and standing[:, 2].max() == pytest.approx(0.38, abs=0.005)
+    assert np.allclose(hanging, standing * [1, -1, -1])
+    par = np.concatenate([p for _, p, _ in structures.fixture_parts("par", "lens", "standing", 0.178, 0.179, 0.113)])
+    assert par[:, 2].max() == pytest.approx(0.117) and abs(par[:, 0]).max() <= 0.0895 + 1e-9
+    k10 = CatalogEntry(key="k", name="A.LEDA Bee Eyes K10", brand="A.LEDA", model="K10")
+    spot = CatalogEntry(key="s", name="Light4Me Spot Focus 60 LED", brand="Light4Me", model="Focus 60")
+    assert structures.fixture_look(k10) == "cells" and structures.fixture_look(spot) == "lens" and structures.fixture_look(None) == "lens"
+
+
+def test_library_speaker_models():
+    """Gotowe modele głośników z plików CAD producentów (data/meyer/ULTRA-X40.glb, data/rcf/ART-932-A.glb — te same pliki co
+    public/models w CRM): wymiary skrzyń, dopasowanie do karty (bez zastępczego ULTRA-X40 w MAPP), model w scenie na podłodze."""
+    from mavinci_cad import structures
+
+    root = Path(__file__).resolve().parents[2] / "public" / "models"
+    for model, info in structures.LIBRARY.items():
+        path = structures.DATA_DIR / info["file"]
+        assert path.is_file(), info["file"]
+        if root.is_dir():
+            assert (root / info["file"]).read_bytes() == path.read_bytes(), f"{info['file']}: inna kopia w public/models"
+        mesh = structures.library_mesh(model)
+        assert mesh.visual.kind == "face" and len(mesh.faces) <= 12000
+        size = info["size"]
+        assert mesh.extents == pytest.approx([size["d"], size["w"], size["h"]], abs=0.003)
+        assert np.allclose(mesh.bounds.mean(0), 0.0, atol=0.002)
+    art = CatalogEntry(key="art", name="Kolumna RCF ART932-a", brand="RCF", model="ART932-a",
+                       size_m={"w": 0.37, "d": 0.363, "h": 0.642}, mapp={"proxy": "ULTRA-X40 (110 x 50)"})
+    qsc = CatalogEntry(key="qsc", name="Kolumna Aktywna QSC K10.2", brand="QSC", model="K10.2", mapp={"proxy": "ULTRA-X40 (110 x 50)"})
+    ultra = CatalogEntry(key="ux", name="ULTRA-X40", brand="Meyer Sound", model="ULTRA-X40", mapp={"model": "ULTRA-X40 (110 x 50)"})
+    assert structures.library_model(art) == "ART-932-A" and structures.library_model(qsc) is None
+    assert structures.library_model(ultra) == "ULTRA-X40"
+    assert structures.library_model(CatalogEntry(key="x", name="Top", brand="Meyer Sound", model="ULTRA X40")) == "ULTRA-X40"
+    scene = Scene(name="t", catalog={"art": art})
+    scene.add(Item("speaker", "ART", x=1.0, catalog="art", params={"count": 2, "stack": "ground"}))
+    parts, geo = expand_scene(scene)
+    assert [p.name for p in parts] == ["RCF ART932-a", "RCF ART932-a"]
+    tops = []
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        assert mesh.visual.kind == "face"
+        mesh.apply_transform(part.matrix)
+        tops.append(mesh.bounds[:, 2])
+    assert tops[0][0] == pytest.approx(0.0, abs=0.002) and tops[1][1] == pytest.approx(2 * 0.642, abs=0.003)
+
+
+def test_structures_in_scene():
+    """Kratownica, winda i urządzenia w scenie (expand_scene): segmenty z kolorami części, winda z widłami na wysokości,
+    urządzenie wiszące pod punktem montażu, stojące na nim."""
+    seg = CatalogEntry(key="t", name="TRAWERS 2m System Quadro 290 Black", brand="ALUSTAGE", model="AL34200",
+                       size_m={"w": 0.29, "d": 2.0, "h": 0.29})
+    lift = CatalogEntry(key="l", name="Winda", brand="Work Pro", model="LW 265 D", size_m={"w": 0.4, "d": 0.4, "h": 1.8})
+    k10 = CatalogEntry(key="k", name="A.LEDA Bee Eyes K10", brand="A.LEDA", model="K10", size_m={"w": 0.22, "d": 0.30, "h": 0.38},
+                       capture={"gdtf_manufacturer": "Clay Paky", "gdtf_name": "A.leda B-EYE K10"})
+    scene = Scene(name="t", catalog={"t": seg, "l": lift, "k": k10})
+    scene.add(Item("truss", "Trawers", z=3.5, catalog="t", params={"segments": ["t", "t"], "section": 0.29, "black": True}))
+    scene.add(Item("lift", "Winda", x=-2.0, catalog="l", params={"height": 3.35}))
+    scene.add(Item("fixture", "Wisząca", x=0.5, z=3.35, catalog="k", params={"type": "moving_head", "mount": "hanging"}))
+    scene.add(Item("fixture", "Stojąca", x=2.0, z=0.4, catalog="k", params={"type": "moving_head", "mount": "standing"}))
+    parts, geo = expand_scene(scene)
+    bounds = {}
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        assert mesh.visual.kind == "face", part.name
+        mesh.apply_transform(part.matrix)
+        bounds.setdefault(part.item.name, []).append(mesh.bounds)
+    truss = np.array(bounds["Trawers"])
+    assert len(truss) == 2 and truss[:, 0, 1].min() == pytest.approx(-2.0) and truss[:, 1, 1].max() == pytest.approx(2.0)
+    assert truss[:, 0, 2].min() == pytest.approx(3.5 - 0.149) and truss[:, 1, 2].max() == pytest.approx(3.5 + 0.149)
+    assert bounds["Winda"][0][1][2] == pytest.approx(3.35 + 0.14) and bounds["Winda"][0][0][2] == pytest.approx(0.0)
+    assert bounds["Wisząca"][0][1][2] == pytest.approx(3.35) and bounds["Wisząca"][0][0][2] == pytest.approx(3.35 - 0.38, abs=0.005)
+    assert bounds["Stojąca"][0][0][2] == pytest.approx(0.4) and bounds["Stojąca"][0][1][2] == pytest.approx(0.78, abs=0.005)

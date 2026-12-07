@@ -1662,7 +1662,8 @@ enum SceneGeometry {
         case .dance_floor:
             x0 = 0; x1 = item.number("length", 6); y0 = -item.number("width", 6) / 2; y1 = -y0
         case .lift:
-            x0 = -0.8; x1 = 0.8; y0 = -0.8; y1 = 0.8
+            // Podpory windy (Work Pro LW 265 D, `SceneStructures.lift`: 1,8 × 1,8 m).
+            x0 = -0.9; x1 = 0.9; y0 = -0.9; y1 = 0.9
         case .buffet:
             x0 = -item.number("width", 0.8) / 2; x1 = -x0; y0 = -item.number("length", 2.4) / 2; y1 = -y0
         case .seating:
@@ -2010,6 +2011,18 @@ extension SceneGeometry {
                                   forward: sx, lateral: sy, height: sz, yaw: item.rotation + yaw, pitch: pitch,
                                   color: fill ?? color, opacity: opacity))
         }
+        /// Siatki konstrukcji albo urządzenia (`SceneStructures`) w punkcie lx, ly układu elementu, z = lz: każda część z ramką
+        /// zaznaczania z zakresu swojej siatki; pierwsza część główna, reszta — `detail`.
+        func parts(_ list: [StructureMesh], _ lx: Double, _ ly: Double, _ lz: Double) {
+            let origin = SIMD3(item.x + lx * c - ly * s, item.y + lx * s + ly * c, lz)
+            for (index, part) in list.enumerated() {
+                let mx = (part.min.x + part.max.x) / 2, my = (part.min.y + part.max.y) / 2
+                out.append(SceneSolid(shape: .box, x: origin.x + mx * c - my * s, y: origin.y + mx * s + my * c,
+                                      z: lz + (part.min.z + part.max.z) / 2, forward: part.max.x - part.min.x,
+                                      lateral: part.max.y - part.min.y, height: part.max.z - part.min.z, yaw: item.rotation, pitch: 0,
+                                      color: part.mesh.color, opacity: 1, meshKey: part.mesh.key, origin: origin, detail: index > 0))
+            }
+        }
         func chair(_ lx: Double, _ ly: Double, _ face: Double) {
             let f = face * .pi / 180
             add(.box, lx, ly, 0.225, 0.42, 0.42, 0.45, chairColor, yaw: face)
@@ -2050,16 +2063,20 @@ extension SceneGeometry {
             let width = item.number("cols", 8) * size.w, height = item.number("rows", 5) * size.h
             add(.box, -size.d / 2, 0, item.z + height / 2, size.d, width, height)
         case .truss:
-            add(.box, 0, 0, item.z, size.w, item.number("count", 4) * size.d, size.w)
+            // Segmenty z karty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek.
+            let count = max(1, Int(item.number("count", 4).rounded()))
+            let length = Double(count) * size.d
+            for k in 0..<count {
+                parts(SceneStructures.truss(length: size.d, section: size.w), 0, -length / 2 + (Double(k) + 0.5) * size.d, item.z)
+            }
         case .lift:
-            let height = item.number("height", 3.35)
-            add(.box, 0, 0, 0.04, 1.6, 0.1, 0.08, metal)
-            add(.box, 0, 0, 0.04, 0.1, 1.6, 0.08, metal)
-            add(.box, 0, 0, height / 2, 0.22, 0.22, height, metal)
-            add(.box, 0, 0, height - 0.04, 0.5, 0.5, 0.08, metal)
+            // Work Pro LW 265 D: podpory 1,8 × 1,8 m, 5 sekcji masztu, korba, widły na kratownicę na wysokości `height`.
+            parts(SceneStructures.lift(height: item.number("height", 3.35)), 0, 0, 0)
         case .fixture:
-            let hanging = item.params["mount"]?.string == "hanging"
-            add(.box, 0, 0, hanging ? item.z - size.h / 2 : item.z + size.h / 2, size.d, size.w, size.h)
+            // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim.
+            let mount = item.params["mount"]?.string == "hanging" ? "hanging" : "standing"
+            parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
+                                          w: size.w, d: size.d, h: size.h), 0, 0, item.z)
         case .speaker:
             let count = max(1, Int(item.number("count", 1).rounded()))
             let stack = item.params["stack"]?.string ?? "ground"
@@ -2068,9 +2085,19 @@ extension SceneGeometry {
                 out += meyerSolids(item, rig)
                 break
             }
+            // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A) w miejscu każdej skrzyni; ramka z karty.
+            let library = SceneLibrary.model(entry).map { SceneLibrary.meshes($0) } ?? []
             for k in 0..<count {
                 let z = stack == "flown" ? item.z - (Double(k) + 0.5) * size.h : item.z + (Double(k) + 0.5) * size.h
-                add(.box, 0, 0, z, size.d, size.w, size.h, pitch: item.tilt)
+                if library.isEmpty {
+                    add(.box, 0, 0, z, size.d, size.w, size.h, pitch: item.tilt)
+                    continue
+                }
+                for (index, mesh) in library.enumerated() {
+                    out.append(SceneSolid(shape: .box, x: item.x, y: item.y, z: z, forward: size.d, lateral: size.w, height: size.h,
+                                          yaw: item.rotation, pitch: item.tilt, color: mesh.color, opacity: 1, meshKey: mesh.key,
+                                          origin: SIMD3(item.x, item.y, z), detail: index > 0))
+                }
             }
         case .table_round:
             let diameter = item.number("diameter", 1.8)

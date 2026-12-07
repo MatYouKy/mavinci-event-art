@@ -11,7 +11,9 @@ import {
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
-import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerRig } from './visualizationMeyer';
+import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerMesh, type MeyerRig } from './visualizationMeyer';
+import { libraryMeshes, libraryModel } from './visualizationLibrary';
+import { fixtureLook, fixtureMeshes, liftMeshes, trussMeshes } from './visualizationStructures';
 
 /** Siatka bryły (trójkąty: pozycje i normalne) — część kompozycji dekoracji albo bryły Meyer Sound. */
 export type SolidMesh = Pick<DecorPart, 'positions' | 'normals'>;
@@ -83,6 +85,22 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       yaw: item.rotation + (extra.yaw ?? 0), pitch: extra.pitch ?? 0, color: fill, opacity: extra.opacity ?? 1,
     });
   };
+  /**
+   * Siatki konstrukcji albo urządzenia (`visualizationStructures.ts`) w punkcie lx, ly układu elementu, z = lz: każda część
+   * z ramką zaznaczania z zakresu swojej siatki; pierwsza część główna, reszta — `detail`.
+   */
+  const parts = (list: MeyerMesh[], lx: number, ly: number, lz: number) => {
+    const origin: [number, number, number] = [item.x + lx * c - ly * s, item.y + lx * s + ly * c, lz];
+    list.forEach((mesh, i) => {
+      const mx = (mesh.min[0] + mesh.max[0]) / 2;
+      const my = (mesh.min[1] + mesh.max[1]) / 2;
+      out.push({
+        shape: 'box', center: [origin[0] + mx * c - my * s, origin[1] + mx * s + my * c, lz + (mesh.min[2] + mesh.max[2]) / 2],
+        size: [mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]], yaw: item.rotation, pitch: 0,
+        color: mesh.color, opacity: 1, mesh: { key: mesh.key, part: mesh, origin }, detail: i > 0,
+      });
+    });
+  };
   /** Krzesło (siedzisko i oparcie) w punkcie lx, ly, przodem do środka stołu (`face` — kierunek przodu względem elementu). */
   const chair = (lx: number, ly: number, face: number) => {
     const f = (face * Math.PI) / 180;
@@ -132,23 +150,20 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       break;
     }
     case 'truss': {
-      const length = num(p.count, 4) * size.d;
-      add('box', 0, 0, item.z, size.w, length, size.w);
+      // Segmenty z karty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek.
+      const count = Math.max(1, Math.round(num(p.count, 4)));
+      const length = count * size.d;
+      for (let k = 0; k < count; k++) parts(trussMeshes(size.d, size.w), 0, -length / 2 + (k + 0.5) * size.d, item.z);
       break;
     }
-    case 'lift': {
-      const height = num(p.height, 3.35);
-      add('box', 0, 0, 0.04, 1.6, 0.1, 0.08, METAL);
-      add('box', 0, 0, 0.04, 0.1, 1.6, 0.08, METAL);
-      add('box', 0, 0, height / 2, 0.22, 0.22, height, METAL);
-      add('box', 0, 0, height - 0.04, 0.5, 0.5, 0.08, METAL);
+    case 'lift':
+      // Work Pro LW 265 D: podpory 1,8 × 1,8 m, 5 sekcji masztu, korba, widły na kratownicę na wysokości `height`.
+      parts(liftMeshes(num(p.height, 3.35)), 0, 0, 0);
       break;
-    }
-    case 'fixture': {
-      const hanging = p.mount === 'hanging';
-      add('box', 0, 0, hanging ? item.z - size.h / 2 : item.z + size.h / 2, size.d, size.w, size.h);
+    case 'fixture':
+      // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim.
+      parts(fixtureMeshes(String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : 'standing', size.w, size.d, size.h), 0, 0, item.z);
       break;
-    }
     case 'speaker': {
       const count = Math.max(1, Math.round(num(p.count, 1)));
       const stack = String(p.stack || 'ground');
@@ -158,9 +173,20 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
         meyerSolids(item, rig, out);
         break;
       }
+      // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A) w miejscu każdej skrzyni — po wczytaniu; ramka z karty.
+      const model = libraryModel(entry);
+      const library = model ? libraryMeshes(model) : [];
       for (let k = 0; k < count; k++) {
         const z = stack === 'flown' ? item.z - (k + 0.5) * size.h : item.z + (k + 0.5) * size.h;
-        add('box', 0, 0, z, size.d, size.w, size.h, color, { pitch: item.tilt });
+        if (!library.length) {
+          add('box', 0, 0, z, size.d, size.w, size.h, color, { pitch: item.tilt });
+          continue;
+        }
+        const center: [number, number, number] = [item.x, item.y, z];
+        library.forEach((mesh, i) => out.push({
+          shape: 'box', center, size: [size.d, size.w, size.h], yaw: item.rotation, pitch: item.tilt, color: mesh.color, opacity: 1,
+          mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
+        }));
       }
       break;
     }

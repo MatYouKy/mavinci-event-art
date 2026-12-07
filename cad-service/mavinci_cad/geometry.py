@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import meyer
+from . import meyer, structures
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix
@@ -86,10 +86,6 @@ class Geometry:
 
 def box(size: tuple[float, float, float], center: tuple[float, float, float]) -> trimesh.Trimesh:
     return trimesh.creation.box(extents=size, transform=trimesh.transformations.translation_matrix(center))
-
-
-def rod(p0, p1, radius: float, sections: int = 8) -> trimesh.Trimesh:
-    return trimesh.creation.cylinder(radius=radius, segment=np.array([p0, p1], dtype=float), sections=sections)
 
 
 def disc(radius: float, z0: float, z1: float, sections: int = 32) -> trimesh.Trimesh:
@@ -349,56 +345,6 @@ def led_cabinet_mesh(w: float, h: float, d: float, gap: float = 0.002) -> trimes
     return box((d, w - gap, h - gap), (0, 0, 0))
 
 
-def truss_mesh(length: float, section: float, chord_r: float = 0.024, brace_r: float = 0.01) -> trimesh.Trimesh:
-    """Kratownica kwadratowa wzdłuż lokalnego Y, oś w (0,0,0)."""
-    c = section / 2 - chord_r
-    corners = [(-c, -c), (c, -c), (c, c), (-c, c)]  # (x, z)
-    y0, y1 = -length / 2, length / 2
-    parts = [rod((x, y0, z), (x, y1, z), chord_r) for x, z in corners]
-    bays = max(1, int(round(length / section)))
-    ys = np.linspace(y0, y1, bays + 1)
-    for f in range(4):
-        a = corners[f]
-        b = corners[(f + 1) % 4]
-        for k in range(bays):
-            p, q = (a, b) if k % 2 == 0 else (b, a)
-            parts.append(rod((p[0], ys[k], p[1]), (q[0], ys[k + 1], q[1]), brace_r, sections=6))
-    return concat(parts)
-
-
-def lift_mesh(height: float, mast: float = 0.14, foot: float = 1.6) -> trimesh.Trimesh:
-    """Wieża: krzyżak podpór, maszt do wysokości wideł (punkt (0,0,height) to góra wideł)."""
-    return concat([
-        box((foot, 0.08, 0.08), (0, 0, 0.12)),
-        box((0.08, foot, 0.08), (0, 0, 0.12)),
-        box((0.45, 0.45, 0.25), (0, 0, 0.30)),
-        box((mast, mast, height - 0.4), (0, 0, 0.4 + (height - 0.4) / 2)),
-        box((0.35, 0.5, 0.06), (0.2, 0, height - 0.03)),
-    ])
-
-
-def fixture_mesh(kind: str, w: float, d: float, h: float) -> trimesh.Trimesh:
-    """Urządzenie w pozycji wiszącej: punkt montażu w (0,0,0), korpus poniżej."""
-    if kind == "moving_head":
-        base_h = 0.28 * h
-        arm_w = 0.12 * w
-        head_r = 0.36 * min(w, d)
-        return concat([
-            box((d, w, base_h), (0, 0, -base_h / 2)),
-            box((0.35 * d, arm_w, h - base_h), (0, w / 2 - arm_w / 2, -base_h - (h - base_h) / 2)),
-            box((0.35 * d, arm_w, h - base_h), (0, -w / 2 + arm_w / 2, -base_h - (h - base_h) / 2)),
-            disc(head_r, -h * 0.98, -base_h - 0.02),
-        ])
-    if kind == "par":
-        r = 0.5 * min(w, d)
-        return concat([
-            box((0.03, w, 0.04), (0, 0, -0.02)),
-            disc(r, -h, -0.04),
-        ])
-    # listwa, panel, profil, inne: prostopadłościan pod punktem montażu
-    return box((d, w, h), (0, 0, -h / 2))
-
-
 def cabinet_mesh(w: float, d: float, h: float) -> trimesh.Trimesh:
     """Skrzynia głośnikowa: dół w z=0, przód w +X (lekko wysunięta maskownica)."""
     return concat([
@@ -649,7 +595,9 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         for seg_key in segments:
             seg = scene.catalog[seg_key]
             length = seg.size_m["d"]
-            key = geo.register(_key("truss", length, section), lambda L=length: truss_mesh(L, section))
+            # Alustage System Quadro 290 (structures.py): rury, diagonale, złącza stożkowe — kolory części w siatce.
+            key = geo.register(_key("truss", length, section, bool(p.get("black"))),
+                               lambda L=length: structures.truss_mesh(L, section, bool(p.get("black"))))
             part(seg.label() + f" {length:g} m", item_matrix(0, y + length / 2, 0), key, mvr="Truss",
                  color=color, catalog=seg_key)
             y += length
@@ -657,15 +605,17 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
 
     if item.kind == "lift":
         height = _num(p["height"], "height")
-        key = geo.register(_key("lift", height), lambda: lift_mesh(height))
+        # Work Pro LW 265 D (structures.py): podpory 1,8 × 1,8 m, 5 sekcji, korba, widły na wysokości ``height``.
+        key = geo.register(_key("lift", height), lambda: structures.lift_mesh(height))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["lift"])
         return out
 
     if item.kind == "fixture":
         s = entry.size_m
         ftype = p.get("type", "moving_head")
+        look = structures.fixture_look(entry)
         key = _model_key(geo, entry, hanging=True) or geo.register(
-            _key("fx", ftype, s["w"], s["d"], s["h"]), lambda: fixture_mesh(ftype, s["w"], s["d"], s["h"]))
+            _key("fx", ftype, look, s["w"], s["d"], s["h"]), lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"]))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")
@@ -710,7 +660,14 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
                 part(meyer.LINKS_LABEL, np.eye(4), geo.register(meyer.links_key(links), lambda: meyer.links_mesh(links)),
                      color=COLORS["speaker"], outline="none", catalog=None)
             return out
-        key = uploaded or geo.register(_key("cab", s["w"], s["d"], s["h"]), lambda: cabinet_mesh(s["w"], s["d"], s["h"]))
+        library = None if uploaded else structures.library_model(entry)
+        model_mesh = structures.library_mesh(library) if library else None
+        if model_mesh is not None:
+            # Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A), wyśrodkowany w miejscu skrzyni z karty (dół w z = 0).
+            height = s["h"]
+            key = geo.register(_key("lib", library, height), lambda: model_mesh.apply_translation((0.0, 0.0, height / 2)))
+        else:
+            key = uploaded or geo.register(_key("cab", s["w"], s["d"], s["h"]), lambda: cabinet_mesh(s["w"], s["d"], s["h"]))
         arr = speaker_array(item, entry)
         if arr:
             # Grono (arrays.py): skrzynie wiszą od ramy z kątami między skrzyniami, jak w MAPP 3D.

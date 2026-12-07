@@ -432,7 +432,7 @@ final class VisualizationSCNView: SCNView {
         let ambient = SCNNode()
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
-        ambient.light?.intensity = 550
+        ambient.light?.intensity = 480
         scene.rootNode.addChildNode(ambient)
         let sun = SCNNode()
         sun.light = SCNLight()
@@ -440,6 +440,14 @@ final class VisualizationSCNView: SCNView {
         sun.light?.intensity = 650
         sun.eulerAngles = SCNVector3(x: -1.05, y: 0.6, z: 0)
         scene.rootNode.addChildNode(sun)
+        // Światło wypełniające z drugiej strony (u400, jak w edytorze CRM) — ciemne kratownice, głośniki i urządzenia pokazują
+        // kształt, a nie płaską czerń.
+        let fill = SCNNode()
+        fill.light = SCNLight()
+        fill.light?.type = .directional
+        fill.light?.intensity = 260
+        fill.eulerAngles = SCNVector3(x: -0.45, y: 0.6 + .pi, z: 0)
+        scene.rootNode.addChildNode(fill)
         venueRoot.addChildNode(wallsRoot)
         scene.rootNode.addChildNode(venueRoot)
         scene.rootNode.addChildNode(itemsRoot)
@@ -533,10 +541,11 @@ final class VisualizationSCNView: SCNView {
         root.name = "item:\(item.id)"
         for solid in SceneGeometry.solids(item, entry(item), ceiling: key.ceiling > 0 ? key.ceiling : SceneRoom.defaultCeiling) {
             if let meshKey = solid.meshKey, let origin = solid.origin {
-                // Siatka kompozycji dekoracji albo bryły Meyer Sound w swoim układzie (wspólna geometria, własny materiał —
-                // zaznaczenie, przygaszenie), obrócona o kierunek i pochylona o kąt skrzyni.
+                // Siatka kompozycji dekoracji, bryły Meyer Sound, konstrukcji / urządzenia (`SceneStructures`) albo gotowego modelu
+                // głośnika (`SceneLibrary`) w swoim układzie (wspólna geometria, własny materiał — zaznaczenie, przygaszenie),
+                // obrócona o kierunek i pochylona o kąt skrzyni.
                 let geometry: SCNGeometry
-                if let mesh = SceneMeyer.mesh(forKey: meshKey) {
+                if let mesh = SceneMeyer.mesh(forKey: meshKey) ?? SceneStructures.mesh(forKey: meshKey) ?? SceneLibrary.mesh(forKey: meshKey) {
                     geometry = meyerGeometry(meshKey, mesh)
                 } else if let decor = item.decor {
                     geometry = decorGeometry(meshKey, decor, part: solid.meshPart)
