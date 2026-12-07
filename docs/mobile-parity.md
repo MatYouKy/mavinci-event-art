@@ -3255,3 +3255,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `Warehouse/EquipmentVisualTab.swift` (pola na karcie), `WarehouseModels.swift`; `VisualizationStructures.swift` (`FixtureSpec`, `FixtureAim.kind`, lampa retro, belka LED, PAR z liczbą diod), `VisualizationLights.swift`, `VisualizationModels.swift` (`SceneCatalogEntry.light`), `VisualizationCanvasView.swift`, `VisualizationLightFields.swift`.
 - **Wizualizator** — `structures.py` (`retro`, `bar`, `cells`, `layout`, `hex_points`), `geometry.py`, `scene.py` (`CatalogEntry.light`), test `test_retro_and_bar_fixtures`, README.
 - **Migracja** — `20261212260000_equipment_visual_fixture_light.sql` (kolumny `fixture_cells`, `fixture_layout`, `beam_deg`, bryły `retro` i `bar`, wpisy lamp retro, belek LED i PAR).
+
+## Poprawka buildu Maca: kolory sal na rzucie (u415)
+
+- **Mac** — `Locations/PlanEditorCanvas.swift`: kolory sal (`PlanColors.parts`) liczone osobną funkcją `rgb` zamiast jednego wyrażenia z `map` — kompilator Swift przerywał `yarn build:mac` („unable to type-check this expression in reasonable time”). Kolory bez zmian (jak w CRM).
+- **CRM, telefon, wizualizator, migracja** — bez zmian.

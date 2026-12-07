@@ -51,11 +51,18 @@ enum PlanColors {
     static let sliding = NSColor(srgbRed: 0.88, green: 0.48, blue: 0.0, alpha: 1)
     static let fixed = NSColor(srgbRed: 0.29, green: 0.31, blue: 0.34, alpha: 1)
     static let grid = NSColor(srgbRed: 0.925, green: 0.922, blue: 0.894, alpha: 1)
-    /// Kolory sal (jak w CRM).
-    static let parts: [NSColor] = [0xd3bb73, 0x4dabf7, 0x69db7c, 0xf783ac, 0xffa94d, 0x9775fa, 0x3bc9db, 0xe599f7].map {
-        NSColor(srgbRed: CGFloat(($0 >> 16) & 0xff) / 255, green: CGFloat(($0 >> 8) & 0xff) / 255, blue: CGFloat($0 & 0xff) / 255, alpha: 1)
-    }
+    /// Kolory sal (jak w CRM), zapis 0xRRGGBB.
+    private static let partHex: [Int] = [0xd3bb73, 0x4dabf7, 0x69db7c, 0xf783ac, 0xffa94d, 0x9775fa, 0x3bc9db, 0xe599f7]
+    static let parts: [NSColor] = partHex.map { rgb($0) }
     static func part(_ index: Int) -> NSColor { parts[index % parts.count] }
+
+    /// Kolor z zapisu 0xRRGGBB (osobne kroki — jedno długie wyrażenie przekraczało czas sprawdzania typów w kompilatorze).
+    private static func rgb(_ hex: Int) -> NSColor {
+        let red = CGFloat((hex >> 16) & 0xff) / 255
+        let green = CGFloat((hex >> 8) & 0xff) / 255
+        let blue = CGFloat(hex & 0xff) / 255
+        return NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+    }
 }
 
 /// Płótno rzutu: widok (skala w px na metr i przesunięcie), linie rzutu, mysz, kółko, gesty i klawiatura.
