@@ -20,6 +20,10 @@ import {
   type PowerSpot, type VisualizationPower, type VisualizationPowerPoint,
 } from '@/lib/CRM/visualizations/visualizationPower';
 import { BLOCK_MAX_ITEMS, BLOCK_NAME_MAX, blockSummary, type SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
+import {
+  DECOR_FEATHER_COLORS, DECOR_LIMITS, DECOR_NAME_MAX, checkDecorConfig, decorBom, decorGlb, decorKey, decorSummary, decorTemplateInfo,
+  isDecorTemplate, type DecorComposition, type DecorConfig, type DecorShape,
+} from '@/lib/CRM/visualizations/visualizationDecor';
 
 /*
  * Wizualizacje (Strefa sprzedawcy; CRM `VisualizationsWorkspace`, Mac `Visualizations/`): lista, scena na rzucie obiektu,
@@ -726,6 +730,14 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
       // Bez modelu sprzęt stoi w scenie jako bryła zastępcza.
     }
   }
+  // Kompozycje dekoracji: model GLB liczony tutaj (te same ustawienia — jeden model na wszystkich stołach).
+  for (const item of scene.items) {
+    if (item.kind !== 'composition' || !item.decor) continue;
+    const key = decorKey(item.decor);
+    if (modelPaths[key]) continue;
+    files.push({ name: `modele/${key}.glb`, data: Buffer.from(decorGlb(item.decor, item.name)) });
+    modelPaths[key] = `modele/${key}.glb`;
+  }
   let parts: string[] = [];
   let room: SceneRoom | null = null;
   let ceiling = DEFAULT_CEILING_M;
@@ -775,7 +787,7 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
     revision,
     builtAt: new Date().toISOString(),
     files: stored,
-    summary: { mapp3d: report.mapp3d ?? null, magazyn: report.magazyn ?? null, saleLaczone: report.sale_laczone ?? null },
+    summary: { mapp3d: report.mapp3d ?? null, magazyn: withDecorStock(report.magazyn, scene, catalog), saleLaczone: report.sale_laczone ?? null },
     problems: [...cad.problems, ...((report.ostrzezenia as string[]) || [])].slice(0, 50),
   };
   const { data: updated, error } = await ctx.supabase.from('visualizations')
@@ -787,6 +799,29 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
     console.error('[visualizations] old files', err);
   }
   return { ok: true, revision, problems: build.problems };
+}
+
+/**
+ * Sprzęt w magazynie z wizualizatora uzupełniony o kompozycje: wizualizator liczy kompozycję jako jeden model (bez sprzętu
+ * z magazynu — wiersze bez `id_sprzetu`), więc wazony, świeczniki i pióra dolicza serwer CRM z ustawień kompozycji.
+ */
+function withDecorStock(rows: unknown, scene: VisualizationScene, catalog: Record<string, SceneCatalogItem>) {
+  const list = (Array.isArray(rows) ? rows : []).filter((row: Row) => row && row.id_sprzetu);
+  const used = new Map<string, { name: string; count: number }>();
+  for (const item of scene.items) {
+    if (item.kind !== 'composition' || !item.decor) continue;
+    for (const line of decorBom(item.decor)) {
+      const known = used.get(line.equipmentId);
+      used.set(line.equipmentId, { name: known?.name ?? line.name, count: (known?.count ?? 0) + line.count });
+    }
+  }
+  for (const [id, line] of used) {
+    const entry = catalog[id]?.catalog;
+    const owned = entry?.quantity_owned ?? null;
+    const name = entry?.name || line.name;
+    list.push({ sprzet: name, nazwa_w_crm: name, id_sprzetu: id, uzyte: line.count, w_magazynie: owned, wystarczy: owned === null || line.count <= owned });
+  }
+  return list.length || Array.isArray(rows) ? list : null;
 }
 
 // MARK: Wyślij do magazynu
@@ -947,6 +982,167 @@ export async function deleteVisualizationBlock(ctx: NativeContext, body: Row) {
     fail(error.message || 'Nie udało się usunąć grupy.');
   }
   if (!data?.length) fail('Nie masz uprawnień do usunięcia tej grupy.', 403);
+  return { ok: true };
+}
+
+// MARK: Kompozycje dekoracji (migracja 20261212230000)
+
+const DECOR_MISSING = 'Kompozycje dekoracji nie są jeszcze włączone w bazie — uruchom migrację 20261212230000.';
+const COMPOSITION_FIELDS = 'id,name,kind,config,summary,created_at,created_by,employees:created_by(name,surname)';
+const SHAPE_FIELDS = 'equipment_id,template,size_cm,diameter_cm,color,note';
+
+const positiveCm = (value: unknown) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** Kształt sprzętu do kompozycji z wymiarami: wysokość podstawy z karty (albo z `size_cm`), długość pióra — najdłuższy wymiar karty. */
+function decorShapeOf(row: Row, equipment: Row): DecorShape | null {
+  if (!isDecorTemplate(row.template) || !equipment || equipment.deleted_at) return null;
+  const dims = (equipment.dimensions_cm || {}) as Row;
+  const own = positiveCm(row.size_cm);
+  const card = row.template === 'feather'
+    ? Math.max(0, ...['width', 'height', 'length'].map((k) => positiveCm(dims[k]) ?? 0)) || null
+    : positiveCm(dims.height);
+  const size = own ?? card;
+  const info = decorTemplateInfo(row.template);
+  const height = row.template === 'feather' || !size ? null : Math.round(size * 10) / 1000;
+  const diameterCm = positiveCm(row.diameter_cm);
+  return {
+    equipmentId: equipment.id, name: String(equipment.name || 'Sprzęt').trim(), template: row.template,
+    height,
+    diameter: row.template === 'feather' ? null
+      : diameterCm ? Math.round(diameterCm * 10) / 1000 : height ? Math.round((info.refDiameter / info.refHeight) * height * 1000) / 1000 : null,
+    length: row.template === 'feather' && size ? Math.round(size * 10) / 1000 : null,
+    color: typeof row.color === 'string' && /^#[0-9a-f]{6}$/i.test(row.color) ? row.color.toLowerCase() : row.template === 'feather' ? '#f6f3ec' : null,
+    owned: typeof equipment.total_quantity === 'number' ? equipment.total_quantity : null,
+    ownSize: own ? Math.round(own * 10) / 1000 : null,
+    note: row.note ?? null,
+  };
+}
+
+function compositionOf(row: Row, r: { edit: boolean; manage: boolean }, ctx: NativeContext): DecorComposition | null {
+  const check = checkDecorConfig(row.config);
+  if (!check.config) return null;
+  return {
+    id: row.id, name: row.name, config: check.config, summary: row.summary ?? decorSummary(check.config),
+    author: row.employees ? `${row.employees.name || ''} ${row.employees.surname || ''}`.trim() || null : null,
+    createdAt: row.created_at ?? null, canEdit: canEditRow(r, row, ctx),
+  };
+}
+
+async function canManageDecorShapes(ctx: NativeContext) {
+  const { data, error } = await ctx.supabase.rpc('equipment_visual_can_manage');
+  return !error && data === true;
+}
+
+/**
+ * Kompozycje dekoracji: kształty sprzętu (wazony, świeczniki, pióra z wymiarami z kart), biblioteka kompozycji i wpisy
+ * katalogu dla tego sprzętu (nazwy i sztuki w magazynie do zapotrzebowania w edytorze).
+ */
+export async function visualizationDecor(ctx: NativeContext) {
+  const r = await rights(ctx);
+  if (!r.view) fail('Nie masz dostępu do wizualizacji.', 403);
+  const s = ctx.supabase;
+  const [shapes, compositions, manage] = await Promise.all([
+    s.from('decor_shapes').select(`${SHAPE_FIELDS}, equipment_items:equipment_id(${EQUIPMENT_FIELDS})`),
+    s.from('decor_compositions').select(COMPOSITION_FIELDS).order('name').limit(300),
+    canManageDecorShapes(ctx),
+  ]);
+  if (shapes.error || compositions.error) {
+    if (missingTable(shapes.error) || missingTable(compositions.error)) {
+      return { shapes: [], compositions: [], catalog: {}, canCreate: false, canManageShapes: false, unavailable: true };
+    }
+    throw shapes.error || compositions.error;
+  }
+  const list = ((shapes.data || []) as Row[]).map((row) => decorShapeOf(row, row.equipment_items as Row)).filter((x): x is DecorShape => !!x)
+    .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+  const library = ((compositions.data || []) as Row[]).map((row) => compositionOf(row, r, ctx)).filter((x): x is DecorComposition => !!x);
+  const ids = [...new Set([...list.map((x) => x.equipmentId), ...library.flatMap((c) => decorBom(c.config).map((l) => l.equipmentId))])];
+  const { catalog } = await sceneCatalog(ctx, ids);
+  return { shapes: list, compositions: library, catalog, canCreate: r.edit || r.manage, canManageShapes: manage, unavailable: false };
+}
+
+const compositionName = (value: unknown) => {
+  const name = String(value ?? '').trim().slice(0, DECOR_NAME_MAX);
+  if (!name) fail('Podaj nazwę kompozycji.');
+  return name;
+};
+
+/** Nowa kompozycja w bibliotece albo zmiana istniejącej (`id`; autor albo `manage`). */
+export async function saveDecorComposition(ctx: NativeContext, body: Row) {
+  const r = await rights(ctx);
+  if (!r.edit && !r.manage) fail('Nie masz uprawnień do zapisu kompozycji.', 403);
+  const name = compositionName(body.name);
+  const check = checkDecorConfig(body.config);
+  if (!check.config) fail(check.error);
+  const config = check.config as DecorConfig;
+  const fields = { name, kind: 'table', config, summary: decorSummary(config).slice(0, 300) };
+  const id = optionalId(body.id, 'kompozycja');
+  const query = id
+    ? ctx.supabase.from('decor_compositions').update(fields).eq('id', id).select(COMPOSITION_FIELDS)
+    : ctx.supabase.from('decor_compositions').insert(fields).select(COMPOSITION_FIELDS);
+  const { data, error } = await query;
+  if (error) {
+    if (missingTable(error)) fail(DECOR_MISSING, 503, { unavailable: true });
+    fail(error.message || 'Nie udało się zapisać kompozycji.');
+  }
+  if (!data?.length) fail('Nie masz uprawnień do zmiany tej kompozycji.', 403);
+  return { ok: true, composition: compositionOf((data as Row[])[0], r, ctx) };
+}
+
+/** Usunięcie kompozycji z biblioteki (autor albo `manage`); wizualizacje mają własną kopię i się nie zmieniają. */
+export async function deleteDecorComposition(ctx: NativeContext, body: Row) {
+  const id = checkId(body.id, 'kompozycja');
+  const { data, error } = await ctx.supabase.from('decor_compositions').delete().eq('id', id).select('id');
+  if (error) {
+    if (missingTable(error)) fail(DECOR_MISSING, 503, { unavailable: true });
+    fail(error.message || 'Nie udało się usunąć kompozycji.');
+  }
+  if (!data?.length) fail('Nie masz uprawnień do usunięcia tej kompozycji.', 403);
+  return { ok: true };
+}
+
+/**
+ * Kształt sprzętu do kompozycji (administrator albo „Magazyn — zarządzanie”, jak katalog wizualizatora): szablon, własna
+ * wysokość / długość pióra (gdy karta ma inną), największa średnica, kolor piór, notatka.
+ */
+export async function saveDecorShape(ctx: NativeContext, body: Row) {
+  const equipmentId = checkId(body.equipmentId, 'sprzęt');
+  if (!isDecorTemplate(body.template)) fail('Wybierz kształt sprzętu.');
+  const cm = (value: unknown, label: string, min: number, max: number) => {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < min || n > max) fail(`${label} od ${min} do ${max} cm.`);
+    return Math.round(n * 10) / 10;
+  };
+  const feather = body.template === 'feather';
+  const size = feather
+    ? cm(body.sizeCm, 'Długość pióra', DECOR_LIMITS.featherLength.min * 100, DECOR_LIMITS.featherLength.max * 100)
+    : cm(body.sizeCm, 'Wysokość', DECOR_LIMITS.baseHeight.min * 100, DECOR_LIMITS.baseHeight.max * 100);
+  const diameter = feather ? null : cm(body.diameterCm, 'Największa średnica', DECOR_LIMITS.baseDiameter.min * 100, DECOR_LIMITS.baseDiameter.max * 100);
+  const color = feather ? (typeof body.color === 'string' && /^#[0-9a-f]{6}$/i.test(body.color) ? body.color.toLowerCase() : DECOR_FEATHER_COLORS[0].value) : null;
+  const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 300) : null;
+  const { data, error } = await ctx.supabase.from('decor_shapes')
+    .upsert({ equipment_id: equipmentId, template: body.template, size_cm: size, diameter_cm: diameter, color, note }, { onConflict: 'equipment_id' })
+    .select('equipment_id');
+  if (error) {
+    if (missingTable(error)) fail(DECOR_MISSING, 503, { unavailable: true });
+    fail(error.message || 'Nie udało się zapisać kształtu sprzętu.');
+  }
+  if (!data?.length) fail('Nie masz uprawnień do zmiany kształtów sprzętu.', 403);
+  return { ok: true };
+}
+
+/** Usunięcie kształtu sprzętu (kompozycje w bibliotece i wizualizacjach mają własne kopie wymiarów). */
+export async function deleteDecorShape(ctx: NativeContext, body: Row) {
+  const equipmentId = checkId(body.equipmentId, 'sprzęt');
+  const { data, error } = await ctx.supabase.from('decor_shapes').delete().eq('equipment_id', equipmentId).select('equipment_id');
+  if (error) {
+    if (missingTable(error)) fail(DECOR_MISSING, 503, { unavailable: true });
+    fail(error.message || 'Nie udało się usunąć kształtu sprzętu.');
+  }
+  if (!data?.length) fail('Nie masz uprawnień do zmiany kształtów sprzętu.', 403);
   return { ok: true };
 }
 

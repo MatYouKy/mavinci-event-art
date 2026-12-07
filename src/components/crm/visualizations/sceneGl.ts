@@ -1,6 +1,7 @@
 /*
  * Lekki renderer WebGL2 edytora wizualizacji (CRM, `VisualizationCanvas`): prostopadłościany i walce elementów sceny
- * (instancje — jedno wywołanie rysowania na rodzaj bryły), sala (ściany, ściany przesuwne, podłoga części sal, linie rzutu,
+ * (instancje — jedno wywołanie rysowania na rodzaj bryły), siatki kompozycji dekoracji (wazony, pióra, świeczniki —
+ * instancje tej samej siatki na wielu stołach), sala (ściany, ściany przesuwne, podłoga części sal, linie rzutu,
  * siatka 1 m) i wybór elementu promieniem z kamery. Bez zewnętrznych bibliotek 3D (projekt nie ma three.js); Mac rysuje
  * to samo w SceneKit (`VisualizationCanvasView.swift`).
  *
@@ -8,6 +9,7 @@
  */
 
 import { sceneItemSolids, triangulatePolygon, type SceneSolid } from '@/lib/CRM/visualizations/visualizationSolids';
+import type { DecorPart } from '@/lib/CRM/visualizations/visualizationDecor';
 import {
   roomBounds, roomFloorTriangles, roomWallSegments, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -439,6 +441,21 @@ function unitCylinder(segments = 28): Float32Array {
 }
 
 interface Batch { vao: WebGLVertexArrayObject; instances: WebGLBuffer; count: number; vertices: number }
+/** Siatka kompozycji (jedna część jednego materiału) z instancjami; `clear` — rysowana w przebiegu przezroczystym. */
+interface MeshBatch extends Batch { mesh: WebGLBuffer; clear: boolean }
+
+/** Trójkąty części kompozycji w układzie bryły GL (przód, góra, prawo — jak `solidMatrix`): pozycja + normalna. */
+function meshData(part: DecorPart): Float32Array {
+  const n = part.positions.length / 3;
+  const out = new Float32Array(n * 6);
+  for (let i = 0; i < n; i++) {
+    const p = i * 3;
+    out.set([
+      part.positions[p], part.positions[p + 2], -part.positions[p + 1], part.normals[p], part.normals[p + 2], -part.normals[p + 1],
+    ], i * 6);
+  }
+  return out;
+}
 type BatchKey = 'box' | 'cylinder' | 'boxClear' | 'cylinderClear';
 interface Static { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; vertices: number }
 
@@ -451,6 +468,8 @@ export class SceneRenderer {
   private lit: WebGLProgram;
   private flat: WebGLProgram;
   private batches: Record<BatchKey, Batch>;
+  /** Siatki kompozycji według klucza (`SceneSolid.mesh.key` + przezroczystość) — usuwane, gdy znikną ze sceny. */
+  private meshes = new Map<string, MeshBatch>();
   private statics: { walls: Static; partitions: Static; floor: Static; floorOther: Static };
   private lines: { color: [number, number, number, number]; data: Static }[] = [];
   /** Linie pomocnicze edytora (oś, przejścia, pokrycie głośników) — rysowane na końcu, półprzezroczyste. */
@@ -497,6 +516,10 @@ export class SceneRenderer {
   }
 
   private batch(mesh: Float32Array): Batch {
+    return this.batchWith(mesh).batch;
+  }
+
+  private batchWith(mesh: Float32Array): { batch: Batch; buffer: WebGLBuffer } {
     const gl = this.gl;
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
@@ -515,7 +538,7 @@ export class SceneRenderer {
       gl.vertexAttribDivisor(2 + i, 1);
     }
     gl.bindVertexArray(null);
-    return { vao, instances, count: 0, vertices: mesh.length / 6 };
+    return { batch: { vao, instances, count: 0, vertices: mesh.length / 6 }, buffer: vertices };
   }
 
   private staticMesh(stride = 24): Static {
@@ -573,9 +596,19 @@ export class SceneRenderer {
 
   setSolids(solids: RenderSolid[]) {
     const groups: Record<BatchKey, number[]> = { box: [], cylinder: [], boxClear: [], cylinderClear: [] };
+    const meshGroups = new Map<string, { part: DecorPart; clear: boolean; data: number[] }>();
     for (const { solid, selected } of solids) {
       let color = hex(solid.color, solid.opacity);
       if (selected) color = [color[0] * 0.45 + SELECT[0] * 0.55, color[1] * 0.45 + SELECT[1] * 0.55, color[2] * 0.45 + SELECT[2] * 0.55, color[3]];
+      if (solid.mesh) {
+        // Siatka w układzie elementu: przesunięcie i obrót bez skali.
+        const clear = color[3] < 1;
+        const key = `${solid.mesh.key}${clear ? ':clear' : ''}`;
+        const group = meshGroups.get(key) ?? { part: solid.mesh.part, clear, data: [] };
+        group.data.push(...solidMatrix({ ...solid, center: solid.mesh.origin, size: [1, 1, 1], pitch: 0 }), ...color);
+        meshGroups.set(key, group);
+        continue;
+      }
       const key = `${solid.shape === 'cylinder' ? 'cylinder' : 'box'}${color[3] < 1 ? 'Clear' : ''}` as BatchKey;
       groups[key].push(...solidMatrix(solid), ...color);
     }
@@ -585,6 +618,33 @@ export class SceneRenderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, batch.instances);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(groups[key]), gl.DYNAMIC_DRAW);
       batch.count = groups[key].length / 20;
+    }
+    for (const [key, batch] of this.meshes) {
+      if (meshGroups.has(key)) continue;
+      gl.deleteBuffer(batch.mesh);
+      gl.deleteBuffer(batch.instances);
+      gl.deleteVertexArray(batch.vao);
+      this.meshes.delete(key);
+    }
+    for (const [key, group] of meshGroups) {
+      let batch = this.meshes.get(key);
+      if (!batch) {
+        const made = this.batchWith(meshData(group.part));
+        batch = { ...made.batch, mesh: made.buffer, clear: group.clear };
+        this.meshes.set(key, batch);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, batch.instances);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(group.data), gl.DYNAMIC_DRAW);
+      batch.count = group.data.length / 20;
+    }
+  }
+
+  private drawMeshes(clear: boolean) {
+    const gl = this.gl;
+    for (const batch of this.meshes.values()) {
+      if (batch.clear !== clear || !batch.count) continue;
+      gl.bindVertexArray(batch.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, batch.vertices, batch.count);
     }
   }
 
@@ -626,6 +686,7 @@ export class SceneRenderer {
       gl.bindVertexArray(b.vao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, b.vertices, b.count);
     }
+    this.drawMeshes(false);
 
     gl.useProgram(this.flat);
     gl.uniformMatrix4fv(this.uLineViewProj, false, viewProj);
@@ -646,6 +707,7 @@ export class SceneRenderer {
       gl.bindVertexArray(b.vao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, b.vertices, b.count);
     }
+    this.drawMeshes(true);
     if (this.showWalls) {
       this.drawStatic(this.statics.walls, [0.62, 0.64, 0.7, 0.28]);
       this.drawStatic(this.statics.partitions, [0.88, 0.48, 0.12, 0.18]);

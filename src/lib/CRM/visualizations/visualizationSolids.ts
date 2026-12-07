@@ -9,6 +9,7 @@ import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, roomBounds, sceneKindInfo, seatingChairs, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
+import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
 
 export interface SceneSolid {
   shape: 'box' | 'cylinder';
@@ -24,6 +25,12 @@ export interface SceneSolid {
   color: string;
   /** Krycie 0–1 (parkiet półprzezroczysty). */
   opacity: number;
+  /**
+   * Siatka kompozycji dekoracji (`visualizationDecor.ts`): trójkąty w układzie elementu stojącego w `origin` i obróconego o `yaw`;
+   * `center` i `size` to wtedy prostopadłościan obejmujący siatkę (zaznaczanie, wysokość). `key` — ta sama siatka w wielu
+   * elementach (rysowana raz, jako instancje).
+   */
+  mesh?: { key: string; part: DecorPart; origin: [number, number, number] };
 }
 
 const DEFAULT_SIZE = { w: 0.5, d: 0.5, h: 0.5 };
@@ -180,6 +187,24 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
     case 'column':
       add(p.shape === 'cylinder' ? 'cylinder' : 'box', 0, 0, ceiling / 2, num(p.depth, 0.4), num(p.width, 0.4), ceiling);
       break;
+    case 'composition': {
+      if (!item.decor) {
+        add('cylinder', 0, 0, item.z + 0.25, 0.3, 0.3, 0.5, color, { opacity: 0.5 });
+        break;
+      }
+      const key = decorKey(item.decor);
+      decorParts(item.decor, 'editor').forEach((part, i) => {
+        const cx = (part.min[0] + part.max[0]) / 2;
+        const cy = (part.min[1] + part.max[1]) / 2;
+        out.push({
+          shape: 'box', center: [item.x + cx * c - cy * s, item.y + cx * s + cy * c, item.z + (part.min[2] + part.max[2]) / 2],
+          size: [part.max[0] - part.min[0], part.max[1] - part.min[1], part.max[2] - part.min[2]],
+          yaw: item.rotation, pitch: 0, color: part.color, opacity: part.opacity,
+          mesh: { key: `${key}:${i}`, part, origin: [item.x, item.y, item.z] },
+        });
+      });
+      break;
+    }
     case 'window': {
       const height = num(p.height, 1.5);
       add('box', 0, 0, num(p.sill, 0.9) + height / 2, 0.1, num(p.width, 1.5), height, color, { opacity: 0.55 });

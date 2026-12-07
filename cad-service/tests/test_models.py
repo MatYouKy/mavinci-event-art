@@ -230,3 +230,34 @@ def test_photo_box_from_front_photo(tmp_path):
     assert ((preview[:, :, 0] > 150) & (preview[:, :, 1] < 80)).sum() > 50  # czerwony znak ze zdjęcia widać z przodu
     with pytest.raises(ValueError, match="wymiary"):
         convert_model(photo, tmp_path / "out2", "model")
+
+
+def test_multicolor_model_keeps_colors_in_usdz_and_preview(tmp_path):
+    """Model z kilkoma kolorami (np. kompozycja dekoracji z CRM: złoty wazon i białe pióra) po ``device_mesh``: osobne
+    materiały w USDZ i kolory ścian w podglądzie — zamiast jednego uśrednionego koloru."""
+    from mavinci_cad.models import device_mesh, render_preview, to_usdz
+
+    gold = trimesh.creation.cylinder(radius=0.05, height=0.6)
+    gold.apply_translation((0, 0.3, 0))
+    gold.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(baseColorFactor=[201, 162, 39, 255]))
+    white = trimesh.creation.box((0.6, 0.02, 0.2))
+    white.apply_translation((0, 0.7, 0))
+    white.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(baseColorFactor=[246, 243, 236, 255]))
+    src = trimesh.Scene()
+    src.add_geometry(gold, geom_name="wazon")
+    src.add_geometry(white, geom_name="pioro")
+    path = tmp_path / "kompozycja.glb"
+    path.write_bytes(src.export(file_type="glb"))
+    mesh = device_mesh(path)
+    assert {tuple(c) for c in np.unique(mesh.visual.face_colors, axis=0)} == {(201, 162, 39, 255), (246, 243, 236, 255)}
+    scene = trimesh.Scene()
+    scene.add_geometry(mesh, node_name="Kompozycja")
+    data = to_usdz(scene)
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        usda = zf.read(zf.namelist()[0]).decode("utf-8", "replace")
+    assert "0.788" in usda and "0.964" in usda  # oba kolory jako osobne materiały
+    out = tmp_path / "podglad.png"
+    render_preview(scene, out, size_px=200)
+    pixels = {tuple(p) for p in np.asarray(Image.open(out).convert("RGB")).reshape(-1, 3)}
+    assert any(p[2] < 80 and p[0] > 120 for p in pixels)  # złoto
+    assert any(min(p) > 200 for p in pixels if p != (236, 238, 242))  # jasne pióra (poza tłem)

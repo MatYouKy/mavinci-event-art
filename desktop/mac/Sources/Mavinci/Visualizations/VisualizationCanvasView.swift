@@ -375,6 +375,8 @@ final class VisualizationSCNView: SCNView {
     private var fittedKey: String?
     private var drag: Drag?
     private var materials: [String: SCNMaterial] = [:]
+    /// Siatki kompozycji dekoracji (ustawienia + część) — wspólne dla wszystkich stołów z tą samą kompozycją.
+    private var decorGeometries: [String: SCNGeometry] = [:]
     private static let itemMask = 1
     private static let venueMask = 2
     private static let handleMask = 4
@@ -505,6 +507,20 @@ final class VisualizationSCNView: SCNView {
         let root = SCNNode()
         root.name = "item:\(item.id)"
         for solid in SceneGeometry.solids(item, entry(item), ceiling: key.ceiling > 0 ? key.ceiling : SceneRoom.defaultCeiling) {
+            if let meshKey = solid.meshKey, let decor = item.decor, let origin = solid.origin {
+                // Kompozycja dekoracji: siatka w układzie elementu (wspólna geometria, własny materiał — zaznaczenie, przygaszenie).
+                let color = key.selected ? (solid.color.blended(withFraction: 0.55, of: Self.gold) ?? Self.gold) : solid.color
+                let opacity = key.dimmed ? solid.opacity * 0.3 : solid.opacity
+                let geometry = decorGeometry(meshKey, decor, part: solid.meshPart)
+                geometry.materials = [material(color, opacity: opacity, doubleSided: true)]
+                let node = SCNNode(geometry: geometry)
+                node.position = Self.scn(origin.x, origin.y, origin.z)
+                node.eulerAngles = SCNVector3(x: 0, y: CGFloat(solid.yaw * .pi / 180), z: 0)
+                node.categoryBitMask = Self.itemMask
+                if opacity < 1 { node.renderingOrder = 5 }
+                root.addChildNode(node)
+                continue
+            }
             let geometry: SCNGeometry
             switch solid.shape {
             case .box:
@@ -529,6 +545,18 @@ final class VisualizationSCNView: SCNView {
             root.addChildNode(label)
         }
         return root
+    }
+
+    /// Geometria części kompozycji (kopia wspólnej siatki — materiał ustawia każdy węzeł osobno).
+    private func decorGeometry(_ key: String, _ decor: DecorConfig, part: Int) -> SCNGeometry {
+        let id = "\(key)#\(part)"
+        if let cached = decorGeometries[id] { return (cached.copy() as? SCNGeometry) ?? cached }
+        let parts = SceneDecor.parts(decor)
+        guard parts.indices.contains(part) else { return SCNBox(width: 0.1, height: 0.1, length: 0.1, chamferRadius: 0) }
+        let geometry = SceneDecor.geometry(parts[part])
+        if decorGeometries.count > 64 { decorGeometries.removeAll() }
+        decorGeometries[id] = geometry
+        return (geometry.copy() as? SCNGeometry) ?? geometry
     }
 
     /// Napis leżący na płasko (czytelny z góry), wyśrodkowany w punkcie węzła.

@@ -6,8 +6,8 @@ import Link from 'next/link';
 import {
   AlertTriangle, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
-  Download, FlipHorizontal2, Group, Layers, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
-  RotateCw, Save, Search, Send, Square, Trash2, Undo2, Ungroup, X,
+  Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
+  RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -16,7 +16,7 @@ import { useDialog } from '@/contexts/DialogContext';
 import {
   AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS,
   LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, SPEAKER_STACKS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
-  ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newSceneItem, normalizeDegrees,
+  ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   type SceneAxis, type SceneCatalogItem, type SceneItem, type SceneKind, type SceneParamValue, type ScenePoint, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -33,6 +33,7 @@ import {
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
 import { snapToWall, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
+import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
 import {
   ROOM_MAX_SHAPES, ROOM_SHAPE_ALIGNS, ROOM_SHAPE_COLORS, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, ROOM_SHAPE_OPS, alignRoomShape,
   composeVenueRegion, newRoomShape, ringsBounds, venueBases,
@@ -41,6 +42,8 @@ import {
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
 import VisualizationCanvas, { type CanvasView } from './VisualizationCanvas';
 import VisualizationCreateDialog, { type VenueChoice } from './VisualizationCreateDialog';
+import DecorComposer, { type DecorComposerResult } from './DecorComposer';
+import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
 import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
@@ -108,6 +111,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [blocks, setBlocks] = useState<SceneBlock[] | null>(null);
   const [canSaveBlocks, setCanSaveBlocks] = useState(false);
   const [blockDialog, setBlockDialog] = useState<{ mode: 'save'; name: string } | { mode: 'rename'; block: SceneBlock } | null>(null);
+  /** Kompozycje dekoracji: biblioteka i sprzęt do kompozycji (`null` — bez migracji albo bez dostępu); konfigurator — nowa albo element. */
+  const [decor, setDecor] = useState<DecorData | null>(null);
+  const [composer, setComposer] = useState<{ itemId: string | null; at?: ScenePoint } | null>(null);
   /** Scena zapisana na serwerze (`sceneKey`) — punkt odniesienia niezapisanych zmian; `null` — jeszcze nie wczytana. */
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -214,11 +220,24 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
   }, []);
 
+  /** Kompozycje dekoracji i wpisy katalogu dla ich sprzętu (zapotrzebowanie: wazony, pióra). */
+  const loadDecor = useCallback(async () => {
+    try {
+      const data = await visualizationGet('decor') as DecorData;
+      if (data.unavailable) { setDecor(null); return; }
+      setCatalog((current) => ({ ...(data.catalog || {}), ...current }));
+      setDecor(data);
+    } catch {
+      setDecor(null);
+    }
+  }, []);
+
   useEffect(() => {
     load();
     visualizationGet('catalog').then((data) => setFullCatalog(data.items || [])).catch(() => setFullCatalog([]));
     loadBlocks();
-  }, [load, loadBlocks]);
+    loadDecor();
+  }, [load, loadBlocks, loadDecor]);
 
   const canEdit = !!payload?.visualization.canEdit;
   const viz = payload?.visualization;
@@ -478,6 +497,66 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   };
   const rotateBy = (delta: number) => apply(rotateSelection(latest.current, selection, delta, catalogEntry));
 
+  // MARK: Kompozycje dekoracji
+
+  /** Kompozycja w punkcie (domyślnie środek widoku) — na stole, bufecie albo scenie pod spodem. */
+  const placeComposition = (config: DecorConfig, name: string, library: string | null, at?: ScenePoint) => {
+    const point = at ?? viewRef.current?.center() ?? { x: 0, y: 0 };
+    const item = newCompositionItem(config, name, { ...point, rotation: stage?.rotation ?? 0 }, newId(), surfaceTop(point.x, point.y, latest.current), library);
+    apply([...latest.current, item]);
+    setSelection([item.id]);
+  };
+  const insertComposition = (compositionId: string, at?: ScenePoint) => {
+    const found = decor?.compositions.find((c) => c.id === compositionId);
+    if (found) placeComposition(found.config, found.name, found.id, at);
+  };
+
+  /**
+   * Kompozycja na stołach: zaznaczonych (jeśli są wśród zaznaczenia), inaczej na wszystkich — w środku blatu; kompozycja,
+   * która już stoi na środku stołu, jest zastępowana. Jedno cofnięcie (⌘Z) zdejmuje wszystkie.
+   */
+  const placeOnTables = (config: DecorConfig, name: string, library: string | null) => {
+    const all = latest.current.filter((i) => i.kind === 'table_round' || i.kind === 'table_rect');
+    const chosen = all.filter((t) => selection.includes(t.id));
+    const tables = chosen.length ? chosen : all;
+    if (!tables.length) { showSnackbar('W scenie nie ma stołów.', 'warning'); return; }
+    const onTable = (item: SceneItem) => item.kind === 'composition' && tables.some((t) => Math.hypot(t.x - item.x, t.y - item.y) < 0.05);
+    const kept = latest.current.filter((i) => !onTable(i));
+    const created = tables.map((t) => newCompositionItem(config, name, { x: t.x, y: t.y, rotation: t.rotation }, newId(), surfaceTop(t.x, t.y, kept), library));
+    apply([...kept, ...created]);
+    setSelection(created.map((i) => i.id));
+    showSnackbar(`Kompozycja na ${created.length} ${created.length === 1 ? 'stole' : 'stołach'}`, 'success');
+  };
+
+  /** Konfigurator: nowa kompozycja w scenie albo zmiana zaznaczonej; „Zapisz też w bibliotece” — nowa pozycja biblioteki. */
+  const applyComposer = async (result: DecorComposerResult) => {
+    const target = composer;
+    setComposer(null);
+    if (!target) return;
+    let library: string | null = null;
+    if (result.toLibrary) {
+      showLoader('Zapisuję kompozycję', 'Proszę chwilę poczekać...');
+      try {
+        const reply = await visualizationPost('composition_save', { name: result.name, config: result.config });
+        library = reply.composition?.id ?? null;
+        await loadDecor();
+        showSnackbar('Kompozycja zapisana w bibliotece', 'success');
+      } catch (error) {
+        showSnackbar(errorText(error, 'Nie udało się zapisać kompozycji w bibliotece.'), 'error');
+      } finally {
+        hideLoader();
+      }
+    }
+    if (target.itemId) {
+      const item = latest.current.find((i) => i.id === target.itemId);
+      if (!item) return;
+      const params = library ? { ...item.params, library } : item.params;
+      update(item.id, { decor: result.config, name: result.name, params });
+    } else {
+      placeComposition(result.config, result.name, library, target.at);
+    }
+  };
+
   // MARK: Biblioteka grup
 
   /** Grupa z biblioteki w punkcie (domyślnie środek widoku), ustawiona względem osi tej wizualizacji. */
@@ -688,6 +767,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const choosePalette = (choice: PaletteChoice, at?: ScenePoint) => {
     if (!canEdit) return;
     if (choice.block) { insertBlock(choice.block, at); return; }
+    if (choice.composition) { insertComposition(choice.composition, at); return; }
     const info = sceneKindInfo(choice.kind);
     if (info.equipmentKind === null) { add(choice.kind, null, choice.preset ?? null, at); return; }
     const entry = choice.equipmentId ? allCatalog[choice.equipmentId] : null;
@@ -1070,7 +1150,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           <VisualizationPalette mode={mode} catalog={fullCatalog} blocks={blocks} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
             header={mode === 'room' ? <RoomDrawTools canEdit={canEdit} kind={drawKind} op={drawOp} onKind={setDrawKind} onOp={setDrawOp} /> : null}
             onTables={() => setTablesOpen(true)} onOther={() => setPicker({ kind: 'prop' })}
-            onRenameBlock={(block) => setBlockDialog({ mode: 'rename', block })} onDeleteBlock={(block) => { void deleteBlock(block); }} />
+            onRenameBlock={(block) => setBlockDialog({ mode: 'rename', block })} onDeleteBlock={(block) => { void deleteBlock(block); }}
+            compositions={decor ? decor.compositions : null} onNewComposition={() => setComposer({ itemId: null })}
+            onCompositionTables={(c) => placeOnTables(c.config, c.name, c.id)} />
         </div>
 
         {/* Scena w 3D */}
@@ -1095,6 +1177,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           ) : selected ? (
             <ItemPanel item={selected} entry={selected.equipmentId ? allCatalog[selected.equipmentId] ?? null : null} canEdit={canEdit}
               ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => { void askRemove(); }}
+              owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
+              onEditDecor={decor ? () => setComposer({ itemId: selected.id }) : null}
+              onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
               onDuplicate={duplicate} onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id })}
               axis={axis} onMirror={mirror} standing={standing}
               passage={passage} passageStatus={PASSAGE_KINDS.includes(selected.kind) ? passageStatus(selected) : null}
@@ -1362,6 +1447,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         <CatalogPicker kind={picker.kind} items={fullCatalog} onPick={pick} onClose={() => setPicker(null)} />
       )}
       {tablesOpen && <TablesDialog passage={passage} onClose={() => setTablesOpen(false)} onAdd={addTables} />}
+      {composer && decor && (() => {
+        const item = composer.itemId ? items.find((i) => i.id === composer.itemId) : null;
+        return (
+          <DecorComposer title={item ? `Kompozycja „${item.name}”` : 'Nowa kompozycja'} shapes={decor.shapes} initial={item?.decor ?? null}
+            initialName={item?.name ?? ''} mode="item" canSaveLibrary={decor.canCreate} onClose={() => setComposer(null)}
+            onSave={(result) => { void applyComposer(result); }} />
+        );
+      })()}
       {repeatOpen && selection.length > 0 && (
         <RepeatDialog passage={passage} label={`Zaznaczenie: ${selectionLabel(selection)}`} onClose={() => setRepeatOpen(false)} onRepeat={repeat} />
       )}
@@ -1432,9 +1525,15 @@ const withoutParam = (params: Record<string, SceneParamValue>, key: string): Rec
 
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
+  owned, onEditDecor, onDecorTables,
 }: {
   item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; ceiling: number | null;
   onChange: (patch: Partial<SceneItem>) => void; onRemove: () => void; onDuplicate: () => void; onEquipment: () => void;
+  /** Sztuki sprzętu w magazynie (kompozycje: wazon, pióra). */
+  owned: (equipmentId: string) => number | null;
+  /** Kompozycja: konfigurator (`null` — bez biblioteki kompozycji) i „Na stoły”. */
+  onEditDecor: (() => void) | null;
+  onDecorTables: (() => void) | null;
   axis: SceneAxis; onMirror: () => void; standing: Polygon[];
   /** Przejście sali; stan pierścienia stołu, bufetu albo bloku krzeseł (`null` — element bez przejścia). */
   passage: number; passageStatus: { conflict: boolean; text: string } | null;
@@ -1556,6 +1655,28 @@ function ItemPanel({
           <input type="color" disabled={!canEdit} className="h-8 w-14 cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
             value={/^#[0-9a-f]{6}$/i.test(String(item.params.color || '')) ? String(item.params.color) : '#adb5bd'} onChange={(e) => setParam('color', e.target.value)} />
         </label>
+      )}
+      {item.kind === 'composition' && item.decor && (
+        <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+          <p className="text-sm text-[#e5e4e2]">{decorTemplateInfo(item.decor.base.template).label}</p>
+          <p className="text-xs text-[#e5e4e2]/70">{decorDimensionsText(item.decor)}</p>
+          <ul className="space-y-0.5 text-xs text-[#e5e4e2]/80">
+            {decorBom(item.decor).map((line) => {
+              const have = owned(line.equipmentId);
+              return <li key={line.equipmentId}>{line.count} × {line.name}<span className="text-[#e5e4e2]/50">{have != null ? ` (w magazynie ${have})` : ''}</span></li>;
+            })}
+          </ul>
+          {canEdit && (
+            <div className="flex flex-wrap gap-1">
+              {onEditDecor && <button type="button" className={secondaryButton} onClick={onEditDecor}><Sparkles className="h-4 w-4" />Zmień kompozycję…</button>}
+              {onDecorTables && (
+                <VisualizationHint title="Na stoły" text="Ta sama kompozycja na środku zaznaczonych stołów, a bez zaznaczonych — na wszystkich. Kompozycja stojąca już na stole jest zastępowana.">
+                  <button type="button" className={secondaryButton} onClick={onDecorTables}><LayoutGrid className="h-4 w-4" />Na stoły</button>
+                </VisualizationHint>
+              )}
+            </div>
+          )}
+        </div>
       )}
       {item.kind === 'buffet' && (
         <label className="block">

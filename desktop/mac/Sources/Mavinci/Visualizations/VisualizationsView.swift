@@ -3,15 +3,33 @@ import SwiftUI
 // Strefa sprzedawcy → „Wizualizacje” (Mac, jak `VisualizationsWorkspace` w CRM): siatka wizualizacji z widokiem, salą,
 // ofertą / eventem i stanem plików; „Nowa wizualizacja” (`VisualizationCreateSheet` — nazwa, lokalizacja, rzut i sale albo
 // wymiary sali; z oferty — karta „Wizualizacje” na stronie oferty); otwarta wizualizacja — `VisualizationEditorView`.
+// Zakładka „Kompozycje” (`VisualizationDecorLibraryView`) — biblioteka kompozycji dekoracji stołów i sprzęt do kompozycji.
 
 struct VisualizationsView: View {
     @ObservedObject var store: VisualizationsStore
     @State private var removing: VisualizationListItem?
+    @State private var tab = Tab.list
+
+    enum Tab: String, CaseIterable, Identifiable {
+        case list, decor
+        var id: String { rawValue }
+        var label: String { self == .list ? "Wizualizacje" : "Kompozycje" }
+    }
 
     var body: some View {
         Group {
             if store.openedID != nil {
                 VisualizationEditorView(store: store)
+            } else if tab == .decor {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("Kompozycje").font(.title2.weight(.light))
+                        Spacer()
+                        tabPicker
+                    }
+                    VisualizationDecorLibraryView(store: store)
+                }
+                .padding(20)
             } else {
                 list
             }
@@ -42,6 +60,7 @@ struct VisualizationsView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
+                tabPicker
                 TextField("Szukaj…", text: $store.query).textFieldStyle(.roundedBorder).frame(width: 220)
                 if store.canCreate {
                     Button { store.creating = true } label: { Label("Nowa wizualizacja", systemImage: "plus") }.buttonStyle(.borderedProminent)
@@ -67,6 +86,15 @@ struct VisualizationsView: View {
             }
         }
         .padding(20)
+    }
+
+    private var tabPicker: some View {
+        Picker("Widok", selection: $tab) {
+            ForEach(Tab.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 240)
     }
 
     private func card(_ item: VisualizationListItem) -> some View {

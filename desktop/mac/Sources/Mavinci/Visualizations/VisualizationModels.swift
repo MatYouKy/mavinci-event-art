@@ -27,7 +27,7 @@ enum SceneParam: Codable, Equatable, Hashable {
 }
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
-    case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor, prop,
+    case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor, composition, prop,
          column, window, door, speaker_line, audience
     var id: String { rawValue }
     var label: String {
@@ -47,6 +47,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .buffet: return "Bufet"
         case .seating: return "Krzesła w rzędach"
         case .decor: return "Dekoracja"
+        case .composition: return "Kompozycja"
         case .column: return "Słup"
         case .window: return "Okno"
         case .door: return "Drzwi"
@@ -57,7 +58,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
     /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
     var equipmentKind: SceneKind? {
         switch self {
-        case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .column, .window, .door, .speaker_line, .audience: return nil
+        case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience: return nil
         default: return self
         }
     }
@@ -70,12 +71,12 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .fixture: return .oswietlenie
         case .speaker, .speaker_line, .audience: return .naglosnienie
         case .table_round, .table_rect, .buffet, .seating: return .meble
-        case .decor, .prop: return .dekoracje
+        case .decor, .composition, .prop: return .dekoracje
         case .column, .window, .door: return .sala
         }
     }
     /// Stawiane na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem).
-    var stackable: Bool { self == .decor || self == .prop }
+    var stackable: Bool { self == .decor || self == .composition || self == .prop }
     /// Przyciągane do ścian sali.
     var onWall: Bool { self == .window || self == .door }
     /// Element sali (grupa „Sala”: słup, okno, drzwi) — edytowany w trybie „Sala”, w aranżacji zablokowany (jak `ROOM_KINDS` w CRM).
@@ -101,6 +102,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .buffet: return Color(red: 0.79, green: 0.64, blue: 0.42)
         case .seating: return Color(red: 0.24, green: 0.25, blue: 0.29)
         case .decor: return Color(red: 0.68, green: 0.71, blue: 0.74)
+        case .composition: return Color(red: 0.83, green: 0.73, blue: 0.45)
         case .column: return Color(red: 0.65, green: 0.65, blue: 0.63)
         case .window: return Color(red: 0.62, green: 0.79, blue: 0.88)
         case .door: return Color(red: 0.55, green: 0.43, blue: 0.39)
@@ -125,6 +127,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .buffet: return "fork.knife"
         case .seating: return "chair"
         case .decor: return "sparkles"
+        case .composition: return "wand.and.stars"
         case .column: return "cylinder"
         case .window: return "window.casement"
         case .door: return "door.left.hand.open"
@@ -282,6 +285,9 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var params: [String: SceneParam]
     /// Grupy elementu od najwyższej do najniższej (grupy w grupach, ⌘G); `nil` — element poza grupami.
     var groups: [String]? = nil
+    /// Kompozycja dekoracji (rodzaj `composition`, `VisualizationDecor.swift`): kopia ustawień — wazon albo świecznik i pióra
+    /// z magazynu; `params["library"]` — kompozycja z biblioteki, z której ją wstawiono.
+    var decor: DecorConfig? = nil
 
     func number(_ key: String, _ fallback: Double) -> Double { params[key]?.number ?? fallback }
 }
@@ -1237,6 +1243,10 @@ enum SceneGeometry {
             let r = max(item.number("width", 0.5), item.number("depth", 0.5)) / 2
             return .circle(center: CGPoint(x: item.x, y: item.y), radius: r, inner: r)
         }
+        if item.kind == .composition {
+            let r = item.decor.map { SceneDecor.info($0).radius } ?? 0.15
+            return .circle(center: CGPoint(x: item.x, y: item.y), radius: r, inner: r)
+        }
         var x0 = -size.d / 2, x1 = size.d / 2, y0 = -size.w / 2, y1 = size.w / 2
         switch item.kind {
         case .stage:
@@ -1296,6 +1306,7 @@ enum SceneGeometry {
         case .buffet: return item.number("height", 0.9) + (item.number("dishes", 0) > 0 ? 0.3 : 0)
         case .seating: return 0.9
         case .decor: return item.z + item.number("height", 1)
+        case .composition: return item.z + (item.decor.map { SceneDecor.info($0).height } ?? 0.5)
         case .column: return 0
         case .window: return item.number("sill", 0.9) + item.number("height", 1.5)
         case .door: return item.number("height", 2.1)
@@ -1467,6 +1478,17 @@ enum SceneGeometry {
                          rotation: normalize(rotation), tilt: 0, params: params)
     }
 
+    /// Kompozycja dekoracji w punkcie (na stole — `z` to wysokość blatu), jak `newCompositionItem` w CRM.
+    static func newComposition(_ config: DecorConfig, name: String, at point: CGPoint, rotation: Double, z: Double, library: String? = nil) -> SceneItem {
+        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var params: [String: SceneParam] = [:]
+        if let library, UUID(uuidString: library) != nil { params["library"] = .text(library) }
+        return SceneItem(id: String(id), kind: .composition, name: String((trimmed.isEmpty ? config.base.name : trimmed).prefix(120)), equipmentId: nil,
+                         x: (point.x * 1000).rounded() / 1000, y: (point.y * 1000).rounded() / 1000, z: (z * 1000).rounded() / 1000,
+                         rotation: normalize(rotation), tilt: 0, params: params, decor: config)
+    }
+
     static func seats(_ items: [SceneItem]) -> (tables: Int, seats: Int) {
         var tables = 0, seats = 0
         for item in items {
@@ -1513,6 +1535,11 @@ enum SceneGeometry {
     static func counts(_ items: [SceneItem], _ catalog: [String: SceneCatalogItem]) -> [SceneEquipmentCount] {
         var counts: [String: Int] = [:]
         for item in items {
+            // Kompozycja: wazon / świecznik i pióra z magazynu.
+            if item.kind == .composition, let decor = item.decor {
+                for line in SceneDecor.bom(decor) { counts[line.equipmentId, default: 0] += line.count }
+                continue
+            }
             guard let id = item.equipmentId else { continue }
             var n = 1.0
             switch item.kind {
@@ -1546,6 +1573,11 @@ struct SceneSolid: Equatable {
     let pitch: Double
     let color: NSColor
     let opacity: Double
+    /// Siatka kompozycji dekoracji: część `meshPart` z `SceneDecor.parts` dla elementu w `origin` (układ rzutu) obróconego o `yaw`;
+    /// środek i wymiary to wtedy prostopadłościan obejmujący siatkę (zaznaczanie, wysokość).
+    var meshKey: String? = nil
+    var meshPart = 0
+    var origin: SIMD3<Double>? = nil
 }
 
 extension SceneGeometry {
@@ -1665,6 +1697,19 @@ extension SceneGeometry {
                 AudienceKind.of(item) == .standing ? standing : nil, opacity: 0.32)
         case .speaker_line:
             add(.box, 0, 0, 0.02, 0.08, item.number("length", 8), 0.03)
+        case .composition:
+            guard let decor = item.decor else {
+                add(.cylinder, 0, 0, item.z + 0.25, 0.3, 0.3, 0.5, opacity: 0.5)
+                break
+            }
+            let key = SceneDecor.canonical(decor)
+            for (index, part) in SceneDecor.parts(decor).enumerated() {
+                let cx = (part.min.x + part.max.x) / 2, cy = (part.min.y + part.max.y) / 2
+                out.append(SceneSolid(shape: .box, x: item.x + cx * c - cy * s, y: item.y + cx * s + cy * c, z: item.z + (part.min.z + part.max.z) / 2,
+                                      forward: part.max.x - part.min.x, lateral: part.max.y - part.min.y, height: part.max.z - part.min.z,
+                                      yaw: item.rotation, pitch: 0, color: NSColor(hex: part.color) ?? .white, opacity: part.material.opacity,
+                                      meshKey: key, meshPart: index, origin: SIMD3(item.x, item.y, item.z)))
+            }
         }
         return out
     }

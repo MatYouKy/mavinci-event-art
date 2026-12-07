@@ -21,6 +21,28 @@ enum VisualizationBlockSheet: Identifiable {
     }
 }
 
+/// Kompozycje dekoracji (`op=decor`): kształty sprzętu, biblioteka kompozycji i prawa.
+struct VisualizationDecorData: Equatable {
+    var shapes: [DecorShape]
+    var compositions: [DecorComposition]
+    var canCreate: Bool
+    var canManageShapes: Bool
+}
+
+/// Konfigurator kompozycji w edytorze: nowa kompozycja w punkcie albo zmiana kompozycji w scenie (`itemID`).
+struct VisualizationComposerTarget: Identifiable {
+    let id = UUID()
+    var itemID: String?
+    var at: CGPoint?
+}
+
+/// Wynik konfiguratora: ustawienia, nazwa i czy zapisać też w bibliotece.
+struct VisualizationComposerResult {
+    var config: DecorConfig
+    var name: String
+    var toLibrary: Bool
+}
+
 /// Wyjście z wizualizacji z niezapisanymi zmianami: dokąd (inna wizualizacja albo lista — `nil`).
 struct VisualizationLeave: Identifiable, Equatable {
     let target: String?
@@ -110,6 +132,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var canSaveBlocks = false
     @Published var blockSheet: VisualizationBlockSheet?
     @Published var pendingBlockRemoval: SceneBlock?
+    /// Kompozycje dekoracji (`nil` — bez migracji albo bez dostępu: sekcji „Kompozycje” nie ma) i konfigurator w edytorze.
+    @Published private(set) var decor: VisualizationDecorData?
+    @Published var composer: VisualizationComposerTarget?
     /// Scena zapisana na serwerze (punkt odniesienia „niezapisanych zmian”); `nil` — nic nie jest otwarte.
     @Published private(set) var savedDoc: VisualizationSceneDoc?
     @Published private(set) var saving = false
@@ -181,6 +206,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     func reset() {
         list = []; payload = nil; items = []; room = nil; shapes = []; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
+        decor = nil; composer = nil
         clearHistory(); savedDoc = nil; leave = nil; conflictOpen = false
     }
 
@@ -261,6 +287,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         drawKind = nil
         if fullCatalog.isEmpty { await loadCatalog() }
         await loadBlocks()
+        await loadDecor()
     }
 
     /// Szczegóły z serwera; `keepItems` — scena w edytorze zostaje (odświeżenie, zmiana nazwy, powiązania). Bez niezapisanych
@@ -493,6 +520,10 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         guard canEdit else { return }
         if let block = choice.block {
             insertBlock(block, at: point)
+            return
+        }
+        if let composition = choice.composition {
+            insertComposition(composition, at: point)
             return
         }
         if choice.kind.equipmentKind == nil {
@@ -926,6 +957,147 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             workspace.succeed("Grupa usunięta z biblioteki")
         } catch {
             workspace.error = failureText(error, "Nie udało się usunąć grupy.")
+        }
+    }
+
+    // MARK: Kompozycje dekoracji
+
+    /// Kształty sprzętu, biblioteka kompozycji i wpisy katalogu dla ich sprzętu (zapotrzebowanie: wazony, pióra).
+    func loadDecor() async {
+        struct Reply: Decodable {
+            let shapes: [DecorShape]
+            let compositions: [DecorComposition]
+            let catalog: [String: SceneCatalogItem]?
+            let canCreate: Bool?
+            let canManageShapes: Bool?
+            let unavailable: Bool?
+        }
+        guard let data = try? await get(["op": "decor"]), let reply = try? JSONDecoder().decode(Reply.self, from: data),
+              reply.unavailable != true else {
+            decor = nil
+            return
+        }
+        for (id, item) in reply.catalog ?? [:] where catalog[id] == nil { catalog[id] = item }
+        decor = VisualizationDecorData(shapes: reply.shapes, compositions: reply.compositions, canCreate: reply.canCreate ?? false,
+                                       canManageShapes: reply.canManageShapes ?? false)
+    }
+
+    /// Kompozycja w punkcie — na stole, bufecie albo scenie pod spodem.
+    func placeComposition(_ config: DecorConfig, name: String, library: String?, at point: CGPoint) {
+        guard canEdit else { return }
+        let item = SceneGeometry.newComposition(config, name: name, at: point, rotation: stage?.rotation ?? 0,
+                                                z: SceneGeometry.surfaceTop(point.x, point.y, items: items), library: library)
+        apply(items + [item])
+        selectedID = item.id
+    }
+
+    func insertComposition(_ id: String, at point: CGPoint) {
+        guard let found = decor?.compositions.first(where: { $0.id == id }) else { return }
+        placeComposition(found.config, name: found.name, library: found.id, at: point)
+    }
+
+    /// Kompozycja na stołach: zaznaczonych (jeśli są w zaznaczeniu), inaczej na wszystkich — w środku blatu; kompozycja stojąca
+    /// już na środku stołu jest zastępowana. Jedno cofnięcie (⌘Z) zdejmuje wszystkie.
+    func placeOnTables(_ config: DecorConfig, name: String, library: String?) {
+        guard canEdit else { return }
+        let all = items.filter { $0.kind == .table_round || $0.kind == .table_rect }
+        let chosen = all.filter { selection.contains($0.id) }
+        let tables = chosen.isEmpty ? all : chosen
+        guard !tables.isEmpty else {
+            workspace?.error = "W scenie nie ma stołów."
+            return
+        }
+        let kept = items.filter { item in
+            !(item.kind == .composition && tables.contains { hypot($0.x - item.x, $0.y - item.y) < 0.05 })
+        }
+        let created = tables.map { table in
+            SceneGeometry.newComposition(config, name: name, at: CGPoint(x: table.x, y: table.y), rotation: table.rotation,
+                                         z: SceneGeometry.surfaceTop(table.x, table.y, items: kept), library: library)
+        }
+        apply(kept + created)
+        selection = Set(created.map(\.id))
+        workspace?.succeed("Kompozycja na \(created.count) \(created.count == 1 ? "stole" : "stołach")")
+    }
+
+    /// Konfigurator w edytorze: nowa kompozycja w scenie albo zmiana zaznaczonej; „Zapisz też w bibliotece” — nowa pozycja biblioteki.
+    func applyComposer(_ target: VisualizationComposerTarget, _ result: VisualizationComposerResult) async {
+        var library: String?
+        if result.toLibrary {
+            library = await saveComposition(id: nil, name: result.name, config: result.config)
+        }
+        if let itemID = target.itemID {
+            update(itemID) { item in
+                item.decor = result.config
+                item.name = String(result.name.prefix(120))
+                if let library { item.params["library"] = .text(library) }
+            }
+        } else {
+            placeComposition(result.config, name: result.name, library: library, at: target.at ?? .zero)
+        }
+    }
+
+    /// Zapis kompozycji w bibliotece (nowa albo zmiana — `id`); zwraca id zapisanej kompozycji.
+    @discardableResult
+    func saveComposition(id: String?, name: String, config: DecorConfig) async -> String? {
+        guard let workspace else { return nil }
+        do {
+            var body: [String: JSONValue] = ["name": .string(name), "config": try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(config))]
+            if let id { body["id"] = .string(id) }
+            let reply = try await workspace.withPending("Zapisuję kompozycję…") {
+                try await self.post("composition_save", body)
+            }
+            await loadDecor()
+            workspace.succeed(id == nil ? "Kompozycja „\(name)” zapisana w bibliotece" : "Kompozycja zmieniona")
+            if case .object(let saved)? = reply["composition"], case .string(let savedID)? = saved["id"] { return savedID }
+            return nil
+        } catch {
+            workspace.error = failureText(error, "Nie udało się zapisać kompozycji.")
+            return nil
+        }
+    }
+
+    func deleteComposition(_ composition: DecorComposition) async {
+        guard let workspace else { return }
+        do {
+            _ = try await workspace.withPending("Usuwam kompozycję…") {
+                try await self.post("composition_delete", ["id": .string(composition.id)])
+            }
+            await loadDecor()
+            workspace.succeed("Kompozycja usunięta z biblioteki")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się usunąć kompozycji.")
+        }
+    }
+
+    /// Kształt sprzętu do kompozycji (administrator albo „Magazyn — zarządzanie”).
+    func saveDecorShape(equipmentID: String, template: DecorTemplate, sizeCm: Double?, diameterCm: Double?, color: String?, note: String?) async {
+        guard let workspace else { return }
+        struct Body: Encodable {
+            let equipmentId: String; let template: String; let sizeCm: Double?; let diameterCm: Double?; let color: String?; let note: String?
+        }
+        do {
+            let body = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(
+                Body(equipmentId: equipmentID, template: template.rawValue, sizeCm: sizeCm, diameterCm: diameterCm, color: color, note: note)))
+            _ = try await workspace.withPending("Zapisuję kształt sprzętu…") {
+                try await self.post("decor_shape_save", body)
+            }
+            await loadDecor()
+            workspace.succeed("Kształt sprzętu zapisany")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się zapisać kształtu sprzętu.")
+        }
+    }
+
+    func deleteDecorShape(_ shape: DecorShape) async {
+        guard let workspace else { return }
+        do {
+            _ = try await workspace.withPending("Usuwam kształt sprzętu…") {
+                try await self.post("decor_shape_delete", ["equipmentId": .string(shape.equipmentId)])
+            }
+            await loadDecor()
+            workspace.succeed("Kształt sprzętu usunięty")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się usunąć kształtu sprzętu.")
         }
     }
 

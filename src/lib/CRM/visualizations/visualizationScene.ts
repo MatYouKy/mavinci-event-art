@@ -11,6 +11,7 @@
 import {
   ROOM_MAX_SHAPES, checkRoomShape, composeRoomRegion, regionTriangles, segmentsBounds, type RoomRegion, type SceneRoomShape,
 } from './visualizationRoomShapes';
+import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
 export const VISUALIZATION_SCENE_VERSION = 1;
@@ -24,7 +25,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
-  | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'prop' | 'column' | 'window' | 'door'
+  | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
   | 'audience' | 'speaker_line';
 
 export type SceneParamValue = number | string | boolean;
@@ -47,6 +48,11 @@ export interface SceneItem {
   params: Record<string, SceneParamValue>;
   /** Grupy elementu od najwyższej do najniższej (grupy w grupach, ⌘G); brak — element poza grupami. */
   groups?: string[];
+  /**
+   * Kompozycja dekoracji (rodzaj `composition`, `visualizationDecor.ts`): kopia ustawień — wazon albo świecznik i pióra
+   * z magazynu; `params.library` — kompozycja z biblioteki, z której ją wstawiono.
+   */
+  decor?: DecorConfig;
 }
 
 /**
@@ -198,6 +204,7 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'buffet', label: 'Bufet', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
   { kind: 'seating', label: 'Krzesła w rzędach', equipmentKind: null, layer: 'Meble', color: '#3d3f4a', group: 'meble' },
   { kind: 'decor', label: 'Dekoracja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#adb5bd', group: 'dekoracje' },
+  { kind: 'composition', label: 'Kompozycja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#d3bb73', group: 'dekoracje' },
   { kind: 'prop', label: 'Inny sprzęt', equipmentKind: 'any', layer: 'Efekty i dodatki', color: '#6c757d', group: 'dekoracje' },
   { kind: 'column', label: 'Słup', equipmentKind: null, layer: 'Sala', color: '#a5a5a0', group: 'sala' },
   { kind: 'window', label: 'Okno', equipmentKind: null, layer: 'Sala', color: '#9ecae1', group: 'sala' },
@@ -221,7 +228,7 @@ export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
   'stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door', 'audience', 'speaker_line',
 ];
 /** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
-export const STACKABLE_KINDS: SceneKind[] = ['decor', 'prop'];
+export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop'];
 /** Rodzaje przyciągane do ścian sali. */
 export const WALL_KINDS: SceneKind[] = ['window', 'door'];
 /** Elementy sali (grupa „Sala”: słup, okno, drzwi) — edytowane w trybie „Sala”, w aranżacji zablokowane. */
@@ -713,6 +720,20 @@ export function newSceneItem(
   };
 }
 
+/**
+ * Kompozycja dekoracji w punkcie rzutu (na stole — `z` to wysokość blatu): kopia ustawień, nazwa z biblioteki albo opis
+ * podstawy, `library` — kompozycja z biblioteki (do „Zastosuj z biblioteki”).
+ */
+export function newCompositionItem(
+  config: DecorConfig, name: string, at: { x: number; y: number; rotation?: number }, id: string, z = 0, library: string | null = null,
+): SceneItem {
+  return {
+    id, kind: 'composition', name: (name.trim() || config.base.name).slice(0, 120), equipmentId: null,
+    x: round(at.x), y: round(at.y), z: round(z), rotation: normalizeDegrees(at.rotation ?? 0), tilt: 0,
+    params: library && UUID.test(library) ? { library } : {}, decor: config,
+  };
+}
+
 export interface ScenePoint { x: number; y: number }
 export type SceneShape =
   | { type: 'polygon'; points: ScenePoint[] }
@@ -725,6 +746,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
   if (item.kind === 'table_round') {
     const r = num(p.diameter, 1.8) / 2;
     return { type: 'circle', center: { x: item.x, y: item.y }, radius: r + (num(p.seats, 0) > 0 ? CHAIR_ZONE_M : 0), inner: r };
+  }
+  if (item.kind === 'composition') {
+    const r = item.decor ? decorInfo(item.decor).radius : 0.15;
+    return { type: 'circle', center: { x: item.x, y: item.y }, radius: r, inner: r };
   }
   if ((item.kind === 'decor' || item.kind === 'column') && p.shape === 'cylinder') {
     const r = Math.max(num(p.width, 0.5), num(p.depth, 0.5)) / 2;
@@ -810,6 +835,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'buffet': return num(p.height, 0.9) + (num(p.dishes, 0) > 0 ? 0.3 : 0);
     case 'seating': return 0.9;
     case 'decor': return item.z + num(p.height, 1);
+    case 'composition': return item.z + (item.decor ? decorInfo(item.decor).height : 0.5);
     case 'column': return 0;
     case 'window': return num(p.sill, 0.9) + num(p.height, 1.5);
     case 'door': return num(p.height, 2.1);
@@ -880,6 +906,13 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       params.color = typeof source.color === 'string' && /^#[0-9a-f]{6}$/i.test(source.color) ? source.color.toLowerCase() : '#adb5bd';
       if (typeof source.preset === 'string' && /^[a-z_]{1,30}$/.test(source.preset)) params.preset = source.preset;
     }
+    let decor: DecorConfig | null = null;
+    if (kind === 'composition') {
+      const check = checkDecorConfig(v.decor);
+      if (!check.config) return { scene: null, error: `${String(v.name ?? '').trim().slice(0, 60) || info.label}: ${check.error}` };
+      decor = check.config;
+      if (typeof source.library === 'string' && UUID.test(source.library)) params.library = source.library;
+    }
     if (kind === 'buffet') params.dish_shape = source.dish_shape === 'round' ? 'round' : 'rect';
     if (kind === 'audience') params.ear = source.ear === 'standing' ? 'standing' : 'seated';
     if (PASSAGE_KINDS.includes(kind) && source.passage !== undefined && source.passage !== null) {
@@ -901,7 +934,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     const name = String(v.name ?? '').trim().slice(0, 120) || info.label;
     items.push({
       id, kind, name, equipmentId, x: round(x), y: round(y), z: round(z), rotation: normalizeDegrees(rotation), tilt: round(tilt, 2), params,
-      ...(groups ? { groups } : {}),
+      ...(groups ? { groups } : {}), ...(decor ? { decor } : {}),
     });
   }
   // Grupa ma w każdym elemencie te same grupy nad sobą (drzewo grup).
@@ -954,9 +987,10 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
   };
 }
 
-/** Sprzęt użyty w scenie (do katalogu przy przeliczeniu). */
-export const sceneEquipmentIds = (scene: VisualizationScene) =>
-  Array.from(new Set(scene.items.map((item) => item.equipmentId).filter((id): id is string => !!id)));
+/** Sprzęt użyty w scenie (do katalogu przy przeliczeniu), też wazony, świeczniki i pióra z kompozycji. */
+export const sceneEquipmentIds = (scene: VisualizationScene) => Array.from(new Set(scene.items.flatMap((item) => [
+  item.equipmentId, ...(item.decor ? decorBom(item.decor).map((line) => line.equipmentId) : []),
+]).filter((id): id is string => !!id)));
 
 /** Miejsca przy stołach i liczba stołów. */
 export function sceneSeats(scene: VisualizationScene) {
@@ -974,6 +1008,11 @@ export function sceneSeats(scene: VisualizationScene) {
 export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<string, SceneCatalogEntry>) {
   const counts = new Map<string, number>();
   for (const item of scene.items) {
+    // Kompozycja: wazon / świecznik i pióra z magazynu.
+    if (item.kind === 'composition' && item.decor) {
+      for (const line of decorBom(item.decor)) counts.set(line.equipmentId, (counts.get(line.equipmentId) ?? 0) + line.count);
+      continue;
+    }
     if (!item.equipmentId) continue;
     const p = item.params;
     let n = 1;
@@ -1066,6 +1105,20 @@ export function cadScene(
     }
     if (item.kind === 'decor') {
       prop(item, 0, item.name, 0, 0, item.z, 0, { w: num(p0.width, 1), d: num(p0.depth, 1), h: num(p0.height, 1) });
+      continue;
+    }
+    if (item.kind === 'composition') {
+      if (!item.decor) continue;
+      // Kompozycja: model GLB z `decorGlb` (serwer CRM dokłada go do paczki); bez modelu — walec z obrysu jako bryła zastępcza.
+      const key = decorKey(item.decor);
+      const info = decorInfo(item.decor);
+      const size = { w: round(info.radius * 2), d: round(info.radius * 2), h: round(info.height) };
+      usedCatalog[key] = { key, name: item.name.slice(0, 120), size_m: size, ...(models[key] ? { model_glb: models[key] } : {}) };
+      const at = local(item.x, item.y);
+      items.push({
+        kind: 'prop', name: item.name.slice(0, 120), x: at.x, y: at.y, z: round(item.z), rz: normalizeDegrees(item.rotation - audience), tilt: 0,
+        catalog: key, params: {}, id: item.id,
+      });
       continue;
     }
     if (item.kind === 'column') {

@@ -107,6 +107,15 @@ struct VisualizationEditorView: View {
         } message: { block in
             Text("„\(block.name)” zniknie z palety „Zapisane grupy”. Wizualizacje, w których ją wstawiono, się nie zmienią.")
         }
+        .sheet(item: $store.composer) { target in
+            if let decor = store.decor {
+                let item = target.itemID.flatMap { id in store.items.first { $0.id == id } }
+                VisualizationComposerSheet(title: item.map { "Kompozycja „\($0.name)”" } ?? "Nowa kompozycja", shapes: decor.shapes,
+                                           initial: item?.decor, initialName: item?.name ?? "", mode: .item, canSaveLibrary: decor.canCreate) { result in
+                    Task { await store.applyComposer(target, result) }
+                }
+            }
+        }
         .sheet(isPresented: $scene.repeatOpen) {
             VisualizationRepeatSheet(passage: store.passage, title: store.selectionTitle) { copies, direction, gap in
                 store.repeatSelection(copies: copies, direction: direction, gap: gap)
@@ -742,6 +751,31 @@ struct VisualizationItemPanel: View {
                         if hex != item.params["color"]?.string { store.update(item.id) { $0.params["color"] = .text(hex) } }
                     }), supportsOpacity: false)
                     .disabled(!store.canEdit)
+                }
+                if item.kind == .composition, let decor = item.decor {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(decor.base.template.label).font(.callout)
+                        Text(SceneDecor.dimensionsText(decor)).font(.caption).foregroundStyle(.secondary)
+                        ForEach(SceneDecor.bomLines(decor)) { line in
+                            Text("\(line.count) × \(line.name)" + (store.catalog[line.id]?.catalog.quantityOwned.map { " (w magazynie \($0))" } ?? ""))
+                                .font(.caption)
+                        }
+                        if store.canEdit {
+                            HStack {
+                                if store.decor != nil {
+                                    Button { store.composer = VisualizationComposerTarget(itemID: item.id, at: nil) } label: {
+                                        Label("Zmień kompozycję…", systemImage: "wand.and.stars")
+                                    }
+                                }
+                                Button { store.placeOnTables(decor, name: item.name, library: item.params["library"]?.string) } label: {
+                                    Label("Na stoły", systemImage: "square.grid.3x3")
+                                }
+                                .infoPopover("Na stoły", "Ta sama kompozycja na środku zaznaczonych stołów, a bez zaznaczonych — na wszystkich. Kompozycja stojąca już na stole jest zastępowana.")
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
                 }
                 if item.kind == .buffet {
                     Picker("Bemary", selection: Binding(get: { item.params["dish_shape"]?.string ?? "rect" }, set: { v in store.update(item.id) { $0.params["dish_shape"] = .text(v) } })) {

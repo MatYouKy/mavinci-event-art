@@ -259,9 +259,32 @@ def scene_meshes(scene: trimesh.Scene) -> list[tuple[str, trimesh.Trimesh]]:
     return out
 
 
+def _color_groups(mesh: trimesh.Trimesh) -> list[tuple[np.ndarray, np.ndarray]] | None:
+    """Siatka z kolorami ścian (model z karty sprzętu po ``device_mesh``, kompozycja dekoracji z CRM): ściany według koloru
+    (RGBA 0–255, indeksy ścian); ``None`` — jeden kolor albo kolor z materiału."""
+    if isinstance(mesh.visual, trimesh.visual.TextureVisuals) or getattr(mesh.visual, "kind", None) not in ("face", "vertex"):
+        return None
+    colors = np.asarray(mesh.visual.face_colors, dtype=np.uint8)
+    unique, inverse = np.unique(colors, axis=0, return_inverse=True)
+    if len(unique) < 2:
+        return None
+    inverse = inverse.reshape(-1)
+    return [(unique[i], np.flatnonzero(inverse == i)) for i in range(len(unique))]
+
+
 def to_usdz(scene: trimesh.Scene) -> bytes:
     meshes = []
     for name, mesh in scene_meshes(scene):
+        groups = _color_groups(mesh)
+        if groups:
+            # Kilka kolorów ścian (np. złoty wazon i białe pióra): osobna siatka z materiałem na każdy kolor.
+            for k, (rgba, faces) in enumerate(groups):
+                part = mesh.submesh([faces], append=True)
+                material = UsdMaterial(color=tuple(float(c) / 255.0 for c in rgba[:3]), opacity=float(rgba[3]) / 255.0)
+                meshes.append(UsdMesh(name=f"{name} {k + 1}", points=np.asarray(part.vertices, dtype=float),
+                                      faces=np.asarray(part.faces), normals=np.asarray(part.vertex_normals, dtype=float),
+                                      uv=None, material=material))
+            continue
         mat, uv = _material(mesh)
         meshes.append(UsdMesh(name=name, points=np.asarray(mesh.vertices, dtype=float),
                               faces=np.asarray(mesh.faces), normals=np.asarray(mesh.vertex_normals, dtype=float),
@@ -272,6 +295,8 @@ def to_usdz(scene: trimesh.Scene) -> bytes:
 def _face_colors(mesh: trimesh.Trimesh) -> np.ndarray:
     """Kolor ścian do podglądu: z tekstury w środku UV ściany, z koloru materiału albo kolorów ścian."""
     n = len(mesh.faces)
+    if _color_groups(mesh):
+        return np.asarray(mesh.visual.face_colors, dtype=float) / 255.0
     mat, uv = _material(mesh)
     base = np.tile(np.array([*mat.color, 1.0]), (n, 1))
     if mat.texture_png is not None and uv is not None:

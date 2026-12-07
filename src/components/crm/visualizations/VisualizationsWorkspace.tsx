@@ -3,11 +3,12 @@
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Box, CheckCircle2, Copy, Link2, Plus, Search, Trash2 } from 'lucide-react';
+import { Box, CheckCircle2, Copy, Link2, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
+import DecorLibrary from './DecorLibrary';
 import VisualizationCreateDialog from './VisualizationCreateDialog';
 import VisualizationEditor from './VisualizationEditor';
 import VisualizationHint from './VisualizationHint';
@@ -18,13 +19,15 @@ import {
 /*
  * Strefa sprzedawcy → „Wizualizacje”: lista wizualizacji (widok, sala, oferta / event, stan plików, link) i nowa wizualizacja
  * (`VisualizationCreateDialog`: nazwa, lokalizacja, rzut i sale albo wymiary sali). Ofertę przypina się w edytorze albo
- * tworząc wizualizację z karty „Wizualizacje” na stronie oferty. `?id=…` otwiera edytor.
+ * tworząc wizualizację z karty „Wizualizacje” na stronie oferty. `?id=…` otwiera edytor. Zakładka „Kompozycje”
+ * (`?tab=kompozycje`, `DecorLibrary`) — biblioteka kompozycji dekoracji stołów i sprzęt do kompozycji.
  */
 
 export default function VisualizationsWorkspace() {
   const router = useRouter();
   const params = useSearchParams();
   const openId = params.get('id');
+  const tab = params.get('tab') === 'kompozycje' ? 'decor' : 'list';
   const { showSnackbar } = useSnackbar();
   const { showLoader, hideLoader } = useGlobalLoader();
   const { showConfirm } = useDialog();
@@ -50,8 +53,8 @@ export default function VisualizationsWorkspace() {
   }, [showSnackbar]);
 
   useEffect(() => {
-    if (!openId) load();
-  }, [load, openId]);
+    if (!openId && tab === 'list') load();
+  }, [load, openId, tab]);
 
   const open = (id: string | null) => router.push(id ? `/crm/visualizations?id=${id}` : '/crm/visualizations');
 
@@ -91,6 +94,29 @@ export default function VisualizationsWorkspace() {
 
   if (openId) return <VisualizationEditor id={openId} onBack={() => { open(null); }} />;
 
+  const tabs = (
+    <div className="flex gap-1 rounded-lg bg-[#0f1119]/60 p-1 text-sm">
+      {([['list', 'Wizualizacje', Box, '/crm/visualizations'], ['decor', 'Kompozycje', Sparkles, '/crm/visualizations?tab=kompozycje']] as const).map(([key, text, Icon, href]) => (
+        <button key={key} type="button" onClick={() => router.push(href)}
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${tab === key ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#e5e4e2]/70 hover:text-[#e5e4e2]'}`}>
+          <Icon className="h-4 w-4" />{text}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (tab === 'decor') {
+    return (
+      <main className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="flex items-center gap-2 font-atom text-xl uppercase text-[#e5e4e2]"><Sparkles className="h-5 w-5 text-[#d3bb73]" />Kompozycje</h1>
+          {tabs}
+        </div>
+        <DecorLibrary />
+      </main>
+    );
+  }
+
   return (
     <main className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -99,6 +125,7 @@ export default function VisualizationsWorkspace() {
           <p className="text-sm text-[#e5e4e2]/60">Scena, sprzęt i stoły na rzucie sali — widoki dla klienta, pliki Capture i MAPP 3D dla magazynu.</p>
         </div>
         <div className="flex items-center gap-2">
+          {tabs}
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#e5e4e2]/40" />
             <input className={`${inputClass} w-64 pl-9`} placeholder="Szukaj…" value={query} onChange={(e) => setQuery(e.target.value)} />

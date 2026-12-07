@@ -1,37 +1,52 @@
 'use client';
 
 import { useMemo, useState, type ReactNode } from 'react';
-import { ChevronRight, LayoutGrid, Library, Pencil, Search, Trash2 } from 'lucide-react';
+import { ChevronRight, LayoutGrid, Library, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import {
   DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, type SceneCatalogItem, type SceneGroup, type SceneKind,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
+import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
 import { inputClass } from '../social/socialUi';
 import VisualizationHint from './VisualizationHint';
 
 /*
  * Paleta edytora wizualizacji jako drzewo (CRM; Mac — `VisualizationPaletteView`): grupy (Scena i parkiet, Multimedia,
  * Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
- * z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami). Kliknięcie dodaje element
+ * z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami) i „Kompozycje” (wazony
+ * i świeczniki z piórami — „Na stoły” stawia kompozycję na zaznaczonych albo wszystkich stołach). Kliknięcie dodaje element
  * w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Szukanie filtruje liście drzewa. W trybie „Sala” paleta
  * ma tylko elementy sali (grupa „Sala”), w aranżacji — wszystko poza nimi.
  */
 
-/** Pozycja palety: rodzaj (sprzęt z katalogu, gotowa dekoracja) albo grupa z biblioteki (`block` — wtedy `kind` bez znaczenia). */
-export interface PaletteChoice { kind: SceneKind; equipmentId?: string | null; preset?: string | null; block?: string | null }
+/**
+ * Pozycja palety: rodzaj (sprzęt z katalogu, gotowa dekoracja), grupa z biblioteki (`block`) albo kompozycja z biblioteki
+ * (`composition`) — przy dwóch ostatnich `kind` bez znaczenia.
+ */
+export interface PaletteChoice { kind: SceneKind; equipmentId?: string | null; preset?: string | null; block?: string | null; composition?: string | null }
 export const PALETTE_MIME = 'application/x-mavinci-scene';
 
 interface Leaf {
-  id: string; label: string; choice?: PaletteChoice; action?: 'tables' | 'other'; disabled?: boolean; color: string;
+  id: string; label: string; choice?: PaletteChoice; action?: 'tables' | 'other' | 'composition'; disabled?: boolean; color: string;
   /** Grupa z biblioteki: opis i czy wolno zmienić nazwę / usunąć. */
   block?: SceneBlock;
+  /** Kompozycja z biblioteki (opis, „Na stoły”). */
+  composition?: DecorComposition;
 }
 interface Branch { id: string; label: string; leaves: Leaf[] }
-interface Group { id: SceneGroup | 'library'; label: string; branches: Branch[] }
+interface Group { id: SceneGroup | 'library' | 'compositions'; label: string; branches: Branch[] }
 
 const LIBRARY_COLOR = '#d3bb73';
 
-function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[]): Group[] {
+function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositions: DecorComposition[] | null): Group[] {
+  const decor: Group[] = compositions ? [{
+    id: 'compositions', label: 'Kompozycje', branches: [{
+      id: 'compositions-all', label: '', leaves: [
+        ...compositions.map((c): Leaf => ({ id: `composition:${c.id}`, label: c.name, color: LIBRARY_COLOR, choice: { kind: 'composition', composition: c.id }, composition: c })),
+        { id: 'composition:new', label: 'Nowa kompozycja…', color: LIBRARY_COLOR, action: 'composition' },
+      ],
+    }],
+  }] : [];
   const library: Group = {
     id: 'library', label: 'Zapisane grupy', branches: [{
       id: 'library-all', label: '', leaves: blocks.length
@@ -39,8 +54,9 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[]): Group[] {
         : [{ id: 'block:none', label: 'Brak — zaznacz grupę na scenie i „Zapisz w bibliotece…”', color: LIBRARY_COLOR, disabled: true }],
     }],
   };
-  return [library, ...SCENE_GROUPS.map((group): Group => {
-    const kinds = SCENE_KINDS.filter((k) => k.group === group.id);
+  return [library, ...decor, ...SCENE_GROUPS.map((group): Group => {
+    // Kompozycje mają własną gałąź z biblioteki („Kompozycje”).
+    const kinds = SCENE_KINDS.filter((k) => k.group === group.id && k.kind !== 'composition');
     const branches: Branch[] = [];
     const loose: Leaf[] = [];
     for (const info of kinds) {
@@ -69,7 +85,7 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[]): Group[] {
 }
 
 export default function VisualizationPalette({
-  mode, header, catalog, blocks, disabled, onPick, onTables, onOther, onRenameBlock, onDeleteBlock,
+  mode, header, catalog, blocks, disabled, onPick, onTables, onOther, onRenameBlock, onDeleteBlock, compositions, onNewComposition, onCompositionTables,
 }: {
   /** Tryb edytora: „Sala” — tylko elementy sali (słup, okno, drzwi), „Aranżacja” — wszystko poza nimi. */
   mode: 'room' | 'arrange';
@@ -84,13 +100,17 @@ export default function VisualizationPalette({
   onOther: () => void;
   onRenameBlock: (block: SceneBlock) => void;
   onDeleteBlock: (block: SceneBlock) => void;
+  /** Biblioteka kompozycji (`null` — bez migracji albo bez dostępu: sekcji nie ma). */
+  compositions: DecorComposition[] | null;
+  onNewComposition: () => void;
+  onCompositionTables: (composition: DecorComposition) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [open, setOpen] = useState<Record<string, boolean>>({ library: true, scena: true, meble: true });
+  const [open, setOpen] = useState<Record<string, boolean>>({ library: true, compositions: true, scena: true, meble: true });
   const tree = useMemo(() => {
-    const all = buildTree(catalog, blocks ?? []).filter((g) => (mode === 'room' ? g.id === 'sala' : g.id !== 'sala'));
+    const all = buildTree(catalog, blocks ?? [], compositions).filter((g) => (mode === 'room' ? g.id === 'sala' : g.id !== 'sala'));
     return blocks ? all : all.filter((g) => g.id !== 'library');
-  }, [catalog, blocks, mode]);
+  }, [catalog, blocks, compositions, mode]);
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => (q
     ? tree.map((g) => ({
@@ -104,10 +124,22 @@ export default function VisualizationPalette({
     if (disabled || leaf.disabled) return;
     if (leaf.action === 'tables') onTables();
     else if (leaf.action === 'other') onOther();
+    else if (leaf.action === 'composition') onNewComposition();
     else if (leaf.choice) onPick(leaf.choice);
   };
 
-  const leafButton = (leaf: Leaf, indent: string) => (leaf.block ? (
+  const leafButton = (leaf: Leaf, indent: string) => (leaf.composition ? (
+    <div key={leaf.id} className="group/block flex items-center">
+      {plainLeaf(leaf, indent)}
+      <span className="hidden shrink-0 items-center group-hover/block:flex">
+        <VisualizationHint title="Na stoły" text="Kompozycja na środku zaznaczonych stołów, a bez zaznaczonych — na wszystkich. Kompozycja stojąca już na stole jest zastępowana.">
+          <button type="button" aria-label="Na stoły" disabled={disabled} className="p-1 text-[#e5e4e2]/50 hover:text-[#d3bb73]" onClick={() => onCompositionTables(leaf.composition!)}>
+            <LayoutGrid className="h-3.5 w-3.5" />
+          </button>
+        </VisualizationHint>
+      </span>
+    </div>
+  ) : leaf.block ? (
     <div key={leaf.id} className="group/block flex items-center">
       {plainLeaf(leaf, indent)}
       {leaf.block.canEdit && (
@@ -138,9 +170,12 @@ export default function VisualizationPalette({
       onClick={() => run(leaf)}
       title={leaf.block
         ? `${leaf.block.summary ?? `${leaf.block.count} el.`}${leaf.block.author ? ` · ${leaf.block.author}` : ''} — kliknij: w środku widoku, przeciągnij na scenę: w wybranym miejscu`
+        : leaf.composition ? `${leaf.composition.summary} — kliknij: w środku widoku, przeciągnij na stół: na nim`
         : leaf.choice ? 'Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu' : undefined}
       className={`flex w-full min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left text-sm ${indent} ${leaf.disabled ? 'text-[#e5e4e2]/35' : 'text-[#e5e4e2] hover:bg-[#d3bb73]/10'} ${leaf.action ? 'text-[#d3bb73]' : ''} disabled:cursor-default`}>
       {leaf.action === 'tables' ? <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+        : leaf.action === 'composition' ? <Plus className="h-3.5 w-3.5 shrink-0" />
+        : leaf.composition ? <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#d3bb73]" />
         : leaf.block ? <Library className="h-3.5 w-3.5 shrink-0 text-[#d3bb73]" />
         : <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: leaf.color }} />}
       <span className="truncate">{leaf.label}</span>

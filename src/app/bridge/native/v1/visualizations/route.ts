@@ -1,10 +1,10 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import { requestOrigin } from '@/lib/native/desktopRelease';
 import {
-  VisualizationError, buildVisualization, createVisualization, deleteVisualization, deleteVisualizationBlock, duplicateVisualization,
-  getVisualization, listVisualizations, renameVisualizationBlock, saveVisualizationBlock, sendVisualizationToEvent, shareVisualization,
-  updateVisualization, updateVisualizationPower, visualizationBlocks, visualizationCatalog, visualizationEquipmentSearch, visualizationLinks,
-  visualizationLocations,
+  VisualizationError, buildVisualization, createVisualization, deleteDecorComposition, deleteDecorShape, deleteVisualization,
+  deleteVisualizationBlock, duplicateVisualization, getVisualization, listVisualizations, renameVisualizationBlock, saveDecorComposition,
+  saveDecorShape, saveVisualizationBlock, sendVisualizationToEvent, shareVisualization, updateVisualization, updateVisualizationPower,
+  visualizationBlocks, visualizationCatalog, visualizationDecor, visualizationEquipmentSearch, visualizationLinks, visualizationLocations,
 } from '@/lib/native/visualizations';
 
 export const runtime = 'nodejs';
@@ -18,7 +18,10 @@ export const dynamic = 'force-dynamic';
  * `update` z `venue` zmienia salę (rzut i części albo lokalizacja i sala z wymiarów / kształtu); `power` — źródła prądu
  * w lokalizacji (`place`, `unplace`, `add`; administrator albo `locations_manage`). Biblioteka grup (migracja 20261212220000):
  * GET `op=blocks` (zapisane grupy z elementami i katalogiem), POST `block_save` (`name`, `items`, `groupNames` — układ grupy
- * względem osi sceny), `block_rename` (`id`, `name`), `block_delete` (`id`).
+ * względem osi sceny), `block_rename` (`id`, `name`), `block_delete` (`id`). Kompozycje dekoracji (migracja 20261212230000):
+ * GET `op=decor` (kształty sprzętu, biblioteka kompozycji, katalog), POST `composition_save` (`id` — zmiana, `name`, `config`),
+ * `composition_delete` (`id`), `decor_shape_save` (`equipmentId`, `template`, `sizeCm`, `diameterCm`, `color`, `note`;
+ * administrator albo „Magazyn — zarządzanie”), `decor_shape_delete` (`equipmentId`).
  * Tokenem pracownika — RLS jak w CRM (migracja 20261212190000, `src/lib/native/visualizations.ts`).
  */
 
@@ -46,6 +49,7 @@ export async function GET(request: Request) {
       case 'locations': return nativeJson(await visualizationLocations(ctx, params.get('offerId')));
       case 'links': return nativeJson(await visualizationLinks(ctx, params.get('q') || ''));
       case 'blocks': return nativeJson(await visualizationBlocks(ctx));
+      case 'decor': return nativeJson(await visualizationDecor(ctx));
       default: return nativeJson({ error: 'Nieznana operacja.' }, 400);
     }
   } catch (error) {
@@ -76,6 +80,10 @@ export async function POST(request: Request) {
       case 'block_save': return nativeJson(await saveVisualizationBlock(ctx, body));
       case 'block_rename': return nativeJson(await renameVisualizationBlock(ctx, body));
       case 'block_delete': return nativeJson(await deleteVisualizationBlock(ctx, body));
+      case 'composition_save': return nativeJson(await saveDecorComposition(ctx, body));
+      case 'composition_delete': return nativeJson(await deleteDecorComposition(ctx, body));
+      case 'decor_shape_save': return nativeJson(await saveDecorShape(ctx, body));
+      case 'decor_shape_delete': return nativeJson(await deleteDecorShape(ctx, body));
       default: return nativeJson({ error: 'Nieznana operacja.' }, 400);
     }
   } catch (error) {

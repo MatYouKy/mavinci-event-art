@@ -2,19 +2,22 @@ import SwiftUI
 
 // Paleta edytora wizualizacji jako drzewo (Mac, jak `VisualizationPalette` w CRM): grupy (Scena i parkiet, Multimedia,
 // Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
-// z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami). Kliknięcie dodaje element
+// z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami) i „Kompozycje” (wazony
+// i świeczniki z piórami; „Na stoły” stawia kompozycję na zaznaczonych albo wszystkich stołach). Kliknięcie dodaje element
 // w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia.
 
-/// Pozycja palety: rodzaj, sprzęt z katalogu, gotowa dekoracja albo grupa z biblioteki (`block`); przy przeciąganiu zapisana
-/// jako tekst.
+/// Pozycja palety: rodzaj, sprzęt z katalogu, gotowa dekoracja, grupa z biblioteki (`block`) albo kompozycja z biblioteki
+/// (`composition`); przy przeciąganiu zapisana jako tekst.
 struct VisualizationPaletteChoice: Equatable {
     let kind: SceneKind
     var equipmentID: String? = nil
     var preset: String? = nil
     var block: String? = nil
+    var composition: String? = nil
 
     private static let prefix = "mavinci-scene"
     private static let blockPrefix = "mavinci-block"
+    private static let compositionPrefix = "mavinci-composition"
 
     init(kind: SceneKind, equipmentID: String? = nil, preset: String? = nil) {
         self.kind = kind; self.equipmentID = equipmentID; self.preset = preset
@@ -25,11 +28,21 @@ struct VisualizationPaletteChoice: Equatable {
         self.block = block
     }
 
+    init(composition: String) {
+        kind = .composition
+        self.composition = composition
+    }
+
     init?(_ payload: String) {
         let parts = payload.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         if parts.count == 2, parts[0] == Self.blockPrefix, !parts[1].isEmpty {
             kind = .prop
             block = parts[1]
+            return
+        }
+        if parts.count == 2, parts[0] == Self.compositionPrefix, !parts[1].isEmpty {
+            kind = .composition
+            composition = parts[1]
             return
         }
         guard parts.count == 4, parts[0] == Self.prefix, let kind = SceneKind(rawValue: parts[1]) else { return nil }
@@ -40,12 +53,13 @@ struct VisualizationPaletteChoice: Equatable {
 
     var payload: String {
         if let block { return Self.blockPrefix + "|" + block }
+        if let composition { return Self.compositionPrefix + "|" + composition }
         return [Self.prefix, kind.rawValue, equipmentID ?? "", preset ?? ""].joined(separator: "|")
     }
 }
 
 private struct PaletteLeaf: Identifiable {
-    enum Action { case tables, other }
+    enum Action { case tables, other, composition }
     let id: String
     let label: String
     let color: Color
@@ -54,6 +68,8 @@ private struct PaletteLeaf: Identifiable {
     var disabled = false
     /// Grupa z biblioteki (opis, zmiana nazwy i usunięcie w menu pozycji).
     var block: SceneBlock? = nil
+    /// Kompozycja z biblioteki (opis, „Na stoły”).
+    var composition: DecorComposition? = nil
 }
 
 private struct PaletteBranch: Identifiable {
@@ -75,7 +91,7 @@ struct VisualizationPaletteView: View {
     let pickOther: () -> Void
     let openTables: () -> Void
     @State private var query = ""
-    @State private var expanded: Set<String> = ["library", "scena", "meble"]
+    @State private var expanded: Set<String> = ["library", "compositions", "scena", "meble"]
     /// Rodzaje rozwinięte albo zwinięte ręcznie (domyślnie rozwinięte do 6 pozycji).
     @State private var toggled: Set<String> = []
 
@@ -93,13 +109,24 @@ struct VisualizationPaletteView: View {
         return PaletteGroup(id: "library", label: "Zapisane grupy", branches: [PaletteBranch(id: "library-all", label: "", leaves: leaves)])
     }
 
+    /// „Kompozycje” — biblioteka kompozycji dekoracji (bez migracji albo bez dostępu — bez sekcji) i „Nowa kompozycja…”.
+    private var compositions: PaletteGroup? {
+        guard let decor = store.decor else { return nil }
+        var leaves = decor.compositions.map { c in
+            PaletteLeaf(id: "composition:\(c.id)", label: c.name, color: .accentColor, choice: VisualizationPaletteChoice(composition: c.id), composition: c)
+        }
+        leaves.append(PaletteLeaf(id: "composition:new", label: "Nowa kompozycja…", color: .accentColor, action: .composition))
+        return PaletteGroup(id: "compositions", label: "Kompozycje", branches: [PaletteBranch(id: "compositions-all", label: "", leaves: leaves)])
+    }
+
     /// Tryb „Sala” — tylko elementy sali (grupa „Sala”), aranżacja — wszystko poza nimi (jak w CRM).
     private var tree: [PaletteGroup] {
         let room = store.editorMode == .room
         let groups = SceneGroup.allCases.filter { ($0 == .sala) == room }.map { group in
             var branches: [PaletteBranch] = []
             var loose: [PaletteLeaf] = []
-            for kind in group.kinds {
+            // Kompozycje mają własną gałąź z biblioteki („Kompozycje”).
+            for kind in group.kinds where kind != .composition {
                 if let equipment = kind.equipmentKind, equipment != .prop {
                     let entries = store.fullCatalog.filter { $0.sceneKind == kind }
                     let leaves = entries.isEmpty
@@ -125,8 +152,8 @@ struct VisualizationPaletteView: View {
             if !loose.isEmpty { branches.append(PaletteBranch(id: "\(group.rawValue)-loose", label: "", leaves: loose)) }
             return PaletteGroup(id: group.rawValue, label: group.label, branches: branches)
         }
-        guard let library, !room else { return groups }
-        return [library] + groups
+        guard !room else { return groups }
+        return [library, compositions].compactMap { $0 } + groups
     }
 
     private var filtered: [PaletteGroup] {
@@ -192,12 +219,17 @@ struct VisualizationPaletteView: View {
             switch leaf.action {
             case .tables?: openTables()
             case .other?: pickOther()
+            case .composition?: store.composer = VisualizationComposerTarget(itemID: nil, at: center())
             case nil: if let choice = leaf.choice { store.choosePalette(choice, at: center(), dropped: false) }
             }
         } label: {
             HStack(spacing: 6) {
                 if leaf.action == .tables {
                     Image(systemName: "square.grid.3x3").frame(width: 10)
+                } else if leaf.action == .composition {
+                    Image(systemName: "plus").frame(width: 10)
+                } else if leaf.composition != nil {
+                    Image(systemName: "wand.and.stars").foregroundStyle(Color.accentColor).frame(width: 10)
                 } else if leaf.block != nil {
                     Image(systemName: "books.vertical").foregroundStyle(Color.accentColor).frame(width: 10)
                 } else {
@@ -218,9 +250,21 @@ struct VisualizationPaletteView: View {
                 Button("Zmień nazwę…") { store.blockSheet = .rename(block) }
                 Button("Usuń z biblioteki…", role: .destructive) { store.pendingBlockRemoval = block }
             }
+            if let composition = leaf.composition {
+                Button("Postaw na stołach") { store.placeOnTables(composition.config, name: composition.name, library: composition.id) }
+            }
         }
         if let choice = leaf.choice, store.canEdit {
-            row.draggable(choice.payload)
+            HStack(spacing: 4) {
+                row.draggable(choice.payload)
+                if let composition = leaf.composition {
+                    Button { store.placeOnTables(composition.config, name: composition.name, library: composition.id) } label: {
+                        Image(systemName: "square.grid.3x3")
+                    }
+                    .buttonStyle(.borderless)
+                    .infoPopover("Na stoły", "Kompozycja na środku zaznaczonych stołów, a bez zaznaczonych — na wszystkich. Kompozycja stojąca już na stole jest zastępowana.")
+                }
+            }
         } else {
             row
         }
@@ -229,6 +273,7 @@ struct VisualizationPaletteView: View {
     private func help(_ leaf: PaletteLeaf) -> String {
         guard leaf.choice != nil else { return "" }
         let hint = "Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu"
+        if let composition = leaf.composition { return composition.summary + ". " + hint }
         guard let block = leaf.block else { return hint }
         var text = block.summary ?? "\(block.count) el."
         if let author = block.author, !author.isEmpty { text += " · " + author }
