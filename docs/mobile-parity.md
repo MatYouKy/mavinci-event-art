@@ -3279,3 +3279,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **CRM** — `src/components/crm/locations/RoomLayoutEditor.tsx` i `PlanDrawingEditor.tsx`: zawartość okna jako osobny komponent wewnątrz `OverlayPortal` (portal pokazuje dzieci dopiero w drugim renderze — wcześniej pomiar płótna, kółko myszy i fokus ruszały, zanim płótno było w dokumencie: płótno 1 × 1 px, pusty rzut).
 - **Mac, telefon, wizualizator, migracja** — bez zmian (na Macu edytor działał).
+
+## Poprawka buildu Maca: opis statywu Gravity (u419)
+
+- **Mac** — `Visualizations/VisualizationEditorView.swift`: niedomknięty cudzysłów w ostrzeżeniu o wysokości statywu (`standText`, u416) przerywał `yarn build:mac` („unterminated string literal”). Tekst bez zmian (jak w CRM).
+- **CRM, telefon, wizualizator, migracja** — bez zmian.

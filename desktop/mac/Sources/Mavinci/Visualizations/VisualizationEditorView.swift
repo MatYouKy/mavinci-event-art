@@ -792,7 +792,7 @@ struct VisualizationItemPanel: View {
         let gap: Bool = z > spTop + 1e-6 && z < tlsLow - 1e-6
         let text = "Statyw Gravity: podstawa WB 431 B 56 × 56 cm, \(pole); wysokość statywu = wysokość Z elementu."
         guard outside || gap else { return text }
-        return text + " Uwaga: tej wysokości nie ustawi statyw Gravity (SP 2332 B: 0,84–1,42 m, TLS P 431: 1,45–2,42 m).
+        return text + " Uwaga: tej wysokości nie ustawi statyw Gravity (SP 2332 B: 0,84–1,42 m, TLS P 431: 1,45–2,42 m)."
     }
 
     private func value(_ get: @escaping (SceneItem) -> Double, _ set: @escaping (inout SceneItem, Double) -> Void) -> Binding<Double> {
