@@ -295,7 +295,9 @@ export const ROOM_KINDS: SceneKind[] = ['column', 'window', 'door'];
 export const sceneKindInfo = (kind: SceneKind) => SCENE_KINDS.find((k) => k.kind === kind) ?? SCENE_KINDS[SCENE_KINDS.length - 1];
 export const sceneKindLabel = (kind: SceneKind) => sceneKindInfo(kind).label;
 
-export const FIXTURE_MOUNTS = [{ value: 'hanging', label: 'Wisząca' }, { value: 'standing', label: 'Stojąca' }];
+export const FIXTURE_MOUNTS = [
+  { value: 'hanging', label: 'Wisząca' }, { value: 'standing', label: 'Stojąca' }, { value: 'stand', label: 'Na statywie Gravity' },
+];
 export const SPEAKER_STACKS = [
   { value: 'ground', label: 'Na podłodze (stos)' }, { value: 'stand', label: 'Na statywie' }, { value: 'flown', label: 'Podwieszony' },
 ];
@@ -1284,7 +1286,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       params.image = source.image;
     }
     if (kind === 'fixture') {
-      params.mount = source.mount === 'hanging' ? 'hanging' : 'standing';
+      params.mount = source.mount === 'hanging' || source.mount === 'stand' ? source.mount : 'standing';
       params.type = typeof source.type === 'string' && /^[a-z_]{1,30}$/.test(source.type) ? source.type : 'moving_head';
       // Adres DMX (u408): uniwersum i adres startowy — patch do testu oświetlenia (MVR dla Capture).
       if ((source.dmx_universe ?? '') !== '' || (source.dmx_address ?? '') !== '') {
@@ -1661,6 +1663,8 @@ export function cadScene(
         break;
       case 'fixture': {
         Object.assign(params, { type: p.type || 'moving_head', mount: p.mount === 'hanging' ? 'hanging' : 'standing' });
+        // Na statywie Gravity (u416): urządzenie stojące, statyw pod nim — osobna bryła w plikach (starszy wizualizator go pomija).
+        if (p.mount === 'stand') params.stand = true;
         // Adres DMX (u408) — w MVR dla Capture (`Addresses`), urządzenia przychodzą z patchem.
         const dmx = itemDmx(item);
         if (dmx) params.dmx = [dmx.universe, dmx.address];

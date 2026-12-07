@@ -13,7 +13,7 @@ import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
 import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerMesh, type MeyerRig } from './visualizationMeyer';
 import { libraryMeshes, libraryModel } from './visualizationLibrary';
-import { fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, trussMeshes } from './visualizationStructures';
+import { fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, standMeshes, trussMeshes } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
@@ -47,7 +47,6 @@ export interface SceneSolid {
 const DEFAULT_SIZE = { w: 0.5, d: 0.5, h: 0.5 };
 export const TABLE_HEIGHT_M = 0.76;
 const CLOTH = '#f4f1ea';
-const METAL = '#6c757d';
 
 const num = (value: unknown, fallback: number) => {
   const n = typeof value === 'number' ? value : Number(value);
@@ -90,9 +89,10 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
   };
   /**
    * Siatki konstrukcji albo urządzenia (`visualizationStructures.ts`) w punkcie lx, ly układu elementu, z = lz: każda część
-   * z ramką zaznaczania z zakresu swojej siatki; pierwsza część główna, reszta — `detail`.
+   * z ramką zaznaczania z zakresu swojej siatki; pierwsza część główna, reszta — `detail` (`attached` — wszystkie, np. statyw pod
+   * urządzeniem).
    */
-  const parts = (list: MeyerMesh[], lx: number, ly: number, lz: number) => {
+  const parts = (list: MeyerMesh[], lx: number, ly: number, lz: number, attached = false) => {
     const origin: [number, number, number] = [item.x + lx * c - ly * s, item.y + lx * s + ly * c, lz];
     list.forEach((mesh, i) => {
       const mx = (mesh.min[0] + mesh.max[0]) / 2;
@@ -100,7 +100,7 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       out.push({
         shape: 'box', center: [origin[0] + mx * c - my * s, origin[1] + mx * s + my * c, lz + (mesh.min[2] + mesh.max[2]) / 2],
         size: [mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]], yaw: item.rotation, pitch: 0,
-        color: mesh.color, opacity: 1, mesh: { key: mesh.key, part: mesh, origin }, detail: i > 0,
+        color: mesh.color, opacity: 1, mesh: { key: mesh.key, part: mesh, origin }, detail: attached || i > 0,
       });
     });
   };
@@ -217,11 +217,14 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
         String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : 'standing', size.w, size.d, size.h, fixtureAim(item),
         fixtureSpec(entry),
       ), 0, 0, item.z);
+      // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia.
+      if (p.mount === 'stand') parts(standMeshes(item.z), 0, 0, 0, true);
       break;
     case 'speaker': {
       const count = Math.max(1, Math.round(num(p.count, 1)));
       const stack = String(p.stack || 'ground');
-      if (stack === 'stand' && item.z > 0.1) add('cylinder', 0, 0, item.z / 2, 0.05, 0.05, item.z, METAL);
+      // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
+      if (stack === 'stand' && item.z > 0.1) parts(standMeshes(item.z), 0, 0, 0, true);
       const rig = meyerRig(item, entry);
       if (rig) {
         meyerSolids(item, rig, out);

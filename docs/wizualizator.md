@@ -440,6 +440,14 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **PAR z liczbą diod** — przy liczbie innej niż 7 diody w siatce heksagonalnej w obrysie przodu (19, 37… — pełne pierścienie ze środkową diodą, inne liczby — od pierwszego pierścienia).
 - **Jak to jest liczone** — te same wzory w `visualizationStructures.ts` (CRM), `VisualizationStructures.swift` (Mac) i `structures.py` (pliki wizualizatora: `params.cells` i `params.layout` elementu, a bez nich `light` z katalogu); plaster — `hexPoints` / `hex_points` (punkty siatki najbliżej środka, po odległości i kącie). Test `test_retro_and_bar_fixtures`.
 
+## Statywy Gravity (u416)
+
+- **Gdzie** (CRM i Mac): urządzenie oświetleniowe → „Mocowanie” → „Na statywie Gravity”; głośnik → „Ustawienie” → „Na statywie”. Statyw stoi pod elementem od podłogi do jego wysokości Z (wysokość statywu = Z). Przy przełączeniu na statyw wysokość spoza zakresu statywów zmienia się na 1,8 m. Pod polem — opis statywu i ostrzeżenie, gdy tej wysokości nie ustawi żaden statyw Gravity (poniżej 0,84 m, powyżej 2,42 m i między 1,42 a 1,45 m — luka między sztycami).
+- **Bryła z dokumentów Adam Hall** (karty, instrukcje, listy części — `Pobrane/Mavinci-pliki-producentow/Gravity`). Podstawa WB 431 B: płyta stalowa 563 × 563 mm, z nóżkami 15 mm, 13,8 kg (blacha 6 mm — z masy), nóżki z filcem w narożnikach, trzy gniazda M20 (na środku, 210 mm w bok i jeszcze 200 mm w tył — ze zdjęcia płyty z góry w instrukcji), dwa uchwyty: wycięcia 168 × 48 mm 35 mm od krawędzi z gumową nakładką na mostku. Sztyca według wysokości: do 1,415 m SP 2332 B (820–1400 mm nad płytą, nakrętka M20, zacisk z zawleczką), wyżej TLS P 431 (1430–2400 mm, tuleja stabilizująca przy płycie, zacisk z dźwignią LockPin). Rura wysuwana 35 mm — z karty; rura dolna 40 mm (TLS) i 38 mm (SP) — z proporcji zdjęć producenta (rura 35 mm jako miara), nie z karty.
+- **Pliki wizualizatora** — statyw jest osobną bryłą „Statyw Gravity WB 431 B + TLS P 431” / „… + SP 2332 B” w GLB, widokach, USDZ i MVR (w MVR — SceneObject z geometrią). Capture wczytuje go jako geometrię (MVR nie przenosi materiałów); urządzenie nad statywem zostaje osobnym obiektem z typem z biblioteki Capture.
+- **Bez modelu** — statyw mikrofonowy MS 2322 B i drążek SAT 36 B (dokumenty pobrane, w wizualizacji nieużywane).
+- **Jak to jest liczone** — te same wzory w `visualizationStructures.ts` (`GRAVITY`, `standMeshes`), `VisualizationStructures.swift` (`Gravity`, `stand(top:)`) i `structures.py` (`GRAVITY`, `stand_parts`); w CRM i na Macu statyw należy do zaznaczenia elementu (części `attached`). Test `test_gravity_stand`.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

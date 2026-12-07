@@ -627,6 +627,97 @@ def _rgba(color: str) -> tuple[int, int, int, int]:
     return int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16), 255
 
 
+# --- statywy Gravity (u416) ---------------------------------------------------------------------------------------------------
+
+# Statywy Gravity z dokumentów producenta (Adam Hall: karty, instrukcje, listy części) [m] — jak ``GRAVITY`` w CRM: podstawa WB 431 B
+# (563 × 563 mm, z nóżkami 15 mm, blacha 6 mm z masy 13,8 kg, 3 gniazda M20, dwa uchwyty), sztyce TLS P 431 (1430–2400 mm) i SP 2332 B
+# (820–1400 mm); rura dolna 40 / 38 mm z proporcji zdjęć producenta (rura wysuwana 35 mm z karty jako miara).
+GRAVITY = {
+    "plate": 0.563, "plate_t": 0.006, "feet_h": 0.009, "corner": 0.012, "foot_r": 0.018, "foot_inset": 0.028,
+    "slot_w": 0.168, "slot_d": 0.048, "slot_edge": 0.035,
+    "sockets": ((0.0, 0.0), (-0.21, 0.0), (-0.21, -0.2)), "socket_r": 0.022, "thread_r": 0.01,
+    "tls": {"lower_r": 0.02, "upper_r": 0.0175, "min": 1.43, "max": 2.4, "reserve": 0.1},
+    "sp": {"lower_r": 0.019, "upper_r": 0.0175, "min": 0.82, "max": 1.4, "reserve": 0.06},
+    "plate_color": "#2a2b2f", "tube": "#18191c", "plastic": "#101113", "chrome": "#b9bcc2", "feet": "#0e0e0f",
+}
+GRAVITY_PLATE_TOP = GRAVITY["feet_h"] + GRAVITY["plate_t"]
+GRAVITY_RANGE = (GRAVITY_PLATE_TOP + GRAVITY["sp"]["min"], GRAVITY_PLATE_TOP + GRAVITY["tls"]["max"])
+
+
+def gravity_pole(top: float) -> str:
+    """Sztyca pod wysokość wierzchu: do 1,415 m SP 2332 B, wyżej TLS P 431 (jak ``gravityPole`` w CRM)."""
+    return "sp" if top - GRAVITY_PLATE_TOP <= GRAVITY["sp"]["max"] + 1e-9 else "tls"
+
+
+def stand_top(top: float) -> float:
+    return min(4.0, max(GRAVITY_PLATE_TOP + 0.1, float(top) if math.isfinite(top) else 1.8))
+
+
+def _corner_arc(cx: float, cy: float, r: float, a0: float, a1: float):
+    return [(cx + math.cos(a0 + (a1 - a0) * k / 4) * r, cy + math.sin(a0 + (a1 - a0) * k / 4) * r) for k in range(5)]
+
+
+def stand_parts(top: float):
+    """Statyw Gravity od podłogi do ``top`` (wierzch sztycy) — jak ``standMeshes`` w CRM: podstawa WB 431 B, sztyca według wysokości."""
+    g = GRAVITY
+    T = stand_top(top)
+    parts = _Pieces()
+    plate = parts.of(g["plate_color"], "stand")
+    black = parts.of(g["plastic"], "stand")
+    chrome = parts.of(g["chrome"], "stand")
+    feet = parts.of(g["feet"], "stand")
+    tube = parts.of(g["tube"], "stand")
+    h = g["plate"] / 2
+    r = g["corner"]
+    sw = g["slot_w"] / 2
+    inner = h - g["slot_edge"] - g["slot_d"]
+    outer = h - g["slot_edge"]
+    z0 = g["feet_h"]
+    z1 = GRAVITY_PLATE_TOP
+    for side in (-1, 1):
+        half = [(side * sw, -h),
+                *_corner_arc(side * (h - r), -h + r, r, -math.pi / 2, -math.pi if side < 0 else 0.0),
+                *_corner_arc(side * (h - r), h - r, r, math.pi if side < 0 else 0.0, math.pi / 2),
+                (side * sw, h)]
+        plate.prism_z(half, z0, z1)
+    plate.prism_z([(-sw, -inner), (sw, -inner), (sw, inner), (-sw, inner)], z0, z1)
+    for side in (-1, 1):
+        y0, y1 = side * outer, side * h
+        plate.prism_z([(-sw, min(y0, y1)), (sw, min(y0, y1)), (sw, max(y0, y1)), (-sw, max(y0, y1))], z0, z1)
+        black.box(-sw - 0.006, sw + 0.006, min(y0, y1) - 0.002, max(y0, y1) + 0.002, z1, z1 + 0.004)
+    f = h - g["foot_inset"]
+    for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        feet.frustum((sx * f, sy * f, 0.0), (sx * f, sy * f, z0), g["foot_r"], g["foot_r"], 12, True)
+    for sx, sy in g["sockets"]:
+        chrome.frustum((sx, sy, z1), (sx, sy, z1 + 0.003), g["socket_r"], g["socket_r"], 16, False)
+        chrome.annulus((sx, sy, z1 + 0.003), (0.0, 0.0, 1.0), g["thread_r"], g["socket_r"], 16)
+        black.disk((sx, sy, z1 + 0.0005), (0.0, 0.0, 1.0), g["thread_r"], 16)
+    tls = gravity_pole(T) == "tls"
+    pole = g["tls"] if tls else g["sp"]
+    lower_top = min(z1 + pole["min"] - pole["reserve"], T - 0.03)
+    if tls:
+        black.frustum((0.0, 0.0, z1), (0.0, 0.0, z1 + 0.004), 0.028, 0.028, 20, True)
+        black.frustum((0.0, 0.0, z1 + 0.004), (0.0, 0.0, z1 + 0.06), 0.024, 0.024, 20, True)
+    else:
+        black.frustum((0.0, 0.0, z1), (0.0, 0.0, z1 + 0.015), 0.022, 0.022, 6, True)
+    tube.frustum((0.0, 0.0, z1), (0.0, 0.0, lower_top), pole["lower_r"], pole["lower_r"], 20, False)
+    tube.frustum((0.0, 0.0, lower_top - 0.06), (0.0, 0.0, T - 0.02), pole["upper_r"], pole["upper_r"], 20, False)
+    tube.frustum((0.0, 0.0, T - 0.02), (0.0, 0.0, T), pole["upper_r"], pole["upper_r"] - 0.003, 20, True)
+    collar_r = pole["lower_r"] + 0.008
+    black.frustum((0.0, 0.0, lower_top - 0.07), (0.0, 0.0, lower_top), collar_r, collar_r, 20, True)
+    knob = 0.022 if tls else 0.016
+    black.frustum((collar_r - 0.002, 0.0, lower_top - 0.035), (collar_r + 0.024, 0.0, lower_top - 0.035), knob, knob, 20, True)
+    if tls:
+        black.box(collar_r - 0.004, collar_r + 0.018, -0.012, 0.012, lower_top - 0.115, lower_top - 0.07)
+    else:
+        chrome.frustum((0.0, -collar_r - 0.02, lower_top - 0.1), (0.0, collar_r + 0.02, lower_top - 0.1), 0.003, 0.003, 8, True)
+    return parts.done()
+
+
+def stand_mesh(top: float) -> trimesh.Trimesh:
+    return to_mesh(stand_parts(top))
+
+
 def to_mesh(parts) -> trimesh.Trimesh:
     """Części (kolor, wierzchołki trójkątów, normalne) → jedna siatka z kolorami ścian (GLB, USDZ, widoki — kolor części)."""
     vertices = np.concatenate([pos for _, pos, _ in parts])

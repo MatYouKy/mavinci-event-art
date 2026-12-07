@@ -62,6 +62,7 @@ import { DmxCard, FixtureDmxFields } from './VisualizationDmx';
 import FixtureLightFields from './VisualizationLightFields';
 import { checkSceneLighting, sceneLighting, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 import { dmxRows, freePatch, type DmxRow } from '@/lib/CRM/visualizations/visualizationDmx';
+import { GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, gravityPole } from '@/lib/CRM/visualizations/visualizationStructures';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
@@ -1876,6 +1877,23 @@ function RoomDimension({ text, value, min, max, disabled, onCommit, unit = 'm' }
 const withoutParam = (params: Record<string, SceneParamValue>, key: string): Record<string, SceneParamValue> =>
   Object.fromEntries(Object.entries(params).filter(([k]) => k !== key));
 
+/** Zmiana ustawienia na statyw Gravity (u416): wysokość spoza zakresu statywu — 1,8 m (TLS P 431). */
+function standPatch(item: SceneItem, params: SceneItem['params'], stand: boolean): Partial<SceneItem> {
+  if (!stand || (item.z >= GRAVITY_RANGE.min && item.z <= GRAVITY_RANGE.max)) return { params };
+  return { params, z: 1.8 };
+}
+
+/** Opis statywu pod elementem: sztyca według wysokości i zakres. */
+function standText(z: number) {
+  const pole = gravityPole(z) === 'tls' ? 'sztyca TLS P 431 (1,45–2,42 m)' : 'sztyca SP 2332 B (0,84–1,42 m)';
+  // Luka między SP 2332 B (do 1,415 m) a TLS P 431 (od 1,445 m) — tej wysokości nie ustawi żadna sztyca.
+  const spTop = GRAVITY_PLATE_TOP + GRAVITY.sp.max;
+  const tlsLow = GRAVITY_PLATE_TOP + GRAVITY.tls.min;
+  const out = z < GRAVITY_RANGE.min - 1e-6 || z > GRAVITY_RANGE.max + 1e-6 || (z > spTop + 1e-6 && z < tlsLow - 1e-6);
+  return `Statyw Gravity: podstawa WB 431 B 56 × 56 cm, ${pole}; wysokość statywu = wysokość Z elementu.${
+    out ? ' Uwaga: tej wysokości nie ustawi statyw Gravity (SP 2332 B: 0,84–1,42 m, TLS P 431: 1,45–2,42 m).' : ''}`;
+}
+
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables, surface, dmx, lightFields,
@@ -2067,11 +2085,13 @@ function ItemPanel({
       {item.kind === 'fixture' && (
         <label className="block">
           <span className={label}>Mocowanie</span>
-          <select className={inputClass} disabled={!canEdit} value={String(item.params.mount || 'standing')} onChange={(e) => setParam('mount', e.target.value)}>
+          <select className={inputClass} disabled={!canEdit} value={String(item.params.mount || 'standing')}
+            onChange={(e) => onChange(standPatch(item, { ...item.params, mount: e.target.value }, e.target.value === 'stand'))}>
             {FIXTURE_MOUNTS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </label>
       )}
+      {item.kind === 'fixture' && item.params.mount === 'stand' && <p className="text-xs text-[#e5e4e2]/60">{standText(item.z)}</p>}
       {item.kind === 'fixture' && lightFields}
       {item.kind === 'fixture' && dmx && (
         <FixtureDmxFields item={item} rows={dmx.rows} canEdit={canEdit} free={dmx.free}
@@ -2149,11 +2169,13 @@ function ItemPanel({
       {item.kind === 'speaker' && (
         <label className="block">
           <span className={label}>Ustawienie</span>
-          <select className={inputClass} disabled={!canEdit} value={String(item.params.stack || 'ground')} onChange={(e) => setParam('stack', e.target.value)}>
+          <select className={inputClass} disabled={!canEdit} value={String(item.params.stack || 'ground')}
+            onChange={(e) => onChange(standPatch(item, { ...item.params, stack: e.target.value }, e.target.value === 'stand'))}>
             {SPEAKER_STACKS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </label>
       )}
+      {item.kind === 'speaker' && item.params.stack === 'stand' && <p className="text-xs text-[#e5e4e2]/60">{standText(item.z)}</p>}
       {item.kind === 'speaker' && (
         <MeyerRigPanel item={item} catalog={entry?.catalog ?? null} canEdit={canEdit}
           onParams={(patch) => onChange({ params: { ...item.params, ...patch } })} />

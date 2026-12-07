@@ -422,6 +422,107 @@ enum SceneStructures {
         }
     }
 
+    // MARK: Statywy Gravity (u416)
+
+    /// Statywy Gravity z dokumentów producenta (Adam Hall: karty, instrukcje, listy części) [m] — jak `GRAVITY` w CRM: podstawa
+    /// WB 431 B (563 × 563 mm, z nóżkami 15 mm, blacha 6 mm z masy 13,8 kg, 3 gniazda M20, dwa uchwyty), sztyce TLS P 431
+    /// (1430–2400 mm) i SP 2332 B (820–1400 mm); rura dolna 40 / 38 mm z proporcji zdjęć producenta (rura wysuwana 35 mm z karty).
+    enum Gravity {
+        static let plate = 0.563, plateT = 0.006, feetH = 0.009, corner = 0.012, footR = 0.018, footInset = 0.028
+        static let slotW = 0.168, slotD = 0.048, slotEdge = 0.035
+        static let sockets: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(-0.21, 0), SIMD2(-0.21, -0.2)]
+        static let socketR = 0.022, threadR = 0.01
+        struct Pole { let lowerR: Double, upperR: Double, min: Double, max: Double, reserve: Double }
+        static let tls = Pole(lowerR: 0.02, upperR: 0.0175, min: 1.43, max: 2.4, reserve: 0.1)
+        static let sp = Pole(lowerR: 0.019, upperR: 0.0175, min: 0.82, max: 1.4, reserve: 0.06)
+        static let plateColor = "#2a2b2f", tube = "#18191c", plastic = "#101113", chrome = "#b9bcc2", feet = "#0e0e0f"
+        /// Wierzch płyty podstawy nad podłogą.
+        static let plateTop = feetH + plateT
+        /// Zakres wysokości statywu (wierzch sztycy nad podłogą): SP 2332 B od dołu, TLS P 431 od góry.
+        static let range = (plateTop + sp.min)...(plateTop + tls.max)
+        /// Sztyca pod wysokość wierzchu: do 1,415 m SP 2332 B, wyżej TLS P 431 (jak `gravityPole` w CRM).
+        static func isTLS(_ top: Double) -> Bool { top - plateTop > sp.max + 1e-9 }
+        static func top(_ top: Double) -> Double { Swift.min(4, Swift.max(plateTop + 0.1, top.isFinite ? top : 1.8)) }
+    }
+
+    /// Łuk narożnika płyty (środek, kąty od–do [rad], 4 odcinki — 5 punktów).
+    private static func cornerArc(_ cx: Double, _ cy: Double, _ r: Double, _ a0: Double, _ a1: Double) -> [SIMD2<Double>] {
+        (0...4).map { k -> SIMD2<Double> in
+            let a = a0 + (a1 - a0) * Double(k) / 4
+            return SIMD2(cx + cos(a) * r, cy + sin(a) * r)
+        }
+    }
+
+    /// Statyw Gravity od podłogi do `top` (wierzch sztycy) w układzie elementu — jak `standMeshes` w CRM: podstawa WB 431 B, sztyca
+    /// według wysokości; gniazda M20 po stronie −x, uchwyty na krawędziach ±y.
+    static func stand(top: Double) -> [StructureMesh] {
+        typealias G = Gravity
+        let T = G.top(top)
+        let id = "stand:\(mm(T))"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            let plate = parts.of(G.plateColor, "stand"), black = parts.of(G.plastic, "stand"), chrome = parts.of(G.chrome, "stand")
+            let feet = parts.of(G.feet, "stand"), tube = parts.of(G.tube, "stand")
+            let h = G.plate / 2, r = G.corner, sw = G.slotW / 2
+            let inner = h - G.slotEdge - G.slotD, outer = h - G.slotEdge
+            let z0 = G.feetH, z1 = G.plateTop
+            // Płyta: boki z zaokrąglonymi narożnikami, środek między uchwytami i mostki nad wycięciami.
+            for side in [-1.0, 1.0] {
+                var half: [SIMD2<Double>] = [SIMD2(side * sw, -h)]
+                half += cornerArc(side * (h - r), -h + r, r, -Double.pi / 2, side < 0 ? -Double.pi : 0)
+                half += cornerArc(side * (h - r), h - r, r, side < 0 ? Double.pi : 0, Double.pi / 2)
+                half.append(SIMD2(side * sw, h))
+                plate.prismZ(half, z0, z1)
+            }
+            plate.prismZ([SIMD2(-sw, -inner), SIMD2(sw, -inner), SIMD2(sw, inner), SIMD2(-sw, inner)], z0, z1)
+            for side in [-1.0, 1.0] {
+                let y0 = side * outer, y1 = side * h
+                let lo = Swift.min(y0, y1), hi = Swift.max(y0, y1)
+                plate.prismZ([SIMD2(-sw, lo), SIMD2(sw, lo), SIMD2(sw, hi), SIMD2(-sw, hi)], z0, z1)
+                // Gumowa nakładka uchwytu na mostku.
+                black.box(-sw - 0.006, sw + 0.006, lo - 0.002, hi + 0.002, z1, z1 + 0.004)
+            }
+            // Nóżki z filcem w narożnikach.
+            let f = h - G.footInset
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                feet.frustum(SIMD3(sx * f, sy * f, 0), SIMD3(sx * f, sy * f, z0), G.footR, G.footR, 12, caps: true)
+            }
+            // Gniazda M20 (chromowane tuleje z otworem).
+            for socket in G.sockets {
+                chrome.frustum(SIMD3(socket.x, socket.y, z1), SIMD3(socket.x, socket.y, z1 + 0.003), G.socketR, G.socketR, 16, caps: false)
+                chrome.annulus(SIMD3(socket.x, socket.y, z1 + 0.003), SIMD3(0, 0, 1), G.threadR, G.socketR, 16)
+                black.disk(SIMD3(socket.x, socket.y, z1 + 0.0005), SIMD3(0, 0, 1), G.threadR, 16)
+            }
+            // Sztyca w środkowym gnieździe.
+            let tls = G.isTLS(T)
+            let pole = tls ? G.tls : G.sp
+            let lowerTop = Swift.min(z1 + pole.min - pole.reserve, T - 0.03)
+            if tls {
+                // Tuleja stabilizująca z kołnierzem.
+                black.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, z1 + 0.004), 0.028, 0.028, 20, caps: true)
+                black.frustum(SIMD3(0, 0, z1 + 0.004), SIMD3(0, 0, z1 + 0.06), 0.024, 0.024, 20, caps: true)
+            } else {
+                // Nakrętka gwintu M20 na płycie.
+                black.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, z1 + 0.015), 0.022, 0.022, 6, caps: true)
+            }
+            tube.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, lowerTop), pole.lowerR, pole.lowerR, 20, caps: false)
+            // Rura wysuwana 35 mm z zaślepką (gwint M10 / gniazdo głośnika).
+            tube.frustum(SIMD3(0, 0, lowerTop - 0.06), SIMD3(0, 0, T - 0.02), pole.upperR, pole.upperR, 20, caps: false)
+            tube.frustum(SIMD3(0, 0, T - 0.02), SIMD3(0, 0, T), pole.upperR, pole.upperR - 0.003, 20, caps: true)
+            // Zacisk z pokrętłem; TLS — dźwignia LockPin pod pokrętłem, SP — zawleczka.
+            let collarR = pole.lowerR + 0.008
+            black.frustum(SIMD3(0, 0, lowerTop - 0.07), SIMD3(0, 0, lowerTop), collarR, collarR, 20, caps: true)
+            let knob = tls ? 0.022 : 0.016
+            black.frustum(SIMD3(collarR - 0.002, 0, lowerTop - 0.035), SIMD3(collarR + 0.024, 0, lowerTop - 0.035), knob, knob, 20, caps: true)
+            if tls {
+                black.box(collarR - 0.004, collarR + 0.018, -0.012, 0.012, lowerTop - 0.115, lowerTop - 0.07)
+            } else {
+                chrome.frustum(SIMD3(0, -collarR - 0.02, lowerTop - 0.1), SIMD3(0, collarR + 0.02, lowerTop - 0.1), 0.003, 0.003, 8, caps: true)
+            }
+            return parts.done()
+        }
+    }
+
     // MARK: Oświetlenie
 
     /// Urządzenie z wymiarów karty: stojące — podstawa na z = 0; wiszące — punkt montażu w z = 0, korpus pod nim; `aim` (u413) —

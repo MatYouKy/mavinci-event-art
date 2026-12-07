@@ -3260,3 +3260,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **Mac** — `Locations/PlanEditorCanvas.swift`: kolory sal (`PlanColors.parts`) liczone osobną funkcją `rgb` zamiast jednego wyrażenia z `map` — kompilator Swift przerywał `yarn build:mac` („unable to type-check this expression in reasonable time”). Kolory bez zmian (jak w CRM).
 - **CRM, telefon, wizualizator, migracja** — bez zmian.
+
+## Statywy Gravity (u416)
+
+- **CRM** — `src/lib/CRM/visualizations/visualizationStructures.ts` (`GRAVITY`, `GRAVITY_RANGE`, `gravityPole`, `standMeshes` — podstawa WB 431 B i sztyca TLS P 431 / SP 2332 B), `visualizationSolids.ts` (statyw pod urządzeniem „Na statywie Gravity” i pod głośnikiem „Na statywie”; zamiast walca), `visualizationScene.ts` (mocowanie `stand`, dla wizualizatora `mount: standing` + `stand: true`), `VisualizationEditor.tsx` (opcje, wysokość 1,8 m przy wysokości spoza zakresu, opis i ostrzeżenie).
+- **Mac** — `Visualizations/VisualizationStructures.swift` (`Gravity`, `stand(top:)`), `VisualizationModels.swift` (statyw w scenie, części `attached`), `VisualizationEditorView.swift` (opcja „Na statywie Gravity”, wysokość, opis).
+- **Wizualizator** — `structures.py` (`GRAVITY`, `stand_parts`, `stand_mesh`), `geometry.py` (bryła „Statyw Gravity …”, SceneObject w MVR), test `test_gravity_stand`, README.
+- **Telefon, migracja** — bez zmian (telefon nie ma edytora wizualizacji).

@@ -596,6 +596,15 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
                         item=item, layer=item.layer, catalog=item.catalog if catalog is _SAME else catalog,
                         fixture=fixture, outline=outline))
 
+    def stand_part():
+        # Statyw Gravity pod urządzeniem albo skrzynią (u416, structures.py): od podłogi do spodu elementu, zawsze pionowo.
+        top = structures.stand_top(item.z)
+        pole = "TLS P 431" if structures.gravity_pole(top) == "tls" else "SP 2332 B"
+        key = geo.register(_key("stand", top), lambda: structures.stand_mesh(top))
+        out.append(Part(name=f"Statyw Gravity WB 431 B + {pole}", matrix=item_matrix(item.x, item.y, 0.0, item.rz), geom_key=key,
+                        mvr_class="SceneObject", color=COLORS["prop"], item=item, layer=item.layer, catalog=None, fixture=None,
+                        outline="box"))
+
     if item.kind == "stage":
         deck = p.get("deck", {"w": 1.0, "d": 2.0, "t": 0.09})
         dw, dd, dt = _num(deck["w"], "deck.w"), _num(deck["d"], "deck.d"), _num(deck["t"], "deck.t")
@@ -709,6 +718,8 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")
         local = np.eye(4) if mount == "hanging" else ROT_X_180
         part(entry.label(), local, key, mvr="Fixture", color=COLORS["fixture"], fixture={"mount": mount, "type": ftype})
+        if p.get("stand") and mount == "standing":
+            stand_part()
         return out
 
     if item.kind == "speaker":
@@ -717,6 +728,8 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         stack = p.get("stack", "ground")
         if stack not in ("ground", "stand", "flown"):
             raise ValueError(f"{item.name}: stack musi być 'ground', 'stand' albo 'flown'.")
+        if stack == "stand" and item.z > 0.1:
+            stand_part()
         uploaded = _model_key(geo, entry)
         rig = meyer.rig(item, entry)
         if rig:

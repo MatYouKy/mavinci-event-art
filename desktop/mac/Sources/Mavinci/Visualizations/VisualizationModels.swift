@@ -2122,7 +2122,6 @@ struct SceneSolid: Equatable {
 extension SceneGeometry {
     static let tableHeight = 0.76
     private static let cloth = NSColor(red: 0.957, green: 0.945, blue: 0.918, alpha: 1)
-    private static let metal = NSColor(red: 0.42, green: 0.46, blue: 0.49, alpha: 1)
     private static let dish = NSColor(red: 0.72, green: 0.75, blue: 0.78, alpha: 1)
     /// Strefa stojąca (powierzchnia predykcji 1,7 m).
     static let standing = NSColor(red: 0.94, green: 0.55, blue: 0.0, alpha: 1)
@@ -2141,15 +2140,17 @@ extension SceneGeometry {
                                   color: fill ?? color, opacity: opacity))
         }
         /// Siatki konstrukcji albo urządzenia (`SceneStructures`) w punkcie lx, ly układu elementu, z = lz: każda część z ramką
-        /// zaznaczania z zakresu swojej siatki; pierwsza część główna, reszta — `detail`.
-        func parts(_ list: [StructureMesh], _ lx: Double, _ ly: Double, _ lz: Double) {
+        /// zaznaczania z zakresu swojej siatki; pierwsza część główna, reszta — `detail` (`attached` — wszystkie, np. statyw pod
+        /// urządzeniem).
+        func parts(_ list: [StructureMesh], _ lx: Double, _ ly: Double, _ lz: Double, attached: Bool = false) {
             let origin = SIMD3(item.x + lx * c - ly * s, item.y + lx * s + ly * c, lz)
             for (index, part) in list.enumerated() {
                 let mx = (part.min.x + part.max.x) / 2, my = (part.min.y + part.max.y) / 2
                 out.append(SceneSolid(shape: .box, x: origin.x + mx * c - my * s, y: origin.y + mx * s + my * c,
                                       z: lz + (part.min.z + part.max.z) / 2, forward: part.max.x - part.min.x,
                                       lateral: part.max.y - part.min.y, height: part.max.z - part.min.z, yaw: item.rotation, pitch: 0,
-                                      color: part.mesh.color, opacity: 1, meshKey: part.mesh.key, origin: origin, detail: index > 0))
+                                      color: part.mesh.color, opacity: 1, meshKey: part.mesh.key, origin: origin,
+                                      detail: attached || index > 0))
             }
         }
         /// Siatki nakrycia stołu (`SceneTableware`: krzesło albo nakrycie miejsca) w punkcie lx, ly, lz układu elementu, obrócone
@@ -2247,10 +2248,13 @@ extension SceneGeometry {
             let mount = item.params["mount"]?.string == "hanging" ? "hanging" : "standing"
             parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
                                           w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item), spec: FixtureSpec.of(entry)), 0, 0, item.z)
+            // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia.
+            if item.params["mount"]?.string == "stand" { parts(SceneStructures.stand(top: item.z), 0, 0, 0, attached: true) }
         case .speaker:
             let count = max(1, Int(item.number("count", 1).rounded()))
             let stack = item.params["stack"]?.string ?? "ground"
-            if stack == "stand" && item.z > 0.1 { add(.cylinder, 0, 0, item.z / 2, 0.05, 0.05, item.z, metal) }
+            // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
+            if stack == "stand" && item.z > 0.1 { parts(SceneStructures.stand(top: item.z), 0, 0, 0, attached: true) }
             if let rig = SceneMeyer.rig(item, entry) {
                 out += meyerSolids(item, rig)
                 break

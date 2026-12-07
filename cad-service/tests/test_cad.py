@@ -1234,6 +1234,36 @@ def test_retro_and_bar_fixtures():
         expand_scene(scene)
 
 
+def test_gravity_stand():
+    """Statyw Gravity (u416, jak ``standMeshes`` w CRM): podstawa WB 431 B 563 × 563 mm, sztyca według wysokości, statyw pod
+    urządzeniem na statywie i pod skrzynią ustawioną na statywie — osobna bryła (SceneObject) od podłogi, pionowo."""
+    from mavinci_cad import structures
+
+    assert structures.gravity_pole(1.2) == "sp" and structures.gravity_pole(1.8) == "tls"
+    for top in (1.2, 1.8, 2.415):
+        pts = np.concatenate([p for _, p, _ in structures.stand_parts(top)])
+        assert pts[:, 2].min() == pytest.approx(0.0) and pts[:, 2].max() == pytest.approx(top)
+        assert abs(pts[:, 0]).max() == pytest.approx(0.2815, abs=1e-9) and abs(pts[:, 1]).max() == pytest.approx(0.2815 + 0.002, abs=1e-9)
+    tls = structures.stand_parts(1.8)
+    sp = structures.stand_parts(1.2)
+    assert {c for c, _, _ in tls} == {structures.GRAVITY[k] for k in ("plate_color", "plastic", "chrome", "feet", "tube")}
+    assert sum(len(p) for _, p, _ in tls) > sum(len(p) for _, p, _ in sp)  # tuleja i LockPin
+    for _, pos, nrm in tls + sp:
+        assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+    scene = Scene(name="statyw", catalog={
+        "p1": CatalogEntry(key="p1", name="Portman P1 EVO", size_m={"w": 0.99, "d": 0.17, "h": 0.85}),
+        "k10": CatalogEntry(key="k10", name="QSC K10.2", size_m={"w": 0.32, "d": 0.3, "h": 0.519}),
+    })
+    scene.add(Item("fixture", "A", catalog="p1", x=2, y=1, z=1.8, rz=30, params={"type": "retro", "mount": "standing", "stand": True}))
+    scene.add(Item("fixture", "B", catalog="p1", x=4, y=1, z=1.8, params={"type": "retro", "mount": "standing"}))
+    scene.add(Item("speaker", "C", catalog="k10", x=6, y=1, z=1.2, params={"stack": "stand"}))
+    parts, _ = expand_scene(scene)
+    stands = [p for p in parts if p.name.startswith("Statyw Gravity")]
+    assert [p.name for p in stands] == ["Statyw Gravity WB 431 B + TLS P 431", "Statyw Gravity WB 431 B + SP 2332 B"]
+    assert all(p.mvr_class == "SceneObject" and p.catalog is None for p in stands)
+    assert np.allclose(stands[0].matrix[:3, 3], (2, 1, 0)) and np.allclose(stands[1].matrix[:3, 3], (6, 1, 0))
+
+
 def test_library_speaker_models():
     """Gotowe modele głośników z plików CAD producentów (data/meyer/ULTRA-X40.glb, data/rcf/ART-932-A.glb — te same pliki co
     public/models w CRM): wymiary skrzyń, dopasowanie do karty (bez zastępczego ULTRA-X40 w MAPP), model w scenie na podłodze."""

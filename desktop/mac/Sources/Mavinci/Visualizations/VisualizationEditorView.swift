@@ -775,6 +775,26 @@ struct VisualizationItemPanel: View {
 
     private var entry: SceneCatalogItem? { item.equipmentId.flatMap { store.catalog[$0] } }
 
+    /// Zmiana mocowania / ustawienia (u416): na statyw Gravity — wysokość spoza zakresu statywu zmieniona na 1,8 m (TLS P 431).
+    static func setStand(_ item: inout SceneItem, key: String, value: String, stand: Bool) {
+        item.params[key] = .text(value)
+        if stand && !SceneStructures.Gravity.range.contains(item.z) { item.z = 1.8 }
+    }
+
+    /// Opis statywu pod elementem: sztyca według wysokości i zakres (jak `standText` w CRM).
+    static func standText(_ z: Double) -> String {
+        let pole = SceneStructures.Gravity.isTLS(z) ? "sztyca TLS P 431 (1,45–2,42 m)" : "sztyca SP 2332 B (0,84–1,42 m)"
+        typealias G = SceneStructures.Gravity
+        // Luka między SP 2332 B (do 1,415 m) a TLS P 431 (od 1,445 m) — tej wysokości nie ustawi żadna sztyca.
+        let spTop: Double = G.plateTop + G.sp.max
+        let tlsLow: Double = G.plateTop + G.tls.min
+        let outside: Bool = z < G.range.lowerBound - 1e-6 || z > G.range.upperBound + 1e-6
+        let gap: Bool = z > spTop + 1e-6 && z < tlsLow - 1e-6
+        let text = "Statyw Gravity: podstawa WB 431 B 56 × 56 cm, \(pole); wysokość statywu = wysokość Z elementu."
+        guard outside || gap else { return text }
+        return text + " Uwaga: tej wysokości nie ustawi statyw Gravity (SP 2332 B: 0,84–1,42 m, TLS P 431: 1,45–2,42 m).
+    }
+
     private func value(_ get: @escaping (SceneItem) -> Double, _ set: @escaping (inout SceneItem, Double) -> Void) -> Binding<Double> {
         Binding(get: { get(item) }, set: { v in store.update(item.id) { set(&$0, v) } })
     }
@@ -843,18 +863,28 @@ struct VisualizationItemPanel: View {
                     danceFloorTools
                 }
                 if item.kind == .fixture {
-                    Picker("Mocowanie", selection: Binding(get: { item.params["mount"]?.string ?? "standing" }, set: { v in store.update(item.id) { $0.params["mount"] = .text(v) } })) {
-                        Text("Wisząca").tag("hanging"); Text("Stojąca").tag("standing")
+                    Picker("Mocowanie", selection: Binding(get: { item.params["mount"]?.string ?? "standing" }, set: { v in
+                        store.update(item.id) { Self.setStand(&$0, key: "mount", value: v, stand: v == "stand") }
+                    })) {
+                        Text("Wisząca").tag("hanging"); Text("Stojąca").tag("standing"); Text("Na statywie Gravity").tag("stand")
                     }
                     .disabled(!store.canEdit)
+                    if item.params["mount"]?.string == "stand" {
+                        Text(Self.standText(item.z)).font(.caption).foregroundStyle(.secondary)
+                    }
                     FixtureLightFields(store: store, ids: [item.id])
                     FixtureDmxFields(store: store, item: item)
                 }
                 if item.kind == .speaker {
-                    Picker("Ustawienie", selection: Binding(get: { item.params["stack"]?.string ?? "ground" }, set: { v in store.update(item.id) { $0.params["stack"] = .text(v) } })) {
+                    Picker("Ustawienie", selection: Binding(get: { item.params["stack"]?.string ?? "ground" }, set: { v in
+                        store.update(item.id) { Self.setStand(&$0, key: "stack", value: v, stand: v == "stand") }
+                    })) {
                         Text("Na podłodze (stos)").tag("ground"); Text("Na statywie").tag("stand"); Text("Podwieszony").tag("flown")
                     }
                     .disabled(!store.canEdit)
+                    if item.params["stack"]?.string == "stand" {
+                        Text(Self.standText(item.z)).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 if item.kind == .speaker, let rig = SceneMeyer.rig(item, entry?.catalog) {
                     meyerRigTools(rig)

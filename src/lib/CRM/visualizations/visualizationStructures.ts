@@ -470,6 +470,132 @@ export function liftMeshes(height: number): MeyerMesh[] {
   });
 }
 
+// MARK: Statywy Gravity (u416)
+
+/**
+ * Statywy Gravity z dokumentów producenta (Adam Hall: karty, instrukcje i listy części — `Pobrane/Mavinci-pliki-producentow/Gravity`)
+ * [m]. Podstawa WB 431 B: płyta stalowa 563 × 563 mm, z nóżkami 15 mm, 13,8 kg — blacha 6 mm (z masy), nóżki z filcem 9 mm; trzy
+ * gniazda M20: na środku, 210 mm w bok i drugie jeszcze 200 mm w tył (zdjęcie płyty z góry w instrukcji); dwa uchwyty — wycięcia
+ * 168 × 48 mm 35 mm od krawędzi, mostek pod gumową nakładką. Sztyce: TLS P 431 (1430–2400 mm, LockPin, tuleja stabilizująca przy
+ * płycie) i SP 2332 B (M20 → 35 mm, 820–1400 mm, zacisk z zawleczką); rura wysuwana 35 mm z karty, rura dolna 40 i 38 mm — z proporcji
+ * zdjęć producenta (rura 35 mm jako miara).
+ */
+export const GRAVITY = {
+  plate: 0.563,
+  plateT: 0.006,
+  feetH: 0.009,
+  corner: 0.012,
+  footR: 0.018,
+  footInset: 0.028,
+  slotW: 0.168,
+  slotD: 0.048,
+  slotEdge: 0.035,
+  sockets: [[0, 0], [-0.21, 0], [-0.21, -0.2]] as [number, number][],
+  socketR: 0.022,
+  threadR: 0.01,
+  tls: { lowerR: 0.02, upperR: 0.0175, min: 1.43, max: 2.4, reserve: 0.1 },
+  sp: { lowerR: 0.019, upperR: 0.0175, min: 0.82, max: 1.4, reserve: 0.06 },
+  plateColor: '#2a2b2f',
+  tube: '#18191c',
+  plastic: '#101113',
+  chrome: '#b9bcc2',
+  feet: '#0e0e0f',
+} as const;
+
+export type GravityPole = 'tls' | 'sp';
+/** Wierzch płyty podstawy nad podłogą. */
+export const GRAVITY_PLATE_TOP = GRAVITY.feetH + GRAVITY.plateT;
+/** Zakres wysokości statywu (wierzch sztycy nad podłogą): SP 2332 B od dołu, TLS P 431 od góry. */
+export const GRAVITY_RANGE = { min: GRAVITY_PLATE_TOP + GRAVITY.sp.min, max: GRAVITY_PLATE_TOP + GRAVITY.tls.max };
+/** Sztyca pod wysokość wierzchu: do 1,415 m SP 2332 B (głośnik na subwooferze albo niżej), wyżej TLS P 431. */
+export const gravityPole = (top: number): GravityPole => (top - GRAVITY_PLATE_TOP <= GRAVITY.sp.max + 1e-9 ? 'sp' : 'tls');
+/** Wysokość wierzchu sztycy po ograniczeniu do bryły (od płyty + 10 cm do 4 m). */
+export const standTop = (top: number) => Math.min(4, Math.max(GRAVITY_PLATE_TOP + 0.1, Number.isFinite(top) ? top : 1.8));
+
+/** Łuk narożnika płyty (środek, kąty od–do [rad], 4 odcinki — 5 punktów). */
+function cornerArc(cx: number, cy: number, r: number, a0: number, a1: number): [number, number][] {
+  return Array.from({ length: 5 }, (_, k) => {
+    const a = a0 + ((a1 - a0) * k) / 4;
+    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+  });
+}
+
+/**
+ * Statyw Gravity od podłogi do `top` (wierzch sztycy) w układzie elementu: podstawa WB 431 B, sztyca według wysokości
+ * (`gravityPole`); gniazda M20 po stronie −x, uchwyty na krawędziach ±y. To samo w `VisualizationStructures.swift`
+ * i `structures.py` (`stand_mesh`).
+ */
+export function standMeshes(top: number): MeyerMesh[] {
+  const T = standTop(top);
+  return cached(`stand:${mm(T)}`, () => {
+    const g = GRAVITY;
+    const parts = new Pieces(`prop:stand:${mm(T)}`);
+    const plate = parts.of(g.plateColor, 'stand');
+    const black = parts.of(g.plastic, 'stand');
+    const chrome = parts.of(g.chrome, 'stand');
+    const feet = parts.of(g.feet, 'stand');
+    const tube = parts.of(g.tube, 'stand');
+    const h = g.plate / 2;
+    const r = g.corner;
+    const sw = g.slotW / 2;
+    const inner = h - g.slotEdge - g.slotD;
+    const outer = h - g.slotEdge;
+    const z0 = g.feetH;
+    const z1 = GRAVITY_PLATE_TOP;
+    // Płyta: boki z zaokrąglonymi narożnikami, środek między uchwytami i mostki nad wycięciami.
+    for (const side of [-1, 1]) {
+      const half: [number, number][] = [
+        [side * sw, -h],
+        ...cornerArc(side * (h - r), -h + r, r, -Math.PI / 2, side < 0 ? -Math.PI : 0),
+        ...cornerArc(side * (h - r), h - r, r, side < 0 ? Math.PI : 0, Math.PI / 2),
+        [side * sw, h],
+      ];
+      plate.prismZ(half, z0, z1);
+    }
+    plate.prismZ([[-sw, -inner], [sw, -inner], [sw, inner], [-sw, inner]], z0, z1);
+    for (const side of [-1, 1]) {
+      const y0 = side * outer;
+      const y1 = side * h;
+      plate.prismZ([[-sw, Math.min(y0, y1)], [sw, Math.min(y0, y1)], [sw, Math.max(y0, y1)], [-sw, Math.max(y0, y1)]], z0, z1);
+      // Gumowa nakładka uchwytu na mostku.
+      black.box(-sw - 0.006, sw + 0.006, Math.min(y0, y1) - 0.002, Math.max(y0, y1) + 0.002, z1, z1 + 0.004);
+    }
+    // Nóżki z filcem w narożnikach.
+    const f = h - g.footInset;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) feet.frustum([sx * f, sy * f, 0], [sx * f, sy * f, z0], g.footR, g.footR, 12, true);
+    // Gniazda M20 (chromowane tuleje z otworem).
+    for (const [sx, sy] of g.sockets) {
+      chrome.frustum([sx, sy, z1], [sx, sy, z1 + 0.003], g.socketR, g.socketR, 16, false);
+      chrome.annulus([sx, sy, z1 + 0.003], [0, 0, 1], g.threadR, g.socketR, 16);
+      black.disk([sx, sy, z1 + 0.0005], [0, 0, 1], g.threadR, 16);
+    }
+    // Sztyca w środkowym gnieździe.
+    const tls = gravityPole(T) === 'tls';
+    const pole = tls ? g.tls : g.sp;
+    const lowerTop = Math.min(z1 + pole.min - pole.reserve, T - 0.03);
+    if (tls) {
+      // Tuleja stabilizująca z kołnierzem.
+      black.frustum([0, 0, z1], [0, 0, z1 + 0.004], 0.028, 0.028, 20, true);
+      black.frustum([0, 0, z1 + 0.004], [0, 0, z1 + 0.06], 0.024, 0.024, 20, true);
+    } else {
+      // Nakrętka gwintu M20 na płycie.
+      black.frustum([0, 0, z1], [0, 0, z1 + 0.015], 0.022, 0.022, 6, true);
+    }
+    tube.frustum([0, 0, z1], [0, 0, lowerTop], pole.lowerR, pole.lowerR, 20, false);
+    // Rura wysuwana 35 mm z zaślepką (gwint M10 / gniazdo głośnika).
+    tube.frustum([0, 0, lowerTop - 0.06], [0, 0, T - 0.02], pole.upperR, pole.upperR, 20, false);
+    tube.frustum([0, 0, T - 0.02], [0, 0, T], pole.upperR, pole.upperR - 0.003, 20, true);
+    // Zacisk z pokrętłem; TLS — dźwignia LockPin pod pokrętłem, SP — zawleczka.
+    const collarR = pole.lowerR + 0.008;
+    black.frustum([0, 0, lowerTop - 0.07], [0, 0, lowerTop], collarR, collarR, 20, true);
+    const knob = tls ? 0.022 : 0.016;
+    black.frustum([collarR - 0.002, 0, lowerTop - 0.035], [collarR + 0.024, 0, lowerTop - 0.035], knob, knob, 20, true);
+    if (tls) black.box(collarR - 0.004, collarR + 0.018, -0.012, 0.012, lowerTop - 0.115, lowerTop - 0.07);
+    else chrome.frustum([0, -collarR - 0.02, lowerTop - 0.1], [0, collarR + 0.02, lowerTop - 0.1], 0.003, 0.003, 8, true);
+    return parts.done();
+  });
+}
+
 // MARK: Oświetlenie
 
 /**
