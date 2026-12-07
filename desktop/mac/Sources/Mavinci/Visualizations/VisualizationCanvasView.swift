@@ -372,6 +372,8 @@ final class VisualizationSCNView: SCNView {
         let floor: SceneFloor?
         /// Podłoga ze zdjęcia (u407): czy obraz próbki jest już wczytany.
         let floorReady: Bool
+        /// Strefy podłogi ze zdjęcia (u411): czy obrazy próbek są już wczytane.
+        let zonesReady: [Bool]
     }
 
     private let store: VisualizationsStore
@@ -480,7 +482,8 @@ final class VisualizationSCNView: SCNView {
         let room = plan == nil ? store.room : nil
         let key = VenueKey(lines: store.lines, parts: plan?.parts ?? [], chosen: chosen, room: room,
                            ceiling: SceneGeometry.ceiling(plan, chosen: chosen, room: room), shapes: store.shapes, floor: store.floorSetting,
-                           floorReady: store.floorSetting?.sample.map { store.graphicImages[$0.image] != nil } ?? false)
+                           floorReady: store.floorSetting?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
+                           zonesReady: store.shapes.filter { $0.op == .floor }.map { $0.floor?.sample.map { store.graphicImages[$0.image] != nil } ?? true })
         if key != venueKey {
             venueKey = key
             buildVenue(key)
@@ -1066,8 +1069,12 @@ final class VisualizationSCNView: SCNView {
         node.eulerAngles = SCNVector3(x: -.pi / 2, y: 0, z: 0)
         node.position = SCNVector3(x: 0, y: -0.005, z: 0)
         node.categoryBitMask = Self.venueMask
+        node.renderingOrder = Self.floorOrder
         return node
     }
+
+    /// Kolejność rysowania podłóg: przed wszystkim innym (strefy podłogi zaraz po nich, bez zapisu głębi — u411).
+    private static let floorOrder = -100
 
     private func buildVenue(_ key: VenueKey) {
         venueRoot.childNodes.filter { $0 !== wallsRoot }.forEach { $0.removeFromParentNode() }
@@ -1114,6 +1121,22 @@ final class VisualizationSCNView: SCNView {
         for floor in floors {
             if let node = floorNode(floor.outline, color: floor.chosen ? .white : NSColor(red: 0.87, green: 0.86, blue: 0.83, alpha: 1),
                                     pattern: floor.chosen ? pattern : nil) {
+                venueRoot.addChildNode(node)
+            }
+        }
+        // Strefy podłogi (u411, obszary „Podłoga” trybu „Sala”): nawierzchnia jak podłoga sali, wierzch 2 mm nad nią. Rysowane po
+        // podłodze sali, po kolei z listy i bez zapisu głębi (jak w CRM) — nachodzące strefy nie migoczą, na wierzchu jest późniejsza.
+        for (index, shape) in key.shapes.filter({ $0.op == .floor }).enumerated() {
+            let zone = shape.floor ?? SceneRoomShape.floorDefault
+            if let node = floorNode(rings: [shape.ring], color: NSColor(hex: zone.resolvedColor) ?? .gray, pattern: floorMaterial(zone)) {
+                node.position.y += 0.002
+                node.renderingOrder = Self.floorOrder + 1 + index
+                // Kopia materiału — materiały kolorów są wspólne dla całej sceny.
+                node.geometry?.materials = (node.geometry?.materials ?? []).compactMap { source in
+                    let copy = source.copy() as? SCNMaterial
+                    copy?.writesToDepthBuffer = false
+                    return copy
+                }
                 venueRoot.addChildNode(node)
             }
         }

@@ -60,7 +60,8 @@ def build_outputs(scene: Scene, venue: Venue | None, out_dir: str | Path, basena
         vparts, vgeo = venue_parts(venue_segments, walls, height,
                                    (float(lo[0]) - 0.3, float(lo[1]) - 0.3, float(hi[0]) + 0.3, float(hi[1]) + 0.3),
                                    floor_polygons=(scene.venue or {}).get("floor_areas") or None,
-                                   floor=(scene.venue or {}).get("floor"))
+                                   floor=(scene.venue or {}).get("floor"),
+                                   floor_zones=(scene.venue or {}).get("floor_zones") or None)
         extra.append((vparts, vgeo))
 
     report: dict = {"scena": scene.name}

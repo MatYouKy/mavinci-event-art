@@ -295,14 +295,16 @@ struct SceneItem: Codable, Identifiable, Equatable {
 /// Obszar sali z trybu „Sala” (jak `SceneRoomShape` w CRM, `visualizationRoomShapes.ts`): prostokąt albo owal — dodany,
 /// odjęty albo część wspólna. Sala bazowa zostaje, obszar przesuwa się, zmienia i usuwa osobno.
 struct SceneRoomShape: Codable, Equatable, Identifiable {
+    /// Działanie obszaru; od u411 `floor` — strefa podłogi z własną nawierzchnią (sala i ściany bez zmian).
     enum Op: String, Codable, CaseIterable, Identifiable {
-        case add, cut, intersect
+        case add, cut, intersect, floor
         var id: String { rawValue }
         var label: String {
             switch self {
             case .add: return "Dodaj"
             case .cut: return "Odejmij"
             case .intersect: return "Część wspólna"
+            case .floor: return "Podłoga"
             }
         }
         var hint: String {
@@ -310,14 +312,17 @@ struct SceneRoomShape: Codable, Equatable, Identifiable {
             case .add: return "Obszar dochodzi do sali (dobudówka, wnęka, taras)."
             case .cut: return "Obszar wycina salę (ścięty narożnik, filar, klatka schodowa, atrium) — także z dodanych."
             case .intersect: return "Zostaje tylko część sali wspólna z obszarem (np. sala przycięta do półkola)."
+            case .floor: return "Strefa podłogi z własną nawierzchnią (np. dywan w części sali, parkiet przy scenie) — sala i ściany bez zmian."
             }
         }
-        /// Kolor na widoku: dodane — zielone, odjęte — czerwone, części wspólne — niebieskie (jak `ROOM_SHAPE_COLORS` w CRM).
+        /// Kolor na widoku: dodane — zielone, odjęte — czerwone, części wspólne — niebieskie, strefy podłogi — złote
+        /// (jak `ROOM_SHAPE_COLORS` w CRM).
         var color: NSColor {
             switch self {
             case .add: return NSColor(red: 0.18, green: 0.62, blue: 0.27, alpha: 1)
             case .cut: return NSColor(red: 0.88, green: 0.19, blue: 0.19, alpha: 1)
             case .intersect: return NSColor(red: 0.11, green: 0.49, blue: 0.84, alpha: 1)
+            case .floor: return NSColor(red: 0.83, green: 0.73, blue: 0.45, alpha: 1)
             }
         }
     }
@@ -333,8 +338,12 @@ struct SceneRoomShape: Codable, Equatable, Identifiable {
     var width: Double
     /// Obrót [°], przeciwnie do wskazówek zegara.
     var rotation: Double
+    /// Strefa podłogi (`op == .floor`, u411): nawierzchnia; brak — wykładzina / dywan w kolorze domyślnym.
+    var floor: SceneFloor? = nil
 
     static let sizeRange = 0.1...300.0
+    /// Strefa podłogi bez opisanej nawierzchni — wykładzina / dywan (jak `FLOOR_ZONE_DEFAULT` w CRM).
+    static let floorDefault = SceneFloor(kind: .carpet)
 
     static func kindLabel(_ kind: Kind) -> String { kind == .rect ? "prostokąt" : "owal" }
     var title: String {
@@ -343,6 +352,7 @@ struct SceneRoomShape: Codable, Equatable, Identifiable {
         case .add: prefix = "Dodany "
         case .cut: prefix = "Odjęty "
         case .intersect: prefix = "Część wspólna: "
+        case .floor: prefix = "Podłoga: "
         }
         return prefix + Self.kindLabel(kind)
     }
@@ -493,6 +503,13 @@ enum SceneRoomShapes {
         case (.cut, .ellipse):
             let d = size(min(length, width) / 4)
             return SceneRoomShape(id: id, op: op, kind: kind, x: cx, y: cy, length: d, width: d, rotation: 0)
+        case (.floor, .rect):
+            // Strefa podłogi — połowa sali od strony −X (np. dywan pod stołami), owal na środku.
+            return SceneRoomShape(id: id, op: op, kind: kind, x: r2(x0 + length / 4), y: cy, length: size(length / 2), width: size(width),
+                                  rotation: 0, floor: SceneRoomShape.floorDefault)
+        case (.floor, .ellipse):
+            let d = size(min(length, width) / 2)
+            return SceneRoomShape(id: id, op: op, kind: kind, x: cx, y: cy, length: d, width: d, rotation: 0, floor: SceneRoomShape.floorDefault)
         }
     }
 
@@ -511,7 +528,8 @@ enum SceneRoomShapes {
         guard length >= SceneRoomShape.sizeRange.lowerBound, width >= SceneRoomShape.sizeRange.lowerBound else { return nil }
         let x = fromCenter ? Double(start.x) : Double(start.x) + dx / 2
         let y = fromCenter ? Double(start.y) : Double(start.y) + dy / 2
-        return SceneRoomShape(id: id, op: op, kind: kind, x: r3(x), y: r3(y), length: r3(min(300, length)), width: r3(min(300, width)), rotation: 0)
+        return SceneRoomShape(id: id, op: op, kind: kind, x: r3(x), y: r3(y), length: r3(min(300, length)), width: r3(min(300, width)), rotation: 0,
+                              floor: op == .floor ? SceneRoomShape.floorDefault : nil)
     }
 
     /// Cele przyciągania: narożniki sal bazowych i ścian, krawędzie i środki innych obszarów.
@@ -719,8 +737,10 @@ enum SceneRoomRegion {
 
     static func compose(base: [CGPoint], shapes: [SceneRoomShape]) -> Result { compose(bases: [base], shapes: shapes) }
 
-    static func compose(bases: [[CGPoint]], shapes: [SceneRoomShape]) -> Result {
+    static func compose(bases: [[CGPoint]], shapes all: [SceneRoomShape]) -> Result {
         let usable = bases.filter { $0.count >= 3 }
+        // Strefy podłogi (u411) nie zmieniają sali ani ścian.
+        let shapes = all.filter { $0.op != .floor }
         if shapes.isEmpty {
             var walls: [Double] = []
             for base in usable {
@@ -744,6 +764,7 @@ enum SceneRoomRegion {
                 case .add: hit = hit || within
                 case .cut: hit = hit && !within
                 case .intersect: hit = hit && within
+                case .floor: break
                 }
             }
             return hit
@@ -1328,7 +1349,7 @@ enum FloorKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .wood: return "Drewno (deski)"
         case .tile: return "Płytki 60 × 60 cm"
-        case .carpet: return "Wykładzina"
+        case .carpet: return "Wykładzina / dywan"
         case .concrete: return "Beton / żywica"
         case .photo: return "Ze zdjęcia (próbka)"
         }

@@ -21,7 +21,7 @@ import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/
 import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
 import { libraryModel, loadLibraryModel } from '@/lib/CRM/visualizations/visualizationLibrary';
 import {
-  CORNER_ANGLE_STEP, CORNER_ANGLE_STEP_SHIFT, CORNER_ANGLE_TOLERANCE, ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing,
+  CORNER_ANGLE_STEP, CORNER_ANGLE_STEP_SHIFT, CORNER_ANGLE_TOLERANCE, FLOOR_ZONE_DEFAULT, ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing,
   roomSnapTargets, snapCornerAngles, snapRoomPoint, snapRoomShapeMove,
   type RoomShapeKind, type RoomShapeOp, type Ring, type SceneRoomShape, type SnapTargets,
 } from '@/lib/CRM/visualizations/visualizationRoomShapes';
@@ -451,6 +451,42 @@ export default function VisualizationCanvas({
     return () => { alive = false; };
   }, [floorKey, requestDraw]);
 
+  // Strefy podłogi (u411): obszary „Podłoga” trybu „Sala” z nawierzchnią — wzór albo próbka ze zdjęcia (do wczytania — kolor).
+  const zonesKey = JSON.stringify(shapes.filter((shape) => shape.op === 'floor').map((shape) => {
+    const zone = shape.floor ?? FLOOR_ZONE_DEFAULT;
+    const photo = floorSample(zone);
+    return {
+      ring: roomShapeRing(shape), kind: zone.kind, color: floorColor(zone),
+      url: photo ? graphics[photo.image] ?? null : null, tile: photo ? [photo.tile.x, photo.tile.y] : null,
+    };
+  }));
+  useEffect(() => {
+    const specs = JSON.parse(zonesKey) as { ring: [number, number][]; kind: SceneFloor['kind']; color: string; url: string | null; tile: [number, number] | null }[];
+    const images = new Map<number, HTMLImageElement>();
+    let alive = true;
+    const apply = () => {
+      renderer.current?.setFloorZones(specs.map((spec, k) => {
+        if (spec.tile) return { ring: spec.ring, image: images.get(k) ?? null, period: spec.tile, upright: true, color: spec.color };
+        const pattern = floorPattern({ kind: spec.kind, color: spec.color });
+        return { ring: spec.ring, image: pattern.image, period: [pattern.period, pattern.period], upright: false, color: spec.color };
+      }));
+      requestDraw();
+    };
+    apply();
+    specs.forEach((spec, k) => {
+      if (!spec.url) return;
+      const image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.onload = () => {
+        if (!alive) return;
+        images.set(k, image);
+        apply();
+      };
+      image.src = spec.url;
+    });
+    return () => { alive = false; };
+  }, [zonesKey, requestDraw]);
+
   // Grafiki na frontach ekranów, telewizorów i ścianek (tekstury wczytywane w tle — po wczytaniu widok od nowa).
   useEffect(() => {
     if (renderer.current) renderer.current.onTexture = requestDraw;
@@ -572,9 +608,9 @@ export default function VisualizationCanvas({
       groups.push({ color: '#e8590c', alpha: 0.45, data: segmentData(edges) });
       groups.push({ color: '#c92a2a', alpha: 0.9, data: segmentData(marks) });
     }
-    // Tryb „Sala”: obrysy obszarów dodanych (zielone), odjętych (czerwone) i części wspólnych (niebieskie).
+    // Tryb „Sala”: obrysy obszarów dodanych (zielone), odjętych (czerwone), części wspólnych (niebieskie) i stref podłogi (złote).
     if (inRoom && shapes.length) {
-      for (const op of ['add', 'cut', 'intersect'] as const) {
+      for (const op of ['add', 'cut', 'intersect', 'floor'] as const) {
         const flat: number[] = [];
         for (const shape of shapes.filter((s) => s.op === op)) {
           const ring = roomShapeRing(shape);

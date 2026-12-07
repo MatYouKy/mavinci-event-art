@@ -539,6 +539,14 @@ function meshData(part: SolidMesh): Float32Array {
 type BatchKey = 'box' | 'cylinder' | 'boxClear' | 'cylinderClear';
 interface Static { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; vertices: number }
 
+/**
+ * Strefa podłogi (u411, obszar „Podłoga” w trybie „Sala”): obrys wypukły (prostokąt albo owal) w układzie rzutu, obraz wzoru
+ * albo próbki ze zdjęcia z okresem [m] (`upright` — próbka prosto patrząc z góry, jak podłoga sali), do wczytania obrazu — kolor.
+ */
+export interface FloorZone { ring: [number, number][]; image: TexImageSource | null; period: [number, number]; upright: boolean; color: string }
+/** Strefy podłogi 3 mm nad podłogą sali (bez migotania z nią). */
+const FLOOR_ZONE_Z = 0.003;
+
 export interface RenderSolid { solid: SceneSolid; selected: boolean }
 
 const SELECT = hex('#d3bb73');
@@ -551,6 +559,7 @@ export class SceneRenderer {
   /** Siatki kompozycji według klucza (`SceneSolid.mesh.key` + przezroczystość) — usuwane, gdy znikną ze sceny. */
   private meshes = new Map<string, MeshBatch>();
   private statics: { walls: Static; partitions: Static; floor: Static; floorOther: Static };
+  private zones: { mesh: Static; texture: WebGLTexture | null; period: [number, number]; color: [number, number, number, number] }[] = [];
   private lines: { color: [number, number, number, number]; data: Static }[] = [];
   /** Linie pomocnicze edytora (oś, przejścia, pokrycie głośników) — rysowane na końcu, półprzezroczyste. */
   private overlay: { color: [number, number, number, number]; data: Static }[] = [];
@@ -723,6 +732,43 @@ export class SceneRenderer {
     gl.bindTexture(gl.TEXTURE_2D, null);
     const [px, py] = typeof pattern.period === 'number' ? [pattern.period, pattern.period] : pattern.period;
     this.floorTexture = { texture, period: [px, pattern.upright ? -py : py] };
+  }
+
+  /** Strefy podłogi (u411): siatki z obrysów (wachlarz trójkątów — obrysy wypukłe) i tekstury wzorów albo próbek. */
+  setFloorZones(zones: FloorZone[]) {
+    const gl = this.gl;
+    for (const zone of this.zones) {
+      gl.deleteBuffer(zone.mesh.buffer);
+      gl.deleteVertexArray(zone.mesh.vao);
+      if (zone.texture) gl.deleteTexture(zone.texture);
+    }
+    this.zones = zones.filter((z) => z.ring.length >= 3).map((zone) => {
+      const data: number[] = [];
+      const [ox, oy] = zone.ring[0];
+      for (let k = 1; k + 1 < zone.ring.length; k++) {
+        for (const [x, y] of [[ox, oy], zone.ring[k], zone.ring[k + 1]]) data.push(...toGl(x, y, FLOOR_ZONE_Z), 0, 1, 0);
+      }
+      const mesh = this.staticMesh();
+      this.upload(mesh, new Float32Array(data), 24);
+      let texture: WebGLTexture | null = null;
+      if (zone.image) {
+        texture = gl.createTexture();
+        if (texture) {
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, zone.image);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+          const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+          if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number));
+          gl.bindTexture(gl.TEXTURE_2D, null);
+        }
+      }
+      const period: [number, number] = [zone.period[0], zone.upright ? -zone.period[1] : zone.period[1]];
+      return { mesh, texture, period, color: hex(zone.color) };
+    });
   }
 
   /** Grafiki na frontach elementów; tekstury wczytywane w tle (po wczytaniu — `onTexture`). */
@@ -923,6 +969,39 @@ export class SceneRenderer {
     if (!this.floorTexture) this.drawStatic(this.statics.floor, [1, 1, 1, 1]);
     this.drawStatic(this.statics.floorOther, hex('#dedcd3'));
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    // Strefy podłogi (u411): bez obrazu — kolor, z obrazem — jak podłoga sali (wzór z położenia na rzucie). Po kolei z listy i bez
+    // zapisu głębi — nachodzące strefy nie migoczą, na wierzchu jest późniejsza; bryły i linie dalej zasłaniają się z podłogą.
+    if (this.zones.length) {
+      gl.depthMask(false);
+      let textured = false;
+      for (const zone of this.zones) {
+        if (zone.texture) {
+          if (!textured) {
+            gl.useProgram(this.floorProgram);
+            gl.uniformMatrix4fv(this.uFloorViewProj, false, viewProj);
+            gl.uniform3f(this.uFloorLight, light[0], light[1], light[2]);
+            gl.activeTexture(gl.TEXTURE0);
+            textured = true;
+          }
+          gl.uniform2f(this.uFloorPeriod, zone.period[0], zone.period[1]);
+          gl.bindTexture(gl.TEXTURE_2D, zone.texture);
+          gl.bindVertexArray(zone.mesh.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, zone.mesh.vertices);
+        } else {
+          if (textured) {
+            gl.bindTexture(gl.TEXTURE_2D, null);
+            gl.useProgram(this.lit);
+            textured = false;
+          }
+          this.drawStatic(zone.mesh, zone.color);
+        }
+      }
+      if (textured) {
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.useProgram(this.lit);
+      }
+      gl.depthMask(true);
+    }
     for (const key of ['box', 'cylinder'] as const) {
       const b = this.batches[key];
       if (!b.count) continue;

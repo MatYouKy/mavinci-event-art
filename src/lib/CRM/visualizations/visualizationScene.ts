@@ -9,7 +9,8 @@
  */
 
 import {
-  ROOM_MAX_SHAPES, checkRoomShape, composeRoomRegion, regionTriangles, segmentsBounds, type RoomRegion, type SceneRoomShape,
+  FLOOR_ZONE_DEFAULT, ROOM_MAX_SHAPES, checkRoomShape, composeRoomRegion, regionTriangles, roomShapeRing, segmentsBounds, type RoomRegion,
+  type SceneRoomShape,
 } from './visualizationRoomShapes';
 import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
 import { formatSplays, meyerRig } from './visualizationMeyer';
@@ -104,7 +105,7 @@ export type FloorKind = 'wood' | 'tile' | 'carpet' | 'concrete' | 'photo';
 export const FLOOR_KINDS: { value: FloorKind; label: string; color: string }[] = [
   { value: 'wood', label: 'Drewno (deski)', color: '#a47148' },
   { value: 'tile', label: 'Płytki 60 × 60 cm', color: '#d8d4cc' },
-  { value: 'carpet', label: 'Wykładzina', color: '#4b5160' },
+  { value: 'carpet', label: 'Wykładzina / dywan', color: '#4b5160' },
   { value: 'concrete', label: 'Beton / żywica', color: '#a9a7a2' },
   { value: 'photo', label: 'Ze zdjęcia (próbka)', color: '#b9b4ab' },
 ];
@@ -508,6 +509,15 @@ export function checkSceneShapes(input: unknown, room: SceneRoom | null): { shap
   for (const [index, value] of input.entries()) {
     const shape = checkRoomShape(value, index);
     if (typeof shape === 'string') return { shapes: [], error: shape };
+    // Strefa podłogi (u411): nawierzchnia jak podłoga sali — wzór albo próbka ze zdjęcia.
+    if (shape.op === 'floor') {
+      const raw = value && typeof value === 'object' ? (value as Record<string, unknown>).floor : undefined;
+      if (raw !== undefined && raw !== null) {
+        const surface = checkSceneFloor(raw);
+        if (surface.error) return { shapes: [], error: `Strefa podłogi ${index + 1}: ${surface.error.charAt(0).toLowerCase()}${surface.error.slice(1)}` };
+        if (surface.floor) shape.floor = surface.floor;
+      }
+    }
     if (ids.has(shape.id)) shape.id = `k${index + 1}`;
     while (ids.has(shape.id)) shape.id = `${shape.id}x`;
     ids.add(shape.id);
@@ -889,8 +899,9 @@ export function itemGraphic(item: Pick<SceneItem, 'kind' | 'params'>): string | 
 }
 
 /** Wszystkie grafiki sceny (do podpisanych adresów i paczki wizualizatora). */
-export const sceneGraphics = (scene: Pick<VisualizationScene, 'items' | 'floor'>) => Array.from(new Set([
+export const sceneGraphics = (scene: Pick<VisualizationScene, 'items' | 'floor' | 'shapes'>) => Array.from(new Set([
   ...scene.items.map(itemGraphic), ...scene.items.map((item) => itemFloor(item)?.image), scene.floor?.image,
+  ...(scene.shapes ?? []).map((shape) => (shape.op === 'floor' ? floorSample(shape.floor)?.image : undefined)),
 ].filter((v): v is string => !!v)));
 
 // MARK: Podłoga ze zdjęcia i nawierzchnia parkietu (u407)
@@ -1491,6 +1502,10 @@ export function cadScene(
   const local = (x: number, y: number) => ({ x: round((x - origin.x) * c - (y - origin.y) * s), y: round((x - origin.x) * s + (y - origin.y) * c) });
   const usedCatalog: Record<string, Record<string, unknown>> = {};
   const items: Record<string, unknown>[] = [];
+  const floorZones = (scene.shapes ?? []).filter((shape) => shape.op === 'floor').map((shape) => ({
+    ring: roomShapeRing(shape).map(([x, y]) => { const p = local(x, y); return [p.x, p.y]; }),
+    floor: cadFloor(shape.floor ?? FLOOR_ZONE_DEFAULT, normalizeDegrees(-audience)),
+  }));
   let tableNumber = 0;
   const stageHeight = stage ? num(stage.params.height, 0.4) : 0;
   const ceiling = venue?.ceiling ?? DEFAULT_CEILING_M;
@@ -1689,6 +1704,8 @@ export function cadScene(
         transform, ...roomHeight, ...(venue && venue.parts.length ? { parts: venue.parts } : {}),
         // Podłoga sali (wzór w plikach): kierunek desek i płytek jak na rzucie (osie rzutu w układzie sceny).
         ...(scene.floor ? { floor: cadFloor(scene.floor, normalizeDegrees(-audience)) } : {}),
+        // Strefy podłogi (u411): obrys w układzie sceny i nawierzchnia (wzór w kierunku osi rzutu, jak podłoga sali).
+        ...(floorZones.length ? { floor_zones: floorZones } : {}),
         // Powierzchnie predykcji z edytora zastępują strefy z rzutu i części sal (`audience_source`).
         ...(areas.length ? {
           audience_areas: areas.map((a) => a.points), audience_names: areas.map((a) => a.name.slice(0, 60)),

@@ -207,6 +207,8 @@ def test_package_floor_samples(tmp_path):
     scene = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     sample = {"kind": "photo", "color": "#776655", "angle": 0, "tile": [0.6, 0.6]}
     scene["venue"]["floor"] = {**sample, "image": "grafika/00112233445566ff.png"}
+    # Strefa podłogi (u411) z tą samą próbką co parkiet.
+    scene["venue"]["floor_zones"] = [{"ring": [[2, -3], [6, -3], [6, 3], [2, 3]], "floor": {**sample, "image": "grafika/0123456789abcdef.png"}}]
     parkiet = next(i for i in scene["items"] if i["kind"] == "dance_floor")
     parkiet["params"]["floor"] = {**sample, "image": "grafika/0123456789abcdef.png"}
     path = tmp_path / "paczka.zip"
@@ -221,6 +223,7 @@ def test_package_floor_samples(tmp_path):
     saved_floor = next(i for i in saved["items"] if i["kind"] == "dance_floor")["params"]["floor"]
     assert saved_floor["image"] == "grafika/0123456789abcdef.png" and saved_floor["tile"] == [0.6, 0.6]
     assert "image" not in saved["venue"]["floor"] and saved["venue"]["floor"]["kind"] == "photo"
+    assert saved["venue"]["floor_zones"][0]["floor"]["image"] == "grafika/0123456789abcdef.png"
     web = trimesh.load(out / report["pliki"]["web_glb"], force="scene")
     node = next(name for name in web.graph.nodes_geometry if name.startswith(parkiet["name"]))
     mesh = web.geometry[web.graph[node][1]]

@@ -6,13 +6,18 @@
  * dodany dochodzi, odjęty wycina, część wspólna przycina wszystko, co jest przed nią. Owal dodany po prostokątnej części wspólnej
  * wychodzi więc poza nią (ściany po łuku); do u398 części wspólne i odjęte działały zawsze na końcu.
  *
+ * Od u411 obszar „Podłoga” (`op: 'floor'`) nie zmienia sali ani ścian — to strefa podłogi z własną nawierzchnią (`floor`: część
+ * sali z dywanem, część z parkietem); w edytorze i w plikach leży na podłodze sali.
+ *
  * Wynik: ściany — odcinki granicy (sala po lewej stronie odcinka; `shapeWalls` — tylko z krawędzi obszarów, do dołożenia
  * do ścian z rzutu obiektu) i pierścienie granicy (zewnętrzne przeciwnie do wskazówek zegara, otwory — zgodnie z nimi),
  * z których podłoga dzieli się na trójkąty (otwory dołączone mostkiem do obrysu, jak w earcut). Ten sam algorytm na Macu:
  * `SceneRoomRegion` w `VisualizationModels.swift`.
  */
 
-export type RoomShapeOp = 'add' | 'cut' | 'intersect';
+import type { SceneFloor } from './visualizationScene';
+
+export type RoomShapeOp = 'add' | 'cut' | 'intersect' | 'floor';
 export type RoomShapeKind = 'rect' | 'ellipse';
 
 export interface SceneRoomShape {
@@ -28,7 +33,15 @@ export interface SceneRoomShape {
   width: number;
   /** Obrót [°], przeciwnie do wskazówek zegara. */
   rotation: number;
+  /** Strefa podłogi (`op: 'floor'`, u411): nawierzchnia — wzór albo próbka ze zdjęcia; brak — dywan w kolorze domyślnym. */
+  floor?: SceneFloor;
 }
+
+/** Strefa podłogi bez opisanej nawierzchni — dywan (najczęstszy przypadek: dywan w części sali). */
+export const FLOOR_ZONE_DEFAULT: SceneFloor = { kind: 'carpet' };
+
+/** Obszary zmieniające salę (bez stref podłogi). */
+export const roomShapesOnly = (shapes: SceneRoomShape[]) => shapes.filter((s) => s.op !== 'floor');
 
 export type Ring = [number, number][];
 
@@ -49,9 +62,10 @@ export const ROOM_SHAPE_OPS: { op: RoomShapeOp; label: string; hint: string }[] 
   { op: 'add', label: 'Dodaj', hint: 'Obszar dochodzi do sali (dobudówka, wnęka, taras).' },
   { op: 'cut', label: 'Odejmij', hint: 'Obszar wycina salę (ścięty narożnik, filar, klatka schodowa, atrium) — także z dodanych.' },
   { op: 'intersect', label: 'Część wspólna', hint: 'Zostaje tylko część sali wspólna z obszarem (np. sala przycięta do półkola).' },
+  { op: 'floor', label: 'Podłoga', hint: 'Strefa podłogi z własną nawierzchnią (np. dywan w części sali, parkiet przy scenie) — sala i ściany bez zmian.' },
 ];
-/** Kolory obszarów na widoku: dodawane — zielone, odejmowane — czerwone, części wspólne — niebieskie. */
-export const ROOM_SHAPE_COLORS: Record<RoomShapeOp, string> = { add: '#2f9e44', cut: '#e03131', intersect: '#1c7ed6' };
+/** Kolory obszarów na widoku: dodawane — zielone, odejmowane — czerwone, części wspólne — niebieskie, strefy podłogi — złote. */
+export const ROOM_SHAPE_COLORS: Record<RoomShapeOp, string> = { add: '#2f9e44', cut: '#e03131', intersect: '#1c7ed6', floor: '#d3bb73' };
 /** Przyciąganie obszarów do ścian, narożników i innych obszarów [m]. */
 export const ROOM_SNAP_M = 0.25;
 
@@ -119,7 +133,7 @@ export function insideRing(ring: Ring, x: number, y: number): boolean {
 /** Kształt z żądania (zapis sceny): rodzaj, położenie, wymiary 0,1–300 m — inaczej błąd po polsku. */
 export function checkRoomShape(value: unknown, index: number): SceneRoomShape | string {
   const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-  const op: RoomShapeOp | null = raw.op === 'add' || raw.op === 'cut' || raw.op === 'intersect' ? raw.op : null;
+  const op: RoomShapeOp | null = raw.op === 'add' || raw.op === 'cut' || raw.op === 'intersect' || raw.op === 'floor' ? raw.op : null;
   const kind: RoomShapeKind | null = raw.kind === 'rect' ? 'rect' : raw.kind === 'ellipse' ? 'ellipse' : null;
   const label = `Kształt sali ${index + 1}`;
   if (!op || !kind) return `${label}: nieznany rodzaj.`;
@@ -163,8 +177,9 @@ export function composeRoomRegion(base: Ring, shapes: SceneRoomShape[]): RoomReg
  * w punktach przecięć (i na końcach odcinków współliniowych); kawałek jest ścianą, gdy po jednej stronie jest sala, a po
  * drugiej nie. Bez obszarów — obrysy sal bazowych bez zmian.
  */
-export function composeVenueRegion(bases: Ring[], shapes: SceneRoomShape[]): RoomRegion {
+export function composeVenueRegion(bases: Ring[], allShapes: SceneRoomShape[]): RoomRegion {
   const usable = bases.filter((b) => b.length >= 3);
+  const shapes = roomShapesOnly(allShapes);
   if (!shapes.length) {
     const walls = usable.flatMap((base) => base.flatMap((a, i) => {
       const b = base[(i + 1) % base.length];
@@ -497,6 +512,12 @@ export function newRoomShape(bounds: [number, number, number, number], op: RoomS
   const cy = r2((y0 + y1) / 2);
   const size = (v: number) => Math.max(1, Math.round(v * 10) / 10);
   if (op === 'intersect') return { id, op, kind, x: cx, y: cy, length: size(length), width: size(width), rotation: 0 };
+  // Strefa podłogi — prostokąt w połowie sali od strony −X (np. dywan pod stołami), owal na środku.
+  if (op === 'floor') {
+    if (kind === 'rect') return { id, op, kind, x: r2(x0 + length / 4), y: cy, length: size(length / 2), width: size(width), rotation: 0, floor: { ...FLOOR_ZONE_DEFAULT } };
+    const d = size(Math.min(length, width) / 2);
+    return { id, op, kind, x: cx, y: cy, length: d, width: d, rotation: 0, floor: { ...FLOOR_ZONE_DEFAULT } };
+  }
   if (op === 'add' && kind === 'rect') {
     const w = size(width / 4);
     return { id, op, kind, x: cx, y: r2(y1 + w / 4), length: size(length / 3), width: w, rotation: 0 };
@@ -529,7 +550,10 @@ export function roomShapeFromDrag(
   if (length < ROOM_SHAPE_LIMITS.min || width < ROOM_SHAPE_LIMITS.min) return null;
   const x = fromCenter ? start[0] : start[0] + dx / 2;
   const y = fromCenter ? start[1] : start[1] + dy / 2;
-  return { id, op, kind, x: r3(x), y: r3(y), length: r3(Math.min(ROOM_SHAPE_LIMITS.max, length)), width: r3(Math.min(ROOM_SHAPE_LIMITS.max, width)), rotation: 0 };
+  return {
+    id, op, kind, x: r3(x), y: r3(y), length: r3(Math.min(ROOM_SHAPE_LIMITS.max, length)), width: r3(Math.min(ROOM_SHAPE_LIMITS.max, width)), rotation: 0,
+    ...(op === 'floor' ? { floor: { ...FLOOR_ZONE_DEFAULT } } : {}),
+  };
 }
 
 /** Punkty i linie do przyciągania obszarów: narożniki sal bazowych i ścian, krawędzie i środki innych obszarów. */

@@ -872,11 +872,15 @@ def floor_mesh(polygons, thickness: float = 0.01) -> trimesh.Trimesh:
 
 def venue_parts(scene_segments: dict[str, np.ndarray], wall_layers: list[str], height: float,
                 floor_rect: tuple[float, float, float, float] | None, *, max_plan_segments: int = 20000,
-                floor_polygons: list | None = None, floor: dict | None = None) -> tuple[list[Part], Geometry]:
+                floor_polygons: list | None = None, floor: dict | None = None,
+                floor_zones: list | None = None) -> tuple[list[Part], Geometry]:
     """Bryły sali: ściany i słupy (wyciągnięte do wysokości), podłoga, pozostałe linie rzutu.
 
     ``floor_polygons`` (sale łączone: obrysy części w układzie sceny) zastępują prostokąt ``floor_rect``; ``floor`` — rodzaj
     i kolor podłogi z edytora (``venue.floor``: deski, płytki, wykładzina, beton), bez niego — podłoga jednolita.
+    ``floor_zones`` (u411, ``venue.floor_zones``: ``{"ring": [[x, y], …], "floor": {…}}`` w układzie sceny) — strefy podłogi
+    z własną nawierzchnią (np. dywan w części sali), płyta 2 mm na podłodze sali; nachodzące strefy — późniejsza z listy
+    wyżej (o 0,5 mm, najwyżej do 3,5 mm — pod liniami rzutu), by na wierzchu była ta, którą narysowano później.
     """
     geo = Geometry()
     parts: list[Part] = []
@@ -906,7 +910,43 @@ def venue_parts(scene_segments: dict[str, np.ndarray], wall_layers: list[str], h
         x0, y0, x1, y1 = floor_rect
         geo.register("venue:floor", lambda: box((x1 - x0, y1 - y0, 0.01), ((x0 + x1) / 2, (y0 + y1) / 2, -0.005)))
         parts.append(Part("Sala — podłoga", np.eye(4), "venue:floor", "SceneObject", color, layer="Sala", outline="none"))
+    for index, zone in enumerate(floor_zones or []):
+        ring = _zone_ring(zone)
+        if ring is None:
+            continue
+        zone_spec = floor_spec(zone.get("floor")) or ("carpet", FLOOR_KINDS["carpet"], 0.0)
+        zone_sample = floor_sample(zone.get("floor"))
+
+        top = FLOOR_ZONE_T + FLOOR_ZONE_STEP * min(index, FLOOR_ZONE_STEPS)
+
+        def zone_mesh(ring=ring, zone_spec=zone_spec, zone_sample=zone_sample, top=top) -> trimesh.Trimesh:
+            mesh = floor_pattern_mesh([ring], *zone_spec, thickness=top, sample=zone_sample)
+            mesh.apply_translation((0.0, 0.0, top))
+            return mesh
+
+        key = geo.register(f"venue:floor_zone:{index}", zone_mesh)
+        parts.append(Part(f"Sala — strefa podłogi {index + 1}", np.eye(4), key, "SceneObject",
+                          tuple(c / 255 for c in _hex_rgba(zone_spec[1])), layer="Sala", outline="none"))
     return parts, geo
+
+
+FLOOR_ZONE_T = 0.002  # strefa podłogi: płyta 2 mm na podłodze sali
+FLOOR_ZONE_STEP = 0.0005  # każda następna strefa wyżej o 0,5 mm (kolejność nachodzących stref) …
+FLOOR_ZONE_STEPS = 3  # … najwyżej 3 kroki (wierzch 3,5 mm — linie rzutu mają 4 mm)
+
+
+def _zone_ring(zone) -> list[tuple[float, float]] | None:
+    """Obrys strefy podłogi (co najmniej 3 punkty, liczby skończone, pole > 1 cm²); inaczej ``None``."""
+    if not isinstance(zone, dict) or not isinstance(zone.get("ring"), list):
+        return None
+    try:
+        ring = [(float(p[0]), float(p[1])) for p in zone["ring"]]
+    except (TypeError, ValueError, IndexError):
+        return None
+    if len(ring) < 3 or not all(math.isfinite(v) for p in ring for v in p):
+        return None
+    area = 0.5 * abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1])))
+    return ring if area > 1e-4 else None
 
 
 def _extrude(segs: np.ndarray, height: float, thickness: float) -> trimesh.Trimesh:

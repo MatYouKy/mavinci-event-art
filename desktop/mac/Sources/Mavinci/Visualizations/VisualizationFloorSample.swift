@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 // podłodze. Próbkę wycina się ze zdjęcia w oknie „Próbka podłogi”: zaznaczenie na zdjęciu (przeciągnij — nowe, w środku —
 // przesuń, złoty narożnik — rozmiar, „Kwadrat”), obrót o 90°, szerokość próbki na podłodze w metrach (długość z proporcji
 // zaznaczenia — bez rozciągania) i podgląd 3 × 3. Próbka idzie do magazynu wizualizacji jak grafiki ekranów (PNG do 1024 px).
+// Od u411: zdjęcie upuszcza się na okno (albo wybiera), a po wczytaniu jest kwadrat 1 × 1 m — ustawia się go na fragmencie zdjęcia,
+// który na podłodze ma metr kwadratowy (inny wymiar — w polu boku).
 
 /// Próbka gotowa do wysłania: PNG, wymiar na podłodze i średni kolor (`#rrggbb`).
 struct FloorSampleResult {
@@ -74,8 +76,10 @@ struct FloorSampleSheet: View {
     @State private var photo: CGImage?
     /// Zaznaczenie w pikselach zdjęcia (początek u góry).
     @State private var rect: CGRect?
-    @State private var square = false
-    @State private var width = 0.6
+    @State private var square = true
+    @State private var width = 1.0
+    /// Plik przeciągany nad oknem (podświetlenie strefy upuszczania).
+    @State private var over = false
     @State private var drag: (mode: Int, start: CGPoint, from: CGRect)?
     @State private var error: String?
     @Environment(\.crmTheme) private var theme
@@ -101,13 +105,15 @@ struct FloorSampleSheet: View {
             Text("Próbka podłogi").font(.title3.weight(.light))
             if let photo {
                 photoView(photo)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.accent, lineWidth: over ? 2 : 0))
+                    .dropDestination(for: URL.self) { urls, _ in drop(urls) } isTargeted: { over = $0 }
             } else {
-                Button { choose() } label: {
-                    Label("Wybierz zdjęcie podłogi…", systemImage: "photo.badge.plus").frame(maxWidth: .infinity, minHeight: 160)
-                }
+                dropZone
             }
-            Text("Zaznacz na zdjęciu fragment, który powtarza się na podłodze — najlepiej dokładnie jedną płytkę, deskę z fugami albo pełny "
-                 + "wzór wykładziny, zdjęty z góry. Przeciągnij — nowe zaznaczenie, w środku — przesuń, złoty narożnik — rozmiar.")
+            Text("Ustaw złoty kwadrat na fragmencie zdjęcia, który na podłodze ma 1 × 1 m (np. metr kwadratowy wykładziny, panel parkietu "
+                 + "modułowego) — wizualizator powieli go na całym obszarze podłogi. Zdjęcie najlepiej z góry. W środku — przesuń, złoty "
+                 + "narożnik — rozmiar, przeciągnij obok — nowe zaznaczenie. Inny wymiar (np. płytka 60 cm) — wpisz bok poniżej. Inne zdjęcie — "
+                 + "upuść je na okno.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let photo {
                 HStack(alignment: .top, spacing: 16) {
@@ -121,7 +127,7 @@ struct FloorSampleSheet: View {
                             }))
                         }
                         HStack {
-                            Text("Szerokość próbki na podłodze [m]").font(.caption)
+                            Text(square ? "Bok kwadratu na podłodze [m] (1 — metr kwadratowy)" : "Szerokość zaznaczenia na podłodze [m]").font(.caption)
                             TextField("Szerokość", value: $width, format: .number.precision(.fractionLength(0...3)))
                                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 70)
                         }
@@ -142,6 +148,23 @@ struct FloorSampleSheet: View {
         }
         .padding(20)
         .frame(width: Self.view.width + 40)
+    }
+
+    /// Strefa upuszczania zdjęcia (kliknięcie — wybór pliku).
+    private var dropZone: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "photo.badge.plus").font(.title2).foregroundStyle(theme.accent)
+            Text("Przeciągnij tu zdjęcie podłogi").font(.callout)
+            Text("lub kliknij · JPG, PNG, HEIC").font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 180)
+        .background(RoundedRectangle(cornerRadius: 12).fill(theme.accent.opacity(over ? 0.12 : 0.03)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.accent.opacity(over ? 1 : 0.4), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+        .contentShape(Rectangle())
+        .onTapGesture { choose() }
+        .dropDestination(for: URL.self) { urls, _ in drop(urls) } isTargeted: { over = $0 }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Przeciągnij tu zdjęcie podłogi albo kliknij, żeby wybrać plik")
     }
 
     // MARK: Zdjęcie z zaznaczeniem
@@ -169,6 +192,12 @@ struct FloorSampleSheet: View {
                 Rectangle().stroke(theme.accent, lineWidth: 2).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
                 Rectangle().fill(theme.accent).frame(width: Self.handle, height: Self.handle)
                     .offset(x: r.maxX - Self.handle / 2, y: r.maxY - Self.handle / 2)
+                // Wymiar zaznaczenia na podłodze: „1 m²” (kwadrat 1 × 1 m) albo „0,6 × 0,6 m”.
+                Text(areaLabel).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 4))
+                    .fixedSize()
+                    .position(x: r.midX, y: r.midY)
             }
         }
         .frame(width: Self.view.width, height: Self.view.height)
@@ -235,13 +264,29 @@ struct FloorSampleSheet: View {
 
     // MARK: Akcje
 
+    /// Wymiar zaznaczenia na podłodze na zdjęciu.
+    private var areaLabel: String {
+        square && abs(width - 1) < 1e-9 ? "1 m²" : "\(metres(width)) × \(metres(length)) m"
+    }
+
     private func choose() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.image]
-        panel.message = "Zdjęcie podłogi · najlepiej zrobione z góry, z kilkoma płytkami albo deskami"
+        panel.message = "Zdjęcie podłogi · najlepiej zrobione z góry"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        load(url)
+    }
+
+    /// Plik upuszczony na okno (pierwszy, który jest obrazem).
+    private func drop(_ urls: [URL]) -> Bool {
+        guard let url = urls.first(where: { $0.isFileURL }) else { return false }
+        load(url)
+        return true
+    }
+
+    private func load(_ url: URL) {
         guard let image = FloorSampleImage.load(url) else {
             error = "„\(url.lastPathComponent)” nie jest zdjęciem."
             return

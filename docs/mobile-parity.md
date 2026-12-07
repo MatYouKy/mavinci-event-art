@@ -3226,3 +3226,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Wizualizator** — `watermark.py` (nowy: rzędy adresu strony i logo marki na obrazie, JPEG), `package.py` (kopie `<klucz>_znak` widoków, obrotu i rzutu; `znak` w `scena.json`, logo `znak/logo.*` w paczce), testy `test_watermark_image`, `test_package_watermarked_views`, README.
 - **CRM** — `src/lib/native/visualizations.ts` (adres strony i logo marki oferty albo firmy domyślnej do paczki, `image/jpeg`), `visualizationScene.ts` (nazwy plików ze znakiem), `visualizationShare.server.ts` (link tylko z obrazami ze znakiem), `VisualizationWatermark.tsx` (nowy: nakładka na scenę 3D), `SharedSceneViewer.tsx`, `SharedVisualizationView.tsx` (wydruk bez wizualizacji, bez „zapisz obraz”).
 - **Mac** — bez zmian w kodzie (lista plików z serwera pokazuje kopie ze znakiem). **Telefon** — bez zmian. Bez migracji.
+
+### Wizualizacje: próbka podłogi z upuszczenia, 1 m² i strefy podłogi (u411)
+
+- **CRM** — `FloorSurface.tsx` (strefa upuszczania zdjęcia, kwadrat 1 × 1 m z napisem „1 m²”, podmiana zdjęcia upuszczeniem), `visualizationRoomShapes.ts` (`op: floor`, `FLOOR_ZONE_DEFAULT`, `roomShapesOnly` — sala bez stref), `visualizationScene.ts` (sprawdzenie nawierzchni strefy, próbki stref w `sceneGraphics`, `venue.floor_zones` w `cadScene`, „Wykładzina / dywan”), `sceneGl.ts` (`setFloorZones`), `VisualizationCanvas.tsx` (wzory i próbki stref, obrysy), `VisualizationEditor.tsx` („Podłoga” w „Rysuj obszar” i na liście obszarów, „Nawierzchnia strefy”).
+- **Mac** — `VisualizationModels.swift` (`SceneRoomShape.Op.floor`, `floor`, `floorDefault`, sala bez stref), `VisualizationEditorView.swift` (narzędzie „Podłoga”, nawierzchnia strefy), `VisualizationCanvasView.swift` (strefy w scenie 3D po podłodze sali), `VisualizationFloorSample.swift` (upuszczanie zdjęcia, kwadrat 1 m²).
+- **Wizualizator** — `geometry.py` (`venue_parts(…, floor_zones)`: płyty stref), `build.py`, `package.py` (próbki stref w paczce i w zapisanej scenie), testy `test_floor_zones`, `test_package_floor_samples`, README.
+- **Telefon** — bez zmian (wizualizacje tylko w CRM i na Macu). Bez migracji.

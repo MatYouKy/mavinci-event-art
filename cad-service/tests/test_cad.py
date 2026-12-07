@@ -760,6 +760,32 @@ def test_floor_sample(tmp_path):
     plain = next(p for p in parts if p.name == "Parkiet bez nawierzchni")
     assert len(geo.mesh(plain.geom_key).faces) == 12
 
+def test_floor_zones(tmp_path):
+    """Strefy podłogi (u411, ``venue.floor_zones``): płyta 2 mm na podłodze sali w obrysie strefy, nawierzchnia jak podłoga sali
+    (wzór albo próbka ze zdjęcia), bez opisu — wykładzina; błędny obrys — pominięty."""
+    from mavinci_cad.geometry import FLOOR_KINDS
+
+    png = str(_floor_sample_png(tmp_path / "probka.png"))
+    zones = [
+        {"ring": [[0, 0], [4, 0], [4, 3], [0, 3]], "floor": {"kind": "photo", "color": "#776655", "angle": 0, "image": png, "tile": [1.0, 1.0]}},
+        {"ring": [[5, 0], [8, 0], [8, 2]]},
+        {"ring": [[0, 0], [1, 0]]},
+        {"ring": "zle"},
+    ]
+    parts, geo = venue_parts({}, [], 3.0, (0, 0, 10, 10), floor={"kind": "wood"}, floor_zones=zones)
+    names = [p.name for p in parts if p.name.startswith("Sala — strefa")]
+    assert names == ["Sala — strefa podłogi 1", "Sala — strefa podłogi 2"]
+    # Kolejność nachodzących stref: następna o 0,5 mm wyżej (od podłogi sali, bez szczeliny).
+    assert np.allclose(geo.mesh(next(p.geom_key for p in parts if p.name.endswith("2"))).bounds[:, 2], [0, 0.0025])
+    photo = geo.mesh(next(p.geom_key for p in parts if p.name.endswith("1")))
+    assert np.allclose(photo.bounds, [[0, 0, 0], [4, 3, 0.002]])
+    top = photo.triangles_center[:, 2] > 0.002 - 1e-9
+    assert photo.area_faces[top].sum() == pytest.approx(12.0)
+    assert len(np.unique(photo.visual.face_colors[top], axis=0)) >= 4
+    carpet = next(p for p in parts if p.name.endswith("2"))
+    assert carpet.color == pytest.approx(tuple(int(FLOOR_KINDS["carpet"][i:i + 2], 16) / 255 for i in (1, 3, 5)) + (1.0,))
+    assert geo.mesh(carpet.geom_key).area_faces.max() > 0
+
 def test_mapp_project(outputs):
     """Projekt .mapp: części jak w zapisie MAPP 3D, wszystkie skrzynie, predykcja na widowni, mikrofony."""
     out, report, _ = outputs

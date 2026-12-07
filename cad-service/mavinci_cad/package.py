@@ -179,6 +179,8 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
             item.params["image"] = str(picture)
         # Podłoga sali i nawierzchnie parkietów ze zdjęcia (u407): próbka z paczki — jak grafiki; bez pliku — kolor średni próbki.
         floors = [("Podłoga sali", (scene.venue or {}).get("floor"))]
+        floors += [(f"Strefa podłogi {k + 1}", zone.get("floor")) for k, zone in enumerate((scene.venue or {}).get("floor_zones") or [])
+                   if isinstance(zone, dict)]
         floors += [(item.name, item.params.get("floor")) for item in scene.items if item.kind == "dance_floor"]
         for label, floor in floors:
             if not isinstance(floor, dict) or "image" not in floor:
@@ -222,6 +224,10 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
     venue_floor = (saved.get("venue") or {}).get("floor")
     if isinstance(venue_floor, dict) and isinstance(venue_floor.get("image"), str):
         venue_floor["image"] = f"grafika/{Path(venue_floor['image']).name}"
+    for zone in (saved.get("venue") or {}).get("floor_zones") or []:
+        zone_floor = zone.get("floor") if isinstance(zone, dict) else None
+        if isinstance(zone_floor, dict) and isinstance(zone_floor.get("image"), str):
+            zone_floor["image"] = f"grafika/{Path(zone_floor['image']).name}"
     (out / f"{name}_scena.json").write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     files = {
         "capture_mvr": f"{name}_capture.mvr",

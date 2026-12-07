@@ -47,7 +47,7 @@ import {
   meyerSplayText,
 } from '@/lib/CRM/visualizations/visualizationMeyer';
 import {
-  ROOM_MAX_SHAPES, ROOM_SHAPE_ALIGNS, ROOM_SHAPE_COLORS, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, ROOM_SHAPE_OPS, alignRoomShape,
+  FLOOR_ZONE_DEFAULT, ROOM_MAX_SHAPES, ROOM_SHAPE_ALIGNS, ROOM_SHAPE_COLORS, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, ROOM_SHAPE_OPS, alignRoomShape,
   composeVenueRegion, newRoomShape, ringsBounds, venueBases,
   type RoomShapeAlign, type RoomShapeKind, type RoomShapeOp, type SceneRoomShape,
 } from '@/lib/CRM/visualizations/visualizationRoomShapes';
@@ -1519,7 +1519,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               {!plan && !room && <p className="text-xs text-[#e5e4e2]/60">Bez rzutu obiektu — dodaj rzut w lokalizacji („Rzuty obiektu”), żeby ustawić scenę w sali.</p>}
               {mode === 'room' && (plan || room) && (
                 <RoomShapesCard shapes={shapes} canEdit={canEdit} onAdd={addRoomShape} onChange={updateRoomShape} onRemove={removeRoomShape}
-                  onAlign={alignShape} onMove={moveRoomShape} onPlan={!!plan} />
+                  onAlign={alignShape} onMove={moveRoomShape} onPlan={!!plan}
+                  surface={{ url: (path) => graphicUrls[path] ?? null, upload: uploadFloorSample }} />
               )}
               {mode === 'arrange' && (<>
               <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
@@ -2391,7 +2392,7 @@ function RoomDrawTools({ canEdit, kind, op, onKind, onOp }: {
   return (
     <div className="space-y-2 border-b border-[#d3bb73]/10 pb-3">
       <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Rysuj obszar</h3>
-      <div className="grid grid-cols-3 overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
+      <div className="grid grid-cols-4 overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
         {ROOM_SHAPE_OPS.map((o) => (
           <VisualizationHint key={o.op} className="w-full" title={o.label} text={o.hint}>
             <button type="button" disabled={!canEdit} onClick={() => onOp(o.op)}
@@ -2423,11 +2424,13 @@ function RoomDrawTools({ canEdit, kind, op, onKind, onOp }: {
 }
 
 /**
- * Obszary sali (tryb „Sala”): lista z działaniem (Dodaj / Odejmij / Część wspólna), rodzajem, wymiarami, obrotem, położeniem,
- * wyrównaniem do sali i usunięciem; przyciski dodają obszar bez rysowania.
+ * Obszary sali (tryb „Sala”): lista z działaniem (Dodaj / Odejmij / Część wspólna / Podłoga), rodzajem, wymiarami, obrotem,
+ * położeniem, wyrównaniem do sali i usunięciem; przyciski dodają obszar bez rysowania. Strefa podłogi (u411) — z nawierzchnią.
  */
-function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, onMove, onPlan }: {
+function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, onMove, onPlan, surface }: {
   shapes: SceneRoomShape[]; canEdit: boolean;
+  /** Nawierzchnia stref podłogi: adres próbki ze zdjęcia i zapis nowej próbki w magazynie wizualizacji. */
+  surface: { url: (path: string) => string | null; upload: (blob: Blob) => Promise<string | null> };
   onAdd: (op: RoomShapeOp, kind: RoomShapeKind) => void;
   onChange: (id: string, patch: Partial<SceneRoomShape>) => void;
   onRemove: (id: string) => void;
@@ -2444,24 +2447,26 @@ function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, o
     { key: 'x', text: 'X', min: -1000, max: 1000 },
     { key: 'y', text: 'Y', min: -1000, max: 1000 },
   ];
-  const opLabel = (op: RoomShapeOp) => (op === 'add' ? 'Dodany' : op === 'cut' ? 'Odjęty' : 'Część wspólna:');
+  const opLabel = (op: RoomShapeOp) => (op === 'add' ? 'Dodany' : op === 'cut' ? 'Odjęty' : op === 'floor' ? 'Podłoga:' : 'Część wspólna:');
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
       <p className="text-xs font-medium text-[#e5e4e2]/80">Obszary sali ({shapes.length})</p>
       <p className="text-[11px] text-[#e5e4e2]/50">
         Obszary działają po kolei, jak warstwy: sala{onPlan ? ' z rzutu' : ''}, potem 1., 2., … — dodany dochodzi, odjęty wycina, część wspólna
         przycina wszystko przed nią (owal dodany po części wspólnej wychodzi poza nią, ze ścianami po łuku). Strzałki zmieniają kolejność.
+        Podłoga — strefa z własną nawierzchnią (np. dywan w części sali, parkiet przy scenie); sala i ściany bez zmian.
         Na widoku: środek obszaru — przesuń (Alt + klik — usuń), biały narożnik — rozmiar (Shift — kwadrat albo koło). Złote narożniki sali:
         ściany przyciągają się do kątów co 15° (0°, 30°, 45°, 90°…), Shift — tylko co 45°, Alt — bez przyciągania.
         {onPlan ? ' Na rzucie obiektu ściany z rzutu zostają, dochodzą ściany z krawędzi obszarów.' : ''}
       </p>
       {canEdit && (
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-4 gap-1">
           {ROOM_SHAPE_OPS.map((o) => (['rect', 'ellipse'] as const).map((kind) => (
             <VisualizationHint key={`${o.op}-${kind}`} className="w-full" title={`${o.label}: ${ROOM_SHAPE_LABELS[kind]}`} text={`${o.hint} Bez rysowania — obszar od razu na widoku.`}>
               <button type="button" onClick={() => onAdd(o.op, kind)}
                 className="flex w-full items-center gap-1 rounded-md border border-[#d3bb73]/20 px-1.5 py-1 text-[11px] text-[#d3bb73] hover:bg-[#d3bb73]/10">
-                {o.op === 'add' ? <Plus className="h-3 w-3 shrink-0" /> : o.op === 'cut' ? <Minus className="h-3 w-3 shrink-0" /> : <CircleDashed className="h-3 w-3 shrink-0" />}
+                {o.op === 'add' ? <Plus className="h-3 w-3 shrink-0" /> : o.op === 'cut' ? <Minus className="h-3 w-3 shrink-0" />
+                  : o.op === 'floor' ? <Layers className="h-3 w-3 shrink-0" /> : <CircleDashed className="h-3 w-3 shrink-0" />}
                 <span className="truncate">{kind === 'rect' ? 'Prostokąt' : 'Owal'}</span>
               </button>
             </VisualizationHint>
@@ -2500,7 +2505,7 @@ function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, o
             <div className="flex flex-wrap items-center gap-1">
               <div className="flex overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
                 {ROOM_SHAPE_OPS.map((o) => (
-                  <button key={o.op} type="button" onClick={() => onChange(shape.id, { op: o.op })}
+                  <button key={o.op} type="button" onClick={() => onChange(shape.id, o.op === 'floor' && !shape.floor ? { op: o.op, floor: { ...FLOOR_ZONE_DEFAULT } } : { op: o.op })}
                     className={`px-1.5 py-0.5 ${shape.op === o.op ? 'bg-[#d3bb73]/20 text-[#e5e4e2]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
                     {o.label}
                   </button>
@@ -2534,6 +2539,15 @@ function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, o
                 disabled={!canEdit} onCommit={(v) => onChange(shape.id, { [field.key]: v })} />
             ))}
           </div>
+          {shape.op === 'floor' && (() => {
+            const zone = shape.floor ?? FLOOR_ZONE_DEFAULT;
+            return (
+              <FloorSurfaceEditor title="Nawierzchnia strefy" none="Wykładzina / dywan (domyślnie)" value={shape.floor ?? null} canEdit={canEdit}
+                onChange={(next) => onChange(shape.id, { floor: next ?? { ...FLOOR_ZONE_DEFAULT } })} upload={surface.upload}
+                sampleUrl={zone.image ? surface.url(zone.image) : null}
+                hint="Nawierzchnia strefy w widoku, w linku i w plikach: wzór albo próbka ze zdjęcia, w kierunku osi rzutu jak podłoga sali." />
+            );
+          })()}
         </div>
       ))}
     </div>

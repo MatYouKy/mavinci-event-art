@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ImagePlus, RotateCw } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import {
@@ -15,7 +15,9 @@ import { inputClass, primaryButton, secondaryButton } from '../social/socialUi';
  * wycina się ze zdjęcia w oknie „Próbka podłogi”: zaznaczenie na zdjęciu (przeciągnij — nowe, w środku — przesuń, złoty
  * narożnik — rozmiar, „Kwadrat”), obrót o 90°, szerokość próbki na podłodze w metrach (długość z proporcji zaznaczenia — bez
  * rozciągania) i podgląd 3 × 3, jak próbka powtórzy się na podłodze. Próbka idzie do magazynu wizualizacji jak grafiki ekranów
- * (PNG do 1024 px). Mac — `FloorSampleSheet` w `VisualizationFloorSample.swift`.
+ * (PNG do 1024 px). Od u411: zdjęcie upuszcza się na okno (albo wybiera), a po wczytaniu jest kwadrat 1 × 1 m — ustawia się go na
+ * fragmencie zdjęcia, który na podłodze ma metr kwadratowy (inny wymiar — w polu boku). Mac — `FloorSampleSheet`
+ * w `VisualizationFloorSample.swift`.
  */
 
 export interface FloorSampleResult { blob: Blob; tile: { x: number; y: number }; color: string }
@@ -52,8 +54,10 @@ export function FloorSampleDialog({ onClose, onDone }: { onClose: () => void; on
   /** Zdjęcie (po obrocie) w pamięci i zaznaczenie w jego pikselach. */
   const [photo, setPhoto] = useState<HTMLCanvasElement | null>(null);
   const [rect, setRect] = useState<Rect | null>(null);
-  const [square, setSquare] = useState(false);
-  const [width, setWidth] = useState(0.6);
+  const [square, setSquare] = useState(true);
+  const [width, setWidth] = useState(1);
+  /** Plik przeciągany nad oknem (podświetlenie strefy upuszczania). */
+  const [over, setOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const drag = useRef<Drag | null>(null);
@@ -117,6 +121,16 @@ export function FloorSampleDialog({ onClose, onDone }: { onClose: () => void; on
       ctx.strokeRect(x, y, w, h);
       ctx.fillStyle = '#d3bb73';
       ctx.fillRect(x + w - HANDLE / 2, y + h - HANDLE / 2, HANDLE, HANDLE);
+      // Wymiar zaznaczenia na podłodze: „1 m²” (kwadrat 1 × 1 m) albo „0,6 × 0,6 m”.
+      const label = square && Math.abs(width - 1) < 1e-9 ? '1 m²' : `${metres(width)} × ${metres(length)} m`;
+      ctx.font = '600 14px system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(label).width;
+      const lx = x + w / 2 - tw / 2 - 6;
+      const ly = y + h / 2 - 11;
+      ctx.fillStyle = 'rgba(15,17,25,0.75)';
+      ctx.fillRect(lx, ly, tw + 12, 22);
+      ctx.fillStyle = '#d3bb73';
+      ctx.fillText(label, lx + 6, ly + 16);
     }
     const pv = preview.current?.getContext('2d');
     if (!pv) return;
@@ -127,7 +141,7 @@ export function FloorSampleDialog({ onClose, onDone }: { onClose: () => void; on
     for (let i = 0; i < 3; i++) {
       for (let j = 0; j * ch < PREVIEW; j++) pv.drawImage(photo, rect.x, rect.y, rect.w, rect.h, i * cell, j * ch, cell, ch);
     }
-  }, [photo, rect, fit, ox, oy]);
+  }, [photo, rect, fit, ox, oy, square, width, length]);
 
   const toPhoto = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -169,6 +183,18 @@ export function FloorSampleDialog({ onClose, onDone }: { onClose: () => void; on
     }
   };
 
+  // Zdjęcie upuszczone na okno (strefa przed wczytaniem albo zdjęcie — podmiana).
+  const dropProps = {
+    onDragOver: (event: ReactDragEvent) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setOver(true); },
+    onDragLeave: () => setOver(false),
+    onDrop: (event: ReactDragEvent) => {
+      event.preventDefault();
+      setOver(false);
+      const file = Array.from(event.dataTransfer.files).find((f) => /^image\//.test(f.type)) ?? event.dataTransfer.files[0];
+      if (file) void load(file);
+    },
+  };
+
   const done = async () => {
     if (!photo || !rect) return;
     if (!(width >= FLOOR_TILE_LIMITS.min && width <= FLOOR_TILE_LIMITS.max && length >= FLOOR_TILE_LIMITS.min && length <= FLOOR_TILE_LIMITS.max)) {
@@ -193,18 +219,23 @@ export function FloorSampleDialog({ onClose, onDone }: { onClose: () => void; on
         <input ref={fileInput} type="file" accept="image/*" className="hidden"
           onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void load(file); }} />
         {!photo ? (
-          <button type="button" onClick={() => fileInput.current?.click()}
-            className="flex h-48 w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#d3bb73]/30 text-sm text-[#e5e4e2]/70 hover:bg-[#d3bb73]/5">
-            <ImagePlus className="h-6 w-6 text-[#d3bb73]" />Wybierz zdjęcie podłogi…
+          <button type="button" onClick={() => fileInput.current?.click()} {...dropProps}
+            className={`flex h-48 w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed text-sm text-[#e5e4e2]/70 ${over
+              ? 'border-[#d3bb73] bg-[#d3bb73]/10' : 'border-[#d3bb73]/30 hover:bg-[#d3bb73]/5'}`}>
+            <ImagePlus className="h-6 w-6 text-[#d3bb73]" />Przeciągnij tu zdjęcie podłogi
+            <span className="text-xs text-[#e5e4e2]/40">lub kliknij · JPG, PNG, WebP, HEIC</span>
           </button>
         ) : (
-          <canvas ref={view} width={VIEW_W} height={VIEW_H} className="w-full touch-none cursor-crosshair rounded-lg bg-[#0f1119]"
-            onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
-            aria-label="Zdjęcie podłogi — zaznacz próbkę" />
+          <div className={`rounded-lg ${over ? 'ring-2 ring-[#d3bb73]' : ''}`} {...dropProps}>
+            <canvas ref={view} width={VIEW_W} height={VIEW_H} className="w-full touch-none cursor-crosshair rounded-lg bg-[#0f1119]"
+              onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+              aria-label="Zdjęcie podłogi — ustaw kwadrat 1 m² na podłodze" />
+          </div>
         )}
         <p className="text-xs text-[#e5e4e2]/60">
-          Zaznacz na zdjęciu fragment, który powtarza się na podłodze — najlepiej dokładnie jedną płytkę, deskę z fugami albo pełny wzór
-          wykładziny, zdjęty z góry. Przeciągnij — nowe zaznaczenie, w środku — przesuń, złoty narożnik — rozmiar.
+          Ustaw złoty kwadrat na fragmencie zdjęcia, który na podłodze ma 1 × 1 m (np. metr kwadratowy wykładziny, panel parkietu
+          modułowego) — wizualizator powieli go na całym obszarze podłogi. Zdjęcie najlepiej z góry. W środku — przesuń, złoty narożnik
+          — rozmiar, przeciągnij obok — nowe zaznaczenie. Inny wymiar (np. płytka 60 cm) — wpisz bok poniżej. Inne zdjęcie — upuść je na okno.
         </p>
         {photo && (
           <div className="flex gap-4">
@@ -218,7 +249,7 @@ export function FloorSampleDialog({ onClose, onDone }: { onClose: () => void; on
                 </label>
               </div>
               <label className="block">
-                <span className="text-xs text-[#e5e4e2]/60">Szerokość próbki na podłodze [m] (np. płytka 0,6)</span>
+                <span className="text-xs text-[#e5e4e2]/60">{square ? 'Bok kwadratu na podłodze [m] (1 — metr kwadratowy)' : 'Szerokość zaznaczenia na podłodze [m]'}</span>
                 <input type="number" className={inputClass} min={FLOOR_TILE_LIMITS.min} max={FLOOR_TILE_LIMITS.max} step={0.01} value={width}
                   onChange={(e) => setWidth(Number(e.target.value))} />
               </label>

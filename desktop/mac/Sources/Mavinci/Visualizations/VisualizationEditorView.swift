@@ -1553,7 +1553,7 @@ private enum GroupHint {
     static let dissolve = "Usuwa grupę, elementy zostają na miejscu (grupy w niej idą piętro wyżej)."
 }
 
-/// Rysowanie obszarów sali (tryb „Sala”, jak `RoomDrawTools` w CRM): działanie (Dodaj / Odejmij / Część wspólna) i rodzaj;
+/// Rysowanie obszarów sali (tryb „Sala”, jak `RoomDrawTools` w CRM): działanie (Dodaj / Odejmij / Część wspólna / Podłoga) i rodzaj;
 /// przeciąganie po podłodze rysuje obszar.
 struct VisualizationRoomDrawTools: View {
     @ObservedObject var store: VisualizationsStore
@@ -1565,7 +1565,7 @@ struct VisualizationRoomDrawTools: View {
                 ForEach(SceneRoomShape.Op.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden()
-            .infoPopover("Dodaj / Odejmij / Część wspólna", SceneRoomShape.Op.allCases.map { $0.label + " — " + $0.hint }.joined(separator: " "))
+            .infoPopover("Dodaj / Odejmij / Część wspólna / Podłoga", SceneRoomShape.Op.allCases.map { $0.label + " — " + $0.hint }.joined(separator: " "))
             HStack(spacing: 6) {
                 tool(.rect, "Prostokąt", "rectangle")
                 tool(.ellipse, "Owal", "oval")
@@ -1601,7 +1601,7 @@ struct VisualizationRoomShapesPanel: View {
             Text("Obszary sali (\(store.shapes.count))").font(.callout.weight(.medium))
             Text(summary).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if store.canEdit {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
                     ForEach(SceneRoomShape.Op.allCases) { op in
                         addButton(op, .rect)
                         addButton(op, .ellipse)
@@ -1622,7 +1622,7 @@ struct VisualizationRoomShapesPanel: View {
             + "część wspólna przycina wszystko przed nią (owal dodany po części wspólnej wychodzi poza nią, ze ścianami po łuku). "
             + "Strzałki zmieniają kolejność. Na widoku: środek obszaru — przesuń (⌥ + kliknięcie — usuń), biały narożnik — rozmiar "
             + "(⇧ — kwadrat albo koło). Złote narożniki sali: ściany przyciągają się do kątów co 15° (0°, 30°, 45°, 90°…), ⇧ — tylko co 45°, "
-            + "⌥ — bez przyciągania."
+            + "⌥ — bez przyciągania. Podłoga — strefa z własną nawierzchnią (np. dywan w części sali, parkiet przy scenie); sala i ściany bez zmian."
         if onPlan { text += " Na rzucie obiektu ściany z rzutu zostają, dochodzą ściany z krawędzi obszarów." }
         return text
     }
@@ -1633,6 +1633,7 @@ struct VisualizationRoomShapesPanel: View {
         case .add: symbol = "plus.square"
         case .cut: symbol = "minus.square"
         case .intersect: symbol = "square.dashed"
+        case .floor: symbol = "square.stack.3d.down.forward"
         }
         let title = kind == .rect ? "Prostokąt" : "Owal"
         return Button { store.addRoomShape(op, kind) } label: {
@@ -1662,7 +1663,12 @@ struct VisualizationRoomShapesPanel: View {
                 }
             }
             if store.canEdit {
-                Picker("Działanie", selection: Binding(get: { shape.op }, set: { op in store.updateRoomShape(shape.id) { $0.op = op } })) {
+                Picker("Działanie", selection: Binding(get: { shape.op }, set: { op in
+                    store.updateRoomShape(shape.id) { s in
+                        s.op = op
+                        if op == .floor, s.floor == nil { s.floor = SceneRoomShape.floorDefault }
+                    }
+                })) {
                     ForEach(SceneRoomShape.Op.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
@@ -1686,6 +1692,16 @@ struct VisualizationRoomShapesPanel: View {
                 field("Obrót [°]", shape.rotation) { v in store.updateRoomShape(shape.id) { $0.rotation = v } }
                 field("X [m]", shape.x) { v in store.updateRoomShape(shape.id) { $0.x = v } }
                 field("Y [m]", shape.y) { v in store.updateRoomShape(shape.id) { $0.y = v } }
+            }
+            if shape.op == .floor {
+                // Nawierzchnia strefy podłogi (u411) — jak podłoga sali.
+                let zone = shape.floor ?? SceneRoomShape.floorDefault
+                FloorSurfacePicker(
+                    title: "Nawierzchnia strefy", none: "Wykładzina / dywan (domyślnie)", value: shape.floor, canEdit: store.canEdit,
+                    sampleImage: zone.sample.flatMap { store.graphicImages[$0.image] },
+                    hint: "Nawierzchnia strefy w widoku, w linku i w plikach: wzór albo próbka ze zdjęcia, w kierunku osi rzutu jak podłoga sali.",
+                    set: { next in store.updateRoomShape(shape.id) { $0.floor = next ?? SceneRoomShape.floorDefault } },
+                    upload: { await store.uploadFloorSample($0) })
             }
         }
         .controlSize(.small)
