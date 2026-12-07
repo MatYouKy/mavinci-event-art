@@ -125,6 +125,17 @@ python -m mavinci_cad pdf2dxf rzut.pdf -o rzut.dxf --obszar 110,245,2930,2140 --
 
 Sprawdzone na rzucie piętra z ArchiCAD (A0, 119 tys. odcinków, 22 style kresek): skala z 41 zgodnych wymiarów (z 72) różni się o 0,01% od wymiaru całkowitego 37,50 m; taras i budynek trafiły na miejsce, a projekt MAPP 3D z tego rzutu liczy predykcję na tarasie.
 
+### Matryca sali z PDF (u420)
+
+Hotele wysyłają zwykle **matrycę sali** — rysunek z Worda, Excela albo PowerPointa zapisany do PDF: ściany jako szare pasy, drzwi i ściany przesuwne jako białe prostokąty z obrysem na pasie ściany z podpisem („Drzwi Foyer”, „Ściana przesuwna Concordia”), podział sali na części jako cienkie jaśniejsze pasy, wymiary jako strzałki z opisem „570cm”, a nad salą legenda (stoły, krzesła) i tytuł („Plan - Nautica”). `pdf_matrix.py` rozpoznaje taki PDF przed zwykłym odczytem kresek (`plans.plan_to_dxf`, `POST /v1/rzut`):
+
+- **wnętrze sali** — obszar zamknięty ścianami, drzwiami i ścianami przesuwnymi (raster 5 px/pt, szczeliny między figurami do 3 pt domykane — w Wordzie pas ściany i prostokąt drzwi rzadko się stykają, kontur, uproszczenie); z podziałami — części sali. Legenda, tytuł i wymiary leżą poza ścianami i nie trafiają do rzutu;
+- **położenia z opisanych wymiarów, nie z proporcji rysunku** (rysowane myszką): kolejne wymiary na jednej linii to łańcuch punktów o znanym położeniu w cm; łańcuchy z różnych stron sali łączy wspólna krawędź ściany albo podziału; każdy narożnik wnętrza, koniec drzwi, ściany przesuwnej i podziału trafia w punkt łańcucha (do 4 pt, z łańcucha najbliżej), bez niego — w skalę ze wszystkich wymiarów (raport podaje, ile współrzędnych jest z wymiarów, a ile ze skali);
+- **nazwy części** — duże napisy nad, pod albo obok części („Nautica I”); jedna część bez napisu — nazwa z tytułu. W CRM numer rzymski na końcu nazwy = arabski („Nautica II” = sala „Nautica 2”, u421);
+- **wynik** — DXF w metrach: `SCIANY` (lica wewnętrzne bez otworów drzwi; ściana przesuwna do innej sali w samej sali jest ścianą), `DRZWI` (z ząbkami), `PRZEJSCIA` (ściana przesuwna do innej sali + tekst z nazwą sali), `PODZIAL_<n>`, `CZESCI_SAL`, `OPISY`. Raport rzutu ma `przejscia` (do której sali, z której części, odcinek), `podzialy_odcinki`, `drzwi` (opis i odcinek) i `matryca` (skala, liczby, uwagi). Uwagi: wymiary bez opisu tekstem (np. opis zapisany jako rysunek) i ściany ukośne z długością wynikającą z wymiarów w osiach — do porównania z matrycą.
+
+Sprawdzone na matrycach Hotelu Omega (Nautica, Concordia): wszystkie współrzędne z opisanych wymiarów, Nautica 25,60 × 13,20 m z częściami I–III (Nautica I ze ściętym narożnikiem 6,30 × 5,80 m) i przejściem 7,30 m do Concordii, Concordia 25,15 × 12,95 m z przejściem 6,00 m do Nautiki. Test `test_pdf_matrix` (matryca rysowana w teście — planów hotelu nie ma w repozytorium).
+
 ### Sale łączone
 
 Część obiektów ma sale, które łączy się w jedną przez otwarcie ścian przesuwnych — np. Hotel Omega: od lewej Nautica I, II, III i przylegająca do nich Concordia. Opis takiego obiektu siedzi w samym rzucie DXF (`rooms.py`), więc do sali w CRM wystarcza jeden plik:

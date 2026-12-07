@@ -919,6 +919,89 @@ def test_pdf_plan_without_dimensions_needs_scale(tmp_path):
     assert info["skala"]["recznie"] is True and info["zakres_m"][2] - info["zakres_m"][0] == pytest.approx(10.0, abs=0.02)
 
 
+def _matrix_pdf(path, *, shift_door=1.0):
+    """Matryca sali jak od hotelu (u420): ściany — szare pasy, drzwi i ściana przesuwna — białe prostokąty z obrysem i podpisem,
+    podział — cienki jaśniejszy pas, wymiary — strzałki z opisem „…cm”, legenda (stół) i tytuł poza salą. Skala 4 cm/pt;
+    drzwi narysowane o ``shift_door`` pt obok wymiaru (proporcje matrycy są przybliżone — liczą się opisy)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Polygon, Rectangle
+
+    matplotlib.rcParams["pdf.fonttype"] = 42
+    W, H = 400.0, 340.0
+    fig = plt.figure(figsize=(W / 72, H / 72))
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(0, W)
+    ax.set_ylim(H, 0)
+    ax.set_axis_off()
+
+    def box(x0, y0, x1, y1, face, edge="none", lw=0.0):
+        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, facecolor=face, edgecolor=edge, linewidth=lw))
+
+    for x0, y0, x1, y1 in ((92, 92, 308, 100), (92, 100, 100, 258), (92, 250, 160, 258), (192, 250, 308, 258), (300, 92, 308, 150)):
+        box(x0, y0, x1, y1, "0.651")
+    box(160 + shift_door, 249, 192 - 2 + shift_door, 259, "white", "black", 2.0)  # drzwi 120 cm (rysunek o 1 pt obok)
+    box(302, 150, 306, 250, "white", "black", 2.0)  # ściana przesuwna do sali „Druga”
+    box(199, 100, 201, 250, "0.851")  # podział Sala A | Sala B
+    box(20, 20, 60, 40, "none", (0.122, 0.286, 0.49), 2.0)  # legenda: stół (poza salą)
+    ax.text(40, 30, "Stół 90x200", fontsize=5, ha="center", va="center")
+
+    def chain(knots, at, axis, labels):
+        for (a, b), text in zip(zip(knots[:-1], knots[1:]), labels):
+            for tip, sign in ((a, -1), (b, 1)):
+                if axis == "x":
+                    ax.add_patch(Polygon([(tip, at), (tip - sign * 4, at - 2), (tip - sign * 4, at + 2)], closed=True, facecolor="black"))
+                else:
+                    ax.add_patch(Polygon([(at, tip), (at - 2, tip - sign * 4), (at + 2, tip - sign * 4)], closed=True, facecolor="black"))
+            if axis == "x":
+                ax.plot([a, b], [at, at], color="black", lw=0.7)
+                ax.text((a + b) / 2, at - 4, text, fontsize=6, ha="center", va="baseline")
+            else:
+                ax.plot([at, at], [a, b], color="black", lw=0.7)
+                ax.text(at - 4, (a + b) / 2, text, fontsize=6, ha="right", va="center", rotation=90)
+
+    chain([100, 160, 190, 300], 275, "x", ["240cm", "120cm", "440cm"])
+    chain([100, 200, 300], 75, "x", ["400cm", "400cm"])
+    chain([100, 150, 250], 335 - 10, "y", ["200cm", "400cm"])
+    chain([100, 250], 75, "y", ["600cm"])
+    ax.text(176, 255, "Drzwi Foyer", fontsize=4, ha="center", va="center")
+    ax.text(312, 200, "Ściana przesuwna Druga", fontsize=4, ha="left", va="center", rotation=90)
+    ax.text(150, 305, "Sala A", fontsize=20, ha="center", va="center", color="0.7")
+    ax.text(250, 305, "Sala B", fontsize=20, ha="center", va="center", color="0.7")
+    ax.text(200, 40, "Plan - Testowa", fontsize=18, ha="center", va="center")
+    fig.savefig(path)
+    plt.close(fig)
+
+
+def test_pdf_matrix(tmp_path):
+    """Matryca sali z PDF (u420): wnętrze z szarych ścian, części z podziału i nazw pod salą, drzwi, przejście do innej sali —
+    położenia z opisanych wymiarów (nie z proporcji rysunku), legenda pominięta; raport rzutu z przejściami i drzwiami."""
+    pytest.importorskip("pdfplumber")
+    pytest.importorskip("contourpy")
+    from mavinci_cad.pdf_matrix import matrix_to_dxf
+    from mavinci_cad.plans import process_plan
+
+    _matrix_pdf(tmp_path / "matryca.pdf")
+    info = matrix_to_dxf(tmp_path / "matryca.pdf", tmp_path / "m.dxf")
+    assert info["nazwa"] == "Testowa" and info["wspolrzedne_ze_skali"] == 0 and info["skala_cm_na_pt"] == pytest.approx(4.0, rel=0.02)
+    parts = {p["nazwa"]: sorted(map(tuple, p["obrys"])) for p in info["czesci"]}
+    assert parts == {"Sala A": [(0.0, 0.0), (0.0, 6.0), (4.0, 0.0), (4.0, 6.0)], "Sala B": [(4.0, 0.0), (4.0, 6.0), (8.0, 0.0), (8.0, 6.0)]}
+    (door,) = info["drzwi"]
+    assert door["opis"] == "Drzwi Foyer" and door["szerokosc_m"] == pytest.approx(1.2) and sorted(door["odcinek"][::2]) == [2.4, 3.6]
+    (passage,) = info["przejscia"]
+    assert passage["do"] == "Druga" and sorted(passage["odcinek"][1::2]) == [0.0, 4.0] and passage["odcinek"][0] == 8.0
+    report = process_plan(tmp_path / "matryca.pdf", tmp_path / "rzut", "rzut")
+    assert {p["nazwa"] for p in report["czesci"]} == {"Sala A", "Sala B"} and report["matryca"]["wspolrzedne_ze_skali"] == 0
+    assert list(report["sciany_przesuwne"].values()) == [["Sala A", "Sala B"]] or list(report["sciany_przesuwne"].values()) == [["Sala B", "Sala A"]]
+    assert list(report["podzialy_odcinki"].values())[0][0::2] == [4.0, 4.0]
+    assert report["przejscia"] == [{"do": "Druga", "czesc": "Sala B", "odcinek": passage["odcinek"]}]
+    assert report["drzwi"][0]["opis"] == "Drzwi Foyer" and any(w.startswith("Matryca sali:") for w in report["ostrzezenia"])
+    lines = json.loads((tmp_path / "rzut" / "rzut_linie.json").read_text())
+    xs = lines["linie"]["sciany"][0::2]
+    assert min(xs) == 0.0 and max(xs) == 8.0  # legenda (stół) poza rzutem
+
+
 def test_audience_areas_from_scene():
     """Taras albo sala o nieregularnym kształcie: strefy widowni podane w scenie (wypukłe), parkiet wycięty."""
     scene = Scene(name="t")

@@ -8,10 +8,12 @@ zamieniane na DXF w metrach (``rzut.dxf`` w wyniku); DXF zostaje bez zmian.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import tempfile
 from pathlib import Path
 
+import ezdxf
 import numpy as np
 
 from .rooms import PARTITION_PREFIX, load_object
@@ -40,13 +42,66 @@ def plan_to_dxf(src: Path, work: Path, *, units: str | None = None, scale: float
         notes.append(f"DWG {conv.version_name} odczytany przez LibreDWG.")
         return conv.dxf_path, read_venue(conv.dxf_path, units=units), notes
     if ext == ".pdf":
+        from .pdf_matrix import matrix_to_dxf
         from .pdf_plan import PT_M, pdf_to_dxf
+
+        # Matryca sali od hotelu (ściany jako szare pasy, wymiary „570cm”) — położenia z opisanych wymiarów (u420).
+        out_dxf = work / (src.stem + ".dxf")
+        info = matrix_to_dxf(src, out_dxf)
+        if info is not None:
+            notes.append(f"Matryca sali: {info['wymiary_w_osiach']} opisanych wymiarów, {info['wspolrzedne_z_wymiarow']} współrzędnych "
+                         f"z wymiarów, {info['wspolrzedne_ze_skali']} ze skali rysunku.")
+            notes.extend(info["uwagi"])
+            out_dxf.with_suffix(".matryca.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+            return out_dxf, read_venue(out_dxf), notes
 
         info = pdf_to_dxf(src, work / (src.stem + ".dxf"), m_per_pt=PT_M * scale if scale else None)
         how = "podana ręcznie" if scale else "z opisów wymiarów"
         notes.append(f"PDF: skala {info['skala']['skala_na_papierze']} {how}; warstwy = style kresek.")
         return work / (src.stem + ".dxf"), read_venue(work / (src.stem + ".dxf")), notes
     raise ValueError(f"Nieobsługiwany format rzutu {ext or '(brak)'}. Obsługiwane: DXF, DWG, PDF (wektorowy).")
+
+
+PASSAGE_LAYER = "PRZEJSCIA"
+
+
+def plan_passages(dxf: Path, venue, obj: dict | None) -> tuple[list[dict], dict]:
+    """Przejścia do innych sal (warstwa ``PRZEJSCIA``: odcinek i tekst z nazwą sali obok) i położenie podziałów między częściami
+    (``PODZIAL*``) — w metrach w układzie rzutu. Edytor układu sal łączy sale ich przejściami (u420)."""
+    from .rooms import _boundary_distance  # noqa: PLC0415
+
+    passages: list[dict] = []
+    parts = (obj or {}).get("parts") or {}
+    segs = venue.segments.get(PASSAGE_LAYER)
+    if segs is not None and len(segs):
+        texts = []
+        try:
+            doc = ezdxf.readfile(str(dxf))
+            k = venue.unit_to_m
+            for e in doc.modelspace().query("TEXT MTEXT"):
+                if e.dxf.layer.upper() == PASSAGE_LAYER:
+                    text = e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()
+                    at = e.dxf.insert
+                    texts.append((float(at.x) * k, float(at.y) * k, " ".join(str(text).split())))
+        except (OSError, ezdxf.DXFError):
+            texts = []
+        for seg in np.asarray(segs, dtype=float)[:, :, :2]:
+            mid = seg.mean(0)
+            near = min(texts, key=lambda t: math.hypot(t[0] - mid[0], t[1] - mid[1]), default=None)
+            partner = near[2] if near and math.hypot(near[0] - mid[0], near[1] - mid[1]) <= 3.0 else ""
+            part = min(parts, key=lambda n: _boundary_distance(mid, parts[n]["area"]), default=None)
+            if part is not None and _boundary_distance(mid, parts[part]["area"]) > 0.3:
+                part = None
+            passages.append({"do": partner, "czesc": part, "odcinek": [round(float(v), 4) for v in seg.reshape(-1)]})
+    lines = {}
+    for layer in ((obj or {}).get("partitions") or {}):
+        s = venue.segments.get(layer)
+        if s is None or not len(s):
+            continue
+        arr = np.asarray(s, dtype=float)[:, :, :2]
+        longest = arr[int(np.argmax(np.hypot(*(arr[:, 1] - arr[:, 0]).T)))]
+        lines[layer] = [round(float(v), 4) for v in longest.reshape(-1)]
+    return passages, lines
 
 
 LINES_FORMAT = "mavinci-rzut-linie"
@@ -143,6 +198,9 @@ def process_plan(src: str | Path, out_dir: str | Path, name: str, *, units: str 
             if "CZESCI_SAL" not in str(exc) or "nie ma części" not in str(exc):
                 warnings.append(f"Części sal: {exc}")
         render_plan(venue, obj, out / f"{name}_podglad.png", title=src.stem)
+        passages, partition_lines = plan_passages(dxf, venue, obj)
+        side = Path(dxf).with_suffix(".matryca.json")
+        matrix = json.loads(side.read_text(encoding="utf-8")) if side.is_file() else None
         walls = list((obj or {}).get("walls") or venue.wall_layers() + venue.column_layers())
         lines = plan_lines(venue, walls, (obj or {}).get("partitions") or {})
         (out / f"{name}_linie.json").write_text(json.dumps(lines, separators=(",", ":")), encoding="utf-8")
@@ -156,9 +214,15 @@ def process_plan(src: str | Path, out_dir: str | Path, name: str, *, units: str 
         "sala": venue.summary(),
         "czesci": parts,
         "sciany_przesuwne": (obj or {}).get("partitions") or {},
+        "podzialy_odcinki": partition_lines,
+        "przejscia": passages,
         "sciany": (obj or {}).get("walls") or venue.wall_layers() + venue.column_layers(),
         "ostrzezenia": warnings,
         "pliki": files,
     }
+    if matrix:
+        report["matryca"] = {k: matrix[k] for k in ("nazwa", "skala_cm_na_pt", "wymiary_w_osiach", "wspolrzedne_z_wymiarow",
+                                                    "wspolrzedne_ze_skali", "uwagi")}
+        report["drzwi"] = matrix.get("drzwi") or []
     (out / f"{name}_raport.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return report

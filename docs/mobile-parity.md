@@ -3284,3 +3284,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **Mac** — `Visualizations/VisualizationEditorView.swift`: niedomknięty cudzysłów w ostrzeżeniu o wysokości statywu (`standText`, u416) przerywał `yarn build:mac` („unterminated string literal”). Tekst bez zmian (jak w CRM).
 - **CRM, telefon, wizualizator, migracja** — bez zmian.
+
+## Matryce sal z PDF (u420)
+
+- **Wizualizator** — `cad-service/mavinci_cad/pdf_matrix.py` (nowy: matryca sali z PDF → DXF w metrach z wymiarów, części, drzwi, przejścia), `plans.py` (`plan_to_dxf` najpierw sprawdza matrycę; raport rzutu: `przejscia`, `podzialy_odcinki`, `drzwi`, `matryca`), test `test_pdf_matrix`, README.
+- **CRM, Mac, telefon, migracja** — bez zmian (CRM i Mac dostają te dane w raporcie rzutu — od u421).
