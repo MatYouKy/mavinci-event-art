@@ -715,7 +715,8 @@ struct VisualizationEditorView: View {
     private var sharePanel: some View {
         LocationPanel(title: "Link dla klienta", symbol: "link") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Widoki z ostatniego przeliczenia, rzut i model 3D (na iPhonie — w rozszerzonej rzeczywistości), bez logowania.")
+                Text("Zapisana scena w 3D — obracanie, przybliżanie, widoki z góry, z przodu i z boku, warstwy; gdy przeliczenie jest aktualne, "
+                     + "także widoki z wizualizatora i model do rozszerzonej rzeczywistości na iPhonie. Bez logowania.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let link = detail?.shareUrl {
                     HStack {
@@ -729,7 +730,7 @@ struct VisualizationEditorView: View {
                     if store.canEdit { Button("Wyłącz link", role: .destructive) { Task { await store.share(false) } } }
                 } else if store.canEdit {
                     Button { Task { await store.share(true) } } label: { Label("Utwórz link", systemImage: "link.badge.plus") }
-                        .disabled(detail?.build == nil)
+                        .disabled(store.items.isEmpty)
                 }
             }
         }

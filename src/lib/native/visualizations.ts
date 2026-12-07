@@ -273,11 +273,11 @@ export async function visualizationEquipmentSearch(ctx: NativeContext, query: st
 }
 
 /** Wpisy katalogu dla sprzętu ze sceny (z wpisem — jak w katalogu, bez wpisu — prostopadłościan) i ścieżki modeli 3D. */
-async function sceneCatalog(ctx: NativeContext, ids: string[]) {
+async function sceneCatalog(db: NativeContext['supabase'], ids: string[]) {
   const catalog: Record<string, SceneCatalogItem> = {};
   const models: Record<string, string> = {};
   if (!ids.length) return { catalog, models };
-  const s = ctx.supabase;
+  const s = db;
   const [profiles, equipment] = await Promise.all([
     s.from('equipment_visual_profiles').select(`*, equipment_items:equipment_id(${EQUIPMENT_FIELDS})`).in('equipment_id', ids),
     s.from('equipment_items').select(EQUIPMENT_FIELDS).in('id', ids),
@@ -311,13 +311,13 @@ async function readRow(ctx: NativeContext, id: string) {
   return data as Row;
 }
 
-async function planDetail(ctx: NativeContext, planId: string | null) {
+async function planDetail(db: NativeContext['supabase'], planId: string | null) {
   if (!planId) return null;
-  const { data: row, error } = await ctx.supabase.from('location_plans').select('*').eq('id', planId).maybeSingle();
+  const { data: row, error } = await db.from('location_plans').select('*').eq('id', planId).maybeSingle();
   if (error) throw error;
   if (!row) return null;
   const paths = [row.preview_path, row.lines_path].filter(Boolean) as string[];
-  const { data: signed } = await ctx.supabase.storage.from(LOCATION_PLAN_BUCKET).createSignedUrls(paths, LINK_TTL);
+  const { data: signed } = await db.storage.from(LOCATION_PLAN_BUCKET).createSignedUrls(paths, LINK_TTL);
   const url = (path: string | null) => (path ? signed?.find((entry) => entry.path === path)?.signedUrl || null : null);
   const report = (row.report || {}) as Row;
   return {
@@ -358,9 +358,9 @@ async function ownerName(ctx: NativeContext, ownerId: string | null) {
 }
 
 /** Podpisane adresy grafik sceny (`grafika/…png` → adres na godzinę) — do podglądu w edytorze. */
-async function graphicLinks(ctx: NativeContext, id: string, paths: string[]): Promise<Record<string, string>> {
+async function graphicLinks(db: NativeContext['supabase'], id: string, paths: string[]): Promise<Record<string, string>> {
   if (!paths.length) return {};
-  const { data } = await ctx.supabase.storage.from(VISUALIZATION_BUCKET).createSignedUrls(paths.map((p) => `${id}/${p}`), LINK_TTL);
+  const { data } = await db.storage.from(VISUALIZATION_BUCKET).createSignedUrls(paths.map((p) => `${id}/${p}`), LINK_TTL);
   const out: Record<string, string> = {};
   (data || []).forEach((entry, k) => {
     if (entry?.signedUrl) out[paths[k]] = entry.signedUrl;
@@ -373,8 +373,8 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
   const row = await readRow(ctx, checkId(id));
   const scene = sceneOf(row);
   const [plan, { catalog }, files, power, owner, graphics] = await Promise.all([
-    planDetail(ctx, row.plan_id ?? null), sceneCatalog(ctx, sceneEquipmentIds(scene)), buildLinks(ctx, row), visualizationPower(ctx, row, scene),
-    ownerName(ctx, ownerOf(row)), graphicLinks(ctx, String(row.id), sceneGraphics(scene)),
+    planDetail(ctx.supabase, row.plan_id ?? null), sceneCatalog(ctx.supabase, sceneEquipmentIds(scene)), buildLinks(ctx, row),
+    visualizationPower(ctx, row, scene), ownerName(ctx, ownerOf(row)), graphicLinks(ctx.supabase, String(row.id), sceneGraphics(scene)),
   ]);
   return {
     visualization: {
@@ -412,6 +412,20 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
     catalog,
     power,
   };
+}
+
+/**
+ * Scena do pokazania bez logowania (link dla klienta, u406): zapisana scena, rzut obiektu (podpisane adresy podglądu i linii),
+ * wybrane części sal, wpisy katalogu dla sprzętu ze sceny (bez stanów magazynu, notatek i poboru prądu — to dane firmy)
+ * i grafiki na ekranach. Wywołuje `sharedVisualization` kluczem serwisowym, po sprawdzeniu tokenu linku.
+ */
+export async function visualizationShowcase(db: NativeContext['supabase'], row: Row) {
+  const scene = sceneOf(row);
+  const [plan, { catalog }, graphics] = await Promise.all([
+    planDetail(db, row.plan_id ?? null), sceneCatalog(db, sceneEquipmentIds(scene)), graphicLinks(db, String(row.id), sceneGraphics(scene)),
+  ]);
+  for (const entry of Object.values(catalog)) entry.catalog = { ...entry.catalog, quantity_owned: null, note: null, power_w: null };
+  return { scene, plan, parts: (Array.isArray(row.parts) ? row.parts : []) as string[], catalog, graphics };
 }
 
 // MARK: Źródła prądu (lokalizacja)
@@ -548,7 +562,7 @@ export async function updateVisualizationPower(ctx: NativeContext, body: Row) {
     // Sala pod punktem: część rzutu o tej nazwie albo pas sali w sali z wymiarów; inaczej pierwsza sala wizualizacji.
     let roomId: string | null = null;
     if (frame!.frame === 'plan') {
-      const plan = await planDetail(ctx, frame!.planId);
+      const plan = await planDetail(ctx.supabase, frame!.planId);
       const inside = (poly: number[][], x: number, y: number) => {
         let hit = false;
         for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -797,7 +811,7 @@ export async function uploadVisualizationGraphic(ctx: NativeContext, id: string,
   const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
   const { error } = await bucket.upload(`${row.id}/${path}`, bytes, { contentType: 'image/png', upsert: true, cacheControl: '31536000' });
   if (error) fail(`Nie udało się zapisać grafiki: ${error.message}`);
-  const links = await graphicLinks(ctx, String(row.id), [path]);
+  const links = await graphicLinks(ctx.supabase, String(row.id), [path]);
   return { ok: true, path, url: links[path] ?? null, width: size!.width, height: size!.height };
 }
 
@@ -820,7 +834,7 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
   if (!canEditRow(r, row, ctx)) fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
   const scene = sceneOf(row);
   if (!scene.items.length) fail('Scena jest pusta — dodaj elementy.');
-  const { catalog, models } = await sceneCatalog(ctx, sceneEquipmentIds(scene));
+  const { catalog, models } = await sceneCatalog(ctx.supabase, sceneEquipmentIds(scene));
   const files: { name: string; data: Buffer }[] = [];
   const modelPaths: Record<string, string> = {};
   for (const [key, path] of Object.entries(models)) {
@@ -987,7 +1001,7 @@ export async function shareVisualization(ctx: NativeContext, body: Row, origin: 
   const id = checkId(body.id);
   const row = await readRow(ctx, id);
   const enabled = body.enabled === true;
-  if (enabled && !row.build?.files) fail('Najpierw przelicz wizualizację — link pokazuje rzut i widoki z ostatniego przeliczenia.');
+  if (enabled && !sceneOf(row).items.length) fail('Scena jest pusta — dodaj elementy i zapisz wizualizację przed utworzeniem linku.');
   const token = enabled ? row.share_token || randomBytes(32).toString('base64url') : null;
   const { data, error } = await ctx.supabase.from('visualizations')
     .update({ share_token: token, shared_at: enabled ? new Date().toISOString() : null }).eq('id', id).select('id');
@@ -1091,7 +1105,7 @@ export async function visualizationBlocks(ctx: NativeContext) {
   }
   const blocks = ((data || []) as Row[]).map((row) => blockOf(row, r, ctx)).filter((b): b is SceneBlock => !!b);
   const ids = [...new Set(blocks.flatMap((b) => b.items.map((i) => i.equipmentId).filter((v): v is string => !!v)))];
-  const { catalog } = await sceneCatalog(ctx, ids);
+  const { catalog } = await sceneCatalog(ctx.supabase, ids);
   return { blocks, catalog, canCreate: r.edit || r.manage, unavailable: false };
 }
 
@@ -1222,7 +1236,7 @@ export async function visualizationDecor(ctx: NativeContext) {
     .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
   const library = ((compositions.data || []) as Row[]).map((row) => compositionOf(row, r, ctx)).filter((x): x is DecorComposition => !!x);
   const ids = [...new Set([...list.map((x) => x.equipmentId), ...library.flatMap((c) => decorBom(c.config).map((l) => l.equipmentId))])];
-  const { catalog } = await sceneCatalog(ctx, ids);
+  const { catalog } = await sceneCatalog(ctx.supabase, ids);
   return { shapes: list, compositions: library, catalog, canCreate: r.edit || r.manage, canManageShapes: manage, unavailable: false };
 }
 

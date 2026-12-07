@@ -1728,7 +1728,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
           <div className={`${cardClass} space-y-2 p-4`}>
             <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Link dla klienta</h3>
-            <p className="text-xs text-[#e5e4e2]/60">Widoki z ostatniego przeliczenia, rzut i model 3D (na iPhonie — w rozszerzonej rzeczywistości), bez logowania.</p>
+            <p className="text-xs text-[#e5e4e2]/60">Zapisana scena w 3D — obracanie, przybliżanie, widoki z góry, z przodu i z boku, warstwy; gdy przeliczenie jest aktualne, także widoki z wizualizatora i model do rozszerzonej rzeczywistości na iPhonie. Bez logowania.</p>
             {viz.shareUrl ? (
               <>
                 <div className="flex items-center gap-2">
@@ -1738,7 +1738,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                 {canEdit && <button type="button" className={dangerButton} onClick={() => share(false)}>Wyłącz link</button>}
               </>
             ) : (
-              canEdit && <button type="button" className={secondaryButton} disabled={!viz.build} onClick={() => share(true)}><Link2 className="h-4 w-4" />Utwórz link</button>
+              canEdit && <button type="button" className={secondaryButton} disabled={!items.length} onClick={() => share(true)}><Link2 className="h-4 w-4" />Utwórz link</button>
             )}
           </div>
         </div>

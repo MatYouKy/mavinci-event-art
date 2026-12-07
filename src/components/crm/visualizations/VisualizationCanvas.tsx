@@ -109,12 +109,20 @@ interface Props {
   reference: SceneReference | null;
   /** Podłoga sali (deski, płytki, wykładzina, beton) — wzór na podłodze; `null` — jasna. */
   floor: SceneFloor | null;
+  /**
+   * Podgląd bez edycji (link dla klienta, u406): bez zaznaczania i położenia kursora, bez warstw pomocniczych (tylko ściany
+   * i „Cała sala”), start w 3D, podpowiedź o obracaniu i przybliżaniu; nic nie zapisuje się w przeglądarce.
+   */
+  viewer?: boolean;
+  /** Elementy niewidoczne (warstwy wyłączone na stronie linku) — zostają w scenie (kierunek sceny), ale nie są rysowane. */
+  hidden?: (item: SceneItem) => boolean;
 }
 
 /** Warstwy pomocnicze widoku (zapamiętane w przeglądarce). */
 interface Layers { axis: boolean; rings: boolean; coverage: boolean; power: boolean }
 const LAYERS_KEY = 'mavinci.visualizations.layers';
 const DEFAULT_LAYERS: Layers = { axis: true, rings: false, coverage: false, power: true };
+const VIEWER_LAYERS: Layers = { axis: false, rings: false, coverage: false, power: false };
 function readLayers(): Layers {
   try {
     const raw = typeof window !== 'undefined' ? window.localStorage.getItem(LAYERS_KEY) : null;
@@ -237,7 +245,7 @@ function referenceSegment(ref: SceneReference, bounds: [number, number, number, 
 export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
-  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor,
+  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor, viewer = false, hidden,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
   const selectedSet = useMemo(() => new Set(selection), [selection]);
@@ -247,9 +255,9 @@ export default function VisualizationCanvas({
   const renderer = useRef<SceneRenderer | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [mode, setMode] = useState<SceneViewMode>(readMode);
+  const [mode, setMode] = useState<SceneViewMode>(() => (viewer ? 'perspective' : readMode()));
   const [walls, setWalls] = useState(true);
-  const [layers, setLayers] = useState<Layers>(readLayers);
+  const [layers, setLayers] = useState<Layers>(() => (viewer ? VIEWER_LAYERS : readLayers()));
   // Modele Meyer Sound z plików CAD: wczytane po pierwszym głośniku Meyer w scenie, potem scena rysowana od nowa.
   const [meyerCad, setMeyerCad] = useState(meyerCadVersion);
   /** Przyciągnięte kąty ścian przy przesuwaniu narożnika sali (podpowiedź na widoku). */
@@ -287,8 +295,8 @@ export default function VisualizationCanvas({
   }), [lines, plan, parts, room, shapes, ceiling]);
 
   const placedPower = useMemo(() => (layers.power ? power.filter((p) => p.at) : []), [power, layers.power]);
-  const state = useRef({ mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference });
-  state.current = { mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference };
+  const state = useRef({ mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference, hidden });
+  state.current = { mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference, hidden };
 
   // MARK: Rysowanie
 
@@ -326,6 +334,7 @@ export default function VisualizationCanvas({
     for (const item of s.items) {
       if (item.kind !== 'table_round' && item.kind !== 'table_rect') continue;
       table++;
+      if (s.hidden?.(item)) continue;
       const at = toScreen(item.x, item.y, TABLE_HEIGHT_M + 0.01);
       if (!at) continue;
       ctx.fillStyle = '#1f2330';
@@ -434,6 +443,7 @@ export default function VisualizationCanvas({
   useEffect(() => {
     const pictures: ScenePicture[] = [];
     for (const item of items) {
+      if (hidden?.(item)) continue;
       const path = itemGraphic(item);
       const url = path ? graphics[path] : null;
       const screen = url ? itemScreen(item, entryOf(item)) : null;
@@ -443,7 +453,7 @@ export default function VisualizationCanvas({
     }
     renderer.current?.setPictures(pictures);
     requestDraw();
-  }, [items, graphics, entryOf, requestDraw]);
+  }, [items, graphics, entryOf, requestDraw, hidden]);
 
   const handles = useMemo(() => (editingRoom ? shapeHandles(plan ? null : room, shapes) : null), [editingRoom, plan, room, shapes]);
 
@@ -461,7 +471,7 @@ export default function VisualizationCanvas({
 
   useEffect(() => {
     // W trybie „Sala” elementy aranżacji przygaszone (nie do zaznaczania).
-    const solids = items.flatMap((item) => {
+    const solids = items.filter((item) => !hidden?.(item)).flatMap((item) => {
       const dim = inRoom && !ROOM_KINDS.includes(item.kind);
       return sceneItemSolids(item, entryOf(item), ceiling).map((solid) => ({
         solid: dim ? { ...solid, opacity: solid.opacity * 0.3 } : solid, selected: selectedSet.has(item.id),
@@ -477,7 +487,7 @@ export default function VisualizationCanvas({
     }
     renderer.current?.setSolids(solids);
     requestDraw();
-  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, inRoom, placedPower, meyerCad]);
+  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, inRoom, placedPower, meyerCad, hidden]);
 
   useEffect(() => {
     if (renderer.current) renderer.current.showWalls = walls;
@@ -633,7 +643,9 @@ export default function VisualizationCanvas({
 
   const switchMode = (next: SceneViewMode) => {
     setMode(next);
-    try { window.localStorage.setItem(VIEW_KEY, next); } catch { /* bez pamięci widoku */ }
+    if (!viewer) {
+      try { window.localStorage.setItem(VIEW_KEY, next); } catch { /* bez pamięci widoku */ }
+    }
     state.current = { ...state.current, mode: next };
     fit(next);
   };
@@ -733,8 +745,32 @@ export default function VisualizationCanvas({
     return false;
   };
 
+  /** Przybliżenie o czynnik (kółko, gest dwoma palcami): w 3D — odległość kamery, w rzutach — zakres widoku. */
+  const zoomBy = (factor: number) => {
+    const cam = camera.current;
+    if (state.current.mode === 'perspective') cam.distance = Math.min(2000, Math.max(1, cam.distance * factor));
+    else cam.span = Math.min(1000, Math.max(0.5, cam.span * factor));
+    requestDraw();
+  };
+  /** Dotyk: palce na widoku; dwa palce — przybliżanie (odległość między palcami), bez obracania i zaznaczania. */
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<number | null>(null);
+  const touchSpread = () => {
+    const [a, b] = [...touches.current.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  };
+
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     event.currentTarget.setPointerCapture?.(event.pointerId);
+    if (event.pointerType === 'touch') {
+      touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touches.current.size === 2) {
+        drag.current = null;
+        pinch.current = touchSpread();
+        return;
+      }
+      if (touches.current.size > 2) return;
+    }
     if (picking && event.button === 0) {
       const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
       if (p) onPick({ x: snap(p[0], 0.05), y: snap(p[1], 0.05) });
@@ -754,7 +790,7 @@ export default function VisualizationCanvas({
         }
       }
     }
-    const r = ray(event.clientX, event.clientY);
+    const r = viewer ? null : ray(event.clientX, event.clientY);
     const hit = r && event.button === 0 ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
     const s = state.current;
     if (hit) {
@@ -819,7 +855,7 @@ export default function VisualizationCanvas({
 
   /** Dwuklik: sam element (także w grupie). */
   const onDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
-    if (picking || (editingRoom && drawTool)) return;
+    if (viewer || picking || (editingRoom && drawTool)) return;
     const r = ray(event.clientX, event.clientY);
     const hit = r ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
     if (hit) onSelect([hit.id]);
@@ -848,7 +884,16 @@ export default function VisualizationCanvas({
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    showReadout(event.clientX, event.clientY);
+    if (event.pointerType === 'touch' && touches.current.has(event.pointerId)) {
+      touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pinch.current !== null) {
+        const spread = touchSpread();
+        if (spread > 10 && pinch.current > 10) zoomBy(pinch.current / spread);
+        pinch.current = spread;
+        return;
+      }
+    }
+    if (!viewer) showReadout(event.clientX, event.clientY);
     const d = drag.current;
     if (!d) return;
     const s = state.current;
@@ -1026,6 +1071,15 @@ export default function VisualizationCanvas({
 
   /** Koniec gestu; `cancelled` (przerwany wskaźnik) — zmiany zostają, bez menu i bez zmiany zaznaczenia. */
   const endDrag = (event: ReactPointerEvent<HTMLCanvasElement>, cancelled: boolean) => {
+    if (event.pointerType === 'touch') {
+      touches.current.delete(event.pointerId);
+      // Po geście dwoma palcami palec, który zostaje, nie obraca widoku (dopiero nowe dotknięcie).
+      if (pinch.current !== null) {
+        if (touches.current.size < 2) pinch.current = null;
+        drag.current = null;
+        return;
+      }
+    }
     const d = drag.current;
     drag.current = null;
     if (!d) return;
@@ -1133,7 +1187,11 @@ export default function VisualizationCanvas({
     return () => el.removeEventListener('wheel', onWheel);
   }, [requestDraw]);
 
-  const hint = lockedReason ? lockedReason : angleHint ? `${angleHint} · Shift — co 45°, Alt — bez przyciągania kątów.` : picking && pickHint
+  const hint = viewer
+    ? mode === 'perspective'
+      ? 'Przeciągnij — obróć widok · Shift albo prawy przycisk — przesuń · kółko albo dwa palce — przybliż.'
+      : 'Przeciągnij — przesuń widok · kółko albo dwa palce — przybliż.'
+    : lockedReason ? lockedReason : angleHint ? `${angleHint} · Shift — co 45°, Alt — bez przyciągania kątów.` : picking && pickHint
     ? pickHint
     : editingRoom && drawTool
     ? 'Rysowanie obszaru: przeciągnij po podłodze (Shift — kwadrat / koło, Alt — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania.'
@@ -1179,7 +1237,7 @@ export default function VisualizationCanvas({
             {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
           </button>
         </VisualizationHint>
-        {([
+        {!viewer && ([
           { key: 'axis', label: 'Oś', title: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
           { key: 'rings', label: 'Przejścia', title: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },
           { key: 'coverage', label: 'Pokrycie', title: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },

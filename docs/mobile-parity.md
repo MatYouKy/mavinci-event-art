@@ -3194,3 +3194,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `VisualizationEditor.tsx` (`buildError`: „nie udało się przeliczyć”, powód i data widoków zamiast „odświeżam w tle” bez końca).
 - **Mac** — `VisualizationsStore.swift` (`buildFailures`, `openedBuildFailure`), `VisualizationEditorView.swift` (`viewsState`, `buildNote`).
 - **Telefon** — bez zmian. Bez migracji.
+
+### Wizualizacje: link dla klienta — scena w 3D na żywo z warstwami (u406)
+
+- **CRM** — `SharedSceneViewer.tsx` (nowy: zapisana scena w `VisualizationCanvas`, warstwy jak w plikach dla Capture), `SharedVisualizationView.tsx` (scena 3D na górze strony, ładowana w przeglądarce), `visualizationShare.server.ts` (dane sceny, widoki i AR tylko z aktualnego przeliczenia), `src/lib/native/visualizations.ts` (`visualizationShowcase`; `sceneCatalog`, `planDetail`, `graphicLinks` przyjmują klienta bazy; link bez wymogu przeliczenia), `VisualizationCanvas.tsx` (tryb `viewer`, `hidden`, przybliżanie dwoma palcami), `VisualizationEditor.tsx` (opis linku, „Utwórz link” przy niepustej scenie).
+- **Mac** — `VisualizationEditorView.swift` (opis linku, „Utwórz link” przy niepustej scenie); strona linku jest w przeglądarce.
+- **Telefon** — bez zmian. Bez migracji.

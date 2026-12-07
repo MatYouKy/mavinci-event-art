@@ -1,15 +1,23 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { Box, ChevronLeft, ChevronRight, Globe, Mail, Pause, Phone, Play } from 'lucide-react';
 import type { SharedVisualization } from '@/lib/visualizations/visualizationShare.server';
 
 /*
- * Strona linku wizualizacji dla klienta: obracany podgląd (8 widoków dookoła — przeciągnij albo „Obracaj”), scena z widowni,
- * cała sala, rzut, „Zobacz u siebie” (AR Quick Look na iPhonie i iPadzie — model USDZ). Barwy, logo i font nagłówków z księgi
- * znaku firmy (jak `/pobierz/<token>`).
+ * Strona linku wizualizacji dla klienta: scena w 3D z zapisanej wersji (`SharedSceneViewer`, od u406 — obracanie, przesuwanie,
+ * przybliżanie, widoki z góry, z przodu i z boku, warstwy), a gdy przeliczenie odpowiada scenie — obracany podgląd z wizualizatora
+ * (8 widoków dookoła — przeciągnij albo „Obracaj”), scena z widowni, cała sala, rzut, „Zobacz u siebie” (AR Quick Look na iPhonie
+ * i iPadzie — model USDZ). Barwy, logo i font nagłówków z księgi znaku firmy (jak `/pobierz/<token>`).
  */
+
+// Widok 3D tylko w przeglądarce (WebGL); do wczytania — szare pole tej samej wysokości.
+const SharedSceneViewer = dynamic(() => import('./SharedSceneViewer'), {
+  ssr: false,
+  loading: () => <div className="h-[70vh] min-h-[420px] animate-pulse rounded-2xl bg-white/5" aria-label="Wczytywanie sceny 3D" />,
+});
 
 export default function SharedVisualizationView({ view }: { view: SharedVisualization }) {
   const { brand } = view;
@@ -63,6 +71,10 @@ export default function SharedVisualizationView({ view }: { view: SharedVisualiz
         <p className="text-sm text-white/60">
           {[view.locationName, view.tables ? `${view.tables} stołów · ${view.seats} miejsc` : null].filter(Boolean).join(' · ')}
         </p>
+      </section>
+
+      <section aria-label="Scena w 3D">
+        <SharedSceneViewer live={view.live} />
       </section>
 
       {count > 0 && (
