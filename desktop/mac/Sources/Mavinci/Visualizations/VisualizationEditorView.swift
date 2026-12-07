@@ -824,6 +824,10 @@ struct VisualizationItemPanel: View {
                 if SceneClearance.kinds.contains(item.kind) {
                     passageTools
                 }
+                if item.kind == .table_round || item.kind == .table_rect || item.kind == .seating {
+                    tableTools
+                        .task(id: item.kind) { if item.kind != .seating { await store.loadTableWare() } }
+                }
                 if item.kind == .stage {
                     stageTools
                 }
@@ -1253,6 +1257,177 @@ struct VisualizationItemPanel: View {
     }
 
     private func format(_ value: Double) -> String { String(format: "%g", (value * 100).rounded() / 100).replacingOccurrences(of: ".", with: ",") }
+
+    // MARK: Nakrycie stołu (u402)
+
+    /// Zmiana parametrów nakrycia; `nil` — parametr usunięty (wartość domyślna).
+    private func setDressing(_ patch: [String: SceneParam?]) {
+        store.update(item.id) { target in
+            for (key, value) in patch { target.params[key] = value }
+        }
+    }
+
+    private func dressingColor(_ title: String, _ value: String, _ key: String) -> some View {
+        ColorPicker(title, selection: Binding(get: { Color(nsColor: NSColor(hex: value) ?? .gray) }, set: { color in
+            let hex = NSColor(color).hexString
+            if hex != value { setDressing([key: .text(hex)]) }
+        }), supportsOpacity: false)
+        .disabled(!store.canEdit)
+    }
+
+    private func wareName(_ entry: SceneCatalogItem) -> String {
+        "\(entry.catalog.name.trimmingCharacters(in: .whitespaces)) — magazyn (\(entry.catalog.quantityOwned.map(String.init) ?? "?") szt.)"
+    }
+
+    private func wareTitle(_ id: String) -> String {
+        store.catalog[id]?.catalog.name.trimmingCharacters(in: .whitespaces) ?? "Sprzęt z magazynu"
+    }
+
+    /// Podkładka: bez, z magazynu (wygląd, kolor i średnica z karty) albo tylko w widoku.
+    private func chooseCharger(_ value: String, _ d: TableDressing, _ chargers: [SceneCatalogItem]) {
+        switch value {
+        case "none": setDressing(["charger": .text(ChargerLook.bare.rawValue), "charger_id": nil])
+        case "view": setDressing(["charger": .text(d.charger == .bare ? ChargerLook.rim.rawValue : d.charger.rawValue), "charger_id": nil])
+        default:
+            guard let entry = chargers.first(where: { $0.equipmentId == value }) else { return }
+            store.useWare(entry)
+            var patch: [String: SceneParam?] = SceneTableware.chargerFromCard(entry.catalog).mapValues { Optional($0) }
+            patch["charger_id"] = SceneParam.text(entry.equipmentId)
+            setDressing(patch)
+        }
+    }
+
+    /// Kieliszek do szampana: włączenie (pierwszy z magazynu, jeśli jest), wyłączenie, źródło (magazyn albo tylko w widoku).
+    private func toggleFlute(_ on: Bool, _ flutes: [SceneCatalogItem]) {
+        guard on else {
+            setDressing(["glass_flute": nil, "flute_id": nil])
+            return
+        }
+        if let first = flutes.first { store.useWare(first) }
+        setDressing(["glass_flute": .flag(true), "flute_id": flutes.first.map { SceneParam.text($0.equipmentId) }])
+    }
+
+    private func chooseFlute(_ value: String, _ flutes: [SceneCatalogItem]) {
+        let entry = flutes.first { $0.equipmentId == value }
+        if let entry { store.useWare(entry) }
+        setDressing(["flute_id": entry.map { SceneParam.text($0.equipmentId) }])
+    }
+
+    /// Nakrycie stołu (jak w CRM): obrus, krzesła (rodzaj, kolor, szarfa na pokrowcu), talerze, sztućce, podkładka pod talerz
+    /// (z magazynu albo tylko w widoku), serwetki i kieliszki; rzędy krzeseł — tylko krzesła. Podkładki i kieliszki do szampana
+    /// z magazynu idą do zapotrzebowania (sztuka na miejsce).
+    private var tableTools: some View {
+        let d = SceneTableware.dressing(item.params)
+        let table = item.kind == .table_round || item.kind == .table_rect
+        let seats = SceneTableware.seatCount(item)
+        let chargers = store.tableWare?.chargers ?? []
+        let flutes = store.tableWare?.flutes ?? []
+        let lines = SceneTableware.warehouse(item)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(table ? "Nakrycie stołu" : "Krzesła").font(.caption).foregroundStyle(.secondary)
+            if table {
+                Picker("Obrus", selection: Binding(get: { d.cloth }, set: { v in setDressing(["cloth": .text(v.rawValue)]) })) {
+                    ForEach(TableCloth.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+                if d.cloth != .bare { dressingColor("Kolor obrusa", d.clothColor, "cloth_color") }
+            }
+            Picker("Krzesła", selection: Binding(get: { d.chair }, set: { v in setDressing(["chair": .text(v.rawValue)]) })) {
+                ForEach(ChairStyle.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            dressingColor(d.chair == .cover ? "Kolor pokrowców" : "Kolor krzeseł", d.chairColor, "chair_color")
+            if d.chair == .cover {
+                Toggle("Szarfa na pokrowcu", isOn: Binding(get: { d.sash != nil }, set: { on in
+                    setDressing(["sash_color": on ? .text(d.sash ?? "#d3bb73") : nil])
+                }))
+                .disabled(!store.canEdit)
+                if let sash = d.sash { dressingColor("Kolor szarfy", sash, "sash_color") }
+            }
+            if table {
+                Picker("Talerze", selection: Binding(get: { d.plates }, set: { v in setDressing(["plates": .text(v.rawValue)]) })) {
+                    ForEach(PlateSet.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+                Picker("Sztućce", selection: Binding(get: { d.cutlery }, set: { v in setDressing(["cutlery": .text(v.rawValue)]) })) {
+                    ForEach(CutlerySet.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+                Picker("Podkładka pod talerz", selection: Binding(get: { d.charger == .bare ? "none" : (d.chargerId ?? "view") }, set: { v in
+                    chooseCharger(v, d, chargers)
+                })) {
+                    Text("Bez podkładki").tag("none")
+                    ForEach(chargers) { Text(wareName($0)).tag($0.equipmentId) }
+                    if let id = d.chargerId, !chargers.contains(where: { $0.equipmentId == id }) { Text(wareTitle(id)).tag(id) }
+                    Text("Inna — tylko w widoku").tag("view")
+                }
+                .disabled(!store.canEdit)
+                if d.charger != .bare {
+                    Picker("Wygląd podkładki", selection: Binding(get: { d.charger }, set: { v in setDressing(["charger": .text(v.rawValue)]) })) {
+                        ForEach(ChargerLook.allCases.filter { $0 != .bare }) { Text($0.label).tag($0) }
+                    }
+                    .disabled(!store.canEdit)
+                    dressingColor("Kolor podkładki", d.chargerColor, "charger_color")
+                    field("Średnica podkładki [m]", Binding(get: { d.chargerSize }, set: { v in
+                        setDressing(["charger_size": .number((min(SceneTableware.chargerMax, max(SceneTableware.chargerMin, v)) * 1000).rounded() / 1000)])
+                    }))
+                }
+                Picker("Serwetki", selection: Binding(get: { d.napkin }, set: { v in setDressing(["napkin": .text(v.rawValue)]) })) {
+                    ForEach(NapkinFold.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+                if d.napkin != .bare { dressingColor("Kolor serwetek", d.napkinColor, "napkin_color") }
+                Text("Kieliszki").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Toggle("Do wody", isOn: Binding(get: { d.water }, set: { on in setDressing(["glass_water": on ? .flag(true) : nil]) }))
+                    Toggle("Do wina", isOn: Binding(get: { d.wine }, set: { on in setDressing(["glass_wine": on ? .flag(true) : nil]) }))
+                    Toggle("Do szampana", isOn: Binding(get: { d.flute }, set: { on in toggleFlute(on, flutes) }))
+                }
+                .disabled(!store.canEdit)
+                if d.flute, !flutes.isEmpty || d.fluteId != nil {
+                    Picker("Kieliszki do szampana", selection: Binding(get: { d.fluteId ?? "view" }, set: { v in chooseFlute(v, flutes) })) {
+                        ForEach(flutes) { Text(wareName($0)).tag($0.equipmentId) }
+                        if let id = d.fluteId, !flutes.contains(where: { $0.equipmentId == id }) { Text(wareTitle(id)).tag(id) }
+                        Text("Tylko w widoku").tag("view")
+                    }
+                    .disabled(!store.canEdit)
+                }
+                if !lines.isEmpty {
+                    Text(lines.map { line in
+                        "\(line.count) × \(wareTitle(line.equipmentId))" + (store.catalog[line.equipmentId]?.catalog.quantityOwned.map { " (w magazynie \($0))" } ?? "")
+                    }.joined(separator: "\n"))
+                    .font(.caption)
+                }
+                if store.canEdit {
+                    HStack {
+                        Button {
+                            setDressing(["plates": .text(d.plates == .bare ? PlateSet.flat.rawValue : d.plates.rawValue),
+                                         "napkin": .text(d.napkin == .bare ? NapkinFold.fan.rawValue : d.napkin.rawValue),
+                                         "cutlery": .text(d.cutlery == .bare ? CutlerySet.silver.rawValue : d.cutlery.rawValue),
+                                         "glass_water": .flag(true), "glass_wine": .flag(true)])
+                        } label: { Label("Pełne nakrycie", systemImage: "wand.and.stars") }
+                        Button {
+                            setDressing(["plates": nil, "charger": nil, "charger_id": nil, "napkin": nil, "cutlery": nil, "glass_water": nil,
+                                         "glass_wine": nil, "glass_flute": nil, "flute_id": nil])
+                        } label: { Label("Bez nakrycia", systemImage: "xmark") }
+                    }
+                    Button { store.dressAllTables(from: item) } label: { Label("Na wszystkie stoły", systemImage: "square.grid.3x3") }
+                        .infoPopover("Na wszystkie stoły", "Ten sam obrus, krzesła i nakrycie na wszystkich stołach w scenie (okrągłych i prostokątnych).")
+                }
+                Text("\(seats) \(Self.places(seats)) — przy każdym to samo nakrycie. Podkładki i kieliszki do szampana z magazynu liczą się w zapotrzebowaniu; talerze, sztućce, serwetki i pozostałe kieliszki — tylko w widoku.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    /// „miejsce / miejsca / miejsc” po liczbie.
+    private static func places(_ n: Int) -> String {
+        if n == 1 { return "miejsce" }
+        let d = n % 10, h = n % 100
+        return d >= 2 && d <= 4 && (h < 10 || h >= 20) ? "miejsca" : "miejsc"
+    }
 }
 
 // MARK: Zaznaczenie i grupy

@@ -373,6 +373,17 @@ Z plików CAD producentów przesłanych przez użytkownika (DWG → DXF LibreDWG
 - Dopasowanie do karty (`libraryModel`): ULTRA-X40 — model Meyer w MAPP 3D „ULTRA-X40…” albo marka Meyer i model ULTRA-X40 (zastępczy „ULTRA-X40 (110 x 50)” innych głośników to pole `proxy` — nie zmienia ich wyglądu); ART 932-A — marka RCF i model ART 932 albo ART 912.
 - Edytor CRM wczytuje model po pierwszym takim głośniku w scenie (do tego czasu — prostopadłościan z karty), Mac czyta go z zasobów aplikacji, wizualizator stawia go w Capture, GLB, USDZ i widokach w miejscu każdej skrzyni (wyśrodkowany w wymiarach karty). Gdy ULTRA-X40 będzie w magazynie: karta sprzętu → „Wizualizacja” → model Meyer Sound w MAPP 3D „ULTRA-X40 (110 x 50)” (albo marka i model na karcie).
 
+## Nakrycie stołów (u402)
+
+Zaznaczony stół (okrągły albo prostokątny) ma w panelu sekcję „Nakrycie stołu” — to samo w CRM (`visualizationTableware.ts`), na Macu (`VisualizationTableware.swift`) i w plikach wizualizatora (`mavinci_cad/tableware.py`; testy `test_tableware.py`, siatki zgodne z CRM co do wierzchołka):
+
+- **Obrus** (`cloth`): do ziemi (jak dotąd), ze zwisem 30 cm (pod obrusem widać nogi stołu) albo bez obrusa (drewniany blat na nogach); kolor obrusa (`cloth_color`).
+- **Krzesła** (`chair`): bankietowe (tapicerowane siedzisko i oparcie, rama z rurek), chiavari (smukła rama ze szczebelkami, jasna poduszka) albo w pokrowcu do ziemi — z szarfą (pas na oparciu, kokarda i końce) albo bez; kolor krzeseł / pokrowców (`chair_color`) i szarfy (`sash_color`). Krzesła w rzędach (`seating`) mają ten sam wybór rodzaju i koloru.
+- **Przy każdym miejscu** to samo nakrycie, przodem do krzesła: talerz płytki albo płytki i głęboki (`plates`), podkładka pod talerz (`charger`: gładka z rantem albo z kulkami na rancie, kolor i średnica), serwetka (`napkin`: złożona na talerzu, stojąca na talerzu, z lewej pod widelcem; kolor), sztućce (`cutlery`: srebrne, złote, czarne — widelec z lewej, nóż i łyżka z prawej, łyżeczka nad talerzem) i kieliszki (`glass_water`, `glass_wine`, `glass_flute` — nad nożem, półprzezroczyste).
+- **Sprzęt z magazynu** — lista „Podkładka pod talerz” podpowiada podkładki z magazynu (wyszukiwanie „pod talerz”: np. „Podstawka plastikowa pod talerz — złoty rant” i „— czarne kulki”); wybranie podkładki ustawia wygląd i kolor z nazwy karty oraz średnicę z wymiarów karty (`charger_id`). Kieliszek do szampana z magazynu (wyszukiwanie „szampan”, `flute_id`) wybiera się domyślnie po zaznaczeniu „Do szampana”. Taki sprzęt liczy się w „Sprzęcie z magazynu” wizualizacji (sztuka na miejsce przy stole, ze stanem magazynu); „Inna — tylko w widoku” i pozostała zastawa (talerze, sztućce, serwetki, kieliszki do wina i wody) są tylko w widoku.
+- **Szybko**: „Pełne nakrycie” (talerz płytki, serwetka stojąca, srebrne sztućce, kieliszki do wody i wina), „Bez nakrycia”, „Na wszystkie stoły” — ten sam obrus, krzesła i nakrycie na wszystkich stołach w scenie.
+- W plikach („Przelicz”) stół z krzesłami i nakryciem to jedna bryła z kolorami ścian (GLB, USDZ, widoki, Capture); krzesła stoją 27,5 cm od krawędzi stołu, jak w edytorze. Stara wersja wizualizatora pomija ustawienia nakrycia (obrus do ziemi, proste krzesła).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import meyer, structures
+from . import meyer, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix
@@ -371,36 +371,16 @@ def dj_mesh(w: float, d: float, h: float) -> trimesh.Trimesh:
     ])
 
 
-def chair_mesh(size: float = 0.45, seat_h: float = 0.46, back_h: float = 0.92) -> trimesh.Trimesh:
-    """Krzesło przodem w +X: siedzisko, oparcie z tyłu (−X), 4 nogi."""
-    leg = 0.03
-    i = size / 2 - leg / 2
-    parts = [box((size, size, 0.04), (0, 0, seat_h - 0.02))]
-    parts.append(box((0.03, size, back_h - seat_h), (-size / 2 + 0.015, 0, seat_h + (back_h - seat_h) / 2)))
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            parts.append(box((leg, leg, seat_h - 0.04), (sx * i, sy * i, (seat_h - 0.04) / 2)))
-    return concat(parts)
+def round_table_mesh(table: RoundTable, dress: tableware.Dressing | None = None) -> trimesh.Trimesh:
+    """Stół okrągły z krzesłami i nakryciem (``tableware.py``, u402) — jak w edytorze wizualizacji."""
+    return tableware.table_mesh(True, table.diameter, table.diameter, table.height, round_table_chairs(table), table.chair_offset,
+                                dress or tableware.Dressing())
 
 
-def _place(mesh: trimesh.Trimesh, x: float, y: float, rz: float) -> trimesh.Trimesh:
-    m = mesh.copy()
-    m.apply_transform(item_matrix(x, y, 0.0, rz))
-    return m
-
-
-def round_table_mesh(table: RoundTable) -> trimesh.Trimesh:
-    chair = chair_mesh(table.chair_size)
-    parts = [disc(table.diameter / 2, 0.0, table.height, sections=40)]
-    parts += [_place(chair, p.x, p.y, p.rz) for p in round_table_chairs(table)]
-    return concat(parts)
-
-
-def rect_table_mesh(table: RectTable) -> trimesh.Trimesh:
-    chair = chair_mesh(table.chair_size)
-    parts = [box((table.width, table.length, table.height), (0, 0, table.height / 2))]
-    parts += [_place(chair, p.x, p.y, p.rz) for p in rect_table_chairs(table)]
-    return concat(parts)
+def rect_table_mesh(table: RectTable, dress: tableware.Dressing | None = None) -> trimesh.Trimesh:
+    """Stół prostokątny (długość wzdłuż Y) z krzesłami i nakryciem."""
+    return tableware.table_mesh(False, table.width, table.length, table.height, rect_table_chairs(table), table.chair_offset,
+                                dress or tableware.Dressing())
 
 
 # --- rozbicie sceny na części ------------------------------------------------------------------
@@ -704,17 +684,20 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         return out
 
     if item.kind == "table_round":
+        # Obrus, krzesła i nakrycie (u402, ``tableware.py``): jedna siatka stołu z kolorami ścian.
         table = RoundTable(**{k: v for k, v in p.items() if k in RoundTable.__dataclass_fields__})
-        key = geo.register(_key("tround", table.diameter, table.seats, table.chair_offset),
-                           lambda: round_table_mesh(table))
-        part(item.name, np.eye(4), key, color=COLORS["table"], outline="circle_table")
+        dress = tableware.dressing(p, item.name)
+        key = geo.register(_key("tround", table.diameter, table.seats, table.chair_offset, *dress.key()),
+                           lambda: round_table_mesh(table, dress))
+        part(item.name, np.eye(4), key, color=tableware.rgba(dress.cloth_color), outline="circle_table")
         return out
 
     if item.kind == "table_rect":
         table = RectTable(**{k: v for k, v in p.items() if k in RectTable.__dataclass_fields__})
+        dress = tableware.dressing(p, item.name)
         key = geo.register(_key("trect", table.length, table.width, table.seats_per_side, table.sides,
-                                table.seats_on_ends), lambda: rect_table_mesh(table))
-        part(item.name, np.eye(4), key, color=COLORS["table"], outline="rect_table")
+                                table.seats_on_ends, table.chair_offset, *dress.key()), lambda: rect_table_mesh(table, dress))
+        part(item.name, np.eye(4), key, color=tableware.rgba(dress.cloth_color), outline="rect_table")
         return out
 
     if item.kind == "dance_floor":

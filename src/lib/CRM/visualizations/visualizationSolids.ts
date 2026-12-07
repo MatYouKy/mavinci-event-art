@@ -14,6 +14,7 @@ import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
 import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerMesh, type MeyerRig } from './visualizationMeyer';
 import { libraryMeshes, libraryModel } from './visualizationLibrary';
 import { fixtureLook, fixtureMeshes, liftMeshes, trussMeshes } from './visualizationStructures';
+import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
 /** Siatka bryły (trójkąty: pozycje i normalne) — część kompozycji dekoracji albo bryły Meyer Sound. */
 export type SolidMesh = Pick<DecorPart, 'positions' | 'normals'>;
@@ -45,7 +46,6 @@ export interface SceneSolid {
 const DEFAULT_SIZE = { w: 0.5, d: 0.5, h: 0.5 };
 export const TABLE_HEIGHT_M = 0.76;
 const CLOTH = '#f4f1ea';
-const CHAIR = '#3d3f4a';
 const METAL = '#6c757d';
 
 const num = (value: unknown, fallback: number) => {
@@ -103,11 +103,58 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       });
     });
   };
-  /** Krzesło (siedzisko i oparcie) w punkcie lx, ly, przodem do środka stołu (`face` — kierunek przodu względem elementu). */
-  const chair = (lx: number, ly: number, face: number) => {
-    const f = (face * Math.PI) / 180;
-    add('box', lx, ly, 0.225, 0.42, 0.42, 0.45, CHAIR, { yaw: face });
-    add('box', lx - Math.cos(f) * 0.19, ly - Math.sin(f) * 0.19, 0.67, 0.05, 0.42, 0.44, CHAIR, { yaw: face });
+  /**
+   * Siatki nakrycia stołu (`visualizationTableware.ts`: krzesło albo nakrycie miejsca) w punkcie lx, ly, lz układu elementu,
+   * obrócone o `face` (kierunek przodu względem elementu); kolor i krycie części z jej roli i ustawień stołu albo rzędów krzeseł.
+   */
+  const tableware = (list: MeyerMesh[], dress: TableDressing, lx: number, ly: number, lz: number, face: number) => {
+    const origin: [number, number, number] = [item.x + lx * c - ly * s, item.y + lx * s + ly * c, lz];
+    const yaw = item.rotation + face;
+    const cy = Math.cos((yaw * Math.PI) / 180);
+    const sy = Math.sin((yaw * Math.PI) / 180);
+    for (const mesh of list) {
+      const look = tablewareLook(dress, tableRole(mesh));
+      if (!look) continue;
+      const mx = (mesh.min[0] + mesh.max[0]) / 2;
+      const my = (mesh.min[1] + mesh.max[1]) / 2;
+      out.push({
+        shape: 'box', center: [origin[0] + mx * cy - my * sy, origin[1] + mx * sy + my * cy, lz + (mesh.min[2] + mesh.max[2]) / 2],
+        size: [mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]], yaw, pitch: 0,
+        color: look.color, opacity: look.opacity, mesh: { key: mesh.key, part: mesh, origin }, detail: true,
+      });
+    }
+  };
+  /**
+   * Stół z nakryciem (u402): obrus do ziemi, ze zwisem 30 cm (nogi stołu widać pod obrusem) albo blat bez obrusa; przy każdym
+   * miejscu krzesło (`chairAt`) i nakrycie od krawędzi stołu (`edgeAt`) przodem do stołu (`face`).
+   */
+  const table = (round: boolean, width: number, length: number, dress: TableDressing,
+    seats: { chairAt: [number, number]; edgeAt: [number, number]; face: number }[]) => {
+    const H = TABLE_HEIGHT_M;
+    const shape = round ? 'cylinder' : 'box';
+    if (dress.cloth === 'floor') {
+      add(shape, 0, 0, H / 2, width, length, H, dress.clothColor);
+    } else {
+      if (dress.cloth === 'drop') {
+        add(shape, 0, 0, H - TABLE_WARE.drop / 2 + 0.001, width + 0.02, length + 0.02, TABLE_WARE.drop + 0.002, dress.clothColor);
+      } else {
+        add(shape, 0, 0, H - 0.015, width, length, 0.03, TABLE_WARE.top);
+      }
+      const legs: [number, number][] = round
+        ? [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => {
+          const r = Math.max(0.1, Math.min(0.35, width / 2 - 0.15)) / Math.SQRT2;
+          return [a * r, b * r];
+        })
+        : [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => [a * Math.max(0.05, width / 2 - 0.06), b * Math.max(0.05, length / 2 - 0.06)]);
+      for (const [lx, ly] of legs) add('box', lx, ly, (H - 0.03) / 2, 0.04, 0.04, H - 0.03, TABLE_WARE.legs);
+    }
+    const top = dress.cloth === 'drop' ? H + 0.002 : H;
+    const chairs = chairMeshes(dress.chair);
+    const place = placeMeshes(dress);
+    for (const seat of seats) {
+      tableware(chairs, dress, seat.chairAt[0], seat.chairAt[1], 0, seat.face);
+      if (place.length) tableware(place, dress, seat.edgeAt[0], seat.edgeAt[1], top, seat.face);
+    }
   };
 
   switch (item.kind) {
@@ -195,13 +242,14 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
     case 'table_round': {
       const diameter = num(p.diameter, 1.8);
       const seats = Math.max(0, Math.round(num(p.seats, 10)));
-      add('cylinder', 0, 0, TABLE_HEIGHT_M / 2, diameter, diameter, TABLE_HEIGHT_M, CLOTH);
       const r = diameter / 2 + CHAIR_ZONE_M / 2;
-      for (let k = 0; k < seats; k++) {
+      table(true, diameter, diameter, tableDressing(p), Array.from({ length: seats }, (_, k) => {
         const a = (k / seats) * 360;
         const ar = (a * Math.PI) / 180;
-        chair(Math.cos(ar) * r, Math.sin(ar) * r, a + 180);
-      }
+        return {
+          chairAt: [Math.cos(ar) * r, Math.sin(ar) * r], edgeAt: [(Math.cos(ar) * diameter) / 2, (Math.sin(ar) * diameter) / 2], face: a + 180,
+        };
+      }));
       break;
     }
     case 'table_rect': {
@@ -209,14 +257,15 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       const width = num(p.width, 0.8);
       const perSide = Math.max(0, Math.round(num(p.seats_per_side, 3)));
       const sides = Math.max(0, Math.round(num(p.sides, 2)));
-      add('box', 0, 0, TABLE_HEIGHT_M / 2, width, length, TABLE_HEIGHT_M, CLOTH);
+      const seats: { chairAt: [number, number]; edgeAt: [number, number]; face: number }[] = [];
       for (let side = 0; side < Math.min(2, sides); side++) {
-        const lx = (side === 0 ? 1 : -1) * (width / 2 + CHAIR_ZONE_M / 2);
+        const sign = side === 0 ? 1 : -1;
         for (let k = 0; k < perSide; k++) {
           const ly = -length / 2 + ((k + 0.5) * length) / perSide;
-          chair(lx, ly, side === 0 ? 180 : 0);
+          seats.push({ chairAt: [sign * (width / 2 + CHAIR_ZONE_M / 2), ly], edgeAt: [(sign * width) / 2, ly], face: side === 0 ? 180 : 0 });
         }
       }
+      table(false, width, length, tableDressing(p), seats);
       break;
     }
     case 'dance_floor': {
@@ -239,9 +288,13 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       }
       break;
     }
-    case 'seating':
-      for (const c of seatingChairs(item)) chair(c.lx, c.ly, c.face);
+    case 'seating': {
+      // Krzesła jak przy stołach (u402): rodzaj i kolor z ustawień rzędów.
+      const dress = tableDressing(p);
+      const chairs = chairMeshes(dress.chair);
+      for (const c of seatingChairs(item)) tableware(chairs, dress, c.lx, c.ly, 0, c.face);
       break;
+    }
     case 'decor': {
       const height = num(p.height, 1);
       const fill = typeof p.color === 'string' && /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : color;

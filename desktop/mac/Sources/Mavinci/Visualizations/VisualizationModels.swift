@@ -1982,6 +1982,8 @@ enum SceneGeometry {
                 for line in SceneDecor.bom(decor) { counts[line.equipmentId, default: 0] += line.count }
                 continue
             }
+            // Nakrycie stołu: podkładki pod talerz i kieliszki do szampana z magazynu — po sztuce na miejsce (u402).
+            for line in SceneTableware.warehouse(item) { counts[line.equipmentId, default: 0] += line.count }
             guard let id = item.equipmentId else { continue }
             var n = 1.0
             switch item.kind {
@@ -2027,7 +2029,6 @@ struct SceneSolid: Equatable {
 extension SceneGeometry {
     static let tableHeight = 0.76
     private static let cloth = NSColor(red: 0.957, green: 0.945, blue: 0.918, alpha: 1)
-    private static let chairColor = NSColor(red: 0.24, green: 0.25, blue: 0.29, alpha: 1)
     private static let metal = NSColor(red: 0.42, green: 0.46, blue: 0.49, alpha: 1)
     private static let dish = NSColor(red: 0.72, green: 0.75, blue: 0.78, alpha: 1)
     /// Strefa stojąca (powierzchnia predykcji 1,7 m).
@@ -2058,10 +2059,50 @@ extension SceneGeometry {
                                       color: part.mesh.color, opacity: 1, meshKey: part.mesh.key, origin: origin, detail: index > 0))
             }
         }
-        func chair(_ lx: Double, _ ly: Double, _ face: Double) {
-            let f = face * .pi / 180
-            add(.box, lx, ly, 0.225, 0.42, 0.42, 0.45, chairColor, yaw: face)
-            add(.box, lx - cos(f) * 0.19, ly - sin(f) * 0.19, 0.67, 0.05, 0.42, 0.44, chairColor, yaw: face)
+        /// Siatki nakrycia stołu (`SceneTableware`: krzesło albo nakrycie miejsca) w punkcie lx, ly, lz układu elementu, obrócone
+        /// o `face` (kierunek przodu względem elementu); kolor i krycie części z jej roli i ustawień stołu albo rzędów krzeseł.
+        func tableware(_ list: [StructureMesh], _ dress: TableDressing, _ lx: Double, _ ly: Double, _ lz: Double, _ face: Double) {
+            let origin = SIMD3(item.x + lx * c - ly * s, item.y + lx * s + ly * c, lz)
+            let yaw = item.rotation + face
+            let cy = cos(yaw * .pi / 180), sy = sin(yaw * .pi / 180)
+            for part in list {
+                guard let look = SceneTableware.look(dress, SceneTableware.role(part.mesh.key)) else { continue }
+                let mx = (part.min.x + part.max.x) / 2, my = (part.min.y + part.max.y) / 2
+                out.append(SceneSolid(shape: .box, x: origin.x + mx * cy - my * sy, y: origin.y + mx * sy + my * cy,
+                                      z: lz + (part.min.z + part.max.z) / 2, forward: part.max.x - part.min.x,
+                                      lateral: part.max.y - part.min.y, height: part.max.z - part.min.z, yaw: yaw, pitch: 0,
+                                      color: NSColor(hex: look.color) ?? .gray, opacity: look.opacity, meshKey: part.mesh.key, origin: origin,
+                                      detail: true))
+            }
+        }
+        /// Stół z nakryciem (u402): obrus do ziemi, ze zwisem 30 cm (nogi stołu widać pod obrusem) albo blat bez obrusa; przy każdym
+        /// miejscu krzesło (`chairAt`) i nakrycie od krawędzi stołu (`edgeAt`) przodem do stołu (`face`).
+        func table(round: Bool, width: Double, length: Double, dress: TableDressing, seats: [TableSeat]) {
+            let shape: SceneSolid.Shape = round ? .cylinder : .box
+            let clothColor = NSColor(hex: dress.clothColor) ?? cloth
+            switch dress.cloth {
+            case .floor:
+                add(shape, 0, 0, tableHeight / 2, width, length, tableHeight, clothColor)
+            case .drop, .bare:
+                if dress.cloth == .drop {
+                    add(shape, 0, 0, tableHeight - SceneTableware.drop / 2 + 0.001, width + 0.02, length + 0.02, SceneTableware.drop + 0.002, clothColor)
+                } else {
+                    add(shape, 0, 0, tableHeight - 0.015, width, length, 0.03, NSColor(hex: SceneTableware.top) ?? cloth)
+                }
+                let r = max(0.1, min(0.35, width / 2 - 0.15)) / 2.0.squareRoot()
+                let ax = round ? r : max(0.05, width / 2 - 0.06), ay = round ? r : max(0.05, length / 2 - 0.06)
+                let legColor = NSColor(hex: SceneTableware.legs) ?? .darkGray
+                for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                    add(.box, a * ax, b * ay, (tableHeight - 0.03) / 2, 0.04, 0.04, tableHeight - 0.03, legColor)
+                }
+            }
+            let top = dress.cloth == .drop ? tableHeight + 0.002 : tableHeight
+            let chairs = SceneTableware.chairs(dress.chair)
+            let place = SceneTableware.place(dress)
+            for seat in seats {
+                tableware(chairs, dress, seat.chairAt.x, seat.chairAt.y, 0, seat.face)
+                if !place.isEmpty { tableware(place, dress, seat.edgeAt.x, seat.edgeAt.y, top, seat.face) }
+            }
         }
         switch item.kind {
         case .stage:
@@ -2137,23 +2178,24 @@ extension SceneGeometry {
         case .table_round:
             let diameter = item.number("diameter", 1.8)
             let seats = max(0, Int(item.number("seats", 10).rounded()))
-            add(.cylinder, 0, 0, tableHeight / 2, diameter, diameter, tableHeight, cloth)
             let r = diameter / 2 + chairZone / 2
-            for k in 0..<seats {
-                let a = Double(k) / Double(seats) * 360
-                chair(cos(a * .pi / 180) * r, sin(a * .pi / 180) * r, a + 180)
-            }
+            table(round: true, width: diameter, length: diameter, dress: SceneTableware.dressing(item.params), seats: (0..<seats).map { k -> TableSeat in
+                let a = Double(k) / Double(seats) * 360, ar = a * .pi / 180
+                return (SIMD2(cos(ar) * r, sin(ar) * r), SIMD2(cos(ar) * diameter / 2, sin(ar) * diameter / 2), a + 180)
+            })
         case .table_rect:
             let length = item.number("length", 1.8), width = item.number("width", 0.8)
             let perSide = max(0, Int(item.number("seats_per_side", 3).rounded()))
             let sides = max(0, Int(item.number("sides", 2).rounded()))
-            add(.box, 0, 0, tableHeight / 2, width, length, tableHeight, cloth)
+            var seats: [TableSeat] = []
             for side in 0..<min(2, sides) {
-                let lx = (side == 0 ? 1.0 : -1.0) * (width / 2 + chairZone / 2)
+                let sign = side == 0 ? 1.0 : -1.0
                 for k in 0..<perSide {
-                    chair(lx, -length / 2 + (Double(k) + 0.5) * length / Double(perSide), side == 0 ? 180 : 0)
+                    let ly = -length / 2 + (Double(k) + 0.5) * length / Double(perSide)
+                    seats.append((SIMD2(sign * (width / 2 + chairZone / 2), ly), SIMD2(sign * width / 2, ly), side == 0 ? 180 : 0))
                 }
             }
+            table(round: false, width: width, length: length, dress: SceneTableware.dressing(item.params), seats: seats)
         case .dance_floor:
             let length = item.number("length", 6), width = item.number("width", 6)
             add(.box, length / 2, 0, 0.01, length, width, 0.02, opacity: 0.8)
@@ -2170,7 +2212,10 @@ extension SceneGeometry {
                 add(round ? .cylinder : .box, 0, ly, height + 0.15, round ? w : 0.35, w, 0.3, dish)
             }
         case .seating:
-            for c in seatingChairs(item) { chair(c.lx, c.ly, c.face) }
+            // Krzesła jak przy stołach (u402): rodzaj i kolor z ustawień rzędów.
+            let dress = SceneTableware.dressing(item.params)
+            let chairs = SceneTableware.chairs(dress.chair)
+            for c in seatingChairs(item) { tableware(chairs, dress, c.lx, c.ly, 0, c.face) }
         case .decor:
             let height = item.number("height", 1)
             let fill = item.params["color"]?.string.flatMap { NSColor(hex: $0) } ?? color

@@ -3166,3 +3166,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationModels.swift` (`SceneStage.Top`, `top`, `topColor`, `coverPanels`), `VisualizationEditorView.swift` (to samo w panelu sceny).
 - **Wizualizator** — `geometry.py` (`stage_cover_mesh` bez szczelin, `stage_top_mesh`, `STAGE_TOP_COVERS`, część „Koc / HIPS na wierzchu sceny”), test `test_stage_decks_and_cover`, README.
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.
+
+### Wizualizacje: nakrycie stołów — obrus, krzesła, zastawa, serwetki, sztućce i kieliszki (u402)
+
+- **CRM** — `visualizationTableware.ts` (nowy: ustawienia nakrycia z parametrów stołu, sprawdzanie, siatki krzeseł bankietowych / chiavari / w pokrowcu z szarfą i nakrycia miejsca, podkładki i kieliszki do szampana z magazynu w zapotrzebowaniu), `visualizationStructures.ts` (`Piece`, `cached`, `mm` udostępnione), `visualizationSolids.ts` (stół: obrus do ziemi / ze zwisem i nogi / blat bez obrusa, krzesła i nakrycie przy każdym miejscu; krzesła w rzędach z tych samych siatek), `visualizationScene.ts` (sprawdzanie nakrycia, `sceneEquipmentIds` / `sceneEquipmentCounts` z podkładkami i kieliszkami, parametry nakrycia i `chair_offset` dla wizualizatora), `VisualizationEditor.tsx` (panel „Nakrycie stołu” / „Krzesła”, sprzęt z magazynu do wyboru, „Pełne nakrycie”, „Bez nakrycia”, „Na wszystkie stoły”).
+- **Mac** — `VisualizationTableware.swift` (nowy, te same reguły i siatki), `VisualizationStructures.swift` (`Piece`, `cached`, `mm` dostępne w module), `VisualizationModels.swift` (bryły stołów i krzeseł w rzędach, zapotrzebowanie), `VisualizationsStore.swift` (`tableWare`, `loadTableWare`, `useWare`, `dressAllTables`), `VisualizationEditorView.swift` (to samo w panelu stołu).
+- **Wizualizator** — `tableware.py` (nowy), `geometry.py` (stół z krzesłami i nakryciem jako jedna bryła z kolorami ścian, usunięte `chair_mesh` i `_place`), test `test_tableware.py`, README.
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.

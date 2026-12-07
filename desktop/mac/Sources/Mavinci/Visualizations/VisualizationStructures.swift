@@ -39,21 +39,22 @@ enum SceneStructures {
 
     // MARK: Budowa siatek (jak `Piece` w CRM)
 
-    private static func cross(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> SIMD3<Double> {
+    static func cross(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> SIMD3<Double> {
         SIMD3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
     }
-    private static func dot(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { (a * b).sum() }
-    private static func unit(_ a: SIMD3<Double>) -> SIMD3<Double> {
+    static func dot(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { (a * b).sum() }
+    static func unit(_ a: SIMD3<Double>) -> SIMD3<Double> {
         let l = dot(a, a).squareRoot()
         return l < 1e-12 ? SIMD3(0, 0, 0) : a / l
     }
-    private static func frame(_ w: SIMD3<Double>) -> (SIMD3<Double>, SIMD3<Double>) {
+    static func frame(_ w: SIMD3<Double>) -> (SIMD3<Double>, SIMD3<Double>) {
         let helper = abs(w.z) < 0.9 ? SIMD3<Double>(0, 0, 1) : SIMD3<Double>(1, 0, 0)
         let u = unit(cross(w, helper))
         return (u, cross(w, u))
     }
 
-    private final class Piece {
+    /// Siatka jednej części (też zastawa stołów — `VisualizationTableware.swift`).
+    final class Piece {
         var positions: [SIMD3<Double>] = []
         var normals: [SIMD3<Double>] = []
 
@@ -176,7 +177,8 @@ enum SceneStructures {
 
     private static var cache: [String: [StructureMesh]] = [:]
     private static var byKey: [String: MeyerMesh] = [:]
-    private static func cached(_ id: String, _ make: () -> [StructureMesh]) -> [StructureMesh] {
+    /// Siatki pod kluczem (raz na klucz; przy 256 kluczach pamięć czyszczona) — też zastawa stołów.
+    static func cached(_ id: String, _ make: () -> [StructureMesh]) -> [StructureMesh] {
         if let found = cache[id] { return found }
         if cache.count > 256 {
             cache.removeAll()
@@ -191,7 +193,7 @@ enum SceneStructures {
     /// Siatka dla klucza `prop:…` (bryły w `SceneSolid.meshKey`) — zbudowana wcześniej przez `truss`/`lift`/`fixture`.
     static func mesh(forKey key: String) -> MeyerMesh? { key.hasPrefix("prop:") ? byKey[key] : nil }
 
-    private static func mm(_ v: Double) -> Int { Int((v * 1000).rounded(.toNearestOrAwayFromZero)) }
+    static func mm(_ v: Double) -> Int { Int((v * 1000).rounded(.toNearestOrAwayFromZero)) }
 
     private static func chamfered(_ hx: Double, _ hy: Double, _ cut: Double) -> [SIMD2<Double>] {
         [SIMD2(-hx + cut, -hy), SIMD2(hx - cut, -hy), SIMD2(hx, -hy + cut), SIMD2(hx, hy - cut), SIMD2(hx - cut, hy),

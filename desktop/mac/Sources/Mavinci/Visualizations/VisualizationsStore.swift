@@ -140,6 +140,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var graphicImages: [String: CGImage] = [:]
     @Published private(set) var catalog: [String: SceneCatalogItem] = [:]
     @Published private(set) var fullCatalog: [SceneCatalogItem] = []
+    /// Podkładki pod talerz i kieliszki do szampana z magazynu (panel stołu, u402) — wczytywane przy pierwszym stole.
+    @Published private(set) var tableWare: TableWare?
+    private var tableWareAsked = false
     @Published private(set) var lines: PlanLinesFile?
     /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
     @Published var selection: Set<String> = []
@@ -1192,6 +1195,41 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         apply(kept + created)
         selection = Set(created.map(\.id))
         workspace?.succeed("Kompozycja na \(created.count) \(created.count == 1 ? "stole" : "stołach")")
+    }
+
+    // MARK: Nakrycie stołów (u402)
+
+    /// Sprzęt z magazynu do nakrycia (raz na edytor): podkładki pod talerz i kieliszki do szampana z wyszukiwania po nazwie.
+    func loadTableWare() async {
+        guard !tableWareAsked else { return }
+        tableWareAsked = true
+        let chargers = await searchEquipment(SceneTableware.chargerSearch)
+        let flutes = await searchEquipment(SceneTableware.fluteSearch)
+        tableWare = TableWare(chargers: chargers.filter { SceneTableware.isCharger($0.catalog.name) },
+                              flutes: flutes.filter { SceneTableware.isFlute($0.catalog.name) })
+    }
+
+    /// Sprzęt z magazynu wybrany w nakryciu (podkładka, kieliszek) — do katalogu sceny (nazwa i sztuki w zapotrzebowaniu).
+    func useWare(_ entry: SceneCatalogItem) {
+        catalog[entry.equipmentId] = entry
+    }
+
+    /// Nakrycie stołu na wszystkich stołach w scenie (okrągłych i prostokątnych): obrus, krzesła, zastawa i kieliszki jak na `source`.
+    func dressAllTables(from source: SceneItem) {
+        guard canEdit else { return }
+        let ids = Set(items.filter { ($0.kind == .table_round || $0.kind == .table_rect) && $0.id != source.id }.map(\.id))
+        guard !ids.isEmpty else {
+            workspace?.error = "W scenie nie ma innych stołów."
+            return
+        }
+        let dressing = source.params.filter { SceneTableware.keys.contains($0.key) }
+        apply(items.map { item -> SceneItem in
+            guard ids.contains(item.id) else { return item }
+            var next = item
+            next.params = item.params.filter { !SceneTableware.keys.contains($0.key) }.merging(dressing) { _, new in new }
+            return next
+        })
+        workspace?.succeed("Nakrycie na \(ids.count + 1) stołach")
     }
 
     /// Konfigurator w edytorze: nowa kompozycja w scenie albo zmiana zaznaczonej; „Zapisz też w bibliotece” — nowa pozycja biblioteki.

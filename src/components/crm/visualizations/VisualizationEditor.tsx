@@ -39,6 +39,10 @@ import {
 import { snapToWall, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
 import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
 import {
+  CHAIR_STYLES, CHARGER_LOOKS, CUTLERY_SETS, NAPKIN_FOLDS, PLATE_SETS, TABLEWARE_SEARCH, TABLE_CLOTHS, TABLE_DRESSING_KEYS, TABLE_WARE,
+  chargerFromCard, isChargerCard, isFluteCard, tableDressing, tableSeatCount, tableWarehouse,
+} from '@/lib/CRM/visualizations/visualizationTableware';
+import {
   LINA_GRID_ORIENTATIONS, LINA_GRID_TOP, LINA_SPLAYS, MEYER_GRID, formatSplays, linaBaseText, meyerAngleText, meyerHasGrid, meyerRig,
   meyerSplayText,
 } from '@/lib/CRM/visualizations/visualizationMeyer';
@@ -129,6 +133,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [picker, setPicker] = useState<{ kind: SceneKind; replace?: string } | null>(null);
+  /** Podkładki pod talerz i kieliszki do szampana z magazynu (panel stołu, u402) — wczytywane przy pierwszym stole. */
+  const [tableWare, setTableWare] = useState<TableWare | null>(null);
   const [tablesOpen, setTablesOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
   /** Tryb edytora („Sala” / „Aranżacja”); pierwsze wczytanie: pusta scena — „Sala”. */
@@ -634,6 +640,20 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     apply([...kept, ...created]);
     setSelection(created.map((i) => i.id));
     showSnackbar(`Kompozycja na ${created.length} ${created.length === 1 ? 'stole' : 'stołach'}`, 'success');
+  };
+
+  /** Nakrycie stołu (u402) na wszystkich stołach w scenie: obrus, krzesła, zastawa i kieliszki jak na `source`. */
+  const dressAllTables = (source: SceneItem) => {
+    const tables = latest.current.filter((i) => (i.kind === 'table_round' || i.kind === 'table_rect') && i.id !== source.id);
+    if (!tables.length) { showSnackbar('W scenie nie ma innych stołów.', 'warning'); return; }
+    const dressing = Object.fromEntries(TABLE_DRESSING_KEYS.filter((k) => source.params[k] !== undefined).map((k) => [k, source.params[k]]));
+    const ids = new Set(tables.map((t) => t.id));
+    apply(latest.current.map((i) => {
+      if (!ids.has(i.id)) return i;
+      const params = Object.fromEntries(Object.entries(i.params).filter(([k]) => !(TABLE_DRESSING_KEYS as readonly string[]).includes(k)));
+      return { ...i, params: { ...params, ...dressing } };
+    }));
+    showSnackbar(`Nakrycie na ${tables.length + 1} stołach`, 'success');
   };
 
   /** Konfigurator: nowa kompozycja w scenie albo zmiana zaznaczonej; „Zapisz też w bibliotece” — nowa pozycja biblioteki. */
@@ -1212,6 +1232,16 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const counts = useMemo(() => sceneEquipmentCounts({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items }, entries), [items, entries]);
   const seats = sceneSeats({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items });
   const selected = items.find((i) => i.id === selectedId) || null;
+  const tableSelected = selected?.kind === 'table_round' || selected?.kind === 'table_rect';
+  const wareAsked = useRef(false);
+  useEffect(() => {
+    if (!tableSelected || wareAsked.current) return;
+    wareAsked.current = true;
+    const find = (q: string) => visualizationGet('equipment', { q }).then((data) => (data.items || []) as SceneCatalogItem[]).catch(() => []);
+    void Promise.all([find(TABLEWARE_SEARCH.charger), find(TABLEWARE_SEARCH.flute)]).then(([chargers, flutes]) => setTableWare({
+      chargers: chargers.filter((i) => isChargerCard(i.catalog.name)), flutes: flutes.filter((i) => isFluteCard(i.catalog.name)),
+    }));
+  }, [tableSelected]);
   /** Środek sali (oś bez sceny, „Środek sali”). */
   const venueCenter = useMemo(() => {
     const b = venueBounds(lines, (plan?.parts ?? []).map((p) => ({ outline: p.outline })), plan ? null : room, shapes);
@@ -1364,6 +1394,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
               onEditDecor={decor ? () => setComposer({ itemId: selected.id }) : null}
               onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
+              tableWare={tableWare} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
+              onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
+              onDressTables={tableSelected ? () => dressAllTables(selected) : null}
               onDuplicate={duplicate} onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id })}
               axis={axis} onMirror={mirror} standing={standing}
               reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(selected.id, v)}
@@ -1784,8 +1817,11 @@ const withoutParam = (params: Record<string, SceneParamValue>, key: string): Rec
 
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
-  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic,
+  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables,
 }: {
+  /** Nakrycie stołu (u402): sprzęt z magazynu do wyboru, nazwy sprzętu, wybrany sprzęt do katalogu, „Na wszystkie stoły”. */
+  tableWare: TableWare | null; nameOf: (equipmentId: string) => string | null; onWare: (entry: SceneCatalogItem) => void;
+  onDressTables: (() => void) | null;
   /** Linia odniesienia (u398) i przesunięcie elementu na odległość od niej (najbliższa krawędź). */
   reference: SceneReference | null; onReferenceDistance: (value: number) => void;
   /** Grafika na froncie (ekran LED, telewizor, ścianka); `null` — element bez grafiki. */
@@ -1890,6 +1926,10 @@ function ItemPanel({
           </label>
           <p className={`text-xs ${passageStatus.conflict ? 'text-red-300' : 'text-[#e5e4e2]/60'}`}>{passageStatus.text}</p>
         </div>
+      )}
+      {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
+        <TableDressingPanel item={item} canEdit={canEdit} onChange={onChange} ware={tableWare} owned={owned} nameOf={nameOf} onWare={onWare}
+          onAllTables={onDressTables} />
       )}
       {item.kind === 'stage' && (() => {
         // Podesty jak w magazynie (np. 1 × 2 m), obicie boków (u399) i pokrycie wierzchu (u401).
@@ -2563,6 +2603,196 @@ function RepeatDialog({ passage, label: what, onClose, onRepeat }: {
         </div>
       </div>
     </Modal>
+  );
+}
+
+// MARK: Nakrycie stołu (u402)
+
+/** Sprzęt z magazynu do nakrycia: podkładki pod talerz i kieliszki do szampana. */
+interface TableWare { chargers: SceneCatalogItem[]; flutes: SceneCatalogItem[] }
+
+/**
+ * Nakrycie stołu: obrus (rodzaj, kolor), krzesła (rodzaj, kolor, szarfa na pokrowcu), talerze, podkładka pod talerz (z magazynu
+ * albo tylko w widoku), serwetki, sztućce i kieliszki; rzędy krzeseł — tylko krzesła. Podkładki i kieliszki do szampana
+ * z magazynu idą do zapotrzebowania (sztuka na miejsce).
+ */
+function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWare, onAllTables }: {
+  item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void;
+  /** `null` — sprzęt z magazynu jeszcze się wczytuje. */
+  ware: TableWare | null;
+  owned: (equipmentId: string) => number | null;
+  nameOf: (equipmentId: string) => string | null;
+  onWare: (entry: SceneCatalogItem) => void;
+  onAllTables: (() => void) | null;
+}) {
+  const d = tableDressing(item.params);
+  const table = item.kind === 'table_round' || item.kind === 'table_rect';
+  const seats = tableSeatCount(item.kind, item.params);
+  const chargers = ware?.chargers ?? [];
+  const flutes = ware?.flutes ?? [];
+  const lines = tableWarehouse(item.kind, item.params);
+  /** Zmiana parametrów nakrycia; `null` — parametr usunięty (wartość domyślna). */
+  const set = (patch: Record<string, SceneParamValue | null>) => {
+    const params: Record<string, SceneParamValue> = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange({ params });
+  };
+  const colorField = (text: string, value: string, onValue: (v: string) => void) => (
+    <label className="block">
+      <span className={label}>{text}</span>
+      <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+        value={value} onChange={(e) => onValue(e.target.value)} />
+    </label>
+  );
+  const chooser = (text: string, value: string, list: { value: string; label: string }[], onValue: (v: string) => void) => (
+    <label className="block">
+      <span className={label}>{text}</span>
+      <select className={inputClass} disabled={!canEdit} value={value} onChange={(e) => onValue(e.target.value)}>
+        {list.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
+  );
+  const wareName = (entry: SceneCatalogItem) => `${entry.catalog.name.trim()} — magazyn (${entry.catalog.quantity_owned ?? '?'} szt.)`;
+  const chooseCharger = (value: string) => {
+    if (value === 'none') { set({ charger: 'none', charger_id: null }); return; }
+    if (value === 'view') { set({ charger: d.charger === 'none' ? 'rim' : d.charger, charger_id: null }); return; }
+    const entry = chargers.find((c) => c.equipmentId === value);
+    if (!entry) return;
+    onWare(entry);
+    set({ ...chargerFromCard(entry.catalog), charger_id: entry.equipmentId });
+  };
+  const toggleFlute = (on: boolean) => {
+    if (!on) { set({ glass_flute: null, flute_id: null }); return; }
+    const first = flutes[0];
+    if (first) onWare(first);
+    set({ glass_flute: true, flute_id: first ? first.equipmentId : null });
+  };
+  const chooseFlute = (value: string) => {
+    const entry = flutes.find((f) => f.equipmentId === value);
+    if (entry) onWare(entry);
+    set({ flute_id: entry ? entry.equipmentId : null });
+  };
+  const check = (text: string, checked: boolean, onValue: (v: boolean) => void) => (
+    <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+      <input type="checkbox" disabled={!canEdit} checked={checked} onChange={(e) => onValue(e.target.checked)} />
+      {text}
+    </label>
+  );
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <p className={label}>{table ? 'Nakrycie stołu' : 'Krzesła'}</p>
+      {table && (
+        <div className="grid grid-cols-2 gap-2">
+          {chooser('Obrus', d.cloth, TABLE_CLOTHS, (v) => set({ cloth: v }))}
+          {d.cloth !== 'none' && colorField('Kolor obrusa', d.clothColor, (v) => set({ cloth_color: v }))}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        {chooser('Krzesła', d.chair, CHAIR_STYLES, (v) => set({ chair: v }))}
+        {colorField(d.chair === 'cover' ? 'Kolor pokrowców' : 'Kolor krzeseł', d.chairColor, (v) => set({ chair_color: v }))}
+      </div>
+      {d.chair === 'cover' && (
+        <div className="grid grid-cols-2 items-end gap-2">
+          {check('Szarfa na pokrowcu', !!d.sash, (on) => set({ sash_color: on ? d.sash ?? '#d3bb73' : null }))}
+          {d.sash && colorField('Kolor szarfy', d.sash, (v) => set({ sash_color: v }))}
+        </div>
+      )}
+      {table && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            {chooser('Talerze', d.plates, PLATE_SETS, (v) => set({ plates: v }))}
+            {chooser('Sztućce', d.cutlery, CUTLERY_SETS, (v) => set({ cutlery: v }))}
+          </div>
+          <label className="block">
+            <span className={label}>Podkładka pod talerz</span>
+            <select className={inputClass} disabled={!canEdit} value={d.charger === 'none' ? 'none' : d.chargerId ?? 'view'}
+              onChange={(e) => chooseCharger(e.target.value)}>
+              <option value="none">Bez podkładki</option>
+              {chargers.map((c) => <option key={c.equipmentId} value={c.equipmentId}>{wareName(c)}</option>)}
+              {d.chargerId && !chargers.some((c) => c.equipmentId === d.chargerId) && (
+                <option value={d.chargerId}>{nameOf(d.chargerId) ?? 'Sprzęt z magazynu'}</option>
+              )}
+              <option value="view">Inna — tylko w widoku</option>
+            </select>
+          </label>
+          {d.charger !== 'none' && (
+            <div className="grid grid-cols-3 gap-2">
+              {chooser('Wygląd', d.charger, CHARGER_LOOKS.filter((o) => o.value !== 'none'), (v) => set({ charger: v }))}
+              {colorField('Kolor', d.chargerColor, (v) => set({ charger_color: v }))}
+              <label className="block">
+                <span className={label}>Średnica [m]</span>
+                <input type="number" min={TABLE_WARE.chargerMin} max={TABLE_WARE.chargerMax} step={0.01} disabled={!canEdit} className={inputClass}
+                  value={d.chargerSize} onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) set({ charger_size: Math.min(TABLE_WARE.chargerMax, Math.max(TABLE_WARE.chargerMin, v)) });
+                  }} />
+              </label>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            {chooser('Serwetki', d.napkin, NAPKIN_FOLDS, (v) => set({ napkin: v }))}
+            {d.napkin !== 'none' && colorField('Kolor serwetek', d.napkinColor, (v) => set({ napkin_color: v }))}
+          </div>
+          <div className="space-y-1">
+            <span className={label}>Kieliszki</span>
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              {check('Do wody', d.water, (on) => set({ glass_water: on ? true : null }))}
+              {check('Do wina', d.wine, (on) => set({ glass_wine: on ? true : null }))}
+              {check('Do szampana', d.flute, toggleFlute)}
+            </div>
+            {d.flute && (flutes.length > 0 || d.fluteId) && (
+              <select className={inputClass} disabled={!canEdit} value={d.fluteId ?? 'view'} onChange={(e) => chooseFlute(e.target.value)}>
+                {flutes.map((f) => <option key={f.equipmentId} value={f.equipmentId}>{wareName(f)}</option>)}
+                {d.fluteId && !flutes.some((f) => f.equipmentId === d.fluteId) && (
+                  <option value={d.fluteId}>{nameOf(d.fluteId) ?? 'Sprzęt z magazynu'}</option>
+                )}
+                <option value="view">Tylko w widoku</option>
+              </select>
+            )}
+          </div>
+          {lines.length > 0 && (
+            <ul className="space-y-0.5 text-xs text-[#e5e4e2]/80">
+              {lines.map((line) => {
+                const have = owned(line.equipmentId);
+                return (
+                  <li key={line.equipmentId}>
+                    {line.count} × {nameOf(line.equipmentId) ?? 'Sprzęt z magazynu'}
+                    <span className="text-[#e5e4e2]/50">{have != null ? ` (w magazynie ${have})` : ''}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {canEdit && (
+            <div className="flex flex-wrap gap-1">
+              <button type="button" className={secondaryButton} onClick={() => set({
+                plates: d.plates === 'none' ? 'flat' : d.plates, napkin: d.napkin === 'none' ? 'fan' : d.napkin,
+                cutlery: d.cutlery === 'none' ? 'silver' : d.cutlery, glass_water: true, glass_wine: true,
+              })}>
+                <Sparkles className="h-4 w-4" />Pełne nakrycie
+              </button>
+              <button type="button" className={secondaryButton} onClick={() => set({
+                plates: null, charger: null, charger_id: null, napkin: null, cutlery: null, glass_water: null, glass_wine: null, glass_flute: null, flute_id: null,
+              })}>
+                <X className="h-4 w-4" />Bez nakrycia
+              </button>
+              {onAllTables && (
+                <VisualizationHint title="Na wszystkie stoły" text="Ten sam obrus, krzesła i nakrycie na wszystkich stołach w scenie (okrągłych i prostokątnych).">
+                  <button type="button" className={secondaryButton} onClick={onAllTables}><LayoutGrid className="h-4 w-4" />Na wszystkie stoły</button>
+                </VisualizationHint>
+              )}
+            </div>
+          )}
+          <p className="text-[11px] text-[#e5e4e2]/50">
+            {seats} {seats === 1 ? 'miejsce' : seats % 10 >= 2 && seats % 10 <= 4 && (seats % 100 < 10 || seats % 100 >= 20) ? 'miejsca' : 'miejsc'} — przy każdym to samo nakrycie.
+            Podkładki i kieliszki do szampana z magazynu liczą się w zapotrzebowaniu; talerze, sztućce, serwetki i pozostałe kieliszki — tylko w widoku.
+          </p>
+        </>
+      )}
+    </div>
   );
 }
 

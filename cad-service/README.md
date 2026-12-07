@@ -281,7 +281,8 @@ Rodzaje elementów:
 - `stairs`, `led_wall` (kabinety), `truss` (segmenty `segments`, bok `section`, `black`), `lift` (`height` — widły);
 - `fixture` (`type`: `moving_head` albo `par`; `mount`: `hanging` albo `standing`);
 - `speaker` (`stack`: `ground`, `stand` albo `flown`; przy ramie do gron w katalogu `array` — grono albo skrzynie osobno, `splays` — kąty między skrzyniami; LINA z ramą MG-MINA także `grid`, `base` i `ground_frame`, 900-LFC na podłodze — `caster` i `rigging` — olinowanie MRK-900, podwieszone zawsze — `meyer.py`);
-- `dj_booth`, `table_round`, `table_rect`, `dance_floor`, `prop`.
+- `table_round` (`diameter`, `seats`), `table_rect` (`length`, `width`, `seats_per_side`, `sides`) — z krzesłami (`chair_offset` — od krawędzi stołu do środka siedziska; edytor wysyła 0,275 m) i nakryciem (`tableware.py`, od u402, te same siatki co `visualizationTableware.ts` w CRM i `VisualizationTableware.swift` na Macu): `cloth` — `floor` (obrus do ziemi), `drop` (zwis 30 cm, nogi stołu), `none` (blat bez obrusa), `cloth_color`; `chair` — `banquet`, `chiavari`, `cover` (pokrowiec, szarfa `sash_color`), `chair_color`; przy każdym miejscu `plates` (`none`, `flat`, `soup`), `charger` (`none`, `rim`, `beads`; `charger_color`, `charger_size` 0,24–0,4 m), `napkin` (`none`, `plate`, `fan`, `side`; `napkin_color`), `cutlery` (`none`, `silver`, `gold`, `black`), `glasses` (lista `water`, `wine`, `flute`). Stół z krzesłami i nakryciem to jedna siatka z kolorami ścian (kolor części — kolor obrusa); bez ustawień — obrus do ziemi i krzesła bankietowe;
+- `dj_booth`, `dance_floor`, `prop`.
 
 Katalog powstaje z magazynu CRM (`equipment_items`). Przy każdej pozycji trzeba podać, jak wymiary z CRM (`width` / `height` / `length`) przechodzą na szerokość, głębokość i wysokość — w CRM bywają zapisane wymiary w różnej orientacji.
 

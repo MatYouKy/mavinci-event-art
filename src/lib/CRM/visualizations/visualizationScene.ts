@@ -13,6 +13,7 @@ import {
 } from './visualizationRoomShapes';
 import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
 import { formatSplays, meyerRig } from './visualizationMeyer';
+import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
 export const VISUALIZATION_SCENE_VERSION = 1;
@@ -1198,6 +1199,11 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     }
     if (kind === 'buffet') params.dish_shape = source.dish_shape === 'round' ? 'round' : 'rect';
     if (kind === 'audience') params.ear = source.ear === 'standing' ? 'standing' : 'seated';
+    // Nakrycie stołów (u402): obrus, krzesła, zastawa i kieliszki; rzędy krzeseł — rodzaj i kolor krzeseł.
+    if (kind === 'table_round' || kind === 'table_rect' || kind === 'seating') {
+      const error = checkTableDressing(source, params, kind === 'seating');
+      if (error) return { scene: null, error: `${info.label}: ${error}` };
+    }
     if (PASSAGE_KINDS.includes(kind) && source.passage !== undefined && source.passage !== null) {
       const n = Number(source.passage);
       if (!Number.isFinite(n) || n < CLEARANCE_LIMITS.min || n > CLEARANCE_LIMITS.max) {
@@ -1289,6 +1295,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
 /** Sprzęt użyty w scenie (do katalogu przy przeliczeniu), też wazony, świeczniki i pióra z kompozycji. */
 export const sceneEquipmentIds = (scene: VisualizationScene) => Array.from(new Set(scene.items.flatMap((item) => [
   item.equipmentId, ...(item.decor ? decorBom(item.decor).map((line) => line.equipmentId) : []),
+  ...tableWarehouse(item.kind, item.params).map((line) => line.equipmentId),
 ]).filter((id): id is string => !!id)));
 
 /** Miejsca przy stołach i liczba stołów. */
@@ -1312,6 +1319,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
       for (const line of decorBom(item.decor)) counts.set(line.equipmentId, (counts.get(line.equipmentId) ?? 0) + line.count);
       continue;
     }
+    // Nakrycie stołu: podkładki pod talerz i kieliszki do szampana z magazynu — po sztuce na miejsce (u402).
+    for (const line of tableWarehouse(item.kind, item.params)) counts.set(line.equipmentId, (counts.get(line.equipmentId) ?? 0) + line.count);
     if (!item.equipmentId) continue;
     const p = item.params;
     let n = 1;
@@ -1520,13 +1529,16 @@ export function cadScene(
       }
       case 'table_round':
         tableNumber++;
-        Object.assign(params, { diameter: num(p.diameter, 1.8), seats: num(p.seats, 10), number: tableNumber });
+        // Krzesła w tej samej odległości od stołu co w edytorze; nakrycie (obrus, krzesła, zastawa) — `tableware.py`.
+        Object.assign(params, {
+          diameter: num(p.diameter, 1.8), seats: num(p.seats, 10), number: tableNumber, chair_offset: CHAIR_ZONE_M / 2, ...tableDressingCad(p),
+        });
         break;
       case 'table_rect':
         tableNumber++;
         Object.assign(params, {
           length: num(p.length, 1.8), width: num(p.width, 0.8), seats_per_side: num(p.seats_per_side, 3), sides: num(p.sides, 2),
-          number: tableNumber,
+          number: tableNumber, chair_offset: CHAIR_ZONE_M / 2, ...tableDressingCad(p),
         });
         break;
       case 'dance_floor':

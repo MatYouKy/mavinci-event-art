@@ -89,7 +89,7 @@ function frame(w: V3): [V3, V3] {
   return [u, cross(w, u)];
 }
 
-class Piece {
+export class Piece {
   pos: number[] = [];
   nrm: number[] = [];
 
@@ -221,7 +221,8 @@ class Pieces {
 }
 
 const cache = new Map<string, MeyerMesh[]>();
-function cached(key: string, make: () => MeyerMesh[]): MeyerMesh[] {
+/** Siatki pod kluczem (raz na klucz; przy 256 kluczach pamięć czyszczona) — też zastawa stołów (`visualizationTableware.ts`). */
+export function cached(key: string, make: () => MeyerMesh[]): MeyerMesh[] {
   let found = cache.get(key);
   if (!found) {
     if (cache.size > 256) cache.clear();
@@ -231,7 +232,7 @@ function cached(key: string, make: () => MeyerMesh[]): MeyerMesh[] {
   return found;
 }
 
-const mm = (v: number) => Math.round(v * 1000);
+export const mm = (v: number) => Math.round(v * 1000);
 
 /** Prostokąt ±hx × ±hy ze ściętymi narożnikami (o `cut`) — obrys korpusu urządzenia. */
 function chamfered(hx: number, hy: number, cut: number): [number, number][] {
