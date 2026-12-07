@@ -135,6 +135,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var referenceSetting: SceneReference?
     /// Podłoga sali (u399): deski, płytki, wykładzina, beton; `nil` — jasna.
     @Published private(set) var floorSetting: SceneFloor?
+    /// Światła (u413): zapisane w scenie (`nil` — wyłączone, domyślne); bez prawa zmian — przełączane tylko w tym widoku.
+    @Published private(set) var lightingSetting: SceneLighting?
+    @Published private var viewLighting: SceneLighting?
     /// Grafiki na ekranach (u398): ścieżka `params["image"]` → podpisany adres i wczytany obraz (podgląd w scenie i w panelu).
     @Published private(set) var graphicURLs: [String: URL] = [:]
     @Published private(set) var graphicImages: [String: CGImage] = [:]
@@ -214,7 +217,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         let names = SceneGroups.usedNames(items, groupNames)
         return VisualizationSceneDoc(items: items, room: payload?.plan == nil ? room : nil, axis: axisSetting, clearance: clearanceSetting,
                                      reference: referenceSetting, floor: floorSetting, groupNames: names.isEmpty ? nil : names,
-                                     shapes: shapes.isEmpty ? nil : shapes)
+                                     shapes: shapes.isEmpty ? nil : shapes, lighting: lightingSetting)
     }
     /// Zmiany w scenie od ostatniego zapisu (cofnięcie do zapisanego stanu — bez zmian).
     var hasChanges: Bool {
@@ -339,6 +342,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         clearanceSetting = nil
         referenceSetting = nil
         floorSetting = nil
+        lightingSetting = nil
+        viewLighting = nil
         graphicURLs = [:]
         graphicImages = [:]
         savedDoc = nil
@@ -375,6 +380,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 clearanceSetting = detail.visualization.scene.clearance
                 referenceSetting = detail.visualization.scene.reference
                 floorSetting = detail.visualization.scene.floor
+                lightingSetting = detail.visualization.scene.lighting
+                viewLighting = nil
                 groupNames = detail.visualization.scene.groupNames ?? [:]
                 shapes = detail.visualization.scene.shapes ?? []
                 clearHistory()
@@ -912,6 +919,35 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     func setFloor(_ next: SceneFloor?) {
         guard canEdit else { return }
         floorSetting = next
+    }
+
+    // MARK: Światła (u413)
+
+    /// Światła w widoku: zapisane w scenie, bez prawa zmian — przełączone w tym widoku.
+    var lighting: SceneLighting { (canEdit ? nil : viewLighting) ?? lightingSetting ?? .standard }
+
+    /// Włączenie świateł, światło sali i dym: z prawem zmian — w scenie (zapis), bez — tylko w tym widoku.
+    func setLighting(_ next: SceneLighting) {
+        if canEdit { lightingSetting = next.saved } else { viewLighting = next }
+    }
+
+    /// Światło zaznaczonych urządzeń (panel): na żywo (suwak) i jeden krok cofania na końcu (`finished`).
+    func setFixtureLight(_ ids: Set<String>, finished: Bool, _ change: (inout FixtureLight) -> Void) {
+        guard canEdit else { return }
+        var next = items
+        for index in next.indices where ids.contains(next[index].id) && next[index].kind == .fixture {
+            let entry = next[index].equipmentId.flatMap { catalog[$0]?.catalog }
+            var light = SceneLights.light(next[index], entry)
+            change(&light)
+            SceneLights.apply(light, to: &next[index], entry: entry)
+        }
+        drag(next, finished: finished)
+    }
+
+    /// Koniec zmiany światła na żywo (puszczony suwak, wybrany kolor) — jeden krok cofania; bez zmiany na żywo — nic.
+    func finishFixtureLight() {
+        guard canEdit, dragBase != nil else { return }
+        drag(items, finished: true)
     }
 
     /// Linia odniesienia (`nil` — bez linii).

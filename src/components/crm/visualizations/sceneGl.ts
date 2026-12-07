@@ -3,7 +3,8 @@
  * (instancje — jedno wywołanie rysowania na rodzaj bryły), siatki kompozycji dekoracji (wazony, pióra, świeczniki —
  * instancje tej samej siatki na wielu stołach), sala (ściany, ściany przesuwne, podłoga części sal, linie rzutu,
  * siatka 1 m) i wybór elementu promieniem z kamery. Bez zewnętrznych bibliotek 3D (projekt nie ma three.js); Mac rysuje
- * to samo w SceneKit (`VisualizationCanvasView.swift`).
+ * to samo w SceneKit (`VisualizationCanvasView.swift`). Tryb świateł (u413, `visualizationLights.ts`): sala przygaszona,
+ * światła urządzeń (stożki z miękką krawędzią) na podłodze, ścianach i bryłach, snopy w dymie, świecące soczewki z poświatą.
  *
  * Układ GL: x = X rzutu, y = wysokość (Z rzutu), z = −Y rzutu. Macierze kolumnowo (jak w WebGL).
  */
@@ -15,6 +16,7 @@ import {
 import {
   composeVenueRegion, regionTriangles, ringsBounds, venueBases, type SceneRoomShape,
 } from '@/lib/CRM/visualizations/visualizationRoomShapes';
+import { lightRgb, type SceneLight, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 
 export type Vec3 = [number, number, number];
 export type Mat4 = Float32Array;
@@ -216,6 +218,8 @@ export interface VenueMeshes {
   floorOther: Float32Array;
   lines: { color: [number, number, number, number]; data: Float32Array }[];
   bounds: [number, number, number, number] | null;
+  /** Odcinki ścian (x1, y1, x2, y2) — koniec snopa światła na ścianie (u413). */
+  segments: number[];
 }
 
 const MAX_GRID_LINES = 400;
@@ -356,6 +360,7 @@ export function venueMeshes(v: VenueInput): VenueMeshes {
     floorOther: floorOf(otherPolys),
     lines,
     bounds,
+    segments: walls,
   };
 }
 
@@ -382,8 +387,45 @@ void main() {
   vColor = aColor;
 }`;
 
+/** Najwyżej tyle świateł urządzeń w trybie świateł (dalsze — bez światła na powierzchniach, snop i poświata zostają). */
+export const MAX_LIGHTS = 256;
+/** Snop rysowany dalej niż do podłogi albo ściany (część za nimi zasłania głębia) i wygaszany na tym odcinku. */
+const BEAM_EXTEND = 1.15;
+const BEAM_FADE = (1 / BEAM_EXTEND).toFixed(4);
+
+/**
+ * Światła urządzeń (u413): dane świateł w teksturze (3 teksele na światło — położenie i cos krawędzi zewnętrznej, kierunek
+ * i cos krawędzi wewnętrznej, barwa × jasność i natężenie), stożek z miękką krawędzią, spadek z kwadratem odległości.
+ * Wspólne dla brył, ścian i podłogi; w trybie świateł kolor po ekspozycji (`exposed`) — jasne plamy bez twardego obcięcia.
+ */
+const SPOTS_GLSL = `
+uniform int uLightMode;
+uniform float uAmbient;
+uniform highp sampler2D uLights;
+uniform int uLightCount;
+vec3 spotLight(vec3 p, vec3 n) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+    if (i >= uLightCount) break;
+    vec4 a = texelFetch(uLights, ivec2(0, i), 0);
+    vec4 b = texelFetch(uLights, ivec2(1, i), 0);
+    vec3 L = a.xyz - p;
+    float d2 = max(dot(L, L), 1e-4);
+    vec3 l = L * inversesqrt(d2);
+    float cone = smoothstep(a.w, b.w, dot(-l, b.xyz));
+    if (cone <= 0.0) continue;
+    vec4 c = texelFetch(uLights, ivec2(2, i), 0);
+    sum += c.rgb * (c.w * cone * max(dot(n, l), 0.0) / (d2 + 0.25));
+  }
+  return sum;
+}
+vec3 exposed(vec3 c) { return vec3(1.0) - exp(-1.6 * c); }
+`;
+
 // Oświetlenie (u400): światło główne i wypełniające, niebo z góry (półkula), połysk zależny od kierunku patrzenia —
 // ciemne bryły (kratownice, głośniki, urządzenia) pokazują kształt jak na wizualizacji, nie jako płaska czerń.
+// Tryb świateł (u413): światło sali przygaszone (`uAmbient`) i światła urządzeń; szkło świecące (alfa 2) — sam kolor; ściany
+// (`uWall`) — od środka sali, ściana między kamerą a salą wycięta (widać wnętrze).
 const LIT_FS = `#version 300 es
 precision highp float;
 in vec3 vNormal;
@@ -391,18 +433,35 @@ in vec3 vWorld;
 in vec4 vColor;
 uniform vec3 uLight;
 uniform vec3 uEye;
+uniform int uWall;
+uniform vec3 uCenter;
 out vec4 outColor;
+${SPOTS_GLSL}
 void main() {
+  if (vColor.a > 1.5) {
+    outColor = vec4(vColor.rgb, 1.0);
+    return;
+  }
   vec3 n = normalize(vNormal);
   vec3 v = normalize(uEye - vWorld);
-  if (dot(n, v) < 0.0) n = -n;
+  if (uWall == 1) {
+    if (dot(n, uCenter - vWorld) < 0.0) n = -n;
+    if (dot(n, v) < 0.0) discard;
+  } else if (dot(n, v) < 0.0) {
+    n = -n;
+  }
   float d = max(dot(n, uLight), 0.0);
   float fill = max(dot(n, normalize(vec3(-0.55, 0.35, -0.6))), 0.0);
   float sky = 0.5 + 0.5 * n.y;
-  vec3 lit = vColor.rgb * (0.4 + 0.16 * sky + 0.44 * d + 0.12 * fill);
+  float shade = 0.4 + 0.16 * sky + 0.44 * d + 0.12 * fill;
   vec3 halfway = uLight + v;
   float spec = dot(halfway, halfway) > 1e-6 ? pow(max(dot(n, normalize(halfway)), 0.0), 40.0) * 0.2 : 0.0;
-  outColor = vec4(min(lit + vec3(spec), vec3(1.0)), vColor.a);
+  if (uLightMode == 1) {
+    vec3 spots = spotLight(vWorld, n);
+    outColor = vec4(exposed(vColor.rgb * (uAmbient * shade + spots) + vec3(spec * uAmbient)), vColor.a);
+    return;
+  }
+  outColor = vec4(min(vColor.rgb * shade + vec3(spec), vec3(1.0)), vColor.a);
 }`;
 
 const LINE_VS = `#version 300 es
@@ -453,9 +512,107 @@ uniform sampler2D uTex;
 uniform vec2 uPeriod;
 uniform vec3 uLight;
 out vec4 outColor;
+${SPOTS_GLSL}
 void main() {
   float d = abs(dot(normalize(vNormal), uLight));
-  outColor = vec4(texture(uTex, vec2(vPos.x, -vPos.z) / uPeriod).rgb * (0.58 + 0.42 * d), 1.0);
+  vec3 albedo = texture(uTex, vec2(vPos.x, -vPos.z) / uPeriod).rgb;
+  if (uLightMode == 1) {
+    outColor = vec4(exposed(albedo * (uAmbient * (0.58 + 0.42 * d) + spotLight(vPos, vec3(0.0, 1.0, 0.0)))), 1.0);
+    return;
+  }
+  outColor = vec4(albedo * (0.58 + 0.42 * d), 1.0);
+}`;
+
+/**
+ * Snop w dymie (u413): stożek ścięty od soczewki (promień `r0`) do końca snopa (`r1`, długość `len`), rysowany addytywnie bez
+ * zapisu głębi — jaśniejszy w osi (krawędź pod małym kątem do kamery gaśnie) i przy urządzeniu, wygasa przy końcu.
+ * Wierzchołek: (cos θ, t, sin θ); instancja: początek i r0, kierunek i r1, barwa i natężenie, długość.
+ */
+const BEAM_VS = `#version 300 es
+layout(location=0) in vec3 aRing;
+layout(location=2) in vec4 aOrigin;
+layout(location=3) in vec4 aDir;
+layout(location=4) in vec4 aColor;
+layout(location=5) in vec4 aExtra;
+uniform mat4 uViewProj;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec4 vColor;
+out float vT;
+void main() {
+  vec3 w = normalize(aDir.xyz);
+  vec3 helper = abs(w.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 u = normalize(cross(w, helper));
+  vec3 v = cross(w, u);
+  vec3 radial = u * aRing.x + v * aRing.z;
+  float r = mix(aOrigin.w, aDir.w, aRing.y);
+  vec3 world = aOrigin.xyz + w * (aRing.y * aExtra.x) + radial * r;
+  gl_Position = uViewProj * vec4(world, 1.0);
+  vNormal = radial * aExtra.x - w * (aDir.w - aOrigin.w);
+  vWorld = world;
+  vColor = aColor;
+  vT = aRing.y;
+}`;
+
+const BEAM_FS = `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec4 vColor;
+in float vT;
+uniform vec3 uEye;
+uniform float uHaze;
+out vec4 outColor;
+void main() {
+  float edge = abs(dot(normalize(vNormal), normalize(uEye - vWorld)));
+  float along = (1.0 - 0.75 * smoothstep(0.0, ${BEAM_FADE}, vT)) * (1.0 - smoothstep(${BEAM_FADE}, 1.0, vT));
+  float a = uHaze * vColor.a * edge * edge * along;
+  outColor = vec4(vColor.rgb * a, 1.0);
+}`;
+
+/**
+ * Poświata soczewki (u413): kwadrat zwrócony do kamery przed soczewką, jasny środek i miękki brzeg (addytywnie), większa
+ * i jaśniejsza patrząc w snop; najmniej kilka pikseli (`uPixel` — świat na piksel w głębi 1).
+ */
+const HALO_VS = `#version 300 es
+layout(location=0) in vec2 aCorner;
+layout(location=2) in vec4 aCenter;
+layout(location=3) in vec4 aColor;
+layout(location=4) in vec4 aDir;
+uniform mat4 uViewProj;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uEye;
+uniform float uPixel;
+out vec2 vCorner;
+out vec4 vColor;
+out float vFace;
+void main() {
+  vec3 toEye = uEye - aCenter.xyz;
+  vec3 e = toEye / max(length(toEye), 1e-4);
+  float face = max(dot(normalize(aDir.xyz), e), 0.0);
+  float w = (uViewProj * vec4(aCenter.xyz, 1.0)).w;
+  float size = max(aCenter.w * (0.7 + 1.3 * face * face), 4.0 * uPixel * w);
+  vec3 c = aCenter.xyz + e * min(size, 0.2);
+  gl_Position = uViewProj * vec4(c + (uRight * aCorner.x + uUp * aCorner.y) * size, 1.0);
+  vCorner = aCorner;
+  vColor = aColor;
+  vFace = face;
+}`;
+
+const HALO_FS = `#version 300 es
+precision highp float;
+in vec2 vCorner;
+in vec4 vColor;
+in float vFace;
+out vec4 outColor;
+void main() {
+  float r2 = dot(vCorner, vCorner);
+  if (r2 > 1.0) discard;
+  float glow = exp(-r2 * 5.0) * (1.0 - r2);
+  float core = exp(-r2 * 36.0);
+  float k = vColor.a * (0.3 + 0.7 * vFace);
+  outColor = vec4((vColor.rgb * glow + vec3(core * vFace * 0.7)) * k, 1.0);
 }`;
 
 /**
@@ -547,7 +704,22 @@ export interface FloorZone { ring: [number, number][]; image: TexImageSource | n
 /** Strefy podłogi 3 mm nad podłogą sali (bez migotania z nią). */
 const FLOOR_ZONE_Z = 0.003;
 
-export interface RenderSolid { solid: SceneSolid; selected: boolean }
+/** Bryła do rysowania; `glow` — świecące szkło urządzenia w trybie świateł (sam kolor, bez cieniowania). */
+export interface RenderSolid { solid: SceneSolid; selected: boolean; glow?: boolean }
+
+/** Pierścienie snopa: (cos θ, t, sin θ) dla t = 0 (soczewka) i t = 1 (koniec), trójkąty boku stożka. */
+function beamRing(segments = 36): Float32Array {
+  const out: number[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a0 = (i / segments) * Math.PI * 2;
+    const a1 = ((i + 1) / segments) * Math.PI * 2;
+    const p = (a: number, t: number) => [Math.cos(a), t, Math.sin(a)];
+    out.push(...p(a0, 0), ...p(a1, 0), ...p(a1, 1), ...p(a0, 0), ...p(a1, 1), ...p(a0, 1));
+  }
+  return new Float32Array(out);
+}
+
+interface LightBatch { vao: WebGLVertexArrayObject; instances: WebGLBuffer; count: number; vertices: number }
 
 const SELECT = hex('#d3bb73');
 
@@ -584,6 +756,18 @@ export class SceneRenderer {
   private uFloorLight: WebGLUniformLocation | null;
   private floorTexture: { texture: WebGLTexture; period: [number, number] } | null = null;
   showWalls = true;
+  /** Tryb świateł (u413): światło sali i dym 0–1; `null` — zwykły widok. */
+  private lighting: { ambient: number; haze: number } | null = null;
+  /** Dane świateł (tekstura RGBA32F, 3 × liczba świateł) na jednostce 1, liczba świateł na powierzchniach. */
+  private lightTexture: WebGLTexture;
+  private lightCount = 0;
+  private beamProgram: WebGLProgram;
+  private haloProgram: WebGLProgram;
+  private beams: LightBatch;
+  private halos: LightBatch;
+  /** Środek sali (GL) — ściany w trybie świateł oświetlone od środka. */
+  private center: Vec3 = [0, 1.5, 0];
+  private u: Record<string, WebGLUniformLocation | null> = {};
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: false });
@@ -610,6 +794,116 @@ export class SceneRenderer {
       box: this.batch(box), cylinder: this.batch(cylinder), boxClear: this.batch(box), cylinderClear: this.batch(cylinder),
     };
     this.statics = { walls: this.staticMesh(), partitions: this.staticMesh(), floor: this.staticMesh(), floorOther: this.staticMesh() };
+    // Tryb świateł (u413): wspólne uniformy świateł w programie brył i podłogi, snopy i poświaty.
+    for (const [prefix, program] of [['lit', this.lit], ['floor', this.floorProgram]] as const) {
+      for (const name of ['uLightMode', 'uAmbient', 'uLights', 'uLightCount']) this.u[`${prefix}.${name}`] = gl.getUniformLocation(program, name);
+      gl.useProgram(program);
+      gl.uniform1i(this.u[`${prefix}.uLights`], 1);
+    }
+    gl.useProgram(this.floorProgram);
+    gl.uniform1i(gl.getUniformLocation(this.floorProgram, 'uTex'), 0);
+    this.u['lit.uWall'] = gl.getUniformLocation(this.lit, 'uWall');
+    this.u['lit.uCenter'] = gl.getUniformLocation(this.lit, 'uCenter');
+    this.beamProgram = this.program(BEAM_VS, BEAM_FS);
+    for (const name of ['uViewProj', 'uEye', 'uHaze']) this.u[`beam.${name}`] = gl.getUniformLocation(this.beamProgram, name);
+    this.haloProgram = this.program(HALO_VS, HALO_FS);
+    for (const name of ['uViewProj', 'uRight', 'uUp', 'uEye', 'uPixel']) this.u[`halo.${name}`] = gl.getUniformLocation(this.haloProgram, name);
+    gl.useProgram(null);
+    this.lightTexture = gl.createTexture()!;
+    this.writeLights(new Float32Array(12), 1);
+    this.beams = this.lightBatch(beamRing(), 3, [4, 4, 4, 4]);
+    this.halos = this.lightBatch(new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), 2, [4, 4, 4]);
+  }
+
+  /** Siatka świateł (snop albo poświata): wierzchołki na lokacji 0, instancje (vec4) od lokacji 2. */
+  private lightBatch(mesh: Float32Array, size: number, instance: number[]): LightBatch {
+    const gl = this.gl;
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    const vertices = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, size, gl.FLOAT, false, size * 4, 0);
+    const instances = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+    const stride = instance.reduce((sum, n) => sum + n, 0) * 4;
+    let offset = 0;
+    instance.forEach((n, i) => {
+      gl.enableVertexAttribArray(2 + i);
+      gl.vertexAttribPointer(2 + i, n, gl.FLOAT, false, stride, offset);
+      gl.vertexAttribDivisor(2 + i, 1);
+      offset += n * 4;
+    });
+    gl.bindVertexArray(null);
+    return { vao, instances, count: 0, vertices: mesh.length / size };
+  }
+
+  private writeLights(data: Float32Array, rows: number) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.lightTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3, rows, 0, gl.RGBA, gl.FLOAT, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /**
+   * Tryb świateł (u413): światła urządzeń (`sceneLights`) i ustawienia sceny (światło sali, dym 0–100); `null` — zwykły widok.
+   * Urządzenia o jasności 0 nie świecą. Światło na powierzchniach — najwyżej `MAX_LIGHTS` pierwszych urządzeń.
+   */
+  setLights(lights: SceneLight[] | null, lighting: Pick<SceneLighting, 'ambient' | 'haze'>) {
+    const gl = this.gl;
+    if (!lights) {
+      this.lighting = null;
+      this.lightCount = 0;
+      this.beams.count = 0;
+      this.halos.count = 0;
+      return;
+    }
+    this.lighting = { ambient: Math.min(1, Math.max(0, lighting.ambient / 100)), haze: Math.min(1, Math.max(0, lighting.haze / 100)) };
+    const lit = lights.filter((l) => l.level > 0);
+    const surface = lit.slice(0, MAX_LIGHTS);
+    const data = new Float32Array(Math.max(1, surface.length) * 12);
+    const beams: number[] = [];
+    const halos: number[] = [];
+    lit.forEach((l, i) => {
+      const o = toGl(l.origin[0], l.origin[1], l.origin[2]);
+      const d = normalize(toGl(l.dir[0], l.dir[1], l.dir[2]));
+      const half = Math.min(1.45, (l.beam / 2) * (Math.PI / 180));
+      const [r, g, b] = lightRgb(l.color);
+      if (i < MAX_LIGHTS) {
+        // Krawędź miękka: pełne światło do 0,55 połowy kąta, zero za 1,15 połowy kąta; natężenie rośnie, gdy kąt węższy.
+        const outer = Math.min(1.5, half * 1.15);
+        const power = (l.level * 0.35) / Math.max(1 - Math.cos(half), 0.004);
+        data.set([o[0], o[1], o[2], Math.cos(outer), d[0], d[1], d[2], Math.cos(half * 0.55), r, g, b, power], i * 12);
+      }
+      const length = l.length * BEAM_EXTEND;
+      const strength = l.level * Math.min(2, Math.max(0.35, 15 / l.beam)) * 0.45;
+      beams.push(o[0], o[1], o[2], l.aperture, d[0], d[1], d[2], l.aperture + length * Math.tan(half), r, g, b, strength, length, 0, 0, 0);
+      for (const cell of l.cells) {
+        const c = toGl(cell[0], cell[1], cell[2]);
+        halos.push(c[0], c[1], c[2], Math.max(0.02, l.cellRadius * 3.2), r, g, b, l.level * 0.9, d[0], d[1], d[2], 0);
+      }
+    });
+    this.writeLights(data, Math.max(1, surface.length));
+    this.lightCount = surface.length;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.beams.instances);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(beams), gl.DYNAMIC_DRAW);
+    this.beams.count = beams.length / 16;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.halos.instances);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(halos), gl.DYNAMIC_DRAW);
+    this.halos.count = halos.length / 12;
+  }
+
+  /** Uniformy świateł w programie brył albo podłogi (`prefix` — `lit` / `floor`). */
+  private lightUniforms(prefix: 'lit' | 'floor') {
+    const gl = this.gl;
+    gl.uniform1i(this.u[`${prefix}.uLightMode`], this.lighting ? 1 : 0);
+    gl.uniform1f(this.u[`${prefix}.uAmbient`], this.lighting?.ambient ?? 1);
+    gl.uniform1i(this.u[`${prefix}.uLightCount`], this.lighting ? this.lightCount : 0);
   }
 
   private program(vs: string, fs: string): WebGLProgram {
@@ -679,6 +973,10 @@ export class SceneRenderer {
   }
 
   setVenue(meshes: VenueMeshes) {
+    if (meshes.bounds) {
+      const [x0, y0, x1, y1] = meshes.bounds;
+      this.center = toGl((x0 + x1) / 2, (y0 + y1) / 2, 1.5);
+    }
     this.upload(this.statics.walls, meshes.walls, 24);
     this.upload(this.statics.partitions, meshes.partitions, 24);
     this.upload(this.statics.floor, meshes.floor, 24);
@@ -845,9 +1143,11 @@ export class SceneRenderer {
   setSolids(solids: RenderSolid[]) {
     const groups: Record<BatchKey, number[]> = { box: [], cylinder: [], boxClear: [], cylinderClear: [] };
     const meshGroups = new Map<string, { part: SolidMesh; clear: boolean; data: number[] }>();
-    for (const { solid, selected } of solids) {
+    for (const { solid, selected, glow } of solids) {
       let color = hex(solid.color, solid.opacity);
       if (selected) color = [color[0] * 0.45 + SELECT[0] * 0.55, color[1] * 0.45 + SELECT[1] * 0.55, color[2] * 0.45 + SELECT[2] * 0.55, color[3]];
+      // Świecące szkło (tryb świateł): alfa 2 — w shaderze sam kolor, rysowane z bryłami nieprzezroczystymi.
+      if (glow) color = [color[0], color[1], color[2], 2];
       if (solid.mesh) {
         // Siatka w swoim układzie: przesunięcie, obrót i pochylenie (skrzynie Meyer Sound) bez skali.
         const clear = color[3] < 1;
@@ -901,7 +1201,10 @@ export class SceneRenderer {
       const texture = this.textures.get(picture.url)!;
       const crop = picture.repeat ? [0, 0, picture.repeat[0], picture.repeat[1]] : coverCrop(texture.width, texture.height, picture.width, picture.height);
       gl.uniform4f(this.uTexCrop, crop[0], crop[1], crop[2], crop[3]);
-      gl.uniform4f(this.uTexTint, SELECT[0], SELECT[1], SELECT[2], picture.selected ? 0.55 : 0);
+      // Tryb świateł: nawierzchnia (obraz powtarzany) przygaszona jak sala; ekrany świecą jak zawsze.
+      if (picture.selected) gl.uniform4f(this.uTexTint, SELECT[0], SELECT[1], SELECT[2], 0.55);
+      else if (this.lighting && picture.repeat) gl.uniform4f(this.uTexTint, 0.02, 0.02, 0.03, 0.85 - 0.6 * this.lighting.ambient);
+      else gl.uniform4f(this.uTexTint, 0, 0, 0, 0);
       gl.bindTexture(gl.TEXTURE_2D, texture.texture);
       // Nawierzchnia parkietu — obraz powtarzany; grafiki na frontach — bez zawijania (brzegi bez przebarwień).
       const wrap = picture.repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
@@ -940,7 +1243,12 @@ export class SceneRenderer {
   render(viewProj: Mat4, width: number, height: number, eye: Vec3 = [0, 1000, 0]) {
     const gl = this.gl;
     gl.viewport(0, 0, width, height);
-    gl.clearColor(0.957, 0.953, 0.933, 1);
+    const lightMode = this.lighting !== null;
+    if (lightMode) gl.clearColor(0.03, 0.03, 0.04, 1);
+    else gl.clearColor(0.957, 0.953, 0.933, 1);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.lightTexture);
+    gl.activeTexture(gl.TEXTURE0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
@@ -956,6 +1264,7 @@ export class SceneRenderer {
       gl.uniformMatrix4fv(this.uFloorViewProj, false, viewProj);
       gl.uniform2f(this.uFloorPeriod, this.floorTexture.period[0], this.floorTexture.period[1]);
       gl.uniform3f(this.uFloorLight, light[0], light[1], light[2]);
+      this.lightUniforms('floor');
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.floorTexture.texture);
       gl.bindVertexArray(this.statics.floor.vao);
@@ -966,9 +1275,18 @@ export class SceneRenderer {
     gl.uniformMatrix4fv(this.uLitViewProj, false, viewProj);
     gl.uniform3f(this.uLight, light[0], light[1], light[2]);
     gl.uniform3f(this.uEye, eye[0], eye[1], eye[2]);
+    this.lightUniforms('lit');
+    gl.uniform1i(this.u['lit.uWall'], 0);
+    gl.uniform3f(this.u['lit.uCenter'], this.center[0], this.center[1], this.center[2]);
     if (!this.floorTexture) this.drawStatic(this.statics.floor, [1, 1, 1, 1]);
     this.drawStatic(this.statics.floorOther, hex('#dedcd3'));
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    if (lightMode && this.showWalls) {
+      // Tryb świateł: ściany nieprzezroczyste, oświetlone od środka sali; ściana między kamerą a salą wycięta.
+      gl.uniform1i(this.u['lit.uWall'], 1);
+      this.drawStatic(this.statics.walls, [0.6, 0.6, 0.62, 1]);
+      gl.uniform1i(this.u['lit.uWall'], 0);
+    }
     // Strefy podłogi (u411): bez obrazu — kolor, z obrazem — jak podłoga sali (wzór z położenia na rzucie). Po kolei z listy i bez
     // zapisu głębi — nachodzące strefy nie migoczą, na wierzchu jest późniejsza; bryły i linie dalej zasłaniają się z podłogą.
     if (this.zones.length) {
@@ -980,6 +1298,7 @@ export class SceneRenderer {
             gl.useProgram(this.floorProgram);
             gl.uniformMatrix4fv(this.uFloorViewProj, false, viewProj);
             gl.uniform3f(this.uFloorLight, light[0], light[1], light[2]);
+            this.lightUniforms('floor');
             gl.activeTexture(gl.TEXTURE0);
             textured = true;
           }
@@ -1013,8 +1332,10 @@ export class SceneRenderer {
 
     gl.useProgram(this.flat);
     gl.uniformMatrix4fv(this.uLineViewProj, false, viewProj);
+    // Tryb świateł: linie rzutu i siatka przygaszone jak sala.
+    const dim = lightMode ? 0.3 : 1;
     for (const line of this.lines) {
-      gl.uniform4f(this.uLineColor, line.color[0], line.color[1], line.color[2], line.color[3]);
+      gl.uniform4f(this.uLineColor, line.color[0] * dim, line.color[1] * dim, line.color[2] * dim, line.color[3]);
       gl.bindVertexArray(line.data.vao);
       gl.drawArrays(gl.LINES, 0, line.data.vertices);
     }
@@ -1032,10 +1353,12 @@ export class SceneRenderer {
     }
     this.drawMeshes(true);
     if (this.showWalls) {
-      this.drawStatic(this.statics.walls, [0.62, 0.64, 0.7, 0.28]);
-      this.drawStatic(this.statics.partitions, [0.88, 0.48, 0.12, 0.18]);
+      if (!lightMode) this.drawStatic(this.statics.walls, [0.62, 0.64, 0.7, 0.28]);
+      this.drawStatic(this.statics.partitions, [0.88, 0.48, 0.12, lightMode ? 0.1 : 0.18]);
     }
+    if (this.lighting) this.drawLights(viewProj, height, eye);
     if (this.overlay.length) {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(this.flat);
       gl.uniformMatrix4fv(this.uLineViewProj, false, viewProj);
       for (const line of this.overlay) {
@@ -1047,6 +1370,35 @@ export class SceneRenderer {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
+  }
+
+  /** Snopy w dymie i poświaty soczewek — addytywnie, bez zapisu głębi (zasłaniane przez bryły, podłogę i ściany). */
+  private drawLights(viewProj: Mat4, height: number, eye: Vec3) {
+    const gl = this.gl;
+    gl.blendFunc(gl.ONE, gl.ONE);
+    if (this.beams.count && this.lighting && this.lighting.haze > 0) {
+      gl.useProgram(this.beamProgram);
+      gl.uniformMatrix4fv(this.u['beam.uViewProj'], false, viewProj);
+      gl.uniform3f(this.u['beam.uEye'], eye[0], eye[1], eye[2]);
+      gl.uniform1f(this.u['beam.uHaze'], this.lighting.haze);
+      gl.bindVertexArray(this.beams.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, this.beams.vertices, this.beams.count);
+    }
+    if (this.halos.count) {
+      // Prawo i góra kamery z wierszy macierzy widoku i rzutu (rzut bez skosu); piksel w głębi 1 z drugiego wiersza.
+      const right = normalize([viewProj[0], viewProj[4], viewProj[8]]);
+      const upRow: Vec3 = [viewProj[1], viewProj[5], viewProj[9]];
+      const up = normalize(upRow);
+      const scale = Math.hypot(upRow[0], upRow[1], upRow[2]);
+      gl.useProgram(this.haloProgram);
+      gl.uniformMatrix4fv(this.u['halo.uViewProj'], false, viewProj);
+      gl.uniform3f(this.u['halo.uRight'], right[0], right[1], right[2]);
+      gl.uniform3f(this.u['halo.uUp'], up[0], up[1], up[2]);
+      gl.uniform3f(this.u['halo.uEye'], eye[0], eye[1], eye[2]);
+      gl.uniform1f(this.u['halo.uPixel'], scale > 0 && height > 0 ? 2 / (scale * height) : 0);
+      gl.bindVertexArray(this.halos.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, this.halos.vertices, this.halos.count);
+    }
   }
 
   dispose() {

@@ -847,6 +847,7 @@ struct VisualizationItemPanel: View {
                         Text("Wisząca").tag("hanging"); Text("Stojąca").tag("standing")
                     }
                     .disabled(!store.canEdit)
+                    FixtureLightFields(store: store, ids: [item.id])
                     FixtureDmxFields(store: store, item: item)
                 }
                 if item.kind == .speaker {
@@ -1540,6 +1541,8 @@ struct VisualizationSelectionPanel: View {
                         Button(role: .destructive) { store.askRemoval() } label: { Label("Usuń", systemImage: "trash") }
                     }
                 }
+                // Światło zaznaczonych urządzeń (u413) — wszystkim naraz.
+                FixtureLightFields(store: store, ids: store.selection)
             }
         }
     }

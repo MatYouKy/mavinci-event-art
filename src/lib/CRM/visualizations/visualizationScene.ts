@@ -15,6 +15,8 @@ import {
 import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
 import { formatSplays, meyerRig } from './visualizationMeyer';
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
+import { checkFixtureLight, checkSceneLighting, fixtureAim, type SceneLighting } from './visualizationLights';
+import { defaultAim } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
 export const VISUALIZATION_SCENE_VERSION = 1;
@@ -147,6 +149,8 @@ export interface VisualizationScene {
    * (`visualizationRoomShapes.ts`).
    */
   shapes?: SceneRoomShape[] | null;
+  /** Światła (u413, `visualizationLights.ts`): włączone, światło sali, dym; brak — wyłączone, domyślne. */
+  lighting?: SceneLighting | null;
 }
 
 /** Grupy w grupach — najwyżej tyle poziomów; nazwa grupy — najwyżej tyle znaków. */
@@ -1285,6 +1289,10 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         }
         Object.assign(params, withItemDmx({}, patch));
       }
+      // Światło (u413): świeci, kolor, jasność, kąt, pochylenie i obrót głowicy.
+      const light = checkFixtureLight(source, params.type === 'par' ? 'par' : 'moving_head');
+      if (light.error) return { scene: null, error: `${info.label}: ${light.error}` };
+      Object.assign(params, light.params);
     }
     if (kind === 'speaker') {
       params.stack = ['ground', 'stand', 'flown'].includes(String(source.stack)) ? String(source.stack) : 'ground';
@@ -1403,6 +1411,9 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
   const checkedFloor = checkSceneFloor(raw.floor);
   if (checkedFloor.error) return { scene: null, error: checkedFloor.error };
   const floor = checkedFloor.floor;
+  const checkedLighting = checkSceneLighting(raw.lighting);
+  if (checkedLighting.error) return { scene: null, error: checkedLighting.error };
+  const lighting = checkedLighting.lighting;
   let clearance: number | null = null;
   if (raw.clearance !== undefined && raw.clearance !== null) {
     const n = Number(raw.clearance);
@@ -1416,6 +1427,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items, ...(room.room ? { room: room.room } : {}),
       ...(axis ? { axis } : {}), ...(reference ? { reference } : {}), ...(floor ? { floor } : {}), ...(clearance !== null ? { clearance } : {}),
       ...(Object.keys(groupNames).length ? { groupNames } : {}), ...(shapes.shapes.length ? { shapes: shapes.shapes } : {}),
+      ...(lighting ? { lighting } : {}),
     },
     error: null,
   };
@@ -1645,6 +1657,10 @@ export function cadScene(
         // Adres DMX (u408) — w MVR dla Capture (`Addresses`), urządzenia przychodzą z patchem.
         const dmx = itemDmx(item);
         if (dmx) params.dmx = [dmx.universe, dmx.address];
+        // Ustawienie głowicy (u413) — bryła urządzenia jak w edytorze; domyślne — bez parametru.
+        const aim = fixtureAim(item);
+        const base = defaultAim(p.type === 'par' ? 'par' : 'moving_head');
+        if (aim.tilt !== base.tilt || aim.pan !== base.pan) params.aim = [aim.tilt, aim.pan];
         break;
       }
       case 'speaker': {

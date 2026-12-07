@@ -1146,6 +1146,49 @@ def test_structures_match_editor():
     assert structures.fixture_look(k10) == "cells" and structures.fixture_look(spot) == "lens" and structures.fixture_look(None) == "lens"
 
 
+def test_fixture_aim():
+    """Ustawienie głowicy (u413, jak `fixtureMeshes` w CRM): domyślne jak przed u413, pochylenie i obrót głowy ruchomej
+    (podstawa zostaje), pochylenie PAR na pałąku, zakresy, klucz siatki z ustawieniem."""
+    from mavinci_cad import structures
+
+    def glass(parts):
+        pts = np.concatenate([p for c, p, _ in parts if c in (structures.FIXTURE["cells"], structures.FIXTURE["lens"])])
+        return (pts.min(0) + pts.max(0)) / 2
+
+    def body_base(parts):
+        pts = np.concatenate([p for c, p, _ in parts if c == structures.FIXTURE["display"]])
+        return pts.min(0), pts.max(0)
+
+    args = ("moving_head", "cells", "standing", 0.22, 0.30, 0.38)
+    base = structures.fixture_parts(*args)
+    same = structures.fixture_parts(*args, aim=(45, 0))
+    for (_, a, _), (_, b, _) in zip(base, same):
+        assert np.allclose(a, b)
+    up = glass(structures.fixture_parts(*args, aim=(90, 0)))
+    level = glass(structures.fixture_parts(*args, aim=(0, 0)))
+    left = glass(structures.fixture_parts(*args, aim=(0, 90)))
+    assert abs(up[0]) < 1e-6 and up[2] > level[2] and level[0] > 0.03 and abs(level[1]) < 1e-6
+    assert left[1] == pytest.approx(level[0]) and abs(left[0]) < 1e-6
+    assert all(np.allclose(a, b) for a, b in zip(body_base(structures.fixture_parts(*args, aim=(0, 90))), body_base(base)))
+    pts = np.concatenate([p for _, p, _ in structures.fixture_parts(*args, aim=(90, 0))])
+    assert pts[:, 2].max() <= 0.38 + 1e-6 and pts[:, 2].min() == pytest.approx(0.0)
+    par = ("par", "cells", "standing", 0.25, 0.25, 0.28)
+    front = glass(structures.fixture_parts(*par, aim=(90, 0)))
+    assert front[0] > 0.1 and front[2] == pytest.approx(0.55 * 0.28, abs=0.01)
+    assert structures.clamp_aim("moving_head", (200, -500)) == (90.0, -180.0)
+    assert structures.clamp_aim("par", (-120, 30)) == (-90.0, 0.0) and structures.clamp_aim("par", None) == (0.0, 0.0)
+    scene = Scene(name="aim", catalog={"mh": CatalogEntry(key="mh", name="Głowa", size_m={"w": 0.22, "d": 0.3, "h": 0.38})})
+    scene.add(Item("fixture", "A", catalog="mh", params={"type": "moving_head", "mount": "standing"}))
+    scene.add(Item("fixture", "B", catalog="mh", params={"type": "moving_head", "mount": "standing", "aim": [10, 20]}))
+    scene.add(Item("fixture", "C", catalog="mh", params={"type": "moving_head", "mount": "standing", "aim": [45, 0]}))
+    parts, _ = expand_scene(scene)
+    keys = [p.geom_key for p in parts]
+    assert keys[0] == keys[2] and keys[0] != keys[1]
+    scene.add(Item("fixture", "D", catalog="mh", params={"type": "moving_head", "mount": "standing", "aim": [10]}))
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_library_speaker_models():
     """Gotowe modele głośników z plików CAD producentów (data/meyer/ULTRA-X40.glb, data/rcf/ART-932-A.glb — te same pliki co
     public/models w CRM): wymiary skrzyń, dopasowanie do karty (bez zastępczego ULTRA-X40 w MAPP), model w scenie na podłodze."""

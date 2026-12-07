@@ -1468,6 +1468,8 @@ struct VisualizationSceneDoc: Codable, Equatable {
     var groupNames: [String: String]? = nil
     /// Obszary sali z trybu „Sala” (dodane, odjęte, części wspólne) — na sali bez rzutu i na rzucie obiektu.
     var shapes: [SceneRoomShape]? = nil
+    /// Światła (u413, `VisualizationLights.swift`): włączone, światło sali, dym; brak — wyłączone, domyślne.
+    var lighting: SceneLighting? = nil
 }
 
 /// Przejście między stołami i wysokość uszu na powierzchniach predykcji (jak w CRM i cad-service).
@@ -2237,10 +2239,11 @@ extension SceneGeometry {
             // Work Pro LW 265 D: podpory 1,8 × 1,8 m, 5 sekcji masztu, korba, widły na kratownicę na wysokości `height`.
             parts(SceneStructures.lift(height: item.number("height", 3.35)), 0, 0, 0)
         case .fixture:
-            // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim.
+            // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim; głowica ustawiona
+            // pochyleniem i obrotem (u413).
             let mount = item.params["mount"]?.string == "hanging" ? "hanging" : "standing"
             parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
-                                          w: size.w, d: size.d, h: size.h), 0, 0, item.z)
+                                          w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item)), 0, 0, item.z)
         case .speaker:
             let count = max(1, Int(item.number("count", 1).rounded()))
             let stack = item.params["stack"]?.string ?? "ground"

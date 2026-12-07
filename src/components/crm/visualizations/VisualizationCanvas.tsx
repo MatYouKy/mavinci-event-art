@@ -2,9 +2,9 @@
 
 import {
   useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject,
-  type PointerEvent as ReactPointerEvent,
+  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { CircleDashed, Crosshair, Eye, EyeOff, Maximize2, PlugZap, Radar } from 'lucide-react';
+import { CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance,
   floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
@@ -20,6 +20,8 @@ import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualiz
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
 import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
 import { libraryModel, loadLibraryModel } from '@/lib/CRM/visualizations/visualizationLibrary';
+import { FIXTURE_GLASS } from '@/lib/CRM/visualizations/visualizationStructures';
+import { LIGHTING_DEFAULT, glowColor, sceneLights, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 import {
   CORNER_ANGLE_STEP, CORNER_ANGLE_STEP_SHIFT, CORNER_ANGLE_TOLERANCE, FLOOR_ZONE_DEFAULT, ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing,
   roomSnapTargets, snapCornerAngles, snapRoomPoint, snapRoomShapeMove,
@@ -27,7 +29,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationRoomShapes';
 import {
   SceneRenderer, fromGl, invert, lookAt, multiply, ortho, perspective, pickItem, project, raySolid, segmentData, toGl, venueMeshes,
-  type Mat4, type ScenePicture, type Vec3,
+  type Mat4, type RenderSolid, type ScenePicture, type Vec3,
 } from './sceneGl';
 import { PALETTE_MIME, type PaletteChoice } from './VisualizationPalette';
 import { floorPattern, floorPatternUrl, floorPeriod } from './floorPattern';
@@ -47,12 +49,16 @@ import VisualizationHint from './VisualizationHint';
  * okna i drzwi przyciągają się do ścian. Kształt sali (bez rzutu obiektu): narożniki do przeciągania, punkt na środku
  * ściany dodaje narożnik, Alt + kliknięcie narożnika go usuwa. Grafika (plik z dysku) upuszczona na ekran LED, telewizor
  * albo ściankę ląduje na ich froncie; linia odniesienia (ściana) — z wymiarem do zaznaczonego elementu (od u398).
+ * „Światła” (u413): sala przygaszona, urządzenia świecą (kolor, jasność, kąt, kierunek głowicy) — zmiany widać od razu.
+ * Widok „Gość” (u413): oczami człowieka na wysokości 1,65 m — W/S albo strzałki przód / tył, A/D w bok, ←/→ obrót,
+ * przeciągnięcie — rozglądanie się, kółko — krok, dwuklik w podłogę — przejście tam.
  */
 
 export interface CanvasView { center: () => ScenePoint; fit: () => void }
-export type SceneViewMode = 'perspective' | 'top' | 'front' | 'side';
+export type SceneViewMode = 'perspective' | 'top' | 'front' | 'side' | 'walk';
 export const SCENE_VIEW_MODES: { mode: SceneViewMode; label: string }[] = [
   { mode: 'perspective', label: '3D' }, { mode: 'top', label: '2D' }, { mode: 'front', label: 'Przód' }, { mode: 'side', label: 'Bok' },
+  { mode: 'walk', label: 'Gość' },
 ];
 
 interface Props {
@@ -116,6 +122,12 @@ interface Props {
   viewer?: boolean;
   /** Elementy niewidoczne (warstwy wyłączone na stronie linku) — zostają w scenie (kierunek sceny), ale nie są rysowane. */
   hidden?: (item: SceneItem) => boolean;
+  /**
+   * Światła (u413, `visualizationLights.ts`): ustawienia sceny i ich zmiana (zapis w scenie); bez `onLightingChange` — tylko
+   * w tym widoku (link dla klienta, podgląd bez prawa zmian), od ustawień sceny.
+   */
+  lighting?: SceneLighting | null;
+  onLightingChange?: ((lighting: SceneLighting) => void) | null;
 }
 
 /** Warstwy pomocnicze widoku (zapamiętane w przeglądarce). */
@@ -137,7 +149,11 @@ function readLayers(): Layers {
 }
 const metres = (v: number) => (Math.round(v * 100) / 100).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-interface Camera { target: Vec3; azimuth: number; elevation: number; distance: number; span: number }
+/** Kamera: 3D (cel, kąty, odległość), rzuty (zakres) i widok „Gość” (miejsce, kierunek i pochylenie spojrzenia w stopniach). */
+interface Camera {
+  target: Vec3; azimuth: number; elevation: number; distance: number; span: number;
+  walk: { x: number; y: number; heading: number; pitch: number };
+}
 
 type Drag =
   | { mode: 'orbit' | 'pan'; x: number; y: number; moved: boolean; button: number }
@@ -165,6 +181,13 @@ type Drag =
 const VIEW_KEY = 'mavinci.visualizations.view';
 const FOV = (45 * Math.PI) / 180;
 const FAR = 1000;
+/** Widok „Gość”: oczy na wysokości [m], kąt widzenia, prędkość chodu i biegu (Shift) [m/s], obrót strzałkami [°/s]. */
+const EYE_HEIGHT = 1.65;
+const WALK_FOV = (65 * Math.PI) / 180;
+const WALK_SPEED = 1.4;
+const RUN_SPEED = 3.5;
+const TURN_SPEED = 75;
+const WALK_KEYS = new Set(['w', 's', 'a', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
 /** Elementy bez wysokości podstawy (jak pola w panelu elementu). */
 const LOCKED_Z = new Set<string>(LOCKED_HEIGHT_KINDS);
 const VERTEX_SIZE = 0.4;
@@ -205,6 +228,15 @@ function cameraMatrices(mode: SceneViewMode, cam: Camera, audience: number, widt
   let eye: Vec3;
   let up: Vec3 = [0, 1, 0];
   let proj: Mat4;
+  if (mode === 'walk') {
+    const w = cam.walk;
+    const h = rad(w.heading);
+    const p = rad(w.pitch);
+    eye = toGl(w.x, w.y, EYE_HEIGHT);
+    const look = toGl(w.x + Math.cos(h) * Math.cos(p), w.y + Math.sin(h) * Math.cos(p), EYE_HEIGHT + Math.sin(p));
+    const view = lookAt(eye, look, [0, 1, 0]);
+    return { view, viewProj: multiply(perspective(WALK_FOV, aspect, 0.05, FAR), view), eye };
+  }
   if (mode === 'perspective') {
     const e = rad(cam.elevation);
     const a = rad(cam.azimuth);
@@ -246,6 +278,7 @@ export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
   axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor, viewer = false, hidden,
+  lighting = null, onLightingChange = null,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
   const selectedSet = useMemo(() => new Set(selection), [selection]);
@@ -269,7 +302,20 @@ export default function VisualizationCanvas({
     try { window.localStorage.setItem(LAYERS_KEY, JSON.stringify(next)); } catch { /* bez pamięci warstw */ }
     return next;
   });
-  const camera = useRef<Camera>({ target: [0, 0, 0], azimuth: -35, elevation: 38, distance: 30, span: 15 });
+  const camera = useRef<Camera>({ target: [0, 0, 0], azimuth: -35, elevation: 38, distance: 30, span: 15, walk: { x: 0, y: 0, heading: 0, pitch: 0 } });
+  // Światła (u413): ustawienia sceny (edytor — zapis w scenie) albo tylko tego widoku (link dla klienta, bez prawa zmian).
+  const [ownLighting, setOwnLighting] = useState<SceneLighting>(() => ({ ...LIGHTING_DEFAULT, ...(lighting ?? {}) }));
+  const light: SceneLighting = onLightingChange ? { ...LIGHTING_DEFAULT, ...(lighting ?? {}) } : ownLighting;
+  const setLight = (patch: Partial<SceneLighting>) => {
+    const next = { ...light, ...patch };
+    if (onLightingChange) onLightingChange(next);
+    else setOwnLighting(next);
+  };
+  /** Widok „Gość”: wciśnięte klawisze chodu, Shift (bieg), klatka animacji chodu i czas poprzedniej klatki. */
+  const walkKeys = useRef(new Set<string>());
+  const running = useRef(false);
+  const walkFrame = useRef<number | null>(null);
+  const walkTime = useRef(0);
   const drag = useRef<Drag | null>(null);
   const frame = useRef<number | null>(null);
   /** Zakres sali, do którego dopasowano widok (nowy zakres — np. wczytane linie rzutu — dopasowuje ponownie). */
@@ -533,13 +579,27 @@ export default function VisualizationCanvas({
     }
   }, [items, entryOf]);
 
+  // Światła urządzeń (u413): położenie, kierunek i snop do podłogi, sufitu albo ściany — tylko z włączonymi światłami.
+  const lightsOn = light.on;
+  const lights = useMemo(
+    () => (lightsOn ? sceneLights(items.filter((item) => !hidden?.(item)), entryOf, ceiling, venue.segments) : []),
+    [lightsOn, items, hidden, entryOf, ceiling, venue.segments],
+  );
+
   useEffect(() => {
-    // W trybie „Sala” elementy aranżacji przygaszone (nie do zaznaczania).
-    const solids = items.filter((item) => !hidden?.(item)).flatMap((item) => {
+    // W trybie „Sala” elementy aranżacji przygaszone (nie do zaznaczania). Światła: szkło urządzeń świeci barwą światła.
+    const glowing = new Map(lights.map((l) => [l.itemId, l]));
+    const solids: RenderSolid[] = items.filter((item) => !hidden?.(item)).flatMap((item) => {
       const dim = inRoom && !ROOM_KINDS.includes(item.kind);
-      return sceneItemSolids(item, entryOf(item), ceiling).map((solid) => ({
-        solid: dim ? { ...solid, opacity: solid.opacity * 0.3 } : solid, selected: selectedSet.has(item.id),
-      }));
+      const lit = glowing.get(item.id);
+      return sceneItemSolids(item, entryOf(item), ceiling).map((solid) => {
+        const glass = !!lit && !!solid.mesh && FIXTURE_GLASS.has(solid.color);
+        const base = glass && lit ? { ...solid, color: glowColor(lit) } : solid;
+        return {
+          solid: dim ? { ...base, opacity: base.opacity * 0.3 } : base, selected: selectedSet.has(item.id),
+          glow: glass && !dim && !!lit && lit.level > 0,
+        };
+      });
     });
     if (handles) solids.push(...[...handles.vertices, ...handles.edges, ...handles.centers, ...handles.corners].map((solid) => ({ solid, selected: false })));
     // Źródła prądu: słupki (230 V — niebieskie, 400 V — czerwone), nie do zaznaczania.
@@ -551,12 +611,62 @@ export default function VisualizationCanvas({
     }
     renderer.current?.setSolids(solids);
     requestDraw();
-  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, inRoom, placedPower, meyerCad, hidden]);
+  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, inRoom, placedPower, meyerCad, hidden, lights]);
 
   useEffect(() => {
     if (renderer.current) renderer.current.showWalls = walls;
     requestDraw();
   }, [walls, requestDraw]);
+
+  useEffect(() => {
+    renderer.current?.setLights(lightsOn ? lights : null, { ambient: light.ambient, haze: light.haze });
+    requestDraw();
+  }, [lights, lightsOn, light.ambient, light.haze, requestDraw]);
+
+  // Widok „Gość”: chód klawiszami (W/S, strzałki ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót), klatka po klatce.
+  const walkTick = useCallback((now: number) => {
+    const keys = walkKeys.current;
+    if (!keys.size || state.current.mode !== 'walk') { walkFrame.current = null; return; }
+    const dt = Math.min(0.1, Math.max(0, (now - walkTime.current) / 1000));
+    walkTime.current = now;
+    const w = camera.current.walk;
+    const has = (...names: string[]) => (names.some((n) => keys.has(n)) ? 1 : 0);
+    const forward = has('w', 'arrowup') - has('s', 'arrowdown');
+    const side = has('a') - has('d');
+    w.heading = normalizeDegrees(w.heading + (has('arrowleft') - has('arrowright')) * TURN_SPEED * dt);
+    const h = rad(w.heading);
+    const step = (running.current ? RUN_SPEED : WALK_SPEED) * dt;
+    w.x += (Math.cos(h) * forward - Math.sin(h) * side) * step;
+    w.y += (Math.sin(h) * forward + Math.cos(h) * side) * step;
+    requestDraw();
+    walkFrame.current = requestAnimationFrame(walkTick);
+  }, [requestDraw]);
+  useEffect(() => () => { if (walkFrame.current !== null) cancelAnimationFrame(walkFrame.current); }, []);
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    running.current = event.shiftKey;
+    const key = event.key.toLowerCase();
+    if (state.current.mode !== 'walk' || !WALK_KEYS.has(key) || event.metaKey || event.ctrlKey || event.altKey) return;
+    // Klawisze chodu nie przesuwają zaznaczonych elementów (skróty edytora) i nie przewijają strony.
+    event.preventDefault();
+    event.stopPropagation();
+    walkKeys.current.add(key);
+    if (walkFrame.current === null) {
+      walkTime.current = performance.now();
+      walkFrame.current = requestAnimationFrame(walkTick);
+    }
+  };
+  const onKeyUp = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    running.current = event.shiftKey;
+    walkKeys.current.delete(event.key.toLowerCase());
+  };
+  /** Krok w widoku „Gość” w kierunku patrzenia (po podłodze) o `metres`. */
+  const walkStep = (metres: number) => {
+    const w = camera.current.walk;
+    w.x += Math.cos(rad(w.heading)) * metres;
+    w.y += Math.sin(rad(w.heading)) * metres;
+    requestDraw();
+  };
 
   // Warstwy pomocnicze: oś symetrii, pierścienie przejść, pokrycie głośników.
   useEffect(() => {
@@ -672,7 +782,21 @@ export default function VisualizationCanvas({
     const cy = (y0 + y1) / 2;
     const aspect = s.size.w / Math.max(1, s.size.h);
     const cam = camera.current;
-    if (target === 'perspective') {
+    if (target === 'walk') {
+      // Gość na osi sceny w stronę widowni (ok. 2/3 drogi do ściany, 3–15 m od sceny), twarzą do sceny; bez sceny — z boku sali.
+      const stage = s.items.find((item) => item.kind === 'stage');
+      if (stage) {
+        const a = rad(s.audience);
+        const dir = [Math.cos(a), Math.sin(a)];
+        const exits = [[x0, x1], [y0, y1]].flatMap(([lo, hi], k) => (Math.abs(dir[k]) < 1e-6 ? []
+          : [((dir[k] > 0 ? hi : lo) - (k === 0 ? stage.x : stage.y)) / dir[k]]));
+        const reach = exits.length ? Math.min(...exits) : 10;
+        const d = Math.min(15, Math.max(3, reach > 0 ? reach * 0.66 : 8));
+        cam.walk = { x: stage.x + dir[0] * d, y: stage.y + dir[1] * d, heading: normalizeDegrees(s.audience + 180), pitch: 0 };
+      } else {
+        cam.walk = { x: x0 + (x1 - x0) * 0.15, y: cy, heading: 0, pitch: 0 };
+      }
+    } else if (target === 'perspective') {
       cam.target = [cx, cy, 0];
       cam.distance = Math.max(x1 - x0, y1 - y0) * 1.05 + 4;
       cam.azimuth = s.audience - 35;
@@ -812,6 +936,7 @@ export default function VisualizationCanvas({
   /** Przybliżenie o czynnik (kółko, gest dwoma palcami): w 3D — odległość kamery, w rzutach — zakres widoku. */
   const zoomBy = (factor: number) => {
     const cam = camera.current;
+    if (state.current.mode === 'walk') { walkStep(Math.max(-1, Math.min(1, (1 - factor) * 6))); return; }
     if (state.current.mode === 'perspective') cam.distance = Math.min(2000, Math.max(1, cam.distance * factor));
     else cam.span = Math.min(1000, Math.max(0.5, cam.span * factor));
     requestDraw();
@@ -826,6 +951,8 @@ export default function VisualizationCanvas({
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     event.currentTarget.setPointerCapture?.(event.pointerId);
+    // Widok „Gość”: fokus na widoku — klawisze chodu działają po kliknięciu w scenę.
+    if (state.current.mode === 'walk') event.currentTarget.focus({ preventScroll: true });
     if (event.pointerType === 'touch') {
       touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (touches.current.size === 2) {
@@ -890,7 +1017,7 @@ export default function VisualizationCanvas({
       }
       const item = live.current.find((i) => i.id === hit.id)!;
       const at = fromGl(hit.point);
-      const horizontal = s.mode === 'perspective' || s.mode === 'top';
+      const horizontal = s.mode === 'perspective' || s.mode === 'top' || s.mode === 'walk';
       const a = rad(sideAngle(s.mode, s.audience));
       const normal: Vec3 = horizontal ? [0, 0, 1] : [Math.cos(a), Math.sin(a), 0];
       const stackable = horizontal && STACKABLE_KINDS.includes(item.kind)
@@ -905,7 +1032,8 @@ export default function VisualizationCanvas({
       };
       return;
     }
-    const pan = s.mode !== 'perspective' || event.button !== 0 || event.shiftKey;
+    // Widok „Gość”: przeciągnięcie (każdym przyciskiem) — rozglądanie się; 3D — obrót (Shift / prawy — przesuwanie); rzuty — przesuwanie.
+    const pan = s.mode !== 'walk' && (s.mode !== 'perspective' || event.button !== 0 || event.shiftKey);
     drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button };
   };
 
@@ -917,12 +1045,23 @@ export default function VisualizationCanvas({
     else onSelect([...chosen, ...unit.filter((u) => !chosen.has(u))]);
   };
 
-  /** Dwuklik: sam element (także w grupie). */
+  /** Dwuklik: sam element (także w grupie); w widoku „Gość” dwuklik w podłogę — przejście w to miejsce. */
   const onDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
-    if (viewer || picking || (editingRoom && drawTool)) return;
-    const r = ray(event.clientX, event.clientY);
+    if (picking || (editingRoom && drawTool)) return;
+    const r = viewer ? null : ray(event.clientX, event.clientY);
     const hit = r ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
-    if (hit) onSelect([hit.id]);
+    if (hit) { onSelect([hit.id]); return; }
+    if (state.current.mode !== 'walk') return;
+    const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
+    if (!p) return;
+    const w = camera.current.walk;
+    // Najdalej 60 m (punkt przy horyzoncie).
+    const dx = p[0] - w.x;
+    const dy = p[1] - w.y;
+    const k = Math.min(1, 60 / Math.max(1e-6, Math.hypot(dx, dy)));
+    w.x += dx * k;
+    w.y += dy * k;
+    requestDraw();
   };
 
   /** Położenie kursora w metrach (rzut: X, Y i odległość od osi; przód i bok: w poprzek i wysokość). */
@@ -968,7 +1107,11 @@ export default function VisualizationCanvas({
       d.x = event.clientX;
       d.y = event.clientY;
       if (Math.abs(dx) + Math.abs(dy) > 0) d.moved = true;
-      if (d.mode === 'orbit') {
+      if (d.mode === 'orbit' && s.mode === 'walk') {
+        // Rozglądanie się: w prawo — patrzy w prawo, w górę — patrzy w górę.
+        cam.walk.heading = normalizeDegrees(cam.walk.heading - dx * 0.25);
+        cam.walk.pitch = Math.min(80, Math.max(-80, cam.walk.pitch - dy * 0.2));
+      } else if (d.mode === 'orbit') {
         cam.azimuth -= dx * 0.4;
         cam.elevation = Math.min(89, Math.max(3, cam.elevation + dy * 0.3));
       } else {
@@ -1226,7 +1369,13 @@ export default function VisualizationCanvas({
       const s = state.current;
       const cam = camera.current;
       const factor = Math.exp(event.deltaY * (event.ctrlKey ? 0.01 : 0.0015));
-      if (s.mode === 'perspective') {
+      if (s.mode === 'walk') {
+        // Widok „Gość”: kółko — krok w przód albo w tył (najwyżej 1 m na ruch kółka).
+        const w = cam.walk;
+        const step = Math.max(-1, Math.min(1, -event.deltaY * 0.01));
+        w.x += Math.cos(rad(w.heading)) * step;
+        w.y += Math.sin(rad(w.heading)) * step;
+      } else if (s.mode === 'perspective') {
         cam.distance = Math.min(2000, Math.max(1, cam.distance * factor));
       } else {
         const rect = el.getBoundingClientRect();
@@ -1251,7 +1400,10 @@ export default function VisualizationCanvas({
     return () => el.removeEventListener('wheel', onWheel);
   }, [requestDraw]);
 
-  const hint = viewer
+  const walkHint = 'Oczami gościa (1,65 m): W/S albo ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót, Shift — szybciej · przeciągnij — rozglądaj się · kółko — krok · dwuklik w podłogę — przejdź tam.';
+  const hint = mode === 'walk' && !lockedReason && !(picking && pickHint) && !editingRoom
+    ? viewer ? walkHint : `${walkHint} Kliknij — zaznacz.`
+    : viewer
     ? mode === 'perspective'
       ? 'Przeciągnij — obróć widok · Shift albo prawy przycisk — przesuń · kółko albo dwa palce — przybliż.'
       : 'Przeciągnij — przesuń widok · kółko albo dwa palce — przybliż.'
@@ -1272,7 +1424,11 @@ export default function VisualizationCanvas({
       <canvas
         ref={glCanvas}
         style={{ width: size.w, height: size.h }}
-        className="block touch-none select-none"
+        className="block touch-none select-none outline-none"
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
+        onBlur={() => walkKeys.current.clear()}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerLeave={() => { if (readout.current) readout.current.textContent = ''; }}
@@ -1294,39 +1450,69 @@ export default function VisualizationCanvas({
           </button>
         ))}
       </div>
-      <div className="absolute right-2 top-2 flex flex-wrap justify-end gap-1">
-        <VisualizationHint placement="bottom" title={walls ? 'Ukryj ściany' : 'Pokaż ściany'} text="Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.">
-          <button type="button" onClick={() => setWalls((w) => !w)}
-            className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
-            {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
-          </button>
-        </VisualizationHint>
-        {!viewer && ([
-          { key: 'axis', label: 'Oś', title: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
-          { key: 'rings', label: 'Przejścia', title: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },
-          { key: 'coverage', label: 'Pokrycie', title: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
-          { key: 'power', label: 'Prąd', title: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
-        ] as const).map(({ key, label: text, title, Icon }) => (
-          <VisualizationHint key={key} placement="bottom" title={text} text={title}>
-            <button type="button" onClick={() => toggleLayer(key)}
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${layers[key]
+      <div className="absolute right-2 top-2 flex max-w-[70%] flex-col items-end gap-1">
+        <div className="flex flex-wrap justify-end gap-1">
+          <VisualizationHint placement="bottom" title={light.on ? 'Wyłącz światła' : 'Światła'}
+            text="Sala przygaszona, urządzenia świecą swoim kolorem, jasnością i kątem — plamy na podłodze i ścianach, snopy w dymie. Zmiany widać od razu.">
+            <button type="button" onClick={() => setLight({ on: !light.on })} aria-pressed={light.on}
+              className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${light.on
                 ? 'border-[#1c1f33] bg-[#1c1f33] text-[#d3bb73]' : 'border-[#1f2330]/15 bg-white/90 text-[#1f2330] hover:bg-white'}`}>
-              <Icon className="h-3.5 w-3.5" />{text}
+              <Lightbulb className="h-3.5 w-3.5" />Światła
             </button>
           </VisualizationHint>
-        ))}
-        <VisualizationHint placement="bottom" title="Cała sala" text="Widok tak, żeby było widać całą salę.">
-          <button type="button" onClick={() => fit()} aria-label="Cała sala"
-            className="rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-[#1f2330] shadow-sm hover:bg-white">
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-        </VisualizationHint>
-      </div>
-      {layers.rings && (
-        <div className={`pointer-events-none absolute right-2 top-12 rounded px-2 py-1 text-[11px] ${conflicts ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#2f9e44]'}`}>
-          {conflicts ? `Za mało przejścia: ${elementsLabel(conflicts)}` : 'Przejścia bez kolizji'}
+          <VisualizationHint placement="bottom" title={walls ? 'Ukryj ściany' : 'Pokaż ściany'} text="Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.">
+            <button type="button" onClick={() => setWalls((w) => !w)}
+              className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
+              {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
+            </button>
+          </VisualizationHint>
+          {!viewer && ([
+            { key: 'axis', label: 'Oś', title: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
+            { key: 'rings', label: 'Przejścia', title: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },
+            { key: 'coverage', label: 'Pokrycie', title: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
+            { key: 'power', label: 'Prąd', title: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
+          ] as const).map(({ key, label: text, title, Icon }) => (
+            <VisualizationHint key={key} placement="bottom" title={text} text={title}>
+              <button type="button" onClick={() => toggleLayer(key)}
+                className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${layers[key]
+                  ? 'border-[#1c1f33] bg-[#1c1f33] text-[#d3bb73]' : 'border-[#1f2330]/15 bg-white/90 text-[#1f2330] hover:bg-white'}`}>
+                <Icon className="h-3.5 w-3.5" />{text}
+              </button>
+            </VisualizationHint>
+          ))}
+          <VisualizationHint placement="bottom" title="Cała sala" text={mode === 'walk' ? 'Gość wraca na miejsce widowni, twarzą do sceny.' : 'Widok tak, żeby było widać całą salę.'}>
+            <button type="button" onClick={() => fit()} aria-label="Cała sala"
+              className="rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-[#1f2330] shadow-sm hover:bg-white">
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          </VisualizationHint>
         </div>
-      )}
+        {light.on && (
+          <div className="w-60 space-y-1.5 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33]/90 p-2 text-[11px] text-[#e5e4e2] shadow-sm">
+            {([
+              { key: 'ambient', text: 'Sala', title: 'Światło sali (0 — ciemno, tylko urządzenia)' },
+              { key: 'haze', text: 'Dym', title: 'Dym (haze) — snopy w powietrzu' },
+            ] as const).map(({ key, text, title }) => (
+              <label key={key} className="flex items-center gap-2" title={title}>
+                <span className="w-8 shrink-0">{text}</span>
+                <input type="range" min={0} max={100} step={1} value={light[key]} aria-label={title}
+                  onChange={(e) => setLight({ [key]: Number(e.target.value) })} className="min-w-0 flex-1 accent-[#d3bb73]" />
+                <span className="w-9 shrink-0 text-right tabular-nums">{light[key]}%</span>
+              </label>
+            ))}
+            <p className="text-[#e5e4e2]/60">
+              {lights.length
+                ? `Świeci ${lights.filter((l) => l.level > 0).length} z ${lights.length} urządzeń${viewer ? '' : ' · kolor, jasność i kierunek — w panelu urządzenia'}.`
+                : 'W scenie nie ma urządzeń oświetleniowych.'}
+            </p>
+          </div>
+        )}
+        {layers.rings && (
+          <div className={`pointer-events-none rounded px-2 py-1 text-[11px] ${conflicts ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#2f9e44]'}`}>
+            {conflicts ? `Za mało przejścia: ${elementsLabel(conflicts)}` : 'Przejścia bez kolizji'}
+          </div>
+        )}
+      </div>
       <div ref={readout} className="pointer-events-none absolute bottom-9 left-2 rounded bg-white/85 px-2 text-[11px] tabular-nums text-[#1f2330] empty:hidden" />
       <div className={`pointer-events-none absolute bottom-2 left-2 max-w-[80%] rounded px-2 py-1 text-[11px] ${lockedReason ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#1f2330]'}`}>{hint}</div>
       {failed && (

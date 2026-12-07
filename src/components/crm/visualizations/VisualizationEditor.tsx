@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignVerticalJustifyCenter,
@@ -59,6 +59,8 @@ import DecorComposer, { type DecorComposerResult } from './DecorComposer';
 import MeyerArrayView, { type MeyerArrayFrame, type MeyerArrayRow } from './MeyerArrayView';
 import { FloorSurfaceEditor } from './FloorSurface';
 import { DmxCard, FixtureDmxFields } from './VisualizationDmx';
+import FixtureLightFields from './VisualizationLightFields';
+import { checkSceneLighting, sceneLighting, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 import { dmxRows, freePatch, type DmxRow } from '@/lib/CRM/visualizations/visualizationDmx';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
@@ -84,7 +86,11 @@ import {
  * zablokowana. Nowa, pusta wizualizacja zaczyna w trybie „Sala”.
  */
 
-type SceneSettings = { axis: SceneAxis | null; clearance: number | null; reference: SceneReference | null; floor: SceneFloor | null };
+type SceneSettings = {
+  axis: SceneAxis | null; clearance: number | null; reference: SceneReference | null; floor: SceneFloor | null;
+  /** Światła (u413): włączone, światło sali, dym — zapisane w scenie (domyślne — `null`). */
+  lighting: SceneLighting | null;
+};
 /** Scena w edytorze jako tekst — porównanie z zapisaną (niezapisane zmiany; cofnięcie do zapisanego stanu — bez zmian). */
 const sceneKey = (items: SceneItem[], room: SceneRoom | null, settings: SceneSettings, names: Record<string, string>, shapes: SceneRoomShape[]) =>
   JSON.stringify({ items, room, settings, names: usedGroupNames(items, names), shapes });
@@ -159,7 +165,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const roomRef = useRef<SceneRoom | null>(null);
   roomRef.current = room;
   /** Oś symetrii (ręczna — inaczej oś sceny) i przejście między stołami — zapisywane razem ze sceną. */
-  const [settings, setSettings] = useState<SceneSettings>({ axis: null, clearance: null, reference: null, floor: null });
+  const [settings, setSettings] = useState<SceneSettings>({ axis: null, clearance: null, reference: null, floor: null, lighting: null });
   /** Grafiki na ekranach: ścieżka (`params.image`) → podpisany adres podglądu (u398). */
   const [graphicUrls, setGraphicUrls] = useState<Record<string, string>>({});
   /** Wybór pliku grafiki dla elementu (ukryte pole pliku). */
@@ -208,6 +214,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         const nextRoom = scene.room ?? (data.plan ? null : { ...DEFAULT_ROOM });
         const nextSettings: SceneSettings = {
           axis: scene.axis ?? null, clearance: scene.clearance ?? null, reference: scene.reference ?? null, floor: scene.floor ?? null,
+          lighting: scene.lighting ?? null,
         };
         const nextNames = scene.groupNames ?? {};
         const nextShapes = scene.shapes ?? [];
@@ -337,6 +344,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       ...(sceneSettings.reference ? { reference: sceneSettings.reference } : {}),
       ...(sceneSettings.floor ? { floor: sceneSettings.floor } : {}),
       ...(sceneSettings.clearance != null ? { clearance: sceneSettings.clearance } : {}),
+      ...(sceneSettings.lighting ? { lighting: sceneSettings.lighting } : {}),
       ...(Object.keys(used).length ? { groupNames: used } : {}),
       ...(sceneShapes.length ? { shapes: sceneShapes } : {}),
     };
@@ -498,6 +506,22 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   const update = (itemId: string, patch: Partial<SceneItem> | ((item: SceneItem) => SceneItem)) =>
     apply(latest.current.map((item) => (item.id === itemId ? (typeof patch === 'function' ? patch(item) : { ...item, ...patch }) : item)));
+
+  // MARK: Światła (u413)
+
+  /** Światło urządzeń (panel): nowe parametry — na żywo (suwak) albo z krokiem cofania (`commit`). */
+  const changeLights = (params: Map<string, Record<string, SceneParamValue>>, commit: boolean) =>
+    onCanvasChange(latest.current.map((item) => {
+      const next = params.get(item.id);
+      return next ? { ...item, params: next } : item;
+    }), commit);
+  /** Ustawienia świateł sceny (domyślne — bez zapisu w scenie). */
+  const changeLighting = (next: SceneLighting) => changeSettings({ lighting: checkSceneLighting(next).lighting });
+  const lightFields = (fixtures: SceneItem[]) => (fixtures.length ? (
+    <FixtureLightFields fixtures={fixtures} entryOf={catalogEntry} canEdit={canEdit} onChange={changeLights}
+      lightsOn={sceneLighting(settings.lighting).on}
+      onLightsOn={canEdit ? () => changeLighting({ ...sceneLighting(settings.lighting), on: true }) : null} />
+  ) : null);
 
   // MARK: Grafika na ekranach (u398)
 
@@ -1397,7 +1421,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             pickHint={pickHint} onPick={onPick}
             power={power?.points ?? []} powerLinks={powerUse.links} lockedReason={null}
             graphics={graphicUrls} onGraphicDrop={canEdit ? (itemId, file) => { void placeGraphic(itemId, file); } : null}
-            reference={settings.reference} floor={settings.floor} />
+            reference={settings.reference} floor={settings.floor}
+            lighting={settings.lighting} onLightingChange={canEdit ? changeLighting : null} />
           <input ref={graphicInput} type="file" accept="image/*" className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -1414,7 +1439,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               title={units.length === 1 && units[0].group ? groupNames[units[0].key] || 'Grupa' : 'Zaznaczenie'}
               hasGroup={units.some((u) => u.group)} onGroup={group} onUngroup={ungroup} onAlign={alignTo} onDistribute={distribute}
               onCenter={centerSelection} onMirror={mirror} onRepeat={() => setRepeatOpen(true)} onDuplicate={duplicate} onRotate={() => rotateBy(90)}
-              onRemove={() => { void askRemove(); }} onSaveBlock={blocks && canSaveBlocks ? askSaveBlock : null} />
+              onRemove={() => { void askRemove(); }} onSaveBlock={blocks && canSaveBlocks ? askSaveBlock : null}
+              lightFields={lightFields(items.filter((i) => i.kind === 'fixture' && selection.includes(i.id)))} />
           ) : selected ? (
             <ItemPanel item={selected} entry={selected.equipmentId ? allCatalog[selected.equipmentId] ?? null : null} canEdit={canEdit}
               ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => { void askRemove(); }}
@@ -1429,6 +1455,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(selected.id, v)}
               surface={{ url: (path) => graphicUrls[path] ?? null, upload: uploadFloorSample }}
               dmx={selected.kind === 'fixture' ? { rows: dmxRows(items, catalogEntry), free: () => freePatch(latest.current, catalogEntry, selected.id) } : null}
+              lightFields={selected.kind === 'fixture' ? lightFields([selected]) : null}
               graphic={canHaveGraphic(selected) ? {
                 url: itemGraphic(selected) ? graphicUrls[itemGraphic(selected)!] ?? null : null, has: !!itemGraphic(selected),
                 onChoose: () => chooseGraphic(selected.id), onRemove: () => removeGraphic(selected.id),
@@ -1851,10 +1878,12 @@ const withoutParam = (params: Record<string, SceneParamValue>, key: string): Rec
 
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
-  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables, surface, dmx,
+  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables, surface, dmx, lightFields,
 }: {
   /** Adres DMX urządzenia (u408): patch sceny i pierwszy wolny adres; `null` — element bez adresu DMX. */
   dmx: { rows: DmxRow[]; free: () => DmxPatch | null } | null;
+  /** Światło urządzenia (u413): kolor, jasność, kąt, kierunek głowicy; `null` — element bez światła. */
+  lightFields: ReactNode;
   /** Nawierzchnia parkietu (u407): adres próbki ze zdjęcia i zapis nowej próbki w magazynie wizualizacji. */
   surface: { url: (path: string) => string | null; upload: (blob: Blob) => Promise<string | null> };
   /** Nakrycie stołu (u402): sprzęt z magazynu do wyboru, nazwy sprzętu, wybrany sprzęt do katalogu, „Na wszystkie stoły”. */
@@ -2043,6 +2072,7 @@ function ItemPanel({
           </select>
         </label>
       )}
+      {item.kind === 'fixture' && lightFields}
       {item.kind === 'fixture' && dmx && (
         <FixtureDmxFields item={item} rows={dmx.rows} canEdit={canEdit} free={dmx.free}
           onPatch={(patch) => onChange({ params: withItemDmx(item.params, patch) })} />
@@ -2301,8 +2331,10 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams }: {
 
 function SelectionPanel({
   title, count, units, hasGroup, canEdit, onGroup, onUngroup, onAlign, onDistribute, onCenter, onMirror, onRepeat, onDuplicate, onRotate, onRemove,
-  onSaveBlock,
+  onSaveBlock, lightFields,
 }: {
+  /** Światło zaznaczonych urządzeń (u413) — wszystkim naraz; `null` — bez urządzeń w zaznaczeniu. */
+  lightFields: ReactNode;
   title: string; count: number; units: number; hasGroup: boolean; canEdit: boolean;
   onGroup: () => void; onUngroup: () => void; onAlign: (mode: AlignMode) => void; onDistribute: (across: boolean) => void;
   onCenter: () => void; onMirror: () => void; onRepeat: () => void; onDuplicate: () => void; onRotate: () => void; onRemove: () => void;
@@ -2352,6 +2384,7 @@ function SelectionPanel({
           </div>
         </>
       )}
+      {lightFields}
     </div>
   );
 }

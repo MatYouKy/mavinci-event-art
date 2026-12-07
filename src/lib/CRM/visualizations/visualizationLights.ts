@@ -1,0 +1,239 @@
+/*
+ * Światła w wizualizacji (u413, `docs/wizualizator.md` → „Światła w wizualizacji”): podgląd, jak urządzenia oświetleniowe
+ * rysują się w sali — sala przygaszona (suwak „Sala”), każde urządzenie świeci swoim kolorem, jasnością i kątem w kierunku
+ * głowicy (głowa ruchoma: pochylenie i obrót, PAR: pochylenie na pałąku), snop widać w powietrzu (suwak „Dym”), plama
+ * światła pada na podłogę, ściany i bryły, soczewki świecą. To wygląd do oceny aranżacji, nie symulacja fotometryczna:
+ * jasność i kąt są umowne (bez danych z kart producentów), cieni brak.
+ * Ustawienia sceny: `VisualizationScene.lighting`; urządzenia: `params.light_*`, `beam`, `aim_tilt`, `aim_pan`.
+ * Te same reguły: Mac `Visualizations/VisualizationLights.swift`.
+ */
+
+import { AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureLook, type FixtureAim } from './visualizationStructures';
+import type { SceneCatalogEntry, SceneItem, SceneParamValue } from './visualizationScene';
+
+type V3 = [number, number, number];
+
+/** Światła sceny: włączone (sala przygaszona), światło sali i dym [0–100]. */
+export interface SceneLighting { on: boolean; ambient: number; haze: number }
+export const LIGHTING_DEFAULT: SceneLighting = { on: false, ambient: 20, haze: 40 };
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** Kolory do wyboru (barwy jak z filtrów i diod RGBW; „Biel ciepła” ok. 3000 K). */
+export const LIGHT_COLORS: { label: string; color: string }[] = [
+  { label: 'Biel ciepła', color: '#ffc27a' },
+  { label: 'Biel', color: '#fff3e2' },
+  { label: 'Biel zimna', color: '#e4eeff' },
+  { label: 'Bursztyn', color: '#ff9a1f' },
+  { label: 'Czerwony', color: '#ff2a1a' },
+  { label: 'Magenta', color: '#ff1ad6' },
+  { label: 'Różowy', color: '#ff4f9e' },
+  { label: 'Fiolet', color: '#8a3cff' },
+  { label: 'Niebieski', color: '#2c5cff' },
+  { label: 'Turkus', color: '#18d0c8' },
+  { label: 'Zielony', color: '#2ae05a' },
+];
+export const LIGHT_DEFAULT_COLOR = '#fff3e2';
+
+/** Kąt świecenia [°] (pełny kąt stożka) — zakres i domyślny według bryły (wash z 7 soczewkami — szerszy). */
+export const BEAM_LIMITS = { min: 2, max: 120 };
+export function defaultBeam(type: string, look: 'cells' | 'lens'): number {
+  if (type === 'par') return 25;
+  return look === 'cells' ? 30 : 15;
+}
+
+/** Światło urządzenia z parametrów elementu. */
+export interface FixtureLight { on: boolean; color: string; level: number; beam: number; aim: FixtureAim }
+/** Zmiana światła: dowolne pola, z kierunku głowicy — samo pochylenie albo sam obrót. */
+export type FixtureLightPatch = Partial<Omit<FixtureLight, 'aim'>> & { aim?: Partial<FixtureAim> };
+
+const finite = (value: SceneParamValue | undefined) => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+
+export function fixtureLight(item: Pick<SceneItem, 'params'>, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null): FixtureLight {
+  const p = item.params;
+  const type = String(p.type || 'moving_head') === 'par' ? 'par' : 'moving_head';
+  const look = fixtureLook(entry);
+  const base = defaultAim(type);
+  const level = finite(p.light_level);
+  const beam = finite(p.beam);
+  return {
+    on: p.light_on !== false,
+    color: typeof p.light_color === 'string' && HEX.test(p.light_color) ? p.light_color.toLowerCase() : LIGHT_DEFAULT_COLOR,
+    level: level === null ? 100 : Math.min(100, Math.max(0, level)),
+    beam: beam === null ? defaultBeam(type, look) : Math.min(BEAM_LIMITS.max, Math.max(BEAM_LIMITS.min, beam)),
+    aim: clampAim(type, { tilt: finite(p.aim_tilt) ?? base.tilt, pan: finite(p.aim_pan) ?? base.pan }),
+  };
+}
+
+/** Kierunek głowicy z parametrów (siatka urządzenia) — bez zapisanego: jak przed u413. */
+export function fixtureAim(item: Pick<SceneItem, 'params'>): FixtureAim {
+  const type = String(item.params.type || 'moving_head') === 'par' ? 'par' : 'moving_head';
+  const base = defaultAim(type);
+  return clampAim(type, { tilt: finite(item.params.aim_tilt) ?? base.tilt, pan: finite(item.params.aim_pan) ?? base.pan });
+}
+
+/**
+ * Parametry z nowym światłem: zapisane tylko różne od domyślnych (`light_on` tylko `false`, kolor, jasność, kąt, pochylenie i obrót
+ * głowicy), domyślne usunięte.
+ */
+export function withFixtureLight(
+  params: Record<string, SceneParamValue>, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null, patch: FixtureLightPatch,
+): Record<string, SceneParamValue> {
+  const type = String(params.type || 'moving_head') === 'par' ? 'par' : 'moving_head';
+  const current = fixtureLight({ params }, entry);
+  const next: FixtureLight = { ...current, ...patch, aim: clampAim(type, { ...current.aim, ...(patch.aim ?? {}) }) };
+  if (!HEX.test(next.color)) next.color = current.color;
+  const out: Record<string, SceneParamValue> = { ...params };
+  for (const key of ['light_on', 'light_color', 'light_level', 'beam', 'aim_tilt', 'aim_pan']) delete out[key];
+  const base = defaultAim(type);
+  if (!next.on) out.light_on = false;
+  if (next.color.toLowerCase() !== LIGHT_DEFAULT_COLOR) out.light_color = next.color.toLowerCase();
+  const level = Math.round(Math.min(100, Math.max(0, next.level)));
+  if (level !== 100) out.light_level = level;
+  const beam = Math.round(Math.min(BEAM_LIMITS.max, Math.max(BEAM_LIMITS.min, next.beam)));
+  if (beam !== defaultBeam(type, fixtureLook(entry))) out.beam = beam;
+  if (next.aim.tilt !== base.tilt) out.aim_tilt = next.aim.tilt;
+  if (type !== 'par' && next.aim.pan !== base.pan) out.aim_pan = next.aim.pan;
+  return out;
+}
+
+/**
+ * Sprawdzenie światła urządzenia przy zapisie sceny: parametry do zapisania albo błąd (opis po polsku). `type` — bryła urządzenia
+ * (zakres pochylenia i obrotu).
+ */
+export function checkFixtureLight(source: Record<string, unknown>, type: string): { params: Record<string, SceneParamValue>; error: string | null } {
+  const params: Record<string, SceneParamValue> = {};
+  const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+  if (given('light_on')) {
+    if (typeof source.light_on !== 'boolean') return { params, error: 'światło — „Świeci” musi być tak albo nie.' };
+    if (!source.light_on) params.light_on = false;
+  }
+  if (given('light_color')) {
+    if (typeof source.light_color !== 'string' || !HEX.test(source.light_color)) return { params, error: 'światło — nieprawidłowy kolor.' };
+    params.light_color = source.light_color.toLowerCase();
+  }
+  const number = (key: string, min: number, max: number, text: string): string | null => {
+    if (!given(key)) return null;
+    const n = Number(source[key]);
+    if (!Number.isFinite(n) || n < min || n > max) return `światło — ${text} od ${min} do ${max}.`;
+    params[key] = Math.round(n * 10) / 10;
+    return null;
+  };
+  const limits = type === 'par' ? AIM_LIMITS.par : AIM_LIMITS.moving_head;
+  const error = number('light_level', 0, 100, 'jasność [%]')
+    ?? number('beam', BEAM_LIMITS.min, BEAM_LIMITS.max, 'kąt świecenia [°]')
+    ?? number('aim_tilt', limits.tilt[0], limits.tilt[1], 'pochylenie [°]')
+    ?? (type === 'par' ? null : number('aim_pan', limits.pan[0], limits.pan[1], 'obrót [°]'));
+  return { params, error };
+}
+
+/** Ustawienia świateł sceny przy zapisie: domyślne — bez zapisu. */
+export function checkSceneLighting(raw: unknown): { lighting: SceneLighting | null; error: string | null } {
+  if (raw === undefined || raw === null) return { lighting: null, error: null };
+  if (typeof raw !== 'object') return { lighting: null, error: 'Nieprawidłowe ustawienia świateł.' };
+  const a = raw as Record<string, unknown>;
+  const ambient = Number(a.ambient ?? LIGHTING_DEFAULT.ambient);
+  const haze = Number(a.haze ?? LIGHTING_DEFAULT.haze);
+  if (![ambient, haze].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) {
+    return { lighting: null, error: 'Światła: światło sali i dym od 0 do 100.' };
+  }
+  const lighting: SceneLighting = { on: a.on === true, ambient: Math.round(ambient), haze: Math.round(haze) };
+  const plain = !lighting.on && lighting.ambient === LIGHTING_DEFAULT.ambient && lighting.haze === LIGHTING_DEFAULT.haze;
+  return { lighting: plain ? null : lighting, error: null };
+}
+
+export const sceneLighting = (lighting: SceneLighting | null | undefined): SceneLighting => ({ ...LIGHTING_DEFAULT, ...(lighting ?? {}) });
+
+/** Światło urządzenia w sali (układ rzutu: metry, z w górę). */
+export interface SceneLight {
+  itemId: string;
+  /** Środek przedniej soczewki i kierunek świecenia (jednostkowy). */
+  origin: V3;
+  dir: V3;
+  color: string;
+  /** Jasność 0–1 (0 — urządzenie nie świeci, soczewki ciemne). */
+  level: number;
+  /** Pełny kąt stożka [°]. */
+  beam: number;
+  /** Promień soczewki (początek snopa) [m]. */
+  aperture: number;
+  /** Środki soczewek (poświata) i ich promień [m]. */
+  cells: V3[];
+  cellRadius: number;
+  /** Długość snopa: do podłogi, sufitu albo ściany, najwyżej `BEAM_REACH_M`. */
+  length: number;
+}
+
+/** Snop najdalej na tyle metrów (duże sale, światło w otwartą przestrzeń). */
+export const BEAM_REACH_M = 30;
+
+/** Odległość wzdłuż promienia do podłogi (z = 0), sufitu albo najbliższej ściany (odcinki x1, y1, x2, y2). */
+export function beamLength(origin: V3, dir: V3, ceiling: number, walls: number[]): number {
+  let best = BEAM_REACH_M;
+  if (dir[2] < -1e-4) best = Math.min(best, -origin[2] / dir[2]);
+  else if (dir[2] > 1e-4 && origin[2] < ceiling) best = Math.min(best, (ceiling - origin[2]) / dir[2]);
+  for (let i = 0; i + 3 < walls.length; i += 4) {
+    const ax = walls[i];
+    const ay = walls[i + 1];
+    const ex = walls[i + 2] - ax;
+    const ey = walls[i + 3] - ay;
+    const den = dir[0] * ey - dir[1] * ex;
+    if (Math.abs(den) < 1e-9) continue;
+    const qx = ax - origin[0];
+    const qy = ay - origin[1];
+    const t = (qx * ey - qy * ex) / den;
+    const u = (qx * dir[1] - qy * dir[0]) / den;
+    if (t > 0.05 && u >= 0 && u <= 1) best = Math.min(best, t);
+  }
+  return Math.max(0.05, best);
+}
+
+/**
+ * Światła urządzeń w scenie (kolejność elementów): położenie i kierunek z bryły urządzenia (`fixtureBeam`), obrót elementu
+ * i wysokość montażu; snop do podłogi, sufitu albo ściany.
+ */
+export function sceneLights(
+  items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null, ceiling: number, walls: number[],
+): SceneLight[] {
+  const out: SceneLight[] = [];
+  for (const item of items) {
+    if (item.kind !== 'fixture') continue;
+    const entry = entryOf(item);
+    const size = entry?.size_m ?? { w: 0.5, d: 0.5, h: 0.5 };
+    const light = fixtureLight(item, entry);
+    const type = String(item.params.type || 'moving_head');
+    const mount = item.params.mount === 'hanging' ? 'hanging' : 'standing';
+    const beam = fixtureBeam(type, fixtureLook(entry), mount, size.w, size.d, size.h, light.aim);
+    const t = (item.rotation * Math.PI) / 180;
+    const c = Math.cos(t);
+    const s = Math.sin(t);
+    const place = (p: V3): V3 => [item.x + p[0] * c - p[1] * s, item.y + p[0] * s + p[1] * c, item.z + p[2]];
+    const turn = (v: V3): V3 => [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+    const origin = place(beam.origin);
+    const dir = turn(beam.dir);
+    out.push({
+      itemId: item.id, origin, dir, color: light.color, level: light.on ? light.level / 100 : 0, beam: light.beam,
+      aperture: beam.aperture, cells: beam.cells.map(place), cellRadius: beam.radius, length: beamLength(origin, dir, ceiling, walls),
+    });
+  }
+  return out;
+}
+
+/** Kolor `#rrggbb` → [r, g, b] 0–1. */
+export function lightRgb(color: string): V3 {
+  const v = HEX.test(color) ? color.slice(1) : LIGHT_DEFAULT_COLOR.slice(1);
+  return [parseInt(v.slice(0, 2), 16) / 255, parseInt(v.slice(2, 4), 16) / 255, parseInt(v.slice(4, 6), 16) / 255];
+}
+
+/** Kolor świecącej soczewki: barwa światła rozjaśniona w środku (jasność 0 — ciemne szkło). */
+export function glowColor(light: Pick<SceneLight, 'color' | 'level'>): string {
+  const [r, g, b] = lightRgb(light.color);
+  const k = Math.min(1, Math.max(0, light.level));
+  const dark = [0.11, 0.12, 0.14];
+  const lit = [r, g, b].map((v) => Math.min(1, v * 0.8 + 0.25));
+  const mix = lit.map((v, i) => dark[i] + (v - dark[i]) * k);
+  return `#${mix.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
+}

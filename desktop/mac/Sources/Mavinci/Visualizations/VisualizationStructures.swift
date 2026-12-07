@@ -7,8 +7,41 @@ import Foundation
 //   przy końcach, diagonale w zygzak ok. 45°), długość i bok z karty segmentu;
 // - winda Work Pro LW 265 D (5 sekcji, podpory na 1,8 × 1,8 m ze stopami, korba z bębnem, widły na kratownicę);
 // - urządzenia z wymiarów karty: głowa ruchoma (głowica 45° w przód, 7 soczewek LED albo jedna soczewka) i PAR płaski;
+//   od u413 głowica ustawiana pochyleniem i obrotem (`FixtureAim`), a `fixtureBeam` podaje soczewki i kierunek świecenia
+//   do świateł w wizualizacji (`VisualizationLights.swift`);
 // - gotowe modele głośników z plików CAD producentów (ULTRA-X40, RCF ART 932-A) z zasobów aplikacji.
 // Układ elementu: x — w przód, y — w lewo, z — w górę [m]. Części według koloru (i grupy — osobne ramki zaznaczania).
+
+/// Ustawienie głowicy (u413, jak `FixtureAim` w CRM): pochylenie [°] — głowa ruchoma: nad poziom w przód (stojąca; wisząca — pod),
+/// PAR: od pionu w przód; obrót [°] wokół pionu (tylko głowa ruchoma).
+struct FixtureAim: Equatable {
+    var tilt: Double
+    var pan: Double
+
+    /// Domyślnie jak przed u413: głowica 45° w przód, PAR przodem w górę.
+    static func defaults(_ type: String) -> FixtureAim { type == "par" ? FixtureAim(tilt: 0, pan: 0) : FixtureAim(tilt: 45, pan: 0) }
+    static func tiltRange(_ type: String) -> ClosedRange<Double> { type == "par" ? -90.0...90.0 : -45.0...90.0 }
+    static func panRange(_ type: String) -> ClosedRange<Double> { type == "par" ? 0.0...0.0 : -180.0...180.0 }
+
+    /// W zakresie bryły, zaokrąglone do 0,1° (jak `clampAim` w CRM).
+    func clamped(_ type: String) -> FixtureAim {
+        let kind = type == "par" ? "par" : "moving_head"
+        func fit(_ v: Double, _ r: ClosedRange<Double>) -> Double {
+            ((Swift.min(r.upperBound, Swift.max(r.lowerBound, v.isFinite ? v : 0))) * 10).rounded(.toNearestOrAwayFromZero) / 10
+        }
+        return FixtureAim(tilt: fit(tilt, Self.tiltRange(kind)), pan: fit(pan, Self.panRange(kind)))
+    }
+}
+
+/// Światło urządzenia w układzie elementu (x — w przód, y — w lewo, z — w górę; wiszące — po obrocie o 180° wokół x):
+/// środek przedniej soczewki, kierunek świecenia, promień przodu (początek snopa), środki soczewek i ich promień.
+struct FixtureBeam {
+    let origin: SIMD3<Double>
+    let dir: SIMD3<Double>
+    let aperture: Double
+    let cells: [SIMD3<Double>]
+    let radius: Double
+}
 
 /// Część bryły konstrukcji z zakresem siatki (ramka zaznaczania).
 struct StructureMesh {
@@ -98,6 +131,20 @@ enum SceneStructures {
             }
         }
 
+        /// Obrót wierzchołków od `start` wokół osi `axis` (jednostkowej) przez `pivot` o `angle` [rad] — głowica i jarzmo ustawione
+        /// po zbudowaniu (u413).
+        func rotate(from start: Int, pivot: SIMD3<Double>, axis: SIMD3<Double>, angle: Double) {
+            guard start < positions.count else { return }
+            let c = cos(angle), s = sin(angle)
+            func turn(_ v: SIMD3<Double>) -> SIMD3<Double> {
+                v * c + SceneStructures.cross(axis, v) * s + axis * (SceneStructures.dot(axis, v) * (1 - c))
+            }
+            for i in start..<positions.count {
+                positions[i] = turn(positions[i] - pivot) + pivot
+                normals[i] = turn(normals[i])
+            }
+        }
+
         /// Prostopadłościan osiowy.
         func box(_ x0: Double, _ x1: Double, _ y0: Double, _ y1: Double, _ z0: Double, _ z1: Double) {
             let c = [SIMD3(x0, y0, z0), SIMD3(x1, y0, z0), SIMD3(x1, y1, z0), SIMD3(x0, y1, z0),
@@ -153,6 +200,19 @@ enum SceneStructures {
             items[id] = (color, piece)
             order.append(id)
             return piece
+        }
+        /// Stan części (liczba wierzchołków) — `rotateSince` obraca to, co dodano później (u413).
+        func mark() -> [ObjectIdentifier: Int] {
+            var out: [ObjectIdentifier: Int] = [:]
+            for item in items.values { out[ObjectIdentifier(item.piece)] = item.piece.positions.count }
+            return out
+        }
+        /// Obrót wszystkiego, co dodano do części po `mark` (części nowe — w całości).
+        func rotateSince(_ mark: [ObjectIdentifier: Int], pivot: SIMD3<Double>, axis: SIMD3<Double>, angle: Double) {
+            guard abs(angle) > 1e-9 else { return }
+            for item in items.values {
+                item.piece.rotate(from: mark[ObjectIdentifier(item.piece)] ?? 0, pivot: pivot, axis: axis, angle: angle)
+            }
         }
         /// `flip` — obrót o 180° wokół osi x (urządzenie wiszące: y → −y, z → −z).
         func done(flip: Bool = false) -> [StructureMesh] {
@@ -308,29 +368,28 @@ enum SceneStructures {
 
     // MARK: Oświetlenie
 
-    /// Urządzenie z wymiarów karty: stojące — podstawa na z = 0; wiszące — punkt montażu w z = 0, korpus pod nim.
-    static func fixture(type: String, look: String, mount: String, w: Double, d: Double, h: Double) -> [StructureMesh] {
+    /// Urządzenie z wymiarów karty: stojące — podstawa na z = 0; wiszące — punkt montażu w z = 0, korpus pod nim; `aim` (u413) —
+    /// pochylenie i obrót głowicy (brak — domyślne).
+    static func fixture(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim? = nil) -> [StructureMesh] {
         let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
         let kind = type == "par" ? "par" : "moving_head"
         let style = kind == "par" ? "cells" : (look == "cells" ? "cells" : "lens")
         let hanging = mount == "hanging"
-        let id = "fx:\(kind):\(style):\(hanging ? "h" : "s"):\(mm(W)):\(mm(D)):\(mm(Hh))"
+        let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
+        let id = "fx:\(kind):\(style):\(hanging ? "h" : "s"):\(mm(W)):\(mm(D)):\(mm(Hh)):\(Int((a.tilt * 10).rounded())):\(Int((a.pan * 10).rounded()))"
         return cached(id) {
             let parts = Pieces("prop:\(id)")
-            if kind == "par" { par(parts, W, D, Hh) } else { movingHead(parts, style, W, D, Hh) }
+            if kind == "par" { par(parts, W, D, Hh, a) } else { movingHead(parts, style, W, D, Hh, a) }
             return parts.done(flip: hanging)
         }
     }
 
-    private static func movingHead(_ parts: Pieces, _ look: String, _ w: Double, _ d: Double, _ h: Double) {
-        let body = parts.of(fxBody), yoke = parts.of(fxYoke), bezel = parts.of(fxBezel)
-        let glass = parts.of(look == "cells" ? fxCells : fxLens), display = parts.of(fxDisplay)
+    /// Wymiary głowicy głowy ruchomej (wspólne dla siatki i świateł): głowica mieści się między ramionami i pod górą urządzenia
+    /// przy 45° (najdalej sięga) — przy innym pochyleniu też.
+    private static func movingHeadFrame(_ look: String, _ w: Double, _ d: Double, _ h: Double)
+        -> (hb: Double, arm: Double, half: Double, rh: Double, lh: Double, zt: Double) {
         let hb = 0.3 * h
-        body.prismZ(chamfered(d / 2, 0.43 * w, 0.12 * Swift.min(d, 0.86 * w)), 0, hb)
-        display.box(d / 2, d / 2 + 0.002, -0.15 * w, 0.15 * w, 0.35 * hb, 0.75 * hb)
-        yoke.frustum(SIMD3(0, 0, hb), SIMD3(0, 0, hb + 0.025), 0.36 * Swift.min(w, d), 0.33 * Swift.min(w, d), 20, caps: true)
         let arm = 0.11 * w, half = 0.18 * d
-        yoke.box(-half, half, -w / 2, w / 2, hb + 0.025, hb + 0.055)
         var rh = Swift.max(0.01, Swift.min(w / 2 - arm - 0.006, 0.475 * d))
         var lh = (look == "cells" ? 1.2 : 1.9) * rh
         let s2 = 0.5.squareRoot()
@@ -339,52 +398,125 @@ enum SceneStructures {
         let k = Swift.min(1, room / Swift.max(1e-6, reach(rh, lh)))
         rh *= k
         lh *= k
-        let zt = h - reach(rh, lh)
-        for side in [-1.0, 1.0] {
-            yoke.box(-half, half, side * (w / 2 - arm / 2) - arm / 2, side * (w / 2 - arm / 2) + arm / 2, hb + 0.055, zt + 0.3 * rh)
-        }
-        let a = SIMD3<Double>(s2, 0, s2)
-        let p = SIMD3<Double>(0, 0, zt)
-        let back = p - a * (lh / 2), front = p + a * (lh / 2)
-        body.frustum(back, front, 0.82 * rh, rh, 20, caps: true)
-        let rim = front + a * 0.006
-        bezel.frustum(front, rim, rh, 0.96 * rh, 20, caps: true)
-        let u = SIMD3<Double>(0, 1, 0)
-        let v = cross(a, u)
-        if look == "cells" {
-            var cells = [SIMD2<Double>(0, 0)]
-            for i in 0..<6 {
-                cells.append(SIMD2(cos(Double(i) * .pi / 3) * 0.58 * rh, sin(Double(i) * .pi / 3) * 0.58 * rh))
-            }
-            for cell in cells {
-                let c = rim + u * cell.x + v * cell.y
-                glass.frustum(c, c + a * 0.004, 0.24 * rh, 0.22 * rh, 12, caps: true)
-            }
-        } else {
-            glass.frustum(rim, rim + a * 0.004, 0.72 * rh, 0.68 * rh, 20, caps: true)
-        }
+        return (hb, arm, half, rh, lh, h - reach(rh, lh))
     }
 
-    private static func par(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double) {
-        let body = parts.of(fxBody), bezel = parts.of(fxBezel), glass = parts.of(fxCells), steel = parts.of(fxSteel)
-        let hb = 0.18 * h
+    /// Kierunek głowicy przed obrotem jarzma: pochylenie nad poziom w przód.
+    private static func headAxis(_ tilt: Double) -> SIMD3<Double> { SIMD3(cos(tilt * .pi / 180), 0, sin(tilt * .pi / 180)) }
+
+    /// Soczewki głowicy (środki i promień) w układzie głowicy przed obrotem jarzma.
+    private static func headCells(_ look: String, _ rim: SIMD3<Double>, _ a: SIMD3<Double>, _ rh: Double) -> (centers: [SIMD3<Double>], radius: Double) {
+        guard look == "cells" else { return ([rim], 0.72 * rh) }
+        let u = SIMD3<Double>(0, 1, 0)
+        let v = cross(a, u)
+        var cells = [SIMD2<Double>(0, 0)]
+        for i in 0..<6 { cells.append(SIMD2(cos(Double(i) * .pi / 3) * 0.58 * rh, sin(Double(i) * .pi / 3) * 0.58 * rh)) }
+        return (cells.map { rim + u * $0.x + v * $0.y }, 0.24 * rh)
+    }
+
+    private static func movingHead(_ parts: Pieces, _ look: String, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim) {
+        let body = parts.of(fxBody), yoke = parts.of(fxYoke), bezel = parts.of(fxBezel)
+        let glass = parts.of(look == "cells" ? fxCells : fxLens), display = parts.of(fxDisplay)
+        let f = movingHeadFrame(look, w, d, h)
+        body.prismZ(chamfered(d / 2, 0.43 * w, 0.12 * Swift.min(d, 0.86 * w)), 0, f.hb)
+        display.box(d / 2, d / 2 + 0.002, -0.15 * w, 0.15 * w, 0.35 * f.hb, 0.75 * f.hb)
+        // Obrotnica, jarzmo i głowica — obracane razem o `pan` wokół pionu (podstawa zostaje).
+        let turned = parts.mark()
+        yoke.frustum(SIMD3(0, 0, f.hb), SIMD3(0, 0, f.hb + 0.025), 0.36 * Swift.min(w, d), 0.33 * Swift.min(w, d), 20, caps: true)
+        yoke.box(-f.half, f.half, -w / 2, w / 2, f.hb + 0.025, f.hb + 0.055)
+        for side in [-1.0, 1.0] {
+            yoke.box(-f.half, f.half, side * (w / 2 - f.arm / 2) - f.arm / 2, side * (w / 2 - f.arm / 2) + f.arm / 2, f.hb + 0.055, f.zt + 0.3 * f.rh)
+        }
+        // Głowica: walec wzdłuż kierunku świecenia (pochylenie `tilt` nad poziom w przód).
+        let a = headAxis(aim.tilt)
+        let p = SIMD3<Double>(0, 0, f.zt)
+        let back = p - a * (f.lh / 2), front = p + a * (f.lh / 2)
+        body.frustum(back, front, 0.82 * f.rh, f.rh, 20, caps: true)
+        let rim = front + a * 0.006
+        bezel.frustum(front, rim, f.rh, 0.96 * f.rh, 20, caps: true)
+        let cells = headCells(look, rim, a, f.rh)
+        let cap = look == "cells" ? 0.22 * f.rh : 0.68 * f.rh
+        for c in cells.centers { glass.frustum(c, c + a * 0.004, cells.radius, cap, look == "cells" ? 12 : 20, caps: true) }
+        parts.rotateSince(turned, pivot: SIMD3(0, 0, 0), axis: SIMD3(0, 0, 1), angle: aim.pan * .pi / 180)
+    }
+
+    /// Wymiary PAR (wspólne dla siatki i świateł).
+    private static func parFrame(_ w: Double, _ d: Double, _ h: Double)
+        -> (hb: Double, cx: Double, cy: Double, r: Double, ring: Double, leds: [SIMD2<Double>], pivot: SIMD3<Double>) {
         let cx = d / 2, cy = w / 2 - 0.016
-        let profile = chamfered(cx, cy, 0.12 * Swift.min(d, 2 * cy))
-        body.prismZ(profile, hb, h - 0.004)
-        bezel.prismZ(profile.map { $0 * 0.96 }, h - 0.004, h)
         let r = 0.13 * Swift.min(d, 2 * cy), ring = 0.3 * Swift.min(d, 2 * cy)
         var leds = [SIMD2<Double>(0, 0)]
         for i in 0..<6 {
             let t = Double(i) * .pi / 3 + .pi / 6
             leds.append(SIMD2(cos(t) * ring, sin(t) * ring))
         }
-        for led in leds { glass.frustum(SIMD3(led.x, led.y, h), SIMD3(led.x, led.y, h + 0.004), r, 0.9 * r, 12, caps: true) }
+        return (0.18 * h, cx, cy, r, ring, leds, SIMD3(0, 0, 0.55 * h))
+    }
+
+    private static func par(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim) {
+        let body = parts.of(fxBody), bezel = parts.of(fxBezel), glass = parts.of(fxCells), steel = parts.of(fxSteel)
+        let f = parFrame(w, d, h)
+        // Korpus ze ściętymi narożnikami, przód (diody) u góry — pochylany na pałąku o `tilt` w przód (oś pokręteł).
+        let tilted = parts.mark()
+        let profile = chamfered(f.cx, f.cy, 0.12 * Swift.min(d, 2 * f.cy))
+        body.prismZ(profile, f.hb, h - 0.004)
+        bezel.prismZ(profile.map { $0 * 0.96 }, h - 0.004, h)
+        for led in f.leds { glass.frustum(SIMD3(led.x, led.y, h), SIMD3(led.x, led.y, h + 0.004), f.r, 0.9 * f.r, 12, caps: true) }
+        parts.rotateSince(tilted, pivot: f.pivot, axis: SIMD3(0, 1, 0), angle: aim.tilt * .pi / 180)
         for side in [-1.0, 1.0] {
-            let y = side * (cy + 0.008)
+            let y = side * (f.cy + 0.008)
             steel.box(-0.022, 0.022, y - 0.004, y + 0.004, 0, 0.62 * h)
-            steel.frustum(SIMD3(0, side * (cy + 0.012), 0.55 * h), SIMD3(0, side * (cy + 0.026), 0.55 * h), 0.012, 0.012, 10, caps: true)
+            steel.frustum(SIMD3(0, side * (f.cy + 0.012), 0.55 * h), SIMD3(0, side * (f.cy + 0.026), 0.55 * h), 0.012, 0.012, 10, caps: true)
         }
-        steel.box(-0.04, 0.04, -cy - 0.012, cy + 0.012, 0, 0.008)
+        steel.box(-0.04, 0.04, -f.cy - 0.012, f.cy + 0.012, 0, 0.008)
+    }
+
+    /// Obrót punktu wokół osi przez `pivot` (jak `Piece.rotate`).
+    private static func rotated(_ p: SIMD3<Double>, pivot: SIMD3<Double>, axis: SIMD3<Double>, angle: Double) -> SIMD3<Double> {
+        let piece = Piece()
+        piece.positions = [p]
+        piece.normals = [SIMD3(0, 0, 0)]
+        piece.rotate(from: 0, pivot: pivot, axis: axis, angle: angle)
+        return piece.positions[0]
+    }
+
+    /// Światło urządzenia (u413, jak `fixtureBeam` w CRM) w układzie elementu.
+    static func fixtureBeam(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim?) -> FixtureBeam {
+        let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
+        let kind = type == "par" ? "par" : "moving_head"
+        let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
+        var origin: SIMD3<Double>, dir: SIMD3<Double>, cells: [SIMD3<Double>]
+        let radius: Double, aperture: Double
+        if kind == "par" {
+            let f = parFrame(W, D, Hh)
+            let t = a.tilt * .pi / 180
+            let y = SIMD3<Double>(0, 1, 0)
+            origin = rotated(SIMD3(0, 0, Hh + 0.004), pivot: f.pivot, axis: y, angle: t)
+            dir = SIMD3(sin(t), 0, cos(t))
+            cells = f.leds.map { rotated(SIMD3($0.x, $0.y, Hh + 0.004), pivot: f.pivot, axis: y, angle: t) }
+            radius = f.r
+            aperture = f.ring + f.r
+        } else {
+            let style = look == "cells" ? "cells" : "lens"
+            let f = movingHeadFrame(style, W, D, Hh)
+            let axis = headAxis(a.tilt)
+            let rim = SIMD3<Double>(0, 0, f.zt) + axis * (f.lh / 2) + axis * 0.01
+            let head = headCells(style, rim, axis, f.rh)
+            let pan = a.pan * .pi / 180
+            let z = SIMD3<Double>(0, 0, 1), o = SIMD3<Double>(0, 0, 0)
+            origin = rotated(rim, pivot: o, axis: z, angle: pan)
+            dir = rotated(axis, pivot: o, axis: z, angle: pan)
+            cells = head.centers.map { rotated($0 + axis * 0.004, pivot: o, axis: z, angle: pan) }
+            radius = head.radius
+            aperture = style == "cells" ? 0.82 * f.rh : 0.72 * f.rh
+        }
+        if mount == "hanging" {
+            let m = SIMD3<Double>(1, -1, -1)
+            origin *= m
+            dir *= m
+            cells = cells.map { $0 * m }
+        }
+        return FixtureBeam(origin: origin, dir: unit(dir), aperture: aperture, cells: cells, radius: radius)
     }
 }
 

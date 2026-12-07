@@ -14,6 +14,7 @@ import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
 import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerMesh, type MeyerRig } from './visualizationMeyer';
 import { libraryMeshes, libraryModel } from './visualizationLibrary';
 import { fixtureLook, fixtureMeshes, liftMeshes, trussMeshes } from './visualizationStructures';
+import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
 /** Siatka bryły (trójkąty: pozycje i normalne) — część kompozycji dekoracji albo bryły Meyer Sound. */
@@ -210,8 +211,11 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       parts(liftMeshes(num(p.height, 3.35)), 0, 0, 0);
       break;
     case 'fixture':
-      // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim.
-      parts(fixtureMeshes(String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : 'standing', size.w, size.d, size.h), 0, 0, item.z);
+      // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim; głowica ustawiona
+      // pochyleniem i obrotem (u413).
+      parts(fixtureMeshes(
+        String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : 'standing', size.w, size.d, size.h, fixtureAim(item),
+      ), 0, 0, item.z);
       break;
     case 'speaker': {
       const count = Math.max(1, Math.round(num(p.count, 1)));

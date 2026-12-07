@@ -14,7 +14,8 @@ import VisualizationWatermark from './VisualizationWatermark';
  * Scena w 3D na stronie linku dla klienta (u406): ten sam widok co w edytorze (`VisualizationCanvas` w trybie podglądu) z zapisanej
  * sceny — zawsze aktualny, bez czekania na przeliczenie. Obracanie, przesuwanie i przybliżanie (także dwoma palcami), widoki 3D,
  * z góry, z przodu i z boku, ściany do ukrycia i warstwy jak w plikach dla Capture (scena, ekrany, konstrukcje, oświetlenie,
- * nagłośnienie, stoły, dekoracje). Powierzchnie i linie predykcji MAPP 3D — tylko w edytorze.
+ * nagłośnienie, stoły, dekoracje). Powierzchnie i linie predykcji MAPP 3D — tylko w edytorze. Od u413: „Światła” (start jak
+ * zapisano w scenie, przełączane tylko w tym widoku) i widok „Gość” — oczami człowieka, chodzenie klawiszami i rozglądanie się.
  */
 
 /** Warstwy do włączania na stronie linku — nazwy warstw rodzajów elementów (`SCENE_KINDS[].layer`). */
@@ -66,7 +67,8 @@ export default function SharedSceneViewer({ live, watermark }: { live: SharedSce
           hidden={hidden} viewRef={viewRef} onSelect={noop} onMenu={noop} onChange={noop} walls={[]} editorMode="arrange" onRoomChange={noop}
           shapes={shapes} onShapesChange={noop} baseRings={[]} drawTool={null} newShapeId={() => ''} onDrop={noop} axis={axis}
           passage={scene.clearance ?? CLEARANCE_DEFAULT_M} picking={false} pickHint={null} onPick={noop} power={[]} powerLinks={[]}
-          lockedReason={null} graphics={graphics} onGraphicDrop={null} reference={null} floor={scene.floor ?? null} />
+          lockedReason={null} graphics={graphics} onGraphicDrop={null} reference={null} floor={scene.floor ?? null}
+          lighting={scene.lighting ?? null} />
         <VisualizationWatermark text={watermark.text} logoUrl={watermark.logoUrl} />
       </div>
       {present.length > 1 && (

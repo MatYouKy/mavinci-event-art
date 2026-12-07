@@ -20,9 +20,13 @@ import SwiftUI
 // kliknięcie środka ściany (biały punkt) dodaje narożnik, Option + kliknięcie narożnika go usuwa. Grafika (plik z dysku)
 // upuszczona na ekran LED, telewizor albo ściankę ląduje na ich froncie; linia odniesienia (ściana) — z wymiarem do
 // zaznaczonego elementu i odległością pod kursorem (od u398).
+// „Światła” (u413, `VisualizationLights.swift`): sala przygaszona, urządzenia świecą (kolor, jasność, kąt, kierunek głowicy) —
+// reflektory na bryłach, plamy na podłodze i ścianach, snopy w dymie, świecące soczewki z poświatą; zmiany widać od razu.
+// Widok „Gość” (u413): oczami człowieka na wysokości 1,65 m — W/S albo strzałki ↑/↓ przód i tył, A/D w bok, ←/→ obrót,
+// przeciągnięcie — rozglądanie się, kółko / dwa palce — krok, dwuklik w podłogę — przejście tam.
 
 enum SceneViewMode: String, CaseIterable, Identifiable {
-    case perspective, top, front, side
+    case perspective, top, front, side, walk
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -30,6 +34,7 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
         case .top: return "2D"
         case .front: return "Przód"
         case .side: return "Bok"
+        case .walk: return "Gość"
         }
     }
     var hint: String {
@@ -37,6 +42,7 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
         case .perspective: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, ⇧ / prawy — przesuń."
         case .top: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: przesuń widok."
         case .front, .side: return "Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość · ⌘ / ⇧ + klik — dodaj · prawy przycisk — menu. Tło: przesuń widok."
+        case .walk: return "Oczami gościa (1,65 m): W/S albo ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót, ⇧ — szybciej · przeciągnij — rozglądaj się · kółko / dwa palce — krok · dwuklik w podłogę — przejdź tam. Kliknij — zaznacz."
         }
     }
 }
@@ -69,6 +75,11 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
     var elevation = 38.0
     var distance = 30.0
     var span = 15.0
+    /// Widok „Gość” (u413): miejsce na rzucie, kierunek patrzenia i pochylenie spojrzenia [°].
+    var walkX = 0.0
+    var walkY = 0.0
+    var heading = 0.0
+    var pitch = 0.0
 
     init() {
         mode = SceneViewMode(rawValue: UserDefaults.standard.string(forKey: Self.modeKey) ?? "") ?? .perspective
@@ -136,7 +147,7 @@ struct VisualizationCanvasView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .help("3D — perspektywa · 2D — rzut z góry · Przód — od widowni · Bok — z lewej strony sceny")
+                .help("3D — perspektywa · 2D — rzut z góry · Przód — od widowni · Bok — z lewej strony sceny · Gość — oczami człowieka, chodzenie klawiszami")
                 .padding(4)
                 .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
                 .environment(\.colorScheme, .light)
@@ -145,6 +156,13 @@ struct VisualizationCanvasView: View {
             .overlay(alignment: .topTrailing) {
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 6) {
+                        Toggle(isOn: Binding(get: { store.lighting.on }, set: { v in
+                            var next = store.lighting
+                            next.on = v
+                            store.setLighting(next)
+                        })) { Label("Światła", systemImage: "lightbulb") }
+                            .infoPopover(store.lighting.on ? "Wyłącz światła" : "Światła",
+                                         "Sala przygaszona, urządzenia świecą swoim kolorem, jasnością i kątem — plamy na podłodze i ścianach, snopy w dymie. Zmiany widać od razu.")
                         Toggle(isOn: $controller.walls) { Label("Ściany", systemImage: controller.walls ? "eye" : "eye.slash") }
                             .infoPopover(controller.walls ? "Ukryj ściany" : "Pokaż ściany", "Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.")
                         Toggle(isOn: $controller.showAxis) { Label("Oś", systemImage: "scope") }
@@ -156,12 +174,22 @@ struct VisualizationCanvasView: View {
                         Toggle(isOn: $controller.showPower) { Label("Prąd", systemImage: "powerplug") }
                             .infoPopover("Prąd", "Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła.")
                         Button { controller.fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                            .infoPopover("Cała sala", "Widok tak, żeby było widać całą salę.")
+                            .infoPopover("Cała sala", controller.mode == .walk ? "Gość wraca na miejsce widowni, twarzą do sceny." : "Widok tak, żeby było widać całą salę.")
                     }
                     .toggleStyle(.button)
                     .controlSize(.small)
                     .padding(4)
                     .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                    if store.lighting.on {
+                        VStack(alignment: .leading, spacing: 4) {
+                            lightSlider("Sala", \.ambient, help: "Światło sali (0 — ciemno, tylko urządzenia)")
+                            lightSlider("Dym", \.haze, help: "Dym (haze) — snopy w powietrzu")
+                            Text(lightsText).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(width: 240)
+                        .padding(8)
+                        .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                    }
                     if controller.showRings {
                         Text(conflictsText)
                             .font(.caption2)
@@ -192,6 +220,32 @@ struct VisualizationCanvasView: View {
 }
 
 extension VisualizationCanvasView {
+    /// Suwak ustawień świateł (światło sali, dym 0–100 %).
+    func lightSlider(_ title: String, _ path: WritableKeyPath<SceneLighting, Double>, help: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.caption).frame(width: 30, alignment: .leading)
+            Slider(value: Binding(get: { store.lighting[keyPath: path] }, set: { v in
+                var next = store.lighting
+                next[keyPath: path] = v.rounded()
+                store.setLighting(next)
+            }), in: 0...100)
+            .controlSize(.small)
+            Text("\(Int(store.lighting[keyPath: path]))%").font(.caption.monospacedDigit()).frame(width: 36, alignment: .trailing)
+        }
+        .help(help)
+    }
+
+    /// Ile urządzeń świeci (z ilu) i gdzie zmienia się ich światło.
+    var lightsText: String {
+        let fixtures = store.items.filter { $0.kind == .fixture }
+        guard !fixtures.isEmpty else { return "W scenie nie ma urządzeń oświetleniowych." }
+        let lit = fixtures.filter { item in
+            let light = SceneLights.light(item, item.equipmentId.flatMap { store.catalog[$0]?.catalog })
+            return light.on && light.level > 0
+        }.count
+        return "Świeci \(lit) z \(fixtures.count) urządzeń · kolor, jasność i kierunek — w panelu urządzenia."
+    }
+
     var ringsHint: String {
         let passage = String(format: "%g", store.passage).replacingOccurrences(of: ".", with: ",")
         return "Pierścienie przejść wokół stołów (przejście \(passage) m) — kolizje na czerwono."
@@ -243,6 +297,7 @@ struct VisualizationSceneView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: VisualizationSCNView, coordinator: VisualizationSceneCoordinator) {
+        coordinator.stopWalking()
         view.handler = nil
     }
 }
@@ -284,6 +339,14 @@ final class VisualizationSCNView: SCNView {
     override func magnify(with event: NSEvent) { handler?.magnify(event) }
     override func keyDown(with event: NSEvent) {
         if handler?.key(event) != true { super.keyDown(with: event) }
+    }
+    /// Widok „Gość” (u413): puszczony klawisz chodu; utrata fokusu — koniec chodu.
+    override func keyUp(with event: NSEvent) {
+        if handler?.keyUp(event) != true { super.keyUp(with: event) }
+    }
+    override func resignFirstResponder() -> Bool {
+        handler?.stopWalking()
+        return super.resignFirstResponder()
     }
     // Plik z dysku (grafika) upuszczony na ekran LED, telewizor albo ściankę; pozycje z palety (tekst) obsługuje SwiftUI.
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { handler?.fileDragOperation(sender) ?? [] }
@@ -344,6 +407,18 @@ final class VisualizationSCNView: SCNView {
         let pictureReady: Bool
         /// Parkiet z próbką podłogi ze zdjęcia: czy obraz próbki jest już wczytany (u407).
         let surfaceReady: Bool
+        /// Światła włączone (u413): kolor szkła urządzenia (soczewki świecą); `nil` — zwykły wygląd.
+        let glow: String?
+    }
+
+    /// Światła (u413): urządzenia (z wymiarami z karty), ustawienia świateł, sufit i ściany sali.
+    private struct LightsKey: Equatable {
+        let fixtures: [SceneItem]
+        let sizes: [SceneSize?]
+        let looks: [String]
+        let lighting: SceneLighting
+        let ceiling: Double
+        let walls: [Double]
     }
 
     private struct OverlayKey: Equatable {
@@ -393,6 +468,19 @@ final class VisualizationSCNView: SCNView {
     /// Warstwy pomocnicze (oś, przejścia, pokrycie) — przebudowywane, gdy zmieni się ich klucz.
     private let overlayRoot = SCNNode()
     private var overlayKey: OverlayKey?
+    /// Światła (u413): reflektory na bryłach, snopy w dymie, poświaty soczewek, plamy na podłodze i ścianach.
+    private let lightsRoot = SCNNode()
+    private var lightsKey: LightsKey?
+    private var glowByItem: [String: SceneLight] = [:]
+    /// Ściany sali (odcinki) z ostatniej budowy sali — koniec snopa na ścianie.
+    private var venueWalls: [Double] = []
+    private var ambientNode = SCNNode()
+    private var sunNode = SCNNode()
+    private var fillNode = SCNNode()
+    /// Widok „Gość”: wciśnięte klawisze chodu (kody klawiszy), zegar chodu i czas poprzedniego kroku.
+    private var walkKeys = Set<UInt16>()
+    private var walkTimer: Timer?
+    private var walkTime = Date()
     private var itemNodes: [String: (key: ItemKey, node: SCNNode)] = [:]
     private var venueKey: VenueKey?
     private var bounds: CGRect?
@@ -408,6 +496,15 @@ final class VisualizationSCNView: SCNView {
     private static let itemMask = 1
     private static let venueMask = 2
     private static let handleMask = 4
+    /// Snopy, poświaty i plamy świateł (u413) — bez zaznaczania i bez oświetlenia reflektorami.
+    private static let lightsMask = 8
+    /// Widok „Gość”: oczy [m], kąt widzenia [°], chód i bieg (⇧) [m/s], obrót strzałkami [°/s]; kody klawiszy W, S, A, D, ←, →, ↓, ↑.
+    private static let eyeHeight = 1.65
+    private static let walkFov = 65.0
+    private static let walkSpeed = 1.4
+    private static let runSpeed = 3.5
+    private static let turnSpeed = 75.0
+    private static let walkCodes: Set<UInt16> = [13, 1, 0, 2, 123, 124, 125, 126]
     private static let fov = 45.0
     private static let far = 1000.0
     private static let gold = NSColor(red: 0.83, green: 0.73, blue: 0.45, alpha: 1)
@@ -440,12 +537,14 @@ final class VisualizationSCNView: SCNView {
         ambient.light?.type = .ambient
         ambient.light?.intensity = 480
         scene.rootNode.addChildNode(ambient)
+        ambientNode = ambient
         let sun = SCNNode()
         sun.light = SCNLight()
         sun.light?.type = .directional
         sun.light?.intensity = 650
         sun.eulerAngles = SCNVector3(x: -1.05, y: 0.6, z: 0)
         scene.rootNode.addChildNode(sun)
+        sunNode = sun
         // Światło wypełniające z drugiej strony (u400, jak w edytorze CRM) — ciemne kratownice, głośniki i urządzenia pokazują
         // kształt, a nie płaską czerń.
         let fill = SCNNode()
@@ -454,11 +553,13 @@ final class VisualizationSCNView: SCNView {
         fill.light?.intensity = 260
         fill.eulerAngles = SCNVector3(x: -0.45, y: 0.6 + .pi, z: 0)
         scene.rootNode.addChildNode(fill)
+        fillNode = fill
         venueRoot.addChildNode(wallsRoot)
         scene.rootNode.addChildNode(venueRoot)
         scene.rootNode.addChildNode(itemsRoot)
         scene.rootNode.addChildNode(handlesRoot)
         scene.rootNode.addChildNode(overlayRoot)
+        scene.rootNode.addChildNode(lightsRoot)
         sync()
     }
 
@@ -489,6 +590,7 @@ final class VisualizationSCNView: SCNView {
             buildVenue(key)
         }
         wallsRoot.isHidden = !controller.walls
+        syncLights(ceiling: key.ceiling)
         syncItems()
         syncHandles()
         syncOverlay()
@@ -517,7 +619,8 @@ final class VisualizationSCNView: SCNView {
                               dimmed: store.editorMode == .room && !item.kind.roomElement, number: tableNumber,
                               ceiling: item.kind == .column ? store.ceiling : 0,
                               graphic: graphic, pictureReady: graphic.map { store.graphicImages[$0] != nil } ?? false,
-                              surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false)
+                              surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
+                              glow: glowByItem[item.id].map { SceneLights.glow($0).hexString })
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
             let node = itemNode(item, key: key)
@@ -563,7 +666,13 @@ final class VisualizationSCNView: SCNView {
                 }
                 let color = key.selected ? (solid.color.blended(withFraction: 0.55, of: Self.gold) ?? Self.gold) : solid.color
                 let opacity = key.dimmed ? solid.opacity * 0.3 : solid.opacity
-                geometry.materials = [material(color, opacity: opacity, doubleSided: true)]
+                // Światła (u413): szkło urządzenia świeci barwą światła (bez cieniowania).
+                let glass = solid.color.hexString
+                if let glow = key.glow, !key.dimmed, glass == SceneStructures.fxLens || glass == SceneStructures.fxCells {
+                    geometry.materials = [material(NSColor(hex: glow) ?? .white, constant: true, doubleSided: true)]
+                } else {
+                    geometry.materials = [material(color, opacity: opacity, doubleSided: true)]
+                }
                 let node = SCNNode(geometry: geometry)
                 node.position = Self.scn(origin.x, origin.y, origin.z)
                 node.eulerAngles = SCNVector3(x: 0, y: CGFloat(solid.yaw * .pi / 180), z: CGFloat(-solid.pitch * .pi / 180))
@@ -991,6 +1100,34 @@ final class VisualizationSCNView: SCNView {
                            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
     }
 
+    /// Ściany w trybie świateł (u413): jednostronne, przodem do środka sali — z wnętrza widać ścianę (oświetloną), a ściana między
+    /// kamerą a salą (widziana od tyłu) jest pomijana i nie zasłania wnętrza.
+    private static func inwardQuads(_ flat: [Double], height: Double, center: SIMD2<Double>) -> SCNGeometry? {
+        let count = flat.count / 4
+        guard count > 0, height > 0 else { return nil }
+        var vertices: [SCNVector3] = []
+        var normals: [SCNVector3] = []
+        var indices: [Int32] = []
+        for i in 0..<count {
+            var x1 = flat[i * 4], y1 = flat[i * 4 + 1], x2 = flat[i * 4 + 2], y2 = flat[i * 4 + 3]
+            let length = hypot(x2 - x1, y2 - y1)
+            guard length > 1e-6 else { continue }
+            // Przód trójkątów (przeciwnie do wskazówek zegara) patrzy w prawo od kierunku odcinka — odcinek odwrócony, gdy środek
+            // sali jest po lewej.
+            let left = SIMD2<Double>(-(y2 - y1), x2 - x1) / length
+            let mid = SIMD2<Double>((x1 + x2) / 2, (y1 + y2) / 2)
+            if ((center - mid) * left).sum() > 0 { swap(&x1, &x2); swap(&y1, &y2) }
+            let inward = scn((y2 - y1) / length, -(x2 - x1) / length, 0)
+            let base = Int32(vertices.count)
+            vertices += [scn(x1, y1, 0), scn(x2, y2, 0), scn(x2, y2, height), scn(x1, y1, height)]
+            normals += [inward, inward, inward, inward]
+            indices += [base, base + 1, base + 2, base, base + 2, base + 3]
+        }
+        guard !indices.isEmpty else { return nil }
+        return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+                           elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+    }
+
     private static func lineGeometry(_ flat: [Double], z: Double) -> SCNGeometry? {
         let count = flat.count / 4
         guard count > 0 else { return nil }
@@ -1155,11 +1292,22 @@ final class VisualizationSCNView: SCNView {
         addLines(key.lines?.linie.drzwi ?? [], z: 0.008, color: NSColor(red: 0.16, green: 0.62, blue: 0.56, alpha: 1))
         addLines(partitions, z: 0.01, color: NSColor(red: 0.88, green: 0.48, blue: 0.12, alpha: 1))
         addLines(walls, z: 0.012, color: Self.ink)
+        venueWalls = walls
         if let geometry = Self.quads(walls, height: key.ceiling) {
             geometry.materials = [material(NSColor(red: 0.62, green: 0.64, blue: 0.70, alpha: 1), opacity: 0.28, doubleSided: true)]
             let node = SCNNode(geometry: geometry)
+            node.name = Self.plainWalls
             node.renderingOrder = 10
             node.categoryBitMask = Self.venueMask
+            wallsRoot.addChildNode(node)
+        }
+        // Tryb świateł (u413): ściany nieprzezroczyste, oświetlone od środka sali (widoczne tylko w trybie świateł).
+        if let b = bounds, let geometry = Self.inwardQuads(walls, height: key.ceiling, center: SIMD2(Double(b.midX), Double(b.midY))) {
+            geometry.materials = [material(NSColor(red: 0.6, green: 0.6, blue: 0.62, alpha: 1))]
+            let node = SCNNode(geometry: geometry)
+            node.name = Self.litWalls
+            node.categoryBitMask = Self.venueMask
+            node.isHidden = true
             wallsRoot.addChildNode(node)
         }
         if let geometry = Self.quads(partitions, height: key.ceiling) {
@@ -1183,8 +1331,240 @@ final class VisualizationSCNView: SCNView {
         guard let geometry = Self.lineGeometry(flat, z: z) else { return }
         geometry.materials = [material(color, constant: true)]
         let node = SCNNode(geometry: geometry)
+        node.name = Self.lineName
         node.categoryBitMask = Self.venueMask
         venueRoot.addChildNode(node)
+    }
+
+    private static let plainWalls = "walls.plain"
+    private static let litWalls = "walls.lit"
+    private static let lineName = "venue.line"
+
+    // MARK: Światła (u413)
+
+    /// Tryb świateł: sala przygaszona (tło, światło ogólne), ściany oświetlane od środka, linie przygaszone; urządzenia —
+    /// reflektory na bryłach (najwyżej `maxSpots` — SceneKit oświetla bryłę najwyżej 8 światłami), snopy w dymie, poświaty
+    /// soczewek i plamy na podłodze i ścianach (rysowane, bo podłogę i ściany SceneKit oświetliłby tylko 8 światłami).
+    private func syncLights(ceiling: Double) {
+        let lighting = store.lighting
+        let on = lighting.on
+        let fixtures = store.items.filter { $0.kind == .fixture }
+        let key = LightsKey(fixtures: on ? fixtures : [], sizes: on ? fixtures.map { entry($0)?.size } : [],
+                            looks: on ? fixtures.map { SceneStructures.look(entry($0)) } : [], lighting: on ? lighting : .standard,
+                            ceiling: ceiling, walls: on ? venueWalls : [])
+        for node in wallsRoot.childNodes {
+            if node.name == Self.litWalls { node.isHidden = !on } else if node.name == Self.plainWalls { node.isHidden = on }
+        }
+        for node in venueRoot.childNodes where node.name == Self.lineName { node.opacity = on ? 0.3 : 1 }
+        guard key != lightsKey else { return }
+        lightsKey = key
+        lightsRoot.childNodes.forEach { $0.removeFromParentNode() }
+        let ambient = lighting.ambient / 100
+        view?.backgroundColor = on ? NSColor(red: 0.03, green: 0.03, blue: 0.04, alpha: 1) : NSColor(red: 0.957, green: 0.953, blue: 0.933, alpha: 1)
+        scene.background.contents = view?.backgroundColor
+        ambientNode.light?.intensity = CGFloat(on ? 480 * ambient : 480)
+        sunNode.light?.intensity = CGFloat(on ? 650 * ambient : 650)
+        fillNode.light?.intensity = CGFloat(on ? 260 * ambient : 260)
+        guard on else { glowByItem = [:]; return }
+        let lights = SceneLights.lights(store.items, entry: { self.entry($0) }, ceiling: ceiling, walls: venueWalls)
+        glowByItem = Dictionary(lights.map { ($0.itemID, $0) }, uniquingKeysWith: { a, _ in a })
+        let haze = lighting.haze / 100
+        var spots = 0
+        for light in lights where light.level > 0 {
+            let color = (NSColor(hex: light.color) ?? .white).usingColorSpace(.sRGB) ?? .white
+            let rgb = SIMD3<Double>(Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
+            if spots < Self.maxSpots {
+                spots += 1
+                lightsRoot.addChildNode(spotNode(light, color: color))
+            }
+            if haze > 0, let beam = beamNode(light, rgb: rgb, haze: haze) { lightsRoot.addChildNode(beam) }
+            if let pool = poolNode(light, rgb: rgb) { lightsRoot.addChildNode(pool) }
+            for cell in light.cells { lightsRoot.addChildNode(haloNode(cell, light: light, rgb: rgb)) }
+        }
+    }
+
+    private static let maxSpots = 32
+
+    private static func vec(_ p: SIMD3<Double>) -> SCNVector3 { scn(p.x, p.y, p.z) }
+
+    /// Reflektor urządzenia: oświetla tylko bryły elementów (sceny, stoły, dekoracje); stożek z miękką krawędzią.
+    private func spotNode(_ light: SceneLight, color: NSColor) -> SCNNode {
+        let spot = SCNLight()
+        spot.type = .spot
+        spot.color = color
+        spot.intensity = CGFloat(1800 * light.level)
+        spot.spotInnerAngle = CGFloat(light.beam * 0.55)
+        spot.spotOuterAngle = CGFloat(min(170, light.beam * 1.15))
+        spot.attenuationStartDistance = CGFloat(light.length * 0.5)
+        spot.attenuationEndDistance = CGFloat(light.length * 2.5 + 2)
+        spot.attenuationFalloffExponent = 2
+        spot.castsShadow = false
+        spot.categoryBitMask = Self.itemMask
+        let node = SCNNode()
+        node.light = spot
+        node.position = Self.vec(light.origin)
+        let up = abs(light.dir.z) > 0.99 ? Self.scn(1, 0, 0) : SCNVector3(x: 0, y: 1, z: 0)
+        node.look(at: Self.vec(light.origin + light.dir), up: up, localFront: SCNVector3(x: 0, y: 0, z: -1))
+        return node
+    }
+
+    /// Materiał świateł: addytywny, bez cieniowania i bez zapisu głębi (zasłaniają go bryły, podłoga i ściany).
+    private static func glowMaterial(_ contents: Any?, multiply: NSColor? = nil, doubleSided: Bool = false) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = contents
+        if let multiply { m.multiply.contents = multiply }
+        m.blendMode = .add
+        m.writesToDepthBuffer = false
+        m.readsFromDepthBuffer = true
+        m.isDoubleSided = doubleSided
+        return m
+    }
+
+    /// Snop w dymie: trzy stożki ścięte jeden w drugim (w osi jaśniej niż przy krawędzi), od soczewki do końca snopa, jasność
+    /// w kolorach wierzchołków — przy urządzeniu najjaśniej, przy podłodze / ścianie ¼, dalej (snop przedłużony o 15%) do zera.
+    private func beamNode(_ light: SceneLight, rgb: SIMD3<Double>, haze: Double) -> SCNNode? {
+        let half = min(1.45, light.beam / 2 * .pi / 180)
+        let length = light.length * 1.15
+        let strength = light.level * min(2, max(0.35, 15 / light.beam)) * 0.45 * haze
+        let w = light.dir
+        let (u, v) = SceneStructures.frame(w)
+        let rings: [(t: Double, k: Double)] = [(0, 1), (1 / 1.15, 0.25), (1, 0)]
+        let sides = 24
+        var vertices: [SCNVector3] = []
+        var colors: [Float] = []
+        var indices: [Int32] = []
+        for layer in [1.0, 0.66, 0.33] {
+            let r0 = light.aperture * layer, r1 = (light.aperture + length * tan(half)) * layer
+            let base = Int32(vertices.count)
+            for ring in rings {
+                let r = r0 + (r1 - r0) * ring.t
+                let c = rgb * (strength * ring.k * 0.22)
+                for k in 0..<sides {
+                    let a = Double(k) / Double(sides) * 2 * .pi
+                    vertices.append(Self.vec(light.origin + w * (length * ring.t) + (u * cos(a) + v * sin(a)) * r))
+                    colors += [Float(c.x), Float(c.y), Float(c.z), 1]
+                }
+            }
+            for ring in 0..<(rings.count - 1) {
+                for k in 0..<sides {
+                    let a = base + Int32(ring * sides + k), b = base + Int32(ring * sides + (k + 1) % sides)
+                    let c = a + Int32(sides), d = b + Int32(sides)
+                    indices += [a, b, d, a, d, c]
+                }
+            }
+        }
+        let colorData = colors.withUnsafeBufferPointer { Data(buffer: $0) }
+        let colorSource = SCNGeometrySource(data: colorData, semantic: .color, vectorCount: vertices.count, usesFloatComponents: true,
+                                            componentsPerVector: 4, bytesPerComponent: MemoryLayout<Float>.size, dataOffset: 0,
+                                            dataStride: MemoryLayout<Float>.size * 4)
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), colorSource],
+                                   elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+        geometry.materials = [Self.glowMaterial(NSColor.white, doubleSided: true)]
+        let node = SCNNode(geometry: geometry)
+        node.categoryBitMask = Self.lightsMask
+        node.renderingOrder = 40
+        return node
+    }
+
+    /// Plama światła na podłodze albo ścianie, gdzie kończy się snop: elipsa przecięcia stożka z płaszczyzną (krawędzie stożka
+    /// w płaszczyźnie osi i normalnej), miękki brzeg; jasność jak w CRM — z kątem i odległością (barwa × natężenie).
+    private func poolNode(_ light: SceneLight, rgb: SIMD3<Double>) -> SCNNode? {
+        let normal: SIMD3<Double>
+        let albedo: Double
+        switch light.end {
+        case .floor: normal = SIMD3(0, 0, 1); albedo = 0.9
+        case .wall(let n): normal = SIMD3(n.x, n.y, 0); albedo = 0.6
+        case .open: return nil
+        }
+        let half = min(1.4, light.beam / 2 * .pi / 180)
+        let d = light.dir
+        let cosIn = -SceneStructures.dot(d, normal)
+        guard cosIn > 0.02 else { return nil }
+        let hit = light.origin + d * light.length
+        let along = d - normal * SceneStructures.dot(d, normal)
+        let alongLength = SceneStructures.dot(along, along).squareRoot()
+        var center = hit
+        var major = SIMD3<Double>(1, 0, 0)
+        var a = light.length * tan(half)
+        var b = a
+        if alongLength > 1e-3 {
+            major = along / alongLength
+            // Krawędzie stożka w płaszczyźnie osi i normalnej: obrót osi o ±połowę kąta.
+            let k = SceneStructures.unit(SceneStructures.cross(d, normal))
+            func edge(_ angle: Double) -> SIMD3<Double> {
+                let r = d * cos(angle) + SceneStructures.cross(k, d) * sin(angle) + k * (SceneStructures.dot(k, d) * (1 - cos(angle)))
+                let den = -SceneStructures.dot(r, normal)
+                let t = den > 0.02 ? min(light.length * 6, light.length * cosIn / den) : light.length * 6
+                return light.origin + r * t
+            }
+            let e1 = edge(half), e2 = edge(-half)
+            center = (e1 + e2) / 2
+            a = max(0.02, SceneStructures.dot(e1 - e2, e1 - e2).squareRoot() / 2)
+            major = SceneStructures.unit(e1 - e2)
+            b = SceneStructures.dot(center - light.origin, center - light.origin).squareRoot() * tan(half)
+        }
+        guard a > 0.01, b > 0.01 else { return nil }
+        let power = light.level * 0.35 / max(1 - cos(half), 0.004) / (light.length * light.length + 0.25) * cosIn * albedo
+        let c = rgb * min(1.2, power)
+        let plane = SCNPlane(width: CGFloat(2 * a), height: CGFloat(2 * b))
+        plane.materials = [Self.glowMaterial(Self.poolImage, multiply: NSColor(srgbRed: CGFloat(min(1, c.x)), green: CGFloat(min(1, c.y)),
+                                                                                 blue: CGFloat(min(1, c.z)), alpha: 1))]
+        let node = SCNNode(geometry: plane)
+        // Płaszczyzna: X — oś długa plamy, Y — w poprzek, Z — normalna (do wnętrza); 6 mm nad powierzchnią.
+        let x = major, z = normal, y = SceneStructures.cross(z, x)
+        let p = center + normal * 0.006
+        let sx = Self.vec(x), sy = Self.vec(y), sz = Self.vec(z), sp = Self.vec(p)
+        node.transform = SCNMatrix4(m11: sx.x, m12: sx.y, m13: sx.z, m14: 0, m21: sy.x, m22: sy.y, m23: sy.z, m24: 0,
+                                    m31: sz.x, m32: sz.y, m33: sz.z, m34: 0, m41: sp.x, m42: sp.y, m43: sp.z, m44: 1)
+        node.categoryBitMask = Self.lightsMask
+        node.renderingOrder = Self.floorOrder + 50
+        return node
+    }
+
+    /// Poświata soczewki: kwadrat zwrócony do kamery, jasny środek i miękki brzeg w barwie światła.
+    private func haloNode(_ cell: SIMD3<Double>, light: SceneLight, rgb: SIMD3<Double>) -> SCNNode {
+        let size = max(0.04, light.cellRadius * 6.4)
+        let plane = SCNPlane(width: CGFloat(size), height: CGFloat(size))
+        let k = light.level * 0.9
+        plane.materials = [Self.glowMaterial(Self.haloImage, multiply: NSColor(srgbRed: CGFloat(min(1, rgb.x * k + 0.15 * k)),
+                                                                              green: CGFloat(min(1, rgb.y * k + 0.15 * k)),
+                                                                              blue: CGFloat(min(1, rgb.z * k + 0.15 * k)), alpha: 1))]
+        let node = SCNNode(geometry: plane)
+        node.position = Self.vec(cell + light.dir * 0.02)
+        node.constraints = [SCNBillboardConstraint()]
+        node.categoryBitMask = Self.lightsMask
+        node.renderingOrder = 41
+        return node
+    }
+
+    /// Obraz plamy (biały środek do 55% promienia, miękko do zera na brzegu) i poświaty (jasny środek, łagodny spadek).
+    private static let poolImage: CGImage? = radialImage { r in
+        let t = min(1, max(0, (r - 0.55) / 0.45))
+        return 1 - t * t * (3 - 2 * t)
+    }
+    private static let haloImage: CGImage? = radialImage { r in
+        r >= 1 ? 0 : exp(-r * r * 5) * (1 - r * r) + exp(-r * r * 36) * 0.7
+    }
+
+    /// Obraz 128 × 128: jasność (i krycie) w zależności od odległości od środka (0 — środek, 1 — brzeg).
+    private static func radialImage(_ profile: (Double) -> Double) -> CGImage? {
+        let n = 128
+        var pixels = [UInt8](repeating: 0, count: n * n * 4)
+        for y in 0..<n {
+            for x in 0..<n {
+                let dx = (Double(x) + 0.5) / Double(n) * 2 - 1, dy = (Double(y) + 0.5) / Double(n) * 2 - 1
+                let v = UInt8(max(0, min(1, profile((dx * dx + dy * dy).squareRoot()))) * 255)
+                let i = (y * n + x) * 4
+                pixels[i] = v; pixels[i + 1] = v; pixels[i + 2] = v; pixels[i + 3] = v
+            }
+        }
+        let space = CGColorSpaceCreateDeviceRGB()
+        return pixels.withUnsafeMutableBytes { raw -> CGImage? in
+            guard let context = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            return context.makeImage()
+        }
     }
 
     // MARK: Kamera
@@ -1193,7 +1573,17 @@ final class VisualizationSCNView: SCNView {
         guard let camera = cameraNode.camera else { return }
         let c = controller
         let t = c.target
-        if c.mode == .perspective {
+        if c.mode == .walk {
+            // Widok „Gość”: oczy na 1,65 m, kierunek i pochylenie spojrzenia.
+            camera.usesOrthographicProjection = false
+            camera.fieldOfView = CGFloat(Self.walkFov)
+            camera.zNear = 0.05
+            camera.zFar = Self.far
+            let h = c.heading * .pi / 180, p = c.pitch * .pi / 180
+            cameraNode.position = Self.scn(c.walkX, c.walkY, Self.eyeHeight)
+            cameraNode.look(at: Self.scn(c.walkX + cos(h) * cos(p), c.walkY + sin(h) * cos(p), Self.eyeHeight + sin(p)),
+                            up: SCNVector3(x: 0, y: 1, z: 0), localFront: SCNNode.localFront)
+        } else if c.mode == .perspective {
             camera.usesOrthographicProjection = false
             camera.fieldOfView = CGFloat(Self.fov)
             camera.zNear = 0.1
@@ -1232,6 +1622,25 @@ final class VisualizationSCNView: SCNView {
         let ceiling = venueKey?.ceiling ?? SceneRoom.defaultCeiling
         let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
         switch mode {
+        case .walk:
+            // Gość na osi sceny w stronę widowni (ok. 2/3 drogi do ściany, 3–15 m od sceny), twarzą do sceny; bez sceny — z boku sali.
+            if let stage = store.items.first(where: { $0.kind == .stage }) {
+                let a = audience * .pi / 180
+                let dir = SIMD2<Double>(cos(a), sin(a))
+                var exits: [Double] = []
+                if abs(dir.x) > 1e-6 { exits.append(((dir.x > 0 ? x1 : x0) - stage.x) / dir.x) }
+                if abs(dir.y) > 1e-6 { exits.append(((dir.y > 0 ? y1 : y0) - stage.y) / dir.y) }
+                let reach = exits.min() ?? 10
+                let d = min(15, max(3, reach > 0 ? reach * 0.66 : 8))
+                c.walkX = stage.x + dir.x * d
+                c.walkY = stage.y + dir.y * d
+                c.heading = SceneGeometry.normalize(audience + 180)
+            } else {
+                c.walkX = x0 + (x1 - x0) * 0.15
+                c.walkY = cy
+                c.heading = 0
+            }
+            c.pitch = 0
         case .perspective:
             c.target = SIMD3<Double>(cx, cy, 0)
             c.distance = max(x1 - x0, y1 - y0) * 1.05 + 4
@@ -1401,6 +1810,20 @@ final class VisualizationSCNView: SCNView {
             itemDown(event, item: item, hit: hit.point, at: p)
             return
         }
+        if controller.mode == .walk {
+            // Widok „Gość”: dwuklik w podłogę — przejście tam (najwyżej 60 m); przeciągnięcie — rozglądanie się.
+            if !secondary && event.clickCount == 2, let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) {
+                let dx = at.x - controller.walkX, dy = at.y - controller.walkY
+                let k = min(1, 60 / max(1e-6, (dx * dx + dy * dy).squareRoot()))
+                controller.walkX += dx * k
+                controller.walkY += dy * k
+                applyCamera()
+                drag = nil
+                return
+            }
+            drag = .camera(orbit: true, last: p, moved: false, secondary: secondary)
+            return
+        }
         let orbit = controller.mode == .perspective && !secondary && !event.modifierFlags.contains(.shift)
         drag = .camera(orbit: orbit, last: p, moved: false, secondary: secondary)
     }
@@ -1431,7 +1854,7 @@ final class VisualizationSCNView: SCNView {
             return
         }
         let mode = controller.mode
-        let horizontal = mode == .perspective || mode == .top
+        let horizontal = mode == .perspective || mode == .top || mode == .walk
         let a = sideAngle(mode) * .pi / 180
         var others: [(id: String, origin: SIMD3<Double>, lockZ: Bool)] = []
         for other in store.items where other.id != item.id && chosen.contains(other.id) {
@@ -1466,7 +1889,11 @@ final class VisualizationSCNView: SCNView {
         switch current {
         case .camera(let orbit, let last, let moved, let secondary):
             let dx = Double(p.x - last.x), dy = Double(p.y - last.y)
-            if orbit {
+            if controller.mode == .walk {
+                // Rozglądanie się: w prawo — patrzy w prawo, w górę — patrzy w górę.
+                controller.heading = SceneGeometry.normalize(controller.heading - dx * 0.25)
+                controller.pitch = min(80, max(-80, controller.pitch + dy * 0.2))
+            } else if orbit {
                 controller.azimuth -= dx * 0.4
                 controller.elevation = min(89, max(3, controller.elevation - dy * 0.3))
             } else {
@@ -1712,6 +2139,10 @@ final class VisualizationSCNView: SCNView {
 
     private func zoom(_ factor: Double, at p: CGPoint?) {
         let c = controller
+        if c.mode == .walk {
+            walkStep(max(-1, min(1, (1 - factor) * 6)), side: 0)
+            return
+        }
         if c.mode == .perspective {
             c.distance = min(2000, max(1, c.distance * factor))
         } else {
@@ -1732,6 +2163,15 @@ final class VisualizationSCNView: SCNView {
     func scroll(_ event: NSEvent) {
         guard let view else { return }
         let p = view.convert(event.locationInWindow, from: nil)
+        if controller.mode == .walk {
+            // Widok „Gość”: dwa palce — krok w przód / w tył i w bok, kółko myszy — krok w przód / w tył (najwyżej 1 m).
+            if event.hasPreciseScrollingDeltas {
+                walkStep(Double(event.scrollingDeltaY) * 0.01, side: Double(event.scrollingDeltaX) * 0.01)
+            } else {
+                walkStep(max(-1, min(1, Double(event.scrollingDeltaY) * 0.5)), side: 0)
+            }
+            return
+        }
         if event.hasPreciseScrollingDeltas && !event.modifierFlags.contains(.option) {
             pan(dx: Double(event.scrollingDeltaX), dy: -Double(event.scrollingDeltaY))
             applyCamera()
@@ -1746,9 +2186,62 @@ final class VisualizationSCNView: SCNView {
         zoom(1 / max(0.2, 1 + Double(event.magnification)), at: view.convert(event.locationInWindow, from: nil))
     }
 
+    // MARK: Widok „Gość” (u413)
+
+    /// Krok po podłodze: `forward` w kierunku patrzenia, `side` w lewo [m].
+    private func walkStep(_ forward: Double, side: Double) {
+        let c = controller
+        let h = c.heading * .pi / 180
+        c.walkX += cos(h) * forward - sin(h) * side
+        c.walkY += sin(h) * forward + cos(h) * side
+        applyCamera()
+    }
+
+    /// Klawisz chodu wciśnięty: chód klatka po klatce, dopóki któryś jest wciśnięty.
+    private func walkKeyDown(_ event: NSEvent) -> Bool {
+        guard controller.mode == .walk, Self.walkCodes.contains(event.keyCode),
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        walkKeys.insert(event.keyCode)
+        if walkTimer == nil {
+            walkTime = Date()
+            walkTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.walkTick() }
+            }
+        }
+        return true
+    }
+
+    func keyUp(_ event: NSEvent) -> Bool {
+        guard walkKeys.remove(event.keyCode) != nil else { return false }
+        if walkKeys.isEmpty { stopWalking() }
+        return true
+    }
+
+    /// Koniec chodu (puszczone klawisze, utrata fokusu, zamknięcie widoku).
+    func stopWalking() {
+        walkKeys.removeAll()
+        walkTimer?.invalidate()
+        walkTimer = nil
+    }
+
+    private func walkTick() {
+        guard controller.mode == .walk, !walkKeys.isEmpty else { stopWalking(); return }
+        let now = Date()
+        let dt = min(0.1, max(0, now.timeIntervalSince(walkTime)))
+        walkTime = now
+        func has(_ codes: UInt16...) -> Double { codes.contains { walkKeys.contains($0) } ? 1 : 0 }
+        // W (13) / ↑ (126) — przód, S (1) / ↓ (125) — tył, A (0) / D (2) — w bok, ← (123) / → (124) — obrót.
+        let forward = has(13, 126) - has(1, 125)
+        let side = has(0) - has(2)
+        controller.heading = SceneGeometry.normalize(controller.heading + (has(123) - has(124)) * Self.turnSpeed * dt)
+        let speed = NSEvent.modifierFlags.contains(.shift) ? Self.runSpeed : Self.walkSpeed
+        walkStep(forward * speed * dt, side: side * speed * dt)
+    }
+
     // MARK: Klawisze
 
     func key(_ event: NSEvent) -> Bool {
+        if walkKeyDown(event) { return true }
         if event.keyCode == 53 {
             if controller.pick != nil { controller.pick = nil; return true }
             if store.drawKind != nil { store.drawKind = nil; return true }

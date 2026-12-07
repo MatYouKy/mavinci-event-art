@@ -8,7 +8,9 @@ Bryły z kart producentów zamiast prostopadłościanów:
 - winda Work Pro LW 265 D (5 sekcji stalowych, wysokość 1,8–6,5 m, podpory na 1,8 × 1,8 m ze stopami, korba z bębnem,
   gniazdo 35 mm z widłami na kratownicę);
 - urządzenia z wymiarów karty: głowa ruchoma (podstawa z wyświetlaczem, obrotnica, jarzmo, głowica pochylona 45° do przodu —
-  z jedną soczewką albo z 7 soczewkami LED, gdy karta to wash / B-EYE) i reflektor PAR płaski (7 diod, pałąk);
+  z jedną soczewką albo z 7 soczewkami LED, gdy karta to wash / B-EYE) i reflektor PAR płaski (7 diod, pałąk); od u413
+  głowica ustawiana pochyleniem i obrotem (``aim``: głowa ruchoma — pochylenie nad poziom w przód i obrót jarzma, PAR —
+  pochylenie na pałąku);
 - gotowe modele głośników z plików CAD producentów (``data/meyer/ULTRA-X40.glb``, ``data/rcf/ART-932-A.glb`` — te same pliki
   co ``public/models/`` w CRM i zasoby aplikacji na Maca).
 
@@ -150,6 +152,20 @@ class _Piece:
             if r1 > 1e-6:
                 self.flat(ring_b, w)
 
+    def rotate_from(self, start: int, pivot, axis, angle: float) -> None:
+        """Obrót wierzchołków od indeksu ``start`` wokół osi ``axis`` (jednostkowej) przez ``pivot`` o ``angle`` [rad]."""
+        c, s = math.cos(angle), math.sin(angle)
+
+        def turn(v):
+            kv = _dot(axis, v)
+            kxv = _cross(axis, v)
+            return tuple(v[i] * c + kxv[i] * s + axis[i] * kv * (1 - c) for i in range(3))
+
+        for i in range(start, len(self.pos)):
+            p = turn(_sub(self.pos[i], pivot))
+            self.pos[i] = _add(p, pivot)
+            self.nrm[i] = turn(self.nrm[i])
+
     def box(self, x0, x1, y0, y1, z0, z1) -> None:
         c = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
         quads = [((0, 1, 2, 3), (0, 0, -1)), ((4, 5, 6, 7), (0, 0, 1)), ((0, 1, 5, 4), (0, -1, 0)),
@@ -198,6 +214,16 @@ class _Pieces:
         if key not in self.items:
             self.items[key] = (color, _Piece())
         return self.items[key][1]
+
+    def mark(self) -> dict[int, int]:
+        """Stan części (liczba wierzchołków) — ``rotate_since`` obraca to, co dodano później."""
+        return {id(piece): len(piece.pos) for _, piece in self.items.values()}
+
+    def rotate_since(self, mark: dict[int, int], pivot, axis, angle: float) -> None:
+        if abs(angle) < 1e-12:
+            return
+        for _, piece in self.items.values():
+            piece.rotate_from(mark.get(id(piece), 0), pivot, axis, angle)
 
     def done(self, flip: bool = False) -> list[tuple[str, np.ndarray, np.ndarray]]:
         out = []
@@ -332,32 +358,47 @@ def lift_parts(height: float):
 
 # --- oświetlenie --------------------------------------------------------------------------------------------------------------
 
-def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float):
-    """Urządzenie z wymiarów karty — jak ``fixtureMeshes`` w CRM (stojące: podstawa na z = 0; wiszące: obrót o 180° wokół X)."""
+AIM_LIMITS = {"moving_head": {"tilt": (-45.0, 90.0), "pan": (-180.0, 180.0)}, "par": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)}}
+
+
+def default_aim(ftype: str) -> tuple[float, float]:
+    """Pochylenie i obrót domyślne (jak przed u413): głowica 45° w przód, PAR przodem w górę."""
+    return (0.0, 0.0) if ftype == "par" else (45.0, 0.0)
+
+
+def clamp_aim(ftype: str, aim) -> tuple[float, float]:
+    """Pochylenie i obrót w zakresie bryły, zaokrąglone do 0,1° — jak ``clampAim`` w CRM."""
+    limits = AIM_LIMITS["par" if ftype == "par" else "moving_head"]
+    tilt, pan = (aim if aim is not None else default_aim(ftype))
+
+    def fit(v, lo_hi):
+        v = float(v) if math.isfinite(float(v)) else 0.0
+        return round(min(lo_hi[1], max(lo_hi[0], v)) * 10) / 10
+
+    return fit(tilt, limits["tilt"]), fit(pan, limits["pan"])
+
+
+def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None):
+    """Urządzenie z wymiarów karty — jak ``fixtureMeshes`` w CRM (stojące: podstawa na z = 0; wiszące: obrót o 180° wokół X);
+    ``aim`` — (pochylenie, obrót) głowicy [°], brak — domyślne."""
     W, D, Hh = max(0.05, w), max(0.05, d), max(0.05, h)
     kind = "par" if ftype == "par" else "moving_head"
     style = "cells" if kind == "par" else ("cells" if look == "cells" else "lens")
+    tilt, pan = clamp_aim(kind, aim)
     parts = _Pieces()
     if kind == "par":
-        _par(parts, W, D, Hh)
+        _par(parts, W, D, Hh, tilt)
     else:
-        _moving_head(parts, style, W, D, Hh)
+        _moving_head(parts, style, W, D, Hh, tilt, pan)
     return parts.done(flip=mount == "hanging")
 
 
-def _moving_head(parts: _Pieces, look: str, w: float, d: float, h: float) -> None:
-    body = parts.of(FIXTURE["body"])
-    yoke = parts.of(FIXTURE["yoke"])
-    bezel = parts.of(FIXTURE["bezel"])
-    glass = parts.of(FIXTURE["cells"] if look == "cells" else FIXTURE["lens"])
-    display = parts.of(FIXTURE["display"])
+def _moving_head_frame(look: str, w: float, d: float, h: float):
+    """Wymiary głowicy: głowica mieści się między ramionami i pod górą urządzenia przy 45° (najdalej sięga) — przy innym
+    pochyleniu też."""
     hb = 0.3 * h
-    body.prism_z(_chamfered(d / 2, 0.43 * w, 0.12 * min(d, 0.86 * w)), 0.0, hb)
-    display.box(d / 2, d / 2 + 0.002, -0.15 * w, 0.15 * w, 0.35 * hb, 0.75 * hb)
-    yoke.frustum((0.0, 0.0, hb), (0.0, 0.0, hb + 0.025), 0.36 * min(w, d), 0.33 * min(w, d), 20, True)
     arm = 0.11 * w
     half = 0.18 * d
-    yoke.box(-half, half, -w / 2, w / 2, hb + 0.025, hb + 0.055)
     rh = max(0.01, min(w / 2 - arm - 0.006, 0.475 * d))
     lh = (1.2 if look == "cells" else 1.9) * rh
 
@@ -368,10 +409,26 @@ def _moving_head(parts: _Pieces, look: str, w: float, d: float, h: float) -> Non
     k = min(1.0, room / max(1e-6, reach(rh, lh)))
     rh *= k
     lh *= k
-    zt = h - reach(rh, lh)
+    return hb, arm, half, rh, lh, h - reach(rh, lh)
+
+
+def _moving_head(parts: _Pieces, look: str, w: float, d: float, h: float, tilt: float = 45.0, pan: float = 0.0) -> None:
+    body = parts.of(FIXTURE["body"])
+    yoke = parts.of(FIXTURE["yoke"])
+    bezel = parts.of(FIXTURE["bezel"])
+    glass = parts.of(FIXTURE["cells"] if look == "cells" else FIXTURE["lens"])
+    display = parts.of(FIXTURE["display"])
+    hb, arm, half, rh, lh, zt = _moving_head_frame(look, w, d, h)
+    body.prism_z(_chamfered(d / 2, 0.43 * w, 0.12 * min(d, 0.86 * w)), 0.0, hb)
+    display.box(d / 2, d / 2 + 0.002, -0.15 * w, 0.15 * w, 0.35 * hb, 0.75 * hb)
+    # Obrotnica, jarzmo i głowica — obracane razem o ``pan`` wokół pionu (podstawa zostaje).
+    turned = parts.mark()
+    yoke.frustum((0.0, 0.0, hb), (0.0, 0.0, hb + 0.025), 0.36 * min(w, d), 0.33 * min(w, d), 20, True)
+    yoke.box(-half, half, -w / 2, w / 2, hb + 0.025, hb + 0.055)
     for side in (-1, 1):
         yoke.box(-half, half, side * (w / 2 - arm / 2) - arm / 2, side * (w / 2 - arm / 2) + arm / 2, hb + 0.055, zt + 0.3 * rh)
-    a = (SQRT1_2, 0.0, SQRT1_2)
+    t = math.radians(tilt)
+    a = (math.cos(t), 0.0, math.sin(t))
     p = (0.0, 0.0, zt)
     back = _add(p, _scale(a, -lh / 2))
     front = _add(p, _scale(a, lh / 2))
@@ -387,9 +444,10 @@ def _moving_head(parts: _Pieces, look: str, w: float, d: float, h: float) -> Non
             glass.frustum(c, _add(c, _scale(a, 0.004)), 0.24 * rh, 0.22 * rh, 12, True)
     else:
         glass.frustum(rim, _add(rim, _scale(a, 0.004)), 0.72 * rh, 0.68 * rh, 20, True)
+    parts.rotate_since(turned, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), math.radians(pan))
 
 
-def _par(parts: _Pieces, w: float, d: float, h: float) -> None:
+def _par(parts: _Pieces, w: float, d: float, h: float, tilt: float = 0.0) -> None:
     body = parts.of(FIXTURE["body"])
     bezel = parts.of(FIXTURE["bezel"])
     glass = parts.of(FIXTURE["cells"])
@@ -397,6 +455,8 @@ def _par(parts: _Pieces, w: float, d: float, h: float) -> None:
     hb = 0.18 * h
     cx = d / 2
     cy = w / 2 - 0.016
+    # Korpus, przód z diodami u góry — pochylany na pałąku o ``tilt`` w przód (oś pokręteł na 0,55 wysokości).
+    tilted = parts.mark()
     profile = _chamfered(cx, cy, 0.12 * min(d, 2 * cy))
     body.prism_z(profile, hb, h - 0.004)
     bezel.prism_z([(x * 0.96, y * 0.96) for x, y in profile], h - 0.004, h)
@@ -406,6 +466,7 @@ def _par(parts: _Pieces, w: float, d: float, h: float) -> None:
                            for i in range(6)]
     for x, y in leds:
         glass.frustum((x, y, h), (x, y, h + 0.004), r, 0.9 * r, 12, True)
+    parts.rotate_since(tilted, (0.0, 0.0, 0.55 * h), (0.0, 1.0, 0.0), math.radians(tilt))
     for side in (-1, 1):
         y = side * (cy + 0.008)
         steel.box(-0.022, 0.022, y - 0.004, y + 0.004, 0.0, 0.62 * h)
@@ -438,9 +499,9 @@ def lift_mesh(height: float) -> trimesh.Trimesh:
     return to_mesh(lift_parts(height))
 
 
-def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float) -> trimesh.Trimesh:
-    """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu)."""
-    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h))
+def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None) -> trimesh.Trimesh:
+    """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy."""
+    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim))
 
 
 # --- gotowe modele głośników --------------------------------------------------------------------------------------------------

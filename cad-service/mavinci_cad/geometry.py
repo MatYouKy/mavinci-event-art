@@ -683,8 +683,14 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         s = entry.size_m
         ftype = p.get("type", "moving_head")
         look = structures.fixture_look(entry)
+        # Ustawienie głowicy (u413): [pochylenie, obrót] w stopniach, brak — domyślne (głowica 45° w przód, PAR w górę).
+        raw_aim = p.get("aim")
+        if raw_aim is not None and (not isinstance(raw_aim, (list, tuple)) or len(raw_aim) != 2):
+            raise ValueError(f"{item.name}: aim musi być [pochylenie, obrót].")
+        aim = structures.clamp_aim(ftype, [_num(v, "aim") for v in raw_aim] if raw_aim is not None else None)
         key = _model_key(geo, entry, hanging=True) or geo.register(
-            _key("fx", ftype, look, s["w"], s["d"], s["h"]), lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"]))
+            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1]),
+            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")

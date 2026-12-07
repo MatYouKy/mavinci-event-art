@@ -6,7 +6,9 @@
  * - winda Work Pro LW 265 D (5 sekcji stalowych, wysokość 1,8–6,5 m, podpory na 1,8 × 1,8 m ze stopami, korba z bębnem,
  *   gniazdo 35 mm z widłami na kratownicę);
  * - urządzenia z wymiarów karty: głowa ruchoma (podstawa z wyświetlaczem, obrotnica, jarzmo, głowica pochylona 45° do przodu —
- *   z jedną soczewką albo z 7 soczewkami LED, gdy karta to wash / B-EYE) i reflektor PAR płaski (7 diod, pałąk).
+ *   z jedną soczewką albo z 7 soczewkami LED, gdy karta to wash / B-EYE) i reflektor PAR płaski (7 diod, pałąk); od u413 głowica
+ *   ustawiana pochyleniem i obrotem (`aim_tilt`, `aim_pan`), PAR — pochyleniem na pałąku, a `fixtureBeam` podaje soczewki
+ *   i kierunek świecenia do świateł w wizualizacji (`visualizationLights.ts`).
  * Te same reguły: Mac `Visualizations/VisualizationStructures.swift`, wizualizator `cad-service/mavinci_cad/structures.py`.
  * Bez importów w czasie działania. Siatki w układzie elementu: x — w przód, y — w lewo, z — w górę [m]; części według koloru
  * (każda — jedna siatka, wspólna dla wszystkich elementów o tych samych wymiarach, w edytorze rysowana jako instancje).
@@ -62,6 +64,15 @@ const FIXTURE = {
   display: '#35506d',
   steel: '#8d939a',
 } as const;
+
+/** Kolory szkła urządzeń (soczewki, diody) — świecą, gdy w wizualizacji włączone są światła (u413). */
+export const FIXTURE_GLASS: ReadonlySet<string> = new Set([FIXTURE.lens, FIXTURE.cells]);
+
+/** Ustawienie głowicy (u413): pochylenie [°] — głowa ruchoma: nad poziom w przód (stojąca; wisząca — pod), PAR: od pionu w przód; obrót [°]. */
+export interface FixtureAim { tilt: number; pan: number }
+export const AIM_LIMITS = { moving_head: { tilt: [-45, 90], pan: [-180, 180] }, par: { tilt: [-90, 90], pan: [0, 0] } } as const;
+/** Domyślnie jak przed u413: głowica 45° w przód, PAR przodem w górę. */
+export const defaultAim = (type: string): FixtureAim => (type === 'par' ? { tilt: 0, pan: 0 } : { tilt: 45, pan: 0 });
 
 export type FixtureLook = 'lens' | 'cells';
 
@@ -138,6 +149,31 @@ export class Piece {
     }
   }
 
+  /**
+   * Obrót wierzchołków od `start` (indeks w `pos`) wokół osi `axis` (jednostkowej) przez `pivot` o kąt `angle` [rad] —
+   * głowica i jarzmo ustawione po zbudowaniu (u413).
+   */
+  rotateFrom(start: number, pivot: V3, axis: V3, angle: number) {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const turn = (v: V3): V3 => {
+      const k = axis;
+      const kv = dot(k, v);
+      const kxv = cross(k, v);
+      return [v[0] * c + kxv[0] * s + k[0] * kv * (1 - c), v[1] * c + kxv[1] * s + k[1] * kv * (1 - c), v[2] * c + kxv[2] * s + k[2] * kv * (1 - c)];
+    };
+    for (let i = start; i + 2 < this.pos.length; i += 3) {
+      const p = turn([this.pos[i] - pivot[0], this.pos[i + 1] - pivot[1], this.pos[i + 2] - pivot[2]]);
+      this.pos[i] = p[0] + pivot[0];
+      this.pos[i + 1] = p[1] + pivot[1];
+      this.pos[i + 2] = p[2] + pivot[2];
+      const n = turn([this.nrm[i], this.nrm[i + 1], this.nrm[i + 2]]);
+      this.nrm[i] = n[0];
+      this.nrm[i + 1] = n[1];
+      this.nrm[i + 2] = n[2];
+    }
+  }
+
   /** Prostopadłościan osiowy [x0, x1] × [y0, y1] × [z0, z1]. */
   box(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) {
     const c: V3[] = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
@@ -193,6 +229,15 @@ class Pieces {
       this.map.set(id, found);
     }
     return found.piece;
+  }
+  /** Stan części (długości) — `rotateSince` obraca to, co dodano później. */
+  mark(): Map<Piece, number> {
+    return new Map(Array.from(this.map.values()).map(({ piece }) => [piece, piece.pos.length]));
+  }
+  /** Obrót wszystkiego, co dodano do części po `mark` (części nowe — w całości). */
+  rotateSince(mark: Map<Piece, number>, pivot: V3, axis: V3, angle: number) {
+    if (Math.abs(angle) < 1e-9) return;
+    for (const { piece } of this.map.values()) piece.rotateFrom(mark.get(piece) ?? 0, pivot, axis, angle);
   }
   /** Siatki; `flip` — obrót o 180° wokół osi x (urządzenie wiszące: y → −y, z → −z). */
   done(flip = false): MeyerMesh[] {
@@ -368,41 +413,39 @@ export function liftMeshes(height: number): MeyerMesh[] {
 
 /**
  * Urządzenie z wymiarów karty (w — szerokość, d — głębokość, h — wysokość [m]): stojące — podstawa na z = 0, korpus do z = h;
- * wiszące — punkt montażu w z = 0, korpus pod nim (obrót o 180° wokół osi x). Głowa ruchoma świeci 45° w przód (stojąca — w górę,
- * wisząca — w dół), PAR — przodem w górę (wiszący — w dół).
+ * wiszące — punkt montażu w z = 0, korpus pod nim (obrót o 180° wokół osi x). Głowa ruchoma świeci domyślnie 45° w przód
+ * (stojąca — w górę, wisząca — w dół), PAR — przodem w górę (wiszący — w dół); `aim` (u413) — pochylenie i obrót głowicy.
  */
-export function fixtureMeshes(type: string, look: FixtureLook, mount: string, w: number, d: number, h: number): MeyerMesh[] {
+export function fixtureMeshes(type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim): MeyerMesh[] {
   const W = Math.max(0.05, w);
   const D = Math.max(0.05, d);
   const Hh = Math.max(0.05, h);
   const kind = type === 'par' ? 'par' : 'moving_head';
   const style = kind === 'par' ? 'cells' : look;
   const hanging = mount === 'hanging';
-  const id = `fx:${kind}:${style}:${hanging ? 'h' : 's'}:${mm(W)}:${mm(D)}:${mm(Hh)}`;
+  const a = clampAim(kind, aim ?? defaultAim(kind));
+  const id = `fx:${kind}:${style}:${hanging ? 'h' : 's'}:${mm(W)}:${mm(D)}:${mm(Hh)}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}`;
   return cached(id, () => {
     const parts = new Pieces(`prop:${id}`);
-    if (kind === 'par') parMesh(parts, W, D, Hh);
-    else movingHeadMesh(parts, style, W, D, Hh);
+    if (kind === 'par') parMesh(parts, W, D, Hh, a);
+    else movingHeadMesh(parts, style, W, D, Hh, a);
     return parts.done(hanging);
   });
 }
 
-function movingHeadMesh(parts: Pieces, look: FixtureLook, w: number, d: number, h: number) {
-  const body = parts.of(FIXTURE.body);
-  const yoke = parts.of(FIXTURE.yoke);
-  const bezel = parts.of(FIXTURE.bezel);
-  const glass = parts.of(look === 'cells' ? FIXTURE.cells : FIXTURE.lens);
-  const display = parts.of(FIXTURE.display);
+/** Pochylenie i obrót w zakresie dla rodzaju urządzenia (zaokrąglone do 0,1°). */
+export function clampAim(type: string, aim: FixtureAim): FixtureAim {
+  const limits = type === 'par' ? AIM_LIMITS.par : AIM_LIMITS.moving_head;
+  const fit = (v: number, [lo, hi]: readonly [number, number]) => Math.round(Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : 0)) * 10) / 10;
+  return { tilt: fit(aim.tilt, limits.tilt), pan: fit(aim.pan, limits.pan) };
+}
+
+/** Wymiary głowicy głowy ruchomej (wspólne dla siatki i świateł): promień, długość, wysokość osi pochylenia, ramiona. */
+function movingHeadFrame(look: FixtureLook, w: number, d: number, h: number) {
   const hb = 0.3 * h;
-  // Podstawa ze ściętymi narożnikami, z wyświetlaczem z przodu.
-  body.prismZ(chamfered(d / 2, 0.43 * w, 0.12 * Math.min(d, 0.86 * w)), 0, hb);
-  display.box(d / 2, d / 2 + 0.002, -0.15 * w, 0.15 * w, 0.35 * hb, 0.75 * hb);
-  // Obrotnica i jarzmo.
-  yoke.frustum([0, 0, hb], [0, 0, hb + 0.025], 0.36 * Math.min(w, d), 0.33 * Math.min(w, d), 20, true);
   const arm = 0.11 * w;
   const half = 0.18 * d;
-  yoke.box(-half, half, -w / 2, w / 2, hb + 0.025, hb + 0.055);
-  // Głowica: walec wzdłuż kierunku świecenia (45° w przód i w górę), mieści się między ramionami i pod górą urządzenia.
+  // Głowica mieści się między ramionami i pod górą urządzenia przy 45° (najdalej sięga) — przy innym pochyleniu też.
   let rh = Math.max(0.01, Math.min(w / 2 - arm - 0.006, 0.475 * d));
   let lh = (look === 'cells' ? 1.2 : 1.9) * rh;
   const reach = (r: number, l: number) => Math.SQRT1_2 * (l / 2 + r);
@@ -410,46 +453,75 @@ function movingHeadMesh(parts: Pieces, look: FixtureLook, w: number, d: number, 
   const k = Math.min(1, room / Math.max(1e-6, reach(rh, lh)));
   rh *= k;
   lh *= k;
-  const zt = h - reach(rh, lh);
+  return { hb, arm, half, rh, lh, zt: h - reach(rh, lh) };
+}
+
+/** Kierunek głowicy przed obrotem jarzma: pochylenie nad poziom w przód. */
+const headAxis = (tilt: number): V3 => [Math.cos((tilt * Math.PI) / 180), 0, Math.sin((tilt * Math.PI) / 180)];
+
+/** Soczewki głowicy (środki i promień) w układzie głowicy przed obrotem jarzma. */
+function headCells(look: FixtureLook, rim: V3, a: V3, rh: number): { centers: V3[]; radius: number } {
+  const u: V3 = [0, 1, 0];
+  const v = cross(a, u);
+  if (look !== 'cells') return { centers: [rim], radius: 0.72 * rh };
+  const cells: [number, number][] = [[0, 0]];
+  for (let i = 0; i < 6; i++) cells.push([Math.cos((i * Math.PI) / 3) * 0.58 * rh, Math.sin((i * Math.PI) / 3) * 0.58 * rh]);
+  return { centers: cells.map(([cu, cv]) => add(rim, add(scale(u, cu), scale(v, cv)))), radius: 0.24 * rh };
+}
+
+function movingHeadMesh(parts: Pieces, look: FixtureLook, w: number, d: number, h: number, aim: FixtureAim) {
+  const body = parts.of(FIXTURE.body);
+  const yoke = parts.of(FIXTURE.yoke);
+  const bezel = parts.of(FIXTURE.bezel);
+  const glass = parts.of(look === 'cells' ? FIXTURE.cells : FIXTURE.lens);
+  const display = parts.of(FIXTURE.display);
+  const { hb, arm, half, rh, lh, zt } = movingHeadFrame(look, w, d, h);
+  // Podstawa ze ściętymi narożnikami, z wyświetlaczem z przodu.
+  body.prismZ(chamfered(d / 2, 0.43 * w, 0.12 * Math.min(d, 0.86 * w)), 0, hb);
+  display.box(d / 2, d / 2 + 0.002, -0.15 * w, 0.15 * w, 0.35 * hb, 0.75 * hb);
+  // Obrotnica, jarzmo i głowica — obracane razem o `pan` wokół pionu (podstawa zostaje).
+  const turned = parts.mark();
+  yoke.frustum([0, 0, hb], [0, 0, hb + 0.025], 0.36 * Math.min(w, d), 0.33 * Math.min(w, d), 20, true);
+  yoke.box(-half, half, -w / 2, w / 2, hb + 0.025, hb + 0.055);
   for (const side of [-1, 1]) yoke.box(-half, half, side * (w / 2 - arm / 2) - arm / 2, side * (w / 2 - arm / 2) + arm / 2, hb + 0.055, zt + 0.3 * rh);
-  const a: V3 = [Math.SQRT1_2, 0, Math.SQRT1_2];
+  // Głowica: walec wzdłuż kierunku świecenia (pochylenie `tilt` nad poziom w przód).
+  const a = headAxis(aim.tilt);
   const p: V3 = [0, 0, zt];
   const back = add(p, scale(a, -lh / 2));
   const front = add(p, scale(a, lh / 2));
   body.frustum(back, front, 0.82 * rh, rh, 20, true);
   const rim = add(front, scale(a, 0.006));
   bezel.frustum(front, rim, rh, 0.96 * rh, 20, true);
-  const u: V3 = [0, 1, 0];
-  const v = cross(a, u);
-  if (look === 'cells') {
-    const cells: [number, number][] = [[0, 0]];
-    for (let i = 0; i < 6; i++) cells.push([Math.cos((i * Math.PI) / 3) * 0.58 * rh, Math.sin((i * Math.PI) / 3) * 0.58 * rh]);
-    for (const [cu, cv] of cells) {
-      const c = add(rim, add(scale(u, cu), scale(v, cv)));
-      glass.frustum(c, add(c, scale(a, 0.004)), 0.24 * rh, 0.22 * rh, 12, true);
-    }
-  } else {
-    glass.frustum(rim, add(rim, scale(a, 0.004)), 0.72 * rh, 0.68 * rh, 20, true);
-  }
+  const { centers, radius } = headCells(look, rim, a, rh);
+  const cap = look === 'cells' ? 0.22 * rh : 0.68 * rh;
+  for (const c of centers) glass.frustum(c, add(c, scale(a, 0.004)), radius, cap, look === 'cells' ? 12 : 20, true);
+  parts.rotateSince(turned, [0, 0, 0], [0, 0, 1], (aim.pan * Math.PI) / 180);
 }
 
-function parMesh(parts: Pieces, w: number, d: number, h: number) {
-  const body = parts.of(FIXTURE.body);
-  const bezel = parts.of(FIXTURE.bezel);
-  const glass = parts.of(FIXTURE.cells);
-  const steel = parts.of(FIXTURE.steel);
-  const hb = 0.18 * h;
-  // Korpus ze ściętymi narożnikami, przód (diody) u góry.
+/** Wymiary PAR (wspólne dla siatki i świateł). */
+function parFrame(w: number, d: number, h: number) {
   const cx = d / 2;
   const cy = w / 2 - 0.016;
-  const profile = chamfered(cx, cy, 0.12 * Math.min(d, 2 * cy));
-  body.prismZ(profile, hb, h - 0.004);
-  bezel.prismZ(profile.map(([x, y]) => [x * 0.96, y * 0.96]), h - 0.004, h);
   const r = 0.13 * Math.min(d, 2 * cy);
   const ring = 0.3 * Math.min(d, 2 * cy);
   const leds: [number, number][] = [[0, 0]];
   for (let i = 0; i < 6; i++) leds.push([Math.cos((i * Math.PI) / 3 + Math.PI / 6) * ring, Math.sin((i * Math.PI) / 3 + Math.PI / 6) * ring]);
+  return { hb: 0.18 * h, cx, cy, r, ring, leds, pivot: [0, 0, 0.55 * h] as V3 };
+}
+
+function parMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim) {
+  const body = parts.of(FIXTURE.body);
+  const bezel = parts.of(FIXTURE.bezel);
+  const glass = parts.of(FIXTURE.cells);
+  const steel = parts.of(FIXTURE.steel);
+  const { hb, cx, cy, r, leds, pivot } = parFrame(w, d, h);
+  // Korpus ze ściętymi narożnikami, przód (diody) u góry — pochylany na pałąku o `tilt` w przód (oś pokręteł).
+  const tilted = parts.mark();
+  const profile = chamfered(cx, cy, 0.12 * Math.min(d, 2 * cy));
+  body.prismZ(profile, hb, h - 0.004);
+  bezel.prismZ(profile.map(([x, y]) => [x * 0.96, y * 0.96]), h - 0.004, h);
   for (const [x, y] of leds) glass.frustum([x, y, h], [x, y, h + 0.004], r, 0.9 * r, 12, true);
+  parts.rotateSince(tilted, pivot, [0, 1, 0], (aim.tilt * Math.PI) / 180);
   // Pałąk: płaskowniki po bokach, poprzeczka pod korpusem (stopka), pokrętła.
   for (const side of [-1, 1]) {
     const y = side * (cy + 0.008);
@@ -457,4 +529,59 @@ function parMesh(parts: Pieces, w: number, d: number, h: number) {
     steel.frustum([0, side * (cy + 0.012), 0.55 * h], [0, side * (cy + 0.026), 0.55 * h], 0.012, 0.012, 10, true);
   }
   steel.box(-0.04, 0.04, -cy - 0.012, cy + 0.012, 0, 0.008);
+}
+
+/** Obrót punktu wokół osi przez `pivot` (jak `Piece.rotateFrom`). */
+function rotatePoint(p: V3, pivot: V3, axis: V3, angle: number): V3 {
+  const piece = new Piece();
+  piece.pos.push(...p);
+  piece.nrm.push(0, 0, 0);
+  piece.rotateFrom(0, pivot, axis, angle);
+  return [piece.pos[0], piece.pos[1], piece.pos[2]];
+}
+
+/**
+ * Światło urządzenia (u413) w układzie elementu (jak siatka: x — w przód, y — w lewo, z — w górę; wiszące — po obrocie o 180°
+ * wokół osi x): środek przedniej soczewki, kierunek świecenia, promień przodu (początek snopa), środki soczewek (poświata)
+ * i ich promień.
+ */
+export function fixtureBeam(type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim) {
+  const W = Math.max(0.05, w);
+  const D = Math.max(0.05, d);
+  const Hh = Math.max(0.05, h);
+  const kind = type === 'par' ? 'par' : 'moving_head';
+  const a = clampAim(kind, aim ?? defaultAim(kind));
+  let origin: V3;
+  let dir: V3;
+  let cells: V3[];
+  let radius: number;
+  let aperture: number;
+  if (kind === 'par') {
+    const { r, ring, leds, pivot } = parFrame(W, D, Hh);
+    const t = (a.tilt * Math.PI) / 180;
+    origin = rotatePoint([0, 0, Hh + 0.004], pivot, [0, 1, 0], t);
+    dir = [Math.sin(t), 0, Math.cos(t)];
+    cells = leds.map(([x, y]) => rotatePoint([x, y, Hh + 0.004], pivot, [0, 1, 0], t));
+    radius = r;
+    aperture = ring + r;
+  } else {
+    const style = look;
+    const { rh, lh, zt } = movingHeadFrame(style, W, D, Hh);
+    const axis = headAxis(a.tilt);
+    const rim = add(add([0, 0, zt], scale(axis, lh / 2)), scale(axis, 0.01));
+    const head = headCells(style, rim, axis, rh);
+    const pan = (a.pan * Math.PI) / 180;
+    origin = rotatePoint(rim, [0, 0, 0], [0, 0, 1], pan);
+    dir = rotatePoint(axis, [0, 0, 0], [0, 0, 1], pan);
+    cells = head.centers.map((c) => rotatePoint(add(c, scale(axis, 0.004)), [0, 0, 0], [0, 0, 1], pan));
+    radius = head.radius;
+    aperture = style === 'cells' ? 0.82 * rh : 0.72 * rh;
+  }
+  if (mount === 'hanging') {
+    const flip = (v: V3): V3 => [v[0], -v[1], -v[2]];
+    origin = flip(origin);
+    dir = flip(dir);
+    cells = cells.map(flip);
+  }
+  return { origin, dir: unit(dir), cells, radius, aperture };
 }

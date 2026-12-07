@@ -3240,3 +3240,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `Locations/LocationPlansSection.swift` (te same trzy części), nowe `RoomLayoutGeometry.swift`, `PlanEditorCanvas.swift` (płótno AppKit: mysz, kółko, szczypanie, klawiatura), `PlanDrawingSheet.swift`, `RoomLayoutSheet.swift`; `LocationDetailView.swift` (panel „Rzuty i układ sal”), `VisualizationModels.swift` (`Plan.kind`, `label`) i `VisualizationCreateSheet.swift`.
 - **Wizualizator** — nowy `room_layout.py` (`compose_layout`, polecenie `uklad`, `POST /v1/uklad`), `server.py`, `cli.py`, testy `test_room_layout.py` i w `test_jobs.py`, README.
 - **Migracja** — `20261212250000_location_room_plans.sql` (`location_plans.kind`, `room_id`, `drawing`, `base_dxf_path`; jeden rzut na salę). **Telefon** — bez zmian.
+
+## Światła w wizualizacji i widok „Gość” (u413)
+
+- **CRM** — nowe `src/lib/CRM/visualizations/visualizationLights.ts` (ustawienia świateł sceny, światło urządzenia, światła w sali, kolory) i `VisualizationLightFields.tsx` (panel „Światło” urządzenia i zaznaczenia); `visualizationStructures.ts` (pochylenie i obrót głowicy, `fixtureBeam`), `visualizationSolids.ts`, `visualizationScene.ts` (`scene.lighting`, sprawdzenie parametrów światła, `params.aim` dla wizualizatora), `sceneGl.ts` (tryb świateł: światła w shaderach, ściany, snopy, poświaty), `VisualizationCanvas.tsx` („Światła”, suwaki „Sala” i „Dym”, widok „Gość”), `VisualizationEditor.tsx`, `SharedSceneViewer.tsx` (link dla klienta).
+- **Mac** — nowe `VisualizationLights.swift` i `VisualizationLightFields.swift`; `VisualizationStructures.swift` (głowica, `fixtureBeam`), `VisualizationModels.swift` (`VisualizationSceneDoc.lighting`, głowica w bryle), `VisualizationsStore.swift` (`lighting`, `setLighting`, `setFixtureLight`), `VisualizationCanvasView.swift` (tryb świateł w SceneKit, widok „Gość”), `VisualizationEditorView.swift`.
+- **Wizualizator** — `structures.py` (`aim` — pochylenie i obrót głowicy, `clamp_aim`), `geometry.py` (`params.aim`), test `test_fixture_aim`, README.
+- **Migracja** — brak. **Telefon** — bez zmian.
