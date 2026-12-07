@@ -108,9 +108,7 @@ struct VisualizationComposerSheet: View {
                     }
                     ForEach(feathers) { feather in
                         HStack {
-                            Circle().fill(Color(nsColor: NSColor(hex: feather.color ?? "#f6f3ec") ?? .white))
-                                .overlay(Circle().stroke(Color.secondary.opacity(0.5)))
-                                .frame(width: 10, height: 10)
+                            FeatherMark(color: feather.color ?? "#f6f3ec")
                             Text(feather.name).lineLimit(1)
                             Spacer()
                             TextField("", value: Binding(get: { featherCount(feather.equipmentId) }, set: { setFeatherCount(feather, $0) }), format: .number)
@@ -421,7 +419,7 @@ struct VisualizationDecorLibraryView: View {
                                        description: Text(decor.canCreate ? "Ułóż pierwszą — „Nowa kompozycja”." : ""))
                     .frame(maxWidth: .infinity, minHeight: 180)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 14)], alignment: .leading, spacing: 14) {
                     ForEach(decor.compositions) { composition in card(composition, decor) }
                 }
             }
@@ -429,16 +427,19 @@ struct VisualizationDecorLibraryView: View {
         }
     }
 
+    /// Kafelek kompozycji: szkic 3D (kliknięcie — konfigurator), nazwa, oko (opis i sprzęt w dymku), zmiana i usunięcie.
     private func card(_ composition: DecorComposition, _ decor: VisualizationDecorData) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(composition.name, systemImage: "wand.and.stars").font(.title3.weight(.light)).lineLimit(1)
-            Text(composition.summary).font(.caption).foregroundStyle(.secondary)
-            ForEach(SceneDecor.bomLines(composition.config)) { line in
-                Text("\(line.count) × \(line.name)" + (owned(decor, line.id).map { " (w magazynie \($0))" } ?? "")).font(.caption)
-            }
-            HStack {
-                Text(composition.author ?? "").font(.caption).foregroundStyle(.secondary)
-                Spacer()
+        VStack(alignment: .leading, spacing: 0) {
+            DecorSnapshotView(config: composition.config)
+                .aspectRatio(4 / 3, contentMode: .fit)
+                .contentShape(Rectangle())
+                .onTapGesture { if composition.canEdit { editing = LibraryEdit(composition: composition) } }
+            HStack(spacing: 6) {
+                Text(composition.name).lineLimit(1).help(composition.name)
+                Spacer(minLength: 4)
+                Image(systemName: "eye")
+                    .foregroundStyle(.secondary)
+                    .hoverPopover(composition.name) { details(composition, decor) }
                 if composition.canEdit {
                     Button { editing = LibraryEdit(composition: composition) } label: { Image(systemName: "pencil") }
                         .infoPopover("Zmień", "Konfigurator kompozycji. Wizualizacje, w których ją postawiono, mają własną kopię.")
@@ -447,10 +448,25 @@ struct VisualizationDecorLibraryView: View {
                 }
             }
             .buttonStyle(.borderless)
+            .padding(8)
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08)))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// Dymek pod okiem: opis, sprzęt z magazynu (ze stanem) i autor.
+    private func details(_ composition: DecorComposition, _ decor: VisualizationDecorData) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(composition.name, systemImage: "wand.and.stars").font(.callout.weight(.semibold))
+            Text(composition.summary).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(SceneDecor.bomLines(composition.config)) { line in
+                Text("\(line.count) × \(line.name)" + (owned(decor, line.id).map { " (w magazynie \($0))" } ?? "")).font(.caption)
+            }
+            if let author = composition.author, !author.isEmpty {
+                Text(author).font(.caption2).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func shapesSection(_ decor: VisualizationDecorData) -> some View {
@@ -475,9 +491,7 @@ struct VisualizationDecorLibraryView: View {
                     GridRow {
                         HStack(spacing: 6) {
                             if shape.template == .feather {
-                                Circle().fill(Color(nsColor: NSColor(hex: shape.color ?? "#f6f3ec") ?? .white))
-                                    .overlay(Circle().stroke(Color.secondary.opacity(0.5)))
-                                    .frame(width: 10, height: 10)
+                                FeatherMark(color: shape.color ?? "#f6f3ec")
                             }
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(shape.name)
@@ -591,4 +605,143 @@ struct DecorShapeSheet: View {
 private extension Color {
     /// Zapis `#rrggbb` (sRGB) — jak `NSColor.hexString`.
     var hexString: String { NSColor(self).hexString }
+}
+
+// MARK: Szkice, pióro, dymek po najechaniu (u395)
+
+/// Szkic 3D kompozycji na stole (siatka „Kompozycje”) — `DecorSnapshot`, liczony raz na kompozycję.
+struct DecorSnapshotView: View {
+    let config: DecorConfig
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            Color(nsColor: NSColor(srgbRed: 0.957, green: 0.953, blue: 0.933, alpha: 1))
+            if let image {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .clipped()
+        .task(id: SceneDecor.canonical(config)) {
+            // Kolejne szkice po kolei w kolejnych krokach pętli — siatka nie zamraża okna.
+            await Task.yield()
+            image = DecorSnapshot.image(config)
+        }
+    }
+}
+
+/// Szkice kompozycji: jeden niewidoczny renderer SceneKit (ta sama scena co podgląd w konfiguratorze), pamięć wg ustawień.
+@MainActor enum DecorSnapshot {
+    private static let size = CGSize(width: 480, height: 360)
+    private static var cache: [String: NSImage] = [:]
+    private static var stage: (renderer: SCNRenderer, scene: DecorPreviewView.Coordinator)?
+
+    static func image(_ config: DecorConfig) -> NSImage? {
+        let key = SceneDecor.canonical(config)
+        if let cached = cache[key] { return cached }
+        if stage == nil {
+            let scene = DecorPreviewView.Coordinator()
+            scene.scene.background.contents = NSColor(srgbRed: 0.957, green: 0.953, blue: 0.933, alpha: 1)
+            let renderer = SCNRenderer(device: nil, options: nil)
+            renderer.scene = scene.scene
+            renderer.pointOfView = scene.camera
+            renderer.autoenablesDefaultLighting = true
+            stage = (renderer: renderer, scene: scene)
+        }
+        guard let stage else { return nil }
+        stage.scene.show(config)
+        // Kadr na kompozycję: odległość od wysokości i średnicy, środek w ok. połowie wysokości nad blatem.
+        let info = SceneDecor.info(config)
+        let size = max(info.height, info.radius * 2, 0.4)
+        let distance = size * 1.9 + 0.5
+        let target = SceneGeometry.tableHeight + info.height * 0.55
+        let azimuth = 35.0 * .pi / 180, elevation = 14.0 * .pi / 180
+        stage.scene.camera.position = SCNVector3(x: CGFloat(distance * cos(elevation) * cos(azimuth)),
+                                                 y: CGFloat(target + distance * sin(elevation)),
+                                                 z: CGFloat(-distance * cos(elevation) * sin(azimuth)))
+        stage.scene.camera.look(at: SCNVector3(x: 0, y: CGFloat(target), z: 0))
+        let image = stage.renderer.snapshot(atTime: 0, with: Self.size, antialiasingMode: .multisampling4X)
+        cache[key] = image
+        return image
+    }
+}
+
+/// Pióro w kolorze piór (konfigurator, „Sprzęt do kompozycji”) — zamiast kropki: chorągiewka z jasnym obrysem i stosina.
+struct FeatherMark: View {
+    let color: String
+
+    var body: some View {
+        ZStack {
+            FeatherVane().fill(Color(nsColor: NSColor(hex: color) ?? .white))
+            FeatherVane().stroke(Color.secondary.opacity(0.8), lineWidth: 0.7)
+            FeatherShaft().stroke(Color.secondary, lineWidth: 0.9)
+        }
+        .frame(width: 11, height: 17)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct FeatherVane: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: rect.minX + rect.width * x, y: rect.minY + rect.height * y) }
+        var path = Path()
+        path.move(to: point(0.42, 0.8))
+        path.addCurve(to: point(0.72, 0.02), control1: point(1.0, 0.62), control2: point(1.0, 0.16))
+        path.addCurve(to: point(0.42, 0.8), control1: point(0.12, 0.14), control2: point(-0.02, 0.58))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct FeatherShaft: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: rect.minX + rect.width * x, y: rect.minY + rect.height * y) }
+        var path = Path()
+        path.move(to: point(0.3, 1.0))
+        path.addQuadCurve(to: point(0.72, 0.04), control: point(0.48, 0.42))
+        return path
+    }
+}
+
+/// Dymek po najechaniu (z krótką zwłoką, jak `infoPopover`) z dowolną treścią — oko w siatce „Kompozycje”.
+@MainActor private struct HoverPopoverModifier<Panel: View>: ViewModifier {
+    let label: String
+    let panel: () -> Panel
+    @State private var shown = false
+    @State private var over = false
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onHover { inside in
+                over = inside
+                refresh(delay: inside ? 300 : 0)
+            }
+            .onTapGesture {
+                over.toggle()
+                shown = over
+            }
+            .accessibilityLabel("Szczegóły: \(label)")
+            .popover(isPresented: $shown, arrowEdge: .bottom) {
+                panel()
+                    .padding(10)
+                    .frame(width: 280, alignment: .leading)
+            }
+    }
+
+    private func refresh(delay milliseconds: Int) {
+        Task { @MainActor in
+            if milliseconds > 0 { try? await Task.sleep(for: .milliseconds(milliseconds)) }
+            if over != shown { shown = over }
+        }
+    }
+}
+
+extension View {
+    /// Dymek z treścią `panel` po najechaniu (albo kliknięciu); `label` — opis dla VoiceOver.
+    func hoverPopover<Panel: View>(_ label: String, @ViewBuilder _ panel: @escaping () -> Panel) -> some View {
+        modifier(HoverPopoverModifier(label: label, panel: panel))
+    }
 }

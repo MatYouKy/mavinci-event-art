@@ -151,6 +151,10 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Scena zapisana na serwerze (punkt odniesienia „niezapisanych zmian”); `nil` — nic nie jest otwarte.
     @Published private(set) var savedDoc: VisualizationSceneDoc?
     @Published private(set) var saving = false
+    /// Widoki zawsze aktualne (u395): wizualizacja przeliczana w tle (`nil` — nic), kolejna w kolejce, zaplanowany start.
+    @Published private(set) var refreshingID: String?
+    private var refreshQueued: String?
+    private var refreshTask: Task<Void, Never>?
     /// Pytanie „Zapisać zmiany?” przed wyjściem z wizualizacji.
     @Published var leave: VisualizationLeave?
     /// Zapis odrzucony — ktoś w międzyczasie zapisał tę wizualizację (pytanie: moja wersja albo zapisana).
@@ -234,6 +238,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     func reset() {
+        refreshTask?.cancel(); refreshTask = nil; refreshQueued = nil; refreshingID = nil
         scope = .mine; locationFilter = ""; ownersEnabled = false; me = nil
         list = []; payload = nil; items = []; room = nil; shapes = []; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
@@ -305,6 +310,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     private func openNow(_ id: String?) async {
+        refreshTask?.cancel()
+        refreshTask = nil
         openedID = id
         selection = []
         groupNames = [:]
@@ -321,6 +328,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         guard let id else { await load(); return }
         await loadDetail(id, keepItems: false)
         editorMode = items.isEmpty ? .room : .arrange
+        // Widoki starsze niż zapisana scena (zapis gdzie indziej, dawne przeliczenie) — przeliczenie w tle.
+        if openedID == id, payload?.visualization.upToDate == false { scheduleRefresh() }
         drawKind = nil
         if fullCatalog.isEmpty { await loadCatalog() }
         await loadBlocks()
@@ -1235,6 +1244,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             revision = Int(reply["revision"]?.number ?? Double(revision))
             savedDoc = snapshot
             workspace.succeed("Wizualizacja zapisana")
+            if !snapshot.items.isEmpty { scheduleRefresh() }
             return true
         } catch let failure as NativeFailure where failure.status == 409 {
             conflictOpen = true
@@ -1418,31 +1428,22 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     // MARK: Przeliczenie, magazyn, link
 
-    /// Przeliczenie trwa do kilku minut — własne żądanie z długim czasem oczekiwania (sesja NativeAPI kończy po 3 minutach).
+    /// „Przelicz”: od razu, z nakładką postępu. Gdy widoki przeliczają się już w tle — kolejne przeliczenie po nich.
     func build() async {
-        guard let workspace, let id = openedID, let api else { return }
+        guard let workspace, let id = openedID else { return }
         // Przeliczenie liczy scenę zapisaną na serwerze — niezapisane zmiany najpierw do zapisu.
         if hasChanges, !(await save()) { return }
+        refreshTask?.cancel()
+        refreshTask = nil
+        if refreshingID != nil {
+            refreshQueued = id
+            workspace.snack = Snack(kind: .info, text: "Widoki przeliczają się już w tle — odświeżą się same.")
+            return
+        }
+        refreshingID = id
         do {
-            let reply: [String: JSONValue] = try await workspace.withPending("Przeliczanie wizualizacji — widoki, Capture, MAPP 3D…") {
-                guard let url = URL(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/native/v1/visualizations") else {
-                    throw AppError.configuration
-                }
-                var request = URLRequest(url: url)
-                request.httpMethod = "POST"
-                request.timeoutInterval = 900
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
-                request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
-                request.httpBody = try JSONEncoder().encode(["op": "build", "id": id])
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
-                if http.statusCode == 401 { throw AppError.unauthorized }
-                let object = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
-                guard (200..<300).contains(http.statusCode) else {
-                    throw NativeFailure(status: http.statusCode, message: object["error"]?.text.nonEmpty ?? "Nie udało się przeliczyć wizualizacji.", fieldErrors: [:])
-                }
-                return object
+            let reply = try await workspace.withPending("Przeliczanie wizualizacji — widoki, Capture, MAPP 3D…") {
+                try await self.requestBuild(id)
             }
             await loadDetail(id, keepItems: true)
             let problems = reply["problems"]?.array.map(\.text) ?? []
@@ -1451,6 +1452,69 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         } catch {
             workspace.error = failureText(error, "Nie udało się przeliczyć wizualizacji.")
         }
+        await finishRefresh()
+    }
+
+    // MARK: Widoki zawsze aktualne (u395)
+
+    /// Przeliczana w tle jest otwarta wizualizacja (nagłówek „Pliki i widoki”: „odświeżam w tle”).
+    var refreshing: Bool { refreshingID != nil && refreshingID == openedID }
+
+    /// Przeliczenie w tle 1,5 s po zapisie i przy otwarciu nieaktualnej wizualizacji (tylko z prawem zmiany) — widoki, rzut,
+    /// pliki Capture i MAPP 3D i link dla klienta zawsze ze sceny zapisanej. Jedno naraz; zapis w trakcie — jeszcze raz po nim.
+    func scheduleRefresh() {
+        guard canEdit, !items.isEmpty, let id = openedID else { return }
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            await self?.refreshViews(id)
+        }
+    }
+
+    private func refreshViews(_ id: String) async {
+        guard refreshingID == nil else {
+            refreshQueued = id
+            return
+        }
+        refreshingID = id
+        do {
+            _ = try await requestBuild(id)
+            if openedID == id { await loadDetail(id, keepItems: true) }
+        } catch {
+            if openedID == id { workspace?.snack = Snack(kind: .info, text: "Nie udało się odświeżyć widoków — użyj „Przelicz”.") }
+        }
+        await finishRefresh()
+    }
+
+    /// Koniec przeliczenia: następne z kolejki — tylko dla wizualizacji, która jest nadal otwarta.
+    private func finishRefresh() async {
+        refreshingID = nil
+        guard let next = refreshQueued else { return }
+        refreshQueued = nil
+        if next == openedID { await refreshViews(next) }
+    }
+
+    /// Przeliczenie trwa do kilku minut — własne żądanie z długim czasem oczekiwania (sesja NativeAPI kończy po 3 minutach).
+    private func requestBuild(_ id: String) async throws -> [String: JSONValue] {
+        guard let api, let url = URL(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/native/v1/visualizations") else {
+            throw AppError.configuration
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 900
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
+        request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(["op": "build", "id": id])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
+        if http.statusCode == 401 { throw AppError.unauthorized }
+        let object = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+        guard (200..<300).contains(http.statusCode) else {
+            throw NativeFailure(status: http.statusCode, message: object["error"]?.text.nonEmpty ?? "Nie udało się przeliczyć wizualizacji.", fieldErrors: [:])
+        }
+        return object
     }
 
     func send(eventID: String?) async {

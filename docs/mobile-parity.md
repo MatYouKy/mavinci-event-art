@@ -3117,3 +3117,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
   `MavinciWatch-Info.plist` (mikrofon, adres `mavinciwatch`), `MavinciWatchWidgets.swift` („Mavinci — mów” i „Mavinci”).
 - **Telefon, CRM, Mac** — bez zmian (na telefonie „Głosem” — dyktowanie klawiatury; zegarek wymaga nowej wersji aplikacji
   na iPhone'a — EAS Build, OTA jej nie doda).
+
+### Wizualizacje: widoki zawsze aktualne, szkice kompozycji (u395)
+
+- **CRM** — `VisualizationEditor.tsx` (przeliczenie w tle po zapisie i przy otwarciu, stan panelu „Pliki i widoki”), `DecorComposer.tsx` (pióro w kolorze i nazwa przy liczbie piór, `DecorThumbnail` — szkic 3D), `DecorLibrary.tsx` (siatka szkiców, oko z dymkiem).
+- **Mac** — to samo: `VisualizationsStore.swift` (`scheduleRefresh`, `refreshingID`, `requestBuild`), `VisualizationEditorView.swift` (stan panelu), `VisualizationDecorViews.swift` (`DecorSnapshot`, `DecorSnapshotView`, `FeatherMark`, `hoverPopover`, siatka).
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.
+

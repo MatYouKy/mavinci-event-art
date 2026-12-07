@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Feather, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Eye, Feather, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
+import Popover from '@/components/UI/Tooltip';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
@@ -11,7 +12,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationDecor';
 import type { SceneCatalogItem } from '@/lib/CRM/visualizations/visualizationScene';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
-import DecorComposer, { type DecorComposerResult } from './DecorComposer';
+import DecorComposer, { DecorThumbnail, type DecorComposerResult } from './DecorComposer';
 import VisualizationHint from './VisualizationHint';
 import { errorText, visualizationGet, visualizationPost } from './visualizationsApi';
 
@@ -19,7 +20,8 @@ import { errorText, visualizationGet, visualizationPost } from './visualizations
  * Wizualizacje → „Kompozycje” (CRM; Mac — `VisualizationDecorViews.swift`): biblioteka kompozycji dekoracji stołów
  * (wazon albo świecznik i pióra — konfigurator `DecorComposer`), które w edytorze wizualizacji stawia się na stołach,
  * i „Sprzęt do kompozycji” — kształty sprzętu z magazynu (szablon bryły, wysokość / długość pióra, największa średnica,
- * kolor piór; zmienia administrator albo „Magazyn — zarządzanie”). Migracja 20261212230000.
+ * kolor piór; zmienia administrator albo „Magazyn — zarządzanie”). Migracja 20261212230000. Kompozycje — siatka szkiców 3D
+ * (`DecorThumbnail`), opis i sprzęt z magazynu w dymku pod ikoną oka (u395).
  */
 
 export interface DecorData {
@@ -131,26 +133,34 @@ export default function DecorLibrary() {
             <p>{data.canCreate ? 'Ułóż pierwszą — „Nowa kompozycja”.' : ''}</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
             {data.compositions.map((c) => (
-              <div key={c.id} className={`${cardClass} flex flex-col gap-2 p-4`}>
-                <p className="flex items-center gap-2 text-lg font-light text-[#e5e4e2]"><Sparkles className="h-4 w-4 shrink-0 text-[#d3bb73]" />{c.name}</p>
-                <p className="text-xs text-[#e5e4e2]/60">{c.summary}</p>
-                <ul className="space-y-0.5 text-xs text-[#e5e4e2]/80">
-                  {decorBom(c.config).map((line) => {
-                    const have = owned.get(line.equipmentId);
-                    return (
-                      <li key={line.equipmentId}>
-                        {line.count} × {line.name}
-                        <span className="text-[#e5e4e2]/50">{typeof have === 'number' ? ` (w magazynie ${have})` : ''}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-                <div className="mt-auto flex items-center gap-2 pt-2 text-xs">
-                  <span className="text-[#e5e4e2]/40">{c.author ?? ''}</span>
+              <div key={c.id} className={`${cardClass} flex flex-col overflow-hidden`}>
+                <button type="button" disabled={!c.canEdit} onClick={() => setComposer({ composition: c })} aria-label={`Zmień: ${c.name}`}
+                  className="block aspect-[4/3] w-full disabled:cursor-default">
+                  <DecorThumbnail config={c.config} alt={c.name} className="h-full w-full" />
+                </button>
+                <div className="flex items-center gap-1 p-2">
+                  <span className="min-w-0 flex-1 truncate text-sm text-[#e5e4e2]" title={c.name}>{c.name}</span>
+                  <Popover openOn="auto" placement="top" offset={8} maxWidth={320} ariaLabel={`Szczegóły: ${c.name}`}
+                    trigger={<span className="flex h-8 w-8 items-center justify-center rounded-md text-[#e5e4e2]/70 hover:bg-[#d3bb73]/10 hover:text-[#d3bb73]"><Eye className="h-4 w-4" /></span>}>
+                    <p className="flex items-center gap-1.5 font-medium text-[#e5e4e2]"><Sparkles className="h-3.5 w-3.5 text-[#d3bb73]" />{c.name}</p>
+                    <p className="mt-0.5 text-xs text-[#e5e4e2]/70">{c.summary}</p>
+                    <ul className="mt-1.5 space-y-0.5 text-xs text-[#e5e4e2]/90">
+                      {decorBom(c.config).map((line) => {
+                        const have = owned.get(line.equipmentId);
+                        return (
+                          <li key={line.equipmentId}>
+                            {line.count} × {line.name}
+                            <span className="text-[#e5e4e2]/50">{typeof have === 'number' ? ` (w magazynie ${have})` : ''}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {c.author && <p className="mt-1.5 text-[11px] text-[#e5e4e2]/50">{c.author}</p>}
+                  </Popover>
                   {c.canEdit && (
-                    <span className="ml-auto flex gap-1">
+                    <span className="flex gap-1">
                       <VisualizationHint title="Zmień" text="Konfigurator kompozycji. Wizualizacje, w których ją postawiono, mają własną kopię.">
                         <button type="button" aria-label="Zmień" className={secondaryButton} onClick={() => setComposer({ composition: c })}><Pencil className="h-4 w-4" /></button>
                       </VisualizationHint>

@@ -306,6 +306,12 @@ Barwy, logo, font nagłówków i kontakt pochodzą z księgi znaku firmy z ofert
 - **Serwer** — `op=list` z `ownerId`, `owner`, `isPublic`, `mine`, `locationId` (filtr `locationId`) i `owners` / `me` / `canManage`; `op=owners`; POST `assign` (`id`, `ownerId`), `update` z `isPublic`, `duplicate` z `name`, `offerId` i `keepLinks`. Przed migracją lista działa jak dawniej (bez zakresu).
 - **Migracja `20261212240000_visualization_owner_public.sql`** (sprawdzona lokalnie w PostgreSQL 16 z RLS: widoczność prywatnych i publicznych, oferta i event współpracownika, przekazanie, przypisanie przez zarządzanie, nieaktywny pracownik, pliki) — kolumny, polityki RLS, funkcje przypisania, dostęp do plików wizualizacji jak do wiersza (funkcja z prawami wywołującego). Poprawka przy okazji: usunięcie wizualizacji kasuje teraz najpierw pliki (dawniej zostawały w magazynie, bo dostęp do plików szedł za usuniętym już wierszem).
 
+## Widoki zawsze aktualne, szkice kompozycji (u395)
+
+- **Pliki i widoki odświeżają się same** — 1,5 s po każdym zapisie sceny (i przy otwarciu wizualizacji, której widoki są starsze niż zapisana scena) edytor przelicza wizualizację w tle: widoki, rzut, pliki Capture i MAPP 3D, model 3D i link dla klienta. Jedno przeliczenie naraz; zapis w trakcie — jeszcze jedno po nim. Nagłówek panelu: „odświeżam w tle”, „aktualne”, „odświeżę po zapisie” (niezapisane zmiany), „nieaktualne” (bez prawa zmiany — przelicza przypisany pracownik). Stare widoki są w tym czasie przygaszone. „Przelicz” zostaje (od razu, z paskiem postępu); w trakcie przeliczenia w tle — kolejne po nim. Tylko z prawem zmiany wizualizacji (przypisany pracownik albo zarządzanie). CRM: `VisualizationEditor.tsx` (`refreshViews`, `scheduleRefresh`), Mac: `VisualizationsStore.swift` (`scheduleRefresh`, `refreshingID`, `requestBuild`).
+- **Kompozycje — siatka szkiców** — zakładka „Kompozycje”: kafelki ze szkicem 3D kompozycji na stole (CRM: jeden ukryty renderer WebGL `DecorThumbnail`, Mac: `SCNRenderer` `DecorSnapshot`; szkic liczony raz na ustawienia), nazwa, oko — opis, sprzęt z magazynu i autor w dymku po najechaniu, zmiana i usunięcie. Kliknięcie szkicu — konfigurator.
+- **Pióra w konfiguratorze** — przy każdym polu liczby: pióro w kolorze piór (zamiast kropki) i nazwa sprzętu, w CRM też stan magazynu („z 136”); na Macu pióro także w „Sprzęt do kompozycji”.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

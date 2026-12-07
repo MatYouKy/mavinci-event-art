@@ -572,9 +572,7 @@ struct VisualizationEditorView: View {
         LocationPanel(title: "Pliki i widoki", symbol: "cube.transparent") {
             VStack(alignment: .leading, spacing: 8) {
                 if let build = detail?.build {
-                    Label(detail?.upToDate == true ? "aktualne" : "przelicz ponownie — scena się zmieniła",
-                          systemImage: detail?.upToDate == true ? "checkmark.circle" : "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(detail?.upToDate == true ? Color.green : Color.orange)
+                    viewsState
                     let files = build.files ?? [:]
                     ForEach(VisualizationFiles.images, id: \.self) { key in
                         if let file = files[key], let address = file.url, let url = URL(string: address) {
@@ -582,6 +580,7 @@ struct VisualizationEditorView: View {
                                 if let image = phase.image { image.resizable().scaledToFit() } else { ProgressView().controlSize(.small).frame(height: 120) }
                             }
                             .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .opacity(store.refreshing || detail?.upToDate != true ? 0.6 : 1)
                             .onTapGesture { NSWorkspace.shared.open(url) }
                             .help(file.label)
                         }
@@ -618,9 +617,28 @@ struct VisualizationEditorView: View {
                         Text("Wysłane do magazynu \(sent.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("„Przelicz” — wizualizator przygotuje widoki 3D, rzut, pliki dla Capture i MAPP 3D.").font(.caption).foregroundStyle(.secondary)
+                    if store.refreshing { viewsState }
+                    Text(store.canEdit ? "Widoki 3D, rzut i pliki dla Capture i MAPP 3D przygotują się same po zapisie sceny."
+                         : "Widoki przygotuje przypisany pracownik.").font(.caption).foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+
+    /// Stan widoków (u395): odświeżane w tle po zapisie, aktualne, po zapisie albo nieaktualne (bez prawa zmiany).
+    @ViewBuilder private var viewsState: some View {
+        let upToDate = detail?.upToDate == true
+        if store.refreshing || (store.canEdit && !upToDate && !store.hasChanges && !store.items.isEmpty) {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("odświeżam w tle").font(.caption).foregroundStyle(Color.accentColor)
+            }
+        } else if upToDate {
+            Label("aktualne", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+        } else if store.hasChanges {
+            Label("odświeżę po zapisie", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Label("nieaktualne", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
         }
     }
 

@@ -1,10 +1,11 @@
 'use client';
 
+import Image from 'next/image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Feather } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import {
-  DECOR_LIMITS, DECOR_NAME_MAX, decorBom, decorDimensionsText, decorFeatherCount, decorInfo, decorTemplateInfo, feathersLabel, mouthOf,
+  DECOR_LIMITS, DECOR_NAME_MAX, decorBom, decorDimensionsText, decorFeatherCount, decorInfo, decorKey, decorTemplateInfo, feathersLabel, mouthOf,
   newDecorConfig, tablesLabel, type DecorConfig, type DecorShape,
 } from '@/lib/CRM/visualizations/visualizationDecor';
 import { newCompositionItem, newSceneItem, type SceneItem } from '@/lib/CRM/visualizations/visualizationScene';
@@ -130,11 +131,17 @@ export default function DecorComposer({
               {feathers.length ? (
                 <div className="grid grid-cols-2 gap-2">
                   {feathers.map((f) => (
-                    <label key={f.equipmentId} className="flex items-center gap-2 text-sm text-[#e5e4e2]">
-                      <span className="h-3 w-3 shrink-0 rounded-full border border-[#e5e4e2]/30" style={{ background: f.color ?? '#f6f3ec' }} />
-                      <span className="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
-                      <input type="number" min={0} max={DECOR_LIMITS.feathers.max} className={`${inputClass} w-20 py-1`} value={featherCount(f.equipmentId)}
-                        onChange={(e) => setFeatherCount(f, Number(e.target.value) || 0)} />
+                    <label key={f.equipmentId} className="block space-y-1 rounded-md bg-[#1c1f33]/60 p-2 text-sm text-[#e5e4e2]">
+                      <span className="flex items-center gap-2">
+                        {/* Pióro w kolorze piór z kształtu sprzętu (jasny obrys — widać też czarne pióra). */}
+                        <Feather className="h-5 w-5 shrink-0" style={{ color: '#e5e4e2' }} fill={f.color ?? '#f6f3ec'} strokeWidth={1.25} aria-hidden />
+                        <span className="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <input type="number" min={0} max={DECOR_LIMITS.feathers.max} aria-label={`Liczba: ${f.name}`} className={`${inputClass} py-1`}
+                          value={featherCount(f.equipmentId)} onChange={(e) => setFeatherCount(f, Number(e.target.value) || 0)} />
+                        <span className="shrink-0 text-xs text-[#e5e4e2]/50">{typeof f.owned === 'number' ? `z ${f.owned}` : ''}</span>
+                      </span>
                     </label>
                   ))}
                 </div>
@@ -289,5 +296,69 @@ export function DecorPreview({ config, height = 300 }: { config: DecorConfig; he
         }}
         onPointerUp={() => { drag.current = null; }} />
     </div>
+  );
+}
+
+// MARK: Szkic kompozycji (siatka „Kompozycje”)
+
+const THUMB = { width: 480, height: 360 };
+/** Szkice wg klucza kompozycji (`decorKey`) — liczone raz na sesję strony. */
+const thumbnails = new Map<string, string>();
+/** Jeden ukryty renderer na wszystkie szkice (przeglądarka ma limit kontekstów WebGL); `null` — WebGL niedostępny. */
+let thumbnailRenderer: { canvas: HTMLCanvasElement; renderer: SceneRenderer } | null | undefined;
+
+/** Szkic kompozycji na stole (obraz PNG jako data URL) albo `null`, gdy WebGL jest niedostępny. */
+function decorThumbnail(config: DecorConfig): string | null {
+  const key = decorKey(config);
+  const cached = thumbnails.get(key);
+  if (cached) return cached;
+  if (thumbnailRenderer === undefined) {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = THUMB.width;
+      canvas.height = THUMB.height;
+      const renderer = new SceneRenderer(canvas);
+      renderer.showWalls = false;
+      renderer.setVenue(venueMeshes({ lines: null, parts: [], chosen: [], room: { length: 4, width: 4, height: 3, rooms: [] }, shapes: [], ceiling: 3 }));
+      thumbnailRenderer = { canvas, renderer };
+    } catch {
+      thumbnailRenderer = null;
+    }
+  }
+  if (!thumbnailRenderer) return null;
+  const { canvas, renderer } = thumbnailRenderer;
+  const scene = [newSceneItem('table_round', { x: 0, y: 0 }, null, 'stol'), newCompositionItem(config, 'Kompozycja', { x: 0, y: 0 }, 'kompozycja', TABLE_HEIGHT_M)];
+  renderer.setSolids(scene.flatMap((item) => sceneItemSolids(item, null).map((solid) => ({ solid, selected: false }))));
+  const info = decorInfo(config);
+  const size = Math.max(info.height, info.radius * 2, 0.4);
+  const distance = size * 1.9 + 0.5;
+  const tz = TABLE_HEIGHT_M + info.height * 0.55;
+  const a = (35 * Math.PI) / 180;
+  const e = (14 * Math.PI) / 180;
+  const eye = toGl(distance * Math.cos(e) * Math.cos(a), distance * Math.cos(e) * Math.sin(a), tz + distance * Math.sin(e));
+  const view = lookAt(eye, toGl(0, 0, tz), [0, 1, 0]);
+  const proj = perspective((38 * Math.PI) / 180, THUMB.width / THUMB.height, 0.05, 50);
+  renderer.render(multiply(proj, view), THUMB.width, THUMB.height);
+  // Odczyt w tym samym zadaniu co rysowanie — bufor WebGL jest jeszcze pełny.
+  const url = canvas.toDataURL('image/png');
+  thumbnails.set(key, url);
+  return url;
+}
+
+/** Szkic 3D kompozycji (wazon / świecznik z piórami na stole) — siatka „Kompozycje”. */
+export function DecorThumbnail({ config, alt, className = '' }: { config: DecorConfig; alt: string; className?: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    // Kolejne szkice w kolejnych klatkach — siatka nie zamraża strony.
+    const frame = requestAnimationFrame(() => { if (alive) setUrl(decorThumbnail(config)); });
+    return () => { alive = false; cancelAnimationFrame(frame); };
+  }, [config]);
+  return (
+    <span className={`block overflow-hidden bg-[#f4f3ee] ${className}`}>
+      {url
+        ? <Image src={url} alt={alt} width={THUMB.width} height={THUMB.height} unoptimized className="h-full w-full object-cover" />
+        : <span className="flex h-full w-full items-center justify-center text-xs text-[#1c1f33]/50">Szkic…</span>}
+    </span>
   );
 }

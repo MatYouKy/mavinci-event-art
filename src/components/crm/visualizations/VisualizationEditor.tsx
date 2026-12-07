@@ -247,6 +247,50 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const stage = items.find((i) => i.kind === 'stage');
   const stageHeight = stage ? Number(stage.params.height) || 0 : 0;
 
+  // MARK: Widoki zawsze aktualne (u395)
+
+  /**
+   * Przeliczenie w tle (widoki, rzut, pliki Capture i MAPP 3D, link dla klienta) 1,5 s po zapisie i przy otwarciu
+   * nieaktualnej wizualizacji: jedno naraz, zapis w trakcie — jeszcze raz po zakończeniu. Tylko z prawem zmiany.
+   */
+  const background = useRef<{ running: boolean; again: boolean; timer: number | null }>({ running: false, again: false, timer: null });
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshViews = useCallback(async () => {
+    const state = background.current;
+    if (state.running) { state.again = true; return; }
+    state.running = true;
+    setRefreshing(true);
+    try {
+      do {
+        state.again = false;
+        await visualizationPost('build', { id });
+      } while (state.again);
+      await load(true);
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się odświeżyć widoków — użyj „Przelicz”.'), 'warning');
+    } finally {
+      state.running = false;
+      setRefreshing(false);
+    }
+  }, [id, load, showSnackbar]);
+  const scheduleRefresh = useCallback(() => {
+    const state = background.current;
+    if (state.timer !== null) window.clearTimeout(state.timer);
+    state.timer = window.setTimeout(() => { state.timer = null; void refreshViews(); }, 1500);
+  }, [refreshViews]);
+  useEffect(() => {
+    const state = background.current;
+    return () => { if (state.timer !== null) window.clearTimeout(state.timer); };
+  }, []);
+  // Otwarta wizualizacja z nieaktualnymi widokami (zapisana gdzie indziej, starsze przeliczenie) — przeliczenie w tle.
+  const openedChecked = useRef(false);
+  useEffect(() => {
+    if (openedChecked.current || !payload) return;
+    openedChecked.current = true;
+    const opened = payload.visualization;
+    if (opened.canEdit && !opened.upToDate && opened.scene.items.length) scheduleRefresh();
+  }, [payload, scheduleRefresh]);
+
   // MARK: Zapis
 
   /** Scena do zapisu: elementy, sala bez rzutu, oś, przejście, nazwy grup i obszary sali. */
@@ -284,6 +328,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       revision.current = reply.revision;
       setSavedKey(key);
       showSnackbar('Wizualizacja zapisana', 'success');
+      if (snapshot.items.length) scheduleRefresh();
       return true;
     } catch (error) {
       if (error instanceof VisualizationCallError && error.status === 409) askConflict();
@@ -1026,6 +1071,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const build = async () => {
     // Przeliczenie liczy scenę zapisaną na serwerze — niezapisane zmiany najpierw do zapisu.
     if (dirtyRef.current && !(await save())) return;
+    const state = background.current;
+    if (state.timer !== null) { window.clearTimeout(state.timer); state.timer = null; }
+    if (state.running) {
+      state.again = true;
+      showSnackbar('Widoki przeliczają się już w tle — odświeżą się same.', 'warning');
+      return;
+    }
+    state.running = true;
     showLoader('Przeliczam wizualizację', 'Wizualizator liczy pliki dla Capture i MAPP 3D, widoki i model 3D — to może potrwać kilka minut...');
     try {
       const reply = await visualizationPost('build', { id });
@@ -1036,6 +1089,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       showSnackbar(errorText(error, 'Nie udało się przeliczyć wizualizacji.'), 'error');
     } finally {
       hideLoader();
+      state.running = false;
+      if (state.again) { state.again = false; scheduleRefresh(); }
     }
   };
 
@@ -1444,13 +1499,18 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           <div className={`${cardClass} space-y-3 p-4`}>
             <div className="flex items-center justify-between">
               <h3 className="font-atom text-sm uppercase text-[#d3bb73]">Pliki i widoki</h3>
-              {viz.build && (viz.upToDate
-                ? <span className="flex items-center gap-1 text-xs text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" />aktualne</span>
-                : <span className="flex items-center gap-1 text-xs text-amber-300"><AlertTriangle className="h-3.5 w-3.5" />przelicz ponownie</span>)}
+              {refreshing || (canEdit && !viz.upToDate && !dirty && items.length > 0)
+                ? <span className="flex items-center gap-1 text-xs text-[#d3bb73]"><RefreshCw className="h-3.5 w-3.5 animate-spin" />odświeżam w tle</span>
+                : viz.build && (viz.upToDate
+                  ? <span className="flex items-center gap-1 text-xs text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" />aktualne</span>
+                  : dirty
+                    ? <span className="flex items-center gap-1 text-xs text-[#e5e4e2]/60">odświeżę po zapisie</span>
+                    : <span className="flex items-center gap-1 text-xs text-amber-300"><AlertTriangle className="h-3.5 w-3.5" />nieaktualne</span>)}
             </div>
-            {!viz.build && <p className="text-sm text-[#e5e4e2]/60">„Przelicz” — wizualizator przygotuje widoki 3D, rzut, pliki dla Capture i MAPP 3D.</p>}
+            {!viz.build && <p className="text-sm text-[#e5e4e2]/60">{canEdit ? 'Widoki 3D, rzut i pliki dla Capture i MAPP 3D przygotują się same po zapisie sceny.' : 'Widoki przygotuje przypisany pracownik.'}</p>}
             {(['widok_scena', 'widok_calosc', 'rzut_png'] as const).map((key) => files[key]?.url && (
-              <a key={key} href={files[key].url!} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg bg-[#eceef2]">
+              <a key={key} href={files[key].url!} target="_blank" rel="noreferrer"
+                className={`block overflow-hidden rounded-lg bg-[#eceef2] transition-opacity ${refreshing || !viz.upToDate ? 'opacity-60' : ''}`}>
                 <Image src={files[key].url!} alt={files[key].label} width={1500} height={900} unoptimized className="h-auto w-full" />
               </a>
             ))}
