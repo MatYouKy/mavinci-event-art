@@ -27,7 +27,7 @@ from mavinci_cad.export_mapp import (MAPP_FLOWN, MAPP_GROUNDSTACK, MAPP_INDIVIDU
 from mavinci_cad.export_mapp_project import (STANDING_EAR_M, SEATED_EAR_M, _area, assign_outputs, audience_zones,
                                              export_mapp_project, loudspeaker_xml, microphones, output_labels,
                                              validate_mapp_project)
-from mavinci_cad.geometry import expand_scene, venue_parts
+from mavinci_cad.geometry import _picture_front, expand_scene, venue_parts
 from mavinci_cad.layout import RoundTable, layout_round_tables, min_center_distance
 from mavinci_cad import meyer
 from mavinci_cad.rooms import load_object, venue_for
@@ -1298,6 +1298,39 @@ def test_library_speaker_models():
         mesh.apply_transform(part.matrix)
         tops.append(mesh.bounds[:, 2])
     assert tops[0][0] == pytest.approx(0.0, abs=0.002) and tops[1][1] == pytest.approx(2 * 0.642, abs=0.003)
+
+
+def test_library_sub_and_tv():
+    """u417: RCF SUB 8004-AS (plik „LINE ART 3D” RCF) — głośnik dołem na podłodze (nóżki 15 mm w z = 0), podwieszony wierzchem
+    pod punktem; Sony FW-85BZ40L (plik FBX Sony) — inny sprzęt dołem na wysokości elementu, grafika na szybie w ramce."""
+    from mavinci_cad import structures
+
+    sub = CatalogEntry(key="sub", name="SUBWOOFER PASSYWNY - RCF SUB8004as", brand="RCF", model="SUB 8004-AS",
+                       size_m={"w": 0.558, "d": 0.7, "h": 0.7})
+    tv = CatalogEntry(key="tv", name='Telewizor TV SONY BRAVIA 85"', brand="SONY", model="FW-85BZ40L",
+                      size_m={"w": 2.036, "d": 0.258, "h": 1.239})
+    assert structures.library_model(sub) == "SUB-8004-AS" and structures.library_model(sub, "prop") is None
+    assert structures.library_model(tv) is None and structures.library_model(tv, "prop") == "FW-85BZ40L"
+    assert structures.library_model(CatalogEntry(key="x", name="TV", brand="Sony", model="KD-65X85J"), "prop") is None
+    scene = Scene(name="t", catalog={"sub": sub, "tv": tv})
+    scene.add(Item("speaker", "SUB", x=1.0, catalog="sub", params={"count": 2, "stack": "ground"}))
+    scene.add(Item("speaker", "SUB nad", x=3.0, z=5.0, catalog="sub", params={"count": 1, "stack": "flown"}))
+    scene.add(Item("prop", "TV", x=5.0, z=0.8, rz=90, catalog="tv"))
+    parts, geo = expand_scene(scene)
+    bounds = {}
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        bounds.setdefault(part.item.name, []).append(mesh.bounds)
+    lo, hi = bounds["SUB"][0], bounds["SUB"][1]
+    assert lo[0][2] == pytest.approx(0.0, abs=1e-6) and lo[1][2] == pytest.approx(0.715, abs=1e-6)
+    assert hi[0][2] == pytest.approx(0.7, abs=1e-6)  # druga skrzynia co 0,70 m (wysokość z karty)
+    assert bounds["SUB nad"][0][1][2] == pytest.approx(5.0, abs=1e-6)
+    (t0, t1) = bounds["TV"][0]
+    assert t0[2] == pytest.approx(0.8, abs=1e-4) and t1[2] == pytest.approx(0.8 + 1.0886, abs=1e-4)  # wymiary modelu co 0,1 mm
+    assert t1[1] - t0[1] == pytest.approx(0.0717, abs=1e-3) and t1[0] - t0[0] == pytest.approx(1.8986, abs=1e-3)
+    front = _picture_front(scene, scene.items[2], geo, [p for p in parts if p.item.name == "TV"])
+    assert front == pytest.approx((0.03373, -0.9413, 0.94129, 0.5443 - 0.52668, 0.5443 + 0.53632), abs=1e-4)  # od spodu elementu
 
 
 def test_structures_in_scene():

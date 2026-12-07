@@ -12,7 +12,7 @@ import {
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
 import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerMesh, type MeyerRig } from './visualizationMeyer';
-import { libraryMeshes, libraryModel } from './visualizationLibrary';
+import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
 import { fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, standMeshes, trussMeshes } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
@@ -230,15 +230,18 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
         meyerSolids(item, rig, out);
         break;
       }
-      // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A) w miejscu każdej skrzyni — po wczytaniu; ramka z karty.
+      // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu każdej skrzyni — po wczytaniu; ramka
+      // z karty. Model stoi dołem na spodzie miejsca skrzyni (nóżki SUB 8004-AS na podłodze), podwieszony — wierzchem pod punktem.
       const model = libraryModel(entry);
       const library = model ? libraryMeshes(model) : [];
+      const half = model ? LIBRARY_MODELS[model].size.h / 2 : size.h / 2;
       for (let k = 0; k < count; k++) {
-        const z = stack === 'flown' ? item.z - (k + 0.5) * size.h : item.z + (k + 0.5) * size.h;
         if (!library.length) {
+          const z = stack === 'flown' ? item.z - (k + 0.5) * size.h : item.z + (k + 0.5) * size.h;
           add('box', 0, 0, z, size.d, size.w, size.h, color, { pitch: item.tilt });
           continue;
         }
+        const z = stack === 'flown' ? item.z - k * size.h - half : item.z + k * size.h + half;
         const center: [number, number, number] = [item.x, item.y, z];
         library.forEach((mesh, i) => out.push({
           shape: 'box', center, size: [size.d, size.w, size.h], yaw: item.rotation, pitch: item.tilt, color: mesh.color, opacity: 1,
@@ -349,6 +352,23 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
     case 'speaker_line':
       add('box', 0, 0, 0.02, 0.08, num(p.length, 8), 0.03, color);
       break;
+    case 'prop': {
+      // Gotowy model z pliku CAD producenta (telewizor Sony FW-85BZ40L, u417) — po wczytaniu; dołem na wysokości elementu,
+      // ramka z wymiarów modelu (wymiary na karcie mogą być np. z opakowania).
+      const model = libraryModel(entry, 'prop');
+      const library = model ? libraryMeshes(model) : [];
+      if (!model || !library.length) {
+        add('box', 0, 0, item.z + size.h / 2, size.d, size.w, size.h);
+        break;
+      }
+      const lib = LIBRARY_MODELS[model].size;
+      const center: [number, number, number] = [item.x, item.y, item.z + lib.h / 2];
+      library.forEach((mesh, i) => out.push({
+        shape: 'box', center, size: [lib.d, lib.w, lib.h], yaw: item.rotation, pitch: 0, color: mesh.color, opacity: 1,
+        mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
+      }));
+      break;
+    }
     default:
       add('box', 0, 0, item.z + size.h / 2, size.d, size.w, size.h);
       break;
@@ -567,6 +587,22 @@ export function itemScreen(item: SceneItem, entry: SceneCatalogEntry | null): {
 } | null {
   if (!canHaveGraphic(item)) return null;
   const solid = sceneItemSolids(item, entry)[0];
+  // Model z szybą (telewizor Sony, u417): grafika na szybie w ramce, nie na całym przodzie.
+  const model = item.kind === 'prop' ? libraryModel(entry, 'prop') : null;
+  const glass = model ? LIBRARY_MODELS[model].screen : undefined;
+  if (solid?.mesh && glass) {
+    const t = (solid.yaw * Math.PI) / 180;
+    const c = Math.cos(t);
+    const s = Math.sin(t);
+    const [cx, cy, cz] = solid.center;
+    const fx = glass.x + SCREEN_GAP_M;
+    // Patrząc na front, lewa strona widza to prawa strona modelu (y0), prawa — lewa (y1).
+    const at = (ly: number, lz: number): [number, number, number] => [cx + fx * c - ly * s, cy + fx * s + ly * c, cz + lz];
+    return {
+      corners: [at(glass.y0, glass.z0), at(glass.y1, glass.z0), at(glass.y1, glass.z1), at(glass.y0, glass.z1)],
+      width: glass.y1 - glass.y0, height: glass.z1 - glass.z0,
+    };
+  }
   if (!solid || solid.shape !== 'box' || solid.mesh) return null;
   const [depth, width, height] = solid.size;
   const t = (solid.yaw * Math.PI) / 180;

@@ -12,8 +12,9 @@ Bryły z kart producentów zamiast prostopadłościanów:
   głowica ustawiana pochyleniem i obrotem (``aim``: głowa ruchoma — pochylenie nad poziom w przód i obrót jarzma, PAR —
   pochylenie na pałąku); od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem i żarówką, w plastrze albo w rzędzie)
   i belka LED (sekcje diod w rzędzie, na nóżkach), liczba komórek / sekcji / diod (także PAR) i układ z karty;
-- gotowe modele głośników z plików CAD producentów (``data/meyer/ULTRA-X40.glb``, ``data/rcf/ART-932-A.glb`` — te same pliki
-  co ``public/models/`` w CRM i zasoby aplikacji na Maca).
+- gotowe modele z plików CAD producentów: głośniki (``data/meyer/ULTRA-X40.glb``, ``data/rcf/ART-932-A.glb``, od u417
+  ``data/rcf/SUB-8004-AS.glb``) i telewizor Sony FW-85BZ40L jako inny sprzęt (``data/sony/FW-85BZ40L.glb``) — te same pliki
+  co ``public/models/`` w CRM i zasoby aplikacji na Maca.
 
 Te same liczby i reguły co edytor w CRM (``src/lib/CRM/visualizations/visualizationStructures.ts``,
 ``visualizationLibrary.ts``) i na Macu (``Visualizations/VisualizationStructures.swift``) — zmieniać we wszystkich trzech
@@ -746,16 +747,31 @@ def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, 
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 LIBRARY = {
-    "ULTRA-X40": {"label": "Meyer Sound ULTRA-X40", "file": "meyer/ULTRA-X40.glb", "size": {"w": 0.318, "d": 0.358, "h": 0.567}},
-    "ART-932-A": {"label": "RCF ART 932-A", "file": "rcf/ART-932-A.glb", "size": {"w": 0.37, "d": 0.363, "h": 0.642}},
+    "ULTRA-X40": {"label": "Meyer Sound ULTRA-X40", "file": "meyer/ULTRA-X40.glb", "kind": "speaker",
+                  "size": {"w": 0.318, "d": 0.358, "h": 0.567}},
+    "ART-932-A": {"label": "RCF ART 932-A", "file": "rcf/ART-932-A.glb", "kind": "speaker", "size": {"w": 0.37, "d": 0.363, "h": 0.642}},
+    # u417: plik „LINE ART 3D” RCF — 557,5 × 700 × 700 mm, z nóżkami 15 mm na spodzie i prawym boku 572,5 × 715 × 700 mm
+    "SUB-8004-AS": {"label": "RCF SUB 8004-AS", "file": "rcf/SUB-8004-AS.glb", "kind": "speaker",
+                    "size": {"w": 0.5725, "d": 0.7, "h": 0.715}},
+    # u417: plik FBX Sony, sam telewizor (bez nóżek); szyba w ramce 1882,6 × 1063 mm, 2,1 mm za czołem ramki — tam grafika
+    "FW-85BZ40L": {"label": "Sony FW-85BZ40L", "file": "sony/FW-85BZ40L.glb", "kind": "prop",
+                   "size": {"w": 1.8986, "d": 0.0717, "h": 1.0886},
+                   "screen": {"x": 0.03373, "y0": -0.9413, "y1": 0.94129, "z0": -0.52668, "z1": 0.53632}},
 }
 
 
-def library_model(entry) -> str | None:
+def library_model(entry, kind: str = "speaker") -> str | None:
     """Gotowy model dla karty — jak ``libraryModel`` w CRM: ULTRA-X40 (model Meyer w MAPP 3D albo marka Meyer i model
-    ULTRA-X40; nie zastępczy ``proxy``), ART 932-A (marka RCF i model ART 932/912 — ta sama obudowa)."""
+    ULTRA-X40; nie zastępczy ``proxy``), ART 932-A (marka RCF i model ART 932/912 — ta sama obudowa), SUB 8004-AS (marka RCF
+    i model SUB 8004), FW-85BZ40L (marka Sony i model 85BZ40L albo 85BZ30L — ta sama obudowa); tylko dla elementu rodzaju
+    ``kind`` (``speaker`` albo ``prop``)."""
     if entry is None:
         return None
+    found = _match_library(entry)
+    return found if found and LIBRARY[found]["kind"] == kind else None
+
+
+def _match_library(entry) -> str | None:
     meyer = re.sub(r"\s+", "-", str((getattr(entry, "mapp", None) or {}).get("model") or "").strip().upper())
     if meyer.startswith("ULTRA-X40"):
         return "ULTRA-X40"
@@ -764,6 +780,10 @@ def library_model(entry) -> str | None:
         return "ULTRA-X40"
     if re.search(r"\bRCF\b", text) and re.search(r"ART[\s-]*9[13]2", text):
         return "ART-932-A"
+    if re.search(r"\bRCF\b", text) and re.search(r"SUB[\s-]*8004", text):
+        return "SUB-8004-AS"
+    if re.search(r"\bSONY\b", text) and re.search(r"85[\s-]*BZ[34]0[\s-]*L", text):
+        return "FW-85BZ40L"
     return None
 
 

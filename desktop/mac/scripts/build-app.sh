@@ -118,9 +118,13 @@ mkdir -p "$APP/Contents/Resources/Meyer"
 for model in LINA MG-MINA-LINA 900-LFC MRK-900 MG-LEOPARD-900 MCF-900 ULTRA-X40; do
   if [ -f "../../public/models/meyer/$model.glb" ]; then cp "../../public/models/meyer/$model.glb" "$APP/Contents/Resources/Meyer/$model.glb"; fi
 done
-# Gotowe modele głośników innych marek (RCF ART 932-A) — `VisualizationStructures.swift` (`SceneLibrary`).
-mkdir -p "$APP/Contents/Resources/RCF"
-if [ -f "../../public/models/rcf/ART-932-A.glb" ]; then cp "../../public/models/rcf/ART-932-A.glb" "$APP/Contents/Resources/RCF/ART-932-A.glb"; fi
+# Gotowe modele innych marek (głośniki RCF ART 932-A i SUB 8004-AS, telewizor Sony FW-85BZ40L) — `VisualizationStructures.swift`
+# (`SceneLibrary`); te same GLB co w CRM (`public/models/rcf`, `public/models/sony`).
+mkdir -p "$APP/Contents/Resources/RCF" "$APP/Contents/Resources/Sony"
+for model in ART-932-A SUB-8004-AS; do
+  if [ -f "../../public/models/rcf/$model.glb" ]; then cp "../../public/models/rcf/$model.glb" "$APP/Contents/Resources/RCF/$model.glb"; fi
+done
+if [ -f "../../public/models/sony/FW-85BZ40L.glb" ]; then cp "../../public/models/sony/FW-85BZ40L.glb" "$APP/Contents/Resources/Sony/FW-85BZ40L.glb"; fi
 # Ikona z brandbooka (jedyne źródło prawdy): marka zapisana przez aplikację po zalogowaniu, a do pierwszego logowania —
 # Resources/Brand/brand.json. Bez sieci i bez sygnetu zostaje ikona z poprzedniego budowania (build/icon/AppIcon.icns).
 BRAND_JSON="$HOME/Library/Application Support/Mavinci/Desktop/v1/brand/brand.json"

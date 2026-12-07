@@ -11,7 +11,8 @@ import Foundation
 //   do świateł w wizualizacji (`VisualizationLights.swift`); od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem
 //   i żarówką, w plastrze albo w rzędzie) i belka LED (sekcje diod w rzędzie, na nóżkach), liczba komórek / sekcji / diod (także
 //   PAR) i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`);
-// - gotowe modele głośników z plików CAD producentów (ULTRA-X40, RCF ART 932-A) z zasobów aplikacji.
+// - gotowe modele z plików CAD producentów (głośniki ULTRA-X40, RCF ART 932-A i SUB 8004-AS, telewizor Sony FW-85BZ40L)
+//   z zasobów aplikacji.
 // Układ elementu: x — w przód, y — w lewo, z — w górę [m]. Części według koloru (i grupy — osobne ramki zaznaczania).
 
 /// Ustawienie głowicy (u413, jak `FixtureAim` w CRM): pochylenie [°] — głowa ruchoma: nad poziom w przód (stojąca; wisząca — pod),
@@ -819,15 +820,37 @@ enum SceneStructures {
     }
 }
 
-/// Gotowe modele głośników z plików CAD producentów (jak `visualizationLibrary.ts` w CRM): ULTRA-X40 (zasoby `Meyer/`)
-/// i RCF ART 932-A (zasoby `RCF/`), w układzie skrzyni (środek w (0, 0, 0)).
+/// Gotowe modele z plików CAD producentów (jak `visualizationLibrary.ts` w CRM): głośniki ULTRA-X40 (zasoby `Meyer/`),
+/// RCF ART 932-A i SUB 8004-AS (zasoby `RCF/`) oraz telewizor Sony FW-85BZ40L jako inny sprzęt (zasoby `Sony/`), w układzie
+/// skrzyni (środek prostopadłościanu obejmującego w (0, 0, 0), x — przód, y — lewo, z — góra [m]).
 enum SceneLibrary {
-    static let files: [String: (folder: String, name: String)] = ["ULTRA-X40": ("Meyer", "ULTRA-X40"), "ART-932-A": ("RCF", "ART-932-A")]
+    /// Prostokąt szyby w układzie modelu: płaszczyzna x, od prawej (y0) do lewej (y1) strony modelu, od dołu (z0) do góry (z1).
+    struct Screen { let x: Double, y0: Double, y1: Double, z0: Double, z1: Double }
+    /// Plik w zasobach, rodzaj elementu sceny, wymiary modelu (głębokość, szerokość, wysokość) i szyba (telewizor).
+    struct Info {
+        let folder: String, name: String, kind: SceneKind
+        let d: Double, w: Double, h: Double
+        var screen: Screen? = nil
+    }
+
+    static let files: [String: Info] = [
+        "ULTRA-X40": Info(folder: "Meyer", name: "ULTRA-X40", kind: .speaker, d: 0.358, w: 0.318, h: 0.567),
+        "ART-932-A": Info(folder: "RCF", name: "ART-932-A", kind: .speaker, d: 0.363, w: 0.37, h: 0.642),
+        "SUB-8004-AS": Info(folder: "RCF", name: "SUB-8004-AS", kind: .speaker, d: 0.7, w: 0.5725, h: 0.715),
+        // Szyba w ramce z pliku Sony: 1882,6 × 1063 mm, 2,1 mm za czołem ramki — tam grafika.
+        "FW-85BZ40L": Info(folder: "Sony", name: "FW-85BZ40L", kind: .prop, d: 0.0717, w: 1.8986, h: 1.0886,
+                           screen: Screen(x: 0.03373, y0: -0.9413, y1: 0.94129, z0: -0.52668, z1: 0.53632)),
+    ]
 
     /// ULTRA-X40 — model Meyer w MAPP 3D „ULTRA-X40…” albo marka Meyer i model ULTRA-X40 (nie zastępczy `proxy`);
-    /// ART 932-A — marka RCF i model ART 932/912 (ta sama obudowa).
-    static func model(_ entry: SceneCatalogEntry?) -> String? {
-        guard let entry else { return nil }
+    /// ART 932-A — marka RCF i model ART 932/912 (ta sama obudowa); SUB 8004-AS — marka RCF i model SUB 8004;
+    /// FW-85BZ40L — marka Sony i model 85BZ40L (albo 85BZ30L — ta sama obudowa). Tylko dla elementu rodzaju `kind`.
+    static func model(_ entry: SceneCatalogEntry?, kind: SceneKind = .speaker) -> String? {
+        guard let entry, let found = match(entry), files[found]?.kind == kind else { return nil }
+        return found
+    }
+
+    private static func match(_ entry: SceneCatalogEntry) -> String? {
         let meyer = (entry.mapp?["model"] ?? "").trimmingCharacters(in: .whitespaces).uppercased()
             .replacingOccurrences(of: #"\s+"#, with: "-", options: .regularExpression)
         if meyer.hasPrefix("ULTRA-X40") { return "ULTRA-X40" }
@@ -835,6 +858,8 @@ enum SceneLibrary {
         func has(_ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
         if has("MEYER") && has(#"ULTRA[\s-]*X\s*-?40"#) { return "ULTRA-X40" }
         if has(#"\bRCF\b"#) && has(#"ART[\s-]*9[13]2"#) { return "ART-932-A" }
+        if has(#"\bRCF\b"#) && has(#"SUB[\s-]*8004"#) { return "SUB-8004-AS" }
+        if has(#"\bSONY\b"#) && has(#"85[\s-]*BZ[34]0[\s-]*L"#) { return "FW-85BZ40L" }
         return nil
     }
 

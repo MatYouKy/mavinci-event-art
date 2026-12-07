@@ -573,8 +573,9 @@ export default function VisualizationCanvas({
     for (const item of items) {
       const rig = meyerRig(item, entryOf(item));
       if (rig) meyerMeshKinds(rig).forEach((kind) => void loadMeyerCad(kind));
-      // Gotowe modele głośników (ULTRA-X40, ART 932-A) — z plików CAD producentów.
-      const model = !rig && item.kind === 'speaker' ? libraryModel(entryOf(item)) : null;
+      // Gotowe modele z plików CAD producentów: głośniki (ULTRA-X40, ART 932-A, SUB 8004-AS) i telewizor Sony (inny sprzęt).
+      const model = !rig && item.kind === 'speaker' ? libraryModel(entryOf(item))
+        : item.kind === 'prop' ? libraryModel(entryOf(item), 'prop') : null;
       if (model) void loadLibraryModel(model);
     }
   }, [items, entryOf]);

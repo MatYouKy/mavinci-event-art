@@ -2259,14 +2259,19 @@ extension SceneGeometry {
                 out += meyerSolids(item, rig)
                 break
             }
-            // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A) w miejscu każdej skrzyni; ramka z karty.
-            let library = SceneLibrary.model(entry).map { SceneLibrary.meshes($0) } ?? []
+            // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu każdej skrzyni; ramka z karty.
+            // Model stoi dołem na spodzie miejsca skrzyni (nóżki SUB 8004-AS na podłodze), podwieszony — wierzchem pod punktem.
+            let model = SceneLibrary.model(entry)
+            let library = model.map { SceneLibrary.meshes($0) } ?? []
+            let half: Double = (model.flatMap { SceneLibrary.files[$0]?.h } ?? size.h) / 2
             for k in 0..<count {
-                let z = stack == "flown" ? item.z - (Double(k) + 0.5) * size.h : item.z + (Double(k) + 0.5) * size.h
                 if library.isEmpty {
+                    let z = stack == "flown" ? item.z - (Double(k) + 0.5) * size.h : item.z + (Double(k) + 0.5) * size.h
                     add(.box, 0, 0, z, size.d, size.w, size.h, pitch: item.tilt)
                     continue
                 }
+                let base: Double = Double(k) * size.h
+                let z: Double = stack == "flown" ? item.z - base - half : item.z + base + half
                 for (index, mesh) in library.enumerated() {
                     out.append(SceneSolid(shape: .box, x: item.x, y: item.y, z: z, forward: size.d, lateral: size.w, height: size.h,
                                           yaw: item.rotation, pitch: item.tilt, color: mesh.color, opacity: 1, meshKey: mesh.key,
@@ -2300,7 +2305,23 @@ extension SceneGeometry {
             let surface = SceneFloor.of(item)
             add(.box, length / 2, 0, 0.01, length, width, 0.02, surface.flatMap { NSColor(hex: $0.resolvedColor) },
                 opacity: surface == nil ? 0.8 : 1)
-        case .prop, .dj_booth:
+        case .prop:
+            // Gotowy model z pliku CAD producenta (telewizor Sony FW-85BZ40L, u417): dołem na wysokości elementu, ramka z wymiarów
+            // modelu (wymiary na karcie mogą być np. z opakowania).
+            if let model = SceneLibrary.model(entry, kind: .prop), let info = SceneLibrary.files[model] {
+                let library = SceneLibrary.meshes(model)
+                if !library.isEmpty {
+                    let z: Double = item.z + info.h / 2
+                    for (index, mesh) in library.enumerated() {
+                        out.append(SceneSolid(shape: .box, x: item.x, y: item.y, z: z, forward: info.d, lateral: info.w, height: info.h,
+                                              yaw: item.rotation, pitch: 0, color: mesh.color, opacity: 1, meshKey: mesh.key,
+                                              origin: SIMD3(item.x, item.y, z), detail: index > 0))
+                    }
+                    break
+                }
+            }
+            add(.box, 0, 0, item.z + size.h / 2, size.d, size.w, size.h)
+        case .dj_booth:
             add(.box, 0, 0, item.z + size.h / 2, size.d, size.w, size.h)
         case .buffet:
             let length = item.number("length", 2.4), width = item.number("width", 0.8), height = item.number("height", 0.9)
@@ -2421,8 +2442,19 @@ extension SceneGeometry {
     /// Środek frontu (układ rzutu, z — wysokość), kierunek przodu [°], szerokość i wysokość; `nil` — element bez frontu na grafikę.
     static func screen(_ item: SceneItem, _ entry: SceneCatalogEntry?, gap: Double = 0.003)
         -> (center: SIMD3<Double>, yaw: Double, width: Double, height: Double)? {
-        guard SceneGraphics.canHave(item), let solid = solids(item, entry).first, solid.shape == .box, solid.meshKey == nil else { return nil }
+        guard SceneGraphics.canHave(item), let solid = solids(item, entry).first, solid.shape == .box else { return nil }
         let t = solid.yaw * .pi / 180
+        // Model z szybą (telewizor Sony, u417): grafika na szybie w ramce, nie na całym przodzie.
+        if solid.meshKey != nil {
+            guard item.kind == .prop, let model = SceneLibrary.model(entry, kind: .prop), let glass = SceneLibrary.files[model]?.screen else {
+                return nil
+            }
+            let fx: Double = glass.x + gap
+            let ly: Double = (glass.y0 + glass.y1) / 2
+            let x: Double = solid.x + fx * cos(t) - ly * sin(t)
+            let y: Double = solid.y + fx * sin(t) + ly * cos(t)
+            return (SIMD3(x, y, solid.z + (glass.z0 + glass.z1) / 2), solid.yaw, glass.y1 - glass.y0, glass.z1 - glass.z0)
+        }
         let reach = solid.forward / 2 + gap
         return (SIMD3(solid.x + cos(t) * reach, solid.y + sin(t) * reach, solid.z), solid.yaw, solid.lateral, solid.height)
     }

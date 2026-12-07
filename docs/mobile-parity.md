@@ -3267,3 +3267,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `Visualizations/VisualizationStructures.swift` (`Gravity`, `stand(top:)`), `VisualizationModels.swift` (statyw w scenie, części `attached`), `VisualizationEditorView.swift` (opcja „Na statywie Gravity”, wysokość, opis).
 - **Wizualizator** — `structures.py` (`GRAVITY`, `stand_parts`, `stand_mesh`), `geometry.py` (bryła „Statyw Gravity …”, SceneObject w MVR), test `test_gravity_stand`, README.
 - **Telefon, migracja** — bez zmian (telefon nie ma edytora wizualizacji).
+
+## RCF SUB 8004-AS i telewizor Sony FW-85BZ40L (u417)
+
+- **CRM** — `src/lib/CRM/visualizations/visualizationLibrary.ts` (modele `SUB-8004-AS` i `FW-85BZ40L`, rodzaj elementu modelu, szyba telewizora), `visualizationSolids.ts` (model dołem na spodzie skrzyni, inny sprzęt z modelem, grafika na szybie w `itemScreen`), `VisualizationCanvas.tsx` (wczytanie modelu dla innego sprzętu); GLB `public/models/rcf/SUB-8004-AS.glb`, `public/models/sony/FW-85BZ40L.glb`.
+- **Mac** — `Visualizations/VisualizationStructures.swift` (`SceneLibrary.Info`, `Screen`, rodzaj elementu), `VisualizationModels.swift` (osadzenie, inny sprzęt z modelem, `SceneGeometry.screen` na szybie); `scripts/build-app.sh` (zasoby `RCF/` i `Sony/`).
+- **Wizualizator** — `structures.py` (`LIBRARY` z `kind` i `screen`, `library_model(entry, kind)`), `geometry.py` (osadzenie, inny sprzęt z modelem, `_picture_front`), GLB w `mavinci_cad/data/rcf/` i `data/sony/`, test `test_library_sub_and_tv`, README.
+- **Telefon, migracja** — bez zmian.

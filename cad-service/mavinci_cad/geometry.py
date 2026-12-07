@@ -557,6 +557,13 @@ def _picture_front(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -
         width = int(item.params["cols"]) * cab["w"]
         return 0.0, -width / 2, width / 2, 0.0, int(item.params["rows"]) * cab["h"]
     if item.kind == "prop" and parts:
+        # Gotowy model z szybą (telewizor Sony, u417): szyba w ramce, nie cały przód.
+        entry = scene.entry(item)
+        library = None if getattr(entry, "model_glb", None) else structures.library_model(entry, "prop")
+        glass = structures.LIBRARY[library].get("screen") if library else None
+        if glass:
+            lift = structures.LIBRARY[library]["size"]["h"] / 2
+            return glass["x"], glass["y0"], glass["y1"], glass["z0"] + lift, glass["z1"] + lift
         # Bryła zastępcza albo model z karty sprzętu (np. telewizor): przednia ściana prostopadłościanu obejmującego.
         (_, y0, z0), (x1, y1, z1) = geo.mesh(parts[0].geom_key).bounds
         return float(x1), float(y0), float(y1), float(z0), float(z1)
@@ -764,9 +771,11 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         library = None if uploaded else structures.library_model(entry)
         model_mesh = structures.library_mesh(library) if library else None
         if model_mesh is not None:
-            # Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A), wyśrodkowany w miejscu skrzyni z karty (dół w z = 0).
-            height = s["h"]
-            key = geo.register(_key("lib", library, height), lambda: model_mesh.apply_translation((0.0, 0.0, height / 2)))
+            # Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu skrzyni z karty (dół w z = 0):
+            # dołem na spodzie skrzyni (nóżki SUB 8004-AS na podłodze), podwieszony — wierzchem pod punktem zawieszenia.
+            lib_h = structures.LIBRARY[library]["size"]["h"]
+            lift = s["h"] - lib_h / 2 if stack == "flown" else lib_h / 2
+            key = geo.register(_key("lib", library, lift), lambda: model_mesh.apply_translation((0.0, 0.0, lift)))
         else:
             key = uploaded or geo.register(_key("cab", s["w"], s["d"], s["h"]), lambda: cabinet_mesh(s["w"], s["d"], s["h"]))
         arr = speaker_array(item, entry)
@@ -836,10 +845,16 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         part(item.name, np.eye(4), key, color=COLORS["dance_floor"])
         return out
 
-    # prop: wymiary z katalogu albo z params["size"] (element bez powiązania z magazynem)
+    # prop: wymiary z katalogu albo z params["size"] (element bez powiązania z magazynem); model z karty, gotowy model z pliku
+    # CAD producenta (telewizor Sony FW-85BZ40L, u417 — dołem na wysokości elementu) albo prostopadłościan
     s = entry.size_m if entry else p.get("size", {"w": 0.5, "d": 0.5, "h": 0.5})
-    key = _model_key(geo, entry) or geo.register(_key("prop", s["w"], s["d"], s["h"]),
-                                                 lambda: box((s["d"], s["w"], s["h"]), (0, 0, s["h"] / 2)))
+    key = _model_key(geo, entry)
+    library = None if key else structures.library_model(entry, "prop")
+    model_mesh = structures.library_mesh(library) if library else None
+    if model_mesh is not None:
+        lift = structures.LIBRARY[library]["size"]["h"] / 2
+        key = geo.register(_key("lib", library, lift), lambda: model_mesh.apply_translation((0.0, 0.0, lift)))
+    key = key or geo.register(_key("prop", s["w"], s["d"], s["h"]), lambda: box((s["d"], s["w"], s["h"]), (0, 0, s["h"] / 2)))
     part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["prop"])
     return out
 
