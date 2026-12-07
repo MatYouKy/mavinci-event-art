@@ -8,6 +8,7 @@ import { CLEARANCE_DEFAULT_M, DEFAULT_ROOM, sceneKindInfo, type SceneItem } from
 import { sceneAxis } from '@/lib/CRM/visualizations/visualizationLayout';
 import { venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
 import type { SharedScene } from '@/lib/visualizations/visualizationShare.server';
+import VisualizationWatermark from './VisualizationWatermark';
 
 /*
  * Scena w 3D na stronie linku dla klienta (u406): ten sam widok co w edytorze (`VisualizationCanvas` w trybie podglądu) z zapisanej
@@ -29,7 +30,7 @@ const LAYERS: { label: string; layers: string[] }[] = [
 const PLANNING_LAYER = 'Predykcja';
 const noop = () => undefined;
 
-export default function SharedSceneViewer({ live }: { live: SharedScene }) {
+export default function SharedSceneViewer({ live, watermark }: { live: SharedScene; watermark: { text: string; logoUrl: string | null } }) {
   const { scene, plan, parts, catalog, graphics } = live;
   const items = scene.items;
   const viewRef = useRef<CanvasView | null>(null);
@@ -59,12 +60,14 @@ export default function SharedSceneViewer({ live }: { live: SharedScene }) {
 
   return (
     <div className="space-y-3">
-      <div className="h-[70vh] min-h-[420px] overflow-hidden rounded-2xl">
+      {/* Znak wodny nad sceną (u410) — zrzut ekranu sceny zawsze go obejmuje; menu kontekstowe (zapisz obraz) wyłączone. */}
+      <div className="relative h-[70vh] min-h-[420px] overflow-hidden rounded-2xl" onContextMenu={(e) => e.preventDefault()}>
         <VisualizationCanvas items={items} catalog={catalog} plan={plan} lines={lines} parts={parts} room={room} selection={[]} readOnly viewer
           hidden={hidden} viewRef={viewRef} onSelect={noop} onMenu={noop} onChange={noop} walls={[]} editorMode="arrange" onRoomChange={noop}
           shapes={shapes} onShapesChange={noop} baseRings={[]} drawTool={null} newShapeId={() => ''} onDrop={noop} axis={axis}
           passage={scene.clearance ?? CLEARANCE_DEFAULT_M} picking={false} pickHint={null} onPick={noop} power={[]} powerLinks={[]}
           lockedReason={null} graphics={graphics} onGraphicDrop={null} reference={null} floor={scene.floor ?? null} />
+        <VisualizationWatermark text={watermark.text} logoUrl={watermark.logoUrl} />
       </div>
       {present.length > 1 && (
         <div className="flex flex-wrap items-center justify-center gap-2 text-sm" role="group" aria-label="Warstwy sceny">

@@ -5,6 +5,7 @@ import { can } from './auth';
 import { CadServiceError, runCadJob } from './cadService';
 import { storagePath } from './eventFiles';
 import { createZip } from '@/lib/social/zip.server';
+import { brandOf } from '@/lib/materials/materialSharePublic.server';
 import {
   VISUAL_MODEL_BUCKET, visualCatalogItem, visualModelFromRow, visualProfileForKind, visualProfileFromRow,
 } from '@/lib/CRM/equipment/visualProfile';
@@ -49,7 +50,7 @@ function powerWatts(equipment: Row | null | undefined): number | null {
   return specs.current_amps != null && Number.isFinite(amps) && amps > 0 ? Math.round(amps * volts) : null;
 }
 const MIME: Record<string, string> = {
-  png: 'image/png', json: 'application/json', glb: 'model/gltf-binary', usdz: 'model/vnd.usdz+zip', csv: 'text/csv',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', json: 'application/json', glb: 'model/gltf-binary', usdz: 'model/vnd.usdz+zip', csv: 'text/csv',
   dxf: 'image/vnd.dxf', mvr: 'application/octet-stream', mapp: 'application/octet-stream', zip: 'application/zip',
 };
 
@@ -823,6 +824,69 @@ async function download(ctx: NativeContext, bucket: string, path: string) {
   return Buffer.from(await data!.arrayBuffer());
 }
 
+// MARK: Znak wodny dla klienta (u410)
+
+const WATERMARK_TEXT = 'www.mavinci.pl';
+const LOGO_MAX_BYTES = 5_000_000;
+const logoCache = new Map<string, { name: string; data: Buffer } | null>();
+
+/** Logo marki do znaku wodnego (PNG, JPG, WebP z magazynu Supabase); `null` — brak, inny serwer albo inny format. */
+async function watermarkLogo(url: string): Promise<{ name: string; data: Buffer } | null> {
+  if (logoCache.has(url)) return logoCache.get(url) ?? null;
+  let host: string | null = null;
+  try {
+    host = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || '').host;
+  } catch {
+    host = null;
+  }
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return null;
+  }
+  // Tylko logo z magazynu Supabase projektu (karta firmy → księga znaku), bez pobierania z dowolnych adresów.
+  if (!host || target.protocol !== 'https:' || target.host !== host) return null;
+  let logo: { name: string; data: Buffer } | null = null;
+  try {
+    const response = await fetch(target, { signal: AbortSignal.timeout(10_000) });
+    const data = response.ok ? Buffer.from(await response.arrayBuffer()) : null;
+    if (data && data.length <= LOGO_MAX_BYTES) {
+      const ext = data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'png'
+        : data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff ? 'jpg'
+          : data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP' ? 'webp' : null;
+      if (ext) logo = { name: `znak/logo.${ext}`, data };
+    }
+  } catch (error) {
+    console.error('[visualizations] watermark logo', error);
+    return null;  // przerwa w połączeniu — bez zapamiętania, następnym razem jeszcze raz
+  }
+  if (logoCache.size > 20) logoCache.clear();
+  logoCache.set(url, logo);
+  return logo;
+}
+
+/** Znak wodny wizualizacji: adres strony i logo marki oferty (bez oferty — firmy domyślnej); błąd — sam adres domyślny. */
+async function watermarkFor(ctx: NativeContext, row: Row): Promise<{ text: string; logo: { name: string; data: Buffer } | null }> {
+  try {
+    let companyId: string | null = null;
+    if (row.offer_id) {
+      const { data } = await ctx.supabase.from('offers').select('my_company_id').eq('id', row.offer_id).maybeSingle();
+      companyId = ((data as Row | null)?.my_company_id as string | null) ?? null;
+    }
+    if (!companyId) {
+      const { data } = await ctx.supabase.from('my_companies').select('id').eq('is_default', true).maybeSingle();
+      companyId = ((data as Row | null)?.id as string | null) ?? null;
+    }
+    if (!companyId) return { text: WATERMARK_TEXT, logo: null };
+    const brand = await brandOf(ctx.supabase, companyId);
+    return { text: brand.website || WATERMARK_TEXT, logo: brand.logoUrl ? await watermarkLogo(brand.logoUrl) : null };
+  } catch (error) {
+    console.error('[visualizations] watermark', error);
+    return { text: WATERMARK_TEXT, logo: null };
+  }
+}
+
 // MARK: Przeliczenie w tle (u409)
 
 /*
@@ -972,6 +1036,10 @@ async function runBuild(ctx: NativeContext, id: string, onRevision?: (revision: 
   }
   const entries = Object.fromEntries(Object.values(catalog).map((item) => [item.equipmentId, item.catalog]));
   const cad = cadScene(row.name, scene, entries, { parts, room, ceiling }, modelPaths);
+  // Znak wodny na widokach dla klienta (u410): adres strony i logo marki z oferty (inaczej firmy domyślnej).
+  const mark = await watermarkFor(ctx, row);
+  if (mark.logo) files.push(mark.logo);
+  cad.scene.znak = { tekst: mark.text, ...(mark.logo ? { logo: mark.logo.name } : {}) };
   files.unshift({ name: 'scena.json', data: Buffer.from(JSON.stringify(cad.scene), 'utf8') });
   let job;
   try {

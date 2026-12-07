@@ -118,8 +118,9 @@ def test_package_builds_files_with_models(tmp_path):
     report = build_package(_package(tmp_path, parts=["Sala B"]), tmp_path / "out", "w")
     out = tmp_path / "out"
     views = {f"obrot_{k}" for k in range(8)} | {"widok_calosc", "widok_scena", "scena_usdz"}
+    marked = {f"{key}_znak" for key in views - {"scena_usdz"} | {"rzut_png"}}  # kopie ze znakiem wodnym (u410)
     assert set(report["pliki"]) == {"capture_mvr", "capture_mvr_glb", "mapp3d", "mapp3d_dxf", "mapp3d_glosniki",
-                                    "web_glb", "rzut_png", "scena"} | views
+                                    "web_glb", "rzut_png", "scena"} | views | marked
     from PIL import Image
 
     assert Image.open(out / report["pliki"]["obrot_0"]).size == (1200, 720)
@@ -227,6 +228,57 @@ def test_package_floor_samples(tmp_path):
     assert {(220, 0, 0), (0, 0, 220), (255, 255, 255)} <= colors
     for key in ("capture_mvr", "capture_mvr_glb"):
         assert validate_file(out / report["pliki"][key])["poprawny"], key
+
+def test_watermark_image(tmp_path):
+    """Znak wodny (u410): adres bez „https://”, rzędy napisu na całym obrazie (każda ćwiartka zmieniona), logo na środku, JPEG;
+    logo nie-obraz — sam napis."""
+    from PIL import Image
+
+    from mavinci_cad.watermark import DEFAULT_TEXT, clean_text, watermark
+
+    assert clean_text("https://www.eventrulers.pl/") == "www.eventrulers.pl" and clean_text("") == DEFAULT_TEXT and clean_text(None) == DEFAULT_TEXT
+    source = tmp_path / "widok.png"
+    Image.new("RGB", (900, 540), (120, 130, 140)).save(source)
+    logo = tmp_path / "logo.png"
+    Image.new("RGBA", (400, 160), (211, 187, 115, 255)).save(logo)
+    plain = watermark(source, tmp_path / "a.jpg", "www.mavinci.pl")
+    with_logo = watermark(source, tmp_path / "b.jpg", "www.mavinci.pl", logo)
+    (tmp_path / "zly.png").write_bytes(b"nie obraz")
+    broken = watermark(source, tmp_path / "c.jpg", "www.mavinci.pl", tmp_path / "zly.png")
+    a, b, c = (np.asarray(Image.open(p).convert("RGB"), dtype=int) for p in (plain, with_logo, broken))
+    assert Image.open(plain).format == "JPEG" and a.shape == (540, 900, 3)
+    for y0, x0 in ((0, 0), (0, 450), (270, 0), (270, 450)):
+        quarter = a[y0:y0 + 270, x0:x0 + 450]
+        assert (np.abs(quarter - [120, 130, 140]).max(axis=2) > 40).mean() > 0.01  # napis w każdej ćwiartce
+    center = (slice(230, 310), slice(400, 500))
+    assert np.abs(b[center] - a[center]).mean() > 10  # logo na środku
+    assert np.abs(c - a).mean() < 1  # zły plik logo — jak bez logo
+
+
+def test_package_watermarked_views(tmp_path):
+    """Kopie ze znakiem wodnym dla linku klienta (u410): obrót, widoki i rzut jako `<klucz>_znak` (JPEG), logo z paczki;
+    pliki zespołu bez zmian."""
+    from PIL import Image
+
+    scene = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    scene["znak"] = {"tekst": "https://www.mavinci.pl", "logo": "znak/logo.png"}
+    logo = tmp_path / "logo.png"
+    Image.new("RGBA", (400, 160), (211, 187, 115, 255)).save(logo)
+    path = tmp_path / "paczka.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("scena.json", json.dumps(scene))
+        zf.write(logo, "znak/logo.png")
+    report = build_package(path, tmp_path / "out", "z")
+    out, files = tmp_path / "out", report["pliki"]
+    keys = [f"obrot_{k}" for k in range(8)] + ["widok_scena", "widok_calosc", "rzut_png"]
+    for key in keys:
+        assert files[f"{key}_znak"] == f"z_{key}_znak.jpg", key
+        marked = Image.open(out / files[f"{key}_znak"])
+        clean = Image.open(out / files[key])
+        assert marked.format == "JPEG" and marked.size == clean.size
+    clean = np.asarray(Image.open(out / files["widok_calosc"]).convert("RGB"), dtype=int)
+    marked = np.asarray(Image.open(out / files["widok_calosc_znak"]).convert("RGB"), dtype=int)
+    assert np.abs(marked - clean).mean() > 2
 
 def test_package_rejects_bad_content(tmp_path):
     path = tmp_path / "zla.zip"

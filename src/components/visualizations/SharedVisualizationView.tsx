@@ -10,7 +10,9 @@ import type { SharedVisualization } from '@/lib/visualizations/visualizationShar
  * Strona linku wizualizacji dla klienta: scena w 3D z zapisanej wersji (`SharedSceneViewer`, od u406 — obracanie, przesuwanie,
  * przybliżanie, widoki z góry, z przodu i z boku, warstwy), a gdy przeliczenie odpowiada scenie — obracany podgląd z wizualizatora
  * (8 widoków dookoła — przeciągnij albo „Obracaj”), scena z widowni, cała sala, rzut, „Zobacz u siebie” (AR Quick Look na iPhonie
- * i iPadzie — model USDZ). Barwy, logo i font nagłówków z księgi znaku firmy (jak `/pobierz/<token>`).
+ * i iPadzie — model USDZ). Barwy, logo i font nagłówków z księgi znaku firmy (jak `/pobierz/<token>`). Od u410 znak wodny: obrazy
+ * z wizualizatora mają go w pliku, scena 3D — nakładkę; wydruk strony pokazuje zamiast wizualizacji informację o linku, a menu
+ * „zapisz obraz” na obrazach jest wyłączone.
  */
 
 // Widok 3D tylko w przeglądarce (WebGL); do wczytania — szare pole tej samej wysokości.
@@ -73,12 +75,17 @@ export default function SharedVisualizationView({ view }: { view: SharedVisualiz
         </p>
       </section>
 
-      <section aria-label="Scena w 3D">
-        <SharedSceneViewer live={view.live} />
+      <p className="hidden rounded-2xl border border-black/20 p-6 text-center text-black print:block">
+        Wizualizacja jest chroniona i dostępna tylko online{view.watermark.text ? ` — ${view.watermark.text}` : ''}. Prosimy o kontakt, jeśli potrzebują
+        Państwo materiałów do druku.
+      </p>
+
+      <section aria-label="Scena w 3D" className="print:hidden">
+        <SharedSceneViewer live={view.live} watermark={view.watermark} />
       </section>
 
       {count > 0 && (
-        <section className="space-y-3">
+        <section className="space-y-3 print:hidden" onContextMenu={(e) => e.preventDefault()}>
           <div
             className="relative cursor-grab overflow-hidden rounded-2xl bg-[#eceef2] active:cursor-grabbing"
             onPointerDown={onDown}
@@ -107,7 +114,7 @@ export default function SharedVisualizationView({ view }: { view: SharedVisualiz
       )}
 
       {view.usdz && ar && count > 0 && (
-        <section className="mx-auto max-w-md space-y-2 text-center">
+        <section className="mx-auto max-w-md space-y-2 text-center print:hidden">
           {/* AR Quick Look: link z jednym obrazkiem w środku — Safari dokłada znak AR i otwiera model w przestrzeni. */}
           <a rel="ar" href={view.usdz} className="block overflow-hidden rounded-2xl border border-[color:var(--accent)]">
             <Image src={view.turntable[0]} alt="Model 3D sceny — zobacz w rozszerzonej rzeczywistości" width={1200} height={720} unoptimized className="h-auto w-full" />
@@ -116,11 +123,11 @@ export default function SharedVisualizationView({ view }: { view: SharedVisualiz
         </section>
       )}
 
-      <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-2 print:hidden" onContextMenu={(e) => e.preventDefault()}>
         {view.views.map((v) => (
           <figure key={v.key} className={`space-y-2 ${v.key === 'rzut_png' ? 'md:col-span-2' : ''}`}>
             <a href={v.url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-2xl bg-[#eceef2]">
-              <Image src={v.url} alt={v.label} width={1500} height={900} unoptimized className="h-auto w-full" />
+              <Image src={v.url} alt={v.label} width={1500} height={900} unoptimized draggable={false} className="h-auto w-full select-none" />
             </a>
             <figcaption className="text-xs uppercase tracking-wide text-white/50">{v.label}</figcaption>
           </figure>

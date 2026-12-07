@@ -12,7 +12,9 @@ import type { VisualizationPlan } from '@/components/crm/visualizations/visualiz
  * rzut) i model USDZ do rozszerzonej rzeczywistości na iPhonie. Nieaktualnych widoków link nie pokazuje (do u406 klient
  * widział widoki z ostatniego udanego przeliczenia, choć scena była już inna). Marka firmy z oferty. Klucz serwisowy —
  * odbiorca nie ma konta; token to 32 losowe bajty (base64url), inne adresy dają 404. Adresy plików są podpisane na godzinę
- * (strona odświeża je przy każdym wejściu).
+ * (strona odświeża je przy każdym wejściu). Od u410 widoki i rzut tylko w kopiach ze znakiem wodnym (`<klucz>_znak`: adres
+ * strony i logo marki na całym obrazie) — czystych obrazów link nie podaje; przeliczenie sprzed u410 — bez widoków (scena 3D
+ * na żywo zostaje, z nakładką znaku).
  */
 
 const TOKEN = /^[A-Za-z0-9_-]{32,64}$/;
@@ -33,12 +35,14 @@ export interface SharedVisualization {
   updatedAt: string | null;
   seats: number;
   tables: number;
-  /** Widoki z wizualizatora — tylko gdy przeliczenie odpowiada zapisanej scenie (inaczej puste). */
+  /** Widoki z wizualizatora ze znakiem wodnym — tylko gdy przeliczenie odpowiada zapisanej scenie (inaczej puste). */
   turntable: string[];
   views: { key: string; label: string; url: string }[];
   usdz: string | null;
   live: SharedScene;
   brand: ShareBrand;
+  /** Znak wodny na scenie 3D: adres strony marki (bez „https://”) i logo. */
+  watermark: { text: string; logoUrl: string | null };
 }
 
 export async function sharedVisualization(token: string): Promise<SharedVisualization | null> {
@@ -51,7 +55,9 @@ export async function sharedVisualization(token: string): Promise<SharedVisualiz
   const row = data as Record<string, any>;
   const upToDate = row.built_revision != null && row.built_revision === row.revision;
   const files = (upToDate ? row.build?.files || {} : {}) as Record<string, string>;
-  const paths = Object.values(files);
+  // Podpisane adresy tylko plików dla klienta (obrazy ze znakiem wodnym i model AR).
+  const shown = [...Array.from({ length: 8 }, (_, k) => `obrot_${k}_znak`), 'widok_scena_znak', 'widok_calosc_znak', 'rzut_png_znak', 'scena_usdz'];
+  const paths = shown.map((key) => files[key]).filter((path): path is string => !!path);
   const [signed, live] = await Promise.all([
     paths.length ? admin.storage.from(VISUALIZATION_BUCKET).createSignedUrls(paths, TTL).then((r) => r.data) : Promise.resolve(null),
     visualizationShowcase(admin, row),
@@ -68,17 +74,19 @@ export async function sharedVisualization(token: string): Promise<SharedVisualiz
   const brand: ShareBrand = companyId ? await brandOf(admin, companyId) : {
     name: 'Mavinci', email: null, phone: null, website: null, logoUrl: null, accent: '#d3bb73', headingFontFamily: null, headingFontUrl: null,
   };
-  const turntable = Array.from({ length: 8 }, (_, k) => url(`obrot_${k}`)).filter((u): u is string => !!u);
+  const turntable = Array.from({ length: 8 }, (_, k) => url(`obrot_${k}_znak`)).filter((u): u is string => !!u);
   const views: { key: string; label: string; url: string }[] = [];
   for (const [key, label] of [['widok_scena', 'Scena z widowni'], ['widok_calosc', 'Cała sala'], ['rzut_png', 'Rzut z góry']]) {
-    const link = url(key);
+    const link = url(`${key}_znak`);
     if (link) views.push({ key, label, url: link });
   }
+  const site = (brand.website || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim().slice(0, 60);
   const { seats, tables } = sceneSeats(live.scene);
   return {
     name: String(row.name || 'Wizualizacja'),
     locationName: row.locations?.name ?? null,
     updatedAt: row.updated_at ?? null,
     seats, tables, turntable, views, usdz: url('scena_usdz'), live, brand,
+    watermark: { text: site || 'www.mavinci.pl', logoUrl: brand.logoUrl },
   };
 }

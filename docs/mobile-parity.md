@@ -3220,3 +3220,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `src/lib/native/visualizations.ts` (`op=build` z `background: true` — przeliczenie w tle w procesie serwera, `visualizationBuildState`, pliki wysyłane po 6 naraz), `route.ts` (`op=build_state`), `visualizationsApi.ts` (`buildInBackground` — start i odpytywanie stanu), `VisualizationEditor.tsx` (odświeżanie po zapisie i „Przelicz” przez `buildInBackground`).
 - **Mac** — `VisualizationsStore.swift` (`buildInBackground` / `pollBuild` zamiast jednego zapytania z 15-minutowym czasem oczekiwania).
 - **Telefon** — bez zmian. Bez migracji.
+
+### Wizualizacje: znak wodny w linku dla klienta (u410)
+
+- **Wizualizator** — `watermark.py` (nowy: rzędy adresu strony i logo marki na obrazie, JPEG), `package.py` (kopie `<klucz>_znak` widoków, obrotu i rzutu; `znak` w `scena.json`, logo `znak/logo.*` w paczce), testy `test_watermark_image`, `test_package_watermarked_views`, README.
+- **CRM** — `src/lib/native/visualizations.ts` (adres strony i logo marki oferty albo firmy domyślnej do paczki, `image/jpeg`), `visualizationScene.ts` (nazwy plików ze znakiem), `visualizationShare.server.ts` (link tylko z obrazami ze znakiem), `VisualizationWatermark.tsx` (nowy: nakładka na scenę 3D), `SharedSceneViewer.tsx`, `SharedVisualizationView.tsx` (wydruk bez wizualizacji, bez „zapisz obraz”).
+- **Mac** — bez zmian w kodzie (lista plików z serwera pokazuje kopie ze znakiem). **Telefon** — bez zmian. Bez migracji.

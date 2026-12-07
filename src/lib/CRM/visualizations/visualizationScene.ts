@@ -1733,6 +1733,10 @@ export const VISUALIZATION_FILE_LABELS: Record<string, string> = {
   widok_scena: 'Widok sceny (PNG)',
   widok_calosc: 'Widok całości (PNG)',
   scena: 'Scena (JSON)',
+  // Kopie ze znakiem wodnym (u410) — te same obrazy co w linku dla klienta, do wysłania klientowi.
+  widok_scena_znak: 'Widok sceny dla klienta (JPG, znak wodny)',
+  widok_calosc_znak: 'Widok całości dla klienta (JPG, znak wodny)',
+  rzut_png_znak: 'Rzut z góry dla klienta (JPG, znak wodny)',
 };
 
 /** Nazwa pliku w plikach eventu / do pobrania: „Omega — Capture.mvr”. */
@@ -1742,6 +1746,7 @@ export function visualizationFileName(name: string, key: string, path: string): 
   const label: Record<string, string> = {
     capture_mvr: 'Capture', capture_mvr_glb: 'Capture GLB', mapp3d: 'MAPP 3D', mapp3d_dxf: 'MAPP 3D rysunek', mapp3d_glosniki: 'głośniki',
     web_glb: 'model 3D', scena_usdz: 'model 3D', rzut_png: 'rzut', widok_scena: 'widok sceny', widok_calosc: 'widok całości', scena: 'scena',
+    widok_scena_znak: 'widok sceny dla klienta', widok_calosc_znak: 'widok całości dla klienta', rzut_png_znak: 'rzut dla klienta',
   };
   return `${base} — ${label[key] ?? key}.${ext}`;
 }
