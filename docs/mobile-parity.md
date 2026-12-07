@@ -3173,3 +3173,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationTableware.swift` (nowy, te same reguły i siatki), `VisualizationStructures.swift` (`Piece`, `cached`, `mm` dostępne w module), `VisualizationModels.swift` (bryły stołów i krzeseł w rzędach, zapotrzebowanie), `VisualizationsStore.swift` (`tableWare`, `loadTableWare`, `useWare`, `dressAllTables`), `VisualizationEditorView.swift` (to samo w panelu stołu).
 - **Wizualizator** — `tableware.py` (nowy), `geometry.py` (stół z krzesłami i nakryciem jako jedna bryła z kolorami ścian, usunięte `chair_mesh` i `_place`), test `test_tableware.py`, README.
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.
+
+### Wizualizacje: zastawa z wymiarów producentów — sztućce, talerze, szkło i serwetki zamiast atrap (u403)
+
+- **CRM** — `visualizationTableware.ts` (`WARE_MODELS`, bryły z kart: sztućce HENDI Profi Line z przekrojów i łuku trzonka, zęby widelca, czerpak łyżki; talerze Lubiana, szkło Krosno i kieliszek do szampana z magazynu jako bryły obrotowe ze ścianką; podstawki z rantem albo kulkami; serwetka-wachlarz i złożona; sztućce bliżej podkładki).
+- **Mac** — `VisualizationTableware.swift` (to samo, te same liczby).
+- **Wizualizator** — `tableware.py` (to samo; lżejsza wersja do plików), `geometry.py` (stół, krzesło i nakrycie jako osobne bryły, w GLB instancje), `package.py` (USDZ bez nakrycia, widok sceny bez nakrycia), `models.py` (podgląd: drobne trójkąty razem, bryły liczone raz — obraz bez zmian, szybciej), test `test_tableware.py`, README.
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.

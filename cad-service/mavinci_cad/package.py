@@ -72,13 +72,14 @@ def render_views(glb_path: Path, out: Path, name: str, floor: dict | None = None
     whole = _pick(src, lambda n, c: not n.startswith("Sala — ściany"))
     if not whole.geometry:
         return files
-    (out / f"{name}_scena.usdz").write_bytes(to_usdz(whole))
+    # AR (USDZ) bez nakrycia stołów (u403): sztućce, talerze i szkło przy każdym miejscu — plik do telefonu byłby za duży.
+    (out / f"{name}_scena.usdz").write_bytes(to_usdz(_pick(whole, lambda n, c: not n.startswith("Nakrycie"))))
     files["scena_usdz"] = f"{name}_scena.usdz"
     render_preview(whole, out / f"{name}_widok_calosc.png", size_px=900, width_px=1500, azimuth_deg=62.0,
                    elevation_deg=40.0)
     files["widok_calosc"] = f"{name}_widok_calosc.png"
-    # Scena z widowni: sprzęt do 4 m przed sceną (bez stołów), podłoga pod nim.
-    near = _pick(src, lambda n, c: not n.startswith(VENUE_NODES) and not n.startswith(("Stół", "Krzes"))
+    # Scena z widowni: sprzęt do 4 m przed sceną (bez stołów, krzeseł i nakrycia), podłoga pod nim.
+    near = _pick(src, lambda n, c: not n.startswith(VENUE_NODES) and not n.startswith(("Stół", "Krzes", "Nakrycie"))
                  and c[0] <= 4.0)
     if near.geometry:
         lo, hi = near.bounds

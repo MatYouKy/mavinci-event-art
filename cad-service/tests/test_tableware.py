@@ -1,7 +1,9 @@
-"""Nakrycie stołów (u402): obrus, krzesła i zastawa jak w edytorze wizualizacji (``visualizationTableware.ts``)."""
+"""Nakrycie stołów (u402–u403): obrus, krzesła i zastawa jak w edytorze wizualizacji (``visualizationTableware.ts``), wymiary
+zastawy z kart producentów (``tableware.WARE_MODELS``)."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from mavinci_cad import tableware
@@ -18,58 +20,120 @@ FULL = {
 def _table(kind: str, params: dict):
     scene = Scene(name="t")
     scene.add(Item(kind, "Stół 1", params=params))
-    parts, geo = expand_scene(scene)
-    part = next(p for p in parts if p.name == "Stół 1")
-    return part, geo.mesh(part.geom_key)
+    return expand_scene(scene)
 
 
 def _colors(mesh) -> set:
     return {tuple(int(v) for v in c[:3]) for c in mesh.visual.face_colors}
 
 
+def _rgb(*colors) -> set:
+    return {_hex_rgba(c)[:3] for c in colors}
+
+
+def _role(parts, role: str) -> np.ndarray:
+    return np.concatenate([pos for r, pos, _ in parts if r == role])
+
+
 def test_table_dressing_defaults_like_editor():
-    """Bez ustawień: obrus do ziemi w kolorze domyślnym, krzesła bankietowe, bez nakrycia (jak przed u402 w edytorze)."""
-    part, mesh = _table("table_round", {"diameter": 1.8, "seats": 10, "chair_offset": 0.275})
-    assert part.color == pytest.approx(tuple(c / 255 for c in _hex_rgba(tableware.WARE["cloth_color"])))
-    assert _colors(mesh) == {_hex_rgba(c)[:3] for c in (tableware.WARE["cloth_color"], tableware.WARE["chair_color"], tableware.WARE["frame"])}
-    assert mesh.bounds[1][2] == pytest.approx(0.926)  # słupki oparcia krzesła bankietowego
-    # Krzesła 0,275 m od krawędzi stołu (środek siedziska) — jak w edytorze (CHAIR_ZONE_M / 2).
-    assert mesh.bounds[1][0] == pytest.approx(0.9 + 0.275 + 0.215, abs=1e-3)
+    """Bez ustawień: obrus do ziemi, przy każdym miejscu krzesło bankietowe (ta sama bryła), bez nakrycia."""
+    parts, geo = _table("table_round", {"diameter": 1.8, "seats": 10, "chair_offset": 0.275})
+    table = parts[0]
+    assert table.name == "Stół 1" and table.outline == "circle_table"
+    assert _colors(geo.mesh(table.geom_key)) == _rgb(tableware.WARE["cloth_color"])
+    chairs = [p for p in parts if p.name == "Krzesło"]
+    assert len(chairs) == 10 and len({p.geom_key for p in chairs}) == 1 and not [p for p in parts if p.name == "Nakrycie"]
+    assert all(p.outline == "none" and p.catalog is None for p in chairs)
+    assert _colors(geo.mesh(chairs[0].geom_key)) == _rgb(tableware.WARE["chair_color"], tableware.WARE["frame"])
+    # Krzesła 0,275 m od krawędzi stołu (środek siedziska) — jak w edytorze (CHAIR_ZONE_M / 2), przodem do stołu.
+    first = chairs[0].matrix
+    assert first[0, 3] == pytest.approx(0.9 + 0.275) and first[1, 3] == pytest.approx(0.0, abs=1e-9)
+    assert first[:3, 0] @ np.array([-1.0, 0.0, 0.0]) == pytest.approx(1.0)
 
 
 def test_table_dressing_full_setting():
-    """Pełne nakrycie: obrus ze zwisem i nogi stołu, pokrowce z szarfą, podkładki z kulkami, talerze, serwetki, sztućce, kieliszki."""
-    part, mesh = _table("table_round", {"diameter": 1.8, "seats": 10, "chair_offset": 0.275, **FULL})
-    assert part.color == pytest.approx((0x11 / 255, 0x22 / 255, 0x33 / 255, 1.0))
-    expected = {"#112233", "#ffffff", "#aa0000", "#1f1f22", tableware.WARE["plate"], "#880000", tableware.CUTLERY["gold"],
-                tableware.WARE["glass"], tableware.WARE["legs"]}
-    assert _colors(mesh) == {_hex_rgba(c)[:3] for c in expected}
-    # Nakrycie na blacie (nad 0,762 m przy obrusie ze zwisem), kieliszek do szampana 21,5 cm.
-    glass = mesh.visual.face_colors[:, :3].tolist().count(list(_hex_rgba(tableware.WARE["glass"])[:3]))
-    assert glass > 0
-    tops = mesh.triangles[(mesh.visual.face_colors[:, :3] == _hex_rgba(tableware.WARE["glass"])[:3]).all(axis=1)]
-    assert tops[:, :, 2].min() == pytest.approx(0.762) and tops[:, :, 2].max() == pytest.approx(0.762 + 0.215)
-    # Ta sama scena — ta sama siatka; inne nakrycie — inna.
+    """Pełne nakrycie: obrus ze zwisem i nogi, pokrowce z szarfą, przy każdym miejscu nakrycie (ta sama bryła) od krawędzi stołu."""
+    parts, geo = _table("table_round", {"diameter": 1.8, "seats": 10, "chair_offset": 0.275, **FULL})
+    table, chairs, places = parts[0], [p for p in parts if p.name == "Krzesło"], [p for p in parts if p.name == "Nakrycie"]
+    assert table.color == pytest.approx((0x11 / 255, 0x22 / 255, 0x33 / 255, 1.0))
+    assert _colors(geo.mesh(table.geom_key)) == _rgb("#112233", tableware.WARE["legs"])
+    assert _colors(geo.mesh(chairs[0].geom_key)) == _rgb("#ffffff", "#aa0000")
+    assert len(places) == 10 and len({p.geom_key for p in places}) == 1
+    place = geo.mesh(places[0].geom_key)
+    assert _colors(place) == _rgb("#1f1f22", tableware.WARE["plate"], "#880000", tableware.CUTLERY["gold"], tableware.WARE["glass"])
+    # Nakrycie na obrusie (2 mm nad blatem 0,76 m), od krawędzi stołu w głąb; najwyższy kieliszek do szampana 215 mm.
+    m = places[0].matrix
+    assert m[2, 3] == pytest.approx(0.762) and m[0, 3] == pytest.approx(0.9)
+    assert place.bounds[0][2] == pytest.approx(0.0, abs=1e-6) and place.bounds[1][2] == pytest.approx(0.215)
+    # Ta sama scena — te same bryły; inna serwetka — inne nakrycie, te same krzesła.
     scene = Scene(name="t")
     scene.add(Item("table_round", "A", params={"diameter": 1.8, "seats": 10, **FULL}))
-    scene.add(Item("table_round", "B", x=3, params={"diameter": 1.8, "seats": 10, **FULL}))
-    scene.add(Item("table_round", "C", x=6, params={"diameter": 1.8, "seats": 10, **FULL, "napkin_color": "#008800"}))
+    scene.add(Item("table_round", "B", x=3, params={"diameter": 1.8, "seats": 10, **FULL, "napkin_color": "#008800"}))
     parts, _ = expand_scene(scene)
-    keys = {p.name: p.geom_key for p in parts}
-    assert keys["A"] == keys["B"] != keys["C"]
+    keys = {(p.item.name, p.name): p.geom_key for p in parts}
+    assert keys[("A", "Krzesło")] == keys[("B", "Krzesło")] and keys[("A", "Nakrycie")] != keys[("B", "Nakrycie")]
 
 
 def test_rect_table_bare_top_and_legs():
     """Stół prostokątny bez obrusa: blat i nogi, nakrycie po obu stronach (8 miejsc), krzesła chiavari z poduszką."""
-    _, mesh = _table("table_rect", {"length": 2.4, "width": 0.9, "seats_per_side": 4, "sides": 2, "chair_offset": 0.275,
-                                    "cloth": "none", "chair": "chiavari", "chair_color": "#c9a227", "plates": "flat",
-                                    "cutlery": "silver"})
-    assert _colors(mesh) == {_hex_rgba(c)[:3] for c in (tableware.WARE["top"], tableware.WARE["legs"], "#c9a227", tableware.WARE["cushion"],
-                                                         tableware.WARE["plate"], tableware.CUTLERY["silver"])}
-    plates = mesh.triangles[(mesh.visual.face_colors[:, :3] == _hex_rgba(tableware.WARE["plate"])[:3]).all(axis=1)]
-    # Talerze przy obu długich bokach, na blacie (0,76 m), w obrysie stołu.
-    assert plates[:, :, 0].min() < -0.2 and plates[:, :, 0].max() > 0.2 and abs(plates[:, :, 0]).max() < 0.45
-    assert plates[:, :, 2].min() == pytest.approx(0.76)
+    parts, geo = _table("table_rect", {"length": 2.4, "width": 0.9, "seats_per_side": 4, "sides": 2, "chair_offset": 0.275,
+                                       "cloth": "none", "chair": "chiavari", "chair_color": "#c9a227", "plates": "flat",
+                                       "cutlery": "silver"})
+    assert _colors(geo.mesh(parts[0].geom_key)) == _rgb(tableware.WARE["top"], tableware.WARE["legs"])
+    places = [p for p in parts if p.name == "Nakrycie"]
+    assert len(places) == 8
+    # Nakrycia przy obu długich bokach, na krawędzi stołu (x = ±0,45 m), na blacie 0,76 m, przodem do środka stołu.
+    xs = sorted(round(p.matrix[0, 3], 6) for p in places)
+    assert xs == [-0.45] * 4 + [0.45] * 4 and all(p.matrix[2, 3] == pytest.approx(0.76) for p in places)
+    for p in places:
+        assert p.matrix[:3, 0] @ np.array([-np.sign(p.matrix[0, 3]), 0.0, 0.0]) == pytest.approx(1.0)
+    assert _colors(geo.mesh(places[0].geom_key)) == _rgb(tableware.WARE["plate"], tableware.CUTLERY["silver"])
+
+
+def test_tableware_dimensions_from_manufacturers():
+    """Wymiary zastawy jak na kartach producentów: sztućce HENDI Profi Line, porcelana Lubiana, szkło Krosno, sprzęt z magazynu."""
+    m = tableware.WARE_MODELS
+    d = tableware.dressing({"plates": "soup", "charger": "rim", "charger_size": 0.32, "cutlery": "silver",
+                            "glasses": ["water", "wine", "flute"]})
+    parts = tableware.place_parts(d)
+    s, edge = 0.32, tableware.WARE["edge"]
+    metal = _role(parts, "cutlery")
+    # Widelec przy x = 0,04: od końca trzonka do czubków zębów 205 mm, nóż 225 mm, łyżka 205 mm.
+    fork = metal[np.abs(metal[:, 1] - (s / 2 + 0.028)) < 0.02]
+    assert fork[:, 0].max() - fork[:, 0].min() == pytest.approx(m["fork"]["length"], abs=1e-6)
+    knife = metal[np.abs(metal[:, 1] + (s / 2 + 0.022)) < 0.015]
+    assert knife[:, 0].max() - knife[:, 0].min() == pytest.approx(m["knife"]["length"], abs=1e-6)
+    spoon = metal[(np.abs(metal[:, 1] + (s / 2 + 0.06)) < 0.025) & (metal[:, 0] < 0.3)]
+    assert spoon[:, 0].max() - spoon[:, 0].min() == pytest.approx(m["spoon"]["length"], abs=1e-6)
+    dessert = metal[metal[:, 0] > edge + s]
+    assert dessert[:, 1].max() - dessert[:, 1].min() == pytest.approx(m["dessert"]["length"], abs=1e-3)
+    assert fork[:, 2].max() < 0.016 and knife[:, 2].max() - knife[:, 2].min() <= 0.005 + 1e-9
+    # Talerz płytki Ø 270 mm, głęboki Ø 225 mm na płytkim, podstawka Ø 320 mm ze złotym rantem 15 mm.
+    plate = _role(parts, "plate")
+    cx = edge + s / 2
+    r = np.hypot(plate[:, 0] - cx, plate[:, 1])
+    assert r.max() == pytest.approx(m["plate"]["diameter"] / 2, abs=1e-6)
+    assert plate[:, 2].max() == pytest.approx(tableware.CHARGER_FLOOR + tableware.PLATE_FLOOR + m["soup"]["height"])
+    charger = _role(parts, "charger")
+    assert np.hypot(charger[:, 0] - cx, charger[:, 1]).max() == pytest.approx(s / 2, abs=1e-6)
+    assert charger[:, 2].max() == pytest.approx(m["charger"]["rim"])
+    beads = _role(tableware.place_parts(tableware.dressing({"charger": "beads", "charger_size": 0.32})), "charger")
+    assert beads[:, 2].max() == pytest.approx(m["charger"]["beads"])
+    # Szkło: wysokość i największa średnica każdego naczynia.
+    glass = _role(parts, "glass")
+    for name, (x, y) in {"water": (edge + s + 0.035, -s / 2 + 0.02), "wine": (edge + s - 0.01, -s / 2 - 0.06),
+                         "flute": (edge + s + 0.065, -s / 2 + 0.1)}.items():
+        rr = np.hypot(glass[:, 0] - x, glass[:, 1] - y)
+        own = glass[rr <= m[name]["diameter"] / 2 + 0.001]
+        assert own[:, 2].max() == pytest.approx(m[name]["height"]), name
+        assert 2 * np.hypot(own[:, 0] - x, own[:, 1] - y).max() == pytest.approx(m[name]["diameter"], abs=2e-3), name
+    # Wersja do plików: te same wymiary (sztućce co do 1 mm — rzadsze przekroje łuku), mniej trójkątów.
+    light = tableware.place_parts(d, fine=False)
+    assert sum(len(p) for _, p, _ in light) < sum(len(p) for _, p, _ in parts) / 2
+    for role in ("plate", "glass", "charger", "cutlery"):
+        a, b = _role(parts, role), _role(light, role)
+        tol = 1e-3 if role == "cutlery" else 1e-6
+        assert b.max(axis=0) == pytest.approx(a.max(axis=0), abs=tol) and b.min(axis=0) == pytest.approx(a.min(axis=0), abs=tol), role
 
 
 def test_table_dressing_validation():

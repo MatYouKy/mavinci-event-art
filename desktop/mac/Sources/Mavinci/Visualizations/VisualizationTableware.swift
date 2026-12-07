@@ -268,21 +268,6 @@ enum SceneTableware {
         }
     }
 
-    /// Graniastosłup z wielokąta wypukłego w płaszczyźnie y–z, od x0 do x1 (serwetka stojąca).
-    private static func prismX(_ piece: SceneStructures.Piece, _ profile: [SIMD2<Double>], _ x0: Double, _ x1: Double) {
-        let n = Double(profile.count)
-        let cy = profile.map(\.x).reduce(0, +) / n, cz = profile.map(\.y).reduce(0, +) / n
-        for i in profile.indices {
-            let a = profile[i], b = profile[(i + 1) % profile.count]
-            let ny = (a.x + b.x) / 2 - cy, nz = (a.y + b.y) / 2 - cz
-            let l = (ny * ny + nz * nz).squareRoot()
-            let len = l > 0 ? l : 1
-            piece.flat([SIMD3(x0, a.x, a.y), SIMD3(x0, b.x, b.y), SIMD3(x1, b.x, b.y), SIMD3(x1, a.x, a.y)], SIMD3(0, ny / len, nz / len))
-        }
-        piece.flat(profile.map { SIMD3(x0, $0.x, $0.y) }, SIMD3(-1, 0, 0))
-        piece.flat(profile.map { SIMD3(x1, $0.x, $0.y) }, SIMD3(1, 0, 0))
-    }
-
     /// Prostokąt ±hx × ±hy ze ściętymi narożnikami — obrys pokrowca krzesła.
     private static func chamfered(_ hx: Double, _ hy: Double, _ cut: Double) -> [SIMD2<Double>] {
         [SIMD2(-hx + cut, -hy), SIMD2(hx - cut, -hy), SIMD2(hx, -hy + cut), SIMD2(hx, hy - cut), SIMD2(hx - cut, hy),
@@ -332,8 +317,288 @@ enum SceneTableware {
         }
     }
 
-    /// Nakrycie jednego miejsca: podkładka (rant albo kulki), talerze, serwetka, widelec z lewej, nóż i łyżka z prawej,
-    /// łyżeczka nad talerzem, kieliszki nad nożem (woda, wino, szampan). Brak nakrycia — pusta lista.
+    // MARK: Bryły nakrycia z wymiarów producentów (u403)
+
+    // Wzorce nakrycia — wymiary z kart producentów (jak `WARE_MODELS` w CRM): sztućce HENDI Profi Line (HoReCa, stal 18/0;
+    // widelec 205 mm, grubość 2,5 mm, nóż 225 mm, łyżka 205 mm, łyżka deserowa 186 mm), porcelana hotelowa Lubiana (talerz
+    // płytki Ø 270 mm, głęboki Ø 225 mm), szkło Krosno (kieliszek do wina Krista 250 ml — wys. 181 mm, Ø 87 mm; szklanka Pure
+    // 300 ml — wys. 95 mm, Ø 80 mm), z magazynu: kieliszek do szampana (wys. 215 mm, Ø 65 mm) i podstawki pod talerz (Ø 320 mm;
+    // złoty rant — wys. 15 mm, czarne kulki — 30 mm).
+    static let spoonLength = 0.205, dessertLength = 0.186, soupHeight = 0.0458
+
+    private typealias Curve = [(Double, Double)]
+    private typealias V3 = SIMD3<Double>
+
+    private static let forkWidth: Curve = [(0, 0), (0.001, 0.0096), (0.003, 0.0159), (0.006, 0.0208), (0.009, 0.0232), (0.012, 0.024),
+                                           (0.06, 0.0195), (0.118, 0.0085), (0.135, 0.0105), (0.15, 0.0175), (0.162, 0.0235), (0.168, 0.026)]
+    private static let forkThick: Curve = [(0, 0.0022), (0.1, 0.0025), (0.125, 0.003), (0.148, 0.0022), (0.168, 0.0018)]
+    private static let forkBottom: Curve = [(0, 0), (0.05, 0.002), (0.1, 0.0068), (0.125, 0.0102), (0.145, 0.0082), (0.16, 0.003),
+                                            (0.172, 0.0012), (0.19, 0.0016), (0.205, 0.004)]
+    private static let tineWidth: Curve = [(0.164, 0.0042), (0.195, 0.0031), (0.205, 0.0027)]
+    private static let tinePitch = 0.00733
+    private static let knifeWidth: Curve = [(0, 0), (0.001, 0.0085), (0.0025, 0.0128), (0.005, 0.0167), (0.0075, 0.0186), (0.0095, 0.019),
+                                            (0.08, 0.017), (0.112, 0.0128), (0.122, 0.0108), (0.135, 0.0148), (0.165, 0.0185), (0.19, 0.0175),
+                                            (0.205, 0.0145), (0.215, 0.0102), (0.221, 0.0058), (0.2245, 0.0016), (0.225, 0)]
+    private static let knifeThick: Curve = [(0, 0.0042), (0.06, 0.005), (0.11, 0.0045), (0.12, 0.0028), (0.13, 0.0017), (0.225, 0.0011)]
+    private static let knifeBottom: Curve = [(0, 0), (0.11, 0), (0.125, 0.0012), (0.17, 0.0008), (0.225, 0.0002)]
+    /// Ostrze od tej odległości; ostrze proste po stronie +y (przy talerzu), grzbiet opada do czubka.
+    private static let knifeBlade = 0.122, knifeEdge = 0.0054
+    private static let spoonWidth: Curve = [(0, 0), (0.001, 0.0096), (0.003, 0.0159), (0.006, 0.0208), (0.009, 0.0232), (0.012, 0.024),
+                                            (0.06, 0.0195), (0.118, 0.0085), (0.13, 0.0095), (0.141, 0.0112)]
+    private static let spoonThick: Curve = [(0, 0.0022), (0.1, 0.0025), (0.125, 0.003), (0.141, 0.0016)]
+    private static let spoonBottom: Curve = [(0, 0), (0.05, 0.002), (0.1, 0.0068), (0.125, 0.0102), (0.141, 0.0083)]
+    /// Czerpak: środek, półosie (wzdłuż, w poprzek), poszerzenie ku czubkowi, głębokość, ścianka [m].
+    private static let bowlCx = 0.1725, bowlA = 0.0325, bowlB = 0.021, bowlEgg = 0.1, bowlDepth = 0.0085, bowlWall = 0.0012
+
+    /// Profile brył obrotowych (r, z) [m]: od środka spodu na zewnątrz, w górę i z powrotem do środka wierzchu.
+    private static let plateProfile: Curve = [(0, 0.004), (0.072, 0.004), (0.074, 0.0006), (0.0765, 0), (0.0835, 0), (0.086, 0.0012),
+                                              (0.088, 0.004), (0.105, 0.0085), (0.125, 0.0137), (0.1333, 0.0168), (0.135, 0.0192),
+                                              (0.1343, 0.0214), (0.1324, 0.0228), (0.1295, 0.0233), (0.124, 0.0205), (0.103, 0.0148),
+                                              (0.095, 0.0112), (0.088, 0.009), (0.08, 0.008), (0, 0.008)]
+    private static let soupProfile: Curve = [(0, 0.004), (0.046, 0.004), (0.048, 0.0006), (0.0505, 0), (0.0555, 0), (0.058, 0.0012), (0.06, 0.004),
+                                             (0.068, 0.013), (0.076, 0.024), (0.083, 0.031), (0.09, 0.0345), (0.104, 0.0385), (0.1105, 0.0405),
+                                             (0.1125, 0.0428), (0.1119, 0.0448), (0.11, 0.0458), (0.105, 0.0452), (0.093, 0.0418), (0.086, 0.0392),
+                                             (0.081, 0.0355), (0.074, 0.0275), (0.066, 0.018), (0.058, 0.011), (0.05, 0.0085), (0.04, 0.008),
+                                             (0, 0.008)]
+    private static let wineProfile: Curve = [(0, 0.0016), (0.02, 0.0009), (0.0335, 0.0002), (0.0352, 0.0008), (0.0353, 0.0018), (0.034, 0.0028),
+                                             (0.022, 0.0042), (0.012, 0.0065), (0.006, 0.0105), (0.0042, 0.016), (0.0037, 0.035), (0.0036, 0.055),
+                                             (0.0039, 0.068), (0.0055, 0.074), (0.0095, 0.079), (0.017, 0.0845), (0.027, 0.0925), (0.0365, 0.104),
+                                             (0.0425, 0.118), (0.0435, 0.128), (0.0425, 0.141), (0.0393, 0.155), (0.0347, 0.169), (0.0313, 0.1797),
+                                             (0.0306, 0.181), (0.0298, 0.1802), (0.03, 0.179), (0.0333, 0.169), (0.0379, 0.155), (0.0412, 0.141),
+                                             (0.0422, 0.128), (0.0412, 0.118), (0.0352, 0.1045), (0.0258, 0.0935), (0.016, 0.086), (0.0085, 0.0812),
+                                             (0.0035, 0.0795), (0, 0.079)]
+    private static let waterProfile: Curve = [(0, 0.0012), (0.026, 0.0005), (0.0305, 0), (0.032, 0.001), (0.0325, 0.004), (0.0355, 0.04),
+                                              (0.0385, 0.075), (0.0398, 0.0935), (0.0394, 0.095), (0.0386, 0.0946), (0.0386, 0.0935), (0.0373, 0.075),
+                                              (0.0343, 0.04), (0.0313, 0.012), (0.028, 0.0085), (0, 0.008)]
+    private static let fluteProfile: Curve = [(0, 0.0014), (0.02, 0.0008), (0.0315, 0.0002), (0.0325, 0.0008), (0.0324, 0.0018), (0.031, 0.0026),
+                                              (0.02, 0.0038), (0.01, 0.006), (0.005, 0.0095), (0.0036, 0.015), (0.0032, 0.05), (0.0033, 0.085),
+                                              (0.0045, 0.093), (0.008, 0.099), (0.0145, 0.108), (0.0215, 0.122), (0.0262, 0.14), (0.0275, 0.16),
+                                              (0.0272, 0.18), (0.0262, 0.2), (0.0254, 0.2135), (0.0248, 0.215), (0.0241, 0.2143), (0.0243, 0.2132),
+                                              (0.025, 0.2), (0.026, 0.18), (0.0263, 0.16), (0.025, 0.141), (0.0203, 0.1235), (0.0134, 0.1095),
+                                              (0.0068, 0.1005), (0.003, 0.097), (0, 0.0965)]
+    /// Podstawka pod talerz: profil względem promienia `R` (rant 15 mm albo ścianka pod kulki — z kulkami 30 mm).
+    private static func chargerProfile(_ look: ChargerLook, _ R: Double) -> Curve {
+        if look == .rim {
+            return [(0, 0), (R - 0.03, 0), (R - 0.018, 0.0025), (R - 0.008, 0.0075), (R - 0.0025, 0.0115), (R, 0.0135), (R - 0.0005, 0.0146),
+                    (R - 0.0025, 0.015), (R - 0.006, 0.0143), (R - 0.012, 0.0105), (R - 0.02, 0.006), (R - 0.028, 0.003), (R - 0.036, 0.0025),
+                    (0, 0.0025)]
+        }
+        return [(0, 0), (R - 0.034, 0), (R - 0.02, 0.004), (R - 0.011, 0.012), (R - 0.006, 0.018), (R - 0.0035, 0.0195), (R - 0.0055, 0.0205),
+                (R - 0.0095, 0.0205), (R - 0.013, 0.0175), (R - 0.02, 0.01), (R - 0.028, 0.0045), (R - 0.038, 0.0025), (0, 0.0025)]
+    }
+    /// Wierzch środka podstawki, kulki (promień, odległość środka od brzegu, wysokość środka, odstęp), wierzch dna talerza.
+    private static let chargerFloor = 0.0025, beadR = 0.005, beadInset = 0.0055, beadZ = 0.025, beadPitch = 0.0105, plateFloor = 0.008
+    private static let handleEnd: [Double] = [0, 0.0005, 0.001, 0.002, 0.003, 0.0045, 0.006, 0.0075, 0.009, 0.0105]
+
+    /// Położenie części nakrycia w układzie nakrycia: przesunięcie i obrót wokół pionu `a` [rad].
+    private struct Place {
+        var x = 0.0, y = 0.0, z = 0.0, a = 0.0
+        func point(_ p: V3) -> V3 {
+            let c = cos(a), s = sin(a)
+            return V3(x + p.x * c - p.y * s, y + p.x * s + p.y * c, z + p.z)
+        }
+        func normal(_ n: V3) -> V3 {
+            let c = cos(a), s = sin(a)
+            return V3(n.x * c - n.y * s, n.x * s + n.y * c, n.z)
+        }
+    }
+
+    private static func unit3(_ a: V3) -> V3 {
+        let l = SceneStructures.dot(a, a).squareRoot()
+        return l < 1e-15 ? V3(0, 0, 0) : a / l
+    }
+
+    /// Trójkąt przodem w stronę normalnych wierzchołków (zdegenerowany — pomijany).
+    private static func face(_ piece: SceneStructures.Piece, _ a: V3, _ b: V3, _ c: V3, _ na: V3, _ nb: V3, _ nc: V3) {
+        let e = SceneStructures.cross(b - a, c - a)
+        if SceneStructures.dot(e, e) < 1e-30 { return }
+        if SceneStructures.dot(e, na + nb + nc) < 0 {
+            piece.tri(a, c, b, na, nc, nb)
+        } else {
+            piece.tri(a, b, c, na, nb, nc)
+        }
+    }
+
+    /// Czworokąty między kolejnymi pierścieniami punktów, położone w `f`.
+    private static func quads(_ piece: SceneStructures.Piece, _ rows: [[V3]], _ normals: [[V3]], _ f: Place) {
+        let P = rows.map { $0.map(f.point) }
+        let N = normals.map { $0.map(f.normal) }
+        let m = rows[0].count
+        for i in 0..<(rows.count - 1) {
+            for j in 0..<m {
+                let j1 = (j + 1) % m
+                face(piece, P[i][j], P[i + 1][j], P[i + 1][j1], N[i][j], N[i + 1][j], N[i + 1][j1])
+                face(piece, P[i][j], P[i + 1][j1], P[i][j1], N[i][j], N[i + 1][j1], N[i][j1])
+            }
+        }
+    }
+
+    /// Powierzchnia z pierścieni punktów: normalne z różnic sąsiednich punktów (pierścień zwinięty — z sąsiedniego wiersza).
+    private static func grid(_ piece: SceneStructures.Piece, _ rows: [[V3]], flip: Bool, _ f: Place) {
+        let n = rows.count, m = rows[0].count
+        func at(_ i: Int, _ j: Int) -> V3 { rows[i][(j + m) % m] }
+        var normals: [[V3]] = []
+        for i in 0..<n {
+            var out: [V3] = []
+            for j in 0..<m {
+                var du = at(i, j + 1) - at(i, j - 1)
+                if SceneStructures.dot(du, du) < 1e-20 {
+                    let k = i == 0 ? 1 : (i == n - 1 ? n - 2 : i)
+                    du = at(k, j + 1) - at(k, j - 1)
+                }
+                let dv = at(min(n - 1, i + 1), j) - at(max(0, i - 1), j)
+                let c = unit3(SceneStructures.cross(du, dv))
+                out.append(flip ? -c : c)
+            }
+            normals.append(out)
+        }
+        quads(piece, rows, normals, f)
+    }
+
+    /// Zamknięcie pierścienia płaskim wachlarzem z normalną `n`.
+    private static func cap(_ piece: SceneStructures.Piece, _ ring: [V3], _ n: V3, _ f: Place) {
+        let k = Double(ring.count)
+        var c = V3(0, 0, 0)
+        for p in ring { c += p / k }
+        let C = f.point(c), N = f.normal(n)
+        for j in ring.indices { face(piece, C, f.point(ring[j]), f.point(ring[(j + 1) % ring.count]), N, N, N) }
+    }
+
+    /// Wartość z punktów kontrolnych: przejście kosinusowe między punktami, poza zakresem — skrajna.
+    private static func curve(_ points: Curve, _ x: Double) -> Double {
+        if x <= points[0].0 { return points[0].1 }
+        for i in 1..<points.count where x <= points[i].0 {
+            let (x0, y0) = points[i - 1], (x1, y1) = points[i]
+            let u = (x - x0) / (x1 - x0)
+            return y0 + ((y1 - y0) * (1 - cos(Double.pi * u))) / 2
+        }
+        return points[points.count - 1].1
+    }
+
+    /// Punkty od x0 (z nim) do x1 (bez niego) co ok. `step`.
+    private static func steps(_ x0: Double, _ x1: Double, _ step: Double) -> [Double] {
+        let n = max(1, Int(((x1 - x0) / step).rounded(.toNearestOrAwayFromZero)))
+        return (0..<n).map { x0 + ((x1 - x0) * Double($0)) / Double(n) }
+    }
+
+    private static func superellipse(_ v: Double, _ p: Double) -> Double { (v < 0 ? -1 : 1) * pow(abs(v), p) }
+
+    /// Przekrój bryły wzdłuż x: środek `y`, spód `z`, szerokość `w`, grubość `t`.
+    private struct Station { let x: Double, y: Double, z: Double, w: Double, t: Double }
+
+    /// Bryła wzdłuż osi x (sztućce, serwetki): przekroje superelipsy (wykładnik `p`), `caps` — zamknięta na początku i końcu.
+    private static func loft(_ piece: SceneStructures.Piece, _ stations: [Station], _ f: Place, ring: Int, p: Double, caps: (Bool, Bool)) {
+        let rows = stations.map { s in
+            (0..<ring).map { j -> V3 in
+                let a = (Double(j) / Double(ring)) * Double.pi * 2
+                return V3(s.x, s.y + (s.w / 2) * superellipse(cos(a), p), s.z + s.t / 2 + (s.t / 2) * superellipse(sin(a), p))
+            }
+        }
+        grid(piece, rows, flip: false, f)
+        if caps.0 { cap(piece, rows[0], V3(-1, 0, 0), f) }
+        if caps.1 { cap(piece, rows[rows.count - 1], V3(1, 0, 0), f) }
+    }
+
+    /// Bryła obrotowa wokół pionu w (cx, cy, z0): profil od środka spodu na zewnątrz, w górę i z powrotem.
+    private static func lathe(_ piece: SceneStructures.Piece, _ profile: Curve, _ cx: Double, _ cy: Double, _ z0: Double, segs: Int,
+                              _ f: Place = Place()) {
+        let n = profile.count
+        var rows: [[V3]] = [], normals: [[V3]] = []
+        for i in 0..<n {
+            let (r, z) = profile[i]
+            let a = profile[max(0, i - 1)], b = profile[min(n - 1, i + 1)]
+            let dr = b.0 - a.0, dz = b.1 - a.1
+            var row: [V3] = [], nrow: [V3] = []
+            for j in 0..<segs {
+                let t = (Double(j) / Double(segs)) * Double.pi * 2
+                let c = cos(t), s = sin(t)
+                row.append(V3(cx + r * c, cy + r * s, z0 + z))
+                nrow.append(unit3(V3(dz * c, dz * s, -dr)))
+            }
+            rows.append(row)
+            normals.append(nrow)
+        }
+        quads(piece, rows, normals, f)
+    }
+
+    /// Widelec (HENDI Profi Line 205 mm): trzonek z zaokrąglonym końcem wygięty w łuk, szyjka, czerpak i 4 zęby podgięte do góry.
+    private static func fork(_ piece: SceneStructures.Piece, _ f: Place) {
+        let xs = handleEnd + steps(0.012, 0.168, 0.006) + [0.168]
+        loft(piece, xs.map { Station(x: $0, y: 0, z: curve(forkBottom, $0), w: curve(forkWidth, $0), t: curve(forkThick, $0)) }, f,
+             ring: 12, p: 0.5, caps: (false, true))
+        let tx = [0.164, 0.168, 0.173, 0.178, 0.183, 0.188, 0.193, 0.197, 0.2, 0.2025, 0.204, 0.205]
+        for k in 0..<4 {
+            let y = (Double(k) - 1.5) * tinePitch
+            loft(piece, tx.map { x in
+                let tip = x > 0.2015 ? max(0, 1 - pow((x - 0.2015) / 0.0035, 2)).squareRoot() : 1
+                return Station(x: x, y: y, z: curve(forkBottom, x), w: curve(tineWidth, x) * tip, t: 0.0016)
+            }, f, ring: 8, p: 0.6, caps: (false, false))
+        }
+    }
+
+    /// Nóż (HENDI Profi Line 225 mm): trzonek, bolster, ostrze prosto przy talerzu, grzbiet opadający do zaokrąglonego czubka.
+    private static func knife(_ piece: SceneStructures.Piece, _ f: Place) {
+        let xs = handleEnd + steps(0.0095, 0.12, 0.006) + [0.12, 0.122, 0.126, 0.13] + steps(0.135, 0.215, 0.006)
+            + [0.215, 0.218, 0.221, 0.223, 0.2245, 0.225]
+        loft(piece, xs.map { x in
+            let w = curve(knifeWidth, x)
+            return Station(x: x, y: x <= knifeBlade ? 0 : knifeEdge - w / 2, z: curve(knifeBottom, x), w: w, t: curve(knifeThick, x))
+        }, f, ring: 12, p: 0.5, caps: (false, false))
+    }
+
+    /// Łyżka (HENDI Profi Line 205 mm; `k` — skala długości i szerokości, łyżka deserowa 186 mm): trzonek i czerpak z wklęsłym wnętrzem.
+    private static func spoon(_ piece: SceneStructures.Piece, _ f: Place, _ k: Double) {
+        let xs = handleEnd + steps(0.012, 0.141, 0.006) + [0.141]
+        loft(piece, xs.map { Station(x: $0 * k, y: 0, z: curve(spoonBottom, $0), w: curve(spoonWidth, $0) * k, t: curve(spoonThick, $0)) }, f,
+             ring: 12, p: 0.5, caps: (false, true))
+        let top = bowlDepth + bowlWall
+        let rings = [0, 0.2, 0.4, 0.55, 0.68, 0.79, 0.88, 0.95, 1]
+        func at(_ r: Double, _ j: Int, _ z: Double) -> V3 {
+            let t = (Double(j) / 24) * Double.pi * 2
+            return V3(k * (bowlCx + bowlA * r * cos(t)), k * bowlB * r * sin(t) * (1 + bowlEgg * cos(t)), z)
+        }
+        let inner = rings.map { r in (0..<24).map { at(r, $0, top - bowlDepth * (1 - r * r)) } }
+        let outer = rings.map { r in (0..<24).map { at(r, $0, top - bowlDepth * (1 - r * r) - bowlWall) } }
+        grid(piece, inner, flip: true, f)
+        grid(piece, outer, flip: false, f)
+        grid(piece, [outer[outer.count - 1], inner[inner.count - 1]], flip: false, f)
+    }
+
+    /// Serwetka złożona: płat o zaokrąglonych brzegach od x0 do x1, szerokość `w`, grubość `t`, środek `y`, spód `z`.
+    private static func napkinSlab(_ piece: SceneStructures.Piece, _ x0: Double, _ x1: Double, _ y: Double, _ z: Double, _ w: Double, _ t: Double) {
+        let xs = [x0, x0 + 0.002, x1 - 0.002, x1]
+        loft(piece, xs.enumerated().map { i, x in
+            let end = i == 0 || i == xs.count - 1
+            return Station(x: x, y: y, z: z, w: end ? w - 0.004 : w, t: end ? t * 0.6 : t)
+        }, Place(), ring: 16, p: 0.25, caps: (true, true))
+    }
+
+    /// Serwetka stojąca: wachlarz z 14 zakładek zebrany u dołu (y ±2,2 cm), promień 16,5 cm, zakładki ±12 mm (obie strony).
+    private static func napkinFan(_ piece: SceneStructures.Piece, _ cx: Double, _ z: Double) {
+        let K = 14, R = 0.165
+        func ray(_ k: Int) -> [V3] {
+            let e: Double = k % 2 == 0 ? -1 : 1
+            let al = -1.2 + (2.4 * Double(k)) / Double(K)
+            let base = V3(cx + e * 0.002, -0.022 + (0.044 * Double(k)) / Double(K), z)
+            let out = V3(cx + e * 0.012, R * sin(al), z + R * cos(al))
+            let mid = V3(cx + e * 0.008, base.y + 0.55 * (out.y - base.y), base.z + 0.55 * (out.z - base.z))
+            return [base, mid, out]
+        }
+        for k in 0..<K {
+            let r0 = ray(k), r1 = ray(k + 1)
+            for s in 0..<2 {
+                for (a, b, c) in [(r0[s], r0[s + 1], r1[s + 1]), (r0[s], r1[s + 1], r1[s])] {
+                    let n = unit3(SceneStructures.cross(b - a, c - a))
+                    piece.tri(a, b, c, n, n, n)
+                    piece.tri(a, c, b, -n, -n, -n)
+                }
+            }
+        }
+    }
+
+    /// Nakrycie jednego miejsca (x od krawędzi stołu w głąb, y w lewo patrząc z krzesła, z = 0 na blacie): podkładka (rant albo
+    /// kulki), talerz płytki i głęboki, serwetka, widelec z lewej, nóż i łyżka z prawej, łyżka deserowa nad talerzem, szklanka
+    /// do wody, kieliszki do wina i szampana nad nożem. Brak nakrycia — pusta lista.
     static func place(_ d: TableDressing) -> [StructureMesh] {
         guard d.hasPlace else { return [] }
         let s = d.placeSize
@@ -343,81 +608,60 @@ enum SceneTableware {
         return SceneStructures.cached(id) {
             let parts = Roles()
             let cx = edge + s / 2
-            var z = 0.0
+            var base = 0.0
             if d.charger != .bare {
                 let charger = parts.of("charger")
-                charger.frustum(SIMD3(cx, 0, 0), SIMD3(cx, 0, 0.01), s / 2 - 0.012, s / 2, 40, caps: true)
-                if d.charger == .rim {
-                    charger.frustum(SIMD3(cx, 0, 0.01), SIMD3(cx, 0, 0.013), s / 2 - 0.003, s / 2 - 0.011, 40, caps: false)
-                } else {
-                    let r = s / 2 - 0.009
-                    let n = max(12, Int((Double.pi * 2 * r / 0.016).rounded(.toNearestOrAwayFromZero)))
+                let R = s / 2
+                lathe(charger, chargerProfile(d.charger, R), cx, 0, 0, segs: 48)
+                if d.charger == .beads {
+                    let r = R - beadInset
+                    let n = max(12, Int(((Double.pi * 2 * r) / beadPitch).rounded(.toNearestOrAwayFromZero)))
+                    let ball: Curve = (0..<5).map { i in (beadR * sin((Double(i) * Double.pi) / 4), -beadR * cos((Double(i) * Double.pi) / 4)) }
                     for k in 0..<n {
-                        let a = Double(k) / Double(n) * .pi * 2
-                        let x = cx + cos(a) * r, y = sin(a) * r
-                        charger.frustum(SIMD3(x, y, 0.01), SIMD3(x, y, 0.016), 0.0035, 0.006, 6, caps: false)
-                        charger.frustum(SIMD3(x, y, 0.016), SIMD3(x, y, 0.022), 0.006, 0.0035, 6, caps: true)
+                        let t = (Double(k) / Double(n)) * Double.pi * 2
+                        lathe(charger, ball, cx + r * cos(t), r * sin(t), beadZ, segs: 6)
                     }
                 }
-                z = 0.01
+                base = chargerFloor
             }
+            var top = base
             if d.plates != .bare {
                 let dish = parts.of("plate")
-                dish.frustum(SIMD3(cx, 0, z), SIMD3(cx, 0, z + 0.018), 0.085, 0.135, 40, caps: true)
-                z += 0.018
+                lathe(dish, plateProfile, cx, 0, base, segs: 40)
+                top = base + plateFloor
                 if d.plates == .soup {
-                    dish.frustum(SIMD3(cx, 0, z), SIMD3(cx, 0, z + 0.04), 0.06, 0.115, 36, caps: true)
-                    z += 0.04
+                    lathe(dish, soupProfile, cx, 0, top, segs: 40)
+                    top += plateFloor
                 }
             }
             if d.napkin != .bare {
                 let napkin = parts.of("napkin")
                 switch d.napkin {
-                case .plate: napkin.box(cx - 0.065, cx + 0.065, -0.11, 0.11, z, z + 0.012)
+                case .plate:
+                    // Na talerzu głębokim serwetka leży na jego rancie.
+                    let z = d.plates == .soup ? base + plateFloor + soupHeight : top
+                    napkinSlab(napkin, cx - 0.065, cx + 0.065, 0, z, 0.22, 0.004)
+                    napkinSlab(napkin, cx - 0.06, cx + 0.05, 0.01, z + 0.004, 0.16, 0.003)
                 case .fan:
-                    prismX(napkin, [SIMD2(-0.07, z), SIMD2(0.07, z), SIMD2(0.07, z + 0.12), SIMD2(0, z + 0.19), SIMD2(-0.07, z + 0.12)],
-                           cx - 0.02, cx + 0.02)
-                default: napkin.box(0.04, 0.24, s / 2 + 0.03, s / 2 + 0.13, 0, 0.012)
+                    napkinFan(napkin, cx, top)
+                default:
+                    napkinSlab(napkin, 0.04, 0.24, s / 2 + 0.075, 0, 0.1, 0.005)
                 }
             }
             if cut {
                 let metal = parts.of("cutlery")
                 let side = d.napkin == .side
-                let fy = side ? s / 2 + 0.08 : s / 2 + 0.035
-                let fz = side ? 0.012 : 0
-                metal.box(0.04, 0.2, fy - 0.006, fy + 0.006, fz, fz + 0.004)
-                metal.box(0.2, 0.255, fy - 0.013, fy + 0.013, fz, fz + 0.004)
-                let ky = -(s / 2 + 0.03)
-                metal.box(0.04, 0.15, ky - 0.009, ky + 0.009, 0, 0.009)
-                metal.box(0.15, 0.27, ky - 0.008, ky + 0.008, 0, 0.003)
-                let sy = -(s / 2 + 0.065)
-                metal.box(0.04, 0.19, sy - 0.006, sy + 0.006, 0, 0.004)
-                metal.frustum(SIMD3(0.215, sy, 0), SIMD3(0.215, sy, 0.008), 0.017, 0.021, 12, caps: true)
-                let xd = edge + s + 0.02
-                metal.box(xd - 0.005, xd + 0.005, -0.055, 0.05, 0, 0.004)
-                metal.frustum(SIMD3(xd, 0.067, 0), SIMD3(xd, 0.067, 0.006), 0.012, 0.016, 10, caps: true)
+                fork(metal, Place(x: 0.04, y: side ? s / 2 + 0.075 : s / 2 + 0.028, z: side ? 0.005 : 0, a: 0))
+                knife(metal, Place(x: 0.04, y: -(s / 2 + 0.022), z: 0, a: 0))
+                spoon(metal, Place(x: 0.04, y: -(s / 2 + 0.06), z: 0, a: 0), 1)
+                spoon(metal, Place(x: edge + s + 0.02, y: -dessertLength / 2, z: 0, a: Double.pi / 2), dessertLength / spoonLength)
             }
             if d.wine || d.water || d.flute {
                 let cups = parts.of("glass")
                 let xg = edge + s + 0.035
-                if d.water {
-                    let x = xg, y = -s / 2 + 0.035
-                    cups.frustum(SIMD3(x, y, 0), SIMD3(x, y, 0.11), 0.031, 0.037, 16, caps: true)
-                }
-                if d.wine {
-                    let x = xg - 0.045, y = -s / 2 - 0.035
-                    cups.frustum(SIMD3(x, y, 0), SIMD3(x, y, 0.004), 0.035, 0.033, 16, caps: true)
-                    cups.frustum(SIMD3(x, y, 0.004), SIMD3(x, y, 0.085), 0.004, 0.004, 8, caps: false)
-                    cups.frustum(SIMD3(x, y, 0.085), SIMD3(x, y, 0.14), 0.012, 0.042, 16, caps: false)
-                    cups.frustum(SIMD3(x, y, 0.14), SIMD3(x, y, 0.2), 0.042, 0.034, 16, caps: true)
-                }
-                if d.flute {
-                    let x = xg + 0.02, y = -s / 2 + 0.115
-                    cups.frustum(SIMD3(x, y, 0), SIMD3(x, y, 0.004), 0.032, 0.03, 16, caps: true)
-                    cups.frustum(SIMD3(x, y, 0.004), SIMD3(x, y, 0.095), 0.0035, 0.0035, 8, caps: false)
-                    cups.frustum(SIMD3(x, y, 0.095), SIMD3(x, y, 0.125), 0.008, 0.026, 16, caps: false)
-                    cups.frustum(SIMD3(x, y, 0.125), SIMD3(x, y, 0.215), 0.026, 0.023, 16, caps: true)
-                }
+                if d.water { lathe(cups, waterProfile, xg, -s / 2 + 0.02, 0, segs: 32) }
+                if d.wine { lathe(cups, wineProfile, xg - 0.045, -s / 2 - 0.06, 0, segs: 32) }
+                if d.flute { lathe(cups, fluteProfile, xg + 0.03, -s / 2 + 0.1, 0, segs: 32) }
             }
             return parts.done(id, ["charger": chargerColor, "plate": plate, "napkin": napkinColor, "cutlery": CutlerySet.silver.color ?? plate,
                                    "glass": glass])

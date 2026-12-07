@@ -371,18 +371,6 @@ def dj_mesh(w: float, d: float, h: float) -> trimesh.Trimesh:
     ])
 
 
-def round_table_mesh(table: RoundTable, dress: tableware.Dressing | None = None) -> trimesh.Trimesh:
-    """Stół okrągły z krzesłami i nakryciem (``tableware.py``, u402) — jak w edytorze wizualizacji."""
-    return tableware.table_mesh(True, table.diameter, table.diameter, table.height, round_table_chairs(table), table.chair_offset,
-                                dress or tableware.Dressing())
-
-
-def rect_table_mesh(table: RectTable, dress: tableware.Dressing | None = None) -> trimesh.Trimesh:
-    """Stół prostokątny (długość wzdłuż Y) z krzesłami i nakryciem."""
-    return tableware.table_mesh(False, table.width, table.length, table.height, rect_table_chairs(table), table.chair_offset,
-                                dress or tableware.Dressing())
-
-
 # --- rozbicie sceny na części ------------------------------------------------------------------
 
 def _num(value, name: str) -> float:
@@ -683,21 +671,33 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         part(entry.label(), np.eye(4), key, color=COLORS["dj"])
         return out
 
-    if item.kind == "table_round":
-        # Obrus, krzesła i nakrycie (u402, ``tableware.py``): jedna siatka stołu z kolorami ścian.
-        table = RoundTable(**{k: v for k, v in p.items() if k in RoundTable.__dataclass_fields__})
+    if item.kind in ("table_round", "table_rect"):
+        # Obrus, krzesła i nakrycie (u402–u403, ``tableware.py``): stół, a przy każdym miejscu krzesło i nakrycie — te same bryły
+        # z kolorami ścian (w GLB instancje), nakrycie od krawędzi stołu (krzesło przesunięte o ``chair_offset`` w stronę stołu).
         dress = tableware.dressing(p, item.name)
-        key = geo.register(_key("tround", table.diameter, table.seats, table.chair_offset, *dress.key()),
-                           lambda: round_table_mesh(table, dress))
-        part(item.name, np.eye(4), key, color=tableware.rgba(dress.cloth_color), outline="circle_table")
-        return out
-
-    if item.kind == "table_rect":
-        table = RectTable(**{k: v for k, v in p.items() if k in RectTable.__dataclass_fields__})
-        dress = tableware.dressing(p, item.name)
-        key = geo.register(_key("trect", table.length, table.width, table.seats_per_side, table.sides,
-                                table.seats_on_ends, table.chair_offset, *dress.key()), lambda: rect_table_mesh(table, dress))
-        part(item.name, np.eye(4), key, color=tableware.rgba(dress.cloth_color), outline="rect_table")
+        if item.kind == "table_round":
+            table = RoundTable(**{k: v for k, v in p.items() if k in RoundTable.__dataclass_fields__})
+            key = geo.register(_key("tround", table.diameter, *dress.key()),
+                               lambda: tableware.table_body_mesh(True, table.diameter, table.diameter, table.height, dress))
+            part(item.name, np.eye(4), key, color=tableware.rgba(dress.cloth_color), outline="circle_table")
+            seats = round_table_chairs(table)
+        else:
+            table = RectTable(**{k: v for k, v in p.items() if k in RectTable.__dataclass_fields__})
+            key = geo.register(_key("trect", table.length, table.width, *dress.key()),
+                               lambda: tableware.table_body_mesh(False, table.width, table.length, table.height, dress))
+            part(item.name, np.eye(4), key, color=tableware.rgba(dress.cloth_color), outline="rect_table")
+            seats = rect_table_chairs(table)
+        ckey = geo.register(_key(*tableware.chair_key(dress)), lambda: tableware.chair_mesh(dress))
+        place = tableware.place_mesh(dress)
+        pkey = geo.register(_key(*tableware.place_key(dress)), lambda: place) if place is not None else None
+        top = tableware.place_top(dress, table.height)
+        for seat in seats:
+            part("Krzesło", item_matrix(seat.x, seat.y, 0.0, seat.rz), ckey, color=tableware.rgba(dress.chair_color), outline="none",
+                 catalog=None)
+            if pkey:
+                f = math.radians(seat.rz)
+                part("Nakrycie", item_matrix(seat.x + math.cos(f) * table.chair_offset, seat.y + math.sin(f) * table.chair_offset, top, seat.rz),
+                     pkey, color=tableware.rgba(tableware.WARE["plate"]), outline="none", catalog=None)
         return out
 
     if item.kind == "dance_floor":

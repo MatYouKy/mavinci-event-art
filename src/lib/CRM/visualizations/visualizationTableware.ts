@@ -285,23 +285,6 @@ class Roles {
   }
 }
 
-/** Graniastosłup z wielokąta wypukłego w płaszczyźnie y–z, od x0 do x1 (serwetka stojąca). */
-function prismX(piece: Piece, profile: [number, number][], x0: number, x1: number) {
-  const n = profile.length;
-  const cy = profile.reduce((s, p) => s + p[0], 0) / n;
-  const cz = profile.reduce((s, p) => s + p[1], 0) / n;
-  for (let i = 0; i < n; i++) {
-    const [ay, az] = profile[i];
-    const [by, bz] = profile[(i + 1) % n];
-    const ny = (ay + by) / 2 - cy;
-    const nz = (az + bz) / 2 - cz;
-    const l = Math.hypot(ny, nz) || 1;
-    piece.flat([[x0, ay, az], [x0, by, bz], [x1, by, bz], [x1, ay, az]], [0, ny / l, nz / l]);
-  }
-  piece.flat(profile.map(([y, z]): V3 => [x0, y, z]), [-1, 0, 0]);
-  piece.flat(profile.map(([y, z]): V3 => [x1, y, z]), [1, 0, 0]);
-}
-
 /** Prostokąt ±hx × ±hy ze ściętymi narożnikami — obrys pokrowca krzesła. */
 function chamfered(hx: number, hy: number, cut: number): [number, number][] {
   return [[-hx + cut, -hy], [hx - cut, -hy], [hx, -hy + cut], [hx, hy - cut], [hx - cut, hy], [-hx + cut, hy], [-hx, hy - cut], [-hx, -hy + cut]];
@@ -360,10 +343,320 @@ export const placeSize = (d: TableDressing) => (d.charger !== 'none' ? d.charger
 export const hasPlace = (d: TableDressing) =>
   d.plates !== 'none' || d.charger !== 'none' || d.napkin !== 'none' || d.cutlery !== 'none' || d.wine || d.water || d.flute;
 
+// MARK: Bryły nakrycia z wymiarów producentów (u403)
+
+/**
+ * Wzorce nakrycia — wymiary z kart producentów (jak kratownice i Meyer Sound): sztućce HENDI Profi Line (HoReCa, stal 18/0;
+ * widelec 205 mm, grubość 2,5 mm, nóż 225 mm, łyżka 205 mm, łyżka deserowa 186 mm), porcelana hotelowa Lubiana (talerz płytki
+ * Ø 270 mm, głęboki Ø 225 mm), szkło Krosno (kieliszek do wina Krista 250 ml — wys. 181 mm, Ø 87 mm; szklanka Pure 300 ml —
+ * wys. 95 mm, Ø 80 mm), z magazynu: kieliszek do szampana (wys. 215 mm, Ø 65 mm) i podstawki pod talerz (Ø 320 mm; złoty
+ * rant — wys. 15 mm, czarne kulki — 30 mm). Kształty (przekroje, łuk trzonka, zęby widelca, czerpak łyżki, profile talerzy
+ * i szkła, ścianki 1,2 mm) — z rysunków i zdjęć tych wyrobów.
+ */
+export const WARE_MODELS = {
+  fork: { length: 0.205, thickness: 0.0025, tines: 4 },
+  knife: { length: 0.225 },
+  spoon: { length: 0.205 },
+  dessert: { length: 0.186 },
+  plate: { diameter: 0.27, height: 0.0233 },
+  soup: { diameter: 0.225, height: 0.0458 },
+  wine: { height: 0.181, diameter: 0.087 },
+  water: { height: 0.095, diameter: 0.08 },
+  flute: { height: 0.215, diameter: 0.065 },
+  charger: { rim: 0.015, beads: 0.03 },
+} as const;
+
+type Curve = [number, number][];
+
+const FORK = {
+  width: [[0, 0], [0.001, 0.0096], [0.003, 0.0159], [0.006, 0.0208], [0.009, 0.0232], [0.012, 0.024], [0.06, 0.0195], [0.118, 0.0085],
+    [0.135, 0.0105], [0.15, 0.0175], [0.162, 0.0235], [0.168, 0.026]] as Curve,
+  thick: [[0, 0.0022], [0.1, 0.0025], [0.125, 0.003], [0.148, 0.0022], [0.168, 0.0018]] as Curve,
+  bottom: [[0, 0], [0.05, 0.002], [0.1, 0.0068], [0.125, 0.0102], [0.145, 0.0082], [0.16, 0.003], [0.172, 0.0012], [0.19, 0.0016],
+    [0.205, 0.004]] as Curve,
+  tineWidth: [[0.164, 0.0042], [0.195, 0.0031], [0.205, 0.0027]] as Curve,
+  pitch: 0.00733,
+};
+const KNIFE = {
+  width: [[0, 0], [0.001, 0.0085], [0.0025, 0.0128], [0.005, 0.0167], [0.0075, 0.0186], [0.0095, 0.019], [0.08, 0.017], [0.112, 0.0128],
+    [0.122, 0.0108], [0.135, 0.0148], [0.165, 0.0185], [0.19, 0.0175], [0.205, 0.0145], [0.215, 0.0102], [0.221, 0.0058], [0.2245, 0.0016],
+    [0.225, 0]] as Curve,
+  thick: [[0, 0.0042], [0.06, 0.005], [0.11, 0.0045], [0.12, 0.0028], [0.13, 0.0017], [0.225, 0.0011]] as Curve,
+  bottom: [[0, 0], [0.11, 0], [0.125, 0.0012], [0.17, 0.0008], [0.225, 0.0002]] as Curve,
+  /** Ostrze od tej odległości; ostrze proste po stronie +y (przy talerzu), grzbiet opada do czubka. */
+  blade: 0.122,
+  edge: 0.0054,
+};
+const SPOON = {
+  width: [[0, 0], [0.001, 0.0096], [0.003, 0.0159], [0.006, 0.0208], [0.009, 0.0232], [0.012, 0.024], [0.06, 0.0195], [0.118, 0.0085],
+    [0.13, 0.0095], [0.141, 0.0112]] as Curve,
+  thick: [[0, 0.0022], [0.1, 0.0025], [0.125, 0.003], [0.141, 0.0016]] as Curve,
+  bottom: [[0, 0], [0.05, 0.002], [0.1, 0.0068], [0.125, 0.0102], [0.141, 0.0083]] as Curve,
+  /** Czerpak: środek, półosie (wzdłuż, w poprzek), poszerzenie ku czubkowi, głębokość, ścianka [m]. */
+  bowl: { cx: 0.1725, a: 0.0325, b: 0.021, egg: 0.1, depth: 0.0085, wall: 0.0012 },
+};
+/** Profile brył obrotowych (r, z) [m]: od środka spodu na zewnątrz, w górę i z powrotem do środka wierzchu. */
+const PROFILES = {
+  plate: [[0, 0.004], [0.072, 0.004], [0.074, 0.0006], [0.0765, 0], [0.0835, 0], [0.086, 0.0012], [0.088, 0.004], [0.105, 0.0085],
+    [0.125, 0.0137], [0.1333, 0.0168], [0.135, 0.0192], [0.1343, 0.0214], [0.1324, 0.0228], [0.1295, 0.0233], [0.124, 0.0205],
+    [0.103, 0.0148], [0.095, 0.0112], [0.088, 0.009], [0.08, 0.008], [0, 0.008]] as Curve,
+  soup: [[0, 0.004], [0.046, 0.004], [0.048, 0.0006], [0.0505, 0], [0.0555, 0], [0.058, 0.0012], [0.06, 0.004], [0.068, 0.013], [0.076, 0.024],
+    [0.083, 0.031], [0.09, 0.0345], [0.104, 0.0385], [0.1105, 0.0405], [0.1125, 0.0428], [0.1119, 0.0448], [0.11, 0.0458], [0.105, 0.0452],
+    [0.093, 0.0418], [0.086, 0.0392], [0.081, 0.0355], [0.074, 0.0275], [0.066, 0.018], [0.058, 0.011], [0.05, 0.0085], [0.04, 0.008],
+    [0, 0.008]] as Curve,
+  wine: [[0, 0.0016], [0.02, 0.0009], [0.0335, 0.0002], [0.0352, 0.0008], [0.0353, 0.0018], [0.034, 0.0028], [0.022, 0.0042], [0.012, 0.0065],
+    [0.006, 0.0105], [0.0042, 0.016], [0.0037, 0.035], [0.0036, 0.055], [0.0039, 0.068], [0.0055, 0.074], [0.0095, 0.079], [0.017, 0.0845],
+    [0.027, 0.0925], [0.0365, 0.104], [0.0425, 0.118], [0.0435, 0.128], [0.0425, 0.141], [0.0393, 0.155], [0.0347, 0.169], [0.0313, 0.1797],
+    [0.0306, 0.181], [0.0298, 0.1802], [0.03, 0.179], [0.0333, 0.169], [0.0379, 0.155], [0.0412, 0.141], [0.0422, 0.128], [0.0412, 0.118],
+    [0.0352, 0.1045], [0.0258, 0.0935], [0.016, 0.086], [0.0085, 0.0812], [0.0035, 0.0795], [0, 0.079]] as Curve,
+  water: [[0, 0.0012], [0.026, 0.0005], [0.0305, 0], [0.032, 0.001], [0.0325, 0.004], [0.0355, 0.04], [0.0385, 0.075], [0.0398, 0.0935],
+    [0.0394, 0.095], [0.0386, 0.0946], [0.0386, 0.0935], [0.0373, 0.075], [0.0343, 0.04], [0.0313, 0.012], [0.028, 0.0085], [0, 0.008]] as Curve,
+  flute: [[0, 0.0014], [0.02, 0.0008], [0.0315, 0.0002], [0.0325, 0.0008], [0.0324, 0.0018], [0.031, 0.0026], [0.02, 0.0038], [0.01, 0.006],
+    [0.005, 0.0095], [0.0036, 0.015], [0.0032, 0.05], [0.0033, 0.085], [0.0045, 0.093], [0.008, 0.099], [0.0145, 0.108], [0.0215, 0.122],
+    [0.0262, 0.14], [0.0275, 0.16], [0.0272, 0.18], [0.0262, 0.2], [0.0254, 0.2135], [0.0248, 0.215], [0.0241, 0.2143], [0.0243, 0.2132],
+    [0.025, 0.2], [0.026, 0.18], [0.0263, 0.16], [0.025, 0.141], [0.0203, 0.1235], [0.0134, 0.1095], [0.0068, 0.1005], [0.003, 0.097],
+    [0, 0.0965]] as Curve,
+};
+/** Podstawka pod talerz: profil względem promienia `R` (rant 15 mm albo ścianka pod kulki — z kulkami 30 mm). */
+function chargerProfile(look: 'rim' | 'beads', R: number): Curve {
+  const rim: Curve = [[0, 0], [R - 0.03, 0], [R - 0.018, 0.0025], [R - 0.008, 0.0075], [R - 0.0025, 0.0115], [R, 0.0135], [R - 0.0005, 0.0146],
+    [R - 0.0025, 0.015], [R - 0.006, 0.0143], [R - 0.012, 0.0105], [R - 0.02, 0.006], [R - 0.028, 0.003], [R - 0.036, 0.0025], [0, 0.0025]];
+  const beads: Curve = [[0, 0], [R - 0.034, 0], [R - 0.02, 0.004], [R - 0.011, 0.012], [R - 0.006, 0.018], [R - 0.0035, 0.0195],
+    [R - 0.0055, 0.0205], [R - 0.0095, 0.0205], [R - 0.013, 0.0175], [R - 0.02, 0.01], [R - 0.028, 0.0045], [R - 0.038, 0.0025], [0, 0.0025]];
+  return look === 'rim' ? rim : beads;
+}
+/** Wierzch środka podstawki (talerz stoi na nim), kulki: promień, odległość środka od brzegu, wysokość środka. */
+const CHARGER_FLOOR = 0.0025;
+const BEAD = { r: 0.005, inset: 0.0055, z: 0.025, pitch: 0.0105 };
+/** Wierzch dna talerza płytkiego i głębokiego (od spodu talerza). */
+const PLATE_FLOOR = 0.008;
+
+const vsub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vcross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const vdot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vunit = (a: V3): V3 => {
+  const l = Math.sqrt(vdot(a, a));
+  return l < 1e-15 ? [0, 0, 0] : [a[0] / l, a[1] / l, a[2] / l];
+};
+
+/** Położenie części nakrycia w układzie nakrycia: przesunięcie i obrót wokół pionu `a` [rad]. */
+interface Place { x: number; y: number; z: number; a: number }
+const ORIGIN: Place = { x: 0, y: 0, z: 0, a: 0 };
+const placeAt = (f: Place, p: V3): V3 => {
+  const c = Math.cos(f.a);
+  const s = Math.sin(f.a);
+  return [f.x + p[0] * c - p[1] * s, f.y + p[0] * s + p[1] * c, f.z + p[2]];
+};
+const turnAt = (f: Place, n: V3): V3 => {
+  const c = Math.cos(f.a);
+  const s = Math.sin(f.a);
+  return [n[0] * c - n[1] * s, n[0] * s + n[1] * c, n[2]];
+};
+
+/** Trójkąt przodem w stronę normalnych wierzchołków (zdegenerowany — pomijany). */
+function face(piece: Piece, a: V3, b: V3, c: V3, na: V3, nb: V3, nc: V3) {
+  const e = vcross(vsub(b, a), vsub(c, a));
+  if (vdot(e, e) < 1e-30) return;
+  const n: V3 = [na[0] + nb[0] + nc[0], na[1] + nb[1] + nc[1], na[2] + nb[2] + nc[2]];
+  if (vdot(e, n) < 0) piece.tri(a, c, b, na, nc, nb);
+  else piece.tri(a, b, c, na, nb, nc);
+}
+
+/** Czworokąty między kolejnymi wierszami punktów (`closed` — wiersz zamknięty w pierścień), położone w `f`. */
+function quads(piece: Piece, rows: V3[][], normals: V3[][], closed: boolean, f: Place) {
+  const P = rows.map((row) => row.map((p) => placeAt(f, p)));
+  const N = normals.map((row) => row.map((n) => turnAt(f, n)));
+  const m = rows[0].length;
+  for (let i = 0; i + 1 < rows.length; i++) {
+    for (let j = 0; j < (closed ? m : m - 1); j++) {
+      const j1 = (j + 1) % m;
+      face(piece, P[i][j], P[i + 1][j], P[i + 1][j1], N[i][j], N[i + 1][j], N[i + 1][j1]);
+      face(piece, P[i][j], P[i + 1][j1], P[i][j1], N[i][j], N[i + 1][j1], N[i][j1]);
+    }
+  }
+}
+
+/**
+ * Powierzchnia z siatki punktów (wiersze `rows[i]`, w wierszu punkty zamknięte w pierścień): normalne z różnic sąsiednich
+ * punktów (pierścień zwinięty w punkt — z sąsiedniego wiersza), `flip` — w drugą stronę.
+ */
+function grid(piece: Piece, rows: V3[][], flip: boolean, f: Place) {
+  const n = rows.length;
+  const m = rows[0].length;
+  const at = (i: number, j: number) => rows[i][(j + m) % m];
+  const normals = rows.map((row, i) => row.map((_, j) => {
+    let du = vsub(at(i, j + 1), at(i, j - 1));
+    if (vdot(du, du) < 1e-20) {
+      const k = i === 0 ? 1 : i === n - 1 ? n - 2 : i;
+      du = vsub(at(k, j + 1), at(k, j - 1));
+    }
+    const dv = vsub(at(Math.min(n - 1, i + 1), j), at(Math.max(0, i - 1), j));
+    const c = vunit(vcross(du, dv));
+    return (flip ? [-c[0], -c[1], -c[2]] : c) as V3;
+  }));
+  quads(piece, rows, normals, true, f);
+}
+
+/** Zamknięcie pierścienia płaskim wachlarzem z normalną `n`. */
+function cap(piece: Piece, ring: V3[], n: V3, f: Place) {
+  const k = ring.length;
+  const c: V3 = [0, 0, 0];
+  for (const p of ring) for (let d = 0; d < 3; d++) c[d] += p[d] / k;
+  const C = placeAt(f, c);
+  const N = turnAt(f, n);
+  for (let j = 0; j < k; j++) face(piece, C, placeAt(f, ring[j]), placeAt(f, ring[(j + 1) % k]), N, N, N);
+}
+
+/** Wartość z punktów kontrolnych (x rosnąco): przejście kosinusowe między punktami, poza zakresem — skrajna. */
+function curve(points: Curve, x: number): number {
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    if (x <= points[i][0]) {
+      const [x0, y0] = points[i - 1];
+      const [x1, y1] = points[i];
+      const u = (x - x0) / (x1 - x0);
+      return y0 + ((y1 - y0) * (1 - Math.cos(Math.PI * u))) / 2;
+    }
+  }
+  return points[points.length - 1][1];
+}
+
+/** Punkty od x0 (z nim) do x1 (bez niego) co ok. `step`. */
+function steps(x0: number, x1: number, step: number): number[] {
+  const n = Math.max(1, Math.round((x1 - x0) / step));
+  return Array.from({ length: n }, (_, k) => x0 + ((x1 - x0) * k) / n);
+}
+/** Zaokrąglony koniec trzonka (gęściej przy końcu). */
+const HANDLE_END = [0, 0.0005, 0.001, 0.002, 0.003, 0.0045, 0.006, 0.0075, 0.009, 0.0105];
+
+const superellipse = (v: number, p: number) => (v < 0 ? -1 : 1) * Math.pow(Math.abs(v), p);
+
+interface Station { x: number; y: number; z: number; w: number; t: number }
+/**
+ * Bryła wzdłuż osi x (sztućce, serwetki): w każdym przekroju superelipsa o szerokości `w` i grubości `t` (wykładnik `p` — 1:
+ * elipsa, mniej — prostokąt z zaokrąglonymi brzegami), środek `y`, spód `z`; `caps` — zamknięta na początku i końcu.
+ */
+function loft(piece: Piece, stations: Station[], f: Place, ring: number, p: number, caps: [boolean, boolean]) {
+  const rows = stations.map((s) => Array.from({ length: ring }, (_, j) => {
+    const a = (j / ring) * Math.PI * 2;
+    return [s.x, s.y + (s.w / 2) * superellipse(Math.cos(a), p), s.z + s.t / 2 + (s.t / 2) * superellipse(Math.sin(a), p)] as V3;
+  }));
+  grid(piece, rows, false, f);
+  if (caps[0]) cap(piece, rows[0], [-1, 0, 0], f);
+  if (caps[1]) cap(piece, rows[rows.length - 1], [1, 0, 0], f);
+}
+
+/**
+ * Bryła obrotowa wokół pionu w (cx, cy, z0): profil (r, z) od środka spodu na zewnątrz, w górę i z powrotem (bryła po lewej
+ * stronie profilu) — normalne z kierunku profilu.
+ */
+function lathe(piece: Piece, profile: Curve, cx: number, cy: number, z0: number, segs: number, f: Place) {
+  const n = profile.length;
+  const rows: V3[][] = [];
+  const normals: V3[][] = [];
+  for (let i = 0; i < n; i++) {
+    const [r, z] = profile[i];
+    const a = profile[Math.max(0, i - 1)];
+    const b = profile[Math.min(n - 1, i + 1)];
+    const dr = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const row: V3[] = [];
+    const nrow: V3[] = [];
+    for (let j = 0; j < segs; j++) {
+      const t = (j / segs) * Math.PI * 2;
+      const c = Math.cos(t);
+      const s = Math.sin(t);
+      row.push([cx + r * c, cy + r * s, z0 + z]);
+      nrow.push(vunit([dz * c, dz * s, -dr]));
+    }
+    rows.push(row);
+    normals.push(nrow);
+  }
+  quads(piece, rows, normals, true, f);
+}
+
+/** Widelec (HENDI Profi Line 205 mm): trzonek z zaokrąglonym końcem wygięty w łuk, szyjka, czerpak i 4 zęby podgięte do góry. */
+function fork(piece: Piece, f: Place) {
+  const xs = [...HANDLE_END, ...steps(0.012, 0.168, 0.006), 0.168];
+  loft(piece, xs.map((x) => ({ x, y: 0, z: curve(FORK.bottom, x), w: curve(FORK.width, x), t: curve(FORK.thick, x) })), f, 12, 0.5, [false, true]);
+  const tx = [0.164, 0.168, 0.173, 0.178, 0.183, 0.188, 0.193, 0.197, 0.2, 0.2025, 0.204, 0.205];
+  for (let k = 0; k < 4; k++) {
+    const y = (k - 1.5) * FORK.pitch;
+    loft(piece, tx.map((x) => {
+      const tip = x > 0.2015 ? Math.sqrt(Math.max(0, 1 - ((x - 0.2015) / 0.0035) ** 2)) : 1;
+      return { x, y, z: curve(FORK.bottom, x), w: curve(FORK.tineWidth, x) * tip, t: 0.0016 };
+    }), f, 8, 0.6, [false, false]);
+  }
+}
+
+/** Nóż (HENDI Profi Line 225 mm): trzonek, bolster, ostrze prosto przy talerzu, grzbiet opadający do zaokrąglonego czubka. */
+function knife(piece: Piece, f: Place) {
+  const xs = [...HANDLE_END, ...steps(0.0095, 0.12, 0.006), 0.12, 0.122, 0.126, 0.13, ...steps(0.135, 0.215, 0.006), 0.215, 0.218, 0.221,
+    0.223, 0.2245, 0.225];
+  loft(piece, xs.map((x) => {
+    const w = curve(KNIFE.width, x);
+    return { x, y: x <= KNIFE.blade ? 0 : KNIFE.edge - w / 2, z: curve(KNIFE.bottom, x), w, t: curve(KNIFE.thick, x) };
+  }), f, 12, 0.5, [false, false]);
+}
+
+/** Łyżka (HENDI Profi Line 205 mm; `k` — skala długości i szerokości, łyżka deserowa 186 mm): trzonek i czerpak z wklęsłym wnętrzem. */
+function spoon(piece: Piece, f: Place, k: number) {
+  const xs = [...HANDLE_END, ...steps(0.012, 0.141, 0.006), 0.141];
+  loft(piece, xs.map((x) => ({ x: x * k, y: 0, z: curve(SPOON.bottom, x), w: curve(SPOON.width, x) * k, t: curve(SPOON.thick, x) })),
+    f, 12, 0.5, [false, true]);
+  const { cx, a, b, egg, depth, wall } = SPOON.bowl;
+  const top = depth + wall;
+  const rings = [0, 0.2, 0.4, 0.55, 0.68, 0.79, 0.88, 0.95, 1];
+  const at = (r: number, j: number, z: number): V3 => {
+    const t = (j / 24) * Math.PI * 2;
+    return [k * (cx + a * r * Math.cos(t)), k * b * r * Math.sin(t) * (1 + egg * Math.cos(t)), z];
+  };
+  const inner = rings.map((r) => Array.from({ length: 24 }, (_, j) => at(r, j, top - depth * (1 - r * r))));
+  const outer = rings.map((r) => Array.from({ length: 24 }, (_, j) => at(r, j, top - depth * (1 - r * r) - wall)));
+  grid(piece, inner, true, f);
+  grid(piece, outer, false, f);
+  grid(piece, [outer[outer.length - 1], inner[inner.length - 1]], false, f);
+}
+
+/** Serwetka złożona: płat o zaokrąglonych brzegach (`p` 0,25) od x0 do x1, szerokość `w`, grubość `t`, środek `y`, spód `z`. */
+function napkinSlab(piece: Piece, x0: number, x1: number, y: number, z: number, w: number, t: number) {
+  const xs = [x0, x0 + 0.002, x1 - 0.002, x1];
+  loft(piece, xs.map((x, i) => {
+    const end = i === 0 || i === xs.length - 1;
+    return { x, y, z, w: end ? w - 0.004 : w, t: end ? t * 0.6 : t };
+  }), ORIGIN, 16, 0.25, [true, true]);
+}
+
+/** Serwetka stojąca: wachlarz z 14 zakładek zebrany u dołu (y ±2,2 cm), promień 16,5 cm, zakładki ±12 mm. */
+function napkinFan(piece: Piece, cx: number, z: number) {
+  const K = 14;
+  const R = 0.165;
+  const ray = (k: number) => {
+    const e = k % 2 === 0 ? -1 : 1;
+    const al = -1.2 + (2.4 * k) / K;
+    const base: V3 = [cx + e * 0.002, -0.022 + (0.044 * k) / K, z];
+    const out: V3 = [cx + e * 0.012, R * Math.sin(al), z + R * Math.cos(al)];
+    const mid: V3 = [cx + e * 0.008, base[1] + 0.55 * (out[1] - base[1]), base[2] + 0.55 * (out[2] - base[2])];
+    return [base, mid, out];
+  };
+  for (let k = 0; k < K; k++) {
+    const r0 = ray(k);
+    const r1 = ray(k + 1);
+    for (let s = 0; s < 2; s++) {
+      for (const [a, b, c] of [[r0[s], r0[s + 1], r1[s + 1]], [r0[s], r1[s + 1], r1[s]]]) {
+        const n = vunit(vcross(vsub(b, a), vsub(c, a)));
+        const m: V3 = [-n[0], -n[1], -n[2]];
+        piece.tri(a, b, c, n, n, n);
+        piece.tri(a, c, b, m, m, m);
+      }
+    }
+  }
+}
+
 /**
  * Nakrycie jednego miejsca (x od krawędzi stołu w głąb, y w lewo patrząc z krzesła, z = 0 na blacie): podkładka (rant albo
- * kulki), talerz płytki i głęboki, serwetka, widelec z lewej, nóż i łyżka z prawej, łyżeczka nad talerzem, kieliszki
- * nad nożem (woda, wino, szampan). Brak nakrycia — pusta lista.
+ * kulki), talerz płytki i głęboki, serwetka, widelec z lewej, nóż i łyżka z prawej, łyżka deserowa nad talerzem, szklanka
+ * do wody, kieliszki do wina i szampana nad nożem — z wymiarów `WARE_MODELS`. Brak nakrycia — pusta lista.
  */
 export function placeMeshes(d: TableDressing): MeyerMesh[] {
   if (!hasPlace(d)) return [];
@@ -373,78 +666,60 @@ export function placeMeshes(d: TableDressing): MeyerMesh[] {
   return cached(id, () => {
     const parts = new Roles();
     const cx = TABLE_WARE.edge + s / 2;
-    let z = 0;
+    let base = 0;
     if (d.charger !== 'none') {
       const charger = parts.of('charger');
-      charger.frustum([cx, 0, 0], [cx, 0, 0.01], s / 2 - 0.012, s / 2, 40, true);
-      if (d.charger === 'rim') {
-        charger.frustum([cx, 0, 0.01], [cx, 0, 0.013], s / 2 - 0.003, s / 2 - 0.011, 40, false);
-      } else {
-        const r = s / 2 - 0.009;
-        const n = Math.max(12, Math.round((Math.PI * 2 * r) / 0.016));
+      const R = s / 2;
+      lathe(charger, chargerProfile(d.charger, R), cx, 0, 0, 48, ORIGIN);
+      if (d.charger === 'beads') {
+        const r = R - BEAD.inset;
+        const n = Math.max(12, Math.round((Math.PI * 2 * r) / BEAD.pitch));
+        const ball: Curve = [0, 1, 2, 3, 4].map((i) => [BEAD.r * Math.sin((i * Math.PI) / 4), -BEAD.r * Math.cos((i * Math.PI) / 4)]);
         for (let k = 0; k < n; k++) {
-          const a = (k / n) * Math.PI * 2;
-          const x = cx + Math.cos(a) * r;
-          const y = Math.sin(a) * r;
-          charger.frustum([x, y, 0.01], [x, y, 0.016], 0.0035, 0.006, 6, false);
-          charger.frustum([x, y, 0.016], [x, y, 0.022], 0.006, 0.0035, 6, true);
+          const t = (k / n) * Math.PI * 2;
+          lathe(charger, ball, cx + r * Math.cos(t), r * Math.sin(t), BEAD.z, 6, ORIGIN);
         }
       }
-      z = 0.01;
+      base = CHARGER_FLOOR;
     }
+    let top = base;
     if (d.plates !== 'none') {
       const plate = parts.of('plate');
-      plate.frustum([cx, 0, z], [cx, 0, z + 0.018], 0.085, 0.135, 40, true);
-      z += 0.018;
+      lathe(plate, PROFILES.plate, cx, 0, base, 40, ORIGIN);
+      top = base + PLATE_FLOOR;
       if (d.plates === 'soup') {
-        plate.frustum([cx, 0, z], [cx, 0, z + 0.04], 0.06, 0.115, 36, true);
-        z += 0.04;
+        lathe(plate, PROFILES.soup, cx, 0, top, 40, ORIGIN);
+        top += PLATE_FLOOR;
       }
     }
     if (d.napkin !== 'none') {
       const napkin = parts.of('napkin');
-      if (d.napkin === 'plate') napkin.box(cx - 0.065, cx + 0.065, -0.11, 0.11, z, z + 0.012);
-      else if (d.napkin === 'fan') prismX(napkin, [[-0.07, z], [0.07, z], [0.07, z + 0.12], [0, z + 0.19], [-0.07, z + 0.12]], cx - 0.02, cx + 0.02);
-      else napkin.box(0.04, 0.24, s / 2 + 0.03, s / 2 + 0.13, 0, 0.012);
+      if (d.napkin === 'plate') {
+        // Na talerzu głębokim serwetka leży na jego rancie.
+        const z = d.plates === 'soup' ? base + PLATE_FLOOR + WARE_MODELS.soup.height : top;
+        napkinSlab(napkin, cx - 0.065, cx + 0.065, 0, z, 0.22, 0.004);
+        napkinSlab(napkin, cx - 0.06, cx + 0.05, 0.01, z + 0.004, 0.16, 0.003);
+      } else if (d.napkin === 'fan') {
+        napkinFan(napkin, cx, top);
+      } else {
+        napkinSlab(napkin, 0.04, 0.24, s / 2 + 0.075, 0, 0.1, 0.005);
+      }
     }
     if (cut) {
       const metal = parts.of('cutlery');
       const side = d.napkin === 'side';
-      const fy = side ? s / 2 + 0.08 : s / 2 + 0.035;
-      const fz = side ? 0.012 : 0;
-      metal.box(0.04, 0.2, fy - 0.006, fy + 0.006, fz, fz + 0.004);
-      metal.box(0.2, 0.255, fy - 0.013, fy + 0.013, fz, fz + 0.004);
-      const ky = -(s / 2 + 0.03);
-      metal.box(0.04, 0.15, ky - 0.009, ky + 0.009, 0, 0.009);
-      metal.box(0.15, 0.27, ky - 0.008, ky + 0.008, 0, 0.003);
-      const sy = -(s / 2 + 0.065);
-      metal.box(0.04, 0.19, sy - 0.006, sy + 0.006, 0, 0.004);
-      metal.frustum([0.215, sy, 0], [0.215, sy, 0.008], 0.017, 0.021, 12, true);
-      const xd = TABLE_WARE.edge + s + 0.02;
-      metal.box(xd - 0.005, xd + 0.005, -0.055, 0.05, 0, 0.004);
-      metal.frustum([xd, 0.067, 0], [xd, 0.067, 0.006], 0.012, 0.016, 10, true);
+      fork(metal, { x: 0.04, y: side ? s / 2 + 0.075 : s / 2 + 0.028, z: side ? 0.005 : 0, a: 0 });
+      knife(metal, { x: 0.04, y: -(s / 2 + 0.022), z: 0, a: 0 });
+      spoon(metal, { x: 0.04, y: -(s / 2 + 0.06), z: 0, a: 0 }, 1);
+      const k = WARE_MODELS.dessert.length / WARE_MODELS.spoon.length;
+      spoon(metal, { x: TABLE_WARE.edge + s + 0.02, y: -WARE_MODELS.dessert.length / 2, z: 0, a: Math.PI / 2 }, k);
     }
     if (d.wine || d.water || d.flute) {
       const glass = parts.of('glass');
       const xg = TABLE_WARE.edge + s + 0.035;
-      if (d.water) {
-        const [x, y] = [xg, -s / 2 + 0.035];
-        glass.frustum([x, y, 0], [x, y, 0.11], 0.031, 0.037, 16, true);
-      }
-      if (d.wine) {
-        const [x, y] = [xg - 0.045, -s / 2 - 0.035];
-        glass.frustum([x, y, 0], [x, y, 0.004], 0.035, 0.033, 16, true);
-        glass.frustum([x, y, 0.004], [x, y, 0.085], 0.004, 0.004, 8, false);
-        glass.frustum([x, y, 0.085], [x, y, 0.14], 0.012, 0.042, 16, false);
-        glass.frustum([x, y, 0.14], [x, y, 0.2], 0.042, 0.034, 16, true);
-      }
-      if (d.flute) {
-        const [x, y] = [xg + 0.02, -s / 2 + 0.115];
-        glass.frustum([x, y, 0], [x, y, 0.004], 0.032, 0.03, 16, true);
-        glass.frustum([x, y, 0.004], [x, y, 0.095], 0.0035, 0.0035, 8, false);
-        glass.frustum([x, y, 0.095], [x, y, 0.125], 0.008, 0.026, 16, false);
-        glass.frustum([x, y, 0.125], [x, y, 0.215], 0.026, 0.023, 16, true);
-      }
+      if (d.water) lathe(glass, PROFILES.water, xg, -s / 2 + 0.02, 0, 32, ORIGIN);
+      if (d.wine) lathe(glass, PROFILES.wine, xg - 0.045, -s / 2 - 0.06, 0, 32, ORIGIN);
+      if (d.flute) lathe(glass, PROFILES.flute, xg + 0.03, -s / 2 + 0.1, 0, 32, ORIGIN);
     }
     return parts.done(id, {
       charger: TABLE_WARE.chargerColor, plate: TABLE_WARE.plate, napkin: TABLE_WARE.napkinColor, cutlery: CUTLERY_COLORS.silver, glass: TABLE_WARE.glass,

@@ -310,6 +310,10 @@ def _face_colors(mesh: trimesh.Trimesh) -> np.ndarray:
     return base
 
 
+# Trójkąty o ramce do tylu pikseli rysowane razem (szybciej przy drobnych częściach, ten sam obraz).
+SMALL_PX = 4
+
+
 def render_preview(scene: trimesh.Scene, path: str | Path, *, size_px: int = 800, supersample: int | None = None,
                    azimuth_deg: float = 35.0, elevation_deg: float = 20.0, width_px: int | None = None) -> None:
     """Podgląd 3/4 z przodu (przód modelu = +Z): rzut prostokątny, bufor głębokości, cieniowanie płaskie,
@@ -324,13 +328,23 @@ def render_preview(scene: trimesh.Scene, path: str | Path, *, size_px: int = 800
     light = np.array([0.35, 0.85, 0.55])
     light /= np.linalg.norm(light)
     tris, cols = [], []
-    for _, mesh in scene_meshes(scene):
-        normals = np.asarray(mesh.face_normals)
+    # Ta sama bryła w wielu węzłach (krzesła, nakrycia stołów, skrzynie): trójkąty, normalne i kolory liczone raz na bryłę.
+    local: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for node in scene.graph.nodes_geometry:
+        matrix, name = scene.graph[node]
+        geom = scene.geometry[name]
+        if not isinstance(geom, trimesh.Trimesh) or not len(geom.faces):
+            continue
+        if name not in local:
+            local[name] = (np.asarray(geom.triangles), np.asarray(geom.face_normals), _face_colors(geom)[:, :3])
+        triangles, normals, base = local[name]
+        rot = np.asarray(matrix, dtype=float)[:3, :3]
+        normals = normals @ rot.T
+        normals = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
         normals = np.where((normals @ view)[:, None] < 0, -normals, normals)  # ściany dwustronne
         shade = 0.38 + 0.62 * np.clip(normals @ light, 0, 1)
-        col = _face_colors(mesh)[:, :3] * shade[:, None]
-        tris.append(np.asarray(mesh.triangles))
-        cols.append(np.clip(col, 0, 1))
+        tris.append(triangles @ rot.T + np.asarray(matrix, dtype=float)[:3, 3])
+        cols.append(np.clip(base * shade[:, None], 0, 1))
     tri = np.concatenate(tris)
     col = np.concatenate(cols)
     if supersample is None:  # duże modele: bez wygładzania krawędzi, żeby podgląd liczył się kilka sekund
@@ -347,16 +361,20 @@ def render_preview(scene: trimesh.Scene, path: str | Path, *, size_px: int = 800
     bg = np.array([int(PREVIEW_BACKGROUND[i:i + 2], 16) / 255 for i in (1, 3, 5)])
     image = np.tile(bg, (n, nw, 1))
     zbuf = np.full((n, nw), -np.inf)
-    for k in range(len(tri)):
+    # Ramki trójkątów w pikselach (jak `int()` — obcięcie do zera). Małe trójkąty (ramka do 4 × 4 px: sztućce, kulki podstawek,
+    # dalekie skrzynie) liczone razem, pozostałe po kolei — ten sam test środka piksela i głębi (bliższy wygrywa).
+    area_all = (px[:, 1] - px[:, 0]) * (py[:, 2] - py[:, 0]) - (px[:, 2] - px[:, 0]) * (py[:, 1] - py[:, 0])
+    bx0 = np.maximum(px.min(axis=1).astype(np.int64), 0)
+    bx1 = np.minimum(px.max(axis=1).astype(np.int64) + 1, nw)
+    by0 = np.maximum(py.min(axis=1).astype(np.int64), 0)
+    by1 = np.minimum(py.max(axis=1).astype(np.int64) + 1, n)
+    valid = (np.abs(area_all) >= 1e-12) & (bx0 < bx1) & (by0 < by1)
+    single = valid & (bx1 - bx0 <= SMALL_PX) & (by1 - by0 <= SMALL_PX)
+    for k in np.nonzero(valid & ~single)[0]:
         x0, x1, x2 = px[k]
         y0, y1, y2 = py[k]
-        area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
-        if abs(area) < 1e-12:
-            continue
-        ix0, ix1 = max(int(min(x0, x1, x2)), 0), min(int(max(x0, x1, x2)) + 1, nw)
-        iy0, iy1 = max(int(min(y0, y1, y2)), 0), min(int(max(y0, y1, y2)) + 1, n)
-        if ix0 >= ix1 or iy0 >= iy1:
-            continue
+        area = area_all[k]
+        ix0, ix1, iy0, iy1 = bx0[k], bx1[k], by0[k], by1[k]
         gx, gy = np.meshgrid(np.arange(ix0, ix1) + 0.5, np.arange(iy0, iy1) + 0.5)
         w0 = ((x1 - gx) * (y2 - gy) - (x2 - gx) * (y1 - gy)) / area
         w1 = ((x2 - gx) * (y0 - gy) - (x0 - gx) * (y2 - gy)) / area
@@ -369,6 +387,33 @@ def render_preview(scene: trimesh.Scene, path: str | Path, *, size_px: int = 800
         closer = inside & (z > sub)
         sub[closer] = z[closer]
         image[iy0:iy1, ix0:ix1][closer] = col[k]
+    small = np.nonzero(single)[0]
+    cand_k, cand_z, cand_p = [], [], []
+    for dy in range(SMALL_PX):
+        for dx in range(SMALL_PX):
+            ks = small[(bx0[small] + dx < bx1[small]) & (by0[small] + dy < by1[small])]
+            if not len(ks):
+                continue
+            gx, gy = bx0[ks] + dx + 0.5, by0[ks] + dy + 0.5
+            x0, x1, x2 = px[ks].T
+            y0, y1, y2 = py[ks].T
+            w0 = ((x1 - gx) * (y2 - gy) - (x2 - gx) * (y1 - gy)) / area_all[ks]
+            w1 = ((x2 - gx) * (y0 - gy) - (x0 - gx) * (y2 - gy)) / area_all[ks]
+            w2 = 1.0 - w0 - w1
+            inside = (w0 >= 0) & (w1 >= 0) & (w2 >= 0)
+            cand_k.append(ks[inside])
+            cand_z.append((w0 * depth[ks, 0] + w1 * depth[ks, 1] + w2 * depth[ks, 2])[inside])
+            cand_p.append(((by0[ks] + dy) * nw + bx0[ks] + dx)[inside])
+    if cand_k:
+        ks, z, pix = np.concatenate(cand_k), np.concatenate(cand_z), np.concatenate(cand_p)
+        order = np.lexsort((ks, -z, pix))  # piksel, najbliższy, wcześniejszy trójkąt
+        first = np.ones(len(order), dtype=bool)
+        first[1:] = pix[order][1:] != pix[order][:-1]
+        win = order[first]
+        flat_z, flat_image = zbuf.reshape(-1), image.reshape(-1, 3)
+        win = win[z[win] > flat_z[pix[win]]]
+        flat_z[pix[win]] = z[win]
+        flat_image[pix[win]] = col[ks[win]]
     out = Image.fromarray((image * 255).round().astype(np.uint8), "RGB")
     if supersample > 1:
         out = out.resize((width_px or size_px, size_px), Image.LANCZOS)
