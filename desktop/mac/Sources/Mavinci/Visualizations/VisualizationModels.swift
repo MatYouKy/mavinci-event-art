@@ -1144,6 +1144,179 @@ enum SceneReferenceLine {
     }
 }
 
+/// Scena (u399, jak `stageDecks` / `stageCover` w `visualizationScene.ts` i `stage_cover_mesh` w wizualizatorze): podesty jak
+/// w magazynie (np. 1 × 2 m; `deck_turn` — dłuższym bokiem w poprzek), obicie (`cover`; dawniej `skirt` — wysłona tak / nie):
+/// wysłona w fałdach, koc — gładki materiał, HIPS — płyty na długość podestów; strony (`cover_sides`) i kolor (`cover_color`).
+enum SceneStage {
+    enum Cover: String, CaseIterable, Identifiable {
+        /// `bare` — bez obicia (w scenie „none”; nazwa bez kolizji z `Optional.none`).
+        case skirt, molton, hips, bare = "none"
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .skirt: return "Wysłona (tkanina w fałdach)"
+            case .molton: return "Koc (gładki materiał)"
+            case .hips: return "HIPS (płyty)"
+            case .bare: return "Bez obicia (widać nogi)"
+            }
+        }
+        var color: String {
+            switch self {
+            case .skirt: return "#141416"
+            case .molton, .bare: return "#1d1d20"
+            case .hips: return "#f2f2f0"
+            }
+        }
+    }
+    enum Sides: String, CaseIterable, Identifiable {
+        case three, front, all
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .three: return "Przód i boki"
+            case .front: return "Tylko przód"
+            case .all: return "Dookoła"
+            }
+        }
+    }
+    struct Deck { let lx: Double, ly: Double, along: Double, across: Double }
+    struct Layout {
+        let across: Double, along: Double, thickness: Double, width: Double, depth: Double
+        let cols: Int, rows: Int, fits: Bool
+        let decks: [Deck]
+    }
+    struct Panel { let lx: Double, ly: Double, lz: Double, sx: Double, sy: Double, sz: Double, color: NSColor }
+
+    static let defaultDeck = SceneSize(w: 1, d: 2, h: 0.09)
+    static let frameColor = NSColor(hex: "#a7abb1") ?? .gray
+    static let topColor = NSColor(hex: "#3b2f27") ?? .brown
+    static let gap = 0.004
+    static let rim = 0.03
+    static let leg = 0.05
+    static let pleat = 0.12
+
+    static func cover(_ p: [String: SceneParam]) -> Cover {
+        if let raw = p["cover"]?.string, let found = Cover(rawValue: raw) { return found }
+        return p["skirt"]?.bool == false ? .bare : .skirt
+    }
+
+    static func sides(_ p: [String: SceneParam]) -> Sides { p["cover_sides"]?.string.flatMap(Sides.init(rawValue:)) ?? .three }
+
+    /// Kolor obicia `#rrggbb`: własny albo domyślny rodzaju.
+    static func color(_ p: [String: SceneParam]) -> String {
+        if let own = p["cover_color"]?.string, NSColor(hex: own) != nil { return own.lowercased() }
+        return cover(p).color
+    }
+
+    /// Podesty sceny: wymiar podestu wzdłuż szerokości (`across`) i głębokości (`along`), liczba w poprzek i w głąb, czy scena
+    /// składa się z całych podestów (inaczej ostatni rząd / kolumna węższa — „Przelicz” pominie scenę), środki podestów.
+    static func layout(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Layout {
+        let deck = entry?.size ?? defaultDeck
+        let turned = item.params["deck_turn"]?.bool ?? false
+        let across = turned ? deck.d : deck.w, along = turned ? deck.w : deck.d
+        let width = item.number("width", 6), depth = item.number("depth", 4)
+        let cols = max(1, Int((width / across - 1e-6).rounded(.up)))
+        let rows = max(1, Int((depth / along - 1e-6).rounded(.up)))
+        let fits = abs(Double(cols) * across - width) < 1e-6 && abs(Double(rows) * along - depth) < 1e-6
+        var decks: [Deck] = []
+        for r in 0..<rows {
+            let a = min(along, depth - Double(r) * along)
+            for c in 0..<cols {
+                let b = min(across, width - Double(c) * across)
+                decks.append(Deck(lx: -(Double(r) * along + a / 2), ly: -width / 2 + Double(c) * across + b / 2, along: a, across: b))
+            }
+        }
+        let thickness = min(deck.h > 0 ? deck.h : defaultDeck.h, item.number("height", 0.4))
+        return Layout(across: across, along: along, thickness: thickness, width: width, depth: depth, cols: cols, rows: rows,
+                      fits: fits, decks: decks)
+    }
+
+    /// Obicie od podłogi do ramy podestów (front x = 0, scena w stronę −x, boki y = ±szerokość/2): wysłona — panel i fałdy co
+    /// 12 cm, koc — gładki panel, HIPS — płyty na długość podestów ze szczelinami 3 mm.
+    static func coverPanels(_ item: SceneItem, layout: Layout) -> [Panel] {
+        let kind = cover(item.params)
+        guard kind != .bare else { return [] }
+        let fill = NSColor(hex: color(item.params)) ?? .black
+        let width = layout.width, depth = layout.depth
+        let t = 0.01, z0 = 0.005, z1 = max(item.number("height", 0.4) - 0.002, 0.012)
+        let zc = (z0 + z1) / 2, zh = z1 - z0
+        var edges: [(alongY: Bool, at: Double, from: Double, to: Double, out: Double)] = [
+            (true, t / 2 + 0.001, -width / 2 - t, width / 2 + t, 1),
+        ]
+        let side = sides(item.params)
+        if side != .front {
+            edges.append((false, width / 2 + t / 2 + 0.001, -depth, 0, 1))
+            edges.append((false, -width / 2 - t / 2 - 0.001, -depth, 0, -1))
+        }
+        if side == .all { edges.append((true, -depth - t / 2 - 0.001, -width / 2 - t, width / 2 + t, -1)) }
+        var out: [Panel] = []
+        func panel(_ alongY: Bool, _ at: Double, _ a: Double, _ b: Double, _ thick: Double) {
+            guard b - a > 1e-4 else { return }
+            if alongY {
+                out.append(Panel(lx: at, ly: (a + b) / 2, lz: zc, sx: thick, sy: b - a, sz: zh, color: fill))
+            } else {
+                out.append(Panel(lx: (a + b) / 2, ly: at, lz: zc, sx: b - a, sy: thick, sz: zh, color: fill))
+            }
+        }
+        for edge in edges {
+            if kind == .hips {
+                let step = edge.alongY ? layout.across : layout.along
+                let stop = edge.alongY ? width / 2 : 0
+                var pos = edge.alongY ? -width / 2 : -depth
+                while pos < stop - 1e-6 {
+                    panel(edge.alongY, edge.at, pos + 0.0015, min(pos + step, stop) - 0.0015, 0.006)
+                    pos += step
+                }
+                continue
+            }
+            panel(edge.alongY, edge.at, edge.from, edge.to, t)
+            if kind == .skirt {
+                var k = edge.from + pleat / 2
+                while k < edge.to - 0.02 {
+                    panel(edge.alongY, edge.at + edge.out * (t / 2 + 0.008), k - 0.025, k + 0.025, 0.016)
+                    k += pleat
+                }
+            }
+        }
+        return out
+    }
+}
+
+/// Podłoga sali (u399, jak `SceneFloor` w CRM): rodzaj i kolor — wzór w edytorze (`SceneFloorPattern`), w plikach wizualizatora
+/// wzór kolorów (`geometry.floor_pattern_mesh`). Brak — podłoga jasna.
+enum FloorKind: String, Codable, CaseIterable, Identifiable {
+    case wood, tile, carpet, concrete
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .wood: return "Drewno (deski)"
+        case .tile: return "Płytki 60 × 60 cm"
+        case .carpet: return "Wykładzina"
+        case .concrete: return "Beton / żywica"
+        }
+    }
+    var color: String {
+        switch self {
+        case .wood: return "#a47148"
+        case .tile: return "#d8d4cc"
+        case .carpet: return "#4b5160"
+        case .concrete: return "#a9a7a2"
+        }
+    }
+}
+
+struct SceneFloor: Codable, Equatable {
+    var kind: FloorKind
+    /// `#rrggbb`; brak — kolor domyślny rodzaju.
+    var color: String? = nil
+
+    /// Kolor podłogi: własny albo domyślny rodzaju.
+    var resolvedColor: String {
+        if let color, NSColor(hex: color) != nil { return color.lowercased() }
+        return kind.color
+    }
+}
+
 /// Grafika na froncie elementu (u398, jak `GRAPHIC_*` i `itemGraphic` w CRM): ekran LED, inny sprzęt (np. telewizor), ścianka.
 /// Plik PNG w magazynie wizualizacji (`<id>/grafika/<skrót>.png`), w scenie `params["image"]` — ścieżka bez id.
 enum SceneGraphics {
@@ -1176,6 +1349,8 @@ struct VisualizationSceneDoc: Codable, Equatable {
     var clearance: Double? = nil
     /// Linia odniesienia (u398): ściana, od której liczą się odległości elementów.
     var reference: SceneReference? = nil
+    /// Podłoga sali (u399): deski, płytki, wykładzina, beton; brak — jasna.
+    var floor: SceneFloor? = nil
     /// Nazwy grup (`SceneItem.groups`); grupa bez nazwy — „Grupa”.
     var groupNames: [String: String]? = nil
     /// Obszary sali z trybu „Sala” (dodane, odjęte, części wspólne) — na sali bez rzutu i na rzucie obiektu.
@@ -1664,7 +1839,8 @@ enum SceneGeometry {
             params["width"] = .number(max(1, (6 / deck.w).rounded()) * deck.w)
             params["depth"] = .number(max(1, (4 / deck.d).rounded()) * deck.d)
             params["height"] = .number(0.4)
-            params["skirt"] = .flag(true)
+            params["cover"] = .text(SceneStage.Cover.skirt.rawValue)
+            params["cover_sides"] = .text(SceneStage.Sides.three.rawValue)
             name = "Scena"
         case .stairs: params["steps"] = .number(2)
         case .led_wall: params["cols"] = .number(8); params["rows"] = .number(5); z = stageHeight; name = "Ekran LED"
@@ -1841,8 +2017,28 @@ extension SceneGeometry {
         }
         switch item.kind {
         case .stage:
-            let depth = item.number("depth", 4), width = item.number("width", 6), height = item.number("height", 0.4)
-            add(.box, -depth / 2, 0, height / 2, depth, width, height)
+            // Podesty 1 × 2 m (jak w magazynie, `SceneStage.layout`): rama, sklejka, nogi; obicie z przodu, z boków albo dookoła.
+            let layout = SceneStage.layout(item, entry)
+            let height = item.number("height", 0.4)
+            let frame = layout.thickness
+            for deck in layout.decks {
+                let fa = deck.along - SceneStage.gap, fc = deck.across - SceneStage.gap
+                let rim = min(SceneStage.rim, fa / 4, fc / 4)
+                add(.box, deck.lx, deck.ly, height - frame / 2, fa, fc, frame, SceneStage.frameColor)
+                add(.box, deck.lx, deck.ly, height - 0.009, fa - 2 * rim, fc - 2 * rim, 0.022, SceneStage.topColor)
+                let legH = height - frame
+                if legH > 0.005 {
+                    for sx in [-1.0, 1.0] {
+                        for sy in [-1.0, 1.0] {
+                            add(.box, deck.lx + sx * (fa / 2 - 0.05 - SceneStage.leg / 2), deck.ly + sy * (fc / 2 - 0.05 - SceneStage.leg / 2),
+                                legH / 2, SceneStage.leg, SceneStage.leg, legH, SceneStage.frameColor)
+                        }
+                    }
+                }
+            }
+            for panel in SceneStage.coverPanels(item, layout: layout) {
+                add(.box, panel.lx, panel.ly, panel.lz, panel.sx, panel.sy, panel.sz, panel.color)
+            }
         case .stairs:
             let steps = max(1, Int(item.number("steps", 2).rounded()))
             let stepDepth = size.d / Double(steps), stepHeight = size.h / Double(steps)
@@ -1962,9 +2158,11 @@ extension SceneGeometry {
         }
         var out: [SceneSolid] = []
         let meshes = SceneMeyer.meshes(rig.model.rawValue)
+        // Olinowanie MRK-900 900-LFC (łączniki i sworznie z pliku CAD, w układzie skrzyni) — gdy włączone; bez niego same uchwyty.
+        let rigging = rig.rigging ? SceneMeyer.meshes("rig-900") : []
         for pose in rig.cabinets {
             let center = at(pose.x, 0, pose.z)
-            for (index, mesh) in meshes.enumerated() {
+            for (index, mesh) in (meshes + rigging).enumerated() {
                 out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: rig.cabinet.depth,
                                       lateral: rig.cabinet.overall, height: rig.cabinet.height, yaw: item.rotation, pitch: pose.a,
                                       color: mesh.color, opacity: 1, meshKey: mesh.key, origin: center, detail: index > 0))

@@ -27,8 +27,9 @@ export type MeyerModel = 'LINA' | '900-LFC';
 export type MeyerGridOrientation = 'down' | 'up';
 /** Rama grona: MG-MINA/LINA (LINA) albo MG-LEOPARD/900 (900-LFC). */
 export type MeyerGridModel = 'MG-MINA/LINA' | 'MG-LEOPARD/900';
-/** Siatki brył: skrzynie, rama MG-MINA/LINA (`grid`), rama MG-LEOPARD/900 (`grid-900`) i wózek MCF-900 (`caster-900`). */
-export type MeyerMeshKind = MeyerModel | 'grid' | 'grid-900' | 'caster-900';
+/** Siatki brył: skrzynie, rama MG-MINA/LINA (`grid`), rama MG-LEOPARD/900 (`grid-900`), wózek MCF-900 (`caster-900`)
+ * i olinowanie MRK-900 900-LFC (`rig-900`: łączniki GuideALinks i sworznie, w układzie skrzyni). */
+export type MeyerMeshKind = MeyerModel | 'grid' | 'grid-900' | 'caster-900' | 'rig-900';
 type V3 = [number, number, number];
 type P2 = [number, number];
 
@@ -330,6 +331,7 @@ function outlineMeshes(kind: 'grid-900' | 'caster-900'): MeyerMesh[] {
 /** Pliki GLB w `public/models/meyer/` (te same w aplikacji na Maca i w `cad-service/mavinci_cad/data/meyer/`). */
 export const MEYER_CAD_FILES: Record<MeyerMeshKind, string> = {
   LINA: 'LINA.glb', '900-LFC': '900-LFC.glb', grid: 'MG-MINA-LINA.glb', 'grid-900': 'MG-LEOPARD-900.glb', 'caster-900': 'MCF-900.glb',
+  'rig-900': 'MRK-900.glb',
 };
 
 const cadMeshes = new Map<MeyerMeshKind, MeyerMesh[]>();
@@ -362,7 +364,9 @@ export function meyerMeshes(kind: MeyerMeshKind): MeyerMesh[] {
   if (cad) return cad;
   let found = meshCache.get(kind);
   if (!found) {
-    found = kind === 'LINA' ? linaMeshes() : kind === '900-LFC' ? lfcMeshes() : kind === 'grid' ? gridMeshes() : outlineMeshes(kind);
+    // Olinowanie MRK-900 jest tylko w pliku CAD (bryła z rysunków ma same uchwyty) — do jego wczytania bez łączników.
+    found = kind === 'LINA' ? linaMeshes() : kind === '900-LFC' ? lfcMeshes() : kind === 'grid' ? gridMeshes()
+      : kind === 'rig-900' ? [] : outlineMeshes(kind);
     meshCache.set(kind, found);
   }
   return found;
@@ -373,6 +377,7 @@ export function meyerMeshKinds(rig: MeyerRig): MeyerMeshKind[] {
   const kinds: MeyerMeshKind[] = [rig.model];
   if (rig.grid) kinds.push(rig.grid.model === 'MG-LEOPARD/900' ? 'grid-900' : 'grid');
   if (rig.caster) kinds.push('caster-900');
+  if (rig.rigging) kinds.push('rig-900');
   return kinds;
 }
 
@@ -400,6 +405,8 @@ export interface MeyerRigParams {
   splays: number[];
   /** 900-LFC na podłożu: stos na wózku MCF-900. */
   caster: boolean;
+  /** 900-LFC na podłożu: z olinowaniem MRK-900 (łączniki GuideALinks i sworznie; bez — same uchwyty, jak w magazynie). */
+  rigging: boolean;
 }
 
 export interface MeyerRig {
@@ -416,6 +423,8 @@ export interface MeyerRig {
   grid: { x: number; z: number; reversed: boolean; a: number; model: MeyerGridModel } | null;
   /** Wózek MCF-900 pod dolną 900-LFC (w układzie tej skrzyni). */
   caster: MeyerPose | null;
+  /** 900-LFC z olinowaniem MRK-900 na każdej skrzyni: podwieszone zawsze, w stosie — `params.rigging`. */
+  rigging: boolean;
   /** Łączniki (po obu stronach skrzyń) w płaszczyźnie x–z elementu. */
   links: MeyerLink[];
   /** Zakres w układzie elementu [m]: x (wzdłuż kierunku), y (pół szerokości), z (od `item.z`). */
@@ -455,6 +464,7 @@ export function meyerRigParams(item: Pick<SceneItem, 'params'>, count: number): 
     groundFrame: p.ground_frame !== false,
     splays,
     caster: p.caster === true,
+    rigging: p.rigging === true,
   };
 }
 
@@ -624,6 +634,7 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
   }
   return {
     model, cabinet, array, flown, params, cabinets: tilted, grid, caster, links: tiltedLinks, warnings,
+    rigging: model === '900-LFC' && !array && (flown || params.rigging),
     bounds: {
       x0: Math.min(...xs), x1: Math.max(...xs),
       half: Math.max(cabinet.overall / 2, grid ? MEYER_GRID_BOXES[grid.model].half : 0, caster ? LFC.caster.half : 0),

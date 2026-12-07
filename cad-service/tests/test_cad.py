@@ -525,6 +525,8 @@ def test_meyer_cad_models():
     assert grid.bounds[0][2] == pytest.approx(-0.0144, abs=0.0015) and grid.bounds[1][0] == pytest.approx(0.057, abs=0.0015)
     assert meyer.cad_mesh("grid-900").bounds[0][2] > 0.3105 and meyer.cad_mesh("caster-900").bounds[0][2] == pytest.approx(
         -0.3105 - meyer.CASTER_LIFT, abs=1e-3)
+    # 900-LFC bez olinowania (łączniki MRK-900 w osobnym pliku, w tym samym układzie): łączniki wystają nad skrzynię.
+    assert meyer.cad_mesh("900-LFC").bounds[1][2] < 0.312 and meyer.cad_mesh("rig-900").bounds[1][2] > 0.33
 
 
 def test_meyer_lfc_caster_and_grid():
@@ -559,6 +561,84 @@ def test_meyer_lfc_caster_and_grid():
     # MAPP 3D: stos na wózku o wózek wyżej.
     row = next(r for r in speaker_rows(scene) if r["zestaw"] == "Na wózku")
     assert row["typ_mapp"] == MAPP_GROUNDSTACK and row["z"] == pytest.approx(meyer.CASTER_LIFT) and "MCF-900" in row["elementy"]
+
+
+def test_meyer_lfc_rigging():
+    """Olinowanie MRK-900 900-LFC (u399): w stosie do wyboru (``rigging``, domyślnie bez), podwieszone zawsze — część
+    „Olinowanie MRK-900” na każdej skrzyni, bez pozycji magazynu."""
+    lfc = CatalogEntry(key="lfc", name="Sub", brand="Meyer Sound", model="900 LFC", size_m={"w": 0.698, "d": 0.632, "h": 0.621},
+                       mapp={"model": "900-LFC", "groundstack": "900-LFC front facing"})
+    assert not meyer.rig(Item("speaker", "Stos", catalog="lfc", params={"count": 2, "stack": "ground"}), lfc).rigging
+    assert meyer.rig(Item("speaker", "Stos", catalog="lfc", params={"count": 2, "stack": "ground", "rigging": True}), lfc).rigging
+    assert meyer.rig(Item("speaker", "Wisi", catalog="lfc", params={"count": 2, "stack": "flown"}), lfc).rigging
+    scene = Scene(name="t", catalog={"lfc": lfc})
+    scene.add(Item("speaker", "Bez", x=1.0, catalog="lfc", params={"count": 2, "stack": "ground"}))
+    scene.add(Item("speaker", "Z olinowaniem", x=3.0, catalog="lfc", params={"count": 3, "stack": "ground", "rigging": True}))
+    parts, geo = expand_scene(scene)
+    rigging = [p for p in parts if p.name == meyer.RIGGING_LABEL]
+    assert len(rigging) == 3 and all(p.item.name == "Z olinowaniem" and p.catalog is None for p in rigging)
+    tops = []
+    for p in rigging:
+        mesh = geo.mesh(p.geom_key).copy()
+        mesh.apply_transform(p.matrix)
+        tops.append(float(mesh.bounds[1][2]))
+    assert max(tops) == pytest.approx(3 * 0.621 + 0.032, abs=0.005)  # łączniki nad górną skrzynią
+
+
+def test_stage_decks_and_cover():
+    """Scena (u399): podesty 1 × 2 m z ramą aluminiową, sklejką i nogami (kolory ścian, szczeliny między podestami), obicie —
+    wysłona w fałdach, koc albo płyty HIPS na wybranych stronach, kolor z edytora; dawne ``skirt`` dalej działa."""
+    from mavinci_cad.geometry import DECK_FRAME, DECK_TOP, STAGE_COVERS, _hex_rgba
+
+    def stage(params):
+        scene = Scene(name="t")
+        scene.add(Item("stage", "Scena", params={"width": 6.0, "depth": 4.0, "height": 0.6, "deck": {"w": 1.0, "d": 2.0, "t": 0.09},
+                                                  **params}))
+        return expand_scene(scene)
+
+    parts, geo = stage({"skirt": True})
+    decks = [p for p in parts if p.name.startswith("Podest")]
+    assert len(decks) == 12 and [p.name for p in parts if not p.name.startswith("Podest")] == ["Wysłona sceny"]
+    deck = geo.mesh(decks[0].geom_key)
+    colors = {tuple(c[:3]) for c in deck.visual.face_colors}
+    assert colors == {_hex_rgba(DECK_FRAME)[:3], _hex_rgba(DECK_TOP)[:3]}
+    assert deck.extents[0] == pytest.approx(2.0 - 0.004) and deck.bounds[1][2] == pytest.approx(0.602)
+    assert deck.bounds[0][2] == pytest.approx(0.0)  # nogi do podłogi
+    _, plain = stage({"skirt": False})
+    assert not [k for k in plain.cache if k.startswith("cover")]
+    for cover, sides, count in (("molton", "front", 1), ("hips", "three", 6 + 2 + 2), ("skirt", "all", None)):
+        parts, geo = stage({"cover": cover, "cover_sides": sides, "cover_color": "#aa0000"})
+        part = next(p for p in parts if p.name == STAGE_COVERS[cover][0])
+        assert part.color == pytest.approx((170 / 255, 0, 0, 1.0))
+        mesh = geo.mesh(part.geom_key)
+        pieces = len(mesh.split(only_watertight=False))
+        if count:
+            assert pieces == count  # koc — jeden panel z przodu; HIPS — płyty na podest (front 6 × 1 m, boki 2 × 2 m)
+        else:
+            assert pieces > 4 * 10  # wysłona dookoła z fałdami
+        assert mesh.bounds[1][2] == pytest.approx(0.598) and mesh.bounds[0][2] == pytest.approx(0.005)
+    with pytest.raises(ValueError, match="cover"):
+        stage({"cover": "brokat"})
+
+
+def test_floor_pattern():
+    """Podłoga sali z edytora (u399, ``venue.floor``): płytki i deski jako wzór kolorów ścian na wierzchu (pole jak obrys), wykładzina
+    i beton — jeden kolor; bez opisu — jak dotąd."""
+    from mavinci_cad.geometry import FLOOR_KINDS, floor_pattern_mesh, floor_spec
+
+    assert floor_spec(None) is None and floor_spec({"kind": "marmur"}) is None
+    assert floor_spec({"kind": "tile"}) == ("tile", FLOOR_KINDS["tile"], 0.0)
+    assert floor_spec({"kind": "wood", "color": "#ABCDEF", "angle": -30}) == ("wood", "#abcdef", -30.0)
+    ell = [[(0, 0), (6, 0), (6, 2), (2, 2), (2, 5), (0, 5)]]
+    for kind, colors, angle in (("tile", 4, 0.0), ("wood", 6, 0.0), ("wood", 6, 37.0), ("carpet", 1, 0.0)):
+        mesh = floor_pattern_mesh(ell, kind, FLOOR_KINDS[kind], angle)
+        top = mesh.triangles_center[:, 2] > -1e-9
+        assert mesh.area_faces[top].sum() == pytest.approx(18.0)
+        assert len(np.unique(mesh.visual.face_colors[top], axis=0)) == colors
+        assert np.all(mesh.face_normals[top][:, 2] > 0.99)
+    parts, geo = venue_parts({}, [], 3.0, (0, 0, 20, 20), floor={"kind": "carpet", "color": "#112233"})
+    floor = next(p for p in parts if p.name == "Sala — podłoga")
+    assert floor.color == pytest.approx((0x11 / 255, 0x22 / 255, 0x33 / 255, 1.0)) and geo.cache["venue:floor"].bounds[1][0] == pytest.approx(20)
 
 
 def test_mapp_project(outputs):

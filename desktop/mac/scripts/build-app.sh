@@ -115,7 +115,7 @@ done
 # Modele Meyer Sound z plików CAD producenta (wizualizacje) — te same GLB co w CRM (`public/models/meyer`); bez nich edytor
 # rysuje bryły z rysunków wymiarowych (`VisualizationMeyer.swift`).
 mkdir -p "$APP/Contents/Resources/Meyer"
-for model in LINA MG-MINA-LINA 900-LFC MG-LEOPARD-900 MCF-900; do
+for model in LINA MG-MINA-LINA 900-LFC MRK-900 MG-LEOPARD-900 MCF-900; do
   if [ -f "../../public/models/meyer/$model.glb" ]; then cp "../../public/models/meyer/$model.glb" "$APP/Contents/Resources/Meyer/$model.glb"; fi
 done
 # Ikona z brandbooka (jedyne źródło prawdy): marka zapisana przez aplikację po zalogowaniu, a do pierwszego logowania —

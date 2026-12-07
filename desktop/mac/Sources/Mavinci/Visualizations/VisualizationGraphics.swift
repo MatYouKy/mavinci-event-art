@@ -66,3 +66,144 @@ extension VisualizationsStore {
         Task { await placeGraphic(itemID, url: url) }
     }
 }
+
+// MARK: Wzór podłogi sali (u399)
+
+/// Wzór podłogi w edytorze (jak `floorPattern.ts` w CRM, ten sam rysunek): obraz powtarzany co `period` metrów — deski
+/// 15 × 120 cm przesunięte w rzędach, płytki 60 × 60 cm z fugą 3 mm, wykładzina, beton / żywica — w kolorze podłogi.
+enum SceneFloorPattern {
+    /// Bok obrazu wzoru [px].
+    static let pixels = 1024
+    private static let tile = 0.6, grout = 0.003, plankWidth = 0.15, plankLength = 1.2
+
+    /// Okres wzoru [m].
+    static func period(_ kind: FloorKind) -> Double {
+        switch kind {
+        case .carpet: return 1
+        case .concrete: return 4
+        case .wood, .tile: return 2.4
+        }
+    }
+
+    /// Liczby pseudolosowe (mulberry32, jak w CRM) — ten sam wzór przy każdym rysowaniu.
+    private struct Random {
+        var a: UInt32
+        init(_ seed: UInt32) { a = seed }
+        mutating func next() -> Double {
+            a = a &+ 0x6D2B_79F5
+            var t = (a ^ (a >> 15)) &* (1 | a)
+            t = (t &+ ((t ^ (t >> 7)) &* (61 | t))) ^ t
+            return Double(t ^ (t >> 14)) / 4_294_967_296
+        }
+    }
+
+    /// Obraz wzoru (kwadrat `pixels`, powtarzalny na brzegach); `nil` — brak pamięci na obraz.
+    static func image(_ floor: SceneFloor) -> CGImage? {
+        let size = pixels
+        let side = Double(size)
+        let px = side / period(floor.kind)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let base = NSColor(hex: floor.resolvedColor)?.usingColorSpace(.sRGB) else { return nil }
+        let r0 = Double(base.redComponent), g0 = Double(base.greenComponent), b0 = Double(base.blueComponent)
+        func color(_ factor: Double, alpha: Double = 1, toward: (Double, Double, Double)? = nil, mix: Double = 0) -> CGColor {
+            var r = r0 * factor, g = g0 * factor, b = b0 * factor
+            if let toward {
+                r = r * (1 - mix) + toward.0 * mix
+                g = g * (1 - mix) + toward.1 * mix
+                b = b * (1 - mix) + toward.2 * mix
+            }
+            return CGColor(srgbRed: CGFloat(min(1, r)), green: CGFloat(min(1, g)), blue: CGFloat(min(1, b)), alpha: CGFloat(alpha))
+        }
+        var rand = Random(0x5EED &+ UInt32(floor.kind.rawValue.count))
+        func grain(_ count: Int, _ spread: Double) {
+            for _ in 0..<count {
+                ctx.setFillColor(color(1 + (rand.next() - 0.5) * 2 * spread))
+                ctx.fill(CGRect(x: (rand.next() * side).rounded(.down), y: (rand.next() * side).rounded(.down), width: 1, height: 1))
+            }
+        }
+        switch floor.kind {
+        case .tile:
+            let gap = max(2, grout * px), cell = tile * px
+            ctx.setFillColor(color(1, toward: (125 / 255, 122 / 255, 116 / 255), mix: 0.55))
+            ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            let n = Int((period(.tile) / tile).rounded())
+            for i in 0..<n {
+                for j in 0..<n {
+                    ctx.setFillColor(color(0.965 + rand.next() * 0.07))
+                    ctx.fill(CGRect(x: Double(i) * cell, y: Double(j) * cell, width: cell - gap, height: cell - gap))
+                }
+            }
+            // Ziarno tylko na płytkach (fugi zostają gładkie).
+            for _ in 0..<9000 {
+                let x = (rand.next() * side).rounded(.down), y = (rand.next() * side).rounded(.down)
+                if x.truncatingRemainder(dividingBy: cell) > cell - gap - 1 || y.truncatingRemainder(dividingBy: cell) > cell - gap - 1 { continue }
+                ctx.setFillColor(color(1 + (rand.next() - 0.5) * 0.08, alpha: 0.6))
+                ctx.fill(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        case .wood:
+            let rows = Int((period(.wood) / plankWidth).rounded())
+            let row = side / Double(rows)
+            let seam = max(1.5, 0.0015 * px)
+            let plank = plankLength * px
+            let perRow = Int((side / plank).rounded())
+            for r in 0..<rows {
+                let y = Double(r) * row
+                let offset = (Double(r) * 0.37).truncatingRemainder(dividingBy: 1) * plank
+                for k in -1...perRow {
+                    let x = offset + Double(k) * plank
+                    if x >= side || x + plank <= 0 { continue }
+                    // Ta sama deska po obu stronach brzegu obrazu (wzór bez szwów): odcień i słoje z numeru deski w rzędzie.
+                    var own = Random(UInt32(1000 + r * 31 + ((k % perRow) + perRow) % perRow))
+                    let tone = 0.86 + own.next() * 0.21
+                    ctx.setFillColor(color(tone))
+                    ctx.fill(CGRect(x: x, y: y, width: plank, height: row))
+                    // Słoje: kilka cienkich, lekko falujących linii wzdłuż deski.
+                    let lines = 3 + Int(own.next() * 4)
+                    for _ in 0..<lines {
+                        let gy = y + 3 + own.next() * (row - 6)
+                        let wave = 1 + own.next() * 2
+                        let phase = own.next() * .pi * 2
+                        ctx.setStrokeColor(color(tone * (0.78 + own.next() * 0.1), alpha: 0.35))
+                        ctx.setLineWidth(1)
+                        ctx.beginPath()
+                        for s in 0...24 {
+                            let point = CGPoint(x: x + plank * Double(s) / 24, y: gy + sin(phase + Double(s) * 0.5) * wave)
+                            if s == 0 { ctx.move(to: point) } else { ctx.addLine(to: point) }
+                        }
+                        ctx.strokePath()
+                    }
+                    ctx.setFillColor(color(0.6))
+                    ctx.fill(CGRect(x: x, y: y, width: seam, height: row))
+                }
+                ctx.setFillColor(color(0.6))
+                ctx.fill(CGRect(x: 0, y: y + row - seam, width: side, height: seam))
+            }
+        case .carpet:
+            ctx.setFillColor(color(1))
+            ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            grain(60000, 0.07)
+        case .concrete:
+            ctx.setFillColor(color(1))
+            ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            // Beton / żywica: miękkie plamy jaśniejsze i ciemniejsze (powtórzone za brzegami), potem drobne ziarno.
+            for _ in 0..<70 {
+                let x = rand.next() * side, y = rand.next() * side
+                let radius = (0.2 + rand.next() * 0.6) * px
+                let light = rand.next() < 0.5
+                let inner = CGColor(gray: light ? 1 : 0, alpha: 0.07), outer = CGColor(gray: 0, alpha: 0)
+                guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+                                                colors: [inner, outer] as CFArray, locations: [0, 1]) else { continue }
+                for dx in [-side, 0, side] {
+                    for dy in [-side, 0, side] {
+                        let center = CGPoint(x: x + dx, y: y + dy)
+                        ctx.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+                    }
+                }
+            }
+            grain(30000, 0.05)
+        }
+        return ctx.makeImage()
+    }
+}

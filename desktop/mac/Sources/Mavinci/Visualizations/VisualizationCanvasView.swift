@@ -366,6 +366,8 @@ final class VisualizationSCNView: SCNView {
         let room: SceneRoom?
         let ceiling: Double
         let shapes: [SceneRoomShape]
+        /// Podłoga sali (u399): wzór na podłodze wybranych części / sali.
+        let floor: SceneFloor?
     }
 
     private let store: VisualizationsStore
@@ -465,7 +467,7 @@ final class VisualizationSCNView: SCNView {
         let chosen = store.payload?.visualization.parts ?? []
         let room = plan == nil ? store.room : nil
         let key = VenueKey(lines: store.lines, parts: plan?.parts ?? [], chosen: chosen, room: room,
-                           ceiling: SceneGeometry.ceiling(plan, chosen: chosen, room: room), shapes: store.shapes)
+                           ceiling: SceneGeometry.ceiling(plan, chosen: chosen, room: room), shapes: store.shapes, floor: store.floorSetting)
         if key != venueKey {
             venueKey = key
             buildVenue(key)
@@ -926,12 +928,39 @@ final class VisualizationSCNView: SCNView {
         return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices)], elements: [SCNGeometryElement(indices: indices, primitiveType: .line)])
     }
 
-    private func floorNode(_ outline: [[Double]], color: NSColor) -> SCNNode? {
-        floorNode(rings: [outline.filter { $0.count > 1 }.map { CGPoint(x: $0[0], y: $0[1]) }], color: color)
+    private func floorNode(_ outline: [[Double]], color: NSColor, pattern: SCNMaterial? = nil) -> SCNNode? {
+        floorNode(rings: [outline.filter { $0.count > 1 }.map { CGPoint(x: $0[0], y: $0[1]) }], color: color, pattern: pattern)
+    }
+
+    /// Wzór podłogi (deski, płytki…) — obraz z `SceneFloorPattern`, rysowany raz na rodzaj i kolor.
+    private var floorImage: (key: String, image: CGImage)?
+
+    /// Materiał podłogi ze wzorem: obraz powtarzany co okres wzoru; współrzędne tekstury z położenia na rzucie (w układzie kształtu
+    /// podłogi — punkty ścieżki to metry rzutu), jak w CRM.
+    private func floorMaterial(_ floor: SceneFloor) -> SCNMaterial? {
+        let key = "\(floor.kind.rawValue)#\(floor.resolvedColor)"
+        let image: CGImage
+        if let cached = floorImage, cached.key == key {
+            image = cached.image
+        } else {
+            guard let made = SceneFloorPattern.image(floor) else { return nil }
+            floorImage = (key, made)
+            image = made
+        }
+        let m = SCNMaterial()
+        m.diffuse.contents = image
+        m.diffuse.wrapS = .repeat
+        m.diffuse.wrapT = .repeat
+        m.diffuse.mipFilter = .linear
+        m.diffuse.maxAnisotropy = 8
+        m.lightingModel = .lambert
+        let scale = String(format: "%.6f", 1 / SceneFloorPattern.period(floor.kind))
+        m.shaderModifiers = [.geometry: "_geometry.texcoords[0] = _geometry.position.xy * \(scale);"]
+        return m
     }
 
     /// Podłoga z pierścieni (sala z kształtami: obrysy i otwory — reguła parzystości wycina otwory).
-    private func floorNode(rings: [[CGPoint]], color: NSColor) -> SCNNode? {
+    private func floorNode(rings: [[CGPoint]], color: NSColor, pattern: SCNMaterial? = nil) -> SCNNode? {
         let path = NSBezierPath()
         path.windingRule = .evenOdd
         for points in rings where points.count >= 3 {
@@ -941,7 +970,7 @@ final class VisualizationSCNView: SCNView {
         }
         guard !path.isEmpty else { return nil }
         let shape = SCNShape(path: path, extrusionDepth: 0.01)
-        shape.materials = [material(color)]
+        shape.materials = [pattern ?? material(color)]
         let node = SCNNode(geometry: shape)
         node.eulerAngles = SCNVector3(x: -.pi / 2, y: 0, z: 0)
         node.position = SCNVector3(x: 0, y: -0.005, z: 0)
@@ -956,6 +985,7 @@ final class VisualizationSCNView: SCNView {
         var partitions: [Double] = []
         var floors: [(outline: [[Double]], chosen: Bool)] = []
         bounds = nil
+        let pattern = key.floor.flatMap { floorMaterial($0) }
         if key.lines != nil || !key.parts.isEmpty {
             walls = key.lines?.linie.sciany ?? []
             partitions = key.lines?.linie.podzialy ?? []
@@ -979,7 +1009,7 @@ final class VisualizationSCNView: SCNView {
                 let bases = SceneRoomShapes.venueBases(parts: key.parts, chosen: key.chosen, zakres: key.lines?.zakres)
                 let region = SceneRoomRegion.compose(bases: bases, shapes: key.shapes)
                 floors = floors.filter { !$0.chosen }
-                if let node = floorNode(rings: region.rings, color: .white) { venueRoot.addChildNode(node) }
+                if let node = floorNode(rings: region.rings, color: .white, pattern: pattern) { venueRoot.addChildNode(node) }
                 walls += region.shapeWalls
                 if let reach = SceneRoomShapes.bounds(region.rings) { bounds = bounds.map { $0.union(reach) } ?? reach }
             }
@@ -988,10 +1018,11 @@ final class VisualizationSCNView: SCNView {
             let region = room.region(key.shapes)
             bounds = SceneRoomRegion.bounds(region.walls) ?? room.baseBounds
             walls = region.walls
-            if let node = floorNode(rings: region.rings, color: .white) { venueRoot.addChildNode(node) }
+            if let node = floorNode(rings: region.rings, color: .white, pattern: pattern) { venueRoot.addChildNode(node) }
         }
         for floor in floors {
-            if let node = floorNode(floor.outline, color: floor.chosen ? .white : NSColor(red: 0.87, green: 0.86, blue: 0.83, alpha: 1)) {
+            if let node = floorNode(floor.outline, color: floor.chosen ? .white : NSColor(red: 0.87, green: 0.86, blue: 0.83, alpha: 1),
+                                    pattern: floor.chosen ? pattern : nil) {
                 venueRoot.addChildNode(node)
             }
         }

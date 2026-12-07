@@ -102,26 +102,236 @@ def concat(meshes: list[trimesh.Trimesh]) -> trimesh.Trimesh:
 
 # --- bryły elementów ------------------------------------------------------------------------
 
-def deck_mesh(w: float, d: float, t: float, height: float, leg: float = 0.06) -> trimesh.Trimesh:
-    """Podest: płyta d×w×t z górą na wysokości ``height`` + 4 nogi. Środek w (0,0,0)."""
-    parts = [box((d, w, t), (0, 0, height - t / 2))]
+def _hex_rgba(color: str) -> tuple[int, int, int, int]:
+    v = color.lstrip("#")
+    return int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16), 255
+
+
+def _hex(color) -> str | None:
+    """Kolor ``#rrggbb`` (małe litery) albo ``None``."""
+    ok = isinstance(color, str) and len(color) == 7 and color[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in color[1:])
+    return color.lower() if ok else None
+
+
+def _painted(mesh: trimesh.Trimesh, color: str) -> trimesh.Trimesh:
+    mesh.visual = trimesh.visual.ColorVisuals(mesh, face_colors=np.tile(np.array(_hex_rgba(color), dtype=np.uint8), (len(mesh.faces), 1)))
+    return mesh
+
+
+# Podest jak w magazynie (jak `visualizationSolids.ts` w CRM): rama aluminiowa, w niej sklejka antypoślizgowa, nogi pod narożnikami.
+DECK_FRAME = "#a7abb1"
+DECK_TOP = "#3b2f27"
+DECK_GAP = 0.004   # szczelina między podestami [m]
+DECK_RIM = 0.03    # widoczny rant ramy wokół sklejki [m]
+DECK_LEG = 0.05
+
+
+def deck_mesh(w: float, d: float, t: float, height: float, leg: float = DECK_LEG) -> trimesh.Trimesh:
+    """Podest d×w (d — wzdłuż X) z górą na wysokości ``height``: rama aluminiowa o wysokości ``t``, sklejka antypoślizgowa
+    w ramie (rant 3 cm, 2 mm nad ramą), 4 nogi pod narożnikami; kolory ścian. Środek w (0,0,0); podesty stykają się
+    ze szczeliną 4 mm (widać podział sceny na podesty)."""
+    t = min(t, height)
+    rim = min(DECK_RIM, w / 4, d / 4)
+    fd, fw = d - DECK_GAP, w - DECK_GAP
+    parts = [
+        _painted(box((fd, fw, t), (0, 0, height - t / 2)), DECK_FRAME),
+        _painted(box((fd - 2 * rim, fw - 2 * rim, 0.022), (0, 0, height - 0.009)), DECK_TOP),
+    ]
     leg_h = height - t
     if leg_h > 0.005:
-        ix, iy = d / 2 - 0.05 - leg / 2, w / 2 - 0.05 - leg / 2
+        ix, iy = fd / 2 - 0.05 - leg / 2, fw / 2 - 0.05 - leg / 2
         for sx in (-1, 1):
             for sy in (-1, 1):
-                parts.append(box((leg, leg, leg_h), (sx * ix, sy * iy, leg_h / 2)))
+                parts.append(_painted(box((leg, leg, leg_h), (sx * ix, sy * iy, leg_h / 2)), DECK_FRAME))
+    return trimesh.util.concatenate(parts)
+
+
+# Obicie sceny (`cover`, jak w edytorze): wysłona — tkanina w fałdach, koc — gładki materiał, HIPS — płyty na długość podestów.
+STAGE_COVERS = {"skirt": ("Wysłona sceny", "#141416"), "molton": ("Koc sceny", "#1d1d20"), "hips": ("HIPS sceny", "#f2f2f0")}
+STAGE_COVER_SIDES = ("three", "front", "all")
+SKIRT_PLEAT = 0.12  # co ile fałda wysłony [m]
+
+
+def _cover_edges(width: float, depth: float, sides: str, t: float) -> list[tuple[str, float, float, float]]:
+    """Krawędzie sceny do obicia: (oś krawędzi, położenie panelu w poprzek, od, do); front x=0, boki y=±width/2, tył x=−depth."""
+    out = [("y", t / 2 + 0.001, -width / 2 - t, width / 2 + t)]
+    if sides in ("three", "all"):
+        out += [("x", width / 2 + t / 2 + 0.001, -depth, 0.0), ("x", -width / 2 - t / 2 - 0.001, -depth, 0.0)]
+    if sides == "all":
+        out.append(("y", -depth - t / 2 - 0.001, -width / 2 - t, width / 2 + t))
+    return out
+
+
+def stage_cover_mesh(kind: str, width: float, depth: float, height: float, sides: str, across: float, along: float,
+                     t: float = 0.01) -> trimesh.Trimesh:
+    """Obicie sceny (front x=0, scena od x=−depth do 0, boki y=±width/2) od podłogi do ramy podestów: wysłona — panel i fałdy
+    co 12 cm, koc — gładki panel, HIPS — płyty na długość podestów (``across`` wzdłuż frontu, ``along`` wzdłuż boków)
+    ze szczelinami 3 mm. Jeden kolor (część „Wysłona / Koc / HIPS sceny”)."""
+    z0, z1 = 0.005, max(height - 0.002, 0.012)
+    zc, zh = (z0 + z1) / 2, z1 - z0
+    parts = []
+
+    def panel(axis, at, a, b, thick, out=0.0):
+        mid, length = (a + b) / 2, b - a
+        if length <= 1e-4:
+            return
+        if axis == "y":  # panel wzdłuż Y (front, tył)
+            parts.append(box((thick, length, zh), (at + out, mid, zc)))
+        else:  # panel wzdłuż X (boki)
+            parts.append(box((length, thick, zh), (mid, at + out, zc)))
+
+    for axis, at, a, b in _cover_edges(width, depth, sides, t):
+        outward = 1.0 if at > 0 else -1.0
+        if kind == "hips":
+            step = across if axis == "y" else along
+            start = -width / 2 if axis == "y" else -depth
+            stop = width / 2 if axis == "y" else 0.0
+            pos = start
+            while pos < stop - 1e-6:
+                end = min(pos + step, stop)
+                panel(axis, at, pos + 0.0015, end - 0.0015, 0.006)
+                pos = end
+            continue
+        panel(axis, at, a, b, t)
+        if kind == "skirt":
+            k = a + SKIRT_PLEAT / 2
+            while k < b - 0.02:
+                panel(axis, at, k - 0.025, k + 0.025, 0.016, out=outward * (t / 2 + 0.008))
+                k += SKIRT_PLEAT
     return concat(parts)
 
 
-def skirt_mesh(width: float, depth: float, height: float, t: float = 0.01) -> trimesh.Trimesh:
-    """Wysłona sceny: front (x=0) i boki, scena za frontem (x od −depth do 0)."""
-    h = max(height - 0.01, 0.01)
-    return concat([
-        box((t, width, h), (t / 2, 0, h / 2)),
-        box((depth, t, h), (-depth / 2, width / 2 + t / 2, h / 2)),
-        box((depth, t, h), (-depth / 2, -width / 2 - t / 2, h / 2)),
-    ])
+# Podłoga sali (`venue.floor`, jak w edytorze): rodzaj i kolor; deski i płytki jako wzór kolorów ścian na wierzchu podłogi.
+FLOOR_KINDS = {"wood": "#a47148", "tile": "#d8d4cc", "carpet": "#4b5160", "concrete": "#a9a7a2"}
+TILE_SIZE, TILE_GROUT = 0.6, 0.003
+PLANK_WIDTH, PLANK_LENGTH, PLANK_SEAM = 0.15, 1.2, 0.0015
+
+
+def floor_spec(spec) -> tuple[str, str, float] | None:
+    """Rodzaj, kolor i kierunek wzoru podłogi z ``venue.floor`` (``{"kind": …, "color": "#rrggbb", "angle": stopnie}`` — kąt osi X
+    rzutu w układzie sceny, deski wzdłuż niej jak w edytorze); ``None`` — nieopisana."""
+    if not isinstance(spec, dict) or spec.get("kind") not in FLOOR_KINDS:
+        return None
+    try:
+        angle = float(spec.get("angle") or 0.0)
+    except (TypeError, ValueError):
+        angle = 0.0
+    return spec["kind"], _hex(spec.get("color")) or FLOOR_KINDS[spec["kind"]], angle if math.isfinite(angle) else 0.0
+
+
+def _tone(color: str, factor: float, toward: tuple[float, float, float] | None = None, mix: float = 0.0) -> tuple[int, int, int, int]:
+    r, g, b, _ = _hex_rgba(color)
+    out = []
+    for i, c in enumerate((r, g, b)):
+        v = c * factor
+        if toward is not None:
+            v = v * (1 - mix) + toward[i] * 255 * mix
+        out.append(int(round(min(255, max(0, v)))))
+    return out[0], out[1], out[2], 255
+
+
+def _cell_hash(i: int, j: int, n: int) -> int:
+    return (((i * 73856093) ^ (j * 19349663)) & 0x7FFFFFFF) % n
+
+
+def _floor_rects(kind: str, x0: float, y0: float, x1: float, y1: float) -> list[tuple[float, float, float, float, int]]:
+    """Prostokąty wzoru podłogi zachodzące na zakres (x0, y0, x1, y1): (x0, x1, y0, y1, odcień); odcień −1 — fuga / szczelina."""
+    out = []
+    if kind == "tile":
+        g = TILE_GROUT
+        for i in range(int(np.floor(x0 / TILE_SIZE)), int(np.ceil(x1 / TILE_SIZE))):
+            for j in range(int(np.floor(y0 / TILE_SIZE)), int(np.ceil(y1 / TILE_SIZE))):
+                cx0, cy0 = i * TILE_SIZE, j * TILE_SIZE
+                cx1, cy1 = cx0 + TILE_SIZE, cy0 + TILE_SIZE
+                out += [(cx0, cx1 - g, cy0, cy1 - g, _cell_hash(i, j, 3)), (cx1 - g, cx1, cy0, cy1, -1), (cx0, cx1 - g, cy1 - g, cy1, -1)]
+    elif kind == "wood":
+        for j in range(int(np.floor(y0 / PLANK_WIDTH)), int(np.ceil(y1 / PLANK_WIDTH))):
+            ry0, ry1 = j * PLANK_WIDTH, (j + 1) * PLANK_WIDTH
+            offset = ((j * 0.37) % 1.0) * PLANK_LENGTH
+            for k in range(int(np.floor((x0 - offset) / PLANK_LENGTH)), int(np.ceil((x1 - offset) / PLANK_LENGTH))):
+                px0 = offset + k * PLANK_LENGTH
+                px1 = px0 + PLANK_LENGTH
+                out += [(px0 + PLANK_SEAM, px1, ry0, ry1 - PLANK_SEAM, _cell_hash(k, j, 5)), (px0, px0 + PLANK_SEAM, ry0, ry1, -1),
+                        (px0 + PLANK_SEAM, px1, ry1 - PLANK_SEAM, ry1, -1)]
+    return out
+
+
+def _clip(poly: list[tuple[float, float]], a, b) -> list[tuple[float, float]]:
+    """Sutherland–Hodgman: część wielokąta po lewej stronie prostej a→b."""
+    out = []
+    n = len(poly)
+    for i in range(n):
+        p, q = poly[i], poly[(i + 1) % n]
+        sp = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+        sq = (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])
+        if sp >= 0:
+            out.append(p)
+        if (sp >= 0) != (sq >= 0):
+            t = sp / (sp - sq)
+            out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+    return out
+
+
+def floor_pattern_mesh(polygons, kind: str, color: str, angle: float = 0.0, thickness: float = 0.01) -> trimesh.Trimesh:
+    """Podłoga z obrysów (jak ``floor_mesh``) z wzorem na wierzchu: płytki 60 × 60 cm z fugą 3 mm albo deski 15 × 120 cm
+    przesunięte w rzędach (wzdłuż kierunku ``angle`` [°]) — każdy trójkąt wierzchu przycięty do płytek / desek, odcienie jak
+    w edytorze; wykładzina i beton — jeden kolor. Kolory ścian (GLB, USDZ, widoki)."""
+    base = floor_mesh(polygons, thickness)
+    a = math.radians(angle)
+    ca, sa = math.cos(a), math.sin(a)
+    top = np.all(np.abs(base.vertices[base.faces][:, :, 2]) < 1e-9, axis=1)
+    if kind == "tile":
+        tones = [_tone(color, f) for f in (0.965, 1.0, 1.035)]
+        joint = _tone(color, 1.0, (0.49, 0.48, 0.455), 0.55)
+    elif kind == "wood":
+        tones = [_tone(color, f) for f in (0.86, 0.92, 0.97, 1.02, 1.07)]
+        joint = _tone(color, 0.62)
+    else:
+        return _painted(base, color)
+    tris, cols = [], []
+    for face in base.faces[top]:
+        # Trójkąt w układzie wzoru (oś X wzoru wzdłuż kierunku `angle`).
+        g = base.vertices[face][:, :2]
+        t = np.c_[g[:, 0] * ca + g[:, 1] * sa, -g[:, 0] * sa + g[:, 1] * ca]
+        if (t[1, 0] - t[0, 0]) * (t[2, 1] - t[0, 1]) - (t[1, 1] - t[0, 1]) * (t[2, 0] - t[0, 0]) < 0:
+            t = t[::-1]
+        edges = [(t[i], t[(i + 1) % 3]) for i in range(3)]
+        lo, hi = t.min(axis=0), t.max(axis=0)
+        rects = _floor_rects(kind, lo[0], lo[1], hi[0], hi[1])
+        if not rects:
+            continue
+        r = np.asarray([rc[:4] for rc in rects])
+        corners = np.stack([np.c_[r[:, 0], r[:, 2]], np.c_[r[:, 1], r[:, 2]], np.c_[r[:, 1], r[:, 3]], np.c_[r[:, 0], r[:, 3]]], axis=1)
+        side = np.stack([(b[0] - a[0]) * (corners[:, :, 1] - a[1]) - (b[1] - a[1]) * (corners[:, :, 0] - a[0]) for a, b in edges], axis=2)
+        inside = np.all(side >= -1e-12, axis=(1, 2))
+        outside = np.any(np.all(side < 0, axis=1), axis=1) | (r[:, 1] <= lo[0]) | (r[:, 0] >= hi[0]) | (r[:, 3] <= lo[1]) | (r[:, 2] >= hi[1])
+        for k, rc in enumerate(rects):
+            if outside[k] and not inside[k]:
+                continue
+            poly = [tuple(c) for c in corners[k]]
+            if not inside[k]:
+                for a, b in edges:
+                    poly = _clip(poly, a, b)
+                    if len(poly) < 3:
+                        break
+                if len(poly) < 3:
+                    continue
+            rgba = joint if rc[4] < 0 else tones[rc[4]]
+            for i in range(1, len(poly) - 1):
+                (ax, ay), (bx, by), (cx, cy) = poly[0], poly[i], poly[i + 1]
+                if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 1e-10:  # trójkąt zdegenerowany po przycięciu
+                    continue
+                tris.append([(ax * ca - ay * sa, ax * sa + ay * ca, 0.0), (bx * ca - by * sa, bx * sa + by * ca, 0.0),
+                             (cx * ca - cy * sa, cx * sa + cy * ca, 0.0)])
+                cols.append(rgba)
+    rest = base.faces[~top]
+    side_tris = base.vertices[rest]
+    under = _tone(color, 0.8)
+    all_tris = np.concatenate([np.asarray(tris, dtype=float).reshape(-1, 3, 3), side_tris]) if tris else side_tris
+    colors = np.asarray(cols + [under] * len(rest), dtype=np.uint8)
+    mesh = trimesh.Trimesh(vertices=all_tris.reshape(-1, 3), faces=np.arange(len(all_tris) * 3).reshape(-1, 3), process=False)
+    mesh.visual = trimesh.visual.ColorVisuals(mesh, face_colors=colors)
+    return mesh
 
 
 def stairs_mesh(w: float, d: float, h: float, steps: int) -> trimesh.Trimesh:
@@ -388,7 +598,7 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         nw, nd = round(width / dw), round(depth / dd)
         if nw < 1 or nd < 1 or abs(nw * dw - width) > 1e-6 or abs(nd * dd - depth) > 1e-6:
             raise ValueError(f"{item.name}: wymiar sceny {width}×{depth} m nie jest wielokrotnością podestu {dw}×{dd} m.")
-        key = geo.register(_key("deck", dw, dd, dt, height), lambda: deck_mesh(dw, dd, dt, height))
+        key = geo.register(_key("deck2", dw, dd, dt, height), lambda: deck_mesh(dw, dd, dt, height))
         deck_catalog = p.get("deck_catalog") or item.catalog
         deck_entry = scene.catalog.get(deck_catalog) if deck_catalog else None
         name = deck_entry.label() + " " + f"{dw:g}×{dd:g} m" if deck_entry else f"Podest {dw:g}×{dd:g} m"
@@ -396,9 +606,19 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             for j in range(nw):
                 local = item_matrix(-dd / 2 - i * dd, -width / 2 + dw / 2 + j * dw, 0.0)
                 part(name, local, key, color=COLORS["deck"], catalog=deck_catalog)
-        if p.get("skirt", True):
-            skey = geo.register(_key("skirt", width, depth, height), lambda: skirt_mesh(width, depth, height))
-            part("Wysłona sceny", np.eye(4), skey, color=COLORS["skirt"], outline="none", catalog=p.get("skirt_catalog"))
+        # Obicie: `cover` (od u399) albo dawne `skirt` (wysłona tak / nie); strony — przód i boki, tylko przód albo dookoła.
+        cover = p.get("cover") or ("skirt" if p.get("skirt", True) else "none")
+        if cover not in ("none", *STAGE_COVERS):
+            raise ValueError(f"{item.name}: cover musi być 'none', 'skirt', 'molton' albo 'hips'.")
+        sides = p.get("cover_sides", "three")
+        if sides not in STAGE_COVER_SIDES:
+            raise ValueError(f"{item.name}: cover_sides musi być 'three', 'front' albo 'all'.")
+        if cover != "none":
+            label, default = STAGE_COVERS[cover]
+            rgba = tuple(c / 255 for c in _hex_rgba(_hex(p.get("cover_color")) or default))
+            ckey = geo.register(_key("cover", cover, sides, width, depth, height, dw, dd),
+                                lambda: stage_cover_mesh(cover, width, depth, height, sides, dw, dd))
+            part(label, np.eye(4), ckey, color=rgba, outline="none", catalog=p.get("skirt_catalog") if cover == "skirt" else None)
         return out
 
     if item.kind == "stairs":
@@ -470,6 +690,12 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             lift = item_matrix(0, 0, -rig.cabinet.height / 2) if uploaded else np.eye(4)  # model z karty: dół w z = 0
             for pose in rig.cabinets:
                 part(entry.label(), meyer.pose_matrix(pose) @ lift, key, color=COLORS["speaker"])
+            # Olinowanie MRK-900 na każdej 900-LFC (bez niego skrzynia ma tylko uchwyty) — nie przy modelu z karty sprzętu.
+            rigging = meyer.rigging_mesh() if rig.rigging and not uploaded else None
+            if rigging is not None:
+                rkey = geo.register("meyer:rig-900", lambda: rigging)
+                for pose in rig.cabinets:
+                    part(meyer.RIGGING_LABEL, meyer.pose_matrix(pose), rkey, color=COLORS["speaker"], outline="none", catalog=None)
             if rig.grid and rig.grid_model == meyer.LFC_GRID:
                 part(meyer.LFC_GRID_LABEL, meyer.grid_matrix(rig.grid), geo.register("meyer:grid-900", meyer.lfc_grid_mesh),
                      color=COLORS["speaker"], catalog=None)
@@ -590,10 +816,11 @@ def floor_mesh(polygons, thickness: float = 0.01) -> trimesh.Trimesh:
 
 def venue_parts(scene_segments: dict[str, np.ndarray], wall_layers: list[str], height: float,
                 floor_rect: tuple[float, float, float, float] | None, *, max_plan_segments: int = 20000,
-                floor_polygons: list | None = None) -> tuple[list[Part], Geometry]:
+                floor_polygons: list | None = None, floor: dict | None = None) -> tuple[list[Part], Geometry]:
     """Bryły sali: ściany i słupy (wyciągnięte do wysokości), podłoga, pozostałe linie rzutu.
 
-    ``floor_polygons`` (sale łączone: obrysy części w układzie sceny) zastępują prostokąt ``floor_rect``.
+    ``floor_polygons`` (sale łączone: obrysy części w układzie sceny) zastępują prostokąt ``floor_rect``; ``floor`` — rodzaj
+    i kolor podłogi z edytora (``venue.floor``: deski, płytki, wykładzina, beton), bez niego — podłoga jednolita.
     """
     geo = Geometry()
     parts: list[Part] = []
@@ -609,15 +836,19 @@ def venue_parts(scene_segments: dict[str, np.ndarray], wall_layers: list[str], h
         geo.register("venue:plan", lambda: _extrude(plan_segs, 0.004, 0.03))
         parts.append(Part("Sala — rzut", np.eye(4), "venue:plan", "SceneObject", COLORS["plan"],
                           layer="Sala", outline="none"))
+    spec = floor_spec(floor)
+    color = tuple(c / 255 for c in _hex_rgba(spec[1])) if spec else COLORS["floor"]
+    if floor_polygons is None and floor_rect and spec:
+        x0, y0, x1, y1 = floor_rect
+        floor_polygons = [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]
     if floor_polygons:
-        geo.register("venue:floor", lambda: floor_mesh(floor_polygons))
-        parts.append(Part("Sala — podłoga", np.eye(4), "venue:floor", "SceneObject", COLORS["floor"],
-                          layer="Sala", outline="none"))
+        polys = floor_polygons
+        geo.register("venue:floor", lambda: floor_pattern_mesh(polys, *spec) if spec else floor_mesh(polys))
+        parts.append(Part("Sala — podłoga", np.eye(4), "venue:floor", "SceneObject", color, layer="Sala", outline="none"))
     elif floor_rect:
         x0, y0, x1, y1 = floor_rect
         geo.register("venue:floor", lambda: box((x1 - x0, y1 - y0, 0.01), ((x0 + x1) / 2, (y0 + y1) / 2, -0.005)))
-        parts.append(Part("Sala — podłoga", np.eye(4), "venue:floor", "SceneObject", COLORS["floor"],
-                          layer="Sala", outline="none"))
+        parts.append(Part("Sala — podłoga", np.eye(4), "venue:floor", "SceneObject", color, layer="Sala", outline="none"))
     return parts, geo
 
 

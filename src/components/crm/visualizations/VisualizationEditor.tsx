@@ -19,8 +19,9 @@ import {
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
-  type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneItem, type SceneKind, type SceneParamValue, type ScenePoint,
-  type SceneReference, type SceneRoom,
+  FLOOR_KINDS, STAGE_COVERS, STAGE_COVER_SIDES, floorColor, stageCover, stageCoverColor, stageCoverSides, stageDecks,
+  type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
+  type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
   CLEARANCE_WALL, axisCoords, axisPoint, clearanceCheck, sceneAxis, speakerCoverage, standingAreas, type Polygon,
@@ -74,7 +75,7 @@ import {
  * zablokowana. Nowa, pusta wizualizacja zaczyna w trybie „Sala”.
  */
 
-type SceneSettings = { axis: SceneAxis | null; clearance: number | null; reference: SceneReference | null };
+type SceneSettings = { axis: SceneAxis | null; clearance: number | null; reference: SceneReference | null; floor: SceneFloor | null };
 /** Scena w edytorze jako tekst — porównanie z zapisaną (niezapisane zmiany; cofnięcie do zapisanego stanu — bez zmian). */
 const sceneKey = (items: SceneItem[], room: SceneRoom | null, settings: SceneSettings, names: Record<string, string>, shapes: SceneRoomShape[]) =>
   JSON.stringify({ items, room, settings, names: usedGroupNames(items, names), shapes });
@@ -84,6 +85,8 @@ type ScenePick = { kind: 'axis' } | { kind: 'reference' } | { kind: 'place'; key
 const kilowatts = (watts: number) => `${(Math.round(watts / 100) / 10).toLocaleString('pl-PL')} kW`;
 const newId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}${Math.random()}`).replace(/-/g, '').slice(0, 16);
 const metres = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString('pl-PL')} m`;
+/** Liczba metrów bez jednostki („1”, „1,5”). */
+const metresShort = (v: number) => (Math.round(v * 100) / 100).toLocaleString('pl-PL');
 const label = 'text-xs text-[#e5e4e2]/60';
 /** Stan do cofania: elementy, sala bez rzutu (narożniki, łuki), obszary sali i nazwy grup. */
 type EditorSnapshot = { items: SceneItem[]; room: SceneRoom | null; shapes: SceneRoomShape[]; names: Record<string, string> };
@@ -145,7 +148,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const roomRef = useRef<SceneRoom | null>(null);
   roomRef.current = room;
   /** Oś symetrii (ręczna — inaczej oś sceny) i przejście między stołami — zapisywane razem ze sceną. */
-  const [settings, setSettings] = useState<SceneSettings>({ axis: null, clearance: null, reference: null });
+  const [settings, setSettings] = useState<SceneSettings>({ axis: null, clearance: null, reference: null, floor: null });
   /** Grafiki na ekranach: ścieżka (`params.image`) → podpisany adres podglądu (u398). */
   const [graphicUrls, setGraphicUrls] = useState<Record<string, string>>({});
   /** Wybór pliku grafiki dla elementu (ukryte pole pliku). */
@@ -192,7 +195,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         const scene = data.visualization.scene;
         // Bez rzutu i bez zapisanej sali (starsze wizualizacje) — sala domyślna do poprawienia.
         const nextRoom = scene.room ?? (data.plan ? null : { ...DEFAULT_ROOM });
-        const nextSettings: SceneSettings = { axis: scene.axis ?? null, clearance: scene.clearance ?? null, reference: scene.reference ?? null };
+        const nextSettings: SceneSettings = {
+          axis: scene.axis ?? null, clearance: scene.clearance ?? null, reference: scene.reference ?? null, floor: scene.floor ?? null,
+        };
         const nextNames = scene.groupNames ?? {};
         const nextShapes = scene.shapes ?? [];
         revision.current = data.visualization.revision;
@@ -314,6 +319,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: sceneItems, ...(sceneRoom ? { room: sceneRoom } : {}),
       ...(sceneSettings.axis ? { axis: sceneSettings.axis } : {}),
       ...(sceneSettings.reference ? { reference: sceneSettings.reference } : {}),
+      ...(sceneSettings.floor ? { floor: sceneSettings.floor } : {}),
       ...(sceneSettings.clearance != null ? { clearance: sceneSettings.clearance } : {}),
       ...(Object.keys(used).length ? { groupNames: used } : {}),
       ...(sceneShapes.length ? { shapes: sceneShapes } : {}),
@@ -1333,7 +1339,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             pickHint={pickHint} onPick={onPick}
             power={power?.points ?? []} powerLinks={powerUse.links} lockedReason={null}
             graphics={graphicUrls} onGraphicDrop={canEdit ? (itemId, file) => { void placeGraphic(itemId, file); } : null}
-            reference={settings.reference} />
+            reference={settings.reference} floor={settings.floor} />
           <input ref={graphicInput} type="file" accept="image/*" className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -1469,6 +1475,24 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                   <RoomDimension text="Kierunek osi [°]" value={settings.axis.rotation} min={0} max={359.99} disabled={!canEdit}
                     onCommit={(v) => changeSettings({ axis: { ...settings.axis!, rotation: normalizeDegrees(v) } })} />
                 )}
+              </div>
+              <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
+                <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+                  <label className="block">
+                    <span className={label}>Podłoga sali</span>
+                    <select className={inputClass} disabled={!canEdit} value={settings.floor?.kind ?? ''}
+                      onChange={(e) => changeSettings({ floor: e.target.value ? { kind: e.target.value as SceneFloor['kind'] } : null })}>
+                      <option value="">Nieopisana (jasna)</option>
+                      {FLOOR_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+                    </select>
+                  </label>
+                  {settings.floor && (
+                    <input type="color" aria-label="Kolor podłogi" disabled={!canEdit}
+                      className="h-9 w-12 cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+                      value={floorColor(settings.floor)} onChange={(e) => changeSettings({ floor: { ...settings.floor!, color: e.target.value } })} />
+                  )}
+                </div>
+                <p className="text-[11px] text-[#e5e4e2]/50">Wzór na podłodze w widoku i w plikach dla klienta: deski 15 × 120 cm, płytki 60 × 60 cm z fugą, wykładzina albo beton.</p>
               </div>
               <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
                 <p className={label}>
@@ -1866,11 +1890,56 @@ function ItemPanel({
           <p className={`text-xs ${passageStatus.conflict ? 'text-red-300' : 'text-[#e5e4e2]/60'}`}>{passageStatus.text}</p>
         </div>
       )}
-      {item.kind === 'stage' && (
-        <label className="flex items-center gap-2 text-sm text-[#e5e4e2]">
-          <input type="checkbox" disabled={!canEdit} checked={item.params.skirt !== false} onChange={(e) => setParam('skirt', e.target.checked)} />Wysłona
-        </label>
-      )}
+      {item.kind === 'stage' && (() => {
+        // Podesty jak w magazynie (np. 1 × 2 m) i obicie sceny (u399).
+        const layout = stageDecks(item, entry?.catalog ?? null);
+        const cover = stageCover(item.params);
+        const setCover = (patch: Record<string, SceneParamValue>) => {
+          const params = { ...item.params, ...patch };
+          delete params.skirt;
+          onChange({ params });
+        };
+        return (
+          <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+            <p className={label}>
+              Podesty {metresShort(layout.across)} × {metresShort(layout.along)} m: {layout.cols} × {layout.rows} = {layout.cols * layout.rows} szt.
+            </p>
+            {!layout.fits && (
+              <p className="text-xs text-amber-300">
+                Szerokość albo głębokość nie składa się z całych podestów — ostatni rząd jest węższy, a „Przelicz” pominie scenę. Dopasuj wymiary albo obróć podesty.
+              </p>
+            )}
+            <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+              <input type="checkbox" disabled={!canEdit} checked={item.params.deck_turn === true} onChange={(e) => setParam('deck_turn', e.target.checked)} />
+              Podesty dłuższym bokiem w poprzek sceny
+            </label>
+            <label className="block">
+              <span className={label}>Obicie sceny</span>
+              <select className={inputClass} disabled={!canEdit} value={cover} onChange={(e) => setCover({ cover: e.target.value })}>
+                {STAGE_COVERS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+            </label>
+            {cover !== 'none' && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className={label}>Strony</span>
+                  <select className={inputClass} disabled={!canEdit} value={stageCoverSides(item.params)} onChange={(e) => setCover({ cover_sides: e.target.value })}>
+                    {STAGE_COVER_SIDES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className={label}>Kolor</span>
+                  <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+                    value={stageCoverColor(item.params)} onChange={(e) => setCover({ cover_color: e.target.value })} />
+                </label>
+              </div>
+            )}
+            <p className="text-[11px] text-[#e5e4e2]/50">
+              Wysłona — tkanina w fałdach na rzepach, koc — gładki materiał, HIPS — płyty na długość podestów. Bez obicia widać nogi podestów.
+            </p>
+          </div>
+        );
+      })()}
       {item.kind === 'fixture' && (
         <label className="block">
           <span className={label}>Mocowanie</span>
@@ -2010,7 +2079,8 @@ function ItemPanel({
 /**
  * Bryły i olinowanie Meyer Sound (`visualizationMeyer.ts`): grono LINA na ramie MG-MINA/LINA — orientacja ramy i kąt górnej LINA
  * (podwieszone), rama pod stosem i etykieta łącznika dolnej LINA (na podłodze), kąty tylnych GuideALinks między skrzyniami;
- * kąty skrzyń, masa i limity producenta. 900-LFC: stos na wózku MCF-900, grono pod ramą MG-LEOPARD/900 (z katalogu).
+ * kąty skrzyń, masa i limity producenta. 900-LFC: stos na wózku MCF-900, olinowanie MRK-900 (w stosie do wyboru, domyślnie bez —
+ * jak w magazynie), grono pod ramą MG-LEOPARD/900 (z katalogu).
  */
 function MeyerRigPanel({ item, catalog, canEdit, onParams }: {
   item: SceneItem; catalog: SceneCatalogEntry | null; canEdit: boolean; onParams: (patch: Record<string, SceneParamValue>) => void;
@@ -2031,6 +2101,11 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams }: {
             Na wózku MCF-900
           </label>
         )}
+        <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+          <input type="checkbox" disabled={!canEdit || stack === 'flown'} checked={rig.rigging} onChange={(e) => onParams({ rigging: e.target.checked })} />
+          Olinowanie MRK-900 (łączniki i sworznie na skrzyniach)
+        </label>
+        {stack === 'flown' && <p className="text-xs text-[#e5e4e2]/60">Podwieszone 900-LFC zawsze z olinowaniem MRK-900.</p>}
         <p className="text-xs text-[#e5e4e2]/60">Model 900-LFC z plików CAD Meyer Sound.{hint}</p>
         {rig.warnings.map((w) => <p key={w} className="text-xs text-amber-300">{w}</p>)}
       </div>

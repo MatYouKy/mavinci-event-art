@@ -54,6 +54,8 @@ struct MeyerRigParams {
     var splays: [Double]
     /// 900-LFC na podłożu: stos na wózku MCF-900.
     var caster: Bool
+    /// 900-LFC na podłożu: z olinowaniem MRK-900 (łączniki GuideALinks i sworznie; bez — same uchwyty, jak w magazynie).
+    var rigging: Bool
 }
 
 /// Rama: początek jej układu (MG-MINA/LINA — oś łącznika przy końcu ramy; MG-LEOPARD/900 — środek górnej 900-LFC), odwrócenie
@@ -77,6 +79,8 @@ struct MeyerRig {
     let grid: MeyerGrid?
     /// Wózek MCF-900 pod dolną 900-LFC (w układzie tej skrzyni).
     let caster: MeyerPose?
+    /// 900-LFC z olinowaniem MRK-900 na każdej skrzyni: podwieszone zawsze, w stosie — `params.rigging`.
+    let rigging: Bool
     /// Łączniki (po obu stronach skrzyń) w płaszczyźnie x–z elementu.
     let links: [MeyerLink]
     /// Zakres w układzie elementu [m]: x (wzdłuż kierunku), pół szerokości, z (od `item.z`).
@@ -357,7 +361,7 @@ enum SceneMeyer {
 
     /// Pliki GLB w zasobach aplikacji (`Contents/Resources/Meyer`, z `public/models/meyer/` przy budowaniu).
     static let cadFiles = ["LINA": "LINA", "900-LFC": "900-LFC", "grid": "MG-MINA-LINA", "grid-900": "MG-LEOPARD-900",
-                           "caster-900": "MCF-900"]
+                           "caster-900": "MCF-900", "rig-900": "MRK-900"]
 
     private struct Gltf: Decodable {
         struct Accessor: Decodable {
@@ -445,11 +449,12 @@ enum SceneMeyer {
 
     private static var meshCache: [String: [MeyerMesh]] = [:]
     /// Siatki skrzyni modelu (w układzie skrzyni), ramy MG-MINA/LINA (`grid`, w układzie ramy), ramy MG-LEOPARD/900 (`grid-900`)
-    /// i wózka MCF-900 (`caster-900`, w układzie skrzyni 900-LFC, do której są przypięte) — model z pliku CAD, gdy jest.
+    /// i wózka MCF-900 (`caster-900`, w układzie skrzyni 900-LFC, do której są przypięte) oraz olinowanie MRK-900 (`rig-900`,
+    /// w układzie skrzyni 900-LFC; tylko z pliku CAD — bryła z rysunków ma same uchwyty) — model z pliku CAD, gdy jest.
     static func meshes(_ kind: String) -> [MeyerMesh] {
         if let found = meshCache[kind] { return found }
         let made = cadMeshes(kind) ?? (kind == MeyerModel.lina.rawValue ? linaMeshes() : kind == MeyerModel.lfc.rawValue ? lfcMeshes()
-            : kind == "grid" ? gridMeshes() : outlineMeshes(kind))
+            : kind == "grid" ? gridMeshes() : kind == "rig-900" ? [] : outlineMeshes(kind))
         meshCache[kind] = made
         return made
     }
@@ -500,7 +505,7 @@ enum SceneMeyer {
         return MeyerRigParams(grid: grid, top: snap(item.params["top"]?.number ?? gridTop(grid)[0], gridTop(grid)),
                               base: snap(item.params["base"]?.number ?? baseLevel, Self.splays),
                               groundFrame: item.params["ground_frame"]?.bool ?? true, splays: splays,
-                              caster: item.params["caster"]?.bool ?? false)
+                              caster: item.params["caster"]?.bool ?? false, rigging: item.params["rigging"]?.bool ?? false)
     }
 
     /// Punkt skrzyni (px, pz) w układzie elementu dla położenia skrzyni.
@@ -650,7 +655,8 @@ enum SceneMeyer {
         }
         let half = max(cabinet.overall / 2, grid.map { gridBox(for: $0.model).half } ?? 0, caster == nil ? 0 : casterBox.half)
         return MeyerRig(model: model, cabinet: cabinet, array: array, flown: flown, params: params, cabinets: tilted, grid: grid,
-                        caster: caster, links: turnedLinks, x0: xs.min() ?? 0, x1: xs.max() ?? 0, half: half,
+                        caster: caster, rigging: model == .lfc && !array && (flown || params.rigging),
+                        links: turnedLinks, x0: xs.min() ?? 0, x1: xs.max() ?? 0, half: half,
                         z0: zs.min() ?? 0, z1: zs.max() ?? 0, warnings: warnings)
     }
 

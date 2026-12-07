@@ -133,6 +133,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var clearanceSetting: Double?
     /// Linia odniesienia (u398): ściana, od której liczą się odległości elementów.
     @Published private(set) var referenceSetting: SceneReference?
+    /// Podłoga sali (u399): deski, płytki, wykładzina, beton; `nil` — jasna.
+    @Published private(set) var floorSetting: SceneFloor?
     /// Grafiki na ekranach (u398): ścieżka `params["image"]` → podpisany adres i wczytany obraz (podgląd w scenie i w panelu).
     @Published private(set) var graphicURLs: [String: URL] = [:]
     @Published private(set) var graphicImages: [String: CGImage] = [:]
@@ -205,7 +207,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     var currentDoc: VisualizationSceneDoc {
         let names = SceneGroups.usedNames(items, groupNames)
         return VisualizationSceneDoc(items: items, room: payload?.plan == nil ? room : nil, axis: axisSetting, clearance: clearanceSetting,
-                                     reference: referenceSetting, groupNames: names.isEmpty ? nil : names, shapes: shapes.isEmpty ? nil : shapes)
+                                     reference: referenceSetting, floor: floorSetting, groupNames: names.isEmpty ? nil : names,
+                                     shapes: shapes.isEmpty ? nil : shapes)
     }
     /// Zmiany w scenie od ostatniego zapisu (cofnięcie do zapisanego stanu — bez zmian).
     var hasChanges: Bool {
@@ -329,6 +332,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         axisSetting = nil
         clearanceSetting = nil
         referenceSetting = nil
+        floorSetting = nil
         graphicURLs = [:]
         graphicImages = [:]
         savedDoc = nil
@@ -364,6 +368,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 axisSetting = detail.visualization.scene.axis
                 clearanceSetting = detail.visualization.scene.clearance
                 referenceSetting = detail.visualization.scene.reference
+                floorSetting = detail.visualization.scene.floor
                 groupNames = detail.visualization.scene.groupNames ?? [:]
                 shapes = detail.visualization.scene.shapes ?? []
                 clearHistory()
@@ -876,6 +881,12 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     func setAxis(_ next: SceneAxis?) {
         guard canEdit else { return }
         axisSetting = next.map { SceneAxis(x: ($0.x * 1000).rounded() / 1000, y: ($0.y * 1000).rounded() / 1000, rotation: SceneGeometry.normalize($0.rotation)) }
+    }
+
+    /// Podłoga sali (`nil` — jasna, bez wzoru).
+    func setFloor(_ next: SceneFloor?) {
+        guard canEdit else { return }
+        floorSetting = next
     }
 
     /// Linia odniesienia (`nil` — bez linii).

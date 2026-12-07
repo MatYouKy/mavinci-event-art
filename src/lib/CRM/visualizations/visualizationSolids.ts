@@ -6,7 +6,8 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, roomBounds, sceneKindInfo, seatingChairs, type SceneCatalogEntry, type SceneItem, type SceneRoom,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, roomBounds, sceneKindInfo, seatingChairs, stageCover, stageCoverColor, stageCoverSides,
+  stageDecks, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
@@ -51,6 +52,14 @@ const num = (value: unknown, fallback: number) => {
 };
 
 const DISH = '#b8bec6';
+/** Podest jak w magazynie (jak `deck_mesh` w wizualizatorze): rama aluminiowa, w niej sklejka antypoślizgowa, nogi pod narożnikami. */
+export const DECK_FRAME = '#a7abb1';
+export const DECK_TOP = '#3b2f27';
+const DECK_GAP = 0.004;
+const DECK_RIM = 0.03;
+const DECK_LEG = 0.05;
+/** Fałdy wysłony co 12 cm. */
+const SKIRT_PLEAT = 0.12;
 /** Strefa stojąca (powierzchnia predykcji 1,7 m). */
 export const STANDING = '#f08c00';
 
@@ -83,10 +92,26 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
 
   switch (item.kind) {
     case 'stage': {
-      const depth = num(p.depth, 4);
-      const width = num(p.width, 6);
+      // Podesty 1 × 2 m (jak w magazynie, `stageDecks`): rama, sklejka, nogi; obicie z przodu, z boków albo dookoła.
+      const layout = stageDecks(item, entry);
       const height = num(p.height, 0.4);
-      add('box', -depth / 2, 0, height / 2, depth, width, height);
+      const frame = layout.thickness;
+      for (const deck of layout.decks) {
+        const fa = deck.along - DECK_GAP;
+        const fc = deck.across - DECK_GAP;
+        const rim = Math.min(DECK_RIM, fa / 4, fc / 4);
+        add('box', deck.lx, deck.ly, height - frame / 2, fa, fc, frame, DECK_FRAME);
+        add('box', deck.lx, deck.ly, height - 0.009, fa - 2 * rim, fc - 2 * rim, 0.022, DECK_TOP);
+        const legH = height - frame;
+        if (legH > 0.005) {
+          for (const sx of [-1, 1]) {
+            for (const sy of [-1, 1]) {
+              add('box', deck.lx + sx * (fa / 2 - 0.05 - DECK_LEG / 2), deck.ly + sy * (fc / 2 - 0.05 - DECK_LEG / 2), legH / 2, DECK_LEG, DECK_LEG, legH, DECK_FRAME);
+            }
+          }
+        }
+      }
+      stageCoverSolids(stageCover(p), stageCoverSides(p), stageCoverColor(p), layout, height, add);
       break;
     }
     case 'stairs': {
@@ -252,11 +277,17 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[]) {
   const at = (lx: number, ly: number, lz: number): [number, number, number] => [item.x + lx * c - ly * s, item.y + lx * s + ly * c, item.z + lz];
   const meshes = meyerMeshes(rig.model);
   const size: [number, number, number] = [rig.cabinet.depth, rig.cabinet.overall, rig.cabinet.height];
+  // Olinowanie MRK-900 900-LFC (łączniki i sworznie z pliku CAD, w układzie skrzyni) — gdy włączone; bez niego same uchwyty.
+  const rigging = rig.rigging ? meyerMeshes('rig-900') : [];
   for (const pose of rig.cabinets) {
     const center = at(pose.x, 0, pose.z);
     meshes.forEach((mesh, i) => out.push({
       shape: 'box', center, size, yaw: item.rotation, pitch: pose.a, color: mesh.color, opacity: 1,
       mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
+    }));
+    rigging.forEach((mesh) => out.push({
+      shape: 'box', center, size, yaw: item.rotation, pitch: pose.a, color: mesh.color, opacity: 1,
+      mesh: { key: mesh.key, part: mesh, origin: center }, detail: true,
     }));
   }
   if (rig.grid) {
@@ -297,6 +328,53 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[]) {
         size: [MEYER_LINK.width, MEYER_LINK.thickness, length + MEYER_LINK.width], yaw: item.rotation, pitch,
         color: MEYER_LINK.color, opacity: 1, detail: true,
       });
+    }
+  }
+}
+
+/**
+ * Obicie sceny (jak `stage_cover_mesh` w wizualizatorze) od podłogi do ramy podestów: wysłona — panel i fałdy co 12 cm, koc —
+ * gładki panel, HIPS — płyty na długość podestów ze szczelinami 3 mm. Front x = 0, scena w stronę −x, boki y = ±szerokość/2.
+ */
+function stageCoverSolids(
+  cover: ReturnType<typeof stageCover>, sides: ReturnType<typeof stageCoverSides>, color: string, layout: ReturnType<typeof stageDecks>,
+  height: number, add: (shape: SceneSolid['shape'], lx: number, ly: number, lz: number, sx: number, sy: number, sz: number, fill?: string) => void,
+) {
+  if (cover === 'none') return;
+  const { width, depth, across, along } = layout;
+  const t = 0.01;
+  const z0 = 0.005;
+  const z1 = Math.max(height - 0.002, 0.012);
+  const zc = (z0 + z1) / 2;
+  const zh = z1 - z0;
+  // Krawędź: oś panelu (y — wzdłuż frontu / tyłu, x — wzdłuż boku), położenie w poprzek, od, do, strona na zewnątrz.
+  const edges: { axis: 'x' | 'y'; at: number; from: number; to: number; out: number }[] = [
+    { axis: 'y', at: t / 2 + 0.001, from: -width / 2 - t, to: width / 2 + t, out: 1 },
+  ];
+  if (sides !== 'front') {
+    edges.push({ axis: 'x', at: width / 2 + t / 2 + 0.001, from: -depth, to: 0, out: 1 });
+    edges.push({ axis: 'x', at: -width / 2 - t / 2 - 0.001, from: -depth, to: 0, out: -1 });
+  }
+  if (sides === 'all') edges.push({ axis: 'y', at: -depth - t / 2 - 0.001, from: -width / 2 - t, to: width / 2 + t, out: -1 });
+  const panel = (axis: 'x' | 'y', at: number, a: number, b: number, thick: number) => {
+    if (b - a <= 1e-4) return;
+    if (axis === 'y') add('box', at, (a + b) / 2, zc, thick, b - a, zh, color);
+    else add('box', (a + b) / 2, at, zc, b - a, thick, zh, color);
+  };
+  for (const edge of edges) {
+    if (cover === 'hips') {
+      const step = edge.axis === 'y' ? across : along;
+      const stop = edge.axis === 'y' ? width / 2 : 0;
+      for (let pos = edge.axis === 'y' ? -width / 2 : -depth; pos < stop - 1e-6; pos += step) {
+        panel(edge.axis, edge.at, pos + 0.0015, Math.min(pos + step, stop) - 0.0015, 0.006);
+      }
+      continue;
+    }
+    panel(edge.axis, edge.at, edge.from, edge.to, t);
+    if (cover === 'skirt') {
+      for (let k = edge.from + SKIRT_PLEAT / 2; k < edge.to - 0.02; k += SKIRT_PLEAT) {
+        panel(edge.axis, edge.at + edge.out * (t / 2 + 0.008), k - 0.025, k + 0.025, 0.016);
+      }
     }
   }
 }

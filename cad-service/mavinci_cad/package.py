@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from .build import build_outputs
-from .geometry import COLORS
+from .geometry import COLORS, floor_spec
 from .plans import PLAN_FORMATS, plan_to_dxf
 from .rooms import load_object, venue_for
 from .scene import Scene
@@ -60,8 +60,9 @@ def _slab(scene, x0, x1, z0, z1, height, thickness, rgba, name):
     scene.add_geometry(mesh, node_name=name)
 
 
-def render_views(glb_path: Path, out: Path, name: str) -> dict[str, str]:
-    """Widoki 3D z GLB sceny (bez ścian sali): scena z widowni, całość z góry, obrót dookoła; USDZ całości."""
+def render_views(glb_path: Path, out: Path, name: str, floor: dict | None = None) -> dict[str, str]:
+    """Widoki 3D z GLB sceny (bez ścian sali): scena z widowni, całość z góry, obrót dookoła; USDZ całości. ``floor`` — podłoga
+    sali z edytora (``venue.floor``): jej kolor pod sprzętem w widoku sceny z widowni."""
     import trimesh
 
     from .models import render_preview, to_usdz
@@ -81,7 +82,9 @@ def render_views(glb_path: Path, out: Path, name: str) -> dict[str, str]:
                  and c[0] <= 4.0)
     if near.geometry:
         lo, hi = near.bounds
-        _slab(near, lo[0] - 1.0, hi[0] + 1.0, lo[2] - 1.0, hi[2] + 1.0, 0.0, 0.02, COLORS["floor"], "Podłoga")
+        spec = floor_spec(floor)
+        rgba = tuple(int(spec[1][i:i + 2], 16) / 255 for i in (1, 3, 5)) + (1.0,) if spec else COLORS["floor"]
+        _slab(near, lo[0] - 1.0, hi[0] + 1.0, lo[2] - 1.0, hi[2] + 1.0, 0.0, 0.02, rgba, "Podłoga")
         render_preview(near, out / f"{name}_widok_scena.png", size_px=900, width_px=1500, azimuth_deg=72.0,
                        elevation_deg=9.0)
         files["widok_scena"] = f"{name}_widok_scena.png"
@@ -176,7 +179,7 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
     }
     files = {key: file for key, file in files.items() if (out / file).is_file()}
     if "web_glb" in files:
-        files.update(render_views(out / files["web_glb"], out, name))
+        files.update(render_views(out / files["web_glb"], out, name, (scene.venue or {}).get("floor")))
     summary = {
         "scena": scene.name,
         "pliki": files,

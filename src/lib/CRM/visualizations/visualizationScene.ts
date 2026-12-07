@@ -93,6 +93,27 @@ export interface SceneReference {
   y2: number;
 }
 
+/**
+ * Podłoga sali (u399): rodzaj i kolor — w edytorze wzór (deski 15 × 120 cm, płytki 60 × 60 cm z fugą, wykładzina, beton),
+ * w plikach wizualizatora wzór kolorów (`geometry.floor_pattern_mesh`). Brak — podłoga jasna, jak dotąd.
+ */
+export type FloorKind = 'wood' | 'tile' | 'carpet' | 'concrete';
+export const FLOOR_KINDS: { value: FloorKind; label: string; color: string }[] = [
+  { value: 'wood', label: 'Drewno (deski)', color: '#a47148' },
+  { value: 'tile', label: 'Płytki 60 × 60 cm', color: '#d8d4cc' },
+  { value: 'carpet', label: 'Wykładzina', color: '#4b5160' },
+  { value: 'concrete', label: 'Beton / żywica', color: '#a9a7a2' },
+];
+export interface SceneFloor {
+  kind: FloorKind;
+  /** `#rrggbb`; brak — kolor domyślny rodzaju. */
+  color?: string;
+}
+
+/** Kolor podłogi: własny albo domyślny rodzaju. */
+export const floorColor = (floor: SceneFloor) =>
+  (floor.color && /^#[0-9a-f]{6}$/i.test(floor.color) ? floor.color.toLowerCase() : FLOOR_KINDS.find((k) => k.value === floor.kind)?.color) ?? '#ffffff';
+
 export interface VisualizationScene {
   format: typeof VISUALIZATION_SCENE_FORMAT;
   version: number;
@@ -103,6 +124,8 @@ export interface VisualizationScene {
   axis?: SceneAxis | null;
   /** Linia odniesienia odległości (`SceneReference`); brak — odległości od osi i od sceny. */
   reference?: SceneReference | null;
+  /** Podłoga sali (`SceneFloor`); brak — jasna, bez wzoru. */
+  floor?: SceneFloor | null;
   /** Przejście między stołami [m] (pierścienie przejść w edytorze); brak — `CLEARANCE_DEFAULT_M`. */
   clearance?: number | null;
   /** Nazwy grup (`SceneItem.groups`); grupa bez nazwy — „Grupa”. */
@@ -629,6 +652,73 @@ export function roomFloorTriangles(room: SceneRoom, shapes?: SceneRoomShape[] | 
 
 
 
+// MARK: Scena — podesty i obicie (u399)
+
+/**
+ * Obicie sceny (`cover`; dawniej `skirt` — wysłona tak / nie): wysłona — tkanina w fałdach, koc — gładki materiał, HIPS — płyty
+ * na długość podestów, bez — widać nogi podestów. Strony (`cover_sides`): przód i boki, tylko przód albo dookoła; kolor
+ * (`cover_color`). Te same reguły w aplikacji na Maca (`SceneStage`) i w wizualizatorze (`geometry.py`).
+ */
+export type StageCover = 'none' | 'skirt' | 'molton' | 'hips';
+export const STAGE_COVERS: { value: StageCover; label: string; color: string }[] = [
+  { value: 'skirt', label: 'Wysłona (tkanina w fałdach)', color: '#141416' },
+  { value: 'molton', label: 'Koc (gładki materiał)', color: '#1d1d20' },
+  { value: 'hips', label: 'HIPS (płyty)', color: '#f2f2f0' },
+  { value: 'none', label: 'Bez obicia (widać nogi)', color: '#1d1d20' },
+];
+export type StageCoverSides = 'three' | 'front' | 'all';
+export const STAGE_COVER_SIDES: { value: StageCoverSides; label: string }[] = [
+  { value: 'three', label: 'Przód i boki' },
+  { value: 'front', label: 'Tylko przód' },
+  { value: 'all', label: 'Dookoła' },
+];
+/** Podest jak w magazynie, gdy karta nie ma wymiarów: 1 × 2 m, rama 9 cm. */
+export const DEFAULT_DECK = { w: 1, d: 2, h: 0.09 };
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+export function stageCover(p: Record<string, SceneParamValue>): StageCover {
+  const found = STAGE_COVERS.find((c) => c.value === p.cover);
+  if (found) return found.value;
+  return p.skirt === false ? 'none' : 'skirt';
+}
+
+export const stageCoverSides = (p: Record<string, SceneParamValue>): StageCoverSides =>
+  STAGE_COVER_SIDES.find((s) => s.value === p.cover_sides)?.value ?? 'three';
+
+/** Kolor obicia: własny (`cover_color`) albo domyślny rodzaju. */
+export function stageCoverColor(p: Record<string, SceneParamValue>): string {
+  if (typeof p.cover_color === 'string' && HEX_COLOR.test(p.cover_color)) return p.cover_color.toLowerCase();
+  return STAGE_COVERS.find((c) => c.value === stageCover(p))!.color;
+}
+
+/**
+ * Podesty sceny (blaty jak w magazynie, np. 1 × 2 m): wymiar podestu wzdłuż szerokości sceny (`across`) i głębokości (`along`)
+ * — `deck_turn` obraca podesty dłuższym bokiem w poprzek — liczba w poprzek i w głąb, czy scena składa się z całych podestów
+ * (inaczej ostatni rząd / kolumna jest węższa — przy „Przelicz” scena pominięta) i podesty w układzie sceny (front x = 0,
+ * scena w stronę −x; `lx`, `ly` — środek podestu).
+ */
+export function stageDecks(item: Pick<SceneItem, 'params'>, entry: SceneCatalogEntry | null) {
+  const p = item.params;
+  const deck = entry?.size_m ?? DEFAULT_DECK;
+  const turned = p.deck_turn === true;
+  const across = turned ? deck.d : deck.w;
+  const along = turned ? deck.w : deck.d;
+  const width = num(p.width, 6);
+  const depth = num(p.depth, 4);
+  const cols = Math.max(1, Math.ceil(width / across - 1e-6));
+  const rows = Math.max(1, Math.ceil(depth / along - 1e-6));
+  const fits = Math.abs(cols * across - width) < 1e-6 && Math.abs(rows * along - depth) < 1e-6;
+  const decks: { lx: number; ly: number; along: number; across: number }[] = [];
+  for (let r = 0; r < rows; r++) {
+    const a = Math.min(along, depth - r * along);
+    for (let c = 0; c < cols; c++) {
+      const b = Math.min(across, width - c * across);
+      decks.push({ lx: -(r * along + a / 2), ly: -width / 2 + c * across + b / 2, along: a, across: b });
+    }
+  }
+  return { across, along, thickness: Math.min(deck.h > 0 ? deck.h : DEFAULT_DECK.h, num(p.height, 0.4)), width, depth, cols, rows, fits, decks };
+}
+
 /** Nowy element w punkcie rzutu: parametry domyślne rodzaju i wpisu katalogu. */
 export function newSceneItem(
   kind: SceneKind, at: { x: number; y: number; rotation?: number }, entry: SceneCatalogItem | null, id: string,
@@ -643,7 +733,8 @@ export function newSceneItem(
       params.width = round(Math.max(1, Math.round(6 / deck.w)) * deck.w);
       params.depth = round(Math.max(1, Math.round(4 / deck.d)) * deck.d);
       params.height = 0.4;
-      params.skirt = true;
+      params.cover = 'skirt';
+      params.cover_sides = 'three';
       name = 'Scena';
       break;
     }
@@ -1020,7 +1111,20 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       }
       params[spec.key] = n;
     }
-    if (kind === 'stage' && source.skirt !== undefined) params.skirt = source.skirt === true;
+    if (kind === 'stage') {
+      if (source.skirt !== undefined) params.skirt = source.skirt === true;
+      // Obicie i ułożenie podestów (u399).
+      if (source.cover !== undefined) {
+        if (!STAGE_COVERS.some((c) => c.value === source.cover)) return { scene: null, error: `${info.label}: nieznane obicie sceny.` };
+        params.cover = String(source.cover);
+      }
+      if (source.cover_sides !== undefined) {
+        if (!STAGE_COVER_SIDES.some((s) => s.value === source.cover_sides)) return { scene: null, error: `${info.label}: nieznane strony obicia.` };
+        params.cover_sides = String(source.cover_sides);
+      }
+      if (typeof source.cover_color === 'string' && HEX_COLOR.test(source.cover_color)) params.cover_color = source.cover_color.toLowerCase();
+      if (source.deck_turn !== undefined) params.deck_turn = source.deck_turn === true;
+    }
     // Grafika na froncie (`GRAPHIC_KINDS`): ścieżka pliku w magazynie wizualizacji.
     if (source.image !== undefined && source.image !== null && source.image !== '') {
       if (!GRAPHIC_KINDS.includes(kind) || typeof source.image !== 'string' || !GRAPHIC_PATH.test(source.image)) {
@@ -1038,8 +1142,9 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       // łącznika dolnej LINA na ramie i kąty między skrzyniami od góry (dopasowanie do łączników — przy rysowaniu).
       if (source.grid !== undefined) params.grid = source.grid === 'up' ? 'up' : 'down';
       if (source.ground_frame !== undefined) params.ground_frame = source.ground_frame !== false;
-      // 900-LFC na podłożu: stos na wózku MCF-900.
+      // 900-LFC na podłożu: stos na wózku MCF-900, olinowanie MRK-900 (łączniki na skrzyniach).
       if (source.caster !== undefined) params.caster = source.caster === true;
+      if (source.rigging !== undefined) params.rigging = source.rigging === true;
       for (const [key, max, text] of [['top', 20, 'kąt górnej skrzyni pod ramą'], ['base', 11, 'etykieta łącznika dolnej skrzyni']] as const) {
         if (source[key] === undefined) continue;
         const n = Number(source[key]);
@@ -1132,6 +1237,13 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     }
     reference = { x1: round(values[0]), y1: round(values[1]), x2: round(values[2]), y2: round(values[3]) };
   }
+  let floor: SceneFloor | null = null;
+  if (raw.floor !== undefined && raw.floor !== null) {
+    const a = raw.floor as Record<string, unknown>;
+    const kind = FLOOR_KINDS.find((k) => a && typeof a === 'object' && k.value === a.kind)?.value;
+    if (!kind) return { scene: null, error: 'Nieznany rodzaj podłogi.' };
+    floor = { kind, ...(typeof a.color === 'string' && /^#[0-9a-f]{6}$/i.test(a.color) ? { color: a.color.toLowerCase() } : {}) };
+  }
   let clearance: number | null = null;
   if (raw.clearance !== undefined && raw.clearance !== null) {
     const n = Number(raw.clearance);
@@ -1143,7 +1255,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
   return {
     scene: {
       format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items, ...(room.room ? { room: room.room } : {}),
-      ...(axis ? { axis } : {}), ...(reference ? { reference } : {}), ...(clearance !== null ? { clearance } : {}),
+      ...(axis ? { axis } : {}), ...(reference ? { reference } : {}), ...(floor ? { floor } : {}), ...(clearance !== null ? { clearance } : {}),
       ...(Object.keys(groupNames).length ? { groupNames } : {}), ...(shapes.shapes.length ? { shapes: shapes.shapes } : {}),
     },
     error: null,
@@ -1333,14 +1445,18 @@ export function cadScene(
     const params: Record<string, unknown> = {};
     switch (item.kind) {
       case 'stage': {
-        const deck = entry!.size_m!;
-        const width = num(p.width, 6);
-        const depth = num(p.depth, 4);
-        if (Math.abs(Math.round(width / deck.w) * deck.w - width) > 1e-6 || Math.abs(Math.round(depth / deck.d) * deck.d - depth) > 1e-6) {
-          problems.push(`${item.name}: ${width} × ${depth} m nie składa się z podestów ${deck.w} × ${deck.d} m — pominięta.`);
+        // Podesty (`stageDecks`): wizualizator kładzie `deck.w` wzdłuż szerokości i `deck.d` w głąb — obrócone podesty już tak.
+        const layout = stageDecks(item, entry);
+        if (!layout.fits) {
+          problems.push(`${item.name}: ${layout.width} × ${layout.depth} m nie składa się z podestów ${layout.across} × ${layout.along} m — pominięta.`);
           continue;
         }
-        Object.assign(params, { width, depth, height: num(p.height, 0.4), deck: { w: deck.w, d: deck.d, t: deck.h }, skirt: p.skirt !== false });
+        const cover = stageCover(p);
+        Object.assign(params, {
+          width: layout.width, depth: layout.depth, height: num(p.height, 0.4),
+          deck: { w: layout.across, d: layout.along, t: entry!.size_m!.h }, skirt: cover === 'skirt',
+          cover, cover_sides: stageCoverSides(p), ...(typeof p.cover_color === 'string' ? { cover_color: stageCoverColor(p) } : {}),
+        });
         out.z = 0;
         break;
       }
@@ -1372,6 +1488,8 @@ export function cadScene(
         }
         // 900-LFC na wózku MCF-900 (`meyer.py`: skrzynie wyżej o wózek, wózek jako osobna część).
         if (rig?.caster) params.caster = true;
+        // 900-LFC z olinowaniem MRK-900 (podwieszone — zawsze, `meyer.py`).
+        if (rig?.rigging) params.rigging = true;
         break;
       }
       case 'table_round':
@@ -1406,6 +1524,8 @@ export function cadScene(
       name: name.slice(0, 200),
       venue: {
         transform, ...roomHeight, ...(venue && venue.parts.length ? { parts: venue.parts } : {}),
+        // Podłoga sali (wzór w plikach): kierunek desek i płytek jak na rzucie (osie rzutu w układzie sceny).
+        ...(scene.floor ? { floor: { kind: scene.floor.kind, color: floorColor(scene.floor), angle: normalizeDegrees(-audience) } } : {}),
         // Powierzchnie predykcji z edytora zastępują strefy z rzutu i części sal (`audience_source`).
         ...(areas.length ? {
           audience_areas: areas.map((a) => a.points), audience_names: areas.map((a) => a.name.slice(0, 60)),

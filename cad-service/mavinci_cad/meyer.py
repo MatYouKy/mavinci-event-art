@@ -1,8 +1,9 @@
 """Meyer Sound: bryły LINA, 900-LFC i ramy MG-MINA/LINA/750-LFC z rysunków producenta oraz olinowanie QuickFly.
 
-Wygląd: modele z plików CAD Meyer Sound (``data/meyer/*.glb`` — LINA, MG-MINA/LINA, 900-LFC, MG-LEOPARD/900, MCF-900; te same
-pliki co ``public/models/meyer/`` w CRM i zasoby aplikacji na Maca, ``docs/wizualizator.md`` → „Meyer Sound — modele z plików
-CAD”); bez pliku — bryły z rysunków poniżej. 900-LFC: stos na wózku MCF-900 (``caster``) i grono pod ramą MG-LEOPARD/900
+Wygląd: modele z plików CAD Meyer Sound (``data/meyer/*.glb`` — LINA, MG-MINA/LINA, 900-LFC, olinowanie MRK-900, MG-LEOPARD/900,
+MCF-900; te same pliki co ``public/models/meyer/`` w CRM i zasoby aplikacji na Maca, ``docs/wizualizator.md`` → „Meyer Sound —
+modele z plików CAD”); bez pliku — bryły z rysunków poniżej. 900-LFC: stos na wózku MCF-900 (``caster``), olinowanie MRK-900
+(łączniki GuideALinks i sworznie; ``rigging`` — w stosie do wyboru, podwieszone zawsze) i grono pod ramą MG-LEOPARD/900
 (w katalogu ``array_frame`` od MG-LEOPARD) — położenia z pliku CAD 900-LFC_3D.
 
 Te same wymiary i reguły co edytor wizualizacji w CRM (``src/lib/CRM/visualizations/visualizationMeyer.ts``) i na Macu
@@ -53,6 +54,7 @@ LINKS_LABEL = "Łączniki GuideALinks"
 LFC_GRID = "MG-LEOPARD/900"
 LFC_GRID_LABEL = "Rama MG-LEOPARD/900"
 CASTER_LABEL = "Wózek MCF-900"
+RIGGING_LABEL = "Olinowanie MRK-900"
 # 900-LFC z pliku CAD Meyer Sound (900-LFC_3D): rama MG-LEOPARD/900 nad górną skrzynią i wózek MCF-900 pod dolną — obrys w układzie
 # tej skrzyni [m] (x0, x1, z0, z1, pół szerokości); wózek podnosi spód dolnej skrzyni o CASTER_LIFT; MCF-900 — najwyżej dwie skrzynie.
 LFC_GRID_BOX = (-0.4555, 0.3965, 0.3144, 0.3906, 0.3381)
@@ -61,7 +63,7 @@ CASTER_LIFT = 0.158
 CASTER_MAX = 2
 CAD_DIR = Path(__file__).resolve().parent / "data" / "meyer"
 CAD_FILES = {"LINA": "LINA.glb", "900-LFC": "900-LFC.glb", "grid": "MG-MINA-LINA.glb", "grid-900": "MG-LEOPARD-900.glb",
-             "caster-900": "MCF-900.glb"}
+             "caster-900": "MCF-900.glb", "rig-900": "MRK-900.glb"}
 
 LINA_SPLAYS = (0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0)
 LINA_GRID_TOP = {"down": (0.0, 5.0), "up": (5.0, 10.0)}
@@ -283,6 +285,12 @@ def caster_mesh() -> trimesh.Trimesh:
     return cad if cad is not None else _outline(CASTER_BOX)
 
 
+def rigging_mesh() -> trimesh.Trimesh | None:
+    """Olinowanie MRK-900 900-LFC (łączniki GuideALinks nad skrzynią, osie łączników, sworznie) w układzie skrzyni — z pliku CAD
+    (900-LFC „with Top Links” rozdzielony na skrzynię i olinowanie); bez pliku — ``None`` (bryła z rysunków nie ma olinowania)."""
+    return cad_mesh("rig-900")
+
+
 def grid_mesh() -> trimesh.Trimesh:
     """Rama MG-MINA/LINA w układzie ramy: początek w osi łącznika przy końcu ramy, X — w stronę tego końca."""
     cad = cad_mesh("grid")
@@ -360,6 +368,8 @@ class Rig:
     grid_model: str = "MG-MINA/LINA"
     # Wózek MCF-900 pod dolną 900-LFC (położenie tej skrzyni).
     caster: Pose | None = None
+    # 900-LFC z olinowaniem MRK-900 (łączniki i sworznie na każdej skrzyni): podwieszone zawsze, w stosie — ``params["rigging"]``.
+    rigging: bool = False
     links: list[tuple[tuple[float, float], tuple[float, float]]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -429,6 +439,7 @@ def rig(item, entry) -> Rig | None:
         if model == "900-LFC" and flown and has_lfc_grid(entry):
             out.grid = (0.0, out.cabinets[0].z, False)
             out.grid_model = LFC_GRID
+        out.rigging = model == "900-LFC" and (flown or p.get("rigging") is True)
         if on_caster:
             out.caster = out.cabinets[-1]
             if count > CASTER_MAX:

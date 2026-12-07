@@ -418,6 +418,28 @@ uniform vec4 uCrop;
 out vec4 outColor;
 void main() { outColor = vec4(texture(uTex, uCrop.xy + vUv * uCrop.zw).rgb, 1.0); }`;
 
+/** Podłoga sali ze wzorem (u399, `floorPattern.ts`): tekstura powtarzana co `uPeriod` metrów w układzie rzutu, światło jak bryły. */
+const FLOOR_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+uniform mat4 uViewProj;
+out vec3 vPos;
+out vec3 vNormal;
+void main() { gl_Position = uViewProj * vec4(aPos, 1.0); vPos = aPos; vNormal = aNormal; }`;
+
+const FLOOR_FS = `#version 300 es
+precision highp float;
+in vec3 vPos;
+in vec3 vNormal;
+uniform sampler2D uTex;
+uniform float uPeriod;
+uniform vec3 uLight;
+out vec4 outColor;
+void main() {
+  float d = abs(dot(normalize(vNormal), uLight));
+  outColor = vec4(texture(uTex, vec2(vPos.x, -vPos.z) / uPeriod).rgb * (0.58 + 0.42 * d), 1.0);
+}`;
+
 /**
  * Grafika na froncie elementu (ekran LED, telewizor, ścianka) w układzie sceny: `corners` — lewy dół, prawy dół,
  * prawy góra, lewy góra (patrząc na front); `width`/`height` — wymiary frontu do przycięcia obrazu.
@@ -520,6 +542,12 @@ export class SceneRenderer {
   private pictures: { url: string; width: number; height: number; data: Static }[] = [];
   /** Wczytana tekstura — widok do narysowania od nowa. */
   onTexture: (() => void) | null = null;
+  /** Podłoga sali ze wzorem (u399): program, tekstura i okres [m]; `null` — podłoga jasna. */
+  private floorProgram: WebGLProgram;
+  private uFloorViewProj: WebGLUniformLocation | null;
+  private uFloorPeriod: WebGLUniformLocation | null;
+  private uFloorLight: WebGLUniformLocation | null;
+  private floorTexture: { texture: WebGLTexture; period: number } | null = null;
   showWalls = true;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -535,6 +563,10 @@ export class SceneRenderer {
     this.tex = this.program(TEX_VS, TEX_FS);
     this.uTexViewProj = gl.getUniformLocation(this.tex, 'uViewProj');
     this.uTexCrop = gl.getUniformLocation(this.tex, 'uCrop');
+    this.floorProgram = this.program(FLOOR_VS, FLOOR_FS);
+    this.uFloorViewProj = gl.getUniformLocation(this.floorProgram, 'uViewProj');
+    this.uFloorPeriod = gl.getUniformLocation(this.floorProgram, 'uPeriod');
+    this.uFloorLight = gl.getUniformLocation(this.floorProgram, 'uLight');
     const box = unitBox();
     const cylinder = unitCylinder();
     this.batches = {
@@ -637,6 +669,28 @@ export class SceneRenderer {
       this.upload(mesh, g.data, 12);
       return { color: hex(g.color, g.alpha ?? 1), data: mesh };
     });
+  }
+
+  /** Wzór podłogi sali (obraz powtarzany co `period` m); `null` — podłoga jasna, bez wzoru. */
+  setFloor(pattern: { image: TexImageSource; period: number } | null) {
+    const gl = this.gl;
+    if (this.floorTexture) gl.deleteTexture(this.floorTexture.texture);
+    this.floorTexture = null;
+    if (!pattern) return;
+    const texture = gl.createTexture();
+    if (!texture) return;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pattern.image);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    // Ostrość wzoru pod małym kątem (widok 3D na salę), gdy karta graficzna to obsługuje.
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number));
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.floorTexture = { texture, period: pattern.period };
   }
 
   /** Grafiki na frontach elementów; tekstury wczytywane w tle (po wczytaniu — `onTexture`). */
@@ -811,11 +865,23 @@ export class SceneRenderer {
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1, 1);
 
+    const light = normalize([0.35, 0.85, 0.4]);
+    if (this.floorTexture && this.statics.floor.vertices) {
+      // Podłoga ze wzorem (deski, płytki…) — współrzędne tekstury z położenia na rzucie.
+      gl.useProgram(this.floorProgram);
+      gl.uniformMatrix4fv(this.uFloorViewProj, false, viewProj);
+      gl.uniform1f(this.uFloorPeriod, this.floorTexture.period);
+      gl.uniform3f(this.uFloorLight, light[0], light[1], light[2]);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.floorTexture.texture);
+      gl.bindVertexArray(this.statics.floor.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.statics.floor.vertices);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
     gl.useProgram(this.lit);
     gl.uniformMatrix4fv(this.uLitViewProj, false, viewProj);
-    const light = normalize([0.35, 0.85, 0.4]);
     gl.uniform3f(this.uLight, light[0], light[1], light[2]);
-    this.drawStatic(this.statics.floor, [1, 1, 1, 1]);
+    if (!this.floorTexture) this.drawStatic(this.statics.floor, [1, 1, 1, 1]);
     this.drawStatic(this.statics.floorOther, hex('#dedcd3'));
     gl.disable(gl.POLYGON_OFFSET_FILL);
     for (const key of ['box', 'cylinder'] as const) {

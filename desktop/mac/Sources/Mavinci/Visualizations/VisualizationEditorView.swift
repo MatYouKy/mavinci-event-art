@@ -418,6 +418,8 @@ struct VisualizationEditorView: View {
                 }
             }
             Divider()
+            floorEditor
+            Divider()
             referenceEditor
             Divider()
             HStack {
@@ -428,6 +430,32 @@ struct VisualizationEditorView: View {
                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
             }
             Text("Pierścienie przejść (przycisk „Przejścia” na widoku): krzesła i połowa przejścia — nachodzące pierścienie, za mało miejsca do sceny, słupa albo ściany są czerwone.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Podłoga sali (u399): rodzaj (deski, płytki, wykładzina, beton) i kolor — wzór na podłodze w widoku i w plikach.
+    private var floorEditor: some View {
+        let floor = store.floorSetting
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Picker("Podłoga sali", selection: Binding(get: { floor?.kind }, set: { v in store.setFloor(v.map { SceneFloor(kind: $0) }) })) {
+                    Text("Nieopisana (jasna)").tag(FloorKind?.none)
+                    ForEach(FloorKind.allCases) { Text($0.label).tag(FloorKind?.some($0)) }
+                }
+                .disabled(!store.canEdit)
+                if let floor {
+                    ColorPicker("Kolor podłogi", selection: Binding(get: {
+                        Color(nsColor: NSColor(hex: floor.resolvedColor) ?? .white)
+                    }, set: { color in
+                        let hex = NSColor(color).hexString
+                        if hex != floor.resolvedColor { store.setFloor(SceneFloor(kind: floor.kind, color: hex)) }
+                    }), supportsOpacity: false)
+                    .labelsHidden()
+                    .disabled(!store.canEdit)
+                }
+            }
+            Text("Wzór na podłodze w widoku i w plikach dla klienta: deski 15 × 120 cm, płytki 60 × 60 cm z fugą, wykładzina albo beton.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
     }
@@ -797,8 +825,7 @@ struct VisualizationItemPanel: View {
                     passageTools
                 }
                 if item.kind == .stage {
-                    Toggle("Wysłona", isOn: Binding(get: { item.params["skirt"]?.bool ?? true }, set: { v in store.update(item.id) { $0.params["skirt"] = .flag(v) } }))
-                        .disabled(!store.canEdit)
+                    stageTools
                 }
                 if item.kind == .fixture {
                     Picker("Mocowanie", selection: Binding(get: { item.params["mount"]?.string ?? "standing" }, set: { v in store.update(item.id) { $0.params["mount"] = .text(v) } })) {
@@ -976,7 +1003,8 @@ struct VisualizationItemPanel: View {
 
     /// Olinowanie Meyer Sound (jak `MeyerRigPanel` w CRM): grono LINA na ramie MG-MINA/LINA — orientacja ramy i kąt górnej LINA
     /// (podwieszone), rama pod stosem i etykieta łącznika dolnej LINA (na podłodze), kąty tylnych GuideALinks; kąty skrzyń, masa
-    /// i limity producenta. 900-LFC: stos na wózku MCF-900, grono pod ramą MG-LEOPARD/900 (z katalogu).
+    /// i limity producenta. 900-LFC: stos na wózku MCF-900, olinowanie MRK-900 (w stosie do wyboru, domyślnie bez — jak
+    /// w magazynie), grono pod ramą MG-LEOPARD/900 (z katalogu).
     @ViewBuilder
     private func meyerRigTools(_ rig: MeyerRig) -> some View {
         if rig.model == .lfc {
@@ -986,6 +1014,13 @@ struct VisualizationItemPanel: View {
                         store.update(item.id) { $0.params["caster"] = .flag(v) }
                     }))
                     .disabled(!store.canEdit)
+                }
+                Toggle("Olinowanie MRK-900 (łączniki i sworznie na skrzyniach)", isOn: Binding(get: { rig.rigging }, set: { v in
+                    store.update(item.id) { $0.params["rigging"] = .flag(v) }
+                }))
+                .disabled(!store.canEdit || rig.flown)
+                if rig.flown {
+                    Text("Podwieszone 900-LFC zawsze z olinowaniem MRK-900.").font(.caption).foregroundStyle(.secondary)
                 }
                 Text(meyerHint(rig)).font(.caption).foregroundStyle(.secondary)
                 ForEach(rig.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
@@ -1092,6 +1127,53 @@ struct VisualizationItemPanel: View {
             text += " Oś nie trafia w wysokość uszu — pochyl głośnik."
         }
         return text
+    }
+
+    /// Podesty jak w magazynie (np. 1 × 2 m) i obicie sceny (u399, jak w CRM): ułożenie podestów, rodzaj obicia, strony, kolor.
+    private var stageTools: some View {
+        let layout = SceneStage.layout(item, entry?.catalog)
+        let cover = SceneStage.cover(item.params)
+        func setCover(_ change: @escaping (inout SceneItem) -> Void) {
+            store.update(item.id) { target in
+                change(&target)
+                target.params["skirt"] = nil
+            }
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Podesty \(format(layout.across)) × \(format(layout.along)) m: \(layout.cols) × \(layout.rows) = \(layout.cols * layout.rows) szt.")
+                .font(.caption).foregroundStyle(.secondary)
+            if !layout.fits {
+                Text("Szerokość albo głębokość nie składa się z całych podestów — ostatni rząd jest węższy, a „Przelicz” pominie scenę. Dopasuj wymiary albo obróć podesty.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            Toggle("Podesty dłuższym bokiem w poprzek sceny", isOn: Binding(get: { item.params["deck_turn"]?.bool ?? false }, set: { v in
+                store.update(item.id) { $0.params["deck_turn"] = .flag(v) }
+            }))
+            .disabled(!store.canEdit)
+            Picker("Obicie", selection: Binding(get: { cover }, set: { v in setCover { $0.params["cover"] = .text(v.rawValue) } })) {
+                ForEach(SceneStage.Cover.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            if cover != .bare {
+                Picker("Strony", selection: Binding(get: { SceneStage.sides(item.params) }, set: { v in
+                    setCover { $0.params["cover_sides"] = .text(v.rawValue) }
+                })) {
+                    ForEach(SceneStage.Sides.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+                ColorPicker("Kolor obicia", selection: Binding(get: {
+                    Color(nsColor: NSColor(hex: SceneStage.color(item.params)) ?? .black)
+                }, set: { color in
+                    let hex = NSColor(color).hexString
+                    if hex != SceneStage.color(item.params) { setCover { $0.params["cover_color"] = .text(hex) } }
+                }), supportsOpacity: false)
+                .disabled(!store.canEdit)
+            }
+            Text("Wysłona — tkanina w fałdach na rzepach, koc — gładki materiał, HIPS — płyty na długość podestów. Bez obicia widać nogi podestów.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 
     /// Odległość od linii odniesienia (u398): najbliższa krawędź do wpisania (element przesuwa się w poprzek linii), środek, wzdłuż.

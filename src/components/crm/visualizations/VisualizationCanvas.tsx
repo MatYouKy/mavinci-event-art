@@ -7,8 +7,8 @@ import {
 import { CircleDashed, Crosshair, Eye, EyeOff, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance,
-  normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
-  type SceneAxis, type SceneCatalogItem, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
+  floorColor, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
+  type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
   RING_KINDS, axisCoords, axisSegment, clearanceCheck, snapToAxis, snapToSpeakerLine, speakerCoverage, standingAreas,
@@ -29,6 +29,7 @@ import {
   type Mat4, type ScenePicture, type Vec3,
 } from './sceneGl';
 import { PALETTE_MIME, type PaletteChoice } from './VisualizationPalette';
+import { floorPattern } from './floorPattern';
 import type { VisualizationPowerPoint } from '@/lib/CRM/visualizations/visualizationPower';
 import type { PlanLines, VisualizationPlan } from './visualizationsApi';
 import VisualizationHint from './VisualizationHint';
@@ -105,6 +106,8 @@ interface Props {
   onGraphicDrop: ((itemId: string, file: File) => void) | null;
   /** Linia odniesienia (np. ściana przy ekranie): na widoku z wymiarem do zaznaczonego elementu, odległość kursora. */
   reference: SceneReference | null;
+  /** Podłoga sali (deski, płytki, wykładzina, beton) — wzór na podłodze; `null` — jasna. */
+  floor: SceneFloor | null;
 }
 
 /** Warstwy pomocnicze widoku (zapamiętane w przeglądarce). */
@@ -233,7 +236,7 @@ function referenceSegment(ref: SceneReference, bounds: [number, number, number, 
 export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
-  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference,
+  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
   const selectedSet = useMemo(() => new Set(selection), [selection]);
@@ -414,6 +417,14 @@ export default function VisualizationCanvas({
     renderer.current?.setVenue(venue);
     requestDraw();
   }, [venue, requestDraw]);
+
+  // Podłoga sali ze wzorem — obraz rysowany raz na rodzaj i kolor.
+  const floorKey = floor ? `${floor.kind}:${floorColor(floor)}` : '';
+  useEffect(() => {
+    const [kind, color] = floorKey.split(':');
+    renderer.current?.setFloor(kind ? floorPattern({ kind: kind as SceneFloor['kind'], color }) : null);
+    requestDraw();
+  }, [floorKey, requestDraw]);
 
   // Grafiki na frontach ekranów, telewizorów i ścianek (tekstury wczytywane w tle — po wczytaniu widok od nowa).
   useEffect(() => {
