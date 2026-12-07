@@ -5,7 +5,9 @@ import SwiftUI
 // do poprawienia); bez lokalizacji — wymiary szacunkowe. Z oferty (`OfferVisualizationsCard`) oferta jest przypięta od razu,
 // a nazwa, lokalizacja i sale są podpowiedziane z oferty i jej eventu. „Utwórz” pokazuje postęp w arkuszu i blokuje się do
 // odpowiedzi serwera — ponowne kliknięcie nie tworzy drugiej wizualizacji. Z `venue` (edytor → „Zmień salę…”) to samo bez
-// nazwy: arkusz zaczyna od obecnej sali i zwraca wybraną (`onVenue`).
+// nazwy: arkusz zaczyna od obecnej sali i zwraca wybraną (`onVenue`). Gotowe wizualizacje wybranej lokalizacji (u393: swoje,
+// publiczne i inne widoczne): „Zacznij od tej” tworzy kopię przypisaną do siebie — z nazwą z pola, przypiętą do oferty
+// (z oferty), z salą i sceną gotowej wizualizacji.
 
 struct VisualizationCreateSheet: View {
     @ObservedObject var store: VisualizationsStore
@@ -30,6 +32,8 @@ struct VisualizationCreateSheet: View {
     @State private var width = SceneRoom.standard.width
     @State private var height = SceneRoom.standard.height
     @State private var problem: String?
+    /// Gotowe wizualizacje lokalizacji (`op=list&locationId=…`), wczytane raz na lokalizację.
+    @State private var ready: [String: [VisualizationListItem]] = [:]
 
     private var location: VisualizationLocation? { locations.first { $0.id == locationID } }
     private var plan: VisualizationLocation.Plan? { location?.plans.first { $0.id == planID } }
@@ -72,6 +76,19 @@ struct VisualizationCreateSheet: View {
                 if !others.isEmpty { Section("Pozostałe") { ForEach(others) { Text($0.name).tag($0.id) } } }
             }
             .disabled(store.creatingNow || !loaded)
+            if venue == nil, let here = ready[locationID], !here.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Gotowe wizualizacje w tej lokalizacji — „Zacznij od tej” robi kopię dla Ciebie (sala i scena z gotowej"
+                         + (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ")" : ", nazwa z pola wyżej)"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    ScrollView {
+                        VStack(spacing: 4) {
+                            ForEach(here) { item in readyRow(item) }
+                        }
+                    }
+                    .frame(maxHeight: 200)
+                }
+            }
             if let location, location.plans.count > 1 {
                 Picker("Rzut obiektu", selection: Binding(get: { planID }, set: { id in
                     planID = id
@@ -145,6 +162,12 @@ struct VisualizationCreateSheet: View {
         .padding(20)
         .frame(width: 560)
         .interactiveDismissDisabled(store.creatingNow)
+        .task(id: locationID) {
+            let id = locationID
+            guard venue == nil, !id.isEmpty, ready[id] == nil else { return }
+            let found = await store.ready(locationID: id)
+            ready[id] = found
+        }
         .task {
             let result = await store.locations(offerID: offerID)
             locations = result.locations
@@ -164,6 +187,52 @@ struct VisualizationCreateSheet: View {
                 }
             } else if let id = result.suggestion?.locationId {
                 choose(id, wanted: result.suggestion?.rooms ?? [])
+            }
+        }
+    }
+
+    private func readyRow(_ item: VisualizationListItem) -> some View {
+        HStack(spacing: 8) {
+            ZStack {
+                Color(red: 0.925, green: 0.933, blue: 0.949)
+                if let address = item.thumbnail, let url = URL(string: address) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+                    }
+                }
+            }
+            .frame(width: 80, height: 48)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    if item.publicFlag { Image(systemName: "globe").foregroundStyle(.secondary).help("Publiczna") }
+                    Text(item.name).lineLimit(1)
+                }
+                Text(Self.readyDetail(item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button("Zacznij od tej") { startFrom(item) }
+                .disabled(store.creatingNow)
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+    }
+
+    private static func readyDetail(_ item: VisualizationListItem) -> String {
+        let owner: String? = item.owner.map { $0 + (item.mineFlag ? " (ja)" : "") }
+        let parts: [String?] = [item.summary, owner]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Nowa wizualizacja z gotowej: kopia przypisana do siebie, bez powiązań gotowej (z oferty — przypięta do niej).
+    private func startFrom(_ item: VisualizationListItem) {
+        guard !store.creatingNow else { return }
+        problem = nil
+        Task {
+            do {
+                if let id = try await store.startFrom(item.id, name: name, offerID: offerID) { opened(id) }
+            } catch {
+                problem = store.failureText(error, "Nie udało się utworzyć wizualizacji z gotowej.")
             }
         }
     }

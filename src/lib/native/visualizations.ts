@@ -74,8 +74,14 @@ async function rights(ctx: NativeContext) {
   if (view.error) fail('Wizualizacje nie są jeszcze włączone w bazie — uruchom migrację 20261212190000.', 503, { unavailable: true });
   return { view: view.data === true, edit: edit.data === true, manage: manage.data === true };
 }
+/** Przypisany pracownik (u393, `owner_id`); przed migracją 20261212240000 — autor. */
+const ownerOf = (row: Row): string | null => ('owner_id' in row ? row.owner_id : row.created_by) ?? null;
 const canEditRow = (r: { edit: boolean; manage: boolean }, row: Row, ctx: NativeContext) =>
-  r.manage || (r.edit && row.created_by === ctx.employee.id);
+  r.manage || (r.edit && ownerOf(row) === ctx.employee.id);
+const personName = (person: Row | null | undefined) => (person ? `${person.name || ''} ${person.surname || ''}`.trim() || null : null);
+const OWNERS_MISSING = 'Przypisanie i wizualizacje publiczne nie są jeszcze włączone w bazie — uruchom migrację 20261212240000.';
+/** Brak kolumny albo powiązania (przed migracją) — PostgreSQL 42703, PostgREST PGRST200 / PGRST204. */
+const missingColumn = (error: { code?: string } | null) => ['42703', 'PGRST200', 'PGRST204'].includes(error?.code || '');
 
 function sceneOf(row: Row): VisualizationScene {
   const check = checkVisualizationScene(row.scene);
@@ -84,30 +90,54 @@ function sceneOf(row: Row): VisualizationScene {
 
 // MARK: Lista
 
-/** Lista wizualizacji; `offerId` — tylko przypięte do tej oferty (karta „Wizualizacje” na stronie oferty). */
-export async function listVisualizations(ctx: NativeContext, offerId: string | null = null) {
+const LIST_FIELDS = 'id,name,scene,revision,built_revision,build,share_token,updated_at,created_by,location_id,offer_id,event_id,locations:location_id(name),offers:offer_id(offer_number,title),events:event_id(name,event_date),employees:created_by(name,surname)';
+
+/**
+ * Lista wizualizacji widocznych dla pracownika (RLS, migracja 20261212240000: swoje, publiczne, wszystkie przy zarządzaniu
+ * i przypięte do widocznych ofert / eventów / zapytań). `offerId` — tylko przypięte do tej oferty (karta „Wizualizacje” na
+ * stronie oferty), `locationId` — tylko w tej lokalizacji (gotowe wizualizacje przy nowej wizualizacji). Filtry „Moje /
+ * Publiczne / Wszystkie” i lokalizacja na liście — po stronie klienta (`mine`, `isPublic`, `locationId`).
+ */
+export async function listVisualizations(ctx: NativeContext, offerId: string | null = null, locationId: string | null = null) {
   const r = await rights(ctx);
   if (!r.view) fail('Nie masz dostępu do wizualizacji.', 403);
-  let query = ctx.supabase.from('visualizations')
-    .select('id,name,scene,revision,built_revision,build,share_token,updated_at,created_by,location_id,offer_id,event_id,locations:location_id(name),offers:offer_id(offer_number,title),events:event_id(name,event_date),employees:created_by(name,surname)')
-    .order('updated_at', { ascending: false }).limit(500);
-  if (offerId) query = query.eq('offer_id', checkId(offerId, 'oferta'));
-  const { data, error } = await query;
+  const run = (fields: string) => {
+    let query = ctx.supabase.from('visualizations').select(fields).order('updated_at', { ascending: false }).limit(500);
+    if (offerId) query = query.eq('offer_id', checkId(offerId, 'oferta'));
+    if (locationId) query = query.eq('location_id', checkId(locationId, 'lokalizacja'));
+    return query;
+  };
+  let owners = true;
+  let { data, error } = await run(`${LIST_FIELDS},owner_id,is_public,owner:owner_id(name,surname)`);
+  if (missingColumn(error)) {
+    owners = false;
+    ({ data, error } = await run(LIST_FIELDS));
+  }
   if (error) throw error;
-  const rows = data || [];
+  const rows = (data || []) as Row[];
   const thumbs = rows.map((row: Row) => row.build?.files?.widok_calosc || row.build?.files?.rzut_png).filter(Boolean) as string[];
   const signed = thumbs.length ? (await ctx.supabase.storage.from(VISUALIZATION_BUCKET).createSignedUrls(thumbs, LINK_TTL)).data || [] : [];
   const url = (path?: string) => (path ? signed.find((entry) => entry.path === path)?.signedUrl || null : null);
   return {
     canCreate: r.edit,
+    /** Przypisywanie każdej wizualizacji (zarządzanie). */
+    canManage: r.manage,
+    /** Przypisanie i wizualizacje publiczne są w bazie (migracja 20261212240000). */
+    owners,
+    me: ctx.employee.id,
     visualizations: rows.map((row: Row) => ({
       id: row.id,
       name: row.name,
       summary: visualizationSummary(sceneOf(row)),
+      locationId: row.location_id ?? null,
       locationName: row.locations?.name ?? null,
+      ownerId: ownerOf(row),
+      owner: owners ? personName(row.owner) : personName(row.employees),
+      isPublic: row.is_public === true,
+      mine: ownerOf(row) === ctx.employee.id,
       offer: row.offer_id ? { id: row.offer_id, number: row.offers?.offer_number ?? null, title: row.offers?.title ?? null } : null,
       event: row.event_id ? { id: row.event_id, name: row.events?.name ?? null, date: row.events?.event_date ?? null } : null,
-      author: row.employees ? `${row.employees.name || ''} ${row.employees.surname || ''}`.trim() : null,
+      author: personName(row.employees),
       updatedAt: row.updated_at,
       upToDate: row.built_revision != null && row.built_revision === row.revision,
       shared: !!row.share_token,
@@ -319,12 +349,20 @@ async function buildLinks(ctx: NativeContext, row: Row) {
   return out;
 }
 
+/** Imię i nazwisko przypisanego pracownika. */
+async function ownerName(ctx: NativeContext, ownerId: string | null) {
+  if (!ownerId) return null;
+  const { data } = await ctx.supabase.from('employees').select('name,surname').eq('id', ownerId).maybeSingle();
+  return personName(data as Row | null);
+}
+
 export async function getVisualization(ctx: NativeContext, id: string, origin: string) {
   const r = await rights(ctx);
   const row = await readRow(ctx, checkId(id));
   const scene = sceneOf(row);
-  const [plan, { catalog }, files, power] = await Promise.all([
+  const [plan, { catalog }, files, power, owner] = await Promise.all([
     planDetail(ctx, row.plan_id ?? null), sceneCatalog(ctx, sceneEquipmentIds(scene)), buildLinks(ctx, row), visualizationPower(ctx, row, scene),
+    ownerName(ctx, ownerOf(row)),
   ]);
   return {
     visualization: {
@@ -347,6 +385,14 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
       sentToEventAt: row.sent_to_event_at ?? null,
       updatedAt: row.updated_at,
       canEdit: canEditRow(r, row, ctx),
+      ownerId: ownerOf(row),
+      owner,
+      mine: ownerOf(row) === ctx.employee.id,
+      isPublic: row.is_public === true,
+      /** Przypisanie i wizualizacje publiczne są w bazie (migracja 20261212240000). */
+      owners: 'owner_id' in row,
+      /** Przekazanie innemu pracownikowi: przypisany pracownik albo zarządzanie. */
+      canAssign: 'owner_id' in row && (r.manage || (r.edit && ownerOf(row) === ctx.employee.id)),
     },
     plan,
     catalog,
@@ -615,6 +661,12 @@ export async function updateVisualization(ctx: NativeContext, body: Row) {
   const row = await readRow(ctx, id);
   const patch: Row = {};
   if (body.name !== undefined) patch.name = cleanName(body.name);
+  if (body.isPublic !== undefined) {
+    // Wizualizacja publiczna (u393): widoczna dla wszystkich z dostępem do wizualizacji.
+    if (!('owner_id' in row)) fail(OWNERS_MISSING, 503, { unavailable: true });
+    if (typeof body.isPublic !== 'boolean') fail('Nieprawidłowa wartość „Publiczna”.');
+    patch.is_public = body.isPublic;
+  }
   if (body.planId !== undefined || body.parts !== undefined) {
     const planId = body.planId !== undefined ? optionalId(body.planId, 'rzut') : row.plan_id ?? null;
     const plan = await checkPlan(ctx, planId, body.parts !== undefined ? body.parts : row.parts);
@@ -688,15 +740,18 @@ async function removeFolder(ctx: NativeContext, prefix: string, keep?: string) {
 
 export async function deleteVisualization(ctx: NativeContext, body: Row) {
   const id = checkId(body.id);
-  await readRow(ctx, id);
-  const { data, error } = await ctx.supabase.from('visualizations').delete().eq('id', id).select('id');
-  if (error) fail(error.message || 'Nie udało się usunąć wizualizacji.');
-  if (!data?.length) fail('Nie masz uprawnień do usunięcia tej wizualizacji.', 403);
+  const r = await rights(ctx);
+  const row = await readRow(ctx, id);
+  if (!canEditRow(r, row, ctx)) fail('Nie masz uprawnień do usunięcia tej wizualizacji.', 403);
+  // Pliki przed wierszem: dostęp do plików idzie za wierszem (RLS magazynu), po usunięciu wiersza zostałyby w magazynie.
   try {
     await removeFolder(ctx, id);
   } catch (err) {
     console.error('[visualizations] remove files', err);
   }
+  const { data, error } = await ctx.supabase.from('visualizations').delete().eq('id', id).select('id');
+  if (error) fail(error.message || 'Nie udało się usunąć wizualizacji.');
+  if (!data?.length) fail('Nie masz uprawnień do usunięcia tej wizualizacji.', 403);
   return { ok: true };
 }
 
@@ -885,17 +940,56 @@ export async function shareVisualization(ctx: NativeContext, body: Row, origin: 
   return { ok: true, shareUrl: token ? `${origin.replace(/\/+$/, '')}/wizualizacja/${token}` : null };
 }
 
-/** Kopia wizualizacji (nowa nazwa, ta sama scena i rzut, bez plików i linku). */
+/**
+ * Kopia wizualizacji (ta sama sala, rzut i scena, bez plików i linku), przypisana do kopiującego i prywatna. `name` — nazwa
+ * kopii (domyślnie „… (kopia)”); `offerId` — kopia przypięta do tej oferty („Zacznij od tej” przy nowej wizualizacji
+ * z oferty). Bez `offerId` powiązania (oferta, event, zapytanie) zostają tylko w kopii własnej wizualizacji — kopia cudzej,
+ * np. publicznej, startuje bez powiązań; `keepLinks: false` — bez powiązań także z własnej (nowa wizualizacja z gotowej).
+ */
 export async function duplicateVisualization(ctx: NativeContext, body: Row) {
   const row = await readRow(ctx, checkId(body.id));
   const r = await rights(ctx);
   if (!r.edit) fail('Nie masz uprawnień do tworzenia wizualizacji.', 403);
+  const name = body.name !== undefined && body.name !== null && String(body.name).trim()
+    ? cleanName(body.name) : `${row.name} (kopia)`.slice(0, 200);
+  const links = optionalId(body.offerId, 'oferta')
+    ? await linkIds(ctx, { offerId: body.offerId })
+    : ownerOf(row) === ctx.employee.id && body.keepLinks !== false
+      ? { offer_id: row.offer_id ?? null, event_id: row.event_id ?? null, inquiry_id: row.inquiry_id ?? null }
+      : { offer_id: null, event_id: null, inquiry_id: null };
   const { data, error } = await ctx.supabase.from('visualizations').insert({
-    name: `${row.name} (kopia)`.slice(0, 200), plan_id: row.plan_id, location_id: row.location_id, parts: row.parts || [],
-    scene: sceneOf(row), offer_id: row.offer_id, event_id: row.event_id, inquiry_id: row.inquiry_id,
+    name, plan_id: row.plan_id, location_id: row.location_id, parts: row.parts || [], scene: sceneOf(row), ...links,
   }).select('id').single();
   if (error) fail(error.message || 'Nie udało się skopiować wizualizacji.');
   return { ok: true, id: (data as Row).id as string };
+}
+
+// MARK: Przypisanie do pracownika (u393)
+
+/** Pracownicy, którym można przypisać wizualizację (aktywni, mogą tworzyć wizualizacje). */
+export async function visualizationOwners(ctx: NativeContext) {
+  const { data, error } = await ctx.supabase.rpc('visualization_owner_candidates');
+  if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') fail(OWNERS_MISSING, 503, { unavailable: true });
+    throw error;
+  }
+  return {
+    owners: ((data || []) as Row[]).map((row) => ({ id: row.id as string, name: personName(row) || 'Pracownik' })),
+  };
+}
+
+/** Przypisanie wizualizacji pracownikowi: przypisany pracownik (przekazanie) albo zarządzanie. */
+export async function assignVisualization(ctx: NativeContext, body: Row) {
+  const id = checkId(body.id);
+  const ownerId = checkId(body.ownerId, 'osoba');
+  const { error } = await ctx.supabase.rpc('visualization_assign', { p_id: id, p_owner: ownerId });
+  if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') fail(OWNERS_MISSING, 503, { unavailable: true });
+    if (error.code === '42501') fail(error.message || 'Nie masz uprawnień do zmiany przypisania.', 403);
+    if (error.code === 'P0002') fail(error.message || 'Nie znaleziono wizualizacji.', 404);
+    fail(error.message || 'Nie udało się przypisać wizualizacji.');
+  }
+  return { ok: true };
 }
 
 // MARK: Biblioteka grup

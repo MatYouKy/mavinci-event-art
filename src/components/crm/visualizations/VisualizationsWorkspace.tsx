@@ -3,17 +3,19 @@
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Box, CheckCircle2, Copy, Link2, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Box, CheckCircle2, Copy, Globe, Link2, Lock, Plus, Search, Sparkles, Trash2, UserRound } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
 import DecorLibrary from './DecorLibrary';
+import VisualizationAssignDialog from './VisualizationAssignDialog';
 import VisualizationCreateDialog from './VisualizationCreateDialog';
 import VisualizationEditor from './VisualizationEditor';
 import VisualizationHint from './VisualizationHint';
 import {
-  errorText, eventLabel, offerLabel, visualizationGet, visualizationPost, type VisualizationListItem,
+  errorText, eventLabel, offerLabel, visualizationGet, visualizationPost, type VisualizationList, type VisualizationListItem,
+  type VisualizationScope,
 } from './visualizationsApi';
 
 /*
@@ -21,7 +23,24 @@ import {
  * (`VisualizationCreateDialog`: nazwa, lokalizacja, rzut i sale albo wymiary sali). Ofertę przypina się w edytorze albo
  * tworząc wizualizację z karty „Wizualizacje” na stronie oferty. `?id=…` otwiera edytor. Zakładka „Kompozycje”
  * (`?tab=kompozycje`, `DecorLibrary`) — biblioteka kompozycji dekoracji stołów i sprzęt do kompozycji.
+ * Każda wizualizacja jest przypisana do pracownika (u393): zakres „Moje / Publiczne / Wszystkie” i filtr lokalizacji (np.
+ * kilka gotowych wizualizacji jednej sali do pokazania klientowi), „Publiczna” (glob / kłódka), „Przypisz…”, „Zacznij od tej”
+ * (kopia cudzej wizualizacji przypisana do siebie).
  */
+
+const SCOPES: { key: VisualizationScope; label: string; hint: string }[] = [
+  { key: 'mine', label: 'Moje', hint: 'Wizualizacje przypisane do Ciebie.' },
+  { key: 'public', label: 'Publiczne', hint: 'Wizualizacje oznaczone jako publiczne — widzą je wszyscy z dostępem do wizualizacji; „Zacznij od tej” robi kopię dla Ciebie.' },
+  { key: 'all', label: 'Wszystkie', hint: 'Wszystkie, które widzisz: Twoje, publiczne i przypięte do ofert lub eventów, do których masz dostęp (z zarządzaniem — wszystkie).' },
+];
+const NO_LOCATION = '-';
+/** „2 wizualizacje”, „5 wizualizacji”, „22 wizualizacje”. */
+const countLabel = (n: number) => {
+  const ten = n % 10;
+  const hundred = n % 100;
+  if (n === 1) return '1 wizualizacja';
+  return ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14) ? `${n} wizualizacje` : `${n} wizualizacji`;
+};
 
 export default function VisualizationsWorkspace() {
   const router = useRouter();
@@ -37,12 +56,17 @@ export default function VisualizationsWorkspace() {
   const [unavailable, setUnavailable] = useState(false);
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
+  const [scope, setScope] = useState<VisualizationScope>('mine');
+  const [locationFilter, setLocationFilter] = useState('');
+  const [meta, setMeta] = useState<{ owners: boolean; me: string | null }>({ owners: false, me: null });
+  const [assigning, setAssigning] = useState<VisualizationListItem | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const data = await visualizationGet('list');
+      const data = (await visualizationGet('list')) as VisualizationList;
       setItems(data.visualizations || []);
       setCanCreate(!!data.canCreate);
+      setMeta({ owners: data.owners === true, me: data.me ?? null });
       setUnavailable(false);
     } catch (error) {
       if ((error as { payload?: { unavailable?: boolean } }).payload?.unavailable) setUnavailable(true);
@@ -58,12 +82,38 @@ export default function VisualizationsWorkspace() {
 
   const open = (id: string | null) => router.push(id ? `/crm/visualizations?id=${id}` : '/crm/visualizations');
 
+  /** Lokalizacje z listy (filtr): nazwa, a na końcu „Bez lokalizacji”, jeśli są takie wizualizacje. */
+  const locationOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const item of items) if (item.locationId) seen.set(item.locationId, item.locationName || 'Lokalizacja');
+    return {
+      list: Array.from(seen, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'pl')),
+      without: items.some((item) => !item.locationId),
+    };
+  }, [items]);
+  const inLocation = useMemo(() => items.filter((item) => !locationFilter
+    || (locationFilter === NO_LOCATION ? !item.locationId : item.locationId === locationFilter)), [items, locationFilter]);
+  const inScope = (item: VisualizationListItem, key: VisualizationScope) =>
+    !meta.owners || key === 'all' || (key === 'mine' ? item.mine : item.isPublic);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((item) => [item.name, item.locationName, item.offer?.number, item.offer?.title, item.event?.name, item.author]
-      .filter(Boolean).join(' ').toLowerCase().includes(q));
-  }, [items, query]);
+    return inLocation.filter((item) => (!meta.owners || scope === 'all' || (scope === 'mine' ? item.mine : item.isPublic))
+      && (!q || [item.name, item.locationName, item.offer?.number, item.offer?.title, item.event?.name, item.owner, item.author]
+        .filter(Boolean).join(' ').toLowerCase().includes(q)));
+  }, [inLocation, meta.owners, scope, query]);
+
+  const togglePublic = async (item: VisualizationListItem) => {
+    showLoader(item.isPublic ? 'Zmieniam na prywatną' : 'Udostępniam publicznie', 'Proszę chwilę poczekać...');
+    try {
+      await visualizationPost('update', { id: item.id, isPublic: !item.isPublic });
+      await load();
+      showSnackbar(item.isPublic ? 'Wizualizacja prywatna' : 'Wizualizacja publiczna — widzą ją wszyscy z dostępem do wizualizacji', 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się zmienić widoczności.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
 
   const remove = async (item: VisualizationListItem) => {
     if (!(await showConfirm(`Usunąć wizualizację „${item.name}” razem z plikami? Link dla klienta przestanie działać.`, 'Usuń wizualizację'))) return;
@@ -83,7 +133,7 @@ export default function VisualizationsWorkspace() {
     showLoader('Kopiuję wizualizację', 'Proszę chwilę poczekać...');
     try {
       const reply = await visualizationPost('duplicate', { id: item.id });
-      showSnackbar('Kopia utworzona', 'success');
+      showSnackbar(item.mine ? 'Kopia utworzona' : 'Kopia utworzona — przypisana do Ciebie', 'success');
       open(reply.id);
     } catch (error) {
       showSnackbar(errorText(error, 'Nie udało się skopiować wizualizacji.'), 'error');
@@ -134,6 +184,31 @@ export default function VisualizationsWorkspace() {
         </div>
       </div>
 
+      {!loading && !unavailable && items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {meta.owners && (
+            <div className="flex gap-1 rounded-lg bg-[#0f1119]/60 p-1 text-sm">
+              {SCOPES.map((s) => (
+                <VisualizationHint key={s.key} title={s.label} text={s.hint}>
+                  <button type="button" onClick={() => setScope(s.key)}
+                    className={`rounded-md px-3 py-1.5 ${scope === s.key ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#e5e4e2]/70 hover:text-[#e5e4e2]'}`}>
+                    {s.label} <span className="opacity-60">{inLocation.filter((item) => inScope(item, s.key)).length}</span>
+                  </button>
+                </VisualizationHint>
+              ))}
+            </div>
+          )}
+          <select className={`${inputClass} w-64`} value={locationFilter} onChange={(e) => setLocationFilter(e.target.value)} aria-label="Lokalizacja">
+            <option value="">Wszystkie lokalizacje</option>
+            {locationOptions.list.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            {locationOptions.without && <option value={NO_LOCATION}>Bez lokalizacji</option>}
+          </select>
+          {locationFilter && locationFilter !== NO_LOCATION && filtered.length > 1 && (
+            <span className="text-xs text-[#e5e4e2]/50">{countLabel(filtered.length)} tej lokalizacji — pokaż je klientowi i wybierzcie najlepszą; kopia (ikona kopiowania) do dopasowania.</span>
+          )}
+        </div>
+      )}
+
       {loading ? (
         <div className="flex justify-center py-12"><div className="h-6 w-6 animate-spin rounded-full border-b-2 border-[#d3bb73]" /></div>
       ) : unavailable ? (
@@ -141,8 +216,23 @@ export default function VisualizationsWorkspace() {
       ) : filtered.length === 0 ? (
         <div className={`${cardClass} flex min-h-[40vh] flex-col items-center justify-center gap-3 p-10 text-center text-sm text-[#e5e4e2]/60`}>
           <Box className="h-10 w-10 text-[#e5e4e2]/30" />
-          <p className="text-lg font-light text-[#e5e4e2]/80">{items.length ? 'Brak wyników' : 'Nie ma jeszcze wizualizacji'}</p>
-          <p>{items.length ? 'Brak wizualizacji pasujących do wyszukiwania.' : canCreate ? 'Utwórz pierwszą — „Nowa wizualizacja”.' : ''}</p>
+          <p className="text-lg font-light text-[#e5e4e2]/80">
+            {!items.length ? 'Nie ma jeszcze wizualizacji'
+              : query.trim() ? 'Brak wyników'
+                : meta.owners && scope === 'mine' ? 'Nie masz tu jeszcze swoich wizualizacji'
+                  : meta.owners && scope === 'public' ? 'Brak publicznych wizualizacji'
+                    : 'Brak wizualizacji'}
+          </p>
+          <p>
+            {!items.length ? (canCreate ? 'Utwórz pierwszą — „Nowa wizualizacja”.' : '')
+              : query.trim() ? 'Brak wizualizacji pasujących do wyszukiwania.'
+                : meta.owners && scope === 'mine' ? 'Utwórz nową albo zacznij od publicznej.'
+                  : meta.owners && scope === 'public' ? 'Wizualizację udostępnia się innym ikoną globu na jej karcie.'
+                    : 'Zmień lokalizację albo zakres listy.'}
+          </p>
+          {meta.owners && scope === 'mine' && items.some((item) => item.isPublic) && !query.trim() && (
+            <button type="button" className={secondaryButton} onClick={() => setScope('public')}><Globe className="h-4 w-4" />Pokaż publiczne</button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -158,14 +248,34 @@ export default function VisualizationsWorkspace() {
                 <p className="text-xs text-[#e5e4e2]/60">{[item.locationName, item.summary].filter(Boolean).join(' · ')}</p>
                 {item.offer && <p className="text-xs text-[#e5e4e2]/70">Oferta: {offerLabel(item.offer)}</p>}
                 {item.event && <p className="text-xs text-[#e5e4e2]/70">Event: {eventLabel(item.event)}</p>}
+                {meta.owners && <p className="text-xs text-[#e5e4e2]/70">Przypisana: {item.owner || '—'}{item.mine ? ' (ja)' : ''}</p>}
                 <div className="mt-auto flex flex-wrap items-center gap-2 pt-3 text-xs">
+                  {item.isPublic && <span className="flex items-center gap-1 text-[#e5e4e2]/80"><Globe className="h-3.5 w-3.5" />publiczna</span>}
                   {item.upToDate && <span className="flex items-center gap-1 text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" />pliki aktualne</span>}
                   {item.shared && <span className="flex items-center gap-1 text-[#d3bb73]"><Link2 className="h-3.5 w-3.5" />link dla klienta</span>}
-                  <span className="text-[#e5e4e2]/40">{item.author ? `${item.author} · ` : ''}{new Date(item.updatedAt).toLocaleDateString('pl-PL')}</span>
+                  <span className="text-[#e5e4e2]/40">{!meta.owners && item.author ? `${item.author} · ` : ''}{new Date(item.updatedAt).toLocaleDateString('pl-PL')}</span>
                   <span className="ml-auto flex gap-1">
+                    {meta.owners && item.canEdit && (
+                      <VisualizationHint title={item.isPublic ? 'Publiczna — zmień na prywatną' : 'Prywatna — udostępnij publicznie'}
+                        text={item.isPublic
+                          ? 'Teraz widzą ją wszyscy z dostępem do wizualizacji. Prywatną widzi przypisany pracownik, zarządzanie i osoby z dostępem do przypiętej oferty lub eventu.'
+                          : 'Publiczną widzą wszyscy z dostępem do wizualizacji (lista „Publiczne”, gotowe wizualizacje lokalizacji przy nowej wizualizacji) i mogą zacząć od niej własną.'}>
+                        <button type="button" aria-label={item.isPublic ? 'Zmień na prywatną' : 'Udostępnij publicznie'} className={secondaryButton} onClick={() => togglePublic(item)}>
+                          {item.isPublic ? <Lock className="h-4 w-4" /> : <Globe className="h-4 w-4" />}
+                        </button>
+                      </VisualizationHint>
+                    )}
+                    {meta.owners && item.canEdit && (
+                      <VisualizationHint title="Przypisz…" text="Pracownik, do którego wizualizacja jest przypisana — on ją zmienia i usuwa.">
+                        <button type="button" aria-label="Przypisz" className={secondaryButton} onClick={() => setAssigning(item)}><UserRound className="h-4 w-4" /></button>
+                      </VisualizationHint>
+                    )}
                     {canCreate && (
-                      <VisualizationHint title="Kopiuj" text="Kopia „… (kopia)” z tą samą salą, sceną i powiązaniami — bez przeliczonych plików.">
-                        <button type="button" aria-label="Kopiuj" className={secondaryButton} onClick={() => duplicate(item)}><Copy className="h-4 w-4" /></button>
+                      <VisualizationHint title={item.mine ? 'Kopiuj' : 'Zacznij od tej'}
+                        text={item.mine
+                          ? 'Kopia „… (kopia)” z tą samą salą, sceną i powiązaniami — bez przeliczonych plików.'
+                          : 'Kopia przypisana do Ciebie (prywatna): ta sama sala i scena, bez powiązań z cudzą ofertą i eventem — dopasujesz ją do swojego klienta.'}>
+                        <button type="button" aria-label={item.mine ? 'Kopiuj' : 'Zacznij od tej'} className={secondaryButton} onClick={() => duplicate(item)}><Copy className="h-4 w-4" /></button>
                       </VisualizationHint>
                     )}
                     {item.canEdit && (
@@ -179,6 +289,17 @@ export default function VisualizationsWorkspace() {
             </div>
           ))}
         </div>
+      )}
+      {assigning && (
+        <VisualizationAssignDialog
+          id={assigning.id}
+          name={assigning.name}
+          ownerId={assigning.ownerId}
+          me={meta.me}
+          isPublic={assigning.isPublic}
+          onClose={() => setAssigning(null)}
+          onAssigned={(person) => { setAssigning(null); load(); showSnackbar(`Przypisano: ${person}`, 'success'); }}
+        />
       )}
       {creating && (
         <VisualizationCreateDialog

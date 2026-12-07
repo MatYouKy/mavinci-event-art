@@ -1,17 +1,19 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import { requestOrigin } from '@/lib/native/desktopRelease';
 import {
-  VisualizationError, buildVisualization, createVisualization, deleteDecorComposition, deleteDecorShape, deleteVisualization,
+  VisualizationError, assignVisualization, buildVisualization, createVisualization, deleteDecorComposition, deleteDecorShape, deleteVisualization,
   deleteVisualizationBlock, duplicateVisualization, getVisualization, listVisualizations, renameVisualizationBlock, saveDecorComposition,
   saveDecorShape, saveVisualizationBlock, sendVisualizationToEvent, shareVisualization, updateVisualization, updateVisualizationPower,
   visualizationBlocks, visualizationCatalog, visualizationDecor, visualizationEquipmentSearch, visualizationLinks, visualizationLocations,
+  visualizationOwners,
 } from '@/lib/native/visualizations';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /*
- * Wizualizacje (Strefa sprzedawcy; CRM i Mac). GET: `op=list` (domyślnie; `offerId` — przypięte do oferty), `op=get&id=…`,
+ * Wizualizacje (Strefa sprzedawcy; CRM i Mac). GET: `op=list` (domyślnie; `offerId` — przypięte do oferty, `locationId` —
+ * w tej lokalizacji; każda pozycja z przypisanym pracownikiem i `isPublic`), `op=get&id=…`,
  * `op=catalog` (sprzęt z katalogu wizualizatora), `op=equipment&q=…` (sprzęt bez wpisu — „inny element”), `op=locations`
  * (lokalizacje z salami i rzutami; `offerId` — podpowiedź z oferty), `op=links&q=…` (oferty i eventy do przypięcia). POST JSON `op`: `create`, `update` (scena z `revision`), `delete`,
  * `duplicate`, `build` (przeliczenie w wizualizatorze — do kilku minut), `send` (pliki do eventu), `share` (link dla klienta);
@@ -21,7 +23,9 @@ export const dynamic = 'force-dynamic';
  * względem osi sceny), `block_rename` (`id`, `name`), `block_delete` (`id`). Kompozycje dekoracji (migracja 20261212230000):
  * GET `op=decor` (kształty sprzętu, biblioteka kompozycji, katalog), POST `composition_save` (`id` — zmiana, `name`, `config`),
  * `composition_delete` (`id`), `decor_shape_save` (`equipmentId`, `template`, `sizeCm`, `diameterCm`, `color`, `note`;
- * administrator albo „Magazyn — zarządzanie”), `decor_shape_delete` (`equipmentId`).
+ * administrator albo „Magazyn — zarządzanie”), `decor_shape_delete` (`equipmentId`). Przypisanie i wizualizacje publiczne
+ * (migracja 20261212240000): `update` z `isPublic`, GET `op=owners` (pracownicy do przypisania), POST `assign` (`id`,
+ * `ownerId`), `duplicate` z `name` i `offerId` („Zacznij od tej” — kopia przypisana do siebie).
  * Tokenem pracownika — RLS jak w CRM (migracja 20261212190000, `src/lib/native/visualizations.ts`).
  */
 
@@ -42,7 +46,8 @@ export async function GET(request: Request) {
   const op = params.get('op') || 'list';
   try {
     switch (op) {
-      case 'list': return nativeJson(await listVisualizations(ctx, params.get('offerId')));
+      case 'list': return nativeJson(await listVisualizations(ctx, params.get('offerId'), params.get('locationId')));
+      case 'owners': return nativeJson(await visualizationOwners(ctx));
       case 'get': return nativeJson(await getVisualization(ctx, params.get('id') || '', requestOrigin(request)));
       case 'catalog': return nativeJson(await visualizationCatalog(ctx));
       case 'equipment': return nativeJson(await visualizationEquipmentSearch(ctx, params.get('q') || ''));
@@ -73,6 +78,7 @@ export async function POST(request: Request) {
       case 'update': return nativeJson(await updateVisualization(ctx, body));
       case 'delete': return nativeJson(await deleteVisualization(ctx, body));
       case 'duplicate': return nativeJson(await duplicateVisualization(ctx, body));
+      case 'assign': return nativeJson(await assignVisualization(ctx, body));
       case 'build': return nativeJson(await buildVisualization(ctx, body));
       case 'send': return nativeJson(await sendVisualizationToEvent(ctx, body));
       case 'share': return nativeJson(await shareVisualization(ctx, body, requestOrigin(request)));

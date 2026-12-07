@@ -43,6 +43,12 @@ struct VisualizationComposerResult {
     var toLibrary: Bool
 }
 
+/// Lokalizacja w filtrze listy wizualizacji (u393).
+struct VisualizationLocationOption: Identifiable, Equatable {
+    let id: String
+    let name: String
+}
+
 /// Wyjście z wizualizacji z niezapisanymi zmianami: dokąd (inna wizualizacja albo lista — `nil`).
 struct VisualizationLeave: Identifiable, Equatable {
     let target: String?
@@ -101,6 +107,13 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var loading = false
     @Published private(set) var unavailable = false
     @Published var query = ""
+    /// Zakres listy (u393: „Moje / Publiczne / Wszystkie”) i filtr lokalizacji (`""` — wszystkie, `noLocation` — bez lokalizacji).
+    @Published var scope: VisualizationScope = .mine
+    @Published var locationFilter = ""
+    /// Przypisanie i wizualizacje publiczne są w bazie (migracja 20261212240000) i id zalogowanego pracownika.
+    @Published private(set) var ownersEnabled = false
+    @Published private(set) var me: String?
+    static let noLocation = "-"
     @Published var openedID: String?
     @Published private(set) var payload: VisualizationPayload?
     @Published private(set) var items: [SceneItem] = []
@@ -195,15 +208,33 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         return hasChanges ? .dirty : .saved
     }
     var stage: SceneItem? { items.first { $0.kind == .stage } }
+    /// Wizualizacje w wybranej lokalizacji (filtr), przed zakresem i wyszukiwaniem.
+    var inLocation: [VisualizationListItem] {
+        guard !locationFilter.isEmpty else { return list }
+        return list.filter { locationFilter == Self.noLocation ? $0.locationId == nil : $0.locationId == locationFilter }
+    }
+    /// Lokalizacje z listy (filtr, alfabetycznie).
+    var locationOptions: [VisualizationLocationOption] {
+        var seen: [String: String] = [:]
+        for item in list { if let id = item.locationId { seen[id] = item.locationName ?? "Lokalizacja" } }
+        return seen.map { VisualizationLocationOption(id: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+    var hasListWithoutLocation: Bool { list.contains { $0.locationId == nil } }
+    /// Liczba wizualizacji w zakresie (w wybranej lokalizacji).
+    func scopeCount(_ scope: VisualizationScope) -> Int { inLocation.filter { !ownersEnabled || scope.contains($0) }.count }
     var filtered: [VisualizationListItem] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return list }
-        return list.filter { item in
-            [item.name, item.locationName, item.offer?.label, item.event?.label, item.author].compactMap { $0 }.joined(separator: " ").lowercased().contains(q)
+        return inLocation.filter { item in
+            guard !ownersEnabled || scope.contains(item) else { return false }
+            guard !q.isEmpty else { return true }
+            let words: [String?] = [item.name, item.locationName, item.offer?.label, item.event?.label, item.owner, item.author]
+            return words.compactMap { $0 }.joined(separator: " ").lowercased().contains(q)
         }
     }
 
     func reset() {
+        scope = .mine; locationFilter = ""; ownersEnabled = false; me = nil
         list = []; payload = nil; items = []; room = nil; shapes = []; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
         decor = nil; composer = nil
@@ -237,10 +268,16 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         loading = true
         defer { loading = false }
         do {
-            struct Reply: Decodable { let visualizations: [VisualizationListItem]; let canCreate: Bool }
+            struct Reply: Decodable { let visualizations: [VisualizationListItem]; let canCreate: Bool; let owners: Bool?; let me: String? }
             let reply = try JSONDecoder().decode(Reply.self, from: try await get(["op": "list"]))
             list = reply.visualizations
             canCreate = reply.canCreate
+            ownersEnabled = reply.owners ?? false
+            me = reply.me
+            // Filtr lokalizacji, której już nie ma na liście — wszystkie lokalizacje.
+            if !locationFilter.isEmpty, locationFilter != Self.noLocation, !list.contains(where: { $0.locationId == locationFilter }) {
+                locationFilter = ""
+            }
             unavailable = false
         } catch let failure as NativeFailure where failure.status == 503 {
             unavailable = true
@@ -353,6 +390,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             workspace?.error = failureText(error, "Nie udało się pobrać lokalizacji.")
             return ([], nil)
         }
+    }
+
+    /// Gotowe wizualizacje lokalizacji (nowa wizualizacja → „Zacznij od tej”); błąd — pusta lista.
+    func ready(locationID: String) async -> [VisualizationListItem] {
+        struct Reply: Decodable { let visualizations: [VisualizationListItem] }
+        guard let data = try? await get(["op": "list", "locationId": locationID]),
+              let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return [] }
+        return reply.visualizations
     }
 
     /// Wizualizacje przypięte do oferty (karta „Wizualizacje” na stronie oferty); `nil` — brak dostępu albo migracji.
@@ -1282,14 +1327,81 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         return id
     }
 
-    func duplicate(listItem id: String) async {
+    /// Kopia z listy: własnej — z powiązaniami, cudzej („Zacznij od tej”) — przypisana do mnie, bez powiązań.
+    func duplicate(listItem id: String, mine: Bool = true) async {
         guard let workspace else { return }
         do {
             let reply = try await workspace.withPending("Kopiowanie wizualizacji…") { try await self.post("duplicate", ["id": .string(id)]) }
-            workspace.succeed("Kopia utworzona")
+            workspace.succeed(mine ? "Kopia utworzona" : "Kopia utworzona — przypisana do Ciebie")
             if let copy = reply["id"]?.text.nonEmpty { await open(copy) }
         } catch {
             workspace.error = failureText(error, "Nie udało się skopiować wizualizacji.")
+        }
+    }
+
+    /// Nowa wizualizacja z gotowej (arkusz „Nowa wizualizacja”): kopia przypisana do mnie, z nazwą z pola (pusta — „… (kopia)”),
+    /// przypięta do oferty (z oferty), bez powiązań gotowej. Błąd pokazuje arkusz.
+    func startFrom(_ id: String, name: String, offerID: String?) async throws -> String? {
+        guard !creatingNow else { return nil }
+        creatingNow = true
+        defer { creatingNow = false }
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reply = try await post("duplicate", [
+            "id": .string(id), "name": clean.isEmpty ? JSONValue.null : .string(clean),
+            "offerId": offerID.map(JSONValue.string) ?? JSONValue.null, "keepLinks": .bool(false),
+        ])
+        guard let copy = reply["id"]?.text.nonEmpty else { throw AppError.invalidResponse }
+        return copy
+    }
+
+    // MARK: Przypisanie i widoczność (u393)
+
+    /// „Publiczna”: widoczna dla wszystkich z dostępem do wizualizacji (lista „Publiczne”, gotowe wizualizacje lokalizacji).
+    func setPublic(_ id: String, _ isPublic: Bool) async {
+        guard let workspace else { return }
+        do {
+            _ = try await workspace.withPending(isPublic ? "Udostępnianie publicznie…" : "Zmiana na prywatną…") {
+                try await self.post("update", ["id": .string(id), "isPublic": .bool(isPublic)])
+            }
+            workspace.succeed(isPublic ? "Wizualizacja publiczna — widzą ją wszyscy z dostępem do wizualizacji" : "Wizualizacja prywatna")
+            if openedID == id { await loadDetail(id, keepItems: true) } else { await load() }
+        } catch {
+            workspace.error = failureText(error, "Nie udało się zmienić widoczności.")
+        }
+    }
+
+    /// Pracownicy, którym można przypisać wizualizację (aktywni, mogą tworzyć wizualizacje).
+    func owners() async -> [VisualizationOwner] {
+        struct Reply: Decodable { let owners: [VisualizationOwner] }
+        do {
+            return try JSONDecoder().decode(Reply.self, from: try await get(["op": "owners"])).owners
+        } catch {
+            workspace?.error = failureText(error, "Nie udało się pobrać listy pracowników.")
+            return []
+        }
+    }
+
+    /// Przypisanie pracownikowi (przypisany pracownik — przekazanie, zarządzanie — każda). Otwarta wizualizacja, której po
+    /// przekazaniu już nie widzę (prywatna), zamyka się i wraca lista.
+    func assign(_ id: String, to ownerID: String, person: String) async {
+        guard let workspace else { return }
+        do {
+            _ = try await workspace.withPending("Przypisywanie wizualizacji…") {
+                try await self.post("assign", ["id": .string(id), "ownerId": .string(ownerID)])
+            }
+            workspace.succeed("Przypisano: \(person)")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się przypisać wizualizacji.")
+            return
+        }
+        guard openedID == id else {
+            await load()
+            return
+        }
+        if (try? await get(["op": "get", "id": id])) == nil {
+            await openNow(nil)
+        } else {
+            await loadDetail(id, keepItems: true)
         }
     }
 

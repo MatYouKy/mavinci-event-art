@@ -17,6 +17,7 @@ struct VisualizationEditorView: View {
     @State private var tablesOpen = false
     @State private var venueOpen = false
     @State private var linkMode: VisualizationLinkMode?
+    @State private var assigning: VisualizationAssignTarget?
     @State private var quickLook: URL?
 
     private var detail: VisualizationDetail? { store.payload?.visualization }
@@ -67,6 +68,9 @@ struct VisualizationEditorView: View {
         }
         .sheet(item: $linkMode) { mode in
             VisualizationLinkSheet(store: store, mode: mode)
+        }
+        .sheet(item: $assigning) { target in
+            VisualizationAssignSheet(store: store, target: target)
         }
         .quickLookPreview($quickLook)
         .background(WindowEditedMarker(edited: store.hasChanges).frame(width: 0, height: 0))
@@ -333,11 +337,12 @@ struct VisualizationEditorView: View {
         }
     }
 
-    /// Tryb „Aranżacja”: oś, przejście, oferta i event, sprzęt w scenie.
+    /// Tryb „Aranżacja”: oś, przejście, przypisanie i „Publiczna”, oferta i event, sprzęt w scenie.
     @ViewBuilder private var arrangeContent: some View {
         Divider()
         axisEditor
         Divider()
+        ownerSection
         linkRow("Oferta", detail?.offer?.label) { linkMode = .offer } clear: { Task { await store.link(offerID: .some(nil)) } }
         linkRow("Event", detail?.event?.label) { linkMode = .event } clear: { Task { await store.link(eventID: .some(nil)) } }
         Divider()
@@ -518,6 +523,35 @@ struct VisualizationEditorView: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    /// Przypisany pracownik i „Publiczna” (u393; bez migracji 20261212240000 — nic).
+    @ViewBuilder private var ownerSection: some View {
+        if let detail, detail.owners == true {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Przypisana").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text((detail.owner ?? "—") + (detail.mine == true ? " (ja)" : "")).lineLimit(1)
+                    Spacer()
+                    if detail.canAssign == true && store.canEdit {
+                        Button {
+                            assigning = VisualizationAssignTarget(id: detail.id, name: detail.name, ownerId: detail.ownerId,
+                                                                  mine: detail.mine == true, isPublic: detail.isPublic == true)
+                        } label: { Image(systemName: "person.crop.circle") }
+                            .buttonStyle(.borderless)
+                            .disabled(store.hasChanges)
+                            .infoPopover("Przypisz…", store.hasChanges ? "Najpierw zapisz zmiany w scenie."
+                                         : "Pracownik, do którego wizualizacja jest przypisana — on ją zmienia i usuwa.")
+                    }
+                }
+                Toggle("Publiczna", isOn: Binding(get: { detail.isPublic == true }, set: { on in
+                    Task { await store.setPublic(detail.id, on) }
+                }))
+                .disabled(!store.canEdit)
+                .infoPopover("Publiczna", "Publiczną widzą wszyscy z dostępem do wizualizacji i mogą zacząć od niej własną. Prywatną — przypisany pracownik, zarządzanie i osoby z dostępem do przypiętej oferty lub eventu.")
+            }
+            Divider()
+        }
     }
 
     private func linkRow(_ title: String, _ value: String?, pick: @escaping () -> Void, clear: @escaping () -> Void) -> some View {

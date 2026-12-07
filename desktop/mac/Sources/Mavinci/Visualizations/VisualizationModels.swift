@@ -1093,7 +1093,15 @@ struct VisualizationListItem: Codable, Identifiable, Equatable {
     let id: String
     let name: String
     let summary: String
+    let locationId: String?
     let locationName: String?
+    /// Przypisany pracownik (u393; przed migracją 20261212240000 — autor).
+    let ownerId: String?
+    let owner: String?
+    /// Publiczna — widoczna dla wszystkich z dostępem do wizualizacji.
+    let isPublic: Bool?
+    /// Przypisana do mnie.
+    let mine: Bool?
     let offer: VisualizationOfferRef?
     let event: VisualizationEventRef?
     let author: String?
@@ -1101,7 +1109,44 @@ struct VisualizationListItem: Codable, Identifiable, Equatable {
     let upToDate: Bool
     let shared: Bool
     let thumbnail: String?
+    /// Zmiana, usunięcie, „Publiczna” i przypisanie: przypisany pracownik albo zarządzanie.
     let canEdit: Bool
+
+    var publicFlag: Bool { isPublic ?? false }
+    var mineFlag: Bool { mine ?? false }
+}
+
+/// Zakres listy wizualizacji (u393): przypisane do mnie, publiczne, wszystkie widoczne.
+enum VisualizationScope: String, CaseIterable, Identifiable {
+    case mine, published, all
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .mine: return "Moje"
+        case .published: return "Publiczne"
+        case .all: return "Wszystkie"
+        }
+    }
+    var hint: String {
+        switch self {
+        case .mine: return "Wizualizacje przypisane do Ciebie."
+        case .published: return "Wizualizacje oznaczone jako publiczne — widzą je wszyscy z dostępem do wizualizacji; „Zacznij od tej” robi kopię dla Ciebie."
+        case .all: return "Wszystkie, które widzisz: Twoje, publiczne i przypięte do ofert lub eventów, do których masz dostęp (z zarządzaniem — wszystkie)."
+        }
+    }
+    func contains(_ item: VisualizationListItem) -> Bool {
+        switch self {
+        case .mine: return item.mineFlag
+        case .published: return item.publicFlag
+        case .all: return true
+        }
+    }
+}
+
+/// Pracownik do przypisania wizualizacji (`op=owners`).
+struct VisualizationOwner: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
 }
 
 struct VisualizationPlanPart: Codable, Equatable { let name: String; let heightM: Double?; let outline: [[Double]] }
@@ -1152,6 +1197,14 @@ struct VisualizationDetail: Codable, Equatable {
     let sentToEventAt: String?
     let updatedAt: String
     let canEdit: Bool
+    /// Przypisanie i widoczność (u393); brak — serwer albo baza sprzed migracji 20261212240000.
+    let ownerId: String?
+    let owner: String?
+    let mine: Bool?
+    let isPublic: Bool?
+    let owners: Bool?
+    /// Przekazanie innemu pracownikowi: przypisany pracownik albo zarządzanie.
+    let canAssign: Bool?
 }
 
 struct VisualizationPayload: Codable, Equatable {

@@ -1,14 +1,15 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, MapPin, Plus } from 'lucide-react';
+import { Copy, Globe, Loader2, MapPin, Plus } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { DEFAULT_ROOM, ROOM_LIMITS, roomFromLocationRooms, type SceneRoom } from '@/lib/CRM/visualizations/visualizationScene';
 import { inputClass, primaryButton, secondaryButton } from '../social/socialUi';
 import {
-  errorText, offerLabel, visualizationGet, visualizationPost, type LocationWithPlans, type VisualizationSuggestion,
+  errorText, offerLabel, visualizationGet, visualizationPost, type LocationWithPlans, type VisualizationListItem, type VisualizationSuggestion,
 } from './visualizationsApi';
 
 /*
@@ -17,6 +18,8 @@ import {
  * (długość × szerokość × wysokość, do poprawienia); bez lokalizacji — wymiary szacunkowe. Z oferty: oferta przypięta od razu,
  * nazwa, lokalizacja i sale podpowiedziane z oferty i jej eventu. „Utwórz” blokuje się do odpowiedzi serwera.
  * Tryb `venue` (edytor → „Zmień salę…”): to samo bez nazwy — zwraca wybraną salę (`onVenue`).
+ * Gotowe wizualizacje wybranej lokalizacji (u393: swoje, publiczne i inne widoczne): „Zacznij od tej” tworzy kopię
+ * przypisaną do siebie — z tą nazwą, przypiętą do oferty (z oferty), z salą i sceną gotowej wizualizacji.
  */
 
 /** Sala wybrana w trybie `venue`: rzut z częściami albo lokalizacja (opcjonalnie) i sala z wymiarów. */
@@ -69,6 +72,20 @@ export default function VisualizationCreateDialog({ offerId = null, existing = [
   const [rooms, setRooms] = useState<string[]>([]);
   const [dims, setDims] = useState<Dims>(dimsOf(DEFAULT_ROOM));
   const [busy, setBusy] = useState(false);
+  /** Gotowe wizualizacje lokalizacji (`op=list&locationId=…`), wczytane raz na lokalizację. */
+  const [ready, setReady] = useState<Record<string, VisualizationListItem[]>>({});
+
+  useEffect(() => {
+    if (venueMode || !locationId || ready[locationId]) return;
+    let alive = true;
+    visualizationGet('list', { locationId }).then((data) => {
+      if (alive) setReady((current) => ({ ...current, [locationId]: data.visualizations || [] }));
+    }).catch(() => {
+      if (alive) setReady((current) => ({ ...current, [locationId]: [] }));
+    });
+    return () => { alive = false; };
+  }, [venueMode, locationId, ready]);
+  const readyHere = (!venueMode && locationId ? ready[locationId] : null) ?? null;
 
   useEffect(() => {
     let alive = true;
@@ -165,6 +182,19 @@ export default function VisualizationCreateDialog({ offerId = null, existing = [
     }
   };
 
+  /** Nowa wizualizacja z gotowej: kopia przypisana do siebie, bez powiązań gotowej (z oferty — przypięta do niej). */
+  const startFrom = async (item: VisualizationListItem) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const reply = await visualizationPost('duplicate', { id: item.id, name: name.trim() || null, offerId, keepLinks: false });
+      onCreated(reply.id);
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się utworzyć wizualizacji z gotowej.'), 'error');
+      setBusy(false);
+    }
+  };
+
   const dimField = (k: keyof Dims, text: string) => (
     <label className="block">
       <span className={label}>{text} [m]</span>
@@ -197,6 +227,27 @@ export default function VisualizationCreateDialog({ offerId = null, existing = [
             {groups.other.length > 0 && <optgroup label="Pozostałe">{groups.other.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</optgroup>}
           </select>
         </label>
+        {readyHere && readyHere.length > 0 && (
+          <div className="space-y-1">
+            <span className={label}>Gotowe wizualizacje w tej lokalizacji — „Zacznij od tej” robi kopię dla Ciebie (sala i scena z gotowej{name.trim() ? ', nazwa z pola wyżej' : ''})</span>
+            <div className="max-h-56 space-y-1 overflow-y-auto pr-1">
+              {readyHere.map((item) => (
+                <div key={item.id} className="flex items-center gap-3 rounded-lg bg-[#0f1119]/50 p-2">
+                  <span className="block h-12 w-20 shrink-0 overflow-hidden rounded bg-[#eceef2]">
+                    {item.thumbnail && <Image src={item.thumbnail} alt={item.name} width={160} height={96} unoptimized className="h-full w-full object-cover" />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1 truncate text-sm text-[#e5e4e2]">
+                      {item.isPublic && <Globe className="h-3.5 w-3.5 shrink-0 text-[#e5e4e2]/70" aria-label="publiczna" />}{item.name}
+                    </span>
+                    <span className="block truncate text-xs text-[#e5e4e2]/50">{[item.summary, item.owner ? `${item.owner}${item.mine ? ' (ja)' : ''}` : null].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  <button type="button" className={secondaryButton} disabled={busy} onClick={() => startFrom(item)}><Copy className="h-4 w-4" />Zacznij od tej</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {location && location.plans.length > 1 && (
           <label className="block">
             <span className={label}>Rzut obiektu</span>

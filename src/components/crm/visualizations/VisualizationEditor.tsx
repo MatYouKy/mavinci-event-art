@@ -7,7 +7,7 @@ import {
   AlertTriangle, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
   Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
-  RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, X,
+  RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, UserRound, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -40,6 +40,7 @@ import {
   type RoomShapeAlign, type RoomShapeKind, type RoomShapeOp, type SceneRoomShape,
 } from '@/lib/CRM/visualizations/visualizationRoomShapes';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
+import VisualizationAssignDialog from './VisualizationAssignDialog';
 import VisualizationCanvas, { type CanvasView } from './VisualizationCanvas';
 import VisualizationCreateDialog, { type VenueChoice } from './VisualizationCreateDialog';
 import DecorComposer, { type DecorComposerResult } from './DecorComposer';
@@ -131,6 +132,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const shapesRef = useRef(shapes);
   shapesRef.current = shapes;
   const [linkOpen, setLinkOpen] = useState<'offer' | 'event' | 'send' | null>(null);
+  const [assignOpen, setAssignOpen] = useState(false);
   const [name, setName] = useState('');
   /** Sala z wymiarów (bez rzutu obiektu) — zapisywana razem ze sceną. */
   const [room, setRoom] = useState<SceneRoom | null>(null);
@@ -991,6 +993,34 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
   };
 
+  /** „Publiczna” (u393): widoczna dla wszystkich z dostępem do wizualizacji. */
+  const setPublic = async (isPublic: boolean) => {
+    showLoader(isPublic ? 'Udostępniam publicznie' : 'Zmieniam na prywatną', 'Proszę chwilę poczekać...');
+    try {
+      await visualizationPost('update', { id, isPublic });
+      await load(true);
+      showSnackbar(isPublic ? 'Wizualizacja publiczna — widzą ją wszyscy z dostępem do wizualizacji' : 'Wizualizacja prywatna', 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się zmienić widoczności.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+
+  /** Po przypisaniu innemu pracownikowi prywatna wizualizacja może zniknąć z mojego dostępu — wtedy powrót do listy. */
+  const assigned = async (person: string) => {
+    setAssignOpen(false);
+    showSnackbar(`Przypisano: ${person}`, 'success');
+    try {
+      await visualizationGet('get', { id });
+    } catch {
+      leavingRef.current = true;
+      onBack();
+      return;
+    }
+    await load(true);
+  };
+
   // MARK: Przeliczenie, magazyn, link
 
   const build = async () => {
@@ -1291,6 +1321,26 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                   onCommit={(v) => changeSettings({ clearance: v })} />
                 <p className="text-[11px] text-[#e5e4e2]/50">Pierścienie przejść (przycisk „Przejścia” na widoku): krzesła i połowa przejścia — nachodzące pierścienie, za mało miejsca do sceny, słupa albo ściany są czerwone.</p>
               </div>
+              {viz.owners && (
+                <div className="space-y-1 border-t border-[#d3bb73]/10 pt-3">
+                  <p className={label}>Przypisana</p>
+                  <div className="flex items-center gap-2">
+                    <span className="flex-1 truncate text-sm text-[#e5e4e2]">{viz.owner || '—'}{viz.mine ? ' (ja)' : ''}</span>
+                    {viz.canAssign && (
+                      <VisualizationHint title="Przypisz…" text={dirty ? 'Najpierw zapisz zmiany w scenie.' : 'Pracownik, do którego wizualizacja jest przypisana — on ją zmienia i usuwa.'}>
+                        <button type="button" aria-label="Przypisz" className={secondaryButton} disabled={dirty} onClick={() => setAssignOpen(true)}><UserRound className="h-4 w-4" /></button>
+                      </VisualizationHint>
+                    )}
+                  </div>
+                  <label className="flex items-center gap-2 text-sm text-[#e5e4e2]">
+                    <input type="checkbox" checked={!!viz.isPublic} disabled={!canEdit} onChange={(e) => setPublic(e.target.checked)} />
+                    Publiczna
+                  </label>
+                  <p className="text-[11px] text-[#e5e4e2]/50">
+                    Publiczną widzą wszyscy z dostępem do wizualizacji i mogą zacząć od niej własną. Prywatną — przypisany pracownik, zarządzanie i osoby z dostępem do przypiętej oferty lub eventu.
+                  </p>
+                </div>
+              )}
               <div className="space-y-1 border-t border-[#d3bb73]/10 pt-3">
                 <p className={label}>Oferta</p>
                 <div className="flex items-center gap-2">
@@ -1476,6 +1526,17 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       {venueOpen && (
         <VisualizationCreateDialog mode="venue" initial={{ locationId: viz.locationId, planId: viz.planId, parts: viz.parts, room: plan ? null : room }}
           onClose={() => setVenueOpen(false)} onCreated={() => setVenueOpen(false)} onVenue={changeVenue} />
+      )}
+      {assignOpen && viz && (
+        <VisualizationAssignDialog
+          id={id}
+          name={viz.name}
+          ownerId={viz.ownerId ?? null}
+          me={viz.mine ? viz.ownerId ?? null : null}
+          isPublic={!!viz.isPublic}
+          onClose={() => setAssignOpen(false)}
+          onAssigned={(person) => { void assigned(person); }}
+        />
       )}
       {linkOpen && (
         <LinkDialog

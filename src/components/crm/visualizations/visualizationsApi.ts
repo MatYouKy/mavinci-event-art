@@ -38,7 +38,15 @@ export interface VisualizationListItem {
   id: string;
   name: string;
   summary: string;
+  locationId: string | null;
   locationName: string | null;
+  /** Przypisany pracownik (u393; przed migracją 20261212240000 — autor). */
+  ownerId: string | null;
+  owner: string | null;
+  /** Publiczna — widoczna dla wszystkich z dostępem do wizualizacji. */
+  isPublic: boolean;
+  /** Przypisana do mnie. */
+  mine: boolean;
   offer: { id: string; number: string | null; title: string | null } | null;
   event: { id: string; name: string | null; date: string | null } | null;
   author: string | null;
@@ -46,8 +54,22 @@ export interface VisualizationListItem {
   upToDate: boolean;
   shared: boolean;
   thumbnail: string | null;
+  /** Zmiana, usunięcie, „Publiczna” i przypisanie: przypisany pracownik albo zarządzanie. */
   canEdit: boolean;
 }
+
+/** Odpowiedź `op=list`. */
+export interface VisualizationList {
+  canCreate: boolean;
+  canManage?: boolean;
+  /** Przypisanie i wizualizacje publiczne są w bazie (migracja 20261212240000). */
+  owners?: boolean;
+  me?: string;
+  visualizations: VisualizationListItem[];
+}
+
+/** Zakres listy: przypisane do mnie, publiczne, wszystkie widoczne. */
+export type VisualizationScope = 'mine' | 'public' | 'all';
 
 export interface PlanPart { name: string; heightM: number | null; outline: [number, number][] }
 
@@ -89,6 +111,15 @@ export interface VisualizationDetail {
   sentToEventAt: string | null;
   updatedAt: string;
   canEdit: boolean;
+  ownerId?: string | null;
+  owner?: string | null;
+  /** Przypisana do mnie. */
+  mine?: boolean;
+  isPublic?: boolean;
+  /** Przypisanie i wizualizacje publiczne są w bazie (migracja 20261212240000). */
+  owners?: boolean;
+  /** Przekazanie innemu pracownikowi: przypisany pracownik albo zarządzanie. */
+  canAssign?: boolean;
 }
 
 export interface VisualizationPayload {
