@@ -65,7 +65,7 @@ import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
 import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
 import {
-  VisualizationCallError, errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
+  VisualizationCallError, buildInBackground, errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
   type EventLink, type OfferLink, type PlanLines, type VisualizationPayload, uploadVisualizationGraphic,
 } from './visualizationsApi';
 
@@ -293,7 +293,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     try {
       do {
         state.again = false;
-        await visualizationPost('build', { id });
+        await buildInBackground(id);
       } while (state.again);
       setBuildError(null);
       await load(true);
@@ -1203,10 +1203,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     state.running = true;
     showLoader('Przeliczam wizualizację', 'Wizualizator liczy pliki dla Capture i MAPP 3D, widoki i model 3D — to może potrwać kilka minut...');
     try {
-      const reply = await visualizationPost('build', { id });
+      const reply = await buildInBackground(id);
       setBuildError(null);
       await load(true);
-      if (reply.problems?.length) showSnackbar(`Przeliczono z uwagami: ${reply.problems[0]}`, 'warning', 8000);
+      if (reply.problems.length) showSnackbar(`Przeliczono z uwagami: ${reply.problems[0]}`, 'warning', 8000);
       else showSnackbar('Wizualizacja przeliczona', 'success');
     } catch (error) {
       const text = errorText(error, 'Nie udało się przeliczyć wizualizacji.');

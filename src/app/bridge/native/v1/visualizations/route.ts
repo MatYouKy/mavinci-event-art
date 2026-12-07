@@ -7,7 +7,7 @@ import {
   saveDecorShape, saveVisualizationBlock, sendVisualizationToEvent, shareVisualization, updateVisualization, updateVisualizationPower,
   uploadVisualizationGraphic,
   visualizationBlocks, visualizationCatalog, visualizationDecor, visualizationEquipmentSearch, visualizationLinks, visualizationLocations,
-  visualizationOwners,
+  visualizationBuildState, visualizationOwners,
 } from '@/lib/native/visualizations';
 
 export const runtime = 'nodejs';
@@ -53,6 +53,7 @@ export async function GET(request: Request) {
       case 'list': return nativeJson(await listVisualizations(ctx, params.get('offerId'), params.get('locationId')));
       case 'owners': return nativeJson(await visualizationOwners(ctx));
       case 'get': return nativeJson(await getVisualization(ctx, params.get('id') || '', requestOrigin(request)));
+      case 'build_state': return nativeJson(await visualizationBuildState(ctx, params.get('id') || ''));
       case 'catalog': return nativeJson(await visualizationCatalog(ctx));
       case 'equipment': return nativeJson(await visualizationEquipmentSearch(ctx, params.get('q') || ''));
       case 'locations': return nativeJson(await visualizationLocations(ctx, params.get('offerId')));

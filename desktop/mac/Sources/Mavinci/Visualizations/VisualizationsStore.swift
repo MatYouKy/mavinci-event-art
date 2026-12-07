@@ -1685,7 +1685,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         refreshingID = id
         do {
             let reply = try await workspace.withPending("Przeliczanie wizualizacji — widoki, Capture, MAPP 3D…") {
-                try await self.requestBuild(id)
+                try await self.buildInBackground(id)
             }
             buildFailures[id] = nil
             await loadDetail(id, keepItems: true)
@@ -1727,7 +1727,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         refreshingID = id
         do {
-            _ = try await requestBuild(id)
+            _ = try await buildInBackground(id)
             buildFailures[id] = nil
             if openedID == id { await loadDetail(id, keepItems: true) }
         } catch {
@@ -1746,26 +1746,38 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         if next == openedID { await refreshViews(next) }
     }
 
-    /// Przeliczenie trwa do kilku minut — własne żądanie z długim czasem oczekiwania (sesja NativeAPI kończy po 3 minutach).
-    private func requestBuild(_ id: String) async throws -> [String: JSONValue] {
-        guard let api, let url = URL(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/native/v1/visualizations") else {
-            throw AppError.configuration
+    /// Przeliczenie w tle (u409, jak `buildInBackground` w CRM): serwer zaczyna je i od razu odpowiada — nginx zrywa zapytania
+    /// po 60 s, a przeliczenie trwa dłużej (wcześniej edytor pokazywał wtedy błąd, choć serwer kończył pracę). Tu — odpytywanie
+    /// `op=build_state` co 3 s do końca (najwyżej 15 min); przerwy w połączeniu po drodze — odpytywanie dalej. Osobne zadanie:
+    /// zapis sceny w trakcie (nowe odświeżenie) nie przerywa czekania. Zwraca stan z uwagami przeliczenia (`problems`).
+    private func buildInBackground(_ id: String) async throws -> [String: JSONValue] {
+        try await Task { @MainActor in try await self.pollBuild(id) }.value
+    }
+
+    private func pollBuild(_ id: String) async throws -> [String: JSONValue] {
+        _ = try await post("build", ["id": .string(id), "background": .bool(true)], timeout: 60)
+        let deadline = Date().addingTimeInterval(15 * 60)
+        while true {
+            try await Task.sleep(for: .seconds(3))
+            if Date() > deadline {
+                throw NativeFailure(status: 504, message: "Przeliczanie trwa zbyt długo — otwórz wizualizację za chwilę albo spróbuj ponownie.", fieldErrors: [:])
+            }
+            let data: Data
+            do {
+                data = try await get(["op": "build_state", "id": id])
+            } catch let failure as NativeFailure where (400..<500).contains(failure.status) {
+                throw failure
+            } catch let failure as AppError where failure != .invalidResponse {
+                throw failure
+            } catch {
+                continue  // przerwa w połączeniu albo błąd serwera po drodze (np. wdrożenie) — odpytywanie dalej
+            }
+            guard let state = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { continue }
+            if state["running"]?.flag != true {
+                if let message = state["error"]?.text.nonEmpty { throw NativeFailure(status: 502, message: message, fieldErrors: [:]) }
+                return state
+            }
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 900
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
-        request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONEncoder().encode(["op": "build", "id": id])
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
-        if http.statusCode == 401 { throw AppError.unauthorized }
-        let object = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
-        guard (200..<300).contains(http.statusCode) else {
-            throw NativeFailure(status: http.statusCode, message: object["error"]?.text.nonEmpty ?? "Nie udało się przeliczyć wizualizacji.", fieldErrors: [:])
-        }
-        return object
     }
 
     func send(eventID: String?) async {

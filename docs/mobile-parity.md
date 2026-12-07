@@ -3214,3 +3214,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationDmx.swift` (nowy: `DmxPatch`, `SceneDmx`, `VisualizationDmxPanel`, `FixtureDmxFields`), `VisualizationModels.swift` (`SceneCatalogEntry.capture`), `VisualizationsStore.swift` (`dmxRows`, `setDmx`, `freeDmx`, `autoPatchDmx`, `clearDmx`, `copyDmxList`, `selectOnly`), `VisualizationEditorView.swift`, `VisualizationGroups.swift` (kopie bez adresu).
 - **Wizualizator** — `export_mvr.py` (`fixture_dmx`, `Addresses` przy urządzeniu), test `test_mvr_dmx_addresses`, README.
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji (adresy w `visualizations.scene`).
+
+### Wizualizacje: przeliczanie w tle zamiast jednego długiego zapytania (u409)
+
+- **CRM** — `src/lib/native/visualizations.ts` (`op=build` z `background: true` — przeliczenie w tle w procesie serwera, `visualizationBuildState`, pliki wysyłane po 6 naraz), `route.ts` (`op=build_state`), `visualizationsApi.ts` (`buildInBackground` — start i odpytywanie stanu), `VisualizationEditor.tsx` (odświeżanie po zapisie i „Przelicz” przez `buildInBackground`).
+- **Mac** — `VisualizationsStore.swift` (`buildInBackground` / `pollBuild` zamiast jednego zapytania z 15-minutowym czasem oczekiwania).
+- **Telefon** — bez zmian. Bez migracji.

@@ -823,17 +823,103 @@ async function download(ctx: NativeContext, bucket: string, path: string) {
   return Buffer.from(await data!.arrayBuffer());
 }
 
+// MARK: Przeliczenie w tle (u409)
+
+/*
+ * Przeliczenie trwa ponad minutę (wizualizator i wysyłka plików), a nginx przed CRM zrywa zapytanie po 60 s (504) — edytor
+ * pokazywał „nie udało się przeliczyć”, choć serwer kończył pracę. Od u409 `op=build` z `background: true` (CRM, Mac) tylko
+ * zaczyna przeliczenie w tym procesie serwera i od razu odpowiada; klient odpytuje `op=build_state` (stan z bazy i z procesu).
+ * Bez `background` (starsze wersje aplikacji na Maca) — jak dotąd, odpowiedź po przeliczeniu.
+ */
+type BuildJob = { revision: number | null; startedAt: string; again: boolean };
+type BuildFailure = { revision: number | null; message: string; at: string };
+const builds = ((globalThis as { __mavinciVisualizationBuilds?: { jobs: Map<string, BuildJob>; failures: Map<string, BuildFailure> } })
+  .__mavinciVisualizationBuilds ??= { jobs: new Map(), failures: new Map() });
+
+/** Powód błędu przeliczenia dla użytkownika (błędy z bazy i nieznane — ogólny tekst, szczegóły w logu serwera). */
+function buildErrorText(error: unknown) {
+  if (error instanceof VisualizationError) return error.message;
+  console.error('[visualizations] build', error);
+  return 'Nie udało się przeliczyć wizualizacji.';
+}
+
+/** Przeliczenie w tle; zapis sceny w trakcie (`again`) — jeszcze raz po zakończeniu. */
+function startBuild(ctx: NativeContext, id: string) {
+  const job: BuildJob = { revision: null, startedAt: new Date().toISOString(), again: false };
+  builds.jobs.set(id, job);
+  void (async () => {
+    try {
+      do {
+        job.again = false;
+        await runBuild(ctx, id, (revision) => { job.revision = revision; });
+        builds.failures.delete(id);
+      } while (job.again);
+    } catch (error) {
+      builds.failures.set(id, { revision: job.revision, message: buildErrorText(error), at: new Date().toISOString() });
+    } finally {
+      builds.jobs.delete(id);
+    }
+  })();
+}
+
 /**
- * Paczka dla wizualizatora (ZIP: `scena.json`, rzut DXF, modele 3D sprzętu) → `POST /v1/pakiet` → pliki w magazynie
- * `visualizations/<id>/<wersja>/…` (starsze wersje usunięte) i podsumowanie w `build`.
+ * „Przelicz” i odświeżenie widoków po zapisie: `background: true` — przeliczenie w tle (odpowiedź od razu, stan w
+ * `op=build_state`), bez — odpowiedź po przeliczeniu (starsze wersje aplikacji).
  */
 export async function buildVisualization(ctx: NativeContext, body: Row) {
   const id = checkId(body.id);
   const r = await rights(ctx);
   const row = await readRow(ctx, id);
   if (!canEditRow(r, row, ctx)) fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
+  if (!sceneOf(row).items.length) fail('Scena jest pusta — dodaj elementy.');
+  if (body.background !== true) return runBuild(ctx, id);
+  const running = builds.jobs.get(id);
+  if (running) {
+    // Scena zapisana po rozpoczęciu przeliczenia — jeszcze raz po nim (ponowne otwarcie w trakcie — bez powtórki).
+    if (running.revision == null || (row.revision as number) > running.revision) running.again = true;
+    return { ok: true, running: true, started: false };
+  }
+  builds.failures.delete(id);
+  startBuild(ctx, id);
+  return { ok: true, running: true, started: true };
+}
+
+/**
+ * Stan przeliczenia do odpytywania: aktualność plików (z bazy), przeliczenie w toku w tym procesie serwera i powód ostatniego
+ * nieudanego przeliczenia; uwagi ostatniego udanego przeliczenia.
+ */
+export async function visualizationBuildState(ctx: NativeContext, id: string) {
+  const checked = checkId(id);
+  const { data, error } = await ctx.supabase.from('visualizations')
+    .select('id,revision,built_revision,problems:build->problems,builtAt:build->>builtAt').eq('id', checked).maybeSingle();
+  if (error) throw error;
+  if (!data) fail('Nie znaleziono wizualizacji.', 404);
+  const row = data as Row;
+  const job = builds.jobs.get(checked);
+  const failure = builds.failures.get(checked);
+  return {
+    revision: row.revision,
+    builtRevision: row.built_revision ?? null,
+    upToDate: row.built_revision != null && row.built_revision === row.revision,
+    builtAt: row.builtAt ?? null,
+    problems: Array.isArray(row.problems) ? row.problems : [],
+    running: !!job,
+    since: job?.startedAt ?? null,
+    error: failure?.message ?? null,
+    errorRevision: failure?.revision ?? null,
+  };
+}
+
+/**
+ * Paczka dla wizualizatora (ZIP: `scena.json`, rzut DXF, modele 3D sprzętu) → `POST /v1/pakiet` → pliki w magazynie
+ * `visualizations/<id>/<wersja>/…` (starsze wersje usunięte) i podsumowanie w `build`. `onRevision` — wersja sceny, którą
+ * liczy przeliczenie (stan w tle).
+ */
+async function runBuild(ctx: NativeContext, id: string, onRevision?: (revision: number) => void) {
+  const row = await readRow(ctx, id);
   const scene = sceneOf(row);
   if (!scene.items.length) fail('Scena jest pusta — dodaj elementy.');
+  onRevision?.(row.revision as number);
   const { catalog, models } = await sceneCatalog(ctx.supabase, sceneEquipmentIds(scene));
   const files: { name: string; data: Buffer }[] = [];
   const modelPaths: Record<string, string> = {};
@@ -898,13 +984,19 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
   const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
   const stored: Record<string, string> = {};
   const stamp = Date.now().toString(36);
-  for (const [key, bytes] of Object.entries(job!.files)) {
-    const file = String((job!.report.pliki as Row)?.[key] || `${key}.bin`).replace(/^wizualizacja_/, '');
-    const path = `${id}/${revision}-${stamp}/${file}`;
-    const { error } = await bucket.upload(path, bytes, { contentType: mime(path), upsert: true, cacheControl: '31536000' });
-    if (error) fail(`Błąd podczas zapisywania plików wizualizacji: ${error.message}`);
-    stored[key] = path;
-  }
+  // Pliki po 6 naraz (po kolei — ok. 1 s na plik, przy 18 plikach ponad 20 s).
+  const queue = Object.entries(job!.files);
+  const upload = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [key, bytes] = next;
+      const file = String((job!.report.pliki as Row)?.[key] || `${key}.bin`).replace(/^wizualizacja_/, '');
+      const path = `${id}/${revision}-${stamp}/${file}`;
+      const { error } = await bucket.upload(path, bytes, { contentType: mime(path), upsert: true, cacheControl: '31536000' });
+      if (error) fail(`Błąd podczas zapisywania plików wizualizacji: ${error.message}`);
+      stored[key] = path;
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, upload));
   const report = job!.report as Row;
   const build = {
     revision,

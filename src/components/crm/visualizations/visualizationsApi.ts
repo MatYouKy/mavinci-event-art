@@ -34,6 +34,48 @@ export const visualizationPost = (op: string, body: Record<string, unknown>) =>
 
 export const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
+/** Stan przeliczenia (`op=build_state`, u409). */
+export interface BuildState {
+  revision: number;
+  builtRevision: number | null;
+  upToDate: boolean;
+  builtAt: string | null;
+  problems: string[];
+  running: boolean;
+  since: string | null;
+  error: string | null;
+  errorRevision: number | null;
+}
+
+const BUILD_POLL_MS = 3000;
+const BUILD_WAIT_MS = 15 * 60_000;
+
+/**
+ * Przeliczenie w tle (u409): serwer zaczyna je i od razu odpowiada (nginx zrywa zapytania po 60 s, a przeliczenie trwa
+ * dłużej), a tu — odpytywanie stanu co 3 s do końca (najwyżej 15 min). Błąd przeliczenia — wyjątek z powodem z wizualizatora;
+ * przerwy w połączeniu i błędy serwera po drodze (np. wdrożenie) — odpytywanie dalej.
+ */
+export async function buildInBackground(id: string): Promise<BuildState> {
+  await visualizationPost('build', { id, background: true });
+  const until = Date.now() + BUILD_WAIT_MS;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, BUILD_POLL_MS));
+    let state: BuildState;
+    try {
+      state = await visualizationGet('build_state', { id }) as BuildState;
+    } catch (error) {
+      if (error instanceof VisualizationCallError && error.status >= 400 && error.status < 500) throw error;
+      if (Date.now() > until) throw new VisualizationCallError('Serwer nie odpowiada — spróbuj ponownie „Przelicz”.', 504, {});
+      continue;
+    }
+    if (!state.running) {
+      if (state.error) throw new VisualizationCallError(state.error, 502, {});
+      return state;
+    }
+    if (Date.now() > until) throw new VisualizationCallError('Przeliczanie trwa zbyt długo — odśwież stronę za chwilę albo spróbuj ponownie.', 504, {});
+  }
+}
+
 /**
  * Grafika na ekran (LED, telewizor, ścianka): obraz z dysku → PNG z najdłuższym bokiem do `GRAPHIC_MAX_PX` (przezroczystość
  * na czarnym tle — tak wygląda wyłączony ekran) → serwer. Zwraca ścieżkę do `params.image` i podpisany adres podglądu.
