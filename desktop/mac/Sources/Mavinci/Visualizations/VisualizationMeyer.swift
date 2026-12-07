@@ -4,7 +4,9 @@ import SceneKit
 // Meyer Sound w wizualizacjach — te same wymiary i reguły co w CRM (`src/lib/CRM/visualizations/visualizationMeyer.ts`)
 // i w wizualizatorze (`cad-service/mavinci_cad/meyer.py`): bryły LINA, 900-LFC i ramy MG-MINA/LINA/750-LFC z rysunków
 // wymiarowych producenta oraz olinowanie QuickFly (GuideALinks) — grono podwieszone pod ramą i stos na ramie (groundstack)
-// z kątami jak na łącznikach. Źródła i pomiary — w nagłówku pliku CRM.
+// z kątami jak na łącznikach; 900-LFC — stos na wózku MCF-900 i grono pod ramą MG-LEOPARD/900. Źródła i pomiary — w nagłówku
+// pliku CRM. Wygląd brył: modele z plików CAD Meyer Sound (GLB w zasobach aplikacji, katalog `Meyer`, kopiowane przy budowaniu
+// z `public/models/meyer/`); bez pliku — bryły z rysunków.
 //
 // Układ skrzyni: środek bryły w (0, 0, 0), x — w przód, y — w lewo, z — w górę [m]. Układ elementu: x — w przód (kierunek
 // elementu), z — w górę od `item.z`. Kąty skrzyń: dodatnie — przód w dół; w opisach jak u Meyer Sound (downtilt z minusem).
@@ -50,13 +52,17 @@ struct MeyerRigParams {
     var groundFrame: Bool
     /// Kąty między kolejnymi skrzyniami od góry [°] (n − 1).
     var splays: [Double]
+    /// 900-LFC na podłożu: stos na wózku MCF-900.
+    var caster: Bool
 }
 
-/// Rama: początek jej układu (oś łącznika przy końcu ramy), odwrócenie (koniec z łącznikami do tyłu skrzyń) i kąt [°].
+/// Rama: początek jej układu (MG-MINA/LINA — oś łącznika przy końcu ramy; MG-LEOPARD/900 — środek górnej 900-LFC), odwrócenie
+/// (koniec z łącznikami do tyłu skrzyń), kąt [°] i model (`SceneMeyer.gridLabel` albo `SceneMeyer.lfcGridLabel`).
 struct MeyerGrid {
     let x: Double, z: Double
     let reversed: Bool
     let a: Double
+    let model: String
 }
 
 struct MeyerRig {
@@ -69,6 +75,8 @@ struct MeyerRig {
     /// Skrzynie od góry.
     let cabinets: [MeyerPose]
     let grid: MeyerGrid?
+    /// Wózek MCF-900 pod dolną 900-LFC (w układzie tej skrzyni).
+    let caster: MeyerPose?
     /// Łączniki (po obu stronach skrzyń) w płaszczyźnie x–z elementu.
     let links: [MeyerLink]
     /// Zakres w układzie elementu [m]: x (wzdłuż kierunku), pół szerokości, z (od `item.z`).
@@ -105,16 +113,30 @@ enum SceneMeyer {
     private static let hd = 0.1945, hh = 0.1065, hw = 0.2355, taper = 0.1715, slope = 0.032 / 0.366, pitch = 0.22
     // Sworznie GuideALinks: przednie 27 mm za frontem, 17,5 mm od góry i dołu; tylne 52,5 mm przed tyłem, 16,5 mm od krawędzi.
     private static let frontX = 0.1675, frontZ = 0.089, rearX = -0.142, rearZ = 0.0626
-    private static let linkY = 0.2395, gap = 0.007
+    // Łączniki w kanale olinowania między korpusem a płytą boczną (plik CAD Meyer: 227–233 mm od osi skrzyni).
+    private static let linkY = 0.23, gap = 0.007
     // Rama: łącznik przy końcu ramy — oś 57 mm od końca i 14,4 mm nad spodem, sworznie łącznika co 39,4 mm; łącznik środkowy
     // 309,5 mm dalej. Groundstack: przedni otwór 50,7 mm od końca ramy, tylny 311,7 mm za nim.
     private static let gEnd = 0.057, gBack = 0.553, gUp = 0.0144, gTop = 0.0616, gHalf = 0.262, gInner = 0.2395
     private static let gEndLink = 0.0394, gMiddle = 0.3095, gStackFront = 0.0507, gStackSpan = 0.3117
 
-    /// Zakres ramy w jej układzie [m].
-    static let gridBox = (x0: -gBack, x1: gEnd, z0: -gUp, z1: gTop, half: gHalf)
+    typealias Box = (x0: Double, x1: Double, z0: Double, z1: Double, half: Double)
+    /// Zakres ramy MG-MINA/LINA w jej układzie [m].
+    static let minaGridBox: Box = (x0: -gBack, x1: gEnd, z0: -gUp, z1: gTop, half: gHalf)
     /// Łączniki: szerokość pręta w płaszczyźnie x–z, grubość i odległość od osi skrzyń [m].
-    static let link = (width: 0.025, thickness: 0.008, offset: linkY, color: "#4a4e55")
+    static let link = (width: 0.025, thickness: 0.006, offset: linkY, color: "#4a4e55")
+
+    // 900-LFC z pliku CAD Meyer Sound (900-LFC_3D): rama MG-LEOPARD/900 nad górną skrzynią i wózek MCF-900 pod dolną — obrys
+    // w układzie tej skrzyni [m]; wózek podnosi spód dolnej skrzyni o `casterLift` nad podłoże; MCF-900 — najwyżej dwie skrzynie.
+    static let lfcGridLabel = "MG-LEOPARD/900"
+    static let casterLabel = "MCF-900"
+    static let lfcGridBox: Box = (x0: -0.4555, x1: 0.3965, z0: 0.3144, z1: 0.3906, half: 0.3381)
+    static let casterBox: Box = (x0: -0.3537, x1: 0.3535, z0: -0.4685, z1: -0.2763, half: 0.3781)
+    static let casterLift = 0.158
+    static let casterMax = 2
+
+    /// Zakres ramy modelu w jej układzie [m].
+    static func gridBox(for model: String) -> Box { model == lfcGridLabel ? lfcGridBox : minaGridBox }
 
     private static let colors = (body: "#2a2c30", grille: "#141517", rig: "#4a4e55", grid: "#33363c", pin: "#a9aeb5",
                                  amp: "#3b3e44", handle: "#8c929a", hole: "#0e0f11")
@@ -131,6 +153,11 @@ enum SceneMeyer {
     /// Rama do gron z katalogu to MG-MINA/LINA (w MAPP 3D „MG-MINA forward”).
     static func hasGrid(_ entry: SceneCatalogEntry?) -> Bool {
         (entry?.mapp?["array_frame"] ?? "").trimmingCharacters(in: .whitespaces).uppercased().hasPrefix("MG-MINA")
+    }
+
+    /// Rama MG-LEOPARD/900 w katalogu 900-LFC („Rama do gron w MAPP 3D” zaczyna się od MG-LEOPARD).
+    static func hasLfcGrid(_ entry: SceneCatalogEntry?) -> Bool {
+        (entry?.mapp?["array_frame"] ?? "").trimmingCharacters(in: .whitespaces).uppercased().hasPrefix("MG-LEOPARD")
     }
 
     // MARK: Siatki brył
@@ -318,11 +345,111 @@ enum SceneMeyer {
         return parts.done()
     }
 
+    /// Rama MG-LEOPARD/900 i wózek MCF-900 bez modelu z pliku CAD: prostopadłościany z ich obrysu.
+    private static func outlineMeshes(_ kind: String) -> [MeyerMesh] {
+        let parts = Parts("meyer:\(kind)")
+        let b = kind == "grid-900" ? lfcGridBox : casterBox
+        parts.of(colors.grid).box(b.x0, b.x1, -b.half, b.half, b.z0, b.z1)
+        return parts.done()
+    }
+
+    // MARK: Modele z plików CAD
+
+    /// Pliki GLB w zasobach aplikacji (`Contents/Resources/Meyer`, z `public/models/meyer/` przy budowaniu).
+    static let cadFiles = ["LINA": "LINA", "900-LFC": "900-LFC", "grid": "MG-MINA-LINA", "grid-900": "MG-LEOPARD-900",
+                           "caster-900": "MCF-900"]
+
+    private struct Gltf: Decodable {
+        struct Accessor: Decodable {
+            let bufferView: Int
+            let byteOffset: Int?
+            let componentType: Int
+            let count: Int
+            let type: String
+        }
+        struct BufferView: Decodable {
+            let byteOffset: Int?
+            let byteLength: Int
+        }
+        struct Material: Decodable {
+            struct Pbr: Decodable { let baseColorFactor: [Double]? }
+            let pbrMetallicRoughness: Pbr?
+        }
+        struct Primitive: Decodable {
+            let attributes: [String: Int]
+            let material: Int?
+            let mode: Int?
+        }
+        struct Primitives: Decodable { let primitives: [Primitive] }
+        let accessors: [Accessor]
+        let bufferViews: [BufferView]
+        let materials: [Material]?
+        let meshes: [Primitives]
+    }
+
+    /// GLB modelu Meyer (trójkąty bez indeksów, POSITION i NORMAL — float32, materiał na kolor) → siatki w układzie skrzyni
+    /// albo ramy; `nil` — plik nie w tym formacie. glTF: x — w lewo, y — w górę, z — w przód.
+    static func parseGlb(_ data: Data, kind: String) -> [MeyerMesh]? {
+        let bytes = [UInt8](data)
+        func u32(_ at: Int) -> Int? {
+            guard at >= 0, at + 4 <= bytes.count else { return nil }
+            return Int(bytes[at]) | Int(bytes[at + 1]) << 8 | Int(bytes[at + 2]) << 16 | Int(bytes[at + 3]) << 24
+        }
+        guard u32(0) == 0x4654_6C67, u32(4) == 2, let jsonLength = u32(12), u32(16) == 0x4E4F_534A,
+              20 + jsonLength + 8 <= bytes.count, u32(20 + jsonLength + 4) == 0x004E_4942,
+              let binLength = u32(20 + jsonLength),
+              let doc = try? JSONDecoder().decode(Gltf.self, from: Data(bytes[20..<(20 + jsonLength)])) else { return nil }
+        let binStart = 20 + jsonLength + 8
+        let binEnd = min(bytes.count, binStart + binLength)
+        func vec3(_ index: Int?) -> [SIMD3<Double>]? {
+            guard let index, doc.accessors.indices.contains(index) else { return nil }
+            let a = doc.accessors[index]
+            guard a.componentType == 5126, a.type == "VEC3", doc.bufferViews.indices.contains(a.bufferView) else { return nil }
+            let start = binStart + (doc.bufferViews[a.bufferView].byteOffset ?? 0) + (a.byteOffset ?? 0)
+            guard start >= binStart, start + a.count * 12 <= binEnd else { return nil }
+            return bytes.withUnsafeBytes { raw in
+                (0..<a.count).map { k -> SIMD3<Double> in
+                    let p = start + k * 12
+                    let x = Double(Float(bitPattern: raw.loadUnaligned(fromByteOffset: p, as: UInt32.self).littleEndian))
+                    let y = Double(Float(bitPattern: raw.loadUnaligned(fromByteOffset: p + 4, as: UInt32.self).littleEndian))
+                    let z = Double(Float(bitPattern: raw.loadUnaligned(fromByteOffset: p + 8, as: UInt32.self).littleEndian))
+                    // glTF → układ skrzyni: x — w przód, y — w lewo, z — w górę.
+                    return SIMD3(z, x, y)
+                }
+            }
+        }
+        var out: [MeyerMesh] = []
+        for primitive in doc.meshes.first?.primitives ?? [] where (primitive.mode ?? 4) == 4 {
+            guard let positions = vec3(primitive.attributes["POSITION"]), let normals = vec3(primitive.attributes["NORMAL"]),
+                  positions.count == normals.count, !positions.isEmpty else { return nil }
+            var material: Gltf.Material?
+            if let index = primitive.material, let list = doc.materials, list.indices.contains(index) { material = list[index] }
+            let rgb = material?.pbrMetallicRoughness?.baseColorFactor ?? [0.16, 0.17, 0.19, 1]
+            let hex = "#" + rgb.prefix(3).map { component -> String in
+                let v = Int((min(1, max(0, component)) * 255).rounded())
+                return (v < 16 ? "0" : "") + String(v, radix: 16)
+            }.joined()
+            out.append(MeyerMesh(key: "meyer:\(kind):\(out.count)", color: NSColor(hex: hex) ?? .black, positions: positions,
+                                 normals: normals))
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    /// Model z pliku CAD z zasobów aplikacji; `nil` — brak pliku (kompilacja bez zasobów) albo zły plik.
+    private static func cadMeshes(_ kind: String) -> [MeyerMesh]? {
+        guard let name = cadFiles[kind],
+              let url = Bundle.main.url(forResource: name, withExtension: "glb", subdirectory: "Meyer"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return parseGlb(data, kind: kind)
+    }
+
     private static var meshCache: [String: [MeyerMesh]] = [:]
-    /// Siatki skrzyni modelu (w układzie skrzyni) albo ramy (`grid`, w układzie ramy).
+    /// Siatki skrzyni modelu (w układzie skrzyni), ramy MG-MINA/LINA (`grid`, w układzie ramy), ramy MG-LEOPARD/900 (`grid-900`)
+    /// i wózka MCF-900 (`caster-900`, w układzie skrzyni 900-LFC, do której są przypięte) — model z pliku CAD, gdy jest.
     static func meshes(_ kind: String) -> [MeyerMesh] {
         if let found = meshCache[kind] { return found }
-        let made = kind == MeyerModel.lina.rawValue ? linaMeshes() : kind == MeyerModel.lfc.rawValue ? lfcMeshes() : gridMeshes()
+        let made = cadMeshes(kind) ?? (kind == MeyerModel.lina.rawValue ? linaMeshes() : kind == MeyerModel.lfc.rawValue ? lfcMeshes()
+            : kind == "grid" ? gridMeshes() : outlineMeshes(kind))
         meshCache[kind] = made
         return made
     }
@@ -372,7 +499,8 @@ enum SceneMeyer {
         let splays = (0..<max(0, count - 1)).map { k in snap(k < raw.count ? raw[k] : 0, Self.splays) }
         return MeyerRigParams(grid: grid, top: snap(item.params["top"]?.number ?? gridTop(grid)[0], gridTop(grid)),
                               base: snap(item.params["base"]?.number ?? baseLevel, Self.splays),
-                              groundFrame: item.params["ground_frame"]?.bool ?? true, splays: splays)
+                              groundFrame: item.params["ground_frame"]?.bool ?? true, splays: splays,
+                              caster: item.params["caster"]?.bool ?? false)
     }
 
     /// Punkt skrzyni (px, pz) w układzie elementu dla położenia skrzyni.
@@ -393,8 +521,9 @@ enum SceneMeyer {
     }
 
     /// Olinowanie elementu `speaker` z modelem Meyer Sound (`nil` — inny głośnik), jak `meyerRig` w CRM: grono LINA na ramie
-    /// MG-MINA/LINA (podwieszone albo stos na podłodze, od dwóch skrzyń), inaczej skrzynie jedna na drugiej. Pochylenie elementu
-    /// obraca całość wokół punktu elementu.
+    /// MG-MINA/LINA (podwieszone albo stos na podłodze, od dwóch skrzyń), inaczej skrzynie jedna na drugiej; 900-LFC na podłożu
+    /// może stać na wózku MCF-900, podwieszone — wisi pod ramą MG-LEOPARD/900 z katalogu. Pochylenie elementu obraca całość wokół
+    /// punktu elementu.
     static func rig(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> MeyerRig? {
         guard item.kind == .speaker, let model = Self.model(entry), let cabinet = cabinets[model] else { return nil }
         let count = max(1, Int(item.number("count", 1).rounded()))
@@ -407,6 +536,7 @@ enum SceneMeyer {
         var links: [MeyerLink] = []
         var warnings: [String] = []
         var grid: MeyerGrid?
+        var onCaster = false
         func front(_ pose: MeyerPose, _ top: Bool) -> SIMD2<Double> { point(pose, frontX, top ? frontZ : -frontZ) }
         func rear(_ pose: MeyerPose, _ top: Bool) -> SIMD2<Double> { point(pose, rearX, top ? rearZ : -rearZ) }
 
@@ -417,13 +547,13 @@ enum SceneMeyer {
                 let pin = SIMD2(frontX, -hh + frontZ)
                 first = through(pin, frontX, frontZ, params.top)
                 let g = pin + SIMD2(0, gEndLink)
-                grid = MeyerGrid(x: g.x, z: g.y, reversed: false, a: 0)
+                grid = MeyerGrid(x: g.x, z: g.y, reversed: false, a: 0, model: gridLabel)
                 links += [MeyerLink(from: g, to: pin), MeyerLink(from: g - SIMD2(gMiddle, 0), to: rear(first, true))]
             } else {
                 let pin = SIMD2(rearX, -hh + rearZ)
                 first = through(pin, rearX, rearZ, params.top)
                 let g = pin + SIMD2(0, gEndLink)
-                grid = MeyerGrid(x: g.x, z: g.y, reversed: true, a: 0)
+                grid = MeyerGrid(x: g.x, z: g.y, reversed: true, a: 0, model: gridLabel)
                 links += [MeyerLink(from: g, to: pin), MeyerLink(from: g + SIMD2(gMiddle, 0), to: front(first, true))]
             }
             poses.append(first)
@@ -443,7 +573,7 @@ enum SceneMeyer {
                 let hole = SIMD2(frontX, gridHeight + gap + hh + frontZ - pitch)
                 let bottom = through(hole, frontX, frontZ - pitch, baseLevel - params.base)
                 fromBottom.append(bottom)
-                grid = MeyerGrid(x: hole.x + gStackFront - gEnd, z: gUp, reversed: false, a: 0)
+                grid = MeyerGrid(x: hole.x + gStackFront - gEnd, z: gUp, reversed: false, a: 0, model: gridLabel)
                 links += [MeyerLink(from: front(bottom, false), to: hole), MeyerLink(from: rear(bottom, false), to: hole - SIMD2(gStackSpan, 0))]
                 if count > groundMax {
                     warnings.append("Na ramie MG-MINA/LINA stoi najwyżej \(groundMax) LINA (więcej — tylko ze środkiem ciężkości nad środkiem ramy, sprawdź w MAPP 3D).")
@@ -463,7 +593,18 @@ enum SceneMeyer {
             poses = fromBottom.reversed()
         } else {
             let h = cabinet.height
-            poses = (0..<count).map { k in MeyerPose(x: 0, z: flown ? -(Double(k) + 0.5) * h : (Double(count - k) - 0.5) * h, a: 0) }
+            // 900-LFC: stos na wózku MCF-900 (spód dolnej skrzyni nad podłożem) albo grono pod ramą MG-LEOPARD/900 nad górną skrzynią.
+            onCaster = model == .lfc && stack == "ground" && params.caster
+            let lift = onCaster ? casterLift : 0
+            poses = (0..<count).map { k in
+                MeyerPose(x: 0, z: flown ? -(Double(k) + 0.5) * h : lift + (Double(count - k) - 0.5) * h, a: 0)
+            }
+            if model == .lfc && flown && hasLfcGrid(entry), let top = poses.first {
+                grid = MeyerGrid(x: 0, z: top.z, reversed: false, a: 0, model: lfcGridLabel)
+            }
+            if onCaster && count > casterMax {
+                warnings.append("Wózek MCF-900 przewozi najwyżej \(casterMax) skrzynie 900-LFC (Meyer Sound).")
+            }
         }
 
         // Pochylenie elementu: obrót całości wokół punktu elementu.
@@ -476,8 +617,9 @@ enum SceneMeyer {
         let turnedLinks = links.map { MeyerLink(from: turn($0.from), to: turn($0.to)) }
         if let g = grid {
             let p = turn(SIMD2(g.x, g.z))
-            grid = MeyerGrid(x: p.x, z: p.y, reversed: g.reversed, a: t)
+            grid = MeyerGrid(x: p.x, z: p.y, reversed: g.reversed, a: t, model: g.model)
         }
+        let caster = onCaster ? tilted.last : nil
 
         // Zakres: narożniki skrzyń i ramy po obrocie.
         var xs: [Double] = [], zs: [Double] = []
@@ -490,17 +632,26 @@ enum SceneMeyer {
             }
         }
         if let g = grid {
-            for px in [gEnd, -gBack] {
-                for pz in [-gUp, gTop] {
+            let box = gridBox(for: g.model)
+            for px in [box.x1, box.x0] {
+                for pz in [box.z0, box.z1] {
                     let p = gridPoint(g, px, pz)
                     xs.append(p.x); zs.append(p.y)
                 }
             }
         }
+        if let caster {
+            for px in [casterBox.x0, casterBox.x1] {
+                for pz in [casterBox.z0, casterBox.z1] {
+                    let p = point(caster, px, pz)
+                    xs.append(p.x); zs.append(p.y)
+                }
+            }
+        }
+        let half = max(cabinet.overall / 2, grid.map { gridBox(for: $0.model).half } ?? 0, caster == nil ? 0 : casterBox.half)
         return MeyerRig(model: model, cabinet: cabinet, array: array, flown: flown, params: params, cabinets: tilted, grid: grid,
-                        links: turnedLinks, x0: xs.min() ?? 0, x1: xs.max() ?? 0,
-                        half: max(cabinet.overall / 2, grid == nil ? 0 : gHalf), z0: zs.min() ?? 0, z1: zs.max() ?? 0,
-                        warnings: warnings)
+                        caster: caster, links: turnedLinks, x0: xs.min() ?? 0, x1: xs.max() ?? 0, half: half,
+                        z0: zs.min() ?? 0, z1: zs.max() ?? 0, warnings: warnings)
     }
 
     // MARK: Opis

@@ -1783,9 +1783,10 @@ extension SceneGeometry {
         return out
     }
 
-    /// Bryły głośnika Meyer Sound (`VisualizationMeyer.swift`, jak `meyerSolids` w CRM): siatki skrzyń z rysunków producenta
-    /// i ramy MG-MINA/LINA, łączniki GuideALinks jako pręty po obu stronach skrzyń. Pierwsza część każdej skrzyni to skrzynia
-    /// (pokrycie, zaznaczanie), dalsze części, rama i łączniki — `detail`.
+    /// Bryły głośnika Meyer Sound (`VisualizationMeyer.swift`, jak `meyerSolids` w CRM): siatki skrzyń, ram MG-MINA/LINA
+    /// i MG-LEOPARD/900 oraz wózka MCF-900 (modele z plików CAD producenta, bez pliku — bryły z rysunków), łączniki GuideALinks
+    /// jako pręty po obu stronach skrzyń. Pierwsza część każdej skrzyni to skrzynia (pokrycie, zaznaczanie), dalsze części, rama,
+    /// wózek i łączniki — `detail`.
     static func meyerSolids(_ item: SceneItem, _ rig: MeyerRig) -> [SceneSolid] {
         let t = item.rotation * .pi / 180
         let c = cos(t), s = sin(t)
@@ -1803,14 +1804,25 @@ extension SceneGeometry {
             }
         }
         if let g = rig.grid {
-            let box = SceneMeyer.gridBox
+            let box = SceneMeyer.gridBox(for: g.model)
             let mid = SceneMeyer.gridPoint(g, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2)
             let center = at(mid.x, 0, mid.y)
             let origin = at(g.x, 0, g.z)
-            for mesh in SceneMeyer.meshes("grid") {
+            for mesh in SceneMeyer.meshes(g.model == SceneMeyer.lfcGridLabel ? "grid-900" : "grid") {
                 out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: box.x1 - box.x0, lateral: box.half * 2,
                                       height: box.z1 - box.z0, yaw: item.rotation + (g.reversed ? 180 : 0), pitch: g.reversed ? -g.a : g.a,
                                       color: mesh.color, opacity: 1, meshKey: mesh.key, origin: origin, detail: true))
+            }
+        }
+        if let pose = rig.caster {
+            let box = SceneMeyer.casterBox
+            let mid = SceneMeyer.point(pose, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2)
+            let center = at(mid.x, 0, mid.y)
+            let origin = at(pose.x, 0, pose.z)
+            for mesh in SceneMeyer.meshes("caster-900") {
+                out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: box.x1 - box.x0, lateral: box.half * 2,
+                                      height: box.z1 - box.z0, yaw: item.rotation, pitch: pose.a, color: mesh.color, opacity: 1,
+                                      meshKey: mesh.key, origin: origin, detail: true))
             }
         }
         let link = SceneMeyer.link

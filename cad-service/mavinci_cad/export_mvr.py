@@ -108,7 +108,9 @@ def gdtf_placeholder(manufacturer: str, name: str, modes: "dict[str, int] | int"
 
 def _geometry_bytes(mesh, fmt: str) -> bytes:
     if fmt == "3ds":
-        verts = np.asarray(mesh.vertices) * 1000.0
+        # 3DS zapisuje wierzchołki jako float32 — flagi krawędzi z tych samych liczb, które czyta Capture (przy prawie płaskich
+        # ścianach modeli z plików CAD zaokrąglenie potrafi przesunąć kąt przez próg).
+        verts = (np.asarray(mesh.vertices) * 1000.0).astype("<f4")
         faces = np.asarray(mesh.faces)
         # Widoki siatki w Capture: kontury bez przekątnych płaskich ścian.
         return write_3ds([(verts, faces)], face_flags=[edge_flags(verts, faces)])

@@ -112,6 +112,12 @@ mkdir -p "$APP/Contents/Resources/PrintFonts"
 for font in Inter-Regular Inter-Medium Inter-SemiBold Inter-Bold; do
   if [ -f "../../public/fonts/invoice/$font.ttf" ]; then cp "../../public/fonts/invoice/$font.ttf" "$APP/Contents/Resources/PrintFonts/$font.ttf"; fi
 done
+# Modele Meyer Sound z plików CAD producenta (wizualizacje) — te same GLB co w CRM (`public/models/meyer`); bez nich edytor
+# rysuje bryły z rysunków wymiarowych (`VisualizationMeyer.swift`).
+mkdir -p "$APP/Contents/Resources/Meyer"
+for model in LINA MG-MINA-LINA 900-LFC MG-LEOPARD-900 MCF-900; do
+  if [ -f "../../public/models/meyer/$model.glb" ]; then cp "../../public/models/meyer/$model.glb" "$APP/Contents/Resources/Meyer/$model.glb"; fi
+done
 # Ikona z brandbooka (jedyne źródło prawdy): marka zapisana przez aplikację po zalogowaniu, a do pierwszego logowania —
 # Resources/Brand/brand.json. Bez sieci i bez sygnetu zostaje ikona z poprzedniego budowania (build/icon/AppIcon.icns).
 BRAND_JSON="$HOME/Library/Application Support/Mavinci/Desktop/v1/brand/brand.json"

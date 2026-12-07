@@ -493,7 +493,8 @@ def test_meyer_lina_rig():
     x, z = meyer.point(top, 0.1945, 0.1065 + 0.04)
     expected = scene.items[0].matrix() @ np.array([x, 0.0, z, 1.0])
     assert (row["x"], row["z"]) == pytest.approx((expected[0], expected[2]), abs=1e-4)
-    # Bryły: skrzynie z rysunków (kolory ścian), rama i łączniki jako osobne części; 900-LFC 632 × 698 × 621 mm.
+    # Bryły: skrzynie z plików CAD Meyer (kolory ścian), rama i łączniki jako osobne części; 900-LFC: front maskownicy 316 mm
+    # przed środkiem, spód 310,5 mm pod nim, 698 mm z uchwytami, za tyłem osłona złączy, nad górą łączniki.
     scene.add(Item("speaker", "Sub", x=3.0, catalog="lfc", params={"count": 2, "stack": "ground"}))
     parts, geo = expand_scene(scene)
     names = [p.name for p in parts]
@@ -501,9 +502,63 @@ def test_meyer_lina_rig():
     assert names.count("Meyer Sound 900 LFC") == 2
     sub = next(p for p in parts if p.name == "Meyer Sound 900 LFC")
     mesh = geo.mesh(sub.geom_key)
-    assert mesh.visual.kind == "face" and mesh.extents == pytest.approx((0.632, 0.698, 0.621))
-    assert geo.mesh(parts[0].geom_key).extents == pytest.approx((0.389, 0.515, 0.213))
+    assert mesh.visual.kind == "face" and mesh.extents[1] == pytest.approx(0.698, abs=0.003)
+    assert (mesh.bounds[1][0], mesh.bounds[0][2]) == pytest.approx((0.316, -0.3105), abs=0.002)
+    assert geo.mesh(parts[0].geom_key).extents == pytest.approx((0.389, 0.515, 0.213), abs=0.003)
     assert next(p for p in parts if p.name == meyer.LINKS_LABEL).outline == "none"
+
+
+def test_meyer_cad_models():
+    """Modele z plików CAD Meyer Sound (data/meyer — te same pliki co public/models/meyer w CRM): układ skrzyni i ramy jak
+    w olinowaniu (sworznie LINA, oś łącznika ramy), kolory ścian; bez pliku — bryła z rysunków."""
+    root = Path(__file__).resolve().parents[2] / "public" / "models" / "meyer"
+    for kind, name in meyer.CAD_FILES.items():
+        path = meyer.CAD_DIR / name
+        assert path.is_file(), name
+        if root.is_dir():
+            assert (root / name).read_bytes() == path.read_bytes(), f"{name}: inna kopia w public/models/meyer"
+        mesh = meyer.cad_mesh(kind)
+        assert mesh.visual.kind == "face" and len(mesh.faces) <= 12000
+    lina = meyer.cad_mesh("LINA")
+    assert lina.bounds[1][0] == pytest.approx(0.1945, abs=0.002) and lina.extents[2] == pytest.approx(0.213, abs=0.003)
+    grid = meyer.cad_mesh("grid")
+    assert grid.bounds[0][2] == pytest.approx(-0.0144, abs=0.0015) and grid.bounds[1][0] == pytest.approx(0.057, abs=0.0015)
+    assert meyer.cad_mesh("grid-900").bounds[0][2] > 0.3105 and meyer.cad_mesh("caster-900").bounds[0][2] == pytest.approx(
+        -0.3105 - meyer.CASTER_LIFT, abs=1e-3)
+
+
+def test_meyer_lfc_caster_and_grid():
+    """900-LFC (meyer.py, jak edytor w CRM): stos na wózku MCF-900 wyżej o wózek (najwyżej dwie skrzynie), grono pod ramą
+    MG-LEOPARD/900 z katalogu — rama i wózek jako osobne części, wózek kołami na podłodze."""
+    lfc = CatalogEntry(key="lfc", name="Sub", brand="Meyer Sound", model="900 LFC", size_m={"w": 0.698, "d": 0.632, "h": 0.621},
+                       mapp={"model": "900-LFC", "groundstack": "900-LFC front facing"})
+    lfc_grid = CatalogEntry(key="lfcg", name="Sub", brand="Meyer Sound", model="900 LFC", size_m={"w": 0.698, "d": 0.632, "h": 0.621},
+                            mapp={"model": "900-LFC", "array_frame": "MG-LEOPARD"})
+    r = meyer.rig(Item("speaker", "Wózek", catalog="lfc", params={"count": 2, "stack": "ground", "caster": True}), lfc)
+    assert r.caster == r.cabinets[-1] and r.cabinets[-1].z - 0.3105 == pytest.approx(meyer.CASTER_LIFT) and not r.warnings
+    assert "MCF-900" in meyer.rig(Item("speaker", "Trzy", catalog="lfc", params={"count": 3, "stack": "ground", "caster": True}),
+                                  lfc).warnings[0]
+    assert meyer.rig(Item("speaker", "Bez", catalog="lfc", params={"count": 2, "stack": "ground"}), lfc).caster is None
+    assert meyer.rig(Item("speaker", "Wisi", catalog="lfc", params={"count": 2, "stack": "flown"}), lfc).grid is None
+    r = meyer.rig(Item("speaker", "Wisi", catalog="lfcg", params={"count": 2, "stack": "flown"}), lfc_grid)
+    assert r.grid == pytest.approx((0.0, -0.3105, False)) and r.grid_model == meyer.LFC_GRID
+    scene = Scene(name="t", catalog={"lfc": lfc, "lfcg": lfc_grid})
+    scene.add(Item("speaker", "Na wózku", x=1.0, catalog="lfc", params={"count": 2, "stack": "ground", "caster": True}))
+    scene.add(Item("speaker", "Grono", x=3.0, z=5.0, catalog="lfcg", params={"count": 2, "stack": "flown"}))
+    parts, geo = expand_scene(scene)
+    names = [p.name for p in parts]
+    assert names.count(meyer.CASTER_LABEL) == 1 and names.count(meyer.LFC_GRID_LABEL) == 1
+    caster = next(p for p in parts if p.name == meyer.CASTER_LABEL)
+    mesh = geo.mesh(caster.geom_key).copy()
+    mesh.apply_transform(caster.matrix)
+    assert mesh.bounds[0][2] == pytest.approx(0.0, abs=1e-3)
+    frame = next(p for p in parts if p.name == meyer.LFC_GRID_LABEL)
+    mesh = geo.mesh(frame.geom_key).copy()
+    mesh.apply_transform(frame.matrix)
+    assert 5.0 < mesh.bounds[0][2] < mesh.bounds[1][2] < 5.1
+    # MAPP 3D: stos na wózku o wózek wyżej.
+    row = next(r for r in speaker_rows(scene) if r["zestaw"] == "Na wózku")
+    assert row["typ_mapp"] == MAPP_GROUNDSTACK and row["z"] == pytest.approx(meyer.CASTER_LIFT) and "MCF-900" in row["elementy"]
 
 
 def test_mapp_project(outputs):

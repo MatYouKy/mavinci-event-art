@@ -947,10 +947,21 @@ struct VisualizationItemPanel: View {
 
     /// Olinowanie Meyer Sound (jak `MeyerRigPanel` w CRM): grono LINA na ramie MG-MINA/LINA — orientacja ramy i kąt górnej LINA
     /// (podwieszone), rama pod stosem i etykieta łącznika dolnej LINA (na podłodze), kąty tylnych GuideALinks; kąty skrzyń, masa
-    /// i limity producenta.
+    /// i limity producenta. 900-LFC: stos na wózku MCF-900, grono pod ramą MG-LEOPARD/900 (z katalogu).
     @ViewBuilder
     private func meyerRigTools(_ rig: MeyerRig) -> some View {
-        if !rig.array {
+        if rig.model == .lfc {
+            VStack(alignment: .leading, spacing: 6) {
+                if (item.params["stack"]?.string ?? "ground") == "ground" {
+                    Toggle("Na wózku MCF-900", isOn: Binding(get: { rig.params.caster }, set: { v in
+                        store.update(item.id) { $0.params["caster"] = .flag(v) }
+                    }))
+                    .disabled(!store.canEdit)
+                }
+                Text(meyerHint(rig)).font(.caption).foregroundStyle(.secondary)
+                ForEach(rig.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+            }
+        } else if !rig.array {
             Text(meyerHint(rig)).font(.caption).foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 6) {
@@ -1003,9 +1014,13 @@ struct VisualizationItemPanel: View {
         }
     }
 
-    /// Bryła Meyer Sound bez grona: skąd bryła i czego brakuje do grona z kątami.
+    /// Bryła Meyer Sound bez grona: skąd bryła i czego brakuje do grona z kątami (LINA) albo do ramy (900-LFC).
     private func meyerHint(_ rig: MeyerRig) -> String {
-        var text = "Bryła \(rig.model.rawValue) z rysunków wymiarowych Meyer Sound."
+        var text = "Model \(rig.model.rawValue) z plików CAD Meyer Sound."
+        if rig.model == .lfc && rig.flown {
+            text += rig.grid != nil ? " Grono pod ramą MG-LEOPARD/900."
+                : " Rama MG-LEOPARD/900 nad gronem — wpisz ramę MG-LEOPARD na karcie sprzętu (Wizualizacja → rama do gron)."
+        }
         if rig.model == .lina {
             if !SceneMeyer.hasGrid(entry?.catalog) {
                 text += " Grono z kątami między skrzyniami — wpisz ramę MG-MINA na karcie sprzętu (Wizualizacja → rama do gron)."

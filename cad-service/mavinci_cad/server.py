@@ -44,6 +44,29 @@ QUEUE_WAIT_S = 300
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 
 
+# Biblioteki liczące (OpenBLAS, OpenMP) i malloc rezerwują pamięć osobno na każdy wątek procesora — przy limicie pamięci
+# zadania (RLIMIT_AS liczy także samą rezerwację) na serwerze z wieloma rdzeniami potrafi to przerwać zadanie, choć
+# naprawdę zajęte jest ok. 0,6 GB. Zadanie liczy w jednym wątku.
+JOB_THREAD_ENV = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "MALLOC_ARENA_MAX": "2"}
+JOB_SIGNALS = {
+    9: "zatrzymane przez system — najczęściej brak pamięci serwera",
+    24: "przekroczony limit czasu procesora",
+    11: "błąd biblioteki (naruszenie pamięci)",
+    6: "przerwane przez bibliotekę",
+}
+
+
+def job_failure(code: int, stderr: list[str], what: str) -> str:
+    """Opis zadania przerwanego bez komunikatu „Błąd: …”: sygnał systemu albo ostatni wiersz błędu Pythona — żeby
+    w CRM było widać, co się stało, zamiast ogólnego „za mało pamięci albo uszkodzony plik”."""
+    if code < 0:
+        reason = JOB_SIGNALS.get(-code, f"sygnał {-code}")
+    else:
+        last = next((line.strip() for line in reversed(stderr) if line.strip()), "")
+        reason = "brak pamięci w zadaniu" if "MemoryError" in last.split(":")[0] else (last[:240] or f"kod wyjścia {code}")
+    return f"Nie udało się przetworzyć {what}: {reason}."
+
+
 def _limits() -> None:  # pragma: no cover - wykonywane w procesie potomnym
     import resource
 
@@ -134,7 +157,7 @@ def run_job(path: str, source: Path | bytes, filename: str, query: dict) -> dict
         name = {"model": "model", "rzut": "rzut", "pakiet": "wizualizacja"}[command]
         cmd = [sys.executable, "-m", "mavinci_cad", command, str(src), "--wyjscie", str(out), "--nazwa", name, *extra]
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "MPLBACKEND": "Agg", "MPLCONFIGDIR": tmp,
-               "HOME": tmp, "LANG": "C.UTF-8"}
+               "HOME": tmp, "LANG": "C.UTF-8", **JOB_THREAD_ENV}
         if os.environ.get("MAVINCI_DWG2DXF"):
             env["MAVINCI_DWG2DXF"] = os.environ["MAVINCI_DWG2DXF"]
         try:
@@ -145,7 +168,11 @@ def run_job(path: str, source: Path | bytes, filename: str, query: dict) -> dict
         if proc.returncode != 0:
             message = proc.stderr.decode("utf-8", "replace").strip().splitlines()
             text = next((line[len("Błąd: "):] for line in reversed(message) if line.startswith("Błąd: ")), None)
-            raise ValueError(text or f"Nie udało się przetworzyć {what} (za mało pamięci albo uszkodzony plik).")
+            if text is None:
+                # Przerwane zadanie: koniec błędu do logu usługi (pm2 logs mavinci-cad) i przyczyna do CRM.
+                sys.stderr.write(f"[zadanie {command}] kod {proc.returncode}\n" + "\n".join(message[-40:]) + "\n")
+                text = job_failure(proc.returncode, message, what)
+            raise ValueError(text)
         report = json.loads(proc.stdout.decode("utf-8"))
         report["zrodlo"] = Path(filename).name
         files = {key: base64.b64encode((out / file).read_bytes()).decode("ascii")

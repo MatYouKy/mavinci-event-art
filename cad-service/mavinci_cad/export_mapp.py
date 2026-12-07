@@ -42,8 +42,10 @@ import numpy as np
 from ezdxf import bbox as dxf_bbox
 
 from .arrays import array_reference, speaker_array
+from .meyer import CASTER_LIFT as MEYER_CASTER_LIFT
 from .meyer import describe as meyer_describe
 from .meyer import mapp_frame as meyer_mapp_frame
+from .meyer import rig as meyer_rig
 from .export_mapp_project import (PROCESSOR, assign_outputs, audience_zones, export_mapp_project, microphones,
                                   output_labels)
 from .geometry import Geometry, Part
@@ -193,14 +195,18 @@ def speaker_rows(scene: Scene) -> list[dict]:
             continue
         element = mapp.get("groundstack") if model else None
         element = element if count > 1 and stack == "ground" else None
+        # 900-LFC na wózku MCF-900 (meyer.py): stos wyżej o wózek.
+        rig = meyer_rig(item, entry) if entry else None
+        lift = MEYER_CASTER_LIFT if rig and rig.caster else 0.0
+        on_caster = ", na wózku MCF-900" if lift else ""
         if element:
-            rows.append(row(name, MAPP_GROUNDSTACK, REF_SYSTEM, f"podstawa {model}, wyżej {count - 1} × {element}",
-                            count, (depth / 2, 0.0, 0.0)))
+            rows.append(row(name, MAPP_GROUNDSTACK, REF_SYSTEM, f"podstawa {model}, wyżej {count - 1} × {element}{on_caster}",
+                            count, (depth / 2, 0.0, lift)))
             continue
         flown = stack == "flown"
         for k in range(count):
-            label = f"skrzynia {k + 1} z {count} ({'od góry' if flown else 'od dołu'})" if count > 1 else ""
-            middle = (k + 0.5) * height
+            label = f"skrzynia {k + 1} z {count} ({'od góry' if flown else 'od dołu'}){on_caster}" if count > 1 else on_caster[2:]
+            middle = (k + 0.5) * height + lift
             rows.append(row(f"{name} {k + 1}" if count > 1 else name, MAPP_INDIVIDUAL, REF_FRONT_FACE, label, 1,
                             (depth / 2, 0.0, -middle if flown else middle)))
     outputs, _ = assign_outputs(rows)

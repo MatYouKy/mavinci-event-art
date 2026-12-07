@@ -10,7 +10,7 @@ import {
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
-import { MEYER_GRID_BOX, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerRig, type MeyerRig } from './visualizationMeyer';
+import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerRig } from './visualizationMeyer';
 
 /** Siatka bryły (trójkąty: pozycje i normalne) — część kompozycji dekoracji albo bryły Meyer Sound. */
 export type SolidMesh = Pick<DecorPart, 'positions' | 'normals'>;
@@ -241,9 +241,9 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
 }
 
 /**
- * Bryły głośnika Meyer Sound (`visualizationMeyer.ts`): siatki skrzyń z rysunków producenta i ramy MG-MINA/LINA, łączniki
- * GuideALinks jako pręty po obu stronach skrzyń. Pierwsza część każdej skrzyni to skrzynia (pokrycie, zaznaczanie), dalsze części,
- * rama i łączniki — `detail`.
+ * Bryły głośnika Meyer Sound (`visualizationMeyer.ts`): siatki skrzyń, ram MG-MINA/LINA i MG-LEOPARD/900 oraz wózka MCF-900
+ * (modele z plików CAD producenta, do ich wczytania — bryły z rysunków), łączniki GuideALinks jako pręty po obu stronach skrzyń.
+ * Pierwsza część każdej skrzyni to skrzynia (pokrycie, zaznaczanie), dalsze części, rama, wózek i łączniki — `detail`.
  */
 function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[]) {
   const t = (item.rotation * Math.PI) / 180;
@@ -261,14 +261,26 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[]) {
   }
   if (rig.grid) {
     const g = rig.grid;
-    const box = MEYER_GRID_BOX;
+    const box = MEYER_GRID_BOXES[g.model];
     const [cx, cz] = meyerGridPoint(g, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2);
     const origin = at(g.x, 0, g.z);
-    for (const mesh of meyerMeshes('grid')) {
+    for (const mesh of meyerMeshes(g.model === 'MG-LEOPARD/900' ? 'grid-900' : 'grid')) {
       out.push({
         shape: 'box', center: at(cx, 0, cz), size: [box.x1 - box.x0, box.half * 2, box.z1 - box.z0],
         yaw: item.rotation + (g.reversed ? 180 : 0), pitch: g.reversed ? -g.a : g.a, color: mesh.color, opacity: 1,
         mesh: { key: mesh.key, part: mesh, origin }, detail: true,
+      });
+    }
+  }
+  if (rig.caster) {
+    const pose = rig.caster;
+    const box = MEYER_CASTER.box;
+    const [cx, cz] = meyerPoint(pose, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2);
+    const origin = at(pose.x, 0, pose.z);
+    for (const mesh of meyerMeshes('caster-900')) {
+      out.push({
+        shape: 'box', center: at(cx, 0, cz), size: [box.x1 - box.x0, box.half * 2, box.z1 - box.z0], yaw: item.rotation, pitch: pose.a,
+        color: mesh.color, opacity: 1, mesh: { key: mesh.key, part: mesh, origin }, detail: true,
       });
     }
   }

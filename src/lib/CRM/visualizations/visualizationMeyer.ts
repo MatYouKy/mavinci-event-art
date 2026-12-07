@@ -1,9 +1,11 @@
 /*
  * Meyer Sound w wizualizacjach (`docs/wizualizator.md` → „Meyer Sound — bryły i olinowanie”): bryły LINA, 900-LFC i ramy
  * MG-MINA/LINA/750-LFC z rysunków wymiarowych producenta oraz olinowanie QuickFly (GuideALinks) — grono podwieszone pod ramą
- * i stos na ramie (groundstack) z kątami jak na łącznikach. Wspólne dla edytora CRM (`visualizationSolids.ts`) i serwera
- * (`cadScene` w `visualizationScene.ts`); Mac — te same reguły w `Visualizations/VisualizationMeyer.swift`, wizualizator
- * (cad-service) — `mavinci_cad/meyer.py`. Bez importów w czasie działania — plik działa w przeglądarce i na serwerze.
+ * i stos na ramie (groundstack) z kątami jak na łącznikach; 900-LFC — stos na wózku MCF-900 i grono pod ramą MG-LEOPARD/900.
+ * Wspólne dla edytora CRM (`visualizationSolids.ts`) i serwera (`cadScene` w `visualizationScene.ts`); Mac — te same reguły
+ * w `Visualizations/VisualizationMeyer.swift`, wizualizator (cad-service) — `mavinci_cad/meyer.py`. Bez importów w czasie
+ * działania — plik działa w przeglądarce i na serwerze. Wygląd brył: modele z plików CAD Meyer Sound (GLB, „Meyer Sound —
+ * modele z plików CAD”) wczytywane w przeglądarce przez `visualizationMeyerCad.ts`; do tego czasu — bryły z rysunków.
  *
  * Źródła (docs.meyersound.com): LINA — karta katalogowa (515 × 213 × 389 mm, korpus 471 mm, profil boczny zwężony o 10°,
  * tył 149 mm, środek ciężkości 193 mm za frontem), instrukcja obsługi (przedni GuideALink — oś obrotu między skrzyniami,
@@ -23,6 +25,10 @@ import type { SceneCatalogEntry, SceneItem } from './visualizationScene';
 
 export type MeyerModel = 'LINA' | '900-LFC';
 export type MeyerGridOrientation = 'down' | 'up';
+/** Rama grona: MG-MINA/LINA (LINA) albo MG-LEOPARD/900 (900-LFC). */
+export type MeyerGridModel = 'MG-MINA/LINA' | 'MG-LEOPARD/900';
+/** Siatki brył: skrzynie, rama MG-MINA/LINA (`grid`), rama MG-LEOPARD/900 (`grid-900`) i wózek MCF-900 (`caster-900`). */
+export type MeyerMeshKind = MeyerModel | 'grid' | 'grid-900' | 'caster-900';
 type V3 = [number, number, number];
 type P2 = [number, number];
 
@@ -65,8 +71,8 @@ const L = {
   hd: 0.1945, hh: 0.1065, hw: 0.2355, taper: 0.1715, slope: 0.032 / 0.366, pitch: 0.22,
   /** Sworznie GuideALinks: przednie 27 mm za frontem, 17,5 mm od góry i dołu; tylne 52,5 mm przed tyłem, 16,5 mm od krawędzi. */
   frontX: 0.1675, frontZ: 0.089, rearX: -0.142, rearZ: 0.0626,
-  /** Łączniki w kanale ramy olinowania (między korpusem a płytą boczną). */
-  linkY: 0.2395,
+  /** Łączniki w kanale olinowania między korpusem a płytą boczną (plik CAD Meyer: 227–233 mm od osi skrzyni). */
+  linkY: 0.23,
   /** Szczelina między skrzyniami przy 0° (skok 0,22 m − 0,213 m) — też nad ramą w groundstacku. */
   gap: 0.007,
 };
@@ -75,6 +81,15 @@ const L = {
 const G = {
   end: 0.057, back: 0.553, up: 0.0144, top: 0.0616, half: 0.262, inner: 0.2395,
   endLink: 0.0394, middle: 0.3095, stackFront: 0.0507, stackSpan: 0.3117,
+};
+/** 900-LFC z pliku CAD Meyer Sound (900-LFC_3D): rama MG-LEOPARD/900 nad górną skrzynią i wózek MCF-900 pod dolną — obrys w układzie
+ * tej skrzyni [m] (położenie jak w złożeniu z pliku); wózek podnosi spód dolnej skrzyni o `casterLift` nad podłoże; MCF-900 przewozi
+ * najwyżej dwie skrzynie. */
+const LFC = {
+  grid: { x0: -0.4555, x1: 0.3965, z0: 0.3144, z1: 0.3906, half: 0.3381 },
+  caster: { x0: -0.3537, x1: 0.3535, z0: -0.4685, z1: -0.2763, half: 0.3781 },
+  casterLift: 0.158,
+  casterMax: 2,
 };
 
 const COLORS = {
@@ -94,6 +109,11 @@ export function meyerModel(entry: Pick<SceneCatalogEntry, 'mapp'> | null | undef
 /** Rama do gron z katalogu to MG-MINA/LINA (w MAPP 3D „MG-MINA forward”). */
 export function meyerHasGrid(entry: Pick<SceneCatalogEntry, 'mapp'> | null | undefined): boolean {
   return /^MG-MINA/i.test(String(entry?.mapp?.array_frame ?? '').trim());
+}
+
+/** Rama MG-LEOPARD/900 w katalogu 900-LFC („Rama do gron w MAPP 3D” zaczyna się od MG-LEOPARD). */
+export function meyerHasLfcGrid(entry: Pick<SceneCatalogEntry, 'mapp'> | null | undefined): boolean {
+  return /^MG-LEOPARD/i.test(String(entry?.mapp?.array_frame ?? '').trim());
 }
 
 // MARK: Siatki brył
@@ -297,15 +317,63 @@ function gridMeshes(): MeyerMesh[] {
   return parts.done();
 }
 
+/** Rama MG-LEOPARD/900 i wózek MCF-900 bez modelu z pliku CAD: prostopadłościany z ich obrysu. */
+function outlineMeshes(kind: 'grid-900' | 'caster-900'): MeyerMesh[] {
+  const parts = new Parts(`meyer:${kind}`);
+  const b = kind === 'grid-900' ? LFC.grid : LFC.caster;
+  parts.of(COLORS.grid).box(b.x0, b.x1, -b.half, b.half, b.z0, b.z1);
+  return parts.done();
+}
+
+// MARK: Modele z plików CAD
+
+/** Pliki GLB w `public/models/meyer/` (te same w aplikacji na Maca i w `cad-service/mavinci_cad/data/meyer/`). */
+export const MEYER_CAD_FILES: Record<MeyerMeshKind, string> = {
+  LINA: 'LINA.glb', '900-LFC': '900-LFC.glb', grid: 'MG-MINA-LINA.glb', 'grid-900': 'MG-LEOPARD-900.glb', 'caster-900': 'MCF-900.glb',
+};
+
+const cadMeshes = new Map<MeyerMeshKind, MeyerMesh[]>();
+let cadVersion = 0;
+const cadListeners = new Set<() => void>();
+
+/** Model z pliku CAD (wczytany przez `visualizationMeyerCad.ts`) zastępuje bryłę z rysunków; edytor rysuje scenę od nowa. */
+export function setMeyerCadMeshes(kind: MeyerMeshKind, meshes: MeyerMesh[]) {
+  if (!meshes.length) return;
+  cadMeshes.set(kind, meshes);
+  cadVersion += 1;
+  cadListeners.forEach((listener) => listener());
+}
+
+/** Numer zmiany modeli z plików CAD (do zależności rysowania sceny). */
+export const meyerCadVersion = () => cadVersion;
+
+export function subscribeMeyerCad(listener: () => void): () => void {
+  cadListeners.add(listener);
+  return () => {
+    cadListeners.delete(listener);
+  };
+}
+
 const meshCache = new Map<string, MeyerMesh[]>();
-/** Siatki skrzyni modelu (w układzie skrzyni) albo ramy (`grid`, w układzie ramy). */
-export function meyerMeshes(kind: MeyerModel | 'grid'): MeyerMesh[] {
+/** Siatki skrzyni modelu (w układzie skrzyni), ramy MG-MINA/LINA (`grid`, w układzie ramy), ramy MG-LEOPARD/900 i wózka MCF-900
+ * (w układzie skrzyni 900-LFC, do której są przypięte) — model z pliku CAD, gdy wczytany. */
+export function meyerMeshes(kind: MeyerMeshKind): MeyerMesh[] {
+  const cad = cadMeshes.get(kind);
+  if (cad) return cad;
   let found = meshCache.get(kind);
   if (!found) {
-    found = kind === 'LINA' ? linaMeshes() : kind === '900-LFC' ? lfcMeshes() : gridMeshes();
+    found = kind === 'LINA' ? linaMeshes() : kind === '900-LFC' ? lfcMeshes() : kind === 'grid' ? gridMeshes() : outlineMeshes(kind);
     meshCache.set(kind, found);
   }
   return found;
+}
+
+/** Siatki potrzebne olinowaniu (do wczytania modeli z plików CAD). */
+export function meyerMeshKinds(rig: MeyerRig): MeyerMeshKind[] {
+  const kinds: MeyerMeshKind[] = [rig.model];
+  if (rig.grid) kinds.push(rig.grid.model === 'MG-LEOPARD/900' ? 'grid-900' : 'grid');
+  if (rig.caster) kinds.push('caster-900');
+  return kinds;
 }
 
 // MARK: Olinowanie
@@ -330,6 +398,8 @@ export interface MeyerRigParams {
   groundFrame: boolean;
   /** Kąty między kolejnymi skrzyniami od góry [°] (n − 1). */
   splays: number[];
+  /** 900-LFC na podłożu: stos na wózku MCF-900. */
+  caster: boolean;
 }
 
 export interface MeyerRig {
@@ -341,8 +411,11 @@ export interface MeyerRig {
   params: MeyerRigParams;
   /** Skrzynie od góry. */
   cabinets: MeyerPose[];
-  /** Rama: początek jej układu (oś łącznika przy końcu ramy), odwrócona (koniec z łącznikami do tyłu), kąt [°]. */
-  grid: { x: number; z: number; reversed: boolean; a: number } | null;
+  /** Rama: początek jej układu (MG-MINA/LINA — oś łącznika przy końcu ramy; MG-LEOPARD/900 — środek górnej 900-LFC), odwrócona
+   * (koniec z łącznikami do tyłu), kąt [°] i model. */
+  grid: { x: number; z: number; reversed: boolean; a: number; model: MeyerGridModel } | null;
+  /** Wózek MCF-900 pod dolną 900-LFC (w układzie tej skrzyni). */
+  caster: MeyerPose | null;
   /** Łączniki (po obu stronach skrzyń) w płaszczyźnie x–z elementu. */
   links: MeyerLink[];
   /** Zakres w układzie elementu [m]: x (wzdłuż kierunku), y (pół szerokości), z (od `item.z`). */
@@ -381,6 +454,7 @@ export function meyerRigParams(item: Pick<SceneItem, 'params'>, count: number): 
     base: snap(numOf(p.base, LINA_BASE_LEVEL), LINA_SPLAYS),
     groundFrame: p.ground_frame !== false,
     splays,
+    caster: p.caster === true,
   };
 }
 
@@ -407,17 +481,26 @@ export function meyerGridPoint(grid: { x: number; z: number; reversed: boolean; 
   return meyerPoint({ x: grid.x, z: grid.z, a: grid.a }, grid.reversed ? -px : px, pz);
 }
 
-/** Zakres ramy w jej układzie [m]: x od końca bez łączników do końca z łącznikami, z od spodu do góry. */
-export const MEYER_GRID_BOX = { x0: -G.back, x1: G.end, z0: -G.up, z1: G.top, half: G.half };
+/** Zakres ramy w jej układzie [m]: MG-MINA/LINA — x od końca bez łączników do końca z łącznikami, z od spodu do góry;
+ * MG-LEOPARD/900 — w układzie górnej 900-LFC. */
+export const MEYER_GRID_BOXES: Record<MeyerGridModel, { x0: number; x1: number; z0: number; z1: number; half: number }> = {
+  'MG-MINA/LINA': { x0: -G.back, x1: G.end, z0: -G.up, z1: G.top, half: G.half },
+  'MG-LEOPARD/900': LFC.grid,
+};
+
+/** Wózek MCF-900: obrys w układzie dolnej 900-LFC, podniesienie stosu (spód skrzyni nad podłożem) i najwięcej skrzyń. */
+export const MEYER_CASTER = { label: 'MCF-900', box: LFC.caster, lift: LFC.casterLift, max: LFC.casterMax };
 
 /** Łączniki: szerokość pręta w płaszczyźnie x–z, grubość i odległość od osi skrzyń [m]. */
-export const MEYER_LINK = { width: 0.025, thickness: 0.008, offset: L.linkY, color: COLORS.rig };
+export const MEYER_LINK = { width: 0.025, thickness: 0.006, offset: L.linkY, color: COLORS.rig };
 
 /**
  * Olinowanie elementu `speaker` z modelem Meyer Sound (`null` — inny głośnik). Grono LINA (rama MG-MINA w katalogu, co najmniej
  * dwie skrzynie, podwieszone albo na podłodze): skrzynie na GuideALinks — każda kolejna obraca się wokół przedniego sworznia
  * o kąt z tylnego łącznika; podwieszone wiszą pod ramą (orientacja i kąt górnej LINA), stojące stoją na ramie (kąt dolnej LINA
- * z etykiety łącznika) albo wprost na podłożu. Inne ustawienia — skrzynie jedna na drugiej (stos) albo jedna pod drugą.
+ * z etykiety łącznika) albo wprost na podłożu. Inne ustawienia — skrzynie jedna na drugiej (stos) albo jedna pod drugą;
+ * 900-LFC na podłożu może stać na wózku MCF-900 (`caster`, najwyżej dwie), podwieszone — wisi pod ramą MG-LEOPARD/900, gdy jest
+ * w katalogu (położenie ramy i wózka względem skrzyni — z pliku CAD Meyer Sound).
  * Pochylenie elementu obraca całość wokół punktu elementu (jak w wizualizatorze i w MAPP 3D).
  */
 export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entry: Pick<SceneCatalogEntry, 'mapp'> | null | undefined): MeyerRig | null {
@@ -435,6 +518,7 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
   const links: MeyerLink[] = [];
   const warnings: string[] = [];
   let grid: MeyerRig['grid'] = null;
+  let onCaster = false;
   const front = (pose: MeyerPose, top: boolean) => meyerPoint(pose, L.frontX, top ? L.frontZ : -L.frontZ);
   const rear = (pose: MeyerPose, top: boolean) => meyerPoint(pose, L.rearX, top ? L.rearZ : -L.rearZ);
 
@@ -445,13 +529,13 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
       const pin: P2 = [L.frontX, -L.hh + L.frontZ];
       first = through(pin, L.frontX, L.frontZ, params.top);
       const g = add2(pin, 0, G.endLink);
-      grid = { x: g[0], z: g[1], reversed: false, a: 0 };
+      grid = { x: g[0], z: g[1], reversed: false, a: 0, model: 'MG-MINA/LINA' };
       links.push({ from: g, to: pin }, { from: add2(g, -G.middle, 0), to: rear(first, true) });
     } else {
       const pin: P2 = [L.rearX, -L.hh + L.rearZ];
       first = through(pin, L.rearX, L.rearZ, params.top);
       const g = add2(pin, 0, G.endLink);
-      grid = { x: g[0], z: g[1], reversed: true, a: 0 };
+      grid = { x: g[0], z: g[1], reversed: true, a: 0, model: 'MG-MINA/LINA' };
       links.push({ from: g, to: pin }, { from: add2(g, G.middle, 0), to: front(first, true) });
     }
     cabinets.push(first);
@@ -471,7 +555,7 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
       const hole: P2 = [L.frontX, MEYER_GRID.height + L.gap + L.hh + L.frontZ - L.pitch];
       fromBottom.push(through(hole, L.frontX, L.frontZ - L.pitch, LINA_BASE_LEVEL - params.base));
       const gridFront = hole[0] + G.stackFront;
-      grid = { x: gridFront - G.end, z: G.up, reversed: false, a: 0 };
+      grid = { x: gridFront - G.end, z: G.up, reversed: false, a: 0, model: 'MG-MINA/LINA' };
       links.push({ from: front(fromBottom[0], false), to: hole }, { from: rear(fromBottom[0], false), to: add2(hole, -G.stackSpan, 0) });
       if (count > LINA_GROUND_MAX) warnings.push(`Na ramie MG-MINA/LINA stoi najwyżej ${LINA_GROUND_MAX} LINA (więcej — tylko ze środkiem ciężkości nad środkiem ramy, sprawdź w MAPP 3D).`);
     } else {
@@ -489,7 +573,12 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
     cabinets.push(...fromBottom.reverse());
   } else {
     const h = cabinet.height;
-    for (let k = 0; k < count; k++) cabinets.push({ x: 0, z: flown ? -(k + 0.5) * h : (count - k - 0.5) * h, a: 0 });
+    // 900-LFC: stos na wózku MCF-900 (spód dolnej skrzyni nad podłożem) albo grono pod ramą MG-LEOPARD/900 nad górną skrzynią.
+    onCaster = model === '900-LFC' && stack === 'ground' && params.caster;
+    const lift = onCaster ? LFC.casterLift : 0;
+    for (let k = 0; k < count; k++) cabinets.push({ x: 0, z: flown ? -(k + 0.5) * h : lift + (count - k - 0.5) * h, a: 0 });
+    if (model === '900-LFC' && flown && meyerHasLfcGrid(entry)) grid = { x: 0, z: cabinets[0].z, reversed: false, a: 0, model: 'MG-LEOPARD/900' };
+    if (onCaster && count > LFC.casterMax) warnings.push(`Wózek MCF-900 przewozi najwyżej ${LFC.casterMax} skrzynie 900-LFC (Meyer Sound).`);
   }
 
   // Pochylenie elementu: obrót całości wokół punktu elementu.
@@ -505,8 +594,9 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
   const tiltedLinks = links.map((link) => ({ from: turn(link.from), to: turn(link.to) }));
   if (grid) {
     const [x, z] = turn([grid.x, grid.z]);
-    grid = { x, z, reversed: grid.reversed, a: t };
+    grid = { x, z, reversed: grid.reversed, a: t, model: grid.model };
   }
+  const caster = onCaster ? tilted[tilted.length - 1] : null;
 
   // Zakres: narożniki skrzyń i ramy po obrocie.
   const xs: number[] = [];
@@ -520,18 +610,23 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
     for (const px of [-cabinet.depth / 2, cabinet.depth / 2]) for (const pz of [-cabinet.height / 2, cabinet.height / 2]) corner(pose, px, pz);
   }
   if (grid) {
-    for (const px of [G.end, -G.back]) {
-      for (const pz of [-G.up, G.top]) {
+    const box = MEYER_GRID_BOXES[grid.model];
+    for (const px of [box.x1, box.x0]) {
+      for (const pz of [box.z0, box.z1]) {
         const [x, z] = meyerGridPoint(grid, px, pz);
         xs.push(x);
         zs.push(z);
       }
     }
   }
+  if (caster) {
+    for (const px of [LFC.caster.x0, LFC.caster.x1]) for (const pz of [LFC.caster.z0, LFC.caster.z1]) corner(caster, px, pz);
+  }
   return {
-    model, cabinet, array, flown, params, cabinets: tilted, grid, links: tiltedLinks, warnings,
+    model, cabinet, array, flown, params, cabinets: tilted, grid, caster, links: tiltedLinks, warnings,
     bounds: {
-      x0: Math.min(...xs), x1: Math.max(...xs), half: Math.max(cabinet.overall / 2, grid ? G.half : 0),
+      x0: Math.min(...xs), x1: Math.max(...xs),
+      half: Math.max(cabinet.overall / 2, grid ? MEYER_GRID_BOXES[grid.model].half : 0, caster ? LFC.caster.half : 0),
       z0: Math.min(...zs), z1: Math.max(...zs),
     },
   };

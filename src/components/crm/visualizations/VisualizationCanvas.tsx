@@ -16,6 +16,8 @@ import {
   TABLE_HEIGHT_M, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
 import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualizationGroups';
+import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
+import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
 import {
   ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing, roomSnapTargets, snapRoomPoint, snapRoomShapeMove,
   type RoomShapeKind, type RoomShapeOp, type Ring, type SceneRoomShape, type SnapTargets,
@@ -218,6 +220,8 @@ export default function VisualizationCanvas({
   const [mode, setMode] = useState<SceneViewMode>(readMode);
   const [walls, setWalls] = useState(true);
   const [layers, setLayers] = useState<Layers>(readLayers);
+  // Modele Meyer Sound z plików CAD: wczytane po pierwszym głośniku Meyer w scenie, potem scena rysowana od nowa.
+  const [meyerCad, setMeyerCad] = useState(meyerCadVersion);
   const [conflicts, setConflicts] = useState(0);
   const readout = useRef<HTMLDivElement>(null);
   const toggleLayer = (key: keyof Layers) => setLayers((current) => {
@@ -370,6 +374,15 @@ export default function VisualizationCanvas({
 
   const handles = useMemo(() => (editingRoom ? shapeHandles(plan ? null : room, shapes) : null), [editingRoom, plan, room, shapes]);
 
+  useEffect(() => subscribeMeyerCad(() => setMeyerCad(meyerCadVersion())), []);
+
+  useEffect(() => {
+    for (const item of items) {
+      const rig = meyerRig(item, entryOf(item));
+      if (rig) meyerMeshKinds(rig).forEach((kind) => void loadMeyerCad(kind));
+    }
+  }, [items, entryOf]);
+
   useEffect(() => {
     // W trybie „Sala” elementy aranżacji przygaszone (nie do zaznaczania).
     const solids = items.flatMap((item) => {
@@ -388,7 +401,7 @@ export default function VisualizationCanvas({
     }
     renderer.current?.setSolids(solids);
     requestDraw();
-  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, inRoom, placedPower]);
+  }, [items, selectedSet, entryOf, requestDraw, ceiling, handles, inRoom, placedPower, meyerCad]);
 
   useEffect(() => {
     if (renderer.current) renderer.current.showWalls = walls;

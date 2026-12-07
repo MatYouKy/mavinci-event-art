@@ -20,7 +20,7 @@ from trimesh.visual.material import PBRMaterial
 from mavinci_cad.models import convert_model, device_mesh
 from mavinci_cad.package import build_package
 from mavinci_cad.plans import process_plan
-from mavinci_cad.server import make_server
+from mavinci_cad.server import JOB_THREAD_ENV, job_failure, make_server
 from mavinci_cad.validate import validate_file
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "scena_testowa.json"
@@ -191,3 +191,16 @@ def test_plan_job_scale_parameter():
     for bad in ("0", "1:2", "abc", "1:99999"):
         with pytest.raises(ValueError, match="Parametr skala"):
             _job_args("rzut", {"skala": [bad]})
+
+
+def test_job_failure_reason():
+    """Zadanie przerwane bez „Błąd: …” podaje przyczynę (sygnał albo ostatni wiersz błędu), a liczy w jednym wątku."""
+    assert job_failure(-9, [], "wizualizacji") == \
+        "Nie udało się przetworzyć wizualizacji: zatrzymane przez system — najczęściej brak pamięci serwera."
+    assert "limit czasu procesora" in job_failure(-24, [], "modelu")
+    trace = ["Traceback (most recent call last):", '  File "x.py", line 1, in <module>', "TypeError: zły typ", ""]
+    assert job_failure(1, trace, "rzutu") == "Nie udało się przetworzyć rzutu: TypeError: zły typ."
+    assert job_failure(1, ["MemoryError"], "wizualizacji").endswith("brak pamięci w zadaniu.")
+    assert job_failure(1, ["numpy._core._exceptions._ArrayMemoryError: Unable to allocate 2.00 GiB"], "wizualizacji") \
+        .endswith("brak pamięci w zadaniu.")
+    assert JOB_THREAD_ENV["OPENBLAS_NUM_THREADS"] == "1" and JOB_THREAD_ENV["MALLOC_ARENA_MAX"] == "2"

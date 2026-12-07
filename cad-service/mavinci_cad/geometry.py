@@ -365,16 +365,22 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         uploaded = _model_key(geo, entry)
         rig = meyer.rig(item, entry)
         if rig:
-            # Meyer Sound (meyer.py): skrzynie z rysunków producenta (albo model z karty), rama MG-MINA/LINA i łączniki
-            # GuideALinks w położeniach z olinowania — jak w edytorze wizualizacji.
+            # Meyer Sound (meyer.py): skrzynie z plików CAD producenta (albo model z karty), rama MG-MINA/LINA albo MG-LEOPARD/900,
+            # wózek MCF-900 i łączniki GuideALinks w położeniach z olinowania — jak w edytorze wizualizacji.
             speaker_array(item, entry)  # te same błędy parametrów grona co w tabeli MAPP 3D
             model = rig.model
             key = uploaded or geo.register(_key("meyer", model), lambda: meyer.cabinet_mesh(model))
             lift = item_matrix(0, 0, -rig.cabinet.height / 2) if uploaded else np.eye(4)  # model z karty: dół w z = 0
             for pose in rig.cabinets:
                 part(entry.label(), meyer.pose_matrix(pose) @ lift, key, color=COLORS["speaker"])
-            if rig.grid:
+            if rig.grid and rig.grid_model == meyer.LFC_GRID:
+                part(meyer.LFC_GRID_LABEL, meyer.grid_matrix(rig.grid), geo.register("meyer:grid-900", meyer.lfc_grid_mesh),
+                     color=COLORS["speaker"], catalog=None)
+            elif rig.grid:
                 part(meyer.GRID_LABEL, meyer.grid_matrix(rig.grid), geo.register("meyer:grid", meyer.grid_mesh),
+                     color=COLORS["speaker"], catalog=None)
+            if rig.caster:
+                part(meyer.CASTER_LABEL, meyer.pose_matrix(rig.caster), geo.register("meyer:caster-900", meyer.caster_mesh),
                      color=COLORS["speaker"], catalog=None)
             if rig.links:
                 links = rig.links

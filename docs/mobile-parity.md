@@ -3130,3 +3130,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — to samo: `VisualizationMeyer.swift` (`SceneMeyer`), `VisualizationModels.swift` (`meyerSolids`, góra, obrys, `mapp` w katalogu), `VisualizationCanvasView.swift` (siatki Meyer Sound z pochyleniem), `VisualizationEditorView.swift` (olinowanie w inspektorze), `VisualizationLayout.swift`.
 - **Wizualizator** — `cad-service/mavinci_cad/meyer.py`, `arrays.py`, `geometry.py`, `export_mapp.py`, testy.
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.
+
+### Wizualizacje: modele Meyer Sound z plików CAD, wózek MCF-900 i rama MG-LEOPARD/900, „Przelicz” (u397)
+
+- **CRM** — `public/models/meyer/*.glb` (nowe: LINA, MG-MINA/LINA, 900-LFC, MG-LEOPARD/900, MCF-900 z plików CAD Meyer Sound), `visualizationMeyerCad.ts` (nowy: wczytanie GLB i podmiana brył), `visualizationMeyer.ts` (modele z plików CAD, wózek `caster` i rama MG-LEOPARD/900 dla 900-LFC, łączniki w kanale olinowania), `visualizationSolids.ts`, `visualizationScene.ts` (parametr `caster`), `VisualizationCanvas.tsx` (wczytanie modeli i ponowne rysowanie), `VisualizationEditor.tsx` (900-LFC: „Na wózku MCF-900”, podpowiedź ramy).
+- **Mac** — to samo: `VisualizationMeyer.swift` (GLB z zasobów `Meyer/`, wózek i rama 900-LFC), `VisualizationModels.swift` (`meyerSolids`), `VisualizationEditorView.swift` (przełącznik „Na wózku MCF-900”), `scripts/build-app.sh` (kopiuje GLB z `public/models/meyer` do pakietu).
+- **Wizualizator** — `meyer.py` (modele z `data/meyer/*.glb`, wózek, rama MG-LEOPARD/900), `geometry.py`, `export_mapp.py` (stos na wózku wyżej), `export_mvr.py` (flagi krawędzi 3DS z wierzchołków float32), `server.py` (zadanie w jednym wątku, przyczyna przerwanego zadania w komunikacie i w logu), testy.
+- **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu). Bez migracji.

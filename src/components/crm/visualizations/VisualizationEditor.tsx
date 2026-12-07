@@ -1866,7 +1866,7 @@ function ItemPanel({
 /**
  * Bryły i olinowanie Meyer Sound (`visualizationMeyer.ts`): grono LINA na ramie MG-MINA/LINA — orientacja ramy i kąt górnej LINA
  * (podwieszone), rama pod stosem i etykieta łącznika dolnej LINA (na podłodze), kąty tylnych GuideALinks między skrzyniami;
- * kąty skrzyń, masa i limity producenta.
+ * kąty skrzyń, masa i limity producenta. 900-LFC: stos na wózku MCF-900, grono pod ramą MG-LEOPARD/900 (z katalogu).
  */
 function MeyerRigPanel({ item, catalog, canEdit, onParams }: {
   item: SceneItem; catalog: SceneCatalogEntry | null; canEdit: boolean; onParams: (patch: Record<string, SceneParamValue>) => void;
@@ -1874,11 +1874,28 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams }: {
   const rig = meyerRig(item, catalog);
   if (!rig) return null;
   const count = rig.cabinets.length;
+  if (rig.model === '900-LFC') {
+    const stack = String(item.params.stack || 'ground');
+    const hint = stack === 'flown'
+      ? rig.grid ? ' Grono pod ramą MG-LEOPARD/900.' : ' Rama MG-LEOPARD/900 nad gronem — wpisz ramę MG-LEOPARD na karcie sprzętu (Wizualizacja → rama do gron).'
+      : '';
+    return (
+      <div className="space-y-1">
+        {stack === 'ground' && (
+          <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+            <input type="checkbox" disabled={!canEdit} checked={rig.params.caster} onChange={(e) => onParams({ caster: e.target.checked })} />
+            Na wózku MCF-900
+          </label>
+        )}
+        <p className="text-xs text-[#e5e4e2]/60">Model 900-LFC z plików CAD Meyer Sound.{hint}</p>
+        {rig.warnings.map((w) => <p key={w} className="text-xs text-amber-300">{w}</p>)}
+      </div>
+    );
+  }
   if (!rig.array) {
-    const hint = rig.model !== 'LINA' ? ''
-      : !meyerHasGrid(catalog) ? ' Grono z kątami między skrzyniami — wpisz ramę MG-MINA na karcie sprzętu (Wizualizacja → rama do gron).'
-        : count < 2 ? ' Grono na ramie MG-MINA/LINA — od dwóch skrzyń.' : ' Grono na ramie — ustawienie „Podwieszony” albo „Na podłodze”.';
-    return <p className="text-xs text-[#e5e4e2]/60">Bryła {rig.model} z rysunków wymiarowych Meyer Sound.{hint}</p>;
+    const hint = !meyerHasGrid(catalog) ? ' Grono z kątami między skrzyniami — wpisz ramę MG-MINA na karcie sprzętu (Wizualizacja → rama do gron).'
+      : count < 2 ? ' Grono na ramie MG-MINA/LINA — od dwóch skrzyń.' : ' Grono na ramie — ustawienie „Podwieszony” albo „Na podłodze”.';
+    return <p className="text-xs text-[#e5e4e2]/60">Model {rig.model} z plików CAD Meyer Sound.{hint}</p>;
   }
   const p = rig.params;
   const setSplay = (k: number, value: number) => {

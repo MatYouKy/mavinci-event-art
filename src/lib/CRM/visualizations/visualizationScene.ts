@@ -918,6 +918,8 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       // łącznika dolnej LINA na ramie i kąty między skrzyniami od góry (dopasowanie do łączników — przy rysowaniu).
       if (source.grid !== undefined) params.grid = source.grid === 'up' ? 'up' : 'down';
       if (source.ground_frame !== undefined) params.ground_frame = source.ground_frame !== false;
+      // 900-LFC na podłożu: stos na wózku MCF-900.
+      if (source.caster !== undefined) params.caster = source.caster === true;
       for (const [key, max, text] of [['top', 20, 'kąt górnej skrzyni pod ramą'], ['base', 11, 'etykieta łącznika dolnej skrzyni']] as const) {
         if (source[key] === undefined) continue;
         const n = Number(source[key]);
@@ -1236,6 +1238,8 @@ export function cadScene(
             base: rig.params.base, ground_frame: rig.params.groundFrame,
           });
         }
+        // 900-LFC na wózku MCF-900 (`meyer.py`: skrzynie wyżej o wózek, wózek jako osobna część).
+        if (rig?.caster) params.caster = true;
         break;
       }
       case 'table_round':

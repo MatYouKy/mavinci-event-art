@@ -1,5 +1,10 @@
 """Meyer Sound: bryły LINA, 900-LFC i ramy MG-MINA/LINA/750-LFC z rysunków producenta oraz olinowanie QuickFly.
 
+Wygląd: modele z plików CAD Meyer Sound (``data/meyer/*.glb`` — LINA, MG-MINA/LINA, 900-LFC, MG-LEOPARD/900, MCF-900; te same
+pliki co ``public/models/meyer/`` w CRM i zasoby aplikacji na Maca, ``docs/wizualizator.md`` → „Meyer Sound — modele z plików
+CAD”); bez pliku — bryły z rysunków poniżej. 900-LFC: stos na wózku MCF-900 (``caster``) i grono pod ramą MG-LEOPARD/900
+(w katalogu ``array_frame`` od MG-LEOPARD) — położenia z pliku CAD 900-LFC_3D.
+
 Te same wymiary i reguły co edytor wizualizacji w CRM (``src/lib/CRM/visualizations/visualizationMeyer.ts``) i na Macu
 (``Visualizations/VisualizationMeyer.swift``) — liczby zmieniać we wszystkich trzech miejscach.
 
@@ -21,6 +26,7 @@ import hashlib
 import math
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 import trimesh
@@ -44,6 +50,18 @@ GRID_LABEL = "Rama MG-MINA/LINA"
 GRID_WEIGHT = 15.74
 GRID_HEIGHT = 0.076
 LINKS_LABEL = "Łączniki GuideALinks"
+LFC_GRID = "MG-LEOPARD/900"
+LFC_GRID_LABEL = "Rama MG-LEOPARD/900"
+CASTER_LABEL = "Wózek MCF-900"
+# 900-LFC z pliku CAD Meyer Sound (900-LFC_3D): rama MG-LEOPARD/900 nad górną skrzynią i wózek MCF-900 pod dolną — obrys w układzie
+# tej skrzyni [m] (x0, x1, z0, z1, pół szerokości); wózek podnosi spód dolnej skrzyni o CASTER_LIFT; MCF-900 — najwyżej dwie skrzynie.
+LFC_GRID_BOX = (-0.4555, 0.3965, 0.3144, 0.3906, 0.3381)
+CASTER_BOX = (-0.3537, 0.3535, -0.4685, -0.2763, 0.3781)
+CASTER_LIFT = 0.158
+CASTER_MAX = 2
+CAD_DIR = Path(__file__).resolve().parent / "data" / "meyer"
+CAD_FILES = {"LINA": "LINA.glb", "900-LFC": "900-LFC.glb", "grid": "MG-MINA-LINA.glb", "grid-900": "MG-LEOPARD-900.glb",
+             "caster-900": "MCF-900.glb"}
 
 LINA_SPLAYS = (0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0)
 LINA_GRID_TOP = {"down": (0.0, 5.0), "up": (5.0, 10.0)}
@@ -56,12 +74,13 @@ MAPP_FRAME_OFFSET = 0.04
 _HD, _HH, _HW, _TAPER, _SLOPE, _PITCH = 0.1945, 0.1065, 0.2355, 0.1715, 0.032 / 0.366, 0.22
 # Sworznie GuideALinks: przednie 27 mm za frontem, 17,5 mm od góry i dołu; tylne 52,5 mm przed tyłem, 16,5 mm od krawędzi.
 _FX, _FZ, _RX, _RZ = 0.1675, 0.089, -0.142, 0.0626
-_LINK_Y, _GAP = 0.2395, 0.007
+# Łączniki w kanale olinowania między korpusem a płytą boczną (plik CAD Meyer: 227–233 mm od osi skrzyni).
+_LINK_Y, _GAP = 0.23, 0.007
 # Rama: łącznik przy końcu ramy — oś 57 mm od końca, 14,4 mm nad spodem, sworznie łącznika co 39,4 mm; łącznik środkowy
 # 309,5 mm dalej. Groundstack: przedni otwór 50,7 mm od końca ramy, tylny 311,7 mm za nim.
 _G_END, _G_BACK, _G_UP, _G_TOP, _G_HALF, _G_INNER = 0.057, 0.553, 0.0144, 0.0616, 0.262, 0.2395
 _G_END_LINK, _G_MIDDLE, _G_STACK_FRONT, _G_STACK_SPAN = 0.0394, 0.3095, 0.0507, 0.3117
-_LINK_WIDTH, _LINK_THICKNESS = 0.025, 0.008
+_LINK_WIDTH, _LINK_THICKNESS = 0.025, 0.006
 
 COLORS = {
     "body": "#2a2c30", "grille": "#141517", "rig": "#4a4e55", "grid": "#33363c", "pin": "#a9aeb5", "amp": "#3b3e44",
@@ -78,6 +97,37 @@ def meyer_model(entry) -> str | None:
 def has_grid(entry) -> bool:
     """Rama do gron z katalogu to MG-MINA/LINA (w MAPP 3D „MG-MINA forward”)."""
     return bool(re.match(r"MG-MINA", str((getattr(entry, "mapp", None) or {}).get("array_frame") or "").strip(), re.I))
+
+
+def has_lfc_grid(entry) -> bool:
+    """Rama MG-LEOPARD/900 w katalogu 900-LFC (``array_frame`` zaczyna się od MG-LEOPARD)."""
+    return bool(re.match(r"MG-LEOPARD", str((getattr(entry, "mapp", None) or {}).get("array_frame") or "").strip(), re.I))
+
+
+_CAD: dict[str, trimesh.Trimesh | None] = {}
+
+
+def cad_mesh(kind: str) -> trimesh.Trimesh | None:
+    """Model z pliku CAD Meyer Sound (GLB z ``data/meyer``) w układzie skrzyni albo ramy, kolory ścian z materiałów;
+    ``None`` — brak pliku. glTF: x — w lewo, y — w górę, z — w przód → układ skrzyni (x — w przód, y — w lewo, z — w górę)."""
+    if kind not in _CAD:
+        path = CAD_DIR / CAD_FILES[kind]
+        if not path.is_file():
+            _CAD[kind] = None
+        else:
+            from .models import GLTF_TO_LOCAL, _face_colors, scene_meshes
+
+            meshes = []
+            for _, mesh in scene_meshes(trimesh.load(str(path), force="scene")):
+                colors = (np.clip(_face_colors(mesh), 0, 1) * 255).round().astype(np.uint8)
+                plain = trimesh.Trimesh(vertices=mesh.vertices, faces=mesh.faces, process=False)
+                plain.visual = trimesh.visual.ColorVisuals(plain, face_colors=colors)
+                meshes.append(plain)
+            out = trimesh.util.concatenate(meshes)
+            out.apply_transform(GLTF_TO_LOCAL)
+            _CAD[kind] = out
+    found = _CAD[kind]
+    return found.copy() if found is not None else None
 
 
 # --- siatki ---------------------------------------------------------------------------------------
@@ -205,14 +255,39 @@ def _lfc(m: _Mesh) -> None:
 
 
 def cabinet_mesh(model: str) -> trimesh.Trimesh:
-    """Skrzynia modelu w układzie skrzyni (środek w (0, 0, 0)), kolory ścian."""
+    """Skrzynia modelu w układzie skrzyni (środek w (0, 0, 0)), kolory ścian — model z pliku CAD, bez niego z rysunków."""
+    cad = cad_mesh(model)
+    if cad is not None:
+        return cad
     m = _Mesh()
     (_lina if model == "LINA" else _lfc)(m)
     return m.trimesh()
 
 
+def _outline(box) -> trimesh.Trimesh:
+    x0, x1, z0, z1, half = box
+    m = _Mesh()
+    m.box(x0, x1, -half, half, z0, z1, COLORS["grid"])
+    return m.trimesh()
+
+
+def lfc_grid_mesh() -> trimesh.Trimesh:
+    """Rama MG-LEOPARD/900 w układzie górnej 900-LFC (położenie z pliku CAD); bez pliku — prostopadłościan z obrysu."""
+    cad = cad_mesh("grid-900")
+    return cad if cad is not None else _outline(LFC_GRID_BOX)
+
+
+def caster_mesh() -> trimesh.Trimesh:
+    """Wózek MCF-900 w układzie dolnej 900-LFC (położenie z pliku CAD); bez pliku — prostopadłościan z obrysu."""
+    cad = cad_mesh("caster-900")
+    return cad if cad is not None else _outline(CASTER_BOX)
+
+
 def grid_mesh() -> trimesh.Trimesh:
     """Rama MG-MINA/LINA w układzie ramy: początek w osi łącznika przy końcu ramy, X — w stronę tego końca."""
+    cad = cad_mesh("grid")
+    if cad is not None:
+        return cad
     m = _Mesh()
     c = COLORS
     z0, z1 = -_G_UP, _G_TOP
@@ -279,8 +354,12 @@ class Rig:
     ground_frame: bool
     splays: list[float]
     cabinets: list[Pose] = field(default_factory=list)
-    # Rama: początek jej układu (oś łącznika przy końcu ramy) i odwrócenie (koniec z łącznikami do tyłu skrzyń).
+    # Rama: początek jej układu (MG-MINA/LINA — oś łącznika przy końcu ramy; MG-LEOPARD/900 — środek górnej 900-LFC)
+    # i odwrócenie (koniec z łącznikami do tyłu skrzyń); model ramy w grid_model.
     grid: tuple[float, float, bool] | None = None
+    grid_model: str = "MG-MINA/LINA"
+    # Wózek MCF-900 pod dolną 900-LFC (położenie tej skrzyni).
+    caster: Pose | None = None
     links: list[tuple[tuple[float, float], tuple[float, float]]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -343,7 +422,17 @@ def rig(item, entry) -> Rig | None:
               base=LINA_BASE_LEVEL, ground_frame=p.get("ground_frame", True) is not False, splays=[])
     if not array:
         h = cab.height
-        out.cabinets = [Pose(0.0, -(k + 0.5) * h if flown else (count - k - 0.5) * h, 0.0) for k in range(count)]
+        # 900-LFC: stos na wózku MCF-900 (spód dolnej skrzyni nad podłożem) albo grono pod ramą MG-LEOPARD/900 nad górną skrzynią.
+        on_caster = model == "900-LFC" and stack == "ground" and p.get("caster") is True
+        lift = CASTER_LIFT if on_caster else 0.0
+        out.cabinets = [Pose(0.0, -(k + 0.5) * h if flown else lift + (count - k - 0.5) * h, 0.0) for k in range(count)]
+        if model == "900-LFC" and flown and has_lfc_grid(entry):
+            out.grid = (0.0, out.cabinets[0].z, False)
+            out.grid_model = LFC_GRID
+        if on_caster:
+            out.caster = out.cabinets[-1]
+            if count > CASTER_MAX:
+                out.warnings.append(f"Wózek MCF-900 przewozi najwyżej {CASTER_MAX} skrzynie 900-LFC (Meyer Sound).")
         return out
     first_angle, out.splays = _splays(item, count)
 
