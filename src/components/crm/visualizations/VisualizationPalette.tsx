@@ -7,6 +7,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { inputClass } from '../social/socialUi';
+import VisualizationHint from './VisualizationHint';
 
 /*
  * Paleta edytora wizualizacji jako drzewo (CRM; Mac — `VisualizationPaletteView`): grupy (Scena i parkiet, Multimedia,
@@ -104,12 +105,16 @@ export default function VisualizationPalette({ catalog, blocks, disabled, onPick
       {plainLeaf(leaf, indent)}
       {leaf.block.canEdit && (
         <span className="hidden shrink-0 items-center group-hover/block:flex">
-          <button type="button" className="p-1 text-[#e5e4e2]/50 hover:text-[#d3bb73]" title="Zmień nazwę" onClick={() => onRenameBlock(leaf.block!)}>
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-          <button type="button" className="p-1 text-[#e5e4e2]/50 hover:text-red-300" title="Usuń z biblioteki" onClick={() => onDeleteBlock(leaf.block!)}>
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          <VisualizationHint title="Zmień nazwę" text="Nazwa grupy w palecie „Zapisane grupy”.">
+            <button type="button" aria-label="Zmień nazwę" className="p-1 text-[#e5e4e2]/50 hover:text-[#d3bb73]" onClick={() => onRenameBlock(leaf.block!)}>
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          </VisualizationHint>
+          <VisualizationHint title="Usuń z biblioteki" text="Grupa zniknie z palety; wizualizacje, w których ją wstawiono, się nie zmienią.">
+            <button type="button" aria-label="Usuń z biblioteki" className="p-1 text-[#e5e4e2]/50 hover:text-red-300" onClick={() => onDeleteBlock(leaf.block!)}>
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </VisualizationHint>
         </span>
       )}
     </div>

@@ -92,10 +92,12 @@ struct VisualizationsView: View {
                 if item.shared { Label("link dla klienta", systemImage: "link") }
                 Spacer()
                 if store.canCreate {
-                    Button { Task { await store.duplicate(listItem: item.id) } } label: { Image(systemName: "plus.square.on.square") }.help("Kopiuj")
+                    Button { Task { await store.duplicate(listItem: item.id) } } label: { Image(systemName: "plus.square.on.square") }
+                        .infoPopover("Kopiuj", "Kopia „… (kopia)” z tą samą salą, sceną i powiązaniami — bez przeliczonych plików.")
                 }
                 if item.canEdit {
-                    Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.help("Usuń")
+                    Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }
+                        .infoPopover("Usuń", "Usuwa wizualizację (z pytaniem).")
                 }
             }
             .font(.caption)

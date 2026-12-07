@@ -8,6 +8,11 @@
  * w `Visualizations/VisualizationModels.swift`.
  */
 
+import {
+  ROOM_MAX_SHAPES, checkRoomShape, composeRoomRegion, regionTriangles, segmentsBounds,
+  type RoomRegion, type RoomShapeKind, type RoomShapeOp, type SceneRoomShape,
+} from './visualizationRoomShapes';
+
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
 export const VISUALIZATION_SCENE_VERSION = 1;
 export const VISUALIZATION_BUCKET = 'visualizations';
@@ -48,7 +53,8 @@ export interface SceneItem {
 /**
  * Sala bez rzutu obiektu: prostokąt długość × szerokość ze środkiem w 0,0 rzutu albo własny kształt (`outline` — wierzchołki
  * w układzie rzutu, `arcs` — łuk każdej ściany od wierzchołka i do i+1: strzałka łuku w metrach, dodatnia na zewnątrz sali).
- * Przy kształcie długość i szerokość to wymiary obrysu.
+ * Przy kształcie długość i szerokość to wymiary obrysu. `shapes` — dodawane i odejmowane prostokąty i owale
+ * (`visualizationRoomShapes.ts`): sala bazowa zostaje, ściany i podłoga to (sala ∪ dodane) − odejmowane.
  */
 export interface SceneRoom {
   /** Długość wzdłuż osi X rzutu [m]. */
@@ -61,6 +67,7 @@ export interface SceneRoom {
   rooms: string[];
   outline?: [number, number][] | null;
   arcs?: number[] | null;
+  shapes?: SceneRoomShape[] | null;
 }
 
 /** Oś symetrii sceny: punkt i kierunek (jak kierunek sceny — od sceny do widowni). */
@@ -419,12 +426,36 @@ export function checkSceneRoom(input: unknown): { room: SceneRoom | null; error:
     });
     room.outline = outline;
     room.arcs = arcs.some((a) => a !== 0) ? arcs : null;
-    const [x0, y0, x1, y1] = roomBounds(room);
+    const [x0, y0, x1, y1] = roomBaseBounds(room);
     if (x1 - x0 > ROOM_LIMITS.length.max || y1 - y0 > ROOM_LIMITS.width.max || x1 - x0 < ROOM_LIMITS.length.min || y1 - y0 < ROOM_LIMITS.width.min) {
       return { room: null, error: `Kształt sali: wymiary obrysu od ${ROOM_LIMITS.length.min} do ${ROOM_LIMITS.length.max} m.` };
     }
     room.length = round(x1 - x0, 2);
     room.width = round(y1 - y0, 2);
+  }
+  if (raw.shapes !== undefined && raw.shapes !== null) {
+    if (!Array.isArray(raw.shapes) || raw.shapes.length > ROOM_MAX_SHAPES) {
+      return { room: null, error: `Kształty sali: najwyżej ${ROOM_MAX_SHAPES}.` };
+    }
+    const shapes: SceneRoomShape[] = [];
+    const ids = new Set<string>();
+    for (const [index, value] of raw.shapes.entries()) {
+      const shape = checkRoomShape(value, index);
+      if (typeof shape === 'string') return { room: null, error: shape };
+      if (ids.has(shape.id)) shape.id = `k${index + 1}`;
+      while (ids.has(shape.id)) shape.id = `${shape.id}x`;
+      ids.add(shape.id);
+      shapes.push(shape);
+    }
+    if (shapes.length) {
+      const region = composeRoomRegion(roomPolygon(room), shapes);
+      const bounds = segmentsBounds(region.walls);
+      if (!bounds) return { room: null, error: 'Kształty sali: odejmowane kształty wycinają całą salę.' };
+      if (bounds[2] - bounds[0] > ROOM_LIMITS.length.max || bounds[3] - bounds[1] > ROOM_LIMITS.width.max) {
+        return { room: null, error: `Sala z kształtami: najwyżej ${ROOM_LIMITS.length.max} × ${ROOM_LIMITS.width.max} m.` };
+      }
+      room.shapes = shapes;
+    }
   }
   return { room, error: null };
 }
@@ -520,8 +551,8 @@ export function sceneCeiling(
   return room?.height ?? DEFAULT_CEILING_M;
 }
 
-/** Zakres sali bez rzutu w układzie rzutu: [x0, y0, x1, y1]. */
-export function roomBounds(room: SceneRoom): [number, number, number, number] {
+/** Zakres sali bazowej (wymiary albo narożniki i łuki — bez kształtów): [x0, y0, x1, y1]. */
+export function roomBaseBounds(room: SceneRoom): [number, number, number, number] {
   if (!room.outline || room.outline.length < 3) return [-room.length / 2, -room.width / 2, room.length / 2, room.width / 2];
   const pts = roomPolygon(room);
   const xs = pts.map((p) => p[0]);
@@ -529,34 +560,59 @@ export function roomBounds(room: SceneRoom): [number, number, number, number] {
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
-/** Ściany sali bez rzutu jako odcinki (płaska lista x1, y1, x2, y2). */
-export function roomWallSegments(room: SceneRoom): number[] {
-  const pts = roomPolygon(room);
-  return pts.flatMap((a, i) => {
-    const b = pts[(i + 1) % pts.length];
-    return [a[0], a[1], b[0], b[1]];
-  });
+/** Sala z kształtami (ściany i pierścienie granicy) — liczona raz dla obiektu sali (sala w edytorze się nie zmienia, tylko podmienia). */
+const regionCache = new WeakMap<SceneRoom, RoomRegion>();
+export function roomRegion(room: SceneRoom): RoomRegion {
+  let region = regionCache.get(room);
+  if (!region) {
+    region = composeRoomRegion(roomPolygon(room), room.shapes ?? []);
+    regionCache.set(room, region);
+  }
+  return region;
 }
 
-/** Gotowe kształty sali z wymiarów (do dalszej edycji narożników i łuków). */
-export function roomPreset(kind: 'rect' | 'l' | 'niche' | 'arc', length: number, width: number): { outline: [number, number][]; arcs: number[] } {
-  const x = round(length / 2, 2);
-  const y = round(width / 2, 2);
-  switch (kind) {
-    case 'l':
-      return { outline: [[-x, -y], [x, -y], [x, 0], [0, 0], [0, y], [-x, y]], arcs: [0, 0, 0, 0, 0, 0] };
-    case 'niche': {
-      // Wnęka w ścianie +Y: 1/3 długości, 1/4 szerokości w głąb.
-      const n = round(length / 6, 2);
-      const depth = round(width / 4, 2);
-      return { outline: [[-x, -y], [x, -y], [x, y], [n, y], [n, y + depth], [-n, y + depth], [-n, y], [-x, y]], arcs: [0, 0, 0, 0, 0, 0, 0, 0] };
-    }
-    case 'arc':
-      return { outline: [[-x, -y], [x, -y], [x, y], [-x, y]], arcs: [0, round(width / 4, 2), 0, 0] };
-    default:
-      return { outline: [[-x, -y], [x, -y], [x, y], [-x, y]], arcs: [0, 0, 0, 0] };
-  }
+/** Zakres sali bez rzutu w układzie rzutu (z kształtami): [x0, y0, x1, y1]. */
+export function roomBounds(room: SceneRoom): [number, number, number, number] {
+  if (!room.shapes?.length) return roomBaseBounds(room);
+  return segmentsBounds(roomRegion(room).walls) ?? roomBaseBounds(room);
 }
+
+/** Ściany sali bez rzutu jako odcinki (płaska lista x1, y1, x2, y2), z kształtami. */
+export function roomWallSegments(room: SceneRoom): number[] {
+  return roomRegion(room).walls;
+}
+
+/** Podłoga sali bez rzutu: trójkąty (kolejne trójki punktów), z dodanymi i odjętymi kształtami. */
+export function roomFloorTriangles(room: SceneRoom): [number, number][] {
+  return regionTriangles(roomRegion(room).rings);
+}
+
+/**
+ * Nowy kształt sali („Dodaj” / „Odejmij” w panelu „Sala”) — od razu widoczny, do przesunięcia na widoku: dodany prostokąt
+ * wystaje za ścianę +Y (dobudówka, wnęka), dodany owal — półkole za ścianą +X, odjęty prostokąt — ścięty narożnik +X +Y,
+ * odjęty owal — otwór w środku sali (słup, atrium).
+ */
+export function newRoomShape(room: SceneRoom, op: RoomShapeOp, kind: RoomShapeKind, id: string): SceneRoomShape {
+  const [x0, y0, x1, y1] = roomBaseBounds(room);
+  const length = x1 - x0;
+  const width = y1 - y0;
+  const cx = round((x0 + x1) / 2, 2);
+  const cy = round((y0 + y1) / 2, 2);
+  const size = (v: number) => Math.max(1, round(v, 1));
+  if (op === 'add' && kind === 'rect') {
+    const w = size(width / 4);
+    return { id, op, kind, x: cx, y: round(y1 + w / 4, 2), length: size(length / 3), width: w, rotation: 0 };
+  }
+  if (op === 'add') {
+    const d = size(width / 2);
+    return { id, op, kind, x: round(x1, 2), y: cy, length: d, width: d, rotation: 0 };
+  }
+  if (kind === 'rect') return { id, op, kind, x: round(x1, 2), y: round(y1, 2), length: size(length / 3), width: size(width / 3), rotation: 0 };
+  const d = size(Math.min(length, width) / 4);
+  return { id, op, kind, x: cx, y: cy, length: d, width: d, rotation: 0 };
+}
+
+
 
 /** Nowy element w punkcie rzutu: parametry domyślne rodzaju i wpisu katalogu. */
 export function newSceneItem(
@@ -1198,7 +1254,10 @@ export function visualizationSummary(scene: VisualizationScene): string {
   const { seats, tables } = sceneSeats(scene);
   const stage = scene.items.find((i) => i.kind === 'stage');
   const parts = [`${scene.items.length} el.`];
-  if (scene.room) parts.push(`sala ${metresText(scene.room.length)} × ${metresText(scene.room.width)} × ${metresText(scene.room.height)} m`);
+  if (scene.room) {
+    const [x0, y0, x1, y1] = roomBounds(scene.room);
+    parts.push(`sala ${metresText(x1 - x0)} × ${metresText(y1 - y0)} × ${metresText(scene.room.height)} m`);
+  }
   if (stage) parts.push(`scena ${num(stage.params.width, 6)} × ${num(stage.params.depth, 4)} m`);
   if (tables) parts.push(`${tables} stołów, ${seats} miejsc`);
   else if (seats) parts.push(`${seats} miejsc`);

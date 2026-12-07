@@ -4,11 +4,13 @@ import SwiftUI
 // widoki 3D, Z góry, Przód, Bok), właściwości zaznaczonego elementu albo sala (rzut z częściami albo wymiary sali), oferta /
 // event i sprzęt w scenie; pliki z wizualizatora (widoki, pobieranie, model 3D w Quick Look), „Wyślij do magazynu” i link
 // dla klienta. Zapis przyciskiem „Zapisz” (⌘S) — `VisualizationsStore`; przy wyjściu z niezapisanymi zmianami pytanie
-// „Zapisać zmiany?”, w przycisku zamknięcia okna kropka (jak w dokumentach macOS).
+// „Zapisać zmiany?”, w przycisku zamknięcia okna kropka (jak w dokumentach macOS). Cofanie przez menedżer cofania okna
+// (Edycja → Cofnij / Ponów, ⌘Z / ⇧⌘Z). Przyciski z samą ikoną — dymek „co to” (`infoPopover`).
 
 struct VisualizationEditorView: View {
     @ObservedObject var store: VisualizationsStore
     @EnvironmentObject private var workspace: Workspace
+    @Environment(\.undoManager) private var undoManager
     @StateObject private var scene = VisualizationSceneController()
     @State private var name = ""
     @State private var picker: (kind: SceneKind, replace: String?)?
@@ -32,8 +34,12 @@ struct VisualizationEditorView: View {
             }
         }
         .padding(16)
-        .onAppear { name = detail?.name ?? "" }
+        .onAppear {
+            name = detail?.name ?? ""
+            store.undoManager = undoManager
+        }
         .onChange(of: detail?.name) { _, new in name = new ?? "" }
+        .onChange(of: undoManager) { _, new in store.undoManager = new }
         .sheet(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } })) {
             if let picker {
                 VisualizationCatalogSheet(store: store, kind: picker.kind) { entry in
@@ -148,8 +154,10 @@ struct VisualizationEditorView: View {
                 .onSubmit { Task { await store.rename(name) } }
             Text(saveText).font(.caption).foregroundStyle(store.hasChanges ? Color.orange : Color.secondary)
             Spacer()
-            Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward") }.disabled(!store.canEdit || !store.canUndo).help("Cofnij")
-            Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward") }.disabled(!store.canEdit || !store.canRedo).help("Ponów")
+            Button { store.undo() } label: { Image(systemName: "arrow.uturn.backward") }.disabled(!store.canEdit || !store.canUndo)
+                .infoPopover("Cofnij (⌘Z)", "Ostatnia zmiana sceny: elementy, kształt sali i jej kształty, grupy. Także Edycja → Cofnij.")
+            Button { store.redo() } label: { Image(systemName: "arrow.uturn.forward") }.disabled(!store.canEdit || !store.canRedo)
+                .infoPopover("Ponów (⇧⌘Z)", "Przywraca cofniętą zmianę.")
             Button { saveNow() } label: { Label("Zapisz", systemImage: "square.and.arrow.down") }
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(!store.canEdit || !store.hasChanges || store.saving)
@@ -216,16 +224,18 @@ struct VisualizationEditorView: View {
                     }
                 }
                 if store.canEdit {
-                    Text("Kształt sali — gotowy na start, potem narożniki i łuki:").font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 4) {
-                        ForEach(["rect", "l", "niche", "arc"], id: \.self) { kind in
-                            Button(kind == "rect" ? "Prostokąt" : kind == "l" ? "Litera L" : kind == "niche" ? "Z wnęką" : "Z łukiem") { store.applyRoomPreset(kind) }
+                    HStack(spacing: 6) {
+                        Toggle(isOn: $scene.shapeEdit) { Label(scene.shapeEdit ? "Zakończ edycję kształtu" : "Edytuj kształt na widoku", systemImage: "pencil.and.outline") }
+                            .toggleStyle(.button)
+                            .infoPopover("Edycja kształtu na widoku", "Złote narożniki — przeciągnij (⌥ + kliknięcie — usuń), białe środki ścian — nowy narożnik. Kształty sali: środek — przesuń (⌥ + kliknięcie — usuń), biały narożnik — rozmiar.")
+                        if room.hasShape {
+                            Button { store.resetOutline() } label: { Label("Przywróć prostokąt", systemImage: "rectangle") }
+                                .infoPopover("Przywróć prostokąt", "Sala bazowa znów prostokątem z wymiarów obrysu (bez narożników i łuków). Kształty sali zostają.")
                         }
                     }
                     .controlSize(.small)
-                    Toggle(isOn: $scene.shapeEdit) { Label(scene.shapeEdit ? "Zakończ edycję kształtu" : "Edytuj narożniki na widoku", systemImage: "pencil.and.outline") }
-                        .toggleStyle(.button)
                 }
+                VisualizationRoomShapesPanel(store: store, room: room) { scene.shapeEdit = true }
                 if room.hasShape {
                     DisclosureGroup("Ściany i łuki (\(room.editable.outline.count))") {
                         VStack(alignment: .leading, spacing: 4) {
@@ -923,6 +933,106 @@ struct VisualizationSelectionPanel: View {
     }
 }
 
+/// Opisy przycisków w wierszu grupy (dymek „co to”; te same teksty w CRM — `GROUP_HINTS`).
+private enum GroupHint {
+    static let select = "Zaznacza wszystkie elementy tej grupy na widoku — potem przesuniesz, wyrównasz albo obrócisz je razem."
+    static let repeatCopies = "Kilka kopii grupy obok siebie (np. kolejne stoły bufetowe) — liczba, kierunek patrząc ze sceny i odstęp."
+    static let library = "Zapisuje grupę w bazie — w innych wizualizacjach wstawisz ją z palety („Zapisane grupy”)."
+    static let dissolve = "Usuwa grupę, elementy zostają na miejscu (grupy w niej idą piętro wyżej)."
+}
+
+/// Kształty sali bez rzutu (jak `RoomShapesCard` w CRM): „Dodaj” / „Odejmij” prostokąt albo owal, rodzaj, wymiary, obrót,
+/// położenie, usunięcie. Sala bazowa zostaje, kształty zmieniają się osobno.
+struct VisualizationRoomShapesPanel: View {
+    @ObservedObject var store: VisualizationsStore
+    let room: SceneRoom
+    /// Po dodaniu kształtu — edycja kształtu na widoku (uchwyty kształtów).
+    let added: () -> Void
+
+    private static let choices: [(op: SceneRoomShape.Op, kind: SceneRoomShape.Kind, hint: String)] = [
+        (op: .add, kind: .rect, hint: "Dobudówka albo wnęka za ścianą — prostokąt wystający za salę."),
+        (op: .add, kind: .ellipse, hint: "Półokrągła wnęka (apsyda) albo zaokrąglona dobudówka."),
+        (op: .cut, kind: .rect, hint: "Ścięty narożnik (sala w kształcie litery L), filar, klatka schodowa."),
+        (op: .cut, kind: .ellipse, hint: "Okrągły słup, atrium albo zaokrąglony narożnik."),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Kształty sali").font(.callout.weight(.medium))
+            Text("Dodaj albo odejmij kształt — sala zostaje, a każdy kształt przesuniesz, zmienisz i usuniesz osobno. Odejmowane wycinają też z dodanych. Na widoku (edycja kształtu): środek kształtu — przesuń (⌥ + kliknięcie — usuń), biały narożnik — rozmiar.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if store.canEdit {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
+                    ForEach(Self.choices.indices, id: \.self) { index in
+                        let choice = Self.choices[index]
+                        let verb = choice.op == .add ? "Dodaj" : "Odejmij"
+                        Button {
+                            store.addRoomShape(choice.op, choice.kind)
+                            added()
+                        } label: {
+                            Label(verb + " " + SceneRoomShape.kindLabel(choice.kind), systemImage: choice.op == .add ? "plus.square" : "minus.square")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .infoPopover(verb + " " + SceneRoomShape.kindLabel(choice.kind), choice.hint)
+                    }
+                }
+                .controlSize(.small)
+            }
+            ForEach(room.shapes ?? []) { shape in
+                shapeRow(number(of: shape), shape)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    private func number(of shape: SceneRoomShape) -> Int { (room.shapes ?? []).firstIndex(of: shape) ?? 0 }
+
+    private func shapeRow(_ index: Int, _ shape: SceneRoomShape) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("\(index + 1). \(shape.title)").font(.caption.weight(.medium))
+                    .foregroundStyle(shape.op == .add ? Color.green : Color.red)
+                Spacer()
+                if store.canEdit {
+                    Picker("Działanie", selection: Binding(get: { shape.op }, set: { op in store.updateRoomShape(shape.id) { $0.op = op } })) {
+                        Text("Dodaj").tag(SceneRoomShape.Op.add)
+                        Text("Odejmij").tag(SceneRoomShape.Op.cut)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Picker("Rodzaj", selection: Binding(get: { shape.kind }, set: { kind in store.updateRoomShape(shape.id) { $0.kind = kind } })) {
+                        Text("prostokąt").tag(SceneRoomShape.Kind.rect)
+                        Text("owal").tag(SceneRoomShape.Kind.ellipse)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Button(role: .destructive) { store.removeRoomShape(shape.id) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                        .infoPopover("Usuń kształt", "Sala bez tego kształtu (⌘Z cofa).")
+                }
+            }
+            .controlSize(.small)
+            HStack(spacing: 4) {
+                field("Długość [m]", shape.length) { v in store.updateRoomShape(shape.id) { $0.length = v } }
+                field("Szerokość [m]", shape.width) { v in store.updateRoomShape(shape.id) { $0.width = v } }
+                field("Obrót [°]", shape.rotation) { v in store.updateRoomShape(shape.id) { $0.rotation = v } }
+                field("X [m]", shape.x) { v in store.updateRoomShape(shape.id) { $0.x = v } }
+                field("Y [m]", shape.y) { v in store.updateRoomShape(shape.id) { $0.y = v } }
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.2)))
+    }
+
+    private func field(_ title: String, _ value: Double, _ commit: @escaping (Double) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            TextField(title, value: Binding(get: { value }, set: { v in if v.isFinite, v != value { commit(v) } }),
+                      format: .number.precision(.fractionLength(0...2)))
+                .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit)
+        }
+    }
+}
+
 /// Sekcja „Grupy”: drzewo grup sceny (grupy w grupach z wcięciem), nazwa, zaznaczenie, powielanie, rozgrupowanie.
 struct VisualizationGroupsPanel: View {
     @ObservedObject var store: VisualizationsStore
@@ -941,19 +1051,23 @@ struct VisualizationGroupsPanel: View {
                     HStack(spacing: 4) {
                         VisualizationGroupName(name: row.name, editable: store.canEdit) { store.renameGroup(row.id, $0) }
                         Text("\(row.count) el.").font(.caption).foregroundStyle(.secondary)
-                        Button { store.selectGroup(row.id) } label: { Image(systemName: "cursorarrow.click") }.help("Zaznacz grupę")
+                        Button { store.selectGroup(row.id) } label: { Image(systemName: "cursorarrow.click") }
+                            .infoPopover("Zaznacz grupę", GroupHint.select)
                         if store.canEdit {
                             Button {
                                 store.selectGroup(row.id)
                                 repeatSelection()
-                            } label: { Image(systemName: "square.stack.3d.down.right") }.help("Powiel…")
+                            } label: { Image(systemName: "square.stack.3d.down.right") }
+                            .infoPopover("Powiel…", GroupHint.repeatCopies)
                             if store.blocks != nil && store.canSaveBlocks {
                                 Button {
                                     store.selectGroup(row.id)
                                     store.blockSheet = .save(row.name)
-                                } label: { Image(systemName: "books.vertical") }.help("Zapisz w bibliotece…")
+                                } label: { Image(systemName: "books.vertical") }
+                                .infoPopover("Zapisz w bibliotece…", GroupHint.library)
                             }
-                            Button { store.dissolve(row.id) } label: { Image(systemName: "rectangle.split.3x1") }.help("Rozgrupuj (elementy zostają)")
+                            Button { store.dissolve(row.id) } label: { Image(systemName: "rectangle.split.3x1") }
+                                .infoPopover("Rozgrupuj", GroupHint.dissolve)
                         }
                     }
                     .buttonStyle(.borderless)

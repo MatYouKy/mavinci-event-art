@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Copy, Crosshair, Download, FlipHorizontal2, Group, Layers, Link2, MapPin, Maximize2,
-  MousePointerClick, PenLine, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat, RotateCw, Save, Search, Send, Trash2, Undo2, Ungroup, X,
+  Minus, MousePointerClick, PenLine, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat, RotateCw, Save, Search, Send, Square, Trash2, Undo2, Ungroup, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -14,7 +14,7 @@ import { useDialog } from '@/contexts/DialogContext';
 import {
   AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS,
   LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, SPEAKER_STACKS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
-  VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, itemPassage, newSceneItem, normalizeDegrees, roomBounds, roomPreset,
+  VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, itemPassage, newRoomShape, newSceneItem, normalizeDegrees, roomBaseBounds,
   roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   type SceneAxis, type SceneCatalogItem, type SceneItem, type SceneKind, type SceneParamValue, type ScenePoint, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -31,9 +31,13 @@ import {
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
 import { snapToWall, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
+import {
+  ROOM_MAX_SHAPES, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, type RoomShapeKind, type RoomShapeOp, type SceneRoomShape,
+} from '@/lib/CRM/visualizations/visualizationRoomShapes';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
 import VisualizationCanvas, { type CanvasView } from './VisualizationCanvas';
 import VisualizationCreateDialog, { type VenueChoice } from './VisualizationCreateDialog';
+import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
 import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
 import {
@@ -50,7 +54,8 @@ import {
  * sekcja „Grupy”), menu pod prawym przyciskiem (wyrównanie, rozmieszczanie, powielanie). Skróty: Delete / Backspace — usuń
  * (z pytaniem), R / Shift+R — obróć o 15°, strzałki — przesuń o 10 cm (z Shift o 1 m), PageUp / PageDown — wyżej / niżej
  * o 10 cm, Cmd/Ctrl+D — powiel, Cmd/Ctrl+G — grupuj, Cmd/Ctrl+Shift+G — rozgrupuj, Cmd/Ctrl+A — zaznacz wszystko,
- * Cmd/Ctrl+Z — cofnij, Cmd/Ctrl+S — zapisz.
+ * Cmd/Ctrl+Z — cofnij (elementy, kształt sali i jej kształty, nazwy grup), Cmd/Ctrl+Shift+Z — ponów, Cmd/Ctrl+S — zapisz.
+ * Sala bez rzutu: kształty dodawane i odejmowane (`visualizationRoomShapes.ts`) — sala bazowa zostaje.
  */
 
 type SceneSettings = { axis: SceneAxis | null; clearance: number | null };
@@ -64,9 +69,8 @@ const kilowatts = (watts: number) => `${(Math.round(watts / 100) / 10).toLocaleS
 const newId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}${Math.random()}`).replace(/-/g, '').slice(0, 16);
 const metres = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString('pl-PL')} m`;
 const label = 'text-xs text-[#e5e4e2]/60';
-const ROOM_SHAPES: { id: 'rect' | 'l' | 'niche' | 'arc'; label: string }[] = [
-  { id: 'rect', label: 'Prostokąt' }, { id: 'l', label: 'Litera L' }, { id: 'niche', label: 'Z wnęką' }, { id: 'arc', label: 'Z łukiem' },
-];
+/** Stan do cofania: elementy, sala bez rzutu (narożniki, łuki, kształty) i nazwy grup. */
+type EditorSnapshot = { items: SceneItem[]; room: SceneRoom | null; names: Record<string, string> };
 
 export default function VisualizationEditor({ id, onBack }: { id: string; onBack: () => void }) {
   const { showSnackbar } = useSnackbar();
@@ -115,8 +119,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [power, setPower] = useState<VisualizationPower | null>(null);
   const [addRating, setAddRating] = useState(32);
   const revision = useRef(0);
-  const undo = useRef<SceneItem[][]>([]);
-  const redo = useRef<SceneItem[][]>([]);
+  const undo = useRef<EditorSnapshot[]>([]);
+  const redo = useRef<EditorSnapshot[]>([]);
   const latest = useRef<SceneItem[]>([]);
   const savingRef = useRef(false);
   const savedKeyRef = useRef<string | null>(null);
@@ -310,40 +314,52 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     setSettings((current) => ({ ...current, ...patch }));
   };
 
+  /** Stan przed zmianą (do cofania). */
+  const snapshot = (): EditorSnapshot => ({ items: latest.current, room: roomRef.current, names: namesRef.current });
+  const record = (before: EditorSnapshot) => {
+    undo.current.push(before);
+    if (undo.current.length > 100) undo.current.shift();
+    redo.current = [];
+  };
+  const restore = (state: EditorSnapshot) => {
+    setItems(state.items);
+    setRoom(state.room);
+    setGroupNames(state.names);
+  };
+
   const apply = useCallback((next: SceneItem[], commit = true) => {
     if (commit) {
-      undo.current.push(latest.current);
+      undo.current.push({ items: latest.current, room: roomRef.current, names: namesRef.current });
       if (undo.current.length > 100) undo.current.shift();
       redo.current = [];
     }
     setItems(next);
   }, []);
 
-  const dragBase = useRef<SceneItem[] | null>(null);
+  const dragBase = useRef<EditorSnapshot | null>(null);
   const onCanvasChange = (next: SceneItem[], commit: boolean) => {
     if (!commit) {
-      if (!dragBase.current) dragBase.current = latest.current;
+      if (!dragBase.current) dragBase.current = snapshot();
       setItems(next);
       return;
     }
-    const base = dragBase.current ?? latest.current;
+    const base = dragBase.current ?? snapshot();
     dragBase.current = null;
-    undo.current.push(base);
-    redo.current = [];
+    record(base);
     setItems(next);
   };
 
   const doUndo = () => {
     const prev = undo.current.pop();
     if (!prev) return;
-    redo.current.push(latest.current);
-    setItems(prev);
+    redo.current.push(snapshot());
+    restore(prev);
   };
   const doRedo = () => {
     const next = redo.current.pop();
     if (!next) return;
-    undo.current.push(latest.current);
-    setItems(next);
+    undo.current.push(snapshot());
+    restore(next);
   };
 
   const update = (itemId: string, patch: Partial<SceneItem> | ((item: SceneItem) => SceneItem)) =>
@@ -690,25 +706,60 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const changeRoom = (key: 'length' | 'width' | 'height', value: number) => {
     if (!room || !Number.isFinite(value)) return;
     const spec = ROOM_LIMITS[key];
-    setRoom({ ...room, [key]: Math.min(spec.max, Math.max(spec.min, Math.round(value * 100) / 100)) });
-  };
-
-  /** Kształt sali (narożniki, łuki) z edytora albo panelu; `commit` — koniec przeciągania ze sprawdzeniem. */
-  const changeShape = (next: SceneRoom, commit: boolean) => {
-    if (!commit) { setRoom(next); return; }
+    const next = { ...room, [key]: Math.min(spec.max, Math.max(spec.min, Math.round(value * 100) / 100)) };
     const checked = checkSceneRoom(next);
-    if (!checked.room) { showSnackbar(checked.error || 'Nieprawidłowy kształt sali.', 'error'); return; }
+    if (!checked.room) { showSnackbar(checked.error || 'Nieprawidłowe wymiary sali.', 'error'); return; }
+    record(snapshot());
     setRoom(checked.room);
   };
 
-  const shapePreset = (kind: 'rect' | 'l' | 'niche' | 'arc') => {
-    if (!room) return;
-    if (kind === 'rect') {
-      const [x0, y0, x1, y1] = roomBounds(room);
-      changeShape({ ...room, outline: null, arcs: null, length: Math.round((x1 - x0) * 100) / 100, width: Math.round((y1 - y0) * 100) / 100 }, true);
+  /** Stan przed przeciąganiem narożnika albo kształtu sali (jeden krok cofania na całe przeciągnięcie). */
+  const roomBase = useRef<EditorSnapshot | null>(null);
+  /**
+   * Kształt sali (narożniki, łuki, kształty dodawane i odejmowane) z widoku albo panelu: na żywo, `commit` — koniec zmiany
+   * ze sprawdzeniem (nieprawidłowy kształt wraca do stanu sprzed zmiany).
+   */
+  const changeShape = (next: SceneRoom, commit: boolean) => {
+    if (!commit) {
+      if (!roomBase.current) roomBase.current = snapshot();
+      setRoom(next);
       return;
     }
-    changeShape({ ...room, ...roomPreset(kind, room.length, room.width) }, true);
+    const before = roomBase.current ?? snapshot();
+    roomBase.current = null;
+    const checked = checkSceneRoom(next);
+    if (!checked.room) {
+      setRoom(before.room);
+      showSnackbar(checked.error || 'Nieprawidłowy kształt sali.', 'error');
+      return;
+    }
+    record(before);
+    setRoom(checked.room);
+  };
+
+  /** Sala bazowa znów prostokątem (bez narożników i łuków, wymiary obrysu); kształty zostają. */
+  const resetOutline = () => {
+    if (!room?.outline) return;
+    const [x0, y0, x1, y1] = roomBaseBounds(room);
+    changeShape({ ...room, outline: null, arcs: null, length: Math.round((x1 - x0) * 100) / 100, width: Math.round((y1 - y0) * 100) / 100 }, true);
+  };
+
+  /** „Dodaj” / „Odejmij” kształt sali — od razu widoczny, edycja kształtu na widoku włącza się. */
+  const addRoomShape = (op: RoomShapeOp, kind: RoomShapeKind) => {
+    if (!room) return;
+    const list = room.shapes ?? [];
+    if (list.length >= ROOM_MAX_SHAPES) { showSnackbar(`Najwyżej ${ROOM_MAX_SHAPES} kształtów sali.`, 'error'); return; }
+    changeShape({ ...room, shapes: [...list, newRoomShape(room, op, kind, `k${newId().slice(0, 10)}`)] }, true);
+    setShapeEdit(true);
+  };
+  const updateRoomShape = (shapeId: string, patch: Partial<SceneRoomShape>) => {
+    if (!room?.shapes) return;
+    changeShape({ ...room, shapes: room.shapes.map((s) => (s.id === shapeId ? { ...s, ...patch } : s)) }, true);
+  };
+  const removeRoomShape = (shapeId: string) => {
+    if (!room?.shapes) return;
+    const rest = room.shapes.filter((s) => s.id !== shapeId);
+    changeShape({ ...room, shapes: rest.length ? rest : null }, true);
   };
 
   /** Środek sali przed zmianą — po wczytaniu nowej sali elementy przesuwają się o różnicę środków. */
@@ -895,9 +946,15 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           onBlur={rename} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} aria-label="Nazwa wizualizacji" />
         <span className={`text-xs ${dirty ? 'text-amber-300' : 'text-[#e5e4e2]/50'}`}>{saveText}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button type="button" className={secondaryButton} onClick={doUndo} disabled={!canEdit || !undo.current.length} title="Cofnij (Cmd/Ctrl+Z)"><Undo2 className="h-4 w-4" /></button>
-          <button type="button" className={secondaryButton} onClick={doRedo} disabled={!canEdit || !redo.current.length} title="Ponów (Cmd/Ctrl+Shift+Z)"><Redo2 className="h-4 w-4" /></button>
-          <button type="button" className={secondaryButton} onClick={() => viewRef.current?.fit()} title="Cała sala"><Maximize2 className="h-4 w-4" /></button>
+          <VisualizationHint placement="bottom" title="Cofnij (Cmd/Ctrl+Z)" text="Ostatnia zmiana sceny: elementy, kształt sali i jej kształty, grupy.">
+            <button type="button" aria-label="Cofnij" className={secondaryButton} onClick={doUndo} disabled={!canEdit || !undo.current.length}><Undo2 className="h-4 w-4" /></button>
+          </VisualizationHint>
+          <VisualizationHint placement="bottom" title="Ponów (Cmd/Ctrl+Shift+Z)" text="Przywraca cofniętą zmianę.">
+            <button type="button" aria-label="Ponów" className={secondaryButton} onClick={doRedo} disabled={!canEdit || !redo.current.length}><Redo2 className="h-4 w-4" /></button>
+          </VisualizationHint>
+          <VisualizationHint placement="bottom" title="Cała sala" text="Widok tak, żeby było widać całą salę.">
+            <button type="button" aria-label="Cała sala" className={secondaryButton} onClick={() => viewRef.current?.fit()}><Maximize2 className="h-4 w-4" /></button>
+          </VisualizationHint>
           <button type="button" className={secondaryButton} onClick={requestSave} disabled={!canEdit || !dirty || saving} title="Zapisz wizualizację (Cmd/Ctrl+S)">
             <Save className="h-4 w-4" />Zapisz
           </button>
@@ -977,19 +1034,21 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                     ))}
                   </div>
                   {canEdit && (
-                    <div className="space-y-2">
-                      <p className={label}>Kształt sali — gotowy na start, potem narożniki i łuki:</p>
-                      <div className="flex flex-wrap gap-1">
-                        {ROOM_SHAPES.map((shape) => (
-                          <button key={shape.id} type="button" onClick={() => shapePreset(shape.id)}
-                            className="rounded-md border border-[#d3bb73]/20 px-2 py-1 text-xs text-[#d3bb73] hover:bg-[#d3bb73]/10">{shape.label}</button>
-                        ))}
-                      </div>
-                      <button type="button" className={shapeEdit ? primaryButton : secondaryButton} onClick={() => setShapeEdit((v) => !v)}>
-                        <PenLine className="h-4 w-4" />{shapeEdit ? 'Zakończ edycję kształtu' : 'Edytuj narożniki na widoku'}
-                      </button>
+                    <div className="flex flex-wrap gap-2">
+                      <VisualizationHint title="Edycja kształtu na widoku"
+                        text="Złote narożniki — przeciągnij (Alt + klik — usuń), białe środki ścian — nowy narożnik. Kształty sali: środek — przesuń (Alt + klik — usuń), biały narożnik — rozmiar.">
+                        <button type="button" className={shapeEdit ? primaryButton : secondaryButton} onClick={() => setShapeEdit((v) => !v)}>
+                          <PenLine className="h-4 w-4" />{shapeEdit ? 'Zakończ edycję kształtu' : 'Edytuj kształt na widoku'}
+                        </button>
+                      </VisualizationHint>
+                      {room.outline && (
+                        <VisualizationHint title="Przywróć prostokąt" text="Sala bazowa znów prostokątem z wymiarów obrysu (bez narożników i łuków). Kształty sali zostają.">
+                          <button type="button" className={secondaryButton} onClick={resetOutline}><Square className="h-4 w-4" />Przywróć prostokąt</button>
+                        </VisualizationHint>
+                      )}
                     </div>
                   )}
+                  <RoomShapesCard shapes={room.shapes ?? []} canEdit={canEdit} onAdd={addRoomShape} onChange={updateRoomShape} onRemove={removeRoomShape} />
                   {room.outline && (
                     <details className="rounded-lg bg-[#0f1119]/50 p-2">
                       <summary className="cursor-pointer text-xs text-[#e5e4e2]/70">Ściany i łuki ({room.outline.length})</summary>
@@ -1235,8 +1294,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 // MARK: Wymiar sali
 
 /** Wymiar sali: wpisywanie bez przeskakiwania wartości, zapis po wyjściu z pola albo Enter (w zakresie). */
-function RoomDimension({ text, value, min, max, disabled, onCommit }: {
-  text: string; value: number; min: number; max: number; disabled: boolean; onCommit: (value: number) => void;
+function RoomDimension({ text, value, min, max, disabled, onCommit, unit = 'm' }: {
+  text: string; value: number; min: number; max: number; disabled: boolean; onCommit: (value: number) => void; unit?: string;
 }) {
   const [draft, setDraft] = useState(String(value).replace('.', ','));
   useEffect(() => { setDraft(String(value).replace('.', ',')); }, [value]);
@@ -1249,7 +1308,7 @@ function RoomDimension({ text, value, min, max, disabled, onCommit }: {
   };
   return (
     <label className="block">
-      <span className={label}>{text} [m]</span>
+      <span className={label}>{text} [{unit}]</span>
       <input inputMode="decimal" disabled={disabled} className={inputClass} value={draft} onChange={(e) => setDraft(e.target.value)}
         onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
     </label>
@@ -1515,6 +1574,98 @@ function GroupName({ value, disabled, onCommit }: { value: string; disabled: boo
 }
 
 /** Sekcja „Grupy”: drzewo grup sceny (grupy w grupach z wcięciem), nazwa, zaznaczenie, powielanie, rozgrupowanie. */
+/** Opisy przycisków w wierszu grupy (dymek „co to”; te same teksty na Macu). */
+const GROUP_HINTS = {
+  select: 'Zaznacza wszystkie elementy tej grupy na widoku — potem przesuniesz, wyrównasz albo obrócisz je razem.',
+  repeat: 'Kilka kopii grupy obok siebie (np. kolejne stoły bufetowe) — liczba, kierunek patrząc ze sceny i odstęp.',
+  library: 'Zapisuje grupę w bazie — w innych wizualizacjach wstawisz ją z palety („Zapisane grupy”).',
+  dissolve: 'Usuwa grupę, elementy zostają na miejscu (grupy w niej idą piętro wyżej).',
+};
+
+/** Kształty sali bez rzutu: „Dodaj” / „Odejmij” prostokąt albo owal, wymiary, obrót, położenie, zmiana rodzaju, usunięcie. */
+function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove }: {
+  shapes: SceneRoomShape[]; canEdit: boolean;
+  onAdd: (op: RoomShapeOp, kind: RoomShapeKind) => void;
+  onChange: (id: string, patch: Partial<SceneRoomShape>) => void;
+  onRemove: (id: string) => void;
+}) {
+  const choices: { op: RoomShapeOp; kind: RoomShapeKind; hint: string }[] = [
+    { op: 'add', kind: 'rect', hint: 'Dobudówka albo wnęka za ścianą — prostokąt wystający za salę.' },
+    { op: 'add', kind: 'ellipse', hint: 'Półokrągła wnęka (apsyda) albo zaokrąglona dobudówka.' },
+    { op: 'cut', kind: 'rect', hint: 'Ścięty narożnik (sala w kształcie litery L), filar, klatka schodowa.' },
+    { op: 'cut', kind: 'ellipse', hint: 'Okrągły słup, atrium albo zaokrąglony narożnik.' },
+  ];
+  const fields: { key: 'length' | 'width' | 'rotation' | 'x' | 'y'; text: string; min: number; max: number; unit?: string }[] = [
+    { key: 'length', text: 'Długość', min: ROOM_SHAPE_LIMITS.min, max: ROOM_SHAPE_LIMITS.max },
+    { key: 'width', text: 'Szerokość', min: ROOM_SHAPE_LIMITS.min, max: ROOM_SHAPE_LIMITS.max },
+    { key: 'rotation', text: 'Obrót', min: -180, max: 180, unit: '°' },
+    { key: 'x', text: 'X', min: -1000, max: 1000 },
+    { key: 'y', text: 'Y', min: -1000, max: 1000 },
+  ];
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <p className="text-xs font-medium text-[#e5e4e2]/80">Kształty sali</p>
+      <p className="text-[11px] text-[#e5e4e2]/50">
+        Dodaj albo odejmij kształt — sala zostaje, a każdy kształt przesuniesz, zmienisz i usuniesz osobno. Odejmowane wycinają też
+        z dodanych. Na widoku (edycja kształtu): środek kształtu — przesuń (Alt + klik — usuń), biały narożnik — rozmiar.
+      </p>
+      {canEdit && (
+        <div className="grid grid-cols-2 gap-1">
+          {choices.map((choice) => (
+            <VisualizationHint key={`${choice.op}-${choice.kind}`} title={`${choice.op === 'add' ? 'Dodaj' : 'Odejmij'} ${ROOM_SHAPE_LABELS[choice.kind]}`} text={choice.hint}>
+              <button type="button" onClick={() => onAdd(choice.op, choice.kind)}
+                className="flex w-full items-center gap-1 rounded-md border border-[#d3bb73]/20 px-2 py-1 text-xs text-[#d3bb73] hover:bg-[#d3bb73]/10">
+                {choice.op === 'add' ? <Plus className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
+                {choice.op === 'add' ? 'Dodaj' : 'Odejmij'} {ROOM_SHAPE_LABELS[choice.kind]}
+              </button>
+            </VisualizationHint>
+          ))}
+        </div>
+      )}
+      {shapes.map((shape, index) => (
+        <div key={shape.id} className="space-y-1 rounded-md border border-[#d3bb73]/10 p-2">
+          <div className="flex items-center gap-2">
+            <span className={`text-xs font-medium ${shape.op === 'add' ? 'text-[#69db7c]' : 'text-[#ff8787]'}`}>
+              {index + 1}. {shape.op === 'add' ? 'Dodany' : 'Odjęty'} {ROOM_SHAPE_LABELS[shape.kind]}
+            </span>
+            {canEdit && (
+              <div className="ml-auto flex items-center gap-1">
+                <div className="flex overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
+                  {(['add', 'cut'] as const).map((op) => (
+                    <button key={op} type="button" onClick={() => onChange(shape.id, { op })}
+                      className={`px-2 py-0.5 ${shape.op === op ? 'bg-[#d3bb73]/20 text-[#e5e4e2]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
+                      {op === 'add' ? 'Dodaj' : 'Odejmij'}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex overflow-hidden rounded-md border border-[#d3bb73]/20 text-[11px]">
+                  {(['rect', 'ellipse'] as const).map((kind) => (
+                    <button key={kind} type="button" onClick={() => onChange(shape.id, { kind })}
+                      className={`px-2 py-0.5 ${shape.kind === kind ? 'bg-[#d3bb73]/20 text-[#e5e4e2]' : 'text-[#d3bb73] hover:bg-[#d3bb73]/10'}`}>
+                      {ROOM_SHAPE_LABELS[kind]}
+                    </button>
+                  ))}
+                </div>
+                <VisualizationHint title="Usuń kształt" text="Sala bez tego kształtu (Cmd/Ctrl+Z cofa).">
+                  <button type="button" aria-label="Usuń kształt" className="p-1 text-[#ff8787] hover:text-[#e5e4e2]" onClick={() => onRemove(shape.id)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </VisualizationHint>
+              </div>
+            )}
+          </div>
+          <div className="grid grid-cols-5 gap-1">
+            {fields.map((field) => (
+              <RoomDimension key={field.key} text={field.text} unit={field.unit} value={shape[field.key]} min={field.min} max={field.max}
+                disabled={!canEdit} onCommit={(v) => onChange(shape.id, { [field.key]: v })} />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function GroupsCard({ rows, canEdit, active, onSelect, onRename, onDissolve, onRepeat, onSaveBlock }: {
   rows: SceneGroupRow[]; canEdit: boolean; active: string | null;
   onSelect: (id: string) => void; onRename: (id: string, name: string) => void; onDissolve: (id: string) => void; onRepeat: (id: string) => void;
@@ -1538,22 +1689,30 @@ function GroupsCard({ rows, canEdit, active, onSelect, onRename, onDissolve, onR
           style={{ paddingLeft: 4 + row.depth * 14 }}>
           <GroupName value={row.name} disabled={!canEdit} onCommit={(name) => onRename(row.id, name)} />
           <span className="shrink-0 text-xs text-[#e5e4e2]/50">{row.count} el.</span>
-          <button type="button" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" title="Zaznacz grupę" onClick={() => onSelect(row.id)}>
-            <MousePointerClick className="h-4 w-4" />
-          </button>
+          <VisualizationHint title="Zaznacz grupę" text={GROUP_HINTS.select}>
+            <button type="button" aria-label="Zaznacz grupę" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" onClick={() => onSelect(row.id)}>
+              <MousePointerClick className="h-4 w-4" />
+            </button>
+          </VisualizationHint>
           {canEdit && (
             <>
-              <button type="button" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" title="Powiel…" onClick={() => onRepeat(row.id)}>
-                <Repeat className="h-4 w-4" />
-              </button>
-              {onSaveBlock && (
-                <button type="button" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" title="Zapisz w bibliotece…" onClick={() => onSaveBlock(row.id)}>
-                  <BookmarkPlus className="h-4 w-4" />
+              <VisualizationHint title="Powiel…" text={GROUP_HINTS.repeat}>
+                <button type="button" aria-label="Powiel grupę" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" onClick={() => onRepeat(row.id)}>
+                  <Repeat className="h-4 w-4" />
                 </button>
+              </VisualizationHint>
+              {onSaveBlock && (
+                <VisualizationHint title="Zapisz w bibliotece…" text={GROUP_HINTS.library}>
+                  <button type="button" aria-label="Zapisz grupę w bibliotece" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" onClick={() => onSaveBlock(row.id)}>
+                    <BookmarkPlus className="h-4 w-4" />
+                  </button>
+                </VisualizationHint>
               )}
-              <button type="button" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" title="Rozgrupuj (elementy zostają)" onClick={() => onDissolve(row.id)}>
-                <Ungroup className="h-4 w-4" />
-              </button>
+              <VisualizationHint title="Rozgrupuj" text={GROUP_HINTS.dissolve}>
+                <button type="button" aria-label="Rozgrupuj" className="shrink-0 p-1 text-[#d3bb73] hover:text-[#e5e4e2]" onClick={() => onDissolve(row.id)}>
+                  <Ungroup className="h-4 w-4" />
+                </button>
+              </VisualizationHint>
             </>
           )}
         </div>

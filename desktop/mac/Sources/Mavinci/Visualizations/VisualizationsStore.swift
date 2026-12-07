@@ -102,9 +102,22 @@ struct VisualizationCreateRequest {
     /// Trwa tworzenie wizualizacji — kolejne „Utwórz” nic nie robi (arkusz pokazuje postęp).
     @Published private(set) var creatingNow = false
     private var revision = 0
-    private var undoStack: [[SceneItem]] = []
-    private var redoStack: [[SceneItem]] = []
-    private var dragBase: [SceneItem]?
+    /// Stan do cofania: elementy, sala bez rzutu (narożniki, łuki, kształty) i nazwy grup.
+    private struct Snapshot {
+        var items: [SceneItem]
+        var room: SceneRoom?
+        var groupNames: [String: String]
+    }
+    private var undoStack: [Snapshot] = []
+    private var redoStack: [Snapshot] = []
+    /// Stan przed przeciąganiem elementów / narożnika albo kształtu sali (jeden krok cofania na całe przeciągnięcie).
+    private var dragBase: Snapshot?
+    private var roomBase: Snapshot?
+    /// Cofanie okna edytora (Edycja → Cofnij / Ponów, ⌘Z / ⇧⌘Z): każdy krok sceny to krok w menedżerze okna, który
+    /// wywołuje `stepBack` / `stepForward` (`VisualizationEditorView` przekazuje `@Environment(\.undoManager)`).
+    weak var undoManager: UndoManager?
+    /// Ściany sali bez rzutu z kształtami — liczone raz na zmianę sali (przyciąganie, przejścia).
+    private var wallCache: (room: SceneRoom, walls: [Double])?
 
     var api: NativeAPI? { workspace?.nativeAPI() }
     var canUndo: Bool { !undoStack.isEmpty }
@@ -142,7 +155,7 @@ struct VisualizationCreateRequest {
     func reset() {
         list = []; payload = nil; items = []; room = nil; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
-        undoStack = []; redoStack = []; dragBase = nil; savedDoc = nil; leave = nil; conflictOpen = false
+        clearHistory(); savedDoc = nil; leave = nil; conflictOpen = false
     }
 
     func failureText(_ error: Error, _ fallback: String) -> String {
@@ -214,7 +227,7 @@ struct VisualizationCreateRequest {
         axisSetting = nil
         clearanceSetting = nil
         savedDoc = nil
-        undoStack = []; redoStack = []; dragBase = nil
+        clearHistory()
         guard let id else { await load(); return }
         await loadDetail(id, keepItems: false)
         if fullCatalog.isEmpty { await loadCatalog() }
@@ -241,7 +254,7 @@ struct VisualizationCreateRequest {
                 axisSetting = detail.visualization.scene.axis
                 clearanceSetting = detail.visualization.scene.clearance
                 groupNames = detail.visualization.scene.groupNames ?? [:]
-                undoStack = []; redoStack = []; dragBase = nil
+                clearHistory()
                 let present = Set(items.map(\.id))
                 selection = selection.filter { present.contains($0) }
                 savedDoc = currentDoc
@@ -301,25 +314,61 @@ struct VisualizationCreateRequest {
 
     // MARK: Edycja sceny
 
-    func apply(_ next: [SceneItem], commit: Bool = true) {
-        if commit {
-            undoStack.append(items)
-            if undoStack.count > 100 { undoStack.removeFirst() }
-            redoStack = []
+    private var snapshot: Snapshot { Snapshot(items: items, room: room, groupNames: groupNames) }
+
+    /// Krok cofania (stan sprzed zmiany) — także w menedżerze cofania okna (Edycja → Cofnij, ⌘Z).
+    private func record(_ before: Snapshot) {
+        undoStack.append(before)
+        if undoStack.count > 100 { undoStack.removeFirst() }
+        redoStack = []
+        undoManager?.registerUndo(withTarget: self) { store in MainActor.assumeIsolated { store.stepBack(registering: true) } }
+    }
+
+    private func restore(_ state: Snapshot) {
+        items = state.items
+        room = state.room
+        groupNames = state.groupNames
+    }
+
+    /// Nowa wizualizacja albo scena z serwera — bez historii (także w menedżerze cofania okna).
+    private func clearHistory() {
+        undoStack = []; redoStack = []; dragBase = nil; roomBase = nil
+        undoManager?.removeAllActions(withTarget: self)
+    }
+
+    /// Cofnięcie kroku; `registering` — wywołanie z menedżera cofania (krok „Ponów” trafia do menedżera).
+    private func stepBack(registering: Bool) {
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(snapshot)
+        restore(prev)
+        if registering {
+            undoManager?.registerUndo(withTarget: self) { store in MainActor.assumeIsolated { store.stepForward(registering: true) } }
         }
+    }
+
+    private func stepForward(registering: Bool) {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(snapshot)
+        restore(next)
+        if registering {
+            undoManager?.registerUndo(withTarget: self) { store in MainActor.assumeIsolated { store.stepBack(registering: true) } }
+        }
+    }
+
+    func apply(_ next: [SceneItem], commit: Bool = true) {
+        if commit { record(snapshot) }
         items = next
     }
 
     /// Przeciąganie na rzucie: na żywo, na końcu jeden krok cofania.
     func drag(_ next: [SceneItem], finished: Bool) {
         if !finished {
-            if dragBase == nil { dragBase = items }
+            if dragBase == nil { dragBase = snapshot }
             items = next
             return
         }
-        undoStack.append(dragBase ?? items)
+        record(dragBase ?? snapshot)
         dragBase = nil
-        redoStack = []
         items = next
     }
 
@@ -338,16 +387,13 @@ struct VisualizationCreateRequest {
         apply(next)
     }
 
+    /// „Cofnij” na pasku i ⌘Z na widoku: przez menedżer cofania okna (ten sam stan co Edycja → Cofnij), bez niego — wprost.
     func undo() {
-        guard let prev = undoStack.popLast() else { return }
-        redoStack.append(items)
-        items = prev
+        if let manager = undoManager, manager.canUndo { manager.undo() } else { stepBack(registering: false) }
     }
 
     func redo() {
-        guard let next = redoStack.popLast() else { return }
-        undoStack.append(items)
-        items = next
+        if let manager = undoManager, manager.canRedo { manager.redo() } else { stepForward(registering: false) }
     }
 
     /// Wysokość podstawy zaznaczonych o `delta` (PageUp / PageDown) — elementy z wysokością podstawy.
@@ -358,10 +404,14 @@ struct VisualizationCreateRequest {
         }
     }
 
-    /// Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi.
+    /// Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi; sala bez rzutu — z kształtami, liczone raz na zmianę.
     var wallSegments: [Double] {
         if payload?.plan != nil { return lines?.linie.sciany ?? [] }
-        return room?.wallSegments ?? []
+        guard let room else { return [] }
+        if let cache = wallCache, cache.room == room { return cache.walls }
+        let walls = room.wallSegments
+        wallCache = (room: room, walls: walls)
+        return walls
     }
 
     /// Wysokość sali (słupy, sufit) — jak `sceneCeiling` w CRM.
@@ -435,29 +485,67 @@ struct VisualizationCreateRequest {
         apply(items + created)
     }
 
-    /// Kształt sali bez rzutu (narożniki, łuki) z edytora albo panelu: na żywo, `commit` — koniec zmiany ze sprawdzeniem.
+    /// Kształt sali bez rzutu (narożniki, łuki, kształty dodawane i odejmowane) z widoku albo panelu: na żywo, `commit` —
+    /// koniec zmiany ze sprawdzeniem (nieprawidłowy kształt wraca do stanu sprzed zmiany) i jeden krok cofania.
     func setRoomShape(_ next: SceneRoom, commit: Bool) {
         guard payload?.plan == nil else { return }
-        guard commit else { room = next; return }
+        guard commit else {
+            if roomBase == nil { roomBase = snapshot }
+            room = next
+            return
+        }
+        let before = roomBase ?? snapshot
+        roomBase = nil
         let checked = next.checked()
-        guard let valid = checked.room else { workspace?.error = checked.error; return }
+        guard let valid = checked.room else {
+            room = before.room
+            workspace?.error = checked.error
+            return
+        }
+        guard valid != before.room else { room = valid; return }
+        record(before)
         room = valid
     }
 
-    /// Gotowy kształt sali („Prostokąt”, „Litera L”, „Z wnęką”, „Z łukiem”).
-    func applyRoomPreset(_ kind: String) {
-        guard let current = room else { return }
-        if kind == "rect" {
-            let b = current.bounds
-            var next = current
-            next.outline = nil; next.arcs = nil
-            next.length = (Double(b.width) * 100).rounded() / 100
-            next.width = (Double(b.height) * 100).rounded() / 100
-            setRoomShape(next, commit: true)
+    /// Sala bazowa znów prostokątem (bez narożników i łuków, wymiary obrysu); kształty zostają.
+    func resetOutline() {
+        guard let current = room, current.hasShape else { return }
+        let b = current.baseBounds
+        var next = current
+        next.outline = nil; next.arcs = nil
+        next.length = (Double(b.width) * 100).rounded() / 100
+        next.width = (Double(b.height) * 100).rounded() / 100
+        setRoomShape(next, commit: true)
+    }
+
+    /// „Dodaj” / „Odejmij” kształt sali — od razu widoczny (edycję na widoku włącza widok).
+    func addRoomShape(_ op: SceneRoomShape.Op, _ kind: SceneRoomShape.Kind) {
+        guard canEdit, let current = room else { return }
+        var list = current.shapes ?? []
+        guard list.count < SceneRoomShape.maxCount else {
+            workspace?.error = "Najwyżej \(SceneRoomShape.maxCount) kształtów sali."
             return
         }
-        let preset = SceneRoom.preset(kind, length: current.length, width: current.width)
-        setRoomShape(current.with(outline: preset.outline, arcs: preset.arcs), commit: true)
+        list.append(current.newShape(op, kind, id: "k" + String(SceneGroups.newID().prefix(10))))
+        var next = current
+        next.shapes = list
+        setRoomShape(next, commit: true)
+    }
+
+    func updateRoomShape(_ id: String, _ change: (inout SceneRoomShape) -> Void) {
+        guard canEdit, let current = room, var list = current.shapes, let index = list.firstIndex(where: { $0.id == id }) else { return }
+        change(&list[index])
+        var next = current
+        next.shapes = list
+        setRoomShape(next, commit: true)
+    }
+
+    func removeRoomShape(_ id: String) {
+        guard canEdit, let current = room, let list = current.shapes else { return }
+        let rest = list.filter { $0.id != id }
+        var next = current
+        next.shapes = rest.isEmpty ? nil : rest
+        setRoomShape(next, commit: true)
     }
 
     /// Zmiana sali (rzut i części albo lokalizacja i sala z wymiarów): zapis razem z bieżącą sceną (niezapisane zmiany nie
@@ -807,7 +895,10 @@ struct VisualizationCreateRequest {
             clamped[keyPath: limit.key] = v.isFinite ? min(limit.max, max(limit.min, (v * 100).rounded() / 100)) : (room ?? SceneRoom.standard)[keyPath: limit.key]
         }
         guard clamped != room else { return }
-        room = clamped
+        let checked = clamped.checked()
+        guard let valid = checked.room else { workspace?.error = checked.error; return }
+        record(snapshot)
+        room = valid
     }
 
     // MARK: Zapis

@@ -16,6 +16,7 @@ import {
   TABLE_HEIGHT_M, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
 import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualizationGroups';
+import { roomShapeCorner, roomShapeRing } from '@/lib/CRM/visualizations/visualizationRoomShapes';
 import {
   SceneRenderer, fromGl, invert, lookAt, multiply, ortho, perspective, pickItem, project, raySolid, segmentData, toGl, venueMeshes,
   type Mat4, type Vec3,
@@ -23,6 +24,7 @@ import {
 import { PALETTE_MIME, type PaletteChoice } from './VisualizationPalette';
 import type { VisualizationPowerPoint } from '@/lib/CRM/visualizations/visualizationPower';
 import type { PlanLines, VisualizationPlan } from './visualizationsApi';
+import VisualizationHint from './VisualizationHint';
 
 /*
  * Edytor sceny w 3D (CRM; Mac — `VisualizationCanvasView.swift` w SceneKit): sala z rzutu obiektu albo z wymiarów,
@@ -62,7 +64,7 @@ interface Props {
   onChange: (items: SceneItem[], commit: boolean) => void;
   /** Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi. */
   walls: number[];
-  /** Edycja kształtu sali bez rzutu (narożniki i łuki). */
+  /** Edycja kształtu sali bez rzutu (narożniki i łuki, kształty dodawane i odejmowane). */
   shapeEdit: boolean;
   onRoomChange: (room: SceneRoom, commit: boolean) => void;
   /** Element z palety upuszczony na podłogę w punkcie rzutu. */
@@ -117,7 +119,10 @@ type Drag =
     /** Kilka elementów: obrót wokół środka zaznaczenia o kąt od kierunku startowego. */
     group: { center: [number, number]; start: number; origins: { id: string; x: number; y: number; rotation: number }[] } | null;
   }
-  | { mode: 'vertex'; index: number; moved: boolean };
+  | { mode: 'vertex'; index: number; moved: boolean }
+  /** Kształt sali: przesuwanie za środek (`offset` — środek minus punkt chwycenia) albo rozmiar za narożnik. */
+  | { mode: 'shape'; index: number; offset: [number, number]; moved: boolean }
+  | { mode: 'shapeSize'; index: number; moved: boolean };
 
 const VIEW_KEY = 'mavinci.visualizations.view';
 const FOV = (45 * Math.PI) / 180;
@@ -125,15 +130,23 @@ const FAR = 1000;
 /** Elementy bez wysokości podstawy (jak pola w panelu elementu). */
 const LOCKED_Z = new Set<string>(LOCKED_HEIGHT_KINDS);
 const VERTEX_SIZE = 0.4;
-/** Uchwyty kształtu sali: narożniki (złote) i środki ścian (białe), jako bryły do rysowania i trafiania. */
-function shapeHandles(room: SceneRoom): { vertices: SceneSolid[]; edges: SceneSolid[] } {
+/** Kolory kształtów sali na widoku: dodawane — zielone, odejmowane — czerwone. */
+const SHAPE_COLORS = { add: '#2f9e44', cut: '#e03131' } as const;
+/**
+ * Uchwyty kształtu sali: narożniki (złote) i środki ścian (białe) sali bazowej, środki kształtów (przesuwanie; kolor jak
+ * kształt) i ich narożniki (białe — rozmiar), jako bryły do rysowania i trafiania.
+ */
+function shapeHandles(room: SceneRoom): { vertices: SceneSolid[]; edges: SceneSolid[]; centers: SceneSolid[]; corners: SceneSolid[] } {
   const { outline, arcs } = roomOutline(room);
   const solid = (x: number, y: number, shape: SceneSolid['shape'], size: number, color: string): SceneSolid => ({
     shape, center: [x, y, size / 2], size: [size, size, size], yaw: 0, pitch: 0, color, opacity: 1,
   });
+  const shapes = room.shapes ?? [];
   return {
     vertices: outline.map(([x, y]) => solid(x, y, 'box', VERTEX_SIZE, '#d3bb73')),
     edges: outline.map((_, i) => { const [x, y] = roomEdgeMidpoint(outline, arcs, i); return solid(x, y, 'cylinder', 0.3, '#ffffff'); }),
+    centers: shapes.map((s) => solid(s.x, s.y, 'cylinder', 0.5, SHAPE_COLORS[s.op])),
+    corners: shapes.map((s) => { const [x, y] = roomShapeCorner(s); return solid(x, y, 'box', 0.3, '#ffffff'); }),
   };
 }
 const snap = (value: number, step: number) => Math.round(Math.round(value / step) * step * 1000) / 1000;
@@ -339,7 +352,7 @@ export default function VisualizationCanvas({
 
   useEffect(() => {
     const solids = items.flatMap((item) => sceneItemSolids(item, entryOf(item), ceiling).map((solid) => ({ solid, selected: !editingShape && selectedSet.has(item.id) })));
-    if (handles) solids.push(...[...handles.vertices, ...handles.edges].map((solid) => ({ solid, selected: false })));
+    if (handles) solids.push(...[...handles.vertices, ...handles.edges, ...handles.centers, ...handles.corners].map((solid) => ({ solid, selected: false })));
     // Źródła prądu: słupki (230 V — niebieskie, 400 V — czerwone), nie do zaznaczania.
     for (const point of placedPower) {
       solids.push({ solid: {
@@ -406,6 +419,20 @@ export default function VisualizationCanvas({
       groups.push({ color: '#e8590c', alpha: 0.45, data: segmentData(edges) });
       groups.push({ color: '#c92a2a', alpha: 0.9, data: segmentData(marks) });
     }
+    // Edycja kształtu sali: obrysy kształtów dodawanych (zielone) i odejmowanych (czerwone).
+    if (editingShape && room?.shapes?.length) {
+      for (const op of ['add', 'cut'] as const) {
+        const flat: number[] = [];
+        for (const shape of room.shapes.filter((s) => s.op === op)) {
+          const ring = roomShapeRing(shape);
+          ring.forEach(([x, y], k) => {
+            const [nx, ny] = ring[(k + 1) % ring.length];
+            flat.push(x, y, 0.02, nx, ny, 0.02);
+          });
+        }
+        if (flat.length) groups.push({ color: SHAPE_COLORS[op], alpha: 0.95, data: segmentData(flat) });
+      }
+    }
     if (layers.power && powerLinks.length) {
       const flat: number[] = [];
       for (let k = 0; k + 3 < powerLinks.length; k += 4) flat.push(powerLinks[k], powerLinks[k + 1], 0.03, powerLinks[k + 2], powerLinks[k + 3], 0.03);
@@ -414,7 +441,7 @@ export default function VisualizationCanvas({
     setConflicts(found);
     renderer.current?.setOverlay(groups);
     requestDraw();
-  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId]);
+  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId, editingShape, room]);
 
   // MARK: Widok
 
@@ -506,7 +533,10 @@ export default function VisualizationCanvas({
     return [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
   };
 
-  /** Edycja kształtu: narożnik (przeciąganie, Alt — usuń) albo środek ściany (nowy narożnik). */
+  /**
+   * Edycja kształtu: środek kształtu sali (przeciąganie, Alt — usuń kształt), narożnik kształtu (rozmiar), narożnik sali
+   * (przeciąganie, Alt — usuń) albo środek ściany (nowy narożnik).
+   */
   const shapeDown = (event: ReactPointerEvent<HTMLCanvasElement>): boolean => {
     const current = liveRoom.current;
     if (!handles || !current || event.button !== 0) return false;
@@ -516,6 +546,25 @@ export default function VisualizationCanvas({
       const t = raySolid(r.origin, r.dir, solid);
       return t !== null && (!best || t < best.t) ? { index, t } : best;
     }, null);
+    const shapes = current.shapes ?? [];
+    const corner = nearest(handles.corners);
+    if (corner && shapes[corner.index]) {
+      drag.current = { mode: 'shapeSize', index: corner.index, moved: false };
+      return true;
+    }
+    const center = nearest(handles.centers);
+    if (center && shapes[center.index]) {
+      if (event.altKey) {
+        const rest = shapes.filter((_, i) => i !== center.index);
+        onRoomChange({ ...current, shapes: rest.length ? rest : null }, true);
+        drag.current = null;
+        return true;
+      }
+      const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
+      const shape = shapes[center.index];
+      drag.current = { mode: 'shape', index: center.index, offset: p ? [shape.x - p[0], shape.y - p[1]] : [0, 0], moved: false };
+      return true;
+    }
     const { outline, arcs } = roomOutline(current);
     const vertex = nearest(handles.vertices);
     if (vertex) {
@@ -697,6 +746,28 @@ export default function VisualizationCanvas({
       onRoomChange({ ...current, outline, arcs }, false);
       return;
     }
+    if (d.mode === 'shape' || d.mode === 'shapeSize') {
+      const current = liveRoom.current;
+      const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
+      const shape = current?.shapes?.[d.index];
+      if (!current?.shapes || !shape || !p) return;
+      const step = event.altKey ? 0.001 : 0.05;
+      let next = shape;
+      if (d.mode === 'shape') {
+        next = { ...shape, x: snap(p[0] + d.offset[0], step), y: snap(p[1] + d.offset[1], step) };
+      } else {
+        // Narożnik w układzie kształtu (bez obrotu): rozmiar symetrycznie wokół środka.
+        const t = (shape.rotation * Math.PI) / 180;
+        const dx = p[0] - shape.x;
+        const dy = p[1] - shape.y;
+        const lx = dx * Math.cos(t) + dy * Math.sin(t);
+        const ly = -dx * Math.sin(t) + dy * Math.cos(t);
+        next = { ...shape, length: Math.max(0.1, snap(2 * Math.abs(lx), step)), width: Math.max(0.1, snap(2 * Math.abs(ly), step)) };
+      }
+      d.moved = true;
+      onRoomChange({ ...current, shapes: current.shapes.map((s, i) => (i === d.index ? next : s)) }, false);
+      return;
+    }
     if (d.mode === 'move') {
       const p = onPlane(event.clientX, event.clientY, d.point, d.normal);
       if (!p) return;
@@ -801,7 +872,7 @@ export default function VisualizationCanvas({
       if (d.toggle && !cancelled) toggleUnit(d.id);
       return;
     }
-    if (d.mode === 'vertex') {
+    if (d.mode === 'vertex' || d.mode === 'shape' || d.mode === 'shapeSize') {
       if (d.moved && liveRoom.current) onRoomChange(liveRoom.current, true);
       return;
     }
@@ -897,26 +968,32 @@ export default function VisualizationCanvas({
         ))}
       </div>
       <div className="absolute right-2 top-2 flex flex-wrap justify-end gap-1">
-        <button type="button" onClick={() => setWalls((w) => !w)} title={walls ? 'Ukryj ściany' : 'Pokaż ściany'}
-          className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
-          {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
-        </button>
+        <VisualizationHint placement="bottom" title={walls ? 'Ukryj ściany' : 'Pokaż ściany'} text="Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.">
+          <button type="button" onClick={() => setWalls((w) => !w)}
+            className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
+            {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
+          </button>
+        </VisualizationHint>
         {([
           { key: 'axis', label: 'Oś', title: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
           { key: 'rings', label: 'Przejścia', title: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },
           { key: 'coverage', label: 'Pokrycie', title: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
           { key: 'power', label: 'Prąd', title: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
         ] as const).map(({ key, label: text, title, Icon }) => (
-          <button key={key} type="button" onClick={() => toggleLayer(key)} title={title}
-            className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${layers[key]
-              ? 'border-[#1c1f33] bg-[#1c1f33] text-[#d3bb73]' : 'border-[#1f2330]/15 bg-white/90 text-[#1f2330] hover:bg-white'}`}>
-            <Icon className="h-3.5 w-3.5" />{text}
-          </button>
+          <VisualizationHint key={key} placement="bottom" title={text} text={title}>
+            <button type="button" onClick={() => toggleLayer(key)}
+              className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${layers[key]
+                ? 'border-[#1c1f33] bg-[#1c1f33] text-[#d3bb73]' : 'border-[#1f2330]/15 bg-white/90 text-[#1f2330] hover:bg-white'}`}>
+              <Icon className="h-3.5 w-3.5" />{text}
+            </button>
+          </VisualizationHint>
         ))}
-        <button type="button" onClick={() => fit()} title="Cała sala"
-          className="rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-[#1f2330] shadow-sm hover:bg-white">
-          <Maximize2 className="h-3.5 w-3.5" />
-        </button>
+        <VisualizationHint placement="bottom" title="Cała sala" text="Widok tak, żeby było widać całą salę.">
+          <button type="button" onClick={() => fit()} aria-label="Cała sala"
+            className="rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-[#1f2330] shadow-sm hover:bg-white">
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+        </VisualizationHint>
       </div>
       {layers.rings && (
         <div className={`pointer-events-none absolute right-2 top-12 rounded px-2 py-1 text-[11px] ${conflicts ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#2f9e44]'}`}>

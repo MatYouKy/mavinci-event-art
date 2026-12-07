@@ -9,7 +9,7 @@
 
 import { sceneItemSolids, triangulatePolygon, type SceneSolid } from '@/lib/CRM/visualizations/visualizationSolids';
 import {
-  roomBounds, roomPolygon, roomWallSegments, type SceneCatalogEntry, type SceneItem, type SceneRoom,
+  roomBounds, roomFloorTriangles, roomWallSegments, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 
 export type Vec3 = [number, number, number];
@@ -251,6 +251,16 @@ function floorOf(polys: [number, number][][]): Float32Array {
   return new Float32Array(data);
 }
 
+/** Podłoga z gotowych trójkątów (sala z dodanymi i odjętymi kształtami). */
+function floorOfTriangles(points: [number, number][]): Float32Array {
+  const data: number[] = [];
+  for (const [x, y] of points) {
+    const p = toGl(x, y, 0);
+    data.push(p[0], p[1], p[2], 0, 1, 0);
+  }
+  return new Float32Array(data);
+}
+
 function lineData(flat: number[], z: number): Float32Array {
   const count = Math.floor(flat.length / 4);
   const out = new Float32Array(count * 6);
@@ -283,6 +293,7 @@ export function venueMeshes(v: VenueInput): VenueMeshes {
   let bounds: [number, number, number, number] | null = null;
   const chosenPolys: [number, number][][] = [];
   const otherPolys: [number, number][][] = [];
+  let roomFloor: [number, number][] | null = null;
   if (v.lines || v.parts.length) {
     walls = v.lines?.linie.sciany ?? [];
     partitions = v.lines?.linie.podzialy ?? [];
@@ -306,7 +317,7 @@ export function venueMeshes(v: VenueInput): VenueMeshes {
   } else if (v.room) {
     bounds = roomBounds(v.room);
     walls = roomWallSegments(v.room);
-    chosenPolys.push(roomPolygon(v.room));
+    roomFloor = roomFloorTriangles(v.room);
   }
   const lines: VenueMeshes['lines'] = [];
   if (bounds) {
@@ -325,7 +336,7 @@ export function venueMeshes(v: VenueInput): VenueMeshes {
   return {
     walls: extrude(walls, v.ceiling),
     partitions: extrude(partitions, v.ceiling),
-    floor: floorOf(chosenPolys),
+    floor: roomFloor ? floorOfTriangles(roomFloor) : floorOf(chosenPolys),
     floorOther: floorOf(otherPolys),
     lines,
     bounds,

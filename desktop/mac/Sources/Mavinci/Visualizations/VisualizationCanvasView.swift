@@ -147,16 +147,17 @@ struct VisualizationCanvasView: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 6) {
                         Toggle(isOn: $controller.walls) { Label("Ściany", systemImage: controller.walls ? "eye" : "eye.slash") }
+                            .infoPopover(controller.walls ? "Ukryj ściany" : "Pokaż ściany", "Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.")
                         Toggle(isOn: $controller.showAxis) { Label("Oś", systemImage: "scope") }
-                            .help("Oś symetrii — elementy przyciągają się do niej")
+                            .infoPopover("Oś", "Oś symetrii — elementy przyciągają się do niej.")
                         Toggle(isOn: $controller.showRings) { Label("Przejścia", systemImage: "circle.dashed") }
-                            .help("Pierścienie przejść wokół stołów (przejście \(String(format: "%g", store.passage).replacingOccurrences(of: ".", with: ",")) m) — kolizje na czerwono")
+                            .infoPopover("Przejścia", ringsHint)
                         Toggle(isOn: $controller.showCoverage) { Label("Pokrycie", systemImage: "dot.radiowaves.right") }
-                            .help("Oś i krawędzie pokrycia głośników do wysokości uszu widowni")
+                            .infoPopover("Pokrycie", "Oś i krawędzie pokrycia głośników do wysokości uszu widowni.")
                         Toggle(isOn: $controller.showPower) { Label("Prąd", systemImage: "powerplug") }
-                            .help("Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła")
+                            .infoPopover("Prąd", "Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła.")
                         Button { controller.fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                            .help("Cała sala")
+                            .infoPopover("Cała sala", "Widok tak, żeby było widać całą salę.")
                     }
                     .toggleStyle(.button)
                     .controlSize(.small)
@@ -192,6 +193,11 @@ struct VisualizationCanvasView: View {
 }
 
 extension VisualizationCanvasView {
+    var ringsHint: String {
+        let passage = String(format: "%g", store.passage).replacingOccurrences(of: ".", with: ",")
+        return "Pierścienie przejść wokół stołów (przejście \(passage) m) — kolizje na czerwono."
+    }
+
     var conflictsText: String {
         let n = controller.conflicts
         if n == 0 { return "Przejścia bez kolizji" }
@@ -307,6 +313,9 @@ final class VisualizationSCNView: SCNView {
         case move(MoveDrag, moved: Bool)
         case rotate(RotateDrag, moved: Bool)
         case vertex(index: Int, moved: Bool)
+        /// Kształt sali: przesuwanie za środek (`offset` — środek minus punkt chwycenia) albo rozmiar za narożnik.
+        case shape(index: Int, offset: CGPoint, moved: Bool)
+        case shapeSize(index: Int, moved: Bool)
     }
 
     private struct ItemKey: Equatable {
@@ -363,6 +372,9 @@ final class VisualizationSCNView: SCNView {
     private static let far = 1000.0
     private static let gold = NSColor(red: 0.83, green: 0.73, blue: 0.45, alpha: 1)
     private static let ink = NSColor(red: 0.12, green: 0.14, blue: 0.19, alpha: 1)
+    /// Kształty sali: dodawane (zielone) i odejmowane (czerwone), jak w CRM.
+    private static let shapeAdd = NSColor(red: 0.18, green: 0.62, blue: 0.27, alpha: 1)
+    private static let shapeCut = NSColor(red: 0.88, green: 0.19, blue: 0.19, alpha: 1)
 
     init(store: VisualizationsStore, controller: VisualizationSceneController) {
         self.store = store
@@ -680,16 +692,54 @@ final class VisualizationSCNView: SCNView {
             edge.renderingOrder = 19
             handlesRoot.addChildNode(edge)
         }
+        // Kształty sali: obrysy (dodawane — zielone, odejmowane — czerwone), środek do przesuwania, biały narożnik — rozmiar.
+        for (i, shape) in (room.shapes ?? []).enumerated() {
+            let color: NSColor = shape.op == .add ? Self.shapeAdd : Self.shapeCut
+            let ring = shape.ring
+            var flat: [Double] = []
+            for k in ring.indices {
+                let a = ring[k], b = ring[(k + 1) % ring.count]
+                flat += [Double(a.x), Double(a.y), Double(b.x), Double(b.y)]
+            }
+            if let geometry = Self.lineGeometry(flat, z: 0.02) {
+                geometry.materials = [onTop(color)]
+                let outline = SCNNode(geometry: geometry)
+                outline.renderingOrder = 18
+                handlesRoot.addChildNode(outline)
+            }
+            let disc = SCNCylinder(radius: 0.25, height: 0.3)
+            disc.materials = [onTop(color)]
+            let center = SCNNode(geometry: disc)
+            center.name = "shape:\(i)"
+            center.position = Self.scn(shape.x, shape.y, 0.15)
+            center.categoryBitMask = Self.handleMask
+            center.renderingOrder = 21
+            handlesRoot.addChildNode(center)
+            let box = SCNBox(width: 0.3, height: 0.3, length: 0.3, chamferRadius: 0.03)
+            box.materials = [onTop(.white)]
+            let corner = SCNNode(geometry: box)
+            corner.name = "size:\(i)"
+            corner.position = Self.scn(Double(shape.corner.x), Double(shape.corner.y), 0.15)
+            corner.categoryBitMask = Self.handleMask
+            corner.renderingOrder = 22
+            handlesRoot.addChildNode(corner)
+        }
     }
 
-    private func hitHandle(_ p: CGPoint) -> (vertex: Bool, index: Int)? {
+    /// Uchwyt pod kursorem: `vertex` / `edge` (sala bazowa), `shape` / `size` (kształt sali) i jego numer.
+    private func hitHandle(_ p: CGPoint) -> (kind: String, index: Int)? {
         guard let view else { return nil }
-        let results = view.hitTest(p, options: [.categoryBitMask: Self.handleMask, .searchMode: SCNHitTestSearchMode.closest.rawValue])
+        let results = view.hitTest(p, options: [.categoryBitMask: Self.handleMask, .searchMode: SCNHitTestSearchMode.all.rawValue])
+        var found: [(kind: String, index: Int)] = []
         for result in results {
             guard let name = result.node.name else { continue }
             let parts = name.split(separator: ":")
             guard parts.count == 2, let index = Int(parts[1]) else { continue }
-            return (parts[0] == "vertex", index)
+            found.append((kind: String(parts[0]), index: index))
+        }
+        // Uchwyty kształtów przed narożnikami sali (kształt na ścianie ma środek na krawędzi sali).
+        for kind in ["size", "shape", "vertex", "edge"] {
+            if let hit = found.first(where: { $0.kind == kind }) { return hit }
         }
         return nil
     }
@@ -734,12 +784,19 @@ final class VisualizationSCNView: SCNView {
     }
 
     private func floorNode(_ outline: [[Double]], color: NSColor) -> SCNNode? {
-        let points = outline.filter { $0.count > 1 }.map { CGPoint(x: $0[0], y: $0[1]) }
-        guard points.count >= 3 else { return nil }
+        floorNode(rings: [outline.filter { $0.count > 1 }.map { CGPoint(x: $0[0], y: $0[1]) }], color: color)
+    }
+
+    /// Podłoga z pierścieni (sala z kształtami: obrysy i otwory — reguła parzystości wycina otwory).
+    private func floorNode(rings: [[CGPoint]], color: NSColor) -> SCNNode? {
         let path = NSBezierPath()
-        path.move(to: points[0])
-        for p in points.dropFirst() { path.line(to: p) }
-        path.close()
+        path.windingRule = .evenOdd
+        for points in rings where points.count >= 3 {
+            path.move(to: points[0])
+            for p in points.dropFirst() { path.line(to: p) }
+            path.close()
+        }
+        guard !path.isEmpty else { return nil }
         let shape = SCNShape(path: path, extrusionDepth: 0.01)
         shape.materials = [material(color)]
         let node = SCNNode(geometry: shape)
@@ -775,10 +832,11 @@ final class VisualizationSCNView: SCNView {
                 floors.append(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true))
             }
         } else if let room = key.room {
-            // Sala z wymiarów albo z własnym kształtem (narożniki, łuki).
-            bounds = room.bounds
-            walls = room.wallSegments
-            floors.append((room.polygon.map { [Double($0.x), Double($0.y)] }, true))
+            // Sala z wymiarów albo z własnym kształtem (narożniki, łuki) i kształtami dodawanymi i odejmowanymi.
+            let region = room.region
+            bounds = SceneRoomRegion.bounds(region.walls) ?? room.baseBounds
+            walls = region.walls
+            if let node = floorNode(rings: region.rings, color: .white) { venueRoot.addChildNode(node) }
         }
         for floor in floors {
             if let node = floorNode(floor.outline, color: floor.chosen ? .white : NSColor(red: 0.87, green: 0.86, blue: 0.83, alpha: 1)) {
@@ -951,10 +1009,34 @@ final class VisualizationSCNView: SCNView {
             return
         }
         if let room = shapeRoom {
-            // Edycja kształtu: narożnik (przeciąganie, Option — usuń) albo środek ściany (nowy narożnik); reszta — widok.
+            // Edycja kształtu: kształt sali (środek — przesuwanie, Option — usuń; narożnik — rozmiar), narożnik sali
+            // (przeciąganie, Option — usuń) albo środek ściany (nowy narożnik); reszta — widok.
+            if !secondary, let handle = hitHandle(p), handle.kind == "shape" || handle.kind == "size" {
+                let shapes = room.shapes ?? []
+                guard handle.index < shapes.count else { return }
+                if handle.kind == "size" {
+                    drag = .shapeSize(index: handle.index, moved: false)
+                    return
+                }
+                if event.modifierFlags.contains(.option) {
+                    var next = room
+                    let rest = shapes.enumerated().filter { $0.offset != handle.index }.map { $0.element }
+                    next.shapes = rest.isEmpty ? nil : rest
+                    store.setRoomShape(next, commit: true)
+                    drag = nil
+                    return
+                }
+                let shape = shapes[handle.index]
+                var offset = CGPoint.zero
+                if let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) {
+                    offset = CGPoint(x: shape.x - at.x, y: shape.y - at.y)
+                }
+                drag = .shape(index: handle.index, offset: offset, moved: false)
+                return
+            }
             if !secondary, let handle = hitHandle(p) {
                 var (pts, arcs) = room.editable
-                if handle.vertex {
+                if handle.kind == "vertex" {
                     if event.modifierFlags.contains(.option) {
                         if pts.count > 3 {
                             pts.remove(at: handle.index); arcs.remove(at: handle.index)
@@ -1105,6 +1187,34 @@ final class VisualizationSCNView: SCNView {
             pts[index] = CGPoint(x: ((at.x / step).rounded() * step * 1000).rounded() / 1000, y: ((at.y / step).rounded() * step * 1000).rounded() / 1000)
             store.setRoomShape(room.with(outline: pts, arcs: editable.arcs), commit: false)
             drag = .vertex(index: index, moved: true)
+        case .shape(let index, let offset, _):
+            guard let room = store.room, var shapes = room.shapes, index < shapes.count,
+                  let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
+            let step = event.modifierFlags.contains(.option) ? 0.001 : 0.05
+            func snap(_ v: Double) -> Double { ((v / step).rounded() * step * 1000).rounded() / 1000 }
+            shapes[index].x = snap(at.x + Double(offset.x))
+            shapes[index].y = snap(at.y + Double(offset.y))
+            var next = room
+            next.shapes = shapes
+            store.setRoomShape(next, commit: false)
+            drag = .shape(index: index, offset: offset, moved: true)
+        case .shapeSize(let index, _):
+            guard let room = store.room, var shapes = room.shapes, index < shapes.count,
+                  let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
+            let step = event.modifierFlags.contains(.option) ? 0.001 : 0.05
+            func snap(_ v: Double) -> Double { ((v / step).rounded() * step * 1000).rounded() / 1000 }
+            // Narożnik w układzie kształtu (bez obrotu): rozmiar symetrycznie wokół środka.
+            let shape = shapes[index]
+            let t = shape.rotation * .pi / 180
+            let dx = at.x - shape.x, dy = at.y - shape.y
+            let lx = dx * cos(t) + dy * sin(t)
+            let ly = -dx * sin(t) + dy * cos(t)
+            shapes[index].length = max(0.1, snap(2 * abs(lx)))
+            shapes[index].width = max(0.1, snap(2 * abs(ly)))
+            var next = room
+            next.shapes = shapes
+            store.setRoomShape(next, commit: false)
+            drag = .shapeSize(index: index, moved: true)
         case .rotate(let r, _):
             guard let item = store.items.first(where: { $0.id == r.id }), let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
             let step = event.modifierFlags.contains(.shift) ? 1.0 : 15.0
@@ -1212,7 +1322,7 @@ final class VisualizationSCNView: SCNView {
             } else if r.toggle {
                 store.toggleUnit(r.id)
             }
-        case .vertex(_, let moved):
+        case .vertex(_, let moved), .shape(_, _, let moved), .shapeSize(_, let moved):
             if moved, let room = store.room { store.setRoomShape(room, commit: true) }
         }
     }
@@ -1283,6 +1393,11 @@ final class VisualizationSCNView: SCNView {
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if command && chars == "a" && shapeRoom == nil {
             store.selectAll()
+            return true
+        }
+        // ⌘Z / ⇧⌘Z — zwykle obsługuje Edycja → Cofnij (menedżer cofania okna); tu, gdy menu klawisza nie przejęło.
+        if command && chars == "z" && store.canEdit {
+            if shift { store.redo() } else { store.undo() }
             return true
         }
         // Przy edycji kształtu sali klawisze nie ruszają (niewidocznie) zaznaczonych elementów.

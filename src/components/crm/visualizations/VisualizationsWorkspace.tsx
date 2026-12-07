@@ -10,6 +10,7 @@ import { useDialog } from '@/contexts/DialogContext';
 import { cardClass, dangerButton, inputClass, primaryButton, secondaryButton } from '../social/socialUi';
 import VisualizationCreateDialog from './VisualizationCreateDialog';
 import VisualizationEditor from './VisualizationEditor';
+import VisualizationHint from './VisualizationHint';
 import {
   errorText, eventLabel, offerLabel, visualizationGet, visualizationPost, type VisualizationListItem,
 } from './visualizationsApi';
@@ -135,8 +136,16 @@ export default function VisualizationsWorkspace() {
                   {item.shared && <span className="flex items-center gap-1 text-[#d3bb73]"><Link2 className="h-3.5 w-3.5" />link dla klienta</span>}
                   <span className="text-[#e5e4e2]/40">{item.author ? `${item.author} · ` : ''}{new Date(item.updatedAt).toLocaleDateString('pl-PL')}</span>
                   <span className="ml-auto flex gap-1">
-                    {canCreate && <button type="button" className={secondaryButton} onClick={() => duplicate(item)} title="Kopiuj"><Copy className="h-4 w-4" /></button>}
-                    {item.canEdit && <button type="button" className={dangerButton} onClick={() => remove(item)} title="Usuń"><Trash2 className="h-4 w-4" /></button>}
+                    {canCreate && (
+                      <VisualizationHint title="Kopiuj" text="Kopia „… (kopia)” z tą samą salą, sceną i powiązaniami — bez przeliczonych plików.">
+                        <button type="button" aria-label="Kopiuj" className={secondaryButton} onClick={() => duplicate(item)}><Copy className="h-4 w-4" /></button>
+                      </VisualizationHint>
+                    )}
+                    {item.canEdit && (
+                      <VisualizationHint title="Usuń" text="Usuwa wizualizację (z pytaniem).">
+                        <button type="button" aria-label="Usuń" className={dangerButton} onClick={() => remove(item)}><Trash2 className="h-4 w-4" /></button>
+                      </VisualizationHint>
+                    )}
                   </span>
                 </div>
               </div>
