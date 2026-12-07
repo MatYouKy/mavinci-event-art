@@ -8,8 +8,11 @@
  * Te same reguły: Mac `Visualizations/VisualizationLights.swift`.
  */
 
-import { AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureLook, type FixtureAim } from './visualizationStructures';
+import { AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureSpec, type FixtureAim } from './visualizationStructures';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from './visualizationScene';
+
+/** Karta urządzenia potrzebna do światła: nazwa (wygląd głowicy), komórki i kąt z karty (u414). */
+type LightEntry = Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> & Partial<Pick<SceneCatalogEntry, 'light'>>;
 
 type V3 = [number, number, number];
 
@@ -19,8 +22,9 @@ export const LIGHTING_DEFAULT: SceneLighting = { on: false, ambient: 20, haze: 4
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** Kolory do wyboru (barwy jak z filtrów i diod RGBW; „Biel ciepła” ok. 3000 K). */
+/** Kolory do wyboru (barwy jak z filtrów i diod RGBW; „Żarówka” ok. 2400 K, „Biel ciepła” ok. 3000 K). */
 export const LIGHT_COLORS: { label: string; color: string }[] = [
+  { label: 'Żarówka', color: '#ffa046' },
   { label: 'Biel ciepła', color: '#ffc27a' },
   { label: 'Biel', color: '#fff3e2' },
   { label: 'Biel zimna', color: '#e4eeff' },
@@ -34,11 +38,22 @@ export const LIGHT_COLORS: { label: string; color: string }[] = [
   { label: 'Zielony', color: '#2ae05a' },
 ];
 export const LIGHT_DEFAULT_COLOR = '#fff3e2';
+/** Lampa retro (u414) świeci domyślnie jak żarówka (emulacja halogenu w Portman EVO). */
+export const RETRO_DEFAULT_COLOR = '#ffa046';
+export const defaultLightColor = (type: unknown) => (fixtureKind(type) === 'retro' ? RETRO_DEFAULT_COLOR : LIGHT_DEFAULT_COLOR);
 
-/** Kąt świecenia [°] (pełny kąt stożka) — zakres i domyślny według bryły (wash z 7 soczewkami — szerszy). */
+/**
+ * Kąt świecenia [°] (pełny kąt stożka) — zakres i domyślny: z karty producenta (`light.beam`, u414), bez niego według bryły (wash
+ * z 7 soczewkami — szerszy; lampa retro 60°, belka LED 30°).
+ */
 export const BEAM_LIMITS = { min: 2, max: 120 };
-export function defaultBeam(type: string, look: 'cells' | 'lens'): number {
-  if (type === 'par') return 25;
+export function defaultBeam(type: string, look: 'cells' | 'lens', entry?: LightEntry | null): number {
+  const card = Number(entry?.light?.beam);
+  if (Number.isFinite(card) && card >= BEAM_LIMITS.min && card <= BEAM_LIMITS.max) return card;
+  const kind = fixtureKind(type);
+  if (kind === 'par') return 25;
+  if (kind === 'retro') return 60;
+  if (kind === 'bar') return 30;
   return look === 'cells' ? 30 : 15;
 }
 
@@ -52,25 +67,25 @@ const finite = (value: SceneParamValue | undefined) => {
   return Number.isFinite(n) ? n : null;
 };
 
-export function fixtureLight(item: Pick<SceneItem, 'params'>, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null): FixtureLight {
+export function fixtureLight(item: Pick<SceneItem, 'params'>, entry: LightEntry | null): FixtureLight {
   const p = item.params;
-  const type = String(p.type || 'moving_head') === 'par' ? 'par' : 'moving_head';
+  const type = fixtureKind(p.type);
   const look = fixtureLook(entry);
   const base = defaultAim(type);
   const level = finite(p.light_level);
   const beam = finite(p.beam);
   return {
     on: p.light_on !== false,
-    color: typeof p.light_color === 'string' && HEX.test(p.light_color) ? p.light_color.toLowerCase() : LIGHT_DEFAULT_COLOR,
+    color: typeof p.light_color === 'string' && HEX.test(p.light_color) ? p.light_color.toLowerCase() : defaultLightColor(type),
     level: level === null ? 100 : Math.min(100, Math.max(0, level)),
-    beam: beam === null ? defaultBeam(type, look) : Math.min(BEAM_LIMITS.max, Math.max(BEAM_LIMITS.min, beam)),
+    beam: beam === null ? defaultBeam(type, look, entry) : Math.min(BEAM_LIMITS.max, Math.max(BEAM_LIMITS.min, beam)),
     aim: clampAim(type, { tilt: finite(p.aim_tilt) ?? base.tilt, pan: finite(p.aim_pan) ?? base.pan }),
   };
 }
 
 /** Kierunek głowicy z parametrów (siatka urządzenia) — bez zapisanego: jak przed u413. */
 export function fixtureAim(item: Pick<SceneItem, 'params'>): FixtureAim {
-  const type = String(item.params.type || 'moving_head') === 'par' ? 'par' : 'moving_head';
+  const type = fixtureKind(item.params.type);
   const base = defaultAim(type);
   return clampAim(type, { tilt: finite(item.params.aim_tilt) ?? base.tilt, pan: finite(item.params.aim_pan) ?? base.pan });
 }
@@ -80,9 +95,9 @@ export function fixtureAim(item: Pick<SceneItem, 'params'>): FixtureAim {
  * głowicy), domyślne usunięte.
  */
 export function withFixtureLight(
-  params: Record<string, SceneParamValue>, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null, patch: FixtureLightPatch,
+  params: Record<string, SceneParamValue>, entry: LightEntry | null, patch: FixtureLightPatch,
 ): Record<string, SceneParamValue> {
-  const type = String(params.type || 'moving_head') === 'par' ? 'par' : 'moving_head';
+  const type = fixtureKind(params.type);
   const current = fixtureLight({ params }, entry);
   const next: FixtureLight = { ...current, ...patch, aim: clampAim(type, { ...current.aim, ...(patch.aim ?? {}) }) };
   if (!HEX.test(next.color)) next.color = current.color;
@@ -90,13 +105,13 @@ export function withFixtureLight(
   for (const key of ['light_on', 'light_color', 'light_level', 'beam', 'aim_tilt', 'aim_pan']) delete out[key];
   const base = defaultAim(type);
   if (!next.on) out.light_on = false;
-  if (next.color.toLowerCase() !== LIGHT_DEFAULT_COLOR) out.light_color = next.color.toLowerCase();
+  if (next.color.toLowerCase() !== defaultLightColor(type)) out.light_color = next.color.toLowerCase();
   const level = Math.round(Math.min(100, Math.max(0, next.level)));
   if (level !== 100) out.light_level = level;
   const beam = Math.round(Math.min(BEAM_LIMITS.max, Math.max(BEAM_LIMITS.min, next.beam)));
-  if (beam !== defaultBeam(type, fixtureLook(entry))) out.beam = beam;
+  if (beam !== Math.round(defaultBeam(type, fixtureLook(entry), entry))) out.beam = beam;
   if (next.aim.tilt !== base.tilt) out.aim_tilt = next.aim.tilt;
-  if (type !== 'par' && next.aim.pan !== base.pan) out.aim_pan = next.aim.pan;
+  if (type === 'moving_head' && next.aim.pan !== base.pan) out.aim_pan = next.aim.pan;
   return out;
 }
 
@@ -122,11 +137,12 @@ export function checkFixtureLight(source: Record<string, unknown>, type: string)
     params[key] = Math.round(n * 10) / 10;
     return null;
   };
-  const limits = type === 'par' ? AIM_LIMITS.par : AIM_LIMITS.moving_head;
+  const kind = fixtureKind(type);
+  const limits = AIM_LIMITS[kind];
   const error = number('light_level', 0, 100, 'jasność [%]')
     ?? number('beam', BEAM_LIMITS.min, BEAM_LIMITS.max, 'kąt świecenia [°]')
     ?? number('aim_tilt', limits.tilt[0], limits.tilt[1], 'pochylenie [°]')
-    ?? (type === 'par' ? null : number('aim_pan', limits.pan[0], limits.pan[1], 'obrót [°]'));
+    ?? (kind === 'moving_head' ? number('aim_pan', limits.pan[0], limits.pan[1], 'obrót [°]') : null);
   return { params, error };
 }
 
@@ -206,17 +222,21 @@ export function sceneLights(
     const light = fixtureLight(item, entry);
     const type = String(item.params.type || 'moving_head');
     const mount = item.params.mount === 'hanging' ? 'hanging' : 'standing';
-    const beam = fixtureBeam(type, fixtureLook(entry), mount, size.w, size.d, size.h, light.aim);
+    const beam = fixtureBeam(type, fixtureLook(entry), mount, size.w, size.d, size.h, light.aim, fixtureSpec(entry));
     const t = (item.rotation * Math.PI) / 180;
     const c = Math.cos(t);
     const s = Math.sin(t);
     const place = (p: V3): V3 => [item.x + p[0] * c - p[1] * s, item.y + p[0] * s + p[1] * c, item.z + p[2]];
     const turn = (v: V3): V3 => [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
-    const origin = place(beam.origin);
     const dir = turn(beam.dir);
-    out.push({
-      itemId: item.id, origin, dir, color: light.color, level: light.on ? light.level / 100 : 0, beam: light.beam,
-      aperture: beam.aperture, cells: beam.cells.map(place), cellRadius: beam.radius, length: beamLength(origin, dir, ceiling, walls),
+    // Belka LED (u414) świeci z kilku odcinków wzdłuż belki — poświaty sekcji przy pierwszym.
+    beam.origins.forEach((local, k) => {
+      const origin = place(local);
+      out.push({
+        itemId: item.id, origin, dir, color: light.color, level: light.on ? light.level / 100 : 0, beam: light.beam,
+        aperture: beam.aperture, cells: k === 0 ? beam.cells.map(place) : [], cellRadius: beam.radius,
+        length: beamLength(origin, dir, ceiling, walls),
+      });
     });
   }
   return out;

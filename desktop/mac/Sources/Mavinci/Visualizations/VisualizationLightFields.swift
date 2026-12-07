@@ -19,8 +19,10 @@ struct FixtureLightFields: View {
     }
 
     private func content(_ fixtures: [SceneItem], light: FixtureLight) -> some View {
-        let pars = fixtures.allSatisfy { $0.params["type"]?.string == "par" }
-        let heads = !fixtures.contains { $0.params["type"]?.string == "par" }
+        let kinds = Set(fixtures.map { FixtureAim.kind($0.params["type"]?.string) })
+        let heads = kinds == ["moving_head"]
+        let pars = !kinds.contains("moving_head")
+        let retro = kinds == ["retro"]
         let ids = Set(fixtures.map(\.id))
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -74,7 +76,8 @@ struct FixtureLightFields: View {
                    help: "Pełny kąt stożka światła — wąski snop (spot) albo szeroka plama (wash).")
             slider(pars ? "Pochylenie" : "Pochylenie głowicy", light.aim.tilt, FixtureAim.tiltRange(pars ? "par" : "moving_head"), unit: "°",
                    path: \.aim.tilt,
-                   help: pars ? "0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia."
+                   help: retro ? "0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół)."
+                       : pars ? "0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia."
                        : "0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).")
             if heads {
                 slider("Obrót głowicy", light.aim.pan, FixtureAim.panRange("moving_head"), unit: "°", path: \.aim.pan,

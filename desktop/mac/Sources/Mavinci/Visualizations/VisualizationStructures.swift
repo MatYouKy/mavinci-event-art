@@ -8,7 +8,9 @@ import Foundation
 // - winda Work Pro LW 265 D (5 sekcji, podpory na 1,8 × 1,8 m ze stopami, korba z bębnem, widły na kratownicę);
 // - urządzenia z wymiarów karty: głowa ruchoma (głowica 45° w przód, 7 soczewek LED albo jedna soczewka) i PAR płaski;
 //   od u413 głowica ustawiana pochyleniem i obrotem (`FixtureAim`), a `fixtureBeam` podaje soczewki i kierunek świecenia
-//   do świateł w wizualizacji (`VisualizationLights.swift`);
+//   do świateł w wizualizacji (`VisualizationLights.swift`); od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem
+//   i żarówką, w plastrze albo w rzędzie) i belka LED (sekcje diod w rzędzie, na nóżkach), liczba komórek / sekcji / diod (także
+//   PAR) i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`);
 // - gotowe modele głośników z plików CAD producentów (ULTRA-X40, RCF ART 932-A) z zasobów aplikacji.
 // Układ elementu: x — w przód, y — w lewo, z — w górę [m]. Części według koloru (i grupy — osobne ramki zaznaczania).
 
@@ -18,25 +20,43 @@ struct FixtureAim: Equatable {
     var tilt: Double
     var pan: Double
 
-    /// Domyślnie jak przed u413: głowica 45° w przód, PAR przodem w górę.
-    static func defaults(_ type: String) -> FixtureAim { type == "par" ? FixtureAim(tilt: 0, pan: 0) : FixtureAim(tilt: 45, pan: 0) }
-    static func tiltRange(_ type: String) -> ClosedRange<Double> { type == "par" ? -90.0...90.0 : -45.0...90.0 }
-    static func panRange(_ type: String) -> ClosedRange<Double> { type == "par" ? 0.0...0.0 : -180.0...180.0 }
+    /// Bryła z typu elementu (`params["type"]`): głowa ruchoma, PAR, lampa retro, belka LED (u414; jak `fixtureKind` w CRM).
+    static func kind(_ type: String?) -> String { ["par", "retro", "bar"].contains(type ?? "") ? (type ?? "moving_head") : "moving_head" }
+
+    /// Domyślnie jak przed u413: głowica 45° w przód, PAR (i belka LED) przodem w górę, lampa retro przodem do przodu.
+    static func defaults(_ type: String) -> FixtureAim { kind(type) == "moving_head" ? FixtureAim(tilt: 45, pan: 0) : FixtureAim(tilt: 0, pan: 0) }
+    static func tiltRange(_ type: String) -> ClosedRange<Double> { kind(type) == "moving_head" ? -45.0...90.0 : -90.0...90.0 }
+    static func panRange(_ type: String) -> ClosedRange<Double> { kind(type) == "moving_head" ? -180.0...180.0 : 0.0...0.0 }
 
     /// W zakresie bryły, zaokrąglone do 0,1° (jak `clampAim` w CRM).
     func clamped(_ type: String) -> FixtureAim {
-        let kind = type == "par" ? "par" : "moving_head"
         func fit(_ v: Double, _ r: ClosedRange<Double>) -> Double {
             ((Swift.min(r.upperBound, Swift.max(r.lowerBound, v.isFinite ? v : 0))) * 10).rounded(.toNearestOrAwayFromZero) / 10
         }
-        return FixtureAim(tilt: fit(tilt, Self.tiltRange(kind)), pan: fit(pan, Self.panRange(kind)))
+        return FixtureAim(tilt: fit(tilt, Self.tiltRange(type)), pan: fit(pan, Self.panRange(type)))
+    }
+}
+
+/// Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `nil` — z bryły.
+struct FixtureSpec: Equatable {
+    var cells: Int?
+    var layout: String?
+
+    static func of(_ entry: SceneCatalogEntry?) -> FixtureSpec {
+        let light = entry?.light ?? [:]
+        let raw = light["cells"]?.number ?? light["cells"]?.string.flatMap { Double($0) }
+        let cells = raw.flatMap { v -> Int? in v == v.rounded() && v >= 1 && v <= 64 ? Int(v) : nil }
+        let layout = light["layout"]?.string
+        return FixtureSpec(cells: cells, layout: layout == "hex" || layout == "line" ? layout : nil)
     }
 }
 
 /// Światło urządzenia w układzie elementu (x — w przód, y — w lewo, z — w górę; wiszące — po obrocie o 180° wokół x):
-/// środek przedniej soczewki, kierunek świecenia, promień przodu (początek snopa), środki soczewek i ich promień.
+/// punkty świecenia (środek przodu; belka LED — kilka odcinków wzdłuż belki, u414), kierunek świecenia, promień przodu (początek
+/// snopa), środki soczewek / komórek i ich promień.
 struct FixtureBeam {
-    let origin: SIMD3<Double>
+    let origins: [SIMD3<Double>]
+    var origin: SIMD3<Double> { origins.first ?? SIMD3(0, 0, 0) }
     let dir: SIMD3<Double>
     let aperture: Double
     let cells: [SIMD3<Double>]
@@ -61,6 +81,11 @@ enum SceneStructures {
     // Oświetlenie.
     static let fxBody = "#1b1c1f", fxYoke = "#25262a", fxBezel = "#0f1012", fxLens = "#a9c1d9", fxCells = "#eef3f8"
     static let fxDisplay = "#35506d", fxSteel = "#8d939a"
+    // Lampa retro (u414): obudowy komórek, odbłyśniki (chrom młotkowany), pierścień frontu; belka LED — nóżki 3 cm.
+    static let retroPod = "#2a2b2e", retroReflector = "#c8c1b2", retroRim = "#141518"
+    static let barLift = 0.03
+    /// Części świecące przy włączonych światłach i ich jasność względem światła (szkło — pełna, odbłyśnik lampy retro — połowa).
+    static let glow: [String: Double] = [fxLens: 1, fxCells: 1, retroReflector: 0.5]
 
     /// Wygląd głowicy z nazwy karty: `cells` — 7 soczewek LED (wash, B-EYE / Bee Eye, K10/K15/K20), `lens` — jedna soczewka.
     static func look(_ entry: SceneCatalogEntry?) -> String {
@@ -142,6 +167,37 @@ enum SceneStructures {
             for i in start..<positions.count {
                 positions[i] = turn(positions[i] - pivot) + pivot
                 normals[i] = turn(normals[i])
+            }
+        }
+
+        /// Koło płaskie (środek `c`, normalna `n`) — dno odbłyśnika, tył obudowy (u414).
+        func disk(_ c: SIMD3<Double>, _ n: SIMD3<Double>, _ r: Double, _ sides: Int) {
+            let w = SceneStructures.unit(n)
+            let (u, v) = SceneStructures.frame(w)
+            let ring = (0..<sides).map { k -> SIMD3<Double> in
+                let t = Double(k) / Double(sides) * .pi * 2
+                return c + u * (cos(t) * r) + v * (sin(t) * r)
+            }
+            flat(ring, w)
+        }
+
+        /// Pierścień płaski od `r0` do `r1` — front obudowy wokół odbłyśnika (u414).
+        func annulus(_ c: SIMD3<Double>, _ n: SIMD3<Double>, _ r0: Double, _ r1: Double, _ sides: Int) {
+            let w = SceneStructures.unit(n)
+            let (u, v) = SceneStructures.frame(w)
+            for k in 0..<sides {
+                let t0 = Double(k) / Double(sides) * .pi * 2, t1 = Double(k + 1) / Double(sides) * .pi * 2
+                let d0 = u * cos(t0) + v * sin(t0), d1 = u * cos(t1) + v * sin(t1)
+                flat([c + d0 * r0, c + d0 * r1, c + d1 * r1, c + d1 * r0], w)
+            }
+        }
+
+        /// Kula z pasów (stożki ścięte wzdłuż `axis`) — żarówka lampy retro (u414).
+        func sphere(_ c: SIMD3<Double>, _ axis: SIMD3<Double>, _ r: Double, _ rings: Int, _ sides: Int) {
+            let a = SceneStructures.unit(axis)
+            for i in 0..<rings {
+                let t0 = Double.pi * Double(i) / Double(rings), t1 = Double.pi * Double(i + 1) / Double(rings)
+                frustum(c + a * (-r * cos(t0)), c + a * (-r * cos(t1)), r * sin(t0), r * sin(t1), sides, caps: false)
             }
         }
 
@@ -370,18 +426,49 @@ enum SceneStructures {
 
     /// Urządzenie z wymiarów karty: stojące — podstawa na z = 0; wiszące — punkt montażu w z = 0, korpus pod nim; `aim` (u413) —
     /// pochylenie i obrót głowicy (brak — domyślne).
-    static func fixture(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim? = nil) -> [StructureMesh] {
+    static func fixture(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim? = nil,
+                        spec: FixtureSpec = FixtureSpec()) -> [StructureMesh] {
         let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
-        let kind = type == "par" ? "par" : "moving_head"
-        let style = kind == "par" ? "cells" : (look == "cells" ? "cells" : "lens")
+        let kind = FixtureAim.kind(type)
+        let style = kind == "moving_head" ? (look == "cells" ? "cells" : "lens") : "cells"
         let hanging = mount == "hanging"
         let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
+        let cells = kind == "moving_head" ? nil : spec.cells
+        let layout = kind == "retro" ? spec.layout : nil
         let id = "fx:\(kind):\(style):\(hanging ? "h" : "s"):\(mm(W)):\(mm(D)):\(mm(Hh)):\(Int((a.tilt * 10).rounded())):\(Int((a.pan * 10).rounded()))"
+            + ":\(cells.map(String.init) ?? ""):\(layout ?? "")"
         return cached(id) {
             let parts = Pieces("prop:\(id)")
-            if kind == "par" { par(parts, W, D, Hh, a) } else { movingHead(parts, style, W, D, Hh, a) }
+            switch kind {
+            case "par": par(parts, W, D, Hh, a, cells)
+            case "retro": retro(parts, W, D, Hh, a, FixtureSpec(cells: cells, layout: layout))
+            case "bar": bar(parts, W, D, Hh, a, cells)
+            default: movingHead(parts, style, W, D, Hh, a)
+            }
             return parts.done(flip: hanging)
         }
+    }
+
+    /// Zaokrąglenie jak `Math.round` w CRM (połówki w górę).
+    private static func roundHalfUp(_ v: Double) -> Int { Int((v + 0.5).rounded(.down)) }
+
+    /// Punkty siatki heksagonalnej najbliżej środka (jak `hexPoints` w CRM): rzędy co √3/2, co drugi przesunięty o ½; `center` —
+    /// ze środkiem, inaczej od pierwszego pierścienia; po odległości i kącie.
+    static func hexPoints(_ n: Int, center: Bool = true) -> [SIMD2<Double>] {
+        let reach = Int(Double(n).squareRoot().rounded(.up)) + 2
+        var all: [(d: Int, a: Int, p: SIMD2<Double>)] = []
+        for j in -reach...reach {
+            for i in -reach...reach {
+                let x = Double(i) + (abs(j) % 2 == 1 ? 0.5 : 0), y = Double(j) * 3.0.squareRoot() / 2
+                let dist = (x * x + y * y).squareRoot()
+                if !center && dist < 1e-9 { continue }
+                var angle = atan2(y, x)
+                if angle < -1e-9 { angle += .pi * 2 }
+                all.append((d: roundHalfUp(dist * 1000), a: roundHalfUp(angle * 1000), p: SIMD2<Double>(x, y)))
+            }
+        }
+        all.sort { $0.d != $1.d ? $0.d < $1.d : $0.a < $1.a }
+        return all.prefix(n).map { $0.p }
     }
 
     /// Wymiary głowicy głowy ruchomej (wspólne dla siatki i świateł): głowica mieści się między ramionami i pod górą urządzenia
@@ -440,22 +527,34 @@ enum SceneStructures {
         parts.rotateSince(turned, pivot: SIMD3(0, 0, 0), axis: SIMD3(0, 0, 1), angle: aim.pan * .pi / 180)
     }
 
-    /// Wymiary PAR (wspólne dla siatki i świateł).
-    private static func parFrame(_ w: Double, _ d: Double, _ h: Double)
+    /// Wymiary PAR (wspólne dla siatki i świateł); `cells` (u414) — liczba diod z karty, brak albo 7 — jak dotąd, inaczej siatka
+    /// heksagonalna (pełne pierścienie ze środkową, inaczej od pierwszego pierścienia) w obrysie przodu.
+    private static func parFrame(_ w: Double, _ d: Double, _ h: Double, _ cells: Int? = nil)
         -> (hb: Double, cx: Double, cy: Double, r: Double, ring: Double, leds: [SIMD2<Double>], pivot: SIMD3<Double>) {
         let cx = d / 2, cy = w / 2 - 0.016
-        let r = 0.13 * Swift.min(d, 2 * cy), ring = 0.3 * Swift.min(d, 2 * cy)
+        let m = Swift.min(d, 2 * cy)
+        var r = 0.13 * m
         var leds = [SIMD2<Double>(0, 0)]
-        for i in 0..<6 {
-            let t = Double(i) * .pi / 3 + .pi / 6
-            leds.append(SIMD2(cos(t) * ring, sin(t) * ring))
+        if cells == nil || cells == 7 {
+            let ring = 0.3 * m
+            for i in 0..<6 {
+                let t = Double(i) * .pi / 3 + .pi / 6
+                leds.append(SIMD2(cos(t) * ring, sin(t) * ring))
+            }
+        } else if let n = cells {
+            let pts = hexPoints(n, center: [1, 7, 19, 37, 61].contains(n))
+            let far = pts.map { ($0.x * $0.x + $0.y * $0.y).squareRoot() }.max() ?? 0
+            let s = 0.43 * m / (Swift.max(0, far) + 0.42)
+            r = 0.42 * s
+            leds = pts.map { $0 * s }
         }
+        let ring = leds.count > 1 ? (leds.map { ($0.x * $0.x + $0.y * $0.y).squareRoot() }.max() ?? 0) : 0
         return (0.18 * h, cx, cy, r, ring, leds, SIMD3(0, 0, 0.55 * h))
     }
 
-    private static func par(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim) {
+    private static func par(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim, _ cells: Int? = nil) {
         let body = parts.of(fxBody), bezel = parts.of(fxBezel), glass = parts.of(fxCells), steel = parts.of(fxSteel)
-        let f = parFrame(w, d, h)
+        let f = parFrame(w, d, h, cells)
         // Korpus ze ściętymi narożnikami, przód (diody) u góry — pochylany na pałąku o `tilt` w przód (oś pokręteł).
         let tilted = parts.mark()
         let profile = chamfered(f.cx, f.cy, 0.12 * Swift.min(d, 2 * f.cy))
@@ -471,6 +570,81 @@ enum SceneStructures {
         steel.box(-0.04, 0.04, -f.cy - 0.012, f.cy + 0.012, 0, 0.008)
     }
 
+    // MARK: Lampa retro i belka LED (u414)
+
+    /// Komórki lampy retro (jak `retroFrame` w CRM): w plastrze albo w jednym rzędzie wzdłuż dłuższego boku; bez układu — prawie
+    /// kwadrat (do 1,6 : 1) w plastrze, wydłużona w rzędzie; bez liczby — w plastrze 7, w rzędzie tyle, ile mieści się kwadratów.
+    private static func retroFrame(_ w: Double, _ h: Double, _ spec: FixtureSpec) -> (centers: [SIMD2<Double>], pod: Double) {
+        let long = Swift.max(w, h), short = Swift.min(w, h)
+        let layout = spec.layout ?? (long / short < 1.6 ? "hex" : "line")
+        let n = Swift.min(64, Swift.max(1, spec.cells ?? (layout == "hex" ? 7 : Swift.max(1, roundHalfUp(long / short)))))
+        let vertical = h >= w
+        let pts: [SIMD2<Double>] = layout == "hex" ? hexPoints(n)
+            : (0..<n).map { i -> SIMD2<Double> in
+                let k = Double(i) - Double(n - 1) / 2
+                return vertical ? SIMD2(0, k) : SIMD2(k, 0)
+            }
+        let ys = pts.map(\.x), zs = pts.map(\.y)
+        let y0 = ys.min() ?? 0, y1 = ys.max() ?? 0, z0 = zs.min() ?? 0, z1 = zs.max() ?? 0
+        let spacing = Swift.min(w / (y1 - y0 + 1), h / (z1 - z0 + 1))
+        let midY = (y0 + y1) / 2, midZ = (z0 + z1) / 2
+        return (pts.map { SIMD2(($0.x - midY) * spacing, h / 2 + ($0.y - midZ) * spacing) }, 0.49 * spacing)
+    }
+
+    /// Odbłyśnik i żarówka komórki (x — od tyłu do przodu).
+    private static func retroCup(_ d: Double, _ pod: Double) -> (bottom: Double, base: Double, front: Double, mouth: Double, bulbX: Double, bulb: Double) {
+        let bottom = -d / 2 + 0.25 * d
+        let bulb = Swift.min(0.22 * pod, 0.3 * d)
+        return (bottom, 0.3 * pod, d / 2 - 0.004, 0.86 * pod, bottom + bulb * 1.1, bulb)
+    }
+
+    /// Lampa retro: obudowy komórek, odbłyśniki, żarówki, pierścienie frontu; przód w stronę +x, pochylenie wokół środka lampy.
+    private static func retro(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim, _ spec: FixtureSpec) {
+        let pod = parts.of(retroPod), rim = parts.of(retroRim), reflector = parts.of(retroReflector), glass = parts.of(fxCells)
+        let frame = retroFrame(w, h, spec)
+        let cup = retroCup(d, frame.pod)
+        let x = SIMD3<Double>(1, 0, 0)
+        let tilted = parts.mark()
+        for c in frame.centers {
+            let y = c.x, z = c.y
+            pod.frustum(SIMD3(-d / 2, y, z), SIMD3(cup.front, y, z), frame.pod, frame.pod, 24, caps: false)
+            pod.disk(SIMD3(-d / 2, y, z), SIMD3(-1, 0, 0), frame.pod, 24)
+            rim.annulus(SIMD3(cup.front, y, z), x, cup.mouth, frame.pod, 24)
+            reflector.frustum(SIMD3(cup.bottom, y, z), SIMD3(cup.front, y, z), cup.base, cup.mouth, 24, caps: false)
+            reflector.disk(SIMD3(cup.bottom, y, z), x, cup.base, 24)
+            glass.sphere(SIMD3(cup.bulbX, y, z), x, cup.bulb, 6, 12)
+        }
+        parts.rotateSince(tilted, pivot: SIMD3(0, 0, h / 2), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
+    }
+
+    /// Belka LED: sekcje wzdłuż szerokości, oś pochylenia na środku korpusu, odcinki świecenia (co ok. 0,35 m, najwyżej 4).
+    private static func barFrame(_ w: Double, _ d: Double, _ h: Double, _ cells: Int?)
+        -> (n: Int, pitch: Double, top: Double, half: Double, centers: [Double], pivot: SIMD3<Double>, segments: Int) {
+        let n = Swift.min(64, Swift.max(1, cells ?? Swift.max(1, roundHalfUp(w / 0.12))))
+        let inner = Swift.max(0.02, w - 0.04)
+        let pitch = inner / Double(n)
+        let top = barLift + h
+        return (n, pitch, top, 0.28 * d, (0..<n).map { -inner / 2 + (Double($0) + 0.5) * pitch }, SIMD3(0, 0, barLift + h / 2),
+                Swift.min(4, Swift.max(1, roundHalfUp(w / 0.35))))
+    }
+
+    /// Belka LED: korpus na nóżkach, sekcje diod na wierzchu, wsporniki na końcach; pochylenie — wierzch w przód (+x).
+    private static func bar(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim, _ cells: Int?) {
+        let body = parts.of(fxBody), bezel = parts.of(fxBezel), glass = parts.of(fxCells), steel = parts.of(fxSteel)
+        let f = barFrame(w, d, h, cells)
+        let tilted = parts.mark()
+        body.box(-d / 2, d / 2, -w / 2, w / 2, barLift, f.top - 0.003)
+        bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f.top - 0.003, f.top)
+        for y in f.centers { glass.box(-f.half, f.half, y - 0.42 * f.pitch, y + 0.42 * f.pitch, f.top, f.top + 0.003) }
+        parts.rotateSince(tilted, pivot: f.pivot, axis: SIMD3(0, 1, 0), angle: aim.tilt * .pi / 180)
+        for side in [-1.0, 1.0] {
+            let y0 = side * (w / 2 + 0.001), y1 = side * (w / 2 + 0.007)
+            steel.box(-0.02, 0.02, Swift.min(y0, y1), Swift.max(y0, y1), 0, f.pivot.z + 0.015)
+            let foot = Swift.max(0.05, d / 2 + 0.02)
+            steel.box(-foot, foot, Swift.min(y0, y1), Swift.max(y0, y1), 0, 0.006)
+        }
+    }
+
     /// Obrót punktu wokół osi przez `pivot` (jak `Piece.rotate`).
     private static func rotated(_ p: SIMD3<Double>, pivot: SIMD3<Double>, axis: SIMD3<Double>, angle: Double) -> SIMD3<Double> {
         let piece = Piece()
@@ -480,23 +654,47 @@ enum SceneStructures {
         return piece.positions[0]
     }
 
-    /// Światło urządzenia (u413, jak `fixtureBeam` w CRM) w układzie elementu.
-    static func fixtureBeam(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim?) -> FixtureBeam {
+    /// Światło urządzenia (u413, jak `fixtureBeam` w CRM) w układzie elementu; `spec` (u414) — komórki i układ z karty.
+    static func fixtureBeam(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim?,
+                            spec: FixtureSpec = FixtureSpec()) -> FixtureBeam {
         let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
-        let kind = type == "par" ? "par" : "moving_head"
+        let kind = FixtureAim.kind(type)
         let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
-        var origin: SIMD3<Double>, dir: SIMD3<Double>, cells: [SIMD3<Double>]
+        let cellsSpec = kind == "moving_head" ? nil : spec.cells
+        let y = SIMD3<Double>(0, 1, 0)
+        var origins: [SIMD3<Double>], dir: SIMD3<Double>, cells: [SIMD3<Double>]
         let radius: Double, aperture: Double
-        if kind == "par" {
-            let f = parFrame(W, D, Hh)
+        switch kind {
+        case "par":
+            let f = parFrame(W, D, Hh, cellsSpec)
             let t = a.tilt * .pi / 180
-            let y = SIMD3<Double>(0, 1, 0)
-            origin = rotated(SIMD3(0, 0, Hh + 0.004), pivot: f.pivot, axis: y, angle: t)
+            origins = [rotated(SIMD3(0, 0, Hh + 0.004), pivot: f.pivot, axis: y, angle: t)]
             dir = SIMD3(sin(t), 0, cos(t))
             cells = f.leds.map { rotated(SIMD3($0.x, $0.y, Hh + 0.004), pivot: f.pivot, axis: y, angle: t) }
             radius = f.r
             aperture = f.ring + f.r
-        } else {
+        case "retro":
+            let frame = retroFrame(W, Hh, FixtureSpec(cells: cellsSpec, layout: spec.layout))
+            let cup = retroCup(D, frame.pod)
+            let t = -a.tilt * .pi / 180
+            let pivot = SIMD3<Double>(0, 0, Hh / 2)
+            origins = [rotated(SIMD3(D / 2, 0, Hh / 2), pivot: pivot, axis: y, angle: t)]
+            dir = rotated(SIMD3(1, 0, 0), pivot: SIMD3(0, 0, 0), axis: y, angle: t)
+            cells = frame.centers.map { rotated(SIMD3(cup.bulbX, $0.x, $0.y), pivot: pivot, axis: y, angle: t) }
+            radius = 0.6 * frame.pod
+            aperture = 0.5 * Swift.min(W, Hh)
+        case "bar":
+            let f = barFrame(W, D, Hh, cellsSpec)
+            let t = a.tilt * .pi / 180
+            let length = W / Double(f.segments)
+            origins = (0..<f.segments).map { k in
+                rotated(SIMD3(0, -W / 2 + (Double(k) + 0.5) * length, f.top + 0.003), pivot: f.pivot, axis: y, angle: t)
+            }
+            dir = SIMD3(sin(t), 0, cos(t))
+            cells = f.centers.map { rotated(SIMD3(0, $0, f.top + 0.003), pivot: f.pivot, axis: y, angle: t) }
+            radius = Swift.min(0.45 * f.pitch, f.half)
+            aperture = Swift.min(length / 2, 0.2)
+        default:
             let style = look == "cells" ? "cells" : "lens"
             let f = movingHeadFrame(style, W, D, Hh)
             let axis = headAxis(a.tilt)
@@ -504,7 +702,7 @@ enum SceneStructures {
             let head = headCells(style, rim, axis, f.rh)
             let pan = a.pan * .pi / 180
             let z = SIMD3<Double>(0, 0, 1), o = SIMD3<Double>(0, 0, 0)
-            origin = rotated(rim, pivot: o, axis: z, angle: pan)
+            origins = [rotated(rim, pivot: o, axis: z, angle: pan)]
             dir = rotated(axis, pivot: o, axis: z, angle: pan)
             cells = head.centers.map { rotated($0 + axis * 0.004, pivot: o, axis: z, angle: pan) }
             radius = head.radius
@@ -512,11 +710,11 @@ enum SceneStructures {
         }
         if mount == "hanging" {
             let m = SIMD3<Double>(1, -1, -1)
-            origin *= m
+            origins = origins.map { $0 * m }
             dir *= m
             cells = cells.map { $0 * m }
         }
-        return FixtureBeam(origin: origin, dir: unit(dir), aperture: aperture, cells: cells, radius: radius)
+        return FixtureBeam(origins: origins, dir: unit(dir), aperture: aperture, cells: cells, radius: radius)
     }
 }
 

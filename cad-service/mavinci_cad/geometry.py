@@ -688,9 +688,22 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         if raw_aim is not None and (not isinstance(raw_aim, (list, tuple)) or len(raw_aim) != 2):
             raise ValueError(f"{item.name}: aim musi być [pochylenie, obrót].")
         aim = structures.clamp_aim(ftype, [_num(v, "aim") for v in raw_aim] if raw_aim is not None else None)
+        # Lampa retro, belka LED, PAR (u414): komórki / sekcje / diody i układ z karty — z edytora w parametrach elementu,
+        # z katalogu CRM w ``CatalogEntry.light``.
+        light = getattr(entry, "light", None) or {}
+        raw_cells = p.get("cells", light.get("cells"))
+        cells = None
+        if raw_cells is not None:
+            value = _num(raw_cells, "cells")
+            if value != int(value) or not 1 <= value <= 64:
+                raise ValueError(f"{item.name}: cells musi być liczbą całkowitą od 1 do 64.")
+            cells = int(value)
+        layout = p.get("layout", light.get("layout"))
+        if layout is not None and layout not in ("hex", "line"):
+            raise ValueError(f"{item.name}: layout musi być 'hex' albo 'line'.")
         key = _model_key(geo, entry, hanging=True) or geo.register(
-            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1]),
-            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim))
+            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or ""),
+            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")

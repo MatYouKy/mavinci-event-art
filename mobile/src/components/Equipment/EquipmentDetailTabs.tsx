@@ -16,8 +16,8 @@ import {
   type WarehouseUnitEvent,
 } from '../../lib/warehouseApi';
 import {
-  VISUAL_AXIS_ROLES, visualCaptureText, visualCoverageText, visualDimensionLabel, visualFixtureMountLabel, visualFixtureTypeLabel, visualKindLabel, visualMappText,
-  visualSpeakerStackLabel, type VisualAxis,
+  VISUAL_AXIS_ROLES, visualCaptureText, visualCoverageText, visualDimensionLabel, visualFixtureMountLabel, visualFixtureTypeLabel, visualKindLabel, visualLightText,
+  visualMappText, visualSpeakerStackLabel, type VisualAxis,
 } from '../../lib/equipmentVisualProfile';
 import { borderRadius, colors, spacing, tone, withAlpha } from '../../theme';
 
@@ -714,6 +714,7 @@ export function VisualTab({ detail }: { detail: EquipmentDetailData }) {
           <>
             <InfoRow icon="sun" label="Bryła" value={visualFixtureTypeLabel(visual.fixtureType)} />
             <InfoRow icon="anchor" label="Mocowanie" value={visualFixtureMountLabel(visual.fixtureMount)} />
+            <InfoRow icon="aperture" label="Komórki i kąt" value={visualLightText(visual) || 'z bryły, kąt nieznany'} />
             <InfoRow icon="sliders" label="Typ w Capture" value={visualCaptureText(visual) || 'niewskazany'} />
           </>
         ) : null}

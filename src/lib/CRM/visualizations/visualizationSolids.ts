@@ -13,7 +13,7 @@ import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
 import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerMesh, type MeyerRig } from './visualizationMeyer';
 import { libraryMeshes, libraryModel } from './visualizationLibrary';
-import { fixtureLook, fixtureMeshes, liftMeshes, trussMeshes } from './visualizationStructures';
+import { fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, trussMeshes } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
@@ -215,6 +215,7 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       // pochyleniem i obrotem (u413).
       parts(fixtureMeshes(
         String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : 'standing', size.w, size.d, size.h, fixtureAim(item),
+        fixtureSpec(entry),
       ), 0, 0, item.z);
       break;
     case 'speaker': {

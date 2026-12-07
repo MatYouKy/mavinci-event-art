@@ -1189,6 +1189,51 @@ def test_fixture_aim():
         expand_scene(scene)
 
 
+def test_retro_and_bar_fixtures():
+    """Lampa retro, belka LED i PAR z liczbą diod (u414, jak `retroMesh` / `barMesh` / `parFrame` w CRM): komórki w plastrze
+    i w rzędzie w obrysie karty, sekcje belki, diody PAR, pochylenie, komórki z parametrów elementu w kluczu siatki."""
+    from mavinci_cad import structures
+
+    def glass_count(parts, per):
+        return sum(len(p) for c, p, _ in parts if c == structures.FIXTURE["cells"]) // per
+
+    hexes = structures.hex_points(7)
+    assert hexes[0] == (0.0, 0.0) and len(hexes) == 7
+    assert sorted(round(z, 6) for _, z in hexes).count(0.0) == 3  # 2 + 3 + 2
+    p1 = structures.fixture_parts("retro", "lens", "standing", 0.99, 0.17, 0.85, None, 7, "hex")
+    pts = np.concatenate([p for _, p, _ in p1])
+    assert abs(pts[:, 1]).max() <= 0.495 + 1e-9 and pts[:, 2].min() >= -1e-9 and pts[:, 2].max() <= 0.85 + 1e-9
+    assert abs(pts[:, 0]).max() <= 0.085 + 1e-9
+    assert {structures.RETRO["pod"], structures.RETRO["reflector"], structures.RETRO["rim"]} <= {c for c, _, _ in p1}
+    centers, _ = structures._retro_frame(0.223, 1.687, 6, "line")
+    assert len(centers) == 6 and all(abs(y) < 1e-9 for y, _ in centers)
+    auto, _ = structures._retro_frame(0.2, 1.19, None, None)
+    assert len(auto) == 6  # wydłużona — w rzędzie, 119 / 20 ≈ 6 komórek
+    up = structures.fixture_parts("retro", "lens", "standing", 0.99, 0.17, 0.85, (30, 0), 7, "hex")
+    front = np.concatenate([p for c, p, _ in up if c == structures.RETRO["rim"]])
+    assert front[:, 2].mean() > 0.85 / 2 + 0.01  # front pochylony w górę
+    bar = structures.fixture_parts("bar", "lens", "standing", 1.07, 0.065, 0.088, None, 8)
+    assert glass_count(bar, 36) == 8
+    bpts = np.concatenate([p for _, p, _ in bar])
+    assert bpts[:, 2].min() == pytest.approx(0.0) and bpts[:, 2].max() == pytest.approx(structures.BAR_LIFT + 0.088 + 0.003)
+    par18 = structures.fixture_parts("par", "cells", "standing", 0.25, 0.25, 0.28, None, 18)
+    par7 = structures.fixture_parts("par", "cells", "standing", 0.25, 0.25, 0.28)
+    assert glass_count(par18, glass_count(par7, 1) // 7) == 18
+    for _, pos, nrm in p1 + bar + par18:
+        assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+    scene = Scene(name="retro", catalog={"p1": CatalogEntry(key="p1", name="Portman P1 EVO", size_m={"w": 0.99, "d": 0.17, "h": 0.85},
+                                                             light={"cells": 7, "layout": "hex"})})
+    scene.add(Item("fixture", "A", catalog="p1", params={"type": "retro", "mount": "standing"}))
+    scene.add(Item("fixture", "B", catalog="p1", params={"type": "retro", "mount": "standing", "cells": 7, "layout": "hex"}))
+    scene.add(Item("fixture", "C", catalog="p1", params={"type": "retro", "mount": "standing", "cells": 5, "layout": "line"}))
+    parts, _ = expand_scene(scene)
+    keys = [p.geom_key for p in parts]
+    assert keys[0] == keys[1] and keys[0] != keys[2]
+    scene.add(Item("fixture", "D", catalog="p1", params={"type": "retro", "mount": "standing", "cells": 0}))
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_library_speaker_models():
     """Gotowe modele głośników z plików CAD producentów (data/meyer/ULTRA-X40.glb, data/rcf/ART-932-A.glb — te same pliki co
     public/models w CRM): wymiary skrzyń, dopasowanie do karty (bez zastępczego ULTRA-X40 w MAPP), model w scenie na podłodze."""

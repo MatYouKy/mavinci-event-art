@@ -74,6 +74,8 @@ class CatalogEntry:
     mapp:    {"model": model Meyer Sound w MAPP 3D} albo {"proxy": model zastępczy}; przy modelu
              opcjonalnie "groundstack": nazwa elementu nad podstawą w systemie Groundstacked
              MAPP 3D (np. "900-LFC front facing") — bez niej stos idzie skrzynia po skrzyni.
+    light:   urządzenie oświetleniowe (u414): {"cells": liczba komórek / sekcji / diod, "layout": "hex" | "line",
+             "beam": kąt świecenia [°]} — z karty sprzętu.
     """
 
     key: str
@@ -87,6 +89,8 @@ class CatalogEntry:
     capture: dict = field(default_factory=dict)
     mapp: dict = field(default_factory=dict)
     note: str | None = None
+    # Urządzenie oświetleniowe z karty (u414): cells — komórki / sekcje / diody, layout — układ komórek lampy retro, beam — kąt [°].
+    light: dict = field(default_factory=dict)
     model_glb: str | None = None  # model 3D z karty sprzętu (GLB po `models.convert_model`), ścieżka do pliku
 
     def label(self) -> str:

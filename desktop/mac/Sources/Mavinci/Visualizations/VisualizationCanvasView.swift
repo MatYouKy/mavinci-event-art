@@ -407,8 +407,14 @@ final class VisualizationSCNView: SCNView {
         let pictureReady: Bool
         /// Parkiet z próbką podłogi ze zdjęcia: czy obraz próbki jest już wczytany (u407).
         let surfaceReady: Bool
-        /// Światła włączone (u413): kolor szkła urządzenia (soczewki świecą); `nil` — zwykły wygląd.
-        let glow: String?
+        /// Światła włączone (u413): barwa i jasność światła urządzenia (szkło i odbłyśnik świecą); `nil` — zwykły wygląd.
+        let glow: ItemGlow?
+    }
+
+    /// Barwa i jasność świecących części urządzenia.
+    private struct ItemGlow: Equatable {
+        let color: String
+        let level: Double
     }
 
     /// Światła (u413): urządzenia (z wymiarami z karty), ustawienia świateł, sufit i ściany sali.
@@ -620,7 +626,7 @@ final class VisualizationSCNView: SCNView {
                               ceiling: item.kind == .column ? store.ceiling : 0,
                               graphic: graphic, pictureReady: graphic.map { store.graphicImages[$0] != nil } ?? false,
                               surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
-                              glow: glowByItem[item.id].map { SceneLights.glow($0).hexString })
+                              glow: glowByItem[item.id].map { ItemGlow(color: $0.color, level: $0.level) })
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
             let node = itemNode(item, key: key)
@@ -666,10 +672,9 @@ final class VisualizationSCNView: SCNView {
                 }
                 let color = key.selected ? (solid.color.blended(withFraction: 0.55, of: Self.gold) ?? Self.gold) : solid.color
                 let opacity = key.dimmed ? solid.opacity * 0.3 : solid.opacity
-                // Światła (u413): szkło urządzenia świeci barwą światła (bez cieniowania).
-                let glass = solid.color.hexString
-                if let glow = key.glow, !key.dimmed, glass == SceneStructures.fxLens || glass == SceneStructures.fxCells {
-                    geometry.materials = [material(NSColor(hex: glow) ?? .white, constant: true, doubleSided: true)]
+                // Światła (u413): szkło urządzenia świeci barwą światła (bez cieniowania), odbłyśnik lampy retro — połową (u414).
+                if let lit = key.glow, !key.dimmed, let share = SceneStructures.glow[solid.color.hexString] {
+                    geometry.materials = [material(SceneLights.glow(color: lit.color, level: lit.level * share), constant: true, doubleSided: true)]
                 } else {
                     geometry.materials = [material(color, opacity: opacity, doubleSided: true)]
                 }

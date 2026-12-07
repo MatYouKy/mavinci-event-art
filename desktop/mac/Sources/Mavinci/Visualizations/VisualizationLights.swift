@@ -65,6 +65,7 @@ struct SceneLight {
 enum SceneLights {
     /// Kolory do wyboru (barwy jak z filtrów i diod RGBW; „Biel ciepła” ok. 3000 K).
     static let colors: [LightColor] = [
+        LightColor(label: "Żarówka", hex: "#ffa046"),
         LightColor(label: "Biel ciepła", hex: "#ffc27a"), LightColor(label: "Biel", hex: "#fff3e2"),
         LightColor(label: "Biel zimna", hex: "#e4eeff"), LightColor(label: "Bursztyn", hex: "#ff9a1f"),
         LightColor(label: "Czerwony", hex: "#ff2a1a"), LightColor(label: "Magenta", hex: "#ff1ad6"),
@@ -73,6 +74,9 @@ enum SceneLights {
         LightColor(label: "Zielony", hex: "#2ae05a"),
     ]
     static let defaultColor = "#fff3e2"
+    /// Lampa retro (u414) świeci domyślnie jak żarówka (emulacja halogenu w Portman EVO).
+    static let retroColor = "#ffa046"
+    static func defaultColor(_ type: String) -> String { FixtureAim.kind(type) == "retro" ? retroColor : defaultColor }
     /// Kąt świecenia [°] (pełny kąt stożka).
     static let beamRange = 2.0...120.0
     /// Snop najdalej na tyle metrów (duże sale, światło w otwartą przestrzeń).
@@ -85,14 +89,20 @@ enum SceneLights {
         case open
     }
 
-    /// Domyślny kąt według bryły (wash z 7 soczewkami — szerszy).
-    static func defaultBeam(type: String, look: String) -> Double {
-        if type == "par" { return 25 }
-        return look == "cells" ? 30 : 15
+    /// Domyślny kąt: z karty producenta (`light["beam"]`, u414), bez niego według bryły (wash z 7 soczewkami — szerszy; lampa retro
+    /// 60°, belka LED 30°).
+    static func defaultBeam(type: String, look: String, entry: SceneCatalogEntry? = nil) -> Double {
+        if let card = entry?.light?["beam"]?.number, card.isFinite, beamRange.contains(card) { return card }
+        switch FixtureAim.kind(type) {
+        case "par": return 25
+        case "retro": return 60
+        case "bar": return 30
+        default: return look == "cells" ? 30 : 15
+        }
     }
 
     private static func isHex(_ text: String) -> Bool { NSColor(hex: text) != nil }
-    private static func kind(_ params: [String: SceneParam]) -> String { params["type"]?.string == "par" ? "par" : "moving_head" }
+    private static func kind(_ params: [String: SceneParam]) -> String { FixtureAim.kind(params["type"]?.string) }
 
     /// Kierunek głowicy z parametrów (siatka urządzenia) — bez zapisanego: jak przed u413.
     static func aim(_ item: SceneItem) -> FixtureAim {
@@ -107,10 +117,10 @@ enum SceneLights {
         let level = p["light_level"]?.number.flatMap { $0.isFinite ? $0 : nil }
         let beam = p["beam"]?.number.flatMap { $0.isFinite ? $0 : nil }
         let color = p["light_color"]?.string.flatMap { isHex($0) ? $0.lowercased() : nil }
-        return FixtureLight(on: p["light_on"]?.bool != false, color: color ?? defaultColor,
+        return FixtureLight(on: p["light_on"]?.bool != false, color: color ?? defaultColor(type),
                             level: level.map { Swift.min(100, Swift.max(0, $0)) } ?? 100,
                             beam: beam.map { Swift.min(beamRange.upperBound, Swift.max(beamRange.lowerBound, $0)) }
-                                ?? defaultBeam(type: type, look: SceneStructures.look(entry)),
+                                ?? defaultBeam(type: type, look: SceneStructures.look(entry), entry: entry),
                             aim: aim(item))
     }
 
@@ -122,14 +132,14 @@ enum SceneLights {
         let base = FixtureAim.defaults(type)
         let aim = light.aim.clamped(type)
         if !light.on { item.params["light_on"] = .flag(false) }
-        let color = isHex(light.color) ? light.color.lowercased() : defaultColor
-        if color != defaultColor { item.params["light_color"] = .text(color) }
+        let color = isHex(light.color) ? light.color.lowercased() : defaultColor(type)
+        if color != defaultColor(type) { item.params["light_color"] = .text(color) }
         let level = Swift.min(100, Swift.max(0, light.level.rounded()))
         if level != 100 { item.params["light_level"] = .number(level) }
         let beam = Swift.min(beamRange.upperBound, Swift.max(beamRange.lowerBound, light.beam.rounded()))
-        if beam != defaultBeam(type: type, look: SceneStructures.look(entry)) { item.params["beam"] = .number(beam) }
+        if beam != defaultBeam(type: type, look: SceneStructures.look(entry), entry: entry).rounded() { item.params["beam"] = .number(beam) }
         if aim.tilt != base.tilt { item.params["aim_tilt"] = .number(aim.tilt) }
-        if type != "par" && aim.pan != base.pan { item.params["aim_pan"] = .number(aim.pan) }
+        if type == "moving_head" && aim.pan != base.pan { item.params["aim_pan"] = .number(aim.pan) }
     }
 
     /// Odległość wzdłuż promienia do podłogi (z = 0), sufitu albo najbliższej ściany (odcinki x1, y1, x2, y2) i co go kończy.
@@ -172,24 +182,29 @@ enum SceneLights {
             let fixture = SceneLights.light(item, e)
             let mount = item.params["mount"]?.string == "hanging" ? "hanging" : "standing"
             let beam = SceneStructures.fixtureBeam(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(e),
-                                                   mount: mount, w: size.w, d: size.d, h: size.h, aim: fixture.aim)
+                                                   mount: mount, w: size.w, d: size.d, h: size.h, aim: fixture.aim, spec: FixtureSpec.of(e))
             let t = item.rotation * .pi / 180
             let c = cos(t), s = sin(t)
             func place(_ p: SIMD3<Double>) -> SIMD3<Double> { SIMD3(item.x + p.x * c - p.y * s, item.y + p.x * s + p.y * c, item.z + p.z) }
-            let origin = place(beam.origin)
             let dir = SIMD3<Double>(beam.dir.x * c - beam.dir.y * s, beam.dir.x * s + beam.dir.y * c, beam.dir.z)
-            let hit = SceneLights.length(origin, dir, ceiling: ceiling, walls: walls)
-            out.append(SceneLight(itemID: item.id, origin: origin, dir: dir, color: fixture.color, level: fixture.on ? fixture.level / 100 : 0,
-                                  beam: fixture.beam, aperture: beam.aperture, cells: beam.cells.map(place), cellRadius: beam.radius,
-                                  length: hit.length, end: hit.end))
+            // Belka LED (u414) świeci z kilku odcinków wzdłuż belki — poświaty sekcji przy pierwszym.
+            for (k, local) in beam.origins.enumerated() {
+                let origin = place(local)
+                let hit = SceneLights.length(origin, dir, ceiling: ceiling, walls: walls)
+                out.append(SceneLight(itemID: item.id, origin: origin, dir: dir, color: fixture.color, level: fixture.on ? fixture.level / 100 : 0,
+                                      beam: fixture.beam, aperture: beam.aperture, cells: k == 0 ? beam.cells.map(place) : [],
+                                      cellRadius: beam.radius, length: hit.length, end: hit.end))
+            }
         }
         return out
     }
 
     /// Kolor świecącej soczewki: barwa światła rozjaśniona (jasność 0 — ciemne szkło), jak `glowColor` w CRM.
-    static func glow(_ light: SceneLight) -> NSColor {
-        let c = (NSColor(hex: light.color) ?? .white).usingColorSpace(.sRGB) ?? .white
-        let k = Swift.min(1, Swift.max(0, light.level))
+    static func glow(_ light: SceneLight) -> NSColor { glow(color: light.color, level: light.level) }
+
+    static func glow(color: String, level: Double) -> NSColor {
+        let c = (NSColor(hex: color) ?? .white).usingColorSpace(.sRGB) ?? .white
+        let k = Swift.min(1, Swift.max(0, level))
         let dark: [Double] = [0.11, 0.12, 0.14]
         let lit = [c.redComponent, c.greenComponent, c.blueComponent].map { Swift.min(1, Double($0) * 0.8 + 0.25) }
         let mix = (0..<3).map { dark[$0] + (lit[$0] - dark[$0]) * k }

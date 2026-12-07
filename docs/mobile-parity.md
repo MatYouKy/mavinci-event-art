@@ -3247,3 +3247,11 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — nowe `VisualizationLights.swift` i `VisualizationLightFields.swift`; `VisualizationStructures.swift` (głowica, `fixtureBeam`), `VisualizationModels.swift` (`VisualizationSceneDoc.lighting`, głowica w bryle), `VisualizationsStore.swift` (`lighting`, `setLighting`, `setFixtureLight`), `VisualizationCanvasView.swift` (tryb świateł w SceneKit, widok „Gość”), `VisualizationEditorView.swift`.
 - **Wizualizator** — `structures.py` (`aim` — pochylenie i obrót głowicy, `clamp_aim`), `geometry.py` (`params.aim`), test `test_fixture_aim`, README.
 - **Migracja** — brak. **Telefon** — bez zmian.
+
+## Lampy retro i belki LED (u414)
+
+- **CRM** — `src/lib/CRM/equipment/visualProfile.ts` (bryły `retro` i `bar`, pola `fixtureCells`, `fixtureLayout`, `beamDeg`, `visualLightText`, `light` we wpisie katalogu), `VisualTab.tsx` (pola na karcie sprzętu); `visualizationStructures.ts` (lampa retro, belka LED, PAR z liczbą diod, `hexPoints`, `fixtureBeam` z kilkoma punktami świecenia), `visualizationLights.ts` (barwa „Żarówka”, kąt z karty), `visualizationScene.ts` (`light` w katalogu, `params.cells` / `params.layout` dla wizualizatora), `visualizationSolids.ts`, `VisualizationCanvas.tsx` (świecący odbłyśnik), `VisualizationLightFields.tsx`.
+- **Telefon** — `mobile/src/lib/equipmentVisualProfile.ts` (kopia `visualProfile.ts`), `EquipmentDetailTabs.tsx` (wiersz „Komórki i kąt” w sekcji „Wizualizacja”).
+- **Mac** — `Warehouse/EquipmentVisualTab.swift` (pola na karcie), `WarehouseModels.swift`; `VisualizationStructures.swift` (`FixtureSpec`, `FixtureAim.kind`, lampa retro, belka LED, PAR z liczbą diod), `VisualizationLights.swift`, `VisualizationModels.swift` (`SceneCatalogEntry.light`), `VisualizationCanvasView.swift`, `VisualizationLightFields.swift`.
+- **Wizualizator** — `structures.py` (`retro`, `bar`, `cells`, `layout`, `hex_points`), `geometry.py`, `scene.py` (`CatalogEntry.light`), test `test_retro_and_bar_fixtures`, README.
+- **Migracja** — `20261212260000_equipment_visual_fixture_light.sql` (kolumny `fixture_cells`, `fixture_layout`, `beam_deg`, bryły `retro` i `bar`, wpisy lamp retro, belek LED i PAR).

@@ -1516,8 +1516,11 @@ struct SceneCatalogEntry: Codable, Equatable {
     var mapp: [String: String]? = nil
     /// Capture z karty („Wizualizacja”): typ w bibliotece Capture, tryb i liczba kanałów DMX — adresy DMX (`VisualizationDmx.swift`).
     var capture: [String: SceneParam]? = nil
+    /// Urządzenie oświetleniowe z karty (u414): `cells` — komórki / sekcje / diody, `layout` — układ komórek lampy retro, `beam` — kąt
+    /// świecenia [°] (`VisualizationLights.swift`, bryły w `VisualizationStructures.swift`).
+    var light: [String: SceneParam]? = nil
     enum CodingKeys: String, CodingKey {
-        case key, name, brand, model, coverage, mapp, capture
+        case key, name, brand, model, coverage, mapp, capture, light
         case powerW = "power_w"
         case equipmentID = "equipment_id"
         case size = "size_m"
@@ -2243,7 +2246,7 @@ extension SceneGeometry {
             // pochyleniem i obrotem (u413).
             let mount = item.params["mount"]?.string == "hanging" ? "hanging" : "standing"
             parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
-                                          w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item)), 0, 0, item.z)
+                                          w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item), spec: FixtureSpec.of(entry)), 0, 0, item.z)
         case .speaker:
             let count = max(1, Int(item.number("count", 1).rounded()))
             let stack = item.params["stack"]?.string ?? "ground"

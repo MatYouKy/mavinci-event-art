@@ -10,7 +10,8 @@ Bryły z kart producentów zamiast prostopadłościanów:
 - urządzenia z wymiarów karty: głowa ruchoma (podstawa z wyświetlaczem, obrotnica, jarzmo, głowica pochylona 45° do przodu —
   z jedną soczewką albo z 7 soczewkami LED, gdy karta to wash / B-EYE) i reflektor PAR płaski (7 diod, pałąk); od u413
   głowica ustawiana pochyleniem i obrotem (``aim``: głowa ruchoma — pochylenie nad poziom w przód i obrót jarzma, PAR —
-  pochylenie na pałąku);
+  pochylenie na pałąku); od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem i żarówką, w plastrze albo w rzędzie)
+  i belka LED (sekcje diod w rzędzie, na nóżkach), liczba komórek / sekcji / diod (także PAR) i układ z karty;
 - gotowe modele głośników z plików CAD producentów (``data/meyer/ULTRA-X40.glb``, ``data/rcf/ART-932-A.glb`` — te same pliki
   co ``public/models/`` w CRM i zasoby aplikacji na Maca).
 
@@ -165,6 +166,31 @@ class _Piece:
             p = turn(_sub(self.pos[i], pivot))
             self.pos[i] = _add(p, pivot)
             self.nrm[i] = turn(self.nrm[i])
+
+    def disk(self, c, n, r: float, sides: int) -> None:
+        """Koło płaskie (środek ``c``, normalna ``n``) — dno odbłyśnika, tył obudowy (u414)."""
+        w = _unit(n)
+        u, v = _frame(w)
+        ring = [_add(c, _add(_scale(u, math.cos(k / sides * math.pi * 2) * r), _scale(v, math.sin(k / sides * math.pi * 2) * r)))
+                for k in range(sides)]
+        self.flat(ring, w)
+
+    def annulus(self, c, n, r0: float, r1: float, sides: int) -> None:
+        """Pierścień płaski od ``r0`` do ``r1`` — front obudowy wokół odbłyśnika (u414)."""
+        w = _unit(n)
+        u, v = _frame(w)
+        for k in range(sides):
+            d0 = _add(_scale(u, math.cos(k / sides * math.pi * 2)), _scale(v, math.sin(k / sides * math.pi * 2)))
+            d1 = _add(_scale(u, math.cos((k + 1) / sides * math.pi * 2)), _scale(v, math.sin((k + 1) / sides * math.pi * 2)))
+            self.flat([_add(c, _scale(d0, r0)), _add(c, _scale(d0, r1)), _add(c, _scale(d1, r1)), _add(c, _scale(d1, r0))], w)
+
+    def sphere(self, c, axis, r: float, rings: int, sides: int) -> None:
+        """Kula z pasów (stożki ścięte wzdłuż ``axis``) — żarówka lampy retro (u414)."""
+        a = _unit(axis)
+        for i in range(rings):
+            t0, t1 = math.pi * i / rings, math.pi * (i + 1) / rings
+            self.frustum(_add(c, _scale(a, -r * math.cos(t0))), _add(c, _scale(a, -r * math.cos(t1))), r * math.sin(t0), r * math.sin(t1),
+                         sides, False)
 
     def box(self, x0, x1, y0, y1, z0, z1) -> None:
         c = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
@@ -358,17 +384,26 @@ def lift_parts(height: float):
 
 # --- oświetlenie --------------------------------------------------------------------------------------------------------------
 
-AIM_LIMITS = {"moving_head": {"tilt": (-45.0, 90.0), "pan": (-180.0, 180.0)}, "par": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)}}
+AIM_LIMITS = {"moving_head": {"tilt": (-45.0, 90.0), "pan": (-180.0, 180.0)}, "par": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)},
+              "retro": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)}, "bar": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)}}
+RETRO = {"pod": "#2a2b2e", "reflector": "#c8c1b2", "rim": "#141518"}
+BAR_LIFT = 0.03
+
+
+def fixture_kind(ftype) -> str:
+    """Bryła z typu elementu: ``moving_head``, ``par``, ``retro`` (lampa retro), ``bar`` (belka LED) — jak ``fixtureKind`` w CRM."""
+    return ftype if ftype in ("par", "retro", "bar") else "moving_head"
 
 
 def default_aim(ftype: str) -> tuple[float, float]:
-    """Pochylenie i obrót domyślne (jak przed u413): głowica 45° w przód, PAR przodem w górę."""
-    return (0.0, 0.0) if ftype == "par" else (45.0, 0.0)
+    """Pochylenie i obrót domyślne (jak przed u413): głowica 45° w przód, PAR i belka LED przodem w górę, lampa retro przodem
+    do przodu."""
+    return (45.0, 0.0) if fixture_kind(ftype) == "moving_head" else (0.0, 0.0)
 
 
 def clamp_aim(ftype: str, aim) -> tuple[float, float]:
     """Pochylenie i obrót w zakresie bryły, zaokrąglone do 0,1° — jak ``clampAim`` w CRM."""
-    limits = AIM_LIMITS["par" if ftype == "par" else "moving_head"]
+    limits = AIM_LIMITS[fixture_kind(ftype)]
     tilt, pan = (aim if aim is not None else default_aim(ftype))
 
     def fit(v, lo_hi):
@@ -378,19 +413,118 @@ def clamp_aim(ftype: str, aim) -> tuple[float, float]:
     return fit(tilt, limits["tilt"]), fit(pan, limits["pan"])
 
 
-def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None):
+def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None, cells=None, layout=None):
     """Urządzenie z wymiarów karty — jak ``fixtureMeshes`` w CRM (stojące: podstawa na z = 0; wiszące: obrót o 180° wokół X);
-    ``aim`` — (pochylenie, obrót) głowicy [°], brak — domyślne."""
+    ``aim`` — (pochylenie, obrót) głowicy [°], brak — domyślne; ``cells`` / ``layout`` (u414) — komórki / sekcje / diody i układ
+    komórek lampy retro z karty."""
     W, D, Hh = max(0.05, w), max(0.05, d), max(0.05, h)
-    kind = "par" if ftype == "par" else "moving_head"
-    style = "cells" if kind == "par" else ("cells" if look == "cells" else "lens")
+    kind = fixture_kind(ftype)
+    style = ("cells" if look == "cells" else "lens") if kind == "moving_head" else "cells"
     tilt, pan = clamp_aim(kind, aim)
+    n = cells if isinstance(cells, int) and not isinstance(cells, bool) and 1 <= cells <= 64 else None
+    lay = layout if layout in ("hex", "line") else None
     parts = _Pieces()
     if kind == "par":
-        _par(parts, W, D, Hh, tilt)
+        _par(parts, W, D, Hh, tilt, n)
+    elif kind == "retro":
+        _retro(parts, W, D, Hh, tilt, n, lay)
+    elif kind == "bar":
+        _bar(parts, W, D, Hh, tilt, n)
     else:
         _moving_head(parts, style, W, D, Hh, tilt, pan)
     return parts.done(flip=mount == "hanging")
+
+
+def hex_points(n: int, center: bool = True) -> list[tuple[float, float]]:
+    """Punkty siatki heksagonalnej najbliżej środka (jak ``hexPoints`` w CRM): rzędy co √3/2, co drugi przesunięty o ½."""
+    reach = math.ceil(math.sqrt(n)) + 2
+    pts = []
+    for j in range(-reach, reach + 1):
+        for i in range(-reach, reach + 1):
+            x = i + (0.5 if abs(j) % 2 == 1 else 0.0)
+            y = j * math.sqrt(3) / 2
+            dist = math.hypot(x, y)
+            if not center and dist < 1e-9:
+                continue
+            angle = math.atan2(y, x)
+            if angle < -1e-9:
+                angle += math.pi * 2
+            pts.append((round_half_up(dist * 1000), round_half_up(angle * 1000), (x, y)))
+    pts.sort(key=lambda p: (p[0], p[1]))
+    return [p[2] for p in pts[:n]]
+
+
+def _retro_frame(w: float, h: float, cells, layout):
+    """Środki komórek lampy retro (y, z) i promień obudowy — jak ``retroFrame`` w CRM."""
+    long, short = max(w, h), min(w, h)
+    lay = layout or ("hex" if long / short < 1.6 else "line")
+    n = min(64, max(1, cells if cells is not None else (7 if lay == "hex" else max(1, round_half_up(long / short)))))
+    vertical = h >= w
+    if lay == "hex":
+        pts = hex_points(n)
+    else:
+        pts = [(0.0, i - (n - 1) / 2) if vertical else (i - (n - 1) / 2, 0.0) for i in range(n)]
+    ys = [p[0] for p in pts]
+    zs = [p[1] for p in pts]
+    mid_y = (min(ys) + max(ys)) / 2
+    mid_z = (min(zs) + max(zs)) / 2
+    spacing = min(w / (max(ys) - min(ys) + 1), h / (max(zs) - min(zs) + 1))
+    return [((y - mid_y) * spacing, h / 2 + (z - mid_z) * spacing) for y, z in pts], 0.49 * spacing
+
+
+def _retro_cup(d: float, pod: float):
+    bottom = -d / 2 + 0.25 * d
+    bulb = min(0.22 * pod, 0.3 * d)
+    return {"bottom": bottom, "base": 0.3 * pod, "front": d / 2 - 0.004, "mouth": 0.86 * pod, "bulb_x": bottom + bulb * 1.1, "bulb": bulb}
+
+
+def _retro(parts: _Pieces, w: float, d: float, h: float, tilt: float, cells, layout) -> None:
+    """Lampa retro — jak ``retroMesh`` w CRM: obudowy komórek, odbłyśniki, żarówki, pierścienie frontu; przód w stronę +x."""
+    pod = parts.of(RETRO["pod"])
+    rim = parts.of(RETRO["rim"])
+    reflector = parts.of(RETRO["reflector"])
+    glass = parts.of(FIXTURE["cells"])
+    centers, r = _retro_frame(w, h, cells, layout)
+    cup = _retro_cup(d, r)
+    x = (1.0, 0.0, 0.0)
+    tilted = parts.mark()
+    for y, z in centers:
+        pod.frustum((-d / 2, y, z), (cup["front"], y, z), r, r, 24, False)
+        pod.disk((-d / 2, y, z), (-1.0, 0.0, 0.0), r, 24)
+        rim.annulus((cup["front"], y, z), x, cup["mouth"], r, 24)
+        reflector.frustum((cup["bottom"], y, z), (cup["front"], y, z), cup["base"], cup["mouth"], 24, False)
+        reflector.disk((cup["bottom"], y, z), x, cup["base"], 24)
+        glass.sphere((cup["bulb_x"], y, z), x, cup["bulb"], 6, 12)
+    parts.rotate_since(tilted, (0.0, 0.0, h / 2), (0.0, 1.0, 0.0), math.radians(-tilt))
+
+
+def _bar_frame(w: float, d: float, h: float, cells):
+    n = min(64, max(1, cells if cells is not None else max(1, round_half_up(w / 0.12))))
+    inner = max(0.02, w - 0.04)
+    pitch = inner / n
+    top = BAR_LIFT + h
+    return {"n": n, "pitch": pitch, "top": top, "half": 0.28 * d, "centers": [-inner / 2 + (i + 0.5) * pitch for i in range(n)],
+            "pivot": (0.0, 0.0, BAR_LIFT + h / 2)}
+
+
+def _bar(parts: _Pieces, w: float, d: float, h: float, tilt: float, cells) -> None:
+    """Belka LED — jak ``barMesh`` w CRM: korpus na nóżkach, sekcje diod na wierzchu, wsporniki na końcach."""
+    body = parts.of(FIXTURE["body"])
+    bezel = parts.of(FIXTURE["bezel"])
+    glass = parts.of(FIXTURE["cells"])
+    steel = parts.of(FIXTURE["steel"])
+    f = _bar_frame(w, d, h, cells)
+    tilted = parts.mark()
+    body.box(-d / 2, d / 2, -w / 2, w / 2, BAR_LIFT, f["top"] - 0.003)
+    bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f["top"] - 0.003, f["top"])
+    for y in f["centers"]:
+        glass.box(-f["half"], f["half"], y - 0.42 * f["pitch"], y + 0.42 * f["pitch"], f["top"], f["top"] + 0.003)
+    parts.rotate_since(tilted, f["pivot"], (0.0, 1.0, 0.0), math.radians(tilt))
+    for side in (-1, 1):
+        y0, y1 = side * (w / 2 + 0.001), side * (w / 2 + 0.007)
+        steel.box(-0.02, 0.02, min(y0, y1), max(y0, y1), 0.0, f["pivot"][2] + 0.015)
+        foot = max(0.05, d / 2 + 0.02)
+        steel.box(-foot, foot, min(y0, y1), max(y0, y1), 0.0, 0.006)
 
 
 def _moving_head_frame(look: str, w: float, d: float, h: float):
@@ -447,7 +581,22 @@ def _moving_head(parts: _Pieces, look: str, w: float, d: float, h: float, tilt: 
     parts.rotate_since(turned, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), math.radians(pan))
 
 
-def _par(parts: _Pieces, w: float, d: float, h: float, tilt: float = 0.0) -> None:
+def _par_leds(w: float, d: float, cells):
+    """Diody PAR (jak ``parFrame`` w CRM): bez liczby albo 7 — jak dotąd, inaczej siatka heksagonalna w obrysie przodu (u414)."""
+    cy = w / 2 - 0.016
+    m = min(d, 2 * cy)
+    if cells is None or cells == 7:
+        ring = 0.3 * m
+        leds = [(0.0, 0.0)] + [(math.cos(i * math.pi / 3 + math.pi / 6) * ring, math.sin(i * math.pi / 3 + math.pi / 6) * ring)
+                               for i in range(6)]
+        return leds, 0.13 * m
+    pts = hex_points(cells, cells in (1, 7, 19, 37, 61))
+    far = max([0.0] + [math.hypot(x, y) for x, y in pts])
+    s = 0.43 * m / (far + 0.42)
+    return [(x * s, y * s) for x, y in pts], 0.42 * s
+
+
+def _par(parts: _Pieces, w: float, d: float, h: float, tilt: float = 0.0, cells=None) -> None:
     body = parts.of(FIXTURE["body"])
     bezel = parts.of(FIXTURE["bezel"])
     glass = parts.of(FIXTURE["cells"])
@@ -460,10 +609,7 @@ def _par(parts: _Pieces, w: float, d: float, h: float, tilt: float = 0.0) -> Non
     profile = _chamfered(cx, cy, 0.12 * min(d, 2 * cy))
     body.prism_z(profile, hb, h - 0.004)
     bezel.prism_z([(x * 0.96, y * 0.96) for x, y in profile], h - 0.004, h)
-    r = 0.13 * min(d, 2 * cy)
-    ring = 0.3 * min(d, 2 * cy)
-    leds = [(0.0, 0.0)] + [(math.cos(i * math.pi / 3 + math.pi / 6) * ring, math.sin(i * math.pi / 3 + math.pi / 6) * ring)
-                           for i in range(6)]
+    leds, r = _par_leds(w, d, cells)
     for x, y in leds:
         glass.frustum((x, y, h), (x, y, h + 0.004), r, 0.9 * r, 12, True)
     parts.rotate_since(tilted, (0.0, 0.0, 0.55 * h), (0.0, 1.0, 0.0), math.radians(tilt))
@@ -499,9 +645,10 @@ def lift_mesh(height: float) -> trimesh.Trimesh:
     return to_mesh(lift_parts(height))
 
 
-def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None) -> trimesh.Trimesh:
-    """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy."""
-    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim))
+def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None) -> trimesh.Trimesh:
+    """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy, ``cells`` /
+    ``layout`` — komórki i układ z karty (u414)."""
+    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout))
 
 
 # --- gotowe modele głośników --------------------------------------------------------------------------------------------------

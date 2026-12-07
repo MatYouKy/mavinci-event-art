@@ -9,11 +9,12 @@ import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import ResponsiveActionBar from '../../ResponsiveActionBar';
 import {
-  VISUAL_AXIS_ROLES, VISUAL_CARD_DIMENSIONS, VISUAL_MODEL_BUCKET, VISUAL_FIXTURE_MOUNTS, VISUAL_FIXTURE_TYPES, VISUAL_KINDS, VISUAL_LIMITS, VISUAL_MAPP_DEFAULT_PROXY,
+  VISUAL_AXIS_ROLES, VISUAL_CARD_DIMENSIONS, VISUAL_CELL_TYPES, VISUAL_MODEL_BUCKET, VISUAL_FIXTURE_LAYOUTS, VISUAL_FIXTURE_MOUNTS, VISUAL_FIXTURE_TYPES,
+  VISUAL_KINDS, VISUAL_LIMITS, VISUAL_MAPP_DEFAULT_PROXY,
   VISUAL_MAPP_SUGGESTIONS, VISUAL_SPEAKER_STACKS, checkVisualProfile, visualCaptureText, visualDimensionLabel, visualFixtureMountLabel,
-  visualFixtureTypeLabel, visualKindLabel, visualMappText, visualProfileColumns, visualProfileForKind, visualProfileFromRow,
+  visualFixtureTypeLabel, visualKindLabel, visualLightText, visualMappText, visualProfileColumns, visualProfileForKind, visualProfileFromRow,
   visualCoverageText, visualModelFromRow, visualProfileSummary, visualSpeakerStackLabel,
-  type EquipmentVisualAxes, type EquipmentVisualProfile, type EquipmentVisualRecord, type VisualAxis, type VisualFixtureMount,
+  type EquipmentVisualAxes, type EquipmentVisualProfile, type EquipmentVisualRecord, type VisualAxis, type VisualFixtureLayout, type VisualFixtureMount,
   type VisualFixtureType, type VisualKind, type VisualModel, type VisualSpeakerStack,
 } from '@/lib/CRM/equipment/visualProfile';
 import { VisualModelSection } from './VisualModelSection';
@@ -251,9 +252,35 @@ export function VisualTab({ equipment, canManage }: VisualTabProps) {
                 <label className={LABEL}>Bryła</label>
                 <select className={FIELD} value={draft.fixtureType ?? ''} onChange={(e) => update({ fixtureType: e.target.value as VisualFixtureType })}>
                   {VISUAL_FIXTURE_TYPES.map((type) => (
-                    <option key={type.value} value={type.value}>{type.label}</option>
+                    <option key={type.value} value={type.value}>{type.hint ? `${type.label} — ${type.hint}` : type.label}</option>
                   ))}
                 </select>
+              </div>
+              {draft.fixtureType && VISUAL_CELL_TYPES.includes(draft.fixtureType) && (
+                <div>
+                  <label className={LABEL}>{draft.fixtureType === 'retro' ? 'Liczba komórek' : draft.fixtureType === 'bar' ? 'Liczba sekcji' : 'Liczba diod'}</label>
+                  <input type="number" min={1} max={VISUAL_LIMITS.cells} step={1} className={FIELD} placeholder="puste — z bryły"
+                    value={draft.fixtureCells ?? ''} onChange={(e) => update({ fixtureCells: e.target.value === '' ? null : Number(e.target.value) })} />
+                  <p className={HINT}>Ile komórek / sekcji / diod widać z przodu (z karty producenta) — tyle rysuje wizualizacja.</p>
+                </div>
+              )}
+              {draft.fixtureType === 'retro' && (
+                <div>
+                  <label className={LABEL}>Układ komórek</label>
+                  <select className={FIELD} value={draft.fixtureLayout ?? ''}
+                    onChange={(e) => update({ fixtureLayout: e.target.value === '' ? null : e.target.value as VisualFixtureLayout })}>
+                    <option value="">Z wymiarów (prawie kwadrat — w plastrze, wydłużona — w rzędzie)</option>
+                    {VISUAL_FIXTURE_LAYOUTS.map((layout) => (
+                      <option key={layout.value} value={layout.value}>{layout.label} — {layout.hint}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className={LABEL}>Kąt świecenia z karty producenta [°]</label>
+                <input type="number" min={VISUAL_LIMITS.beamMin} max={VISUAL_LIMITS.beamMax} step={1} className={FIELD} placeholder="puste — nieznany"
+                  value={draft.beamDeg ?? ''} onChange={(e) => update({ beamDeg: e.target.value === '' ? null : Number(e.target.value) })} />
+                <p className={HINT}>Domyślny kąt urządzenia w „Światłach” wizualizacji (w scenie można go zmienić).</p>
               </div>
               <div>
                 <label className={LABEL}>Domyślne mocowanie</label>
@@ -461,6 +488,7 @@ export function VisualTab({ equipment, canManage }: VisualTabProps) {
   if (record.kind === 'fixture') {
     rows.push(['Bryła', visualFixtureTypeLabel(record.fixtureType)]);
     rows.push(['Domyślne mocowanie', visualFixtureMountLabel(record.fixtureMount)]);
+    rows.push(['Komórki i kąt świecenia', visualLightText(record) || 'z bryły, kąt nieznany']);
     rows.push(['Typ w bibliotece Capture', visualCaptureText(record) || 'niewskazany — typ wskazuje się w Capture ręcznie']);
   }
   if (record.kind === 'speaker') {

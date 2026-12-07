@@ -16,7 +16,7 @@ import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } fro
 import { formatSplays, meyerRig } from './visualizationMeyer';
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 import { checkFixtureLight, checkSceneLighting, fixtureAim, type SceneLighting } from './visualizationLights';
-import { defaultAim } from './visualizationStructures';
+import { defaultAim, fixtureKind, fixtureSpec } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
 export const VISUALIZATION_SCENE_VERSION = 1;
@@ -202,6 +202,11 @@ export interface SceneCatalogEntry {
   coverage?: { h: number | null; v: number | null } | null;
   /** Pobór mocy jednej sztuki z karty sprzętu [W] (moc albo prąd × napięcie) — tylko edytor (źródła prądu). */
   power_w?: number | null;
+  /**
+   * Urządzenie oświetleniowe z karty (u414): `cells` — komórki / sekcje / diody, `layout` — układ komórek lampy retro, `beam` — kąt
+   * świecenia [°]. Do wizualizatora idą jako parametry elementu (`params.cells`, `params.layout`), nie w katalogu.
+   */
+  light?: Record<string, string | number> | null;
 }
 
 /** Pozycja katalogu w edytorze: rodzaj elementu z karty („Wizualizacja”) albo „inny element” dla sprzętu bez wpisu. */
@@ -1290,7 +1295,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         Object.assign(params, withItemDmx({}, patch));
       }
       // Światło (u413): świeci, kolor, jasność, kąt, pochylenie i obrót głowicy.
-      const light = checkFixtureLight(source, params.type === 'par' ? 'par' : 'moving_head');
+      const light = checkFixtureLight(source, fixtureKind(params.type));
       if (light.error) return { scene: null, error: `${info.label}: ${light.error}` };
       Object.assign(params, light.params);
     }
@@ -1608,10 +1613,12 @@ export function cadScene(
       continue;
     }
     if (entry) {
-      // Pokrycie (`coverage`) i pobór (`power_w`) zna tylko edytor — cad-service przyjmuje wyłącznie pola `CatalogEntry`.
+      // Pokrycie (`coverage`) i pobór (`power_w`) zna tylko edytor — cad-service przyjmuje wyłącznie pola `CatalogEntry`; komórki
+      // urządzenia (`light`, u414) idą w parametrach elementu.
       const fields: Record<string, unknown> = { ...entry };
       delete fields.coverage;
       delete fields.power_w;
+      delete fields.light;
       usedCatalog[entry.key] = { ...fields, ...(models[entry.key] ? { model_glb: models[entry.key] } : {}) };
     }
     const at = local(item.x, item.y);
@@ -1659,8 +1666,12 @@ export function cadScene(
         if (dmx) params.dmx = [dmx.universe, dmx.address];
         // Ustawienie głowicy (u413) — bryła urządzenia jak w edytorze; domyślne — bez parametru.
         const aim = fixtureAim(item);
-        const base = defaultAim(p.type === 'par' ? 'par' : 'moving_head');
+        const base = defaultAim(fixtureKind(p.type));
         if (aim.tilt !== base.tilt || aim.pan !== base.pan) params.aim = [aim.tilt, aim.pan];
+        // Lampa retro, belka LED, PAR (u414): liczba komórek / sekcji / diod i układ z karty.
+        const spec = fixtureSpec(entry);
+        if (spec.cells != null && fixtureKind(p.type) !== 'moving_head') params.cells = spec.cells;
+        if (spec.layout && fixtureKind(p.type) === 'retro') params.layout = spec.layout;
         break;
       }
       case 'speaker': {

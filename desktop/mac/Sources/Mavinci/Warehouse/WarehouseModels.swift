@@ -166,6 +166,10 @@ struct EquipmentVisualProfile: Codable, Hashable {
     var axes: EquipmentVisualAxes
     var fixtureType: String?
     var fixtureMount: String?
+    /// Komórki / sekcje / diody, układ komórek lampy retro i kąt świecenia z karty producenta (u414); brak w kopii karty sprzed u414.
+    var fixtureCells: Int? = nil
+    var fixtureLayout: String? = nil
+    var beamDeg: Double? = nil
     var captureManufacturer: String
     var captureName: String
     var captureMode: String

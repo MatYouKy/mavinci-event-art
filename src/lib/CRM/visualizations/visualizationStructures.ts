@@ -8,7 +8,10 @@
  * - urządzenia z wymiarów karty: głowa ruchoma (podstawa z wyświetlaczem, obrotnica, jarzmo, głowica pochylona 45° do przodu —
  *   z jedną soczewką albo z 7 soczewkami LED, gdy karta to wash / B-EYE) i reflektor PAR płaski (7 diod, pałąk); od u413 głowica
  *   ustawiana pochyleniem i obrotem (`aim_tilt`, `aim_pan`), PAR — pochyleniem na pałąku, a `fixtureBeam` podaje soczewki
- *   i kierunek świecenia do świateł w wizualizacji (`visualizationLights.ts`).
+ *   i kierunek świecenia do świateł w wizualizacji (`visualizationLights.ts`);
+ * - od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem i żarówką, w plastrze albo w rzędzie, przodem do przodu)
+ *   i belka LED (sekcje diod w rzędzie na wierzchu, na nóżkach, pochylana jak PAR); liczba komórek / sekcji / diod (także PAR)
+ *   i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`).
  * Te same reguły: Mac `Visualizations/VisualizationStructures.swift`, wizualizator `cad-service/mavinci_cad/structures.py`.
  * Bez importów w czasie działania. Siatki w układzie elementu: x — w przód, y — w lewo, z — w górę [m]; części według koloru
  * (każda — jedna siatka, wspólna dla wszystkich elementów o tych samych wymiarach, w edytorze rysowana jako instancje).
@@ -65,14 +68,40 @@ const FIXTURE = {
   steel: '#8d939a',
 } as const;
 
-/** Kolory szkła urządzeń (soczewki, diody) — świecą, gdy w wizualizacji włączone są światła (u413). */
-export const FIXTURE_GLASS: ReadonlySet<string> = new Set([FIXTURE.lens, FIXTURE.cells]);
+/** Lampa retro (u414): obudowy komórek, odbłyśniki (chrom młotkowany), pierścień frontu. */
+const RETRO = { pod: '#2a2b2e', reflector: '#c8c1b2', rim: '#141518' } as const;
 
-/** Ustawienie głowicy (u413): pochylenie [°] — głowa ruchoma: nad poziom w przód (stojąca; wisząca — pod), PAR: od pionu w przód; obrót [°]. */
+/** Kolory szkła urządzeń (soczewki, diody, żarówki) — świecą, gdy w wizualizacji włączone są światła (u413). */
+export const FIXTURE_GLASS: ReadonlySet<string> = new Set([FIXTURE.lens, FIXTURE.cells]);
+/** Części świecące przy włączonych światłach i ich jasność względem światła (u414: odbłyśnik lampy retro — połowa). */
+export const FIXTURE_GLOW: ReadonlyMap<string, number> = new Map([[FIXTURE.lens, 1], [FIXTURE.cells, 1], [RETRO.reflector, 0.5]]);
+
+/** Bryła urządzenia z typu elementu (`params.type`): głowa ruchoma, PAR, lampa retro, belka LED (u414). */
+export type FixtureKind = 'moving_head' | 'par' | 'retro' | 'bar';
+export const fixtureKind = (type: unknown): FixtureKind => (type === 'par' || type === 'retro' || type === 'bar' ? type : 'moving_head');
+
+/**
+ * Ustawienie głowicy (u413): pochylenie [°] — głowa ruchoma: nad poziom w przód (stojąca; wisząca — pod), PAR i belka LED: od pionu
+ * w przód, lampa retro: front nad poziom (u414); obrót [°] — tylko głowa ruchoma.
+ */
 export interface FixtureAim { tilt: number; pan: number }
-export const AIM_LIMITS = { moving_head: { tilt: [-45, 90], pan: [-180, 180] }, par: { tilt: [-90, 90], pan: [0, 0] } } as const;
-/** Domyślnie jak przed u413: głowica 45° w przód, PAR przodem w górę. */
-export const defaultAim = (type: string): FixtureAim => (type === 'par' ? { tilt: 0, pan: 0 } : { tilt: 45, pan: 0 });
+export const AIM_LIMITS = {
+  moving_head: { tilt: [-45, 90], pan: [-180, 180] }, par: { tilt: [-90, 90], pan: [0, 0] },
+  retro: { tilt: [-90, 90], pan: [0, 0] }, bar: { tilt: [-90, 90], pan: [0, 0] },
+} as const;
+/** Domyślnie jak przed u413: głowica 45° w przód, PAR (i belka LED) przodem w górę, lampa retro przodem do przodu. */
+export const defaultAim = (type: string): FixtureAim => (fixtureKind(type) === 'moving_head' ? { tilt: 45, pan: 0 } : { tilt: 0, pan: 0 });
+
+/** Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `null` — z bryły. */
+export interface FixtureSpec { cells: number | null; layout: 'hex' | 'line' | null }
+export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light'> | null | undefined): FixtureSpec {
+  const light = entry?.light ?? {};
+  const cells = Number(light.cells);
+  return {
+    cells: Number.isInteger(cells) && cells >= 1 && cells <= 64 ? cells : null,
+    layout: light.layout === 'hex' || light.layout === 'line' ? light.layout : null,
+  };
+}
 
 export type FixtureLook = 'lens' | 'cells';
 
@@ -171,6 +200,38 @@ export class Piece {
       this.nrm[i] = n[0];
       this.nrm[i + 1] = n[1];
       this.nrm[i + 2] = n[2];
+    }
+  }
+
+  /** Koło płaskie (środek `c`, normalna `n`) — dno odbłyśnika, tył obudowy (u414). */
+  disk(c: V3, n: V3, r: number, sides: number) {
+    const [u, v] = frame(unit(n));
+    const ring: V3[] = [];
+    for (let k = 0; k < sides; k++) {
+      const t = (k / sides) * Math.PI * 2;
+      ring.push(add(c, add(scale(u, Math.cos(t) * r), scale(v, Math.sin(t) * r))));
+    }
+    this.flat(ring, unit(n));
+  }
+
+  /** Pierścień płaski od `r0` do `r1` (środek `c`, normalna `n`) — front obudowy wokół odbłyśnika (u414). */
+  annulus(c: V3, n: V3, r0: number, r1: number, sides: number) {
+    const w = unit(n);
+    const [u, v] = frame(w);
+    for (let k = 0; k < sides; k++) {
+      const d0 = add(scale(u, Math.cos((k / sides) * Math.PI * 2)), scale(v, Math.sin((k / sides) * Math.PI * 2)));
+      const d1 = add(scale(u, Math.cos(((k + 1) / sides) * Math.PI * 2)), scale(v, Math.sin(((k + 1) / sides) * Math.PI * 2)));
+      this.flat([add(c, scale(d0, r0)), add(c, scale(d0, r1)), add(c, scale(d1, r1)), add(c, scale(d1, r0))], w);
+    }
+  }
+
+  /** Kula z pasów (stożki ścięte wzdłuż `axis`) — żarówka lampy retro (u414). */
+  sphere(c: V3, axis: V3, r: number, rings: number, sides: number) {
+    const a = unit(axis);
+    for (let i = 0; i < rings; i++) {
+      const t0 = (Math.PI * i) / rings;
+      const t1 = (Math.PI * (i + 1)) / rings;
+      this.frustum(add(c, scale(a, -r * Math.cos(t0))), add(c, scale(a, -r * Math.cos(t1))), r * Math.sin(t0), r * Math.sin(t1), sides, false);
     }
   }
 
@@ -416,18 +477,24 @@ export function liftMeshes(height: number): MeyerMesh[] {
  * wiszące — punkt montażu w z = 0, korpus pod nim (obrót o 180° wokół osi x). Głowa ruchoma świeci domyślnie 45° w przód
  * (stojąca — w górę, wisząca — w dół), PAR — przodem w górę (wiszący — w dół); `aim` (u413) — pochylenie i obrót głowicy.
  */
-export function fixtureMeshes(type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim): MeyerMesh[] {
+export function fixtureMeshes(
+  type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim, spec?: FixtureSpec,
+): MeyerMesh[] {
   const W = Math.max(0.05, w);
   const D = Math.max(0.05, d);
   const Hh = Math.max(0.05, h);
-  const kind = type === 'par' ? 'par' : 'moving_head';
-  const style = kind === 'par' ? 'cells' : look;
+  const kind = fixtureKind(type);
+  const style = kind === 'moving_head' ? look : 'cells';
   const hanging = mount === 'hanging';
   const a = clampAim(kind, aim ?? defaultAim(kind));
-  const id = `fx:${kind}:${style}:${hanging ? 'h' : 's'}:${mm(W)}:${mm(D)}:${mm(Hh)}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}`;
+  const cells = kind === 'moving_head' ? null : spec?.cells ?? null;
+  const layout = kind === 'retro' ? spec?.layout ?? null : null;
+  const id = `fx:${kind}:${style}:${hanging ? 'h' : 's'}:${mm(W)}:${mm(D)}:${mm(Hh)}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}:${cells ?? ''}:${layout ?? ''}`;
   return cached(id, () => {
     const parts = new Pieces(`prop:${id}`);
-    if (kind === 'par') parMesh(parts, W, D, Hh, a);
+    if (kind === 'par') parMesh(parts, W, D, Hh, a, cells);
+    else if (kind === 'retro') retroMesh(parts, W, D, Hh, a, { cells, layout });
+    else if (kind === 'bar') barMesh(parts, W, D, Hh, a, cells);
     else movingHeadMesh(parts, style, W, D, Hh, a);
     return parts.done(hanging);
   });
@@ -435,7 +502,7 @@ export function fixtureMeshes(type: string, look: FixtureLook, mount: string, w:
 
 /** Pochylenie i obrót w zakresie dla rodzaju urządzenia (zaokrąglone do 0,1°). */
 export function clampAim(type: string, aim: FixtureAim): FixtureAim {
-  const limits = type === 'par' ? AIM_LIMITS.par : AIM_LIMITS.moving_head;
+  const limits = AIM_LIMITS[fixtureKind(type)];
   const fit = (v: number, [lo, hi]: readonly [number, number]) => Math.round(Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : 0)) * 10) / 10;
   return { tilt: fit(aim.tilt, limits.tilt), pan: fit(aim.pan, limits.pan) };
 }
@@ -498,23 +565,58 @@ function movingHeadMesh(parts: Pieces, look: FixtureLook, w: number, d: number, 
   parts.rotateSince(turned, [0, 0, 0], [0, 0, 1], (aim.pan * Math.PI) / 180);
 }
 
-/** Wymiary PAR (wspólne dla siatki i świateł). */
-function parFrame(w: number, d: number, h: number) {
-  const cx = d / 2;
-  const cy = w / 2 - 0.016;
-  const r = 0.13 * Math.min(d, 2 * cy);
-  const ring = 0.3 * Math.min(d, 2 * cy);
-  const leds: [number, number][] = [[0, 0]];
-  for (let i = 0; i < 6; i++) leds.push([Math.cos((i * Math.PI) / 3 + Math.PI / 6) * ring, Math.sin((i * Math.PI) / 3 + Math.PI / 6) * ring]);
-  return { hb: 0.18 * h, cx, cy, r, ring, leds, pivot: [0, 0, 0.55 * h] as V3 };
+/**
+ * Punkty siatki heksagonalnej (rzędy co √3/2, co drugi przesunięty o ½; odstęp 1) najbliżej środka — `n` punktów od środka
+ * (`center`) albo od pierwszego pierścienia, po odległości i kącie (u414: komórki lampy retro w plastrze, diody PAR).
+ */
+export function hexPoints(n: number, center = true): [number, number][] {
+  const reach = Math.ceil(Math.sqrt(n)) + 2;
+  const all: { p: [number, number]; d: number; a: number }[] = [];
+  for (let j = -reach; j <= reach; j++) {
+    for (let i = -reach; i <= reach; i++) {
+      const x = i + (Math.abs(j) % 2 === 1 ? 0.5 : 0);
+      const y = (j * Math.sqrt(3)) / 2;
+      const dist = Math.hypot(x, y);
+      if (!center && dist < 1e-9) continue;
+      let angle = Math.atan2(y, x);
+      if (angle < -1e-9) angle += Math.PI * 2;
+      all.push({ p: [x, y], d: Math.round(dist * 1000), a: Math.round(angle * 1000) });
+    }
+  }
+  all.sort((a, b) => a.d - b.d || a.a - b.a);
+  return all.slice(0, n).map(({ p }) => p);
 }
 
-function parMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim) {
+/** Liczby komórek z pełnymi pierścieniami wokół środka (1, 7, 19, 37, 61) — diody PAR ze środkową. */
+const centered = (n: number) => [1, 7, 19, 37, 61].includes(n);
+
+/** Wymiary PAR (wspólne dla siatki i świateł); `cells` (u414) — liczba diod z karty, brak albo 7 — jak dotąd. */
+function parFrame(w: number, d: number, h: number, cells: number | null = null) {
+  const cx = d / 2;
+  const cy = w / 2 - 0.016;
+  const m = Math.min(d, 2 * cy);
+  let r = 0.13 * m;
+  const ring = 0.3 * m;
+  let leds: [number, number][] = [[0, 0]];
+  if (cells == null || cells === 7) {
+    for (let i = 0; i < 6; i++) leds.push([Math.cos((i * Math.PI) / 3 + Math.PI / 6) * ring, Math.sin((i * Math.PI) / 3 + Math.PI / 6) * ring]);
+  } else {
+    // Diody w siatce heksagonalnej (pełne pierścienie ze środkową, inaczej od pierwszego pierścienia), w obrysie przodu.
+    const pts = hexPoints(cells, centered(cells));
+    const far = Math.max(0, ...pts.map(([x, y]) => Math.hypot(x, y)));
+    const s = (0.43 * m) / (far + 0.42);
+    r = 0.42 * s;
+    leds = pts.map(([x, y]) => [x * s, y * s]);
+  }
+  return { hb: 0.18 * h, cx, cy, r, ring: leds.length > 1 ? Math.max(...leds.map(([x, y]) => Math.hypot(x, y))) : 0, leds, pivot: [0, 0, 0.55 * h] as V3 };
+}
+
+function parMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim, cells: number | null = null) {
   const body = parts.of(FIXTURE.body);
   const bezel = parts.of(FIXTURE.bezel);
   const glass = parts.of(FIXTURE.cells);
   const steel = parts.of(FIXTURE.steel);
-  const { hb, cx, cy, r, leds, pivot } = parFrame(w, d, h);
+  const { hb, cx, cy, r, leds, pivot } = parFrame(w, d, h, cells);
   // Korpus ze ściętymi narożnikami, przód (diody) u góry — pochylany na pałąku o `tilt` w przód (oś pokręteł).
   const tilted = parts.mark();
   const profile = chamfered(cx, cy, 0.12 * Math.min(d, 2 * cy));
@@ -531,6 +633,103 @@ function parMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim
   steel.box(-0.04, 0.04, -cy - 0.012, cy + 0.012, 0, 0.008);
 }
 
+// MARK: Lampa retro i belka LED (u414)
+
+/**
+ * Komórki lampy retro (np. Portman) w wymiarach karty: w plastrze (rzędy przesunięte — P1: 2 + 3 + 2) albo w jednym rzędzie wzdłuż
+ * dłuższego boku (P2); bez układu z karty — prawie kwadrat (do 1,6 : 1) w plastrze, wydłużona w rzędzie; bez liczby — w plastrze 7,
+ * w rzędzie tyle, ile mieści się kwadratów. Środki komórek (y — w lewo, z — w górę; stojąca od z = 0) i promień obudowy komórki.
+ */
+function retroFrame(w: number, h: number, spec: FixtureSpec) {
+  const long = Math.max(w, h);
+  const short = Math.min(w, h);
+  const layout = spec.layout ?? (long / short < 1.6 ? 'hex' : 'line');
+  const n = Math.min(64, Math.max(1, spec.cells ?? (layout === 'hex' ? 7 : Math.max(1, Math.round(long / short)))));
+  const vertical = h >= w;
+  const pts: [number, number][] = layout === 'hex'
+    ? hexPoints(n)
+    : Array.from({ length: n }, (_, i): [number, number] => (vertical ? [0, i - (n - 1) / 2] : [i - (n - 1) / 2, 0]));
+  const ys = pts.map(([y]) => y);
+  const zs = pts.map(([, z]) => z);
+  const midY = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const midZ = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const spacing = Math.min(w / (Math.max(...ys) - Math.min(...ys) + 1), h / (Math.max(...zs) - Math.min(...zs) + 1));
+  return {
+    centers: pts.map(([y, z]): [number, number] => [(y - midY) * spacing, h / 2 + (z - midZ) * spacing]),
+    pod: 0.49 * spacing,
+  };
+}
+
+/** Odbłyśnik i żarówka komórki: dno odbłyśnika, promień dna, środek i promień żarówki (x — od tyłu do przodu). */
+function retroCup(d: number, pod: number) {
+  const bottom = -d / 2 + 0.25 * d;
+  const bulb = Math.min(0.22 * pod, 0.3 * d);
+  return { bottom, base: 0.3 * pod, front: d / 2 - 0.004, mouth: 0.86 * pod, bulbX: bottom + bulb * 1.1, bulb };
+}
+
+/**
+ * Lampa retro: obudowy komórek (walce od tyłu do przodu, stykające się — w plastrze jak kwiat), w każdej odbłyśnik (stożek
+ * w chromie młotkowanym), żarówka i pierścień frontu; przód w stronę +x. Pochylenie `tilt` — front nad poziom, wokół osi
+ * przez środek lampy.
+ */
+function retroMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim, spec: FixtureSpec) {
+  const pod = parts.of(RETRO.pod);
+  const rim = parts.of(RETRO.rim);
+  const reflector = parts.of(RETRO.reflector);
+  const glass = parts.of(FIXTURE.cells);
+  const frame = retroFrame(w, h, spec);
+  const cup = retroCup(d, frame.pod);
+  const x: V3 = [1, 0, 0];
+  const tilted = parts.mark();
+  for (const [y, z] of frame.centers) {
+    pod.frustum([-d / 2, y, z], [cup.front, y, z], frame.pod, frame.pod, 24, false);
+    pod.disk([-d / 2, y, z], [-1, 0, 0], frame.pod, 24);
+    rim.annulus([cup.front, y, z], x, cup.mouth, frame.pod, 24);
+    reflector.frustum([cup.bottom, y, z], [cup.front, y, z], cup.base, cup.mouth, 24, false);
+    reflector.disk([cup.bottom, y, z], x, cup.base, 24);
+    glass.sphere([cup.bulbX, y, z], x, cup.bulb, 6, 12);
+  }
+  parts.rotateSince(tilted, [0, 0, h / 2], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
+}
+
+/** Belka LED: nóżki (podniesienie), sekcje wzdłuż szerokości, oś pochylenia na środku korpusu (u414). */
+const BAR_LIFT = 0.03;
+function barFrame(w: number, d: number, h: number, cells: number | null) {
+  const n = Math.min(64, Math.max(1, cells ?? Math.max(1, Math.round(w / 0.12))));
+  const inner = Math.max(0.02, w - 0.04);
+  const pitch = inner / n;
+  const top = BAR_LIFT + h;
+  return {
+    n, pitch, top, half: 0.28 * d,
+    centers: Array.from({ length: n }, (_, i) => -inner / 2 + (i + 0.5) * pitch),
+    pivot: [0, 0, BAR_LIFT + h / 2] as V3,
+    segments: Math.min(4, Math.max(1, Math.round(w / 0.35))),
+  };
+}
+
+/**
+ * Belka LED: korpus (prostopadłościan z karty, na nóżkach 3 cm), na wierzchu sekcje diod (szkło), na końcach wsporniki z oparciem
+ * na podłodze; pochylenie `tilt` — wierzch w przód (+x), wokół osi przez środek korpusu (jak PAR na pałąku).
+ */
+function barMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim, cells: number | null) {
+  const body = parts.of(FIXTURE.body);
+  const bezel = parts.of(FIXTURE.bezel);
+  const glass = parts.of(FIXTURE.cells);
+  const steel = parts.of(FIXTURE.steel);
+  const f = barFrame(w, d, h, cells);
+  const tilted = parts.mark();
+  body.box(-d / 2, d / 2, -w / 2, w / 2, BAR_LIFT, f.top - 0.003);
+  bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f.top - 0.003, f.top);
+  for (const y of f.centers) glass.box(-f.half, f.half, y - 0.42 * f.pitch, y + 0.42 * f.pitch, f.top, f.top + 0.003);
+  parts.rotateSince(tilted, f.pivot, [0, 1, 0], (aim.tilt * Math.PI) / 180);
+  for (const side of [-1, 1]) {
+    const y0 = side * (w / 2 + 0.001);
+    const y1 = side * (w / 2 + 0.007);
+    steel.box(-0.02, 0.02, Math.min(y0, y1), Math.max(y0, y1), 0, f.pivot[2] + 0.015);
+    steel.box(-Math.max(0.05, d / 2 + 0.02), Math.max(0.05, d / 2 + 0.02), Math.min(y0, y1), Math.max(y0, y1), 0, 0.006);
+  }
+}
+
 /** Obrót punktu wokół osi przez `pivot` (jak `Piece.rotateFrom`). */
 function rotatePoint(p: V3, pivot: V3, axis: V3, angle: number): V3 {
   const piece = new Piece();
@@ -542,28 +741,50 @@ function rotatePoint(p: V3, pivot: V3, axis: V3, angle: number): V3 {
 
 /**
  * Światło urządzenia (u413) w układzie elementu (jak siatka: x — w przód, y — w lewo, z — w górę; wiszące — po obrocie o 180°
- * wokół osi x): środek przedniej soczewki, kierunek świecenia, promień przodu (początek snopa), środki soczewek (poświata)
- * i ich promień.
+ * wokół osi x): punkty świecenia (`origins` — środek przodu; belka LED dłuższa niż ok. 0,5 m — kilka odcinków wzdłuż belki, u414),
+ * kierunek świecenia, promień przodu (początek snopa), środki soczewek / komórek (poświata) i ich promień.
  */
-export function fixtureBeam(type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim) {
+export function fixtureBeam(
+  type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim, spec?: FixtureSpec,
+) {
   const W = Math.max(0.05, w);
   const D = Math.max(0.05, d);
   const Hh = Math.max(0.05, h);
-  const kind = type === 'par' ? 'par' : 'moving_head';
+  const kind = fixtureKind(type);
   const a = clampAim(kind, aim ?? defaultAim(kind));
-  let origin: V3;
+  const cellsSpec = kind === 'moving_head' ? null : spec?.cells ?? null;
+  let origins: V3[];
   let dir: V3;
   let cells: V3[];
   let radius: number;
   let aperture: number;
   if (kind === 'par') {
-    const { r, ring, leds, pivot } = parFrame(W, D, Hh);
+    const { r, ring, leds, pivot } = parFrame(W, D, Hh, cellsSpec);
     const t = (a.tilt * Math.PI) / 180;
-    origin = rotatePoint([0, 0, Hh + 0.004], pivot, [0, 1, 0], t);
+    origins = [rotatePoint([0, 0, Hh + 0.004], pivot, [0, 1, 0], t)];
     dir = [Math.sin(t), 0, Math.cos(t)];
     cells = leds.map(([x, y]) => rotatePoint([x, y, Hh + 0.004], pivot, [0, 1, 0], t));
     radius = r;
     aperture = ring + r;
+  } else if (kind === 'retro') {
+    const frame = retroFrame(W, Hh, { cells: cellsSpec, layout: spec?.layout ?? null });
+    const cup = retroCup(D, frame.pod);
+    const t = (-a.tilt * Math.PI) / 180;
+    const pivot: V3 = [0, 0, Hh / 2];
+    origins = [rotatePoint([D / 2, 0, Hh / 2], pivot, [0, 1, 0], t)];
+    dir = rotatePoint([1, 0, 0], [0, 0, 0], [0, 1, 0], t);
+    cells = frame.centers.map(([y, z]) => rotatePoint([cup.bulbX, y, z], pivot, [0, 1, 0], t));
+    radius = 0.6 * frame.pod;
+    aperture = 0.5 * Math.min(W, Hh);
+  } else if (kind === 'bar') {
+    const f = barFrame(W, D, Hh, cellsSpec);
+    const t = (a.tilt * Math.PI) / 180;
+    const length = W / f.segments;
+    origins = Array.from({ length: f.segments }, (_, k) => rotatePoint([0, -W / 2 + (k + 0.5) * length, f.top + 0.003], f.pivot, [0, 1, 0], t));
+    dir = [Math.sin(t), 0, Math.cos(t)];
+    cells = f.centers.map((y) => rotatePoint([0, y, f.top + 0.003], f.pivot, [0, 1, 0], t));
+    radius = Math.min(0.45 * f.pitch, f.half);
+    aperture = Math.min(length / 2, 0.2);
   } else {
     const style = look;
     const { rh, lh, zt } = movingHeadFrame(style, W, D, Hh);
@@ -571,7 +792,7 @@ export function fixtureBeam(type: string, look: FixtureLook, mount: string, w: n
     const rim = add(add([0, 0, zt], scale(axis, lh / 2)), scale(axis, 0.01));
     const head = headCells(style, rim, axis, rh);
     const pan = (a.pan * Math.PI) / 180;
-    origin = rotatePoint(rim, [0, 0, 0], [0, 0, 1], pan);
+    origins = [rotatePoint(rim, [0, 0, 0], [0, 0, 1], pan)];
     dir = rotatePoint(axis, [0, 0, 0], [0, 0, 1], pan);
     cells = head.centers.map((c) => rotatePoint(add(c, scale(axis, 0.004)), [0, 0, 0], [0, 0, 1], pan));
     radius = head.radius;
@@ -579,9 +800,9 @@ export function fixtureBeam(type: string, look: FixtureLook, mount: string, w: n
   }
   if (mount === 'hanging') {
     const flip = (v: V3): V3 => [v[0], -v[1], -v[2]];
-    origin = flip(origin);
+    origins = origins.map(flip);
     dir = flip(dir);
     cells = cells.map(flip);
   }
-  return { origin, dir: unit(dir), cells, radius, aperture };
+  return { origins, origin: origins[0], dir: unit(dir), cells, radius, aperture };
 }

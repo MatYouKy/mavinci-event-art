@@ -9,7 +9,9 @@
 export type VisualKind = 'speaker' | 'fixture' | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'dj_booth' | 'prop';
 /** Wymiar z karty sprzętu (`dimensions_cm`). */
 export type VisualAxis = 'width' | 'length' | 'height';
-export type VisualFixtureType = 'moving_head' | 'par';
+export type VisualFixtureType = 'moving_head' | 'par' | 'retro' | 'bar';
+/** Lampa retro: komórki w plastrze (rzędy przesunięte, np. Portman P1) albo w jednym rzędzie (np. Portman P2). */
+export type VisualFixtureLayout = 'hex' | 'line';
 export type VisualFixtureMount = 'hanging' | 'standing';
 export type VisualSpeakerStack = 'ground' | 'stand' | 'flown';
 
@@ -28,6 +30,14 @@ export interface EquipmentVisualProfile {
   /** Urządzenie oświetleniowe: bryła i domyślne mocowanie. */
   fixtureType: VisualFixtureType | null;
   fixtureMount: VisualFixtureMount | null;
+  /**
+   * Urządzenie oświetleniowe (u414): komórki / sekcje / diody widoczne z przodu (lampa retro, belka LED, PAR; pusty — z bryły),
+   * układ komórek lampy retro (pusty — z wymiarów) i kąt świecenia z karty producenta [°] (pusty — nieznany, w wizualizacji kąt
+   * domyślny bryły).
+   */
+  fixtureCells: number | null;
+  fixtureLayout: VisualFixtureLayout | null;
+  beamDeg: number | null;
   /** Typ z biblioteki Capture (producent i nazwa), tryb DMX i liczba kanałów — puste, gdy nie wskazano. */
   captureManufacturer: string;
   captureName: string;
@@ -85,7 +95,16 @@ export const VISUAL_DEFAULT_AXES: EquipmentVisualAxes = { width: 'width', depth:
 export const VISUAL_FIXTURE_TYPES: VisualOption<VisualFixtureType>[] = [
   { value: 'moving_head', label: 'Głowa ruchoma' },
   { value: 'par', label: 'Reflektor PAR' },
+  { value: 'retro', label: 'Lampa retro', hint: 'okrągłe komórki z odbłyśnikami i żarówkami, np. Portman' },
+  { value: 'bar', label: 'Belka LED', hint: 'listwa z sekcjami diod w rzędzie, np. do podświetlenia ściany' },
 ];
+
+export const VISUAL_FIXTURE_LAYOUTS: VisualOption<VisualFixtureLayout>[] = [
+  { value: 'hex', label: 'W plastrze', hint: 'rzędy przesunięte, np. Portman P1 (2 + 3 + 2)' },
+  { value: 'line', label: 'W jednym rzędzie', hint: 'np. Portman P2 — wzdłuż dłuższego boku' },
+];
+/** Bryły z liczbą komórek / sekcji / diod (u414). */
+export const VISUAL_CELL_TYPES: VisualFixtureType[] = ['par', 'retro', 'bar'];
 
 export const VISUAL_FIXTURE_MOUNTS: VisualOption<VisualFixtureMount>[] = [
   { value: 'hanging', label: 'Podwieszone', hint: 'na kratownicy, głową w dół' },
@@ -111,6 +130,7 @@ export const VISUAL_MAPP_SUGGESTIONS = {
 
 export const VISUAL_LIMITS = {
   captureManufacturer: 120, captureName: 200, captureMode: 200, mapp: 120, notes: 2000, channels: 512, coverageH: 360, coverageV: 180,
+  cells: 64, beamMin: 2, beamMax: 120,
 };
 
 const KIND_VALUES = VISUAL_KINDS.map((option) => option.value);
@@ -118,7 +138,9 @@ const AXIS_VALUES: VisualAxis[] = ['width', 'length', 'height'];
 
 const isKind = (value: unknown): value is VisualKind => typeof value === 'string' && (KIND_VALUES as string[]).includes(value);
 const isAxis = (value: unknown): value is VisualAxis => typeof value === 'string' && (AXIS_VALUES as string[]).includes(value);
-const isFixtureType = (value: unknown): value is VisualFixtureType => value === 'moving_head' || value === 'par';
+const isFixtureType = (value: unknown): value is VisualFixtureType =>
+  value === 'moving_head' || value === 'par' || value === 'retro' || value === 'bar';
+const isFixtureLayout = (value: unknown): value is VisualFixtureLayout => value === 'hex' || value === 'line';
 const isFixtureMount = (value: unknown): value is VisualFixtureMount => value === 'hanging' || value === 'standing';
 const isSpeakerStack = (value: unknown): value is VisualSpeakerStack => value === 'ground' || value === 'stand' || value === 'flown';
 const clean = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
@@ -129,6 +151,7 @@ export const visualKindLabel = (kind: VisualKind | null | undefined) => labelOf(
 export const visualDimensionLabel = (axis: VisualAxis) => labelOf(VISUAL_CARD_DIMENSIONS, axis);
 export const visualFixtureTypeLabel = (value: VisualFixtureType | null | undefined) => labelOf(VISUAL_FIXTURE_TYPES, value);
 export const visualFixtureMountLabel = (value: VisualFixtureMount | null | undefined) => labelOf(VISUAL_FIXTURE_MOUNTS, value);
+export const visualFixtureLayoutLabel = (value: VisualFixtureLayout | null | undefined) => labelOf(VISUAL_FIXTURE_LAYOUTS, value);
 export const visualSpeakerStackLabel = (value: VisualSpeakerStack | null | undefined) => labelOf(VISUAL_SPEAKER_STACKS, value);
 
 /** Czy wymiary idą z karty bez zamiany (szerokość = Szerokość, głębokość = Długość, wysokość = Wysokość). */
@@ -147,6 +170,9 @@ export function visualProfileForKind(kind: VisualKind, base?: EquipmentVisualPro
     axes: from ? { ...from.axes } : { ...VISUAL_DEFAULT_AXES },
     fixtureType: fixture ? from?.fixtureType ?? 'moving_head' : null,
     fixtureMount: fixture ? from?.fixtureMount ?? 'hanging' : null,
+    fixtureCells: fixture ? from?.fixtureCells ?? null : null,
+    fixtureLayout: fixture ? from?.fixtureLayout ?? null : null,
+    beamDeg: fixture ? from?.beamDeg ?? null : null,
     captureManufacturer: fixture ? from?.captureManufacturer ?? '' : '',
     captureName: fixture ? from?.captureName ?? '' : '',
     captureMode: fixture ? from?.captureMode ?? '' : '',
@@ -178,6 +204,9 @@ export function visualProfileFromRow(row: Record<string, unknown> | null | undef
     },
     fixtureType: isFixtureType(row.fixture_type) ? row.fixture_type : null,
     fixtureMount: isFixtureMount(row.fixture_mount) ? row.fixture_mount : null,
+    fixtureCells: row.fixture_cells != null && Number.isInteger(Number(row.fixture_cells)) ? Number(row.fixture_cells) : null,
+    fixtureLayout: isFixtureLayout(row.fixture_layout) ? row.fixture_layout : null,
+    beamDeg: angle(row.beam_deg),
     captureManufacturer: clean(row.capture_manufacturer),
     captureName: clean(row.capture_name),
     captureMode: clean(row.capture_mode),
@@ -218,7 +247,7 @@ export function checkVisualProfile(input: unknown): VisualProfileCheck {
   profile.speakerStack = null;
 
   if (data.kind === 'fixture') {
-    if (!isFixtureType(data.fixtureType)) return fail('Wybierz bryłę urządzenia (głowa ruchoma albo PAR).');
+    if (!isFixtureType(data.fixtureType)) return fail('Wybierz bryłę urządzenia (głowa ruchoma, PAR, lampa retro albo belka LED).');
     if (!isFixtureMount(data.fixtureMount)) return fail('Wybierz domyślne mocowanie urządzenia.');
     const manufacturer = clean(data.captureManufacturer);
     const name = clean(data.captureName);
@@ -233,8 +262,23 @@ export function checkVisualProfile(input: unknown): VisualProfileCheck {
     if (channels != null && (!Number.isInteger(channels) || channels < 1 || channels > VISUAL_LIMITS.channels)) {
       return fail(`Liczba kanałów DMX: liczba całkowita od 1 do ${VISUAL_LIMITS.channels}.`);
     }
+    // Komórki (lampa retro, belka LED, PAR), układ (lampa retro) i kąt świecenia z karty producenta (u414).
+    const number = (raw: unknown) => (raw == null || raw === '' ? null : Number(String(raw).replace(',', '.').trim()));
+    const cells = VISUAL_CELL_TYPES.includes(data.fixtureType) ? number(data.fixtureCells) : null;
+    if (cells != null && (!Number.isInteger(cells) || cells < 1 || cells > VISUAL_LIMITS.cells)) {
+      return fail(`Liczba komórek / sekcji / diod: liczba całkowita od 1 do ${VISUAL_LIMITS.cells}.`);
+    }
+    const layout = data.fixtureType === 'retro' && data.fixtureLayout != null && data.fixtureLayout !== '' ? data.fixtureLayout : null;
+    if (layout != null && !isFixtureLayout(layout)) return fail('Wybierz układ komórek lampy retro.');
+    const beam = number(data.beamDeg);
+    if (beam != null && (!Number.isFinite(beam) || beam < VISUAL_LIMITS.beamMin || beam > VISUAL_LIMITS.beamMax)) {
+      return fail(`Kąt świecenia: od ${VISUAL_LIMITS.beamMin} do ${VISUAL_LIMITS.beamMax}°.`);
+    }
     profile.fixtureType = data.fixtureType;
     profile.fixtureMount = data.fixtureMount;
+    profile.fixtureCells = cells;
+    profile.fixtureLayout = layout;
+    profile.beamDeg = beam == null ? null : Math.round(beam * 10) / 10;
     profile.captureManufacturer = manufacturer;
     profile.captureName = name;
     profile.captureMode = mode;
@@ -278,6 +322,9 @@ export function visualProfileColumns(profile: EquipmentVisualProfile) {
     axis_height: profile.axes.height,
     fixture_type: profile.fixtureType,
     fixture_mount: profile.fixtureMount,
+    fixture_cells: profile.fixtureCells,
+    fixture_layout: profile.fixtureLayout,
+    beam_deg: profile.beamDeg,
     capture_manufacturer: orNull(profile.captureManufacturer),
     capture_name: orNull(profile.captureName),
     capture_mode: orNull(profile.captureMode),
@@ -300,6 +347,22 @@ export function visualCoverageText(profile: Pick<EquipmentVisualProfile, 'covera
   if (profile.coverageH != null) return `${deg(profile.coverageH)} poziomo`;
   if (profile.coverageV != null) return `${deg(profile.coverageV)} pionowo`;
   return '';
+}
+
+/** Komórki i kąt świecenia urządzenia jednym wierszem: „7 komórek w plastrze, kąt 94°”; pusty — bez danych (u414). */
+export function visualLightText(profile: Pick<EquipmentVisualProfile, 'fixtureType' | 'fixtureCells' | 'fixtureLayout' | 'beamDeg'>): string {
+  const parts: string[] = [];
+  if (profile.fixtureCells != null) {
+    const n = profile.fixtureCells;
+    const word = profile.fixtureType === 'retro' ? ['komórka', 'komórki', 'komórek'] : profile.fixtureType === 'bar' ? ['sekcja', 'sekcje', 'sekcji'] : ['dioda', 'diody', 'diod'];
+    const few = n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14);
+    const layout = profile.fixtureType === 'retro' && profile.fixtureLayout ? ` ${profile.fixtureLayout === 'hex' ? 'w plastrze' : 'w jednym rzędzie'}` : '';
+    parts.push(`${n} ${n === 1 ? word[0] : few ? word[1] : word[2]}${layout}`);
+  } else if (profile.fixtureType === 'retro' && profile.fixtureLayout) {
+    parts.push(profile.fixtureLayout === 'hex' ? 'komórki w plastrze' : 'komórki w jednym rzędzie');
+  }
+  if (profile.beamDeg != null) parts.push(`kąt ${String(profile.beamDeg).replace('.', ',')}°`);
+  return parts.join(', ');
 }
 
 /** Typ z biblioteki Capture jednym wierszem: „Light4Me Focus 60 LED Spot, tryb Standard, 13 kan. DMX”. */
@@ -330,6 +393,8 @@ export function visualProfileSummary(profile: EquipmentVisualProfile | null): st
   if (!visualAxesAreDefault(profile.axes)) parts.push(`wymiary z karty: ${visualAxesText(profile.axes)}`);
   if (profile.kind === 'fixture') {
     parts.push([visualFixtureTypeLabel(profile.fixtureType), visualFixtureMountLabel(profile.fixtureMount).toLowerCase()].filter(Boolean).join(', '));
+    const light = visualLightText(profile);
+    if (light) parts.push(light);
     const capture = visualCaptureText(profile);
     parts.push(capture ? `Capture: ${capture}` : 'Capture: typ niewskazany');
   }
@@ -371,6 +436,8 @@ export interface VisualCatalogEntry {
   quantity_owned: number | null;
   capture: Record<string, string | number>;
   mapp: Record<string, string>;
+  /** Urządzenie oświetleniowe (u414): `cells`, `layout`, `beam` — bryła i kąt świecenia w wizualizacji (puste — z bryły). */
+  light: Record<string, string | number>;
   note: string | null;
 }
 
@@ -419,6 +486,12 @@ export function visualCatalogItem(item: VisualCatalogSource, profile: EquipmentV
       mapp.proxy = profile.mappProxy;
     }
   }
+  const light: Record<string, string | number> = {};
+  if (profile.kind === 'fixture') {
+    if (profile.fixtureCells != null) light.cells = profile.fixtureCells;
+    if (profile.fixtureLayout) light.layout = profile.fixtureLayout;
+    if (profile.beamDeg != null) light.beam = profile.beamDeg;
+  }
   const defaults: Record<string, string> = {};
   if (profile.kind === 'fixture') {
     if (profile.fixtureType) defaults.type = profile.fixtureType;
@@ -440,6 +513,7 @@ export function visualCatalogItem(item: VisualCatalogSource, profile: EquipmentV
       quantity_owned: typeof item.total_quantity === 'number' ? item.total_quantity : null,
       capture,
       mapp,
+      light,
       note: profile.notes || null,
     },
     problems,

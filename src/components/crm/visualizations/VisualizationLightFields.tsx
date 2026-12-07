@@ -3,7 +3,7 @@
 import { useRef } from 'react';
 import { Lightbulb } from 'lucide-react';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from '@/lib/CRM/visualizations/visualizationScene';
-import { AIM_LIMITS } from '@/lib/CRM/visualizations/visualizationStructures';
+import { AIM_LIMITS, fixtureKind } from '@/lib/CRM/visualizations/visualizationStructures';
 import {
   BEAM_LIMITS, LIGHT_COLORS, fixtureLight, withFixtureLight, type FixtureLightPatch,
 } from '@/lib/CRM/visualizations/visualizationLights';
@@ -32,10 +32,11 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
   if (!fixtures.length) return null;
   const first = fixtures[0];
   const light = fixtureLight(first, entryOf(first));
-  const types = new Set(fixtures.map((f) => (f.params.type === 'par' ? 'par' : 'moving_head')));
-  const heads = !types.has('par');
-  const pars = !types.has('moving_head');
-  // Pochylenie: zakres wspólny dla zaznaczonych brył (głowa ruchoma −45…90°, PAR −90…90°).
+  const kinds = new Set(fixtures.map((f) => fixtureKind(f.params.type)));
+  const heads = kinds.size === 1 && kinds.has('moving_head');
+  const pars = !kinds.has('moving_head');
+  const retro = kinds.size === 1 && kinds.has('retro');
+  // Pochylenie: zakres wspólny dla zaznaczonych brył (głowa ruchoma −45…90°, PAR, lampa retro i belka LED −90…90°).
   const tiltRange: readonly [number, number] = pars ? AIM_LIMITS.par.tilt : AIM_LIMITS.moving_head.tilt;
 
   const make = (patch: FixtureLightPatch) => new Map(fixtures.map((f) => [f.id, withFixtureLight(f.params, entryOf(f), patch)]));
@@ -101,8 +102,9 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
       {slider('Kąt świecenia', light.beam, [BEAM_LIMITS.min, BEAM_LIMITS.max], '°', (v) => ({ beam: v }),
         'Pełny kąt stożka światła — wąski snop (spot) albo szeroka plama (wash).')}
       {slider(pars ? 'Pochylenie' : 'Pochylenie głowicy', light.aim.tilt, tiltRange, '°', (v) => ({ aim: { tilt: v } }),
-        pars ? '0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia.'
-          : '0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).')}
+        retro ? '0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół).'
+          : pars ? '0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia.'
+            : '0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).')}
       {heads && slider('Obrót głowicy', light.aim.pan, AIM_LIMITS.moving_head.pan, '°', (v) => ({ aim: { pan: v } }),
         'Obrót jarzma wokół pionu: 0° — przód urządzenia, dodatnie — w lewo.')}
     </div>

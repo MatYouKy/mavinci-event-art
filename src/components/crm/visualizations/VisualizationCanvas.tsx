@@ -20,7 +20,7 @@ import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualiz
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
 import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
 import { libraryModel, loadLibraryModel } from '@/lib/CRM/visualizations/visualizationLibrary';
-import { FIXTURE_GLASS } from '@/lib/CRM/visualizations/visualizationStructures';
+import { FIXTURE_GLOW } from '@/lib/CRM/visualizations/visualizationStructures';
 import { LIGHTING_DEFAULT, glowColor, sceneLights, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 import {
   CORNER_ANGLE_STEP, CORNER_ANGLE_STEP_SHIFT, CORNER_ANGLE_TOLERANCE, FLOOR_ZONE_DEFAULT, ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing,
@@ -593,8 +593,10 @@ export default function VisualizationCanvas({
       const dim = inRoom && !ROOM_KINDS.includes(item.kind);
       const lit = glowing.get(item.id);
       return sceneItemSolids(item, entryOf(item), ceiling).map((solid) => {
-        const glass = !!lit && !!solid.mesh && FIXTURE_GLASS.has(solid.color);
-        const base = glass && lit ? { ...solid, color: glowColor(lit) } : solid;
+        // Szkło świeci pełną jasnością, odbłyśnik lampy retro — połową (`FIXTURE_GLOW`, u414).
+        const share = lit && solid.mesh ? FIXTURE_GLOW.get(solid.color) : undefined;
+        const glass = share !== undefined;
+        const base = glass && lit ? { ...solid, color: glowColor({ color: lit.color, level: lit.level * share }) } : solid;
         return {
           solid: dim ? { ...base, opacity: base.opacity * 0.3 } : base, selected: selectedSet.has(item.id),
           glow: glass && !dim && !!lit && lit.level > 0,

@@ -32,7 +32,37 @@ enum VisualLabels {
     static let cardDimensions: [VisualOption] = [
         .init(value: "length", label: "Długość"), .init(value: "width", label: "Szerokość"), .init(value: "height", label: "Wysokość"),
     ]
-    static let fixtureTypes: [VisualOption] = [.init(value: "moving_head", label: "Głowa ruchoma"), .init(value: "par", label: "Reflektor PAR")]
+    static let fixtureTypes: [VisualOption] = [
+        .init(value: "moving_head", label: "Głowa ruchoma"), .init(value: "par", label: "Reflektor PAR"),
+        .init(value: "retro", label: "Lampa retro", hint: "okrągłe komórki z odbłyśnikami i żarówkami, np. Portman"),
+        .init(value: "bar", label: "Belka LED", hint: "listwa z sekcjami diod w rzędzie, np. do podświetlenia ściany"),
+    ]
+    /// Układ komórek lampy retro (u414); pusty — z wymiarów.
+    static let fixtureLayouts: [VisualOption] = [
+        .init(value: "", label: "Z wymiarów", hint: "prawie kwadrat — w plastrze, wydłużona — w rzędzie"),
+        .init(value: "hex", label: "W plastrze", hint: "rzędy przesunięte, np. Portman P1 (2 + 3 + 2)"),
+        .init(value: "line", label: "W jednym rzędzie", hint: "np. Portman P2 — wzdłuż dłuższego boku"),
+    ]
+    /// Bryły z liczbą komórek / sekcji / diod (u414).
+    static let cellTypes: Set<String> = ["par", "retro", "bar"]
+    static func cellsTitle(_ type: String) -> String { type == "retro" ? "Liczba komórek" : type == "bar" ? "Liczba sekcji" : "Liczba diod" }
+
+    /// Komórki i kąt świecenia jednym wierszem — jak `visualLightText` w CRM („7 komórek w plastrze, kąt 94°”).
+    static func light(_ p: EquipmentVisualProfile) -> String {
+        var parts: [String] = []
+        if let n = p.fixtureCells {
+            let words = p.fixtureType == "retro" ? ["komórka", "komórki", "komórek"] : p.fixtureType == "bar" ? ["sekcja", "sekcje", "sekcji"]
+                : ["dioda", "diody", "diod"]
+            let few = (2...4).contains(n % 10) && !(12...14).contains(n % 100)
+            var layout = ""
+            if p.fixtureType == "retro", let l = p.fixtureLayout { layout = l == "hex" ? " w plastrze" : " w jednym rzędzie" }
+            parts.append("\(n) \(n == 1 ? words[0] : few ? words[1] : words[2])\(layout)")
+        } else if p.fixtureType == "retro", let l = p.fixtureLayout {
+            parts.append(l == "hex" ? "komórki w plastrze" : "komórki w jednym rzędzie")
+        }
+        if let beam = p.beamDeg { parts.append("kąt \(degrees(beam))°") }
+        return parts.joined(separator: ", ")
+    }
     static let fixtureMounts: [VisualOption] = [
         .init(value: "hanging", label: "Podwieszone", hint: "na kratownicy, głową w dół"),
         .init(value: "standing", label: "Stojące", hint: "na podłodze lub scenie"),
@@ -87,6 +117,9 @@ struct EquipmentVisualDraft: Equatable {
     var axisHeight = "height"
     var fixtureType = "moving_head"
     var fixtureMount = "hanging"
+    var fixtureCells = ""
+    var fixtureLayout = ""
+    var beamDeg = ""
     var captureManufacturer = ""
     var captureName = ""
     var captureMode = ""
@@ -106,6 +139,9 @@ struct EquipmentVisualDraft: Equatable {
         kind = p.kind
         axisWidth = p.axes.width; axisDepth = p.axes.depth; axisHeight = p.axes.height
         fixtureType = p.fixtureType ?? "moving_head"; fixtureMount = p.fixtureMount ?? "hanging"
+        fixtureCells = p.fixtureCells.map(String.init) ?? ""
+        fixtureLayout = p.fixtureLayout ?? ""
+        beamDeg = p.beamDeg.map { VisualLabels.degrees($0) } ?? ""
         captureManufacturer = p.captureManufacturer; captureName = p.captureName; captureMode = p.captureMode
         captureChannels = p.captureChannels.map(String.init) ?? ""
         meyerModel = !p.mappModel.isEmpty
@@ -129,6 +165,8 @@ struct EquipmentVisualDraft: Equatable {
             "kind": .string(kind),
             "axes": .object(["width": .string(axisWidth), "depth": .string(axisDepth), "height": .string(axisHeight)]),
             "fixtureType": .string(fixtureType), "fixtureMount": .string(fixtureMount),
+            "fixtureCells": angle(fixtureCells), "fixtureLayout": fixtureLayout.isEmpty ? .null : .string(fixtureLayout),
+            "beamDeg": angle(beamDeg),
             "captureManufacturer": .string(captureManufacturer), "captureName": .string(captureName), "captureMode": .string(captureMode),
             "captureChannels": channels.isEmpty ? .null : .string(channels),
             "mappModel": .string(meyerModel ? mappModel : ""), "mappProxy": .string(meyerModel ? "" : mappProxy),
@@ -238,6 +276,7 @@ struct EquipmentVisualDraft: Equatable {
         if v.kind == "fixture" {
             rows.append(SummaryRow(label: "Bryła", value: VisualLabels.label(VisualLabels.fixtureTypes, v.fixtureType)))
             rows.append(SummaryRow(label: "Domyślne mocowanie", value: VisualLabels.label(VisualLabels.fixtureMounts, v.fixtureMount)))
+            rows.append(SummaryRow(label: "Komórki i kąt świecenia", value: VisualLabels.light(v).nonEmpty ?? "z bryły, kąt nieznany"))
             rows.append(SummaryRow(label: "Typ w bibliotece Capture",
                                    value: VisualLabels.capture(v).nonEmpty ?? "niewskazany — typ wskazuje się w Capture ręcznie"))
         }
@@ -331,12 +370,19 @@ struct EquipmentVisualDraft: Equatable {
         LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
             picker("Bryła", d.fixtureType, VisualLabels.fixtureTypes)
             picker("Domyślne mocowanie", d.fixtureMount, VisualLabels.fixtureMounts)
+            if VisualLabels.cellTypes.contains(d.wrappedValue.fixtureType) {
+                field(VisualLabels.cellsTitle(d.wrappedValue.fixtureType), d.fixtureCells, prompt: "puste — z bryły (1–64)")
+            }
+            if d.wrappedValue.fixtureType == "retro" { picker("Układ komórek", d.fixtureLayout, VisualLabels.fixtureLayouts) }
+            field("Kąt świecenia z karty producenta [°]", d.beamDeg, prompt: "puste — nieznany (2–120)")
             field("Producent w bibliotece Capture", d.captureManufacturer, prompt: "np. Light4Me")
             field("Nazwa w bibliotece Capture", d.captureName, prompt: "np. Focus 60 LED Spot")
             field("Tryb DMX", d.captureMode, prompt: "np. Standard")
             field("Liczba kanałów DMX", d.captureChannels, prompt: "1–512")
         }
         Text("Nazwy dokładnie jak w bibliotece Capture — po nich Capture rozpoznaje urządzenie w pliku MVR. Bez typu urządzenie trafia do pliku jako bryła, a typ wskazuje się w Capture ręcznie.")
+            .font(.caption).foregroundStyle(.secondary)
+        Text("Komórki / sekcje / diody — ile widać z przodu (z karty producenta), tyle rysuje wizualizacja. Kąt świecenia — domyślny kąt urządzenia w „Światłach” wizualizacji (w scenie można go zmienić).")
             .font(.caption).foregroundStyle(.secondary)
     }
 
