@@ -3107,3 +3107,13 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `VisualizationsWorkspace.tsx` (Moje / Publiczne / Wszystkie, filtr lokalizacji, glob / kłódka, „Przypisz…”, „Zacznij od tej”), `VisualizationAssignDialog.tsx` (nowy), `VisualizationCreateDialog.tsx` (gotowe wizualizacje lokalizacji), `VisualizationEditor.tsx` (panel „Przypisana”, „Publiczna”), `visualizationsApi.ts`.
 - **Mac** — to samo: `VisualizationsView.swift` (zakres, lokalizacja, karta, `VisualizationAssignSheet`), `VisualizationCreateSheet.swift` (gotowe wizualizacje lokalizacji), `VisualizationEditorView.swift` (panel), `VisualizationsStore.swift` (`scope`, `locationFilter`, `setPublic`, `owners`, `assign`, `startFrom`, `ready`), `VisualizationModels.swift` (`VisualizationScope`, `VisualizationOwner`, pola listy i szczegółów).
 - **Telefon** — bez zmian (wizualizacje na telefonie i iPadzie — na końcu).
+
+### Apple Watch: „Stuknij i mów” (u394)
+
+- **Serwer** — `src/app/bridge/public/voice/audio/route.ts` (nowy: nagranie z zegarka → rozpoznanie mowy → szybki wpis),
+  `src/lib/voice/voiceCapture.server.ts` (`voiceQuota`, `voiceTranscribe`, `VOICE_AUDIO_TYPES`, `VOICE_AUDIO_MAX`). Bez migracji.
+- **Zegarek** — `mobile/watch/MavinciWatch/WatchRecorder.swift` (nowy: nagranie z końcem po ciszy), `WatchCapture.swift`
+  (nagranie, wysyłka, „Wyślij ponownie”, „Czytaj na głos”), `ContentView.swift` („Mów”, ekran nagrywania, `mavinciwatch://nagraj`),
+  `MavinciWatch-Info.plist` (mikrofon, adres `mavinciwatch`), `MavinciWatchWidgets.swift` („Mavinci — mów” i „Mavinci”).
+- **Telefon, CRM, Mac** — bez zmian (na telefonie „Głosem” — dyktowanie klawiatury; zegarek wymaga nowej wersji aplikacji
+  na iPhone'a — EAS Build, OTA jej nie doda).

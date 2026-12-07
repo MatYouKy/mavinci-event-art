@@ -1,10 +1,12 @@
 import SwiftUI
 import WidgetKit
 
-// MARK: Komplikacja Mavinci na tarczy zegarka i w Smart Stacku (u362)
+// MARK: Komplikacje Mavinci na tarczy zegarka i w Smart Stacku (u362, u394)
 //
-// Sygnet Mavinci (symbol `mavinci.signet` — ten sam co w Finderze na Macu, `desktop/mac/Resources/FinderSymbol.xcassets`)
-// otwiera aplikację Mavinci na zegarku: „Powiedz”, Spotkanie, Zadanie, Zapytanie. Komplikacja nie pobiera danych.
+// „Mavinci — mów” (rodzaj `MavinciCapture` — ta sama komplikacja co wcześniej, już ustawiona na tarczy): sygnet z mikrofonem;
+// stuknięcie otwiera aplikację od razu w nagrywaniu (`mavinciwatch://nagraj`) — mówisz, po chwili ciszy wpis się zapisuje.
+// „Mavinci” (`MavinciOpen`): sam sygnet — otwiera aplikację (Zapisz, Eventy, Spotkania). Sygnet — symbol `mavinci.signet`
+// (ten sam co w Finderze na Macu, `desktop/mac/Resources/FinderSymbol.xcassets`). Komplikacje nie pobierają danych.
 
 private enum WidgetBrand {
     static let gold = Color(red: 211 / 255, green: 187 / 255, blue: 115 / 255)
@@ -29,27 +31,29 @@ struct MavinciCaptureProvider: TimelineProvider {
     }
 }
 
+/// `record` — „Mavinci — mów” (sygnet z mikrofonem, nagrywanie od razu), inaczej — „Mavinci” (otwiera aplikację).
 struct MavinciCaptureView: View {
     @Environment(\.widgetFamily) private var family
+    let record: Bool
 
     var body: some View {
         switch family {
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                signet(size: 24)
+                mark(size: 24)
             }
         case .accessoryCorner:
-            signet(size: 22)
-                .widgetLabel { Text("Mavinci") }
+            mark(size: 22)
+                .widgetLabel { Text(record ? "Mavinci — mów" : "Mavinci") }
         case .accessoryRectangular:
             HStack(spacing: 8) {
-                signet(size: 26)
+                mark(size: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("MAVINCI")
                         .font(.headline)
                         .widgetAccentable()
-                    Text("Spotkanie, zadanie, zapytanie — głosem")
+                    Text(record ? "Stuknij i mów: spotkanie, zadanie, zapytanie" : "Zapisz, eventy, spotkania")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -57,29 +61,58 @@ struct MavinciCaptureView: View {
                 Spacer(minLength: 0)
             }
         case .accessoryInline:
-            Label("Mavinci — zapisz głosem", systemImage: "mic.fill")
+            if record {
+                Label("Mavinci — mów", systemImage: "mic.fill")
+            } else {
+                Text("Mavinci")
+            }
         default:
-            signet(size: 24)
+            mark(size: 24)
         }
     }
 
-    private func signet(size: CGFloat) -> some View {
-        Image("mavinci.signet")
-            .font(.system(size: size))
-            .foregroundStyle(WidgetBrand.gold)
-            .widgetAccentable()
-            .accessibilityLabel("Mavinci")
+    /// Sygnet; przy nagrywaniu z małym mikrofonem w rogu.
+    private func mark(size: CGFloat) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            Image("mavinci.signet")
+                .font(.system(size: size))
+                .foregroundStyle(WidgetBrand.gold)
+                .widgetAccentable()
+            if record {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: size * 0.42, weight: .bold))
+                    .foregroundStyle(.white)
+                    .offset(x: size * 0.18, y: size * 0.12)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(record ? "Mavinci — mów" : "Mavinci")
     }
 }
 
+/// „Mavinci — mów”: stuknięcie otwiera aplikację od razu w nagrywaniu.
 struct MavinciCaptureWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "MavinciCapture", provider: MavinciCaptureProvider()) { _ in
-            MavinciCaptureView()
+            MavinciCaptureView(record: true)
+                .widgetURL(URL(string: "mavinciwatch://nagraj"))
+                .containerBackground(for: .widget) { WidgetBrand.navy }
+        }
+        .configurationDisplayName("Mavinci — mów")
+        .description("Stuknij i mów: spotkanie, zadanie albo zapytanie. Zapis po chwili ciszy.")
+        .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+/// „Mavinci”: otwiera aplikację (Zapisz, Eventy, Spotkania).
+struct MavinciOpenWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "MavinciOpen", provider: MavinciCaptureProvider()) { _ in
+            MavinciCaptureView(record: false)
                 .containerBackground(for: .widget) { WidgetBrand.navy }
         }
         .configurationDisplayName("Mavinci")
-        .description("Spotkanie, zadanie albo zapytanie — głosem.")
+        .description("Aplikacja Mavinci: zapis, eventy i spotkania.")
         .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -88,5 +121,6 @@ struct MavinciCaptureWidget: Widget {
 struct MavinciWatchWidgetsBundle: WidgetBundle {
     var body: some Widget {
         MavinciCaptureWidget()
+        MavinciOpenWidget()
     }
 }

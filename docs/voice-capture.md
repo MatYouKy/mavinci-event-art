@@ -95,9 +95,24 @@ Odpowiedź serwera: `status` (`created`, `needs_choice`, `failed`), `kind`, `spe
   rozszerzenie Plików) — uprawnienia jak w CRM. Zegarek odświeża sesję sam; ten sam kontekst dostarczony ponownie nie
   nadpisuje odświeżonej sesji (`linkId`). Ostatnia lista zostaje na zegarku — bez internetu „Bez połączenia · dane z …”.
   Sesja unieważniona — zegarek prosi iPhone'a o nowe połączenie; odłączenie — sesja wylogowana.
-- **Komplikacja** (`mobile/watch/MavinciWatchWidgets`, WidgetKit): okrągła, narożna, prostokątna (też w Smart Stacku)
-  i w linii — sygnet Mavinci (symbol z Findera na Macu), dotknięcie otwiera aplikację. Na tarczy: przytrzymaj tarczę →
-  Edytuj → Komplikacje → Mavinci.
+- **Komplikacje** (`mobile/watch/MavinciWatchWidgets`, WidgetKit): okrągła, narożna, prostokątna (też w Smart Stacku)
+  i w linii. **„Mavinci — mów”** (rodzaj `MavinciCapture` — ta sama, którą ustawiono na tarczy wcześniej, więc po
+  aktualizacji działa sama): sygnet z mikrofonem, dotknięcie otwiera aplikację od razu w nagrywaniu (`mavinciwatch://nagraj`,
+  u394 — niżej). **„Mavinci”** (`MavinciOpen`): sam sygnet, otwiera aplikację (Zapisz, Eventy, Spotkania). Na tarczy:
+  przytrzymaj tarczę → Edytuj → Komplikacje → Mavinci — mów albo Mavinci.
+- **„Stuknij i mów”** (u394): komplikacja „Mavinci — mów” albo przycisk „Mów” → wibracja i nagrywanie od razu
+  (`WatchRecorder.swift`: AAC 16 kHz mono, ok. 4 KB/s; gdy koder zawiedzie — WAV). Koniec sam: po wypowiedzi 1,6 s ciszy
+  (cisza liczona względem szumu tła z ostatnich 4 s — działa też w jadącym samochodzie), bez wypowiedzi przez 8 s —
+  „Nie usłyszałem”, najdłużej 90 s; „Gotowe” kończy od razu, „Anuluj” — bez zapisu. Nagranie idzie na
+  `POST /bridge/public/voice/audio` (klucz zegarka, `Content-Type: audio/mp4`, do 8 MB): limity jak dla wpisu głosem
+  (przed rozpoznaniem), rozpoznanie mowy po polsku (`voiceTranscribe`: OpenAI `gpt-transcribe` z podpowiedziami — rodzaje
+  wpisów i imiona pracowników; `OPENAI_TRANSCRIBE_MODEL` zmienia model, odrzucony model — raz `gpt-4o-mini-transcribe`),
+  potem to samo co tekst (`voiceCapture`: rodzaj, termin, zapis). Odpowiedź jak `/bridge/public/voice` i `transcript`.
+  Na zegarku: wibracja, zdanie potwierdzenia, „Usłyszałem: …” i — gdy włączone „Czytaj na głos” (przełącznik na stronie
+  „Zapisz”, domyślnie włączony) — potwierdzenie odczytane głosem po polsku (np. w samochodzie). Pytanie o termin — wybór
+  na ekranie (`/bridge/public/voice` z `option`). Bez połączenia albo przy chwilowym błędzie serwera nagranie czeka na
+  zegarku — „Wyślij ponownie”. Pierwsze nagranie — systemowe pytanie o mikrofon. Przyciski Spotkanie / Zadanie / Zapytanie
+  zostają (systemowe dyktowanie z wybranym rodzajem).
 - **Połączenie z kontem**: zegarek się nie loguje. Zalogowana aplikacja na iPhonie (`src/lib/watchLink.ts`, przy każdym
   otwarciu) — gdy Mavinci jest na zegarku, a zegarek nie ma klucza tego konta albo prosi o nowy — tworzy klucz
   „Apple Watch” (widoczny na liście kluczy w CRM, na Macu i w telefonie), wyłącza poprzednie klucze zegarka i przekazuje
@@ -126,6 +141,8 @@ Odpowiedź serwera: `status` (`created`, `needs_choice`, `failed`), `kind`, `spe
 
 ## Poprawki
 
+- u394: „Stuknij i mów” na zegarku — komplikacja zaczyna nagrywanie od razu, zapis po chwili ciszy (wcześniej komplikacja
+  otwierała ekran wyboru i systemowe dyktowanie wymagało kilku stuknięć).
 - u365: eventy i spotkania na zegarku (osobna sesja zegarka).
 - u362: aplikacja Mavinci na Apple Watch i komplikacja (wcześniej zegarek miał tylko skrót do zbudowania ręcznie).
 - u359: zadania głosem nie zapisywały się (`priority` w `tasks` ma typ `task_priority`) — migracja

@@ -12,7 +12,8 @@ import {
  * Szybki wpis głosem (u354, `docs/voice-capture.md`). Wypowiedź → AI zwraca rodzaj wpisu (spotkanie, zadanie, zapytanie)
  * i to, co usłyszało → `voiceParse.ts` rozstrzyga termin, godziny, lokalizację i kontakt → zapis w imieniu pracownika
  * (`save_voice_meeting`, `save_voice_task`, `save_voice_inquiry` — reguły i uprawnienia jak w aplikacji).
- * Kanały: skrót Siri (iPhone, Apple Watch — `/bridge/public/voice`, osobisty klucz) i „Głosem” w aplikacji na telefon
+ * Kanały: skrót Siri (iPhone, Apple Watch — `/bridge/public/voice`, osobisty klucz), nagranie z zegarka („Stuknij i mów”,
+ * u394 — `/bridge/public/voice/audio`: `voiceTranscribe`, potem jak tekst) i „Głosem” w aplikacji na telefon
  * (`/bridge/native/v1/voice`, sesja pracownika). Powiązanie z rozmową: „z ostatnim numerem” — ostatnia rozmowa z aplikacji
  * Mavinci (`crm_call_activities`, 12 h); numer ze schowka (skrót) — kontakt po numerze. iPhone nie udostępnia listy połączeń
  * żadnej aplikacji ani skrótom. Dziennik i wybór terminu: `voice_capture_requests`. Limity: 30 wypowiedzi na godzinę na
@@ -357,6 +358,23 @@ async function complete(input: { employeeId: string; parsed: VoiceParsed; date: 
   return reply('created', saved.speech, { kind: input.parsed.kind, requestId: input.requestId, record: saved.record });
 }
 
+/**
+ * Limity szybkiego wpisu (30 wypowiedzi na godzinę na osobę, 500 na dobę dla firmy) i klucz OpenAI: komunikat do odczytania
+ * albo `null`, gdy można rozpoznawać. Przed rozpoznaniem nagrania (`voiceTranscribe`) i przed rozpoznaniem wypowiedzi.
+ */
+export async function voiceQuota(employeeId: string): Promise<string | null> {
+  const admin = createSupabaseAdminClient();
+  const hour = await admin.from('voice_capture_requests').select('id', { count: 'exact', head: true })
+    .eq('employee_id', employeeId).gte('created_at', new Date(Date.now() - 3_600_000).toISOString());
+  if (hour.error) throw hour.error;
+  if (Number(hour.count || 0) >= PER_HOUR) return 'Za dużo prób w ostatniej godzinie. Dodaj wpis w aplikacji.';
+  const day = await admin.from('voice_capture_requests').select('id', { count: 'exact', head: true })
+    .gte('created_at', new Date(Date.now() - 86_400_000).toISOString());
+  if (day.error) throw day.error;
+  if (Number(day.count || 0) >= PER_DAY || !process.env.OPENAI_API_KEY) return 'Rozpoznawanie mowy jest chwilowo niedostępne. Dodaj wpis w aplikacji.';
+  return null;
+}
+
 /** Wypowiedź → wpis (albo pytanie o termin). Błąd techniczny — czytelny komunikat do odczytania, bez wyjątku. */
 export async function voiceCapture(input: { employeeId: string; text: unknown; clipboard?: unknown; source: VoiceSource; push?: VoicePush }): Promise<VoiceReply> {
   const transcript = clean(input.text, 1000);
@@ -366,14 +384,8 @@ export async function voiceCapture(input: { employeeId: string; text: unknown; c
   let kind: VoiceKind | null = null;
   let requestId: string | null = null;
   try {
-    const hour = await admin.from('voice_capture_requests').select('id', { count: 'exact', head: true })
-      .eq('employee_id', input.employeeId).gte('created_at', new Date(Date.now() - 3_600_000).toISOString());
-    if (hour.error) throw hour.error;
-    if (Number(hour.count || 0) >= PER_HOUR) return reply('failed', 'Za dużo prób w ostatniej godzinie. Dodaj wpis w aplikacji.');
-    const day = await admin.from('voice_capture_requests').select('id', { count: 'exact', head: true })
-      .gte('created_at', new Date(Date.now() - 86_400_000).toISOString());
-    if (day.error) throw day.error;
-    if (Number(day.count || 0) >= PER_DAY || !process.env.OPENAI_API_KEY) return reply('failed', 'Rozpoznawanie mowy jest chwilowo niedostępne. Dodaj wpis w aplikacji.');
+    const limited = await voiceQuota(input.employeeId);
+    if (limited) return reply('failed', limited);
 
     const now = new Date();
     const team = await activeTeam(admin);
@@ -406,6 +418,72 @@ export async function voiceCapture(input: { employeeId: string; text: unknown; c
     } catch { /* dziennik nie blokuje odpowiedzi */ }
     return reply('failed', failureSpeech(message, kind), { kind, requestId });
   }
+}
+
+// ——— Nagranie z zegarka (u394): „Stuknij i mów” ———
+
+/** Formaty nagrania przyjmowane przez rozpoznawanie mowy (typ treści → rozszerzenie pliku). */
+export const VOICE_AUDIO_TYPES: Record<string, string> = {
+  'audio/mp4': 'm4a', 'audio/m4a': 'm4a', 'audio/x-m4a': 'm4a', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav',
+  'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/flac': 'flac',
+};
+/** Największe nagranie (zegarek: do 90 s AAC 16 kHz — ok. 0,4 MB; WAV — ok. 3 MB). */
+export const VOICE_AUDIO_MAX = 8 * 1024 * 1024;
+const TRANSCRIBE_MODEL = () => process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-transcribe';
+const TRANSCRIBE_CONTEXT = 'Szybki wpis do CRM firmy eventowej MAVINCI, po polsku: spotkanie, zadanie albo zapytanie klienta — termin, godzina, miejsce, osoby, firma.';
+
+/** Zapasowy model rozpoznawania (gdy `gpt-transcribe` nie jest dostępny na koncie) — wycofywany 26.02.2027. */
+const TRANSCRIBE_FALLBACK = 'gpt-4o-mini-transcribe';
+
+class TranscribeError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/**
+ * Nagranie → tekst (OpenAI `/v1/audio/transcriptions`, po polsku). Podpowiedzi: rodzaje wpisów i imiona aktywnych
+ * pracowników (`keywords` w `gpt-transcribe`; starsze modele — w `prompt`). Model: `OPENAI_TRANSCRIBE_MODEL` albo
+ * `gpt-transcribe`; gdy OpenAI go odrzuci (400 / 404) — raz `gpt-4o-mini-transcribe`. Pusta wypowiedź — ''.
+ */
+export async function voiceTranscribe(audio: Uint8Array, ext: string): Promise<string> {
+  if (!process.env.OPENAI_API_KEY) throw new Error('Brak OPENAI_API_KEY');
+  const team = await activeTeam(createSupabaseAdminClient()).catch(() => [] as TeamMember[]);
+  const words = ['Mavinci', 'spotkanie', 'zadanie', 'zapytanie', ...team.map((person) => person.name)]
+    .map((word) => word.replace(/[<>\r\n]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const unique = Array.from(new Set(words)).slice(0, 60);
+  const model = TRANSCRIBE_MODEL();
+  try {
+    return await transcribeWith(model, audio, ext, unique);
+  } catch (error) {
+    if (!(error instanceof TranscribeError) || ![400, 404].includes(error.status) || model === TRANSCRIBE_FALLBACK) throw error;
+    console.error('[voice-transcribe] model', model, error.message);
+    return transcribeWith(TRANSCRIBE_FALLBACK, audio, ext, unique);
+  }
+}
+
+async function transcribeWith(model: string, audio: Uint8Array, ext: string, unique: string[]): Promise<string> {
+  const mimeType = Object.entries(VOICE_AUDIO_TYPES).find(([, value]) => value === ext)?.[0] || 'application/octet-stream';
+  const form = new FormData();
+  form.append('model', model);
+  form.append('file', new Blob([new Uint8Array(audio)], { type: mimeType }), `wpis.${ext}`);
+  if (model.startsWith('gpt-transcribe')) {
+    form.append('languages[]', 'pl');
+    for (const word of unique) form.append('keywords[]', word);
+    form.append('prompt', TRANSCRIBE_CONTEXT);
+  } else {
+    form.append('language', 'pl');
+    form.append('prompt', `${TRANSCRIBE_CONTEXT} ${unique.join(', ')}`.slice(0, 800));
+  }
+  const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    body: form,
+    signal: AbortSignal.timeout(45_000),
+  });
+  const payload = await response.json().catch(() => null) as Row | null;
+  if (!response.ok) throw new TranscribeError(`OpenAI ${response.status}: ${clean(payload?.error?.message, 200)}`, response.status);
+  return clean(payload?.text, 1000);
 }
 
 /** Wybór terminu po pytaniu: `option` — etykieta z listy, „1”/„2” albo data; bez `requestId` — ostatnie pytanie tej osoby (15 min). */
