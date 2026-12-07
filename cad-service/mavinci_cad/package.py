@@ -5,7 +5,9 @@ Paczka to ZIP:
 * ``scena.json`` — scena (format ``mavinci-wizualizator``); w katalogu ``model_glb`` może wskazywać plik
   z paczki (``modele/<klucz>.glb`` — model 3D z karty sprzętu);
 * ``rzut.dxf`` / ``rzut.dwg`` / ``rzut.pdf`` — rzut obiektu (opcjonalnie); gdy scena wybiera części sal
-  (``venue.parts``), a rzut ma warstwę ``CZESCI_SAL`` — sale łączone liczone od nowa (``rooms.venue_for``).
+  (``venue.parts``), a rzut ma warstwę ``CZESCI_SAL`` — sale łączone liczone od nowa (``rooms.venue_for``);
+* ``grafika/<skrót>.png`` — grafiki na frontach ekranów LED, telewizorów i ścianek (``params.image`` elementu,
+  mozaika kolorów — ``geometry.picture_mesh``); brakująca albo uszkodzona grafika — ostrzeżenie, element bez niej.
 
 Wynik jak ``build.build_outputs``: MVR dla Capture (3DS i wariant GLB), projekt MAPP 3D z rysunkiem i tabelą
 głośników, GLB dla przeglądarki, rzut PNG i scena JSON. Do tego (``render_views``): widok sceny z widowni, widok całości
@@ -15,6 +17,7 @@ z góry, 8 widoków dookoła (obracany podgląd w linku dla klienta) i USDZ cał
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -30,6 +33,7 @@ MAX_FILES = 400
 MAX_BYTES = 1024 * 1024 * 1024
 TURNTABLE_VIEWS = 8
 VENUE_NODES = ("Sala — ściany", "Sala — rzut", "Sala — podłoga")
+GRAPHIC_PATH = re.compile(r"grafika/[0-9a-f]{16}\.png")
 
 
 def _pick(scene, keep):
@@ -122,11 +126,23 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
                 if root not in model.parents or not model.is_file():
                     raise ValueError(f"{entry.name}: brak modelu 3D {entry.model_glb} w paczce.")
                 entry.model_glb = str(model)
+        notes: list[str] = []
+        for item in scene.items:
+            image = item.params.get("image")
+            if image is None:
+                continue
+            picture = (work / str(image)).resolve() if isinstance(image, str) and GRAPHIC_PATH.fullmatch(image) else None
+            if picture is None or root not in picture.parents or not picture.is_file():
+                item.params.pop("image", None)
+                notes.append(f"{item.name}: brak grafiki {image} w paczce — element bez grafiki.")
+                continue
+            item.params["image"] = str(picture)
         plans = sorted(p for p in work.iterdir() if p.is_file() and p.stem == "rzut" and p.suffix.lower() in PLAN_FORMATS)
-        venue, notes = None, []
+        venue = None
         if plans:
             transform = VenueTransform.from_json((scene.venue or {}).get("transform"))
-            dxf, venue, notes = plan_to_dxf(plans[0], Path(tmp))
+            dxf, venue, plan_notes = plan_to_dxf(plans[0], Path(tmp))
+            notes += plan_notes
             venue.transform = transform
             chosen = (scene.venue or {}).get("parts")
             if chosen:
@@ -135,12 +151,18 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
                 editor = {key: value for key, value in (scene.venue or {}).items()
                           if key.startswith("audience_") and (scene.venue or {}).get("audience_source") == "editor"}
                 scene.venue = {**(scene.venue or {}), **venue_for(obj, list(chosen), transform, plan_file=plans[0].name), **editor}
+        known = len(scene.notes)
         report = build_outputs(scene, venue, out, name, title=scene.name)
+        # Ostrzeżenia dopisane przy budowie (np. pominięta grafika) — opis sceny z CRM to nie ostrzeżenie.
+        notes += scene.notes[known:]
     # Ścieżki modeli w zapisanej scenie — jak w paczce, nie z katalogu tymczasowego.
     saved = json.loads((out / f"{name}_scena.json").read_text(encoding="utf-8"))
     for key, entry in saved.get("catalog", {}).items():
         if entry.get("model_glb"):
             entry["model_glb"] = f"modele/{Path(entry['model_glb']).name}"
+    for item in saved.get("items", []):
+        if isinstance((item.get("params") or {}).get("image"), str):
+            item["params"]["image"] = f"grafika/{Path(item['params']['image']).name}"
     (out / f"{name}_scena.json").write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     files = {
         "capture_mvr": f"{name}_capture.mvr",

@@ -402,6 +402,52 @@ enum SceneRoomShapes {
     static let maxCount = 30
     /// Zasięg przyciągania do ścian, narożników i innych obszarów [m].
     static let snapDistance = 0.25
+    /// Przyciąganie kątów ścian przy przesuwaniu narożnika sali (jak `snapCornerAngles` w CRM): co 15°, z ⇧ — co 45°,
+    /// gdy kąt różni się od „równego” o mniej niż 4°.
+    static let cornerAngleStep = 15.0
+    static let cornerAngleStepShift = 45.0
+    static let cornerAngleTolerance = 4.0
+
+    /// Narożnik obrysu sali przyciągnięty jak w programach graficznych: ściany do sąsiednich narożników dostają kąt co `step`
+    /// stopni (względem osi X rzutu), gdy różnią się o mniej niż `tolerance` (z `force` — zawsze). Obie ściany naraz — przecięcie
+    /// obu prostych (gdy blisko kursora), jedna — rzut kursora na prostą. Zwraca też przyciągnięte kąty.
+    static func snapCornerAngles(_ p: CGPoint, prev: CGPoint?, next: CGPoint?, step: Double, tolerance: Double = cornerAngleTolerance,
+                                 force: Bool) -> (point: CGPoint, angles: [Double]) {
+        struct Line { let from: CGPoint; let dir: CGPoint; let angle: Double; let miss: Double }
+        var lines: [Line] = []
+        for n in [prev, next].compactMap({ $0 }) {
+            let vx = Double(p.x - n.x), vy = Double(p.y - n.y)
+            guard (vx * vx + vy * vy).squareRoot() >= 0.05 else { continue }
+            let angle = atan2(vy, vx) * 180 / .pi
+            let snapped = (angle / step).rounded() * step
+            let miss = abs(angle - snapped)
+            guard force || miss <= tolerance else { continue }
+            let t = snapped * .pi / 180
+            let normalized = (snapped.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
+            lines.append(Line(from: n, dir: CGPoint(x: cos(t), y: sin(t)), angle: normalized, miss: miss))
+        }
+        func onLine(_ l: Line) -> CGPoint {
+            let k = (p.x - l.from.x) * l.dir.x + (p.y - l.from.y) * l.dir.y
+            return CGPoint(x: l.from.x + l.dir.x * k, y: l.from.y + l.dir.y * k)
+        }
+        func rounded(_ q: CGPoint) -> CGPoint { CGPoint(x: r3(Double(q.x)), y: r3(Double(q.y))) }
+        if lines.count == 2 {
+            let a = lines[0], b = lines[1]
+            let denom = a.dir.x * b.dir.y - a.dir.y * b.dir.x
+            if abs(denom) > 1e-6 {
+                let qx = b.from.x - a.from.x, qy = b.from.y - a.from.y
+                let k = (qx * b.dir.y - qy * b.dir.x) / denom
+                let q = CGPoint(x: a.from.x + a.dir.x * k, y: a.from.y + a.dir.y * k)
+                let reach = max(0.5, 0.25 * Double(hypot(p.x - a.from.x, p.y - a.from.y)))
+                // Przecięcie daleko od kursora (prawie równoległe ściany) — tylko lepiej pasująca ściana.
+                if Double(hypot(q.x - p.x, q.y - p.y)) <= reach { return (rounded(q), [a.angle, b.angle]) }
+            }
+            let best = a.miss <= b.miss ? a : b
+            return (rounded(onLine(best)), [best.angle])
+        }
+        if let line = lines.first { return (rounded(onLine(line)), [line.angle]) }
+        return (p, [])
+    }
 
     private static func r2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
     private static func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
@@ -687,13 +733,20 @@ enum SceneRoomRegion {
         }
         var polys: [(ring: [CGPoint], op: SceneRoomShape.Op)] = usable.map { (ring: $0, op: SceneRoomShape.Op.add) }
         for shape in shapes { polys.append((ring: shape.ring, op: shape.op)) }
-        let adds = polys.filter { $0.op == .add }.map { $0.ring }
-        let meets = polys.filter { $0.op == .intersect }.map { $0.ring }
-        let cuts = polys.filter { $0.op == .cut }.map { $0.ring }
+        // Obszary po kolei, jak warstwy (od u398, jak `composeVenueRegion` w CRM): sale bazowe, potem dodany ∪, odjęty −,
+        // część wspólna ∩ — każdy na salę z poprzednich.
+        let layers = Array(polys.dropFirst(usable.count))
         func inRegion(_ x: Double, _ y: Double) -> Bool {
-            guard adds.contains(where: { inside($0, x, y) }) else { return false }
-            guard meets.allSatisfy({ inside($0, x, y) }) else { return false }
-            return !cuts.contains { inside($0, x, y) }
+            var hit = usable.contains { inside($0, x, y) }
+            for layer in layers {
+                let within = inside(layer.ring, x, y)
+                switch layer.op {
+                case .add: hit = hit || within
+                case .cut: hit = hit && !within
+                case .intersect: hit = hit && within
+                }
+            }
+            return hit
         }
         let baseCount = usable.count
         var edges: [Edge] = []
@@ -1002,6 +1055,116 @@ struct SceneAxis: Codable, Equatable {
     var rotation: Double
 }
 
+/// Linia odniesienia (u398, jak `SceneReference` w CRM): ściana, od której liczą się odległości elementów (np. ściana przy ekranie).
+/// Kierunek 1 → 2 taki, że sala jest po lewej stronie (odległości dodatnie).
+struct SceneReference: Codable, Equatable {
+    var x1: Double
+    var y1: Double
+    var x2: Double
+    var y2: Double
+}
+
+/// Odległości od linii odniesienia (jak `referenceCoords`, `itemReferenceDistance`, `referenceFromWalls` w `visualizationScene.ts`).
+enum SceneReferenceLine {
+    /// Punkt w układzie linii: w poprzek (dodatnie — po stronie sali) i wzdłuż od punktu 1.
+    static func coords(_ ref: SceneReference, _ x: Double, _ y: Double) -> (across: Double, along: Double) {
+        let dx = ref.x2 - ref.x1, dy = ref.y2 - ref.y1
+        let len = hypot(dx, dy) > 0 ? hypot(dx, dy) : 1
+        let ux = dx / len, uy = dy / len
+        return ((x - ref.x1) * -uy + (y - ref.y1) * ux, (x - ref.x1) * ux + (y - ref.y1) * uy)
+    }
+
+    /// Normalna linii (jednostkowa, w stronę sali).
+    static func normal(_ ref: SceneReference) -> (x: Double, y: Double) {
+        let len = hypot(ref.x2 - ref.x1, ref.y2 - ref.y1) > 0 ? hypot(ref.x2 - ref.x1, ref.y2 - ref.y1) : 1
+        return (-(ref.y2 - ref.y1) / len, (ref.x2 - ref.x1) / len)
+    }
+
+    /// Długość linii [m].
+    static func length(_ ref: SceneReference) -> Double { hypot(ref.x2 - ref.x1, ref.y2 - ref.y1) }
+
+    /// Odległość elementu: `nearest` — najbliższy punkt obrysu na rzucie (np. przód rzędu krzeseł), `center` — środek, `along` —
+    /// środek wzdłuż linii, `point` — najbliższy punkt obrysu (wymiar na widoku). Ze znakiem (ujemne — po drugiej stronie linii).
+    static func distance(_ item: SceneItem, _ entry: SceneCatalogEntry?, _ ref: SceneReference)
+        -> (nearest: Double, center: Double, along: Double, point: CGPoint) {
+        let center = coords(ref, item.x, item.y)
+        var nearest = center.across
+        var point = CGPoint(x: item.x, y: item.y)
+        switch SceneGeometry.shape(item, entry) {
+        case .circle(let c, let radius, _):
+            let at = coords(ref, Double(c.x), Double(c.y))
+            let n = normal(ref)
+            let toward: Double = at.across >= 0 ? -1 : 1
+            nearest = at.across + toward * radius
+            point = CGPoint(x: Double(c.x) + n.x * toward * radius, y: Double(c.y) + n.y * toward * radius)
+        case .polygon(let points):
+            // Najbliższy wierzchołek obrysu (obrys po drugiej stronie linii: najdalej wysunięty).
+            var best = Double.infinity
+            for p in points {
+                let a = coords(ref, Double(p.x), Double(p.y)).across
+                let key = center.across >= 0 ? a : -a
+                if key < best { best = key; nearest = a; point = p }
+            }
+        }
+        return (nearest, center.across, center.along, point)
+    }
+
+    /// Linia ze ściany najbliższej punktowi (płaska lista odcinków x1, y1, x2, y2) — do `reach` m; `inside` po stronie dodatniej.
+    static func fromWalls(_ walls: [Double], x: Double, y: Double, inside: CGPoint, reach: Double = 1) -> SceneReference? {
+        var best: SceneReference?
+        var bestDistance = reach
+        var k = 0
+        while k + 3 < walls.count {
+            let ax = walls[k], ay = walls[k + 1], bx = walls[k + 2], by = walls[k + 3]
+            k += 4
+            let dx = bx - ax, dy = by - ay
+            let len2 = dx * dx + dy * dy
+            guard len2 >= 0.0025 else { continue }
+            let t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / len2))
+            let d = hypot(ax + dx * t - x, ay + dy * t - y)
+            if d < bestDistance { bestDistance = d; best = SceneReference(x1: ax, y1: ay, x2: bx, y2: by) }
+        }
+        guard let line = best else { return nil }
+        func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+        let flip = coords(line, Double(inside.x), Double(inside.y)).across < 0
+        return flip ? SceneReference(x1: r3(line.x2), y1: r3(line.y2), x2: r3(line.x1), y2: r3(line.y1))
+            : SceneReference(x1: r3(line.x1), y1: r3(line.y1), x2: r3(line.x2), y2: r3(line.y2))
+    }
+
+    /// Linia przedłużona do zakresu sali (z zapasem): odcinek symetryczny wokół rzutu środka zakresu na linię.
+    static func segment(_ ref: SceneReference, bounds: CGRect) -> (CGPoint, CGPoint)? {
+        let dx = ref.x2 - ref.x1, dy = ref.y2 - ref.y1
+        let len = hypot(dx, dy)
+        guard len > 1e-6 else { return nil }
+        let reach = hypot(Double(bounds.width), Double(bounds.height)) + 2
+        let t = ((Double(bounds.midX) - ref.x1) * dx + (Double(bounds.midY) - ref.y1) * dy) / (len * len)
+        let mx = ref.x1 + dx * t, my = ref.y1 + dy * t
+        let ux = dx / len * reach, uy = dy / len * reach
+        return (CGPoint(x: mx - ux, y: my - uy), CGPoint(x: mx + ux, y: my + uy))
+    }
+}
+
+/// Grafika na froncie elementu (u398, jak `GRAPHIC_*` i `itemGraphic` w CRM): ekran LED, inny sprzęt (np. telewizor), ścianka.
+/// Plik PNG w magazynie wizualizacji (`<id>/grafika/<skrót>.png`), w scenie `params["image"]` — ścieżka bez id.
+enum SceneGraphics {
+    static let kinds: Set<SceneKind> = [.led_wall, .prop, .decor]
+    /// Największy bok grafiki po przygotowaniu [px] i największy plik przyjmowany przez serwer.
+    static let maxPixels = 1920
+    static let maxBytes = 12 * 1024 * 1024
+
+    static func canHave(_ item: SceneItem) -> Bool {
+        kinds.contains(item.kind) && !(item.kind == .decor && item.params["shape"]?.string == "cylinder")
+    }
+
+    /// Grafika elementu (ścieżka `grafika/<16 znaków 0-9a-f>.png`) albo `nil`.
+    static func path(_ item: SceneItem) -> String? {
+        guard canHave(item), let value = item.params["image"]?.string, value.hasPrefix("grafika/"), value.hasSuffix(".png") else { return nil }
+        let hash = value.dropFirst("grafika/".count).dropLast(".png".count)
+        guard hash.count == 16, hash.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else { return nil }
+        return value
+    }
+}
+
 struct VisualizationSceneDoc: Codable, Equatable {
     var format = "mavinci-wizualizacja"
     var version = 1
@@ -1011,6 +1174,8 @@ struct VisualizationSceneDoc: Codable, Equatable {
     /// Oś symetrii ustawiona ręcznie (brak — oś sceny) i przejście między stołami [m] (brak — 0,9 m).
     var axis: SceneAxis? = nil
     var clearance: Double? = nil
+    /// Linia odniesienia (u398): ściana, od której liczą się odległości elementów.
+    var reference: SceneReference? = nil
     /// Nazwy grup (`SceneItem.groups`); grupa bez nazwy — „Grupa”.
     var groupNames: [String: String]? = nil
     /// Obszary sali z trybu „Sala” (dodane, odjęte, części wspólne) — na sali bez rzutu i na rzucie obiektu.
@@ -1207,6 +1372,8 @@ struct VisualizationDetail: Codable, Equatable {
     let owners: Bool?
     /// Przekazanie innemu pracownikowi: przypisany pracownik albo zarządzanie.
     let canAssign: Bool?
+    /// Grafiki na ekranach (u398): ścieżka `params["image"]` → podpisany adres (na godzinę); brak — starszy serwer.
+    let graphics: [String: String]?
 }
 
 struct VisualizationPayload: Codable, Equatable {
@@ -1842,6 +2009,16 @@ extension SceneGeometry {
             }
         }
         return out
+    }
+
+    /// Front elementu z grafiką (u398, jak `itemScreen` w `visualizationSolids.ts`): przednia ściana pierwszej bryły, `gap` m przed nią.
+    /// Środek frontu (układ rzutu, z — wysokość), kierunek przodu [°], szerokość i wysokość; `nil` — element bez frontu na grafikę.
+    static func screen(_ item: SceneItem, _ entry: SceneCatalogEntry?, gap: Double = 0.003)
+        -> (center: SIMD3<Double>, yaw: Double, width: Double, height: Double)? {
+        guard SceneGraphics.canHave(item), let solid = solids(item, entry).first, solid.shape == .box, solid.meshKey == nil else { return nil }
+        let t = solid.yaw * .pi / 180
+        let reach = solid.forward / 2 + gap
+        return (SIMD3(solid.x + cos(t) * reach, solid.y + sin(t) * reach, solid.z), solid.yaw, solid.lateral, solid.height)
     }
 }
 

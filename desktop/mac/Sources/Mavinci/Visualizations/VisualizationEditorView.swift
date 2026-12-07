@@ -417,6 +417,9 @@ struct VisualizationEditorView: View {
                     .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
                 }
             }
+            Divider()
+            referenceEditor
+            Divider()
             HStack {
                 Text("Przejście między stołami [m]").font(.caption)
                 Spacer()
@@ -426,6 +429,26 @@ struct VisualizationEditorView: View {
             }
             Text("Pierścienie przejść (przycisk „Przejścia” na widoku): krzesła i połowa przejścia — nachodzące pierścienie, za mało miejsca do sceny, słupa albo ściany są czerwone.")
                 .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Linia odniesienia (u398): ściana, od której liczą się odległości (panel elementu, pozycja kursora pod widokiem).
+    private var referenceEditor: some View {
+        let ref = store.referenceSetting
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Linia odniesienia — " + (ref.map { "ściana \(format(SceneReferenceLine.length($0))) m (na widoku turkusowa)" } ?? "brak")
+                 + ". Od niej liczą się odległości elementów (panel elementu, pozycja kursora pod widokiem).")
+                .font(.caption).foregroundStyle(.secondary)
+            if store.canEdit {
+                HStack(spacing: 4) {
+                    Toggle(isOn: Binding(get: { scene.pick == .reference }, set: { scene.pick = $0 ? .reference : nil })) {
+                        Label("Wskaż ścianę", systemImage: "ruler")
+                    }
+                    .toggleStyle(.button)
+                    Button("Usuń linię") { store.setReference(nil) }.disabled(ref == nil)
+                }
+                .controlSize(.small)
+            }
         }
     }
 
@@ -859,6 +882,12 @@ struct VisualizationItemPanel: View {
                 if item.kind == .speaker {
                     Text(coverageText).font(.caption).foregroundStyle(.secondary)
                 }
+                if let ref = store.referenceSetting {
+                    referenceTools(ref)
+                }
+                if SceneGraphics.canHave(item) {
+                    graphicTools
+                }
                 axisTools
                 let top = SceneGeometry.top(item, entry?.catalog)
                 Text("Góra elementu: \(format(top)) m" + (ceiling.map { " · sufit \(format($0)) m" } ?? ""))
@@ -1065,6 +1094,57 @@ struct VisualizationItemPanel: View {
         return text
     }
 
+    /// Odległość od linii odniesienia (u398): najbliższa krawędź do wpisania (element przesuwa się w poprzek linii), środek, wzdłuż.
+    private func referenceTools(_ ref: SceneReference) -> some View {
+        let d = SceneReferenceLine.distance(item, entry?.catalog, ref)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Od linii odniesienia").font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .bottom, spacing: 8) {
+                field("Najbliższa krawędź [m]", Binding(get: { (d.nearest * 100).rounded() / 100 }, set: { store.setReferenceDistance(item.id, $0) }))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Środek: \(format(d.center)) m").font(.caption)
+                    Text("Wzdłuż linii: \(format(d.along)) m").font(.caption)
+                }
+            }
+            Text("Wpisz odległość — element przesunie się w poprzek linii (np. 3 m od ściany przy ekranie).")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    /// Grafika na froncie ekranu LED, telewizora albo ścianki (u398): podgląd, wgranie z pliku, usunięcie.
+    private var graphicTools: some View {
+        let path = SceneGraphics.path(item)
+        let image = path.flatMap { store.graphicImages[$0] }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(item.kind == .led_wall ? "Grafika na froncie ekranu" : "Grafika na froncie").font(.caption).foregroundStyle(.secondary)
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: 120)
+                    .background(Color.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+            } else if path != nil {
+                Text("Grafika wgrana (podgląd po wczytaniu).").font(.caption)
+            }
+            if store.canEdit {
+                HStack {
+                    Button { store.chooseGraphic(item.id) } label: { Label(path == nil ? "Wgraj grafikę…" : "Zmień grafikę…", systemImage: "photo") }
+                    if path != nil {
+                        Button { store.removeGraphic(item.id) } label: { Label("Usuń", systemImage: "trash") }
+                    }
+                }
+                .controlSize(.small)
+            }
+            Text("Obraz wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z Findera na element w widoku albo wybrać z menu pod prawym przyciskiem.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
     private func field(_ title: String, _ binding: Binding<Double>) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
@@ -1212,8 +1292,8 @@ struct VisualizationRoomShapesPanel: View {
                 }
                 .controlSize(.small)
             }
-            ForEach(store.shapes) { shape in
-                shapeRow(number(of: shape), shape)
+            ForEach(Array(store.shapes.enumerated()), id: \.element.id) { index, shape in
+                shapeRow(index, shape)
             }
         }
         .padding(8)
@@ -1221,7 +1301,11 @@ struct VisualizationRoomShapesPanel: View {
     }
 
     private var summary: String {
-        var text = "Sala = (sala" + (onPlan ? " z rzutu" : "") + " + dodane) ∩ części wspólne − odjęte. Obszary mogą na siebie nachodzić; każdy przesuniesz, zmienisz i usuniesz osobno. Na widoku: środek obszaru — przesuń (⌥ + kliknięcie — usuń), biały narożnik — rozmiar."
+        var text = "Obszary działają po kolei, jak warstwy: sala" + (onPlan ? " z rzutu" : "") + ", potem 1., 2., … — dodany dochodzi, odjęty wycina, "
+            + "część wspólna przycina wszystko przed nią (owal dodany po części wspólnej wychodzi poza nią, ze ścianami po łuku). "
+            + "Strzałki zmieniają kolejność. Na widoku: środek obszaru — przesuń (⌥ + kliknięcie — usuń), biały narożnik — rozmiar "
+            + "(⇧ — kwadrat albo koło). Złote narożniki sali: ściany przyciągają się do kątów co 15° (0°, 30°, 45°, 90°…), ⇧ — tylko co 45°, "
+            + "⌥ — bez przyciągania."
         if onPlan { text += " Na rzucie obiektu ściany z rzutu zostają, dochodzą ściany z krawędzi obszarów." }
         return text
     }
@@ -1240,8 +1324,6 @@ struct VisualizationRoomShapesPanel: View {
         .infoPopover(op.label + ": " + SceneRoomShape.kindLabel(kind), op.hint + " Bez rysowania — obszar od razu na widoku.")
     }
 
-    private func number(of shape: SceneRoomShape) -> Int { store.shapes.firstIndex(of: shape) ?? 0 }
-
     private func shapeRow(_ index: Int, _ shape: SceneRoomShape) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -1249,6 +1331,14 @@ struct VisualizationRoomShapesPanel: View {
                     .foregroundStyle(Color(nsColor: shape.op.color))
                 Spacer()
                 if store.canEdit {
+                    Button { store.moveRoomShape(shape.id, by: -1) } label: { Image(systemName: "chevron.up") }
+                        .buttonStyle(.borderless)
+                        .disabled(index == 0)
+                        .infoPopover("Wcześniej", "Obszar o jedno miejsce wcześniej — działa przed następnymi (np. owal po części wspólnej wychodzi poza nią).")
+                    Button { store.moveRoomShape(shape.id, by: 1) } label: { Image(systemName: "chevron.down") }
+                        .buttonStyle(.borderless)
+                        .disabled(index == store.shapes.count - 1)
+                        .infoPopover("Później", "Obszar o jedno miejsce później — działa po poprzednich.")
                     Button(role: .destructive) { store.removeRoomShape(shape.id) } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless)
                         .infoPopover("Usuń obszar", "Sala bez tego obszaru (⌘Z cofa).")

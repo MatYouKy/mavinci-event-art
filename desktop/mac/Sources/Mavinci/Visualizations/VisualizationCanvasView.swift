@@ -17,7 +17,9 @@ import SwiftUI
 // ⌘A — zaznacz wszystko, Esc — bez zaznaczenia. Ostatni widok zostaje w ustawieniach.
 // Element z palety można upuścić na scenę; dekoracje i inny sprzęt stają na stołach, bufetach i scenie, okna i drzwi
 // przyciągają się do ścian (z Option — bez przyciągania). Kształt sali bez rzutu: narożniki (złote) do przeciągania,
-// kliknięcie środka ściany (biały punkt) dodaje narożnik, Option + kliknięcie narożnika go usuwa.
+// kliknięcie środka ściany (biały punkt) dodaje narożnik, Option + kliknięcie narożnika go usuwa. Grafika (plik z dysku)
+// upuszczona na ekran LED, telewizor albo ściankę ląduje na ich froncie; linia odniesienia (ściana) — z wymiarem do
+// zaznaczonego elementu i odległością pod kursorem (od u398).
 
 enum SceneViewMode: String, CaseIterable, Identifiable {
     case perspective, top, front, side
@@ -52,6 +54,8 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
     @Published var showPower: Bool { didSet { UserDefaults.standard.set(showPower, forKey: "visualizations.layer.power") } }
     /// Wskazanie na widoku (punkt osi, miejsce źródła prądu): następne kliknięcie w podłogę.
     @Published var pick: ScenePick?
+    /// Przyciągnięte kąty ścian przy przesuwaniu narożnika sali (podpowiedź pod widokiem).
+    @Published var angleHint: String?
     /// „Powiel…” z menu pod prawym przyciskiem (arkusz w edytorze).
     @Published var repeatOpen = false
     /// Elementy bez wystarczającego przejścia (warstwa „Przejścia”).
@@ -200,8 +204,10 @@ extension VisualizationCanvasView {
     }
 
     var hint: String {
+        if let angles = controller.angleHint { return angles + " · ⇧ — co 45°, ⌥ — bez przyciągania kątów." }
         switch controller.pick {
         case .axis?: return "Kliknij na podłodze punkt osi symetrii (kierunek osi — w panelu „Sala”). Esc — anuluj."
+        case .reference?: return "Kliknij przy ścianie, od której mają się liczyć odległości (np. ściana przy ekranie). Esc — anuluj."
         case .place?: return "Kliknij na podłodze miejsce tego źródła prądu (zapis w lokalizacji). Esc — anuluj."
         case .add(let voltage, let rating)?:
             let what = voltage == 230 ? "gniazda 230 V" : "przyłącza 400 V \(rating) A"
@@ -213,7 +219,7 @@ extension VisualizationCanvasView {
             let what = "\(store.drawOp.label.lowercased()), \(SceneRoomShape.kindLabel(kind))"
             return "Rysowanie obszaru (\(what)): przeciągnij po podłodze (⇧ — kwadrat / koło, ⌥ — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania."
         }
-        let base = store.payload?.plan == nil ? " · złoty narożnik sali — przeciągnij, biały punkt na ścianie — nowy narożnik" : ""
+        let base = store.payload?.plan == nil ? " · złoty narożnik sali — przeciągnij (ściany co 15°, ⇧ — co 45°), biały punkt na ścianie — nowy narożnik" : ""
         return "Sala: środek obszaru — przesuń (⌥ — bez przyciągania, ⌥ + klik — usuń), biały narożnik — rozmiar\(base) · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie."
     }
 }
@@ -279,6 +285,10 @@ final class VisualizationSCNView: SCNView {
     override func keyDown(with event: NSEvent) {
         if handler?.key(event) != true { super.keyDown(with: event) }
     }
+    // Plik z dysku (grafika) upuszczony na ekran LED, telewizor albo ściankę; pozycje z palety (tekst) obsługuje SwiftUI.
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { handler?.fileDragOperation(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { handler?.fileDragOperation(sender) ?? [] }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { handler?.fileDrop(sender) ?? false }
 }
 
 // MARK: Koordynator: scena, kamera, gesty
@@ -329,11 +339,17 @@ final class VisualizationSCNView: SCNView {
         let dimmed: Bool
         let number: Int?
         let ceiling: Double
+        /// Grafika na froncie (ścieżka) i czy jej obraz jest już wczytany (u398).
+        let graphic: String?
+        let pictureReady: Bool
     }
 
     private struct OverlayKey: Equatable {
         let items: [SceneItem]
         let axis: SceneAxis?
+        /// Linia odniesienia i zaznaczony element (wymiar od linii).
+        let reference: SceneReference?
+        let selected: String?
         let passage: Double
         let walls: [Double]
         let layers: [Bool]
@@ -379,6 +395,8 @@ final class VisualizationSCNView: SCNView {
     private var decorGeometries: [String: SCNGeometry] = [:]
     /// Geometrie części brył Meyer Sound (`SceneMeyer`) według klucza siatki — stałe, wspólne dla wszystkich skrzyń.
     private var meyerGeometries: [String: SCNGeometry] = [:]
+    /// Grafiki przycięte do proporcji frontów (ścieżka + proporcje).
+    private var pictureCache: [String: CGImage] = [:]
     private static let itemMask = 1
     private static let venueMask = 2
     private static let handleMask = 4
@@ -397,6 +415,7 @@ final class VisualizationSCNView: SCNView {
     func attach(_ view: VisualizationSCNView) {
         self.view = view
         view.handler = self
+        view.registerForDraggedTypes([.fileURL])
         view.scene = scene
         view.allowsCameraControl = false
         view.autoenablesDefaultLighting = false
@@ -475,9 +494,11 @@ final class VisualizationSCNView: SCNView {
             seen.insert(item.id)
             var tableNumber: Int?
             if item.kind == .table_round || item.kind == .table_rect { number += 1; tableNumber = number }
+            let graphic = SceneGraphics.path(item)
             let key = ItemKey(item: item, size: entry(item)?.size, selected: store.selection.contains(item.id),
                               dimmed: store.editorMode == .room && !item.kind.roomElement, number: tableNumber,
-                              ceiling: item.kind == .column ? store.ceiling : 0)
+                              ceiling: item.kind == .column ? store.ceiling : 0,
+                              graphic: graphic, pictureReady: graphic.map { store.graphicImages[$0] != nil } ?? false)
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
             let node = itemNode(item, key: key)
@@ -548,6 +569,7 @@ final class VisualizationSCNView: SCNView {
             if opacity < 1 { node.renderingOrder = 5 }
             root.addChildNode(node)
         }
+        if let picture = pictureNode(item, key: key) { root.addChildNode(picture) }
         if let number = key.number {
             let label = textNode("\(number)", color: Self.ink, height: 0.32)
             label.position = Self.scn(item.x, item.y, SceneGeometry.tableHeight + 0.006)
@@ -555,6 +577,39 @@ final class VisualizationSCNView: SCNView {
             root.addChildNode(label)
         }
         return root
+    }
+
+    /// Grafika na froncie ekranu LED, telewizora albo ścianki (u398): płaszczyzna z obrazem przyciętym do proporcji frontu,
+    /// 1 cm przed nim (SceneKit nie ma przesunięcia głębi jak WebGL w CRM — bliżej migotałaby z frontem z daleka).
+    private func pictureNode(_ item: SceneItem, key: ItemKey) -> SCNNode? {
+        guard let path = key.graphic, let image = store.graphicImages[path],
+              let screen = SceneGeometry.screen(item, entry(item), gap: 0.01), screen.width > 0, screen.height > 0 else { return nil }
+        let aspect = screen.width / screen.height
+        let cacheKey = "\(path)#\(String(format: "%.4f", aspect))"
+        let cropped: CGImage
+        if let cached = pictureCache[cacheKey] {
+            cropped = cached
+        } else {
+            cropped = SceneGraphicFile.cover(image, aspect: aspect)
+            if pictureCache.count > 32 { pictureCache.removeAll() }
+            pictureCache[cacheKey] = cropped
+        }
+        let plane = SCNPlane(width: CGFloat(screen.width), height: CGFloat(screen.height))
+        let m = SCNMaterial()
+        m.diffuse.contents = cropped
+        m.diffuse.wrapS = .clamp
+        m.diffuse.wrapT = .clamp
+        m.lightingModel = .constant
+        m.transparency = key.dimmed ? 0.3 : 1
+        if key.dimmed { m.writesToDepthBuffer = false }
+        plane.materials = [m]
+        let node = SCNNode(geometry: plane)
+        node.position = Self.scn(screen.center.x, screen.center.y, screen.center.z)
+        // Płaszczyzna SceneKit patrzy w +Z — obrót tak, by patrzyła w kierunek przodu elementu (prawa strona obrazu po prawej widza).
+        node.eulerAngles = SCNVector3(x: 0, y: CGFloat(screen.yaw * .pi / 180 + .pi / 2), z: 0)
+        node.categoryBitMask = Self.itemMask
+        if key.dimmed { node.renderingOrder = 5 }
+        return node
     }
 
     /// Geometria części bryły Meyer Sound (kopia wspólnej siatki — materiał ustawia każdy węzeł osobno).
@@ -620,7 +675,8 @@ final class VisualizationSCNView: SCNView {
     }
 
     private func syncOverlay() {
-        let key = OverlayKey(items: store.items, axis: controller.showAxis ? store.axis.axis : nil, passage: store.passage, walls: store.wallSegments,
+        let key = OverlayKey(items: store.items, axis: controller.showAxis ? store.axis.axis : nil,
+                             reference: store.referenceSetting, selected: store.selectedID, passage: store.passage, walls: store.wallSegments,
                              layers: [controller.showAxis, controller.showRings, controller.showCoverage, controller.showPower], bounds: bounds,
                              power: controller.showPower ? store.power?.points ?? [] : [], ringOf: selectedRing)
         guard key != overlayKey else { return }
@@ -637,6 +693,33 @@ final class VisualizationSCNView: SCNView {
            let node = overlayLines([LayoutPoint3(Double(segment.0.x), Double(segment.0.y), 0.02), LayoutPoint3(Double(segment.1.x), Double(segment.1.y), 0.02)],
                                    color: NSColor(red: 0.84, green: 0.20, blue: 0.42, alpha: 1), opacity: 0.85) {
             overlayRoot.addChildNode(node)
+        }
+        // Linia odniesienia (przedłużona na całą salę) i wymiar od niej do najbliższego punktu zaznaczonego elementu (u398).
+        if let ref = key.reference {
+            let teal = NSColor(red: 0.04, green: 0.45, blue: 0.52, alpha: 1)
+            if let segment = SceneReferenceLine.segment(ref, bounds: area),
+               let node = overlayLines([LayoutPoint3(Double(segment.0.x), Double(segment.0.y), 0.025), LayoutPoint3(Double(segment.1.x), Double(segment.1.y), 0.025)],
+                                       color: teal, opacity: 0.95) {
+                overlayRoot.addChildNode(node)
+            }
+            if let id = key.selected, let item = store.items.first(where: { $0.id == id }) {
+                let d = SceneReferenceLine.distance(item, entry(item), ref)
+                let n = SceneReferenceLine.normal(ref)
+                let px = Double(d.point.x), py = Double(d.point.y)
+                let fx = px - n.x * d.nearest, fy = py - n.y * d.nearest
+                let ux = -n.y * 0.15, uy = n.x * 0.15
+                let points = [
+                    LayoutPoint3(fx, fy, 0.05), LayoutPoint3(px, py, 0.05),
+                    LayoutPoint3(fx - ux, fy - uy, 0.05), LayoutPoint3(fx + ux, fy + uy, 0.05),
+                    LayoutPoint3(px - ux, py - uy, 0.05), LayoutPoint3(px + ux, py + uy, 0.05),
+                ]
+                if let node = overlayLines(points, color: teal, opacity: 1) { overlayRoot.addChildNode(node) }
+                let label = textNode(String(format: "%.2f m", abs(d.nearest)).replacingOccurrences(of: ".", with: ","), color: teal, height: 0.3)
+                label.position = Self.scn((fx + px) / 2 + n.y * 0.3, (fy + py) / 2 - n.x * 0.3, 0.06)
+                label.categoryBitMask = Self.venueMask
+                label.renderingOrder = 31
+                overlayRoot.addChildNode(label)
+            }
         }
         var found = 0
         if controller.showRings || key.ringOf != nil {
@@ -1070,6 +1153,33 @@ final class VisualizationSCNView: SCNView {
         return nil
     }
 
+    // MARK: Grafika z dysku (u398)
+
+    /// Plik przeciągany nad ekranem LED, telewizorem albo ścianką — kopiowanie; gdzie indziej — bez upuszczenia.
+    func fileDragOperation(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard store.canEdit, droppedFile(info) != nil, graphicTarget(info) != nil else { return [] }
+        return .copy
+    }
+
+    func fileDrop(_ info: NSDraggingInfo) -> Bool {
+        guard store.canEdit, let url = droppedFile(info), let id = graphicTarget(info) else { return false }
+        store.selection = [id]
+        Task { await store.placeGraphic(id, url: url) }
+        return true
+    }
+
+    private func droppedFile(_ info: NSDraggingInfo) -> URL? {
+        (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first
+    }
+
+    /// Ekran LED, telewizor albo ścianka pod kursorem (tryb aranżacji).
+    private func graphicTarget(_ info: NSDraggingInfo) -> String? {
+        guard let view else { return nil }
+        let p = view.convert(info.draggingLocation, from: nil)
+        guard let hit = hitItem(p), let item = store.items.first(where: { $0.id == hit.id }), SceneGraphics.canHave(item) else { return nil }
+        return item.id
+    }
+
     /// Cele przyciągania obszarów: narożniki sal bazowych, ściany z rzutu, krawędzie i środki innych obszarów.
     private func snapTargets(except: String?) -> SceneRoomShapes.SnapTargets {
         let planWalls = store.payload?.plan != nil ? (store.lines?.linie.sciany ?? []) : []
@@ -1264,7 +1374,15 @@ final class VisualizationSCNView: SCNView {
             let editable = room.editable
             var pts = editable.outline
             guard index < pts.count else { return }
-            pts[index] = CGPoint(x: ((at.x / step).rounded() * step * 1000).rounded() / 1000, y: ((at.y / step).rounded() * step * 1000).rounded() / 1000)
+            let free = CGPoint(x: ((at.x / step).rounded() * step * 1000).rounded() / 1000, y: ((at.y / step).rounded() * step * 1000).rounded() / 1000)
+            // Kąty ścian do sąsiednich narożników co 15° (⇧ — co 45°), ⌥ — bez przyciągania (co 1 mm).
+            let shift = event.modifierFlags.contains(.shift)
+            let n = pts.count
+            let snapped = event.modifierFlags.contains(.option) ? (point: free, angles: [Double]())
+                : SceneRoomShapes.snapCornerAngles(CGPoint(x: at.x, y: at.y), prev: pts[(index - 1 + n) % n], next: pts[(index + 1) % n],
+                                                   step: shift ? SceneRoomShapes.cornerAngleStepShift : SceneRoomShapes.cornerAngleStep, force: shift)
+            pts[index] = snapped.angles.isEmpty ? free : snapped.point
+            controller.angleHint = snapped.angles.isEmpty ? nil : "Ściany: " + snapped.angles.map { "\(Int($0.rounded()))°" }.joined(separator: " i ")
             store.setRoomShape(room.with(outline: pts, arcs: editable.arcs), commit: false)
             drag = .vertex(index: index, moved: true)
         case .shape(let index, let offset, _, let targets):
@@ -1296,8 +1414,11 @@ final class VisualizationSCNView: SCNView {
             let dx = Double(corner.x) - shape.x, dy = Double(corner.y) - shape.y
             let lx = dx * cos(t) + dy * sin(t)
             let ly = -dx * sin(t) + dy * cos(t)
-            shapes[index].length = size(2 * abs(lx))
-            shapes[index].width = size(2 * abs(ly))
+            // ⇧ — kwadrat albo koło (równe boki, większy z dwóch).
+            let square = event.modifierFlags.contains(.shift)
+            let side = max(abs(lx), abs(ly))
+            shapes[index].length = size(2 * (square ? side : abs(lx)))
+            shapes[index].width = size(2 * (square ? side : abs(ly)))
             store.setShapes(shapes, commit: false)
             drag = .shapeSize(index: index, moved: true, targets: targets)
         case .draw(let start, let kind, let op, let id, _, let targets):
@@ -1392,6 +1513,9 @@ final class VisualizationSCNView: SCNView {
             let c = SceneLayout.coords(axis, at.x, at.y)
             let side = c.across >= 0 ? "w lewo" : "w prawo"
             text = "X \(m(at.x)) · Y \(m(at.y)) m · od osi \(m(abs(c.across))) m \(side), od sceny \(m(c.along)) m"
+            if let ref = store.referenceSetting {
+                text += " · od linii odniesienia \(m(SceneReferenceLine.coords(ref, at.x, at.y).across)) m"
+            }
         }
         if controller.readout.text != text { controller.readout.text = text }
     }
@@ -1417,6 +1541,7 @@ final class VisualizationSCNView: SCNView {
                 store.toggleUnit(r.id)
             }
         case .vertex(_, let moved):
+            controller.angleHint = nil
             if moved, let room = store.room { store.setRoomShape(room, commit: true) }
         case .shape(_, _, let moved, _), .shapeSize(_, let moved, _), .draw(_, _, _, _, let moved, _):
             if moved { store.setShapes(store.shapes, commit: true) }
@@ -1561,6 +1686,13 @@ final class VisualizationSCNView: SCNView {
         menu.addItem(menuItem("Rozgrupuj", key: "g", shift: true, enabled: edit && units.contains { $0.group }) { store.ungroup() })
         if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }), !SceneGroups.path(item).isEmpty {
             menu.addItem(menuItem("Zaznacz całą grupę", enabled: true) { store.selectUnit(of: id) })
+        }
+        // Grafika na froncie (ekran LED, telewizor, ścianka) — też przeciągnięciem pliku z Findera na element.
+        if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }), SceneGraphics.canHave(item) {
+            let has = SceneGraphics.path(item) != nil
+            menu.addItem(.separator())
+            menu.addItem(menuItem(has ? "Zmień grafikę na ekranie…" : "Wgraj grafikę na ekran…", enabled: edit) { store.chooseGraphic(id) })
+            if has { menu.addItem(menuItem("Usuń grafikę", enabled: edit) { store.removeGraphic(id) }) }
         }
         menu.addItem(.separator())
         let align = NSMenu(title: "Wyrównaj")

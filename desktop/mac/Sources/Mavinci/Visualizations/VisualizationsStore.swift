@@ -131,6 +131,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Źródła prądu z lokalizacji (zapis w lokalizacji, poza sceną i cofaniem).
     @Published private(set) var power: VisualizationPower?
     @Published private(set) var clearanceSetting: Double?
+    /// Linia odniesienia (u398): ściana, od której liczą się odległości elementów.
+    @Published private(set) var referenceSetting: SceneReference?
+    /// Grafiki na ekranach (u398): ścieżka `params["image"]` → podpisany adres i wczytany obraz (podgląd w scenie i w panelu).
+    @Published private(set) var graphicURLs: [String: URL] = [:]
+    @Published private(set) var graphicImages: [String: CGImage] = [:]
     @Published private(set) var catalog: [String: SceneCatalogItem] = [:]
     @Published private(set) var fullCatalog: [SceneCatalogItem] = []
     @Published private(set) var lines: PlanLinesFile?
@@ -200,7 +205,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     var currentDoc: VisualizationSceneDoc {
         let names = SceneGroups.usedNames(items, groupNames)
         return VisualizationSceneDoc(items: items, room: payload?.plan == nil ? room : nil, axis: axisSetting, clearance: clearanceSetting,
-                                     groupNames: names.isEmpty ? nil : names, shapes: shapes.isEmpty ? nil : shapes)
+                                     reference: referenceSetting, groupNames: names.isEmpty ? nil : names, shapes: shapes.isEmpty ? nil : shapes)
     }
     /// Zmiany w scenie od ostatniego zapisu (cofnięcie do zapisanego stanu — bez zmian).
     var hasChanges: Bool {
@@ -242,7 +247,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         scope = .mine; locationFilter = ""; ownersEnabled = false; me = nil
         list = []; payload = nil; items = []; room = nil; shapes = []; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
-        decor = nil; composer = nil
+        decor = nil; composer = nil; graphicURLs = [:]; graphicImages = [:]
         clearHistory(); savedDoc = nil; leave = nil; conflictOpen = false
     }
 
@@ -323,6 +328,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         lines = nil
         axisSetting = nil
         clearanceSetting = nil
+        referenceSetting = nil
+        graphicURLs = [:]
+        graphicImages = [:]
         savedDoc = nil
         clearHistory()
         guard let id else { await load(); return }
@@ -355,12 +363,16 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 room = detail.visualization.scene.room ?? (detail.plan == nil ? SceneRoom.standard : nil)
                 axisSetting = detail.visualization.scene.axis
                 clearanceSetting = detail.visualization.scene.clearance
+                referenceSetting = detail.visualization.scene.reference
                 groupNames = detail.visualization.scene.groupNames ?? [:]
                 shapes = detail.visualization.scene.shapes ?? []
                 clearHistory()
                 let present = Set(items.map(\.id))
                 selection = selection.filter { present.contains($0) }
                 savedDoc = currentDoc
+            }
+            for (path, address) in detail.visualization.graphics ?? [:] {
+                if let url = URL(string: address) { graphicURLs[path] = url }
             }
             if let address = detail.plan?.lines, let url = URL(string: address) {
                 let (bytes, _) = try await URLSession.shared.data(from: url)
@@ -371,6 +383,75 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         } catch {
             workspace?.error = failureText(error, "Nie udało się wczytać wizualizacji.")
         }
+        await loadGraphicImages()
+    }
+
+    // MARK: Grafika na ekranach (u398)
+
+    /// Obrazy grafik ze sceny, których jeszcze nie ma (podpisane adresy z `get`) — podgląd na frontach w scenie.
+    private func loadGraphicImages() async {
+        let id = openedID
+        for (path, url) in graphicURLs where graphicImages[path] == nil {
+            guard let loaded = try? await URLSession.shared.data(from: url), openedID == id else { continue }
+            if let image = SceneGraphicFile.image(loaded.0) { graphicImages[path] = image }
+        }
+    }
+
+    /// Grafika z pliku na front elementu (ekran LED, telewizor, ścianka): przygotowanie (PNG do 1920 px), zapis na serwerze,
+    /// `params["image"]` — do zapisania razem ze sceną.
+    func placeGraphic(_ itemID: String, url: URL) async {
+        guard let workspace, canEdit, let id = openedID, let target = items.first(where: { $0.id == itemID }) else { return }
+        guard SceneGraphics.canHave(target) else {
+            workspace.snack = Snack(kind: .info, text: "Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.")
+            return
+        }
+        do {
+            let reply = try await workspace.withPending("Wgrywanie grafiki…") { () async throws -> [String: JSONValue] in
+                guard let png = await Task.detached(priority: .userInitiated, operation: { SceneGraphicFile.preparedPNG(url) }).value else {
+                    throw NativeFailure(status: 415, message: "„\(url.lastPathComponent)” nie jest obrazem.", fieldErrors: [:])
+                }
+                guard png.count <= SceneGraphics.maxBytes else {
+                    throw NativeFailure(status: 413, message: "Grafika jest za duża (najwyżej 12 MB po przygotowaniu).", fieldErrors: [:])
+                }
+                let reply = try await self.postGraphic(id, png: png)
+                if let path = reply["path"]?.text.nonEmpty, let image = SceneGraphicFile.image(png) { self.graphicImages[path] = image }
+                return reply
+            }
+            guard openedID == id, let path = reply["path"]?.text.nonEmpty else { return }
+            if let address = reply["url"]?.text.nonEmpty, let link = URL(string: address) { graphicURLs[path] = link }
+            update(itemID) { $0.params["image"] = .text(path) }
+            workspace.succeed("Grafika na „\(target.name)” — zapisz wizualizację")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się wgrać grafiki.")
+        }
+    }
+
+    func removeGraphic(_ itemID: String) {
+        guard canEdit else { return }
+        update(itemID) { $0.params["image"] = nil }
+    }
+
+    /// Plik PNG w treści żądania (`?op=graphic&id=…`, bez JSON) — jak w CRM.
+    private func postGraphic(_ id: String, png: Data) async throws -> [String: JSONValue] {
+        guard let api, var components = URLComponents(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/native/v1/visualizations") else {
+            throw AppError.configuration
+        }
+        components.queryItems = [URLQueryItem(name: "op", value: "graphic"), URLQueryItem(name: "id", value: id)]
+        guard let url = components.url else { throw AppError.configuration }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 300
+        request.setValue("image/png", forHTTPHeaderField: "Content-Type")
+        request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
+        request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.upload(for: request, from: png)
+        guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
+        if http.statusCode == 401 { throw AppError.unauthorized }
+        let object = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+        guard (200..<300).contains(http.statusCode) else {
+            throw NativeFailure(status: http.statusCode, message: object["error"]?.text.nonEmpty ?? "Nie udało się wgrać grafiki.", fieldErrors: [:])
+        }
+        return object
     }
 
     func loadCatalog() async {
@@ -697,6 +778,16 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         setShapes(next, commit: true)
     }
 
+    /// Kolejność obszarów (działają po kolei, jak warstwy): o `delta` miejsc wcześniej (−) albo później (+).
+    func moveRoomShape(_ id: String, by delta: Int) {
+        guard canEdit, let from = shapes.firstIndex(where: { $0.id == id }) else { return }
+        let to = from + delta
+        guard shapes.indices.contains(to) else { return }
+        var next = shapes
+        next.swapAt(from, to)
+        setShapes(next, commit: true)
+    }
+
     func removeRoomShape(_ id: String) {
         setShapes(shapes.filter { $0.id != id }, commit: true)
     }
@@ -785,6 +876,25 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     func setAxis(_ next: SceneAxis?) {
         guard canEdit else { return }
         axisSetting = next.map { SceneAxis(x: ($0.x * 1000).rounded() / 1000, y: ($0.y * 1000).rounded() / 1000, rotation: SceneGeometry.normalize($0.rotation)) }
+    }
+
+    /// Linia odniesienia (`nil` — bez linii).
+    func setReference(_ next: SceneReference?) {
+        guard canEdit else { return }
+        referenceSetting = next
+    }
+
+    /// Element w poprzek linii odniesienia tak, by jego najbliższa krawędź była `value` m od niej.
+    func setReferenceDistance(_ id: String, _ value: Double) {
+        guard canEdit, value.isFinite, let ref = referenceSetting, let item = items.first(where: { $0.id == id }) else { return }
+        let now = SceneReferenceLine.distance(item, entry(item), ref).nearest
+        let n = SceneReferenceLine.normal(ref)
+        let shift = value - now
+        guard abs(shift) > 0.0005 else { return }
+        update(id) { item in
+            item.x = ((item.x + n.x * shift) * 1000).rounded() / 1000
+            item.y = ((item.y + n.y * shift) * 1000).rounded() / 1000
+        }
     }
 
     func setClearance(_ value: Double) {
@@ -1181,6 +1291,13 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         switch pick {
         case .axis:
             setAxis(SceneAxis(x: Double(point.x), y: Double(point.y), rotation: rotation))
+        case .reference:
+            // Najbliższa ściana sali (do 1,5 m), sala po stronie dodatniej — środek sali.
+            guard let found = SceneReferenceLine.fromWalls(wallSegments, x: Double(point.x), y: Double(point.y), inside: venueCenter, reach: 1.5) else {
+                workspace?.snack = Snack(kind: .info, text: "Kliknij bliżej ściany (do 1,5 m) — linia odniesienia to ściana sali.")
+                return
+            }
+            setReference(found)
         case .place(let key):
             Task { await powerOp(["action": .string("place"), "key": .string(key), "at": spot(point, rotation)]) }
         case .add(let voltage, let rating):

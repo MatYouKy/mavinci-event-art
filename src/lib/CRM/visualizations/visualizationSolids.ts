@@ -6,7 +6,7 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, roomBounds, sceneKindInfo, seatingChairs, type SceneCatalogEntry, type SceneItem, type SceneRoom,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, roomBounds, sceneKindInfo, seatingChairs, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
@@ -354,6 +354,34 @@ const toLocal = (item: SceneItem, x: number, y: number) => {
   const dy = y - item.y;
   return { lx: dx * Math.cos(t) + dy * Math.sin(t), ly: -dx * Math.sin(t) + dy * Math.cos(t) };
 };
+
+/** Przód grafiki przed frontem elementu [m] — żeby nie migotała z jego ścianą. */
+const SCREEN_GAP_M = 0.003;
+
+/**
+ * Front elementu z grafiką (`params.image`, u398): ekran LED, inny sprzęt (np. telewizor), ścianka. Narożniki w układzie rzutu
+ * (x, y, wysokość) — lewy dół, prawy dół, prawy góra, lewy góra, patrząc na front; `width`/`height` — wymiary frontu.
+ * Front to przednia ściana pierwszej bryły elementu (kierunek elementu). `null` — element bez frontu na grafikę.
+ */
+export function itemScreen(item: SceneItem, entry: SceneCatalogEntry | null): {
+  corners: [[number, number, number], [number, number, number], [number, number, number], [number, number, number]];
+  width: number; height: number;
+} | null {
+  if (!canHaveGraphic(item)) return null;
+  const solid = sceneItemSolids(item, entry)[0];
+  if (!solid || solid.shape !== 'box' || solid.mesh) return null;
+  const [depth, width, height] = solid.size;
+  const t = (solid.yaw * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const fx = solid.center[0] + c * (depth / 2 + SCREEN_GAP_M);
+  const fy = solid.center[1] + s * (depth / 2 + SCREEN_GAP_M);
+  const z0 = solid.center[2] - height / 2;
+  const z1 = solid.center[2] + height / 2;
+  // Patrząc na front, prawa strona widza to lewa strona elementu (+ly).
+  const at = (side: number, z: number): [number, number, number] => [fx - s * side * (width / 2), fy + c * side * (width / 2), z];
+  return { corners: [at(-1, z0), at(1, z0), at(1, z1), at(-1, z1)], width, height };
+}
 
 /**
  * Wysokość powierzchni pod punktem (stoły, bufety, scena, dekoracje — np. stolik koktajlowy); 0 — podłoga. Dla dekoracji

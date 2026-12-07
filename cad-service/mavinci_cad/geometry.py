@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -268,8 +269,104 @@ def expand_scene(scene: Scene) -> tuple[list[Part], Geometry]:
     geo = Geometry()
     parts: list[Part] = []
     for item in scene.items:
-        parts.extend(_expand_item(scene, item, geo))
+        item_parts = _expand_item(scene, item, geo)
+        parts.extend(item_parts)
+        picture = _picture_part(scene, item, geo, item_parts)
+        if picture is not None:
+            parts.append(picture)
     return parts, geo
+
+
+# --- grafika na froncie ---------------------------------------------------------------------
+
+PICTURE_KINDS = ("led_wall", "prop")
+PICTURE_CELLS = 120  # kratki na dłuższym boku frontu
+PICTURE_COLORS = 48  # kolory po redukcji (USDZ i 3DS — materiał na kolor)
+PICTURE_GAP = 0.003  # m przed frontem (bez migotania z jego ścianą)
+PICTURE_MAX_PIXELS = 4096 * 4096
+
+
+def picture_mesh(path: str | Path, x: float, y0: float, y1: float, z0: float, z1: float) -> trimesh.Trimesh:
+    """Grafika z CRM (ekran LED, telewizor, ścianka — ``params.image``) jako mozaika kolorowych kratek na płaszczyźnie
+    x = const (przodem w +X, jak front elementu), y0…y1 (od lewej widza), z0…z1. Obraz przycięty do proporcji frontu
+    (bez rozciągania), zmniejszony do ``PICTURE_CELLS`` kratek i ``PICTURE_COLORS`` kolorów — kolory ścian jak w modelach
+    z kart sprzętu, więc ta sama grafika jest w GLB, USDZ, widokach i MVR."""
+    from PIL import Image, ImageOps
+
+    width, height = y1 - y0, z1 - z0
+    if not (width > 0 and height > 0):
+        raise ValueError("Front bez wymiarów — grafika pominięta.")
+    with Image.open(path) as raw:
+        if raw.width * raw.height > PICTURE_MAX_PIXELS:
+            raise ValueError("Grafika ma za dużo pikseli (najwyżej 4096 × 4096).")
+        image = ImageOps.exif_transpose(raw).convert("RGB")
+    ratio = width / height
+    iw, ih = image.size
+    if iw / ih > ratio:
+        cut = max(1, int(round(ih * ratio)))
+        image = image.crop(((iw - cut) // 2, 0, (iw - cut) // 2 + cut, ih))
+    else:
+        cut = max(1, int(round(iw / ratio)))
+        image = image.crop((0, (ih - cut) // 2, iw, (ih - cut) // 2 + cut))
+    if width >= height:
+        nx, ny = PICTURE_CELLS, max(1, int(round(PICTURE_CELLS * height / width)))
+    else:
+        nx, ny = max(1, int(round(PICTURE_CELLS * width / height))), PICTURE_CELLS
+    small = image.resize((nx, ny), Image.Resampling.BOX)
+    small = small.quantize(colors=PICTURE_COLORS, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+    pixels = np.asarray(small, dtype=np.uint8).reshape(ny, nx, 3)
+    ys = np.linspace(y0, y1, nx + 1)
+    zs = np.linspace(z1, z0, ny + 1)  # wiersz 0 obrazu — góra frontu
+    gz, gy = np.meshgrid(zs, ys, indexing="ij")
+    vertices = np.column_stack([np.full(gy.size, float(x)), gy.ravel(), gz.ravel()])
+    r, c = np.meshgrid(np.arange(ny), np.arange(nx), indexing="ij")
+    top_left = (r * (nx + 1) + c).ravel()
+    top_right = top_left + 1
+    bottom_left = top_left + nx + 1
+    bottom_right = bottom_left + 1
+    # Przodem w +X: lewy dół → prawy dół → prawy góra i lewy dół → prawy góra → lewy góra (patrząc na front).
+    faces = np.empty((nx * ny * 2, 3), dtype=np.int64)
+    faces[0::2] = np.column_stack([bottom_left, bottom_right, top_right])
+    faces[1::2] = np.column_stack([bottom_left, top_right, top_left])
+    colors = np.repeat(np.column_stack([pixels.reshape(-1, 3), np.full(nx * ny, 255, dtype=np.uint8)]), 2, axis=0)
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    mesh.visual = trimesh.visual.ColorVisuals(mesh, face_colors=colors)
+    return mesh
+
+
+def _picture_front(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -> tuple[float, float, float, float, float] | None:
+    """Front elementu na grafikę w układzie elementu: x frontu, y0, y1 (od lewej widza), z0, z1."""
+    if item.kind == "led_wall":
+        entry = scene.entry(item)
+        cab = entry.size_m if entry else {"w": 0.5, "h": 0.5, "d": 0.08}
+        width = int(item.params["cols"]) * cab["w"]
+        return 0.0, -width / 2, width / 2, 0.0, int(item.params["rows"]) * cab["h"]
+    if item.kind == "prop" and parts:
+        # Bryła zastępcza albo model z karty sprzętu (np. telewizor): przednia ściana prostopadłościanu obejmującego.
+        (_, y0, z0), (x1, y1, z1) = geo.mesh(parts[0].geom_key).bounds
+        return float(x1), float(y0), float(y1), float(z0), float(z1)
+    return None
+
+
+def _picture_part(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -> Part | None:
+    """Grafika z ``params.image`` (ścieżka pliku PNG z paczki — `package.py`) na froncie elementu; ``None`` — bez grafiki."""
+    path = item.params.get("image") if item.kind in PICTURE_KINDS else None
+    if not isinstance(path, str) or not path or not Path(path).is_file():
+        return None
+    front = _picture_front(scene, item, geo, parts)
+    if front is None:
+        return None
+    x, y0, y1, z0, z1 = front
+    x += PICTURE_GAP
+    try:
+        key = geo.register(_key("picture", path, x, y0, y1, z0, z1), lambda: picture_mesh(path, x, y0, y1, z0, z1))
+    except (ValueError, OSError) as exc:  # uszkodzony albo nieobsługiwany plik — element bez grafiki, reszta sceny dalej
+        note = f"{item.name}: grafika pominięta ({exc})."
+        if note not in scene.notes:
+            scene.notes.append(note)
+        return None
+    return Part(name=f"Grafika — {item.name}"[:120], matrix=item.matrix(), geom_key=key, mvr_class="SceneObject",
+                color=COLORS["led"], item=item, layer=item.layer, catalog=None, outline="none")
 
 
 def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:

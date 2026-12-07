@@ -1,9 +1,11 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import { requestOrigin } from '@/lib/native/desktopRelease';
+import { GRAPHIC_MAX_BYTES } from '@/lib/CRM/visualizations/visualizationScene';
 import {
   VisualizationError, assignVisualization, buildVisualization, createVisualization, deleteDecorComposition, deleteDecorShape, deleteVisualization,
   deleteVisualizationBlock, duplicateVisualization, getVisualization, listVisualizations, renameVisualizationBlock, saveDecorComposition,
   saveDecorShape, saveVisualizationBlock, sendVisualizationToEvent, shareVisualization, updateVisualization, updateVisualizationPower,
+  uploadVisualizationGraphic,
   visualizationBlocks, visualizationCatalog, visualizationDecor, visualizationEquipmentSearch, visualizationLinks, visualizationLocations,
   visualizationOwners,
 } from '@/lib/native/visualizations';
@@ -25,7 +27,9 @@ export const dynamic = 'force-dynamic';
  * `composition_delete` (`id`), `decor_shape_save` (`equipmentId`, `template`, `sizeCm`, `diameterCm`, `color`, `note`;
  * administrator albo „Magazyn — zarządzanie”), `decor_shape_delete` (`equipmentId`). Przypisanie i wizualizacje publiczne
  * (migracja 20261212240000): `update` z `isPublic`, GET `op=owners` (pracownicy do przypisania), POST `assign` (`id`,
- * `ownerId`), `duplicate` z `name` i `offerId` („Zacznij od tej” — kopia przypisana do siebie).
+ * `ownerId`), `duplicate` z `name` i `offerId` („Zacznij od tej” — kopia przypisana do siebie). Grafiki na ekranach (u398):
+ * POST `?op=graphic&id=…` z plikiem PNG w treści (`Content-Type: image/png`, do 12 MB) → `path` do `params.image` i `url`;
+ * `get` zwraca `visualization.graphics` (ścieżka → podpisany adres).
  * Tokenem pracownika — RLS jak w CRM (migracja 20261212190000, `src/lib/native/visualizations.ts`).
  */
 
@@ -65,6 +69,18 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const ctx = await nativeContext(request);
   if (!ctx) return nativeUnauthorized();
+  const query = new URL(request.url).searchParams;
+  if (query.get('op') === 'graphic') {
+    // Grafika na ekran: sam plik PNG w treści (bez JSON).
+    try {
+      const declared = Number(request.headers.get('content-length') || 0);
+      if (declared > GRAPHIC_MAX_BYTES) return nativeJson({ error: 'Grafika jest za duża (najwyżej 12 MB po przygotowaniu).' }, 413);
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      return nativeJson(await uploadVisualizationGraphic(ctx, query.get('id') || '', bytes));
+    } catch (error) {
+      return failure(error, 'Nie udało się zapisać grafiki.');
+    }
+  }
   let body: Record<string, any>;
   try {
     // Scena do 1500 elementów.

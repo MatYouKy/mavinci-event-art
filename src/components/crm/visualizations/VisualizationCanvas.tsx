@@ -6,25 +6,27 @@ import {
 } from 'react';
 import { CircleDashed, Crosshair, Eye, EyeOff, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
-  LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, normalizeDegrees, roomBounds, roomEdgeMidpoint, roomOutline,
-  sceneCeiling, type SceneAxis, type SceneCatalogItem, type SceneItem, type ScenePoint, type SceneRoom,
+  LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance,
+  normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
+  type SceneAxis, type SceneCatalogItem, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
   RING_KINDS, axisCoords, axisSegment, clearanceCheck, snapToAxis, snapToSpeakerLine, speakerCoverage, standingAreas,
 } from '@/lib/CRM/visualizations/visualizationLayout';
 import {
-  TABLE_HEIGHT_M, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
+  TABLE_HEIGHT_M, itemScreen, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
 import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualizationGroups';
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
 import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
 import {
-  ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing, roomSnapTargets, snapRoomPoint, snapRoomShapeMove,
+  CORNER_ANGLE_STEP, CORNER_ANGLE_STEP_SHIFT, CORNER_ANGLE_TOLERANCE, ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing,
+  roomSnapTargets, snapCornerAngles, snapRoomPoint, snapRoomShapeMove,
   type RoomShapeKind, type RoomShapeOp, type Ring, type SceneRoomShape, type SnapTargets,
 } from '@/lib/CRM/visualizations/visualizationRoomShapes';
 import {
   SceneRenderer, fromGl, invert, lookAt, multiply, ortho, perspective, pickItem, project, raySolid, segmentData, toGl, venueMeshes,
-  type Mat4, type Vec3,
+  type Mat4, type ScenePicture, type Vec3,
 } from './sceneGl';
 import { PALETTE_MIME, type PaletteChoice } from './VisualizationPalette';
 import type { VisualizationPowerPoint } from '@/lib/CRM/visualizations/visualizationPower';
@@ -41,7 +43,8 @@ import VisualizationHint from './VisualizationHint';
  * przycisk albo Shift — przesuwa; w rzutach przeciągnięcie przesuwa; kółko / gest — przybliża. Ostatni widok zostaje
  * w przeglądarce. Element z palety można upuścić na scenę. Dekoracje i inny sprzęt stają na stołach, bufetach i scenie,
  * okna i drzwi przyciągają się do ścian. Kształt sali (bez rzutu obiektu): narożniki do przeciągania, punkt na środku
- * ściany dodaje narożnik, Alt + kliknięcie narożnika go usuwa.
+ * ściany dodaje narożnik, Alt + kliknięcie narożnika go usuwa. Grafika (plik z dysku) upuszczona na ekran LED, telewizor
+ * albo ściankę ląduje na ich froncie; linia odniesienia (ściana) — z wymiarem do zaznaczonego elementu (od u398).
  */
 
 export interface CanvasView { center: () => ScenePoint; fit: () => void }
@@ -97,6 +100,11 @@ interface Props {
   powerLinks: number[];
   /** Powód blokady edycji (np. wizualizacja zmieniona gdzie indziej) — w podpowiedzi. */
   lockedReason: string | null;
+  /** Grafiki na ekranach: ścieżka `params.image` → adres podglądu; plik upuszczony na element (ekran, telewizor, ścianka). */
+  graphics: Record<string, string>;
+  onGraphicDrop: ((itemId: string, file: File) => void) | null;
+  /** Linia odniesienia (np. ściana przy ekranie): na widoku z wymiarem do zaznaczonego elementu, odległość kursora. */
+  reference: SceneReference | null;
 }
 
 /** Warstwy pomocnicze widoku (zapamiętane w przeglądarce). */
@@ -204,10 +212,28 @@ function cameraMatrices(mode: SceneViewMode, cam: Camera, audience: number, widt
   return { view, viewProj: multiply(proj, view) };
 }
 
+/** Linia odniesienia przedłużona do zakresu sali (z zapasem) — odcinek x1, y1, x2, y2. */
+function referenceSegment(ref: SceneReference, bounds: [number, number, number, number]): [number, number, number, number] | null {
+  const dx = ref.x2 - ref.x1;
+  const dy = ref.y2 - ref.y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return null;
+  const reach = Math.hypot(bounds[2] - bounds[0], bounds[3] - bounds[1]) + 2;
+  const cx = (bounds[0] + bounds[2]) / 2;
+  const cy = (bounds[1] + bounds[3]) / 2;
+  // Rzut środka zakresu na linię — odcinek symetryczny wokół niego.
+  const t = ((cx - ref.x1) * dx + (cy - ref.y1) * dy) / (len * len);
+  const mx = ref.x1 + dx * t;
+  const my = ref.y1 + dy * t;
+  const ux = (dx / len) * reach;
+  const uy = (dy / len) * reach;
+  return [mx - ux, my - uy, mx + ux, my + uy];
+}
+
 export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
-  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks,
+  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
   const selectedSet = useMemo(() => new Set(selection), [selection]);
@@ -222,6 +248,8 @@ export default function VisualizationCanvas({
   const [layers, setLayers] = useState<Layers>(readLayers);
   // Modele Meyer Sound z plików CAD: wczytane po pierwszym głośniku Meyer w scenie, potem scena rysowana od nowa.
   const [meyerCad, setMeyerCad] = useState(meyerCadVersion);
+  /** Przyciągnięte kąty ścian przy przesuwaniu narożnika sali (podpowiedź na widoku). */
+  const [angleHint, setAngleHint] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState(0);
   const readout = useRef<HTMLDivElement>(null);
   const toggleLayer = (key: keyof Layers) => setLayers((current) => {
@@ -255,8 +283,8 @@ export default function VisualizationCanvas({
   }), [lines, plan, parts, room, shapes, ceiling]);
 
   const placedPower = useMemo(() => (layers.power ? power.filter((p) => p.at) : []), [power, layers.power]);
-  const state = useRef({ mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower });
-  state.current = { mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower };
+  const state = useRef({ mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference });
+  state.current = { mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference };
 
   // MARK: Rysowanie
 
@@ -324,6 +352,21 @@ export default function VisualizationCanvas({
         ctx.fillStyle = '#1f2330';
         ctx.fillText(selected.name, at.x + 8, at.y - 10);
       }
+      // Odległość od linii odniesienia — przy środku wymiaru (linia wymiaru w warstwach pomocniczych).
+      if (s.reference) {
+        const d = itemReferenceDistance(selected, s.entryOf(selected), s.reference);
+        const mid = toScreen(d.point[0] - referenceNormal(s.reference)[0] * d.nearest / 2, d.point[1] - referenceNormal(s.reference)[1] * d.nearest / 2, 0.05);
+        if (mid) {
+          const text = `${metres(Math.abs(d.nearest))} m`;
+          ctx.font = '600 12px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+          ctx.strokeText(text, mid.x, mid.y - 9);
+          ctx.fillStyle = '#0b7285';
+          ctx.fillText(text, mid.x, mid.y - 9);
+        }
+      }
     }
   }, []);
 
@@ -371,6 +414,24 @@ export default function VisualizationCanvas({
     renderer.current?.setVenue(venue);
     requestDraw();
   }, [venue, requestDraw]);
+
+  // Grafiki na frontach ekranów, telewizorów i ścianek (tekstury wczytywane w tle — po wczytaniu widok od nowa).
+  useEffect(() => {
+    if (renderer.current) renderer.current.onTexture = requestDraw;
+  }, [requestDraw]);
+  useEffect(() => {
+    const pictures: ScenePicture[] = [];
+    for (const item of items) {
+      const path = itemGraphic(item);
+      const url = path ? graphics[path] : null;
+      const screen = url ? itemScreen(item, entryOf(item)) : null;
+      if (!url || !screen) continue;
+      const [a, b, c, d] = screen.corners.map(([x, y, z]) => toGl(x, y, z));
+      pictures.push({ url, corners: [a, b, c, d], width: screen.width, height: screen.height });
+    }
+    renderer.current?.setPictures(pictures);
+    requestDraw();
+  }, [items, graphics, entryOf, requestDraw]);
 
   const handles = useMemo(() => (editingRoom ? shapeHandles(plan ? null : room, shapes) : null), [editingRoom, plan, room, shapes]);
 
@@ -477,10 +538,31 @@ export default function VisualizationCanvas({
       for (let k = 0; k + 3 < powerLinks.length; k += 4) flat.push(powerLinks[k], powerLinks[k + 1], 0.03, powerLinks[k + 2], powerLinks[k + 3], 0.03);
       groups.push({ color: '#f59f00', alpha: 0.8, data: segmentData(flat) });
     }
+    // Linia odniesienia (przedłużona na całą salę) i wymiar od niej do najbliższego punktu zaznaczonego elementu.
+    if (reference) {
+      const seg = referenceSegment(reference, bounds);
+      if (seg) groups.push({ color: '#0b7285', alpha: 0.95, data: segmentData([seg[0], seg[1], 0.025, seg[2], seg[3], 0.025]) });
+      const selected = selectedId ? items.find((i) => i.id === selectedId) : null;
+      if (selected) {
+        const d = itemReferenceDistance(selected, entryOf(selected), reference);
+        const [nx, ny] = referenceNormal(reference);
+        const [px, py] = d.point;
+        const fx = px - nx * d.nearest;
+        const fy = py - ny * d.nearest;
+        // Strzałka wymiaru: od linii do elementu, z kreskami na końcach.
+        const ux = -ny * 0.15;
+        const uy = nx * 0.15;
+        groups.push({ color: '#0b7285', alpha: 1, data: segmentData([
+          fx, fy, 0.05, px, py, 0.05,
+          fx - ux, fy - uy, 0.05, fx + ux, fy + uy, 0.05,
+          px - ux, py - uy, 0.05, px + ux, py + uy, 0.05,
+        ]) });
+      }
+    }
     setConflicts(found);
     renderer.current?.setOverlay(groups);
     requestDraw();
-  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId, inRoom, shapes]);
+  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId, inRoom, shapes, reference]);
 
   // MARK: Widok
 
@@ -746,7 +828,8 @@ export default function VisualizationCanvas({
     const p = onPlane(clientX, clientY, [0, 0, 0], [0, 0, 1]);
     if (!p) { el.textContent = ''; return; }
     const c = axisCoords(s.axis, p[0], p[1]);
-    el.textContent = `X ${metres(p[0])} · Y ${metres(p[1])} m · od osi ${metres(Math.abs(c.across))} m ${c.across >= 0 ? 'w lewo' : 'w prawo'}, od sceny ${metres(c.along)} m`;
+    const fromLine = s.reference ? ` · od linii odniesienia ${metres(referenceCoords(s.reference, p[0], p[1]).across)} m` : '';
+    el.textContent = `X ${metres(p[0])} · Y ${metres(p[1])} m · od osi ${metres(Math.abs(c.across))} m ${c.across >= 0 ? 'w lewo' : 'w prawo'}, od sceny ${metres(c.along)} m${fromLine}`;
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -790,7 +873,15 @@ export default function VisualizationCanvas({
       if (!current || !p) return;
       const step = event.altKey ? 0.001 : 0.05;
       const { outline, arcs } = roomOutline(current);
-      outline[d.index] = [snap(p[0], step), snap(p[1], step)];
+      const n = outline.length;
+      // Kąty ścian do sąsiednich narożników co 15° (Shift — co 45°), Alt — bez przyciągania (co 1 mm).
+      const free: [number, number] = [snap(p[0], step), snap(p[1], step)];
+      const snapped = event.altKey ? { point: free, angles: [] as number[] } : snapCornerAngles(
+        [p[0], p[1]], outline[(d.index - 1 + n) % n], outline[(d.index + 1) % n],
+        event.shiftKey ? CORNER_ANGLE_STEP_SHIFT : CORNER_ANGLE_STEP, CORNER_ANGLE_TOLERANCE, event.shiftKey,
+      );
+      outline[d.index] = snapped.angles.length ? snapped.point : free;
+      setAngleHint(snapped.angles.length ? `Ściany: ${snapped.angles.map((a) => `${Math.round(a)}°`).join(' i ')}` : null);
       d.moved = true;
       onRoomChange({ ...current, outline, arcs }, false);
       return;
@@ -816,7 +907,10 @@ export default function VisualizationCanvas({
         const lx = dx * Math.cos(t) + dy * Math.sin(t);
         const ly = -dx * Math.sin(t) + dy * Math.cos(t);
         const step = free ? 0.001 : 0.01;
-        next = { ...shape, length: Math.max(0.1, snap(2 * Math.abs(lx), step)), width: Math.max(0.1, snap(2 * Math.abs(ly), step)) };
+        // Shift — kwadrat albo koło (równe boki, większy z dwóch).
+        const side = Math.max(Math.abs(lx), Math.abs(ly));
+        const [hx, hy] = event.shiftKey ? [side, side] : [Math.abs(lx), Math.abs(ly)];
+        next = { ...shape, length: Math.max(0.1, snap(2 * hx, step)), width: Math.max(0.1, snap(2 * hy, step)) };
       }
       d.moved = true;
       onShapesChange(list.map((s, i) => (i === d.index ? next : s)), false);
@@ -937,6 +1031,7 @@ export default function VisualizationCanvas({
       return;
     }
     if (d.mode === 'vertex') {
+      setAngleHint(null);
       if (d.moved && liveRoom.current) onRoomChange(liveRoom.current, true);
       return;
     }
@@ -947,14 +1042,39 @@ export default function VisualizationCanvas({
     if (d.moved) onChange(live.current, true);
   };
 
+  /** Element pod kursorem, na który można upuścić grafikę (ekran LED, telewizor, ścianka). */
+  const graphicTarget = (clientX: number, clientY: number) => {
+    const r = ray(clientX, clientY);
+    const hit = r ? pickItem(r.origin, r.dir, live.current.filter((i) => !ROOM_KINDS.includes(i.kind)), entryOf, ceiling) : null;
+    const item = hit ? live.current.find((i) => i.id === hit.id) : null;
+    return item && canHaveGraphic(item) ? item : null;
+  };
+
   const onDragOver = (event: ReactDragEvent<HTMLCanvasElement>) => {
-    if (readOnly || !event.dataTransfer.types.includes(PALETTE_MIME)) return;
+    if (readOnly) return;
+    if (onGraphicDrop && event.dataTransfer.types.includes('Files')) {
+      // Plik z dysku: tylko nad ekranem, telewizorem albo ścianką (gdzie indziej — bez upuszczenia i bez otwierania pliku w karcie).
+      event.preventDefault();
+      event.dataTransfer.dropEffect = graphicTarget(event.clientX, event.clientY) ? 'copy' : 'none';
+      return;
+    }
+    if (!event.dataTransfer.types.includes(PALETTE_MIME)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
   };
 
   const onDropItem = (event: ReactDragEvent<HTMLCanvasElement>) => {
     if (readOnly) return;
+    const file = event.dataTransfer.files?.[0];
+    if (onGraphicDrop && file) {
+      event.preventDefault();
+      const target = graphicTarget(event.clientX, event.clientY);
+      if (target) {
+        onSelect([target.id]);
+        onGraphicDrop(target.id, file);
+      }
+      return;
+    }
     const raw = event.dataTransfer.getData(PALETTE_MIME);
     if (!raw) return;
     event.preventDefault();
@@ -998,12 +1118,12 @@ export default function VisualizationCanvas({
     return () => el.removeEventListener('wheel', onWheel);
   }, [requestDraw]);
 
-  const hint = lockedReason ? lockedReason : picking && pickHint
+  const hint = lockedReason ? lockedReason : angleHint ? `${angleHint} · Shift — co 45°, Alt — bez przyciągania kątów.` : picking && pickHint
     ? pickHint
     : editingRoom && drawTool
     ? 'Rysowanie obszaru: przeciągnij po podłodze (Shift — kwadrat / koło, Alt — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania.'
     : editingRoom
-    ? `Sala: środek obszaru — przesuń (Alt — bez przyciągania, Alt + klik — usuń), biały narożnik — rozmiar${plan ? '' : ' · złoty narożnik sali — przeciągnij, środek ściany — nowy narożnik'} · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie.`
+    ? `Sala: środek obszaru — przesuń (Alt — bez przyciągania, Alt + klik — usuń), biały narożnik — rozmiar${plan ? '' : ' · złoty narożnik sali — przeciągnij (ściany co 15°, Shift — co 45°), środek ściany — nowy narożnik'} · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie.`
     : mode === 'perspective'
     ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, Shift / prawy — przesuń.'
     : mode === 'top'

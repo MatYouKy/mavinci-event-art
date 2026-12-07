@@ -34,6 +34,35 @@ export const visualizationPost = (op: string, body: Record<string, unknown>) =>
 
 export const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
+/**
+ * Grafika na ekran (LED, telewizor, ścianka): obraz z dysku → PNG z najdłuższym bokiem do `GRAPHIC_MAX_PX` (przezroczystość
+ * na czarnym tle — tak wygląda wyłączony ekran) → serwer. Zwraca ścieżkę do `params.image` i podpisany adres podglądu.
+ */
+export async function uploadVisualizationGraphic(id: string, file: Blob, maxPx: number): Promise<{ path: string; url: string | null }> {
+  if (!/^image\//.test(file.type)) throw new VisualizationCallError('To nie jest obraz (JPG, PNG, WebP, GIF).', 400, {});
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new VisualizationCallError('Nie udało się odczytać obrazu.', 400, {});
+  }
+  const scale = Math.min(1, maxPx / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext('2d');
+  if (!context) throw new VisualizationCallError('Przeglądarka nie przygotowała obrazu.', 400, {});
+  context.fillStyle = '#000000';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!png) throw new VisualizationCallError('Przeglądarka nie przygotowała obrazu.', 400, {});
+  return call(`${ENDPOINT}?${new URLSearchParams({ op: 'graphic', id }).toString()}`, {
+    method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png,
+  });
+}
+
 export interface VisualizationListItem {
   id: string;
   name: string;
@@ -120,6 +149,8 @@ export interface VisualizationDetail {
   owners?: boolean;
   /** Przekazanie innemu pracownikowi: przypisany pracownik albo zarządzanie. */
   canAssign?: boolean;
+  /** Grafiki na ekranach: ścieżka (`params.image`) → podpisany adres na godzinę (u398). */
+  graphics?: Record<string, string>;
 }
 
 export interface VisualizationPayload {

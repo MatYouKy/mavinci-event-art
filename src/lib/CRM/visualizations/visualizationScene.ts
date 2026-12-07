@@ -82,6 +82,17 @@ export interface SceneAxis {
   rotation: number;
 }
 
+/**
+ * Linia odniesienia (u398): prosta przez dwa punkty rzutu (zwykle ściana wskazana na widoku, np. ściana przy ekranie) — od niej
+ * liczą się odległości elementów (najbliższa krawędź i środek). Strona dodatnia — po lewej od kierunku 1 → 2 (strona sali).
+ */
+export interface SceneReference {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 export interface VisualizationScene {
   format: typeof VISUALIZATION_SCENE_FORMAT;
   version: number;
@@ -90,6 +101,8 @@ export interface VisualizationScene {
   room?: SceneRoom | null;
   /** Oś symetrii ustawiona ręcznie; brak — oś sceny (środek przedniej krawędzi, kierunek widowni). */
   axis?: SceneAxis | null;
+  /** Linia odniesienia odległości (`SceneReference`); brak — odległości od osi i od sceny. */
+  reference?: SceneReference | null;
   /** Przejście między stołami [m] (pierścienie przejść w edytorze); brak — `CLEARANCE_DEFAULT_M`. */
   clearance?: number | null;
   /** Nazwy grup (`SceneItem.groups`); grupa bez nazwy — „Grupa”. */
@@ -735,10 +748,110 @@ export function newCompositionItem(
   };
 }
 
+// MARK: Grafika na ekranach (u398)
+
+/** Elementy z grafiką na froncie: ekran LED, inny sprzęt (telewizor, monitor) i dekoracje-prostopadłościany (ścianka, roll-up). */
+export const GRAPHIC_KINDS: SceneKind[] = ['led_wall', 'prop', 'decor'];
+/** Grafika w magazynie wizualizacji: `<id wizualizacji>/grafika/<skrót treści>.png` — w scenie ścieżka bez id. */
+export const GRAPHIC_PATH = /^grafika\/[0-9a-f]{16}\.png$/;
+export const GRAPHIC_FOLDER = 'grafika';
+/** Największy bok grafiki po przygotowaniu (px) i największy plik PNG przyjmowany przez serwer. */
+export const GRAPHIC_MAX_PX = 1920;
+export const GRAPHIC_MAX_BYTES = 12 * 1024 * 1024;
+
+export const canHaveGraphic = (item: Pick<SceneItem, 'kind' | 'params'>) =>
+  GRAPHIC_KINDS.includes(item.kind) && !(item.kind === 'decor' && item.params.shape === 'cylinder');
+
+/** Grafika elementu (ścieżka w magazynie wizualizacji) albo `null`. */
+export function itemGraphic(item: Pick<SceneItem, 'kind' | 'params'>): string | null {
+  const value = item.params.image;
+  return canHaveGraphic(item) && typeof value === 'string' && GRAPHIC_PATH.test(value) ? value : null;
+}
+
+/** Wszystkie grafiki sceny (do podpisanych adresów i paczki wizualizatora). */
+export const sceneGraphics = (scene: Pick<VisualizationScene, 'items'>) =>
+  Array.from(new Set(scene.items.map(itemGraphic).filter((v): v is string => !!v)));
+
 export interface ScenePoint { x: number; y: number }
 export type SceneShape =
   | { type: 'polygon'; points: ScenePoint[] }
   | { type: 'circle'; center: ScenePoint; radius: number; inner: number };
+
+// MARK: Linia odniesienia (u398)
+
+/** Punkt względem linii odniesienia [m]: `across` — odległość od prostej (dodatnia po stronie sali), `along` — wzdłuż od punktu 1. */
+export function referenceCoords(ref: SceneReference, x: number, y: number): { across: number; along: number } {
+  const dx = ref.x2 - ref.x1;
+  const dy = ref.y2 - ref.y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  return { across: (x - ref.x1) * -uy + (y - ref.y1) * ux, along: (x - ref.x1) * ux + (y - ref.y1) * uy };
+}
+
+/** Normalna linii (jednostkowa, w stronę dodatnią — sali). */
+export function referenceNormal(ref: SceneReference): [number, number] {
+  const len = Math.hypot(ref.x2 - ref.x1, ref.y2 - ref.y1) || 1;
+  return [-(ref.y2 - ref.y1) / len, (ref.x2 - ref.x1) / len];
+}
+
+/**
+ * Odległość elementu od linii odniesienia: `nearest` — najbliższy punkt obrysu na rzucie (np. przód rzędu krzeseł, front głośnika
+ * z kratą), `center` — środek elementu, `along` — środek wzdłuż linii od punktu 1; `point` — najbliższy punkt obrysu (do wymiaru
+ * na widoku). Odległości ze znakiem (ujemne — po drugiej stronie linii).
+ */
+export function itemReferenceDistance(item: SceneItem, entry: SceneCatalogEntry | null, ref: SceneReference) {
+  const shape = sceneItemShape(item, entry);
+  const center = referenceCoords(ref, item.x, item.y);
+  let nearest = center.across;
+  let point: [number, number] = [item.x, item.y];
+  if (shape.type === 'circle') {
+    const c = referenceCoords(ref, shape.center.x, shape.center.y);
+    const [nx, ny] = referenceNormal(ref);
+    const toward = c.across >= 0 ? -1 : 1;
+    nearest = c.across + toward * shape.radius;
+    point = [shape.center.x + nx * toward * shape.radius, shape.center.y + ny * toward * shape.radius];
+  } else if (shape.points.length) {
+    // Najbliższy wierzchołek obrysu (po stronie środka elementu — obrys po drugiej stronie linii: najdalej wysunięty).
+    let best = Infinity;
+    for (const p of shape.points) {
+      const a = referenceCoords(ref, p.x, p.y).across;
+      const key = center.across >= 0 ? a : -a;
+      if (key < best) {
+        best = key;
+        nearest = a;
+        point = [p.x, p.y];
+      }
+    }
+  }
+  return { nearest, center: center.across, along: center.along, point };
+}
+
+/**
+ * Linia odniesienia ze ściany najbliższej punktowi (płaska lista odcinków x1, y1, x2, y2) — w odległości `reach`; kierunek taki,
+ * żeby `inside` (np. środek sali) był po stronie dodatniej. `null` — żadnej ściany w pobliżu.
+ */
+export function referenceFromWalls(walls: number[], x: number, y: number, inside: ScenePoint, reach = 1): SceneReference | null {
+  let best: SceneReference | null = null;
+  let bestDistance = reach;
+  for (let k = 0; k + 3 < walls.length; k += 4) {
+    const [ax, ay, bx, by] = [walls[k], walls[k + 1], walls[k + 2], walls[k + 3]];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 0.0025) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+    const d = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = { x1: ax, y1: ay, x2: bx, y2: by };
+    }
+  }
+  if (!best) return null;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const flip = referenceCoords(best, inside.x, inside.y).across < 0;
+  return flip ? { x1: r3(best.x2), y1: r3(best.y2), x2: r3(best.x1), y2: r3(best.y1) } : { x1: r3(best.x1), y1: r3(best.y1), x2: r3(best.x2), y2: r3(best.y2) };
+}
 
 /** Obrys elementu na rzucie (układ rzutu) — do rysowania, zaznaczania i sprawdzania kolizji. */
 export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null): SceneShape {
@@ -908,6 +1021,13 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       params[spec.key] = n;
     }
     if (kind === 'stage' && source.skirt !== undefined) params.skirt = source.skirt === true;
+    // Grafika na froncie (`GRAPHIC_KINDS`): ścieżka pliku w magazynie wizualizacji.
+    if (source.image !== undefined && source.image !== null && source.image !== '') {
+      if (!GRAPHIC_KINDS.includes(kind) || typeof source.image !== 'string' || !GRAPHIC_PATH.test(source.image)) {
+        return { scene: null, error: `${info.label}: nieprawidłowa grafika.` };
+      }
+      params.image = source.image;
+    }
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' ? 'hanging' : 'standing';
       params.type = typeof source.type === 'string' && /^[a-z_]{1,30}$/.test(source.type) ? source.type : 'moving_head';
@@ -1003,6 +1123,15 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     if (values.some((n) => !Number.isFinite(n) || Math.abs(n) > COORD_LIMIT)) return { scene: null, error: 'Nieprawidłowa oś symetrii.' };
     axis = { x: round(values[0]), y: round(values[1]), rotation: normalizeDegrees(values[2]) };
   }
+  let reference: SceneReference | null = null;
+  if (raw.reference !== undefined && raw.reference !== null) {
+    const a = raw.reference as Record<string, unknown>;
+    const values = ['x1', 'y1', 'x2', 'y2'].map((key) => Number(a && typeof a === 'object' ? a[key] : NaN));
+    if (values.some((n) => !Number.isFinite(n) || Math.abs(n) > COORD_LIMIT) || Math.hypot(values[2] - values[0], values[3] - values[1]) < 0.05) {
+      return { scene: null, error: 'Nieprawidłowa linia odniesienia.' };
+    }
+    reference = { x1: round(values[0]), y1: round(values[1]), x2: round(values[2]), y2: round(values[3]) };
+  }
   let clearance: number | null = null;
   if (raw.clearance !== undefined && raw.clearance !== null) {
     const n = Number(raw.clearance);
@@ -1014,7 +1143,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
   return {
     scene: {
       format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items, ...(room.room ? { room: room.room } : {}),
-      ...(axis ? { axis } : {}), ...(clearance !== null ? { clearance } : {}),
+      ...(axis ? { axis } : {}), ...(reference ? { reference } : {}), ...(clearance !== null ? { clearance } : {}),
       ...(Object.keys(groupNames).length ? { groupNames } : {}), ...(shapes.shapes.length ? { shapes: shapes.shapes } : {}),
     },
     error: null,
@@ -1105,12 +1234,15 @@ export function cadScene(
   let chairs = 0;
   const areas: { name: string; kind: AudienceKind; points: number[][] }[] = [];
   /** Element bez odpowiednika w wizualizatorze → prostopadłościan `prop` z wymiarami (krzesło, bemar, dekoracja, słup). */
-  const prop = (item: SceneItem, n: number, name: string, lx: number, ly: number, z: number, face: number, size: { w: number; d: number; h: number }) => {
+  const prop = (
+    item: SceneItem, n: number, name: string, lx: number, ly: number, z: number, face: number, size: { w: number; d: number; h: number },
+    image: string | null = null,
+  ) => {
     const r = (item.rotation * Math.PI) / 180;
     const at = local(item.x + lx * Math.cos(r) - ly * Math.sin(r), item.y + lx * Math.sin(r) + ly * Math.cos(r));
     items.push({
       kind: 'prop', name: name.slice(0, 120), x: at.x, y: at.y, z: round(z), rz: normalizeDegrees(item.rotation + face - audience), tilt: 0,
-      catalog: null, params: { size: { w: round(size.w), d: round(size.d), h: round(size.h) } }, id: `${item.id}-${n}`,
+      catalog: null, params: { size: { w: round(size.w), d: round(size.d), h: round(size.h) }, ...(image ? { image } : {}) }, id: `${item.id}-${n}`,
     });
   };
   for (const item of scene.items) {
@@ -1138,7 +1270,7 @@ export function cadScene(
       continue;
     }
     if (item.kind === 'decor') {
-      prop(item, 0, item.name, 0, 0, item.z, 0, { w: num(p0.width, 1), d: num(p0.depth, 1), h: num(p0.height, 1) });
+      prop(item, 0, item.name, 0, 0, item.z, 0, { w: num(p0.width, 1), d: num(p0.depth, 1), h: num(p0.height, 1) }, itemGraphic(item));
       continue;
     }
     if (item.kind === 'composition') {
@@ -1259,6 +1391,9 @@ export function cadScene(
       default:
         break;
     }
+    // Grafika na froncie (ekran LED, telewizor, ścianka): plik z paczki (`grafika/…png`, dokłada serwer CRM).
+    const graphic = itemGraphic(item);
+    if (graphic) params.image = graphic;
     out.params = params;
     items.push(out);
   }

@@ -2,7 +2,9 @@
  * Obszary sali (tryb „Sala” edytora, `scene.shapes`): prostokąty i owale rysowane przeciąganiem po podłodze — „Dodaj”,
  * „Odejmij” albo „Część wspólna”. Sala bazowa (sala bez rzutu: wymiary albo narożniki i łuki; z rzutem obiektu: wybrane
  * części sal albo zakres rzutu) zostaje bez zmian, a każdy obszar przesuwa się, zmienia i usuwa osobno.
- * Sala = ((sala bazowa ∪ dodane) ∩ części wspólne) − odejmowane: odejmowane wycinają zawsze, także z dodanych.
+ * Obszary działają po kolei, jak warstwy w programie graficznym (od u398): sala bazowa, potem każdy obszar w kolejności z listy —
+ * dodany dochodzi, odjęty wycina, część wspólna przycina wszystko, co jest przed nią. Owal dodany po prostokątnej części wspólnej
+ * wychodzi więc poza nią (ściany po łuku); do u398 części wspólne i odjęte działały zawsze na końcu.
  *
  * Wynik: ściany — odcinki granicy (sala po lewej stronie odcinka; `shapeWalls` — tylko z krawędzi obszarów, do dołożenia
  * do ścian z rzutu obiektu) i pierścienie granicy (zewnętrzne przeciwnie do wskazówek zegara, otwory — zgodnie z nimi),
@@ -157,7 +159,7 @@ export function composeRoomRegion(base: Ring, shapes: SceneRoomShape[]): RoomReg
 }
 
 /**
- * Sala z obszarami: granica ((sale bazowe ∪ dodane) ∩ części wspólne) − odejmowane. Krawędzie wszystkich obrysów dzielą się
+ * Sala z obszarami: sale bazowe, potem obszary po kolei (dodany ∪, odjęty −, część wspólna ∩). Krawędzie wszystkich obrysów dzielą się
  * w punktach przecięć (i na końcach odcinków współliniowych); kawałek jest ścianą, gdy po jednej stronie jest sala, a po
  * drugiej nie. Bez obszarów — obrysy sal bazowych bez zmian.
  */
@@ -174,11 +176,15 @@ export function composeVenueRegion(bases: Ring[], shapes: SceneRoomShape[]): Roo
     ...usable.map((ring) => ({ ring, op: 'add' as RoomShapeOp })),
     ...shapes.map((s) => ({ ring: roomShapeRing(s), op: s.op })),
   ];
-  const adds = polys.filter((p) => p.op === 'add').map((p) => p.ring);
-  const meets = polys.filter((p) => p.op === 'intersect').map((p) => p.ring);
-  const cuts = polys.filter((p) => p.op === 'cut').map((p) => p.ring);
-  const inside = (x: number, y: number) => adds.some((r) => insideRing(r, x, y)) && meets.every((r) => insideRing(r, x, y))
-    && !cuts.some((r) => insideRing(r, x, y));
+  const layers = polys.slice(usable.length);
+  const inside = (x: number, y: number) => {
+    let hit = usable.some((r) => insideRing(r, x, y));
+    for (const layer of layers) {
+      const within = insideRing(layer.ring, x, y);
+      hit = layer.op === 'add' ? hit || within : layer.op === 'cut' ? hit && !within : hit && within;
+    }
+    return hit;
+  };
   const fromShape = (poly: number) => poly >= usable.length;
   const edges: Edge[] = [];
   polys.forEach((p, poly) => p.ring.forEach((a, i) => {
@@ -619,3 +625,62 @@ export function alignRoomShape(shape: SceneRoomShape, bounds: [number, number, n
   else dy = (y0 + y1) / 2 - (sy0 + sy1) / 2;
   return { ...shape, x: r3(shape.x + dx), y: r3(shape.y + dy) };
 }
+
+/** Przyciąganie kątów ścian przy przesuwaniu narożnika sali: co 15° (0°, 30°, 45°, 90°…), z Shift — co 45°. */
+export const CORNER_ANGLE_STEP = 15;
+export const CORNER_ANGLE_STEP_SHIFT = 45;
+/** Kąt ściany różny od „równego” o mniej niż tyle stopni — przyciągany. */
+export const CORNER_ANGLE_TOLERANCE = 4;
+
+/**
+ * Narożnik obrysu sali przyciągnięty jak w programach graficznych: ściany do sąsiednich narożników (`prev`, `next`) dostają kąt
+ * co `step` stopni (względem osi X rzutu), gdy różnią się od niego o mniej niż `tolerance` (z `force` — zawsze). Obie ściany
+ * naraz — punkt przecięcia obu prostych (gdy blisko kursora), jedna — rzut kursora na prostą. Zwraca też przyciągnięte kąty.
+ */
+export function snapCornerAngles(
+  p: [number, number], prev: [number, number] | null, next: [number, number] | null,
+  step = CORNER_ANGLE_STEP, tolerance = CORNER_ANGLE_TOLERANCE, force = false,
+): { point: [number, number]; angles: number[] } {
+  const lines: { from: [number, number]; dir: [number, number]; angle: number; miss: number }[] = [];
+  for (const n of [prev, next]) {
+    if (!n) continue;
+    const vx = p[0] - n[0];
+    const vy = p[1] - n[1];
+    if (Math.hypot(vx, vy) < 0.05) continue;
+    const angle = (Math.atan2(vy, vx) * 180) / Math.PI;
+    const snapped = Math.round(angle / step) * step;
+    const miss = Math.abs(angle - snapped);
+    if (!force && miss > tolerance) continue;
+    const t = (snapped * Math.PI) / 180;
+    lines.push({ from: n, dir: [Math.cos(t), Math.sin(t)], angle: ((snapped % 360) + 360) % 360, miss });
+  }
+  const onLine = (l: (typeof lines)[number]): [number, number] => {
+    const k = (p[0] - l.from[0]) * l.dir[0] + (p[1] - l.from[1]) * l.dir[1];
+    return [l.from[0] + l.dir[0] * k, l.from[1] + l.dir[1] * k];
+  };
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  if (lines.length === 2) {
+    const [a, b] = lines;
+    const denom = a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0];
+    if (Math.abs(denom) > 1e-6) {
+      const qx = b.from[0] - a.from[0];
+      const qy = b.from[1] - a.from[1];
+      const k = (qx * b.dir[1] - qy * b.dir[0]) / denom;
+      const x = a.from[0] + a.dir[0] * k;
+      const y = a.from[1] + a.dir[1] * k;
+      // Przecięcie daleko od kursora (prawie równoległe ściany) — tylko lepiej pasująca ściana.
+      if (Math.hypot(x - p[0], y - p[1]) <= Math.max(0.5, 0.25 * Math.hypot(p[0] - a.from[0], p[1] - a.from[1]))) {
+        return { point: [r(x), r(y)], angles: [a.angle, b.angle] };
+      }
+    }
+    const best = a.miss <= b.miss ? a : b;
+    const q = onLine(best);
+    return { point: [r(q[0]), r(q[1])], angles: [best.angle] };
+  }
+  if (lines.length === 1) {
+    const q = onLine(lines[0]);
+    return { point: [r(q[0]), r(q[1])], angles: [lines[0].angle] };
+  }
+  return { point: p, angles: [] };
+}
+

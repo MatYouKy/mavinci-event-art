@@ -7,7 +7,7 @@ import {
   AlertTriangle, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
   Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
-  RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, UserRound, X,
+  ChevronDown, ChevronUp, ImageMinus, ImagePlus, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, UserRound, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -18,8 +18,9 @@ import {
   LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, SPEAKER_STACKS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
+  GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneItem, type SceneKind, type SceneParamValue, type ScenePoint,
-  type SceneRoom,
+  type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
   CLEARANCE_WALL, axisCoords, axisPoint, clearanceCheck, sceneAxis, speakerCoverage, standingAreas, type Polygon,
@@ -55,7 +56,7 @@ import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette
 import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
 import {
   VisualizationCallError, errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
-  type EventLink, type OfferLink, type PlanLines, type VisualizationPayload,
+  type EventLink, type OfferLink, type PlanLines, type VisualizationPayload, uploadVisualizationGraphic,
 } from './visualizationsApi';
 
 /*
@@ -73,13 +74,13 @@ import {
  * zablokowana. Nowa, pusta wizualizacja zaczyna w trybie „Sala”.
  */
 
-type SceneSettings = { axis: SceneAxis | null; clearance: number | null };
+type SceneSettings = { axis: SceneAxis | null; clearance: number | null; reference: SceneReference | null };
 /** Scena w edytorze jako tekst — porównanie z zapisaną (niezapisane zmiany; cofnięcie do zapisanego stanu — bez zmian). */
 const sceneKey = (items: SceneItem[], room: SceneRoom | null, settings: SceneSettings, names: Record<string, string>, shapes: SceneRoomShape[]) =>
   JSON.stringify({ items, room, settings, names: usedGroupNames(items, names), shapes });
 const LEAVE_MESSAGE = 'Wizualizacja ma niezapisane zmiany. Wyjść bez zapisywania?';
 /** Wskazanie na widoku: punkt osi symetrii, miejsce źródła prądu z lokalizacji albo nowego źródła. */
-type ScenePick = { kind: 'axis' } | { kind: 'place'; key: string } | { kind: 'add'; voltage: 230 | 400; rating: number };
+type ScenePick = { kind: 'axis' } | { kind: 'reference' } | { kind: 'place'; key: string } | { kind: 'add'; voltage: 230 | 400; rating: number };
 const kilowatts = (watts: number) => `${(Math.round(watts / 100) / 10).toLocaleString('pl-PL')} kW`;
 const newId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}${Math.random()}`).replace(/-/g, '').slice(0, 16);
 const metres = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString('pl-PL')} m`;
@@ -144,7 +145,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const roomRef = useRef<SceneRoom | null>(null);
   roomRef.current = room;
   /** Oś symetrii (ręczna — inaczej oś sceny) i przejście między stołami — zapisywane razem ze sceną. */
-  const [settings, setSettings] = useState<SceneSettings>({ axis: null, clearance: null });
+  const [settings, setSettings] = useState<SceneSettings>({ axis: null, clearance: null, reference: null });
+  /** Grafiki na ekranach: ścieżka (`params.image`) → podpisany adres podglądu (u398). */
+  const [graphicUrls, setGraphicUrls] = useState<Record<string, string>>({});
+  /** Wybór pliku grafiki dla elementu (ukryte pole pliku). */
+  const graphicInput = useRef<HTMLInputElement>(null);
+  const graphicTarget = useRef<string | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   /** Wskazanie na widoku — następne kliknięcie w scenie ustawia punkt osi albo miejsce źródła prądu. */
@@ -179,13 +185,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const replace = !keepItems || (!dirtyRef.current && data.visualization.revision !== revision.current);
       setPayload(data);
       setName(data.visualization.name);
+      setGraphicUrls((current) => ({ ...current, ...(data.visualization.graphics ?? {}) }));
       setCatalog((current) => ({ ...current, ...data.catalog }));
       setPower(data.power ?? null);
       if (replace) {
         const scene = data.visualization.scene;
         // Bez rzutu i bez zapisanej sali (starsze wizualizacje) — sala domyślna do poprawienia.
         const nextRoom = scene.room ?? (data.plan ? null : { ...DEFAULT_ROOM });
-        const nextSettings: SceneSettings = { axis: scene.axis ?? null, clearance: scene.clearance ?? null };
+        const nextSettings: SceneSettings = { axis: scene.axis ?? null, clearance: scene.clearance ?? null, reference: scene.reference ?? null };
         const nextNames = scene.groupNames ?? {};
         const nextShapes = scene.shapes ?? [];
         revision.current = data.visualization.revision;
@@ -306,6 +313,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     return {
       format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: sceneItems, ...(sceneRoom ? { room: sceneRoom } : {}),
       ...(sceneSettings.axis ? { axis: sceneSettings.axis } : {}),
+      ...(sceneSettings.reference ? { reference: sceneSettings.reference } : {}),
       ...(sceneSettings.clearance != null ? { clearance: sceneSettings.clearance } : {}),
       ...(Object.keys(used).length ? { groupNames: used } : {}),
       ...(sceneShapes.length ? { shapes: sceneShapes } : {}),
@@ -468,6 +476,47 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   const update = (itemId: string, patch: Partial<SceneItem> | ((item: SceneItem) => SceneItem)) =>
     apply(latest.current.map((item) => (item.id === itemId ? (typeof patch === 'function' ? patch(item) : { ...item, ...patch }) : item)));
+
+  // MARK: Grafika na ekranach (u398)
+
+  /** Grafika z pliku na front elementu (ekran LED, telewizor, ścianka): przygotowanie, zapis na serwerze, `params.image`. */
+  const placeGraphic = async (itemId: string, file: File) => {
+    const target = latest.current.find((i) => i.id === itemId);
+    if (!canEdit || !target) return;
+    if (!canHaveGraphic(target)) { showSnackbar('Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.', 'warning'); return; }
+    showLoader('Wgrywam grafikę', 'Proszę chwilę poczekać...');
+    try {
+      const result = await uploadVisualizationGraphic(id, file, GRAPHIC_MAX_PX);
+      if (result.url) setGraphicUrls((current) => ({ ...current, [result.path]: result.url! }));
+      update(itemId, (item) => ({ ...item, params: { ...item.params, image: result.path } }));
+      showSnackbar(`Grafika na „${target.name}” — zapisz wizualizację.`, 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się wgrać grafiki.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+  const chooseGraphic = (itemId: string) => {
+    graphicTarget.current = itemId;
+    graphicInput.current?.click();
+  };
+  const removeGraphic = (itemId: string) => update(itemId, (item) => {
+    const params = { ...item.params };
+    delete params.image;
+    return { ...item, params };
+  });
+  /** Elementy z linią odniesienia: przesunięcie w poprzek linii tak, by najbliższa krawędź była `value` m od niej. */
+  const setReferenceDistance = (itemId: string, value: number) => {
+    const ref = settingsRef.current.reference;
+    const item = latest.current.find((i) => i.id === itemId);
+    if (!ref || !item) return;
+    const entry = item.equipmentId ? allCatalogRef.current[item.equipmentId]?.catalog ?? null : null;
+    const now = itemReferenceDistance(item, entry, ref).nearest;
+    const [nx, ny] = referenceNormal(ref);
+    const shift = value - now;
+    update(itemId, { x: Math.round((item.x + nx * shift) * 1000) / 1000, y: Math.round((item.y + ny * shift) * 1000) / 1000 });
+  };
+
   /** Zmiana wszystkich zaznaczonych elementów (strzałki, PageUp / PageDown). */
   const updateSelected = (change: (item: SceneItem) => SceneItem) => {
     const chosen = new Set(selection);
@@ -699,6 +748,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     ];
     if (single && groupPath(single).length) {
       entries.push({ kind: 'item', label: 'Zaznacz całą grupę', onSelect: () => setSelection(clickSelection(items, single.id)) });
+    }
+    if (single && canHaveGraphic(single)) {
+      // Grafika na froncie (ekran LED, telewizor, ścianka) — też przeciągnięciem pliku na element.
+      entries.push(
+        { kind: 'separator' },
+        { kind: 'item', label: itemGraphic(single) ? 'Zmień grafikę na ekranie…' : 'Wgraj grafikę na ekran…', disabled: !canEdit, onSelect: () => chooseGraphic(single.id) },
+        ...(itemGraphic(single) ? [{ kind: 'item' as const, label: 'Usuń grafikę', disabled: !canEdit, onSelect: () => removeGraphic(single.id) }] : []),
+      );
     }
     entries.push({ kind: 'separator' }, { kind: 'header', label: 'Wyrównaj (patrząc ze sceny)' });
     for (const m of ALIGN_MODES) entries.push({ kind: 'item', label: m.label, disabled: !canEdit || !many, onSelect: () => alignTo(m.mode) });
@@ -963,6 +1020,15 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const alignShape = (shapeId: string, how: RoomShapeAlign) => {
     changeShapes(shapesRef.current.map((s) => (s.id === shapeId ? alignRoomShape(s, baseBounds, how) : s)), true);
   };
+  /** Kolejność obszarów (działają po kolei, jak warstwy): `delta` −1 — wcześniej, +1 — później. */
+  const moveRoomShape = (shapeId: string, delta: number) => {
+    const list = [...shapesRef.current];
+    const from = list.findIndex((s) => s.id === shapeId);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= list.length) return;
+    [list[from], list[to]] = [list[to], list[from]];
+    changeShapes(list, true);
+  };
 
   /** Zmiana trybu: zaznaczenie, rysowanie i wskazywanie na widoku — od nowa (elementy drugiego trybu są zablokowane). */
   const switchMode = (next: EditorMode) => {
@@ -1132,6 +1198,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     for (const item of fullCatalog) map[item.equipmentId] = item;
     return map;
   }, [catalog, fullCatalog]);
+  const allCatalogRef = useRef(allCatalog);
+  allCatalogRef.current = allCatalog;
   const catalogEntry = useCallback((i: SceneItem) => (i.equipmentId ? allCatalog[i.equipmentId]?.catalog ?? null : null), [allCatalog]);
   const entries = useMemo(() => Object.fromEntries(Object.values(allCatalog).map((i) => [i.equipmentId, i.catalog])), [allCatalog]);
   const counts = useMemo(() => sceneEquipmentCounts({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items }, entries), [items, entries]);
@@ -1177,12 +1245,21 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     setScenePick(null);
     if (!current) return;
     if (current.kind === 'axis') { changeSettings({ axis: { x: at.x, y: at.y, rotation: axis.rotation } }); return; }
+    if (current.kind === 'reference') {
+      // Linia odniesienia: najbliższa ściana (sala po stronie dodatniej — środek sali).
+      const found = referenceFromWalls(walls, at.x, at.y, venueCenter, 1.5);
+      if (!found) { showSnackbar('Kliknij bliżej ściany (do 1,5 m) — linia odniesienia to ściana sali.', 'warning'); return; }
+      changeSettings({ reference: found });
+      return;
+    }
     const spot = { x: at.x, y: at.y, rotation: axis.rotation };
     if (current.kind === 'place') powerOp({ action: 'place', key: current.key, at: spot });
     else powerOp({ action: 'add', voltage: current.voltage, rating: current.rating, quantity: 1, at: spot });
   };
   const pickHint = !scenePick ? null : scenePick.kind === 'axis'
     ? 'Kliknij na podłodze punkt osi symetrii (kierunek osi — w panelu „Sala”). Esc — anuluj.'
+    : scenePick.kind === 'reference'
+      ? 'Kliknij przy ścianie, od której mają się liczyć odległości (np. ściana przy ekranie). Esc — anuluj.'
     : scenePick.kind === 'place'
       ? 'Kliknij na podłodze miejsce tego źródła prądu (zapis w lokalizacji). Esc — anuluj.'
       : `Kliknij na podłodze miejsce nowego ${scenePick.voltage === 230 ? 'gniazda 230 V' : `przyłącza 400 V ${scenePick.rating} A`} (zapis w karcie sali lokalizacji). Esc — anuluj.`;
@@ -1252,8 +1329,18 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             walls={walls} editorMode={mode} onRoomChange={changeShape} onDrop={(choice, at) => choosePalette(choice, at)}
             shapes={shapes} onShapesChange={changeShapes} baseRings={baseRings} drawTool={drawKind ? { kind: drawKind, op: drawOp } : null}
             newShapeId={() => `k${newId().slice(0, 10)}`}
-            axis={axis} passage={passage} picking={!!scenePick && (scenePick.kind === 'axis' ? canEdit : !!power?.editable)} pickHint={pickHint} onPick={onPick}
-            power={power?.points ?? []} powerLinks={powerUse.links} lockedReason={null} />
+            axis={axis} passage={passage} picking={!!scenePick && (scenePick.kind === 'axis' || scenePick.kind === 'reference' ? canEdit : !!power?.editable)}
+            pickHint={pickHint} onPick={onPick}
+            power={power?.points ?? []} powerLinks={powerUse.links} lockedReason={null}
+            graphics={graphicUrls} onGraphicDrop={canEdit ? (itemId, file) => { void placeGraphic(itemId, file); } : null}
+            reference={settings.reference} />
+          <input ref={graphicInput} type="file" accept="image/*" className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              const target = graphicTarget.current;
+              e.target.value = '';
+              if (file && target) void placeGraphic(target, file);
+            }} />
         </div>
 
         {/* Właściwości i wyniki */}
@@ -1272,6 +1359,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
               onDuplicate={duplicate} onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id })}
               axis={axis} onMirror={mirror} standing={standing}
+              reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(selected.id, v)}
+              graphic={canHaveGraphic(selected) ? {
+                url: itemGraphic(selected) ? graphicUrls[itemGraphic(selected)!] ?? null : null, has: !!itemGraphic(selected),
+                onChoose: () => chooseGraphic(selected.id), onRemove: () => removeGraphic(selected.id),
+              } : null}
               passage={passage} passageStatus={PASSAGE_KINDS.includes(selected.kind) ? passageStatus(selected) : null}
               group={groupPath(selected).length ? {
                 name: groupNames[groupPath(selected)[0]] || 'Grupa', onSelect: () => setSelection(clickSelection(items, selected.id)),
@@ -1358,7 +1450,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               {!plan && !room && <p className="text-xs text-[#e5e4e2]/60">Bez rzutu obiektu — dodaj rzut w lokalizacji („Rzuty obiektu”), żeby ustawić scenę w sali.</p>}
               {mode === 'room' && (plan || room) && (
                 <RoomShapesCard shapes={shapes} canEdit={canEdit} onAdd={addRoomShape} onChange={updateRoomShape} onRemove={removeRoomShape}
-                  onAlign={alignShape} onPlan={!!plan} />
+                  onAlign={alignShape} onMove={moveRoomShape} onPlan={!!plan} />
               )}
               {mode === 'arrange' && (<>
               <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
@@ -1377,6 +1469,22 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                   <RoomDimension text="Kierunek osi [°]" value={settings.axis.rotation} min={0} max={359.99} disabled={!canEdit}
                     onCommit={(v) => changeSettings({ axis: { ...settings.axis!, rotation: normalizeDegrees(v) } })} />
                 )}
+              </div>
+              <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
+                <p className={label}>
+                  Linia odniesienia — {settings.reference
+                    ? `ściana ${metres(Math.hypot(settings.reference.x2 - settings.reference.x1, settings.reference.y2 - settings.reference.y1))} (na widoku turkusowa)`
+                    : 'brak'}. Od niej liczą się odległości elementów (panel elementu, pozycja kursora pod widokiem).
+                </p>
+                {canEdit && (
+                  <div className="flex flex-wrap gap-1">
+                    <button type="button" className={scenePick?.kind === 'reference' ? primaryButton : secondaryButton}
+                      onClick={() => setScenePick((v) => (v?.kind === 'reference' ? null : { kind: 'reference' }))}><Ruler className="h-4 w-4" />Wskaż ścianę</button>
+                    <button type="button" className={secondaryButton} disabled={!settings.reference} onClick={() => changeSettings({ reference: null })}>Usuń linię</button>
+                  </div>
+                )}
+              </div>
+              <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
                 <RoomDimension text="Przejście między stołami [m]" value={passage} min={CLEARANCE_LIMITS.min} max={CLEARANCE_LIMITS.max} disabled={!canEdit}
                   onCommit={(v) => changeSettings({ clearance: v })} />
                 <p className="text-[11px] text-[#e5e4e2]/50">Pierścienie przejść (przycisk „Przejścia” na widoku): krzesła i połowa przejścia — nachodzące pierścienie, za mało miejsca do sceny, słupa albo ściany są czerwone.</p>
@@ -1651,8 +1759,12 @@ const withoutParam = (params: Record<string, SceneParamValue>, key: string): Rec
 
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
-  owned, onEditDecor, onDecorTables,
+  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic,
 }: {
+  /** Linia odniesienia (u398) i przesunięcie elementu na odległość od niej (najbliższa krawędź). */
+  reference: SceneReference | null; onReferenceDistance: (value: number) => void;
+  /** Grafika na froncie (ekran LED, telewizor, ścianka); `null` — element bez grafiki. */
+  graphic: { url: string | null; has: boolean; onChoose: () => void; onRemove: () => void } | null;
   item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; ceiling: number | null;
   onChange: (patch: Partial<SceneItem>) => void; onRemove: () => void; onDuplicate: () => void; onEquipment: () => void;
   /** Sztuki sprzętu w magazynie (kompozycje: wazon, pióra). */
@@ -1847,6 +1959,38 @@ function ItemPanel({
       {item.kind === 'speaker' && (
         <MeyerRigPanel item={item} catalog={entry?.catalog ?? null} canEdit={canEdit}
           onParams={(patch) => onChange({ params: { ...item.params, ...patch } })} />
+      )}
+      {reference && (() => {
+        const d = itemReferenceDistance(item, entry?.catalog ?? null, reference);
+        return (
+          <div className="space-y-1 rounded-lg bg-[#0f1119]/50 p-2">
+            <p className={label}>Od linii odniesienia</p>
+            <div className="grid grid-cols-2 gap-2">
+              <RoomDimension text="Najbliższa krawędź" value={Math.round(d.nearest * 100) / 100} min={-1000} max={1000} disabled={!canEdit}
+                onCommit={onReferenceDistance} />
+              <div className="text-xs text-[#e5e4e2]/70">
+                <p>Środek: {metres(d.center)}</p>
+                <p>Wzdłuż linii: {metres(d.along)}</p>
+              </div>
+            </div>
+            <p className="text-[11px] text-[#e5e4e2]/50">Wpisz odległość — element przesunie się w poprzek linii (np. 3 m od ściany przy ekranie).</p>
+          </div>
+        );
+      })()}
+      {graphic && (
+        <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+          <p className={label}>Grafika na froncie {item.kind === 'led_wall' ? 'ekranu' : 'elementu'}</p>
+          {graphic.has && (graphic.url
+            ? <Image src={graphic.url} alt="Grafika na ekranie" width={320} height={180} unoptimized className="h-auto max-h-32 w-full rounded object-contain bg-black" />
+            : <p className="text-xs text-[#e5e4e2]/60">Grafika wgrana (podgląd po odświeżeniu).</p>)}
+          {canEdit && (
+            <div className="flex flex-wrap gap-1">
+              <button type="button" className={secondaryButton} onClick={graphic.onChoose}><ImagePlus className="h-4 w-4" />{graphic.has ? 'Zmień grafikę…' : 'Wgraj grafikę…'}</button>
+              {graphic.has && <button type="button" className={secondaryButton} onClick={graphic.onRemove}><ImageMinus className="h-4 w-4" />Usuń</button>}
+            </div>
+          )}
+          <p className="text-[11px] text-[#e5e4e2]/50">Obraz wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z dysku na element w widoku albo wybrać z menu pod prawym przyciskiem.</p>
+        </div>
       )}
       <p className={`text-xs ${ceiling && top > ceiling - 0.1 ? 'text-red-300' : 'text-[#e5e4e2]/50'}`}>
         Góra elementu: {metres(top)}{ceiling ? ` · sufit ${metres(ceiling)}` : ''}
@@ -2095,12 +2239,14 @@ function RoomDrawTools({ canEdit, kind, op, onKind, onOp }: {
  * Obszary sali (tryb „Sala”): lista z działaniem (Dodaj / Odejmij / Część wspólna), rodzajem, wymiarami, obrotem, położeniem,
  * wyrównaniem do sali i usunięciem; przyciski dodają obszar bez rysowania.
  */
-function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, onPlan }: {
+function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, onMove, onPlan }: {
   shapes: SceneRoomShape[]; canEdit: boolean;
   onAdd: (op: RoomShapeOp, kind: RoomShapeKind) => void;
   onChange: (id: string, patch: Partial<SceneRoomShape>) => void;
   onRemove: (id: string) => void;
   onAlign: (id: string, how: RoomShapeAlign) => void;
+  /** Kolejność: −1 — wcześniej, +1 — później. */
+  onMove: (id: string, delta: number) => void;
   /** Obszary na rzucie obiektu (ściany z rzutu zostają). */
   onPlan: boolean;
 }) {
@@ -2116,8 +2262,10 @@ function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, o
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
       <p className="text-xs font-medium text-[#e5e4e2]/80">Obszary sali ({shapes.length})</p>
       <p className="text-[11px] text-[#e5e4e2]/50">
-        Sala = (sala{onPlan ? ' z rzutu' : ''} + dodane) ∩ części wspólne − odjęte. Obszary mogą na siebie nachodzić; każdy przesuniesz, zmienisz
-        i usuniesz osobno. Na widoku: środek obszaru — przesuń (Alt + klik — usuń), biały narożnik — rozmiar.
+        Obszary działają po kolei, jak warstwy: sala{onPlan ? ' z rzutu' : ''}, potem 1., 2., … — dodany dochodzi, odjęty wycina, część wspólna
+        przycina wszystko przed nią (owal dodany po części wspólnej wychodzi poza nią, ze ścianami po łuku). Strzałki zmieniają kolejność.
+        Na widoku: środek obszaru — przesuń (Alt + klik — usuń), biały narożnik — rozmiar (Shift — kwadrat albo koło). Złote narożniki sali:
+        ściany przyciągają się do kątów co 15° (0°, 30°, 45°, 90°…), Shift — tylko co 45°, Alt — bez przyciągania.
         {onPlan ? ' Na rzucie obiektu ściany z rzutu zostają, dochodzą ściany z krawędzi obszarów.' : ''}
       </p>
       {canEdit && (
@@ -2139,6 +2287,20 @@ function RoomShapesCard({ shapes, canEdit, onAdd, onChange, onRemove, onAlign, o
             <span className="text-xs font-medium" style={{ color: ROOM_SHAPE_COLORS[shape.op] }}>
               {index + 1}. {opLabel(shape.op)} {ROOM_SHAPE_LABELS[shape.kind]}
             </span>
+            {canEdit && shapes.length > 1 && (
+              <span className="ml-auto flex items-center">
+                <VisualizationHint title="Wcześniej" text="Obszar działa wcześniej (kolejne obszary działają na jego wynik).">
+                  <button type="button" aria-label="Wcześniej" className="p-1 text-[#d3bb73] hover:text-[#e5e4e2] disabled:opacity-30" disabled={index === 0} onClick={() => onMove(shape.id, -1)}>
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </button>
+                </VisualizationHint>
+                <VisualizationHint title="Później" text="Obszar działa później (na salę z wcześniejszych obszarów).">
+                  <button type="button" aria-label="Później" className="p-1 text-[#d3bb73] hover:text-[#e5e4e2] disabled:opacity-30" disabled={index === shapes.length - 1} onClick={() => onMove(shape.id, 1)}>
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                </VisualizationHint>
+              </span>
+            )}
             {canEdit && (
               <VisualizationHint title="Usuń obszar" text="Sala bez tego obszaru (Cmd/Ctrl+Z cofa).">
                 <button type="button" aria-label="Usuń obszar" className="ml-auto p-1 text-[#ff8787] hover:text-[#e5e4e2]" onClick={() => onRemove(shape.id)}>

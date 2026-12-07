@@ -83,6 +83,8 @@ struct VisualizationPower: Codable, Equatable {
 /// Wskazanie na widoku: punkt osi symetrii, miejsce źródła prądu z lokalizacji albo nowego źródła.
 enum ScenePick: Equatable {
     case axis
+    /// Linia odniesienia (u398): ściana najbliżej kliknięcia.
+    case reference
     case place(String)
     case add(voltage: Int, rating: Int)
 }

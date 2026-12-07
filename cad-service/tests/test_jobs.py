@@ -135,6 +135,71 @@ def test_package_builds_files_with_models(tmp_path):
     assert saved["catalog"]["lina"]["model_glb"] == "modele/lina.glb"
 
 
+def _graphic(path: Path) -> Path:
+    """Grafika 400 × 200 px: lewa połowa czerwona, prawa niebieska, górny pasek biały (orientacja na froncie)."""
+    from PIL import Image
+
+    image = Image.new("RGB", (400, 200), (220, 0, 0))
+    image.paste((0, 0, 220), (200, 0, 400, 200))
+    image.paste((255, 255, 255), (0, 0, 400, 20))
+    image.save(path)
+    return path
+
+
+def test_picture_mesh_orientation_and_colors(tmp_path):
+    """Mozaika grafiki: przodem w +X, lewa strona widza (−Y) czerwona, prawa niebieska, góra biała; przycięta do frontu."""
+    from mavinci_cad.geometry import PICTURE_CELLS, PICTURE_COLORS, picture_mesh
+
+    mesh = picture_mesh(_graphic(tmp_path / "g.png"), 0.003, -2.0, 2.0, 0.4, 2.9)
+    assert np.allclose(mesh.vertices[:, 0], 0.003)
+    assert np.allclose(mesh.bounds, [[0.003, -2.0, 0.4], [0.003, 2.0, 2.9]])
+    assert np.all(mesh.face_normals[:, 0] > 0.99)
+    nx, ny = PICTURE_CELLS, round(PICTURE_CELLS * 2.5 / 4.0)
+    assert len(mesh.faces) == nx * ny * 2
+    colors = np.asarray(mesh.visual.face_colors)
+    assert len(np.unique(colors, axis=0)) <= PICTURE_COLORS
+    centers = mesh.triangles_center
+    def color_at(y, z):
+        k = int(np.argmin((centers[:, 1] - y) ** 2 + (centers[:, 2] - z) ** 2))
+        return tuple(int(v) for v in colors[k][:3])
+    assert color_at(-1.5, 1.0) == (220, 0, 0)
+    assert color_at(1.5, 1.0) == (0, 0, 220)
+    assert color_at(0.0, 2.88) == (255, 255, 255)
+    # Front 4 × 2,5 m (1,6:1) — obraz 2:1 przycięty po bokach, pasek u góry zostaje w całości.
+    tall = picture_mesh(tmp_path / "g.png", 0.0, -0.5, 0.5, 0.0, 2.0)
+    assert len(tall.faces) == round(PICTURE_CELLS * 0.5) * PICTURE_CELLS * 2
+
+
+def test_package_graphics_on_screens(tmp_path):
+    """Grafika z CRM (``params.image``) na froncie ekranu LED w GLB i scenie; brak pliku — ostrzeżenie, bez błędu."""
+    scene = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    led = next(i for i in scene["items"] if i["kind"] == "led_wall")
+    led["params"]["image"] = "grafika/0123456789abcdef.png"
+    hazer = next(i for i in scene["items"] if i["kind"] == "prop")
+    hazer["params"]["image"] = "grafika/fedcba9876543210.png"
+    path = tmp_path / "paczka.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("scena.json", json.dumps(scene))
+        zf.write(_graphic(tmp_path / "g.png"), "grafika/0123456789abcdef.png")
+    report = build_package(path, tmp_path / "out", "g")
+    out = tmp_path / "out"
+    assert [w for w in report["ostrzezenia"] if "grafik" in w] == [
+        "Wytwornica mgły: brak grafiki grafika/fedcba9876543210.png w paczce — element bez grafiki."]
+    web = trimesh.load(out / report["pliki"]["web_glb"], force="scene")
+    pictures = [name for name in web.graph.nodes_geometry if name.startswith("Grafika — Ekran LED")]
+    assert len(pictures) == 1
+    saved = json.loads((out / report["pliki"]["scena"]).read_text(encoding="utf-8"))
+    saved_led = next(i for i in saved["items"] if i["kind"] == "led_wall")
+    assert saved_led["params"]["image"] == "grafika/0123456789abcdef.png"
+    assert "image" not in next(i for i in saved["items"] if i["name"] == "Wytwornica mgły")["params"]
+    for key in ("capture_mvr", "capture_mvr_glb"):
+        assert validate_file(out / report["pliki"][key])["poprawny"], key
+    # Grafika na wierzchu frontu ekranu (LED od z = 0,4 m, kabinety 0,5 m): środek mozaiki ~0,003 m przed frontem.
+    transform, geom = web.graph[pictures[0]]
+    bounds = trimesh.transform_points(web.geometry[geom].bounds, transform)
+    assert bounds[:, 1].min() == pytest.approx(0.4, abs=1e-3) and bounds[:, 1].max() == pytest.approx(2.9, abs=1e-3)
+
+
 def test_package_rejects_bad_content(tmp_path):
     path = tmp_path / "zla.zip"
     with zipfile.ZipFile(path, "w") as zf:

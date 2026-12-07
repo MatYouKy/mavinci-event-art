@@ -82,7 +82,7 @@ python -m mavinci_cad model lina.zip --wymiary 0.515,0.389,0.213 --wyjscie model
 # Rzut obiektu dla lokalizacji (DWG, DXF, PDF): podsumowanie, części sal, ściany przesuwne, podgląd PNG
 python -m mavinci_cad rzut hotel_omega_nautica_concordia.dxf --wyjscie rzut
 
-# Paczka wizualizacji z CRM (ZIP: scena.json, rzut, modele/*.glb) → Capture, MAPP 3D, GLB, rzut PNG
+# Paczka wizualizacji z CRM (ZIP: scena.json, rzut, modele/*.glb, grafika/*.png) → Capture, MAPP 3D, GLB, rzut PNG
 python -m mavinci_cad pakiet wizualizacja.zip --wyjscie wynik
 
 # Usługa HTTP dla CRM (na serwerze, tylko localhost; token w zmiennej środowiska)
@@ -163,7 +163,7 @@ Bez `--obiekt` warstwy `PODZIAL*` nie są rozpoznawane jako ściany — sala jes
 
 - `GET /v1/zdrowie` — `{"ok": true, "wersja": 1}`;
 - `POST /v1/rzut[?jednostki=…&skala=N]` — rzut obiektu (DXF, DWG, wektorowy PDF; `skala` — N dla PDF w skali 1:N bez opisanych wymiarów): `raport` (podsumowanie sali, części sal z nazwą, wysokością, polem i obrysem, ściany przesuwne, ostrzeżenia) i `pliki` (`podglad` PNG, `linie` — linie rzutu dla edytora wizualizacji w JSON `mavinci-rzut-linie`, `dxf` — gdy plik był DWG albo PDF). DWG wymaga LibreDWG na serwerze (`MAVINCI_DWG2DXF`) — bez niego komunikat, żeby wyeksportować DXF albo PDF;
-- `POST /v1/pakiet` — paczka wizualizacji (`package.py`): ZIP z `scena.json`, opcjonalnie `rzut.dxf|.dwg|.pdf` (części sal wybrane w `venue.parts` liczone od nowa jak w „Sale łączone”) i `modele/*.glb`; `pliki`: `capture_mvr`, `capture_mvr_glb`, `mapp3d`, `mapp3d_dxf`, `mapp3d_glosniki`, `web_glb`, `rzut_png`, `scena` oraz widoki z GLB (`render_views`): `widok_scena` (scena z widowni), `widok_calosc` (cała sala z góry), `obrot_0…7` (8 widoków dookoła — obracany podgląd w linku dla klienta) i `scena_usdz` (Quick Look na Macu, AR na iPhonie);
+- `POST /v1/pakiet` — paczka wizualizacji (`package.py`): ZIP z `scena.json`, opcjonalnie `rzut.dxf|.dwg|.pdf` (części sal wybrane w `venue.parts` liczone od nowa jak w „Sale łączone”), `modele/*.glb` i `grafika/*.png` (grafiki na frontach ekranów LED, telewizorów i ścianek — `params.image` elementu; na froncie mozaika do 120 kratek w 48 kolorach, `geometry.picture_mesh`; brak pliku — ostrzeżenie); `pliki`: `capture_mvr`, `capture_mvr_glb`, `mapp3d`, `mapp3d_dxf`, `mapp3d_glosniki`, `web_glb`, `rzut_png`, `scena` oraz widoki z GLB (`render_views`): `widok_scena` (scena z widowni), `widok_calosc` (cała sala z góry), `obrot_0…7` (8 widoków dookoła — obracany podgląd w linku dla klienta) i `scena_usdz` (Quick Look na Macu, AR na iPhonie);
 - `POST /v1/model?w=…&d=…&h=…[&jednostka=…&os=…&obrot=…]` — treść żądania to plik modelu (z `Content-Length` albo strumieniem `chunked`, do 250 MB), nazwa w nagłówku `X-Filename`; odpowiedź: `raport` i `pliki` (`glb`, `usdz`, `podglad` w base64); błąd — `{"blad": "…"}` z kodem 400/401/413/503/504.
 
 Plik trafia od razu na dysk, kawałkami (usługa nie trzyma go w pamięci), a potem jest przetwarzany w osobnym procesie (`python -m mavinci_cad model …`) z limitem czasu (300 s), procesora i pamięci (3 GB) — uszkodzony albo ogromny plik od producenta nie zatrzymuje usługi. Jedno zadanie naraz, kolejne czeka do 5 minut. Pliki są tylko w katalogu tymczasowym zadania.

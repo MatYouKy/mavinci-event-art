@@ -402,6 +402,41 @@ uniform vec4 uColor;
 out vec4 outColor;
 void main() { outColor = uColor; }`;
 
+/** Grafika na ekranie (u398): prostokąt z teksturą, przycięty do proporcji (`uCrop` — przesunięcie i skala UV). */
+const TEX_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aUv;
+uniform mat4 uViewProj;
+out vec2 vUv;
+void main() { gl_Position = uViewProj * vec4(aPos, 1.0); vUv = aUv; }`;
+
+const TEX_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform vec4 uCrop;
+out vec4 outColor;
+void main() { outColor = vec4(texture(uTex, uCrop.xy + vUv * uCrop.zw).rgb, 1.0); }`;
+
+/**
+ * Grafika na froncie elementu (ekran LED, telewizor, ścianka) w układzie sceny: `corners` — lewy dół, prawy dół,
+ * prawy góra, lewy góra (patrząc na front); `width`/`height` — wymiary frontu do przycięcia obrazu.
+ */
+export interface ScenePicture { url: string; corners: [Vec3, Vec3, Vec3, Vec3]; width: number; height: number }
+
+/** Wycinek obrazu wypełniający front (jak „cover”): przesunięcie i skala UV. */
+export function coverCrop(imageWidth: number, imageHeight: number, width: number, height: number): [number, number, number, number] {
+  if (!(imageWidth > 0 && imageHeight > 0 && width > 0 && height > 0)) return [0, 0, 1, 1];
+  const image = imageWidth / imageHeight;
+  const screen = width / height;
+  if (image > screen) {
+    const s = screen / image;
+    return [(1 - s) / 2, 0, s, 1];
+  }
+  const t = image / screen;
+  return [0, (1 - t) / 2, 1, t];
+}
+
 /** Sześcian jednostkowy (−0,5…0,5): pozycja + normalna, 36 wierzchołków. */
 function unitBox(): Float32Array {
   const faces: [Vec3, Vec3, Vec3][] = [
@@ -477,6 +512,14 @@ export class SceneRenderer {
   private uLight: WebGLUniformLocation | null;
   private uLineViewProj: WebGLUniformLocation | null;
   private uLineColor: WebGLUniformLocation | null;
+  /** Grafiki na ekranach: program z teksturą, tekstury według adresu (wczytywane raz), prostokąty do rysowania. */
+  private tex: WebGLProgram;
+  private uTexViewProj: WebGLUniformLocation | null;
+  private uTexCrop: WebGLUniformLocation | null;
+  private textures = new Map<string, { texture: WebGLTexture | null; width: number; height: number }>();
+  private pictures: { url: string; width: number; height: number; data: Static }[] = [];
+  /** Wczytana tekstura — widok do narysowania od nowa. */
+  onTexture: (() => void) | null = null;
   showWalls = true;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -489,6 +532,9 @@ export class SceneRenderer {
     this.uLight = gl.getUniformLocation(this.lit, 'uLight');
     this.uLineViewProj = gl.getUniformLocation(this.flat, 'uViewProj');
     this.uLineColor = gl.getUniformLocation(this.flat, 'uColor');
+    this.tex = this.program(TEX_VS, TEX_FS);
+    this.uTexViewProj = gl.getUniformLocation(this.tex, 'uViewProj');
+    this.uTexCrop = gl.getUniformLocation(this.tex, 'uCrop');
     const box = unitBox();
     const cylinder = unitCylinder();
     this.batches = {
@@ -593,6 +639,77 @@ export class SceneRenderer {
     });
   }
 
+  /** Grafiki na frontach elementów; tekstury wczytywane w tle (po wczytaniu — `onTexture`). */
+  setPictures(pictures: ScenePicture[]) {
+    const gl = this.gl;
+    for (const picture of this.pictures) {
+      gl.deleteBuffer(picture.data.buffer);
+      gl.deleteVertexArray(picture.data.vao);
+    }
+    this.pictures = pictures.map((p) => {
+      const vao = gl.createVertexArray()!;
+      gl.bindVertexArray(vao);
+      const buffer = gl.createBuffer()!;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      const [a, b, c, d] = p.corners;
+      // Dwa trójkąty: lewy dół, prawy dół, prawy góra / lewy dół, prawy góra, lewy góra (v od dołu obrazu).
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+        ...a, 0, 0, ...b, 1, 0, ...c, 1, 1,
+        ...a, 0, 0, ...c, 1, 1, ...d, 0, 1,
+      ]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+      gl.bindVertexArray(null);
+      this.loadTexture(p.url);
+      return { url: p.url, width: p.width, height: p.height, data: { vao, buffer, vertices: 6 } };
+    });
+    // Tekstury grafik, których już nie ma w scenie — zwolnione.
+    const used = new Set(pictures.map((p) => p.url));
+    for (const [url, entry] of this.textures) {
+      if (used.has(url)) continue;
+      if (entry.texture) gl.deleteTexture(entry.texture);
+      this.textures.delete(url);
+    }
+  }
+
+  private loadTexture(url: string) {
+    if (this.textures.has(url)) return;
+    const entry = { texture: null as WebGLTexture | null, width: 0, height: 0 };
+    this.textures.set(url, entry);
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      if (this.textures.get(url) !== entry) return;
+      const gl = this.gl;
+      const texture = gl.createTexture();
+      if (!texture) return;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      try {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      } catch {
+        // Obraz bez zgody na użycie w WebGL (CORS) — front bez grafiki.
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.deleteTexture(texture);
+        return;
+      }
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      entry.texture = texture;
+      entry.width = image.naturalWidth;
+      entry.height = image.naturalHeight;
+      this.onTexture?.();
+    };
+    image.src = url;
+  }
+
   setSolids(solids: RenderSolid[]) {
     const groups: Record<BatchKey, number[]> = { box: [], cylinder: [], boxClear: [], cylinderClear: [] };
     const meshGroups = new Map<string, { part: SolidMesh; clear: boolean; data: number[] }>();
@@ -636,6 +753,28 @@ export class SceneRenderer {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(group.data), gl.DYNAMIC_DRAW);
       batch.count = group.data.length / 20;
     }
+  }
+
+  /** Grafiki na frontach — nieprzezroczyste, tuż przed frontem (przesunięcie głębi, by nie migotały). */
+  private drawPictures(viewProj: Mat4) {
+    const ready = this.pictures.filter((p) => this.textures.get(p.url)?.texture);
+    if (!ready.length) return;
+    const gl = this.gl;
+    gl.useProgram(this.tex);
+    gl.uniformMatrix4fv(this.uTexViewProj, false, viewProj);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(-1, -2);
+    for (const picture of ready) {
+      const texture = this.textures.get(picture.url)!;
+      const crop = coverCrop(texture.width, texture.height, picture.width, picture.height);
+      gl.uniform4f(this.uTexCrop, crop[0], crop[1], crop[2], crop[3]);
+      gl.bindTexture(gl.TEXTURE_2D, texture.texture);
+      gl.bindVertexArray(picture.data.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, picture.data.vertices);
+    }
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   private drawMeshes(clear: boolean) {
@@ -686,6 +825,7 @@ export class SceneRenderer {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, b.vertices, b.count);
     }
     this.drawMeshes(false);
+    this.drawPictures(viewProj);
 
     gl.useProgram(this.flat);
     gl.uniformMatrix4fv(this.uLineViewProj, false, viewProj);

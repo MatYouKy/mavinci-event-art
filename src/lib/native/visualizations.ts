@@ -1,5 +1,5 @@
 import 'server-only';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { NativeContext } from './auth';
 import { can } from './auth';
 import { CadServiceError, runCadJob } from './cadService';
@@ -11,7 +11,8 @@ import {
 import { LOCATION_PLAN_BUCKET, planNameKey } from '@/lib/CRM/locations/locationPlans';
 import {
   DEFAULT_ROOM, VISUALIZATION_BUCKET, VISUALIZATION_SCENE_FORMAT, VISUALIZATION_SCENE_VERSION, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
-  DEFAULT_CEILING_M, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentIds, sceneOpenings,
+  DEFAULT_CEILING_M, GRAPHIC_FOLDER, GRAPHIC_MAX_BYTES, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentIds,
+  sceneGraphics, sceneOpenings,
   visualizationFileName, visualizationSummary,
   type LocationRoomSize, type SceneCatalogItem, type SceneKind, type SceneRoom, type VisualizationScene,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -356,13 +357,24 @@ async function ownerName(ctx: NativeContext, ownerId: string | null) {
   return personName(data as Row | null);
 }
 
+/** Podpisane adresy grafik sceny (`grafika/…png` → adres na godzinę) — do podglądu w edytorze. */
+async function graphicLinks(ctx: NativeContext, id: string, paths: string[]): Promise<Record<string, string>> {
+  if (!paths.length) return {};
+  const { data } = await ctx.supabase.storage.from(VISUALIZATION_BUCKET).createSignedUrls(paths.map((p) => `${id}/${p}`), LINK_TTL);
+  const out: Record<string, string> = {};
+  (data || []).forEach((entry, k) => {
+    if (entry?.signedUrl) out[paths[k]] = entry.signedUrl;
+  });
+  return out;
+}
+
 export async function getVisualization(ctx: NativeContext, id: string, origin: string) {
   const r = await rights(ctx);
   const row = await readRow(ctx, checkId(id));
   const scene = sceneOf(row);
-  const [plan, { catalog }, files, power, owner] = await Promise.all([
+  const [plan, { catalog }, files, power, owner, graphics] = await Promise.all([
     planDetail(ctx, row.plan_id ?? null), sceneCatalog(ctx, sceneEquipmentIds(scene)), buildLinks(ctx, row), visualizationPower(ctx, row, scene),
-    ownerName(ctx, ownerOf(row)),
+    ownerName(ctx, ownerOf(row)), graphicLinks(ctx, String(row.id), sceneGraphics(scene)),
   ]);
   return {
     visualization: {
@@ -393,6 +405,8 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
       owners: 'owner_id' in row,
       /** Przekazanie innemu pracownikowi: przypisany pracownik albo zarządzanie. */
       canAssign: 'owner_id' in row && (r.manage || (r.edit && ownerOf(row) === ctx.employee.id)),
+      /** Grafiki na ekranach (`params.image` → podpisany adres, u398). */
+      graphics,
     },
     plan,
     catalog,
@@ -726,11 +740,11 @@ export async function updateVisualization(ctx: NativeContext, body: Row) {
   return { ok: true, revision: (data![0] as Row).revision as number };
 }
 
-async function removeFolder(ctx: NativeContext, prefix: string, keep?: string) {
+async function removeFolder(ctx: NativeContext, prefix: string, keep: string[] = []) {
   const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
   const { data: folders } = await bucket.list(prefix, { limit: 1000 });
   for (const folder of folders || []) {
-    if (keep && folder.name === keep) continue;
+    if (keep.includes(folder.name)) continue;
     const path = `${prefix}/${folder.name}`;
     const { data: files } = await bucket.list(path, { limit: 1000 });
     const names = (files || []).map((file) => `${path}/${file.name}`);
@@ -753,6 +767,38 @@ export async function deleteVisualization(ctx: NativeContext, body: Row) {
   if (error) fail(error.message || 'Nie udało się usunąć wizualizacji.');
   if (!data?.length) fail('Nie masz uprawnień do usunięcia tej wizualizacji.', 403);
   return { ok: true };
+}
+
+// MARK: Grafiki na ekranach (u398)
+
+/** Wymiary PNG z nagłówka IHDR; `null` — to nie PNG. */
+function pngSize(bytes: Uint8Array): { width: number; height: number } | null {
+  const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length < 33 || magic.some((b, i) => bytes[i] !== b)) return null;
+  if (String.fromCharCode(...bytes.slice(12, 16)) !== 'IHDR') return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: dv.getUint32(16), height: dv.getUint32(20) };
+}
+
+/**
+ * Grafika na ekran (LED, telewizor, ścianka): PNG przygotowany przez CRM albo Maca (najdłuższy bok do 1920 px) → magazyn
+ * `visualizations/<id>/grafika/<skrót treści>.png`. Zmienia przypisany pracownik albo zarządzanie. Zwraca ścieżkę do `params.image`
+ * i podpisany adres do podglądu. Ten sam plik drugi raz — ta sama ścieżka.
+ */
+export async function uploadVisualizationGraphic(ctx: NativeContext, id: string, bytes: Uint8Array) {
+  const r = await rights(ctx);
+  const row = await readRow(ctx, checkId(id));
+  if (!canEditRow(r, row, ctx)) fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
+  if (bytes.length > GRAPHIC_MAX_BYTES) fail('Grafika jest za duża (najwyżej 12 MB po przygotowaniu).', 413);
+  const size = pngSize(bytes);
+  if (!size) fail('Grafika musi być plikiem PNG.');
+  if (!size!.width || !size!.height || size!.width > 4096 || size!.height > 4096) fail('Grafika do 4096 × 4096 px.');
+  const path = `${GRAPHIC_FOLDER}/${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.png`;
+  const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
+  const { error } = await bucket.upload(`${row.id}/${path}`, bytes, { contentType: 'image/png', upsert: true, cacheControl: '31536000' });
+  if (error) fail(`Nie udało się zapisać grafiki: ${error.message}`);
+  const links = await graphicLinks(ctx, String(row.id), [path]);
+  return { ok: true, path, url: links[path] ?? null, width: size!.width, height: size!.height };
 }
 
 // MARK: Przeliczenie w wizualizatorze
@@ -783,6 +829,14 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
       modelPaths[key] = `modele/${key}.glb`;
     } catch {
       // Bez modelu sprzęt stoi w scenie jako bryła zastępcza.
+    }
+  }
+  // Grafiki na ekranach (u398): pliki PNG z magazynu wizualizacji w paczce pod tą samą ścieżką (`grafika/…png`).
+  for (const path of sceneGraphics(scene)) {
+    try {
+      files.push({ name: path, data: await download(ctx, VISUALIZATION_BUCKET, `${id}/${path}`) });
+    } catch {
+      // Bez pliku ekran zostaje bez grafiki.
     }
   }
   // Kompozycje dekoracji: model GLB liczony tutaj (te same ustawienia — jeden model na wszystkich stołach).
@@ -849,7 +903,8 @@ export async function buildVisualization(ctx: NativeContext, body: Row) {
     .update({ build, built_revision: revision }).eq('id', id).select('id');
   if (error || !updated?.length) fail(error?.message || 'Nie udało się zapisać przeliczenia.');
   try {
-    await removeFolder(ctx, id, `${revision}-${stamp}`);
+    // Stare przeliczenia; grafiki na ekranach (`grafika/`) zostają.
+    await removeFolder(ctx, id, [`${revision}-${stamp}`, GRAPHIC_FOLDER]);
   } catch (err) {
     console.error('[visualizations] old files', err);
   }
@@ -957,11 +1012,19 @@ export async function duplicateVisualization(ctx: NativeContext, body: Row) {
     : ownerOf(row) === ctx.employee.id && body.keepLinks !== false
       ? { offer_id: row.offer_id ?? null, event_id: row.event_id ?? null, inquiry_id: row.inquiry_id ?? null }
       : { offer_id: null, event_id: null, inquiry_id: null };
+  const scene = sceneOf(row);
   const { data, error } = await ctx.supabase.from('visualizations').insert({
-    name, plan_id: row.plan_id, location_id: row.location_id, parts: row.parts || [], scene: sceneOf(row), ...links,
+    name, plan_id: row.plan_id, location_id: row.location_id, parts: row.parts || [], scene, ...links,
   }).select('id').single();
   if (error) fail(error.message || 'Nie udało się skopiować wizualizacji.');
-  return { ok: true, id: (data as Row).id as string };
+  const copyId = (data as Row).id as string;
+  // Grafiki na ekranach: kopia plików w folderze nowej wizualizacji (ścieżki w scenie bez id zostają te same).
+  const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
+  for (const path of sceneGraphics(scene)) {
+    const { error: copyError } = await bucket.copy(`${row.id}/${path}`, `${copyId}/${path}`);
+    if (copyError) console.error('[visualizations] copy graphic', copyError.message);
+  }
+  return { ok: true, id: copyId };
 }
 
 // MARK: Przypisanie do pracownika (u393)
@@ -1041,7 +1104,13 @@ export async function saveVisualizationBlock(ctx: NativeContext, body: Row) {
     format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: body.items, groupNames: body.groupNames,
   });
   if (!check.scene) fail(check.error);
-  const items = check.scene!.items;
+  // Grafiki na ekranach są plikami jednej wizualizacji — grupa w bibliotece bez nich.
+  const items = check.scene!.items.map((item) => {
+    if (item.params.image === undefined) return item;
+    const params = { ...item.params };
+    delete params.image;
+    return { ...item, params };
+  });
   if (!items.length) fail('Grupa nie ma elementów.');
   if (items.length > BLOCK_MAX_ITEMS) fail(`Grupa w bibliotece może mieć najwyżej ${BLOCK_MAX_ITEMS} elementów.`);
   const { data, error } = await ctx.supabase.from('visualization_blocks')
