@@ -1943,7 +1943,8 @@ struct SceneTower: Equatable {
                 let m = other.params["mount"]?.string
                 mount = m == "hanging" ? "hanging" : m == "stand" ? "stand" : "standing"
             case .speaker:
-                let m = other.params["stack"]?.string
+                // Ustawienie dozwolone dla karty (u440: subwoofer ze starszej sceny „na statywie” — na podłodze).
+                let m = SceneSubwoofer.stack(other, entry(other))
                 mount = m == "flown" ? "hanging" : m == "stand" ? "stand" : "standing"
             case .prop, .composition, .decor:
                 mount = "standing"
@@ -2253,7 +2254,9 @@ enum SceneGeometry {
             params["mount"] = .text(mount)
             z = mount == "hanging" ? 3.35 : stageHeight
         case .speaker:
-            let stack = entry?.defaults["stack"] ?? "ground"
+            // Ustawienie domyślne z karty, gdy dozwolone (u440: subwoofer nie staje na statywie).
+            let wanted = entry?.defaults["stack"] ?? "ground"
+            let stack = SceneSubwoofer.allowed(entry?.catalog).contains(where: { $0.value == wanted }) ? wanted : "ground"
             params["count"] = .number(1); params["stack"] = .text(stack)
             z = stack == "stand" ? 1.8 : 0
         case .table_round: params["diameter"] = .number(1.8); params["seats"] = .number(10); name = "Stół"
@@ -2534,7 +2537,8 @@ extension SceneGeometry {
             if item.params["mount"]?.string == "stand" { parts(SceneStructures.stand(top: item.z), 0, 0, 0, attached: true) }
         case .speaker:
             let count = max(1, Int(item.number("count", 1).rounded()))
-            let stack = item.params["stack"]?.string ?? "ground"
+            // Ustawienie dozwolone dla karty (u440: subwoofer nie stoi na statywie).
+            let stack = SceneSubwoofer.stack(item, entry)
             // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
             if stack == "stand" && item.z > 0.1 { parts(SceneStructures.stand(top: item.z), 0, 0, 0, attached: true) }
             // Sztyca w gnieździe na wierzchu stosu (u438): Gravity SP 2332 B albo TLS P 431 od wierzchu górnej skrzyni.

@@ -7,7 +7,7 @@
 
 import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerPole, speakerStack,
-  stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
+  speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
   type SceneItem, type SceneRoom, type SpeakerCabinet,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
@@ -232,7 +232,8 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       break;
     case 'speaker': {
       const count = Math.max(1, Math.round(num(p.count, 1)));
-      const stack = String(p.stack || 'ground');
+      // Ustawienie dozwolone dla karty (u440: subwoofer nie stoi na statywie).
+      const stack = speakerStackOf(item, entry);
       // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
       if (stack === 'stand' && item.z > 0.1) parts(standMeshes(item.z), 0, 0, 0, true);
       // Sztyca w gnieździe na wierzchu stosu (u438): Gravity SP 2332 B albo TLS P 431 od wierzchu górnej skrzyni.

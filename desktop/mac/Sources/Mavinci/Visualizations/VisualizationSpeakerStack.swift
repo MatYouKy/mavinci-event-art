@@ -354,3 +354,59 @@ enum ScenePole {
         }
     }
 }
+
+// MARK: Subwoofery (u440)
+
+/// Subwoofer z karty i jego ustawienia (u440, jak `speakerIsSub`, `speakerStacks`, `speakerStackOf`, `fixSpeakerStacks` w CRM):
+/// subwoofera nie stawia się na statywie, podwiesić można tylko taki z olinowaniem (900-LFC — MRK-900 pod ramą MG-LEOPARD/900;
+/// RCF SUB 8004-AS ma gniazdo M20 i kółka, QSC KS212C — bez punktów do podwieszenia).
+enum SceneSubwoofer {
+    /// Ustawienie głośnika: wartość `params["stack"]` i nazwa w panelu.
+    struct Option: Hashable {
+        let value: String
+        let label: String
+    }
+    static let stacks: [Option] = [
+        Option(value: "ground", label: "Na podłodze (stos)"), Option(value: "stand", label: "Na statywie"),
+        Option(value: "flown", label: "Podwieszony"),
+    ]
+    /// Subwoofery z olinowaniem do podwieszenia (model Meyer Sound).
+    private static let flyable: Set<MeyerModel> = [.lfc]
+
+    /// Subwoofer: „subwoofer” / „sub” / LFC w nazwie albo modelu karty albo model Meyer Sound z rodziny LFC w MAPP 3D.
+    static func isSub(_ entry: SceneCatalogEntry?) -> Bool {
+        guard let entry else { return false }
+        if (entry.mapp?["model"] ?? "").range(of: "lfc", options: .caseInsensitive) != nil { return true }
+        let text = "\(entry.name) \(entry.model ?? "")"
+        return text.range(of: #"subwoofer|\bsub\b|\bsub[\s-]?\d|\blfc\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Ustawienia dozwolone dla karty: subwoofer — na podłodze, podwieszony tylko z olinowaniem; inne — wszystkie.
+    static func allowed(_ entry: SceneCatalogEntry?) -> [Option] {
+        guard isSub(entry) else { return stacks }
+        let canFly = SceneMeyer.model(entry).map { flyable.contains($0) } ?? false
+        return stacks.filter { $0.value == "ground" || ($0.value == "flown" && canFly) }
+    }
+
+    /// Ustawienie głośnika dozwolone dla karty: niedozwolone (np. subwoofer na statywie) — na podłodze.
+    static func stack(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> String {
+        let raw = item.params["stack"]?.string ?? "ground"
+        return allowed(entry).contains(where: { $0.value == raw }) ? raw : "ground"
+    }
+
+    /// Subwoofery na statywie (albo podwieszone bez olinowania) ze starszych scen: na podłogę (ze statywu — z = 0); nazwy poprawionych.
+    static func fix(_ items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?) -> (items: [SceneItem], names: [String]) {
+        var names: [String] = []
+        let out = items.map { item -> SceneItem in
+            guard item.kind == .speaker else { return item }
+            let raw = item.params["stack"]?.string ?? "ground"
+            guard stack(item, entry(item)) != raw else { return item }
+            names.append(item.name)
+            var copy = item
+            if raw == "stand" { copy.z = 0 }
+            copy.params["stack"] = .text("ground")
+            return copy
+        }
+        return (names.isEmpty ? items : out, names)
+    }
+}

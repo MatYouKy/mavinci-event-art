@@ -38,13 +38,103 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
         case .walk: return "Gość"
         }
     }
-    var hint: String {
-        switch self {
-        case .perspective: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element (lewym albo prawym) — obróć widok wokół wskazanego miejsca, ⇧ — przesuń."
-        case .top: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok."
-        case .front, .side: return "Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok."
-        case .walk: return "Oczami gościa (1,65 m): W/S albo ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót, ⇧ — szybciej · przeciągnij — rozglądaj się · kółko / dwa palce — krok · dwuklik w podłogę — przejdź tam. Kliknij — zaznacz."
+}
+
+// MARK: Skróty widoku (u440)
+
+/// Skrót: klawisze albo gest i co robi.
+struct SceneShortcutRow: Hashable {
+    let keys: String
+    let text: String
+}
+
+/// Grupa skrótów (elementy, sala, widok, klawiatura).
+struct SceneShortcutGroup: Hashable {
+    let title: String
+    let rows: [SceneShortcutRow]
+}
+
+/// Skróty myszy, gładzika i klawiatury bieżącego widoku (u440, jak `sceneShortcuts.ts` w CRM) — pod przyciskiem „Skróty”
+/// w lewym dolnym rogu zamiast stałego paska podpowiedzi; na widoku zostają tylko podpowiedzi chwilowe.
+enum SceneShortcuts {
+    private static func row(_ keys: String, _ text: String) -> SceneShortcutRow { SceneShortcutRow(keys: keys, text: text) }
+
+    static let walk: [SceneShortcutRow] = [
+        row("W / S albo ↑ / ↓", "przód i tył"), row("A / D", "w bok"), row("← / →", "obrót"), row("⇧", "szybciej"),
+        row("Przeciągnij", "rozglądaj się"), row("Kółko albo dwa palce", "krok"), row("Dwuklik w podłogę", "przejdź tam"),
+    ]
+    static let select: [SceneShortcutRow] = [
+        row("Klik", "zaznacz (grupę w całości)"), row("Przeciągnij zaznaczone", "przesuń"), row("⌥ + przeciągnij zaznaczone", "kopia"),
+        row("⌘ / ⇧ + klik", "dodaj do zaznaczenia"), row("⌘ + przeciągnij zaznaczone", "obróć"), row("Dwuklik", "element w grupie"),
+        row("Prawy przycisk", "menu"),
+    ]
+    static let selectSide: [SceneShortcutRow] = [
+        row("Klik", "zaznacz"), row("Przeciągnij zaznaczone", "przesuń i zmień wysokość"), row("⌥ + przeciągnij zaznaczone", "kopia"),
+        row("⌘ / ⇧ + klik", "dodaj do zaznaczenia"), row("Prawy przycisk", "menu"),
+    ]
+    static let keys: [SceneShortcutRow] = [
+        row("⌘S", "zapisz"), row("⌘Z", "cofnij (z ⇧ — ponów)"), row("⌘A", "zaznacz wszystko w trybie"), row("⌘D", "powiel zaznaczone"),
+        row("⌘G", "grupuj (z ⇧ — rozgrupuj), w aranżacji"), row("⌫ / ⌦", "usuń zaznaczone"),
+        row("Strzałki", "przesuń o 10 cm (z ⇧ — o 1 m)"),
+        row("⇞ / ⇟", "wyżej / niżej o 10 cm"), row("R", "obróć o 15° (z ⇧ — w drugą stronę)"),
+        row("Esc", "odznacz, przerwij wskazywanie albo rysowanie"),
+    ]
+
+    /// Skróty widoku: `editingRoom` — tryb „Sala” z prawem zmian, `plan` — sala z rzutu (bez złotych narożników), `canEdit` — klawiatura.
+    static func groups(mode: SceneViewMode, editingRoom: Bool, plan: Bool, canEdit: Bool) -> [SceneShortcutGroup] {
+        if mode == .walk { return [SceneShortcutGroup(title: "Gość — oczami człowieka (1,65 m)", rows: walk + [row("Klik", "zaznacz")])] }
+        let pan = row("Dwa palce na gładziku", "przesuń widok (z ⌥ — przybliż)")
+        let zoom = row("Kółko myszy albo uszczypnięcie", "przybliż")
+        let view: [SceneShortcutRow] = mode == .perspective
+            ? [row("Przeciągnij tło albo niezaznaczony element (lewym albo prawym)", "obróć widok wokół wskazanego miejsca"),
+               row("⇧ + przeciągnij", "przesuń widok"), pan, zoom]
+            : [row("Przeciągnij tło albo niezaznaczony element", "przesuń widok"), pan, zoom]
+        var out: [SceneShortcutGroup] = []
+        if editingRoom {
+            var rows = [row("Środek obszaru", "przesuń (z ⌥ — bez przyciągania)"), row("⌥ + klik w obszar", "usuń obszar"),
+                        row("Biały narożnik obszaru", "zmień rozmiar")]
+            if !plan {
+                rows += [row("Złoty narożnik sali", "przeciągnij — ściany co 15° (z ⇧ — co 45°)"),
+                         row("Biały punkt na ścianie", "nowy narożnik")]
+            }
+            rows += [row("Słupy, okna, drzwi", "kliknij i przesuń"), row("„Prostokąt” / „Owal” w palecie", "rysowanie obszaru")]
+            out.append(SceneShortcutGroup(title: "Sala", rows: rows))
+        } else {
+            out.append(SceneShortcutGroup(title: "Elementy", rows: mode == .front || mode == .side ? selectSide : select))
         }
+        out.append(SceneShortcutGroup(title: "Widok", rows: view))
+        if canEdit { out.append(SceneShortcutGroup(title: "Klawiatura", rows: keys)) }
+        return out
+    }
+}
+
+/// Lista skrótów w dymku przycisku „Skróty”.
+private struct SceneShortcutsList: View {
+    let groups: [SceneShortcutGroup]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Skróty", systemImage: "keyboard").font(.headline)
+            ForEach(groups, id: \.title) { group in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(group.title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 3) {
+                        ForEach(group.rows, id: \.self) { row in
+                            GridRow {
+                                Text(row.keys)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 170, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(row.text).font(.caption).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 400, alignment: .leading)
     }
 }
 
@@ -117,7 +207,6 @@ struct SceneQuickLink: Equatable {
     /// Elementy w kadrze (u431, lista „W scenie” — dwuklik).
     func focus(_ ids: [String]) { coordinator?.focus(ids) }
 
-    var hint: String { mode.hint }
 }
 
 @MainActor final class VisualizationReadout: ObservableObject {
@@ -143,6 +232,8 @@ private struct ReadoutLabel: View {
 struct VisualizationCanvasView: View {
     @ObservedObject var store: VisualizationsStore
     @ObservedObject var controller: VisualizationSceneController
+    /// Lista skrótów pod przyciskiem „Skróty” (u440).
+    @State private var showShortcuts = false
 
     var body: some View {
         GeometryReader { geo in
@@ -240,12 +331,26 @@ struct VisualizationCanvasView: View {
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 4) {
                     ReadoutLabel(readout: controller.readout)
-                    Text(hint)
-                        .font(.caption2)
-                        .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.19))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                        .allowsHitTesting(false)
+                    HStack(alignment: .bottom, spacing: 8) {
+                        // Skróty widoku pod jedną ikoną (u440); na widoku — tylko podpowiedź chwilowa.
+                        Button { showShortcuts.toggle() } label: {
+                            Image(systemName: "keyboard").font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 26)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+                        .overlay(Circle().stroke(Color.accentColor, lineWidth: 1))
+                        .help("Skróty — mysz, gładzik i klawiatura w tym widoku")
+                        .popover(isPresented: $showShortcuts, arrowEdge: .top) { SceneShortcutsList(groups: shortcuts) }
+                        if let notice {
+                            Text(notice)
+                                .font(.caption2)
+                                .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.19))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
+                                .allowsHitTesting(false)
+                        }
+                    }
                 }
                 .padding(8)
             }
@@ -291,7 +396,9 @@ extension VisualizationCanvasView {
         return "Za mało przejścia: " + SceneGroups.elementsLabel(n)
     }
 
-    var hint: String {
+    /// Podpowiedź chwilowa na widoku (kąty ścian, wskazywanie punktu, rysowanie obszaru); skróty widoku — pod przyciskiem „Skróty”
+    /// (u440, `SceneShortcuts`).
+    var notice: String? {
         if let angles = controller.angleHint { return angles + " · ⇧ — co 45°, ⌥ — bez przyciągania kątów." }
         switch controller.pick {
         case .axis?: return "Kliknij na podłodze punkt osi symetrii (kierunek osi — w panelu „Sala”). Esc — anuluj."
@@ -302,13 +409,15 @@ extension VisualizationCanvasView {
             return "Kliknij na podłodze miejsce nowego " + what + " (zapis w karcie sali lokalizacji). Esc — anuluj."
         case nil: break
         }
-        guard store.editorMode == .room, store.canEdit else { return controller.hint }
-        if let kind = store.drawKind {
-            let what = "\(store.drawOp.label.lowercased()), \(SceneRoomShape.kindLabel(kind))"
-            return "Rysowanie obszaru (\(what)): przeciągnij po podłodze (⇧ — kwadrat / koło, ⌥ — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania."
-        }
-        let base = store.payload?.plan == nil ? " · złoty narożnik sali — przeciągnij (ściany co 15°, ⇧ — co 45°), biały punkt na ścianie — nowy narożnik" : ""
-        return "Sala: środek obszaru — przesuń (⌥ — bez przyciągania, ⌥ + klik — usuń), biały narożnik — rozmiar\(base) · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie."
+        guard store.editorMode == .room, store.canEdit, let kind = store.drawKind else { return nil }
+        let what = "\(store.drawOp.label.lowercased()), \(SceneRoomShape.kindLabel(kind))"
+        return "Rysowanie obszaru (\(what)): przeciągnij po podłodze (⇧ — kwadrat / koło, ⌥ — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania."
+    }
+
+    /// Skróty bieżącego widoku (u440).
+    var shortcuts: [SceneShortcutGroup] {
+        SceneShortcuts.groups(mode: controller.mode, editingRoom: store.editorMode == .room && store.canEdit,
+                              plan: store.payload?.plan != nil, canEdit: store.canEdit)
     }
 }
 

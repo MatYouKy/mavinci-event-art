@@ -306,6 +306,58 @@ export const SPEAKER_STACKS = [
   { value: 'ground', label: 'Na podłodze (stos)' }, { value: 'stand', label: 'Na statywie' }, { value: 'flown', label: 'Podwieszony' },
 ];
 
+// MARK: Subwoofery (u440)
+
+/**
+ * Subwoofer z karty (u440): „subwoofer” / „sub” / LFC w nazwie albo modelu (np. „Subwoofer Meyer Sound” 900 LFC, RCF SUB 8004-AS,
+ * „Subwoofer Aktywny Kardioidalny QSC KS212C”) albo model Meyer Sound z rodziny LFC w MAPP 3D.
+ */
+export function speakerIsSub(entry: Pick<SceneCatalogEntry, 'name' | 'model' | 'mapp'> | null | undefined): boolean {
+  if (!entry) return false;
+  if (/lfc/i.test(String(entry.mapp?.model ?? ''))) return true;
+  return /subwoofer|\bsub\b|\bsub[\s-]?\d|\blfc\b/i.test(`${entry.name ?? ''} ${entry.model ?? ''}`);
+}
+
+/**
+ * Subwoofery z olinowaniem do podwieszenia (u440, model Meyer Sound): 900-LFC — olinowanie MRK-900 pod ramą MG-LEOPARD/900
+ * (QuickFly). Inne subwoofery tylko stoją (RCF SUB 8004-AS — gniazdo M20 i kółka, QSC KS212C — bez punktów do podwieszenia).
+ */
+const FLYABLE_SUBS: readonly string[] = ['900-LFC'];
+
+/** Ustawienia głośnika z karty (u440): subwoofer bez statywu, podwieszony — tylko z olinowaniem; inne — wszystkie. */
+export function speakerStacks(entry: Pick<SceneCatalogEntry, 'name' | 'model' | 'mapp'> | null | undefined): typeof SPEAKER_STACKS {
+  if (!speakerIsSub(entry)) return SPEAKER_STACKS;
+  const flyable = FLYABLE_SUBS.includes(meyerModel(entry) ?? '');
+  return SPEAKER_STACKS.filter((s) => s.value === 'ground' || (s.value === 'flown' && flyable));
+}
+
+/** Ustawienie głośnika (`params.stack`) dozwolone dla karty (u440): niedozwolone (np. subwoofer na statywie) — na podłodze. */
+export function speakerStackOf(
+  item: Pick<SceneItem, 'params'>, entry: Pick<SceneCatalogEntry, 'name' | 'model' | 'mapp'> | null | undefined,
+): string {
+  const stack = String(item.params.stack || 'ground');
+  return speakerStacks(entry).some((s) => s.value === stack) ? stack : 'ground';
+}
+
+/**
+ * Subwoofery ustawione na statywie (albo podwieszone bez olinowania) w starszych scenach (u440): na podłogę (z = 0) — edytor
+ * poprawia je po wczytaniu sceny z prawem zmian. Nazwy poprawionych — do komunikatu.
+ */
+export function fixSpeakerStacks(
+  items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null,
+): { items: SceneItem[]; names: string[] } {
+  const names: string[] = [];
+  const out = items.map((item) => {
+    if (item.kind !== 'speaker') return item;
+    const entry = entryOf(item);
+    const stack = String(item.params.stack || 'ground');
+    if (speakerStackOf(item, entry) === stack) return item;
+    names.push(item.name);
+    return { ...item, z: stack === 'stand' ? 0 : item.z, params: { ...item.params, stack: 'ground' } };
+  });
+  return { items: names.length ? out : items, names };
+}
+
 // MARK: Skrzynie w stosie (u437)
 
 /**
@@ -739,8 +791,10 @@ export function linkAnchor(
   }
   for (const [truss, other] of [[a, b], [b, a]] as const) {
     if (truss.kind !== 'truss' || other.kind === 'truss') continue;
+    // Głośnik — ustawienie dozwolone dla karty (u440: subwoofer ze starszej sceny „na statywie” — na podłodze).
+    const stack = other.kind === 'speaker' ? speakerStackOf(other, entryOf(other)) : '';
     const mount = other.kind === 'fixture' ? (other.params.mount === 'hanging' ? 'hanging' : other.params.mount === 'stand' ? 'stand' : 'standing')
-      : other.kind === 'speaker' ? (other.params.stack === 'flown' ? 'hanging' : other.params.stack === 'stand' ? 'stand' : 'standing')
+      : other.kind === 'speaker' ? (stack === 'flown' ? 'hanging' : stack === 'stand' ? 'stand' : 'standing')
         : ['prop', 'composition', 'decor'].includes(other.kind) ? 'standing' : null;
     if (!mount || mount === 'stand') return null;
     const size = entryOf(truss)?.size_m ?? DEFAULT_SIZE;
@@ -1167,7 +1221,8 @@ export function newSceneItem(
       break;
     case 'speaker':
       params.count = 1;
-      params.stack = entry?.defaults.stack || 'ground';
+      // Ustawienie domyślne z karty, gdy dozwolone (u440: subwoofer nie staje na statywie).
+      params.stack = speakerStackOf({ params: { stack: entry?.defaults.stack || 'ground' } }, entry?.catalog);
       z = params.stack === 'stand' ? 1.8 : 0;
       break;
     case 'table_round':
@@ -2224,7 +2279,8 @@ export function cadScene(
         break;
       }
       case 'speaker': {
-        Object.assign(params, { count: num(p.count, 1), stack: p.stack || 'ground', mapp_name: item.name.slice(0, 30) });
+        // Ustawienie dozwolone dla karty (u440: subwoofer bez statywu, podwieszony tylko z olinowaniem).
+        Object.assign(params, { count: num(p.count, 1), stack: speakerStackOf(item, entry), mapp_name: item.name.slice(0, 30) });
         // Grono LINA na ramie (`visualizationMeyer.ts`, `arrays.py`): orientacja ramy, kąty od góry (pierwszy — górna LINA pod
         // ramą, w stosie 0), etykieta łącznika dolnej LINA na ramie i rama pod stosem.
         const rig = meyerRig(item, entry);

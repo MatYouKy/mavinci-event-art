@@ -15,11 +15,12 @@ import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
 import {
   AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS,
-  LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, SPEAKER_STACKS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
+  LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   speakerCabinets, speakerDelayText, speakerRearPatch, speakerStack, withSpeakerCabinets, type SpeakerCabinet,
   SPEAKER_POLE_LIMITS, movePoleRiders, speakerPole, speakerStackTop,
+  fixSpeakerStacks, speakerIsSub, speakerStackOf, speakerStacks,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
@@ -239,7 +240,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         const nextNames = scene.groupNames ?? {};
         const nextShapes = scene.shapes ?? [];
         revision.current = data.visualization.revision;
-        setItems(scene.items);
+        // Subwoofer na statywie (albo podwieszony bez olinowania) ze starszej sceny (u440): na podłogę — zmiana do zapisania.
+        const fixed = data.visualization.canEdit
+          ? fixSpeakerStacks(scene.items, (i) => (i.equipmentId ? data.catalog?.[i.equipmentId]?.catalog ?? null : null))
+          : { items: scene.items, names: [] };
+        if (fixed.names.length) {
+          showSnackbar(`Subwoofer nie stoi na statywie: ${fixed.names.join(', ')} — przestawione na podłogę. Zapisz wizualizację.`, 'info');
+        }
+        setItems(fixed.items);
         setRoom(nextRoom);
         setSettings(nextSettings);
         setGroupNames(nextNames);
@@ -777,12 +785,20 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       ? `Połączone w „${name}”: ${movedName} ${anchor.text} — przesuwają się razem.`
       : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
   };
-  /** „Statyw Gravity” z palety (u425): zaznaczone urządzenia oświetleniowe i głośniki stają na statywie (jak „Mocowanie” w panelu). */
+  /**
+   * „Statyw Gravity” z palety (u425): zaznaczone urządzenia oświetleniowe i głośniki stają na statywie (jak „Mocowanie” w panelu);
+   * subwoofery (u440) — nie.
+   */
   const standSelected = () => {
     if (!canEdit) return;
-    const targets = new Set(latest.current.filter((i) => selection.includes(i.id) && (i.kind === 'fixture' || i.kind === 'speaker')).map((i) => i.id));
+    const chosen = latest.current.filter((i) => selection.includes(i.id) && (i.kind === 'fixture' || i.kind === 'speaker'));
+    const entryOfItem = (i: SceneItem) => (i.equipmentId ? catalog[i.equipmentId]?.catalog ?? null : null);
+    const subs = chosen.filter((i) => i.kind === 'speaker' && !speakerStacks(entryOfItem(i)).some((s) => s.value === 'stand'));
+    const targets = new Set(chosen.filter((i) => !subs.includes(i)).map((i) => i.id));
     if (!targets.size) {
-      showSnackbar('Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”).', 'info');
+      showSnackbar(subs.length
+        ? 'Subwoofera nie stawia się na statywie Gravity — stoi na podłodze (podwiesić można tylko subwoofer z olinowaniem).'
+        : 'Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”).', 'info');
       return;
     }
     apply(latest.current.map((item) => {
@@ -790,7 +806,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const params = item.kind === 'fixture' ? { ...item.params, mount: 'stand' } : { ...item.params, stack: 'stand' };
       return { ...item, ...standPatch(item, params, true) };
     }));
-    showSnackbar(`Na statywie Gravity: ${targets.size} ${targets.size === 1 ? 'element' : 'elementy'} — wysokość statywu w polu „Wysokość”.`, 'success');
+    showSnackbar(`Na statywie Gravity: ${targets.size} ${targets.size === 1 ? 'element' : 'elementy'} — wysokość statywu w polu „Wysokość”.${
+      subs.length ? ' Subwoofery zostają na podłodze.' : ''}`, 'success');
   };
   /** Szukanie w całym magazynie z palety (u425): sprzęt bez wpisu „Wizualizacja” — jako prostopadłościan z wymiarów karty. */
   const searchWarehouse = useCallback(async (query: string): Promise<SceneCatalogItem[]> => {
@@ -2456,16 +2473,34 @@ function ItemPanel({
           {coverage?.distances.length ? ` Oś trafia w widownię (uszy) w odległości ${Array.from(new Set(coverage.distances)).map((d) => metres(d)).join(', ')}.` : ' Oś nie trafia w wysokość uszu — pochyl głośnik.'}
         </p>
       )}
-      {item.kind === 'speaker' && (
-        <label className="block">
-          <span className={label}>Ustawienie</span>
-          <select className={inputClass} disabled={!canEdit} value={String(item.params.stack || 'ground')}
-            onChange={(e) => onChange(standPatch(item, { ...item.params, stack: e.target.value }, e.target.value === 'stand'))}>
-            {SPEAKER_STACKS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-          </select>
-        </label>
+      {item.kind === 'speaker' && (() => {
+        // Subwoofer (u440): bez statywu; podwieszony — tylko z olinowaniem (900-LFC: MRK-900 pod ramą MG-LEOPARD/900).
+        const stacks = speakerStacks(entry?.catalog);
+        const sub = speakerIsSub(entry?.catalog);
+        return (
+          <label className="block">
+            <span className={label}>Ustawienie</span>
+            {stacks.length > 1 ? (
+              <select className={inputClass} disabled={!canEdit} value={speakerStackOf(item, entry?.catalog)}
+                onChange={(e) => onChange(standPatch(item, { ...item.params, stack: e.target.value }, e.target.value === 'stand'))}>
+                {stacks.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            ) : (
+              <span className="mt-1 block text-sm text-[#e5e4e2]">{stacks[0].label}</span>
+            )}
+            {sub && (
+              <span className="mt-1 block text-[11px] text-[#e5e4e2]/50">
+                {stacks.length > 1
+                  ? 'Subwoofer — na podłodze albo podwieszony na olinowaniu, bez statywu.'
+                  : 'Subwoofer — tylko na podłodze: nie stoi na statywie, a ten model nie ma olinowania do podwieszenia.'}
+              </span>
+            )}
+          </label>
+        );
+      })()}
+      {item.kind === 'speaker' && speakerStackOf(item, entry?.catalog) === 'stand' && (
+        <p className="text-xs text-[#e5e4e2]/60">{standText(item.z)}</p>
       )}
-      {item.kind === 'speaker' && item.params.stack === 'stand' && <p className="text-xs text-[#e5e4e2]/60">{standText(item.z)}</p>}
       {item.kind === 'speaker' && (
         <MeyerRigPanel item={item} catalog={entry?.catalog ?? null} canEdit={canEdit}
           onParams={(patch) => onChange({ params: { ...item.params, ...patch } })} onTilt={(tilt) => onChange({ tilt })} />

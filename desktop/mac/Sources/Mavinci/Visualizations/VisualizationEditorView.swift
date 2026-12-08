@@ -883,13 +883,25 @@ struct VisualizationItemPanel: View {
                     FixtureDmxFields(store: store, item: item)
                 }
                 if item.kind == .speaker {
-                    Picker("Ustawienie", selection: Binding(get: { item.params["stack"]?.string ?? "ground" }, set: { v in
-                        store.update(item.id) { Self.setStand(&$0, key: "stack", value: v, stand: v == "stand") }
-                    })) {
-                        Text("Na podłodze (stos)").tag("ground"); Text("Na statywie").tag("stand"); Text("Podwieszony").tag("flown")
+                    // Subwoofer (u440): bez statywu; podwieszony — tylko z olinowaniem (900-LFC: MRK-900 pod ramą MG-LEOPARD/900).
+                    let stacks = SceneSubwoofer.allowed(entry?.catalog)
+                    let stack = SceneSubwoofer.stack(item, entry?.catalog)
+                    if stacks.count > 1 {
+                        Picker("Ustawienie", selection: Binding(get: { stack }, set: { v in
+                            store.update(item.id) { Self.setStand(&$0, key: "stack", value: v, stand: v == "stand") }
+                        })) {
+                            ForEach(stacks, id: \.value) { Text($0.label).tag($0.value) }
+                        }
+                        .disabled(!store.canEdit)
+                    } else {
+                        LabeledContent("Ustawienie", value: stacks.first?.label ?? "Na podłodze (stos)")
                     }
-                    .disabled(!store.canEdit)
-                    if item.params["stack"]?.string == "stand" {
+                    if SceneSubwoofer.isSub(entry?.catalog) {
+                        Text(stacks.count > 1 ? "Subwoofer — na podłodze albo podwieszony na olinowaniu, bez statywu."
+                             : "Subwoofer — tylko na podłodze: nie stoi na statywie, a ten model nie ma olinowania do podwieszenia.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if stack == "stand" {
                         Text(Self.standText(item.z)).font(.caption).foregroundStyle(.secondary)
                     }
                 }

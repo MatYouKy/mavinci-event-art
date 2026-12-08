@@ -36,6 +36,8 @@ import { floorPattern, floorPatternUrl, floorPeriod } from './floorPattern';
 import type { VisualizationPowerPoint } from '@/lib/CRM/visualizations/visualizationPower';
 import type { PlanLines, VisualizationPlan } from './visualizationsApi';
 import VisualizationHint from './VisualizationHint';
+import VisualizationShortcuts from './VisualizationShortcuts';
+import { sceneShortcuts } from './sceneShortcuts';
 
 /*
  * Edytor sceny w 3D (CRM; Mac — `VisualizationCanvasView.swift` w SceneKit): sala z rzutu obiektu albo z wymiarów,
@@ -1608,24 +1610,15 @@ export default function VisualizationCanvas({
     return () => el.removeEventListener('wheel', onWheel);
   }, [requestDraw]);
 
-  const walkHint = 'Oczami gościa (1,65 m): W/S albo ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót, Shift — szybciej · przeciągnij — rozglądaj się · kółko — krok · dwuklik w podłogę — przejdź tam.';
-  const hint = mode === 'walk' && !lockedReason && !(picking && pickHint) && !editingRoom
-    ? viewer ? walkHint : `${walkHint} Kliknij — zaznacz.`
-    : viewer
-    ? mode === 'perspective'
-      ? 'Przeciągnij (lewym albo prawym przyciskiem) — obróć widok wokół wskazanego miejsca · Shift — przesuń · kółko albo dwa palce — przybliż.'
-      : 'Przeciągnij — przesuń widok · kółko albo dwa palce — przybliż.'
-    : lockedReason ? lockedReason : angleHint ? `${angleHint} · Shift — co 45°, Alt — bez przyciągania kątów.` : picking && pickHint
-    ? pickHint
+  // Podpowiedź chwilowa na widoku (blokada, kąty ścian, wskazywanie punktu, rysowanie obszaru); skróty myszy i klawiatury
+  // bieżącego widoku — pod ikoną „Skróty” (u440, `VisualizationShortcuts.tsx`).
+  const notice = lockedReason ? lockedReason
+    : angleHint ? `${angleHint} · Shift — co 45°, Alt — bez przyciągania kątów.`
+    : picking && pickHint ? pickHint
     : editingRoom && drawTool
-    ? 'Rysowanie obszaru: przeciągnij po podłodze (Shift — kwadrat / koło, Alt — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania.'
-    : editingRoom
-    ? `Sala: środek obszaru — przesuń (Alt — bez przyciągania, Alt + klik — usuń), biały narożnik — rozmiar${plan ? '' : ' · złoty narożnik sali — przeciągnij (ściany co 15°, Shift — co 45°), środek ściany — nowy narożnik'} · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie.`
-    : mode === 'perspective'
-    ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element (lewym albo prawym) — obróć widok wokół wskazanego miejsca, Shift — przesuń.'
-    : mode === 'top'
-      ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok.'
-      : 'Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok.';
+      ? 'Rysowanie obszaru: przeciągnij po podłodze (Shift — kwadrat / koło, Alt — od środka). Obszar przyciąga się do ścian, narożników i innych obszarów. Esc — koniec rysowania.'
+      : null;
+  const shortcuts = sceneShortcuts({ mode, viewer, editingRoom, plan: !!plan, canEdit: !viewer && !readOnly });
 
   return (
     <div ref={wrap} className="relative h-full w-full overflow-hidden rounded-lg bg-[#f4f3ee]">
@@ -1733,7 +1726,12 @@ export default function VisualizationCanvas({
           <Link2 className="h-4 w-4" />
         </button>
       )}
-      <div className={`pointer-events-none absolute bottom-2 left-2 max-w-[80%] rounded px-2 py-1 text-[11px] ${lockedReason ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#1f2330]'}`}>{hint}</div>
+      <div className="pointer-events-none absolute bottom-2 left-2 flex max-w-[80%] items-end gap-2">
+        <VisualizationShortcuts groups={shortcuts} />
+        {notice && (
+          <div className={`rounded px-2 py-1 text-[11px] ${lockedReason ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#1f2330]'}`}>{notice}</div>
+        )}
+      </div>
       {failed && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#f4f3ee] p-6 text-center text-sm text-[#1f2330]">{failed}</div>
       )}

@@ -3401,3 +3401,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationStructures.swift` (`SceneStructures.Portman`), `VisualizationModels.swift`, `VisualizationLights.swift`, `VisualizationLightFields.swift` — te same liczby.
 - **Wizualizator** — `structures.py`, `geometry.py` (podstawa P2 jako osobna część), test `test_portman_fixtures`, README.
 - **Telefon, serwer, migracja** — bez zmian (model z marki i modelu karty, bez nowych parametrów sceny).
+
+## Subwoofery bez statywu, skróty pod jedną ikoną (u440)
+
+- **CRM i link dla klienta** — `visualizationScene.ts` (subwoofer z karty, dozwolone ustawienia, poprawka starszych scen, `cadScene`), `visualizationSolids.ts`, `VisualizationEditor.tsx`, nowe `sceneShortcuts.ts` i `VisualizationShortcuts.tsx`, `VisualizationCanvas.tsx`.
+- **Mac** — `VisualizationSpeakerStack.swift` (`SceneSubwoofer`), `VisualizationModels.swift`, `VisualizationEditorView.swift`, `VisualizationsStore.swift`, `VisualizationCanvasView.swift` (`SceneShortcuts`).
+- **Wizualizator** — bez zmian (ustawienie subwoofera poprawia `cadScene`).
+- **Telefon, serwer, migracja** — bez zmian.

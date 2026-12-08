@@ -397,6 +397,15 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 let present = Set(items.map(\.id))
                 selection = selection.filter { present.contains($0) }
                 savedDoc = currentDoc
+                // Subwoofer na statywie (albo podwieszony bez olinowania) ze starszej sceny (u440): na podłogę — zmiana do zapisania.
+                if canEdit {
+                    let fixed = SceneSubwoofer.fix(items) { item in item.equipmentId.flatMap { self.catalog[$0]?.catalog } }
+                    if !fixed.names.isEmpty {
+                        items = fixed.items
+                        let names = fixed.names.joined(separator: ", ")
+                        workspace?.snack = Snack(kind: .info, text: "Subwoofer nie stoi na statywie: \(names) — przestawione na podłogę. Zapisz wizualizację.")
+                    }
+                }
             }
             for (path, address) in detail.visualization.graphics ?? [:] {
                 if let url = URL(string: address) { graphicURLs[path] = url }
@@ -1424,13 +1433,20 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
     }
 
-    /// „Statyw Gravity” z palety (u425, jak w CRM): zaznaczone urządzenia oświetleniowe i głośniki na statywie (jak „Mocowanie”).
-    /// Funkcja zniknęła przy u428 razem z dawnym `linkPartner` — przywrócona w u432 (błąd budowania aplikacji na Maca).
+    /// „Statyw Gravity” z palety (u425, jak w CRM): zaznaczone urządzenia oświetleniowe i głośniki na statywie (jak „Mocowanie”);
+    /// subwoofery (u440) — nie. Funkcja zniknęła przy u428 razem z dawnym `linkPartner` — przywrócona w u432.
     func standSelected() {
         guard canEdit, let workspace else { return }
-        let targets = Set(items.filter { selection.contains($0.id) && ($0.kind == .fixture || $0.kind == .speaker) }.map(\.id))
+        let chosen = items.filter { selection.contains($0.id) && ($0.kind == .fixture || $0.kind == .speaker) }
+        let subs = Set(chosen.filter { item in
+            let entry = item.equipmentId.flatMap { catalog[$0]?.catalog }
+            return item.kind == .speaker && !SceneSubwoofer.allowed(entry).contains(where: { $0.value == "stand" })
+        }.map(\.id))
+        let targets = Set(chosen.map(\.id)).subtracting(subs)
         guard !targets.isEmpty else {
-            workspace.snack = Snack(kind: .info, text: "Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”).")
+            workspace.snack = Snack(kind: .info, text: subs.isEmpty
+                ? "Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”)."
+                : "Subwoofera nie stawia się na statywie Gravity — stoi na podłodze (podwiesić można tylko subwoofer z olinowaniem).")
             return
         }
         var next = items
@@ -1439,7 +1455,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             if !SceneStructures.Gravity.range.contains(next[index].z) { next[index].z = 1.8 }
         }
         apply(next)
-        workspace.succeed("Na statywie Gravity: \(targets.count) \(targets.count == 1 ? "element" : "elementy") — wysokość statywu w polu „Wysokość”")
+        let skipped = subs.isEmpty ? "" : " Subwoofery zostają na podłodze."
+        let count = "\(targets.count) \(targets.count == 1 ? "element" : "elementy")"
+        workspace.succeed("Na statywie Gravity: \(count) — wysokość statywu w polu „Wysokość”." + skipped)
     }
 
     func ungroup() {
