@@ -1,0 +1,272 @@
+import Foundation
+import SwiftUI
+
+// Skrzynie w stosie (u437) — jak `SpeakerCabinet`, `speakerCabinets`, `speakerStack` w CRM (`visualizationScene.ts`) i panel
+// „Skrzynie w stosie” (`SpeakerStackView.tsx`): każda skrzynia stosu od góry może stać tyłem (kardioida — obrót o 180° wokół jej
+// środka), mieć opóźnienie i odwróconą polaryzację wyjścia procesora dla MAPP 3D. Parametry elementu: `rear` i `invert` — „0”/„1”
+// rozdzielone spacjami, `delays` — milisekundy; brak — wszystkie przodem, 0 ms, polaryzacja +. Grono na ramie tych ustawień nie ma.
+
+/// Skrzynia stosu: tyłem, opóźnienie [ms], odwrócona polaryzacja („−”).
+struct SpeakerCabinet: Equatable {
+    var rear = false
+    var delay = 0.0
+    var invert = false
+}
+
+/// Skrzynia wskazana w widoku: element, skrzynia od góry i numer wskazania (to samo wskazanie drugi raz też podświetla).
+struct SpeakerCabinetFocus: Equatable {
+    let id: String
+    let index: Int
+    let seq: Int
+}
+
+enum SceneSpeakerStack {
+    /// Opóźnienie skrzyni [ms] — jak wyjście procesora GALAXY.
+    static let delayMax = 1000.0
+
+    /// Skrzynie od góry w układzie elementu (x — w przód, z — od `item.z`) i wymiary skrzyni.
+    struct Stack {
+        let poses: [MeyerPose]
+        let depth: Double
+        let height: Double
+        let flown: Bool
+    }
+
+    private static func tokens(_ value: SceneParam?) -> [String] {
+        guard let text = value?.string else { return [] }
+        return text.split(whereSeparator: { $0 == " " || $0 == ";" || $0 == "\t" || $0 == "\n" }).map(String.init)
+    }
+
+    private static func delayValue(_ token: String?) -> Double {
+        guard let token, let n = Double(token.replacingOccurrences(of: ",", with: ".")), n.isFinite else { return 0 }
+        return min(delayMax, max(0, (n * 100).rounded() / 100))
+    }
+
+    /// Opóźnienie w parametrze — liczba z kropką bez zbędnych zer („3.8”, „0”).
+    private static func delayToken(_ ms: Double) -> String {
+        let v = (ms * 100).rounded() / 100
+        return v == v.rounded() ? String(Int(v)) : String(v)
+    }
+
+    /// Ustawienia skrzyń od góry (tyle, ile skrzyń).
+    static func cabinets(_ params: [String: SceneParam], count: Int) -> [SpeakerCabinet] {
+        let rear = tokens(params["rear"]), invert = tokens(params["invert"]), delays = tokens(params["delays"])
+        return (0..<max(1, count)).map { k in
+            SpeakerCabinet(rear: k < rear.count && rear[k] == "1", delay: delayValue(k < delays.count ? delays[k] : nil),
+                           invert: k < invert.count && invert[k] == "1")
+        }
+    }
+
+    /// Parametry elementu z ustawieniami skrzyń (domyślne — bez parametru).
+    static func with(_ params: [String: SceneParam], _ cabinets: [SpeakerCabinet]) -> [String: SceneParam] {
+        var next = params
+        next["rear"] = nil
+        next["invert"] = nil
+        next["delays"] = nil
+        if cabinets.contains(where: { $0.rear }) {
+            next["rear"] = .text(cabinets.map { $0.rear ? "1" : "0" }.joined(separator: " "))
+        }
+        if cabinets.contains(where: { $0.invert }) {
+            next["invert"] = .text(cabinets.map { $0.invert ? "1" : "0" }.joined(separator: " "))
+        }
+        if cabinets.contains(where: { $0.delay > 0 }) {
+            next["delays"] = .text(cabinets.map { delayToken($0.delay) }.joined(separator: " "))
+        }
+        return next
+    }
+
+    /// Skrzynia obrócona tyłem albo przodem (jak `speakerRearPatch` w CRM). 900-LFC (Meyer Sound): skrzynia tyłem bez własnych
+    /// ustawień dostaje odwróconą polaryzację i +3,8 ms, obrócona z powrotem przodem — te ustawienia zdejmuje; inne zostają.
+    static func rearPatch(_ cabinet: SpeakerCabinet, rear: Bool, entry: SceneCatalogEntry?) -> SpeakerCabinet {
+        var next = cabinet
+        next.rear = rear
+        guard SceneMeyer.model(entry) == .lfc else { return next }
+        let plain = cabinet.delay == 0 && !cabinet.invert
+        let meyer = cabinet.delay == SceneMeyer.lfcRearDelayMs && cabinet.invert == SceneMeyer.lfcRearInvert
+        if rear && plain { return SpeakerCabinet(rear: true, delay: SceneMeyer.lfcRearDelayMs, invert: SceneMeyer.lfcRearInvert) }
+        if !rear && meyer { return SpeakerCabinet() }
+        return next
+    }
+
+    /// Skrzynie stosu od góry — z olinowania Meyer Sound albo z wymiarów karty (jak bryły). Grono na ramie (LINA na MG-MINA albo
+    /// model z ramą do gron w MAPP 3D, jak `speaker_array` w cad-service) i element bez głośnika — `nil`.
+    static func stack(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Stack? {
+        guard item.kind == .speaker else { return nil }
+        let count = max(1, Int(item.number("count", 1).rounded()))
+        if let mapp = entry?.mapp, !(mapp["model"] ?? "").isEmpty, !(mapp["array_frame"] ?? "").isEmpty, count >= 2,
+           item.params["array"]?.bool != false {
+            return nil
+        }
+        if let rig = SceneMeyer.rig(item, entry) {
+            return rig.array ? nil : Stack(poses: rig.cabinets, depth: rig.cabinet.depth, height: rig.cabinet.height, flown: rig.flown)
+        }
+        let size = entry?.size ?? SceneGeometry.defaultSize
+        let flown = item.params["stack"]?.string == "flown"
+        let poses = (0..<count).map { k -> MeyerPose in
+            MeyerPose(x: 0, z: flown ? -(Double(k) + 0.5) * size.h : (Double(count - k) - 0.5) * size.h, a: item.tilt)
+        }
+        return Stack(poses: poses, depth: size.d, height: size.h, flown: flown)
+    }
+
+    /// Skrzynia stosu (od góry) najbliżej punktu rzutu — kliknięcie w widoku; `nil` — element bez stosu.
+    static func cabinetAt(_ item: SceneItem, _ entry: SceneCatalogEntry?, _ point: SIMD3<Double>) -> Int? {
+        guard let stack = stack(item, entry) else { return nil }
+        let t = item.rotation * .pi / 180
+        let lx = (point.x - item.x) * cos(t) + (point.y - item.y) * sin(t)
+        let lz = point.z - item.z
+        var best = 0
+        var distance = Double.infinity
+        for (k, pose) in stack.poses.enumerated() {
+            let dx = lx - pose.x, dz = lz - pose.z
+            let d = (dx * dx + dz * dz).squareRoot()
+            if d < distance {
+                distance = d
+                best = k
+            }
+        }
+        return distance <= max(stack.depth, stack.height) ? best : nil
+    }
+
+    /// Opóźnienie dla ludzi („3,8 ms”).
+    static func delayText(_ ms: Double) -> String {
+        String(format: "%g", (ms * 100).rounded() / 100).replacingOccurrences(of: ".", with: ",") + " ms"
+    }
+}
+
+/// Skrzynie w stosie w panelu elementu (jak `SpeakerStackPanel` i `SpeakerStackView.tsx` w CRM): rysunek stosu z boku (front grubą
+/// linią i strzałką kierunku, skrzynie tyłem — pomarańczowo) i wiersz na skrzynię od góry — przodem / tyłem, opóźnienie [ms],
+/// polaryzacja. Skrzynia wskazana w widoku (`store.cabinetFocus`) i pod kursorem — podświetlona.
+struct SpeakerStackView: View {
+    @ObservedObject var store: VisualizationsStore
+    let item: SceneItem
+    let entry: SceneCatalogEntry?
+    let stack: SceneSpeakerStack.Stack
+    @Environment(\.crmTheme) private var theme
+    @State private var hover: Int?
+
+    private static let rowHeight: CGFloat = 24, gap: CGFloat = 4, width: CGFloat = 46
+    private static let rear = Color(red: 0.88, green: 0.48, blue: 0.12)
+
+    var body: some View {
+        let count = stack.poses.count
+        let cabinets = SceneSpeakerStack.cabinets(item.params, count: count)
+        let focus = store.cabinetFocus?.id == item.id ? store.cabinetFocus?.index : nil
+        let active = hover ?? focus
+        let rearCount = cabinets.filter { $0.rear }.count
+        let processed = cabinets.filter { $0.delay > 0 || $0.invert }.count
+        let facing: String = rearCount > 0 ? "\(rearCount) z \(count) tyłem" : "wszystkie przodem"
+        let header: String = count > 1 ? "Skrzynie w stosie — od góry (\(facing))" : "Skrzynia"
+        let hint: String = "Kliknij skrzynię w widoku — wskaże jej wiersz; prawy przycisk — „Obróć tyłem” od razu. Opóźnienie i polaryzacja "
+            + "trafiają do tabeli MAPP 3D — skrzynie z innymi ustawieniami dostają osobne wyjście procesora."
+            + (count == 1 ? " Stos: wpisz liczbę w „Skrzynie”." : "")
+        VStack(alignment: .leading, spacing: 6) {
+            Text(header).font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 8) {
+                VStack(spacing: Self.gap) {
+                    ForEach(0..<count, id: \.self) { k in
+                        drawing(cabinets[k], on: active == k)
+                            .frame(width: Self.width, height: Self.rowHeight)
+                            .contentShape(Rectangle())
+                            .onTapGesture { store.focusCabinet(item.id, k) }
+                            .onHover { inside in lineHover(k, inside) }
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                .accessibilityLabel("Stos \(count) skrzyń z boku — przód w prawo")
+                VStack(alignment: .leading, spacing: Self.gap) {
+                    ForEach(0..<count, id: \.self) { k in line(k, cabinets[k], on: active == k) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Text(hint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if SceneMeyer.model(entry) == .lfc {
+                Text("900-LFC (Meyer Sound): kardioida — trzy skrzynie, jedna tyłem; skrzynia tyłem — polaryzacja odwrócona i +\(SceneSpeakerStack.delayText(SceneMeyer.lfcRearDelayMs)) (ustawiane przy obróceniu). Proporcję skrzyń przodem i tyłem sprawdź w MAPP 3D.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if processed > 0 {
+                Text("Skrzyń z opóźnieniem albo odwróconą polaryzacją: \(processed).").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    /// Wiersz skrzyni `k`: numer, przodem / tyłem, opóźnienie i polaryzacja.
+    @ViewBuilder private func line(_ k: Int, _ cabinet: SpeakerCabinet, on: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text("\(k + 1)").font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(theme.accent).frame(width: 14)
+            Picker("Skrzynia \(k + 1): kierunek", selection: Binding(get: { cabinet.rear }, set: { rear in
+                store.changeCabinet(item.id, k) { c, e in SceneSpeakerStack.rearPatch(c, rear: rear, entry: e) }
+            })) {
+                Text("Przód").tag(false)
+                Text("Tył").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 84)
+            .help("Skrzynia \(k + 1) od góry: przodem albo tyłem (kardioida)")
+            TextField("ms", value: Binding(get: { cabinet.delay }, set: { v in
+                let ms = min(SceneSpeakerStack.delayMax, max(0, (v * 100).rounded() / 100))
+                if ms != cabinet.delay { store.changeCabinet(item.id, k) { c, _ in var n = c; n.delay = ms; return n } }
+            }), format: .number.precision(.fractionLength(0...2)))
+            .textFieldStyle(.roundedBorder)
+            .labelsHidden()
+            .controlSize(.small)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 50)
+            .help("Skrzynia \(k + 1) od góry: opóźnienie [ms]")
+            Text("ms").font(.caption2).foregroundStyle(.secondary)
+            Picker("Skrzynia \(k + 1): polaryzacja", selection: Binding(get: { cabinet.invert }, set: { invert in
+                store.changeCabinet(item.id, k) { c, _ in var n = c; n.invert = invert; return n }
+            })) {
+                Text("+").tag(false)
+                Text("−").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 52)
+            .help("Skrzynia \(k + 1) od góry: polaryzacja (− — odwrócona)")
+        }
+        .disabled(!store.canEdit)
+        .padding(.horizontal, 4)
+        .frame(height: Self.rowHeight)
+        .background(RoundedRectangle(cornerRadius: 5).fill(on ? theme.accent.opacity(0.15) : Color.clear))
+        .onHover { inside in lineHover(k, inside) }
+    }
+
+    /// Skrzynia z boku (przód w prawo): korpus w skali stosu, front grubą linią i strzałka kierunku.
+    private func drawing(_ cabinet: SpeakerCabinet, on: Bool) -> some View {
+        let accent = theme.accent
+        return Canvas { context, size in
+            let s = min(Double(size.height - 2) / stack.height, Double(size.width - 16) / stack.depth)
+            let w = stack.depth * s, h = stack.height * s
+            let cx = Double(size.width) / 2, cy = Double(size.height) / 2
+            let body = CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
+            context.fill(Path(roundedRect: body, cornerRadius: 1.5), with: .color(on ? accent.opacity(0.35) : Color(white: 0.24)))
+            context.stroke(Path(roundedRect: body, cornerRadius: 1.5), with: .color(on ? accent : Color.primary.opacity(0.45)), lineWidth: 1)
+            let dir: Double = cabinet.rear ? -1 : 1
+            let front = cx + dir * w / 2
+            let color: Color = on ? accent : cabinet.rear ? Self.rear : Color.primary.opacity(0.85)
+            var edge = Path()
+            edge.move(to: CGPoint(x: front, y: cy - h / 2 + 1))
+            edge.addLine(to: CGPoint(x: front, y: cy + h / 2 - 1))
+            context.stroke(edge, with: .color(color), lineWidth: 2.5)
+            var arrow = Path()
+            arrow.move(to: CGPoint(x: front + dir * 3, y: cy - 3.5))
+            arrow.addLine(to: CGPoint(x: front + dir * 8, y: cy))
+            arrow.addLine(to: CGPoint(x: front + dir * 3, y: cy + 3.5))
+            context.stroke(arrow, with: .color(color), style: StrokeStyle(lineWidth: 1.25, lineJoin: .round))
+        }
+    }
+
+    /// Kursor nad wierszem `k` albo poza nim (wyjście czyści podświetlenie, tylko gdy nie ma już innego).
+    private func lineHover(_ k: Int, _ inside: Bool) {
+        if inside {
+            hover = k
+        } else if hover == k {
+            hover = nil
+        }
+    }
+}

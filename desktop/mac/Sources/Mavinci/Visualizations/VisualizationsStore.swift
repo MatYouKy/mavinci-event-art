@@ -154,6 +154,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var lines: PlanLinesFile?
     /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
     @Published var selection: Set<String> = []
+    /// Skrzynia stosu głośników wskazana w widoku (u437) — wiersz w „Skrzynie w stosie” panelu elementu.
+    @Published var cabinetFocus: SpeakerCabinetFocus?
+    private var cabinetClicks = 0
     /// Nazwy grup (`scene.groupNames`) — zapisywane razem ze sceną (poza cofaniem).
     @Published private(set) var groupNames: [String: String] = [:]
     /// Pytanie „Usunąć …?” (Delete / Backspace, menu, panel).
@@ -751,6 +754,22 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         guard let index = next.firstIndex(where: { $0.id == id }) else { return }
         change(&next[index])
         apply(next)
+    }
+
+    /// Skrzynia stosu wskazana w widoku (u437): kliknięcie albo prawy przycisk na skrzyni głośnika.
+    func focusCabinet(_ id: String, _ index: Int) {
+        cabinetClicks += 1
+        cabinetFocus = SpeakerCabinetFocus(id: id, index: index, seq: cabinetClicks)
+    }
+
+    /// Ustawienia skrzyni stosu (od góry) elementu `id` (u437, jak `changeCabinet` w CRM).
+    func changeCabinet(_ id: String, _ index: Int, _ change: (SpeakerCabinet, SceneCatalogEntry?) -> SpeakerCabinet) {
+        guard canEdit, let item = items.first(where: { $0.id == id }) else { return }
+        let found = entry(item)
+        guard let stack = SceneSpeakerStack.stack(item, found), index < stack.poses.count else { return }
+        var cabinets = SceneSpeakerStack.cabinets(item.params, count: stack.poses.count)
+        cabinets[index] = change(cabinets[index], found)
+        update(id) { $0.params = SceneSpeakerStack.with($0.params, cabinets) }
     }
 
     /// Zmiana wszystkich zaznaczonych elementów (strzałki).

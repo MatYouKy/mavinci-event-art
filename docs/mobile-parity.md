@@ -3380,3 +3380,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM i link dla klienta** — `VisualizationCanvas.tsx` (`orbitAround`, `pivotAt`, prawy przycisk obraca, Shift / środkowy przesuwa, podpowiedzi).
 - **Mac** — `VisualizationCanvasView.swift` (to samo).
 - **Telefon, serwer, wizualizator, migracja** — bez zmian.
+
+## Skrzynie w stosie — przodem / tyłem, opóźnienie i polaryzacja (u437)
+
+- **CRM i link dla klienta** — `visualizationScene.ts` (parametry `rear` / `delays` / `invert`, `speakerStack`, `speakerCabinetAt`, sprawdzenie, `cadScene`), `visualizationMeyer.ts` (`LFC_STACK`, ostrzeżenie: najwyżej 3 × 900-LFC na podłożu), `visualizationSolids.ts` (skrzynia tyłem obrócona o 180°), nowy `SpeakerStackView.tsx`, `VisualizationEditor.tsx` (`SpeakerStackPanel`, menu skrzyni), `VisualizationCanvas.tsx` (skrzynia pod kursorem).
+- **Mac** — nowy `VisualizationSpeakerStack.swift` (`SceneSpeakerStack`, `SpeakerStackView`), `VisualizationModels.swift`, `VisualizationMeyer.swift`, `VisualizationsStore.swift` (`focusCabinet`, `changeCabinet`), `VisualizationEditorView.swift`, `VisualizationCanvasView.swift` (kliknięcie i menu skrzyni).
+- **Wizualizator** — `scene.py` (`speaker_cabinets`), `geometry.py`, `meyer.py`, `export_mapp.py` (skrzynie tyłem jako Individual Loudspeaker, osobne wyjścia GALAXY, nowe kolumny), `export_mapp_project.py` (notatka z ustawieniami wyjść, `ustawienia_wyjsc`), test `test_speaker_stack_cardioid`, README.
+- **Telefon, serwer, migracja** — bez zmian (parametry w JSON sceny).

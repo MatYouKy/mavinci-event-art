@@ -50,7 +50,7 @@ from .export_mapp_project import (PROCESSOR, assign_outputs, audience_zones, exp
                                   output_labels)
 from .geometry import Geometry, Part
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
-from .scene import Scene, item_matrix
+from .scene import Scene, SpeakerCabinet, item_matrix, speaker_cabinets
 
 LAYER_NAMES = {
     "Scena": ("SCENA", 8),
@@ -71,6 +71,33 @@ MAPP_GROUNDSTACK = "Groundstacked Loudspeaker System"
 MAPP_FLOWN = "Flown Loudspeaker System"
 REF_FRONT_FACE = "Front of Loudspeaker"
 REF_SYSTEM = "Front"
+FACING = {False: "przodem", True: "tyłem"}
+POLARITY = {False: "+", True: "−"}
+
+
+def _turned(angle: float) -> float:
+    """Kąt obrócony o 180° w zakresie (−180°, 180°]."""
+    a = (angle + 180.0) % 360.0
+    return round(a - 360.0 if a > 180.0 else a, 4)
+
+
+def _processing_groups(name: str, cabinets: list[SpeakerCabinet]) -> dict[tuple[float, bool], str]:
+    """Zestaw (osobne wyjście procesora) dla ustawień skrzyń elementu (u437): 0 ms i polaryzacja + — nazwa elementu; inne
+    ustawienia — nazwa z dopiskiem („SUB L TYŁ”, gdy tak ustawione są tylko skrzynie tyłem)."""
+    out: dict[tuple[float, bool], str] = {}
+    used: Counter = Counter()
+    for c in cabinets:
+        key = c.processing()
+        if key in out:
+            continue
+        if key == (0.0, False):
+            out[key] = name
+            continue
+        same = [o for o in cabinets if o.processing() == key]
+        base = f"{name} {'TYŁ' if all(o.rear for o in same) else 'OPÓŹN.' if c.delay else 'POL. −'}"
+        used[base] += 1
+        out[key] = base if used[base] == 1 else f"{base} {used[base]}"
+    return out
 
 
 def ascii_layer(name: str, prefix: str = "") -> str:
@@ -176,6 +203,8 @@ def speaker_rows(scene: Scene) -> list[dict]:
                 "x": x, "y": y, "z": z,
                 "obrot_z": item.rz, "pochylenie": item.tilt,
                 "rola": item.params.get("role", ""),
+                # Skrzynie w stosie (u437): kierunek i ustawienia wyjścia procesora (opóźnienie, polaryzacja).
+                "kierunek": FACING[False], "opoznienie_ms": 0.0, "polaryzacja": POLARITY[False],
             }
 
         arr = speaker_array(item, entry)
@@ -199,16 +228,34 @@ def speaker_rows(scene: Scene) -> list[dict]:
         rig = meyer_rig(item, entry) if entry else None
         lift = MEYER_CASTER_LIFT if rig and rig.caster else 0.0
         on_caster = ", na wózku MCF-900" if lift else ""
-        if element:
-            rows.append(row(name, MAPP_GROUNDSTACK, REF_SYSTEM, f"podstawa {model}, wyżej {count - 1} × {element}{on_caster}",
-                            count, (depth / 2, 0.0, lift)))
+        # Skrzynie w stosie (u437, od góry): skrzynia tyłem — osobny Individual Loudspeaker obrócony o 180° (przód skrzyni z tyłu
+        # stosu); inne opóźnienie albo polaryzacja — osobne wyjście procesora. System Groundstacked — tylko gdy wszystkie skrzynie
+        # stoją przodem z tymi samymi ustawieniami (element skrzyni tyłem w systemie MAPP 3D nie jest sprawdzony).
+        cabinets = speaker_cabinets(item, count)
+        groups = _processing_groups(name, cabinets)
+
+        def processed(r: dict, c: SpeakerCabinet) -> dict:
+            r.update({"zestaw": groups[c.processing()], "kierunek": FACING[c.rear], "opoznienie_ms": c.delay,
+                      "polaryzacja": POLARITY[c.invert]})
+            return r
+
+        if element and not any(c.rear for c in cabinets) and len(groups) == 1:
+            rows.append(processed(row(name, MAPP_GROUNDSTACK, REF_SYSTEM, f"podstawa {model}, wyżej {count - 1} × {element}{on_caster}",
+                                      count, (depth / 2, 0.0, lift)), cabinets[0]))
             continue
         flown = stack == "flown"
         for k in range(count):
+            c = cabinets[k if flown else count - 1 - k]
             label = f"skrzynia {k + 1} z {count} ({'od góry' if flown else 'od dołu'}){on_caster}" if count > 1 else on_caster[2:]
+            if c.rear:
+                label = f"{label}, tyłem" if label else "tyłem"
             middle = (k + 0.5) * height + lift
-            rows.append(row(f"{name} {k + 1}" if count > 1 else name, MAPP_INDIVIDUAL, REF_FRONT_FACE, label, 1,
-                            (depth / 2, 0.0, -middle if flown else middle)))
+            r = processed(row(f"{name} {k + 1}" if count > 1 else name, MAPP_INDIVIDUAL, REF_FRONT_FACE, label, 1,
+                              (-depth / 2 if c.rear else depth / 2, 0.0, -middle if flown else middle)), c)
+            if c.rear:
+                r["obrot_z"] = _turned(item.rz)
+                r["pochylenie"] = -item.tilt
+            rows.append(r)
     outputs, _ = assign_outputs(rows)
     labels = output_labels(outputs)
     for r in rows:
@@ -315,7 +362,8 @@ def _pl(value: float, digits: int = 2) -> str:
 def write_speaker_csv(rows: list[dict], path: str | Path) -> None:
     header = ["Nazwa w MAPP 3D", "Typ w MAPP 3D", "Model w MAPP 3D", "Elementy", "Punkt odniesienia w MAPP 3D",
               "Sprzęt z magazynu", "Zastępstwo", "Liczba skrzyń", "Ustawienie", "X [m]", "Y [m]", "Z [m]",
-              "z (Pan) [°]", "y (Tilt, w dół) [°]", "Procesor / wyjście", "Rola"]
+              "z (Pan) [°]", "y (Tilt, w dół) [°]", "Kierunek", "Procesor / wyjście", "Opóźnienie wyjścia [ms]",
+              "Polaryzacja wyjścia", "Rola"]
     with open(path, "w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh, delimiter=";")
         w.writerow(header)
@@ -323,7 +371,7 @@ def write_speaker_csv(rows: list[dict], path: str | Path) -> None:
             w.writerow([r["nazwa"], r["typ_mapp"], r["model_mapp"], r["elementy"], r["punkt_odniesienia"],
                         r["sprzet"], r["zastepstwo"], r["liczba"], r["ustawienie"],
                         _pl(r["x"], 3), _pl(r["y"], 3), _pl(r["z"], 3), _pl(r["obrot_z"], 1),
-                        _pl(r["pochylenie"], 1), r["wyjscie"], r["rola"]])
+                        _pl(r["pochylenie"], 1), r["kierunek"], r["wyjscie"], _pl(r["opoznienie_ms"], 2), r["polaryzacja"], r["rola"]])
 
 
 def validate_mapp_dxf(path: str | Path) -> dict:

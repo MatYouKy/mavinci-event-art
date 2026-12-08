@@ -6,9 +6,9 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, stageCover,
-  stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
-  type SceneItem, type SceneRoom,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerStack,
+  stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
+  type SceneItem, type SceneRoom, type SpeakerCabinet,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
@@ -232,9 +232,11 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       const stack = String(p.stack || 'ground');
       // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
       if (stack === 'stand' && item.z > 0.1) parts(standMeshes(item.z), 0, 0, 0, true);
+      // Skrzynie stosu (u437, od góry): tyłem — obrócone o 180° wokół swojego środka; grono na ramie — zawsze przodem.
+      const cabinets = speakerStack(item, entry) ? speakerCabinets(p, count) : null;
       const rig = meyerRig(item, entry);
       if (rig) {
-        meyerSolids(item, rig, out);
+        meyerSolids(item, rig, out, cabinets);
         break;
       }
       // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu każdej skrzyni — po wczytaniu; ramka
@@ -243,15 +245,17 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       const library = model ? libraryMeshes(model) : [];
       const half = model ? LIBRARY_MODELS[model].size.h / 2 : size.h / 2;
       for (let k = 0; k < count; k++) {
+        const back = cabinets?.[stack === 'flown' ? k : count - 1 - k]?.rear === true;
+        const pitch = back ? -item.tilt : item.tilt;
         if (!library.length) {
           const z = stack === 'flown' ? item.z - (k + 0.5) * size.h : item.z + (k + 0.5) * size.h;
-          add('box', 0, 0, z, size.d, size.w, size.h, color, { pitch: item.tilt });
+          add('box', 0, 0, z, size.d, size.w, size.h, color, { pitch, yaw: back ? 180 : 0 });
           continue;
         }
         const z = stack === 'flown' ? item.z - k * size.h - half : item.z + k * size.h + half;
         const center: [number, number, number] = [item.x, item.y, z];
         library.forEach((mesh, i) => out.push({
-          shape: 'box', center, size: [size.d, size.w, size.h], yaw: item.rotation, pitch: item.tilt, color: mesh.color, opacity: 1,
+          shape: 'box', center, size: [size.d, size.w, size.h], yaw: item.rotation + (back ? 180 : 0), pitch, color: mesh.color, opacity: 1,
           mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
         }));
       }
@@ -388,7 +392,7 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
  * (modele z plików CAD producenta, do ich wczytania — bryły z rysunków), łączniki GuideALinks jako pręty po obu stronach skrzyń.
  * Pierwsza część każdej skrzyni to skrzynia (pokrycie, zaznaczanie), dalsze części, rama, wózek i łączniki — `detail`.
  */
-function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[]) {
+function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[], cabinets: SpeakerCabinet[] | null) {
   const t = (item.rotation * Math.PI) / 180;
   const c = Math.cos(t);
   const s = Math.sin(t);
@@ -397,17 +401,21 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[]) {
   const size: [number, number, number] = [rig.cabinet.depth, rig.cabinet.overall, rig.cabinet.height];
   // Olinowanie MRK-900 900-LFC (łączniki i sworznie z pliku CAD, w układzie skrzyni) — gdy włączone; bez niego same uchwyty.
   const rigging = rig.rigging ? meyerMeshes('rig-900') : [];
-  for (const pose of rig.cabinets) {
+  // Skrzynia tyłem w stosie (u437) — obrócona o 180° wokół swojego środka (z olinowaniem); grono zawsze przodem (`cabinets` — `null`).
+  rig.cabinets.forEach((pose, k) => {
     const center = at(pose.x, 0, pose.z);
+    const back = cabinets?.[k]?.rear === true;
+    const yaw = item.rotation + (back ? 180 : 0);
+    const pitch = back ? -pose.a : pose.a;
     meshes.forEach((mesh, i) => out.push({
-      shape: 'box', center, size, yaw: item.rotation, pitch: pose.a, color: mesh.color, opacity: 1,
+      shape: 'box', center, size, yaw, pitch, color: mesh.color, opacity: 1,
       mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
     }));
     rigging.forEach((mesh) => out.push({
-      shape: 'box', center, size, yaw: item.rotation, pitch: pose.a, color: mesh.color, opacity: 1,
+      shape: 'box', center, size, yaw, pitch, color: mesh.color, opacity: 1,
       mesh: { key: mesh.key, part: mesh, origin: center }, detail: true,
     }));
-  }
+  });
   if (rig.grid) {
     const g = rig.grid;
     const box = MEYER_GRID_BOXES[g.model];

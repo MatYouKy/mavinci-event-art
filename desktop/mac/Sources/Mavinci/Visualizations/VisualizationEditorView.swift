@@ -896,6 +896,9 @@ struct VisualizationItemPanel: View {
                 if item.kind == .speaker, let rig = SceneMeyer.rig(item, entry?.catalog) {
                     meyerRigTools(rig)
                 }
+                if item.kind == .speaker, let stack = SceneSpeakerStack.stack(item, entry?.catalog) {
+                    SpeakerStackView(store: store, item: item, entry: entry?.catalog, stack: stack)
+                }
                 if item.kind == .decor || item.kind == .column {
                     Picker("Kształt", selection: Binding(get: { item.params["shape"]?.string ?? "box" }, set: { v in store.update(item.id) { $0.params["shape"] = .text(v) } })) {
                         Text("Prostopadłościan").tag("box"); Text("Walec").tag("cylinder")

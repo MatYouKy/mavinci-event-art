@@ -61,6 +61,8 @@ LFC_GRID_BOX = (-0.4555, 0.3965, 0.3144, 0.3906, 0.3381)
 CASTER_BOX = (-0.3537, 0.3535, -0.4685, -0.2763, 0.3781)
 CASTER_LIFT = 0.158
 CASTER_MAX = 2
+# 900-LFC na podłożu (u437, instrukcja Meyer Sound „QuickFly Rigging”): najwyżej trzy skrzynie w stosie — ryzyko przewrócenia.
+LFC_GROUND_MAX = 3
 CAD_DIR = Path(__file__).resolve().parent / "data" / "meyer"
 CAD_FILES = {"LINA": "LINA.glb", "900-LFC": "900-LFC.glb", "grid": "MG-MINA-LINA.glb", "grid-900": "MG-LEOPARD-900.glb",
              "caster-900": "MCF-900.glb", "rig-900": "MRK-900.glb"}
@@ -444,6 +446,8 @@ def rig(item, entry) -> Rig | None:
             out.caster = out.cabinets[-1]
             if count > CASTER_MAX:
                 out.warnings.append(f"Wózek MCF-900 przewozi najwyżej {CASTER_MAX} skrzynie 900-LFC (Meyer Sound).")
+        if model == "900-LFC" and stack == "ground" and not on_caster and count > LFC_GROUND_MAX:
+            out.warnings.append(f"Na podłożu najwyżej {LFC_GROUND_MAX} skrzynie 900-LFC w stosie — wyżej grozi przewróceniem (Meyer Sound).")
         return out
     first_angle, out.splays = _splays(item, count)
 

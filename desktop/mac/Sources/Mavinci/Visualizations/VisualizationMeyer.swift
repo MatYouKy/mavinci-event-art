@@ -142,6 +142,12 @@ enum SceneMeyer {
     static let casterBox: Box = (x0: -0.3537, x1: 0.3535, z0: -0.4685, z1: -0.2763, half: 0.3781)
     static let casterLift = 0.158
     static let casterMax = 2
+    /// 900-LFC w stosie i w kardioidzie (u437, instrukcja Meyer Sound „QuickFly Rigging”, jak `LFC_STACK` w CRM): na podłożu
+    /// najwyżej trzy skrzynie (ryzyko przewrócenia); kardioida — trzy skrzynie, jedna tyłem; skrzynia tyłem — odwrócona polaryzacja
+    /// i +3,8 ms. Proporcję skrzyń przodem i tyłem liczy się w MAPP 3D.
+    static let lfcGroundMax = 3
+    static let lfcRearDelayMs = 3.8
+    static let lfcRearInvert = true
 
     /// Zakres ramy modelu w jej układzie [m].
     static func gridBox(for model: String) -> Box { model == lfcGridLabel ? lfcGridBox : minaGridBox }
@@ -631,6 +637,9 @@ enum SceneMeyer {
             }
             if onCaster && count > casterMax {
                 warnings.append("Wózek MCF-900 przewozi najwyżej \(casterMax) skrzynie 900-LFC (Meyer Sound).")
+            }
+            if model == .lfc && stack == "ground" && !onCaster && count > lfcGroundMax {
+                warnings.append("Na podłożu najwyżej \(lfcGroundMax) skrzynie 900-LFC w stosie — wyżej grozi przewróceniem (Meyer Sound).")
             }
         }
 

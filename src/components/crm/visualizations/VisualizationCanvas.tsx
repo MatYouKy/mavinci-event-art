@@ -7,7 +7,7 @@ import {
 import { CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Link2, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, sceneItemShape, screenGain, screenLevel,
-  floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
+  floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling, speakerCabinetAt,
   type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
@@ -80,8 +80,11 @@ interface Props {
   readOnly: boolean;
   viewRef: MutableRefObject<CanvasView | null>;
   onSelect: (ids: string[]) => void;
-  /** Prawy przycisk bez przeciągania: menu w punkcie okna; `hit` — element pod kursorem. */
-  onMenu: (at: { x: number; y: number }, hit: string | null) => void;
+  /** Prawy przycisk bez przeciągania: menu w punkcie okna; `hit` — element pod kursorem, `cabinet` — skrzynia stosu pod kursorem
+   * (u437, od góry; `null` — nie głośnik). */
+  onMenu: (at: { x: number; y: number }, hit: string | null, cabinet: number | null) => void;
+  /** Kliknięcie skrzyni stosu głośników (u437, od góry) — wiersz skrzyni w panelu. */
+  onCabinet?: ((id: string, index: number) => void) | null;
   /** Zmiana elementów: `commit` — koniec przeciągania (zapis i krok cofania). */
   onChange: (items: SceneItem[], commit: boolean) => void;
   /** Ściany sali (odcinki x1, y1, x2, y2) — przyciąganie okien i drzwi. */
@@ -329,7 +332,7 @@ export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
   axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor, viewer = false, hidden,
-  onQuickLink = null, onDragCopy = null,
+  onQuickLink = null, onDragCopy = null, onCabinet = null,
   lighting = null, onLightingChange = null,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
@@ -1097,6 +1100,9 @@ export default function VisualizationCanvas({
     const hit = r && event.button === 0 ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
     const s = state.current;
     if (hit) {
+      // Skrzynia stosu głośników pod kursorem (u437) — jej wiersz w panelu elementu.
+      const cabinet = cabinetOf(hit);
+      if (cabinet !== null) onCabinet?.(hit.id, cabinet);
       const chosen = s.selectedSet;
       const mod = event.metaKey || event.ctrlKey;
       // ⌘ / Ctrl / Shift + kliknięcie: dodaje albo odejmuje element (całą najwyższą grupę); ⌘ + przeciągnięcie zaznaczonego obraca.
@@ -1184,6 +1190,13 @@ export default function VisualizationCanvas({
       cam.target[1] + cam.distance * Math.cos(rad(cam.elevation)) * Math.sin(rad(cam.azimuth)),
     ];
     return Math.hypot(p[0] - eye[0], p[1] - eye[1]) > Math.max(60, cam.distance * 4) ? null : p;
+  };
+
+  /** Skrzynia stosu głośników (od góry) w punkcie trafienia (u437); `null` — nie głośnik albo grono LINA. */
+  const cabinetOf = (hit: { id: string; point: Vec3 } | null): number | null => {
+    if (!hit) return null;
+    const item = live.current.find((i) => i.id === hit.id);
+    return item && item.kind === 'speaker' ? speakerCabinetAt(item, entryOf(item), fromGl(hit.point)) : null;
   };
 
   /** Dodanie albo odjęcie elementu (całej najwyższej grupy) od zaznaczenia. */
@@ -1491,7 +1504,7 @@ export default function VisualizationCanvas({
         // Prawy przycisk bez przeciągania — menu (element pod kursorem).
         const r = ray(event.clientX, event.clientY);
         const hit = r ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
-        onMenu({ x: event.clientX, y: event.clientY }, hit?.id ?? null);
+        onMenu({ x: event.clientX, y: event.clientY }, hit?.id ?? null, cabinetOf(hit));
         return;
       }
       if (d.button === 0) onSelect(d.pick ? (inRoom ? [d.pick] : clickSelection(live.current, d.pick)) : []);

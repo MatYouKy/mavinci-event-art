@@ -616,6 +616,71 @@ def test_meyer_lfc_rigging():
     assert max(tops) == pytest.approx(3 * 0.621 + 0.032, abs=0.005)  # łączniki nad górną skrzynią
 
 
+def test_speaker_stack_cardioid(outputs, tmp_path):
+    """Skrzynie w stosie (u437): skrzynia tyłem obrócona o 180° wokół swojego środka (bryły, olinowanie), w MAPP 3D osobny
+    Individual Loudspeaker obrócony o 180° z punktem odniesienia na przodzie skrzyni; inne opóźnienie / polaryzacja — osobne
+    wyjście procesora i uwaga z ustawieniami; Groundstacked tylko przy skrzyniach przodem z tymi samymi ustawieniami."""
+    out, _, _ = outputs
+    lfc = CatalogEntry(key="lfc", name="Sub", brand="Meyer Sound", model="900 LFC", size_m={"w": 0.698, "d": 0.632, "h": 0.621},
+                       mapp={"model": "900-LFC", "groundstack": "900-LFC front facing"})
+    box = CatalogEntry(key="box", name="Sub", size_m={"w": 0.5, "d": 0.6, "h": 0.5})
+    cardioid = {"count": 3, "stack": "ground", "rear": [False, True, False], "delays": [0, 3.8, 0], "invert": [False, True, False]}
+    scene = Scene(name="t", catalog={"lfc": lfc, "box": box})
+    scene.add(Item("speaker", "SUB", x=2.0, y=1.0, rz=30.0, catalog="lfc", params=dict(cardioid, rigging=True)))
+    scene.add(Item("speaker", "Wisi", x=5.0, z=4.0, catalog="box", params={"count": 2, "stack": "flown", "rear": [True, False]}))
+    parts, geo = expand_scene(scene)
+    forward = np.array([math.cos(math.radians(30)), math.sin(math.radians(30)), 0.0])
+    cabinets = sorted((p for p in parts if p.item.name == "SUB" and p.catalog), key=lambda p: p.matrix[2, 3])
+    assert len(cabinets) == 3
+    facing = [float(np.dot(p.matrix[:3, 0], forward)) for p in cabinets]
+    assert facing == pytest.approx([1.0, -1.0, 1.0])  # od dołu: środkowa tyłem
+    # Obrót wokół środka korpusu (632 mm): przód skrzyni tyłem tam, gdzie tył pozostałych, wystające z tyłu części — z przodu.
+    reach = []
+    for p in cabinets[:2]:
+        mesh = geo.mesh(p.geom_key).copy()
+        mesh.apply_transform(p.matrix)
+        along = (mesh.vertices[:, :2] - np.array([2.0, 1.0])) @ forward[:2]
+        reach.append((float(along.min()), float(along.max())))
+    assert reach[1] == pytest.approx((-reach[0][1], -reach[0][0]), abs=1e-3)
+    assert reach[0][1] == pytest.approx(0.316, abs=1e-3)
+    rigging = sorted((p for p in parts if p.name == meyer.RIGGING_LABEL and p.item.name == "SUB"), key=lambda p: p.matrix[2, 3])
+    assert [float(np.dot(p.matrix[:3, 0], forward)) for p in rigging] == pytest.approx([1.0, -1.0, 1.0])
+    hung = sorted((p for p in parts if p.item.name == "Wisi"), key=lambda p: -p.matrix[2, 3])
+    assert [float(p.matrix[0, 0]) for p in hung] == pytest.approx([-1.0, 1.0])  # podwieszone od góry: górna tyłem
+    rows = speaker_rows(scene)
+    sub = {r["nazwa"]: r for r in rows if r["zestaw"].startswith("SUB")}
+    assert set(sub) == {"SUB 1", "SUB 2", "SUB 3"} and {r["typ_mapp"] for r in sub.values()} == {MAPP_INDIVIDUAL}
+    back = sub["SUB 2"]
+    assert (back["kierunek"], back["opoznienie_ms"], back["polaryzacja"], back["obrot_z"]) == ("tyłem", 3.8, "−", -150.0)
+    assert back["zestaw"] == "SUB TYŁ" and back["elementy"] == "skrzynia 2 z 3 (od dołu), tyłem"
+    # punkt odniesienia: przód skrzyni tyłem — z tyłu stosu
+    assert (back["x"], back["y"]) == pytest.approx((2.0 - 0.316 * forward[0], 1.0 - 0.316 * forward[1]), abs=1e-3)
+    assert sub["SUB 1"]["zestaw"] == "SUB" and sub["SUB 1"]["kierunek"] == "przodem"
+    assert sub["SUB 1"]["wyjscie"] != back["wyjscie"]
+    # wszystkie przodem, to samo opóźnienie — jeden system Groundstacked na własnym wyjściu
+    scene.items[0].params = {"count": 3, "stack": "ground", "delays": [2, 2, 2]}
+    same = [r for r in speaker_rows(scene) if r["zestaw"].startswith("SUB")]
+    assert len(same) == 1 and same[0]["typ_mapp"] == MAPP_GROUNDSTACK and same[0]["opoznienie_ms"] == 2
+    scene.items[0].params = {"count": 3, "stack": "ground", "delays": [0, 0, 1.5]}
+    assert {r["typ_mapp"] for r in speaker_rows(scene) if r["zestaw"].startswith("SUB")} == {MAPP_INDIVIDUAL}
+    # projekt MAPP 3D: ustawienia wyjścia w raporcie i w uwagach sceny
+    scene.items[0].params = dict(cardioid)
+    rows = speaker_rows(scene)
+    report = export_mapp_project(scene, rows, out / "t_mapp3d.dxf", tmp_path / "k.mapp", zones=[], mics=[],
+                                 when=datetime(2026, 12, 8, 20, 0, 0))
+    settings = report["ustawienia_wyjsc"]
+    assert [(p["etykieta"], p["opoznienie_ms"], p["polaryzacja"]) for p in settings] == [("SUB TYŁ", 3.8, "−")]
+    assert any("SUB TYŁ" in n and "3,8 ms" in n and "odwrócona" in n for n in scene.notes)
+    assert validate_mapp_project(tmp_path / "k.mapp")["problemy"] == []
+    # 900-LFC na podłożu: najwyżej trzy skrzynie (Meyer Sound)
+    assert "najwyżej 3" in meyer.rig(Item("speaker", "Cztery", catalog="lfc", params={"count": 4, "stack": "ground"}), lfc).warnings[0]
+    assert not meyer.rig(Item("speaker", "Trzy", catalog="lfc", params={"count": 3, "stack": "ground"}), lfc).warnings
+    for bad in ({"rear": [True]}, {"delays": [0, 2000, 0]}, {"invert": [0, 1, 0]}):
+        scene.items[0].params = {"count": 3, "stack": "ground", **bad}
+        with pytest.raises(ValueError):
+            speaker_rows(scene)
+
+
 def test_stage_decks_and_cover():
     """Scena (u399): podesty 1 × 2 m z ramą aluminiową, sklejką i nogami (kolory ścian, szczeliny między podestami), obicie —
     wysłona w fałdach, koc albo płyty HIPS na wybranych stronach, kolor z edytora; dawne ``skirt`` dalej działa."""

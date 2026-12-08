@@ -2514,8 +2514,11 @@ extension SceneGeometry {
             let stack = item.params["stack"]?.string ?? "ground"
             // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
             if stack == "stand" && item.z > 0.1 { parts(SceneStructures.stand(top: item.z), 0, 0, 0, attached: true) }
+            // Skrzynie stosu (u437, od góry): tyłem — obrócone o 180° wokół swojego środka; grono na ramie — zawsze przodem.
+            let cabinets: [SpeakerCabinet]? = SceneSpeakerStack.stack(item, entry) != nil
+                ? SceneSpeakerStack.cabinets(item.params, count: count) : nil
             if let rig = SceneMeyer.rig(item, entry) {
-                out += meyerSolids(item, rig)
+                out += meyerSolids(item, rig, cabinets: cabinets)
                 break
             }
             // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu każdej skrzyni; ramka z karty.
@@ -2524,16 +2527,20 @@ extension SceneGeometry {
             let library = model.map { SceneLibrary.meshes($0) } ?? []
             let half: Double = (model.flatMap { SceneLibrary.files[$0]?.h } ?? size.h) / 2
             for k in 0..<count {
+                let fromTop: Int = stack == "flown" ? k : count - 1 - k
+                let back: Bool = cabinets.map { fromTop < $0.count && $0[fromTop].rear } ?? false
+                let pitch: Double = back ? -item.tilt : item.tilt
                 if library.isEmpty {
                     let z = stack == "flown" ? item.z - (Double(k) + 0.5) * size.h : item.z + (Double(k) + 0.5) * size.h
-                    add(.box, 0, 0, z, size.d, size.w, size.h, pitch: item.tilt)
+                    add(.box, 0, 0, z, size.d, size.w, size.h, yaw: back ? 180 : 0, pitch: pitch)
                     continue
                 }
                 let base: Double = Double(k) * size.h
                 let z: Double = stack == "flown" ? item.z - base - half : item.z + base + half
+                let yaw: Double = item.rotation + (back ? 180 : 0)
                 for (index, mesh) in library.enumerated() {
                     out.append(SceneSolid(shape: .box, x: item.x, y: item.y, z: z, forward: size.d, lateral: size.w, height: size.h,
-                                          yaw: item.rotation, pitch: item.tilt, color: mesh.color, opacity: 1, meshKey: mesh.key,
+                                          yaw: yaw, pitch: pitch, color: mesh.color, opacity: 1, meshKey: mesh.key,
                                           origin: SIMD3(item.x, item.y, z), detail: index > 0))
                 }
             }
@@ -2638,7 +2645,9 @@ extension SceneGeometry {
     /// i MG-LEOPARD/900 oraz wózka MCF-900 (modele z plików CAD producenta, bez pliku — bryły z rysunków), łączniki GuideALinks
     /// jako pręty po obu stronach skrzyń. Pierwsza część każdej skrzyni to skrzynia (pokrycie, zaznaczanie), dalsze części, rama,
     /// wózek i łączniki — `detail`.
-    static func meyerSolids(_ item: SceneItem, _ rig: MeyerRig) -> [SceneSolid] {
+    /// Bryły Meyer Sound; `cabinets` — ustawienia skrzyń stosu od góry (u437, skrzynia tyłem obrócona o 180° wokół swojego środka
+    /// razem z olinowaniem); grono — `nil`, zawsze przodem.
+    static func meyerSolids(_ item: SceneItem, _ rig: MeyerRig, cabinets: [SpeakerCabinet]?) -> [SceneSolid] {
         let t = item.rotation * .pi / 180
         let c = cos(t), s = sin(t)
         func at(_ lx: Double, _ ly: Double, _ lz: Double) -> SIMD3<Double> {
@@ -2648,11 +2657,14 @@ extension SceneGeometry {
         let meshes = SceneMeyer.meshes(rig.model.rawValue)
         // Olinowanie MRK-900 900-LFC (łączniki i sworznie z pliku CAD, w układzie skrzyni) — gdy włączone; bez niego same uchwyty.
         let rigging = rig.rigging ? SceneMeyer.meshes("rig-900") : []
-        for pose in rig.cabinets {
+        for (k, pose) in rig.cabinets.enumerated() {
             let center = at(pose.x, 0, pose.z)
+            let back: Bool = cabinets.map { k < $0.count && $0[k].rear } ?? false
+            let yaw: Double = item.rotation + (back ? 180 : 0)
+            let pitch: Double = back ? -pose.a : pose.a
             for (index, mesh) in (meshes + rigging).enumerated() {
                 out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: rig.cabinet.depth,
-                                      lateral: rig.cabinet.overall, height: rig.cabinet.height, yaw: item.rotation, pitch: pose.a,
+                                      lateral: rig.cabinet.overall, height: rig.cabinet.height, yaw: yaw, pitch: pitch,
                                       color: mesh.color, opacity: 1, meshKey: mesh.key, origin: center, detail: index > 0))
             }
         }

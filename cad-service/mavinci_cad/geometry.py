@@ -21,7 +21,7 @@ import trimesh
 from . import meyer, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
-from .scene import Item, Scene, item_matrix
+from .scene import Item, Scene, item_matrix, speaker_cabinets
 
 RGBA = tuple[float, float, float, float]
 
@@ -46,6 +46,8 @@ COLORS: dict[str, RGBA] = {
 }
 
 ROT_X_180 = np.diag([1.0, -1.0, -1.0, 1.0])
+# Skrzynia tyłem w stosie (u437): obrót o 180° wokół pionowej osi przez jej środek.
+ROT_Z_180 = np.diag([-1.0, -1.0, 1.0, 1.0])
 _SAME = object()  # część należy do tej samej pozycji katalogu co element
 
 
@@ -778,18 +780,21 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         if rig:
             # Meyer Sound (meyer.py): skrzynie z plików CAD producenta (albo model z karty), rama MG-MINA/LINA albo MG-LEOPARD/900,
             # wózek MCF-900 i łączniki GuideALinks w położeniach z olinowania — jak w edytorze wizualizacji.
-            speaker_array(item, entry)  # te same błędy parametrów grona co w tabeli MAPP 3D
+            grouped = speaker_array(item, entry)  # te same błędy parametrów grona co w tabeli MAPP 3D
             model = rig.model
             key = uploaded or geo.register(_key("meyer", model), lambda: meyer.cabinet_mesh(model))
             lift = item_matrix(0, 0, -rig.cabinet.height / 2) if uploaded else np.eye(4)  # model z karty: dół w z = 0
-            for pose in rig.cabinets:
-                part(entry.label(), meyer.pose_matrix(pose) @ lift, key, color=COLORS["speaker"])
+            # Skrzynia tyłem w stosie (u437) — obrócona wokół swojego środka razem z olinowaniem; grono LINA zawsze przodem.
+            cabinets = None if rig.array or grouped else speaker_cabinets(item, len(rig.cabinets))
+            turns = [ROT_Z_180 if cabinets and cabinets[k].rear else np.eye(4) for k in range(len(rig.cabinets))]
+            for pose, turn in zip(rig.cabinets, turns):
+                part(entry.label(), meyer.pose_matrix(pose) @ turn @ lift, key, color=COLORS["speaker"])
             # Olinowanie MRK-900 na każdej 900-LFC (bez niego skrzynia ma tylko uchwyty) — nie przy modelu z karty sprzętu.
             rigging = meyer.rigging_mesh() if rig.rigging and not uploaded else None
             if rigging is not None:
                 rkey = geo.register("meyer:rig-900", lambda: rigging)
-                for pose in rig.cabinets:
-                    part(meyer.RIGGING_LABEL, meyer.pose_matrix(pose), rkey, color=COLORS["speaker"], outline="none", catalog=None)
+                for pose, turn in zip(rig.cabinets, turns):
+                    part(meyer.RIGGING_LABEL, meyer.pose_matrix(pose) @ turn, rkey, color=COLORS["speaker"], outline="none", catalog=None)
             if rig.grid and rig.grid_model == meyer.LFC_GRID:
                 part(meyer.LFC_GRID_LABEL, meyer.grid_matrix(rig.grid), geo.register("meyer:grid-900", meyer.lfc_grid_mesh),
                      color=COLORS["speaker"], catalog=None)
@@ -820,9 +825,12 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             for local in box_matrices(arr, s["d"], s["h"], stack == "flown"):
                 part(entry.label(), local, key, color=COLORS["speaker"])
             return out
+        # Skrzynia tyłem (u437, kolejność od góry) — obrócona o 180° wokół swojego środka.
+        cabinets = speaker_cabinets(item, count)
         for k in range(count):
             z = -(k + 1) * s["h"] if stack == "flown" else k * s["h"]
-            part(entry.label(), item_matrix(0, 0, z), key, color=COLORS["speaker"])
+            turn = ROT_Z_180 if cabinets[k if stack == "flown" else count - 1 - k].rear else np.eye(4)
+            part(entry.label(), item_matrix(0, 0, z) @ turn, key, color=COLORS["speaker"])
         return out
 
     if item.kind == "dj_booth":

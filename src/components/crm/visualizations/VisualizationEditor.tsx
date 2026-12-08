@@ -18,6 +18,7 @@ import {
   LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, SPEAKER_STACKS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
+  speakerCabinets, speakerDelayText, speakerRearPatch, speakerStack, withSpeakerCabinets, type SpeakerCabinet,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
@@ -46,8 +47,8 @@ import {
   chargerFromCard, isChargerCard, isFluteCard, tableDressing, tableSeatCount, tableWarehouse,
 } from '@/lib/CRM/visualizations/visualizationTableware';
 import {
-  LINA_GRID_ORIENTATIONS, LINA_GRID_TOP, LINA_SPLAYS, MEYER_GRID, formatSplays, linaBaseText, meyerAngleText, meyerHasGrid, meyerRig,
-  meyerSplayText,
+  LFC_STACK, LINA_GRID_ORIENTATIONS, LINA_GRID_TOP, LINA_SPLAYS, MEYER_GRID, formatSplays, linaBaseText, meyerAngleText, meyerHasGrid,
+  meyerModel, meyerRig, meyerSplayText,
 } from '@/lib/CRM/visualizations/visualizationMeyer';
 import {
   FLOOR_ZONE_DEFAULT, ROOM_MAX_SHAPES, ROOM_SHAPE_ALIGNS, ROOM_SHAPE_COLORS, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, ROOM_SHAPE_OPS, alignRoomShape,
@@ -60,6 +61,7 @@ import VisualizationCanvas, { type CanvasView } from './VisualizationCanvas';
 import VisualizationCreateDialog, { type VenueChoice } from './VisualizationCreateDialog';
 import DecorComposer, { type DecorComposerResult } from './DecorComposer';
 import MeyerArrayView, { type MeyerArrayFrame, type MeyerArrayRow } from './MeyerArrayView';
+import SpeakerStackView from './SpeakerStackView';
 import { FloorSurfaceEditor } from './FloorSurface';
 import { DmxCard, FixtureDmxFields } from './VisualizationDmx';
 import FixtureLightFields from './VisualizationLightFields';
@@ -138,6 +140,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   namesRef.current = groupNames;
   /** Menu pod prawym przyciskiem (punkt okna) i „Powiel…” (kopie zaznaczenia). */
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  /** Skrzynia stosu wskazana w widoku (u437): kliknięcie — wiersz w panelu, prawy przycisk — też pozycje menu. */
+  const [cabinetFocus, setCabinetFocus] = useState<{ id: string; index: number; seq: number } | null>(null);
+  const [menuCabinet, setMenuCabinet] = useState<{ id: string; index: number } | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
   /** Biblioteka grup (`null` — bez migracji albo bez dostępu), zapis zaznaczenia / zmiana nazwy grupy z biblioteki. */
   const [blocks, setBlocks] = useState<SceneBlock[] | null>(null);
@@ -985,10 +990,25 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
   };
 
-  /** Menu pod prawym przyciskiem: element spoza zaznaczenia zaznacza się (cała grupa) przed otwarciem menu. */
-  const openMenu = (at: { x: number; y: number }, hit: string | null) => {
+  /** Menu pod prawym przyciskiem: element spoza zaznaczenia zaznacza się (cała grupa) przed otwarciem menu; skrzynia stosu pod
+   * kursorem (u437) — pozycje „Obróć tyłem / przodem” i polaryzacja. */
+  const openMenu = (at: { x: number; y: number }, hit: string | null, cabinet: number | null = null) => {
     if (hit && !selection.includes(hit)) selectInMode(mode === 'room' ? [hit] : clickSelection(latest.current, hit));
+    setMenuCabinet(hit && cabinet !== null ? { id: hit, index: cabinet } : null);
+    if (hit && cabinet !== null) setCabinetFocus({ id: hit, index: cabinet, seq: Date.now() });
     setMenuAt(at);
+  };
+
+  /** Ustawienia skrzyni stosu (od góry) elementu `itemId` (u437). */
+  const changeCabinet = (itemId: string, index: number, next: (cabinet: SpeakerCabinet, entry: SceneCatalogEntry | null) => SpeakerCabinet) => {
+    update(itemId, (item) => {
+      const entry = catalogEntry(item);
+      const stack = speakerStack(item, entry);
+      if (!stack || index >= stack.poses.length) return item;
+      const cabinets = speakerCabinets(item.params, stack.poses.length);
+      cabinets[index] = next(cabinets[index], entry);
+      return { ...item, params: withSpeakerCabinets(item.params, cabinets) };
+    });
   };
 
   const menuEntries = (): SceneMenuEntry[] => {
@@ -1016,6 +1036,22 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           : []),
         ...(itemGraphic(single) ? [{ kind: 'item' as const, label: itemVideo(single) ? 'Usuń wideo' : 'Usuń grafikę', disabled: !canEdit, onSelect: () => removeGraphic(single.id) }] : []),
       );
+    }
+    if (single && menuCabinet?.id === single.id) {
+      // Skrzynia stosu pod kursorem (u437): obrót tyłem / przodem (900-LFC — z ustawieniami Meyer Sound) i polaryzacja.
+      const stack = speakerStack(single, catalogEntry(single));
+      const k = menuCabinet.index;
+      if (stack && k < stack.poses.length) {
+        const cabinet = speakerCabinets(single.params, stack.poses.length)[k];
+        entries.push(
+          { kind: 'separator' },
+          { kind: 'header', label: stack.poses.length > 1 ? `Skrzynia ${k + 1} z ${stack.poses.length} (od góry)` : 'Skrzynia' },
+          { kind: 'item', label: cabinet.rear ? 'Obróć przodem' : 'Obróć tyłem', disabled: !canEdit,
+            onSelect: () => changeCabinet(single.id, k, (c, entry) => speakerRearPatch(c, !c.rear, entry)) },
+          { kind: 'item', label: cabinet.invert ? 'Polaryzacja normalna (+)' : 'Odwróć polaryzację (−)', disabled: !canEdit,
+            onSelect: () => changeCabinet(single.id, k, (c) => ({ ...c, invert: !c.invert })) },
+        );
+      }
     }
     entries.push({ kind: 'separator' }, { kind: 'header', label: 'Wyrównaj (patrząc ze sceny)' });
     for (const m of ALIGN_MODES) entries.push({ kind: 'item', label: m.label, disabled: !canEdit || !many, onSelect: () => alignTo(m.mode) });
@@ -1617,6 +1653,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         <div className="min-w-0 flex-1">
           <VisualizationCanvas items={items} catalog={allCatalog} plan={plan} lines={lines} parts={viz.parts} room={plan ? null : room}
             selection={selection} readOnly={!canEdit} viewRef={viewRef} onSelect={selectInMode} onMenu={openMenu} onChange={onCanvasChange}
+            onCabinet={(id, index) => setCabinetFocus({ id, index, seq: Date.now() })}
             walls={walls} editorMode={mode} onRoomChange={changeShape} onDrop={(choice, at) => choosePalette(choice, at)}
             shapes={shapes} onShapesChange={changeShapes} baseRings={baseRings} drawTool={drawKind ? { kind: drawKind, op: drawOp } : null}
             newShapeId={() => `k${newId().slice(0, 10)}`}
@@ -1656,6 +1693,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           ) : selected ? (
             <ItemPanel item={selected} entry={selected.equipmentId ? allCatalog[selected.equipmentId] ?? null : null} canEdit={canEdit}
               ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => { void askRemove(); }}
+              cabinetFocus={cabinetFocus?.id === selected.id ? cabinetFocus : null}
               owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
               onEditDecor={decor ? () => setComposer({ itemId: selected.id }) : null}
               onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
@@ -2130,8 +2168,10 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields,
+  lightFields, cabinetFocus,
 }: {
+  /** Skrzynia stosu wskazana w widoku (u437) — wiersz w „Skrzynie w stosie”. */
+  cabinetFocus: { index: number; seq: number } | null;
   /** Karty odcinków i podstaw wieży z magazynu (u430); `null` — jeszcze się wczytują. */
   towerParts: TrussTowerParts | null;
   /** Adres DMX urządzenia (u408): patch sceny i pierwszy wolny adres; `null` — element bez adresu DMX. */
@@ -2425,6 +2465,10 @@ function ItemPanel({
         <MeyerRigPanel item={item} catalog={entry?.catalog ?? null} canEdit={canEdit}
           onParams={(patch) => onChange({ params: { ...item.params, ...patch } })} />
       )}
+      {item.kind === 'speaker' && (
+        <SpeakerStackPanel item={item} catalog={entry?.catalog ?? null} canEdit={canEdit} focus={cabinetFocus}
+          onParams={(params) => onChange({ params })} />
+      )}
       {reference && (() => {
         const d = itemReferenceDistance(item, entry?.catalog ?? null, reference);
         return (
@@ -2610,6 +2654,47 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams }: {
         {rig.flown ? ' Pochylenie (wyżej) przechyla ramę z gronem — silniki albo zawiesia różnej długości.' : ''}
       </p>
       {rig.warnings.map((w) => <p key={w} className="text-xs text-amber-300">{w}</p>)}
+    </div>
+  );
+}
+
+// MARK: Skrzynie w stosie (u437)
+
+/**
+ * Skrzynie w stosie (`SpeakerStackView`): przodem / tyłem, opóźnienie i polaryzacja każdej skrzyni od góry — kardioida i ustawienia
+ * wyjść procesora do MAPP 3D. 900-LFC: skrzynia obrócona tyłem dostaje ustawienia Meyer Sound (`speakerRearPatch`) i limit stosu.
+ * Grono LINA na ramie — bez tych ustawień (`speakerStack` → `null`).
+ */
+function SpeakerStackPanel({ item, catalog, canEdit, focus, onParams }: {
+  item: SceneItem; catalog: SceneCatalogEntry | null; canEdit: boolean; focus: { index: number; seq: number } | null;
+  onParams: (params: Record<string, SceneParamValue>) => void;
+}) {
+  const stack = speakerStack(item, catalog);
+  if (!stack) return null;
+  const count = stack.poses.length;
+  const cabinets = speakerCabinets(item.params, count);
+  const lfc = meyerModel(catalog) === '900-LFC';
+  const write = (next: SpeakerCabinet[]) => onParams(withSpeakerCabinets(item.params, next));
+  const change = (k: number, patch: Partial<SpeakerCabinet>) => write(cabinets.map((c, i) => (i === k ? { ...c, ...patch } : c)));
+  const rear = cabinets.filter((c) => c.rear).length;
+  const processed = cabinets.filter((c) => c.delay > 0 || c.invert).length;
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <p className={label}>{count > 1 ? `Skrzynie w stosie — od góry (${rear ? `${rear} z ${count} tyłem` : 'wszystkie przodem'})` : 'Skrzynia'}</p>
+      <SpeakerStackView stack={stack} cabinets={cabinets} canEdit={canEdit} focus={focus}
+        onRear={(k, back) => write(cabinets.map((c, i) => (i === k ? speakerRearPatch(c, back, catalog) : c)))} onCabinet={change} />
+      <p className="text-xs text-[#e5e4e2]/60">
+        Kliknij skrzynię w widoku — wskaże jej wiersz; prawy przycisk — „Obróć tyłem” od razu.
+        {' '}Opóźnienie i polaryzacja trafiają do tabeli MAPP 3D — skrzynie z innymi ustawieniami dostają osobne wyjście procesora.
+        {count === 1 ? ' Stos: wpisz liczbę w „Skrzynie”.' : ''}
+      </p>
+      {lfc && (
+        <p className="text-xs text-[#e5e4e2]/60">
+          900-LFC (Meyer Sound): kardioida — trzy skrzynie, jedna tyłem; skrzynia tyłem — polaryzacja odwrócona i +{speakerDelayText(LFC_STACK.rearDelayMs)}
+          {' '}(ustawiane przy obróceniu). Proporcję skrzyń przodem i tyłem sprawdź w MAPP 3D.
+        </p>
+      )}
+      {processed > 0 && <p className="text-xs text-[#e5e4e2]/60">Skrzyń z opóźnieniem albo odwróconą polaryzacją: {processed}.</p>}
     </div>
   );
 }

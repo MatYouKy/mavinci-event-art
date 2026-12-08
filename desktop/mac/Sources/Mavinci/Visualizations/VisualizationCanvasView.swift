@@ -2044,6 +2044,8 @@ final class VisualizationSCNView: SCNView {
             }
         }
         if !secondary, let hit = hitItem(p), let item = store.items.first(where: { $0.id == hit.id }) {
+            // Skrzynia stosu głośników pod kursorem (u437) — jej wiersz w panelu elementu.
+            if item.kind == .speaker, let k = SceneSpeakerStack.cabinetAt(item, entry(item), hit.point) { store.focusCabinet(item.id, k) }
             itemDown(event, item: item, hit: hit.point, at: p)
             return
         }
@@ -2635,11 +2637,13 @@ final class VisualizationSCNView: SCNView {
     // MARK: Menu pod prawym przyciskiem
 
     /// Menu: element spoza zaznaczenia zaznacza się (cała grupa); grupowanie, wyrównanie (patrząc ze sceny), rozmieszczanie
-    /// w równych odstępach, oś, powielanie, obrót, usuwanie.
+    /// w równych odstępach, oś, powielanie, obrót, usuwanie; skrzynia stosu pod kursorem (u437) — obrót tyłem / przodem
+    /// i polaryzacja.
     private func showMenu(_ event: NSEvent) {
         guard let view else { return }
         let p = view.convert(event.locationInWindow, from: nil)
-        if let hit = hitItem(p), !store.selection.contains(hit.id) { store.selectUnit(of: hit.id) }
+        let hit = hitItem(p)
+        if let hit, !store.selection.contains(hit.id) { store.selectUnit(of: hit.id) }
         let store = self.store
         let controller = self.controller
         let edit = store.canEdit
@@ -2672,6 +2676,27 @@ final class VisualizationSCNView: SCNView {
                 menu.addItem(menuItem(video ? "Zmień wideo na ekranie…" : "Wgraj wideo na ekran…", enabled: edit) { store.chooseVideo(id) })
             }
             if has { menu.addItem(menuItem(video ? "Usuń wideo" : "Usuń grafikę", enabled: edit) { store.removeGraphic(id) }) }
+        }
+        // Skrzynia stosu pod kursorem (u437): obrót tyłem / przodem (900-LFC — z ustawieniami Meyer Sound) i polaryzacja.
+        if let hit, let id = store.selectedID, id == hit.id, let item = store.items.first(where: { $0.id == id }), item.kind == .speaker,
+           let stack = SceneSpeakerStack.stack(item, entry(item)), let k = SceneSpeakerStack.cabinetAt(item, entry(item), hit.point) {
+            store.focusCabinet(id, k)
+            let cabinet = SceneSpeakerStack.cabinets(item.params, count: stack.poses.count)[k]
+            menu.addItem(.separator())
+            let header = NSMenuItem(title: stack.poses.count > 1 ? "Skrzynia \(k + 1) z \(stack.poses.count) (od góry)" : "Skrzynia",
+                                    action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            menu.addItem(menuItem(cabinet.rear ? "Obróć przodem" : "Obróć tyłem", enabled: edit) {
+                store.changeCabinet(id, k) { c, e in SceneSpeakerStack.rearPatch(c, rear: !c.rear, entry: e) }
+            })
+            menu.addItem(menuItem(cabinet.invert ? "Polaryzacja normalna (+)" : "Odwróć polaryzację (−)", enabled: edit) {
+                store.changeCabinet(id, k) { c, _ in
+                    var next = c
+                    next.invert.toggle()
+                    return next
+                }
+            })
         }
         menu.addItem(.separator())
         let align = NSMenu(title: "Wyrównaj")

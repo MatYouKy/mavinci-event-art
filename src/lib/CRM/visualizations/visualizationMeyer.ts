@@ -525,6 +525,13 @@ export function meyerSideOutline(model: MeyerModel): P2[] {
 /** Wózek MCF-900: obrys w układzie dolnej 900-LFC, podniesienie stosu (spód skrzyni nad podłożem) i najwięcej skrzyń. */
 export const MEYER_CASTER = { label: 'MCF-900', box: LFC.caster, lift: LFC.casterLift, max: LFC.casterMax };
 
+/**
+ * 900-LFC w stosie i w kardioidzie (u437, instrukcja Meyer Sound „QuickFly Rigging”): na podłożu najwyżej trzy skrzynie (ryzyko
+ * przewrócenia), kardioida — trzy skrzynie obok siebie w jednej płaszczyźnie, jedna tyłem; skrzynia tyłem — odwrócona polaryzacja
+ * względem skrzyń przodem i +3,8 ms. Proporcję skrzyń przodem i tyłem liczy się w MAPP 3D.
+ */
+export const LFC_STACK = { groundMax: 3, rearDelayMs: 3.8, rearInvert: true };
+
 /** Łączniki: szerokość pręta w płaszczyźnie x–z, grubość i odległość od osi skrzyń [m]. */
 export const MEYER_LINK = { width: 0.025, thickness: 0.006, offset: L.linkY, color: COLORS.rig };
 
@@ -617,6 +624,9 @@ export function meyerRig(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entr
     for (let k = 0; k < count; k++) cabinets.push({ x: 0, z: flown ? -(k + 0.5) * h : lift + (count - k - 0.5) * h, a: 0 });
     if (model === '900-LFC' && flown && meyerHasLfcGrid(entry)) grid = { x: 0, z: cabinets[0].z, reversed: false, a: 0, model: 'MG-LEOPARD/900' };
     if (onCaster && count > LFC.casterMax) warnings.push(`Wózek MCF-900 przewozi najwyżej ${LFC.casterMax} skrzynie 900-LFC (Meyer Sound).`);
+    if (model === '900-LFC' && stack === 'ground' && !onCaster && count > LFC_STACK.groundMax) {
+      warnings.push(`Na podłożu najwyżej ${LFC_STACK.groundMax} skrzynie 900-LFC w stosie — wyżej grozi przewróceniem (Meyer Sound).`);
+    }
   }
 
   // Pochylenie elementu: obrót całości wokół punktu elementu.

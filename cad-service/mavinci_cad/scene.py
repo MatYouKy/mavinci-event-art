@@ -123,6 +123,50 @@ class Item:
         return item_matrix(self.x, self.y, self.z, self.rz, self.tilt)
 
 
+# Opóźnienie skrzyni [ms] — jak wyjście procesora GALAXY (u437).
+SPEAKER_DELAY_MAX_MS = 1000.0
+
+
+@dataclass
+class SpeakerCabinet:
+    """Skrzynia głośnika w stosie (u437): tyłem (obrót o 180° wokół jej środka — kardioida), opóźnienie [ms] i odwrócona
+    polaryzacja wyjścia procesora dla MAPP 3D."""
+
+    rear: bool = False
+    delay: float = 0.0
+    invert: bool = False
+
+    def processing(self) -> tuple[float, bool]:
+        return self.delay, self.invert
+
+
+def speaker_cabinets(item: Item, count: int) -> list[SpeakerCabinet]:
+    """Ustawienia skrzyń od góry, jak w CRM (``speakerCabinets``): ``params["rear"]`` i ``["invert"]`` — listy true/false,
+    ``["delays"]`` — milisekundy, po jednej wartości na skrzynię (jak kąty grona); brak — przodem, 0 ms, polaryzacja +."""
+    p = item.params
+
+    def flags(key: str) -> list[bool]:
+        raw = p.get(key)
+        if raw is None:
+            return [False] * count
+        if not isinstance(raw, list) or len(raw) != count or any(not isinstance(v, bool) for v in raw):
+            raise ValueError(f"{item.name}: {key} musi być listą {count} wartości true/false (jedna na skrzynię, od góry).")
+        return list(raw)
+
+    rear, invert = flags("rear"), flags("invert")
+    raw = p.get("delays")
+    delays = [0.0] * count
+    if raw is not None:
+        if not isinstance(raw, list) or len(raw) != count:
+            raise ValueError(f"{item.name}: delays musi być listą {count} opóźnień w ms (jedno na skrzynię, od góry).")
+        delays = []
+        for v in raw:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= SPEAKER_DELAY_MAX_MS:
+                raise ValueError(f"{item.name}: opóźnienie skrzyni od 0 do {SPEAKER_DELAY_MAX_MS:g} ms.")
+            delays.append(round(float(v), 2))
+    return [SpeakerCabinet(r, d, i) for r, d, i in zip(rear, delays, invert)]
+
+
 def item_matrix(x: float, y: float, z: float, rz: float = 0.0, tilt: float = 0.0) -> np.ndarray:
     a = math.radians(rz)
     t = math.radians(tilt)

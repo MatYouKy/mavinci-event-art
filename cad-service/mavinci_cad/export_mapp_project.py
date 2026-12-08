@@ -378,6 +378,36 @@ def assign_outputs(rows: list[dict]) -> tuple[dict[str, int], list[str]]:
     return outputs, notes
 
 
+def _processing_text(p: dict) -> str:
+    parts = []
+    if p["polaryzacja"] == "−":
+        parts.append("polaryzacja odwrócona (−)")
+    if p["opoznienie_ms"]:
+        parts.append(f"opóźnienie {p['opoznienie_ms']:g} ms".replace(".", ","))
+    return ", ".join(parts)
+
+
+def output_processing(rows: list[dict], outputs: dict[str, int], labels: dict[int, str], notes: list[str]) -> list[dict]:
+    """Opóźnienie i polaryzacja wyjść procesora ze skrzyń w stosie (u437): wyjścia z ustawieniami innymi niż 0 ms i +; wyjście
+    wspólne dla skrzyń o różnych ustawieniach — uwaga zamiast ustawień."""
+    found: dict[int, set] = {}
+    for r in rows:
+        key = (round(float(r.get("opoznienie_ms") or 0.0), 2), r.get("polaryzacja") == "−")
+        found.setdefault(outputs[r["zestaw"]], set()).add(key)
+    out = []
+    for n in sorted(found):
+        keys = found[n]
+        if keys == {(0.0, False)}:
+            continue
+        if len(keys) > 1:
+            notes.append(f"Wyjście {n} „{labels[n]}” jest wspólne dla skrzyń z różnym opóźnieniem albo polaryzacją — "
+                         "rozdziel je w MAPP 3D.")
+            continue
+        delay, invert = next(iter(keys))
+        out.append({"wyjscie": n, "etykieta": labels[n], "opoznienie_ms": delay, "polaryzacja": "−" if invert else "+"})
+    return out
+
+
 def output_labels(outputs: dict[str, int]) -> dict[int, str]:
     labels: dict[int, str] = {}
     for name, n in outputs.items():
@@ -678,6 +708,15 @@ def export_mapp_project(scene: Scene, rows: list[dict], dxf_path: str | Path, ma
     outputs, notes = assign_outputs(rows)
     labels = output_labels(outputs)
     row_labels = [labels[outputs[r["zestaw"]]] for r in rows]
+    processing = output_processing(rows, outputs, labels, notes)
+    if processing:
+        # Ustawienia wyjść z edytora (u437) — do ustawienia w MAPP 3D; uwaga trafia też do ostrzeżeń przeliczenia w CRM.
+        text = "; ".join(f"wyjście {p['wyjscie']} „{p['etykieta']}”: {_processing_text(p)}" for p in processing)
+        note = (f"MAPP 3D — ustaw na procesorze {PROCESSOR}: {text}. Plik .mapp ma te wyjścia bez opóźnienia i z polaryzacją + "
+                "(zapisu tych ustawień w pliku MAPP 3D jeszcze nie sprawdzono).")
+        notes.append(note)
+        if note not in scene.notes:
+            scene.notes.append(note)
     with zipfile.ZipFile(TEMPLATE) as z:
         tpl = {n: z.read(n) for n in z.namelist()}
     speakers, current_230, unknown = loudspeaker_xml(rows, row_labels, key)
@@ -716,6 +755,7 @@ def export_mapp_project(scene: Scene, rows: list[dict], dxf_path: str | Path, ma
                           "pole_m2": round(_area(zn["punkty"]), 2)} for zn in zones],
         "mikrofony": [m["nazwa"] for m in mics],
         "pobor_pradu_230V_A": round(current_230 + PROCESSOR_CURRENT_230, 2),
+        "ustawienia_wyjsc": processing,
         "uwagi": notes,
     }
 

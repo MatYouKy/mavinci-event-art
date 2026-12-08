@@ -13,7 +13,7 @@ import {
   type SceneRoomShape,
 } from './visualizationRoomShapes';
 import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
-import { formatSplays, meyerRig } from './visualizationMeyer';
+import { LFC_STACK, formatSplays, meyerModel, meyerRig } from './visualizationMeyer';
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
@@ -303,6 +303,112 @@ export const FIXTURE_MOUNTS = [
 export const SPEAKER_STACKS = [
   { value: 'ground', label: 'Na podłodze (stos)' }, { value: 'stand', label: 'Na statywie' }, { value: 'flown', label: 'Podwieszony' },
 ];
+
+// MARK: Skrzynie w stosie (u437)
+
+/**
+ * Skrzynia głośnika w stosie (albo jedna pod drugą w podwieszeniu): tyłem — kardioida (skrzynia obrócona o 180° wokół swojego
+ * środka), opóźnienie i polaryzacja wyjścia procesora dla MAPP 3D. Kolejność od góry, jak kąty grona: `params.rear` i `params.invert`
+ * — „0”/„1” rozdzielone spacjami, `params.delays` — milisekundy; brak parametru — wszystkie przodem, 0 ms, polaryzacja +.
+ * Grono LINA na ramie (kąty między skrzyniami) tych ustawień nie ma — skrzynie grona zawsze przodem, jedno wyjście.
+ */
+export interface SpeakerCabinet {
+  rear: boolean;
+  /** Opóźnienie [ms]. */
+  delay: number;
+  /** Odwrócona polaryzacja („−”). */
+  invert: boolean;
+}
+
+/** Opóźnienie skrzyni [ms] — jak wyjście procesora GALAXY. */
+export const SPEAKER_DELAY_LIMITS = { min: 0, max: 1000, step: 0.01 } as const;
+/** Najwięcej skrzyń w elemencie (`SCENE_NUMBER_PARAMS.speaker.count`). */
+const SPEAKER_CABINETS_MAX = 24;
+
+const cabinetTokens = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim().split(/[\s;]+/) : []);
+const delayNumber = (token: string | undefined) => {
+  const n = Number(String(token ?? '0').replace(',', '.'));
+  return Number.isFinite(n) ? Math.min(SPEAKER_DELAY_LIMITS.max, Math.max(SPEAKER_DELAY_LIMITS.min, Math.round(n * 100) / 100)) : 0;
+};
+/** Opóźnienie w parametrze — liczba z kropką bez zbędnych zer („3.8”, „0”). */
+const delayToken = (ms: number) => String(Math.round(ms * 100) / 100);
+
+/** Ustawienia skrzyń elementu od góry (tyle, ile skrzyń). */
+export function speakerCabinets(params: Record<string, SceneParamValue>, count: number): SpeakerCabinet[] {
+  const rear = cabinetTokens(params.rear);
+  const invert = cabinetTokens(params.invert);
+  const delays = cabinetTokens(params.delays);
+  return Array.from({ length: Math.max(1, Math.round(count)) }, (_, k) => ({
+    rear: rear[k] === '1', delay: delayNumber(delays[k]), invert: invert[k] === '1',
+  }));
+}
+
+/** Parametry elementu z ustawieniami skrzyń (domyślne — bez parametru). */
+export function withSpeakerCabinets(params: Record<string, SceneParamValue>, cabinets: SpeakerCabinet[]): Record<string, SceneParamValue> {
+  const next = { ...params };
+  delete next.rear;
+  delete next.invert;
+  delete next.delays;
+  if (cabinets.some((c) => c.rear)) next.rear = cabinets.map((c) => (c.rear ? '1' : '0')).join(' ');
+  if (cabinets.some((c) => c.invert)) next.invert = cabinets.map((c) => (c.invert ? '1' : '0')).join(' ');
+  if (cabinets.some((c) => c.delay > 0)) next.delays = cabinets.map((c) => delayToken(c.delay)).join(' ');
+  return next;
+}
+
+/**
+ * Skrzynia obrócona tyłem albo przodem. 900-LFC (Meyer Sound, `LFC_STACK`): skrzynia tyłem bez własnych ustawień dostaje
+ * odwróconą polaryzację i +3,8 ms, obrócona z powrotem przodem — te ustawienia zdejmuje; inne wartości zostają, jak je wpisano.
+ */
+export function speakerRearPatch(cabinet: SpeakerCabinet, rear: boolean, entry: Pick<SceneCatalogEntry, 'mapp'> | null): SpeakerCabinet {
+  if (meyerModel(entry) !== '900-LFC') return { ...cabinet, rear };
+  const plain = cabinet.delay === 0 && !cabinet.invert;
+  const meyer = cabinet.delay === LFC_STACK.rearDelayMs && cabinet.invert === LFC_STACK.rearInvert;
+  if (rear && plain) return { rear, delay: LFC_STACK.rearDelayMs, invert: LFC_STACK.rearInvert };
+  if (!rear && meyer) return { rear, delay: 0, invert: false };
+  return { ...cabinet, rear };
+}
+
+/** Opóźnienie dla ludzi („3,8 ms”). */
+export const speakerDelayText = (ms: number) => `${(Math.round(ms * 100) / 100).toLocaleString('pl-PL')} ms`;
+
+/**
+ * Skrzynie stosu od góry w układzie elementu (x — w przód, z — w górę od `item.z`): środek i kąt (z pochyleniem) oraz wymiary
+ * skrzyni — z olinowania Meyer Sound (`meyerRig`) albo z wymiarów karty, jak bryły w `visualizationSolids.ts`. Grono na ramie
+ * (LINA na MG-MINA albo model z ramą do gron w MAPP 3D, jak `speaker_array` w cad-service) i element bez głośnika — `null`
+ * (skrzynie grona mają kąty, nie ustawienia stosu).
+ */
+export function speakerStack(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entry: SceneCatalogEntry | null):
+  { poses: { x: number; z: number; a: number }[]; depth: number; height: number; flown: boolean } | null {
+  if (item.kind !== 'speaker') return null;
+  const count = Math.max(1, Math.round(num(item.params.count, 1)));
+  if (entry?.mapp?.model && entry.mapp.array_frame && count >= 2 && item.params.array !== false) return null;
+  const rig = meyerRig(item, entry);
+  if (rig) return rig.array ? null : { poses: rig.cabinets, depth: rig.cabinet.depth, height: rig.cabinet.height, flown: rig.flown };
+  const size = entry?.size_m ?? DEFAULT_SIZE;
+  const flown = item.params.stack === 'flown';
+  const a = num(item.tilt, 0);
+  const poses = Array.from({ length: count }, (_, k) => ({ x: 0, z: flown ? -(k + 0.5) * size.h : (count - k - 0.5) * size.h, a }));
+  return { poses, depth: size.d, height: size.h, flown };
+}
+
+/** Skrzynia stosu (od góry) najbliżej punktu rzutu [x, y, z] — kliknięcie w widoku; `null` — element bez stosu. */
+export function speakerCabinetAt(item: SceneItem, entry: SceneCatalogEntry | null, point: [number, number, number]): number | null {
+  const stack = speakerStack(item, entry);
+  if (!stack) return null;
+  const t = (item.rotation * Math.PI) / 180;
+  const lx = (point[0] - item.x) * Math.cos(t) + (point[1] - item.y) * Math.sin(t);
+  const lz = point[2] - item.z;
+  let best = 0;
+  let distance = Infinity;
+  for (let k = 0; k < stack.poses.length; k++) {
+    const d = Math.hypot(lx - stack.poses[k].x, lz - stack.poses[k].z);
+    if (d < distance) {
+      distance = d;
+      best = k;
+    }
+  }
+  return distance <= Math.max(stack.depth, stack.height) ? best : null;
+}
 
 /** Parametry liczbowe elementu: zakres i krok w edytorze. */
 export interface SceneNumberParam {
@@ -1601,6 +1707,24 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         }
         params.splays = formatSplays(values);
       }
+      // Skrzynie w stosie (u437): tyłem, polaryzacja, opóźnienie — od góry.
+      for (const key of ['rear', 'invert'] as const) {
+        if (source[key] === undefined || source[key] === null || source[key] === '') continue;
+        const list = cabinetTokens(source[key]);
+        if (typeof source[key] !== 'string' || list.length > SPEAKER_CABINETS_MAX || list.some((t) => t !== '0' && t !== '1')) {
+          return { scene: null, error: `${info.label}: nieprawidłowe ustawienie skrzyń w stosie.` };
+        }
+        if (list.includes('1')) params[key] = list.join(' ');
+      }
+      if (source.delays !== undefined && source.delays !== null && source.delays !== '') {
+        const list = typeof source.delays === 'string' ? cabinetTokens(source.delays) : null;
+        const values = (list ?? []).map((t) => Number(t.replace(',', '.')));
+        if (!list || list.length > SPEAKER_CABINETS_MAX
+          || values.some((n) => !Number.isFinite(n) || n < SPEAKER_DELAY_LIMITS.min || n > SPEAKER_DELAY_LIMITS.max)) {
+          return { scene: null, error: `${info.label}: opóźnienie skrzyni od ${SPEAKER_DELAY_LIMITS.min} do ${SPEAKER_DELAY_LIMITS.max} ms.` };
+        }
+        if (values.some((n) => n > 0)) params.delays = values.map((n) => delayToken(n)).join(' ');
+      }
     }
     if (kind === 'decor' || kind === 'column') params.shape = source.shape === 'cylinder' ? 'cylinder' : 'box';
     if (kind === 'decor') {
@@ -2008,6 +2132,13 @@ export function cadScene(
         if (rig?.caster) params.caster = true;
         // 900-LFC z olinowaniem MRK-900 (podwieszone — zawsze, `meyer.py`).
         if (rig?.rigging) params.rigging = true;
+        // Skrzynie w stosie (u437): tyłem (obrót o 180°), opóźnienie i polaryzacja od góry — bryły i tabela MAPP 3D (`export_mapp.py`).
+        if (speakerStack(item, entry)) {
+          const cabinets = speakerCabinets(p, num(p.count, 1));
+          if (cabinets.some((c) => c.rear)) params.rear = cabinets.map((c) => c.rear);
+          if (cabinets.some((c) => c.delay > 0)) params.delays = cabinets.map((c) => c.delay);
+          if (cabinets.some((c) => c.invert)) params.invert = cabinets.map((c) => c.invert);
+        }
         break;
       }
       case 'table_round':
