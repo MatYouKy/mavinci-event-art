@@ -3462,3 +3462,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneTower.horizonStyle`, `horizonSides`, `horizon(_:size:)` (`VisualizationModels.swift`), bryła i obrys; Picker „Horyzont” (`VisualizationEditorView.swift`).
 - cad-service: `HORIZON`, część „Horyzont” w gałęzi `truss` (`geometry.py`), test `test_truss_horizon`, README.
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u449 — schody przy scenie (wizualizator)
+
+- CRM: `STAGE_STAIRS_SIDES`, `stageHeightOf`, `stageStairsEntry`, `stageStairsAt`, `addStageStairs`, `STAIRS_DEFAULT_STEPS` (`visualizationScene.ts`); pole „Schody” w panelu sceny (`VisualizationEditor.tsx`).
+- Mac: `SceneStage.StairsSide`, `height`, `stairsEntry`, `stairsAt`, `addStairs`, `stairsSteps` (`VisualizationModels.swift`), `VisualizationsStore.addStageStairs` / `stageStairs`, menu „Dodaj schody” w panelu sceny (`VisualizationEditorView.swift`).
+- cad-service: bez zmian (schody to zwykłe elementy `stairs`).
+- iPhone: brak edytora wizualizacji — bez zmian.

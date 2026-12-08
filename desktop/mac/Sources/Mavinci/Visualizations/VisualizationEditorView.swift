@@ -1526,11 +1526,28 @@ struct VisualizationItemPanel: View {
                 }), supportsOpacity: false)
                 .disabled(!store.canEdit)
             }
+            stageStairsMenu
             Text("Boki: wysłona — tkanina w fałdach na rzepach, koc i HIPS — jednolity panel na całą długość boku, bez łączeń podestów; bez obicia widać nogi podestów. Wierzch: koc albo HIPS przykrywa wszystkie blaty jednolicie, w swoim kolorze.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    /// Schody przy scenie (u449, jak w CRM): schody z magazynu pasujące do wysokości sceny, przy wybranym boku (patrząc od widowni).
+    @ViewBuilder private var stageStairsMenu: some View {
+        let pick = store.stageStairs(item)
+        Menu(pick == nil ? "Brak schodów w katalogu" : "Dodaj schody") {
+            ForEach(SceneStage.StairsSide.allCases) { side in
+                Button(side.label) { store.addStageStairs(item.id, side: side) }
+            }
+        }
+        .disabled(!store.canEdit || pick == nil)
+        .help(pick.map { "\($0.entry.catalog.name) — strony patrząc od widowni" } ?? "")
+        if let pick, !pick.fits {
+            Text("\(pick.entry.catalog.name) (\(Int(((pick.entry.catalog.size?.h ?? 0) * 100).rounded())) cm) nie pasują do sceny \(Int((SceneStage.height(item) * 100).rounded())) cm.")
+                .font(.caption).foregroundStyle(.orange)
+        }
     }
 
     /// Odległość od linii odniesienia (u398): najbliższa krawędź do wpisania (element przesuwa się w poprzek linii), środek, wzdłuż.

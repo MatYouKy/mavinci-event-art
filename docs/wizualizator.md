@@ -616,6 +616,10 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 
 Kratownica pozioma (np. rampa na windach) ma pole **Horyzont**: *Bez horyzontu* / *Za kratownicą* / *Przed kratownicą*. Horyzont to biała tkanina (2 cm) napięta od wierzchu kratownicy do podłogi na całej jej długości, 5 cm za kratownicą (strona przeciwna do przodu elementu — obróć kratownicę, jeśli tkanina ma być po drugiej stronie) albo przed nią. Widać go w 3D (CRM i Mac), mieści się w obrysie elementu na rzucie i trafia do eksportu CAD jako część „Horyzont” (`params.horizon`). Nie liczy się do listy sprzętu — horyzontu nie ma w magazynie jako karty.
 
+### Schody przy scenie (u449)
+
+W panelu sceny jest **Schody → Dodaj schody…** z wyborem boku: *Z przodu* / *Z lewej* / *Z prawej* / *Z tyłu* (strony patrząc od widowni). Schody z magazynu (karta z „Wizualizacją” rodzaju *Schody*, u nas Alustage SM-04 20 / 40 cm, 99 × 40 × 40 cm) stają na środku boku, najwyższym stopniem przy scenie, i trafiają do grupy sceny — przesuwają się razem z nią (scena bez grupy dostaje nową). Program wybiera schody pasujące do wysokości sceny: wierzch równo ze sceną albo jeden stopień niżej (scena jest wtedy ostatnim stopniem — SM-04 pasują do sceny 40 i 60 cm); przy innej wysokości pokazuje ostrzeżenie. Schody można też postawić z palety (Scena → Schody) jak dotąd.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

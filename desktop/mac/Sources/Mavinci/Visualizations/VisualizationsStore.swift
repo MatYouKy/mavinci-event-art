@@ -1447,6 +1447,23 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         selectedID = subId
     }
 
+    /// Schody przy scenie (u449, jak w CRM): schody z magazynu pasujące do wysokości sceny, na środku wybranego boku, w grupie ze sceną.
+    func addStageStairs(_ stageId: String, side: SceneStage.StairsSide) {
+        guard canEdit, let stage = items.first(where: { $0.id == stageId }),
+              let pick = SceneStage.stairsEntry(fullCatalog, height: SceneStage.height(stage)) else { return }
+        catalog[pick.entry.equipmentId] = pick.entry
+        let groupId = SceneGroups.newID()
+        let result = SceneStage.addStairs(items, stageId: stageId, side: side, entry: pick.entry, groupId: groupId)
+        if result.created { groupNames[groupId] = SceneGroups.nextName(SceneGroups.usedNames(items, groupNames)) }
+        apply(result.items)
+        selectedID = stageId
+    }
+
+    /// Schody z magazynu do sceny (u449): pasujące do jej wysokości; `nil` — brak schodów w katalogu.
+    func stageStairs(_ stage: SceneItem) -> (entry: SceneCatalogItem, fits: Bool)? {
+        SceneStage.stairsEntry(fullCatalog, height: SceneStage.height(stage))
+    }
+
     /// Co stoi na sztycy subwoofera (u446): wartość wyboru (`other` — inny element z szybkiego łączenia, pusty — nic).
     func poleRiderValue(_ sub: SceneItem) -> String {
         guard let p = ScenePole.pole(sub, entry(sub)) else { return "" }

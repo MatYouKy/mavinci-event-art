@@ -20,6 +20,7 @@ import {
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   speakerCabinets, speakerDelayText, speakerRearPatch, speakerStack, withSpeakerCabinets, type SpeakerCabinet,
   SPEAKER_POLE_LIMITS, movePoleRiders, speakerPole, speakerStackTop, placeOnPole, poleRiderChoices, poleRiderValue, poleRiders,
+  STAGE_STAIRS_SIDES, addStageStairs, stageHeightOf, stageStairsEntry, type StageStairsSide,
   type PoleRiderChoice,
   fixSpeakerStacks, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
@@ -801,6 +802,21 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     apply(result.items);
     setSelection([subId]);
   };
+  /** Schody przy scenie (u449): schody z magazynu pasujące do wysokości sceny, na środku wybranego boku, w grupie ze sceną. */
+  const addStairs = (stageId: string, side: StageStairsSide) => {
+    const stage = latest.current.find((i) => i.id === stageId);
+    if (!canEdit || !stage) return;
+    const pick = stageStairsEntry(Object.values(allCatalogRef.current), stageHeightOf(stage));
+    if (!pick) return;
+    const groupId = newId();
+    const result = addStageStairs(latest.current, stageId, side, pick.entry, newId(), groupId);
+    if (result.created) setGroupNames((names) => ({ ...names, [groupId]: nextGroupName(usedGroupNames(latest.current, names)) }));
+    apply(result.items);
+    setSelection([stageId]);
+  };
+  const stairsFor = (item: SceneItem) => item.kind === 'stage'
+    ? { pick: stageStairsEntry(Object.values(allCatalog), stageHeightOf(item)), onAdd: (side: StageStairsSide) => addStairs(item.id, side) }
+    : null;
   const riderFor = (item: SceneItem) => {
     if (item.kind !== 'speaker') return null;
     const pole = speakerPole(item, catalogEntry(item));
@@ -1740,7 +1756,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             <ItemPanel item={selected} entry={selected.equipmentId ? allCatalog[selected.equipmentId] ?? null : null} canEdit={canEdit}
               ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => { void askRemove(); }}
               cabinetFocus={cabinetFocus?.id === selected.id ? cabinetFocus : null} support={standSupport(selected, items)}
-              rider={riderFor(selected)}
+              rider={riderFor(selected)} stairs={stairsFor(selected)}
               owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
               onEditDecor={decor ? () => setComposer({ itemId: selected.id }) : null}
               onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
@@ -2217,8 +2233,10 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus, support, rider,
+  lightFields, cabinetFocus, support, rider, stairs,
 }: {
+  /** Schody przy scenie (u449): pasujące z magazynu (`pick: null` — brak w katalogu) i dodanie przy boku; `null` — nie scena. */
+  stairs: { pick: { entry: SceneCatalogItem; fits: boolean } | null; onAdd: (side: StageStairsSide) => void } | null;
   /** Co stoi na sztycy subwoofera (u446, `SpeakerPolePanel`); `null` — element bez sztycy. */
   rider: { choices: PoleRiderChoice[]; value: string; onChange: (value: string) => void } | null;
   /** Skrzynia stosu wskazana w widoku (u437) — wiersz w „Skrzynie w stosie”. */
@@ -2414,6 +2432,22 @@ function ItemPanel({
                 </label>
               )}
             </div>
+            {stairs && (
+              <label className="block">
+                <span className={label}>Schody</span>
+                <select className={inputClass} disabled={!canEdit || !stairs.pick} value=""
+                  title={stairs.pick ? `${stairs.pick.entry.catalog.name} — strony patrząc od widowni` : undefined}
+                  onChange={(e) => { if (e.target.value) stairs.onAdd(e.target.value as StageStairsSide); }}>
+                  <option value="">{stairs.pick ? 'Dodaj schody…' : 'Brak schodów w katalogu'}</option>
+                  {stairs.pick && STAGE_STAIRS_SIDES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+                {stairs.pick && !stairs.pick.fits && (
+                  <span className="mt-1 block text-xs text-amber-300">
+                    {stairs.pick.entry.catalog.name} ({Math.round(stairs.pick.entry.catalog.size_m!.h * 100)} cm) nie pasują do sceny {Math.round(stageHeightOf(item) * 100)} cm.
+                  </span>
+                )}
+              </label>
+            )}
             <p className="text-[11px] text-[#e5e4e2]/50">
               Boki: wysłona — tkanina w fałdach na rzepach, koc i HIPS — jednolity panel na całą długość boku, bez łączeń podestów; bez obicia widać nogi podestów. Wierzch: koc albo HIPS przykrywa wszystkie blaty jednolicie, w swoim kolorze.
             </p>

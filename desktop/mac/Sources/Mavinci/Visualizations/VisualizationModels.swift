@@ -1170,6 +1170,80 @@ enum SceneReferenceLine {
 /// wysłona w fałdach na bokach, koc i HIPS — jednolity panel boku bez łączeń podestów (u401); strony (`cover_sides`) i kolor
 /// (`cover_color`); wierzch sceny osobno (`top_cover`: podesty, koc albo HIPS; `top_color`, u401).
 enum SceneStage {
+    /// Schody przy scenie (u449, jak `STAGE_STAIRS_SIDES` w CRM): strona sceny patrząc od widowni (przód — w stronę widowni).
+    enum StairsSide: String, CaseIterable, Identifiable {
+        case front, left, right, back
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .front: return "Z przodu"
+            case .left: return "Z lewej"
+            case .right: return "Z prawej"
+            case .back: return "Z tyłu"
+            }
+        }
+    }
+    /// Stopnie nowych schodów (jak `SceneGeometry.newItem`).
+    static let stairsSteps = 2.0
+    /// Tolerancja dopasowania schodów do wysokości sceny [m].
+    private static let stairsFit = 0.02
+
+    /// Wysokość sceny [m] (parametr `height`, domyślnie 40 cm).
+    static func height(_ stage: SceneItem) -> Double { stage.number("height", 0.4) }
+
+    /// Schody z magazynu do sceny o wysokości `height` (u449, jak `stageStairsEntry` w CRM): wierzch równo ze sceną albo jeden stopień
+    /// niżej (scena jest ostatnim stopniem) — np. 20 / 40 cm (Alustage SM-04) do sceny 40 albo 60 cm. Najpierw równe ze sceną; bez
+    /// pasujących — najwyższe, z `fits: false`; `nil` — w katalogu nie ma schodów.
+    static func stairsEntry(_ catalog: [SceneCatalogItem], height: Double) -> (entry: SceneCatalogItem, fits: Bool)? {
+        let stairs = catalog.filter { $0.sceneKind == .stairs && $0.catalog.size != nil }
+        guard !stairs.isEmpty else { return nil }
+        func gap(_ c: SceneCatalogItem) -> Double { height - (c.catalog.size?.h ?? 0) }
+        func fits(_ c: SceneCatalogItem) -> Bool {
+            abs(gap(c)) <= stairsFit || abs(gap(c) - (c.catalog.size?.h ?? 0) / stairsSteps) <= stairsFit
+        }
+        let pick = stairs.first(where: { abs(gap($0)) <= stairsFit }) ?? stairs.first(where: fits)
+            ?? stairs.max(by: { ($0.catalog.size?.h ?? 0) < ($1.catalog.size?.h ?? 0) })!
+        return (pick, fits(pick))
+    }
+
+    /// Miejsce schodów przy boku sceny (u449, jak `stageStairsAt` w CRM): na środku boku, najwyższym stopniem do sceny. Scena: przód
+    /// w kierunku elementu (x = 0), głębokość w tył; lewo od widowni — prawa strona sceny w jej układzie (−y).
+    static func stairsAt(_ stage: SceneItem, side: StairsSide, depth stairs: Double) -> (point: CGPoint, rotation: Double) {
+        let depth = stage.number("depth", 4)
+        let width = stage.number("width", 6)
+        let local: (x: Double, y: Double, turn: Double)
+        switch side {
+        case .front: local = (stairs / 2, 0, 0)
+        case .back: local = (-depth - stairs / 2, 0, 180)
+        case .left: local = (-depth / 2, -width / 2 - stairs / 2, -90)
+        case .right: local = (-depth / 2, width / 2 + stairs / 2, 90)
+        }
+        let t = stage.rotation * .pi / 180
+        let c = cos(t), s = sin(t)
+        func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+        let point = CGPoint(x: r3(stage.x + local.x * c - local.y * s), y: r3(stage.y + local.x * s + local.y * c))
+        return (point, SceneGeometry.normalize(stage.rotation + local.turn))
+    }
+
+    /// Dodaje schody z karty przy boku sceny (u449, jak `addStageStairs` w CRM), w grupach sceny — przesuwają się razem z nią; scena bez
+    /// grupy dostaje nową (`created` — nazwij ją jak przy łączeniu).
+    static func addStairs(_ items: [SceneItem], stageId: String, side: StairsSide, entry: SceneCatalogItem,
+                          groupId: String) -> (items: [SceneItem], created: Bool) {
+        guard let stage = items.first(where: { $0.id == stageId && $0.kind == .stage }), let size = entry.catalog.size else {
+            return (items, false)
+        }
+        let created = (stage.groups ?? []).isEmpty
+        let groups = created ? [groupId] : stage.groups ?? []
+        var next = items
+        if created, let index = next.firstIndex(where: { $0.id == stage.id }) { next[index].groups = groups }
+        let at = stairsAt(stage, side: side, depth: size.d)
+        var stairs = SceneGeometry.newItem(.stairs, at: at.point, rotation: at.rotation, entry: entry, stageHeight: 0)
+        stairs.z = stage.z
+        stairs.groups = groups
+        next.append(stairs)
+        return (next, created)
+    }
+
     enum Cover: String, CaseIterable, Identifiable {
         /// `bare` — bez obicia (w scenie „none”; nazwa bez kolizji z `Optional.none`).
         case skirt, molton, hips, bare = "none"
@@ -2258,7 +2332,7 @@ enum SceneGeometry {
             params["cover"] = .text(SceneStage.Cover.skirt.rawValue)
             params["cover_sides"] = .text(SceneStage.Sides.three.rawValue)
             name = "Scena"
-        case .stairs: params["steps"] = .number(2)
+        case .stairs: params["steps"] = .number(SceneStage.stairsSteps)
         case .led_wall: params["cols"] = .number(8); params["rows"] = .number(5); z = stageHeight; name = "Ekran LED"
         case .truss:
             // Wieża (u430): jeden odcinek z karty na podstawie aluminiowej 60 × 60 cm (kartę podstawy dokłada edytor).

@@ -636,6 +636,74 @@ export function placeOnPole(
   return { items: next, created };
 }
 
+/** Schody przy scenie (u449): strona sceny patrząc od widowni (przód sceny — w stronę widowni). */
+export type StageStairsSide = 'front' | 'left' | 'right' | 'back';
+export const STAGE_STAIRS_SIDES: { value: StageStairsSide; label: string }[] = [
+  { value: 'front', label: 'Z przodu' },
+  { value: 'left', label: 'Z lewej' },
+  { value: 'right', label: 'Z prawej' },
+  { value: 'back', label: 'Z tyłu' },
+];
+/** Stopnie nowych schodów (jak `newSceneItem`). */
+export const STAIRS_DEFAULT_STEPS = 2;
+/** Tolerancja dopasowania schodów do wysokości sceny [m]. */
+const STAIRS_FIT_M = 0.02;
+
+/** Wysokość sceny [m] (parametr `height`, domyślnie 40 cm). */
+export const stageHeightOf = (stage: Pick<SceneItem, 'params'>) => num(stage.params.height, 0.4);
+
+/**
+ * Schody z magazynu do sceny o wysokości `height` (u449): wierzch równo ze sceną albo jeden stopień niżej (scena jest wtedy
+ * ostatnim stopniem) — np. schody 20 / 40 cm (Alustage SM-04) do sceny 40 albo 60 cm. Najpierw równe ze sceną; bez pasujących —
+ * najwyższe, z `fits: false`. `null` — w katalogu nie ma schodów.
+ */
+export function stageStairsEntry(catalog: SceneCatalogItem[], height: number): { entry: SceneCatalogItem; fits: boolean } | null {
+  const stairs = catalog.filter((c) => c.kind === 'stairs' && c.catalog.size_m);
+  if (!stairs.length) return null;
+  const gap = (c: SceneCatalogItem) => height - c.catalog.size_m!.h;
+  const fits = (c: SceneCatalogItem) =>
+    Math.abs(gap(c)) <= STAIRS_FIT_M || Math.abs(gap(c) - c.catalog.size_m!.h / STAIRS_DEFAULT_STEPS) <= STAIRS_FIT_M;
+  const pick = stairs.find((c) => Math.abs(gap(c)) <= STAIRS_FIT_M) ?? stairs.find(fits)
+    ?? [...stairs].sort((a, b) => b.catalog.size_m!.h - a.catalog.size_m!.h)[0];
+  return { entry: pick, fits: fits(pick) };
+}
+
+/**
+ * Miejsce schodów przy boku sceny (u449): na środku boku, najwyższym stopniem do sceny, najniższym na zewnątrz. Scena: przód
+ * w kierunku elementu (x = 0), głębokość w tył, lewo od widowni — prawa strona sceny w jej układzie (−y).
+ */
+export function stageStairsAt(stage: SceneItem, side: StageStairsSide, size: { d: number }): { x: number; y: number; rotation: number } {
+  const depth = num(stage.params.depth, 4);
+  const width = num(stage.params.width, 6);
+  const [lx, ly, turn] = side === 'front' ? [size.d / 2, 0, 0]
+    : side === 'back' ? [-depth - size.d / 2, 0, 180]
+      : side === 'left' ? [-depth / 2, -width / 2 - size.d / 2, -90]
+        : [-depth / 2, width / 2 + size.d / 2, 90];
+  const t = (stage.rotation * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return { x: r3(stage.x + lx * c - ly * s), y: r3(stage.y + lx * s + ly * c), rotation: normalizeDegrees(stage.rotation + turn) };
+}
+
+/**
+ * Dodaje schody z karty przy boku sceny (u449), w grupach sceny — przesuwają się razem z nią; scena bez grupy dostaje nową
+ * (`created` — nazwij ją jak przy łączeniu).
+ */
+export function addStageStairs(
+  items: SceneItem[], stageId: string, side: StageStairsSide, entry: SceneCatalogItem, id: string, groupId: string,
+): { items: SceneItem[]; created: boolean } {
+  const stage = items.find((i) => i.id === stageId && i.kind === 'stage');
+  const size = entry.catalog.size_m;
+  if (!stage || !size) return { items, created: false };
+  const created = !stage.groups?.length;
+  const groups = created ? [groupId] : [...stage.groups!];
+  const next = created ? items.map((i) => (i.id === stage.id ? { ...i, groups } : i)) : [...items];
+  const stairs = newSceneItem('stairs', stageStairsAt(stage, side, size), entry, id);
+  next.push({ ...stairs, z: stage.z, groups });
+  return { items: next, created };
+}
+
 /** Elementy po zmianie subwoofera: stojące na jego sztycy — o tyle w górę albo w dół, o ile przesunął się wierzch sztycy. */
 export function movePoleRiders(
   before: SceneItem[], after: SceneItem[], subId: string, entryOf: (item: SceneItem) => SceneCatalogEntry | null,
@@ -1324,7 +1392,7 @@ export function newSceneItem(
       break;
     }
     case 'stairs':
-      params.steps = 2;
+      params.steps = STAIRS_DEFAULT_STEPS;
       break;
     case 'led_wall':
       params.cols = 8;
