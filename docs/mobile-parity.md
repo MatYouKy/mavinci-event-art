@@ -3369,3 +3369,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **Link dla klienta** — `SharedVisualizationView.tsx` (nagłówek z nazwą na środku, scena na wysokość okna, stopka na pierwszym ekranie bez obrazów), `SharedSceneViewer.tsx` (warstwy po prawej stronie sceny).
 - **CRM, Mac, telefon, serwer, wizualizator, migracja** — bez zmian.
+
+## Znak wodny — napis i logo z 8% krycia (u435)
+
+- **Link dla klienta** — `components/visualizations/VisualizationWatermark.tsx`. **Wizualizator** — `watermark.py`, test `test_watermark_image`, README.
+- **CRM, Mac, telefon, serwer, migracja** — bez zmian.

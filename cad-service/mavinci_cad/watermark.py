@@ -3,7 +3,8 @@
 Jak w bankach zdjęć typu Shutterstock (wygląd od u427, od u432 gęstszy, od u433 bez linii; ten sam wzór co nad sceną w linku —
 ``VisualizationWatermark.tsx``): na całym obrazie mały adres strony marki wielkimi literami (np. „WWW.MAVINCI.PL”) czcionką
 nagłówków z księgi znaku (``znak/font.ttf|otf`` w paczce; bez niej — DejaVu Sans), w rzędach przesuniętych co drugi o pół
-kroku, 10% krycia, na środku logo (12% krycia) — zrzut ekranu ani wydruk nie dają czystego projektu, a scena zostaje czytelna.
+kroku, i logo na środku — od u435 oba z 8% krycia — zrzut ekranu ani wydruk nie dają czystego projektu, a scena zostaje
+czytelna.
 Napis biały z bardzo słabym ciemnym obrysem — widać go i na jasnych ścianach, i na ciemnej podłodze. Pliki dla zespołu (widoki
 w edytorze, Capture, MAPP 3D) zostają bez znaku.
 """
@@ -21,9 +22,9 @@ DEFAULT_TEXT = "www.mavinci.pl"
 TILE_W, TILE_H = 280, 160
 VIEW_PX = 700.0
 TEXT_PX, TEXT_SPACING = 11.0, 1.6
-TEXT_ALPHA = round(0.10 * 255)      # napis (biały)
-OUTLINE_ALPHA = round(0.03 * 255)   # obrys napisu (ciemny, cieńszy niż litery)
-LOGO_ALPHA = 0.12      # logo na środku
+TEXT_ALPHA = round(0.08 * 255)      # napis (biały)
+OUTLINE_ALPHA = round(0.02 * 255)   # obrys napisu (ciemny, cieńszy niż litery)
+LOGO_ALPHA = 0.08      # logo na środku
 LOGO_WIDTH = 0.36      # szerokość logo względem szerokości obrazu (najwyżej 30% wysokości obrazu)
 LOGO_HEIGHT = 0.30
 SUPERSAMPLE = 3        # kafelek rysowany większy i zmniejszany — gładkie linie i napis

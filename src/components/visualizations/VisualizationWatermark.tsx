@@ -6,7 +6,7 @@ import Image from 'next/image';
 /*
  * Znak wodny na wizualizacji dla klienta (u410, wygląd od u427 — jak w bankach zdjęć typu Shutterstock, od u433 bez linii):
  * adres strony marki wielkimi literami czcionką nagłówków z księgi znaku (MBF Atom; strona linku wczytuje ją jako `--heading`)
- * w rzędach przesuniętych co drugi o pół kroku, 10% krycia, i logo na środku (12% krycia) — nad sceną 3D na żywo (obrazy
+ * w rzędach przesuniętych co drugi o pół kroku, i logo na środku — od u435 oba z 8% krycia — nad sceną 3D na żywo (obrazy
  * z wizualizatora mają ten sam wzór w pliku, `watermark.py`). Napis biały z bardzo słabym ciemnym cieniem — widać go i na
  * jasnych ścianach, i na ciemnej podłodze, a scena zostaje czytelna. Warstwa nie przechwytuje myszy ani dotyku (obracanie
  * i przybliżanie działają pod nią); zrzut ekranu zawsze ją obejmuje.
@@ -16,8 +16,8 @@ import Image from 'next/image';
 const TILE_W = 280;
 const TILE_H = 160;
 /** Krycie: napis, logo. */
-const TEXT_OPACITY = 0.1;
-const LOGO_OPACITY = 0.12;
+const TEXT_OPACITY = 0.08;
+const LOGO_OPACITY = 0.08;
 
 export default function VisualizationWatermark({ text, logoUrl }: { text: string; logoUrl: string | null }) {
   const box = useRef<HTMLDivElement>(null);
