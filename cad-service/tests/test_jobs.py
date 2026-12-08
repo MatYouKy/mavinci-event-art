@@ -261,8 +261,8 @@ def test_package_floor_samples(tmp_path):
         assert validate_file(out / report["pliki"][key])["poprawny"], key
 
 def test_watermark_image(tmp_path):
-    """Znak wodny (u410, wygląd u427, od u432 gęstszy i delikatniejszy): adres bez „https://”, siatka z napisem na całym obrazie
-    (w każdej ćwiartce, ale delikatna — scena zostaje czytelna), logo na środku (12% krycia), JPEG; logo nie-obraz — sama siatka;
+    """Znak wodny (u410, wygląd u427, od u433 sam napis 10% krycia, bez linii): adres bez „https://”, napisy na całym obrazie
+    (w każdej ćwiartce, ale delikatne — scena zostaje czytelna), logo na środku (12% krycia), JPEG; logo nie-obraz — same napisy;
     czcionka marki (TTF) zmienia napis, plik nie-czcionka — odrzucony."""
     import matplotlib
     from PIL import Image
@@ -282,14 +282,14 @@ def test_watermark_image(tmp_path):
     assert Image.open(plain).format == "JPEG" and a.shape == (540, 900, 3)
     for y0, x0 in ((0, 0), (0, 450), (270, 0), (270, 450)):
         diff = np.abs(a[y0:y0 + 270, x0:x0 + 450] - [120, 130, 140]).max(axis=2)
-        assert diff.max() > 30 and 0.003 < (diff > 15).mean() < 0.03  # siatka z napisem w każdej ćwiartce, nie zasłania sceny
+        assert diff.max() > 8 and 0.0005 < (diff > 6).mean() < 0.02 and diff.max() < 30  # napisy w każdej ćwiartce, delikatne
     center = (slice(230, 310), slice(400, 500))
     assert 3 < np.abs(b[center] - a[center]).mean() < 12  # logo na środku, delikatne
     assert np.abs(c - a).mean() < 1  # zły plik logo — jak bez logo
     serif = read_font(Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSerif.ttf")
     assert serif is not None and read_font(tmp_path / "zly.png") is None
     d = np.asarray(Image.open(watermark(source, tmp_path / "d.jpg", "www.mavinci.pl", None, serif)).convert("RGB"), dtype=int)
-    assert np.abs(d - a).mean() > 0.2  # napis czcionką marki
+    assert np.abs(d - a).mean() > 0.05  # napis czcionką marki
 
 
 def test_package_watermarked_views(tmp_path):
@@ -318,7 +318,7 @@ def test_package_watermarked_views(tmp_path):
         assert marked.format == "JPEG" and marked.size == clean.size
     clean = np.asarray(Image.open(out / files["widok_calosc"]).convert("RGB"), dtype=int)
     marked = np.asarray(Image.open(out / files["widok_calosc_znak"]).convert("RGB"), dtype=int)
-    assert np.abs(marked - clean).mean() > 1
+    assert np.abs(marked - clean).mean() > 0.3
 
 def test_package_rejects_bad_content(tmp_path):
     path = tmp_path / "zla.zip"

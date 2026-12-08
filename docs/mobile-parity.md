@@ -3359,3 +3359,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationsStore.swift` (przywrócone `standSelected`; dymki na Macu to podpowiedzi systemowe z własnym opóźnieniem).
 - **Wizualizator** — `watermark.py` (wzór, `read_font`), `package.py` (`znak/font.ttf|otf`), testy `test_watermark_image`, `test_package_watermarked_views`, README.
 - **Telefon, migracja** — bez zmian.
+
+## Znak wodny bez linii, wielkie litery, 10% krycia (u433)
+
+- **Link dla klienta** — `components/visualizations/VisualizationWatermark.tsx`. **Wizualizator** — `watermark.py`, test `test_watermark_image`, README.
+- **CRM, Mac, telefon, serwer, migracja** — bez zmian.
