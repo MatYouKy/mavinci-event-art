@@ -3394,3 +3394,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationMeyer.swift`, `VisualizationSpeakerStack.swift` (`ScenePole`), `VisualizationStructures.swift`, `VisualizationModels.swift` (bryły, kotwiczenie), `VisualizationEditorView.swift`, `VisualizationsStore.swift` (głośnik jeździ ze sztycą).
 - **Wizualizator** — `meyer.py`, `geometry.py`, `structures.py`, `export_mapp.py` (skrzynie na uchwycie osobno z kątem), test `test_lina_hardware_and_sub_pole`, README.
 - **Telefon, serwer, migracja** — bez zmian (parametry w JSON sceny).
+
+## Lampy Portman P1 EVO i P2 EVO z rysunków producenta (u439)
+
+- **CRM i link dla klienta** — `visualizationStructures.ts` (bryły P1 / P2 EVO, podstawa P2, światło z komórek, części świecące), `visualizationSolids.ts` i `visualizationLights.ts` (montaż „na statywie” przekazywany do bryły), `visualizationScene.ts` (wysokość elementu), `VisualizationLightFields.tsx` (P2 bez suwaka pochylenia).
+- **Mac** — `VisualizationStructures.swift` (`SceneStructures.Portman`), `VisualizationModels.swift`, `VisualizationLights.swift`, `VisualizationLightFields.swift` — te same liczby.
+- **Wizualizator** — `structures.py`, `geometry.py` (podstawa P2 jako osobna część), test `test_portman_fixtures`, README.
+- **Telefon, serwer, migracja** — bez zmian (model z marki i modelu karty, bez nowych parametrów sceny).

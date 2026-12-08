@@ -362,7 +362,9 @@ enum SceneLights {
             let e = entry(item)
             let size = e?.size ?? SceneGeometry.defaultSize
             let fixture = SceneLights.light(item, e)
-            let mount = item.params["mount"]?.string == "hanging" ? "hanging" : "standing"
+            // Na statywie — jak stojące (u439: Portman P2 stojąca świeci z wysokości na podstawie, na statywie — bez niej).
+            let raw = item.params["mount"]?.string
+            let mount = raw == "hanging" ? "hanging" : raw == "stand" ? "stand" : "standing"
             let beam = SceneStructures.fixtureBeam(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(e),
                                                    mount: mount, w: size.w, d: size.d, h: size.h, aim: fixture.aim, spec: FixtureSpec.of(e))
             let t = item.rotation * .pi / 180

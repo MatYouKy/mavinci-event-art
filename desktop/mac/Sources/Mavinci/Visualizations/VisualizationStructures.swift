@@ -10,7 +10,8 @@ import Foundation
 //   od u413 głowica ustawiana pochyleniem i obrotem (`FixtureAim`), a `fixtureBeam` podaje soczewki i kierunek świecenia
 //   do świateł w wizualizacji (`VisualizationLights.swift`); od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem
 //   i żarówką, w plastrze albo w rzędzie) i belka LED (sekcje diod w rzędzie, na nóżkach), liczba komórek / sekcji / diod (także
-//   PAR) i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`);
+//   PAR) i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`); od u439 lampy Portman P1 EVO i P2 EVO (marka i model
+//   z karty) — bryły z rysunków wymiarowych z instrukcji producenta;
 // - gotowe modele z plików CAD producentów (głośniki ULTRA-X40, RCF ART 932-A i SUB 8004-AS, telewizor Sony FW-85BZ40L)
 //   z zasobów aplikacji.
 // Układ elementu: x — w przód, y — w lewo, z — w górę [m]. Części według koloru (i grupy — osobne ramki zaznaczania).
@@ -39,17 +40,20 @@ struct FixtureAim: Equatable {
     }
 }
 
-/// Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `nil` — z bryły.
+/// Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `nil` — z bryły. `portman` (u439) — lampa Portman
+/// P1 / P2 EVO z marki i modelu karty ("p1", "p2"; lampa retro rysowana z rysunków producenta).
 struct FixtureSpec: Equatable {
     var cells: Int?
     var layout: String?
+    var portman: String? = nil
 
     static func of(_ entry: SceneCatalogEntry?) -> FixtureSpec {
         let light = entry?.light ?? [:]
         let raw = light["cells"]?.number ?? light["cells"]?.string.flatMap { Double($0) }
         let cells = raw.flatMap { v -> Int? in v == v.rounded() && v >= 1 && v <= 64 ? Int(v) : nil }
         let layout = light["layout"]?.string
-        return FixtureSpec(cells: cells, layout: layout == "hex" || layout == "line" ? layout : nil)
+        let checked = layout == "hex" || layout == "line" ? layout : nil
+        return FixtureSpec(cells: cells, layout: checked, portman: SceneStructures.portman(entry))
     }
 }
 
@@ -86,8 +90,9 @@ enum SceneStructures {
     // Lampa retro (u414): obudowy komórek, odbłyśniki (chrom młotkowany), pierścień frontu; belka LED — nóżki 3 cm.
     static let retroPod = "#2a2b2e", retroReflector = "#c8c1b2", retroRim = "#141518"
     static let barLift = 0.03
-    /// Części świecące przy włączonych światłach i ich jasność względem światła (szkło — pełna, odbłyśnik lampy retro — połowa).
-    static let glow: [String: Double] = [fxLens: 1, fxCells: 1, retroReflector: 0.5]
+    /// Części świecące przy włączonych światłach i ich jasność względem światła (szkło — pełna, odbłyśnik lampy retro — połowa;
+    /// u439: Portman — soczewki plastra 0,7, pasek GLOW pełną).
+    static let glow: [String: Double] = [fxLens: 1, fxCells: 1, retroReflector: 0.5, Portman.honey: 0.7, Portman.filament: 1]
 
     /// Wygląd głowicy z nazwy karty: `cells` — 7 soczewek LED (wash, B-EYE / Bee Eye, K10/K15/K20), `lens` — jedna soczewka.
     static func look(_ entry: SceneCatalogEntry?) -> String {
@@ -618,11 +623,13 @@ enum SceneStructures {
     // MARK: Oświetlenie
 
     /// Urządzenie z wymiarów karty: stojące — podstawa na z = 0; wiszące — punkt montażu w z = 0, korpus pod nim; `aim` (u413) —
-    /// pochylenie i obrót głowicy (brak — domyślne).
+    /// pochylenie i obrót głowicy (brak — domyślne). `mount`: "hanging", "standing" albo "stand" (na statywie — jak stojące; u439:
+    /// Portman P2 stojąca stoi na podstawie z przedłużką, na statywie — bez nich). Portman P1 / P2 EVO — z rysunków producenta.
     static func fixture(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim? = nil,
                         spec: FixtureSpec = FixtureSpec()) -> [StructureMesh] {
         let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
         let kind = FixtureAim.kind(type)
+        if kind == "retro", let portman = spec.portman { return portmanMeshes(portman, mount: mount, aim: aim) }
         let style = kind == "moving_head" ? (look == "cells" ? "cells" : "lens") : "cells"
         let hanging = mount == "hanging"
         let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
@@ -866,6 +873,359 @@ enum SceneStructures {
         }
     }
 
+    // MARK: Portman P1 EVO i P2 EVO (u439)
+
+    /// Lampy Portman — bryły z rysunków wymiarowych z instrukcji producenta (jak sekcja „Portman” w `visualizationStructures.ts`
+    /// i `structures.py`; P1 EVO: 1002 × 842 × 168 mm, P2 EVO: 1687 × 189 mm, podstawa 324 × 286 mm, przedłużka 181 mm), niezależnie
+    /// od wymiarów karty: komórka sześciokątna (202 mm między wierzchołkami, okno plastra 166 mm cofnięte o 4 mm, soczewki plastra,
+    /// pasek GLOW, radiator); P1 — dwie obręcze spięte 8 łącznikami, 7 komórek na 6 szprychach, skrzynka elektroniki, jarzmo z dwóch
+    /// łuków z piastami, dźwigniami, poprzeczkami i stopką, oś obrotu 446,5 mm nad spodem jarzma, pochylenie obraca głowicę;
+    /// P2 — kręgosłup 52 × 52 mm, 6 komórek w 3 ramionach, skrzynka elektroniki, 2 uchwyty, zawiasy z pokrętłami, stojąca na
+    /// podstawie z przedłużką (wierzch 1894 mm), bez pochylenia.
+    enum Portman {
+        static let frame = "#1c1d20", pod = "#2a2b2e", bezel = "#141518", grid = "#0c0d0f", honey = "#d8cfbe", filament = "#6e5233"
+        static let steel = "#8d939a", knob = "#0f1012", display = "#35506d"
+        /// Komórka: promień obudowy, okno plastra, wnęka okna, bok siatki plastra, soczewka plastra, pasek GLOW.
+        static let cellR = 0.101, window = 0.083, recess = 0.004, pitch = 0.0153, hole = 0.0115, glowLength = 0.108, glowWidth = 0.018
+
+        /// P1 EVO: y — od osi lampy, z — od osi obrotu, x — od środka głębokości 168 mm.
+        enum P1 {
+            static let pivot = 0.4465
+            static let ringR = 0.3835, ringTube = 0.0115, ringX = 0.072
+            static let link = 0.009
+            static let linkAngles: [Double] = [0, 60, 90, 120, 180, 240, 270, 300]
+            static let yokeR = 0.4345, yokeTube = 0.012, yokeX = 0.0595
+            static let hubR0 = 0.403, hubR1 = 0.446, hubHalf = 0.019, hubX = 0.0755
+            static let bolt = 0.011, axle = 0.01
+            static let collarR1 = 0.456, collarRadius = 0.012
+            static let leverR1 = 0.491, leverEnd = 0.497, leverDrop = 0.08
+            static let braceAngle = 42.4, braceTube = 0.0105
+            static let footHalf = 0.04, footT = 0.006
+            static let cellPitch = 0.235, cellX0 = 0.019, cellX1 = 0.066
+            static let sinkX0 = -0.011, sinkX1 = 0.019, sinkLength = 0.131, sinkWidth = 0.059
+            static let boxR = 0.157, boxX0 = -0.06, boxX1 = -0.013
+            static let spokeR0 = 0.1, spokeHalf = 0.014, spokeX0 = -0.013, spokeX1 = 0.006
+        }
+
+        /// P2 EVO: z — wzdłuż kręgosłupa od dolnego końca, x — od środka głębokości 189 mm.
+        enum P2 {
+            static let length = 1.687, lift = 0.207
+            static let spineHalf = 0.026, spineX0 = -0.0225, spineX1 = 0.0295
+            static let first = 0.178, cellPitch = 0.2743, cellX0 = 0.0255, cellX1 = 0.0945
+            static let sinkX0 = 0.0015, sinkX1 = 0.0255, sinkHalf = 0.045, sinkLength = 0.113
+            static let boxHalf = 0.0925, boxLength = 0.305, boxX0 = -0.0875, boxX1 = -0.0185
+            static let bracketAt = 0.453, bracketHalf = 0.026, bracketLength = 0.068, bracketX0 = -0.0945, bracketX1 = -0.0225
+            static let bracketHole = 0.0065
+            static let hingeR = 0.04, hingeX = -0.0025, hingeY0 = 0.026, hingeY1 = 0.034, hingeRod = 0.005, hingeReach = 0.095
+            static let hingeBall = 0.011
+            static let baseT = 0.007, socket = 0.016, socketTop = 0.049, tube = 0.026
+        }
+
+        /// Środki soczewek plastra względem środka komórki: kolumny co 1,5 boku siatki, co druga przesunięta o pół rzędu; soczewki
+        /// co najmniej w połowie w oknie (resztę chowa ramka czoła) — 31 w komórce.
+        static let honeyCenters: [SIMD2<Double>] = {
+            let s = 3.0.squareRoot() / 2
+            let limit = (Portman.window - Portman.hole / 2) * s
+            var out: [SIMD2<Double>] = []
+            for i in -6...6 {
+                for j in -6...6 {
+                    let y = 1.5 * Portman.pitch * Double(i)
+                    let z = 3.0.squareRoot() * Portman.pitch * (Double(j) + Double(abs(i) % 2) / 2)
+                    let inZ = abs(z) <= limit + 1e-9
+                    let inA = abs(s * y + z / 2) <= limit + 1e-9
+                    let inB = abs(s * y - z / 2) <= limit + 1e-9
+                    if inZ && inA && inB { out.append(SIMD2(y, z)) }
+                }
+            }
+            return out
+        }()
+    }
+
+    /// Model Portman z karty (u439, jak `portmanModel` w CRM): marka Portman (albo nazwa od „Portman”) i P1 / P2 w modelu albo
+    /// nazwie — bez P1 Hexaline i wersji mini; `nil` — inna lampa.
+    static func portman(_ entry: SceneCatalogEntry?) -> String? {
+        guard let entry else { return nil }
+        func has(_ text: String, _ pattern: String) -> Bool {
+            text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        let brand = has(entry.brand ?? "", "portman") || has(entry.name, #"^\s*portman\b"#)
+        let text = "\(entry.model ?? "") \(entry.name)"
+        guard brand, !has(text, "hexaline|mini") else { return nil }
+        guard let found = text.range(of: #"\bp\s?([12])\b"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        return text[found].hasSuffix("1") ? "p1" : "p2"
+    }
+
+    /// Wysokość lampy Portman nad punktem montażu stojącej: P2 na podstawie — 1894 mm, P1 — 842 mm; `nil` — inna lampa.
+    static func portmanHeight(_ model: String?, mount: String) -> Double? {
+        if model == "p1" { return Portman.P1.pivot + Portman.P1.ringR + Portman.P1.ringTube }
+        if model == "p2" { return Portman.P2.length + (mount == "standing" ? Portman.P2.lift : 0) }
+        return nil
+    }
+
+    /// Wierzchołki sześciokąta (wierzchołki na ±y) o środku (y, z) i promieniu `R` w płaszczyźnie x.
+    private static func hexAt(_ x: Double, _ y: Double, _ z: Double, _ R: Double) -> [SIMD3<Double>] {
+        (0..<6).map { k -> SIMD3<Double> in
+            let a = Double(k) * .pi / 3
+            return SIMD3(x, y + R * cos(a), z + R * sin(a))
+        }
+    }
+
+    /// Graniastosłup sześciokątny wzdłuż x od `x0` do `x1`: ściany boczne na zewnątrz (albo do środka — wnęka okna), dno i czoło.
+    private static func hexPrismX(_ piece: Piece, _ y: Double, _ z: Double, _ R: Double, _ x0: Double, _ x1: Double,
+                                  back: Bool, front: Bool, inward: Bool = false) {
+        let a = hexAt(x0, y, z, R), b = hexAt(x1, y, z, R)
+        let sign: Double = inward ? -1 : 1
+        for k in 0..<6 {
+            let k1 = (k + 1) % 6
+            let t = (Double(k) + 0.5) * .pi / 3
+            piece.flat([a[k], a[k1], b[k1], b[k]], SIMD3(0, sign * cos(t), sign * sin(t)))
+        }
+        if back { piece.flat(a, SIMD3(-1, 0, 0)) }
+        if front { piece.flat(b, SIMD3(1, 0, 0)) }
+    }
+
+    /// Pierścień sześciokątny od `r0` do `r1` w płaszczyźnie x, przodem do +x — ramka czoła komórki.
+    private static func hexRingX(_ piece: Piece, _ x: Double, _ y: Double, _ z: Double, _ r0: Double, _ r1: Double) {
+        let inner = hexAt(x, y, z, r0), outer = hexAt(x, y, z, r1)
+        for k in 0..<6 {
+            let k1 = (k + 1) % 6
+            piece.flat([inner[k], outer[k], outer[k1], inner[k1]], SIMD3(1, 0, 0))
+        }
+    }
+
+    /// Rura wygięta w łuk (obręcze i jarzmo P1): oś po okręgu `c` + R·(cos a·u + sin a·v) od `a0` do `a1` [rad], przekrój o promieniu
+    /// `r`; gładkie normalne, bez den.
+    private static func arcTube(_ piece: Piece, _ c: SIMD3<Double>, _ u: SIMD3<Double>, _ v: SIMD3<Double>, _ R: Double, _ r: Double,
+                                _ a0: Double, _ a1: Double, _ segments: Int, _ sides: Int) {
+        let w = cross(u, v)
+        var ringP: [[SIMD3<Double>]] = [], ringN: [[SIMD3<Double>]] = []
+        for i in 0...segments {
+            let a = a0 + (a1 - a0) * Double(i) / Double(segments)
+            let e: SIMD3<Double> = u * cos(a) + v * sin(a)
+            let center: SIMD3<Double> = c + e * R
+            var p: [SIMD3<Double>] = [], n: [SIMD3<Double>] = []
+            for k in 0..<sides {
+                let t = Double(k) / Double(sides) * .pi * 2
+                let d: SIMD3<Double> = e * cos(t) - w * sin(t)
+                p.append(center + d * r)
+                n.append(d)
+            }
+            ringP.append(p)
+            ringN.append(n)
+        }
+        for i in 0..<segments {
+            let pa = ringP[i], pb = ringP[i + 1], na = ringN[i], nb = ringN[i + 1]
+            for k in 0..<sides {
+                let k1 = (k + 1) % sides
+                piece.tri(pa[k], pa[k1], pb[k1], na[k], na[k1], nb[k1])
+                piece.tri(pa[k], pb[k1], pb[k], na[k], nb[k1], nb[k])
+            }
+        }
+    }
+
+    /// Komórka Portman w (y, z): obudowa od `x0` do czoła `x1`, ramka, wnęka okna, tło i soczewki plastra, pasek GLOW wzdłuż `axis`.
+    private static func portmanCell(_ parts: Pieces, _ y: Double, _ z: Double, _ x0: Double, _ x1: Double, _ axis: SIMD2<Double>) {
+        typealias P = Portman
+        let bezel = parts.of(P.bezel)
+        let xw = x1 - P.recess
+        hexPrismX(parts.of(P.pod), y, z, P.cellR, x0, x1, back: true, front: false)
+        hexRingX(bezel, x1, y, z, P.window, P.cellR)
+        hexPrismX(bezel, y, z, P.window, xw, x1, back: false, front: false, inward: true)
+        parts.of(P.grid).flat(hexAt(xw, y, z, P.window), SIMD3(1, 0, 0))
+        let honey = parts.of(P.honey)
+        for c in P.honeyCenters { honey.flat(hexAt(xw + 0.0005, y + c.x, z + c.y, P.hole), SIMD3(1, 0, 0)) }
+        let half = P.glowLength / 2
+        let xg = xw + 0.0025
+        let g0 = SIMD3<Double>(xg, y - axis.x * half, z - axis.y * half)
+        let g1 = SIMD3<Double>(xg, y + axis.x * half, z + axis.y * half)
+        parts.of(P.filament).beam(g0, g1, 0.0015, P.glowWidth / 2, SIMD3(1, 0, 0))
+    }
+
+    /// Komórki P1 EVO względem osi obrotu: (y, z) środka i kierunek paska GLOW — środkowa pionowo, 6 wokół co 60° promieniście.
+    private static func portmanP1Cells() -> [(y: Double, z: Double, ay: Double, az: Double)] {
+        var out: [(y: Double, z: Double, ay: Double, az: Double)] = [(0, 0, 0, 1)]
+        for k in 0..<6 {
+            let t = Double(k) * .pi / 3
+            out.append((Portman.P1.cellPitch * sin(t), Portman.P1.cellPitch * cos(t), sin(t), cos(t)))
+        }
+        return out
+    }
+
+    /// Portman P1 EVO stojąca (spód jarzma w z = 0): jarzmo nieruchome, głowica pochylona o `tilt` (front nad poziom) wokół osi piast.
+    private static func portmanP1(_ parts: Pieces, _ tilt: Double) {
+        typealias P = Portman
+        typealias Q = Portman.P1
+        let zp = Q.pivot
+        let frame = parts.of(P.frame), knob = parts.of(P.knob), steel = parts.of(P.steel)
+        let x = SIMD3<Double>(1, 0, 0), yAxis = SIMD3<Double>(0, 1, 0), zAxis = SIMD3<Double>(0, 0, 1)
+        // Jarzmo: dwa łuki pod osią obrotu, piasty ze śrubą poprzeczną, tuleje i dźwignie zacisku.
+        for xl in [-Q.yokeX, Q.yokeX] {
+            arcTube(frame, SIMD3(xl, 0, zp), yAxis, zAxis, Q.yokeR, Q.yokeTube, .pi, 2 * .pi, 24, 12)
+        }
+        for side in [-1.0, 1.0] {
+            let y0 = side * Q.hubR0, y1 = side * Q.hubR1
+            frame.box(-Q.hubX, Q.hubX, Swift.min(y0, y1), Swift.max(y0, y1), zp - Q.hubHalf, zp + Q.hubHalf)
+            let yb = side * (Q.hubR0 + Q.hubR1) / 2
+            steel.frustum(SIMD3(-Q.hubX - 0.003, yb, zp), SIMD3(Q.hubX + 0.003, yb, zp), Q.bolt, Q.bolt, 16, caps: true)
+            knob.frustum(SIMD3(0, y1, zp), SIMD3(0, side * Q.collarR1, zp), Q.collarRadius, Q.collarRadius, 16, caps: true)
+            let l0 = side * Q.collarR1, l1 = side * Q.leverR1
+            knob.box(-0.01, 0.01, Swift.min(l0, l1), Swift.max(l0, l1), zp - 0.01, zp + 0.01)
+            knob.beam(SIMD3(0, side * (Q.leverR1 - 0.002), zp), SIMD3(0, side * Q.leverEnd, zp - Q.leverDrop), 0.008, 0.005, x)
+        }
+        // Poprzeczki jarzma i stopka z otworem 13 mm na spodzie (sworzeń statywu, obejma albo śruba).
+        let b = Q.braceAngle * .pi / 180
+        for side in [-1.0, 1.0] {
+            let yb = side * Q.yokeR * sin(b), zb = zp - Q.yokeR * cos(b)
+            frame.frustum(SIMD3(-Q.yokeX, yb, zb), SIMD3(Q.yokeX, yb, zb), Q.braceTube, Q.braceTube, 12, caps: false)
+        }
+        let bottom = zp - Q.yokeR - Q.yokeTube
+        frame.box(-Q.yokeX, Q.yokeX, -Q.footHalf, Q.footHalf, bottom, bottom + Q.footT)
+        // Głowica: obręcze z łącznikami i osiami, szprychy, skrzynka elektroniki, 7 komórek z radiatorami.
+        let head = parts.mark()
+        for xr in [-Q.ringX, Q.ringX] {
+            arcTube(frame, SIMD3(xr, 0, zp), yAxis, zAxis, Q.ringR, Q.ringTube, 0, 2 * .pi, 48, 12)
+        }
+        for deg in Q.linkAngles {
+            let t = deg * .pi / 180
+            let yl = Q.ringR * sin(t), zl = zp + Q.ringR * cos(t)
+            frame.frustum(SIMD3(-Q.ringX, yl, zl), SIMD3(Q.ringX, yl, zl), Q.link, Q.link, 12, caps: false)
+        }
+        for side in [-1.0, 1.0] {
+            frame.frustum(SIMD3(0, side * Q.ringR, zp), SIMD3(0, side * Q.hubR0, zp), Q.axle, Q.axle, 12, caps: true)
+        }
+        let xs = (Q.spokeX0 + Q.spokeX1) / 2
+        for k in 0..<6 {
+            let t = Double(k) * .pi / 3
+            let dy = sin(t), dz = cos(t)
+            let s0 = SIMD3<Double>(xs, dy * Q.spokeR0, zp + dz * Q.spokeR0)
+            let s1 = SIMD3<Double>(xs, dy * Q.ringR, zp + dz * Q.ringR)
+            frame.beam(s0, s1, (Q.spokeX1 - Q.spokeX0) / 2, Q.spokeHalf, x)
+        }
+        let pod = parts.of(P.pod)
+        hexPrismX(pod, 0, zp, Q.boxR, Q.boxX0, Q.boxX1, back: true, front: true)
+        parts.of(P.display).box(Q.boxX0 - 0.0015, Q.boxX0, -0.03, 0.03, zp + 0.0245, zp + 0.0535)
+        for yb in [-0.027, -0.009, 0.009, 0.027] {
+            steel.box(Q.boxX0 - 0.002, Q.boxX0, yb - 0.006, yb + 0.006, zp + 0.004, zp + 0.016)
+        }
+        let xk = (Q.sinkX0 + Q.sinkX1) / 2
+        for c in portmanP1Cells() {
+            let half = Q.sinkLength / 2, zc = zp + c.z
+            let k0 = SIMD3<Double>(xk, c.y - c.ay * half, zc - c.az * half)
+            let k1 = SIMD3<Double>(xk, c.y + c.ay * half, zc + c.az * half)
+            pod.beam(k0, k1, (Q.sinkX1 - Q.sinkX0) / 2, Q.sinkWidth / 2, x)
+            portmanCell(parts, c.y, zc, Q.cellX0, Q.cellX1, SIMD2(c.ay, c.az))
+        }
+        parts.rotateSince(head, pivot: SIMD3(0, 0, zp), axis: yAxis, angle: -tilt * .pi / 180)
+    }
+
+    /// Środek komórki P2 EVO (z) przy dolnym końcu kręgosłupa w `z0`: od górnej, co 274,3 mm.
+    private static func portmanP2Cell(_ z0: Double, _ k: Double) -> Double {
+        z0 + Portman.P2.length - Portman.P2.first - k * Portman.P2.cellPitch
+    }
+
+    /// Podstawa P2 EVO z zestawu (324 × 286 mm, płyta 7 mm: belka z zaokrąglonymi końcami z tyłu, szyjka, trapez z przodu), gniazdo
+    /// do 49 mm i przedłużka do dolnego końca kręgosłupa; gniazdo w osi kręgosłupa.
+    private static func portmanP2Base(_ frame: Piece) {
+        typealias Q = Portman.P2
+        let xs = (Q.spineX0 + Q.spineX1) / 2
+        var pill: [SIMD2<Double>] = []
+        for k in 0...8 {
+            let t = Double(k) / 8 * .pi
+            pill.append(SIMD2(xs - 0.12 + 0.023 * cos(t), 0.139 + 0.023 * sin(t)))
+        }
+        for k in 0...8 {
+            let t = Double.pi + Double(k) / 8 * .pi
+            pill.append(SIMD2(xs - 0.12 + 0.023 * cos(t), -0.139 + 0.023 * sin(t)))
+        }
+        frame.prismZ(pill, 0, Q.baseT)
+        let neck: [SIMD2<Double>] = [SIMD2(xs - 0.1, -0.057), SIMD2(xs - 0.08, -0.057), SIMD2(xs - 0.08, 0.057), SIMD2(xs - 0.1, 0.057)]
+        frame.prismZ(neck, 0, Q.baseT)
+        let trapezoid: [SIMD2<Double>] = [
+            SIMD2(xs - 0.083, -0.062), SIMD2(xs + 0.125, -0.162), SIMD2(xs + 0.143, -0.144), SIMD2(xs + 0.143, 0.144),
+            SIMD2(xs + 0.125, 0.162), SIMD2(xs - 0.083, 0.062),
+        ]
+        frame.prismZ(trapezoid, 0, Q.baseT)
+        frame.frustum(SIMD3(xs, 0, Q.baseT), SIMD3(xs, 0, Q.socketTop), Q.socket, Q.socket, 16, caps: true)
+        frame.box(xs - Q.tube, xs + Q.tube, -Q.tube, Q.tube, Q.socketTop, Q.lift)
+    }
+
+    /// Portman P2 EVO pionowo, dolny koniec kręgosłupa w z = 0 albo (`base`) na podstawie z przedłużką.
+    private static func portmanP2(_ parts: Pieces, base: Bool) {
+        typealias P = Portman
+        typealias Q = Portman.P2
+        let z0 = base ? Q.lift : 0
+        let frame = parts.of(P.frame), pod = parts.of(P.pod), steel = parts.of(P.steel), knob = parts.of(P.knob)
+        frame.box(Q.spineX0, Q.spineX1, -Q.spineHalf, Q.spineHalf, z0, z0 + Q.length)
+        for k in 0..<6 {
+            let z = portmanP2Cell(z0, Double(k))
+            pod.box(Q.sinkX0, Q.sinkX1, -Q.sinkHalf, Q.sinkHalf, z - Q.sinkLength / 2, z + Q.sinkLength / 2)
+            portmanCell(parts, 0, z, Q.cellX0, Q.cellX1, SIMD2(0, 1))
+        }
+        // Środkowe ramię: skrzynka elektroniki z przełącznikiem i 4 przyciskami.
+        let mid = portmanP2Cell(z0, 2.5)
+        pod.box(Q.boxX0, Q.boxX1, -Q.boxHalf, Q.boxHalf, mid - Q.boxLength / 2, mid + Q.boxLength / 2)
+        for yb in [-0.0315, -0.0105, 0.0105, 0.0315] {
+            steel.box(Q.boxX0 - 0.002, Q.boxX0, yb - 0.0055, yb + 0.0055, mid - 0.0105, mid + 0.0005)
+        }
+        knob.box(Q.boxX0 - 0.003, Q.boxX0, 0.056, 0.068, mid - 0.01, mid + 0.01)
+        // Uchwyty montażowe na tyle (otwór 13 mm).
+        let grid = parts.of(P.grid)
+        for s in [-1.0, 1.0] {
+            let z = mid + s * Q.bracketAt
+            frame.box(Q.bracketX0, Q.bracketX1, -Q.bracketHalf, Q.bracketHalf, z - Q.bracketLength / 2, z + Q.bracketLength / 2)
+            grid.disk(SIMD3(Q.bracketX0 - 0.0005, 0, z), SIMD3(-1, 0, 0), Q.bracketHole, 16)
+        }
+        // Zawiasy ramion (tarcze po obu stronach kręgosłupa) z pokrętłem blokady: górny — w prawo patrząc od tyłu, dolny — w lewo.
+        for s in [1.0, -1.0] {
+            let z = mid + s * Q.cellPitch
+            for side in [-1.0, 1.0] {
+                let h0 = SIMD3<Double>(Q.hingeX, side * Q.hingeY0, z), h1 = SIMD3<Double>(Q.hingeX, side * Q.hingeY1, z)
+                frame.frustum(h0, h1, Q.hingeR, Q.hingeR, 24, caps: true)
+            }
+            let side: Double = s > 0 ? -1 : 1
+            let r0 = SIMD3<Double>(Q.hingeX, side * Q.hingeY1, z), r1 = SIMD3<Double>(Q.hingeX, side * Q.hingeReach, z)
+            knob.frustum(r0, r1, Q.hingeRod, Q.hingeRod, 10, caps: true)
+            knob.sphere(SIMD3(Q.hingeX, side * (Q.hingeReach + Q.hingeBall / 2), z), SIMD3(0, 1, 0), Q.hingeBall, 6, 12)
+        }
+        if base { portmanP2Base(frame) }
+    }
+
+    /// Bryła lampy Portman (u439, jak `portmanMeshes` w CRM); `mount` — "hanging", "standing" (P2 — na podstawie) albo "stand".
+    private static func portmanMeshes(_ model: String, mount: String, aim: FixtureAim?) -> [StructureMesh] {
+        let hanging = mount == "hanging"
+        let base = model == "p2" && mount == "standing"
+        let tilt = model == "p1" ? (aim ?? FixtureAim.defaults("retro")).clamped("retro").tilt : 0
+        let id = "fx:portman:\(model):\(hanging ? "h" : base ? "b" : "s"):\(Int((tilt * 10).rounded()))"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            if model == "p1" { portmanP1(parts, tilt) } else { portmanP2(parts, base: base) }
+            return parts.done(flip: hanging)
+        }
+    }
+
+    /// Światło lampy Portman (przed obrotem wiszącej): P1 — środek czoła i 7 komórek pochylonych z głowicą; P2 — 3 punkty świecenia
+    /// (środki ramion) i 6 komórek, przodem do przodu.
+    private static func portmanBeam(_ model: String, mount: String, tilt: Double)
+        -> (origins: [SIMD3<Double>], dir: SIMD3<Double>, cells: [SIMD3<Double>], radius: Double, aperture: Double) {
+        let yAxis = SIMD3<Double>(0, 1, 0)
+        if model == "p1" {
+            typealias Q = Portman.P1
+            let zp = Q.pivot, t = -tilt * .pi / 180
+            let pivot = SIMD3<Double>(0, 0, zp)
+            let origin = rotated(SIMD3(Q.cellX1 + 0.004, 0, zp), pivot: pivot, axis: yAxis, angle: t)
+            let dir = rotated(SIMD3(1, 0, 0), pivot: SIMD3(0, 0, 0), axis: yAxis, angle: t)
+            let cells = portmanP1Cells().map { c -> SIMD3<Double> in
+                rotated(SIMD3(Q.cellX1, c.y, zp + c.z), pivot: pivot, axis: yAxis, angle: t)
+            }
+            return ([origin], dir, cells, 0.07, 0.3)
+        }
+        let z0 = mount == "standing" ? Portman.P2.lift : 0
+        let x1 = Portman.P2.cellX1
+        let origins = (0..<3).map { j -> SIMD3<Double> in SIMD3(x1 + 0.004, 0, portmanP2Cell(z0, Double(2 * j) + 0.5)) }
+        let cells = (0..<6).map { k -> SIMD3<Double> in SIMD3(x1, 0, portmanP2Cell(z0, Double(k))) }
+        return (origins, SIMD3(1, 0, 0), cells, 0.07, 0.2)
+    }
+
     /// Obrót punktu wokół osi przez `pivot` (jak `Piece.rotate`).
     private static func rotated(_ p: SIMD3<Double>, pivot: SIMD3<Double>, axis: SIMD3<Double>, angle: Double) -> SIMD3<Double> {
         let piece = Piece()
@@ -875,7 +1235,8 @@ enum SceneStructures {
         return piece.positions[0]
     }
 
-    /// Światło urządzenia (u413, jak `fixtureBeam` w CRM) w układzie elementu; `spec` (u414) — komórki i układ z karty.
+    /// Światło urządzenia (u413, jak `fixtureBeam` w CRM) w układzie elementu; `spec` (u414) — komórki i układ z karty (u439: lampa
+    /// Portman); `mount` jak w `fixture`.
     static func fixtureBeam(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim?,
                             spec: FixtureSpec = FixtureSpec()) -> FixtureBeam {
         let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
@@ -895,15 +1256,25 @@ enum SceneStructures {
             radius = f.r
             aperture = f.ring + f.r
         case "retro":
-            let frame = retroFrame(W, Hh, FixtureSpec(cells: cellsSpec, layout: spec.layout))
-            let cup = retroCup(D, frame.pod)
-            let t = -a.tilt * .pi / 180
-            let pivot = SIMD3<Double>(0, 0, Hh / 2)
-            origins = [rotated(SIMD3(D / 2, 0, Hh / 2), pivot: pivot, axis: y, angle: t)]
-            dir = rotated(SIMD3(1, 0, 0), pivot: SIMD3(0, 0, 0), axis: y, angle: t)
-            cells = frame.centers.map { rotated(SIMD3(cup.bulbX, $0.x, $0.y), pivot: pivot, axis: y, angle: t) }
-            radius = 0.6 * frame.pod
-            aperture = 0.5 * Swift.min(W, Hh)
+            if let portman = spec.portman {
+                // Portman P1 / P2 EVO (u439): czoła komórek z rysunków producenta.
+                let b = portmanBeam(portman, mount: mount, tilt: a.tilt)
+                origins = b.origins
+                dir = b.dir
+                cells = b.cells
+                radius = b.radius
+                aperture = b.aperture
+            } else {
+                let frame = retroFrame(W, Hh, FixtureSpec(cells: cellsSpec, layout: spec.layout))
+                let cup = retroCup(D, frame.pod)
+                let t = -a.tilt * .pi / 180
+                let pivot = SIMD3<Double>(0, 0, Hh / 2)
+                origins = [rotated(SIMD3(D / 2, 0, Hh / 2), pivot: pivot, axis: y, angle: t)]
+                dir = rotated(SIMD3(1, 0, 0), pivot: SIMD3(0, 0, 0), axis: y, angle: t)
+                cells = frame.centers.map { rotated(SIMD3(cup.bulbX, $0.x, $0.y), pivot: pivot, axis: y, angle: t) }
+                radius = 0.6 * frame.pod
+                aperture = 0.5 * Swift.min(W, Hh)
+            }
         case "gobo":
             let f = projectorFrame(W, D, Hh)
             let t = -a.tilt * .pi / 180

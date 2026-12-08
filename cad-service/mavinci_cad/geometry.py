@@ -792,14 +792,24 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         layout = p.get("layout", light.get("layout"))
         if layout is not None and layout not in ("hex", "line"):
             raise ValueError(f"{item.name}: layout musi być 'hex' albo 'line'.")
-        key = _model_key(geo, entry, hanging=True) or geo.register(
-            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or ""),
-            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout))
+        # Portman P1 / P2 EVO (u439, structures.py): bryła z rysunków producenta (marka i model karty), nie z wymiarów karty.
+        portman = structures.portman_model(entry) if structures.fixture_kind(ftype) == "retro" else None
+        uploaded = _model_key(geo, entry, hanging=True)
+        key = uploaded or geo.register(
+            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or ""),
+            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")
         local = np.eye(4) if mount == "hanging" else ROT_X_180
+        # Portman P2 EVO stojąca (nie na statywie): na podstawie z zestawu z gniazdem i przedłużką — lampa 207 mm wyżej.
+        on_base = portman == "p2" and mount == "standing" and not p.get("stand") and not uploaded
+        if on_base:
+            local = item_matrix(0, 0, structures.PORTMAN_P2["lift"]) @ local
         part(entry.label(), local, key, mvr="Fixture", color=COLORS["fixture"], fixture={"mount": mount, "type": ftype})
+        if on_base:
+            bkey = geo.register(_key("portman-base"), structures.portman_base_mesh)
+            part("Podstawa Portman P2 EVO z przedłużką", np.eye(4), bkey, color=COLORS["fixture"], catalog=None)
         if p.get("stand") and mount == "standing":
             stand_part()
         return out

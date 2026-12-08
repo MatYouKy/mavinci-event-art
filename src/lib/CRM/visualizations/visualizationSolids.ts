@@ -222,10 +222,10 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       break;
     case 'fixture':
       // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim; głowica ustawiona
-      // pochyleniem i obrotem (u413).
+      // pochyleniem i obrotem (u413). Portman P1 / P2 EVO (u439) — z rysunków producenta, P2 stojąca na podstawie z zestawu.
       parts(fixtureMeshes(
-        String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : 'standing', size.w, size.d, size.h, fixtureAim(item),
-        fixtureSpec(entry),
+        String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : p.mount === 'stand' ? 'stand' : 'standing',
+        size.w, size.d, size.h, fixtureAim(item), fixtureSpec(entry),
       ), 0, 0, item.z);
       // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia.
       if (p.mount === 'stand') parts(standMeshes(item.z), 0, 0, 0, true);

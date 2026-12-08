@@ -345,7 +345,8 @@ export function sceneLights(
     const size = entry?.size_m ?? { w: 0.5, d: 0.5, h: 0.5 };
     const light = fixtureLight(item, entry);
     const type = String(item.params.type || 'moving_head');
-    const mount = item.params.mount === 'hanging' ? 'hanging' : 'standing';
+    // Na statywie — jak stojące (u439: Portman P2 stojąca świeci z wysokości na podstawie, na statywie — bez niej).
+    const mount = item.params.mount === 'hanging' ? 'hanging' : item.params.mount === 'stand' ? 'stand' : 'standing';
     const beam = fixtureBeam(type, fixtureLook(entry), mount, size.w, size.d, size.h, light.aim, fixtureSpec(entry));
     const t = (item.rotation * Math.PI) / 180;
     const c = Math.cos(t);

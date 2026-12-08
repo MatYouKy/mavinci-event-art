@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 // Światło urządzenia w panelu edytora (u413, jak `VisualizationLightFields.tsx` w CRM): świeci, kolor (gotowe barwy albo
-// dowolny), jasność, kąt świecenia, pochylenie i obrót głowicy (PAR — pochylenie na pałąku). Jedno urządzenie albo kilka
-// zaznaczonych naraz (pokazane wartości pierwszego, zmiana — wszystkim). Suwaki i próbnik koloru zmieniają scenę na żywo,
-// krok cofania — po puszczeniu suwaka (próbnik — chwilę po ostatniej zmianie).
+// dowolny), jasność, kąt świecenia, pochylenie i obrót głowicy (PAR — pochylenie na pałąku; Portman P2 EVO — bez pochylenia,
+// u439). Jedno urządzenie albo kilka zaznaczonych naraz (pokazane wartości pierwszego, zmiana — wszystkim). Suwaki i próbnik
+// koloru zmieniają scenę na żywo, krok cofania — po puszczeniu suwaka (próbnik — chwilę po ostatniej zmianie).
 
 struct FixtureLightFields: View {
     @ObservedObject var store: VisualizationsStore
@@ -24,6 +24,10 @@ struct FixtureLightFields: View {
         let pars = !kinds.contains("moving_head")
         let retro = kinds == ["retro"]
         let projector = kinds == ["gobo"]
+        // Portman P2 EVO (u439) się nie pochyla (kręgosłup na podstawie albo w uchwycie) — bez suwaka, gdy jest wśród zaznaczonych.
+        let fixedTilt = fixtures.contains {
+            FixtureAim.kind($0.params["type"]?.string) == "retro" && SceneStructures.portman(entry($0)) == "p2"
+        }
         let ids = Set(fixtures.map(\.id))
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -75,12 +79,19 @@ struct FixtureLightFields: View {
             slider("Jasność", light.level, 0...100, unit: "%", path: \.level)
             slider("Kąt świecenia", light.beam, SceneLights.beamRange, unit: "°", path: \.beam,
                    help: "Pełny kąt stożka światła — wąski snop (spot) albo szeroka plama (wash).")
-            slider(pars ? "Pochylenie" : "Pochylenie głowicy", light.aim.tilt, FixtureAim.tiltRange(pars ? "par" : "moving_head"), unit: "°",
-                   path: \.aim.tilt,
-                   help: retro ? "0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół)."
-                       : projector ? "0° — obiektywem poziomo przed siebie, dodatnie — w górę (wiszący — w dół)."
-                       : pars ? "0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia."
-                       : "0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).")
+            if fixedTilt {
+                Text("Portman P2 EVO się nie pochyla — świeci przodem do przodu; kierunek ustawisz obrotem elementu.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                slider(pars ? "Pochylenie" : "Pochylenie głowicy", light.aim.tilt, FixtureAim.tiltRange(pars ? "par" : "moving_head"),
+                       unit: "°", path: \.aim.tilt,
+                       help: retro ? "0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół)."
+                           : projector ? "0° — obiektywem poziomo przed siebie, dodatnie — w górę (wiszący — w dół)."
+                           : pars ? "0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia."
+                           : "0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).")
+            }
             if heads {
                 slider("Obrót głowicy", light.aim.pan, FixtureAim.panRange("moving_head"), unit: "°", path: \.aim.pan,
                        help: "Obrót jarzma wokół pionu: 0° — przód urządzenia, dodatnie — w lewo.")

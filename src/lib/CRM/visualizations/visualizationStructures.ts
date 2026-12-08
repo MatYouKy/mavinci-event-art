@@ -11,7 +11,8 @@
  *   i kierunek świecenia do świateł w wizualizacji (`visualizationLights.ts`);
  * - od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem i żarówką, w plastrze albo w rzędzie, przodem do przodu)
  *   i belka LED (sekcje diod w rzędzie na wierzchu, na nóżkach, pochylana jak PAR); liczba komórek / sekcji / diod (także PAR)
- *   i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`).
+ *   i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`);
+ * - od u439 lampy Portman P1 EVO i P2 EVO (marka i model z karty) — bryły z rysunków wymiarowych z instrukcji producenta.
  * Te same reguły: Mac `Visualizations/VisualizationStructures.swift`, wizualizator `cad-service/mavinci_cad/structures.py`.
  * Bez importów w czasie działania. Siatki w układzie elementu: x — w przód, y — w lewo, z — w górę [m]; części według koloru
  * (każda — jedna siatka, wspólna dla wszystkich elementów o tych samych wymiarach, w edytorze rysowana jako instancje).
@@ -71,10 +72,24 @@ const FIXTURE = {
 /** Lampa retro (u414): obudowy komórek, odbłyśniki (chrom młotkowany), pierścień frontu. */
 const RETRO = { pod: '#2a2b2e', reflector: '#c8c1b2', rim: '#141518' } as const;
 
+/**
+ * Portman P1 EVO i P2 EVO (u439): rama (obręcze, jarzmo, szprychy, kręgosłup, podstawa), obudowy komórek i skrzynki elektroniki,
+ * ramki czoła, tło plastra, soczewki plastra (świecą — 0,7 światła), pasek GLOW (świeci pełną jasnością), dźwignie i pokrętła.
+ */
+const PORTMAN = {
+  frame: '#1c1d20', pod: '#2a2b2e', bezel: '#141518', grid: '#0c0d0f', honey: '#d8cfbe', filament: '#6e5233',
+  steel: '#8d939a', knob: '#0f1012', display: '#35506d',
+} as const;
+
 /** Kolory szkła urządzeń (soczewki, diody, żarówki) — świecą, gdy w wizualizacji włączone są światła (u413). */
 export const FIXTURE_GLASS: ReadonlySet<string> = new Set([FIXTURE.lens, FIXTURE.cells]);
-/** Części świecące przy włączonych światłach i ich jasność względem światła (u414: odbłyśnik lampy retro — połowa). */
-export const FIXTURE_GLOW: ReadonlyMap<string, number> = new Map([[FIXTURE.lens, 1], [FIXTURE.cells, 1], [RETRO.reflector, 0.5]]);
+/**
+ * Części świecące przy włączonych światłach i ich jasność względem światła (u414: odbłyśnik lampy retro — połowa; u439: Portman —
+ * soczewki plastra 0,7, pasek GLOW pełną).
+ */
+export const FIXTURE_GLOW: ReadonlyMap<string, number> = new Map([
+  [FIXTURE.lens, 1], [FIXTURE.cells, 1], [RETRO.reflector, 0.5], [PORTMAN.honey, 0.7], [PORTMAN.filament, 1],
+]);
 
 /** Bryła urządzenia z typu elementu (`params.type`): głowa ruchoma, PAR, lampa retro, belka LED (u414), projektor gobo (u424). */
 export type FixtureKind = 'moving_head' | 'par' | 'retro' | 'bar' | 'gobo';
@@ -93,15 +108,35 @@ export const AIM_LIMITS = {
 /** Domyślnie jak przed u413: głowica 45° w przód, PAR (i belka LED) przodem w górę, lampa retro przodem do przodu. */
 export const defaultAim = (type: string): FixtureAim => (fixtureKind(type) === 'moving_head' ? { tilt: 45, pan: 0 } : { tilt: 0, pan: 0 });
 
-/** Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `null` — z bryły. */
-export interface FixtureSpec { cells: number | null; layout: 'hex' | 'line' | null }
-export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light'> | null | undefined): FixtureSpec {
+/**
+ * Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `null` — z bryły. `portman` (u439) — lampa Portman
+ * P1 / P2 EVO z marki i modelu karty (lampa retro rysowana z rysunków producenta).
+ */
+export interface FixtureSpec { cells: number | null; layout: 'hex' | 'line' | null; portman?: PortmanModel | null }
+export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light' | 'name' | 'brand' | 'model'> | null | undefined): FixtureSpec {
   const light = entry?.light ?? {};
   const cells = Number(light.cells);
   return {
     cells: Number.isInteger(cells) && cells >= 1 && cells <= 64 ? cells : null,
     layout: light.layout === 'hex' || light.layout === 'line' ? light.layout : null,
+    portman: portmanModel(entry),
   };
+}
+
+/** Lampa Portman (u439): P1 EVO (koło w jarzmie, 7 komórek) albo P2 EVO (kręgosłup, 6 komórek w 3 ramionach). */
+export type PortmanModel = 'p1' | 'p2';
+
+/**
+ * Model Portman z karty (u439): marka Portman (albo nazwa zaczynająca się od „Portman”) i P1 / P2 w modelu albo nazwie — bez P1
+ * Hexaline i wersji mini (inna bryła). Jak `portman_model` w `structures.py` i `SceneStructures.portman` na Macu.
+ */
+export function portmanModel(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): PortmanModel | null {
+  if (!entry) return null;
+  const brand = /portman/i.test(entry.brand ?? '') || /^\s*portman\b/i.test(entry.name ?? '');
+  const text = `${entry.model ?? ''} ${entry.name ?? ''}`;
+  if (!brand || /hexaline|mini/i.test(text)) return null;
+  const found = /\bp\s?([12])\b/i.exec(text);
+  return found ? (found[1] === '1' ? 'p1' : 'p2') : null;
 }
 
 export type FixtureLook = 'lens' | 'cells';
@@ -700,6 +735,8 @@ export function poleMeshes(z1: number, T: number): MeyerMesh[] {
  * Urządzenie z wymiarów karty (w — szerokość, d — głębokość, h — wysokość [m]): stojące — podstawa na z = 0, korpus do z = h;
  * wiszące — punkt montażu w z = 0, korpus pod nim (obrót o 180° wokół osi x). Głowa ruchoma świeci domyślnie 45° w przód
  * (stojąca — w górę, wisząca — w dół), PAR — przodem w górę (wiszący — w dół); `aim` (u413) — pochylenie i obrót głowicy.
+ * `mount`: 'hanging', 'standing' albo 'stand' (na statywie — jak stojące; u439: Portman P2 stojąca stoi na podstawie
+ * z przedłużką, na statywie — bez nich). Portman P1 / P2 EVO (u439) — z rysunków producenta, nie z wymiarów karty.
  */
 export function fixtureMeshes(
   type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim, spec?: FixtureSpec,
@@ -708,6 +745,8 @@ export function fixtureMeshes(
   const D = Math.max(0.05, d);
   const Hh = Math.max(0.05, h);
   const kind = fixtureKind(type);
+  const portman = kind === 'retro' ? spec?.portman ?? null : null;
+  if (portman) return portmanMeshes(portman, mount, aim);
   const style = kind === 'moving_head' ? look : 'cells';
   const hanging = mount === 'hanging';
   const a = clampAim(kind, aim ?? defaultAim(kind));
@@ -987,6 +1026,345 @@ function barMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim
   }
 }
 
+// MARK: Portman P1 EVO i P2 EVO (u439)
+
+/*
+ * Lampy Portman — bryły z rysunków wymiarowych z instrukcji producenta (P1 EVO: 1002 × 842 × 168 mm, P2 EVO: 1687 × 189 mm,
+ * podstawa 324 × 286 mm, przedłużka 181 mm, wierzch na podstawie 1894 mm), niezależnie od wymiarów karty:
+ * - komórka (P1 i P2): obudowa sześciokątna wierzchołkami w bok (202 mm między wierzchołkami), ramka czoła, okno plastra
+ *   (166 mm) cofnięte o 4 mm, soczewki plastra (kolumny co 23 mm), pośrodku pasek GLOW 108 × 18 mm, z tyłu radiator;
+ * - P1: dwie obręcze z rury Ø 23 mm (oś obręczy r = 383,5 mm, przód i tył ±72 mm od osi obrotu) spięte 8 łącznikami (przy
+ *   szprychach i przy osiach), 7 komórek (środkowa i 6 wokół co 235 mm) na 6 szprychach, z tyłu sześciokątna skrzynka
+ *   elektroniki (314 mm) z wyświetlaczem OLED i przyciskami; jarzmo — dwa łuki z rury Ø 24 mm (r = 434,5 mm, ±59,5 mm) pod osią
+ *   obrotu, piasty ze śrubą poprzeczną, tuleje i dźwignie zacisku, poprzeczki 42,4° od spodu i stopka z otworem 13 mm; oś obrotu
+ *   446,5 mm nad spodem jarzma; pochylenie (`tilt`) obraca głowicę (obręcze, komórki, szprychy, skrzynkę) w jarzmie;
+ * - P2: kręgosłup 52 × 52 mm, 6 komórek co 274,3 mm (pierwsza 178 mm od górnego końca) w 3 ramionach, z tyłu skrzynka
+ *   elektroniki (185 × 305 mm) z przełącznikiem i przyciskami, 2 uchwyty montażowe (otwór 13 mm), zawiasy ramion z pokrętłami;
+ *   stojąca — na podstawie z zestawu (płyta 7 mm, gniazdo do 49 mm) i przedłużce do 207 mm; bez pochylenia.
+ * Te same liczby: `_portman_*` w `structures.py`, `SceneStructures.portman*` na Macu.
+ */
+
+/** Komórka Portman: promień obudowy, okno plastra, wnęka okna, bok siatki plastra, soczewka plastra, pasek GLOW (długość, szerokość). */
+const PORTMAN_CELL = { R: 0.101, window: 0.083, recess: 0.004, pitch: 0.0153, hole: 0.0115, glow: [0.108, 0.018] } as const;
+
+/** Portman P1 EVO (rysunek wymiarowy z instrukcji; y — od osi lampy, z — od osi obrotu, x — od środka głębokości 168 mm). */
+const P1 = {
+  pivot: 0.4465,
+  ring: { r: 0.3835, tube: 0.0115, x: 0.072 },
+  link: 0.009,
+  linkAngles: [0, 60, 90, 120, 180, 240, 270, 300],
+  yoke: { r: 0.4345, tube: 0.012, x: 0.0595 },
+  hub: { r0: 0.403, r1: 0.446, half: 0.019, x: 0.0755 },
+  bolt: 0.011,
+  axle: 0.01,
+  collar: { r1: 0.456, radius: 0.012 },
+  lever: { r1: 0.491, end: 0.497, drop: 0.08 },
+  brace: { angle: 42.4, tube: 0.0105 },
+  foot: { half: 0.04, t: 0.006 },
+  cells: { pitch: 0.235, x0: 0.019, x1: 0.066 },
+  sink: { x0: -0.011, x1: 0.019, length: 0.131, width: 0.059 },
+  box: { R: 0.157, x0: -0.06, x1: -0.013 },
+  spoke: { r0: 0.1, half: 0.014, x0: -0.013, x1: 0.006 },
+} as const;
+
+/** Portman P2 EVO (rysunek wymiarowy z instrukcji; z — wzdłuż kręgosłupa od dolnego końca, x — od środka głębokości 189 mm). */
+const P2 = {
+  length: 1.687,
+  lift: 0.207,
+  spine: { half: 0.026, x0: -0.0225, x1: 0.0295 },
+  cells: { first: 0.178, pitch: 0.2743, x0: 0.0255, x1: 0.0945 },
+  sink: { x0: 0.0015, x1: 0.0255, half: 0.045, length: 0.113 },
+  box: { half: 0.0925, length: 0.305, x0: -0.0875, x1: -0.0185 },
+  bracket: { at: 0.453, half: 0.026, length: 0.068, x0: -0.0945, x1: -0.0225, hole: 0.0065 },
+  hinge: { r: 0.04, x: -0.0025, y0: 0.026, y1: 0.034, rod: 0.005, reach: 0.095, ball: 0.011 },
+  base: { t: 0.007, socket: 0.016, socketTop: 0.049, tube: 0.026 },
+} as const;
+
+/** Wysokość lampy Portman nad punktem montażu stojącej (u439): P2 na podstawie — 1894 mm, P1 — 842 mm; `null` — inna lampa. */
+export function portmanHeight(model: PortmanModel | null | undefined, mount: string): number | null {
+  if (model === 'p1') return P1.pivot + P1.ring.r + P1.ring.tube;
+  if (model === 'p2') return P2.length + (mount === 'standing' ? P2.lift : 0);
+  return null;
+}
+
+/** Wierzchołki sześciokąta (wierzchołki na ±y) o środku (y, z) i promieniu `R` w płaszczyźnie x. */
+function hexAt(x: number, y: number, z: number, R: number): V3[] {
+  return Array.from({ length: 6 }, (_, k): V3 => [x, y + R * Math.cos((k * Math.PI) / 3), z + R * Math.sin((k * Math.PI) / 3)]);
+}
+
+/** Graniastosłup sześciokątny wzdłuż x od `x0` do `x1`: ściany boczne na zewnątrz (albo do środka — wnęka okna), dno i czoło. */
+function hexPrismX(piece: Piece, y: number, z: number, R: number, x0: number, x1: number, back: boolean, front: boolean, inward = false) {
+  const a = hexAt(x0, y, z, R);
+  const b = hexAt(x1, y, z, R);
+  const sign = inward ? -1 : 1;
+  for (let k = 0; k < 6; k++) {
+    const k1 = (k + 1) % 6;
+    const t = ((k + 0.5) * Math.PI) / 3;
+    piece.flat([a[k], a[k1], b[k1], b[k]], [0, sign * Math.cos(t), sign * Math.sin(t)]);
+  }
+  if (back) piece.flat(a, [-1, 0, 0]);
+  if (front) piece.flat(b, [1, 0, 0]);
+}
+
+/** Pierścień sześciokątny od `r0` do `r1` w płaszczyźnie x, przodem do +x — ramka czoła komórki. */
+function hexRingX(piece: Piece, x: number, y: number, z: number, r0: number, r1: number) {
+  const inner = hexAt(x, y, z, r0);
+  const outer = hexAt(x, y, z, r1);
+  for (let k = 0; k < 6; k++) {
+    const k1 = (k + 1) % 6;
+    piece.flat([inner[k], outer[k], outer[k1], inner[k1]], [1, 0, 0]);
+  }
+}
+
+/**
+ * Rura wygięta w łuk (obręcze i jarzmo P1): oś rury po okręgu `c` + R·(cos a·u + sin a·v) od `a0` do `a1` [rad], przekrój —
+ * okrąg o promieniu `r`; gładkie normalne, bez den.
+ */
+function arcTube(piece: Piece, c: V3, u: V3, v: V3, R: number, r: number, a0: number, a1: number, segments: number, sides: number) {
+  const w = cross(u, v);
+  const rings: { p: V3[]; n: V3[] }[] = [];
+  for (let i = 0; i <= segments; i++) {
+    const a = a0 + ((a1 - a0) * i) / segments;
+    const e = add(scale(u, Math.cos(a)), scale(v, Math.sin(a)));
+    const center = add(c, scale(e, R));
+    const p: V3[] = [];
+    const n: V3[] = [];
+    for (let k = 0; k < sides; k++) {
+      const t = (k / sides) * Math.PI * 2;
+      const d = sub(scale(e, Math.cos(t)), scale(w, Math.sin(t)));
+      p.push(add(center, scale(d, r)));
+      n.push(d);
+    }
+    rings.push({ p, n });
+  }
+  for (let i = 0; i < segments; i++) {
+    const A = rings[i];
+    const B = rings[i + 1];
+    for (let k = 0; k < sides; k++) {
+      const k1 = (k + 1) % sides;
+      piece.tri(A.p[k], A.p[k1], B.p[k1], A.n[k], A.n[k1], B.n[k1]);
+      piece.tri(A.p[k], B.p[k1], B.p[k], A.n[k], B.n[k1], B.n[k]);
+    }
+  }
+}
+
+/**
+ * Środki soczewek plastra względem środka komórki: kolumny co 1,5 boku siatki, co druga przesunięta o pół rzędu; soczewki co najmniej
+ * w połowie w oknie (resztę chowa ramka czoła) — 31 w komórce.
+ */
+const PORTMAN_HONEY: [number, number][] = (() => {
+  const c = PORTMAN_CELL;
+  const s = Math.sqrt(3) / 2;
+  const limit = (c.window - c.hole / 2) * s;
+  const out: [number, number][] = [];
+  for (let i = -6; i <= 6; i++) {
+    for (let j = -6; j <= 6; j++) {
+      const y = 1.5 * c.pitch * i;
+      const z = Math.sqrt(3) * c.pitch * (j + (Math.abs(i) % 2) / 2);
+      if (Math.abs(z) <= limit + 1e-9 && Math.abs(s * y + z / 2) <= limit + 1e-9 && Math.abs(s * y - z / 2) <= limit + 1e-9) out.push([y, z]);
+    }
+  }
+  return out;
+})();
+
+/** Komórka Portman w (y, z): obudowa od `x0` do czoła `x1`, ramka, wnęka okna, tło i soczewki plastra, pasek GLOW wzdłuż `axis` (y, z). */
+function portmanCell(parts: Pieces, y: number, z: number, x0: number, x1: number, axis: readonly [number, number]) {
+  const c = PORTMAN_CELL;
+  const bezel = parts.of(PORTMAN.bezel);
+  const xw = x1 - c.recess;
+  hexPrismX(parts.of(PORTMAN.pod), y, z, c.R, x0, x1, true, false);
+  hexRingX(bezel, x1, y, z, c.window, c.R);
+  hexPrismX(bezel, y, z, c.window, xw, x1, false, false, true);
+  parts.of(PORTMAN.grid).flat(hexAt(xw, y, z, c.window), [1, 0, 0]);
+  const honey = parts.of(PORTMAN.honey);
+  for (const [dy, dz] of PORTMAN_HONEY) honey.flat(hexAt(xw + 0.0005, y + dy, z + dz, c.hole), [1, 0, 0]);
+  const [ay, az] = axis;
+  const half = c.glow[0] / 2;
+  const xg = xw + 0.0025;
+  parts.of(PORTMAN.filament).beam([xg, y - ay * half, z - az * half], [xg, y + ay * half, z + az * half], 0.0015, c.glow[1] / 2, [1, 0, 0]);
+}
+
+/** Komórki P1 EVO względem osi obrotu: (y, z) środka i kierunek paska GLOW — środkowa pionowo, 6 wokół co 60° promieniście. */
+function portmanP1Cells(): [number, number, number, number][] {
+  const out: [number, number, number, number][] = [[0, 0, 0, 1]];
+  for (let k = 0; k < 6; k++) {
+    const t = (k * Math.PI) / 3;
+    out.push([P1.cells.pitch * Math.sin(t), P1.cells.pitch * Math.cos(t), Math.sin(t), Math.cos(t)]);
+  }
+  return out;
+}
+
+/** Portman P1 EVO stojąca (spód jarzma w z = 0): jarzmo nieruchome, głowica pochylona o `tilt` (front nad poziom) wokół osi piast. */
+function portmanP1(parts: Pieces, tilt: number) {
+  const p = P1;
+  const zp = p.pivot;
+  const frame = parts.of(PORTMAN.frame);
+  const knob = parts.of(PORTMAN.knob);
+  const steel = parts.of(PORTMAN.steel);
+  const x: V3 = [1, 0, 0];
+  // Jarzmo: dwa łuki pod osią obrotu, piasty ze śrubą poprzeczną, tuleje i dźwignie zacisku.
+  for (const xl of [-p.yoke.x, p.yoke.x]) arcTube(frame, [xl, 0, zp], [0, 1, 0], [0, 0, 1], p.yoke.r, p.yoke.tube, Math.PI, 2 * Math.PI, 24, 12);
+  for (const side of [-1, 1]) {
+    const y0 = side * p.hub.r0;
+    const y1 = side * p.hub.r1;
+    frame.box(-p.hub.x, p.hub.x, Math.min(y0, y1), Math.max(y0, y1), zp - p.hub.half, zp + p.hub.half);
+    const yb = (side * (p.hub.r0 + p.hub.r1)) / 2;
+    steel.frustum([-p.hub.x - 0.003, yb, zp], [p.hub.x + 0.003, yb, zp], p.bolt, p.bolt, 16, true);
+    knob.frustum([0, y1, zp], [0, side * p.collar.r1, zp], p.collar.radius, p.collar.radius, 16, true);
+    const l0 = side * p.collar.r1;
+    const l1 = side * p.lever.r1;
+    knob.box(-0.01, 0.01, Math.min(l0, l1), Math.max(l0, l1), zp - 0.01, zp + 0.01);
+    knob.beam([0, side * (p.lever.r1 - 0.002), zp], [0, side * p.lever.end, zp - p.lever.drop], 0.008, 0.005, x);
+  }
+  // Poprzeczki jarzma i stopka z otworem 13 mm na spodzie (sworzeń statywu, obejma albo śruba).
+  const b = (p.brace.angle * Math.PI) / 180;
+  for (const side of [-1, 1]) {
+    const yb = side * p.yoke.r * Math.sin(b);
+    const zb = zp - p.yoke.r * Math.cos(b);
+    frame.frustum([-p.yoke.x, yb, zb], [p.yoke.x, yb, zb], p.brace.tube, p.brace.tube, 12, false);
+  }
+  const bottom = zp - p.yoke.r - p.yoke.tube;
+  frame.box(-p.yoke.x, p.yoke.x, -p.foot.half, p.foot.half, bottom, bottom + p.foot.t);
+  // Głowica: obręcze z łącznikami i osiami, szprychy, skrzynka elektroniki, 7 komórek z radiatorami.
+  const head = parts.mark();
+  for (const xr of [-p.ring.x, p.ring.x]) arcTube(frame, [xr, 0, zp], [0, 1, 0], [0, 0, 1], p.ring.r, p.ring.tube, 0, 2 * Math.PI, 48, 12);
+  for (const deg of p.linkAngles) {
+    const t = (deg * Math.PI) / 180;
+    const yl = p.ring.r * Math.sin(t);
+    const zl = zp + p.ring.r * Math.cos(t);
+    frame.frustum([-p.ring.x, yl, zl], [p.ring.x, yl, zl], p.link, p.link, 12, false);
+  }
+  for (const side of [-1, 1]) frame.frustum([0, side * p.ring.r, zp], [0, side * p.hub.r0, zp], p.axle, p.axle, 12, true);
+  const xs = (p.spoke.x0 + p.spoke.x1) / 2;
+  for (let k = 0; k < 6; k++) {
+    const t = (k * Math.PI) / 3;
+    const dy = Math.sin(t);
+    const dz = Math.cos(t);
+    const r0 = p.spoke.r0;
+    frame.beam([xs, dy * r0, zp + dz * r0], [xs, dy * p.ring.r, zp + dz * p.ring.r], (p.spoke.x1 - p.spoke.x0) / 2, p.spoke.half, x);
+  }
+  const pod = parts.of(PORTMAN.pod);
+  hexPrismX(pod, 0, zp, p.box.R, p.box.x0, p.box.x1, true, true);
+  parts.of(PORTMAN.display).box(p.box.x0 - 0.0015, p.box.x0, -0.03, 0.03, zp + 0.0245, zp + 0.0535);
+  for (const yb of [-0.027, -0.009, 0.009, 0.027]) steel.box(p.box.x0 - 0.002, p.box.x0, yb - 0.006, yb + 0.006, zp + 0.004, zp + 0.016);
+  const xk = (p.sink.x0 + p.sink.x1) / 2;
+  for (const [cy, cz, ay, az] of portmanP1Cells()) {
+    const half = p.sink.length / 2;
+    const zc = zp + cz;
+    pod.beam([xk, cy - ay * half, zc - az * half], [xk, cy + ay * half, zc + az * half], (p.sink.x1 - p.sink.x0) / 2, p.sink.width / 2, x);
+    portmanCell(parts, cy, zp + cz, p.cells.x0, p.cells.x1, [ay, az]);
+  }
+  parts.rotateSince(head, [0, 0, zp], [0, 1, 0], (-tilt * Math.PI) / 180);
+}
+
+/** Środki komórek P2 EVO (z) przy dolnym końcu kręgosłupa w `z0`: od górnej, co 274,3 mm. */
+const portmanP2Cell = (z0: number, k: number) => z0 + P2.length - P2.cells.first - k * P2.cells.pitch;
+
+/** Portman P2 EVO pionowo, dolny koniec kręgosłupa w z = 0 albo (`base`) na podstawie z przedłużką. */
+function portmanP2(parts: Pieces, base: boolean) {
+  const p = P2;
+  const z0 = base ? p.lift : 0;
+  const frame = parts.of(PORTMAN.frame);
+  const pod = parts.of(PORTMAN.pod);
+  const steel = parts.of(PORTMAN.steel);
+  const knob = parts.of(PORTMAN.knob);
+  frame.box(p.spine.x0, p.spine.x1, -p.spine.half, p.spine.half, z0, z0 + p.length);
+  for (let k = 0; k < 6; k++) {
+    const z = portmanP2Cell(z0, k);
+    pod.box(p.sink.x0, p.sink.x1, -p.sink.half, p.sink.half, z - p.sink.length / 2, z + p.sink.length / 2);
+    portmanCell(parts, 0, z, p.cells.x0, p.cells.x1, [0, 1]);
+  }
+  // Środkowe ramię: skrzynka elektroniki z przełącznikiem i 4 przyciskami.
+  const mid = portmanP2Cell(z0, 2.5);
+  pod.box(p.box.x0, p.box.x1, -p.box.half, p.box.half, mid - p.box.length / 2, mid + p.box.length / 2);
+  for (const yb of [-0.0315, -0.0105, 0.0105, 0.0315]) {
+    steel.box(p.box.x0 - 0.002, p.box.x0, yb - 0.0055, yb + 0.0055, mid - 0.0105, mid + 0.0005);
+  }
+  knob.box(p.box.x0 - 0.003, p.box.x0, 0.056, 0.068, mid - 0.01, mid + 0.01);
+  // Uchwyty montażowe na tyle (otwór 13 mm).
+  const grid = parts.of(PORTMAN.grid);
+  for (const s of [-1, 1]) {
+    const z = mid + s * p.bracket.at;
+    frame.box(p.bracket.x0, p.bracket.x1, -p.bracket.half, p.bracket.half, z - p.bracket.length / 2, z + p.bracket.length / 2);
+    grid.disk([p.bracket.x0 - 0.0005, 0, z], [-1, 0, 0], p.bracket.hole, 16);
+  }
+  // Zawiasy ramion (tarcze po obu stronach kręgosłupa) z pokrętłem blokady: górny — w prawo patrząc od tyłu, dolny — w lewo.
+  for (const s of [1, -1]) {
+    const z = mid + s * p.cells.pitch;
+    for (const side of [-1, 1]) {
+      frame.frustum([p.hinge.x, side * p.hinge.y0, z], [p.hinge.x, side * p.hinge.y1, z], p.hinge.r, p.hinge.r, 24, true);
+    }
+    const side = s > 0 ? -1 : 1;
+    knob.frustum([p.hinge.x, side * p.hinge.y1, z], [p.hinge.x, side * p.hinge.reach, z], p.hinge.rod, p.hinge.rod, 10, true);
+    knob.sphere([p.hinge.x, side * (p.hinge.reach + p.hinge.ball / 2), z], [0, 1, 0], p.hinge.ball, 6, 12);
+  }
+  if (!base) return;
+  // Podstawa z zestawu (324 × 286 mm, płyta 7 mm: belka z zaokrąglonymi końcami z tyłu, szyjka, trapez z przodu), gniazdo
+  // do 49 mm i przedłużka do dolnego końca kręgosłupa; gniazdo w osi kręgosłupa.
+  const b = p.base;
+  const xs = (p.spine.x0 + p.spine.x1) / 2;
+  const pill: [number, number][] = [];
+  for (let k = 0; k <= 8; k++) {
+    const t = (k / 8) * Math.PI;
+    pill.push([xs - 0.12 + 0.023 * Math.cos(t), 0.139 + 0.023 * Math.sin(t)]);
+  }
+  for (let k = 0; k <= 8; k++) {
+    const t = Math.PI + (k / 8) * Math.PI;
+    pill.push([xs - 0.12 + 0.023 * Math.cos(t), -0.139 + 0.023 * Math.sin(t)]);
+  }
+  frame.prismZ(pill, 0, b.t);
+  frame.prismZ([[xs - 0.1, -0.057], [xs - 0.08, -0.057], [xs - 0.08, 0.057], [xs - 0.1, 0.057]], 0, b.t);
+  frame.prismZ([
+    [xs - 0.083, -0.062], [xs + 0.125, -0.162], [xs + 0.143, -0.144], [xs + 0.143, 0.144], [xs + 0.125, 0.162], [xs - 0.083, 0.062],
+  ], 0, b.t);
+  frame.frustum([xs, 0, b.t], [xs, 0, b.socketTop], b.socket, b.socket, 16, true);
+  frame.box(xs - b.tube, xs + b.tube, -b.tube, b.tube, b.socketTop, z0);
+}
+
+/** Bryła lampy Portman (u439, z rysunków producenta); `mount` — 'hanging', 'standing' (P2 — na podstawie) albo 'stand' (statyw). */
+function portmanMeshes(model: PortmanModel, mount: string, aim?: FixtureAim): MeyerMesh[] {
+  const hanging = mount === 'hanging';
+  const base = model === 'p2' && mount === 'standing';
+  const tilt = model === 'p1' ? clampAim('retro', aim ?? defaultAim('retro')).tilt : 0;
+  const id = `fx:portman:${model}:${hanging ? 'h' : base ? 'b' : 's'}:${Math.round(tilt * 10)}`;
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    if (model === 'p1') portmanP1(parts, tilt);
+    else portmanP2(parts, base);
+    return parts.done(hanging);
+  });
+}
+
+/**
+ * Światło lampy Portman (przed obrotem wiszącej): P1 — środek czoła i 7 komórek pochylonych z głowicą; P2 — 3 punkty świecenia
+ * (środki ramion) i 6 komórek, przodem do przodu.
+ */
+function portmanBeam(
+  model: PortmanModel, mount: string, tilt: number,
+): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
+  if (model === 'p1') {
+    const zp = P1.pivot;
+    const t = (-tilt * Math.PI) / 180;
+    const pivot: V3 = [0, 0, zp];
+    const y: V3 = [0, 1, 0];
+    return {
+      origins: [rotatePoint([P1.cells.x1 + 0.004, 0, zp], pivot, y, t)],
+      dir: rotatePoint([1, 0, 0], [0, 0, 0], y, t),
+      cells: portmanP1Cells().map(([cy, cz]) => rotatePoint([P1.cells.x1, cy, zp + cz], pivot, y, t)),
+      radius: 0.07,
+      aperture: 0.3,
+    };
+  }
+  const z0 = mount === 'standing' ? P2.lift : 0;
+  return {
+    origins: [0, 1, 2].map((j): V3 => [P2.cells.x1 + 0.004, 0, portmanP2Cell(z0, 2 * j + 0.5)]),
+    dir: [1, 0, 0],
+    cells: [0, 1, 2, 3, 4, 5].map((k): V3 => [P2.cells.x1, 0, portmanP2Cell(z0, k)]),
+    radius: 0.07,
+    aperture: 0.2,
+  };
+}
+
 /** Obrót punktu wokół osi przez `pivot` (jak `Piece.rotateFrom`). */
 function rotatePoint(p: V3, pivot: V3, axis: V3, angle: number): V3 {
   const piece = new Piece();
@@ -998,8 +1376,9 @@ function rotatePoint(p: V3, pivot: V3, axis: V3, angle: number): V3 {
 
 /**
  * Światło urządzenia (u413) w układzie elementu (jak siatka: x — w przód, y — w lewo, z — w górę; wiszące — po obrocie o 180°
- * wokół osi x): punkty świecenia (`origins` — środek przodu; belka LED dłuższa niż ok. 0,5 m — kilka odcinków wzdłuż belki, u414),
- * kierunek świecenia, promień przodu (początek snopa), środki soczewek / komórek (poświata) i ich promień.
+ * wokół osi x): punkty świecenia (`origins` — środek przodu; belka LED dłuższa niż ok. 0,5 m — kilka odcinków wzdłuż belki, u414;
+ * Portman P2 — środki 3 ramion, u439), kierunek świecenia, promień przodu (początek snopa), środki soczewek / komórek (poświata)
+ * i ich promień. `mount` jak w `fixtureMeshes`.
  */
 export function fixtureBeam(
   type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim, spec?: FixtureSpec,
@@ -1010,6 +1389,7 @@ export function fixtureBeam(
   const kind = fixtureKind(type);
   const a = clampAim(kind, aim ?? defaultAim(kind));
   const cellsSpec = kind === 'moving_head' ? null : spec?.cells ?? null;
+  const portman = kind === 'retro' ? spec?.portman ?? null : null;
   let origins: V3[];
   let dir: V3;
   let cells: V3[];
@@ -1023,6 +1403,14 @@ export function fixtureBeam(
     cells = leds.map(([x, y]) => rotatePoint([x, y, Hh + 0.004], pivot, [0, 1, 0], t));
     radius = r;
     aperture = ring + r;
+  } else if (portman) {
+    // Portman P1 / P2 EVO (u439): czoła komórek z rysunków producenta.
+    const b = portmanBeam(portman, mount, a.tilt);
+    origins = b.origins;
+    dir = b.dir;
+    cells = b.cells;
+    radius = b.radius;
+    aperture = b.aperture;
   } else if (kind === 'retro') {
     const frame = retroFrame(W, Hh, { cells: cellsSpec, layout: spec?.layout ?? null });
     const cup = retroCup(D, frame.pod);

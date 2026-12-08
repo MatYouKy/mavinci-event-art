@@ -18,8 +18,8 @@ import { LFC_STACK, formatSplays, meyerHardware, meyerModel, meyerRig } from './
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
-  GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor, towerHeight,
-  towerSegmentKey, type TrussBase,
+  GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor, portmanHeight,
+  portmanModel, towerHeight, towerSegmentKey, type TrussBase,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -1615,7 +1615,11 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
       const top = rig ? item.z + rig.bounds.z1 : p.stack === 'flown' ? item.z : item.z + num(p.count, 1) * size.h;
       return pole ? Math.max(top, item.z + pole.top) : top;
     }
-    case 'fixture': return p.mount === 'hanging' ? item.z : item.z + size.h;
+    case 'fixture': {
+      // Portman P1 / P2 EVO (u439): wysokość z rysunku producenta (P2 stojąca — z podstawą i przedłużką z zestawu).
+      const portman = fixtureKind(p.type) === 'retro' ? portmanHeight(portmanModel(entry), String(p.mount ?? 'standing')) : null;
+      return p.mount === 'hanging' ? item.z : item.z + (portman ?? size.h);
+    }
     case 'table_round': case 'table_rect': return 0.76;
     case 'dance_floor': return 0.01;
     case 'buffet': return num(p.height, 0.9) + (num(p.dishes, 0) > 0 ? 0.3 : 0);

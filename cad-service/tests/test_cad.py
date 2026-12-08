@@ -1484,6 +1484,76 @@ def test_retro_and_bar_fixtures():
         expand_scene(scene)
 
 
+def test_portman_fixtures():
+    """Portman P1 EVO i P2 EVO (u439, jak sekcja „Portman” w `visualizationStructures.ts`): model z marki i modelu karty, bryły
+    z rysunków producenta (P1 1002 × 842 × 168 mm, oś obrotu 446,5 mm nad spodem jarzma, pochylenie głowicy; P2 1687 mm, na
+    podstawie z przedłużką 1894 mm, bez pochylenia), 31 soczewek plastra w komórce; P2 stojąca — podstawa jako osobna część."""
+    from mavinci_cad import structures
+
+    def entry(name, brand, model):
+        return CatalogEntry(key="k", name=name, brand=brand, model=model, size_m={"w": 0.99, "d": 0.17, "h": 0.85})
+
+    assert structures.portman_model(entry("Portman P1 EVO", "Portman", "P1 EVO")) == "p1"
+    assert structures.portman_model(entry("Portman Lights P2 EVO lampa retro LED", "Portman Lights", "P2 EVO")) == "p2"
+    assert structures.portman_model(entry("Portman P2", None, None)) == "p2"
+    assert structures.portman_model(entry("Osłona przeciwdeszczowa z pleksi na portmany p1", "Custom", "Custom")) is None
+    assert structures.portman_model(entry("Portman P1 Hexaline", "Portman", "P1 Hexaline")) is None
+    assert structures.portman_model(entry("P1", "Ayra", "P1")) is None
+    assert len(structures.PORTMAN_HONEY) == 31
+
+    def pts(parts, color=None):
+        return np.concatenate([p for c, p, _ in parts if color is None or c == color])
+
+    p1 = structures.fixture_parts("retro", "lens", "standing", 0.99, 0.17, 0.85, None, 7, "hex", "p1")
+    a = pts(p1)
+    assert a.min(axis=0) == pytest.approx((-0.0835, -0.502, 0.0), abs=1e-3) and a.max(axis=0) == pytest.approx((0.0835, 0.502, 0.8415), abs=1e-3)
+    assert a[:, 2].min() == pytest.approx(0.0, abs=1e-9) and a[:, 2].max() == pytest.approx(0.8415, abs=1e-9)
+    assert len(pts(p1, structures.PORTMAN["honey"])) == 7 * 31 * 12
+    for _, _, nrm in p1:
+        assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+    up = structures.fixture_parts("retro", "lens", "standing", 0.99, 0.17, 0.85, (30, 0), 7, "hex", "p1")
+    assert pts(up, structures.PORTMAN["honey"])[:, 0].mean() < pts(p1, structures.PORTMAN["honey"])[:, 0].mean()  # czoło w górę
+    yoke = [p for c, p, _ in up if c == structures.PORTMAN["knob"]][0]
+    assert yoke == pytest.approx([p for c, p, _ in p1 if c == structures.PORTMAN["knob"]][0])  # jarzmo nieruchome
+    hung = pts(structures.fixture_parts("retro", "lens", "hanging", 0.99, 0.17, 0.85, None, 7, "hex", "p1"))
+    assert hung[:, 2].max() == pytest.approx(0.0, abs=1e-9) and hung[:, 2].min() == pytest.approx(-0.8415, abs=1e-9)
+    base = structures.fixture_parts("retro", "lens", "standing", 0.223, 0.189, 1.687, (25, 0), 6, "line", "p2")
+    b = pts(base)
+    assert b[:, 2].min() == pytest.approx(0.0, abs=1e-9) and b[:, 2].max() == pytest.approx(1.894, abs=1e-9)
+    assert abs(b[:, 1]).max() == pytest.approx(0.162, abs=1e-9)
+    assert b[:, 0].max() - b[:, 0].min() == pytest.approx(0.286, abs=1e-9)
+    assert len(pts(base, structures.PORTMAN["honey"])) == 6 * 31 * 12
+    flat = structures.fixture_parts("retro", "lens", "standing", 0.223, 0.189, 1.687, None, 6, "line", "p2")
+    assert all(np.array_equal(x[1], y[1]) for x, y in zip(base, flat))  # P2 bez pochylenia
+    stand = pts(structures.fixture_parts("retro", "lens", "stand", 0.223, 0.189, 1.687, None, 6, "line", "p2"))
+    assert stand[:, 2].max() == pytest.approx(1.687, abs=1e-9) and abs(stand[:, 1]).max() == pytest.approx(0.1115, abs=1e-9)
+    assert structures.portman_height("p2", "standing") == pytest.approx(1.894) and structures.portman_height("p1", "stand") == pytest.approx(0.8415)
+    scene = Scene(name="portman", catalog={
+        "p1": CatalogEntry(key="p1", name="Portman P1 EVO", brand="Portman", model="P1 EVO", size_m={"w": 0.99, "d": 0.17, "h": 0.85}),
+        "p2": CatalogEntry(key="p2", name="Portman Lights P2 EVO", brand="Portman Lights", model="P2 EVO",
+                           size_m={"w": 0.223, "d": 0.189, "h": 1.687}),
+    })
+    scene.add(Item("fixture", "P2", x=1.0, z=0.4, catalog="p2", params={"type": "retro", "mount": "standing"}))
+    scene.add(Item("fixture", "P2S", x=3.0, z=1.5, catalog="p2", params={"type": "retro", "mount": "standing", "stand": True}))
+    scene.add(Item("fixture", "P1", x=5.0, z=4.0, catalog="p1", params={"type": "retro", "mount": "hanging", "aim": [20, 0]}))
+    parts, geo = expand_scene(scene)
+    p2 = [p for p in parts if p.item.name == "P2"]
+    assert [p.name for p in p2] == ["Portman Lights P2 EVO", "Podstawa Portman P2 EVO z przedłużką"]
+    lamp = geo.mesh(p2[0].geom_key).copy()
+    lamp.apply_transform(p2[0].matrix)
+    assert (float(lamp.bounds[0][2]), float(lamp.bounds[1][2])) == pytest.approx((0.4 + 0.207, 0.4 + 1.894), abs=1e-6)
+    stand_base = geo.mesh(p2[1].geom_key).copy()
+    stand_base.apply_transform(p2[1].matrix)
+    assert (float(stand_base.bounds[0][2]), float(stand_base.bounds[1][2])) == pytest.approx((0.4, 0.4 + 0.207), abs=1e-6)
+    assert p2[0].mvr_class == "Fixture" and p2[1].mvr_class == "SceneObject"
+    names = [p.name for p in parts if p.item.name == "P2S"]
+    assert "Podstawa Portman P2 EVO z przedłużką" not in names and any(n.startswith("Statyw Gravity") for n in names)
+    p1part = next(p for p in parts if p.item.name == "P1")
+    m = geo.mesh(p1part.geom_key).copy()
+    m.apply_transform(p1part.matrix)
+    assert float(m.bounds[1][2]) == pytest.approx(4.0, abs=1e-6) and float(m.bounds[0][2]) < 4.0 - 0.8
+
+
 def test_gravity_stand():
     """Statyw Gravity (u416, jak ``standMeshes`` w CRM): podstawa WB 431 B 563 × 563 mm, sztyca według wysokości, statyw pod
     urządzeniem na statywie i pod skrzynią ustawioną na statywie — osobna bryła (SceneObject) od podłogi, pionowo."""

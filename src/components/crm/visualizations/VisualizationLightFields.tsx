@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import Image from 'next/image';
 import { Aperture, Lightbulb } from 'lucide-react';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from '@/lib/CRM/visualizations/visualizationScene';
-import { AIM_LIMITS, fixtureKind, fixtureLook } from '@/lib/CRM/visualizations/visualizationStructures';
+import { AIM_LIMITS, fixtureKind, fixtureLook, portmanModel } from '@/lib/CRM/visualizations/visualizationStructures';
 import {
   BEAM_LIMITS, GOBO_PATTERNS, LIGHT_COLORS, fixtureGobo, fixtureLight, goboCapable, goboFile, withFixtureGobo, withFixtureLight,
   type FixtureGobo, type FixtureLightPatch,
@@ -13,9 +13,9 @@ import { goboPreview } from './goboImage';
 
 /*
  * Światło urządzenia w panelu edytora (u413, `visualizationLights.ts`): świeci, kolor (gotowe barwy albo dowolny), jasność,
- * kąt świecenia, pochylenie i obrót głowicy (PAR — pochylenie na pałąku). Jedno urządzenie albo kilka zaznaczonych naraz
- * (pokazane wartości pierwszego, zmiana — wszystkim). Suwaki i próbnik koloru zmieniają scenę na żywo, krok cofania — po
- * puszczeniu suwaka. Mac — `VisualizationLightFields.swift`.
+ * kąt świecenia, pochylenie i obrót głowicy (PAR — pochylenie na pałąku; Portman P2 EVO — bez pochylenia, u439). Jedno
+ * urządzenie albo kilka zaznaczonych naraz (pokazane wartości pierwszego, zmiana — wszystkim). Suwaki i próbnik koloru zmieniają
+ * scenę na żywo, krok cofania — po puszczeniu suwaka. Mac — `VisualizationLightFields.swift`.
  */
 
 const label = 'text-xs text-[#e5e4e2]/60';
@@ -43,6 +43,8 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
   const pars = !kinds.has('moving_head');
   const retro = kinds.size === 1 && kinds.has('retro');
   const projector = kinds.size === 1 && kinds.has('gobo');
+  // Portman P2 EVO (u439) się nie pochyla (kręgosłup na podstawie albo w uchwycie) — bez suwaka, gdy jest wśród zaznaczonych.
+  const fixedTilt = fixtures.some((f) => fixtureKind(f.params.type) === 'retro' && portmanModel(entryOf(f)) === 'p2');
   // Pochylenie: zakres wspólny dla zaznaczonych brył (głowa ruchoma −45…90°, PAR, lampa retro i belka LED −90…90°).
   const tiltRange: readonly [number, number] = pars ? AIM_LIMITS.par.tilt : AIM_LIMITS.moving_head.tilt;
 
@@ -137,11 +139,16 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
       {slider('Jasność', light.level, [0, 100], '%', (v) => ({ level: v }))}
       {slider('Kąt świecenia', light.beam, [BEAM_LIMITS.min, BEAM_LIMITS.max], '°', (v) => ({ beam: v }),
         'Pełny kąt stożka światła — wąski snop (spot) albo szeroka plama (wash).')}
-      {slider(pars ? 'Pochylenie' : 'Pochylenie głowicy', light.aim.tilt, tiltRange, '°', (v) => ({ aim: { tilt: v } }),
+      {!fixedTilt && slider(pars ? 'Pochylenie' : 'Pochylenie głowicy', light.aim.tilt, tiltRange, '°', (v) => ({ aim: { tilt: v } }),
         retro ? '0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół).'
           : projector ? '0° — obiektywem poziomo przed siebie, dodatnie — w górę (wiszący — w dół).'
           : pars ? '0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia.'
             : '0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).')}
+      {fixedTilt && (
+        <p className="text-[11px] text-[#e5e4e2]/50">
+          Portman P2 EVO się nie pochyla — świeci przodem do przodu; kierunek ustawisz obrotem elementu.
+        </p>
+      )}
       {heads && slider('Obrót głowicy', light.aim.pan, AIM_LIMITS.moving_head.pan, '°', (v) => ({ aim: { pan: v } }),
         'Obrót jarzma wokół pionu: 0° — przód urządzenia, dodatnie — w lewo.')}
       {gobos && (

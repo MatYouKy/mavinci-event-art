@@ -13,6 +13,7 @@ Bryły z kart producentów zamiast prostopadłościanów:
   głowica ustawiana pochyleniem i obrotem (``aim``: głowa ruchoma — pochylenie nad poziom w przód i obrót jarzma, PAR —
   pochylenie na pałąku); od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem i żarówką, w plastrze albo w rzędzie)
   i belka LED (sekcje diod w rzędzie, na nóżkach), liczba komórek / sekcji / diod (także PAR) i układ z karty;
+- od u439 lampy Portman P1 EVO i P2 EVO (marka i model z karty) — bryły z rysunków wymiarowych z instrukcji producenta;
 - gotowe modele z plików CAD producentów: głośniki (``data/meyer/ULTRA-X40.glb``, ``data/rcf/ART-932-A.glb``, od u417
   ``data/rcf/SUB-8004-AS.glb``) i telewizor Sony FW-85BZ40L jako inny sprzęt (``data/sony/FW-85BZ40L.glb``) — te same pliki
   co ``public/models/`` w CRM i zasoby aplikacji na Maca.
@@ -456,14 +457,17 @@ def clamp_aim(ftype: str, aim) -> tuple[float, float]:
     return fit(tilt, limits["tilt"]), fit(pan, limits["pan"])
 
 
-def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None, cells=None, layout=None):
+def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None):
     """Urządzenie z wymiarów karty — jak ``fixtureMeshes`` w CRM (stojące: podstawa na z = 0; wiszące: obrót o 180° wokół X);
     ``aim`` — (pochylenie, obrót) głowicy [°], brak — domyślne; ``cells`` / ``layout`` (u414) — komórki / sekcje / diody i układ
-    komórek lampy retro z karty."""
+    komórek lampy retro z karty; ``portman`` (u439, ``portman_model``) — lampa retro Portman P1 / P2 EVO z rysunków producenta
+    (``mount``: ``hanging``, ``standing`` — P2 na podstawie z przedłużką — albo ``stand``)."""
     W, D, Hh = max(0.05, w), max(0.05, d), max(0.05, h)
     kind = fixture_kind(ftype)
     style = ("cells" if look == "cells" else "lens") if kind == "moving_head" else "cells"
     tilt, pan = clamp_aim(kind, aim)
+    if kind == "retro" and portman in ("p1", "p2"):
+        return portman_parts(portman, mount, tilt)
     n = cells if isinstance(cells, int) and not isinstance(cells, bool) and 1 <= cells <= 64 else None
     lay = layout if layout in ("hex", "line") else None
     parts = _Pieces()
@@ -687,6 +691,298 @@ def _projector(parts: _Pieces, w: float, d: float, h: float, tilt: float = 0.0) 
     steel.box(-0.04, 0.04, -cy - 0.012, cy + 0.012, 0.0, 0.008)
 
 
+# --- Portman P1 EVO i P2 EVO (u439) -------------------------------------------------------------------------------------------
+# Bryły z rysunków wymiarowych z instrukcji producenta (P1 EVO: 1002 × 842 × 168 mm, P2 EVO: 1687 × 189 mm, podstawa
+# 324 × 286 mm, przedłużka 181 mm, wierzch na podstawie 1894 mm), niezależnie od wymiarów karty — jak sekcja „Portman” w CRM
+# (``visualizationStructures.ts``) i ``SceneStructures.portman*`` na Macu: komórka sześciokątna (202 mm między wierzchołkami,
+# okno plastra 166 mm cofnięte o 4 mm, soczewki plastra, pasek GLOW, radiator); P1 — dwie obręcze spięte 8 łącznikami,
+# 7 komórek na 6 szprychach, skrzynka elektroniki, jarzmo z dwóch łuków z piastami, dźwigniami, poprzeczkami i stopką, oś obrotu
+# 446,5 mm nad spodem jarzma, pochylenie obraca głowicę; P2 — kręgosłup 52 × 52 mm, 6 komórek w 3 ramionach, skrzynka
+# elektroniki, 2 uchwyty, zawiasy z pokrętłami, stojąca na podstawie z przedłużką, bez pochylenia.
+
+PORTMAN = {"frame": "#1c1d20", "pod": "#2a2b2e", "bezel": "#141518", "grid": "#0c0d0f", "honey": "#d8cfbe", "filament": "#6e5233",
+           "steel": "#8d939a", "knob": "#0f1012", "display": "#35506d"}
+PORTMAN_CELL = {"R": 0.101, "window": 0.083, "recess": 0.004, "pitch": 0.0153, "hole": 0.0115, "glow": (0.108, 0.018)}
+PORTMAN_P1 = {
+    "pivot": 0.4465,
+    "ring": {"r": 0.3835, "tube": 0.0115, "x": 0.072},
+    "link": 0.009,
+    "link_angles": (0, 60, 90, 120, 180, 240, 270, 300),
+    "yoke": {"r": 0.4345, "tube": 0.012, "x": 0.0595},
+    "hub": {"r0": 0.403, "r1": 0.446, "half": 0.019, "x": 0.0755},
+    "bolt": 0.011,
+    "axle": 0.01,
+    "collar": {"r1": 0.456, "radius": 0.012},
+    "lever": {"r1": 0.491, "end": 0.497, "drop": 0.08},
+    "brace": {"angle": 42.4, "tube": 0.0105},
+    "foot": {"half": 0.04, "t": 0.006},
+    "cells": {"pitch": 0.235, "x0": 0.019, "x1": 0.066},
+    "sink": {"x0": -0.011, "x1": 0.019, "length": 0.131, "width": 0.059},
+    "box": {"R": 0.157, "x0": -0.06, "x1": -0.013},
+    "spoke": {"r0": 0.1, "half": 0.014, "x0": -0.013, "x1": 0.006},
+}
+PORTMAN_P2 = {
+    "length": 1.687,
+    "lift": 0.207,
+    "spine": {"half": 0.026, "x0": -0.0225, "x1": 0.0295},
+    "cells": {"first": 0.178, "pitch": 0.2743, "x0": 0.0255, "x1": 0.0945},
+    "sink": {"x0": 0.0015, "x1": 0.0255, "half": 0.045, "length": 0.113},
+    "box": {"half": 0.0925, "length": 0.305, "x0": -0.0875, "x1": -0.0185},
+    "bracket": {"at": 0.453, "half": 0.026, "length": 0.068, "x0": -0.0945, "x1": -0.0225, "hole": 0.0065},
+    "hinge": {"r": 0.04, "x": -0.0025, "y0": 0.026, "y1": 0.034, "rod": 0.005, "reach": 0.095, "ball": 0.011},
+    "base": {"t": 0.007, "socket": 0.016, "socket_top": 0.049, "tube": 0.026},
+}
+PORTMAN_LABEL = {"p1": "Portman P1 EVO", "p2": "Portman P2 EVO"}
+
+
+def portman_model(entry) -> str | None:
+    """Model Portman z karty — jak ``portmanModel`` w CRM: marka Portman (albo nazwa od „Portman”) i P1 / P2 w modelu albo
+    nazwie, bez P1 Hexaline i wersji mini; ``None`` — inna lampa."""
+    if entry is None:
+        return None
+    name = getattr(entry, "name", None) or ""
+    brand = bool(re.search(r"portman", getattr(entry, "brand", None) or "", re.I)) or bool(re.match(r"\s*portman\b", name, re.I))
+    text = f"{getattr(entry, 'model', None) or ''} {name}"
+    if not brand or re.search(r"hexaline|mini", text, re.I):
+        return None
+    found = re.search(r"\bp\s?([12])\b", text, re.I)
+    return None if not found else ("p1" if found.group(1) == "1" else "p2")
+
+
+def portman_height(model: str | None, mount: str) -> float | None:
+    """Wysokość lampy nad punktem montażu stojącej: P2 na podstawie — 1894 mm, P1 — 842 mm; ``None`` — inna lampa."""
+    if model == "p1":
+        return PORTMAN_P1["pivot"] + PORTMAN_P1["ring"]["r"] + PORTMAN_P1["ring"]["tube"]
+    if model == "p2":
+        return PORTMAN_P2["length"] + (PORTMAN_P2["lift"] if mount == "standing" else 0.0)
+    return None
+
+
+def _hex_at(x: float, y: float, z: float, R: float):
+    return [(x, y + R * math.cos(k * math.pi / 3), z + R * math.sin(k * math.pi / 3)) for k in range(6)]
+
+
+def _hex_prism_x(piece: _Piece, y: float, z: float, R: float, x0: float, x1: float, back: bool, front: bool, inward: bool = False) -> None:
+    a = _hex_at(x0, y, z, R)
+    b = _hex_at(x1, y, z, R)
+    sign = -1.0 if inward else 1.0
+    for k in range(6):
+        k1 = (k + 1) % 6
+        t = (k + 0.5) * math.pi / 3
+        piece.flat([a[k], a[k1], b[k1], b[k]], (0.0, sign * math.cos(t), sign * math.sin(t)))
+    if back:
+        piece.flat(a, (-1.0, 0.0, 0.0))
+    if front:
+        piece.flat(b, (1.0, 0.0, 0.0))
+
+
+def _hex_ring_x(piece: _Piece, x: float, y: float, z: float, r0: float, r1: float) -> None:
+    inner = _hex_at(x, y, z, r0)
+    outer = _hex_at(x, y, z, r1)
+    for k in range(6):
+        k1 = (k + 1) % 6
+        piece.flat([inner[k], outer[k], outer[k1], inner[k1]], (1.0, 0.0, 0.0))
+
+
+def _arc_tube(piece: _Piece, c, u, v, R: float, r: float, a0: float, a1: float, segments: int, sides: int) -> None:
+    """Rura wygięta w łuk: oś po okręgu ``c`` + R·(cos a·u + sin a·v) od ``a0`` do ``a1``, przekrój o promieniu ``r``."""
+    w = _cross(u, v)
+    rings = []
+    for i in range(segments + 1):
+        a = a0 + (a1 - a0) * i / segments
+        e = _add(_scale(u, math.cos(a)), _scale(v, math.sin(a)))
+        center = _add(c, _scale(e, R))
+        p, n = [], []
+        for k in range(sides):
+            t = k / sides * math.pi * 2
+            d = _sub(_scale(e, math.cos(t)), _scale(w, math.sin(t)))
+            p.append(_add(center, _scale(d, r)))
+            n.append(d)
+        rings.append((p, n))
+    for i in range(segments):
+        (ap, an), (bp, bn) = rings[i], rings[i + 1]
+        for k in range(sides):
+            k1 = (k + 1) % sides
+            piece.tri(ap[k], ap[k1], bp[k1], an[k], an[k1], bn[k1])
+            piece.tri(ap[k], bp[k1], bp[k], an[k], bn[k1], bn[k])
+
+
+def _portman_honey():
+    c = PORTMAN_CELL
+    s = math.sqrt(3) / 2
+    limit = (c["window"] - c["hole"] / 2) * s
+    out = []
+    for i in range(-6, 7):
+        for j in range(-6, 7):
+            y = 1.5 * c["pitch"] * i
+            z = math.sqrt(3) * c["pitch"] * (j + (abs(i) % 2) / 2)
+            if abs(z) <= limit + 1e-9 and abs(s * y + z / 2) <= limit + 1e-9 and abs(s * y - z / 2) <= limit + 1e-9:
+                out.append((y, z))
+    return out
+
+
+PORTMAN_HONEY = _portman_honey()
+
+
+def _portman_cell(parts: _Pieces, y: float, z: float, x0: float, x1: float, axis) -> None:
+    c = PORTMAN_CELL
+    bezel = parts.of(PORTMAN["bezel"])
+    xw = x1 - c["recess"]
+    _hex_prism_x(parts.of(PORTMAN["pod"]), y, z, c["R"], x0, x1, True, False)
+    _hex_ring_x(bezel, x1, y, z, c["window"], c["R"])
+    _hex_prism_x(bezel, y, z, c["window"], xw, x1, False, False, True)
+    parts.of(PORTMAN["grid"]).flat(_hex_at(xw, y, z, c["window"]), (1.0, 0.0, 0.0))
+    honey = parts.of(PORTMAN["honey"])
+    for dy, dz in PORTMAN_HONEY:
+        honey.flat(_hex_at(xw + 0.0005, y + dy, z + dz, c["hole"]), (1.0, 0.0, 0.0))
+    ay, az = axis
+    half = c["glow"][0] / 2
+    xg = xw + 0.0025
+    parts.of(PORTMAN["filament"]).beam((xg, y - ay * half, z - az * half), (xg, y + ay * half, z + az * half), 0.0015, c["glow"][1] / 2,
+                                       (1.0, 0.0, 0.0))
+
+
+def _portman_p1_cells():
+    out = [(0.0, 0.0, 0.0, 1.0)]
+    for k in range(6):
+        t = k * math.pi / 3
+        out.append((PORTMAN_P1["cells"]["pitch"] * math.sin(t), PORTMAN_P1["cells"]["pitch"] * math.cos(t), math.sin(t), math.cos(t)))
+    return out
+
+
+def _portman_p1(parts: _Pieces, tilt: float) -> None:
+    p = PORTMAN_P1
+    zp = p["pivot"]
+    frame = parts.of(PORTMAN["frame"])
+    knob = parts.of(PORTMAN["knob"])
+    steel = parts.of(PORTMAN["steel"])
+    x = (1.0, 0.0, 0.0)
+    yk, hub = p["yoke"], p["hub"]
+    for xl in (-yk["x"], yk["x"]):
+        _arc_tube(frame, (xl, 0.0, zp), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), yk["r"], yk["tube"], math.pi, 2 * math.pi, 24, 12)
+    for side in (-1, 1):
+        y0, y1 = side * hub["r0"], side * hub["r1"]
+        frame.box(-hub["x"], hub["x"], min(y0, y1), max(y0, y1), zp - hub["half"], zp + hub["half"])
+        yb = side * (hub["r0"] + hub["r1"]) / 2
+        steel.frustum((-hub["x"] - 0.003, yb, zp), (hub["x"] + 0.003, yb, zp), p["bolt"], p["bolt"], 16, True)
+        knob.frustum((0.0, y1, zp), (0.0, side * p["collar"]["r1"], zp), p["collar"]["radius"], p["collar"]["radius"], 16, True)
+        l0, l1 = side * p["collar"]["r1"], side * p["lever"]["r1"]
+        knob.box(-0.01, 0.01, min(l0, l1), max(l0, l1), zp - 0.01, zp + 0.01)
+        knob.beam((0.0, side * (p["lever"]["r1"] - 0.002), zp), (0.0, side * p["lever"]["end"], zp - p["lever"]["drop"]), 0.008, 0.005, x)
+    b = math.radians(p["brace"]["angle"])
+    for side in (-1, 1):
+        yb = side * yk["r"] * math.sin(b)
+        zb = zp - yk["r"] * math.cos(b)
+        frame.frustum((-yk["x"], yb, zb), (yk["x"], yb, zb), p["brace"]["tube"], p["brace"]["tube"], 12, False)
+    bottom = zp - yk["r"] - yk["tube"]
+    frame.box(-yk["x"], yk["x"], -p["foot"]["half"], p["foot"]["half"], bottom, bottom + p["foot"]["t"])
+    head = parts.mark()
+    ring = p["ring"]
+    for xr in (-ring["x"], ring["x"]):
+        _arc_tube(frame, (xr, 0.0, zp), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), ring["r"], ring["tube"], 0.0, 2 * math.pi, 48, 12)
+    for deg in p["link_angles"]:
+        t = deg * math.pi / 180
+        yl, zl = ring["r"] * math.sin(t), zp + ring["r"] * math.cos(t)
+        frame.frustum((-ring["x"], yl, zl), (ring["x"], yl, zl), p["link"], p["link"], 12, False)
+    for side in (-1, 1):
+        frame.frustum((0.0, side * ring["r"], zp), (0.0, side * hub["r0"], zp), p["axle"], p["axle"], 12, True)
+    sp = p["spoke"]
+    xs = (sp["x0"] + sp["x1"]) / 2
+    for k in range(6):
+        t = k * math.pi / 3
+        dy, dz = math.sin(t), math.cos(t)
+        r0 = sp["r0"]
+        frame.beam((xs, dy * r0, zp + dz * r0), (xs, dy * ring["r"], zp + dz * ring["r"]), (sp["x1"] - sp["x0"]) / 2, sp["half"], x)
+    pod = parts.of(PORTMAN["pod"])
+    box = p["box"]
+    _hex_prism_x(pod, 0.0, zp, box["R"], box["x0"], box["x1"], True, True)
+    parts.of(PORTMAN["display"]).box(box["x0"] - 0.0015, box["x0"], -0.03, 0.03, zp + 0.0245, zp + 0.0535)
+    for yb in (-0.027, -0.009, 0.009, 0.027):
+        steel.box(box["x0"] - 0.002, box["x0"], yb - 0.006, yb + 0.006, zp + 0.004, zp + 0.016)
+    sink = p["sink"]
+    xk = (sink["x0"] + sink["x1"]) / 2
+    for cy, cz, ay, az in _portman_p1_cells():
+        half = sink["length"] / 2
+        zc = zp + cz
+        pod.beam((xk, cy - ay * half, zc - az * half), (xk, cy + ay * half, zc + az * half), (sink["x1"] - sink["x0"]) / 2,
+                 sink["width"] / 2, x)
+        _portman_cell(parts, cy, zc, p["cells"]["x0"], p["cells"]["x1"], (ay, az))
+    parts.rotate_since(head, (0.0, 0.0, zp), (0.0, 1.0, 0.0), math.radians(-tilt))
+
+
+def _portman_p2_cell(z0: float, k: float) -> float:
+    return z0 + PORTMAN_P2["length"] - PORTMAN_P2["cells"]["first"] - k * PORTMAN_P2["cells"]["pitch"]
+
+
+def _portman_p2_base(frame: _Piece) -> None:
+    """Podstawa z zestawu (324 × 286 mm, płyta 7 mm), gniazdo do 49 mm i przedłużka do dolnego końca kręgosłupa."""
+    p = PORTMAN_P2
+    b = p["base"]
+    xs = (p["spine"]["x0"] + p["spine"]["x1"]) / 2
+    pill = [(xs - 0.12 + 0.023 * math.cos(k / 8 * math.pi), 0.139 + 0.023 * math.sin(k / 8 * math.pi)) for k in range(9)]
+    for k in range(9):
+        t = math.pi + k / 8 * math.pi
+        pill.append((xs - 0.12 + 0.023 * math.cos(t), -0.139 + 0.023 * math.sin(t)))
+    frame.prism_z(pill, 0.0, b["t"])
+    frame.prism_z([(xs - 0.1, -0.057), (xs - 0.08, -0.057), (xs - 0.08, 0.057), (xs - 0.1, 0.057)], 0.0, b["t"])
+    frame.prism_z([(xs - 0.083, -0.062), (xs + 0.125, -0.162), (xs + 0.143, -0.144), (xs + 0.143, 0.144), (xs + 0.125, 0.162),
+                   (xs - 0.083, 0.062)], 0.0, b["t"])
+    frame.frustum((xs, 0.0, b["t"]), (xs, 0.0, b["socket_top"]), b["socket"], b["socket"], 16, True)
+    frame.box(xs - b["tube"], xs + b["tube"], -b["tube"], b["tube"], b["socket_top"], p["lift"])
+
+
+def _portman_p2(parts: _Pieces, base: bool) -> None:
+    p = PORTMAN_P2
+    z0 = p["lift"] if base else 0.0
+    frame = parts.of(PORTMAN["frame"])
+    pod = parts.of(PORTMAN["pod"])
+    steel = parts.of(PORTMAN["steel"])
+    knob = parts.of(PORTMAN["knob"])
+    sp, sink, cells, box, br, hg = p["spine"], p["sink"], p["cells"], p["box"], p["bracket"], p["hinge"]
+    frame.box(sp["x0"], sp["x1"], -sp["half"], sp["half"], z0, z0 + p["length"])
+    for k in range(6):
+        z = _portman_p2_cell(z0, k)
+        pod.box(sink["x0"], sink["x1"], -sink["half"], sink["half"], z - sink["length"] / 2, z + sink["length"] / 2)
+        _portman_cell(parts, 0.0, z, cells["x0"], cells["x1"], (0.0, 1.0))
+    mid = _portman_p2_cell(z0, 2.5)
+    pod.box(box["x0"], box["x1"], -box["half"], box["half"], mid - box["length"] / 2, mid + box["length"] / 2)
+    for yb in (-0.0315, -0.0105, 0.0105, 0.0315):
+        steel.box(box["x0"] - 0.002, box["x0"], yb - 0.0055, yb + 0.0055, mid - 0.0105, mid + 0.0005)
+    knob.box(box["x0"] - 0.003, box["x0"], 0.056, 0.068, mid - 0.01, mid + 0.01)
+    grid = parts.of(PORTMAN["grid"])
+    for s in (-1, 1):
+        z = mid + s * br["at"]
+        frame.box(br["x0"], br["x1"], -br["half"], br["half"], z - br["length"] / 2, z + br["length"] / 2)
+        grid.disk((br["x0"] - 0.0005, 0.0, z), (-1.0, 0.0, 0.0), br["hole"], 16)
+    for s in (1, -1):
+        z = mid + s * cells["pitch"]
+        for side in (-1, 1):
+            frame.frustum((hg["x"], side * hg["y0"], z), (hg["x"], side * hg["y1"], z), hg["r"], hg["r"], 24, True)
+        side = -1 if s > 0 else 1
+        knob.frustum((hg["x"], side * hg["y1"], z), (hg["x"], side * hg["reach"], z), hg["rod"], hg["rod"], 10, True)
+        knob.sphere((hg["x"], side * (hg["reach"] + hg["ball"] / 2), z), (0.0, 1.0, 0.0), hg["ball"], 6, 12)
+    if base:
+        _portman_p2_base(frame)
+
+
+def portman_parts(model: str, mount: str, tilt: float = 0.0):
+    """Lampa Portman — jak ``portmanMeshes`` w CRM: ``mount`` — ``hanging`` (pod punktem montażu), ``standing`` (P2 na podstawie
+    z przedłużką) albo ``stand`` (na statywie); ``tilt`` — pochylenie głowicy P1 (P2 się nie pochyla)."""
+    parts = _Pieces()
+    if model == "p1":
+        _portman_p1(parts, clamp_aim("retro", (tilt, 0.0))[0])
+    else:
+        _portman_p2(parts, mount == "standing")
+    return parts.done(flip=mount == "hanging")
+
+
+def portman_base_mesh() -> trimesh.Trimesh:
+    """Podstawa P2 EVO z zestawu z gniazdem i przedłużką (osobna część pod lampą stojącą)."""
+    parts = _Pieces()
+    _portman_p2_base(parts.of(PORTMAN["frame"]))
+    return to_mesh(parts.done())
+
+
 # --- siatki trimesh -----------------------------------------------------------------------------------------------------------
 
 def _rgba(color: str) -> tuple[int, int, int, int]:
@@ -838,10 +1134,10 @@ def lift_mesh(height: float) -> trimesh.Trimesh:
     return to_mesh(lift_parts(height))
 
 
-def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None) -> trimesh.Trimesh:
+def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None) -> trimesh.Trimesh:
     """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy, ``cells`` /
-    ``layout`` — komórki i układ z karty (u414)."""
-    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout))
+    ``layout`` — komórki i układ z karty (u414), ``portman`` — lampa Portman P1 / P2 EVO (u439; P2 bez podstawy)."""
+    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman))
 
 
 # --- gotowe modele głośników --------------------------------------------------------------------------------------------------

@@ -2083,7 +2083,12 @@ enum SceneGeometry {
             }
             if let pole = ScenePole.pole(item, entry) { return Swift.max(top, item.z + pole.top) }
             return top
-        case .fixture: return item.params["mount"]?.string == "hanging" ? item.z : item.z + size.h
+        case .fixture:
+            // Portman P1 / P2 EVO (u439): wysokość z rysunku producenta (P2 stojąca — z podstawą i przedłużką z zestawu).
+            let mount = item.params["mount"]?.string ?? "standing"
+            let retro = FixtureAim.kind(item.params["type"]?.string) == "retro"
+            let portman = retro ? SceneStructures.portmanHeight(SceneStructures.portman(entry), mount: mount) : nil
+            return mount == "hanging" ? item.z : item.z + (portman ?? size.h)
         case .table_round, .table_rect: return 0.76
         case .dance_floor: return 0.01
         case .buffet: return item.number("height", 0.9) + (item.number("dishes", 0) > 0 ? 0.3 : 0)
@@ -2520,8 +2525,9 @@ extension SceneGeometry {
             parts(SceneStructures.lift(height: item.number("height", 3.35)), 0, 0, 0)
         case .fixture:
             // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim; głowica ustawiona
-            // pochyleniem i obrotem (u413).
-            let mount = item.params["mount"]?.string == "hanging" ? "hanging" : "standing"
+            // pochyleniem i obrotem (u413). Portman P1 / P2 EVO (u439) — z rysunków producenta, P2 stojąca na podstawie z zestawu.
+            let raw = item.params["mount"]?.string
+            let mount = raw == "hanging" ? "hanging" : raw == "stand" ? "stand" : "standing"
             parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
                                           w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item), spec: FixtureSpec.of(entry)), 0, 0, item.z)
             // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia.
