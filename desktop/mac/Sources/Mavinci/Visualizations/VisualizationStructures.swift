@@ -13,7 +13,8 @@ import Foundation
 //   PAR) i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`); od u439 lampy Portman P1 EVO i P2 EVO (marka i model
 //   z karty) — bryły z rysunków wymiarowych z instrukcji producenta;
 // - gotowe modele z plików CAD producentów (głośniki ULTRA-X40, RCF ART 932-A i SUB 8004-AS, telewizor Sony FW-85BZ40L)
-//   z zasobów aplikacji.
+//   z zasobów aplikacji; od u441 głośniki QSC K10.2, K12.2 i subwoofer KS212C — bryły z rysunków producenta
+//   (`SceneStructures.qscMeshes`, jak `visualizationQsc.ts` w CRM), w tym samym miejscu co gotowe modele.
 // Układ elementu: x — w przód, y — w lewo, z — w górę [m]. Części według koloru (i grupy — osobne ramki zaznaczania).
 
 /// Ustawienie głowicy (u413, jak `FixtureAim` w CRM): pochylenie [°] — głowa ruchoma: nad poziom w przód (stojąca; wisząca — pod),
@@ -1325,11 +1326,13 @@ enum SceneStructures {
 enum SceneLibrary {
     /// Prostokąt szyby w układzie modelu: płaszczyzna x, od prawej (y0) do lewej (y1) strony modelu, od dołu (z0) do góry (z1).
     struct Screen { let x: Double, y0: Double, y1: Double, z0: Double, z1: Double }
-    /// Plik w zasobach, rodzaj elementu sceny, wymiary modelu (głębokość, szerokość, wysokość) i szyba (telewizor).
+    /// Plik w zasobach, rodzaj elementu sceny, wymiary modelu (głębokość, szerokość, wysokość) i szyba (telewizor);
+    /// `built` — bryła zbudowana w kodzie z rysunków producenta, bez pliku (u441: QSC — `SceneStructures.qscMeshes`).
     struct Info {
         let folder: String, name: String, kind: SceneKind
         let d: Double, w: Double, h: Double
         var screen: Screen? = nil
+        var built = false
     }
 
     static let files: [String: Info] = [
@@ -1339,11 +1342,16 @@ enum SceneLibrary {
         // Szyba w ramce z pliku Sony: 1882,6 × 1063 mm, 2,1 mm za czołem ramki — tam grafika.
         "FW-85BZ40L": Info(folder: "Sony", name: "FW-85BZ40L", kind: .prop, d: 0.0717, w: 1.8986, h: 1.0886,
                            screen: Screen(x: 0.03373, y0: -0.9413, y1: 0.94129, z0: -0.52668, z1: 0.53632)),
+        // u441: QSC K10.2, K12.2 i KS212C — bryły z rysunków producenta, bez pliku.
+        "QSC-K10.2": Info(folder: "", name: "", kind: .speaker, d: 0.3, w: 0.32, h: 0.519, built: true),
+        "QSC-K12.2": Info(folder: "", name: "", kind: .speaker, d: 0.35, w: 0.356, h: 0.602, built: true),
+        "QSC-KS212C": Info(folder: "", name: "", kind: .speaker, d: 0.851, w: 0.394, h: 0.622, built: true),
     ]
 
     /// ULTRA-X40 — model Meyer w MAPP 3D „ULTRA-X40…” albo marka Meyer i model ULTRA-X40 (nie zastępczy `proxy`);
     /// ART 932-A — marka RCF i model ART 932/912 (ta sama obudowa); SUB 8004-AS — marka RCF i model SUB 8004;
-    /// FW-85BZ40L — marka Sony i model 85BZ40L (albo 85BZ30L — ta sama obudowa). Tylko dla elementu rodzaju `kind`.
+    /// FW-85BZ40L — marka Sony i model 85BZ40L (albo 85BZ30L — ta sama obudowa); QSC K10.2 / K12.2 / KS212C — marka QSC
+    /// i model (`SceneStructures.qscModel`, u441). Tylko dla elementu rodzaju `kind`.
     static func model(_ entry: SceneCatalogEntry?, kind: SceneKind = .speaker) -> String? {
         guard let entry, let found = match(entry), files[found]?.kind == kind else { return nil }
         return found
@@ -1359,16 +1367,20 @@ enum SceneLibrary {
         if has(#"\bRCF\b"#) && has(#"ART[\s-]*9[13]2"#) { return "ART-932-A" }
         if has(#"\bRCF\b"#) && has(#"SUB[\s-]*8004"#) { return "SUB-8004-AS" }
         if has(#"\bSONY\b"#) && has(#"85[\s-]*BZ[34]0[\s-]*L"#) { return "FW-85BZ40L" }
-        return nil
+        return SceneStructures.qscModel(text)
     }
 
     private static var cache: [String: [MeyerMesh]] = [:]
-    /// Siatki modelu z zasobów aplikacji (pierwsza — korpus); pusta lista — brak pliku (kompilacja bez zasobów).
+    /// Siatki modelu z zasobów aplikacji (pierwsza — korpus); pusta lista — brak pliku (kompilacja bez zasobów). Bryły QSC (u441)
+    /// — z `SceneStructures.qscMeshes`.
     static func meshes(_ model: String) -> [MeyerMesh] {
         if let found = cache[model] { return found }
         var made: [MeyerMesh] = []
-        if let file = files[model], let url = Bundle.main.url(forResource: file.name, withExtension: "glb", subdirectory: file.folder),
-           let data = try? Data(contentsOf: url) {
+        if files[model]?.built == true {
+            made = SceneStructures.qscMeshes(model)
+        } else if let file = files[model],
+                  let url = Bundle.main.url(forResource: file.name, withExtension: "glb", subdirectory: file.folder),
+                  let data = try? Data(contentsOf: url) {
             made = SceneMeyer.parseGlb(data, kind: model, prefix: "library") ?? []
         }
         cache[model] = made
@@ -1381,5 +1393,493 @@ enum SceneLibrary {
         guard parts.count == 3, parts[0] == "library", let index = Int(parts[2]) else { return nil }
         let list = meshes(String(parts[1]))
         return list.indices.contains(index) ? list[index] : nil
+    }
+}
+
+// MARK: Głośniki QSC (u441)
+
+/// QSC K10.2, K12.2 i subwoofer KS212C — bryły z rysunków producenta (jak `visualizationQsc.ts` w CRM i `qsc_parts`
+/// w `mavinci_cad/structures.py`; te same dane i kolejność części). Rysunek [mm]: x — w lewo od środka obrysu, y — od frontu
+/// do tyłu, z — od podłogi; siatka: x — w przód, y — w lewo, z — w górę [m], wysokość od środka, w poziomie (0, 0) — oś gniazda
+/// sztycy (K.2 — pionowe gniazdo w spodzie, KS212C — M20 na wierzchu). Siatki dostaje `SceneLibrary` (klucze `library:<model>:<n>`).
+extension SceneStructures {
+    /// Kolory: ABS i sklejka QSC w czerni RAL 9011, maskownica stalowa, odlewy, guma, moduł wzmacniacza.
+    enum Qsc {
+        static let body = "#1c1c1c", grille = "#303235", cast = "#26272a", metal = "#2e3033", rubber = "#111112", hole = "#070707"
+        static let badge = "#0d0d0e", logo = "#7a7e83", led = "#4cc3ea", module = "#141516", panel = "#202226"
+        static let heatsink = "#18191b", lcd = "#2f4c7a", baffle = "#232426", flange = "#151617", caster = "#3b3d41"
+        static let wheel = "#121213"
+    }
+
+    /// Model QSC z tekstu karty: marka QSC i model K10.2, K12.2 albo KS212C.
+    static func qscModel(_ text: String) -> String? {
+        let t = text.uppercased()
+        func has(_ pattern: String) -> Bool { t.range(of: pattern, options: .regularExpression) != nil }
+        guard has(#"\bQSC\b"#) else { return nil }
+        if has(#"\bKS[\s-]*212[\s-]*C\b"#) { return "QSC-KS212C" }
+        if has(#"\bK[\s-]*12\.2\b"#) { return "QSC-K12.2" }
+        if has(#"\bK[\s-]*10\.2\b"#) { return "QSC-K10.2" }
+        return nil
+    }
+
+    /// Siatki modelu QSC (pierwsza — korpus), klucze `library:<model>:<numer>`; inny model — pusta lista.
+    static func qscMeshes(_ model: String) -> [MeyerMesh] {
+        let prefix = "library:\(model)"
+        switch model {
+        case "QSC-KS212C": return qscKs(prefix)
+        case "QSC-K12.2": return qscK2(qscK12, prefix)
+        case "QSC-K10.2": return qscK2(qscK10, prefix)
+        default: return []
+        }
+    }
+
+    /// Wnęka uchwytu na wierzchu: x0 < x < x1, od y0 do tyłu, dno na wysokości z [mm].
+    fileprivate struct QscRecess {
+        let x0: Double, x1: Double, y0: Double, z: Double
+    }
+
+    /// Obrys z góry (przód, tył — x rosnąco), profil z boku (wierzch, spód — y rosnąco), dodatkowe przekroje i głębokości,
+    /// wnęka, ścięcie krawędzi przy bokach (KS212C) i maskownica (x0, x1, z0, z1) [mm].
+    fileprivate struct QscBody {
+        let front: [SIMD2<Double>], rear: [SIMD2<Double>], top: [SIMD2<Double>], bottom: [SIMD2<Double>]
+        let cuts: [Double], depths: [Double]
+        let recess: QscRecess?
+        let chamfer: Double
+        let grille: [Double]?
+    }
+
+    /// K10.2 / K12.2: korpus, wysokość, oś gniazda (x, y), odlew uchwytu (x0, x1, y0, y1, wx0, wx1, wy0, wy1, z0, z1), M10 (x, y),
+    /// M8 (y, z), nóżki (x, y, r), logo (x0, x1, z0, z1; płytka y0, y1), tył po obrysie (x0, x1, z0, z1), uchwyt boczny
+    /// (x, z0, z1) i nóżki monitorowe (x, z0, z1) na skosie.
+    fileprivate struct QscK2 {
+        let body: QscBody
+        let height: Double
+        let socket: SIMD2<Double>
+        let bar: [Double]
+        let m10: [SIMD2<Double>]
+        let m8: SIMD2<Double>
+        let feet: [SIMD3<Double>]
+        let badge: [Double], logo: [Double], led: [Double]
+        let badgeY: SIMD2<Double>
+        let module: [Double], panel: [Double], heatsink: [Double]
+        let lcd: [Double], pocket: [Double]
+        let handle: SIMD3<Double>
+        let bevelFeet: [SIMD3<Double>]
+    }
+
+    fileprivate static func pairs(_ v: [Double]) -> [SIMD2<Double>] {
+        stride(from: 0, to: v.count - 1, by: 2).map { SIMD2(v[$0], v[$0 + 1]) }
+    }
+
+    fileprivate static func triples(_ v: [Double]) -> [SIMD3<Double>] {
+        stride(from: 0, to: v.count - 2, by: 3).map { SIMD3(v[$0], v[$0 + 1], v[$0 + 2]) }
+    }
+
+    fileprivate static let qscK10 = QscK2(
+        body: QscBody(
+            front: pairs([
+                -160, 40.8, -158, 32.1, -154.2, 23.2, -147.6, 13.9, -138.6, 6.2, -126, 0,
+                -106.2, 2.1, -85.4, 3.9, -63.6, 5.2, -41.4, 6.2, -19, 6.8, 3.8, 6.9,
+                22.6, 6.8, 62.4, 5.2, 83.2, 3.9, 125.2, 0, 133.8, 4.2, 139, 7.5,
+                146.4, 13.6, 150, 17.7, 153.4, 23, 156, 28.6, 158, 35, 159, 40.3,
+            ]),
+            rear: pairs([
+                -160, 41.2, -149, 171.2, -145.4, 200.3, -143.4, 206.6, -141.8, 208.7, -139, 211.1,
+                -16.6, 297, -12.2, 299.2, -7.2, 300, 109.6, 300, 112.6, 299.7, 115, 299,
+                117.4, 297.7, 119.6, 295.9, 121.4, 293.7, 122.6, 291.5, 126.2, 275.5, 131, 267.1,
+                133, 262.3, 134.6, 256.7, 143, 206.4, 147.4, 171.2, 151.2, 136, 159, 43.3,
+            ]),
+            top: pairs([
+                0, 512.8, 1.8, 516.9, 6.2, 518.6, 43, 518, 263.2, 511.4, 271.6, 510.8,
+                277.5, 509.5, 282.8, 507.5, 287.4, 504.9, 291.2, 501.7, 294, 497.9, 296, 494.7,
+                297.8, 489.7, 298.8, 485.9, 299.4, 482.5, 300, 474.7,
+            ]),
+            bottom: pairs([
+                0, 8.8, 1.8, 4.6, 149.6, 6.2, 205, 7.6, 252.1, 9.2, 253.5, 4,
+                255, 1.3, 291.6, 1.3, 293, 2.8, 298.2, 12.8, 299.4, 15.9, 300, 17.3,
+            ]),
+            cuts: [-154.65, 153.35, -49.5, -49.49, 60.49, 60.5], depths: [76.99, 77],
+            recess: QscRecess(x0: -49.5, x1: 60.5, y0: 77, z: 455), chamfer: 0, grille: [-154.65, 153.35, 9.7, 511.6]),
+        height: 519, socket: SIMD2(4, 174.1),
+        bar: [-78.5, 87.6, 130, 166, -47.3, 56.7, 137.5, 158.7, 499, 517.2],
+        m10: pairs([-127.6, 64.1, 126.5, 64.5]), m8: SIMD2(143.9, 268.5),
+        feet: triples([-120, 51.5, 12.5, 120, 51.5, 12.5]),
+        badge: [-39.45, 39.25, 10, 45], logo: [-27.65, 27.65, 26.3, 36.8], led: [-3.55, 3.65, 22.2, 25.2],
+        badgeY: SIMD2(3.5, 8.5),
+        module: [-36, 105, 25, 379], panel: [-33, 99, 31, 228], heatsink: [-6, 85, 236, 365],
+        lcd: [31, 79, 185, 211], pocket: [-143, -45, 199.5, 314.6],
+        handle: SIMD3(-111.2, 177, 337),
+        bevelFeet: triples([-122.9, 454.5, 478.4, -122.9, 14, 37.9, -34, 358.4, 378.7, -32.9, 28, 52])
+    )
+    fileprivate static let qscK12 = QscK2(
+        body: QscBody(
+            front: pairs([
+                -178.1, 47.8, -175.9, 37.6, -171.7, 27.3, -164.3, 16.2, -154.3, 7.3, -140.3, 0,
+                -96.7, 4.5, -51.5, 7.3, -4.7, 8.3, 42.9, 7.4, 91.3, 4.7, 140.3, 0,
+                149.7, 4.9, 154.9, 8.3, 163.9, 15.9, 167.9, 20.7, 171.5, 26.6, 174.5, 33.3,
+                176.7, 40.4, 177.9, 47.2,
+            ]),
+            rear: pairs([
+                -178.1, 48.1, -165.9, 199.1, -161.7, 234.6, -159.5, 241.1, -157.7, 243.6, -154.7, 246.3,
+                -18.1, 346.6, -13.1, 349.1, -7.7, 350, 122.9, 350, 125.9, 349.7, 128.9, 348.7,
+                131.5, 347.3, 133.7, 345.5, 135.7, 343, 137.3, 339.9, 141.7, 320.2, 146.7, 311.4,
+                148.7, 306.5, 150.7, 299.2, 159.9, 241.6, 165.1, 198.2, 169.3, 157.4, 177.9, 50.1,
+            ]),
+            top: pairs([
+                0, 596.5, 0.7, 598.1, 1.3, 599.5, 2.3, 600.6, 3.5, 601.6, 5, 602.1,
+                6.6, 602.3, 42.5, 601.7, 51.2, 601.5, 305.9, 593.3, 310.5, 593, 317, 592.3,
+                322.4, 591, 330.3, 588.1, 336.7, 583.8, 341.3, 579.2, 345.4, 573, 347.5, 567.5,
+                348.9, 557.9, 350, 548.7,
+            ]),
+            bottom: pairs([
+                0, 10.7, 0.9, 8.4, 2.3, 6.5, 4.3, 5.2, 38.3, 5.4, 301.4, 13.2,
+                303.7, 5.5, 304.6, 3.2, 306.1, 2.8, 341.1, 2.9, 342.2, 3.9, 342.8, 5.3,
+                348.4, 16.9, 349.3, 18.9, 350, 21.4,
+            ]),
+            cuts: [-172.9, 172.7, -53.5, -53.49, 67.99, 68], depths: [88.99, 89],
+            recess: QscRecess(x0: -53.5, x1: 68, y0: 89, z: 538.7), chamfer: 0, grille: [-172.9, 172.7, 11.2, 594.5]),
+        height: 602, socket: SIMD2(4.9, 203.1),
+        bar: [-77.3, 89.1, 153.2, 189.3, -46.6, 56, 160.3, 182, 581, 599.8],
+        m10: pairs([-130.7, 66.3, 129.9, 64.8]), m8: SIMD2(172.8, 287.5),
+        feet: triples([-130.2, 53, 11.5, 130.2, 53, 11.5]),
+        badge: [-39.4, 39.4, 11.2, 47.1], logo: [-27.7, 27.7, 27.6, 39.1], led: [-3.6, 3.6, 24.5, 27.5],
+        badgeY: SIMD2(4.5, 9.5),
+        module: [-17.1, 123.9, 25, 379], panel: [-14.1, 117.9, 31, 228], heatsink: [12.9, 103.9, 236, 365],
+        lcd: [49.9, 97.9, 185, 211], pocket: [-154, -60.5, 215.5, 330.6],
+        handle: SIMD3(-126.5, 193, 353),
+        bevelFeet: triples([-138.6, 534, 558, -138.6, 14, 38, -35.5, 533, 557, -35.5, 358.4, 378.7, -35.5, 28, 52])
+    )
+    fileprivate static let qscKsBody = QscBody(
+        front: pairs([-193.1, 15, -178.1, 0, 178.1, 0, 193.1, 15]),
+        rear: pairs([-193.1, 726.7, -178.1, 741.7, 178.1, 741.7, 193.1, 726.7]),
+        top: pairs([0, 604.4, 15, 619.4, 726.7, 619.4, 741.7, 604.4]),
+        bottom: pairs([0, 30.2, 15, 15.2, 726.7, 15.2, 741.7, 30.2]),
+        cuts: [0], depths: [], recess: nil, chamfer: 15, grille: nil
+    )
+    /// Płyta frontu KS212C (owal; połowa obrysu, x ≥ 0, od góry do dołu).
+    fileprivate static let qscKsBaffle = pairs([
+        0, 578.8, 33, 578.2, 57.5, 576, 79, 572.5, 93, 567, 104, 560.5,
+        113, 552.5, 121.5, 542, 126, 532, 129, 526, 131, 514, 133.5, 484,
+        137, 445, 140, 380, 140.5, 331, 140.5, 300, 138.5, 259, 136.7, 219,
+        134, 177, 131, 148, 128.7, 136, 123.7, 124, 116.5, 113.3, 110.5, 108,
+        101, 100.5, 91.5, 95, 78.7, 90.5, 58, 86.2, 33, 84.2, 0, 83.6,
+    ])
+
+    /// Wartość łamanej (pary rosnąco po pierwszej współrzędnej) w punkcie `a`; poza zakresem — wartość skrajna.
+    fileprivate static func qscAlong(_ line: [SIMD2<Double>], _ a: Double) -> Double {
+        if a <= line[0].x { return line[0].y }
+        for i in 1..<line.count {
+            let b1 = line[i]
+            if a <= b1.x {
+                let b0 = line[i - 1]
+                return b1.x - b0.x < 1e-9 ? b1.y : b0.y + (b1.y - b0.y) * (a - b0.x) / (b1.x - b0.x)
+            }
+        }
+        return line[line.count - 1].y
+    }
+
+    /// Wartości rosnąco, bez powtórzeń.
+    fileprivate static func qscUniq(_ values: [Double]) -> [Double] {
+        var out: [Double] = []
+        for v in values.sorted() {
+            if let last = out.last, v - last <= 1e-9 { continue }
+            out.append(v)
+        }
+        return out
+    }
+
+    /// Odcinek łamanej obejmujący `x` (indeks początku).
+    fileprivate static func qscSegmentAt(_ line: [SIMD2<Double>], _ x: Double) -> Int {
+        for i in 0..<(line.count - 1) where x >= line[i].x && x <= line[i + 1].x { return i }
+        return x < line[0].x ? 0 : line.count - 2
+    }
+
+    /// Kierunek odcinka łamanej i normalna na zewnątrz obrysu tylnego (w rzucie).
+    fileprivate static func qscSegmentFrame(_ line: [SIMD2<Double>], _ i: Int) -> (SIMD2<Double>, SIMD2<Double>) {
+        let dx = line[i + 1].x - line[i].x, dy = line[i + 1].y - line[i].y
+        let h = (dx * dx + dy * dy).squareRoot()
+        let len = h > 0 ? h : 1
+        return (SIMD2(dx / len, dy / len), SIMD2(-dy / len, dx / len))
+    }
+
+    /// Rysunek [mm] → układ modelu [m] (oś gniazda w (0, 0), wysokość od środka).
+    fileprivate struct QscDraw {
+        let ox: Double, oy: Double, oz: Double
+
+        func p(_ x: Double, _ y: Double, _ z: Double) -> SIMD3<Double> {
+            SIMD3((oy - y) / 1000, (x - ox) / 1000, (z - oz) / 1000)
+        }
+
+        func p(_ v: SIMD3<Double>) -> SIMD3<Double> { p(v.x, v.y, v.z) }
+
+        func d(_ x: Double, _ y: Double, _ z: Double) -> SIMD3<Double> { SIMD3(-y, x, z) }
+
+        /// Wielokąt płaski (punkty w kolejności przeciwnej do wskazówek zegara patrząc z zewnątrz); zdegenerowany — pominięty.
+        func quad(_ piece: Piece, _ pts: [SIMD3<Double>]) {
+            func same(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { abs(a.x - b.x) + abs(a.y - b.y) + abs(a.z - b.z) < 1e-9 }
+            var q: [SIMD3<Double>] = []
+            for v in pts {
+                if let last = q.last, same(v, last) { continue }
+                q.append(v)
+            }
+            while q.count > 1, same(q[0], q[q.count - 1]) { q.removeLast() }
+            guard q.count >= 3 else { return }
+            var nx = 0.0, ny = 0.0, nz = 0.0
+            for i in q.indices {
+                let a = q[i], b = q[(i + 1) % q.count]
+                nx += (a.y - b.y) * (a.z + b.z)
+                ny += (a.z - b.z) * (a.x + b.x)
+                nz += (a.x - b.x) * (a.y + b.y)
+            }
+            let len = (nx * nx + ny * ny + nz * nz).squareRoot()
+            guard len >= 1e-6 else { return }
+            piece.flat(q.map { p($0) }, SIMD3(-ny / len, nx / len, nz / len))
+        }
+
+        func box(_ piece: Piece, _ x0: Double, _ x1: Double, _ y0: Double, _ y1: Double, _ z0: Double, _ z1: Double) {
+            let a = p(x0, y1, z0), b = p(x1, y0, z1)
+            piece.box(a.x, b.x, a.y, b.y, a.z, b.z)
+        }
+
+        func cyl(_ piece: Piece, _ a: SIMD3<Double>, _ b: SIMD3<Double>, _ r: Double, _ sides: Int) {
+            piece.frustum(p(a), p(b), r / 1000, r / 1000, sides)
+        }
+
+        /// Graniastosłup z wielokąta wypukłego (x, z) od głębokości y0 do y1 (y0 < y1).
+        func prismY(_ piece: Piece, _ poly: [SIMD2<Double>], _ y0: Double, _ y1: Double) {
+            let n = Double(poly.count)
+            let cx = poly.map(\.x).reduce(0, +) / n, cz = poly.map(\.y).reduce(0, +) / n
+            for i in poly.indices {
+                let a = poly[i], b = poly[(i + 1) % poly.count]
+                let mx = (a.x + b.x) / 2 - cx, mz = (a.y + b.y) / 2 - cz
+                let h = (mx * mx + mz * mz).squareRoot()
+                let len = h > 0 ? h : 1
+                piece.flat([p(a.x, y0, a.y), p(b.x, y0, b.y), p(b.x, y1, b.y), p(a.x, y1, a.y)], d(mx / len, 0, mz / len))
+            }
+            piece.flat(poly.map { p($0.x, y0, $0.y) }, d(0, -1, 0))
+            piece.flat(poly.map { p($0.x, y1, $0.y) }, d(0, 1, 0))
+        }
+
+        /// Nakładka na tylnym obrysie od x0 do x1, od z0 do z1 (`r`), odsunięta o `off` na zewnątrz.
+        func rearDecal(_ piece: Piece, _ rear: [SIMD2<Double>], _ r: [Double], _ off: Double) {
+            let x0 = r[0], x1 = r[1], z0 = r[2], z1 = r[3]
+            let xs = SceneStructures.qscUniq([x0, x1] + rear.map(\.x).filter { $0 > x0 && $0 < x1 })
+            for i in 0..<Swift.max(0, xs.count - 1) {
+                let xa = xs[i], xb = xs[i + 1]
+                let ya = SceneStructures.qscAlong(rear, xa), yb = SceneStructures.qscAlong(rear, xb)
+                let len = ((xb - xa) * (xb - xa) + (yb - ya) * (yb - ya)).squareRoot()
+                if len < 1e-9 { continue }
+                let nx = -(yb - ya) / len, ny = (xb - xa) / len
+                let ax = xa + nx * off, ay = ya + ny * off, bx = xb + nx * off, by = yb + ny * off
+                quad(piece, [SIMD3(ax, ay, z0), SIMD3(ax, ay, z1), SIMD3(bx, by, z1), SIMD3(bx, by, z0)])
+            }
+        }
+
+        /// Belka pionowa na tylnym obrysie przy x (od z0 do z1): hw wzdłuż obrysu, hh na zewnątrz, środek odsunięty o `off`.
+        func rearBeam(_ piece: Piece, _ rear: [SIMD2<Double>], _ x: Double, _ z0: Double, _ z1: Double,
+                      _ hw: Double, _ hh: Double, _ off: Double) {
+            let (t, n) = SceneStructures.qscSegmentFrame(rear, SceneStructures.qscSegmentAt(rear, x))
+            let y = SceneStructures.qscAlong(rear, x)
+            let cx = x + n.x * off, cy = y + n.y * off
+            piece.beam(p(cx, cy, z0), p(cx, cy, z1), hw / 1000, hh / 1000, d(t.x, t.y, 0))
+        }
+    }
+
+    /// Przekrój korpusu przy x: punkty wierzchu i spodu na tych samych głębokościach.
+    fileprivate struct QscSlice {
+        let x: Double
+        let top: [SIMD3<Double>]
+        let bot: [SIMD3<Double>]
+    }
+
+    /// Korpus: przekroje x z obrysu z góry, w każdym profil z boku (wierzch, spód) między przodem a tyłem obrysu.
+    fileprivate static func qscBody(_ d: QscDraw, _ body: Piece, _ grille: Piece?, _ b: QscBody) {
+        let xs = qscUniq(b.front.map(\.x) + b.rear.map(\.x) + b.cuts)
+        let x0 = xs[0], x1 = xs[xs.count - 1]
+        let ds = qscUniq(b.top.map(\.x) + b.bottom.map(\.x) + b.depths)
+        func edge(_ x: Double) -> Double { b.chamfer > 0 ? Swift.max(0, b.chamfer - Swift.min(x - x0, x1 - x)) : 0 }
+        func zt(_ x: Double, _ y: Double) -> Double {
+            var z = qscAlong(b.top, y)
+            if let r = b.recess, x > r.x0, x < r.x1, y >= r.y0 { z = Swift.min(z, r.z) }
+            return z - edge(x)
+        }
+        func zb(_ x: Double, _ y: Double) -> Double { qscAlong(b.bottom, y) + edge(x) }
+        var slices: [QscSlice] = []
+        for x in xs {
+            let yf = qscAlong(b.front, x)
+            let yr = Swift.max(yf, qscAlong(b.rear, x))
+            let ys = [yf] + ds.map { Swift.min(yr, Swift.max(yf, $0)) } + [yr]
+            slices.append(QscSlice(x: x, top: ys.map { SIMD3(x, $0, zt(x, $0)) }, bot: ys.map { SIMD3(x, $0, zb(x, $0)) }))
+        }
+        let k = slices[0].top.count
+        func level(_ s: QscSlice, _ z: Double) -> SIMD3<Double> {
+            SIMD3(s.bot[0].x, s.bot[0].y, Swift.min(s.top[0].z, Swift.max(s.bot[0].z, z)))
+        }
+        for j in 0..<(slices.count - 1) {
+            let a = slices[j], c = slices[j + 1]
+            for i in 0..<(k - 1) {
+                d.quad(body, [a.top[i], c.top[i], c.top[i + 1], a.top[i + 1]])
+                d.quad(body, [a.bot[i], a.bot[i + 1], c.bot[i + 1], c.bot[i]])
+            }
+            if let g = b.grille, let grille, a.x >= g[0] - 1e-9, c.x <= g[1] + 1e-9 {
+                let a0 = level(a, g[2]), a1 = level(a, g[3]), c0 = level(c, g[2]), c1 = level(c, g[3])
+                d.quad(body, [a.bot[0], c.bot[0], c0, a0])
+                d.quad(grille, [a0, c0, c1, a1])
+                d.quad(body, [a1, c1, c.top[0], a.top[0]])
+            } else {
+                d.quad(body, [a.bot[0], c.bot[0], c.top[0], a.top[0]])
+            }
+            d.quad(body, [a.bot[k - 1], a.top[k - 1], c.top[k - 1], c.bot[k - 1]])
+        }
+        let first = slices[0], last = slices[slices.count - 1]
+        for i in 0..<(k - 1) {
+            d.quad(body, [first.bot[i], first.top[i], first.top[i + 1], first.bot[i + 1]])
+            d.quad(body, [last.bot[i], last.bot[i + 1], last.top[i + 1], last.top[i]])
+        }
+    }
+
+    /// Punkt na boku obrysu (x > 0 dla `sign` 1, x < 0 dla −1) na głębokości y i normalna na zewnątrz.
+    fileprivate static func qscSideAt(_ rear: [SIMD2<Double>], _ y: Double, _ sign: Double) -> (Double, SIMD2<Double>) {
+        for i in 0..<(rear.count - 1) {
+            let a = rear[i], b = rear[i + 1]
+            if sign * a.x > 0, sign * b.x > 0, (a.y - y) * (b.y - y) <= 0, abs(b.y - a.y) > 1e-9 {
+                return (a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y), qscSegmentFrame(rear, i).1)
+            }
+        }
+        return (sign * (rear.map { abs($0.x) }.max() ?? 0), SIMD2(sign, 0))
+    }
+
+    fileprivate static func qscK2(_ spec: QscK2, _ prefix: String) -> [MeyerMesh] {
+        let parts = Pieces(prefix)
+        let body = parts.of(Qsc.body)
+        let grille = parts.of(Qsc.grille)
+        let d = QscDraw(ox: spec.socket.x, oy: spec.socket.y, oz: spec.height / 2)
+        let b = spec.body
+        qscBody(d, body, grille, b)
+
+        // Odlew uchwytu na wierzchu: końce na wierzchu obok wnęki, środek nad wnęką (węższy).
+        let cast = parts.of(Qsc.cast)
+        let bar = spec.bar
+        d.box(cast, bar[0], bar[4], bar[2], bar[3], bar[8], bar[9])
+        d.box(cast, bar[5], bar[1], bar[2], bar[3], bar[8], bar[9])
+        d.box(cast, bar[4], bar[5], bar[6], bar[7], bar[8], bar[9])
+
+        // Punkty M10 na wierzchu i M8 na bokach.
+        let metal = parts.of(Qsc.metal)
+        let hole = parts.of(Qsc.hole)
+        for m in spec.m10 {
+            let top = qscAlong(b.top, m.y)
+            d.cyl(metal, SIMD3(m.x, m.y, top - 1.5), SIMD3(m.x, m.y, top + 0.8), 13, 20)
+        }
+        for sign in [-1.0, 1.0] {
+            let (x, n) = qscSideAt(b.rear, spec.m8.x, sign)
+            let y = spec.m8.x, z = spec.m8.y
+            d.cyl(metal, SIMD3(x - n.x * 1.5, y - n.y * 1.5, z), SIMD3(x + n.x * 1, y + n.y * 1, z), 15.5, 20)
+            d.cyl(hole, SIMD3(x, y, z), SIMD3(x + n.x * 1.3, y + n.y * 1.3, z), 6, 12)
+        }
+
+        // Nóżki pod frontem; płytka logo z napisem i diodą na maskownicy.
+        let rubber = parts.of(Qsc.rubber)
+        for f in spec.feet {
+            d.cyl(rubber, SIMD3(f.x, f.y, 0), SIMD3(f.x, f.y, qscAlong(b.bottom, f.y) + 0.5), f.z, 16)
+        }
+        let y0 = spec.badgeY.x, y1 = spec.badgeY.y
+        d.box(parts.of(Qsc.badge), spec.badge[0], spec.badge[1], y0, y1, spec.badge[2], spec.badge[3])
+        d.box(parts.of(Qsc.logo), spec.logo[0], spec.logo[1], y0 - 0.3, y0 + 0.5, spec.logo[2], spec.logo[3])
+        d.box(parts.of(Qsc.led), spec.led[0], spec.led[1], y0 - 0.3, y0 + 0.5, spec.led[2], spec.led[3])
+
+        // Tył: moduł wzmacniacza (panel, radiator, wyświetlacz), wnęka i odlew uchwytu na skosie, nóżki monitorowe.
+        d.rearDecal(parts.of(Qsc.module), b.rear, spec.module, 0.6)
+        d.rearDecal(parts.of(Qsc.panel), b.rear, spec.panel, 1)
+        d.rearDecal(parts.of(Qsc.heatsink), b.rear, spec.heatsink, 1)
+        d.rearDecal(parts.of(Qsc.lcd), b.rear, spec.lcd, 1.4)
+        d.rearDecal(hole, b.rear, spec.pocket, 0.6)
+        d.rearBeam(cast, b.rear, spec.handle.x, spec.handle.y, spec.handle.z, 13.75, 8, -6)
+        for f in spec.bevelFeet { d.rearBeam(rubber, b.rear, f.x, f.y, f.z, 15, 3, 2) }
+        return parts.done().map(\.mesh)
+    }
+
+    /// Prostokąt zaokrąglony (x, z) — środek, połowy boków, promień; łuki po 4 odcinki.
+    fileprivate static func qscRounded(_ cx: Double, _ cz: Double, _ hw: Double, _ hh: Double, _ r: Double) -> [SIMD2<Double>] {
+        var out: [SIMD2<Double>] = []
+        let corners: [SIMD3<Double>] = [SIMD3(hw - r, hh - r, 0), SIMD3(-(hw - r), hh - r, 90), SIMD3(-(hw - r), -(hh - r), 180),
+                                        SIMD3(hw - r, -(hh - r), 270)]
+        for c in corners {
+            for k in 0...4 {
+                let a = (c.z + Double(k) * 90 / 4) * .pi / 180
+                out.append(SIMD2(cx + c.x + r * cos(a), cz + c.y + r * sin(a)))
+            }
+        }
+        return out
+    }
+
+    fileprivate static func qscKs(_ prefix: String) -> [MeyerMesh] {
+        let parts = Pieces(prefix)
+        let body = parts.of(Qsc.body)
+        let d = QscDraw(ox: 0, oy: 449.4, oz: 311)
+        qscBody(d, body, nil, qscKsBody)
+        let back = 741.7
+
+        // Front: płyta (owal), kołnierze i otwory, logo pod płytą.
+        let half = qscKsBaffle
+        let outline = Array(half.reversed()) + half.dropFirst().dropLast().map { SIMD2(-$0.x, $0.y) }
+        d.prismY(parts.of(Qsc.baffle), outline, -0.4, 0.5)
+        let flange = parts.of(Qsc.flange)
+        let hole = parts.of(Qsc.hole)
+        for z in [493.7, 170.4] {
+            d.prismY(flange, qscRounded(0, z, 101.5, 55, 40), -1.6, -0.2)
+            d.prismY(hole, qscRounded(0, z, 88, 41.2, 30), -1.9, -1.4)
+        }
+        for z in [518.7, 108.8] {
+            d.prismY(flange, qscRounded(0, z, 105, 66, 45), back - 0.5, back + 1.5)
+            d.prismY(hole, qscRounded(0, z, 88, 50, 35), back + 1.3, back + 1.8)
+        }
+        d.box(parts.of(Qsc.badge), -37.2, 37.2, -0.8, 0.5, 43.8, 74.5)
+        d.box(parts.of(Qsc.logo), -22, 22, -1.1, -0.6, 53, 65)
+
+        // Wierzch: płyta uchwytów z dwoma otworami, płyta gniazda M20 z otworem.
+        let cast = parts.of(Qsc.cast)
+        let top = 621.1
+        d.box(cast, -76.9, 76.9, 169.4, 373.6, 617, top)
+        for g in [SIMD2(191.1, 263.1), SIMD2(279.1, 352.1)] { d.box(hole, -50, 50, g.x, g.y, top - 0.5, top + 0.2) }
+        d.box(cast, -54, 54, 395.4, 503.4, 617, top)
+        d.cyl(hole, SIMD3(0, 449.4, top - 0.5), SIMD3(0, 449.4, top + 0.2), 11.8, 20)
+
+        // Nóżki na spodzie, nóżki na lewym boku, gniazda na nóżki i M20 na prawym boku.
+        let rubber = parts.of(Qsc.rubber)
+        let side = 193.1
+        let footY = [SIMD2(20.1, 62.3), SIMD2(679.1, 721.6)]
+        let sideZ = [SIMD2(35.0, 76.5), SIMD2(558.1, 599.7)]
+        for x in [-152.7, 152.7] {
+            for y in footY { d.box(rubber, x - 20, x + 20, y.x, y.y, 0, 15.7) }
+        }
+        for y in footY {
+            for z in sideZ {
+                d.box(rubber, side - 0.5, side + 8.1, y.x, y.y, z.x, z.y)
+                d.box(hole, -side - 0.4, -side + 0.5, y.x, y.y, z.x, z.y)
+            }
+        }
+        d.box(cast, -side - 1.5, -side + 2, 393.1, 500.6, 264.9, 370.6)
+        d.cyl(hole, SIMD3(-side - 1.8, 446.9, 317.8), SIMD3(-side - 1, 446.9, 317.8), 11.8, 20)
+
+        // Tył: moduł (panel, wyświetlacz), listwy ochronne, kółka.
+        d.box(parts.of(Qsc.module), -139.9, 143.4, back - 0.5, back + 1.5, 196.4, 384.6)
+        d.box(parts.of(Qsc.panel), -122, 124, back + 1.4, back + 2, 205, 376)
+        d.box(parts.of(Qsc.lcd), -29, 7, back + 1.9, back + 2.4, 316, 339)
+        let metal = parts.of(Qsc.metal)
+        for r in [SIMD2(137, 160.6), SIMD2(-156.8, -133.2)] { d.box(metal, r.x, r.y, back - 0.5, back + 11.1, 147.8, 473.4) }
+        let caster = parts.of(Qsc.caster)
+        let wheel = parts.of(Qsc.wheel)
+        let casterZ = [SIMD3(44.3, 34.7, 129.2), SIMD3(505.2, 495.6, 590.1)]
+        for x in [-138.3, 138.3] {
+            for c in casterZ {
+                let z = c.x
+                d.box(caster, x - 33.6, x + 33.6, back - 0.5, back + 4.3, c.y, c.z)
+                d.box(caster, x - 19, x - 16, back + 4.3, 826, z - 12, z + 40)
+                d.box(caster, x + 16, x + 19, back + 4.3, 826, z - 12, z + 40)
+                d.cyl(wheel, SIMD3(x - 16, 814, z), SIMD3(x + 16, 814, z), 37, 24)
+            }
+        }
+        return parts.done().map(\.mesh)
     }
 }

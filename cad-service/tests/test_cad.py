@@ -1591,6 +1591,8 @@ def test_library_speaker_models():
 
     root = Path(__file__).resolve().parents[2] / "public" / "models"
     for model, info in structures.LIBRARY.items():
+        if info.get("built"):
+            continue  # u441: bryły QSC z rysunków (test_qsc_models)
         path = structures.DATA_DIR / info["file"]
         assert path.is_file(), info["file"]
         if root.is_dir():
@@ -1604,7 +1606,7 @@ def test_library_speaker_models():
                        size_m={"w": 0.37, "d": 0.363, "h": 0.642}, mapp={"proxy": "ULTRA-X40 (110 x 50)"})
     qsc = CatalogEntry(key="qsc", name="Kolumna Aktywna QSC K10.2", brand="QSC", model="K10.2", mapp={"proxy": "ULTRA-X40 (110 x 50)"})
     ultra = CatalogEntry(key="ux", name="ULTRA-X40", brand="Meyer Sound", model="ULTRA-X40", mapp={"model": "ULTRA-X40 (110 x 50)"})
-    assert structures.library_model(art) == "ART-932-A" and structures.library_model(qsc) is None
+    assert structures.library_model(art) == "ART-932-A" and structures.library_model(qsc) == "QSC-K10.2"  # u441: bryła z rysunków
     assert structures.library_model(ultra) == "ULTRA-X40"
     assert structures.library_model(CatalogEntry(key="x", name="Top", brand="Meyer Sound", model="ULTRA X40")) == "ULTRA-X40"
     scene = Scene(name="t", catalog={"art": art})
@@ -1618,6 +1620,48 @@ def test_library_speaker_models():
         mesh.apply_transform(part.matrix)
         tops.append(mesh.bounds[:, 2])
     assert tops[0][0] == pytest.approx(0.0, abs=0.002) and tops[1][1] == pytest.approx(2 * 0.642, abs=0.003)
+
+
+def test_qsc_models():
+    """Głośniki QSC (u441, jak `visualizationQsc.ts`): K10.2, K12.2 i KS212C z rysunków producenta — model z marki i modelu karty,
+    wymiary jak w tabelach QSC (KS212C z kółkami), wysokość od środka, oś gniazda sztycy w (0, 0); w scenie K10.2 na statywie
+    spodem na wysokości elementu, KS212C na podłodze ze sztycą od wierzchu (622 mm)."""
+    from mavinci_cad import structures
+
+    k10 = CatalogEntry(key="k10", name="Kolumna Aktywna QSC K10.2", brand="QSC", model="K10.2", size_m={"w": 0.32, "d": 0.3, "h": 0.519},
+                       mapp={"proxy": "ULTRA-X40 (110 x 50)"})
+    k12 = CatalogEntry(key="k12", name="Kolumna Aktywna QSC K12.2", brand="QSC", model="K12.2", size_m={"w": 0.356, "d": 0.35, "h": 0.602},
+                       mapp={"proxy": "ULTRA-X40 (110 x 50)"})
+    ks = CatalogEntry(key="ks", name="Subwoofer Aktywny Kardioidalny QSC KS212C", brand="QSC", model="KS212C",
+                      size_m={"w": 0.394, "d": 0.851, "h": 0.622}, mapp={"proxy": "900-LFC"})
+    assert [structures.library_model(e) for e in (k10, k12, ks)] == ["QSC-K10.2", "QSC-K12.2", "QSC-KS212C"]
+    assert structures.library_model(k10, "prop") is None
+    assert structures.library_model(CatalogEntry(key="x", name="Subwoofer QSC KS112", brand="QSC", model="KS112")) is None
+    assert structures.qsc_model("RCF K10.2") is None and structures.qsc_model("QSC KW122") is None
+    for model in ("QSC-K10.2", "QSC-K12.2", "QSC-KS212C"):
+        mesh = structures.library_mesh(model)
+        size = structures.LIBRARY[model]["size"]
+        assert mesh.visual.kind == "face" and len(mesh.faces) < 5000
+        assert mesh.extents == pytest.approx([size["d"], size["w"], size["h"]], abs=0.003)
+        assert mesh.bounds[:, 2] == pytest.approx([-size["h"] / 2, size["h"] / 2], abs=0.002)
+        for _, _, nrm in structures.qsc_parts(model):
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+    k10_mesh = structures.library_mesh("QSC-K10.2")
+    assert k10_mesh.bounds[:, 0] == pytest.approx([0.174 - 0.3014, 0.1741], abs=0.001)  # gniazdo 174 mm od frontu
+    scene = Scene(name="qsc", catalog={"k10": k10, "ks": ks})
+    scene.add(Item("speaker", "K10", x=1.0, z=1.4, catalog="k10", params={"count": 1, "stack": "stand"}))
+    scene.add(Item("speaker", "KS", x=3.0, catalog="ks", params={"count": 1, "stack": "ground", "pole": 1.1}))
+    parts, geo = expand_scene(scene)
+    bounds = {}
+    for part in parts:
+        if part.name not in ("QSC K10.2", "QSC KS212C"):
+            continue
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        bounds[part.item.name] = mesh.bounds
+    assert bounds["K10"][0][2] == pytest.approx(1.4, abs=1e-6) and bounds["K10"][1][2] == pytest.approx(1.4 + 0.5186, abs=1e-4)
+    assert bounds["KS"][0][2] == pytest.approx(0.0, abs=1e-6) and bounds["KS"][1][2] == pytest.approx(0.6213, abs=1e-4)  # płyty na wierzchu
+    assert structures.LIBRARY["QSC-KS212C"]["size"]["h"] == pytest.approx(0.622)
 
 
 def test_library_sub_and_tv():

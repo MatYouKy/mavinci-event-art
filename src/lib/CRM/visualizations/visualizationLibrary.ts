@@ -8,20 +8,23 @@
  * i w `cad-service/mavinci_cad/data/`). Układ jak modele Meyer Sound: środek prostopadłościanu obejmującego w (0, 0, 0),
  * x — w przód, y — w lewo, z — w górę [m]. Edytor wczytuje model po pierwszym takim elemencie w scenie; do tego czasu —
  * prostopadłościan z karty. Model stoi dołem na spodzie miejsca z karty (podwieszony — wierzchem pod punktem zawieszenia).
+ * Od u441 także głośniki QSC K10.2, K12.2 i KS212C — bez pliku: bryły budowane w kodzie z rysunków producenta
+ * (`visualizationQsc.ts`, `built`), od razu gotowe; w poziomie (0, 0) to oś gniazda sztycy (statyw i sztyca trafiają w gniazdo).
  * Te same reguły dopasowania: Mac `VisualizationStructures.swift` (`SceneLibrary`), wizualizator `mavinci_cad/structures.py`.
  */
 
 import { notifyCadMeshes, type MeyerMesh } from './visualizationMeyer';
 import { parseModelGlb } from './visualizationMeyerCad';
+import { QSC_SIZES, qscMeshes, qscModel, type QscModel } from './visualizationQsc';
 import type { SceneCatalogEntry } from './visualizationScene';
 
-export type LibraryModel = 'ULTRA-X40' | 'ART-932-A' | 'SUB-8004-AS' | 'FW-85BZ40L';
+export type LibraryModel = 'ULTRA-X40' | 'ART-932-A' | 'SUB-8004-AS' | 'FW-85BZ40L' | QscModel;
 
 /** Prostokąt szyby w układzie modelu [m]: płaszczyzna x, od prawej (y0) do lewej (y1) strony modelu, od dołu (z0) do góry (z1). */
 export interface LibraryScreen { x: number; y0: number; y1: number; z0: number; z1: number }
 
 export const LIBRARY_MODELS: Record<LibraryModel, {
-  label: string; file: string; kind: 'speaker' | 'prop'; size: { w: number; d: number; h: number }; screen?: LibraryScreen;
+  label: string; file: string; kind: 'speaker' | 'prop'; size: { w: number; d: number; h: number }; screen?: LibraryScreen; built?: true;
 }> = {
   'ULTRA-X40': { label: 'Meyer Sound ULTRA-X40', file: 'meyer/ULTRA-X40.glb', kind: 'speaker', size: { w: 0.318, d: 0.358, h: 0.567 } },
   'ART-932-A': { label: 'RCF ART 932-A', file: 'rcf/ART-932-A.glb', kind: 'speaker', size: { w: 0.37, d: 0.363, h: 0.642 } },
@@ -31,12 +34,17 @@ export const LIBRARY_MODELS: Record<LibraryModel, {
     label: 'Sony FW-85BZ40L', file: 'sony/FW-85BZ40L.glb', kind: 'prop', size: { w: 1.8986, d: 0.0717, h: 1.0886 },
     screen: { x: 0.03373, y0: -0.9413, y1: 0.94129, z0: -0.52668, z1: 0.53632 },
   },
+  // u441: bryły z rysunków QSC (`visualizationQsc.ts`), bez pliku.
+  'QSC-K10.2': { label: 'QSC K10.2', file: '', kind: 'speaker', size: QSC_SIZES['QSC-K10.2'], built: true },
+  'QSC-K12.2': { label: 'QSC K12.2', file: '', kind: 'speaker', size: QSC_SIZES['QSC-K12.2'], built: true },
+  'QSC-KS212C': { label: 'QSC KS212C', file: '', kind: 'speaker', size: QSC_SIZES['QSC-KS212C'], built: true },
 };
 
 /**
  * Gotowy model dla karty sprzętu: ULTRA-X40 — model Meyer Sound w MAPP 3D „ULTRA-X40…” albo marka Meyer i model ULTRA-X40
  * (nie zastępczy „ULTRA-X40 (110 x 50)” innych głośników — to pole `proxy`); ART 932-A — marka RCF i model ART 932/912;
- * SUB 8004-AS — marka RCF i model SUB 8004; FW-85BZ40L — marka Sony i model 85BZ40L (albo 85BZ30L — ta sama obudowa).
+ * SUB 8004-AS — marka RCF i model SUB 8004; FW-85BZ40L — marka Sony i model 85BZ40L (albo 85BZ30L — ta sama obudowa);
+ * QSC K10.2 / K12.2 / KS212C — marka QSC i model (`qscModel`).
  * `kind` — rodzaj elementu sceny, dla którego model jest (głośnik albo inny sprzęt); dla innego rodzaju — `null`.
  */
 export function libraryModel(
@@ -55,17 +63,19 @@ function matchLibrary(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model' 
   if (/\bRCF\b/.test(text) && /ART[\s-]*9[13]2/.test(text)) return 'ART-932-A';
   if (/\bRCF\b/.test(text) && /SUB[\s-]*8004/.test(text)) return 'SUB-8004-AS';
   if (/\bSONY\b/.test(text) && /85[\s-]*BZ[34]0[\s-]*L/.test(text)) return 'FW-85BZ40L';
-  return null;
+  return qscModel(text);
 }
 
 const meshes = new Map<LibraryModel, MeyerMesh[]>();
 const loading = new Map<LibraryModel, Promise<void>>();
 
-/** Siatki modelu (część pierwsza — korpus); pusta lista, dopóki model się nie wczyta. */
-export const libraryMeshes = (model: LibraryModel): MeyerMesh[] => meshes.get(model) ?? [];
+/** Siatki modelu (część pierwsza — korpus); pusta lista, dopóki model z pliku się nie wczyta (bryły QSC — od razu). */
+export const libraryMeshes = (model: LibraryModel): MeyerMesh[] =>
+  LIBRARY_MODELS[model].built ? qscMeshes(model as QscModel) : meshes.get(model) ?? [];
 
 /** Wczytuje model (raz na stronę); błąd sieci albo pliku zostawia prostopadłościan z karty, bez komunikatu w edytorze. */
 export function loadLibraryModel(model: LibraryModel): Promise<void> {
+  if (LIBRARY_MODELS[model].built) return Promise.resolve();
   const found = loading.get(model);
   if (found) return found;
   const { file } = LIBRARY_MODELS[model];

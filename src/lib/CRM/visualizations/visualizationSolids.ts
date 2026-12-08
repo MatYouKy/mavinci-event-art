@@ -246,8 +246,9 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
         meyerSolids(item, rig, out, cabinets);
         break;
       }
-      // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu każdej skrzyni — po wczytaniu; ramka
-      // z karty. Model stoi dołem na spodzie miejsca skrzyni (nóżki SUB 8004-AS na podłodze), podwieszony — wierzchem pod punktem.
+      // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu każdej skrzyni — po wczytaniu; od u441
+      // QSC K10.2 / K12.2 / KS212C — bryły z rysunków QSC, od razu (oś gniazda sztycy w środku elementu); ramka z karty. Model stoi
+      // dołem na spodzie miejsca skrzyni (nóżki SUB 8004-AS na podłodze), podwieszony — wierzchem pod punktem.
       const model = libraryModel(entry);
       const library = model ? libraryMeshes(model) : [];
       const half = model ? LIBRARY_MODELS[model].size.h / 2 : size.h / 2;

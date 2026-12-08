@@ -16,7 +16,9 @@ Bryły z kart producentów zamiast prostopadłościanów:
 - od u439 lampy Portman P1 EVO i P2 EVO (marka i model z karty) — bryły z rysunków wymiarowych z instrukcji producenta;
 - gotowe modele z plików CAD producentów: głośniki (``data/meyer/ULTRA-X40.glb``, ``data/rcf/ART-932-A.glb``, od u417
   ``data/rcf/SUB-8004-AS.glb``) i telewizor Sony FW-85BZ40L jako inny sprzęt (``data/sony/FW-85BZ40L.glb``) — te same pliki
-  co ``public/models/`` w CRM i zasoby aplikacji na Maca.
+  co ``public/models/`` w CRM i zasoby aplikacji na Maca;
+- od u441 głośniki QSC K10.2, K12.2 i subwoofer KS212C — bryły z rysunków wymiarowych z instrukcji QSC (``qsc_parts``),
+  w tym samym miejscu co gotowe modele (``LIBRARY``, ``built``), bez pliku.
 
 Te same liczby i reguły co edytor w CRM (``src/lib/CRM/visualizations/visualizationStructures.ts``,
 ``visualizationLibrary.ts``) i na Macu (``Visualizations/VisualizationStructures.swift``) — zmieniać we wszystkich trzech
@@ -1154,14 +1156,18 @@ LIBRARY = {
     "FW-85BZ40L": {"label": "Sony FW-85BZ40L", "file": "sony/FW-85BZ40L.glb", "kind": "prop",
                    "size": {"w": 1.8986, "d": 0.0717, "h": 1.0886},
                    "screen": {"x": 0.03373, "y0": -0.9413, "y1": 0.94129, "z0": -0.52668, "z1": 0.53632}},
+    # u441: QSC K10.2, K12.2 i KS212C — bryły zbudowane z rysunków producenta (``qsc_parts``), bez pliku
+    "QSC-K10.2": {"label": "QSC K10.2", "file": None, "built": True, "kind": "speaker", "size": {"w": 0.32, "d": 0.3, "h": 0.519}},
+    "QSC-K12.2": {"label": "QSC K12.2", "file": None, "built": True, "kind": "speaker", "size": {"w": 0.356, "d": 0.35, "h": 0.602}},
+    "QSC-KS212C": {"label": "QSC KS212C", "file": None, "built": True, "kind": "speaker", "size": {"w": 0.394, "d": 0.851, "h": 0.622}},
 }
 
 
 def library_model(entry, kind: str = "speaker") -> str | None:
     """Gotowy model dla karty — jak ``libraryModel`` w CRM: ULTRA-X40 (model Meyer w MAPP 3D albo marka Meyer i model
     ULTRA-X40; nie zastępczy ``proxy``), ART 932-A (marka RCF i model ART 932/912 — ta sama obudowa), SUB 8004-AS (marka RCF
-    i model SUB 8004), FW-85BZ40L (marka Sony i model 85BZ40L albo 85BZ30L — ta sama obudowa); tylko dla elementu rodzaju
-    ``kind`` (``speaker`` albo ``prop``)."""
+    i model SUB 8004), FW-85BZ40L (marka Sony i model 85BZ40L albo 85BZ30L — ta sama obudowa), od u441 QSC K10.2, K12.2
+    i KS212C (marka QSC i model — ``qsc_model``); tylko dla elementu rodzaju ``kind`` (``speaker`` albo ``prop``)."""
     if entry is None:
         return None
     found = _match_library(entry)
@@ -1181,14 +1187,17 @@ def _match_library(entry) -> str | None:
         return "SUB-8004-AS"
     if re.search(r"\bSONY\b", text) and re.search(r"85[\s-]*BZ[34]0[\s-]*L", text):
         return "FW-85BZ40L"
-    return None
+    return qsc_model(text)
 
 
 _LIBRARY_CACHE: dict[str, trimesh.Trimesh | None] = {}
 
 
 def library_mesh(model: str) -> trimesh.Trimesh | None:
-    """Model z pliku GLB w układzie skrzyni (środek w (0, 0, 0)), kolory ścian z materiałów; ``None`` — brak pliku."""
+    """Model z pliku GLB w układzie skrzyni (środek w (0, 0, 0)), kolory ścian z materiałów; ``None`` — brak pliku. Głośniki QSC
+    (u441) — bryła z ``qsc_parts`` (środek wysokości w z = 0, w poziomie oś gniazda sztycy w (0, 0))."""
+    if model not in _LIBRARY_CACHE and LIBRARY[model].get("built"):
+        _LIBRARY_CACHE[model] = to_mesh(qsc_parts(model))
     if model not in _LIBRARY_CACHE:
         path = DATA_DIR / LIBRARY[model]["file"]
         if not path.is_file():
@@ -1207,3 +1216,471 @@ def library_mesh(model: str) -> trimesh.Trimesh | None:
             _LIBRARY_CACHE[model] = out
     found = _LIBRARY_CACHE[model]
     return found.copy() if found is not None else None
+
+
+# --- głośniki QSC (u441) -------------------------------------------------------------------------------------------------------
+# K10.2, K12.2 i KS212C z rysunków producenta (jak ``visualizationQsc.ts`` w CRM i ``SceneStructures.qscMeshes`` na Macu — te same
+# dane i kolejność części). Rysunek [mm]: x — w lewo od środka obrysu, y — od frontu do tyłu, z — od podłogi; siatka: X — w przód,
+# Y — w lewo, Z — w górę [m], wysokość od środka, w poziomie (0, 0) — oś gniazda sztycy.
+
+QSC = {
+    "body": "#1c1c1c", "grille": "#303235", "cast": "#26272a", "metal": "#2e3033", "rubber": "#111112", "hole": "#070707",
+    "badge": "#0d0d0e", "logo": "#7a7e83", "led": "#4cc3ea", "module": "#141516", "panel": "#202226", "heatsink": "#18191b",
+    "lcd": "#2f4c7a", "baffle": "#232426", "flange": "#151617", "caster": "#3b3d41", "wheel": "#121213",
+}
+
+
+def qsc_model(text: str) -> str | None:
+    """Model QSC z tekstu karty: marka QSC i model K10.2, K12.2 albo KS212C."""
+    t = text.upper()
+    if not re.search(r"\bQSC\b", t):
+        return None
+    if re.search(r"\bKS[\s-]*212[\s-]*C\b", t):
+        return "QSC-KS212C"
+    if re.search(r"\bK[\s-]*12\.2\b", t):
+        return "QSC-K12.2"
+    if re.search(r"\bK[\s-]*10\.2\b", t):
+        return "QSC-K10.2"
+    return None
+
+
+_QSC_K10 = {
+    "body": {
+        "front": [(-160, 40.8), (-158, 32.1), (-154.2, 23.2), (-147.6, 13.9), (-138.6, 6.2), (-126, 0), (-106.2, 2.1), (-85.4, 3.9),
+                  (-63.6, 5.2), (-41.4, 6.2), (-19, 6.8), (3.8, 6.9), (22.6, 6.8), (62.4, 5.2), (83.2, 3.9), (125.2, 0), (133.8, 4.2),
+                  (139, 7.5), (146.4, 13.6), (150, 17.7), (153.4, 23), (156, 28.6), (158, 35), (159, 40.3)],
+        "rear": [(-160, 41.2), (-149, 171.2), (-145.4, 200.3), (-143.4, 206.6), (-141.8, 208.7), (-139, 211.1), (-16.6, 297), (-12.2, 299.2),
+                 (-7.2, 300), (109.6, 300), (112.6, 299.7), (115, 299), (117.4, 297.7), (119.6, 295.9), (121.4, 293.7), (122.6, 291.5),
+                 (126.2, 275.5), (131, 267.1), (133, 262.3), (134.6, 256.7), (143, 206.4), (147.4, 171.2), (151.2, 136), (159, 43.3)],
+        "top": [(0, 512.8), (1.8, 516.9), (6.2, 518.6), (43, 518), (263.2, 511.4), (271.6, 510.8), (277.5, 509.5), (282.8, 507.5),
+                (287.4, 504.9), (291.2, 501.7), (294, 497.9), (296, 494.7), (297.8, 489.7), (298.8, 485.9), (299.4, 482.5), (300, 474.7)],
+        "bottom": [(0, 8.8), (1.8, 4.6), (149.6, 6.2), (205, 7.6), (252.1, 9.2), (253.5, 4), (255, 1.3), (291.6, 1.3), (293, 2.8),
+                   (298.2, 12.8), (299.4, 15.9), (300, 17.3)],
+        "cuts": [-154.65, 153.35, -49.5, -49.49, 60.49, 60.5],
+        "depths": [76.99, 77],
+        "recess": (-49.5, 60.5, 77, 455),
+        "chamfer": 0,
+        "grille": (-154.65, 153.35, 9.7, 511.6),
+    },
+    "height": 519,
+    "socket": (4, 174.1),
+    "bar": (-78.5, 87.6, 130, 166, -47.3, 56.7, 137.5, 158.7, 499, 517.2),
+    "m10": [(-127.6, 64.1), (126.5, 64.5)],
+    "m8": (143.9, 268.5),
+    "feet": [(-120, 51.5, 12.5), (120, 51.5, 12.5)],
+    "badge": (-39.45, 39.25, 10, 45),
+    "logo": (-27.65, 27.65, 26.3, 36.8),
+    "led": (-3.55, 3.65, 22.2, 25.2),
+    "badge_y": (3.5, 8.5),
+    "module": (-36, 105, 25, 379),
+    "panel": (-33, 99, 31, 228),
+    "heatsink": (-6, 85, 236, 365),
+    "lcd": (31, 79, 185, 211),
+    "pocket": (-143, -45, 199.5, 314.6),
+    "handle": (-111.2, 177, 337),
+    "bevel_feet": [(-122.9, 454.5, 478.4), (-122.9, 14, 37.9), (-34, 358.4, 378.7), (-32.9, 28, 52)],
+}
+
+_QSC_K12 = {
+    "body": {
+        "front": [(-178.1, 47.8), (-175.9, 37.6), (-171.7, 27.3), (-164.3, 16.2), (-154.3, 7.3), (-140.3, 0), (-96.7, 4.5), (-51.5, 7.3),
+                  (-4.7, 8.3), (42.9, 7.4), (91.3, 4.7), (140.3, 0), (149.7, 4.9), (154.9, 8.3), (163.9, 15.9), (167.9, 20.7), (171.5, 26.6),
+                  (174.5, 33.3), (176.7, 40.4), (177.9, 47.2)],
+        "rear": [(-178.1, 48.1), (-165.9, 199.1), (-161.7, 234.6), (-159.5, 241.1), (-157.7, 243.6), (-154.7, 246.3), (-18.1, 346.6),
+                 (-13.1, 349.1), (-7.7, 350), (122.9, 350), (125.9, 349.7), (128.9, 348.7), (131.5, 347.3), (133.7, 345.5), (135.7, 343),
+                 (137.3, 339.9), (141.7, 320.2), (146.7, 311.4), (148.7, 306.5), (150.7, 299.2), (159.9, 241.6), (165.1, 198.2), (169.3, 157.4),
+                 (177.9, 50.1)],
+        "top": [(0, 596.5), (0.7, 598.1), (1.3, 599.5), (2.3, 600.6), (3.5, 601.6), (5, 602.1), (6.6, 602.3), (42.5, 601.7), (51.2, 601.5),
+                (305.9, 593.3), (310.5, 593), (317, 592.3), (322.4, 591), (330.3, 588.1), (336.7, 583.8), (341.3, 579.2), (345.4, 573),
+                (347.5, 567.5), (348.9, 557.9), (350, 548.7)],
+        "bottom": [(0, 10.7), (0.9, 8.4), (2.3, 6.5), (4.3, 5.2), (38.3, 5.4), (301.4, 13.2), (303.7, 5.5), (304.6, 3.2), (306.1, 2.8),
+                   (341.1, 2.9), (342.2, 3.9), (342.8, 5.3), (348.4, 16.9), (349.3, 18.9), (350, 21.4)],
+        "cuts": [-172.9, 172.7, -53.5, -53.49, 67.99, 68],
+        "depths": [88.99, 89],
+        "recess": (-53.5, 68, 89, 538.7),
+        "chamfer": 0,
+        "grille": (-172.9, 172.7, 11.2, 594.5),
+    },
+    "height": 602,
+    "socket": (4.9, 203.1),
+    "bar": (-77.3, 89.1, 153.2, 189.3, -46.6, 56, 160.3, 182, 581, 599.8),
+    "m10": [(-130.7, 66.3), (129.9, 64.8)],
+    "m8": (172.8, 287.5),
+    "feet": [(-130.2, 53, 11.5), (130.2, 53, 11.5)],
+    "badge": (-39.4, 39.4, 11.2, 47.1),
+    "logo": (-27.7, 27.7, 27.6, 39.1),
+    "led": (-3.6, 3.6, 24.5, 27.5),
+    "badge_y": (4.5, 9.5),
+    "module": (-17.1, 123.9, 25, 379),
+    "panel": (-14.1, 117.9, 31, 228),
+    "heatsink": (12.9, 103.9, 236, 365),
+    "lcd": (49.9, 97.9, 185, 211),
+    "pocket": (-154, -60.5, 215.5, 330.6),
+    "handle": (-126.5, 193, 353),
+    "bevel_feet": [(-138.6, 534, 558), (-138.6, 14, 38), (-35.5, 533, 557), (-35.5, 358.4, 378.7), (-35.5, 28, 52)],
+}
+
+_QSC_KS = {
+    "body": {
+        "front": [(-193.1, 15), (-178.1, 0), (178.1, 0), (193.1, 15)],
+        "rear": [(-193.1, 726.7), (-178.1, 741.7), (178.1, 741.7), (193.1, 726.7)],
+        "top": [(0, 604.4), (15, 619.4), (726.7, 619.4), (741.7, 604.4)],
+        "bottom": [(0, 30.2), (15, 15.2), (726.7, 15.2), (741.7, 30.2)],
+        "cuts": [0],
+        "depths": [],
+        "recess": None,
+        "chamfer": 15,
+        "grille": None,
+    },
+    "height": 622,
+    "socket": (0, 449.4),
+    "baffle": [(0, 578.8), (33, 578.2), (57.5, 576), (79, 572.5), (93, 567), (104, 560.5), (113, 552.5), (121.5, 542), (126, 532),
+               (129, 526), (131, 514), (133.5, 484), (137, 445), (140, 380), (140.5, 331), (140.5, 300), (138.5, 259), (136.7, 219),
+               (134, 177), (131, 148), (128.7, 136), (123.7, 124), (116.5, 113.3), (110.5, 108), (101, 100.5), (91.5, 95), (78.7, 90.5),
+               (58, 86.2), (33, 84.2), (0, 83.6)],
+    "ports": [493.7, 170.4],
+    "flange": (101.5, 55, 40),
+    "opening": (88, 41.2, 30),
+    "rear_ports": [518.7, 108.8],
+    "rear_flange": (105, 66, 45),
+    "rear_opening": (88, 50, 35),
+    "badge": (-37.2, 37.2, 43.8, 74.5),
+    "logo": (-22, 22, 53, 65),
+    "handles": (-76.9, 76.9, 169.4, 373.6),
+    "grips": [(191.1, 263.1), (279.1, 352.1)],
+    "grip_x": 50,
+    "socket_plate": (-54, 54, 395.4, 503.4),
+    "plate_top": 621.1,
+    "foot_x": [-152.7, 152.7],
+    "foot_y": [(20.1, 62.3), (679.1, 721.6)],
+    "side_z": [(35, 76.5), (558.1, 599.7)],
+    "side_foot": 8.1,
+    "side_plate": (393.1, 500.6, 264.9, 370.6),
+    "side_hole": (446.9, 317.8),
+    "module": (-139.9, 143.4, 196.4, 384.6),
+    "panel": (-122, 124, 205, 376),
+    "lcd": (-29, 7, 316, 339),
+    "rails": [(137, 160.6), (-156.8, -133.2)],
+    "rail_z": (147.8, 473.4),
+    "caster_x": [-138.3, 138.3],
+    "caster_z": [(44.3, 34.7, 129.2), (505.2, 495.6, 590.1)],
+}
+
+
+def _along(line, a: float) -> float:
+    """Wartość łamanej (pary rosnąco po pierwszej współrzędnej) w punkcie ``a``; poza zakresem — wartość skrajna."""
+    if a <= line[0][0]:
+        return line[0][1]
+    for i in range(1, len(line)):
+        a1, b1 = line[i]
+        if a <= a1:
+            a0, b0 = line[i - 1]
+            return b1 if a1 - a0 < 1e-9 else b0 + ((b1 - b0) * (a - a0)) / (a1 - a0)
+    return line[-1][1]
+
+
+def _uniq(values) -> list[float]:
+    out: list[float] = []
+    for v in sorted(values):
+        if not out or v - out[-1] > 1e-9:
+            out.append(v)
+    return out
+
+
+def _segment_at(line, x: float) -> int:
+    for i in range(len(line) - 1):
+        if line[i][0] <= x <= line[i + 1][0]:
+            return i
+    return 0 if x < line[0][0] else len(line) - 2
+
+
+def _segment_frame(line, i: int):
+    dx = line[i + 1][0] - line[i][0]
+    dy = line[i + 1][1] - line[i][1]
+    length = math.hypot(dx, dy) or 1
+    return (dx / length, dy / length), (-dy / length, dx / length)
+
+
+class _QscDraw:
+    """Rysunek [mm] → układ modelu [m] (oś gniazda w (0, 0), wysokość od środka)."""
+
+    def __init__(self, ox: float, oy: float, oz: float) -> None:
+        self.ox, self.oy, self.oz = ox, oy, oz
+
+    def p(self, x, y, z):
+        return ((self.oy - y) / 1000, (x - self.ox) / 1000, (z - self.oz) / 1000)
+
+    @staticmethod
+    def d(x, y, z):
+        return (-y, x, z)
+
+    def quad(self, piece: _Piece, pts) -> None:
+        def same(a, b):
+            return abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]) < 1e-9
+
+        q = []
+        for p in pts:
+            if not q or not same(p, q[-1]):
+                q.append(p)
+        while len(q) > 1 and same(q[0], q[-1]):
+            q.pop()
+        if len(q) < 3:
+            return
+        nx = ny = nz = 0.0
+        for i in range(len(q)):
+            a, b = q[i], q[(i + 1) % len(q)]
+            nx += (a[1] - b[1]) * (a[2] + b[2])
+            ny += (a[2] - b[2]) * (a[0] + b[0])
+            nz += (a[0] - b[0]) * (a[1] + b[1])
+        length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if length < 1e-6:
+            return
+        piece.flat([self.p(*p) for p in q], (-ny / length, nx / length, nz / length))
+
+    def box(self, piece: _Piece, x0, x1, y0, y1, z0, z1) -> None:
+        a = self.p(x0, y1, z0)
+        b = self.p(x1, y0, z1)
+        piece.box(a[0], b[0], a[1], b[1], a[2], b[2])
+
+    def cyl(self, piece: _Piece, a, b, r: float, sides: int) -> None:
+        piece.frustum(self.p(*a), self.p(*b), r / 1000, r / 1000, sides)
+
+    def prism_y(self, piece: _Piece, poly, y0: float, y1: float) -> None:
+        """Graniastosłup z wielokąta wypukłego (x, z) od głębokości y0 do y1 (y0 < y1)."""
+        n = len(poly)
+        cx = sum(p[0] for p in poly) / n
+        cz = sum(p[1] for p in poly) / n
+        for i in range(n):
+            ax, az = poly[i]
+            bx, bz = poly[(i + 1) % n]
+            mx = (ax + bx) / 2 - cx
+            mz = (az + bz) / 2 - cz
+            length = math.hypot(mx, mz) or 1
+            piece.flat([self.p(ax, y0, az), self.p(bx, y0, bz), self.p(bx, y1, bz), self.p(ax, y1, az)],
+                       self.d(mx / length, 0, mz / length))
+        piece.flat([self.p(x, y0, z) for x, z in poly], self.d(0, -1, 0))
+        piece.flat([self.p(x, y1, z) for x, z in poly], self.d(0, 1, 0))
+
+    def rear_decal(self, piece: _Piece, rear, r, off: float) -> None:
+        x0, x1, z0, z1 = r
+        xs = _uniq([x0, x1] + [p[0] for p in rear if x0 < p[0] < x1])
+        for i in range(len(xs) - 1):
+            xa, xb = xs[i], xs[i + 1]
+            ya, yb = _along(rear, xa), _along(rear, xb)
+            length = math.hypot(xb - xa, yb - ya)
+            if length < 1e-9:
+                continue
+            nx, ny = -(yb - ya) / length, (xb - xa) / length
+            ax, ay, bx, by = xa + nx * off, ya + ny * off, xb + nx * off, yb + ny * off
+            self.quad(piece, [(ax, ay, z0), (ax, ay, z1), (bx, by, z1), (bx, by, z0)])
+
+    def rear_beam(self, piece: _Piece, rear, x: float, z0: float, z1: float, hw: float, hh: float, off: float) -> None:
+        t, n = _segment_frame(rear, _segment_at(rear, x))
+        y = _along(rear, x)
+        cx, cy = x + n[0] * off, y + n[1] * off
+        piece.beam(self.p(cx, cy, z0), self.p(cx, cy, z1), hw / 1000, hh / 1000, self.d(t[0], t[1], 0))
+
+
+def _qsc_body(d: _QscDraw, body: _Piece, grille: _Piece | None, b) -> None:
+    """Korpus: przekroje x z obrysu z góry, w każdym profil z boku (wierzch, spód) między przodem a tyłem obrysu."""
+    xs = _uniq([p[0] for p in b["front"]] + [p[0] for p in b["rear"]] + list(b["cuts"]))
+    x0, x1 = xs[0], xs[-1]
+    ds = _uniq([p[0] for p in b["top"]] + [p[0] for p in b["bottom"]] + list(b["depths"]))
+    chamfer, recess = b["chamfer"], b["recess"]
+
+    def edge(x):
+        return max(0, chamfer - min(x - x0, x1 - x)) if chamfer > 0 else 0
+
+    def zt(x, y):
+        z = _along(b["top"], y)
+        if recess and recess[0] < x < recess[1] and y >= recess[2]:
+            z = min(z, recess[3])
+        return z - edge(x)
+
+    def zb(x, y):
+        return _along(b["bottom"], y) + edge(x)
+
+    slices = []
+    for x in xs:
+        yf = _along(b["front"], x)
+        yr = max(yf, _along(b["rear"], x))
+        ys = [yf] + [min(yr, max(yf, y)) for y in ds] + [yr]
+        slices.append((x, [(x, y, zt(x, y)) for y in ys], [(x, y, zb(x, y)) for y in ys]))
+    K = len(slices[0][1])
+    g = b["grille"]
+    for j in range(len(slices) - 1):
+        ax_, at, ab = slices[j]
+        cx_, ct, cb = slices[j + 1]
+        for k in range(K - 1):
+            d.quad(body, [at[k], ct[k], ct[k + 1], at[k + 1]])
+            d.quad(body, [ab[k], ab[k + 1], cb[k + 1], cb[k]])
+        if g and grille is not None and ax_ >= g[0] - 1e-9 and cx_ <= g[1] + 1e-9:
+            def level(top, bot, z):
+                return (bot[0][0], bot[0][1], min(top[0][2], max(bot[0][2], z)))
+
+            a0, a1 = level(at, ab, g[2]), level(at, ab, g[3])
+            c0, c1 = level(ct, cb, g[2]), level(ct, cb, g[3])
+            d.quad(body, [ab[0], cb[0], c0, a0])
+            d.quad(grille, [a0, c0, c1, a1])
+            d.quad(body, [a1, c1, ct[0], at[0]])
+        else:
+            d.quad(body, [ab[0], cb[0], ct[0], at[0]])
+        d.quad(body, [ab[K - 1], at[K - 1], ct[K - 1], cb[K - 1]])
+    _, ft, fb = slices[0]
+    _, lt, lb = slices[-1]
+    for k in range(K - 1):
+        d.quad(body, [fb[k], ft[k], ft[k + 1], fb[k + 1]])
+        d.quad(body, [lb[k], lb[k + 1], lt[k + 1], lt[k]])
+
+
+def _qsc_side_at(rear, y: float, sign: int):
+    """Punkt na boku obrysu (x > 0 dla ``sign`` 1, x < 0 dla −1) na głębokości y i normalna na zewnątrz."""
+    for i in range(len(rear) - 1):
+        xa, ya = rear[i]
+        xb, yb = rear[i + 1]
+        if sign * xa > 0 and sign * xb > 0 and (ya - y) * (yb - y) <= 0 and abs(yb - ya) > 1e-9:
+            return xa + ((xb - xa) * (y - ya)) / (yb - ya), _segment_frame(rear, i)[1]
+    return sign * max(abs(p[0]) for p in rear), (sign, 0)
+
+
+def _qsc_k2(spec):
+    parts = _Pieces()
+    body = parts.of(QSC["body"])
+    grille = parts.of(QSC["grille"])
+    d = _QscDraw(spec["socket"][0], spec["socket"][1], spec["height"] / 2)
+    b = spec["body"]
+    _qsc_body(d, body, grille, b)
+
+    def top_at(y):
+        return _along(b["top"], y)
+
+    # Odlew uchwytu na wierzchu: końce na wierzchu obok wnęki, środek nad wnęką (węższy).
+    cast = parts.of(QSC["cast"])
+    x0, x1, y0, y1, wx0, wx1, wy0, wy1, z0, z1 = spec["bar"]
+    d.box(cast, x0, wx0, y0, y1, z0, z1)
+    d.box(cast, wx1, x1, y0, y1, z0, z1)
+    d.box(cast, wx0, wx1, wy0, wy1, z0, z1)
+
+    # Punkty M10 na wierzchu i M8 na bokach.
+    metal = parts.of(QSC["metal"])
+    hole = parts.of(QSC["hole"])
+    for x, y in spec["m10"]:
+        d.cyl(metal, (x, y, top_at(y) - 1.5), (x, y, top_at(y) + 0.8), 13, 20)
+    for sign in (-1, 1):
+        x, n = _qsc_side_at(b["rear"], spec["m8"][0], sign)
+        y, z = spec["m8"]
+        d.cyl(metal, (x - n[0] * 1.5, y - n[1] * 1.5, z), (x + n[0] * 1, y + n[1] * 1, z), 15.5, 20)
+        d.cyl(hole, (x, y, z), (x + n[0] * 1.3, y + n[1] * 1.3, z), 6, 12)
+
+    # Nóżki pod frontem; płytka logo z napisem i diodą na maskownicy.
+    rubber = parts.of(QSC["rubber"])
+    for x, y, r in spec["feet"]:
+        d.cyl(rubber, (x, y, 0), (x, y, _along(b["bottom"], y) + 0.5), r, 16)
+    by0, by1 = spec["badge_y"]
+    bx0, bx1, bz0, bz1 = spec["badge"]
+    d.box(parts.of(QSC["badge"]), bx0, bx1, by0, by1, bz0, bz1)
+    lx0, lx1, lz0, lz1 = spec["logo"]
+    d.box(parts.of(QSC["logo"]), lx0, lx1, by0 - 0.3, by0 + 0.5, lz0, lz1)
+    ex0, ex1, ez0, ez1 = spec["led"]
+    d.box(parts.of(QSC["led"]), ex0, ex1, by0 - 0.3, by0 + 0.5, ez0, ez1)
+
+    # Tył: moduł wzmacniacza (panel, radiator, wyświetlacz), wnęka i odlew uchwytu na skosie, nóżki monitorowe.
+    d.rear_decal(parts.of(QSC["module"]), b["rear"], spec["module"], 0.6)
+    d.rear_decal(parts.of(QSC["panel"]), b["rear"], spec["panel"], 1)
+    d.rear_decal(parts.of(QSC["heatsink"]), b["rear"], spec["heatsink"], 1)
+    d.rear_decal(parts.of(QSC["lcd"]), b["rear"], spec["lcd"], 1.4)
+    d.rear_decal(hole, b["rear"], spec["pocket"], 0.6)
+    hx, hz0, hz1 = spec["handle"]
+    d.rear_beam(cast, b["rear"], hx, hz0, hz1, 13.75, 8, -6)
+    for x, fz0, fz1 in spec["bevel_feet"]:
+        d.rear_beam(rubber, b["rear"], x, fz0, fz1, 15, 3, 2)
+    return parts.done()
+
+
+def _qsc_rounded(cx: float, cz: float, hw: float, hh: float, r: float):
+    """Prostokąt zaokrąglony (x, z) — środek, połowy boków, promień; łuki po 4 odcinki."""
+    out = []
+    corners = [(hw - r, hh - r, 0), (-(hw - r), hh - r, 90), (-(hw - r), -(hh - r), 180), (hw - r, -(hh - r), 270)]
+    for x, z, a0 in corners:
+        for k in range(5):
+            a = ((a0 + (k * 90) / 4) * math.pi) / 180
+            out.append((cx + x + r * math.cos(a), cz + z + r * math.sin(a)))
+    return out
+
+
+def _qsc_ks():
+    ks = _QSC_KS
+    parts = _Pieces()
+    body = parts.of(QSC["body"])
+    d = _QscDraw(ks["socket"][0], ks["socket"][1], ks["height"] / 2)
+    _qsc_body(d, body, None, ks["body"])
+    back = 741.7
+
+    # Front: płyta (owal), kołnierze i otwory, logo pod płytą.
+    half = ks["baffle"]
+    outline = list(reversed(half)) + [(-x, z) for x, z in half[1:-1]]
+    d.prism_y(parts.of(QSC["baffle"]), outline, -0.4, 0.5)
+    flange = parts.of(QSC["flange"])
+    hole = parts.of(QSC["hole"])
+    for z in ks["ports"]:
+        d.prism_y(flange, _qsc_rounded(0, z, *ks["flange"]), -1.6, -0.2)
+        d.prism_y(hole, _qsc_rounded(0, z, *ks["opening"]), -1.9, -1.4)
+    for z in ks["rear_ports"]:
+        d.prism_y(flange, _qsc_rounded(0, z, *ks["rear_flange"]), back - 0.5, back + 1.5)
+        d.prism_y(hole, _qsc_rounded(0, z, *ks["rear_opening"]), back + 1.3, back + 1.8)
+    bx0, bx1, bz0, bz1 = ks["badge"]
+    d.box(parts.of(QSC["badge"]), bx0, bx1, -0.8, 0.5, bz0, bz1)
+    lx0, lx1, lz0, lz1 = ks["logo"]
+    d.box(parts.of(QSC["logo"]), lx0, lx1, -1.1, -0.6, lz0, lz1)
+
+    # Wierzch: płyta uchwytów z dwoma otworami, płyta gniazda M20 z otworem.
+    cast = parts.of(QSC["cast"])
+    top = ks["plate_top"]
+    hx0, hx1, hy0, hy1 = ks["handles"]
+    d.box(cast, hx0, hx1, hy0, hy1, 617, top)
+    for g0, g1 in ks["grips"]:
+        d.box(hole, -ks["grip_x"], ks["grip_x"], g0, g1, top - 0.5, top + 0.2)
+    sx0, sx1, sy0, sy1 = ks["socket_plate"]
+    d.box(cast, sx0, sx1, sy0, sy1, 617, top)
+    d.cyl(hole, (0, ks["socket"][1], top - 0.5), (0, ks["socket"][1], top + 0.2), 11.8, 20)
+
+    # Nóżki na spodzie, nóżki na lewym boku, gniazda na nóżki i M20 na prawym boku.
+    rubber = parts.of(QSC["rubber"])
+    side = 193.1
+    for x in ks["foot_x"]:
+        for y0, y1 in ks["foot_y"]:
+            d.box(rubber, x - 20, x + 20, y0, y1, 0, 15.7)
+    for y0, y1 in ks["foot_y"]:
+        for z0, z1 in ks["side_z"]:
+            d.box(rubber, side - 0.5, side + ks["side_foot"], y0, y1, z0, z1)
+            d.box(hole, -side - 0.4, -side + 0.5, y0, y1, z0, z1)
+    py0, py1, pz0, pz1 = ks["side_plate"]
+    d.box(cast, -side - 1.5, -side + 2, py0, py1, pz0, pz1)
+    d.cyl(hole, (-side - 1.8, ks["side_hole"][0], ks["side_hole"][1]), (-side - 1, ks["side_hole"][0], ks["side_hole"][1]), 11.8, 20)
+
+    # Tył: moduł (panel, wyświetlacz), listwy ochronne, kółka.
+    mx0, mx1, mz0, mz1 = ks["module"]
+    d.box(parts.of(QSC["module"]), mx0, mx1, back - 0.5, back + 1.5, mz0, mz1)
+    px0, px1, pz0, pz1 = ks["panel"]
+    d.box(parts.of(QSC["panel"]), px0, px1, back + 1.4, back + 2, pz0, pz1)
+    cx0, cx1, cz0, cz1 = ks["lcd"]
+    d.box(parts.of(QSC["lcd"]), cx0, cx1, back + 1.9, back + 2.4, cz0, cz1)
+    metal = parts.of(QSC["metal"])
+    for x0, x1 in ks["rails"]:
+        d.box(metal, x0, x1, back - 0.5, back + 11.1, ks["rail_z"][0], ks["rail_z"][1])
+    caster = parts.of(QSC["caster"])
+    wheel = parts.of(QSC["wheel"])
+    for x in ks["caster_x"]:
+        for z, z0, z1 in ks["caster_z"]:
+            d.box(caster, x - 33.6, x + 33.6, back - 0.5, back + 4.3, z0, z1)
+            d.box(caster, x - 19, x - 16, back + 4.3, 826, z - 12, z + 40)
+            d.box(caster, x + 16, x + 19, back + 4.3, 826, z - 12, z + 40)
+            d.cyl(wheel, (x - 16, 814, z), (x + 16, 814, z), 37, 24)
+    return parts.done()
+
+
+def qsc_parts(model: str):
+    """Części modelu QSC (kolor, wierzchołki, normalne) w układzie gotowych modeli głośników."""
+    if model == "QSC-KS212C":
+        return _qsc_ks()
+    return _qsc_k2(_QSC_K10 if model == "QSC-K10.2" else _QSC_K12)

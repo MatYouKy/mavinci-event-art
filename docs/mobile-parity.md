@@ -3408,3 +3408,11 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationSpeakerStack.swift` (`SceneSubwoofer`), `VisualizationModels.swift`, `VisualizationEditorView.swift`, `VisualizationsStore.swift`, `VisualizationCanvasView.swift` (`SceneShortcuts`).
 - **Wizualizator** — bez zmian (ustawienie subwoofera poprawia `cadScene`).
 - **Telefon, serwer, migracja** — bez zmian.
+
+## Głośniki QSC K10.2, K12.2 i KS212C z rysunków producenta (u441)
+
+- **CRM i link dla klienta** — nowe `visualizationQsc.ts` (bryły z rysunków QSC), `visualizationLibrary.ts` (modele QSC jako gotowe modele bez pliku), `visualizationStructures.ts` (`Pieces`), `visualizationSolids.ts`.
+- **Mac** — `VisualizationStructures.swift` (`SceneStructures.qscMeshes`, `SceneLibrary`) — te same dane i kolejność części.
+- **Wizualizator** — `structures.py` (`qsc_parts`, `LIBRARY`), test `test_qsc_models`, README.
+- **Migracja** — `20261212290000_equipment_visual_qsc.sql` (wpisy „Wizualizacja” K12.2 i KS212C).
+- **Telefon, serwer** — bez zmian (wygląd z marki i modelu karty).

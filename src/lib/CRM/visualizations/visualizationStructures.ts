@@ -314,8 +314,8 @@ export class Piece {
   }
 }
 
-/** Części jednej bryły według koloru (i grupy — osobne ramki zaznaczania, np. podpory i maszt windy). */
-class Pieces {
+/** Części jednej bryły według koloru (i grupy — osobne ramki zaznaczania, np. podpory i maszt windy); też głośniki QSC (u441). */
+export class Pieces {
   private map = new Map<string, { color: string; piece: Piece }>();
   constructor(private prefix: string) {}
   of(color: string, group = ''): Piece {
