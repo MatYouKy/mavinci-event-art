@@ -511,6 +511,12 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Obracanie widoku nad elementami** (CRM, Mac) — przeciągnięcie zaczęte na niezaznaczonym elemencie (parkiet, scena, stół, lampa) obraca widok jak tło (w rzutach — przesuwa), a samo kliknięcie go zaznacza; przesuwa się tylko zaznaczony element. Kliknięcie z drżeniem ręki do 3 px to nadal kliknięcie (zaznacza albo odznacza).
 - **Poprawka trafień** (CRM) — płaskie części brył (przód lampy retro z diodami, u414) miały grubość 0 i każdy promień „trafiał” je jako NaN: kliknięcie gdziekolwiek (np. w parkiet) zaznaczało lampę, a przeciągnięcie przesuwało ją zamiast obracać widok. `raySolid` liczy takie części jako 2 mm i odrzuca trafienia, które nie są liczbą. Mac korzysta z trafień SceneKit — tego błędu nie miał.
 
+## Znak wodny czcionką marki, dymki z opóźnieniem (u432)
+
+- **Znak wodny w linku dla klienta** (`/wizualizacja/<token>` — scena 3D na żywo i obrazy z wizualizatora) — gęstszy i delikatniejszy: siatka 280 × 160 px, adres strony w każdym rombie (ok. 3 razy więcej napisów niż w u427), napis 36% krycia, linie 24%, logo na środku 12% krycia. Napis czcionką nagłówków z księgi znaku (MBF Atom): nad sceną na żywo — tekstem strony z czcionką marki wczytaną przez link (`--heading`; linie dalej obrazem SVG), na obrazach — plik czcionki dołączany do paczki wizualizatora (`znak/font.ttf|otf`, tylko TTF / OTF z magazynu Supabase projektu; bez niej — DejaVu Sans). Obrazy dla klienta zmienią się po najbliższym „Przelicz”.
+- **Dymki przycisków w edytorze** (CRM) — pokazują się po sekundzie od najechania, kliknięcie przycisku zamyka dymek (i fokus po kliknięciu go nie otwiera — z klawiatury tak), a przyciski nad sceną mają dymki nad sobą: dymek „Światła” nie zasłania już suwaków „Sala” i „Dym”. Wspólny dymek CRM (`components/UI/Tooltip`) dostał opcje `openDelayMs` i `quietOnClick`, domyślnie bez zmian w innych miejscach.
+- **Mac** — przywrócone „Statyw Gravity” w palecie (`standSelected` zniknęło przy u428 — błąd budowania aplikacji).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

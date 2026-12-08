@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback, ReactNode, useMemo } from 'react';
+import { useEffect, useRef, useState, useCallback, ReactNode, useMemo, type FocusEvent as ReactFocusEvent } from 'react';
 import { createPortal } from 'react-dom';
 
 type Placement = 'top' | 'bottom';
@@ -31,6 +31,15 @@ interface PopoverProps {
 
   /** touch/mobile: automatyczne zamknięcie po czasie (0 = nie zamykaj automatycznie) */
   autoCloseMs?: number;
+
+  /** hover: opóźnienie otwarcia po najechaniu [ms] (domyślnie 40). */
+  openDelayMs?: number;
+
+  /**
+   * hover: kliknięcie w wyzwalacz zamyka dymek i nie otwiera go ponownie, dopóki kursor nie zejdzie z wyzwalacza; fokus otwiera
+   * dymek tylko z klawiatury — np. przycisk otwierający panel, którego dymek nie może zasłaniać.
+   */
+  quietOnClick?: boolean;
 }
 
 function ensureRoot(): HTMLElement {
@@ -66,6 +75,8 @@ export default function Popover({
   portalWithinDialog = false,
   holdToOpenMs = 320,
   autoCloseMs = 0,
+  openDelayMs = 40,
+  quietOnClick = false,
 }: PopoverProps) {
   const trigger = triggerProp ?? childrenProp;
   const popoverContent = contentProp ?? childrenProp;
@@ -83,6 +94,8 @@ export default function Popover({
   const holdTimer = useRef<number | null>(null);
   const autoCloseTimer = useRef<number | null>(null);
   const moveGuardCleanup = useRef<(() => void) | null>(null);
+  /** `quietOnClick`: kliknięto wyzwalacz — dymek zamknięty do zejścia kursora z wyzwalacza. */
+  const quiet = useRef(false);
 
   const [isTouchLike, setIsTouchLike] = useState(false);
 
@@ -208,8 +221,9 @@ export default function Popover({
 
   const startOpen = useCallback(() => {
     if (openTimer.current) window.clearTimeout(openTimer.current);
-    openTimer.current = window.setTimeout(() => setOpen(true), 40);
-  }, []);
+    if (quiet.current) return;
+    openTimer.current = window.setTimeout(() => setOpen(true), openDelayMs);
+  }, [openDelayMs]);
 
   // ✅ hover-gap fix: grace + mousemove guard
   const startClose = useCallback(() => {
@@ -264,8 +278,20 @@ export default function Popover({
     effectiveOpenOn === 'hover'
       ? {
           onMouseEnter: startOpen,
-          onMouseLeave: startClose,
-          onFocus: () => setOpen(true),
+          onMouseLeave: () => {
+            quiet.current = false;
+            if (openTimer.current) window.clearTimeout(openTimer.current);
+            startClose();
+          },
+          onMouseDown: quietOnClick ? () => {
+            quiet.current = true;
+            if (openTimer.current) window.clearTimeout(openTimer.current);
+            setOpen(false);
+          } : undefined,
+          onFocus: (e: ReactFocusEvent<HTMLElement>) => {
+            if (quietOnClick && (quiet.current || !(e.target as HTMLElement).matches?.(':focus-visible'))) return;
+            setOpen(true);
+          },
           onBlur: () => setOpen(false),
         }
       : {

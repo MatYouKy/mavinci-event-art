@@ -1589,8 +1589,9 @@ export default function VisualizationCanvas({
         ))}
       </div>
       <div className="absolute right-2 top-2 flex max-w-[70%] flex-col items-end gap-1">
+        {/* Dymki przycisków nad nimi (u432) — nie zasłaniają suwaków „Światła” pod przyciskami. */}
         <div className="flex flex-wrap justify-end gap-1">
-          <VisualizationHint placement="bottom" title={light.on ? 'Wyłącz światła' : 'Światła'}
+          <VisualizationHint placement="top" title={light.on ? 'Wyłącz światła' : 'Światła'}
             text="Sala przygaszona, urządzenia świecą swoim kolorem, jasnością i kątem — plamy na podłodze i ścianach, snopy w dymie. Zmiany widać od razu.">
             <button type="button" onClick={() => setLight({ on: !light.on })} aria-pressed={light.on}
               className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${light.on
@@ -1598,7 +1599,7 @@ export default function VisualizationCanvas({
               <Lightbulb className="h-3.5 w-3.5" />Światła
             </button>
           </VisualizationHint>
-          <VisualizationHint placement="bottom" title={walls ? 'Ukryj ściany' : 'Pokaż ściany'} text="Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.">
+          <VisualizationHint placement="top" title={walls ? 'Ukryj ściany' : 'Pokaż ściany'} text="Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.">
             <button type="button" onClick={() => setWalls((w) => !w)}
               className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
               {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
@@ -1610,7 +1611,7 @@ export default function VisualizationCanvas({
             { key: 'coverage', label: 'Pokrycie', title: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
             { key: 'power', label: 'Prąd', title: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
           ] as const).map(({ key, label: text, title, Icon }) => (
-            <VisualizationHint key={key} placement="bottom" title={text} text={title}>
+            <VisualizationHint key={key} placement="top" title={text} text={title}>
               <button type="button" onClick={() => toggleLayer(key)}
                 className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${layers[key]
                   ? 'border-[#1c1f33] bg-[#1c1f33] text-[#d3bb73]' : 'border-[#1f2330]/15 bg-white/90 text-[#1f2330] hover:bg-white'}`}>
@@ -1618,7 +1619,7 @@ export default function VisualizationCanvas({
               </button>
             </VisualizationHint>
           ))}
-          <VisualizationHint placement="bottom" title="Cała sala" text={mode === 'walk' ? 'Gość wraca na miejsce widowni, twarzą do sceny.' : 'Widok tak, żeby było widać całą salę.'}>
+          <VisualizationHint placement="top" title="Cała sala" text={mode === 'walk' ? 'Gość wraca na miejsce widowni, twarzą do sceny.' : 'Widok tak, żeby było widać całą salę.'}>
             <button type="button" onClick={() => fit()} aria-label="Cała sala"
               className="rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-[#1f2330] shadow-sm hover:bg-white">
               <Maximize2 className="h-3.5 w-3.5" />

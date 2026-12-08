@@ -895,11 +895,17 @@ async function download(ctx: NativeContext, bucket: string, path: string) {
 
 const WATERMARK_TEXT = 'www.mavinci.pl';
 const LOGO_MAX_BYTES = 5_000_000;
-const logoCache = new Map<string, { name: string; data: Buffer } | null>();
+type WatermarkFile = { name: string; data: Buffer };
+const brandFileCache = new Map<string, WatermarkFile | null>();
 
-/** Logo marki do znaku wodnego (PNG, JPG, WebP z magazynu Supabase); `null` — brak, inny serwer albo inny format. */
-async function watermarkLogo(url: string): Promise<{ name: string; data: Buffer } | null> {
-  if (logoCache.has(url)) return logoCache.get(url) ?? null;
+/**
+ * Plik marki do znaku wodnego z magazynu Supabase projektu (karta firmy → księga znaku; bez pobierania z dowolnych adresów):
+ * logo (PNG, JPG, WebP → `znak/logo.*`) albo czcionka nagłówków (u432: TTF, OTF → `znak/font.*`; WOFF wizualizator nie czyta).
+ * `null` — brak, inny serwer, za duży albo inny format.
+ */
+async function watermarkFile(url: string, kind: 'logo' | 'font'): Promise<WatermarkFile | null> {
+  const cacheKey = `${kind}:${url}`;
+  if (brandFileCache.has(cacheKey)) return brandFileCache.get(cacheKey) ?? null;
   let host: string | null = null;
   try {
     host = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || '').host;
@@ -912,29 +918,35 @@ async function watermarkLogo(url: string): Promise<{ name: string; data: Buffer 
   } catch {
     return null;
   }
-  // Tylko logo z magazynu Supabase projektu (karta firmy → księga znaku), bez pobierania z dowolnych adresów.
   if (!host || target.protocol !== 'https:' || target.host !== host) return null;
-  let logo: { name: string; data: Buffer } | null = null;
+  let file: WatermarkFile | null = null;
   try {
     const response = await fetch(target, { signal: AbortSignal.timeout(10_000) });
     const data = response.ok ? Buffer.from(await response.arrayBuffer()) : null;
     if (data && data.length <= LOGO_MAX_BYTES) {
-      const ext = data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'png'
-        : data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff ? 'jpg'
-          : data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP' ? 'webp' : null;
-      if (ext) logo = { name: `znak/logo.${ext}`, data };
+      const head4 = data.subarray(0, 4);
+      const ext = kind === 'font'
+        ? (head4.equals(Buffer.from([0x00, 0x01, 0x00, 0x00])) || head4.toString('latin1') === 'true' ? 'ttf'
+          : head4.toString('latin1') === 'OTTO' ? 'otf' : null)
+        : data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'png'
+          : data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff ? 'jpg'
+            : head4.toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP' ? 'webp' : null;
+      if (ext) file = { name: `znak/${kind}.${ext}`, data };
     }
   } catch (error) {
-    console.error('[visualizations] watermark logo', error);
+    console.error(`[visualizations] watermark ${kind}`, error);
     return null;  // przerwa w połączeniu — bez zapamiętania, następnym razem jeszcze raz
   }
-  if (logoCache.size > 20) logoCache.clear();
-  logoCache.set(url, logo);
-  return logo;
+  if (brandFileCache.size > 20) brandFileCache.clear();
+  brandFileCache.set(cacheKey, file);
+  return file;
 }
 
-/** Znak wodny wizualizacji: adres strony i logo marki oferty (bez oferty — firmy domyślnej); błąd — sam adres domyślny. */
-async function watermarkFor(ctx: NativeContext, row: Row): Promise<{ text: string; logo: { name: string; data: Buffer } | null }> {
+/**
+ * Znak wodny wizualizacji: adres strony, logo i czcionka nagłówków marki oferty (bez oferty — firmy domyślnej); błąd — sam adres
+ * domyślny.
+ */
+async function watermarkFor(ctx: NativeContext, row: Row): Promise<{ text: string; logo: WatermarkFile | null; font: WatermarkFile | null }> {
   try {
     let companyId: string | null = null;
     if (row.offer_id) {
@@ -945,12 +957,16 @@ async function watermarkFor(ctx: NativeContext, row: Row): Promise<{ text: strin
       const { data } = await ctx.supabase.from('my_companies').select('id').eq('is_default', true).maybeSingle();
       companyId = ((data as Row | null)?.id as string | null) ?? null;
     }
-    if (!companyId) return { text: WATERMARK_TEXT, logo: null };
+    if (!companyId) return { text: WATERMARK_TEXT, logo: null, font: null };
     const brand = await brandOf(ctx.supabase, companyId);
-    return { text: brand.website || WATERMARK_TEXT, logo: brand.logoUrl ? await watermarkLogo(brand.logoUrl) : null };
+    const [logo, font] = await Promise.all([
+      brand.logoUrl ? watermarkFile(brand.logoUrl, 'logo') : null,
+      brand.headingFontUrl ? watermarkFile(brand.headingFontUrl, 'font') : null,
+    ]);
+    return { text: brand.website || WATERMARK_TEXT, logo, font };
   } catch (error) {
     console.error('[visualizations] watermark', error);
-    return { text: WATERMARK_TEXT, logo: null };
+    return { text: WATERMARK_TEXT, logo: null, font: null };
   }
 }
 
@@ -1103,10 +1119,12 @@ async function runBuild(ctx: NativeContext, id: string, onRevision?: (revision: 
   }
   const entries = Object.fromEntries(Object.values(catalog).map((item) => [item.equipmentId, item.catalog]));
   const cad = cadScene(row.name, scene, entries, { parts, room, ceiling }, modelPaths);
-  // Znak wodny na widokach dla klienta (u410): adres strony i logo marki z oferty (inaczej firmy domyślnej).
+  // Znak wodny na widokach dla klienta (u410): adres strony, logo i od u432 czcionka nagłówków marki z oferty (inaczej firmy
+  // domyślnej).
   const mark = await watermarkFor(ctx, row);
   if (mark.logo) files.push(mark.logo);
-  cad.scene.znak = { tekst: mark.text, ...(mark.logo ? { logo: mark.logo.name } : {}) };
+  if (mark.font) files.push(mark.font);
+  cad.scene.znak = { tekst: mark.text, ...(mark.logo ? { logo: mark.logo.name } : {}), ...(mark.font ? { font: mark.font.name } : {}) };
   files.unshift({ name: 'scena.json', data: Buffer.from(JSON.stringify(cad.scene), 'utf8') });
   let job;
   try {

@@ -28,7 +28,7 @@ from .plans import PLAN_FORMATS, plan_to_dxf
 from .rooms import load_object, venue_for
 from .scene import Scene
 from .venue import VenueTransform
-from .watermark import clean_text, watermark
+from .watermark import clean_text, read_font, watermark
 
 MAX_FILES = 400
 MAX_BYTES = 1024 * 1024 * 1024
@@ -37,6 +37,8 @@ VENUE_NODES = ("Sala — ściany", "Sala — rzut", "Sala — podłoga")
 GRAPHIC_PATH = re.compile(r"grafika/[0-9a-f]{16}\.png")
 # Znak wodny dla klienta (u410): logo marki w paczce i obrazy z linku dla klienta, które dostają kopię ze znakiem (`<klucz>_znak`).
 WATERMARK_LOGO = re.compile(r"znak/logo\.(png|jpe?g|webp)")
+# Czcionka nagłówków z księgi znaku (u432) — napis na znaku wodnym.
+WATERMARK_FONT = re.compile(r"znak/font\.(ttf|otf)")
 WATERMARKED = ("widok_scena", "widok_calosc", "rzut_png")
 
 
@@ -116,6 +118,17 @@ def _watermark_logo(work: Path, root: Path, value):
         return raw.copy()
 
 
+def _watermark_font(work: Path, root: Path, value):
+    """Czcionka marki do znaku wodnego z paczki (``znak/font.ttf|otf``) wczytana do pamięci (katalog paczki znika przed
+    widokami); ``None`` — brak albo plik nie jest czcionką (napis czcionką domyślną)."""
+    if not isinstance(value, str) or not WATERMARK_FONT.fullmatch(value):
+        return None
+    path = (work / value).resolve()
+    if root not in path.parents or not path.is_file():
+        return None
+    return read_font(path)
+
+
 def _readable_image(path: Path) -> bool:
     """Plik jest obrazem do odczytu (próbka podłogi): nagłówek i wymiary w granicach jak grafiki na ekranach."""
     from PIL import Image
@@ -160,6 +173,7 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
         mark = data.get("znak") if isinstance(data, dict) and isinstance(data.get("znak"), dict) else {}
         mark_text = clean_text(mark.get("tekst"))
         mark_logo = _watermark_logo(work, root, mark.get("logo"))
+        mark_font = _watermark_font(work, root, mark.get("font"))
         for entry in scene.catalog.values():
             if entry.model_glb:
                 model = (work / entry.model_glb).resolve()
@@ -242,10 +256,10 @@ def build_package(src: str | Path, out_dir: str | Path, name: str) -> dict:
     files = {key: file for key, file in files.items() if (out / file).is_file()}
     if "web_glb" in files:
         files.update(render_views(out / files["web_glb"], out, name, (scene.venue or {}).get("floor")))
-    # Kopie ze znakiem wodnym (adres strony i logo marki) dla linku klienta; pliki zespołu bez znaku.
+    # Kopie ze znakiem wodnym (adres strony czcionką marki i logo marki) dla linku klienta; pliki zespołu bez znaku.
     for key in [k for k in files if k in WATERMARKED or k.startswith("obrot_")]:
         target = f"{name}_{key}_znak.jpg"
-        watermark(out / files[key], out / target, mark_text, mark_logo)
+        watermark(out / files[key], out / target, mark_text, mark_logo, mark_font)
         files[f"{key}_znak"] = target
     summary = {
         "scena": scene.name,

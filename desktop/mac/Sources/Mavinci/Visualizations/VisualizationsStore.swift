@@ -1404,6 +1404,24 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// „Statyw Gravity” z palety (u425, jak w CRM): zaznaczone urządzenia oświetleniowe i głośniki na statywie (jak „Mocowanie”).
+    /// Funkcja zniknęła przy u428 razem z dawnym `linkPartner` — przywrócona w u432 (błąd budowania aplikacji na Maca).
+    func standSelected() {
+        guard canEdit, let workspace else { return }
+        let targets = Set(items.filter { selection.contains($0.id) && ($0.kind == .fixture || $0.kind == .speaker) }.map(\.id))
+        guard !targets.isEmpty else {
+            workspace.snack = Snack(kind: .info, text: "Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”).")
+            return
+        }
+        var next = items
+        for index in next.indices where targets.contains(next[index].id) {
+            next[index].params[next[index].kind == .fixture ? "mount" : "stack"] = .text("stand")
+            if !SceneStructures.Gravity.range.contains(next[index].z) { next[index].z = 1.8 }
+        }
+        apply(next)
+        workspace.succeed("Na statywie Gravity: \(targets.count) \(targets.count == 1 ? "element" : "elementy") — wysokość statywu w polu „Wysokość”")
+    }
+
     func ungroup() {
         guard canEdit else { return }
         switch SceneGroups.ungroup(items, selection) {

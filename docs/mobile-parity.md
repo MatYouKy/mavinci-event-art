@@ -3350,3 +3350,12 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `VisualizationSceneList.tsx` (nowy: lista dodanych elementów nad paletą), `VisualizationEditor.tsx` (lewa kolumna), `VisualizationCanvas.tsx` (przeciągnięcie od niezaznaczonego elementu obraca widok, próg kliknięcia 3 px, `focus` w `CanvasView`), `sceneGl.ts` (`raySolid` bez trafień NaN).
 - **Mac** — `VisualizationSceneListView.swift` (nowy), `VisualizationEditorView.swift`, `VisualizationCanvasView.swift` (to samo przeciąganie, `focus`, podpowiedzi z ⌥ — kopia).
 - **Serwer, telefon, wizualizator, migracja** — bez zmian.
+
+## Znak wodny czcionką marki, dymki z opóźnieniem, statyw Gravity na Macu (u432)
+
+- **Link dla klienta** — `components/visualizations/VisualizationWatermark.tsx` (gęstsza, delikatniejsza siatka, napis czcionką marki, logo 12%).
+- **Serwer** — `lib/native/visualizations.ts` (`watermarkFile`: logo i czcionka nagłówków marki w paczce, `znak.font`).
+- **CRM** — `components/UI/Tooltip.tsx` (`openDelayMs`, `quietOnClick`), `VisualizationHint.tsx` (1 s, zamyka się po kliknięciu), `VisualizationCanvas.tsx` (dymki nad przyciskami).
+- **Mac** — `VisualizationsStore.swift` (przywrócone `standSelected`; dymki na Macu to podpowiedzi systemowe z własnym opóźnieniem).
+- **Wizualizator** — `watermark.py` (wzór, `read_font`), `package.py` (`znak/font.ttf|otf`), testy `test_watermark_image`, `test_package_watermarked_views`, README.
+- **Telefon, migracja** — bez zmian.
