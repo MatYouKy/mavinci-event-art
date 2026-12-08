@@ -606,6 +606,12 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **„Na sztycy”** (CRM, Mac) — w panelu sztycy subwoofera (u438) wybór, co na niej stoi: głośniki z katalogu bez subwooferów (podkategorie z u442) — wprost w gnieździe sztycy (QSC K10.2 / K12.2, RCF ART 932-A, ULTRA-X40 i inne z wpisem „Wizualizacja”), LINA — „na uchwycie U MUB” albo „na jarzmie MYA” (oba z adapterem 35 mm, u438/u444). Wybór stawia nowy element w osi sztycy, spodem (LINA — adapterem uchwytu) na jej wierzchu, obrócony jak subwoofer, w jednej grupie z subwooferem — jak szybkie łączenie, więc jeżdżą razem, a zmiana długości sztycy podnosi go razem z nią. Inny wybór zastępuje to, co stało na sztycy, „Nic” — zdejmuje; element postawiony szybkim łączeniem panel pokazuje jako „Inny element”. ULTRA-X40 na uchwycie MUB-X40 — nie (brak w magazynie i rysunku uchwytu).
 - **Pliki** — CRM: `visualizationScene.ts` (`PoleRiderChoice`, `poleRiderChoices`, `poleRiderValue`, `placeOnPole`), `VisualizationEditor.tsx` (`SpeakerPolePanel`, `placeRider`); Mac: `VisualizationSpeakerStack.swift` (`ScenePole.riderChoices`, `riderValue`, `place`), `VisualizationsStore.swift` (`placeOnPole`, `poleRiderValue`), `VisualizationEditorView.swift`.
 
+## Kamera przy samej podłodze (u447)
+
+- **Widok 3D** (CRM, link dla klienta, Mac) — obrót widoku w pionie nie kończy się już 3° nad poziomem: kamera schodzi także poniżej punktu, wokół którego się obraca, aż jej oko jest 5 cm nad podłogą — np. obrót wokół lampy albo głośnika nad głową pozwala spojrzeć na nie z podłogi w górę. Pod podłogę kamera nie wchodzi (ruch, który by ją tam przeniósł, jest pomijany).
+- **Widok „Gość”** — wysokość oczu nie jest już stała (1,65 m): Q / E — niżej / wyżej (0,8 m/s), Option / Alt + kółko albo ⌥ + przewijanie na gładziku — to samo; od 12 cm (leżąc na podłodze) do 3 m. Spojrzenie w górę i w dół — przeciąganiem, jak dotąd (do 80°). Przełączenie na „Gość” wraca do 1,65 m. Skróty (ikona klawiatury) mają nowe wiersze.
+- **Pliki** — CRM: `VisualizationCanvas.tsx` (`walk.eye`, `EYE_RANGE`, `EYE_FLOOR`), `sceneShortcuts.ts`; Mac: `VisualizationCanvasView.swift` (`eye`, `eyeRange`, `eyeFloor`, `SceneShortcuts`).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

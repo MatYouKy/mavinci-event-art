@@ -13,6 +13,7 @@ const row = (keys: string, text: string): ShortcutRow => ({ keys, text });
 
 const WALK: ShortcutRow[] = [
   row('W / S albo ↑ / ↓', 'przód i tył'), row('A / D', 'w bok'), row('← / →', 'obrót'), row('Shift', 'szybciej'),
+  row('Q / E', 'niżej / wyżej (do podłogi)'), row('Option / Alt + kółko', 'niżej / wyżej'),
   row('Przeciągnij', 'rozglądaj się'), row('Kółko', 'krok'), row('Dwuklik w podłogę', 'przejdź tam'),
 ];
 
@@ -44,13 +45,13 @@ export function sceneShortcuts({ mode, viewer, editingRoom, plan, canEdit }: {
   mode: SceneViewMode; viewer: boolean; editingRoom: boolean; plan: boolean; canEdit: boolean;
 }): ShortcutGroup[] {
   if (mode === 'walk') {
-    return [{ title: 'Gość — oczami człowieka (1,65 m)', rows: viewer ? WALK : [...WALK, row('Klik', 'zaznacz')] }];
+    return [{ title: 'Gość — oczami człowieka (od 1,65 m)', rows: viewer ? WALK : [...WALK, row('Klik', 'zaznacz')] }];
   }
   const zoom = row('Kółko albo dwa palce', 'przybliż');
   const view: ShortcutRow[] = mode === 'perspective'
     ? [
       row(viewer ? 'Przeciągnij (lewym albo prawym)' : 'Przeciągnij tło albo niezaznaczony element (lewym albo prawym)',
-        'obróć widok wokół wskazanego miejsca'),
+        'obróć widok wokół wskazanego miejsca (w dół — aż do podłogi, patrząc w górę)'),
       row('Shift + przeciągnij', 'przesuń widok'), zoom,
     ]
     : [row(viewer ? 'Przeciągnij' : 'Przeciągnij tło albo niezaznaczony element', 'przesuń widok'), zoom];

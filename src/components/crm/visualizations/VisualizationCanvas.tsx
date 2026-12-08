@@ -173,7 +173,8 @@ const metres = (v: number) => (Math.round(v * 100) / 100).toLocaleString('pl-PL'
 /** Kamera: 3D (cel, kąty, odległość), rzuty (zakres) i widok „Gość” (miejsce, kierunek i pochylenie spojrzenia w stopniach). */
 interface Camera {
   target: Vec3; azimuth: number; elevation: number; distance: number; span: number;
-  walk: { x: number; y: number; heading: number; pitch: number };
+  /** Widok „Gość”: miejsce, kierunek, pochylenie spojrzenia i wysokość oczu (u447: Q / E, Alt + kółko — od podłogi do 3 m). */
+  walk: { x: number; y: number; heading: number; pitch: number; eye: number };
 }
 
 type Drag =
@@ -216,11 +217,14 @@ const FOV = (45 * Math.PI) / 180;
 const FAR = 1000;
 /** Widok „Gość”: oczy na wysokości [m], kąt widzenia, prędkość chodu i biegu (Shift) [m/s], obrót strzałkami [°/s]. */
 const EYE_HEIGHT = 1.65;
+/** Wysokość oczu w widoku „Gość” (u447): od leżenia na podłodze do 3 m; oko kamery 3D najniżej 5 cm nad podłogą. */
+const EYE_RANGE = { min: 0.12, max: 3, speed: 0.8 } as const;
+const EYE_FLOOR = 0.05;
 const WALK_FOV = (65 * Math.PI) / 180;
 const WALK_SPEED = 1.4;
 const RUN_SPEED = 3.5;
 const TURN_SPEED = 75;
-const WALK_KEYS = new Set(['w', 's', 'a', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+const WALK_KEYS = new Set(['w', 's', 'a', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
 /** Elementy bez wysokości podstawy (jak pola w panelu elementu). */
 const LOCKED_Z = new Set<string>(LOCKED_HEIGHT_KINDS);
 const VERTEX_SIZE = 0.4;
@@ -265,8 +269,8 @@ function cameraMatrices(mode: SceneViewMode, cam: Camera, audience: number, widt
     const w = cam.walk;
     const h = rad(w.heading);
     const p = rad(w.pitch);
-    eye = toGl(w.x, w.y, EYE_HEIGHT);
-    const look = toGl(w.x + Math.cos(h) * Math.cos(p), w.y + Math.sin(h) * Math.cos(p), EYE_HEIGHT + Math.sin(p));
+    eye = toGl(w.x, w.y, w.eye);
+    const look = toGl(w.x + Math.cos(h) * Math.cos(p), w.y + Math.sin(h) * Math.cos(p), w.eye + Math.sin(p));
     const view = lookAt(eye, look, [0, 1, 0]);
     return { view, viewProj: multiply(perspective(WALK_FOV, aspect, 0.05, FAR), view), eye };
   }
@@ -363,7 +367,7 @@ export default function VisualizationCanvas({
     try { window.localStorage.setItem(LAYERS_KEY, JSON.stringify(next)); } catch { /* bez pamięci warstw */ }
     return next;
   });
-  const camera = useRef<Camera>({ target: [0, 0, 0], azimuth: -35, elevation: 38, distance: 30, span: 15, walk: { x: 0, y: 0, heading: 0, pitch: 0 } });
+  const camera = useRef<Camera>({ target: [0, 0, 0], azimuth: -35, elevation: 38, distance: 30, span: 15, walk: { x: 0, y: 0, heading: 0, pitch: 0, eye: EYE_HEIGHT } });
   // Światła (u413): ustawienia sceny (edytor — zapis w scenie) albo tylko tego widoku (link dla klienta, bez prawa zmian).
   const [ownLighting, setOwnLighting] = useState<SceneLighting>(() => ({ ...LIGHTING_DEFAULT, ...(lighting ?? {}) }));
   const light: SceneLighting = onLightingChange ? { ...LIGHTING_DEFAULT, ...(lighting ?? {}) } : ownLighting;
@@ -693,7 +697,7 @@ export default function VisualizationCanvas({
     requestDraw();
   }, [lights, lightsOn, light.ambient, light.haze, requestDraw, graphics]);
 
-  // Widok „Gość”: chód klawiszami (W/S, strzałki ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót), klatka po klatce.
+  // Widok „Gość”: chód klawiszami (W/S, strzałki ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót, Q/E — niżej i wyżej), klatka po klatce.
   const walkTick = useCallback((now: number) => {
     const keys = walkKeys.current;
     if (!keys.size || state.current.mode !== 'walk') { walkFrame.current = null; return; }
@@ -708,6 +712,8 @@ export default function VisualizationCanvas({
     const step = (running.current ? RUN_SPEED : WALK_SPEED) * dt;
     w.x += (Math.cos(h) * forward - Math.sin(h) * side) * step;
     w.y += (Math.sin(h) * forward + Math.cos(h) * side) * step;
+    // Q / E (u447) — niżej / wyżej, aż do podłogi.
+    w.eye = Math.min(EYE_RANGE.max, Math.max(EYE_RANGE.min, w.eye + (has('e') - has('q')) * EYE_RANGE.speed * dt));
     requestDraw();
     walkFrame.current = requestAnimationFrame(walkTick);
   }, [requestDraw]);
@@ -862,9 +868,9 @@ export default function VisualizationCanvas({
           : [((dir[k] > 0 ? hi : lo) - (k === 0 ? stage.x : stage.y)) / dir[k]]));
         const reach = exits.length ? Math.min(...exits) : 10;
         const d = Math.min(15, Math.max(3, reach > 0 ? reach * 0.66 : 8));
-        cam.walk = { x: stage.x + dir[0] * d, y: stage.y + dir[1] * d, heading: normalizeDegrees(s.audience + 180), pitch: 0 };
+        cam.walk = { x: stage.x + dir[0] * d, y: stage.y + dir[1] * d, heading: normalizeDegrees(s.audience + 180), pitch: 0, eye: EYE_HEIGHT };
       } else {
-        cam.walk = { x: x0 + (x1 - x0) * 0.15, y: cy, heading: 0, pitch: 0 };
+        cam.walk = { x: x0 + (x1 - x0) * 0.15, y: cy, heading: 0, pitch: 0, eye: EYE_HEIGHT };
       }
     } else if (target === 'perspective') {
       cam.target = [cx, cy, 0];
@@ -1307,10 +1313,17 @@ export default function VisualizationCanvas({
         cam.walk.pitch = Math.min(80, Math.max(-80, cam.walk.pitch - dy * 0.2));
       } else if (d.mode === 'orbit') {
         const da = -dx * 0.4;
-        const elevation = Math.min(89, Math.max(3, cam.elevation + dy * 0.3));
-        if (d.pivot) orbitAround(cam, d.pivot, da, elevation - cam.elevation);
+        if (d.pivot) orbitAround(cam, d.pivot, da, 0);
         cam.azimuth += da;
+        // W pionie (u447): także spod spodu — oko kamery najniżej 5 cm nad podłogą (np. z podłogi w górę na element nad głową).
+        const elevation = Math.min(89, Math.max(-80, cam.elevation + dy * 0.3));
+        const before = { target: [...cam.target] as Vec3, elevation: cam.elevation };
+        if (d.pivot) orbitAround(cam, d.pivot, 0, elevation - cam.elevation);
         cam.elevation = elevation;
+        if (cam.target[2] + cam.distance * Math.sin(rad(cam.elevation)) < EYE_FLOOR) {
+          cam.target = before.target;
+          cam.elevation = before.elevation;
+        }
       } else {
         const { view } = cameraMatrices(s.mode, cam, s.audience, s.size.w, s.size.h);
         const k = s.mode === 'perspective' ? (2 * cam.distance * Math.tan(FOV / 2)) / s.size.h : (2 * cam.span) / s.size.h;
@@ -1579,7 +1592,11 @@ export default function VisualizationCanvas({
       const s = state.current;
       const cam = camera.current;
       const factor = Math.exp(event.deltaY * (event.ctrlKey ? 0.01 : 0.0015));
-      if (s.mode === 'walk') {
+      if (s.mode === 'walk' && event.altKey) {
+        // Widok „Gość” (u447): Alt + kółko — niżej albo wyżej, aż do podłogi.
+        const w = cam.walk;
+        w.eye = Math.min(EYE_RANGE.max, Math.max(EYE_RANGE.min, w.eye - event.deltaY * 0.004));
+      } else if (s.mode === 'walk') {
         // Widok „Gość”: kółko — krok w przód albo w tył (najwyżej 1 m na ruch kółka).
         const w = cam.walk;
         const step = Math.max(-1, Math.min(1, -event.deltaY * 0.01));

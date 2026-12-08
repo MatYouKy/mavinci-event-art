@@ -3449,3 +3449,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `visualizationScene.ts`, `VisualizationEditor.tsx` („Na sztycy”).
 - **Mac** — `VisualizationSpeakerStack.swift`, `VisualizationsStore.swift`, `VisualizationEditorView.swift` — te same wybory i reguły.
 - **Wizualizator, telefon, serwer, migracja** — bez zmian (głośnik na sztycy to zwykły element sceny).
+
+## Kamera przy samej podłodze (u447)
+
+- **CRM i link dla klienta** — `VisualizationCanvas.tsx`, `sceneShortcuts.ts`.
+- **Mac** — `VisualizationCanvasView.swift` — te same granice (5 cm nad podłogą, oczy 0,12–3 m, Q / E, ⌥ + przewijanie).
+- **Wizualizator, telefon, serwer, migracja** — bez zmian.

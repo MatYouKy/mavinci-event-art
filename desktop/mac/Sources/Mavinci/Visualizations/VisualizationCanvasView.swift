@@ -61,6 +61,7 @@ enum SceneShortcuts {
 
     static let walk: [SceneShortcutRow] = [
         row("W / S albo ↑ / ↓", "przód i tył"), row("A / D", "w bok"), row("← / →", "obrót"), row("⇧", "szybciej"),
+        row("Q / E", "niżej / wyżej (do podłogi)"), row("⌥ + przewijanie", "niżej / wyżej"),
         row("Przeciągnij", "rozglądaj się"), row("Kółko albo dwa palce", "krok"), row("Dwuklik w podłogę", "przejdź tam"),
     ]
     static let select: [SceneShortcutRow] = [
@@ -82,11 +83,11 @@ enum SceneShortcuts {
 
     /// Skróty widoku: `editingRoom` — tryb „Sala” z prawem zmian, `plan` — sala z rzutu (bez złotych narożników), `canEdit` — klawiatura.
     static func groups(mode: SceneViewMode, editingRoom: Bool, plan: Bool, canEdit: Bool) -> [SceneShortcutGroup] {
-        if mode == .walk { return [SceneShortcutGroup(title: "Gość — oczami człowieka (1,65 m)", rows: walk + [row("Klik", "zaznacz")])] }
+        if mode == .walk { return [SceneShortcutGroup(title: "Gość — oczami człowieka (od 1,65 m)", rows: walk + [row("Klik", "zaznacz")])] }
         let pan = row("Dwa palce na gładziku", "przesuń widok (z ⌥ — przybliż)")
         let zoom = row("Kółko myszy albo uszczypnięcie", "przybliż")
         let view: [SceneShortcutRow] = mode == .perspective
-            ? [row("Przeciągnij tło albo niezaznaczony element (lewym albo prawym)", "obróć widok wokół wskazanego miejsca"),
+            ? [row("Przeciągnij tło albo niezaznaczony element (lewym albo prawym)", "obróć widok wokół wskazanego miejsca (w dół — aż do podłogi, patrząc w górę)"),
                row("⇧ + przeciągnij", "przesuń widok"), pan, zoom]
             : [row("Przeciągnij tło albo niezaznaczony element", "przesuń widok"), pan, zoom]
         var out: [SceneShortcutGroup] = []
@@ -183,6 +184,8 @@ struct SceneQuickLink: Equatable {
     var walkY = 0.0
     var heading = 0.0
     var pitch = 0.0
+    /// Widok „Gość” (u447): wysokość oczu [m] — Q / E, ⌥ + przewijanie, od podłogi do 3 m.
+    var eye = 1.65
 
     init() {
         mode = SceneViewMode(rawValue: UserDefaults.standard.string(forKey: Self.modeKey) ?? "") ?? .perspective
@@ -663,13 +666,16 @@ final class VisualizationSCNView: SCNView {
     private static let handleMask = 4
     /// Snopy, poświaty i plamy świateł (u413) — bez zaznaczania i bez oświetlenia reflektorami.
     private static let lightsMask = 8
-    /// Widok „Gość”: oczy [m], kąt widzenia [°], chód i bieg (⇧) [m/s], obrót strzałkami [°/s]; kody klawiszy W, S, A, D, ←, →, ↓, ↑.
+    /// Widok „Gość”: oczy [m], kąt widzenia [°], chód i bieg (⇧) [m/s], obrót strzałkami [°/s]; kody klawiszy W, S, A, D, ←, →, ↓, ↑,
+    /// Q, E (u447 — niżej / wyżej: od leżenia na podłodze do 3 m, [m/s]); oko kamery 3D najniżej 5 cm nad podłogą.
     private static let eyeHeight = 1.65
+    private static let eyeRange = (min: 0.12, max: 3.0, speed: 0.8)
+    private static let eyeFloor = 0.05
     private static let walkFov = 65.0
     private static let walkSpeed = 1.4
     private static let runSpeed = 3.5
     private static let turnSpeed = 75.0
-    private static let walkCodes: Set<UInt16> = [13, 1, 0, 2, 123, 124, 125, 126]
+    private static let walkCodes: Set<UInt16> = [13, 1, 0, 2, 123, 124, 125, 126, 12, 14]
     private static let fov = 45.0
     private static let far = 1000.0
     private static let gold = NSColor(red: 0.83, green: 0.73, blue: 0.45, alpha: 1)
@@ -1890,8 +1896,8 @@ final class VisualizationSCNView: SCNView {
             camera.zNear = 0.05
             camera.zFar = Self.far
             let h = c.heading * .pi / 180, p = c.pitch * .pi / 180
-            cameraNode.position = Self.scn(c.walkX, c.walkY, Self.eyeHeight)
-            cameraNode.look(at: Self.scn(c.walkX + cos(h) * cos(p), c.walkY + sin(h) * cos(p), Self.eyeHeight + sin(p)),
+            cameraNode.position = Self.scn(c.walkX, c.walkY, c.eye)
+            cameraNode.look(at: Self.scn(c.walkX + cos(h) * cos(p), c.walkY + sin(h) * cos(p), c.eye + sin(p)),
                             up: SCNVector3(x: 0, y: 1, z: 0), localFront: SCNNode.localFront)
         } else if c.mode == .perspective {
             camera.usesOrthographicProjection = false
@@ -1951,6 +1957,7 @@ final class VisualizationSCNView: SCNView {
                 c.heading = 0
             }
             c.pitch = 0
+            c.eye = Self.eyeHeight
         case .perspective:
             c.target = SIMD3<Double>(cx, cy, 0)
             c.distance = max(x1 - x0, y1 - y0) * 1.05 + 4
@@ -2289,10 +2296,17 @@ final class VisualizationSCNView: SCNView {
                 controller.pitch = min(80, max(-80, controller.pitch + dy * 0.2))
             } else if orbit {
                 let da = -dx * 0.4
-                let elevation = min(89, max(3, controller.elevation - dy * 0.3))
-                if let pivot { orbitAround(pivot, da: da, de: elevation - controller.elevation) }
+                if let pivot { orbitAround(pivot, da: da, de: 0) }
                 controller.azimuth += da
+                // W pionie (u447, jak w CRM): także spod spodu — oko kamery najniżej 5 cm nad podłogą (np. z podłogi w górę na element).
+                let elevation = min(89, max(-80, controller.elevation - dy * 0.3))
+                let before = (target: controller.target, elevation: controller.elevation)
+                if let pivot { orbitAround(pivot, da: 0, de: elevation - controller.elevation) }
                 controller.elevation = elevation
+                if controller.target.z + controller.distance * sin(controller.elevation * .pi / 180) < Self.eyeFloor {
+                    controller.target = before.target
+                    controller.elevation = before.elevation
+                }
             } else {
                 pan(dx: dx, dy: dy)
             }
@@ -2606,6 +2620,13 @@ final class VisualizationSCNView: SCNView {
     func scroll(_ event: NSEvent) {
         guard let view else { return }
         let p = view.convert(event.locationInWindow, from: nil)
+        if controller.mode == .walk && event.modifierFlags.contains(.option) {
+            // Widok „Gość” (u447): ⌥ + przewijanie — niżej albo wyżej, aż do podłogi.
+            let delta = Double(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.004 : 0.04)
+            controller.eye = min(Self.eyeRange.max, max(Self.eyeRange.min, controller.eye + delta))
+            applyCamera()
+            return
+        }
         if controller.mode == .walk {
             // Widok „Gość”: dwa palce — krok w przód / w tył i w bok, kółko myszy — krok w przód / w tył (najwyżej 1 m).
             if event.hasPreciseScrollingDeltas {
@@ -2684,6 +2705,8 @@ final class VisualizationSCNView: SCNView {
         let forward = has(13, 126) - has(1, 125)
         let side = has(0) - has(2)
         controller.heading = SceneGeometry.normalize(controller.heading + (has(123) - has(124)) * Self.turnSpeed * dt)
+        // Q (12) / E (14) — niżej / wyżej (u447), aż do podłogi.
+        controller.eye = min(Self.eyeRange.max, max(Self.eyeRange.min, controller.eye + (has(14) - has(12)) * Self.eyeRange.speed * dt))
         let speed = NSEvent.modifierFlags.contains(.shift) ? Self.runSpeed : Self.walkSpeed
         walkStep(forward * speed * dt, side: side * speed * dt)
     }
