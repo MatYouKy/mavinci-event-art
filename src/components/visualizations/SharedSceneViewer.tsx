@@ -16,6 +16,8 @@ import VisualizationWatermark from './VisualizationWatermark';
  * z góry, z przodu i z boku, ściany do ukrycia i warstwy jak w plikach dla Capture (scena, ekrany, konstrukcje, oświetlenie,
  * nagłośnienie, stoły, dekoracje). Powierzchnie i linie predykcji MAPP 3D — tylko w edytorze. Od u413: „Światła” (start jak
  * zapisano w scenie, przełączane tylko w tym widoku) i widok „Gość” — oczami człowieka, chodzenie klawiszami i rozglądanie się.
+ * Od u434 wypełnia wysokość rodzica (pierwszy ekran strony linku bez przewijania): warstwy po prawej stronie sceny, na telefonie —
+ * rząd pod sceną.
  */
 
 /** Warstwy do włączania na stronie linku — nazwy warstw rodzajów elementów (`SCENE_KINDS[].layer`). */
@@ -62,9 +64,9 @@ export default function SharedSceneViewer({ live, watermark }: { live: SharedSce
   const toggle = (label: string) => setOff((current) => (current.includes(label) ? current.filter((l) => l !== label) : [...current, label]));
 
   return (
-    <div className="space-y-3">
+    <div className="flex h-full min-h-0 flex-col gap-3 md:flex-row">
       {/* Znak wodny nad sceną (u410) — zrzut ekranu sceny zawsze go obejmuje; menu kontekstowe (zapisz obraz) wyłączone. */}
-      <div className="relative h-[70vh] min-h-[420px] overflow-hidden rounded-2xl" onContextMenu={(e) => e.preventDefault()}>
+      <div className="relative min-h-[300px] min-w-0 flex-1 overflow-hidden rounded-2xl" onContextMenu={(e) => e.preventDefault()}>
         <VisualizationCanvas items={items} catalog={catalog} plan={plan} lines={lines} parts={parts} room={room} selection={[]} readOnly viewer
           hidden={hidden} viewRef={viewRef} onSelect={noop} onMenu={noop} onChange={noop} walls={[]} editorMode="arrange" onRoomChange={noop}
           shapes={shapes} onShapesChange={noop} baseRings={[]} drawTool={null} newShapeId={() => ''} onDrop={noop} axis={axis}
@@ -73,19 +75,22 @@ export default function SharedSceneViewer({ live, watermark }: { live: SharedSce
           lighting={scene.lighting ?? null} />
         <VisualizationWatermark text={watermark.text} logoUrl={watermark.logoUrl} />
       </div>
+      {/* Warstwy (u434): po prawej stronie sceny, na telefonie — przewijany rząd pod sceną. */}
       {present.length > 1 && (
-        <div className="flex flex-wrap items-center justify-center gap-2 text-sm" role="group" aria-label="Warstwy sceny">
-          <span className="inline-flex items-center gap-1.5 text-white/50"><Layers className="h-4 w-4" />Warstwy:</span>
+        <div className="flex shrink-0 items-center gap-2 overflow-x-auto text-sm md:w-52 md:flex-col md:items-stretch md:overflow-y-auto md:overflow-x-hidden"
+          role="group" aria-label="Warstwy sceny">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-white/50 md:pb-1"><Layers className="h-4 w-4" />Warstwy</span>
           {present.map((layer) => {
             const on = !off.includes(layer.label);
             return (
               <button key={layer.label} type="button" aria-pressed={on} onClick={() => toggle(layer.label)}
-                className={`rounded-full border px-3 py-1.5 transition-colors ${on
+                className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-left transition-colors md:w-full ${on
                   ? 'border-[color:var(--accent)] bg-white/10 text-white' : 'border-white/15 text-white/50 hover:bg-white/10'}`}>
                 {layer.label}
               </button>
             );
           })}
+          <span className="hidden pt-1 text-xs text-white/40 md:block">Kliknij warstwę, żeby ją ukryć albo pokazać.</span>
         </div>
       )}
     </div>

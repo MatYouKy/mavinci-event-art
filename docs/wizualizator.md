@@ -517,6 +517,11 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Dymki przycisków w edytorze** (CRM) — pokazują się po sekundzie od najechania, kliknięcie przycisku zamyka dymek (i fokus po kliknięciu go nie otwiera — z klawiatury tak), a przyciski nad sceną mają dymki nad sobą: dymek „Światła” nie zasłania już suwaków „Sala” i „Dym”. Wspólny dymek CRM (`components/UI/Tooltip`) dostał opcje `openDelayMs` i `quietOnClick`, domyślnie bez zmian w innych miejscach.
 - **Mac** — przywrócone „Statyw Gravity” w palecie (`standSelected` zniknęło przy u428 — błąd budowania aplikacji).
 
+## Link dla klienta — pierwszy ekran bez przewijania (u434)
+
+- **Układ** (`/wizualizacja/<token>`, `SharedVisualizationView.tsx`, `SharedSceneViewer.tsx`) — nagłówek i scena 3D zajmują dokładnie wysokość okna: logo z lewej, nazwa i „N stołów · M miejsc” na środku, „Wizualizacja” z prawej, pod spodem scena na całą resztę wysokości, a warstwy (Scena i parkiet, Ekrany…) w kolumnie po prawej stronie sceny (na telefonie — przewijany rząd pod sceną). Obracanie, przybliżanie i warstwy działają bez przewijania strony.
+- **Niżej** — obracany podgląd, „Zobacz u siebie” (AR), widoki z wizualizatora i stopka z kontaktem; gdy przeliczenia nie ma (brak obrazów), stopka mieści się na pierwszym ekranie i strony nie da się przewinąć.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.
