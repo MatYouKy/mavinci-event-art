@@ -20,7 +20,7 @@ import {
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   speakerCabinets, speakerDelayText, speakerRearPatch, speakerStack, withSpeakerCabinets, type SpeakerCabinet,
   SPEAKER_POLE_LIMITS, movePoleRiders, speakerPole, speakerStackTop,
-  fixSpeakerStacks, speakerIsSub, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
+  fixSpeakerStacks, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
@@ -51,7 +51,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationTableware';
 import {
   LFC_STACK, LINA_GRID_ORIENTATIONS, LINA_GRID_TOP, LINA_SPLAYS, MEYER_GRID, MEYER_HARDWARE, formatSplays, linaBaseText, meyerAngleText, meyerHasGrid,
-  meyerModel, meyerRig, meyerSplayText, type MeyerRig,
+  meyerHardwareRef, meyerHardwareTilts, meyerModel, meyerRig, meyerSplayText, type MeyerRig,
 } from '@/lib/CRM/visualizations/visualizationMeyer';
 import {
   FLOOR_ZONE_DEFAULT, ROOM_MAX_SHAPES, ROOM_SHAPE_ALIGNS, ROOM_SHAPE_COLORS, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, ROOM_SHAPE_OPS, alignRoomShape,
@@ -2477,7 +2477,6 @@ function ItemPanel({
       {item.kind === 'speaker' && (() => {
         // Subwoofer (u440): bez statywu; podwieszony — tylko z olinowaniem (900-LFC: MRK-900 pod ramą MG-LEOPARD/900).
         const stacks = speakerStacks(entry?.catalog);
-        const sub = speakerIsSub(entry?.catalog);
         return (
           <label className="block">
             <span className={label}>Ustawienie</span>
@@ -2489,13 +2488,7 @@ function ItemPanel({
             ) : (
               <span className="mt-1 block text-sm text-[#e5e4e2]">{stacks[0].label}</span>
             )}
-            {sub && (
-              <span className="mt-1 block text-[11px] text-[#e5e4e2]/50">
-                {stacks.length > 1
-                  ? 'Subwoofer — na podłodze albo podwieszony na olinowaniu, bez statywu.'
-                  : 'Subwoofer — tylko na podłodze: nie stoi na statywie, a ten model nie ma olinowania do podwieszenia.'}
-              </span>
-            )}
+
           </label>
         );
       })()}
@@ -2618,20 +2611,18 @@ function ItemPanel({
  * rama (albo podłoże) pod listą; kąt każdej skrzyni, wysokość, masa i limity producenta. 900-LFC: stos na wózku MCF-900, olinowanie MRK-900 (w stosie do wyboru, domyślnie bez —
  * jak w magazynie), grono pod ramą MG-LEOPARD/900 (z katalogu).
  */
-/** Uchwyt LINA bez ramy (u438): jarzmo MYA-MINA/LINA albo uchwyt U MUB-MINA/LINA — wybór, adapter na sztycę, pochylenie, limity. */
-function MeyerHardwareFields({ item, rig, canEdit, onParams, onTilt }: {
-  item: SceneItem; rig: MeyerRig | null; canEdit: boolean; onParams: (patch: Record<string, SceneParamValue>) => void; onTilt: (tilt: number) => void;
+/** Uchwyt LINA bez ramy (u438): jarzmo MYA-MINA/LINA albo uchwyt U MUB-MINA/LINA — wybór i adapter na sztycę (pochylenie i kąty
+ * skrzyń od u444 — przy rysunku z boku, `MeyerRigPanel`). */
+function MeyerHardwareFields({ item, rig, canEdit, onParams }: {
+  item: SceneItem; rig: MeyerRig | null; canEdit: boolean; onParams: (patch: Record<string, SceneParamValue>) => void;
 }) {
   const stack = String(item.params.stack || 'ground');
   const hw = rig?.hardware ?? null;
-  const value = hw?.kind ?? '';
-  const count = rig?.cabinets.length ?? 1;
-  const kg = (v: number) => (Math.round(v * 100) / 100).toLocaleString('pl-PL');
   return (
     <div className="space-y-1">
       <label className="block">
         <span className={label}>Uchwyt LINA</span>
-        <select className={inputClass} disabled={!canEdit} value={value} onChange={(e) => onParams({ hardware: e.target.value })}>
+        <select className={inputClass} disabled={!canEdit} value={hw?.kind ?? ''} onChange={(e) => onParams({ hardware: e.target.value })}>
           <option value="">Bez uchwytu (rama MG-MINA albo skrzynie osobno)</option>
           <option value="mya">Jarzmo MYA-MINA/LINA — podwieszone do 3, na sztycy do 2</option>
           <option value="mub" disabled={stack === 'flown'}>Uchwyt U MUB-MINA/LINA — na podłożu albo sztycy do 2</option>
@@ -2642,28 +2633,6 @@ function MeyerHardwareFields({ item, rig, canEdit, onParams, onTilt }: {
           <input type="checkbox" disabled={!canEdit} checked={hw.adapter} onChange={(e) => onParams({ pole_mount: e.target.checked })} />
           Na sztycy (adapter 35 mm pod uchwytem)
         </label>
-      )}
-      {hw?.kind === 'mub' && count > 1 && (
-        <label className="block">
-          <span className={label}>Pochylenie kilku LINA na uchwycie U</span>
-          <select className={inputClass} disabled={!canEdit} value={String(MEYER_HARDWARE.mub.multiTilt.find((a) => Math.abs(a - item.tilt) < 1e-6) ?? '')}
-            onChange={(e) => onTilt(Number(e.target.value))}>
-            {!MEYER_HARDWARE.mub.multiTilt.some((a) => Math.abs(a - item.tilt) < 1e-6) && <option value="">{meyerAngleText(item.tilt)} — poza otworami uchwytu</option>}
-            {MEYER_HARDWARE.mub.multiTilt.map((a) => <option key={a} value={String(a)}>{meyerAngleText(a)}</option>)}
-          </select>
-        </label>
-      )}
-      {hw && (
-        <p className="text-xs text-[#e5e4e2]/60">
-          {hw.kind === 'mya'
-            ? rig?.flown
-              ? `Jarzmo wisi pionowo z punktu (wysokość elementu — wierzch płytki jarzma, otwór ½″ na zacisk); „Pochylenie” obraca skrzynie wokół sworznia: uptilt do 30°, downtilt do 90°. Płytka ${hw.plate?.kind === 'mpa2' ? 'MPA-2 na dolnej' : count === 3 ? 'MPA-3 na środkowej' : 'MPA-3 na'} LINA.`
-              : `Jarzmo odwrócone na adapterze 35 mm (wysokość elementu — wierzch sztycy); „Pochylenie” obraca skrzynie wokół sworznia: downtilt do 30°, uptilt do 90°. Płytka ${hw.plate?.kind === 'mpa2' ? 'MPA-2 na dolnej' : 'MPA-3 na'} LINA.`
-            : `Uchwyt U pod dolną LINA${hw.adapter ? ' na adapterze 35 mm (wysokość elementu — wierzch sztycy)' : ' (wysokość elementu — spód uchwytu)'}; pochylenie wokół tylnej śruby uchwytu: jedna LINA od −10° do +20°, kilka — 0°, +5° albo +10°.`}
-          {' '}Skrzynie na GuideALinks przy 0°. Masa: {kg(count * (rig?.cabinet.weight ?? 0) + MEYER_HARDWARE[hw.kind].weight)} kg
-          ({count} × {kg(rig?.cabinet.weight ?? 0)} kg + {kg(MEYER_HARDWARE[hw.kind].weight)} kg uchwytu{hw.adapter ? ', bez adaptera' : ''}).
-          {' '}W MAPP 3D skrzynie idą osobno (Individual Loudspeaker) z kątem skrzyń.
-        </p>
       )}
     </div>
   );
@@ -2676,20 +2645,60 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt }: {
   const rig = meyerRig(item, catalog);
   if (!rig) return null;
   const count = rig.cabinets.length;
-  if (rig.hardware) {
+  const p = rig.params;
+  const kg = (v: number) => (Math.round(v * 100) / 100).toLocaleString('pl-PL');
+  const splayOptions = LINA_SPLAYS.map((v) => ({ value: String(v), label: meyerSplayText(v) }));
+  const setSplay = (k: number, value: number) => {
+    const next = [...p.splays];
+    next[k] = value;
+    onParams({ splays: formatSplays(next) });
+  };
+  const splayRow = (k: number, title: string): MeyerArrayRow => ({
+    value: String(p.splays[k]), options: splayOptions, onChange: (v) => setSplay(k, Number(v)), title,
+  });
+  const warnings = rig.warnings.map((w) => <p key={w} className="text-xs text-amber-300">{w}</p>);
+  const hw = rig.hardware;
+  if (hw) {
+    // Uchwyt bez ramy (u444): rysunek z boku jak przy gronie — przy skrzyni na uchwycie pochylenie uchwytu, przy pozostałych kąt
+    // tylnego GuideALinka do skrzyni bliżej uchwytu; wiersz uchwytu — jego nazwa.
+    const ref = meyerHardwareRef(hw.kind, count);
+    const tilts = meyerHardwareTilts(rig);
+    const current = tilts.find((a) => Math.abs(a - item.tilt) < 1e-6);
+    const off = hw.kind === 'mub' && count > 1 ? ' — poza otworami uchwytu' : '';
+    const rows: MeyerArrayRow[] = rig.cabinets.map((_, k): MeyerArrayRow => {
+      if (k === ref) {
+        return {
+          value: String(current ?? item.tilt),
+          options: [
+            ...(current === undefined ? [{ value: String(item.tilt), label: `${meyerAngleText(item.tilt)}${off}` }] : []),
+            ...tilts.map((a) => ({ value: String(a), label: meyerAngleText(a) })),
+          ],
+          onChange: (v) => onTilt(Number(v)),
+          title: hw.kind === 'mub' ? `Pochylenie uchwytu U${hw.reversed ? ' (obrócony o 180° — w dół)' : ''}` : 'Pochylenie jarzma (wokół sworznia)',
+        };
+      }
+      return k < ref
+        ? splayRow(k, `Kąt między skrzynią ${k + 1} a ${k + 2} — tylny GuideALink`)
+        : splayRow(k - 1, `Kąt między skrzynią ${k} a ${k + 1} — tylny GuideALink`);
+    });
+    const frame: MeyerArrayFrame = {
+      kind: 'label', title: hw.adapter ? `${hw.label} na adapterze 35 mm` : hw.label,
+      text: `${hw.kind === 'mub' ? 'Uchwyt U' : 'Jarzmo'}${hw.reversed ? ' (obrócony)' : ''}${hw.adapter ? ' + adapter' : ''}`,
+    };
     return (
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
-        <p className={label}>Olinowanie Meyer Sound — {rig.hardware.label}</p>
-        <MeyerHardwareFields item={item} rig={rig} canEdit={canEdit} onParams={onParams} onTilt={onTilt} />
-        {rig.warnings.map((w) => <p key={w} className="text-xs text-amber-300">{w}</p>)}
+        <p className={label}>Olinowanie Meyer Sound — {hw.label}</p>
+        <MeyerHardwareFields item={item} rig={rig} canEdit={canEdit} onParams={onParams} />
+        <MeyerArrayView rig={rig} rows={rows} frame={frame} canEdit={canEdit} />
+        <p className="text-xs text-[#e5e4e2]/60">
+          {metres(rig.bounds.z1 - rig.bounds.z0)} · {kg(count * rig.cabinet.weight + MEYER_HARDWARE[hw.kind].weight)} kg z uchwytem
+        </p>
+        {warnings}
       </div>
     );
   }
   if (rig.model === '900-LFC') {
     const stack = String(item.params.stack || 'ground');
-    const hint = stack === 'flown'
-      ? rig.grid ? ' Grono pod ramą MG-LEOPARD/900.' : ' Rama MG-LEOPARD/900 nad gronem — wpisz ramę MG-LEOPARD na karcie sprzętu (Wizualizacja → rama do gron).'
-      : '';
     return (
       <div className="space-y-1">
         {stack === 'ground' && (
@@ -2698,35 +2707,27 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt }: {
             Na wózku MCF-900
           </label>
         )}
-        <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+        <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80" title={stack === 'flown' ? 'Podwieszone 900-LFC zawsze z olinowaniem MRK-900' : undefined}>
           <input type="checkbox" disabled={!canEdit || stack === 'flown'} checked={rig.rigging} onChange={(e) => onParams({ rigging: e.target.checked })} />
           Olinowanie MRK-900 (łączniki i sworznie na skrzyniach)
         </label>
-        {stack === 'flown' && <p className="text-xs text-[#e5e4e2]/60">Podwieszone 900-LFC zawsze z olinowaniem MRK-900.</p>}
-        <p className="text-xs text-[#e5e4e2]/60">Model 900-LFC z plików CAD Meyer Sound.{hint}</p>
-        {rig.warnings.map((w) => <p key={w} className="text-xs text-amber-300">{w}</p>)}
+        {stack === 'flown' && !rig.grid && (
+          <p className="text-xs text-[#e5e4e2]/60">Brak ramy MG-LEOPARD/900 — wpisz ją na karcie sprzętu (Wizualizacja → rama do gron).</p>
+        )}
+        {warnings}
       </div>
     );
   }
   if (!rig.array) {
-    const hint = !meyerHasGrid(catalog) ? ' Grono z kątami między skrzyniami — wpisz ramę MG-MINA na karcie sprzętu (Wizualizacja → rama do gron).'
-      : count < 2 ? ' Grono na ramie MG-MINA/LINA — od dwóch skrzyń.' : ' Grono na ramie — ustawienie „Podwieszony” albo „Na podłodze”.';
+    const hint = rig.model !== 'LINA' ? null : !meyerHasGrid(catalog) ? 'Grono z kątami — wpisz ramę MG-MINA na karcie sprzętu (Wizualizacja → rama do gron).' : null;
     return (
       <div className="space-y-1">
-        {rig.model === 'LINA' && <MeyerHardwareFields item={item} rig={rig} canEdit={canEdit} onParams={onParams} onTilt={onTilt} />}
-        <p className="text-xs text-[#e5e4e2]/60">Model {rig.model} z plików CAD Meyer Sound.{hint}</p>
+        {rig.model === 'LINA' && <MeyerHardwareFields item={item} rig={rig} canEdit={canEdit} onParams={onParams} />}
+        {hint && <p className="text-xs text-[#e5e4e2]/60">{hint}</p>}
       </div>
     );
   }
-  const p = rig.params;
-  const setSplay = (k: number, value: number) => {
-    const next = [...p.splays];
-    next[k] = value;
-    onParams({ splays: formatSplays(next) });
-  };
-  const kg = (v: number) => (Math.round(v * 100) / 100).toLocaleString('pl-PL');
   const weight = count * rig.cabinet.weight + (rig.grid ? MEYER_GRID.weight : 0);
-  const splayOptions = LINA_SPLAYS.map((v) => ({ value: String(v), label: meyerSplayText(v) }));
   // Wiersz skrzyni k (od góry): kąt łącznika od strony ramy — w gronie do skrzyni wyżej, w stosie do skrzyni niżej.
   const rows: MeyerArrayRow[] = rig.cabinets.map((_, k): MeyerArrayRow => {
     if (rig.flown) {
@@ -2735,17 +2736,9 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt }: {
           value: String(p.top), options: LINA_GRID_TOP[p.grid].map((a) => ({ value: String(a), label: meyerAngleText(a) })),
           onChange: (v) => onParams({ top: Number(v) }), title: 'Kąt górnej LINA pod ramą',
         }
-        : {
-          value: String(p.splays[k - 1]), options: splayOptions, onChange: (v) => setSplay(k - 1, Number(v)),
-          title: `Kąt między skrzynią ${k} a ${k + 1} — tylny GuideALink`,
-        };
+        : splayRow(k - 1, `Kąt między skrzynią ${k} a ${k + 1} — tylny GuideALink`);
     }
-    if (k < count - 1) {
-      return {
-        value: String(p.splays[k]), options: splayOptions, onChange: (v) => setSplay(k, Number(v)),
-        title: `Kąt między skrzynią ${k + 1} a ${k + 2} — tylny GuideALink`,
-      };
-    }
+    if (k < count - 1) return splayRow(k, `Kąt między skrzynią ${k + 1} a ${k + 2} — tylny GuideALink`);
     return p.groundFrame
       ? {
         value: String(p.base), options: LINA_SPLAYS.map((v) => ({ value: String(v), label: linaBaseText(v) })),
@@ -2771,20 +2764,12 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt }: {
       <p className={label}>
         Olinowanie Meyer Sound — {rig.flown ? 'grono pod ramą MG-MINA/LINA' : rig.grid ? 'stos na ramie MG-MINA/LINA' : 'stos bez ramy'}
       </p>
-      <MeyerHardwareFields item={item} rig={rig} canEdit={canEdit} onParams={onParams} onTilt={onTilt} />
+      <MeyerHardwareFields item={item} rig={rig} canEdit={canEdit} onParams={onParams} />
       <MeyerArrayView rig={rig} rows={rows} frame={frame} canEdit={canEdit} />
       <p className="text-xs text-[#e5e4e2]/60">
-        {rig.flown ? 'Przy każdej skrzyni kąt do skrzyni wyżej, przy górnej — kąt pod ramą.'
-          : p.groundFrame ? 'Przy każdej skrzyni kąt do skrzyni niżej, przy dolnej — tylny łącznik na ramie.'
-            : 'Przy każdej skrzyni kąt do skrzyni niżej; dolna stoi na podłożu.'}
-        {' '}Rysunek z boku, przód w prawo; po prawej kąt skrzyni (downtilt z minusem).
+        {metres(rig.bounds.z1 - rig.bounds.z0)} · {kg(weight)} kg{rig.grid ? ' z ramą' : ''}
       </p>
-      <p className="text-xs text-[#e5e4e2]/60">
-        Wysokość grona{rig.grid ? ' z ramą' : ''}: {metres(rig.bounds.z1 - rig.bounds.z0)}.
-        {' '}Masa: {kg(weight)} kg ({count} × {kg(rig.cabinet.weight)} kg{rig.grid ? ` + rama ${kg(MEYER_GRID.weight)} kg` : ''}).
-        {rig.flown ? ' Pochylenie (wyżej) przechyla ramę z gronem — silniki albo zawiesia różnej długości.' : ''}
-      </p>
-      {rig.warnings.map((w) => <p key={w} className="text-xs text-amber-300">{w}</p>)}
+      {warnings}
     </div>
   );
 }
@@ -2818,9 +2803,7 @@ function SpeakerPolePanel({ item, catalog, canEdit, onParams }: {
           <RoomDimension text="Długość sztycy nad skrzynią" value={Math.round(pole.length * 100) / 100} min={SPEAKER_POLE_LIMITS.min}
             max={SPEAKER_POLE_LIMITS.max} disabled={!canEdit} onCommit={(v) => set(v)} />
           <p className="text-xs text-[#e5e4e2]/60">
-            Gravity {pole.kind === 'sp' ? 'SP 2332 B (0,82–1,40 m)' : 'TLS P 431 (1,43–2,40 m)'}; wierzch sztycy {metres(item.z + pole.top)} nad
-            podłogą. Głośnik na sztycy: postaw go przy subwooferze, zaznacz oba i kliknij ikonę łączenia — stanie na końcu sztycy i będzie
-            jeździł razem z nią (LINA na jarzmie MYA albo uchwycie U z adapterem — tak samo).
+            Gravity {pole.kind === 'sp' ? 'SP 2332 B' : 'TLS P 431'} · wierzch {metres(item.z + pole.top)}
           </p>
           {pole.note && <p className="text-xs text-amber-300">{pole.note}</p>}
         </>
@@ -2854,15 +2837,9 @@ function SpeakerStackPanel({ item, catalog, canEdit, focus, onParams }: {
       <p className={label}>{count > 1 ? `Skrzynie w stosie — od góry (${rear ? `${rear} z ${count} tyłem` : 'wszystkie przodem'})` : 'Skrzynia'}</p>
       <SpeakerStackView stack={stack} cabinets={cabinets} canEdit={canEdit} focus={focus}
         onRear={(k, back) => write(cabinets.map((c, i) => (i === k ? speakerRearPatch(c, back, catalog) : c)))} onCabinet={change} />
-      <p className="text-xs text-[#e5e4e2]/60">
-        Kliknij skrzynię w widoku — wskaże jej wiersz; prawy przycisk — „Obróć tyłem” od razu.
-        {' '}Opóźnienie i polaryzacja trafiają do tabeli MAPP 3D — skrzynie z innymi ustawieniami dostają osobne wyjście procesora.
-        {count === 1 ? ' Stos: wpisz liczbę w „Skrzynie”.' : ''}
-      </p>
       {lfc && (
         <p className="text-xs text-[#e5e4e2]/60">
-          900-LFC (Meyer Sound): kardioida — trzy skrzynie, jedna tyłem; skrzynia tyłem — polaryzacja odwrócona i +{speakerDelayText(LFC_STACK.rearDelayMs)}
-          {' '}(ustawiane przy obróceniu). Proporcję skrzyń przodem i tyłem sprawdź w MAPP 3D.
+          Kardioida 900-LFC: 3 skrzynie, 1 tyłem (polaryzacja odwrócona, +{speakerDelayText(LFC_STACK.rearDelayMs)})
         </p>
       )}
       {processed > 0 && <p className="text-xs text-[#e5e4e2]/60">Skrzyń z opóźnieniem albo odwróconą polaryzacją: {processed}.</p>}

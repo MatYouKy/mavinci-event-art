@@ -241,7 +241,8 @@ def speaker_rows(scene: Scene) -> list[dict]:
         # Skrzynie w stosie (u437, od góry): skrzynia tyłem — osobny Individual Loudspeaker obrócony o 180° (przód skrzyni z tyłu
         # stosu); inne opóźnienie albo polaryzacja — osobne wyjście procesora. System Groundstacked — tylko gdy wszystkie skrzynie
         # stoją przodem z tymi samymi ustawieniami (element skrzyni tyłem w systemie MAPP 3D nie jest sprawdzony).
-        cabinets = speaker_cabinets(item, count)
+        # LINA (system liniowy, u444) — skrzynie zawsze przodem, bez osobnych opóźnień i polaryzacji.
+        cabinets = [SpeakerCabinet() for _ in range(count)] if rig and rig.model == "LINA" else speaker_cabinets(item, count)
         groups = _processing_groups(name, cabinets)
 
         def processed(r: dict, c: SpeakerCabinet) -> dict:

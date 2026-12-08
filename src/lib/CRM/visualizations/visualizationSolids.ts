@@ -454,7 +454,8 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[], cabinets
       });
     }
   }
-  // Jarzmo MYA-MINA/LINA (pionowo w osi obrotu), płytka MPA (z kątem skrzyń), uchwyt U i adapter na sztycę (u438).
+  // Jarzmo MYA-MINA/LINA (pionowo w osi obrotu), płytka MPA (z kątem skrzyń), uchwyt U (od u444 w obu ustawieniach, ze śrubami)
+  // i adapter na sztycę (u438).
   const hw = rig.hardware;
   if (hw) {
     const piece = (kind: MeyerHardwareMesh, x: number, z: number, a: number) => {
@@ -469,7 +470,9 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[], cabinets
       }
     };
     if (hw.kind === 'mya') piece(hw.inverted ? 'yoke-down' : 'yoke', hw.pivot[0], hw.pivot[1], 0);
-    else piece('ubracket', 0, hw.base, 0);
+    else piece(hw.reversed ? 'ubracket-back' : 'ubracket', 0, hw.base, 0);
+    // Śruby uchwytu U w punktach dolnej skrzyni (u444).
+    for (const [x, z] of hw.bolts) piece('ubolt', x, z, 0);
     if (hw.plate) piece(hw.plate.kind, hw.plate.pose.x, hw.plate.pose.z, hw.plate.pose.a);
     if (hw.adapter) piece('adapter', 0, 0, 0);
   }

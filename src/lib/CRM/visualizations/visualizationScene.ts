@@ -476,12 +476,14 @@ export const speakerDelayText = (ms: number) => `${(Math.round(ms * 100) / 100).
 /**
  * Skrzynie stosu od góry w układzie elementu (x — w przód, z — w górę od `item.z`): środek i kąt (z pochyleniem) oraz wymiary
  * skrzyni — z olinowania Meyer Sound (`meyerRig`) albo z wymiarów karty, jak bryły w `visualizationSolids.ts`. Grono na ramie
- * (LINA na MG-MINA albo model z ramą do gron w MAPP 3D, jak `speaker_array` w cad-service) i element bez głośnika — `null`
- * (skrzynie grona mają kąty, nie ustawienia stosu).
+ * (LINA na MG-MINA albo model z ramą do gron w MAPP 3D, jak `speaker_array` w cad-service), line array (u444) i element bez
+ * głośnika — `null` (skrzynie grona mają kąty, nie ustawienia stosu).
  */
 export function speakerStack(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entry: SceneCatalogEntry | null):
   { poses: { x: number; z: number; a: number }[]; depth: number; height: number; flown: boolean } | null {
   if (item.kind !== 'speaker') return null;
+  // Line array (u444): skrzyń systemu liniowego nie łączy się kardioidalnie — bez obracania tyłem, opóźnień i polaryzacji skrzyń.
+  if (speakerFamily(entry) === 'line') return null;
   const count = Math.max(1, Math.round(num(item.params.count, 1)));
   if (entry?.mapp?.model && entry.mapp.array_frame && count >= 2 && item.params.array !== false && !meyerHardware(item, meyerModel(entry))) return null;
   const rig = meyerRig(item, entry);
@@ -2356,6 +2358,8 @@ export function cadScene(
         if (rig?.hardware) {
           params.hardware = rig.hardware.kind;
           if (rig.hardware.kind === 'mub' && !rig.hardware.adapter) params.pole_mount = false;
+          // Kąty między skrzyniami na tylnych GuideALinks (u444) — jak w gronie: pierwszy (pod ramą) 0.
+          if (rig.params.splays.some((v) => v !== 0)) params.splays = [0, ...rig.params.splays];
         }
         // KS212C na boku (u443, `structures.py`): bryła na lewym boku, stos z nóżkami w gniazdach, sztyca w gnieździe na boku.
         if (speakerLaid(item, entry)) params.lay = 'side';

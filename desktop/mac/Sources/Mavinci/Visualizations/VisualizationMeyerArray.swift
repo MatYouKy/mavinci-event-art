@@ -6,7 +6,8 @@ import SwiftUI
 /// przód w prawo, z pochyleniem elementu), obok wiersze od góry — jeden na skrzynię (wybór kąta i kąt skrzyni) i wiersz ramy
 /// (nad gronem podwieszonym, pod stosem). Skala i przesunięcie rysunku są dobrane tak, żeby skrzynie stały na wysokości swoich
 /// wierszy; cienka linia prowadzi od frontu skrzyni (i od ramy) do jej wiersza. Najechanie na wiersz albo na skrzynię podświetla
-/// skrzynię, jej oś i łączniki, które ustawia jej kąt (`MeyerLink.row`); kliknięcie skrzyni na rysunku zaznacza jej wiersz.
+/// skrzynię, jej oś i łączniki, które ustawia jej kąt (`MeyerLink.row`); kliknięcie skrzyni na rysunku zaznacza jej wiersz. Od u444
+/// także LINA na jarzmie MYA i uchwycie U MUB: zamiast ramy — uchwyt z boku (`SceneMeyer.hardwareSide`) i wiersz z jego nazwą.
 struct MeyerArrayView: View {
     /// Wiersz skrzyni: wybrana wartość (`nil` — skrzynia bez kąta do ustawienia, np. dolna w stosie bez ramy), opcje, co ustawia
     /// wybór, tekst zamiast wyboru i zapis wyboru.
@@ -18,10 +19,12 @@ struct MeyerArrayView: View {
         var set: (Double) -> Void
     }
 
-    /// Wiersz ramy: orientacja ramy grona podwieszonego (`SceneMeyer.orientations`) albo stos na ramie MG-MINA/LINA.
+    /// Wiersz ramy: orientacja ramy grona podwieszonego (`SceneMeyer.orientations`), stos na ramie MG-MINA/LINA albo uchwyt (u444 —
+    /// nazwa i dymek).
     enum Frame {
         case orientation(String, (String) -> Void)
         case stand(Bool, (Bool) -> Void)
+        case label(String, String)
     }
 
     let rig: MeyerRig
@@ -114,6 +117,9 @@ struct MeyerArrayView: View {
                     .disabled(!canEdit)
                     .help("Stos na ramie MG-MINA/LINA (groundstack)")
                 Spacer(minLength: 0)
+            case let .label(text, help):
+                Text(text).font(.caption).lineLimit(1).help(help)
+                Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 4)
@@ -142,10 +148,8 @@ struct MeyerArrayView: View {
 
     private var fit: Fit {
         var targets: [(z: Double, y: Double)] = rig.cabinets.indices.map { k in (z: rig.cabinets[k].z, y: centerY(cabinetRow(k))) }
-        if let grid = rig.grid {
-            let box = SceneMeyer.gridBox(for: grid.model)
-            let middle = SceneMeyer.gridPoint(grid, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2)
-            targets.append((z: middle.y, y: centerY(frameRowIndex)))
+        if let main = frameShapes.first, !main.isEmpty {
+            targets.append((z: main.reduce(0.0) { $0 + $1.y } / Double(main.count), y: centerY(frameRowIndex)))
         }
         let n = Double(targets.count)
         let mz = targets.reduce(0.0) { $0 + $1.z } / n, my = targets.reduce(0.0) { $0 + $1.y } / n
@@ -168,11 +172,16 @@ struct MeyerArrayView: View {
         SceneMeyer.sideOutline(rig.model).map { view.at(SceneMeyer.point(rig.cabinets[k], $0.x, $0.y)) }
     }
 
-    private func frameShape(_ view: Fit) -> [CGPoint]? {
-        guard let grid = rig.grid else { return nil }
-        let box = SceneMeyer.gridBox(for: grid.model)
-        return [(box.x0, box.z0), (box.x1, box.z0), (box.x1, box.z1), (box.x0, box.z1)].map { view.at(SceneMeyer.gridPoint(grid, $0.0, $0.1)) }
+    /// Rama (obrys) albo uchwyt z boku (u444; pierwszy wielokąt — sam uchwyt, do linii od wiersza) w układzie elementu.
+    private var frameShapes: [[SIMD2<Double>]] {
+        if let grid = rig.grid {
+            let box = SceneMeyer.gridBox(for: grid.model)
+            return [[(box.x0, box.z0), (box.x1, box.z0), (box.x1, box.z1), (box.x0, box.z1)].map { SceneMeyer.gridPoint(grid, $0.0, $0.1) }]
+        }
+        return SceneMeyer.hardwareSide(rig)
     }
+
+    private func frameShape(_ view: Fit) -> [[CGPoint]] { frameShapes.map { $0.map { view.at($0) } } }
 
     private func polygon(_ points: [CGPoint]) -> Path {
         var path = Path()
@@ -192,7 +201,7 @@ struct MeyerArrayView: View {
     private func hit(_ location: CGPoint) -> Int? {
         let view = fit
         if let k = rig.cabinets.indices.last(where: { polygon(cabinetShape($0, view)).contains(location) }) { return k }
-        if let shape = frameShape(view), polygon(shape).contains(location) { return -1 }
+        if frameShape(view).contains(where: { polygon($0).contains(location) }) { return -1 }
         return nil
     }
 
@@ -208,9 +217,9 @@ struct MeyerArrayView: View {
             context.stroke(line(CGPoint(x: 0, y: y), CGPoint(x: width, y: y)), with: .color(light.opacity(0.3)), lineWidth: 1)
         }
         let dash = StrokeStyle(lineWidth: 1, dash: [2, 2])
-        let frame = frameShape(view)
-        if let frame {
-            let start = CGPoint(x: frame.map(\.x).max() ?? 0, y: frame.map(\.y).reduce(0, +) / CGFloat(frame.count))
+        let frames = frameShape(view)
+        if let main = frames.first, !main.isEmpty {
+            let start = CGPoint(x: main.map(\.x).max() ?? 0, y: main.map(\.y).reduce(0, +) / CGFloat(main.count))
             context.stroke(line(start, CGPoint(x: width, y: CGFloat(centerY(frameRowIndex)))),
                            with: .color(active == -1 ? gold.opacity(0.8) : light.opacity(0.22)), style: dash)
         }
@@ -227,11 +236,8 @@ struct MeyerArrayView: View {
                 context.stroke(line(front, end), with: .color(gold.opacity(0.95)), lineWidth: 1.25)
             }
         }
-        if let frame {
-            let path = polygon(frame)
-            context.fill(path, with: .color(active == -1 ? gold.opacity(0.35) : light.opacity(0.3)))
-            context.stroke(path, with: .color(active == -1 ? gold : light.opacity(0.35)), lineWidth: 1)
-        }
+        // Rama pod skrzyniami; uchwyt (u444) na skrzyniach — boki uchwytu U i płytki MPA są na zewnątrz skrzyń.
+        if rig.hardware == nil { drawFrames(&context, frames, active: active) }
         let tall = CGFloat(rig.cabinet.height * view.s)
         for k in rig.cabinets.indices {
             let on = active == k
@@ -256,6 +262,16 @@ struct MeyerArrayView: View {
             for p in [a, b] {
                 context.fill(Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius)), with: .color(color))
             }
+        }
+        if rig.hardware != nil { drawFrames(&context, frames, active: active) }
+    }
+
+    /// Rama albo uchwyt (wiersz ramy podświetlony — złoty).
+    private func drawFrames(_ context: inout GraphicsContext, _ frames: [[CGPoint]], active: Int?) {
+        for shape in frames {
+            let path = polygon(shape)
+            context.fill(path, with: .color(active == -1 ? theme.accent.opacity(0.35) : Color.primary.opacity(rig.hardware != nil ? 0.4 : 0.3)))
+            context.stroke(path, with: .color(active == -1 ? theme.accent : Color.primary.opacity(0.35)), lineWidth: 1)
         }
     }
 }

@@ -93,8 +93,9 @@ struct MeyerRig {
     var hardware: MeyerHardwareRig? = nil
 }
 
-/// Uchwyt LINA w olinowaniu (u438, jak `MeyerHardwareRig` w CRM): oś obrotu skrzyń (MYA — sworzeń jarzma, MUB — tylna śruba uchwytu U),
-/// jarzmo odwrócone (na sztycy), spód płyty uchwytu U nad `item.z`, płytka MPA (rodzaj i położenie ze skrzyniami) i adapter na sztycę.
+/// Uchwyt LINA w olinowaniu (u438, jak `MeyerHardwareRig` w CRM): oś obrotu skrzyń (MYA — sworzeń jarzma, MUB — śruba uchwytu U),
+/// jarzmo odwrócone (na sztycy), spód płyty uchwytu U nad `item.z`, płytka MPA (rodzaj i położenie ze skrzyniami), adapter na sztycę;
+/// od u444 uchwyt U obrócony o 180° (pochylenie w dół, szczelina z tyłu) i śruby uchwytu U w punktach dolnej skrzyni.
 struct MeyerHardwareRig {
     let kind: String
     let label: String
@@ -103,6 +104,8 @@ struct MeyerHardwareRig {
     let base: Double
     let plate: (kind: String, pose: MeyerPose)?
     let adapter: Bool
+    var reversed = false
+    var bolts: [SIMD2<Double>] = []
 }
 
 enum SceneMeyer {
@@ -171,7 +174,9 @@ enum SceneMeyer {
     // Uchwyty LINA bez ramy (`params.hardware`, jak `MEYER_HARDWARE` w CRM): jarzmo MYA-MINA/LINA (PN 40.207.104.01, 5,85 kg) —
     // podwieszone do 3 LINA (uptilt do 30°, downtilt do 90°), na sztycy do 2 (downtilt do 30°, uptilt do 90°); płytka MPA-2 przy dwóch
     // skrzyniach (na dolnej), MPA-3 przy jednej i trzech (na środkowej). Uchwyt U MUB-MINA/LINA (PN 40.207.030.01, 2,63 kg) — na
-    // podłożu albo na sztycy do 2 LINA; jedna LINA od −10° do +20° (uptilt), kilka — 0°, +5°, +10°. Na sztycę — adapter 35 mm.
+    // podłożu albo na sztycy do 2 LINA; jedna LINA w ustawieniu maksymalnego uptiltu (szczelina z przodu) płynnie od 0° do +20°,
+    // w ustawieniu maksymalnego downtiltu (uchwyt obrócony o 180°, szczelina z tyłu) od +10° do −10°; dwie — tylko 0°, +5°, +10° w obu
+    // ustawieniach (u444). Na sztycę — adapter 35 mm.
     // Źródła: Meyer Sound „QuickFly Rigging” i rysunek „LINA 2D” (lina_2d.dwg): wymiary, położenie osi obrotu względem skrzyń.
     static let hardwareKinds: [(value: String, label: String, weight: Double)] = [
         ("mya", "Jarzmo MYA-MINA/LINA", 5.85), ("mub", "Uchwyt MUB-MINA/LINA", 2.63),
@@ -190,8 +195,10 @@ enum SceneMeyer {
     private static let yTopY = 0.079375, yKnob = 0.0155, yKnobOut = 0.025, yPivotX = 0.0106, yPivotTwo = 0.1077
     // Uchwyt U (początek pod osią sztycy na spodzie płyty): płyta 152,4 × 480,5 × 3,8 mm, boki 3 mm do 108,7 mm, tylna śruba (oś
     // pochylenia) 63,5 mm za osią i 63,5 mm nad spodem; spód LINA 18,5 mm nad spodem płyty, oś sztycy 14,2 mm przed środkiem LINA.
+    // Szczelina z przodu — łuk wokół tylnej śruby (125,5 mm), przy 0° śruba skrzyni na jej dole: 61,5 mm przed osią sztycy, 52,6 mm nad
+    // spodem (u444, rysunek LINA 2D — oba ustawienia, uchwyt obrócony o 180° wokół osi sztycy).
     private static let uHalf = 0.0762, uHalfY = 0.24025, uInner = 0.2373, uPlate = 0.0038, uLift = 0.0185, uAxisX = 0.0142
-    private static let uBoltX = -0.0635, uBoltZ = 0.0635
+    private static let uBoltX = -0.0635, uBoltZ = 0.0635, uSlotX = 0.06149, uSlotZ = 0.05257
     private static let uSide: [SIMD2<Double>] = [
         SIMD2(-0.0762, 0), SIMD2(0.0762, 0), SIMD2(0.0762, 0.0572), SIMD2(0.0705, 0.0978), SIMD2(0.068, 0.1036), SIMD2(0.0568, 0.1087),
         SIMD2(-0.0668, 0.0758), SIMD2(-0.0725, 0.0725), SIMD2(-0.0762, 0.0635),
@@ -222,34 +229,49 @@ enum SceneMeyer {
         return SIMD2(c.x + d.x * cos(t) + d.y * sin(t), c.y - d.x * sin(t) + d.y * cos(t))
     }
 
-    /// LINA na jarzmie MYA-MINA/LINA albo na uchwycie U MUB-MINA/LINA (jak `hardwareRig` w CRM): skrzynie na GuideALinks przy 0°,
-    /// oś obrotu w osi elementu, pochylenie obraca skrzynie wokół niej — jarzmo pionowo, uchwyt U poziomo. Podwieszone: `item.z` —
+    /// LINA na jarzmie MYA-MINA/LINA albo na uchwycie U MUB-MINA/LINA (jak `hardwareRig` w CRM): skrzynie na GuideALinks (od u444
+    /// z kątami między skrzyniami, skrzynia na uchwycie przy 0°), oś obrotu w osi elementu, pochylenie obraca skrzynie wokół niej —
+    /// jarzmo pionowo, uchwyt U poziomo (przy pochyleniu w dół obrócony o 180°). Podwieszone: `item.z` —
     /// punkt zawieszenia; na podłożu, sztycy i statywie: `item.z` — spód uchwytu (na sztycy — wierzch sztycy, adapter pod uchwytem).
     private static func hardwareRig(_ item: SceneItem, _ cabinet: MeyerCabinet, _ params: MeyerRigParams, _ count: Int,
                                     _ stack: String, _ kind: String) -> MeyerRig {
         let flown = stack == "flown"
         let t = item.tilt
         var warnings: [String] = []
-        var column: [MeyerPose] = [MeyerPose(x: 0, z: 0, a: 0)]
-        var links: [MeyerLink] = []
+        // Skrzynia na uchwycie: MUB — dolna, MYA — z płytką MPA (przy dwóch dolna, przy jednej i trzech środkowa).
+        let ref = hardwareRef(kind, count)
+        // Kolumna od góry na GuideALinks z kątami między skrzyniami (u444, tylny łącznik); kąt ustawia wiersz skrzyni dalszej
+        // od uchwytu. Potem obrót całej kolumny tak, żeby skrzynia na uchwycie stała przy 0°.
+        var raw: [MeyerPose] = [MeyerPose(x: 0, z: 0, a: 0)]
+        var rawLinks: [MeyerLink] = []
         for k in 1..<max(1, count) {
-            let upper = column[k - 1]
+            let upper = raw[k - 1]
             let hinge = point(upper, frontX, frontZ - pitch)
-            let lower = through(hinge, frontX, frontZ, 0)
-            links += [MeyerLink(from: point(upper, frontX, -frontZ), to: hinge, row: k),
-                      MeyerLink(from: point(upper, rearX, -rearZ), to: point(lower, rearX, rearZ), row: k)]
-            column.append(lower)
+            let splay = k - 1 < params.splays.count ? params.splays[k - 1] : 0
+            let lower = through(hinge, frontX, frontZ, upper.a + splay)
+            let row = k - 1 < ref ? k - 1 : k
+            rawLinks += [MeyerLink(from: point(upper, frontX, -frontZ), to: hinge, row: row),
+                         MeyerLink(from: point(upper, rearX, -rearZ), to: point(lower, rearX, rearZ), row: row)]
+            raw.append(lower)
         }
+        let center0 = SIMD2(raw[ref].x, raw[ref].z), a0 = raw[ref].a
+        func level(_ p: SIMD2<Double>) -> SIMD2<Double> { rotate(p, around: center0, -a0) }
+        let column = raw.map { pose -> MeyerPose in
+            let p = level(SIMD2(pose.x, pose.z))
+            return MeyerPose(x: p.x, z: p.y, a: pose.a - a0)
+        }
+        let links = rawLinks.map { MeyerLink(from: level($0.from), to: level($0.to), row: $0.row) }
         let adapter = stack == "stand" || (!flown && (kind == "mya" || item.params["pole_mount"]?.bool != false))
         let lift = adapter ? poleAdapter.height : 0
         let pivot: SIMD2<Double>
         let shift: SIMD2<Double>
         var base = 0.0
         var plateKind: String? = nil
+        var reversed = false
+        var inserts: [SIMD2<Double>] = []
         if kind == "mya" {
             // Sworzeń jarzma: przy jednej skrzyni w jej środku, przy dwóch — 107,7 mm nad środkiem dolnej, przy trzech — w środkowej.
-            let ref = count == 2 ? 1 : (count - 1) / 2
-            let local = SIMD2(yPivotX, column[ref].z + (count == 2 ? yPivotTwo : 0))
+            let local = SIMD2(column[ref].x + yPivotX, column[ref].z + (count == 2 ? yPivotTwo : 0))
             pivot = flown ? SIMD2(0, -yTop) : SIMD2(0, lift + yTop)
             shift = pivot - local
             plateKind = count == 2 ? "mpa2" : "mpa3"
@@ -261,16 +283,28 @@ enum SceneMeyer {
                                 : "Jarzmo na sztycy: downtilt najwyżej 30°, uptilt najwyżej 90° (Meyer Sound).")
             }
         } else {
-            // Spód dolnej LINA 18,5 mm nad spodem płyty uchwytu U, oś sztycy 14,2 mm przed środkiem LINA; obrót wokół tylnej śruby.
+            // Śruby skrzyni: tylna w otworze osi szczeliny, przednia na dole szczeliny. W górę albo 0° — szczelina z przodu: jedna LINA
+            // wokół tylnej śruby, dwie — wokół przedniej (otwory tylne 0°, +5°, +10°); w dół — uchwyt obrócony o 180°, przednia śruba
+            // skrzyni w przednim otworze osi szczeliny, obrót wokół niej.
             base = lift
-            let bottom = column[column.count - 1]
-            shift = SIMD2(-uAxisX - bottom.x, base + uLift + hh - bottom.z)
-            pivot = SIMD2(uBoltX, base + uBoltZ)
+            let bottom = column[ref]
+            let rear = SIMD2(uBoltX + uAxisX, uBoltZ - uLift), fore = SIMD2(uSlotX + uAxisX, uSlotZ - uLift)
+            reversed = t > 1e-9
+            let zero: SIMD2<Double>
+            if reversed {
+                pivot = SIMD2(-uBoltX, base + uBoltZ)
+                zero = pivot - fore
+            } else {
+                zero = SIMD2(-uAxisX, base + uLift)
+                pivot = zero + (count > 1 ? fore : rear)
+            }
+            shift = SIMD2(zero.x - bottom.x, zero.y + hh - bottom.z)
+            inserts = [rear, fore].map { SIMD2(bottom.x + $0.x, bottom.z - hh + $0.y) }
             if count > mubMax { warnings.append("Na uchwycie MUB-MINA/LINA stoją najwyżej \(mubMax) LINA (Meyer Sound).") }
             if count > 1 && !mubMultiTilt.contains(where: { abs($0 - t) < 1e-6 }) {
-                warnings.append("Kilka LINA na uchwycie MUB-MINA/LINA: pochylenie tylko 0°, +5° albo +10° (uptilt, Meyer Sound).")
+                warnings.append("Dwie LINA na uchwycie MUB-MINA/LINA: Meyer Sound podaje tylko 0°, +5° i +10° (w obu ustawieniach uchwytu).")
             } else if count == 1 && (t < mubSingleTilt.0 - 1e-9 || t > mubSingleTilt.1 + 1e-9) {
-                warnings.append("Jedna LINA na uchwycie MUB-MINA/LINA: pochylenie od −10° do +20° (Meyer Sound).")
+                warnings.append("Jedna LINA na uchwycie MUB-MINA/LINA: od −10° do +20° (Meyer Sound).")
             }
         }
         let center = pivot
@@ -299,7 +333,7 @@ enum SceneMeyer {
         if adapter { zs.append(0) }
         let plate: (kind: String, pose: MeyerPose)? = plateKind.map { (kind: $0, pose: MeyerPose(x: pivot.x, z: pivot.y, a: t)) }
         let hw = MeyerHardwareRig(kind: kind, label: hardwareLabel(kind), pivot: pivot, inverted: kind == "mya" && !flown, base: base,
-                                  plate: plate, adapter: adapter)
+                                  plate: plate, adapter: adapter, reversed: reversed, bolts: inserts.map(move))
         return MeyerRig(model: cabinet.model, cabinet: cabinet, array: false, flown: flown, params: params, cabinets: cabinets, grid: nil,
                         caster: nil, rigging: false, links: moved, x0: xs.min() ?? 0, x1: xs.max() ?? 0,
                         half: max(cabinet.overall / 2, kind == "mya" ? yOuter + yKnobOut : uHalfY), z0: zs.min() ?? 0, z1: zs.max() ?? 0,
@@ -307,8 +341,9 @@ enum SceneMeyer {
     }
 
     /// Siatki uchwytów LINA (jak `meyerHardwareMeshes` w CRM): `yoke` / `yoke-down` (jarzmo, początek w osi obrotu), `mpa2` / `mpa3`
-    /// (płytki w osi obrotu, w układzie skrzyni), `ubracket` i `adapter` (początek na spodzie w osi sztycy).
-    static let hardwareMeshKinds: Set<String> = ["yoke", "yoke-down", "mpa2", "mpa3", "ubracket", "adapter"]
+    /// (płytki w osi obrotu, w układzie skrzyni), `ubracket` / `ubracket-back` (u444 — obrócony o 180°) i `adapter` (początek na spodzie
+    /// w osi sztycy), `ubolt` (u444 — śruby uchwytu U, w osi śruby).
+    static let hardwareMeshKinds: Set<String> = ["yoke", "yoke-down", "mpa2", "mpa3", "ubracket", "ubracket-back", "ubolt", "adapter"]
 
     private static func hardwareMeshes(_ kind: String) -> [MeyerMesh] {
         let parts = Parts("meyer:\(kind)")
@@ -342,12 +377,17 @@ enum SceneMeyer {
                 parts.of(colors.rig).prism(mpaOutline[kind] ?? [], min(a, b), max(a, b))
             }
             parts.of(colors.pin).cylinder(SIMD3(0, -mpaY.1 - 0.004, 0), SIMD3(0, mpaY.1 + 0.004, 0), 0.006, 10)
-        } else if kind == "ubracket" {
+        } else if kind == "ubracket" || kind == "ubracket-back" {
+            // Obrócony o 180° wokół osi sztycy (u444) — lustro w x (płyta symetryczna).
+            let outline = kind == "ubracket" ? uSide : uSide.reversed().map { SIMD2(-$0.x, $0.y) }
             steel.box(-uHalf, uHalf, -uHalfY, uHalfY, 0, uPlate)
             for side in [1.0, -1.0] {
                 let a = side * uInner, b = side * uHalfY
-                steel.prism(uSide, min(a, b), max(a, b))
-                parts.of(colors.pin).cylinder(SIMD3(uBoltX, b, uBoltZ), SIMD3(uBoltX, side * (uHalfY + 0.008), uBoltZ), 0.009, 10)
+                steel.prism(outline, min(a, b), max(a, b))
+            }
+        } else if kind == "ubolt" {
+            for side in [1.0, -1.0] {
+                parts.of(colors.pin).cylinder(SIMD3(0, side * uHalfY, 0), SIMD3(0, side * (uHalfY + 0.008), 0), 0.009, 10)
             }
         } else {
             // Adapter na sztycę 35 mm: płyta pod uchwytem, gniazdo rury (Ø 45 / 35 mm), żebra i śruba z pokrętłem.
@@ -367,6 +407,52 @@ enum SceneMeyer {
             parts.of(colors.hole).cylinder(SIMD3(0.06, -0.025, 0.035), SIMD3(0.06, 0.025, 0.035), 0.007, 10)
         }
         return parts.done()
+    }
+
+    /// Skrzynia na uchwycie (u444, jak `meyerHardwareRef` w CRM): MUB — dolna, MYA — z płytką MPA (przy dwóch dolna, przy jednej
+    /// i trzech środkowa); od góry.
+    static func hardwareRef(_ kind: String, _ count: Int) -> Int { kind == "mub" ? count - 1 : count == 2 ? 1 : (count - 1) / 2 }
+
+    /// Pochylenia do wyboru przy skrzyni na uchwycie (u444, jak `meyerHardwareTilts`) [°, + przód w dół], od uptiltu do downtiltu:
+    /// MUB — dwie LINA 0°, +5°, +10°, jedna od +20° do −10° co 1°; MYA podwieszone od +30° do −90°, na sztycy od +90° do −30° — co 5°.
+    static func hardwareTilts(_ rig: MeyerRig) -> [Double] {
+        guard let hw = rig.hardware else { return [] }
+        func range(_ lo: Double, _ hi: Double, _ step: Double) -> [Double] {
+            (0...Int(((hi - lo) / step).rounded())).map { lo + Double($0) * step }
+        }
+        if hw.kind == "mub" { return rig.cabinets.count > 1 ? mubMultiTilt.sorted() : range(mubSingleTilt.0, mubSingleTilt.1, 1) }
+        let span = rig.flown ? myaFlownTilt : myaPoleTilt
+        return range(span.0, span.1, 5)
+    }
+
+    /// Uchwyt z boku do rysunku olinowania (u444, jak `meyerHardwareSide`) — wielokąty w układzie elementu [m]: MUB — bok uchwytu U
+    /// (obrócony o 180° przy pochyleniu w dół), śruby, adapter; MYA — płytka górna i rura jarzma, płytka MPA, adapter. Pierwszy —
+    /// sam uchwyt (do linii od wiersza).
+    static func hardwareSide(_ rig: MeyerRig) -> [[SIMD2<Double>]] {
+        guard let hw = rig.hardware else { return [] }
+        func rect(_ x0: Double, _ x1: Double, _ z0: Double, _ z1: Double) -> [SIMD2<Double>] {
+            let lo = Swift.min(z0, z1), hi = Swift.max(z0, z1)
+            return [SIMD2(x0, lo), SIMD2(x1, lo), SIMD2(x1, hi), SIMD2(x0, hi)]
+        }
+        var out: [[SIMD2<Double>]] = []
+        if hw.kind == "mub" {
+            let outline = hw.reversed ? uSide.reversed().map { SIMD2(-$0.x, $0.y) } : uSide
+            out.append(outline.map { SIMD2($0.x, hw.base + $0.y) })
+            for b in hw.bolts {
+                out.append((0..<8).map { i -> SIMD2<Double> in
+                    let a = Double(i) * .pi / 4
+                    return SIMD2(b.x + 0.009 * cos(a), b.y + 0.009 * sin(a))
+                })
+            }
+        } else {
+            let k: Double = hw.inverted ? -1 : 1
+            let p = hw.pivot
+            out.append(rect(p.x - yTopX, p.x + yTopX, p.y + k * yBarTop, p.y + k * yTop))
+            out.append(rect(p.x - yTube, p.x + yTube, p.y, p.y + k * yBarTop))
+            if let plate = hw.plate { out.append((mpaOutline[plate.kind] ?? []).map { point(plate.pose, $0.x, $0.y) }) }
+        }
+        if hw.adapter { out.append(rect(-poleAdapter.halfX, poleAdapter.halfX, 0, poleAdapter.height)) }
+        return out
     }
 
     /// Obrys siatki uchwytu w jej układzie (do ramki zaznaczania): x0, x1, połowa szerokości, z0, z1.

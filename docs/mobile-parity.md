@@ -3429,3 +3429,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationStructures.swift`, `VisualizationSpeakerStack.swift` (`SceneSpeakerLay`), `VisualizationModels.swift`, `VisualizationEditorView.swift` — te same liczby.
 - **Wizualizator** — `structures.py` (`QSC_KS_SIDE`, `QSC-KS212C-side`), `geometry.py` (`speaker_laid`), `export_mapp.py`, test `test_qsc_ks_laid`, README.
 - **Telefon, serwer, migracja** — bez zmian (nowy parametr sceny `lay` przechodzi przez sprawdzenie sceny).
+
+## LINA na jarzmie i uchwycie U — rysunek z boku, uchwyt U w obu ustawieniach (u444)
+
+- **CRM i link dla klienta** — `visualizationMeyer.ts`, `visualizationSolids.ts`, `visualizationScene.ts`, `MeyerArrayView.tsx`, `VisualizationEditor.tsx` (rysunek z boku dla uchwytów, mniej opisów).
+- **Mac** — `VisualizationMeyer.swift`, `VisualizationMeyerArray.swift`, `VisualizationModels.swift`, `VisualizationEditorView.swift`, `VisualizationSpeakerStack.swift` — te same liczby i wiersze.
+- **Wizualizator** — `meyer.py`, `geometry.py`, `export_mapp.py`, test `test_mub_reversed_and_splays`, README.
+- **Telefon, serwer, migracja** — bez zmian.

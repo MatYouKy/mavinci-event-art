@@ -92,6 +92,8 @@ enum SceneSpeakerStack {
     /// model z ramą do gron w MAPP 3D, jak `speaker_array` w cad-service) i element bez głośnika — `nil`.
     static func stack(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Stack? {
         guard item.kind == .speaker else { return nil }
+        // Line array (u444): skrzyń systemu liniowego nie łączy się kardioidalnie — bez obracania tyłem, opóźnień i polaryzacji skrzyń.
+        if SceneSpeakerFamily.of(entry) == .line { return nil }
         let count = max(1, Int(item.number("count", 1).rounded()))
         if let mapp = entry?.mapp, !(mapp["model"] ?? "").isEmpty, !(mapp["array_frame"] ?? "").isEmpty, count >= 2,
            item.params["array"]?.bool != false, SceneMeyer.hardware(item, SceneMeyer.model(entry)) == nil {
@@ -164,9 +166,6 @@ struct SpeakerStackView: View {
         let processed = cabinets.filter { $0.delay > 0 || $0.invert }.count
         let facing: String = rearCount > 0 ? "\(rearCount) z \(count) tyłem" : "wszystkie przodem"
         let header: String = count > 1 ? "Skrzynie w stosie — od góry (\(facing))" : "Skrzynia"
-        let hint: String = "Kliknij skrzynię w widoku — wskaże jej wiersz; prawy przycisk — „Obróć tyłem” od razu. Opóźnienie i polaryzacja "
-            + "trafiają do tabeli MAPP 3D — skrzynie z innymi ustawieniami dostają osobne wyjście procesora."
-            + (count == 1 ? " Stos: wpisz liczbę w „Skrzynie”." : "")
         VStack(alignment: .leading, spacing: 6) {
             Text(header).font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .top, spacing: 8) {
@@ -186,9 +185,8 @@ struct SpeakerStackView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(hint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if SceneMeyer.model(entry) == .lfc {
-                Text("900-LFC (Meyer Sound): kardioida — trzy skrzynie, jedna tyłem; skrzynia tyłem — polaryzacja odwrócona i +\(SceneSpeakerStack.delayText(SceneMeyer.lfcRearDelayMs)) (ustawiane przy obróceniu). Proporcję skrzyń przodem i tyłem sprawdź w MAPP 3D.")
+                Text("Kardioida 900-LFC: 3 skrzynie, 1 tyłem (polaryzacja odwrócona, +\(SceneSpeakerStack.delayText(SceneMeyer.lfcRearDelayMs)))")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if processed > 0 {

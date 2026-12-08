@@ -2728,7 +2728,8 @@ extension SceneGeometry {
                                       meshKey: mesh.key, origin: origin, detail: true))
             }
         }
-        // Jarzmo MYA-MINA/LINA (pionowo w osi obrotu), płytka MPA (z kątem skrzyń), uchwyt U i adapter na sztycę (u438).
+        // Jarzmo MYA-MINA/LINA (pionowo w osi obrotu), płytka MPA (z kątem skrzyń), uchwyt U (od u444 w obu ustawieniach, ze śrubami)
+        // i adapter na sztycę (u438).
         if let hw = rig.hardware {
             func piece(_ kind: String, _ x: Double, _ z: Double, _ a: Double) {
                 let box = SceneMeyer.hardwareBox(kind)
@@ -2744,7 +2745,9 @@ extension SceneGeometry {
             if hw.kind == "mya" {
                 piece(hw.inverted ? "yoke-down" : "yoke", hw.pivot.x, hw.pivot.y, 0)
             } else {
-                piece("ubracket", 0, hw.base, 0)
+                piece(hw.reversed ? "ubracket-back" : "ubracket", 0, hw.base, 0)
+                // Śruby uchwytu U w punktach dolnej skrzyni (u444).
+                for bolt in hw.bolts { piece("ubolt", bolt.x, bolt.y, 0) }
             }
             if let plate = hw.plate { piece(plate.kind, plate.pose.x, plate.pose.z, plate.pose.a) }
             if hw.adapter { piece("adapter", 0, 0, 0) }

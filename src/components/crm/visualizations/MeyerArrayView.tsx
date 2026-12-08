@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import {
-  MEYER_GRID_BOXES, MEYER_LINK, meyerAngleText, meyerGridPoint, meyerPoint, meyerSideOutline, type MeyerRig,
+  MEYER_GRID_BOXES, MEYER_LINK, meyerAngleText, meyerGridPoint, meyerHardwareSide, meyerPoint, meyerSideOutline, type MeyerRig,
 } from '@/lib/CRM/visualizations/visualizationMeyer';
 
 /**
@@ -11,7 +11,8 @@ import {
  * z pochyleniem elementu), obok wiersze od góry — jeden na skrzynię (wybór kąta i kąt skrzyni) i wiersz ramy (nad gronem
  * podwieszonym, pod stosem). Skala i przesunięcie rysunku są dobrane tak, żeby skrzynie stały na wysokości swoich wierszy;
  * cienka linia prowadzi od frontu skrzyni (i od ramy) do jej wiersza. Najechanie na wiersz podświetla skrzynię, jej oś i łączniki,
- * które ustawia jej kąt (`MeyerLink.row`); kliknięcie skrzyni na rysunku przenosi do jej wiersza.
+ * które ustawia jej kąt (`MeyerLink.row`); kliknięcie skrzyni na rysunku przenosi do jej wiersza. Od u444 także LINA na jarzmie
+ * MYA i uchwycie U MUB: zamiast ramy — uchwyt z boku (`meyerHardwareSide`) i wiersz z jego nazwą.
  */
 
 export interface MeyerArrayOption { value: string; label: string; title?: string }
@@ -27,11 +28,12 @@ export interface MeyerArrayRow {
   note?: string;
 }
 
-/** Wiersz ramy: orientacja ramy grona podwieszonego (wybór; nazwy opcji zaczynają się od „Rama”) albo stos na ramie (przełącznik
- * z nazwą ramy). */
+/** Wiersz ramy: orientacja ramy grona podwieszonego (wybór; nazwy opcji zaczynają się od „Rama”), stos na ramie (przełącznik
+ * z nazwą ramy) albo uchwyt (u444 — nazwa). */
 export type MeyerArrayFrame =
   | { kind: 'select'; title: string; value: string; options: MeyerArrayOption[]; onChange: (value: string) => void }
-  | { kind: 'toggle'; title: string; label: string; checked: boolean; onChange: (checked: boolean) => void };
+  | { kind: 'toggle'; title: string; label: string; checked: boolean; onChange: (checked: boolean) => void }
+  | { kind: 'label'; title: string; text: string };
 
 type P2 = [number, number];
 
@@ -93,19 +95,24 @@ export default function MeyerArrayView({ rig, rows, frame, canEdit }: {
   const targets = rig.cabinets.map((pose, k) => ({ z: pose.z, y: centerY(cabinetRow(k)) }));
   const grid = rig.grid;
   const box = grid ? MEYER_GRID_BOXES[grid.model] : null;
-  if (grid && box) {
-    const middle = meyerGridPoint(grid, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2);
-    targets.push({ z: middle[1], y: centerY(frameTop ? 0 : listRows - 1) });
-  }
+  // Rama (obrys) albo uchwyt z boku (u444; pierwszy wielokąt — sam uchwyt, do linii od wiersza).
+  const frameShapes: P2[][] | null = grid && box
+    ? [([[box.x0, box.z0], [box.x1, box.z0], [box.x1, box.z1], [box.x0, box.z1]] as P2[]).map(([px, pz]) => meyerGridPoint(grid, px, pz))]
+    : rig.hardware ? meyerHardwareSide(rig) : null;
+  const main = frameShapes?.[0] ?? null;
+  if (main) targets.push({ z: main.reduce((sum, p) => sum + p[1], 0) / main.length, y: centerY(frameTop ? 0 : listRows - 1) });
   const view = fit(rig, targets, height);
-  const frameShape = grid && box
-    ? ([[box.x0, box.z0], [box.x1, box.z0], [box.x1, box.z1], [box.x0, box.z1]] as P2[]).map(([px, pz]) => meyerGridPoint(grid, px, pz))
-    : null;
-  /** Początek linii od ramy do jej wiersza: przedni koniec ramy na rysunku, w połowie jej wysokości. */
-  const frameLeader: P2 | null = frameShape
-    ? [Math.max(...frameShape.map((p) => view.at(p)[0])), frameShape.reduce((sum, p) => sum + view.at(p)[1], 0) / frameShape.length]
+  /** Początek linii od ramy (uchwytu) do jej wiersza: przedni koniec na rysunku, w połowie wysokości. */
+  const frameLeader: P2 | null = main
+    ? [Math.max(...main.map((p) => view.at(p)[0])), main.reduce((sum, p) => sum + view.at(p)[1], 0) / main.length]
     : null;
   const points = (list: P2[]) => list.map((p) => view.at(p).map((v) => v.toFixed(1)).join(',')).join(' ');
+  // Rama pod skrzyniami; uchwyt (u444) na skrzyniach — boki uchwytu U i płytki MPA są na zewnątrz skrzyń.
+  const framePolygons = frameShapes?.map((shape, i) => (
+    <polygon key={`frame-${i}`} points={points(shape)} pointerEvents="none"
+      fill={active === -1 ? GOLD : '#4a4e55'} fillOpacity={active === -1 ? 0.35 : rig.hardware ? 0.85 : 1} stroke={active === -1 ? GOLD : LIGHT}
+      strokeOpacity={active === -1 ? 1 : 0.35} />
+  ));
   const outline = meyerSideOutline(rig.model);
   const frontX = outline[0][0];
   const linkWidth = Math.max(1.5, MEYER_LINK.width * view.s);
@@ -115,7 +122,9 @@ export default function MeyerArrayView({ rig, rows, frame, canEdit }: {
   const frameRow = (
     <li className={`flex h-8 items-center gap-1 rounded-md px-1 ${active === -1 ? 'bg-[#d3bb73]/15' : ''}`}
       onMouseEnter={() => setHover(-1)} onMouseLeave={() => setHover(null)}>
-      {frame.kind === 'select' ? (
+      {frame.kind === 'label' ? (
+        <span className="min-w-0 flex-1 truncate text-xs text-[#e5e4e2]/80" title={frame.title}>{frame.text}</span>
+      ) : frame.kind === 'select' ? (
         <select className={smallSelect} disabled={!canEdit} value={frame.value} title={frame.title} aria-label={frame.title}
           onFocus={() => setFocus(-1)} onBlur={() => setFocus(null)} onChange={(e) => frame.onChange(e.target.value)}>
           {frame.options.map((o) => <option key={o.value} value={o.value} title={o.title}>{o.label}</option>)}
@@ -158,11 +167,7 @@ export default function MeyerArrayView({ rig, rows, frame, canEdit }: {
             </g>
           );
         })}
-        {frameShape && (
-          <polygon points={points(frameShape)}
-            fill={active === -1 ? GOLD : '#4a4e55'} fillOpacity={active === -1 ? 0.35 : 1} stroke={active === -1 ? GOLD : LIGHT}
-            strokeOpacity={active === -1 ? 1 : 0.35} />
-        )}
+        {!rig.hardware && framePolygons}
         {rig.cabinets.map((pose, k) => {
           const on = active === k;
           const shape = outline.map(([px, pz]) => meyerPoint(pose, px, pz));
@@ -195,6 +200,7 @@ export default function MeyerArrayView({ rig, rows, frame, canEdit }: {
             </g>
           );
         })}
+        {rig.hardware && framePolygons}
       </svg>
       <ol className="min-w-0 flex-1 space-y-1">
         {frameTop && frameRow}

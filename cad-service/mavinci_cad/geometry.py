@@ -850,8 +850,9 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             model = rig.model
             key = uploaded or geo.register(_key("meyer", model), lambda: meyer.cabinet_mesh(model))
             lift = item_matrix(0, 0, -rig.cabinet.height / 2) if uploaded else np.eye(4)  # model z karty: dół w z = 0
-            # Skrzynia tyłem w stosie (u437) — obrócona wokół swojego środka razem z olinowaniem; grono LINA zawsze przodem.
-            cabinets = None if rig.array or grouped else speaker_cabinets(item, len(rig.cabinets))
+            # Skrzynia tyłem w stosie (u437) — obrócona wokół swojego środka razem z olinowaniem; LINA (system liniowy, od u444 także
+            # na jarzmie i uchwycie U) zawsze przodem.
+            cabinets = None if rig.array or grouped or model == "LINA" else speaker_cabinets(item, len(rig.cabinets))
             turns = [ROT_Z_180 if cabinets and cabinets[k].rear else np.eye(4) for k in range(len(rig.cabinets))]
             for pose, turn in zip(rig.cabinets, turns):
                 part(entry.label(), meyer.pose_matrix(pose) @ turn @ lift, key, color=COLORS["speaker"])

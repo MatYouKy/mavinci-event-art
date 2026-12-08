@@ -723,7 +723,7 @@ def test_lina_hardware_and_sub_pole():
     # uchwyt U na adapterze: spód dolnej LINA 92,8 + 18,5 mm nad sztycą, oś sztycy 14,2 mm przed środkiem skrzyni
     top = meyer.rig(scene.items[2], lina)
     assert top.hardware.kind == "mub" and top.hardware.adapter and not top.warnings
-    assert [k for k, _ in top.hardware.parts] == ["ubracket", "adapter"]
+    assert [k for k, _ in top.hardware.parts] == ["ubracket", "ubolt", "ubolt", "adapter"]
     tb = [p for p in parts if p.item.name == "TOP"]
     assert {p.name for p in tb} >= {"Uchwyt MUB-MINA/LINA", "Adapter na sztycę 35 mm"}
     bracket = next(p for p in tb if p.name == "Uchwyt MUB-MINA/LINA")
@@ -761,6 +761,47 @@ def test_lina_hardware_and_sub_pole():
     ub = meyer.hardware_mesh("ubracket").bounds
     assert (float(ub[0][0]), float(ub[1][2])) == pytest.approx((-0.0762, 0.1087), abs=1e-4)
     assert float(meyer.hardware_mesh("adapter").bounds[1][2]) == pytest.approx(0.0928, abs=1e-6)
+
+
+def test_mub_reversed_and_splays():
+    """u444 (jak `hardwareRig` w CRM): uchwyt U przy pochyleniu w dół obrócony o 180° — przednia śruba skrzyni w przednim otworze osi
+    szczeliny, obrót wokół niej; dwie LINA w górę — obrót wokół przedniej śruby (dół szczeliny); śruby w punktach dolnej skrzyni;
+    kąty między skrzyniami na tylnych GuideALinks (skrzynia na uchwycie przy pochyleniu); MAPP 3D z kątami skrzyń."""
+    lina = CatalogEntry(key="lina", name="LINA", brand="Meyer Sound", model="LINA", size_m={"w": 0.515, "d": 0.389, "h": 0.213},
+                        mapp={"model": "LINA", "array_frame": "MG-MINA forward"})
+    A = 0.0928
+
+    def rig(params, tilt=0.0):
+        return meyer.rig(Item("speaker", "x", catalog="lina", tilt=tilt, params=params), lina)
+
+    up = rig({"count": 1, "stack": "ground", "hardware": "mub"})
+    assert not up.hardware.reversed and up.hardware.pivot == pytest.approx((-0.0635, A + 0.0635))
+    assert (up.cabinets[0].x, up.cabinets[0].z) == pytest.approx((-0.0142, A + 0.0185 + 0.1065))
+    down = rig({"count": 1, "stack": "ground", "hardware": "mub"}, 5.0)
+    assert down.hardware.reversed and down.hardware.pivot == pytest.approx((0.0635, A + 0.0635)) and not down.warnings
+    assert [k for k, _ in down.hardware.parts] == ["ubracket-back", "ubolt", "ubolt", "adapter"]
+    bolts = [pose for k, pose in down.hardware.parts if k == "ubolt"]
+    # przednia śruba po pochyleniu w osi obrotu (położenia części bez pochylenia elementu — obrót o −5° wokół początku)
+    t = math.radians(5.0)
+    fx, fz = bolts[1].x, bolts[1].z
+    assert (fx * math.cos(t) + fz * math.sin(t), -fx * math.sin(t) + fz * math.cos(t)) == pytest.approx((0.0635, A + 0.0635), abs=1e-9)
+    assert math.hypot(bolts[1].x - bolts[0].x, bolts[1].z - bolts[0].z) == pytest.approx(0.12547, abs=2e-4)
+    two = rig({"count": 2, "stack": "ground", "hardware": "mub"}, -10.0)
+    assert not two.hardware.reversed and two.hardware.pivot == pytest.approx((0.06149, A + 0.05257)) and not two.warnings
+    assert rig({"count": 2, "stack": "ground", "hardware": "mub"}, 5.0).warnings  # dwie w dół — poza Meyer Sound
+    assert rig({"count": 1, "stack": "ground", "hardware": "mub"}, 12.0).warnings
+    splayed = rig({"count": 2, "stack": "ground", "hardware": "mub", "splays": [0, 5]}, -5.0)
+    assert [c.a for c in splayed.cabinets] == pytest.approx([-5.0, 0.0])  # bez pochylenia elementu: górna 5° w górę względem dolnej
+    y3 = rig({"count": 3, "stack": "flown", "hardware": "mya", "splays": [0, 2, 3]}, 4.0)
+    assert [c.a for c in y3.cabinets] == pytest.approx([-2.0, 0.0, 3.0])
+    hb, hbb = meyer.hardware_mesh("ubracket").bounds, meyer.hardware_mesh("ubracket-back").bounds
+    assert float(hb[0][0]) == pytest.approx(-float(hbb[1][0])) and float(hb[1][2]) == pytest.approx(float(hbb[1][2]))
+    assert meyer.hardware_mesh("ubolt").bounds[1][1] == pytest.approx(0.24025 + 0.008)
+    scene = Scene(name="mub", catalog={"lina": lina})
+    scene.add(Item("speaker", "M", x=1.0, catalog="lina", tilt=5.0, params={"count": 1, "stack": "ground", "hardware": "mub"}))
+    parts, _ = expand_scene(scene)
+    assert sum(p.name == "Śruby uchwytu MUB-MINA/LINA" for p in parts) == 2
+    assert [r["pochylenie"] for r in speaker_rows(scene)] == [5.0]
 
 
 def test_stage_decks_and_cover():
