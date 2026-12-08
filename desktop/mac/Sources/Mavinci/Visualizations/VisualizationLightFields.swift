@@ -23,6 +23,7 @@ struct FixtureLightFields: View {
         let heads = kinds == ["moving_head"]
         let pars = !kinds.contains("moving_head")
         let retro = kinds == ["retro"]
+        let projector = kinds == ["gobo"]
         let ids = Set(fixtures.map(\.id))
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -77,6 +78,7 @@ struct FixtureLightFields: View {
             slider(pars ? "Pochylenie" : "Pochylenie głowicy", light.aim.tilt, FixtureAim.tiltRange(pars ? "par" : "moving_head"), unit: "°",
                    path: \.aim.tilt,
                    help: retro ? "0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół)."
+                       : projector ? "0° — obiektywem poziomo przed siebie, dodatnie — w górę (wiszący — w dół)."
                        : pars ? "0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia."
                        : "0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).")
             if heads {

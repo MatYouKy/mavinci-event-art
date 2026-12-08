@@ -1272,6 +1272,26 @@ def test_fixture_aim():
         expand_scene(scene)
 
 
+def test_gobo_projector():
+    """u424: projektor gobo (jak ``projectorMesh`` w CRM) — korpus w obrysie karty (pałąk jak PAR wystaje o pokrętła), soczewka
+    na przodzie: 0° — poziomo w przód, 90° — w górę; wiszący — pod punktem montażu."""
+    from mavinci_cad import structures
+
+    assert structures.fixture_kind("gobo") == "gobo" and structures.clamp_aim("gobo", (120.0, 30.0)) == (90.0, 0.0)
+    flat = structures.fixture_parts("gobo", "lens", "standing", 0.227, 0.236, 0.215)
+    pts = np.concatenate([p for _, p, _ in flat])
+    assert pts[:, 0].min() == pytest.approx(-0.118, abs=1e-6) and pts[:, 0].max() == pytest.approx(0.121, abs=1e-6)
+    assert pts[:, 2].min() == pytest.approx(0.0, abs=1e-9) and pts[:, 2].max() == pytest.approx(0.215, abs=1e-6)
+    lens = np.concatenate([p for c, p, _ in flat if c == structures.FIXTURE["lens"]])
+    assert lens[:, 0].min() == pytest.approx(0.118, abs=1e-6)
+    assert (lens[:, 2].min() + lens[:, 2].max()) / 2 == pytest.approx((0.18 + 1) * 0.215 / 2, abs=1e-6)
+    up = structures.fixture_parts("gobo", "lens", "standing", 0.227, 0.236, 0.215, (90.0, 0.0))
+    lens_up = np.concatenate([p for c, p, _ in up if c == structures.FIXTURE["lens"]])
+    assert lens_up[:, 2].min() > 0.2 and abs(lens_up[:, 0].mean()) < 0.02
+    hung = np.concatenate([p for _, p, _ in structures.fixture_parts("gobo", "lens", "hanging", 0.227, 0.236, 0.215)])
+    assert hung[:, 2].max() == pytest.approx(0.0, abs=1e-9) and hung[:, 2].min() == pytest.approx(-0.215, abs=1e-6)
+
+
 def test_retro_and_bar_fixtures():
     """Lampa retro, belka LED i PAR z liczbą diod (u414, jak `retroMesh` / `barMesh` / `parFrame` w CRM): komórki w plastrze
     i w rzędzie w obrysie karty, sekcje belki, diody PAR, pochylenie, komórki z parametrów elementu w kluczu siatki."""

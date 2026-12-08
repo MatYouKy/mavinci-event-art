@@ -386,14 +386,16 @@ def lift_parts(height: float):
 # --- oświetlenie --------------------------------------------------------------------------------------------------------------
 
 AIM_LIMITS = {"moving_head": {"tilt": (-45.0, 90.0), "pan": (-180.0, 180.0)}, "par": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)},
-              "retro": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)}, "bar": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)}}
+              "retro": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)}, "bar": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)},
+              "gobo": {"tilt": (-90.0, 90.0), "pan": (0.0, 0.0)}}
 RETRO = {"pod": "#2a2b2e", "reflector": "#c8c1b2", "rim": "#141518"}
 BAR_LIFT = 0.03
 
 
 def fixture_kind(ftype) -> str:
-    """Bryła z typu elementu: ``moving_head``, ``par``, ``retro`` (lampa retro), ``bar`` (belka LED) — jak ``fixtureKind`` w CRM."""
-    return ftype if ftype in ("par", "retro", "bar") else "moving_head"
+    """Bryła z typu elementu: ``moving_head``, ``par``, ``retro`` (lampa retro), ``bar`` (belka LED), ``gobo`` (projektor gobo,
+    u424) — jak ``fixtureKind`` w CRM."""
+    return ftype if ftype in ("par", "retro", "bar", "gobo") else "moving_head"
 
 
 def default_aim(ftype: str) -> tuple[float, float]:
@@ -431,6 +433,8 @@ def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: floa
         _retro(parts, W, D, Hh, tilt, n, lay)
     elif kind == "bar":
         _bar(parts, W, D, Hh, tilt, n)
+    elif kind == "gobo":
+        _projector(parts, W, D, Hh, tilt)
     else:
         _moving_head(parts, style, W, D, Hh, tilt, pan)
     return parts.done(flip=mount == "hanging")
@@ -614,6 +618,28 @@ def _par(parts: _Pieces, w: float, d: float, h: float, tilt: float = 0.0, cells=
     for x, y in leds:
         glass.frustum((x, y, h), (x, y, h + 0.004), r, 0.9 * r, 12, True)
     parts.rotate_since(tilted, (0.0, 0.0, 0.55 * h), (0.0, 1.0, 0.0), math.radians(tilt))
+    for side in (-1, 1):
+        y = side * (cy + 0.008)
+        steel.box(-0.022, 0.022, y - 0.004, y + 0.004, 0.0, 0.62 * h)
+        steel.frustum((0.0, side * (cy + 0.012), 0.55 * h), (0.0, side * (cy + 0.026), 0.55 * h), 0.012, 0.012, 10, True)
+    steel.box(-0.04, 0.04, -cy - 0.012, cy + 0.012, 0.0, 0.008)
+
+
+def _projector(parts: _Pieces, w: float, d: float, h: float, tilt: float = 0.0) -> None:
+    """Projektor gobo (u424, jak ``projectorMesh`` w CRM): korpus z wymiarów karty, tuba obiektywu (30% długości) z soczewką,
+    pałąk jak PAR; 0° — obiektywem poziomo w przód, dodatnie — w górę; oś pałąka na 0,55 wysokości."""
+    body = parts.of(FIXTURE["body"])
+    bezel = parts.of(FIXTURE["bezel"])
+    glass = parts.of(FIXTURE["lens"])
+    steel = parts.of(FIXTURE["steel"])
+    hb, cy = 0.18 * h, w / 2 - 0.016
+    zc, x1, r = (hb + h) / 2, d / 2 - 0.3 * d, 0.3 * min(2 * cy, h - hb)
+    tilted = parts.mark()
+    body.box(-d / 2, x1, -cy, cy, hb, h)
+    body.frustum((x1, 0.0, zc), (d / 2 - 0.006, 0.0, zc), r, 0.92 * r, 20, True)
+    bezel.frustum((d / 2 - 0.006, 0.0, zc), (d / 2, 0.0, zc), 0.92 * r, 0.86 * r, 20, True)
+    glass.frustum((d / 2, 0.0, zc), (d / 2 + 0.003, 0.0, zc), 0.78 * r, 0.74 * r, 20, True)
+    parts.rotate_since(tilted, (0.0, 0.0, 0.55 * h), (0.0, 1.0, 0.0), math.radians(-tilt))
     for side in (-1, 1):
         y = side * (cy + 0.008)
         steel.box(-0.022, 0.022, y - 0.004, y + 0.004, 0.0, 0.62 * h)

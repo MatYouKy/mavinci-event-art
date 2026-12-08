@@ -1374,8 +1374,9 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       const light = checkFixtureLight(source, fixtureKind(params.type));
       if (light.error) return { scene: null, error: `${info.label}: ${light.error}` };
       Object.assign(params, light.params);
-      // Gobo (u423): wzór albo własny obraz, obrót, negatyw — tylko głowy ruchome (spot / beam — wybór w edytorze z karty).
-      if (fixtureKind(params.type) === 'moving_head') {
+      // Gobo (u423): wzór albo własny obraz, obrót, negatyw — głowy ruchome (spot / beam — wybór w edytorze z karty) i projektory
+      // gobo (u424).
+      if (fixtureKind(params.type) === 'moving_head' || fixtureKind(params.type) === 'gobo') {
         const gobo = checkFixtureGobo(source);
         if (gobo.error) return { scene: null, error: `${info.label}: ${gobo.error}` };
         Object.assign(params, gobo.params);

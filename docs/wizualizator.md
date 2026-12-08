@@ -482,6 +482,12 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **W scenie** — `params.gobo` (wzór albo `grafika/…png`), `gobo_angle` (bez zapisu przy 0), `gobo_invert` (tylko `true`); grupa w bibliotece bez własnego gobo (plik jednej wizualizacji), wzory zostają. Pliki wizualizatora (GLB, Capture) — bez gobo (Capture ma gobo w bibliotece urządzeń).
 - **Jak to jest liczone** — `visualizationLights.ts` („Gobo”: wzory, `goboFrame` — osie tarczy w snopie), `goboImage.ts` (obraz tarczy), `sceneGl.ts` (warstwa i osie tarczy w teksturze świateł); Mac — `SceneGobos` w `VisualizationLights.swift`, plama — `goboPool` w `VisualizationCanvasView.swift`.
 
+## Projektor gobo (u424)
+
+- **Karta sprzętu** → „Wizualizacja” → „Urządzenie oświetleniowe” → bryła „Projektor gobo” (CRM, Mac; telefon pokazuje) — np. „Gobo projektor ADJ IKON” (na karcie trzeba ustawić bryłę i wymiary; kąt z karty producenta w „Kąt świecenia” — Ikon LED ma obiektywy 25, 32 i 43°, bez wpisu 25°). Migracja `20261212280000_equipment_visual_gobo_projector.sql` (nowa wartość `fixture_type`).
+- **Bryła poglądowa z wymiarów karty** — korpus, z przodu tuba obiektywu (30% długości) z soczewką, pałąk jak PAR (płaskowniki, pokrętła na 0,55 wysokości, stopka). Pochylenie −90…90°: 0° — obiektywem poziomo w przód, dodatnie — w górę (wiszący — w dół). Te same wzory w `visualizationStructures.ts` (`projectorMesh`), `VisualizationStructures.swift` (`projector`) i `structures.py` (`_projector`, pliki wizualizatora); test `test_gobo_projector`.
+- **Gobo** — jak w głowach spot / beam (u423): wzór albo własny obraz (logo), obrót, negatyw; snop i plama na podłodze i ścianach z tarczą.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

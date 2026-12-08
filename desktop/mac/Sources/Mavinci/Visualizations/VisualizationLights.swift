@@ -133,8 +133,10 @@ enum SceneGobos {
     static func file(_ key: String) -> String? { SceneGraphics.isPath(key) ? key : nil }
     static func isKey(_ key: String) -> Bool { pattern(key) != nil || file(key) != nil }
 
-    /// Gobo mają głowy spot / beam (jedna soczewka) — wash, PAR, lampy retro i belki LED go nie mają.
-    static func capable(_ type: String?, look: String) -> Bool { FixtureAim.kind(type) == "moving_head" && look == "lens" }
+    /// Gobo mają projektory gobo (u424) i głowy spot / beam (jedna soczewka) — wash, PAR, lampy retro i belki LED go nie mają.
+    static func capable(_ type: String?, look: String) -> Bool {
+        FixtureAim.kind(type) == "gobo" || (FixtureAim.kind(type) == "moving_head" && look == "lens")
+    }
 
     static func gobo(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> FixtureGobo? {
         guard capable(item.params["type"]?.string, look: SceneStructures.look(entry)), let key = item.params["gobo"]?.string, isKey(key) else { return nil }
@@ -275,6 +277,8 @@ enum SceneLights {
         case "par": return 25
         case "retro": return 60
         case "bar": return 30
+        // Projektor gobo (u424): obiektyw ok. 25° (np. ADJ Ikon — 25, 32 albo 43°).
+        case "gobo": return 25
         default: return look == "cells" ? 30 : 15
         }
     }

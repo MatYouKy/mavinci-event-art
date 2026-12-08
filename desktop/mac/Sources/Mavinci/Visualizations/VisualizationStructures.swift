@@ -21,8 +21,9 @@ struct FixtureAim: Equatable {
     var tilt: Double
     var pan: Double
 
-    /// Bryła z typu elementu (`params["type"]`): głowa ruchoma, PAR, lampa retro, belka LED (u414; jak `fixtureKind` w CRM).
-    static func kind(_ type: String?) -> String { ["par", "retro", "bar"].contains(type ?? "") ? (type ?? "moving_head") : "moving_head" }
+    /// Bryła z typu elementu (`params["type"]`): głowa ruchoma, PAR, lampa retro, belka LED (u414), projektor gobo (u424; jak
+    /// `fixtureKind` w CRM).
+    static func kind(_ type: String?) -> String { ["par", "retro", "bar", "gobo"].contains(type ?? "") ? (type ?? "moving_head") : "moving_head" }
 
     /// Domyślnie jak przed u413: głowica 45° w przód, PAR (i belka LED) przodem w górę, lampa retro przodem do przodu.
     static func defaults(_ type: String) -> FixtureAim { kind(type) == "moving_head" ? FixtureAim(tilt: 45, pan: 0) : FixtureAim(tilt: 0, pan: 0) }
@@ -545,6 +546,7 @@ enum SceneStructures {
             case "par": par(parts, W, D, Hh, a, cells)
             case "retro": retro(parts, W, D, Hh, a, FixtureSpec(cells: cells, layout: layout))
             case "bar": bar(parts, W, D, Hh, a, cells)
+            case "gobo": projector(parts, W, D, Hh, a)
             default: movingHead(parts, style, W, D, Hh, a)
             }
             return parts.done(flip: hanging)
@@ -672,6 +674,33 @@ enum SceneStructures {
         steel.box(-0.04, 0.04, -f.cy - 0.012, f.cy + 0.012, 0, 0.008)
     }
 
+    // MARK: Projektor gobo (u424)
+
+    /// Projektor gobo z wymiarów karty (jak `projectorFrame` w CRM): korpus, tuba obiektywu (30% długości), pałąk jak PAR;
+    /// 0° — obiektywem poziomo w przód, dodatnie — w górę; oś pałąka na 0,55 wysokości.
+    private static func projectorFrame(_ w: Double, _ d: Double, _ h: Double)
+        -> (hb: Double, cy: Double, zc: Double, x1: Double, r: Double, pivot: SIMD3<Double>) {
+        let hb = 0.18 * h, cy = w / 2 - 0.016
+        return (hb, cy, (hb + h) / 2, d / 2 - 0.3 * d, 0.3 * Swift.min(2 * cy, h - hb), SIMD3(0, 0, 0.55 * h))
+    }
+
+    private static func projector(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim) {
+        let body = parts.of(fxBody), bezel = parts.of(fxBezel), glass = parts.of(fxLens), steel = parts.of(fxSteel)
+        let f = projectorFrame(w, d, h)
+        let tilted = parts.mark()
+        body.box(-d / 2, f.x1, -f.cy, f.cy, f.hb, h)
+        body.frustum(SIMD3(f.x1, 0, f.zc), SIMD3(d / 2 - 0.006, 0, f.zc), f.r, 0.92 * f.r, 20, caps: true)
+        bezel.frustum(SIMD3(d / 2 - 0.006, 0, f.zc), SIMD3(d / 2, 0, f.zc), 0.92 * f.r, 0.86 * f.r, 20, caps: true)
+        glass.frustum(SIMD3(d / 2, 0, f.zc), SIMD3(d / 2 + 0.003, 0, f.zc), 0.78 * f.r, 0.74 * f.r, 20, caps: true)
+        parts.rotateSince(tilted, pivot: f.pivot, axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
+        for side in [-1.0, 1.0] {
+            let y = side * (f.cy + 0.008)
+            steel.box(-0.022, 0.022, y - 0.004, y + 0.004, 0, 0.62 * h)
+            steel.frustum(SIMD3(0, side * (f.cy + 0.012), 0.55 * h), SIMD3(0, side * (f.cy + 0.026), 0.55 * h), 0.012, 0.012, 10, caps: true)
+        }
+        steel.box(-0.04, 0.04, -f.cy - 0.012, f.cy + 0.012, 0, 0.008)
+    }
+
     // MARK: Lampa retro i belka LED (u414)
 
     /// Komórki lampy retro (jak `retroFrame` w CRM): w plastrze albo w jednym rzędzie wzdłuż dłuższego boku; bez układu — prawie
@@ -785,6 +814,15 @@ enum SceneStructures {
             cells = frame.centers.map { rotated(SIMD3(cup.bulbX, $0.x, $0.y), pivot: pivot, axis: y, angle: t) }
             radius = 0.6 * frame.pod
             aperture = 0.5 * Swift.min(W, Hh)
+        case "gobo":
+            let f = projectorFrame(W, D, Hh)
+            let t = -a.tilt * .pi / 180
+            let front = rotated(SIMD3(D / 2 + 0.004, 0, f.zc), pivot: f.pivot, axis: y, angle: t)
+            origins = [front]
+            dir = rotated(SIMD3(1, 0, 0), pivot: SIMD3(0, 0, 0), axis: y, angle: t)
+            cells = [front]
+            radius = 0.76 * f.r
+            aperture = 0.76 * f.r
         case "bar":
             let f = barFrame(W, D, Hh, cellsSpec)
             let t = a.tilt * .pi / 180

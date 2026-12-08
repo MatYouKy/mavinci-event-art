@@ -9,7 +9,7 @@
 export type VisualKind = 'speaker' | 'fixture' | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'dj_booth' | 'prop';
 /** Wymiar z karty sprzętu (`dimensions_cm`). */
 export type VisualAxis = 'width' | 'length' | 'height';
-export type VisualFixtureType = 'moving_head' | 'par' | 'retro' | 'bar';
+export type VisualFixtureType = 'moving_head' | 'par' | 'retro' | 'bar' | 'gobo';
 /** Lampa retro: komórki w plastrze (rzędy przesunięte, np. Portman P1) albo w jednym rzędzie (np. Portman P2). */
 export type VisualFixtureLayout = 'hex' | 'line';
 export type VisualFixtureMount = 'hanging' | 'standing';
@@ -97,6 +97,7 @@ export const VISUAL_FIXTURE_TYPES: VisualOption<VisualFixtureType>[] = [
   { value: 'par', label: 'Reflektor PAR' },
   { value: 'retro', label: 'Lampa retro', hint: 'okrągłe komórki z odbłyśnikami i żarówkami, np. Portman' },
   { value: 'bar', label: 'Belka LED', hint: 'listwa z sekcjami diod w rzędzie, np. do podświetlenia ściany' },
+  { value: 'gobo', label: 'Projektor gobo', hint: 'stały projektor z tarczą (wzór, logo) na pałąku, np. ADJ Ikon' },
 ];
 
 export const VISUAL_FIXTURE_LAYOUTS: VisualOption<VisualFixtureLayout>[] = [
@@ -139,7 +140,7 @@ const AXIS_VALUES: VisualAxis[] = ['width', 'length', 'height'];
 const isKind = (value: unknown): value is VisualKind => typeof value === 'string' && (KIND_VALUES as string[]).includes(value);
 const isAxis = (value: unknown): value is VisualAxis => typeof value === 'string' && (AXIS_VALUES as string[]).includes(value);
 const isFixtureType = (value: unknown): value is VisualFixtureType =>
-  value === 'moving_head' || value === 'par' || value === 'retro' || value === 'bar';
+  value === 'moving_head' || value === 'par' || value === 'retro' || value === 'bar' || value === 'gobo';
 const isFixtureLayout = (value: unknown): value is VisualFixtureLayout => value === 'hex' || value === 'line';
 const isFixtureMount = (value: unknown): value is VisualFixtureMount => value === 'hanging' || value === 'standing';
 const isSpeakerStack = (value: unknown): value is VisualSpeakerStack => value === 'ground' || value === 'stand' || value === 'flown';
@@ -247,7 +248,7 @@ export function checkVisualProfile(input: unknown): VisualProfileCheck {
   profile.speakerStack = null;
 
   if (data.kind === 'fixture') {
-    if (!isFixtureType(data.fixtureType)) return fail('Wybierz bryłę urządzenia (głowa ruchoma, PAR, lampa retro albo belka LED).');
+    if (!isFixtureType(data.fixtureType)) return fail('Wybierz bryłę urządzenia (głowa ruchoma, PAR, lampa retro, belka LED albo projektor gobo).');
     if (!isFixtureMount(data.fixtureMount)) return fail('Wybierz domyślne mocowanie urządzenia.');
     const manufacturer = clean(data.captureManufacturer);
     const name = clean(data.captureName);

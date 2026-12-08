@@ -57,6 +57,8 @@ export function defaultBeam(type: string, look: 'cells' | 'lens', entry?: LightE
   if (kind === 'par') return 25;
   if (kind === 'retro') return 60;
   if (kind === 'bar') return 30;
+  // Projektor gobo (u424): obiektyw ok. 25° (np. ADJ Ikon — 25, 32 albo 43° z wymiennych obiektywów).
+  if (kind === 'gobo') return 25;
   return look === 'cells' ? 30 : 15;
 }
 
@@ -217,8 +219,12 @@ export const GOBO_MAX_PX = 512;
 /** Gobo urządzenia: wzór (`id` z `GOBO_PATTERNS`) albo własny obraz (`grafika/…png`), obrót [°] i negatyw (obraz odwrócony). */
 export interface FixtureGobo { key: string; angle: number; invert: boolean }
 
-/** Gobo mają głowy spot / beam (jedna soczewka) — wash (wiele soczewek), PAR, lampy retro i belki LED go nie mają. */
-export const goboCapable = (type: unknown, look: FixtureLook) => fixtureKind(type) === 'moving_head' && look === 'lens';
+/**
+ * Gobo mają projektory gobo (u424) i głowy spot / beam (jedna soczewka) — wash (wiele soczewek), PAR, lampy retro i belki LED
+ * go nie mają.
+ */
+export const goboCapable = (type: unknown, look: FixtureLook) =>
+  fixtureKind(type) === 'gobo' || (fixtureKind(type) === 'moving_head' && look === 'lens');
 
 export const isGoboKey = (value: unknown): value is string => typeof value === 'string' && (GOBO_IDS.has(value) || GRAPHIC_FILE.test(value));
 export const goboPattern = (key: string) => GOBO_PATTERNS.find((g) => g.id === key) ?? null;

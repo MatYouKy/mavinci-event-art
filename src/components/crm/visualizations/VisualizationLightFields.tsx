@@ -42,6 +42,7 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
   const heads = kinds.size === 1 && kinds.has('moving_head');
   const pars = !kinds.has('moving_head');
   const retro = kinds.size === 1 && kinds.has('retro');
+  const projector = kinds.size === 1 && kinds.has('gobo');
   // Pochylenie: zakres wspólny dla zaznaczonych brył (głowa ruchoma −45…90°, PAR, lampa retro i belka LED −90…90°).
   const tiltRange: readonly [number, number] = pars ? AIM_LIMITS.par.tilt : AIM_LIMITS.moving_head.tilt;
 
@@ -138,6 +139,7 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
         'Pełny kąt stożka światła — wąski snop (spot) albo szeroka plama (wash).')}
       {slider(pars ? 'Pochylenie' : 'Pochylenie głowicy', light.aim.tilt, tiltRange, '°', (v) => ({ aim: { tilt: v } }),
         retro ? '0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół).'
+          : projector ? '0° — obiektywem poziomo przed siebie, dodatnie — w górę (wiszący — w dół).'
           : pars ? '0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia.'
             : '0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).')}
       {heads && slider('Obrót głowicy', light.aim.pan, AIM_LIMITS.moving_head.pan, '°', (v) => ({ aim: { pan: v } }),

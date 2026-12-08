@@ -3311,3 +3311,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Serwer** — `lib/native/visualizations.ts` (grupa w bibliotece bez własnego gobo).
 - **Mac** — `VisualizationLights.swift` (`SceneGobos`, `FixtureGobo`), `VisualizationLightFields.swift`, `VisualizationsStore.swift` (`setFixtureGobo`, `placeGobo`), `VisualizationGraphics.swift` (`chooseGobo`), `VisualizationCanvasView.swift` (gobo reflektora, snop, plama).
 - **Telefon, wizualizator, migracja** — bez zmian.
+
+## Projektor gobo (u424)
+
+- **CRM** — `visualizationStructures.ts` (bryła `gobo`: `projectorMesh`, światło), `visualizationLights.ts` (kąt domyślny, gobo w projektorze), `visualizationScene.ts`, `VisualizationLightFields.tsx` (opis pochylenia), `equipment/visualProfile.ts` (bryła „Projektor gobo”).
+- **Telefon** — `mobile/src/lib/equipmentVisualProfile.ts` (kopia `visualProfile.ts` — bryła na karcie).
+- **Mac** — `VisualizationStructures.swift`, `VisualizationLights.swift`, `VisualizationLightFields.swift`, `Warehouse/EquipmentVisualTab.swift`.
+- **Wizualizator** — `structures.py` (`_projector`), test `test_gobo_projector`. **Migracja** — `20261212280000_equipment_visual_gobo_projector.sql`.

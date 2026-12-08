@@ -36,6 +36,7 @@ enum VisualLabels {
         .init(value: "moving_head", label: "Głowa ruchoma"), .init(value: "par", label: "Reflektor PAR"),
         .init(value: "retro", label: "Lampa retro", hint: "okrągłe komórki z odbłyśnikami i żarówkami, np. Portman"),
         .init(value: "bar", label: "Belka LED", hint: "listwa z sekcjami diod w rzędzie, np. do podświetlenia ściany"),
+        .init(value: "gobo", label: "Projektor gobo", hint: "stały projektor z tarczą (wzór, logo) na pałąku, np. ADJ Ikon"),
     ]
     /// Układ komórek lampy retro (u414); pusty — z wymiarów.
     static let fixtureLayouts: [VisualOption] = [

@@ -76,9 +76,10 @@ export const FIXTURE_GLASS: ReadonlySet<string> = new Set([FIXTURE.lens, FIXTURE
 /** Części świecące przy włączonych światłach i ich jasność względem światła (u414: odbłyśnik lampy retro — połowa). */
 export const FIXTURE_GLOW: ReadonlyMap<string, number> = new Map([[FIXTURE.lens, 1], [FIXTURE.cells, 1], [RETRO.reflector, 0.5]]);
 
-/** Bryła urządzenia z typu elementu (`params.type`): głowa ruchoma, PAR, lampa retro, belka LED (u414). */
-export type FixtureKind = 'moving_head' | 'par' | 'retro' | 'bar';
-export const fixtureKind = (type: unknown): FixtureKind => (type === 'par' || type === 'retro' || type === 'bar' ? type : 'moving_head');
+/** Bryła urządzenia z typu elementu (`params.type`): głowa ruchoma, PAR, lampa retro, belka LED (u414), projektor gobo (u424). */
+export type FixtureKind = 'moving_head' | 'par' | 'retro' | 'bar' | 'gobo';
+export const fixtureKind = (type: unknown): FixtureKind =>
+  (type === 'par' || type === 'retro' || type === 'bar' || type === 'gobo' ? type : 'moving_head');
 
 /**
  * Ustawienie głowicy (u413): pochylenie [°] — głowa ruchoma: nad poziom w przód (stojąca; wisząca — pod), PAR i belka LED: od pionu
@@ -87,7 +88,7 @@ export const fixtureKind = (type: unknown): FixtureKind => (type === 'par' || ty
 export interface FixtureAim { tilt: number; pan: number }
 export const AIM_LIMITS = {
   moving_head: { tilt: [-45, 90], pan: [-180, 180] }, par: { tilt: [-90, 90], pan: [0, 0] },
-  retro: { tilt: [-90, 90], pan: [0, 0] }, bar: { tilt: [-90, 90], pan: [0, 0] },
+  retro: { tilt: [-90, 90], pan: [0, 0] }, bar: { tilt: [-90, 90], pan: [0, 0] }, gobo: { tilt: [-90, 90], pan: [0, 0] },
 } as const;
 /** Domyślnie jak przed u413: głowica 45° w przód, PAR (i belka LED) przodem w górę, lampa retro przodem do przodu. */
 export const defaultAim = (type: string): FixtureAim => (fixtureKind(type) === 'moving_head' ? { tilt: 45, pan: 0 } : { tilt: 0, pan: 0 });
@@ -621,6 +622,7 @@ export function fixtureMeshes(
     if (kind === 'par') parMesh(parts, W, D, Hh, a, cells);
     else if (kind === 'retro') retroMesh(parts, W, D, Hh, a, { cells, layout });
     else if (kind === 'bar') barMesh(parts, W, D, Hh, a, cells);
+    else if (kind === 'gobo') projectorMesh(parts, W, D, Hh, a);
     else movingHeadMesh(parts, style, W, D, Hh, a);
     return parts.done(hanging);
   });
@@ -757,6 +759,38 @@ function parMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim
     steel.frustum([0, side * (cy + 0.012), 0.55 * h], [0, side * (cy + 0.026), 0.55 * h], 0.012, 0.012, 10, true);
   }
   steel.box(-0.04, 0.04, -cy - 0.012, cy + 0.012, 0, 0.008);
+}
+
+// MARK: Projektor gobo (u424)
+
+/**
+ * Projektor gobo z wymiarów karty (bryła poglądowa, np. ADJ Ikon): korpus prostopadłościenny, z przodu tuba obiektywu (30% długości)
+ * z soczewką, pałąk jak PAR; 0° — obiektywem poziomo w przód, dodatnie — w górę (wiszący — w dół); oś pałąka na 0,55 wysokości.
+ */
+function projectorFrame(w: number, d: number, h: number) {
+  const hb = 0.18 * h;
+  const cy = w / 2 - 0.016;
+  return { hb, cy, zc: (hb + h) / 2, x1: d / 2 - 0.3 * d, r: 0.3 * Math.min(2 * cy, h - hb), pivot: [0, 0, 0.55 * h] as V3 };
+}
+
+function projectorMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim) {
+  const body = parts.of(FIXTURE.body);
+  const bezel = parts.of(FIXTURE.bezel);
+  const glass = parts.of(FIXTURE.lens);
+  const steel = parts.of(FIXTURE.steel);
+  const f = projectorFrame(w, d, h);
+  const tilted = parts.mark();
+  body.box(-d / 2, f.x1, -f.cy, f.cy, f.hb, h);
+  body.frustum([f.x1, 0, f.zc], [d / 2 - 0.006, 0, f.zc], f.r, 0.92 * f.r, 20, true);
+  bezel.frustum([d / 2 - 0.006, 0, f.zc], [d / 2, 0, f.zc], 0.92 * f.r, 0.86 * f.r, 20, true);
+  glass.frustum([d / 2, 0, f.zc], [d / 2 + 0.003, 0, f.zc], 0.78 * f.r, 0.74 * f.r, 20, true);
+  parts.rotateSince(tilted, f.pivot, [0, 1, 0], (-aim.tilt * Math.PI) / 180);
+  for (const side of [-1, 1]) {
+    const y = side * (f.cy + 0.008);
+    steel.box(-0.022, 0.022, y - 0.004, y + 0.004, 0, 0.62 * h);
+    steel.frustum([0, side * (f.cy + 0.012), 0.55 * h], [0, side * (f.cy + 0.026), 0.55 * h], 0.012, 0.012, 10, true);
+  }
+  steel.box(-0.04, 0.04, -f.cy - 0.012, f.cy + 0.012, 0, 0.008);
 }
 
 // MARK: Lampa retro i belka LED (u414)
@@ -902,6 +936,14 @@ export function fixtureBeam(
     cells = frame.centers.map(([y, z]) => rotatePoint([cup.bulbX, y, z], pivot, [0, 1, 0], t));
     radius = 0.6 * frame.pod;
     aperture = 0.5 * Math.min(W, Hh);
+  } else if (kind === 'gobo') {
+    const f = projectorFrame(W, D, Hh);
+    const t = (-a.tilt * Math.PI) / 180;
+    origins = [rotatePoint([D / 2 + 0.004, 0, f.zc], f.pivot, [0, 1, 0], t)];
+    dir = rotatePoint([1, 0, 0], [0, 0, 0], [0, 1, 0], t);
+    cells = [origins[0]];
+    radius = 0.76 * f.r;
+    aperture = 0.76 * f.r;
   } else if (kind === 'bar') {
     const f = barFrame(W, D, Hh, cellsSpec);
     const t = (a.tilt * Math.PI) / 180;
