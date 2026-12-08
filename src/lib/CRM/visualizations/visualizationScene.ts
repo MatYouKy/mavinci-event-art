@@ -580,6 +580,62 @@ export function poleRiders(items: SceneItem[], sub: SceneItem, top: number): str
     && Math.abs(other.z - (sub.z + top)) <= 0.02).map((other) => other.id);
 }
 
+/**
+ * Do wyboru na sztycę subwoofera (u446): głośniki z katalogu bez subwooferów — wprost w gnieździe sztycy (QSC, RCF, ULTRA-X40…),
+ * LINA — na uchwycie U MUB-MINA/LINA albo jarzmie MYA-MINA/LINA (oba z adapterem 35 mm). `value` — id sprzętu i uchwyt.
+ */
+export interface PoleRiderChoice { value: string; label: string; equipmentId: string; hardware: 'mub' | 'mya' | null }
+
+export function poleRiderChoices(catalog: SceneCatalogItem[]): PoleRiderChoice[] {
+  const out: PoleRiderChoice[] = [];
+  for (const entry of catalog) {
+    if (entry.kind !== 'speaker' || speakerFamily(entry.catalog) === 'sub') continue;
+    const model = entry.catalog.model?.trim() || entry.catalog.name;
+    const brand = entry.catalog.model?.trim() && entry.catalog.brand?.trim() ? ` (${entry.catalog.brand.trim()})` : '';
+    if (meyerModel(entry.catalog) === 'LINA') {
+      out.push(
+        { value: `${entry.equipmentId}:mub`, label: `${model} na uchwycie U MUB`, equipmentId: entry.equipmentId, hardware: 'mub' },
+        { value: `${entry.equipmentId}:mya`, label: `${model} na jarzmie MYA`, equipmentId: entry.equipmentId, hardware: 'mya' },
+      );
+    } else {
+      out.push({ value: entry.equipmentId, label: `${model}${brand}`, equipmentId: entry.equipmentId, hardware: null });
+    }
+  }
+  return out;
+}
+
+/** Wybór pasujący do elementu na sztycy (sprzęt i uchwyt LINA); `null` — sztyca pusta albo stoi na niej coś innego. */
+export function poleRiderValue(rider: SceneItem | null): string | null {
+  if (!rider?.equipmentId || rider.kind !== 'speaker') return null;
+  const hw = rider.params.hardware;
+  return hw === 'mub' || hw === 'mya' ? `${rider.equipmentId}:${hw}` : rider.equipmentId;
+}
+
+/**
+ * Postaw na sztycy (u446, jak szybkie łączenie): to, co stało na sztycy subwoofera, zastępuje wybrany głośnik — nowy element w osi
+ * sztycy, spodem (LINA — adapterem uchwytu) na jej wierzchu, obrócony jak subwoofer, w jednej grupie z subwooferem (najwyższej
+ * grupie subwoofera albo nowej `groupId`); `choice` `null` — zdejmuje. `created` — nowa grupa (do nazwania w edytorze).
+ */
+export function placeOnPole(
+  items: SceneItem[], subId: string, entryOf: (item: SceneItem) => SceneCatalogEntry | null, choice: PoleRiderChoice | null,
+  entry: SceneCatalogItem | null, id: string, groupId: string,
+): { items: SceneItem[]; created: boolean } {
+  const sub = items.find((i) => i.id === subId);
+  const pole = sub ? speakerPole(sub, entryOf(sub)) : null;
+  if (!sub || !pole) return { items, created: false };
+  const riders = new Set(poleRiders(items, sub, pole.top));
+  let next = items.filter((i) => !riders.has(i.id));
+  if (!choice || !entry) return { items: next, created: false };
+  const group = sub.groups?.[0] ?? groupId;
+  const created = !sub.groups?.[0];
+  if (created) next = next.map((i) => (i.id === sub.id ? { ...i, groups: [groupId] } : i));
+  const rider = newSceneItem('speaker', { x: sub.x, y: sub.y, rotation: sub.rotation }, entry, id);
+  const params: Record<string, SceneParamValue> = { ...rider.params, count: 1, stack: 'ground' };
+  if (choice.hardware) params.hardware = choice.hardware;
+  next.push({ ...rider, z: Math.round((sub.z + pole.top) * 1000) / 1000, params, groups: [group] });
+  return { items: next, created };
+}
+
 /** Elementy po zmianie subwoofera: stojące na jego sztycy — o tyle w górę albo w dół, o ile przesunął się wierzch sztycy. */
 export function movePoleRiders(
   before: SceneItem[], after: SceneItem[], subId: string, entryOf: (item: SceneItem) => SceneCatalogEntry | null,

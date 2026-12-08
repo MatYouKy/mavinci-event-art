@@ -3443,3 +3443,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationModels.swift`, `VisualizationCanvasView.swift`, `VisualizationEditorView.swift` — ta sama reguła.
 - **Wizualizator** — `geometry.py` (`stand_base`), test `test_stand_on_platform`, README.
 - **Telefon, serwer, migracja** — bez zmian.
+
+## Co stoi na sztycy subwoofera (u446)
+
+- **CRM** — `visualizationScene.ts`, `VisualizationEditor.tsx` („Na sztycy”).
+- **Mac** — `VisualizationSpeakerStack.swift`, `VisualizationsStore.swift`, `VisualizationEditorView.swift` — te same wybory i reguły.
+- **Wizualizator, telefon, serwer, migracja** — bez zmian (głośnik na sztycy to zwykły element sceny).

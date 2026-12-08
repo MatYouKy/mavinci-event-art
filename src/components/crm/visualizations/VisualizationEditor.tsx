@@ -19,7 +19,8 @@ import {
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   speakerCabinets, speakerDelayText, speakerRearPatch, speakerStack, withSpeakerCabinets, type SpeakerCabinet,
-  SPEAKER_POLE_LIMITS, movePoleRiders, speakerPole, speakerStackTop,
+  SPEAKER_POLE_LIMITS, movePoleRiders, speakerPole, speakerStackTop, placeOnPole, poleRiderChoices, poleRiderValue, poleRiders,
+  type PoleRiderChoice,
   fixSpeakerStacks, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
@@ -785,6 +786,28 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     showSnackbar(anchor
       ? `Połączone w „${name}”: ${movedName} ${anchor.text} — przesuwają się razem.`
       : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
+  };
+  /**
+   * Na sztycy subwoofera (u446): wybrany głośnik z katalogu (LINA — na uchwycie U albo jarzmie) zastępuje to, co stało na sztycy —
+   * w osi sztycy, w grupie z subwooferem (jak szybkie łączenie); „Nic” — zdejmuje. Subwoofer zostaje zaznaczony.
+   */
+  const placeRider = (subId: string, value: string) => {
+    if (!canEdit || value === 'other') return;
+    const choice = poleRiderChoices(Object.values(allCatalogRef.current)).find((c) => c.value === value) ?? null;
+    const entry = choice ? allCatalogRef.current[choice.equipmentId] ?? null : null;
+    const groupId = newId();
+    const result = placeOnPole(latest.current, subId, catalogEntry, choice, entry, newId(), groupId);
+    if (result.created) setGroupNames((names) => ({ ...names, [groupId]: nextGroupName(usedGroupNames(latest.current, names)) }));
+    apply(result.items);
+    setSelection([subId]);
+  };
+  const riderFor = (item: SceneItem) => {
+    if (item.kind !== 'speaker') return null;
+    const pole = speakerPole(item, catalogEntry(item));
+    if (!pole) return null;
+    const ids = poleRiders(items, item, pole.top);
+    const on = items.find((i) => ids.includes(i.id)) ?? null;
+    return { choices: poleRiderChoices(Object.values(allCatalog)), value: poleRiderValue(on) ?? (on ? 'other' : ''), onChange: (v: string) => placeRider(item.id, v) };
   };
   /**
    * „Statyw Gravity” z palety (u425): zaznaczone urządzenia oświetleniowe i głośniki stają na statywie (jak „Mocowanie” w panelu);
@@ -1717,6 +1740,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             <ItemPanel item={selected} entry={selected.equipmentId ? allCatalog[selected.equipmentId] ?? null : null} canEdit={canEdit}
               ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => { void askRemove(); }}
               cabinetFocus={cabinetFocus?.id === selected.id ? cabinetFocus : null} support={standSupport(selected, items)}
+              rider={riderFor(selected)}
               owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
               onEditDecor={decor ? () => setComposer({ itemId: selected.id }) : null}
               onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
@@ -2193,8 +2217,10 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus, support,
+  lightFields, cabinetFocus, support, rider,
 }: {
+  /** Co stoi na sztycy subwoofera (u446, `SpeakerPolePanel`); `null` — element bez sztycy. */
+  rider: { choices: PoleRiderChoice[]; value: string; onChange: (value: string) => void } | null;
   /** Skrzynia stosu wskazana w widoku (u437) — wiersz w „Skrzynie w stosie”. */
   cabinetFocus: { index: number; seq: number } | null;
   /** Spód statywu na podwyższeniu pod elementem (u445, `standSupport`); 0 — podłoga. */
@@ -2528,7 +2554,7 @@ function ItemPanel({
           onParams={(params) => onChange({ params })} />
       )}
       {item.kind === 'speaker' && (
-        <SpeakerPolePanel item={item} catalog={entry?.catalog ?? null} canEdit={canEdit} onParams={(params) => onChange({ params })} />
+        <SpeakerPolePanel item={item} catalog={entry?.catalog ?? null} canEdit={canEdit} onParams={(params) => onChange({ params })} rider={rider} />
       )}
       {reference && (() => {
         const d = itemReferenceDistance(item, entry?.catalog ?? null, reference);
@@ -2784,8 +2810,10 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt }: {
  * Sztyca w gnieździe na wierzchu stosu (`params.pole`): włącznik i długość nad wierzchem skrzyni; Gravity SP 2332 B albo TLS P 431
  * po długości. Głośnik (albo LINA na jarzmie / uchwycie U) staje na jej końcu szybkim łączeniem — i jeździ razem z nią.
  */
-function SpeakerPolePanel({ item, catalog, canEdit, onParams }: {
+function SpeakerPolePanel({ item, catalog, canEdit, onParams, rider }: {
   item: SceneItem; catalog: SceneCatalogEntry | null; canEdit: boolean; onParams: (params: Record<string, SceneParamValue>) => void;
+  /** Co stoi na sztycy (u446): głośniki z katalogu, wybór (`other` — inny element z szybkiego łączenia) i zmiana. */
+  rider: { choices: PoleRiderChoice[]; value: string; onChange: (value: string) => void } | null;
 }) {
   const base = speakerStackTop(item, catalog);
   if (base === null) return null;
@@ -2810,6 +2838,16 @@ function SpeakerPolePanel({ item, catalog, canEdit, onParams }: {
             Gravity {pole.kind === 'sp' ? 'SP 2332 B' : 'TLS P 431'} · wierzch {metres(item.z + pole.top)}
           </p>
           {pole.note && <p className="text-xs text-amber-300">{pole.note}</p>}
+          {rider && (
+            <label className="block">
+              <span className={label}>Na sztycy</span>
+              <select className={inputClass} disabled={!canEdit} value={rider.value} onChange={(e) => rider.onChange(e.target.value)}>
+                <option value="">Nic</option>
+                {rider.value === 'other' && <option value="other" disabled>Inny element (szybkie łączenie)</option>}
+                {rider.choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+            </label>
+          )}
         </>
       )}
     </div>

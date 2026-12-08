@@ -341,6 +341,68 @@ enum ScenePole {
         }.map(\.id))
     }
 
+    /// Do wyboru na sztycę subwoofera (u446, jak `PoleRiderChoice` w CRM): głośniki z katalogu bez subwooferów — wprost w gnieździe
+    /// sztycy (QSC, RCF, ULTRA-X40…), LINA — na uchwycie U MUB-MINA/LINA albo jarzmie MYA-MINA/LINA (oba z adapterem 35 mm).
+    struct RiderChoice: Hashable {
+        let value: String
+        let label: String
+        let equipmentId: String
+        let hardware: String?
+    }
+
+    static func riderChoices(_ catalog: [SceneCatalogItem]) -> [RiderChoice] {
+        var out: [RiderChoice] = []
+        for entry in catalog where entry.sceneKind == .speaker && SceneSpeakerFamily.of(entry.catalog) != .sub {
+            let model = (entry.catalog.model ?? "").trimmingCharacters(in: .whitespaces)
+            let brand = (entry.catalog.brand ?? "").trimmingCharacters(in: .whitespaces)
+            let name = model.isEmpty ? entry.catalog.name : model
+            if SceneMeyer.model(entry.catalog) == .lina {
+                out.append(RiderChoice(value: entry.equipmentId + ":mub", label: name + " na uchwycie U MUB", equipmentId: entry.equipmentId, hardware: "mub"))
+                out.append(RiderChoice(value: entry.equipmentId + ":mya", label: name + " na jarzmie MYA", equipmentId: entry.equipmentId, hardware: "mya"))
+            } else {
+                let suffix = !model.isEmpty && !brand.isEmpty ? " (\(brand))" : ""
+                out.append(RiderChoice(value: entry.equipmentId, label: name + suffix, equipmentId: entry.equipmentId, hardware: nil))
+            }
+        }
+        return out
+    }
+
+    /// Wybór pasujący do elementu na sztycy (sprzęt i uchwyt LINA); `nil` — sztyca pusta albo stoi na niej coś innego.
+    static func riderValue(_ rider: SceneItem?) -> String? {
+        guard let rider, rider.kind == .speaker, let id = rider.equipmentId else { return nil }
+        let hw = rider.params["hardware"]?.string
+        return hw == "mub" || hw == "mya" ? id + ":" + (hw ?? "") : id
+    }
+
+    /// Postaw na sztycy (u446, jak `placeOnPole` w CRM): to, co stało na sztycy subwoofera, zastępuje wybrany głośnik — nowy element
+    /// w osi sztycy, spodem (LINA — adapterem uchwytu) na jej wierzchu, obrócony jak subwoofer, w jednej grupie z subwooferem
+    /// (najwyższej grupie subwoofera albo nowej `groupId`); `choice` `nil` — zdejmuje. `created` — nowa grupa (do nazwania).
+    static func place(_ items: [SceneItem], subId: String, entry: (SceneItem) -> SceneCatalogEntry?, choice: RiderChoice?,
+                      catalog: SceneCatalogItem?, groupId: String) -> (items: [SceneItem], created: Bool) {
+        guard let sub = items.first(where: { $0.id == subId }), let p = pole(sub, entry(sub)) else { return (items, false) }
+        let on = riders(items, sub, top: p.top)
+        var next = items.filter { !on.contains($0.id) }
+        guard let choice, let catalog else { return (next, false) }
+        let group = sub.groups?.first ?? groupId
+        let created = sub.groups?.first == nil
+        if created {
+            next = next.map { item -> SceneItem in
+                guard item.id == sub.id else { return item }
+                var copy = item
+                copy.groups = [groupId]
+                return copy
+            }
+        }
+        var rider = SceneGeometry.newItem(.speaker, at: CGPoint(x: sub.x, y: sub.y), rotation: sub.rotation, entry: catalog, stageHeight: 0)
+        rider.z = ((sub.z + p.top) * 1000).rounded() / 1000
+        rider.params["count"] = .number(1)
+        rider.params["stack"] = .text("ground")
+        if let hw = choice.hardware { rider.params["hardware"] = .text(hw) }
+        rider.groups = [group]
+        next.append(rider)
+        return (next, created)
+    }
+
     /// Elementy po zmianie subwoofera: stojące na jego sztycy — o tyle, o ile przesunął się wierzch sztycy.
     static func moveRiders(_ before: [SceneItem], _ after: [SceneItem], id: String, entry: (SceneItem) -> SceneCatalogEntry?) -> [SceneItem] {
         guard let old = before.first(where: { $0.id == id }), let next = after.first(where: { $0.id == id }),

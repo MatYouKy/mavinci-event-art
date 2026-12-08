@@ -1220,6 +1220,14 @@ struct VisualizationItemPanel: View {
                 Text("Gravity " + (pole.tls ? "TLS P 431" : "SP 2332 B") + " · wierzch \(format(item.z + pole.top)) m")
                     .font(.caption).foregroundStyle(.secondary)
                 if let note = pole.note { Text(note).font(.caption).foregroundStyle(.orange) }
+                // Co stoi na sztycy (u446, jak „Na sztycy” w CRM): głośnik z katalogu, LINA na uchwycie U albo jarzmie.
+                let rider = store.poleRiderValue(item)
+                Picker("Na sztycy", selection: Binding(get: { rider }, set: { v in store.placeOnPole(id, value: v.isEmpty ? nil : v) })) {
+                    Text("Nic").tag("")
+                    if rider == "other" { Text("Inny element (szybkie łączenie)").tag("other") }
+                    ForEach(ScenePole.riderChoices(store.fullCatalog), id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .disabled(!store.canEdit)
             }
         }
         .padding(8)

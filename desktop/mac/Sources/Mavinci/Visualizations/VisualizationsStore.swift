@@ -1433,6 +1433,28 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Na sztycy subwoofera (u446, jak `placeRider` w CRM): wybrany głośnik z katalogu (LINA — na uchwycie U albo jarzmie) zastępuje
+    /// to, co stało na sztycy — w osi sztycy, w grupie z subwooferem (jak szybkie łączenie); `nil` — zdejmuje. Subwoofer zostaje zaznaczony.
+    func placeOnPole(_ subId: String, value: String?) {
+        guard canEdit, value != "other" else { return }
+        let choice = value.flatMap { v in ScenePole.riderChoices(fullCatalog).first(where: { $0.value == v }) }
+        let entry = choice.flatMap { c in fullCatalog.first(where: { $0.equipmentId == c.equipmentId }) }
+        if let entry { catalog[entry.equipmentId] = entry }
+        let groupId = SceneGroups.newID()
+        let result = ScenePole.place(items, subId: subId, entry: { self.entry($0) }, choice: choice, catalog: entry, groupId: groupId)
+        if result.created { groupNames[groupId] = SceneGroups.nextName(SceneGroups.usedNames(items, groupNames)) }
+        apply(result.items)
+        selectedID = subId
+    }
+
+    /// Co stoi na sztycy subwoofera (u446): wartość wyboru (`other` — inny element z szybkiego łączenia, pusty — nic).
+    func poleRiderValue(_ sub: SceneItem) -> String {
+        guard let p = ScenePole.pole(sub, entry(sub)) else { return "" }
+        let ids = ScenePole.riders(items, sub, top: p.top)
+        let on = items.first(where: { ids.contains($0.id) })
+        return ScenePole.riderValue(on) ?? (on != nil ? "other" : "")
+    }
+
     /// „Statyw Gravity” z palety (u425, jak w CRM): zaznaczone urządzenia oświetleniowe i głośniki na statywie (jak „Mocowanie”);
     /// subwoofery (u440) — nie. Funkcja zniknęła przy u428 razem z dawnym `linkPartner` — przywrócona w u432.
     func standSelected() {
