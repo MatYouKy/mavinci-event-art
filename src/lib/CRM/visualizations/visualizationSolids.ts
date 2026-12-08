@@ -6,15 +6,18 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerStack,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerPole, speakerStack,
   stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
   type SceneItem, type SceneRoom, type SpeakerCabinet,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
-import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerMesh, type MeyerRig } from './visualizationMeyer';
+import {
+  MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerHardwareBox, meyerHardwareMeshes, meyerMeshes, meyerPoint, meyerRig,
+  type MeyerHardwareMesh, type MeyerMesh, type MeyerRig,
+} from './visualizationMeyer';
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
-import { TRUSS_PLATES, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, standMeshes, trussMeshes, trussTowerMeshes } from './visualizationStructures';
+import { TRUSS_PLATES, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, poleMeshes, standMeshes, trussMeshes, trussTowerMeshes } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
@@ -232,6 +235,9 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       const stack = String(p.stack || 'ground');
       // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
       if (stack === 'stand' && item.z > 0.1) parts(standMeshes(item.z), 0, 0, 0, true);
+      // Sztyca w gnieździe na wierzchu stosu (u438): Gravity SP 2332 B albo TLS P 431 od wierzchu górnej skrzyni.
+      const pole = speakerPole(item, entry);
+      if (pole) parts(poleMeshes(pole.base, pole.top), 0, 0, item.z, true);
       // Skrzynie stosu (u437, od góry): tyłem — obrócone o 180° wokół swojego środka; grono na ramie — zawsze przodem.
       const cabinets = speakerStack(item, entry) ? speakerCabinets(p, count) : null;
       const rig = meyerRig(item, entry);
@@ -440,6 +446,25 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[], cabinets
         color: mesh.color, opacity: 1, mesh: { key: mesh.key, part: mesh, origin }, detail: true,
       });
     }
+  }
+  // Jarzmo MYA-MINA/LINA (pionowo w osi obrotu), płytka MPA (z kątem skrzyń), uchwyt U i adapter na sztycę (u438).
+  const hw = rig.hardware;
+  if (hw) {
+    const piece = (kind: MeyerHardwareMesh, x: number, z: number, a: number) => {
+      const box = meyerHardwareBox(kind);
+      const [cx, cz] = meyerPoint({ x, z, a }, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2);
+      const origin = at(x, 0, z);
+      for (const mesh of meyerHardwareMeshes(kind)) {
+        out.push({
+          shape: 'box', center: at(cx, 0, cz), size: [box.x1 - box.x0, box.half * 2, box.z1 - box.z0], yaw: item.rotation, pitch: a,
+          color: mesh.color, opacity: 1, mesh: { key: mesh.key, part: mesh, origin }, detail: true,
+        });
+      }
+    };
+    if (hw.kind === 'mya') piece(hw.inverted ? 'yoke-down' : 'yoke', hw.pivot[0], hw.pivot[1], 0);
+    else piece('ubracket', 0, hw.base, 0);
+    if (hw.plate) piece(hw.plate.kind, hw.plate.pose.x, hw.plate.pose.z, hw.plate.pose.a);
+    if (hw.adapter) piece('adapter', 0, 0, 0);
   }
   for (const link of rig.links) {
     const dx = link.to[0] - link.from[0];

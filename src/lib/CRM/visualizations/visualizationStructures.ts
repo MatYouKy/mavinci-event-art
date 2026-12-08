@@ -577,7 +577,11 @@ export const GRAVITY_PLATE_TOP = GRAVITY.feetH + GRAVITY.plateT;
 /** Zakres wysokości statywu (wierzch sztycy nad podłogą): SP 2332 B od dołu, TLS P 431 od góry. */
 export const GRAVITY_RANGE = { min: GRAVITY_PLATE_TOP + GRAVITY.sp.min, max: GRAVITY_PLATE_TOP + GRAVITY.tls.max };
 /** Sztyca pod wysokość wierzchu: do 1,415 m SP 2332 B (głośnik na subwooferze albo niżej), wyżej TLS P 431. */
-export const gravityPole = (top: number): GravityPole => (top - GRAVITY_PLATE_TOP <= GRAVITY.sp.max + 1e-9 ? 'sp' : 'tls');
+export const gravityPole = (top: number): GravityPole => gravityPoleFor(top - GRAVITY_PLATE_TOP);
+/** Sztyca pod długość nad gniazdem M20 [m] (u438 — też sztyca w gnieździe subwoofera): do 1,40 m SP 2332 B, dłuższa — TLS P 431. */
+export const gravityPoleFor = (length: number): GravityPole => (length <= GRAVITY.sp.max + 1e-9 ? 'sp' : 'tls');
+/** Długość sztycy nad gniazdem [m]: od najkrótszej SP 2332 B do najdłuższej TLS P 431 (między 1,40 a 1,43 m — luka). */
+export const GRAVITY_POLE_RANGE = { min: GRAVITY.sp.min, max: GRAVITY.tls.max, gap: [GRAVITY.sp.max, GRAVITY.tls.min] as const };
 /** Wysokość wierzchu sztycy po ograniczeniu do bryły (od płyty + 10 cm do 4 m). */
 export const standTop = (top: number) => Math.min(4, Math.max(GRAVITY_PLATE_TOP + 0.1, Number.isFinite(top) ? top : 1.8));
 
@@ -639,28 +643,53 @@ export function standMeshes(top: number): MeyerMesh[] {
       black.disk([sx, sy, z1 + 0.0005], [0, 0, 1], g.threadR, 16);
     }
     // Sztyca w środkowym gnieździe.
-    const tls = gravityPole(T) === 'tls';
-    const pole = tls ? g.tls : g.sp;
-    const lowerTop = Math.min(z1 + pole.min - pole.reserve, T - 0.03);
-    if (tls) {
-      // Tuleja stabilizująca z kołnierzem.
-      black.frustum([0, 0, z1], [0, 0, z1 + 0.004], 0.028, 0.028, 20, true);
-      black.frustum([0, 0, z1 + 0.004], [0, 0, z1 + 0.06], 0.024, 0.024, 20, true);
-    } else {
-      // Nakrętka gwintu M20 na płycie.
-      black.frustum([0, 0, z1], [0, 0, z1 + 0.015], 0.022, 0.022, 6, true);
-    }
-    tube.frustum([0, 0, z1], [0, 0, lowerTop], pole.lowerR, pole.lowerR, 20, false);
-    // Rura wysuwana 35 mm z zaślepką (gwint M10 / gniazdo głośnika).
-    tube.frustum([0, 0, lowerTop - 0.06], [0, 0, T - 0.02], pole.upperR, pole.upperR, 20, false);
-    tube.frustum([0, 0, T - 0.02], [0, 0, T], pole.upperR, pole.upperR - 0.003, 20, true);
-    // Zacisk z pokrętłem; TLS — dźwignia LockPin pod pokrętłem, SP — zawleczka.
-    const collarR = pole.lowerR + 0.008;
-    black.frustum([0, 0, lowerTop - 0.07], [0, 0, lowerTop], collarR, collarR, 20, true);
-    const knob = tls ? 0.022 : 0.016;
-    black.frustum([collarR - 0.002, 0, lowerTop - 0.035], [collarR + 0.024, 0, lowerTop - 0.035], knob, knob, 20, true);
-    if (tls) black.box(collarR - 0.004, collarR + 0.018, -0.012, 0.012, lowerTop - 0.115, lowerTop - 0.07);
-    else chrome.frustum([0, -collarR - 0.02, lowerTop - 0.1], [0, collarR + 0.02, lowerTop - 0.1], 0.003, 0.003, 8, true);
+    gravityPoleParts(black, chrome, tube, z1, T, gravityPole(T));
+    return parts.done();
+  });
+}
+
+/**
+ * Sztyca Gravity od gniazda M20 (`z1`) do wierzchu (`T`) — w statywie (u416) i w gnieździe subwoofera (u438): TLS P 431 z tuleją
+ * stabilizującą albo SP 2332 B z nakrętką M20, rura dolna, rura wysuwana 35 mm z zaślepką, zacisk z pokrętłem (TLS — dźwignia
+ * LockPin, SP — zawleczka).
+ */
+function gravityPoleParts(black: Piece, chrome: Piece, tube: Piece, z1: number, T: number, kind: GravityPole) {
+  const g = GRAVITY;
+  const tls = kind === 'tls';
+  const pole = tls ? g.tls : g.sp;
+  const lowerTop = Math.min(z1 + pole.min - pole.reserve, T - 0.03);
+  if (tls) {
+    // Tuleja stabilizująca z kołnierzem.
+    black.frustum([0, 0, z1], [0, 0, z1 + 0.004], 0.028, 0.028, 20, true);
+    black.frustum([0, 0, z1 + 0.004], [0, 0, z1 + 0.06], 0.024, 0.024, 20, true);
+  } else {
+    // Nakrętka gwintu M20 na płycie (w subwooferze — na wierzchu skrzyni).
+    black.frustum([0, 0, z1], [0, 0, z1 + 0.015], 0.022, 0.022, 6, true);
+  }
+  tube.frustum([0, 0, z1], [0, 0, lowerTop], pole.lowerR, pole.lowerR, 20, false);
+  // Rura wysuwana 35 mm z zaślepką (gwint M10 / gniazdo głośnika).
+  tube.frustum([0, 0, lowerTop - 0.06], [0, 0, T - 0.02], pole.upperR, pole.upperR, 20, false);
+  tube.frustum([0, 0, T - 0.02], [0, 0, T], pole.upperR, pole.upperR - 0.003, 20, true);
+  // Zacisk z pokrętłem; TLS — dźwignia LockPin pod pokrętłem, SP — zawleczka.
+  const collarR = pole.lowerR + 0.008;
+  black.frustum([0, 0, lowerTop - 0.07], [0, 0, lowerTop], collarR, collarR, 20, true);
+  const knob = tls ? 0.022 : 0.016;
+  black.frustum([collarR - 0.002, 0, lowerTop - 0.035], [collarR + 0.024, 0, lowerTop - 0.035], knob, knob, 20, true);
+  if (tls) black.box(collarR - 0.004, collarR + 0.018, -0.012, 0.012, lowerTop - 0.115, lowerTop - 0.07);
+  else chrome.frustum([0, -collarR - 0.02, lowerTop - 0.1], [0, collarR + 0.02, lowerTop - 0.1], 0.003, 0.003, 8, true);
+}
+
+/**
+ * Sztyca w gnieździe na wierzchu subwoofera (u438, `params.pole` głośnika na podłodze): od wierzchu stosu `z1` do `T` [m od
+ * `item.z`], dobór sztycy po długości (`gravityPoleFor`) — jak `pole_parts` w `structures.py` i `SceneStructures.pole` na Macu.
+ */
+export function poleMeshes(z1: number, T: number): MeyerMesh[] {
+  const base = Math.max(0, Number.isFinite(z1) ? z1 : 0);
+  const top = Math.max(base + 0.1, Math.min(base + 4, Number.isFinite(T) ? T : base + 1));
+  return cached(`subpole:${mm(base)}:${mm(top)}`, () => {
+    const g = GRAVITY;
+    const parts = new Pieces(`prop:subpole:${mm(base)}:${mm(top)}`);
+    gravityPoleParts(parts.of(g.plastic, 'pole'), parts.of(g.chrome, 'pole'), parts.of(g.tube, 'pole'), base, top, gravityPoleFor(top - base));
     return parts.done();
   });
 }

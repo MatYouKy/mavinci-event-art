@@ -509,8 +509,12 @@ enum SceneStructures {
         /// Zakres wysokości statywu (wierzch sztycy nad podłogą): SP 2332 B od dołu, TLS P 431 od góry.
         static let range = (plateTop + sp.min)...(plateTop + tls.max)
         /// Sztyca pod wysokość wierzchu: do 1,415 m SP 2332 B, wyżej TLS P 431 (jak `gravityPole` w CRM).
-        static func isTLS(_ top: Double) -> Bool { top - plateTop > sp.max + 1e-9 }
+        static func isTLS(_ top: Double) -> Bool { isTLS(length: top - plateTop) }
+        /// Sztyca pod długość nad gniazdem M20 (u438 — też w gnieździe subwoofera): do 1,40 m SP 2332 B, dłuższa — TLS P 431.
+        static func isTLS(length: Double) -> Bool { length > sp.max + 1e-9 }
         static func top(_ top: Double) -> Double { Swift.min(4, Swift.max(plateTop + 0.1, top.isFinite ? top : 1.8)) }
+        /// Długość sztycy nad gniazdem: od najkrótszej SP 2332 B do najdłuższej TLS P 431 (między 1,40 a 1,43 m — luka).
+        static let poleRange = (min: sp.min, max: tls.max, gap: (sp.max, tls.min))
     }
 
     /// Łuk narożnika płyty (środek, kąty od–do [rad], 4 odcinki — 5 punktów).
@@ -562,31 +566,51 @@ enum SceneStructures {
                 black.disk(SIMD3(socket.x, socket.y, z1 + 0.0005), SIMD3(0, 0, 1), G.threadR, 16)
             }
             // Sztyca w środkowym gnieździe.
-            let tls = G.isTLS(T)
-            let pole = tls ? G.tls : G.sp
-            let lowerTop = Swift.min(z1 + pole.min - pole.reserve, T - 0.03)
-            if tls {
-                // Tuleja stabilizująca z kołnierzem.
-                black.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, z1 + 0.004), 0.028, 0.028, 20, caps: true)
-                black.frustum(SIMD3(0, 0, z1 + 0.004), SIMD3(0, 0, z1 + 0.06), 0.024, 0.024, 20, caps: true)
-            } else {
-                // Nakrętka gwintu M20 na płycie.
-                black.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, z1 + 0.015), 0.022, 0.022, 6, caps: true)
-            }
-            tube.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, lowerTop), pole.lowerR, pole.lowerR, 20, caps: false)
-            // Rura wysuwana 35 mm z zaślepką (gwint M10 / gniazdo głośnika).
-            tube.frustum(SIMD3(0, 0, lowerTop - 0.06), SIMD3(0, 0, T - 0.02), pole.upperR, pole.upperR, 20, caps: false)
-            tube.frustum(SIMD3(0, 0, T - 0.02), SIMD3(0, 0, T), pole.upperR, pole.upperR - 0.003, 20, caps: true)
-            // Zacisk z pokrętłem; TLS — dźwignia LockPin pod pokrętłem, SP — zawleczka.
-            let collarR = pole.lowerR + 0.008
-            black.frustum(SIMD3(0, 0, lowerTop - 0.07), SIMD3(0, 0, lowerTop), collarR, collarR, 20, caps: true)
-            let knob = tls ? 0.022 : 0.016
-            black.frustum(SIMD3(collarR - 0.002, 0, lowerTop - 0.035), SIMD3(collarR + 0.024, 0, lowerTop - 0.035), knob, knob, 20, caps: true)
-            if tls {
-                black.box(collarR - 0.004, collarR + 0.018, -0.012, 0.012, lowerTop - 0.115, lowerTop - 0.07)
-            } else {
-                chrome.frustum(SIMD3(0, -collarR - 0.02, lowerTop - 0.1), SIMD3(0, collarR + 0.02, lowerTop - 0.1), 0.003, 0.003, 8, caps: true)
-            }
+            gravityPole(black, chrome, tube, z1, T, tls: G.isTLS(T))
+            return parts.done()
+        }
+    }
+
+    /// Sztyca Gravity od gniazda M20 (`z1`) do wierzchu (`T`) — w statywie (u416) i w gnieździe subwoofera (u438), jak
+    /// `gravityPoleParts` w CRM: TLS P 431 z tuleją stabilizującą albo SP 2332 B z nakrętką M20, rury, zacisk z pokrętłem.
+    private static func gravityPole(_ black: Piece, _ chrome: Piece, _ tube: Piece, _ z1: Double, _ T: Double, tls: Bool) {
+        typealias G = Gravity
+        let pole = tls ? G.tls : G.sp
+        let lowerTop = Swift.min(z1 + pole.min - pole.reserve, T - 0.03)
+        if tls {
+            // Tuleja stabilizująca z kołnierzem.
+            black.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, z1 + 0.004), 0.028, 0.028, 20, caps: true)
+            black.frustum(SIMD3(0, 0, z1 + 0.004), SIMD3(0, 0, z1 + 0.06), 0.024, 0.024, 20, caps: true)
+        } else {
+            // Nakrętka gwintu M20 na płycie (w subwooferze — na wierzchu skrzyni).
+            black.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, z1 + 0.015), 0.022, 0.022, 6, caps: true)
+        }
+        tube.frustum(SIMD3(0, 0, z1), SIMD3(0, 0, lowerTop), pole.lowerR, pole.lowerR, 20, caps: false)
+        // Rura wysuwana 35 mm z zaślepką (gwint M10 / gniazdo głośnika).
+        tube.frustum(SIMD3(0, 0, lowerTop - 0.06), SIMD3(0, 0, T - 0.02), pole.upperR, pole.upperR, 20, caps: false)
+        tube.frustum(SIMD3(0, 0, T - 0.02), SIMD3(0, 0, T), pole.upperR, pole.upperR - 0.003, 20, caps: true)
+        // Zacisk z pokrętłem; TLS — dźwignia LockPin pod pokrętłem, SP — zawleczka.
+        let collarR = pole.lowerR + 0.008
+        black.frustum(SIMD3(0, 0, lowerTop - 0.07), SIMD3(0, 0, lowerTop), collarR, collarR, 20, caps: true)
+        let knob = tls ? 0.022 : 0.016
+        black.frustum(SIMD3(collarR - 0.002, 0, lowerTop - 0.035), SIMD3(collarR + 0.024, 0, lowerTop - 0.035), knob, knob, 20, caps: true)
+        if tls {
+            black.box(collarR - 0.004, collarR + 0.018, -0.012, 0.012, lowerTop - 0.115, lowerTop - 0.07)
+        } else {
+            chrome.frustum(SIMD3(0, -collarR - 0.02, lowerTop - 0.1), SIMD3(0, collarR + 0.02, lowerTop - 0.1), 0.003, 0.003, 8, caps: true)
+        }
+    }
+
+    /// Sztyca w gnieździe na wierzchu subwoofera (u438, `params.pole` głośnika na podłodze): od wierzchu stosu `z1` do `top` [m od
+    /// `item.z`], dobór sztycy po długości — jak `poleMeshes` w CRM i `pole_parts` w `structures.py`.
+    static func pole(base z1: Double, top: Double) -> [StructureMesh] {
+        let base = Swift.max(0, z1.isFinite ? z1 : 0)
+        let T = Swift.max(base + 0.1, Swift.min(base + 4, top.isFinite ? top : base + 1))
+        let id = "subpole:\(mm(base)):\(mm(T))"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            gravityPole(parts.of(Gravity.plastic, "pole"), parts.of(Gravity.chrome, "pole"), parts.of(Gravity.tube, "pole"), base, T,
+                        tls: Gravity.isTLS(length: T - base))
             return parts.done()
         }
     }

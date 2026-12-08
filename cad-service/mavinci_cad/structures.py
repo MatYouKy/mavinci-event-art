@@ -713,7 +713,17 @@ GRAVITY_RANGE = (GRAVITY_PLATE_TOP + GRAVITY["sp"]["min"], GRAVITY_PLATE_TOP + G
 
 def gravity_pole(top: float) -> str:
     """Sztyca pod wysokość wierzchu: do 1,415 m SP 2332 B, wyżej TLS P 431 (jak ``gravityPole`` w CRM)."""
-    return "sp" if top - GRAVITY_PLATE_TOP <= GRAVITY["sp"]["max"] + 1e-9 else "tls"
+    return gravity_pole_for(top - GRAVITY_PLATE_TOP)
+
+
+def gravity_pole_for(length: float) -> str:
+    """Sztyca pod długość nad gniazdem M20 (u438 — też w gnieździe subwoofera): do 1,40 m SP 2332 B, dłuższa — TLS P 431."""
+    return "sp" if length <= GRAVITY["sp"]["max"] + 1e-9 else "tls"
+
+
+# Długość sztycy nad gniazdem: od najkrótszej SP 2332 B do najdłuższej TLS P 431 (między 1,40 a 1,43 m — luka).
+GRAVITY_POLE_RANGE = (GRAVITY["sp"]["min"], GRAVITY["tls"]["max"])
+GRAVITY_POLE_LABEL = {"sp": "SP 2332 B", "tls": "TLS P 431"}
 
 
 def stand_top(top: float) -> float:
@@ -759,7 +769,15 @@ def stand_parts(top: float):
         chrome.frustum((sx, sy, z1), (sx, sy, z1 + 0.003), g["socket_r"], g["socket_r"], 16, False)
         chrome.annulus((sx, sy, z1 + 0.003), (0.0, 0.0, 1.0), g["thread_r"], g["socket_r"], 16)
         black.disk((sx, sy, z1 + 0.0005), (0.0, 0.0, 1.0), g["thread_r"], 16)
-    tls = gravity_pole(T) == "tls"
+    _gravity_pole(black, chrome, tube, z1, T, gravity_pole(T))
+    return parts.done()
+
+
+def _gravity_pole(black, chrome, tube, z1: float, T: float, kind: str) -> None:
+    """Sztyca Gravity od gniazda M20 (``z1``) do wierzchu (``T``) — w statywie i w gnieździe subwoofera (u438), jak
+    ``gravityPoleParts`` w CRM: TLS P 431 z tuleją stabilizującą albo SP 2332 B z nakrętką M20, rury, zacisk z pokrętłem."""
+    g = GRAVITY
+    tls = kind == "tls"
     pole = g["tls"] if tls else g["sp"]
     lower_top = min(z1 + pole["min"] - pole["reserve"], T - 0.03)
     if tls:
@@ -778,11 +796,24 @@ def stand_parts(top: float):
         black.box(collar_r - 0.004, collar_r + 0.018, -0.012, 0.012, lower_top - 0.115, lower_top - 0.07)
     else:
         chrome.frustum((0.0, -collar_r - 0.02, lower_top - 0.1), (0.0, collar_r + 0.02, lower_top - 0.1), 0.003, 0.003, 8, True)
-    return parts.done()
 
 
 def stand_mesh(top: float) -> trimesh.Trimesh:
     return to_mesh(stand_parts(top))
+
+
+def pole_parts(z1: float, top: float):
+    """Sztyca w gnieździe na wierzchu subwoofera (u438) od ``z1`` do ``top`` [m w układzie elementu] — jak ``poleMeshes`` w CRM."""
+    base = max(0.0, float(z1) if math.isfinite(z1) else 0.0)
+    T = max(base + 0.1, min(base + 4.0, float(top) if math.isfinite(top) else base + 1.0))
+    g = GRAVITY
+    parts = _Pieces()
+    _gravity_pole(parts.of(g["plastic"], "pole"), parts.of(g["chrome"], "pole"), parts.of(g["tube"], "pole"), base, T, gravity_pole_for(T - base))
+    return parts.done()
+
+
+def pole_mesh(z1: float, top: float) -> trimesh.Trimesh:
+    return to_mesh(pole_parts(z1, top))
 
 
 def to_mesh(parts) -> trimesh.Trimesh:

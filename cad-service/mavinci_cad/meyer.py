@@ -86,6 +86,38 @@ _G_END, _G_BACK, _G_UP, _G_TOP, _G_HALF, _G_INNER = 0.057, 0.553, 0.0144, 0.0616
 _G_END_LINK, _G_MIDDLE, _G_STACK_FRONT, _G_STACK_SPAN = 0.0394, 0.3095, 0.0507, 0.3117
 _LINK_WIDTH, _LINK_THICKNESS = 0.025, 0.006
 
+# Uchwyty LINA bez ramy (u438, ``params["hardware"]``; jak ``MEYER_HARDWARE`` w ``visualizationMeyer.ts``): jarzmo MYA-MINA/LINA
+# (PN 40.207.104.01, 5,85 kg) — podwieszone do 3 LINA (uptilt do 30°, downtilt do 90°), na sztycy do 2 (downtilt do 30°, uptilt do 90°);
+# płytka MPA-2 przy dwóch skrzyniach (na dolnej), MPA-3 przy jednej i trzech (na środkowej). Uchwyt U MUB-MINA/LINA (PN 40.207.030.01,
+# 2,63 kg) — na podłożu albo na sztycy do 2 LINA; jedna LINA od −10° do +20° (uptilt), kilka — 0°, +5°, +10°. Na sztycę — adapter
+# 35 mm. Źródła: Meyer Sound „QuickFly Rigging” i rysunek „LINA 2D” (lina_2d.dwg): wymiary, położenie osi obrotu względem skrzyń.
+HARDWARE = {
+    "mya": {"label": "Jarzmo MYA-MINA/LINA", "weight": 5.85, "flown_max": 3, "pole_max": 2, "flown_tilt": (-30.0, 90.0), "pole_tilt": (-90.0, 30.0)},
+    "mub": {"label": "Uchwyt MUB-MINA/LINA", "weight": 2.63, "max": 2, "single_tilt": (-20.0, 10.0), "multi_tilt": (0.0, -5.0, -10.0)},
+}
+POLE_ADAPTER = {"label": "Adapter na sztycę 35 mm", "height": 0.0928, "half_x": 0.055, "half_y": 0.0895}
+# Jarzmo (początek w osi obrotu, z w górę — podwieszone): rura 25,4 × 50,8 mm, płytka górna 158,75 × 101,6 × 4,75 mm (wierzch —
+# punkt zawieszenia, 412,4 mm nad osią), płytki ramion 63,5 mm z dołem po łuku; oś 10,6 mm przed środkiem LINA, przy dwóch skrzyniach
+# 107,7 mm nad środkiem dolnej; na sztycy — odwrócone na adapterze (oś 505,2 mm nad wierzchem sztycy).
+_YOKE = {"top": 0.4124, "bar_top": 0.4077, "bar_bottom": 0.3823, "outer": 0.2861, "inner": 0.2607, "tube": 0.0254, "arm_end": 0.0203,
+         "plate_in": 0.256, "plate_half": 0.03175, "plate_top": 0.0635, "top_x": 0.0508, "top_y": 0.079375, "knob": 0.0155,
+         "knob_out": 0.025, "pivot_x": 0.0106, "pivot_two": 0.1077}
+# Uchwyt U (początek pod osią sztycy na spodzie płyty): płyta 152,4 × 480,5 × 3,8 mm, boki 3 mm do 108,7 mm, tylna śruba (oś pochylenia)
+# 63,5 mm za osią i 63,5 mm nad spodem; spód LINA 18,5 mm nad spodem płyty, oś sztycy 14,2 mm przed środkiem LINA.
+_UBR = {"half": 0.0762, "half_y": 0.24025, "inner": 0.2373, "plate": 0.0038, "lift": 0.0185, "axis_x": 0.0142, "bolt_x": -0.0635,
+        "bolt_z": 0.0635}
+_UBR_SIDE = ((-0.0762, 0.0), (0.0762, 0.0), (0.0762, 0.0572), (0.0705, 0.0978), (0.068, 0.1036), (0.0568, 0.1087), (-0.0668, 0.0758),
+             (-0.0725, 0.0725), (-0.0762, 0.0635))
+_MPA_OUTLINE = {
+    "mpa2": ((-0.073, -0.044), (-0.067, -0.051), (0.067, -0.051), (0.073, -0.044), (0.073, -0.028), (0.022, 0.023), (0.0, 0.032),
+             (-0.022, 0.023), (-0.073, -0.028)),
+    "mpa3": ((-0.064, -0.062), (-0.052, -0.074), (0.073, -0.086), (0.086, -0.072), (0.086, 0.072), (0.073, 0.086), (0.066, 0.084),
+             (-0.016, 0.027), (-0.029, 0.014)),
+}
+_MPA_Y = (0.2575, 0.2605)
+HARDWARE_PART_LABELS = {"yoke": "Jarzmo MYA-MINA/LINA", "yoke-down": "Jarzmo MYA-MINA/LINA", "mpa2": "Płytki MPA-2-MINA/LINA",
+                        "mpa3": "Płytki MPA-3-MINA/LINA", "ubracket": "Uchwyt MUB-MINA/LINA", "adapter": "Adapter na sztycę 35 mm"}
+
 COLORS = {
     "body": "#2a2c30", "grille": "#141517", "rig": "#4a4e55", "grid": "#33363c", "pin": "#a9aeb5", "amp": "#3b3e44",
     "handle": "#8c929a", "hole": "#0e0f11",
@@ -341,6 +373,74 @@ def links_key(links) -> str:
     return "meyer-links:" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
+def _plate_yz(m: _Mesh, profile, x0: float, x1: float, color: str) -> None:
+    """Płyta z wielokąta w płaszczyźnie Y–Z (X od x0 do x1) — żebra adaptera."""
+    cy = sum(p[0] for p in profile) / len(profile)
+    cz = sum(p[1] for p in profile) / len(profile)
+    for i, (ay, az) in enumerate(profile):
+        by, bz = profile[(i + 1) % len(profile)]
+        m.face([(x0, ay, az), (x0, by, bz), (x1, by, bz), (x1, ay, az)], (0, (ay + by) / 2 - cy, (az + bz) / 2 - cz), color)
+    m.face([(x0, y, z) for y, z in profile], (-1, 0, 0), color)
+    m.face([(x1, y, z) for y, z in profile], (1, 0, 0), color)
+
+
+def hardware_mesh(kind: str) -> trimesh.Trimesh:
+    """Uchwyt LINA (u438) jak ``meyerHardwareMeshes`` w CRM: jarzmo (``yoke`` — podwieszone, ``yoke-down`` — odwrócone, początek w osi
+    obrotu), płytki MPA (``mpa2``/``mpa3``, w osi obrotu w układzie skrzyni), uchwyt U (``ubracket``) i adapter na sztycę (``adapter``)
+    — początek na spodzie w osi sztycy."""
+    m = _Mesh()
+    c = COLORS
+    steel = c["grid"]
+    if kind in ("yoke", "yoke-down"):
+        k = 1 if kind == "yoke" else -1
+        Y = _YOKE
+
+        def zz(a, b):
+            return (a, b) if k > 0 else (-b, -a)
+
+        m.box(-Y["tube"], Y["tube"], -Y["outer"], Y["outer"], *zz(Y["bar_bottom"], Y["bar_top"]), steel)
+        for side in (1, -1):
+            a, b = side * Y["inner"], side * Y["outer"]
+            m.box(-Y["tube"], Y["tube"], min(a, b), max(a, b), *zz(Y["arm_end"], Y["bar_bottom"]), steel)
+            plate = [(math.cos(math.pi + i / 8 * math.pi) * Y["plate_half"], k * math.sin(math.pi + i / 8 * math.pi) * Y["plate_half"])
+                     for i in range(9)]
+            plate += [(Y["plate_half"], k * Y["plate_top"]), (-Y["plate_half"], k * Y["plate_top"])]
+            cc = side * Y["plate_in"]
+            m.prism(plate, min(cc, a), max(cc, a), steel)
+            m.cylinder((0, b, 0), (0, side * (Y["outer"] + Y["knob_out"]), 0), Y["knob"], 12, c["hole"])
+        m.box(-Y["top_x"], Y["top_x"], -Y["top_y"], Y["top_y"], *zz(Y["bar_top"], Y["top"]), steel)
+        face = k * Y["top"]
+        m.cylinder((0, 0, face), (0, 0, face + k * 0.0005), 0.00635, 12, c["hole"])
+    elif kind in ("mpa2", "mpa3"):
+        for side in (1, -1):
+            a, b = side * _MPA_Y[0], side * _MPA_Y[1]
+            m.prism(_MPA_OUTLINE[kind], min(a, b), max(a, b), c["rig"])
+        m.cylinder((0, -_MPA_Y[1] - 0.004, 0), (0, _MPA_Y[1] + 0.004, 0), 0.006, 10, c["pin"])
+    elif kind == "ubracket":
+        U = _UBR
+        m.box(-U["half"], U["half"], -U["half_y"], U["half_y"], 0.0, U["plate"], steel)
+        for side in (1, -1):
+            a, b = side * U["inner"], side * U["half_y"]
+            m.prism(_UBR_SIDE, min(a, b), max(a, b), steel)
+            m.cylinder((U["bolt_x"], b, U["bolt_z"]), (U["bolt_x"], side * (U["half_y"] + 0.008), U["bolt_z"]), 0.009, 10, c["pin"])
+    elif kind == "adapter":
+        A = POLE_ADAPTER
+        h = A["height"]
+        m.box(-A["half_x"], A["half_x"], -A["half_y"], A["half_y"], h - 0.008, h, steel)
+        m.cylinder((0, 0, 0), (0, 0, 0.07), 0.0225, 16, steel)
+        m.cylinder((0, 0, -0.0005), (0, 0, 0), 0.0175, 14, c["hole"])
+        for side in (1, -1):
+            y0, y1 = side * 0.0205, side * 0.0245
+            m.prism([(-0.0225, 0.03), (0.0225, 0.03), (A["half_x"], h - 0.008), (-A["half_x"], h - 0.008)], min(y0, y1), max(y0, y1), steel)
+            x0, x1 = side * 0.0205, side * 0.0245
+            _plate_yz(m, [(-0.0225, 0.03), (0.0225, 0.03), (A["half_y"], h - 0.008), (-A["half_y"], h - 0.008)], min(x0, x1), max(x0, x1), steel)
+        m.cylinder((0.0225, 0, 0.035), (0.06, 0, 0.035), 0.005, 10, c["pin"])
+        m.cylinder((0.06, -0.025, 0.035), (0.06, 0.025, 0.035), 0.007, 10, c["hole"])
+    else:
+        raise ValueError(f"Nieznany uchwyt LINA: {kind}.")
+    return m.trimesh()
+
+
 # --- olinowanie -----------------------------------------------------------------------------------
 
 @dataclass
@@ -374,6 +474,23 @@ class Rig:
     rigging: bool = False
     links: list[tuple[tuple[float, float], tuple[float, float]]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # Jarzmo MYA-MINA/LINA albo uchwyt MUB-MINA/LINA (u438) — ``Hardware``; ``None`` — bez uchwytu.
+    hardware: "Hardware | None" = None
+
+
+@dataclass
+class Hardware:
+    """Uchwyt LINA (u438): rodzaj, oś obrotu po pochyleniu (w układzie elementu z pochyleniem), jarzmo odwrócone (na sztycy), spód
+    uchwytu U, adapter na sztycę i części z położeniami w układzie elementu bez pochylenia (``pose_matrix``; macierz elementu dodaje
+    pochylenie — jarzmo i uchwyt U zostają pionowo / poziomo, płytka MPA obraca się ze skrzyniami)."""
+
+    kind: str
+    label: str
+    pivot: tuple[float, float]
+    inverted: bool
+    base: float
+    adapter: bool
+    parts: list[tuple[str, "Pose"]] = field(default_factory=list)
 
 
 def point(pose: Pose, px: float, pz: float) -> tuple[float, float]:
@@ -432,6 +549,10 @@ def rig(item, entry) -> Rig | None:
         raise ValueError(f"{item.name}: grid musi być 'down' albo 'up'.")
     out = Rig(model=model, cabinet=cab, array=array, flown=flown, grid_orientation=grid_orientation, top=0.0,
               base=LINA_BASE_LEVEL, ground_frame=p.get("ground_frame", True) is not False, splays=[])
+    kind = hardware_kind(item, model)
+    if kind:
+        out.array = False
+        return _hardware_rig(item, out, count, stack, kind)
     if not array:
         h = cab.height
         # 900-LFC: stos na wózku MCF-900 (spód dolnej skrzyni nad podłożem) albo grono pod ramą MG-LEOPARD/900 nad górną skrzynią.
@@ -502,6 +623,90 @@ def rig(item, entry) -> Rig | None:
         out.links += [(front(upper, False), hinge), (rear(upper, False), rear(lower, True))]
         bottom.append(upper)
     out.cabinets = bottom[::-1]
+    return out
+
+
+def hardware_kind(item, model: str | None) -> str | None:
+    """Uchwyt LINA z ``params["hardware"]`` (``"mya"`` albo ``"mub"``; MUB tylko na podłożu i statywie), inne modele — ``None``."""
+    value = item.params.get("hardware")
+    if value is None or value == "":
+        return None
+    if value not in HARDWARE:
+        raise ValueError(f"{item.name}: hardware musi być 'mya' albo 'mub'.")
+    if model != "LINA":
+        return None
+    if value == "mub" and item.params.get("stack", "ground") == "flown":
+        return None
+    return value
+
+
+def _rotate_around(p, c, a: float) -> tuple[float, float]:
+    t = math.radians(a)
+    dx, dz = p[0] - c[0], p[1] - c[1]
+    return c[0] + dx * math.cos(t) + dz * math.sin(t), c[1] - dx * math.sin(t) + dz * math.cos(t)
+
+
+def _hardware_rig(item, out: Rig, count: int, stack: str, kind: str) -> Rig:
+    """LINA na jarzmie MYA-MINA/LINA albo uchwycie U MUB-MINA/LINA (u438), jak ``hardwareRig`` w CRM: skrzynie na GuideALinks przy 0°,
+    oś obrotu w osi elementu, pochylenie obraca skrzynie wokół niej. Położenia zwracane bez pochylenia elementu (doda je macierz
+    elementu): obrót o −pochylenie wokół początku elementu."""
+    flown = stack == "flown"
+    t = float(item.tilt or 0.0)
+    column = [Pose(0.0, 0.0, 0.0)]
+    links = []
+    for _ in range(1, count):
+        upper = column[-1]
+        hinge = point(upper, _FX, _FZ - _PITCH)
+        lower = _through(hinge, _FX, _FZ, 0.0)
+        links += [(point(upper, _FX, -_FZ), hinge), (point(upper, _RX, -_RZ), point(lower, _RX, _RZ))]
+        column.append(lower)
+    adapter = stack == "stand" or (not flown and (kind == "mya" or item.params.get("pole_mount", True) is not False))
+    lift = POLE_ADAPTER["height"] if adapter else 0.0
+    base = 0.0
+    plate = None
+    H = HARDWARE[kind]
+    if kind == "mya":
+        ref = 1 if count == 2 else (count - 1) // 2
+        local = (_YOKE["pivot_x"], column[ref].z + (_YOKE["pivot_two"] if count == 2 else 0.0))
+        pivot = (0.0, -_YOKE["top"]) if flown else (0.0, lift + _YOKE["top"])
+        shift = (pivot[0] - local[0], pivot[1] - local[1])
+        plate = "mpa2" if count == 2 else "mpa3"
+        top_n = H["flown_max"] if flown else H["pole_max"]
+        if count > top_n:
+            out.warnings.append(f"Jarzmo MYA-MINA/LINA {'unosi' if flown else 'utrzyma na sztycy'} najwyżej {top_n} LINA (Meyer Sound).")
+        lo, hi = H["flown_tilt"] if flown else H["pole_tilt"]
+        if t < lo - 1e-9 or t > hi + 1e-9:
+            out.warnings.append("Jarzmo podwieszone: uptilt najwyżej 30°, downtilt najwyżej 90° (Meyer Sound)." if flown
+                                else "Jarzmo na sztycy: downtilt najwyżej 30°, uptilt najwyżej 90° (Meyer Sound).")
+    else:
+        base = lift
+        bottom = column[-1]
+        shift = (-_UBR["axis_x"] - bottom.x, base + _UBR["lift"] + _HH - bottom.z)
+        pivot = (_UBR["bolt_x"], base + _UBR["bolt_z"])
+        if count > H["max"]:
+            out.warnings.append(f"Na uchwycie MUB-MINA/LINA stoją najwyżej {H['max']} LINA (Meyer Sound).")
+        if count > 1 and not any(abs(a - t) < 1e-6 for a in H["multi_tilt"]):
+            out.warnings.append("Kilka LINA na uchwycie MUB-MINA/LINA: pochylenie tylko 0°, +5° albo +10° (uptilt, Meyer Sound).")
+        elif count == 1 and (t < H["single_tilt"][0] - 1e-9 or t > H["single_tilt"][1] + 1e-9):
+            out.warnings.append("Jedna LINA na uchwycie MUB-MINA/LINA: pochylenie od −10° do +20° (Meyer Sound).")
+
+    def final(p):
+        return _rotate_around((p[0] + shift[0], p[1] + shift[1]), pivot, t)
+
+    def untilt(p):
+        return _rotate_around(p, (0.0, 0.0), -t)
+
+    out.cabinets = [Pose(*untilt(final((pose.x, pose.z))), pose.a) for pose in column]
+    out.links = [(untilt(final(a)), untilt(final(b))) for a, b in links]
+    hw = Hardware(kind=kind, label=H["label"], pivot=pivot, inverted=kind == "mya" and not flown, base=base, adapter=adapter)
+    if kind == "mya":
+        hw.parts.append(("yoke-down" if hw.inverted else "yoke", Pose(*untilt(pivot), -t)))
+        hw.parts.append((plate, Pose(*untilt(pivot), 0.0)))
+    else:
+        hw.parts.append(("ubracket", Pose(*untilt((0.0, base)), -t)))
+    if adapter:
+        hw.parts.append(("adapter", Pose(0.0, 0.0, -t)))
+    out.hardware = hw
     return out
 
 

@@ -899,6 +899,9 @@ struct VisualizationItemPanel: View {
                 if item.kind == .speaker, let stack = SceneSpeakerStack.stack(item, entry?.catalog) {
                     SpeakerStackView(store: store, item: item, entry: entry?.catalog, stack: stack)
                 }
+                if item.kind == .speaker, ScenePole.stackTop(item, entry?.catalog) != nil {
+                    speakerPoleTools
+                }
                 if item.kind == .decor || item.kind == .column {
                     Picker("Kształt", selection: Binding(get: { item.params["shape"]?.string ?? "box" }, set: { v in store.update(item.id) { $0.params["shape"] = .text(v) } })) {
                         Text("Prostopadłościan").tag("box"); Text("Walec").tag("cylinder")
@@ -1065,7 +1068,15 @@ struct VisualizationItemPanel: View {
     /// olinowanie MRK-900 (w stosie do wyboru, domyślnie bez — jak w magazynie), grono pod ramą MG-LEOPARD/900 (z katalogu).
     @ViewBuilder
     private func meyerRigTools(_ rig: MeyerRig) -> some View {
-        if rig.model == .lfc {
+        if rig.hardware != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Olinowanie Meyer Sound — " + (rig.hardware?.label ?? "")).font(.caption).foregroundStyle(.secondary)
+                meyerHardwareFields(rig)
+                ForEach(rig.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+        } else if rig.model == .lfc {
             VStack(alignment: .leading, spacing: 6) {
                 if (item.params["stack"]?.string ?? "ground") == "ground" {
                     Toggle("Na wózku MCF-900", isOn: Binding(get: { rig.params.caster }, set: { v in
@@ -1084,11 +1095,15 @@ struct VisualizationItemPanel: View {
                 ForEach(rig.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
             }
         } else if !rig.array {
-            Text(meyerHint(rig)).font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                if rig.model == .lina { meyerHardwareFields(rig) }
+                Text(meyerHint(rig)).font(.caption).foregroundStyle(.secondary)
+            }
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Olinowanie Meyer Sound — " + (rig.flown ? "grono pod ramą MG-MINA/LINA" : rig.grid != nil ? "stos na ramie MG-MINA/LINA" : "stos bez ramy"))
                     .font(.caption).foregroundStyle(.secondary)
+                meyerHardwareFields(rig)
                 MeyerArrayView(rig: rig, rows: meyerRows(rig), frame: meyerFrame(rig), canEdit: store.canEdit)
                 Text(meyerRowsHint(rig)).font(.caption).foregroundStyle(.secondary)
                 Text(meyerSummary(rig)).font(.caption).foregroundStyle(.secondary)
@@ -1097,6 +1112,91 @@ struct VisualizationItemPanel: View {
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
         }
+    }
+
+    /// Uchwyt LINA bez ramy (u438, jak `MeyerHardwareFields` w CRM): jarzmo MYA-MINA/LINA albo uchwyt U MUB-MINA/LINA, adapter na
+    /// sztycę, pochylenie kilku LINA na uchwycie U (otwory 0°, +5°, +10°) i opis z limitami Meyer Sound.
+    @ViewBuilder
+    private func meyerHardwareFields(_ rig: MeyerRig) -> some View {
+        let id = item.id
+        let stack = item.params["stack"]?.string ?? "ground"
+        let hw = rig.hardware
+        let count = rig.cabinets.count
+        Picker("Uchwyt LINA", selection: Binding(get: { hw?.kind ?? "" }, set: { v in
+            store.update(id) { $0.params["hardware"] = v.isEmpty ? nil : SceneParam.text(v) }
+        })) {
+            Text("Bez uchwytu (rama MG-MINA albo skrzynie osobno)").tag("")
+            Text("Jarzmo MYA-MINA/LINA — podwieszone do 3, na sztycy do 2").tag("mya")
+            if stack != "flown" { Text("Uchwyt U MUB-MINA/LINA — na podłożu albo sztycy do 2").tag("mub") }
+        }
+        .disabled(!store.canEdit)
+        if let hw, hw.kind == "mub", stack == "ground" {
+            Toggle("Na sztycy (adapter 35 mm pod uchwytem)", isOn: Binding(get: { hw.adapter }, set: { v in
+                store.update(id) { $0.params["pole_mount"] = .flag(v) }
+            }))
+            .disabled(!store.canEdit)
+        }
+        if let hw, hw.kind == "mub", count > 1 {
+            Picker("Pochylenie kilku LINA na uchwycie U", selection: Binding(get: {
+                SceneMeyer.mubMultiTilt.first(where: { abs($0 - item.tilt) < 1e-6 }) ?? item.tilt
+            }, set: { v in store.update(id) { $0.tilt = v } })) {
+                if !SceneMeyer.mubMultiTilt.contains(where: { abs($0 - item.tilt) < 1e-6 }) {
+                    Text(SceneMeyer.angleText(item.tilt) + " — poza otworami uchwytu").tag(item.tilt)
+                }
+                ForEach(SceneMeyer.mubMultiTilt, id: \.self) { a in Text(SceneMeyer.angleText(a)).tag(a) }
+            }
+            .disabled(!store.canEdit)
+        }
+        if let hw {
+            Text(meyerHardwareText(rig, hw)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func meyerHardwareText(_ rig: MeyerRig, _ hw: MeyerHardwareRig) -> String {
+        let count = rig.cabinets.count
+        var text: String
+        if hw.kind == "mya" {
+            let plate = hw.plate?.kind == "mpa2" ? "MPA-2 na dolnej" : count == 3 && rig.flown ? "MPA-3 na środkowej" : "MPA-3 na"
+            text = rig.flown
+                ? "Jarzmo wisi pionowo z punktu (wysokość elementu — wierzch płytki jarzma, otwór ½″ na zacisk); „Pochylenie” obraca skrzynie wokół sworznia: uptilt do 30°, downtilt do 90°. Płytka \(plate) LINA."
+                : "Jarzmo odwrócone na adapterze 35 mm (wysokość elementu — wierzch sztycy); „Pochylenie” obraca skrzynie wokół sworznia: downtilt do 30°, uptilt do 90°. Płytka \(plate) LINA."
+        } else {
+            text = "Uchwyt U pod dolną LINA" + (hw.adapter ? " na adapterze 35 mm (wysokość elementu — wierzch sztycy)" : " (wysokość elementu — spód uchwytu)")
+                + "; pochylenie wokół tylnej śruby uchwytu: jedna LINA od −10° do +20°, kilka — 0°, +5° albo +10°."
+        }
+        let weight = SceneMeyer.hardwareWeight(hw.kind)
+        text += " Skrzynie na GuideALinks przy 0°. Masa: \(format(Double(count) * rig.cabinet.weight + weight)) kg (\(count) × \(format(rig.cabinet.weight)) kg + \(format(weight)) kg uchwytu"
+            + (hw.adapter ? ", bez adaptera" : "") + "). W MAPP 3D skrzynie idą osobno (Individual Loudspeaker) z kątem skrzyń."
+        return text
+    }
+
+    /// Sztyca w gnieździe na wierzchu stosu (u438, jak `SpeakerPolePanel` w CRM): włącznik, długość nad wierzchem skrzyni, rodzaj
+    /// sztycy Gravity i wierzch nad podłogą; głośnik staje na jej końcu szybkim łączeniem.
+    private var speakerPoleTools: some View {
+        let id = item.id
+        let pole = ScenePole.pole(item, entry?.catalog)
+        return VStack(alignment: .leading, spacing: 6) {
+            Toggle("Sztyca w gnieździe na wierzchu (M20 / 35 mm)", isOn: Binding(get: { pole != nil }, set: { v in
+                store.update(id) { $0.params["pole"] = v ? SceneParam.number(ScenePole.limits.initial) : nil }
+            }))
+            .disabled(!store.canEdit)
+            if let pole {
+                HStack {
+                    Text("Długość sztycy nad skrzynią [m]").font(.caption)
+                    Spacer()
+                    TextField("Długość", value: Binding(get: { (pole.length * 100).rounded() / 100 }, set: { v in
+                        let length = Swift.min(ScenePole.limits.max, Swift.max(ScenePole.limits.min, (v * 1000).rounded() / 1000))
+                        store.update(id) { $0.params["pole"] = .number(length) }
+                    }), format: .number.precision(.fractionLength(0...2)))
+                    .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
+                }
+                Text("Gravity " + (pole.tls ? "TLS P 431 (1,43–2,40 m)" : "SP 2332 B (0,82–1,40 m)") + "; wierzch sztycy \(format(item.z + pole.top)) m nad podłogą. Głośnik na sztycy: postaw go przy subwooferze, zaznacz oba i kliknij ikonę łączenia — stanie na końcu sztycy i będzie jeździł razem z nią (LINA na jarzmie MYA albo uchwycie U z adapterem — tak samo).")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let note = pole.note { Text(note).font(.caption).foregroundStyle(.orange) }
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 
     /// Wiersze skrzyń od góry (jak `rows` w `MeyerRigPanel` w CRM): kąt łącznika od strony ramy — w gronie do skrzyni wyżej

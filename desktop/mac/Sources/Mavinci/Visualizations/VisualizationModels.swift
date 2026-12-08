@@ -1924,6 +1924,17 @@ struct SceneTower: Equatable {
     /// Kotwiczenie przy szybkim łączeniu: lampa stojąca, dekoracja albo rekwizyt — na środku wierzchu wieży; urządzenie wiszące —
     /// pod kratownicą poziomą na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej. `nil` — bez zmiany położenia.
     static func anchor(_ a: SceneItem, _ b: SceneItem, entry: (SceneItem) -> SceneCatalogEntry?) -> Anchor? {
+        // Sztyca w subwooferze (u438): głośnik na podłodze (też LINA na jarzmie albo uchwycie U z adapterem) staje spodem na wierzchu
+        // sztycy, w jej osi.
+        for (sub, other) in [(a, b), (b, a)] {
+            guard sub.kind == .speaker, other.kind == .speaker, (other.params["stack"]?.string ?? "ground") == "ground",
+                  let pole = ScenePole.pole(sub, entry(sub)) else { continue }
+            let top = sub.z + pole.top
+            let dx = ((sub.x - other.x) * 1000).rounded() / 1000
+            let dy = ((sub.y - other.y) * 1000).rounded() / 1000
+            let dz = ((top - other.z) * 1000).rounded() / 1000
+            return dx != 0 || dy != 0 || dz != 0 ? Anchor(id: other.id, dx: dx, dy: dy, dz: dz, text: "na sztycy subwoofera (\(metres(top)))") : nil
+        }
         for (truss, other) in [(a, b), (b, a)] {
             guard truss.kind == .truss, other.kind != .truss else { continue }
             let mount: String?
@@ -2063,9 +2074,15 @@ enum SceneGeometry {
             return SceneTower.isTower(item) ? item.z + SceneTower(item.params, cardLength: size.d).height : item.z + size.w / 2
         case .lift: return item.number("height", 3.35)
         case .speaker:
-            // Meyer Sound: góra brył i ramy z olinowania (`VisualizationMeyer.swift`).
-            if let rig = SceneMeyer.rig(item, entry) { return item.z + rig.z1 }
-            return item.params["stack"]?.string == "flown" ? item.z : item.z + item.number("count", 1) * size.h
+            // Meyer Sound: góra brył, ramy i uchwytów z olinowania (`VisualizationMeyer.swift`); sztyca w gnieździe (u438) — jej wierzch.
+            let top: Double
+            if let rig = SceneMeyer.rig(item, entry) {
+                top = item.z + rig.z1
+            } else {
+                top = item.params["stack"]?.string == "flown" ? item.z : item.z + item.number("count", 1) * size.h
+            }
+            if let pole = ScenePole.pole(item, entry) { return Swift.max(top, item.z + pole.top) }
+            return top
         case .fixture: return item.params["mount"]?.string == "hanging" ? item.z : item.z + size.h
         case .table_round, .table_rect: return 0.76
         case .dance_floor: return 0.01
@@ -2514,6 +2531,8 @@ extension SceneGeometry {
             let stack = item.params["stack"]?.string ?? "ground"
             // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
             if stack == "stand" && item.z > 0.1 { parts(SceneStructures.stand(top: item.z), 0, 0, 0, attached: true) }
+            // Sztyca w gnieździe na wierzchu stosu (u438): Gravity SP 2332 B albo TLS P 431 od wierzchu górnej skrzyni.
+            if let pole = ScenePole.pole(item, entry) { parts(SceneStructures.pole(base: pole.base, top: pole.top), 0, 0, item.z, attached: true) }
             // Skrzynie stosu (u437, od góry): tyłem — obrócone o 180° wokół swojego środka; grono na ramie — zawsze przodem.
             let cabinets: [SpeakerCabinet]? = SceneSpeakerStack.stack(item, entry) != nil
                 ? SceneSpeakerStack.cabinets(item.params, count: count) : nil
@@ -2689,6 +2708,27 @@ extension SceneGeometry {
                                       height: box.z1 - box.z0, yaw: item.rotation, pitch: pose.a, color: mesh.color, opacity: 1,
                                       meshKey: mesh.key, origin: origin, detail: true))
             }
+        }
+        // Jarzmo MYA-MINA/LINA (pionowo w osi obrotu), płytka MPA (z kątem skrzyń), uchwyt U i adapter na sztycę (u438).
+        if let hw = rig.hardware {
+            func piece(_ kind: String, _ x: Double, _ z: Double, _ a: Double) {
+                let box = SceneMeyer.hardwareBox(kind)
+                let mid = SceneMeyer.point(MeyerPose(x: x, z: z, a: a), (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2)
+                let center = at(mid.x, 0, mid.y)
+                let origin = at(x, 0, z)
+                for mesh in SceneMeyer.meshes(kind) {
+                    out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: box.x1 - box.x0, lateral: box.half * 2,
+                                          height: box.z1 - box.z0, yaw: item.rotation, pitch: a, color: mesh.color, opacity: 1,
+                                          meshKey: mesh.key, origin: origin, detail: true))
+                }
+            }
+            if hw.kind == "mya" {
+                piece(hw.inverted ? "yoke-down" : "yoke", hw.pivot.x, hw.pivot.y, 0)
+            } else {
+                piece("ubracket", 0, hw.base, 0)
+            }
+            if let plate = hw.plate { piece(plate.kind, plate.pose.x, plate.pose.z, plate.pose.a) }
+            if hw.adapter { piece("adapter", 0, 0, 0) }
         }
         let link = SceneMeyer.link
         let linkColor = NSColor(hex: link.color) ?? .darkGray

@@ -468,6 +468,43 @@ def _num(value, name: str) -> float:
     return out
 
 
+def speaker_stack_top(item: Item, entry) -> float | None:
+    """Wierzch stosu głośnika na podłodze nad ``item.z`` [m] — gniazdo sztycy na środku wierzchu górnej skrzyni (u438, jak
+    ``speakerStackTop`` w CRM); ``None`` — nie stos na podłodze (podwieszony, statyw, grono, LINA na jarzmie albo uchwycie U)."""
+    if item.kind != "speaker" or item.params.get("stack", "ground") != "ground":
+        return None
+    count = int(item.params.get("count", 1))
+    r = meyer.rig(item, entry) if entry else None
+    if r:
+        if r.array or r.hardware:
+            return None
+        return max(pose.z + r.cabinet.height / 2 for pose in r.cabinets)
+    if speaker_array(item, entry):
+        return None
+    s = entry.size_m if entry else {"w": 0.5, "d": 0.4, "h": 0.5}
+    library = structures.library_model(entry) if entry else None
+    if library:
+        return (count - 1) * s["h"] + structures.LIBRARY[library]["size"]["h"]
+    return count * s["h"]
+
+
+def speaker_pole(item: Item, entry) -> tuple[float, float, str] | None:
+    """Sztyca w gnieździe na wierzchu stosu (u438, ``params["pole"]`` — długość nad wierzchem skrzyni [m]): spód, wierzch nad
+    ``item.z`` i rodzaj sztycy Gravity (``sp``/``tls``) po długości; ``None`` — bez sztycy."""
+    raw = item.params.get("pole")
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw) or raw < 0 or raw > 4:
+        raise ValueError(f"{item.name}: pole (sztyca) od 0 do 4 m.")
+    if raw <= 0:
+        return None
+    base = speaker_stack_top(item, entry)
+    if base is None:
+        return None
+    length = min(4.0, max(0.1, float(raw)))
+    return base, base + length, structures.gravity_pole_for(length)
+
+
 def _key(*parts) -> str:
     return ":".join(f"{p:.4f}" if isinstance(p, float) else str(p) for p in parts)
 
@@ -775,6 +812,14 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             raise ValueError(f"{item.name}: stack musi być 'ground', 'stand' albo 'flown'.")
         if stack == "stand" and item.z > 0.1:
             stand_part()
+        # Sztyca w gnieździe na wierzchu stosu (u438, structures.py): Gravity SP 2332 B albo TLS P 431 od wierzchu górnej skrzyni.
+        pole = speaker_pole(item, entry)
+        if pole:
+            z0, z1, pole_kind = pole
+            pkey = geo.register(_key("subpole", z0, z1), lambda: structures.pole_mesh(z0, z1))
+            out.append(Part(name=f"Sztyca Gravity {structures.GRAVITY_POLE_LABEL[pole_kind]}", matrix=item_matrix(item.x, item.y, item.z, item.rz),
+                            geom_key=pkey, mvr_class="SceneObject", color=COLORS["prop"], item=item, layer=item.layer, catalog=None,
+                            fixture=None, outline="box"))
         uploaded = _model_key(geo, entry)
         rig = meyer.rig(item, entry)
         if rig:
@@ -808,6 +853,11 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
                 links = rig.links
                 part(meyer.LINKS_LABEL, np.eye(4), geo.register(meyer.links_key(links), lambda: meyer.links_mesh(links)),
                      color=COLORS["speaker"], outline="none", catalog=None)
+            # Jarzmo MYA-MINA/LINA, płytki MPA, uchwyt U MUB-MINA/LINA i adapter na sztycę (u438) — części bez pozycji magazynu.
+            if rig.hardware:
+                for hw_kind, pose in rig.hardware.parts:
+                    hkey = geo.register(f"meyer:{hw_kind}", lambda k=hw_kind: meyer.hardware_mesh(k))
+                    part(meyer.HARDWARE_PART_LABELS[hw_kind], meyer.pose_matrix(pose), hkey, color=COLORS["speaker"], catalog=None)
             return out
         library = None if uploaded else structures.library_model(entry)
         model_mesh = structures.library_mesh(library) if library else None

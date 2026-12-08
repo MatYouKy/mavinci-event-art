@@ -3387,3 +3387,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — nowy `VisualizationSpeakerStack.swift` (`SceneSpeakerStack`, `SpeakerStackView`), `VisualizationModels.swift`, `VisualizationMeyer.swift`, `VisualizationsStore.swift` (`focusCabinet`, `changeCabinet`), `VisualizationEditorView.swift`, `VisualizationCanvasView.swift` (kliknięcie i menu skrzyni).
 - **Wizualizator** — `scene.py` (`speaker_cabinets`), `geometry.py`, `meyer.py`, `export_mapp.py` (skrzynie tyłem jako Individual Loudspeaker, osobne wyjścia GALAXY, nowe kolumny), `export_mapp_project.py` (notatka z ustawieniami wyjść, `ustawienia_wyjsc`), test `test_speaker_stack_cardioid`, README.
 - **Telefon, serwer, migracja** — bez zmian (parametry w JSON sceny).
+
+## Sztyca w subwooferze, jarzmo MYA i uchwyt U MUB dla LINA (u438)
+
+- **CRM i link dla klienta** — `visualizationMeyer.ts` (jarzmo MYA-MINA/LINA, płytki MPA, uchwyt U MUB-MINA/LINA, adapter na sztycę, pochylenie wokół osi uchwytu), `visualizationScene.ts` (sztyca w gnieździe subwoofera `params.pole`, głośnik na sztycy przy szybkim łączeniu i przy zmianach subwoofera, parametry `hardware` / `pole_mount` / `pole`), `visualizationStructures.ts` (`poleMeshes`), `visualizationSolids.ts`, `VisualizationEditor.tsx` (uchwyt LINA, sztyca).
+- **Mac** — `VisualizationMeyer.swift`, `VisualizationSpeakerStack.swift` (`ScenePole`), `VisualizationStructures.swift`, `VisualizationModels.swift` (bryły, kotwiczenie), `VisualizationEditorView.swift`, `VisualizationsStore.swift` (głośnik jeździ ze sztycą).
+- **Wizualizator** — `meyer.py`, `geometry.py`, `structures.py`, `export_mapp.py` (skrzynie na uchwycie osobno z kątem), test `test_lina_hardware_and_sub_pole`, README.
+- **Telefon, serwer, migracja** — bez zmian (parametry w JSON sceny).

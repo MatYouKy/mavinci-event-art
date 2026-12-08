@@ -13,11 +13,13 @@ import {
   type SceneRoomShape,
 } from './visualizationRoomShapes';
 import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
-import { LFC_STACK, formatSplays, meyerModel, meyerRig } from './visualizationMeyer';
+import { LIBRARY_MODELS, libraryModel } from './visualizationLibrary';
+import { LFC_STACK, formatSplays, meyerHardware, meyerModel, meyerRig } from './visualizationMeyer';
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
-  TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, towerHeight, towerSegmentKey, type TrussBase,
+  GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor, towerHeight,
+  towerSegmentKey, type TrussBase,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -381,7 +383,7 @@ export function speakerStack(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, 
   { poses: { x: number; z: number; a: number }[]; depth: number; height: number; flown: boolean } | null {
   if (item.kind !== 'speaker') return null;
   const count = Math.max(1, Math.round(num(item.params.count, 1)));
-  if (entry?.mapp?.model && entry.mapp.array_frame && count >= 2 && item.params.array !== false) return null;
+  if (entry?.mapp?.model && entry.mapp.array_frame && count >= 2 && item.params.array !== false && !meyerHardware(item, meyerModel(entry))) return null;
   const rig = meyerRig(item, entry);
   if (rig) return rig.array ? null : { poses: rig.cabinets, depth: rig.cabinet.depth, height: rig.cabinet.height, flown: rig.flown };
   const size = entry?.size_m ?? DEFAULT_SIZE;
@@ -408,6 +410,84 @@ export function speakerCabinetAt(item: SceneItem, entry: SceneCatalogEntry | nul
     }
   }
   return distance <= Math.max(stack.depth, stack.height) ? best : null;
+}
+
+// MARK: Sztyca w subwooferze (u438)
+
+/**
+ * Wierzch stosu głośnika na podłodze nad `item.z` [m] — tam jest gniazdo sztycy (M20 / 35 mm na środku wierzchu górnej skrzyni,
+ * np. 900-LFC, RCF SUB 8004-AS); `null` — głośnik nie stoi w stosie na podłodze (podwieszony, na statywie, grono na ramie,
+ * LINA na jarzmie albo uchwycie U).
+ */
+export function speakerStackTop(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entry: SceneCatalogEntry | null): number | null {
+  if (item.kind !== 'speaker' || String(item.params.stack || 'ground') !== 'ground') return null;
+  const count = Math.max(1, Math.round(num(item.params.count, 1)));
+  const rig = meyerRig(item, entry);
+  if (rig) {
+    if (rig.array || rig.hardware) return null;
+    return Math.max(...rig.cabinets.map((pose) => pose.z + rig.cabinet.height / 2));
+  }
+  if (entry?.mapp?.model && entry.mapp.array_frame && count >= 2 && item.params.array !== false) return null;
+  const size = entry?.size_m ?? DEFAULT_SIZE;
+  const model = libraryModel(entry);
+  return model ? (count - 1) * size.h + LIBRARY_MODELS[model].size.h : count * size.h;
+}
+
+/** Długość sztycy w gnieździe subwoofera w edytorze [m] (bryła — od 10 cm do 4 m; Gravity: SP 2332 B 0,82–1,40 m, TLS P 431 1,43–2,40 m). */
+export const SPEAKER_POLE_LIMITS = { min: 0.1, max: 4, step: 0.01, default: 1 };
+
+/**
+ * Sztyca w gnieździe na wierzchu stosu (u438, `params.pole` — długość nad wierzchem skrzyni [m]): od `base` do `top` nad `item.z`,
+ * sztyca Gravity dobrana po długości (`gravityPoleFor`); na jej końcu staje głośnik albo LINA na uchwycie (szybkie łączenie).
+ * `null` — bez sztycy albo element nie stoi w stosie na podłodze.
+ */
+export function speakerPole(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, entry: SceneCatalogEntry | null):
+  { base: number; top: number; length: number; kind: 'sp' | 'tls'; note: string | null } | null {
+  const raw = item.params.pole;
+  const length = typeof raw === 'number' ? raw : Number(raw);
+  if (raw === undefined || raw === null || raw === '' || !Number.isFinite(length) || length <= 0) return null;
+  const base = speakerStackTop(item, entry);
+  if (base === null) return null;
+  const L = Math.min(SPEAKER_POLE_LIMITS.max, Math.max(SPEAKER_POLE_LIMITS.min, length));
+  const kind = gravityPoleFor(L);
+  const fmt = (v: number) => v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const note = L < GRAVITY_POLE_RANGE.min || L > GRAVITY_POLE_RANGE.max
+    ? `Sztyce Gravity mają od ${fmt(GRAVITY_POLE_RANGE.min)} do ${fmt(GRAVITY_POLE_RANGE.max)} m nad gniazdem — tej długości nie ustawi żadna.`
+    : L > GRAVITY_POLE_RANGE.gap[0] + 1e-9 && L < GRAVITY_POLE_RANGE.gap[1] - 1e-9
+      ? `Między ${fmt(GRAVITY_POLE_RANGE.gap[0])} a ${fmt(GRAVITY_POLE_RANGE.gap[1])} m — luka między SP 2332 B i TLS P 431.`
+      : null;
+  return { base, top: base + L, length: L, kind, note };
+}
+
+/**
+ * Elementy stojące na końcu sztycy (u438): w tej samej grupie co subwoofer, w osi sztycy (±2 cm w rzucie) i spodem na jej wierzchu
+ * (±2 cm) — przy zmianie długości sztycy albo liczby skrzyń przesuwają się w górę i w dół razem z nią (`movePoleRiders`).
+ */
+export function poleRiders(items: SceneItem[], sub: SceneItem, top: number): string[] {
+  const group = sub.groups?.[0];
+  if (!group) return [];
+  return items.filter((other) => other.id !== sub.id && other.groups?.[0] === group && Math.hypot(other.x - sub.x, other.y - sub.y) <= 0.02
+    && Math.abs(other.z - (sub.z + top)) <= 0.02).map((other) => other.id);
+}
+
+/** Elementy po zmianie subwoofera: stojące na jego sztycy — o tyle w górę albo w dół, o ile przesunął się wierzch sztycy. */
+export function movePoleRiders(
+  before: SceneItem[], after: SceneItem[], subId: string, entryOf: (item: SceneItem) => SceneCatalogEntry | null,
+): SceneItem[] {
+  const old = before.find((i) => i.id === subId);
+  const next = after.find((i) => i.id === subId);
+  if (!old || !next) return after;
+  const a = speakerPole(old, entryOf(old));
+  const b = speakerPole(next, entryOf(next));
+  if (!a) return after;
+  const riders = new Set(poleRiders(before, old, a.top));
+  if (!riders.size) return after;
+  const dx = next.x - old.x;
+  const dy = next.y - old.y;
+  const dz = (b ? next.z + b.top : next.z + a.top) - (old.z + a.top);
+  if (Math.abs(dz) < 1e-6 && Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return after;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return after.map((i) => (riders.has(i.id) && i.id !== subId ? { ...i, x: r3(i.x + dx), y: r3(i.y + dy), z: r3(i.z + dz) } : i));
 }
 
 /** Parametry liczbowe elementu: zakres i krok w edytorze. */
@@ -639,12 +719,24 @@ export function trussTowerParts(items: SceneCatalogItem[]): TrussTowerParts {
 
 /**
  * Kotwiczenie przy szybkim łączeniu (u430): lampa stojąca, element dekoracji albo rekwizyt staje na środku wierzchu wieży;
- * urządzenie wiszące — pod kratownicą poziomą, na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej. Przesunięcie
- * dla elementu (całej jego grupy) albo `null`.
+ * urządzenie wiszące — pod kratownicą poziomą, na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej; głośnik — na wierzchu
+ * sztycy w subwooferze (u438). Przesunięcie dla elementu (całej jego grupy) albo `null`.
  */
 export function linkAnchor(
   a: SceneItem, b: SceneItem, entryOf: (item: SceneItem) => SceneCatalogEntry | null,
 ): { id: string; dx: number; dy: number; dz: number; text: string } | null {
+  // Sztyca w subwooferze (u438): głośnik na podłodze (też LINA na jarzmie albo uchwycie U z adapterem) staje spodem na wierzchu
+  // sztycy, w jej osi.
+  for (const [sub, other] of [[a, b], [b, a]] as const) {
+    if (sub.kind !== 'speaker' || other.kind !== 'speaker' || String(other.params.stack || 'ground') !== 'ground') continue;
+    const pole = speakerPole(sub, entryOf(sub));
+    if (!pole) continue;
+    const top = sub.z + pole.top;
+    const dx = round(sub.x - other.x);
+    const dy = round(sub.y - other.y);
+    const dz = round(top - other.z);
+    return dx || dy || dz ? { id: other.id, dx, dy, dz, text: `na sztycy subwoofera (${round(top, 2).toLocaleString('pl-PL')} m)` } : null;
+  }
   for (const [truss, other] of [[a, b], [b, a]] as const) {
     if (truss.kind !== 'truss' || other.kind === 'truss') continue;
     const mount = other.kind === 'fixture' ? (other.params.mount === 'hanging' ? 'hanging' : other.params.mount === 'stand' ? 'stand' : 'standing')
@@ -1517,10 +1609,11 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'truss': return isTrussTower(item) ? item.z + trussTowerHeight(trussTower(p, size.d)) : item.z + size.w / 2;
     case 'lift': return num(p.height, 3.35);
     case 'speaker': {
-      // Meyer Sound: góra brył i ramy z olinowania (`visualizationMeyer.ts`).
+      // Meyer Sound: góra brył, ramy i uchwytów z olinowania (`visualizationMeyer.ts`); sztyca w gnieździe (u438) — jej wierzch.
+      const pole = speakerPole(item, entry);
       const rig = meyerRig(item, entry);
-      if (rig) return item.z + rig.bounds.z1;
-      return p.stack === 'flown' ? item.z : item.z + num(p.count, 1) * size.h;
+      const top = rig ? item.z + rig.bounds.z1 : p.stack === 'flown' ? item.z : item.z + num(p.count, 1) * size.h;
+      return pole ? Math.max(top, item.z + pole.top) : top;
     }
     case 'fixture': return p.mount === 'hanging' ? item.z : item.z + size.h;
     case 'table_round': case 'table_rect': return 0.76;
@@ -1690,6 +1783,15 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       // łącznika dolnej LINA na ramie i kąty między skrzyniami od góry (dopasowanie do łączników — przy rysowaniu).
       if (source.grid !== undefined) params.grid = source.grid === 'up' ? 'up' : 'down';
       if (source.ground_frame !== undefined) params.ground_frame = source.ground_frame !== false;
+      // LINA na jarzmie MYA-MINA/LINA albo uchwycie U MUB-MINA/LINA (u438); MUB na podłożu albo na sztycy (adapter 35 mm).
+      if (source.hardware === 'mya' || source.hardware === 'mub') params.hardware = source.hardware;
+      if (source.pole_mount !== undefined) params.pole_mount = source.pole_mount !== false;
+      // Sztyca w gnieździe na wierzchu stosu (u438): długość nad wierzchem skrzyni [m].
+      if (source.pole !== undefined && source.pole !== null && source.pole !== '') {
+        const n = Number(source.pole);
+        if (!Number.isFinite(n) || n < 0 || n > SPEAKER_POLE_LIMITS.max) return { scene: null, error: `${info.label}: sztyca od 0 do ${SPEAKER_POLE_LIMITS.max} m.` };
+        if (n > 0) params.pole = round(n, 3);
+      }
       // 900-LFC na podłożu: stos na wózku MCF-900, olinowanie MRK-900 (łączniki na skrzyniach).
       if (source.caster !== undefined) params.caster = source.caster === true;
       if (source.rigging !== undefined) params.rigging = source.rigging === true;
@@ -2128,6 +2230,14 @@ export function cadScene(
             base: rig.params.base, ground_frame: rig.params.groundFrame,
           });
         }
+        // LINA na jarzmie MYA-MINA/LINA albo uchwycie U MUB-MINA/LINA (u438, `meyer.py`): skrzynie wokół osi uchwytu, adapter na sztycę.
+        if (rig?.hardware) {
+          params.hardware = rig.hardware.kind;
+          if (rig.hardware.kind === 'mub' && !rig.hardware.adapter) params.pole_mount = false;
+        }
+        // Sztyca w gnieździe na wierzchu stosu (u438) — osobna część „Sztyca Gravity …”.
+        const pole = speakerPole(item, entry);
+        if (pole) params.pole = round(pole.length, 3);
         // 900-LFC na wózku MCF-900 (`meyer.py`: skrzynie wyżej o wózek, wózek jako osobna część).
         if (rig?.caster) params.caster = true;
         // 900-LFC z olinowaniem MRK-900 (podwieszone — zawsze, `meyer.py`).

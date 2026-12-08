@@ -753,7 +753,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         var next = items
         guard let index = next.firstIndex(where: { $0.id == id }) else { return }
         change(&next[index])
-        apply(next)
+        // Sztyca w subwooferze (u438): głośnik na jej końcu idzie w górę i w dół razem z wierzchem sztycy.
+        apply(ScenePole.moveRiders(items, next, id: id, entry: { self.entry($0) }))
     }
 
     /// Skrzynia stosu wskazana w widoku (u437): kliknięcie albo prawy przycisk na skrzyni głośnika.

@@ -681,6 +681,88 @@ def test_speaker_stack_cardioid(outputs, tmp_path):
             speaker_rows(scene)
 
 
+def test_lina_hardware_and_sub_pole():
+    """Uchwyty LINA (u438): jarzmo MYA-MINA/LINA podwieszone (3 LINA, oś 412,4 mm pod punktem, pochylenie wokół sworznia, jarzmo
+    pionowo) i na sztycy (odwrócone na adapterze, oś 505,2 mm nad sztycą), uchwyt U MUB-MINA/LINA (spód LINA 18,5 mm nad płytą,
+    oś sztycy 14,2 mm przed środkiem skrzyni), limity Meyer Sound; w MAPP 3D skrzynie osobno z kątem. Sztyca Gravity w gnieździe
+    subwoofera od wierzchu stosu (SP 2332 B do 1,40 m, dłuższa TLS P 431)."""
+    lina = CatalogEntry(key="lina", name="LINA", brand="Meyer Sound", model="LINA", size_m={"w": 0.515, "d": 0.389, "h": 0.213},
+                        mapp={"model": "LINA", "array_frame": "MG-MINA forward"})
+    lfc = CatalogEntry(key="lfc", name="Sub", brand="Meyer Sound", model="900 LFC", size_m={"w": 0.698, "d": 0.632, "h": 0.621},
+                       mapp={"model": "900-LFC", "groundstack": "900-LFC front facing"})
+    scene = Scene(name="t", catalog={"lina": lina, "lfc": lfc})
+    scene.add(Item("speaker", "MYA", x=1.0, z=6.0, tilt=20.0, catalog="lina", params={"count": 3, "stack": "flown", "hardware": "mya"}))
+    scene.add(Item("speaker", "SUB", x=4.0, y=1.0, rz=30.0, catalog="lfc", params={"count": 2, "stack": "ground", "pole": 1.0}))
+    scene.add(Item("speaker", "TOP", x=4.0, y=1.0, z=2.242, rz=30.0, tilt=-5.0, catalog="lina",
+                   params={"count": 2, "stack": "ground", "hardware": "mub"}))
+    r = meyer.rig(scene.items[0], lina)
+    assert r.hardware and r.hardware.kind == "mya" and not r.array and r.hardware.pivot == pytest.approx((0.0, -0.4124))
+    assert [k for k, _ in r.hardware.parts] == ["yoke", "mpa3"]
+    parts, geo = expand_scene(scene)
+    mya = [p for p in parts if p.item.name == "MYA"]
+    yoke = next(p for p in mya if p.name == "Jarzmo MYA-MINA/LINA")
+    # jarzmo pionowo (pochylenie elementu zniesione), wierzch płytki w punkcie zawieszenia
+    assert yoke.matrix[:3, :3] == pytest.approx(np.eye(3), abs=1e-9)
+    mesh = geo.mesh(yoke.geom_key).copy()
+    mesh.apply_transform(yoke.matrix)
+    assert float(mesh.vertices[:, 2].max()) == pytest.approx(6.0 + 0.0005, abs=1e-6)
+    # środkowa LINA: środek 10,6 mm za osią sworznia, obrócona o 20° wokół niego
+    cabs = sorted((p for p in mya if p.catalog), key=lambda p: -p.matrix[2, 3])
+    t = math.radians(20)
+    assert cabs[1].matrix[:3, 3] == pytest.approx((1.0 - 0.0106 * math.cos(t), 0.0, 6.0 - 0.4124 + 0.0106 * math.sin(t)), abs=1e-6)
+    assert float(cabs[1].matrix[2, 0]) == pytest.approx(-math.sin(t), abs=1e-9)
+    assert any(p.name == "Płytki MPA-3-MINA/LINA" for p in mya)
+    # sztyca w subwooferze od wierzchu stosu (2 × 621 mm)
+    pole = next(p for p in parts if p.item.name == "SUB" and p.name.startswith("Sztyca Gravity"))
+    assert pole.name == "Sztyca Gravity SP 2332 B"
+    pm = geo.mesh(pole.geom_key)
+    assert (float(pm.bounds[0][2]), float(pm.bounds[1][2])) == pytest.approx((1.242, 2.242), abs=1e-6)
+    scene.items[1].params = {"count": 2, "stack": "ground", "pole": 2.0}
+    parts2, _ = expand_scene(scene)
+    assert any(p.name == "Sztyca Gravity TLS P 431" for p in parts2)
+    # uchwyt U na adapterze: spód dolnej LINA 92,8 + 18,5 mm nad sztycą, oś sztycy 14,2 mm przed środkiem skrzyni
+    top = meyer.rig(scene.items[2], lina)
+    assert top.hardware.kind == "mub" and top.hardware.adapter and not top.warnings
+    assert [k for k, _ in top.hardware.parts] == ["ubracket", "adapter"]
+    tb = [p for p in parts if p.item.name == "TOP"]
+    assert {p.name for p in tb} >= {"Uchwyt MUB-MINA/LINA", "Adapter na sztycę 35 mm"}
+    bracket = next(p for p in tb if p.name == "Uchwyt MUB-MINA/LINA")
+    assert bracket.matrix[2, 0] == pytest.approx(0.0, abs=1e-9)  # uchwyt poziomo mimo pochylenia
+    # MAPP 3D: skrzynie osobno, kąt skrzyni = pochylenie elementu + 0
+    rows = [row for row in speaker_rows(scene) if row["zestaw"] == "TOP"]
+    assert len(rows) == 2 and {row["typ_mapp"] for row in rows} == {MAPP_INDIVIDUAL}
+    assert [row["pochylenie"] for row in rows] == [-5.0, -5.0]
+    assert "uchwyt MUB-MINA/LINA na adapterze 35 mm" in rows[0]["elementy"]
+    mrows = [row for row in speaker_rows(scene) if row["zestaw"] == "MYA"]
+    assert len(mrows) == 3 and [row["pochylenie"] for row in mrows] == [20.0, 20.0, 20.0]
+    # punkt odniesienia środkowej: przód skrzyni (194,5 mm przed środkiem) po obrocie wokół sworznia
+    fx = -0.0106 + 0.1945
+    assert mrows[1]["x"] == pytest.approx(1.0 + fx * math.cos(t), abs=1e-3)
+    assert mrows[1]["z"] == pytest.approx(6.0 - 0.4124 - fx * math.sin(t), abs=1e-3)
+    # limity: jarzmo podwieszone do 3, na sztycy do 2; uchwyt U do 2 i pochylenie kilku LINA 0 / +5 / +10
+    four = meyer.rig(Item("speaker", "x", catalog="lina", params={"count": 4, "stack": "flown", "hardware": "mya"}), lina)
+    assert "najwyżej 3" in four.warnings[0]
+    assert meyer.rig(Item("speaker", "x", catalog="lina", tilt=-3.0, params={"count": 2, "stack": "ground", "hardware": "mub"}), lina).warnings
+    floor = meyer.rig(Item("speaker", "x", catalog="lina", params={"count": 1, "stack": "ground", "hardware": "mub", "pole_mount": False}), lina)
+    assert not floor.hardware.adapter and floor.cabinets[0].z == pytest.approx(0.0185 + 0.1065)
+    pole_mya = meyer.rig(Item("speaker", "x", catalog="lina", params={"count": 2, "stack": "ground", "hardware": "mya"}), lina)
+    assert pole_mya.hardware.inverted and pole_mya.hardware.pivot[1] == pytest.approx(0.5052)
+    assert pole_mya.cabinets[1].z == pytest.approx(0.5052 - 0.1077)
+    # MUB podwieszony — bez uchwytu; nieznany uchwyt — błąd
+    assert meyer.rig(Item("speaker", "x", catalog="lina", params={"count": 2, "stack": "flown", "hardware": "mub"}), lina).hardware is None
+    with pytest.raises(ValueError):
+        meyer.rig(Item("speaker", "x", catalog="lina", params={"count": 2, "stack": "flown", "hardware": "x"}), lina)
+    with pytest.raises(ValueError):
+        scene.items[1].params = {"count": 2, "stack": "ground", "pole": 5}
+        expand_scene(scene)
+    # siatki uchwytów: wymiary z rysunku LINA 2D
+    yb = meyer.hardware_mesh("yoke").bounds
+    assert (float(yb[1][2]), float(yb[1][1])) == pytest.approx((0.4129, 0.2861 + 0.025), abs=1e-4)
+    ub = meyer.hardware_mesh("ubracket").bounds
+    assert (float(ub[0][0]), float(ub[1][2])) == pytest.approx((-0.0762, 0.1087), abs=1e-4)
+    assert float(meyer.hardware_mesh("adapter").bounds[1][2]) == pytest.approx(0.0928, abs=1e-6)
+
+
 def test_stage_decks_and_cover():
     """Scena (u399): podesty 1 × 2 m z ramą aluminiową, sklejką i nogami (kolory ścian, szczeliny między podestami), obicie —
     wysłona w fałdach, koc albo płyty HIPS na wybranych stronach, kolor z edytora; dawne ``skirt`` dalej działa."""

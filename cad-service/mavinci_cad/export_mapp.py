@@ -45,6 +45,7 @@ from .arrays import array_reference, speaker_array
 from .meyer import CASTER_LIFT as MEYER_CASTER_LIFT
 from .meyer import describe as meyer_describe
 from .meyer import mapp_frame as meyer_mapp_frame
+from .meyer import point as meyer_point
 from .meyer import rig as meyer_rig
 from .export_mapp_project import (PROCESSOR, assign_outputs, audience_zones, export_mapp_project, microphones,
                                   output_labels)
@@ -222,12 +223,16 @@ def speaker_rows(scene: Scene) -> list[dict]:
             rows.append(row(name, MAPP_FLOWN, REF_SYSTEM, f"rama {arr.frame}, {count} × {model}{angles}{unchecked}",
                             count, array_reference(arr, depth, stack == "flown")))
             continue
-        element = mapp.get("groundstack") if model else None
-        element = element if count > 1 and stack == "ground" else None
-        # 900-LFC na wózku MCF-900 (meyer.py): stos wyżej o wózek.
+        # 900-LFC na wózku MCF-900 (meyer.py): stos wyżej o wózek; LINA na jarzmie MYA albo uchwycie U MUB (u438) — skrzynie osobno
+        # w położeniach i kątach z olinowania (uchwytu w MAPP 3D nie sprawdzono).
         rig = meyer_rig(item, entry) if entry else None
+        hardware = rig.hardware if rig else None
+        element = mapp.get("groundstack") if model and not hardware else None
+        element = element if count > 1 and stack == "ground" else None
         lift = MEYER_CASTER_LIFT if rig and rig.caster else 0.0
         on_caster = ", na wózku MCF-900" if lift else ""
+        if hardware:
+            on_caster = f", {hardware.label[0].lower()}{hardware.label[1:]}" + (" na adapterze 35 mm" if hardware.adapter else "")
         # Skrzynie w stosie (u437, od góry): skrzynia tyłem — osobny Individual Loudspeaker obrócony o 180° (przód skrzyni z tyłu
         # stosu); inne opóźnienie albo polaryzacja — osobne wyjście procesora. System Groundstacked — tylko gdy wszystkie skrzynie
         # stoją przodem z tymi samymi ustawieniami (element skrzyni tyłem w systemie MAPP 3D nie jest sprawdzony).
@@ -249,12 +254,19 @@ def speaker_rows(scene: Scene) -> list[dict]:
             label = f"skrzynia {k + 1} z {count} ({'od góry' if flown else 'od dołu'}){on_caster}" if count > 1 else on_caster[2:]
             if c.rear:
                 label = f"{label}, tyłem" if label else "tyłem"
-            middle = (k + 0.5) * height + lift
-            r = processed(row(f"{name} {k + 1}" if count > 1 else name, MAPP_INDIVIDUAL, REF_FRONT_FACE, label, 1,
-                              (-depth / 2 if c.rear else depth / 2, 0.0, -middle if flown else middle)), c)
+            if hardware:
+                # Skrzynie od góry w olinowaniu (bez pochylenia elementu); kąt skrzyni = pochylenie elementu + kąt w olinowaniu.
+                pose = rig.cabinets[k if flown else count - 1 - k]
+                fx, fz = meyer_point(pose, -depth / 2 if c.rear else depth / 2, 0.0)
+                local, angle = (fx, 0.0, fz), item.tilt + pose.a
+            else:
+                middle = (k + 0.5) * height + lift
+                local, angle = (-depth / 2 if c.rear else depth / 2, 0.0, -middle if flown else middle), item.tilt
+            r = processed(row(f"{name} {k + 1}" if count > 1 else name, MAPP_INDIVIDUAL, REF_FRONT_FACE, label, 1, local), c)
+            r["pochylenie"] = round(angle, 4)
             if c.rear:
                 r["obrot_z"] = _turned(item.rz)
-                r["pochylenie"] = -item.tilt
+                r["pochylenie"] = round(-angle, 4)
             rows.append(r)
     outputs, _ = assign_outputs(rows)
     labels = output_labels(outputs)

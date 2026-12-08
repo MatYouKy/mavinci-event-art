@@ -94,7 +94,7 @@ enum SceneSpeakerStack {
         guard item.kind == .speaker else { return nil }
         let count = max(1, Int(item.number("count", 1).rounded()))
         if let mapp = entry?.mapp, !(mapp["model"] ?? "").isEmpty, !(mapp["array_frame"] ?? "").isEmpty, count >= 2,
-           item.params["array"]?.bool != false {
+           item.params["array"]?.bool != false, SceneMeyer.hardware(item, SceneMeyer.model(entry)) == nil {
             return nil
         }
         if let rig = SceneMeyer.rig(item, entry) {
@@ -267,6 +267,90 @@ struct SpeakerStackView: View {
             hover = k
         } else if hover == k {
             hover = nil
+        }
+    }
+}
+
+// MARK: Sztyca w subwooferze (u438)
+
+/// Sztyca w gnieździe na wierzchu stosu (jak `speakerStackTop`, `speakerPole`, `poleRiders`, `movePoleRiders` w CRM): `params.pole` —
+/// długość nad wierzchem górnej skrzyni [m]; sztyca Gravity SP 2332 B albo TLS P 431 po długości. Głośnik na jej końcu (szybkie
+/// łączenie) jeździ w górę i w dół razem z jej wierzchem.
+enum ScenePole {
+    /// Długość sztycy w edytorze [m] (bryła — od 10 cm do 4 m).
+    static let limits = (min: 0.1, max: 4.0, initial: 1.0)
+
+    struct Pole {
+        let base: Double, top: Double, length: Double
+        let tls: Bool
+        let note: String?
+    }
+
+    /// Wierzch stosu głośnika na podłodze nad `item.z` [m]; `nil` — nie stos na podłodze (podwieszony, statyw, grono, LINA na uchwycie).
+    static func stackTop(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Double? {
+        guard item.kind == .speaker, (item.params["stack"]?.string ?? "ground") == "ground" else { return nil }
+        let count = max(1, Int(item.number("count", 1).rounded()))
+        if let rig = SceneMeyer.rig(item, entry) {
+            if rig.array || rig.hardware != nil { return nil }
+            return rig.cabinets.map { $0.z + rig.cabinet.height / 2 }.max()
+        }
+        if let mapp = entry?.mapp, !(mapp["model"] ?? "").isEmpty, !(mapp["array_frame"] ?? "").isEmpty, count >= 2,
+           item.params["array"]?.bool != false {
+            return nil
+        }
+        let size = entry?.size ?? SceneGeometry.defaultSize
+        if let model = SceneLibrary.model(entry), let info = SceneLibrary.files[model] {
+            return Double(count - 1) * size.h + info.h
+        }
+        return Double(count) * size.h
+    }
+
+    private static func metres(_ v: Double) -> String {
+        String(format: "%.2f", v).replacingOccurrences(of: ".", with: ",")
+    }
+
+    static func pole(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Pole? {
+        guard let length = item.params["pole"]?.number, length.isFinite, length > 0, let base = stackTop(item, entry) else { return nil }
+        let L = Swift.min(limits.max, Swift.max(limits.min, length))
+        let range = SceneStructures.Gravity.poleRange
+        let note: String?
+        if L < range.min || L > range.max {
+            note = "Sztyce Gravity mają od \(metres(range.min)) do \(metres(range.max)) m nad gniazdem — tej długości nie ustawi żadna."
+        } else if L > range.gap.0 + 1e-9 && L < range.gap.1 - 1e-9 {
+            note = "Między \(metres(range.gap.0)) a \(metres(range.gap.1)) m — luka między SP 2332 B i TLS P 431."
+        } else {
+            note = nil
+        }
+        return Pole(base: base, top: base + L, length: L, tls: SceneStructures.Gravity.isTLS(length: L), note: note)
+    }
+
+    /// Elementy na końcu sztycy: ta sama grupa co subwoofer, w osi sztycy (±2 cm) i spodem na jej wierzchu (±2 cm).
+    static func riders(_ items: [SceneItem], _ sub: SceneItem, top: Double) -> Set<String> {
+        guard let group = sub.groups?.first else { return [] }
+        return Set(items.filter { other in
+            other.id != sub.id && other.groups?.first == group && hypot(other.x - sub.x, other.y - sub.y) <= 0.02
+                && abs(other.z - (sub.z + top)) <= 0.02
+        }.map(\.id))
+    }
+
+    /// Elementy po zmianie subwoofera: stojące na jego sztycy — o tyle, o ile przesunął się wierzch sztycy.
+    static func moveRiders(_ before: [SceneItem], _ after: [SceneItem], id: String, entry: (SceneItem) -> SceneCatalogEntry?) -> [SceneItem] {
+        guard let old = before.first(where: { $0.id == id }), let next = after.first(where: { $0.id == id }),
+              let a = pole(old, entry(old)) else { return after }
+        let moving = riders(before, old, top: a.top)
+        guard !moving.isEmpty else { return after }
+        let b = pole(next, entry(next))
+        let dx = next.x - old.x, dy = next.y - old.y
+        let dz = (next.z + (b?.top ?? a.top)) - (old.z + a.top)
+        guard abs(dx) > 1e-6 || abs(dy) > 1e-6 || abs(dz) > 1e-6 else { return after }
+        func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+        return after.map { item in
+            guard moving.contains(item.id), item.id != id else { return item }
+            var copy = item
+            copy.x = r3(item.x + dx)
+            copy.y = r3(item.y + dy)
+            copy.z = r3(item.z + dz)
+            return copy
         }
     }
 }
