@@ -1663,6 +1663,28 @@ def test_library_speaker_models():
     assert tops[0][0] == pytest.approx(0.0, abs=0.002) and tops[1][1] == pytest.approx(2 * 0.642, abs=0.003)
 
 
+def test_stand_on_platform():
+    """Statyw na podwyższeniu (u445, jak ``standSupport`` w CRM): ``stand_base`` — wierzch podestu pod elementem; statyw od niego
+    (sztyca dobrana do wysokości nad podestem), nie od podłogi; poza zakresem — błąd."""
+    scene = Scene(name="podest", catalog={
+        "p1": CatalogEntry(key="p1", name="Portman P1 EVO", size_m={"w": 0.99, "d": 0.17, "h": 0.85}),
+        "k10": CatalogEntry(key="k10", name="QSC K10.2", size_m={"w": 0.32, "d": 0.3, "h": 0.519}),
+    })
+    scene.add(Item("fixture", "A", catalog="p1", x=2, y=1, z=1.56, params={"type": "retro", "mount": "standing", "stand": True,
+                                                                          "stand_base": 0.12}))
+    scene.add(Item("speaker", "C", catalog="k10", x=6, y=1, z=1.62, params={"stack": "stand", "stand_base": 0.12}))
+    parts, geo = expand_scene(scene)
+    stands = [p for p in parts if p.name.startswith("Statyw Gravity")]
+    assert [p.name for p in stands] == ["Statyw Gravity WB 431 B + TLS P 431", "Statyw Gravity WB 431 B + TLS P 431"]
+    for part, top in zip(stands, (1.56, 1.62)):
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        assert (float(mesh.bounds[0][2]), float(mesh.bounds[1][2])) == pytest.approx((0.12, top), abs=1e-6)
+    scene.items[0].params["stand_base"] = 2.0
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_qsc_models():
     """Głośniki QSC (u441, jak `visualizationQsc.ts`): K10.2, K12.2 i KS212C z rysunków producenta — model z marki i modelu karty,
     wymiary jak w tabelach QSC (KS212C z kółkami), wysokość od środka, oś gniazda sztycy w (0, 0); w scenie K10.2 na statywie

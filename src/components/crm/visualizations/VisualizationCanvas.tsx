@@ -14,7 +14,7 @@ import {
   RING_KINDS, axisCoords, axisSegment, clearanceCheck, snapToAxis, snapToSpeakerLine, speakerCoverage, standingAreas,
 } from '@/lib/CRM/visualizations/visualizationLayout';
 import {
-  TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
+  TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, snapToWall, standSupport, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
 import { clickSelection, elementsLabel, linkPair } from '@/lib/CRM/visualizations/visualizationGroups';
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
@@ -659,7 +659,7 @@ export default function VisualizationCanvas({
     const solids: RenderSolid[] = items.filter((item) => !hidden?.(item)).flatMap((item) => {
       const dim = inRoom && !ROOM_KINDS.includes(item.kind);
       const lit = glowing.get(item.id);
-      return sceneItemSolids(item, entryOf(item), ceiling).map((solid) => {
+      return sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items)).map((solid) => {
         // Szkło świeci pełną jasnością, odbłyśnik lampy retro — połową (`FIXTURE_GLOW`, u414).
         const share = lit && solid.mesh ? FIXTURE_GLOW.get(solid.color) : undefined;
         const glass = share !== undefined;
@@ -900,7 +900,7 @@ export default function VisualizationCanvas({
     let z1 = -Infinity;
     for (const item of s.items) {
       if (!chosen.has(item.id)) continue;
-      for (const solid of sceneItemSolids(item, entryOf(item), ceiling)) {
+      for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, s.items))) {
         const r = Math.hypot(solid.size[0], solid.size[1]) / 2;
         x0 = Math.min(x0, solid.center[0] - r);
         x1 = Math.max(x1, solid.center[0] + r);

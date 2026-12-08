@@ -564,6 +564,8 @@ final class VisualizationSCNView: SCNView {
         let surfaceReady: Bool
         /// Światła włączone (u413): barwa i jasność światła urządzenia (szkło i odbłyśnik świecą); `nil` — zwykły wygląd.
         let glow: ItemGlow?
+        /// Spód statywu na podwyższeniu pod elementem (u445, `SceneGeometry.standSupport`).
+        let support: Double
     }
 
     /// Barwa i jasność świecących części urządzenia.
@@ -786,7 +788,8 @@ final class VisualizationSCNView: SCNView {
                               video: video, videoReady: video.map { store.videoURLs[$0] != nil } ?? false,
                               gain: SceneGraphics.gain(SceneGraphics.level(item)),
                               surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
-                              glow: glowByItem[item.id].map { ItemGlow(color: $0.color, level: $0.level) })
+                              glow: glowByItem[item.id].map { ItemGlow(color: $0.color, level: $0.level) },
+                              support: SceneGeometry.standSupport(item, store.items))
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
             let node = itemNode(item, key: key)
@@ -869,7 +872,7 @@ final class VisualizationSCNView: SCNView {
     private func itemNode(_ item: SceneItem, key: ItemKey) -> SCNNode {
         let root = SCNNode()
         root.name = "item:\(item.id)"
-        for solid in SceneGeometry.solids(item, entry(item), ceiling: key.ceiling > 0 ? key.ceiling : SceneRoom.defaultCeiling) {
+        for solid in SceneGeometry.solids(item, entry(item), ceiling: key.ceiling > 0 ? key.ceiling : SceneRoom.defaultCeiling, support: key.support) {
             if let meshKey = solid.meshKey, let origin = solid.origin {
                 // Siatka kompozycji dekoracji, bryły Meyer Sound, konstrukcji / urządzenia (`SceneStructures`) albo gotowego modelu
                 // głośnika (`SceneLibrary`) w swoim układzie (wspólna geometria, własny materiał — zaznaczenie, przygaszenie),
@@ -1976,7 +1979,7 @@ final class VisualizationSCNView: SCNView {
         var x1 = -Double.infinity, y1 = -Double.infinity, z1 = -Double.infinity
         for item in store.items where chosen.contains(item.id) {
             let entry = item.equipmentId.flatMap { store.catalog[$0]?.catalog }
-            for solid in SceneGeometry.solids(item, entry, ceiling: ceiling) {
+            for solid in SceneGeometry.solids(item, entry, ceiling: ceiling, support: SceneGeometry.standSupport(item, store.items)) {
                 let r = (solid.forward * solid.forward + solid.lateral * solid.lateral).squareRoot() / 2
                 x0 = min(x0, solid.x - r)
                 x1 = max(x1, solid.x + r)

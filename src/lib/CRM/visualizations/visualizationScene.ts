@@ -1715,6 +1715,76 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
   return { type: 'polygon', points };
 }
 
+/** Wysokość blatu stołu [m]. */
+export const TABLE_HEIGHT_M = 0.76;
+
+/** Punkt (x, y) w układzie elementu (x — w przód, y — w lewo). */
+const toLocal = (item: SceneItem, x: number, y: number) => {
+  const t = (item.rotation * Math.PI) / 180;
+  const dx = x - item.x;
+  const dy = y - item.y;
+  return { lx: dx * Math.cos(t) + dy * Math.sin(t), ly: -dx * Math.sin(t) + dy * Math.cos(t) };
+};
+
+/**
+ * Spód statywu Gravity (u445): urządzenie albo głośnik na statywie nad podwyższeniem (scena, podest z dekoracji, stół, bufet) — statyw
+ * stoi na jego wierzchu (`surfaceTop`), a nie przebija go od podłogi; 0 — podłoga (także gdy wierzch nie jest co najmniej 10 cm pod
+ * spodem urządzenia). Czwarty argument `sceneItemSolids`.
+ */
+export function standSupport(item: SceneItem, items: SceneItem[]): number {
+  const onStand = (item.kind === 'fixture' && item.params.mount === 'stand') || (item.kind === 'speaker' && item.params.stack === 'stand');
+  if (!onStand) return 0;
+  const top = surfaceTop(item.x, item.y, items, item.id);
+  return top > 0 && top < item.z - 0.1 ? top : 0;
+}
+
+/**
+ * Wysokość powierzchni pod punktem (stoły, bufety, scena, dekoracje — np. stolik koktajlowy); 0 — podłoga. Dla dekoracji
+ * i innego sprzętu stawianych na stołach (`STACKABLE_KINDS`).
+ */
+export function surfaceTop(x: number, y: number, items: SceneItem[], exceptId: string | null = null): number {
+  let top = 0;
+  for (const item of items) {
+    if (item.id === exceptId) continue;
+    const p = item.params;
+    const { lx, ly } = toLocal(item, x, y);
+    let h: number | null = null;
+    switch (item.kind) {
+      case 'table_round':
+        if (Math.hypot(lx, ly) <= num(p.diameter, 1.8) / 2) h = TABLE_HEIGHT_M;
+        break;
+      case 'table_rect':
+        if (Math.abs(lx) <= num(p.width, 0.8) / 2 && Math.abs(ly) <= num(p.length, 1.8) / 2) h = TABLE_HEIGHT_M;
+        break;
+      case 'buffet':
+        if (Math.abs(lx) <= num(p.width, 0.8) / 2 && Math.abs(ly) <= num(p.length, 2.4) / 2) h = num(p.height, 0.9);
+        break;
+      case 'stage':
+        if (lx <= 0 && lx >= -num(p.depth, 4) && Math.abs(ly) <= num(p.width, 6) / 2) h = num(p.height, 0.4);
+        break;
+      case 'truss': {
+        // Wierzch wieży (u430): płyta 31 × 31 cm albo przekrój kratownicy (29 × 29 cm).
+        if (!isTrussTower(item)) break;
+        const tower = trussTower(p);
+        const half = (tower.top ? TRUSS_PLATES.top.side : 0.29) / 2;
+        if (Math.abs(lx) <= half && Math.abs(ly) <= half) h = item.z + trussTowerHeight(tower);
+        break;
+      }
+      case 'decor': {
+        const inside = p.shape === 'cylinder'
+          ? Math.hypot(lx, ly) <= Math.max(num(p.width, 1), num(p.depth, 1)) / 2
+          : Math.abs(lx) <= num(p.depth, 1) / 2 && Math.abs(ly) <= num(p.width, 1) / 2;
+        if (inside) h = item.z + num(p.height, 1);
+        break;
+      }
+      default:
+        break;
+    }
+    if (h !== null && h > top) top = h;
+  }
+  return Math.round(top * 1000) / 1000;
+}
+
 /** Wysokość elementu nad podłogą [m] (do opisu i sprawdzenia sufitu). */
 export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): number {
   const size = entry?.size_m ?? DEFAULT_SIZE;
@@ -2329,6 +2399,9 @@ export function cadScene(
         Object.assign(params, { type: p.type || 'moving_head', mount: p.mount === 'hanging' ? 'hanging' : 'standing' });
         // Na statywie Gravity (u416): urządzenie stojące, statyw pod nim — osobna bryła w plikach (starszy wizualizator go pomija).
         if (p.mount === 'stand') params.stand = true;
+        // Statyw na podwyższeniu (u445): spód statywu na jego wierzchu.
+        const standBase = p.mount === 'stand' ? standSupport(item, scene.items) : 0;
+        if (standBase > 0) params.stand_base = round(standBase, 3);
         // Adres DMX (u408) — w MVR dla Capture (`Addresses`), urządzenia przychodzą z patchem.
         const dmx = itemDmx(item);
         if (dmx) params.dmx = [dmx.universe, dmx.address];
@@ -2345,6 +2418,9 @@ export function cadScene(
       case 'speaker': {
         // Ustawienie dozwolone dla karty (u440: subwoofer bez statywu, podwieszony tylko z olinowaniem).
         Object.assign(params, { count: num(p.count, 1), stack: speakerStackOf(item, entry), mapp_name: item.name.slice(0, 30) });
+        // Statyw na podwyższeniu (u445): spód statywu na jego wierzchu.
+        const standBase = params.stack === 'stand' ? standSupport(item, scene.items) : 0;
+        if (standBase > 0) params.stand_base = round(standBase, 3);
         // Grono LINA na ramie (`visualizationMeyer.ts`, `arrays.py`): orientacja ramy, kąty od góry (pierwszy — górna LINA pod
         // ramą, w stosie 0), etykieta łącznika dolnej LINA na ramie i rama pod stosem.
         const rig = meyerRig(item, entry);

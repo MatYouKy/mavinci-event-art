@@ -2411,7 +2411,18 @@ extension SceneGeometry {
     /// Strefa stojąca (powierzchnia predykcji 1,7 m).
     static let standing = NSColor(red: 0.94, green: 0.55, blue: 0.0, alpha: 1)
 
-    static func solids(_ item: SceneItem, _ entry: SceneCatalogEntry?, ceiling: Double = SceneRoom.defaultCeiling) -> [SceneSolid] {
+    /// Spód statywu Gravity (u445, jak `standSupport` w CRM): urządzenie albo głośnik na statywie nad podwyższeniem (scena, podest
+    /// z dekoracji, stół, bufet) — statyw stoi na jego wierzchu (`surfaceTop`), a nie przebija go od podłogi; 0 — podłoga (także gdy
+    /// wierzch nie jest co najmniej 10 cm pod spodem urządzenia). Argument `support` w `solids`.
+    static func standSupport(_ item: SceneItem, _ items: [SceneItem]) -> Double {
+        let onStand = (item.kind == .fixture && item.params["mount"]?.string == "stand")
+            || (item.kind == .speaker && item.params["stack"]?.string == "stand")
+        guard onStand else { return 0 }
+        let top = surfaceTop(item.x, item.y, items: items, except: item.id)
+        return top > 0 && top < item.z - 0.1 ? top : 0
+    }
+
+    static func solids(_ item: SceneItem, _ entry: SceneCatalogEntry?, ceiling: Double = SceneRoom.defaultCeiling, support: Double = 0) -> [SceneSolid] {
         let size = entry?.size ?? defaultSize
         let color = NSColor(item.kind.color)
         let t = item.rotation * .pi / 180
@@ -2538,14 +2549,17 @@ extension SceneGeometry {
             let mount = raw == "hanging" ? "hanging" : raw == "stand" ? "stand" : "standing"
             parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
                                           w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item), spec: FixtureSpec.of(entry)), 0, 0, item.z)
-            // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia.
-            if item.params["mount"]?.string == "stand" { parts(SceneStructures.stand(top: item.z), 0, 0, 0, attached: true) }
+            // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu.
+            if item.params["mount"]?.string == "stand" { parts(SceneStructures.stand(top: item.z - support), 0, 0, support, attached: true) }
         case .speaker:
             let count = max(1, Int(item.number("count", 1).rounded()))
             // Ustawienie dozwolone dla karty (u440: subwoofer nie stoi na statywie).
             let stack = SceneSubwoofer.stack(item, entry)
-            // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
-            if stack == "stand" && item.z > 0.1 { parts(SceneStructures.stand(top: item.z), 0, 0, 0, attached: true) }
+            // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni; na podwyższeniu (u445) — od jego
+            // wierzchu.
+            if stack == "stand" && item.z - support > 0.1 {
+                parts(SceneStructures.stand(top: item.z - support), 0, 0, support, attached: true)
+            }
             // Sztyca w gnieździe na wierzchu stosu (u438): Gravity SP 2332 B albo TLS P 431 od wierzchu górnej skrzyni.
             if let pole = ScenePole.pole(item, entry) { parts(SceneStructures.pole(base: pole.base, top: pole.top), 0, 0, item.z, attached: true) }
             // Skrzynie stosu (u437, od góry): tyłem — obrócone o 180° wokół swojego środka; grono na ramie — zawsze przodem.

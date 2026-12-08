@@ -7,8 +7,8 @@
 
 import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerLaid, speakerPole,
-  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
-  type SceneItem, type SceneRoom, type SpeakerCabinet,
+  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, type SceneCatalogEntry, type SceneFloor,
+  type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
@@ -18,9 +18,12 @@ import {
 } from './visualizationMeyer';
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
 import { QSC_KS_SIDE } from './visualizationQsc';
-import { TRUSS_PLATES, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, poleMeshes, standMeshes, trussMeshes, trussTowerMeshes } from './visualizationStructures';
+import { fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, poleMeshes, standMeshes, trussMeshes, trussTowerMeshes } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
+
+// Wysokość stołu, powierzchnia pod punktem i spód statywu (u445) — w `visualizationScene.ts` (paczka do wizualizatora), tu dla zgodności.
+export { TABLE_HEIGHT_M, standSupport, surfaceTop };
 
 /** Siatka bryły (trójkąty: pozycje i normalne) — część kompozycji dekoracji albo bryły Meyer Sound. */
 export type SolidMesh = Pick<DecorPart, 'positions' | 'normals'>;
@@ -50,7 +53,6 @@ export interface SceneSolid {
 }
 
 const DEFAULT_SIZE = { w: 0.5, d: 0.5, h: 0.5 };
-export const TABLE_HEIGHT_M = 0.76;
 const CLOTH = '#f4f1ea';
 
 const num = (value: unknown, fallback: number) => {
@@ -73,7 +75,7 @@ const STAGE_TOP_COVER: [number, number] = [0.0025, 0.006];
 export const STANDING = '#f08c00';
 
 /** Bryły elementu w układzie rzutu (z kierunkiem i pochyleniem elementu); słupy sięgają sufitu (`ceiling`). */
-export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null, ceiling = DEFAULT_CEILING_M): SceneSolid[] {
+export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null, ceiling = DEFAULT_CEILING_M, support = 0): SceneSolid[] {
   const size = entry?.size_m ?? DEFAULT_SIZE;
   const p = item.params;
   const color = sceneKindInfo(item.kind).color;
@@ -228,15 +230,16 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
         String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : p.mount === 'stand' ? 'stand' : 'standing',
         size.w, size.d, size.h, fixtureAim(item), fixtureSpec(entry),
       ), 0, 0, item.z);
-      // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia.
-      if (p.mount === 'stand') parts(standMeshes(item.z), 0, 0, 0, true);
+      // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu.
+      if (p.mount === 'stand') parts(standMeshes(item.z - support), 0, 0, support, true);
       break;
     case 'speaker': {
       const count = Math.max(1, Math.round(num(p.count, 1)));
       // Ustawienie dozwolone dla karty (u440: subwoofer nie stoi na statywie).
       const stack = speakerStackOf(item, entry);
-      // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni.
-      if (stack === 'stand' && item.z > 0.1) parts(standMeshes(item.z), 0, 0, 0, true);
+      // Statyw Gravity (u416): podstawa WB 431 B, sztyca SP 2332 B albo TLS P 431 do spodu skrzyni; na podwyższeniu (u445) — od jego
+      // wierzchu.
+      if (stack === 'stand' && item.z - support > 0.1) parts(standMeshes(item.z - support), 0, 0, support, true);
       // Sztyca w gnieździe na wierzchu stosu (u438): Gravity SP 2332 B albo TLS P 431 od wierzchu górnej skrzyni.
       const pole = speakerPole(item, entry);
       if (pole) parts(poleMeshes(pole.base, pole.top), 0, 0, item.z, true);
@@ -592,14 +595,6 @@ export function triangulatePolygon(points: [number, number][]): number[] {
 
 // MARK: Stawianie na stołach i przyciąganie do ścian
 
-/** Punkt (x, y) w układzie elementu (x — w przód, y — w lewo). */
-const toLocal = (item: SceneItem, x: number, y: number) => {
-  const t = (item.rotation * Math.PI) / 180;
-  const dx = x - item.x;
-  const dy = y - item.y;
-  return { lx: dx * Math.cos(t) + dy * Math.sin(t), ly: -dx * Math.sin(t) + dy * Math.cos(t) };
-};
-
 /** Przód grafiki przed frontem elementu [m] — żeby nie migotała z jego ścianą. */
 const SCREEN_GAP_M = 0.003;
 /** Wysokość płyty parkietu [m]. */
@@ -667,52 +662,6 @@ export function itemScreen(item: SceneItem, entry: SceneCatalogEntry | null): {
   return { corners: [at(-1, z0), at(1, z0), at(1, z1), at(-1, z1)], width, height };
 }
 
-/**
- * Wysokość powierzchni pod punktem (stoły, bufety, scena, dekoracje — np. stolik koktajlowy); 0 — podłoga. Dla dekoracji
- * i innego sprzętu stawianych na stołach (`STACKABLE_KINDS`).
- */
-export function surfaceTop(x: number, y: number, items: SceneItem[], exceptId: string | null = null): number {
-  let top = 0;
-  for (const item of items) {
-    if (item.id === exceptId) continue;
-    const p = item.params;
-    const { lx, ly } = toLocal(item, x, y);
-    let h: number | null = null;
-    switch (item.kind) {
-      case 'table_round':
-        if (Math.hypot(lx, ly) <= num(p.diameter, 1.8) / 2) h = TABLE_HEIGHT_M;
-        break;
-      case 'table_rect':
-        if (Math.abs(lx) <= num(p.width, 0.8) / 2 && Math.abs(ly) <= num(p.length, 1.8) / 2) h = TABLE_HEIGHT_M;
-        break;
-      case 'buffet':
-        if (Math.abs(lx) <= num(p.width, 0.8) / 2 && Math.abs(ly) <= num(p.length, 2.4) / 2) h = num(p.height, 0.9);
-        break;
-      case 'stage':
-        if (lx <= 0 && lx >= -num(p.depth, 4) && Math.abs(ly) <= num(p.width, 6) / 2) h = num(p.height, 0.4);
-        break;
-      case 'truss': {
-        // Wierzch wieży (u430): płyta 31 × 31 cm albo przekrój kratownicy (29 × 29 cm).
-        if (!isTrussTower(item)) break;
-        const tower = trussTower(p);
-        const half = (tower.top ? TRUSS_PLATES.top.side : 0.29) / 2;
-        if (Math.abs(lx) <= half && Math.abs(ly) <= half) h = item.z + trussTowerHeight(tower);
-        break;
-      }
-      case 'decor': {
-        const inside = p.shape === 'cylinder'
-          ? Math.hypot(lx, ly) <= Math.max(num(p.width, 1), num(p.depth, 1)) / 2
-          : Math.abs(lx) <= num(p.depth, 1) / 2 && Math.abs(ly) <= num(p.width, 1) / 2;
-        if (inside) h = item.z + num(p.height, 1);
-        break;
-      }
-      default:
-        break;
-    }
-    if (h !== null && h > top) top = h;
-  }
-  return Math.round(top * 1000) / 1000;
-}
 
 /**
  * Okno / drzwi przy najbliższej ścianie (do `maxDistance` m): punkt na ścianie i kierunek prostopadły do niej. Ściany —

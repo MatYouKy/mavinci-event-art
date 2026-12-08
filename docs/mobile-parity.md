@@ -3436,3 +3436,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationMeyer.swift`, `VisualizationMeyerArray.swift`, `VisualizationModels.swift`, `VisualizationEditorView.swift`, `VisualizationSpeakerStack.swift` — te same liczby i wiersze.
 - **Wizualizator** — `meyer.py`, `geometry.py`, `export_mapp.py`, test `test_mub_reversed_and_splays`, README.
 - **Telefon, serwer, migracja** — bez zmian.
+
+## Statyw na podwyższeniu (u445)
+
+- **CRM i link dla klienta** — `visualizationScene.ts`, `visualizationSolids.ts`, `VisualizationCanvas.tsx`, `sceneGl.ts`, `VisualizationEditor.tsx`.
+- **Mac** — `VisualizationModels.swift`, `VisualizationCanvasView.swift`, `VisualizationEditorView.swift` — ta sama reguła.
+- **Wizualizator** — `geometry.py` (`stand_base`), test `test_stand_on_platform`, README.
+- **Telefon, serwer, migracja** — bez zmian.

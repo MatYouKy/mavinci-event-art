@@ -665,12 +665,21 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
                         item=item, layer=item.layer, catalog=item.catalog if catalog is _SAME else catalog,
                         fixture=fixture, outline=outline))
 
+    def stand_base() -> float:
+        # Statyw na podwyższeniu (u445, ``params["stand_base"]`` z CRM — wierzch podestu, sceny albo stołu pod elementem) [m].
+        raw = p.get("stand_base", 0.0)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw) or raw < 0 or raw > max(0.0, item.z):
+            raise ValueError(f"{item.name}: stand_base (podwyższenie pod statywem) od 0 do wysokości elementu.")
+        return float(raw)
+
     def stand_part():
-        # Statyw Gravity pod urządzeniem albo skrzynią (u416, structures.py): od podłogi do spodu elementu, zawsze pionowo.
-        top = structures.stand_top(item.z)
+        # Statyw Gravity pod urządzeniem albo skrzynią (u416, structures.py): od podłogi (od u445 — od wierzchu podwyższenia) do spodu
+        # elementu, zawsze pionowo.
+        base = stand_base()
+        top = structures.stand_top(item.z - base)
         pole = "TLS P 431" if structures.gravity_pole(top) == "tls" else "SP 2332 B"
         key = geo.register(_key("stand", top), lambda: structures.stand_mesh(top))
-        out.append(Part(name=f"Statyw Gravity WB 431 B + {pole}", matrix=item_matrix(item.x, item.y, 0.0, item.rz), geom_key=key,
+        out.append(Part(name=f"Statyw Gravity WB 431 B + {pole}", matrix=item_matrix(item.x, item.y, base, item.rz), geom_key=key,
                         mvr_class="SceneObject", color=COLORS["prop"], item=item, layer=item.layer, catalog=None, fixture=None,
                         outline="box"))
 
@@ -831,7 +840,7 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         stack = p.get("stack", "ground")
         if stack not in ("ground", "stand", "flown"):
             raise ValueError(f"{item.name}: stack musi być 'ground', 'stand' albo 'flown'.")
-        if stack == "stand" and item.z > 0.1:
+        if stack == "stand" and item.z - stand_base() > 0.1:
             stand_part()
         # Sztyca w gnieździe na wierzchu stosu (u438, structures.py): Gravity SP 2332 B albo TLS P 431 od wierzchu górnej skrzyni.
         pole = speaker_pole(item, entry)

@@ -42,7 +42,7 @@ import {
   placeBlock, rotateSelection, selectionUnits, ungroupSelection, usedGroupNames, type AlignMode, type CopyResult, type SceneBlock,
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
-import { snapToWall, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
+import { snapToWall, standSupport, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
 import { QSC_KS_SIDE } from '@/lib/CRM/visualizations/visualizationQsc';
 import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
 import {
@@ -1716,7 +1716,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           ) : selected ? (
             <ItemPanel item={selected} entry={selected.equipmentId ? allCatalog[selected.equipmentId] ?? null : null} canEdit={canEdit}
               ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => { void askRemove(); }}
-              cabinetFocus={cabinetFocus?.id === selected.id ? cabinetFocus : null}
+              cabinetFocus={cabinetFocus?.id === selected.id ? cabinetFocus : null} support={standSupport(selected, items)}
               owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
               onEditDecor={decor ? () => setComposer({ itemId: selected.id }) : null}
               onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
@@ -2162,14 +2162,16 @@ function standPatch(item: SceneItem, params: SceneItem['params'], stand: boolean
 }
 
 /** Opis statywu pod elementem: sztyca według wysokości i zakres. */
-function standText(z: number) {
-  const pole = gravityPole(z) === 'tls' ? 'sztyca TLS P 431 (1,45–2,42 m)' : 'sztyca SP 2332 B (0,84–1,42 m)';
+/** Statyw Gravity pod elementem: sztyca i wysokość statywu (od podłogi albo od wierzchu podwyższenia — u445). */
+function standText(z: number, support = 0) {
+  const h = z - support;
+  const pole = gravityPole(h) === 'tls' ? 'TLS P 431' : 'SP 2332 B';
   // Luka między SP 2332 B (do 1,415 m) a TLS P 431 (od 1,445 m) — tej wysokości nie ustawi żadna sztyca.
   const spTop = GRAVITY_PLATE_TOP + GRAVITY.sp.max;
   const tlsLow = GRAVITY_PLATE_TOP + GRAVITY.tls.min;
-  const out = z < GRAVITY_RANGE.min - 1e-6 || z > GRAVITY_RANGE.max + 1e-6 || (z > spTop + 1e-6 && z < tlsLow - 1e-6);
-  return `Statyw Gravity: podstawa WB 431 B 56 × 56 cm, ${pole}; wysokość statywu = wysokość Z elementu.${
-    out ? ' Uwaga: tej wysokości nie ustawi statyw Gravity (SP 2332 B: 0,84–1,42 m, TLS P 431: 1,45–2,42 m).' : ''}`;
+  const out = h < GRAVITY_RANGE.min - 1e-6 || h > GRAVITY_RANGE.max + 1e-6 || (h > spTop + 1e-6 && h < tlsLow - 1e-6);
+  return `Statyw Gravity WB 431 B + ${pole} · ${metres(h)}${support > 0 ? ` na podwyższeniu ${metres(support)}` : ''}${
+    out ? ' — tej wysokości nie ustawi statyw Gravity (0,84–1,42 m albo 1,45–2,42 m).' : ''}`;
 }
 
 /** Suwak jasności ekranu: zmiana na żywo, krok cofania po puszczeniu (jak suwaki światła). */
@@ -2191,10 +2193,12 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus,
+  lightFields, cabinetFocus, support,
 }: {
   /** Skrzynia stosu wskazana w widoku (u437) — wiersz w „Skrzynie w stosie”. */
   cabinetFocus: { index: number; seq: number } | null;
+  /** Spód statywu na podwyższeniu pod elementem (u445, `standSupport`); 0 — podłoga. */
+  support: number;
   /** Karty odcinków i podstaw wieży z magazynu (u430); `null` — jeszcze się wczytują. */
   towerParts: TrussTowerParts | null;
   /** Adres DMX urządzenia (u408): patch sceny i pierwszy wolny adres; `null` — element bez adresu DMX. */
@@ -2399,7 +2403,7 @@ function ItemPanel({
           </select>
         </label>
       )}
-      {item.kind === 'fixture' && item.params.mount === 'stand' && <p className="text-xs text-[#e5e4e2]/60">{standText(item.z)}</p>}
+      {item.kind === 'fixture' && item.params.mount === 'stand' && <p className="text-xs text-[#e5e4e2]/60">{standText(item.z, support)}</p>}
       {item.kind === 'fixture' && lightFields}
       {item.kind === 'fixture' && dmx && (
         <FixtureDmxFields item={item} rows={dmx.rows} canEdit={canEdit} free={dmx.free}
@@ -2513,7 +2517,7 @@ function ItemPanel({
         );
       })()}
       {item.kind === 'speaker' && speakerStackOf(item, entry?.catalog) === 'stand' && (
-        <p className="text-xs text-[#e5e4e2]/60">{standText(item.z)}</p>
+        <p className="text-xs text-[#e5e4e2]/60">{standText(item.z, support)}</p>
       )}
       {item.kind === 'speaker' && (
         <MeyerRigPanel item={item} catalog={entry?.catalog ?? null} canEdit={canEdit}

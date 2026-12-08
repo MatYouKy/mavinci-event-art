@@ -784,17 +784,20 @@ struct VisualizationItemPanel: View {
     }
 
     /// Opis statywu pod elementem: sztyca według wysokości i zakres (jak `standText` w CRM).
-    static func standText(_ z: Double) -> String {
-        let pole = SceneStructures.Gravity.isTLS(z) ? "sztyca TLS P 431 (1,45–2,42 m)" : "sztyca SP 2332 B (0,84–1,42 m)"
+    /// Statyw Gravity pod elementem: sztyca i wysokość statywu (od podłogi albo od wierzchu podwyższenia — u445, jak `standText` w CRM).
+    static func standText(_ z: Double, support: Double = 0) -> String {
+        let h = z - support
+        let pole = SceneStructures.Gravity.isTLS(h) ? "TLS P 431" : "SP 2332 B"
         typealias G = SceneStructures.Gravity
         // Luka między SP 2332 B (do 1,415 m) a TLS P 431 (od 1,445 m) — tej wysokości nie ustawi żadna sztyca.
         let spTop: Double = G.plateTop + G.sp.max
         let tlsLow: Double = G.plateTop + G.tls.min
-        let outside: Bool = z < G.range.lowerBound - 1e-6 || z > G.range.upperBound + 1e-6
-        let gap: Bool = z > spTop + 1e-6 && z < tlsLow - 1e-6
-        let text = "Statyw Gravity: podstawa WB 431 B 56 × 56 cm, \(pole); wysokość statywu = wysokość Z elementu."
+        let outside: Bool = h < G.range.lowerBound - 1e-6 || h > G.range.upperBound + 1e-6
+        let gap: Bool = h > spTop + 1e-6 && h < tlsLow - 1e-6
+        func m(_ v: Double) -> String { String(format: "%.2f", v).replacingOccurrences(of: ".", with: ",") + " m" }
+        let text = "Statyw Gravity WB 431 B + \(pole) · \(m(h))" + (support > 0 ? " na podwyższeniu \(m(support))" : "")
         guard outside || gap else { return text }
-        return text + " Uwaga: tej wysokości nie ustawi statyw Gravity (SP 2332 B: 0,84–1,42 m, TLS P 431: 1,45–2,42 m)."
+        return text + " — tej wysokości nie ustawi statyw Gravity (0,84–1,42 m albo 1,45–2,42 m)."
     }
 
     private func value(_ get: @escaping (SceneItem) -> Double, _ set: @escaping (inout SceneItem, Double) -> Void) -> Binding<Double> {
@@ -877,7 +880,7 @@ struct VisualizationItemPanel: View {
                     }
                     .disabled(!store.canEdit)
                     if item.params["mount"]?.string == "stand" {
-                        Text(Self.standText(item.z)).font(.caption).foregroundStyle(.secondary)
+                        Text(Self.standText(item.z, support: SceneGeometry.standSupport(item, store.items))).font(.caption).foregroundStyle(.secondary)
                     }
                     FixtureLightFields(store: store, ids: [item.id])
                     FixtureDmxFields(store: store, item: item)
@@ -897,7 +900,7 @@ struct VisualizationItemPanel: View {
                         LabeledContent("Ustawienie", value: stacks.first?.label ?? "Na podłodze (stos)")
                     }
                     if stack == "stand" {
-                        Text(Self.standText(item.z)).font(.caption).foregroundStyle(.secondary)
+                        Text(Self.standText(item.z, support: SceneGeometry.standSupport(item, store.items))).font(.caption).foregroundStyle(.secondary)
                     }
                     if SceneSpeakerLay.canLie(entry?.catalog) {
                         // KS212C (u443): pionowo albo na boku; stos tylko na boku (QSC, najwyżej 2).
