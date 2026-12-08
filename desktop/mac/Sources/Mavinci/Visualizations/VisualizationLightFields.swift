@@ -83,10 +83,105 @@ struct FixtureLightFields: View {
                 slider("Obrót głowicy", light.aim.pan, FixtureAim.panRange("moving_head"), unit: "°", path: \.aim.pan,
                        help: "Obrót jarzma wokół pionu: 0° — przód urządzenia, dodatnie — w lewo.")
             }
+            // Gobo (u423): tylko gdy wszystkie zaznaczone to głowy spot / beam (jedna soczewka).
+            if fixtures.allSatisfy({ SceneGobos.capable($0.params["type"]?.string, look: SceneStructures.look(entry($0))) }) {
+                goboFields(ids, gobo: SceneGobos.gobo(fixtures[0], entry(fixtures[0])))
+            }
         }
         .disabled(!store.canEdit)
         .padding(8)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func entry(_ item: SceneItem) -> SceneCatalogEntry? { item.equipmentId.flatMap { store.catalog[$0]?.catalog } }
+
+    /// Podglądy wzorów gobo (obraz tarczy według klucza i negatywu).
+    @MainActor private static var previews: [String: CGImage] = [:]
+
+    private func preview(_ key: String, invert: Bool) -> CGImage? {
+        let cacheKey = "\(key)|\(invert)"
+        if let cached = Self.previews[cacheKey] { return cached }
+        let file = SceneGobos.file(key).flatMap { store.graphicImages[$0] }
+        guard let base = SceneGobos.image(key, file: file) else { return nil }
+        var made = base
+        if invert, let bitmap = SceneGobos.bitmap(base) {
+            let n = SceneGobos.side
+            let c = Double(n) / 2, r2 = pow(c * 0.98, 2)
+            var pixels = bitmap.pixels
+            for y in 0..<n {
+                for x in 0..<n {
+                    let inside = pow(Double(x) + 0.5 - c, 2) + pow(Double(y) + 0.5 - c, 2) <= r2
+                    pixels[y * n + x] = inside ? 255 - pixels[y * n + x] : 0
+                }
+            }
+            if let provider = CGDataProvider(data: Data(pixels) as CFData),
+               let image = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(),
+                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider, decode: nil,
+                                   shouldInterpolate: true, intent: .defaultIntent) {
+                made = image
+            }
+        }
+        if file != nil || SceneGobos.pattern(key) != nil { Self.previews[cacheKey] = made }
+        return made
+    }
+
+    /// Gobo (u423): wzór (podglądy tarcz), własne gobo z pliku, obrót tarczy i negatyw — jak w CRM.
+    private func goboFields(_ ids: Set<String>, gobo: FixtureGobo?) -> some View {
+        var options: [(key: String?, label: String)] = [(nil, "Bez gobo")]
+        for pattern in SceneGobos.patterns { options.append((pattern.id, pattern.label)) }
+        if let own = gobo.flatMap({ SceneGobos.file($0.key) }) { options.append((own, "Własne gobo")) }
+        return VStack(alignment: .leading, spacing: 4) {
+            Divider()
+            Label("Gobo", systemImage: "camera.aperture").font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                ForEach(options, id: \.label) { option in
+                    let on = gobo?.key == option.key
+                    Button {
+                        store.setFixtureGobo(ids, finished: true) { current in
+                            current = option.key.map { FixtureGobo(key: $0, angle: gobo?.angle ?? 0, invert: gobo?.invert ?? false) }
+                        }
+                    } label: {
+                        Group {
+                            if let key = option.key, let image = preview(key, invert: gobo?.invert ?? false) {
+                                Image(decorative: image, scale: 1).resizable().interpolation(.high)
+                            } else {
+                                Text("Bez").font(.system(size: 8)).foregroundStyle(.white.opacity(0.7))
+                            }
+                        }
+                        .frame(width: 24, height: 24)
+                        .background(Color.black, in: Circle())
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(on ? Color.accentColor : Color.primary.opacity(0.25), lineWidth: on ? 2 : 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help(option.label)
+                }
+                Button("Własne…") { store.chooseGobo(ids) }
+                    .controlSize(.small)
+                    .help("Obraz tarczy albo logo: jasne przepuszcza światło, ciemne zatrzymuje.")
+            }
+            if let gobo {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("Obrót gobo").font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Int(gobo.angle.rounded()))°").font(.caption.monospacedDigit())
+                    }
+                    Slider(value: Binding(get: { gobo.angle }, set: { v in
+                        store.setFixtureGobo(ids, finished: false) { $0?.angle = v.rounded() }
+                    }), in: -180...180, step: 1) { editing in
+                        if !editing { store.finishFixtureLight() }
+                    }
+                    .controlSize(.small)
+                }
+                Toggle("Negatyw", isOn: Binding(get: { gobo.invert }, set: { v in store.setFixtureGobo(ids, finished: true) { $0?.invert = v } }))
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .help("Negatyw: światło przechodzi tam, gdzie tarcza jest ciemna (np. logo czarne na białym tle → jasne logo).")
+            }
+            Text("Wzory są poglądowe. Tarczę urządzenia albo logo wgraj jako własne gobo. Gobo widać przy włączonych światłach — na podłodze, ścianach i bryłach.")
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// Suwak na żywo (scena zmienia się przy przeciąganiu), krok cofania po puszczeniu.

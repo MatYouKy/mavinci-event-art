@@ -16,7 +16,8 @@ import {
 import {
   composeVenueRegion, regionTriangles, ringsBounds, venueBases, type SceneRoomShape,
 } from '@/lib/CRM/visualizations/visualizationRoomShapes';
-import { lightRgb, type SceneLight, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
+import { goboFile, goboPattern, lightRgb, type SceneLight, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
+import { GOBO_PX, drawGoboImage, drawGoboShapes, goboOpen } from './goboImage';
 
 export type Vec3 = [number, number, number];
 export type Mat4 = Float32Array;
@@ -393,15 +394,23 @@ export const MAX_LIGHTS = 256;
 const BEAM_EXTEND = 1.15;
 const BEAM_FADE = (1 / BEAM_EXTEND).toFixed(4);
 
+/** Warstwy tekstury gobo (u423): najwyżej tyle różnych tarcz w scenie naraz (kolejne urządzenia świecą bez gobo). */
+const GOBO_LAYERS = 16;
+/** Teksele na światło w teksturze świateł. */
+const LIGHT_TEXELS = 5;
+
 /**
- * Światła urządzeń (u413): dane świateł w teksturze (3 teksele na światło — położenie i cos krawędzi zewnętrznej, kierunek
- * i cos krawędzi wewnętrznej, barwa × jasność i natężenie), stożek z miękką krawędzią, spadek z kwadratem odległości.
- * Wspólne dla brył, ścian i podłogi; w trybie świateł kolor po ekspozycji (`exposed`) — jasne plamy bez twardego obcięcia.
+ * Światła urządzeń (u413): dane świateł w teksturze (5 tekseli na światło — położenie i cos krawędzi zewnętrznej, kierunek
+ * i cos krawędzi wewnętrznej, barwa × jasność i natężenie; od u423 gobo: oś `u` tarczy i warstwa, oś `v` i tangens połowy kąta),
+ * stożek z miękką krawędzią, spadek z kwadratem odległości. Gobo: punkt rzutowany na tarczę (x = q·u / (q·w · tg), y = q·v / …),
+ * jasność tarczy w tym miejscu (warstwa < −1 — negatyw, −1 — bez gobo). Wspólne dla brył, ścian i podłogi; w trybie świateł kolor
+ * po ekspozycji (`exposed`) — jasne plamy bez twardego obcięcia.
  */
 const SPOTS_GLSL = `
 uniform int uLightMode;
 uniform float uAmbient;
 uniform highp sampler2D uLights;
+uniform highp sampler2DArray uGobos;
 uniform int uLightCount;
 vec3 spotLight(vec3 p, vec3 n) {
   vec3 sum = vec3(0.0);
@@ -414,6 +423,16 @@ vec3 spotLight(vec3 p, vec3 n) {
     vec3 l = L * inversesqrt(d2);
     float cone = smoothstep(a.w, b.w, dot(-l, b.xyz));
     if (cone <= 0.0) continue;
+    vec4 g = texelFetch(uLights, ivec2(3, i), 0);
+    if (g.w > -0.5 || g.w < -1.5) {
+      vec4 h = texelFetch(uLights, ivec2(4, i), 0);
+      float t = dot(-l, b.xyz);
+      vec2 xy = vec2(dot(-l, g.xyz), dot(-l, h.xyz)) / max(t * h.w, 1e-4);
+      float inside = dot(xy, xy) < 1.0 ? 1.0 : 0.0;
+      float open = texture(uGobos, vec3(0.5 + 0.5 * xy.x, 0.5 - 0.5 * xy.y, g.w > -0.5 ? g.w : -g.w - 2.0)).r;
+      cone *= inside * (g.w > -0.5 ? open : 1.0 - open);
+      if (cone <= 0.0) continue;
+    }
     vec4 c = texelFetch(uLights, ivec2(2, i), 0);
     sum += c.rgb * (c.w * cone * max(dot(n, l), 0.0) / (d2 + 0.25));
   }
@@ -781,6 +800,10 @@ export class SceneRenderer {
   /** Dane świateł (tekstura RGBA32F, 3 × liczba świateł) na jednostce 1, liczba świateł na powierzchniach. */
   private lightTexture: WebGLTexture;
   private lightCount = 0;
+  /** Gobo (u423): tekstura tarcz, tarcze według klucza (warstwa, część przepuszczająca światło, gotowa) i ostatnie światła. */
+  private goboTexture: WebGLTexture;
+  private gobos = new Map<string, { layer: number; open: number; ready: boolean }>();
+  private lastLights: { lights: SceneLight[]; lighting: Pick<SceneLighting, 'ambient' | 'haze'>; goboUrl: (path: string) => string | null } | null = null;
   private beamProgram: WebGLProgram;
   private haloProgram: WebGLProgram;
   private beams: LightBatch;
@@ -830,7 +853,21 @@ export class SceneRenderer {
     for (const name of ['uViewProj', 'uRight', 'uUp', 'uEye', 'uPixel']) this.u[`halo.${name}`] = gl.getUniformLocation(this.haloProgram, name);
     gl.useProgram(null);
     this.lightTexture = gl.createTexture()!;
-    this.writeLights(new Float32Array(12), 1);
+    this.writeLights(new Float32Array(LIGHT_TEXELS * 4), 1);
+    // Gobo (u423): warstwy tarcz (biała — przepuszcza światło) na jednostce 2.
+    this.goboTexture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.goboTexture);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, GOBO_PX, GOBO_PX, GOBO_LAYERS);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    for (const program of [this.lit, this.floorProgram]) {
+      gl.useProgram(program);
+      gl.uniform1i(gl.getUniformLocation(program, 'uGobos'), 2);
+    }
+    gl.useProgram(null);
     this.beams = this.lightBatch(beamRing(), 3, [4, 4, 4, 4]);
     this.halos = this.lightBatch(new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), 2, [4, 4, 4]);
   }
@@ -862,7 +899,7 @@ export class SceneRenderer {
   private writeLights(data: Float32Array, rows: number) {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.lightTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3, rows, 0, gl.RGBA, gl.FLOAT, data);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, LIGHT_TEXELS, rows, 0, gl.RGBA, gl.FLOAT, data);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -874,8 +911,14 @@ export class SceneRenderer {
    * Tryb świateł (u413): światła urządzeń (`sceneLights`) i ustawienia sceny (światło sali, dym 0–100); `null` — zwykły widok.
    * Urządzenia o jasności 0 nie świecą. Światło na powierzchniach — najwyżej `MAX_LIGHTS` pierwszych urządzeń.
    */
-  setLights(lights: SceneLight[] | null, lighting: Pick<SceneLighting, 'ambient' | 'haze'>) {
+  setLights(
+    lights: SceneLight[] | null, lighting: Pick<SceneLighting, 'ambient' | 'haze'>, goboUrl: (path: string) => string | null = () => null,
+  ) {
     const gl = this.gl;
+    this.lastLights = lights ? { lights, lighting, goboUrl } : null;
+    // Tarcze gobo, których żadne światło już nie używa — warstwy wolne dla nowych.
+    const used = new Set((lights ?? []).map((l) => l.gobo?.key).filter(Boolean));
+    for (const key of Array.from(this.gobos.keys())) if (!used.has(key)) this.gobos.delete(key);
     if (!lights) {
       this.lighting = null;
       this.lightCount = 0;
@@ -886,7 +929,7 @@ export class SceneRenderer {
     this.lighting = { ambient: Math.min(1, Math.max(0, lighting.ambient / 100)), haze: Math.min(1, Math.max(0, lighting.haze / 100)) };
     const lit = lights.filter((l) => l.level > 0);
     const surface = lit.slice(0, MAX_LIGHTS);
-    const data = new Float32Array(Math.max(1, surface.length) * 12);
+    const data = new Float32Array(Math.max(1, surface.length) * LIGHT_TEXELS * 4);
     const beams: number[] = [];
     const halos: number[] = [];
     lit.forEach((l, i) => {
@@ -894,14 +937,24 @@ export class SceneRenderer {
       const d = normalize(toGl(l.dir[0], l.dir[1], l.dir[2]));
       const half = Math.min(1.45, (l.beam / 2) * (Math.PI / 180));
       const [r, g, b] = lightRgb(l.color);
+      // Gobo (u423): warstwa tarczy (negatyw — ujemna), osie tarczy w układzie GL, tangens połowy kąta (brzeg tarczy).
+      const gobo = l.gobo ? this.goboLayer(l.gobo.key, goboUrl) : null;
+      const transmit = gobo && l.gobo ? (l.gobo.invert ? 1 - gobo.open : gobo.open) : 1;
       if (i < MAX_LIGHTS) {
         // Krawędź miękka: pełne światło do 0,55 połowy kąta, zero za 1,15 połowy kąta; natężenie rośnie, gdy kąt węższy.
         const outer = Math.min(1.5, half * 1.15);
         const power = (l.level * 0.35) / Math.max(1 - Math.cos(half), 0.004);
-        data.set([o[0], o[1], o[2], Math.cos(outer), d[0], d[1], d[2], Math.cos(half * 0.55), r, g, b, power], i * 12);
+        const gu = l.gobo ? toGl(l.gobo.u[0], l.gobo.u[1], l.gobo.u[2]) : [0, 0, 0];
+        const gv = l.gobo ? toGl(l.gobo.v[0], l.gobo.v[1], l.gobo.v[2]) : [0, 0, 0];
+        const layer = gobo && l.gobo ? (l.gobo.invert ? -gobo.layer - 2 : gobo.layer) : -1;
+        data.set([
+          o[0], o[1], o[2], Math.cos(outer), d[0], d[1], d[2], Math.cos(half * 0.55), r, g, b, power,
+          gu[0], gu[1], gu[2], layer, gv[0], gv[1], gv[2], Math.tan(half),
+        ], i * LIGHT_TEXELS * 4);
       }
       const length = l.length * BEAM_EXTEND;
-      const strength = l.level * Math.min(2, Math.max(0.35, 15 / l.beam)) * 0.45;
+      // Snop w dymie z gobo — ciemniejszy o część tarczy, która zatrzymuje światło.
+      const strength = l.level * Math.min(2, Math.max(0.35, 15 / l.beam)) * 0.45 * transmit;
       beams.push(o[0], o[1], o[2], l.aperture, d[0], d[1], d[2], l.aperture + length * Math.tan(half), r, g, b, strength, length, 0, 0, 0);
       for (const cell of l.cells) {
         const c = toGl(cell[0], cell[1], cell[2]);
@@ -916,6 +969,66 @@ export class SceneRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.halos.instances);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(halos), gl.DYNAMIC_DRAW);
     this.halos.count = halos.length / 12;
+  }
+
+  /**
+   * Warstwa tarczy gobo (u423): wzór rysowany od razu, własny obraz — po wczytaniu (do tego czasu tarcza przepuszcza całe światło),
+   * potem światła liczone od nowa i widok rysowany od nowa (`onTexture`). Więcej różnych tarcz niż warstw — bez gobo.
+   */
+  private goboLayer(key: string, goboUrl: (path: string) => string | null): { layer: number; open: number } | null {
+    const known = this.gobos.get(key);
+    if (known) return known;
+    const taken = new Set(Array.from(this.gobos.values(), (g) => g.layer));
+    const layer = Array.from({ length: GOBO_LAYERS }, (_, k) => k).find((k) => !taken.has(k));
+    if (layer === undefined) return null;
+    const pattern = goboPattern(key);
+    const file = goboFile(key);
+    const url = file ? goboUrl(file) : null;
+    if (!pattern && !url) return null;
+    const entry = { layer, open: 1, ready: false };
+    this.gobos.set(key, entry);
+    const canvas = document.createElement('canvas');
+    canvas.width = GOBO_PX;
+    canvas.height = GOBO_PX;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return entry;
+    const upload = () => {
+      const image = ctx.getImageData(0, 0, GOBO_PX, GOBO_PX);
+      const gl = this.gl;
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.goboTexture);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, entry.layer, GOBO_PX, GOBO_PX, 1, gl.RGBA, gl.UNSIGNED_BYTE, image.data);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+      entry.open = goboOpen(image.data, GOBO_PX);
+    };
+    // Do wczytania obrazu — tarcza przepuszcza całe światło.
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, GOBO_PX, GOBO_PX);
+    upload();
+    entry.open = 1;
+    if (pattern) {
+      drawGoboShapes(ctx, pattern.shapes, GOBO_PX);
+      upload();
+      entry.ready = true;
+      return entry;
+    }
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      if (this.gobos.get(key) !== entry) return;
+      try {
+        drawGoboImage(ctx, image, GOBO_PX);
+        upload();
+      } catch {
+        // Obraz bez zgody na odczyt (CORS) — tarcza zostaje otwarta.
+        return;
+      }
+      entry.ready = true;
+      const last = this.lastLights;
+      if (last) this.setLights(last.lights, last.lighting, last.goboUrl);
+      this.onTexture?.();
+    };
+    image.src = url!;
+    return entry;
   }
 
   /** Uniformy świateł w programie brył albo podłogi (`prefix` — `lit` / `floor`). */
@@ -1367,6 +1480,8 @@ export class SceneRenderer {
     else gl.clearColor(0.957, 0.953, 0.933, 1);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.lightTexture);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.goboTexture);
     gl.activeTexture(gl.TEXTURE0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);

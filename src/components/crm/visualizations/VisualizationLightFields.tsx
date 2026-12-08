@@ -1,12 +1,15 @@
 'use client';
 
 import { useRef } from 'react';
-import { Lightbulb } from 'lucide-react';
+import Image from 'next/image';
+import { Aperture, Lightbulb } from 'lucide-react';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from '@/lib/CRM/visualizations/visualizationScene';
-import { AIM_LIMITS, fixtureKind } from '@/lib/CRM/visualizations/visualizationStructures';
+import { AIM_LIMITS, fixtureKind, fixtureLook } from '@/lib/CRM/visualizations/visualizationStructures';
 import {
-  BEAM_LIMITS, LIGHT_COLORS, fixtureLight, withFixtureLight, type FixtureLightPatch,
+  BEAM_LIMITS, GOBO_PATTERNS, LIGHT_COLORS, fixtureGobo, fixtureLight, goboCapable, goboFile, withFixtureGobo, withFixtureLight,
+  type FixtureGobo, type FixtureLightPatch,
 } from '@/lib/CRM/visualizations/visualizationLights';
+import { goboPreview } from './goboImage';
 
 /*
  * Światło urządzenia w panelu edytora (u413, `visualizationLights.ts`): świeci, kolor (gotowe barwy albo dowolny), jasność,
@@ -18,10 +21,12 @@ import {
 const label = 'text-xs text-[#e5e4e2]/60';
 type Params = Record<string, SceneParamValue>;
 
-export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChange, lightsOn, onLightsOn }: {
+export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChange, lightsOn, onLightsOn, gobo }: {
   fixtures: SceneItem[];
   entryOf: (item: SceneItem) => SceneCatalogEntry | null;
   canEdit: boolean;
+  /** Gobo (u423): adres własnego gobo (ścieżka → podgląd) i wgranie obrazu (ścieżka w magazynie wizualizacji albo `null`). */
+  gobo: { url: (path: string) => string | null; upload: (file: File) => Promise<string | null> };
   /** Nowe parametry urządzeń (id → parametry): `commit` — koniec zmiany (krok cofania), bez — podgląd na żywo. */
   onChange: (params: Map<string, Params>, commit: boolean) => void;
   /** Światła w widoku; `onLightsOn` — włączenie (gdy wyłączone, zmiany widać dopiero po włączeniu). */
@@ -29,6 +34,7 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
   onLightsOn: (() => void) | null;
 }) {
   const pending = useRef<Map<string, Params> | null>(null);
+  const goboInput = useRef<HTMLInputElement>(null);
   if (!fixtures.length) return null;
   const first = fixtures[0];
   const light = fixtureLight(first, entryOf(first));
@@ -53,6 +59,35 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
   const apply = (patch: FixtureLightPatch) => {
     pending.current = null;
     onChange(make(patch), true);
+  };
+
+  // Gobo (u423): tylko gdy wszystkie zaznaczone to głowy spot / beam (jedna soczewka).
+  const gobos = fixtures.every((f) => goboCapable(f.params.type, fixtureLook(entryOf(f))));
+  const currentGobo = gobos ? fixtureGobo(first, entryOf(first)) : null;
+  const ownGobo = currentGobo ? goboFile(currentGobo.key) : null;
+  const makeGobo = (next: FixtureGobo | null) => new Map(fixtures.map((f) => [f.id, withFixtureGobo(f.params, next)]));
+  const setGobo = (next: FixtureGobo | null) => {
+    pending.current = null;
+    onChange(makeGobo(next), true);
+  };
+  const previewGobo = (next: FixtureGobo) => {
+    const map = makeGobo(next);
+    pending.current = map;
+    onChange(map, false);
+  };
+  const uploadGobo = async (file: File) => {
+    const path = await gobo.upload(file);
+    if (path) setGobo({ key: path, angle: currentGobo?.angle ?? 0, invert: currentGobo?.invert ?? false });
+  };
+  const goboButton = (key: string | null, title: string, image: string | null) => {
+    const on = (currentGobo?.key ?? null) === key;
+    return (
+      <button key={key ?? 'none'} type="button" disabled={!canEdit} title={title} aria-label={title} aria-pressed={on}
+        onClick={() => setGobo(key ? { key, angle: currentGobo?.angle ?? 0, invert: currentGobo?.invert ?? false } : null)}
+        className={`flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border bg-black text-[10px] text-[#e5e4e2]/70 disabled:opacity-40 ${on ? 'border-white ring-2 ring-[#d3bb73]' : 'border-white/20'}`}>
+        {image ? <Image src={image} alt="" width={32} height={32} unoptimized className="h-full w-full object-cover" /> : 'Bez'}
+      </button>
+    );
   };
 
   const slider = (text: string, value: number, [min, max]: readonly [number, number], unit: string, patch: (v: number) => FixtureLightPatch, title?: string) => (
@@ -107,6 +142,51 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
             : '0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).')}
       {heads && slider('Obrót głowicy', light.aim.pan, AIM_LIMITS.moving_head.pan, '°', (v) => ({ aim: { pan: v } }),
         'Obrót jarzma wokół pionu: 0° — przód urządzenia, dodatnie — w lewo.')}
+      {gobos && (
+        <div className="space-y-1.5 border-t border-[#d3bb73]/10 pt-2">
+          <span className="flex items-center gap-1.5 text-xs text-[#e5e4e2]/60"><Aperture className="h-3.5 w-3.5" />Gobo</span>
+          <div className="flex flex-wrap items-center gap-1">
+            {goboButton(null, 'Bez gobo', null)}
+            {GOBO_PATTERNS.map((g) => goboButton(g.id, g.label, goboPreview(g.id, currentGobo?.invert ?? false)))}
+            {ownGobo && goboButton(ownGobo, 'Własne gobo', gobo.url(ownGobo))}
+            {canEdit && (
+              <button type="button" className="rounded border border-[#d3bb73]/30 px-2 py-1 text-[11px] text-[#d3bb73] hover:bg-[#d3bb73]/10"
+                onClick={() => goboInput.current?.click()}>
+                Własne…
+              </button>
+            )}
+            <input ref={goboInput} type="file" accept="image/*" className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void uploadGobo(file);
+              }} />
+          </div>
+          {currentGobo && (
+            <>
+              <label className="block">
+                <span className="flex items-baseline justify-between">
+                  <span className={label}>Obrót gobo</span>
+                  <span className="text-xs tabular-nums text-[#e5e4e2]/80">{Math.round(currentGobo.angle)}°</span>
+                </span>
+                <input type="range" min={-180} max={180} step={1} value={currentGobo.angle} disabled={!canEdit} aria-label="Obrót gobo"
+                  className="w-full accent-[#d3bb73] disabled:opacity-40"
+                  onChange={(e) => previewGobo({ ...currentGobo, angle: Number(e.target.value) })} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+              </label>
+              <label className="flex items-center gap-1.5 text-xs text-[#e5e4e2]/80"
+                title="Negatyw: światło przechodzi tam, gdzie tarcza jest ciemna (np. logo czarne na białym tle → jasne logo).">
+                <input type="checkbox" disabled={!canEdit} checked={currentGobo.invert} className="accent-[#d3bb73]"
+                  onChange={(e) => setGobo({ ...currentGobo, invert: e.target.checked })} />
+                Negatyw
+              </label>
+            </>
+          )}
+          <p className="text-[11px] text-[#e5e4e2]/50">
+            Wzory są poglądowe. Tarczę urządzenia albo logo wgraj jako własne gobo (obraz: jasne przepuszcza światło, ciemne zatrzymuje).
+            Gobo widać przy włączonych światłach — na podłodze, ścianach i bryłach.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

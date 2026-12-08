@@ -15,7 +15,7 @@ import {
 import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
 import { formatSplays, meyerRig } from './visualizationMeyer';
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
-import { checkFixtureLight, checkSceneLighting, fixtureAim, type SceneLighting } from './visualizationLights';
+import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import { defaultAim, fixtureKind, fixtureSpec } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -912,6 +912,8 @@ export function itemGraphic(item: Pick<SceneItem, 'kind' | 'params'>): string | 
 /** Wszystkie grafiki sceny (do podpisanych adresów i paczki wizualizatora). */
 export const sceneGraphics = (scene: Pick<VisualizationScene, 'items' | 'floor' | 'shapes'>) => Array.from(new Set([
   ...scene.items.map(itemGraphic), ...scene.items.map((item) => itemFloor(item)?.image), scene.floor?.image,
+  // Własne gobo urządzeń (u423).
+  ...scene.items.map((item) => (item.kind === 'fixture' && isGoboKey(item.params.gobo) ? goboFile(item.params.gobo) : null)),
   ...(scene.shapes ?? []).map((shape) => (shape.op === 'floor' ? floorSample(shape.floor)?.image : undefined)),
 ].filter((v): v is string => !!v)));
 
@@ -1372,6 +1374,12 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       const light = checkFixtureLight(source, fixtureKind(params.type));
       if (light.error) return { scene: null, error: `${info.label}: ${light.error}` };
       Object.assign(params, light.params);
+      // Gobo (u423): wzór albo własny obraz, obrót, negatyw — tylko głowy ruchome (spot / beam — wybór w edytorze z karty).
+      if (fixtureKind(params.type) === 'moving_head') {
+        const gobo = checkFixtureGobo(source);
+        if (gobo.error) return { scene: null, error: `${info.label}: ${gobo.error}` };
+        Object.assign(params, gobo.params);
+      }
     }
     if (kind === 'speaker') {
       params.stack = ['ground', 'stand', 'flown'].includes(String(source.stack)) ? String(source.stack) : 'ground';

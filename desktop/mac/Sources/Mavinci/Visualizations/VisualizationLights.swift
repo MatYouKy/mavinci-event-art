@@ -60,6 +60,184 @@ struct SceneLight {
     let length: Double
     /// Gdzie snop się kończy: podłoga, ściana (odcinek ściany) albo sufit / otwarta przestrzeń.
     let end: SceneLights.End
+    /// Gobo (u423) i układ tarczy w snopie (`SceneGobos.frame`); `nil` — bez gobo.
+    var gobo: FixtureGobo? = nil
+    var goboU = SIMD3<Double>(0, 0, 0)
+    var goboV = SIMD3<Double>(0, 0, 0)
+}
+
+/// Gobo urządzenia (u423, jak `FixtureGobo` w CRM): wzór (`SceneGobos.patterns`) albo własny obraz (`grafika/…png`), obrót [°], negatyw.
+struct FixtureGobo: Equatable {
+    var key: String
+    var angle: Double
+    var invert: Bool
+}
+
+/// Kształt na tarczy gobo w kole jednostkowym (x w prawo, y w górę): koło, pierścień albo wielokąt — jak `GoboShape` w CRM.
+enum GoboShape: Equatable {
+    case circle(Double, Double, Double)
+    case ring(Double, Double, Double, Double)
+    case polygon([SIMD2<Double>])
+}
+
+/// Gobo (u423, jak „Gobo” w `visualizationLights.ts` — te same wzory i liczby): wzory, parametry urządzenia, układ tarczy w snopie,
+/// obraz tarczy (czarne tło, kształty przepuszczające światło białe, poza kołem czarno).
+enum SceneGobos {
+    struct Pattern: Identifiable {
+        let id: String
+        let label: String
+        let shapes: [GoboShape]
+    }
+
+    /// Najdłuższy bok własnego gobo po przygotowaniu [px].
+    static let maxPixels = 512
+    /// Bok obrazu tarczy [px] i promień tarczy w obrazie (ułamek połowy boku).
+    static let side = 256
+    private static let disc = 0.98
+
+    private static func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+    private static func polar(_ degrees: Double, _ r: Double) -> SIMD2<Double> {
+        SIMD2(r3(cos(degrees * .pi / 180) * r), r3(sin(degrees * .pi / 180) * r))
+    }
+    private static func star(_ points: Int, _ outer: Double, _ inner: Double, turn: Double = 90) -> [SIMD2<Double>] {
+        (0..<(points * 2)).map { k in polar(turn + Double(k) * 180 / Double(points), k % 2 == 0 ? outer : inner) }
+    }
+    private static func around(_ n: Int, _ radius: Double, _ size: Double, turn: Double = 90) -> [GoboShape] {
+        (0..<n).map { k in
+            let p = polar(turn + Double(k) * 360 / Double(n), radius)
+            return .circle(p.x, p.y, size)
+        }
+    }
+
+    static let patterns: [Pattern] = [
+        Pattern(id: "kropki", label: "Kropki", shapes: [.circle(0, 0, 0.17)] + around(6, 0.55, 0.17)),
+        Pattern(id: "gwiazda", label: "Gwiazda", shapes: [.polygon(star(5, 0.92, 0.38))]),
+        Pattern(id: "pierscienie", label: "Pierścienie", shapes: [.circle(0, 0, 0.14), .ring(0, 0, 0.32, 0.48), .ring(0, 0, 0.66, 0.84)]),
+        Pattern(id: "paski", label: "Paski", shapes: [-0.72, -0.36, 0, 0.36, 0.72].map { (x: Double) -> GoboShape in
+            let a = x - 0.09, b = x + 0.09
+            return .polygon([SIMD2<Double>(a, -1), SIMD2<Double>(b, -1), SIMD2<Double>(b, 1), SIMD2<Double>(a, 1)])
+        }),
+        Pattern(id: "kwiat", label: "Kwiat", shapes: [.circle(0, 0, 0.2)] + around(8, 0.6, 0.24)),
+        Pattern(id: "trojkaty", label: "Trójkąty", shapes: [90.0, 210, 330].map { (t: Double) -> GoboShape in
+            .polygon([polar(t, 0.88), polar(t + 60, 0.3), polar(t - 60, 0.3)])
+        }),
+        Pattern(id: "lisc", label: "Rozbicie (liście)", shapes: [
+            [0.38, 0.53, 0.11], [-0.5, -0.11, 0.08], [-0.16, -0.01, 0.08], [0.22, 0.1, 0.13], [0.13, -0.25, 0.13], [-0.56, -0.57, 0.1],
+            [-0.61, 0.46, 0.15], [-0.18, 0.73, 0.16], [0.59, 0.24, 0.16], [0.52, -0.47, 0.14], [-0.72, -0.32, 0.12], [-0.28, 0.4, 0.1],
+            [0.07, 0.38, 0.12], [-0.24, -0.36, 0.2], [-0.7, 0.12, 0.09], [0.15, -0.71, 0.16], [0.5, -0.15, 0.1], [0.78, -0.19, 0.1],
+        ].map { (v: [Double]) -> GoboShape in .circle(v[0], v[1], v[2]) }),
+    ]
+
+    static func pattern(_ key: String) -> Pattern? { patterns.first { $0.id == key } }
+    /// Własne gobo (ścieżka grafiki) albo `nil` — wzór.
+    static func file(_ key: String) -> String? { SceneGraphics.isPath(key) ? key : nil }
+    static func isKey(_ key: String) -> Bool { pattern(key) != nil || file(key) != nil }
+
+    /// Gobo mają głowy spot / beam (jedna soczewka) — wash, PAR, lampy retro i belki LED go nie mają.
+    static func capable(_ type: String?, look: String) -> Bool { FixtureAim.kind(type) == "moving_head" && look == "lens" }
+
+    static func gobo(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> FixtureGobo? {
+        guard capable(item.params["type"]?.string, look: SceneStructures.look(entry)), let key = item.params["gobo"]?.string, isKey(key) else { return nil }
+        let angle = item.params["gobo_angle"]?.number ?? 0
+        return FixtureGobo(key: key, angle: min(180, max(-180, angle.isFinite ? angle : 0)), invert: item.params["gobo_invert"] == .flag(true))
+    }
+
+    /// Nowe gobo w parametrach (`nil` — bez gobo); obrót 0 i bez negatywu — bez zapisu.
+    static func apply(_ gobo: FixtureGobo?, to item: inout SceneItem) {
+        for key in ["gobo", "gobo_angle", "gobo_invert"] { item.params[key] = nil }
+        guard let gobo, isKey(gobo.key) else { return }
+        item.params["gobo"] = .text(gobo.key)
+        let angle = min(180, max(-180, gobo.angle.isFinite ? gobo.angle.rounded() : 0))
+        if angle != 0 { item.params["gobo_angle"] = .number(angle) }
+        if gobo.invert { item.params["gobo_invert"] = .flag(true) }
+    }
+
+    /// Układ tarczy w snopie (jak `goboFrame` w CRM): `u` — w prawo, `v` — w górę obrazu patrząc wzdłuż snopa od urządzenia,
+    /// obrócone o `angle` (dodatni — w lewo).
+    static func frame(_ w: SIMD3<Double>, angle: Double) -> (u: SIMD3<Double>, v: SIMD3<Double>) {
+        let helper = abs(w.z) < 0.99 ? SIMD3<Double>(0, 0, 1) : SIMD3<Double>(1, 0, 0)
+        let cu = SceneStructures.cross(w, helper)
+        let length = SceneStructures.dot(cu, cu).squareRoot()
+        let u = length > 0 ? cu / length : cu
+        let v = SceneStructures.cross(u, w)
+        let a = angle * .pi / 180
+        return (u * cos(a) + v * sin(a), v * cos(a) - u * sin(a))
+    }
+
+    /// Obraz tarczy w odcieniach szarości (`side` × `side`): wzór z kształtów albo własny obraz przycięty do kwadratu.
+    static func image(_ key: String, file: CGImage?) -> CGImage? {
+        let size = side
+        guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        let edge = Double(size), r = edge / 2 * disc
+        ctx.setFillColor(gray: 0, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: edge, height: edge))
+        ctx.addEllipse(in: CGRect(x: edge / 2 - r, y: edge / 2 - r, width: 2 * r, height: 2 * r))
+        ctx.clip()
+        // CGContext: y w górę — jak współrzędne tarczy.
+        func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: edge / 2 + x * r, y: edge / 2 + y * r) }
+        if let pattern = pattern(key) {
+            ctx.setFillColor(gray: 1, alpha: 1)
+            for shape in pattern.shapes {
+                switch shape {
+                case .circle(let x, let y, let radius):
+                    let c = at(x, y)
+                    ctx.fillEllipse(in: CGRect(x: c.x - radius * r, y: c.y - radius * r, width: 2 * radius * r, height: 2 * radius * r))
+                case .ring(let x, let y, let inner, let outer):
+                    let c = at(x, y)
+                    ctx.beginPath()
+                    ctx.addEllipse(in: CGRect(x: c.x - outer * r, y: c.y - outer * r, width: 2 * outer * r, height: 2 * outer * r))
+                    ctx.addEllipse(in: CGRect(x: c.x - inner * r, y: c.y - inner * r, width: 2 * inner * r, height: 2 * inner * r))
+                    ctx.fillPath(using: .evenOdd)
+                case .polygon(let points):
+                    guard let first = points.first else { continue }
+                    ctx.beginPath()
+                    ctx.move(to: at(first.x, first.y))
+                    for p in points.dropFirst() { ctx.addLine(to: at(p.x, p.y)) }
+                    ctx.closePath()
+                    ctx.fillPath()
+                }
+            }
+        } else if let file {
+            let s = min(file.width, file.height)
+            guard s > 0, let square = file.cropping(to: CGRect(x: (file.width - s) / 2, y: (file.height - s) / 2, width: s, height: s)) else { return nil }
+            ctx.interpolationQuality = .high
+            ctx.draw(square, in: CGRect(x: 0, y: 0, width: edge, height: edge))
+        } else {
+            return nil
+        }
+        return ctx.makeImage()
+    }
+
+    /// Jasność tarczy w punkcie (x, y w kole jednostkowym, y w górę): 0–1; poza tarczą 0.
+    static func sample(_ pixels: [UInt8], size: Int, x: Double, y: Double) -> Double {
+        guard x * x + y * y < 1 else { return 0 }
+        let px = min(size - 1, max(0, Int(((x + 1) / 2) * Double(size))))
+        let py = min(size - 1, max(0, Int(((1 - y) / 2) * Double(size))))
+        return Double(pixels[py * size + px]) / 255
+    }
+
+    /// Piksele obrazu tarczy (szarość, wiersz 0 — góra) i część tarczy przepuszczająca światło.
+    static func bitmap(_ image: CGImage) -> (pixels: [UInt8], open: Double)? {
+        let size = side
+        var data = [UInt8](repeating: 0, count: size * size)
+        let ok = data.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+            return true
+        }
+        guard ok else { return nil }
+        // Wiersz 0 bufora CGContext (bez odwrócenia) to góra obrazu.
+        var sum = 0.0, n = 0.0
+        let c = Double(size) / 2, r2 = pow(c * disc, 2)
+        for y in 0..<size {
+            for x in 0..<size where pow(Double(x) + 0.5 - c, 2) + pow(Double(y) + 0.5 - c, 2) <= r2 {
+                sum += Double(data[y * size + x]); n += 1
+            }
+        }
+        return (data, n > 0 ? sum / (255 * n) : 0)
+    }
 }
 
 enum SceneLights {
@@ -191,9 +369,17 @@ enum SceneLights {
             for (k, local) in beam.origins.enumerated() {
                 let origin = place(local)
                 let hit = SceneLights.length(origin, dir, ceiling: ceiling, walls: walls)
-                out.append(SceneLight(itemID: item.id, origin: origin, dir: dir, color: fixture.color, level: fixture.on ? fixture.level / 100 : 0,
-                                      beam: fixture.beam, aperture: beam.aperture, cells: k == 0 ? beam.cells.map(place) : [],
-                                      cellRadius: beam.radius, length: hit.length, end: hit.end))
+                var light = SceneLight(itemID: item.id, origin: origin, dir: dir, color: fixture.color, level: fixture.on ? fixture.level / 100 : 0,
+                                       beam: fixture.beam, aperture: beam.aperture, cells: k == 0 ? beam.cells.map(place) : [],
+                                       cellRadius: beam.radius, length: hit.length, end: hit.end)
+                // Gobo (u423): tarcza i jej układ w snopie.
+                if let gobo = SceneGobos.gobo(item, e) {
+                    let frame = SceneGobos.frame(dir, angle: gobo.angle)
+                    light.gobo = gobo
+                    light.goboU = frame.u
+                    light.goboV = frame.v
+                }
+                out.append(light)
             }
         }
         return out

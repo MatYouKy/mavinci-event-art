@@ -474,6 +474,14 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Pliki** — przy powielaniu wizualizacji wideo kopiuje się razem z grafikami; grupa w bibliotece nie zabiera wideo (jak grafik); przeliczenie w wizualizatorze nie usuwa folderu `wideo/`. Adresy wideo są ważne 12 godzin (grafik — godzinę).
 - **Jak to jest rysowane** — CRM (`sceneGl.ts`): `<video>` bez dźwięku w pętli, klatka do tekstury przy każdej nowej klatce (`requestVideoFrameCallback`, bez niego — co klatkę ekranu), widok rysowany od nowa, gdy gra wideo; jedno wideo na kilku ekranach — jeden odtwarzacz. Mac (`VisualizationCanvasView.swift`): odtwarzacz `AVQueuePlayer` z `AVPlayerLooper` jako obraz frontu (wycinek z proporcji klatki), widok rysowany na bieżąco, dopóki gra wideo; klatka — `AVAssetImageGenerator` (`VisualizationGraphics.swift`).
 
+## Gobo w głowach spot / beam (u423)
+
+- **Gdzie** — panel urządzenia → „Światło” → „Gobo” (CRM i Mac; także dla kilku zaznaczonych głów naraz). Gobo mają głowy ruchome z jedną soczewką (spot / beam, np. Light4Me Spot Focus 60); wash (wiele soczewek, np. Bee Eyes K10), PAR, lampy retro i belki LED — nie.
+- **Wybór** — „Bez gobo”, gotowe wzory (Kropki, Gwiazda, Pierścienie, Paski, Kwiat, Trójkąty, Rozbicie (liście) — wzory poglądowe, nie tarcze konkretnego urządzenia) albo „Własne…”: obraz tarczy urządzenia albo logo klienta (do 512 px, w magazynie wizualizacji jak grafiki na ekranach). Jasne miejsca obrazu przepuszczają światło, ciemne zatrzymują; „Negatyw” odwraca (logo czarne na białym tle → jasne logo). „Obrót gobo” −180…180° (dodatni — w lewo).
+- **Na widoku** (włączone „Światła”; CRM, Mac, link dla klienta) — tarcza rzutowana w stożku światła na podłogę, ściany i bryły: obraz czytelny od strony urządzenia (nie w lustrze), wypełnia kąt świecenia (brzeg tarczy = połowa kąta). Snop w dymie słabszy o część tarczy, która zatrzymuje światło. W CRM tarcze są warstwami tekstury (najwyżej 16 różnych w scenie naraz — kolejne bez gobo), na Macu plama na podłodze i ścianie liczona tak samo jak w CRM, a na bryłach tarczę rzutuje SceneKit (`SCNLight.gobo`).
+- **W scenie** — `params.gobo` (wzór albo `grafika/…png`), `gobo_angle` (bez zapisu przy 0), `gobo_invert` (tylko `true`); grupa w bibliotece bez własnego gobo (plik jednej wizualizacji), wzory zostają. Pliki wizualizatora (GLB, Capture) — bez gobo (Capture ma gobo w bibliotece urządzeń).
+- **Jak to jest liczone** — `visualizationLights.ts` („Gobo”: wzory, `goboFrame` — osie tarczy w snopie), `goboImage.ts` (obraz tarczy), `sceneGl.ts` (warstwa i osie tarczy w teksturze świateł); Mac — `SceneGobos` w `VisualizationLights.swift`, plama — `goboPool` w `VisualizationCanvasView.swift`.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

@@ -3304,3 +3304,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationModels.swift` (`SceneGraphics`: wideo, jasność, telewizory), `VisualizationGraphics.swift` (`SceneVideoFile`: klatka, skrót, wybór pliku), `VisualizationsStore.swift` (`placeVideo`, `setScreenLevel`, `copyToScreens`), `VisualizationCanvasView.swift` (odtwarzacze wideo, jasność, menu), `VisualizationEditorView.swift` (panel).
 - **Wizualizator** — `geometry.py` (`screen_gain`, jasność grafiki w mozaice), test `test_picture_screen_level`.
 - **Telefon** — bez edytora wizualizacji (jak dotąd).
+
+## Gobo w głowach spot / beam (u423)
+
+- **CRM** — `visualizationLights.ts` (wzory, `fixtureGobo`, `withFixtureGobo`, `checkFixtureGobo`, `goboFrame`, gobo w `SceneLight`), `goboImage.ts` (nowy: obraz tarczy, podglądy), `sceneGl.ts` (tarcze w teksturze, rzut na powierzchnie, snop), `VisualizationCanvas.tsx`, `VisualizationLightFields.tsx` (wybór gobo, obrót, negatyw, własne), `VisualizationEditor.tsx` (wgranie własnego gobo), `visualizationScene.ts` (sprawdzenie sceny, własne gobo w grafikach sceny).
+- **Serwer** — `lib/native/visualizations.ts` (grupa w bibliotece bez własnego gobo).
+- **Mac** — `VisualizationLights.swift` (`SceneGobos`, `FixtureGobo`), `VisualizationLightFields.swift`, `VisualizationsStore.swift` (`setFixtureGobo`, `placeGobo`), `VisualizationGraphics.swift` (`chooseGobo`), `VisualizationCanvasView.swift` (gobo reflektora, snop, plama).
+- **Telefon, wizualizator, migracja** — bez zmian.

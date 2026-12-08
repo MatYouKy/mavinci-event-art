@@ -114,6 +114,18 @@ extension VisualizationsStore {
         Task { await placeVideo(itemID, url: url) }
     }
 
+    /// „Własne…” gobo (u423): wybór obrazu (Finder) — tarcza albo logo dla zaznaczonych głów spot / beam.
+    func chooseGobo(_ ids: Set<String>) {
+        guard canEdit else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.image]
+        panel.message = "Własne gobo · obraz tarczy albo logo · jasne przepuszcza światło, ciemne zatrzymuje"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await placeGobo(ids, url: url) }
+    }
+
     /// „Wgraj grafikę na ekran…”: wybór pliku obrazu (Finder) i grafika na froncie elementu.
     func chooseGraphic(_ itemID: String) {
         guard canEdit else { return }

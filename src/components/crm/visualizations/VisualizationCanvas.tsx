@@ -630,9 +630,10 @@ export default function VisualizationCanvas({
   }, [walls, requestDraw]);
 
   useEffect(() => {
-    renderer.current?.setLights(lightsOn ? lights : null, { ambient: light.ambient, haze: light.haze });
+    // Własne gobo (u423) — obraz z magazynu wizualizacji (`graphics`: ścieżka → adres).
+    renderer.current?.setLights(lightsOn ? lights : null, { ambient: light.ambient, haze: light.haze }, (path) => graphics[path] ?? null);
     requestDraw();
-  }, [lights, lightsOn, light.ambient, light.haze, requestDraw]);
+  }, [lights, lightsOn, light.ambient, light.haze, requestDraw, graphics]);
 
   // Widok „Gość”: chód klawiszami (W/S, strzałki ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót), klatka po klatce.
   const walkTick = useCallback((now: number) => {

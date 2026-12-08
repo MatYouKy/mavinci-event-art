@@ -8,8 +8,11 @@
  * Te same reguły: Mac `Visualizations/VisualizationLights.swift`.
  */
 
-import { AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureSpec, type FixtureAim } from './visualizationStructures';
+import { AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureSpec, type FixtureAim, type FixtureLook } from './visualizationStructures';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from './visualizationScene';
+
+/** Grafika w magazynie wizualizacji (jak `GRAPHIC_PATH` w `visualizationScene.ts` — tu bez importu, by nie zapętlić modułów). */
+const GRAPHIC_FILE = /^grafika\/[0-9a-f]{16}\.png$/;
 
 /** Karta urządzenia potrzebna do światła: nazwa (wygląd głowicy), komórki i kąt z karty (u414). */
 type LightEntry = Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> & Partial<Pick<SceneCatalogEntry, 'light'>>;
@@ -163,6 +166,119 @@ export function checkSceneLighting(raw: unknown): { lighting: SceneLighting | nu
 
 export const sceneLighting = (lighting: SceneLighting | null | undefined): SceneLighting => ({ ...LIGHTING_DEFAULT, ...(lighting ?? {}) });
 
+// MARK: Gobo (u423)
+
+/**
+ * Kształt na tarczy gobo w kole jednostkowym (x w prawo, y w górę, promień 1 — brzeg snopa): koło `c` [x, y, r], pierścień `r`
+ * [x, y, r wewn., r zewn.], wielokąt `p` [[x, y]…]. Kształty przepuszczają światło, reszta tarczy je zatrzymuje. Te same liczby
+ * na Macu (`SceneGobos` w `VisualizationLights.swift`) — ten sam wzór na każdej platformie.
+ */
+export type GoboShape = { c: [number, number, number] } | { r: [number, number, number, number] } | { p: [number, number][] };
+
+const star = (points: number, outer: number, inner: number, turn = 90): [number, number][] =>
+  Array.from({ length: points * 2 }, (_, k) => {
+    const a = ((turn + (k * 180) / points) * Math.PI) / 180;
+    const r = k % 2 === 0 ? outer : inner;
+    return [Math.round(Math.cos(a) * r * 1000) / 1000, Math.round(Math.sin(a) * r * 1000) / 1000];
+  });
+const polar = (degrees: number, r: number): [number, number] =>
+  [Math.round(Math.cos((degrees * Math.PI) / 180) * r * 1000) / 1000, Math.round(Math.sin((degrees * Math.PI) / 180) * r * 1000) / 1000];
+const around = (n: number, radius: number, size: number, turn = 90): GoboShape[] =>
+  Array.from({ length: n }, (_, k) => {
+    const a = ((turn + (k * 360) / n) * Math.PI) / 180;
+    return { c: [Math.round(Math.cos(a) * radius * 1000) / 1000, Math.round(Math.sin(a) * radius * 1000) / 1000, size] };
+  });
+
+/**
+ * Gotowe wzory gobo (poglądowe — nie tarcze konkretnego urządzenia): do pokazania efektu; tarczę urządzenia albo logo klienta
+ * wgrywa się jako własne gobo (obraz).
+ */
+export const GOBO_PATTERNS: { id: string; label: string; shapes: GoboShape[] }[] = [
+  { id: 'kropki', label: 'Kropki', shapes: [{ c: [0, 0, 0.17] }, ...around(6, 0.55, 0.17)] },
+  { id: 'gwiazda', label: 'Gwiazda', shapes: [{ p: star(5, 0.92, 0.38) }] },
+  { id: 'pierscienie', label: 'Pierścienie', shapes: [{ c: [0, 0, 0.14] }, { r: [0, 0, 0.32, 0.48] }, { r: [0, 0, 0.66, 0.84] }] },
+  { id: 'paski', label: 'Paski', shapes: [-0.72, -0.36, 0, 0.36, 0.72].map((x) => ({ p: [[x - 0.09, -1], [x + 0.09, -1], [x + 0.09, 1], [x - 0.09, 1]] as [number, number][] })) },
+  { id: 'kwiat', label: 'Kwiat', shapes: [{ c: [0, 0, 0.2] }, ...around(8, 0.6, 0.24)] },
+  { id: 'trojkaty', label: 'Trójkąty', shapes: [90, 210, 330].map((t) => ({ p: [polar(t, 0.88), polar(t + 60, 0.3), polar(t - 60, 0.3)] })) },
+  {
+    id: 'lisc', label: 'Rozbicie (liście)',
+    shapes: [
+      [0.38, 0.53, 0.11], [-0.5, -0.11, 0.08], [-0.16, -0.01, 0.08], [0.22, 0.1, 0.13], [0.13, -0.25, 0.13], [-0.56, -0.57, 0.1],
+      [-0.61, 0.46, 0.15], [-0.18, 0.73, 0.16], [0.59, 0.24, 0.16], [0.52, -0.47, 0.14], [-0.72, -0.32, 0.12], [-0.28, 0.4, 0.1],
+      [0.07, 0.38, 0.12], [-0.24, -0.36, 0.2], [-0.7, 0.12, 0.09], [0.15, -0.71, 0.16], [0.5, -0.15, 0.1], [0.78, -0.19, 0.1],
+    ].map(([x, y, r]) => ({ c: [x, y, r] as [number, number, number] })),
+  },
+];
+const GOBO_IDS = new Set(GOBO_PATTERNS.map((g) => g.id));
+
+/** Najdłuższy bok własnego gobo po przygotowaniu [px] (tarcza w widoku ma 256 px). */
+export const GOBO_MAX_PX = 512;
+
+/** Gobo urządzenia: wzór (`id` z `GOBO_PATTERNS`) albo własny obraz (`grafika/…png`), obrót [°] i negatyw (obraz odwrócony). */
+export interface FixtureGobo { key: string; angle: number; invert: boolean }
+
+/** Gobo mają głowy spot / beam (jedna soczewka) — wash (wiele soczewek), PAR, lampy retro i belki LED go nie mają. */
+export const goboCapable = (type: unknown, look: FixtureLook) => fixtureKind(type) === 'moving_head' && look === 'lens';
+
+export const isGoboKey = (value: unknown): value is string => typeof value === 'string' && (GOBO_IDS.has(value) || GRAPHIC_FILE.test(value));
+export const goboPattern = (key: string) => GOBO_PATTERNS.find((g) => g.id === key) ?? null;
+/** Własne gobo (obraz w magazynie wizualizacji) — ścieżka; wzór — `null`. */
+export const goboFile = (key: string) => (GRAPHIC_FILE.test(key) ? key : null);
+
+export function fixtureGobo(item: Pick<SceneItem, 'params'>, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null): FixtureGobo | null {
+  const p = item.params;
+  if (!goboCapable(p.type, fixtureLook(entry)) || !isGoboKey(p.gobo)) return null;
+  const angle = finite(p.gobo_angle);
+  return { key: p.gobo, angle: angle === null ? 0 : Math.min(180, Math.max(-180, angle)), invert: p.gobo_invert === true };
+}
+
+/** Parametry z nowym gobo (`null` — bez gobo); obrót 0 i bez negatywu — bez zapisu. */
+export function withFixtureGobo(params: Record<string, SceneParamValue>, gobo: FixtureGobo | null): Record<string, SceneParamValue> {
+  const out = { ...params };
+  for (const key of ['gobo', 'gobo_angle', 'gobo_invert']) delete out[key];
+  if (!gobo || !isGoboKey(gobo.key)) return out;
+  out.gobo = gobo.key;
+  const angle = Math.round(Math.min(180, Math.max(-180, Number.isFinite(gobo.angle) ? gobo.angle : 0)));
+  if (angle !== 0) out.gobo_angle = angle;
+  if (gobo.invert) out.gobo_invert = true;
+  return out;
+}
+
+/** Sprawdzenie gobo przy zapisie sceny: parametry do zapisania albo błąd. */
+export function checkFixtureGobo(source: Record<string, unknown>): { params: Record<string, SceneParamValue>; error: string | null } {
+  const params: Record<string, SceneParamValue> = {};
+  if (source.gobo === undefined || source.gobo === null || source.gobo === '') return { params, error: null };
+  if (!isGoboKey(source.gobo)) return { params, error: 'nieznane gobo.' };
+  params.gobo = source.gobo;
+  if (source.gobo_angle !== undefined && source.gobo_angle !== null && source.gobo_angle !== '') {
+    const n = Number(source.gobo_angle);
+    if (!Number.isFinite(n) || n < -180 || n > 180) return { params, error: 'obrót gobo od -180 do 180°.' };
+    if (Math.round(n) !== 0) params.gobo_angle = Math.round(n);
+  }
+  if (source.gobo_invert === true) params.gobo_invert = true;
+  return { params, error: null };
+}
+
+/**
+ * Układ tarczy gobo w snopie (układ rzutu): `u` — w prawo, `v` — w górę obrazu patrząc wzdłuż snopa od urządzenia (obraz czytelny
+ * na ścianie i podłodze od strony urządzenia, nie w lustrze), obrócone o `angle` (dodatni — w lewo). Te same wzory na Macu.
+ */
+export function goboFrame(dir: V3, angle: number): { u: V3; v: V3 } {
+  const w = dir;
+  const helper: V3 = Math.abs(w[2]) < 0.99 ? [0, 0, 1] : [1, 0, 0];
+  const cu: V3 = [w[1] * helper[2] - w[2] * helper[1], w[2] * helper[0] - w[0] * helper[2], w[0] * helper[1] - w[1] * helper[0]];
+  const lu = Math.hypot(cu[0], cu[1], cu[2]) || 1;
+  const u: V3 = [cu[0] / lu, cu[1] / lu, cu[2] / lu];
+  const v: V3 = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+  const a = (angle * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return {
+    u: [u[0] * c + v[0] * s, u[1] * c + v[1] * s, u[2] * c + v[2] * s],
+    v: [v[0] * c - u[0] * s, v[1] * c - u[1] * s, v[2] * c - u[2] * s],
+  };
+}
+
 /** Światło urządzenia w sali (układ rzutu: metry, z w górę). */
 export interface SceneLight {
   itemId: string;
@@ -181,6 +297,8 @@ export interface SceneLight {
   cellRadius: number;
   /** Długość snopa: do podłogi, sufitu albo ściany, najwyżej `BEAM_REACH_M`. */
   length: number;
+  /** Gobo (u423) i układ tarczy w snopie (`goboFrame`); `null` — bez gobo. */
+  gobo: (FixtureGobo & { u: V3; v: V3 }) | null;
 }
 
 /** Snop najdalej na tyle metrów (duże sale, światło w otwartą przestrzeń). */
@@ -229,13 +347,15 @@ export function sceneLights(
     const place = (p: V3): V3 => [item.x + p[0] * c - p[1] * s, item.y + p[0] * s + p[1] * c, item.z + p[2]];
     const turn = (v: V3): V3 => [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
     const dir = turn(beam.dir);
+    const gobo = fixtureGobo(item, entry);
+    const frame = gobo ? goboFrame(dir, gobo.angle) : null;
     // Belka LED (u414) świeci z kilku odcinków wzdłuż belki — poświaty sekcji przy pierwszym.
     beam.origins.forEach((local, k) => {
       const origin = place(local);
       out.push({
         itemId: item.id, origin, dir, color: light.color, level: light.on ? light.level / 100 : 0, beam: light.beam,
         aperture: beam.aperture, cells: k === 0 ? beam.cells.map(place) : [], cellRadius: beam.radius,
-        length: beamLength(origin, dir, ceiling, walls),
+        length: beamLength(origin, dir, ceiling, walls), gobo: gobo && frame ? { ...gobo, ...frame } : null,
       });
     });
   }

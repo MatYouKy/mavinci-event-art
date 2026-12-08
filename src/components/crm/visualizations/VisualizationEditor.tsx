@@ -61,7 +61,7 @@ import MeyerArrayView, { type MeyerArrayFrame, type MeyerArrayRow } from './Meye
 import { FloorSurfaceEditor } from './FloorSurface';
 import { DmxCard, FixtureDmxFields } from './VisualizationDmx';
 import FixtureLightFields from './VisualizationLightFields';
-import { checkSceneLighting, sceneLighting, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
+import { GOBO_MAX_PX, checkSceneLighting, sceneLighting, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 import { dmxRows, freePatch, type DmxRow } from '@/lib/CRM/visualizations/visualizationDmx';
 import { GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, gravityPole } from '@/lib/CRM/visualizations/visualizationStructures';
 import type { DecorData } from './DecorLibrary';
@@ -524,6 +524,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const changeLighting = (next: SceneLighting) => changeSettings({ lighting: checkSceneLighting(next).lighting });
   const lightFields = (fixtures: SceneItem[]) => (fixtures.length ? (
     <FixtureLightFields fixtures={fixtures} entryOf={catalogEntry} canEdit={canEdit} onChange={changeLights}
+      gobo={{ url: (path) => graphicUrls[path] ?? null, upload: uploadGobo }}
       lightsOn={sceneLighting(settings.lighting).on}
       onLightsOn={canEdit ? () => changeLighting({ ...sceneLighting(settings.lighting), on: true }) : null} />
   ) : null);
@@ -615,6 +616,21 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       return { ...item, params };
     }));
     showSnackbar(`${video ? 'Wideo' : 'Grafika'} z „${source.name}” na ${targets.size} ${targets.size === 1 ? 'ekranie' : 'ekranach'} — zapisz wizualizację.`, 'success');
+  };
+  /** Własne gobo (u423): obraz do magazynu wizualizacji (do 512 px) — ścieżka do `params.gobo`. */
+  const uploadGobo = async (file: File): Promise<string | null> => {
+    showLoader('Wgrywam gobo', 'Proszę chwilę poczekać...');
+    try {
+      const result = await uploadVisualizationGraphic(id, file, GOBO_MAX_PX);
+      if (result.url) setGraphicUrls((current) => ({ ...current, [result.path]: result.url! }));
+      showSnackbar('Gobo gotowe — włącz światła, by je zobaczyć, i zapisz wizualizację.', 'success');
+      return result.path;
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się wgrać gobo.'), 'error');
+      return null;
+    } finally {
+      hideLoader();
+    }
   };
   /** Próbka podłogi ze zdjęcia (u407) do magazynu wizualizacji — ścieżka do `floor.image` / `params.floor_image`. */
   const uploadFloorSample = async (blob: Blob): Promise<string | null> => {

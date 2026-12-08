@@ -1063,6 +1063,44 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         drag(next, finished: finished)
     }
 
+    /// Gobo urządzeń (u423): zmiana na żywo (suwak obrotu) albo z krokiem cofania; tylko głowy spot / beam.
+    func setFixtureGobo(_ ids: Set<String>, finished: Bool, _ change: (inout FixtureGobo?) -> Void) {
+        guard canEdit else { return }
+        var next = items
+        for index in next.indices where ids.contains(next[index].id) && next[index].kind == .fixture {
+            let entry = next[index].equipmentId.flatMap { catalog[$0]?.catalog }
+            guard SceneGobos.capable(next[index].params["type"]?.string, look: SceneStructures.look(entry)) else { continue }
+            var gobo = SceneGobos.gobo(next[index], entry)
+            change(&gobo)
+            SceneGobos.apply(gobo, to: &next[index])
+        }
+        drag(next, finished: finished)
+    }
+
+    /// Własne gobo (u423): obraz z dysku (do 512 px) do magazynu wizualizacji i gobo zaznaczonych głów.
+    func placeGobo(_ ids: Set<String>, url: URL) async {
+        guard canEdit, let workspace, let id = openedID else { return }
+        do {
+            let reply = try await workspace.withPending("Wgrywanie gobo…") { () async throws -> (path: String, png: Data, link: String?) in
+                guard let png = await Task.detached(priority: .userInitiated, operation: { SceneGraphicFile.preparedPNG(url, maxPixels: SceneGobos.maxPixels) }).value else {
+                    throw NativeFailure(status: 415, message: "„\(url.lastPathComponent)” nie jest obrazem.", fieldErrors: [:])
+                }
+                let reply = try await self.postGraphic(id, png: png)
+                guard let path = reply["path"]?.text.nonEmpty else { throw AppError.invalidResponse }
+                return (path, png, reply["url"]?.text.nonEmpty)
+            }
+            guard openedID == id else { return }
+            if let image = SceneGraphicFile.image(reply.png) { graphicImages[reply.path] = image }
+            if let address = reply.link, let link = URL(string: address) { graphicURLs[reply.path] = link }
+            setFixtureGobo(ids, finished: true) { current in
+                current = FixtureGobo(key: reply.path, angle: current?.angle ?? 0, invert: current?.invert ?? false)
+            }
+            workspace.succeed("Gobo gotowe — włącz światła, by je zobaczyć, i zapisz wizualizację")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się wgrać gobo.")
+        }
+    }
+
     /// Koniec zmiany światła na żywo (puszczony suwak, wybrany kolor) — jeden krok cofania; bez zmiany na żywo — nic.
     func finishFixtureLight() {
         guard canEdit, dragBase != nil else { return }

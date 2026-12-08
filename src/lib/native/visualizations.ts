@@ -1347,10 +1347,17 @@ export async function saveVisualizationBlock(ctx: NativeContext, body: Row) {
   const items = check.scene!.items.map((item) => {
     const photo = item.params.floor_image !== undefined;
     const patched = itemDmx(item) !== null;
-    if (item.params.image === undefined && item.params.video === undefined && !photo && !patched) return item;
+    // Własne gobo (u423) — obraz w magazynie tej wizualizacji; wzór gobo zostaje.
+    const ownGobo = typeof item.params.gobo === 'string' && item.params.gobo.startsWith('grafika/');
+    if (item.params.image === undefined && item.params.video === undefined && !photo && !patched && !ownGobo) return item;
     let params = { ...item.params };
     delete params.image;
     delete params.video;
+    if (ownGobo) {
+      delete params.gobo;
+      delete params.gobo_angle;
+      delete params.gobo_invert;
+    }
     if (photo) params = withItemFloor(params, null);
     if (patched) params = withItemDmx(params, null);
     return { ...item, params };

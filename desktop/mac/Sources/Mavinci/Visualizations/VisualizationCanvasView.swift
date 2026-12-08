@@ -431,6 +431,8 @@ final class VisualizationSCNView: SCNView {
         let lighting: SceneLighting
         let ceiling: Double
         let walls: [Double]
+        /// Własne gobo (u423): czy obrazy tarcz są już wczytane.
+        let gobosReady: [Bool]
     }
 
     private struct OverlayKey: Equatable {
@@ -1427,7 +1429,8 @@ final class VisualizationSCNView: SCNView {
         let fixtures = store.items.filter { $0.kind == .fixture }
         let key = LightsKey(fixtures: on ? fixtures : [], sizes: on ? fixtures.map { entry($0)?.size } : [],
                             looks: on ? fixtures.map { SceneStructures.look(entry($0)) } : [], lighting: on ? lighting : .standard,
-                            ceiling: ceiling, walls: on ? venueWalls : [])
+                            ceiling: ceiling, walls: on ? venueWalls : [],
+                            gobosReady: on ? fixtures.map { f in f.params["gobo"]?.string.flatMap(SceneGobos.file).map { store.graphicImages[$0] != nil } ?? true } : [])
         for node in wallsRoot.childNodes {
             if node.name == Self.litWalls { node.isHidden = !on } else if node.name == Self.plainWalls { node.isHidden = on }
         }
@@ -1449,12 +1452,14 @@ final class VisualizationSCNView: SCNView {
         for light in lights where light.level > 0 {
             let color = (NSColor(hex: light.color) ?? .white).usingColorSpace(.sRGB) ?? .white
             let rgb = SIMD3<Double>(Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
+            // Gobo (u423): tarcza (obraz i piksele) — wzór od razu, własne po wczytaniu obrazu (do tego czasu bez gobo).
+            let gobo = light.gobo.flatMap { goboTarget($0) }
             if spots < Self.maxSpots {
                 spots += 1
-                lightsRoot.addChildNode(spotNode(light, color: color))
+                lightsRoot.addChildNode(spotNode(light, color: color, gobo: gobo))
             }
-            if haze > 0, let beam = beamNode(light, rgb: rgb, haze: haze) { lightsRoot.addChildNode(beam) }
-            if let pool = poolNode(light, rgb: rgb) { lightsRoot.addChildNode(pool) }
+            if haze > 0, let beam = beamNode(light, rgb: rgb, haze: haze * (gobo?.transmit ?? 1)) { lightsRoot.addChildNode(beam) }
+            if let pool = poolNode(light, rgb: rgb, gobo: gobo) { lightsRoot.addChildNode(pool) }
             for cell in light.cells { lightsRoot.addChildNode(haloNode(cell, light: light, rgb: rgb)) }
         }
     }
@@ -1463,8 +1468,51 @@ final class VisualizationSCNView: SCNView {
 
     private static func vec(_ p: SIMD3<Double>) -> SCNVector3 { scn(p.x, p.y, p.z) }
 
-    /// Reflektor urządzenia: oświetla tylko bryły elementów (sceny, stoły, dekoracje); stożek z miękką krawędzią.
-    private func spotNode(_ light: SceneLight, color: NSColor) -> SCNNode {
+    /// Tarcza gobo do rysowania: obraz (negatyw — odwrócony), piksele (wiersz 0 — góra), część przepuszczająca światło.
+    private struct GoboTarget {
+        let image: CGImage
+        let pixels: [UInt8]
+        let invert: Bool
+        let transmit: Double
+    }
+    /// Tarcze gobo według klucza i negatywu (obraz, piksele, część przepuszczająca światło).
+    private var goboCache: [String: GoboTarget] = [:]
+
+    private func goboTarget(_ gobo: FixtureGobo) -> GoboTarget? {
+        let cacheKey = "\(gobo.key)|\(gobo.invert)"
+        if let cached = goboCache[cacheKey] { return cached }
+        let file = SceneGobos.file(gobo.key).flatMap { store.graphicImages[$0] }
+        if SceneGobos.file(gobo.key) != nil && file == nil { return nil }
+        guard let base = SceneGobos.image(gobo.key, file: file), var bitmap = SceneGobos.bitmap(base) else { return nil }
+        var image = base
+        if gobo.invert {
+            // Negatyw: w kole tarczy jasność odwrócona, poza kołem dalej czarno.
+            let n = SceneGobos.side
+            let c = Double(n) / 2, r2 = pow(c * 0.98, 2)
+            for y in 0..<n {
+                for x in 0..<n {
+                    let inside = pow(Double(x) + 0.5 - c, 2) + pow(Double(y) + 0.5 - c, 2) <= r2
+                    bitmap.pixels[y * n + x] = inside ? 255 - bitmap.pixels[y * n + x] : 0
+                }
+            }
+            bitmap.open = 1 - bitmap.open
+            let data = Data(bitmap.pixels)
+            if let provider = CGDataProvider(data: data as CFData),
+               let made = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider, decode: nil,
+                                  shouldInterpolate: true, intent: .defaultIntent) {
+                image = made
+            }
+        }
+        let target = GoboTarget(image: image, pixels: bitmap.pixels, invert: gobo.invert, transmit: bitmap.open)
+        if goboCache.count > 32 { goboCache.removeAll() }
+        goboCache[cacheKey] = target
+        return target
+    }
+
+    /// Reflektor urządzenia: oświetla tylko bryły elementów (sceny, stoły, dekoracje); stożek z miękką krawędzią; z gobo (u423) —
+    /// tarcza rzutowana przez SceneKit na bryły.
+    private func spotNode(_ light: SceneLight, color: NSColor, gobo: GoboTarget?) -> SCNNode {
         let spot = SCNLight()
         spot.type = .spot
         spot.color = color
@@ -1476,6 +1524,7 @@ final class VisualizationSCNView: SCNView {
         spot.attenuationFalloffExponent = 2
         spot.castsShadow = false
         spot.categoryBitMask = Self.itemMask
+        if let gobo { spot.gobo?.contents = gobo.image }
         let node = SCNNode()
         node.light = spot
         node.position = Self.vec(light.origin)
@@ -1545,7 +1594,7 @@ final class VisualizationSCNView: SCNView {
 
     /// Plama światła na podłodze albo ścianie, gdzie kończy się snop: elipsa przecięcia stożka z płaszczyzną (krawędzie stożka
     /// w płaszczyźnie osi i normalnej), miękki brzeg; jasność jak w CRM — z kątem i odległością (barwa × natężenie).
-    private func poolNode(_ light: SceneLight, rgb: SIMD3<Double>) -> SCNNode? {
+    private func poolNode(_ light: SceneLight, rgb: SIMD3<Double>, gobo: GoboTarget?) -> SCNNode? {
         let normal: SIMD3<Double>
         let albedo: Double
         switch light.end {
@@ -1583,12 +1632,15 @@ final class VisualizationSCNView: SCNView {
         guard a > 0.01, b > 0.01 else { return nil }
         let power = light.level * 0.35 / max(1 - cos(half), 0.004) / (light.length * light.length + 0.25) * cosIn * albedo
         let c = rgb * min(1.2, power)
-        let plane = SCNPlane(width: CGFloat(2 * a), height: CGFloat(2 * b))
-        plane.materials = [Self.glowMaterial(Self.poolImage, multiply: NSColor(srgbRed: CGFloat(min(1, c.x)), green: CGFloat(min(1, c.y)),
-                                                                                 blue: CGFloat(min(1, c.z)), alpha: 1))]
-        let node = SCNNode(geometry: plane)
         // Płaszczyzna: X — oś długa plamy, Y — w poprzek, Z — normalna (do wnętrza); 6 mm nad powierzchnią.
         let x = major, z = normal, y = SceneStructures.cross(z, x)
+        let plane = SCNPlane(width: CGFloat(2 * a), height: CGFloat(2 * b))
+        // Gobo (u423): plama z tarczą rzutowaną dokładnie jak w CRM (punkt plamy → tarcza: q·u / (q·w · tg), q·v / …), miękki brzeg
+        // stożka jak na powierzchniach w CRM.
+        let image: CGImage? = gobo.flatMap { goboPool(light, gobo: $0, center: center, x: x * a, y: y * b) } ?? Self.poolImage
+        plane.materials = [Self.glowMaterial(image, multiply: NSColor(srgbRed: CGFloat(min(1, c.x)), green: CGFloat(min(1, c.y)),
+                                                                        blue: CGFloat(min(1, c.z)), alpha: 1))]
+        let node = SCNNode(geometry: plane)
         let p = center + normal * 0.006
         let sx = Self.vec(x), sy = Self.vec(y), sz = Self.vec(z), sp = Self.vec(p)
         node.transform = SCNMatrix4(m11: sx.x, m12: sx.y, m13: sx.z, m14: 0, m21: sy.x, m22: sy.y, m23: sy.z, m24: 0,
@@ -1596,6 +1648,36 @@ final class VisualizationSCNView: SCNView {
         node.categoryBitMask = Self.lightsMask
         node.renderingOrder = Self.floorOrder + 50
         return node
+    }
+
+    /// Obraz plamy z gobo (128 × 128, wiersz 0 — góra płaszczyzny, +Y): `x`, `y` — półosie płaszczyzny w układzie rzutu.
+    private func goboPool(_ light: SceneLight, gobo: GoboTarget, center: SIMD3<Double>, x: SIMD3<Double>, y: SIMD3<Double>) -> CGImage? {
+        let n = 128
+        let half = min(1.45, light.beam / 2 * .pi / 180)
+        let tanHalf = tan(half)
+        let outer = cos(min(1.5, half * 1.15)), inner = cos(half * 0.55)
+        var pixels = [UInt8](repeating: 0, count: n * n * 4)
+        for j in 0..<n {
+            for i in 0..<n {
+                let px = (Double(i) + 0.5) / Double(n) * 2 - 1, py = 1 - (Double(j) + 0.5) / Double(n) * 2
+                let q = center + x * px + y * py - light.origin
+                let t = SceneStructures.dot(q, light.dir)
+                let length = SceneStructures.dot(q, q).squareRoot()
+                guard t > 1e-4, length > 1e-4 else { continue }
+                let cosA = t / length
+                let edge = min(1, max(0, (cosA - outer) / max(1e-6, inner - outer)))
+                let soft = edge * edge * (3 - 2 * edge)
+                let gx = SceneStructures.dot(q, light.goboU) / (t * tanHalf), gy = SceneStructures.dot(q, light.goboV) / (t * tanHalf)
+                let v = UInt8(max(0, min(1, soft * SceneGobos.sample(gobo.pixels, size: SceneGobos.side, x: gx, y: gy))) * 255)
+                let k = (j * n + i) * 4
+                pixels[k] = v; pixels[k + 1] = v; pixels[k + 2] = v; pixels[k + 3] = v
+            }
+        }
+        let space = CGColorSpaceCreateDeviceRGB()
+        return pixels.withUnsafeMutableBytes { raw -> CGImage? in
+            CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: space,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
     }
 
     /// Poświata soczewki: kwadrat zwrócony do kamery, jasny środek i miękki brzeg w barwie światła.
