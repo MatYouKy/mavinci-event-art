@@ -3476,3 +3476,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneStructures.DJBooth`, `djBoothLook`, `djBoothPlexi`, `djBooth(w:d:h:)` (`VisualizationStructures.swift`), `parts(…, opacity:)` i `dj_booth` w `VisualizationModels.swift`.
 - cad-service: `DJ_BOOTH`, `dj_booth_look`, `dj_booth_parts`, `dj_booth_mesh`, kolor `#rrggbbaa` w `_rgba` (`structures.py`), `dj_booth` w `geometry.py`, test `test_dj_booth_one_leg`, README. Siatki TS↔Python zgodne (5,7e-8 m — float32).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u451 — predykcja ciśnienia (wizualizator)
+
+- CRM: `SPL_MAP`, `SPL_LEGEND`, `splPrediction`, `splColor`, `splPixels` (`visualizationLayout.ts`), `SceneHeat` / `setHeat` i półprzezroczysta płaszczyzna w przebiegu przezroczystym (`sceneGl.ts`), warstwa „Predykcja” z legendą (`VisualizationCanvas.tsx`; pamiętana jak inne warstwy, niedostępna w podglądzie dla klienta).
+- Mac: `SceneLayout.Spl`, `SplMap`, `splPrediction`, `splColor`, `splPixels` (`VisualizationLayout.swift`), `showSpl`, przycisk „Predykcja”, legenda i `splNode` (SCNPlane z obrazem; `VisualizationCanvasView.swift`).
+- cad-service: bez zmian (predykcja tylko w edytorze).
+- iPhone: brak edytora wizualizacji — bez zmian.

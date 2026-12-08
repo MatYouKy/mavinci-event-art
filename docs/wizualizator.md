@@ -626,6 +626,12 @@ Karta *Stanowisko na jednej Nodze* (marka CUSTOM, model ONE-LEG — rozpoznawane
 
 Wymiary blatu bierze z karty: szerokość × głębokość, wysokość — do wierzchu blatu. Grubość blatu (11 cm), kolumna (24,5% szerokości blatu × 60% tego w głąb), podstawa (60% szerokości × 80% głębokości blatu) i podstawka XP2 (przód 10 cm, tył 19 cm nad blatem) — z proporcji na zdjęciach karty. Żeby stanowisko pojawiło się w palecie, karta potrzebuje wymiarów i wpisu „Wizualizacja” rodzaju *Stanowisko DJ*. To samo w CRM, na Macu i w eksporcie CAD (`structures.DJ_BOOTH`).
 
+### Predykcja ciśnienia (u451)
+
+Warstwa **Predykcja** (obok „Pokrycie”, CRM i Mac) rysuje na wysokości uszu siedzących (1,2 m) półprzezroczystą mapę barw jak w MAPP 3D: czerwień — najgłośniej, dalej pomarańcz, żółć, zieleń, błękit, granat (co 3 dB, do −24 dB; ciszej — bez barwy). Legenda pod przyciskami. Gdy w scenie są powierzchnie predykcji, mapa jest tylko na nich (na stojących liczona na 1,7 m); bez nich — na całej sali.
+
+To szacunek, nie MAPP: każda skrzynia głośnika (bez subwooferów — kąty pokrycia z kart dotyczą głośników szerokopasmowych) gra tak samo głośno, poziom spada z odległością (−6 dB na podwojenie, od 1 m) i z kątem od osi (−6 dB na krawędzi kąta pokrycia z karty, osobno w poziomie i w pionie, najwyżej −40 dB); kąt nieznany — bez tłumienia w tej płaszczyźnie. Skrzynia systemu liniowego bez kąta pionowego na karcie dostaje rozwarcie do sąsiadów w gronie (najmniej 4°). Skrzynie sumowane energetycznie, bez odbić, pochłaniania i interferencji. 0 dB to poziom, od którego głośniej jest w 5% miejsc mapy (tuż przy głośniku poziom rośnie bez końca). Do strojenia systemu nadal MAPP 3D.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

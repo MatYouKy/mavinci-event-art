@@ -5,13 +5,14 @@
  *   na siebie, za mało miejsca do sceny, słupa, ściany;
  * - linia głośników: przyciąganie frontu głośnika do linii;
  * - pokrycie głośnika: oś każdej skrzyni i krawędzie pokrycia z karty producenta do wysokości uszu widowni
- *   (1,2 m, na powierzchni stojącej 1,7 m — jak powierzchnie predykcji MAPP 3D).
+ *   (1,2 m, na powierzchni stojącej 1,7 m — jak powierzchnie predykcji MAPP 3D);
+ * - od u451 szacunkowa predykcja ciśnienia na wysokości uszu (mapa barw jak w MAPP, ale z kątów pokrycia i odległości).
  * Układ rzutu jak w `visualizationScene.ts` (metry, Z w górę, kierunek 0° = +X, przeciwnie do wskazówek zegara).
  */
 
 import {
-  AUDIENCE_EAR_M, CHAIR_ZONE_M, PASSAGE_KINDS, audienceKind, itemPassage, normalizeDegrees, sceneItemShape, seatingChairs,
-  type SceneAxis, type SceneCatalogEntry, type SceneItem, type SceneKind, type VisualizationScene,
+  AUDIENCE_EAR_M, CHAIR_ZONE_M, PASSAGE_KINDS, audienceKind, itemPassage, normalizeDegrees, sceneItemShape, seatingChairs, speakerFamily,
+  speakerIsSub, type SceneAxis, type SceneCatalogEntry, type SceneItem, type SceneKind, type VisualizationScene,
 } from './visualizationScene';
 import { sceneItemSolids } from './visualizationSolids';
 
@@ -396,3 +397,157 @@ export function speakerCoverage(item: SceneItem, entry: SceneCatalogEntry | null
   }
   return { rays, footprint, distances };
 }
+
+// MARK: Predykcja ciśnienia (u451)
+
+/**
+ * Mapa predykcji: zakres barw od najgłośniejszego miejsca [dB] (niżej — bez barwy) i krycie warstwy w widoku. Barwy jak w MAPP 3D:
+ * czerwień (najgłośniej) → pomarańcz → żółć → zieleń → błękit → granat.
+ */
+export const SPL_MAP = { floor: -24, opacity: 0.6, cells: 160, minStep: 0.2, maxStep: 1, nearM: 1, maxCut: -40, top: 0.95 } as const;
+const SPL_STOPS: [number, [number, number, number]][] = [
+  [0, [224, 49, 49]], [-3, [247, 103, 7]], [-6, [252, 196, 25]], [-9, [148, 216, 45]], [-12, [64, 192, 87]],
+  [-15, [32, 201, 151]], [-18, [34, 184, 207]], [-21, [51, 154, 240]], [-24, [54, 79, 199]],
+];
+
+export interface SplMap {
+  /** Punkty siatki: x0 + i · step, y0 + j · step (i < cols, j < rows). */
+  x0: number; y0: number; step: number; cols: number; rows: number;
+  /**
+   * Poziom [dB] względem poziomu, od którego głośniej jest w 5% punktów (`SPL_MAP.top` — tuż przy głośnikach poziom rośnie bez
+   * końca, więc odniesieniem nie jest najgłośniejszy punkt), wiersz po wierszu (j · cols + i); NaN — poza powierzchnią predykcji.
+   */
+  values: Float32Array;
+  /** Skrzynie liczone w predykcji. */
+  sources: number;
+}
+
+interface SplSource { front: Point3; f: Point3; l: Point3; u: Point3; h: number | null; v: number | null }
+
+/**
+ * Skrzynie do predykcji: głośniki bez subwooferów (pokrycie z kart dotyczy głośników szerokopasmowych); każda skrzynia ze swoim
+ * frontem i kierunkiem (pochylenie w gronie). Kąt pionowy skrzyni systemu liniowego bez kąta z karty — rozwarcie do sąsiadów
+ * w gronie (najmniej 4°; w gronie pionowe pokrycie daje układ skrzyń, nie jedna skrzynia).
+ */
+function splSources(items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null): SplSource[] {
+  const out: SplSource[] = [];
+  for (const item of items) {
+    if (item.kind !== 'speaker') continue;
+    const entry = entryOf(item);
+    if (speakerIsSub(entry)) continue;
+    const cabinets = sceneItemSolids(item, entry).filter((s) => s.shape === 'box' && !s.detail);
+    const h = entry?.coverage?.h ?? null;
+    const v = entry?.coverage?.v ?? null;
+    const line = !v && cabinets.length > 1 && entry !== null && speakerFamily(entry) === 'line';
+    cabinets.forEach((s, k) => {
+      const yaw = rad(s.yaw);
+      const pitch = rad(s.pitch);
+      const f: Point3 = [Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), -Math.sin(pitch)];
+      const l: Point3 = [-Math.sin(yaw), Math.cos(yaw), 0];
+      const u: Point3 = [Math.sin(pitch) * Math.cos(yaw), Math.sin(pitch) * Math.sin(yaw), Math.cos(pitch)];
+      const front: Point3 = [s.center[0] + f[0] * s.size[0] / 2, s.center[1] + f[1] * s.size[0] / 2, s.center[2] + f[2] * s.size[0] / 2];
+      let vk = v;
+      if (line) {
+        const near = [cabinets[k - 1], cabinets[k + 1]].filter(Boolean).map((n) => Math.abs(n.pitch - s.pitch));
+        vk = Math.max(4, near.reduce((a, b) => a + b, 0) / near.length);
+      }
+      out.push({ front, f, l, u, h, v: vk });
+    });
+  }
+  return out;
+}
+
+/** Tłumienie poza osią [dB]: −6 dB na krawędzi kąta pokrycia (jak w kartach producentów), dalej szybciej; kąt nieznany — bez tłumienia. */
+const lobe = (angle: number, cover: number | null) => (cover && cover > 0 && cover < 360 ? -6 * (angle / (cover / 2)) ** 2 : 0);
+
+/**
+ * Szacunkowa predykcja ciśnienia (u451, nie MAPP): na wysokości uszu (1,2 m, na powierzchni stojącej 1,7 m) w siatce nad
+ * `bounds`, a gdy w scenie są powierzchnie predykcji — tylko na nich. Każda skrzynia tak samo głośna; poziom maleje z odległością
+ * (−6 dB na podwojenie, od 1 m) i z kątem od osi (−6 dB na krawędzi kąta pokrycia z karty, w poziomie i w pionie osobno, najwyżej
+ * −40 dB); skrzynie sumowane energetycznie. Wynik względem poziomu przekraczanego w 5% punktów. `null` — brak głośników do predykcji.
+ */
+export function splPrediction(
+  items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null, bounds: [number, number, number, number],
+): SplMap | null {
+  const sources = splSources(items, entryOf);
+  if (!sources.length) return null;
+  const areas = items.filter((i) => i.kind === 'audience').map((item) => {
+    const shape = sceneItemShape(item, null);
+    return { poly: shape.type === 'polygon' ? shape.points.map((pt) => [pt.x, pt.y] as [number, number]) : [], ear: AUDIENCE_EAR_M[audienceKind(item)] };
+  }).filter((a) => a.poly.length >= 3);
+  let [x0, y0, x1, y1] = bounds;
+  if (areas.length) {
+    const xs = areas.flatMap((a) => a.poly.map((p) => p[0]));
+    const ys = areas.flatMap((a) => a.poly.map((p) => p[1]));
+    [x0, y0, x1, y1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }
+  const step = Math.min(SPL_MAP.maxStep, Math.max(SPL_MAP.minStep, Math.max(x1 - x0, y1 - y0) / SPL_MAP.cells));
+  const cols = Math.max(2, Math.ceil((x1 - x0) / step) + 1);
+  const rows = Math.max(2, Math.ceil((y1 - y0) / step) + 1);
+  const values = new Float32Array(cols * rows).fill(Number.NaN);
+  const levels: number[] = [];
+  for (let j = 0; j < rows; j++) {
+    const y = y0 + j * step;
+    for (let i = 0; i < cols; i++) {
+      const x = x0 + i * step;
+      let ear: number = AUDIENCE_EAR_M.seated;
+      if (areas.length) {
+        const area = areas.find((a) => insidePolygon(a.poly, x, y));
+        if (!area) continue;
+        ear = area.ear;
+      }
+      let energy = 0;
+      for (const s of sources) {
+        const d: Point3 = [x - s.front[0], y - s.front[1], ear - s.front[2]];
+        const df = d[0] * s.f[0] + d[1] * s.f[1] + d[2] * s.f[2];
+        const dl = d[0] * s.l[0] + d[1] * s.l[1] + d[2] * s.l[2];
+        const du = d[0] * s.u[0] + d[1] * s.u[1] + d[2] * s.u[2];
+        const r = Math.max(SPL_MAP.nearM, Math.hypot(df, dl, du));
+        const ah = (Math.atan2(dl, df) * 180) / Math.PI;
+        const av = (Math.atan2(du, Math.hypot(df, dl)) * 180) / Math.PI;
+        const level = Math.max(SPL_MAP.maxCut, lobe(ah, s.h) + lobe(av, s.v)) - 20 * Math.log10(r);
+        energy += 10 ** (level / 10);
+      }
+      const db = 10 * Math.log10(energy);
+      values[j * cols + i] = db;
+      levels.push(db);
+    }
+  }
+  if (!levels.length) return null;
+  levels.sort((a, b) => a - b);
+  const ref = levels[Math.min(levels.length - 1, Math.floor(levels.length * SPL_MAP.top))];
+  for (let k = 0; k < values.length; k++) values[k] -= ref;
+  return { x0, y0, step, cols, rows, values, sources: sources.length };
+}
+
+/**
+ * Barwa poziomu [dB względem odniesienia mapy] z mapy MAPP (gradient między stopniami co 3 dB; głośniej niż 0 dB — czerwień);
+ * poniżej `SPL_MAP.floor` i NaN — `null`.
+ */
+export function splColor(db: number): [number, number, number] | null {
+  if (!Number.isFinite(db) || db < SPL_MAP.floor) return null;
+  if (db >= 0) return SPL_STOPS[0][1];
+  for (let k = 1; k < SPL_STOPS.length; k++) {
+    const [a, ca] = SPL_STOPS[k - 1];
+    const [b, cb] = SPL_STOPS[k];
+    if (db >= b) {
+      const t = (a - db) / (a - b);
+      return [0, 1, 2].map((c) => Math.round(ca[c] + (cb[c] - ca[c]) * Math.max(0, Math.min(1, t)))) as [number, number, number];
+    }
+  }
+  return SPL_STOPS[SPL_STOPS.length - 1][1];
+}
+
+/** Obraz mapy (RGBA, wiersz 0 — y0): barwy poziomów, poza powierzchnią i poniżej zakresu — przezroczyste. */
+export function splPixels(map: SplMap): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(map.cols * map.rows * 4);
+  for (let k = 0; k < map.values.length; k++) {
+    const c = splColor(map.values[k]);
+    if (!c) continue;
+    out.set([c[0], c[1], c[2], 255], k * 4);
+  }
+  return out;
+}
+
+/** Barwy legendy od 0 dB do `SPL_MAP.floor` co 3 dB. */
+export const SPL_LEGEND = SPL_STOPS.map(([db, c]) => ({ db, color: `rgb(${c[0]}, ${c[1]}, ${c[2]})` }));

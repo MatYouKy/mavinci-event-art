@@ -6,7 +6,8 @@ import Foundation
 //   na siebie, za mało miejsca do sceny, słupa, ściany;
 // - linia głośników: przyciąganie frontu głośnika do linii;
 // - pokrycie głośnika: oś każdej skrzyni i krawędzie pokrycia z karty producenta do wysokości uszu widowni
-//   (1,2 m, na powierzchni stojącej 1,7 m — jak powierzchnie predykcji MAPP 3D).
+//   (1,2 m, na powierzchni stojącej 1,7 m — jak powierzchnie predykcji MAPP 3D);
+// - od u451 szacunkowa predykcja ciśnienia na wysokości uszu (mapa barw jak w MAPP, ale z kątów pokrycia i odległości).
 
 typealias LayoutPolygon = [CGPoint]
 typealias LayoutPoint3 = SIMD3<Double>
@@ -359,5 +360,146 @@ enum SceneLayout {
             }
         }
         return Coverage(rays: rays, footprint: footprint, distances: distances)
+    }
+}
+
+// MARK: Predykcja ciśnienia (u451)
+
+extension SceneLayout {
+    /// Mapa predykcji (jak `SPL_MAP` w CRM): zakres barw [dB], krycie warstwy, siatka, odległość odniesienia, najmniejszy poziom
+    /// poza osią, odniesienie — poziom przekraczany w 5% punktów.
+    enum Spl {
+        static let floor = -24.0, opacity = 0.6, cells = 160.0, minStep = 0.2, maxStep = 1.0, nearM = 1.0, maxCut = -40.0, top = 0.95
+        /// Barwy jak w MAPP 3D co 3 dB: czerwień (najgłośniej) → pomarańcz → żółć → zieleń → błękit → granat.
+        static let stops: [(db: Double, rgb: SIMD3<Double>)] = [
+            (0, SIMD3(224, 49, 49)), (-3, SIMD3(247, 103, 7)), (-6, SIMD3(252, 196, 25)), (-9, SIMD3(148, 216, 45)),
+            (-12, SIMD3(64, 192, 87)), (-15, SIMD3(32, 201, 151)), (-18, SIMD3(34, 184, 207)), (-21, SIMD3(51, 154, 240)),
+            (-24, SIMD3(54, 79, 199)),
+        ]
+    }
+
+    /// Mapa predykcji: punkty siatki x0 + i · step, y0 + j · step; `values` — poziom [dB] względem odniesienia, wiersz po wierszu
+    /// (j · cols + i), NaN — poza powierzchnią predykcji; `sources` — skrzynie w predykcji.
+    struct SplMap {
+        let x0: Double, y0: Double, step: Double, cols: Int, rows: Int
+        let values: [Double]
+        let sources: Int
+    }
+
+    private struct SplSource {
+        let front: LayoutPoint3, f: LayoutPoint3, l: LayoutPoint3, u: LayoutPoint3
+        let h: Double?, v: Double?
+    }
+
+    /// Skrzynie do predykcji (jak `splSources` w CRM): głośniki bez subwooferów, każda skrzynia ze swoim frontem i kierunkiem; skrzynia
+    /// systemu liniowego bez kąta pionowego z karty — rozwarcie do sąsiadów w gronie (najmniej 4°).
+    private static func splSources(_ items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?) -> [SplSource] {
+        var out: [SplSource] = []
+        for item in items where item.kind == .speaker {
+            let card = entry(item)
+            if SceneSubwoofer.isSub(card) { continue }
+            let cabinets = SceneGeometry.solids(item, card).filter { $0.shape == .box && !$0.detail }
+            let h = card?.coverage?.h, v = card?.coverage?.v
+            let line = v == nil && cabinets.count > 1 && card != nil && SceneSpeakerFamily.of(card) == .line
+            for (k, s) in cabinets.enumerated() {
+                let yaw = rad(s.yaw), pitch = rad(s.pitch)
+                let f = LayoutPoint3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), -sin(pitch))
+                let l = LayoutPoint3(-sin(yaw), cos(yaw), 0)
+                let u = LayoutPoint3(sin(pitch) * cos(yaw), sin(pitch) * sin(yaw), cos(pitch))
+                let front = LayoutPoint3(s.x, s.y, s.z) + f * (s.forward / 2)
+                var vk = v
+                if line {
+                    let near = [k - 1, k + 1].filter { cabinets.indices.contains($0) }.map { abs(cabinets[$0].pitch - s.pitch) }
+                    vk = Swift.max(4, near.reduce(0, +) / Double(near.count))
+                }
+                out.append(SplSource(front: front, f: f, l: l, u: u, h: h, v: vk))
+            }
+        }
+        return out
+    }
+
+    /// Tłumienie poza osią [dB]: −6 dB na krawędzi kąta pokrycia, dalej szybciej; kąt nieznany — bez tłumienia.
+    private static func lobe(_ angle: Double, _ cover: Double?) -> Double {
+        guard let cover, cover > 0, cover < 360 else { return 0 }
+        let t = angle / (cover / 2)
+        return -6 * t * t
+    }
+
+    /// Szacunkowa predykcja ciśnienia (u451, jak `splPrediction` w CRM): na wysokości uszu w siatce nad `bounds` (minX, minY, maxX,
+    /// maxY), a gdy są powierzchnie predykcji — tylko na nich; skrzynie tak samo głośne, −6 dB na podwojenie odległości (od 1 m)
+    /// i z kątem od osi, sumowane energetycznie; wynik względem poziomu przekraczanego w 5% punktów. `nil` — brak głośników.
+    static func splPrediction(_ items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?,
+                              bounds: (Double, Double, Double, Double)) -> SplMap? {
+        let sources = splSources(items, entry: entry)
+        guard !sources.isEmpty else { return nil }
+        let areas: [(poly: LayoutPolygon, ear: Double)] = items.filter { $0.kind == .audience }.compactMap {
+            (item: SceneItem) -> (poly: LayoutPolygon, ear: Double)? in
+            if case .polygon(let points) = SceneGeometry.shape(item, nil), points.count >= 3 { return (points, AudienceKind.of(item).ear) }
+            return nil
+        }
+        var (x0, y0, x1, y1) = bounds
+        if !areas.isEmpty {
+            let xs = areas.flatMap { $0.poly.map { Double($0.x) } }, ys = areas.flatMap { $0.poly.map { Double($0.y) } }
+            x0 = xs.min() ?? x0; x1 = xs.max() ?? x1; y0 = ys.min() ?? y0; y1 = ys.max() ?? y1
+        }
+        let step = Swift.min(Spl.maxStep, Swift.max(Spl.minStep, Swift.max(x1 - x0, y1 - y0) / Spl.cells))
+        let cols = Swift.max(2, Int(((x1 - x0) / step).rounded(.up)) + 1)
+        let rows = Swift.max(2, Int(((y1 - y0) / step).rounded(.up)) + 1)
+        var values = [Double](repeating: .nan, count: cols * rows)
+        var levels: [Double] = []
+        for j in 0..<rows {
+            let y = y0 + Double(j) * step
+            for i in 0..<cols {
+                let x = x0 + Double(i) * step
+                var ear = AudienceKind.seated.ear
+                if !areas.isEmpty {
+                    guard let area = areas.first(where: { inside($0.poly, x, y) }) else { continue }
+                    ear = area.ear
+                }
+                var energy = 0.0
+                for s in sources {
+                    let d = LayoutPoint3(x, y, ear) - s.front
+                    let df = (d * s.f).sum(), dl = (d * s.l).sum(), du = (d * s.u).sum()
+                    let r = Swift.max(Spl.nearM, (df * df + dl * dl + du * du).squareRoot())
+                    let ah = atan2(dl, df) * 180 / .pi
+                    let av = atan2(du, (df * df + dl * dl).squareRoot()) * 180 / .pi
+                    let level = Swift.max(Spl.maxCut, lobe(ah, s.h) + lobe(av, s.v)) - 20 * log10(r)
+                    energy += pow(10, level / 10)
+                }
+                let db = 10 * log10(energy)
+                values[j * cols + i] = db
+                levels.append(db)
+            }
+        }
+        guard !levels.isEmpty else { return nil }
+        levels.sort()
+        let ref = levels[Swift.min(levels.count - 1, Int(Double(levels.count) * Spl.top))]
+        for k in values.indices { values[k] -= ref }
+        return SplMap(x0: x0, y0: y0, step: step, cols: cols, rows: rows, values: values, sources: sources.count)
+    }
+
+    /// Barwa poziomu [dB] (jak `splColor` w CRM): gradient między stopniami co 3 dB, głośniej niż 0 dB — czerwień; poniżej zakresu
+    /// i NaN — `nil`. Składowe 0…255.
+    static func splColor(_ db: Double) -> SIMD3<Double>? {
+        guard db.isFinite, db >= Spl.floor else { return nil }
+        if db >= 0 { return Spl.stops[0].rgb }
+        for k in 1..<Spl.stops.count {
+            let a = Spl.stops[k - 1], b = Spl.stops[k]
+            if db >= b.db {
+                let t = Swift.max(0, Swift.min(1, (a.db - db) / (a.db - b.db)))
+                return (a.rgb + (b.rgb - a.rgb) * t).rounded(.toNearestOrAwayFromZero)
+            }
+        }
+        return Spl.stops[Spl.stops.count - 1].rgb
+    }
+
+    /// Obraz mapy RGBA (wiersz 0 — y0): barwy poziomów, poza powierzchnią i poniżej zakresu — przezroczyste.
+    static func splPixels(_ map: SplMap) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: map.cols * map.rows * 4)
+        for (k, value) in map.values.enumerated() {
+            guard let c = splColor(value) else { continue }
+            out[k * 4] = UInt8(c.x); out[k * 4 + 1] = UInt8(c.y); out[k * 4 + 2] = UInt8(c.z); out[k * 4 + 3] = 255
+        }
+        return out
     }
 }

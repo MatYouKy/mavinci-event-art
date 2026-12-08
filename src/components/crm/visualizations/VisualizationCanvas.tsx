@@ -4,14 +4,16 @@ import {
   useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject,
   type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Link2, Maximize2, PlugZap, Radar } from 'lucide-react';
+import { AudioWaveform, CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Link2, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, sceneItemShape, screenGain, screenLevel,
-  floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling, speakerCabinetAt,
+  AUDIENCE_EAR_M, floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
+  speakerCabinetAt,
   type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
-  RING_KINDS, axisCoords, axisSegment, clearanceCheck, snapToAxis, snapToSpeakerLine, speakerCoverage, standingAreas,
+  RING_KINDS, SPL_LEGEND, SPL_MAP, axisCoords, axisSegment, clearanceCheck, snapToAxis, snapToSpeakerLine, speakerCoverage, splPixels,
+  splPrediction, standingAreas,
 } from '@/lib/CRM/visualizations/visualizationLayout';
 import {
   TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, snapToWall, standSupport, surfaceTop, type SceneSolid,
@@ -152,17 +154,17 @@ interface Props {
 }
 
 /** Warstwy pomocnicze widoku (zapamiętane w przeglądarce). */
-interface Layers { axis: boolean; rings: boolean; coverage: boolean; power: boolean }
+interface Layers { axis: boolean; rings: boolean; coverage: boolean; spl: boolean; power: boolean }
 const LAYERS_KEY = 'mavinci.visualizations.layers';
-const DEFAULT_LAYERS: Layers = { axis: true, rings: false, coverage: false, power: true };
-const VIEWER_LAYERS: Layers = { axis: false, rings: false, coverage: false, power: false };
+const DEFAULT_LAYERS: Layers = { axis: true, rings: false, coverage: false, spl: false, power: true };
+const VIEWER_LAYERS: Layers = { axis: false, rings: false, coverage: false, spl: false, power: false };
 function readLayers(): Layers {
   try {
     const raw = typeof window !== 'undefined' ? window.localStorage.getItem(LAYERS_KEY) : null;
     const value = raw ? (JSON.parse(raw) as Partial<Layers>) : {};
     return {
       axis: value.axis ?? DEFAULT_LAYERS.axis, rings: value.rings ?? DEFAULT_LAYERS.rings, coverage: value.coverage ?? DEFAULT_LAYERS.coverage,
-      power: value.power ?? DEFAULT_LAYERS.power,
+      spl: value.spl ?? DEFAULT_LAYERS.spl, power: value.power ?? DEFAULT_LAYERS.power,
     };
   } catch {
     return DEFAULT_LAYERS;
@@ -636,6 +638,34 @@ export default function VisualizationCanvas({
   }, [items, graphics, entryOf, requestDraw, hidden, selectedSet]);
 
   const handles = useMemo(() => (editingRoom ? shapeHandles(plan ? null : room, shapes) : null), [editingRoom, plan, room, shapes]);
+
+  // Predykcja ciśnienia (u451): mapa barw na wysokości uszu (siedzący — 1,2 m) nad salą albo powierzchniami predykcji.
+  const spl = useMemo(() => {
+    if (!layers.spl) return null;
+    const shown = items.filter((i) => !hidden?.(i));
+    const xs = shown.map((i) => i.x);
+    const ys = shown.map((i) => i.y);
+    const bounds: [number, number, number, number] = venue.bounds
+      ?? (xs.length ? [Math.min(...xs) - 5, Math.min(...ys) - 5, Math.max(...xs) + 5, Math.max(...ys) + 5] : [-10, -10, 10, 10]);
+    return splPrediction(shown, entryOf, bounds);
+  }, [layers.spl, items, hidden, entryOf, venue.bounds]);
+  useEffect(() => {
+    if (!spl) {
+      renderer.current?.setHeat(null);
+      requestDraw();
+      return;
+    }
+    const z = AUDIENCE_EAR_M.seated;
+    const xa = spl.x0 - spl.step / 2;
+    const ya = spl.y0 - spl.step / 2;
+    const xb = spl.x0 + (spl.cols - 0.5) * spl.step;
+    const yb = spl.y0 + (spl.rows - 0.5) * spl.step;
+    renderer.current?.setHeat({
+      pixels: splPixels(spl), width: spl.cols, height: spl.rows, opacity: SPL_MAP.opacity,
+      corners: [toGl(xa, ya, z), toGl(xb, ya, z), toGl(xb, yb, z), toGl(xa, yb, z)],
+    });
+    requestDraw();
+  }, [spl, requestDraw]);
 
   useEffect(() => subscribeMeyerCad(() => setMeyerCad(meyerCadVersion())), []);
 
@@ -1689,6 +1719,7 @@ export default function VisualizationCanvas({
             { key: 'axis', label: 'Oś', title: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
             { key: 'rings', label: 'Przejścia', title: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },
             { key: 'coverage', label: 'Pokrycie', title: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
+            { key: 'spl', label: 'Predykcja', title: 'Szacunkowe ciśnienie na wysokości uszu: gdzie najgłośniej i jak się rozchodzi (nie MAPP)', Icon: AudioWaveform },
             { key: 'power', label: 'Prąd', title: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
           ] as const).map(({ key, label: text, title, Icon }) => (
             <VisualizationHint key={key} placement="top" title={text} text={title}>
@@ -1706,6 +1737,17 @@ export default function VisualizationCanvas({
             </button>
           </VisualizationHint>
         </div>
+        {layers.spl && !viewer && (
+          <div className="w-60 space-y-1 rounded-lg border border-[#1f2330]/15 bg-white/90 p-2 text-[11px] text-[#1f2330] shadow-sm"
+            title="Każda skrzynia tak samo głośna, spadek z odległością i z kątem od osi (−6 dB na krawędzi pokrycia z karty), bez subwooferów i odbić">
+            {spl ? (
+              <>
+                <div className="h-2 rounded" style={{ background: `linear-gradient(to right, ${SPL_LEGEND.map((s) => s.color).join(', ')})` }} />
+                <div className="flex justify-between text-[#1f2330]/70"><span>0 dB</span><span>−{Math.abs(SPL_MAP.floor)} dB</span></div>
+              </>
+            ) : <span className="text-[#1f2330]/70">Brak głośników do predykcji</span>}
+          </div>
+        )}
         {light.on && (
           <div className="w-60 space-y-1.5 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33]/90 p-2 text-[11px] text-[#e5e4e2] shadow-sm">
             {([

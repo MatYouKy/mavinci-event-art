@@ -161,6 +161,8 @@ struct SceneQuickLink: Equatable {
     @Published var showAxis: Bool { didSet { UserDefaults.standard.set(showAxis, forKey: "visualizations.layer.axis") } }
     @Published var showRings: Bool { didSet { UserDefaults.standard.set(showRings, forKey: "visualizations.layer.rings") } }
     @Published var showCoverage: Bool { didSet { UserDefaults.standard.set(showCoverage, forKey: "visualizations.layer.coverage") } }
+    /// Predykcja ciśnienia (u451): mapa barw na wysokości uszu.
+    @Published var showSpl: Bool { didSet { UserDefaults.standard.set(showSpl, forKey: "visualizations.layer.spl") } }
     @Published var showPower: Bool { didSet { UserDefaults.standard.set(showPower, forKey: "visualizations.layer.power") } }
     /// Wskazanie na widoku (punkt osi, miejsce źródła prądu): następne kliknięcie w podłogę.
     @Published var pick: ScenePick?
@@ -193,6 +195,7 @@ struct SceneQuickLink: Equatable {
         showAxis = defaults.object(forKey: "visualizations.layer.axis") as? Bool ?? true
         showRings = defaults.bool(forKey: "visualizations.layer.rings")
         showCoverage = defaults.bool(forKey: "visualizations.layer.coverage")
+        showSpl = defaults.bool(forKey: "visualizations.layer.spl")
         showPower = defaults.object(forKey: "visualizations.layer.power") as? Bool ?? true
     }
 
@@ -299,6 +302,8 @@ struct VisualizationCanvasView: View {
                             .infoPopover("Przejścia", ringsHint)
                         Toggle(isOn: $controller.showCoverage) { Label("Pokrycie", systemImage: "dot.radiowaves.right") }
                             .infoPopover("Pokrycie", "Oś i krawędzie pokrycia głośników do wysokości uszu widowni.")
+                        Toggle(isOn: $controller.showSpl) { Label("Predykcja", systemImage: "waveform") }
+                            .infoPopover("Predykcja", "Szacunkowe ciśnienie na wysokości uszu: gdzie najgłośniej i jak się rozchodzi (nie MAPP).")
                         Toggle(isOn: $controller.showPower) { Label("Prąd", systemImage: "powerplug") }
                             .infoPopover("Prąd", "Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła.")
                         Button { controller.fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
@@ -317,6 +322,25 @@ struct VisualizationCanvasView: View {
                         .frame(width: 240)
                         .padding(8)
                         .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    if controller.showSpl {
+                        // Legenda predykcji (u451): barwy od 0 dB do −24 dB.
+                        VStack(spacing: 2) {
+                            LinearGradient(colors: SceneLayout.Spl.stops.map { Color(red: $0.rgb.x / 255, green: $0.rgb.y / 255, blue: $0.rgb.z / 255) },
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(height: 8)
+                                .clipShape(RoundedRectangle(cornerRadius: 3))
+                            HStack {
+                                Text("0 dB")
+                                Spacer()
+                                Text("−\(Int(-SceneLayout.Spl.floor)) dB")
+                            }
+                            .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .frame(width: 240)
+                        .padding(8)
+                        .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                        .help("Każda skrzynia tak samo głośna, spadek z odległością i z kątem od osi (−6 dB na krawędzi pokrycia z karty), bez subwooferów i odbić")
                     }
                     if controller.showRings {
                         Text(conflictsText)
@@ -1090,6 +1114,35 @@ final class VisualizationSCNView: SCNView {
         return node
     }
 
+    /// Mapa predykcji (u451) jako płaszczyzna z obrazem: SCNPlane pokazuje górę obrazu po +y rzutu (po obrocie), więc wiersze od końca.
+    private func splNode(_ map: SceneLayout.SplMap) -> SCNNode? {
+        let pixels = SceneLayout.splPixels(map)
+        let rowBytes = map.cols * 4
+        var flipped = [UInt8](repeating: 0, count: pixels.count)
+        for r in 0..<map.rows {
+            let src = (map.rows - 1 - r) * rowBytes
+            flipped.replaceSubrange(r * rowBytes..<(r + 1) * rowBytes, with: pixels[src..<src + rowBytes])
+        }
+        guard let provider = CGDataProvider(data: Data(flipped) as CFData),
+              let image = CGImage(width: map.cols, height: map.rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        let plane = SCNPlane(width: CGFloat(Double(map.cols) * map.step), height: CGFloat(Double(map.rows) * map.step))
+        let m = SCNMaterial()
+        m.diffuse.contents = image
+        m.lightingModel = .constant
+        m.transparency = CGFloat(SceneLayout.Spl.opacity)
+        m.writesToDepthBuffer = false
+        m.isDoubleSided = true
+        plane.materials = [m]
+        let node = SCNNode(geometry: plane)
+        node.eulerAngles.x = -.pi / 2
+        node.position = Self.scn(map.x0 + Double(map.cols - 1) * map.step / 2, map.y0 + Double(map.rows - 1) * map.step / 2, AudienceKind.seated.ear)
+        node.renderingOrder = 25
+        node.categoryBitMask = Self.venueMask
+        return node
+    }
+
     /// Zaznaczony element z pierścieniem przejścia (bez warstwy „Przejścia” — tylko jego pierścień).
     private var selectedRing: String? {
         guard !controller.showRings, let id = store.selectedID,
@@ -1100,7 +1153,8 @@ final class VisualizationSCNView: SCNView {
     private func syncOverlay() {
         let key = OverlayKey(items: store.items, axis: controller.showAxis ? store.axis.axis : nil,
                              reference: store.referenceSetting, selected: store.selectedID, passage: store.passage, walls: store.wallSegments,
-                             layers: [controller.showAxis, controller.showRings, controller.showCoverage, controller.showPower], bounds: bounds,
+                             layers: [controller.showAxis, controller.showRings, controller.showCoverage, controller.showPower, controller.showSpl],
+                             bounds: bounds,
                              power: controller.showPower ? store.power?.points ?? [] : [], ringOf: selectedRing)
         guard key != overlayKey else { return }
         overlayKey = key
@@ -1184,6 +1238,12 @@ final class VisualizationSCNView: SCNView {
             if let node = overlayLines(aim, color: orange, opacity: 0.95) { overlayRoot.addChildNode(node) }
             if let node = overlayLines(edges, color: orange, opacity: 0.45) { overlayRoot.addChildNode(node) }
             if let node = overlayLines(marks, color: NSColor(red: 0.79, green: 0.16, blue: 0.16, alpha: 1), opacity: 0.9) { overlayRoot.addChildNode(node) }
+        }
+        // Predykcja ciśnienia (u451): mapa barw na wysokości uszu siedzących (1,2 m), półprzezroczysta.
+        if controller.showSpl, let map = SceneLayout.splPrediction(store.items, entry: { entry($0) },
+                                                                    bounds: (Double(area.minX), Double(area.minY), Double(area.maxX), Double(area.maxY))),
+           let node = splNode(map) {
+            overlayRoot.addChildNode(node)
         }
         // Źródła prądu: słupki (230 V — niebieskie walce, 400 V — czerwone prostopadłościany), podpis i linie od sprzętu.
         if controller.showPower {

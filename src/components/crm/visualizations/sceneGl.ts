@@ -515,6 +515,15 @@ uniform vec4 uTint;
 out vec4 outColor;
 void main() { outColor = vec4(mix(texture(uTex, uCrop.xy + vUv * uCrop.zw).rgb, uTint.rgb, uTint.a), 1.0); }`;
 
+/** Mapa predykcji ciśnienia (u451): prostokąt z teksturą RGBA (przezroczyste poza powierzchnią), krycie `uAlpha`. */
+const HEAT_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform float uAlpha;
+out vec4 outColor;
+void main() { vec4 c = texture(uTex, vUv); if (c.a < 0.02) discard; outColor = vec4(c.rgb, c.a * uAlpha); }`;
+
 /**
  * Podłoga sali ze wzorem (u399, `floorPattern.ts`) albo z próbki zdjęcia (u407): tekstura powtarzana co `uPeriod` metrów w układzie
  * rzutu (x, y; ujemne y — obraz prosto patrząc z góry), światło jak bryły.
@@ -744,6 +753,12 @@ export interface FloorZone { ring: [number, number][]; image: TexImageSource | n
 /** Strefy podłogi 3 mm nad podłogą sali (bez migotania z nią). */
 const FLOOR_ZONE_Z = 0.003;
 
+/**
+ * Mapa predykcji (u451, `splPrediction`): obraz RGBA `width` × `height` (wiersz 0 przy `corners[0]`–`corners[1]`), prostokąt
+ * w układzie GL (lewy dół, prawy dół, prawy góra, lewy góra), krycie warstwy.
+ */
+export interface SceneHeat { pixels: Uint8ClampedArray; width: number; height: number; corners: [Vec3, Vec3, Vec3, Vec3]; opacity: number }
+
 /** Bryła do rysowania; `glow` — świecące szkło urządzenia w trybie świateł (sam kolor, bez cieniowania). */
 export interface RenderSolid { solid: SceneSolid; selected: boolean; glow?: boolean }
 
@@ -785,6 +800,10 @@ export class SceneRenderer {
   private uTexViewProj: WebGLUniformLocation | null;
   private uTexCrop: WebGLUniformLocation | null;
   private uTexTint: WebGLUniformLocation | null;
+  private heatProgram: WebGLProgram;
+  private uHeatViewProj: WebGLUniformLocation | null;
+  private uHeatAlpha: WebGLUniformLocation | null;
+  private heat: { data: Static; texture: WebGLTexture | null; opacity: number } | null = null;
   private textures = new Map<string, { texture: WebGLTexture | null; width: number; height: number }>();
   private pictures: {
     url: string; width: number; height: number; repeat: [number, number] | null; selected: boolean; video: string | null; gain: number; data: Static;
@@ -831,6 +850,9 @@ export class SceneRenderer {
     this.uTexViewProj = gl.getUniformLocation(this.tex, 'uViewProj');
     this.uTexCrop = gl.getUniformLocation(this.tex, 'uCrop');
     this.uTexTint = gl.getUniformLocation(this.tex, 'uTint');
+    this.heatProgram = this.program(TEX_VS, HEAT_FS);
+    this.uHeatViewProj = gl.getUniformLocation(this.heatProgram, 'uViewProj');
+    this.uHeatAlpha = gl.getUniformLocation(this.heatProgram, 'uAlpha');
     this.floorProgram = this.program(FLOOR_VS, FLOOR_FS);
     this.uFloorViewProj = gl.getUniformLocation(this.floorProgram, 'uViewProj');
     this.uFloorPeriod = gl.getUniformLocation(this.floorProgram, 'uPeriod');
@@ -1204,6 +1226,60 @@ export class SceneRenderer {
       const period: [number, number] = [zone.period[0], zone.upright ? -zone.period[1] : zone.period[1]];
       return { mesh, texture, period, color: hex(zone.color) };
     });
+  }
+
+  /** Mapa predykcji ciśnienia (u451); `null` — bez mapy. */
+  setHeat(heat: SceneHeat | null) {
+    const gl = this.gl;
+    if (this.heat) {
+      if (this.heat.texture) gl.deleteTexture(this.heat.texture);
+      gl.deleteBuffer(this.heat.data.buffer);
+      gl.deleteVertexArray(this.heat.data.vao);
+      this.heat = null;
+    }
+    if (!heat || heat.width < 1 || heat.height < 1) return;
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    const buffer = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    const [a, b, c, d] = heat.corners;
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      ...a, 0, 0, ...b, 1, 0, ...c, 1, 1,
+      ...a, 0, 0, ...c, 1, 1, ...d, 0, 1,
+    ]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+    gl.bindVertexArray(null);
+    const texture = gl.createTexture();
+    if (texture) {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, heat.width, heat.height, 0, gl.RGBA, gl.UNSIGNED_BYTE,
+        new Uint8Array(heat.pixels.buffer, heat.pixels.byteOffset, heat.pixels.length));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+    this.heat = { data: { vao, buffer, vertices: 6 }, texture, opacity: heat.opacity };
+  }
+
+  /** Mapa predykcji — półprzezroczysta, bez zapisu głębi (w przebiegu przezroczystym). */
+  private drawHeat(viewProj: Mat4) {
+    if (!this.heat?.texture) return;
+    const gl = this.gl;
+    gl.useProgram(this.heatProgram);
+    gl.uniformMatrix4fv(this.uHeatViewProj, false, viewProj);
+    gl.uniform1f(this.uHeatAlpha, this.heat.opacity);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.heat.texture);
+    gl.bindVertexArray(this.heat.data.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, this.heat.data.vertices);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.useProgram(this.lit);
   }
 
   /** Grafiki na frontach elementów; tekstury wczytywane w tle (po wczytaniu — `onTexture`). */
@@ -1590,6 +1666,7 @@ export class SceneRenderer {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, b.vertices, b.count);
     }
     this.drawMeshes(true);
+    this.drawHeat(viewProj);
     if (this.showWalls) {
       if (!lightMode) this.drawStatic(this.statics.walls, [0.62, 0.64, 0.7, 0.28]);
       this.drawStatic(this.statics.partitions, [0.88, 0.48, 0.12, lightMode ? 0.1 : 0.18]);
