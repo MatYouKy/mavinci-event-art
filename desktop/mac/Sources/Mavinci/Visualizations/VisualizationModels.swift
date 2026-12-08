@@ -1796,6 +1796,183 @@ enum SceneShape {
     case circle(center: CGPoint, radius: Double, inner: Double)
 }
 
+// MARK: Wieża z kratownicy (u430, jak `trussTower` / `linkAnchor` w CRM, `visualizationScene.ts`)
+
+/// Kratownica stojąca: odcinki z magazynu od dołu (najdłuższe niżej), podstawa przy podłodze, płyta 31 × 31 cm na górze pod lampę.
+struct SceneTower: Equatable {
+    /// Odcinków jednej długości najwyżej i łączna długość odcinków [m].
+    static let each = 6
+    static let maxHeight = 10.0
+
+    /// Długości odcinków od dołu [m].
+    var segments: [Double]
+    /// Podstawa (`alu60`, `steel60`, `heavy60`, `steel80`); `nil` — bez podstawy.
+    var base: String?
+    /// Płyta 31 × 31 cm na górze.
+    var top: Bool
+
+    static func isTower(_ item: SceneItem) -> Bool { item.kind == .truss && item.params["upright"]?.bool == true }
+
+    /// Wieża z parametrów elementu (`seg_2000` …, `base`, `top_plate`); bez odcinków — jeden odcinek z karty.
+    init(_ params: [String: SceneParam], cardLength: Double = 2) {
+        var list: [Double] = []
+        for length in SceneStructures.towerSegments {
+            let raw = params[SceneStructures.towerSegmentKey(length)]?.number ?? 0
+            let n = raw.isFinite ? Int(Swift.max(0, Swift.min(Double(Self.each), raw.rounded()))) : 0
+            list += Array(repeating: length, count: n)
+        }
+        segments = list.isEmpty ? [cardLength] : list
+        let raw = params["base"]?.string
+        if raw == "none" {
+            base = nil
+        } else if let raw, SceneStructures.trussBases.contains(raw) {
+            base = raw
+        } else {
+            base = "alu60"
+        }
+        top = params["top_plate"]?.bool == true
+    }
+
+    /// Wysokość od spodu podstawy do wierzchu [m].
+    var height: Double { SceneStructures.towerHeight(segments, base: base, top: top) }
+
+    /// Bok kwadratu obrysu w rzucie [m]: podstawa, płyta na górze albo przekrój kratownicy.
+    func side(_ section: Double) -> Double {
+        let plate = base.flatMap { SceneStructures.trussPlates[$0] }?.side ?? 0
+        return Swift.max(section, plate, top ? SceneStructures.trussTopPlate.side : 0)
+    }
+
+    private static func isID(_ value: SceneParam?) -> String? {
+        guard let text = value?.string, UUID(uuidString: text) != nil else { return nil }
+        return text
+    }
+
+    /// Karty magazynu wieży i sztuki: odcinki (`seg_2000_id` …; bez wpisu — karta elementu tej długości) i podstawa (`base_id`).
+    static func warehouse(_ item: SceneItem, cardLength: Double?) -> [(equipmentId: String, count: Int)] {
+        let tower = SceneTower(item.params, cardLength: cardLength ?? 2)
+        var out: [(equipmentId: String, count: Int)] = []
+        func add(_ id: String, _ n: Int) {
+            if let i = out.firstIndex(where: { $0.equipmentId == id }) { out[i].count += n } else { out.append((id, n)) }
+        }
+        var seen: [Double] = []
+        for length in tower.segments where !seen.contains(length) {
+            seen.append(length)
+            let n = tower.segments.filter { $0 == length }.count
+            let own = isID(item.params["\(SceneStructures.towerSegmentKey(length))_id"])
+            let sameCard: Bool = cardLength.map { abs($0 - length) < 0.005 } ?? false
+            let card: String? = own ?? (sameCard ? item.equipmentId : nil)
+            if let card { add(card, n) }
+        }
+        if tower.base != nil, let base = isID(item.params["base_id"]) { add(base, 1) }
+        return out
+    }
+
+    /// Rodzaj podstawy z nazwy karty magazynu; `nil` — to nie podstawa Quadro.
+    static func baseKind(_ name: String) -> String? {
+        let n = name.lowercased()
+        func has(_ pattern: String) -> Bool { n.range(of: pattern, options: .regularExpression) != nil }
+        guard has("podstaw|base"), n.contains("quadro") else { return nil }
+        if has(#"80\s*(cm)?\s*x\s*80"#) { return "steel80" }
+        guard has(#"60\s*(cm)?\s*x\s*60"#) else { return nil }
+        if n.contains("alu") { return "alu60" }
+        if has("ciężk|ciezk|heavy") { return "heavy60" }
+        return "steel60"
+    }
+
+    /// Długość odcinka Quadro 290 z karty [m] (z wymiarów, inaczej z nazwy „TRAWERS 1,5m …”); `nil` — to nie odcinek.
+    static func segmentLength(_ entry: SceneCatalogEntry) -> Double? {
+        let n = entry.name.lowercased()
+        func has(_ pattern: String) -> Bool { n.range(of: pattern, options: .regularExpression) != nil }
+        guard has("trawers|kratownic|truss"), has("quadro|290"), !has("rurk|tube|złącz|zlacz|uchwyt") else { return nil }
+        var length = entry.size?.d ?? .nan
+        if entry.size == nil, let range = n.range(of: #"\d+([.,]\d+)?(?=\s*m\b)"#, options: .regularExpression) {
+            length = Double(n[range].replacingOccurrences(of: ",", with: ".")) ?? .nan
+        }
+        return SceneStructures.towerSegments.first { abs($0 - length) < 0.005 }
+    }
+
+    /// Karty wieży z wyników szukania „Quadro” w magazynie: odcinki według parametru długości, podstawy według rodzaju.
+    struct Parts: Equatable {
+        var segments: [String: SceneCatalogItem] = [:]
+        var bases: [String: SceneCatalogItem] = [:]
+    }
+
+    static func parts(_ items: [SceneCatalogItem]) -> Parts {
+        var out = Parts()
+        for item in items.sorted(by: { $0.catalog.name.localizedCompare($1.catalog.name) == .orderedAscending }) {
+            if let length = segmentLength(item.catalog) {
+                let key = SceneStructures.towerSegmentKey(length)
+                if out.segments[key] == nil { out.segments[key] = item }
+                continue
+            }
+            if let base = baseKind(item.catalog.name), out.bases[base] == nil { out.bases[base] = item }
+        }
+        return out
+    }
+
+    /// Przesunięcie kotwiczące przy szybkim łączeniu.
+    struct Anchor: Equatable {
+        let id: String
+        let dx: Double, dy: Double, dz: Double
+        let text: String
+    }
+
+    static func metres(_ value: Double) -> String {
+        String(format: "%g", (value * 100).rounded() / 100).replacingOccurrences(of: ".", with: ",") + " m"
+    }
+
+    /// Kotwiczenie przy szybkim łączeniu: lampa stojąca, dekoracja albo rekwizyt — na środku wierzchu wieży; urządzenie wiszące —
+    /// pod kratownicą poziomą na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej. `nil` — bez zmiany położenia.
+    static func anchor(_ a: SceneItem, _ b: SceneItem, entry: (SceneItem) -> SceneCatalogEntry?) -> Anchor? {
+        for (truss, other) in [(a, b), (b, a)] {
+            guard truss.kind == .truss, other.kind != .truss else { continue }
+            let mount: String?
+            switch other.kind {
+            case .fixture:
+                let m = other.params["mount"]?.string
+                mount = m == "hanging" ? "hanging" : m == "stand" ? "stand" : "standing"
+            case .speaker:
+                let m = other.params["stack"]?.string
+                mount = m == "flown" ? "hanging" : m == "stand" ? "stand" : "standing"
+            case .prop, .composition, .decor:
+                mount = "standing"
+            default:
+                mount = nil
+            }
+            guard let mount, mount != "stand" else { return nil }
+            let size = entry(truss)?.size ?? SceneGeometry.defaultSize
+            func move(_ x: Double, _ y: Double, _ z: Double, _ text: String) -> Anchor? {
+                let dx = ((x - other.x) * 1000).rounded() / 1000
+                let dy = ((y - other.y) * 1000).rounded() / 1000
+                let dz = ((z - other.z) * 1000).rounded() / 1000
+                return dx != 0 || dy != 0 || dz != 0 ? Anchor(id: other.id, dx: dx, dy: dy, dz: dz, text: text) : nil
+            }
+            if isTower(truss) {
+                guard mount == "standing" else { return nil }
+                let top = truss.z + SceneTower(truss.params, cardLength: size.d).height
+                return move(truss.x, truss.y, top, "na wierzchu wieży (\(metres(top)))")
+            }
+            // Kratownica pozioma: odcinki wzdłuż lokalnej osi y, przekrój w poprzek.
+            let r = truss.rotation * .pi / 180
+            let c = cos(r), s = sin(r)
+            let dx = other.x - truss.x, dy = other.y - truss.y
+            let half = Double(Swift.max(1, Int(truss.number("count", 4).rounded()))) * size.d / 2
+            let along = Swift.max(-half, Swift.min(half, -dx * s + dy * c))
+            let chord = size.w / 2 - SceneStructures.chord
+            let across = mount == "hanging" ? (dx * c + dy * s >= 0 ? chord : -chord) : 0
+            let x = truss.x + across * c - along * s
+            let y = truss.y + across * s + along * c
+            if mount == "hanging" {
+                let z = truss.z - size.w / 2
+                return move(x, y, z, "pod kratownicą (\(metres(z)))")
+            }
+            let z = truss.z + size.w / 2
+            return move(x, y, z, "na kratownicy (\(metres(z)))")
+        }
+        return nil
+    }
+}
+
 enum SceneGeometry {
     static let chairZone = 0.55
     static let defaultSize = SceneSize(w: 0.5, d: 0.5, h: 0.5)
@@ -1829,8 +2006,13 @@ enum SceneGeometry {
             let width = item.number("cols", 8) * size.w
             x0 = -size.d; x1 = 0; y0 = -width / 2; y1 = width / 2
         case .truss:
-            let length = item.number("count", 4) * size.d
-            x0 = -size.w / 2; x1 = size.w / 2; y0 = -length / 2; y1 = length / 2
+            if SceneTower.isTower(item) {
+                let half = SceneTower(item.params, cardLength: size.d).side(size.w) / 2
+                x0 = -half; x1 = half; y0 = -half; y1 = half
+            } else {
+                let length = item.number("count", 4) * size.d
+                x0 = -size.w / 2; x1 = size.w / 2; y0 = -length / 2; y1 = length / 2
+            }
         case .table_rect:
             let chairs = item.number("sides", 2) > 0 && item.number("seats_per_side", 0) > 0 ? chairZone : 0
             let half = item.number("length", 1.8) / 2
@@ -1877,7 +2059,8 @@ enum SceneGeometry {
         switch item.kind {
         case .stage: return item.number("height", 0.4)
         case .led_wall: return item.z + item.number("rows", 5) * size.h
-        case .truss: return item.z + size.w / 2
+        case .truss:
+            return SceneTower.isTower(item) ? item.z + SceneTower(item.params, cardLength: size.d).height : item.z + size.w / 2
         case .lift: return item.number("height", 3.35)
         case .speaker:
             // Meyer Sound: góra brył i ramy z olinowania (`VisualizationMeyer.swift`).
@@ -1956,6 +2139,13 @@ enum SceneGeometry {
                     ? hypot(lx, ly) <= max(item.number("width", 1), item.number("depth", 1)) / 2
                     : abs(lx) <= item.number("depth", 1) / 2 && abs(ly) <= item.number("width", 1) / 2
                 if inside { h = item.z + item.number("height", 1) }
+            case .truss:
+                // Wierzch wieży (u430): płyta 31 × 31 cm albo przekrój kratownicy (29 × 29 cm).
+                if SceneTower.isTower(item) {
+                    let tower = SceneTower(item.params)
+                    let half = (tower.top ? SceneStructures.trussTopPlate.side : 0.29) / 2
+                    if abs(lx) <= half && abs(ly) <= half { h = item.z + tower.height }
+                }
             default:
                 break
             }
@@ -2022,7 +2212,18 @@ enum SceneGeometry {
             name = "Scena"
         case .stairs: params["steps"] = .number(2)
         case .led_wall: params["cols"] = .number(8); params["rows"] = .number(5); z = stageHeight; name = "Ekran LED"
-        case .truss: params["count"] = .number(4); z = 3.5; name = "Kratownica"
+        case .truss:
+            // Wieża (u430): jeden odcinek z karty na podstawie aluminiowej 60 × 60 cm (kartę podstawy dokłada edytor).
+            if preset == "tower" {
+                params["upright"] = .flag(true)
+                if let entry, let length = SceneTower.segmentLength(entry.catalog) {
+                    params[SceneStructures.towerSegmentKey(length)] = .number(1)
+                }
+                params["base"] = .text("alu60")
+                name = "Wieża z kratownicy"
+            } else {
+                params["count"] = .number(4); z = 3.5; name = "Kratownica"
+            }
         case .lift: params["height"] = .number(3.35)
         case .fixture:
             let mount = entry?.defaults["mount"] ?? "standing"
@@ -2127,6 +2328,11 @@ enum SceneGeometry {
             // Nakrycie stołu: podkładki pod talerz i kieliszki do szampana z magazynu — po sztuce na miejsce (u402).
             for line in SceneTableware.warehouse(item) { counts[line.equipmentId, default: 0] += line.count }
             guard let id = item.equipmentId else { continue }
+            // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
+            if SceneTower.isTower(item) {
+                for line in SceneTower.warehouse(item, cardLength: catalog[id]?.catalog.size?.d) { counts[line.equipmentId, default: 0] += line.count }
+                continue
+            }
             var n = 1.0
             switch item.kind {
             case .speaker: n = item.number("count", 1)
@@ -2281,6 +2487,10 @@ extension SceneGeometry {
         case .led_wall:
             let width = item.number("cols", 8) * size.w, height = item.number("rows", 5) * size.h
             add(.box, -size.d / 2, 0, item.z + height / 2, size.d, width, height)
+        case .truss where SceneTower.isTower(item):
+            // Wieża (u430): podstawa na wysokości `item.z`, odcinki pionowo jeden na drugim, płyta 31 × 31 cm na górze.
+            let tower = SceneTower(item.params, cardLength: size.d)
+            parts(SceneStructures.trussTower(segments: tower.segments, section: size.w, base: tower.base, top: tower.top), 0, 0, item.z)
         case .truss:
             // Segmenty z karty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek.
             let count = max(1, Int(item.number("count", 4).rounded()))

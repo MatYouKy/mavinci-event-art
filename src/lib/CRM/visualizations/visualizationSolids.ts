@@ -6,14 +6,15 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, itemFloor, roomBounds, sceneKindInfo, seatingChairs, stageCover, stageCoverColor,
-  stageCoverSides, stageTopColor, stageTopCover, stageDecks, type SceneCatalogEntry, type SceneFloor, type SceneItem, type SceneRoom,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, stageCover,
+  stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
+  type SceneItem, type SceneRoom,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
 import { MEYER_CASTER, MEYER_GRID_BOXES, MEYER_LINK, meyerGridPoint, meyerMeshes, meyerPoint, meyerRig, type MeyerMesh, type MeyerRig } from './visualizationMeyer';
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
-import { fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, standMeshes, trussMeshes } from './visualizationStructures';
+import { TRUSS_PLATES, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, standMeshes, trussMeshes, trussTowerMeshes } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
@@ -200,6 +201,12 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       break;
     }
     case 'truss': {
+      // Wieża (u430): podstawa na wysokości `item.z`, odcinki pionowo jeden na drugim, płyta 31 × 31 cm na górze.
+      if (isTrussTower(item)) {
+        const tower = trussTower(p, size.d);
+        parts(trussTowerMeshes(tower.segments, size.w, tower.base, tower.top), 0, 0, item.z);
+        break;
+      }
       // Segmenty z karty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek.
       const count = Math.max(1, Math.round(num(p.count, 4)));
       const length = count * size.d;
@@ -641,6 +648,14 @@ export function surfaceTop(x: number, y: number, items: SceneItem[], exceptId: s
       case 'stage':
         if (lx <= 0 && lx >= -num(p.depth, 4) && Math.abs(ly) <= num(p.width, 6) / 2) h = num(p.height, 0.4);
         break;
+      case 'truss': {
+        // Wierzch wieży (u430): płyta 31 × 31 cm albo przekrój kratownicy (29 × 29 cm).
+        if (!isTrussTower(item)) break;
+        const tower = trussTower(p);
+        const half = (tower.top ? TRUSS_PLATES.top.side : 0.29) / 2;
+        if (Math.abs(lx) <= half && Math.abs(ly) <= half) h = item.z + trussTowerHeight(tower);
+        break;
+      }
       case 'decor': {
         const inside = p.shape === 'cylinder'
           ? Math.hypot(lx, ly) <= Math.max(num(p.width, 1), num(p.depth, 1)) / 2

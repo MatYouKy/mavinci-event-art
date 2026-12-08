@@ -22,6 +22,8 @@ import {
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
   stageTopColor, stageTopCover, withItemDmx,
+  TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide,
+  type TrussTowerParts,
   type DmxPatch, type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
   type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -63,7 +65,9 @@ import { DmxCard, FixtureDmxFields } from './VisualizationDmx';
 import FixtureLightFields from './VisualizationLightFields';
 import { GOBO_MAX_PX, checkSceneLighting, sceneLighting, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 import { dmxRows, freePatch, type DmxRow } from '@/lib/CRM/visualizations/visualizationDmx';
-import { GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, gravityPole } from '@/lib/CRM/visualizations/visualizationStructures';
+import {
+  GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole, towerSegmentKey, type TrussBase,
+} from '@/lib/CRM/visualizations/visualizationStructures';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
@@ -147,6 +151,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [picker, setPicker] = useState<{ kind: SceneKind; replace?: string } | null>(null);
   /** Podkładki pod talerz i kieliszki do szampana z magazynu (panel stołu, u402) — wczytywane przy pierwszym stole. */
   const [tableWare, setTableWare] = useState<TableWare | null>(null);
+  /** Karty magazynu do wieży z kratownicy (u430): odcinki Quadro 290 i podstawy; `null` — jeszcze nie wczytane. */
+  const [towerParts, setTowerParts] = useState<TrussTowerParts | null>(null);
+  const towerPartsRef = useRef<TrussTowerParts | null>(null);
+  const towerPartsLoad = useRef<Promise<TrussTowerParts> | null>(null);
   const [tablesOpen, setTablesOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
   /** Tryb edytora („Sala” / „Aranżacja”); pierwsze wczytanie: pusta scena — „Sala”. */
@@ -739,9 +747,24 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!result.items) { showSnackbar(result.error, 'warning'); return; }
     const name = nextGroupName(usedGroupNames(latest.current, groupNames));
     setGroupNames((names) => ({ ...names, [groupId]: name }));
-    apply(result.items);
+    // Kotwiczenie (u430): lampa na wierzchu wieży, urządzenie pod kratownicą — przesuwa się element razem ze swoją grupą.
+    const first = result.items.find((i) => i.id === a);
+    const second = result.items.find((i) => i.id === b);
+    const anchor = first && second ? linkAnchor(first, second, catalogEntry) : null;
+    let linked = result.items;
+    let movedName = '';
+    if (anchor) {
+      const fixed = new Set(clickSelection(latest.current, anchor.id === a ? b : a));
+      const moved = new Set(clickSelection(latest.current, anchor.id).filter((id) => !fixed.has(id)));
+      const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      linked = linked.map((i) => (moved.has(i.id) ? { ...i, x: r3(i.x + anchor.dx), y: r3(i.y + anchor.dy), z: r3(i.z + anchor.dz) } : i));
+      movedName = linked.find((i) => i.id === anchor.id)?.name ?? '';
+    }
+    apply(linked);
     setSelection(ids);
-    showSnackbar(`Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
+    showSnackbar(anchor
+      ? `Połączone w „${name}”: ${movedName} ${anchor.text} — przesuwają się razem.`
+      : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
   };
   /** „Statyw Gravity” z palety (u425): zaznaczone urządzenia oświetleniowe i głośniki stają na statywie (jak „Mocowanie” w panelu). */
   const standSelected = () => {
@@ -766,6 +789,30 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     } catch {
       return [];
     }
+  }, []);
+  /**
+   * Karty wieży z magazynu (u430): jedno szukanie „Quadro”, także karty bez wymiarów (podstawa aluminiowa); wpisy trafiają
+   * do katalogu sceny — nazwy i sztuki na liście sprzętu.
+   */
+  const loadTowerParts = useCallback((): Promise<TrussTowerParts> => {
+    if (!towerPartsLoad.current) {
+      towerPartsLoad.current = visualizationGet('equipment', { q: 'Quadro', all: '1' }).then((data) => {
+        const parts = trussTowerParts((data.items || []) as SceneCatalogItem[]);
+        const cards = [...Object.values(parts.segments), ...Object.values(parts.bases)].filter((e): e is SceneCatalogItem => !!e);
+        setCatalog((current) => {
+          const next = { ...current };
+          for (const entry of cards) if (!next[entry.equipmentId]) next[entry.equipmentId] = entry;
+          return next;
+        });
+        towerPartsRef.current = parts;
+        setTowerParts(parts);
+        return parts;
+      }).catch((): TrussTowerParts => {
+        towerPartsLoad.current = null;
+        return { segments: {}, bases: {} };
+      });
+    }
+    return towerPartsLoad.current;
   }, []);
   const ungroup = () => {
     const result = ungroupSelection(latest.current, selection);
@@ -1075,6 +1122,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     if (kind === 'buffet') item.name = `Bufet ${latest.current.filter((i) => i.kind === 'buffet').length + 1}`;
     if (STACKABLE_KINDS.includes(kind)) item.z = surfaceTop(item.x, item.y, latest.current);
+    // Wieża (u430): na podłodze albo na scenie pod punktem; podstawa aluminiowa z magazynu.
+    if (isTrussTower(item)) {
+      item.z = surfaceTop(item.x, item.y, latest.current);
+      const base = towerPartsRef.current?.bases.alu60;
+      if (base) item.params.base_id = base.equipmentId;
+    }
     if (WALL_KINDS.includes(kind)) {
       const stuck = snapToWall(item.x, item.y, walls, at ? 1.5 : 1000);
       if (stuck) Object.assign(item, { x: stuck.x, y: stuck.y, rotation: stuck.rotation });
@@ -1093,7 +1146,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (info.equipmentKind === null) { add(choice.kind, null, choice.preset ?? null, at); return; }
     // Sprzęt z wyszukiwania w całym magazynie (u425) — wpis katalogu przychodzi z palety.
     const entry = choice.entry ?? (choice.equipmentId ? allCatalog[choice.equipmentId] : null);
-    if (entry) add(choice.kind, entry, null, at);
+    // Wieża (u430): najpierw karty odcinków i podstaw z magazynu.
+    if (entry && choice.kind === 'truss' && choice.preset === 'tower') void loadTowerParts().then(() => add('truss', entry, 'tower', at));
+    else if (entry) add(choice.kind, entry, null, at);
     else setPicker({ kind: choice.kind });
   };
 
@@ -1431,6 +1486,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       chargers: chargers.filter((i) => isChargerCard(i.catalog.name)), flutes: flutes.filter((i) => isFluteCard(i.catalog.name)),
     }));
   }, [tableSelected]);
+  const trussSelected = selected?.kind === 'truss';
+  useEffect(() => {
+    if (trussSelected && canEdit) void loadTowerParts();
+  }, [trussSelected, canEdit, loadTowerParts]);
   /** Środek sali (oś bez sceny, „Środek sali”). */
   const venueCenter = useMemo(() => {
     const b = venueBounds(lines, (plan?.parts ?? []).map((p) => ({ outline: p.outline })), plan ? null : room, shapes);
@@ -1595,7 +1654,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
               onEditDecor={decor ? () => setComposer({ itemId: selected.id }) : null}
               onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
-              tableWare={tableWare} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
+              tableWare={tableWare} towerParts={towerParts} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
               onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
               onDressTables={tableSelected ? () => dressAllTables(selected) : null}
               onDuplicate={duplicate} onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id })}
@@ -2065,8 +2124,11 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
-  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables, surface, dmx, lightFields,
+  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
+  lightFields,
 }: {
+  /** Karty odcinków i podstaw wieży z magazynu (u430); `null` — jeszcze się wczytują. */
+  towerParts: TrussTowerParts | null;
   /** Adres DMX urządzenia (u408): patch sceny i pierwszy wolny adres; `null` — element bez adresu DMX. */
   dmx: { rows: DmxRow[]; free: () => DmxPatch | null } | null;
   /** Światło urządzenia (u413): kolor, jasność, kąt, kierunek głowicy; `null` — element bez światła. */
@@ -2148,7 +2210,7 @@ function ItemPanel({
         {numberField('Y', item.y, (v) => onChange({ y: v }))}
         {numberField('Kierunek', item.rotation, (v) => onChange({ rotation: normalizeDegrees(v) }), 1, '°')}
         {!LOCKED_HEIGHT_KINDS.includes(item.kind) &&
-          numberField(item.kind === 'truss' ? 'Wysokość (środek)' : 'Wysokość podstawy', item.z, (v) => onChange({ z: v }))}
+          numberField(item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)' : 'Wysokość podstawy', item.z, (v) => onChange({ z: v }))}
         {item.kind === 'speaker' && numberField('Pochylenie', item.tilt, (v) => onChange({ tilt: v }), 1, '°')}
       </div>
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
@@ -2167,7 +2229,7 @@ function ItemPanel({
         )}
       </div>
       <div className="grid grid-cols-2 gap-2">
-        {(SCENE_NUMBER_PARAMS[item.kind] || []).map((spec) => (
+        {(isTrussTower(item) ? [] : SCENE_NUMBER_PARAMS[item.kind] || []).map((spec) => (
           <label key={spec.key} className="block">
             <span className={label}>{spec.label}{spec.unit ? ` [${spec.unit}]` : ''}</span>
             <input type="number" min={spec.min} max={spec.max} step={item.kind === 'stage' && entry?.catalog.size_m && (spec.key === 'width' || spec.key === 'depth')
@@ -2189,6 +2251,7 @@ function ItemPanel({
           <p className={`text-xs ${passageStatus.conflict ? 'text-red-300' : 'text-[#e5e4e2]/60'}`}>{passageStatus.text}</p>
         </div>
       )}
+      {item.kind === 'truss' && <TrussPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} parts={towerParts} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
         <TableDressingPanel item={item} canEdit={canEdit} onChange={onChange} ware={tableWare} owned={owned} nameOf={nameOf} onWare={onWare}
           onAllTables={onDressTables} />
@@ -2937,6 +3000,140 @@ interface TableWare { chargers: SceneCatalogItem[]; flutes: SceneCatalogItem[] }
  * albo tylko w widoku), serwetki, sztućce i kieliszki; rzędy krzeseł — tylko krzesła. Podkładki i kieliszki do szampana
  * z magazynu idą do zapotrzebowania (sztuka na miejsce).
  */
+/**
+ * Kratownica (u430): pozioma (odcinki z karty w jednej linii) albo wieża — odcinki z magazynu od dołu, podstawa przy podłodze,
+ * płyta 31 × 31 cm na górze pod lampę.
+ */
+function TrussPanel({ item, entry, canEdit, onChange, parts }: {
+  item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void;
+  /** Karty odcinków i podstaw z magazynu; `null` — jeszcze się wczytują. */
+  parts: TrussTowerParts | null;
+}) {
+  const upright = isTrussTower(item);
+  const size = entry?.catalog.size_m ?? null;
+  const cardLength = size?.d ?? 2;
+  const set = (patch: Record<string, SceneParamValue | null>, extra: Partial<SceneItem> = {}) => {
+    const params: Record<string, SceneParamValue> = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange({ ...extra, params });
+  };
+  const setUpright = (on: boolean) => {
+    if (on === upright) return;
+    if (on) {
+      const segment = entry ? trussSegmentFromCard(entry.catalog) : null;
+      set({ upright: true, count: null, ...(segment ? { [towerSegmentKey(segment)]: 1 } : {}), base: 'alu60', base_id: parts?.bases.alu60?.equipmentId ?? null },
+        { z: 0, ...(item.name === 'Kratownica' ? { name: 'Wieża z kratownicy' } : {}) });
+      return;
+    }
+    const cleared: Record<string, SceneParamValue | null> = { upright: null, base: null, base_id: null, top_plate: null, count: 4 };
+    for (const length of TRUSS_SEGMENTS) {
+      cleared[towerSegmentKey(length)] = null;
+      cleared[`${towerSegmentKey(length)}_id`] = null;
+    }
+    set(cleared, { z: 3.5, ...(item.name === 'Wieża z kratownicy' ? { name: 'Kratownica' } : {}) });
+  };
+  const orientation = (
+    <label className="block">
+      <span className={label}>Ustawienie</span>
+      <select className={inputClass} disabled={!canEdit} value={upright ? 'tower' : 'flat'} onChange={(e) => setUpright(e.target.value === 'tower')}>
+        <option value="flat">Pozioma — odcinki w linii (rampa)</option>
+        <option value="tower">Stojąca — wieża na podstawie</option>
+      </select>
+    </label>
+  );
+  if (!upright) {
+    return (
+      <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+        {orientation}
+        <p className="text-xs text-[#e5e4e2]/50">
+          Lampę podwieszoną przysuń pod kratownicę, zaznacz oba elementy i kliknij ikonę powiązania — zawiśnie na dolnej rurze i będzie się przesuwać razem z kratownicą.
+        </p>
+      </div>
+    );
+  }
+  const tower = trussTower(item.params, cardLength);
+  const height = trussTowerHeight(tower);
+  const side = trussTowerSide(tower, size?.w ?? 0.29);
+  const countOf = (length: number) => tower.segments.filter((l) => l === length).length;
+  const setCount = (length: number, value: number) => {
+    if (!Number.isFinite(value)) return;
+    const n = Math.max(0, Math.min(TOWER_LIMITS.each, Math.round(value)));
+    const patch: Record<string, SceneParamValue | null> = {};
+    let total = 0;
+    for (const l of TRUSS_SEGMENTS) {
+      const count = l === length ? n : countOf(l);
+      patch[towerSegmentKey(l)] = count;
+      total += count * l;
+    }
+    if (total <= 0 || total > TOWER_LIMITS.height + 1e-9) return;
+    const key = towerSegmentKey(length);
+    const own = item.params[`${key}_id`];
+    patch[`${key}_id`] = n > 0 ? parts?.segments[key]?.equipmentId ?? (typeof own === 'string' ? own : null) : null;
+    set(patch);
+  };
+  const setBase = (value: string) => {
+    if (value === 'none') { set({ base: 'none', base_id: null }); return; }
+    const base = value as TrussBase;
+    set({ base, base_id: parts?.bases[base]?.equipmentId ?? null });
+  };
+  const baseCard = tower.base ? parts?.bases[tower.base] ?? null : null;
+  const baseCounted = typeof item.params.base_id === 'string';
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      {orientation}
+      <p className={label}>Odcinki Quadro 290 od dołu (dłuższe niżej)</p>
+      {TRUSS_SEGMENTS.map((length) => {
+        const card = parts?.segments[towerSegmentKey(length)] ?? null;
+        const owned = card?.catalog.quantity_owned ?? null;
+        const n = countOf(length);
+        return (
+          <label key={length} className="flex items-center gap-2 text-xs">
+            <span className="w-12 text-[#e5e4e2]/80">{metresShort(length)} m</span>
+            <input type="number" min={0} max={TOWER_LIMITS.each} step={1} disabled={!canEdit} className={`${inputClass} w-16`} value={n}
+              onChange={(e) => setCount(length, Number(e.target.value))} />
+            <span className={owned !== null && n > owned ? 'text-amber-300' : 'text-[#e5e4e2]/50'}>
+              {card ? `w magazynie ${owned ?? '?'} szt.` : parts ? 'brak karty w magazynie' : ''}
+            </span>
+          </label>
+        );
+      })}
+      <p className="text-xs text-[#e5e4e2]/50">Razem najwyżej {TOWER_LIMITS.height} m odcinków, każdej długości do {TOWER_LIMITS.each} szt.</p>
+      <label className="block">
+        <span className={label}>Podstawa przy podłodze</span>
+        <select className={inputClass} disabled={!canEdit} value={tower.base ?? 'none'} onChange={(e) => setBase(e.target.value)}>
+          {TRUSS_BASES.map((base) => {
+            const card = parts?.bases[base];
+            return <option key={base} value={base}>{TRUSS_PLATES[base].label}{card ? ` — magazyn (${card.catalog.quantity_owned ?? '?'} szt.)` : ''}</option>;
+          })}
+          <option value="none">Bez podstawy</option>
+        </select>
+      </label>
+      {tower.base && !baseCounted && (
+        <p className="text-xs text-amber-300">
+          Podstawa nie liczy się do listy sprzętu — {baseCard ? 'karta jest w magazynie.' : parts ? 'nie ma jej karty w magazynie.' : 'wczytuję magazyn…'}
+          {baseCard && canEdit && (
+            <button type="button" className="ml-1 text-[#d3bb73] hover:underline" onClick={() => set({ base_id: baseCard.equipmentId })}>Policz z magazynu</button>
+          )}
+        </p>
+      )}
+      <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+        <input type="checkbox" disabled={!canEdit} checked={tower.top} onChange={(e) => set({ top_plate: e.target.checked ? true : null })} />
+        {TRUSS_PLATES.top.label} na górze — pod lampę
+      </label>
+      {tower.top && <p className="text-xs text-[#e5e4e2]/50">Takiej płyty nie ma w magazynie — nie liczy się do listy sprzętu.</p>}
+      <p className="text-xs text-[#e5e4e2]/80">
+        Wysokość wieży {metres(height)} — wierzch {metres(item.z + height)} nad podłogą; obrys {Math.round(side * 100)} × {Math.round(side * 100)} cm.
+      </p>
+      <p className="text-xs text-[#e5e4e2]/50">
+        Lampę na wieży: przysuń ją, zaznacz oba elementy i kliknij ikonę powiązania — stanie na środku wierzchu i będzie się przesuwać razem z wieżą.
+      </p>
+    </div>
+  );
+}
+
 function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWare, onAllTables }: {
   item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void;
   /** `null` — sprzęt z magazynu jeszcze się wczytuje. */

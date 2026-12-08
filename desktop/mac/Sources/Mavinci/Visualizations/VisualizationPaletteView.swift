@@ -132,10 +132,15 @@ struct VisualizationPaletteView: View {
             for kind in group.kinds where kind != .composition {
                 if let equipment = kind.equipmentKind, equipment != .prop {
                     let entries = store.fullCatalog.filter { $0.sceneKind == kind }
-                    let leaves = entries.isEmpty
+                    var leaves = entries.isEmpty
                         ? [PaletteLeaf(id: "\(kind.rawValue):none", label: "Brak w katalogu — wpis „Wizualizacja” na karcie sprzętu", color: kind.color, disabled: true)]
                         : entries.map { PaletteLeaf(id: "\(kind.rawValue):\($0.equipmentId)", label: $0.catalog.name, color: kind.color,
                                                     choice: VisualizationPaletteChoice(kind: kind, equipmentID: $0.equipmentId)) }
+                    // Wieża (u430): kratownica stojąca z odcinków z magazynu na podstawie — odcinek z karty Quadro 290.
+                    if kind == .truss, let segment = entries.first(where: { SceneTower.segmentLength($0.catalog) != nil }) {
+                        leaves.append(PaletteLeaf(id: "truss:tower", label: "Wieża z kratownicy (stojąca)", color: kind.color,
+                                                  choice: VisualizationPaletteChoice(kind: .truss, equipmentID: segment.equipmentId, preset: "tower")))
+                    }
                     branches.append(PaletteBranch(id: kind.rawValue, label: kind.label, leaves: leaves))
                 } else if kind == .prop {
                     loose.append(PaletteLeaf(id: "prop", label: "Inny sprzęt z magazynu…", color: kind.color, action: .other))

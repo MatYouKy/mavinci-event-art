@@ -55,7 +55,7 @@ export async function GET(request: Request) {
       case 'get': return nativeJson(await getVisualization(ctx, params.get('id') || '', requestOrigin(request)));
       case 'build_state': return nativeJson(await visualizationBuildState(ctx, params.get('id') || ''));
       case 'catalog': return nativeJson(await visualizationCatalog(ctx));
-      case 'equipment': return nativeJson(await visualizationEquipmentSearch(ctx, params.get('q') || ''));
+      case 'equipment': return nativeJson(await visualizationEquipmentSearch(ctx, params.get('q') || '', params.get('all') === '1'));
       case 'locations': return nativeJson(await visualizationLocations(ctx, params.get('offerId')));
       case 'links': return nativeJson(await visualizationLinks(ctx, params.get('q') || ''));
       case 'blocks': return nativeJson(await visualizationBlocks(ctx));

@@ -5,6 +5,7 @@ Bryły z kart producentów zamiast prostopadłościanów:
 
 - kratownica Alustage System Quadro 290 (bok 290 mm, rury główne 50 × 2 mm, diagonale 20 × 2 mm, złącza stożkowe SZ02.10
   z gniazdami i sworzniami na końcach, poprzeczki przy końcach, diagonale w zygzak ok. 45°); długość i bok z karty segmentu;
+  od u430 także wieża — odcinki pionowo na podstawie Quadro 60 × 60 / 80 × 80 cm, płyta 31 × 31 cm na górze;
 - winda Work Pro LW 265 D (5 sekcji stalowych, wysokość 1,8–6,5 m, podpory na 1,8 × 1,8 m ze stopami, korba z bębnem,
   gniazdo 35 mm z widłami na kratownicę);
 - urządzenia z wymiarów karty: głowa ruchoma (podstawa z wyświetlaczem, obrotnica, jarzmo, głowica pochylona 45° do przodu —
@@ -284,18 +285,14 @@ def round_half_up(x: float) -> int:
     return int(math.floor(x + 0.5))
 
 
-def truss_parts(length: float, section: float, black: bool = True):
-    """Segment kratownicy wzdłuż osi Y (środek w (0, 0, 0)) — jak ``trussMeshes`` w CRM."""
-    L = max(0.1, length)
-    S = max(0.1, section)
-    parts = _Pieces()
-    metal = parts.of(TRUSS["black"] if black else TRUSS["silver"])
-    pins = parts.of(TRUSS["steel"])
+def _truss_segment(metal, pins, L: float, S: float, at3) -> None:
+    """Jeden segment (rury, gniazda złączy, sworznie, poprzeczki, diagonale); ``at3(x, along, y)`` — punkt przekroju (x, y)
+    i położenie wzdłuż segmentu (−L/2…L/2) na punkt bryły: poziomo wzdłuż Y albo pionowo w wieży (u430) — jak ``trussSegment`` w CRM."""
     c = S / 2 - TRUSS["chord"]
     corners = [(-c, -c), (c, -c), (c, c), (-c, c)]
 
     def at(k, y):
-        return (corners[k][0], y, corners[k][1])
+        return at3(corners[k][0], y, corners[k][1])
 
     h = L / 2
     sleeve = min(TRUSS["sleeve_length"], L / 4)
@@ -305,7 +302,7 @@ def truss_parts(length: float, section: float, black: bool = True):
             metal.frustum(at(k, end * h), at(k, end * (h - sleeve)), TRUSS["sleeve"], TRUSS["sleeve"], 12, True)
             y = end * (h - min(TRUSS["pin_from"], sleeve / 2))
             x, z = corners[k]
-            pins.frustum((x - TRUSS["sleeve"] - 0.012, y, z), (x + TRUSS["sleeve"] + 0.012, y, z), TRUSS["pin"], TRUSS["pin"], 6, True)
+            pins.frustum(at3(x - TRUSS["sleeve"] - 0.012, y, z), at3(x + TRUSS["sleeve"] + 0.012, y, z), TRUSS["pin"], TRUSS["pin"], 6, True)
     end_brace = min(TRUSS["end_brace"], L / 3)
     for end in (-1, 1):
         y = end * (h - end_brace)
@@ -320,6 +317,49 @@ def truss_parts(length: float, section: float, black: bool = True):
             for k in range(bays):
                 p, q = (a, b) if (k + f) % 2 == 0 else (b, a)
                 metal.frustum(at(p, y0 + k * step), at(q, y0 + (k + 1) * step), TRUSS["brace"], TRUSS["brace"], 6, False)
+
+
+def truss_parts(length: float, section: float, black: bool = True, upright: bool = False):
+    """Segment kratownicy wzdłuż osi Y (środek w (0, 0, 0)) — jak ``trussMeshes`` w CRM; ``upright`` (u430) — pionowo wzdłuż Z
+    (odcinek wieży)."""
+    L = max(0.1, length)
+    S = max(0.1, section)
+    parts = _Pieces()
+    metal = parts.of(TRUSS["black"] if black else TRUSS["silver"])
+    pins = parts.of(TRUSS["steel"])
+    if upright:
+        _truss_segment(metal, pins, L, S, lambda x, along, y: (x, y, along))
+    else:
+        _truss_segment(metal, pins, L, S, lambda x, along, y: (x, along, y))
+    return parts.done()
+
+
+# --- wieża z kratownicy (u430) ------------------------------------------------------------------------------------------------
+
+# Odcinki Quadro 290 z magazynu [m] (od dołu najdłuższe) i płyty: podstawy przy podłodze (grubość blachy z karty; aluminiowa —
+# karta bez wymiarów, 5 mm jak Alustage W.PDS98.00) i płyta 31 × 31 cm na górze pod lampę (grubość przyjęta 8 mm) — jak
+# ``TRUSS_SEGMENTS`` / ``TRUSS_PLATES`` w CRM.
+TRUSS_SEGMENTS = (2.0, 1.5, 1.0, 0.75)
+TRUSS_PLATES = {
+    "alu60": {"label": "Podstawa aluminiowa Quadro 60 × 60 cm", "side": 0.6, "thickness": 0.005, "color": TRUSS["silver"]},
+    "steel60": {"label": "Podstawa stalowa Quadro 60 × 60 cm", "side": 0.6, "thickness": 0.005, "color": TRUSS["steel"]},
+    "heavy60": {"label": "Podstawa ciężka stalowa Quadro 60 × 60 cm", "side": 0.6, "thickness": 0.01, "color": TRUSS["steel"]},
+    "steel80": {"label": "Podstawa stalowa Quadro 80 × 80 cm", "side": 0.8, "thickness": 0.005, "color": TRUSS["steel"]},
+    "top": {"label": "Płyta Quadro 290 31 × 31 cm", "side": 0.31, "thickness": 0.008, "color": TRUSS["black"]},
+}
+
+
+def tower_height(segments, base: str | None, top: bool) -> float:
+    """Wysokość wieży od spodu podstawy do wierzchu [m] — jak ``towerHeight`` w CRM."""
+    return (TRUSS_PLATES[base]["thickness"] if base else 0.0) + sum(segments) + (TRUSS_PLATES["top"]["thickness"] if top else 0.0)
+
+
+def plate_parts(kind: str):
+    """Płyta wieży (``TRUSS_PLATES``): kwadrat w (0, 0), spód w Z = 0."""
+    plate = TRUSS_PLATES[kind]
+    half = plate["side"] / 2
+    parts = _Pieces()
+    parts.of(plate["color"]).box(-half, half, -half, half, 0.0, plate["thickness"])
     return parts.done()
 
 
@@ -755,8 +795,12 @@ def to_mesh(parts) -> trimesh.Trimesh:
     return mesh
 
 
-def truss_mesh(length: float, section: float, black: bool = True) -> trimesh.Trimesh:
-    return to_mesh(truss_parts(length, section, black))
+def truss_mesh(length: float, section: float, black: bool = True, upright: bool = False) -> trimesh.Trimesh:
+    return to_mesh(truss_parts(length, section, black, upright))
+
+
+def plate_mesh(kind: str) -> trimesh.Trimesh:
+    return to_mesh(plate_parts(kind))
 
 
 def lift_mesh(height: float) -> trimesh.Trimesh:

@@ -16,7 +16,9 @@ import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } fro
 import { formatSplays, meyerRig } from './visualizationMeyer';
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
-import { defaultAim, fixtureKind, fixtureSpec } from './visualizationStructures';
+import {
+  TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, towerHeight, towerSegmentKey, type TrussBase,
+} from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
 export const VISUALIZATION_SCENE_VERSION = 1;
@@ -432,6 +434,151 @@ export const normalizeDegrees = (deg: number) => {
   return round(d > 180 ? d - 360 : d, 2);
 };
 
+// MARK: Wieża z kratownicy (u430)
+
+/** Odcinków jednej długości w wieży najwyżej i łączna długość odcinków [m]. */
+export const TOWER_LIMITS = { each: 6, height: 10 } as const;
+
+export interface TrussTower {
+  /** Długości odcinków od dołu [m] — najdłuższe niżej. */
+  segments: number[];
+  /** Podstawa przy podłodze; `null` — bez podstawy (np. wieża przykręcona do sceny). */
+  base: TrussBase | null;
+  /** Płyta 31 × 31 cm na górze — pod lampę. */
+  top: boolean;
+}
+
+/** Kratownica stojąca (wieża) zamiast poziomej. */
+export const isTrussTower = (item: Pick<SceneItem, 'kind' | 'params'>) => item.kind === 'truss' && item.params.upright === true;
+
+/** Wieża z parametrów elementu (`seg_2000` … — sztuki odcinka, `base`, `top_plate`); bez odcinków — jeden odcinek z karty. */
+export function trussTower(p: Record<string, SceneParamValue>, cardLength = 2): TrussTower {
+  const segments: number[] = [];
+  for (const length of TRUSS_SEGMENTS) {
+    const n = Math.max(0, Math.min(TOWER_LIMITS.each, Math.round(num(p[towerSegmentKey(length)], 0))));
+    for (let k = 0; k < n; k++) segments.push(length);
+  }
+  if (!segments.length) segments.push(cardLength);
+  const base = p.base === 'none' ? null : TRUSS_BASES.includes(p.base as TrussBase) ? (p.base as TrussBase) : 'alu60';
+  return { segments, base, top: p.top_plate === true };
+}
+
+/** Wysokość wieży od spodu podstawy do wierzchu [m]. */
+export const trussTowerHeight = (tower: TrussTower) => towerHeight(tower.segments, tower.base, tower.top);
+
+/** Bok kwadratu obrysu wieży w rzucie [m]: podstawa, płyta na górze albo przekrój kratownicy. */
+export const trussTowerSide = (tower: TrussTower, section: number) =>
+  Math.max(section, tower.base ? TRUSS_PLATES[tower.base].side : 0, tower.top ? TRUSS_PLATES.top.side : 0);
+
+/**
+ * Karty magazynu wieży i sztuki: odcinki (`seg_2000_id` …; bez wpisu — karta elementu, jeśli ma tę długość) i podstawa
+ * (`base_id`). Płyty 31 × 31 nie ma w magazynie — bez pozycji.
+ */
+export function trussTowerWarehouse(item: Pick<SceneItem, 'equipmentId' | 'params'>, cardLength: number | null): { equipmentId: string; count: number }[] {
+  const p = item.params;
+  const tower = trussTower(p, cardLength ?? 2);
+  const out = new Map<string, number>();
+  for (const length of Array.from(new Set(tower.segments))) {
+    const n = tower.segments.filter((l) => l === length).length;
+    const own = p[`${towerSegmentKey(length)}_id`];
+    const id = typeof own === 'string' && UUID.test(own) ? own
+      : cardLength !== null && Math.abs(cardLength - length) < 0.005 ? item.equipmentId : null;
+    if (id) out.set(id, (out.get(id) ?? 0) + n);
+  }
+  if (tower.base && typeof p.base_id === 'string' && UUID.test(p.base_id)) out.set(p.base_id, (out.get(p.base_id) ?? 0) + 1);
+  return Array.from(out, ([equipmentId, count]) => ({ equipmentId, count }));
+}
+
+/** Rodzaj podstawy z nazwy karty magazynu (aluminiowa / ciężka stalowa / stalowa 60 albo 80 cm); `null` — to nie podstawa Quadro. */
+export function trussBaseFromName(name: string): TrussBase | null {
+  const n = name.toLowerCase();
+  if (!/podstaw|base/.test(n) || !/quadro/.test(n)) return null;
+  if (/80\s*(cm)?\s*x\s*80/.test(n)) return 'steel80';
+  if (!/60\s*(cm)?\s*x\s*60/.test(n)) return null;
+  if (/alu/.test(n)) return 'alu60';
+  if (/ciężk|ciezk|heavy/.test(n)) return 'heavy60';
+  return 'steel60';
+}
+
+/** Długość odcinka kratownicy Quadro 290 z karty magazynu [m] (z wymiarów, inaczej z nazwy „TRAWERS 1,5m …”); `null` — to nie odcinek. */
+export function trussSegmentFromCard(entry: Pick<SceneCatalogEntry, 'name' | 'size_m'>): number | null {
+  const n = entry.name.toLowerCase();
+  if (!/trawers|kratownic|truss/.test(n) || !/quadro|290/.test(n) || /rurk|tube|złącz|zlacz|uchwyt/.test(n)) return null;
+  const fromName = /(\d+(?:[.,]\d+)?)\s*m\b/.exec(n);
+  const length = entry.size_m?.d ?? (fromName ? Number(fromName[1].replace(',', '.')) : NaN);
+  return TRUSS_SEGMENTS.find((l) => Math.abs(l - length) < 0.005) ?? null;
+}
+
+/** Karty magazynu do wieży (u430): odcinki Quadro 290 według długości (`seg_2000` …) i podstawy według rodzaju. */
+export interface TrussTowerParts {
+  segments: Record<string, SceneCatalogItem>;
+  bases: Partial<Record<TrussBase, SceneCatalogItem>>;
+}
+
+/** Karty wieży z wyników szukania „Quadro” w magazynie (także bez wymiarów na karcie); przy kilku kartach jednego rodzaju — pierwsza po nazwie. */
+export function trussTowerParts(items: SceneCatalogItem[]): TrussTowerParts {
+  const out: TrussTowerParts = { segments: {}, bases: {} };
+  for (const item of [...items].sort((a, b) => a.catalog.name.localeCompare(b.catalog.name, 'pl'))) {
+    const length = trussSegmentFromCard(item.catalog);
+    if (length !== null) {
+      const key = towerSegmentKey(length);
+      if (!out.segments[key]) out.segments[key] = item;
+      continue;
+    }
+    const base = trussBaseFromName(item.catalog.name);
+    if (base && !out.bases[base]) out.bases[base] = item;
+  }
+  return out;
+}
+
+/**
+ * Kotwiczenie przy szybkim łączeniu (u430): lampa stojąca, element dekoracji albo rekwizyt staje na środku wierzchu wieży;
+ * urządzenie wiszące — pod kratownicą poziomą, na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej. Przesunięcie
+ * dla elementu (całej jego grupy) albo `null`.
+ */
+export function linkAnchor(
+  a: SceneItem, b: SceneItem, entryOf: (item: SceneItem) => SceneCatalogEntry | null,
+): { id: string; dx: number; dy: number; dz: number; text: string } | null {
+  for (const [truss, other] of [[a, b], [b, a]] as const) {
+    if (truss.kind !== 'truss' || other.kind === 'truss') continue;
+    const mount = other.kind === 'fixture' ? (other.params.mount === 'hanging' ? 'hanging' : other.params.mount === 'stand' ? 'stand' : 'standing')
+      : other.kind === 'speaker' ? (other.params.stack === 'flown' ? 'hanging' : other.params.stack === 'stand' ? 'stand' : 'standing')
+        : ['prop', 'composition', 'decor'].includes(other.kind) ? 'standing' : null;
+    if (!mount || mount === 'stand') return null;
+    const size = entryOf(truss)?.size_m ?? DEFAULT_SIZE;
+    const move = (x: number, y: number, z: number, text: string) => {
+      const dx = round(x - other.x);
+      const dy = round(y - other.y);
+      const dz = round(z - other.z);
+      return dx || dy || dz ? { id: other.id, dx, dy, dz, text } : null;
+    };
+    if (isTrussTower(truss)) {
+      if (mount !== 'standing') return null;
+      const top = truss.z + trussTowerHeight(trussTower(truss.params, size.d));
+      return move(truss.x, truss.y, top, `na wierzchu wieży (${round(top, 2).toLocaleString('pl-PL')} m)`);
+    }
+    // Kratownica pozioma: odcinki wzdłuż lokalnej osi Y, przekrój w poprzek (`sceneItemBounds`).
+    const r = (truss.rotation * Math.PI) / 180;
+    const c = Math.cos(r);
+    const s = Math.sin(r);
+    const dx = other.x - truss.x;
+    const dy = other.y - truss.y;
+    const half = (Math.max(1, Math.round(num(truss.params.count, 4))) * size.d) / 2;
+    const along = Math.max(-half, Math.min(half, -dx * s + dy * c));
+    const chord = size.w / 2 - TRUSS.chord;
+    const across = mount === 'hanging' ? (dx * c + dy * s >= 0 ? chord : -chord) : 0;
+    const x = truss.x + across * c - along * s;
+    const y = truss.y + across * s + along * c;
+    if (mount === 'hanging') {
+      const z = truss.z - size.w / 2;
+      return move(x, y, z, `pod kratownicą (${round(z, 2).toLocaleString('pl-PL')} m)`);
+    }
+    const z = truss.z + size.w / 2;
+    return move(x, y, z, `na kratownicy (${round(z, 2).toLocaleString('pl-PL')} m)`);
+  }
+  return null;
+}
+
 export function emptyScene(room: SceneRoom | null = null): VisualizationScene {
   return { format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: [], ...(room ? { room } : {}) };
 }
@@ -797,11 +944,21 @@ export function newSceneItem(
       z = stageHeight;
       name = 'Ekran LED';
       break;
-    case 'truss':
+    case 'truss': {
+      // Wieża (u430): jeden odcinek z karty stojący na podstawie aluminiowej 60 × 60 cm (karty podstawy dokłada edytor).
+      const segment = preset === 'tower' && entry ? trussSegmentFromCard(entry.catalog) : null;
+      if (preset === 'tower') {
+        params.upright = true;
+        if (segment) params[towerSegmentKey(segment)] = 1;
+        params.base = 'alu60';
+        name = 'Wieża z kratownicy';
+        break;
+      }
       params.count = 4;
       z = 3.5;
       name = 'Kratownica';
       break;
+    }
     case 'lift':
       params.height = 3.35;
       break;
@@ -1182,6 +1339,11 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       break;
     }
     case 'truss': {
+      if (isTrussTower(item)) {
+        const half = trussTowerSide(trussTower(p, size.d), size.w) / 2;
+        x0 = -half; x1 = half; y0 = -half; y1 = half;
+        break;
+      }
       const length = num(p.count, 4) * size.d;
       x0 = -size.w / 2; x1 = size.w / 2; y0 = -length / 2; y1 = length / 2;
       break;
@@ -1246,7 +1408,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
   switch (item.kind) {
     case 'stage': return num(p.height, 0.4);
     case 'led_wall': return item.z + num(p.rows, 5) * size.h;
-    case 'truss': return item.z + size.w / 2;
+    case 'truss': return isTrussTower(item) ? item.z + trussTowerHeight(trussTower(p, size.d)) : item.z + size.w / 2;
     case 'lift': return num(p.height, 3.35);
     case 'speaker': {
       // Meyer Sound: góra brył i ramy z olinowania (`visualizationMeyer.ts`).
@@ -1358,6 +1520,40 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         return { scene: null, error: `${info.label}: jasność ekranu od 0 do 100%.` };
       }
       if (Math.round(n) !== SCREEN_LEVEL_DEFAULT) params.screen_level = Math.round(n);
+    }
+    if (kind === 'truss') {
+      // Wieża z kratownicy (u430): sztuki odcinków z magazynu, ich karty, podstawa i płyta na górze.
+      if (source.upright !== undefined) params.upright = source.upright === true;
+      let height = 0;
+      let given = false;
+      for (const length of TRUSS_SEGMENTS) {
+        const key = towerSegmentKey(length);
+        if (source[key] !== undefined && source[key] !== null) {
+          const n = Number(source[key]);
+          if (!Number.isInteger(n) || n < 0 || n > TOWER_LIMITS.each) {
+            return { scene: null, error: `${info.label}: odcinków ${String(length).replace('.', ',')} m od 0 do ${TOWER_LIMITS.each}.` };
+          }
+          params[key] = n;
+          height += n * length;
+          given = true;
+        }
+        const card = source[`${key}_id`];
+        if (card !== undefined && card !== null && card !== '') {
+          if (typeof card !== 'string' || !UUID.test(card)) return { scene: null, error: `${info.label}: nieprawidłowy odcinek z magazynu.` };
+          params[`${key}_id`] = card;
+        }
+      }
+      if (params.upright === true && given && height <= 0) return { scene: null, error: `${info.label}: wieża potrzebuje co najmniej jednego odcinka.` };
+      if (height > TOWER_LIMITS.height + 1e-9) return { scene: null, error: `${info.label}: wieża — najwyżej ${TOWER_LIMITS.height} m odcinków.` };
+      if (source.base !== undefined && source.base !== null) {
+        if (source.base !== 'none' && !TRUSS_BASES.includes(source.base as TrussBase)) return { scene: null, error: `${info.label}: nieznana podstawa wieży.` };
+        params.base = source.base as string;
+      }
+      if (source.base_id !== undefined && source.base_id !== null && source.base_id !== '') {
+        if (typeof source.base_id !== 'string' || !UUID.test(source.base_id)) return { scene: null, error: `${info.label}: nieprawidłowa podstawa z magazynu.` };
+        params.base_id = source.base_id;
+      }
+      if (source.top_plate !== undefined) params.top_plate = source.top_plate === true;
     }
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' || source.mount === 'stand' ? source.mount : 'standing';
@@ -1525,6 +1721,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
 export const sceneEquipmentIds = (scene: VisualizationScene) => Array.from(new Set(scene.items.flatMap((item) => [
   item.equipmentId, ...(item.decor ? decorBom(item.decor).map((line) => line.equipmentId) : []),
   ...tableWarehouse(item.kind, item.params).map((line) => line.equipmentId),
+  ...(isTrussTower(item) ? trussTowerWarehouse(item, null).map((line) => line.equipmentId) : []),
 ]).filter((id): id is string => !!id)));
 
 /** Miejsca przy stołach i liczba stołów. */
@@ -1551,6 +1748,13 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     // Nakrycie stołu: podkładki pod talerz i kieliszki do szampana z magazynu — po sztuce na miejsce (u402).
     for (const line of tableWarehouse(item.kind, item.params)) counts.set(line.equipmentId, (counts.get(line.equipmentId) ?? 0) + line.count);
     if (!item.equipmentId) continue;
+    // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
+    if (isTrussTower(item)) {
+      for (const line of trussTowerWarehouse(item, catalog[item.equipmentId]?.size_m?.d ?? null)) {
+        counts.set(line.equipmentId, (counts.get(line.equipmentId) ?? 0) + line.count);
+      }
+      continue;
+    }
     const p = item.params;
     let n = 1;
     if (item.kind === 'speaker') n = num(p.count, 1);
@@ -1579,6 +1783,18 @@ export interface CadSceneResult {
  * parametry jak w `geometry.py` (scena z podestów z katalogu, kratownica z odcinków, stoły numerowane po kolei).
  * Bez sceny — punkt 0 w środku zakresu elementów, widownia wzdłuż +X rzutu.
  */
+/**
+ * Wpis katalogu dla cad-service: pokrycie (`coverage`) i pobór (`power_w`) zna tylko edytor — cad-service przyjmuje wyłącznie
+ * pola `CatalogEntry`; komórki urządzenia (`light`, u414) idą w parametrach elementu.
+ */
+function cadCatalogFields(entry: SceneCatalogEntry, models: Record<string, string>): Record<string, unknown> {
+  const fields: Record<string, unknown> = { ...entry };
+  delete fields.coverage;
+  delete fields.power_w;
+  delete fields.light;
+  return { ...fields, ...(models[entry.key] ? { model_glb: models[entry.key] } : {}) };
+}
+
 export function cadScene(
   name: string, scene: VisualizationScene, catalog: Record<string, SceneCatalogEntry>,
   venue: { parts: string[]; room?: SceneRoom | null; ceiling?: number } | null, models: Record<string, string> = {},
@@ -1695,15 +1911,7 @@ export function cadScene(
       problems.push(`${item.name}: na karcie sprzętu brakuje wymiarów — pominięty.`);
       continue;
     }
-    if (entry) {
-      // Pokrycie (`coverage`) i pobór (`power_w`) zna tylko edytor — cad-service przyjmuje wyłącznie pola `CatalogEntry`; komórki
-      // urządzenia (`light`, u414) idą w parametrach elementu.
-      const fields: Record<string, unknown> = { ...entry };
-      delete fields.coverage;
-      delete fields.power_w;
-      delete fields.light;
-      usedCatalog[entry.key] = { ...fields, ...(models[entry.key] ? { model_glb: models[entry.key] } : {}) };
-    }
+    if (entry) usedCatalog[entry.key] = cadCatalogFields(entry, models);
     const at = local(item.x, item.y);
     const p = item.params;
     const out: Record<string, unknown> = {
@@ -1736,9 +1944,35 @@ export function cadScene(
       case 'led_wall':
         Object.assign(params, { cols: num(p.cols, 8), rows: num(p.rows, 5) });
         break;
-      case 'truss':
-        Object.assign(params, { segments: Array(num(p.count, 4)).fill(entry!.key), section: entry!.size_m!.w, black: true });
+      case 'truss': {
+        const section = entry!.size_m!.w;
+        if (!isTrussTower(item)) {
+          Object.assign(params, { segments: Array(num(p.count, 4)).fill(entry!.key), section, black: true });
+          break;
+        }
+        // Wieża (u430): odcinki od dołu — karty z magazynu (bez karty — odcinek Quadro 290 tej długości), podstawa i płyta na górze.
+        const tower = trussTower(p, entry!.size_m!.d);
+        const segmentKey = (length: number) => {
+          const own = p[`${towerSegmentKey(length)}_id`];
+          const card = typeof own === 'string' ? catalog[own] ?? null : null;
+          if (card?.size_m && Math.abs(card.size_m.d - length) < 0.005) {
+            usedCatalog[card.key] = cadCatalogFields(card, models);
+            return card.key;
+          }
+          if (Math.abs(entry!.size_m!.d - length) < 0.005) return entry!.key;
+          const key = `quadro290-${Math.round(length * 1000)}`;
+          usedCatalog[key] = { key, name: 'Kratownica Quadro 290', size_m: { w: section, d: length, h: section } };
+          return key;
+        };
+        Object.assign(params, { upright: true, segments: tower.segments.map(segmentKey), section, black: true, base: tower.base, top_plate: tower.top });
+        const baseCard = tower.base && typeof p.base_id === 'string' ? catalog[p.base_id] ?? null : null;
+        if (tower.base && baseCard) {
+          const plate = TRUSS_PLATES[tower.base];
+          usedCatalog[baseCard.key] = { ...cadCatalogFields(baseCard, models), size_m: { w: plate.side, d: plate.side, h: plate.thickness } };
+          params.base_catalog = baseCard.key;
+        }
         break;
+      }
       case 'lift':
         params.height = num(p.height, 3.35);
         break;

@@ -360,44 +360,112 @@ export function trussBays(length: number, section: number): number {
  * gniazda złączy stożkowych ze sworzniami na końcach, poprzeczki przy końcach i diagonale w zygzak na każdej ścianie
  * (sąsiednie ściany spotykają się w tych samych węzłach rury).
  */
+/**
+ * Jeden segment kratownicy (rury, gniazda złączy, sworznie, poprzeczki, diagonale) — `at(x, along, y)` zamienia punkt przekroju
+ * (x, y) i położenie wzdłuż segmentu (od −L/2 do L/2) na punkt bryły: poziomo wzdłuż osi Y albo pionowo w wieży (u430).
+ */
+function trussSegment(metal: Piece, pins: Piece, L: number, S: number, at3: (x: number, along: number, y: number) => V3) {
+  const c = S / 2 - TRUSS.chord;
+  const corners: [number, number][] = [[-c, -c], [c, -c], [c, c], [-c, c]];
+  const at = (k: number, y: number): V3 => at3(corners[k][0], y, corners[k][1]);
+  const h = L / 2;
+  const sleeve = Math.min(TRUSS.sleeveLength, L / 4);
+  for (let k = 0; k < 4; k++) {
+    metal.frustum(at(k, -h + sleeve), at(k, h - sleeve), TRUSS.chord, TRUSS.chord, 12, false);
+    for (const end of [-1, 1]) {
+      metal.frustum(at(k, end * h), at(k, end * (h - sleeve)), TRUSS.sleeve, TRUSS.sleeve, 12, true);
+      const y = end * (h - Math.min(TRUSS.pinFrom, sleeve / 2));
+      const [x, z] = corners[k];
+      pins.frustum(at3(x - TRUSS.sleeve - 0.012, y, z), at3(x + TRUSS.sleeve + 0.012, y, z), TRUSS.pin, TRUSS.pin, 6, true);
+    }
+  }
+  const endBrace = Math.min(TRUSS.endBrace, L / 3);
+  for (const end of [-1, 1]) {
+    const y = end * (h - endBrace);
+    for (let f = 0; f < 4; f++) metal.frustum(at(f, y), at((f + 1) % 4, y), TRUSS.brace, TRUSS.brace, 6, false);
+  }
+  const bays = trussBays(L, S);
+  if (bays > 0) {
+    const y0 = -h + endBrace;
+    const step = (L - 2 * endBrace) / bays;
+    for (let f = 0; f < 4; f++) {
+      const a = f;
+      const b = (f + 1) % 4;
+      for (let k = 0; k < bays; k++) {
+        const [p, q] = (k + f) % 2 === 0 ? [a, b] : [b, a];
+        metal.frustum(at(p, y0 + k * step), at(q, y0 + (k + 1) * step), TRUSS.brace, TRUSS.brace, 6, false);
+      }
+    }
+  }
+}
+
 export function trussMeshes(length: number, section: number, black = true): MeyerMesh[] {
   const L = Math.max(0.1, length);
   const S = Math.max(0.1, section);
   return cached(`truss:${mm(L)}:${mm(S)}:${black ? 1 : 0}`, () => {
     const parts = new Pieces(`prop:truss:${mm(L)}:${mm(S)}:${black ? 1 : 0}`);
+    trussSegment(parts.of(black ? TRUSS.black : TRUSS.silver), parts.of(TRUSS.steel), L, S, (x, along, y) => [x, along, y]);
+    return parts.done();
+  });
+}
+
+// MARK: Wieża z kratownicy (u430)
+
+/**
+ * Odcinki kratownicy Alustage System Quadro 290 z magazynu [m] (karty „TRAWERS 0,75m / 1m / 1,5m / 2m System Quadro 290 Black”)
+ * — z nich składa się wieża (kratownica stojąca), od dołu najdłuższe.
+ */
+export const TRUSS_SEGMENTS = [2, 1.5, 1, 0.75] as const;
+/** Parametr liczby odcinków danej długości w wieży (`seg_2000` …) i karty magazynu (`seg_2000_id` …). */
+export const towerSegmentKey = (length: number) => `seg_${Math.round(length * 1000)}`;
+
+/**
+ * Płyty wieży: podstawy przy podłodze (karty „Podstawa … System Quadro 60cm x 60cm / 80cm x 80cm”, grubość blachy z karty;
+ * aluminiowa — karta bez wymiarów, 5 mm jak Alustage W.PDS98.00) i płyta na górze pod lampę — typowa płyta Quadro 290
+ * 31 × 31 cm (grubość przyjęta 8 mm; takiej karty nie ma w magazynie).
+ */
+export const TRUSS_PLATES = {
+  alu60: { label: 'Aluminiowa Quadro 60 × 60 cm', side: 0.6, thickness: 0.005, color: TRUSS.silver },
+  steel60: { label: 'Stalowa Quadro 60 × 60 cm', side: 0.6, thickness: 0.005, color: TRUSS.steel },
+  heavy60: { label: 'Ciężka stalowa Quadro 60 × 60 cm', side: 0.6, thickness: 0.01, color: TRUSS.steel },
+  steel80: { label: 'Stalowa Quadro 80 × 80 cm', side: 0.8, thickness: 0.005, color: TRUSS.steel },
+  top: { label: 'Płyta Quadro 290 31 × 31 cm', side: 0.31, thickness: 0.008, color: TRUSS.black },
+} as const;
+export type TrussBase = 'alu60' | 'steel60' | 'heavy60' | 'steel80';
+export const TRUSS_BASES: TrussBase[] = ['alu60', 'steel60', 'heavy60', 'steel80'];
+
+/** Wysokość wieży [m] od spodu podstawy do wierzchu (na nim stoi lampa): podstawa, odcinki, płyta na górze. */
+export function towerHeight(segments: number[], base: TrussBase | null, top: boolean): number {
+  const sum = segments.reduce((a, b) => a + b, 0);
+  return (base ? TRUSS_PLATES[base].thickness : 0) + sum + (top ? TRUSS_PLATES.top.thickness : 0);
+}
+
+/**
+ * Wieża z kratownicy (u430): podstawa na podłodze (środek w (0, 0)), odcinki pionowo jeden na drugim (rury przy złączach stykają
+ * się z płytą — półzłącza płyty są w rurach), na górze opcjonalnie płyta 31 × 31 cm.
+ */
+export function trussTowerMeshes(segments: number[], section: number, base: TrussBase | null, top: boolean, black = true): MeyerMesh[] {
+  const S = Math.max(0.1, section);
+  const list = segments.map((l) => Math.max(0.1, l));
+  const key = `${list.map(mm).join('+')}:${mm(S)}:${base ?? 'none'}:${top ? 1 : 0}:${black ? 1 : 0}`;
+  return cached(`tower:${key}`, () => {
+    const parts = new Pieces(`prop:tower:${key}`);
     const metal = parts.of(black ? TRUSS.black : TRUSS.silver);
     const pins = parts.of(TRUSS.steel);
-    const c = S / 2 - TRUSS.chord;
-    const corners: [number, number][] = [[-c, -c], [c, -c], [c, c], [-c, c]];
-    const at = (k: number, y: number): V3 => [corners[k][0], y, corners[k][1]];
-    const h = L / 2;
-    const sleeve = Math.min(TRUSS.sleeveLength, L / 4);
-    for (let k = 0; k < 4; k++) {
-      metal.frustum(at(k, -h + sleeve), at(k, h - sleeve), TRUSS.chord, TRUSS.chord, 12, false);
-      for (const end of [-1, 1]) {
-        metal.frustum(at(k, end * h), at(k, end * (h - sleeve)), TRUSS.sleeve, TRUSS.sleeve, 12, true);
-        const y = end * (h - Math.min(TRUSS.pinFrom, sleeve / 2));
-        const [x, z] = corners[k];
-        pins.frustum([x - TRUSS.sleeve - 0.012, y, z], [x + TRUSS.sleeve + 0.012, y, z], TRUSS.pin, TRUSS.pin, 6, true);
-      }
+    let z = 0;
+    if (base) {
+      const plate = TRUSS_PLATES[base];
+      parts.of(plate.color).box(-plate.side / 2, plate.side / 2, -plate.side / 2, plate.side / 2, 0, plate.thickness);
+      z = plate.thickness;
     }
-    const endBrace = Math.min(TRUSS.endBrace, L / 3);
-    for (const end of [-1, 1]) {
-      const y = end * (h - endBrace);
-      for (let f = 0; f < 4; f++) metal.frustum(at(f, y), at((f + 1) % 4, y), TRUSS.brace, TRUSS.brace, 6, false);
+    for (const L of list) {
+      const mid = z + L / 2;
+      trussSegment(metal, pins, L, S, (x, along, y) => [x, y, mid + along]);
+      z += L;
     }
-    const bays = trussBays(L, S);
-    if (bays > 0) {
-      const y0 = -h + endBrace;
-      const step = (L - 2 * endBrace) / bays;
-      for (let f = 0; f < 4; f++) {
-        const a = f;
-        const b = (f + 1) % 4;
-        for (let k = 0; k < bays; k++) {
-          const [p, q] = (k + f) % 2 === 0 ? [a, b] : [b, a];
-          metal.frustum(at(p, y0 + k * step), at(q, y0 + (k + 1) * step), TRUSS.brace, TRUSS.brace, 6, false);
-        }
-      }
+    if (top) {
+      const plate = TRUSS_PLATES.top;
+      parts.of(plate.color).box(-plate.side / 2, plate.side / 2, -plate.side / 2, plate.side / 2, z, z + plate.thickness);
     }
     return parts.done();
   });

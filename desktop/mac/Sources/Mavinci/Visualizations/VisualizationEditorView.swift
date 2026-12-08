@@ -835,19 +835,24 @@ struct VisualizationItemPanel: View {
                     GridRow {
                         field("Kierunek [°]", value({ $0.rotation }, { $0.rotation = SceneGeometry.normalize($1) }))
                         if !SceneKind.lockedHeight.contains(item.kind) {
-                            field(item.kind == .truss ? "Wysokość (środek) [m]" : "Wysokość podstawy [m]", value({ $0.z }, { $0.z = min(50, max(-5, $1)) }))
+                            field(item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]" : "Wysokość podstawy [m]",
+                                  value({ $0.z }, { $0.z = min(50, max(-5, $1)) }))
                         }
                     }
                     if item.kind == .speaker {
                         GridRow { field("Pochylenie [°]", value({ $0.tilt }, { $0.tilt = min(90, max(-90, $1)) })) }
                     }
-                    ForEach(item.kind.numberParams, id: \.key) { spec in
+                    ForEach(SceneTower.isTower(item) ? [] : item.kind.numberParams, id: \.key) { spec in
                         GridRow {
                             field(spec.label + (spec.unit.map { " [\($0)]" } ?? ""), value({ $0.number(spec.key, spec.min) }, { target, v in
                                 target.params[spec.key] = .number(min(spec.max, max(spec.min, v)))
                             }))
                         }
                     }
+                }
+                if item.kind == .truss {
+                    trussTools
+                        .task(id: item.id) { await store.loadTowerParts() }
                 }
                 if SceneClearance.kinds.contains(item.kind) {
                     passageTools
@@ -1209,6 +1214,145 @@ struct VisualizationItemPanel: View {
 
     /// Podesty jak w magazynie (np. 1 × 2 m), obicie boków (u399) i pokrycie wierzchu (u401, jak w CRM): ułożenie podestów,
     /// rodzaj obicia, strony, kolor; wierzch — podesty, koc albo HIPS z kolorem.
+    // MARK: Kratownica i wieża (u430, jak `TrussPanel` w CRM)
+
+    /// Kratownica: pozioma (odcinki z karty w jednej linii) albo wieża — odcinki z magazynu od dołu, podstawa przy podłodze, płyta
+    /// 31 × 31 cm na górze pod lampę.
+    private var trussTools: some View {
+        let upright = SceneTower.isTower(item)
+        let size = entry?.catalog.size
+        let tower = SceneTower(item.params, cardLength: size?.d ?? 2)
+        let parts = store.towerParts
+        let side = Int((tower.side(size?.w ?? 0.29) * 100).rounded())
+        return VStack(alignment: .leading, spacing: 6) {
+            Picker("Ustawienie", selection: Binding(get: { upright }, set: { setTower($0) })) {
+                Text("Pozioma — odcinki w linii (rampa)").tag(false)
+                Text("Stojąca — wieża na podstawie").tag(true)
+            }
+            .disabled(!store.canEdit)
+            if upright {
+                Text("Odcinki Quadro 290 od dołu (dłuższe niżej)").font(.caption).foregroundStyle(.secondary)
+                ForEach(SceneStructures.towerSegments, id: \.self) { length in
+                    towerSegmentRow(length, tower: tower, parts: parts)
+                }
+                Text("Razem najwyżej \(Int(SceneTower.maxHeight)) m odcinków, każdej długości do \(SceneTower.each) szt.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Picker("Podstawa", selection: Binding(get: { tower.base ?? "none" }, set: { setTowerBase($0) })) {
+                    ForEach(SceneStructures.trussBases, id: \.self) { base in
+                        Text(baseLabel(base, parts)).tag(base)
+                    }
+                    Text("Bez podstawy").tag("none")
+                }
+                .disabled(!store.canEdit)
+                if let base = tower.base, item.params["base_id"]?.string == nil {
+                    baseWarning(parts?.bases[base], loaded: parts != nil)
+                }
+                Toggle("\(SceneStructures.trussTopPlate.label) na górze — pod lampę", isOn: Binding(get: { tower.top }, set: { on in
+                    setDressing(["top_plate": on ? .flag(true) : nil])
+                }))
+                .disabled(!store.canEdit)
+                if tower.top {
+                    Text("Takiej płyty nie ma w magazynie — nie liczy się do listy sprzętu.").font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Wysokość wieży \(SceneTower.metres(tower.height)) — wierzch \(SceneTower.metres(item.z + tower.height)) nad podłogą; obrys \(side) × \(side) cm.")
+                    .font(.caption)
+                Text("Lampę na wieży: przysuń ją, zaznacz oba elementy i kliknij ikonę powiązania — stanie na środku wierzchu i będzie się przesuwać razem z wieżą.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("Lampę podwieszoną przysuń pod kratownicę, zaznacz oba elementy i kliknij ikonę powiązania — zawiśnie na dolnej rurze i będzie się przesuwać razem z kratownicą.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func towerSegmentRow(_ length: Double, tower: SceneTower, parts: SceneTower.Parts?) -> some View {
+        let card = parts?.segments[SceneStructures.towerSegmentKey(length)]
+        let owned: Int? = card?.catalog.quantityOwned
+        let n = tower.segments.filter { $0 == length }.count
+        let note: String
+        if let card {
+            note = "w magazynie \(card.catalog.quantityOwned.map(String.init) ?? "?") szt."
+        } else {
+            note = parts == nil ? "" : "brak karty w magazynie"
+        }
+        let over: Bool = owned.map { n > $0 } ?? false
+        return HStack {
+            Stepper("\(SceneTower.metres(length)) × \(n)", value: Binding(get: { n }, set: { setTowerCount(length, $0, tower: tower) }), in: 0...SceneTower.each)
+                .disabled(!store.canEdit)
+            Spacer()
+            Text(note).font(.caption).foregroundStyle(over ? Color.orange : Color.secondary)
+        }
+    }
+
+    private func baseWarning(_ card: SceneCatalogItem?, loaded: Bool) -> some View {
+        let reason = card != nil ? "karta jest w magazynie." : loaded ? "nie ma jej karty w magazynie." : "wczytuję magazyn…"
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text("Podstawa nie liczy się do listy sprzętu — " + reason).font(.caption).foregroundStyle(.orange)
+            if let card, store.canEdit {
+                Button("Policz z magazynu") { setDressing(["base_id": .text(card.equipmentId)]) }.buttonStyle(.link).font(.caption)
+            }
+        }
+    }
+
+    private func baseLabel(_ base: String, _ parts: SceneTower.Parts?) -> String {
+        let label = SceneStructures.trussPlates[base]?.label ?? base
+        guard let card = parts?.bases[base] else { return label }
+        return label + " — magazyn (\(card.catalog.quantityOwned.map(String.init) ?? "?") szt.)"
+    }
+
+    /// Pozioma ↔ wieża: wieża stoi na podłodze (jeden odcinek z karty, podstawa aluminiowa), pozioma — 4 odcinki na 3,5 m.
+    private func setTower(_ on: Bool) {
+        guard on != SceneTower.isTower(item) else { return }
+        let segment: Double? = entry.flatMap { SceneTower.segmentLength($0.catalog) }
+        let base: String? = store.towerParts?.bases["alu60"]?.equipmentId
+        store.update(item.id) { target in
+            for length in SceneStructures.towerSegments {
+                target.params[SceneStructures.towerSegmentKey(length)] = nil
+                target.params["\(SceneStructures.towerSegmentKey(length))_id"] = nil
+            }
+            if on {
+                target.params["upright"] = .flag(true)
+                target.params["count"] = nil
+                if let segment { target.params[SceneStructures.towerSegmentKey(segment)] = .number(1) }
+                target.params["base"] = .text("alu60")
+                target.params["base_id"] = base.map { SceneParam.text($0) }
+                target.z = 0
+                if target.name == "Kratownica" { target.name = "Wieża z kratownicy" }
+            } else {
+                for key in ["upright", "base", "base_id", "top_plate"] { target.params[key] = nil }
+                target.params["count"] = .number(4)
+                target.z = 3.5
+                if target.name == "Wieża z kratownicy" { target.name = "Kratownica" }
+            }
+        }
+    }
+
+    /// Sztuki odcinka danej długości (razem 0 < długość ≤ 10 m) i jego karta z magazynu.
+    private func setTowerCount(_ length: Double, _ value: Int, tower: SceneTower) {
+        let n = max(0, min(SceneTower.each, value))
+        var patch: [String: SceneParam?] = [:]
+        var total = 0.0
+        for l in SceneStructures.towerSegments {
+            let count = l == length ? n : tower.segments.filter { $0 == l }.count
+            patch.updateValue(.number(Double(count)), forKey: SceneStructures.towerSegmentKey(l))
+            total += Double(count) * l
+        }
+        guard total > 0, total <= SceneTower.maxHeight + 1e-9 else { return }
+        let key = SceneStructures.towerSegmentKey(length)
+        let card: String? = store.towerParts?.segments[key]?.equipmentId ?? item.params["\(key)_id"]?.string
+        let value: SceneParam? = n > 0 ? card.map { SceneParam.text($0) } : nil
+        patch.updateValue(value, forKey: "\(key)_id")
+        setDressing(patch)
+    }
+
+    private func setTowerBase(_ value: String) {
+        let card: String? = value == "none" ? nil : store.towerParts?.bases[value]?.equipmentId
+        store.update(item.id) { target in
+            target.params["base"] = .text(value)
+            target.params["base_id"] = card.map { SceneParam.text($0) }
+        }
+    }
+
     private var stageTools: some View {
         let layout = SceneStage.layout(item, entry?.catalog)
         let cover = SceneStage.cover(item.params)

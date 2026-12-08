@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, LayoutGrid, Library, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import {
-  DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, type SceneCatalogItem, type SceneGroup, type SceneKind,
+  DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, trussSegmentFromCard, type SceneCatalogItem, type SceneGroup, type SceneKind,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
@@ -69,6 +69,11 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
         const leaves: Leaf[] = entries.length
           ? entries.map((entry) => ({ id: `${info.kind}:${entry.equipmentId}`, label: entry.catalog.name, color: info.color, choice: { kind: info.kind, equipmentId: entry.equipmentId } }))
           : [{ id: `${info.kind}:none`, label: 'Brak w katalogu — wpis „Wizualizacja” na karcie sprzętu', color: info.color, disabled: true }];
+        // Wieża (u430): kratownica stojąca z odcinków z magazynu na podstawie — odcinek z karty Quadro 290.
+        const segment = info.kind === 'truss' ? entries.find((e) => trussSegmentFromCard(e.catalog) !== null) ?? null : null;
+        if (segment) {
+          leaves.push({ id: 'truss:tower', label: 'Wieża z kratownicy (stojąca)', color: info.color, choice: { kind: 'truss', equipmentId: segment.equipmentId, preset: 'tower' } });
+        }
         branches.push({ id: info.kind, label: info.label, leaves });
       } else if (info.kind === 'prop') {
         loose.push({ id: 'prop', label: 'Inny sprzęt z magazynu…', color: info.color, action: 'other' });

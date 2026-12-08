@@ -327,44 +327,110 @@ enum SceneStructures {
         return span > 0.05 ? Swift.max(1, Int((span / spacing + 0.5).rounded(.down))) : 0
     }
 
+    /// Jeden segment (rury, gniazda złączy ze sworzniami, poprzeczki, diagonale); `at3(x, along, y)` — punkt przekroju (x, y)
+    /// i położenie wzdłuż segmentu (−L/2…L/2) na punkt bryły: poziomo wzdłuż y albo pionowo w wieży (u430, jak `trussSegment` w CRM).
+    private static func trussSegment(_ metal: Piece, _ pins: Piece, _ L: Double, _ S: Double,
+                                     _ at3: @escaping (Double, Double, Double) -> SIMD3<Double>) {
+        let c = S / 2 - chord
+        let corners = [SIMD2(-c, -c), SIMD2(c, -c), SIMD2(c, c), SIMD2(-c, c)]
+        func at(_ k: Int, _ y: Double) -> SIMD3<Double> { at3(corners[k].x, y, corners[k].y) }
+        let h = L / 2
+        let sl = Swift.min(sleeveLength, L / 4)
+        for k in 0..<4 {
+            metal.frustum(at(k, -h + sl), at(k, h - sl), chord, chord, 12, caps: false)
+            for end in [-1.0, 1.0] {
+                metal.frustum(at(k, end * h), at(k, end * (h - sl)), sleeve, sleeve, 12, caps: true)
+                let y = end * (h - Swift.min(pinFrom, sl / 2))
+                let x = corners[k].x, z = corners[k].y
+                pins.frustum(at3(x - sleeve - 0.012, y, z), at3(x + sleeve + 0.012, y, z), pin, pin, 6, caps: true)
+            }
+        }
+        let eb = Swift.min(endBrace, L / 3)
+        for end in [-1.0, 1.0] {
+            let y = end * (h - eb)
+            for f in 0..<4 { metal.frustum(at(f, y), at((f + 1) % 4, y), brace, brace, 6, caps: false) }
+        }
+        let bays = trussBays(L, S)
+        if bays > 0 {
+            let y0 = -h + eb
+            let step = (L - 2 * eb) / Double(bays)
+            for f in 0..<4 {
+                let a = f, b = (f + 1) % 4
+                for k in 0..<bays {
+                    let (p, q) = (k + f) % 2 == 0 ? (a, b) : (b, a)
+                    metal.frustum(at(p, y0 + Double(k) * step), at(q, y0 + Double(k + 1) * step), brace, brace, 6, caps: false)
+                }
+            }
+        }
+    }
+
     /// Segment kratownicy wzdłuż osi y (środek w (0, 0, 0)): rury, gniazda złączy ze sworzniami, poprzeczki, diagonale.
     static func truss(length: Double, section: Double, black: Bool = true) -> [StructureMesh] {
         let L = Swift.max(0.1, length), S = Swift.max(0.1, section)
         let id = "truss:\(mm(L)):\(mm(S)):\(black ? 1 : 0)"
         return cached(id) {
             let parts = Pieces("prop:\(id)")
+            trussSegment(parts.of(black ? trussBlack : trussSilver), parts.of(trussSteel), L, S) { x, along, y in SIMD3(x, along, y) }
+            return parts.done()
+        }
+    }
+
+    // MARK: Wieża z kratownicy (u430)
+
+    /// Odcinki Alustage System Quadro 290 z magazynu [m] (karty „TRAWERS 0,75m / 1m / 1,5m / 2m …”) — od dołu najdłuższe.
+    static let towerSegments: [Double] = [2, 1.5, 1, 0.75]
+    /// Parametr liczby odcinków danej długości w wieży (`seg_2000` …) i karty magazynu (`seg_2000_id` …).
+    static func towerSegmentKey(_ length: Double) -> String { "seg_\(Int((length * 1000).rounded()))" }
+
+    /// Płyta wieży: podstawa przy podłodze albo płyta na górze pod lampę.
+    struct TrussPlate {
+        let label: String
+        let side: Double
+        let thickness: Double
+        let color: String
+    }
+
+    /// Podstawy (karty „Podstawa … System Quadro 60cm x 60cm / 80cm x 80cm”, grubość blachy z karty; aluminiowa — karta bez
+    /// wymiarów, 5 mm jak Alustage W.PDS98.00) w kolejności wyboru — jak `TRUSS_PLATES` w CRM.
+    static let trussBases = ["alu60", "steel60", "heavy60", "steel80"]
+    static let trussPlates: [String: TrussPlate] = [
+        "alu60": TrussPlate(label: "Aluminiowa Quadro 60 × 60 cm", side: 0.6, thickness: 0.005, color: trussSilver),
+        "steel60": TrussPlate(label: "Stalowa Quadro 60 × 60 cm", side: 0.6, thickness: 0.005, color: trussSteel),
+        "heavy60": TrussPlate(label: "Ciężka stalowa Quadro 60 × 60 cm", side: 0.6, thickness: 0.01, color: trussSteel),
+        "steel80": TrussPlate(label: "Stalowa Quadro 80 × 80 cm", side: 0.8, thickness: 0.005, color: trussSteel),
+    ]
+    /// Typowa płyta Quadro 290 31 × 31 cm na górze (grubość przyjęta 8 mm; takiej karty nie ma w magazynie).
+    static let trussTopPlate = TrussPlate(label: "Płyta Quadro 290 31 × 31 cm", side: 0.31, thickness: 0.008, color: trussBlack)
+
+    /// Wysokość wieży [m] od spodu podstawy do wierzchu (na nim stoi lampa).
+    static func towerHeight(_ segments: [Double], base: String?, top: Bool) -> Double {
+        let plate = base.flatMap { trussPlates[$0] }?.thickness ?? 0
+        return plate + segments.reduce(0, +) + (top ? trussTopPlate.thickness : 0)
+    }
+
+    /// Wieża: podstawa na podłodze (środek w (0, 0)), odcinki pionowo jeden na drugim, na górze opcjonalnie płyta 31 × 31 cm.
+    static func trussTower(segments: [Double], section: Double, base: String?, top: Bool, black: Bool = true) -> [StructureMesh] {
+        let S = Swift.max(0.1, section)
+        let list = segments.map { Swift.max(0.1, $0) }
+        let plate = base.flatMap { trussPlates[$0] }
+        let key = "\(list.map { String(mm($0)) }.joined(separator: "+")):\(mm(S)):\(base ?? "none"):\(top ? 1 : 0):\(black ? 1 : 0)"
+        return cached("tower:\(key)") {
+            let parts = Pieces("prop:tower:\(key)")
             let metal = parts.of(black ? trussBlack : trussSilver)
             let pins = parts.of(trussSteel)
-            let c = S / 2 - chord
-            let corners = [SIMD2(-c, -c), SIMD2(c, -c), SIMD2(c, c), SIMD2(-c, c)]
-            func at(_ k: Int, _ y: Double) -> SIMD3<Double> { SIMD3(corners[k].x, y, corners[k].y) }
-            let h = L / 2
-            let sl = Swift.min(sleeveLength, L / 4)
-            for k in 0..<4 {
-                metal.frustum(at(k, -h + sl), at(k, h - sl), chord, chord, 12, caps: false)
-                for end in [-1.0, 1.0] {
-                    metal.frustum(at(k, end * h), at(k, end * (h - sl)), sleeve, sleeve, 12, caps: true)
-                    let y = end * (h - Swift.min(pinFrom, sl / 2))
-                    let x = corners[k].x, z = corners[k].y
-                    pins.frustum(SIMD3(x - sleeve - 0.012, y, z), SIMD3(x + sleeve + 0.012, y, z), pin, pin, 6, caps: true)
-                }
+            var z = 0.0
+            if let plate {
+                parts.of(plate.color).box(-plate.side / 2, plate.side / 2, -plate.side / 2, plate.side / 2, 0, plate.thickness)
+                z = plate.thickness
             }
-            let eb = Swift.min(endBrace, L / 3)
-            for end in [-1.0, 1.0] {
-                let y = end * (h - eb)
-                for f in 0..<4 { metal.frustum(at(f, y), at((f + 1) % 4, y), brace, brace, 6, caps: false) }
+            for L in list {
+                let mid = z + L / 2
+                trussSegment(metal, pins, L, S) { x, along, y in SIMD3(x, y, mid + along) }
+                z += L
             }
-            let bays = trussBays(L, S)
-            if bays > 0 {
-                let y0 = -h + eb
-                let step = (L - 2 * eb) / Double(bays)
-                for f in 0..<4 {
-                    let a = f, b = (f + 1) % 4
-                    for k in 0..<bays {
-                        let (p, q) = (k + f) % 2 == 0 ? (a, b) : (b, a)
-                        metal.frustum(at(p, y0 + Double(k) * step), at(q, y0 + Double(k + 1) * step), brace, brace, 6, caps: false)
-                    }
-                }
+            if top {
+                let t = trussTopPlate
+                parts.of(t.color).box(-t.side / 2, t.side / 2, -t.side / 2, t.side / 2, z, z + t.thickness)
             }
             return parts.done()
         }

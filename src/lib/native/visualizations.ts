@@ -271,14 +271,17 @@ export async function visualizationCatalog(ctx: NativeContext) {
   return { items };
 }
 
-/** Sprzęt bez wpisu „Wizualizacja” — jako „inny element” (prostopadłościan z wymiarów karty). */
-export async function visualizationEquipmentSearch(ctx: NativeContext, query: string) {
+/**
+ * Sprzęt bez wpisu „Wizualizacja” — jako „inny element” (prostopadłościan z wymiarów karty). `all` (u430, karty wieży
+ * z kratownicy): także karty bez wymiarów (`size_m: null`) — np. podstawa bez wymiarów liczy się wtedy do listy sprzętu.
+ */
+export async function visualizationEquipmentSearch(ctx: NativeContext, query: string, all = false) {
   const q = query.trim().replace(/[%_,()]/g, ' ').slice(0, 80);
   if (q.length < 2) return { items: [] };
   const { data, error } = await ctx.supabase.from('equipment_items').select(EQUIPMENT_FIELDS)
     .is('deleted_at', null).or(`name.ilike.%${q}%,brand.ilike.%${q}%,model.ilike.%${q}%`).order('name').limit(30);
   if (error) throw error;
-  return { items: (data || []).map(fallbackItem).filter((item) => item.catalog.size_m) };
+  return { items: (data || []).map(fallbackItem).filter((item) => all || item.catalog.size_m) };
 }
 
 /** Wpisy katalogu dla sprzętu ze sceny (z wpisem — jak w katalogu, bez wpisu — prostopadłościan) i ścieżki modeli 3D. */

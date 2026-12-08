@@ -3336,3 +3336,11 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `visualizationGroups.ts` (`duplicateInPlace`, mapa kopii w `CopyResult`, `linkPair` zamiast `linkPartner`, próg 20 cm), `VisualizationCanvas.tsx` (kopia przy pierwszym ruchu z Option, ikona powiązania tylko przy dwóch zaznaczonych), `VisualizationEditor.tsx` (`dragCopy`, opisy Alt).
 - **Mac** — `VisualizationGroups.swift` (`duplicateInPlace`, `map`), `VisualizationsStore.swift` (`dragCopy`, `linkPair`), `VisualizationCanvasView.swift` (kopia przeciąganiem, ikona powiązania).
 - **Serwer, telefon, wizualizator, migracja** — bez zmian.
+
+## Wieża z kratownicy i kotwiczenie przy łączeniu (u430)
+
+- **CRM** — `visualizationStructures.ts` (`trussSegment`, `TRUSS_SEGMENTS`, `TRUSS_PLATES`, `trussTowerMeshes`), `visualizationScene.ts` (`trussTower`, `trussTowerWarehouse`, `trussTowerParts`, `linkAnchor`, walidacja i eksport wieży), `visualizationSolids.ts` (bryła, wierzch w `surfaceTop`), `VisualizationEditor.tsx` (`TrussPanel`, `loadTowerParts`, kotwiczenie w `quickLink`), `VisualizationPalette.tsx` („Wieża z kratownicy (stojąca)”).
+- **Serwer** — `lib/native/visualizations.ts` i trasa `visualizations` (`op=equipment&all=1` — także karty bez wymiarów).
+- **Mac** — `VisualizationStructures.swift` (`trussSegment`, `trussTower`, płyty), `VisualizationModels.swift` (`SceneTower`), `VisualizationEditorView.swift` (`trussTools`), `VisualizationsStore.swift` (`loadTowerParts`, wieża z palety, kotwiczenie), `VisualizationPaletteView.swift`.
+- **Wizualizator** — `structures.py` (`truss_parts(..., upright=True)`, `plate_parts`, `tower_height`), `geometry.py`, test `test_truss_tower`, README.
+- **Telefon, migracja** — bez zmian.

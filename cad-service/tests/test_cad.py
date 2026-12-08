@@ -1436,6 +1436,42 @@ def test_library_sub_and_tv():
     assert front == pytest.approx((0.03373, -0.9413, 0.94129, 0.5443 - 0.52668, 0.5443 + 0.53632), abs=1e-4)  # od spodu elementu
 
 
+def test_truss_tower():
+    """Wieża z kratownicy (u430): odcinki z magazynu pionowo od dołu na podstawie, płyta 31 × 31 cm na górze — jak w CRM
+    (podstawa aluminiowa 5 mm + 2 m + 1 m + płyta 8 mm = 3,013 m); obrót elementu nie przesuwa wieży; karty w częściach."""
+    from mavinci_cad import structures
+
+    flat = np.concatenate([p for _, p, _ in structures.truss_parts(1.0, 0.29)])
+    up = np.concatenate([p for _, p, _ in structures.truss_parts(1.0, 0.29, upright=True)])
+    assert len(up) == len(flat) and up.min(0) == pytest.approx(flat.min(0)[[0, 2, 1]], abs=1e-6)  # ten sam odcinek, oś Y → Z
+    assert up.max(0) == pytest.approx(flat.max(0)[[0, 2, 1]], abs=1e-6) and up[:, 2].max() == pytest.approx(0.5)
+    assert structures.tower_height([2.0, 1.0], "alu60", True) == pytest.approx(3.013)
+    assert structures.tower_height([0.75], None, False) == pytest.approx(0.75)
+    seg2 = CatalogEntry(key="s2", name="TRAWERS 2m System Quadro 290 Black", size_m={"w": 0.29, "d": 2.0, "h": 0.29})
+    seg1 = CatalogEntry(key="s1", name="TRAWERS 1m System Quadro 290 Black", size_m={"w": 0.29, "d": 1.0, "h": 0.29})
+    alu = CatalogEntry(key="b", name="Podstawa Aluminiowa System Quadro 60cm x 60cm Silver", size_m={"w": 0.6, "d": 0.6, "h": 0.005})
+    scene = Scene(name="t", catalog={"s2": seg2, "s1": seg1, "b": alu})
+    scene.add(Item("truss", "Wieża", x=1.0, y=2.0, z=0.4, rz=30.0, catalog="s2", params={
+        "upright": True, "segments": ["s2", "s1"], "section": 0.29, "black": True, "base": "alu60", "base_catalog": "b", "top_plate": True}))
+    parts, geo = expand_scene(scene)
+    assert [p.catalog for p in parts] == ["b", "s2", "s1", None]
+    assert [p.mvr_class for p in parts] == ["SceneObject", "Truss", "Truss", "SceneObject"]
+    boxes = []
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        boxes.append(mesh.bounds)
+    boxes = np.array(boxes)
+    assert boxes[0, 0, 2] == pytest.approx(0.4) and boxes[0, 1, 2] == pytest.approx(0.405)
+    assert boxes[1, 0, 2] == pytest.approx(0.405) and boxes[1, 1, 2] == pytest.approx(2.405)
+    assert boxes[2, 0, 2] == pytest.approx(2.405) and boxes[2, 1, 2] == pytest.approx(3.405)
+    assert boxes[3, 0, 2] == pytest.approx(3.405) and boxes[3, 1, 2] == pytest.approx(3.413)
+    centers = (boxes[:, 0, :2] + boxes[:, 1, :2]) / 2
+    assert np.allclose(centers, [1.0, 2.0], atol=1e-6)
+    side = 0.6 * (math.cos(math.radians(30)) + math.sin(math.radians(30)))  # obrócony kwadrat 60 × 60 cm w rzucie
+    assert boxes[0, 1, 0] - boxes[0, 0, 0] == pytest.approx(side)
+
+
 def test_structures_in_scene():
     """Kratownica, winda i urządzenia w scenie (expand_scene): segmenty z kolorami części, winda z widłami na wysokości,
     urządzenie wiszące pod punktem montażu, stojące na nim."""

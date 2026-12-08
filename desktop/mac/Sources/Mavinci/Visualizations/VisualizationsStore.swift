@@ -148,6 +148,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Podkładki pod talerz i kieliszki do szampana z magazynu (panel stołu, u402) — wczytywane przy pierwszym stole.
     @Published private(set) var tableWare: TableWare?
     private var tableWareAsked = false
+    /// Karty magazynu do wieży z kratownicy (u430): odcinki Quadro 290 i podstawy; `nil` — jeszcze nie wczytane.
+    @Published private(set) var towerParts: SceneTower.Parts?
+    private var towerPartsTask: Task<Void, Never>?
     @Published private(set) var lines: PlanLinesFile?
     /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
     @Published var selection: Set<String> = []
@@ -618,6 +621,28 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Karty wieży z magazynu (u430, jak `loadTowerParts` w CRM): jedno szukanie „Quadro”, także karty bez wymiarów (podstawa
+    /// aluminiowa); wpisy trafiają do katalogu sceny — nazwy i sztuki na liście sprzętu.
+    func loadTowerParts() async {
+        if towerParts != nil { return }
+        if let running = towerPartsTask {
+            await running.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            struct Reply: Decodable { let items: [SceneCatalogItem] }
+            guard let self, let data = try? await self.get(["op": "equipment", "q": "Quadro", "all": "1"]),
+                  let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return }
+            let parts = SceneTower.parts(reply.items)
+            let cards: [SceneCatalogItem] = Array(parts.segments.values) + Array(parts.bases.values)
+            for entry in cards where self.catalog[entry.equipmentId] == nil { self.catalog[entry.equipmentId] = entry }
+            self.towerParts = parts
+        }
+        towerPartsTask = task
+        await task.value
+        towerPartsTask = nil
+    }
+
     func searchEquipment(_ text: String) async -> [SceneCatalogItem] {
         struct Reply: Decodable { let items: [SceneCatalogItem] }
         guard text.trimmingCharacters(in: .whitespaces).count >= 2, let data = try? await get(["op": "equipment", "q": text]) else { return [] }
@@ -799,6 +824,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         if kind == .table_round || kind == .table_rect { item.name = "Stół \(items.filter { $0.kind == .table_round || $0.kind == .table_rect }.count + 1)" }
         if kind == .buffet { item.name = "Bufet \(items.filter { $0.kind == .buffet }.count + 1)" }
         if kind.stackable { item.z = SceneGeometry.surfaceTop(item.x, item.y, items: items) }
+        // Wieża (u430): na podłodze albo na scenie pod punktem; podstawa aluminiowa z magazynu.
+        if SceneTower.isTower(item) {
+            item.z = SceneGeometry.surfaceTop(item.x, item.y, items: items)
+            if let base = towerParts?.bases["alu60"] { item.params["base_id"] = .text(base.equipmentId) }
+        }
         if kind.onWall, let stuck = SceneGeometry.snapToWall(item.x, item.y, walls: wallSegments, maxDistance: dropped ? 1.5 : 1000) {
             item.x = stuck.x; item.y = stuck.y; item.rotation = stuck.rotation
         }
@@ -822,6 +852,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             return
         }
         guard let id = choice.equipmentID, let entry = catalog[id] ?? fullCatalog.first(where: { $0.equipmentId == id }) else { return }
+        // Wieża (u430): najpierw karty odcinków i podstaw z magazynu.
+        if choice.kind == .truss && choice.preset == "tower" {
+            Task { @MainActor [weak self] in
+                await self?.loadTowerParts()
+                self?.add(.truss, entry: entry, at: point, preset: "tower", dropped: dropped)
+            }
+            return
+        }
         add(choice.kind, entry: entry, at: point, dropped: dropped)
     }
 
@@ -1342,9 +1380,27 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         case .items(let next):
             let name = SceneGroups.nextName(SceneGroups.usedNames(items, groupNames))
             groupNames[id] = name
-            apply(next)
+            // Kotwiczenie (u430): lampa na wierzchu wieży, urządzenie pod kratownicą — przesuwa się element razem ze swoją grupą.
+            var linked = next
+            var text = "Połączone w „\(name)” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia."
+            if let first = next.first(where: { $0.id == a }), let second = next.first(where: { $0.id == b }),
+               let anchor = SceneTower.anchor(first, second, entry: { self.entry($0) }) {
+                let fixed = Set(SceneGroups.clickSelection(items, anchor.id == a ? b : a))
+                let moved = Set(SceneGroups.clickSelection(items, anchor.id)).subtracting(fixed)
+                linked = next.map { item in
+                    guard moved.contains(item.id) else { return item }
+                    var copy = item
+                    copy.x = ((item.x + anchor.dx) * 1000).rounded() / 1000
+                    copy.y = ((item.y + anchor.dy) * 1000).rounded() / 1000
+                    copy.z = ((item.z + anchor.dz) * 1000).rounded() / 1000
+                    return copy
+                }
+                let movedName = linked.first(where: { $0.id == anchor.id })?.name ?? ""
+                text = "Połączone w „\(name)”: \(movedName) \(anchor.text) — przesuwają się razem."
+            }
+            apply(linked)
             selection = Set(ids)
-            workspace.succeed("Połączone w „\(name)” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.")
+            workspace.succeed(text)
         }
     }
 

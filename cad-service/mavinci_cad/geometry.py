@@ -686,9 +686,33 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
     if item.kind == "truss":
         section = _num(p.get("section", 0.29), "section")
         segments = p["segments"]
+        color = COLORS["truss_black"] if p.get("black") else COLORS["truss"]
+        if p.get("upright"):
+            # Wieża (u430): podstawa w Z = 0 elementu (``item.z`` — podłoga albo scena), odcinki pionowo od dołu, płyta 31 × 31 na górze.
+            floor_plate = p.get("base") if p.get("base") in structures.TRUSS_PLATES and p.get("base") != "top" else None
+            z = 0.0
+            if floor_plate:
+                plate = structures.TRUSS_PLATES[floor_plate]
+                key = geo.register(_key("plate", floor_plate), lambda b=floor_plate: structures.plate_mesh(b))
+                base_key = p.get("base_catalog")
+                catalog = base_key if base_key in scene.catalog else None
+                part(scene.catalog[catalog].label() if catalog else plate["label"], np.eye(4), key,
+                     color=tuple(c / 255 for c in _hex_rgba(plate["color"])), catalog=catalog)
+                z = plate["thickness"]
+            for seg_key in segments:
+                seg = scene.catalog[seg_key]
+                length = seg.size_m["d"]
+                key = geo.register(_key("truss_up", length, section, bool(p.get("black"))),
+                                   lambda L=length: structures.truss_mesh(L, section, bool(p.get("black")), True))
+                part(seg.label() + f" {length:g} m", item_matrix(0, 0, z + length / 2), key, mvr="Truss", color=color, catalog=seg_key)
+                z += length
+            if p.get("top_plate"):
+                plate = structures.TRUSS_PLATES["top"]
+                key = geo.register(_key("plate", "top"), lambda: structures.plate_mesh("top"))
+                part(plate["label"], item_matrix(0, 0, z), key, color=color, catalog=None)
+            return out
         total = sum(scene.catalog[s].size_m["d"] for s in segments)
         y = -total / 2
-        color = COLORS["truss_black"] if p.get("black") else COLORS["truss"]
         for seg_key in segments:
             seg = scene.catalog[seg_key]
             length = seg.size_m["d"]
