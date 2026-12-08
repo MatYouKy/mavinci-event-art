@@ -261,8 +261,8 @@ def test_package_floor_samples(tmp_path):
         assert validate_file(out / report["pliki"][key])["poprawny"], key
 
 def test_watermark_image(tmp_path):
-    """Znak wodny (u410): adres bez „https://”, rzędy napisu na całym obrazie (każda ćwiartka zmieniona), logo na środku, JPEG;
-    logo nie-obraz — sam napis."""
+    """Znak wodny (u410, wygląd u427): adres bez „https://”, siatka z napisem na całym obrazie (w każdej ćwiartce, ale delikatna —
+    scena zostaje czytelna), logo na środku, JPEG; logo nie-obraz — sama siatka."""
     from PIL import Image
 
     from mavinci_cad.watermark import DEFAULT_TEXT, clean_text, watermark
@@ -279,8 +279,8 @@ def test_watermark_image(tmp_path):
     a, b, c = (np.asarray(Image.open(p).convert("RGB"), dtype=int) for p in (plain, with_logo, broken))
     assert Image.open(plain).format == "JPEG" and a.shape == (540, 900, 3)
     for y0, x0 in ((0, 0), (0, 450), (270, 0), (270, 450)):
-        quarter = a[y0:y0 + 270, x0:x0 + 450]
-        assert (np.abs(quarter - [120, 130, 140]).max(axis=2) > 40).mean() > 0.01  # napis w każdej ćwiartce
+        diff = np.abs(a[y0:y0 + 270, x0:x0 + 450] - [120, 130, 140]).max(axis=2)
+        assert diff.max() > 40 and 0.003 < (diff > 15).mean() < 0.05  # siatka z napisem w każdej ćwiartce, nie zasłania sceny
     center = (slice(230, 310), slice(400, 500))
     assert np.abs(b[center] - a[center]).mean() > 10  # logo na środku
     assert np.abs(c - a).mean() < 1  # zły plik logo — jak bez logo

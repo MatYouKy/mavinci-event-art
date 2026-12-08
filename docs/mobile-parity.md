@@ -3324,3 +3324,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `VisualizationPalette.tsx` (szukanie w magazynie, „Statyw Gravity”), `VisualizationEditor.tsx` (`quickLink`, `standSelected`, `searchWarehouse`, sprzęt z szukania w palecie), `VisualizationCanvas.tsx` (ikona powiązania przy kursorze), `visualizationGroups.ts` (`shapeGap`, `linkPartner`).
 - **Mac** — `VisualizationPaletteView.swift`, `VisualizationsStore.swift` (`linkPartner`, `quickLink`, `standSelected`), `VisualizationCanvasView.swift` (ikona powiązania).
 - **Serwer, telefon, wizualizator, migracja** — bez zmian (szukanie korzysta z `op=equipment`).
+
+## Znak wodny jak w bankach zdjęć (u427)
+
+- **Link dla klienta** — `components/visualizations/VisualizationWatermark.tsx`: zamiast grubych rzędów adresu — delikatna siatka ukośnych linii z małym adresem i logo na środku.
+- **Wizualizator** — `watermark.py` (ten sam wzór w obrazach dla klienta), test `test_watermark_image`.
+- **Mac, telefon, migracja** — bez zmian (link otwiera się w przeglądarce).
