@@ -1346,6 +1346,8 @@ enum SceneLibrary {
         "QSC-K10.2": Info(folder: "", name: "", kind: .speaker, d: 0.3, w: 0.32, h: 0.519, built: true),
         "QSC-K12.2": Info(folder: "", name: "", kind: .speaker, d: 0.35, w: 0.356, h: 0.602, built: true),
         "QSC-KS212C": Info(folder: "", name: "", kind: .speaker, d: 0.851, w: 0.394, h: 0.622, built: true),
+        // u443: KS212C na boku — ta sama bryła położona na lewym boku; nie z karty, z ułożenia elementu (`SceneSpeakerLay.laid`).
+        "QSC-KS212C-side": Info(folder: "", name: "", kind: .speaker, d: 0.851, w: 0.622, h: 0.3943, built: true),
     ]
 
     /// ULTRA-X40 — model Meyer w MAPP 3D „ULTRA-X40…” albo marka Meyer i model ULTRA-X40 (nie zastępczy `proxy`);
@@ -1422,10 +1424,28 @@ extension SceneStructures {
         return nil
     }
 
+    /// KS212C na boku (u443, instrukcja QSC KS Series, jak `QSC_KS_SIDE` w CRM): leży na lewym boku — na nóżkach (8,1 mm), prawy
+    /// bok z gniazdami na nóżki i gniazdem M20 u góry; w stosie (najwyżej 2) nóżki skrzyni wyżej wchodzą w gniazda skrzyni niżej, więc
+    /// skok stosu to szerokość skrzyni bez nóżek (386,2 mm; głębokości gniazd rysunek nie podaje — przyjęte na całe nóżki). Na boku
+    /// 394,3 mm.
+    static let qscKsSide = (height: (2 * 193.1 + 8.1) / 1000, pitch: 2 * 193.1 / 1000, max: 2)
+
+    /// Bryła KS212C położona na lewym boku (jak `laid` w CRM): obrót wokół osi x (lewy bok w dół: y → −z, z → y), w poziomie (0, 0)
+    /// w osi gniazda M20 prawego boku (446,9 mm od frontu, 317,8 mm nad podłogą), wysokość od środka między spodem nóżek a prawym bokiem.
+    private static func qscLaid(_ meshes: [MeyerMesh]) -> [MeyerMesh] {
+        let sx = (449.4 - 446.9) / 1000, sy = (317.8 - 622.0 / 2) / 1000, sz = -8.1 / 2000
+        return meshes.map { mesh -> MeyerMesh in
+            MeyerMesh(key: mesh.key, color: mesh.color,
+                      positions: mesh.positions.map { SIMD3($0.x - sx, $0.z - sy, -$0.y - sz) },
+                      normals: mesh.normals.map { SIMD3($0.x, $0.z, -$0.y) })
+        }
+    }
+
     /// Siatki modelu QSC (pierwsza — korpus), klucze `library:<model>:<numer>`; inny model — pusta lista.
     static func qscMeshes(_ model: String) -> [MeyerMesh] {
         let prefix = "library:\(model)"
         switch model {
+        case "QSC-KS212C-side": return qscLaid(qscKs(prefix))
         case "QSC-KS212C": return qscKs(prefix)
         case "QSC-K12.2": return qscK2(qscK12, prefix)
         case "QSC-K10.2": return qscK2(qscK10, prefix)

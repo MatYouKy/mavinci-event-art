@@ -14,6 +14,7 @@ import {
 } from './visualizationRoomShapes';
 import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } from './visualizationDecor';
 import { LIBRARY_MODELS, libraryModel } from './visualizationLibrary';
+import { QSC_KS_SIDE } from './visualizationQsc';
 import { LFC_STACK, formatSplays, meyerHardware, meyerModel, meyerRig } from './visualizationMeyer';
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
@@ -363,6 +364,29 @@ export function speakerFamily(entry: Pick<SceneCatalogEntry, 'name' | 'model' | 
   return 'point';
 }
 
+// MARK: KS212C na boku (u443)
+
+/** Subwoofer z nóżkami na boku do ułożenia na boku i stosu (u443): QSC KS212C. */
+export function speakerCanLie(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model' | 'mapp'> | null | undefined): boolean {
+  return libraryModel(entry) === 'QSC-KS212C';
+}
+
+/** Ułożenie subwoofera z nóżkami na boku (`params.lay`): pionowo albo na boku. */
+export const SPEAKER_LAYS = [
+  { value: 'upright', label: 'Pionowo' },
+  { value: 'side', label: 'Na boku' },
+] as const;
+
+/**
+ * Subwoofer QSC KS212C leży na boku (u443, instrukcja QSC KS Series): stoi pionowo albo leży na lewym boku — na nóżkach,
+ * z gniazdami na nóżki i drugim gniazdem M20 prawego boku u góry (`QSC_KS_SIDE`). W stos tylko na boku (nóżki skrzyni wyżej
+ * w gniazdach skrzyni niżej), więc stos KS212C zawsze leży; jedna skrzynia — `params.lay` ('side' — na boku, inaczej pionowo).
+ */
+export function speakerLaid(item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneCatalogEntry | null | undefined): boolean {
+  if (item.kind !== 'speaker' || !speakerCanLie(entry)) return false;
+  return Math.max(1, Math.round(num(item.params.count, 1))) > 1 || item.params.lay === 'side';
+}
+
 /**
  * Subwoofery ustawione na statywie (albo podwieszone bez olinowania) w starszych scenach (u440): na podłogę (z = 0) — edytor
  * poprawia je po wczytaniu sceny z prawem zmian. Nazwy poprawionych — do komunikatu.
@@ -465,6 +489,12 @@ export function speakerStack(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'>, 
   const size = entry?.size_m ?? DEFAULT_SIZE;
   const flown = item.params.stack === 'flown';
   const a = num(item.tilt, 0);
+  // KS212C na boku (u443): nóżki pod dolną skrzynią, skrzynie co szerokość skrzyni (nóżki w gniazdach skrzyni niżej).
+  if (speakerLaid(item, entry)) {
+    const { height, pitch } = QSC_KS_SIDE;
+    const poses = Array.from({ length: count }, (_, k) => ({ x: 0, z: height - pitch + (count - k - 0.5) * pitch, a }));
+    return { poses, depth: size.d, height: pitch, flown: false };
+  }
   const poses = Array.from({ length: count }, (_, k) => ({ x: 0, z: flown ? -(k + 0.5) * size.h : (count - k - 0.5) * size.h, a }));
   return { poses, depth: size.d, height: size.h, flown };
 }
@@ -504,6 +534,8 @@ export function speakerStackTop(item: Pick<SceneItem, 'kind' | 'params' | 'tilt'
     return Math.max(...rig.cabinets.map((pose) => pose.z + rig.cabinet.height / 2));
   }
   if (entry?.mapp?.model && entry.mapp.array_frame && count >= 2 && item.params.array !== false) return null;
+  // KS212C na boku (u443): gniazdo M20 prawego boku górnej skrzyni.
+  if (speakerLaid(item, entry)) return (count - 1) * QSC_KS_SIDE.pitch + QSC_KS_SIDE.height;
   const size = entry?.size_m ?? DEFAULT_SIZE;
   const model = libraryModel(entry);
   return model ? (count - 1) * size.h + LIBRARY_MODELS[model].size.h : count * size.h;
@@ -1665,6 +1697,9 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       const rig = meyerRig(item, entry);
       if (rig) {
         x0 = rig.bounds.x0; x1 = rig.bounds.x1; y0 = -rig.bounds.half; y1 = rig.bounds.half;
+      } else if (speakerLaid(item, entry)) {
+        // KS212C na boku (u443): w poprzek — wysokość skrzyni stojącej.
+        y0 = -size.h / 2; y1 = size.h / 2;
       }
       break;
     }
@@ -1691,7 +1726,8 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
       // Meyer Sound: góra brył, ramy i uchwytów z olinowania (`visualizationMeyer.ts`); sztyca w gnieździe (u438) — jej wierzch.
       const pole = speakerPole(item, entry);
       const rig = meyerRig(item, entry);
-      const top = rig ? item.z + rig.bounds.z1 : p.stack === 'flown' ? item.z : item.z + num(p.count, 1) * size.h;
+      const laid = speakerLaid(item, entry) ? speakerStackTop(item, entry) : null;
+      const top = rig ? item.z + rig.bounds.z1 : laid !== null ? item.z + laid : p.stack === 'flown' ? item.z : item.z + num(p.count, 1) * size.h;
       return pole ? Math.max(top, item.z + pole.top) : top;
     }
     case 'fixture': {
@@ -1875,6 +1911,8 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         if (!Number.isFinite(n) || n < 0 || n > SPEAKER_POLE_LIMITS.max) return { scene: null, error: `${info.label}: sztyca od 0 do ${SPEAKER_POLE_LIMITS.max} m.` };
         if (n > 0) params.pole = round(n, 3);
       }
+      // KS212C na boku (u443): ułożenie subwoofera z nóżkami na boku.
+      if (source.lay === 'side') params.lay = 'side';
       // 900-LFC na podłożu: stos na wózku MCF-900, olinowanie MRK-900 (łączniki na skrzyniach).
       if (source.caster !== undefined) params.caster = source.caster === true;
       if (source.rigging !== undefined) params.rigging = source.rigging === true;
@@ -2319,6 +2357,8 @@ export function cadScene(
           params.hardware = rig.hardware.kind;
           if (rig.hardware.kind === 'mub' && !rig.hardware.adapter) params.pole_mount = false;
         }
+        // KS212C na boku (u443, `structures.py`): bryła na lewym boku, stos z nóżkami w gniazdach, sztyca w gnieździe na boku.
+        if (speakerLaid(item, entry)) params.lay = 'side';
         // Sztyca w gnieździe na wierzchu stosu (u438) — osobna część „Sztyca Gravity …”.
         const pole = speakerPole(item, entry);
         if (pole) params.pole = round(pole.length, 3);

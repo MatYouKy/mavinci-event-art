@@ -2054,6 +2054,9 @@ enum SceneGeometry {
             // Meyer Sound: obrys skrzyń, ramy i uchwytów z olinowania (`VisualizationMeyer.swift`).
             if let rig = SceneMeyer.rig(item, entry) {
                 x0 = rig.x0; x1 = rig.x1; y0 = -rig.half; y1 = rig.half
+            } else if SceneSpeakerLay.laid(item, entry) {
+                // KS212C na boku (u443): w poprzek — wysokość skrzyni stojącej.
+                y0 = -size.h / 2; y1 = size.h / 2
             }
         default:
             break
@@ -2079,6 +2082,8 @@ enum SceneGeometry {
             let top: Double
             if let rig = SceneMeyer.rig(item, entry) {
                 top = item.z + rig.z1
+            } else if SceneSpeakerLay.laid(item, entry), let laid = ScenePole.stackTop(item, entry) {
+                top = item.z + laid
             } else {
                 top = item.params["stack"]?.string == "flown" ? item.z : item.z + item.number("count", 1) * size.h
             }
@@ -2552,9 +2557,14 @@ extension SceneGeometry {
             }
             // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu każdej skrzyni; ramka z karty.
             // Model stoi dołem na spodzie miejsca skrzyni (nóżki SUB 8004-AS na podłodze), podwieszony — wierzchem pod punktem.
-            let model = SceneLibrary.model(entry)
+            // KS212C na boku (u443): bryła położona na lewym boku, skrzynie co szerokość skrzyni (nóżki w gniazdach skrzyni niżej).
+            let laid = SceneSpeakerLay.laid(item, entry)
+            let model: String? = laid ? "QSC-KS212C-side" : SceneLibrary.model(entry)
             let library = model.map { SceneLibrary.meshes($0) } ?? []
             let half: Double = (model.flatMap { SceneLibrary.files[$0]?.h } ?? size.h) / 2
+            let step: Double = laid ? SceneStructures.qscKsSide.pitch : size.h
+            let lateral: Double = laid ? size.h : size.w
+            let tall: Double = laid ? SceneStructures.qscKsSide.height : size.h
             for k in 0..<count {
                 let fromTop: Int = stack == "flown" ? k : count - 1 - k
                 let back: Bool = cabinets.map { fromTop < $0.count && $0[fromTop].rear } ?? false
@@ -2564,11 +2574,10 @@ extension SceneGeometry {
                     add(.box, 0, 0, z, size.d, size.w, size.h, yaw: back ? 180 : 0, pitch: pitch)
                     continue
                 }
-                let base: Double = Double(k) * size.h
-                let z: Double = stack == "flown" ? item.z - base - half : item.z + base + half
+                let z: Double = stack == "flown" ? item.z - Double(k) * size.h - half : item.z + Double(k) * step + half
                 let yaw: Double = item.rotation + (back ? 180 : 0)
                 for (index, mesh) in library.enumerated() {
-                    out.append(SceneSolid(shape: .box, x: item.x, y: item.y, z: z, forward: size.d, lateral: size.w, height: size.h,
+                    out.append(SceneSolid(shape: .box, x: item.x, y: item.y, z: z, forward: size.d, lateral: lateral, height: tall,
                                           yaw: yaw, pitch: pitch, color: mesh.color, opacity: 1, meshKey: mesh.key,
                                           origin: SIMD3(item.x, item.y, z), detail: index > 0))
                 }

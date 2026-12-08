@@ -3422,3 +3422,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM** — `visualizationScene.ts` (`speakerFamily`), `VisualizationPalette.tsx` (podkategorie, model z marką, pełna nazwa w dymku).
 - **Mac** — `VisualizationSpeakerStack.swift` (`SceneSpeakerFamily`), `VisualizationPaletteView.swift` — te same reguły i kolejność.
 - **Wizualizator, telefon, serwer, migracja** — bez zmian (tylko paleta edytora).
+
+## KS212C pionowo albo na boku, stos tylko na boku (u443)
+
+- **CRM i link dla klienta** — `visualizationQsc.ts` (bryła na boku), `visualizationLibrary.ts`, `visualizationScene.ts` (`speakerLaid`, stos, sztyca, obrys, sprawdzenie sceny, `cadScene` z `lay`), `visualizationSolids.ts`, `VisualizationEditor.tsx` („Ułożenie”).
+- **Mac** — `VisualizationStructures.swift`, `VisualizationSpeakerStack.swift` (`SceneSpeakerLay`), `VisualizationModels.swift`, `VisualizationEditorView.swift` — te same liczby.
+- **Wizualizator** — `structures.py` (`QSC_KS_SIDE`, `QSC-KS212C-side`), `geometry.py` (`speaker_laid`), `export_mapp.py`, test `test_qsc_ks_laid`, README.
+- **Telefon, serwer, migracja** — bez zmian (nowy parametr sceny `lay` przechodzi przez sprawdzenie sceny).

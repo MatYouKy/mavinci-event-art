@@ -1664,6 +1664,53 @@ def test_qsc_models():
     assert structures.LIBRARY["QSC-KS212C"]["size"]["h"] == pytest.approx(0.622)
 
 
+def test_qsc_ks_laid():
+    """KS212C na boku (u443, jak `speakerLaid` w CRM): bryła położona na lewym boku (nóżki w dół), oś gniazda M20 prawego boku
+    w (0, 0), wysokość 394,3 mm od środka; stos KS212C zawsze na boku (skok 386,2 mm — nóżki w gniazdach), jedna skrzynia —
+    `lay: side`; sztyca od gniazda na boku górnej skrzyni, w MAPP 3D skrzynie w środkach na boku."""
+    from mavinci_cad import structures
+    from mavinci_cad.export_mapp import speaker_rows
+    from mavinci_cad.geometry import speaker_laid, speaker_stack_top
+
+    side = structures.QSC_KS_SIDE
+    assert side["height"] == pytest.approx(0.3943) and side["pitch"] == pytest.approx(0.3862) and side["max"] == 2
+    up = structures.library_mesh("QSC-KS212C")
+    laid = structures.library_mesh("QSC-KS212C-side")
+    assert len(laid.faces) == len(up.faces)
+    assert laid.bounds[0][2] == pytest.approx(-side["height"] / 2, abs=1e-6)  # spód nóżek
+    assert laid.bounds[1][2] == pytest.approx(side["height"] / 2 + 0.0018, abs=1e-4)  # płyta M20 na boku
+    assert laid.bounds[:, 1] == pytest.approx([-0.3178, 0.3035], abs=1e-4)  # w poprzek — wysokość stojącej skrzyni
+    assert laid.bounds[:, 0] == pytest.approx(up.bounds[:, 0] - 0.0025, abs=1e-6)
+    for _, _, nrm in structures.qsc_parts("QSC-KS212C-side"):
+        assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+    ks = CatalogEntry(key="ks", name="Subwoofer Aktywny Kardioidalny QSC KS212C", brand="QSC", model="KS212C",
+                      size_m={"w": 0.394, "d": 0.851, "h": 0.622}, mapp={"proxy": "900-LFC"})
+    scene = Scene(name="ks", catalog={"ks": ks})
+    one = scene.add(Item("speaker", "KS1", x=1.0, catalog="ks", params={"count": 1, "stack": "ground"}))
+    lying = scene.add(Item("speaker", "KS2", x=3.0, catalog="ks", params={"count": 1, "stack": "ground", "lay": "side"}))
+    pair = scene.add(Item("speaker", "KS3", x=5.0, catalog="ks", params={"count": 2, "stack": "ground", "pole": 1.0}))
+    assert [speaker_laid(i, ks) for i in (one, lying, pair)] == [False, True, True]
+    assert speaker_stack_top(one, ks) == pytest.approx(0.622)
+    assert speaker_stack_top(pair, ks) == pytest.approx(side["pitch"] + side["height"])
+    parts, geo = expand_scene(scene)
+    bottoms = {}
+    for part in parts:
+        if part.name != "QSC KS212C":
+            continue
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        bottoms.setdefault(part.item.name, []).append(round(float(mesh.bounds[0][2]), 4))
+    assert bottoms == {"KS1": [0.0], "KS2": [0.0], "KS3": [0.0, round(side["pitch"], 4)]}
+    pole = next(p for p in parts if p.name.startswith("Sztyca Gravity") and p.item.name == "KS3")
+    pm = geo.mesh(pole.geom_key).copy()
+    pm.apply_transform(pole.matrix)
+    assert pm.bounds[0][2] == pytest.approx(side["pitch"] + side["height"], abs=1e-3)
+    rows = {r["nazwa"]: r for r in speaker_rows(scene)}
+    assert rows["KS2"]["z"] == pytest.approx(side["height"] - side["pitch"] / 2, abs=1e-4)
+    assert rows["KS3 2"]["z"] == pytest.approx(side["height"] + side["pitch"] / 2, abs=1e-4)
+    assert "na boku" in rows["KS3 1"]["elementy"]
+
+
 def test_library_sub_and_tv():
     """u417: RCF SUB 8004-AS (plik „LINE ART 3D” RCF) — głośnik dołem na podłodze (nóżki 15 mm w z = 0), podwieszony wierzchem
     pod punktem; Sony FW-85BZ40L (plik FBX Sony) — inny sprzęt dołem na wysokości elementu, grafika na szybie w ramce."""

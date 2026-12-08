@@ -6,8 +6,8 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerPole, speakerStack,
-  speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerLaid, speakerPole,
+  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, trussTowerHeight, type SceneCatalogEntry, type SceneFloor,
   type SceneItem, type SceneRoom, type SpeakerCabinet,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
@@ -17,6 +17,7 @@ import {
   type MeyerHardwareMesh, type MeyerMesh, type MeyerRig,
 } from './visualizationMeyer';
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
+import { QSC_KS_SIDE } from './visualizationQsc';
 import { TRUSS_PLATES, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, poleMeshes, standMeshes, trussMeshes, trussTowerMeshes } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
@@ -248,10 +249,14 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       }
       // Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu każdej skrzyni — po wczytaniu; od u441
       // QSC K10.2 / K12.2 / KS212C — bryły z rysunków QSC, od razu (oś gniazda sztycy w środku elementu); ramka z karty. Model stoi
-      // dołem na spodzie miejsca skrzyni (nóżki SUB 8004-AS na podłodze), podwieszony — wierzchem pod punktem.
-      const model = libraryModel(entry);
+      // dołem na spodzie miejsca skrzyni (nóżki SUB 8004-AS na podłodze), podwieszony — wierzchem pod punktem. KS212C na boku
+      // (u443): bryła położona na lewym boku, skrzynie co szerokość skrzyni (nóżki w gniazdach skrzyni niżej).
+      const laid = speakerLaid(item, entry);
+      const model = laid ? 'QSC-KS212C-side' : libraryModel(entry);
       const library = model ? libraryMeshes(model) : [];
       const half = model ? LIBRARY_MODELS[model].size.h / 2 : size.h / 2;
+      const step = laid ? QSC_KS_SIDE.pitch : size.h;
+      const box: [number, number, number] = laid ? [size.d, size.h, QSC_KS_SIDE.height] : [size.d, size.w, size.h];
       for (let k = 0; k < count; k++) {
         const back = cabinets?.[stack === 'flown' ? k : count - 1 - k]?.rear === true;
         const pitch = back ? -item.tilt : item.tilt;
@@ -260,10 +265,10 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
           add('box', 0, 0, z, size.d, size.w, size.h, color, { pitch, yaw: back ? 180 : 0 });
           continue;
         }
-        const z = stack === 'flown' ? item.z - k * size.h - half : item.z + k * size.h + half;
+        const z = stack === 'flown' ? item.z - k * size.h - half : item.z + k * step + half;
         const center: [number, number, number] = [item.x, item.y, z];
         library.forEach((mesh, i) => out.push({
-          shape: 'box', center, size: [size.d, size.w, size.h], yaw: item.rotation + (back ? 180 : 0), pitch, color: mesh.color, opacity: 1,
+          shape: 'box', center, size: box, yaw: item.rotation + (back ? 180 : 0), pitch, color: mesh.color, opacity: 1,
           mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
         }));
       }

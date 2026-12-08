@@ -20,7 +20,7 @@ import {
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   speakerCabinets, speakerDelayText, speakerRearPatch, speakerStack, withSpeakerCabinets, type SpeakerCabinet,
   SPEAKER_POLE_LIMITS, movePoleRiders, speakerPole, speakerStackTop,
-  fixSpeakerStacks, speakerIsSub, speakerStackOf, speakerStacks,
+  fixSpeakerStacks, speakerIsSub, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
@@ -43,6 +43,7 @@ import {
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
 import { snapToWall, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
+import { QSC_KS_SIDE } from '@/lib/CRM/visualizations/visualizationQsc';
 import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
 import {
   CHAIR_STYLES, CHARGER_LOOKS, CUTLERY_SETS, NAPKIN_FOLDS, PLATE_SETS, TABLEWARE_SEARCH, TABLE_CLOTHS, TABLE_DRESSING_KEYS, TABLE_WARE,
@@ -2495,6 +2496,26 @@ function ItemPanel({
                   : 'Subwoofer — tylko na podłodze: nie stoi na statywie, a ten model nie ma olinowania do podwieszenia.'}
               </span>
             )}
+          </label>
+        );
+      })()}
+      {item.kind === 'speaker' && speakerCanLie(entry?.catalog) && (() => {
+        // KS212C (u443): pionowo albo na boku; stos tylko na boku (QSC, najwyżej 2).
+        const count = Math.max(1, Math.round(Number(item.params.count) || 1));
+        const setLay = (value: string) => {
+          const next = { ...item.params };
+          if (value === 'side') next.lay = 'side';
+          else delete next.lay;
+          onChange({ params: next });
+        };
+        return (
+          <label className="block">
+            <span className={label}>Ułożenie</span>
+            <select className={inputClass} disabled={!canEdit || count > 1} value={speakerLaid(item, entry?.catalog) ? 'side' : 'upright'}
+              title={count > 1 ? 'Stos KS212C tylko na boku (QSC)' : 'Pionowo — gniazdo M20 na wierzchu; na boku — na nóżkach lewego boku, M20 u góry'} onChange={(e) => setLay(e.target.value)}>
+              {SPEAKER_LAYS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+            {count > QSC_KS_SIDE.max && <span className="mt-1 block text-[11px] text-amber-300">QSC: najwyżej {QSC_KS_SIDE.max} KS212C w stosie.</span>}
           </label>
         );
       })()}

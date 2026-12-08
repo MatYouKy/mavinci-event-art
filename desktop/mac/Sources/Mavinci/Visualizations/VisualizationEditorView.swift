@@ -904,6 +904,20 @@ struct VisualizationItemPanel: View {
                     if stack == "stand" {
                         Text(Self.standText(item.z)).font(.caption).foregroundStyle(.secondary)
                     }
+                    if SceneSpeakerLay.canLie(entry?.catalog) {
+                        // KS212C (u443): pionowo albo na boku; stos tylko na boku (QSC, najwyżej 2).
+                        let count = Int(item.number("count", 1).rounded())
+                        Picker("Ułożenie", selection: Binding(get: { SceneSpeakerLay.laid(item, entry?.catalog) ? "side" : "upright" }, set: { v in
+                            store.update(item.id) { $0.params["lay"] = v == "side" ? SceneParam.text("side") : nil }
+                        })) {
+                            ForEach(SceneSpeakerLay.options, id: \.value) { Text($0.label).tag($0.value) }
+                        }
+                        .disabled(!store.canEdit || count > 1)
+                        .help(count > 1 ? "Stos KS212C tylko na boku (QSC)" : "Pionowo — gniazdo M20 na wierzchu; na boku — na nóżkach lewego boku, M20 u góry")
+                        if count > SceneStructures.qscKsSide.max {
+                            Text("QSC: najwyżej \(SceneStructures.qscKsSide.max) KS212C w stosie.").font(.caption).foregroundStyle(.orange)
+                        }
+                    }
                 }
                 if item.kind == .speaker, let rig = SceneMeyer.rig(item, entry?.catalog) {
                     meyerRigTools(rig)

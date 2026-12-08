@@ -468,6 +468,14 @@ def _num(value, name: str) -> float:
     return out
 
 
+def speaker_laid(item: Item, entry) -> bool:
+    """Subwoofer QSC KS212C na boku (u443, jak ``speakerLaid`` w CRM; ``structures.QSC_KS_SIDE``): stos KS212C zawsze leży
+    (nóżki skrzyni wyżej w gniazdach skrzyni niżej), jedna skrzynia — ``params["lay"] == "side"``."""
+    if item.kind != "speaker" or entry is None or structures.library_model(entry) != "QSC-KS212C":
+        return False
+    return int(item.params.get("count", 1)) > 1 or item.params.get("lay") == "side"
+
+
 def speaker_stack_top(item: Item, entry) -> float | None:
     """Wierzch stosu głośnika na podłodze nad ``item.z`` [m] — gniazdo sztycy na środku wierzchu górnej skrzyni (u438, jak
     ``speakerStackTop`` w CRM); ``None`` — nie stos na podłodze (podwieszony, statyw, grono, LINA na jarzmie albo uchwycie U)."""
@@ -481,6 +489,9 @@ def speaker_stack_top(item: Item, entry) -> float | None:
         return max(pose.z + r.cabinet.height / 2 for pose in r.cabinets)
     if speaker_array(item, entry):
         return None
+    # KS212C na boku (u443): gniazdo M20 prawego boku górnej skrzyni.
+    if speaker_laid(item, entry):
+        return (count - 1) * structures.QSC_KS_SIDE["pitch"] + structures.QSC_KS_SIDE["height"]
     s = entry.size_m if entry else {"w": 0.5, "d": 0.4, "h": 0.5}
     library = structures.library_model(entry) if entry else None
     if library:
@@ -870,6 +881,11 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
                     part(meyer.HARDWARE_PART_LABELS[hw_kind], meyer.pose_matrix(pose), hkey, color=COLORS["speaker"], catalog=None)
             return out
         library = None if uploaded else structures.library_model(entry)
+        # KS212C na boku (u443): bryła położona na lewym boku, skrzynie co szerokość skrzyni (nóżki w gniazdach skrzyni niżej).
+        laid = library == "QSC-KS212C" and speaker_laid(item, entry)
+        if laid:
+            library = "QSC-KS212C-side"
+        step = structures.QSC_KS_SIDE["pitch"] if laid else s["h"]
         model_mesh = structures.library_mesh(library) if library else None
         if model_mesh is not None:
             # Gotowy model z pliku CAD producenta (ULTRA-X40, ART 932-A, SUB 8004-AS) w miejscu skrzyni z karty (dół w z = 0):
@@ -888,7 +904,7 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         # Skrzynia tyłem (u437, kolejność od góry) — obrócona o 180° wokół swojego środka.
         cabinets = speaker_cabinets(item, count)
         for k in range(count):
-            z = -(k + 1) * s["h"] if stack == "flown" else k * s["h"]
+            z = -(k + 1) * s["h"] if stack == "flown" else k * step
             turn = ROT_Z_180 if cabinets[k if stack == "flown" else count - 1 - k].rear else np.eye(4)
             part(entry.label(), item_matrix(0, 0, z) @ turn, key, color=COLORS["speaker"])
         return out

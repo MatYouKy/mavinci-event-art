@@ -14,6 +14,8 @@
  * (H × W × D; KS212C z kółkami). Rysunek: x — w lewo od środka obrysu, y — od frontu do tyłu, z — od podłogi. Siatki jak gotowe
  * modele (`visualizationLibrary.ts`): x — w przód, y — w lewo, z — w górę [m], wysokość od środka; w poziomie (0, 0) to oś
  * gniazda sztycy (K.2 — pionowe gniazdo w spodzie, KS212C — M20 na wierzchu), więc statyw i sztyca trafiają w gniazdo.
+ * KS212C na boku (u443, `QSC-KS212C-side`) — ta sama bryła położona na lewym boku (nóżki na podłodze, gniazda na nóżki i M20
+ * prawego boku u góry), w poziomie (0, 0) w osi gniazda M20 na boku, wysokość od środka między nóżkami a prawym bokiem.
  * Te same dane i reguły: Mac `VisualizationStructures.swift` (`SceneStructures.qscMeshes`), wizualizator
  * `cad-service/mavinci_cad/structures.py` (`qsc_parts`).
  */
@@ -26,7 +28,8 @@ type Pt = readonly [number, number];
 /** Prostokąt: x0, x1 i z0, z1 (na ścianie) [mm]. */
 type Rect = readonly [number, number, number, number];
 
-export type QscModel = 'QSC-K10.2' | 'QSC-K12.2' | 'QSC-KS212C';
+/** Modele QSC; `QSC-KS212C-side` — KS212C na boku (u443, nie z karty: z ułożenia elementu, `speakerLaid`). */
+export type QscModel = 'QSC-K10.2' | 'QSC-K12.2' | 'QSC-KS212C' | 'QSC-KS212C-side';
 
 /** Model QSC z karty: marka QSC i model K10.2, K12.2 albo KS212C (w marce, modelu albo nazwie). */
 export function qscModel(text: string): QscModel | null {
@@ -43,6 +46,7 @@ export const QSC_SIZES: Record<QscModel, { w: number; d: number; h: number }> = 
   'QSC-K10.2': { w: 0.32, d: 0.3, h: 0.519 },
   'QSC-K12.2': { w: 0.356, d: 0.35, h: 0.602 },
   'QSC-KS212C': { w: 0.394, d: 0.851, h: 0.622 },
+  'QSC-KS212C-side': { w: 0.622, d: 0.851, h: 0.3943 },
 };
 
 /** Kolory: ABS i sklejka QSC w czerni RAL 9011, maskownica stalowa, odlewy, guma, moduł wzmacniacza. */
@@ -546,10 +550,52 @@ function qscKs(prefix: string): MeyerMesh[] {
   return parts.done();
 }
 
+/**
+ * KS212C na boku (u443, instrukcja QSC KS Series): leży na lewym boku — na nóżkach (8,1 mm), prawy bok z gniazdami na nóżki
+ * i gniazdem M20 u góry; w stosie (najwyżej 2) nóżki skrzyni wyżej wchodzą w gniazda skrzyni niżej, więc skok stosu to szerokość
+ * skrzyni bez nóżek (386,2 mm; głębokości gniazd rysunek nie podaje — przyjęte na całe nóżki). Wysokość na boku 394,3 mm.
+ */
+export const QSC_KS_SIDE = {
+  height: (2 * -KS.body.front[0][0] + KS.sideFoot) / 1000,
+  pitch: (2 * -KS.body.front[0][0]) / 1000,
+  max: 2,
+} as const;
+
+/**
+ * Bryła KS212C położona na lewym boku: obrót wokół osi x (lewy bok w dół: y → −z, z → y), w poziomie (0, 0) w osi gniazda M20
+ * prawego boku, wysokość od środka między spodem nóżek a prawym bokiem.
+ */
+function laid(meshes: MeyerMesh[]): MeyerMesh[] {
+  const sx = (KS.socket[1] - KS.sideHole[0]) / 1000;
+  const sy = (KS.sideHole[1] - KS.height / 2) / 1000;
+  const sz = -KS.sideFoot / 2000;
+  return meshes.map((mesh) => {
+    const positions = new Float32Array(mesh.positions.length);
+    const normals = new Float32Array(mesh.normals.length);
+    const min: V3 = [Infinity, Infinity, Infinity];
+    const max: V3 = [-Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < positions.length; k += 3) {
+      const [x, y, z] = [mesh.positions[k], mesh.positions[k + 1], mesh.positions[k + 2]];
+      positions[k] = x - sx;
+      positions[k + 1] = z - sy;
+      positions[k + 2] = -y - sz;
+      normals[k] = mesh.normals[k];
+      normals[k + 1] = mesh.normals[k + 2];
+      normals[k + 2] = -mesh.normals[k + 1];
+      for (let d = 0; d < 3; d++) {
+        min[d] = Math.min(min[d], positions[k + d]);
+        max[d] = Math.max(max[d], positions[k + d]);
+      }
+    }
+    return { ...mesh, positions, normals, min, max };
+  });
+}
+
 /** Siatki modelu QSC (pierwsza — korpus), w układzie gotowych modeli głośników. */
 export function qscMeshes(model: QscModel): MeyerMesh[] {
   return cached(`qsc:${model}`, () => {
     const prefix = `library:${model}`;
+    if (model === 'QSC-KS212C-side') return laid(qscKs(prefix));
     if (model === 'QSC-KS212C') return qscKs(prefix);
     return qscK2(model === 'QSC-K10.2' ? K10 : K12, prefix);
   });

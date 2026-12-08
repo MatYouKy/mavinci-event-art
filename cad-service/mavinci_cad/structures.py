@@ -1160,6 +1160,9 @@ LIBRARY = {
     "QSC-K10.2": {"label": "QSC K10.2", "file": None, "built": True, "kind": "speaker", "size": {"w": 0.32, "d": 0.3, "h": 0.519}},
     "QSC-K12.2": {"label": "QSC K12.2", "file": None, "built": True, "kind": "speaker", "size": {"w": 0.356, "d": 0.35, "h": 0.602}},
     "QSC-KS212C": {"label": "QSC KS212C", "file": None, "built": True, "kind": "speaker", "size": {"w": 0.394, "d": 0.851, "h": 0.622}},
+    # u443: KS212C na boku — ta sama bryła położona na lewym boku; nie z karty, z ułożenia elementu (``speaker_laid``)
+    "QSC-KS212C-side": {"label": "QSC KS212C (na boku)", "file": None, "built": True, "kind": "speaker",
+                        "size": {"w": 0.622, "d": 0.851, "h": 0.3943}},
 }
 
 
@@ -1679,8 +1682,36 @@ def _qsc_ks():
     return parts.done()
 
 
+# KS212C na boku (u443, instrukcja QSC KS Series, jak ``QSC_KS_SIDE`` w CRM): leży na lewym boku — na nóżkach (8,1 mm), prawy bok
+# z gniazdami na nóżki i gniazdem M20 u góry; w stosie (najwyżej 2) nóżki skrzyni wyżej wchodzą w gniazda skrzyni niżej, więc skok
+# stosu to szerokość skrzyni bez nóżek (386,2 mm; głębokości gniazd rysunek nie podaje — przyjęte na całe nóżki). Na boku 394,3 mm.
+QSC_KS_SIDE = {
+    "height": (2 * -_QSC_KS["body"]["front"][0][0] + _QSC_KS["side_foot"]) / 1000,
+    "pitch": (2 * -_QSC_KS["body"]["front"][0][0]) / 1000,
+    "max": 2,
+}
+
+
+def _qsc_laid(parts):
+    """Bryła KS212C położona na lewym boku: obrót wokół osi x (lewy bok w dół: y → −z, z → y), w poziomie (0, 0) w osi gniazda M20
+    prawego boku, wysokość od środka między spodem nóżek a prawym bokiem."""
+    ks = _QSC_KS
+    sx = (ks["socket"][1] - ks["side_hole"][0]) / 1000
+    sy = (ks["side_hole"][1] - ks["height"] / 2) / 1000
+    sz = -ks["side_foot"] / 2000
+    out = []
+    for color, pos, nrm in parts:
+        p = np.column_stack((pos[:, 0] - sx, pos[:, 2] - sy, -pos[:, 1] - sz))
+        n = np.column_stack((nrm[:, 0], nrm[:, 2], -nrm[:, 1]))
+        out.append((color, p, n))
+    return out
+
+
 def qsc_parts(model: str):
-    """Części modelu QSC (kolor, wierzchołki, normalne) w układzie gotowych modeli głośników."""
+    """Części modelu QSC (kolor, wierzchołki, normalne) w układzie gotowych modeli głośników; ``QSC-KS212C-side`` — KS212C
+    na boku (u443)."""
+    if model == "QSC-KS212C-side":
+        return _qsc_laid(_qsc_ks())
     if model == "QSC-KS212C":
         return _qsc_ks()
     return _qsc_k2(_QSC_K10 if model == "QSC-K10.2" else _QSC_K12)

@@ -49,7 +49,8 @@ from .meyer import point as meyer_point
 from .meyer import rig as meyer_rig
 from .export_mapp_project import (PROCESSOR, assign_outputs, audience_zones, export_mapp_project, microphones,
                                   output_labels)
-from .geometry import Geometry, Part
+from .geometry import Geometry, Part, speaker_laid
+from .structures import QSC_KS_SIDE
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Scene, SpeakerCabinet, item_matrix, speaker_cabinets
 
@@ -233,6 +234,10 @@ def speaker_rows(scene: Scene) -> list[dict]:
         on_caster = ", na wózku MCF-900" if lift else ""
         if hardware:
             on_caster = f", {hardware.label[0].lower()}{hardware.label[1:]}" + (" na adapterze 35 mm" if hardware.adapter else "")
+        # KS212C na boku (u443, structures.QSC_KS_SIDE): nóżki pod dolną skrzynią, skrzynie co szerokość skrzyni.
+        laid = speaker_laid(item, entry)
+        if laid:
+            on_caster = ", na boku"
         # Skrzynie w stosie (u437, od góry): skrzynia tyłem — osobny Individual Loudspeaker obrócony o 180° (przód skrzyni z tyłu
         # stosu); inne opóźnienie albo polaryzacja — osobne wyjście procesora. System Groundstacked — tylko gdy wszystkie skrzynie
         # stoją przodem z tymi samymi ustawieniami (element skrzyni tyłem w systemie MAPP 3D nie jest sprawdzony).
@@ -259,6 +264,9 @@ def speaker_rows(scene: Scene) -> list[dict]:
                 pose = rig.cabinets[k if flown else count - 1 - k]
                 fx, fz = meyer_point(pose, -depth / 2 if c.rear else depth / 2, 0.0)
                 local, angle = (fx, 0.0, fz), item.tilt + pose.a
+            elif laid:
+                middle = QSC_KS_SIDE["height"] - QSC_KS_SIDE["pitch"] + (k + 0.5) * QSC_KS_SIDE["pitch"]
+                local, angle = (-depth / 2 if c.rear else depth / 2, 0.0, middle), item.tilt
             else:
                 middle = (k + 0.5) * height + lift
                 local, angle = (-depth / 2 if c.rear else depth / 2, 0.0, -middle if flown else middle), item.tilt

@@ -38,6 +38,8 @@ export const LIBRARY_MODELS: Record<LibraryModel, {
   'QSC-K10.2': { label: 'QSC K10.2', file: '', kind: 'speaker', size: QSC_SIZES['QSC-K10.2'], built: true },
   'QSC-K12.2': { label: 'QSC K12.2', file: '', kind: 'speaker', size: QSC_SIZES['QSC-K12.2'], built: true },
   'QSC-KS212C': { label: 'QSC KS212C', file: '', kind: 'speaker', size: QSC_SIZES['QSC-KS212C'], built: true },
+  // u443: KS212C na boku — ta sama bryła położona na lewym boku; nie z karty, z ułożenia elementu (`speakerLaid`).
+  'QSC-KS212C-side': { label: 'QSC KS212C (na boku)', file: '', kind: 'speaker', size: QSC_SIZES['QSC-KS212C-side'], built: true },
 };
 
 /**

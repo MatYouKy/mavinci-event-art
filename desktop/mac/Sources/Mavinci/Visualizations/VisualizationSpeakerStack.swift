@@ -101,6 +101,14 @@ enum SceneSpeakerStack {
             return rig.array ? nil : Stack(poses: rig.cabinets, depth: rig.cabinet.depth, height: rig.cabinet.height, flown: rig.flown)
         }
         let size = entry?.size ?? SceneGeometry.defaultSize
+        // KS212C na boku (u443): nóżki pod dolną skrzynią, skrzynie co szerokość skrzyni (nóżki w gniazdach skrzyni niżej).
+        if SceneSpeakerLay.laid(item, entry) {
+            let side = SceneStructures.qscKsSide
+            let poses = (0..<count).map { k -> MeyerPose in
+                MeyerPose(x: 0, z: side.height - side.pitch + (Double(count - k) - 0.5) * side.pitch, a: item.tilt)
+            }
+            return Stack(poses: poses, depth: size.d, height: side.pitch, flown: false)
+        }
         let flown = item.params["stack"]?.string == "flown"
         let poses = (0..<count).map { k -> MeyerPose in
             MeyerPose(x: 0, z: flown ? -(Double(k) + 0.5) * size.h : (Double(count - k) - 0.5) * size.h, a: item.tilt)
@@ -298,6 +306,8 @@ enum ScenePole {
            item.params["array"]?.bool != false {
             return nil
         }
+        // KS212C na boku (u443): gniazdo M20 prawego boku górnej skrzyni.
+        if SceneSpeakerLay.laid(item, entry) { return Double(count - 1) * SceneStructures.qscKsSide.pitch + SceneStructures.qscKsSide.height }
         let size = entry?.size ?? SceneGeometry.defaultSize
         if let model = SceneLibrary.model(entry), let info = SceneLibrary.files[model] {
             return Double(count - 1) * size.h + info.h
@@ -438,5 +448,23 @@ enum SceneSpeakerFamily: String, CaseIterable, Identifiable {
         let frame = (entry?.mapp?["array_frame"] ?? "").trimmingCharacters(in: .whitespaces)
         if !frame.isEmpty || SceneMeyer.model(entry) == .lina || has(#"liniow|line[\s-]?array"#) { return .line }
         return .point
+    }
+}
+
+// MARK: KS212C na boku (u443)
+
+/// Subwoofer QSC KS212C na boku (jak `speakerCanLie`, `speakerLaid` i `SPEAKER_LAYS` w CRM; instrukcja QSC KS Series): stoi pionowo
+/// albo leży na lewym boku — na nóżkach, z gniazdami na nóżki i drugim gniazdem M20 prawego boku u góry (`SceneStructures.qscKsSide`).
+/// W stos tylko na boku (nóżki skrzyni wyżej w gniazdach skrzyni niżej), więc stos KS212C zawsze leży; jedna skrzynia —
+/// `params["lay"]` („side” — na boku, inaczej pionowo).
+enum SceneSpeakerLay {
+    static let options: [(value: String, label: String)] = [("upright", "Pionowo"), ("side", "Na boku")]
+
+    /// Subwoofer z nóżkami na boku do ułożenia na boku i stosu: QSC KS212C.
+    static func canLie(_ entry: SceneCatalogEntry?) -> Bool { SceneLibrary.model(entry) == "QSC-KS212C" }
+
+    static func laid(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Bool {
+        guard item.kind == .speaker, canLie(entry) else { return false }
+        return Int(item.number("count", 1).rounded()) > 1 || item.params["lay"]?.string == "side"
     }
 }
