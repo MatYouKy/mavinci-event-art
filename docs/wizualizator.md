@@ -522,6 +522,12 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Układ** (`/wizualizacja/<token>`, `SharedVisualizationView.tsx`, `SharedSceneViewer.tsx`) — nagłówek i scena 3D zajmują dokładnie wysokość okna: logo z lewej, nazwa i „N stołów · M miejsc” na środku, „Wizualizacja” z prawej, pod spodem scena na całą resztę wysokości, a warstwy (Scena i parkiet, Ekrany…) w kolumnie po prawej stronie sceny (na telefonie — przewijany rząd pod sceną). Obracanie, przybliżanie i warstwy działają bez przewijania strony.
 - **Niżej** — obracany podgląd, „Zobacz u siebie” (AR), widoki z wizualizatora i stopka z kontaktem; gdy przeliczenia nie ma (brak obrazów), stopka mieści się na pierwszym ekranie i strony nie da się przewinąć.
 
+## Obracanie widoku wokół wskazanego miejsca (u436)
+
+- **3D** (CRM, Mac, link dla klienta) — przeciągnięcie lewym albo prawym przyciskiem obraca widok wokół miejsca wskazanego przy naciśnięciu (element pod kursorem albo podłoga), a nie wokół środka widoku: wskazany punkt zostaje w tym samym miejscu ekranu. Patrząc ponad podłogę albo daleko za salę (przy horyzoncie) — obrót wokół środka widoku jak dawniej. Prawy przycisk niczego nie zaznacza (kliknięcie bez przeciągania — menu), w podglądzie dla klienta nic się nie zaznacza.
+- **Przesuwanie** — Shift + przeciągnięcie (w CRM także środkowy przycisk); w rzutach (2D, przód, bok) przeciągnięcie przesuwa widok jak dotąd.
+- Kod — `orbitAround` i `pivotAt` w `VisualizationCanvas.tsx`, na Macu w `VisualizationCanvasView.swift` (cel kamery obraca się razem z kamerą wokół punktu).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

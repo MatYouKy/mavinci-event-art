@@ -174,9 +174,12 @@ interface Camera {
 type Drag =
   /**
    * Obrót / przesuwanie widoku; `travel` — droga kursora [px] (do 3 px to kliknięcie), `pick` — niezaznaczony element pod kursorem
-   * przy naciśnięciu: kliknięcie go zaznacza, przeciągnięcie obraca widok jak tło (u431).
+   * przy naciśnięciu: kliknięcie go zaznacza, przeciągnięcie obraca widok jak tło (u431); `pivot` — punkt (układ rzutu), wokół
+   * którego obraca się widok 3D: wskazany przy naciśnięciu element albo podłoga (u436); `null` — środek widoku.
    */
-  | { mode: 'orbit' | 'pan'; x: number; y: number; moved: boolean; button: number; travel: number; pick: string | null }
+  | {
+    mode: 'orbit' | 'pan'; x: number; y: number; moved: boolean; button: number; travel: number; pick: string | null; pivot: Vec3 | null;
+  }
   | {
     mode: 'move'; id: string; point: Vec3; normal: Vec3; start: Vec3; origin: Vec3; lockZ: boolean; moved: boolean;
     /** Stawiana na stołach (leżała na podłodze albo na powierzchni) / przyciągana do ścian. */
@@ -279,6 +282,29 @@ function cameraMatrices(mode: SceneViewMode, cam: Camera, audience: number, widt
   }
   const view = lookAt(eye, toGl(tx, ty, tz), up);
   return { view, viewProj: multiply(proj, view), eye };
+}
+
+/**
+ * Obrót widoku 3D wokół punktu `pivot` (u436, jak na Macu od początku): o `da` stopni wokół pionu i o `de` w górę — przesuwa cel
+ * kamery tak, jak obraca się cała kamera wokół wskazanego punktu (sam kierunek patrzenia zmienia `azimuth` / `elevation`).
+ */
+function orbitAround(cam: Camera, pivot: Vec3, da: number, de: number) {
+  let [x, y, z] = [cam.target[0] - pivot[0], cam.target[1] - pivot[1], cam.target[2] - pivot[2]];
+  const r = rad(da);
+  [x, y] = [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
+  // Pochylenie: wokół poziomej osi k = (sin a, −cos a, 0) przez punkt (a — kierunek kamery po obrocie wokół pionu).
+  const a = rad(cam.azimuth + da);
+  const k: Vec3 = [Math.sin(a), -Math.cos(a), 0];
+  const t = rad(de);
+  const dot = k[0] * x + k[1] * y + k[2] * z;
+  const cross: Vec3 = [k[1] * z - k[2] * y, k[2] * x - k[0] * z, k[0] * y - k[1] * x];
+  const c = Math.cos(t);
+  const sn = Math.sin(t);
+  cam.target = [
+    pivot[0] + x * c + cross[0] * sn + k[0] * dot * (1 - c),
+    pivot[1] + y * c + cross[1] * sn + k[1] * dot * (1 - c),
+    pivot[2] + z * c + cross[2] * sn + k[2] * dot * (1 - c),
+  ];
 }
 
 /** Linia odniesienia przedłużona do zakresu sali (z zapasem) — odcinek x1, y1, x2, y2. */
@@ -1107,7 +1133,10 @@ export default function VisualizationCanvas({
       // element (bez przypadkowych przesunięć, a widok obraca się także nad parkietem, sceną czy stołami).
       if (!picked.has(hit.id) || readOnly) {
         const pan = s.mode !== 'walk' && (s.mode !== 'perspective' || event.shiftKey);
-        drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button, travel: 0, pick: hit.id };
+        drag.current = {
+          mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button, travel: 0, pick: hit.id,
+          pivot: pan ? null : pivotAt(event.clientX, event.clientY, hit.point),
+        };
         return;
       }
       const item = live.current.find((i) => i.id === hit.id)!;
@@ -1127,9 +1156,34 @@ export default function VisualizationCanvas({
       };
       return;
     }
-    // Widok „Gość”: przeciągnięcie (każdym przyciskiem) — rozglądanie się; 3D — obrót (Shift / prawy — przesuwanie); rzuty — przesuwanie.
-    const pan = s.mode !== 'walk' && (s.mode !== 'perspective' || event.button !== 0 || event.shiftKey);
-    drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button, travel: 0, pick: null };
+    // Widok „Gość”: przeciągnięcie (każdym przyciskiem) — rozglądanie się; 3D — obrót lewym albo prawym przyciskiem wokół wskazanego
+    // punktu (u436; Shift albo środkowy — przesuwanie); rzuty — przesuwanie.
+    const pan = s.mode !== 'walk' && (s.mode !== 'perspective' || event.button === 1 || event.shiftKey);
+    let pivot: Vec3 | null = null;
+    if (!pan && s.mode === 'perspective') {
+      // Punkt obrotu: widoczny element pod kursorem (prawy przycisk i podgląd dla klienta nie zaznaczają) albo podłoga.
+      const look = r ?? ray(event.clientX, event.clientY);
+      const under = look ? pickItem(look.origin, look.dir, live.current.filter((i) => hittable(i) && !hidden?.(i)), entryOf, ceiling) : null;
+      pivot = pivotAt(event.clientX, event.clientY, under?.point ?? null);
+    }
+    drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button, travel: 0, pick: null, pivot };
+  };
+
+  /**
+   * Punkt obrotu widoku 3D (u436): trafiony element (punkt GL) albo podłoga pod kursorem; patrząc ponad podłogę albo daleko
+   * za salę (przy horyzoncie) — `null`, obrót wokół środka widoku.
+   */
+  const pivotAt = (clientX: number, clientY: number, hitPoint: Vec3 | null): Vec3 | null => {
+    if (state.current.mode !== 'perspective') return null;
+    if (hitPoint) return fromGl(hitPoint);
+    const p = onPlane(clientX, clientY, [0, 0, 0], [0, 0, 1]);
+    if (!p) return null;
+    const cam = camera.current;
+    const eye = [
+      cam.target[0] + cam.distance * Math.cos(rad(cam.elevation)) * Math.cos(rad(cam.azimuth)),
+      cam.target[1] + cam.distance * Math.cos(rad(cam.elevation)) * Math.sin(rad(cam.azimuth)),
+    ];
+    return Math.hypot(p[0] - eye[0], p[1] - eye[1]) > Math.max(60, cam.distance * 4) ? null : p;
   };
 
   /** Dodanie albo odjęcie elementu (całej najwyższej grupy) od zaznaczenia. */
@@ -1237,8 +1291,11 @@ export default function VisualizationCanvas({
         cam.walk.heading = normalizeDegrees(cam.walk.heading - dx * 0.25);
         cam.walk.pitch = Math.min(80, Math.max(-80, cam.walk.pitch - dy * 0.2));
       } else if (d.mode === 'orbit') {
-        cam.azimuth -= dx * 0.4;
-        cam.elevation = Math.min(89, Math.max(3, cam.elevation + dy * 0.3));
+        const da = -dx * 0.4;
+        const elevation = Math.min(89, Math.max(3, cam.elevation + dy * 0.3));
+        if (d.pivot) orbitAround(cam, d.pivot, da, elevation - cam.elevation);
+        cam.azimuth += da;
+        cam.elevation = elevation;
       } else {
         const { view } = cameraMatrices(s.mode, cam, s.audience, s.size.w, s.size.h);
         const k = s.mode === 'perspective' ? (2 * cam.distance * Math.tan(FOV / 2)) / s.size.h : (2 * cam.span) / s.size.h;
@@ -1543,7 +1600,7 @@ export default function VisualizationCanvas({
     ? viewer ? walkHint : `${walkHint} Kliknij — zaznacz.`
     : viewer
     ? mode === 'perspective'
-      ? 'Przeciągnij — obróć widok · Shift albo prawy przycisk — przesuń · kółko albo dwa palce — przybliż.'
+      ? 'Przeciągnij (lewym albo prawym przyciskiem) — obróć widok wokół wskazanego miejsca · Shift — przesuń · kółko albo dwa palce — przybliż.'
       : 'Przeciągnij — przesuń widok · kółko albo dwa palce — przybliż.'
     : lockedReason ? lockedReason : angleHint ? `${angleHint} · Shift — co 45°, Alt — bez przyciągania kątów.` : picking && pickHint
     ? pickHint
@@ -1552,7 +1609,7 @@ export default function VisualizationCanvas({
     : editingRoom
     ? `Sala: środek obszaru — przesuń (Alt — bez przyciągania, Alt + klik — usuń), biały narożnik — rozmiar${plan ? '' : ' · złoty narożnik sali — przeciągnij (ściany co 15°, Shift — co 45°), środek ściany — nowy narożnik'} · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie.`
     : mode === 'perspective'
-    ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — obróć widok, Shift / prawy — przesuń.'
+    ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element (lewym albo prawym) — obróć widok wokół wskazanego miejsca, Shift — przesuń.'
     : mode === 'top'
       ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok.'
       : 'Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok.';

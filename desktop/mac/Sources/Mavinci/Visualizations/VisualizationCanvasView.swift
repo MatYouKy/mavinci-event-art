@@ -40,7 +40,7 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
     }
     var hint: String {
         switch self {
-        case .perspective: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — obróć widok, ⇧ / prawy — przesuń."
+        case .perspective: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element (lewym albo prawym) — obróć widok wokół wskazanego miejsca, ⇧ — przesuń."
         case .top: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok."
         case .front, .side: return "Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok."
         case .walk: return "Oczami gościa (1,65 m): W/S albo ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót, ⇧ — szybciej · przeciągnij — rozglądaj się · kółko / dwa palce — krok · dwuklik w podłogę — przejdź tam. Kliknij — zaznacz."
@@ -423,8 +423,9 @@ final class VisualizationSCNView: SCNView {
 
     private enum Drag {
         /// Obrót / przesuwanie widoku; `travel` — droga kursora [pt] (do 3 pt to kliknięcie), `pick` — niezaznaczony element pod
-        /// kursorem przy naciśnięciu: kliknięcie go zaznacza, przeciągnięcie obraca widok jak tło (u431).
-        case camera(orbit: Bool, last: CGPoint, moved: Bool, secondary: Bool, travel: Double, pick: String?)
+        /// kursorem przy naciśnięciu: kliknięcie go zaznacza, przeciągnięcie obraca widok jak tło (u431); `pivot` — punkt (układ
+        /// rzutu), wokół którego obraca się widok 3D: wskazany element albo podłoga (u436); `nil` — środek widoku.
+        case camera(orbit: Bool, last: CGPoint, moved: Bool, secondary: Bool, travel: Double, pick: String?, pivot: SIMD3<Double>?)
         case move(MoveDrag, moved: Bool)
         case rotate(RotateDrag, moved: Bool)
         case vertex(index: Int, moved: Bool)
@@ -2057,11 +2058,44 @@ final class VisualizationSCNView: SCNView {
                 drag = nil
                 return
             }
-            drag = .camera(orbit: true, last: p, moved: false, secondary: secondary, travel: 0, pick: nil)
+            drag = .camera(orbit: true, last: p, moved: false, secondary: secondary, travel: 0, pick: nil, pivot: nil)
             return
         }
-        let orbit = controller.mode == .perspective && !secondary && !event.modifierFlags.contains(.shift)
-        drag = .camera(orbit: orbit, last: p, moved: false, secondary: secondary, travel: 0, pick: nil)
+        // 3D: obrót lewym albo prawym przyciskiem wokół wskazanego miejsca (u436 — prawy nie zaznacza, element pod kursorem tylko
+        // wyznacza punkt obrotu); ⇧ — przesuwanie; rzuty — przesuwanie.
+        let orbit = controller.mode == .perspective && !event.modifierFlags.contains(.shift)
+        let pivot: SIMD3<Double>? = orbit ? pivotAt(p, hit: hitItem(p)?.point) : nil
+        drag = .camera(orbit: orbit, last: p, moved: false, secondary: secondary, travel: 0, pick: nil, pivot: pivot)
+    }
+
+    /// Punkt obrotu widoku 3D (u436, jak `pivotAt` w CRM): trafiony element albo podłoga pod kursorem; patrząc ponad podłogę albo
+    /// daleko za salę (przy horyzoncie) — `nil`, obrót wokół środka widoku.
+    private func pivotAt(_ p: CGPoint, hit: SIMD3<Double>?) -> SIMD3<Double>? {
+        guard controller.mode == .perspective else { return nil }
+        if let hit { return hit }
+        guard let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return nil }
+        let c = controller
+        let e = c.elevation * .pi / 180, a = c.azimuth * .pi / 180
+        let eyeX = c.target.x + c.distance * cos(e) * cos(a), eyeY = c.target.y + c.distance * cos(e) * sin(a)
+        let far = ((at.x - eyeX) * (at.x - eyeX) + (at.y - eyeY) * (at.y - eyeY)).squareRoot()
+        return far > max(60, c.distance * 4) ? nil : at
+    }
+
+    /// Obrót widoku 3D wokół punktu `pivot` (u436, jak `orbitAround` w CRM): o `da` stopni wokół pionu i o `de` w górę — przesuwa
+    /// cel kamery tak, jak obraca się cała kamera wokół wskazanego punktu (sam kierunek patrzenia zmienia azymut i wysokość).
+    private func orbitAround(_ pivot: SIMD3<Double>, da: Double, de: Double) {
+        let c = controller
+        var v = c.target - pivot
+        let r = da * .pi / 180
+        v = SIMD3(v.x * cos(r) - v.y * sin(r), v.x * sin(r) + v.y * cos(r), v.z)
+        // Pochylenie: wokół poziomej osi k = (sin a, −cos a, 0) przez punkt (a — kierunek kamery po obrocie wokół pionu).
+        let a = (c.azimuth + da) * .pi / 180
+        let k = SIMD3<Double>(sin(a), -cos(a), 0)
+        let t = de * .pi / 180
+        let dot = (k * v).sum()
+        let cross = SIMD3<Double>(k.y * v.z - k.z * v.y, k.z * v.x - k.x * v.z, k.x * v.y - k.y * v.x)
+        let rotated: SIMD3<Double> = v * cos(t) + cross * sin(t) + k * (dot * (1 - cos(t)))
+        c.target = pivot + rotated
     }
 
     /// Kliknięcie elementu: zaznacza całą najwyższą grupę (pierwsze kliknięcie tylko zaznacza — bez przypadkowych przesunięć),
@@ -2095,7 +2129,8 @@ final class VisualizationSCNView: SCNView {
         // element (bez przypadkowych przesunięć, a widok obraca się także nad parkietem, sceną czy stołami).
         guard picked.contains(item.id), store.canEdit else {
             let orbit = controller.mode == .walk || (controller.mode == .perspective && !shift)
-            drag = .camera(orbit: orbit, last: p, moved: false, secondary: false, travel: 0, pick: item.id)
+            drag = .camera(orbit: orbit, last: p, moved: false, secondary: false, travel: 0, pick: item.id,
+                           pivot: orbit ? pivotAt(p, hit: hit) : nil)
             return
         }
         let mode = controller.mode
@@ -2132,21 +2167,24 @@ final class VisualizationSCNView: SCNView {
         guard let view, let current = drag else { return }
         let p = view.convert(event.locationInWindow, from: nil)
         switch current {
-        case .camera(let orbit, let last, let moved, let secondary, let travel, let pick):
+        case .camera(let orbit, let last, let moved, let secondary, let travel, let pick, let pivot):
             let dx = Double(p.x - last.x), dy = Double(p.y - last.y)
             if controller.mode == .walk {
                 // Rozglądanie się: w prawo — patrzy w prawo, w górę — patrzy w górę.
                 controller.heading = SceneGeometry.normalize(controller.heading - dx * 0.25)
                 controller.pitch = min(80, max(-80, controller.pitch + dy * 0.2))
             } else if orbit {
-                controller.azimuth -= dx * 0.4
-                controller.elevation = min(89, max(3, controller.elevation - dy * 0.3))
+                let da = -dx * 0.4
+                let elevation = min(89, max(3, controller.elevation - dy * 0.3))
+                if let pivot { orbitAround(pivot, da: da, de: elevation - controller.elevation) }
+                controller.azimuth += da
+                controller.elevation = elevation
             } else {
                 pan(dx: dx, dy: dy)
             }
             // Drżenie ręki przy kliknięciu (do 3 pt) to nadal kliknięcie — zaznacza albo odznacza.
             let distance = travel + abs(dx) + abs(dy)
-            drag = .camera(orbit: orbit, last: p, moved: moved || distance > 3, secondary: secondary, travel: distance, pick: pick)
+            drag = .camera(orbit: orbit, last: p, moved: moved || distance > 3, secondary: secondary, travel: distance, pick: pick, pivot: pivot)
             applyCamera()
         case .move(var m, _):
             guard let at = onPlane(p, point: m.point, normal: m.normal) else { return }
@@ -2385,7 +2423,7 @@ final class VisualizationSCNView: SCNView {
         guard let current = drag else { return }
         drag = nil
         switch current {
-        case .camera(_, _, let moved, let secondary, _, let pick):
+        case .camera(_, _, let moved, let secondary, _, let pick, _):
             if moved { break }
             // Prawy przycisk bez przeciągania — menu; lewy w niezaznaczony element — zaznacza go, w tło — bez zaznaczenia.
             if secondary {

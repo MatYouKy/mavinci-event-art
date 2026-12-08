@@ -3374,3 +3374,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **Link dla klienta** — `components/visualizations/VisualizationWatermark.tsx`. **Wizualizator** — `watermark.py`, test `test_watermark_image`, README.
 - **CRM, Mac, telefon, serwer, migracja** — bez zmian.
+
+## Obracanie widoku wokół wskazanego miejsca (u436)
+
+- **CRM i link dla klienta** — `VisualizationCanvas.tsx` (`orbitAround`, `pivotAt`, prawy przycisk obraca, Shift / środkowy przesuwa, podpowiedzi).
+- **Mac** — `VisualizationCanvasView.swift` (to samo).
+- **Telefon, serwer, wizualizator, migracja** — bez zmian.
