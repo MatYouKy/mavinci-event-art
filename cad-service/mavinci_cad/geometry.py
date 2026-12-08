@@ -935,7 +935,11 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
 
     if item.kind == "dj_booth":
         s = entry.size_m
-        key = _model_key(geo, entry) or geo.register(_key("dj", s["w"], s["d"], s["h"]), lambda: dj_mesh(s["w"], s["d"], s["h"]))
+        key = _model_key(geo, entry)
+        if key is None and structures.dj_booth_look(entry) == "one-leg":
+            # Stanowisko „na jednej nodze” (u450, structures.py): blat z kompletem (2 × RP-8000 MK2, DJM-900NXS, DDJ-XP2 na plexi).
+            key = geo.register(_key("dj-one-leg", s["w"], s["d"], s["h"]), lambda: structures.dj_booth_mesh(s["w"], s["d"], s["h"]))
+        key = key or geo.register(_key("dj", s["w"], s["d"], s["h"]), lambda: dj_mesh(s["w"], s["d"], s["h"]))
         part(entry.label(), np.eye(4), key, color=COLORS["dj"])
         return out
 

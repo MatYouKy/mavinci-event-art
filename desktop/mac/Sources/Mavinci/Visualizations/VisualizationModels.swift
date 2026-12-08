@@ -2532,14 +2532,16 @@ extension SceneGeometry {
         /// Siatki konstrukcji albo urządzenia (`SceneStructures`) w punkcie lx, ly układu elementu, z = lz: każda część z ramką
         /// zaznaczania z zakresu swojej siatki; pierwsza część główna, reszta — `detail` (`attached` — wszystkie, np. statyw pod
         /// urządzeniem).
-        func parts(_ list: [StructureMesh], _ lx: Double, _ ly: Double, _ lz: Double, attached: Bool = false) {
+        /// `opacity` — krycie części (np. plexi stanowiska DJ, u450).
+        func parts(_ list: [StructureMesh], _ lx: Double, _ ly: Double, _ lz: Double, attached: Bool = false,
+                   opacity: (StructureMesh) -> Double = { _ in 1 }) {
             let origin = SIMD3(item.x + lx * c - ly * s, item.y + lx * s + ly * c, lz)
             for (index, part) in list.enumerated() {
                 let mx = (part.min.x + part.max.x) / 2, my = (part.min.y + part.max.y) / 2
                 out.append(SceneSolid(shape: .box, x: origin.x + mx * c - my * s, y: origin.y + mx * s + my * c,
                                       z: lz + (part.min.z + part.max.z) / 2, forward: part.max.x - part.min.x,
                                       lateral: part.max.y - part.min.y, height: part.max.z - part.min.z, yaw: item.rotation, pitch: 0,
-                                      color: part.mesh.color, opacity: 1, meshKey: part.mesh.key, origin: origin,
+                                      color: part.mesh.color, opacity: opacity(part), meshKey: part.mesh.key, origin: origin,
                                       detail: attached || index > 0))
             }
         }
@@ -2739,7 +2741,14 @@ extension SceneGeometry {
             }
             add(.box, 0, 0, item.z + size.h / 2, size.d, size.w, size.h)
         case .dj_booth:
-            add(.box, 0, 0, item.z + size.h / 2, size.d, size.w, size.h)
+            // Stanowisko „na jednej nodze” (u450): blat z kompletem (2 × RP-8000 MK2, DJM-900NXS, DDJ-XP2 na plexi), kolumna, podstawa.
+            if SceneStructures.djBoothLook(entry) == "one-leg" {
+                parts(SceneStructures.djBooth(w: size.w, d: size.d, h: size.h), 0, 0, item.z) { part in
+                    SceneStructures.djBoothPlexi(part) ? SceneStructures.DJBooth.plexiOpacity : 1
+                }
+            } else {
+                add(.box, 0, 0, item.z + size.h / 2, size.d, size.w, size.h)
+            }
         case .buffet:
             let length = item.number("length", 2.4), width = item.number("width", 0.8), height = item.number("height", 0.9)
             add(.box, 0, 0, height / 2, width, length, height, cloth)

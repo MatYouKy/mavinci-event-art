@@ -1663,6 +1663,29 @@ def test_library_speaker_models():
     assert tops[0][0] == pytest.approx(0.0, abs=0.002) and tops[1][1] == pytest.approx(2 * 0.642, abs=0.003)
 
 
+def test_dj_booth_one_leg():
+    """Stanowisko „na jednej nodze” (u450, jak ``djBoothMeshes`` w CRM): blat z karty (wierzch na wysokości karty), w nim 2 × RP-8000
+    MK2 i DJM-900NXS wierzchem 3 mm nad blatem, DDJ-XP2 na plexi z tyłu (od widowni), plexi półprzezroczyste; inne stanowisko —
+    dawna bryła."""
+    from mavinci_cad.structures import DJ_BOOTH
+
+    one = CatalogEntry(key="dj", name="Stanowisko na jednej Nodze", brand="CUSTOM", model="ONE-LEG", size_m={"w": 1.3, "d": 0.6, "h": 1.0})
+    other = CatalogEntry(key="o", name="STÓŁ DJ120 MKII", brand="STAND4ME", model="DJ120 MKII", size_m={"w": 1.22, "d": 0.32, "h": 0.93})
+    scene = Scene(name="dj", catalog={"dj": one, "o": other})
+    scene.add(Item("dj_booth", "DJ", x=3.0, y=1.0, z=0.0, catalog="dj"))
+    scene.add(Item("dj_booth", "DJ 2", x=6.0, y=1.0, z=0.0, catalog="o"))
+    parts, geo = expand_scene(scene)
+    booth = next(p for p in parts if p.item.name == "DJ")
+    mesh = geo.mesh(booth.geom_key)
+    lo, hi = mesh.bounds
+    assert (float(lo[1]), float(hi[1]), float(lo[2])) == pytest.approx((-0.65, 0.65, 0.0), abs=1e-6)
+    assert float(hi[2]) > 1.0 + DJ_BOOTH["stand"]["back"]
+    alpha = mesh.visual.face_colors[:, 3]
+    assert set(alpha.tolist()) == {255, round(DJ_BOOTH["plexi_opacity"] * 255)}
+    plain = geo.mesh(next(p for p in parts if p.item.name == "DJ 2").geom_key)
+    assert float(plain.bounds[1][2]) == pytest.approx(0.93, abs=1e-6)
+
+
 def test_truss_horizon():
     """Horyzont przy kratownicy poziomej (u448, jak ``trussHorizon`` w CRM): biała tkanina od wierzchu kratownicy do podłogi, na całej
     długości, 5 cm za kratownicą (``back`` — przeciwnie do przodu elementu) albo przed nią; inna wartość — błąd."""

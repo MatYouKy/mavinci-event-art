@@ -19,7 +19,9 @@ import {
 } from './visualizationMeyer';
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
 import { QSC_KS_SIDE } from './visualizationQsc';
-import { fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, poleMeshes, standMeshes, trussMeshes, trussTowerMeshes } from './visualizationStructures';
+import {
+  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, poleMeshes, standMeshes, trussMeshes, trussTowerMeshes,
+} from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
@@ -401,6 +403,17 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
         shape: 'box', center, size: [lib.d, lib.w, lib.h], yaw: item.rotation, pitch: 0, color: mesh.color, opacity: 1,
         mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
       }));
+      break;
+    }
+    case 'dj_booth': {
+      // Stanowisko „na jednej nodze” (u450): blat z kompletem (2 × RP-8000 MK2, DJM-900NXS, DDJ-XP2 na plexi), kolumna, podstawa.
+      if (djBoothLook(entry) === 'one-leg') {
+        const first = out.length;
+        parts(djBoothMeshes(size.w, size.d, size.h), 0, 0, item.z);
+        for (let i = first; i < out.length; i++) if (out[i].color === DJ_BOOTH.colors.plexi) out[i].opacity = DJ_BOOTH.plexiOpacity;
+        break;
+      }
+      add('box', 0, 0, item.z + size.h / 2, size.d, size.w, size.h);
       break;
     }
     default:

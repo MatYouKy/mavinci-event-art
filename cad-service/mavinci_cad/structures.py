@@ -988,8 +988,9 @@ def portman_base_mesh() -> trimesh.Trimesh:
 # --- siatki trimesh -----------------------------------------------------------------------------------------------------------
 
 def _rgba(color: str) -> tuple[int, int, int, int]:
+    """``#rrggbb`` albo ``#rrggbbaa`` (krycie — np. plexi stanowiska DJ, u450)."""
     v = color.lstrip("#")
-    return int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16), 255
+    return int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16), int(v[6:8], 16) if len(v) >= 8 else 255
 
 
 # --- statywy Gravity (u416) ---------------------------------------------------------------------------------------------------
@@ -1112,6 +1113,107 @@ def pole_parts(z1: float, top: float):
 
 def pole_mesh(z1: float, top: float) -> trimesh.Trimesh:
     return to_mesh(pole_parts(z1, top))
+
+
+# --- stanowisko DJ „na jednej nodze” (u450) ---------------------------------------------------------------------------------------
+
+# Jak ``DJ_BOOTH`` w CRM: blat-skrzynia ze sklejki z czarnym wierzchem, w nim zawsze — zagłębione, wierzchem równo z blatem — 2 × Reloop
+# RP-8000 MK2 (458 × 354 × 144,6 mm, talerz Ø 332 mm; dane producenta) po bokach Pioneer DJM-900NXS (331 × 409 × 108 mm z karty) i Pioneer
+# DDJ-XP2 (333 × 235 × 42 mm z karty) na skośnej podstawce z plexi z tyłu blatu (od widowni); kolumna i płyta podstawy. Blat z karty
+# (szerokość × głębokość, wysokość — do wierzchu); grubość blatu, kolumna, podstawa i podstawka — z proporcji na zdjęciach karty.
+# x — do widowni (DJ stoi od −x), y — w lewo, z — w górę.
+DJ_BOOTH = {
+    "top": 0.11, "edge": 0.012, "frame": 0.035, "gap": 0.008, "lift": 0.003, "column": 0.245, "column_depth": 0.6,
+    "base": {"w": 0.6, "d": 0.8, "t": 0.025},
+    "rp8000": {"w": 0.458, "d": 0.354, "body": 0.11, "platter": 0.332, "platter_h": 0.014, "mat": 0.3, "platter_left": 0.186,
+               "pivot": (0.09, -0.195), "arm_h": 0.035, "rest": (0.04, -0.19)},
+    "djm900": {"w": 0.331, "d": 0.409, "h": 0.108},
+    "xp2": {"w": 0.333, "d": 0.235, "h": 0.042},
+    "stand": {"depth": 0.22, "front": 0.1, "back": 0.19, "t": 0.008},
+    "colors": {"ply": "#c9a77c", "top": "#151515", "column": "#121212", "base": "#121212", "deck": "#1c1d20", "platter": "#b8bbc0",
+               "mat": "#2a2a2e", "arm": "#9a9da2", "mixer": "#232427", "xp2": "#19191b", "plexi": "#d6e6ee"},
+    "plexi_opacity": 0.35,
+}
+
+
+def dj_booth_look(entry) -> str | None:
+    """Stanowisko DJ z gotową bryłą (u450, jak ``djBoothLook`` w CRM): „na jednej nodze” — marka, model albo nazwa karty."""
+    if entry is None:
+        return None
+    text = f"{getattr(entry, 'brand', None) or ''} {getattr(entry, 'model', None) or ''} {getattr(entry, 'name', None) or ''}"
+    return "one-leg" if re.search(r"ONE[\s-]*LEG|JEDNEJ\s+NODZE", text, re.IGNORECASE) else None
+
+
+def _slab_y(piece: _Piece, profile, y0: float, y1: float) -> None:
+    """Płyta z wielokąta wypukłego w płaszczyźnie x–z, od y0 do y1 (bok podstawki z plexi)."""
+    n = len(profile)
+    cx = sum(p[0] for p in profile) / n
+    cz = sum(p[1] for p in profile) / n
+    for i in range(n):
+        ax, az = profile[i]
+        bx, bz = profile[(i + 1) % n]
+        mx, mz = (ax + bx) / 2 - cx, (az + bz) / 2 - cz
+        nx, nz = bz - az, -(bx - ax)
+        if nx * mx + nz * mz < 0:
+            nx, nz = -nx, -nz
+        piece.flat([(ax, y0, az), (bx, y0, bz), (bx, y1, bz), (ax, y1, az)], _unit((nx, 0.0, nz)))
+    piece.flat([(x, y0, z) for x, z in profile], (0.0, -1.0, 0.0))
+    piece.flat([(x, y1, z) for x, z in profile], (0.0, 1.0, 0.0))
+
+
+def dj_booth_parts(w: float, d: float, h: float):
+    """Części stanowiska „na jednej nodze” (u450, jak ``djBoothMeshes`` w CRM): blat w × d, wierzch na wysokości h; środek podstawy
+    w (0, 0, 0). Plexi z kryciem ``plexi_opacity`` (kolor ``#rrggbbaa``)."""
+    B = DJ_BOOTH
+    C = B["colors"]
+    plexi_color = C["plexi"] + f"{round(B['plexi_opacity'] * 255):02x}"
+    parts = _Pieces()
+    parts.of(C["ply"]).box(-d / 2, d / 2, -w / 2, w / 2, h - B["top"], h - 0.004)
+    e = B["edge"]
+    parts.of(C["top"]).box(-d / 2 + e, d / 2 - e, -w / 2 + e, w / 2 - e, h - 0.004, h)
+    cw = B["column"] * w
+    cd = cw * B["column_depth"]
+    parts.of(C["column"]).box(-cd / 2, cd / 2, -cw / 2, cw / 2, B["base"]["t"], h - B["top"])
+    bw = B["base"]["w"] * w
+    bd = max(cd + 0.1, B["base"]["d"] * d)
+    parts.of(C["base"]).box(-bd / 2, bd / 2, -bw / 2, bw / 2, 0.0, B["base"]["t"])
+    top = h + B["lift"]
+    xf = -d / 2 + B["frame"]
+    M, T = B["djm900"], B["rp8000"]
+    parts.of(C["mixer"]).box(xf, xf + M["d"], -M["w"] / 2, M["w"] / 2, top - M["h"], top)
+    for side in (1.0, -1.0):
+        yc = side * (M["w"] / 2 + B["gap"] + T["w"] / 2)
+        parts.of(C["deck"]).box(xf, xf + T["d"], yc - T["w"] / 2, yc + T["w"] / 2, top - T["body"], top)
+        px, py = xf + T["d"] / 2, yc + T["w"] / 2 - T["platter_left"]
+        ph = T["platter_h"]
+        parts.of(C["platter"]).frustum((px, py, top), (px, py, top + ph), T["platter"] / 2, T["platter"] / 2, 48)
+        parts.of(C["mat"]).frustum((px, py, top + ph), (px, py, top + ph + 0.003), T["mat"] / 2, T["mat"] / 2, 48)
+        arm = parts.of(C["arm"])
+        ax, ay = px + T["pivot"][0], py + T["pivot"][1]
+        ah = top + T["arm_h"]
+        arm.frustum((ax, ay, top), (ax, ay, ah), 0.028, 0.024, 24)
+        arm.beam((ax, ay, ah), (xf + T["rest"][0], yc + T["rest"][1], ah), 0.004, 0.004, (0.0, 1.0, 0.0))
+        arm.frustum((ax + 0.02, ay, ah), (ax + 0.07, ay, ah), 0.017, 0.017, 20)
+    S, X = B["stand"], B["xp2"]
+    x1 = d / 2 - B["frame"]
+    x0 = x1 - S["depth"]
+    hw = X["w"] / 2 + 0.012
+    plexi = parts.of(plexi_color)
+    for side in (1.0, -1.0):
+        _slab_y(plexi, [(x0, h), (x1, h), (x1, h + S["back"]), (x0, h + S["front"])], side * hw - S["t"] / 2, side * hw + S["t"] / 2)
+    length = math.hypot(x1 - x0, S["back"] - S["front"])
+    ux, uz = (x1 - x0) / length, (S["back"] - S["front"]) / length
+    plexi.beam((x0, 0.0, h + S["front"] + S["t"] / 2), (x1, 0.0, h + S["back"] + S["t"] / 2), hw + S["t"] / 2, S["t"] / 2, (0.0, 1.0, 0.0))
+    off = S["t"] / 2 + X["h"] / 2
+    cx = (x0 + x1) / 2 - uz * off
+    cz = h + (S["front"] + S["back"]) / 2 + S["t"] / 2 + ux * off
+    parts.of(C["xp2"]).beam((cx - ux * X["d"] / 2, 0.0, cz - uz * X["d"] / 2), (cx + ux * X["d"] / 2, 0.0, cz + uz * X["d"] / 2),
+                            X["w"] / 2, X["h"] / 2, (0.0, 1.0, 0.0))
+    return parts.done()
+
+
+def dj_booth_mesh(w: float, d: float, h: float) -> trimesh.Trimesh:
+    return to_mesh(dj_booth_parts(w, d, h))
 
 
 def to_mesh(parts) -> trimesh.Trimesh:

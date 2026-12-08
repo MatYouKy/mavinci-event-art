@@ -3469,3 +3469,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneStage.StairsSide`, `height`, `stairsEntry`, `stairsAt`, `addStairs`, `stairsSteps` (`VisualizationModels.swift`), `VisualizationsStore.addStageStairs` / `stageStairs`, menu „Dodaj schody” w panelu sceny (`VisualizationEditorView.swift`).
 - cad-service: bez zmian (schody to zwykłe elementy `stairs`).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u450 — stanowisko DJ „na jednej nodze” (wizualizator)
+
+- CRM: `DJ_BOOTH`, `djBoothLook`, `djBoothMeshes` (`visualizationStructures.ts`), bryły z plexi półprzezroczystym w `visualizationSolids.ts` (`dj_booth`).
+- Mac: `SceneStructures.DJBooth`, `djBoothLook`, `djBoothPlexi`, `djBooth(w:d:h:)` (`VisualizationStructures.swift`), `parts(…, opacity:)` i `dj_booth` w `VisualizationModels.swift`.
+- cad-service: `DJ_BOOTH`, `dj_booth_look`, `dj_booth_parts`, `dj_booth_mesh`, kolor `#rrggbbaa` w `_rgba` (`structures.py`), `dj_booth` w `geometry.py`, test `test_dj_booth_one_leg`, README. Siatki TS↔Python zgodne (5,7e-8 m — float32).
+- iPhone: brak edytora wizualizacji — bez zmian.

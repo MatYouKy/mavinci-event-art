@@ -1903,3 +1903,108 @@ extension SceneStructures {
         return parts.done().map(\.mesh)
     }
 }
+
+// MARK: Stanowisko DJ „na jednej nodze” (u450)
+
+extension SceneStructures {
+    /// Stanowisko DJ „na jednej nodze” (u450, jak `DJ_BOOTH` / `djBoothMeshes` w CRM; karta CUSTOM ONE-LEG): blat-skrzynia ze sklejki
+    /// z czarnym wierzchem, w nim zawsze — zagłębione, wierzchem równo z blatem — 2 × Reloop RP-8000 MK2 (458 × 354 × 144,6 mm, talerz
+    /// Ø 332 mm; dane producenta) po bokach Pioneer DJM-900NXS (331 × 409 × 108 mm z karty) i Pioneer DDJ-XP2 (333 × 235 × 42 mm
+    /// z karty) na skośnej podstawce z plexi z tyłu blatu (od widowni); kolumna i płyta podstawy. Blat z karty (szerokość × głębokość,
+    /// wysokość — do wierzchu), grubość blatu, kolumna, podstawa i podstawka — z proporcji na zdjęciach karty. x — do widowni (DJ
+    /// stoi od −x), y — w lewo, z — w górę.
+    enum DJBooth {
+        static let top = 0.11, edge = 0.012, frame = 0.035, gap = 0.008, lift = 0.003
+        static let column = 0.245, columnDepth = 0.6
+        static let base = (w: 0.6, d: 0.8, t: 0.025)
+        static let deck = (w: 0.458, d: 0.354, body: 0.11, platter: 0.332, platterH: 0.014, mat: 0.3, platterLeft: 0.186,
+                           pivot: SIMD2<Double>(0.09, -0.195), armH: 0.035, rest: SIMD2<Double>(0.04, -0.19))
+        static let mixer = (w: 0.331, d: 0.409, h: 0.108)
+        static let xp2 = (w: 0.333, d: 0.235, h: 0.042)
+        static let stand = (depth: 0.22, front: 0.1, back: 0.19, t: 0.008)
+        static let ply = "#c9a77c", topColor = "#151515", columnColor = "#121212", baseColor = "#121212", deckColor = "#1c1d20"
+        static let platterColor = "#b8bbc0", matColor = "#2a2a2e", armColor = "#9a9da2", mixerColor = "#232427", xp2Color = "#19191b"
+        static let plexi = "#d6e6ee"
+        static let plexiOpacity = 0.35
+        static let plexiColor = NSColor(hex: plexi) ?? .white
+    }
+
+    /// Stanowisko DJ z gotową bryłą (u450, jak `djBoothLook` w CRM): „na jednej nodze” — marka, model albo nazwa karty.
+    static func djBoothLook(_ entry: SceneCatalogEntry?) -> String? {
+        guard let entry else { return nil }
+        let text = "\(entry.brand ?? "") \(entry.model ?? "") \(entry.name)"
+        return text.range(of: #"ONE[\s-]*LEG|JEDNEJ\s+NODZE"#, options: [.regularExpression, .caseInsensitive]) != nil ? "one-leg" : nil
+    }
+
+    /// Część z plexi (półprzezroczysta w widoku).
+    static func djBoothPlexi(_ part: StructureMesh) -> Bool { part.mesh.color == DJBooth.plexiColor }
+
+    /// Płyta z wielokąta wypukłego w płaszczyźnie x–z, od y0 do y1 (bok podstawki z plexi).
+    private static func slabY(_ piece: Piece, _ profile: [SIMD2<Double>], _ y0: Double, _ y1: Double) {
+        let n = Double(profile.count)
+        let cx = profile.reduce(0) { $0 + $1.x } / n, cz = profile.reduce(0) { $0 + $1.y } / n
+        for i in 0..<profile.count {
+            let a = profile[i], b = profile[(i + 1) % profile.count]
+            let mx = (a.x + b.x) / 2 - cx, mz = (a.y + b.y) / 2 - cz
+            var nx = b.y - a.y, nz = -(b.x - a.x)
+            if nx * mx + nz * mz < 0 { nx = -nx; nz = -nz }
+            piece.flat([SIMD3(a.x, y0, a.y), SIMD3(b.x, y0, b.y), SIMD3(b.x, y1, b.y), SIMD3(a.x, y1, a.y)], unit(SIMD3(nx, 0, nz)))
+        }
+        piece.flat(profile.map { SIMD3($0.x, y0, $0.y) }, SIMD3(0, -1, 0))
+        piece.flat(profile.map { SIMD3($0.x, y1, $0.y) }, SIMD3(0, 1, 0))
+    }
+
+    /// Siatki stanowiska „na jednej nodze” (u450, jak `djBoothMeshes` w CRM): blat w × d, wierzch na wysokości h; środek podstawy
+    /// w (0, 0, 0).
+    static func djBooth(w: Double, d: Double, h: Double) -> [StructureMesh] {
+        let id = "dj-one-leg:\(mm(w)):\(mm(d)):\(mm(h))"
+        return cached(id) {
+            let B = DJBooth.self
+            let parts = Pieces("prop:\(id)")
+            // Blat: skrzynia ze sklejki, czarny wierzch z wąskim rantem sklejki.
+            parts.of(B.ply).box(-d / 2, d / 2, -w / 2, w / 2, h - B.top, h - 0.004)
+            parts.of(B.topColor).box(-d / 2 + B.edge, d / 2 - B.edge, -w / 2 + B.edge, w / 2 - B.edge, h - 0.004, h)
+            // Kolumna i płyta podstawy.
+            let cw = B.column * w, cd = cw * B.columnDepth
+            parts.of(B.columnColor).box(-cd / 2, cd / 2, -cw / 2, cw / 2, B.base.t, h - B.top)
+            let bw = B.base.w * w, bd = Swift.max(cd + 0.1, B.base.d * d)
+            parts.of(B.baseColor).box(-bd / 2, bd / 2, -bw / 2, bw / 2, 0, B.base.t)
+            // Urządzenia zagłębione w blacie, przodem do DJ-a (−x), od przedniej ramki blatu; wierzch 3 mm nad blatem.
+            let top = h + B.lift
+            let xf = -d / 2 + B.frame
+            let M = B.mixer, T = B.deck
+            parts.of(B.mixerColor).box(xf, xf + M.d, -M.w / 2, M.w / 2, top - M.h, top)
+            for side in [1.0, -1.0] {
+                let yc = side * (M.w / 2 + B.gap + T.w / 2)
+                parts.of(B.deckColor).box(xf, xf + T.d, yc - T.w / 2, yc + T.w / 2, top - T.body, top)
+                // Talerz po lewej (od DJ-a) stronie gramofonu, ramię z prawej z tyłu, przeciwwaga za osią ramienia.
+                let px = xf + T.d / 2, py = yc + T.w / 2 - T.platterLeft
+                parts.of(B.platterColor).frustum(SIMD3(px, py, top), SIMD3(px, py, top + T.platterH), T.platter / 2, T.platter / 2, 48)
+                parts.of(B.matColor).frustum(SIMD3(px, py, top + T.platterH), SIMD3(px, py, top + T.platterH + 0.003), T.mat / 2, T.mat / 2, 48)
+                let arm = parts.of(B.armColor)
+                let ax = px + T.pivot.x, ay = py + T.pivot.y
+                arm.frustum(SIMD3(ax, ay, top), SIMD3(ax, ay, top + T.armH), 0.028, 0.024, 24)
+                arm.beam(SIMD3(ax, ay, top + T.armH), SIMD3(xf + T.rest.x, yc + T.rest.y, top + T.armH), 0.004, 0.004, SIMD3(0, 1, 0))
+                arm.frustum(SIMD3(ax + 0.02, ay, top + T.armH), SIMD3(ax + 0.07, ay, top + T.armH), 0.017, 0.017, 20)
+            }
+            // Podstawka z plexi z tyłu blatu: dwa skośne boki i płyta, na niej DDJ-XP2 pochylony do DJ-a.
+            let S = B.stand, X = B.xp2
+            let x1 = d / 2 - B.frame, x0 = x1 - S.depth
+            let hw = X.w / 2 + 0.012
+            let plexi = parts.of(B.plexi)
+            for side in [1.0, -1.0] {
+                slabY(plexi, [SIMD2(x0, h), SIMD2(x1, h), SIMD2(x1, h + S.back), SIMD2(x0, h + S.front)],
+                      side * hw - S.t / 2, side * hw + S.t / 2)
+            }
+            let len = ((x1 - x0) * (x1 - x0) + (S.back - S.front) * (S.back - S.front)).squareRoot()
+            let ux = (x1 - x0) / len, uz = (S.back - S.front) / len
+            plexi.beam(SIMD3(x0, 0, h + S.front + S.t / 2), SIMD3(x1, 0, h + S.back + S.t / 2), hw + S.t / 2, S.t / 2, SIMD3(0, 1, 0))
+            let off = S.t / 2 + X.h / 2
+            let cx = (x0 + x1) / 2 - uz * off
+            let cz = h + (S.front + S.back) / 2 + S.t / 2 + ux * off
+            parts.of(B.xp2Color).beam(SIMD3(cx - ux * X.d / 2, 0, cz - uz * X.d / 2), SIMD3(cx + ux * X.d / 2, 0, cz + uz * X.d / 2),
+                                      X.w / 2, X.h / 2, SIMD3(0, 1, 0))
+            return parts.done()
+        }
+    }
+}

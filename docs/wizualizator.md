@@ -620,6 +620,12 @@ Kratownica pozioma (np. rampa na windach) ma pole **Horyzont**: *Bez horyzontu* 
 
 W panelu sceny jest **Schody → Dodaj schody…** z wyborem boku: *Z przodu* / *Z lewej* / *Z prawej* / *Z tyłu* (strony patrząc od widowni). Schody z magazynu (karta z „Wizualizacją” rodzaju *Schody*, u nas Alustage SM-04 20 / 40 cm, 99 × 40 × 40 cm) stają na środku boku, najwyższym stopniem przy scenie, i trafiają do grupy sceny — przesuwają się razem z nią (scena bez grupy dostaje nową). Program wybiera schody pasujące do wysokości sceny: wierzch równo ze sceną albo jeden stopień niżej (scena jest wtedy ostatnim stopniem — SM-04 pasują do sceny 40 i 60 cm); przy innej wysokości pokazuje ostrzeżenie. Schody można też postawić z palety (Scena → Schody) jak dotąd.
 
+### Stanowisko DJ „na jednej nodze” (u450)
+
+Karta *Stanowisko na jednej Nodze* (marka CUSTOM, model ONE-LEG — rozpoznawane po „ONE-LEG” albo „na jednej nodze” w marce, modelu lub nazwie) ma w wizualizacji gotową bryłę zamiast prostopadłościanu: blat-skrzynia ze sklejki z czarnym wierzchem, w nim zawsze — zagłębione, wierzchem równo z blatem — 2 × Reloop RP-8000 MK2 (458 × 354 × 144,6 mm, talerz Ø 332 mm, dane producenta; ustawione klasycznie, ramię z prawej z tyłu), między nimi Pioneer DJM-900NXS (331 × 409 × 108 mm z karty magazynu), a z tyłu blatu (od widowni) Pioneer DDJ-XP2 (333 × 235 × 42 mm z karty) na skośnej podstawce z plexi (półprzezroczystej). Pod blatem jedna kolumna i płyta podstawy. Przód elementu to strona widowni — DJ stoi z drugiej strony.
+
+Wymiary blatu bierze z karty: szerokość × głębokość, wysokość — do wierzchu blatu. Grubość blatu (11 cm), kolumna (24,5% szerokości blatu × 60% tego w głąb), podstawa (60% szerokości × 80% głębokości blatu) i podstawka XP2 (przód 10 cm, tył 19 cm nad blatem) — z proporcji na zdjęciach karty. Żeby stanowisko pojawiło się w palecie, karta potrzebuje wymiarów i wpisu „Wizualizacja” rodzaju *Stanowisko DJ*. To samo w CRM, na Macu i w eksporcie CAD (`structures.DJ_BOOTH`).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.
