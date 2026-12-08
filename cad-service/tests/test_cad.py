@@ -1663,6 +1663,32 @@ def test_library_speaker_models():
     assert tops[0][0] == pytest.approx(0.0, abs=0.002) and tops[1][1] == pytest.approx(2 * 0.642, abs=0.003)
 
 
+def test_truss_horizon():
+    """Horyzont przy kratownicy poziomej (u448, jak ``trussHorizon`` w CRM): biała tkanina od wierzchu kratownicy do podłogi, na całej
+    długości, 5 cm za kratownicą (``back`` — przeciwnie do przodu elementu) albo przed nią; inna wartość — błąd."""
+    from mavinci_cad.geometry import HORIZON
+
+    scene = Scene(name="horyzont", catalog={"t": CatalogEntry(key="t", name="Kratownica Quadro 290", size_m={"w": 0.29, "d": 2.0, "h": 0.29})})
+    scene.add(Item("truss", "Rampa", x=5.0, y=2.0, z=3.5, params={"segments": ["t", "t", "t"], "section": 0.29, "black": True,
+                                                                  "horizon": "back"}))
+    parts, geo = expand_scene(scene)
+    horizon = next(p for p in parts if p.name == "Horyzont")
+    mesh = geo.mesh(horizon.geom_key).copy()
+    mesh.apply_transform(horizon.matrix)
+    lo, hi = mesh.bounds
+    assert (float(lo[2]), float(hi[2])) == pytest.approx((0.0, 3.5 + 0.145), abs=1e-6)
+    assert (float(lo[1]), float(hi[1])) == pytest.approx((2.0 - 3.0, 2.0 + 3.0), abs=1e-6)
+    assert (float(lo[0]), float(hi[0])) == pytest.approx((5.0 - 0.145 - HORIZON["gap"] - HORIZON["thickness"], 5.0 - 0.145 - HORIZON["gap"]), abs=1e-6)
+    scene.items[0].params["horizon"] = "front"
+    parts, geo = expand_scene(scene)
+    mesh = geo.mesh(next(p for p in parts if p.name == "Horyzont").geom_key).copy()
+    mesh.apply_transform(next(p for p in parts if p.name == "Horyzont").matrix)
+    assert float(mesh.bounds[0][0]) == pytest.approx(5.0 + 0.145 + HORIZON["gap"], abs=1e-6)
+    scene.items[0].params["horizon"] = "x"
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_stand_on_platform():
     """Statyw na podwyższeniu (u445, jak ``standSupport`` w CRM): ``stand_base`` — wierzch podestu pod elementem; statyw od niego
     (sztyca dobrana do wysokości nad podestem), nie od podłogi; poza zakresem — błąd."""

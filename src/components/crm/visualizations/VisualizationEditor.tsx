@@ -26,7 +26,7 @@ import {
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
   stageTopColor, stageTopCover, withItemDmx,
-  TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide,
+  TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide, TRUSS_HORIZON_SIDES,
   type TrussTowerParts,
   type DmxPatch, type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
   type ScenePoint, type SceneReference, type SceneRoom,
@@ -3328,9 +3328,14 @@ function TrussPanel({ item, entry, canEdit, onChange, parts }: {
     return (
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
         {orientation}
-        <p className="text-xs text-[#e5e4e2]/50">
-          Lampę podwieszoną przysuń pod kratownicę, zaznacz oba elementy i kliknij ikonę powiązania — zawiśnie na dolnej rurze i będzie się przesuwać razem z kratownicą.
-        </p>
+        {/* Horyzont (u448): tkanina od wierzchu kratownicy do podłogi — za kratownicą (od przodu elementu) albo przed nią. */}
+        <label className="block" title="Biała tkanina od wierzchu kratownicy do podłogi, na całej długości">
+          <span className={label}>Horyzont</span>
+          <select className={inputClass} disabled={!canEdit} value={String(item.params.horizon ?? '')}
+            onChange={(e) => set({ horizon: e.target.value || null })}>
+            {TRUSS_HORIZON_SIDES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
       </div>
     );
   }

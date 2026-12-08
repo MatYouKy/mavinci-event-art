@@ -3455,3 +3455,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM i link dla klienta** — `VisualizationCanvas.tsx`, `sceneShortcuts.ts`.
 - **Mac** — `VisualizationCanvasView.swift` — te same granice (5 cm nad podłogą, oczy 0,12–3 m, Q / E, ⌥ + przewijanie).
 - **Wizualizator, telefon, serwer, migracja** — bez zmian.
+
+## u448 — horyzont za rampą (wizualizator)
+
+- CRM: `TRUSS_HORIZON`, `TRUSS_HORIZON_SIDES`, `trussHorizon()` (`visualizationScene.ts`), bryła w `visualizationSolids.ts`, obrys, sanityzacja `params.horizon`, eksport CAD; pole „Horyzont” w panelu kratownicy poziomej (`VisualizationEditor.tsx`).
+- Mac: `SceneTower.horizonStyle`, `horizonSides`, `horizon(_:size:)` (`VisualizationModels.swift`), bryła i obrys; Picker „Horyzont” (`VisualizationEditorView.swift`).
+- cad-service: `HORIZON`, część „Horyzont” w gałęzi `truss` (`geometry.py`), test `test_truss_horizon`, README.
+- iPhone: brak edytora wizualizacji — bez zmian.

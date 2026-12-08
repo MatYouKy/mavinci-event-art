@@ -1813,6 +1813,22 @@ struct SceneTower: Equatable {
 
     static func isTower(_ item: SceneItem) -> Bool { item.kind == .truss && item.params["upright"]?.bool == true }
 
+    /// Horyzont przy kratownicy poziomej (u448, jak `TRUSS_HORIZON` / `trussHorizon` w CRM): tkanina od wierzchu kratownicy do podłogi,
+    /// na całej długości, za kratownicą (`horizon = back` — strona przeciwna do przodu elementu) albo przed nią (`front`), 5 cm od
+    /// kratownicy, 2 cm grubości, biała.
+    static let horizonStyle = (gap: 0.05, thickness: 0.02, color: "#ecebe6")
+    static let horizonSides: [(value: String, label: String)] = [("", "Bez horyzontu"), ("back", "Za kratownicą"), ("front", "Przed kratownicą")]
+
+    /// Horyzont w układzie elementu: środek w poprzek (x), długość, grubość i wierzch nad `item.z`; `nil` — bez.
+    static func horizon(_ item: SceneItem, size: SceneSize) -> (x: Double, length: Double, thickness: Double, top: Double)? {
+        let raw = item.params["horizon"]?.string
+        let side: Double = raw == "back" ? -1 : raw == "front" ? 1 : 0
+        guard item.kind == .truss, !isTower(item), side != 0 else { return nil }
+        let length = Double(max(1, Int(item.number("count", 4).rounded()))) * size.d
+        let x = side * (size.w / 2 + horizonStyle.gap + horizonStyle.thickness / 2)
+        return (x: x, length: length, thickness: horizonStyle.thickness, top: size.w / 2)
+    }
+
     /// Wieża z parametrów elementu (`seg_2000` …, `base`, `top_plate`); bez odcinków — jeden odcinek z karty.
     init(_ params: [String: SceneParam], cardLength: Double = 2) {
         var list: [Double] = []
@@ -2024,6 +2040,10 @@ enum SceneGeometry {
             } else {
                 let length = item.number("count", 4) * size.d
                 x0 = -size.w / 2; x1 = size.w / 2; y0 = -length / 2; y1 = length / 2
+                // Horyzont (u448) — w obrysie.
+                if let h = SceneTower.horizon(item, size: size) {
+                    x0 = Swift.min(x0, h.x - h.thickness / 2); x1 = Swift.max(x1, h.x + h.thickness / 2)
+                }
             }
         case .table_rect:
             let chairs = item.number("sides", 2) > 0 && item.number("seats_per_side", 0) > 0 ? chairZone : 0
@@ -2538,6 +2558,11 @@ extension SceneGeometry {
             let length = Double(count) * size.d
             for k in 0..<count {
                 parts(SceneStructures.truss(length: size.d, section: size.w), 0, -length / 2 + (Double(k) + 0.5) * size.d, item.z)
+            }
+            // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed nią.
+            if let h = SceneTower.horizon(item, size: size) {
+                let top = item.z + h.top
+                add(.box, h.x, 0, top / 2, h.thickness, h.length, top, NSColor(hex: SceneTower.horizonStyle.color))
             }
         case .lift:
             // Work Pro LW 265 D: podpory 1,8 × 1,8 m, 5 sekcji masztu, korba, widły na kratownicę na wysokości `height`.

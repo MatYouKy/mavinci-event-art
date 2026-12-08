@@ -84,6 +84,10 @@ class Geometry:
         return self.cache[key]
 
 
+# Horyzont przy kratownicy poziomej (u448, jak ``TRUSS_HORIZON`` w CRM): odstęp od kratownicy, grubość tkaniny [m], kolor.
+HORIZON = {"gap": 0.05, "thickness": 0.02, "color": "#ecebe6"}
+
+
 # --- prymitywy -----------------------------------------------------------------------------
 
 def box(size: tuple[float, float, float], center: tuple[float, float, float]) -> trimesh.Trimesh:
@@ -781,6 +785,16 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             part(seg.label() + f" {length:g} m", item_matrix(0, y + length / 2, 0), key, mvr="Truss",
                  color=color, catalog=seg_key)
             y += length
+        # Horyzont (u448, jak ``trussHorizon`` w CRM): biała tkanina od wierzchu kratownicy do podłogi na całej długości, 5 cm za
+        # kratownicą (``back`` — strona przeciwna do przodu elementu) albo przed nią (``front``), 2 cm grubości.
+        side = {"back": -1.0, "front": 1.0}.get(p.get("horizon")) if p.get("horizon") is not None else 0.0
+        if side is None:
+            raise ValueError(f"{item.name}: horizon musi być 'back' albo 'front'.")
+        if side:
+            top = item.z + section / 2
+            x = side * (section / 2 + HORIZON["gap"] + HORIZON["thickness"] / 2)
+            hkey = geo.register(_key("horizon", total, top), lambda: box((HORIZON["thickness"], total, top), (0.0, 0.0, top / 2)))
+            part("Horyzont", item_matrix(x, 0, -item.z), hkey, color=tuple(c / 255 for c in _hex_rgba(HORIZON["color"])), catalog=None)
         return out
 
     if item.kind == "lift":

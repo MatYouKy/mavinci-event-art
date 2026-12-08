@@ -1371,8 +1371,14 @@ struct VisualizationItemPanel: View {
                 Text("Lampę na wieży: przysuń ją, zaznacz oba elementy i kliknij ikonę powiązania — stanie na środku wierzchu i będzie się przesuwać razem z wieżą.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("Lampę podwieszoną przysuń pod kratownicę, zaznacz oba elementy i kliknij ikonę powiązania — zawiśnie na dolnej rurze i będzie się przesuwać razem z kratownicą.")
-                    .font(.caption).foregroundStyle(.secondary)
+                // Horyzont (u448, jak w CRM): tkanina od wierzchu kratownicy do podłogi — za kratownicą (od przodu elementu) albo przed nią.
+                Picker("Horyzont", selection: Binding(get: { item.params["horizon"]?.string ?? "" }, set: { v in
+                    setDressing(["horizon": v.isEmpty ? nil : SceneParam.text(v)])
+                })) {
+                    ForEach(SceneTower.horizonSides, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .disabled(!store.canEdit)
+                .help("Biała tkanina od wierzchu kratownicy do podłogi, na całej długości")
             }
         }
     }

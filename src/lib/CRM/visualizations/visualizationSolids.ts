@@ -7,7 +7,8 @@
 
 import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerLaid, speakerPole,
-  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, type SceneCatalogEntry, type SceneFloor,
+  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, TRUSS_HORIZON,
+  trussHorizon, type SceneCatalogEntry, type SceneFloor,
   type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
@@ -217,6 +218,12 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       const count = Math.max(1, Math.round(num(p.count, 4)));
       const length = count * size.d;
       for (let k = 0; k < count; k++) parts(trussMeshes(size.d, size.w), 0, -length / 2 + (k + 0.5) * size.d, item.z);
+      // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed nią.
+      const horizon = trussHorizon(item, size);
+      if (horizon) {
+        const top = item.z + horizon.top;
+        add('box', horizon.x, 0, top / 2, horizon.thickness, horizon.length, top, TRUSS_HORIZON.color);
+      }
       break;
     }
     case 'lift':

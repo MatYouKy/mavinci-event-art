@@ -612,6 +612,10 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Widok „Gość”** — wysokość oczu nie jest już stała (1,65 m): Q / E — niżej / wyżej (0,8 m/s), Option / Alt + kółko albo ⌥ + przewijanie na gładziku — to samo; od 12 cm (leżąc na podłodze) do 3 m. Spojrzenie w górę i w dół — przeciąganiem, jak dotąd (do 80°). Przełączenie na „Gość” wraca do 1,65 m. Skróty (ikona klawiatury) mają nowe wiersze.
 - **Pliki** — CRM: `VisualizationCanvas.tsx` (`walk.eye`, `EYE_RANGE`, `EYE_FLOOR`), `sceneShortcuts.ts`; Mac: `VisualizationCanvasView.swift` (`eye`, `eyeRange`, `eyeFloor`, `SceneShortcuts`).
 
+### Horyzont za rampą (u448)
+
+Kratownica pozioma (np. rampa na windach) ma pole **Horyzont**: *Bez horyzontu* / *Za kratownicą* / *Przed kratownicą*. Horyzont to biała tkanina (2 cm) napięta od wierzchu kratownicy do podłogi na całej jej długości, 5 cm za kratownicą (strona przeciwna do przodu elementu — obróć kratownicę, jeśli tkanina ma być po drugiej stronie) albo przed nią. Widać go w 3D (CRM i Mac), mieści się w obrysie elementu na rzucie i trafia do eksportu CAD jako część „Horyzont” (`params.horizon`). Nie liczy się do listy sprzętu — horyzontu nie ma w magazynie jako karty.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

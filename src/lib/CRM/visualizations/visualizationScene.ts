@@ -803,6 +803,28 @@ export interface TrussTower {
 /** Kratownica stojąca (wieża) zamiast poziomej. */
 export const isTrussTower = (item: Pick<SceneItem, 'kind' | 'params'>) => item.kind === 'truss' && item.params.upright === true;
 
+/**
+ * Horyzont przy kratownicy poziomej (u448, np. rampa na windach): tkanina napięta od wierzchu kratownicy do podłogi, na całej długości,
+ * za kratownicą (`params.horizon = 'back'` — strona przeciwna do przodu elementu, zwykle od widowni) albo przed nią (`front`), 5 cm od
+ * kratownicy, 2 cm grubości, biała (pod światło i projekcję).
+ */
+export const TRUSS_HORIZON = { gap: 0.05, thickness: 0.02, color: '#ecebe6' } as const;
+export const TRUSS_HORIZON_SIDES = [
+  { value: '', label: 'Bez horyzontu' },
+  { value: 'back', label: 'Za kratownicą' },
+  { value: 'front', label: 'Przed kratownicą' },
+] as const;
+
+/** Horyzont kratownicy poziomej w układzie elementu: środek w poprzek (x), długość, grubość i wierzch nad `item.z`; `null` — bez. */
+export function trussHorizon(item: Pick<SceneItem, 'kind' | 'params'>, size: { w: number; d: number }):
+  { x: number; length: number; thickness: number; top: number } | null {
+  const side = item.params.horizon === 'back' ? -1 : item.params.horizon === 'front' ? 1 : 0;
+  if (item.kind !== 'truss' || isTrussTower(item) || !side) return null;
+  const length = Math.max(1, Math.round(num(item.params.count, 4))) * size.d;
+  const x = side * (size.w / 2 + TRUSS_HORIZON.gap + TRUSS_HORIZON.thickness / 2);
+  return { x, length, thickness: TRUSS_HORIZON.thickness, top: size.w / 2 };
+}
+
 /** Wieża z parametrów elementu (`seg_2000` … — sztuki odcinka, `base`, `top_plate`); bez odcinków — jeden odcinek z karty. */
 export function trussTower(p: Record<string, SceneParamValue>, cardLength = 2): TrussTower {
   const segments: number[] = [];
@@ -1713,6 +1735,12 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       }
       const length = num(p.count, 4) * size.d;
       x0 = -size.w / 2; x1 = size.w / 2; y0 = -length / 2; y1 = length / 2;
+      // Horyzont (u448) — w obrysie.
+      const horizon = trussHorizon(item, size);
+      if (horizon) {
+        x0 = Math.min(x0, horizon.x - horizon.thickness / 2);
+        x1 = Math.max(x1, horizon.x + horizon.thickness / 2);
+      }
       break;
     }
     case 'table_rect': {
@@ -1968,6 +1996,8 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (Math.round(n) !== SCREEN_LEVEL_DEFAULT) params.screen_level = Math.round(n);
     }
     if (kind === 'truss') {
+      // Horyzont przy kratownicy poziomej (u448).
+      if (source.horizon === 'back' || source.horizon === 'front') params.horizon = source.horizon;
       // Wieża z kratownicy (u430): sztuki odcinków z magazynu, ich karty, podstawa i płyta na górze.
       if (source.upright !== undefined) params.upright = source.upright === true;
       let height = 0;
@@ -2423,6 +2453,8 @@ export function cadScene(
         const section = entry!.size_m!.w;
         if (!isTrussTower(item)) {
           Object.assign(params, { segments: Array(num(p.count, 4)).fill(entry!.key), section, black: true });
+          // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed kratownicą.
+          if (trussHorizon(item, entry!.size_m!)) params.horizon = p.horizon as string;
           break;
         }
         // Wieża (u430): odcinki od dołu — karty z magazynu (bez karty — odcinek Quadro 290 tej długości), podstawa i płyta na górze.
