@@ -7,7 +7,7 @@ import {
   AlertTriangle, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
   Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
-  ChevronDown, ChevronUp, ImageMinus, ImagePlus, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, UserRound, X,
+  ChevronDown, ChevronUp, Film, ImageMinus, ImagePlus, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, UserRound, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -19,6 +19,7 @@ import {
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
+  VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
   stageTopColor, stageTopCover, withItemDmx,
   type DmxPatch, type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
@@ -69,7 +70,7 @@ import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette
 import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
 import {
   VisualizationCallError, buildInBackground, errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
-  type EventLink, type OfferLink, type PlanLines, type VisualizationPayload, uploadVisualizationGraphic,
+  type EventLink, type OfferLink, type PlanLines, type VisualizationPayload, uploadVisualizationGraphic, uploadVisualizationVideo,
 } from './visualizationsApi';
 
 /*
@@ -172,6 +173,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   /** Wybór pliku grafiki dla elementu (ukryte pole pliku). */
   const graphicInput = useRef<HTMLInputElement>(null);
   const graphicTarget = useRef<string | null>(null);
+  /** Wybór pliku wideo MP4 dla ekranu (u422). */
+  const videoInput = useRef<HTMLInputElement>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   /** Wskazanie na widoku — następne kliknięcie w scenie ustawia punkt osi albo miejsce źródła prądu. */
@@ -206,7 +209,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const replace = !keepItems || (!dirtyRef.current && data.visualization.revision !== revision.current);
       setPayload(data);
       setName(data.visualization.name);
-      setGraphicUrls((current) => ({ ...current, ...(data.visualization.graphics ?? {}) }));
+      // Grafiki i wideo (u422) — w jednym słowniku ścieżka → adres (ścieżki się nie powtarzają: `grafika/…png`, `wideo/…mp4`).
+      setGraphicUrls((current) => ({ ...current, ...(data.visualization.graphics ?? {}), ...(data.visualization.videos ?? {}) }));
       setCatalog((current) => ({ ...current, ...data.catalog }));
       setPower(data.power ?? null);
       if (replace) {
@@ -530,12 +534,19 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const placeGraphic = async (itemId: string, file: File) => {
     const target = latest.current.find((i) => i.id === itemId);
     if (!canEdit || !target) return;
+    // Plik wideo (przeciągnięty na element albo wybrany) — wideo na ekranie (u422).
+    if (file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name)) { await placeVideo(itemId, file); return; }
     if (!canHaveGraphic(target)) { showSnackbar('Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.', 'warning'); return; }
     showLoader('Wgrywam grafikę', 'Proszę chwilę poczekać...');
     try {
       const result = await uploadVisualizationGraphic(id, file, GRAPHIC_MAX_PX);
       if (result.url) setGraphicUrls((current) => ({ ...current, [result.path]: result.url! }));
-      update(itemId, (item) => ({ ...item, params: { ...item.params, image: result.path } }));
+      // Nowa grafika zastępuje wideo na ekranie.
+      update(itemId, (item) => {
+        const params: Record<string, SceneParamValue> = { ...item.params, image: result.path };
+        delete params.video;
+        return { ...item, params };
+      });
       showSnackbar(`Grafika na „${target.name}” — zapisz wizualizację.`, 'success');
     } catch (error) {
       showSnackbar(errorText(error, 'Nie udało się wgrać grafiki.'), 'error');
@@ -550,8 +561,61 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const removeGraphic = (itemId: string) => update(itemId, (item) => {
     const params = { ...item.params };
     delete params.image;
+    delete params.video;
     return { ...item, params };
   });
+
+  // MARK: Wideo i jasność ekranów (u422)
+
+  /** Wideo MP4 na ekran LED albo telewizor: klatka jako grafika, plik prosto do magazynu, `params.video` i `params.image`. */
+  const placeVideo = async (itemId: string, file: File) => {
+    const target = latest.current.find((i) => i.id === itemId);
+    if (!canEdit || !target) return;
+    if (!VIDEO_KINDS.includes(target.kind)) { showSnackbar('Wideo można dać na ekran LED albo inny sprzęt z ekranem (telewizor, monitor).', 'warning'); return; }
+    showLoader('Wgrywam wideo', 'Duży plik może się wysyłać kilka minut — nie zamykaj karty.');
+    try {
+      const result = await uploadVisualizationVideo(id, file, GRAPHIC_MAX_PX, VIDEO_MAX_BYTES, VIDEO_POSTER_S);
+      setGraphicUrls((current) => ({
+        ...current,
+        ...(result.video.url ? { [result.video.path]: result.video.url } : {}),
+        ...(result.poster.url ? { [result.poster.path]: result.poster.url } : {}),
+      }));
+      update(itemId, (item) => ({ ...item, params: { ...item.params, image: result.poster.path, video: result.video.path } }));
+      showSnackbar(`Wideo na „${target.name}” — zapisz wizualizację.`, 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, 'Nie udało się wgrać wideo.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+  const chooseVideo = (itemId: string) => {
+    graphicTarget.current = itemId;
+    videoInput.current?.click();
+  };
+  /** Jasność ekranu — na żywo (suwak) albo z krokiem cofania (`commit`). */
+  const changeScreenLevel = (itemId: string, level: number, commit: boolean) => {
+    const item = latest.current.find((i) => i.id === itemId);
+    if (item) changeLights(new Map([[itemId, withScreenLevel(item.params, level)]]), commit);
+  };
+  /** Telewizory i monitory w scenie (bez źródła) — „Powiel na telewizory”. */
+  const screenProps = (exceptId: string) => latest.current.filter((i) => i.id !== exceptId && isScreenProp(i, catalogEntry(i)));
+  /** Grafika albo wideo i jasność ekranu na wszystkie telewizory w scenie (jeden krok cofania). */
+  const copyToScreens = (sourceId: string) => {
+    const source = latest.current.find((i) => i.id === sourceId);
+    const image = source ? itemGraphic(source) : null;
+    if (!source || !image) return;
+    const video = itemVideo(source);
+    const targets = new Set(screenProps(sourceId).map((i) => i.id));
+    if (!targets.size) { showSnackbar('W scenie nie ma telewizora ani monitora (inny sprzęt z ekranem).', 'info'); return; }
+    apply(latest.current.map((item) => {
+      if (!targets.has(item.id)) return item;
+      const params = withScreenLevel({ ...item.params, image }, screenLevel(source));
+      if (video) params.video = video;
+      else delete params.video;
+      return { ...item, params };
+    }));
+    showSnackbar(`${video ? 'Wideo' : 'Grafika'} z „${source.name}” na ${targets.size} ${targets.size === 1 ? 'ekranie' : 'ekranach'} — zapisz wizualizację.`, 'success');
+  };
   /** Próbka podłogi ze zdjęcia (u407) do magazynu wizualizacji — ścieżka do `floor.image` / `params.floor_image`. */
   const uploadFloorSample = async (blob: Blob): Promise<string | null> => {
     showLoader('Wgrywam próbkę podłogi', 'Proszę chwilę poczekać...');
@@ -829,8 +893,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       // Grafika na froncie (ekran LED, telewizor, ścianka) — też przeciągnięciem pliku na element.
       entries.push(
         { kind: 'separator' },
-        { kind: 'item', label: itemGraphic(single) ? 'Zmień grafikę na ekranie…' : 'Wgraj grafikę na ekran…', disabled: !canEdit, onSelect: () => chooseGraphic(single.id) },
-        ...(itemGraphic(single) ? [{ kind: 'item' as const, label: 'Usuń grafikę', disabled: !canEdit, onSelect: () => removeGraphic(single.id) }] : []),
+        { kind: 'item', label: itemGraphic(single) && !itemVideo(single) ? 'Zmień grafikę na ekranie…' : 'Wgraj grafikę na ekran…', disabled: !canEdit, onSelect: () => chooseGraphic(single.id) },
+        // Wideo MP4 (u422) — ekran LED i telewizor.
+        ...(VIDEO_KINDS.includes(single.kind)
+          ? [{ kind: 'item' as const, label: itemVideo(single) ? 'Zmień wideo na ekranie…' : 'Wgraj wideo na ekran…', disabled: !canEdit, onSelect: () => chooseVideo(single.id) }]
+          : []),
+        ...(itemGraphic(single) ? [{ kind: 'item' as const, label: itemVideo(single) ? 'Usuń wideo' : 'Usuń grafikę', disabled: !canEdit, onSelect: () => removeGraphic(single.id) }] : []),
       );
     }
     entries.push({ kind: 'separator' }, { kind: 'header', label: 'Wyrównaj (patrząc ze sceny)' });
@@ -1431,6 +1499,13 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               e.target.value = '';
               if (file && target) void placeGraphic(target, file);
             }} />
+          <input ref={videoInput} type="file" accept="video/mp4,.mp4" className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              const target = graphicTarget.current;
+              e.target.value = '';
+              if (file && target) void placeVideo(target, file);
+            }} />
         </div>
 
         {/* Właściwości i wyniki */}
@@ -1460,6 +1535,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               graphic={canHaveGraphic(selected) ? {
                 url: itemGraphic(selected) ? graphicUrls[itemGraphic(selected)!] ?? null : null, has: !!itemGraphic(selected),
                 onChoose: () => chooseGraphic(selected.id), onRemove: () => removeGraphic(selected.id),
+                screen: VIDEO_KINDS.includes(selected.kind) ? {
+                  video: !!itemVideo(selected), level: screenLevel(selected), onChooseVideo: () => chooseVideo(selected.id),
+                  onLevel: (v, commit) => changeScreenLevel(selected.id, v, commit),
+                  copies: selected.kind === 'led_wall' && itemGraphic(selected) ? screenProps(selected.id).length : 0,
+                  onCopy: () => copyToScreens(selected.id),
+                } : null,
               } : null}
               passage={passage} passageStatus={PASSAGE_KINDS.includes(selected.kind) ? passageStatus(selected) : null}
               group={groupPath(selected).length ? {
@@ -1894,6 +1975,22 @@ function standText(z: number) {
     out ? ' Uwaga: tej wysokości nie ustawi statyw Gravity (SP 2332 B: 0,84–1,42 m, TLS P 431: 1,45–2,42 m).' : ''}`;
 }
 
+/** Suwak jasności ekranu: zmiana na żywo, krok cofania po puszczeniu (jak suwaki światła). */
+function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabled: boolean; onLevel: (level: number, commit: boolean) => void }) {
+  const pending = useRef<number | null>(null);
+  const commit = () => {
+    const value = pending.current;
+    pending.current = null;
+    if (value !== null) onLevel(value, true);
+  };
+  return (
+    <input type="range" min={0} max={100} step={1} value={level} disabled={disabled} aria-label="Jasność ekranu"
+      className="w-full accent-[#d3bb73] disabled:opacity-40"
+      onChange={(e) => { pending.current = Number(e.target.value); onLevel(pending.current, false); }}
+      onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+  );
+}
+
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, nameOf, onWare, onDressTables, surface, dmx, lightFields,
@@ -1909,8 +2006,16 @@ function ItemPanel({
   onDressTables: (() => void) | null;
   /** Linia odniesienia (u398) i przesunięcie elementu na odległość od niej (najbliższa krawędź). */
   reference: SceneReference | null; onReferenceDistance: (value: number) => void;
-  /** Grafika na froncie (ekran LED, telewizor, ścianka); `null` — element bez grafiki. */
-  graphic: { url: string | null; has: boolean; onChoose: () => void; onRemove: () => void } | null;
+  /**
+   * Grafika na froncie (ekran LED, telewizor, ścianka); `null` — element bez grafiki. `screen` (u422, ekran LED i telewizor): wideo,
+   * jasność ekranu (na żywo / krok cofania), liczba telewizorów do „Powiel na telewizory” (tylko ekran LED z grafiką).
+   */
+  graphic: {
+    url: string | null; has: boolean; onChoose: () => void; onRemove: () => void;
+    screen: {
+      video: boolean; level: number; onChooseVideo: () => void; onLevel: (level: number, commit: boolean) => void; copies: number; onCopy: () => void;
+    } | null;
+  } | null;
   item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; ceiling: number | null;
   onChange: (patch: Partial<SceneItem>) => void; onRemove: () => void; onDuplicate: () => void; onEquipment: () => void;
   /** Sztuki sprzętu w magazynie (kompozycje: wazon, pióra). */
@@ -2210,17 +2315,37 @@ function ItemPanel({
       })()}
       {graphic && (
         <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
-          <p className={label}>Grafika na froncie {item.kind === 'led_wall' ? 'ekranu' : 'elementu'}</p>
+          <p className={label}>{graphic.screen?.video ? 'Wideo' : 'Grafika'} na froncie {item.kind === 'led_wall' ? 'ekranu' : 'elementu'}</p>
           {graphic.has && (graphic.url
-            ? <Image src={graphic.url} alt="Grafika na ekranie" width={320} height={180} unoptimized className="h-auto max-h-32 w-full rounded object-contain bg-black" />
+            ? <Image src={graphic.url} alt={graphic.screen?.video ? 'Klatka wideo na ekranie' : 'Grafika na ekranie'} width={320} height={180} unoptimized className="h-auto max-h-32 w-full rounded object-contain bg-black" />
             : <p className="text-xs text-[#e5e4e2]/60">Grafika wgrana (podgląd po odświeżeniu).</p>)}
+          {graphic.screen?.video && <p className="text-[11px] text-[#e5e4e2]/60">Wideo gra w widoku w pętli, bez dźwięku. Na podglądzie — klatka z wideo (z niej pliki wizualizatora).</p>}
           {canEdit && (
             <div className="flex flex-wrap gap-1">
-              <button type="button" className={secondaryButton} onClick={graphic.onChoose}><ImagePlus className="h-4 w-4" />{graphic.has ? 'Zmień grafikę…' : 'Wgraj grafikę…'}</button>
+              <button type="button" className={secondaryButton} onClick={graphic.onChoose}><ImagePlus className="h-4 w-4" />{graphic.has && !graphic.screen?.video ? 'Zmień grafikę…' : 'Wgraj grafikę…'}</button>
+              {graphic.screen && <button type="button" className={secondaryButton} onClick={graphic.screen.onChooseVideo}><Film className="h-4 w-4" />{graphic.screen.video ? 'Zmień wideo…' : 'Wgraj wideo MP4…'}</button>}
               {graphic.has && <button type="button" className={secondaryButton} onClick={graphic.onRemove}><ImageMinus className="h-4 w-4" />Usuń</button>}
             </div>
           )}
-          <p className="text-[11px] text-[#e5e4e2]/50">Obraz wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z dysku na element w widoku albo wybrać z menu pod prawym przyciskiem.</p>
+          {graphic.screen && (
+            <label className="block" title="Jasność ekranu jak w ustawieniach ekranu LED albo telewizora — widać ją w widoku, w linku dla klienta i w plikach.">
+              <span className="flex items-baseline justify-between">
+                <span className={label}>Jasność ekranu</span>
+                <span className="text-xs tabular-nums text-[#e5e4e2]/80">{graphic.screen.level}%</span>
+              </span>
+              <ScreenLevelSlider level={graphic.screen.level} disabled={!canEdit} onLevel={graphic.screen.onLevel} />
+            </label>
+          )}
+          {canEdit && graphic.screen && graphic.screen.copies > 0 && (
+            <button type="button" className={secondaryButton} onClick={graphic.screen.onCopy}
+              title="Ta sama grafika albo wideo i jasność na wszystkich telewizorach i monitorach w scenie.">
+              <Copy className="h-4 w-4" />Powiel na telewizory ({graphic.screen.copies})
+            </button>
+          )}
+          <p className="text-[11px] text-[#e5e4e2]/50">
+            Obraz {graphic.screen ? 'albo wideo ' : ''}wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z dysku na element w widoku albo wybrać z menu pod prawym przyciskiem.
+            {graphic.screen ? ' Wideo: MP4 (H.264), do 200 MB.' : ''}
+          </p>
         </div>
       )}
       <p className={`text-xs ${ceiling && top > ceiling - 0.1 ? 'text-red-300' : 'text-[#e5e4e2]/50'}`}>

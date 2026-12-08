@@ -27,6 +27,8 @@ export interface SharedScene {
   parts: string[];
   catalog: Record<string, SceneCatalogItem>;
   graphics: Record<string, string>;
+  /** Wideo na ekranach (u422): ścieżka → podpisany adres. */
+  videos: Record<string, string>;
 }
 
 export interface SharedVisualization {

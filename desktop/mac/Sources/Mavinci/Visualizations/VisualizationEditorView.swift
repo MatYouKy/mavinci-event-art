@@ -1294,8 +1294,13 @@ struct VisualizationItemPanel: View {
     private var graphicTools: some View {
         let path = SceneGraphics.path(item)
         let image = path.flatMap { store.graphicImages[$0] }
+        let screen = SceneGraphics.videoKinds.contains(item.kind)
+        let video = SceneGraphics.video(item) != nil
+        let copies = item.kind == .led_wall && path != nil ? store.screenProps(except: item.id).count : 0
+        let level = SceneGraphics.level(item)
+        let itemID = item.id
         return VStack(alignment: .leading, spacing: 6) {
-            Text(item.kind == .led_wall ? "Grafika na froncie ekranu" : "Grafika na froncie").font(.caption).foregroundStyle(.secondary)
+            Text("\(video ? "Wideo" : "Grafika") na froncie\(item.kind == .led_wall ? " ekranu" : "")").font(.caption).foregroundStyle(.secondary)
             if let image {
                 Image(decorative: image, scale: 1)
                     .resizable()
@@ -1306,16 +1311,45 @@ struct VisualizationItemPanel: View {
             } else if path != nil {
                 Text("Grafika wgrana (podgląd po wczytaniu).").font(.caption)
             }
+            if video {
+                Text("Wideo gra w widoku w pętli, bez dźwięku. Na podglądzie — klatka z wideo (z niej pliki wizualizatora).")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if store.canEdit {
                 HStack {
-                    Button { store.chooseGraphic(item.id) } label: { Label(path == nil ? "Wgraj grafikę…" : "Zmień grafikę…", systemImage: "photo") }
+                    Button { store.chooseGraphic(itemID) } label: { Label(path == nil || video ? "Wgraj grafikę…" : "Zmień grafikę…", systemImage: "photo") }
+                    // Wideo MP4 (u422) — ekran LED i telewizor.
+                    if screen {
+                        Button { store.chooseVideo(itemID) } label: { Label(video ? "Zmień wideo…" : "Wgraj wideo MP4…", systemImage: "film") }
+                    }
                     if path != nil {
-                        Button { store.removeGraphic(item.id) } label: { Label("Usuń", systemImage: "trash") }
+                        Button { store.removeGraphic(itemID) } label: { Label("Usuń", systemImage: "trash") }
                     }
                 }
                 .controlSize(.small)
             }
-            Text("Obraz wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z Findera na element w widoku albo wybrać z menu pod prawym przyciskiem.")
+            if screen {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("Jasność ekranu").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(level)%").font(.caption).monospacedDigit()
+                    }
+                    Slider(value: Binding(get: { Double(level) }, set: { v in store.setScreenLevel(itemID, Int(v.rounded()), finished: false) }),
+                           in: 0...100, step: 1) { editing in
+                        if !editing { store.finishFixtureLight() }
+                    }
+                    .controlSize(.small)
+                    .disabled(!store.canEdit)
+                }
+                .help("Jasność ekranu jak w ustawieniach ekranu LED albo telewizora — widać ją w widoku, w linku dla klienta i w plikach.")
+            }
+            if store.canEdit && copies > 0 {
+                Button { store.copyToScreens(itemID) } label: { Label("Powiel na telewizory (\(copies))", systemImage: "rectangle.on.rectangle") }
+                    .controlSize(.small)
+                    .help("Ta sama grafika albo wideo i jasność na wszystkich telewizorach i monitorach w scenie.")
+            }
+            Text("Obraz\(screen ? " albo wideo" : "") wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z Findera na element w widoku albo wybrać z menu pod prawym przyciskiem.\(screen ? " Wideo: MP4 (H.264), do 200 MB." : "")")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(8)

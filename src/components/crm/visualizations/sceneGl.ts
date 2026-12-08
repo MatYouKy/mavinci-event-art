@@ -625,6 +625,23 @@ export interface ScenePicture {
   repeat?: [number, number];
   /** Zaznaczony element, którego wierzch zakrywa obraz (parkiet z nawierzchnią) — obraz w złotym odcieniu jak zaznaczone bryły. */
   selected?: boolean;
+  /** Wideo na ekranie (u422, adres MP4) — gra w pętli bez dźwięku; do wczytania pierwszych klatek widać obraz `url` (klatkę). */
+  video?: string | null;
+  /** Mnożnik koloru (jasność ekranu, `screenGain`): 1 — pełna. */
+  gain?: number;
+}
+
+/** Wideo na ekranach: element `<video>`, tekstura (bez mipmap — zmienia się co klatkę) i nowa klatka do wysłania. */
+interface VideoTexture {
+  element: HTMLVideoElement;
+  texture: WebGLTexture | null;
+  width: number;
+  height: number;
+  /** Nowa klatka od ostatniego rysowania; `uploaded` — tekstura ma już klatkę. */
+  dirty: boolean;
+  uploaded: boolean;
+  /** Zatrzymanie pętli klatek (przy usunięciu wideo ze sceny). */
+  stop: () => void;
 }
 
 /** Wycinek obrazu wypełniający front (jak „cover”): przesunięcie i skala UV. */
@@ -746,7 +763,10 @@ export class SceneRenderer {
   private uTexCrop: WebGLUniformLocation | null;
   private uTexTint: WebGLUniformLocation | null;
   private textures = new Map<string, { texture: WebGLTexture | null; width: number; height: number }>();
-  private pictures: { url: string; width: number; height: number; repeat: [number, number] | null; selected: boolean; data: Static }[] = [];
+  private pictures: {
+    url: string; width: number; height: number; repeat: [number, number] | null; selected: boolean; video: string | null; gain: number; data: Static;
+  }[] = [];
+  private videos = new Map<string, VideoTexture>();
   /** Wczytana tekstura — widok do narysowania od nowa. */
   onTexture: (() => void) | null = null;
   /** Podłoga sali ze wzorem (u399): program, tekstura i okres [m]; `null` — podłoga jasna. */
@@ -1093,15 +1113,111 @@ export class SceneRenderer {
       gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
       gl.bindVertexArray(null);
       this.loadTexture(p.url);
-      return { url: p.url, width: p.width, height: p.height, repeat: p.repeat ?? null, selected: p.selected === true, data: { vao, buffer, vertices: 6 } };
+      if (p.video) this.loadVideo(p.video);
+      const gain = Number.isFinite(p.gain) ? Math.min(1, Math.max(0, p.gain!)) : 1;
+      return {
+        url: p.url, width: p.width, height: p.height, repeat: p.repeat ?? null, selected: p.selected === true, video: p.video ?? null, gain,
+        data: { vao, buffer, vertices: 6 },
+      };
     });
-    // Tekstury grafik, których już nie ma w scenie — zwolnione.
+    // Tekstury grafik i wideo, których już nie ma w scenie — zwolnione (wideo zatrzymane).
     const used = new Set(pictures.map((p) => p.url));
     for (const [url, entry] of this.textures) {
       if (used.has(url)) continue;
       if (entry.texture) gl.deleteTexture(entry.texture);
       this.textures.delete(url);
     }
+    const playing = new Set(pictures.map((p) => p.video).filter(Boolean));
+    for (const [url, entry] of this.videos) {
+      if (playing.has(url)) continue;
+      this.dropVideo(entry);
+      this.videos.delete(url);
+    }
+  }
+
+  /**
+   * Wideo na ekranie (u422): `<video>` bez dźwięku w pętli; po wczytaniu pierwszej klatki tekstura, potem każda nowa klatka
+   * (`requestVideoFrameCallback`, bez niego — co klatkę ekranu) oznaczona do wysłania i widok rysowany od nowa (`onTexture`).
+   */
+  private loadVideo(url: string) {
+    if (this.videos.has(url)) return;
+    const element = document.createElement('video');
+    element.crossOrigin = 'anonymous';
+    element.muted = true;
+    element.loop = true;
+    element.playsInline = true;
+    element.preload = 'auto';
+    let alive = true;
+    let frame: number | null = null;
+    const entry: VideoTexture = {
+      element, texture: null, width: 0, height: 0, dirty: false, uploaded: false,
+      stop: () => {
+        alive = false;
+        if (frame !== null) cancelAnimationFrame(frame);
+      },
+    };
+    this.videos.set(url, entry);
+    type FrameVideo = HTMLVideoElement & { requestVideoFrameCallback?: (callback: () => void) => number };
+    const video = element as FrameVideo;
+    const next = () => {
+      if (!alive) return;
+      entry.dirty = true;
+      this.onTexture?.();
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(next);
+      else frame = requestAnimationFrame(next);
+    };
+    element.onloadeddata = () => {
+      if (!alive || this.videos.get(url) !== entry || entry.texture) return;
+      const gl = this.gl;
+      const texture = gl.createTexture();
+      if (!texture) return;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      entry.texture = texture;
+      entry.width = element.videoWidth;
+      entry.height = element.videoHeight;
+      next();
+    };
+    element.src = url;
+    void element.play().catch(() => undefined);
+  }
+
+  private dropVideo(entry: VideoTexture) {
+    entry.stop();
+    entry.element.pause();
+    entry.element.removeAttribute('src');
+    entry.element.load();
+    if (entry.texture) this.gl.deleteTexture(entry.texture);
+  }
+
+  /** Tekstura wideo z nową klatką; `null` — wideo jeszcze bez klatki albo niedostępne w WebGL (CORS). */
+  private videoFrame(url: string | null): VideoTexture | null {
+    const entry = url ? this.videos.get(url) : undefined;
+    if (!entry?.texture || entry.element.readyState < 2) return entry?.texture && entry.uploaded ? entry : null;
+    if (entry.dirty) {
+      const gl = this.gl;
+      gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      try {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, entry.element);
+        entry.width = entry.element.videoWidth;
+        entry.height = entry.element.videoHeight;
+      } catch {
+        // Wideo bez zgody na użycie w WebGL — zostaje klatka z grafiki.
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        this.dropVideo(entry);
+        entry.texture = null;
+        return null;
+      }
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      entry.dirty = false;
+      entry.uploaded = true;
+    }
+    return entry.uploaded ? entry : null;
   }
 
   private loadTexture(url: string) {
@@ -1189,7 +1305,7 @@ export class SceneRenderer {
 
   /** Grafiki na frontach — nieprzezroczyste, tuż przed frontem (przesunięcie głębi, by nie migotały). */
   private drawPictures(viewProj: Mat4) {
-    const ready = this.pictures.filter((p) => this.textures.get(p.url)?.texture);
+    const ready = this.pictures.filter((p) => this.textures.get(p.url)?.texture || this.videos.get(p.video ?? '')?.texture);
     if (!ready.length) return;
     const gl = this.gl;
     gl.useProgram(this.tex);
@@ -1198,13 +1314,16 @@ export class SceneRenderer {
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(-1, -2);
     for (const picture of ready) {
-      const texture = this.textures.get(picture.url)!;
+      // Wideo (u422) — bieżąca klatka; do wczytania — grafika (klatka z wideo).
+      const video = this.videoFrame(picture.video);
+      const texture = video ?? this.textures.get(picture.url);
+      if (!texture?.texture) continue;
       const crop = picture.repeat ? [0, 0, picture.repeat[0], picture.repeat[1]] : coverCrop(texture.width, texture.height, picture.width, picture.height);
       gl.uniform4f(this.uTexCrop, crop[0], crop[1], crop[2], crop[3]);
-      // Tryb świateł: nawierzchnia (obraz powtarzany) przygaszona jak sala; ekrany świecą jak zawsze.
+      // Tryb świateł: nawierzchnia (obraz powtarzany) przygaszona jak sala; ekrany świecą jak zawsze — z jasnością ekranu (u422).
       if (picture.selected) gl.uniform4f(this.uTexTint, SELECT[0], SELECT[1], SELECT[2], 0.55);
       else if (this.lighting && picture.repeat) gl.uniform4f(this.uTexTint, 0.02, 0.02, 0.03, 0.85 - 0.6 * this.lighting.ambient);
-      else gl.uniform4f(this.uTexTint, 0, 0, 0, 0);
+      else gl.uniform4f(this.uTexTint, 0, 0, 0, 1 - picture.gain);
       gl.bindTexture(gl.TEXTURE_2D, texture.texture);
       // Nawierzchnia parkietu — obraz powtarzany; grafiki na frontach — bez zawijania (brzegi bez przebarwień).
       const wrap = picture.repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
@@ -1402,6 +1521,8 @@ export class SceneRenderer {
   }
 
   dispose() {
+    for (const entry of this.videos.values()) this.dropVideo(entry);
+    this.videos.clear();
     const ext = this.gl.getExtension('WEBGL_lose_context');
     ext?.loseContext();
   }

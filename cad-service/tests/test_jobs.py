@@ -185,6 +185,20 @@ def test_picture_mesh_orientation_and_colors(tmp_path):
     assert len(tall.faces) == round(PICTURE_CELLS * 0.5) * PICTURE_CELLS * 2
 
 
+def test_picture_screen_level(tmp_path):
+    """u422: jasność ekranu (``params.screen_level``) — kolory grafiki × (jasność)^(1/2,2): 50% → 0,73, 0% → czarny."""
+    from mavinci_cad.geometry import picture_mesh, screen_gain
+
+    assert screen_gain(100) == pytest.approx(1.0) and screen_gain(50) == pytest.approx(0.7297, abs=1e-4)
+    assert screen_gain(0) == 0.0 and screen_gain(150) == pytest.approx(1.0)
+    full = np.asarray(picture_mesh(_graphic(tmp_path / "g.png"), 0.0, -2.0, 2.0, 0.0, 2.5).visual.face_colors)
+    half = np.asarray(picture_mesh(tmp_path / "g.png", 0.0, -2.0, 2.0, 0.0, 2.5, screen_gain(50)).visual.face_colors)
+    assert np.array_equal(half[:, :3], np.rint(full[:, :3] * screen_gain(50)).astype(np.uint8))
+    assert {(161, 0, 0), (0, 0, 161), (186, 186, 186)} <= {tuple(int(v) for v in c[:3]) for c in half}
+    dark = picture_mesh(tmp_path / "g.png", 0.0, -2.0, 2.0, 0.0, 2.5, screen_gain(0))
+    assert not np.asarray(dark.visual.face_colors)[:, :3].any()
+
+
 def test_package_graphics_on_screens(tmp_path):
     """Grafika z CRM (``params.image``) na froncie ekranu LED w GLB i scenie; brak pliku — ostrzeżenie, bez błędu."""
     scene = json.loads(EXAMPLE.read_text(encoding="utf-8"))

@@ -105,6 +105,86 @@ export async function uploadVisualizationGraphic(id: string, file: Blob, maxPx: 
   });
 }
 
+/** Wideo z dysku w elemencie `<video>` (do klatki i sprawdzenia, czy przeglądarka je odtwarza); po użyciu — `revoke`. */
+function loadVideo(file: Blob): Promise<{ video: HTMLVideoElement; revoke: () => void }> {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  const revoke = () => {
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  };
+  return new Promise((resolve, reject) => {
+    video.onloadeddata = () => resolve({ video, revoke });
+    video.onerror = () => {
+      revoke();
+      reject(new VisualizationCallError('Przeglądarka nie odtwarza tego pliku — zapisz film jako MP4 (H.264).', 400, {}));
+    };
+    video.src = url;
+  });
+}
+
+/**
+ * Wideo na ekran LED albo telewizor (u422): plik MP4 → klatka (sekunda filmu, krótszy — jego trzecia część) jako grafika ekranu
+ * (`params.image` — pliki wizualizatora i podgląd), skrót treści, wysłanie pliku prosto do magazynu podpisanym adresem
+ * i sprawdzenie na serwerze. Zwraca ścieżki i podpisane adresy wideo i klatki.
+ */
+export async function uploadVisualizationVideo(
+  id: string, file: File, maxPx: number, maxBytes: number, posterAt: number,
+): Promise<{ video: { path: string; url: string | null }; poster: { path: string; url: string | null } }> {
+  if (!(file.type === 'video/mp4' || /\.mp4$/i.test(file.name))) throw new VisualizationCallError('Wideo musi być plikiem MP4.', 400, {});
+  if (file.size > maxBytes) throw new VisualizationCallError(`Wideo jest za duże (najwyżej ${Math.round(maxBytes / 1024 / 1024)} MB).`, 413, {});
+  const { video, revoke } = await loadVideo(file);
+  let poster: Blob | null = null;
+  try {
+    const duration = Number.isFinite(video.duration) ? video.duration : 0;
+    const at = duration > 3 * posterAt ? posterAt : duration / 3;
+    if (at > 0) {
+      await new Promise<void>((resolve) => {
+        video.onseeked = () => resolve();
+        video.currentTime = at;
+      });
+    }
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    if (!width || !height) throw new VisualizationCallError('Plik nie ma obrazu wideo.', 400, {});
+    const scale = Math.min(1, maxPx / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new VisualizationCallError('Przeglądarka nie przygotowała klatki wideo.', 400, {});
+    context.fillStyle = '#000000';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    poster = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  } finally {
+    revoke();
+  }
+  if (!poster) throw new VisualizationCallError('Przeglądarka nie przygotowała klatki wideo.', 400, {});
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
+  const hash = Array.from(digest.slice(0, 8)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const prepared = await visualizationPost('video_upload', { id, hash, bytes: file.size }) as { path: string; exists: boolean; uploadUrl: string | null };
+  if (!prepared.exists && prepared.uploadUrl) {
+    let ok = false;
+    try {
+      const res = await fetch(prepared.uploadUrl, {
+        method: 'PUT', headers: { 'Content-Type': 'video/mp4', 'x-upsert': 'true', 'cache-control': 'max-age=31536000' }, body: file,
+      });
+      ok = res.ok;
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new VisualizationCallError('Nie udało się wysłać wideo — sprawdź połączenie i spróbuj ponownie.', 502, {});
+  }
+  const done = await visualizationPost('video_done', { id, path: prepared.path }) as { path: string; url: string | null };
+  const image = await uploadVisualizationGraphic(id, new File([poster], 'klatka.png', { type: 'image/png' }), maxPx);
+  return { video: { path: done.path, url: done.url ?? null }, poster: image };
+}
+
 export interface VisualizationListItem {
   id: string;
   name: string;
@@ -193,6 +273,8 @@ export interface VisualizationDetail {
   canAssign?: boolean;
   /** Grafiki na ekranach: ścieżka (`params.image`) → podpisany adres na godzinę (u398). */
   graphics?: Record<string, string>;
+  /** Wideo na ekranach: ścieżka (`params.video`) → podpisany adres na godzinę (u422). */
+  videos?: Record<string, string>;
 }
 
 export interface VisualizationPayload {

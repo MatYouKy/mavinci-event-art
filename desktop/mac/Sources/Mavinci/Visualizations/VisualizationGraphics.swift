@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -15,7 +17,13 @@ enum SceneGraphicFile {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
-        guard let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary), picture.width > 0, picture.height > 0,
+        guard let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return png(picture)
+    }
+
+    /// PNG z obrazu na czarnym tle (bez przezroczystości) — grafika albo klatka wideo; `nil` — pusty obraz.
+    static func png(_ picture: CGImage) -> Data? {
+        guard picture.width > 0, picture.height > 0,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: picture.width, height: picture.height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -53,7 +61,59 @@ enum SceneGraphicFile {
     }
 }
 
+/// Wideo na ekranie LED albo telewizorze (u422, jak `uploadVisualizationVideo` w CRM): klatka (sekunda filmu, krótszy — jego
+/// trzecia część) jako grafika ekranu, skrót treści (SHA-256, pierwsze 16 znaków) do ścieżki `wideo/<skrót>.mp4`.
+enum SceneVideoFile {
+    /// Klatka wideo (do 1920 px) z obrotem z pliku; błąd — plik bez obrazu albo nieodtwarzany.
+    static func poster(_ url: URL, maxPixels: Int = SceneGraphics.maxPixels) async throws -> CGImage {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        guard !tracks.isEmpty else {
+            throw NativeFailure(status: 415, message: "„\(url.lastPathComponent)” nie ma obrazu wideo.", fieldErrors: [:])
+        }
+        let duration = try await asset.load(.duration).seconds
+        let at = duration.isFinite && duration > 3 * SceneGraphics.posterSeconds ? SceneGraphics.posterSeconds : max(0, (duration.isFinite ? duration : 0) / 3)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxPixels, height: maxPixels)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let (image, _) = try await generator.image(at: CMTime(seconds: at, preferredTimescale: 600))
+        return image
+    }
+
+    /// Skrót treści pliku: pierwsze 8 bajtów SHA-256 szesnastkowo (jak w CRM); `nil` — pliku nie da się przeczytać.
+    static func hash(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Rozmiar pliku [B]; `nil` — brak pliku.
+    static func size(_ url: URL) -> Int? {
+        (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+    }
+
+    /// Wideo do wgrania: MP4 (rozszerzenie albo typ pliku).
+    static func isVideo(_ url: URL) -> Bool {
+        if ["mp4", "m4v", "mov"].contains(url.pathExtension.lowercased()) { return true }
+        guard let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType else { return false }
+        return type.conforms(to: .movie)
+    }
+}
+
 extension VisualizationsStore {
+    /// „Wgraj wideo na ekran…” (u422): wybór pliku MP4 (Finder) i wideo na froncie ekranu LED albo telewizora.
+    func chooseVideo(_ itemID: String) {
+        guard canEdit else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.message = "Wideo na ekran · MP4 (H.264), do 200 MB · gra w pętli bez dźwięku, wypełni front"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await placeVideo(itemID, url: url) }
+    }
+
     /// „Wgraj grafikę na ekran…”: wybór pliku obrazu (Finder) i grafika na froncie elementu.
     func chooseGraphic(_ itemID: String) {
         guard canEdit else { return }

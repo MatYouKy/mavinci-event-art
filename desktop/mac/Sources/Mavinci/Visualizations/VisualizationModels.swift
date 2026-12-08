@@ -1447,7 +1447,54 @@ enum SceneGraphics {
     static func isPath(_ value: String) -> Bool {
         guard value.hasPrefix("grafika/"), value.hasSuffix(".png") else { return false }
         let hash = value.dropFirst("grafika/".count).dropLast(".png".count)
-        return hash.count == 16 && hash.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+        return isHash(hash)
+    }
+
+    private static func isHash(_ value: Substring) -> Bool {
+        value.count == 16 && value.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+
+    // MARK: Wideo i jasność ekranów (u422, jak `VIDEO_*`, `itemVideo`, `screenLevel`, `screenGain` w CRM)
+
+    /// Ekran LED i inny sprzęt (telewizor, monitor): wideo MP4 w pętli bez dźwięku, jasność ekranu.
+    static let videoKinds: Set<SceneKind> = [.led_wall, .prop]
+    /// Największy plik wideo (limit koszyka `visualizations` — 200 MB) i sekunda filmu na klatkę (krótszy — jego trzecia część).
+    static let videoMaxBytes = 200 * 1024 * 1024
+    static let posterSeconds = 1.0
+
+    /// Ścieżka wideo `wideo/<16 znaków 0-9a-f>.mp4` (jak `VIDEO_PATH` w CRM).
+    static func isVideoPath(_ value: String) -> Bool {
+        guard value.hasPrefix("wideo/"), value.hasSuffix(".mp4") else { return false }
+        return isHash(value.dropFirst("wideo/".count).dropLast(".mp4".count))
+    }
+
+    /// Wideo elementu (zawsze z klatką w `params["image"]`) albo `nil`.
+    static func video(_ item: SceneItem) -> String? {
+        guard videoKinds.contains(item.kind), let value = item.params["video"]?.string, isVideoPath(value), path(item) != nil else { return nil }
+        return value
+    }
+
+    /// Jasność ekranu [%]: 100 — pełna (bez zapisu).
+    static func level(_ item: SceneItem) -> Int {
+        guard videoKinds.contains(item.kind), let n = item.params["screen_level"]?.number, n.isFinite else { return 100 }
+        return Int(min(100, max(0, n.rounded())))
+    }
+
+    /// Mnożnik koloru obrazu dla jasności (obraz w sRGB, gamma ok. 2,2): 50% — 0,73, 20% — 0,48, 0% — czarny.
+    static func gain(_ level: Int) -> Double { pow(Double(min(100, max(0, level))) / 100, 1 / 2.2) }
+
+    /// Nowa jasność ekranu w parametrach (100% — bez zapisu).
+    static func setLevel(_ level: Int, in item: inout SceneItem) {
+        let n = min(100, max(0, level))
+        item.params["screen_level"] = n == 100 ? nil : .number(Double(n))
+    }
+
+    /// Telewizor albo monitor (do „Powiel na telewizory”): nazwa z karty („telewizor”, „TV”, „monitor”, „ekran”, „display”,
+    /// przekątna w calach) — jak `isScreenProp` w CRM.
+    static func isScreenProp(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Bool {
+        guard item.kind == .prop, let entry else { return false }
+        let text = [entry.name, entry.brand ?? "", entry.model ?? ""].joined(separator: " ")
+        return text.range(of: #"telewizor|\btv\b|monitor|ekran|display|\b\d{2,3}\s?(?:"|”|cali|cal)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 }
 
@@ -1669,6 +1716,8 @@ struct VisualizationDetail: Codable, Equatable {
     let canAssign: Bool?
     /// Grafiki na ekranach (u398): ścieżka `params["image"]` → podpisany adres (na godzinę); brak — starszy serwer.
     let graphics: [String: String]?
+    /// Wideo na ekranach (u422): ścieżka `params["video"]` → podpisany adres; brak — starszy serwer.
+    let videos: [String: String]?
 }
 
 struct VisualizationPayload: Codable, Equatable {

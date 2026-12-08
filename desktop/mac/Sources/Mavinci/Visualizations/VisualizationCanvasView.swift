@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SceneKit
 import SwiftUI
 
@@ -298,6 +299,7 @@ struct VisualizationSceneView: NSViewRepresentable {
 
     static func dismantleNSView(_ view: VisualizationSCNView, coordinator: VisualizationSceneCoordinator) {
         coordinator.stopWalking()
+        coordinator.stopVideos()
         view.handler = nil
     }
 }
@@ -402,9 +404,13 @@ final class VisualizationSCNView: SCNView {
         let dimmed: Bool
         let number: Int?
         let ceiling: Double
-        /// Grafika na froncie (ścieżka) i czy jej obraz jest już wczytany (u398).
+        /// Grafika na froncie (ścieżka) i czy jej obraz jest już wczytany (u398); wideo (u422, ścieżka i czy jest jego adres)
+        /// i mnożnik jasności ekranu.
         let graphic: String?
         let pictureReady: Bool
+        let video: String?
+        let videoReady: Bool
+        let gain: Double
         /// Parkiet z próbką podłogi ze zdjęcia: czy obraz próbki jest już wczytany (u407).
         let surfaceReady: Bool
         /// Światła włączone (u413): barwa i jasność światła urządzenia (szkło i odbłyśnik świecą); `nil` — zwykły wygląd.
@@ -621,10 +627,13 @@ final class VisualizationSCNView: SCNView {
             var tableNumber: Int?
             if item.kind == .table_round || item.kind == .table_rect { number += 1; tableNumber = number }
             let graphic = SceneGraphics.path(item)
+            let video = SceneGraphics.video(item)
             let key = ItemKey(item: item, size: entry(item)?.size, selected: store.selection.contains(item.id),
                               dimmed: store.editorMode == .room && !item.kind.roomElement, number: tableNumber,
                               ceiling: item.kind == .column ? store.ceiling : 0,
                               graphic: graphic, pictureReady: graphic.map { store.graphicImages[$0] != nil } ?? false,
+                              video: video, videoReady: video.map { store.videoURLs[$0] != nil } ?? false,
+                              gain: SceneGraphics.gain(SceneGraphics.level(item)),
                               surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
                               glow: glowByItem[item.id].map { ItemGlow(color: $0.color, level: $0.level) })
             if let existing = itemNodes[item.id], existing.key == key { continue }
@@ -637,6 +646,58 @@ final class VisualizationSCNView: SCNView {
             itemNodes[id]?.node.removeFromParentNode()
             itemNodes[id] = nil
         }
+        // Wideo (u422): odtwarzacze ekranów, których już nie ma (albo mają inne wideo), zatrzymane; widok rysowany na bieżąco,
+        // dopóki gra jakieś wideo.
+        var playing = Set<String>()
+        for item in store.items where itemNodes[item.id]?.key.videoReady == true {
+            if let video = SceneGraphics.video(item) { playing.insert(Self.playerKey(item.id, video)) }
+        }
+        for key in Array(videoPlayers.keys) where !playing.contains(key) {
+            videoPlayers[key]?.player.pause()
+            videoPlayers[key] = nil
+        }
+        view?.rendersContinuously = !videoPlayers.isEmpty
+    }
+
+    /// Odtwarzacz wideo ekranu (jeden na element i plik): w pętli, bez dźwięku, strumieniem z podpisanego adresu.
+    private var videoPlayers: [String: (player: AVQueuePlayer, looper: AVPlayerLooper)] = [:]
+
+    private static func playerKey(_ itemID: String, _ video: String) -> String { "\(itemID)|\(video)" }
+
+    private func videoPlayer(_ itemID: String, _ video: String) -> AVQueuePlayer? {
+        let key = Self.playerKey(itemID, video)
+        if let existing = videoPlayers[key] { return existing.player }
+        guard let url = store.videoURLs[video] else { return nil }
+        let player = AVQueuePlayer()
+        player.isMuted = true
+        let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        player.play()
+        videoPlayers[key] = (player, looper)
+        return player
+    }
+
+    /// Prostokąt z obrazem przyciętym do proporcji (`crop` — wycinek obrazu: x, y od lewego górnego rogu, szerokość, wysokość
+    /// w częściach obrazu) — dla wideo, którego nie da się przyciąć przed narysowaniem jak grafiki.
+    private func croppedQuad(width: Double, height: Double, crop: CGRect) -> SCNGeometry {
+        let w = CGFloat(width / 2), h = CGFloat(height / 2)
+        let vertices = [SCNVector3(x: -w, y: -h, z: 0), SCNVector3(x: w, y: -h, z: 0), SCNVector3(x: w, y: h, z: 0), SCNVector3(x: -w, y: h, z: 0)]
+        let normals = [SCNVector3](repeating: SCNVector3(x: 0, y: 0, z: 1), count: 4)
+        // Współrzędne obrazu w SceneKit liczone od góry (jak w `SCNPlane`: lewy dół ma t = 1).
+        let uv = [CGPoint(x: crop.minX, y: crop.maxY), CGPoint(x: crop.maxX, y: crop.maxY), CGPoint(x: crop.maxX, y: crop.minY), CGPoint(x: crop.minX, y: crop.minY)]
+        let element = SCNGeometryElement(indices: [UInt16(0), 1, 2, 0, 2, 3], primitiveType: .triangles)
+        return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals), SCNGeometrySource(textureCoordinates: uv)],
+                           elements: [element])
+    }
+
+    /// Wycinek obrazu o proporcjach `image` wypełniający front o proporcjach `screen` (jak `coverCrop` w CRM).
+    private static func coverCrop(image: Double, screen: Double) -> CGRect {
+        guard image > 0, screen > 0, image.isFinite, screen.isFinite else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        if image > screen {
+            let s = screen / image
+            return CGRect(x: (1 - s) / 2, y: 0, width: s, height: 1)
+        }
+        let t = image / screen
+        return CGRect(x: 0, y: (1 - t) / 2, width: 1, height: t)
     }
 
     private func material(_ color: NSColor, opacity: Double = 1, constant: Bool = false, doubleSided: Bool = false) -> SCNMaterial {
@@ -720,20 +781,30 @@ final class VisualizationSCNView: SCNView {
         guard let path = key.graphic, let image = store.graphicImages[path],
               let screen = SceneGeometry.screen(item, entry(item), gap: 0.01), screen.width > 0, screen.height > 0 else { return nil }
         let aspect = screen.width / screen.height
-        let cacheKey = "\(path)#\(String(format: "%.4f", aspect))"
-        let cropped: CGImage
-        if let cached = pictureCache[cacheKey] {
-            cropped = cached
-        } else {
-            cropped = SceneGraphicFile.cover(image, aspect: aspect)
-            if pictureCache.count > 32 { pictureCache.removeAll() }
-            pictureCache[cacheKey] = cropped
-        }
-        let plane = SCNPlane(width: CGFloat(screen.width), height: CGFloat(screen.height))
+        let plane: SCNGeometry
         let m = SCNMaterial()
-        m.diffuse.contents = cropped
+        // Wideo (u422): odtwarzacz jako obraz frontu, wycinek z proporcji klatki (klatka ma proporcje filmu).
+        if let video = key.video, key.videoReady, let player = videoPlayer(item.id, video) {
+            plane = croppedQuad(width: screen.width, height: screen.height,
+                                crop: Self.coverCrop(image: Double(image.width) / Double(max(1, image.height)), screen: aspect))
+            m.diffuse.contents = player
+        } else {
+            let cacheKey = "\(path)#\(String(format: "%.4f", aspect))"
+            let cropped: CGImage
+            if let cached = pictureCache[cacheKey] {
+                cropped = cached
+            } else {
+                cropped = SceneGraphicFile.cover(image, aspect: aspect)
+                if pictureCache.count > 32 { pictureCache.removeAll() }
+                pictureCache[cacheKey] = cropped
+            }
+            plane = SCNPlane(width: CGFloat(screen.width), height: CGFloat(screen.height))
+            m.diffuse.contents = cropped
+        }
         m.diffuse.wrapS = .clamp
         m.diffuse.wrapT = .clamp
+        // Jasność ekranu (u422): kolor obrazu × mnożnik.
+        if key.gain < 0.999 { m.multiply.contents = NSColor(white: CGFloat(key.gain), alpha: 1) }
         m.lightingModel = .constant
         m.transparency = key.dimmed ? 0.3 : 1
         if key.dimmed { m.writesToDepthBuffer = false }
@@ -2223,6 +2294,13 @@ final class VisualizationSCNView: SCNView {
     }
 
     /// Koniec chodu (puszczone klawisze, utrata fokusu, zamknięcie widoku).
+    /// Wideo na ekranach zatrzymane (zamknięty widok).
+    func stopVideos() {
+        for entry in videoPlayers.values { entry.player.pause() }
+        videoPlayers.removeAll()
+        view?.rendersContinuously = false
+    }
+
     func stopWalking() {
         walkKeys.removeAll()
         walkTimer?.invalidate()
@@ -2333,9 +2411,14 @@ final class VisualizationSCNView: SCNView {
         // Grafika na froncie (ekran LED, telewizor, ścianka) — też przeciągnięciem pliku z Findera na element.
         if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }), SceneGraphics.canHave(item) {
             let has = SceneGraphics.path(item) != nil
+            let video = SceneGraphics.video(item) != nil
             menu.addItem(.separator())
-            menu.addItem(menuItem(has ? "Zmień grafikę na ekranie…" : "Wgraj grafikę na ekran…", enabled: edit) { store.chooseGraphic(id) })
-            if has { menu.addItem(menuItem("Usuń grafikę", enabled: edit) { store.removeGraphic(id) }) }
+            menu.addItem(menuItem(has && !video ? "Zmień grafikę na ekranie…" : "Wgraj grafikę na ekran…", enabled: edit) { store.chooseGraphic(id) })
+            // Wideo MP4 (u422) — ekran LED i telewizor.
+            if SceneGraphics.videoKinds.contains(item.kind) {
+                menu.addItem(menuItem(video ? "Zmień wideo na ekranie…" : "Wgraj wideo na ekran…", enabled: edit) { store.chooseVideo(id) })
+            }
+            if has { menu.addItem(menuItem(video ? "Usuń wideo" : "Usuń grafikę", enabled: edit) { store.removeGraphic(id) }) }
         }
         menu.addItem(.separator())
         let align = NSMenu(title: "Wyrównaj")

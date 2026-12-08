@@ -13,7 +13,7 @@ import { LOCATION_PLAN_BUCKET, planNameKey } from '@/lib/CRM/locations/locationP
 import {
   DEFAULT_ROOM, VISUALIZATION_BUCKET, VISUALIZATION_SCENE_FORMAT, VISUALIZATION_SCENE_VERSION, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
   DEFAULT_CEILING_M, GRAPHIC_FOLDER, GRAPHIC_MAX_BYTES, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentIds,
-  itemDmx, sceneGraphics, sceneOpenings, withItemDmx, withItemFloor,
+  itemDmx, sceneGraphics, sceneOpenings, sceneVideos, withItemDmx, withItemFloor, VIDEO_FOLDER, VIDEO_MAX_BYTES, VIDEO_PATH,
   visualizationFileName, visualizationSummary,
   type LocationRoomSize, type SceneCatalogItem, type SceneKind, type SceneRoom, type VisualizationScene,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -38,6 +38,8 @@ import {
 type Row = Record<string, any>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINK_TTL = 3600;
+/** Adresy wideo na ekranach (u422) — na dłużej: wideo gra w pętli i przeglądarka dociąga jego części, dopóki edytor jest otwarty. */
+const VIDEO_LINK_TTL = 12 * 3600;
 const EQUIPMENT_FIELDS = 'id,name,brand,model,dimensions_cm,weight_kg,total_quantity,deleted_at,power_specs';
 
 /** Pobór mocy z karty sprzętu [W]: moc albo prąd × napięcie (domyślnie 230 V); `null` — brak danych. */
@@ -365,9 +367,9 @@ async function ownerName(ctx: NativeContext, ownerId: string | null) {
 }
 
 /** Podpisane adresy grafik sceny (`grafika/…png` → adres na godzinę) — do podglądu w edytorze. */
-async function graphicLinks(db: NativeContext['supabase'], id: string, paths: string[]): Promise<Record<string, string>> {
+async function graphicLinks(db: NativeContext['supabase'], id: string, paths: string[], ttl = LINK_TTL): Promise<Record<string, string>> {
   if (!paths.length) return {};
-  const { data } = await db.storage.from(VISUALIZATION_BUCKET).createSignedUrls(paths.map((p) => `${id}/${p}`), LINK_TTL);
+  const { data } = await db.storage.from(VISUALIZATION_BUCKET).createSignedUrls(paths.map((p) => `${id}/${p}`), ttl);
   const out: Record<string, string> = {};
   (data || []).forEach((entry, k) => {
     if (entry?.signedUrl) out[paths[k]] = entry.signedUrl;
@@ -379,9 +381,10 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
   const r = await rights(ctx);
   const row = await readRow(ctx, checkId(id));
   const scene = sceneOf(row);
-  const [plan, { catalog }, files, power, owner, graphics] = await Promise.all([
+  const [plan, { catalog }, files, power, owner, graphics, videos] = await Promise.all([
     planDetail(ctx.supabase, row.plan_id ?? null), sceneCatalog(ctx.supabase, sceneEquipmentIds(scene)), buildLinks(ctx, row),
     visualizationPower(ctx, row, scene), ownerName(ctx, ownerOf(row)), graphicLinks(ctx.supabase, String(row.id), sceneGraphics(scene)),
+    graphicLinks(ctx.supabase, String(row.id), sceneVideos(scene), VIDEO_LINK_TTL),
   ]);
   return {
     visualization: {
@@ -414,6 +417,8 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
       canAssign: 'owner_id' in row && (r.manage || (r.edit && ownerOf(row) === ctx.employee.id)),
       /** Grafiki na ekranach (`params.image` → podpisany adres, u398). */
       graphics,
+      /** Wideo na ekranach (`params.video` → podpisany adres, u422) — osobno, bo to nie obrazy. */
+      videos,
     },
     plan,
     catalog,
@@ -428,11 +433,12 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
  */
 export async function visualizationShowcase(db: NativeContext['supabase'], row: Row) {
   const scene = sceneOf(row);
-  const [plan, { catalog }, graphics] = await Promise.all([
+  const [plan, { catalog }, graphics, videos] = await Promise.all([
     planDetail(db, row.plan_id ?? null), sceneCatalog(db, sceneEquipmentIds(scene)), graphicLinks(db, String(row.id), sceneGraphics(scene)),
+    graphicLinks(db, String(row.id), sceneVideos(scene), VIDEO_LINK_TTL),
   ]);
   for (const entry of Object.values(catalog)) entry.catalog = { ...entry.catalog, quantity_owned: null, note: null, power_w: null };
-  return { scene, plan, parts: (Array.isArray(row.parts) ? row.parts : []) as string[], catalog, graphics };
+  return { scene, plan, parts: (Array.isArray(row.parts) ? row.parts : []) as string[], catalog, graphics, videos };
 }
 
 // MARK: Źródła prądu (lokalizacja)
@@ -822,6 +828,58 @@ export async function uploadVisualizationGraphic(ctx: NativeContext, id: string,
   return { ok: true, path, url: links[path] ?? null, width: size!.width, height: size!.height };
 }
 
+// MARK: Wideo na ekranach (u422)
+
+/**
+ * Wideo MP4 na ekran LED albo telewizor, krok 1: skrót treści (SHA-256, pierwsze 16 znaków — liczy CRM albo Mac) i rozmiar →
+ * ścieżka `wideo/<skrót>.mp4` i podpisany adres do wysłania pliku prosto do magazynu (plik do 200 MB nie idzie przez serwer).
+ * Ten sam plik drugi raz — bez wysyłania (`exists`). Zmienia przypisany pracownik albo zarządzanie.
+ */
+export async function prepareVisualizationVideo(ctx: NativeContext, body: Row) {
+  const r = await rights(ctx);
+  const row = await readRow(ctx, checkId(body.id));
+  if (!canEditRow(r, row, ctx)) fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
+  const hash = String(body.hash ?? '');
+  if (!/^[0-9a-f]{16}$/.test(hash)) fail('Nieprawidłowy skrót pliku wideo.');
+  const bytes = Number(body.bytes);
+  if (!Number.isFinite(bytes) || bytes <= 0) fail('Pusty plik wideo.');
+  if (bytes > VIDEO_MAX_BYTES) fail(`Wideo jest za duże (najwyżej ${Math.round(VIDEO_MAX_BYTES / 1024 / 1024)} MB).`, 413);
+  const path = `${VIDEO_FOLDER}/${hash}.mp4`;
+  const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
+  const { data: found } = await bucket.list(`${row.id}/${VIDEO_FOLDER}`, { search: `${hash}.mp4`, limit: 1 });
+  if ((found || []).some((f) => f.name === `${hash}.mp4`)) return { ok: true, path, exists: true, uploadUrl: null };
+  const { data, error } = await bucket.createSignedUploadUrl(`${row.id}/${path}`, { upsert: true });
+  if (error || !data?.signedUrl) fail(`Nie udało się przygotować wysłania wideo: ${error?.message ?? 'brak adresu'}.`);
+  return { ok: true, path, exists: false, uploadUrl: data!.signedUrl };
+}
+
+/**
+ * Wideo, krok 2 (po wysłaniu): plik jest w magazynie i zaczyna się od nagłówka MP4 (`ftyp`) — inaczej usunięty. Zwraca podpisany
+ * adres do odtwarzania.
+ */
+export async function finishVisualizationVideo(ctx: NativeContext, body: Row) {
+  const r = await rights(ctx);
+  const row = await readRow(ctx, checkId(body.id));
+  if (!canEditRow(r, row, ctx)) fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
+  const path = String(body.path ?? '');
+  if (!VIDEO_PATH.test(path)) fail('Nieprawidłowa ścieżka wideo.');
+  const links = await graphicLinks(ctx.supabase, String(row.id), [path], VIDEO_LINK_TTL);
+  const url = links[path];
+  if (!url) fail('Wideo nie dotarło do magazynu — spróbuj jeszcze raz.');
+  let head: Uint8Array | null = null;
+  try {
+    const res = await fetch(url, { headers: { Range: 'bytes=0-11' } });
+    if (res.ok) head = new Uint8Array(await res.arrayBuffer()).slice(0, 12);
+  } catch {
+    head = null;
+  }
+  if (!head || head.length < 12 || String.fromCharCode(...head.slice(4, 8)) !== 'ftyp') {
+    await ctx.supabase.storage.from(VISUALIZATION_BUCKET).remove([`${row.id}/${path}`]);
+    fail('To nie jest plik MP4 — zapisz film jako MP4 (H.264).');
+  }
+  return { ok: true, path, url };
+}
+
 // MARK: Przeliczenie w wizualizatorze
 
 async function download(ctx: NativeContext, bucket: string, path: string) {
@@ -1083,8 +1141,8 @@ async function runBuild(ctx: NativeContext, id: string, onRevision?: (revision: 
     .update({ build, built_revision: revision }).eq('id', id).select('id');
   if (error || !updated?.length) fail(error?.message || 'Nie udało się zapisać przeliczenia.');
   try {
-    // Stare przeliczenia; grafiki na ekranach (`grafika/`) zostają.
-    await removeFolder(ctx, id, [`${revision}-${stamp}`, GRAPHIC_FOLDER]);
+    // Stare przeliczenia; grafiki (`grafika/`) i wideo (`wideo/`) na ekranach zostają.
+    await removeFolder(ctx, id, [`${revision}-${stamp}`, GRAPHIC_FOLDER, VIDEO_FOLDER]);
   } catch (err) {
     console.error('[visualizations] old files', err);
   }
@@ -1198,9 +1256,9 @@ export async function duplicateVisualization(ctx: NativeContext, body: Row) {
   }).select('id').single();
   if (error) fail(error.message || 'Nie udało się skopiować wizualizacji.');
   const copyId = (data as Row).id as string;
-  // Grafiki na ekranach: kopia plików w folderze nowej wizualizacji (ścieżki w scenie bez id zostają te same).
+  // Grafiki i wideo na ekranach: kopia plików w folderze nowej wizualizacji (ścieżki w scenie bez id zostają te same).
   const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
-  for (const path of sceneGraphics(scene)) {
+  for (const path of [...sceneGraphics(scene), ...sceneVideos(scene)]) {
     const { error: copyError } = await bucket.copy(`${row.id}/${path}`, `${copyId}/${path}`);
     if (copyError) console.error('[visualizations] copy graphic', copyError.message);
   }
@@ -1284,14 +1342,15 @@ export async function saveVisualizationBlock(ctx: NativeContext, body: Row) {
     format: VISUALIZATION_SCENE_FORMAT, version: VISUALIZATION_SCENE_VERSION, items: body.items, groupNames: body.groupNames,
   });
   if (!check.scene) fail(check.error);
-  // Grafiki na ekranach i próbki podłogi parkietu są plikami jednej wizualizacji, a adres DMX — jednego urządzenia (u408): grupa
-  // w bibliotece bez nich (parkiet z próbką — bez nawierzchni).
+  // Grafiki i wideo na ekranach i próbki podłogi parkietu są plikami jednej wizualizacji, a adres DMX — jednego urządzenia (u408):
+  // grupa w bibliotece bez nich (parkiet z próbką — bez nawierzchni).
   const items = check.scene!.items.map((item) => {
     const photo = item.params.floor_image !== undefined;
     const patched = itemDmx(item) !== null;
-    if (item.params.image === undefined && !photo && !patched) return item;
+    if (item.params.image === undefined && item.params.video === undefined && !photo && !patched) return item;
     let params = { ...item.params };
     delete params.image;
+    delete params.video;
     if (photo) params = withItemFloor(params, null);
     if (patched) params = withItemDmx(params, null);
     return { ...item, params };

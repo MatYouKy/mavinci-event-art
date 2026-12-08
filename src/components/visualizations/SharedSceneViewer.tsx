@@ -32,7 +32,9 @@ const PLANNING_LAYER = 'Predykcja';
 const noop = () => undefined;
 
 export default function SharedSceneViewer({ live, watermark }: { live: SharedScene; watermark: { text: string; logoUrl: string | null } }) {
-  const { scene, plan, parts, catalog, graphics } = live;
+  const { scene, plan, parts, catalog } = live;
+  // Grafiki i wideo na ekranach (u422) — jeden słownik ścieżka → adres.
+  const graphics = useMemo(() => ({ ...live.graphics, ...(live.videos ?? {}) }), [live.graphics, live.videos]);
   const items = scene.items;
   const viewRef = useRef<CanvasView | null>(null);
   const [lines, setLines] = useState<PlanLines | null>(null);

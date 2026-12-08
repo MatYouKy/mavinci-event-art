@@ -5,7 +5,7 @@ import {
   VisualizationError, assignVisualization, buildVisualization, createVisualization, deleteDecorComposition, deleteDecorShape, deleteVisualization,
   deleteVisualizationBlock, duplicateVisualization, getVisualization, listVisualizations, renameVisualizationBlock, saveDecorComposition,
   saveDecorShape, saveVisualizationBlock, sendVisualizationToEvent, shareVisualization, updateVisualization, updateVisualizationPower,
-  uploadVisualizationGraphic,
+  uploadVisualizationGraphic, prepareVisualizationVideo, finishVisualizationVideo,
   visualizationBlocks, visualizationCatalog, visualizationDecor, visualizationEquipmentSearch, visualizationLinks, visualizationLocations,
   visualizationBuildState, visualizationOwners,
 } from '@/lib/native/visualizations';
@@ -107,6 +107,8 @@ export async function POST(request: Request) {
       case 'composition_delete': return nativeJson(await deleteDecorComposition(ctx, body));
       case 'decor_shape_save': return nativeJson(await saveDecorShape(ctx, body));
       case 'decor_shape_delete': return nativeJson(await deleteDecorShape(ctx, body));
+      case 'video_upload': return nativeJson(await prepareVisualizationVideo(ctx, body));
+      case 'video_done': return nativeJson(await finishVisualizationVideo(ctx, body));
       default: return nativeJson({ error: 'Nieznana operacja.' }, 400);
     }
   } catch (error) {

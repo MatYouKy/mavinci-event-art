@@ -3296,3 +3296,11 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Serwer** — `lib/native/locationPlans.ts`: dane matrycy w raporcie rzutu sali, składanie układu z `layoutRoomSource` (sale z jednego pliku, styki na przejściach).
 - **Mac** — `Locations/RoomLayoutGeometry.swift`, `RoomLayoutSheet.swift`, `LocationPlansSection.swift` — to samo co CRM.
 - **Telefon** — bez układów sal (jak dotąd). **Wizualizator, migracja** — bez zmian.
+
+## Wideo i jasność ekranów (u422)
+
+- **CRM** — `visualizationScene.ts` (`VIDEO_*`, `itemVideo`, `sceneVideos`, `screenLevel`, `screenGain`, `withScreenLevel`, `isScreenProp`, sprawdzenie sceny, `screen_level` dla wizualizatora), `visualizationsApi.ts` (`uploadVisualizationVideo`), `VisualizationEditor.tsx` (wideo, jasność, „Powiel na telewizory”, menu), `VisualizationCanvas.tsx`, `sceneGl.ts` (wideo jako tekstura, jasność), `SharedSceneViewer.tsx` (wideo w linku dla klienta).
+- **Serwer** — `lib/native/visualizations.ts` (`op=video_upload`, `op=video_done`, `videos` w `get` i w linku, kopia przy powielaniu, grupy bez wideo), `route.ts`; migracja `20261212270000_visualization_video.sql` (MP4 w koszyku `visualizations`).
+- **Mac** — `VisualizationModels.swift` (`SceneGraphics`: wideo, jasność, telewizory), `VisualizationGraphics.swift` (`SceneVideoFile`: klatka, skrót, wybór pliku), `VisualizationsStore.swift` (`placeVideo`, `setScreenLevel`, `copyToScreens`), `VisualizationCanvasView.swift` (odtwarzacze wideo, jasność, menu), `VisualizationEditorView.swift` (panel).
+- **Wizualizator** — `geometry.py` (`screen_gain`, jasność grafiki w mozaice), test `test_picture_screen_level`.
+- **Telefon** — bez edytora wizualizacji (jak dotąd).

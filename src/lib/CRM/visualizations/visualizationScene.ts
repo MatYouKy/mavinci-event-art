@@ -915,6 +915,64 @@ export const sceneGraphics = (scene: Pick<VisualizationScene, 'items' | 'floor' 
   ...(scene.shapes ?? []).map((shape) => (shape.op === 'floor' ? floorSample(shape.floor)?.image : undefined)),
 ].filter((v): v is string => !!v)));
 
+// MARK: Wideo i jasność ekranów (u422)
+
+/**
+ * Ekrany z wideo i jasnością: ekran LED i inny sprzęt (telewizor, monitor). Wideo MP4 gra na froncie w pętli bez dźwięku (CRM, Mac,
+ * link dla klienta); `params.image` to wtedy klatka z wideo — z niej pliki wizualizatora (GLB, Capture) i podgląd przed wczytaniem.
+ */
+export const VIDEO_KINDS: SceneKind[] = ['led_wall', 'prop'];
+/** Wideo w magazynie wizualizacji: `<id wizualizacji>/wideo/<skrót treści>.mp4` — w scenie ścieżka bez id. */
+export const VIDEO_PATH = /^wideo\/[0-9a-f]{16}\.mp4$/;
+export const VIDEO_FOLDER = 'wideo';
+/** Największy plik wideo (limit koszyka `visualizations` w magazynie — 200 MB). */
+export const VIDEO_MAX_BYTES = 200 * 1024 * 1024;
+/** Klatka wideo na grafikę: sekunda filmu (krótszy — jego trzecia część). */
+export const VIDEO_POSTER_S = 1;
+
+/** Wideo na froncie elementu (ścieżka w magazynie wizualizacji) albo `null` — zawsze z klatką w `params.image`. */
+export function itemVideo(item: Pick<SceneItem, 'kind' | 'params'>): string | null {
+  const value = item.params.video;
+  return VIDEO_KINDS.includes(item.kind) && typeof value === 'string' && VIDEO_PATH.test(value) && itemGraphic(item) ? value : null;
+}
+
+/** Wszystkie wideo sceny (do podpisanych adresów i kopii przy powielaniu wizualizacji; do wizualizatora nie idą). */
+export const sceneVideos = (scene: Pick<VisualizationScene, 'items'>) =>
+  Array.from(new Set(scene.items.map(itemVideo).filter((v): v is string => !!v)));
+
+/** Jasność ekranu [%] (ekran LED, telewizor): 100 — pełna (bez zapisu). */
+export const SCREEN_LEVEL_DEFAULT = 100;
+export function screenLevel(item: Pick<SceneItem, 'kind' | 'params'>): number {
+  if (!VIDEO_KINDS.includes(item.kind)) return SCREEN_LEVEL_DEFAULT;
+  const n = Number(item.params.screen_level);
+  return item.params.screen_level === undefined || !Number.isFinite(n) ? SCREEN_LEVEL_DEFAULT : Math.min(100, Math.max(0, Math.round(n)));
+}
+
+/**
+ * Mnożnik koloru obrazu dla jasności ekranu: ekran przy 50% wysyła połowę światła, a obraz jest zapisany w sRGB (gamma ok. 2,2) —
+ * kolor × (jasność)^(1/2,2): 50% — 0,73, 20% — 0,48, 0% — czarny. Ten sam wzór na Macu i w plikach wizualizatora.
+ */
+export const screenGain = (level: number) => Math.pow(Math.min(100, Math.max(0, level)) / 100, 1 / 2.2);
+
+/** Parametry z nową jasnością ekranu (100% — bez zapisu). */
+export function withScreenLevel(params: Record<string, SceneParamValue>, level: number): Record<string, SceneParamValue> {
+  const out = { ...params };
+  const n = Math.min(100, Math.max(0, Math.round(Number.isFinite(level) ? level : SCREEN_LEVEL_DEFAULT)));
+  if (n === SCREEN_LEVEL_DEFAULT) delete out.screen_level;
+  else out.screen_level = n;
+  return out;
+}
+
+/**
+ * Inny sprzęt z ekranem (telewizor, monitor) — do „Powiel na telewizory” z ekranu LED: gotowy model z szybą (Sony) albo nazwa
+ * z karty („telewizor”, „TV”, „monitor”, „ekran”, „display”, przekątna w calach).
+ */
+export function isScreenProp(item: Pick<SceneItem, 'kind'>, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null): boolean {
+  if (item.kind !== 'prop' || !entry) return false;
+  const text = [entry.name, entry.brand, entry.model].filter(Boolean).join(' ');
+  return /telewizor|\btv\b|monitor|ekran|display|\b\d{2,3}\s?(?:"|”|cali|cal)/i.test(text);
+}
+
 // MARK: Podłoga ze zdjęcia i nawierzchnia parkietu (u407)
 
 /**
@@ -1284,6 +1342,20 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         return { scene: null, error: `${info.label}: nieprawidłowa grafika.` };
       }
       params.image = source.image;
+    }
+    // Wideo na froncie (u422): tylko z klatką w `image`; jasność ekranu 0–100% (100 — bez zapisu).
+    if (source.video !== undefined && source.video !== null && source.video !== '') {
+      if (!VIDEO_KINDS.includes(kind) || typeof source.video !== 'string' || !VIDEO_PATH.test(source.video) || params.image === undefined) {
+        return { scene: null, error: `${info.label}: nieprawidłowe wideo.` };
+      }
+      params.video = source.video;
+    }
+    if (source.screen_level !== undefined && source.screen_level !== null && source.screen_level !== '') {
+      const n = Number(source.screen_level);
+      if (!VIDEO_KINDS.includes(kind) || !Number.isFinite(n) || n < 0 || n > 100) {
+        return { scene: null, error: `${info.label}: jasność ekranu od 0 do 100%.` };
+      }
+      if (Math.round(n) !== SCREEN_LEVEL_DEFAULT) params.screen_level = Math.round(n);
     }
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' || source.mount === 'stand' ? source.mount : 'standing';
@@ -1718,9 +1790,13 @@ export function cadScene(
       default:
         break;
     }
-    // Grafika na froncie (ekran LED, telewizor, ścianka): plik z paczki (`grafika/…png`, dokłada serwer CRM).
+    // Grafika na froncie (ekran LED, telewizor, ścianka): plik z paczki (`grafika/…png`, dokłada serwer CRM); przy wideo (u422) —
+    // jego klatka. Jasność ekranu (u422) — mnożnik koloru grafiki (100% — bez klucza).
     const graphic = itemGraphic(item);
-    if (graphic) params.image = graphic;
+    if (graphic) {
+      params.image = graphic;
+      if (screenLevel(item) !== SCREEN_LEVEL_DEFAULT) params.screen_level = screenLevel(item);
+    }
     out.params = params;
     items.push(out);
   }

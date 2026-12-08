@@ -501,11 +501,17 @@ PICTURE_GAP = 0.003  # m przed frontem (bez migotania z jego ścianą)
 PICTURE_MAX_PIXELS = 4096 * 4096
 
 
-def picture_mesh(path: str | Path, x: float, y0: float, y1: float, z0: float, z1: float) -> trimesh.Trimesh:
+def screen_gain(level: float) -> float:
+    """Mnożnik koloru grafiki dla jasności ekranu [%] (u422, jak ``screenGain`` w CRM): obraz w sRGB (gamma ok. 2,2) —
+    50% → 0,73, 20% → 0,48, 0% → czarny."""
+    return (min(100.0, max(0.0, float(level))) / 100.0) ** (1 / 2.2)
+
+
+def picture_mesh(path: str | Path, x: float, y0: float, y1: float, z0: float, z1: float, gain: float = 1.0) -> trimesh.Trimesh:
     """Grafika z CRM (ekran LED, telewizor, ścianka — ``params.image``) jako mozaika kolorowych kratek na płaszczyźnie
     x = const (przodem w +X, jak front elementu), y0…y1 (od lewej widza), z0…z1. Obraz przycięty do proporcji frontu
     (bez rozciągania), zmniejszony do ``PICTURE_CELLS`` kratek i ``PICTURE_COLORS`` kolorów — kolory ścian jak w modelach
-    z kart sprzętu, więc ta sama grafika jest w GLB, USDZ, widokach i MVR."""
+    z kart sprzętu, więc ta sama grafika jest w GLB, USDZ, widokach i MVR. ``gain`` — jasność ekranu (``screen_gain``)."""
     from PIL import Image, ImageOps
 
     width, height = y1 - y0, z1 - z0
@@ -530,6 +536,8 @@ def picture_mesh(path: str | Path, x: float, y0: float, y1: float, z0: float, z1
     small = image.resize((nx, ny), Image.Resampling.BOX)
     small = small.quantize(colors=PICTURE_COLORS, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
     pixels = np.asarray(small, dtype=np.uint8).reshape(ny, nx, 3)
+    if gain < 0.999:
+        pixels = np.clip(np.rint(pixels.astype(float) * max(0.0, gain)), 0, 255).astype(np.uint8)
     ys = np.linspace(y0, y1, nx + 1)
     zs = np.linspace(z1, z0, ny + 1)  # wiersz 0 obrazu — góra frontu
     gz, gy = np.meshgrid(zs, ys, indexing="ij")
@@ -580,8 +588,12 @@ def _picture_part(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) ->
         return None
     x, y0, y1, z0, z1 = front
     x += PICTURE_GAP
+    # Jasność ekranu LED i telewizora (u422, ``params.screen_level`` 0–100, brak — 100%).
+    level = item.params.get("screen_level", 100)
+    gain = screen_gain(level) if isinstance(level, (int, float)) and not isinstance(level, bool) else 1.0
     try:
-        key = geo.register(_key("picture", path, x, y0, y1, z0, z1), lambda: picture_mesh(path, x, y0, y1, z0, z1))
+        key = geo.register(_key("picture", path, x, y0, y1, z0, z1, round(gain, 4)),
+                           lambda: picture_mesh(path, x, y0, y1, z0, z1, gain))
     except (ValueError, OSError) as exc:  # uszkodzony albo nieobsługiwany plik — element bez grafiki, reszta sceny dalej
         note = f"{item.name}: grafika pominięta ({exc})."
         if note not in scene.notes:

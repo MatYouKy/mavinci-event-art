@@ -6,7 +6,7 @@ import {
 } from 'react';
 import { CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
-  LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance,
+  LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, screenGain, screenLevel,
   floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
   type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -108,7 +108,10 @@ interface Props {
   powerLinks: number[];
   /** Powód blokady edycji (np. wizualizacja zmieniona gdzie indziej) — w podpowiedzi. */
   lockedReason: string | null;
-  /** Grafiki na ekranach: ścieżka `params.image` → adres podglądu; plik upuszczony na element (ekran, telewizor, ścianka). */
+  /**
+   * Grafiki na ekranach: ścieżka `params.image` → adres podglądu, także wideo (u422, `params.video` → adres MP4); plik upuszczony
+   * na element (ekran, telewizor, ścianka — obraz albo wideo).
+   */
   graphics: Record<string, string>;
   onGraphicDrop: ((itemId: string, file: File) => void) | null;
   /** Linia odniesienia (np. ściana przy ekranie): na widoku z wymiarem do zaznaczonego elementu, odległość kursora. */
@@ -559,7 +562,12 @@ export default function VisualizationCanvas({
       const screen = url ? itemScreen(item, entryOf(item)) : null;
       if (!url || !screen) continue;
       const [a, b, c, d] = screen.corners.map(([x, y, z]) => toGl(x, y, z));
-      pictures.push({ url, corners: [a, b, c, d], width: screen.width, height: screen.height });
+      // Wideo (u422) — `graphics` ma też adresy wideo (ścieżka `wideo/…mp4`); jasność ekranu LED i telewizora.
+      const video = itemVideo(item);
+      pictures.push({
+        url, corners: [a, b, c, d], width: screen.width, height: screen.height, video: video ? graphics[video] ?? null : null,
+        gain: screenGain(screenLevel(item)),
+      });
     }
     renderer.current?.setPictures(pictures);
     requestDraw();

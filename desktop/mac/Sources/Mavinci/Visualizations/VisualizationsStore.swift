@@ -141,6 +141,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Grafiki na ekranach (u398): ścieżka `params["image"]` → podpisany adres i wczytany obraz (podgląd w scenie i w panelu).
     @Published private(set) var graphicURLs: [String: URL] = [:]
     @Published private(set) var graphicImages: [String: CGImage] = [:]
+    /// Wideo na ekranach (u422): ścieżka `params["video"]` → podpisany adres (odtwarzanie strumieniem w scenie).
+    @Published private(set) var videoURLs: [String: URL] = [:]
     @Published private(set) var catalog: [String: SceneCatalogItem] = [:]
     @Published private(set) var fullCatalog: [SceneCatalogItem] = []
     /// Podkładki pod talerz i kieliszki do szampana z magazynu (panel stołu, u402) — wczytywane przy pierwszym stole.
@@ -259,7 +261,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         scope = .mine; locationFilter = ""; ownersEnabled = false; me = nil
         list = []; payload = nil; items = []; room = nil; shapes = []; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
-        decor = nil; composer = nil; graphicURLs = [:]; graphicImages = [:]
+        decor = nil; composer = nil; graphicURLs = [:]; graphicImages = [:]; videoURLs = [:]
         clearHistory(); savedDoc = nil; leave = nil; conflictOpen = false
     }
 
@@ -346,6 +348,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         viewLighting = nil
         graphicURLs = [:]
         graphicImages = [:]
+        videoURLs = [:]
         savedDoc = nil
         clearHistory()
         guard let id else { await load(); return }
@@ -392,6 +395,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             for (path, address) in detail.visualization.graphics ?? [:] {
                 if let url = URL(string: address) { graphicURLs[path] = url }
             }
+            for (path, address) in detail.visualization.videos ?? [:] {
+                if let url = URL(string: address) { videoURLs[path] = url }
+            }
             if let address = detail.plan?.lines, let url = URL(string: address) {
                 let (bytes, _) = try await URLSession.shared.data(from: url)
                 lines = try? JSONDecoder().decode(PlanLinesFile.self, from: bytes)
@@ -419,6 +425,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// `params["image"]` — do zapisania razem ze sceną.
     func placeGraphic(_ itemID: String, url: URL) async {
         guard let workspace, canEdit, let id = openedID, let target = items.first(where: { $0.id == itemID }) else { return }
+        // Plik wideo (przeciągnięty z Findera albo wybrany) — wideo na ekranie (u422).
+        if SceneVideoFile.isVideo(url) {
+            await placeVideo(itemID, url: url)
+            return
+        }
         guard SceneGraphics.canHave(target) else {
             workspace.snack = Snack(kind: .info, text: "Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.")
             return
@@ -437,7 +448,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             }
             guard openedID == id, let path = reply["path"]?.text.nonEmpty else { return }
             if let address = reply["url"]?.text.nonEmpty, let link = URL(string: address) { graphicURLs[path] = link }
-            update(itemID) { $0.params["image"] = .text(path) }
+            // Nowa grafika zastępuje wideo na ekranie.
+            update(itemID) {
+                $0.params["image"] = .text(path)
+                $0.params["video"] = nil
+            }
             workspace.succeed("Grafika na „\(target.name)” — zapisz wizualizację")
         } catch {
             workspace.error = failureText(error, "Nie udało się wgrać grafiki.")
@@ -465,7 +480,111 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     func removeGraphic(_ itemID: String) {
         guard canEdit else { return }
-        update(itemID) { $0.params["image"] = nil }
+        update(itemID) {
+            $0.params["image"] = nil
+            $0.params["video"] = nil
+        }
+    }
+
+    // MARK: Wideo i jasność ekranów (u422)
+
+    /// Wideo MP4 na ekran LED albo telewizor (jak `placeVideo` w CRM): klatka jako grafika ekranu, plik prosto do magazynu
+    /// podpisanym adresem (`op=video_upload`), sprawdzenie na serwerze (`op=video_done`), `params["video"]` i `params["image"]`.
+    func placeVideo(_ itemID: String, url: URL) async {
+        guard let workspace, canEdit, let id = openedID, let target = items.first(where: { $0.id == itemID }) else { return }
+        guard SceneGraphics.videoKinds.contains(target.kind) else {
+            workspace.snack = Snack(kind: .info, text: "Wideo można dać na ekran LED albo inny sprzęt z ekranem (telewizor, monitor).")
+            return
+        }
+        guard url.pathExtension.lowercased() == "mp4" || url.pathExtension.lowercased() == "m4v" else {
+            workspace.error = "Wideo musi być plikiem MP4 (H.264) — zapisz film jako MP4."
+            return
+        }
+        guard let size = SceneVideoFile.size(url), size > 0 else {
+            workspace.error = "Nie udało się odczytać pliku „\(url.lastPathComponent)”."
+            return
+        }
+        guard size <= SceneGraphics.videoMaxBytes else {
+            workspace.error = "Wideo jest za duże (najwyżej \(SceneGraphics.videoMaxBytes / 1024 / 1024) MB)."
+            return
+        }
+        do {
+            let result = try await workspace.withPending("Wgrywanie wideo… duży plik może się wysyłać kilka minut") { () async throws -> (video: String, poster: String, posterImage: CGImage, link: URL?, posterLink: URL?) in
+                let frame = try await SceneVideoFile.poster(url)
+                guard let png = SceneGraphicFile.png(frame) else {
+                    throw NativeFailure(status: 415, message: "Nie udało się przygotować klatki wideo.", fieldErrors: [:])
+                }
+                guard let hash = await Task.detached(priority: .userInitiated, operation: { SceneVideoFile.hash(url) }).value else {
+                    throw NativeFailure(status: 400, message: "Nie udało się odczytać pliku „\(url.lastPathComponent)”.", fieldErrors: [:])
+                }
+                let prepared = try await self.post("video_upload", ["id": .string(id), "hash": .string(hash), "bytes": .number(Double(size))])
+                guard let path = prepared["path"]?.text.nonEmpty else { throw AppError.invalidResponse }
+                if prepared["exists"] != .bool(true) {
+                    guard let address = prepared["uploadUrl"]?.text.nonEmpty, let upload = URL(string: address) else { throw AppError.invalidResponse }
+                    var request = URLRequest(url: upload)
+                    request.httpMethod = "PUT"
+                    request.timeoutInterval = 1800
+                    request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
+                    request.setValue("true", forHTTPHeaderField: "x-upsert")
+                    request.setValue("max-age=31536000", forHTTPHeaderField: "cache-control")
+                    let (_, response) = try await URLSession.shared.upload(for: request, fromFile: url)
+                    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                        throw NativeFailure(status: 502, message: "Nie udało się wysłać wideo — sprawdź połączenie i spróbuj ponownie.", fieldErrors: [:])
+                    }
+                }
+                let done = try await self.post("video_done", ["id": .string(id), "path": .string(path)])
+                let poster = try await self.postGraphic(id, png: png)
+                guard let posterPath = poster["path"]?.text.nonEmpty else { throw AppError.invalidResponse }
+                return (path, posterPath, frame, done["url"]?.text.nonEmpty.flatMap { URL(string: $0) },
+                        poster["url"]?.text.nonEmpty.flatMap { URL(string: $0) })
+            }
+            guard openedID == id else { return }
+            graphicImages[result.poster] = result.posterImage
+            if let link = result.posterLink { graphicURLs[result.poster] = link }
+            if let link = result.link { videoURLs[result.video] = link }
+            update(itemID) {
+                $0.params["image"] = .text(result.poster)
+                $0.params["video"] = .text(result.video)
+            }
+            workspace.succeed("Wideo na „\(target.name)” — zapisz wizualizację")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się wgrać wideo.")
+        }
+    }
+
+    /// Jasność ekranu na żywo (suwak) albo z krokiem cofania (`finished`).
+    func setScreenLevel(_ itemID: String, _ level: Int, finished: Bool) {
+        guard canEdit else { return }
+        var next = items
+        guard let index = next.firstIndex(where: { $0.id == itemID }) else { return }
+        SceneGraphics.setLevel(level, in: &next[index])
+        drag(next, finished: finished)
+    }
+
+    /// Telewizory i monitory w scenie (bez źródła) — „Powiel na telewizory”.
+    func screenProps(except itemID: String) -> [SceneItem] {
+        items.filter { $0.id != itemID && SceneGraphics.isScreenProp($0, $0.equipmentId.flatMap { catalog[$0]?.catalog }) }
+    }
+
+    /// Grafika albo wideo i jasność ekranu na wszystkie telewizory w scenie (jeden krok cofania).
+    func copyToScreens(_ sourceID: String) {
+        guard canEdit, let workspace, let source = items.first(where: { $0.id == sourceID }), let image = SceneGraphics.path(source) else { return }
+        let video = SceneGraphics.video(source)
+        let targets = Set(screenProps(except: sourceID).map(\.id))
+        guard !targets.isEmpty else {
+            workspace.snack = Snack(kind: .info, text: "W scenie nie ma telewizora ani monitora (inny sprzęt z ekranem).")
+            return
+        }
+        let level = SceneGraphics.level(source)
+        var next = items
+        for index in next.indices where targets.contains(next[index].id) {
+            next[index].params["image"] = .text(image)
+            next[index].params["video"] = video.map { SceneParam.text($0) }
+            SceneGraphics.setLevel(level, in: &next[index])
+        }
+        apply(next)
+        let count = targets.count
+        workspace.succeed("\(video == nil ? "Grafika" : "Wideo") z „\(source.name)” na \(count) \(count == 1 ? "ekranie" : "ekranach") — zapisz wizualizację")
     }
 
     /// Plik PNG w treści żądania (`?op=graphic&id=…`, bez JSON) — jak w CRM.
