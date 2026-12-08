@@ -71,6 +71,7 @@ import {
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
+import VisualizationSceneList from './VisualizationSceneList';
 import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
 import {
   VisualizationCallError, buildInBackground, errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
@@ -1597,15 +1598,19 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       </div>
 
       <div className="flex min-h-0 flex-1 gap-3">
-        {/* Paleta (drzewo) */}
-        <div className={`${cardClass} w-56 shrink-0 p-3`}>
-          <VisualizationPalette mode={mode} catalog={fullCatalog} blocks={blocks} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
-            header={mode === 'room' ? <RoomDrawTools canEdit={canEdit} kind={drawKind} op={drawOp} onKind={setDrawKind} onOp={setDrawOp} /> : null}
-            onTables={() => setTablesOpen(true)} onOther={() => setPicker({ kind: 'prop' })}
-            onStand={standSelected} onSearch={searchWarehouse}
-            onRenameBlock={(block) => setBlockDialog({ mode: 'rename', block })} onDeleteBlock={(block) => { void deleteBlock(block); }}
-            compositions={decor ? decor.compositions : null} onNewComposition={() => setComposer({ itemId: null })}
-            onCompositionTables={(c) => placeOnTables(c.config, c.name, c.id)} />
+        {/* Lista „W scenie” (u431) i paleta „Dodaj” (drzewo) */}
+        <div className={`${cardClass} flex w-56 shrink-0 flex-col gap-3 p-3`}>
+          <VisualizationSceneList items={items} mode={mode} selection={selection} groupNames={groupNames} onSelect={selectInMode}
+            onFocus={(ids) => viewRef.current?.focus(ids)} />
+          <div className="min-h-0 flex-1 border-t border-[#d3bb73]/10 pt-3">
+            <VisualizationPalette mode={mode} catalog={fullCatalog} blocks={blocks} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
+              header={mode === 'room' ? <RoomDrawTools canEdit={canEdit} kind={drawKind} op={drawOp} onKind={setDrawKind} onOp={setDrawOp} /> : null}
+              onTables={() => setTablesOpen(true)} onOther={() => setPicker({ kind: 'prop' })}
+              onStand={standSelected} onSearch={searchWarehouse}
+              onRenameBlock={(block) => setBlockDialog({ mode: 'rename', block })} onDeleteBlock={(block) => { void deleteBlock(block); }}
+              compositions={decor ? decor.compositions : null} onNewComposition={() => setComposer({ itemId: null })}
+              onCompositionTables={(c) => placeOnTables(c.config, c.name, c.id)} />
+          </div>
         </div>
 
         {/* Scena w 3D */}

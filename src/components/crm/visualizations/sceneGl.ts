@@ -152,6 +152,9 @@ export function solidMatrix(s: SceneSolid): Mat4 {
 /** Przecięcie promienia z bryłą (jednostkowy sześcian w układzie bryły; walec jak sześcian). Odległość albo `null`. */
 export function raySolid(origin: Vec3, dir: Vec3, s: SceneSolid): number | null {
   const [cx, cy, cz] = toGl(s.center[0], s.center[1], s.center[2]);
+  // Płaskie części (np. przód lampy retro z diodami, u414) mają grubość 0 — dzielenie przez 0 dawało NaN, a NaN „trafiał” każdy
+  // promień i przesłaniał resztę sceny (u431: kliknięcie w parkiet zaznaczało lampę). Do trafień — najmniej 2 mm.
+  const size = [Math.max(s.size[0], 0.002), Math.max(s.size[1], 0.002), Math.max(s.size[2], 0.002)];
   const t = (-s.yaw * Math.PI) / 180;
   const f = (s.pitch * Math.PI) / 180;
   const local = (v: Vec3, point: boolean): Vec3 => {
@@ -163,7 +166,7 @@ export function raySolid(origin: Vec3, dir: Vec3, s: SceneSolid): number | null 
     const z1 = -x0 * Math.sin(t) + z0 * Math.cos(t);
     const x2 = x1 * Math.cos(f) - y0 * Math.sin(f);
     const y2 = x1 * Math.sin(f) + y0 * Math.cos(f);
-    return [x2 / s.size[0], y2 / s.size[2], z1 / s.size[1]];
+    return [x2 / size[0], y2 / size[2], z1 / size[1]];
   };
   const o = local(origin, true);
   const d = local(dir, false);
@@ -179,8 +182,9 @@ export function raySolid(origin: Vec3, dir: Vec3, s: SceneSolid): number | null 
     tmin = Math.max(tmin, Math.min(t1, t2));
     tmax = Math.min(tmax, Math.max(t1, t2));
   }
-  if (tmax < Math.max(0, tmin)) return null;
-  return tmin >= 0 ? tmin : tmax;
+  if (!(tmax >= Math.max(0, tmin))) return null;
+  const hit = tmin >= 0 ? tmin : tmax;
+  return Number.isFinite(hit) ? hit : null;
 }
 
 /** Element pod kursorem: najbliższy z trafionych (promień w układzie GL). */

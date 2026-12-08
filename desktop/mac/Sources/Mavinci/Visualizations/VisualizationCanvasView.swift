@@ -40,9 +40,9 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
     }
     var hint: String {
         switch self {
-        case .perspective: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, ⇧ / prawy — przesuń."
-        case .top: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: przesuń widok."
-        case .front, .side: return "Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość · ⌘ / ⇧ + klik — dodaj · prawy przycisk — menu. Tło: przesuń widok."
+        case .perspective: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — obróć widok, ⇧ / prawy — przesuń."
+        case .top: return "Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj, ⌘ + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok."
+        case .front, .side: return "Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość, z ⌥ — kopia · ⌘ / ⇧ + klik — dodaj · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok."
         case .walk: return "Oczami gościa (1,65 m): W/S albo ↑/↓ — przód i tył, A/D — w bok, ←/→ — obrót, ⇧ — szybciej · przeciągnij — rozglądaj się · kółko / dwa palce — krok · dwuklik w podłogę — przejdź tam. Kliknij — zaznacz."
         }
     }
@@ -113,6 +113,9 @@ struct SceneQuickLink: Equatable {
     }
 
     func fit() { coordinator?.fit(mode) }
+
+    /// Elementy w kadrze (u431, lista „W scenie” — dwuklik).
+    func focus(_ ids: [String]) { coordinator?.focus(ids) }
 
     var hint: String { mode.hint }
 }
@@ -419,7 +422,9 @@ final class VisualizationSCNView: SCNView {
     }
 
     private enum Drag {
-        case camera(orbit: Bool, last: CGPoint, moved: Bool, secondary: Bool)
+        /// Obrót / przesuwanie widoku; `travel` — droga kursora [pt] (do 3 pt to kliknięcie), `pick` — niezaznaczony element pod
+        /// kursorem przy naciśnięciu: kliknięcie go zaznacza, przeciągnięcie obraca widok jak tło (u431).
+        case camera(orbit: Bool, last: CGPoint, moved: Bool, secondary: Bool, travel: Double, pick: String?)
         case move(MoveDrag, moved: Bool)
         case rotate(RotateDrag, moved: Bool)
         case vertex(index: Int, moved: Bool)
@@ -1851,6 +1856,45 @@ final class VisualizationSCNView: SCNView {
         applyCamera()
     }
 
+    /// Elementy w kadrze (u431, jak `focus` w CRM): środek widoku na ich bryłach, kadr na ich rozmiar (3D — kierunek patrzenia
+    /// bez zmian, najbliżej 4 m); w widoku „Gość” — obrót w ich stronę.
+    func focus(_ ids: [String]) {
+        let c = controller
+        let chosen = Set(ids)
+        let ceiling = venueKey?.ceiling ?? SceneRoom.defaultCeiling
+        var x0 = Double.infinity, y0 = Double.infinity, z0 = Double.infinity
+        var x1 = -Double.infinity, y1 = -Double.infinity, z1 = -Double.infinity
+        for item in store.items where chosen.contains(item.id) {
+            let entry = item.equipmentId.flatMap { store.catalog[$0]?.catalog }
+            for solid in SceneGeometry.solids(item, entry, ceiling: ceiling) {
+                let r = (solid.forward * solid.forward + solid.lateral * solid.lateral).squareRoot() / 2
+                x0 = min(x0, solid.x - r)
+                x1 = max(x1, solid.x + r)
+                y0 = min(y0, solid.y - r)
+                y1 = max(y1, solid.y + r)
+                z0 = min(z0, solid.z - solid.height / 2)
+                z1 = max(z1, solid.z + solid.height / 2)
+            }
+        }
+        guard x0.isFinite, z0.isFinite else { return }
+        let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2
+        let extent = max(x1 - x0, y1 - y0, z1 - z0, 1)
+        switch c.mode {
+        case .walk:
+            c.heading = SceneGeometry.normalize(atan2(cy - c.walkY, cx - c.walkX) * 180 / .pi)
+        case .perspective:
+            c.target = SIMD3<Double>(cx, cy, max(0, cz))
+            c.distance = max(4, extent * 1.8 + 2)
+        case .top:
+            c.target = SIMD3<Double>(cx, cy, 0)
+            c.span = max(2, extent * 0.8 + 1)
+        case .front, .side:
+            c.target = SIMD3<Double>(cx, cy, cz)
+            c.span = max(1.5, extent * 0.8 + 0.5)
+        }
+        applyCamera()
+    }
+
     // MARK: Promień z kamery
 
     private func ray(_ p: CGPoint) -> (origin: SIMD3<Double>, dir: SIMD3<Double>)? {
@@ -2013,11 +2057,11 @@ final class VisualizationSCNView: SCNView {
                 drag = nil
                 return
             }
-            drag = .camera(orbit: true, last: p, moved: false, secondary: secondary)
+            drag = .camera(orbit: true, last: p, moved: false, secondary: secondary, travel: 0, pick: nil)
             return
         }
         let orbit = controller.mode == .perspective && !secondary && !event.modifierFlags.contains(.shift)
-        drag = .camera(orbit: orbit, last: p, moved: false, secondary: secondary)
+        drag = .camera(orbit: orbit, last: p, moved: false, secondary: secondary, travel: 0, pick: nil)
     }
 
     /// Kliknięcie elementu: zaznacza całą najwyższą grupę (pierwsze kliknięcie tylko zaznacza — bez przypadkowych przesunięć),
@@ -2047,9 +2091,11 @@ final class VisualizationSCNView: SCNView {
             store.selectUnit(of: item.id)
             picked = store.selection
         }
+        // Niezaznaczony element (u431): kliknięcie zaznacza, przeciągnięcie obraca widok jak tło — przesuwa się dopiero zaznaczony
+        // element (bez przypadkowych przesunięć, a widok obraca się także nad parkietem, sceną czy stołami).
         guard picked.contains(item.id), store.canEdit else {
-            store.selectUnit(of: item.id)
-            drag = nil
+            let orbit = controller.mode == .walk || (controller.mode == .perspective && !shift)
+            drag = .camera(orbit: orbit, last: p, moved: false, secondary: false, travel: 0, pick: item.id)
             return
         }
         let mode = controller.mode
@@ -2086,7 +2132,7 @@ final class VisualizationSCNView: SCNView {
         guard let view, let current = drag else { return }
         let p = view.convert(event.locationInWindow, from: nil)
         switch current {
-        case .camera(let orbit, let last, let moved, let secondary):
+        case .camera(let orbit, let last, let moved, let secondary, let travel, let pick):
             let dx = Double(p.x - last.x), dy = Double(p.y - last.y)
             if controller.mode == .walk {
                 // Rozglądanie się: w prawo — patrzy w prawo, w górę — patrzy w górę.
@@ -2098,7 +2144,9 @@ final class VisualizationSCNView: SCNView {
             } else {
                 pan(dx: dx, dy: dy)
             }
-            drag = .camera(orbit: orbit, last: p, moved: moved || abs(dx) + abs(dy) > 0, secondary: secondary)
+            // Drżenie ręki przy kliknięciu (do 3 pt) to nadal kliknięcie — zaznacza albo odznacza.
+            let distance = travel + abs(dx) + abs(dy)
+            drag = .camera(orbit: orbit, last: p, moved: moved || distance > 3, secondary: secondary, travel: distance, pick: pick)
             applyCamera()
         case .move(var m, _):
             guard let at = onPlane(p, point: m.point, normal: m.normal) else { return }
@@ -2337,10 +2385,16 @@ final class VisualizationSCNView: SCNView {
         guard let current = drag else { return }
         drag = nil
         switch current {
-        case .camera(_, _, let moved, let secondary):
+        case .camera(_, _, let moved, let secondary, _, let pick):
             if moved { break }
-            // Prawy przycisk bez przeciągania — menu; lewy w tło — bez zaznaczenia.
-            if secondary { showMenu(event) } else { store.selection = [] }
+            // Prawy przycisk bez przeciągania — menu; lewy w niezaznaczony element — zaznacza go, w tło — bez zaznaczenia.
+            if secondary {
+                showMenu(event)
+            } else if let pick {
+                store.selectUnit(of: pick)
+            } else {
+                store.selection = []
+            }
         case .move(_, let moved):
             if moved { store.drag(store.items, finished: true) }
         case .rotate(let r, let moved):

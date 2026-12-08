@@ -28,6 +28,8 @@ struct VisualizationEditorView: View {
             toolbar
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
+                    // Lista „W scenie” (u431) nad paletą „Dodaj”.
+                    VisualizationSceneListView(store: store, focus: { scene.focus($0) })
                     if store.editorMode == .room { VisualizationRoomDrawTools(store: store) }
                     VisualizationPaletteView(store: store, center: { scene.center }, pickOther: { picker = (.prop, nil) }, openTables: { tablesOpen = true })
                 }

@@ -3344,3 +3344,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac** — `VisualizationStructures.swift` (`trussSegment`, `trussTower`, płyty), `VisualizationModels.swift` (`SceneTower`), `VisualizationEditorView.swift` (`trussTools`), `VisualizationsStore.swift` (`loadTowerParts`, wieża z palety, kotwiczenie), `VisualizationPaletteView.swift`.
 - **Wizualizator** — `structures.py` (`truss_parts(..., upright=True)`, `plate_parts`, `tower_height`), `geometry.py`, test `test_truss_tower`, README.
 - **Telefon, migracja** — bez zmian.
+
+## Lista „W scenie” i obracanie widoku nad elementami (u431)
+
+- **CRM** — `VisualizationSceneList.tsx` (nowy: lista dodanych elementów nad paletą), `VisualizationEditor.tsx` (lewa kolumna), `VisualizationCanvas.tsx` (przeciągnięcie od niezaznaczonego elementu obraca widok, próg kliknięcia 3 px, `focus` w `CanvasView`), `sceneGl.ts` (`raySolid` bez trafień NaN).
+- **Mac** — `VisualizationSceneListView.swift` (nowy), `VisualizationEditorView.swift`, `VisualizationCanvasView.swift` (to samo przeciąganie, `focus`, podpowiedzi z ⌥ — kopia).
+- **Serwer, telefon, wizualizator, migracja** — bez zmian.

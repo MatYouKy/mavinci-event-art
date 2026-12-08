@@ -505,6 +505,12 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Upuszczanie na wieżę** — dekoracje, kompozycje i inny sprzęt upuszczone na wierzch wieży stają na nim (jak na stole).
 - **Kod** — `TRUSS_SEGMENTS`, `TRUSS_PLATES`, `trussTowerMeshes` w `visualizationStructures.ts`; `trussTower`, `trussTowerWarehouse`, `trussTowerParts`, `linkAnchor` w `visualizationScene.ts`; `TrussPanel` w `VisualizationEditor.tsx`. Mac — `SceneTower` (`VisualizationModels.swift`), `SceneStructures.trussTower`, `trussTools` w `VisualizationEditorView.swift`, `loadTowerParts` i kotwiczenie w `quickLink` (`VisualizationsStore.swift`). Wizualizator — `truss_parts(..., upright=True)`, `plate_parts`, `tower_height` w `structures.py`, wieża w `geometry.py` (test `test_truss_tower`).
 
+## Lista „W scenie” i obracanie widoku nad elementami (u431)
+
+- **Lista „W scenie”** (CRM, Mac) — w lewej kolumnie nad paletą „Dodaj”: elementy już dodane, w tych samych działach co paleta (Scena i parkiet, Konstrukcje, Oświetlenie…), z liczbą w każdym dziale; w trybie „Sala” — słupy, okna i drzwi. Kliknięcie zaznacza jak na scenie (całą najwyższą grupę; ikona ogniwa — element w grupie), Cmd / Ctrl / Shift — dodaje albo odejmuje, dwuklik albo celownik przy wierszu — sam element i kadr na nim (3D — bez zmiany kierunku patrzenia, rzuty — przybliżenie, „Gość” — obrót w jego stronę). Zaznaczenie na scenie podświetla wiersz i przewija listę. Listę i działy można zwinąć.
+- **Obracanie widoku nad elementami** (CRM, Mac) — przeciągnięcie zaczęte na niezaznaczonym elemencie (parkiet, scena, stół, lampa) obraca widok jak tło (w rzutach — przesuwa), a samo kliknięcie go zaznacza; przesuwa się tylko zaznaczony element. Kliknięcie z drżeniem ręki do 3 px to nadal kliknięcie (zaznacza albo odznacza).
+- **Poprawka trafień** (CRM) — płaskie części brył (przód lampy retro z diodami, u414) miały grubość 0 i każdy promień „trafiał” je jako NaN: kliknięcie gdziekolwiek (np. w parkiet) zaznaczało lampę, a przeciągnięcie przesuwało ją zamiast obracać widok. `raySolid` liczy takie części jako 2 mm i odrzuca trafienia, które nie są liczbą. Mac korzysta z trafień SceneKit — tego błędu nie miał.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

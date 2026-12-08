@@ -55,7 +55,12 @@ import VisualizationHint from './VisualizationHint';
  * przeciągnięcie — rozglądanie się, kółko — krok, dwuklik w podłogę — przejście tam.
  */
 
-export interface CanvasView { center: () => ScenePoint; fit: () => void }
+export interface CanvasView {
+  center: () => ScenePoint;
+  fit: () => void;
+  /** Elementy w kadrze (u431, lista „W scenie” — dwuklik). */
+  focus: (ids: string[]) => void;
+}
 export type SceneViewMode = 'perspective' | 'top' | 'front' | 'side' | 'walk';
 export const SCENE_VIEW_MODES: { mode: SceneViewMode; label: string }[] = [
   { mode: 'perspective', label: '3D' }, { mode: 'top', label: '2D' }, { mode: 'front', label: 'Przód' }, { mode: 'side', label: 'Bok' },
@@ -167,7 +172,11 @@ interface Camera {
 }
 
 type Drag =
-  | { mode: 'orbit' | 'pan'; x: number; y: number; moved: boolean; button: number }
+  /**
+   * Obrót / przesuwanie widoku; `travel` — droga kursora [px] (do 3 px to kliknięcie), `pick` — niezaznaczony element pod kursorem
+   * przy naciśnięciu: kliknięcie go zaznacza, przeciągnięcie obraca widok jak tło (u431).
+   */
+  | { mode: 'orbit' | 'pan'; x: number; y: number; moved: boolean; button: number; travel: number; pick: string | null }
   | {
     mode: 'move'; id: string; point: Vec3; normal: Vec3; start: Vec3; origin: Vec3; lockZ: boolean; moved: boolean;
     /** Stawiana na stołach (leżała na podłodze albo na powierzchni) / przyciągana do ścian. */
@@ -845,6 +854,52 @@ export default function VisualizationCanvas({
     requestDraw();
   }, [bounds, ceiling, requestDraw]);
 
+  /**
+   * Elementy w kadrze (u431): środek widoku na ich bryłach, kadr na ich rozmiar (3D — kierunek patrzenia bez zmian, najbliżej 4 m);
+   * w widoku „Gość” — obrót w ich stronę.
+   */
+  const focus = useCallback((ids: string[]) => {
+    const s = state.current;
+    const chosen = new Set(ids);
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let z0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    let z1 = -Infinity;
+    for (const item of s.items) {
+      if (!chosen.has(item.id)) continue;
+      for (const solid of sceneItemSolids(item, entryOf(item), ceiling)) {
+        const r = Math.hypot(solid.size[0], solid.size[1]) / 2;
+        x0 = Math.min(x0, solid.center[0] - r);
+        x1 = Math.max(x1, solid.center[0] + r);
+        y0 = Math.min(y0, solid.center[1] - r);
+        y1 = Math.max(y1, solid.center[1] + r);
+        z0 = Math.min(z0, solid.center[2] - solid.size[2] / 2);
+        z1 = Math.max(z1, solid.center[2] + solid.size[2] / 2);
+      }
+    }
+    if (!Number.isFinite(x0) || !Number.isFinite(z0)) return;
+    const cam = camera.current;
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const cz = (z0 + z1) / 2;
+    const extent = Math.max(x1 - x0, y1 - y0, z1 - z0, 1);
+    if (s.mode === 'walk') {
+      cam.walk.heading = normalizeDegrees((Math.atan2(cy - cam.walk.y, cx - cam.walk.x) * 180) / Math.PI);
+    } else if (s.mode === 'perspective') {
+      cam.target = [cx, cy, Math.max(0, cz)];
+      cam.distance = Math.max(4, extent * 1.8 + 2);
+    } else if (s.mode === 'top') {
+      cam.target = [cx, cy, 0];
+      cam.span = Math.max(2, extent * 0.8 + 1);
+    } else {
+      cam.target = [cx, cy, cz];
+      cam.span = Math.max(1.5, extent * 0.8 + 0.5);
+    }
+    requestDraw();
+  }, [ceiling, entryOf, requestDraw]);
+
   const boundsKey = venue.bounds ? venue.bounds.join(',') : '';
   useEffect(() => {
     if (failed || size.w <= 200 || fitted.current === boundsKey) return;
@@ -856,8 +911,8 @@ export default function VisualizationCanvas({
   }, [fit, failed, size.w, boundsKey, inRoom]);
 
   useEffect(() => {
-    viewRef.current = { center: () => ({ x: camera.current.target[0], y: camera.current.target[1] }), fit: () => fit() };
-  }, [fit, viewRef]);
+    viewRef.current = { center: () => ({ x: camera.current.target[0], y: camera.current.target[1] }), fit: () => fit(), focus };
+  }, [fit, focus, viewRef]);
 
   const switchMode = (next: SceneViewMode) => {
     setMode(next);
@@ -1048,10 +1103,11 @@ export default function VisualizationCanvas({
         onSelect(unit);
         picked = new Set(unit);
       }
-      // Pierwsze kliknięcie tylko zaznacza — przesuwa się dopiero zaznaczony element (bez przypadkowych przesunięć).
+      // Niezaznaczony element (u431): kliknięcie zaznacza, przeciągnięcie obraca widok jak tło — przesuwa się dopiero zaznaczony
+      // element (bez przypadkowych przesunięć, a widok obraca się także nad parkietem, sceną czy stołami).
       if (!picked.has(hit.id) || readOnly) {
-        onSelect(inRoom ? [hit.id] : clickSelection(live.current, hit.id));
-        drag.current = null;
+        const pan = s.mode !== 'walk' && (s.mode !== 'perspective' || event.shiftKey);
+        drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button, travel: 0, pick: hit.id };
         return;
       }
       const item = live.current.find((i) => i.id === hit.id)!;
@@ -1073,7 +1129,7 @@ export default function VisualizationCanvas({
     }
     // Widok „Gość”: przeciągnięcie (każdym przyciskiem) — rozglądanie się; 3D — obrót (Shift / prawy — przesuwanie); rzuty — przesuwanie.
     const pan = s.mode !== 'walk' && (s.mode !== 'perspective' || event.button !== 0 || event.shiftKey);
-    drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button };
+    drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button, travel: 0, pick: null };
   };
 
   /** Dodanie albo odjęcie elementu (całej najwyższej grupy) od zaznaczenia. */
@@ -1173,7 +1229,9 @@ export default function VisualizationCanvas({
       const dy = event.clientY - d.y;
       d.x = event.clientX;
       d.y = event.clientY;
-      if (Math.abs(dx) + Math.abs(dy) > 0) d.moved = true;
+      // Drżenie ręki przy kliknięciu (do 3 px) to nadal kliknięcie — zaznacza albo odznacza.
+      d.travel += Math.abs(dx) + Math.abs(dy);
+      if (d.travel > 3) d.moved = true;
       if (d.mode === 'orbit' && s.mode === 'walk') {
         // Rozglądanie się: w prawo — patrzy w prawo, w górę — patrzy w górę.
         cam.walk.heading = normalizeDegrees(cam.walk.heading - dx * 0.25);
@@ -1379,7 +1437,7 @@ export default function VisualizationCanvas({
         onMenu({ x: event.clientX, y: event.clientY }, hit?.id ?? null);
         return;
       }
-      if (d.button === 0) onSelect([]);
+      if (d.button === 0) onSelect(d.pick ? (inRoom ? [d.pick] : clickSelection(live.current, d.pick)) : []);
       return;
     }
     if (d.mode === 'rotate' && !d.moved) {
@@ -1494,10 +1552,10 @@ export default function VisualizationCanvas({
     : editingRoom
     ? `Sala: środek obszaru — przesuń (Alt — bez przyciągania, Alt + klik — usuń), biały narożnik — rozmiar${plan ? '' : ' · złoty narożnik sali — przeciągnij (ściany co 15°, Shift — co 45°), środek ściany — nowy narożnik'} · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie.`
     : mode === 'perspective'
-    ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, Shift / prawy — przesuń.'
+    ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — obróć widok, Shift / prawy — przesuń.'
     : mode === 'top'
-      ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: przesuń widok.'
-      : 'Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj · prawy przycisk — menu. Tło: przesuń widok.';
+      ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok.'
+      : 'Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj · prawy przycisk — menu. Przeciągnij tło albo niezaznaczony element — przesuń widok.';
 
   return (
     <div ref={wrap} className="relative h-full w-full overflow-hidden rounded-lg bg-[#f4f3ee]">
