@@ -392,7 +392,7 @@ final class VisualizationSCNView: SCNView {
     /// Przesuwany element: płaszczyzna, punkt startu, położenie wyjściowe, blokada wysokości, stawianie na stołach,
     /// przyciąganie do ścian.
     private struct MoveDrag {
-        let id: String
+        var id: String
         let point: SIMD3<Double>
         let normal: SIMD3<Double>
         let start: SIMD3<Double>
@@ -401,7 +401,11 @@ final class VisualizationSCNView: SCNView {
         let stack: Bool
         let wall: Bool
         /// Pozostałe zaznaczone elementy przesuwane razem (położenie wyjściowe, blokada wysokości).
-        let others: [(id: String, origin: SIMD3<Double>, lockZ: Bool)]
+        var others: [(id: String, origin: SIMD3<Double>, lockZ: Bool)]
+        /// Option przy chwyceniu (u428): przesuwana jest kopia — `copyPending` do pierwszego ruchu (kliknięcie bez ruchu nie
+        /// kopiuje); w kopii przyciąganie i krok 5 cm jak zwykle (Option trzymany do końca nie wyłącza przyciągania).
+        var copyPending = false
+        var copying = false
     }
 
     /// Obrót: jeden element — kierunek na kursor; kilka — wokół środka zaznaczenia o kąt od kierunku startowego.
@@ -2036,7 +2040,14 @@ final class VisualizationSCNView: SCNView {
             drag = nil
             return
         }
-        guard chosen.contains(item.id), store.canEdit else {
+        // Option + przeciągnięcie (u428): kopia — także niezaznaczonego elementu (zaznacza go i od razu przeciąga kopię).
+        let copying = event.modifierFlags.contains(.option) && store.canEdit && store.editorMode == .arrange
+        var picked = chosen
+        if copying && !chosen.contains(item.id) {
+            store.selectUnit(of: item.id)
+            picked = store.selection
+        }
+        guard picked.contains(item.id), store.canEdit else {
             store.selectUnit(of: item.id)
             drag = nil
             return
@@ -2045,7 +2056,7 @@ final class VisualizationSCNView: SCNView {
         let horizontal = mode == .perspective || mode == .top || mode == .walk
         let a = sideAngle(mode) * .pi / 180
         var others: [(id: String, origin: SIMD3<Double>, lockZ: Bool)] = []
-        for other in store.items where other.id != item.id && chosen.contains(other.id) {
+        for other in store.items where other.id != item.id && picked.contains(other.id) {
             others.append((id: other.id, origin: SIMD3(other.x, other.y, other.z), lockZ: horizontal || SceneKind.lockedHeight.contains(other.kind)))
         }
         let alone = others.isEmpty
@@ -2054,7 +2065,7 @@ final class VisualizationSCNView: SCNView {
         drag = .move(MoveDrag(id: item.id, point: hit, normal: normal, start: hit, origin: SIMD3(item.x, item.y, item.z),
                               lockZ: horizontal || SceneKind.lockedHeight.contains(item.kind),
                               stack: alone && horizontal && item.kind.stackable && resting, wall: alone && horizontal && item.kind.onWall,
-                              others: others), moved: false)
+                              others: others, copyPending: copying, copying: copying), moved: false)
     }
 
     /// Obrót zaznaczenia: jeden element albo kilka wokół środka (kąt startowy od środka do kursora).
@@ -2089,9 +2100,20 @@ final class VisualizationSCNView: SCNView {
             }
             drag = .camera(orbit: orbit, last: p, moved: moved || abs(dx) + abs(dy) > 0, secondary: secondary)
             applyCamera()
-        case .move(let m, _):
+        case .move(var m, _):
             guard let at = onPlane(p, point: m.point, normal: m.normal) else { return }
-            let free = event.modifierFlags.contains(.option)
+            // Kopia przeciąganiem (u428): przy pierwszym ruchu kopie w miejscu oryginałów — dalej przesuwają się kopie.
+            if m.copyPending {
+                m.copyPending = false
+                if let map = store.dragCopy([m.id] + m.others.map(\.id)) {
+                    m.id = map[m.id] ?? m.id
+                    m.others = m.others.map { (id: map[$0.id] ?? $0.id, origin: $0.origin, lockZ: $0.lockZ) }
+                } else {
+                    m.copying = false
+                }
+                drag = .move(m, moved: false)
+            }
+            let free = event.modifierFlags.contains(.option) && !m.copying
             let step = free ? 0.001 : 0.05
             func snap(_ v: Double) -> Double { ((v / step).rounded() * step * 1000).rounded() / 1000 }
             var x = snap(m.origin.x + at.x - m.start.x)
@@ -2281,8 +2303,9 @@ final class VisualizationSCNView: SCNView {
         updateLink(p)
     }
 
-    /// Szybkie łączenie (u425, jak `findLink` w CRM): element pod kursorem i najbliższy stykający się z nim — ikona przy kursorze
-    /// (zostaje w miejscu, póki para ta sama; znika chwilę po zejściu z pary). Sprawdzane najwyżej co 80 ms.
+    /// Szybkie łączenie (u425, od u429 jak `findLink` w CRM): zaznaczone dwa elementy albo grupy leżące przy sobie (do 20 cm) —
+    /// gdy kursor jest nad jednym z nich, ikona przy kursorze (zostaje w miejscu, póki para ta sama; znika chwilę po zejściu
+    /// z zaznaczenia). Sprawdzane najwyżej co 80 ms.
     private var linkChecked = Date.distantPast
     private var linkHide: Task<Void, Never>?
 
@@ -2291,12 +2314,11 @@ final class VisualizationSCNView: SCNView {
         let now = Date()
         guard now.timeIntervalSince(linkChecked) > 0.08 else { return }
         linkChecked = now
-        if let hit = hitItem(p), let partner = store.linkPartner(hit.id) {
+        if store.selection.count >= 2, let pair = store.linkPair(), let hit = hitItem(p), store.selection.contains(hit.id) {
             linkHide?.cancel()
             linkHide = nil
-            if let current = controller.link, current.a == hit.id, current.b == partner { return }
-            let names = [hit.id, partner].map { id in store.items.first { $0.id == id }?.name ?? "element" }
-            controller.link = SceneQuickLink(a: hit.id, b: partner, x: Double(p.x), y: Double(p.y), label: "\(names[0]) + \(names[1])")
+            if let current = controller.link, current.a == pair.0, current.b == pair.1 { return }
+            controller.link = SceneQuickLink(a: pair.0, b: pair.1, x: Double(p.x), y: Double(p.y), label: "zaznaczone elementy")
         } else if controller.link != nil, linkHide == nil {
             linkHide = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 700_000_000)

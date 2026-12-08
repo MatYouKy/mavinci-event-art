@@ -355,6 +355,8 @@ enum SceneGroups {
         var items: [SceneItem]
         var names: [String: String]
         var created: [String]
+        /// Element → jego kopia (u428, kopia przeciąganiem z Option).
+        var map: [String: String] = [:]
     }
 
     /// Kopie jednostek zaznaczenia: elementy z nowymi id, grupy jednostek (i grupy w nich) z nowymi id i nazwami kopii; grupy
@@ -367,6 +369,7 @@ enum SceneGroups {
         var nextNames = names
         var used = Set(names.values)
         var created: [SceneItem] = []
+        var map: [String: String] = [:]
         for unit in list {
             var remap: [String: String] = [:]
             for id in unit.items {
@@ -386,12 +389,18 @@ enum SceneGroups {
                 }
                 var placed = place(item)
                 placed.id = newID()
+                map[item.id] = placed.id
                 // Kopia urządzenia bez adresu DMX (u408) — adres ma jedno urządzenie; nowe dostaje go w „Adresy DMX”.
                 if placed.kind == .fixture { SceneDmx.apply(nil, to: &placed) }
                 created.append(with(placed, unit.context + own))
             }
         }
-        return CopyResult(items: items + created, names: nextNames, created: created.map(\.id))
+        return CopyResult(items: items + created, names: nextNames, created: created.map(\.id), map: map)
+    }
+
+    /// Kopia zaznaczenia w tym samym miejscu (u428, Option + przeciągnięcie — kopię przesuwa przeciąganie; jak `duplicateInPlace` w CRM).
+    static func duplicateInPlace(_ items: [SceneItem], _ selection: Set<String>, names: [String: String]) -> CopyResult {
+        copyUnits(items, selection, names, place: { $0 }, rename: { name, used in copyName(name, used: used) })
     }
 
     /// „Powiel…”: `copies` kopii zaznaczenia w kierunku `direction` (względem sceny), z odstępem `gap` między obrysami.

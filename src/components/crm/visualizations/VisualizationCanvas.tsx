@@ -16,7 +16,7 @@ import {
 import {
   TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
-import { clickSelection, elementsLabel, linkPartner } from '@/lib/CRM/visualizations/visualizationGroups';
+import { clickSelection, elementsLabel, linkPair } from '@/lib/CRM/visualizations/visualizationGroups';
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
 import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
 import { libraryModel, loadLibraryModel } from '@/lib/CRM/visualizations/visualizationLibrary';
@@ -40,7 +40,8 @@ import VisualizationHint from './VisualizationHint';
 /*
  * Edytor sceny w 3D (CRM; Mac — `VisualizationCanvasView.swift` w SceneKit): sala z rzutu obiektu albo z wymiarów,
  * elementy sceny jako bryły, cztery widoki tej samej sceny — 3D (perspektywa), Z góry (rzut), Przód (od widowni), Bok.
- * Element: pierwsze kliknięcie zaznacza, przeciągnięcie zaznaczonego przesuwa (co 5 cm, z Alt — dowolnie; na widoku
+ * Element: pierwsze kliknięcie zaznacza, przeciągnięcie zaznaczonego przesuwa (co 5 cm, z Alt wciśniętym w trakcie — dowolnie;
+ * Option / Alt przy chwyceniu — przeciąga kopię, także niezaznaczonego elementu, u428; na widoku
  * z przodu i z boku także wysokość), Cmd/Ctrl + przeciągnięcie zaznaczonego obraca (co 15°, z Shift — co 1°). Przy
  * przesuwaniu element przyciąga się do osi symetrii, a głośnik frontem do linii głośników. Warstwy: oś symetrii,
  * pierścienie przejść wokół stołów (kolizje na czerwono) i pokrycie głośników (oś i krawędzie do wysokości uszu). Tło: w 3D przeciągnięcie obraca widok, prawy
@@ -116,6 +117,11 @@ interface Props {
   onGraphicDrop: ((itemId: string, file: File) => void) | null;
   /** Szybkie łączenie (u425): dwa stykające się elementy w jedną grupę (ikona przy kursorze); `null` — bez łączenia. */
   onQuickLink?: ((a: string, b: string) => void) | null;
+  /**
+   * Option / Alt + przeciągnięcie (u428, jak w Illustratorze): kopie elementów `ids` w tym samym miejscu (scena z kopiami i nowe
+   * identyfikatory, kopie zaznaczone) — przesuwa się kopia, oryginał zostaje; `null` — bez kopiowania przeciąganiem.
+   */
+  onDragCopy?: ((ids: string[]) => { items: SceneItem[]; map: Record<string, string> } | null) | null;
   /** Linia odniesienia (np. ściana przy ekranie): na widoku z wymiarem do zaznaczonego elementu, odległość kursora. */
   reference: SceneReference | null;
   /** Podłoga sali (deski, płytki, wykładzina, beton) — wzór na podłodze; `null` — jasna. */
@@ -168,6 +174,11 @@ type Drag =
     stack: boolean; wall: boolean;
     /** Pozostałe zaznaczone elementy przesuwane razem (położenie wyjściowe). */
     others: { id: string; origin: Vec3; lockZ: boolean }[];
+    /**
+     * Option / Alt + przeciągnięcie (u428): przesuwana jest kopia — `pending` do pierwszego ruchu (kliknięcie bez ruchu nie kopiuje),
+     * potem identyfikatory kopii; przyciąganie i krok 5 cm jak zwykle (Alt trzymany do końca nie wyłącza przyciągania).
+     */
+    copy: { pending: boolean } | null;
   }
   | {
     mode: 'rotate'; id: string; moved: boolean;
@@ -283,7 +294,7 @@ export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
   axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor, viewer = false, hidden,
-  onQuickLink = null,
+  onQuickLink = null, onDragCopy = null,
   lighting = null, onLightingChange = null,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
@@ -1029,8 +1040,16 @@ export default function VisualizationCanvas({
         drag.current = null;
         return;
       }
+      // Option / Alt + przeciągnięcie (u428): kopia — także niezaznaczonego elementu (zaznacza go i od razu przeciąga kopię).
+      const copying = event.altKey && !readOnly && !inRoom && !!onDragCopy;
+      let picked = chosen;
+      if (copying && !chosen.has(hit.id)) {
+        const unit = clickSelection(live.current, hit.id);
+        onSelect(unit);
+        picked = new Set(unit);
+      }
       // Pierwsze kliknięcie tylko zaznacza — przesuwa się dopiero zaznaczony element (bez przypadkowych przesunięć).
-      if (!chosen.has(hit.id) || readOnly) {
+      if (!picked.has(hit.id) || readOnly) {
         onSelect(inRoom ? [hit.id] : clickSelection(live.current, hit.id));
         drag.current = null;
         return;
@@ -1042,13 +1061,13 @@ export default function VisualizationCanvas({
       const normal: Vec3 = horizontal ? [0, 0, 1] : [Math.cos(a), Math.sin(a), 0];
       const stackable = horizontal && STACKABLE_KINDS.includes(item.kind)
         && Math.abs(item.z - surfaceTop(item.x, item.y, live.current, item.id)) < 0.01;
-      const others = live.current.filter((i) => i.id !== item.id && chosen.has(i.id))
+      const others = live.current.filter((i) => i.id !== item.id && picked.has(i.id))
         .map((i) => ({ id: i.id, origin: [i.x, i.y, i.z] as Vec3, lockZ: horizontal || LOCKED_Z.has(i.kind) }));
       const alone = others.length === 0;
       drag.current = {
         mode: 'move', id: item.id, point: at, normal, start: at, origin: [item.x, item.y, item.z],
         lockZ: horizontal || LOCKED_Z.has(item.kind), moved: false, stack: alone && stackable, wall: alone && horizontal && WALL_KINDS.includes(item.kind),
-        others,
+        others, copy: copying ? { pending: true } : null,
       };
       return;
     }
@@ -1107,22 +1126,24 @@ export default function VisualizationCanvas({
   };
 
   /**
-   * Szybkie łączenie (u425): element pod kursorem i najbliższy stykający się z nim (obrysy do 5 cm, inna grupa) — ikona powiązania
-   * obok kursora (zostaje w miejscu, póki para ta sama; znika chwilę po zejściu z pary). Sprawdzane najwyżej co 80 ms.
+   * Szybkie łączenie (u425, od u429): zaznaczone dwa elementy albo grupy leżące przy sobie (obrysy do 20 cm) — gdy kursor jest
+   * nad jednym z nich, obok kursora ikona powiązania (zostaje w miejscu, póki para ta sama; znika chwilę po zejściu z zaznaczenia).
+   * Sprawdzane najwyżej co 80 ms.
    */
   const findLink = (clientX: number, clientY: number) => {
     const now = performance.now();
     if (now - linkCheck.current < 80) return;
     linkCheck.current = now;
-    const r = ray(clientX, clientY);
-    const hit = r ? pickItem(r.origin, r.dir, live.current.filter((i) => !ROOM_KINDS.includes(i.kind)), entryOf, ceiling) : null;
-    const partner = hit ? linkPartner(live.current, hit.id, (i) => sceneItemShape(i, entryOf(i)), (i) => ROOM_KINDS.includes(i.kind)) : null;
-    if (hit && partner) {
+    const chosen = state.current.selectedSet;
+    const pair = chosen.size >= 2
+      ? linkPair(live.current, chosen, (i) => sceneItemShape(i, entryOf(i)), (i) => ROOM_KINDS.includes(i.kind)) : null;
+    const r = pair ? ray(clientX, clientY) : null;
+    const hit = r ? pickItem(r.origin, r.dir, live.current.filter((i) => chosen.has(i.id)), entryOf, ceiling) : null;
+    if (pair && hit) {
       if (linkHide.current !== null) { window.clearTimeout(linkHide.current); linkHide.current = null; }
       const rect = glCanvas.current?.getBoundingClientRect();
-      const names = [hit.id, partner].map((id) => live.current.find((i) => i.id === id)?.name ?? 'element');
-      setLink((current) => (current && current.a === hit.id && current.b === partner ? current : {
-        a: hit.id, b: partner, x: clientX - (rect?.left ?? 0) + 12, y: clientY - (rect?.top ?? 0) + 12, label: `${names[0]} + ${names[1]}`,
+      setLink((current) => (current && current.a === pair[0] && current.b === pair[1] ? current : {
+        a: pair[0], b: pair[1], x: clientX - (rect?.left ?? 0) + 12, y: clientY - (rect?.top ?? 0) + 12, label: 'zaznaczone elementy',
       }));
     } else if (linkHide.current === null) {
       linkHide.current = window.setTimeout(() => { linkHide.current = null; setLink(null); }, 700);
@@ -1242,7 +1263,20 @@ export default function VisualizationCanvas({
     if (d.mode === 'move') {
       const p = onPlane(event.clientX, event.clientY, d.point, d.normal);
       if (!p) return;
-      const step = event.altKey ? 0.001 : 0.05;
+      // Kopia przeciąganiem (u428): przy pierwszym ruchu kopie w miejscu oryginałów — dalej przesuwają się kopie.
+      if (d.copy?.pending) {
+        const copied = onDragCopy?.([d.id, ...d.others.map((o) => o.id)]);
+        d.copy.pending = false;
+        if (copied) {
+          live.current = copied.items;
+          d.id = copied.map[d.id] ?? d.id;
+          d.others = d.others.map((o) => ({ ...o, id: copied.map[o.id] ?? o.id }));
+        } else {
+          d.copy = null;
+        }
+      }
+      const free = event.altKey && !d.copy;
+      const step = free ? 0.001 : 0.05;
       let x = snap(d.origin[0] + p[0] - d.start[0], step);
       let y = snap(d.origin[1] + p[1] - d.start[1], step);
       let z = d.lockZ ? d.origin[2] : Math.min(50, Math.max(-5, snap(d.origin[2] + p[2] - d.start[2], step)));
@@ -1267,10 +1301,10 @@ export default function VisualizationCanvas({
         }), false);
         return;
       }
-      if (d.wall && !event.altKey) {
+      if (d.wall && !free) {
         const stuck = snapToWall(x, y, wallLines);
         if (stuck) { x = stuck.x; y = stuck.y; rotation = stuck.rotation; }
-      } else if (d.lockZ && !event.altKey && s.mode !== 'front' && s.mode !== 'side') {
+      } else if (d.lockZ && !free && s.mode !== 'front' && s.mode !== 'side') {
         // Głośnik frontem do linii głośników, a każdy element — do osi symetrii (z bliska).
         const moving = live.current.find((i) => i.id === id);
         let snapped = false;
@@ -1460,10 +1494,10 @@ export default function VisualizationCanvas({
     : editingRoom
     ? `Sala: środek obszaru — przesuń (Alt — bez przyciągania, Alt + klik — usuń), biały narożnik — rozmiar${plan ? '' : ' · złoty narożnik sali — przeciągnij (ściany co 15°, Shift — co 45°), środek ściany — nowy narożnik'} · słupy, okna, drzwi — kliknij i przesuń. Rysowanie — „Prostokąt” / „Owal” w palecie.`
     : mode === 'perspective'
-    ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, Shift / prawy — przesuń.'
+    ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: obróć widok, Shift / prawy — przesuń.'
     : mode === 'top'
-      ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: przesuń widok.'
-      : 'Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość · Cmd/Ctrl/Shift + klik — dodaj · prawy przycisk — menu. Tło: przesuń widok.';
+      ? 'Kliknij — zaznacz (grupę w całości), przeciągnij zaznaczone — przesuń, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj, Cmd + przeciągnij — obróć · dwuklik — element w grupie · prawy przycisk — menu. Tło: przesuń widok.'
+      : 'Kliknij — zaznacz, przeciągnij zaznaczone — przesuń i zmień wysokość, z Option / Alt — kopia · Cmd/Ctrl/Shift + klik — dodaj · prawy przycisk — menu. Tło: przesuń widok.';
 
   return (
     <div ref={wrap} className="relative h-full w-full overflow-hidden rounded-lg bg-[#f4f3ee]">

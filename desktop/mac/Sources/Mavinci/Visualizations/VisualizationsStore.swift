@@ -1254,10 +1254,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
     }
 
-    // MARK: Szybkie łączenie (u425, jak `linkPartner` i „quickLink” w CRM)
+    // MARK: Szybkie łączenie (u425, od u429 jak `linkPair` i „quickLink” w CRM)
 
-    /// Odstęp obrysów [m], przy którym dwa elementy uznaje się za stykające się.
-    static let linkGap = 0.05
+    /// Odstęp obrysów na rzucie [m], do którego dwa zaznaczone elementy (albo grupy) leżą przy sobie — wtedy ikona powiązania
+    /// (u429; 20 cm — lampa przy rampie, wazon na stole).
+    static let linkNear = 0.2
 
     private static func ring(_ shape: SceneShape) -> [CGPoint] {
         switch shape {
@@ -1298,35 +1299,36 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         return best
     }
 
-    /// Element stykający się z `id` (obrysy do 5 cm), nie w tej samej grupie — najbliższy; elementy sali się nie łączą.
-    func linkPartner(_ id: String) -> String? {
-        guard let item = items.first(where: { $0.id == id }), !item.kind.roomElement else { return nil }
-        let own = SceneGroups.path(item).first
-        let shape = SceneGeometry.shape(item, entry(item))
-        var best: (id: String, gap: Double)?
-        for other in items where other.id != id && !other.kind.roomElement {
-            if let own, SceneGroups.path(other).first == own { continue }
-            let gap = Self.shapeGap(shape, SceneGeometry.shape(other, entry(other)))
-            if gap <= Self.linkGap, best.map({ gap < $0.gap }) ?? true { best = (other.id, gap) }
+    /// Szybkie łączenie (od u429 tylko z zaznaczenia, jak `linkPair` w CRM): zaznaczone dokładnie dwie jednostki (elementy albo
+    /// najwyższe grupy), bez elementów sali, obrysy najwyżej `linkNear` od siebie — para (po jednym elemencie z jednostki).
+    func linkPair() -> (String, String)? {
+        var units: [String: [SceneItem]] = [:]
+        var order: [String] = []
+        for item in items where selection.contains(item.id) {
+            if item.kind.roomElement { return nil }
+            let key = SceneGroups.path(item).first ?? "item:\(item.id)"
+            if units[key] == nil { order.append(key) }
+            units[key, default: []].append(item)
         }
-        return best?.id
+        guard order.count == 2, let first = units[order[0]], let second = units[order[1]], let a = first.first, let b = second.first else { return nil }
+        let shapes = second.map { SceneGeometry.shape($0, entry($0)) }
+        let near = first.contains { one in
+            let shape = SceneGeometry.shape(one, entry(one))
+            return shapes.contains { Self.shapeGap(shape, $0) <= Self.linkNear }
+        }
+        return near ? (a.id, b.id) : nil
     }
 
-    /// „Statyw Gravity” z palety (u425, jak w CRM): zaznaczone urządzenia oświetleniowe i głośniki na statywie (jak „Mocowanie”).
-    func standSelected() {
-        guard canEdit, let workspace else { return }
-        let targets = Set(items.filter { selection.contains($0.id) && ($0.kind == .fixture || $0.kind == .speaker) }.map(\.id))
-        guard !targets.isEmpty else {
-            workspace.snack = Snack(kind: .info, text: "Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”).")
-            return
-        }
-        var next = items
-        for index in next.indices where targets.contains(next[index].id) {
-            next[index].params[next[index].kind == .fixture ? "mount" : "stack"] = .text("stand")
-            if !SceneStructures.Gravity.range.contains(next[index].z) { next[index].z = 1.8 }
-        }
-        apply(next)
-        workspace.succeed("Na statywie Gravity: \(targets.count) \(targets.count == 1 ? "element" : "elementy") — wysokość statywu w polu „Wysokość”")
+    /// Option + przeciągnięcie (u428, jak w Illustratorze i `dragCopy` w CRM): kopie w miejscu oryginałów (zmiana na żywo — po
+    /// puszczeniu jeden krok cofania razem z przesunięciem), zaznaczone kopie; zwraca element → kopia.
+    func dragCopy(_ ids: [String]) -> [String: String]? {
+        guard canEdit else { return nil }
+        let result = SceneGroups.duplicateInPlace(items, Set(ids), names: groupNames)
+        guard !result.created.isEmpty else { return nil }
+        groupNames = result.names
+        drag(result.items, finished: false)
+        selection = Set(result.created)
+        return result.map
     }
 
     /// Szybkie łączenie: dwa stykające się elementy w jedną grupę (razem z grupami, do których należą); zaznaczona nowa grupa.

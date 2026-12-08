@@ -279,7 +279,11 @@ export function centerOnAxis(items: SceneItem[], selection: Iterable<string>, ax
   return shift(items, ids, v.dx, v.dy);
 }
 
-export interface CopyResult { items: SceneItem[]; names: Record<string, string>; created: string[] }
+export interface CopyResult {
+  items: SceneItem[]; names: Record<string, string>; created: string[];
+  /** Element → jego kopia (u428, kopia przeciąganiem z Option / Alt). */
+  map?: Record<string, string>;
+}
 
 /**
  * Kopie jednostek zaznaczenia: elementy z nowymi id, grupy jednostek (i grupy w nich) z nowymi id i nazwami kopii; grupy nad
@@ -294,6 +298,7 @@ function copyUnits(
   const nextNames = { ...names };
   const used = new Set(Object.values(nextNames));
   const created: SceneItem[] = [];
+  const map: Record<string, string> = {};
   for (const unit of units) {
     const remap = new Map<string, string>();
     for (const id of unit.items) {
@@ -311,10 +316,11 @@ function copyUnits(
       });
       // Kopia urządzenia bez adresu DMX (u408) — adres ma jedno urządzenie; nowe dostaje go w „Adresy DMX”.
       const copy = place(item, newId());
+      map[item.id] = copy.id;
       created.push(withGroups(copy.kind === 'fixture' ? { ...copy, params: withItemDmx(copy.params, null) } : copy, [...unit.context, ...own]));
     }
   }
-  return { items: [...items, ...created], names: nextNames, created: created.map((i) => i.id) };
+  return { items: [...items, ...created], names: nextNames, created: created.map((i) => i.id), map };
 }
 
 /** „Powiel…”: `copies` kopii zaznaczenia w kierunku `direction` (względem sceny), z odstępem `gap` między obrysami. */
@@ -338,6 +344,11 @@ export function duplicateSelection(
     result = { items: step.items, names: step.names, created: [...result.created, ...step.created] };
   }
   return result;
+}
+
+/** Kopia zaznaczenia w tym samym miejscu (u428, Option / Alt + przeciągnięcie — kopię przesuwa przeciąganie). */
+export function duplicateInPlace(items: SceneItem[], selection: Iterable<string>, names: Record<string, string>, newId: () => string): CopyResult {
+  return copyUnits(items, selection, names, newId, (item, id) => ({ ...item, id, params: { ...item.params } }), copyName);
 }
 
 /** Kopia zaznaczenia przesunięta o 0,5 m (⌘D). */
@@ -476,8 +487,11 @@ export function blockSummary(items: SceneItem[]): string {
 
 // MARK: Szybkie łączenie (u425)
 
-/** Odstęp obrysów [m], przy którym dwa elementy uznaje się za stykające się (np. lampa na statywie, dekoracja na stole). */
-export const LINK_GAP_M = 0.05;
+/**
+ * Odstęp obrysów na rzucie [m], do którego dwa zaznaczone elementy (albo grupy) uznaje się za leżące przy sobie — wtedy pojawia się
+ * ikona powiązania (u429: tylko przy zaznaczonych dwóch, nie przy każdym elemencie; 20 cm — lampa przy rampie, wazon na stole).
+ */
+export const LINK_NEAR_M = 0.2;
 
 type Pt = { x: number; y: number };
 
@@ -517,22 +531,27 @@ export function shapeGap(a: SceneShape, b: SceneShape): number {
 }
 
 /**
- * Szybkie łączenie (u425): element stykający się z elementem `id` (obrysy do `LINK_GAP_M`, np. lampa przy statywie, wazon na stole),
- * który nie jest jeszcze z nim w jednej grupie — najbliższy; `null` — brak. Elementy sali (słupy, drzwi, okna) się nie łączą.
+ * Szybkie łączenie (u425, od u429 tylko z zaznaczenia): zaznaczone są dokładnie dwie jednostki (elementy albo najwyższe grupy),
+ * nie elementy sali, a ich obrysy leżą najwyżej `LINK_NEAR_M` od siebie — para (po jednym elemencie z każdej jednostki);
+ * inaczej `null`.
  */
-export function linkPartner(
-  items: SceneItem[], id: string, shapeOf: (item: SceneItem) => SceneShape, skip: (item: SceneItem) => boolean = () => false,
-): string | null {
-  const item = items.find((i) => i.id === id);
-  if (!item || skip(item)) return null;
-  const own = groupPath(item)[0] ?? null;
-  const shape = shapeOf(item);
-  let best: { id: string; gap: number } | null = null;
-  for (const other of items) {
-    if (other.id === id || skip(other)) continue;
-    if (own !== null && groupPath(other)[0] === own) continue;
-    const gap = shapeGap(shape, shapeOf(other));
-    if (gap <= LINK_GAP_M && (!best || gap < best.gap)) best = { id: other.id, gap };
+export function linkPair(
+  items: SceneItem[], selection: Iterable<string>, shapeOf: (item: SceneItem) => SceneShape, skip: (item: SceneItem) => boolean = () => false,
+): [string, string] | null {
+  const ids = new Set(selection);
+  const units = new Map<string, SceneItem[]>();
+  for (const item of items) {
+    if (!ids.has(item.id)) continue;
+    if (skip(item)) return null;
+    const key = groupPath(item)[0] ?? `item:${item.id}`;
+    units.set(key, [...(units.get(key) ?? []), item]);
   }
-  return best?.id ?? null;
+  if (units.size !== 2) return null;
+  const [first, second] = Array.from(units.values());
+  const shapes = second.map(shapeOf);
+  const near = first.some((a) => {
+    const shape = shapeOf(a);
+    return shapes.some((b) => shapeGap(shape, b) <= LINK_NEAR_M);
+  });
+  return near ? [first[0].id, second[0].id] : null;
 }

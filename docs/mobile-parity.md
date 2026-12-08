@@ -3330,3 +3330,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Link dla klienta** — `components/visualizations/VisualizationWatermark.tsx`: zamiast grubych rzędów adresu — delikatna siatka ukośnych linii z małym adresem i logo na środku.
 - **Wizualizator** — `watermark.py` (ten sam wzór w obrazach dla klienta), test `test_watermark_image`.
 - **Mac, telefon, migracja** — bez zmian (link otwiera się w przeglądarce).
+
+## Kopia przeciąganiem z Option i łączenie z zaznaczenia (u428, u429)
+
+- **CRM** — `visualizationGroups.ts` (`duplicateInPlace`, mapa kopii w `CopyResult`, `linkPair` zamiast `linkPartner`, próg 20 cm), `VisualizationCanvas.tsx` (kopia przy pierwszym ruchu z Option, ikona powiązania tylko przy dwóch zaznaczonych), `VisualizationEditor.tsx` (`dragCopy`, opisy Alt).
+- **Mac** — `VisualizationGroups.swift` (`duplicateInPlace`, `map`), `VisualizationsStore.swift` (`dragCopy`, `linkPair`), `VisualizationCanvasView.swift` (kopia przeciąganiem, ikona powiązania).
+- **Serwer, telefon, wizualizator, migracja** — bez zmian.

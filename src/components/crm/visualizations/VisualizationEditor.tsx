@@ -33,7 +33,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationPower';
 import {
   ALIGN_MODES, BLOCK_NAME_MAX, SCENE_DIRECTIONS, alignSelection, blockFromSelection, centerOnAxis, clickSelection, distributeSelection,
-  duplicateNearby, duplicateSelection, elementsLabel, groupPath, groupSelection, groupTree, groupMembers, dissolve, mirrorSelection, nextGroupName,
+  duplicateInPlace, duplicateNearby, duplicateSelection, elementsLabel, groupPath, groupSelection, groupTree, groupMembers, dissolve, mirrorSelection, nextGroupName,
   placeBlock, rotateSelection, selectionUnits, ungroupSelection, usedGroupNames, type AlignMode, type CopyResult, type SceneBlock,
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
@@ -702,6 +702,18 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     setSelection(result.created);
   };
   const duplicate = () => applyCopies(selection.length ? duplicateNearby(latest.current, selection, namesRef.current, newId) : null);
+  /**
+   * Option / Alt + przeciągnięcie (u428, jak w Illustratorze): kopie w miejscu oryginałów, zaznaczone — widok przesuwa kopie
+   * i zapisuje całość jednym krokiem cofania po puszczeniu.
+   */
+  const dragCopy = (ids: string[]) => {
+    if (!canEdit) return null;
+    const result = duplicateInPlace(latest.current, ids, namesRef.current, newId);
+    if (!result.created.length) return null;
+    setGroupNames(result.names);
+    setSelection(result.created);
+    return { items: result.items, map: result.map ?? {} };
+  };
   const mirror = () => applyCopies(selection.length ? mirrorSelection(latest.current, selection, namesRef.current, axis, newId) : null);
   const repeat = (copies: number, direction: SceneDirection, gap: number) => {
     setRepeatOpen(false);
@@ -1549,6 +1561,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             power={power?.points ?? []} powerLinks={powerUse.links} lockedReason={null}
             graphics={graphicUrls} onGraphicDrop={canEdit ? (itemId, file) => { void placeGraphic(itemId, file); } : null}
             onQuickLink={canEdit && mode === 'arrange' ? quickLink : null}
+            onDragCopy={canEdit && mode === 'arrange' ? dragCopy : null}
             reference={settings.reference} floor={settings.floor}
             lighting={settings.lighting} onLightingChange={canEdit ? changeLighting : null} />
           <input ref={graphicInput} type="file" accept="image/*" className="hidden"
@@ -2321,7 +2334,7 @@ function ItemPanel({
           <span className="mt-1 block text-[11px] text-[#e5e4e2]/50">Powierzchnia predykcji w projekcie MAPP 3D. Gdy są w scenie, zastępują strefy liczone z sali.</span>
         </label>
       )}
-      {item.kind === 'speaker_line' && <p className="text-xs text-[#e5e4e2]/60">Głośnik przesuwany w pobliżu linii przyciąga się do niej frontem (z Alt — bez przyciągania). Linia nie trafia do plików.</p>}
+      {item.kind === 'speaker_line' && <p className="text-xs text-[#e5e4e2]/60">Głośnik przesuwany w pobliżu linii przyciąga się do niej frontem (Alt wciśnięty w trakcie przeciągania — bez przyciągania). Linia nie trafia do plików.</p>}
       {item.kind === 'speaker' && (
         <p className="text-xs text-[#e5e4e2]/60">
           {angles && (angles.h || angles.v)
