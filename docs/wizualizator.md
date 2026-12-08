@@ -575,6 +575,12 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Źródło** — instrukcje QSC K.2 Series (rysunki wymiarowe K10.2 i K12.2, cechy z rys. 2–3, dane techniczne) i KS Series (rysunek wymiarowy KS212C, cechy z rys. 1, ustawianie i sztyce), zdjęcia produktów ze strony qsc.com (tył K12.2, KS212C). Bez plików CAD QSC.
 - **Pliki** — CRM: nowe `visualizationQsc.ts` (`qscModel`, `qscMeshes`, `QSC_SIZES`), `visualizationLibrary.ts` (modele QSC w `LIBRARY_MODELS`, `built`), `visualizationStructures.ts` (`Pieces` eksportowane), `visualizationSolids.ts`; Mac: `VisualizationStructures.swift` (`SceneStructures.qscModel`, `qscMeshes`; `SceneLibrary`); wizualizator: `structures.py` (`qsc_model`, `qsc_parts`, `LIBRARY`, `library_mesh`), test `test_qsc_models`, README; migracja `20261212290000_equipment_visual_qsc.sql`.
 
+## Nagłośnienie w palecie „Dodaj” z podkategoriami (u442)
+
+- **Podkategorie** (CRM, Mac) — w palecie „Dodaj” → „Nagłośnienie” głośniki z katalogu są w podkategoriach: Point source, Line array, Subwoofery, Monitory, Bateryjne (`speakerFamily` / `SceneSpeakerFamily`). Rodzaj z nazwy i modelu karty: „bater…”, „akumul…”, „battery” — bateryjne; subwoofer jak w u440 (`speakerIsSub`); „monitor”, „odsłuch”, „wedge” — monitory; rama do gron albo LINA w MAPP 3D, „liniow…”, „line array” — line array; reszta — point source. Pusta podkategoria jest zwinięta (licznik 0, po rozwinięciu — „Brak w katalogu”), żeby nowy sprzęt z wpisem „Wizualizacja” od razu trafiał na swoje miejsce.
+- **Nazwy** — w podkategorii głośnik ma nazwę modelu z karty (np. „K10.2”, „ART932-a”, „KS212C”, „LINA”) i markę obok, bo pełne nazwy kart („Kolumna Aktywna QSC K10.2”) były ucinane w wąskiej palecie; pełna nazwa — w dymku, szukanie obejmuje model, markę i pełną nazwę. Karta bez modelu — pełna nazwa jak dotąd.
+- **Pliki** — CRM: `visualizationScene.ts` (`SpeakerFamily`, `SPEAKER_FAMILIES`, `speakerFamily`), `VisualizationPalette.tsx`; Mac: `VisualizationSpeakerStack.swift` (`SceneSpeakerFamily`), `VisualizationPaletteView.swift`.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

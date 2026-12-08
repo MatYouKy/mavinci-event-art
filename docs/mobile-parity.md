@@ -3416,3 +3416,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Wizualizator** — `structures.py` (`qsc_parts`, `LIBRARY`), test `test_qsc_models`, README.
 - **Migracja** — `20261212290000_equipment_visual_qsc.sql` (wpisy „Wizualizacja” K12.2 i KS212C).
 - **Telefon, serwer** — bez zmian (wygląd z marki i modelu karty).
+
+## Nagłośnienie w palecie „Dodaj” z podkategoriami (u442)
+
+- **CRM** — `visualizationScene.ts` (`speakerFamily`), `VisualizationPalette.tsx` (podkategorie, model z marką, pełna nazwa w dymku).
+- **Mac** — `VisualizationSpeakerStack.swift` (`SceneSpeakerFamily`), `VisualizationPaletteView.swift` — te same reguły i kolejność.
+- **Wizualizator, telefon, serwer, migracja** — bez zmian (tylko paleta edytora).

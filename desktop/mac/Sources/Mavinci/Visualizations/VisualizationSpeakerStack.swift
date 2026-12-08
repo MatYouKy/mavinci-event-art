@@ -410,3 +410,33 @@ enum SceneSubwoofer {
         return (names.isEmpty ? items : out, names)
     }
 }
+
+// MARK: Rodzaj głośnika (u442)
+
+/// Rodzaj głośnika z karty — podkategoria „Nagłośnienie” w palecie (jak `speakerFamily` i `SPEAKER_FAMILIES` w CRM): bateryjny
+/// („bater…”, „akumul…”, „battery”), subwoofer (`SceneSubwoofer.isSub`), monitor („monitor”, „odsłuch”, „wedge”), line array (rama
+/// do gron albo LINA w MAPP 3D, „liniow…”, „line array”), inne — point source.
+enum SceneSpeakerFamily: String, CaseIterable, Identifiable {
+    case point, line, sub, monitor, battery
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .point: return "Point source"
+        case .line: return "Line array"
+        case .sub: return "Subwoofery"
+        case .monitor: return "Monitory"
+        case .battery: return "Bateryjne"
+        }
+    }
+
+    static func of(_ entry: SceneCatalogEntry?) -> SceneSpeakerFamily {
+        let text = "\(entry?.name ?? "") \(entry?.model ?? "")"
+        func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        if has("bater|akumul|battery") { return .battery }
+        if SceneSubwoofer.isSub(entry) { return .sub }
+        if has("monitor|odsłuch|odsluch|wedge") { return .monitor }
+        let frame = (entry?.mapp?["array_frame"] ?? "").trimmingCharacters(in: .whitespaces)
+        if !frame.isEmpty || SceneMeyer.model(entry) == .lina || has(#"liniow|line[\s-]?array"#) { return .line }
+        return .point
+    }
+}

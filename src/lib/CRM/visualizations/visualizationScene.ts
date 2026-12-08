@@ -339,6 +339,30 @@ export function speakerStackOf(
   return speakerStacks(entry).some((s) => s.value === stack) ? stack : 'ground';
 }
 
+/** Rodzaj głośnika z karty (u442) — podkategoria „Nagłośnienie” w palecie (Dodaj). */
+export type SpeakerFamily = 'point' | 'line' | 'sub' | 'monitor' | 'battery';
+export const SPEAKER_FAMILIES: readonly { value: SpeakerFamily; label: string }[] = [
+  { value: 'point', label: 'Point source' },
+  { value: 'line', label: 'Line array' },
+  { value: 'sub', label: 'Subwoofery' },
+  { value: 'monitor', label: 'Monitory' },
+  { value: 'battery', label: 'Bateryjne' },
+];
+
+/**
+ * Rodzaj głośnika z nazwy i modelu karty (u442): bateryjny („bater…”, „akumul…”, „battery”), subwoofer (`speakerIsSub`), monitor
+ * („monitor”, „odsłuch”, „wedge”), line array (rama do gron albo model liniowy Meyer Sound w MAPP 3D, „liniow…”, „line array”),
+ * inne — point source.
+ */
+export function speakerFamily(entry: Pick<SceneCatalogEntry, 'name' | 'model' | 'mapp'> | null | undefined): SpeakerFamily {
+  const text = `${entry?.name ?? ''} ${entry?.model ?? ''}`;
+  if (/bater|akumul|battery/i.test(text)) return 'battery';
+  if (speakerIsSub(entry)) return 'sub';
+  if (/monitor|odsłuch|odsluch|wedge/i.test(text)) return 'monitor';
+  if (String(entry?.mapp?.array_frame ?? '').trim() || meyerModel(entry) === 'LINA' || /liniow|line[\s-]?array/i.test(text)) return 'line';
+  return 'point';
+}
+
 /**
  * Subwoofery ustawione na statywie (albo podwieszone bez olinowania) w starszych scenach (u440): na podłogę (z = 0) — edytor
  * poprawia je po wczytaniu sceny z prawem zmian. Nazwy poprawionych — do komunikatu.

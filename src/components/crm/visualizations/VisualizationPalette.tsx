@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, LayoutGrid, Library, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import {
-  DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, trussSegmentFromCard, type SceneCatalogItem, type SceneGroup, type SceneKind,
+  DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, SPEAKER_FAMILIES, speakerFamily, trussSegmentFromCard, type SceneCatalogItem, type SceneGroup,
+  type SceneKind,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
@@ -16,7 +17,8 @@ import VisualizationHint from './VisualizationHint';
  * z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami) i „Kompozycje” (wazony
  * i świeczniki z piórami — „Na stoły” stawia kompozycję na zaznaczonych albo wszystkich stołach). Kliknięcie dodaje element
  * w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Szukanie filtruje liście drzewa. W trybie „Sala” paleta
- * ma tylko elementy sali (grupa „Sala”), w aranżacji — wszystko poza nimi.
+ * ma tylko elementy sali (grupa „Sala”), w aranżacji — wszystko poza nimi. Nagłośnienie (u442) — podkategorie z rodzaju głośnika
+ * (`speakerFamily`: point source, line array, subwoofery, monitory, bateryjne), w nich model (marka obok, pełna nazwa w dymku).
  */
 
 /**
@@ -36,6 +38,9 @@ interface Leaf {
   block?: SceneBlock;
   /** Kompozycja z biblioteki (opis, „Na stoły”). */
   composition?: DecorComposition;
+  /** Tekst obok nazwy (marka głośnika) i pełna nazwa z karty — w dymku i w szukaniu (u442). */
+  detail?: string;
+  full?: string;
 }
 interface Branch { id: string; label: string; leaves: Leaf[] }
 interface Group { id: SceneGroup | 'library' | 'compositions' | 'warehouse'; label: string; branches: Branch[] }
@@ -64,7 +69,24 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
     const branches: Branch[] = [];
     const loose: Leaf[] = [];
     for (const info of kinds) {
-      if (info.equipmentKind && info.equipmentKind !== 'any') {
+      if (info.kind === 'speaker') {
+        // Nagłośnienie (u442): podkategorie z rodzaju głośnika; w liście model (nazwy kart zaczynają się od „Kolumna Aktywna…”).
+        const entries = catalog.filter((c) => c.kind === 'speaker');
+        for (const family of SPEAKER_FAMILIES) {
+          const own = entries.filter((e) => speakerFamily(e.catalog) === family.value);
+          branches.push({
+            id: `speaker:${family.value}`, label: family.label, leaves: own.length
+              ? own.map((entry): Leaf => {
+                const model = entry.catalog.model?.trim() || '';
+                return {
+                  id: `speaker:${entry.equipmentId}`, label: model || entry.catalog.name, detail: model ? entry.catalog.brand?.trim() || undefined : undefined,
+                  full: entry.catalog.name, color: info.color, choice: { kind: 'speaker', equipmentId: entry.equipmentId },
+                };
+              })
+              : [{ id: `speaker:${family.value}:none`, label: 'Brak w katalogu — wpis „Wizualizacja” na karcie sprzętu', color: info.color, disabled: true }],
+          });
+        }
+      } else if (info.equipmentKind && info.equipmentKind !== 'any') {
         const entries = catalog.filter((c) => c.kind === info.kind);
         const leaves: Leaf[] = entries.length
           ? entries.map((entry) => ({ id: `${info.kind}:${entry.equipmentId}`, label: entry.catalog.name, color: info.color, choice: { kind: info.kind, equipmentId: entry.equipmentId } }))
@@ -150,7 +172,9 @@ export default function VisualizationPalette({
   const filtered = useMemo(() => (q
     ? tree.map((g) => ({
       ...g,
-      branches: g.branches.map((b) => ({ ...b, leaves: b.leaves.filter((l) => !l.disabled && `${b.label} ${l.label}`.toLowerCase().includes(q)) }))
+      branches: g.branches.map((b) => ({
+        ...b, leaves: b.leaves.filter((l) => !l.disabled && `${b.label} ${l.label} ${l.detail ?? ''} ${l.full ?? ''}`.toLowerCase().includes(q)),
+      }))
         .filter((b) => b.leaves.length),
     })).filter((g) => g.branches.length)
     : tree), [tree, q]);
@@ -207,7 +231,7 @@ export default function VisualizationPalette({
       title={leaf.block
         ? `${leaf.block.summary ?? `${leaf.block.count} el.`}${leaf.block.author ? ` · ${leaf.block.author}` : ''} — kliknij: w środku widoku, przeciągnij na scenę: w wybranym miejscu`
         : leaf.composition ? `${leaf.composition.summary} — kliknij: w środku widoku, przeciągnij na stół: na nim`
-        : leaf.choice ? 'Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu' : undefined}
+        : leaf.choice ? `${leaf.full ? `${leaf.full}. ` : ''}Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu` : undefined}
       className={`flex w-full min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left text-sm ${indent} ${leaf.disabled ? 'text-[#e5e4e2]/35' : 'text-[#e5e4e2] hover:bg-[#d3bb73]/10'} ${leaf.action ? 'text-[#d3bb73]' : ''} disabled:cursor-default`}>
       {leaf.action === 'tables' ? <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
         : leaf.action === 'composition' ? <Plus className="h-3.5 w-3.5 shrink-0" />
@@ -215,6 +239,7 @@ export default function VisualizationPalette({
         : leaf.block ? <Library className="h-3.5 w-3.5 shrink-0 text-[#d3bb73]" />
         : <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: leaf.color }} />}
       <span className="truncate">{leaf.label}</span>
+      {leaf.detail && <span className="shrink-0 text-xs text-[#e5e4e2]/45">{leaf.detail}</span>}
     </button>
   );
 
@@ -237,7 +262,7 @@ export default function VisualizationPalette({
                 <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} />{group.label}
               </button>
               {expanded && group.branches.map((branch) => (branch.label ? (
-                <details key={branch.id} open={!!q || branch.leaves.length <= 6} className="group">
+                <details key={branch.id} open={!!q || (branch.leaves.length <= 6 && branch.leaves.some((l) => !l.disabled))} className="group">
                   <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 pl-5 text-sm text-[#e5e4e2]/90 hover:bg-[#d3bb73]/5">
                     <ChevronRight className="h-3 w-3 shrink-0 transition-transform group-open:rotate-90" />{branch.label}
                     <span className="ml-auto pr-2 text-xs text-[#e5e4e2]/40">{branch.leaves.filter((l) => !l.disabled).length}</span>

@@ -4,7 +4,8 @@ import SwiftUI
 // Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
 // z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami) i „Kompozycje” (wazony
 // i świeczniki z piórami; „Na stoły” stawia kompozycję na zaznaczonych albo wszystkich stołach). Kliknięcie dodaje element
-// w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia.
+// w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Nagłośnienie (u442) — podkategorie z rodzaju głośnika
+// (`SceneSpeakerFamily`: point source, line array, subwoofery, monitory, bateryjne), w nich model (marka obok, pełna nazwa w dymku).
 
 /// Pozycja palety: rodzaj, sprzęt z katalogu, gotowa dekoracja, grupa z biblioteki (`block`) albo kompozycja z biblioteki
 /// (`composition`); przy przeciąganiu zapisana jako tekst.
@@ -72,6 +73,9 @@ private struct PaletteLeaf: Identifiable {
     var composition: DecorComposition? = nil
     /// Sprzęt z szukania w całym magazynie (u425) — wpis katalogu (bez wpisu „Wizualizacja” — prostopadłościan z wymiarów).
     var entry: SceneCatalogItem? = nil
+    /// Tekst obok nazwy (marka głośnika) i pełna nazwa z karty — w dymku i w szukaniu (u442).
+    var detail: String? = nil
+    var full: String? = nil
 }
 
 private struct PaletteBranch: Identifiable {
@@ -130,7 +134,24 @@ struct VisualizationPaletteView: View {
             var loose: [PaletteLeaf] = []
             // Kompozycje mają własną gałąź z biblioteki („Kompozycje”).
             for kind in group.kinds where kind != .composition {
-                if let equipment = kind.equipmentKind, equipment != .prop {
+                if kind == .speaker {
+                    // Nagłośnienie (u442): podkategorie z rodzaju głośnika; w liście model (nazwy kart zaczynają się od „Kolumna Aktywna…”).
+                    let entries = store.fullCatalog.filter { $0.sceneKind == .speaker }
+                    for family in SceneSpeakerFamily.allCases {
+                        let own = entries.filter { SceneSpeakerFamily.of($0.catalog) == family }
+                        let leaves: [PaletteLeaf] = own.isEmpty
+                            ? [PaletteLeaf(id: "speaker:\(family.rawValue):none", label: "Brak w katalogu — wpis „Wizualizacja” na karcie sprzętu",
+                                           color: kind.color, disabled: true)]
+                            : own.map { entry -> PaletteLeaf in
+                                let model = (entry.catalog.model ?? "").trimmingCharacters(in: .whitespaces)
+                                let brand = (entry.catalog.brand ?? "").trimmingCharacters(in: .whitespaces)
+                                return PaletteLeaf(id: "speaker:\(entry.equipmentId)", label: model.isEmpty ? entry.catalog.name : model, color: kind.color,
+                                                   choice: VisualizationPaletteChoice(kind: .speaker, equipmentID: entry.equipmentId),
+                                                   detail: model.isEmpty || brand.isEmpty ? nil : brand, full: entry.catalog.name)
+                            }
+                        branches.append(PaletteBranch(id: "speaker:\(family.rawValue)", label: family.label, leaves: leaves))
+                    }
+                } else if let equipment = kind.equipmentKind, equipment != .prop {
                     let entries = store.fullCatalog.filter { $0.sceneKind == kind }
                     var leaves = entries.isEmpty
                         ? [PaletteLeaf(id: "\(kind.rawValue):none", label: "Brak w katalogu — wpis „Wizualizacja” na karcie sprzętu", color: kind.color, disabled: true)]
@@ -189,7 +210,9 @@ struct VisualizationPaletteView: View {
     private func filteredTree(_ q: String) -> [PaletteGroup] {
         tree.compactMap { group in
             let branches = group.branches.compactMap { branch -> PaletteBranch? in
-                let leaves = branch.leaves.filter { !$0.disabled && "\(branch.label) \($0.label)".lowercased().contains(q) }
+                let leaves = branch.leaves.filter { leaf in
+                    !leaf.disabled && "\(branch.label) \(leaf.label) \(leaf.detail ?? "") \(leaf.full ?? "")".lowercased().contains(q)
+                }
                 return leaves.isEmpty ? nil : PaletteBranch(id: branch.id, label: branch.label, leaves: leaves)
             }
             return branches.isEmpty ? nil : PaletteGroup(id: group.id, label: group.label, branches: branches)
@@ -222,7 +245,7 @@ struct VisualizationPaletteView: View {
                                     if branch.label.isEmpty {
                                         ForEach(branch.leaves) { leaf in leafRow(leaf) }
                                     } else {
-                                        DisclosureGroup(isExpanded: Binding(get: { !query.isEmpty || ((branch.leaves.count <= 6) != toggled.contains(branch.id)) }, set: { _ in
+                                        DisclosureGroup(isExpanded: Binding(get: { !query.isEmpty || (Self.opens(branch) != toggled.contains(branch.id)) }, set: { _ in
                                             if toggled.contains(branch.id) { toggled.remove(branch.id) } else { toggled.insert(branch.id) }
                                         })) {
                                             VStack(alignment: .leading, spacing: 1) { ForEach(branch.leaves) { leaf in leafRow(leaf) } }
@@ -285,6 +308,9 @@ struct VisualizationPaletteView: View {
                     RoundedRectangle(cornerRadius: 2).fill(leaf.color).frame(width: 10, height: 10)
                 }
                 Text(leaf.label).lineLimit(1).truncationMode(.tail)
+                if let detail = leaf.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+                }
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
@@ -319,11 +345,16 @@ struct VisualizationPaletteView: View {
         }
     }
 
+    /// Rodzaj rozwinięty domyślnie: do 6 pozycji i coś z katalogu (pusta podkategoria — zwinięta).
+    private static func opens(_ branch: PaletteBranch) -> Bool {
+        branch.leaves.count <= 6 && branch.leaves.contains(where: { !$0.disabled })
+    }
+
     private func help(_ leaf: PaletteLeaf) -> String {
         if leaf.action == .stand { return "Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”)." }
         if leaf.entry != nil { return "Sprzęt bez wpisu „Wizualizacja” — stanie jako prostopadłościan z wymiarów karty. Kliknij — w środku widoku." }
         guard leaf.choice != nil else { return "" }
-        let hint = "Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu"
+        let hint = (leaf.full.map { "\($0). " } ?? "") + "Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu"
         if let composition = leaf.composition { return composition.summary + ". " + hint }
         guard let block = leaf.block else { return hint }
         var text = block.summary ?? "\(block.count) el."
