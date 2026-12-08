@@ -715,6 +715,46 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     setGroupNames((names) => ({ ...names, [groupId]: nextGroupName(usedGroupNames(latest.current, names)) }));
     apply(result.items);
   };
+  /**
+   * Szybkie łączenie (u425): dwa stykające się elementy (ikona powiązania przy kursorze) — w jedną grupę razem z grupami, do których
+   * już należą; zaznaczona nowa grupa.
+   */
+  const quickLink = (a: string, b: string) => {
+    if (!canEdit) return;
+    const ids = Array.from(new Set([...clickSelection(latest.current, a), ...clickSelection(latest.current, b)]));
+    const groupId = newId();
+    const result = groupSelection(latest.current, ids, groupId);
+    if (!result.items) { showSnackbar(result.error, 'warning'); return; }
+    const name = nextGroupName(usedGroupNames(latest.current, groupNames));
+    setGroupNames((names) => ({ ...names, [groupId]: name }));
+    apply(result.items);
+    setSelection(ids);
+    showSnackbar(`Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
+  };
+  /** „Statyw Gravity” z palety (u425): zaznaczone urządzenia oświetleniowe i głośniki stają na statywie (jak „Mocowanie” w panelu). */
+  const standSelected = () => {
+    if (!canEdit) return;
+    const targets = new Set(latest.current.filter((i) => selection.includes(i.id) && (i.kind === 'fixture' || i.kind === 'speaker')).map((i) => i.id));
+    if (!targets.size) {
+      showSnackbar('Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”).', 'info');
+      return;
+    }
+    apply(latest.current.map((item) => {
+      if (!targets.has(item.id)) return item;
+      const params = item.kind === 'fixture' ? { ...item.params, mount: 'stand' } : { ...item.params, stack: 'stand' };
+      return { ...item, ...standPatch(item, params, true) };
+    }));
+    showSnackbar(`Na statywie Gravity: ${targets.size} ${targets.size === 1 ? 'element' : 'elementy'} — wysokość statywu w polu „Wysokość”.`, 'success');
+  };
+  /** Szukanie w całym magazynie z palety (u425): sprzęt bez wpisu „Wizualizacja” — jako prostopadłościan z wymiarów karty. */
+  const searchWarehouse = useCallback(async (query: string): Promise<SceneCatalogItem[]> => {
+    try {
+      const data = await visualizationGet('equipment', { q: query });
+      return (data.items || []) as SceneCatalogItem[];
+    } catch {
+      return [];
+    }
+  }, []);
   const ungroup = () => {
     const result = ungroupSelection(latest.current, selection);
     if (!result.items) { showSnackbar(result.error, 'warning'); return; }
@@ -1039,7 +1079,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (choice.composition) { insertComposition(choice.composition, at); return; }
     const info = sceneKindInfo(choice.kind);
     if (info.equipmentKind === null) { add(choice.kind, null, choice.preset ?? null, at); return; }
-    const entry = choice.equipmentId ? allCatalog[choice.equipmentId] : null;
+    // Sprzęt z wyszukiwania w całym magazynie (u425) — wpis katalogu przychodzi z palety.
+    const entry = choice.entry ?? (choice.equipmentId ? allCatalog[choice.equipmentId] : null);
     if (entry) add(choice.kind, entry, null, at);
     else setPicker({ kind: choice.kind });
   };
@@ -1490,6 +1531,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           <VisualizationPalette mode={mode} catalog={fullCatalog} blocks={blocks} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
             header={mode === 'room' ? <RoomDrawTools canEdit={canEdit} kind={drawKind} op={drawOp} onKind={setDrawKind} onOp={setDrawOp} /> : null}
             onTables={() => setTablesOpen(true)} onOther={() => setPicker({ kind: 'prop' })}
+            onStand={standSelected} onSearch={searchWarehouse}
             onRenameBlock={(block) => setBlockDialog({ mode: 'rename', block })} onDeleteBlock={(block) => { void deleteBlock(block); }}
             compositions={decor ? decor.compositions : null} onNewComposition={() => setComposer({ itemId: null })}
             onCompositionTables={(c) => placeOnTables(c.config, c.name, c.id)} />
@@ -1506,6 +1548,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             pickHint={pickHint} onPick={onPick}
             power={power?.points ?? []} powerLinks={powerUse.links} lockedReason={null}
             graphics={graphicUrls} onGraphicDrop={canEdit ? (itemId, file) => { void placeGraphic(itemId, file); } : null}
+            onQuickLink={canEdit && mode === 'arrange' ? quickLink : null}
             reference={settings.reference} floor={settings.floor}
             lighting={settings.lighting} onLightingChange={canEdit ? changeLighting : null} />
           <input ref={graphicInput} type="file" accept="image/*" className="hidden"

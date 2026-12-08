@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, LayoutGrid, Library, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import {
   DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, type SceneCatalogItem, type SceneGroup, type SceneKind,
@@ -23,18 +23,22 @@ import VisualizationHint from './VisualizationHint';
  * Pozycja palety: rodzaj (sprzęt z katalogu, gotowa dekoracja), grupa z biblioteki (`block`) albo kompozycja z biblioteki
  * (`composition`) — przy dwóch ostatnich `kind` bez znaczenia.
  */
-export interface PaletteChoice { kind: SceneKind; equipmentId?: string | null; preset?: string | null; block?: string | null; composition?: string | null }
+export interface PaletteChoice {
+  kind: SceneKind; equipmentId?: string | null; preset?: string | null; block?: string | null; composition?: string | null;
+  /** Sprzęt z szukania w całym magazynie (u425) — wpis katalogu (bez wpisu „Wizualizacja” — prostopadłościan z wymiarów karty). */
+  entry?: SceneCatalogItem | null;
+}
 export const PALETTE_MIME = 'application/x-mavinci-scene';
 
 interface Leaf {
-  id: string; label: string; choice?: PaletteChoice; action?: 'tables' | 'other' | 'composition'; disabled?: boolean; color: string;
+  id: string; label: string; choice?: PaletteChoice; action?: 'tables' | 'other' | 'composition' | 'stand'; disabled?: boolean; color: string;
   /** Grupa z biblioteki: opis i czy wolno zmienić nazwę / usunąć. */
   block?: SceneBlock;
   /** Kompozycja z biblioteki (opis, „Na stoły”). */
   composition?: DecorComposition;
 }
 interface Branch { id: string; label: string; leaves: Leaf[] }
-interface Group { id: SceneGroup | 'library' | 'compositions'; label: string; branches: Branch[] }
+interface Group { id: SceneGroup | 'library' | 'compositions' | 'warehouse'; label: string; branches: Branch[] }
 
 const LIBRARY_COLOR = '#d3bb73';
 
@@ -77,6 +81,8 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
       }
     }
     if (group.id === 'meble') loose.push({ id: 'tables', label: 'Rozstaw stoły…', color: '#d3bb73', action: 'tables' });
+    // Statyw Gravity (u416) jest częścią urządzenia albo głośnika — z palety stawia na nim zaznaczone (u425).
+    if (group.id === 'konstrukcje') loose.push({ id: 'stand', label: 'Statyw Gravity (pod zaznaczone urządzenie albo głośnik)', color: '#8d939a', action: 'stand' });
     // Grupa z jednym rodzajem sprzętu (np. Oświetlenie) — sprzęt od razu pod grupą.
     if (branches.length === 1 && !loose.length) return { id: group.id, label: group.label, branches: [{ ...branches[0], id: `${group.id}-all`, label: '' }] };
     if (loose.length) branches.push({ id: `${group.id}-loose`, label: '', leaves: loose });
@@ -86,6 +92,7 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
 
 export default function VisualizationPalette({
   mode, header, catalog, blocks, disabled, onPick, onTables, onOther, onRenameBlock, onDeleteBlock, compositions, onNewComposition, onCompositionTables,
+  onStand, onSearch,
 }: {
   /** Tryb edytora: „Sala” — tylko elementy sali (słup, okno, drzwi), „Aranżacja” — wszystko poza nimi. */
   mode: 'room' | 'arrange';
@@ -104,14 +111,37 @@ export default function VisualizationPalette({
   compositions: DecorComposition[] | null;
   onNewComposition: () => void;
   onCompositionTables: (composition: DecorComposition) => void;
+  /** „Statyw Gravity” — zaznaczone urządzenia i głośniki na statywie (u425). */
+  onStand: () => void;
+  /** Szukanie w całym magazynie (u425): sprzęt bez wpisu „Wizualizacja” (od 2 znaków). */
+  onSearch: (query: string) => Promise<SceneCatalogItem[]>;
 }) {
   const [query, setQuery] = useState('');
+  const [found, setFound] = useState<{ query: string; items: SceneCatalogItem[] } | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({ library: true, compositions: true, scena: true, meble: true });
   const tree = useMemo(() => {
     const all = buildTree(catalog, blocks ?? [], compositions).filter((g) => (mode === 'room' ? g.id === 'sala' : g.id !== 'sala'));
     return blocks ? all : all.filter((g) => g.id !== 'library');
   }, [catalog, blocks, compositions, mode]);
   const q = query.trim().toLowerCase();
+  // Szukanie w magazynie (u425): po chwili od ostatniego znaku; sprzęt z wpisem „Wizualizacja” jest już w drzewie.
+  useEffect(() => {
+    if (mode === 'room' || q.length < 2) return;
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      void onSearch(q).then((items) => { if (alive) setFound({ query: q, items }); });
+    }, 300);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [q, mode, onSearch]);
+  const warehouse = useMemo((): Group | null => {
+    if (!found || found.query !== q || q.length < 2) return null;
+    const known = new Set(catalog.map((c) => c.equipmentId));
+    const leaves = found.items.filter((item) => !known.has(item.equipmentId)).map((item): Leaf => ({
+      id: `warehouse:${item.equipmentId}`, label: item.catalog.name, color: '#7c8796',
+      choice: { kind: item.kind, equipmentId: item.equipmentId, entry: item },
+    }));
+    return leaves.length ? { id: 'warehouse', label: 'Z magazynu — bez wpisu „Wizualizacja” (prostopadłościan z wymiarów)', branches: [{ id: 'warehouse', label: '', leaves }] } : null;
+  }, [found, q, catalog]);
   const filtered = useMemo(() => (q
     ? tree.map((g) => ({
       ...g,
@@ -125,6 +155,7 @@ export default function VisualizationPalette({
     if (leaf.action === 'tables') onTables();
     else if (leaf.action === 'other') onOther();
     else if (leaf.action === 'composition') onNewComposition();
+    else if (leaf.action === 'stand') onStand();
     else if (leaf.choice) onPick(leaf.choice);
   };
 
@@ -188,10 +219,11 @@ export default function VisualizationPalette({
       <h3 className="font-atom text-sm uppercase text-[#d3bb73]">{mode === 'room' ? 'Elementy sali' : 'Dodaj'}</h3>
       <div className="relative">
         <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#e5e4e2]/40" />
-        <input className={`${inputClass} py-1.5 pl-8 text-xs`} placeholder="Szukaj elementu…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input className={`${inputClass} py-1.5 pl-8 text-xs`} placeholder={mode === 'room' ? 'Szukaj elementu…' : 'Szukaj w palecie i w całym magazynie…'}
+          value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
-        {filtered.map((group) => {
+        {[...filtered, ...(warehouse ? [warehouse] : [])].map((group) => {
           const expanded = !!q || mode === 'room' || !!open[group.id];
           return (
             <div key={group.id}>
@@ -213,7 +245,14 @@ export default function VisualizationPalette({
             </div>
           );
         })}
-        {!filtered.length && <p className="px-2 py-4 text-center text-xs text-[#e5e4e2]/50">Nic nie pasuje do „{query}”.</p>}
+        {!filtered.length && !warehouse && (
+          <p className="px-2 py-4 text-center text-xs text-[#e5e4e2]/50">
+            Nic nie pasuje do „{query}”{q.length >= 2 && mode !== 'room' ? ' — także w magazynie (sprzęt z wymiarami na karcie)' : ''}.
+          </p>
+        )}
+        {!q && mode !== 'room' && (
+          <p className="px-2 pt-2 text-[11px] text-[#e5e4e2]/40">Brakuje sprzętu? Wpisz nazwę — szukanie obejmuje cały magazyn (sprzęt bez wpisu „Wizualizacja” stanie jako prostopadłościan z wymiarów karty).</p>
+        )}
       </div>
     </div>
   );

@@ -3318,3 +3318,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Telefon** — `mobile/src/lib/equipmentVisualProfile.ts` (kopia `visualProfile.ts` — bryła na karcie).
 - **Mac** — `VisualizationStructures.swift`, `VisualizationLights.swift`, `VisualizationLightFields.swift`, `Warehouse/EquipmentVisualTab.swift`.
 - **Wizualizator** — `structures.py` (`_projector`), test `test_gobo_projector`. **Migracja** — `20261212280000_equipment_visual_gobo_projector.sql`.
+
+## Paleta z całym magazynem i szybkie łączenie (u425)
+
+- **CRM** — `VisualizationPalette.tsx` (szukanie w magazynie, „Statyw Gravity”), `VisualizationEditor.tsx` (`quickLink`, `standSelected`, `searchWarehouse`, sprzęt z szukania w palecie), `VisualizationCanvas.tsx` (ikona powiązania przy kursorze), `visualizationGroups.ts` (`shapeGap`, `linkPartner`).
+- **Mac** — `VisualizationPaletteView.swift`, `VisualizationsStore.swift` (`linkPartner`, `quickLink`, `standSelected`), `VisualizationCanvasView.swift` (ikona powiązania).
+- **Serwer, telefon, wizualizator, migracja** — bez zmian (szukanie korzysta z `op=equipment`).

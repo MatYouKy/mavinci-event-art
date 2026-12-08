@@ -50,7 +50,19 @@ enum SceneViewMode: String, CaseIterable, Identifiable {
 
 /// Kamera edytora 3D: widok, cel, odległość (3D) i połowa wysokości kadru (rzuty) — wspólne dla paska edytora
 /// (dopasowanie, środek widoku dla nowych elementów) i widoku SceneKit.
+/// Szybkie łączenie (u425): para stykających się elementów pod kursorem i miejsce ikony (punkt widoku AppKit, y w górę).
+struct SceneQuickLink: Equatable {
+    let a: String
+    let b: String
+    let x: Double
+    let y: Double
+    let label: String
+}
+
 @MainActor final class VisualizationSceneController: ObservableObject {
+    /// Szybkie łączenie (u425): ikona powiązania przy kursorze; kursor nad ikoną — nie znika.
+    @Published var link: SceneQuickLink?
+    var linkHovered = false
     static let modeKey = "visualizations.viewMode"
     @Published private(set) var mode: SceneViewMode
     @Published var walls = true
@@ -132,6 +144,24 @@ struct VisualizationCanvasView: View {
     var body: some View {
         GeometryReader { geo in
             VisualizationSceneView(store: store, controller: controller)
+                .overlay(alignment: .topLeading) {
+                    // Szybkie łączenie (u425): dwa stykające się elementy w jedną grupę.
+                    if let link = controller.link, store.canEdit {
+                        Button {
+                            store.quickLink(link.a, link.b)
+                            controller.link = nil
+                        } label: {
+                            Image(systemName: "link").font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 26)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+                        .overlay(Circle().stroke(Color.accentColor, lineWidth: 1))
+                        .onHover { controller.linkHovered = $0 }
+                        .help("Połącz w grupę: \(link.label)")
+                        .offset(x: link.x + 12, y: geo.size.height - link.y + 12)
+                    }
+                }
                 .dropDestination(for: String.self) { payloads, location in
                     // Pozycja z palety upuszczona na podłogę (punkt SwiftUI → punkt widoku AppKit, y w górę).
                     guard store.canEdit, let payload = payloads.first, let choice = VisualizationPaletteChoice(payload),
@@ -2248,6 +2278,33 @@ final class VisualizationSCNView: SCNView {
             }
         }
         if controller.readout.text != text { controller.readout.text = text }
+        updateLink(p)
+    }
+
+    /// Szybkie łączenie (u425, jak `findLink` w CRM): element pod kursorem i najbliższy stykający się z nim — ikona przy kursorze
+    /// (zostaje w miejscu, póki para ta sama; znika chwilę po zejściu z pary). Sprawdzane najwyżej co 80 ms.
+    private var linkChecked = Date.distantPast
+    private var linkHide: Task<Void, Never>?
+
+    private func updateLink(_ p: CGPoint) {
+        guard store.canEdit, store.editorMode == .arrange, drag == nil else { return }
+        let now = Date()
+        guard now.timeIntervalSince(linkChecked) > 0.08 else { return }
+        linkChecked = now
+        if let hit = hitItem(p), let partner = store.linkPartner(hit.id) {
+            linkHide?.cancel()
+            linkHide = nil
+            if let current = controller.link, current.a == hit.id, current.b == partner { return }
+            let names = [hit.id, partner].map { id in store.items.first { $0.id == id }?.name ?? "element" }
+            controller.link = SceneQuickLink(a: hit.id, b: partner, x: Double(p.x), y: Double(p.y), label: "\(names[0]) + \(names[1])")
+        } else if controller.link != nil, linkHide == nil {
+            linkHide = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.linkHide = nil
+                if !self.controller.linkHovered { self.controller.link = nil }
+            }
+        }
     }
 
     func hoverEnded() {

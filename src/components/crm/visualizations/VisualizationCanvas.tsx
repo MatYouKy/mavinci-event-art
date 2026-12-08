@@ -4,9 +4,9 @@ import {
   useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject,
   type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Maximize2, PlugZap, Radar } from 'lucide-react';
+import { CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Link2, Maximize2, PlugZap, Radar } from 'lucide-react';
 import {
-  LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, screenGain, screenLevel,
+  LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, sceneItemShape, screenGain, screenLevel,
   floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
   type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -16,7 +16,7 @@ import {
 import {
   TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, snapToWall, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
-import { clickSelection, elementsLabel } from '@/lib/CRM/visualizations/visualizationGroups';
+import { clickSelection, elementsLabel, linkPartner } from '@/lib/CRM/visualizations/visualizationGroups';
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
 import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
 import { libraryModel, loadLibraryModel } from '@/lib/CRM/visualizations/visualizationLibrary';
@@ -114,6 +114,8 @@ interface Props {
    */
   graphics: Record<string, string>;
   onGraphicDrop: ((itemId: string, file: File) => void) | null;
+  /** Szybkie łączenie (u425): dwa stykające się elementy w jedną grupę (ikona przy kursorze); `null` — bez łączenia. */
+  onQuickLink?: ((a: string, b: string) => void) | null;
   /** Linia odniesienia (np. ściana przy ekranie): na widoku z wymiarem do zaznaczonego elementu, odległość kursora. */
   reference: SceneReference | null;
   /** Podłoga sali (deski, płytki, wykładzina, beton) — wzór na podłodze; `null` — jasna. */
@@ -281,6 +283,7 @@ export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
   axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor, viewer = false, hidden,
+  onQuickLink = null,
   lighting = null, onLightingChange = null,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
@@ -300,6 +303,10 @@ export default function VisualizationCanvas({
   const [angleHint, setAngleHint] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState(0);
   const readout = useRef<HTMLDivElement>(null);
+  /** Szybkie łączenie (u425): para stykających się elementów pod kursorem i miejsce ikony (w pikselach widoku). */
+  const [link, setLink] = useState<{ a: string; b: string; x: number; y: number; label: string } | null>(null);
+  const linkHide = useRef<number | null>(null);
+  const linkCheck = useRef(0);
   const toggleLayer = (key: keyof Layers) => setLayers((current) => {
     const next = { ...current, [key]: !current[key] };
     try { window.localStorage.setItem(LAYERS_KEY, JSON.stringify(next)); } catch { /* bez pamięci warstw */ }
@@ -962,6 +969,7 @@ export default function VisualizationCanvas({
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    setLink(null);
     event.currentTarget.setPointerCapture?.(event.pointerId);
     // Widok „Gość”: fokus na widoku — klawisze chodu działają po kliknięciu w scenę.
     if (state.current.mode === 'walk') event.currentTarget.focus({ preventScroll: true });
@@ -1098,6 +1106,29 @@ export default function VisualizationCanvas({
     el.textContent = `X ${metres(p[0])} · Y ${metres(p[1])} m · od osi ${metres(Math.abs(c.across))} m ${c.across >= 0 ? 'w lewo' : 'w prawo'}, od sceny ${metres(c.along)} m${fromLine}`;
   };
 
+  /**
+   * Szybkie łączenie (u425): element pod kursorem i najbliższy stykający się z nim (obrysy do 5 cm, inna grupa) — ikona powiązania
+   * obok kursora (zostaje w miejscu, póki para ta sama; znika chwilę po zejściu z pary). Sprawdzane najwyżej co 80 ms.
+   */
+  const findLink = (clientX: number, clientY: number) => {
+    const now = performance.now();
+    if (now - linkCheck.current < 80) return;
+    linkCheck.current = now;
+    const r = ray(clientX, clientY);
+    const hit = r ? pickItem(r.origin, r.dir, live.current.filter((i) => !ROOM_KINDS.includes(i.kind)), entryOf, ceiling) : null;
+    const partner = hit ? linkPartner(live.current, hit.id, (i) => sceneItemShape(i, entryOf(i)), (i) => ROOM_KINDS.includes(i.kind)) : null;
+    if (hit && partner) {
+      if (linkHide.current !== null) { window.clearTimeout(linkHide.current); linkHide.current = null; }
+      const rect = glCanvas.current?.getBoundingClientRect();
+      const names = [hit.id, partner].map((id) => live.current.find((i) => i.id === id)?.name ?? 'element');
+      setLink((current) => (current && current.a === hit.id && current.b === partner ? current : {
+        a: hit.id, b: partner, x: clientX - (rect?.left ?? 0) + 12, y: clientY - (rect?.top ?? 0) + 12, label: `${names[0]} + ${names[1]}`,
+      }));
+    } else if (linkHide.current === null) {
+      linkHide.current = window.setTimeout(() => { linkHide.current = null; setLink(null); }, 700);
+    }
+  };
+
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.pointerType === 'touch' && touches.current.has(event.pointerId)) {
       touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -1110,7 +1141,10 @@ export default function VisualizationCanvas({
     }
     if (!viewer) showReadout(event.clientX, event.clientY);
     const d = drag.current;
-    if (!d) return;
+    if (!d) {
+      if (onQuickLink && event.pointerType !== 'touch') findLink(event.clientX, event.clientY);
+      return;
+    }
     const s = state.current;
     const cam = camera.current;
     if (d.mode === 'orbit' || d.mode === 'pan') {
@@ -1526,6 +1560,16 @@ export default function VisualizationCanvas({
         )}
       </div>
       <div ref={readout} className="pointer-events-none absolute bottom-9 left-2 rounded bg-white/85 px-2 text-[11px] tabular-nums text-[#1f2330] empty:hidden" />
+      {link && onQuickLink && (
+        <button type="button" aria-label={`Połącz w grupę: ${link.label}`} title={`Połącz w grupę: ${link.label}`}
+          style={{ left: link.x, top: link.y }}
+          onMouseEnter={() => { if (linkHide.current !== null) { window.clearTimeout(linkHide.current); linkHide.current = null; } }}
+          onMouseLeave={() => { linkHide.current = window.setTimeout(() => { linkHide.current = null; setLink(null); }, 700); }}
+          onClick={() => { onQuickLink(link.a, link.b); setLink(null); }}
+          className="absolute z-10 flex h-7 w-7 items-center justify-center rounded-full border border-[#d3bb73] bg-[#1c1f33] text-[#d3bb73] shadow-md hover:bg-[#d3bb73] hover:text-[#1c1f33]">
+          <Link2 className="h-4 w-4" />
+        </button>
+      )}
       <div className={`pointer-events-none absolute bottom-2 left-2 max-w-[80%] rounded px-2 py-1 text-[11px] ${lockedReason ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#1f2330]'}`}>{hint}</div>
       {failed && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#f4f3ee] p-6 text-center text-sm text-[#1f2330]">{failed}</div>

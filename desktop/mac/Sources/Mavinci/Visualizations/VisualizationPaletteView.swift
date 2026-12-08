@@ -59,7 +59,7 @@ struct VisualizationPaletteChoice: Equatable {
 }
 
 private struct PaletteLeaf: Identifiable {
-    enum Action { case tables, other, composition }
+    enum Action { case tables, other, composition, stand }
     let id: String
     let label: String
     let color: Color
@@ -70,6 +70,8 @@ private struct PaletteLeaf: Identifiable {
     var block: SceneBlock? = nil
     /// Kompozycja z biblioteki (opis, „Na stoły”).
     var composition: DecorComposition? = nil
+    /// Sprzęt z szukania w całym magazynie (u425) — wpis katalogu (bez wpisu „Wizualizacja” — prostopadłościan z wymiarów).
+    var entry: SceneCatalogItem? = nil
 }
 
 private struct PaletteBranch: Identifiable {
@@ -91,6 +93,7 @@ struct VisualizationPaletteView: View {
     let pickOther: () -> Void
     let openTables: () -> Void
     @State private var query = ""
+    @State private var found: (query: String, items: [SceneCatalogItem])?
     @State private var expanded: Set<String> = ["library", "compositions", "scena", "meble"]
     /// Rodzaje rozwinięte albo zwinięte ręcznie (domyślnie rozwinięte do 6 pozycji).
     @State private var toggled: Set<String> = []
@@ -146,6 +149,10 @@ struct VisualizationPaletteView: View {
                 }
             }
             if group == .meble { loose.append(PaletteLeaf(id: "tables", label: "Rozstaw stoły…", color: .accentColor, action: .tables)) }
+            // Statyw Gravity (u416) jest częścią urządzenia albo głośnika — z palety stawia na nim zaznaczone (u425).
+            if group == .konstrukcje {
+                loose.append(PaletteLeaf(id: "stand", label: "Statyw Gravity (pod zaznaczone urządzenie albo głośnik)", color: .gray, action: .stand))
+            }
             if branches.count == 1 && loose.isEmpty {
                 return PaletteGroup(id: group.rawValue, label: group.label, branches: [PaletteBranch(id: "\(group.rawValue)-all", label: "", leaves: branches[0].leaves)])
             }
@@ -156,10 +163,26 @@ struct VisualizationPaletteView: View {
         return [library, compositions].compactMap { $0 } + groups
     }
 
+    /// Szukanie w całym magazynie (u425): sprzęt bez wpisu „Wizualizacja” (od 2 znaków) — grupa „Z magazynu”.
+    private var warehouse: PaletteGroup? {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard store.editorMode != .room, q.count >= 2, let found, found.query == q else { return nil }
+        let known = Set(store.fullCatalog.map(\.equipmentId))
+        let leaves = found.items.filter { !known.contains($0.equipmentId) }.map { item in
+            PaletteLeaf(id: "warehouse:\(item.equipmentId)", label: item.catalog.name, color: .gray, entry: item)
+        }
+        return leaves.isEmpty ? nil : PaletteGroup(id: "warehouse", label: "Z magazynu — bez wpisu „Wizualizacja” (prostopadłościan z wymiarów)",
+                                                   branches: [PaletteBranch(id: "warehouse", label: "", leaves: leaves)])
+    }
+
     private var filtered: [PaletteGroup] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return tree }
-        return tree.compactMap { group in
+        return filteredTree(q) + (warehouse.map { [$0] } ?? [])
+    }
+
+    private func filteredTree(_ q: String) -> [PaletteGroup] {
+        tree.compactMap { group in
             let branches = group.branches.compactMap { branch -> PaletteBranch? in
                 let leaves = branch.leaves.filter { !$0.disabled && "\(branch.label) \($0.label)".lowercased().contains(q) }
                 return leaves.isEmpty ? nil : PaletteBranch(id: branch.id, label: branch.label, leaves: leaves)
@@ -171,7 +194,18 @@ struct VisualizationPaletteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(store.editorMode == .room ? "Elementy sali" : "Dodaj").font(.headline)
-            TextField("Szukaj elementu…", text: $query).textFieldStyle(.roundedBorder).controlSize(.small)
+            TextField(store.editorMode == .room ? "Szukaj elementu…" : "Szukaj w palecie i w całym magazynie…", text: $query)
+                .textFieldStyle(.roundedBorder).controlSize(.small)
+                .task(id: query) {
+                    // Szukanie w magazynie po chwili od ostatniego znaku (u425).
+                    let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+                    guard store.editorMode != .room, q.count >= 2 else { return }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    guard !Task.isCancelled else { return }
+                    let items = await store.searchEquipment(q)
+                    guard !Task.isCancelled else { return }
+                    found = (q, items)
+                }
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(filtered) { group in
@@ -204,6 +238,10 @@ struct VisualizationPaletteView: View {
                     if filtered.isEmpty {
                         Text("Nic nie pasuje do „\(query)”.").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
                     }
+                    if query.isEmpty && store.editorMode != .room {
+                        Text("Brakuje sprzętu? Wpisz nazwę — szukanie obejmuje cały magazyn (sprzęt bez wpisu „Wizualizacja” stanie jako prostopadłościan z wymiarów karty).")
+                            .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+                    }
                 }
                 .padding(.trailing, 4)
             }
@@ -220,7 +258,13 @@ struct VisualizationPaletteView: View {
             case .tables?: openTables()
             case .other?: pickOther()
             case .composition?: store.composer = VisualizationComposerTarget(itemID: nil, at: center())
-            case nil: if let choice = leaf.choice { store.choosePalette(choice, at: center(), dropped: false) }
+            case .stand?: store.standSelected()
+            case nil:
+                if let entry = leaf.entry {
+                    store.add(entry.sceneKind, entry: entry, at: center())
+                } else if let choice = leaf.choice {
+                    store.choosePalette(choice, at: center(), dropped: false)
+                }
             }
         } label: {
             HStack(spacing: 6) {
@@ -271,6 +315,8 @@ struct VisualizationPaletteView: View {
     }
 
     private func help(_ leaf: PaletteLeaf) -> String {
+        if leaf.action == .stand { return "Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”)." }
+        if leaf.entry != nil { return "Sprzęt bez wpisu „Wizualizacja” — stanie jako prostopadłościan z wymiarów karty. Kliknij — w środku widoku." }
         guard leaf.choice != nil else { return "" }
         let hint = "Kliknij — w środku widoku; przeciągnij na scenę — w wybranym miejscu"
         if let composition = leaf.composition { return composition.summary + ". " + hint }

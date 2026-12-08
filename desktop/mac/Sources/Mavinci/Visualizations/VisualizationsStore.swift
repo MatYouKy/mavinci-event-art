@@ -1254,6 +1254,98 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
     }
 
+    // MARK: Szybkie łączenie (u425, jak `linkPartner` i „quickLink” w CRM)
+
+    /// Odstęp obrysów [m], przy którym dwa elementy uznaje się za stykające się.
+    static let linkGap = 0.05
+
+    private static func ring(_ shape: SceneShape) -> [CGPoint] {
+        switch shape {
+        case .polygon(let points): return points
+        case .circle(let center, let radius, _):
+            return (0..<24).map { k in
+                let a = Double(k) * .pi / 12
+                return CGPoint(x: Double(center.x) + cos(a) * radius, y: Double(center.y) + sin(a) * radius)
+            }
+        }
+    }
+
+    private static func inside(_ p: CGPoint, _ ring: [CGPoint]) -> Bool {
+        var result = false
+        var j = ring.count - 1
+        for i in ring.indices {
+            let a = ring[i], b = ring[j]
+            if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { result.toggle() }
+            j = i
+        }
+        return result
+    }
+
+    private static func segment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> Double {
+        let dx = Double(b.x - a.x), dy = Double(b.y - a.y)
+        let l2 = dx * dx + dy * dy
+        let t = l2 > 0 ? min(1, max(0, (Double(p.x - a.x) * dx + Double(p.y - a.y) * dy) / l2)) : 0
+        return hypot(Double(p.x) - (Double(a.x) + t * dx), Double(p.y) - (Double(a.y) + t * dy))
+    }
+
+    /// Najmniejsza odległość obrysów na rzucie [m]; 0 — zachodzą na siebie.
+    static func shapeGap(_ a: SceneShape, _ b: SceneShape) -> Double {
+        let ra = ring(a), rb = ring(b)
+        if ra.contains(where: { inside($0, rb) }) || rb.contains(where: { inside($0, ra) }) { return 0 }
+        var best = Double.infinity
+        for p in ra { for i in rb.indices { best = min(best, segment(p, rb[i], rb[(i + 1) % rb.count])) } }
+        for p in rb { for i in ra.indices { best = min(best, segment(p, ra[i], ra[(i + 1) % ra.count])) } }
+        return best
+    }
+
+    /// Element stykający się z `id` (obrysy do 5 cm), nie w tej samej grupie — najbliższy; elementy sali się nie łączą.
+    func linkPartner(_ id: String) -> String? {
+        guard let item = items.first(where: { $0.id == id }), !item.kind.roomElement else { return nil }
+        let own = SceneGroups.path(item).first
+        let shape = SceneGeometry.shape(item, entry(item))
+        var best: (id: String, gap: Double)?
+        for other in items where other.id != id && !other.kind.roomElement {
+            if let own, SceneGroups.path(other).first == own { continue }
+            let gap = Self.shapeGap(shape, SceneGeometry.shape(other, entry(other)))
+            if gap <= Self.linkGap, best.map({ gap < $0.gap }) ?? true { best = (other.id, gap) }
+        }
+        return best?.id
+    }
+
+    /// „Statyw Gravity” z palety (u425, jak w CRM): zaznaczone urządzenia oświetleniowe i głośniki na statywie (jak „Mocowanie”).
+    func standSelected() {
+        guard canEdit, let workspace else { return }
+        let targets = Set(items.filter { selection.contains($0.id) && ($0.kind == .fixture || $0.kind == .speaker) }.map(\.id))
+        guard !targets.isEmpty else {
+            workspace.snack = Snack(kind: .info, text: "Zaznacz urządzenie oświetleniowe albo głośnik — statyw Gravity stanie pod nim (Mocowanie: „Na statywie Gravity”).")
+            return
+        }
+        var next = items
+        for index in next.indices where targets.contains(next[index].id) {
+            next[index].params[next[index].kind == .fixture ? "mount" : "stack"] = .text("stand")
+            if !SceneStructures.Gravity.range.contains(next[index].z) { next[index].z = 1.8 }
+        }
+        apply(next)
+        workspace.succeed("Na statywie Gravity: \(targets.count) \(targets.count == 1 ? "element" : "elementy") — wysokość statywu w polu „Wysokość”")
+    }
+
+    /// Szybkie łączenie: dwa stykające się elementy w jedną grupę (razem z grupami, do których należą); zaznaczona nowa grupa.
+    func quickLink(_ a: String, _ b: String) {
+        guard canEdit, let workspace else { return }
+        let ids = Array(Set(SceneGroups.clickSelection(items, a) + SceneGroups.clickSelection(items, b)))
+        let id = SceneGroups.newID()
+        switch SceneGroups.group(items, Set(ids), id: id) {
+        case .failure(let text):
+            notice(text)
+        case .items(let next):
+            let name = SceneGroups.nextName(SceneGroups.usedNames(items, groupNames))
+            groupNames[id] = name
+            apply(next)
+            selection = Set(ids)
+            workspace.succeed("Połączone w „\(name)” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.")
+        }
+    }
+
     func ungroup() {
         guard canEdit else { return }
         switch SceneGroups.ungroup(items, selection) {

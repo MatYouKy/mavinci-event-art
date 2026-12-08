@@ -488,6 +488,12 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Bryła poglądowa z wymiarów karty** — korpus, z przodu tuba obiektywu (30% długości) z soczewką, pałąk jak PAR (płaskowniki, pokrętła na 0,55 wysokości, stopka). Pochylenie −90…90°: 0° — obiektywem poziomo w przód, dodatnie — w górę (wiszący — w dół). Te same wzory w `visualizationStructures.ts` (`projectorMesh`), `VisualizationStructures.swift` (`projector`) i `structures.py` (`_projector`, pliki wizualizatora); test `test_gobo_projector`.
 - **Gobo** — jak w głowach spot / beam (u423): wzór albo własny obraz (logo), obrót, negatyw; snop i plama na podłodze i ścianach z tarczą.
 
+## Paleta „Dodaj” z całym magazynem i szybkie łączenie (u425)
+
+- **Szukanie w całym magazynie** (CRM, Mac) — pole „Szukaj w palecie i w całym magazynie…”: od 2 znaków, oprócz pozycji palety (sprzęt z wpisem „Wizualizacja”) grupa „Z magazynu”: sprzęt bez wpisu „Wizualizacja”, który ma wymiary na karcie — staje jako prostopadłościan z wymiarów (inny sprzęt), jak „Inny sprzęt z magazynu…”. Paleta pokazywała dotąd tylko sprzęt z wpisem „Wizualizacja” (ok. 30 pozycji) — reszta magazynu nie była widoczna; żeby sprzęt miał właściwą bryłę (np. urządzenie oświetleniowe, głośnik), trzeba mu dać wpis „Wizualizacja” na karcie.
+- **Statyw Gravity w palecie** — „Konstrukcje” → „Statyw Gravity (pod zaznaczone urządzenie albo głośnik)”: zaznaczone urządzenia oświetleniowe i głośniki stają na statywie Gravity (jak „Mocowanie: Na statywie Gravity” / „Ustawienie: Na statywie”, u416; wysokość spoza zakresu statywu — 1,8 m). Statyw i podstawa nie są osobnymi elementami: rysują się pod urządzeniem z jego wysokości (dobór sztycy i podstawa WB 431 B), więc lampa i statyw zawsze przesuwają się razem.
+- **Szybkie łączenie** (CRM, Mac) — gdy kursor jest nad elementem, który styka się z innym (obrysy na rzucie do 5 cm albo jeden na drugim — np. dekoracja na stole, lampa przy kratownicy) i nie są w jednej grupie, obok kursora pojawia się ikona powiązania; kliknięcie łączy oba (z grupami, do których należą) w nową grupę i ją zaznacza — przesuwają się razem, „Rozgrupuj” w panelu zaznaczenia. Elementy sali (słupy, drzwi, okna) się nie łączą. `linkPartner` / `shapeGap` w `visualizationGroups.ts`, na Macu — `linkPartner` / `quickLink` w `VisualizationsStore.swift`.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

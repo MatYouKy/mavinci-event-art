@@ -14,7 +14,7 @@
 import { axisCoords, mirrorItem, mirroredName } from './visualizationLayout';
 import {
   SCENE_GROUP_MAX_DEPTH, normalizeDegrees, sceneItemShape, sceneKindInfo, withItemDmx, type SceneAxis, type SceneCatalogEntry, type SceneItem,
-  type SceneKind,
+  type SceneKind, type SceneShape,
 } from './visualizationScene';
 
 export const groupPath = (item: SceneItem): string[] => item.groups ?? [];
@@ -472,4 +472,67 @@ export function blockSummary(items: SceneItem[]): string {
   const parts = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
     .map(([kind, n]) => (n > 1 ? `${n} × ${sceneKindInfo(kind).label}` : sceneKindInfo(kind).label));
   return `${items.length} el.: ${parts.join(', ')}${counts.size > 4 ? '…' : ''}`;
+}
+
+// MARK: Szybkie łączenie (u425)
+
+/** Odstęp obrysów [m], przy którym dwa elementy uznaje się za stykające się (np. lampa na statywie, dekoracja na stole). */
+export const LINK_GAP_M = 0.05;
+
+type Pt = { x: number; y: number };
+
+const shapeRing = (shape: SceneShape): Pt[] => (shape.type === 'polygon'
+  ? shape.points
+  : Array.from({ length: 24 }, (_, k) => ({
+    x: shape.center.x + Math.cos((k * Math.PI) / 12) * shape.radius, y: shape.center.y + Math.sin((k * Math.PI) / 12) * shape.radius,
+  })));
+
+function insideRing(p: Pt, ring: Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i];
+    const b = ring[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+function pointSegment(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** Najmniejsza odległość obrysów na rzucie [m]; 0 — zachodzą na siebie albo jeden w drugim. */
+export function shapeGap(a: SceneShape, b: SceneShape): number {
+  const ra = shapeRing(a);
+  const rb = shapeRing(b);
+  if (ra.some((p) => insideRing(p, rb)) || rb.some((p) => insideRing(p, ra))) return 0;
+  let best = Infinity;
+  for (const p of ra) for (let i = 0; i < rb.length; i++) best = Math.min(best, pointSegment(p, rb[i], rb[(i + 1) % rb.length]));
+  for (const p of rb) for (let i = 0; i < ra.length; i++) best = Math.min(best, pointSegment(p, ra[i], ra[(i + 1) % ra.length]));
+  return best;
+}
+
+/**
+ * Szybkie łączenie (u425): element stykający się z elementem `id` (obrysy do `LINK_GAP_M`, np. lampa przy statywie, wazon na stole),
+ * który nie jest jeszcze z nim w jednej grupie — najbliższy; `null` — brak. Elementy sali (słupy, drzwi, okna) się nie łączą.
+ */
+export function linkPartner(
+  items: SceneItem[], id: string, shapeOf: (item: SceneItem) => SceneShape, skip: (item: SceneItem) => boolean = () => false,
+): string | null {
+  const item = items.find((i) => i.id === id);
+  if (!item || skip(item)) return null;
+  const own = groupPath(item)[0] ?? null;
+  const shape = shapeOf(item);
+  let best: { id: string; gap: number } | null = null;
+  for (const other of items) {
+    if (other.id === id || skip(other)) continue;
+    if (own !== null && groupPath(other)[0] === own) continue;
+    const gap = shapeGap(shape, shapeOf(other));
+    if (gap <= LINK_GAP_M && (!best || gap < best.gap)) best = { id: other.id, gap };
+  }
+  return best?.id ?? null;
 }
