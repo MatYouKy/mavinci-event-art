@@ -782,6 +782,12 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - „Na wszystkie stoły” kopiuje też serwetę i wianek. Serwety i wianki są tylko w widoku (nie ma ich w magazynie).
 - To samo w CRM (`visualizationTableware.ts`), na Macu (`VisualizationTableware.swift`) i w plikach wizualizatora (cad-service: `tableware.drape_parts`, `tableware.wreath_parts`; części „Nakrycie — serweta”, „Nakrycie — wianek” — bez nich USDZ) — pliki po wdrożeniu cad-service.
 
+### Wideo na ekranach w aplikacji na Macu (u474)
+
+- Zgłoszenie (09.12.2026): wideo wgrane na ekran LED i powielone na telewizory grało w przeglądarce i w linku dla klienta, a w aplikacji na Macu fronty ekranów i telewizorów były białe.
+- Przyczyna: odtwarzacz na Macu był kolejką z zapętlaniem (`AVQueuePlayer` + `AVPlayerLooper`, pliki podmieniane w kolejce) — SceneKit nie dostawał z niego klatek.
+- Teraz: jeden zwykły odtwarzacz na plik (wspólny dla ekranu, ekranów z jednym obrazem i telewizorów powielających ekran), w pętli przez przewinięcie na początek, bez dźwięku. Zanim odtwarzacz będzie gotowy, front pokazuje pierwszą klatkę wideo. Gdy pliku nie da się odtworzyć (np. kodek, którego macOS nie obsługuje), pojawia się komunikat z powodem, a na ekranie zostaje pierwsza klatka.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

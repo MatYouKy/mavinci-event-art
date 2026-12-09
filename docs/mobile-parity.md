@@ -3631,3 +3631,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `VisualizationTableware.swift` (`WreathStyle`, `WreathCandles`, `SceneTableware.drape`, `wreath`, `wreathSpots`), bryły stołu (`VisualizationModels.swift`), panel nakrycia (`VisualizationEditorView.swift`), płomienie bez cieniowania (`VisualizationCanvasView.swift`).
 - cad-service: `tableware.py` (`drape_parts`, `wreath_parts`, `wreath_spots`, `drape_mesh`, `wreath_mesh`), części „Nakrycie — serweta” i „Nakrycie — wianek” (`geometry.py`), test `test_drape_and_wreath`, README.
 - iPhone: bez zmian.
+
+## u474 — wideo na ekranach na Macu
+
+- Mac: `VisualizationCanvasView.swift` — odtwarzacz wideo ekranu: zwykły `AVPlayer` w pętli (koniec pliku → początek) zamiast `AVQueuePlayer` + `AVPlayerLooper`; do gotowości front z pierwszą klatką (plakatem), błąd odtwarzania — komunikat. CRM i link dla klienta bez zmian (`<video>` w przeglądarce).
+- iPhone: bez zmian.

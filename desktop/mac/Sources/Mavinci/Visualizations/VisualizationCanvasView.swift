@@ -853,28 +853,86 @@ final class VisualizationSCNView: SCNView {
             if let video = SceneGraphics.video(item) { playing.insert(Self.playerKey(itemNodes[item.id]?.key.player ?? item.id, video)) }
         }
         for key in Array(videoPlayers.keys) where !playing.contains(key) {
-            videoPlayers[key]?.player.pause()
+            videoPlayers[key]?.stop()
             videoPlayers[key] = nil
         }
         view?.rendersContinuously = !videoPlayers.isEmpty
     }
 
-    /// Odtwarzacz wideo ekranu (jeden na element i plik; wspólny obraz kilku ekranów — u461 — jeden na zestaw, ekrany grają
-    /// razem): w pętli, bez dźwięku, strumieniem z podpisanego adresu.
-    private var videoPlayers: [String: (player: AVQueuePlayer, looper: AVPlayerLooper)] = [:]
+    /// Odtwarzacz wideo ekranu (jeden na element i plik; wspólny obraz kilku ekranów — u461 — i telewizory powielające ekran —
+    /// u467 — jeden na zestaw, grają razem): w pętli, bez dźwięku, strumieniem z podpisanego adresu. Od u474 zwykły `AVPlayer`
+    /// z jednym plikiem, w pętli przez przewinięcie na początek — `AVQueuePlayer` z `AVPlayerLooper` (pliki podmieniane w kolejce)
+    /// nie dawał SceneKitowi klatek i fronty były białe. Do gotowości odtwarzacza (i gdy pliku nie da się odtworzyć) front
+    /// pokazuje pierwszą klatkę wideo (plakat).
+    private final class VideoScreen {
+        let player: AVPlayer
+        /// Materiały frontów czekające na gotowy odtwarzacz (do tego czasu z plakatem).
+        let waiting = NSHashTable<SCNMaterial>.weakObjects()
+        var ready = false
+        var failed = false
+        var status: NSKeyValueObservation?
+        var end: NSObjectProtocol?
+
+        init(player: AVPlayer) { self.player = player }
+
+        func stop() {
+            player.pause()
+            status?.invalidate()
+            status = nil
+            if let end { NotificationCenter.default.removeObserver(end) }
+            end = nil
+        }
+    }
+
+    private var videoPlayers: [String: VideoScreen] = [:]
 
     private static func playerKey(_ itemID: String, _ video: String) -> String { "\(itemID)|\(video)" }
 
-    private func videoPlayer(_ itemID: String, _ video: String) -> AVQueuePlayer? {
+    private func videoScreen(_ itemID: String, _ video: String) -> VideoScreen? {
         let key = Self.playerKey(itemID, video)
-        if let existing = videoPlayers[key] { return existing.player }
+        if let existing = videoPlayers[key] { return existing }
         guard let url = store.videoURLs[video] else { return nil }
-        let player = AVQueuePlayer()
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
         player.isMuted = true
-        let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        player.actionAtItemEnd = .none
+        let screen = VideoScreen(player: player)
+        // Pętla: na końcu pliku z powrotem na początek.
+        screen.end = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.videoEnded(key) }
+        }
+        screen.status = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            let status = item.status
+            let message = item.error?.localizedDescription
+            Task { @MainActor in self?.videoStatus(key, status, message) }
+        }
+        videoPlayers[key] = screen
         player.play()
-        videoPlayers[key] = (player, looper)
-        return player
+        return screen
+    }
+
+    private func videoEnded(_ key: String) {
+        guard let screen = videoPlayers[key] else { return }
+        screen.player.seek(to: .zero)
+        screen.player.play()
+    }
+
+    /// Odtwarzacz gotowy — fronty czekające z plakatem dostają wideo; pliku nie da się odtworzyć — komunikat (raz), plakat zostaje.
+    private func videoStatus(_ key: String, _ status: AVPlayerItem.Status, _ message: String?) {
+        guard let screen = videoPlayers[key] else { return }
+        switch status {
+        case .readyToPlay:
+            guard !screen.ready else { return }
+            screen.ready = true
+            for material in screen.waiting.allObjects { material.diffuse.contents = screen.player }
+            screen.waiting.removeAllObjects()
+        case .failed:
+            guard !screen.failed else { return }
+            screen.failed = true
+            store.workspace?.error = "Nie udało się odtworzyć wideo na ekranie" + (message.map { " (\($0))" } ?? "") + " — na ekranie jest pierwsza klatka."
+        default:
+            break
+        }
     }
 
     /// Prostokąt z obrazem przyciętym do proporcji (`crop` — wycinek obrazu: x, y od lewego górnego rogu, szerokość, wysokość
@@ -1000,10 +1058,16 @@ final class VisualizationSCNView: SCNView {
         let plane: SCNGeometry
         let m = SCNMaterial()
         let imageAspect = Double(image.width) / Double(max(1, image.height))
-        // Wideo (u422): odtwarzacz jako obraz frontu, wycinek z proporcji klatki (klatka ma proporcje filmu).
-        if let video = key.video, key.videoReady, let player = videoPlayer(key.player, video) {
+        // Wideo (u422): odtwarzacz jako obraz frontu, wycinek z proporcji klatki (klatka ma proporcje filmu); do gotowości
+        // odtwarzacza — pierwsza klatka (plakat, te same proporcje).
+        if let video = key.video, key.videoReady, let playback = videoScreen(key.player, video) {
             plane = croppedQuad(width: screen.width, height: screen.height, crop: Self.pictureCrop(image: imageAspect, screen: aspect, span: key.span))
-            m.diffuse.contents = player
+            if playback.ready {
+                m.diffuse.contents = playback.player
+            } else {
+                m.diffuse.contents = image
+                playback.waiting.add(m)
+            }
         } else if let span = key.span {
             // Wspólny obraz na kilka ekranów (u461): cały obraz, na froncie jego część.
             plane = croppedQuad(width: screen.width, height: screen.height, crop: Self.pictureCrop(image: imageAspect, screen: aspect, span: span))
@@ -2795,7 +2859,7 @@ final class VisualizationSCNView: SCNView {
     /// Koniec chodu (puszczone klawisze, utrata fokusu, zamknięcie widoku).
     /// Wideo na ekranach zatrzymane (zamknięty widok).
     func stopVideos() {
-        for entry in videoPlayers.values { entry.player.pause() }
+        for screen in videoPlayers.values { screen.stop() }
         videoPlayers.removeAll()
         view?.rendersContinuously = false
     }
