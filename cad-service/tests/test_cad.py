@@ -1871,7 +1871,7 @@ def test_truss_horizon():
 
     scene = Scene(name="horyzont", catalog={"t": CatalogEntry(key="t", name="Kratownica Quadro 290", size_m={"w": 0.29, "d": 2.0, "h": 0.29})})
     scene.add(Item("truss", "Rampa", x=5.0, y=2.0, z=3.5, params={"segments": ["t", "t", "t"], "section": 0.29, "black": True,
-                                                                  "horizon": "back"}))
+                                                                  "horizon": "back", "horizon_folds": 0}))
     parts, geo = expand_scene(scene)
     horizon = next(p for p in parts if p.name == "Horyzont")
     mesh = geo.mesh(horizon.geom_key).copy()
@@ -1886,6 +1886,55 @@ def test_truss_horizon():
     mesh.apply_transform(next(p for p in parts if p.name == "Horyzont").matrix)
     assert float(mesh.bounds[0][0]) == pytest.approx(5.0 + 0.145 + HORIZON["gap"], abs=1e-6)
     scene.items[0].params["horizon"] = "x"
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
+def test_truss_horizon_folds():
+    """Horyzont w fałdach i w kolorze (u468, jak ``trussHorizon`` / ``horizonMeshes`` w CRM): domyślnie 2 fałdy na metr, pełne fale,
+    wychylenie 7% szerokości fali (1–3,5 cm), najbliższy punkt 5 cm od kratownicy; siatka zamknięta; kolor z ``horizon_color``;
+    fałdy poza 0–6 — błąd."""
+    from mavinci_cad.geometry import HORIZON, horizon_folds, horizon_mesh, horizon_waves
+
+    assert horizon_folds(None) == 2.0 and horizon_folds("") == 2.0 and horizon_folds(0) == 0.0 and horizon_folds(1.3) == 1.5
+    assert horizon_folds(1.25) == 1.5  # połówki w górę jak Math.round w CRM
+    for bad in (-0.5, 6.5, "x"):
+        with pytest.raises(ValueError):
+            horizon_folds(bad)
+    assert horizon_waves(6.0, 2.0) == (12, pytest.approx(0.035))
+    assert horizon_waves(6.0, 0.0) == (0, 0.0)
+    assert horizon_waves(6.0, 6.0) == (36, pytest.approx(0.07 * 6 / 36))
+    assert horizon_waves(5.0, 0.5) == (3, pytest.approx(0.035))  # 2,5 → 3 jak Math.round
+    assert horizon_waves(0.25, 6.0) == (2, pytest.approx(0.01))
+
+    for waves, amplitude in ((12, 0.035), (3, 0.035), (36, 0.07 * 6 / 36)):
+        mesh = horizon_mesh(6.0, 3.645, waves, amplitude)
+        assert mesh.is_watertight and mesh.is_winding_consistent
+        assert float(mesh.volume) == pytest.approx(HORIZON["thickness"] * 6.0 * 3.645, rel=1e-6)
+        lo, hi = mesh.bounds
+        assert (float(lo[0]), float(hi[0])) == pytest.approx((-amplitude - 0.01, amplitude + 0.01), abs=1e-9)
+        assert (float(lo[1]), float(hi[1]), float(lo[2]), float(hi[2])) == pytest.approx((-3.0, 3.0, 0.0, 3.645), abs=1e-9)
+
+    scene = Scene(name="horyzont", catalog={"t": CatalogEntry(key="t", name="Kratownica Quadro 290", size_m={"w": 0.29, "d": 2.0, "h": 0.29})})
+    scene.add(Item("truss", "Rampa", x=5.0, y=2.0, z=3.5, params={"segments": ["t", "t", "t"], "section": 0.29, "black": True,
+                                                                  "horizon": "front", "horizon_color": "#203040"}))
+    parts, geo = expand_scene(scene)
+    horizon = next(p for p in parts if p.name == "Horyzont")
+    mesh = geo.mesh(horizon.geom_key).copy()
+    mesh.apply_transform(horizon.matrix)
+    lo, hi = mesh.bounds
+    assert (float(lo[0]), float(hi[0])) == pytest.approx((5.0 + 0.145 + HORIZON["gap"], 5.0 + 0.145 + HORIZON["gap"] + 0.09), abs=1e-6)
+    assert (float(lo[2]), float(hi[2])) == pytest.approx((0.0, 3.645), abs=1e-6)
+    assert len(mesh.faces) == 12 * 12 * 8 + 4
+    assert tuple(round(c * 255) for c in horizon.color[:3]) == (0x20, 0x30, 0x40)
+    scene.items[0].params["horizon_folds"] = 6
+    parts, geo = expand_scene(scene)
+    horizon = next(p for p in parts if p.name == "Horyzont")
+    assert len(geo.mesh(horizon.geom_key).faces) == 36 * 12 * 8 + 4
+    scene.items[0].params["horizon_color"] = "czerwony"
+    parts, _ = expand_scene(scene)
+    assert tuple(round(c * 255) for c in next(p for p in parts if p.name == "Horyzont").color[:3]) == (0xec, 0xeb, 0xe6)
+    scene.items[0].params["horizon_folds"] = 7
     with pytest.raises(ValueError):
         expand_scene(scene)
 

@@ -650,6 +650,15 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         drag(next, finished: finished)
     }
 
+    /// Gęstość fałd horyzontu kratownicy (u468, jak suwak w CRM): zmiana na żywo, krok cofania po puszczeniu (`finished`).
+    func setHorizonFolds(_ itemID: String, _ folds: Double, finished: Bool) {
+        guard canEdit else { return }
+        var next = items
+        guard let index = next.firstIndex(where: { $0.id == itemID }) else { return }
+        next[index].params["horizon_folds"] = .number(folds)
+        drag(next, finished: finished)
+    }
+
     /// Telewizory i monitory w scenie (bez źródła) — „Powiel na telewizory”.
     func screenProps(except itemID: String) -> [SceneItem] {
         items.filter { $0.id != itemID && SceneGraphics.isScreenProp($0, $0.equipmentId.flatMap { catalog[$0]?.catalog }) }

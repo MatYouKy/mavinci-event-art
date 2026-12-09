@@ -2120,18 +2120,51 @@ struct SceneTower: Equatable {
 
     /// Horyzont przy kratownicy poziomej (u448, jak `TRUSS_HORIZON` / `trussHorizon` w CRM): tkanina od wierzchu kratownicy do podłogi,
     /// na całej długości, za kratownicą (`horizon = back` — strona przeciwna do przodu elementu) albo przed nią (`front`), 5 cm od
-    /// kratownicy, 2 cm grubości, biała.
+    /// kratownicy, 2 cm grubości. Od u468: kolor (`horizon_color`, domyślnie jasna tkanina pod światło i projekcję) i delikatne fałdy
+    /// (`horizon_folds` — fałd na metr, 0 — gładka): pełne fale na długości, wychylenie 7% szerokości fali (od 1 do 3,5 cm w każdą stronę).
     static let horizonStyle = (gap: 0.05, thickness: 0.02, color: "#ecebe6")
+    static let horizonFoldRange = (min: 0.0, max: 6.0, step: 0.5, standard: 2.0)
+    static let horizonDepth = (factor: 0.07, min: 0.01, max: 0.035)
     static let horizonSides: [(value: String, label: String)] = [("", "Bez horyzontu"), ("back", "Za kratownicą"), ("front", "Przed kratownicą")]
 
-    /// Horyzont w układzie elementu: środek w poprzek (x), długość, grubość i wierzch nad `item.z`; `nil` — bez.
-    static func horizon(_ item: SceneItem, size: SceneSize) -> (x: Double, length: Double, thickness: Double, top: Double)? {
+    /// Horyzont w układzie elementu (u448, u468).
+    struct Horizon {
+        /// Środek tkaniny w poprzek (w fałdach — środek fal), długość, grubość tkaniny i wierzch nad `item.z` [m].
+        let x: Double, length: Double, thickness: Double, top: Double
+        /// Głębokość całości w poprzek (grubość i fałdy) [m] — obrys; najbliższy punkt tkaniny 5 cm od kratownicy.
+        let depth: Double
+        /// Pełne fale na długości (0 — gładka) i ich wychylenie od środka w każdą stronę [m].
+        let waves: Int, amplitude: Double
+        let color: String
+    }
+
+    /// Kolor horyzontu (u468): `#rrggbb` z parametru, domyślnie jasna tkanina.
+    static func horizonColor(_ params: [String: SceneParam]) -> String {
+        if let own = params["horizon_color"]?.string, own.count == 7, NSColor(hex: own) != nil { return own.lowercased() }
+        return horizonStyle.color
+    }
+
+    /// Fałdy horyzontu na metr (u468): z parametru w zakresie, co 0,5; bez parametru — delikatne fałdy (2 na metr), 0 — gładki.
+    static func horizonFolds(_ params: [String: SceneParam]) -> Double {
+        let F = horizonFoldRange
+        guard let raw = params["horizon_folds"]?.number, raw.isFinite else { return F.standard }
+        return Swift.min(F.max, Swift.max(F.min, (raw / F.step).rounded() * F.step))
+    }
+
+    /// Horyzont kratownicy poziomej w układzie elementu; `nil` — bez horyzontu.
+    static func horizon(_ item: SceneItem, size: SceneSize) -> Horizon? {
         let raw = item.params["horizon"]?.string
         let side: Double = raw == "back" ? -1 : raw == "front" ? 1 : 0
         guard item.kind == .truss, !isTower(item), side != 0 else { return nil }
         let length = Double(max(1, Int(item.number("count", 4).rounded()))) * size.d
-        let x = side * (size.w / 2 + horizonStyle.gap + horizonStyle.thickness / 2)
-        return (x: x, length: length, thickness: horizonStyle.thickness, top: size.w / 2)
+        let folds = horizonFolds(item.params)
+        let waves = folds > 0 ? max(1, Int((folds * length).rounded())) : 0
+        let D = horizonDepth
+        let amplitude = waves > 0 ? Swift.min(D.max, Swift.max(D.min, D.factor * length / Double(waves))) : 0
+        let depth = horizonStyle.thickness + 2 * amplitude
+        let x = side * (size.w / 2 + horizonStyle.gap + depth / 2)
+        return Horizon(x: x, length: length, thickness: horizonStyle.thickness, top: size.w / 2, depth: depth, waves: waves,
+                       amplitude: amplitude, color: horizonColor(item.params))
     }
 
     /// Wieża z parametrów elementu (`seg_2000` …, `base`, `top_plate`); bez odcinków — jeden odcinek z karty.
@@ -2353,7 +2386,7 @@ enum SceneGeometry {
                 x0 = -size.w / 2; x1 = size.w / 2; y0 = -length / 2; y1 = length / 2
                 // Horyzont (u448) — w obrysie.
                 if let h = SceneTower.horizon(item, size: size) {
-                    x0 = Swift.min(x0, h.x - h.thickness / 2); x1 = Swift.max(x1, h.x + h.thickness / 2)
+                    x0 = Swift.min(x0, h.x - h.depth / 2); x1 = Swift.max(x1, h.x + h.depth / 2)
                 }
             }
         case .stanchion:
@@ -2919,10 +2952,15 @@ extension SceneGeometry {
             for k in 0..<count {
                 parts(SceneStructures.truss(length: size.d, section: size.w), 0, -length / 2 + (Double(k) + 0.5) * size.d, item.z)
             }
-            // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed nią.
+            // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed nią; kolor i fałdy z parametrów (u468).
             if let h = SceneTower.horizon(item, size: size) {
                 let top = item.z + h.top
-                add(.box, h.x, 0, top / 2, h.thickness, h.length, top, NSColor(hex: SceneTower.horizonStyle.color))
+                if h.waves > 0 {
+                    parts(SceneStructures.horizon(length: h.length, top: top, thickness: h.thickness, waves: h.waves, amplitude: h.amplitude,
+                                                  color: h.color), h.x, 0, 0)
+                } else {
+                    add(.box, h.x, 0, top / 2, h.thickness, h.length, top, NSColor(hex: h.color))
+                }
             }
         case .lift:
             // Work Pro LW 265 D: podpory 1,8 × 1,8 m, 5 sekcji masztu, korba, widły na kratownicę na wysokości `height`.

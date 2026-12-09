@@ -8,7 +8,7 @@
 import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallDiameter, mirrorBallMotorOf, roomBounds, sceneKindInfo,
   seatingChairs, speakerCabinets, speakerLaid, speakerPole,
-  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, TRUSS_HORIZON,
+  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower,
   trussHorizon, tvOf, itemGraphic, itemSpan, type SceneCatalogEntry, type SceneFloor, type ScreenSpan,
   type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
 } from './visualizationScene';
@@ -21,7 +21,7 @@ import {
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
 import { QSC_KS_SIDE } from './visualizationQsc';
 import {
-  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, mirrorBallMeshes, poleMeshes, stairsMeshes, stanchionMeshes,
+  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, horizonMeshes, liftMeshes, mirrorBallMeshes, poleMeshes, stairsMeshes, stanchionMeshes,
   stanchionOf, standMeshes, trussMeshes, type StairsCover,
   trussTowerMeshes, tvMeshes, tvScreenRect,
 } from './visualizationStructures';
@@ -221,11 +221,12 @@ export function sceneItemSolids(
       const count = Math.max(1, Math.round(num(p.count, 4)));
       const length = count * size.d;
       for (let k = 0; k < count; k++) parts(trussMeshes(size.d, size.w), 0, -length / 2 + (k + 0.5) * size.d, item.z);
-      // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed nią.
+      // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed nią; kolor i fałdy z parametrów (u468).
       const horizon = trussHorizon(item, size);
       if (horizon) {
         const top = item.z + horizon.top;
-        add('box', horizon.x, 0, top / 2, horizon.thickness, horizon.length, top, TRUSS_HORIZON.color);
+        if (horizon.waves) parts(horizonMeshes(horizon.length, top, horizon.thickness, horizon.waves, horizon.amplitude, horizon.color), horizon.x, 0, 0);
+        else add('box', horizon.x, 0, top / 2, horizon.thickness, horizon.length, top, horizon.color);
       }
       break;
     }

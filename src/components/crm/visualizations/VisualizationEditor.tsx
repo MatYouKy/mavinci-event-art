@@ -29,7 +29,8 @@ import {
   itemMirror, mainScreen, syncScreenMirrors,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
   stageTopColor, stageTopCover, withItemDmx,
-  TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide, TRUSS_HORIZON_SIDES,
+  TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide, TRUSS_HORIZON, TRUSS_HORIZON_SIDES,
+  horizonColor, horizonFolds,
   type TrussTowerParts, tvLibrary, tvName, tvOf, tvStandCard,
   type DmxPatch, type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
   type ScenePoint, type SceneReference, type SceneRoom,
@@ -1807,6 +1808,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     return (
       <ItemPanel key={item.id} item={item} entry={item.equipmentId ? allCatalog[item.equipmentId] ?? null : null} canEdit={canEdit}
         ceiling={ceiling} onChange={(patch) => update(item.id, patch)} onRemove={() => { void askRemove(ids); }}
+        onLive={(params, commit) => changeLights(new Map([[item.id, params]]), commit)}
         onLock={canEdit ? (locked) => setLocked(ids, locked) : null}
         cabinetFocus={cabinetFocus?.id === item.id ? cabinetFocus : null} support={standSupport(item, items)}
         rider={riderFor(item)} stairs={stairsFor(item)} stageFront={stageFrontFor(item)}
@@ -2487,8 +2489,10 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, onLock,
+  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, onLock, onLive,
 }: {
+  /** Parametry elementu na żywo z suwaka (u468): zmiana w widoku, krok cofania po puszczeniu (`commit`). */
+  onLive: (params: Record<string, SceneParamValue>, commit: boolean) => void;
   /** Karty stojaków pod telewizor z magazynu (u460); `null` — jeszcze się wczytują. */
   tvStands: TvStandCards | null;
   /** Kłódka (u461): blokada elementu; `null` — bez prawa edycji. */
@@ -2647,7 +2651,7 @@ function ItemPanel({
           <p className={`text-xs ${passageStatus.conflict ? 'text-red-300' : 'text-[#e5e4e2]/60'}`}>{passageStatus.text}</p>
         </div>
       )}
-      {item.kind === 'truss' && <TrussPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} parts={towerParts} />}
+      {item.kind === 'truss' && <TrussPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onLive={onLive} parts={towerParts} />}
       {item.kind === 'mirror_ball' && <MirrorBallPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'stanchion' && <StanchionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'tv' && <TvPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} stands={tvStands} />}
@@ -3725,8 +3729,29 @@ interface TableWare { chargers: SceneCatalogItem[]; flutes: SceneCatalogItem[] }
  * Kratownica (u430): pozioma (odcinki z karty w jednej linii) albo wieża — odcinki z magazynu od dołu, podstawa przy podłodze,
  * płyta 31 × 31 cm na górze pod lampę.
  */
-function TrussPanel({ item, entry, canEdit, onChange, parts }: {
+/** Gęstość fałd horyzontu (u468): suwak co 0,5 fałdy na metr (0 — gładki); zmiana na żywo, krok cofania po puszczeniu (jak jasność ekranu). */
+function HorizonFoldsSlider({ value, disabled, onFolds }: { value: number; disabled: boolean; onFolds: (folds: number, commit: boolean) => void }) {
+  const F = TRUSS_HORIZON.folds;
+  const pending = useRef<number | null>(null);
+  const commit = () => {
+    const folds = pending.current;
+    pending.current = null;
+    if (folds !== null) onFolds(folds, true);
+  };
+  return (
+    <label className="block">
+      <span className={label}>Gęstość fałd · {value ? `${plNumber(value)} na metr` : 'bez fałd'}</span>
+      <input type="range" min={F.min} max={F.max} step={F.step} value={value} disabled={disabled} aria-label="Gęstość fałd horyzontu"
+        className="h-9 w-full accent-[#d3bb73] disabled:opacity-40"
+        onChange={(e) => { pending.current = Number(e.target.value); onFolds(pending.current, false); }}
+        onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+    </label>
+  );
+}
+
+function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
   item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void;
+  onLive: (params: Record<string, SceneParamValue>, commit: boolean) => void;
   /** Karty odcinków i podstaw z magazynu; `null` — jeszcze się wczytują. */
   parts: TrussTowerParts | null;
 }) {
@@ -3770,13 +3795,25 @@ function TrussPanel({ item, entry, canEdit, onChange, parts }: {
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
         {orientation}
         {/* Horyzont (u448): tkanina od wierzchu kratownicy do podłogi — za kratownicą (od przodu elementu) albo przed nią. */}
-        <label className="block" title="Biała tkanina od wierzchu kratownicy do podłogi, na całej długości">
+        <label className="block" title="Tkanina od wierzchu kratownicy do podłogi, na całej długości">
           <span className={label}>Horyzont</span>
           <select className={inputClass} disabled={!canEdit} value={String(item.params.horizon ?? '')}
             onChange={(e) => set({ horizon: e.target.value || null })}>
             {TRUSS_HORIZON_SIDES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
+        {/* Kolor i fałdy horyzontu (u468). */}
+        {(item.params.horizon === 'back' || item.params.horizon === 'front') && (
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className={label}>Kolor horyzontu</span>
+              <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+                value={horizonColor(item.params)} onChange={(e) => set({ horizon_color: e.target.value.toLowerCase() })} />
+            </label>
+            <HorizonFoldsSlider value={horizonFolds(item.params)} disabled={!canEdit}
+              onFolds={(folds, commit) => onLive({ ...item.params, horizon_folds: folds }, commit)} />
+          </div>
+        )}
       </div>
     );
   }

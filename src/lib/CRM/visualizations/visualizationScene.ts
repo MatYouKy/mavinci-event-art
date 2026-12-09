@@ -937,25 +937,57 @@ export interface TrussTower {
 export const isTrussTower = (item: Pick<SceneItem, 'kind' | 'params'>) => item.kind === 'truss' && item.params.upright === true;
 
 /**
- * Horyzont przy kratownicy poziomej (u448, np. rampa na windach): tkanina napięta od wierzchu kratownicy do podłogi, na całej długości,
+ * Horyzont przy kratownicy poziomej (u448, np. rampa na windach): tkanina od wierzchu kratownicy do podłogi, na całej długości,
  * za kratownicą (`params.horizon = 'back'` — strona przeciwna do przodu elementu, zwykle od widowni) albo przed nią (`front`), 5 cm od
- * kratownicy, 2 cm grubości, biała (pod światło i projekcję).
+ * kratownicy, 2 cm grubości. Od u468: kolor (`horizon_color`, domyślnie jasna tkanina pod światło i projekcję) i delikatne fałdy
+ * (`horizon_folds` — fałd na metr, 0 — gładka): pełne fale na długości, wychylenie 7% szerokości fali (od 1 do 3,5 cm w każdą
+ * stronę) — fałdy pionowe jak w zawieszonej tkaninie.
  */
-export const TRUSS_HORIZON = { gap: 0.05, thickness: 0.02, color: '#ecebe6' } as const;
+export const TRUSS_HORIZON = {
+  gap: 0.05, thickness: 0.02, color: '#ecebe6',
+  folds: { min: 0, max: 6, step: 0.5, default: 2 },
+  depth: { factor: 0.07, min: 0.01, max: 0.035 },
+} as const;
 export const TRUSS_HORIZON_SIDES = [
   { value: '', label: 'Bez horyzontu' },
   { value: 'back', label: 'Za kratownicą' },
   { value: 'front', label: 'Przed kratownicą' },
 ] as const;
 
-/** Horyzont kratownicy poziomej w układzie elementu: środek w poprzek (x), długość, grubość i wierzch nad `item.z`; `null` — bez. */
-export function trussHorizon(item: Pick<SceneItem, 'kind' | 'params'>, size: { w: number; d: number }):
-  { x: number; length: number; thickness: number; top: number } | null {
+/** Kolor horyzontu (u468): `#rrggbb` z parametru, domyślnie jasna tkanina. */
+export const horizonColor = (params: Record<string, unknown>): string =>
+  (typeof params.horizon_color === 'string' && HEX_COLOR.test(params.horizon_color) ? params.horizon_color.toLowerCase() : TRUSS_HORIZON.color);
+/** Fałdy horyzontu na metr (u468): z parametru w zakresie, co 0,5; bez parametru — delikatne fałdy (2 na metr), 0 — gładki. */
+export function horizonFolds(params: Record<string, unknown>): number {
+  const F = TRUSS_HORIZON.folds;
+  const raw = Number(params.horizon_folds);
+  if (params.horizon_folds === undefined || params.horizon_folds === null || params.horizon_folds === '' || !Number.isFinite(raw)) return F.default;
+  return Math.min(F.max, Math.max(F.min, Math.round(raw / F.step) * F.step));
+}
+
+/** Horyzont w układzie elementu (u448, u468). */
+export interface TrussHorizon {
+  /** Środek tkaniny w poprzek (w fałdach — środek fal), długość, grubość tkaniny i wierzch nad `item.z` [m]. */
+  x: number; length: number; thickness: number; top: number;
+  /** Głębokość całości w poprzek (grubość i fałdy) [m] — obrys; najbliższy punkt tkaniny 5 cm od kratownicy. */
+  depth: number;
+  /** Pełne fale na długości (0 — gładka) i ich wychylenie od środka w każdą stronę [m]. */
+  waves: number; amplitude: number;
+  color: string;
+}
+
+/** Horyzont kratownicy poziomej w układzie elementu; `null` — bez horyzontu. */
+export function trussHorizon(item: Pick<SceneItem, 'kind' | 'params'>, size: { w: number; d: number }): TrussHorizon | null {
   const side = item.params.horizon === 'back' ? -1 : item.params.horizon === 'front' ? 1 : 0;
   if (item.kind !== 'truss' || isTrussTower(item) || !side) return null;
+  const H = TRUSS_HORIZON;
   const length = Math.max(1, Math.round(num(item.params.count, 4))) * size.d;
-  const x = side * (size.w / 2 + TRUSS_HORIZON.gap + TRUSS_HORIZON.thickness / 2);
-  return { x, length, thickness: TRUSS_HORIZON.thickness, top: size.w / 2 };
+  const folds = horizonFolds(item.params);
+  const waves = folds > 0 ? Math.max(1, Math.round(folds * length)) : 0;
+  const amplitude = waves ? Math.min(H.depth.max, Math.max(H.depth.min, (H.depth.factor * length) / waves)) : 0;
+  const depth = H.thickness + 2 * amplitude;
+  const x = side * (size.w / 2 + H.gap + depth / 2);
+  return { x, length, thickness: H.thickness, top: size.w / 2, depth, waves, amplitude, color: horizonColor(item.params) };
 }
 
 /** Wieża z parametrów elementu (`seg_2000` … — sztuki odcinka, `base`, `top_plate`); bez odcinków — jeden odcinek z karty. */
@@ -2023,8 +2055,8 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Horyzont (u448) — w obrysie.
       const horizon = trussHorizon(item, size);
       if (horizon) {
-        x0 = Math.min(x0, horizon.x - horizon.thickness / 2);
-        x1 = Math.max(x1, horizon.x + horizon.thickness / 2);
+        x0 = Math.min(x0, horizon.x - horizon.depth / 2);
+        x1 = Math.max(x1, horizon.x + horizon.depth / 2);
       }
       break;
     }
@@ -2314,6 +2346,21 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     if (kind === 'truss') {
       // Horyzont przy kratownicy poziomej (u448).
       if (source.horizon === 'back' || source.horizon === 'front') params.horizon = source.horizon;
+      // Kolor i fałdy horyzontu (u468).
+      if (source.horizon_color !== undefined && source.horizon_color !== null && source.horizon_color !== '') {
+        if (typeof source.horizon_color !== 'string' || !HEX_COLOR.test(source.horizon_color)) {
+          return { scene: null, error: `${info.label}: kolor horyzontu musi być w zapisie #rrggbb.` };
+        }
+        params.horizon_color = source.horizon_color.toLowerCase();
+      }
+      if (source.horizon_folds !== undefined && source.horizon_folds !== null && source.horizon_folds !== '') {
+        const folds = typeof source.horizon_folds === 'number' ? source.horizon_folds : NaN;
+        const F = TRUSS_HORIZON.folds;
+        if (!Number.isFinite(folds) || folds < F.min || folds > F.max) {
+          return { scene: null, error: `${info.label}: fałdy horyzontu od ${F.min} do ${F.max} na metr.` };
+        }
+        params.horizon_folds = Math.round(folds / F.step) * F.step;
+      }
       // Wieża z kratownicy (u430): sztuki odcinków z magazynu, ich karty, podstawa i płyta na górze.
       if (source.upright !== undefined) params.upright = source.upright === true;
       let height = 0;
@@ -2840,7 +2887,8 @@ export function cadScene(
         if (!isTrussTower(item)) {
           Object.assign(params, { segments: Array(num(p.count, 4)).fill(entry!.key), section, black: true });
           // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed kratownicą.
-          if (trussHorizon(item, entry!.size_m!)) params.horizon = p.horizon as string;
+          const horizon = trussHorizon(item, entry!.size_m!);
+          if (horizon) Object.assign(params, { horizon: p.horizon as string, horizon_color: horizon.color, horizon_folds: horizonFolds(p) });
           break;
         }
         // Wieża (u430): odcinki od dołu — karty z magazynu (bez karty — odcinek Quadro 290 tej długości), podstawa i płyta na górze.

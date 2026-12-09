@@ -1590,7 +1590,12 @@ struct VisualizationItemPanel: View {
                     ForEach(SceneTower.horizonSides, id: \.value) { Text($0.label).tag($0.value) }
                 }
                 .disabled(!store.canEdit)
-                .help("Biała tkanina od wierzchu kratownicy do podłogi, na całej długości")
+                .help("Tkanina od wierzchu kratownicy do podłogi, na całej długości")
+                if let side = item.params["horizon"]?.string, side == "back" || side == "front" {
+                    // Kolor i fałdy horyzontu (u468, jak w CRM).
+                    dressingColor("Kolor horyzontu", SceneTower.horizonColor(item.params), "horizon_color")
+                    horizonFoldsSlider
+                }
             }
         }
     }
@@ -1894,6 +1899,28 @@ struct VisualizationItemPanel: View {
     // MARK: Nakrycie stołu (u402)
 
     /// Zmiana parametrów nakrycia; `nil` — parametr usunięty (wartość domyślna).
+    /// Gęstość fałd horyzontu (u468, jak w CRM): suwak co 0,5 fałdy na metr (0 — gładki); zmiana na żywo, krok cofania po puszczeniu
+    /// (jak jasność ekranu).
+    private var horizonFoldsSlider: some View {
+        let F = SceneTower.horizonFoldRange
+        let folds = SceneTower.horizonFolds(item.params)
+        let count = String(format: "%g", folds).replacingOccurrences(of: ".", with: ",")
+        let itemID = item.id
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Gęstość fałd").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text(folds > 0 ? "\(count) na metr" : "bez fałd").font(.caption).monospacedDigit()
+            }
+            Slider(value: Binding(get: { folds }, set: { v in store.setHorizonFolds(itemID, v, finished: false) }),
+                   in: F.min...F.max, step: F.step) { editing in
+                if !editing { store.finishFixtureLight() }
+            }
+            .controlSize(.small)
+            .disabled(!store.canEdit)
+        }
+    }
+
     private func setDressing(_ patch: [String: SceneParam?]) {
         store.update(item.id) { target in
             for (key, value) in patch { target.params[key] = value }

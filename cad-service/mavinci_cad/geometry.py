@@ -88,8 +88,13 @@ class Geometry:
         return self.cache[key]
 
 
-# Horyzont przy kratownicy poziomej (u448, jak ``TRUSS_HORIZON`` w CRM): odstęp od kratownicy, grubość tkaniny [m], kolor.
-HORIZON = {"gap": 0.05, "thickness": 0.02, "color": "#ecebe6"}
+# Horyzont przy kratownicy poziomej (u448, jak ``TRUSS_HORIZON`` w CRM): odstęp od kratownicy, grubość tkaniny [m], kolor domyślny.
+# Od u468: kolor z ``horizon_color``, fałdy z ``horizon_folds`` (na metr, 0 — gładki; zakres i krok jak w CRM), wychylenie fal 7% ich
+# szerokości (od 1 do 3,5 cm w każdą stronę); siatka — ``per_wave`` odcinków na falę, najwięcej ``max``.
+HORIZON = {"gap": 0.05, "thickness": 0.02, "color": "#ecebe6",
+           "folds": {"min": 0.0, "max": 6.0, "step": 0.5, "default": 2.0},
+           "depth": {"factor": 0.07, "min": 0.01, "max": 0.035},
+           "mesh": {"per_wave": 12, "max": 2400}}
 
 
 # --- prymitywy -----------------------------------------------------------------------------
@@ -117,6 +122,57 @@ def _hex(color) -> str | None:
     """Kolor ``#rrggbb`` (małe litery) albo ``None``."""
     ok = isinstance(color, str) and len(color) == 7 and color[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in color[1:])
     return color.lower() if ok else None
+
+
+def _round_half_up(value: float) -> int:
+    """Zaokrąglenie jak ``Math.round`` w CRM (połówki w górę; ``round`` w Pythonie — do parzystej)."""
+    return math.floor(value + 0.5)
+
+
+def horizon_folds(value) -> float:
+    """Fałdy horyzontu na metr (u468, jak ``horizonFolds`` w CRM): brak — domyślne 2; krok 0,5; poza 0–6 — błąd."""
+    spec = HORIZON["folds"]
+    if value is None or value == "":
+        return spec["default"]
+    folds = _num(value, "horizon_folds")
+    if not spec["min"] <= folds <= spec["max"]:
+        raise ValueError(f"Fałdy horyzontu od {spec['min']:g} do {spec['max']:g} na metr.")
+    return _round_half_up(folds / spec["step"]) * spec["step"]
+
+
+def horizon_waves(length: float, folds: float) -> tuple[int, float]:
+    """Pełne fale horyzontu na długości i ich wychylenie od środka [m] (u468, jak ``trussHorizon`` w CRM); bez fałd — (0, 0)."""
+    if folds <= 0:
+        return 0, 0.0
+    waves = max(1, _round_half_up(folds * length))
+    depth = HORIZON["depth"]
+    return waves, min(depth["max"], max(depth["min"], depth["factor"] * length / waves))
+
+
+def horizon_mesh(length: float, top: float, waves: int, amplitude: float, thickness: float = HORIZON["thickness"]) -> trimesh.Trimesh:
+    """Tkanina w fałdach (u468, jak ``horizonMeshes`` w CRM): od z = 0 do ``top``, y ±length/2, środek fal w x = 0 —
+    x = amplitude·sin(2π·waves·(y + length/2)/length), pełne fale (na końcach w środku); bryła zamknięta, ściany na zewnątrz."""
+    spec = HORIZON["mesh"]
+    n = min(spec["max"], max(1, waves) * spec["per_wave"])
+    ys = np.linspace(-length / 2, length / 2, n + 1)
+    cx = amplitude * np.sin(2 * math.pi * waves * (ys + length / 2) / length)
+    half = thickness / 2
+    floor, roof = np.zeros(n + 1), np.full(n + 1, top)
+    # Wierzchołki 4·i + 0…3: przód dół, przód góra, tył dół, tył góra.
+    verts = np.stack([np.column_stack([cx + half, ys, floor]), np.column_stack([cx + half, ys, roof]),
+                      np.column_stack([cx - half, ys, floor]), np.column_stack([cx - half, ys, roof])], axis=1)
+    i = np.arange(n) * 4
+    f0, F0, b0, B0 = i, i + 1, i + 2, i + 3
+    f1, F1, b1, B1 = i + 4, i + 5, i + 6, i + 7
+    faces = [
+        (f0, f1, F1), (f0, F1, F0),  # przód (+x)
+        (b0, B1, b1), (b0, B0, B1),  # tył (−x)
+        (F0, F1, B1), (F0, B1, B0),  # wierzch (+z)
+        (f0, b1, f1), (f0, b0, b1),  # spód (−z)
+    ]
+    last = n * 4
+    ends = np.array([[0, 1, 3], [0, 3, 2], [last, last + 2, last + 3], [last, last + 3, last + 1]])
+    return trimesh.Trimesh(vertices=verts.reshape(-1, 3), faces=np.concatenate([np.column_stack(f) for f in faces] + [ends]), process=False)
 
 
 def _painted(mesh: trimesh.Trimesh, color: str) -> trimesh.Trimesh:
@@ -839,16 +895,23 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             part(seg.label() + f" {length:g} m", item_matrix(0, y + length / 2, 0), key, mvr="Truss",
                  color=color, catalog=seg_key)
             y += length
-        # Horyzont (u448, jak ``trussHorizon`` w CRM): biała tkanina od wierzchu kratownicy do podłogi na całej długości, 5 cm za
-        # kratownicą (``back`` — strona przeciwna do przodu elementu) albo przed nią (``front``), 2 cm grubości.
+        # Horyzont (u448, jak ``trussHorizon`` w CRM): tkanina od wierzchu kratownicy do podłogi na całej długości, 5 cm za
+        # kratownicą (``back`` — strona przeciwna do przodu elementu) albo przed nią (``front``), 2 cm grubości; od u468 w kolorze
+        # ``horizon_color`` i w fałdach (``horizon_folds`` na metr) — najbliższy punkt tkaniny 5 cm od kratownicy.
         side = {"back": -1.0, "front": 1.0}.get(p.get("horizon")) if p.get("horizon") is not None else 0.0
         if side is None:
             raise ValueError(f"{item.name}: horizon musi być 'back' albo 'front'.")
         if side:
             top = item.z + section / 2
-            x = side * (section / 2 + HORIZON["gap"] + HORIZON["thickness"] / 2)
-            hkey = geo.register(_key("horizon", total, top), lambda: box((HORIZON["thickness"], total, top), (0.0, 0.0, top / 2)))
-            part("Horyzont", item_matrix(x, 0, -item.z), hkey, color=tuple(c / 255 for c in _hex_rgba(HORIZON["color"])), catalog=None)
+            waves, amplitude = horizon_waves(total, horizon_folds(p.get("horizon_folds")))
+            depth = HORIZON["thickness"] + 2 * amplitude
+            x = side * (section / 2 + HORIZON["gap"] + depth / 2)
+            if waves:
+                hkey = geo.register(_key("horizon", total, top, waves, amplitude), lambda: horizon_mesh(total, top, waves, amplitude))
+            else:
+                hkey = geo.register(_key("horizon", total, top), lambda: box((HORIZON["thickness"], total, top), (0.0, 0.0, top / 2)))
+            cloth = _hex(p.get("horizon_color")) or HORIZON["color"]
+            part("Horyzont", item_matrix(x, 0, -item.z), hkey, color=tuple(c / 255 for c in _hex_rgba(cloth)), catalog=None)
         return out
 
     if item.kind == "lift":

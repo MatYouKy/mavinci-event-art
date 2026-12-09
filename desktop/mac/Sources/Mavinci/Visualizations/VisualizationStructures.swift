@@ -349,6 +349,49 @@ enum SceneStructures {
          SIMD2(-hx + cut, hy), SIMD2(-hx, hy - cut), SIMD2(-hx, -hy + cut)]
     }
 
+    // MARK: Horyzont w fałdach
+
+    /// Odcinki siatki na jedną falę horyzontu i najwięcej na całość (u468, jak `HORIZON_MESH` w CRM).
+    static let horizonMesh = (perWave: 12, max: 2400)
+
+    /// Horyzont w fałdach (u468, jak `horizonMeshes` w CRM; `SceneTower.horizon`): tkanina grubości `thickness` od podłogi (z = 0)
+    /// do `top`, wzdłuż osi y (±length/2), środek fal w x = 0: x = amplitude·sin(2π·waves·(y + length/2)/length) — pełne fale, na
+    /// końcach w środku. Przód i tył z gładkimi normalnymi, wierzch, spód i końce zamknięte; jeden kolor.
+    static func horizon(length: Double, top: Double, thickness: Double, waves: Int, amplitude: Double, color: String) -> [StructureMesh] {
+        let id = "horizon:\(mm(length)):\(mm(top)):\(mm(thickness)):\(waves):\(mm(amplitude)):\(color)"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            let cloth = parts.of(color)
+            let n = Swift.min(horizonMesh.max, Swift.max(1, waves) * horizonMesh.perWave)
+            let k = 2 * Double.pi * Double(waves) / length
+            let half = thickness / 2
+            let ys: [Double] = (0...n).map { -length / 2 + length * Double($0) / Double(n) }
+            let cx: [Double] = ys.map { amplitude * sin(k * ($0 + length / 2)) }
+            // Normalna przodu: (1, −x′(y), 0) — tył przeciwnie.
+            let nf: [SIMD3<Double>] = ys.map { unit(SIMD3<Double>(1, -amplitude * k * cos(k * ($0 + length / 2)), 0)) }
+            for i in 0..<n {
+                let y0 = ys[i], y1 = ys[i + 1]
+                let f0 = SIMD3<Double>(cx[i] + half, y0, 0), f1 = SIMD3<Double>(cx[i + 1] + half, y1, 0)
+                let ft0 = SIMD3<Double>(cx[i] + half, y0, top), ft1 = SIMD3<Double>(cx[i + 1] + half, y1, top)
+                let b0 = SIMD3<Double>(cx[i] - half, y0, 0), b1 = SIMD3<Double>(cx[i + 1] - half, y1, 0)
+                let bt0 = SIMD3<Double>(cx[i] - half, y0, top), bt1 = SIMD3<Double>(cx[i + 1] - half, y1, top)
+                let n0 = nf[i], n1 = nf[i + 1]
+                cloth.tri(f0, f1, ft1, n0, n1, n1)
+                cloth.tri(f0, ft1, ft0, n0, n1, n0)
+                cloth.tri(b0, bt1, b1, -n0, -n1, -n1)
+                cloth.tri(b0, bt0, bt1, -n0, -n0, -n1)
+                cloth.flat([ft0, ft1, bt1, bt0], SIMD3<Double>(0, 0, 1))
+                cloth.flat([f0, f1, b1, b0], SIMD3<Double>(0, 0, -1))
+            }
+            let e0 = cx[0], e1 = cx[n], ya = ys[0], yb = ys[n]
+            cloth.flat([SIMD3<Double>(e0 + half, ya, 0), SIMD3<Double>(e0 - half, ya, 0), SIMD3<Double>(e0 - half, ya, top),
+                        SIMD3<Double>(e0 + half, ya, top)], SIMD3<Double>(0, -1, 0))
+            cloth.flat([SIMD3<Double>(e1 + half, yb, 0), SIMD3<Double>(e1 - half, yb, 0), SIMD3<Double>(e1 - half, yb, top),
+                        SIMD3<Double>(e1 + half, yb, top)], SIMD3<Double>(0, 1, 0))
+            return parts.done()
+        }
+    }
+
     // MARK: Kratownica
 
     /// Liczba przęseł diagonali między poprzeczkami końcowymi (diagonale ok. 45° — przęsło ≈ rozstaw rur).

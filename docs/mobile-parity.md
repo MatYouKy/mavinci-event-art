@@ -3589,3 +3589,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneGraphics.mirror` / `mainScreen` / `syncMirrors` / `remapMirrors`, `clear` bez `mirror` (`VisualizationModels.swift`); kopie i biblioteka grup (`VisualizationGroups.swift`); `Tv.standRange`, `Tv.standShelf` (`VisualizationStructures.swift`); `apply`, `drag`, wczytanie, `copyToScreens`, `mirrorMain`, `stopMirror`, `mainScreen` (`VisualizationsStore.swift`); panel grafiki i telewizora (`VisualizationEditorView.swift`); jeden odtwarzacz wideo dla telewizora i powielanego ekranu (`VisualizationCanvasView.swift`). Uprawnienia — słownik z serwera.
 - cad-service: `tv_stand_range`, `tv_stand_shelf`, `tv_spec` (`structures.py`), testy `test_tv`, `test_tv_stand_height`, README.
 - iPhone: bez zmian.
+
+## u468 — horyzont: kolor i delikatne fałdy z gęstością
+
+- CRM: `TRUSS_HORIZON` (fałdy, głębokość), `horizonColor`, `horizonFolds`, `trussHorizon` (głębokość, fale, wychylenie, kolor), obrys, sprawdzenie `horizon_color` / `horizon_folds`, parametry dla cad-service (`visualizationScene.ts`); `HORIZON_MESH`, `horizonMeshes` (`visualizationStructures.ts`); bryła horyzontu (`visualizationSolids.ts`); „Kolor horyzontu” i suwak „Gęstość fałd” na żywo (`VisualizationEditor.tsx`).
+- Mac: `SceneTower.Horizon`, `horizonColor`, `horizonFolds`, `horizonFoldRange`, `horizonDepth`, obrys i bryła (`VisualizationModels.swift`); `SceneStructures.horizon`, `horizonMesh` (`VisualizationStructures.swift`); `setHorizonFolds` (`VisualizationsStore.swift`); kolor i suwak w panelu kratownicy (`VisualizationEditorView.swift`).
+- cad-service: `HORIZON`, `horizon_folds`, `horizon_waves`, `horizon_mesh`, kolor z `horizon_color` (`geometry.py`), testy `test_truss_horizon`, `test_truss_horizon_folds`, README.
+- iPhone: bez zmian.

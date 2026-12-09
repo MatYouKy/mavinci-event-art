@@ -397,6 +397,50 @@ function chamfered(hx: number, hy: number, cut: number): [number, number][] {
   return [[-hx + cut, -hy], [hx - cut, -hy], [hx, -hy + cut], [hx, hy - cut], [hx - cut, hy], [-hx + cut, hy], [-hx, hy - cut], [-hx, -hy + cut]];
 }
 
+// MARK: Horyzont w fałdach
+
+/** Odcinki siatki na jedną falę horyzontu i najwięcej na całość (u468). */
+export const HORIZON_MESH = { perWave: 12, max: 2400 } as const;
+
+/**
+ * Horyzont w fałdach (u468, `trussHorizon` w `visualizationScene.ts`): tkanina grubości `thickness` od podłogi (z = 0) do `top`, wzdłuż
+ * osi y (±length/2), środek fal w x = 0: x = amplitude·sin(2π·waves·(y + length/2)/length) — pełne fale, na końcach w środku. Przód i
+ * tył z gładkimi normalnymi, wierzch, spód i końce zamknięte; jeden kolor.
+ */
+export function horizonMeshes(length: number, top: number, thickness: number, waves: number, amplitude: number, color: string): MeyerMesh[] {
+  const id = `horizon:${mm(length)}:${mm(top)}:${mm(thickness)}:${waves}:${mm(amplitude)}:${color}`;
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    const cloth = parts.of(color);
+    const n = Math.min(HORIZON_MESH.max, Math.max(1, waves) * HORIZON_MESH.perWave);
+    const k = (2 * Math.PI * waves) / length;
+    const half = thickness / 2;
+    const ys = Array.from({ length: n + 1 }, (_, i) => -length / 2 + (length * i) / n);
+    const cx = ys.map((y) => amplitude * Math.sin(k * (y + length / 2)));
+    // Normalna przodu: (1, −x′(y), 0) — tył przeciwnie.
+    const nf = ys.map((y): V3 => unit([1, -amplitude * k * Math.cos(k * (y + length / 2)), 0]));
+    for (let i = 0; i < n; i++) {
+      const [y0, y1] = [ys[i], ys[i + 1]];
+      const f0: V3 = [cx[i] + half, y0, 0], f1: V3 = [cx[i + 1] + half, y1, 0];
+      const F0: V3 = [cx[i] + half, y0, top], F1: V3 = [cx[i + 1] + half, y1, top];
+      const b0: V3 = [cx[i] - half, y0, 0], b1: V3 = [cx[i + 1] - half, y1, 0];
+      const B0: V3 = [cx[i] - half, y0, top], B1: V3 = [cx[i + 1] - half, y1, top];
+      const [n0, n1] = [nf[i], nf[i + 1]];
+      const [m0, m1] = [scale(n0, -1), scale(n1, -1)];
+      cloth.tri(f0, f1, F1, n0, n1, n1);
+      cloth.tri(f0, F1, F0, n0, n1, n0);
+      cloth.tri(b0, B1, b1, m0, m1, m1);
+      cloth.tri(b0, B0, B1, m0, m0, m1);
+      cloth.flat([F0, F1, B1, B0], [0, 0, 1]);
+      cloth.flat([f0, f1, b1, b0], [0, 0, -1]);
+    }
+    const [e0, e1] = [cx[0], cx[n]];
+    cloth.flat([[e0 + half, ys[0], 0], [e0 - half, ys[0], 0], [e0 - half, ys[0], top], [e0 + half, ys[0], top]], [0, -1, 0]);
+    cloth.flat([[e1 + half, ys[n], 0], [e1 - half, ys[n], 0], [e1 - half, ys[n], top], [e1 + half, ys[n], top]], [0, 1, 0]);
+    return parts.done();
+  });
+}
+
 // MARK: Kratownica
 
 /** Liczba przęseł diagonali między poprzeczkami końcowymi (diagonale ok. 45° — przęsło ≈ rozstaw rur). */
