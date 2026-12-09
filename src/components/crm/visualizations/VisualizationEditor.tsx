@@ -53,6 +53,7 @@ import { QSC_KS_SIDE } from '@/lib/CRM/visualizations/visualizationQsc';
 import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
 import {
   CHAIR_STYLES, CHARGER_LOOKS, CUTLERY_SETS, NAPKIN_FOLDS, PLATE_SETS, TABLEWARE_SEARCH, TABLE_CLOTHS, TABLE_DRESSING_KEYS, TABLE_WARE,
+  WREATH_CANDLES, WREATH_STYLES,
   chargerFromCard, isChargerCard, isFluteCard, tableDressing, tableSeatCount, tableWarehouse,
 } from '@/lib/CRM/visualizations/visualizationTableware';
 import {
@@ -4031,6 +4032,10 @@ function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWa
             {chooser('Serwetki', d.napkin, NAPKIN_FOLDS, (v) => set({ napkin: v }))}
             {d.napkin !== 'none' && colorField('Kolor serwetek', d.napkinColor, (v) => set({ napkin_color: v }))}
           </div>
+          <div className="grid grid-cols-2 items-end gap-2">
+            {check('Serweta przez krawędź', !!d.drape, (on) => set({ drape_color: on ? d.drape ?? TABLE_WARE.drapeColor : null }))}
+            {d.drape && colorField('Kolor serwety', d.drape, (v) => set({ drape_color: v }))}
+          </div>
           <div className="space-y-1">
             <span className={label}>Kieliszki</span>
             <div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -4048,6 +4053,23 @@ function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWa
               </select>
             )}
           </div>
+          <div className="grid grid-cols-2 gap-2">
+            {chooser('Wianek na środku', d.wreath, WREATH_STYLES, (v) => set({ wreath: v === 'none' ? null : v }))}
+            {d.wreath !== 'none' && colorField(d.wreath === 'pine' ? 'Kolor bombek' : 'Kolor kwiatów', d.wreathColor, (v) => set({ wreath_color: v }))}
+          </div>
+          {d.wreath !== 'none' && (
+            <div className="grid grid-cols-2 gap-2">
+              {chooser('Świece', d.wreathCandles, WREATH_CANDLES, (v) => set({ wreath_candles: v === 'none' ? null : v }))}
+              <label className="block">
+                <span className={label}>Średnica wianka [m]</span>
+                <input type="number" min={TABLE_WARE.wreathMin} max={TABLE_WARE.wreathMax} step={0.05} disabled={!canEdit} className={inputClass}
+                  value={d.wreathSize} onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) set({ wreath_size: Math.min(TABLE_WARE.wreathMax, Math.max(TABLE_WARE.wreathMin, v)) });
+                  }} />
+              </label>
+            </div>
+          )}
           {lines.length > 0 && (
             <ul className="space-y-0.5 text-xs text-[#e5e4e2]/80">
               {lines.map((line) => {
@@ -4071,6 +4093,7 @@ function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWa
               </button>
               <button type="button" className={secondaryButton} onClick={() => set({
                 plates: null, charger: null, charger_id: null, napkin: null, cutlery: null, glass_water: null, glass_wine: null, glass_flute: null, flute_id: null,
+                drape_color: null,
               })}>
                 <X className="h-4 w-4" />Bez nakrycia
               </button>
@@ -4083,7 +4106,7 @@ function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWa
           )}
           <p className="text-[11px] text-[#e5e4e2]/50">
             {seats} {seats === 1 ? 'miejsce' : seats % 10 >= 2 && seats % 10 <= 4 && (seats % 100 < 10 || seats % 100 >= 20) ? 'miejsca' : 'miejsc'} — przy każdym to samo nakrycie.
-            Podkładki i kieliszki do szampana z magazynu liczą się w zapotrzebowaniu; talerze, sztućce, serwetki i pozostałe kieliszki — tylko w widoku.
+            Podkładki i kieliszki do szampana z magazynu liczą się w zapotrzebowaniu; talerze, sztućce, serwetki, serwety, wianki i pozostałe kieliszki — tylko w widoku.
           </p>
         </>
       )}

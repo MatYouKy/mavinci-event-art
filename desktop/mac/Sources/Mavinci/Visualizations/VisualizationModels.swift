@@ -2949,9 +2949,16 @@ extension SceneGeometry {
             let top = dress.cloth == .drop ? tableHeight + 0.002 : tableHeight
             let chairs = SceneTableware.chairs(dress.chair)
             let place = SceneTableware.place(dress)
+            // Serweta przewieszona przez krawędź pod nakryciem i wianek na środku stołu (u473); obrus ze zwisem wystaje 1 cm za blat.
+            let drape = SceneTableware.drape(dress, radius: round ? width / 2 : nil, extra: dress.cloth == .drop ? 0.01 : 0)
             for seat in seats {
                 tableware(chairs, dress, seat.chairAt.x, seat.chairAt.y, 0, seat.face)
+                if !drape.isEmpty { tableware(drape, dress, seat.edgeAt.x, seat.edgeAt.y, top, seat.face) }
                 if !place.isEmpty { tableware(place, dress, seat.edgeAt.x, seat.edgeAt.y, top, seat.face) }
+            }
+            let wreath = SceneTableware.wreath(dress)
+            if !wreath.isEmpty {
+                for spot in SceneTableware.wreathSpots(round: round, length: length) { tableware(wreath, dress, spot.x, spot.y, top, 0) }
             }
         }
         switch item.kind {

@@ -8,6 +8,8 @@ import Foundation
 // z magazynu albo tylko w widoku). Podkładki i kieliszki do szampana z magazynu liczą się w zapotrzebowaniu (sztuka na miejsce).
 // Siatki: krzesło — przodem w +x, środek siedziska nad (0, 0), podłoga w z = 0; nakrycie — x od krawędzi stołu w głąb blatu,
 // y w lewo patrząc z krzesła, z = 0 na blacie. Części według roli (kolor z ustawień stołu), klucze `prop:…:<rola>`.
+// Od u473 serweta przewieszona przez krawędź stołu pod nakryciem i wianek na środku stołu (gwiazdy betlejemskie albo iglasty
+// z bombkami, świece w środku i lampiony dookoła).
 
 enum TableCloth: String, CaseIterable, Identifiable {
     case floor, drop, bare = "none"
@@ -91,6 +93,33 @@ enum CutlerySet: String, CaseIterable, Identifiable {
     }
 }
 
+/// Wianek na środku stołu (u473).
+enum WreathStyle: String, CaseIterable, Identifiable {
+    case bare = "none", poinsettia, pine
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .bare: return "Bez wianka"
+        case .poinsettia: return "Z gwiazd betlejemskich"
+        case .pine: return "Iglasty z bombkami"
+        }
+    }
+}
+
+/// Świece przy wianku (u473).
+enum WreathCandles: String, CaseIterable, Identifiable {
+    case bare = "none", pillars, lanterns, all
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .bare: return "Bez świec"
+        case .pillars: return "Świece w środku"
+        case .lanterns: return "Lampiony dookoła"
+        case .all: return "Świece i lampiony"
+        }
+    }
+}
+
 /// Sprzęt z magazynu do nakrycia: podkładki pod talerz i kieliszki do szampana.
 struct TableWare: Equatable {
     let chargers: [SceneCatalogItem]
@@ -123,6 +152,13 @@ struct TableDressing: Equatable {
     var flute: Bool
     /// Kieliszek do szampana z magazynu — `nil`: tylko w widoku.
     var fluteId: String?
+    /// Serweta przewieszona przez krawędź stołu pod nakryciem (kolor) — `nil`: bez serwety (u473).
+    var drape: String?
+    /// Wianek na środku stołu (u473): rodzaj, kolor przykwiatków albo bombek, świece, średnica [m].
+    var wreath: WreathStyle
+    var wreathColor: String
+    var wreathCandles: WreathCandles
+    var wreathSize: Double
 
     /// Czy przy miejscu jest cokolwiek z nakrycia.
     var hasPlace: Bool { plates != .bare || charger != .bare || napkin != .bare || cutlery != .bare || wine || water || flute }
@@ -138,9 +174,14 @@ enum SceneTableware {
     static let top = "#a47d55", legs = "#3a3b3f"
     /// Zwis obrusa, nakrycie od krawędzi stołu.
     static let drop = 0.3, edge = 0.025
+    /// Serweta i wianek (u473): kolory domyślne, średnica wianka [m], kolory części wianka i świec.
+    static let drapeColor = "#b3141d", wreathColor = "#c8102e", wreathSize = 0.6, wreathMin = 0.4, wreathMax = 0.9
+    static let leafColor = "#2c5a34", pineColor = "#1d3a27", budColor = "#cdbb3c", giltColor = "#c9a227", waxColor = "#fbf7ee"
+    static let wickColor = "#2b2b2b", flameColor = "#ffb347", metalColor = "#c9cdd2"
     /// Parametry nakrycia w `SceneItem.params` stołu (kopiowane przez „Na wszystkie stoły”).
     static let keys = ["cloth", "cloth_color", "chair", "chair_color", "sash_color", "plates", "charger", "charger_color", "charger_size",
-                       "charger_id", "napkin", "napkin_color", "cutlery", "glass_wine", "glass_water", "glass_flute", "flute_id"]
+                       "charger_id", "napkin", "napkin_color", "cutlery", "glass_wine", "glass_water", "glass_flute", "flute_id",
+                       "drape_color", "wreath", "wreath_color", "wreath_candles", "wreath_size"]
     /// Wyszukiwanie sprzętu do nakrycia w magazynie (nazwy kart).
     static let chargerSearch = "pod talerz", fluteSearch = "szampan"
 
@@ -157,6 +198,7 @@ enum SceneTableware {
         return text
     }
     private static func clampSize(_ v: Double) -> Double { (min(chargerMax, max(chargerMin, v)) * 1000).rounded() / 1000 }
+    static func clampWreath(_ v: Double) -> Double { (min(wreathMax, max(wreathMin, v)) * 1000).rounded() / 1000 }
 
     /// Nakrycie stołu z parametrów (brak ustawień — obrus do ziemi, krzesła bankietowe, bez nakrycia).
     static func dressing(_ p: [String: SceneParam]) -> TableDressing {
@@ -176,7 +218,12 @@ enum SceneTableware {
             napkinColor: color(p["napkin_color"], napkinColor),
             cutlery: p["cutlery"]?.string.flatMap(CutlerySet.init(rawValue:)) ?? .bare,
             wine: p["glass_wine"]?.bool == true, water: p["glass_water"]?.bool == true, flute: p["glass_flute"]?.bool == true,
-            fluteId: uuid(p["flute_id"]))
+            fluteId: uuid(p["flute_id"]),
+            drape: isHex(p["drape_color"]?.string) ? p["drape_color"]?.string?.lowercased() : nil,
+            wreath: p["wreath"]?.string.flatMap(WreathStyle.init(rawValue:)) ?? .bare,
+            wreathColor: color(p["wreath_color"], wreathColor),
+            wreathCandles: p["wreath_candles"]?.string.flatMap(WreathCandles.init(rawValue:)) ?? .bare,
+            wreathSize: p["wreath_size"]?.number.flatMap { $0.isFinite ? clampWreath($0) : nil } ?? wreathSize)
     }
 
     /// Miejsca przy stole jak w bryłach: okrągły — `seats`, prostokątny — `seats_per_side` × strony (najwyżej 2).
@@ -236,6 +283,17 @@ enum SceneTableware {
             guard let metal = d.cutlery.color else { return nil }
             return (metal, 1)
         case "glass": return (glass, glassOpacity)
+        case "drape":
+            guard let drape = d.drape else { return nil }
+            return (drape, 1)
+        case "greens": return (d.wreath == .pine ? pineColor : leafColor, 1)
+        case "bloom": return (d.wreathColor, 1)
+        case "bud": return (budColor, 1)
+        case "gilt": return (giltColor, 1)
+        case "wax": return (waxColor, 1)
+        case "wick": return (wickColor, 1)
+        case "flame": return (flameColor, 1)
+        case "metal": return (metalColor, 1)
         default: return nil
         }
     }
@@ -666,5 +724,277 @@ enum SceneTableware {
             return parts.done(id, ["charger": chargerColor, "plate": plate, "napkin": napkinColor, "cutlery": CutlerySet.silver.color ?? plate,
                                    "glass": glass])
         }
+    }
+
+    // MARK: Serweta przewieszona i wianek na stół (u473)
+
+    // Serweta (jak `DRAPE` w CRM): pas 30 cm, 1,5 mm, od 5 cm za podkładką (talerzem) do krawędzi, przez krawędź i 35 cm w dół;
+    // przy stole okrągłym zwis po walcu obrusa (12 przekrojów w poprzek, zagięcie w 3 krokach).
+    static let drapeWidth = 0.3, drapeBeyond = 0.05, drapeHang = 0.35, drapeThickness = 0.0015, drapeLift = 0.0002
+    private static let drapeAcross = 12, drapeBend = 3
+
+    /// Serweta przy jednym miejscu (jak `drapeMeshes` w CRM): `radius` — odległość miejsca od środka stołu okrągłego (`nil` —
+    /// prosta krawędź), `extra` — obrus wystaje poza blat (ze zwisem 1 cm). Bez serwety — pusta lista.
+    static func drape(_ d: TableDressing, radius: Double?, extra: Double) -> [StructureMesh] {
+        guard d.drape != nil else { return [] }
+        let L = edge + d.placeSize + drapeBeyond
+        let id = "drape:\(radius.map { String(SceneStructures.mm($0)) } ?? "flat"):\(SceneStructures.mm(extra)):\(SceneStructures.mm(L))"
+        return SceneStructures.cached(id) {
+            let parts = Roles()
+            let piece = parts.of("drape")
+            let t = drapeThickness
+            let r0 = t / 2 + drapeLift
+            let J = radius == nil ? 1 : drapeAcross
+            let rc = (radius ?? 0) + (radius == nil ? 0 : extra)
+            let stations = 3 + drapeBend
+            var centers = [[V3]](repeating: [], count: stations), outward = [[V3]](repeating: [], count: stations)
+            for j in 0...J {
+                let v = -drapeWidth / 2 + (drapeWidth * Double(j)) / Double(J)
+                let corner: V3, n: V3
+                if let radius {
+                    let th = asin(v / rc)
+                    corner = V3(radius - rc * cos(th), rc * sin(th), 0)
+                    n = V3(-cos(th), sin(th), 0)
+                } else {
+                    corner = V3(-extra, v, 0)
+                    n = V3(-1, 0, 0)
+                }
+                centers[0].append(V3(L, v, r0))
+                outward[0].append(V3(0, 0, 1))
+                for k in 0...drapeBend {
+                    let a = (Double(k) / Double(drapeBend)) * (Double.pi / 2)
+                    let o = V3(n.x * sin(a), n.y * sin(a), cos(a))
+                    centers[1 + k].append(V3(corner.x + r0 * o.x, corner.y + r0 * o.y, r0 * o.z))
+                    outward[1 + k].append(o)
+                }
+                centers[stations - 1].append(V3(corner.x + r0 * n.x, corner.y + r0 * n.y, -drapeHang))
+                outward[stations - 1].append(n)
+            }
+            func off(_ i: Int, _ j: Int, _ s: Double) -> V3 { centers[i][j] + outward[i][j] * (s * t / 2) }
+            func quad(_ a: V3, _ b: V3, _ c: V3, _ e: V3, _ na: V3, _ nb: V3, _ nc: V3, _ ne: V3) {
+                face(piece, a, b, c, na, nb, nc)
+                face(piece, a, c, e, na, nc, ne)
+            }
+            for i in 0..<(stations - 1) {
+                for j in 0..<J {
+                    quad(off(i, j, 1), off(i + 1, j, 1), off(i + 1, j + 1, 1), off(i, j + 1, 1),
+                         outward[i][j], outward[i + 1][j], outward[i + 1][j + 1], outward[i][j + 1])
+                    quad(off(i, j, -1), off(i, j + 1, -1), off(i + 1, j + 1, -1), off(i + 1, j, -1),
+                         -outward[i][j], -outward[i][j + 1], -outward[i + 1][j + 1], -outward[i + 1][j])
+                }
+                for (j, k) in [(0, 1), (J, J - 1)] {
+                    let side = unit3(centers[i][j] - centers[i][k]), side1 = unit3(centers[i + 1][j] - centers[i + 1][k])
+                    quad(off(i, j, 1), off(i, j, -1), off(i + 1, j, -1), off(i + 1, j, 1), side, side, side1, side1)
+                }
+            }
+            let e = stations - 1
+            let inward = V3(1, 0, 0), down = V3(0, 0, -1)
+            for j in 0..<J {
+                quad(off(0, j, 1), off(0, j + 1, 1), off(0, j + 1, -1), off(0, j, -1), inward, inward, inward, inward)
+                quad(off(e, j, 1), off(e, j, -1), off(e, j + 1, -1), off(e, j + 1, 1), down, down, down, down)
+            }
+            return parts.done(id, ["drape": drapeColor])
+        }
+    }
+
+    // Wianek (jak `WREATH` w CRM) — wymiary [m]: główki gwiazd betlejemskich co ok. 11 cm (na przemian bliżej środka i na
+    // zewnątrz), pierścień zieleni, gałązki wianka iglastego w pięciu rzędach co ok. 2,4 cm, bombki Ø 5,6 cm i złote Ø 4 cm, świece
+    // słupkowe Ø 8 cm (25, 20, 15 cm; przy małym wianku jedna 20 cm), lampiony 8 × 8 × 10 cm z tealightami 7 cm za wiankiem.
+    private static let headPitch = 0.11, headZ = 0.065, headMaxR = 0.09, headOverlap = 1.5, headStagger = 0.03, skirtLeaf = 0.1
+    private static let poinsettiaInset = 0.126, pineInset = 0.1, poinsettiaBase = (0.05, 0.04), pineBase = (0.06, 0.045)
+    private static let sprigPitch = 0.024, sprigRows = 0.025, sprigLength = 0.085, sprigR = 0.014
+    private static let baubleR = 0.028, goldBaubleR = 0.02
+    private static let pillarR = 0.04, pillarHeights = [0.25, 0.2, 0.15], pillarRing = 0.05, pillarSingle = 0.2
+    private static let lanternSize = 0.08, lanternHeight = 0.1, lanternWall = 0.003, lanternGap = 0.07
+    private static let flameProfile: Curve = [(0, 0), (0.0035, 0.004), (0.0048, 0.01), (0.004, 0.017), (0.0022, 0.024), (0, 0.03)]
+    private static let tealightProfile: Curve = [(0, 0), (0.019, 0), (0.019, 0.016), (0.0185, 0.016), (0.0185, 0.0015), (0, 0.0015)]
+
+    /// Liść albo przykwiatek (jak `leaf` w CRM): lancetowaty płat od `o` wzdłuż `dir`, nerw środkowy wyżej, koniec opada; obie strony.
+    private static func leafShape(_ piece: SceneStructures.Piece, _ o: V3, _ dir: V3, _ up: V3, _ L: Double, _ W: Double, _ fold: Double,
+                                  _ droop: Double) {
+        let side = unit3(SceneStructures.cross(up, dir))
+        let n = 6
+        let rows: [[V3]] = (0...n).map { i in
+            let u = Double(i) / Double(n)
+            let hw = (W / 2) * sin(Double.pi * pow(u, 0.75))
+            let lift = droop * L * u * u
+            let along: V3 = o + dir * (u * L)
+            return [-1.0, 0.0, 1.0].map { s -> V3 in
+                let h = lift + (1 - abs(s)) * fold * hw
+                let across: V3 = side * (s * hw)
+                return along + across + up * h
+            }
+        }
+        for i in 0..<n {
+            for s in 0..<2 {
+                for (a, b, c) in [(rows[i][s], rows[i + 1][s], rows[i + 1][s + 1]), (rows[i][s], rows[i + 1][s + 1], rows[i][s + 1])] {
+                    let e = SceneStructures.cross(b - a, c - a)
+                    if SceneStructures.dot(e, e) < 1e-20 { continue }
+                    let nn = unit3(e)
+                    piece.tri(a, b, c, nn, nn, nn)
+                    piece.tri(a, c, b, -nn, -nn, -nn)
+                }
+            }
+        }
+    }
+
+    /// Liść w płaszczyźnie główki: kierunek `beta` w bazie (e1, e2), uniesiony o `elev` ku normalnej `c`.
+    private static func leafAt(_ piece: SceneStructures.Piece, _ o: V3, _ e1: V3, _ e2: V3, _ c: V3, _ beta: Double, _ elev: Double,
+                               _ L: Double, _ W: Double, _ fold: Double, _ droop: Double) {
+        let d = e1 * cos(beta) + e2 * sin(beta)
+        leafShape(piece, o, d * cos(elev) + c * sin(elev), c * cos(elev) - d * sin(elev), L, W, fold, droop)
+    }
+
+    /// Pierścień (przekrój — półelipsa o półszerokości `hw` i wysokości `hb`) na promieniu `R`.
+    private static func ringBase(_ piece: SceneStructures.Piece, _ R: Double, _ hw: Double, _ hb: Double) {
+        var profile: Curve = [(R - hw, 0), (R + hw, 0)]
+        for k in 0...8 {
+            let a = (Double(k) / 8) * Double.pi
+            profile.append((R + hw * cos(a), hb * sin(a)))
+        }
+        lathe(piece, profile, 0, 0, 0, segs: 48)
+    }
+
+    /// Świeca słupkowa (promień `r`, wysokość `h`) z knotem i płomieniem.
+    private static func pillar(_ parts: Roles, _ x: Double, _ y: Double, _ z: Double, _ r: Double, _ h: Double) {
+        lathe(parts.of("wax"), [(0, 0), (r, 0), (r, h - 0.006), (r - 0.004, h), (0, h - 0.003)], x, y, z, segs: 24)
+        parts.of("wick").frustum(V3(x, y, z + h - 0.004), V3(x, y, z + h + 0.008), 0.0012, 0.0008, 5)
+        lathe(parts.of("flame"), flameProfile, x, y, z + h + 0.004, segs: 10)
+    }
+
+    /// Lampion: szklany kubik bez wieka, złota obręcz u góry i tealight w środku.
+    private static func lantern(_ parts: Roles, _ x: Double, _ y: Double) {
+        let h = lanternSize / 2, height = lanternHeight, wall = lanternWall
+        let cup = parts.of("glass")
+        cup.box(x - h, x + h, y - h, y + h, 0, 0.004)
+        cup.box(x - h, x - h + wall, y - h, y + h, 0.004, height)
+        cup.box(x + h - wall, x + h, y - h, y + h, 0.004, height)
+        cup.box(x - h + wall, x + h - wall, y - h, y - h + wall, 0.004, height)
+        cup.box(x - h + wall, x + h - wall, y + h - wall, y + h, 0.004, height)
+        let rim = parts.of("gilt")
+        rim.box(x - h - 0.001, x + h + 0.001, y - h - 0.001, y - h + 0.004, height - 0.006, height)
+        rim.box(x - h - 0.001, x + h + 0.001, y + h - 0.004, y + h + 0.001, height - 0.006, height)
+        rim.box(x - h - 0.001, x - h + 0.004, y - h + 0.004, y + h - 0.004, height - 0.006, height)
+        rim.box(x + h - 0.004, x + h + 0.001, y - h + 0.004, y + h - 0.004, height - 0.006, height)
+        lathe(parts.of("metal"), tealightProfile, x, y, 0.004, segs: 20)
+        lathe(parts.of("wax"), [(0, 0), (0.0182, 0), (0.0182, 0.0105), (0, 0.0105)], x, y, 0.0055, segs: 20)
+        parts.of("wick").frustum(V3(x, y, 0.015), V3(x, y, 0.022), 0.001, 0.0007, 5)
+        lathe(parts.of("flame"), flameProfile.map { ($0.0 * 0.8, $0.1 * 0.75) }, x, y, 0.019, segs: 10)
+    }
+
+    /// Gwiazdy betlejemskie na pierścieniu zieleni (promień główek `R`).
+    private static func poinsettias(_ parts: Roles, _ R: Double) {
+        let greens = parts.of("greens")
+        let (hw, hb) = poinsettiaBase
+        ringBase(greens, R, hw, hb)
+        let bloom = parts.of("bloom"), bud = parts.of("bud")
+        let N = max(5, Int(((Double.pi * 2 * R) / headPitch).rounded(.toNearestOrAwayFromZero)))
+        let rh = min(headMaxR, ((Double.pi * R) / Double(N)) * headOverlap)
+        // Wieniec liści na brzegach pierścienia: na zewnątrz i do środka, opadające.
+        let M = max(8, Int(((Double.pi * 2 * R) / 0.06).rounded(.toNearestOrAwayFromZero)))
+        let up = V3(0, 0, 1)
+        for k in 0..<M {
+            let phi = ((Double(k) + 0.5) / Double(M)) * Double.pi * 2
+            let radial = V3(cos(phi), sin(phi), 0), tangent = V3(-sin(phi), cos(phi), 0)
+            for side in [1.0, -1.0] {
+                let r = R + side * hw * 0.6
+                leafAt(greens, V3(r * radial.x, r * radial.y, hb * 0.8), V3(side * radial.x, side * radial.y, 0), tangent, up,
+                       Double(k % 2) * 0.3 - 0.15, -0.2, skirtLeaf * (side > 0 ? 1 : 0.8), skirtLeaf * 0.45, 0.12, -0.06)
+            }
+        }
+        for k in 0..<N {
+            let phi = (Double(k) / Double(N)) * Double.pi * 2
+            let radial = V3(cos(phi), sin(phi), 0), e1 = V3(-sin(phi), cos(phi), 0)
+            let out: Double = k % 2 == 0 ? 1 : -1
+            let tilt = out * 0.35
+            let r = R + out * headStagger
+            let c = V3(radial.x * sin(tilt), radial.y * sin(tilt), cos(tilt))
+            let e2 = SceneStructures.cross(c, e1)
+            let o = V3(r * radial.x, r * radial.y, headZ + (out > 0 ? 0 : 0.012))
+            let spin = Double(k) * 0.37
+            for i in 0..<6 {
+                leafAt(greens, o - c * 0.01, e1, e2, c, spin + 0.3 + (Double(i) / 6) * Double.pi * 2, -0.05, 1.25 * rh, 0.5 * rh, 0.12, -0.1)
+            }
+            for i in 0..<8 { leafAt(bloom, o, e1, e2, c, spin + (Double(i) / 8) * Double.pi * 2, 0.1, rh, 0.42 * rh, 0.18, -0.12) }
+            let o2 = o + c * 0.006
+            for i in 0..<6 {
+                leafAt(bloom, o2, e1, e2, c, spin + Double.pi / 6 + (Double(i) / 6) * Double.pi * 2, 0.45, 0.62 * rh, 0.28 * rh, 0.15, -0.05)
+            }
+            let center = o + c * 0.012
+            bud.sphere(center, c, 0.0045, 4, 6)
+            for i in 0..<6 {
+                let b = (Double(i) / 6) * Double.pi * 2
+                let ring: V3 = e1 * cos(b) + e2 * sin(b)
+                let p: V3 = center + ring * 0.008 - V3(0, 0, 0.002)
+                bud.sphere(p, c, 0.0045, 4, 6)
+            }
+        }
+    }
+
+    /// Wianek iglasty: pierścień z gałązkami (pięć rzędów, wszystkie w tę samą stronę obwodu) i bombki.
+    private static func pineWreath(_ parts: Roles, _ R: Double) {
+        let (hw, hb) = pineBase
+        let greens = parts.of("greens")
+        ringBase(greens, R, hw, hb)
+        for row in [-2.0, -1.0, 0.0, 1.0, 2.0] {
+            let r = R + row * sprigRows
+            let n = max(8, Int(((Double.pi * 2 * r) / sprigPitch).rounded(.toNearestOrAwayFromZero)))
+            let z = hb * max(0, 1 - pow((row * sprigRows) / hw, 2)).squareRoot()
+            for j in 0..<n {
+                let phi = (Double(j) / Double(n)) * Double.pi * 2 + row * 0.4
+                let radial = V3(cos(phi), sin(phi), 0), tangent = V3(-sin(phi), cos(phi), 0)
+                let dir = unit3(V3(0.75 * tangent.x + 0.2 * row * radial.x, 0.75 * tangent.y + 0.2 * row * radial.y, 0.45 - 0.12 * abs(row)))
+                let b = V3(r * radial.x, r * radial.y, z)
+                greens.frustum(b - dir * 0.01, b + dir * sprigLength, sprigR, 0.003, 5)
+            }
+        }
+        let bloom = parts.of("bloom"), gilt = parts.of("gilt")
+        for k in 0..<8 {
+            let phi = (Double(k) / 8) * Double.pi * 2
+            let r = R + (k % 2 == 0 ? 0.03 : -0.02)
+            let c = V3(r * cos(phi), r * sin(phi), 0.085)
+            bloom.sphere(c, V3(0, 0, 1), baubleR, 8, 12)
+            gilt.frustum(V3(c.x, c.y, c.z + baubleR - 0.003), V3(c.x, c.y, c.z + baubleR + 0.007), 0.007, 0.007, 8)
+            let g = phi + Double.pi / 8
+            gilt.sphere(V3(R * cos(g), R * sin(g), 0.085), V3(0, 0, 1), goldBaubleR, 6, 10)
+        }
+    }
+
+    /// Wianek na środek stołu (jak `wreathMeshes` w CRM): środek w (0, 0), z = 0 na blacie. Bez wianka — pusta lista.
+    static func wreath(_ d: TableDressing) -> [StructureMesh] {
+        guard d.wreath != .bare else { return [] }
+        let D = d.wreathSize
+        let id = "wreath:\(d.wreath.rawValue):\(SceneStructures.mm(D)):\(d.wreathCandles.rawValue)"
+        return SceneStructures.cached(id) {
+            let parts = Roles()
+            let R = max(0.06, D / 2 - (d.wreath == .poinsettia ? poinsettiaInset : pineInset))
+            if d.wreath == .poinsettia { poinsettias(parts, R) } else { pineWreath(parts, R) }
+            if d.wreathCandles == .pillars || d.wreathCandles == .all {
+                if R - 0.07 >= 0.095 {
+                    for (k, h) in pillarHeights.enumerated() {
+                        let a = Double.pi / 2 + (Double(k) * Double.pi * 2) / 3
+                        pillar(parts, pillarRing * cos(a), pillarRing * sin(a), 0, pillarR, h)
+                    }
+                } else {
+                    pillar(parts, 0, 0, 0, pillarR, pillarSingle)
+                }
+            }
+            if d.wreathCandles == .lanterns || d.wreathCandles == .all {
+                let r = D / 2 + lanternGap
+                for k in 0..<4 {
+                    let a = Double.pi / 4 + (Double(k) * Double.pi) / 2
+                    lantern(parts, r * cos(a), r * sin(a))
+                }
+            }
+            return parts.done(id, ["greens": leafColor, "bloom": wreathColor, "bud": budColor, "gilt": giltColor, "wax": waxColor,
+                                   "wick": wickColor, "flame": flameColor, "metal": metalColor, "glass": glass])
+        }
+    }
+
+    /// Środki wianków na stole (układ stołu, długość wzdłuż y): okrągły — jeden, prostokątny — co ok. 2 m długości.
+    static func wreathSpots(round: Bool, length: Double) -> [SIMD2<Double>] {
+        if round { return [SIMD2(0, 0)] }
+        let n = max(1, Int((length / 2).rounded(.toNearestOrAwayFromZero)))
+        return (0..<n).map { SIMD2(0, -length / 2 + ((Double($0) + 0.5) * length) / Double(n)) }
     }
 }

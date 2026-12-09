@@ -774,6 +774,14 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - Postać nie jest sprzętem (nie liczy się do listy sprzętu); w plikach wizualizatora — warstwa „Scena”.
 - To samo w CRM (`visualizationPeople.ts`), na Macu (`VisualizationPeople.swift`) i w plikach wizualizatora (cad-service: `people.py`, rodzaj `person`) — pliki po wdrożeniu cad-service.
 
+### Serweta przez krawędź i wianek na stół (u473)
+
+- Panel stołu → „Nakrycie stołu”: **„Serweta przez krawędź”** + kolor (domyślnie czerwony). Przy każdym miejscu pas tkaniny 30 cm leży na blacie od 5 cm za podkładką (talerzem), przechodzi pod nakryciem przez krawędź i zwisa 35 cm. Przy stole okrągłym serweta opływa krawędź i zwisa po obrusie (do ziemi, ze zwisem 30 cm albo z blatu bez obrusa). „Bez nakrycia” zdejmuje też serwetę.
+- **„Wianek na środku”**: **z gwiazd betlejemskich** (główki na wieńcu liści, na przemian bliżej środka i na zewnątrz; przykwiatki 8 + 6, kwiatki w środku) albo **iglasty z bombkami** (gałązki w pięciu rzędach, 8 bombek w kolorze wianka i 8 złotych). Do tego **kolor kwiatów / bombek**, **„Świece”** — w środku (świece słupkowe Ø 8 cm: 25, 20 i 15 cm, przy małym wianku jedna), lampiony dookoła (4 szklane lampiony 8 × 8 × 10 cm ze złotą obręczą i tealightem) albo jedno i drugie — oraz **średnica wianka** 0,4–0,9 m (domyślnie 0,6 m; tyle ma cały wianek z liśćmi). Na stole prostokątnym wianki co ok. 2 m długości.
+- Płomienie świec świecą (bez cieniowania) w edytorze i na Macu. W środek wianka można też postawić kompozycję ze świecznikiem z magazynu.
+- „Na wszystkie stoły” kopiuje też serwetę i wianek. Serwety i wianki są tylko w widoku (nie ma ich w magazynie).
+- To samo w CRM (`visualizationTableware.ts`), na Macu (`VisualizationTableware.swift`) i w plikach wizualizatora (cad-service: `tableware.drape_parts`, `tableware.wreath_parts`; części „Nakrycie — serweta”, „Nakrycie — wianek” — bez nich USDZ) — pliki po wdrożeniu cad-service.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

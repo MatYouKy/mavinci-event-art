@@ -28,7 +28,9 @@ import {
 import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
 import { personMeshes, personOf } from './visualizationPeople';
-import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
+import {
+  TABLE_WARE, chairMeshes, drapeMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, wreathMeshes, wreathSpots, type TableDressing,
+} from './visualizationTableware';
 
 // Wysokość stołu, powierzchnia pod punktem i spód statywu (u445) — w `visualizationScene.ts` (paczka do wizualizatora), tu dla zgodności.
 export { TABLE_HEIGHT_M, standSupport, surfaceTop };
@@ -172,10 +174,15 @@ export function sceneItemSolids(
     const top = dress.cloth === 'drop' ? H + 0.002 : H;
     const chairs = chairMeshes(dress.chair);
     const place = placeMeshes(dress);
+    // Serweta przewieszona przez krawędź pod nakryciem i wianek na środku stołu (u473); obrus ze zwisem wystaje 1 cm za blat.
+    const drape = drapeMeshes(dress, round ? width / 2 : null, dress.cloth === 'drop' ? 0.01 : 0);
     for (const seat of seats) {
       tableware(chairs, dress, seat.chairAt[0], seat.chairAt[1], 0, seat.face);
+      if (drape.length) tableware(drape, dress, seat.edgeAt[0], seat.edgeAt[1], top, seat.face);
       if (place.length) tableware(place, dress, seat.edgeAt[0], seat.edgeAt[1], top, seat.face);
     }
+    const wreath = wreathMeshes(dress);
+    if (wreath.length) for (const [lx, ly] of wreathSpots(round, length)) tableware(wreath, dress, lx, ly, top, 0);
   };
 
   switch (item.kind) {

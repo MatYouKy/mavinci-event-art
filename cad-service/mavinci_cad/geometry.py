@@ -1148,13 +1148,28 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         place = tableware.place_mesh(dress)
         pkey = geo.register(_key(*tableware.place_key(dress)), lambda: place) if place is not None else None
         top = tableware.place_top(dress, table.height)
+        # Serweta przewieszona przez krawędź pod nakryciem i wianek na środku stołu (u473); nazwy „Nakrycie …” — bez nich USDZ
+        # i widok sceny z widowni (jak nakrycie).
+        round_table = item.kind == "table_round"
+        radius = table.diameter / 2 if round_table else None
+        drape = tableware.drape_mesh(dress, radius, tableware.cloth_extra(dress))
+        dkey = geo.register(_key("drape", "flat" if radius is None else radius, tableware.cloth_extra(dress), dress.place_size, dress.drape),
+                            lambda: drape) if drape is not None else None
         for seat in seats:
             part("Krzesło", item_matrix(seat.x, seat.y, 0.0, seat.rz), ckey, color=tableware.rgba(dress.chair_color), outline="none",
                  catalog=None)
+            f = math.radians(seat.rz)
+            at = item_matrix(seat.x + math.cos(f) * table.chair_offset, seat.y + math.sin(f) * table.chair_offset, top, seat.rz)
+            if dkey:
+                part("Nakrycie — serweta", at, dkey, color=tableware.rgba(dress.drape), outline="none", catalog=None)
             if pkey:
-                f = math.radians(seat.rz)
-                part("Nakrycie", item_matrix(seat.x + math.cos(f) * table.chair_offset, seat.y + math.sin(f) * table.chair_offset, top, seat.rz),
-                     pkey, color=tableware.rgba(tableware.WARE["plate"]), outline="none", catalog=None)
+                part("Nakrycie", at, pkey, color=tableware.rgba(tableware.WARE["plate"]), outline="none", catalog=None)
+        wreath = tableware.wreath_mesh(dress)
+        if wreath is not None:
+            wkey = geo.register(_key("wreath", dress.wreath, dress.wreath_size, dress.wreath_candles, dress.wreath_color), lambda: wreath)
+            for sx, sy in tableware.wreath_spots(round_table, table.diameter if round_table else table.length):
+                part("Nakrycie — wianek", item_matrix(sx, sy, top, 0.0), wkey, color=tableware.rgba(dress.wreath_color), outline="none",
+                     catalog=None)
         return out
 
     if item.kind == "dance_floor":

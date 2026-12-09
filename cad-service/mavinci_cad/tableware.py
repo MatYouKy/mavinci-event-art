@@ -5,7 +5,9 @@ i ich kolor oraz przy każdym miejscu: podkładka pod talerz (gładka z rantem a
 i głęboki), serwetka (złożona na talerzu, stojąca, z lewej pod widelcem) i jej kolor, sztućce (srebrne, złote, czarne)
 i kieliszki (woda, wino, szampan). Parametry stołu z edytora (``cadScene`` → ``tableDressingCad``): ``cloth``,
 ``cloth_color``, ``chair``, ``chair_color``, ``sash_color``, ``plates``, ``charger``, ``charger_color``, ``charger_size``,
-``napkin``, ``napkin_color``, ``cutlery``, ``glasses`` (lista ``water`` / ``wine`` / ``flute``).
+``napkin``, ``napkin_color``, ``cutlery``, ``glasses`` (lista ``water`` / ``wine`` / ``flute``), od u473 serweta przewieszona
+przez krawędź stołu pod nakryciem (``drape_color``) i wianek na środku stołu (``wreath`` — ``poinsettia`` / ``pine``,
+``wreath_color``, ``wreath_candles`` — ``pillars`` / ``lanterns`` / ``all``, ``wreath_size``).
 
 Te same liczby i reguły co edytor w CRM (``src/lib/CRM/visualizations/visualizationTableware.ts``) i na Macu
 (``Visualizations/VisualizationTableware.swift``) — zmieniać we wszystkich trzech miejscach. Siatki: krzesło — przodem w +X,
@@ -32,6 +34,8 @@ CHARGERS = ("none", "rim", "beads")
 NAPKINS = ("none", "plate", "fan", "side")
 CUTLERY = {"silver": "#c9cdd2", "gold": "#c9a227", "black": "#2b2c30"}
 GLASSES = ("water", "wine", "flute")
+WREATHS = ("none", "poinsettia", "pine")
+WREATH_CANDLES = ("none", "pillars", "lanterns", "all")
 
 WARE = {
     "cloth_color": "#f4f1ea",
@@ -50,6 +54,19 @@ WARE = {
     "legs": "#3a3b3f",
     "drop": 0.3,
     "edge": 0.025,
+    "drape_color": "#b3141d",
+    "wreath_color": "#c8102e",
+    "wreath_size": 0.6,
+    "wreath_min": 0.4,
+    "wreath_max": 0.9,
+    "leaf": "#2c5a34",
+    "pine": "#1d3a27",
+    "bud": "#cdbb3c",
+    "gilt": "#c9a227",
+    "wax": "#fbf7ee",
+    "wick": "#2b2b2b",
+    "flame": "#ffb347",
+    "metal": "#c9cdd2",
 }
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -72,6 +89,11 @@ class Dressing:
     wine: bool = False
     water: bool = False
     flute: bool = False
+    drape: str | None = None
+    wreath: str = "none"
+    wreath_color: str = WARE["wreath_color"]
+    wreath_candles: str = "none"
+    wreath_size: float = WARE["wreath_size"]
 
     @property
     def has_place(self) -> bool:
@@ -113,7 +135,15 @@ def dressing(params: dict, name: str = "Stół") -> Dressing:
         size = float(size)
     except (TypeError, ValueError):
         raise ValueError(f"{name}: średnica podkładki musi być liczbą.") from None
+    wreath_size = params.get("wreath_size", WARE["wreath_size"])
+    try:
+        wreath_size = float(wreath_size)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}: średnica wianka musi być liczbą.") from None
+    if not math.isfinite(wreath_size) or not WARE["wreath_min"] <= wreath_size <= WARE["wreath_max"]:
+        raise ValueError(f"{name}: średnica wianka od {WARE['wreath_min']} do {WARE['wreath_max']} m.")
     sash = params.get("sash_color")
+    drape = params.get("drape_color")
     return Dressing(
         cloth=choice("cloth", CLOTHS, "floor", "obrus musi być jednym z"),
         cloth_color=_color(params.get("cloth_color"), WARE["cloth_color"]),
@@ -128,6 +158,11 @@ def dressing(params: dict, name: str = "Stół") -> Dressing:
         napkin_color=_color(params.get("napkin_color"), WARE["napkin_color"]),
         cutlery=choice("cutlery", ("none", *CUTLERY), "none", "sztućce muszą być jednym z"),
         wine="wine" in glasses, water="water" in glasses, flute="flute" in glasses,
+        drape=drape.lower() if isinstance(drape, str) and _HEX.match(drape) else None,
+        wreath=choice("wreath", WREATHS, "none", "wianek musi być jednym z"),
+        wreath_color=_color(params.get("wreath_color"), WARE["wreath_color"]),
+        wreath_candles=choice("wreath_candles", WREATH_CANDLES, "none", "świece wianka muszą być jednym z"),
+        wreath_size=round(wreath_size, 3),
     )
 
 
@@ -139,8 +174,12 @@ def look(d: Dressing, role: str) -> str | None:
         if d.chair == "cover":
             return d.sash
         return WARE["cushion"] if d.chair == "chiavari" else WARE["frame"]
+    if role == "drape":
+        return d.drape
     return {"charger": d.charger_color, "plate": WARE["plate"], "napkin": d.napkin_color, "cutlery": CUTLERY.get(d.cutlery),
-            "glass": WARE["glass"]}.get(role)
+            "glass": WARE["glass"], "greens": WARE["pine"] if d.wreath == "pine" else WARE["leaf"], "bloom": d.wreath_color,
+            "bud": WARE["bud"], "gilt": WARE["gilt"], "wax": WARE["wax"], "wick": WARE["wick"], "flame": WARE["flame"],
+            "metal": WARE["metal"]}.get(role)
 
 
 # --- siatki ---------------------------------------------------------------------------------------------------------------------
@@ -610,6 +649,272 @@ def place_parts(d: Dressing, fine: bool = True):
     return _cached(key, make)
 
 
+# --- serweta przewieszona i wianek na stół (u473) ---------------------------------------------------------------------------------
+
+DRAPE = {"width": 0.3, "beyond": 0.05, "hang": 0.35, "thickness": 0.0015, "lift": 0.0002, "across": 12, "bend": 3}
+WREATH = {
+    "head": {"pitch": 0.11, "z": 0.065, "max_r": 0.09, "overlap": 1.5, "stagger": 0.03, "leaf": 0.1},
+    "base": {"inset": {"poinsettia": 0.126, "pine": 0.1}, "poinsettia": (0.05, 0.04), "pine": (0.06, 0.045)},
+    "sprig": {"pitch": 0.024, "rows": 0.025, "length": 0.085, "r": 0.014},
+    "bauble": {"r": 0.028, "gold": 0.02},
+    "pillar": {"r": 0.04, "heights": (0.25, 0.2, 0.15), "ring": 0.05, "single": 0.2},
+    "lantern": {"size": 0.08, "height": 0.1, "wall": 0.003, "gap": 0.07},
+}
+FLAME = [(0, 0), (0.0035, 0.004), (0.0048, 0.01), (0.004, 0.017), (0.0022, 0.024), (0, 0.03)]
+TEALIGHT = [(0, 0), (0.019, 0), (0.019, 0.016), (0.0185, 0.016), (0.0185, 0.0015), (0, 0.0015)]
+
+
+def drape_parts(d: Dressing, radius: float | None, extra: float):
+    """Serweta przy jednym miejscu (jak ``drapeMeshes`` w CRM): pas 30 cm na blacie od 5 cm za podkładką, przez krawędź i 35 cm
+    w dół; ``radius`` — odległość miejsca od środka stołu okrągłego (``None`` — prosta krawędź), ``extra`` — obrus wystaje poza
+    blat (ze zwisem 1 cm). Bez serwety — pusta lista."""
+    if not d.drape:
+        return []
+    L = WARE["edge"] + d.place_size + DRAPE["beyond"]
+    key = f"drape:{'flat' if radius is None else round_half_up(radius * 1000)}:{round_half_up(extra * 1000)}:{round_half_up(L * 1000)}"
+
+    def make():
+        parts = _Roles()
+        piece = parts.of("drape")
+        t = DRAPE["thickness"]
+        r0 = t / 2 + DRAPE["lift"]
+        J = 1 if radius is None else DRAPE["across"]
+        rc = 0.0 if radius is None else radius + extra
+        stations = 3 + DRAPE["bend"]
+        centers = [[] for _ in range(stations)]
+        outward = [[] for _ in range(stations)]
+        for j in range(J + 1):
+            v = -DRAPE["width"] / 2 + (DRAPE["width"] * j) / J
+            if radius is None:
+                corner, n = (-extra, v, 0.0), (-1.0, 0.0, 0.0)
+            else:
+                th = math.asin(v / rc)
+                corner = (radius - rc * math.cos(th), rc * math.sin(th), 0.0)
+                n = (-math.cos(th), math.sin(th), 0.0)
+            centers[0].append((L, v, r0))
+            outward[0].append((0.0, 0.0, 1.0))
+            for k in range(DRAPE["bend"] + 1):
+                a = (k / DRAPE["bend"]) * (math.pi / 2)
+                o = (n[0] * math.sin(a), n[1] * math.sin(a), math.cos(a))
+                centers[1 + k].append((corner[0] + r0 * o[0], corner[1] + r0 * o[1], r0 * o[2]))
+                outward[1 + k].append(o)
+            centers[-1].append((corner[0] + r0 * n[0], corner[1] + r0 * n[1], -DRAPE["hang"]))
+            outward[-1].append(n)
+
+        def off(i, j, s):
+            c, o = centers[i][j], outward[i][j]
+            return (c[0] + (s * t * o[0]) / 2, c[1] + (s * t * o[1]) / 2, c[2] + (s * t * o[2]) / 2)
+
+        def neg(a):
+            return (-a[0], -a[1], -a[2])
+
+        def quad(a, b, c, e, na, nb, nc, ne):
+            _face(piece, a, b, c, na, nb, nc)
+            _face(piece, a, c, e, na, nc, ne)
+
+        for i in range(stations - 1):
+            for j in range(J):
+                quad(off(i, j, 1), off(i + 1, j, 1), off(i + 1, j + 1, 1), off(i, j + 1, 1),
+                     outward[i][j], outward[i + 1][j], outward[i + 1][j + 1], outward[i][j + 1])
+                quad(off(i, j, -1), off(i, j + 1, -1), off(i + 1, j + 1, -1), off(i + 1, j, -1),
+                     neg(outward[i][j]), neg(outward[i][j + 1]), neg(outward[i + 1][j + 1]), neg(outward[i + 1][j]))
+            for j, k in ((0, 1), (J, J - 1)):
+                side = _vunit(_vsub(centers[i][j], centers[i][k]))
+                side1 = _vunit(_vsub(centers[i + 1][j], centers[i + 1][k]))
+                quad(off(i, j, 1), off(i, j, -1), off(i + 1, j, -1), off(i + 1, j, 1), side, side, side1, side1)
+        e = stations - 1
+        for j in range(J):
+            x, down = (1.0, 0.0, 0.0), (0.0, 0.0, -1.0)
+            quad(off(0, j, 1), off(0, j + 1, 1), off(0, j + 1, -1), off(0, j, -1), x, x, x, x)
+            quad(off(e, j, 1), off(e, j, -1), off(e, j + 1, -1), off(e, j + 1, 1), down, down, down, down)
+        return parts.done()
+
+    return _cached(key, make)
+
+
+def _leaf(piece: _Piece, o, direction, up, L: float, W: float, fold: float, droop: float) -> None:
+    """Liść albo przykwiatek (jak ``leaf`` w CRM): lancetowaty płat, nerw środkowy wyżej, koniec opada; obie strony."""
+    side = _vunit(_vcross(up, direction))
+    n = 6
+    rows = []
+    for i in range(n + 1):
+        u = i / n
+        hw = (W / 2) * math.sin(math.pi * u ** 0.75)
+        lift = droop * L * u * u
+        row = []
+        for s in (-1, 0, 1):
+            h = lift + (1 - abs(s)) * fold * hw
+            row.append(tuple(o[k] + direction[k] * u * L + side[k] * s * hw + up[k] * h for k in range(3)))
+        rows.append(row)
+    for i in range(n):
+        for s in range(2):
+            for a, b, c in ((rows[i][s], rows[i + 1][s], rows[i + 1][s + 1]), (rows[i][s], rows[i + 1][s + 1], rows[i][s + 1])):
+                e = _vcross(_vsub(b, a), _vsub(c, a))
+                if _vdot(e, e) < 1e-20:
+                    continue
+                nn = _vunit(e)
+                m = (-nn[0], -nn[1], -nn[2])
+                piece.tri(a, b, c, nn, nn, nn)
+                piece.tri(a, c, b, m, m, m)
+
+
+def _leaf_at(piece: _Piece, o, e1, e2, c, beta: float, elev: float, L: float, W: float, fold: float, droop: float) -> None:
+    d = tuple(e1[k] * math.cos(beta) + e2[k] * math.sin(beta) for k in range(3))
+    direction = tuple(d[k] * math.cos(elev) + c[k] * math.sin(elev) for k in range(3))
+    up = tuple(c[k] * math.cos(elev) - d[k] * math.sin(elev) for k in range(3))
+    _leaf(piece, o, direction, up, L, W, fold, droop)
+
+
+def _ring_base(piece: _Piece, R: float, hw: float, hb: float) -> None:
+    profile = [(R - hw, 0.0), (R + hw, 0.0)]
+    for k in range(9):
+        a = (k / 8) * math.pi
+        profile.append((R + hw * math.cos(a), hb * math.sin(a)))
+    _lathe(piece, profile, 0.0, 0.0, 0.0, 48, ORIGIN)
+
+
+def _pillar(parts: _Roles, x: float, y: float, z: float, r: float, h: float) -> None:
+    _lathe(parts.of("wax"), [(0, 0), (r, 0), (r, h - 0.006), (r - 0.004, h), (0, h - 0.003)], x, y, z, 24, ORIGIN)
+    parts.of("wick").frustum((x, y, z + h - 0.004), (x, y, z + h + 0.008), 0.0012, 0.0008, 5, True)
+    _lathe(parts.of("flame"), FLAME, x, y, z + h + 0.004, 10, ORIGIN)
+
+
+def _lantern(parts: _Roles, x: float, y: float) -> None:
+    size, height, wall = WREATH["lantern"]["size"], WREATH["lantern"]["height"], WREATH["lantern"]["wall"]
+    h = size / 2
+    glass = parts.of("glass")
+    glass.box(x - h, x + h, y - h, y + h, 0, 0.004)
+    glass.box(x - h, x - h + wall, y - h, y + h, 0.004, height)
+    glass.box(x + h - wall, x + h, y - h, y + h, 0.004, height)
+    glass.box(x - h + wall, x + h - wall, y - h, y - h + wall, 0.004, height)
+    glass.box(x - h + wall, x + h - wall, y + h - wall, y + h, 0.004, height)
+    gilt = parts.of("gilt")
+    gilt.box(x - h - 0.001, x + h + 0.001, y - h - 0.001, y - h + 0.004, height - 0.006, height)
+    gilt.box(x - h - 0.001, x + h + 0.001, y + h - 0.004, y + h + 0.001, height - 0.006, height)
+    gilt.box(x - h - 0.001, x - h + 0.004, y - h + 0.004, y + h - 0.004, height - 0.006, height)
+    gilt.box(x + h - 0.004, x + h + 0.001, y - h + 0.004, y + h - 0.004, height - 0.006, height)
+    _lathe(parts.of("metal"), TEALIGHT, x, y, 0.004, 20, ORIGIN)
+    _lathe(parts.of("wax"), [(0, 0), (0.0182, 0), (0.0182, 0.0105), (0, 0.0105)], x, y, 0.0055, 20, ORIGIN)
+    parts.of("wick").frustum((x, y, 0.015), (x, y, 0.022), 0.001, 0.0007, 5, True)
+    _lathe(parts.of("flame"), [(r * 0.8, z * 0.75) for r, z in FLAME], x, y, 0.019, 10, ORIGIN)
+
+
+def _poinsettias(parts: _Roles, R: float) -> None:
+    H = WREATH["head"]
+    greens = parts.of("greens")
+    hw, hb = WREATH["base"]["poinsettia"]
+    _ring_base(greens, R, hw, hb)
+    bloom = parts.of("bloom")
+    bud = parts.of("bud")
+    N = max(5, round_half_up((math.pi * 2 * R) / H["pitch"]))
+    rh = min(H["max_r"], ((math.pi * R) / N) * H["overlap"])
+    M = max(8, round_half_up((math.pi * 2 * R) / 0.06))
+    up = (0.0, 0.0, 1.0)
+    for k in range(M):
+        phi = ((k + 0.5) / M) * math.pi * 2
+        radial = (math.cos(phi), math.sin(phi), 0.0)
+        tangent = (-math.sin(phi), math.cos(phi), 0.0)
+        for side in (1, -1):
+            r = R + side * hw * 0.6
+            _leaf_at(greens, (r * radial[0], r * radial[1], hb * 0.8), (side * radial[0], side * radial[1], 0.0), tangent, up,
+                     (k % 2) * 0.3 - 0.15, -0.2, H["leaf"] * (1 if side > 0 else 0.8), H["leaf"] * 0.45, 0.12, -0.06)
+    for k in range(N):
+        phi = (k / N) * math.pi * 2
+        radial = (math.cos(phi), math.sin(phi), 0.0)
+        e1 = (-math.sin(phi), math.cos(phi), 0.0)
+        out = 1 if k % 2 == 0 else -1
+        tilt = out * 0.35
+        r = R + out * H["stagger"]
+        c = (radial[0] * math.sin(tilt), radial[1] * math.sin(tilt), math.cos(tilt))
+        e2 = _vcross(c, e1)
+        o = (r * radial[0], r * radial[1], H["z"] + (0.0 if out > 0 else 0.012))
+        spin = k * 0.37
+        for i in range(6):
+            _leaf_at(greens, (o[0] - c[0] * 0.01, o[1] - c[1] * 0.01, o[2] - c[2] * 0.01), e1, e2, c, spin + 0.3 + (i / 6) * math.pi * 2, -0.05,
+                     1.25 * rh, 0.5 * rh, 0.12, -0.1)
+        for i in range(8):
+            _leaf_at(bloom, o, e1, e2, c, spin + (i / 8) * math.pi * 2, 0.1, rh, 0.42 * rh, 0.18, -0.12)
+        o2 = (o[0] + c[0] * 0.006, o[1] + c[1] * 0.006, o[2] + c[2] * 0.006)
+        for i in range(6):
+            _leaf_at(bloom, o2, e1, e2, c, spin + math.pi / 6 + (i / 6) * math.pi * 2, 0.45, 0.62 * rh, 0.28 * rh, 0.15, -0.05)
+        center = (o[0] + c[0] * 0.012, o[1] + c[1] * 0.012, o[2] + c[2] * 0.012)
+        bud.sphere(center, c, 0.0045, 4, 6)
+        for i in range(6):
+            b = (i / 6) * math.pi * 2
+            p = (center[0] + 0.008 * (e1[0] * math.cos(b) + e2[0] * math.sin(b)), center[1] + 0.008 * (e1[1] * math.cos(b) + e2[1] * math.sin(b)),
+                 center[2] + 0.008 * (e1[2] * math.cos(b) + e2[2] * math.sin(b)) - 0.002)
+            bud.sphere(p, c, 0.0045, 4, 6)
+
+
+def _pine_wreath(parts: _Roles, R: float) -> None:
+    S = WREATH["sprig"]
+    hw, hb = WREATH["base"]["pine"]
+    greens = parts.of("greens")
+    _ring_base(greens, R, hw, hb)
+    for row in (-2, -1, 0, 1, 2):
+        r = R + row * S["rows"]
+        n = max(8, round_half_up((math.pi * 2 * r) / S["pitch"]))
+        z = hb * math.sqrt(max(0.0, 1 - ((row * S["rows"]) / hw) ** 2))
+        for j in range(n):
+            phi = (j / n) * math.pi * 2 + row * 0.4
+            radial = (math.cos(phi), math.sin(phi), 0.0)
+            tangent = (-math.sin(phi), math.cos(phi), 0.0)
+            d = _vunit((0.75 * tangent[0] + 0.2 * row * radial[0], 0.75 * tangent[1] + 0.2 * row * radial[1], 0.45 - 0.12 * abs(row)))
+            b = (r * radial[0], r * radial[1], z)
+            greens.frustum((b[0] - d[0] * 0.01, b[1] - d[1] * 0.01, b[2] - d[2] * 0.01),
+                           (b[0] + d[0] * S["length"], b[1] + d[1] * S["length"], b[2] + d[2] * S["length"]), S["r"], 0.003, 5, True)
+    bloom = parts.of("bloom")
+    gilt = parts.of("gilt")
+    for k in range(8):
+        phi = (k / 8) * math.pi * 2
+        r = R + (0.03 if k % 2 == 0 else -0.02)
+        c = (r * math.cos(phi), r * math.sin(phi), 0.085)
+        bloom.sphere(c, (0.0, 0.0, 1.0), WREATH["bauble"]["r"], 8, 12)
+        gilt.frustum((c[0], c[1], c[2] + WREATH["bauble"]["r"] - 0.003), (c[0], c[1], c[2] + WREATH["bauble"]["r"] + 0.007), 0.007, 0.007, 8, True)
+        g = phi + math.pi / 8
+        gilt.sphere((R * math.cos(g), R * math.sin(g), 0.085), (0.0, 0.0, 1.0), WREATH["bauble"]["gold"], 6, 10)
+
+
+def wreath_parts(d: Dressing):
+    """Wianek na środek stołu (jak ``wreathMeshes`` w CRM): środek w (0, 0), Z = 0 na blacie. Bez wianka — pusta lista."""
+    if d.wreath == "none":
+        return []
+    D = d.wreath_size
+    key = f"wreath:{d.wreath}:{round_half_up(D * 1000)}:{d.wreath_candles}"
+
+    def make():
+        parts = _Roles()
+        R = max(0.06, D / 2 - WREATH["base"]["inset"][d.wreath])
+        if d.wreath == "poinsettia":
+            _poinsettias(parts, R)
+        else:
+            _pine_wreath(parts, R)
+        if d.wreath_candles in ("pillars", "all"):
+            P = WREATH["pillar"]
+            if R - 0.07 >= 0.095:
+                for k, h in enumerate(P["heights"]):
+                    a = math.pi / 2 + (k * math.pi * 2) / 3
+                    _pillar(parts, P["ring"] * math.cos(a), P["ring"] * math.sin(a), 0.0, P["r"], h)
+            else:
+                _pillar(parts, 0.0, 0.0, 0.0, P["r"], P["single"])
+        if d.wreath_candles in ("lanterns", "all"):
+            r = D / 2 + WREATH["lantern"]["gap"]
+            for k in range(4):
+                a = math.pi / 4 + (k * math.pi) / 2
+                _lantern(parts, r * math.cos(a), r * math.sin(a))
+        return parts.done()
+
+    return _cached(key, make)
+
+
+def wreath_spots(round_table: bool, length: float):
+    """Środki wianków na stole (długość wzdłuż Y): okrągły — jeden, prostokątny — co ok. 2 m długości."""
+    if round_table:
+        return [(0.0, 0.0)]
+    n = max(1, round_half_up(length / 2))
+    return [(0.0, -length / 2 + ((k + 0.5) * length) / n) for k in range(n)]
+
+
 # --- stół z krzesłami i nakryciem ----------------------------------------------------------------------------------------------
 
 def _colored(parts) -> trimesh.Trimesh:
@@ -666,6 +971,23 @@ def place_mesh(d: Dressing) -> trimesh.Trimesh | None:
     ``None`` — bez nakrycia."""
     parts = _looked(place_parts(d, fine=False), d)
     return _colored(parts) if parts else None
+
+
+def drape_mesh(d: Dressing, radius: float | None, extra: float) -> trimesh.Trimesh | None:
+    """Serweta przy jednym miejscu (u473) w kolorze stołu; ``None`` — bez serwety."""
+    parts = _looked(drape_parts(d, radius, extra), d)
+    return _colored(parts) if parts else None
+
+
+def wreath_mesh(d: Dressing) -> trimesh.Trimesh | None:
+    """Wianek na środek stołu (u473) w kolorach stołu; ``None`` — bez wianka."""
+    parts = _looked(wreath_parts(d), d)
+    return _colored(parts) if parts else None
+
+
+def cloth_extra(d: Dressing) -> float:
+    """O ile obrus wystaje poza krawędź blatu (obrus ze zwisem: 1 cm) — zwis serwety na obrusie."""
+    return 0.01 if d.cloth == "drop" else 0.0
 
 
 def place_top(d: Dressing, height: float) -> float:

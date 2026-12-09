@@ -2158,6 +2158,11 @@ struct VisualizationItemPanel: View {
                 }
                 .disabled(!store.canEdit)
                 if d.napkin != .bare { dressingColor("Kolor serwetek", d.napkinColor, "napkin_color") }
+                Toggle("Serweta przez krawędź", isOn: Binding(get: { d.drape != nil }, set: { on in
+                    setDressing(["drape_color": on ? .text(d.drape ?? SceneTableware.drapeColor) : nil])
+                }))
+                .disabled(!store.canEdit)
+                if let drape = d.drape { dressingColor("Kolor serwety", drape, "drape_color") }
                 Text("Kieliszki").font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Toggle("Do wody", isOn: Binding(get: { d.water }, set: { on in setDressing(["glass_water": on ? .flag(true) : nil]) }))
@@ -2172,6 +2177,24 @@ struct VisualizationItemPanel: View {
                         Text("Tylko w widoku").tag("view")
                     }
                     .disabled(!store.canEdit)
+                }
+                Picker("Wianek na środku", selection: Binding(get: { d.wreath }, set: { v in
+                    setDressing(["wreath": v == .bare ? nil : .text(v.rawValue)])
+                })) {
+                    ForEach(WreathStyle.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+                if d.wreath != .bare {
+                    dressingColor(d.wreath == .pine ? "Kolor bombek" : "Kolor kwiatów", d.wreathColor, "wreath_color")
+                    Picker("Świece", selection: Binding(get: { d.wreathCandles }, set: { v in
+                        setDressing(["wreath_candles": v == .bare ? nil : .text(v.rawValue)])
+                    })) {
+                        ForEach(WreathCandles.allCases) { Text($0.label).tag($0) }
+                    }
+                    .disabled(!store.canEdit)
+                    field("Średnica wianka [m]", Binding(get: { d.wreathSize }, set: { v in
+                        setDressing(["wreath_size": .number(SceneTableware.clampWreath(v))])
+                    }), step: 0.05)
                 }
                 if !lines.isEmpty {
                     Text(lines.map { line in
@@ -2189,13 +2212,13 @@ struct VisualizationItemPanel: View {
                         } label: { Label("Pełne nakrycie", systemImage: "wand.and.stars") }
                         Button {
                             setDressing(["plates": nil, "charger": nil, "charger_id": nil, "napkin": nil, "cutlery": nil, "glass_water": nil,
-                                         "glass_wine": nil, "glass_flute": nil, "flute_id": nil])
+                                         "glass_wine": nil, "glass_flute": nil, "flute_id": nil, "drape_color": nil])
                         } label: { Label("Bez nakrycia", systemImage: "xmark") }
                     }
                     Button { store.dressAllTables(from: item) } label: { Label("Na wszystkie stoły", systemImage: "square.grid.3x3") }
                         .infoPopover("Na wszystkie stoły", "Ten sam obrus, krzesła i nakrycie na wszystkich stołach w scenie (okrągłych i prostokątnych).")
                 }
-                Text("\(seats) \(Self.places(seats)) — przy każdym to samo nakrycie. Podkładki i kieliszki do szampana z magazynu liczą się w zapotrzebowaniu; talerze, sztućce, serwetki i pozostałe kieliszki — tylko w widoku.")
+                Text("\(seats) \(Self.places(seats)) — przy każdym to samo nakrycie. Podkładki i kieliszki do szampana z magazynu liczą się w zapotrzebowaniu; talerze, sztućce, serwetki, serwety, wianki i pozostałe kieliszki — tylko w widoku.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }

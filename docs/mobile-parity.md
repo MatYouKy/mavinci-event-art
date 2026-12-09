@@ -3624,3 +3624,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `VisualizationPeople.swift` (nowy: `ScenePeople`); `SceneKind.person` z etykietą, grupą „Scena”, kolorem, symbolem, obrysem, wysokością, nowym elementem i bryłą (`VisualizationModels.swift`); panel postaci (`VisualizationEditorView.swift`); gałąź palety (`VisualizationPaletteView.swift`).
 - cad-service: `people.py` (nowy), rodzaj `person` (`scene.py`, `geometry.py`, warstwa „Scena”), test `test_people`, README.
 - iPhone: bez zmian.
+
+## u473 — serweta przez krawędź i wianek na stół
+
+- CRM: `visualizationTableware.ts` (`DRAPE`, `WREATH`, `WREATH_STYLES`, `WREATH_CANDLES`, `drapeMeshes`, `wreathMeshes`, `wreathSpots`; nowe ustawienia stołu `drape_color`, `wreath`, `wreath_color`, `wreath_candles`, `wreath_size` — odczyt, sprawdzanie, „Na wszystkie stoły”, parametry dla wizualizatora); serweta przy każdym miejscu i wianek na blacie (`visualizationSolids.ts`); panel nakrycia (`VisualizationEditor.tsx`); płomienie świec świecą (`VisualizationCanvas.tsx`).
+- Mac: `VisualizationTableware.swift` (`WreathStyle`, `WreathCandles`, `SceneTableware.drape`, `wreath`, `wreathSpots`), bryły stołu (`VisualizationModels.swift`), panel nakrycia (`VisualizationEditorView.swift`), płomienie bez cieniowania (`VisualizationCanvasView.swift`).
+- cad-service: `tableware.py` (`drape_parts`, `wreath_parts`, `wreath_spots`, `drape_mesh`, `wreath_mesh`), części „Nakrycie — serweta” i „Nakrycie — wianek” (`geometry.py`), test `test_drape_and_wreath`, README.
+- iPhone: bez zmian.

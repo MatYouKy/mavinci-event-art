@@ -2,7 +2,9 @@
  * Nakrycie stołów w wizualizacjach (u402, `docs/wizualizator.md` → „Nakrycie stołów”): obrus (do ziemi, ze zwisem 30 cm, bez
  * obrusa) i jego kolor, krzesła (bankietowe, chiavari, w pokrowcu — z szarfą albo bez) i ich kolor oraz przy każdym miejscu:
  * podkładka pod talerz (z magazynu, np. „Podstawka plastikowa pod talerz …”, albo tylko w widoku), talerze, serwetka
- * (złożenie, kolor), sztućce i kieliszki (wino, woda, szampan — kieliszki do szampana z magazynu albo tylko w widoku).
+ * (złożenie, kolor), sztućce i kieliszki (wino, woda, szampan — kieliszki do szampana z magazynu albo tylko w widoku),
+ * serweta przewieszona przez krawędź stołu pod nakryciem (u473) oraz wianek na środku stołu — z gwiazd betlejemskich albo
+ * iglasty z bombkami, ze świecami w środku i lampionami dookoła (u473).
  * Ustawienia są parametrami stołu (`table_round`, `table_rect`); sprzęt z magazynu (podkładki, kieliszki) liczy się
  * w zapotrzebowaniu: sztuk tyle, ile miejsc przy stole.
  * Te same reguły: Mac `Visualizations/VisualizationTableware.swift`, wizualizator `cad-service/mavinci_cad/tableware.py`.
@@ -22,8 +24,15 @@ export type PlateSet = 'none' | 'flat' | 'soup';
 export type ChargerLook = 'none' | 'rim' | 'beads';
 export type NapkinFold = 'none' | 'plate' | 'fan' | 'side';
 export type CutlerySet = 'none' | 'silver' | 'gold' | 'black';
-/** Rola części siatki: krzesło (`body` — obicie / rama w kolorze krzesła, `trim` — rama, poduszka albo szarfa) i nakrycie. */
-export type TableRole = 'body' | 'trim' | 'charger' | 'plate' | 'napkin' | 'cutlery' | 'glass';
+export type WreathStyle = 'none' | 'poinsettia' | 'pine';
+export type WreathCandles = 'none' | 'pillars' | 'lanterns' | 'all';
+/**
+ * Rola części siatki: krzesło (`body` — obicie / rama w kolorze krzesła, `trim` — rama, poduszka albo szarfa), nakrycie,
+ * serweta (`drape`) i wianek (`greens` — liście i gałązki, `bloom` — przykwiatki albo bombki w kolorze wianka, `bud` — środki
+ * kwiatów, `gilt` — złote bombki i obręcze lampionów, `wax`, `wick`, `flame` — świece, `metal` — kubki tealightów).
+ */
+export type TableRole = 'body' | 'trim' | 'charger' | 'plate' | 'napkin' | 'cutlery' | 'glass' | 'drape' | 'greens' | 'bloom' | 'bud'
+  | 'gilt' | 'wax' | 'wick' | 'flame' | 'metal';
 
 export const TABLE_CLOTHS: { value: TableCloth; label: string }[] = [
   { value: 'floor', label: 'Do ziemi' },
@@ -58,6 +67,17 @@ export const CUTLERY_SETS: { value: CutlerySet; label: string }[] = [
   { value: 'black', label: 'Czarne' },
 ];
 export const CUTLERY_COLORS: Record<Exclude<CutlerySet, 'none'>, string> = { silver: '#c9cdd2', gold: '#c9a227', black: '#2b2c30' };
+export const WREATH_STYLES: { value: WreathStyle; label: string }[] = [
+  { value: 'none', label: 'Bez wianka' },
+  { value: 'poinsettia', label: 'Z gwiazd betlejemskich' },
+  { value: 'pine', label: 'Iglasty z bombkami' },
+];
+export const WREATH_CANDLES: { value: WreathCandles; label: string }[] = [
+  { value: 'none', label: 'Bez świec' },
+  { value: 'pillars', label: 'Świece w środku' },
+  { value: 'lanterns', label: 'Lampiony dookoła' },
+  { value: 'all', label: 'Świece i lampiony' },
+];
 
 /** Kolory i wymiary nakrycia [m]. */
 export const TABLE_WARE = {
@@ -84,6 +104,20 @@ export const TABLE_WARE = {
   drop: 0.3,
   /** Nakrycie od krawędzi stołu. */
   edge: 0.025,
+  /** Serweta przewieszona przez krawędź (u473) i wianek na środku stołu: kolory domyślne, średnica wianka [m]. */
+  drapeColor: '#b3141d',
+  wreathColor: '#c8102e',
+  wreathSize: 0.6,
+  wreathMin: 0.4,
+  wreathMax: 0.9,
+  leaf: '#2c5a34',
+  pine: '#1d3a27',
+  bud: '#cdbb3c',
+  gilt: '#c9a227',
+  wax: '#fbf7ee',
+  wick: '#2b2b2b',
+  flame: '#ffb347',
+  metal: '#c9cdd2',
 } as const;
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -93,6 +127,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const TABLE_DRESSING_KEYS = [
   'cloth', 'cloth_color', 'chair', 'chair_color', 'sash_color', 'plates', 'charger', 'charger_color', 'charger_size', 'charger_id',
   'napkin', 'napkin_color', 'cutlery', 'glass_wine', 'glass_water', 'glass_flute', 'flute_id',
+  'drape_color', 'wreath', 'wreath_color', 'wreath_candles', 'wreath_size',
 ] as const;
 
 export interface TableDressing {
@@ -117,12 +152,20 @@ export interface TableDressing {
   flute: boolean;
   /** Kieliszek do szampana z magazynu — `null`: tylko w widoku. */
   fluteId: string | null;
+  /** Serweta przewieszona przez krawędź stołu pod nakryciem (kolor) — `null`: bez serwety (u473). */
+  drape: string | null;
+  /** Wianek na środku stołu (u473): rodzaj, kolor przykwiatków albo bombek, świece, średnica [m]. */
+  wreath: WreathStyle;
+  wreathColor: string;
+  wreathCandles: WreathCandles;
+  wreathSize: number;
 }
 
 const choice = <T extends string>(list: { value: T }[], value: unknown, fallback: T): T =>
   list.some((o) => o.value === value) ? (value as T) : fallback;
 const color = (value: unknown, fallback: string) => (typeof value === 'string' && HEX.test(value) ? value.toLowerCase() : fallback);
 const clampSize = (value: number) => Math.round(Math.min(TABLE_WARE.chargerMax, Math.max(TABLE_WARE.chargerMin, value)) * 1000) / 1000;
+const clampWreath = (value: number) => Math.round(Math.min(TABLE_WARE.wreathMax, Math.max(TABLE_WARE.wreathMin, value)) * 1000) / 1000;
 
 /** Nakrycie stołu z parametrów (brak ustawień — obrus do ziemi, krzesła bankietowe, bez nakrycia, jak przed u402). */
 export function tableDressing(p: Record<string, SceneParamValue>): TableDressing {
@@ -145,6 +188,11 @@ export function tableDressing(p: Record<string, SceneParamValue>): TableDressing
     water: p.glass_water === true,
     flute: p.glass_flute === true,
     fluteId: typeof p.flute_id === 'string' && UUID.test(p.flute_id) ? p.flute_id : null,
+    drape: typeof p.drape_color === 'string' && HEX.test(p.drape_color) ? p.drape_color.toLowerCase() : null,
+    wreath: choice(WREATH_STYLES, p.wreath, 'none'),
+    wreathColor: color(p.wreath_color, TABLE_WARE.wreathColor),
+    wreathCandles: choice(WREATH_CANDLES, p.wreath_candles, 'none'),
+    wreathSize: typeof p.wreath_size === 'number' && Number.isFinite(p.wreath_size) ? clampWreath(p.wreath_size) : TABLE_WARE.wreathSize,
   };
 }
 
@@ -158,13 +206,15 @@ export function checkTableDressing(source: Record<string, unknown>, params: Reco
     ['chair', CHAIR_STYLES, 'nieznany rodzaj krzeseł.'], ['cloth', TABLE_CLOTHS, 'nieznany obrus.'],
     ['plates', PLATE_SETS, 'nieznany zestaw talerzy.'], ['charger', CHARGER_LOOKS, 'nieznana podkładka pod talerz.'],
     ['napkin', NAPKIN_FOLDS, 'nieznane złożenie serwetek.'], ['cutlery', CUTLERY_SETS, 'nieznane sztućce.'],
+    ['wreath', WREATH_STYLES, 'nieznany wianek.'], ['wreath_candles', WREATH_CANDLES, 'nieznane świece wianka.'],
   ];
   for (const [key, list, error] of chairsOnly ? lists.slice(0, 1) : lists) {
     if (source[key] === undefined) continue;
     if (!list.some((o) => o.value === source[key])) return error;
     params[key] = String(source[key]);
   }
-  for (const key of chairsOnly ? ['chair_color', 'sash_color'] : ['cloth_color', 'chair_color', 'sash_color', 'charger_color', 'napkin_color']) {
+  for (const key of chairsOnly ? ['chair_color', 'sash_color']
+    : ['cloth_color', 'chair_color', 'sash_color', 'charger_color', 'napkin_color', 'drape_color', 'wreath_color']) {
     if (typeof source[key] === 'string' && HEX.test(source[key] as string)) params[key] = (source[key] as string).toLowerCase();
   }
   if (chairsOnly) return null;
@@ -174,6 +224,13 @@ export function checkTableDressing(source: Record<string, unknown>, params: Reco
       return `średnica podkładki od ${TABLE_WARE.chargerMin} do ${TABLE_WARE.chargerMax} m.`;
     }
     params.charger_size = clampSize(n);
+  }
+  if (source.wreath_size !== undefined) {
+    const n = Number(source.wreath_size);
+    if (!Number.isFinite(n) || n < TABLE_WARE.wreathMin || n > TABLE_WARE.wreathMax) {
+      return `średnica wianka od ${TABLE_WARE.wreathMin} do ${TABLE_WARE.wreathMax} m.`;
+    }
+    params.wreath_size = clampWreath(n);
   }
   for (const key of ['charger_id', 'flute_id']) {
     const value = source[key];
@@ -249,6 +306,15 @@ export function tablewareLook(d: TableDressing, role: TableRole): { color: strin
     case 'napkin': return { color: d.napkinColor, opacity: 1 };
     case 'cutlery': return d.cutlery === 'none' ? null : { color: CUTLERY_COLORS[d.cutlery], opacity: 1 };
     case 'glass': return { color: TABLE_WARE.glass, opacity: TABLE_WARE.glassOpacity };
+    case 'drape': return d.drape ? { color: d.drape, opacity: 1 } : null;
+    case 'greens': return { color: d.wreath === 'pine' ? TABLE_WARE.pine : TABLE_WARE.leaf, opacity: 1 };
+    case 'bloom': return { color: d.wreathColor, opacity: 1 };
+    case 'bud': return { color: TABLE_WARE.bud, opacity: 1 };
+    case 'gilt': return { color: TABLE_WARE.gilt, opacity: 1 };
+    case 'wax': return { color: TABLE_WARE.wax, opacity: 1 };
+    case 'wick': return { color: TABLE_WARE.wick, opacity: 1 };
+    case 'flame': return { color: TABLE_WARE.flame, opacity: 1 };
+    case 'metal': return { color: TABLE_WARE.metal, opacity: 1 };
     default: return null;
   }
 }
@@ -727,6 +793,327 @@ export function placeMeshes(d: TableDressing): MeyerMesh[] {
   });
 }
 
+// MARK: Serweta przewieszona i wianek na stół (u473)
+
+/**
+ * Serweta przewieszona przez krawędź stołu pod nakryciem (u473): pas tkaniny szer. 30 cm i grubości 1,5 mm leży na blacie od
+ * 5 cm za podkładką (talerzem) do krawędzi, przechodzi przez krawędź i zwisa 35 cm; przy stole okrągłym opływa krawędź
+ * (każdy punkt w poprzek pasa zagina się na okręgu obrusa i zwisa po walcu obrusa).
+ */
+export const DRAPE = { width: 0.3, beyond: 0.05, hang: 0.35, thickness: 0.0015, lift: 0.0002, across: 12, bend: 3 } as const;
+
+/**
+ * Serweta przy jednym miejscu (układ nakrycia: x od krawędzi stołu w głąb, y w lewo, z = 0 na blacie). `radius` — odległość
+ * miejsca od środka stołu okrągłego (`null` — prosta krawędź), `extra` — obrus wystaje poza krawędź blatu (ze zwisem: 1 cm).
+ * Bez serwety — pusta lista.
+ */
+export function drapeMeshes(d: TableDressing, radius: number | null, extra: number): MeyerMesh[] {
+  if (!d.drape) return [];
+  const L = TABLE_WARE.edge + placeSize(d) + DRAPE.beyond;
+  const id = `drape:${radius === null ? 'flat' : mm(radius)}:${mm(extra)}:${mm(L)}`;
+  return cached(id, () => {
+    const parts = new Roles();
+    const piece = parts.of('drape');
+    const t = DRAPE.thickness;
+    const r0 = t / 2 + DRAPE.lift;
+    const J = radius === null ? 1 : DRAPE.across;
+    const rc = radius === null ? 0 : radius + extra;
+    // Środek grubości pasa i kierunek „na zewnątrz” tkaniny w stacjach wzdłuż pasa: na blacie, przez krawędź, na dole zwisu.
+    const centers: V3[][] = [];
+    const outward: V3[][] = [];
+    const stations = 3 + DRAPE.bend;
+    for (let i = 0; i < stations; i++) {
+      centers.push([]);
+      outward.push([]);
+    }
+    for (let j = 0; j <= J; j++) {
+      const v = -DRAPE.width / 2 + (DRAPE.width * j) / J;
+      let corner: V3;
+      let n: V3;
+      if (radius === null) {
+        corner = [-extra, v, 0];
+        n = [-1, 0, 0];
+      } else {
+        const th = Math.asin(v / rc);
+        corner = [radius - rc * Math.cos(th), rc * Math.sin(th), 0];
+        n = [-Math.cos(th), Math.sin(th), 0];
+      }
+      const at = (i: number, p: V3, o: V3) => {
+        centers[i].push(p);
+        outward[i].push(o);
+      };
+      at(0, [L, v, r0], [0, 0, 1]);
+      for (let k = 0; k <= DRAPE.bend; k++) {
+        const a = (k / DRAPE.bend) * (Math.PI / 2);
+        const o: V3 = [n[0] * Math.sin(a), n[1] * Math.sin(a), Math.cos(a)];
+        at(1 + k, [corner[0] + r0 * o[0], corner[1] + r0 * o[1], r0 * o[2]], o);
+      }
+      at(stations - 1, [corner[0] + r0 * n[0], corner[1] + r0 * n[1], -DRAPE.hang], n);
+    }
+    const off = (i: number, j: number, s: number): V3 => {
+      const c = centers[i][j];
+      const o = outward[i][j];
+      return [c[0] + (s * t * o[0]) / 2, c[1] + (s * t * o[1]) / 2, c[2] + (s * t * o[2]) / 2];
+    };
+    const neg = (a: V3): V3 => [-a[0], -a[1], -a[2]];
+    const quad = (a: V3, b: V3, c: V3, e: V3, na: V3, nb: V3, nc: V3, ne: V3) => {
+      face(piece, a, b, c, na, nb, nc);
+      face(piece, a, c, e, na, nc, ne);
+    };
+    for (let i = 0; i + 1 < stations; i++) {
+      for (let j = 0; j < J; j++) {
+        // Wierzch (na zewnątrz) i spód pasa.
+        quad(off(i, j, 1), off(i + 1, j, 1), off(i + 1, j + 1, 1), off(i, j + 1, 1), outward[i][j], outward[i + 1][j], outward[i + 1][j + 1], outward[i][j + 1]);
+        quad(off(i, j, -1), off(i, j + 1, -1), off(i + 1, j + 1, -1), off(i + 1, j, -1),
+          neg(outward[i][j]), neg(outward[i][j + 1]), neg(outward[i + 1][j + 1]), neg(outward[i + 1][j]));
+      }
+      // Boki pasa (brzegi wzdłuż).
+      for (const [j, k] of [[0, 1], [J, J - 1]]) {
+        const side = vunit(vsub(centers[i][j], centers[i][k]));
+        const side1 = vunit(vsub(centers[i + 1][j], centers[i + 1][k]));
+        quad(off(i, j, 1), off(i, j, -1), off(i + 1, j, -1), off(i + 1, j, 1), side, side, side1, side1);
+      }
+    }
+    // Końce: na blacie (w głąb stołu) i dół zwisu.
+    for (let j = 0; j < J; j++) {
+      quad(off(0, j, 1), off(0, j + 1, 1), off(0, j + 1, -1), off(0, j, -1), [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0]);
+      const e = stations - 1;
+      quad(off(e, j, 1), off(e, j, -1), off(e, j + 1, -1), off(e, j + 1, 1), [0, 0, -1], [0, 0, -1], [0, 0, -1], [0, 0, -1]);
+    }
+    return parts.done(id, { drape: TABLE_WARE.drapeColor });
+  });
+}
+
+/**
+ * Wianek na środek stołu (u473) — wymiary [m]. Gwiazdy betlejemskie: główki na obwodzie wianka (ok. co 11 cm, na przemian
+ * bliżej środka i na zewnątrz — pełny wieniec), przykwiatki 8 + 6 (lancetowate, ze zgiętym nerwem), 7 kwiatów w środku
+ * główki, 6 liści pod główką i wieniec liści na brzegach pierścienia zieleni.
+ * Iglasty: pierścień z gałązkami w pięciu rzędach (co ok. 2,4 cm), 8 bombek w kolorze wianka (Ø 5,6 cm) i 8 złotych (Ø 4 cm).
+ * Świece słupkowe Ø 8 cm (25, 20 i 15 cm; przy małym wianku jedna 20 cm) w środku, lampiony 8 × 8 × 10 cm z tealightami
+ * dookoła (cztery, 7 cm za wiankiem).
+ */
+export const WREATH = {
+  head: { pitch: 0.11, z: 0.065, maxR: 0.09, overlap: 1.5, stagger: 0.03, leaf: 0.1 },
+  base: { inset: { poinsettia: 0.126, pine: 0.1 }, poinsettia: [0.05, 0.04], pine: [0.06, 0.045] },
+  sprig: { pitch: 0.024, rows: 0.025, length: 0.085, r: 0.014 },
+  bauble: { r: 0.028, gold: 0.02 },
+  pillar: { r: 0.04, heights: [0.25, 0.2, 0.15], ring: 0.05, single: 0.2 },
+  lantern: { size: 0.08, height: 0.1, wall: 0.003, gap: 0.07 },
+} as const;
+
+/** Płomień świecy (profil r, z od dołu) i kubek tealighta. */
+const FLAME: Curve = [[0, 0], [0.0035, 0.004], [0.0048, 0.01], [0.004, 0.017], [0.0022, 0.024], [0, 0.03]];
+const TEALIGHT: Curve = [[0, 0], [0.019, 0], [0.019, 0.016], [0.0185, 0.016], [0.0185, 0.0015], [0, 0.0015]];
+
+/**
+ * Liść albo przykwiatek: lancetowaty płat od nasady `o` wzdłuż `dir` (jednostkowy), `up` — prostopadle do płata; szerokość
+ * najwięcej w 40% długości, nerw środkowy wyżej od brzegów o `fold` × półszerokość, koniec opada o `droop` × długość.
+ */
+function leaf(piece: Piece, o: V3, dir: V3, up: V3, L: number, W: number, fold: number, droop: number) {
+  const side = vunit(vcross(up, dir));
+  const n = 6;
+  const rows: V3[][] = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n;
+    const hw = (W / 2) * Math.sin(Math.PI * Math.pow(u, 0.75));
+    const lift = droop * L * u * u;
+    rows.push([-1, 0, 1].map((s) => {
+      const h = lift + (1 - Math.abs(s)) * fold * hw;
+      return [o[0] + dir[0] * u * L + side[0] * s * hw + up[0] * h, o[1] + dir[1] * u * L + side[1] * s * hw + up[1] * h,
+        o[2] + dir[2] * u * L + side[2] * s * hw + up[2] * h] as V3;
+    }));
+  }
+  for (let i = 0; i < n; i++) {
+    for (let s = 0; s < 2; s++) {
+      for (const [a, b, c] of [[rows[i][s], rows[i + 1][s], rows[i + 1][s + 1]], [rows[i][s], rows[i + 1][s + 1], rows[i][s + 1]]]) {
+        const e = vcross(vsub(b, a), vsub(c, a));
+        if (vdot(e, e) < 1e-20) continue;
+        const nn = vunit(e);
+        const m: V3 = [-nn[0], -nn[1], -nn[2]];
+        piece.tri(a, b, c, nn, nn, nn);
+        piece.tri(a, c, b, m, m, m);
+      }
+    }
+  }
+}
+
+/** Liść w płaszczyźnie główki: kierunek `beta` [rad] w bazie (e1, e2), uniesiony o `elev` [rad] ku normalnej `c`. */
+function leafAt(piece: Piece, o: V3, e1: V3, e2: V3, c: V3, beta: number, elev: number, L: number, W: number, fold: number, droop: number) {
+  const d: V3 = [e1[0] * Math.cos(beta) + e2[0] * Math.sin(beta), e1[1] * Math.cos(beta) + e2[1] * Math.sin(beta), e1[2] * Math.cos(beta) + e2[2] * Math.sin(beta)];
+  const dir: V3 = [d[0] * Math.cos(elev) + c[0] * Math.sin(elev), d[1] * Math.cos(elev) + c[1] * Math.sin(elev), d[2] * Math.cos(elev) + c[2] * Math.sin(elev)];
+  const up: V3 = [c[0] * Math.cos(elev) - d[0] * Math.sin(elev), c[1] * Math.cos(elev) - d[1] * Math.sin(elev), c[2] * Math.cos(elev) - d[2] * Math.sin(elev)];
+  leaf(piece, o, dir, up, L, W, fold, droop);
+}
+
+/** Pierścień (przekrój — półelipsa o półszerokości `hw` i wysokości `hb`) na promieniu `R`. */
+function ringBase(piece: Piece, R: number, hw: number, hb: number) {
+  const profile: Curve = [[R - hw, 0], [R + hw, 0]];
+  for (let k = 0; k <= 8; k++) {
+    const a = (k / 8) * Math.PI;
+    profile.push([R + hw * Math.cos(a), hb * Math.sin(a)]);
+  }
+  lathe(piece, profile, 0, 0, 0, 48, ORIGIN);
+}
+
+/** Świeca słupkowa (promień `r`, wysokość `h`) z knotem i płomieniem w (x, y, z). */
+function pillar(parts: Roles, x: number, y: number, z: number, r: number, h: number) {
+  lathe(parts.of('wax'), [[0, 0], [r, 0], [r, h - 0.006], [r - 0.004, h], [0, h - 0.003]], x, y, z, 24, ORIGIN);
+  parts.of('wick').frustum([x, y, z + h - 0.004], [x, y, z + h + 0.008], 0.0012, 0.0008, 5, true);
+  lathe(parts.of('flame'), FLAME, x, y, z + h + 0.004, 10, ORIGIN);
+}
+
+/** Lampion: szklany kubik bez wieka, złota obręcz u góry i tealight w środku. */
+function lantern(parts: Roles, x: number, y: number) {
+  const { size, height, wall } = WREATH.lantern;
+  const h = size / 2;
+  const glass = parts.of('glass');
+  glass.box(x - h, x + h, y - h, y + h, 0, 0.004);
+  glass.box(x - h, x - h + wall, y - h, y + h, 0.004, height);
+  glass.box(x + h - wall, x + h, y - h, y + h, 0.004, height);
+  glass.box(x - h + wall, x + h - wall, y - h, y - h + wall, 0.004, height);
+  glass.box(x - h + wall, x + h - wall, y + h - wall, y + h, 0.004, height);
+  const gilt = parts.of('gilt');
+  gilt.box(x - h - 0.001, x + h + 0.001, y - h - 0.001, y - h + 0.004, height - 0.006, height);
+  gilt.box(x - h - 0.001, x + h + 0.001, y + h - 0.004, y + h + 0.001, height - 0.006, height);
+  gilt.box(x - h - 0.001, x - h + 0.004, y - h + 0.004, y + h - 0.004, height - 0.006, height);
+  gilt.box(x + h - 0.004, x + h + 0.001, y - h + 0.004, y + h - 0.004, height - 0.006, height);
+  lathe(parts.of('metal'), TEALIGHT, x, y, 0.004, 20, ORIGIN);
+  lathe(parts.of('wax'), [[0, 0], [0.0182, 0], [0.0182, 0.0105], [0, 0.0105]], x, y, 0.0055, 20, ORIGIN);
+  parts.of('wick').frustum([x, y, 0.015], [x, y, 0.022], 0.001, 0.0007, 5, true);
+  lathe(parts.of('flame'), FLAME.map(([r, z]) => [r * 0.8, z * 0.75] as [number, number]), x, y, 0.019, 10, ORIGIN);
+}
+
+/** Gwiazdy betlejemskie na pierścieniu zieleni (promień główek `R`). */
+function poinsettias(parts: Roles, R: number) {
+  const H = WREATH.head;
+  const greens = parts.of('greens');
+  ringBase(greens, R, WREATH.base.poinsettia[0], WREATH.base.poinsettia[1]);
+  const bloom = parts.of('bloom');
+  const bud = parts.of('bud');
+  const N = Math.max(5, Math.round((Math.PI * 2 * R) / H.pitch));
+  const rh = Math.min(H.maxR, ((Math.PI * R) / N) * H.overlap);
+  // Wieniec liści na brzegach pierścienia: na zewnątrz i do środka, opadające.
+  const M = Math.max(8, Math.round((Math.PI * 2 * R) / 0.06));
+  const up: V3 = [0, 0, 1];
+  for (let k = 0; k < M; k++) {
+    const phi = ((k + 0.5) / M) * Math.PI * 2;
+    const radial: V3 = [Math.cos(phi), Math.sin(phi), 0];
+    const tangent: V3 = [-Math.sin(phi), Math.cos(phi), 0];
+    const [hw, hb] = WREATH.base.poinsettia;
+    for (const side of [1, -1]) {
+      const r = R + side * hw * 0.6;
+      leafAt(greens, [r * radial[0], r * radial[1], hb * 0.8], [side * radial[0], side * radial[1], 0], tangent, up, (k % 2) * 0.3 - 0.15,
+        -0.2, H.leaf * (side > 0 ? 1 : 0.8), H.leaf * 0.45, 0.12, -0.06);
+    }
+  }
+  for (let k = 0; k < N; k++) {
+    const phi = (k / N) * Math.PI * 2;
+    const radial: V3 = [Math.cos(phi), Math.sin(phi), 0];
+    const e1: V3 = [-Math.sin(phi), Math.cos(phi), 0];
+    const out = k % 2 === 0 ? 1 : -1;
+    const tilt = out * 0.35;
+    const r = R + out * H.stagger;
+    const c: V3 = [radial[0] * Math.sin(tilt), radial[1] * Math.sin(tilt), Math.cos(tilt)];
+    const e2 = vcross(c, e1);
+    const o: V3 = [r * radial[0], r * radial[1], H.z + (out > 0 ? 0 : 0.012)];
+    const spin = k * 0.37;
+    for (let i = 0; i < 6; i++) {
+      leafAt(greens, [o[0] - c[0] * 0.01, o[1] - c[1] * 0.01, o[2] - c[2] * 0.01], e1, e2, c, spin + 0.3 + (i / 6) * Math.PI * 2, -0.05,
+        1.25 * rh, 0.5 * rh, 0.12, -0.1);
+    }
+    for (let i = 0; i < 8; i++) leafAt(bloom, o, e1, e2, c, spin + (i / 8) * Math.PI * 2, 0.1, rh, 0.42 * rh, 0.18, -0.12);
+    const o2: V3 = [o[0] + c[0] * 0.006, o[1] + c[1] * 0.006, o[2] + c[2] * 0.006];
+    for (let i = 0; i < 6; i++) leafAt(bloom, o2, e1, e2, c, spin + Math.PI / 6 + (i / 6) * Math.PI * 2, 0.45, 0.62 * rh, 0.28 * rh, 0.15, -0.05);
+    const center: V3 = [o[0] + c[0] * 0.012, o[1] + c[1] * 0.012, o[2] + c[2] * 0.012];
+    bud.sphere(center, c, 0.0045, 4, 6);
+    for (let i = 0; i < 6; i++) {
+      const b = (i / 6) * Math.PI * 2;
+      const p: V3 = [center[0] + 0.008 * (e1[0] * Math.cos(b) + e2[0] * Math.sin(b)), center[1] + 0.008 * (e1[1] * Math.cos(b) + e2[1] * Math.sin(b)),
+        center[2] + 0.008 * (e1[2] * Math.cos(b) + e2[2] * Math.sin(b)) - 0.002];
+      bud.sphere(p, c, 0.0045, 4, 6);
+    }
+  }
+}
+
+/** Wianek iglasty: pierścień z gałązkami (trzy rzędy, wszystkie w tę samą stronę obwodu) i bombki. */
+function pineWreath(parts: Roles, R: number) {
+  const S = WREATH.sprig;
+  const [hw, hb] = WREATH.base.pine;
+  const greens = parts.of('greens');
+  ringBase(greens, R, hw, hb);
+  for (const row of [-2, -1, 0, 1, 2]) {
+    const r = R + row * S.rows;
+    const n = Math.max(8, Math.round((Math.PI * 2 * r) / S.pitch));
+    const z = hb * Math.sqrt(Math.max(0, 1 - ((row * S.rows) / hw) ** 2));
+    for (let j = 0; j < n; j++) {
+      const phi = (j / n) * Math.PI * 2 + row * 0.4;
+      const radial: V3 = [Math.cos(phi), Math.sin(phi), 0];
+      const tangent: V3 = [-Math.sin(phi), Math.cos(phi), 0];
+      const dir = vunit([0.75 * tangent[0] + 0.2 * row * radial[0], 0.75 * tangent[1] + 0.2 * row * radial[1], 0.45 - 0.12 * Math.abs(row)]);
+      const b: V3 = [r * radial[0], r * radial[1], z];
+      greens.frustum([b[0] - dir[0] * 0.01, b[1] - dir[1] * 0.01, b[2] - dir[2] * 0.01],
+        [b[0] + dir[0] * S.length, b[1] + dir[1] * S.length, b[2] + dir[2] * S.length], S.r, 0.003, 5, true);
+    }
+  }
+  const bloom = parts.of('bloom');
+  const gilt = parts.of('gilt');
+  for (let k = 0; k < 8; k++) {
+    const phi = (k / 8) * Math.PI * 2;
+    const r = R + (k % 2 === 0 ? 0.03 : -0.02);
+    const c: V3 = [r * Math.cos(phi), r * Math.sin(phi), 0.085];
+    bloom.sphere(c, [0, 0, 1], WREATH.bauble.r, 8, 12);
+    gilt.frustum([c[0], c[1], c[2] + WREATH.bauble.r - 0.003], [c[0], c[1], c[2] + WREATH.bauble.r + 0.007], 0.007, 0.007, 8, true);
+    const g = phi + Math.PI / 8;
+    gilt.sphere([R * Math.cos(g), R * Math.sin(g), 0.085], [0, 0, 1], WREATH.bauble.gold, 6, 10);
+  }
+}
+
+/**
+ * Wianek na środek stołu (u473): środek w (0, 0), z = 0 na blacie; średnica, rodzaj i świece z ustawień stołu. Bez wianka —
+ * pusta lista.
+ */
+export function wreathMeshes(d: TableDressing): MeyerMesh[] {
+  const style = d.wreath;
+  if (style === 'none') return [];
+  const D = d.wreathSize;
+  const id = `wreath:${d.wreath}:${mm(D)}:${d.wreathCandles}`;
+  return cached(id, () => {
+    const parts = new Roles();
+    const R = Math.max(0.06, D / 2 - WREATH.base.inset[style]);
+    if (style === 'poinsettia') poinsettias(parts, R);
+    else pineWreath(parts, R);
+    if (d.wreathCandles === 'pillars' || d.wreathCandles === 'all') {
+      const P = WREATH.pillar;
+      if (R - 0.07 >= 0.095) {
+        P.heights.forEach((h, k) => {
+          const a = Math.PI / 2 + (k * Math.PI * 2) / 3;
+          pillar(parts, P.ring * Math.cos(a), P.ring * Math.sin(a), 0, P.r, h);
+        });
+      } else {
+        pillar(parts, 0, 0, 0, P.r, P.single);
+      }
+    }
+    if (d.wreathCandles === 'lanterns' || d.wreathCandles === 'all') {
+      const r = D / 2 + WREATH.lantern.gap;
+      for (let k = 0; k < 4; k++) {
+        const a = Math.PI / 4 + (k * Math.PI) / 2;
+        lantern(parts, r * Math.cos(a), r * Math.sin(a));
+      }
+    }
+    return parts.done(id, {
+      greens: TABLE_WARE.leaf, bloom: TABLE_WARE.wreathColor, bud: TABLE_WARE.bud, gilt: TABLE_WARE.gilt, wax: TABLE_WARE.wax,
+      wick: TABLE_WARE.wick, flame: TABLE_WARE.flame, metal: TABLE_WARE.metal, glass: TABLE_WARE.glass,
+    });
+  });
+}
+
+/** Środki wianków na stole (układ stołu, długość wzdłuż y): okrągły — jeden, prostokątny — co ok. 2 m długości. */
+export function wreathSpots(round: boolean, length: number): [number, number][] {
+  if (round) return [[0, 0]];
+  const n = Math.max(1, Math.round(length / 2));
+  return Array.from({ length: n }, (_, k) => [0, -length / 2 + ((k + 0.5) * length) / n] as [number, number]);
+}
+
 /** Parametry nakrycia dla wizualizatora (`cadScene` → `geometry.py`): wartości po odczycie, kieliszki jako lista. */
 export function tableDressingCad(p: Record<string, SceneParamValue>): Record<string, unknown> {
   const d = tableDressing(p);
@@ -735,5 +1122,7 @@ export function tableDressingCad(p: Record<string, SceneParamValue>): Record<str
     plates: d.plates, charger: d.charger, charger_color: d.chargerColor, charger_size: d.chargerSize,
     napkin: d.napkin, napkin_color: d.napkinColor, cutlery: d.cutlery,
     glasses: [...(d.water ? ['water'] : []), ...(d.wine ? ['wine'] : []), ...(d.flute ? ['flute'] : [])],
+    ...(d.drape ? { drape_color: d.drape } : {}),
+    wreath: d.wreath, wreath_color: d.wreathColor, wreath_candles: d.wreathCandles, wreath_size: d.wreathSize,
   };
 }

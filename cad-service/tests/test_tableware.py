@@ -147,3 +147,45 @@ def test_table_dressing_validation():
     assert d.cloth_color == tableware.WARE["cloth_color"] and d.charger_size == tableware.WARE["charger_max"] and d.sash == "#abcdef"
     # Pokrowiec bez szarfy — szarfy nie ma w siatce.
     assert tableware.look(tableware.dressing({"chair": "cover"}), "trim") is None
+
+
+def test_drape_and_wreath():
+    """Serweta przewieszona przez krawędź i wianek na środku stołu (u473, jak ``drapeMeshes`` / ``wreathMeshes`` w CRM)."""
+    with pytest.raises(ValueError, match="wianek"):
+        tableware.dressing({"wreath": "roses"}, "Stół 1")
+    with pytest.raises(ValueError, match="średnica wianka"):
+        tableware.dressing({"wreath_size": 0.2}, "Stół 1")
+    d = tableware.dressing({"drape_color": "#B3141D", "charger": "rim", "wreath": "poinsettia", "wreath_candles": "all"})
+    assert d.drape == "#b3141d" and tableware.look(d, "drape") == "#b3141d" and tableware.look(tableware.dressing({}), "drape") is None
+    assert tableware.drape_parts(tableware.dressing({}), 0.9, 0.0) == [] and tableware.wreath_parts(tableware.dressing({})) == []
+    # Serweta: 5 cm za podkładką Ø 32 cm, 35 cm zwisu; przy stole okrągłym zwis 0,2–1,7 mm od walca obrusa (ze zwisem — 0,91 m).
+    for radius, extra in ((0.9, 0.0), (0.9, 0.01), (None, 0.0)):
+        pos = _role(tableware.drape_parts(d, radius, extra), "drape")
+        assert pos[:, 0].max() == pytest.approx(0.025 + 0.32 + 0.05) and pos[:, 2].min() == pytest.approx(-0.35)
+        assert pos[:, 2].max() == pytest.approx(0.0017) and pos[:, 1].max() == pytest.approx(0.15, abs=0.003)
+        hang = pos[pos[:, 2] < -0.01]
+        gap = -hang[:, 0] - extra if radius is None else np.hypot(hang[:, 0] - radius, hang[:, 1]) - (radius + extra)
+        assert gap.min() > 0.0002 - 1e-9 and gap.max() < 0.0017 + 1e-9
+    # Wianek: średnica jak w ustawieniach, nic pod blatem; świece i lampiony.
+    for style in ("poinsettia", "pine"):
+        for size in (0.4, 0.6, 0.9):
+            parts = tableware.wreath_parts(tableware.dressing({"wreath": style, "wreath_size": size}))
+            pos = np.concatenate([p for _, p, _ in parts])
+            assert abs(2 * np.hypot(pos[:, 0], pos[:, 1]).max() - size) < 0.012 and pos[:, 2].min() > -1e-9
+    roles = {r for r, _, _ in tableware.wreath_parts(d)}
+    assert roles == {"greens", "bloom", "bud", "wax", "wick", "flame", "glass", "gilt", "metal"}
+    assert tableware.wreath_spots(True, 1.8) == [(0.0, 0.0)] and [y for _, y in tableware.wreath_spots(False, 6.0)] == [-2.0, 0.0, 2.0]
+    # W scenie: serweta przy każdym miejscu (ta sama bryła), wianek na obrusie ze zwisem; nazwy „Nakrycie …” (bez nich USDZ).
+    parts, geo = _table("table_round", {"diameter": 1.8, "seats": 8, "cloth": "drop", "drape_color": "#b3141d", "wreath": "pine",
+                                        "wreath_color": "#123456", "wreath_candles": "lanterns", "wreath_size": 0.6})
+    drapes = [p for p in parts if p.name == "Nakrycie — serweta"]
+    wreaths = [p for p in parts if p.name == "Nakrycie — wianek"]
+    assert len(drapes) == 8 and len({p.geom_key for p in drapes}) == 1 and len(wreaths) == 1
+    assert drapes[0].matrix[0, 3] == pytest.approx(0.9) and drapes[0].matrix[2, 3] == pytest.approx(0.762)
+    assert wreaths[0].matrix[2, 3] == pytest.approx(0.762) and wreaths[0].matrix[0, 3] == pytest.approx(0.0)
+    assert _colors(geo.mesh(drapes[0].geom_key)) == _rgb("#b3141d")
+    assert _colors(geo.mesh(wreaths[0].geom_key)) == _rgb(tableware.WARE["pine"], "#123456", tableware.WARE["gilt"], tableware.WARE["glass"],
+                                                          tableware.WARE["metal"], tableware.WARE["wax"], tableware.WARE["wick"],
+                                                          tableware.WARE["flame"])
+    parts, _ = _table("table_rect", {"length": 4.0, "width": 0.9, "seats_per_side": 4, "sides": 2, "wreath": "poinsettia"})
+    assert sorted(round(p.matrix[1, 3], 6) for p in parts if p.name == "Nakrycie — wianek") == [-1.0, 1.0]

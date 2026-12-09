@@ -949,6 +949,9 @@ final class VisualizationSCNView: SCNView {
                 // Światła (u413): szkło urządzenia świeci barwą światła (bez cieniowania), odbłyśnik lampy retro — połową (u414).
                 if let lit = key.glow, !key.dimmed, let share = SceneStructures.glow[solid.color.hexString] {
                     geometry.materials = [material(SceneLights.glow(color: lit.color, level: lit.level * share), constant: true, doubleSided: true)]
+                } else if meshKey.hasSuffix(":flame"), !key.dimmed {
+                    // Płomienie świec na stołach (u473) świecą (sam kolor, bez cieniowania) — jak w CRM.
+                    geometry.materials = [material(color, constant: true, doubleSided: true)]
                 } else {
                     geometry.materials = [material(color, opacity: opacity, doubleSided: true)]
                 }

@@ -716,9 +716,11 @@ export default function VisualizationCanvas({
         const share = lit && solid.mesh ? FIXTURE_GLOW.get(solid.color) : undefined;
         const glass = share !== undefined;
         const base = glass && lit ? { ...solid, color: glowColor({ color: lit.color, level: lit.level * share }) } : solid;
+        // Płomienie świec na stołach (u473) świecą (sam kolor, bez cieniowania) — jak na Macu.
+        const flame = !dim && !!solid.mesh && solid.mesh.key.endsWith(':flame');
         return {
           solid: dim ? { ...base, opacity: base.opacity * 0.3 } : base, selected: selectedSet.has(item.id),
-          glow: glass && !dim && !!lit && lit.level > 0,
+          glow: (glass && !dim && !!lit && lit.level > 0) || flame,
         };
       });
     });
