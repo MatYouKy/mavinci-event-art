@@ -650,6 +650,14 @@ Bez typu z biblioteki Capture — przy imporcie Capture zapyta o typ („Identyf
 
 Głowa ruchoma wash z liczbą diod w nazwie albo modelu karty („19x15”, „19 x 15W”, „7×40 W” — pierwsza liczba, 3–61) ma w głowicy tyle diod w plastrze heksagonalnym (19 — środek i dwa pierścienie) zamiast siedmiu soczewek; bez liczby albo przy 7 — siedem soczewek jak dotąd (B-EYE, K10). Każda dioda świeci (poświata). To samo w CRM, na Macu i w eksporcie CAD (`structures.led_count`).
 
+### Odbicia od kuli lustrzanej (u453)
+
+W trybie świateł (CRM, link dla klienta, Mac) głowa ruchoma **spot / beam** (jedna soczewka — nie wash z diodami, nie PAR) skierowana na kulę lustrzaną odbija się od niej: z oświetlonych lusterek (zwróconych do głowy, w stożku jej światła) wychodzą wąskie snopy (1,6°) w barwie światła głowy, słabsze (55% jej jasności), od lusterka do podłogi, sufitu albo ściany — z kropkami światła na ścianach i podłodze i promieniami w dymie. Kierunek każdego odbicia z prawa odbicia na płaskim lusterku (kąt padania = kąt odbicia), więc kropki rozkładają się jak na sali: dalej od kuli, gdy głowa świeci z boku, ku górze, gdy świeci z dołu. W kuli, od strony głowy, błyszczy odblask.
+
+Lusterek oświetlonych jest setki — rysowane jest równo co któreś: najwyżej 48 odbić na parę głowa × kula, przy wielu takich parach mniej (najmniej 12), razem najwyżej 160 (światła urządzeń mają pierwszeństwo). Snop głowy węższy niż kula kończy się na niej (bez plamy za kulą); szerszy świeci dalej obok kuli. Gdy w jednej linii są dwie kule, wąski snop zatrzymuje się na bliższej. Kula w wizualizacji stoi (silnik nie obraca jej w podglądzie). Licznik „Świeci X z Y urządzeń” liczy urządzenia, nie odbicia (i belkę LED raz).
+
+Pliki — CRM: `visualizationLights.ts` (`MIRROR_REFLECTION`, `sceneLights`), `sceneGl.ts` (kierunek odblasku `cellDir`), `VisualizationCanvas.tsx` (licznik), średnica i silnik kuli przeniesione do `visualizationStructures.ts` (`mirrorBallDiameter`, `mirrorBallMotorOf` — `visualizationScene.ts` eksportuje je dalej); Mac: `VisualizationLights.swift` (`SceneLights.Reflection`, `lights`), `VisualizationCanvasView.swift` (kule w kluczu świateł, odblask).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

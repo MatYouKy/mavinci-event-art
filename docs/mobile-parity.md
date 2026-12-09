@@ -3498,3 +3498,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `FixtureSpec.leds`, `SceneStructures.ledCount`, `headLeds`, `headCells` z diodami (`VisualizationStructures.swift`).
 - cad-service: `led_count`, `HEAD_LEDS_MAX`, `_head_leds`, `fixture_parts` / `fixture_mesh` z `leds`, klucz siatki z liczbą diod (`structures.py`, `geometry.py`), test `test_wash_head_leds`, README. Siatki TS↔Python zgodne (1,5e-8 m).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u453 — odbicia od kuli lustrzanej (wizualizator)
+
+- CRM: `MIRROR_REFLECTION`, `mirrorHit`, `mirrorReflections` w `sceneLights` (`visualizationLights.ts`), `SceneLight.cellDir` i poświaty w `sceneGl.ts`, licznik urządzeń (`VisualizationCanvas.tsx`); `MIRROR_BALL_LIMITS`, `mirrorBallDiameter`, `mirrorBallMotorOf` przeniesione do `visualizationStructures.ts` (bez zapętlenia modułów; `visualizationScene.ts` eksportuje je dalej).
+- Mac: `SceneLights.Reflection`, odbicia w `SceneLights.lights` (`VisualizationLights.swift`; `SceneLight.length` / `end` zmienne, `cellDir`), kule lustrzane w `LightsKey` i odblask w `haloNode` (`VisualizationCanvasView.swift`).
+- cad-service: bez zmian (światła tylko w edytorze).
+- iPhone: brak edytora wizualizacji — bez zmian.

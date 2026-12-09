@@ -1644,7 +1644,8 @@ final class VisualizationSCNView: SCNView {
     private func syncLights(ceiling: Double) {
         let lighting = store.lighting
         let on = lighting.on
-        let fixtures = store.items.filter { $0.kind == .fixture }
+        // Kule lustrzane (u453) też — odbijają światło głów spot / beam.
+        let fixtures = store.items.filter { $0.kind == .fixture || $0.kind == .mirror_ball }
         let key = LightsKey(fixtures: on ? fixtures : [], sizes: on ? fixtures.map { entry($0)?.size } : [],
                             looks: on ? fixtures.map { SceneStructures.look(entry($0)) } : [], lighting: on ? lighting : .standard,
                             ceiling: ceiling, walls: on ? venueWalls : [],
@@ -1907,7 +1908,8 @@ final class VisualizationSCNView: SCNView {
                                                                               green: CGFloat(min(1, rgb.y * k + 0.15 * k)),
                                                                               blue: CGFloat(min(1, rgb.z * k + 0.15 * k)), alpha: 1))]
         let node = SCNNode(geometry: plane)
-        node.position = Self.vec(cell + light.dir * 0.02)
+        // Poświata przed soczewką (u453: odblask w kuli lustrzanej — od strony głowy, `cellDir`).
+        node.position = Self.vec(cell + (light.cellDir ?? light.dir) * 0.02)
         node.constraints = [SCNBillboardConstraint()]
         node.categoryBitMask = Self.lightsMask
         node.renderingOrder = 41

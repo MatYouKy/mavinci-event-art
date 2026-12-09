@@ -982,9 +982,11 @@ export class SceneRenderer {
       // Snop w dymie z gobo — ciemniejszy o część tarczy, która zatrzymuje światło.
       const strength = l.level * Math.min(2, Math.max(0.35, 15 / l.beam)) * 0.45 * transmit;
       beams.push(o[0], o[1], o[2], l.aperture, d[0], d[1], d[2], l.aperture + length * Math.tan(half), r, g, b, strength, length, 0, 0, 0);
+      // Poświaty zwrócone w kierunku świecenia (u453: odblask w kuli lustrzanej — do głowy, `cellDir`).
+      const hd = l.cellDir ? normalize(toGl(l.cellDir[0], l.cellDir[1], l.cellDir[2])) : d;
       for (const cell of l.cells) {
         const c = toGl(cell[0], cell[1], cell[2]);
-        halos.push(c[0], c[1], c[2], Math.max(0.02, l.cellRadius * 3.2), r, g, b, l.level * 0.9, d[0], d[1], d[2], 0);
+        halos.push(c[0], c[1], c[2], Math.max(0.02, l.cellRadius * 3.2), r, g, b, l.level * 0.9, hd[0], hd[1], hd[2], 0);
       }
     });
     this.writeLights(data, Math.max(1, surface.length));

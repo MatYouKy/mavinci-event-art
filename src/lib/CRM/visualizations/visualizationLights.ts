@@ -8,7 +8,10 @@
  * Te same reguły: Mac `Visualizations/VisualizationLights.swift`.
  */
 
-import { AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureSpec, type FixtureAim, type FixtureLook } from './visualizationStructures';
+import {
+  AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureSpec, mirrorBallDiameter, mirrorBallHeight, mirrorBallMotorOf,
+  mirrorBallTiles, type FixtureAim, type FixtureLook,
+} from './visualizationStructures';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from './visualizationScene';
 
 /** Grafika w magazynie wizualizacji (jak `GRAPHIC_PATH` w `visualizationScene.ts` — tu bez importu, by nie zapętlić modułów). */
@@ -301,6 +304,8 @@ export interface SceneLight {
   /** Środki soczewek (poświata) i ich promień [m]. */
   cells: V3[];
   cellRadius: number;
+  /** Kierunek poświat (u453: odblask w kuli lustrzanej — do głowy, która ją oświetla); brak — kierunek świecenia. */
+  cellDir?: V3;
   /** Długość snopa: do podłogi, sufitu albo ściany, najwyżej `BEAM_REACH_M`. */
   length: number;
   /** Gobo (u423) i układ tarczy w snopie (`goboFrame`); `null` — bez gobo. */
@@ -332,13 +337,96 @@ export function beamLength(origin: V3, dir: V3, ceiling: number, walls: number[]
 }
 
 /**
+ * Odbicia od kuli lustrzanej (u453): światło głowy ruchomej spot / beam (jedna soczewka), które trafia w kulę, odbija się od
+ * oświetlonych lusterek (zwróconych do głowy, w stożku jej światła) — wąskie snopy (`beam` [°]) w barwie światła, słabsze
+ * (`level` × jasność głowy), od lusterka do podłogi, sufitu albo ściany. Oświetlonych lusterek są setki — rysowane równo co któreś:
+ * najwyżej `perHit` na trafienie (głowa × kula), przy wielu trafieniach mniej (najmniej `minPerHit`), razem najwyżej `total`
+ * (światła urządzeń mają pierwszeństwo — `MAX_LIGHTS` w edytorze). Snop głowy, który cały mieści się w obrysie kuli, kończy się
+ * na niej; w kuli, od strony głowy, błyszczy odblask (`glint` × promień kuli). Kula stoi (bez obrotu silnika).
+ */
+export const MIRROR_REFLECTION = { beam: 1.6, level: 0.55, aperture: 0.01, perHit: 48, minPerHit: 12, total: 160, glint: 0.15 } as const;
+
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const along = (a: V3, b: V3, k: number): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+
+/** Kula lustrzana w sali: środek, promień i normalne lusterek (obrót elementu). */
+interface MirrorBallSpot { id: string; center: V3; r: number; normals: V3[] }
+
+function mirrorBallSpot(item: SceneItem, entry: SceneCatalogEntry | null): MirrorBallSpot {
+  const d = mirrorBallDiameter(item, entry);
+  const t = (item.rotation * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  // Punkt zawieszenia na wysokości elementu, kula pod silnikiem (jak `mirrorBallMeshes`).
+  const center: V3 = [item.x, item.y, item.z - mirrorBallHeight(d, mirrorBallMotorOf(item, d)) + d / 2];
+  const normals = mirrorBallTiles(d).map(({ n }): V3 => [n[0] * c - n[1] * s, n[0] * s + n[1] * c, n[2]]);
+  return { id: item.id, center, r: d / 2, normals };
+}
+
+/** Tangens połowy kąta snopu. */
+const halfTan = (light: SceneLight) => Math.tan((Math.min(170, light.beam) / 2) * (Math.PI / 180));
+/** Odległość punktu (względem soczewki) od osi snopu i odległość wzdłuż osi. */
+function axial(light: SceneLight, q: V3): { t: number; off: number } {
+  const t = dot(q, light.dir);
+  return { t, off: Math.hypot(q[0] - light.dir[0] * t, q[1] - light.dir[1] * t, q[2] - light.dir[2] * t) };
+}
+
+/**
+ * Czy snop `light` sięga kuli `ball` (kula przed soczewką, w stożku, nie za podłogą / ścianą). Snop, który cały mieści się w obrysie
+ * kuli, kończy się na niej (`light.length` skracane).
+ */
+function mirrorHit(light: SceneLight, ball: MirrorBallSpot): boolean {
+  const { t, off } = axial(light, sub(ball.center, light.origin));
+  const spread = light.aperture + t * halfTan(light);
+  if (t <= 0 || off > spread + ball.r || t - ball.r > light.length) return false;
+  if (off + spread <= ball.r) light.length = Math.min(light.length, Math.max(0.05, t - Math.sqrt(ball.r ** 2 - off ** 2)));
+  return true;
+}
+
+/** Odbicia światła `light` od kuli `ball` (najwyżej `count`, równo co któreś z oświetlonych lusterek). */
+function mirrorReflections(light: SceneLight, ball: MirrorBallSpot, count: number, ceiling: number, walls: number[]): SceneLight[] {
+  const R = MIRROR_REFLECTION;
+  const tan = halfTan(light);
+  // Lusterka zwrócone do głowy i w stożku jej światła; promień odbity r = d − 2 (d·n) n.
+  const lit: { at: V3; dir: V3 }[] = [];
+  for (const n of ball.normals) {
+    const at = along(ball.center, n, ball.r);
+    const q = sub(at, light.origin);
+    const { t: tq, off } = axial(light, q);
+    if (tq <= 0 || off > light.aperture + tq * tan) continue;
+    const len = Math.hypot(q[0], q[1], q[2]);
+    const d: V3 = [q[0] / len, q[1] / len, q[2] / len];
+    const dn = dot(d, n);
+    if (dn >= -1e-6) continue;
+    lit.push({ at, dir: along(d, n, -2 * dn) });
+  }
+  const k = Math.min(count, lit.length);
+  const toLight = sub(light.origin, ball.center);
+  const away = Math.max(1e-9, Math.hypot(...toLight));
+  const glintDir: V3 = [toLight[0] / away, toLight[1] / away, toLight[2] / away];
+  const glint = along(ball.center, glintDir, ball.r);
+  return Array.from({ length: k }, (_, i) => {
+    const { at, dir } = lit[Math.floor(((i + 0.5) * lit.length) / k)];
+    const l = Math.hypot(dir[0], dir[1], dir[2]);
+    const unit: V3 = [dir[0] / l, dir[1] / l, dir[2] / l];
+    return {
+      itemId: ball.id, origin: at, dir: unit, color: light.color, level: light.level * R.level, beam: R.beam, aperture: R.aperture,
+      cells: i === 0 ? [glint] : [], cellRadius: ball.r * R.glint, cellDir: glintDir, length: beamLength(at, unit, ceiling, walls), gobo: null,
+    };
+  });
+}
+
+/**
  * Światła urządzeń w scenie (kolejność elementów): położenie i kierunek z bryły urządzenia (`fixtureBeam`), obrót elementu
- * i wysokość montażu; snop do podłogi, sufitu albo ściany.
+ * i wysokość montażu; snop do podłogi, sufitu albo ściany. Po nich odbicia od kul lustrzanych (u453, `MIRROR_REFLECTION`).
  */
 export function sceneLights(
   items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null, ceiling: number, walls: number[],
 ): SceneLight[] {
   const out: SceneLight[] = [];
+  // Światła głów ruchomych spot / beam (jedna soczewka) — tylko one odbijają się od kul lustrzanych (u453).
+  const spots: SceneLight[] = [];
   for (const item of items) {
     if (item.kind !== 'fixture') continue;
     const entry = entryOf(item);
@@ -356,15 +444,36 @@ export function sceneLights(
     const dir = turn(beam.dir);
     const gobo = fixtureGobo(item, entry);
     const frame = gobo ? goboFrame(dir, gobo.angle) : null;
+    const spot = fixtureKind(type) === 'moving_head' && fixtureLook(entry) === 'lens';
     // Belka LED (u414) świeci z kilku odcinków wzdłuż belki — poświaty sekcji przy pierwszym.
     beam.origins.forEach((local, k) => {
       const origin = place(local);
-      out.push({
+      const made: SceneLight = {
         itemId: item.id, origin, dir, color: light.color, level: light.on ? light.level / 100 : 0, beam: light.beam,
         aperture: beam.aperture, cells: k === 0 ? beam.cells.map(place) : [], cellRadius: beam.radius,
         length: beamLength(origin, dir, ceiling, walls), gobo: gobo && frame ? { ...gobo, ...frame } : null,
-      });
+      };
+      out.push(made);
+      if (spot && made.level > 0) spots.push(made);
     });
+  }
+  const balls = spots.length ? items.filter((item) => item.kind === 'mirror_ball').map((item) => mirrorBallSpot(item, entryOf(item))) : [];
+  if (!balls.length) return out;
+  // Trafienia (głowa × kula; kule bliżej głowy najpierw — snop zatrzymany na bliższej nie sięga dalszej) dzielą `total` odbić
+  // po równo.
+  const R = MIRROR_REFLECTION;
+  const hits = spots.flatMap((light) => balls
+    .map((ball) => ({ ball, t: dot(sub(ball.center, light.origin), light.dir) }))
+    .sort((a, b) => a.t - b.t)
+    .filter(({ ball }) => mirrorHit(light, ball))
+    .map(({ ball }) => ({ light, ball })));
+  const per = Math.min(R.perHit, Math.max(R.minPerHit, Math.floor(R.total / Math.max(1, hits.length))));
+  let left: number = R.total;
+  for (const { light, ball } of hits) {
+    if (left <= 0) break;
+    const made = mirrorReflections(light, ball, Math.min(per, left), ceiling, walls);
+    left -= made.length;
+    out.push(...made);
   }
   return out;
 }

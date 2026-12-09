@@ -686,6 +686,12 @@ export default function VisualizationCanvas({
     () => (lightsOn ? sceneLights(items.filter((item) => !hidden?.(item)), entryOf, ceiling, venue.segments) : []),
     [lightsOn, items, hidden, entryOf, ceiling, venue.segments],
   );
+  // „Świeci X z Y urządzeń” — urządzenia, nie snopy (belka LED świeci z kilku odcinków, kula lustrzana odbija światło — u453).
+  const lightStats = useMemo(() => {
+    const fixtures = new Set(items.filter((item) => item.kind === 'fixture').map((item) => item.id));
+    const own = lights.filter((l) => fixtures.has(l.itemId));
+    return { all: new Set(own.map((l) => l.itemId)).size, lit: new Set(own.filter((l) => l.level > 0).map((l) => l.itemId)).size };
+  }, [items, lights]);
 
   useEffect(() => {
     // W trybie „Sala” elementy aranżacji przygaszone (nie do zaznaczania). Światła: szkło urządzeń świeci barwą światła.
@@ -1762,8 +1768,8 @@ export default function VisualizationCanvas({
               </label>
             ))}
             <p className="text-[#e5e4e2]/60">
-              {lights.length
-                ? `Świeci ${lights.filter((l) => l.level > 0).length} z ${lights.length} urządzeń${viewer ? '' : ' · kolor, jasność i kierunek — w panelu urządzenia'}.`
+              {lightStats.all
+                ? `Świeci ${lightStats.lit} z ${lightStats.all} urządzeń${viewer ? '' : ' · kolor, jasność i kierunek — w panelu urządzenia'}.`
                 : 'W scenie nie ma urządzeń oświetleniowych.'}
             </p>
           </div>

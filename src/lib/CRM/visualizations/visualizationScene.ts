@@ -20,7 +20,7 @@ import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualiz
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor,
-  mirrorBallMotor, portmanHeight, portmanModel, towerHeight, towerSegmentKey, type MirrorBallMotor, type TrussBase,
+  MIRROR_BALL_LIMITS, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel, towerHeight, towerSegmentKey, type TrussBase,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -1903,15 +1903,8 @@ export function standSupport(item: SceneItem, items: SceneItem[]): number {
   return top > 0 && top < item.z - 0.1 ? top : 0;
 }
 
-/** Kula lustrzana (u452): średnica z karty (największy wymiar), bez karty — z parametru `diameter` (domyślnie 50 cm). */
-export const MIRROR_BALL_LIMITS = { min: 0.1, max: 1.5 } as const;
-export function mirrorBallDiameter(item: Pick<SceneItem, 'params'>, entry: Pick<SceneCatalogEntry, 'size_m'> | null): number {
-  const s = entry?.size_m;
-  const d = s ? Math.max(s.w, s.d, s.h) : num(item.params.diameter, 0.5);
-  return Math.min(MIRROR_BALL_LIMITS.max, Math.max(MIRROR_BALL_LIMITS.min, d));
-}
-/** Silnik kuli (u452): z parametru `motor` (domyślnie jest), rodzaj ze średnicy (`mirrorBallMotor`). */
-export const mirrorBallMotorOf = (item: Pick<SceneItem, 'params'>, d: number): MirrorBallMotor | null => mirrorBallMotor(d, item.params.motor !== false);
+/** Kula lustrzana (u452): średnica i silnik — w `visualizationStructures.ts` (u453: potrzebne też światłom, bez zapętlenia modułów). */
+export { MIRROR_BALL_LIMITS, mirrorBallDiameter, mirrorBallMotorOf };
 
 /**
  * Wysokość powierzchni pod punktem (stoły, bufety, scena, dekoracje — np. stolik koktajlowy); 0 — podłoga. Dla dekoracji

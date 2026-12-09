@@ -19,7 +19,7 @@
  */
 
 import type { MeyerMesh } from './visualizationMeyer';
-import type { SceneCatalogEntry } from './visualizationScene';
+import type { SceneCatalogEntry, SceneItem } from './visualizationScene';
 
 type V3 = [number, number, number];
 
@@ -744,6 +744,17 @@ export const isMirrorBallCard = (entry: Pick<SceneCatalogEntry, 'name'> & Partia
 
 /** Silnik kuli o średnicy `d` (`null` — bez silnika). */
 export const mirrorBallMotor = (d: number, motor: boolean): MirrorBallMotor | null => (motor ? (d >= MIRROR_BALL.largeFrom ? 'large' : 'small') : null);
+
+/** Kula lustrzana w scenie (u452): średnica z karty (największy wymiar), bez karty — z parametru `diameter` (domyślnie 50 cm). */
+export const MIRROR_BALL_LIMITS = { min: 0.1, max: 1.5 } as const;
+export function mirrorBallDiameter(item: Pick<SceneItem, 'params'>, entry: Pick<SceneCatalogEntry, 'size_m'> | null): number {
+  const s = entry?.size_m;
+  const raw = s ? Math.max(s.w, s.d, s.h) : typeof item.params.diameter === 'number' ? item.params.diameter : Number(item.params.diameter);
+  const d = Number.isFinite(raw) ? raw : 0.5;
+  return Math.min(MIRROR_BALL_LIMITS.max, Math.max(MIRROR_BALL_LIMITS.min, d));
+}
+/** Silnik kuli (u452): z parametru `motor` (domyślnie jest), rodzaj ze średnicy (`mirrorBallMotor`). */
+export const mirrorBallMotorOf = (item: Pick<SceneItem, 'params'>, d: number): MirrorBallMotor | null => mirrorBallMotor(d, item.params.motor !== false);
 
 /** Wysokość od spodu kuli do punktu zawieszenia. */
 export const mirrorBallHeight = (d: number, motor: MirrorBallMotor | null) =>

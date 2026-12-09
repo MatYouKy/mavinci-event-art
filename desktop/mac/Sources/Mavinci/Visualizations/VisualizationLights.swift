@@ -56,14 +56,16 @@ struct SceneLight {
     /// Środki soczewek (poświata) i ich promień [m].
     let cells: [SIMD3<Double>]
     let cellRadius: Double
-    /// Długość snopa: do podłogi, sufitu albo ściany, najwyżej `SceneLights.reach`.
-    let length: Double
-    /// Gdzie snop się kończy: podłoga, ściana (odcinek ściany) albo sufit / otwarta przestrzeń.
-    let end: SceneLights.End
+    /// Długość snopa: do podłogi, sufitu albo ściany, najwyżej `SceneLights.reach` (u453: snop cały w kuli lustrzanej — do kuli).
+    var length: Double
+    /// Gdzie snop się kończy: podłoga, ściana (odcinek ściany) albo sufit / otwarta przestrzeń (i kula lustrzana).
+    var end: SceneLights.End
     /// Gobo (u423) i układ tarczy w snopie (`SceneGobos.frame`); `nil` — bez gobo.
     var gobo: FixtureGobo? = nil
     var goboU = SIMD3<Double>(0, 0, 0)
     var goboV = SIMD3<Double>(0, 0, 0)
+    /// Kierunek poświat (u453: odblask w kuli lustrzanej — do głowy, która ją oświetla); `nil` — kierunek świecenia.
+    var cellDir: SIMD3<Double>? = nil
 }
 
 /// Gobo urządzenia (u423, jak `FixtureGobo` w CRM): wzór (`SceneGobos.patterns`) albo własny obraz (`grafika/…png`), obrót [°], negatyw.
@@ -354,10 +356,97 @@ enum SceneLights {
         return (Swift.max(0.05, best), end)
     }
 
+    /// Odbicia od kuli lustrzanej (u453, jak `MIRROR_REFLECTION` w CRM): światło głowy ruchomej spot / beam (jedna soczewka), które
+    /// trafia w kulę, odbija się od oświetlonych lusterek (zwróconych do głowy, w stożku jej światła) — wąskie snopy (`beam` [°])
+    /// w barwie światła, słabsze (`level` × jasność głowy), od lusterka do podłogi, sufitu albo ściany. Rysowane równo co któreś
+    /// lusterko: najwyżej `perHit` na trafienie (głowa × kula), przy wielu trafieniach mniej (najmniej `minPerHit`), razem najwyżej
+    /// `total` (światła urządzeń mają pierwszeństwo). Snop głowy, który cały mieści się w obrysie kuli, kończy się na niej; w kuli,
+    /// od strony głowy, błyszczy odblask (`glint` × promień kuli). Kula stoi (bez obrotu silnika).
+    enum Reflection {
+        static let beam = 1.6, level = 0.55, aperture = 0.01, glint = 0.15
+        static let perHit = 48, minPerHit = 12, total = 160
+    }
+
+    /// Kula lustrzana w sali: środek, promień i normalne lusterek (obrót elementu).
+    private struct Ball {
+        let id: String
+        let center: SIMD3<Double>
+        let r: Double
+        let normals: [SIMD3<Double>]
+    }
+
+    private static func ball(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Ball {
+        let d = SceneGeometry.mirrorBallDiameter(item, entry)
+        let t = item.rotation * .pi / 180
+        let c = cos(t), s = sin(t)
+        // Punkt zawieszenia na wysokości elementu, kula pod silnikiem (jak `SceneStructures.mirrorBall`).
+        let height = SceneStructures.MirrorBall.height(d, motor: SceneGeometry.mirrorBallMotor(item, diameter: d))
+        let normals = SceneStructures.MirrorBall.tiles(d).map { SIMD3<Double>($0.n.x * c - $0.n.y * s, $0.n.x * s + $0.n.y * c, $0.n.z) }
+        return Ball(id: item.id, center: SIMD3(item.x, item.y, item.z - height + d / 2), r: d / 2, normals: normals)
+    }
+
+    private static func norm(_ v: SIMD3<Double>) -> Double { (v * v).sum().squareRoot() }
+    /// Tangens połowy kąta snopu.
+    private static func halfTan(_ light: SceneLight) -> Double { tan(Swift.min(170, light.beam) / 2 * .pi / 180) }
+    /// Odległość punktu (względem soczewki) od osi snopu i odległość wzdłuż osi.
+    private static func axial(_ light: SceneLight, _ q: SIMD3<Double>) -> (t: Double, off: Double) {
+        let t = SceneStructures.dot(q, light.dir)
+        return (t, norm(q - light.dir * t))
+    }
+
+    /// Czy snop sięga kuli (kula przed soczewką, w stożku, nie za podłogą / ścianą). Snop, który cały mieści się w obrysie kuli,
+    /// kończy się na niej (`length` skracane, bez plamy).
+    private static func hit(_ light: inout SceneLight, _ ball: Ball) -> Bool {
+        let a = axial(light, ball.center - light.origin)
+        let spread = light.aperture + a.t * halfTan(light)
+        guard a.t > 0, a.off <= spread + ball.r, a.t - ball.r <= light.length else { return false }
+        if a.off + spread <= ball.r {
+            let stop = Swift.max(0.05, a.t - Swift.max(0, ball.r * ball.r - a.off * a.off).squareRoot())
+            if stop < light.length {
+                light.length = stop
+                light.end = .open
+            }
+        }
+        return true
+    }
+
+    /// Odbicia światła od kuli (najwyżej `count`, równo co któreś z oświetlonych lusterek).
+    private static func reflections(_ light: SceneLight, _ ball: Ball, count: Int, ceiling: Double, walls: [Double]) -> [SceneLight] {
+        let tanHalf = halfTan(light)
+        // Lusterka zwrócone do głowy i w stożku jej światła; promień odbity r = d − 2 (d·n) n.
+        var lit: [(at: SIMD3<Double>, dir: SIMD3<Double>)] = []
+        for n in ball.normals {
+            let at = ball.center + n * ball.r
+            let q = at - light.origin
+            let a = axial(light, q)
+            guard a.t > 0, a.off <= light.aperture + a.t * tanHalf else { continue }
+            let d = q / norm(q)
+            let dn = SceneStructures.dot(d, n)
+            guard dn < -1e-6 else { continue }
+            lit.append((at: at, dir: d - n * (2 * dn)))
+        }
+        let k = Swift.min(count, lit.count)
+        let toLight = light.origin - ball.center
+        let glintDir = toLight / Swift.max(1e-9, norm(toLight))
+        let glint = ball.center + glintDir * ball.r
+        return (0..<k).map { (i: Int) -> SceneLight in
+            let pick = lit[Int((Double(i) + 0.5) * Double(lit.count) / Double(k))]
+            let unit = pick.dir / norm(pick.dir)
+            let end = SceneLights.length(pick.at, unit, ceiling: ceiling, walls: walls)
+            var made = SceneLight(itemID: ball.id, origin: pick.at, dir: unit, color: light.color, level: light.level * Reflection.level,
+                                  beam: Reflection.beam, aperture: Reflection.aperture, cells: i == 0 ? [glint] : [],
+                                  cellRadius: ball.r * Reflection.glint, length: end.length, end: end.end)
+            made.cellDir = glintDir
+            return made
+        }
+    }
+
     /// Światła urządzeń w scenie (kolejność elementów): położenie i kierunek z bryły urządzenia (`fixtureBeam`), obrót elementu
-    /// i wysokość montażu; snop do podłogi, sufitu albo ściany.
+    /// i wysokość montażu; snop do podłogi, sufitu albo ściany. Po nich odbicia od kul lustrzanych (u453, `Reflection`).
     static func lights(_ items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?, ceiling: Double, walls: [Double]) -> [SceneLight] {
         var out: [SceneLight] = []
+        // Światła głów ruchomych spot / beam (jedna soczewka; indeksy w `out`) — tylko one odbijają się od kul lustrzanych (u453).
+        var spots: [Int] = []
         for item in items where item.kind == .fixture {
             let e = entry(item)
             let size = e?.size ?? SceneGeometry.defaultSize
@@ -365,8 +454,10 @@ enum SceneLights {
             // Na statywie — jak stojące (u439: Portman P2 stojąca świeci z wysokości na podstawie, na statywie — bez niej).
             let raw = item.params["mount"]?.string
             let mount = raw == "hanging" ? "hanging" : raw == "stand" ? "stand" : "standing"
-            let beam = SceneStructures.fixtureBeam(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(e),
+            let type = item.params["type"]?.string ?? "moving_head"
+            let beam = SceneStructures.fixtureBeam(type: type, look: SceneStructures.look(e),
                                                    mount: mount, w: size.w, d: size.d, h: size.h, aim: fixture.aim, spec: FixtureSpec.of(e))
+            let spot = FixtureAim.kind(type) == "moving_head" && SceneStructures.look(e) == "lens"
             let t = item.rotation * .pi / 180
             let c = cos(t), s = sin(t)
             func place(_ p: SIMD3<Double>) -> SIMD3<Double> { SIMD3(item.x + p.x * c - p.y * s, item.y + p.x * s + p.y * c, item.z + p.z) }
@@ -385,8 +476,30 @@ enum SceneLights {
                     light.goboU = frame.u
                     light.goboV = frame.v
                 }
+                if spot && light.level > 0 { spots.append(out.count) }
                 out.append(light)
             }
+        }
+        let balls: [Ball] = spots.isEmpty ? [] : items.filter { $0.kind == .mirror_ball }.map { ball($0, entry($0)) }
+        guard !balls.isEmpty else { return out }
+        // Trafienia (głowa × kula; kule bliżej głowy najpierw — snop zatrzymany na bliższej nie sięga dalszej) dzielą `total` odbić
+        // po równo.
+        var hits: [(light: Int, ball: Ball)] = []
+        for index in spots {
+            let order = balls.indices.sorted { (a: Int, b: Int) -> Bool in
+                let ta = SceneStructures.dot(balls[a].center - out[index].origin, out[index].dir)
+                let tb = SceneStructures.dot(balls[b].center - out[index].origin, out[index].dir)
+                return ta != tb ? ta < tb : a < b
+            }
+            for b in order where hit(&out[index], balls[b]) { hits.append((light: index, ball: balls[b])) }
+        }
+        let per = Swift.min(Reflection.perHit, Swift.max(Reflection.minPerHit, Reflection.total / Swift.max(1, hits.count)))
+        var left = Reflection.total
+        for h in hits {
+            if left <= 0 { break }
+            let made = reflections(out[h.light], h.ball, count: Swift.min(per, left), ceiling: ceiling, walls: walls)
+            left -= made.count
+            out.append(contentsOf: made)
         }
         return out
     }
