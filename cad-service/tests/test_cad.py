@@ -1558,9 +1558,18 @@ def test_retro_and_bar_fixtures():
     front = np.concatenate([p for c, p, _ in up if c == structures.RETRO["rim"]])
     assert front[:, 2].mean() > 0.85 / 2 + 0.01  # front pochylony w górę
     bar = structures.fixture_parts("bar", "lens", "standing", 1.07, 0.065, 0.088, None, 8)
-    assert glass_count(bar, 36) == 8
+    lens_verts = 6 * structures.BAR_LENS["sides"] + 6 * (structures.BAR_LENS["sides"] - 2)  # okrągła soczewka (u469): bok i dwa dna
+    assert glass_count(bar, lens_verts) == 8
     bpts = np.concatenate([p for _, p, _ in bar])
-    assert bpts[:, 2].min() == pytest.approx(0.0) and bpts[:, 2].max() == pytest.approx(structures.BAR_LIFT + 0.088 + 0.003)
+    assert bpts[:, 2].min() == pytest.approx(0.0)
+    assert bpts[:, 2].max() == pytest.approx(structures.BAR_LIFT + 0.088 + 2 * structures.BAR_LENS["rise"])
+    # Soczewki okrągłe (u469): punkty szkła w kole wokół środka diody, promień 40% odstępu (1,03 m / 8 diod).
+    glass = np.concatenate([p for c, p, _ in bar if c == structures.FIXTURE["cells"]])
+    pitch = (1.07 - 0.04) / 8
+    centers = np.array([-(1.07 - 0.04) / 2 + (i + 0.5) * pitch for i in range(8)])
+    nearest = np.abs(glass[:, 1][:, None] - centers[None, :]).min(axis=1)
+    radial = np.hypot(glass[:, 0], nearest)
+    assert radial.max() == pytest.approx(min(0.4 * pitch, 0.35 * 0.065), abs=1e-9)
     par18 = structures.fixture_parts("par", "cells", "standing", 0.25, 0.25, 0.28, None, 18)
     par7 = structures.fixture_parts("par", "cells", "standing", 0.25, 0.25, 0.28)
     assert glass_count(par18, glass_count(par7, 1) // 7) == 18

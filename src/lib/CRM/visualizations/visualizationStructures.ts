@@ -1864,15 +1864,20 @@ function retroMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureA
   parts.rotateSince(tilted, [0, 0, h / 2], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
 }
 
-/** Belka LED: nóżki (podniesienie), sekcje wzdłuż szerokości, oś pochylenia na środku korpusu (u414). */
+/**
+ * Belka LED: nóżki (podniesienie), diody wzdłuż szerokości, oś pochylenia na środku korpusu (u414). Od u469 każda dioda pod okrągłą
+ * soczewką (jak w SHEHDS 18 × 18 W i innych belkach z diodami 6in1): promień 40% odstępu diod, najwyżej 35% głębokości korpusu,
+ * w czarnym kołnierzu (`collar` — promień soczewki × 1,18), soczewka 3 mm nad kołnierzem.
+ */
 const BAR_LIFT = 0.03;
+export const BAR_LENS = { pitch: 0.4, depth: 0.35, collar: 1.18, rise: 0.003, sides: 20 } as const;
 function barFrame(w: number, d: number, h: number, cells: number | null) {
   const n = Math.min(64, Math.max(1, cells ?? Math.max(1, Math.round(w / 0.12))));
   const inner = Math.max(0.02, w - 0.04);
   const pitch = inner / n;
   const top = BAR_LIFT + h;
   return {
-    n, pitch, top, half: 0.28 * d,
+    n, pitch, top, lens: Math.min(BAR_LENS.pitch * pitch, BAR_LENS.depth * d),
     centers: Array.from({ length: n }, (_, i) => -inner / 2 + (i + 0.5) * pitch),
     pivot: [0, 0, BAR_LIFT + h / 2] as V3,
     segments: Math.min(4, Math.max(1, Math.round(w / 0.35))),
@@ -1880,8 +1885,9 @@ function barFrame(w: number, d: number, h: number, cells: number | null) {
 }
 
 /**
- * Belka LED: korpus (prostopadłościan z karty, na nóżkach 3 cm), na wierzchu sekcje diod (szkło), na końcach wsporniki z oparciem
- * na podłodze; pochylenie `tilt` — wierzch w przód (+x), wokół osi przez środek korpusu (jak PAR na pałąku).
+ * Belka LED: korpus (prostopadłościan z karty, na nóżkach 3 cm), na wierzchu okrągłe soczewki diod w kołnierzach (u469), na końcach
+ * wsporniki z oparciem na podłodze i pokrętłem na osi; pochylenie `tilt` — wierzch w przód (+x), wokół osi przez środek korpusu
+ * (jak PAR na pałąku).
  */
 function barMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim, cells: number | null) {
   const body = parts.of(FIXTURE.body);
@@ -1892,13 +1898,19 @@ function barMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim
   const tilted = parts.mark();
   body.box(-d / 2, d / 2, -w / 2, w / 2, BAR_LIFT, f.top - 0.003);
   bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f.top - 0.003, f.top);
-  for (const y of f.centers) glass.box(-f.half, f.half, y - 0.42 * f.pitch, y + 0.42 * f.pitch, f.top, f.top + 0.003);
+  const L = BAR_LENS;
+  for (const y of f.centers) {
+    bezel.frustum([0, y, f.top], [0, y, f.top + L.rise], L.collar * f.lens, (L.collar - 0.06) * f.lens, L.sides, true);
+    glass.frustum([0, y, f.top + L.rise], [0, y, f.top + 2 * L.rise], f.lens, 0.85 * f.lens, L.sides, true);
+  }
   parts.rotateSince(tilted, f.pivot, [0, 1, 0], (aim.tilt * Math.PI) / 180);
   for (const side of [-1, 1]) {
     const y0 = side * (w / 2 + 0.001);
     const y1 = side * (w / 2 + 0.007);
     steel.box(-0.02, 0.02, Math.min(y0, y1), Math.max(y0, y1), 0, f.pivot[2] + 0.015);
     steel.box(-Math.max(0.05, d / 2 + 0.02), Math.max(0.05, d / 2 + 0.02), Math.min(y0, y1), Math.max(y0, y1), 0, 0.006);
+    // Pokrętło blokady pochylenia na osi.
+    steel.frustum([0, side * (w / 2 + 0.007), f.pivot[2]], [0, side * (w / 2 + 0.022), f.pivot[2]], 0.014, 0.012, 12, true);
   }
 }
 
@@ -2309,10 +2321,11 @@ export function fixtureBeam(
     const f = barFrame(W, D, Hh, cellsSpec);
     const t = (a.tilt * Math.PI) / 180;
     const length = W / f.segments;
-    origins = Array.from({ length: f.segments }, (_, k) => rotatePoint([0, -W / 2 + (k + 0.5) * length, f.top + 0.003], f.pivot, [0, 1, 0], t));
+    const face = f.top + 2 * BAR_LENS.rise;
+    origins = Array.from({ length: f.segments }, (_, k) => rotatePoint([0, -W / 2 + (k + 0.5) * length, face], f.pivot, [0, 1, 0], t));
     dir = [Math.sin(t), 0, Math.cos(t)];
-    cells = f.centers.map((y) => rotatePoint([0, y, f.top + 0.003], f.pivot, [0, 1, 0], t));
-    radius = Math.min(0.45 * f.pitch, f.half);
+    cells = f.centers.map((y) => rotatePoint([0, y, face], f.pivot, [0, 1, 0], t));
+    radius = f.lens;
     aperture = Math.min(length / 2, 0.2);
   } else {
     const style = look;

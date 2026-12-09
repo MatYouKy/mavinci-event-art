@@ -924,31 +924,42 @@ enum SceneStructures {
         parts.rotateSince(tilted, pivot: SIMD3(0, 0, h / 2), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
     }
 
-    /// Belka LED: sekcje wzdłuż szerokości, oś pochylenia na środku korpusu, odcinki świecenia (co ok. 0,35 m, najwyżej 4).
+    /// Soczewki belki LED (u469, jak `BAR_LENS` w CRM): okrągłe, promień 40% odstępu diod (najwyżej 35% głębokości korpusu),
+    /// w kołnierzu (promień soczewki × 1,18), soczewka 3 mm nad kołnierzem.
+    static let barLens = (pitch: 0.4, depth: 0.35, collar: 1.18, rise: 0.003, sides: 20)
+
+    /// Belka LED: diody wzdłuż szerokości, oś pochylenia na środku korpusu, odcinki świecenia (co ok. 0,35 m, najwyżej 4).
     private static func barFrame(_ w: Double, _ d: Double, _ h: Double, _ cells: Int?)
-        -> (n: Int, pitch: Double, top: Double, half: Double, centers: [Double], pivot: SIMD3<Double>, segments: Int) {
+        -> (n: Int, pitch: Double, top: Double, lens: Double, centers: [Double], pivot: SIMD3<Double>, segments: Int) {
         let n = Swift.min(64, Swift.max(1, cells ?? Swift.max(1, roundHalfUp(w / 0.12))))
         let inner = Swift.max(0.02, w - 0.04)
         let pitch = inner / Double(n)
         let top = barLift + h
-        return (n, pitch, top, 0.28 * d, (0..<n).map { -inner / 2 + (Double($0) + 0.5) * pitch }, SIMD3(0, 0, barLift + h / 2),
-                Swift.min(4, Swift.max(1, roundHalfUp(w / 0.35))))
+        return (n, pitch, top, Swift.min(barLens.pitch * pitch, barLens.depth * d), (0..<n).map { -inner / 2 + (Double($0) + 0.5) * pitch },
+                SIMD3(0, 0, barLift + h / 2), Swift.min(4, Swift.max(1, roundHalfUp(w / 0.35))))
     }
 
-    /// Belka LED: korpus na nóżkach, sekcje diod na wierzchu, wsporniki na końcach; pochylenie — wierzch w przód (+x).
+    /// Belka LED: korpus na nóżkach, okrągłe soczewki diod w kołnierzach na wierzchu (u469), wsporniki na końcach z pokrętłem na osi;
+    /// pochylenie — wierzch w przód (+x).
     private static func bar(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim, _ cells: Int?) {
         let body = parts.of(fxBody), bezel = parts.of(fxBezel), glass = parts.of(fxCells), steel = parts.of(fxSteel)
         let f = barFrame(w, d, h, cells)
+        let L = barLens
         let tilted = parts.mark()
         body.box(-d / 2, d / 2, -w / 2, w / 2, barLift, f.top - 0.003)
         bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f.top - 0.003, f.top)
-        for y in f.centers { glass.box(-f.half, f.half, y - 0.42 * f.pitch, y + 0.42 * f.pitch, f.top, f.top + 0.003) }
+        for y in f.centers {
+            bezel.frustum(SIMD3(0, y, f.top), SIMD3(0, y, f.top + L.rise), L.collar * f.lens, (L.collar - 0.06) * f.lens, L.sides)
+            glass.frustum(SIMD3(0, y, f.top + L.rise), SIMD3(0, y, f.top + 2 * L.rise), f.lens, 0.85 * f.lens, L.sides)
+        }
         parts.rotateSince(tilted, pivot: f.pivot, axis: SIMD3(0, 1, 0), angle: aim.tilt * .pi / 180)
         for side in [-1.0, 1.0] {
             let y0 = side * (w / 2 + 0.001), y1 = side * (w / 2 + 0.007)
             steel.box(-0.02, 0.02, Swift.min(y0, y1), Swift.max(y0, y1), 0, f.pivot.z + 0.015)
             let foot = Swift.max(0.05, d / 2 + 0.02)
             steel.box(-foot, foot, Swift.min(y0, y1), Swift.max(y0, y1), 0, 0.006)
+            // Pokrętło blokady pochylenia na osi.
+            steel.frustum(SIMD3(0, side * (w / 2 + 0.007), f.pivot.z), SIMD3(0, side * (w / 2 + 0.022), f.pivot.z), 0.014, 0.012, 12)
         }
     }
 
@@ -1367,12 +1378,13 @@ enum SceneStructures {
             let f = barFrame(W, D, Hh, cellsSpec)
             let t = a.tilt * .pi / 180
             let length = W / Double(f.segments)
+            let face = f.top + 2 * barLens.rise
             origins = (0..<f.segments).map { k in
-                rotated(SIMD3(0, -W / 2 + (Double(k) + 0.5) * length, f.top + 0.003), pivot: f.pivot, axis: y, angle: t)
+                rotated(SIMD3(0, -W / 2 + (Double(k) + 0.5) * length, face), pivot: f.pivot, axis: y, angle: t)
             }
             dir = SIMD3(sin(t), 0, cos(t))
-            cells = f.centers.map { rotated(SIMD3(0, $0, f.top + 0.003), pivot: f.pivot, axis: y, angle: t) }
-            radius = Swift.min(0.45 * f.pitch, f.half)
+            cells = f.centers.map { rotated(SIMD3(0, $0, face), pivot: f.pivot, axis: y, angle: t) }
+            radius = f.lens
             aperture = Swift.min(length / 2, 0.2)
         default:
             let style = look == "cells" ? "cells" : "lens"

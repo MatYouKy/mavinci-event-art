@@ -3596,3 +3596,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneTower.Horizon`, `horizonColor`, `horizonFolds`, `horizonFoldRange`, `horizonDepth`, obrys i bryła (`VisualizationModels.swift`); `SceneStructures.horizon`, `horizonMesh` (`VisualizationStructures.swift`); `setHorizonFolds` (`VisualizationsStore.swift`); kolor i suwak w panelu kratownicy (`VisualizationEditorView.swift`).
 - cad-service: `HORIZON`, `horizon_folds`, `horizon_waves`, `horizon_mesh`, kolor z `horizon_color` (`geometry.py`), testy `test_truss_horizon`, `test_truss_horizon_folds`, README.
 - iPhone: bez zmian.
+
+## u469 — belka LED: okrągłe soczewki
+
+- CRM: `BAR_LENS`, `barFrame` (promień soczewki), `barMesh` (soczewki w kołnierzach, pokrętła), `fixtureBeam` belki (czoło i promień soczewek) — `visualizationStructures.ts`.
+- Mac: `barLens`, `barFrame`, `bar`, światło belki (`VisualizationStructures.swift`).
+- cad-service: `BAR_LENS`, `_bar_frame`, `_bar` (`structures.py`), test `test_retro_and_bar_fixtures`, README.
+- iPhone: bez zmian.

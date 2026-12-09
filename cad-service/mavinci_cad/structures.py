@@ -567,33 +567,44 @@ def _retro(parts: _Pieces, w: float, d: float, h: float, tilt: float, cells, lay
     parts.rotate_since(tilted, (0.0, 0.0, h / 2), (0.0, 1.0, 0.0), math.radians(-tilt))
 
 
+# Soczewki belki LED (u469, jak ``BAR_LENS`` w CRM): okrągłe, promień 40% odstępu diod (najwyżej 35% głębokości korpusu), w kołnierzu
+# (promień soczewki × 1,18), soczewka 3 mm nad kołnierzem.
+BAR_LENS = {"pitch": 0.4, "depth": 0.35, "collar": 1.18, "rise": 0.003, "sides": 20}
+
+
 def _bar_frame(w: float, d: float, h: float, cells):
     n = min(64, max(1, cells if cells is not None else max(1, round_half_up(w / 0.12))))
     inner = max(0.02, w - 0.04)
     pitch = inner / n
     top = BAR_LIFT + h
-    return {"n": n, "pitch": pitch, "top": top, "half": 0.28 * d, "centers": [-inner / 2 + (i + 0.5) * pitch for i in range(n)],
-            "pivot": (0.0, 0.0, BAR_LIFT + h / 2)}
+    return {"n": n, "pitch": pitch, "top": top, "lens": min(BAR_LENS["pitch"] * pitch, BAR_LENS["depth"] * d),
+            "centers": [-inner / 2 + (i + 0.5) * pitch for i in range(n)], "pivot": (0.0, 0.0, BAR_LIFT + h / 2)}
 
 
 def _bar(parts: _Pieces, w: float, d: float, h: float, tilt: float, cells) -> None:
-    """Belka LED — jak ``barMesh`` w CRM: korpus na nóżkach, sekcje diod na wierzchu, wsporniki na końcach."""
+    """Belka LED — jak ``barMesh`` w CRM: korpus na nóżkach, okrągłe soczewki diod w kołnierzach na wierzchu (u469), wsporniki na
+    końcach z pokrętłem na osi."""
     body = parts.of(FIXTURE["body"])
     bezel = parts.of(FIXTURE["bezel"])
     glass = parts.of(FIXTURE["cells"])
     steel = parts.of(FIXTURE["steel"])
     f = _bar_frame(w, d, h, cells)
+    lens = BAR_LENS
     tilted = parts.mark()
     body.box(-d / 2, d / 2, -w / 2, w / 2, BAR_LIFT, f["top"] - 0.003)
     bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f["top"] - 0.003, f["top"])
     for y in f["centers"]:
-        glass.box(-f["half"], f["half"], y - 0.42 * f["pitch"], y + 0.42 * f["pitch"], f["top"], f["top"] + 0.003)
+        bezel.frustum((0.0, y, f["top"]), (0.0, y, f["top"] + lens["rise"]), lens["collar"] * f["lens"], (lens["collar"] - 0.06) * f["lens"],
+                      lens["sides"], True)
+        glass.frustum((0.0, y, f["top"] + lens["rise"]), (0.0, y, f["top"] + 2 * lens["rise"]), f["lens"], 0.85 * f["lens"], lens["sides"], True)
     parts.rotate_since(tilted, f["pivot"], (0.0, 1.0, 0.0), math.radians(tilt))
     for side in (-1, 1):
         y0, y1 = side * (w / 2 + 0.001), side * (w / 2 + 0.007)
         steel.box(-0.02, 0.02, min(y0, y1), max(y0, y1), 0.0, f["pivot"][2] + 0.015)
         foot = max(0.05, d / 2 + 0.02)
         steel.box(-foot, foot, min(y0, y1), max(y0, y1), 0.0, 0.006)
+        # Pokrętło blokady pochylenia na osi.
+        steel.frustum((0.0, side * (w / 2 + 0.007), f["pivot"][2]), (0.0, side * (w / 2 + 0.022), f["pivot"][2]), 0.014, 0.012, 12, True)
 
 
 def _moving_head_frame(look: str, w: float, d: float, h: float):

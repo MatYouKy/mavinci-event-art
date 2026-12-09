@@ -745,6 +745,12 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - **Fałdy** — tkanina wisi w delikatnych, pionowych fałdach (fale wzdłuż całej długości, na końcach w osi). „Gęstość fałd” — suwak od 0 do 6 fałd na metr co 0,5; domyślnie 2 (także w horyzontach dodanych wcześniej), 0 — gładka tkanina jak dawniej. Liczba pełnych fal = gęstość × długość (zaokrąglona); wychylenie w każdą stronę to 7% szerokości fali, od 1 do 3,5 cm — im gęściej, tym płycej. Najbliższy punkt tkaniny zostaje 5 cm od kratownicy, obrys elementu obejmuje całą głębokość fałd. Suwak zmienia widok na żywo, cofanie — jeden krok po puszczeniu. W scenie `params.horizon_folds`; złe wartości (kolor nie #rrggbb, fałdy poza 0–6) — błąd zapisu.
 - To samo w CRM (`TRUSS_HORIZON`, `horizonColor`, `horizonFolds`, `trussHorizon`, siatka `horizonMeshes`), na Macu (`SceneTower.horizon`, `SceneStructures.horizon`) i w plikach wizualizatora (cad-service: `horizon_folds`, `horizon_waves`, `horizon_mesh`; „Horyzont” w kolorze z CRM) — pliki z fałdami po wdrożeniu cad-service i „Przelicz”.
 
+### Belka LED: okrągłe soczewki (u469)
+
+- Belka LED (rodzaj bryły „belka LED”, np. Pixel Bar RGBWA+UV 18 — SHEHDS Wall Wash Light Bar 6in1, 98 × 8,2 × 8,8 cm, 18 diod) ma teraz nad każdą diodą **okrągłą soczewkę** w czarnym kołnierzu, jak w tych belkach (dawniej prostokątne sekcje). Promień soczewki — 40% odstępu diod (najwyżej 35% głębokości korpusu; w SHEHDS Ø ok. 42 mm), kołnierz × 1,18, soczewka 3 mm nad kołnierzem (`BAR_LENS`). Na końcach przy wspornikach — pokrętło blokady na osi pochylenia.
+- Poświata przy włączonych światłach — z okrągłych soczewek, snop z ich czoła. Pochylenie belki („Pochylenie” w sekcji „Światło”: 0° — w górę, 90° — przodem do przodu urządzenia) bez zmian.
+- To samo w CRM, na Macu i w plikach wizualizatora (cad-service: `BAR_LENS`, `_bar`) — pliki po wdrożeniu cad-service i „Przelicz”.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.
