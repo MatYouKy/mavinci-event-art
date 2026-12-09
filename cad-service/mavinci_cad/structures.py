@@ -1216,6 +1216,88 @@ def dj_booth_mesh(w: float, d: float, h: float) -> trimesh.Trimesh:
     return to_mesh(dj_booth_parts(w, d, h))
 
 
+# --- kula lustrzana (u452) -------------------------------------------------------------------------------------------------------
+
+# Jak ``MIRROR_BALL`` w CRM: kula z płaskich lusterek w pasach równoleżnikowych (cztery odcienie srebra, ciemna fuga pod spodem), pręt
+# i silnik z magazynu — do kul mniejszych niż 40 cm Varytec Mirror Ball Motor 20 kg (19 × 19 × 13,3 cm z karty), od 40 cm Stairville
+# MBM40D (28,5 × 23,5 × 19 cm z karty); bez silnika — ucho. Punkt zawieszenia (wierzch silnika) w (0, 0, 0), kula pod nim.
+MIRROR_BALL = {
+    "rod": 0.05, "rod_radius": 0.005, "eye": 0.04, "max_bands": 36, "min_tile": 0.012, "grout": 0.985, "gap": 0.08,
+    "motors": {"small": {"label": "Varytec Mirror Ball Motor 20 kg", "w": 0.19, "d": 0.19, "h": 0.133},
+               "large": {"label": "Stairville MBM40D", "w": 0.285, "d": 0.235, "h": 0.19}},
+    "large_from": 0.4,
+    "colors": {"tiles": ["#eef1f5", "#d3d8df", "#aab1bb", "#c2c8d0"], "grout": "#3a3d42", "rod": "#8a8f96", "motor": "#1c1c1f"},
+}
+
+
+def mirror_tile_shade(band: int, k: int) -> int:
+    """Odcień lusterka 0–3 (jak ``mirrorTileShade`` w CRM): skrót liczb całkowitych 32-bitowy."""
+    h = (band * 374761393 + k * 668265263) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    h ^= h >> 16
+    return h % 4
+
+
+def mirror_ball_tiles(d: float):
+    """Lusterka kuli (jak ``mirrorBallTiles`` w CRM): (normalna, lat, lon, dlat, dlon, pas, numer) od bieguna do bieguna."""
+    tile = max(MIRROR_BALL["min_tile"], d / 30)
+    bands = max(8, min(MIRROR_BALL["max_bands"], round(math.pi * d / 2 / tile)))
+    out = []
+    dlat = math.pi / bands
+    for j in range(bands):
+        lat = -math.pi / 2 + (j + 0.5) * dlat
+        count = max(4, round(2 * bands * math.cos(lat)))
+        dlon = 2 * math.pi / count
+        shift = dlon / 2 if j % 2 else 0.0
+        for k in range(count):
+            lon = shift + k * dlon
+            n = (math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat))
+            out.append((n, lat, lon, dlat, dlon, j, k))
+    return out
+
+
+def mirror_ball_height(d: float, motor: str | None) -> float:
+    return d + (MIRROR_BALL["rod"] + MIRROR_BALL["motors"][motor]["h"] if motor else MIRROR_BALL["eye"])
+
+
+def mirror_ball_parts(d: float, motor: str | None):
+    """Części kuli lustrzanej (u452, jak ``mirrorBallMeshes`` w CRM): średnica ``d``, silnik ``small`` / ``large`` / ``None``."""
+    B = MIRROR_BALL
+    if motor is not None and motor not in B["motors"]:
+        raise ValueError("motor musi być 'small', 'large' albo brak.")
+    parts = _Pieces()
+    r = d / 2
+    top = B["rod"] + B["motors"][motor]["h"] if motor else B["eye"]
+    cz = -top - r
+
+    def at(lat: float, lon: float, radius: float):
+        return (radius * math.cos(lat) * math.cos(lon), radius * math.cos(lat) * math.sin(lon), cz + radius * math.sin(lat))
+
+    tiles = mirror_ball_tiles(d)
+    grout = parts.of(B["colors"]["grout"])
+    g = r * B["grout"]
+    for n, lat, lon, dlat, dlon, _j, _k in tiles:
+        a, b = lat - dlat / 2, lat + dlat / 2
+        grout.flat([at(a, lon - dlon / 2, g), at(a, lon + dlon / 2, g), at(b, lon + dlon / 2, g), at(b, lon - dlon / 2, g)], n)
+    keep = 1 - B["gap"]
+    for n, lat, lon, dlat, dlon, j, k in tiles:
+        a, b = lat - dlat / 2 * keep, lat + dlat / 2 * keep
+        w = dlon / 2 * keep
+        parts.of(B["colors"]["tiles"][mirror_tile_shade(j, k)]).flat([at(a, lon - w, r), at(a, lon + w, r), at(b, lon + w, r), at(b, lon - w, r)], n)
+    rod = parts.of(B["colors"]["rod"])
+    if motor:
+        m = B["motors"][motor]
+        rod.frustum((0.0, 0.0, cz + g), (0.0, 0.0, -m["h"]), B["rod_radius"], B["rod_radius"], 12)
+        parts.of(B["colors"]["motor"]).box(-m["d"] / 2, m["d"] / 2, -m["w"] / 2, m["w"] / 2, -m["h"], 0.0)
+    else:
+        rod.frustum((0.0, 0.0, cz + g), (0.0, 0.0, 0.0), B["rod_radius"], B["rod_radius"], 12)
+    return parts.done()
+
+
+def mirror_ball_mesh(d: float, motor: str | None) -> trimesh.Trimesh:
+    return to_mesh(mirror_ball_parts(d, motor))
+
+
 def to_mesh(parts) -> trimesh.Trimesh:
     """Części (kolor, wierzchołki trójkątów, normalne) → jedna siatka z kolorami ścian (GLB, USDZ, widoki — kolor części)."""
     vertices = np.concatenate([pos for _, pos, _ in parts])

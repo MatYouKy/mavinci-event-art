@@ -6,7 +6,8 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, roomBounds, sceneKindInfo, seatingChairs, speakerCabinets, speakerLaid, speakerPole,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallDiameter, mirrorBallMotorOf, roomBounds, sceneKindInfo,
+  seatingChairs, speakerCabinets, speakerLaid, speakerPole,
   speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, TRUSS_HORIZON,
   trussHorizon, type SceneCatalogEntry, type SceneFloor,
   type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
@@ -20,7 +21,8 @@ import {
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
 import { QSC_KS_SIDE } from './visualizationQsc';
 import {
-  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, poleMeshes, standMeshes, trussMeshes, trussTowerMeshes,
+  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, mirrorBallMeshes, poleMeshes, standMeshes, trussMeshes,
+  trussTowerMeshes,
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
@@ -403,6 +405,12 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
         shape: 'box', center, size: [lib.d, lib.w, lib.h], yaw: item.rotation, pitch: 0, color: mesh.color, opacity: 1,
         mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
       }));
+      break;
+    }
+    case 'mirror_ball': {
+      // Kula lustrzana (u452): lusterka, pręt i silnik; punkt zawieszenia na wysokości elementu.
+      const d = mirrorBallDiameter(item, entry);
+      parts(mirrorBallMeshes(d, mirrorBallMotorOf(item, d)), 0, 0, item.z);
       break;
     }
     case 'dj_booth': {

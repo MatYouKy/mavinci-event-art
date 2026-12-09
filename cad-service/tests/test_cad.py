@@ -1663,6 +1663,35 @@ def test_library_speaker_models():
     assert tops[0][0] == pytest.approx(0.0, abs=0.002) and tops[1][1] == pytest.approx(2 * 0.642, abs=0.003)
 
 
+def test_mirror_ball():
+    """Kula lustrzana (u452, jak ``mirrorBallMeshes`` w CRM): punkt zawieszenia na wysokości elementu, kula pod nim; silnik Varytec do kul
+    mniejszych niż 40 cm, Stairville MBM40D od 40 cm, bez silnika — ucho; bez karty — średnica z parametru; zły silnik — błąd."""
+    from mavinci_cad.structures import MIRROR_BALL, mirror_ball_height
+
+    ball = CatalogEntry(key="b", name="Kula disco 50cm", brand="Show gear", model="Mirror ball", size_m={"w": 0.5, "d": 0.5, "h": 0.5})
+    scene = Scene(name="kula", catalog={"b": ball})
+    scene.add(Item("mirror_ball", "Kula", x=2.0, y=1.0, z=3.35, catalog="b", params={"diameter": 0.5, "motor": "large"}))
+    scene.add(Item("mirror_ball", "Kula mała", x=4.0, y=1.0, z=3.0, params={"diameter": 0.2, "motor": "small"}))
+    scene.add(Item("mirror_ball", "Kula bez silnika", x=6.0, y=1.0, z=3.0, params={"diameter": 0.3, "motor": "none"}))
+    parts, geo = expand_scene(scene)
+    bounds = {}
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        bounds[part.item.name] = mesh.bounds
+    lo, hi = bounds["Kula"]
+    assert (float(lo[2]), float(hi[2])) == pytest.approx((3.35 - mirror_ball_height(0.5, "large"), 3.35), abs=1e-4)
+    assert float(hi[0] - lo[0]) == pytest.approx(0.5, abs=1e-3)
+    lo, hi = bounds["Kula mała"]
+    assert float(lo[2]) == pytest.approx(3.0 - 0.2 - MIRROR_BALL["rod"] - MIRROR_BALL["motors"]["small"]["h"], abs=1e-4)
+    assert float(hi[0] - lo[0]) == pytest.approx(0.2, abs=1e-3)
+    lo, hi = bounds["Kula bez silnika"]
+    assert float(lo[2]) == pytest.approx(3.0 - 0.3 - MIRROR_BALL["eye"], abs=1e-4)
+    scene.items[0].params["motor"] = "big"
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_dj_booth_one_leg():
     """Stanowisko „na jednej nodze” (u450, jak ``djBoothMeshes`` w CRM): blat z karty (wierzch na wysokości karty), w nim 2 × RP-8000
     MK2 i DJM-900NXS wierzchem 3 mm nad blatem, DDJ-XP2 na plexi z tyłu (od widowni), plexi półprzezroczyste; inne stanowisko —

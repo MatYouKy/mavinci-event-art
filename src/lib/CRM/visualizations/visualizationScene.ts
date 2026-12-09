@@ -19,8 +19,8 @@ import { LFC_STACK, formatSplays, meyerHardware, meyerModel, meyerRig } from './
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
-  GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor, portmanHeight,
-  portmanModel, towerHeight, towerSegmentKey, type TrussBase,
+  GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor,
+  mirrorBallMotor, portmanHeight, portmanModel, towerHeight, towerSegmentKey, type MirrorBallMotor, type TrussBase,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -36,7 +36,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line';
+  | 'audience' | 'speaker_line' | 'mirror_ball';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -259,6 +259,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'truss', label: 'Kratownica', equipmentKind: 'truss', layer: 'Konstrukcje', color: '#8d99ae', group: 'konstrukcje' },
   { kind: 'lift', label: 'Winda / wieża', equipmentKind: 'lift', layer: 'Konstrukcje', color: '#6c757d', group: 'konstrukcje' },
   { kind: 'fixture', label: 'Oświetlenie', equipmentKind: 'fixture', layer: 'Oświetlenie', color: '#e9c46a', group: 'oswietlenie' },
+  // Kula lustrzana (u452): karta z magazynu wybierana z wyszukiwania („Kula disco …”), można też bez karty (średnica w panelu).
+  { kind: 'mirror_ball', label: 'Kula lustrzana', equipmentKind: null, layer: 'Oświetlenie', color: '#c0c6cf', group: 'oswietlenie' },
   { kind: 'speaker', label: 'Nagłośnienie', equipmentKind: 'speaker', layer: 'Nagłośnienie', color: '#d62828', group: 'naglosnienie' },
   { kind: 'speaker_line', label: 'Linia głośników', equipmentKind: null, layer: 'Predykcja', color: '#e8590c', group: 'naglosnienie' },
   { kind: 'audience', label: 'Powierzchnia predykcji', equipmentKind: null, layer: 'Predykcja', color: '#4dabf7', group: 'naglosnienie' },
@@ -999,7 +1001,7 @@ export function linkAnchor(
     const stack = other.kind === 'speaker' ? speakerStackOf(other, entryOf(other)) : '';
     const mount = other.kind === 'fixture' ? (other.params.mount === 'hanging' ? 'hanging' : other.params.mount === 'stand' ? 'stand' : 'standing')
       : other.kind === 'speaker' ? (stack === 'flown' ? 'hanging' : stack === 'stand' ? 'stand' : 'standing')
-        : ['prop', 'composition', 'decor'].includes(other.kind) ? 'standing' : null;
+        : ['prop', 'composition', 'decor'].includes(other.kind) ? 'standing' : other.kind === 'mirror_ball' ? 'hanging' : null;
     if (!mount || mount === 'stand') return null;
     const size = entryOf(truss)?.size_m ?? DEFAULT_SIZE;
     const move = (x: number, y: number, z: number, text: string) => {
@@ -1480,6 +1482,13 @@ export function newSceneItem(
       params.length = 8;
       name = 'Linia głośników';
       break;
+    case 'mirror_ball':
+      // Kula lustrzana (u452): wisi z silnikiem, punkt zawieszenia jak urządzenie wiszące (3,35 m); bez karty — 50 cm.
+      if (!entry?.catalog.size_m) params.diameter = 0.5;
+      params.motor = true;
+      z = 3.35;
+      if (!entry) name = 'Kula lustrzana';
+      break;
     default:
       break;
   }
@@ -1777,6 +1786,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
     const r = item.decor ? decorInfo(item.decor).radius : 0.15;
     return { type: 'circle', center: { x: item.x, y: item.y }, radius: r, inner: r };
   }
+  if (item.kind === 'mirror_ball') {
+    const r = mirrorBallDiameter(item, entry) / 2;
+    return { type: 'circle', center: { x: item.x, y: item.y }, radius: r, inner: r };
+  }
   if ((item.kind === 'decor' || item.kind === 'column') && p.shape === 'cylinder') {
     const r = Math.max(num(p.width, 0.5), num(p.depth, 0.5)) / 2;
     return { type: 'circle', center: { x: item.x, y: item.y }, radius: r, inner: r };
@@ -1890,6 +1903,16 @@ export function standSupport(item: SceneItem, items: SceneItem[]): number {
   return top > 0 && top < item.z - 0.1 ? top : 0;
 }
 
+/** Kula lustrzana (u452): średnica z karty (największy wymiar), bez karty — z parametru `diameter` (domyślnie 50 cm). */
+export const MIRROR_BALL_LIMITS = { min: 0.1, max: 1.5 } as const;
+export function mirrorBallDiameter(item: Pick<SceneItem, 'params'>, entry: Pick<SceneCatalogEntry, 'size_m'> | null): number {
+  const s = entry?.size_m;
+  const d = s ? Math.max(s.w, s.d, s.h) : num(item.params.diameter, 0.5);
+  return Math.min(MIRROR_BALL_LIMITS.max, Math.max(MIRROR_BALL_LIMITS.min, d));
+}
+/** Silnik kuli (u452): z parametru `motor` (domyślnie jest), rodzaj ze średnicy (`mirrorBallMotor`). */
+export const mirrorBallMotorOf = (item: Pick<SceneItem, 'params'>, d: number): MirrorBallMotor | null => mirrorBallMotor(d, item.params.motor !== false);
+
 /**
  * Wysokość powierzchni pod punktem (stoły, bufety, scena, dekoracje — np. stolik koktajlowy); 0 — podłoga. Dla dekoracji
  * i innego sprzętu stawianych na stołach (`STACKABLE_KINDS`).
@@ -1970,6 +1993,8 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'door': return num(p.height, 2.1);
     case 'audience': return AUDIENCE_EAR_M[audienceKind(item)];
     case 'speaker_line': return 0;
+    // Kula lustrzana (u452): wysokość elementu to punkt zawieszenia (wierzch silnika).
+    case 'mirror_ball': return item.z;
     default: return item.z + size.h;
   }
 }
@@ -2098,6 +2123,17 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.base_id = source.base_id;
       }
       if (source.top_plate !== undefined) params.top_plate = source.top_plate === true;
+    }
+    if (kind === 'mirror_ball') {
+      // Kula lustrzana (u452): średnica bez karty, silnik.
+      if (source.diameter !== undefined && source.diameter !== null && source.diameter !== '') {
+        const d = Number(source.diameter);
+        if (!Number.isFinite(d) || d < MIRROR_BALL_LIMITS.min || d > MIRROR_BALL_LIMITS.max) {
+          return { scene: null, error: `${info.label}: średnica od ${MIRROR_BALL_LIMITS.min * 100} do ${MIRROR_BALL_LIMITS.max * 100} cm.` };
+        }
+        params.diameter = round(d, 3);
+      }
+      if (source.motor !== undefined) params.motor = source.motor !== false;
     }
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' || source.mount === 'stand' ? source.mount : 'standing';
@@ -2625,6 +2661,12 @@ export function cadScene(
           number: tableNumber, chair_offset: CHAIR_ZONE_M / 2, ...tableDressingCad(p),
         });
         break;
+      case 'mirror_ball': {
+        // Kula lustrzana (u452): średnica (z karty albo z parametru) i silnik; z — punkt zawieszenia.
+        const d = mirrorBallDiameter(item, entry);
+        Object.assign(params, { diameter: round(d, 3), motor: mirrorBallMotorOf(item, d) ?? 'none' });
+        break;
+      }
       case 'dance_floor': {
         Object.assign(params, { length: num(p.length, 6), width: num(p.width, 6) });
         const surface = itemFloor(item);

@@ -20,7 +20,7 @@ import {
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
   speakerCabinets, speakerDelayText, speakerRearPatch, speakerStack, withSpeakerCabinets, type SpeakerCabinet,
   SPEAKER_POLE_LIMITS, movePoleRiders, speakerPole, speakerStackTop, placeOnPole, poleRiderChoices, poleRiderValue, poleRiders,
-  STAGE_STAIRS_SIDES, addStageStairs, stageHeightOf, stageStairsEntry, type StageStairsSide,
+  STAGE_STAIRS_SIDES, addStageStairs, stageHeightOf, stageStairsEntry, type StageStairsSide, MIRROR_BALL_LIMITS, mirrorBallDiameter, mirrorBallMotorOf,
   type PoleRiderChoice,
   fixSpeakerStacks, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
@@ -73,7 +73,8 @@ import FixtureLightFields from './VisualizationLightFields';
 import { GOBO_MAX_PX, checkSceneLighting, sceneLighting, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 import { dmxRows, freePatch, type DmxRow } from '@/lib/CRM/visualizations/visualizationDmx';
 import {
-  GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole, towerSegmentKey, type TrussBase,
+  GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole, isMirrorBallCard, towerSegmentKey,
+  type TrussBase,
 } from '@/lib/CRM/visualizations/visualizationStructures';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
@@ -159,7 +160,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   /** Scena zapisana na serwerze (`sceneKey`) — punkt odniesienia niezapisanych zmian; `null` — jeszcze nie wczytana. */
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [picker, setPicker] = useState<{ kind: SceneKind; replace?: string } | null>(null);
+  const [picker, setPicker] = useState<{ kind: SceneKind; replace?: string; query?: string } | null>(null);
   /** Podkładki pod talerz i kieliszki do szampana z magazynu (panel stołu, u402) — wczytywane przy pierwszym stole. */
   const [tableWare, setTableWare] = useState<TableWare | null>(null);
   /** Karty magazynu do wieży z kratownicy (u430): odcinki Quadro 290 i podstawy; `null` — jeszcze nie wczytane. */
@@ -1212,7 +1213,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
    * Nowy element w punkcie (domyślnie środek widoku): kierunek jak scena (krzesła w rzędach — przodem do sceny), dekoracje
    * na powierzchni pod spodem (stół, bufet, scena), okna i drzwi przy najbliższej ścianie.
    */
-  const add = (kind: SceneKind, entry: SceneCatalogItem | null, preset: string | null = null, at?: ScenePoint) => {
+  const add = (chosen: SceneKind, entry: SceneCatalogItem | null, preset: string | null = null, at?: ScenePoint) => {
+    // Kula lustrzana (u452) wybrana jako „inny sprzęt” — od razu jako kula.
+    const kind: SceneKind = chosen === 'prop' && entry && isMirrorBallCard(entry.catalog) ? 'mirror_ball' : chosen;
     const point = at ?? viewRef.current?.center() ?? { x: 0, y: 0 };
     const rotation = kind === 'stage' ? 0 : kind === 'seating' ? normalizeDegrees((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0;
     const item = newSceneItem(kind, { ...point, rotation }, entry, newId(), stageHeight, preset);
@@ -1255,7 +1258,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!picker) return;
     if (picker.replace) {
       setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }));
-      update(picker.replace, { equipmentId: entry.equipmentId, name: entry.catalog.name });
+      // Kula lustrzana (u452): średnica z nowej karty — parametr tylko bez karty.
+      const replaced = latest.current.find((i) => i.id === picker.replace);
+      const params = replaced?.kind === 'mirror_ball' && entry.catalog.size_m ? withoutParam(replaced.params, 'diameter') : null;
+      update(picker.replace, { equipmentId: entry.equipmentId, name: entry.catalog.name, ...(params ? { params } : {}) });
     } else {
       add(picker.kind, entry);
     }
@@ -1703,7 +1709,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           <div className="min-h-0 flex-1 border-t border-[#d3bb73]/10 pt-3">
             <VisualizationPalette mode={mode} catalog={fullCatalog} blocks={blocks} disabled={!canEdit} onPick={(choice) => choosePalette(choice)}
               header={mode === 'room' ? <RoomDrawTools canEdit={canEdit} kind={drawKind} op={drawOp} onKind={setDrawKind} onOp={setDrawOp} /> : null}
-              onTables={() => setTablesOpen(true)} onOther={() => setPicker({ kind: 'prop' })}
+              onTables={() => setTablesOpen(true)} onOther={(kind, query) => setPicker({ kind: kind ?? 'prop', query })}
               onStand={standSelected} onSearch={searchWarehouse}
               onRenameBlock={(block) => setBlockDialog({ mode: 'rename', block })} onDeleteBlock={(block) => { void deleteBlock(block); }}
               compositions={decor ? decor.compositions : null} onNewComposition={() => setComposer({ itemId: null })}
@@ -1763,7 +1769,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               tableWare={tableWare} towerParts={towerParts} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
               onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
               onDressTables={tableSelected ? () => dressAllTables(selected) : null}
-              onDuplicate={duplicate} onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id })}
+              onDuplicate={duplicate}
+              onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id, ...(selected.kind === 'mirror_ball' ? { query: 'kula disco' } : {}) })}
               axis={axis} onMirror={mirror} standing={standing}
               reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(selected.id, v)}
               surface={{ url: (path) => graphicUrls[path] ?? null, upload: uploadFloorSample }}
@@ -2105,7 +2112,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       </div>
 
       {picker && (
-        <CatalogPicker kind={picker.kind} items={fullCatalog} onPick={pick} onClose={() => setPicker(null)} />
+        <CatalogPicker kind={picker.kind} items={fullCatalog} initialQuery={picker.query ?? ''} onPick={pick} onClose={() => setPicker(null)}
+          onPlain={picker.kind === 'mirror_ball' && !picker.replace ? () => { add('mirror_ball', null); setPicker(null); } : undefined} />
       )}
       {tablesOpen && <TablesDialog passage={passage} onClose={() => setTablesOpen(false)} onAdd={addTables} />}
       {composer && decor && (() => {
@@ -2326,7 +2334,8 @@ function ItemPanel({
         {numberField('Y', item.y, (v) => onChange({ y: v }))}
         {numberField('Kierunek', item.rotation, (v) => onChange({ rotation: normalizeDegrees(v) }), 1, '°')}
         {!LOCKED_HEIGHT_KINDS.includes(item.kind) &&
-          numberField(item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)' : 'Wysokość podstawy', item.z, (v) => onChange({ z: v }))}
+          numberField(item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)' : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia' : 'Wysokość podstawy',
+            item.z, (v) => onChange({ z: v }))}
         {item.kind === 'speaker' && numberField('Pochylenie', item.tilt, (v) => onChange({ tilt: v }), 1, '°')}
       </div>
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
@@ -2368,6 +2377,7 @@ function ItemPanel({
         </div>
       )}
       {item.kind === 'truss' && <TrussPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} parts={towerParts} />}
+      {item.kind === 'mirror_ball' && <MirrorBallPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
         <TableDressingPanel item={item} canEdit={canEdit} onChange={onChange} ware={tableWare} owned={owned} nameOf={nameOf} onWare={onWare}
           onAllTables={onDressTables} />
@@ -3635,22 +3645,64 @@ function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWa
 
 // MARK: Wybór sprzętu
 
-function CatalogPicker({ kind, items, onPick, onClose }: {
-  kind: SceneKind; items: SceneCatalogItem[]; onPick: (entry: SceneCatalogItem) => void; onClose: () => void;
+/**
+ * Kula lustrzana (u452): karta z magazynu (średnica z karty) albo bez karty (średnica do wpisania) i silnik obrotowy — Varytec
+ * do kul mniejszych niż 40 cm, Stairville MBM40D od 40 cm.
+ */
+function MirrorBallPanel({ item, entry, canEdit, onChange, onEquipment }: {
+  item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void; onEquipment: () => void;
+}) {
+  const d = mirrorBallDiameter(item, entry?.catalog ?? null);
+  const motor = mirrorBallMotorOf(item, d);
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <div>
+        <span className={label}>Kula z magazynu</span>
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-sm text-[#e5e4e2]">{entry ? entry.catalog.name : 'Bez karty'}</span>
+          {canEdit && <button type="button" className={secondaryButton} onClick={onEquipment}>{entry ? 'Zmień' : 'Wybierz'}</button>}
+        </div>
+      </div>
+      {!entry?.catalog.size_m && (
+        <label className="block">
+          <span className={label}>Średnica [cm]</span>
+          <input type="number" className={inputClass} disabled={!canEdit} min={MIRROR_BALL_LIMITS.min * 100} max={MIRROR_BALL_LIMITS.max * 100} step={5}
+            value={Math.round(d * 100)} onChange={(e) => {
+              const v = Number(e.target.value) / 100;
+              if (Number.isFinite(v) && v >= MIRROR_BALL_LIMITS.min && v <= MIRROR_BALL_LIMITS.max) onChange({ params: { ...item.params, diameter: v } });
+            }} />
+        </label>
+      )}
+      <label className="flex items-center gap-2 text-sm text-[#e5e4e2]" title={motor ? MIRROR_BALL.motors[motor].label : undefined}>
+        <input type="checkbox" disabled={!canEdit} checked={item.params.motor !== false}
+          onChange={(e) => onChange({ params: { ...item.params, motor: e.target.checked } })} />
+        Silnik obrotowy
+      </label>
+    </div>
+  );
+}
+
+function CatalogPicker({ kind, items, initialQuery = '', onPick, onClose, onPlain }: {
+  kind: SceneKind; items: SceneCatalogItem[]; initialQuery?: string; onPick: (entry: SceneCatalogItem) => void; onClose: () => void;
+  /** Rodzaj z kartą z wyszukiwania (u452: kula lustrzana) — także bez karty z magazynu. */
+  onPlain?: () => void;
 }) {
   const info = sceneKindInfo(kind);
-  const [query, setQuery] = useState('');
+  // Kula lustrzana (u452): karty z wyszukiwania w całym magazynie, tylko kule.
+  const only = kind === 'mirror_ball' ? (item: SceneCatalogItem) => isMirrorBallCard(item.catalog) : null;
+  const searching = info.equipmentKind === 'any' || only !== null;
+  const [query, setQuery] = useState(initialQuery);
   const [found, setFound] = useState<SceneCatalogItem[]>([]);
-  const list = items.filter((item) => (info.equipmentKind === 'any' || item.kind === info.equipmentKind)
+  const list = items.filter((item) => (only ? only(item) : info.equipmentKind === 'any' || item.kind === info.equipmentKind)
     && `${item.catalog.name} ${item.catalog.brand ?? ''} ${item.catalog.model ?? ''}`.toLowerCase().includes(query.toLowerCase()));
   useEffect(() => {
-    if (info.equipmentKind !== 'any' || query.trim().length < 2) { setFound([]); return; }
+    if (!searching || query.trim().length < 2) { setFound([]); return; }
     const timer = setTimeout(() => {
       visualizationGet('equipment', { q: query }).then((data) => setFound(data.items || [])).catch(() => setFound([]));
     }, 300);
     return () => clearTimeout(timer);
-  }, [query, info.equipmentKind]);
-  const rows = [...list, ...found.filter((f) => !list.some((l) => l.equipmentId === f.equipmentId))];
+  }, [query, searching]);
+  const rows = [...list, ...found.filter((f) => (!only || only(f)) && !list.some((l) => l.equipmentId === f.equipmentId))];
   return (
     <Modal open onClose={onClose} title={`${info.label} — sprzęt`}>
       <div className="space-y-3">
@@ -3668,10 +3720,13 @@ function CatalogPicker({ kind, items, onPick, onClose }: {
           ))}
           {!rows.length && (
             <p className="px-3 py-6 text-center text-sm text-[#e5e4e2]/60">
-              {info.equipmentKind === 'any' ? 'Wpisz co najmniej 2 litery nazwy sprzętu.' : `Brak sprzętu tego rodzaju w katalogu wizualizatora — dodaj wpis „Wizualizacja” na karcie sprzętu.`}
+              {searching ? 'Wpisz co najmniej 2 litery nazwy sprzętu.' : `Brak sprzętu tego rodzaju w katalogu wizualizatora — dodaj wpis „Wizualizacja” na karcie sprzętu.`}
             </p>
           )}
         </div>
+        {onPlain && (
+          <button type="button" className={secondaryButton} onClick={onPlain}>Bez karty z magazynu</button>
+        )}
       </div>
     </Modal>
   );

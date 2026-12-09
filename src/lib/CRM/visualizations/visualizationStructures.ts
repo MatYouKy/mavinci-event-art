@@ -643,7 +643,7 @@ export function djBoothMeshes(w: number, d: number, h: number): MeyerMesh[] {
   return cached(`dj-one-leg:${mm(w)}:${mm(d)}:${mm(h)}`, () => {
     const B = DJ_BOOTH;
     const C = B.colors;
-    const parts = new Pieces('dj-one-leg');
+    const parts = new Pieces(`prop:dj-one-leg:${mm(w)}:${mm(d)}:${mm(h)}`);
     // Blat: skrzynia ze sklejki, czarny wierzch z wąskim rantem sklejki.
     parts.of(C.ply).box(-d / 2, d / 2, -w / 2, w / 2, h - B.top, h - 0.004);
     parts.of(C.top).box(-d / 2 + B.edge, d / 2 - B.edge, -w / 2 + B.edge, w / 2 - B.edge, h - 0.004, h);
@@ -693,6 +693,115 @@ export function djBoothMeshes(w: number, d: number, h: number): MeyerMesh[] {
     const cx = (x0 + x1) / 2 - uz * off;
     const cz = h + (S.front + S.back) / 2 + S.t / 2 + ux * off;
     parts.of(C.xp2).beam([cx - (ux * X.d) / 2, 0, cz - (uz * X.d) / 2], [cx + (ux * X.d) / 2, 0, cz + (uz * X.d) / 2], X.w / 2, X.h / 2, [0, 1, 0]);
+    return parts.done();
+  });
+}
+
+/**
+ * Kula lustrzana (u452, karty „Kula disco 15 / 20 / 40 / 50 / 75 cm”, Showgear Mirror ball): kula z płaskich lusterek w pasach
+ * równoleżnikowych (lusterka w czterech odcieniach srebra, między nimi ciemna fuga), nad nią pręt i silnik obrotowy z magazynu —
+ * do kul mniejszych niż 40 cm Varytec Mirror Ball Motor 20 kg (19 × 19 × 13,3 cm z karty), od 40 cm Stairville MBM40D
+ * (28,5 × 23,5 × 19 cm z karty, „do dużej kuli lustrzanej”); bez silnika — ucho do zawieszenia. Punkt zawieszenia (wierzch silnika)
+ * na wysokości elementu, kula pod nim. Lusterek tyle, by bok miał ok. 1/30 średnicy (najmniej 1,2 cm), najwyżej 36 pasów.
+ */
+export const MIRROR_BALL = {
+  rod: 0.05,
+  rodRadius: 0.005,
+  eye: 0.04,
+  maxBands: 36,
+  minTile: 0.012,
+  grout: 0.985,
+  gap: 0.08,
+  motors: {
+    small: { label: 'Varytec Mirror Ball Motor 20 kg', w: 0.19, d: 0.19, h: 0.133 },
+    large: { label: 'Stairville MBM40D', w: 0.285, d: 0.235, h: 0.19 },
+  },
+  largeFrom: 0.4,
+  colors: { tiles: ['#eef1f5', '#d3d8df', '#aab1bb', '#c2c8d0'], grout: '#3a3d42', rod: '#8a8f96', motor: '#1c1c1f' },
+} as const;
+export type MirrorBallMotor = keyof typeof MIRROR_BALL.motors;
+
+/** Karta kuli lustrzanej z magazynu (nazwa, marka albo model). */
+export const isMirrorBallCard = (entry: Pick<SceneCatalogEntry, 'name'> & Partial<Pick<SceneCatalogEntry, 'brand' | 'model'>>) =>
+  /kula\s+(disco|lustrzan)|mirror\s*ball|disco\s*ball/i.test(`${entry.name} ${entry.brand ?? ''} ${entry.model ?? ''}`)
+  && !/silnik|motor/i.test(entry.name);
+
+/** Silnik kuli o średnicy `d` (`null` — bez silnika). */
+export const mirrorBallMotor = (d: number, motor: boolean): MirrorBallMotor | null => (motor ? (d >= MIRROR_BALL.largeFrom ? 'large' : 'small') : null);
+
+/** Wysokość od spodu kuli do punktu zawieszenia. */
+export const mirrorBallHeight = (d: number, motor: MirrorBallMotor | null) =>
+  d + (motor ? MIRROR_BALL.rod + MIRROR_BALL.motors[motor].h : MIRROR_BALL.eye);
+
+/**
+ * Lusterka kuli (u452/u453): normalna każdego lusterka w układzie kuli (środek w 0), pasy równoleżnikowe od bieguna do bieguna;
+ * `lat`, `lon` — środek lusterka, `dLat`, `dLon` — jego kąty, `band`, `k` — pas i numer w pasie.
+ */
+export function mirrorBallTiles(d: number): { n: V3; lat: number; lon: number; dLat: number; dLon: number; band: number; k: number }[] {
+  const tile = Math.max(MIRROR_BALL.minTile, d / 30);
+  const bands = Math.max(8, Math.min(MIRROR_BALL.maxBands, Math.round((Math.PI * d) / 2 / tile)));
+  const out: { n: V3; lat: number; lon: number; dLat: number; dLon: number; band: number; k: number }[] = [];
+  const dLat = Math.PI / bands;
+  for (let j = 0; j < bands; j++) {
+    const lat = -Math.PI / 2 + (j + 0.5) * dLat;
+    const count = Math.max(4, Math.round(2 * bands * Math.cos(lat)));
+    const dLon = (2 * Math.PI) / count;
+    // Pasy przesunięte o pół lusterka co drugi (jak na prawdziwej kuli).
+    const shift = j % 2 ? dLon / 2 : 0;
+    for (let k = 0; k < count; k++) {
+      const lon = shift + k * dLon;
+      out.push({ n: [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)], lat, lon, dLat, dLon, band: j, k });
+    }
+  }
+  return out;
+}
+
+/** Odcień lusterka (0–3) z pasa i numeru — powtarzalny skrót liczb całkowitych (32 bity), bez wzoru w pasach. */
+export function mirrorTileShade(band: number, k: number): number {
+  let h = (Math.imul(band, 374761393) + Math.imul(k, 668265263)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h % 4;
+}
+
+/** Siatki kuli lustrzanej (u452): średnica `d`, silnik; punkt zawieszenia w (0, 0, 0), kula pod nim. */
+export function mirrorBallMeshes(d: number, motor: MirrorBallMotor | null): MeyerMesh[] {
+  return cached(`mirror-ball:${mm(d)}:${motor ?? 'none'}`, () => {
+    const B = MIRROR_BALL;
+    const parts = new Pieces(`prop:mirror-ball:${mm(d)}:${motor ?? 'none'}`);
+    const r = d / 2;
+    const top = motor ? B.rod + B.motors[motor].h : B.eye;
+    const cz = -top - r;
+    const at = (lat: number, lon: number, radius: number): V3 => [
+      radius * Math.cos(lat) * Math.cos(lon), radius * Math.cos(lat) * Math.sin(lon), cz + radius * Math.sin(lat),
+    ];
+    const tiles = mirrorBallTiles(d);
+    // Fuga: kula pod lusterkami (pierwsza — główna część do zaznaczania).
+    const grout = parts.of(B.colors.grout);
+    for (const t of tiles) {
+      const a = t.lat - t.dLat / 2;
+      const b = t.lat + t.dLat / 2;
+      const quad = [at(a, t.lon - t.dLon / 2, r * B.grout), at(a, t.lon + t.dLon / 2, r * B.grout), at(b, t.lon + t.dLon / 2, r * B.grout), at(b, t.lon - t.dLon / 2, r * B.grout)];
+      grout.flat(quad, t.n);
+    }
+    // Lusterka: płaskie, odcień z położenia (powtarzalny), odstęp `gap` od sąsiadów.
+    for (const t of tiles) {
+      const shade = B.colors.tiles[mirrorTileShade(t.band, t.k)];
+      const g = 1 - B.gap;
+      const a = t.lat - (t.dLat / 2) * g;
+      const b = t.lat + (t.dLat / 2) * g;
+      const w = (t.dLon / 2) * g;
+      parts.of(shade).flat([at(a, t.lon - w, r), at(a, t.lon + w, r), at(b, t.lon + w, r), at(b, t.lon - w, r)], t.n);
+    }
+    // Pręt i silnik (albo ucho) nad kulą.
+    const rod = parts.of(B.colors.rod);
+    if (motor) {
+      const m = B.motors[motor];
+      rod.frustum([0, 0, cz + r * B.grout], [0, 0, -m.h], B.rodRadius, B.rodRadius, 12);
+      parts.of(B.colors.motor).box(-m.d / 2, m.d / 2, -m.w / 2, m.w / 2, -m.h, 0);
+    } else {
+      rod.frustum([0, 0, cz + r * B.grout], [0, 0, 0], B.rodRadius, B.rodRadius, 12);
+    }
     return parts.done();
   });
 }

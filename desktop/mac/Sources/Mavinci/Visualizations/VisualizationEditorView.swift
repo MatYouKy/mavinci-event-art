@@ -13,7 +13,7 @@ struct VisualizationEditorView: View {
     @Environment(\.undoManager) private var undoManager
     @StateObject private var scene = VisualizationSceneController()
     @State private var name = ""
-    @State private var picker: (kind: SceneKind, replace: String?)?
+    @State private var picker: (kind: SceneKind, replace: String?, query: String)?
     @State private var tablesOpen = false
     @State private var venueOpen = false
     @State private var linkMode: VisualizationLinkMode?
@@ -31,7 +31,8 @@ struct VisualizationEditorView: View {
                     // Lista „W scenie” (u431) nad paletą „Dodaj”.
                     VisualizationSceneListView(store: store, focus: { scene.focus($0) })
                     if store.editorMode == .room { VisualizationRoomDrawTools(store: store) }
-                    VisualizationPaletteView(store: store, center: { scene.center }, pickOther: { picker = (.prop, nil) }, openTables: { tablesOpen = true })
+                    VisualizationPaletteView(store: store, center: { scene.center }, pickOther: { kind, query in picker = (kind ?? .prop, nil, query ?? "") },
+                                             openTables: { tablesOpen = true })
                 }
                 .frame(width: 230)
                 VisualizationCanvasView(store: store, controller: scene)
@@ -49,7 +50,8 @@ struct VisualizationEditorView: View {
         .onChange(of: store.editorMode) { _, _ in scene.pick = nil }
         .sheet(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } })) {
             if let picker {
-                VisualizationCatalogSheet(store: store, kind: picker.kind) { entry in
+                VisualizationCatalogSheet(store: store, kind: picker.kind, initialQuery: picker.query,
+                                          plain: picker.kind == .mirror_ball && picker.replace == nil ? { store.add(.mirror_ball, entry: nil, at: scene.center) } : nil) { entry in
                     if let replace = picker.replace { store.replaceEquipment(replace, with: entry) }
                     else { store.add(picker.kind, entry: entry, at: scene.center) }
                     self.picker = nil
@@ -210,7 +212,7 @@ struct VisualizationEditorView: View {
             if store.selection.count > 1 {
                 VisualizationSelectionPanel(store: store) { scene.repeatOpen = true }
             } else if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }) {
-                VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id) }
+                VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id, item.kind == .mirror_ball ? "kula disco" : "") }
             } else {
                 scenePanel
             }
@@ -840,7 +842,8 @@ struct VisualizationItemPanel: View {
                     GridRow {
                         field("Kierunek [°]", value({ $0.rotation }, { $0.rotation = SceneGeometry.normalize($1) }))
                         if !SceneKind.lockedHeight.contains(item.kind) {
-                            field(item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]" : "Wysokość podstawy [m]",
+                            field(item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]"
+                                    : item.kind == .mirror_ball ? "Wysokość zawieszenia [m]" : "Wysokość podstawy [m]",
                                   value({ $0.z }, { $0.z = min(50, max(-5, $1)) }))
                         }
                     }
@@ -858,6 +861,9 @@ struct VisualizationItemPanel: View {
                 if item.kind == .truss {
                     trussTools
                         .task(id: item.id) { await store.loadTowerParts() }
+                }
+                if item.kind == .mirror_ball {
+                    mirrorBallTools
                 }
                 if SceneClearance.kinds.contains(item.kind) {
                     passageTools
@@ -1330,6 +1336,31 @@ struct VisualizationItemPanel: View {
 
     /// Kratownica: pozioma (odcinki z karty w jednej linii) albo wieża — odcinki z magazynu od dołu, podstawa przy podłodze, płyta
     /// 31 × 31 cm na górze pod lampę.
+    /// Kula lustrzana (u452, jak `MirrorBallPanel` w CRM): karta z magazynu (średnica z karty) albo bez karty (średnica do wpisania)
+    /// i silnik obrotowy — Varytec do kul mniejszych niż 40 cm, Stairville MBM40D od 40 cm.
+    @ViewBuilder private var mirrorBallTools: some View {
+        let d = SceneGeometry.mirrorBallDiameter(item, entry?.catalog)
+        let motor = SceneGeometry.mirrorBallMotor(item, diameter: d)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(entry?.catalog.name ?? "Bez karty").font(.callout)
+                Spacer()
+                if store.canEdit { Button(entry == nil ? "Wybierz" : "Zmień", action: changeEquipment) }
+            }
+            if entry?.catalog.size == nil {
+                field("Średnica [cm]", Binding(get: { (d * 100).rounded() }, set: { v in
+                    let limits = SceneGeometry.mirrorBallLimits
+                    store.update(item.id) { $0.params["diameter"] = .number(Swift.min(limits.max, Swift.max(limits.min, v / 100))) }
+                }))
+            }
+            Toggle("Silnik obrotowy", isOn: Binding(get: { item.params["motor"]?.bool != false }, set: { v in
+                store.update(item.id) { $0.params["motor"] = .flag(v) }
+            }))
+            .disabled(!store.canEdit)
+            .help(motor?.label ?? "")
+        }
+    }
+
     private var trussTools: some View {
         let upright = SceneTower.isTower(item)
         let size = entry?.catalog.size
@@ -2232,18 +2263,27 @@ enum VisualizationLinkMode: String, Identifiable { case offer, event, send; var 
 struct VisualizationCatalogSheet: View {
     @ObservedObject var store: VisualizationsStore
     let kind: SceneKind
+    /// Początkowe szukanie (u452: kula lustrzana — „kula disco”).
+    var initialQuery = ""
+    /// Rodzaj z kartą z wyszukiwania (u452) — także bez karty z magazynu.
+    var plain: (() -> Void)? = nil
     let pick: (SceneCatalogItem) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var found: [SceneCatalogItem] = []
 
+    /// Kula lustrzana (u452): karty z wyszukiwania w całym magazynie, tylko kule.
+    private func allowed(_ item: SceneCatalogItem) -> Bool {
+        kind == .mirror_ball ? SceneStructures.MirrorBall.isCard(item.catalog) : kind == .prop || item.sceneKind == kind
+    }
+    private var searching: Bool { kind == .prop || kind == .mirror_ball }
+
     private var rows: [SceneCatalogItem] {
         let q = query.lowercased()
         let local = store.fullCatalog.filter { item in
-            (kind == .prop || item.sceneKind == kind)
-                && (q.isEmpty || "\(item.catalog.name) \(item.catalog.brand ?? "") \(item.catalog.model ?? "")".lowercased().contains(q))
+            allowed(item) && (q.isEmpty || "\(item.catalog.name) \(item.catalog.brand ?? "") \(item.catalog.model ?? "")".lowercased().contains(q))
         }
-        return local + found.filter { f in !local.contains { $0.equipmentId == f.equipmentId } }
+        return local + found.filter { f in (kind != .mirror_ball || allowed(f)) && !local.contains { $0.equipmentId == f.equipmentId } }
     }
 
     var body: some View {
@@ -2264,15 +2304,20 @@ struct VisualizationCatalogSheet: View {
             }
             .frame(minHeight: 260)
             if rows.isEmpty {
-                Text(kind == .prop ? "Wpisz co najmniej 2 litery nazwy sprzętu." : "Brak sprzętu tego rodzaju w katalogu wizualizatora — dodaj wpis „Wizualizacja” na karcie sprzętu.")
+                Text(searching ? "Wpisz co najmniej 2 litery nazwy sprzętu." : "Brak sprzętu tego rodzaju w katalogu wizualizatora — dodaj wpis „Wizualizacja” na karcie sprzętu.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            HStack { Spacer(); Button("Anuluj", role: .cancel) { dismiss() } }
+            HStack {
+                if let plain { Button("Bez karty z magazynu") { plain(); dismiss() } }
+                Spacer()
+                Button("Anuluj", role: .cancel) { dismiss() }
+            }
         }
         .padding(20)
         .frame(width: 520, height: 460)
+        .onAppear { if query.isEmpty { query = initialQuery } }
         .task(id: query) {
-            guard kind == .prop else { return }
+            guard searching else { return }
             try? await Task.sleep(nanoseconds: 300_000_000)
             found = await store.searchEquipment(query)
         }

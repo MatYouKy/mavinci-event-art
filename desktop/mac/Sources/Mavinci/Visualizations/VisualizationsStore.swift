@@ -845,7 +845,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     /// Nowy element w punkcie: kierunek jak scena (krzesła w rzędach — przodem do sceny), dekoracje na powierzchni pod spodem,
     /// okna i drzwi przy najbliższej ścianie (`dropped` — upuszczone z palety: przyciąganie tylko z bliska).
-    func add(_ kind: SceneKind, entry: SceneCatalogItem?, at point: CGPoint, preset: String? = nil, dropped: Bool = false) {
+    func add(_ chosen: SceneKind, entry: SceneCatalogItem?, at point: CGPoint, preset: String? = nil, dropped: Bool = false) {
+        // Kula lustrzana (u452) wybrana jako „inny sprzęt” — od razu jako kula.
+        let kind: SceneKind = chosen == .prop && entry.map { SceneStructures.MirrorBall.isCard($0.catalog) } == true ? .mirror_ball : chosen
         if let entry { catalog[entry.equipmentId] = entry }
         let stageHeight = stage?.number("height", 0) ?? 0
         let rotation = kind == .stage ? 0 : kind == .seating ? SceneGeometry.normalize((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0
@@ -894,7 +896,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     func replaceEquipment(_ id: String, with entry: SceneCatalogItem) {
         catalog[entry.equipmentId] = entry
-        update(id) { $0.equipmentId = entry.equipmentId; $0.name = entry.catalog.name }
+        update(id) {
+            $0.equipmentId = entry.equipmentId; $0.name = entry.catalog.name
+            // Kula lustrzana (u452): średnica z nowej karty — parametr tylko bez karty.
+            if $0.kind == .mirror_ball, entry.catalog.size != nil { $0.params["diameter"] = nil }
+        }
     }
 
     /// Rozstawienie stołów w siatce (okrągłe albo prostokątne) w punkcie.

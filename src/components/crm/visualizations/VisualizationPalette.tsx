@@ -34,6 +34,8 @@ export const PALETTE_MIME = 'application/x-mavinci-scene';
 
 interface Leaf {
   id: string; label: string; choice?: PaletteChoice; action?: 'tables' | 'other' | 'composition' | 'stand'; disabled?: boolean; color: string;
+  /** „Z magazynu…” dla rodzaju z kartą z wyszukiwania (u452: kula lustrzana): rodzaj i początkowe szukanie. */
+  other?: { kind: SceneKind; query: string };
   /** Grupa z biblioteki: opis i czy wolno zmienić nazwę / usunąć. */
   block?: SceneBlock;
   /** Kompozycja z biblioteki (opis, „Na stoły”). */
@@ -96,9 +98,13 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
         if (segment) {
           leaves.push({ id: 'truss:tower', label: 'Wieża z kratownicy (stojąca)', color: info.color, choice: { kind: 'truss', equipmentId: segment.equipmentId, preset: 'tower' } });
         }
-        branches.push({ id: info.kind, label: info.label, leaves });
+        // Oświetlenie (u452): obok urządzeń kula lustrzana — gałąź urządzeń jako „Urządzenia”.
+        branches.push({ id: info.kind, label: info.kind === 'fixture' ? 'Urządzenia' : info.label, leaves });
       } else if (info.kind === 'prop') {
         loose.push({ id: 'prop', label: 'Inny sprzęt z magazynu…', color: info.color, action: 'other' });
+      } else if (info.kind === 'mirror_ball') {
+        // Kula lustrzana (u452): karta z magazynu z wyszukiwania („Kula disco …”).
+        loose.push({ id: 'mirror_ball', label: 'Kula lustrzana z magazynu…', color: info.color, action: 'other', other: { kind: 'mirror_ball', query: 'kula disco' } });
       } else if (info.kind === 'decor') {
         for (const preset of DECOR_PRESETS) {
           loose.push({ id: `decor:${preset.id}`, label: preset.label, color: preset.color, choice: { kind: 'decor', preset: preset.id } });
@@ -131,7 +137,8 @@ export default function VisualizationPalette({
   disabled: boolean;
   onPick: (choice: PaletteChoice) => void;
   onTables: () => void;
-  onOther: () => void;
+  /** „Inny sprzęt z magazynu…” albo sprzęt rodzaju z wyszukiwania (u452: `kind`, `query`). */
+  onOther: (kind?: SceneKind, query?: string) => void;
   onRenameBlock: (block: SceneBlock) => void;
   onDeleteBlock: (block: SceneBlock) => void;
   /** Biblioteka kompozycji (`null` — bez migracji albo bez dostępu: sekcji nie ma). */
@@ -182,7 +189,7 @@ export default function VisualizationPalette({
   const run = (leaf: Leaf) => {
     if (disabled || leaf.disabled) return;
     if (leaf.action === 'tables') onTables();
-    else if (leaf.action === 'other') onOther();
+    else if (leaf.action === 'other') onOther(leaf.other?.kind, leaf.other?.query);
     else if (leaf.action === 'composition') onNewComposition();
     else if (leaf.action === 'stand') onStand();
     else if (leaf.choice) onPick(leaf.choice);

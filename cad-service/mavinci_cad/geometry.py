@@ -39,6 +39,7 @@ COLORS: dict[str, RGBA] = {
     "chair": (0.78, 0.66, 0.42, 1.0),
     "dance_floor": (0.92, 0.92, 0.95, 1.0),
     "prop": (0.45, 0.45, 0.48, 1.0),
+    "mirror": (0.83, 0.85, 0.87, 1.0),
     "wall": (0.86, 0.85, 0.82, 1.0),
     "column": (0.80, 0.79, 0.76, 1.0),
     "floor": (0.55, 0.45, 0.35, 1.0),
@@ -933,6 +934,18 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             part(entry.label(), item_matrix(0, 0, z) @ turn, key, color=COLORS["speaker"])
         return out
 
+    if item.kind == "mirror_ball":
+        # Kula lustrzana (u452, structures.py): średnica i silnik z CRM; z — punkt zawieszenia (wierzch silnika), kula pod nim.
+        d = _num(p.get("diameter", entry.size_m["w"] if entry and entry.size_m else 0.5), "diameter")
+        if not 0.1 <= d <= 1.5:
+            raise ValueError(f"{item.name}: średnica kuli od 0,1 do 1,5 m.")
+        motor = p.get("motor", "small" if d < structures.MIRROR_BALL["large_from"] else "large")
+        motor = None if motor in (None, "none") else motor
+        if motor not in (None, *structures.MIRROR_BALL["motors"]):
+            raise ValueError(f"{item.name}: motor musi być 'small', 'large' albo 'none'.")
+        key = geo.register(_key("mirror-ball", d, motor or "none"), lambda: structures.mirror_ball_mesh(d, motor))
+        part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["mirror"])
+        return out
     if item.kind == "dj_booth":
         s = entry.size_m
         key = _model_key(geo, entry)

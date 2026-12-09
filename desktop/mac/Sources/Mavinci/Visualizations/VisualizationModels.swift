@@ -28,7 +28,7 @@ enum SceneParam: Codable, Equatable, Hashable {
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
     case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor, composition, prop,
-         column, window, door, speaker_line, audience
+         column, window, door, speaker_line, audience, mirror_ball
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -53,12 +53,15 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .door: return "Drzwi"
         case .speaker_line: return "Linia głośników"
         case .audience: return "Powierzchnia predykcji"
+        case .mirror_ball: return "Kula lustrzana"
         }
     }
     /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
     var equipmentKind: SceneKind? {
         switch self {
-        case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience: return nil
+        // Kula lustrzana (u452): karta z wyszukiwania w magazynie albo bez karty — jak elementy bez sprzętu.
+        case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience,
+             .mirror_ball: return nil
         default: return self
         }
     }
@@ -68,7 +71,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stage, .stairs, .dj_booth, .dance_floor: return .scena
         case .led_wall: return .multimedia
         case .truss, .lift: return .konstrukcje
-        case .fixture: return .oswietlenie
+        case .fixture, .mirror_ball: return .oswietlenie
         case .speaker, .speaker_line, .audience: return .naglosnienie
         case .table_round, .table_rect, .buffet, .seating: return .meble
         case .decor, .composition, .prop: return .dekoracje
@@ -108,6 +111,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .door: return Color(red: 0.55, green: 0.43, blue: 0.39)
         case .speaker_line: return Color(red: 0.91, green: 0.35, blue: 0.05)
         case .audience: return Color(red: 0.30, green: 0.67, blue: 0.97)
+        case .mirror_ball: return Color(red: 0.75, green: 0.78, blue: 0.81)
         }
     }
     var symbol: String {
@@ -133,6 +137,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .door: return "door.left.hand.open"
         case .speaker_line: return "line.diagonal"
         case .audience: return "person.3"
+        case .mirror_ball: return "circle.hexagongrid"
         }
     }
 }
@@ -2038,6 +2043,8 @@ struct SceneTower: Equatable {
                 mount = m == "flown" ? "hanging" : m == "stand" ? "stand" : "standing"
             case .prop, .composition, .decor:
                 mount = "standing"
+            case .mirror_ball:
+                mount = "hanging"
             default:
                 mount = nil
             }
@@ -2098,6 +2105,10 @@ enum SceneGeometry {
         }
         if item.kind == .composition {
             let r = item.decor.map { SceneDecor.info($0).radius } ?? 0.15
+            return .circle(center: CGPoint(x: item.x, y: item.y), radius: r, inner: r)
+        }
+        if item.kind == .mirror_ball {
+            let r = mirrorBallDiameter(item, entry) / 2
             return .circle(center: CGPoint(x: item.x, y: item.y), radius: r, inner: r)
         }
         var x0 = -size.d / 2, x1 = size.d / 2, y0 = -size.w / 2, y1 = size.w / 2
@@ -2200,8 +2211,21 @@ enum SceneGeometry {
         case .door: return item.number("height", 2.1)
         case .audience: return AudienceKind.of(item).ear
         case .speaker_line: return 0
+        // Kula lustrzana (u452): wysokość elementu to punkt zawieszenia (wierzch silnika).
+        case .mirror_ball: return item.z
         default: return item.z + size.h
         }
+    }
+
+    /// Kula lustrzana (u452, jak `mirrorBallDiameter` w CRM): średnica z karty (największy wymiar), bez karty — z parametru (domyślnie 50 cm).
+    static let mirrorBallLimits = (min: 0.1, max: 1.5)
+    static func mirrorBallDiameter(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Double {
+        let d = entry?.size.map { Swift.max($0.w, $0.d, $0.h) } ?? item.number("diameter", 0.5)
+        return Swift.min(mirrorBallLimits.max, Swift.max(mirrorBallLimits.min, d))
+    }
+    /// Silnik kuli (u452, jak `mirrorBallMotorOf` w CRM): z parametru `motor` (domyślnie jest), rodzaj ze średnicy.
+    static func mirrorBallMotor(_ item: SceneItem, diameter: Double) -> SceneStructures.MirrorBall.Motor? {
+        SceneStructures.MirrorBall.motor(diameter, on: item.params["motor"]?.bool != false)
     }
 
     /// Krzesła bloku w rzędach w układzie elementu (jak `seatingChairs` w CRM): pierwszy rząd w x = 0, kolejne do tyłu,
@@ -2379,6 +2403,12 @@ enum SceneGeometry {
         case .door: params = ["width": .number(1), "height": .number(2.1)]; name = "Drzwi"
         case .audience: params = ["length": .number(10), "width": .number(8), "ear": .text("seated")]; name = "Widownia"
         case .speaker_line: params = ["length": .number(8)]; name = "Linia głośników"
+        case .mirror_ball:
+            // Kula lustrzana (u452): wisi z silnikiem, punkt zawieszenia jak urządzenie wiszące (3,35 m); bez karty — 50 cm.
+            if entry?.catalog.size == nil { params["diameter"] = .number(0.5) }
+            params["motor"] = .flag(true)
+            z = 3.35
+            if entry == nil { name = "Kula lustrzana" }
         default: break
         }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
@@ -2784,6 +2814,10 @@ extension SceneGeometry {
                 AudienceKind.of(item) == .standing ? standing : nil, opacity: 0.32)
         case .speaker_line:
             add(.box, 0, 0, 0.02, 0.08, item.number("length", 8), 0.03)
+        case .mirror_ball:
+            // Kula lustrzana (u452): lusterka, pręt i silnik; punkt zawieszenia na wysokości elementu.
+            let d = mirrorBallDiameter(item, entry)
+            parts(SceneStructures.mirrorBall(d, motor: mirrorBallMotor(item, diameter: d)), 0, 0, item.z)
         case .composition:
             guard let decor = item.decor else {
                 add(.cylinder, 0, 0, item.z + 0.25, 0.3, 0.3, 0.5, opacity: 0.5)

@@ -632,6 +632,12 @@ Warstwa **Predykcja** (obok „Pokrycie”, CRM i Mac) rysuje na wysokości uszu
 
 To szacunek, nie MAPP: każda skrzynia głośnika (bez subwooferów — kąty pokrycia z kart dotyczą głośników szerokopasmowych) gra tak samo głośno, poziom spada z odległością (−6 dB na podwojenie, od 1 m) i z kątem od osi (−6 dB na krawędzi kąta pokrycia z karty, osobno w poziomie i w pionie, najwyżej −40 dB); kąt nieznany — bez tłumienia w tej płaszczyźnie. Skrzynia systemu liniowego bez kąta pionowego na karcie dostaje rozwarcie do sąsiadów w gronie (najmniej 4°). Skrzynie sumowane energetycznie, bez odbić, pochłaniania i interferencji. 0 dB to poziom, od którego głośniej jest w 5% miejsc mapy (tuż przy głośniku poziom rośnie bez końca). Do strojenia systemu nadal MAPP 3D.
 
+### Kula lustrzana (u452)
+
+Paleta **Oświetlenie → Kula lustrzana z magazynu…** otwiera szukanie w magazynie (od razu „kula disco”) i pokazuje tylko kule (Showgear Mirror ball 15, 20, 40, 50, 75 cm). Kula wybrana przez „Inny sprzęt z magazynu…” albo z szukania w palecie też staje jako kula. Można dodać kulę bez karty (średnica do wpisania w panelu, 10–150 cm). Kula liczy się w liście sprzętu jak jedna sztuka karty.
+
+Bryła: kula z płaskich lusterek w pasach równoleżnikowych (bok lusterka ok. 1/30 średnicy, najmniej 1,2 cm, najwyżej 36 pasów; cztery odcienie srebra, ciemna fuga), nad nią pręt i silnik obrotowy z magazynu — do kul mniejszych niż 40 cm Varytec Mirror Ball Motor 20 kg (19 × 19 × 13,3 cm z karty), od 40 cm Stairville MBM40D (28,5 × 23,5 × 19 cm z karty, „do dużej kuli lustrzanej”); bez silnika (przełącznik „Silnik obrotowy”) — ucho. Wysokość elementu to **punkt zawieszenia** (wierzch silnika), domyślnie 3,35 m jak urządzenie wiszące; szybkie łączenie z kratownicą wiesza kulę pod dolną rurą. Silnik rysuje się, ale nie liczy w liście sprzętu. To samo w CRM, na Macu i w plikach wizualizatora (`structures.MIRROR_BALL`).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

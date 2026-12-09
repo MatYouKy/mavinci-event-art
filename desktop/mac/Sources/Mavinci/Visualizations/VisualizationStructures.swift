@@ -2008,3 +2008,109 @@ extension SceneStructures {
         }
     }
 }
+
+// MARK: Kula lustrzana (u452)
+
+extension SceneStructures {
+    /// Kula lustrzana (u452, jak `MIRROR_BALL` w CRM; karty „Kula disco 15 / 20 / 40 / 50 / 75 cm”): kula z płaskich lusterek w pasach
+    /// równoleżnikowych (cztery odcienie srebra, ciemna fuga pod spodem), pręt i silnik z magazynu — do kul mniejszych niż 40 cm Varytec
+    /// Mirror Ball Motor 20 kg (19 × 19 × 13,3 cm z karty), od 40 cm Stairville MBM40D (28,5 × 23,5 × 19 cm z karty); bez silnika — ucho.
+    /// Punkt zawieszenia (wierzch silnika) w (0, 0, 0), kula pod nim.
+    enum MirrorBall {
+        enum Motor: String {
+            case small, large
+            var label: String { self == .small ? "Varytec Mirror Ball Motor 20 kg" : "Stairville MBM40D" }
+            var size: (w: Double, d: Double, h: Double) { self == .small ? (0.19, 0.19, 0.133) : (0.285, 0.235, 0.19) }
+        }
+        static let rod = 0.05, rodRadius = 0.005, eye = 0.04, maxBands = 36, minTile = 0.012, grout = 0.985, gap = 0.08, largeFrom = 0.4
+        static let tileColors = ["#eef1f5", "#d3d8df", "#aab1bb", "#c2c8d0"]
+        static let groutColor = "#3a3d42", rodColor = "#8a8f96", motorColor = "#1c1c1f"
+
+        /// Silnik kuli o średnicy `d` (`nil` — bez silnika).
+        static func motor(_ d: Double, on: Bool) -> Motor? { on ? (d >= largeFrom ? .large : .small) : nil }
+        /// Wysokość od spodu kuli do punktu zawieszenia.
+        static func height(_ d: Double, motor: Motor?) -> Double { d + (motor.map { rod + $0.size.h } ?? eye) }
+
+        /// Karta kuli lustrzanej z magazynu (nazwa, marka albo model), jak `isMirrorBallCard` w CRM.
+        static func isCard(_ entry: SceneCatalogEntry) -> Bool {
+            let text = "\(entry.name) \(entry.brand ?? "") \(entry.model ?? "")"
+            return text.range(of: #"kula\s+(disco|lustrzan)|mirror\s*ball|disco\s*ball"#, options: [.regularExpression, .caseInsensitive]) != nil
+                && entry.name.range(of: "silnik|motor", options: [.regularExpression, .caseInsensitive]) == nil
+        }
+
+        /// Lusterko: normalna, środek (szerokość, długość), kąty, pas i numer w pasie.
+        struct Tile {
+            let n: SIMD3<Double>
+            let lat: Double, lon: Double, dLat: Double, dLon: Double
+            let band: Int, k: Int
+        }
+
+        /// Lusterka kuli (jak `mirrorBallTiles` w CRM): pasy od bieguna do bieguna, co drugi przesunięty o pół lusterka.
+        static func tiles(_ d: Double) -> [Tile] {
+            let tile = Swift.max(minTile, d / 30)
+            let bands = Swift.max(8, Swift.min(maxBands, Int((Double.pi * d / 2 / tile).rounded())))
+            let dLat = Double.pi / Double(bands)
+            var out: [Tile] = []
+            for j in 0..<bands {
+                let lat = -Double.pi / 2 + (Double(j) + 0.5) * dLat
+                let count = Swift.max(4, Int((2 * Double(bands) * cos(lat)).rounded()))
+                let dLon = 2 * Double.pi / Double(count)
+                let shift = j % 2 == 1 ? dLon / 2 : 0
+                for k in 0..<count {
+                    let lon = shift + Double(k) * dLon
+                    out.append(Tile(n: SIMD3(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat)), lat: lat, lon: lon, dLat: dLat, dLon: dLon,
+                                    band: j, k: k))
+                }
+            }
+            return out
+        }
+
+        /// Odcień lusterka 0–3 (jak `mirrorTileShade` w CRM): skrót liczb całkowitych 32-bitowy.
+        static func shade(_ band: Int, _ k: Int) -> Int {
+            var h = UInt32(truncatingIfNeeded: band) &* 374_761_393 &+ UInt32(truncatingIfNeeded: k) &* 668_265_263
+            h = (h ^ (h >> 13)) &* 1_274_126_177
+            h ^= h >> 16
+            return Int(h % 4)
+        }
+    }
+
+    /// Siatki kuli lustrzanej (u452, jak `mirrorBallMeshes` w CRM): średnica `d`, silnik; punkt zawieszenia w (0, 0, 0).
+    static func mirrorBall(_ d: Double, motor: MirrorBall.Motor?) -> [StructureMesh] {
+        let id = "mirror-ball:\(mm(d)):\(motor?.rawValue ?? "none")"
+        return cached(id) {
+            let B = MirrorBall.self
+            let parts = Pieces("prop:\(id)")
+            let r = d / 2
+            let top = motor.map { B.rod + $0.size.h } ?? B.eye
+            let cz = -top - r
+            func at(_ lat: Double, _ lon: Double, _ radius: Double) -> SIMD3<Double> {
+                SIMD3(radius * cos(lat) * cos(lon), radius * cos(lat) * sin(lon), cz + radius * sin(lat))
+            }
+            let tiles = B.tiles(d)
+            // Fuga: kula pod lusterkami (pierwsza — główna część do zaznaczania).
+            let grout = parts.of(B.groutColor)
+            let g = r * B.grout
+            for t in tiles {
+                let a = t.lat - t.dLat / 2, b = t.lat + t.dLat / 2
+                grout.flat([at(a, t.lon - t.dLon / 2, g), at(a, t.lon + t.dLon / 2, g), at(b, t.lon + t.dLon / 2, g), at(b, t.lon - t.dLon / 2, g)], t.n)
+            }
+            // Lusterka: płaskie, odcień z położenia, odstęp od sąsiadów.
+            let keep = 1 - B.gap
+            for t in tiles {
+                let a = t.lat - t.dLat / 2 * keep, b = t.lat + t.dLat / 2 * keep
+                let w = t.dLon / 2 * keep
+                parts.of(B.tileColors[B.shade(t.band, t.k)]).flat([at(a, t.lon - w, r), at(a, t.lon + w, r), at(b, t.lon + w, r), at(b, t.lon - w, r)], t.n)
+            }
+            // Pręt i silnik (albo ucho) nad kulą.
+            let rod = parts.of(B.rodColor)
+            if let motor {
+                let m = motor.size
+                rod.frustum(SIMD3(0, 0, cz + g), SIMD3(0, 0, -m.h), B.rodRadius, B.rodRadius, 12)
+                parts.of(B.motorColor).box(-m.d / 2, m.d / 2, -m.w / 2, m.w / 2, -m.h, 0)
+            } else {
+                rod.frustum(SIMD3(0, 0, cz + g), SIMD3(0, 0, 0), B.rodRadius, B.rodRadius, 12)
+            }
+            return parts.done()
+        }
+    }
+}

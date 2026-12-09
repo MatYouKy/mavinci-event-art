@@ -3483,3 +3483,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneLayout.Spl`, `SplMap`, `splPrediction`, `splColor`, `splPixels` (`VisualizationLayout.swift`), `showSpl`, przycisk „Predykcja”, legenda i `splNode` (SCNPlane z obrazem; `VisualizationCanvasView.swift`).
 - cad-service: bez zmian (predykcja tylko w edytorze).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u452 — kula lustrzana (wizualizator)
+
+- CRM: rodzaj `mirror_ball` (`visualizationScene.ts`: `MIRROR_BALL_LIMITS`, `mirrorBallDiameter`, `mirrorBallMotorOf`, obrys, wysokość, sprawdzenie parametrów `diameter` i `motor`, łączenie z kratownicą, eksport CAD), `MIRROR_BALL`, `isMirrorBallCard`, `mirrorBallMotor`, `mirrorBallHeight`, `mirrorBallTiles`, `mirrorTileShade`, `mirrorBallMeshes` (`visualizationStructures.ts`), bryła w `visualizationSolids.ts`, paleta i szukanie z początkowym zapytaniem (`VisualizationPalette.tsx`, `CatalogPicker`), panel `MirrorBallPanel` (`VisualizationEditor.tsx`). Przy okazji: klucz siatek stanowiska DJ z wymiarami (u450 — dwa stanowiska o różnych wymiarach dzieliły siatkę w CRM).
+- Mac: `SceneKind.mirror_ball`, `SceneGeometry.mirrorBallDiameter` / `mirrorBallMotor`, `SceneStructures.MirrorBall`, `mirrorBall(_:motor:)`, paleta, `VisualizationCatalogSheet` (początkowe szukanie, „Bez karty z magazynu”), `mirrorBallTools`, `VisualizationsStore.add` / `replaceEquipment`.
+- cad-service: `MIRROR_BALL`, `mirror_tile_shade`, `mirror_ball_tiles`, `mirror_ball_parts`, `mirror_ball_mesh` (`structures.py`), rodzaj `mirror_ball` (`scene.py`, `geometry.py`), test `test_mirror_ball`, README. Siatki TS↔Python zgodne (3e-8 m).
+- iPhone: brak edytora wizualizacji — bez zmian.

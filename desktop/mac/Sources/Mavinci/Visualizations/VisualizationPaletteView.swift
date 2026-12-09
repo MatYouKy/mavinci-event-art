@@ -76,6 +76,8 @@ private struct PaletteLeaf: Identifiable {
     /// Tekst obok nazwy (marka głośnika) i pełna nazwa z karty — w dymku i w szukaniu (u442).
     var detail: String? = nil
     var full: String? = nil
+    /// „Z magazynu…” dla rodzaju z kartą z wyszukiwania (u452: kula lustrzana): rodzaj i początkowe szukanie.
+    var other: (kind: SceneKind, query: String)? = nil
 }
 
 private struct PaletteBranch: Identifiable {
@@ -94,7 +96,8 @@ struct VisualizationPaletteView: View {
     @ObservedObject var store: VisualizationsStore
     /// Środek widoku — tam trafia element dodany kliknięciem.
     let center: () -> CGPoint
-    let pickOther: () -> Void
+    /// „Inny sprzęt z magazynu…” albo sprzęt rodzaju z wyszukiwania (u452: rodzaj i szukanie; `nil` — inny sprzęt).
+    let pickOther: (SceneKind?, String?) -> Void
     let openTables: () -> Void
     @State private var query = ""
     @State private var found: (query: String, items: [SceneCatalogItem])?
@@ -162,9 +165,14 @@ struct VisualizationPaletteView: View {
                         leaves.append(PaletteLeaf(id: "truss:tower", label: "Wieża z kratownicy (stojąca)", color: kind.color,
                                                   choice: VisualizationPaletteChoice(kind: .truss, equipmentID: segment.equipmentId, preset: "tower")))
                     }
-                    branches.append(PaletteBranch(id: kind.rawValue, label: kind.label, leaves: leaves))
+                    // Oświetlenie (u452): obok urządzeń kula lustrzana — gałąź urządzeń jako „Urządzenia”.
+                    branches.append(PaletteBranch(id: kind.rawValue, label: kind == .fixture ? "Urządzenia" : kind.label, leaves: leaves))
                 } else if kind == .prop {
                     loose.append(PaletteLeaf(id: "prop", label: "Inny sprzęt z magazynu…", color: kind.color, action: .other))
+                } else if kind == .mirror_ball {
+                    // Kula lustrzana (u452): karta z magazynu z wyszukiwania („Kula disco …”).
+                    loose.append(PaletteLeaf(id: "mirror_ball", label: "Kula lustrzana z magazynu…", color: kind.color, action: .other,
+                                             other: (.mirror_ball, "kula disco")))
                 } else if kind == .decor {
                     for preset in DecorPreset.all {
                         loose.append(PaletteLeaf(id: "decor:\(preset.id)", label: preset.label, color: Color(nsColor: NSColor(hex: preset.color) ?? .gray),
@@ -284,7 +292,7 @@ struct VisualizationPaletteView: View {
             guard store.canEdit, !leaf.disabled else { return }
             switch leaf.action {
             case .tables?: openTables()
-            case .other?: pickOther()
+            case .other?: pickOther(leaf.other?.kind, leaf.other?.query)
             case .composition?: store.composer = VisualizationComposerTarget(itemID: nil, at: center())
             case .stand?: store.standSelected()
             case nil:

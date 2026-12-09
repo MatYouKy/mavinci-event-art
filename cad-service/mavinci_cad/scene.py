@@ -45,6 +45,7 @@ KINDS = {
     "table_rect",  # stół prostokątny z krzesłami
     "dance_floor", # strefa parkietu (tylko rzut)
     "prop",        # inny element: prostopadłościan z wymiarów sprzętu
+    "mirror_ball", # kula lustrzana z silnikiem (u452)
 }
 
 LAYERS = {
@@ -60,6 +61,7 @@ LAYERS = {
     "table_rect": "Meble",
     "dance_floor": "Parkiet",
     "prop": "Efekty i dodatki",
+    "mirror_ball": "Oświetlenie",
 }
 
 
