@@ -1601,9 +1601,22 @@ def _tv_stand_front(S) -> float:
     return S["pole"]["upper"][1] / 2 + S["plate"]["t"] + S["rails"]["t"]
 
 
+def tv_stand_range(S) -> tuple[float, float]:
+    """Wysokość środka ekranu na stojaku (u467, jak ``tvStandRange`` w CRM): dowolna — od najniżej opuszczonej belki uchwytu
+    (wysuwane kolumny całe w dolnych, belka 2 cm nad złączem) do 5 m; zakres z karty producenta zostaje tylko jako opis."""
+    return round(S["pole"]["joint"] + S["plate"]["h"] / 2 + 0.02, 3), TV["height"][1]
+
+
+def tv_stand_shelf(S, center: float, h: float) -> float | None:
+    """Półka stojaka (u467, jak ``tvStandShelf`` w CRM): 5 cm pod spodem telewizora, nie wyżej niż na karcie; ``None`` — nie
+    mieści się nad podstawą."""
+    top = min(S["shelf"]["z"], center - h / 2 - 0.05)
+    return top if top - S["shelf"]["t"] >= S["deck"]["z1"] + 0.1 else None
+
+
 def tv_spec(inches: float, size, library: str | None, mount: str, stand: str, height: float) -> dict:
     """Telewizor w elemencie (jak ``tvSpec`` w CRM): obudowa, ustawienie, stojak, środek obudowy nad podstawą (``center``)
-    i w przód od punktu elementu (``x``); wysokość na stojaku — w zakresie stojaka."""
+    i w przód od punktu elementu (``x``); wysokość na stojaku — od najniższej belki uchwytu do 5 m (``tv_stand_range``)."""
     if mount not in TV_MOUNTS:
         raise ValueError("mount musi być 'stand', 'feet' albo 'wall'.")
     if stand not in TV_STANDS:
@@ -1611,7 +1624,8 @@ def tv_spec(inches: float, size, library: str | None, mount: str, stand: str, he
     body = tv_body(inches, size, library)
     if mount == "stand":
         S = TV_STANDS[stand]
-        center, x = min(S["height"][1], max(S["height"][0], height)), _tv_stand_front(S) + body["d"] / 2
+        low, high = tv_stand_range(S)
+        center, x = min(high, max(low, height)), _tv_stand_front(S) + body["d"] / 2
     elif mount == "wall":
         center = max(body["h"] / 2, min(TV["height"][1], max(TV["height"][0], height)))
         x = TV["wall"] + body["d"] / 2
@@ -1690,7 +1704,9 @@ def tv_mount_parts(spec: dict):
             tube(pole["lower"], sy * pole["spacing"] / 2, S["deck"]["z1"], pole["joint"])
             tube(pole["upper"], sy * pole["spacing"] / 2, pole["joint"], top)
         sh = S["shelf"]
-        metal.box(sh["x0"], sh["x0"] + sh["d"], -sh["w"] / 2, sh["w"] / 2, sh["z"] - sh["t"], sh["z"])
+        shelf = tv_stand_shelf(S, Z, spec["h"])
+        if shelf is not None:
+            metal.box(sh["x0"], sh["x0"] + sh["d"], -sh["w"] / 2, sh["w"] / 2, shelf - sh["t"], shelf)
         xp = pole["upper"][1] / 2
         pl, rl = S["plate"], S["rails"]
         metal.box(xp, xp + pl["t"], -pl["w"] / 2, pl["w"] / 2, Z - pl["h"] / 2, Z + pl["h"] / 2)

@@ -1460,7 +1460,8 @@ struct VisualizationItemPanel: View {
         let own = T.cardInches(entry?.catalog)
         let S = T.stand(spec.stand)
         let card = store.tvStands?[spec.stand]
-        let range: ClosedRange<Double> = spec.mount == .stand ? S.height : T.heightRange
+        // Na stojaku (u467) — dowolna wysokość: od najniżej opuszczonej belki uchwytu do 5 m.
+        let range: ClosedRange<Double> = spec.mount == .stand ? T.standRange(S) : T.heightRange
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(entry?.catalog.name ?? "Spoza magazynu").font(.callout)
@@ -1801,6 +1802,10 @@ struct VisualizationItemPanel: View {
         let copies = item.kind == .led_wall && path != nil ? store.screenProps(except: item.id).count : 0
         let level = SceneGraphics.level(item)
         let itemID = item.id
+        // Powielenie ekranu głównego (u467): telewizor i monitor — powielany ekran albo ekran główny do powielenia.
+        let mirrorable = SceneGraphics.isScreenProp(item, entry?.catalog)
+        let mirrorSource = SceneGraphics.mirror(item).flatMap { id in store.items.first(where: { $0.id == id }) }
+        let main = mirrorable ? store.mainScreen.flatMap { $0.id == itemID ? nil : $0 } : nil
         return VStack(alignment: .leading, spacing: 6) {
             Text("\(video ? "Wideo" : "Grafika") na froncie\(item.kind == .led_wall || item.kind == .tv ? " ekranu" : "")").font(.caption).foregroundStyle(.secondary)
             if let image {
@@ -1817,18 +1822,33 @@ struct VisualizationItemPanel: View {
                 Text("Wideo gra w widoku w pętli, bez dźwięku. Na podglądzie — klatka z wideo (z niej pliki wizualizatora).")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if let mirrorSource {
+                Text("Powiela „\(mirrorSource.name)” — pokazuje to samo co on.").font(.caption2).foregroundStyle(Color.accentColor)
+            }
             if store.canEdit {
                 HStack {
-                    Button { store.chooseGraphic(itemID) } label: { Label(path == nil || video ? "Wgraj grafikę…" : "Zmień grafikę…", systemImage: "photo") }
+                    Button { store.chooseGraphic(itemID) } label: {
+                        Label(path == nil || video || mirrorSource != nil ? "Wgraj grafikę…" : "Zmień grafikę…", systemImage: "photo")
+                    }
                     // Wideo MP4 (u422) — ekran LED i telewizor.
                     if screen {
-                        Button { store.chooseVideo(itemID) } label: { Label(video ? "Zmień wideo…" : "Wgraj wideo MP4…", systemImage: "film") }
+                        Button { store.chooseVideo(itemID) } label: {
+                            Label(video && mirrorSource == nil ? "Zmień wideo…" : "Wgraj wideo MP4…", systemImage: "film")
+                        }
                     }
                     if path != nil {
                         Button { store.removeGraphic(itemID) } label: { Label("Usuń", systemImage: "trash") }
                     }
                 }
                 .controlSize(.small)
+                if mirrorSource != nil {
+                    Button { store.stopMirror(itemID) } label: { Label("Przestań powielać", systemImage: "xmark.circle") }
+                        .controlSize(.small)
+                } else if let main {
+                    Button { store.mirrorMain(itemID) } label: { Label("Powiel ekran główny", systemImage: "rectangle.on.rectangle") }
+                        .controlSize(.small)
+                        .help("Pokazuje to, co „\(main.name)” (największy ekran LED) — także po zmianie jego grafiki albo wideo.")
+                }
             }
             if screen {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1849,7 +1869,7 @@ struct VisualizationItemPanel: View {
             if store.canEdit && copies > 0 {
                 Button { store.copyToScreens(itemID) } label: { Label("Powiel na telewizory (\(copies))", systemImage: "rectangle.on.rectangle") }
                     .controlSize(.small)
-                    .help("Ta sama grafika albo wideo i jasność na wszystkich telewizorach i monitorach w scenie.")
+                    .help("Wszystkie telewizory i monitory pokazują to, co ten ekran — także po zmianie grafiki albo wideo.")
             }
             Text("Obraz\(screen ? " albo wideo" : "") wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z Findera na element w widoku albo wybrać z menu pod prawym przyciskiem.\(screen ? " Wideo: MP4 (H.264), do 200 MB." : "")")
                 .font(.caption2).foregroundStyle(.secondary)

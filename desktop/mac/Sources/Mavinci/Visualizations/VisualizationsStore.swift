@@ -388,6 +388,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             if replace {
                 revision = detail.visualization.revision
                 items = detail.visualization.scene.items
+                // Telewizory powielające ekran główny (u467): bez prawa zmian — obraz jak na nim teraz, tylko w widoku.
+                if !canEdit { items = SceneGraphics.syncMirrors(items) }
                 // Bez rzutu i bez zapisanej sali (starsze wizualizacje) — sala domyślna do poprawienia.
                 room = detail.visualization.scene.room ?? (detail.plan == nil ? SceneRoom.standard : nil)
                 axisSetting = detail.visualization.scene.axis
@@ -410,6 +412,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                         let names = fixed.names.joined(separator: ", ")
                         workspace?.snack = Snack(kind: .info, text: "Subwoofer nie stoi na statywie: \(names) — przestawione na podłogę. Zapisz wizualizację.")
                     }
+                    // Telewizory powielające ekran główny (u467) — obraz jak na nim teraz (np. po zmianie w starszej wersji): do zapisania.
+                    let synced = SceneGraphics.syncMirrors(items)
+                    if synced != items { items = synced }
                 }
             }
             for (path, address) in detail.visualization.graphics ?? [:] {
@@ -650,10 +655,10 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         items.filter { $0.id != itemID && SceneGraphics.isScreenProp($0, $0.equipmentId.flatMap { catalog[$0]?.catalog }) }
     }
 
-    /// Grafika albo wideo i jasność ekranu na wszystkie telewizory w scenie (jeden krok cofania).
+    /// „Powiel na telewizory” (od u467 — powielenie, jak w CRM): wszystkie telewizory i monitory pokazują to, co ten ekran LED, także
+    /// po zmianie jego grafiki albo wideo; jasność telewizorów jak ekranu (jeden krok cofania).
     func copyToScreens(_ sourceID: String) {
-        guard canEdit, let workspace, let source = items.first(where: { $0.id == sourceID }), let image = SceneGraphics.path(source) else { return }
-        let video = SceneGraphics.video(source)
+        guard canEdit, let workspace, let source = items.first(where: { $0.id == sourceID }), SceneGraphics.path(source) != nil else { return }
         let targets = Set(screenProps(except: sourceID).map(\.id))
         guard !targets.isEmpty else {
             workspace.snack = Snack(kind: .info, text: "W scenie nie ma telewizora ani monitora (inny sprzęt z ekranem).")
@@ -663,13 +668,32 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         var next = items
         for index in next.indices where targets.contains(next[index].id) {
             SceneGraphics.clear(&next[index])
-            next[index].params["image"] = .text(image)
-            next[index].params["video"] = video.map { SceneParam.text($0) }
+            next[index].params["mirror"] = .text(source.id)
             SceneGraphics.setLevel(level, in: &next[index])
         }
         apply(next)
         let count = targets.count
-        workspace.succeed("\(video == nil ? "Grafika" : "Wideo") z „\(source.name)” na \(count) \(count == 1 ? "ekranie" : "ekranach") — zapisz wizualizację")
+        let shown = count == 1 ? "ekran pokazuje" : SceneGraphics.screensWord(count) == "ekrany" ? "ekrany pokazują" : "ekranów pokazuje"
+        workspace.snack = Snack(kind: .success, text: "\(count) \(shown) to, co „\(source.name)” — zapisz wizualizację.")
+    }
+
+    /// Ekran główny (u467): największy ekran LED w scenie.
+    var mainScreen: SceneItem? { SceneGraphics.mainScreen(items, entry: { self.entry($0) }) }
+
+    /// „Powiel ekran główny” (u467, jak w CRM): telewizor albo monitor pokazuje to, co ekran główny — także po zmianie jego grafiki
+    /// albo wideo.
+    func mirrorMain(_ itemID: String) {
+        guard canEdit, let source = mainScreen, source.id != itemID else { return }
+        update(itemID) {
+            SceneGraphics.clear(&$0)
+            $0.params["mirror"] = .text(source.id)
+        }
+    }
+
+    /// Koniec powielania: obraz albo wideo zostaje na telewizorze jako jego własny.
+    func stopMirror(_ itemID: String) {
+        guard canEdit else { return }
+        update(itemID) { $0.params["mirror"] = nil }
     }
 
     /// Plik PNG w treści żądania (`?op=graphic&id=…`, bez JSON) — jak w CRM.
@@ -844,21 +868,22 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Zmiana sceny (jeden krok cofania); telewizory powielające ekran główny (u467) idą za każdą zmianą jego grafiki albo wideo.
     func apply(_ next: [SceneItem], commit: Bool = true) {
         if commit { record(snapshot) }
-        items = next
+        items = SceneGraphics.syncMirrors(next)
     }
 
     /// Przeciąganie na rzucie: na żywo, na końcu jeden krok cofania.
     func drag(_ next: [SceneItem], finished: Bool) {
         if !finished {
             if dragBase == nil { dragBase = snapshot }
-            items = next
+            items = SceneGraphics.syncMirrors(next)
             return
         }
         record(dragBase ?? snapshot)
         dragBase = nil
-        items = next
+        items = SceneGraphics.syncMirrors(next)
     }
 
     func update(_ id: String, _ change: (inout SceneItem) -> Void) {

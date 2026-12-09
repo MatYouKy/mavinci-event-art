@@ -31,7 +31,7 @@
  *   mavinci_live_wedding_show, mavinci_live_streaming - sekcje aplikacji desktopowej
  * - website_edit - edycja strony WWW (portfolio, usługi, zespół, itp.)
  * - presentations_view, presentations_manage - Strefa sprzedawcy → Prezentacje
- * - visualizations_view, visualizations_create, visualizations_manage - Wizualizacje (u466; dostęp do ofert daje je automatycznie)
+ * - visualizations_view, visualizations_create, visualizations_manage - Wizualizacje: korzystanie, tworzenie, zarządzanie (u466, u467)
  */
 
 import { IEmployee } from '@/app/(crm)/crm/employees/type';

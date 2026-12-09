@@ -590,6 +590,8 @@ final class VisualizationSCNView: SCNView {
         /// Wspólny obraz na kilka ekranów (u461): część obrazu na tym ekranie i klucz zestawu (jeden odtwarzacz wideo na zestaw).
         let span: SceneGraphics.Span?
         let spanKey: String?
+        /// Odtwarzacz wideo ekranu: zestaw wspólnego obrazu, ekran powielany przez telewizor (u467 — wideo równo z nim) albo element.
+        let player: String
         /// Parkiet z próbką podłogi ze zdjęcia: czy obraz próbki jest już wczytany (u407).
         let surfaceReady: Bool
         /// Światła włączone (u413): barwa i jasność światła urządzenia (szkło i odbłyśnik świecą); `nil` — zwykły wygląd.
@@ -819,13 +821,17 @@ final class VisualizationSCNView: SCNView {
             if item.kind == .table_round || item.kind == .table_rect { number += 1; tableNumber = number }
             let graphic = SceneGraphics.path(item)
             let video = SceneGraphics.video(item)
+            let spanKey = spans[item.id] == nil ? nil : SceneGraphics.span(item)
+            // Telewizor powielający ekran (u467) gra z odtwarzacza tego ekranu — wideo równo z nim.
+            let source = SceneGraphics.mirror(item).flatMap { id in store.items.first(where: { $0.id == id }) }
+            let player = source.map { spans[$0.id] == nil ? $0.id : SceneGraphics.span($0) ?? $0.id } ?? spanKey ?? item.id
             let key = ItemKey(item: item, size: entry(item)?.size, selected: store.selection.contains(item.id),
                               dimmed: store.editorMode == .room && !item.kind.roomElement, number: tableNumber,
                               ceiling: item.kind == .column ? store.ceiling : 0,
                               graphic: graphic, pictureReady: graphic.map { store.graphicImages[$0] != nil } ?? false,
                               video: video, videoReady: video.map { store.videoURLs[$0] != nil } ?? false,
                               gain: SceneGraphics.gain(SceneGraphics.level(item)),
-                              span: spans[item.id], spanKey: spans[item.id] == nil ? nil : SceneGraphics.span(item),
+                              span: spans[item.id], spanKey: spanKey, player: player,
                               surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
                               glow: glowByItem[item.id].map { ItemGlow(color: $0.color, level: $0.level) },
                               support: SceneGeometry.standSupport(item, store.items),
@@ -844,7 +850,7 @@ final class VisualizationSCNView: SCNView {
         // dopóki gra jakieś wideo.
         var playing = Set<String>()
         for item in store.items where itemNodes[item.id]?.key.videoReady == true {
-            if let video = SceneGraphics.video(item) { playing.insert(Self.playerKey(itemNodes[item.id]?.key.spanKey ?? item.id, video)) }
+            if let video = SceneGraphics.video(item) { playing.insert(Self.playerKey(itemNodes[item.id]?.key.player ?? item.id, video)) }
         }
         for key in Array(videoPlayers.keys) where !playing.contains(key) {
             videoPlayers[key]?.player.pause()
@@ -992,7 +998,7 @@ final class VisualizationSCNView: SCNView {
         let m = SCNMaterial()
         let imageAspect = Double(image.width) / Double(max(1, image.height))
         // Wideo (u422): odtwarzacz jako obraz frontu, wycinek z proporcji klatki (klatka ma proporcje filmu).
-        if let video = key.video, key.videoReady, let player = videoPlayer(key.spanKey ?? item.id, video) {
+        if let video = key.video, key.videoReady, let player = videoPlayer(key.player, video) {
             plane = croppedQuad(width: screen.width, height: screen.height, crop: Self.pictureCrop(image: imageAspect, screen: aspect, span: key.span))
             m.diffuse.contents = player
         } else if let span = key.span {

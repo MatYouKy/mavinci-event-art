@@ -2321,6 +2321,20 @@ extension SceneStructures {
         ]
         static func stand(_ key: String) -> Stand { stands[key] ?? stands["ava1500"]! }
 
+        /// Wysokość środka ekranu na stojaku (u467, jak `tvStandRange` w CRM): dowolna — od najniżej opuszczonej belki uchwytu
+        /// (wysuwane kolumny całe w dolnych, belka 2 cm nad złączem) do 5 m; zakres z karty producenta (`Stand.height`) — tylko opis.
+        static func standRange(_ S: Stand) -> ClosedRange<Double> {
+            let low = ((S.joint + S.plateH / 2 + 0.02) * 1000).rounded() / 1000
+            return low...heightRange.upperBound
+        }
+
+        /// Półka stojaka (u467, jak `tvStandShelf` w CRM): 5 cm pod spodem telewizora, nie wyżej niż na karcie; `nil` — nie mieści
+        /// się nad podstawą.
+        static func standShelf(_ S: Stand, center: Double, h: Double) -> Double? {
+            let top = Swift.min(S.shelfZ, center - h / 2 - 0.05)
+            return top - S.shelfT >= S.deckZ1 + 0.1 ? top : nil
+        }
+
         /// Obudowa, szyba (środek względem środka obudowy: `sy` w lewo, `dz` w górę; `glassX` — czoło szyby od środka obudowy),
         /// ustawienie, stojak, środek obudowy nad podstawą (`center`) i w przód od punktu elementu (`x`).
         struct Spec: Equatable {
@@ -2424,7 +2438,8 @@ extension SceneStructures {
             switch spec.mount {
             case .stand:
                 let S = stand(spec.stand)
-                spec.center = Swift.min(S.height.upperBound, Swift.max(S.height.lowerBound, wanted))
+                let range = standRange(S)
+                spec.center = Swift.min(range.upperBound, Swift.max(range.lowerBound, wanted))
                 spec.x = S.upperD / 2 + S.plateT + S.railsT + spec.d / 2
             case .wall:
                 spec.center = Swift.max(spec.h / 2, Swift.min(heightRange.upperBound, Swift.max(heightRange.lowerBound, wanted)))
@@ -2544,7 +2559,10 @@ extension SceneStructures {
                     tube(S.lowerW, S.lowerD, sy * S.poleSpacing / 2, S.deckZ1, S.joint)
                     tube(S.upperW, S.upperD, sy * S.poleSpacing / 2, S.joint, top)
                 }
-                metal.box(S.shelfX0, S.shelfX0 + S.shelfD, -S.shelfW / 2, S.shelfW / 2, S.shelfZ - S.shelfT, S.shelfZ)
+                // Półka pod telewizorem (u467: przy nisko opuszczonym telewizorze niżej, bez miejsca — bez półki).
+                if let shelf = T.standShelf(S, center: Z, h: spec.h) {
+                    metal.box(S.shelfX0, S.shelfX0 + S.shelfD, -S.shelfW / 2, S.shelfW / 2, shelf - S.shelfT, shelf)
+                }
                 // Belka uchwytu na kolumnach i szyny VESA do telewizora (nie dłuższe niż telewizor).
                 let xp = S.upperD / 2
                 metal.box(xp, xp + S.plateT, -S.plateW / 2, S.plateW / 2, Z - S.plateH / 2, Z + S.plateH / 2)

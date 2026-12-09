@@ -1073,7 +1073,7 @@ export interface TvStand {
   label: string;
   /** Przekątne ekranu z karty producenta ["]. */
   inches: [number, number];
-  /** Wysokość środka uchwytu VESA nad podłogą [m] (regulacja). */
+  /** Wysokość środka uchwytu VESA nad podłogą [m] (regulacja z karty producenta; od u467 tylko opis — `tvStandRange`). */
   height: [number, number];
   /** Podstawa: szerokość (w poprzek), głębokość [m]. */
   base: { w: number; d: number };
@@ -1254,7 +1254,18 @@ export const tvStandOf = (params: Record<string, unknown>, inches: number): TvSt
 /** Przód kolumn stojaka do tyłu telewizora: kolumna, belka uchwytu, szyny VESA. */
 const tvStandFront = (S: TvStand) => S.pole.upper[1] / 2 + S.plate.t + S.rails.t;
 
-/** Wysokość środka ekranu z parametru (na stojaku — w zakresie stojaka), bez parametru — 1,5 m. */
+/**
+ * Wysokość środka ekranu na stojaku (u467): dowolna — od najniżej opuszczonej belki uchwytu (wysuwane kolumny całe w dolnych,
+ * belka 2 cm nad złączem kolumn) do 5 m; zakres z karty producenta (`TvStand.height`) zostaje tylko jako opis stojaka.
+ */
+export const tvStandRange = (S: TvStand): [number, number] => [Math.round((S.pole.joint + S.plate.h / 2 + 0.02) * 1000) / 1000, TV.height.max];
+/** Półka stojaka (regulowana): 5 cm pod spodem telewizora, nie wyżej niż na karcie; `null` — nie mieści się nad podstawą. */
+export function tvStandShelf(S: TvStand, center: number, h: number): number | null {
+  const top = Math.min(S.shelf.z, center - h / 2 - 0.05);
+  return top - S.shelf.t >= S.deck.z1 + 0.1 ? top : null;
+}
+
+/** Wysokość środka ekranu z parametru (na stojaku — od najniższej belki uchwytu do 5 m), bez parametru — 1,5 m. */
 export function tvSpec(params: Record<string, unknown>, entry: TvCard | null, library: TvLibrary | null): TvSpec {
   const body = tvBody(params, entry, library);
   const mount = tvMountOf(params);
@@ -1263,7 +1274,8 @@ export function tvSpec(params: Record<string, unknown>, entry: TvCard | null, li
   const want = Number.isFinite(raw) ? raw : TV.height.default;
   if (mount === 'stand') {
     const S = TV_STANDS[stand];
-    return { ...body, mount, stand, center: Math.min(S.height[1], Math.max(S.height[0], want)), x: tvStandFront(S) + body.d / 2 };
+    const [low, high] = tvStandRange(S);
+    return { ...body, mount, stand, center: Math.min(high, Math.max(low, want)), x: tvStandFront(S) + body.d / 2 };
   }
   if (mount === 'wall') {
     return { ...body, mount, stand, center: Math.max(body.h / 2, Math.min(TV.height.max, Math.max(TV.height.min, want))), x: TV.wall + body.d / 2 };
@@ -1364,7 +1376,9 @@ export function tvMeshes(spec: TvSpec): MeyerMesh[] {
         tube(S.pole.lower, (sy * S.pole.spacing) / 2, S.deck.z1, S.pole.joint);
         tube(S.pole.upper, (sy * S.pole.spacing) / 2, S.pole.joint, top);
       }
-      metal.box(S.shelf.x0, S.shelf.x0 + S.shelf.d, -S.shelf.w / 2, S.shelf.w / 2, S.shelf.z - S.shelf.t, S.shelf.z);
+      // Półka pod telewizorem (u467: przy nisko opuszczonym telewizorze niżej, bez miejsca — bez półki).
+      const shelf = tvStandShelf(S, Z, spec.h);
+      if (shelf !== null) metal.box(S.shelf.x0, S.shelf.x0 + S.shelf.d, -S.shelf.w / 2, S.shelf.w / 2, shelf - S.shelf.t, shelf);
       // Belka uchwytu na kolumnach i szyny VESA do telewizora (nie dłuższe niż telewizor).
       const xp = S.pole.upper[1] / 2;
       metal.box(xp, xp + S.plate.t, -S.plate.w / 2, S.plate.w / 2, Z - S.plate.h / 2, Z + S.plate.h / 2);

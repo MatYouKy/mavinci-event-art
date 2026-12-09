@@ -13,8 +13,8 @@
 
 import { axisCoords, mirrorItem, mirroredName } from './visualizationLayout';
 import {
-  SCENE_GROUP_MAX_DEPTH, normalizeDegrees, sceneItemShape, sceneKindInfo, withItemDmx, type SceneAxis, type SceneCatalogEntry, type SceneItem,
-  type SceneKind, type SceneShape,
+  SCENE_GROUP_MAX_DEPTH, normalizeDegrees, remapScreenMirrors, sceneItemShape, sceneKindInfo, withItemDmx, type SceneAxis, type SceneCatalogEntry,
+  type SceneItem, type SceneKind, type SceneShape,
 } from './visualizationScene';
 
 export const groupPath = (item: SceneItem): string[] => item.groups ?? [];
@@ -336,7 +336,9 @@ function copyUnits(
       created.push(withGroups(copy.kind === 'fixture' ? { ...copy, params: withItemDmx(copy.params, null) } : copy, [...unit.context, ...own]));
     }
   }
-  return { items: [...items, ...created], names: nextNames, created: created.map((i) => i.id), map };
+  // Telewizor skopiowany razem z ekranem, który powiela (u467) — powiela kopię ekranu.
+  const copies = remapScreenMirrors(created, new Map(Object.entries(map)));
+  return { items: [...items, ...copies], names: nextNames, created: copies.map((i) => i.id), map };
 }
 
 /** „Powiel…”: `copies` kopii zaznaczenia w kierunku `direction` (względem sceny), z odstępem `gap` między obrysami. */
@@ -542,7 +544,10 @@ export function placeBlock(block: BlockDraft, at: { x: number; y: number }, axis
   const nextNames = { ...names };
   const used = new Set(Object.values(names));
   const spans = new Map<string, string>();
+  const ids = new Map<string, string>();
   const created = block.items.map((item) => {
+    const id = newId();
+    ids.set(item.id, id);
     const groups = groupPath(item).map((g) => {
       if (!remap.has(g)) {
         const id = newId();
@@ -555,11 +560,13 @@ export function placeBlock(block: BlockDraft, at: { x: number; y: number }, axis
       return remap.get(g)!;
     });
     return withGroups({
-      ...freshCopy(item, spans, newId), id: newId(),
+      ...freshCopy(item, spans, newId), id,
       x: r3(at.x + item.x * c - item.y * s), y: r3(at.y + item.x * s + item.y * c), rotation: normalizeDegrees(item.rotation + axis.rotation),
     }, groups);
   });
-  return { items: created, names: nextNames, created: created.map((i) => i.id) };
+  // Telewizor z grupy powiela ekran z tej samej grupy (u467) — wstawioną kopię ekranu.
+  const placed = remapScreenMirrors(created, ids);
+  return { items: placed, names: nextNames, created: placed.map((i) => i.id) };
 }
 
 /** Opis grupy z biblioteki: „6 el.: Bufet, 3 × Dekoracja, 2 × Głośnik”. */

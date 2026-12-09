@@ -1657,12 +1657,13 @@ export function itemSpan(item: Pick<SceneItem, 'kind' | 'params'>): string | nul
   return typeof value === 'string' && value && itemGraphic(item) ? value : null;
 }
 
-/** Parametry bez grafiki, wideo i wspólnego obrazu ekranów (jasność ekranu zostaje). */
+/** Parametry bez grafiki, wideo, wspólnego obrazu ekranów i powielenia ekranu głównego (jasność ekranu zostaje). */
 export function withoutGraphic(params: Record<string, SceneParamValue>): Record<string, SceneParamValue> {
   const out = { ...params };
   delete out.image;
   delete out.video;
   delete out.image_span;
+  delete out.mirror;
   return out;
 }
 
@@ -1702,6 +1703,81 @@ export function isScreenProp(item: Pick<SceneItem, 'kind'>, entry: Pick<SceneCat
   if (item.kind !== 'prop' || !entry) return false;
   const text = [entry.name, entry.brand, entry.model].filter(Boolean).join(' ');
   return /telewizor|\btv\b|monitor|ekran|display|\b\d{2,3}\s?(?:"|”|cali|cal)/i.test(text);
+}
+
+// MARK: Powielenie ekranu głównego (u467)
+
+/** Elementy, które mogą powielać ekran: telewizor i inny sprzęt z ekranem (monitor). */
+export const MIRROR_KINDS: SceneKind[] = ['tv', 'prop'];
+
+/** Ekran, który element powiela (`params.mirror` — id ekranu w scenie), albo `null`. */
+export function itemMirror(item: Pick<SceneItem, 'kind' | 'params'>): string | null {
+  const value = item.params.mirror;
+  return MIRROR_KINDS.includes(item.kind) && typeof value === 'string' && value ? value : null;
+}
+
+/**
+ * Ekran główny do powielenia (u467): największy ekran LED w scenie — pole frontu z kabinetów karty, bez karty — liczba kabinetów;
+ * kilka równych — pierwszy. `null` — w scenie nie ma ekranu LED.
+ */
+export function mainScreen(items: SceneItem[], entryOf: (item: SceneItem) => Pick<SceneCatalogEntry, 'size_m'> | null): SceneItem | null {
+  let best: SceneItem | null = null;
+  let bestArea = -1;
+  for (const item of items) {
+    if (item.kind !== 'led_wall') continue;
+    const size = entryOf(item)?.size_m;
+    const cabinets = num(item.params.cols, 8) * num(item.params.rows, 5);
+    const area = size ? cabinets * size.w * size.h : cabinets;
+    if (area > bestArea + 1e-9) {
+      best = item;
+      bestArea = area;
+    }
+  }
+  return best;
+}
+
+/**
+ * Powielone ekrany (u467): telewizor albo monitor z `params.mirror` pokazuje to, co ekran źródłowy — jego grafikę albo wideo
+ * (cały obraz, bez wspólnego obrazu ekranów), z własną jasnością. Źródło usunięte, samo powielające albo bez frontu na grafikę —
+ * powielenie znika, obraz zostaje. Edytor (CRM i Mac) wywołuje to po każdej zmianie sceny, więc zapisana scena ma obraz na
+ * telewizorze — pliki wizualizatora i link dla klienta pokazują go bez dodatkowych reguł. Bez zmian — ta sama lista.
+ */
+export function syncScreenMirrors(items: SceneItem[]): SceneItem[] {
+  if (!items.some((item) => itemMirror(item))) return items;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  let changed = false;
+  const next = items.map((item) => {
+    const sourceId = itemMirror(item);
+    if (!sourceId) return item;
+    const source = byId.get(sourceId);
+    if (!source || source.id === item.id || itemMirror(source) || !canHaveGraphic(source)) {
+      const params = { ...item.params };
+      delete params.mirror;
+      changed = true;
+      return { ...item, params };
+    }
+    const image = itemGraphic(source);
+    const video = image && VIDEO_KINDS.includes(item.kind) ? itemVideo(source) : null;
+    if (item.params.image === (image ?? undefined) && item.params.video === (video ?? undefined) && item.params.image_span === undefined) return item;
+    const params = { ...item.params };
+    delete params.image;
+    delete params.video;
+    delete params.image_span;
+    if (image) params.image = image;
+    if (video) params.video = video;
+    changed = true;
+    return { ...item, params };
+  });
+  return changed ? next : items;
+}
+
+/** Powielenia ekranów w kopiach (u467): kopia powiela kopię źródła, gdy źródło też skopiowano (`map` — stare id → nowe). */
+export function remapScreenMirrors(items: SceneItem[], map: Map<string, string>): SceneItem[] {
+  return items.map((item) => {
+    const source = itemMirror(item);
+    const copy = source ? map.get(source) : undefined;
+    return copy ? { ...item, params: { ...item.params, mirror: copy } } : item;
+  });
 }
 
 // MARK: Telewizory (u460)
@@ -2227,6 +2303,13 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         return { scene: null, error: `${info.label}: jasność ekranu od 0 do 100%.` };
       }
       if (Math.round(n) !== SCREEN_LEVEL_DEFAULT) params.screen_level = Math.round(n);
+    }
+    // Powielenie ekranu głównego (u467): id ekranu w scenie — telewizor i inny sprzęt z ekranem.
+    if (source.mirror !== undefined && source.mirror !== null && source.mirror !== '') {
+      if (!MIRROR_KINDS.includes(kind) || typeof source.mirror !== 'string' || !ID.test(source.mirror)) {
+        return { scene: null, error: `${info.label}: nieprawidłowe powielenie ekranu.` };
+      }
+      params.mirror = source.mirror;
     }
     if (kind === 'truss') {
       // Horyzont przy kratownicy poziomej (u448).

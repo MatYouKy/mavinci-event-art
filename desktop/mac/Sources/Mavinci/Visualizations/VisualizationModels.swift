@@ -1654,11 +1654,12 @@ enum SceneGraphics {
         return value
     }
 
-    /// Parametry bez grafiki, wideo i wspólnego obrazu ekranów (jasność ekranu zostaje).
+    /// Parametry bez grafiki, wideo, wspólnego obrazu ekranów i powielenia ekranu głównego (jasność ekranu zostaje).
     static func clear(_ item: inout SceneItem) {
         item.params["image"] = nil
         item.params["video"] = nil
         item.params["image_span"] = nil
+        item.params["mirror"] = nil
     }
 
     /// Części wspólnego obrazu (jak `screenSpans` w CRM): ekrany z tym samym kluczem i grafiką; kolejność od lewej do prawej widza
@@ -1733,6 +1734,72 @@ enum SceneGraphics {
         guard item.kind == .prop, let entry else { return false }
         let text = [entry.name, entry.brand ?? "", entry.model ?? ""].joined(separator: " ")
         return text.range(of: #"telewizor|\btv\b|monitor|ekran|display|\b\d{2,3}\s?(?:"|”|cali|cal)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    // MARK: Powielenie ekranu głównego (u467, jak `itemMirror`, `mainScreen`, `syncScreenMirrors` w CRM)
+
+    /// Telewizor i inny sprzęt z ekranem (monitor) — mogą powielać ekran.
+    static let mirrorKinds: Set<SceneKind> = [.tv, .prop]
+
+    /// Ekran, który element powiela (`params["mirror"]` — id ekranu w scenie), albo `nil`.
+    static func mirror(_ item: SceneItem) -> String? {
+        guard mirrorKinds.contains(item.kind), let value = item.params["mirror"]?.string, !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// Ekran główny do powielenia: największy ekran LED w scenie (pole frontu z kabinetów karty, bez karty — liczba kabinetów);
+    /// kilka równych — pierwszy; `nil` — w scenie nie ma ekranu LED.
+    static func mainScreen(_ items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?) -> SceneItem? {
+        var best: SceneItem?
+        var bestArea = -1.0
+        for item in items where item.kind == .led_wall {
+            let cabinets = item.number("cols", 8) * item.number("rows", 5)
+            let area = entry(item)?.size.map { cabinets * $0.w * $0.h } ?? cabinets
+            if area > bestArea + 1e-9 {
+                best = item
+                bestArea = area
+            }
+        }
+        return best
+    }
+
+    /// Powielone ekrany: telewizor albo monitor z `params["mirror"]` pokazuje to, co ekran źródłowy — jego grafikę albo wideo (cały
+    /// obraz, bez wspólnego obrazu ekranów), z własną jasnością. Źródło usunięte, samo powielające albo bez frontu na grafikę —
+    /// powielenie znika, obraz zostaje. Edytor wywołuje to po każdej zmianie sceny (zapisana scena ma obraz na telewizorze).
+    /// Bez zmian — ta sama tablica.
+    static func syncMirrors(_ items: [SceneItem]) -> [SceneItem] {
+        guard items.contains(where: { mirror($0) != nil }) else { return items }
+        var byID: [String: SceneItem] = [:]
+        for item in items { byID[item.id] = item }
+        var next = items
+        var changed = false
+        for index in next.indices {
+            guard let sourceID = mirror(next[index]) else { continue }
+            guard let source = byID[sourceID], source.id != next[index].id, mirror(source) == nil, canHave(source) else {
+                next[index].params["mirror"] = nil
+                changed = true
+                continue
+            }
+            let image = path(source)
+            let film = image != nil && videoKinds.contains(next[index].kind) ? video(source) : nil
+            let current = next[index].params
+            if current["image"]?.string == image && current["video"]?.string == film && current["image_span"] == nil { continue }
+            next[index].params["image"] = image.map { SceneParam.text($0) }
+            next[index].params["video"] = film.map { SceneParam.text($0) }
+            next[index].params["image_span"] = nil
+            changed = true
+        }
+        return changed ? next : items
+    }
+
+    /// Powielenia w kopiach: kopia powiela kopię źródła, gdy źródło też skopiowano (`map` — stare id → nowe).
+    static func remapMirrors(_ items: [SceneItem], _ map: [String: String]) -> [SceneItem] {
+        items.map { item in
+            guard let source = mirror(item), let copy = map[source] else { return item }
+            var next = item
+            next.params["mirror"] = .text(copy)
+            return next
+        }
     }
 }
 

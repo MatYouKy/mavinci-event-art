@@ -86,14 +86,15 @@ export const PERMISSION_SCOPE_GROUPS: PermissionScopeGroup[] = [
     ],
   },
   {
-    // Wizualizacje (u466): osobna sekcja menu i własne zakresy (RLS `visualizations_can`, migracja 20261212330000).
+    // Wizualizacje (u466): osobna sekcja menu i własne zakresy — od u467 jedyne (dostęp do ofert ich nie daje; RLS
+    // `visualizations_can`, migracja 20261212340000).
     key: 'visualizations',
     label: 'Wizualizacje',
     description: 'Sceny na rzutach sal: widoki i link dla klienta, pliki Capture i MAPP 3D dla magazynu.',
     scopes: [
-      { key: 'visualizations_view', label: 'Wizualizacje — podgląd', description: 'Widzi wizualizacje publiczne, swoje i przypięte do ofert, eventów i zapytań, które widzi. Dostęp do ofert daje ten zakres automatycznie.' },
-      { key: 'visualizations_create', label: 'Wizualizacje — tworzenie', description: 'Tworzy wizualizacje i zmienia te przypisane do siebie (scena, przeliczenie, link dla klienta, wysłanie do magazynu). Tworzenie ofert daje ten zakres automatycznie.' },
-      { key: 'visualizations_manage', label: 'Wizualizacje — zarządzanie', description: 'Zmienia, przypisuje i usuwa wszystkie wizualizacje. „Zarządzanie ofertami” daje ten zakres automatycznie.' },
+      { key: 'visualizations_view', label: 'Wizualizacje — korzystanie', description: 'Otwiera wizualizacje publiczne, swoje i przypięte do ofert, eventów i zapytań, które widzi: widok 3D, pliki, link dla klienta. Bez tworzenia i zmian.' },
+      { key: 'visualizations_create', label: 'Wizualizacje — tworzenie', description: 'Tworzy wizualizacje (też „Zacznij od tej”) i zmienia przypisane do siebie: scena, przeliczenie, link dla klienta, wysłanie do magazynu.' },
+      { key: 'visualizations_manage', label: 'Wizualizacje — zarządzanie', description: 'Zmienia, przypisuje i usuwa wszystkie wizualizacje.' },
     ],
   },
   {

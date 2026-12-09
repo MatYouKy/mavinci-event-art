@@ -8,7 +8,7 @@ import {
   AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
   Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
   ChevronDown, ChevronUp, Film, ImageMinus, ImagePlus, Lock, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, Unlock,
-  UserRound, X,
+  Unlink, UserRound, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -26,6 +26,7 @@ import {
   fixSpeakerStacks, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemSpan, itemVideo, screenLevel, withScreenLevel, withoutGraphic,
+  itemMirror, mainScreen, syncScreenMirrors,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
   stageTopColor, stageTopCover, withItemDmx,
   TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide, TRUSS_HORIZON_SIDES,
@@ -77,7 +78,8 @@ import { dmxRows, freePatch, type DmxRow } from '@/lib/CRM/visualizations/visual
 import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
   isMirrorBallCard, isStanchionCard, stanchionOf, towerSegmentKey,
-  type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, type TvMount, type TvStandKey,
+  type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, tvStandRange, type TvMount,
+  type TvStandKey,
 } from '@/lib/CRM/visualizations/visualizationStructures';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
@@ -262,7 +264,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         if (fixed.names.length) {
           showSnackbar(`Subwoofer nie stoi na statywie: ${fixed.names.join(', ')} — przestawione na podłogę. Zapisz wizualizację.`, 'info');
         }
-        setItems(fixed.items);
+        // Telewizory powielające ekran główny (u467) — obraz jak na nim teraz (np. po zmianie w starszej wersji aplikacji).
+        setItems(syncScreenMirrors(fixed.items));
         setRoom(nextRoom);
         setSettings(nextSettings);
         setGroupNames(nextNames);
@@ -518,20 +521,21 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       if (undo.current.length > 100) undo.current.shift();
       redo.current = [];
     }
-    setItems(next);
+    // Telewizory powielające ekran główny (u467) idą za każdą zmianą jego grafiki albo wideo.
+    setItems(syncScreenMirrors(next));
   }, []);
 
   const dragBase = useRef<EditorSnapshot | null>(null);
   const onCanvasChange = (next: SceneItem[], commit: boolean) => {
     if (!commit) {
       if (!dragBase.current) dragBase.current = snapshot();
-      setItems(next);
+      setItems(syncScreenMirrors(next));
       return;
     }
     const base = dragBase.current ?? snapshot();
     dragBase.current = null;
     record(base);
-    setItems(next);
+    setItems(syncScreenMirrors(next));
   };
 
   const doUndo = () => {
@@ -633,22 +637,35 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   };
   /** Telewizory i monitory w scenie (bez źródła) — „Powiel na telewizory”. */
   const screenProps = (exceptId: string) => latest.current.filter((i) => i.id !== exceptId && isScreenProp(i, catalogEntry(i)));
-  /** Grafika albo wideo i jasność ekranu na wszystkie telewizory w scenie (jeden krok cofania). */
+  /**
+   * „Powiel na telewizory” (od u467 — powielenie): wszystkie telewizory i monitory pokazują to, co ten ekran LED, także po
+   * zmianie jego grafiki albo wideo; jasność telewizorów jak ekranu (jeden krok cofania).
+   */
   const copyToScreens = (sourceId: string) => {
     const source = latest.current.find((i) => i.id === sourceId);
-    const image = source ? itemGraphic(source) : null;
-    if (!source || !image) return;
-    const video = itemVideo(source);
+    if (!source || !itemGraphic(source)) return;
     const targets = new Set(screenProps(sourceId).map((i) => i.id));
     if (!targets.size) { showSnackbar('W scenie nie ma telewizora ani monitora (inny sprzęt z ekranem).', 'info'); return; }
-    apply(latest.current.map((item) => {
-      if (!targets.has(item.id)) return item;
-      const params = withScreenLevel({ ...withoutGraphic(item.params), image }, screenLevel(source));
-      if (video) params.video = video;
-      return { ...item, params };
-    }));
-    showSnackbar(`${video ? 'Wideo' : 'Grafika'} z „${source.name}” na ${targets.size} ${targets.size === 1 ? 'ekranie' : 'ekranach'} — zapisz wizualizację.`, 'success');
+    apply(latest.current.map((item) => (targets.has(item.id)
+      ? { ...item, params: withScreenLevel({ ...withoutGraphic(item.params), mirror: source.id }, screenLevel(source)) } : item)));
+    const n = targets.size;
+    const shown = n === 1 ? 'ekran pokazuje' : screensWord(n) === 'ekrany' ? 'ekrany pokazują' : 'ekranów pokazuje';
+    showSnackbar(`${n} ${shown} to, co „${source.name}” — zapisz wizualizację.`, 'success');
   };
+  /** Ekran główny (u467): największy ekran LED w scenie. */
+  const mainScreenOf = (list: SceneItem[]) => mainScreen(list, catalogEntry);
+  /** „Powiel ekran główny” (u467): telewizor albo monitor pokazuje to, co ekran główny — także po zmianie jego grafiki albo wideo. */
+  const mirrorMain = (itemId: string) => {
+    const source = mainScreenOf(latest.current);
+    if (!canEdit || !source || source.id === itemId) return;
+    update(itemId, (item) => ({ ...item, params: { ...withoutGraphic(item.params), mirror: source.id } }));
+  };
+  /** Koniec powielania: obraz albo wideo zostaje na telewizorze jako jego własny. */
+  const stopMirror = (itemId: string) => update(itemId, (item) => {
+    const params = { ...item.params };
+    delete params.mirror;
+    return { ...item, params };
+  });
   // MARK: Wspólny obraz na kilka ekranów (u461)
 
   /** Zaznaczone elementy z frontem na grafikę (ekrany LED, telewizory, ścianki) — wspólny obraz. */
@@ -1817,6 +1834,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             onCopy: () => copyToScreens(item.id),
           } : null,
           shared: itemSpan(item) !== null,
+          mirror: isScreenProp(item, catalogEntry(item)) ? (() => {
+            const source = itemMirror(item) ? items.find((i) => i.id === itemMirror(item)) ?? null : null;
+            const main = mainScreenOf(items);
+            return { source: source?.name ?? null, main: main && main.id !== item.id ? main.name : null, onMirror: () => mirrorMain(item.id), onStop: () => stopMirror(item.id) };
+          })() : null,
         } : null}
         passage={passage} passageStatus={PASSAGE_KINDS.includes(item.kind) ? passageStatus(item) : null}
         group={!inGroup && groupPath(item).length ? {
@@ -2505,6 +2527,11 @@ function ItemPanel({
     url: string | null; has: boolean; onChoose: () => void; onRemove: () => void;
     /** Wspólny obraz na kilka ekranów (u461) — ten ekran ma część obrazu. */
     shared: boolean;
+    /**
+     * Powielenie ekranu głównego (u467, telewizor i monitor): nazwa powielanego ekranu (`null` — nie powiela), nazwa ekranu
+     * głównego (`null` — brak ekranu LED), włączenie i koniec powielania; `null` — element bez powielania.
+     */
+    mirror: { source: string | null; main: string | null; onMirror: () => void; onStop: () => void } | null;
     screen: {
       video: boolean; level: number; onChooseVideo: () => void; onLevel: (level: number, commit: boolean) => void; copies: number; onCopy: () => void;
     } | null;
@@ -2893,10 +2920,18 @@ function ItemPanel({
             : <p className="text-xs text-[#e5e4e2]/60">Grafika wgrana (podgląd po odświeżeniu).</p>)}
           {graphic.screen?.video && <p className="text-[11px] text-[#e5e4e2]/60">Wideo gra w widoku w pętli, bez dźwięku. Na podglądzie — klatka z wideo (z niej pliki wizualizatora).</p>}
           {graphic.shared && <p className="text-[11px] text-[#d3bb73]">Część wspólnego obrazu ekranów — zmiana tutaj dotyczy tylko tego ekranu.</p>}
+          {graphic.mirror?.source && <p className="text-[11px] text-[#d3bb73]">Powiela „{graphic.mirror.source}” — pokazuje to samo co on.</p>}
           {canEdit && (
             <div className="flex flex-wrap gap-1">
-              <button type="button" className={secondaryButton} onClick={graphic.onChoose}><ImagePlus className="h-4 w-4" />{graphic.has && !graphic.screen?.video ? 'Zmień grafikę…' : 'Wgraj grafikę…'}</button>
-              {graphic.screen && <button type="button" className={secondaryButton} onClick={graphic.screen.onChooseVideo}><Film className="h-4 w-4" />{graphic.screen.video ? 'Zmień wideo…' : 'Wgraj wideo MP4…'}</button>}
+              <button type="button" className={secondaryButton} onClick={graphic.onChoose}><ImagePlus className="h-4 w-4" />{graphic.has && !graphic.screen?.video && !graphic.mirror?.source ? 'Zmień grafikę…' : 'Wgraj grafikę…'}</button>
+              {graphic.screen && <button type="button" className={secondaryButton} onClick={graphic.screen.onChooseVideo}><Film className="h-4 w-4" />{graphic.screen.video && !graphic.mirror?.source ? 'Zmień wideo…' : 'Wgraj wideo MP4…'}</button>}
+              {graphic.mirror && !graphic.mirror.source && graphic.mirror.main && (
+                <button type="button" className={secondaryButton} onClick={graphic.mirror.onMirror}
+                  title={`Pokazuje to, co „${graphic.mirror.main}” (największy ekran LED) — także po zmianie jego grafiki albo wideo.`}>
+                  <Copy className="h-4 w-4" />Powiel ekran główny
+                </button>
+              )}
+              {graphic.mirror?.source && <button type="button" className={secondaryButton} onClick={graphic.mirror.onStop}><Unlink className="h-4 w-4" />Przestań powielać</button>}
               {graphic.has && <button type="button" className={secondaryButton} onClick={graphic.onRemove}><ImageMinus className="h-4 w-4" />Usuń</button>}
             </div>
           )}
@@ -2911,7 +2946,7 @@ function ItemPanel({
           )}
           {canEdit && graphic.screen && graphic.screen.copies > 0 && (
             <button type="button" className={secondaryButton} onClick={graphic.screen.onCopy}
-              title="Ta sama grafika albo wideo i jasność na wszystkich telewizorach i monitorach w scenie.">
+              title="Wszystkie telewizory i monitory pokazują to, co ten ekran — także po zmianie grafiki albo wideo.">
               <Copy className="h-4 w-4" />Powiel na telewizory ({graphic.screen.copies})
             </button>
           )}
@@ -4093,7 +4128,8 @@ function TvPanel({ item, entry, canEdit, onChange, onEquipment, stands }: {
   const own = entry ? tvCardInches(entry.catalog, tvLibrary(entry.catalog)) : null;
   const S = TV_STANDS[spec.stand];
   const card = stands?.[spec.stand] ?? null;
-  const range: [number, number] = spec.mount === 'stand' ? S.height : [TV.height.min, TV.height.max];
+  // Na stojaku (u467) — dowolna wysokość: od najniżej opuszczonej belki uchwytu do 5 m.
+  const range: [number, number] = spec.mount === 'stand' ? tvStandRange(S) : [TV.height.min, TV.height.max];
   const set = (patch: Record<string, SceneParamValue | null>, name?: string) => {
     const params = { ...item.params };
     for (const [key, value] of Object.entries(patch)) {

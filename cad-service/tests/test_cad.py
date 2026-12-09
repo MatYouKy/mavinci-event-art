@@ -2067,16 +2067,16 @@ def test_tv():
     assert b1 == pytest.approx((1.0 + front + 0.074, 0.731, 1.5 + 0.4215), abs=1e-6)
     assert (m1[1] - m0[1], m1[0] - m0[0]) == pytest.approx((0.848, 0.577), abs=1e-6)  # podstawa z karty North Bayou
     assert m0[2] == pytest.approx(0.0, abs=1e-9) and m1[2] == pytest.approx(1.5 + a["rails"]["h"] / 2, abs=1e-6)
-    # Sony: model z pliku (obrócony o 90°), środek ekranu w zakresie stojaka Neomounts.
+    # Sony: model z pliku (obrócony o 90°), środek ekranu 2 m — od u467 dowolna wysokość na stojaku (ponad zakresem z karty).
     (b0, b1), (m0, m1) = boxes["Sony"]
-    assert (b0[2] + b1[2]) / 2 == pytest.approx(S["m1950e"]["height"][1], abs=1e-3)
+    assert (b0[2] + b1[2]) / 2 == pytest.approx(2.0, abs=1e-3)
     assert b1[0] - b0[0] == pytest.approx(1.8986, abs=1e-3) and b1[1] - b0[1] == pytest.approx(0.0717, abs=1e-3)
     assert (m1[0] - m0[0], m1[1] - m0[1]) == pytest.approx((1.22, 0.71), abs=1e-6)
     sony_parts = [p for p in parts if p.item.name == "Sony"]
     n = S["m1950e"]
     x = n["pole"]["upper"][1] / 2 + n["plate"]["t"] + n["rails"]["t"] + 0.0717 / 2
     assert _picture_front(scene, scene.items[1], geo, sony_parts) == pytest.approx(
-        (x + 0.03373, -0.9413, 0.94129, 1.66 - 0.52668, 1.66 + 0.53632), abs=1e-4)
+        (x + 0.03373, -0.9413, 0.94129, 2.0 - 0.52668, 2.0 + 0.53632), abs=1e-4)
     # Ściana: 98", tył 3 cm od ściany (punkt elementu), środek ekranu 1,8 m; ramka 12 mm, dół 22 mm.
     w98, h98 = structures.tv_screen_size(98)
     (b0, b1), (m0, m1) = boxes["Ściana"]
@@ -2091,6 +2091,31 @@ def test_tv():
         scene.items[3].params = {"diagonal": 43, "mount": "feet", **bad}
         with pytest.raises(ValueError):
             expand_scene(scene)
+
+
+def test_tv_stand_height():
+    """Stojak telewizora (u467): dowolna wysokość od najniżej opuszczonej belki uchwytu do 5 m (jak ``tvStandRange`` w CRM);
+    półka 5 cm pod telewizorem, przy nisko opuszczonym niżej, bez miejsca — bez półki."""
+    from mavinci_cad import structures
+
+    S = structures.TV_STANDS
+    assert structures.tv_stand_range(S["ava1500"]) == (1.065, 5.0)
+    assert structures.tv_stand_range(S["m1950e"]) == (1.18, 5.0)
+    spec = structures.tv_spec(55, None, None, "stand", "ava1500", 0.5)
+    assert spec["center"] == pytest.approx(1.065)
+    assert structures.tv_spec(98, None, None, "stand", "m1950e", 2.4)["center"] == pytest.approx(2.4)
+    a = S["ava1500"]
+    assert structures.tv_stand_shelf(a, 1.5, 0.84) == a["shelf"]["z"]
+    assert structures.tv_stand_shelf(a, 1.1, 0.84) == pytest.approx(1.1 - 0.42 - 0.05)
+    assert structures.tv_stand_shelf(a, 1.065, 1.5) is None
+    # Kolumny do belki uchwytu na 2,4 m; półka na karcie (telewizor wysoko).
+    high = structures.tv_spec(98, None, None, "stand", "m1950e", 2.4)
+    mesh = structures.tv_mount_mesh(high)
+    n = S["m1950e"]
+    assert mesh.bounds[1][2] == pytest.approx(2.4 + max(n["plate"]["h"], min(n["rails"]["h"], high["h"] - 0.04)) / 2, abs=1e-6)
+    low = structures.tv_spec(65, None, None, "stand", "ava1500", 1.065)
+    shelf = structures.tv_stand_shelf(a, low["center"], low["h"])
+    assert shelf is not None and shelf < a["shelf"]["z"]
 
 
 def test_picture_span(tmp_path):

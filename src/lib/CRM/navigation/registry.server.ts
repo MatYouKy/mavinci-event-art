@@ -227,14 +227,14 @@ export const allNavigation: NavigationItemDTO[] = [
   },
   {
     // Wizualizacje (u466 — osobna sekcja, dawniej w Strefie sprzedawcy): scena na rzucie sali, widoki i link dla klienta, pliki
-    // Capture i MAPP 3D dla magazynu. Własne uprawnienia `visualizations_*`; dostęp do ofert daje je automatycznie (RLS:
-    // `visualizations_can`, migracja 20261212330000). Pracownikom z zapisaną kolejnością menu staje za Strefą sprzedawcy.
+    // Capture i MAPP 3D dla magazynu. Tylko własne uprawnienia `visualizations_*` — korzystanie, tworzenie, zarządzanie (u467;
+    // RLS: `visualizations_can`, migracja 20261212340000). Pracownikom z zapisaną kolejnością menu staje za Strefą sprzedawcy.
     key: 'visualizations',
     name: 'Wizualizacje',
     href: '/crm/visualizations',
     iconKey: 'visualizations',
     module: 'visualizations',
-    anyPermissions: ['visualizations_view', 'visualizations_create', 'visualizations_manage', 'offers_view', 'offers_create', 'offers_manage'],
+    anyPermissions: ['visualizations_view', 'visualizations_create', 'visualizations_manage'],
   },
   {
     key: 'offers',

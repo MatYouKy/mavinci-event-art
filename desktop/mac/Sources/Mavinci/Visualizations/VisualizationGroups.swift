@@ -409,7 +409,9 @@ enum SceneGroups {
                 created.append(with(placed, unit.context + own))
             }
         }
-        return CopyResult(items: items + created, names: nextNames, created: created.map(\.id), map: map)
+        // Telewizor skopiowany razem z ekranem, który powiela (u467) — powiela kopię ekranu.
+        let copies = SceneGraphics.remapMirrors(created, map)
+        return CopyResult(items: items + copies, names: nextNames, created: copies.map(\.id), map: map)
     }
 
     /// Kopia zaznaczenia w tym samym miejscu (u428, Option + przeciągnięcie — kopię przesuwa przeciąganie; jak `duplicateInPlace` w CRM).
@@ -616,6 +618,7 @@ enum SceneGroups {
         var used = Set(names.values)
         var created: [SceneItem] = []
         var spans: [String: String] = [:]
+        var ids: [String: String] = [:]
         for item in block.items {
             var groups: [String] = []
             for g in path(item) {
@@ -633,11 +636,14 @@ enum SceneGroups {
             }
             var placed = freshCopy(item, spans: &spans)
             placed.id = newID()
+            ids[item.id] = placed.id
             placed.x = r3(px + item.x * c - item.y * s)
             placed.y = r3(py + item.x * s + item.y * c)
             placed.rotation = SceneGeometry.normalize(item.rotation + axis.rotation)
             created.append(with(placed, groups))
         }
-        return CopyResult(items: created, names: nextNames, created: created.map(\.id))
+        // Telewizor z grupy powiela ekran z tej samej grupy (u467) — wstawioną kopię ekranu.
+        let inserted = SceneGraphics.remapMirrors(created, ids)
+        return CopyResult(items: inserted, names: nextNames, created: inserted.map(\.id))
     }
 }
