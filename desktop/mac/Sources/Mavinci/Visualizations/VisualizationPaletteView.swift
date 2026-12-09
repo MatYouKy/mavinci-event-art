@@ -182,6 +182,18 @@ struct VisualizationPaletteView: View {
                     // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”).
                     loose.append(PaletteLeaf(id: "stanchion", label: "Słupki z kordonem z magazynu…", color: kind.color, action: .other,
                                              other: (.stanchion, "kordon")))
+                } else if kind == .furniture {
+                    // Meble i parawany (u471): gotowe meble spoza magazynu i karty z magazynu z wyszukiwania (także bez wymiarów).
+                    var leaves = SceneFurniture.presets.map { f in
+                        PaletteLeaf(id: "furniture:\(f.id)", label: f.label, color: kind.color, choice: VisualizationPaletteChoice(kind: .furniture, preset: f.id))
+                    }
+                    leaves.append(PaletteLeaf(id: "furniture:screen-card", label: "Parawan z magazynu…", color: kind.color, action: .other,
+                                              other: (.furniture, "parawan")))
+                    leaves.append(PaletteLeaf(id: "furniture:chair-card", label: "Krzesło z magazynu…", color: kind.color, action: .other,
+                                              other: (.furniture, "krzesło")))
+                    leaves.append(PaletteLeaf(id: "furniture:stool-card", label: "Hoker z magazynu…", color: kind.color, action: .other,
+                                              other: (.furniture, "hoker")))
+                    branches.append(PaletteBranch(id: "furniture", label: kind.label, leaves: leaves))
                 } else if kind == .decor {
                     for preset in DecorPreset.all {
                         loose.append(PaletteLeaf(id: "decor:\(preset.id)", label: preset.label, color: Color(nsColor: NSColor(hex: preset.color) ?? .gray),

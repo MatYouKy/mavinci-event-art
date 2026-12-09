@@ -48,6 +48,7 @@ KINDS = {
     "mirror_ball", # kula lustrzana z silnikiem (u452)
     "stanchion",   # słupki z kordonem (u454)
     "tv",          # telewizor na stojaku, nóżkach albo ścianie (u460)
+    "furniture",   # meble sceniczne i parawany (u471)
 }
 
 LAYERS = {
@@ -66,6 +67,7 @@ LAYERS = {
     "mirror_ball": "Oświetlenie",
     "stanchion": "Efekty i dodatki",
     "tv": "Ekran LED",
+    "furniture": "Meble",
 }
 
 

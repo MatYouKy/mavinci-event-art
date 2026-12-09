@@ -995,6 +995,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 kind = .stanchion
             } else if SceneStructures.Tv.isCard(card) {
                 kind = .tv
+            } else if SceneFurniture.cardType(card) != nil {
+                // Meble i parawany (u471): karta mebla albo parawanu wybrana jako „inny sprzęt”.
+                kind = .furniture
             }
         }
         // Telewizor (u460): najpierw karty stojaków z magazynu (stojak liczy się do listy sprzętu).
@@ -1066,6 +1069,12 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             // Kula lustrzana (u452): średnica z nowej karty — parametr tylko bez karty; telewizor (u460) — przekątna tak samo.
             if $0.kind == .mirror_ball, entry.catalog.size != nil { $0.params["diameter"] = nil }
             if $0.kind == .tv, SceneStructures.Tv.cardInches(entry.catalog) != nil { $0.params["diagonal"] = nil }
+            // Meble i parawany (u471): rodzaj i wygląd z nowej karty, wymiary z karty (bez własnych).
+            if $0.kind == .furniture {
+                for key in ["width", "height", "panels", "style", "color"] { $0.params[key] = nil }
+                if let type = SceneFurniture.cardType(entry.catalog) { $0.params["type"] = .text(type.rawValue) }
+                if let style = SceneFurniture.cardStyle(entry.catalog) { $0.params["style"] = .text(style.rawValue) }
+            }
         }
     }
 

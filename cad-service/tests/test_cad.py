@@ -1588,6 +1588,61 @@ def test_retro_and_bar_fixtures():
         expand_scene(scene)
 
 
+def test_furniture():
+    """Meble i parawany (u471, jak ``visualizationFurniture.ts`` w CRM): rodzaj, wymiary i ustawienia z CRM — sprawdzone; bryły
+    w obrysie na podłodze; parawan w zygzak (panele po ``w / panels``); w scenie warstwa „Meble”, klucz z ustawień."""
+    from mavinci_cad import furniture
+
+    def spec(**kw):
+        base = {"type": "chair", "w": 0.46, "d": 0.52, "h": 0.88, "seats": 1, "color": "#2a2a2d", "style": "frame", "panels": 1, "fold": 0,
+                "thickness": 0}
+        base.update(kw)
+        return base
+
+    assert furniture.shade("#c9ab74", 0.82) == "#a58c5f"
+    hinges = furniture.screen_hinges(2.8, 4, 20)
+    assert len(hinges) == 5 and all(math.hypot(hinges[k + 1][0] - hinges[k][0], hinges[k + 1][1] - hinges[k][1]) == pytest.approx(0.7)
+                                    for k in range(4))
+    for bad in ({"type": "stół"}, {"color": "red"}, {"style": "szkło"}, {"h": 5}, {"fold": 90}, {"type": "screen", "panels": 1}):
+        with pytest.raises(ValueError):
+            furniture.check_spec(spec(**bad))
+    cases = {
+        "sofa": spec(type="sofa", w=2.27, d=0.88, h=0.8, seats=3, color="#4f5560"),
+        "fotel": spec(type="armchair", w=0.86, d=0.86, h=0.8, color="#4f5560"),
+        "krzeslo": spec(),
+        "rezyser": spec(type="director", w=0.5, d=0.5, h=0.8, color="#1c1c1e"),
+        "hoker": spec(type="bar_stool", w=0.45, d=0.4, h=0.96, color="#1c1c1e"),
+        "vonyx": spec(type="screen", w=2.8, d=0.5434, h=1.2, color="#f2f1ec", style="frame", panels=4, fold=20, thickness=0.03),
+        "pikowany": spec(type="screen", w=3.5, d=0.23, h=1.2, color="#1a1a1d", style="quilted", panels=7, fold=25, thickness=0.02),
+        "trzcina": spec(type="screen", w=5.0, d=0.152, h=1.5, color="#c9ab74", style="reed", panels=17, fold=30, thickness=0.005),
+    }
+    for name, raw in cases.items():
+        s = furniture.check_spec(raw, name)
+        parts = furniture.furniture_parts(s)
+        pts = np.concatenate([p for _, p, _ in parts])
+        assert pts[:, 2].min() > -1e-6 and pts[:, 2].max() <= s["h"] + 0.006, name
+        if s["type"] != "screen":
+            assert abs(pts[:, 1]).max() <= s["w"] / 2 + 0.03 and abs(pts[:, 0]).max() <= s["d"] / 2 + 0.03, name
+        for _, _, nrm in parts:
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6), name
+    reed = furniture.furniture_parts(furniture.check_spec(cases["trzcina"]))
+    assert {c for c, _, _ in reed} == {"#c9ab74", "#a58c5f"}  # paski trzciny w dwóch odcieniach
+
+    scene = Scene(name="meble", catalog={})
+    scene.add(Item("furniture", "Sofa", x=1.0, z=0.6, params=cases["sofa"]))
+    scene.add(Item("furniture", "Sofa 2", x=4.0, z=0.6, params=dict(cases["sofa"])))
+    scene.add(Item("furniture", "Parawan", x=-2.0, params=cases["vonyx"]))
+    parts, geo = expand_scene(scene)
+    by = {p.item.name: p for p in parts}
+    assert by["Sofa"].geom_key == by["Sofa 2"].geom_key and by["Sofa"].layer == "Meble"
+    mesh = geo.mesh(by["Sofa"].geom_key).copy()
+    mesh.apply_transform(by["Sofa"].matrix)
+    assert float(mesh.bounds[0][2]) == pytest.approx(0.6, abs=1e-6) and float(mesh.bounds[1][2]) == pytest.approx(1.4, abs=1e-6)
+    scene.items[0].params = dict(cases["sofa"], seats=4)
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_bee_eye_k10():
     """Claypaky A.leda B-EYE K10 (u470, jak sekcja „A.leda B-EYE K10” w `visualizationStructures.ts`): model z marki, modelu i nazwy
     karty, bryła z rysunku producenta niezależnie od wymiarów karty (głowica w górę 479 mm, poziomo 423 mm, jarzmo 358 mm,

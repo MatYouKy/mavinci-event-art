@@ -7,13 +7,14 @@ import {
   type SceneKind,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
+import { FURNITURE_PRESETS } from '@/lib/CRM/visualizations/visualizationFurniture';
 import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
 import { inputClass } from '../social/socialUi';
 import VisualizationHint from './VisualizationHint';
 
 /*
  * Paleta edytora wizualizacji jako drzewo (CRM; Mac — `VisualizationPaletteView`): grupy (Scena i parkiet, Multimedia,
- * Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
+ * Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i meble, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
  * z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami) i „Kompozycje” (wazony
  * i świeczniki z piórami — „Na stoły” stawia kompozycję na zaznaczonych albo wszystkich stołach). Kliknięcie dodaje element
  * w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Szukanie filtruje liście drzewa. W trybie „Sala” paleta
@@ -112,6 +113,16 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
       } else if (info.kind === 'stanchion') {
         // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”).
         loose.push({ id: 'stanchion', label: 'Słupki z kordonem z magazynu…', color: info.color, action: 'other', other: { kind: 'stanchion', query: 'kordon' } });
+      } else if (info.kind === 'furniture') {
+        // Meble i parawany (u471): gotowe meble spoza magazynu i karty z magazynu z wyszukiwania (także bez wymiarów).
+        branches.push({
+          id: 'furniture', label: info.label, leaves: [
+            ...FURNITURE_PRESETS.map((f): Leaf => ({ id: `furniture:${f.id}`, label: f.label, color: info.color, choice: { kind: 'furniture', preset: f.id } })),
+            { id: 'furniture:screen-card', label: 'Parawan z magazynu…', color: info.color, action: 'other', other: { kind: 'furniture', query: 'parawan' } },
+            { id: 'furniture:chair-card', label: 'Krzesło z magazynu…', color: info.color, action: 'other', other: { kind: 'furniture', query: 'krzesło' } },
+            { id: 'furniture:stool-card', label: 'Hoker z magazynu…', color: info.color, action: 'other', other: { kind: 'furniture', query: 'hoker' } },
+          ],
+        });
       } else if (info.kind === 'decor') {
         for (const preset of DECOR_PRESETS) {
           loose.push({ id: `decor:${preset.id}`, label: preset.label, color: preset.color, choice: { kind: 'decor', preset: preset.id } });

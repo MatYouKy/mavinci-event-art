@@ -77,6 +77,10 @@ import FixtureLightFields from './VisualizationLightFields';
 import { GOBO_MAX_PX, checkSceneLighting, sceneLighting, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
 import { dmxRows, freePatch, type DmxRow } from '@/lib/CRM/visualizations/visualizationDmx';
 import {
+  FURNITURE, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureColor, furnitureOf, furnitureQuery, screenCardStyle,
+  type FurnitureType, type ScreenStyle,
+} from '@/lib/CRM/visualizations/visualizationFurniture';
+import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
   isMirrorBallCard, isStanchionCard, stanchionOf, towerSegmentKey,
   type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, tvStandRange, type TvMount,
@@ -1399,7 +1403,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     // telewizor.
     const kind: SceneKind = chosen === 'prop' && entry && isMirrorBallCard(entry.catalog) ? 'mirror_ball'
       : chosen === 'prop' && entry && isStanchionCard(entry.catalog) ? 'stanchion'
-        : chosen === 'prop' && entry && isTvCard(entry.catalog) ? 'tv' : chosen;
+        : chosen === 'prop' && entry && isTvCard(entry.catalog) ? 'tv'
+          // Meble i parawany (u471): karta mebla albo parawanu wybrana jako „inny sprzęt”.
+          : chosen === 'prop' && entry && furnitureCardType(entry.catalog) ? 'furniture' : chosen;
     // Telewizor (u460): najpierw karty stojaków z magazynu (stojak liczy się do listy sprzętu).
     if (kind === 'tv' && !standsReady && !tvStandsRef.current) {
       void loadTvStands().then(() => add(chosen, entry, preset, at, true));
@@ -1456,7 +1462,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       // Kula lustrzana (u452): średnica z nowej karty — parametr tylko bez karty; telewizor (u460) — przekątna tak samo.
       const replaced = latest.current.find((i) => i.id === picker.replace);
       const params = replaced?.kind === 'mirror_ball' && entry.catalog.size_m ? withoutParam(replaced.params, 'diameter')
-        : replaced?.kind === 'tv' && tvCardInches(entry.catalog, tvLibrary(entry.catalog)) !== null ? withoutParam(replaced.params, 'diagonal') : null;
+        : replaced?.kind === 'tv' && tvCardInches(entry.catalog, tvLibrary(entry.catalog)) !== null ? withoutParam(replaced.params, 'diagonal')
+          // Meble i parawany (u471): rodzaj i wygląd z nowej karty, wymiary z karty (bez własnych).
+          : replaced?.kind === 'furniture' ? furnitureFromCard(replaced.params, entry.catalog) : null;
       update(picker.replace, { equipmentId: entry.equipmentId, name: entry.catalog.name, ...(params ? { params } : {}) });
     } else {
       add(picker.kind, entry);
@@ -1819,7 +1827,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
         onDressTables={table ? () => dressAllTables(item) : null}
         onDuplicate={inGroup ? () => applyCopies(duplicateNearby(latest.current, ids, namesRef.current, newId)) : duplicate}
-        onEquipment={() => setPicker({ kind: item.kind, replace: item.id, ...(PICKER_QUERY[item.kind] ? { query: PICKER_QUERY[item.kind] } : {}) })}
+        onEquipment={() => setPicker({
+          kind: item.kind, replace: item.id,
+          ...(item.kind === 'furniture' ? { query: furnitureQuery(furnitureOf(item, null).type) } : PICKER_QUERY[item.kind] ? { query: PICKER_QUERY[item.kind] } : {}),
+        })}
         axis={axis} onMirror={inGroup ? () => applyCopies(mirrorSelection(latest.current, ids, namesRef.current, axis, newId)) : mirror}
         standing={standing}
         reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(item.id, v)}
@@ -2655,6 +2666,7 @@ function ItemPanel({
       {item.kind === 'mirror_ball' && <MirrorBallPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'stanchion' && <StanchionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'tv' && <TvPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} stands={tvStands} />}
+      {item.kind === 'furniture' && <FurniturePanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
         <TableDressingPanel item={item} canEdit={canEdit} onChange={onChange} ware={tableWare} owned={owned} nameOf={nameOf} onWare={onWare}
           onAllTables={onDressTables} />
@@ -4150,6 +4162,105 @@ function StanchionPanel({ item, entry, canEdit, onChange, onEquipment }: {
   );
 }
 
+/** Parametry mebla po wyborze nowej karty (u471): rodzaj i wygląd parawanu z karty, bez własnej szerokości i wysokości. */
+function furnitureFromCard(params: Record<string, SceneParamValue>, card: SceneCatalogItem['catalog']): Record<string, SceneParamValue> {
+  const next = Object.fromEntries(Object.entries(params).filter(([k]) => !['width', 'height', 'panels', 'style', 'color'].includes(k)));
+  const type = furnitureCardType(card);
+  if (type) next.type = type;
+  const style = screenCardStyle(card);
+  if (style) next.style = style;
+  return next;
+}
+
+/**
+ * Meble i parawany (u471): karta z magazynu (krzesło reżyserskie, hoker, parawan) albo gotowy mebel spoza magazynu, rodzaj, miejsca
+ * sofy, kolor; parawan — wygląd, panele, odchylenie paneli w zygzak, szerokość i wysokość.
+ */
+function FurniturePanel({ item, entry, canEdit, onChange, onEquipment }: {
+  item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void; onEquipment: () => void;
+}) {
+  const spec = furnitureOf(item, entry?.catalog ?? null);
+  const S = FURNITURE.screen;
+  const set = (patch: Record<string, SceneParamValue | null>, name?: string) => {
+    const params = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange(name ? { params, name } : { params });
+  };
+  const typeLabel = (type: FurnitureType) => FURNITURE_TYPES.find((t) => t.value === type)?.label ?? 'Mebel';
+  const setType = (type: FurnitureType) => {
+    const own = item.name === typeLabel(spec.type) || /^Sofa \d-osobowa$/.test(item.name);
+    set({ type, seats: type === 'sofa' ? 3 : null, style: null, panels: null, fold: null, width: null, height: null, color: null },
+      own ? (type === 'sofa' ? 'Sofa 3-osobowa' : typeLabel(type)) : undefined);
+  };
+  const colorLabel = spec.type === 'screen' ? 'Tkanina' : spec.type === 'sofa' || spec.type === 'armchair' ? 'Obicie' : 'Siedzisko';
+  const fromCard = entry?.catalog.size_m ?? null;
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <div>
+        <span className={label}>Z magazynu</span>
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-sm text-[#e5e4e2]">{entry ? entry.catalog.name : 'Spoza magazynu'}</span>
+          {canEdit && <button type="button" className={secondaryButton} onClick={onEquipment}>{entry ? 'Zmień' : 'Wybierz'}</button>}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {!entry && (
+          <label className="block">
+            <span className={label}>Rodzaj</span>
+            <select className={inputClass} disabled={!canEdit} value={spec.type} onChange={(e) => setType(e.target.value as FurnitureType)}>
+              {FURNITURE_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </label>
+        )}
+        {spec.type === 'sofa' && (
+          <label className="block">
+            <span className={label}>Miejsca</span>
+            <select className={inputClass} disabled={!canEdit} value={spec.seats}
+              onChange={(e) => set({ seats: Number(e.target.value) }, /^Sofa \d-osobowa$/.test(item.name) ? `Sofa ${e.target.value}-osobowa` : undefined)}>
+              <option value={2}>2</option>
+              <option value={3}>3</option>
+            </select>
+          </label>
+        )}
+        {spec.type === 'screen' && (
+          <label className="block">
+            <span className={label}>Wygląd</span>
+            <select className={inputClass} disabled={!canEdit} value={spec.style}
+              onChange={(e) => set({ style: e.target.value as ScreenStyle, panels: null, fold: null, color: null })}>
+              {SCREEN_STYLES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="block">
+          <span className={label}>{colorLabel}</span>
+          <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+            value={spec.color} onChange={(e) => set({ color: e.target.value.toLowerCase() === furnitureColor(spec.type, spec.style) ? null : e.target.value.toLowerCase() })} />
+        </label>
+      </div>
+      {spec.type === 'screen' && (
+        <div className="grid grid-cols-2 gap-2">
+          {spec.style !== 'reed' && (
+            <RoomDimension text="Panele" unit="szt." value={spec.panels} min={S.panels.min} max={S.panels.max} disabled={!canEdit}
+              onCommit={(v) => set({ panels: Math.round(v) })} />
+          )}
+          <RoomDimension text="Odchylenie paneli" unit="°" value={spec.fold} min={S.fold.min} max={S.fold.max} disabled={!canEdit}
+            onCommit={(v) => set({ fold: Math.round(v) })} />
+          <RoomDimension text="Szerokość (rozłożony)" value={spec.w} min={S.width.min} max={S.width.max} disabled={!canEdit}
+            onCommit={(v) => set({ width: v })} />
+          <RoomDimension text="Wysokość" value={spec.h} min={S.height.min} max={S.height.max} disabled={!canEdit}
+            onCommit={(v) => set({ height: v })} />
+        </div>
+      )}
+      <p className="text-xs text-[#e5e4e2]/50">
+        {plNumber(spec.w * 100, 0)} × {plNumber(spec.d * 100, 0)} × {plNumber(spec.h * 100, 0)} cm{fromCard ? ' · z karty' : ''}
+      </p>
+    </div>
+  );
+}
+
 /** Liczba z przecinkiem (cale, centymetry) do opisów w panelu. */
 const plNumber = (value: number, digits = 1) => (Math.round(value * 10 ** digits) / 10 ** digits).toLocaleString('pl-PL');
 
@@ -4242,7 +4353,9 @@ function CatalogPicker({ kind, items, initialQuery = '', onPick, onClose, onPlai
   // Kula lustrzana (u452), słupki z kordonem (u454), telewizor (u460): karty z wyszukiwania w całym magazynie, tylko tego rodzaju.
   const only = kind === 'mirror_ball' ? (item: SceneCatalogItem) => isMirrorBallCard(item.catalog)
     : kind === 'stanchion' ? (item: SceneCatalogItem) => isStanchionCard(item.catalog)
-      : kind === 'tv' ? (item: SceneCatalogItem) => isTvCard(item.catalog) : null;
+      : kind === 'tv' ? (item: SceneCatalogItem) => isTvCard(item.catalog)
+        // Meble i parawany (u471): karty mebli i parawanów z całego magazynu.
+        : kind === 'furniture' ? (item: SceneCatalogItem) => furnitureCardType(item.catalog) !== null : null;
   const searching = info.equipmentKind === 'any' || only !== null;
   const [query, setQuery] = useState(initialQuery);
   const [found, setFound] = useState<SceneCatalogItem[]>([]);
@@ -4251,8 +4364,8 @@ function CatalogPicker({ kind, items, initialQuery = '', onPick, onClose, onPlai
   useEffect(() => {
     if (!searching || query.trim().length < 2) { setFound([]); return; }
     const timer = setTimeout(() => {
-      // Telewizor (u460): także karty bez wymiarów — przekątna z nazwy karty.
-      visualizationGet('equipment', { q: query, ...(kind === 'tv' ? { all: '1' } : {}) }).then((data) => setFound(data.items || [])).catch(() => setFound([]));
+      // Telewizor (u460) i meble (u471): także karty bez wymiarów — przekątna z nazwy karty, wymiary typowe albo z karty producenta.
+      visualizationGet('equipment', { q: query, ...(kind === 'tv' || kind === 'furniture' ? { all: '1' } : {}) }).then((data) => setFound(data.items || [])).catch(() => setFound([]));
     }, 300);
     return () => clearTimeout(timer);
   }, [query, searching, kind]);

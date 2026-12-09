@@ -26,6 +26,7 @@ import {
   trussTowerMeshes, tvMeshes, tvScreenRect,
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
+import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
 // Wysokość stołu, powierzchnia pod punktem i spód statywu (u445) — w `visualizationScene.ts` (paczka do wizualizatora), tu dla zgodności.
@@ -416,6 +417,10 @@ export function sceneItemSolids(
     case 'stanchion':
       // Słupki z kordonem (u454): słupki w rzędzie, kordony między nimi.
       parts(stanchionMeshes(stanchionOf(item)), 0, 0, item.z);
+      break;
+    case 'furniture':
+      // Meble i parawany (u471): bryła z rodzaju, wymiarów (karta albo typowe) i ustawień; spód na wysokości elementu.
+      parts(furnitureMeshes(furnitureOf(item, entry)), 0, 0, item.z);
       break;
     case 'tv': {
       // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta, gdy wczytany) na stojaku, nóżkach

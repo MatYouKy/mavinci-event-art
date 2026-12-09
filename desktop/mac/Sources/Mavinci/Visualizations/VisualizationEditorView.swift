@@ -23,6 +23,11 @@ struct VisualizationEditorView: View {
     private var detail: VisualizationDetail? { store.payload?.visualization }
     private var plan: VisualizationPlan? { store.payload?.plan }
 
+    /// Początkowe szukanie przy „Zmień” sprzęt (u452, u454, u460): rodzaj z kartą z wyszukiwania; meble (u471) — według rodzaju mebla.
+    static func pickerQuery(_ item: SceneItem) -> String {
+        item.kind == .furniture ? SceneFurniture.of(item, nil).kind.query : item.kind.pickerQuery ?? ""
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             toolbar
@@ -51,7 +56,8 @@ struct VisualizationEditorView: View {
         .sheet(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } })) {
             if let picker {
                 VisualizationCatalogSheet(store: store, kind: picker.kind, initialQuery: picker.query,
-                                          plain: picker.kind.pickerQuery != nil && picker.replace == nil ? { store.add(picker.kind, entry: nil, at: scene.center) } : nil) { entry in
+                                          plain: picker.kind.pickerQuery != nil && picker.kind != .furniture && picker.replace == nil
+                                            ? { store.add(picker.kind, entry: nil, at: scene.center) } : nil) { entry in
                     if let replace = picker.replace { store.replaceEquipment(replace, with: entry) }
                     else { store.add(picker.kind, entry: entry, at: scene.center) }
                     self.picker = nil
@@ -216,10 +222,10 @@ struct VisualizationEditorView: View {
             if store.selection.count > 1 {
                 VisualizationSelectionPanel(store: store) { scene.repeatOpen = true }
                 // Ustawienia każdego elementu zaznaczonej grupy jeden pod drugim (u461).
-                VisualizationGroupItemsPanel(store: store, ceiling: ceiling) { item in picker = (item.kind, item.id, item.kind.pickerQuery ?? "") }
+                VisualizationGroupItemsPanel(store: store, ceiling: ceiling) { item in picker = (item.kind, item.id, Self.pickerQuery(item)) }
                     .id(store.selection.sorted().joined(separator: "|"))
             } else if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }) {
-                VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id, item.kind.pickerQuery ?? "") }
+                VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id, Self.pickerQuery(item)) }
             } else {
                 scenePanel
             }
@@ -907,6 +913,9 @@ struct VisualizationItemPanel: View {
                 if item.kind == .stanchion {
                     stanchionTools
                 }
+                if item.kind == .furniture {
+                    furnitureTools
+                }
                 if item.kind == .tv {
                     tvTools
                         .task(id: item.id) { await store.loadTvStands() }
@@ -1450,6 +1459,85 @@ struct VisualizationItemPanel: View {
             }
             .disabled(!store.canEdit)
         }
+    }
+
+    /// Meble i parawany (u471, jak `FurniturePanel` w CRM): karta z magazynu (krzesło reżyserskie, hoker, parawan) albo gotowy mebel
+    /// spoza magazynu, rodzaj, miejsca sofy, kolor; parawan — wygląd, panele, odchylenie paneli w zygzak, szerokość i wysokość.
+    @ViewBuilder private var furnitureTools: some View {
+        let F = SceneFurniture.self
+        let spec = F.of(item, entry?.catalog)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(entry?.catalog.name ?? "Spoza magazynu").font(.callout)
+                Spacer()
+                if store.canEdit { Button(entry == nil ? "Wybierz" : "Zmień", action: changeEquipment) }
+            }
+            if entry == nil {
+                Picker("Rodzaj", selection: Binding(get: { spec.kind }, set: { setFurnitureKind($0, from: spec.kind) })) {
+                    ForEach(F.Kind.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+            }
+            if spec.kind == .sofa {
+                Picker("Miejsca", selection: Binding(get: { spec.seats }, set: { seats in
+                    store.update(item.id) {
+                        $0.params["seats"] = .number(Double(seats))
+                        if $0.name.range(of: #"^Sofa \d-osobowa$"#, options: .regularExpression) != nil { $0.name = "Sofa \(seats)-osobowa" }
+                    }
+                })) {
+                    Text("2").tag(2); Text("3").tag(3)
+                }
+                .disabled(!store.canEdit)
+            }
+            if spec.kind == .screen {
+                Picker("Wygląd", selection: Binding(get: { spec.style }, set: { style in
+                    store.update(item.id) {
+                        $0.params["style"] = .text(style.rawValue)
+                        for key in ["panels", "fold", "color"] { $0.params[key] = nil }
+                    }
+                })) {
+                    ForEach(F.Style.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+            }
+            dressingColor(spec.kind == .screen ? "Tkanina" : spec.kind == .sofa || spec.kind == .armchair ? "Obicie" : "Siedzisko", spec.color, "color")
+            if spec.kind == .screen {
+                if spec.style != .reed {
+                    field("Panele [szt.]", Binding(get: { Double(spec.panels) }, set: { v in
+                        guard v.isFinite else { return }
+                        let n = Swift.min(Double(F.screenPanels.upperBound), Swift.max(Double(F.screenPanels.lowerBound), v.rounded()))
+                        store.update(item.id) { $0.params["panels"] = .number(n) }
+                    }), step: 1)
+                }
+                field("Odchylenie paneli [°]", Binding(get: { spec.fold }, set: { v in setFurnitureNumber("fold", v.rounded(), F.screenFold) }), step: 1)
+                field("Szerokość (rozłożony) [m]", Binding(get: { (spec.w * 100).rounded() / 100 }, set: { v in
+                    setFurnitureNumber("width", (v * 100).rounded() / 100, F.screenWidth)
+                }), step: 0.05)
+                field("Wysokość [m]", Binding(get: { (spec.h * 100).rounded() / 100 }, set: { v in
+                    setFurnitureNumber("height", (v * 100).rounded() / 100, F.screenHeight)
+                }), step: 0.05)
+            }
+            Text("\(Int((spec.w * 100).rounded())) × \(Int((spec.d * 100).rounded())) × \(Int((spec.h * 100).rounded())) cm"
+                 + (entry?.catalog.size != nil ? " · z karty" : ""))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Rodzaj mebla spoza magazynu (u471): ustawienia innego rodzaju usunięte; nazwa nadana z rodzaju idzie za nim, własna zostaje.
+    private func setFurnitureKind(_ kind: SceneFurniture.Kind, from old: SceneFurniture.Kind) {
+        store.update(item.id) {
+            let own = $0.name == old.label || $0.name.range(of: #"^Sofa \d-osobowa$"#, options: .regularExpression) != nil
+            $0.params["type"] = .text(kind.rawValue)
+            for key in ["seats", "style", "panels", "fold", "width", "height", "color"] { $0.params[key] = nil }
+            if kind == .sofa { $0.params["seats"] = .number(3) }
+            if own { $0.name = kind == .sofa ? "Sofa 3-osobowa" : kind.label }
+        }
+    }
+
+    private func setFurnitureNumber(_ key: String, _ value: Double, _ range: ClosedRange<Double>) {
+        guard value.isFinite else { return }
+        let v = Swift.min(range.upperBound, Swift.max(range.lowerBound, value))
+        store.update(item.id) { $0.params[key] = .number(v) }
     }
 
     /// Telewizor (u460, jak `TvPanel` w CRM): karta z magazynu albo spoza magazynu (przekątna), ustawienie (stojak, nóżki, ściana),
@@ -2601,6 +2689,8 @@ struct VisualizationCatalogSheet: View {
         case .mirror_ball: return SceneStructures.MirrorBall.isCard(item.catalog)
         case .stanchion: return SceneStructures.Stanchion.isCard(item.catalog)
         case .tv: return SceneStructures.Tv.isCard(item.catalog)
+        // Meble i parawany (u471): karty mebli i parawanów z całego magazynu.
+        case .furniture: return SceneFurniture.cardType(item.catalog) != nil
         default: return kind == .prop || item.sceneKind == kind
         }
     }
@@ -2647,8 +2737,8 @@ struct VisualizationCatalogSheet: View {
         .task(id: query) {
             guard searching else { return }
             try? await Task.sleep(nanoseconds: 300_000_000)
-            // Telewizor (u460): także karty bez wymiarów — przekątna z nazwy karty.
-            found = await store.searchEquipment(query, all: kind == .tv)
+            // Telewizor (u460) i meble (u471): także karty bez wymiarów — przekątna z nazwy karty, wymiary typowe albo z karty producenta.
+            found = await store.searchEquipment(query, all: kind == .tv || kind == .furniture)
         }
     }
 }

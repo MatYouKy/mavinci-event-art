@@ -27,7 +27,7 @@ const LAYERS: { label: string; layers: string[] }[] = [
   { label: 'Konstrukcje', layers: ['Konstrukcje'] },
   { label: 'Oświetlenie', layers: ['Oświetlenie'] },
   { label: 'Nagłośnienie', layers: ['Nagłośnienie'] },
-  { label: 'Stoły i krzesła', layers: ['Meble'] },
+  { label: 'Stoły i meble', layers: ['Meble'] },
   { label: 'Dekoracje i dodatki', layers: ['Efekty i dodatki'] },
 ];
 const PLANNING_LAYER = 'Predykcja';

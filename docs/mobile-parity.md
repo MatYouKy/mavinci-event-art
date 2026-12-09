@@ -3610,3 +3610,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneStructures.BeeEye`, `beeEyeModel`, `beeEyeMeshes`, `beeEyeBeam`, `FixtureSpec.beeEye` (`VisualizationStructures.swift`); `SceneGeometry.isBeeEye`, obrys i wysokość (`VisualizationModels.swift`).
 - cad-service: `BEE_EYE_K10`, `bee_eye_model`, `bee_eye_height`, `bee_eye_parts`, `fixture_parts` / `fixture_mesh` z `bee_eye` (`structures.py`), klucz bryły w `geometry.py`, test `test_bee_eye_k10`, README.
 - iPhone: bez zmian.
+
+## u471 — meble sceniczne i parawany
+
+- CRM: `visualizationFurniture.ts` (nowy: `FURNITURE`, `FURNITURE_TYPES`, `FURNITURE_PRESETS`, `SCREEN_STYLES`, `furnitureCardType`, `screenCardStyle`, `furnitureOf`, `screenHinges`, `furnitureFootprint`, `furnitureMeshes`); rodzaj `furniture` w `visualizationScene.ts` (paleta, nowy element, obrys, wysokość, sprawdzenie, pliki), bryła w `visualizationSolids.ts`; `FurniturePanel`, szukanie kart mebli, zmiana karty (`VisualizationEditor.tsx`); gałąź „Meble i parawany” (`VisualizationPalette.tsx`); grupa „Stoły i meble” (też link dla klienta).
+- Mac: `VisualizationFurniture.swift` (nowy: `SceneFurniture`); `SceneKind.furniture` z etykietą, grupą, kolorem, symbolem, obrysem, wysokością, nowym elementem i bryłą (`VisualizationModels.swift`); panel mebla i szukanie kart (`VisualizationEditorView.swift`); karta jako „inny sprzęt” i zmiana karty (`VisualizationsStore.swift`); gałąź palety (`VisualizationPaletteView.swift`).
+- cad-service: `furniture.py` (nowy), rodzaj `furniture` (`scene.py`, `geometry.py`), test `test_furniture`, README.
+- iPhone: bez zmian.

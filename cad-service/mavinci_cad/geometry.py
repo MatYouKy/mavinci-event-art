@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import meyer, structures, tableware
+from . import furniture, meyer, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix, speaker_cabinets
@@ -41,6 +41,7 @@ COLORS: dict[str, RGBA] = {
     "prop": (0.45, 0.45, 0.48, 1.0),
     "mirror": (0.83, 0.85, 0.87, 1.0),
     "stanchion": (0.72, 0.57, 0.23, 1.0),
+    "furniture": (0.44, 0.42, 0.39, 1.0),
     "tv": (0.09, 0.09, 0.1, 1.0),
     "tv_stand": (0.11, 0.11, 0.12, 1.0),
     "wall": (0.86, 0.85, 0.82, 1.0),
@@ -1082,6 +1083,13 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         n = int(count)
         key = geo.register(_key("stanchion", n, spacing, rope, post), lambda: structures.stanchion_mesh(n, spacing, rope, post))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["stanchion"])
+        return out
+    if item.kind == "furniture":
+        # Meble i parawany (u471, furniture.py): rodzaj, wymiary i ustawienia rozstrzygnięte w CRM; spód na ``z``.
+        spec = furniture.check_spec(p, item.name)
+        key = geo.register(_key("furniture", *(spec[k] for k in ("type", "w", "d", "h", "seats", "color", "style", "panels", "fold", "thickness"))),
+                           lambda: furniture.furniture_mesh(spec))
+        part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["furniture"])
         return out
     if item.kind == "tv":
         # Telewizor (u460, structures.py): obudowa z karty (korpus) albo z przekątnej, Sony FW-85BZ40L — gotowy model z pliku

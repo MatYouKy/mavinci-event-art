@@ -17,6 +17,9 @@ import { LIBRARY_MODELS, libraryModel } from './visualizationLibrary';
 import { QSC_KS_SIDE } from './visualizationQsc';
 import { LFC_STACK, formatSplays, meyerHardware, meyerModel, meyerRig } from './visualizationMeyer';
 import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
+import {
+  FURNITURE, FURNITURE_PRESETS, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureFootprint, furnitureOf, screenCardStyle,
+} from './visualizationFurniture';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   BEE_EYE_K10, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
@@ -39,7 +42,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv';
+  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -242,7 +245,7 @@ export const SCENE_GROUPS: { id: SceneGroup; label: string }[] = [
   { id: 'konstrukcje', label: 'Konstrukcje' },
   { id: 'oswietlenie', label: 'Oświetlenie' },
   { id: 'naglosnienie', label: 'Nagłośnienie' },
-  { id: 'meble', label: 'Stoły i krzesła' },
+  { id: 'meble', label: 'Stoły i meble' },
   { id: 'dekoracje', label: 'Dekoracje i dodatki' },
   { id: 'sala', label: 'Sala' },
 ];
@@ -279,6 +282,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'table_rect', label: 'Stół prostokątny', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
   { kind: 'buffet', label: 'Bufet', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
   { kind: 'seating', label: 'Krzesła w rzędach', equipmentKind: null, layer: 'Meble', color: '#3d3f4a', group: 'meble' },
+  // Meble sceniczne i parawany (u471): sofa, fotel, krzesła, hoker, parawan — gotowe albo karta z magazynu z wyszukiwania.
+  { kind: 'furniture', label: 'Meble i parawany', equipmentKind: null, layer: 'Meble', color: '#6f6a64', group: 'meble' },
   { kind: 'decor', label: 'Dekoracja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#adb5bd', group: 'dekoracje' },
   { kind: 'composition', label: 'Kompozycja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#d3bb73', group: 'dekoracje' },
   // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”), można też bez karty.
@@ -306,7 +311,7 @@ export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
   'stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door', 'audience', 'speaker_line',
 ];
 /** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
-export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv'];
+export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture'];
 /** Rodzaje przyciągane do ścian sali. */
 export const WALL_KINDS: SceneKind[] = ['window', 'door'];
 /** Elementy sali (grupa „Sala”: słup, okno, drzwi) — edytowane w trybie „Sala”, w aranżacji zablokowane. */
@@ -1590,6 +1595,17 @@ export function newSceneItem(
       Object.assign(params, { count: STANCHION.count.default, spacing: STANCHION.spacing.default, rope: 'red', post: 'gold' });
       if (!entry) name = 'Słupki z kordonem';
       break;
+    case 'furniture': {
+      // Meble sceniczne i parawany (u471): rodzaj z karty magazynu albo z gotowego wpisu palety (sofa — 2 albo 3 miejsca).
+      const ready = FURNITURE_PRESETS.find((f) => f.id === preset) ?? null;
+      const type = (entry ? furnitureCardType(entry.catalog) : null) ?? ready?.type ?? 'chair';
+      params.type = type;
+      if (type === 'sofa') params.seats = ready?.seats ?? 3;
+      if (type === 'screen') params.style = (entry ? screenCardStyle(entry.catalog) : null) ?? 'frame';
+      z = stageHeight;
+      if (!entry) name = ready?.label ?? 'Mebel';
+      break;
+    }
     case 'tv': {
       // Telewizor (u460): na stojaku (do 65" North Bayou, większy — Neomounts), środek ekranu 1,5 m; spoza magazynu — 65".
       const own = entry ? tvCardInches(entry.catalog, tvLibrary(entry.catalog)) : null;
@@ -2076,6 +2092,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Telewizor (u460): obudowa z podstawą stojaka, nóżkami albo uchwytem ściennym.
       ({ x0, x1, y0, y1 } = tvFootprint(tvOf(item, entry)));
       break;
+    case 'furniture':
+      // Meble i parawany (u471): obrys mebla, parawan — zygzak paneli ze stopkami.
+      ({ x0, x1, y0, y1 } = furnitureFootprint(furnitureOf(item, entry)));
+      break;
     case 'table_rect': {
       const chairs = num(p.sides, 2) > 0 && num(p.seats_per_side, 0) > 0 ? CHAIR_ZONE_M : 0;
       const half = num(p.length, 1.8) / 2;
@@ -2244,6 +2264,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'mirror_ball': return item.z;
     case 'stanchion': return item.z + STANCHION.height;
     case 'tv': return item.z + tvTop(tvOf(item, entry));
+    case 'furniture': return item.z + furnitureOf(item, entry).h;
     default: return item.z + size.h;
   }
 }
@@ -2422,6 +2443,39 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (source.post !== undefined) {
         if (!STANCHION_POSTS.some((r) => r.value === source.post)) return { scene: null, error: `${info.label}: nieznany kolor słupków.` };
         params.post = String(source.post);
+      }
+    }
+    if (kind === 'furniture') {
+      // Meble i parawany (u471): rodzaj, miejsca sofy, kolor, wygląd parawanu, panele, odchylenie paneli, szerokość i wysokość.
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      if (given('type')) {
+        if (!FURNITURE_TYPES.some((t) => t.value === source.type)) return { scene: null, error: `${info.label}: nieznany rodzaj mebla.` };
+        params.type = String(source.type);
+      }
+      if (given('seats')) {
+        if (source.seats !== 2 && source.seats !== 3) return { scene: null, error: `${info.label}: sofa ma 2 albo 3 miejsca.` };
+        params.seats = source.seats;
+      }
+      if (given('color')) {
+        if (typeof source.color !== 'string' || !HEX_COLOR.test(source.color)) return { scene: null, error: `${info.label}: kolor w zapisie #rrggbb.` };
+        params.color = source.color.toLowerCase();
+      }
+      if (given('style')) {
+        if (!SCREEN_STYLES.some((t) => t.value === source.style)) return { scene: null, error: `${info.label}: nieznany wygląd parawanu.` };
+        params.style = String(source.style);
+      }
+      const S = FURNITURE.screen;
+      const limits: [string, string, { min: number; max: number }, boolean][] = [
+        ['panels', 'panele', S.panels, true], ['fold', 'odchylenie paneli', S.fold, false],
+        ['width', 'szerokość parawanu', S.width, false], ['height', 'wysokość parawanu', S.height, false],
+      ];
+      for (const [key, label, range, whole] of limits) {
+        if (!given(key)) continue;
+        const n = typeof source[key] === 'number' ? (source[key] as number) : NaN;
+        if (!Number.isFinite(n) || n < range.min || n > range.max || (whole && !Number.isInteger(n))) {
+          return { scene: null, error: `${info.label}: ${label} od ${range.min} do ${range.max}.` };
+        }
+        params[key] = whole ? n : round(n, 3);
       }
     }
     if (kind === 'tv') {
@@ -2841,17 +2895,22 @@ export function cadScene(
       problems.push(`${item.name}: sprzętu nie ma już w magazynie — pominięty.`);
       continue;
     }
-    // Słupki z kordonem (u454) i telewizor (u460): bryła z parametrów — karta bez wymiarów dostaje wymiary słupka (typowe)
-    // albo obudowy telewizora z przekątnej.
-    const own = item.kind === 'stanchion' || item.kind === 'tv';
+    // Słupki z kordonem (u454), telewizor (u460) i meble (u471): bryła z parametrów — karta bez wymiarów dostaje wymiary słupka
+    // (typowe), obudowy telewizora z przekątnej albo mebla (typowe; parawan Vonyx — z karty producenta).
+    const own = item.kind === 'stanchion' || item.kind === 'tv' || item.kind === 'furniture';
     if (entry && !entry.size_m && !own) {
       problems.push(`${item.name}: na karcie sprzętu brakuje wymiarów — pominięty.`);
       continue;
     }
     if (entry) {
       const tv = item.kind === 'tv' ? tvOf(item, entry) : null;
+      const furniture = item.kind === 'furniture' ? furnitureOf(item, entry) : null;
       usedCatalog[entry.key] = own && !entry.size_m
-        ? { ...cadCatalogFields(entry, models), size_m: tv ? { w: tv.w, d: tv.d, h: tv.h } : { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height } }
+        ? {
+          ...cadCatalogFields(entry, models),
+          size_m: tv ? { w: tv.w, d: tv.d, h: tv.h } : furniture ? { w: round(furniture.w, 3), d: round(Math.max(0.01, furniture.d), 3), h: round(furniture.h, 3) }
+            : { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height },
+        }
         : cadCatalogFields(entry, models);
     }
     const at = local(item.x, item.y);
@@ -3009,6 +3068,15 @@ export function cadScene(
         // Słupki z kordonem (u454): liczba, rozstaw, kordon i słupki (`structures.stanchion_parts`).
         const spec = stanchionOf(item);
         Object.assign(params, { count: spec.count, spacing: round(spec.spacing, 3), rope: spec.rope, post: spec.post });
+        break;
+      }
+      case 'furniture': {
+        // Meble i parawany (u471): rodzaj i wymiary z karty albo typowe, ustawienia (`furniture.furniture_parts`).
+        const f = furnitureOf(item, entry);
+        Object.assign(params, {
+          type: f.type, w: round(f.w, 4), d: round(f.d, 4), h: round(f.h, 4), seats: f.seats, color: f.color, style: f.style, panels: f.panels,
+          fold: round(f.fold, 2), thickness: round(f.thickness, 4),
+        });
         break;
       }
       case 'tv': {

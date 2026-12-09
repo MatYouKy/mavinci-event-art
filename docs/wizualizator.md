@@ -758,6 +758,14 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - Obrys na rzucie i wysokość elementu (np. co stoi na wierzchu) — z rysunku (360 × 358 mm), nie z karty. Karta „A.LEDA Bee Eyes K10” ma 22 × 30 × 38 cm — oryginał Claypaky to 36 × 36 × 48 cm (14,5–15 kg); jeśli Wasze głowy są oryginałami albo wiernymi kopiami, warto poprawić wymiary na karcie.
 - To samo w CRM (`BEE_EYE_K10`, `beeEyeModel`, `beeEyeHeight`), na Macu (`SceneStructures.BeeEye`, `beeEyeMeshes`) i w plikach wizualizatora (cad-service: `bee_eye_model`, `bee_eye_parts`) — pliki po wdrożeniu cad-service i „Przelicz”. W Capture głowa jest nadal z biblioteki Capture (typ „A.leda B-EYE K10”).
 
+### Meble sceniczne i parawany (u471)
+
+- Nowy rodzaj **„Meble i parawany”** (Dodaj → Stoły i meble → Meble i parawany): **Sofa 3-osobowa**, **Sofa 2-osobowa**, **Fotel**, **Krzesło**, **Krzesło reżyserskie**, **Hoker barowy**, **Parawan** (spoza magazynu) oraz **Parawan / Krzesło / Hoker z magazynu…** — wyszukiwanie w całym magazynie (także karty bez wymiarów, np. Vonyx DJ SCREEN). Karta mebla albo parawanu wybrana jako „Inny sprzęt” też staje się meblem. Nowy mebel staje na powierzchni pod spodem (scena, podest) przodem do widowni.
+- Bryły z wymiarów karty albo typowe: sofa — nóżki, cokół, poduszki siedziska i pochylone poduszki oparcia (po jednej na miejsce, 65 cm na miejsce), podłokietniki z wałkiem (88 × 80 cm, 2,27 m / 1,62 m szerokości); fotel 86 × 86 × 80 cm; krzesło — metalowe nogi, siedzisko 46 cm, oparcie; krzesło reżyserskie (karta 50 × 50 × 80 cm) — słupki, podłokietniki, krzyżaki pod siedziskiem, płótno siedziska i oparcia; hoker barowy składany (karta 45 × 40 × 96 cm) — rurki w X, podnóżek, siedzisko, poduszka oparcia.
+- **Parawan**: panele w zygzak (co drugi odchylony o „Odchylenie paneli”, domyślnie 20–30°). Wygląd: **rama z tkaniną (Lycra)** — Vonyx DJ Screen z karty producenta (4 panele 70 × 120 cm, rama z rurek na stopkach; karta w magazynie nie ma wymiarów), **pikowany** — panele z guzikami pikowania co 15 cm (karta „Parawan materiałowy - czarny”: 350 × 120 cm → 7 paneli po 50 cm), **trzcinowy** — mata z pasków trzciny w dwóch odcieniach, w zygzak co 30 cm (karta „Parawan trzcinowy”: 500 × 150 cm). Panel w edytorze: wygląd, panele, odchylenie, szerokość (rozłożony) i wysokość, kolor tkaniny.
+- Kolor obicia / siedziska / tkaniny w panelu; sofa — 2 albo 3 miejsca; mebel spoza magazynu — „Rodzaj”. Mebel z karty liczy się w sprzęcie jak inne karty.
+- To samo w CRM (`visualizationFurniture.ts`), na Macu (`VisualizationFurniture.swift`) i w plikach wizualizatora (cad-service: `furniture.py`, rodzaj `furniture`, warstwa „Meble”) — pliki po wdrożeniu cad-service. Grupa palety „Stoły i krzesła” nazywa się teraz „Stoły i meble”.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.
