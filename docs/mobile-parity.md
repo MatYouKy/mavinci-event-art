@@ -3553,3 +3553,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneItem.locked`, `isLocked`, `SceneGraphics.Span`, `screensWord`, `span`, `clear`, `spans` (`VisualizationModels.swift`); `lockedAmong`, `refuseLocked`, `setLocked`, strażnicy, `askRemoval(_:)`, `pendingRemovalKept`, `duplicateItems`, `mirrorItems`, `uploadGraphic`, `uploadVideo`, `spanTargets`, `placeSpan`, `removeSpan`, `quickLink`, zaznaczenie po `placeOnPole` / `addStageStairs` (`VisualizationsStore.swift`); `pictureCrop`, wspólny odtwarzacz, kłódka przy przeciąganiu i obrocie, menu (`VisualizationCanvasView.swift`); kłódka i `inGroup` w `VisualizationItemPanel`, kłódka i `spanTools` w `VisualizationSelectionPanel`, `VisualizationGroupItemsPanel` (`VisualizationEditorView.swift`); `freshCopy` (`VisualizationGroups.swift`); `chooseSpan` (`VisualizationGraphics.swift`); ikona kłódki (`VisualizationSceneListView.swift`).
 - cad-service: `picture_mesh(…, part, canvas)`, `_picture_span` (`image_part`, `image_canvas`) w `geometry.py`; test `test_picture_span`; README.
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u462 — widoki ze znakiem wodnym (JPG) w magazynie wizualizacji
+
+- Baza: migracja `20261212320000_visualization_jpeg.sql` — `image/jpeg` w typach koszyka `visualizations` (widoki `_znak.jpg` z u410).
+- CRM i Mac (wspólny serwer `src/lib/native/visualizations.ts`): komunikat przy typie pliku spoza listy koszyka — typ i migracja.
+- cad-service, iPhone: bez zmian.

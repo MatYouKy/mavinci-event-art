@@ -1148,7 +1148,12 @@ async function runBuild(ctx: NativeContext, id: string, onRevision?: (revision: 
       const file = String((job!.report.pliki as Row)?.[key] || `${key}.bin`).replace(/^wizualizacja_/, '');
       const path = `${id}/${revision}-${stamp}/${file}`;
       const { error } = await bucket.upload(path, bytes, { contentType: mime(path), upsert: true, cacheControl: '31536000' });
-      if (error) fail(`Błąd podczas zapisywania plików wizualizacji: ${error.message}`);
+      // Typ pliku spoza listy koszyka (np. widoki ze znakiem wodnym .jpg przed migracją 20261212320000) — co zrobić.
+      if (error) {
+        fail(/mime type .* is not supported/i.test(error.message)
+          ? `Magazyn wizualizacji nie przyjmuje plików .${path.split('.').pop()} — uruchom migrację 20261212320000. Przeliczenie się nie zapisało.`
+          : `Błąd podczas zapisywania plików wizualizacji: ${error.message}`);
+      }
       stored[key] = path;
     }
   };
