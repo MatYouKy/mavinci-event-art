@@ -2,6 +2,7 @@
 i ``VisualizationPeople.swift`` na Macu: DJ (słuchawki przy uchu), wokalista (mikrofon przy ustach), gitarzysta, basista,
 perkusista (na stołku za zestawem perkusyjnym) i klawiszowiec (klawiatura 88 klawiszy na statywie X). Postać przodem w +x,
 stopy na z = 0, środek w (0, 0); budowana dla wzrostu 178 cm i skalowana do wzrostu z CRM razem z instrumentem.
+Od u476 postać kobiety (``body: "female"``): węższe ramiona, talia i szersze biodra, długie włosy; wokalistka w sukience do kolan.
 """
 
 from __future__ import annotations
@@ -14,10 +15,11 @@ import trimesh
 from .structures import _Pieces, to_mesh
 
 ROLES = ("dj", "vocalist", "guitarist", "bassist", "drummer", "keyboardist")
+BODIES = ("male", "female")
 HEIGHT = (1.5, 2.0)
 BASE = 1.78
 P = {
-    "skin": "#d1a684", "hair": "#2b2119", "pants": "#2c3440", "shoes": "#141414",
+    "skin": "#d1a684", "hair": "#2b2119", "hair_female": "#4a2f1d", "pants": "#2c3440", "shoes": "#141414",
     "maple": "#c9a46b", "rosewood": "#3a2418", "guard": "#efede6", "chrome": "#c8ccd0", "black": "#121214", "head": "#efeee9",
     "bronze": "#c9a24a", "white": "#f2f2ee", "stick": "#d8b98a", "grille": "#a9adb3",
 }
@@ -29,6 +31,9 @@ def check_spec(p: dict, name: str = "Postać") -> dict:
     role = p.get("role")
     if role not in ROLES:
         raise ValueError(f"{name}: role musi być jednym z {', '.join(ROLES)}.")
+    body = p.get("body", "male")
+    if body not in BODIES:
+        raise ValueError(f"{name}: body musi być jednym z {', '.join(BODIES)}.")
     try:
         height = float(p.get("height"))
     except (TypeError, ValueError) as exc:
@@ -38,7 +43,7 @@ def check_spec(p: dict, name: str = "Postać") -> dict:
     for key in ("color", "accent"):
         if not isinstance(p.get(key), str) or not _HEX.match(p[key]):
             raise ValueError(f"{name}: {key} musi być w zapisie #rrggbb.")
-    return {"role": role, "height": height, "color": p["color"].lower(), "accent": p["accent"].lower()}
+    return {"role": role, "body": body, "height": height, "color": p["color"].lower(), "accent": p["accent"].lower()}
 
 
 def _sub(a, b):
@@ -108,6 +113,12 @@ def _loft(piece, rings, sides: int = 18, caps: bool = True) -> None:
 PELVIS = [(0.84, 0.0, 0.095, 0.14), (0.9, 0.0, 0.11, 0.165), (0.97, 0.0, 0.11, 0.165), (1.03, 0.0, 0.105, 0.155)]
 TORSO = [(1.0, 0.0, 0.112, 0.162), (1.1, 0.0, 0.105, 0.152), (1.2, 0.005, 0.112, 0.163), (1.3, 0.012, 0.125, 0.182),
          (1.38, 0.01, 0.122, 0.19), (1.44, 0.0, 0.105, 0.185), (1.48, 0.0, 0.08, 0.15), (1.5, 0.0, 0.05, 0.07)]
+# Kobieta (u476, w skali postaci 178 cm): szersze biodra, wąska talia, biust, węższe ramiona; spódnica sukienki do kolan.
+PELVIS_F = [(0.84, 0.0, 0.1, 0.15), (0.9, 0.0, 0.115, 0.18), (0.97, 0.0, 0.11, 0.175), (1.03, 0.0, 0.1, 0.16)]
+TORSO_F = [(1.0, 0.0, 0.105, 0.165), (1.1, 0.0, 0.092, 0.132), (1.2, 0.008, 0.1, 0.142), (1.28, 0.03, 0.13, 0.158),
+           (1.35, 0.025, 0.12, 0.165), (1.42, 0.0, 0.1, 0.165), (1.47, 0.0, 0.075, 0.13), (1.5, 0.0, 0.045, 0.06)]
+SKIRT = [(1.0, 0.0, 0.108, 0.162), (0.9, 0.0, 0.125, 0.185), (0.75, 0.0, 0.15, 0.215), (0.58, 0.0, 0.175, 0.24), (0.5, 0.0, 0.18, 0.245)]
+SHOULDER_IN = 0.02
 
 
 def _standing(left, right):
@@ -150,34 +161,47 @@ def _limb(piece, pts, radii) -> None:
 
 
 def _figure(parts: _Pieces, spec: dict, p: dict) -> None:
+    female = spec.get("body") == "female"
+    dress = female and spec["role"] == "vocalist"
     skin = parts.of(P["skin"])
-    hair = parts.of(P["hair"])
+    hair = parts.of(P["hair_female"] if female else P["hair"])
     shirt = parts.of(spec["color"])
-    pants = parts.of(P["pants"])
+    pants = skin if dress else parts.of(P["pants"])
     shoes = parts.of(P["shoes"])
-    _ellipsoid(skin, p["head"], (0.085, 0.075, 0.11))
-    _ellipsoid(hair, _add(p["head"], (-0.022, 0.0, 0.043)), (0.09, 0.08, 0.1))
-    _ellipsoid(skin, _add(p["head"], (0.085, 0.0, -0.005)), (0.02, 0.012, 0.025), 6, 10)
-    skin.frustum(p["neck"][0], p["neck"][1], 0.05, 0.048, 12, False)
+    _ellipsoid(skin, p["head"], (0.08, 0.07, 0.105) if female else (0.085, 0.075, 0.11))
+    _ellipsoid(hair, _add(p["head"], (-0.022, 0.0, 0.043)), (0.088, 0.079, 0.098) if female else (0.09, 0.08, 0.1))
+    if female:
+        _ellipsoid(hair, _add(p["head"], (-0.05, 0.0, -0.1)), (0.06, 0.088, 0.17))
+    _ellipsoid(skin, _add(p["head"], (0.08 if female else 0.085, 0.0, -0.005)), (0.02, 0.012, 0.025), 6, 10)
+    skin.frustum(p["neck"][0], p["neck"][1], 0.042 if female else 0.05, 0.04 if female else 0.048, 12, False)
 
     def ring(r):
         z, x, rx, ry = r
         return (x + p["lean"] * (z - 0.93), 0.0, z + p["dz"], rx, ry)
 
-    _loft(pants, [ring(r) for r in PELVIS])
-    _loft(shirt, [ring(r) for r in TORSO])
+    _loft(shirt if dress else pants, [ring(r) for r in (PELVIS_F if female else PELVIS)])
+    _loft(shirt, [ring(r) for r in (TORSO_F if female else TORSO)])
+    if dress:
+        _loft(shirt, [ring(r) for r in SKIRT])
     for a in p["arms"]:
-        _ball(shirt, a["shoulder"], 0.055)
-        _limb(shirt, [a["shoulder"], a["elbow"]], [0.048, 0.04])
-        _ball(skin, a["elbow"], 0.038)
-        _limb(skin, [a["elbow"], a["wrist"], a["tip"]], [0.038, 0.03, 0.022])
-        _ball(skin, a["tip"], 0.022)
+        sh = a["shoulder"]
+        if female:
+            sh = (sh[0], sh[1] - (1.0 if sh[1] > 0 else -1.0 if sh[1] < 0 else 0.0) * SHOULDER_IN, sh[2])
+        top = skin if dress else shirt
+        _ball(top, sh, 0.048 if female else 0.055)
+        _limb(top, [sh, a["elbow"]], [0.042, 0.035] if female else [0.048, 0.04])
+        _ball(skin, a["elbow"], 0.034 if female else 0.038)
+        _limb(skin, [a["elbow"], a["wrist"], a["tip"]], [0.034, 0.026, 0.02] if female else [0.038, 0.03, 0.022])
+        _ball(skin, a["tip"], 0.02 if female else 0.022)
     for leg in p["legs"]:
-        _ball(pants, leg["hip"], 0.075)
-        _limb(pants, [leg["hip"], leg["knee"]], [0.075, 0.055])
-        _ball(pants, leg["knee"], 0.055)
-        _limb(pants, [leg["knee"], leg["ankle"]], [0.052, 0.04])
-        _ellipsoid(shoes, (leg["ankle"][0] + 0.06, leg["ankle"][1], 0.045), (0.13, 0.052, 0.045), 6, 12)
+        _ball(pants, leg["hip"], 0.072 if female else 0.075)
+        _limb(pants, [leg["hip"], leg["knee"]], [0.072, 0.05] if female else [0.075, 0.055])
+        _ball(pants, leg["knee"], 0.05 if female else 0.055)
+        _limb(pants, [leg["knee"], leg["ankle"]], [0.046, 0.034] if female else [0.052, 0.04])
+        if female:
+            _ellipsoid(shoes, (leg["ankle"][0] + 0.05, leg["ankle"][1], 0.04), (0.115, 0.042, 0.04), 6, 12)
+        else:
+            _ellipsoid(shoes, (leg["ankle"][0] + 0.06, leg["ankle"][1], 0.045), (0.13, 0.052, 0.045), 6, 12)
 
 
 def _turn(p, pivot, axis, angle: float):
@@ -366,4 +390,4 @@ def person_mesh(spec: dict) -> trimesh.Trimesh:
     return to_mesh(person_parts(spec))
 
 
-__all__ = ["ROLES", "HEIGHT", "check_spec", "person_parts", "person_mesh"]
+__all__ = ["ROLES", "BODIES", "HEIGHT", "check_spec", "person_parts", "person_mesh"]

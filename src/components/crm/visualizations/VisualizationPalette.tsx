@@ -8,7 +8,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { FURNITURE_PRESETS } from '@/lib/CRM/visualizations/visualizationFurniture';
-import { PERSON_ROLES } from '@/lib/CRM/visualizations/visualizationPeople';
+import { PERSON_ROLES, PERSON_ROLES_FEMALE } from '@/lib/CRM/visualizations/visualizationPeople';
 import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
 import { inputClass } from '../social/socialUi';
 import VisualizationHint from './VisualizationHint';
@@ -118,7 +118,13 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
         // Postacie na scenie (u472): role z instrumentem.
         branches.push({
           id: 'person', label: 'Postacie',
-          leaves: PERSON_ROLES.map((r): Leaf => ({ id: `person:${r.value}`, label: r.label, color: info.color, choice: { kind: 'person', preset: r.value } })),
+          leaves: PERSON_ROLES.flatMap((r): Leaf[] => [
+            { id: `person:${r.value}`, label: r.label, color: info.color, choice: { kind: 'person', preset: r.value } },
+            // Wokalistka (u476) — zaraz po wokaliście; inne role kobiet — „Postać” w ustawieniach.
+            ...(r.value === 'vocalist'
+              ? [{ id: 'person:vocalist:female', label: PERSON_ROLES_FEMALE.vocalist, color: info.color, choice: { kind: 'person' as const, preset: 'vocalist:female' } }]
+              : []),
+          ]),
         });
       } else if (info.kind === 'furniture') {
         // Meble i parawany (u471): gotowe meble spoza magazynu i karty z magazynu z wyszukiwania (także bez wymiarów).

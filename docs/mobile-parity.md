@@ -3643,3 +3643,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `VisualizationRollScreen.swift` (nowy: `SceneRollScreen`); `SceneKind.projection_screen` z etykietą, grupą „Multimedia”, kolorem, symbolem, obrysem, wierzchem, nowym elementem, bryłą i frontem z grafiką, rodzaje grafiki, wideo i powielania (`VisualizationModels.swift`); panel ekranu (`VisualizationEditorView.swift`); montaż na suficie (`VisualizationsStore.swift`); odwrócenie przodu sceny (`VisualizationGroups.swift`).
 - cad-service: `rollscreen.py` (nowy), rodzaj `projection_screen` (`scene.py`, `geometry.py` — bryła i grafika na obrazie), test `test_projection_screen`, README.
 - iPhone: bez zmian.
+
+## u476 — wokalistka i postacie kobiet
+
+- CRM: `visualizationPeople.ts` (`PersonBody`, `PERSON_BODIES`, `PERSON_ROLES_FEMALE`, `personRoleLabel`, `PEOPLE.height.female`, `PEOPLE.hairFemale`, `PersonSpec.body`; bryła kobiety — `PELVIS_F`, `TORSO_F`, `SKIRT`, długie włosy, węższe ramiona; klucz bryły z postacią); nowy element z wpisu `vocalist:female`, sprawdzenie `body` i pliki (`visualizationScene.ts`); wpis palety „Wokalistka” (`VisualizationPalette.tsx`); pole „Postać” w panelu postaci (`VisualizationEditor.tsx`).
+- Mac: `VisualizationPeople.swift` (`ScenePeople.Body`, `Role.title(_:)`, `heightFemale`, `defaultHeight(_:)`, `Spec.body`, bryła kobiety); nowy element z wpisu `vocalist:female` (`VisualizationModels.swift`); wpis palety (`VisualizationPaletteView.swift`); pole „Postać” (`VisualizationEditorView.swift`).
+- cad-service: `people.py` (`BODIES`, `check_spec` z `body`, bryła kobiety), klucz bryły z postacią (`geometry.py`), test `test_people_female`, README.
+- iPhone: bez zmian.

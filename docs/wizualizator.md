@@ -803,6 +803,13 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - „Odwróć przód sceny” obraca ekran przodem do nowej widowni, tak jak ekran LED i telewizor.
 - To samo działa w CRM (`visualizationRollScreen.ts`), na Macu (`VisualizationRollScreen.swift`) i w plikach wizualizatora (cad-service `rollscreen.py`, rodzaj `projection_screen`, warstwa „Ekran LED”). Pliki będą zawierać ekrany dopiero po wdrożeniu cad-service.
 
+### Wokalistka i postacie kobiet (u476)
+
+- Paleta „Postacie” ma nowy wpis **„Wokalistka”** (zaraz po „Wokalista”). Postać kobiety ma węższe ramiona, wcięcie w talii, szersze biodra, długie włosy do łopatek i mniejsze buty. Domyślny wzrost to 168 cm.
+- Wokalistka występuje w sukience do kolan w kolorze ubrania (domyślnie bordowej), z mikrofonem w dłoni przy ustach, tak jak wokalista.
+- Panel postaci ma nowe pole **„Postać”**: mężczyzna albo kobieta. Działa przy każdej roli, więc dostępne są też DJ-ka, gitarzystka, basistka, perkusistka i klawiszowczyni (w spodniach). Zmiana postaci przywraca domyślny wzrost. Nazwa nadana automatycznie zmienia się razem z rolą i postacią, a nazwa wpisana ręcznie zostaje.
+- To samo działa w CRM (`visualizationPeople.ts`), na Macu (`VisualizationPeople.swift`) i w plikach wizualizatora (cad-service `people.py`, parametr `body`). Pliki pokażą postacie kobiet dopiero po wdrożeniu cad-service; do tego czasu wizualizator narysuje w ich miejscu postać mężczyzny.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

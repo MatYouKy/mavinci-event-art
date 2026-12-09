@@ -1107,7 +1107,7 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
     if item.kind == "person":
         # Postać na scenie (u472, people.py): rola z instrumentem, wzrost i kolory z CRM; stopy na ``z``.
         spec = people.check_spec(p, item.name)
-        key = geo.register(_key("person", *(spec[k] for k in ("role", "height", "color", "accent"))), lambda: people.person_mesh(spec))
+        key = geo.register(_key("person", *(spec[k] for k in ("role", "body", "height", "color", "accent"))), lambda: people.person_mesh(spec))
         part(item.name, np.eye(4), key, color=COLORS["person"])
         return out
     if item.kind == "tv":

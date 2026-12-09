@@ -1571,27 +1571,39 @@ struct VisualizationItemPanel: View {
         return text
     }
 
-    /// Postać (u472, jak `PersonPanel` w CRM): rola (z instrumentem), wzrost, kolor ubrania i instrumentu (gitara, bas, kotły perkusji).
+    /// Postać (u472, jak `PersonPanel` w CRM): rola (z instrumentem), postać (mężczyzna albo kobieta, u476), wzrost, kolor ubrania
+    /// i instrumentu (gitara, bas, kotły perkusji). Nazwa nadana z roli idzie za rolą i postacią, własna zostaje.
     @ViewBuilder private var personTools: some View {
         let P = ScenePeople.self
         let spec = P.of(item)
+        let named = item.name == spec.role.title(spec.body)
         VStack(alignment: .leading, spacing: 6) {
             Picker("Rola", selection: Binding(get: { spec.role }, set: { role in
                 store.update(item.id) {
                     $0.params["role"] = .text(role.rawValue)
                     $0.params["color"] = nil
                     $0.params["accent"] = nil
-                    if $0.name == spec.role.label { $0.name = role.label }
+                    if named { $0.name = role.title(spec.body) }
                 }
             })) {
-                ForEach(P.Role.allCases) { Text($0.label).tag($0) }
+                ForEach(P.Role.allCases) { Text($0.title(spec.body)).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            Picker("Postać", selection: Binding(get: { spec.body }, set: { body in
+                store.update(item.id) {
+                    $0.params["body"] = body == .female ? .text(body.rawValue) : nil
+                    $0.params["height"] = nil
+                    if named { $0.name = spec.role.title(body) }
+                }
+            })) {
+                ForEach(P.Body.allCases) { Text($0.label).tag($0) }
             }
             .disabled(!store.canEdit)
             field("Wzrost [m]", Binding(get: { spec.height }, set: { v in
                 guard v.isFinite else { return }
                 let h = Swift.min(P.heights.upperBound, Swift.max(P.heights.lowerBound, (v * 100).rounded() / 100))
                 store.update(item.id) {
-                    if h == P.heightDefault { $0.params["height"] = nil } else { $0.params["height"] = .number(h) }
+                    if h == P.defaultHeight(spec.body) { $0.params["height"] = nil } else { $0.params["height"] = .number(h) }
                 }
             }), step: 0.01)
             dressingColor("Ubranie", spec.color, "color")

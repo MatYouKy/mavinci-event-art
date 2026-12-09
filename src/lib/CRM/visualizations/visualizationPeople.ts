@@ -6,6 +6,8 @@
  * postać razem z instrumentem. Instrumenty w typowych wymiarach: gitara 99 cm (korpus 45 × 32 × 4,5 cm, menzura 65 cm), bas 120 cm
  * (menzura 86 cm), perkusja — centrala 22″, werbel 14″, tomy 12″ i 13″, kocioł 16″, hi-hat 14″, crash 16″, ride 20″; klawiatura
  * 132 × 32 cm, klawisze na 1 m. Kolor ubrania (`color`) i instrumentu (`accent`: korpus gitary / basu, kotły perkusji) z ustawień.
+ * Od u476 postać kobiety (`body: 'female'`, domyślnie 168 cm): węższe ramiona, talia i szersze biodra, długie włosy; wokalistka
+ * w sukience do kolan (nogi w kolorze skóry, mniejsze buty), pozostałe role — w spodniach.
  * Te same liczby: `mavinci_cad/people.py` w wizualizatorze i `VisualizationPeople.swift` na Macu.
  */
 
@@ -16,6 +18,7 @@ import { Pieces, cached, mm, type Piece } from './visualizationStructures';
 type V3 = [number, number, number];
 
 export type PersonRole = 'dj' | 'vocalist' | 'guitarist' | 'bassist' | 'drummer' | 'keyboardist';
+export type PersonBody = 'male' | 'female';
 
 export const PERSON_ROLES: readonly { value: PersonRole; label: string }[] = [
   { value: 'dj', label: 'DJ' },
@@ -25,19 +28,30 @@ export const PERSON_ROLES: readonly { value: PersonRole; label: string }[] = [
   { value: 'drummer', label: 'Perkusista' },
   { value: 'keyboardist', label: 'Klawiszowiec' },
 ];
+/** Role kobiet (u476). */
+export const PERSON_ROLES_FEMALE: Record<PersonRole, string> = {
+  dj: 'DJ-ka', vocalist: 'Wokalistka', guitarist: 'Gitarzystka', bassist: 'Basistka', drummer: 'Perkusistka', keyboardist: 'Klawiszowczyni',
+};
+export const PERSON_BODIES: readonly { value: PersonBody; label: string }[] = [
+  { value: 'male', label: 'Mężczyzna' },
+  { value: 'female', label: 'Kobieta' },
+];
+/** Nazwa roli dla postaci (u476). */
+export const personRoleLabel = (role: PersonRole, body: PersonBody) =>
+  body === 'female' ? PERSON_ROLES_FEMALE[role] : PERSON_ROLES.find((r) => r.value === role)?.label ?? 'Postać';
 
 /** Wzrost (zakres w ustawieniach) i kolory postaci i instrumentów. */
 export const PEOPLE = {
-  height: { min: 1.5, max: 2.0, default: 1.78 },
+  height: { min: 1.5, max: 2.0, default: 1.78, female: 1.68 },
   base: 1.78,
-  skin: '#d1a684', hair: '#2b2119', pants: '#2c3440', shoes: '#141414',
+  skin: '#d1a684', hair: '#2b2119', hairFemale: '#4a2f1d', pants: '#2c3440', shoes: '#141414',
   shirt: { dj: '#1d1d21', vocalist: '#7a1f2b', guitarist: '#2f3a4a', bassist: '#3b3b3b', drummer: '#1d1d21', keyboardist: '#e6e3dc' },
   accent: { dj: '#1d1d21', vocalist: '#1d1d21', guitarist: '#8b1e1e', bassist: '#1c3f6e', drummer: '#7a1f2b', keyboardist: '#1a1a1c' },
   maple: '#c9a46b', rosewood: '#3a2418', guard: '#efede6', chrome: '#c8ccd0', black: '#121214', head: '#efeee9', bronze: '#c9a24a',
   white: '#f2f2ee', stick: '#d8b98a', grille: '#a9adb3',
 } as const;
 
-export interface PersonSpec { role: PersonRole; height: number; color: string; accent: string }
+export interface PersonSpec { role: PersonRole; body: PersonBody; height: number; color: string; accent: string }
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const isRole = (v: unknown): v is PersonRole => PERSON_ROLES.some((r) => r.value === v);
@@ -46,11 +60,13 @@ const isRole = (v: unknown): v is PersonRole => PERSON_ROLES.some((r) => r.value
 export function personOf(item: Pick<SceneItem, 'params'>): PersonSpec {
   const p = item.params;
   const role: PersonRole = isRole(p.role) ? p.role : 'vocalist';
+  const body: PersonBody = p.body === 'female' ? 'female' : 'male';
   const H = PEOPLE.height;
-  const height = typeof p.height === 'number' && Number.isFinite(p.height) ? Math.min(H.max, Math.max(H.min, p.height)) : H.default;
+  const height = typeof p.height === 'number' && Number.isFinite(p.height) ? Math.min(H.max, Math.max(H.min, p.height))
+    : body === 'female' ? H.female : H.default;
   const color = typeof p.color === 'string' && HEX.test(p.color) ? p.color.toLowerCase() : PEOPLE.shirt[role];
   const accent = typeof p.accent === 'string' && HEX.test(p.accent) ? p.accent.toLowerCase() : PEOPLE.accent[role];
-  return { role, height, color, accent };
+  return { role, body, height, color, accent };
 }
 
 /** Czy rola ma instrument w kolorze `accent` (gitara, bas, perkusja). */
@@ -123,6 +139,16 @@ const TORSO: [number, number, number, number][] = [
   [1.0, 0, 0.112, 0.162], [1.1, 0, 0.105, 0.152], [1.2, 0.005, 0.112, 0.163], [1.3, 0.012, 0.125, 0.182], [1.38, 0.01, 0.122, 0.19],
   [1.44, 0, 0.105, 0.185], [1.48, 0, 0.08, 0.15], [1.5, 0, 0.05, 0.07],
 ];
+/** Kobieta (u476, w skali postaci 178 cm): szersze biodra, wąska talia, biust, węższe ramiona. */
+const PELVIS_F: [number, number, number, number][] = [[0.84, 0, 0.1, 0.15], [0.9, 0, 0.115, 0.18], [0.97, 0, 0.11, 0.175], [1.03, 0, 0.1, 0.16]];
+const TORSO_F: [number, number, number, number][] = [
+  [1.0, 0, 0.105, 0.165], [1.1, 0, 0.092, 0.132], [1.2, 0.008, 0.1, 0.142], [1.28, 0.03, 0.13, 0.158], [1.35, 0.025, 0.12, 0.165],
+  [1.42, 0, 0.1, 0.165], [1.47, 0, 0.075, 0.13], [1.5, 0, 0.045, 0.06],
+];
+/** Spódnica sukienki do kolan (od talii w dół, rozszerzana). */
+const SKIRT: [number, number, number, number][] = [[1.0, 0, 0.108, 0.162], [0.9, 0, 0.125, 0.185], [0.75, 0, 0.15, 0.215], [0.58, 0, 0.175, 0.24], [0.5, 0, 0.18, 0.245]];
+/** Ramiona kobiety: o 2 cm bliżej środka. */
+const SHOULDER_IN = 0.02;
 
 /** Kończyna: odcinki stożków ściętych przez punkty, kule w stawach. */
 function limb(piece: Piece, pts: V3[], radii: number[]) {
@@ -186,32 +212,40 @@ function pose(role: PersonRole): Pose {
 
 /** Postać: głowa z włosami i nosem, szyja, tułów (klatka, talia — koszulka; miednica — spodnie), ręce, nogi, buty. */
 function figure(parts: Pieces, spec: PersonSpec, p: Pose) {
+  const female = spec.body === 'female';
+  // Wokalistka (u476) w sukience: tułów i spódnica w kolorze ubrania, nogi w kolorze skóry.
+  const dress = female && spec.role === 'vocalist';
   const skin = parts.of(PEOPLE.skin);
-  const hair = parts.of(PEOPLE.hair);
+  const hair = parts.of(female ? PEOPLE.hairFemale : PEOPLE.hair);
   const shirt = parts.of(spec.color);
-  const pants = parts.of(PEOPLE.pants);
+  const pants = dress ? skin : parts.of(PEOPLE.pants);
   const shoes = parts.of(PEOPLE.shoes);
-  ellipsoid(skin, p.head, [0.085, 0.075, 0.11]);
-  ellipsoid(hair, addv(p.head, [-0.022, 0, 0.043]), [0.09, 0.08, 0.1]);
-  ellipsoid(skin, addv(p.head, [0.085, 0, -0.005]), [0.02, 0.012, 0.025], 6, 10);
-  skin.frustum(p.neck[0], p.neck[1], 0.05, 0.048, 12, false);
+  ellipsoid(skin, p.head, female ? [0.08, 0.07, 0.105] : [0.085, 0.075, 0.11]);
+  ellipsoid(hair, addv(p.head, [-0.022, 0, 0.043]), female ? [0.088, 0.079, 0.098] : [0.09, 0.08, 0.1]);
+  // Długie włosy (u476): za głową do łopatek.
+  if (female) ellipsoid(hair, addv(p.head, [-0.05, 0, -0.1]), [0.06, 0.088, 0.17]);
+  ellipsoid(skin, addv(p.head, [female ? 0.08 : 0.085, 0, -0.005]), [0.02, 0.012, 0.025], 6, 10);
+  skin.frustum(p.neck[0], p.neck[1], female ? 0.042 : 0.05, female ? 0.04 : 0.048, 12, false);
   const ring = ([z, x, rx, ry]: [number, number, number, number]): [number, number, number, number, number] =>
     [x + p.lean * (z - 0.93), 0, z + p.dz, rx, ry];
-  loft(pants, PELVIS.map(ring));
-  loft(shirt, TORSO.map(ring));
+  loft(dress ? shirt : pants, (female ? PELVIS_F : PELVIS).map(ring));
+  loft(shirt, (female ? TORSO_F : TORSO).map(ring));
+  if (dress) loft(shirt, SKIRT.map(ring));
   for (const a of p.arms) {
-    ball(shirt, a.shoulder, 0.055);
-    limb(shirt, [a.shoulder, a.elbow], [0.048, 0.04]);
-    ball(skin, a.elbow, 0.038);
-    limb(skin, [a.elbow, a.wrist, a.tip], [0.038, 0.03, 0.022]);
-    ball(skin, a.tip, 0.022);
+    const shoulder: V3 = female ? [a.shoulder[0], a.shoulder[1] - Math.sign(a.shoulder[1]) * SHOULDER_IN, a.shoulder[2]] : a.shoulder;
+    ball(dress ? skin : shirt, shoulder, female ? 0.048 : 0.055);
+    limb(dress ? skin : shirt, [shoulder, a.elbow], female ? [0.042, 0.035] : [0.048, 0.04]);
+    ball(skin, a.elbow, female ? 0.034 : 0.038);
+    limb(skin, [a.elbow, a.wrist, a.tip], female ? [0.034, 0.026, 0.02] : [0.038, 0.03, 0.022]);
+    ball(skin, a.tip, female ? 0.02 : 0.022);
   }
   for (const l of p.legs) {
-    ball(pants, l.hip, 0.075);
-    limb(pants, [l.hip, l.knee], [0.075, 0.055]);
-    ball(pants, l.knee, 0.055);
-    limb(pants, [l.knee, l.ankle], [0.052, 0.04]);
-    ellipsoid(shoes, [l.ankle[0] + 0.06, l.ankle[1], 0.045], [0.13, 0.052, 0.045], 6, 12);
+    ball(pants, l.hip, female ? 0.072 : 0.075);
+    limb(pants, [l.hip, l.knee], female ? [0.072, 0.05] : [0.075, 0.055]);
+    ball(pants, l.knee, female ? 0.05 : 0.055);
+    limb(pants, [l.knee, l.ankle], female ? [0.046, 0.034] : [0.052, 0.04]);
+    if (female) ellipsoid(shoes, [l.ankle[0] + 0.05, l.ankle[1], 0.04], [0.115, 0.042, 0.04], 6, 12);
+    else ellipsoid(shoes, [l.ankle[0] + 0.06, l.ankle[1], 0.045], [0.13, 0.052, 0.045], 6, 12);
   }
 }
 
@@ -409,9 +443,9 @@ function scaled(meshes: MeyerMesh[], k: number): MeyerMesh[] {
   });
 }
 
-/** Bryła postaci z instrumentem (u472); klucz z roli, wzrostu i kolorów. */
+/** Bryła postaci z instrumentem (u472); klucz z roli, postaci (u476), wzrostu i kolorów. */
 export function personMeshes(spec: PersonSpec): MeyerMesh[] {
-  const id = `person:${spec.role}:${mm(spec.height)}:${spec.color}:${spec.accent}`;
+  const id = `person:${spec.role}:${spec.body}:${mm(spec.height)}:${spec.color}:${spec.accent}`;
   return cached(id, () => {
     const parts = new Pieces(`prop:${id}`);
     const p = pose(spec.role);

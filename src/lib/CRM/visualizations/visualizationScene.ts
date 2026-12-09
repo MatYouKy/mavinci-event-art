@@ -20,7 +20,7 @@ import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualiz
 import {
   FURNITURE, FURNITURE_PRESETS, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureFootprint, furnitureOf, screenCardStyle,
 } from './visualizationFurniture';
-import { PEOPLE, PERSON_ROLES, personBounds, personOf } from './visualizationPeople';
+import { PEOPLE, PERSON_ROLES, personBounds, personOf, personRoleLabel } from './visualizationPeople';
 import { ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenFootprint, rollScreenOf } from './visualizationRollScreen';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
@@ -1602,11 +1602,13 @@ export function newSceneItem(
       if (!entry) name = 'Słupki z kordonem';
       break;
     case 'person': {
-      // Postać (u472): rola z wpisu palety; wzrost i kolory — domyślne (w ustawieniach).
-      const role = PERSON_ROLES.find((r) => r.value === preset) ?? PERSON_ROLES[1];
+      // Postać (u472): rola z wpisu palety (`rola` albo `rola:female` — kobieta, u476); wzrost i kolory — domyślne (w ustawieniach).
+      const [key, body] = (preset ?? '').split(':');
+      const role = PERSON_ROLES.find((r) => r.value === key) ?? PERSON_ROLES[1];
       params.role = role.value;
+      if (body === 'female') params.body = 'female';
       z = stageHeight;
-      name = role.label;
+      name = personRoleLabel(role.value, body === 'female' ? 'female' : 'male');
       break;
     }
     case 'furniture': {
@@ -2485,6 +2487,10 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         if (!PERSON_ROLES.some((r) => r.value === source.role)) return { scene: null, error: `${info.label}: nieznana rola postaci.` };
         params.role = String(source.role);
       }
+      if (given('body')) {
+        if (source.body !== 'male' && source.body !== 'female') return { scene: null, error: `${info.label}: postać — mężczyzna albo kobieta.` };
+        if (source.body === 'female') params.body = 'female';
+      }
       if (given('height')) {
         const H = PEOPLE.height;
         const n = typeof source.height === 'number' ? source.height : NaN;
@@ -3146,7 +3152,9 @@ export function cadScene(
       case 'person': {
         // Postać (u472): rola, wzrost i kolory (`people.person_parts`).
         const person = personOf(item);
-        Object.assign(params, { role: person.role, height: round(person.height, 3), color: person.color, accent: person.accent });
+        Object.assign(params, {
+          role: person.role, ...(person.body === 'female' ? { body: 'female' } : {}), height: round(person.height, 3), color: person.color, accent: person.accent,
+        });
         break;
       }
       case 'furniture': {

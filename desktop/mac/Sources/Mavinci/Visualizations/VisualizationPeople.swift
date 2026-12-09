@@ -8,6 +8,8 @@ import Foundation
 // z ustawień skaluje postać razem z instrumentem. Instrumenty w typowych wymiarach: gitara 99 cm (menzura 65 cm), bas 120 cm
 // (menzura 86 cm), perkusja — centrala 22″, werbel 14″, tomy 12″ i 13″, kocioł 16″, hi-hat 14″, crash 16″, ride 20″; klawiatura
 // 132 × 32 cm, klawisze na 1 m. Kolor ubrania (`color`) i instrumentu (`accent`: korpus gitary / basu, kotły perkusji) z ustawień.
+// Od u476 postać kobiety (`body: "female"`, domyślnie 168 cm): węższe ramiona, talia i szersze biodra, długie włosy; wokalistka
+// w sukience do kolan (nogi w kolorze skóry, mniejsze buty), pozostałe role — w spodniach.
 
 enum ScenePeople {
     enum Role: String, CaseIterable, Identifiable {
@@ -21,6 +23,18 @@ enum ScenePeople {
             case .bassist: return "Basista"
             case .drummer: return "Perkusista"
             case .keyboardist: return "Klawiszowiec"
+            }
+        }
+        /// Nazwa roli dla postaci (u476, jak `personRoleLabel` w CRM).
+        func title(_ body: Body) -> String {
+            guard body == .female else { return label }
+            switch self {
+            case .dj: return "DJ-ka"
+            case .vocalist: return "Wokalistka"
+            case .guitarist: return "Gitarzystka"
+            case .bassist: return "Basistka"
+            case .drummer: return "Perkusistka"
+            case .keyboardist: return "Klawiszowczyni"
             }
         }
         /// Domyślny kolor ubrania (jak `PEOPLE.shirt` w CRM).
@@ -47,15 +61,25 @@ enum ScenePeople {
         var hasAccent: Bool { self == .guitarist || self == .bassist || self == .drummer }
     }
 
-    /// Wzrost (zakres w ustawieniach); postać budowana dla `base`.
-    static let heights = 1.5...2.0, heightDefault = 1.78, base = 1.78
-    static let skin = "#d1a684", hair = "#2b2119", pants = "#2c3440", shoes = "#141414"
+    /// Postać (u476): mężczyzna albo kobieta.
+    enum Body: String, CaseIterable, Identifiable {
+        case male, female
+        var id: String { rawValue }
+        var label: String { self == .female ? "Kobieta" : "Mężczyzna" }
+    }
+
+    /// Wzrost (zakres w ustawieniach; domyślny kobiety — u476); postać budowana dla `base`.
+    static let heights = 1.5...2.0, heightDefault = 1.78, heightFemale = 1.68, base = 1.78
+    static let skin = "#d1a684", hair = "#2b2119", hairFemale = "#4a2f1d", pants = "#2c3440", shoes = "#141414"
+    /// Domyślny wzrost postaci.
+    static func defaultHeight(_ body: Body) -> Double { body == .female ? heightFemale : heightDefault }
     static let maple = "#c9a46b", rosewood = "#3a2418", pickguard = "#efede6", chrome = "#c8ccd0", black = "#121214", drumHead = "#efeee9"
     static let bronze = "#c9a24a", white = "#f2f2ee", stick = "#d8b98a", grille = "#a9adb3"
 
     /// Postać do bryły (jak `PersonSpec` w CRM).
     struct Spec: Equatable {
         var role: Role
+        var body: Body
         var height: Double
         var color: String
         var accent: String
@@ -70,9 +94,11 @@ enum ScenePeople {
     static func of(_ item: SceneItem) -> Spec {
         let p = item.params
         let role = p["role"]?.string.flatMap(Role.init(rawValue:)) ?? .vocalist
+        let body: Body = p["body"]?.string == Body.female.rawValue ? .female : .male
         let height = p["height"]?.number.flatMap { v -> Double? in v.isFinite ? Swift.min(heights.upperBound, Swift.max(heights.lowerBound, v)) : nil }
-            ?? heightDefault
-        return Spec(role: role, height: height, color: hex(p["color"]?.string) ?? role.shirt, accent: hex(p["accent"]?.string) ?? role.accent)
+            ?? defaultHeight(body)
+        return Spec(role: role, body: body, height: height, color: hex(p["color"]?.string) ?? role.shirt,
+                    accent: hex(p["accent"]?.string) ?? role.accent)
     }
 
     // MARK: Bryły
@@ -169,6 +195,19 @@ enum ScenePeople {
         (1.0, 0, 0.112, 0.162), (1.1, 0, 0.105, 0.152), (1.2, 0.005, 0.112, 0.163), (1.3, 0.012, 0.125, 0.182), (1.38, 0.01, 0.122, 0.19),
         (1.44, 0, 0.105, 0.185), (1.48, 0, 0.08, 0.15), (1.5, 0, 0.05, 0.07),
     ]
+    /// Kobieta (u476, w skali postaci 178 cm): szersze biodra, wąska talia, biust, węższe ramiona; spódnica sukienki do kolan.
+    private static let pelvisFemale: [(z: Double, x: Double, rx: Double, ry: Double)] = [
+        (0.84, 0, 0.1, 0.15), (0.9, 0, 0.115, 0.18), (0.97, 0, 0.11, 0.175), (1.03, 0, 0.1, 0.16),
+    ]
+    private static let torsoFemale: [(z: Double, x: Double, rx: Double, ry: Double)] = [
+        (1.0, 0, 0.105, 0.165), (1.1, 0, 0.092, 0.132), (1.2, 0.008, 0.1, 0.142), (1.28, 0.03, 0.13, 0.158), (1.35, 0.025, 0.12, 0.165),
+        (1.42, 0, 0.1, 0.165), (1.47, 0, 0.075, 0.13), (1.5, 0, 0.045, 0.06),
+    ]
+    private static let skirt: [(z: Double, x: Double, rx: Double, ry: Double)] = [
+        (1.0, 0, 0.108, 0.162), (0.9, 0, 0.125, 0.185), (0.75, 0, 0.15, 0.215), (0.58, 0, 0.175, 0.24), (0.5, 0, 0.18, 0.245),
+    ]
+    /// Ramiona kobiety: o 2 cm bliżej środka.
+    private static let shoulderIn = 0.02
 
     /// Kończyna: odcinki stożków ściętych przez punkty.
     private static func limb(_ piece: Piece, _ pts: [V3], _ radii: [Double]) {
@@ -223,31 +262,48 @@ enum ScenePeople {
         }
     }
 
-    /// Postać: głowa z włosami i nosem, szyja, tułów (koszulka; miednica — spodnie), ręce, nogi, buty.
+    /// Postać: głowa z włosami i nosem, szyja, tułów (koszulka; miednica — spodnie), ręce, nogi, buty; kobieta (u476) — długie
+    /// włosy, węższe ramiona, wokalistka w sukience do kolan (tułów i spódnica w kolorze ubrania, nogi w kolorze skóry).
     private static func figure(_ parts: Parts, _ spec: Spec, _ p: Pose) {
-        let skinP = parts.of(skin), hairP = parts.of(hair), shirt = parts.of(spec.color), pantsP = parts.of(pants), shoesP = parts.of(shoes)
-        ellipsoid(skinP, p.head, V3(0.085, 0.075, 0.11))
-        ellipsoid(hairP, p.head + V3(-0.022, 0, 0.043), V3(0.09, 0.08, 0.1))
-        ellipsoid(skinP, p.head + V3(0.085, 0, -0.005), V3(0.02, 0.012, 0.025), 6, 10)
-        skinP.frustum(p.neck.0, p.neck.1, 0.05, 0.048, 12, caps: false)
+        let female = spec.body == .female
+        let dress = female && spec.role == .vocalist
+        let skinP = parts.of(skin), hairP = parts.of(female ? hairFemale : hair), shirt = parts.of(spec.color)
+        let pantsP = dress ? skinP : parts.of(pants)
+        let shoesP = parts.of(shoes)
+        ellipsoid(skinP, p.head, female ? V3(0.08, 0.07, 0.105) : V3(0.085, 0.075, 0.11))
+        ellipsoid(hairP, p.head + V3(-0.022, 0, 0.043), female ? V3(0.088, 0.079, 0.098) : V3(0.09, 0.08, 0.1))
+        if female { ellipsoid(hairP, p.head + V3(-0.05, 0, -0.1), V3(0.06, 0.088, 0.17)) }
+        ellipsoid(skinP, p.head + V3(female ? 0.08 : 0.085, 0, -0.005), V3(0.02, 0.012, 0.025), 6, 10)
+        skinP.frustum(p.neck.0, p.neck.1, female ? 0.042 : 0.05, female ? 0.04 : 0.048, 12, caps: false)
         func ring(_ q: (z: Double, x: Double, rx: Double, ry: Double)) -> Ring {
             Ring(x: q.x + p.lean * (q.z - 0.93), y: 0, z: q.z + p.dz, rx: q.rx, ry: q.ry)
         }
-        loft(pantsP, pelvis.map(ring))
-        loft(shirt, torso.map(ring))
+        loft(dress ? shirt : pantsP, (female ? pelvisFemale : pelvis).map(ring))
+        loft(shirt, (female ? torsoFemale : torso).map(ring))
+        if dress { loft(shirt, skirt.map(ring)) }
+        let top = dress ? skinP : shirt
         for a in p.arms {
-            ball(shirt, a.shoulder, 0.055)
-            limb(shirt, [a.shoulder, a.elbow], [0.048, 0.04])
-            ball(skinP, a.elbow, 0.038)
-            limb(skinP, [a.elbow, a.wrist, a.tip], [0.038, 0.03, 0.022])
-            ball(skinP, a.tip, 0.022)
+            var shoulder: V3 = a.shoulder
+            if female {
+                let side: Double = a.shoulder.y > 0 ? 1 : (a.shoulder.y < 0 ? -1 : 0)
+                shoulder.y -= side * shoulderIn
+            }
+            ball(top, shoulder, female ? 0.048 : 0.055)
+            limb(top, [shoulder, a.elbow], female ? [0.042, 0.035] : [0.048, 0.04])
+            ball(skinP, a.elbow, female ? 0.034 : 0.038)
+            limb(skinP, [a.elbow, a.wrist, a.tip], female ? [0.034, 0.026, 0.02] : [0.038, 0.03, 0.022])
+            ball(skinP, a.tip, female ? 0.02 : 0.022)
         }
         for l in p.legs {
-            ball(pantsP, l.hip, 0.075)
-            limb(pantsP, [l.hip, l.knee], [0.075, 0.055])
-            ball(pantsP, l.knee, 0.055)
-            limb(pantsP, [l.knee, l.ankle], [0.052, 0.04])
-            ellipsoid(shoesP, V3(l.ankle.x + 0.06, l.ankle.y, 0.045), V3(0.13, 0.052, 0.045), 6, 12)
+            ball(pantsP, l.hip, female ? 0.072 : 0.075)
+            limb(pantsP, [l.hip, l.knee], female ? [0.072, 0.05] : [0.075, 0.055])
+            ball(pantsP, l.knee, female ? 0.05 : 0.055)
+            limb(pantsP, [l.knee, l.ankle], female ? [0.046, 0.034] : [0.052, 0.04])
+            if female {
+                ellipsoid(shoesP, V3(l.ankle.x + 0.05, l.ankle.y, 0.04), V3(0.115, 0.042, 0.04), 6, 12)
+            } else {
+                ellipsoid(shoesP, V3(l.ankle.x + 0.06, l.ankle.y, 0.045), V3(0.13, 0.052, 0.045), 6, 12)
+            }
         }
     }
 
@@ -424,9 +480,9 @@ enum ScenePeople {
         }
     }
 
-    /// Bryła postaci z instrumentem (jak `personMeshes` w CRM); klucz z roli, wzrostu i kolorów.
+    /// Bryła postaci z instrumentem (jak `personMeshes` w CRM); klucz z roli, postaci (u476), wzrostu i kolorów.
     static func meshes(_ spec: Spec) -> [StructureMesh] {
-        let id = "person:\(spec.role.rawValue):\(SceneStructures.mm(spec.height)):\(spec.color):\(spec.accent)"
+        let id = "person:\(spec.role.rawValue):\(spec.body.rawValue):\(SceneStructures.mm(spec.height)):\(spec.color):\(spec.accent)"
         return SceneStructures.cached(id) {
             let parts = Parts()
             let p = pose(spec.role)

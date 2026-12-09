@@ -183,10 +183,16 @@ struct VisualizationPaletteView: View {
                     loose.append(PaletteLeaf(id: "stanchion", label: "Słupki z kordonem z magazynu…", color: kind.color, action: .other,
                                              other: (.stanchion, "kordon")))
                 } else if kind == .person {
-                    // Postacie na scenie (u472): role z instrumentem.
-                    let leaves = ScenePeople.Role.allCases.map { role in
-                        PaletteLeaf(id: "person:\(role.rawValue)", label: role.label, color: kind.color,
-                                    choice: VisualizationPaletteChoice(kind: .person, preset: role.rawValue))
+                    // Postacie na scenie (u472): role z instrumentem; wokalistka (u476) zaraz po wokaliście — inne role kobiet
+                    // w ustawieniach („Postać”).
+                    var leaves: [PaletteLeaf] = []
+                    for role in ScenePeople.Role.allCases {
+                        leaves.append(PaletteLeaf(id: "person:\(role.rawValue)", label: role.label, color: kind.color,
+                                                  choice: VisualizationPaletteChoice(kind: .person, preset: role.rawValue)))
+                        if role == .vocalist {
+                            leaves.append(PaletteLeaf(id: "person:vocalist:female", label: role.title(.female), color: kind.color,
+                                                      choice: VisualizationPaletteChoice(kind: .person, preset: "vocalist:female")))
+                        }
                     }
                     branches.append(PaletteBranch(id: "person", label: "Postacie", leaves: leaves))
                 } else if kind == .furniture {

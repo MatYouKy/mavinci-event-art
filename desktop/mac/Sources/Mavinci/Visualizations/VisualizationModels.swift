@@ -2726,11 +2726,14 @@ enum SceneGeometry {
             z = stageHeight
             if entry == nil { name = ready?.label ?? "Mebel" }
         case .person:
-            // Postać (u472): rola z wpisu palety; wzrost i kolory — domyślne (w ustawieniach).
-            let role = preset.flatMap(ScenePeople.Role.init(rawValue:)) ?? .vocalist
+            // Postać (u472): rola z wpisu palety (`rola` albo `rola:female` — kobieta, u476); wzrost i kolory — domyślne (w ustawieniach).
+            let key = preset?.split(separator: ":", omittingEmptySubsequences: false).map(String.init) ?? []
+            let role = key.first.flatMap(ScenePeople.Role.init(rawValue:)) ?? .vocalist
+            let body: ScenePeople.Body = key.count > 1 && key[1] == ScenePeople.Body.female.rawValue ? .female : .male
             params["role"] = .text(role.rawValue)
+            if body == .female { params["body"] = .text(body.rawValue) }
             z = stageHeight
-            name = role.label
+            name = role.title(body)
         case .stanchion:
             // Słupki z kordonem (u454): cztery słupki co 1,4 m, kordon czerwony, słupki złote.
             params = ["count": .number(Double(SceneStructures.Stanchion.countDefault)), "spacing": .number(SceneStructures.Stanchion.spacingDefault),

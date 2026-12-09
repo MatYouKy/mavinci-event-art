@@ -81,7 +81,9 @@ import {
   FURNITURE, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureColor, furnitureOf, furnitureQuery, screenCardStyle,
   type FurnitureType, type ScreenStyle,
 } from '@/lib/CRM/visualizations/visualizationFurniture';
-import { PEOPLE, PERSON_ROLES, personHasAccent, personOf, type PersonRole } from '@/lib/CRM/visualizations/visualizationPeople';
+import {
+  PEOPLE, PERSON_BODIES, PERSON_ROLES, personHasAccent, personOf, personRoleLabel, type PersonBody, type PersonRole,
+} from '@/lib/CRM/visualizations/visualizationPeople';
 import {
   ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenLayout, rollScreenOf, type RollCasing, type RollFormat,
 } from '@/lib/CRM/visualizations/visualizationRollScreen';
@@ -4351,7 +4353,8 @@ function PersonPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: bo
     }
     onChange(name ? { params, name } : { params });
   };
-  const roleLabel = (role: PersonRole) => PERSON_ROLES.find((r) => r.value === role)?.label ?? 'Postać';
+  // Nazwa nadana z roli idzie za rolą i postacią (u476), własna zostaje.
+  const named = item.name === personRoleLabel(spec.role, spec.body);
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
       <div className="grid grid-cols-2 gap-2">
@@ -4360,12 +4363,23 @@ function PersonPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: bo
           <select className={inputClass} disabled={!canEdit} value={spec.role}
             onChange={(e) => {
               const role = e.target.value as PersonRole;
-              set({ role, color: null, accent: null }, item.name === roleLabel(spec.role) ? roleLabel(role) : undefined);
+              set({ role, color: null, accent: null }, named ? personRoleLabel(role, spec.body) : undefined);
             }}>
-            {PERSON_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+            {PERSON_ROLES.map((r) => <option key={r.value} value={r.value}>{personRoleLabel(r.value, spec.body)}</option>)}
           </select>
         </label>
-        <RoomDimension text="Wzrost" value={spec.height} min={H.min} max={H.max} disabled={!canEdit} onCommit={(v) => set({ height: v === H.default ? null : v })} />
+        <label className="block">
+          <span className={label}>Postać</span>
+          <select className={inputClass} disabled={!canEdit} value={spec.body}
+            onChange={(e) => {
+              const body = e.target.value as PersonBody;
+              set({ body: body === 'female' ? 'female' : null, height: null }, named ? personRoleLabel(spec.role, body) : undefined);
+            }}>
+            {PERSON_BODIES.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+          </select>
+        </label>
+        <RoomDimension text="Wzrost" value={spec.height} min={H.min} max={H.max} disabled={!canEdit}
+          onCommit={(v) => set({ height: v === (spec.body === 'female' ? H.female : H.default) ? null : v })} />
         <label className="block">
           <span className={label}>Ubranie</span>
           <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"

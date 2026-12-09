@@ -1737,6 +1737,43 @@ def test_people():
         expand_scene(scene)
 
 
+def test_people_female():
+    """Postać kobiety (u476, jak ``visualizationPeople.ts``): ``body`` — mężczyzna albo kobieta; wokalistka w sukience do kolan,
+    bez spodni, z długimi włosami; gitarzystka w spodniach; w scenie klucz bryły z postacią."""
+    from mavinci_cad import people
+
+    def spec(**kw):
+        base = {"role": "vocalist", "body": "female", "height": 1.68, "color": "#7a1f2b", "accent": "#1d1d21"}
+        base.update(kw)
+        return base
+
+    with pytest.raises(ValueError):
+        people.check_spec(spec(body="dziecko"))
+    assert people.check_spec({k: v for k, v in spec().items() if k != "body"})["body"] == "male"
+    for role in people.ROLES:
+        parts = people.person_parts(people.check_spec(spec(role=role)))
+        pts = np.concatenate([p for _, p, _ in parts])
+        assert -1e-6 < pts[:, 2].min() < 0.02, role
+        if role != "drummer":
+            assert float(pts[:, 2].max()) == pytest.approx(1.68 * 1.776 / 1.78, abs=0.004), role
+        for _, _, nrm in parts:
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6), role
+    singer = people.person_parts(people.check_spec(spec()))
+    colors = [c for c, _, _ in singer]
+    assert people.P["pants"] not in colors and people.P["hair_female"] in colors and people.P["hair"] not in colors
+    dress = np.concatenate([p for c, p, _ in singer if c == "#7a1f2b"])
+    assert float(dress[:, 2].min()) == pytest.approx(0.5 * 1.68 / 1.78, abs=1e-4)
+    guitarist = people.person_parts(people.check_spec(spec(role="guitarist")))
+    assert people.P["pants"] in [c for c, _, _ in guitarist]
+
+    scene = Scene(name="zespół", catalog={})
+    scene.add(Item("person", "Wokalistka", x=1.0, z=0.6, params=spec()))
+    scene.add(Item("person", "Wokalista", x=2.0, z=0.6, params={**spec(), "body": "male"}))
+    parts, geo = expand_scene(scene)
+    by = {p.item.name: p for p in parts}
+    assert by["Wokalistka"].geom_key != by["Wokalista"].geom_key and by["Wokalistka"].layer == "Scena"
+
+
 def test_bee_eye_k10():
     """Claypaky A.leda B-EYE K10 (u470, jak sekcja „A.leda B-EYE K10” w `visualizationStructures.ts`): model z marki, modelu i nazwy
     karty, bryła z rysunku producenta niezależnie od wymiarów karty (głowica w górę 479 mm, poziomo 423 mm, jarzmo 358 mm,
