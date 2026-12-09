@@ -429,17 +429,6 @@ def floor_pattern_mesh(polygons, kind: str, color: str, angle: float = 0.0, thic
     return mesh
 
 
-def stairs_mesh(w: float, d: float, h: float, steps: int) -> trimesh.Trimesh:
-    """Schody wchodzące w stronę −X (na scenę). Przód (najniższy stopień) przy x=+d/2."""
-    parts = []
-    run = d / steps
-    for k in range(steps):
-        top = h * (k + 1) / steps
-        x_front = d / 2 - run * k
-        parts.append(box((x_front + d / 2, w, top), ((x_front - d / 2) / 2, 0, top / 2)))
-    return concat(parts)
-
-
 def led_cabinet_mesh(w: float, h: float, d: float, gap: float = 0.002) -> trimesh.Trimesh:
     return box((d, w - gap, h - gap), (0, 0, 0))
 
@@ -730,9 +719,18 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         return out
 
     if item.kind == "stairs":
+        # Schody Alustage SM-04 (u458, structures.py): moduły z ramy stalowej, stopnie z listwą; obicie jak scena (z CRM).
         w, d, h = (entry.size_m["w"], entry.size_m["d"], entry.size_m["h"]) if entry else (1.0, 0.4, 0.4)
         steps = int(p.get("steps", 2))
-        key = geo.register(_key("stairs", w, d, h, steps), lambda: stairs_mesh(w, d, h, steps))
+        cover = None
+        kind, top = p.get("cover") or "none", p.get("top_cover") or "none"
+        if kind not in structures.STAIRS_COVERS or top not in structures.STAIRS_TOPS:
+            raise ValueError(f"{item.name}: cover musi być 'none', 'skirt', 'molton' albo 'hips', top_cover — 'none', 'molton' albo 'hips'.")
+        if kind != "none" or top != "none":
+            cover = {"cover": kind, "color": _hex(p.get("cover_color")) or STAGE_COVERS.get(kind, ("", "#141416"))[1],
+                     "top": top, "top_color": _hex(p.get("top_color")) or STAGE_TOP_COVERS.get(top, ("", "#3b2f27"))[1]}
+        look = f"{kind}:{cover['color']}:{top}:{cover['top_color']}" if cover else "-"
+        key = geo.register(_key("stairs2", w, d, h, steps, look), lambda: structures.stairs_mesh(w, d, h, steps, cover))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["deck"])
         return out
 

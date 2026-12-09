@@ -3525,3 +3525,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Migracja** — `20261212310000_equipment_visual_gobo_ikon.sql` (wpis „Wizualizacja”: projektor gobo, podwieszony, wymiary z karty).
 - CRM, Mac, cad-service: bez zmian w kodzie (bryła „Projektor gobo” od u424).
 - iPhone: bez zmian.
+
+## u458 — schody Alustage SM-04, obicie ze sceny (wizualizator)
+
+- CRM: `STAIRS`, `StairsCover`, `stairsMeshes` (`visualizationStructures.ts`), `stairsStage`, `stairsCoverOf`, obicie w parametrach schodów w eksporcie CAD (`visualizationScene.ts`), `sceneItemSolids(…, stairsCover)` (`visualizationSolids.ts`), obicie przy rysowaniu, kadrowaniu i wskazywaniu (`VisualizationCanvas.tsx`, `sceneGl.ts`).
+- Mac: `SceneStructures.Stairs`, `StairsCover`, `stairs(w:d:h:steps:cover:)` (`VisualizationStructures.swift`), `SceneStage.stairsStage`, `stairsCover`, `SceneGeometry.solids(…, stairsCover:)` (`VisualizationModels.swift`), obicie w kluczu elementu (`VisualizationCanvasView.swift`).
+- cad-service: `STAIRS`, `stairs_parts`, `stairs_mesh` (`structures.py`; dawne `geometry.stairs_mesh` usunięte), schody z obiciem (`geometry.py`), test `test_stairs_sm04_cover`, README. Siatki TS↔Python zgodne (2,6e-8 m).
+- iPhone: brak edytora wizualizacji — bez zmian.

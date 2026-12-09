@@ -1262,6 +1262,45 @@ enum SceneStage {
         return (next, created)
     }
 
+    /// Scena, przy której stoją schody (u458, jak `stairsStage` w CRM): ze wspólnej grupy albo ta, której bok dotyka tylna krawędź
+    /// schodów (do 15 cm); kilka — najbliższa. `nil` — schody wolnostojące.
+    static func stairsStage(_ item: SceneItem, _ items: [SceneItem], _ entry: SceneCatalogEntry?) -> SceneItem? {
+        guard item.kind == .stairs else { return nil }
+        let size = entry?.size ?? SceneGeometry.defaultSize
+        let t = item.rotation * .pi / 180
+        let bx = item.x - size.d / 2 * cos(t), by = item.y - size.d / 2 * sin(t)
+        let groups = Set(item.groups ?? [])
+        var best: SceneItem?
+        var bestScore = Double.infinity
+        for stage in items where stage.kind == .stage {
+            let r = stage.rotation * .pi / 180
+            let dx = bx - stage.x, dy = by - stage.y
+            let lx = dx * cos(r) + dy * sin(r), ly = -dx * sin(r) + dy * cos(r)
+            let depth = stage.number("depth", 4), half = stage.number("width", 6) / 2
+            let outside = (Swift.max(-depth - lx, 0, lx) * Swift.max(-depth - lx, 0, lx)
+                           + Swift.max(abs(ly) - half, 0) * Swift.max(abs(ly) - half, 0)).squareRoot()
+            let gap = outside > 0 ? outside : Swift.min(-lx, lx + depth, half - abs(ly))
+            let shared = (stage.groups ?? []).contains { groups.contains($0) }
+            if !shared && gap > 0.15 { continue }
+            let score = (shared ? 0 : 1000) + gap
+            if score < bestScore {
+                bestScore = score
+                best = stage
+            }
+        }
+        return best
+    }
+
+    /// Obicie schodów (u458, jak `stairsCoverOf` w CRM): boki i wierzch jak scena, przy której stoją; `nil` — bez sceny albo scena bez
+    /// obicia.
+    static func stairsCover(_ item: SceneItem, _ items: [SceneItem], _ entry: SceneCatalogEntry?) -> SceneStructures.StairsCover? {
+        guard let stage = stairsStage(item, items, entry) else { return nil }
+        let kind = cover(stage.params), topKind = top(stage.params)
+        if kind == .bare && topKind == .bare { return nil }
+        return SceneStructures.StairsCover(cover: kind.rawValue, color: color(stage.params), top: topKind.rawValue,
+                                           topColor: topCoverColor(stage.params))
+    }
+
     enum Cover: String, CaseIterable, Identifiable {
         /// `bare` — bez obicia (w scenie „none”; nazwa bez kolizji z `Optional.none`).
         case skirt, molton, hips, bare = "none"
@@ -2572,7 +2611,9 @@ extension SceneGeometry {
         return top > 0 && top < item.z - 0.1 ? top : 0
     }
 
-    static func solids(_ item: SceneItem, _ entry: SceneCatalogEntry?, ceiling: Double = SceneRoom.defaultCeiling, support: Double = 0) -> [SceneSolid] {
+    /// Bryły elementu; `stairsCover` (u458) — obicie schodów jak scena, przy której stoją (`SceneStage.stairsCover`).
+    static func solids(_ item: SceneItem, _ entry: SceneCatalogEntry?, ceiling: Double = SceneRoom.defaultCeiling, support: Double = 0,
+                       stairsCover: SceneStructures.StairsCover? = nil) -> [SceneSolid] {
         let size = entry?.size ?? defaultSize
         let color = NSColor(item.kind.color)
         let t = item.rotation * .pi / 180
@@ -2671,12 +2712,8 @@ extension SceneGeometry {
                 add(.box, panel.lx, panel.ly, panel.lz, panel.sx, panel.sy, panel.sz, panel.color)
             }
         case .stairs:
-            let steps = max(1, Int(item.number("steps", 2).rounded()))
-            let stepDepth = size.d / Double(steps), stepHeight = size.h / Double(steps)
-            for k in 0..<steps {
-                let h = Double(k + 1) * stepHeight
-                add(.box, size.d / 2 - (Double(k) + 0.5) * stepDepth, 0, item.z + h / 2, stepDepth, size.w, h)
-            }
+            // Schody Alustage SM-04 (u458): moduły z ramy stalowej, stopnie ze sklejki z listwą; najniższy z przodu; obicie jak scena.
+            parts(SceneStructures.stairs(w: size.w, d: size.d, h: size.h, steps: item.number("steps", 2), cover: stairsCover), 0, 0, item.z)
         case .led_wall:
             let width = item.number("cols", 8) * size.w, height = item.number("rows", 5) * size.h
             add(.box, -size.d / 2, 0, item.z + height / 2, size.d, width, height)

@@ -676,6 +676,14 @@ Element „Powierzchnia predykcji” nazywa się teraz **Strefa widowni** (Dodaj
 
 Karta „Gobo projektor ADJ IKON” nie miała wpisu „Wizualizacja”, więc nie było jej w palecie **Oświetlenie → Urządzenia**. Migracja `20261212310000_equipment_visual_gobo_ikon.sql` (po `20261212280000`, która dodaje bryłę „Projektor gobo”) dodaje wpis: projektor gobo, podwieszony (pałąk na górze obudowy — zdjęcie karty; w scenie można go postawić albo dać na statyw), wymiary z karty bez zamiany (23,6 × 23,6 × 21,5 cm), kąt 25° (obiektyw wymienny 25 / 32 / 43° — inny kąt w panelu urządzenia), bez typu z biblioteki Capture. Gobo (wzór albo logo) — w panelu urządzenia → „Światło” → „Gobo”.
 
+### Schody Alustage SM-04 jak w magazynie, obicie ze sceny (u458)
+
+Schody nie są już pełnymi bryłami — wyglądają jak nasze Alustage SM-04 (zdjęcie karty i producenta): każdy stopień to moduł z ramy stalowej 30 × 30 mm (czarny) — nogi w narożnikach na regulowanych stopkach, rama pod stopniem i rama dolna — ze sklejką 12 mm (czarna, antypoślizgowa) i listwą aluminiową na przedniej krawędzi stopnia. Wymiary z karty (99 × 40 × 40 cm, 2 stopnie po 20 cm).
+
+Obicie schodów jest połączone z obiciem sceny: schody przy scenie (dodane z panelu sceny — w jej grupie — albo stojące tylną krawędzią przy jej boku, do 15 cm) mają takie obicie jak scena — wysłona w fałdach, koc albo HIPS na przodach i bokach stopni w kolorze obicia sceny, a przy pokryciu wierzchu sceny (koc / HIPS) — ten sam wierzch na stopniach. Zmiana obicia sceny od razu zmienia schody; scena bez obicia — schody z gołą ramą. To samo w CRM, na Macu i w eksporcie CAD (`cover`, `top_cover` i kolory w parametrach schodów).
+
+Uwaga: producent podaje głębokość SM-04 400 mm, ale na zdjęciach każdy stopień wygląda na głębszy (ok. 35–40 cm). Jeśli nasze schody mają inną głębokość, wystarczy poprawić wymiar na karcie.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

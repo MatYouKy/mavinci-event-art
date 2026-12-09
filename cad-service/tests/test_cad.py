@@ -1709,6 +1709,32 @@ def test_wash_head_leds():
     assert parts[0].geom_key != parts[1].geom_key and parts[0].geom_key.endswith(":19")
 
 
+def test_stairs_sm04_cover():
+    """Schody Alustage SM-04 (u458, jak ``stairsMeshes`` w CRM): wymiary z karty, rama, stopnie i listwy aluminiowe na przodach
+    stopni; obicie jak scena (z CRM: ``cover``, ``top_cover`` i kolory) — przody i boki stopni, wierzch; zły rodzaj — błąd."""
+    from mavinci_cad.structures import STAIRS
+
+    card = CatalogEntry(key="sm04", name="SCHODY MODUŁOWE 40cm", brand="ALUSTAGE", model="SM-04", size_m={"w": 0.99, "d": 0.4, "h": 0.4})
+    scene = Scene(name="schody", catalog={"sm04": card})
+    scene.add(Item("stairs", "Schody", x=1.0, catalog="sm04", params={"steps": 2}))
+    scene.add(Item("stairs", "Schody HIPS", x=3.0, catalog="sm04",
+                   params={"steps": 2, "cover": "hips", "cover_color": "#f2f2f0", "top_cover": "hips", "top_color": "#ffffff"}))
+    parts, geo = expand_scene(scene)
+    plain = geo.mesh(parts[0].geom_key)
+    lo, hi = plain.bounds
+    assert (float(lo[0]), float(hi[0]), float(hi[1] - lo[1])) == pytest.approx((-0.2, 0.2, 0.99), abs=1e-6)
+    assert (float(lo[2]), float(hi[2])) == pytest.approx((0.0, 0.4 + STAIRS["nosing_t"]), abs=1e-6)
+    colors = {tuple(c[:3]) for c in plain.visual.face_colors.tolist()}
+    assert colors == {(0x1B, 0x1C, 0x1F), (0x2A, 0x2B, 0x2E), (0xC4, 0xC8, 0xCD), (0x8D, 0x93, 0x9A)}
+    covered = geo.mesh(parts[1].geom_key)
+    colors = {tuple(c[:3]) for c in covered.visual.face_colors.tolist()}
+    assert (0xF2, 0xF2, 0xF0) in colors and (0xFF, 0xFF, 0xFF) in colors
+    assert float(covered.bounds[1][2]) == pytest.approx(0.4 + STAIRS["cover"]["top"][1], abs=1e-6)
+    scene.items[1].params["cover"] = "velvet"
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_stanchions():
     """Słupki z kordonem (u454, jak ``stanchionMeshes`` w CRM): rząd słupków wzdłuż osi Y elementu, wysokość 95 cm, kordon po krzywej
     łańcuchowej o długości 150 cm (najniżej hak − zwis), kolory kordonu i słupków; karta bez wymiarów nie przeszkadza; złe

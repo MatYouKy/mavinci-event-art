@@ -21,8 +21,8 @@ import {
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
 import { QSC_KS_SIDE } from './visualizationQsc';
 import {
-  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, mirrorBallMeshes, poleMeshes, stanchionMeshes, stanchionOf,
-  standMeshes, trussMeshes,
+  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, mirrorBallMeshes, poleMeshes, stairsMeshes, stanchionMeshes,
+  stanchionOf, standMeshes, trussMeshes, type StairsCover,
   trussTowerMeshes,
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
@@ -81,7 +81,12 @@ const STAGE_TOP_COVER: [number, number] = [0.0025, 0.006];
 export const STANDING = '#f08c00';
 
 /** Bryły elementu w układzie rzutu (z kierunkiem i pochyleniem elementu); słupy sięgają sufitu (`ceiling`). */
-export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null, ceiling = DEFAULT_CEILING_M, support = 0): SceneSolid[] {
+/**
+ * Bryły elementu; `stairsCover` (u458) — obicie schodów jak scena, przy której stoją (`stairsCoverOf`).
+ */
+export function sceneItemSolids(
+  item: SceneItem, entry: SceneCatalogEntry | null, ceiling = DEFAULT_CEILING_M, support = 0, stairsCover: StairsCover | null = null,
+): SceneSolid[] {
   const size = entry?.size_m ?? DEFAULT_SIZE;
   const p = item.params;
   const color = sceneKindInfo(item.kind).color;
@@ -195,17 +200,10 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       stageCoverSolids(stageCover(p), stageCoverSides(p), stageCoverColor(p), stageTopCover(p), stageTopColor(p), layout, height, add);
       break;
     }
-    case 'stairs': {
-      const steps = Math.max(1, Math.round(num(p.steps, 2)));
-      const stepDepth = size.d / steps;
-      const stepHeight = size.h / steps;
-      // Najniższy stopień z przodu (w stronę kierunku elementu).
-      for (let k = 0; k < steps; k++) {
-        const h = (k + 1) * stepHeight;
-        add('box', size.d / 2 - (k + 0.5) * stepDepth, 0, item.z + h / 2, stepDepth, size.w, h);
-      }
+    case 'stairs':
+      // Schody Alustage SM-04 (u458): moduły z ramy stalowej, stopnie ze sklejki z listwą; najniższy z przodu; obicie jak scena.
+      parts(stairsMeshes(size.w, size.d, size.h, num(p.steps, 2), stairsCover), 0, 0, item.z);
       break;
-    }
     case 'led_wall': {
       const width = num(p.cols, 8) * size.w;
       const height = num(p.rows, 5) * size.h;

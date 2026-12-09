@@ -2254,3 +2254,112 @@ extension SceneStructures {
         }
     }
 }
+
+// MARK: Schody Alustage SM-04 (u458)
+
+extension SceneStructures {
+    /// Schody sceniczne (u458, jak `STAIRS` w CRM; Alustage SM-04 — zdjęcie karty i producenta): stopnie jako moduły z ramy stalowej
+    /// 30 × 30 mm (nogi w narożnikach na regulowanych stopkach, rama pod stopniem i dolna), sklejka 12 mm „hexa” i listwa aluminiowa
+    /// na przedniej krawędzi stopnia. Najniższy stopień z przodu (+x); obicie jak scena, przy której stoją (`StairsCover`).
+    enum Stairs {
+        static let tube = 0.03, foot = 0.012, footR = 0.012, tread = 0.012, nosing = 0.05, nosingT = 0.002, rail = 0.03
+        static let frameColor = "#1b1c1f", treadColor = "#2a2b2e", nosingColor = "#c4c8cd", footColor = "#8d939a"
+        static let coverT = 0.01, coverHips = 0.006, pleat = 0.12, pleatW = 0.05, pleatT = 0.016
+        static let topCover = (bottom: 0.0025, top: 0.006)
+    }
+
+    /// Obicie schodów (u458, jak `StairsCover` w CRM): boki (`none`, `skirt`, `molton`, `hips`) i kolor, wierzch (`none`, `molton`,
+    /// `hips`) i kolor.
+    struct StairsCover: Equatable {
+        let cover: String
+        let color: String
+        let top: String
+        let topColor: String
+    }
+
+    /// Siatki schodów (u458, jak `stairsMeshes` w CRM): środek w (0, 0), spód na z = 0; pierwsza część — rama (zaznaczanie).
+    static func stairs(w: Double, d: Double, h: Double, steps: Double, cover: StairsCover?) -> [StructureMesh] {
+        let n = Swift.max(1, Int((steps + 0.5).rounded(.down)))
+        let look = cover.map { "\($0.cover):\($0.color):\($0.top):\($0.topColor)" } ?? "-"
+        let id = "stairs:\(mm(w)):\(mm(d)):\(mm(h)):\(n):\(look)"
+        return cached(id) {
+            let S = Stairs.self
+            let t = S.tube, hw = w / 2, run = d / Double(n)
+            let parts = Pieces("prop:\(id)")
+            let frame = parts.of(S.frameColor), tread = parts.of(S.treadColor)
+            let nosing = parts.of(S.nosingColor), feet = parts.of(S.footColor)
+            for k in 0..<n {
+                let xf = d / 2 - Double(k) * run, xb = xf - run
+                let top = h * Double(k + 1) / Double(n)
+                let under = top - S.tread, rail = under - t
+                // Stopień: sklejka i listwa aluminiowa na przedniej krawędzi.
+                tread.box(xb, xf, -hw, hw, under, top)
+                nosing.box(xf - S.nosing, xf, -hw, hw, top, top + S.nosingT)
+                // Rama pod stopniem (przód, tył, boki) i nogi w narożnikach na stopkach.
+                frame.box(xf - t, xf, -hw, hw, rail, under)
+                frame.box(xb, xb + t, -hw, hw, rail, under)
+                frame.box(xb + t, xf - t, hw - t, hw, rail, under)
+                frame.box(xb + t, xf - t, -hw, -hw + t, rail, under)
+                for (x0, x1) in [(xf - t, xf), (xb, xb + t)] {
+                    for (y0, y1) in [(hw - t, hw), (-hw, -hw + t)] {
+                        frame.box(x0, x1, y0, y1, S.foot, rail)
+                        let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+                        feet.frustum(SIMD3(cx, cy, 0), SIMD3(cx, cy, S.foot), S.footR, S.footR, 12, caps: true)
+                    }
+                }
+                // Rama dolna nad stopkami (gdy moduł dość wysoki).
+                let z0 = S.foot + S.rail
+                if rail - (z0 + t) > 0.03 {
+                    frame.box(xf - t, xf, -hw + t, hw - t, z0, z0 + t)
+                    frame.box(xb, xb + t, -hw + t, hw - t, z0, z0 + t)
+                    frame.box(xb + t, xf - t, hw - t, hw, z0, z0 + t)
+                    frame.box(xb + t, xf - t, -hw, -hw + t, z0, z0 + t)
+                }
+            }
+            if let cover { stairsCover(parts, w: w, d: d, h: h, n: n, cover: cover) }
+            return parts.done()
+        }
+    }
+
+    /// Obicie schodów (u458, jak w CRM): przody i boki stopni (wysłona — panel i fałdy co 12 cm, koc i HIPS — gładki panel), wierzch.
+    private static func stairsCover(_ parts: Pieces, w: Double, d: Double, h: Double, n: Int, cover: StairsCover) {
+        let S = Stairs.self
+        let hw = w / 2, run = d / Double(n)
+        let wrap = cover.cover == "molton" || cover.cover == "hips"
+        let th = cover.cover == "hips" ? S.coverHips : S.coverT
+        let topped = cover.top != "none"
+        let lift = topped ? S.topCover.top : 0
+        let o = 0.001
+        for k in 0..<n {
+            let xf = d / 2 - Double(k) * run, xb = xf - run
+            let top = h * Double(k + 1) / Double(n)
+            if cover.cover != "none" {
+                let fab = parts.of(cover.color)
+                let z1 = wrap ? top + (topped ? S.topCover.top : 0.002) : Swift.max(top - 0.002, 0.012)
+                let z0 = k == 0 ? 0.005 : h * Double(k) / Double(n) + lift
+                let y = hw + o + th
+                // Przód stopnia i boki modułu (fałdy wysłony na zewnątrz).
+                fab.box(xf + o, xf + o + th, -y, y, z0, z1)
+                fab.box(xb, xf, -hw - o - th, -hw - o, 0.005, z1)
+                fab.box(xb, xf, hw + o, hw + o + th, 0.005, z1)
+                if cover.cover == "skirt" {
+                    var c = -y + S.pleat / 2
+                    while c < y - 0.02 {
+                        fab.box(xf + o + th, xf + o + th + S.pleatT, c - S.pleatW / 2, c + S.pleatW / 2, z0, z1)
+                        c += S.pleat
+                    }
+                    c = xb + S.pleat / 2
+                    while c < xf - 0.02 {
+                        fab.box(c - S.pleatW / 2, c + S.pleatW / 2, hw + o + th, hw + o + th + S.pleatT, 0.005, z1)
+                        fab.box(c - S.pleatW / 2, c + S.pleatW / 2, -hw - o - th - S.pleatT, -hw - o - th, 0.005, z1)
+                        c += S.pleat
+                    }
+                }
+            }
+            if topped {
+                let e = wrap ? o + th : 0
+                parts.of(cover.topColor).box(xb, xf + e, -hw - e, hw + e, top + S.topCover.bottom, top + S.topCover.top)
+            }
+        }
+    }
+}

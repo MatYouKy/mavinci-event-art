@@ -21,7 +21,7 @@ import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, go
 import {
   GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
-  stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type TrussBase,
+  stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TrussBase,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -708,6 +708,52 @@ export function addStageStairs(
   const stairs = newSceneItem('stairs', stageStairsAt(stage, side, size), entry, id);
   next.push({ ...stairs, z: stage.z, groups });
   return { items: next, created };
+}
+
+/**
+ * Scena, przy której stoją schody (u458): ze wspólnej grupy (schody dodane z panelu sceny) albo ta, której bok dotyka tylna
+ * krawędź schodów (do 15 cm); kilka — najbliższa. `null` — schody wolnostojące.
+ */
+export function stairsStage(item: SceneItem, items: SceneItem[], entry: Pick<SceneCatalogEntry, 'size_m'> | null): SceneItem | null {
+  if (item.kind !== 'stairs') return null;
+  const size = entry?.size_m ?? DEFAULT_SIZE;
+  const t = (item.rotation * Math.PI) / 180;
+  const bx = item.x - (size.d / 2) * Math.cos(t);
+  const by = item.y - (size.d / 2) * Math.sin(t);
+  const groups = new Set(item.groups ?? []);
+  let best: SceneItem | null = null;
+  let bestScore = Infinity;
+  for (const stage of items) {
+    if (stage.kind !== 'stage') continue;
+    const r = (stage.rotation * Math.PI) / 180;
+    const dx = bx - stage.x;
+    const dy = by - stage.y;
+    const lx = dx * Math.cos(r) + dy * Math.sin(r);
+    const ly = -dx * Math.sin(r) + dy * Math.cos(r);
+    const depth = num(stage.params.depth, 4);
+    const half = num(stage.params.width, 6) / 2;
+    const out = Math.hypot(Math.max(-depth - lx, 0, lx), Math.max(Math.abs(ly) - half, 0));
+    const gap = out > 0 ? out : Math.min(-lx, lx + depth, half - Math.abs(ly));
+    const shared = (stage.groups ?? []).some((g) => groups.has(g));
+    if (!shared && gap > 0.15) continue;
+    const score = (shared ? 0 : 1000) + gap;
+    if (score < bestScore) {
+      bestScore = score;
+      best = stage;
+    }
+  }
+  return best;
+}
+
+/** Obicie schodów (u458): boki i wierzch jak scena, przy której stoją (`stairsStage`); `null` — bez sceny albo scena bez obicia. */
+export function stairsCoverOf(item: SceneItem, items: SceneItem[], entry: Pick<SceneCatalogEntry, 'size_m'> | null): StairsCover | null {
+  const stage = stairsStage(item, items, entry);
+  if (!stage) return null;
+  const p = stage.params;
+  const cover = stageCover(p);
+  const top = stageTopCover(p);
+  if (cover === 'none' && top === 'none') return null;
+  return { cover, color: stageCoverColor(p), top, topColor: stageTopColor(p) };
 }
 
 /** Elementy po zmianie subwoofera: stojące na jego sztycy — o tyle w górę albo w dół, o ile przesunął się wierzch sztycy. */
@@ -2580,9 +2626,13 @@ export function cadScene(
         out.z = 0;
         break;
       }
-      case 'stairs':
+      case 'stairs': {
         params.steps = num(p.steps, 2);
+        // Obicie jak scena, przy której stoją (u458, `structures.stairs_parts`).
+        const cover = stairsCoverOf(item, scene.items, entry);
+        if (cover) Object.assign(params, { cover: cover.cover, cover_color: cover.color, top_cover: cover.top, top_color: cover.topColor });
         break;
+      }
       case 'led_wall':
         Object.assign(params, { cols: num(p.cols, 8), rows: num(p.rows, 5) });
         break;

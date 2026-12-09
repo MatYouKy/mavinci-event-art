@@ -8,7 +8,7 @@ import { AudioWaveform, CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Link2, 
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, sceneItemShape, screenGain, screenLevel,
   AUDIENCE_EAR_M, floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
-  speakerCabinetAt,
+  speakerCabinetAt, stairsCoverOf,
   type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
@@ -699,7 +699,9 @@ export default function VisualizationCanvas({
     const solids: RenderSolid[] = items.filter((item) => !hidden?.(item)).flatMap((item) => {
       const dim = inRoom && !ROOM_KINDS.includes(item.kind);
       const lit = glowing.get(item.id);
-      return sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items)).map((solid) => {
+      // Schody (u458): obicie jak scena, przy której stoją.
+      const cover = item.kind === 'stairs' ? stairsCoverOf(item, items, entryOf(item)) : null;
+      return sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items), cover).map((solid) => {
         // Szkło świeci pełną jasnością, odbłyśnik lampy retro — połową (`FIXTURE_GLOW`, u414).
         const share = lit && solid.mesh ? FIXTURE_GLOW.get(solid.color) : undefined;
         const glass = share !== undefined;
@@ -942,7 +944,8 @@ export default function VisualizationCanvas({
     let z1 = -Infinity;
     for (const item of s.items) {
       if (!chosen.has(item.id)) continue;
-      for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, s.items))) {
+      const cover = item.kind === 'stairs' ? stairsCoverOf(item, s.items, entryOf(item)) : null;
+      for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, s.items), cover)) {
         const r = Math.hypot(solid.size[0], solid.size[1]) / 2;
         x0 = Math.min(x0, solid.center[0] - r);
         x1 = Math.max(x1, solid.center[0] + r);

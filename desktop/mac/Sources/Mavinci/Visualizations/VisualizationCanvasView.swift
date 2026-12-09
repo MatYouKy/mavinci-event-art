@@ -593,6 +593,8 @@ final class VisualizationSCNView: SCNView {
         let glow: ItemGlow?
         /// Spód statywu na podwyższeniu pod elementem (u445, `SceneGeometry.standSupport`).
         let support: Double
+        /// Schody (u458): obicie jak scena, przy której stoją (`SceneStage.stairsCover`).
+        let stairsCover: SceneStructures.StairsCover?
     }
 
     /// Barwa i jasność świecących części urządzenia.
@@ -819,7 +821,8 @@ final class VisualizationSCNView: SCNView {
                               gain: SceneGraphics.gain(SceneGraphics.level(item)),
                               surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
                               glow: glowByItem[item.id].map { ItemGlow(color: $0.color, level: $0.level) },
-                              support: SceneGeometry.standSupport(item, store.items))
+                              support: SceneGeometry.standSupport(item, store.items),
+                              stairsCover: item.kind == .stairs ? SceneStage.stairsCover(item, store.items, entry(item)) : nil)
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
             let node = itemNode(item, key: key)
@@ -902,7 +905,8 @@ final class VisualizationSCNView: SCNView {
     private func itemNode(_ item: SceneItem, key: ItemKey) -> SCNNode {
         let root = SCNNode()
         root.name = "item:\(item.id)"
-        for solid in SceneGeometry.solids(item, entry(item), ceiling: key.ceiling > 0 ? key.ceiling : SceneRoom.defaultCeiling, support: key.support) {
+        for solid in SceneGeometry.solids(item, entry(item), ceiling: key.ceiling > 0 ? key.ceiling : SceneRoom.defaultCeiling, support: key.support,
+                                          stairsCover: key.stairsCover) {
             if let meshKey = solid.meshKey, let origin = solid.origin {
                 // Siatka kompozycji dekoracji, bryły Meyer Sound, konstrukcji / urządzenia (`SceneStructures`) albo gotowego modelu
                 // głośnika (`SceneLibrary`) w swoim układzie (wspólna geometria, własny materiał — zaznaczenie, przygaszenie),

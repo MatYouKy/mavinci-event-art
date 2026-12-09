@@ -834,6 +834,118 @@ export function mirrorBallMeshes(d: number, motor: MirrorBallMotor | null): Meye
 }
 
 /**
+ * Schody sceniczne (u458, Alustage SM-04 — zdjęcie karty i producenta): stopnie jako moduły z ramy stalowej (profil 30 × 30 mm,
+ * czarny) — nogi w narożnikach na regulowanych stopkach, rama pod stopniem i rama dolna — ze sklejką 12 mm (czarna, antypoślizgowa
+ * „hexa”) i listwą aluminiową na przedniej krawędzi stopnia. Wymiary z karty (szerokość × głębokość × wysokość), stopnie równe:
+ * najniższy z przodu (+x), najwyższy przy scenie. Obicie (`StairsCover`) — jak scena, przy której stoją: boki i przody stopni
+ * (wysłona w fałdach, koc albo HIPS), wierzch stopni (koc albo HIPS).
+ */
+export const STAIRS = {
+  tube: 0.03,
+  foot: 0.012,
+  footR: 0.012,
+  tread: 0.012,
+  nosing: 0.05,
+  nosingT: 0.002,
+  rail: 0.03,
+  colors: { frame: '#1b1c1f', tread: '#2a2b2e', nosing: '#c4c8cd', foot: '#8d939a' },
+  cover: { t: 0.01, hips: 0.006, pleat: 0.12, pleatW: 0.05, pleatT: 0.016, top: [0.0025, 0.006] as const },
+} as const;
+/** Obicie schodów (u458) — jak scena, przy której stoją (`stairsCoverOf` w `visualizationScene.ts`). */
+export interface StairsCover { cover: 'none' | 'skirt' | 'molton' | 'hips'; color: string; top: 'none' | 'molton' | 'hips'; topColor: string }
+
+/** Siatki schodów (u458): środek w (0, 0), spód na z = 0; pierwsza część — rama (zaznaczanie). */
+export function stairsMeshes(w: number, d: number, h: number, steps: number, cover: StairsCover | null = null): MeyerMesh[] {
+  const n = Math.max(1, Math.round(steps));
+  const look = cover ? `${cover.cover}:${cover.color}:${cover.top}:${cover.topColor}` : '-';
+  const id = `stairs:${mm(w)}:${mm(d)}:${mm(h)}:${n}:${look}`;
+  return cached(id, () => {
+    const S = STAIRS;
+    const t = S.tube;
+    const hw = w / 2;
+    const run = d / n;
+    const parts = new Pieces(`prop:${id}`);
+    const frame = parts.of(S.colors.frame);
+    const tread = parts.of(S.colors.tread);
+    const nosing = parts.of(S.colors.nosing);
+    const feet = parts.of(S.colors.foot);
+    for (let k = 0; k < n; k++) {
+      const xf = d / 2 - k * run;
+      const xb = xf - run;
+      const top = (h * (k + 1)) / n;
+      const under = top - S.tread;
+      const rail = under - t;
+      // Stopień: sklejka i listwa aluminiowa na przedniej krawędzi.
+      tread.box(xb, xf, -hw, hw, under, top);
+      nosing.box(xf - S.nosing, xf, -hw, hw, top, top + S.nosingT);
+      // Rama pod stopniem (przód, tył, boki) i nogi w narożnikach na stopkach.
+      frame.box(xf - t, xf, -hw, hw, rail, under);
+      frame.box(xb, xb + t, -hw, hw, rail, under);
+      frame.box(xb + t, xf - t, hw - t, hw, rail, under);
+      frame.box(xb + t, xf - t, -hw, -hw + t, rail, under);
+      for (const [x0, x1] of [[xf - t, xf], [xb, xb + t]]) {
+        for (const [y0, y1] of [[hw - t, hw], [-hw, -hw + t]]) {
+          frame.box(x0, x1, y0, y1, S.foot, rail);
+          feet.frustum([(x0 + x1) / 2, (y0 + y1) / 2, 0], [(x0 + x1) / 2, (y0 + y1) / 2, S.foot], S.footR, S.footR, 12, true);
+        }
+      }
+      // Rama dolna nad stopkami (gdy moduł dość wysoki).
+      const z0 = S.foot + S.rail;
+      if (rail - (z0 + t) > 0.03) {
+        frame.box(xf - t, xf, -hw + t, hw - t, z0, z0 + t);
+        frame.box(xb, xb + t, -hw + t, hw - t, z0, z0 + t);
+        frame.box(xb + t, xf - t, hw - t, hw, z0, z0 + t);
+        frame.box(xb + t, xf - t, -hw, -hw + t, z0, z0 + t);
+      }
+    }
+    if (cover) stairsCover(parts, w, d, h, n, cover);
+    return parts.done();
+  });
+}
+
+/** Obicie schodów (u458) jak scena: przody i boki stopni (wysłona — panel i fałdy co 12 cm, koc i HIPS — gładki panel), wierzch. */
+function stairsCover(parts: Pieces, w: number, d: number, h: number, n: number, cover: StairsCover) {
+  const C = STAIRS.cover;
+  const hw = w / 2;
+  const run = d / n;
+  const wrap = cover.cover === 'molton' || cover.cover === 'hips';
+  const th = cover.cover === 'hips' ? C.hips : C.t;
+  const topped = cover.top !== 'none';
+  const lift = topped ? C.top[1] : 0;
+  const o = 0.001;
+  for (let k = 0; k < n; k++) {
+    const xf = d / 2 - k * run;
+    const xb = xf - run;
+    const top = (h * (k + 1)) / n;
+    if (cover.cover !== 'none') {
+      const fab = parts.of(cover.color);
+      const z1 = wrap ? top + (topped ? C.top[1] : 0.002) : Math.max(top - 0.002, 0.012);
+      const z0 = k === 0 ? 0.005 : (h * k) / n + lift;
+      const y = hw + o + th;
+      // Przód stopnia i boki modułu (fałdy wysłony na zewnątrz).
+      fab.box(xf + o, xf + o + th, -y, y, z0, z1);
+      for (const side of [-1, 1]) {
+        const [y0, y1] = side > 0 ? [hw + o, hw + o + th] : [-hw - o - th, -hw - o];
+        fab.box(xb, xf, y0, y1, 0.005, z1);
+      }
+      if (cover.cover === 'skirt') {
+        for (let c = -y + C.pleat / 2; c < y - 0.02; c += C.pleat) {
+          fab.box(xf + o + th, xf + o + th + C.pleatT, c - C.pleatW / 2, c + C.pleatW / 2, z0, z1);
+        }
+        for (let c = xb + C.pleat / 2; c < xf - 0.02; c += C.pleat) {
+          fab.box(c - C.pleatW / 2, c + C.pleatW / 2, hw + o + th, hw + o + th + C.pleatT, 0.005, z1);
+          fab.box(c - C.pleatW / 2, c + C.pleatW / 2, -hw - o - th - C.pleatT, -hw - o - th, 0.005, z1);
+        }
+      }
+    }
+    if (topped) {
+      const e = wrap ? o + th : 0;
+      parts.of(cover.topColor).box(xb, xf + e, -hw - e, hw + e, top + C.top[0], top + C.top[1]);
+    }
+  }
+}
+
+/**
  * Słupki z kordonem (u454, karta „Kordon Słupek Hotelowy” — 12 szt., bez wymiarów i zdjęć na karcie): słupki w rzędzie wzdłuż osi Y
  * elementu, między sąsiednimi kordon zwisający po krzywej łańcuchowej (długość kordonu 150 cm — zwis z rozstawu). Wymiary typowe dla
  * słupków hotelowych — podstawa Ø 32 cm, słupek Ø 5 cm, wysokość 95 cm z kulą Ø 7 cm, haki na 88 cm, kordon Ø 3,5 cm — do

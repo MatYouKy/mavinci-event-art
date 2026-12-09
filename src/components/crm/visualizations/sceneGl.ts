@@ -11,7 +11,7 @@
 
 import { sceneItemSolids, standSupport, triangulatePolygon, type SceneSolid, type SolidMesh } from '@/lib/CRM/visualizations/visualizationSolids';
 import {
-  roomBounds, roomFloorTriangles, roomWallSegments, type SceneCatalogEntry, type SceneItem, type SceneRoom,
+  roomBounds, roomFloorTriangles, roomWallSegments, stairsCoverOf, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
   composeVenueRegion, regionTriangles, ringsBounds, venueBases, type SceneRoomShape,
@@ -193,7 +193,8 @@ export function pickItem(
 ): { id: string; distance: number; point: Vec3 } | null {
   let best: { id: string; distance: number; point: Vec3 } | null = null;
   for (const item of items) {
-    for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items))) {
+    const cover = item.kind === 'stairs' ? stairsCoverOf(item, items, entryOf(item)) : null;
+    for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items), cover)) {
       const t = raySolid(origin, dir, solid);
       if (t !== null && (!best || t < best.distance)) {
         best = { id: item.id, distance: t, point: [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t] };

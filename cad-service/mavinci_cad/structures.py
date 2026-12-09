@@ -1331,6 +1331,104 @@ def mirror_ball_mesh(d: float, motor: str | None) -> trimesh.Trimesh:
     return to_mesh(mirror_ball_parts(d, motor))
 
 
+# Schody sceniczne (u458, jak ``STAIRS`` / ``stairsMeshes`` w CRM; Alustage SM-04 — zdjęcie karty i producenta): stopnie jako moduły
+# z ramy stalowej 30 × 30 mm (nogi na stopkach, rama pod stopniem i dolna), sklejka 12 mm „hexa” i listwa aluminiowa na przedniej
+# krawędzi stopnia; obicie jak scena, przy której stoją (boki i przody stopni, wierzch).
+STAIRS = {
+    "tube": 0.03,
+    "foot": 0.012,
+    "foot_r": 0.012,
+    "tread": 0.012,
+    "nosing": 0.05,
+    "nosing_t": 0.002,
+    "rail": 0.03,
+    "colors": {"frame": "#1b1c1f", "tread": "#2a2b2e", "nosing": "#c4c8cd", "foot": "#8d939a"},
+    "cover": {"t": 0.01, "hips": 0.006, "pleat": 0.12, "pleat_w": 0.05, "pleat_t": 0.016, "top": (0.0025, 0.006)},
+}
+STAIRS_COVERS = ("none", "skirt", "molton", "hips")
+STAIRS_TOPS = ("none", "molton", "hips")
+
+
+def stairs_parts(w: float, d: float, h: float, steps: int, cover: dict | None = None):
+    """Schody (u458): środek w (0, 0), spód na z = 0, najniższy stopień z przodu (+x); ``cover`` — ``{"cover", "color", "top",
+    "top_color"}`` (obicie sceny) albo ``None``. Pierwsza część — rama."""
+    S = STAIRS
+    n = max(1, int(round(steps)))
+    t, hw, run = S["tube"], w / 2, d / n
+    parts = _Pieces()
+    frame = parts.of(S["colors"]["frame"])
+    tread = parts.of(S["colors"]["tread"])
+    nosing = parts.of(S["colors"]["nosing"])
+    feet = parts.of(S["colors"]["foot"])
+    for k in range(n):
+        xf = d / 2 - k * run
+        xb = xf - run
+        top = h * (k + 1) / n
+        under = top - S["tread"]
+        rail = under - t
+        tread.box(xb, xf, -hw, hw, under, top)
+        nosing.box(xf - S["nosing"], xf, -hw, hw, top, top + S["nosing_t"])
+        frame.box(xf - t, xf, -hw, hw, rail, under)
+        frame.box(xb, xb + t, -hw, hw, rail, under)
+        frame.box(xb + t, xf - t, hw - t, hw, rail, under)
+        frame.box(xb + t, xf - t, -hw, -hw + t, rail, under)
+        for x0, x1 in ((xf - t, xf), (xb, xb + t)):
+            for y0, y1 in ((hw - t, hw), (-hw, -hw + t)):
+                frame.box(x0, x1, y0, y1, S["foot"], rail)
+                cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+                feet.frustum((cx, cy, 0.0), (cx, cy, S["foot"]), S["foot_r"], S["foot_r"], 12, True)
+        z0 = S["foot"] + S["rail"]
+        if rail - (z0 + t) > 0.03:
+            frame.box(xf - t, xf, -hw + t, hw - t, z0, z0 + t)
+            frame.box(xb, xb + t, -hw + t, hw - t, z0, z0 + t)
+            frame.box(xb + t, xf - t, hw - t, hw, z0, z0 + t)
+            frame.box(xb + t, xf - t, -hw, -hw + t, z0, z0 + t)
+    if cover:
+        _stairs_cover(parts, w, d, h, n, cover)
+    return parts.done()
+
+
+def _stairs_cover(parts: _Pieces, w: float, d: float, h: float, n: int, cover: dict) -> None:
+    C = STAIRS["cover"]
+    hw, run = w / 2, d / n
+    kind, top_kind = cover.get("cover", "none"), cover.get("top", "none")
+    wrap = kind in ("molton", "hips")
+    th = C["hips"] if kind == "hips" else C["t"]
+    topped = top_kind != "none"
+    lift = C["top"][1] if topped else 0.0
+    o = 0.001
+    for k in range(n):
+        xf = d / 2 - k * run
+        xb = xf - run
+        top = h * (k + 1) / n
+        if kind != "none":
+            fab = parts.of(cover["color"])
+            z1 = top + (C["top"][1] if topped else 0.002) if wrap else max(top - 0.002, 0.012)
+            z0 = 0.005 if k == 0 else h * k / n + lift
+            y = hw + o + th
+            fab.box(xf + o, xf + o + th, -y, y, z0, z1)
+            for side in (-1, 1):
+                y0, y1 = (hw + o, hw + o + th) if side > 0 else (-hw - o - th, -hw - o)
+                fab.box(xb, xf, y0, y1, 0.005, z1)
+            if kind == "skirt":
+                c = -y + C["pleat"] / 2
+                while c < y - 0.02:
+                    fab.box(xf + o + th, xf + o + th + C["pleat_t"], c - C["pleat_w"] / 2, c + C["pleat_w"] / 2, z0, z1)
+                    c += C["pleat"]
+                c = xb + C["pleat"] / 2
+                while c < xf - 0.02:
+                    fab.box(c - C["pleat_w"] / 2, c + C["pleat_w"] / 2, hw + o + th, hw + o + th + C["pleat_t"], 0.005, z1)
+                    fab.box(c - C["pleat_w"] / 2, c + C["pleat_w"] / 2, -hw - o - th - C["pleat_t"], -hw - o - th, 0.005, z1)
+                    c += C["pleat"]
+        if topped:
+            e = o + th if wrap else 0.0
+            parts.of(cover["top_color"]).box(xb, xf + e, -hw - e, hw + e, top + C["top"][0], top + C["top"][1])
+
+
+def stairs_mesh(w: float, d: float, h: float, steps: int, cover: dict | None = None) -> trimesh.Trimesh:
+    return to_mesh(stairs_parts(w, d, h, steps, cover))
+
+
 # Słupki z kordonem (u454, jak ``STANCHION`` w CRM; karta „Kordon Słupek Hotelowy” bez wymiarów): wymiary typowe dla słupków
 # hotelowych — podstawa Ø 32 cm, słupek Ø 5 cm, wysokość 95 cm z kulą Ø 7 cm, haki na 88 cm, kordon Ø 3,5 cm i 150 cm długości.
 STANCHION = {
