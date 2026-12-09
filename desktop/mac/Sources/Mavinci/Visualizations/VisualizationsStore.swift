@@ -1473,11 +1473,19 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     /// Co stoi na sztycy subwoofera (u446): wartość wyboru (`other` — inny element z szybkiego łączenia, pusty — nic).
     func poleRiderValue(_ sub: SceneItem) -> String {
-        guard let p = ScenePole.pole(sub, entry(sub)) else { return "" }
-        let ids = ScenePole.riders(items, sub, top: p.top)
-        let on = items.first(where: { ids.contains($0.id) })
+        guard ScenePole.pole(sub, entry(sub)) != nil else { return "" }
+        let on = poleRider(sub)
         return ScenePole.riderValue(on) ?? (on != nil ? "other" : "")
     }
+
+    /// Element stojący na sztycy subwoofera (u459: LINA na uchwycie — liczba i kąty w panelu subwoofera) i jego karta.
+    func poleRider(_ sub: SceneItem) -> SceneItem? {
+        guard let p = ScenePole.pole(sub, entry(sub)) else { return nil }
+        let ids = ScenePole.riders(items, sub, top: p.top)
+        return items.first(where: { ids.contains($0.id) })
+    }
+
+    func catalogEntry(_ item: SceneItem) -> SceneCatalogEntry? { entry(item) }
 
     /// „Statyw Gravity” z palety (u425, jak w CRM): zaznaczone urządzenia oświetleniowe i głośniki na statywie (jak „Mocowanie”);
     /// subwoofery (u440) — nie. Funkcja zniknęła przy u428 razem z dawnym `linkPartner` — przywrócona w u432.

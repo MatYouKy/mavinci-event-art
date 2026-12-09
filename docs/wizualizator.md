@@ -684,6 +684,10 @@ Obicie schodów jest połączone z obiciem sceny: schody przy scenie (dodane z p
 
 Uwaga: producent podaje głębokość SM-04 400 mm, ale na zdjęciach każdy stopień wygląda na głębszy (ok. 35–40 cm). Jeśli nasze schody mają inną głębokość, wystarczy poprawić wymiar na karcie.
 
+### Dwie LINA na sztycy subwoofera (u459)
+
+W panelu subwoofera, pod „Na sztycy”, gdy na sztycy stoi LINA na uchwycie U MUB albo jarzmie MYA, są teraz te same ustawienia co na statywie: **LINA na uchwycie / jarzmie** — 1 albo 2 (Meyer Sound: na sztycy najwyżej dwie) i rysunek z boku z kątami — pochylenie uchwytu (MUB przy dwóch LINA — otwory 0°, +5°, +10°; jedna — od −10° do +20°; MYA na sztycy — downtilt do 30°, uptilt do 90°) i kąt tylnego GuideALinka między skrzyniami, z wysokością, masą i ostrzeżeniami. Zmiany dotyczą głośnika na sztycy (to ten sam element, który można też zaznaczyć w widoku), więc lista sprzętu liczy obie LINA, a eksport (MAPP 3D, Capture) ma obie skrzynie z kątami.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

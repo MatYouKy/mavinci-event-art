@@ -3532,3 +3532,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneStructures.Stairs`, `StairsCover`, `stairs(w:d:h:steps:cover:)` (`VisualizationStructures.swift`), `SceneStage.stairsStage`, `stairsCover`, `SceneGeometry.solids(…, stairsCover:)` (`VisualizationModels.swift`), obicie w kluczu elementu (`VisualizationCanvasView.swift`).
 - cad-service: `STAIRS`, `stairs_parts`, `stairs_mesh` (`structures.py`; dawne `geometry.stairs_mesh` usunięte), schody z obiciem (`geometry.py`), test `test_stairs_sm04_cover`, README. Siatki TS↔Python zgodne (2,6e-8 m).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u459 — dwie LINA na sztycy subwoofera (wizualizator)
+
+- CRM: „Na sztycy” w `SpeakerPolePanel` — liczba LINA na uchwycie / jarzmie i `MeyerRigPanel` (z `pole` — bez pól uchwytu) dla elementu na sztycy (`riderFor`: `item`, `catalog`, `onItem`; `VisualizationEditor.tsx`).
+- Mac: `speakerPoleTools` — liczba LINA i `MeyerArrayView` dla elementu na sztycy, `meyerHardwareRows(…, target:)`, `hardwareFrame` (`VisualizationEditorView.swift`), `VisualizationsStore.poleRider`, `catalogEntry`.
+- cad-service: bez zmian (LINA na uchwycie z kątami od u438).
+- iPhone: brak edytora wizualizacji — bez zmian.

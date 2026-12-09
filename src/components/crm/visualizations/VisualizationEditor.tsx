@@ -825,7 +825,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!pole) return null;
     const ids = poleRiders(items, item, pole.top);
     const on = items.find((i) => ids.includes(i.id)) ?? null;
-    return { choices: poleRiderChoices(Object.values(allCatalog)), value: poleRiderValue(on) ?? (on ? 'other' : ''), onChange: (v: string) => placeRider(item.id, v) };
+    return {
+      choices: poleRiderChoices(Object.values(allCatalog)), value: poleRiderValue(on) ?? (on ? 'other' : ''), onChange: (v: string) => placeRider(item.id, v),
+      // LINA na uchwycie (u459): liczba i kąty jak na statywie — zmiany elementu na sztycy.
+      item: on, catalog: on ? catalogEntry(on) : null, onItem: (patch: Partial<SceneItem>) => { if (on && canEdit) update(on.id, patch); },
+    };
   };
   /**
    * „Statyw Gravity” z palety (u425): zaznaczone urządzenia oświetleniowe i głośniki stają na statywie (jak „Mocowanie” w panelu);
@@ -2248,7 +2252,7 @@ function ItemPanel({
   /** Schody przy scenie (u449): pasujące z magazynu (`pick: null` — brak w katalogu) i dodanie przy boku; `null` — nie scena. */
   stairs: { pick: { entry: SceneCatalogItem; fits: boolean } | null; onAdd: (side: StageStairsSide) => void } | null;
   /** Co stoi na sztycy subwoofera (u446, `SpeakerPolePanel`); `null` — element bez sztycy. */
-  rider: { choices: PoleRiderChoice[]; value: string; onChange: (value: string) => void } | null;
+  rider: PoleRider | null;
   /** Skrzynia stosu wskazana w widoku (u437) — wiersz w „Skrzynie w stosie”. */
   cabinetFocus: { index: number; seq: number } | null;
   /** Spód statywu na podwyższeniu pod elementem (u445, `standSupport`); 0 — podłoga. */
@@ -2715,9 +2719,11 @@ function MeyerHardwareFields({ item, rig, canEdit, onParams }: {
   );
 }
 
-function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt }: {
+function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt, pole = false }: {
   item: SceneItem; catalog: SceneCatalogEntry | null; canEdit: boolean; onParams: (patch: Record<string, SceneParamValue>) => void;
   onTilt: (tilt: number) => void;
+  /** Na sztycy subwoofera (u459): uchwyt wybrany w „Na sztycy” — bez pól uchwytu. */
+  pole?: boolean;
 }) {
   const rig = meyerRig(item, catalog);
   if (!rig) return null;
@@ -2765,7 +2771,7 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt }: {
     return (
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
         <p className={label}>Olinowanie Meyer Sound — {hw.label}</p>
-        <MeyerHardwareFields item={item} rig={rig} canEdit={canEdit} onParams={onParams} />
+        {!pole && <MeyerHardwareFields item={item} rig={rig} canEdit={canEdit} onParams={onParams} />}
         <MeyerArrayView rig={rig} rows={rows} frame={frame} canEdit={canEdit} />
         <p className="text-xs text-[#e5e4e2]/60">
           {metres(rig.bounds.z1 - rig.bounds.z0)} · {kg(count * rig.cabinet.weight + MEYER_HARDWARE[hw.kind].weight)} kg z uchwytem
@@ -2857,10 +2863,18 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt }: {
  * Sztyca w gnieździe na wierzchu stosu (`params.pole`): włącznik i długość nad wierzchem skrzyni; Gravity SP 2332 B albo TLS P 431
  * po długości. Głośnik (albo LINA na jarzmie / uchwycie U) staje na jej końcu szybkim łączeniem — i jeździ razem z nią.
  */
+/**
+ * Co stoi na sztycy (u446): głośniki z katalogu, wybór (`other` — inny element z szybkiego łączenia) i zmiana; element na sztycy,
+ * jego karta i zmiana (u459: LINA na uchwycie — liczba i kąty).
+ */
+interface PoleRider {
+  choices: PoleRiderChoice[]; value: string; onChange: (value: string) => void;
+  item: SceneItem | null; catalog: SceneCatalogEntry | null; onItem: (patch: Partial<SceneItem>) => void;
+}
+
 function SpeakerPolePanel({ item, catalog, canEdit, onParams, rider }: {
   item: SceneItem; catalog: SceneCatalogEntry | null; canEdit: boolean; onParams: (params: Record<string, SceneParamValue>) => void;
-  /** Co stoi na sztycy (u446): głośniki z katalogu, wybór (`other` — inny element z szybkiego łączenia) i zmiana. */
-  rider: { choices: PoleRiderChoice[]; value: string; onChange: (value: string) => void } | null;
+  rider: PoleRider | null;
 }) {
   const base = speakerStackTop(item, catalog);
   if (base === null) return null;
@@ -2895,6 +2909,26 @@ function SpeakerPolePanel({ item, catalog, canEdit, onParams, rider }: {
               </select>
             </label>
           )}
+          {rider?.item && (() => {
+            // LINA na uchwycie U albo jarzmie na sztycy (u459): ile LINA (do dwóch — Meyer Sound) i kąty jak na statywie.
+            const on = rider.item;
+            const rig = meyerRig(on, rider.catalog);
+            if (!rig?.hardware) return null;
+            const max = rig.hardware.kind === 'mub' ? MEYER_HARDWARE.mub.max : MEYER_HARDWARE.mya.poleMax;
+            return (
+              <>
+                <label className="block">
+                  <span className={label}>LINA na {rig.hardware.kind === 'mub' ? 'uchwycie' : 'jarzmie'}</span>
+                  <select className={inputClass} disabled={!canEdit} value={rig.cabinets.length}
+                    onChange={(e) => rider.onItem({ params: { ...on.params, count: Number(e.target.value) } })}>
+                    {Array.from({ length: Math.max(max, rig.cabinets.length) }, (_, k) => k + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                <MeyerRigPanel item={on} catalog={rider.catalog} canEdit={canEdit} pole
+                  onParams={(patch) => rider.onItem({ params: { ...on.params, ...patch } })} onTilt={(tilt) => rider.onItem({ tilt })} />
+              </>
+            );
+          })()}
         </>
       )}
     </div>

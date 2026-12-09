@@ -1106,9 +1106,7 @@ struct VisualizationItemPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Olinowanie Meyer Sound — " + hw.label).font(.caption).foregroundStyle(.secondary)
                 meyerHardwareFields(rig)
-                MeyerArrayView(rig: rig, rows: meyerHardwareRows(rig, hw), frame: .label(
-                    (hw.kind == "mub" ? "Uchwyt U" : "Jarzmo") + (hw.reversed ? " (obrócony)" : "") + (hw.adapter ? " + adapter" : ""),
-                    hw.label + (hw.adapter ? " na adapterze 35 mm" : "")), canEdit: store.canEdit)
+                MeyerArrayView(rig: rig, rows: meyerHardwareRows(rig, hw, target: item), frame: hardwareFrame(hw), canEdit: store.canEdit)
                 Text(meyerSummary(rig)).font(.caption).foregroundStyle(.secondary)
                 ForEach(rig.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
             }
@@ -1176,14 +1174,21 @@ struct VisualizationItemPanel: View {
         }
     }
 
+    /// Uchwyt pod rysunkiem z boku: nazwa i podpis (obrócony, adapter na sztycę).
+    private func hardwareFrame(_ hw: MeyerHardwareRig) -> MeyerArrayView.Frame {
+        .label((hw.kind == "mub" ? "Uchwyt U" : "Jarzmo") + (hw.reversed ? " (obrócony)" : "") + (hw.adapter ? " + adapter" : ""),
+               hw.label + (hw.adapter ? " na adapterze 35 mm" : ""))
+    }
+
     /// Wiersze LINA na uchwycie (u444, jak w `MeyerRigPanel` w CRM): przy skrzyni na uchwycie pochylenie uchwytu (MUB — dwie LINA
-    /// tylko otwory 0°, +5°, +10°), przy pozostałych kąt tylnego GuideALinka do skrzyni bliżej uchwytu.
-    private func meyerHardwareRows(_ rig: MeyerRig, _ hw: MeyerHardwareRig) -> [MeyerArrayView.Row] {
+    /// tylko otwory 0°, +5°, +10°), przy pozostałych kąt tylnego GuideALinka do skrzyni bliżej uchwytu; `target` — element z LINA
+    /// (zaznaczony albo, u459, stojący na sztycy subwoofera).
+    private func meyerHardwareRows(_ rig: MeyerRig, _ hw: MeyerHardwareRig, target: SceneItem) -> [MeyerArrayView.Row] {
         typealias Row = MeyerArrayView.Row
-        let count = rig.cabinets.count, id = item.id, p = rig.params
+        let count = rig.cabinets.count, id = target.id, p = rig.params
         let ref = SceneMeyer.hardwareRef(hw.kind, count)
         let tilts = SceneMeyer.hardwareTilts(rig)
-        let tilt = item.tilt
+        let tilt = target.tilt
         let current = tilts.first(where: { abs($0 - tilt) < 1e-6 })
         let off = hw.kind == "mub" && count > 1 ? " — poza otworami uchwytu" : ""
         var options: [(value: Double, label: String)] = current == nil ? [(value: tilt, label: SceneMeyer.angleText(tilt) + off)] : []
@@ -1237,6 +1242,19 @@ struct VisualizationItemPanel: View {
                     ForEach(ScenePole.riderChoices(store.fullCatalog), id: \.value) { Text($0.label).tag($0.value) }
                 }
                 .disabled(!store.canEdit)
+                // LINA na uchwycie U albo jarzmie na sztycy (u459, jak w CRM): ile LINA (do dwóch — Meyer Sound) i kąty jak na statywie.
+                if let on = store.poleRider(item), let riderRig = SceneMeyer.rig(on, store.catalogEntry(on)), let hw = riderRig.hardware {
+                    let most = Swift.max(hw.kind == "mub" ? SceneMeyer.mubMax : SceneMeyer.myaPoleMax, riderRig.cabinets.count)
+                    Picker("LINA na " + (hw.kind == "mub" ? "uchwycie" : "jarzmie"), selection: Binding(get: { riderRig.cabinets.count }, set: { v in
+                        store.update(on.id) { $0.params["count"] = .number(Double(v)) }
+                    })) {
+                        ForEach(1...most, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .disabled(!store.canEdit)
+                    MeyerArrayView(rig: riderRig, rows: meyerHardwareRows(riderRig, hw, target: on), frame: hardwareFrame(hw), canEdit: store.canEdit)
+                    Text(meyerSummary(riderRig)).font(.caption).foregroundStyle(.secondary)
+                    ForEach(riderRig.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+                }
             }
         }
         .padding(8)
