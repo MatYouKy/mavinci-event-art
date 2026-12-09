@@ -1331,6 +1331,90 @@ def mirror_ball_mesh(d: float, motor: str | None) -> trimesh.Trimesh:
     return to_mesh(mirror_ball_parts(d, motor))
 
 
+# Słupki z kordonem (u454, jak ``STANCHION`` w CRM; karta „Kordon Słupek Hotelowy” bez wymiarów): wymiary typowe dla słupków
+# hotelowych — podstawa Ø 32 cm, słupek Ø 5 cm, wysokość 95 cm z kulą Ø 7 cm, haki na 88 cm, kordon Ø 3,5 cm i 150 cm długości.
+STANCHION = {
+    "height": 0.95,
+    "base": 0.32,
+    "base_h": 0.035,
+    "post": 0.05,
+    "finial": 0.07,
+    "hook": 0.88,
+    "rope": 0.035,
+    "rope_length": 1.5,
+    "fitting": 0.05,
+    "segments": 16,
+    "count": (2, 12),
+    "spacing": (0.5, 1.45),
+    "posts": {"gold": "#b8913a", "chrome": "#c4c9cf"},
+    "ropes": {"red": "#8e1b22", "gold": "#c9a54a"},
+}
+
+
+def stanchion_catenary(spacing: float) -> tuple[float, float, float]:
+    """Kordon między słupkami (jak ``stanchionCatenary`` w CRM): rozpiętość hak–hak, parametr ``a`` krzywej łańcuchowej o długości
+    kordonu i zwis (napięty — 0)."""
+    span = max(0.01, spacing - STANCHION["post"])
+    q = STANCHION["rope_length"] / span
+    if q <= 1 + 1e-9:
+        return span, 0.0, 0.0
+    lo, hi = 1e-6, 30.0
+    for _ in range(100):
+        u = (lo + hi) / 2
+        if math.sinh(u) / u < q:
+            lo = u
+        else:
+            hi = u
+    a = span / 2 / ((lo + hi) / 2)
+    return span, a, a * (math.cosh(span / 2 / a) - 1)
+
+
+def stanchion_parts(count: int, spacing: float, rope: str, post: str):
+    """Słupki z kordonem (u454, jak ``stanchionMeshes`` w CRM): ``count`` słupków co ``spacing`` wzdłuż osi Y (środek rzędu w 0),
+    podstawa na z = 0; kordony po krzywej łańcuchowej od haka do haka, okucia na końcach. Pierwsza część — słupki."""
+    S = STANCHION
+    if rope not in S["ropes"] or post not in S["posts"]:
+        raise ValueError("rope musi być 'red' albo 'gold', post — 'gold' albo 'chrome'.")
+    parts = _Pieces()
+    metal = parts.of(S["posts"][post])
+    cord = parts.of(S["ropes"][rope])
+    ys = [(k - (count - 1) / 2) * spacing for k in range(count)]
+    fr = S["finial"] / 2
+    zc = S["height"] - fr
+    lats = [-math.pi / 2, -math.pi / 4, 0.0, math.pi / 4, math.pi / 2]
+    for y in ys:
+        metal.frustum((0.0, y, 0.0), (0.0, y, S["base_h"]), S["base"] / 2, 0.8 * (S["base"] / 2), 32, True)
+        metal.frustum((0.0, y, S["base_h"]), (0.0, y, zc - 0.7 * fr), S["post"] / 2, S["post"] / 2, 16, False)
+        for i in range(len(lats) - 1):
+            metal.frustum((0.0, y, zc + fr * math.sin(lats[i])), (0.0, y, zc + fr * math.sin(lats[i + 1])),
+                          fr * math.cos(lats[i]), fr * math.cos(lats[i + 1]), 16, False)
+    _span, a, sag = stanchion_catenary(spacing)
+    n = S["segments"]
+    for k in range(len(ys) - 1):
+        y0 = ys[k] + S["post"] / 2
+        y1 = ys[k + 1] - S["post"] / 2
+        yc = (y0 + y1) / 2
+
+        def at(t: float, y0=y0, y1=y1, yc=yc):
+            if not sag:
+                return (0.0, y0 + (y1 - y0) * t, S["hook"])
+            w = (t - 0.5) * S["rope_length"] / a
+            return (0.0, yc + a * math.asinh(w), S["hook"] - sag + a * (math.sqrt(1 + w * w) - 1))
+
+        for i in range(n):
+            cord.frustum(at(i / n), at((i + 1) / n), S["rope"] / 2, S["rope"] / 2, 12, False)
+        for end, nxt in ((at(0.0), at(1 / n)), (at(1.0), at(1 - 1 / n))):
+            d = _sub(nxt, end)
+            length = math.sqrt(_dot(d, d))
+            tip = _add(end, _scale(d, S["fitting"] / length))
+            metal.frustum(end, tip, 0.6 * S["rope"], 0.6 * S["rope"], 12, True)
+    return parts.done()
+
+
+def stanchion_mesh(count: int, spacing: float, rope: str, post: str) -> trimesh.Trimesh:
+    return to_mesh(stanchion_parts(count, spacing, rope, post))
+
+
 def to_mesh(parts) -> trimesh.Trimesh:
     """Części (kolor, wierzchołki trójkątów, normalne) → jedna siatka z kolorami ścian (GLB, USDZ, widoki — kolor części)."""
     vertices = np.concatenate([pos for _, pos, _ in parts])

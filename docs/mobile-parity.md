@@ -3505,3 +3505,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneLights.Reflection`, odbicia w `SceneLights.lights` (`VisualizationLights.swift`; `SceneLight.length` / `end` zmienne, `cellDir`), kule lustrzane w `LightsKey` i odblask w `haloNode` (`VisualizationCanvasView.swift`).
 - cad-service: bez zmian (światła tylko w edytorze).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u454 — słupki z kordonem (wizualizator)
+
+- CRM: rodzaj `stanchion` (`visualizationScene.ts`: `SCENE_KINDS`, `SCENE_NUMBER_PARAMS` — `count`, `spacing`, obrys, wysokość, sprawdzenie `rope` / `post`, sztuki, eksport CAD z kartą bez wymiarów), `STANCHION`, `STANCHION_POSTS`, `STANCHION_ROPES`, `isStanchionCard`, `stanchionOf`, `stanchionLength`, `stanchionCatenary`, `stanchionMeshes` (`visualizationStructures.ts`), bryła (`visualizationSolids.ts`), paleta (`VisualizationPalette.tsx`), `StanchionPanel`, `PICKER_QUERY`, `CatalogPicker` (`VisualizationEditor.tsx`).
+- Mac: `SceneKind.stanchion` (etykieta, grupa, kolor, symbol, `numberParams`, `pickerQuery`), obrys, wysokość, nowy element, sztuki, bryła (`VisualizationModels.swift`), `SceneStructures.Stanchion`, `stanchion(_:)` (`VisualizationStructures.swift`), `stanchionTools` i `VisualizationCatalogSheet` (`VisualizationEditorView.swift`), paleta, `VisualizationsStore.add`.
+- cad-service: `STANCHION`, `stanchion_catenary`, `stanchion_parts`, `stanchion_mesh` (`structures.py`), rodzaj `stanchion` (`scene.py`, `geometry.py`), test `test_stanchions`, README. Siatki TS↔Python zgodne (1,2e-7 m — precyzja Float32 w CRM).
+- iPhone: brak edytora wizualizacji — bez zmian.

@@ -658,6 +658,14 @@ Lusterek oświetlonych jest setki — rysowane jest równo co któreś: najwyże
 
 Pliki — CRM: `visualizationLights.ts` (`MIRROR_REFLECTION`, `sceneLights`), `sceneGl.ts` (kierunek odblasku `cellDir`), `VisualizationCanvas.tsx` (licznik), średnica i silnik kuli przeniesione do `visualizationStructures.ts` (`mirrorBallDiameter`, `mirrorBallMotorOf` — `visualizationScene.ts` eksportuje je dalej); Mac: `VisualizationLights.swift` (`SceneLights.Reflection`, `lights`), `VisualizationCanvasView.swift` (kule w kluczu świateł, odblask).
 
+### Słupki z kordonem (u454)
+
+Paleta **Dekoracje i dodatki → Słupki z kordonem z magazynu…** otwiera szukanie w magazynie (od razu „kordon”) i pokazuje tylko karty słupków („Kordon Słupek Hotelowy”, 12 szt.); można też dodać słupki bez karty. Karta wybrana przez „Inny sprzęt z magazynu…” też staje jako słupki. Element to rząd słupków wzdłuż jego osi (obrót — kierunek rzędu): **Słupki** 2–12 (domyślnie 4), **Rozstaw słupków** 0,5–1,45 m między osiami (domyślnie 1,4 m), **Kordon** czerwony albo złoty, **Słupki** złote albo srebrne (chrom). Każdy słupek liczy się w liście sprzętu jako sztuka karty (kordony nie mają osobnej karty).
+
+Bryła: podstawa-talerz, słupek, kula na szczycie, kordon między sąsiednimi słupkami od haka do haka z okuciami na końcach. Kordon ma 150 cm i zwisa po krzywej łańcuchowej (jak prawdziwa lina) — zwis wynika z rozstawu: przy 1,4 m ok. 29 cm (najniżej ok. 59 cm nad podłogą), przy 0,5 m ok. 68 cm (prawie do podłogi). Karta nie ma wymiarów ani zdjęć, więc wymiary są typowe dla słupków hotelowych: podstawa Ø 32 cm, słupek Ø 5 cm, wysokość 95 cm z kulą Ø 7 cm, haki na 88 cm, kordon Ø 3,5 cm — po zmierzeniu prawdziwych słupków trzeba je poprawić w `STANCHION` (CRM), `SceneStructures.Stanchion` (Mac) i `structures.STANCHION` (wizualizator). W eksporcie CAD karta bez wymiarów nie jest pomijana (wymiary jednego słupka w katalogu, bryła z parametrów `count`, `spacing`, `rope`, `post`).
+
+Pliki — CRM: `visualizationStructures.ts` (`STANCHION`, `isStanchionCard`, `stanchionOf`, `stanchionCatenary`, `stanchionMeshes`), `visualizationScene.ts` (rodzaj `stanchion`: obrys, wysokość, pola, sprawdzenie, sztuki, eksport CAD), `visualizationSolids.ts`, `VisualizationPalette.tsx`, `VisualizationEditor.tsx` (`StanchionPanel`, `PICKER_QUERY`); Mac: `VisualizationModels.swift` (`SceneKind.stanchion`, `pickerQuery`), `VisualizationStructures.swift` (`SceneStructures.Stanchion`, `stanchion(_:)`), `VisualizationEditorView.swift` (`stanchionTools`, wyszukiwanie), `VisualizationPaletteView.swift`, `VisualizationsStore.swift`; wizualizator: `structures.py` (`STANCHION`, `stanchion_catenary`, `stanchion_parts`), `scene.py`, `geometry.py`, test `test_stanchions`, README.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

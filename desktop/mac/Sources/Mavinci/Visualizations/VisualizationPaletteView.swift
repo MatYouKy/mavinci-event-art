@@ -173,6 +173,10 @@ struct VisualizationPaletteView: View {
                     // Kula lustrzana (u452): karta z magazynu z wyszukiwania („Kula disco …”).
                     loose.append(PaletteLeaf(id: "mirror_ball", label: "Kula lustrzana z magazynu…", color: kind.color, action: .other,
                                              other: (.mirror_ball, "kula disco")))
+                } else if kind == .stanchion {
+                    // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”).
+                    loose.append(PaletteLeaf(id: "stanchion", label: "Słupki z kordonem z magazynu…", color: kind.color, action: .other,
+                                             other: (.stanchion, "kordon")))
                 } else if kind == .decor {
                     for preset in DecorPreset.all {
                         loose.append(PaletteLeaf(id: "decor:\(preset.id)", label: preset.label, color: Color(nsColor: NSColor(hex: preset.color) ?? .gray),

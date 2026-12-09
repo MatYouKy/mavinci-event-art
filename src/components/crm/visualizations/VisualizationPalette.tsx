@@ -105,6 +105,9 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
       } else if (info.kind === 'mirror_ball') {
         // Kula lustrzana (u452): karta z magazynu z wyszukiwania („Kula disco …”).
         loose.push({ id: 'mirror_ball', label: 'Kula lustrzana z magazynu…', color: info.color, action: 'other', other: { kind: 'mirror_ball', query: 'kula disco' } });
+      } else if (info.kind === 'stanchion') {
+        // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”).
+        loose.push({ id: 'stanchion', label: 'Słupki z kordonem z magazynu…', color: info.color, action: 'other', other: { kind: 'stanchion', query: 'kordon' } });
       } else if (info.kind === 'decor') {
         for (const preset of DECOR_PRESETS) {
           loose.push({ id: `decor:${preset.id}`, label: preset.label, color: preset.color, choice: { kind: 'decor', preset: preset.id } });

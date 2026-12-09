@@ -40,6 +40,7 @@ COLORS: dict[str, RGBA] = {
     "dance_floor": (0.92, 0.92, 0.95, 1.0),
     "prop": (0.45, 0.45, 0.48, 1.0),
     "mirror": (0.83, 0.85, 0.87, 1.0),
+    "stanchion": (0.72, 0.57, 0.23, 1.0),
     "wall": (0.86, 0.85, 0.82, 1.0),
     "column": (0.80, 0.79, 0.76, 1.0),
     "floor": (0.55, 0.45, 0.35, 1.0),
@@ -947,6 +948,22 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             raise ValueError(f"{item.name}: motor musi być 'small', 'large' albo 'none'.")
         key = geo.register(_key("mirror-ball", d, motor or "none"), lambda: structures.mirror_ball_mesh(d, motor))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["mirror"])
+        return out
+    if item.kind == "stanchion":
+        # Słupki z kordonem (u454, structures.py): liczba, rozstaw, kordon i słupki z CRM; podstawa na ``z``.
+        S = structures.STANCHION
+        count = _num(p.get("count", 4), "count")
+        if count != int(count) or not S["count"][0] <= count <= S["count"][1]:
+            raise ValueError(f"{item.name}: od {S['count'][0]} do {S['count'][1]} słupków.")
+        spacing = _num(p.get("spacing", 1.4), "spacing")
+        if not S["spacing"][0] <= spacing <= S["spacing"][1]:
+            raise ValueError(f"{item.name}: rozstaw słupków od {S['spacing'][0]} do {S['spacing'][1]} m.")
+        rope, post = p.get("rope", "red"), p.get("post", "gold")
+        if rope not in S["ropes"] or post not in S["posts"]:
+            raise ValueError(f"{item.name}: rope musi być 'red' albo 'gold', post — 'gold' albo 'chrome'.")
+        n = int(count)
+        key = geo.register(_key("stanchion", n, spacing, rope, post), lambda: structures.stanchion_mesh(n, spacing, rope, post))
+        part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["stanchion"])
         return out
     if item.kind == "dj_booth":
         s = entry.size_m

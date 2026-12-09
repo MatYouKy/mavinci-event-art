@@ -846,8 +846,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Nowy element w punkcie: kierunek jak scena (krzesła w rzędach — przodem do sceny), dekoracje na powierzchni pod spodem,
     /// okna i drzwi przy najbliższej ścianie (`dropped` — upuszczone z palety: przyciąganie tylko z bliska).
     func add(_ chosen: SceneKind, entry: SceneCatalogItem?, at point: CGPoint, preset: String? = nil, dropped: Bool = false) {
-        // Kula lustrzana (u452) wybrana jako „inny sprzęt” — od razu jako kula.
-        let kind: SceneKind = chosen == .prop && entry.map { SceneStructures.MirrorBall.isCard($0.catalog) } == true ? .mirror_ball : chosen
+        // Kula lustrzana (u452) i słupki z kordonem (u454) wybrane jako „inny sprzęt” — od razu jako kula / słupki.
+        let kind: SceneKind = chosen == .prop && entry.map { SceneStructures.MirrorBall.isCard($0.catalog) } == true ? .mirror_ball
+            : chosen == .prop && entry.map { SceneStructures.Stanchion.isCard($0.catalog) } == true ? .stanchion : chosen
         if let entry { catalog[entry.equipmentId] = entry }
         let stageHeight = stage?.number("height", 0) ?? 0
         let rotation = kind == .stage ? 0 : kind == .seating ? SceneGeometry.normalize((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0

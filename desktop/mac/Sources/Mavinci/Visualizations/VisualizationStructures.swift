@@ -2149,3 +2149,108 @@ extension SceneStructures {
         }
     }
 }
+
+// MARK: Słupki z kordonem (u454)
+
+extension SceneStructures {
+    /// Słupki z kordonem (u454, jak `STANCHION` w CRM; karta „Kordon Słupek Hotelowy” — 12 szt., bez wymiarów i zdjęć): słupki w rzędzie
+    /// wzdłuż osi Y elementu, między sąsiednimi kordon po krzywej łańcuchowej (długość kordonu 150 cm — zwis z rozstawu). Wymiary
+    /// typowe dla słupków hotelowych — podstawa Ø 32 cm, słupek Ø 5 cm, wysokość 95 cm z kulą Ø 7 cm, haki na 88 cm, kordon Ø 3,5 cm.
+    enum Stanchion {
+        static let height = 0.95, base = 0.32, baseH = 0.035, post = 0.05, finial = 0.07, hook = 0.88, rope = 0.035, ropeLength = 1.5
+        static let fitting = 0.05, segments = 16
+        static let countRange = 2...12, countDefault = 4
+        static let spacingRange = 0.5...1.45, spacingDefault = 1.4
+        /// Słupki i kordon: wartość parametru, etykieta, kolor.
+        static let posts: [(value: String, label: String, color: String)] = [("gold", "Złote", "#b8913a"), ("chrome", "Srebrne (chrom)", "#c4c9cf")]
+        static let ropes: [(value: String, label: String, color: String)] = [("red", "Czerwony", "#8e1b22"), ("gold", "Złoty", "#c9a54a")]
+
+        struct Spec: Equatable {
+            var count: Int
+            var spacing: Double
+            var rope: String
+            var post: String
+        }
+
+        /// Karta słupków z kordonem z magazynu (nazwa albo model), jak `isStanchionCard` w CRM.
+        static func isCard(_ entry: SceneCatalogEntry) -> Bool {
+            "\(entry.name) \(entry.model ?? "")".range(of: #"\bkordon|słup(ek|ki)\s+hotelow|stanchion"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+
+        /// Słupki z parametrów elementu (jak `stanchionOf` w CRM): liczba (zaokrąglona, 2–12), rozstaw osi [m], kordon i słupki.
+        static func of(_ item: SceneItem) -> Spec {
+            let n = item.params["count"]?.number
+            let s = item.params["spacing"]?.number
+            let count = n.flatMap { $0.isFinite ? Swift.min(countRange.upperBound, Swift.max(countRange.lowerBound, Int(($0 + 0.5).rounded(.down)))) : nil }
+            let spacing = s.flatMap { $0.isFinite ? Swift.min(spacingRange.upperBound, Swift.max(spacingRange.lowerBound, $0)) : nil }
+            return Spec(count: count ?? countDefault, spacing: spacing ?? spacingDefault,
+                        rope: item.params["rope"]?.string == "gold" ? "gold" : "red", post: item.params["post"]?.string == "chrome" ? "chrome" : "gold")
+        }
+
+        /// Długość rzędu (od osi pierwszego do osi ostatniego słupka).
+        static func length(_ spec: Spec) -> Double { Double(spec.count - 1) * spec.spacing }
+
+        /// Kordon między słupkami (jak `stanchionCatenary` w CRM): rozpiętość hak–hak, parametr `a` krzywej łańcuchowej o długości
+        /// kordonu (sinh(u) / u = L / rozpiętość, połowienie przedziału) i zwis; napięty — zwis 0.
+        static func catenary(_ spacing: Double) -> (span: Double, a: Double, sag: Double) {
+            let span = Swift.max(0.01, spacing - post)
+            let q = ropeLength / span
+            if q <= 1 + 1e-9 { return (span, 0, 0) }
+            var lo = 1e-6, hi = 30.0
+            for _ in 0..<100 {
+                let u = (lo + hi) / 2
+                if sinh(u) / u < q { lo = u } else { hi = u }
+            }
+            let a = span / 2 / ((lo + hi) / 2)
+            return (span, a, a * (cosh(span / 2 / a) - 1))
+        }
+
+        static func color(_ list: [(value: String, label: String, color: String)], _ value: String) -> String {
+            list.first { $0.value == value }?.color ?? list[0].color
+        }
+    }
+
+    /// Siatki słupków z kordonem (u454, jak `stanchionMeshes` w CRM): pierwsza część — słupki (zaznaczanie), potem kordony; rząd wzdłuż
+    /// osi Y, środek w (0, 0, 0).
+    static func stanchion(_ spec: Stanchion.Spec) -> [StructureMesh] {
+        let id = "stanchion:\(spec.count):\(mm(spec.spacing)):\(spec.rope):\(spec.post)"
+        return cached(id) {
+            let S = Stanchion.self
+            let parts = Pieces("prop:\(id)")
+            let metal = parts.of(S.color(S.posts, spec.post))
+            let cord = parts.of(S.color(S.ropes, spec.rope))
+            let ys = (0..<spec.count).map { (Double($0) - Double(spec.count - 1) / 2) * spec.spacing }
+            let fr = S.finial / 2
+            let zc = S.height - fr
+            let lats = [-Double.pi / 2, -Double.pi / 4, 0, Double.pi / 4, Double.pi / 2]
+            for y in ys {
+                // Podstawa (talerz ze ściętym brzegiem), słupek i kula na szczycie (cztery stożki ścięte).
+                metal.frustum(SIMD3(0, y, 0), SIMD3(0, y, S.baseH), S.base / 2, 0.8 * (S.base / 2), 32, caps: true)
+                metal.frustum(SIMD3(0, y, S.baseH), SIMD3(0, y, zc - 0.7 * fr), S.post / 2, S.post / 2, 16, caps: false)
+                for i in 0..<(lats.count - 1) {
+                    metal.frustum(SIMD3(0, y, zc + fr * sin(lats[i])), SIMD3(0, y, zc + fr * sin(lats[i + 1])),
+                                  fr * cos(lats[i]), fr * cos(lats[i + 1]), 16, caps: false)
+                }
+            }
+            // Kordony: od haka do haka (przy powierzchni słupków), krzywa łańcuchowa — punkty co tyle samo długości kordonu; okucia na końcach.
+            let curve = S.catenary(spec.spacing)
+            let n = S.segments
+            for k in 0..<(ys.count - 1) {
+                let y0 = ys[k] + S.post / 2, y1 = ys[k + 1] - S.post / 2
+                let yc = (y0 + y1) / 2
+                func at(_ t: Double) -> SIMD3<Double> {
+                    if curve.sag == 0 { return SIMD3(0, y0 + (y1 - y0) * t, S.hook) }
+                    let w = (t - 0.5) * S.ropeLength / curve.a
+                    return SIMD3(0, yc + curve.a * asinh(w), S.hook - curve.sag + curve.a * ((1 + w * w).squareRoot() - 1))
+                }
+                for i in 0..<n { cord.frustum(at(Double(i) / Double(n)), at(Double(i + 1) / Double(n)), S.rope / 2, S.rope / 2, 12, caps: false) }
+                for (end, next) in [(at(0), at(1 / Double(n))), (at(1), at(1 - 1 / Double(n)))] {
+                    let d = next - end
+                    let tip = end + d * (S.fitting / SceneStructures.dot(d, d).squareRoot())
+                    metal.frustum(end, tip, 0.6 * S.rope, 0.6 * S.rope, 12, caps: true)
+                }
+            }
+            return parts.done()
+        }
+    }
+}

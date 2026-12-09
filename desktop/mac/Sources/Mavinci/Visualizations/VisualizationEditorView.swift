@@ -51,7 +51,7 @@ struct VisualizationEditorView: View {
         .sheet(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } })) {
             if let picker {
                 VisualizationCatalogSheet(store: store, kind: picker.kind, initialQuery: picker.query,
-                                          plain: picker.kind == .mirror_ball && picker.replace == nil ? { store.add(.mirror_ball, entry: nil, at: scene.center) } : nil) { entry in
+                                          plain: picker.kind.pickerQuery != nil && picker.replace == nil ? { store.add(picker.kind, entry: nil, at: scene.center) } : nil) { entry in
                     if let replace = picker.replace { store.replaceEquipment(replace, with: entry) }
                     else { store.add(picker.kind, entry: entry, at: scene.center) }
                     self.picker = nil
@@ -212,7 +212,7 @@ struct VisualizationEditorView: View {
             if store.selection.count > 1 {
                 VisualizationSelectionPanel(store: store) { scene.repeatOpen = true }
             } else if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }) {
-                VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id, item.kind == .mirror_ball ? "kula disco" : "") }
+                VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id, item.kind.pickerQuery ?? "") }
             } else {
                 scenePanel
             }
@@ -865,6 +865,9 @@ struct VisualizationItemPanel: View {
                 if item.kind == .mirror_ball {
                     mirrorBallTools
                 }
+                if item.kind == .stanchion {
+                    stanchionTools
+                }
                 if SceneClearance.kinds.contains(item.kind) {
                     passageTools
                 }
@@ -1358,6 +1361,27 @@ struct VisualizationItemPanel: View {
             }))
             .disabled(!store.canEdit)
             .help(motor?.label ?? "")
+        }
+    }
+
+    /// Słupki z kordonem (u454, jak `StanchionPanel` w CRM): karta z magazynu albo bez karty, kolor kordonu i słupków (liczba słupków
+    /// i rozstaw — pola wyżej).
+    @ViewBuilder private var stanchionTools: some View {
+        let spec = SceneStructures.Stanchion.of(item)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(entry?.catalog.name ?? "Bez karty").font(.callout)
+                Spacer()
+                if store.canEdit { Button(entry == nil ? "Wybierz" : "Zmień", action: changeEquipment) }
+            }
+            Picker("Kordon", selection: Binding(get: { spec.rope }, set: { v in store.update(item.id) { $0.params["rope"] = .text(v) } })) {
+                ForEach(SceneStructures.Stanchion.ropes, id: \.value) { Text($0.label).tag($0.value) }
+            }
+            .disabled(!store.canEdit)
+            Picker("Słupki", selection: Binding(get: { spec.post }, set: { v in store.update(item.id) { $0.params["post"] = .text(v) } })) {
+                ForEach(SceneStructures.Stanchion.posts, id: \.value) { Text($0.label).tag($0.value) }
+            }
+            .disabled(!store.canEdit)
         }
     }
 
@@ -2263,7 +2287,7 @@ enum VisualizationLinkMode: String, Identifiable { case offer, event, send; var 
 struct VisualizationCatalogSheet: View {
     @ObservedObject var store: VisualizationsStore
     let kind: SceneKind
-    /// Początkowe szukanie (u452: kula lustrzana — „kula disco”).
+    /// Początkowe szukanie (u452: kula lustrzana — „kula disco”, u454: słupki z kordonem — „kordon”).
     var initialQuery = ""
     /// Rodzaj z kartą z wyszukiwania (u452) — także bez karty z magazynu.
     var plain: (() -> Void)? = nil
@@ -2272,18 +2296,22 @@ struct VisualizationCatalogSheet: View {
     @State private var query = ""
     @State private var found: [SceneCatalogItem] = []
 
-    /// Kula lustrzana (u452): karty z wyszukiwania w całym magazynie, tylko kule.
+    /// Kula lustrzana (u452), słupki z kordonem (u454): karty z wyszukiwania w całym magazynie, tylko tego rodzaju.
     private func allowed(_ item: SceneCatalogItem) -> Bool {
-        kind == .mirror_ball ? SceneStructures.MirrorBall.isCard(item.catalog) : kind == .prop || item.sceneKind == kind
+        switch kind {
+        case .mirror_ball: return SceneStructures.MirrorBall.isCard(item.catalog)
+        case .stanchion: return SceneStructures.Stanchion.isCard(item.catalog)
+        default: return kind == .prop || item.sceneKind == kind
+        }
     }
-    private var searching: Bool { kind == .prop || kind == .mirror_ball }
+    private var searching: Bool { kind == .prop || kind.pickerQuery != nil }
 
     private var rows: [SceneCatalogItem] {
         let q = query.lowercased()
         let local = store.fullCatalog.filter { item in
             allowed(item) && (q.isEmpty || "\(item.catalog.name) \(item.catalog.brand ?? "") \(item.catalog.model ?? "")".lowercased().contains(q))
         }
-        return local + found.filter { f in (kind != .mirror_ball || allowed(f)) && !local.contains { $0.equipmentId == f.equipmentId } }
+        return local + found.filter { f in (kind.pickerQuery == nil || allowed(f)) && !local.contains { $0.equipmentId == f.equipmentId } }
     }
 
     var body: some View {

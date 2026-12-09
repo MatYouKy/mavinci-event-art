@@ -1695,6 +1695,43 @@ def test_wash_head_leds():
     assert parts[0].geom_key != parts[1].geom_key and parts[0].geom_key.endswith(":19")
 
 
+def test_stanchions():
+    """Słupki z kordonem (u454, jak ``stanchionMeshes`` w CRM): rząd słupków wzdłuż osi Y elementu, wysokość 95 cm, kordon po krzywej
+    łańcuchowej o długości 150 cm (najniżej hak − zwis), kolory kordonu i słupków; karta bez wymiarów nie przeszkadza; złe
+    parametry — błąd."""
+    from mavinci_cad.structures import STANCHION, stanchion_catenary
+
+    span, a, sag = stanchion_catenary(1.4)
+    assert 2 * a * math.sinh(span / 2 / a) == pytest.approx(STANCHION["rope_length"], abs=1e-9)
+    assert 0.28 < sag < 0.3
+    card = CatalogEntry(key="k", name="Kordon Słupek Hotelowy", brand="CUSTOM", model="Kordon", size_m={"w": 0.32, "d": 0.32, "h": 0.95})
+    scene = Scene(name="kordon", catalog={"k": card})
+    scene.add(Item("stanchion", "Słupki", x=2.0, y=1.0, z=0.0, rz=90.0, catalog="k",
+                   params={"count": 4, "spacing": 1.4, "rope": "red", "post": "gold"}))
+    scene.add(Item("stanchion", "Słupki 2", x=6.0, y=1.0, z=0.4, params={"count": 3, "spacing": 0.8, "rope": "gold", "post": "chrome"}))
+    parts, geo = expand_scene(scene)
+    bounds = {}
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        bounds[part.item.name] = (mesh.bounds, mesh)
+    (lo, hi), mesh = bounds["Słupki"]
+    # Obrót 90°: rząd wzdłuż X sceny.
+    assert float(hi[0] - lo[0]) == pytest.approx(3 * 1.4 + 0.32, abs=1e-6)
+    assert float(hi[1] - lo[1]) == pytest.approx(0.32, abs=1e-6)
+    assert (float(lo[2]), float(hi[2])) == pytest.approx((0.0, 0.95), abs=1e-6)
+    colors = {tuple(c[:3]) for c in mesh.visual.face_colors.tolist()}
+    assert (0x8E, 0x1B, 0x22) in colors and (0xB8, 0x91, 0x3A) in colors
+    (lo, hi), mesh = bounds["Słupki 2"]
+    assert (float(lo[2]), float(hi[2])) == pytest.approx((0.4, 1.35), abs=1e-6)
+    colors = {tuple(c[:3]) for c in mesh.visual.face_colors.tolist()}
+    assert (0xC9, 0xA5, 0x4A) in colors and (0xC4, 0xC9, 0xCF) in colors
+    for bad in ({"count": 13}, {"count": 2.5}, {"spacing": 2.0}, {"rope": "blue"}, {"post": "black"}):
+        scene.items[1].params = {"count": 3, "spacing": 0.8, "rope": "gold", "post": "chrome", **bad}
+        with pytest.raises(ValueError):
+            expand_scene(scene)
+
+
 def test_mirror_ball():
     """Kula lustrzana (u452, jak ``mirrorBallMeshes`` w CRM): punkt zawieszenia na wysokości elementu, kula pod nim; silnik Varytec do kul
     mniejszych niż 40 cm, Stairville MBM40D od 40 cm, bez silnika — ucho; bez karty — średnica z parametru; zły silnik — błąd."""

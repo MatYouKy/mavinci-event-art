@@ -46,6 +46,7 @@ KINDS = {
     "dance_floor", # strefa parkietu (tylko rzut)
     "prop",        # inny element: prostopadłościan z wymiarów sprzętu
     "mirror_ball", # kula lustrzana z silnikiem (u452)
+    "stanchion",   # słupki z kordonem (u454)
 }
 
 LAYERS = {
@@ -62,6 +63,7 @@ LAYERS = {
     "dance_floor": "Parkiet",
     "prop": "Efekty i dodatki",
     "mirror_ball": "Oświetlenie",
+    "stanchion": "Efekty i dodatki",
 }
 
 

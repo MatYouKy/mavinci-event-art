@@ -833,6 +833,118 @@ export function mirrorBallMeshes(d: number, motor: MirrorBallMotor | null): Meye
   });
 }
 
+/**
+ * Słupki z kordonem (u454, karta „Kordon Słupek Hotelowy” — 12 szt., bez wymiarów i zdjęć na karcie): słupki w rzędzie wzdłuż osi Y
+ * elementu, między sąsiednimi kordon zwisający po krzywej łańcuchowej (długość kordonu 150 cm — zwis z rozstawu). Wymiary typowe dla
+ * słupków hotelowych — podstawa Ø 32 cm, słupek Ø 5 cm, wysokość 95 cm z kulą Ø 7 cm, haki na 88 cm, kordon Ø 3,5 cm — do
+ * poprawienia, gdy karta dostanie wymiary. Słupki złote albo srebrne (chrom), kordon czerwony albo złoty.
+ */
+export const STANCHION = {
+  height: 0.95,
+  base: 0.32,
+  baseH: 0.035,
+  post: 0.05,
+  finial: 0.07,
+  hook: 0.88,
+  rope: 0.035,
+  ropeLength: 1.5,
+  fitting: 0.05,
+  segments: 16,
+  count: { min: 2, max: 12, default: 4 },
+  spacing: { min: 0.5, max: 1.45, default: 1.4 },
+  posts: { gold: '#b8913a', chrome: '#c4c9cf' },
+  ropes: { red: '#8e1b22', gold: '#c9a54a' },
+} as const;
+export type StanchionPost = keyof typeof STANCHION.posts;
+export type StanchionRope = keyof typeof STANCHION.ropes;
+export const STANCHION_POSTS: { value: StanchionPost; label: string }[] = [{ value: 'gold', label: 'Złote' }, { value: 'chrome', label: 'Srebrne (chrom)' }];
+export const STANCHION_ROPES: { value: StanchionRope; label: string }[] = [{ value: 'red', label: 'Czerwony' }, { value: 'gold', label: 'Złoty' }];
+export interface StanchionSpec { count: number; spacing: number; rope: StanchionRope; post: StanchionPost }
+
+/** Karta słupków z kordonem z magazynu (nazwa albo model). */
+export const isStanchionCard = (entry: Pick<SceneCatalogEntry, 'name'> & Partial<Pick<SceneCatalogEntry, 'model'>>) =>
+  /\bkordon|słup(ek|ki)\s+hotelow|stanchion/i.test(`${entry.name} ${entry.model ?? ''}`);
+
+/** Słupki z parametrów elementu: liczba (zaokrąglona, 2–12), rozstaw osi słupków [m], kordon i słupki; brak — domyślne. */
+export function stanchionOf(item: Pick<SceneItem, 'params'>): StanchionSpec {
+  const S = STANCHION;
+  const p = item.params;
+  const n = typeof p.count === 'number' ? p.count : Number(p.count);
+  const s = typeof p.spacing === 'number' ? p.spacing : Number(p.spacing);
+  return {
+    count: Number.isFinite(n) ? Math.min(S.count.max, Math.max(S.count.min, Math.round(n))) : S.count.default,
+    spacing: Number.isFinite(s) ? Math.min(S.spacing.max, Math.max(S.spacing.min, s)) : S.spacing.default,
+    rope: p.rope === 'gold' ? 'gold' : 'red',
+    post: p.post === 'chrome' ? 'chrome' : 'gold',
+  };
+}
+
+/** Długość rzędu (od osi pierwszego do osi ostatniego słupka). */
+export const stanchionLength = (spec: Pick<StanchionSpec, 'count' | 'spacing'>) => (spec.count - 1) * spec.spacing;
+
+/**
+ * Kordon między słupkami o rozstawie `spacing` (haki przy powierzchni słupków): krzywa łańcuchowa z = a (cosh(x / a) − 1) o długości
+ * kordonu `ropeLength` nad rozpiętością hak–hak — parametr `a` (sinh(u) / u = L / rozpiętość, u = rozpiętość / 2a, połowienie
+ * przedziału) i zwis; napięty (krótszy niż rozpiętość) — zwis 0.
+ */
+export function stanchionCatenary(spacing: number): { span: number; a: number; sag: number } {
+  const span = Math.max(0.01, spacing - STANCHION.post);
+  const q = STANCHION.ropeLength / span;
+  if (q <= 1 + 1e-9) return { span, a: 0, sag: 0 };
+  let lo = 1e-6;
+  let hi = 30;
+  for (let i = 0; i < 100; i++) {
+    const u = (lo + hi) / 2;
+    if (Math.sinh(u) / u < q) lo = u;
+    else hi = u;
+  }
+  const a = span / 2 / ((lo + hi) / 2);
+  return { span, a, sag: a * (Math.cosh(span / 2 / a) - 1) };
+}
+
+/** Siatki słupków z kordonem (u454): pierwsza część — słupki (zaznaczanie), potem kordony; rząd wzdłuż osi Y, środek w (0, 0, 0). */
+export function stanchionMeshes(spec: StanchionSpec): MeyerMesh[] {
+  const id = `stanchion:${spec.count}:${mm(spec.spacing)}:${spec.rope}:${spec.post}`;
+  return cached(id, () => {
+    const S = STANCHION;
+    const parts = new Pieces(`prop:${id}`);
+    const metal = parts.of(S.posts[spec.post]);
+    const rope = parts.of(S.ropes[spec.rope]);
+    const ys = Array.from({ length: spec.count }, (_, k) => (k - (spec.count - 1) / 2) * spec.spacing);
+    const fr = S.finial / 2;
+    const zc = S.height - fr;
+    for (const y of ys) {
+      // Podstawa (talerz ze ściętym brzegiem), słupek i kula na szczycie (cztery stożki ścięte).
+      metal.frustum([0, y, 0], [0, y, S.baseH], S.base / 2, 0.8 * (S.base / 2), 32, true);
+      metal.frustum([0, y, S.baseH], [0, y, zc - 0.7 * fr], S.post / 2, S.post / 2, 16, false);
+      const lats = [-Math.PI / 2, -Math.PI / 4, 0, Math.PI / 4, Math.PI / 2];
+      for (let i = 0; i + 1 < lats.length; i++) {
+        metal.frustum([0, y, zc + fr * Math.sin(lats[i])], [0, y, zc + fr * Math.sin(lats[i + 1])], fr * Math.cos(lats[i]), fr * Math.cos(lats[i + 1]), 16, false);
+      }
+    }
+    // Kordony: od haka do haka (przy powierzchni słupków), krzywa łańcuchowa — punkty co tyle samo długości kordonu; okucia na końcach.
+    const { a, sag } = stanchionCatenary(spec.spacing);
+    for (let k = 0; k + 1 < ys.length; k++) {
+      const y0 = ys[k] + S.post / 2;
+      const y1 = ys[k + 1] - S.post / 2;
+      const yc = (y0 + y1) / 2;
+      const at = (t: number): V3 => {
+        if (!sag) return [0, y0 + (y1 - y0) * t, S.hook];
+        const w = ((t - 0.5) * S.ropeLength) / a;
+        return [0, yc + a * Math.asinh(w), S.hook - sag + a * (Math.sqrt(1 + w * w) - 1)];
+      };
+      for (let i = 0; i < S.segments; i++) rope.frustum(at(i / S.segments), at((i + 1) / S.segments), S.rope / 2, S.rope / 2, 12, false);
+      for (const [end, next] of [[at(0), at(1 / S.segments)], [at(1), at(1 - 1 / S.segments)]] as const) {
+        const d = [next[0] - end[0], next[1] - end[1], next[2] - end[2]];
+        const l = Math.hypot(d[0], d[1], d[2]);
+        const tip: V3 = [end[0] + (d[0] / l) * S.fitting, end[1] + (d[1] / l) * S.fitting, end[2] + (d[2] / l) * S.fitting];
+        metal.frustum(end, tip, 0.6 * S.rope, 0.6 * S.rope, 12, true);
+      }
+    }
+    return parts.done();
+  });
+}
+
 export const GRAVITY = {
   plate: 0.563,
   plateT: 0.006,

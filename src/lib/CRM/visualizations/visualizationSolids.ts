@@ -21,7 +21,8 @@ import {
 import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibrary';
 import { QSC_KS_SIDE } from './visualizationQsc';
 import {
-  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, mirrorBallMeshes, poleMeshes, standMeshes, trussMeshes,
+  DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, mirrorBallMeshes, poleMeshes, stanchionMeshes, stanchionOf,
+  standMeshes, trussMeshes,
   trussTowerMeshes,
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
@@ -413,6 +414,10 @@ export function sceneItemSolids(item: SceneItem, entry: SceneCatalogEntry | null
       parts(mirrorBallMeshes(d, mirrorBallMotorOf(item, d)), 0, 0, item.z);
       break;
     }
+    case 'stanchion':
+      // Słupki z kordonem (u454): słupki w rzędzie, kordony między nimi.
+      parts(stanchionMeshes(stanchionOf(item)), 0, 0, item.z);
+      break;
     case 'dj_booth': {
       // Stanowisko „na jednej nodze” (u450): blat z kompletem (2 × RP-8000 MK2, DJM-900NXS, DDJ-XP2 na plexi), kolumna, podstawa.
       if (djBoothLook(entry) === 'one-leg') {

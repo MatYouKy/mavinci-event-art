@@ -27,8 +27,8 @@ enum SceneParam: Codable, Equatable, Hashable {
 }
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
-    case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor, composition, prop,
-         column, window, door, speaker_line, audience, mirror_ball
+    case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor, composition,
+         stanchion, prop, column, window, door, speaker_line, audience, mirror_ball
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -54,14 +54,15 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .speaker_line: return "Linia głośników"
         case .audience: return "Powierzchnia predykcji"
         case .mirror_ball: return "Kula lustrzana"
+        case .stanchion: return "Słupki z kordonem"
         }
     }
     /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
     var equipmentKind: SceneKind? {
         switch self {
-        // Kula lustrzana (u452): karta z wyszukiwania w magazynie albo bez karty — jak elementy bez sprzętu.
+        // Kula lustrzana (u452), słupki z kordonem (u454): karta z wyszukiwania w magazynie albo bez karty — jak elementy bez sprzętu.
         case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience,
-             .mirror_ball: return nil
+             .mirror_ball, .stanchion: return nil
         default: return self
         }
     }
@@ -74,7 +75,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .fixture, .mirror_ball: return .oswietlenie
         case .speaker, .speaker_line, .audience: return .naglosnienie
         case .table_round, .table_rect, .buffet, .seating: return .meble
-        case .decor, .composition, .prop: return .dekoracje
+        case .decor, .composition, .stanchion, .prop: return .dekoracje
         case .column, .window, .door: return .sala
         }
     }
@@ -85,6 +86,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
     /// Element sali (grupa „Sala”: słup, okno, drzwi) — edytowany w trybie „Sala”, w aranżacji zablokowany (jak `ROOM_KINDS` w CRM).
     var roomElement: Bool { self == .column || self == .window || self == .door }
     var needsEquipment: Bool { equipmentKind != nil }
+    /// Rodzaje z kartą z wyszukiwania w magazynie (u452, u454): początkowe szukanie; można też bez karty.
+    var pickerQuery: String? { self == .mirror_ball ? "kula disco" : self == .stanchion ? "kordon" : nil }
     /// Rodzaje bez wysokości podstawy (jak pola w panelu elementu): przesuwane tylko po podłodze.
     static let lockedHeight: Set<SceneKind> = [.stage, .table_round, .table_rect, .buffet, .seating, .dance_floor, .lift, .column, .window, .door,
                                                .speaker_line, .audience]
@@ -112,6 +115,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .speaker_line: return Color(red: 0.91, green: 0.35, blue: 0.05)
         case .audience: return Color(red: 0.30, green: 0.67, blue: 0.97)
         case .mirror_ball: return Color(red: 0.75, green: 0.78, blue: 0.81)
+        case .stanchion: return Color(red: 0.72, green: 0.57, blue: 0.23)
         }
     }
     var symbol: String {
@@ -138,6 +142,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .speaker_line: return "line.diagonal"
         case .audience: return "person.3"
         case .mirror_ball: return "circle.hexagongrid"
+        case .stanchion: return "circle.and.line.horizontal"
         }
     }
 }
@@ -272,6 +277,13 @@ extension SceneKind {
             .init(key: "width", label: "Szerokość", min: 1, max: 300, step: 0.5, unit: "m"),
         ]
         case .speaker_line: return [.init(key: "length", label: "Długość", min: 0.5, max: 100, step: 0.1, unit: "m")]
+        // Słupki z kordonem (u454): liczba słupków (karta — 12 szt.) i rozstaw osi (kordon 150 cm).
+        case .stanchion: return [
+            .init(key: "count", label: "Słupki", min: Double(SceneStructures.Stanchion.countRange.lowerBound),
+                  max: Double(SceneStructures.Stanchion.countRange.upperBound), step: 1, unit: nil),
+            .init(key: "spacing", label: "Rozstaw słupków", min: SceneStructures.Stanchion.spacingRange.lowerBound,
+                  max: SceneStructures.Stanchion.spacingRange.upperBound, step: 0.05, unit: "m"),
+        ]
         default: return []
         }
     }
@@ -2130,6 +2142,11 @@ enum SceneGeometry {
                     x0 = Swift.min(x0, h.x - h.thickness / 2); x1 = Swift.max(x1, h.x + h.thickness / 2)
                 }
             }
+        case .stanchion:
+            // Słupki z kordonem (u454): rząd wzdłuż osi Y, w obrysie podstawy skrajnych słupków.
+            let S = SceneStructures.Stanchion.self
+            let half = S.length(S.of(item)) / 2 + S.base / 2
+            x0 = -S.base / 2; x1 = S.base / 2; y0 = -half; y1 = half
         case .table_rect:
             let chairs = item.number("sides", 2) > 0 && item.number("seats_per_side", 0) > 0 ? chairZone : 0
             let half = item.number("length", 1.8) / 2
@@ -2213,6 +2230,7 @@ enum SceneGeometry {
         case .speaker_line: return 0
         // Kula lustrzana (u452): wysokość elementu to punkt zawieszenia (wierzch silnika).
         case .mirror_ball: return item.z
+        case .stanchion: return item.z + SceneStructures.Stanchion.height
         default: return item.z + size.h
         }
     }
@@ -2409,6 +2427,11 @@ enum SceneGeometry {
             params["motor"] = .flag(true)
             z = 3.35
             if entry == nil { name = "Kula lustrzana" }
+        case .stanchion:
+            // Słupki z kordonem (u454): cztery słupki co 1,4 m, kordon czerwony, słupki złote.
+            params = ["count": .number(Double(SceneStructures.Stanchion.countDefault)), "spacing": .number(SceneStructures.Stanchion.spacingDefault),
+                      "rope": .text("red"), "post": .text("gold")]
+            if entry == nil { name = "Słupki z kordonem" }
         default: break
         }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
@@ -2492,6 +2515,8 @@ enum SceneGeometry {
             case .speaker: n = item.number("count", 1)
             case .led_wall: n = item.number("cols", 8) * item.number("rows", 5)
             case .truss: n = item.number("count", 4)
+            // Słupki z kordonem (u454): każdy słupek z kordonem — sztuka karty.
+            case .stanchion: n = Double(SceneStructures.Stanchion.of(item).count)
             case .stage:
                 let deck = catalog[id]?.catalog.size ?? SceneSize(w: 1, d: 2, h: 0.09)
                 n = (item.number("width", 6) / deck.w).rounded() * (item.number("depth", 4) / deck.d).rounded()
@@ -2818,6 +2843,9 @@ extension SceneGeometry {
             // Kula lustrzana (u452): lusterka, pręt i silnik; punkt zawieszenia na wysokości elementu.
             let d = mirrorBallDiameter(item, entry)
             parts(SceneStructures.mirrorBall(d, motor: mirrorBallMotor(item, diameter: d)), 0, 0, item.z)
+        case .stanchion:
+            // Słupki z kordonem (u454): słupki w rzędzie, kordony między nimi.
+            parts(SceneStructures.stanchion(SceneStructures.Stanchion.of(item)), 0, 0, item.z)
         case .composition:
             guard let decor = item.decor else {
                 add(.cylinder, 0, 0, item.z + 0.25, 0.3, 0.3, 0.5, opacity: 0.5)

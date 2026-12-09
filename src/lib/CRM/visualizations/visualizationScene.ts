@@ -20,7 +20,8 @@ import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualiz
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor,
-  MIRROR_BALL_LIMITS, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel, towerHeight, towerSegmentKey, type TrussBase,
+  MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
+  stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type TrussBase,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -36,7 +37,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line' | 'mirror_ball';
+  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -270,6 +271,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'seating', label: 'Krzesła w rzędach', equipmentKind: null, layer: 'Meble', color: '#3d3f4a', group: 'meble' },
   { kind: 'decor', label: 'Dekoracja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#adb5bd', group: 'dekoracje' },
   { kind: 'composition', label: 'Kompozycja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#d3bb73', group: 'dekoracje' },
+  // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”), można też bez karty.
+  { kind: 'stanchion', label: 'Słupki z kordonem', equipmentKind: null, layer: 'Efekty i dodatki', color: '#b8913a', group: 'dekoracje' },
   { kind: 'prop', label: 'Inny sprzęt', equipmentKind: 'any', layer: 'Efekty i dodatki', color: '#6c757d', group: 'dekoracje' },
   { kind: 'column', label: 'Słup', equipmentKind: null, layer: 'Sala', color: '#a5a5a0', group: 'sala' },
   { kind: 'window', label: 'Okno', equipmentKind: null, layer: 'Sala', color: '#9ecae1', group: 'sala' },
@@ -791,6 +794,11 @@ export const SCENE_NUMBER_PARAMS: Partial<Record<SceneKind, SceneNumberParam[]>>
     { key: 'width', label: 'Szerokość', min: 0.3, max: 20, step: 0.1, unit: 'm' },
     { key: 'height', label: 'Wysokość', min: 0.3, max: 6, step: 0.1, unit: 'm' },
     { key: 'sill', label: 'Parapet', min: 0, max: 4, step: 0.05, unit: 'm' },
+  ],
+  // Słupki z kordonem (u454): liczba słupków (karta — 12 szt.) i rozstaw osi (kordon 150 cm z hakami).
+  stanchion: [
+    { key: 'count', label: 'Słupki', min: STANCHION.count.min, max: STANCHION.count.max, step: 1 },
+    { key: 'spacing', label: 'Rozstaw słupków', min: STANCHION.spacing.min, max: STANCHION.spacing.max, step: 0.05, unit: 'm' },
   ],
   door: [
     { key: 'width', label: 'Szerokość', min: 0.6, max: 8, step: 0.1, unit: 'm' },
@@ -1489,6 +1497,11 @@ export function newSceneItem(
       z = 3.35;
       if (!entry) name = 'Kula lustrzana';
       break;
+    case 'stanchion':
+      // Słupki z kordonem (u454): cztery słupki co 1,4 m, kordon czerwony, słupki złote.
+      Object.assign(params, { count: STANCHION.count.default, spacing: STANCHION.spacing.default, rope: 'red', post: 'gold' });
+      if (!entry) name = 'Słupki z kordonem';
+      break;
     default:
       break;
   }
@@ -1824,6 +1837,12 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       }
       break;
     }
+    case 'stanchion': {
+      // Słupki z kordonem (u454): rząd wzdłuż osi Y, w obrysie podstawy skrajnych słupków.
+      const half = stanchionLength(stanchionOf(item)) / 2 + STANCHION.base / 2;
+      x0 = -STANCHION.base / 2; x1 = STANCHION.base / 2; y0 = -half; y1 = half;
+      break;
+    }
     case 'table_rect': {
       const chairs = num(p.sides, 2) > 0 && num(p.seats_per_side, 0) > 0 ? CHAIR_ZONE_M : 0;
       const half = num(p.length, 1.8) / 2;
@@ -1988,6 +2007,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'speaker_line': return 0;
     // Kula lustrzana (u452): wysokość elementu to punkt zawieszenia (wierzch silnika).
     case 'mirror_ball': return item.z;
+    case 'stanchion': return item.z + STANCHION.height;
     default: return item.z + size.h;
   }
 }
@@ -2127,6 +2147,17 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.diameter = round(d, 3);
       }
       if (source.motor !== undefined) params.motor = source.motor !== false;
+    }
+    if (kind === 'stanchion') {
+      // Słupki z kordonem (u454): kolor kordonu i słupków (liczba i rozstaw — w `SCENE_NUMBER_PARAMS`).
+      if (source.rope !== undefined) {
+        if (!STANCHION_ROPES.some((r) => r.value === source.rope)) return { scene: null, error: `${info.label}: nieznany kolor kordonu.` };
+        params.rope = String(source.rope);
+      }
+      if (source.post !== undefined) {
+        if (!STANCHION_POSTS.some((r) => r.value === source.post)) return { scene: null, error: `${info.label}: nieznany kolor słupków.` };
+        params.post = String(source.post);
+      }
     }
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' || source.mount === 'stand' ? source.mount : 'standing';
@@ -2362,6 +2393,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     if (item.kind === 'speaker') n = num(p.count, 1);
     if (item.kind === 'led_wall') n = num(p.cols, 8) * num(p.rows, 5);
     if (item.kind === 'truss') n = num(p.count, 4);
+    // Słupki z kordonem (u454): każdy słupek z kordonem — sztuka karty.
+    if (item.kind === 'stanchion') n = stanchionOf(item).count;
     if (item.kind === 'stage') {
       const deck = catalog[item.equipmentId]?.size_m ?? { w: 1, d: 2, h: 0.09 };
       n = Math.round(num(p.width, 6) / deck.w) * Math.round(num(p.depth, 4) / deck.d);
@@ -2509,11 +2542,17 @@ export function cadScene(
       problems.push(`${item.name}: sprzętu nie ma już w magazynie — pominięty.`);
       continue;
     }
-    if (entry && !entry.size_m) {
+    // Słupki z kordonem (u454): bryła z parametrów — karta bez wymiarów dostaje wymiary słupka (typowe).
+    const own = item.kind === 'stanchion';
+    if (entry && !entry.size_m && !own) {
       problems.push(`${item.name}: na karcie sprzętu brakuje wymiarów — pominięty.`);
       continue;
     }
-    if (entry) usedCatalog[entry.key] = cadCatalogFields(entry, models);
+    if (entry) {
+      usedCatalog[entry.key] = own && !entry.size_m
+        ? { ...cadCatalogFields(entry, models), size_m: { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height } }
+        : cadCatalogFields(entry, models);
+    }
     const at = local(item.x, item.y);
     const p = item.params;
     const out: Record<string, unknown> = {
@@ -2658,6 +2697,12 @@ export function cadScene(
         // Kula lustrzana (u452): średnica (z karty albo z parametru) i silnik; z — punkt zawieszenia.
         const d = mirrorBallDiameter(item, entry);
         Object.assign(params, { diameter: round(d, 3), motor: mirrorBallMotorOf(item, d) ?? 'none' });
+        break;
+      }
+      case 'stanchion': {
+        // Słupki z kordonem (u454): liczba, rozstaw, kordon i słupki (`structures.stanchion_parts`).
+        const spec = stanchionOf(item);
+        Object.assign(params, { count: spec.count, spacing: round(spec.spacing, 3), rope: spec.rope, post: spec.post });
         break;
       }
       case 'dance_floor': {
