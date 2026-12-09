@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import furniture, meyer, people, structures, tableware
+from . import furniture, meyer, people, rollscreen, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix, speaker_cabinets
@@ -43,6 +43,7 @@ COLORS: dict[str, RGBA] = {
     "stanchion": (0.72, 0.57, 0.23, 1.0),
     "furniture": (0.44, 0.42, 0.39, 1.0),
     "person": (0.69, 0.54, 0.43, 1.0),
+    "projection_screen": (0.72, 0.74, 0.76, 1.0),
     "tv": (0.09, 0.09, 0.1, 1.0),
     "tv_stand": (0.11, 0.11, 0.12, 1.0),
     "wall": (0.86, 0.85, 0.82, 1.0),
@@ -599,7 +600,7 @@ def expand_scene(scene: Scene) -> tuple[list[Part], Geometry]:
 
 # --- grafika na froncie ---------------------------------------------------------------------
 
-PICTURE_KINDS = ("led_wall", "tv", "prop")
+PICTURE_KINDS = ("led_wall", "tv", "prop", "projection_screen")
 PICTURE_CELLS = 120  # kratki na dłuższym boku frontu
 PICTURE_COLORS = 48  # kolory po redukcji (USDZ i 3DS — materiał na kolor)
 PICTURE_GAP = 0.003  # m przed frontem (bez migotania z jego ścianą)
@@ -684,6 +685,9 @@ def _picture_front(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -
     if item.kind == "tv":
         # Telewizor (u460): szyba w ramce (gotowy model Sony — szyba z modelu).
         return structures.tv_screen_rect(_tv_spec(item, scene.entry(item)))
+    if item.kind == "projection_screen":
+        # Ekran zwijany z sufitu (u475): biała powierzchnia obrazu; zwinięty — bez grafiki.
+        return rollscreen.image_rect(rollscreen.check_spec(item.params, item.name), item.z)
     if item.kind == "prop" and parts:
         # Gotowy model z szybą (telewizor Sony, u417): szyba w ramce, nie cały przód.
         entry = scene.entry(item)
@@ -1091,6 +1095,14 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         key = geo.register(_key("furniture", *(spec[k] for k in ("type", "w", "d", "h", "seats", "color", "style", "panels", "fold", "thickness"))),
                            lambda: furniture.furniture_mesh(spec))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["furniture"])
+        return out
+    if item.kind == "projection_screen":
+        # Ekran zwijany z sufitu (u475, rollscreen.py): kaseta albo maskownica na suficie (``z``), płótno w dół do dolnej krawędzi.
+        spec = rollscreen.check_spec(p, item.name)
+        bottom = rollscreen.layout(spec, item.z)["bottom"]
+        key = geo.register(_key("roll_screen", spec["width"], spec["format"], spec["casing"], spec["rolled"], round(bottom, 4)),
+                           lambda: rollscreen.roll_screen_mesh(spec, item.z))
+        part(item.name, np.eye(4), key, color=COLORS["projection_screen"])
         return out
     if item.kind == "person":
         # Postać na scenie (u472, people.py): rola z instrumentem, wzrost i kolory z CRM; stopy na ``z``.

@@ -888,7 +888,8 @@ struct VisualizationItemPanel: View {
                         field("Kierunek [°]", value({ $0.rotation }, { $0.rotation = SceneGeometry.normalize($1) }), fixed: fixed)
                         if !SceneKind.lockedHeight.contains(item.kind) {
                             field(item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]"
-                                    : item.kind == .mirror_ball ? "Wysokość zawieszenia [m]" : "Wysokość podstawy [m]",
+                                    : item.kind == .mirror_ball ? "Wysokość zawieszenia [m]"
+                                    : item.kind == .projection_screen ? "Montaż (sufit) [m]" : "Wysokość podstawy [m]",
                                   value({ $0.z }, { $0.z = min(50, max(-5, $1)) }), fixed: fixed)
                         }
                     }
@@ -918,6 +919,9 @@ struct VisualizationItemPanel: View {
                 }
                 if item.kind == .person {
                     personTools
+                }
+                if item.kind == .projection_screen {
+                    rollScreenTools
                 }
                 if item.kind == .tv {
                     tvTools
@@ -1526,6 +1530,47 @@ struct VisualizationItemPanel: View {
         }
     }
 
+    /// Ekran zwijany z sufitu (u475, jak `RollScreenPanel` w CRM): szerokość obrazu, format, jak nisko schodzi, kaseta, zwinięty.
+    @ViewBuilder private var rollScreenTools: some View {
+        let R = SceneRollScreen.self
+        let spec = R.of(item)
+        let layout = R.layout(spec, mount: item.z)
+        VStack(alignment: .leading, spacing: 6) {
+            field("Szerokość obrazu [m]", Binding(get: { spec.width }, set: { v in
+                guard v.isFinite else { return }
+                store.update(item.id) { $0.params["width"] = .number((min(R.widths.upperBound, max(R.widths.lowerBound, v)) * 1000).rounded() / 1000) }
+            }), step: 0.1)
+            Picker("Format", selection: Binding(get: { spec.format }, set: { v in store.update(item.id) { $0.params["format"] = .text(v.rawValue) } })) {
+                ForEach(R.Format.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            field("Dolna krawędź (wysunięty) [m]", Binding(get: { spec.bottom }, set: { v in
+                guard v.isFinite else { return }
+                store.update(item.id) { $0.params["bottom"] = .number((min(R.bottoms.upperBound, max(R.bottoms.lowerBound, v)) * 1000).rounded() / 1000) }
+            }), step: 0.05)
+            Picker("Kaseta", selection: Binding(get: { spec.casing }, set: { v in store.update(item.id) { $0.params["casing"] = .text(v.rawValue) } })) {
+                ForEach(R.Casing.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            Toggle("Zwinięty", isOn: Binding(get: { spec.rolled }, set: { on in
+                store.update(item.id) { if on { $0.params["rolled"] = .flag(true) } else { $0.params["rolled"] = nil } }
+            }))
+            .disabled(!store.canEdit)
+            Text(Self.rollScreenSummary(spec, layout))
+                .font(.caption2)
+                .foregroundStyle(layout.fits && layout.lowest >= 0 ? Color.secondary : Color.orange)
+        }
+    }
+
+    /// Wymiary obrazu i czarny pas u góry ekranu zwijanego (albo dolna krawędź, gdy obraz nie mieści się nad ustawioną).
+    static func rollScreenSummary(_ spec: SceneRollScreen.Spec, _ layout: SceneRollScreen.Layout) -> String {
+        func m(_ v: Double) -> String { String(format: "%g", (v * 100).rounded() / 100).replacingOccurrences(of: ".", with: ",") + " m" }
+        var text = "Obraz \(m(layout.imageW)) × \(m(layout.imageH))"
+        text += layout.fits ? " · czarny pas u góry \(m(layout.drop))" : " · nie mieści się nad \(m(spec.bottom)) — dolna krawędź \(m(layout.lowest))"
+        if layout.lowest < 0 { text += " · poniżej podłogi" }
+        return text
+    }
+
     /// Postać (u472, jak `PersonPanel` w CRM): rola (z instrumentem), wzrost, kolor ubrania i instrumentu (gitara, bas, kotły perkusji).
     @ViewBuilder private var personTools: some View {
         let P = ScenePeople.self
@@ -1933,7 +1978,8 @@ struct VisualizationItemPanel: View {
         let mirrorSource = SceneGraphics.mirror(item).flatMap { id in store.items.first(where: { $0.id == id }) }
         let main = mirrorable ? store.mainScreen.flatMap { $0.id == itemID ? nil : $0 } : nil
         return VStack(alignment: .leading, spacing: 6) {
-            Text("\(video ? "Wideo" : "Grafika") na froncie\(item.kind == .led_wall || item.kind == .tv ? " ekranu" : "")").font(.caption).foregroundStyle(.secondary)
+            Text("\(video ? "Wideo" : "Grafika") na froncie\(item.kind == .led_wall || item.kind == .tv || item.kind == .projection_screen ? " ekranu" : "")")
+                .font(.caption).foregroundStyle(.secondary)
             if let image {
                 Image(decorative: image, scale: 1)
                     .resizable()

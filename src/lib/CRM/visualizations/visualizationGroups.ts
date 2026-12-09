@@ -407,7 +407,7 @@ export function rotateSelection(items: SceneItem[], selection: Iterable<string>,
 // MARK: Przód sceny (u465)
 
 /** Zwrócone przodem do widowni (krzesła — do sceny): przy odwróceniu przodu sceny obracają się do nowej widowni. */
-export const STAGE_FACING_KINDS: SceneKind[] = ['speaker', 'speaker_line', 'led_wall', 'tv', 'dj_booth', 'seating'];
+export const STAGE_FACING_KINDS: SceneKind[] = ['speaker', 'speaker_line', 'led_wall', 'tv', 'projection_screen', 'dj_booth', 'seating'];
 
 /** Odwrócenie przodu sceny: elementy po zmianie i liczby do komunikatu. */
 export interface StageFlip {

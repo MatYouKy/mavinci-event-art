@@ -50,6 +50,7 @@ KINDS = {
     "tv",          # telewizor na stojaku, nóżkach albo ścianie (u460)
     "furniture",   # meble sceniczne i parawany (u471)
     "person",      # postać na scenie z instrumentem (u472)
+    "projection_screen",  # ekran projekcyjny zwijany z sufitu (u475)
 }
 
 LAYERS = {
@@ -70,6 +71,7 @@ LAYERS = {
     "tv": "Ekran LED",
     "furniture": "Meble",
     "person": "Scena",
+    "projection_screen": "Ekran LED",
 }
 
 

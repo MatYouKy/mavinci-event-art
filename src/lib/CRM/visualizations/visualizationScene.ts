@@ -21,6 +21,7 @@ import {
   FURNITURE, FURNITURE_PRESETS, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureFootprint, furnitureOf, screenCardStyle,
 } from './visualizationFurniture';
 import { PEOPLE, PERSON_ROLES, personBounds, personOf } from './visualizationPeople';
+import { ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenFootprint, rollScreenOf } from './visualizationRollScreen';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   BEE_EYE_K10, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
@@ -43,7 +44,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person';
+  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person' | 'projection_screen';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -272,6 +273,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'led_wall', label: 'Ekran LED', equipmentKind: 'led_wall', layer: 'Ekran LED', color: '#1d3557', group: 'multimedia' },
   // Telewizor (u460): karta z magazynu z wyszukiwania („Telewizor …”) albo spoza magazynu z dowolną przekątną (panel).
   { kind: 'tv', label: 'Telewizor', equipmentKind: null, layer: 'Ekran LED', color: '#343a40', group: 'multimedia' },
+  // Ekran projekcyjny zwijany z sufitu (u475): zamontowany w sali — szerokość, format, jak nisko schodzi, kaseta.
+  { kind: 'projection_screen', label: 'Ekran zwijany z sufitu', equipmentKind: null, layer: 'Ekran LED', color: '#b8bcc2', group: 'multimedia' },
   { kind: 'truss', label: 'Kratownica', equipmentKind: 'truss', layer: 'Konstrukcje', color: '#8d99ae', group: 'konstrukcje' },
   { kind: 'lift', label: 'Winda / wieża', equipmentKind: 'lift', layer: 'Konstrukcje', color: '#6c757d', group: 'konstrukcje' },
   { kind: 'fixture', label: 'Oświetlenie', equipmentKind: 'fixture', layer: 'Oświetlenie', color: '#e9c46a', group: 'oswietlenie' },
@@ -1626,6 +1629,15 @@ export function newSceneItem(
       if (!entry) name = tvName(inches);
       break;
     }
+    case 'projection_screen':
+      // Ekran zwijany z sufitu (u475): obraz 3 m 16:9, dolna krawędź 1 m nad podłogą, biała kaseta; montaż na suficie — edytor
+      // ustawia wysokość sufitu sali (bez niej 3 m).
+      Object.assign(params, {
+        width: ROLL_SCREEN.width.default, format: '16:9', bottom: ROLL_SCREEN.bottom.default, casing: 'white',
+      });
+      z = 3;
+      name = 'Ekran zwijany';
+      break;
     default:
       break;
   }
@@ -1655,7 +1667,7 @@ export function newCompositionItem(
  * Elementy z grafiką na froncie: ekran LED, telewizor (u460 — na szybie), inny sprzęt (monitor) i dekoracje-prostopadłościany
  * (ścianka, roll-up).
  */
-export const GRAPHIC_KINDS: SceneKind[] = ['led_wall', 'tv', 'prop', 'decor'];
+export const GRAPHIC_KINDS: SceneKind[] = ['led_wall', 'tv', 'prop', 'decor', 'projection_screen'];
 /** Grafika w magazynie wizualizacji: `<id wizualizacji>/grafika/<skrót treści>.png` — w scenie ścieżka bez id. */
 export const GRAPHIC_PATH = /^grafika\/[0-9a-f]{16}\.png$/;
 export const GRAPHIC_FOLDER = 'grafika';
@@ -1686,7 +1698,7 @@ export const sceneGraphics = (scene: Pick<VisualizationScene, 'items' | 'floor' 
  * Ekrany z wideo i jasnością: ekran LED i inny sprzęt (telewizor, monitor). Wideo MP4 gra na froncie w pętli bez dźwięku (CRM, Mac,
  * link dla klienta); `params.image` to wtedy klatka z wideo — z niej pliki wizualizatora (GLB, Capture) i podgląd przed wczytaniem.
  */
-export const VIDEO_KINDS: SceneKind[] = ['led_wall', 'tv', 'prop'];
+export const VIDEO_KINDS: SceneKind[] = ['led_wall', 'tv', 'prop', 'projection_screen'];
 /** Wideo w magazynie wizualizacji: `<id wizualizacji>/wideo/<skrót treści>.mp4` — w scenie ścieżka bez id. */
 export const VIDEO_PATH = /^wideo\/[0-9a-f]{16}\.mp4$/;
 export const VIDEO_FOLDER = 'wideo';
@@ -1755,11 +1767,11 @@ export function withScreenLevel(params: Record<string, SceneParamValue>, level: 
 }
 
 /**
- * Ekran do „Powiel na telewizory” z ekranu LED: telewizor (u460) albo inny sprzęt z ekranem (monitor) — gotowy model z szybą
- * (Sony) albo nazwa z karty („telewizor”, „TV”, „monitor”, „ekran”, „display”, przekątna w calach).
+ * Ekran do „Powiel na telewizory” z ekranu LED: telewizor (u460), ekran zwijany z sufitu (u475) albo inny sprzęt z ekranem
+ * (monitor) — gotowy model z szybą (Sony) albo nazwa z karty („telewizor”, „TV”, „monitor”, „ekran”, „display”, przekątna w calach).
  */
 export function isScreenProp(item: Pick<SceneItem, 'kind'>, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null): boolean {
-  if (item.kind === 'tv') return true;
+  if (item.kind === 'tv' || item.kind === 'projection_screen') return true;
   if (item.kind !== 'prop' || !entry) return false;
   const text = [entry.name, entry.brand, entry.model].filter(Boolean).join(' ');
   return /telewizor|\btv\b|monitor|ekran|display|\b\d{2,3}\s?(?:"|”|cali|cal)/i.test(text);
@@ -1767,8 +1779,8 @@ export function isScreenProp(item: Pick<SceneItem, 'kind'>, entry: Pick<SceneCat
 
 // MARK: Powielenie ekranu głównego (u467)
 
-/** Elementy, które mogą powielać ekran: telewizor i inny sprzęt z ekranem (monitor). */
-export const MIRROR_KINDS: SceneKind[] = ['tv', 'prop'];
+/** Elementy, które mogą powielać ekran: telewizor, inny sprzęt z ekranem (monitor) i ekran zwijany z sufitu (u475). */
+export const MIRROR_KINDS: SceneKind[] = ['tv', 'prop', 'projection_screen'];
 
 /** Ekran, który element powiela (`params.mirror` — id ekranu w scenie), albo `null`. */
 export function itemMirror(item: Pick<SceneItem, 'kind' | 'params'>): string | null {
@@ -2103,6 +2115,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Telewizor (u460): obudowa z podstawą stojaka, nóżkami albo uchwytem ściennym.
       ({ x0, x1, y0, y1 } = tvFootprint(tvOf(item, entry)));
       break;
+    case 'projection_screen':
+      // Ekran zwijany z sufitu (u475): kaseta albo maskownica w suficie.
+      ({ x0, x1, y0, y1 } = rollScreenFootprint(rollScreenOf(item), item.z));
+      break;
     case 'furniture':
       // Meble i parawany (u471): obrys mebla, parawan — zygzak paneli ze stopkami.
       ({ x0, x1, y0, y1 } = furnitureFootprint(furnitureOf(item, entry)));
@@ -2279,6 +2295,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'mirror_ball': return item.z;
     case 'stanchion': return item.z + STANCHION.height;
     case 'tv': return item.z + tvTop(tvOf(item, entry));
+    case 'projection_screen': return item.z;
     case 'furniture': return item.z + furnitureOf(item, entry).h;
     case 'person': return item.z + personBounds(personOf(item)).top;
     default: return item.z + size.h;
@@ -2513,6 +2530,26 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         }
         params[key] = whole ? n : round(n, 3);
       }
+    }
+    if (kind === 'projection_screen') {
+      // Ekran zwijany z sufitu (u475): szerokość obrazu, format, dolna krawędź po wysunięciu, zwinięty, kaseta.
+      const R = ROLL_SCREEN;
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      for (const [key, label, range] of [['width', 'szerokość obrazu', R.width], ['bottom', 'dolna krawędź', R.bottom]] as const) {
+        if (!given(key)) continue;
+        const n = typeof source[key] === 'number' ? (source[key] as number) : NaN;
+        if (!Number.isFinite(n) || n < range.min || n > range.max) return { scene: null, error: `${info.label}: ${label} od ${range.min} do ${range.max} m.` };
+        params[key] = round(n, 3);
+      }
+      if (given('format')) {
+        if (!ROLL_FORMATS.some((f) => f.value === source.format)) return { scene: null, error: `${info.label}: nieznany format.` };
+        params.format = String(source.format);
+      }
+      if (given('casing')) {
+        if (!ROLL_CASINGS.some((c) => c.value === source.casing)) return { scene: null, error: `${info.label}: nieznana kaseta.` };
+        params.casing = String(source.casing);
+      }
+      if (source.rolled === true) params.rolled = true;
     }
     if (kind === 'tv') {
       // Telewizor (u460): przekątna bez karty ["], ustawienie, stojak (i jego karta z magazynu), wysokość środka ekranu [m].
@@ -3119,6 +3156,12 @@ export function cadScene(
           type: f.type, w: round(f.w, 4), d: round(f.d, 4), h: round(f.h, 4), seats: f.seats, color: f.color, style: f.style, panels: f.panels,
           fold: round(f.fold, 2), thickness: round(f.thickness, 4),
         });
+        break;
+      }
+      case 'projection_screen': {
+        // Ekran zwijany z sufitu (u475, `structures.roll_screen_parts`): montaż na wysokości elementu.
+        const spec = rollScreenOf(item);
+        Object.assign(params, { width: spec.width, format: spec.format, bottom: spec.bottom, casing: spec.casing, ...(spec.rolled ? { rolled: true } : {}) });
         break;
       }
       case 'tv': {

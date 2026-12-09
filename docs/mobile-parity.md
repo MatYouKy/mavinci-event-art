@@ -3636,3 +3636,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - Mac: `VisualizationCanvasView.swift` — odtwarzacz wideo ekranu: zwykły `AVPlayer` w pętli (koniec pliku → początek) zamiast `AVQueuePlayer` + `AVPlayerLooper`; do gotowości front z pierwszą klatką (plakatem), błąd odtwarzania — komunikat. CRM i link dla klienta bez zmian (`<video>` w przeglądarce).
 - iPhone: bez zmian.
+
+## u475 — ekran zwijany z sufitu
+
+- CRM: `visualizationRollScreen.ts` (nowy: `ROLL_SCREEN`, `ROLL_FORMATS`, `ROLL_CASINGS`, `rollScreenOf`, `rollScreenLayout`, `rollScreenFootprint`, `rollScreenImage`, `rollScreenMeshes`); rodzaj `projection_screen` w `visualizationScene.ts` (paleta Multimedia, nowy element, obrys, wierzch, sprawdzenie, pliki; grafika, wideo i powielanie — `GRAPHIC_KINDS`, `VIDEO_KINDS`, `MIRROR_KINDS`, `isScreenProp`); bryła i front z grafiką (`visualizationSolids.ts`); odwrócenie przodu sceny (`visualizationGroups.ts`); `RollScreenPanel`, montaż na suficie sali, etykieta wysokości (`VisualizationEditor.tsx`).
+- Mac: `VisualizationRollScreen.swift` (nowy: `SceneRollScreen`); `SceneKind.projection_screen` z etykietą, grupą „Multimedia”, kolorem, symbolem, obrysem, wierzchem, nowym elementem, bryłą i frontem z grafiką, rodzaje grafiki, wideo i powielania (`VisualizationModels.swift`); panel ekranu (`VisualizationEditorView.swift`); montaż na suficie (`VisualizationsStore.swift`); odwrócenie przodu sceny (`VisualizationGroups.swift`).
+- cad-service: `rollscreen.py` (nowy), rodzaj `projection_screen` (`scene.py`, `geometry.py` — bryła i grafika na obrazie), test `test_projection_screen`, README.
+- iPhone: bez zmian.

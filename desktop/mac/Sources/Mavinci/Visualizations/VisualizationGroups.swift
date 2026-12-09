@@ -492,7 +492,7 @@ enum SceneGroups {
     // MARK: Przód sceny (u465, jak w CRM)
 
     /// Zwrócone przodem do widowni (krzesła — do sceny): przy odwróceniu przodu sceny obracają się do nowej widowni.
-    static let stageFacingKinds: [SceneKind] = [.speaker, .speaker_line, .led_wall, .tv, .dj_booth, .seating]
+    static let stageFacingKinds: [SceneKind] = [.speaker, .speaker_line, .led_wall, .tv, .projection_screen, .dj_booth, .seating]
 
     /// Odwrócenie przodu sceny: elementy po zmianie; `moved` — z najniższej grupy sceny (obrócone razem z nią), `turned` — poza
     /// grupą, przodem do nowej widowni, `locked` — zablokowane (u461), bez zmian.

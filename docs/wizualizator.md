@@ -788,6 +788,21 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - Przyczyna: odtwarzacz na Macu był kolejką z zapętlaniem (`AVQueuePlayer` + `AVPlayerLooper`, pliki podmieniane w kolejce) — SceneKit nie dostawał z niego klatek.
 - Teraz: jeden zwykły odtwarzacz na plik (wspólny dla ekranu, ekranów z jednym obrazem i telewizorów powielających ekran), w pętli przez przewinięcie na początek, bez dźwięku. Zanim odtwarzacz będzie gotowy, front pokazuje pierwszą klatkę wideo. Gdy pliku nie da się odtworzyć (np. kodek, którego macOS nie obsługuje), pojawia się komunikat z powodem, a na ekranie zostaje pierwsza klatka.
 
+### Ekran zwijany z sufitu (u475)
+
+- Nowy rodzaj **„Ekran zwijany z sufitu”** (Dodaj → Multimedia). Odpowiada elektrycznemu ekranowi projekcyjnemu zamontowanemu w sali. Nowy ekran zawiśnie na wysokości sufitu sali, a pole „Montaż (sufit)” pozwala to zmienić.
+- Panel ekranu:
+  - **Szerokość obrazu**: 1–8 m.
+  - **Format**: 16:9, 16:10 albo 4:3.
+  - **Dolna krawędź (wysunięty)**: jak nisko schodzi płótno, 0,2–6 m nad podłogą.
+  - **Kaseta**: biała albo czarna pod sufitem (10 × 10 cm, zaślepki z silnikiem) albo **w suficie** (widać tylko maskownicę ze szczeliną).
+  - **Zwinięty**: widać tylko kasetę i listwę.
+  - Pod polami jedna linia z wymiarami obrazu i czarnym pasem u góry. Jeśli obraz z ramką nie zmieści się nad ustawioną dolną krawędzią, linia pokaże, gdzie naprawdę kończy się płótno.
+- Płótno ma czarną ramkę 5 cm po bokach i na dole oraz czarny pas u góry, który wypełnia miejsce do kasety (najmniej 5 cm). Tył płótna jest czarny, a na dole jest listwa obciążająca.
+- Grafikę i wideo wgrywa się jak na ekran LED i telewizor: obraz pojawia się na białej powierzchni. Działają też jasność, jeden obraz na kilka ekranów, „Powiel ekran główny” i „Powiel na telewizory” z panelu ekranu LED. Zwinięty ekran nie pokazuje grafiki.
+- „Odwróć przód sceny” obraca ekran przodem do nowej widowni, tak jak ekran LED i telewizor.
+- To samo działa w CRM (`visualizationRollScreen.ts`), na Macu (`VisualizationRollScreen.swift`) i w plikach wizualizatora (cad-service `rollscreen.py`, rodzaj `projection_screen`, warstwa „Ekran LED”). Pliki będą zawierać ekrany dopiero po wdrożeniu cad-service.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

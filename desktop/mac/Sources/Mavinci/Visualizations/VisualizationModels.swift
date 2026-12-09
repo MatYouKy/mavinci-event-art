@@ -28,7 +28,7 @@ enum SceneParam: Codable, Equatable, Hashable {
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
     case stage, stairs, led_wall, tv, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, furniture, dance_floor,
-         person, decor, composition, stanchion, prop, column, window, door, speaker_line, audience, mirror_ball
+         person, decor, composition, stanchion, prop, column, window, door, speaker_line, audience, mirror_ball, projection_screen
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -36,6 +36,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stairs: return "Schody"
         case .led_wall: return "Ekran LED"
         case .tv: return "Telewizor"
+        // Ekran projekcyjny zwijany z sufitu (u475, `VisualizationRollScreen.swift`).
+        case .projection_screen: return "Ekran zwijany z sufitu"
         case .truss: return "Kratownica"
         case .lift: return "Winda / wieża"
         case .fixture: return "Oświetlenie"
@@ -69,7 +71,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         // Kula lustrzana (u452), słupki z kordonem (u454), telewizor (u460): karta z wyszukiwania w magazynie albo bez karty — jak
         // elementy bez sprzętu.
         case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience,
-             .mirror_ball, .stanchion, .tv, .furniture, .person: return nil
+             .mirror_ball, .stanchion, .tv, .furniture, .person, .projection_screen: return nil
         default: return self
         }
     }
@@ -77,7 +79,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
     var group: SceneGroup {
         switch self {
         case .stage, .stairs, .dj_booth, .dance_floor, .person: return .scena
-        case .led_wall, .tv: return .multimedia
+        case .led_wall, .tv, .projection_screen: return .multimedia
         case .truss, .lift: return .konstrukcje
         case .fixture, .mirror_ball: return .oswietlenie
         case .speaker, .speaker_line, .audience: return .naglosnienie
@@ -113,6 +115,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stairs: return Color(red: 0.33, green: 0.33, blue: 0.35)
         case .led_wall: return Color(red: 0.11, green: 0.21, blue: 0.34)
         case .tv: return Color(red: 0.20, green: 0.23, blue: 0.25)
+        case .projection_screen: return Color(red: 0.72, green: 0.74, blue: 0.76)
         case .truss: return Color(red: 0.55, green: 0.60, blue: 0.68)
         case .lift: return Color(red: 0.42, green: 0.46, blue: 0.49)
         case .fixture: return Color(red: 0.91, green: 0.77, blue: 0.42)
@@ -142,6 +145,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stairs: return "stairs"
         case .led_wall: return "tv"
         case .tv: return "tv.fill"
+        case .projection_screen: return "rectangle.inset.filled"
         case .truss: return "line.3.horizontal"
         case .lift: return "arrow.up.to.line"
         case .fixture: return "lightbulb"
@@ -1582,7 +1586,7 @@ struct SceneFloor: Codable, Equatable {
 /// Grafika na froncie elementu (u398, jak `GRAPHIC_*` i `itemGraphic` w CRM): ekran LED, telewizor (u460 — na szybie), inny sprzęt
 /// (monitor), ścianka. Plik PNG w magazynie wizualizacji (`<id>/grafika/<skrót>.png`), w scenie `params["image"]` — ścieżka bez id.
 enum SceneGraphics {
-    static let kinds: Set<SceneKind> = [.led_wall, .tv, .prop, .decor]
+    static let kinds: Set<SceneKind> = [.led_wall, .tv, .prop, .decor, .projection_screen]
     /// Największy bok grafiki po przygotowaniu [px] i największy plik przyjmowany przez serwer.
     static let maxPixels = 1920
     static let maxBytes = 12 * 1024 * 1024
@@ -1611,7 +1615,7 @@ enum SceneGraphics {
     // MARK: Wideo i jasność ekranów (u422, jak `VIDEO_*`, `itemVideo`, `screenLevel`, `screenGain` w CRM)
 
     /// Ekran LED, telewizor i inny sprzęt (monitor): wideo MP4 w pętli bez dźwięku, jasność ekranu.
-    static let videoKinds: Set<SceneKind> = [.led_wall, .tv, .prop]
+    static let videoKinds: Set<SceneKind> = [.led_wall, .tv, .prop, .projection_screen]
     /// Największy plik wideo (limit koszyka `visualizations` — 200 MB) i sekunda filmu na klatkę (krótszy — jego trzecia część).
     static let videoMaxBytes = 200 * 1024 * 1024
     static let posterSeconds = 1.0
@@ -1739,7 +1743,7 @@ enum SceneGraphics {
     /// Telewizor (u460) albo inny sprzęt z ekranem (do „Powiel na telewizory”): nazwa z karty („telewizor”, „TV”, „monitor”,
     /// „ekran”, „display”, przekątna w calach) — jak `isScreenProp` w CRM.
     static func isScreenProp(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Bool {
-        if item.kind == .tv { return true }
+        if item.kind == .tv || item.kind == .projection_screen { return true }
         guard item.kind == .prop, let entry else { return false }
         let text = [entry.name, entry.brand ?? "", entry.model ?? ""].joined(separator: " ")
         return text.range(of: #"telewizor|\btv\b|monitor|ekran|display|\b\d{2,3}\s?(?:"|”|cali|cal)"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -1748,7 +1752,7 @@ enum SceneGraphics {
     // MARK: Powielenie ekranu głównego (u467, jak `itemMirror`, `mainScreen`, `syncScreenMirrors` w CRM)
 
     /// Telewizor i inny sprzęt z ekranem (monitor) — mogą powielać ekran.
-    static let mirrorKinds: Set<SceneKind> = [.tv, .prop]
+    static let mirrorKinds: Set<SceneKind> = [.tv, .prop, .projection_screen]
 
     /// Ekran, który element powiela (`params["mirror"]` — id ekranu w scenie), albo `nil`.
     static func mirror(_ item: SceneItem) -> String? {
@@ -2414,6 +2418,10 @@ enum SceneGeometry {
             // Telewizor (u460): obudowa z podstawą stojaka, nóżkami albo uchwytem ściennym.
             let f = SceneStructures.Tv.footprint(SceneStructures.Tv.of(item, entry))
             x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
+        case .projection_screen:
+            // Ekran zwijany z sufitu (u475): kaseta albo maskownica w suficie.
+            let f = SceneRollScreen.footprint(SceneRollScreen.of(item), mount: item.z)
+            x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
         case .furniture:
             // Meble i parawany (u471): obrys mebla, parawan — zygzak paneli ze stopkami.
             let f = SceneFurniture.footprint(SceneFurniture.of(item, entry))
@@ -2511,6 +2519,7 @@ enum SceneGeometry {
         case .furniture: return item.z + SceneFurniture.of(item, entry).h
         case .person: return item.z + ScenePeople.bounds(ScenePeople.of(item)).top
         case .tv: return item.z + SceneStructures.Tv.top(SceneStructures.Tv.of(item, entry))
+        case .projection_screen: return item.z
         default: return item.z + size.h
         }
     }
@@ -2737,6 +2746,13 @@ enum SceneGeometry {
             params["stand"] = .text(inches > T.stand("ava1500").inches.upperBound ? "m1950e" : "ava1500")
             params["height"] = .number(T.heightDefault)
             if entry == nil { name = T.name(inches) }
+        case .projection_screen:
+            // Ekran zwijany z sufitu (u475): obraz 3 m 16:9, dolna krawędź 1 m nad podłogą, biała kaseta; montaż na suficie — sklep
+            // ustawia wysokość sufitu sali.
+            let R = SceneRollScreen.self
+            params = ["width": .number(R.widthDefault), "format": .text("16:9"), "bottom": .number(R.bottomDefault), "casing": .text("white")]
+            z = 3
+            name = "Ekran zwijany"
         default: break
         }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
@@ -3169,6 +3185,9 @@ extension SceneGeometry {
         case .person:
             // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
             parts(ScenePeople.meshes(ScenePeople.of(item)), 0, 0, item.z)
+        case .projection_screen:
+            // Ekran zwijany z sufitu (u475): kaseta (maskownica) na suficie na wysokości elementu, płótno w dół.
+            parts(SceneRollScreen.meshes(SceneRollScreen.of(item), mount: item.z), 0, 0, item.z)
         case .tv:
             // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta) na stojaku, nóżkach albo uchwycie
             // ściennym; pierwsza część — obudowa.
@@ -3300,6 +3319,16 @@ extension SceneGeometry {
     static func screen(_ item: SceneItem, _ entry: SceneCatalogEntry?, gap: Double = 0.003)
         -> (center: SIMD3<Double>, yaw: Double, width: Double, height: Double)? {
         guard SceneGraphics.canHave(item) else { return nil }
+        // Ekran zwijany z sufitu (u475): grafika na białej powierzchni obrazu; zwinięty — bez grafiki.
+        if item.kind == .projection_screen {
+            guard let r = SceneRollScreen.image(SceneRollScreen.of(item), mount: item.z) else { return nil }
+            let a = item.rotation * .pi / 180
+            let fx: Double = r.x + gap
+            let ly: Double = (r.y0 + r.y1) / 2
+            let x: Double = item.x + fx * cos(a) - ly * sin(a)
+            let y: Double = item.y + fx * sin(a) + ly * cos(a)
+            return (SIMD3(x, y, item.z + (r.z0 + r.z1) / 2), item.rotation, r.y1 - r.y0, r.z1 - r.z0)
+        }
         // Telewizor (u460): grafika na szybie (w ramce).
         if item.kind == .tv {
             let r = SceneStructures.Tv.screenRect(SceneStructures.Tv.of(item, entry))

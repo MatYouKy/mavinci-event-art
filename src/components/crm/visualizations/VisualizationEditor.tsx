@@ -15,7 +15,7 @@ import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
 import {
-  AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS,
+  AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS, sceneCeiling,
   LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
@@ -82,6 +82,9 @@ import {
   type FurnitureType, type ScreenStyle,
 } from '@/lib/CRM/visualizations/visualizationFurniture';
 import { PEOPLE, PERSON_ROLES, personHasAccent, personOf, type PersonRole } from '@/lib/CRM/visualizations/visualizationPeople';
+import {
+  ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenLayout, rollScreenOf, type RollCasing, type RollFormat,
+} from '@/lib/CRM/visualizations/visualizationRollScreen';
 import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
   isMirrorBallCard, isStanchionCard, stanchionOf, towerSegmentKey,
@@ -652,7 +655,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const source = latest.current.find((i) => i.id === sourceId);
     if (!source || !itemGraphic(source)) return;
     const targets = new Set(screenProps(sourceId).map((i) => i.id));
-    if (!targets.size) { showSnackbar('W scenie nie ma telewizora ani monitora (inny sprzęt z ekranem).', 'info'); return; }
+    if (!targets.size) { showSnackbar('W scenie nie ma telewizora, monitora ani ekranu zwijanego.', 'info'); return; }
     apply(latest.current.map((item) => (targets.has(item.id)
       ? { ...item, params: withScreenLevel({ ...withoutGraphic(item.params), mirror: source.id }, screenLevel(source)) } : item)));
     const n = targets.size;
@@ -1433,6 +1436,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const card = tvStandsRef.current?.[item.params.stand === 'm1950e' ? 'm1950e' : 'ava1500'];
       if (card) item.params.stand_id = card.equipmentId;
     }
+    // Ekran zwijany z sufitu (u475): kaseta na suficie sali (najniższy sufit wybranych części, bez rzutu — wysokość sali; jak
+    // słupy w widoku 3D).
+    if (kind === 'projection_screen') item.z = sceneCeiling(plan?.parts ?? null, viz?.parts ?? [], plan ? null : room);
     if (WALL_KINDS.includes(kind)) {
       const stuck = snapToWall(item.x, item.y, walls, at ? 1.5 : 1000);
       if (stuck) Object.assign(item, { x: stuck.x, y: stuck.y, rotation: stuck.rotation });
@@ -2622,7 +2628,8 @@ function ItemPanel({
         {numberField('Y', item.y, (v) => onChange({ y: v }), 0.05, 'm', true)}
         {numberField('Kierunek', item.rotation, (v) => onChange({ rotation: normalizeDegrees(v) }), 1, '°', true)}
         {!LOCKED_HEIGHT_KINDS.includes(item.kind) &&
-          numberField(item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)' : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia' : 'Wysokość podstawy',
+          numberField(item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)' : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia'
+            : item.kind === 'projection_screen' ? 'Montaż (sufit)' : 'Wysokość podstawy',
             item.z, (v) => onChange({ z: v }), 0.05, 'm', true)}
         {item.kind === 'speaker' && numberField('Pochylenie', item.tilt, (v) => onChange({ tilt: v }), 1, '°')}
       </div>
@@ -2670,6 +2677,7 @@ function ItemPanel({
       {item.kind === 'tv' && <TvPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} stands={tvStands} />}
       {item.kind === 'furniture' && <FurniturePanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'person' && <PersonPanel item={item} canEdit={canEdit} onChange={onChange} />}
+      {item.kind === 'projection_screen' && <RollScreenPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
         <TableDressingPanel item={item} canEdit={canEdit} onChange={onChange} ware={tableWare} owned={owned} nameOf={nameOf} onWare={onWare}
           onAllTables={onDressTables} />
@@ -2933,7 +2941,7 @@ function ItemPanel({
       })()}
       {graphic && (
         <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
-          <p className={label}>{graphic.screen?.video ? 'Wideo' : 'Grafika'} na froncie {item.kind === 'led_wall' || item.kind === 'tv' ? 'ekranu' : 'elementu'}</p>
+          <p className={label}>{graphic.screen?.video ? 'Wideo' : 'Grafika'} na froncie {item.kind === 'led_wall' || item.kind === 'tv' || item.kind === 'projection_screen' ? 'ekranu' : 'elementu'}</p>
           {graphic.has && (graphic.url
             ? <Image src={graphic.url} alt={graphic.screen?.video ? 'Klatka wideo na ekranie' : 'Grafika na ekranie'} width={320} height={180} unoptimized className="h-auto max-h-32 w-full rounded object-contain bg-black" />
             : <p className="text-xs text-[#e5e4e2]/60">Grafika wgrana (podgląd po odświeżeniu).</p>)}
@@ -4281,6 +4289,51 @@ function FurniturePanel({ item, entry, canEdit, onChange, onEquipment }: {
       )}
       <p className="text-xs text-[#e5e4e2]/50">
         {plNumber(spec.w * 100, 0)} × {plNumber(spec.d * 100, 0)} × {plNumber(spec.h * 100, 0)} cm{fromCard ? ' · z karty' : ''}
+      </p>
+    </div>
+  );
+}
+
+/** Ekran zwijany z sufitu (u475): szerokość obrazu, format, jak nisko schodzi, kaseta, zwinięty. */
+function RollScreenPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void }) {
+  const spec = rollScreenOf(item);
+  const layout = rollScreenLayout(spec, item.z);
+  const R = ROLL_SCREEN;
+  const set = (patch: Record<string, SceneParamValue | null>) => {
+    const params = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange({ params });
+  };
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <div className="grid grid-cols-2 gap-2">
+        <RoomDimension text="Szerokość obrazu" value={spec.width} min={R.width.min} max={R.width.max} disabled={!canEdit} onCommit={(v) => set({ width: v })} />
+        <label className="block">
+          <span className={label}>Format</span>
+          <select className={inputClass} disabled={!canEdit} value={spec.format} onChange={(e) => set({ format: e.target.value as RollFormat })}>
+            {ROLL_FORMATS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+          </select>
+        </label>
+        <RoomDimension text="Dolna krawędź (wysunięty)" value={spec.bottom} min={R.bottom.min} max={R.bottom.max} disabled={!canEdit}
+          onCommit={(v) => set({ bottom: v })} />
+        <label className="block">
+          <span className={label}>Kaseta</span>
+          <select className={inputClass} disabled={!canEdit} value={spec.casing} onChange={(e) => set({ casing: e.target.value as RollCasing })}>
+            {ROLL_CASINGS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
+        </label>
+      </div>
+      <label className="flex items-center gap-2 text-sm text-[#e5e4e2]">
+        <input type="checkbox" disabled={!canEdit} checked={spec.rolled} onChange={(e) => set({ rolled: e.target.checked ? true : null })} />
+        Zwinięty
+      </label>
+      <p className={`text-xs ${layout.fits && layout.lowest >= 0 ? 'text-[#e5e4e2]/50' : 'text-amber-300'}`}>
+        Obraz {metres(layout.imageW)} × {metres(layout.imageH)}
+        {layout.fits ? ` · czarny pas u góry ${metres(layout.drop)}` : ` · nie mieści się nad ${metres(spec.bottom)} — dolna krawędź ${metres(layout.lowest)}`}
+        {layout.lowest < 0 ? ' · poniżej podłogi' : ''}
       </p>
     </div>
   );

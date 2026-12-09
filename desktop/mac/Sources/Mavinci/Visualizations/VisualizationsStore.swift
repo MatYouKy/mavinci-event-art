@@ -1028,6 +1028,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         if kind == .tv, let card = tvStands?[item.params["stand"]?.string == "m1950e" ? "m1950e" : "ava1500"] {
             item.params["stand_id"] = .text(card.equipmentId)
         }
+        // Ekran zwijany z sufitu (u475): kaseta na suficie sali (jak słupy w widoku 3D).
+        if kind == .projection_screen { item.z = ceiling }
         if kind.onWall, let stuck = SceneGeometry.snapToWall(item.x, item.y, walls: wallSegments, maxDistance: dropped ? 1.5 : 1000) {
             item.x = stuck.x; item.y = stuck.y; item.rotation = stuck.rotation
         }

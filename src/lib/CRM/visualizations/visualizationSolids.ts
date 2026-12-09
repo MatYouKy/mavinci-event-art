@@ -28,6 +28,7 @@ import {
 import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
 import { personMeshes, personOf } from './visualizationPeople';
+import { rollScreenImage, rollScreenMeshes, rollScreenOf } from './visualizationRollScreen';
 import {
   TABLE_WARE, chairMeshes, drapeMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, wreathMeshes, wreathSpots, type TableDressing,
 } from './visualizationTableware';
@@ -434,6 +435,10 @@ export function sceneItemSolids(
       // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
       parts(personMeshes(personOf(item)), 0, 0, item.z);
       break;
+    case 'projection_screen':
+      // Ekran zwijany z sufitu (u475): kaseta (maskownica) na suficie na wysokości elementu, płótno w dół.
+      parts(rollScreenMeshes(rollScreenOf(item), item.z), 0, 0, item.z);
+      break;
     case 'tv': {
       // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta, gdy wczytany) na stojaku, nóżkach
       // albo uchwycie ściennym; pierwsza część — obudowa.
@@ -699,6 +704,17 @@ export function itemScreen(item: SceneItem, entry: SceneCatalogEntry | null): {
   width: number; height: number;
 } | null {
   if (!canHaveGraphic(item)) return null;
+  // Ekran zwijany z sufitu (u475): grafika na białej powierzchni obrazu; zwinięty — bez grafiki.
+  if (item.kind === 'projection_screen') {
+    const r = rollScreenImage(rollScreenOf(item), item.z);
+    if (!r) return null;
+    const t = (item.rotation * Math.PI) / 180;
+    const c = Math.cos(t);
+    const s = Math.sin(t);
+    const fx = r.x + SCREEN_GAP_M;
+    const at = (ly: number, lz: number): [number, number, number] => [item.x + fx * c - ly * s, item.y + fx * s + ly * c, item.z + lz];
+    return { corners: [at(r.y0, r.z0), at(r.y1, r.z0), at(r.y1, r.z1), at(r.y0, r.z1)], width: r.y1 - r.y0, height: r.z1 - r.z0 };
+  }
   // Telewizor (u460): grafika na szybie (w ramce).
   if (item.kind === 'tv') {
     const r = tvScreenRect(tvOf(item, entry));

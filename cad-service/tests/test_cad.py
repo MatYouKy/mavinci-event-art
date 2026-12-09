@@ -1643,6 +1643,54 @@ def test_furniture():
         expand_scene(scene)
 
 
+def test_projection_screen(tmp_path):
+    """Ekran zwijany z sufitu (u475, jak ``visualizationRollScreen.ts`` w CRM): kaseta na suficie (``z``), płótno do dolnej krawędzi
+    z CRM (czarny pas u góry tyle, ile trzeba), za nisko zawieszony — dolna krawędź niżej; grafika na białej powierzchni obrazu;
+    zwinięty — kaseta i listwa, bez grafiki; złe ustawienia — błąd."""
+    from PIL import Image
+
+    from mavinci_cad import rollscreen
+
+    with pytest.raises(ValueError, match="szerokość obrazu"):
+        rollscreen.check_spec({"width": 9, "bottom": 1, "format": "16:9"})
+    with pytest.raises(ValueError, match="format"):
+        rollscreen.check_spec({"width": 3, "bottom": 1, "format": "21:9"})
+    with pytest.raises(ValueError, match="casing"):
+        rollscreen.check_spec({"width": 3, "bottom": 1, "format": "16:9", "casing": "gold"})
+    spec = rollscreen.check_spec({"width": 3, "bottom": 1, "format": "16:9"})
+    L = rollscreen.layout(spec, 3.2)
+    assert L["top"] == pytest.approx(-0.1) and L["bottom"] == pytest.approx(-2.2) and L["drop"] == pytest.approx(0.3625) and L["fits"]
+    low = rollscreen.layout(rollscreen.check_spec({"width": 3, "bottom": 1.2, "format": "16:9"}), 2.5)
+    assert not low["fits"] and low["drop"] == pytest.approx(0.05) and low["lowest"] == pytest.approx(0.6125)
+
+    png = tmp_path / "slajd.png"
+    Image.new("RGB", (160, 90), (10, 120, 200)).save(png)
+    scene = Scene(name="sala", catalog={})
+    params = {"width": 3.0, "format": "16:9", "bottom": 1.0, "casing": "white", "image": str(png)}
+    scene.add(Item("projection_screen", "Ekran zwijany", x=2.0, z=3.2, params=params))
+    scene.add(Item("projection_screen", "Ekran w suficie", x=-2.0, z=3.0, params={**params, "casing": "ceiling", "format": "4:3", "width": 2.4}))
+    scene.add(Item("projection_screen", "Ekran zwinięty", x=6.0, z=3.2, params={**params, "rolled": True}))
+    parts, geo = expand_scene(scene)
+    by = {}
+    for p in parts:
+        by.setdefault(p.item.name, []).append(p)
+    screen, picture = by["Ekran zwijany"]
+    assert screen.layer == "Ekran LED" and picture.name == "Grafika — Ekran zwijany"
+    mesh = geo.mesh(screen.geom_key).copy()
+    mesh.apply_transform(screen.matrix)
+    assert mesh.bounds[0][2] == pytest.approx(1.0, abs=1e-6) and mesh.bounds[1][2] == pytest.approx(3.2, abs=1e-6)
+    assert mesh.bounds[1][1] - mesh.bounds[0][1] == pytest.approx(3.26, abs=1e-6)
+    image = geo.mesh(picture.geom_key).copy()
+    image.apply_transform(picture.matrix)
+    assert image.bounds[0][2] == pytest.approx(1.05, abs=1e-3) and image.bounds[1][2] == pytest.approx(3.2 - 0.4625, abs=1e-3)
+    assert image.bounds[1][1] - image.bounds[0][1] == pytest.approx(3.0, abs=1e-3)
+    ceiling = geo.mesh(by["Ekran w suficie"][0].geom_key)
+    assert ceiling.bounds[1][2] == pytest.approx(0.0) and ceiling.bounds[0][2] == pytest.approx(1.0 - 3.0)
+    assert len(by["Ekran zwinięty"]) == 1
+    rolled = geo.mesh(by["Ekran zwinięty"][0].geom_key)
+    assert rolled.bounds[0][2] == pytest.approx(-0.125)
+
+
 def test_people():
     """Postacie na scenie (u472, jak ``visualizationPeople.ts`` w CRM): rola, wzrost i kolory z CRM — sprawdzone; stojąca postać
     178 cm sięga 1,78 m, perkusista siedzi za zestawem; wzrost skaluje postać z instrumentem; w scenie warstwa „Scena”."""
