@@ -767,6 +767,7 @@ private func socialLayoutElementSymbol(_ type: String) -> String {
             Text(title).font(.caption2).foregroundStyle(.secondary)
             TextField(title, value: value, format: .number.precision(.fractionLength(0...digits))).textFieldStyle(.roundedBorder).labelsHidden()
                 .disabled(!editable)
+                .numberStepper(value, step: digits > 0 ? pow(10, -Double(digits)) : 1, disabled: !editable)
         }
     }
 

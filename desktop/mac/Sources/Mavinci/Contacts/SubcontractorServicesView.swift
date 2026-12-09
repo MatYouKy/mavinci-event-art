@@ -181,6 +181,11 @@ private struct OptionalNumberField: View {
             }
             .onChange(of: value) { _, next in if !focused { text = next.map(InvoiceMath.plain) ?? "" } }
             .onChange(of: focused) { _, isFocused in if !isFocused { text = value.map(InvoiceMath.plain) ?? "" } }
+            // Strzałki góra / dół (u464): puste pole liczy się jako 0; od razu nowa wartość także w polu z kursorem.
+            .numberStepper(Binding(get: { value ?? 0 }, set: { (next: Double) in
+                value = next
+                text = InvoiceMath.plain(next)
+            }), in: 0...NumberStep.any.upperBound)
     }
 }
 

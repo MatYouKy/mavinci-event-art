@@ -628,11 +628,11 @@ private struct GeneratedGuidelines: Decodable { var scopeOfWork: String; var del
                         Text("Mieszane").tag("mixed")
                     }
                     .pickerStyle(.segmented)
-                    TextField("Szacowane godziny", value: $estimatedHours, format: .number)
-                    TextField("Rzeczywiste godziny", value: $actualHours, format: .number)
-                    if paymentType != "fixed" { TextField("Stawka godzinowa (zł)", value: $hourlyRate, format: .number) }
-                    if paymentType != "hourly" { TextField("Cena ryczałtowa (zł)", value: $fixedPrice, format: .number) }
-                    TextField("Uzgodniony koszt do prognozy eventu (zł)", value: $agreedCost, format: .number)
+                    NumberStepperRow(title: "Szacowane godziny", value: $estimatedHours)
+                    NumberStepperRow(title: "Rzeczywiste godziny", value: $actualHours)
+                    if paymentType != "fixed" { NumberStepperRow(title: "Stawka godzinowa (zł)", value: $hourlyRate) }
+                    if paymentType != "hourly" { NumberStepperRow(title: "Cena ryczałtowa (zł)", value: $fixedPrice) }
+                    NumberStepperRow(title: "Uzgodniony koszt do prognozy eventu (zł)", value: $agreedCost)
                     Picker("Status zadania", selection: $status) {
                         Text("Zaplanowane").tag("planned")
                         Text("W trakcie").tag("in_progress")
@@ -777,7 +777,7 @@ private struct GeneratedGuidelines: Decodable { var scopeOfWork: String; var del
                     Text("Ramowa").tag("frame")
                 }
                 TextField("Tytuł umowy (opcjonalnie)", text: $contractTitle, prompt: Text("np. Umowa o świadczenie usług nagłośnienia"))
-                TextField("Wartość umowy (zł)", value: $contractValue, format: .number)
+                NumberStepperRow(title: "Wartość umowy (zł)", value: $contractValue)
                 TextField("Opis umowy", text: $contractDescription, axis: .vertical).lineLimit(2...4)
             }
         }

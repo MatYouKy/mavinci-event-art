@@ -637,9 +637,11 @@ extension BrochureEditorModel {
     private func number(_ label: String, _ value: Double, set: @escaping (Double) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("\(label) %").font(.caption2).foregroundStyle(.secondary)
-            TextField("", value: Binding(get: { value.rounded() }, set: { next in set(next) }), format: .number.precision(.fractionLength(0)))
+            let binding = Binding(get: { value.rounded() }, set: { (next: Double) in set(next) })
+            TextField("", value: binding, format: .number.precision(.fractionLength(0)))
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
+                .numberStepper(binding, step: 1, in: 0...100)
         }
     }
 }

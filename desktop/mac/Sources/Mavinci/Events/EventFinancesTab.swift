@@ -685,6 +685,7 @@ enum FinanceText {
             }
             HStack {
                 TextField("Kwota (PLN) *", value: $amount, format: .number).textFieldStyle(.roundedBorder).frame(width: 160)
+                    .numberStepper($amount, in: 0...NumberStep.any.upperBound)
                 DatePicker("Data kosztu", selection: $date, displayedComponents: .date).frame(width: 220)
                 if canApprove {
                     Picker("Status", selection: $status) {
@@ -740,6 +741,7 @@ enum FinanceText {
             }
             .labelsHidden().frame(width: 170)
             TextField(calculation == "percent" ? "Procent" : "Kwota", value: $value, format: .number).textFieldStyle(.roundedBorder).frame(width: 100)
+                .numberStepper($value, in: 0...NumberStep.any.upperBound)
             Button("Zapisz") {
                 Task {
                     saving = true
@@ -919,6 +921,7 @@ enum FinanceText {
             }
             .labelsHidden().frame(width: 150)
             TextField("Kwota", value: $amount, format: .number).textFieldStyle(.roundedBorder).frame(width: 100)
+                .numberStepper($amount, in: 0...NumberStep.any.upperBound)
             DatePicker("", selection: $due, displayedComponents: .date).labelsHidden()
             Picker("", selection: $invoice) {
                 Text("Bez powiązanej faktury").tag("")

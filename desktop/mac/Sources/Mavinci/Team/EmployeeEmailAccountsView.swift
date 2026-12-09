@@ -380,14 +380,20 @@ struct PersonalAccountRequest: Identifiable {
                 }
                 Section("Konfiguracja IMAP (odbieranie)") {
                     TextField("Serwer IMAP", text: $imapHost, prompt: Text("imap.gmail.com"))
-                    TextField("Port", value: $imapPort, format: .number.grouping(.never))
+                    LabeledContent("Port") {
+                        TextField("Port", value: $imapPort, format: .number.grouping(.never)).labelsHidden()
+                            .numberStepper($imapPort, in: 1...65535)
+                    }
                     TextField("Nazwa użytkownika", text: $imapUser, prompt: Text("Zazwyczaj adres email"))
                     passwordField("Hasło IMAP", text: $imapPassword)
                     Toggle("Użyj SSL", isOn: $imapSSL)
                 }
                 Section("Konfiguracja SMTP (wysyłanie)") {
                     TextField("Serwer SMTP", text: $smtpHost, prompt: Text("smtp.gmail.com"))
-                    TextField("Port", value: $smtpPort, format: .number.grouping(.never))
+                    LabeledContent("Port") {
+                        TextField("Port", value: $smtpPort, format: .number.grouping(.never)).labelsHidden()
+                            .numberStepper($smtpPort, in: 1...65535)
+                    }
                     TextField("Nazwa użytkownika", text: $smtpUser, prompt: Text("Zazwyczaj adres email"))
                     passwordField("Hasło SMTP", text: $smtpPassword)
                     Toggle("Użyj TLS", isOn: $smtpTLS)

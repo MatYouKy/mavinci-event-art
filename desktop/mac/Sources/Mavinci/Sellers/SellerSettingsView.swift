@@ -776,6 +776,7 @@ struct SellerSettingsRequest: Identifiable {
             .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
             field("Prowizja (% od zysku)") {
                 TextField("", value: term.rate, format: .number).textFieldStyle(.roundedBorder).frame(width: 110)
+                    .numberStepper(term.rate, in: 0...100)
             }
             .disabled(!value.active || !value.commission)
             field("Sposób wypłaty") {
@@ -787,6 +788,7 @@ struct SellerSettingsRequest: Identifiable {
             .disabled(!value.active || !value.commission)
             field("Podatek (%)") {
                 TextField("", value: term.tax, format: .number).textFieldStyle(.roundedBorder).frame(width: 90)
+                    .numberStepper(term.tax, in: 0...100)
             }
             .disabled(!value.active || !value.commission || value.method != "cash_dividend")
         }

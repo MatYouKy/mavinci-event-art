@@ -242,6 +242,7 @@ struct VisualizationCreateSheet: View {
             Text("\(title) [m]").font(.caption2).foregroundStyle(.secondary)
             TextField(title, value: value, format: .number.precision(.fractionLength(0...2)))
                 .textFieldStyle(.roundedBorder).labelsHidden().disabled(store.creatingNow)
+                .numberStepper(value, step: 0.05, disabled: store.creatingNow)
         }
     }
 

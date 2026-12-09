@@ -844,16 +844,20 @@ private let fuelTypes: [FuelOption] = [FuelOption(id: "benzyna95", label: "Benzy
             Text("\(title): \(leg.plannedMinutes) min · jazda \(leg.baseMinutes) min").font(.callout.weight(.medium))
             HStack(spacing: 12) {
                 labeled("Zapas (min)") {
-                    TextField("", value: Binding(get: { leg.bufferMinutes }, set: { value in
+                    let buffer = Binding(get: { leg.bufferMinutes }, set: { (value: Int) in
                         guard (0...1440).contains(value) else { return }
                         var next = leg; next.bufferMinutes = value; change(next.recalculated)
-                    }), format: .number).disabled(routeLoading)
+                    })
+                    TextField("", value: buffer, format: .number).disabled(routeLoading)
+                        .numberStepper(buffer, step: 5, in: 0...1440, disabled: routeLoading)
                 }
                 labeled("Przerwy (min)") {
-                    TextField("", value: Binding(get: { leg.breakMinutes }, set: { value in
+                    let pauses = Binding(get: { leg.breakMinutes }, set: { (value: Int) in
                         guard (0...1440).contains(value) else { return }
                         var next = leg; next.breakMinutes = value; change(next.recalculated)
-                    }), format: .number).disabled(routeLoading)
+                    })
+                    TextField("", value: pauses, format: .number).disabled(routeLoading)
+                        .numberStepper(pauses, step: 5, in: 0...1440, disabled: routeLoading)
                 }
             }
         }

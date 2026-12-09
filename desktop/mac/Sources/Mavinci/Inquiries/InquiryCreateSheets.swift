@@ -236,6 +236,10 @@ private struct SlaNumberField: View {
                     .onChange(of: focused) { _, isFocused in
                         if !isFocused { text = InquirySlaModel.display(InquirySlaModel.atLeastOne(text)) }
                     }
+                    // Strzałki góra / dół (u464): co najmniej 1, jak po wyjściu z pola.
+                    .numberStepper(Binding(get: { InquirySlaModel.atLeastOne(text) }, set: { (value: Double) in
+                        text = InquirySlaModel.display(value)
+                    }), in: 1...NumberStep.any.upperBound)
                 Text(unit).foregroundStyle(.secondary).frame(width: 34, alignment: .leading)
             }
         }

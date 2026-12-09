@@ -212,16 +212,19 @@ struct SpeakerStackView: View {
             .controlSize(.small)
             .frame(width: 84)
             .help("Skrzynia \(k + 1) od góry: przodem albo tyłem (kardioida)")
-            TextField("ms", value: Binding(get: { cabinet.delay }, set: { v in
+            let delay = Binding(get: { cabinet.delay }, set: { (v: Double) in
                 let ms = min(SceneSpeakerStack.delayMax, max(0, (v * 100).rounded() / 100))
                 if ms != cabinet.delay { store.changeCabinet(item.id, k) { c, _ in var n = c; n.delay = ms; return n } }
-            }), format: .number.precision(.fractionLength(0...2)))
+            })
+            TextField("ms", value: delay, format: .number.precision(.fractionLength(0...2)))
             .textFieldStyle(.roundedBorder)
             .labelsHidden()
             .controlSize(.small)
             .multilineTextAlignment(.trailing)
             .frame(width: 50)
             .help("Skrzynia \(k + 1) od góry: opóźnienie [ms]")
+            .numberStepper(delay, step: 0.1, in: 0...SceneSpeakerStack.delayMax, disabled: !store.canEdit)
+            .controlSize(.small)
             Text("ms").font(.caption2).foregroundStyle(.secondary)
             Picker("Skrzynia \(k + 1): polaryzacja", selection: Binding(get: { cabinet.invert }, set: { invert in
                 store.changeCabinet(item.id, k) { c, _ in var n = c; n.invert = invert; return n }

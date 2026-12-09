@@ -1084,13 +1084,16 @@ struct EventCommissionDraft {
                     if form.calculationType == "percent" {
                         EventBillingField(label: "Podstawa netto") {
                             TextField("", value: $form.baseAmount, format: .number.precision(.fractionLength(0...2))).textFieldStyle(.roundedBorder)
+                                .numberStepper($form.baseAmount, in: 0...NumberStep.any.upperBound)
                         }
                         EventBillingField(label: "Prowizja (% od podstawy)") {
                             TextField("", value: $form.rate, format: .number.precision(.fractionLength(0...2))).textFieldStyle(.roundedBorder)
+                                .numberStepper($form.rate, in: 0...100)
                         }
                     } else {
                         EventBillingField(label: sellerCost ? "Kwota prowizji / narzutu netto dla osoby" : "Kwota należna osobie") {
                             TextField("", value: $form.fixedAmount, format: .number.precision(.fractionLength(0...2))).textFieldStyle(.roundedBorder)
+                                .numberStepper($form.fixedAmount, in: 0...NumberStep.any.upperBound)
                         }
                         .gridCellColumns(2)
                     }
@@ -1110,6 +1113,7 @@ struct EventCommissionDraft {
                     GridRow {
                         EventBillingField(label: "Modelowa stawka podatku od dywidendy (%)") {
                             TextField("", value: $form.dividendTaxRate, format: .number.precision(.fractionLength(0...2))).textFieldStyle(.roundedBorder)
+                                .numberStepper($form.dividendTaxRate, in: 0...100)
                         }
                         Color.clear.frame(height: 1)
                     }

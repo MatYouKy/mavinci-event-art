@@ -247,14 +247,16 @@ struct VisualizationEditorView: View {
                 HStack(spacing: 6) {
                     ForEach(Array(SceneRoom.limits.indices).filter { !room.hasShape || $0 == 2 }, id: \.self) { index in
                         let limit = SceneRoom.limits[index]
+                        let binding = Binding(get: { room[keyPath: limit.key] }, set: { (value: Double) in
+                            var next = room
+                            next[keyPath: limit.key] = value
+                            store.setRoom(next)
+                        })
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(limit.label) [m]").font(.caption2).foregroundStyle(.secondary)
-                            TextField(limit.label, value: Binding(get: { room[keyPath: limit.key] }, set: { value in
-                                var next = room
-                                next[keyPath: limit.key] = value
-                                store.setRoom(next)
-                            }), format: .number.precision(.fractionLength(0...2)))
+                            TextField(limit.label, value: binding, format: .number.precision(.fractionLength(0...2)))
                             .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit)
+                            .numberStepper(binding, step: 0.05, disabled: !store.canEdit)
                         }
                     }
                 }
@@ -291,12 +293,14 @@ struct VisualizationEditorView: View {
         let length = Double(hypot(b.x - a.x, b.y - a.y))
         return HStack {
             Text("Ściana \(i + 1) · \(format(length)) m").frame(maxWidth: .infinity, alignment: .leading)
-            TextField("Łuk", value: Binding(get: { arcs[i] }, set: { value in
+            let arc = Binding(get: { arcs[i] }, set: { (value: Double) in
                 var next = arcs
                 next[i] = max(-length / 2, min(length / 2, value))
                 store.setRoomShape(room.with(outline: pts, arcs: next), commit: true)
-            }), format: .number.precision(.fractionLength(0...2)))
+            })
+            TextField("Łuk", value: arc, format: .number.precision(.fractionLength(0...2)))
             .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 70).disabled(!store.canEdit)
+            .numberStepper(arc, step: 0.05, disabled: !store.canEdit)
         }
     }
 
@@ -421,12 +425,14 @@ struct VisualizationEditorView: View {
                 HStack {
                     Text("Kierunek osi [°]").font(.caption)
                     Spacer()
-                    TextField("Kierunek", value: Binding(get: { info.axis.rotation }, set: { value in
+                    let rotation = Binding(get: { info.axis.rotation }, set: { (value: Double) in
                         var next = info.axis
                         next.rotation = value
                         store.setAxis(next)
-                    }), format: .number.precision(.fractionLength(0...2)))
+                    })
+                    TextField("Kierunek", value: rotation, format: .number.precision(.fractionLength(0...2)))
                     .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
+                    .numberStepper(rotation, step: 1, disabled: !store.canEdit)
                 }
             }
             Divider()
@@ -437,9 +443,10 @@ struct VisualizationEditorView: View {
             HStack {
                 Text("Przejście między stołami [m]").font(.caption)
                 Spacer()
-                TextField("Przejście", value: Binding(get: { store.passage }, set: { store.setClearance($0) }),
-                          format: .number.precision(.fractionLength(0...2)))
+                let passage = Binding(get: { store.passage }, set: { (value: Double) in store.setClearance(value) })
+                TextField("Przejście", value: passage, format: .number.precision(.fractionLength(0...2)))
                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
+                .numberStepper(passage, step: 0.05, disabled: !store.canEdit)
             }
             Text("Pierścienie przejść (przycisk „Przejścia” na widoku): krzesła i połowa przejścia — nachodzące pierścienie, za mało miejsca do sceny, słupa albo ściany są czerwone.")
                 .font(.caption2).foregroundStyle(.secondary)
@@ -778,6 +785,9 @@ private struct WindowEditedMarker: NSViewRepresentable {
 
 // MARK: Właściwości elementu
 
+/// Krok strzałek pola liczby w wizualizacji (u464, jak `numberField` w CRM): metry — 0,05, stopnie i reszta — 1.
+private func visualizationStep(_ title: String) -> Double { title.hasSuffix("[m]") ? 0.05 : 1 }
+
 struct VisualizationItemPanel: View {
     @ObservedObject var store: VisualizationsStore
     let item: SceneItem
@@ -809,6 +819,15 @@ struct VisualizationItemPanel: View {
         let text = "Statyw Gravity WB 431 B + \(pole) · \(m(h))" + (support > 0 ? " na podwyższeniu \(m(support))" : "")
         guard outside || gap else { return text }
         return text + " — tej wysokości nie ustawi statyw Gravity (0,84–1,42 m albo 1,45–2,42 m)."
+    }
+
+    /// Krok strzałek parametru (u464, jak w CRM): szerokość i głębokość sceny z karty — wymiar podestu, reszta — z listy parametrów.
+    private func paramStep(_ spec: SceneNumberParam) -> Double {
+        if item.kind == .stage, let size = entry?.catalog.size {
+            if spec.key == "width", size.w > 0 { return size.w }
+            if spec.key == "depth", size.d > 0 { return size.d }
+        }
+        return spec.step
     }
 
     private func value(_ get: @escaping (SceneItem) -> Double, _ set: @escaping (inout SceneItem, Double) -> Void) -> Binding<Double> {
@@ -874,7 +893,7 @@ struct VisualizationItemPanel: View {
                         GridRow {
                             field(spec.label + (spec.unit.map { " [\($0)]" } ?? ""), value({ $0.number(spec.key, spec.min) }, { target, v in
                                 target.params[spec.key] = .number(min(spec.max, max(spec.min, v)))
-                            }))
+                            }), step: paramStep(spec))
                         }
                     }
                 }
@@ -1057,9 +1076,10 @@ struct VisualizationItemPanel: View {
             HStack {
                 Text("Przejście wokół [m]").font(.caption)
                 Spacer()
-                TextField("Przejście", value: Binding(get: { own ?? store.passage }, set: { store.setPassage(item.id, $0) }),
-                          format: .number.precision(.fractionLength(0...2)))
+                let passage = Binding(get: { own ?? store.passage }, set: { (value: Double) in store.setPassage(item.id, value) })
+                TextField("Przejście", value: passage, format: .number.precision(.fractionLength(0...2)))
                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
+                .numberStepper(passage, step: 0.05, disabled: !store.canEdit)
             }
             Toggle(passageDefaultText, isOn: Binding(get: { own == nil }, set: { same in
                 store.setPassage(item.id, same ? nil : store.passage)
@@ -1252,11 +1272,13 @@ struct VisualizationItemPanel: View {
                 HStack {
                     Text("Długość sztycy nad skrzynią [m]").font(.caption)
                     Spacer()
-                    TextField("Długość", value: Binding(get: { (pole.length * 100).rounded() / 100 }, set: { v in
+                    let poleLength = Binding(get: { (pole.length * 100).rounded() / 100 }, set: { (v: Double) in
                         let length = Swift.min(ScenePole.limits.max, Swift.max(ScenePole.limits.min, (v * 1000).rounded() / 1000))
                         store.update(id) { $0.params["pole"] = .number(length) }
-                    }), format: .number.precision(.fractionLength(0...2)))
+                    })
+                    TextField("Długość", value: poleLength, format: .number.precision(.fractionLength(0...2)))
                     .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80).disabled(!store.canEdit)
+                    .numberStepper(poleLength, step: 0.05, disabled: !store.canEdit)
                 }
                 Text("Gravity " + (pole.tls ? "TLS P 431" : "SP 2332 B") + " · wierzch \(format(item.z + pole.top)) m")
                     .font(.caption).foregroundStyle(.secondary)
@@ -1399,7 +1421,7 @@ struct VisualizationItemPanel: View {
                 field("Średnica [cm]", Binding(get: { (d * 100).rounded() }, set: { v in
                     let limits = SceneGeometry.mirrorBallLimits
                     store.update(item.id) { $0.params["diameter"] = .number(Swift.min(limits.max, Swift.max(limits.min, v / 100))) }
-                }))
+                }), step: 5)
             }
             Toggle("Silnik obrotowy", isOn: Binding(get: { item.params["motor"]?.bool != false }, set: { v in
                 store.update(item.id) { $0.params["motor"] = .flag(v) }
@@ -1824,12 +1846,14 @@ struct VisualizationItemPanel: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 
-    /// Pole liczby; `fixed` — położenie zablokowanego elementu (u461), tylko do odczytu.
-    private func field(_ title: String, _ binding: Binding<Double>, fixed: Bool = false) -> some View {
+    /// Pole liczby; `fixed` — położenie zablokowanego elementu (u461), tylko do odczytu. Strzałki góra / dół (u464) — krok jak
+    /// w CRM: `step`, a bez niego z jednostki w tytule (`visualizationStep`).
+    private func field(_ title: String, _ binding: Binding<Double>, fixed: Bool = false, step: Double? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             TextField(title, value: binding, format: .number.precision(.fractionLength(0...3)))
                 .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit || fixed)
+                .numberStepper(binding, step: step ?? visualizationStep(title), disabled: !store.canEdit || fixed)
         }
     }
 
@@ -1947,7 +1971,7 @@ struct VisualizationItemPanel: View {
                     dressingColor("Kolor podkładki", d.chargerColor, "charger_color")
                     field("Średnica podkładki [m]", Binding(get: { d.chargerSize }, set: { v in
                         setDressing(["charger_size": .number((min(SceneTableware.chargerMax, max(SceneTableware.chargerMin, v)) * 1000).rounded() / 1000)])
-                    }))
+                    }), step: 0.01)
                 }
                 Picker("Serwetki", selection: Binding(get: { d.napkin }, set: { v in setDressing(["napkin": .text(v.rawValue)]) })) {
                     ForEach(NapkinFold.allCases) { Text($0.label).tag($0) }
@@ -2328,9 +2352,10 @@ struct VisualizationRoomShapesPanel: View {
     private func field(_ title: String, _ value: Double, _ commit: @escaping (Double) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            TextField(title, value: Binding(get: { value }, set: { v in if v.isFinite, v != value { commit(v) } }),
-                      format: .number.precision(.fractionLength(0...2)))
+            let binding = Binding(get: { value }, set: { (v: Double) in if v.isFinite, v != value { commit(v) } })
+            TextField(title, value: binding, format: .number.precision(.fractionLength(0...2)))
                 .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit)
+                .numberStepper(binding, step: visualizationStep(title), disabled: !store.canEdit)
         }
     }
 }
@@ -2477,7 +2502,7 @@ struct VisualizationRepeatSheet: View {
                 Picker("Kierunek", selection: $direction) {
                     ForEach(SceneGroups.Direction.allCases) { Text($0.label).tag($0) }
                 }
-                TextField("Odstęp między obrysami [m]", value: $gap, format: .number.precision(.fractionLength(0...2)))
+                NumberStepperRow(title: "Odstęp między obrysami [m]", value: $gap, step: 0.05, range: 0...20)
             }
             Text(note).font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -2596,15 +2621,15 @@ struct VisualizationTablesSheet: View {
                 Stepper("Liczba stołów: \(spec.count)", value: $spec.count, in: 1...100)
                 Stepper("W rzędzie: \(spec.perRow)", value: $spec.perRow, in: 1...20)
                 if spec.shape == .round {
-                    TextField("Średnica [m]", value: $spec.diameter, format: .number.precision(.fractionLength(1)))
+                    NumberStepperRow(title: "Średnica [m]", value: $spec.diameter, step: 0.1, range: 0.6...3, digits: 1...1)
                     Stepper("Miejsca przy stole: \(spec.seats)", value: $spec.seats, in: 0...16)
                 } else {
-                    TextField("Długość [m]", value: $spec.length, format: .number.precision(.fractionLength(1)))
-                    TextField("Szerokość [m]", value: $spec.width, format: .number.precision(.fractionLength(1)))
+                    NumberStepperRow(title: "Długość [m]", value: $spec.length, step: 0.1, range: 0.6...6, digits: 1...1)
+                    NumberStepperRow(title: "Szerokość [m]", value: $spec.width, step: 0.1, range: 0.5...2, digits: 1...1)
                     Stepper("Miejsca z boku: \(spec.seatsPerSide)", value: $spec.seatsPerSide, in: 0...12)
                     Stepper("Strony z krzesłami: \(spec.sides)", value: $spec.sides, in: 0...2)
                 }
-                TextField("Przejście między stołami [m]", value: $spec.gap, format: .number.precision(.fractionLength(0...2)))
+                NumberStepperRow(title: "Przejście między stołami [m]", value: $spec.gap, step: 0.05, range: SceneClearance.range.lowerBound...5)
             }
             Text(passageNote)
                 .font(.caption).foregroundStyle(.secondary)

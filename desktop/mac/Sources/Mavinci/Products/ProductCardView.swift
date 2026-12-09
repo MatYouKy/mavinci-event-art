@@ -458,6 +458,8 @@ struct ProductNumberField: View {
     var prompt: String = ""
     var nullable = false
     var suffix: String? = nil
+    /// Krok strzałek góra / dół przy polu (u464, jak w polach liczbowych przeglądarki).
+    var step: Double = 1
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -476,6 +478,11 @@ struct ProductNumberField: View {
                     if next.trimmingCharacters(in: .whitespaces).isEmpty { value = nullable ? nil : 0; return }
                     if let parsed = ProductText.parse(next) { value = parsed }
                 }
+                // Strzałki (u464): od razu nowa wartość także w polu z kursorem.
+                .numberStepper(Binding(get: { value ?? 0 }, set: { (next: Double) in
+                    value = next
+                    text = Self.format(next)
+                }), step: step, in: 0...NumberStep.any.upperBound)
             if let suffix { Text(suffix).foregroundStyle(.secondary) }
         }
     }

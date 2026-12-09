@@ -130,6 +130,7 @@ struct FloorSampleSheet: View {
                             Text(square ? "Bok kwadratu na podłodze [m] (1 — metr kwadratowy)" : "Szerokość zaznaczenia na podłodze [m]").font(.caption)
                             TextField("Szerokość", value: $width, format: .number.precision(.fractionLength(0...3)))
                                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 70)
+                                .numberStepper($width, step: 0.01, in: SceneFloor.tileLimits.min...SceneFloor.tileLimits.max)
                         }
                         Text(summary).font(.caption).foregroundStyle(.secondary)
                     }
@@ -400,12 +401,14 @@ struct FloorSurfacePicker: View {
     private func tileField(_ label: String, _ current: Double, _ tile: @escaping (Double) -> SceneFloorTile) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2).foregroundStyle(.secondary)
-            TextField(label, value: Binding(get: { current }, set: { v in
+            let binding = Binding(get: { current }, set: { (v: Double) in
                 guard var floor = value, (SceneFloor.tileLimits.min...SceneFloor.tileLimits.max).contains(v) else { return }
                 floor.tile = tile((v * 1000).rounded() / 1000)
                 set(floor)
-            }), format: .number.precision(.fractionLength(0...3)))
+            })
+            TextField(label, value: binding, format: .number.precision(.fractionLength(0...3)))
             .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 70).disabled(!canEdit)
+            .numberStepper(binding, step: 0.01, in: SceneFloor.tileLimits.min...SceneFloor.tileLimits.max, disabled: !canEdit)
         }
     }
 }

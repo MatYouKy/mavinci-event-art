@@ -715,6 +715,10 @@ Od u410 „Przelicz” zapisuje kopie widoków ze znakiem wodnym dla linku klien
 - **Cała sala do predykcji bez sceny w scenie** — powierzchnie predykcji z części sali były przycinane „od 1 m przed sceną”. Gdy w scenie nie ma elementu „Scena” (np. Level 27 ze stałym podestem w rzucie), punkt 0 jest w środku elementów, więc przycięcie odcinało pół sali. Bez sceny część sali idzie teraz w całości; ze sceną — jak dotąd od 1 m przed nią. „Strefa widowni” z edytora idzie zawsze tak, jak ją narysowano (jak na warstwie „Predykcja”).
 - Wymaga wdrożenia cad-service; potem „Przelicz” i nowy plik .mapp.
 
+### Strzałki góra / dół przy polach liczb na Macu (u464)
+
+W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny `Stepper`), jak pola liczbowe w przeglądarce. Kliknięcie zmienia wartość o krok i przyciąga ją do siatki kroku (1,23 przy kroku 0,05 → 1,25 w górę, 1,20 w dół); wpisywanie działa jak dotąd. W wizualizatorze kroki jak w CRM: położenie, wysokości, przejścia, od osi i od sceny, sztyca, sala i łuki ścian — 0,05 m; kierunek, pochylenie i oś — 1°; parametry elementów — krok z listy (szerokość i głębokość sceny — wymiar podestu z karty); średnica kuli — 5 cm; podkładka i próbka podłogi — 0,01 m; stoły w „Rozstaw stoły” — 0,1 m; opóźnienie skrzyni — 0,1 ms; adres DMX i uniwersum — 1. Zablokowany element (kłódka) ma strzałki położenia wyłączone razem z polami.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

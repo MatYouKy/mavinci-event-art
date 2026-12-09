@@ -343,8 +343,8 @@ struct FixtureDmxFields: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text("Adres DMX (test oświetlenia w Capture)").font(.caption).foregroundStyle(.secondary)
             HStack {
-                field("Uniwersum", text: $universe, tag: 0)
-                field("Adres (1–\(SceneDmx.channels))", text: $address, tag: 1)
+                field("Uniwersum", text: $universe, tag: 0, upper: SceneDmx.universes)
+                field("Adres (1–\(SceneDmx.channels))", text: $address, tag: 1, upper: SceneDmx.channels)
             }
             Text(Self.info(row))
                 .font(.caption).foregroundStyle(row.footprint.known ? Color.secondary : Color.orange).fixedSize(horizontal: false, vertical: true)
@@ -366,12 +366,18 @@ struct FixtureDmxFields: View {
         .onChange(of: focused) { old, new in if old != nil && new == nil { commit(report: false) } }
     }
 
-    private func field(_ label: String, text: Binding<String>, tag: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    /// Pole numeru; strzałki góra / dół (u464, jak `type="number"` w CRM) — od razu zapis, gdy oba pola są poprawne.
+    private func field(_ label: String, text: Binding<String>, tag: Int, upper: Int) -> some View {
+        let number = Binding(get: { Int(text.wrappedValue.trimmingCharacters(in: .whitespaces)) ?? 0 }, set: { (v: Int) in
+            text.wrappedValue = "\(v)"
+            commit(report: false)
+        })
+        return VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2).foregroundStyle(.secondary)
             TextField(label, text: text).textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit)
                 .focused($focused, equals: tag)
                 .onSubmit { commit(report: true) }
+                .numberStepper(number, step: 1, in: 1...upper, disabled: !store.canEdit)
         }
     }
 

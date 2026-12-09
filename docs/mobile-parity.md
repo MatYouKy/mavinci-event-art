@@ -3564,3 +3564,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - cad-service: `_unique_names`, nazwy zestawów i skrzyń bez powtórzeń w `speaker_rows` (`export_mapp.py`); `_from_stage` — przycięcie stref widowni i sali do 1 m przed sceną tylko ze sceną w scenie, strefy z edytora bez przycinania (`export_mapp_project.py`); test `test_audience_without_stage_and_unique_speaker_names`, testy stref ze sceną; README.
 - CRM, Mac, iPhone: bez zmian (ten sam plik z „Przelicz” po wdrożeniu cad-service).
+
+## u464 — strzałki góra / dół przy polach liczb (Mac)
+
+- Mac: `NumberStepper.swift` — `NumberStep.next` (krok, siatka kroku, zakres), `View.numberStepper(_:step:in:disabled:)` (Double, Double?, Int), `NumberStepperRow` (pole z tytułem w `Form`); wizualizator: pola elementu (`field(…, step:)`, `paramStep`, `visualizationStep`), sala, łuki, oś, przejścia, sztyca, kształty sali, „Powiel”, „Rozstaw stoły” (`VisualizationEditorView.swift`), nowa wizualizacja (`VisualizationCreateSheet.swift`), próbka podłogi (`VisualizationFloorSample.swift`), opóźnienie skrzyni (`VisualizationSpeakerStack.swift`), DMX (`VisualizationDmx.swift`); poza wizualizatorem: `ProductNumberField` (oferty, produkty, konfigurator modułowy), `OptionalNumberField` (usługi podwykonawców), pola SLA zapytań, rozliczenia eventu (`EventBillingSheets`), koszty, prowizje i płatności (`EventFinancesTab`), ilość sprzętu (`EventEquipmentSheets`), zapas i przerwy w logistyce (`EventLogisticsTab`), podwykonawcy (`EventSubcontractorsTab`), prowizje sprzedawców (`NewSellerWizard`, `SellerSettingsView`), ceny sprzedawców (`SellerPricingView`), układ grafik (`SocialLayoutEditorView`), porty poczty (`EmployeeEmailAccountsView`), procenty broszury (`BrochureStudio`).
+- CRM: bez zmian (pola liczbowe w przeglądarce mają strzałki).
+- iPhone: bez zmian.

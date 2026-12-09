@@ -1007,6 +1007,7 @@ struct NewSellerTermDraft: Identifiable, Equatable {
                             HStack(spacing: 4) {
                                 Text("Prowizja (% od zysku)").font(.caption).foregroundStyle(.secondary)
                                 TextField("", value: $term.rate, format: .number).frame(width: 70).textFieldStyle(.roundedBorder)
+                                    .numberStepper($term.rate, in: 0...100)
                             }
                             .disabled(!term.commission)
                             Picker("Wypłata", selection: $term.method) {
@@ -1016,6 +1017,7 @@ struct NewSellerTermDraft: Identifiable, Equatable {
                             HStack(spacing: 4) {
                                 Text("Podatek (%)").font(.caption).foregroundStyle(.secondary)
                                 TextField("", value: $term.tax, format: .number).frame(width: 60).textFieldStyle(.roundedBorder)
+                                    .numberStepper($term.tax, in: 0...100)
                             }
                             .disabled(!term.commission || term.method != "cash_dividend")
                         }

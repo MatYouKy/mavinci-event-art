@@ -39,7 +39,9 @@ import AppKit
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
             HStack(spacing: 6) {
                 Text("Ilość:").font(.callout)
-                TextField("", value: Binding(get: { quantity }, set: { quantity = max(1, $0) }), format: .number).frame(width: 60).textFieldStyle(.roundedBorder)
+                let count = Binding(get: { quantity }, set: { (value: Int) in quantity = max(1, value) })
+                TextField("", value: count, format: .number).frame(width: 60).textFieldStyle(.roundedBorder)
+                    .numberStepper(count, in: 1...Int(Int32.max))
                 Text("szt.").font(.callout).foregroundStyle(.secondary)
             }
             Group {

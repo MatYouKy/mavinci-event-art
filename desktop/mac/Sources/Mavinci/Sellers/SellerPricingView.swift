@@ -373,6 +373,10 @@ struct SellerComponentRates: Decodable {
                     TextField("", value: model.field(key, \.price, fallback: nil), format: SellerPricingFormat.amountStyle,
                               prompt: Text(verbatim: SellerPricingFormat.plain(item.defaultPrice)))
                         .textFieldStyle(.roundedBorder).frame(width: 160)
+                        // Strzałki (u464): bez własnej ceny — od ceny automatycznej.
+                        .numberStepper(Binding(get: { model.field(key, \.price, fallback: nil).wrappedValue ?? item.defaultPrice },
+                                               set: { (value: Double) in model.field(key, \.price, fallback: nil).wrappedValue = value }),
+                                       in: 0...NumberStep.any.upperBound)
                 }
                 Toggle("Dostępny", isOn: model.field(key, \.available, fallback: false)).toggleStyle(.checkbox)
                     .padding(.horizontal, 10).padding(.vertical, 5)
@@ -410,6 +414,7 @@ struct SellerComponentRates: Decodable {
                 labeled("Szacowany koszt logistyki — tylko CRM", symbol: "truck.box") {
                     TextField("", value: model.field(key, \.logisticsCost, fallback: nil), format: SellerPricingFormat.amountStyle, prompt: Text(verbatim: "0,00"))
                         .textFieldStyle(.roundedBorder)
+                        .numberStepper(model.field(key, \.logisticsCost, fallback: nil), in: 0...NumberStep.any.upperBound)
                 }
                 labeled("Warunek logistyczny widoczny dla sprzedawcy") {
                     TextField("Np. transport wyceniany po podaniu adresu", text: model.field(key, \.logisticsNote, fallback: "")).textFieldStyle(.roundedBorder)
@@ -469,6 +474,7 @@ struct SellerComponentRates: Decodable {
                             Spacer()
                             TextField("", value: price(rate.key), format: SellerPricingFormat.amountStyle, prompt: Text("Do wyceny"))
                                 .textFieldStyle(.roundedBorder).frame(width: 150).disabled(busy)
+                                .numberStepper(price(rate.key), in: 0...NumberStep.any.upperBound, disabled: busy)
                         }
                     }
                     if data.rates.isEmpty {
