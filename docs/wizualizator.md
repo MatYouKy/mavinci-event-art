@@ -672,6 +672,10 @@ Pliki — CRM: `visualizationStructures.ts` (`STANCHION`, `isStanchionCard`, `st
 
 Element „Powierzchnia predykcji” nazywa się teraz **Strefa widowni** (Dodaj → Nagłośnienie): prostokąt na widowni (długość, szerokość, siedząca 1,2 m / stojąca 1,7 m). Gdy w scenie jest choć jedna, zastępuje obrys sali w MAPP 3D i na warstwie „Predykcja”.
 
+### Projektor gobo ADJ IKON w palecie (u457)
+
+Karta „Gobo projektor ADJ IKON” nie miała wpisu „Wizualizacja”, więc nie było jej w palecie **Oświetlenie → Urządzenia**. Migracja `20261212310000_equipment_visual_gobo_ikon.sql` (po `20261212280000`, która dodaje bryłę „Projektor gobo”) dodaje wpis: projektor gobo, podwieszony (pałąk na górze obudowy — zdjęcie karty; w scenie można go postawić albo dać na statyw), wymiary z karty bez zamiany (23,6 × 23,6 × 21,5 cm), kąt 25° (obiektyw wymienny 25 / 32 / 43° — inny kąt w panelu urządzenia), bez typu z biblioteki Capture. Gobo (wzór albo logo) — w panelu urządzenia → „Światło” → „Gobo”.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

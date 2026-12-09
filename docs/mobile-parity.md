@@ -3519,3 +3519,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - CRM: etykieta rodzaju `audience` — „Strefa widowni” (`visualizationScene.ts`), podpowiedź w panelu (`VisualizationEditor.tsx`).
 - Mac: `SceneKind.audience.label` — „Strefa widowni” (`VisualizationModels.swift`), podpowiedź (`VisualizationEditorView.swift`).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u457 — projektor gobo ADJ IKON w palecie (wizualizator)
+
+- **Migracja** — `20261212310000_equipment_visual_gobo_ikon.sql` (wpis „Wizualizacja”: projektor gobo, podwieszony, wymiary z karty).
+- CRM, Mac, cad-service: bez zmian w kodzie (bryła „Projektor gobo” od u424).
+- iPhone: bez zmian.
