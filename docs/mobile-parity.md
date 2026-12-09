@@ -3576,3 +3576,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - CRM: `wallDistance`, `stageRoom`, `stageFacesWall` (`STAGE_FRONT_MIN_M`), `stagePlacement` (`STAGE_WALL_SNAP_M`) w `visualizationLayout.ts`; `STAGE_FACING_KINDS`, `flipStage`, `stageFlipText` w `visualizationGroups.ts`; `VisualizationEditor.tsx` — „Odwróć przód sceny” i ostrzeżenie w panelu sceny, pozycja w menu pod prawym przyciskiem, nowa scena przy ścianie (`add`).
 - Mac: `SceneLayout.wallDistance` / `stageRoom` / `stageFacesWall` / `stagePlacement` (`VisualizationLayout.swift`), `SceneGroups.flipStage` / `stageFlipText` (`VisualizationGroups.swift`), `flipStageFront`, `stageRoom` i nowa scena w `add` (`VisualizationsStore.swift`), panel sceny (`VisualizationEditorView.swift`), menu pod prawym przyciskiem (`VisualizationCanvasView.swift`).
 - iPhone: bez zmian.
+
+## u466 — Wizualizacje jako osobna sekcja menu z własnymi uprawnieniami
+
+- CRM / serwer: `registry.server.ts` — pozycja „Wizualizacje” (`visualizations`) na najwyższym poziomie menu za Strefą sprzedawcy; `navigationForUser` — pozycje spoza zapisanej kolejności za sąsiadem z rejestru; `permissionCatalog.ts` — grupa „Wizualizacje” (`visualizations_view`, `visualizations_create`, `visualizations_manage`); `accessSections.ts` — sekcja „Wizualizacje”, „Prezentacje (strefa sprzedawcy)” bez wizualizacji; `mock/navigation.ts` — sprawdzenie dostępu do strony; tytuł strony. Migracja 20261212330000 (`visualizations_can`, `visualization_can_own`, `admin_set_employee_section_permissions`, przeniesienie zakresów Prezentacji).
+- Mac: menu z serwera (`/bridge/native/v1/navigation`) — pozycja najwyższego poziomu bez zmian w kodzie; uprawnienia pracownika i tryb testowy — słownik z serwera; tylko opisy w kodzie (`CrmNavigation.swift`, `Workspace.swift`, `Visualizations/`).
+- iPhone: bez zmian.

@@ -390,7 +390,7 @@ struct OfferVisualizationsCard: View {
 }
 
 extension Workspace {
-    /// Wizualizacja w edytorze (Strefa sprzedawcy → Wizualizacje); bez tego ekranu w nawigacji — strona CRM.
+    /// Wizualizacja w edytorze (sekcja „Wizualizacje”); bez tego ekranu w nawigacji — strona CRM.
     func showVisualization(_ id: String) {
         if navigation.flatMap(\.flattened).contains(where: { $0.href == "/crm/visualizations" }) {
             openHref("/crm/visualizations")

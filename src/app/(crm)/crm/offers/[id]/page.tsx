@@ -368,7 +368,7 @@ export default function OfferDetailPage() {
       ]}
     />}
     <OfferDetails offer={offer} canEdit={canSendManage && !sellerOffer} onSaved={refetch} />
-    {/* Wizualizacje przypięte do oferty i nowa z ofertą (Strefa sprzedawcy → Wizualizacje). */}
+    {/* Wizualizacje przypięte do oferty i nowa z ofertą (sekcja „Wizualizacje”). */}
     <OfferVisualizationsPanel offerId={offer.id} />
   </>;
 

@@ -114,7 +114,22 @@ export async function navigationForUser(supabase: SupabaseClient, userId: string
         map.delete(k as NavKey);
       }
     }
-    allowed = [...ordered, ...Array.from(map.values())];
+    // Pozycje spoza zapisanej kolejności (np. nowa sekcja menu — Wizualizacje od u466) stają za najbliższą wcześniejszą
+    // pozycją z rejestru, a nie na końcu menu; bez wcześniejszej — na początku.
+    allowed.forEach((item, index) => {
+      if (!map.has(item.key)) return;
+      let at = 0;
+      for (let k = index - 1; k >= 0; k--) {
+        const before = ordered.indexOf(allowed[k]);
+        if (before >= 0) {
+          at = before + 1;
+          break;
+        }
+      }
+      ordered.splice(at, 0, item);
+      map.delete(item.key);
+    });
+    allowed = ordered;
   }
 
   return { navigation: allowed, employeeId: employee.id };

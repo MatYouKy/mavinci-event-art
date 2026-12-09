@@ -1,5 +1,5 @@
 /*
- * Wizualizacje (Strefa sprzedawcy, `visualizations`, migracja 20261212190000, docs/wizualizator.md → „Wizualizacje”):
+ * Wizualizacje (osobna sekcja menu, `visualizations`, migracja 20261212190000, docs/wizualizator.md → „Wizualizacje”):
  * scena na rzucie obiektu. Elementy stoją w układzie rzutu (metry jak w DXF rzutu, kierunek w stopniach: 0° = oś +X
  * rzutu, przeciwnie do wskazówek zegara). Scena (element `stage`) wyznacza punkt 0 i kierunek widowni — przy przeliczeniu
  * (`cadScene`) wszystko przechodzi do układu wizualizatora (cad-service: 0,0 = środek przedniej krawędzi sceny, +X do

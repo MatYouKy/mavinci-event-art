@@ -14,7 +14,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /*
- * Wizualizacje (Strefa sprzedawcy; CRM i Mac). GET: `op=list` (domyślnie; `offerId` — przypięte do oferty, `locationId` —
+ * Wizualizacje (osobna sekcja menu; CRM i Mac). GET: `op=list` (domyślnie; `offerId` — przypięte do oferty, `locationId` —
  * w tej lokalizacji; każda pozycja z przypisanym pracownikiem i `isPublic`), `op=get&id=…`,
  * `op=catalog` (sprzęt z katalogu wizualizatora), `op=equipment&q=…` (sprzęt bez wpisu — „inny element”), `op=locations`
  * (lokalizacje z salami i rzutami; `offerId` — podpowiedź z oferty), `op=links&q=…` (oferty i eventy do przypięcia). POST JSON `op`: `create`, `update` (scena z `revision`), `delete`,

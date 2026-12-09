@@ -38,6 +38,7 @@ export const allNavigation: NavigationItem[] = [
       { key: 'presentations', name: 'Prezentacje', href: '/crm/presentations', iconKey: 'presentations', module: 'presentations' },
     ],
   },
+  { key: 'visualizations', name: 'Wizualizacje', href: '/crm/visualizations', iconKey: 'visualizations', module: 'visualizations' },
   { key: 'mavinci-live', name: 'Mavinci LIVE', href: '/crm/mavinci-live', iconKey: 'mavinciLive', module: 'mavinci_live' },
   {
     key: 'offers',

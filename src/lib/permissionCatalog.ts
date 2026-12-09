@@ -86,6 +86,17 @@ export const PERMISSION_SCOPE_GROUPS: PermissionScopeGroup[] = [
     ],
   },
   {
+    // Wizualizacje (u466): osobna sekcja menu i własne zakresy (RLS `visualizations_can`, migracja 20261212330000).
+    key: 'visualizations',
+    label: 'Wizualizacje',
+    description: 'Sceny na rzutach sal: widoki i link dla klienta, pliki Capture i MAPP 3D dla magazynu.',
+    scopes: [
+      { key: 'visualizations_view', label: 'Wizualizacje — podgląd', description: 'Widzi wizualizacje publiczne, swoje i przypięte do ofert, eventów i zapytań, które widzi. Dostęp do ofert daje ten zakres automatycznie.' },
+      { key: 'visualizations_create', label: 'Wizualizacje — tworzenie', description: 'Tworzy wizualizacje i zmienia te przypisane do siebie (scena, przeliczenie, link dla klienta, wysłanie do magazynu). Tworzenie ofert daje ten zakres automatycznie.' },
+      { key: 'visualizations_manage', label: 'Wizualizacje — zarządzanie', description: 'Zmienia, przypisuje i usuwa wszystkie wizualizacje. „Zarządzanie ofertami” daje ten zakres automatycznie.' },
+    ],
+  },
+  {
     key: 'operations',
     label: 'Zasoby i operacje',
     description: 'Materiały firmy, magazyn, flota, lokalizacje, podwykonawcy i czas pracy.',

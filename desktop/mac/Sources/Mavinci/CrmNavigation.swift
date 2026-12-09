@@ -99,7 +99,7 @@ struct NavItem: Codable, Identifiable, Hashable {
         case "/crm/salespeople": return .sellers
         // Strefa sprzedawcy → Prezentacje: działy, karty, podgląd jak na iPadzie (`Showcase/`).
         case "/crm/presentations": return .presentations
-        // Strefa sprzedawcy → Wizualizacje: scena na rzucie sali, przeliczenie, pliki dla magazynu, link dla klienta (`Visualizations/`).
+        // Wizualizacje (osobna sekcja menu od u466): scena na rzucie sali, przeliczenie, pliki dla magazynu, link dla klienta (`Visualizations/`).
         case "/crm/visualizations": return .visualizations
         // Flota: lista, karty pojazdów, oś czasu (`Fleet/`).
         case "/crm/fleet": return .fleet
@@ -136,7 +136,7 @@ enum CrmScreen: String {
     /// Cenniki sezonowe ofert (`/crm/offers?tab=pricelists`).
     case priceLists
     case presentations, materials
-    /// Strefa sprzedawcy → Wizualizacje (`/crm/visualizations`, `VisualizationsStore`).
+    /// Wizualizacje (`/crm/visualizations`, `VisualizationsStore`).
     case visualizations
     /// Rental → Wypożyczenia klientom (`/crm/rental`, `ClientRentalsStore`); `rental` — wynajem od podwykonawców.
     case clientRentals

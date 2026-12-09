@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Strefa sprzedawcy → „Wizualizacje” na Macu — jak `VisualizationsWorkspace` / `VisualizationEditor` w CRM:
+// „Wizualizacje” na Macu — jak `VisualizationsWorkspace` / `VisualizationEditor` w CRM:
 // lista, nowa wizualizacja (nazwa, lokalizacja → rzut i części sal albo sale i wymiary sali; z oferty — oferta przypięta),
 // edytor sceny w 3D z zapisem przyciskiem „Zapisz” (⌘S, z wersją sceny — konflikt z zapisem z drugiego miejsca to pytanie,
 // nie blokada edycji), pytanie o niezapisane zmiany przy wyjściu z wizualizacji i przy zamykaniu aplikacji, cofanie,

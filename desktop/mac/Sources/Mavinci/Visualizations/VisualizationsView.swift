@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Strefa sprzedawcy → „Wizualizacje” (Mac, jak `VisualizationsWorkspace` w CRM): siatka wizualizacji z widokiem, salą,
+// „Wizualizacje” (Mac, jak `VisualizationsWorkspace` w CRM): siatka wizualizacji z widokiem, salą,
 // ofertą / eventem i stanem plików; „Nowa wizualizacja” (`VisualizationCreateSheet` — nazwa, lokalizacja, rzut i sale albo
 // wymiary sali; z oferty — karta „Wizualizacje” na stronie oferty); otwarta wizualizacja — `VisualizationEditorView`.
 // Zakładka „Kompozycje” (`VisualizationDecorLibraryView`) — biblioteka kompozycji dekoracji stołów i sprzęt do kompozycji.

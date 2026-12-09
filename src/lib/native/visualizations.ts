@@ -29,7 +29,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationDecor';
 
 /*
- * Wizualizacje (Strefa sprzedawcy; CRM `VisualizationsWorkspace`, Mac `Visualizations/`): lista, scena na rzucie obiektu,
+ * Wizualizacje (osobna sekcja menu; CRM `VisualizationsWorkspace`, Mac `Visualizations/`): lista, scena na rzucie obiektu,
  * katalog sprzętu, przeliczenie w wizualizatorze (cad-service `POST /v1/pakiet` → pliki w magazynie `visualizations`),
  * „Wyślij do magazynu” (folder „Wizualizacja” w plikach eventu) i link dla klienta. Tokenem pracownika — RLS jak w CRM
  * (migracja 20261212190000). Serwer: `/bridge/native/v1/visualizations`. Bez rzutu obiektu scena ma salę z wymiarów

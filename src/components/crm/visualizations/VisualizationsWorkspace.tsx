@@ -19,7 +19,7 @@ import {
 } from './visualizationsApi';
 
 /*
- * Strefa sprzedawcy → „Wizualizacje”: lista wizualizacji (widok, sala, oferta / event, stan plików, link) i nowa wizualizacja
+ * „Wizualizacje” (osobna sekcja menu): lista wizualizacji (widok, sala, oferta / event, stan plików, link) i nowa wizualizacja
  * (`VisualizationCreateDialog`: nazwa, lokalizacja, rzut i sale albo wymiary sali). Ofertę przypina się w edytorze albo
  * tworząc wizualizację z karty „Wizualizacje” na stronie oferty. `?id=…` otwiera edytor. Zakładka „Kompozycje”
  * (`?tab=kompozycje`, `DecorLibrary`) — biblioteka kompozycji dekoracji stołów i sprzęt do kompozycji.

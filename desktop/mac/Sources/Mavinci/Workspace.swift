@@ -79,7 +79,7 @@ import Network
     let articles = ArticlesStore()
     /// Prezentacje (`/crm/presentations`, Strefa sprzedawcy) — działy i karty na spotkania z klientami; kopia na dysku.
     let showcase = ShowcaseStore()
-    /// Strefa sprzedawcy → Wizualizacje (`Visualizations/`).
+    /// Wizualizacje (`Visualizations/`).
     let visualizations = VisualizationsStore()
     /// Materiały (dział Dysku) — baza plików firmy: foldery marek, wysyłka z Findera, kosz; kopia drzewa i miniatur na dysku.
     let materials = MaterialsStore()

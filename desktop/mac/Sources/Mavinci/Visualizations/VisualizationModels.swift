@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Wizualizacje (Strefa sprzedawcy, `/bridge/native/v1/visualizations`) — te same dane i reguły co w CRM
+// Wizualizacje (osobna sekcja menu, `/bridge/native/v1/visualizations`) — te same dane i reguły co w CRM
 // (`src/lib/CRM/visualizations/visualizationScene.ts`, bryły 3D — `visualizationSolids.ts`): elementy w układzie rzutu
 // (metry, Y w górę jak w DXF), kierunek w stopniach (0° = +X rzutu, przeciwnie do wskazówek zegara). Scena (`stage`)
 // wyznacza punkt 0 i kierunek widowni. Bez rzutu obiektu scena ma salę z wymiarów (`room`, środek w 0,0).

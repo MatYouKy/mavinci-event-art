@@ -197,7 +197,7 @@ export const allNavigation: NavigationItemDTO[] = [
   },
   {
     // Strefa sprzedawcy: sprzedawcy zewnętrzni (agencje, hotele) i Prezentacje — materiały na spotkania z klientami.
-    // Klucz grupy zostaje `salespeople` (zapisana kolejność menu pracowników).
+    // Klucz grupy zostaje `salespeople` (zapisana kolejność menu pracowników). Wizualizacje — od u466 osobna sekcja (niżej).
     key: 'salespeople',
     name: 'Strefa sprzedawcy',
     href: '/crm/salespeople',
@@ -223,17 +223,18 @@ export const allNavigation: NavigationItemDTO[] = [
         module: 'presentations',
         anyPermissions: ['presentations_view', 'presentations_manage', 'offers_view', 'offers_create', 'offers_manage'],
       },
-      {
-        // Wizualizacje: scena na rzucie sali, widoki dla klienta, pliki Capture i MAPP 3D dla magazynu — uprawnienia jak Prezentacje
-        // (RLS: `visualizations_can`, migracja 20261212190000).
-        key: 'visualizations',
-        name: 'Wizualizacje',
-        href: '/crm/visualizations',
-        iconKey: 'visualizations',
-        module: 'presentations',
-        anyPermissions: ['presentations_view', 'presentations_manage', 'offers_view', 'offers_create', 'offers_manage'],
-      },
     ],
+  },
+  {
+    // Wizualizacje (u466 — osobna sekcja, dawniej w Strefie sprzedawcy): scena na rzucie sali, widoki i link dla klienta, pliki
+    // Capture i MAPP 3D dla magazynu. Własne uprawnienia `visualizations_*`; dostęp do ofert daje je automatycznie (RLS:
+    // `visualizations_can`, migracja 20261212330000). Pracownikom z zapisaną kolejnością menu staje za Strefą sprzedawcy.
+    key: 'visualizations',
+    name: 'Wizualizacje',
+    href: '/crm/visualizations',
+    iconKey: 'visualizations',
+    module: 'visualizations',
+    anyPermissions: ['visualizations_view', 'visualizations_create', 'visualizations_manage', 'offers_view', 'offers_create', 'offers_manage'],
   },
   {
     key: 'offers',
