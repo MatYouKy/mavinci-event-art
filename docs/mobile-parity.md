@@ -3559,3 +3559,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Baza: migracja `20261212320000_visualization_jpeg.sql` — `image/jpeg` w typach koszyka `visualizations` (widoki `_znak.jpg` z u410).
 - CRM i Mac (wspólny serwer `src/lib/native/visualizations.ts`): komunikat przy typie pliku spoza listy koszyka — typ i migracja.
 - cad-service, iPhone: bez zmian.
+
+## u463 — MAPP 3D: głośniki o tej samej nazwie, predykcja bez sceny (cad-service)
+
+- cad-service: `_unique_names`, nazwy zestawów i skrzyń bez powtórzeń w `speaker_rows` (`export_mapp.py`); `_from_stage` — przycięcie stref widowni i sali do 1 m przed sceną tylko ze sceną w scenie, strefy z edytora bez przycinania (`export_mapp_project.py`); test `test_audience_without_stage_and_unique_speaker_names`, testy stref ze sceną; README.
+- CRM, Mac, iPhone: bez zmian (ten sam plik z „Przelicz” po wdrożeniu cad-service).

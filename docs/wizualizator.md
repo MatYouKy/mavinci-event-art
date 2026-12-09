@@ -709,6 +709,12 @@ Nowy element **Telewizor** (Dodaj → Multimedia): **Telewizor z magazynu…** (
 
 Od u410 „Przelicz” zapisuje kopie widoków ze znakiem wodnym dla linku klienta jako JPG, a magazyn wizualizacji przyjmował z obrazów tylko PNG — zapis kończył się komunikatem „Błąd podczas zapisywania plików wizualizacji: mime type image/jpeg is not supported” i przeliczenie się nie zapisywało (w CRM i na Macu). Migracja 20261212320000 dopisuje JPEG do typów magazynu. Gdy magazyn nie przyjmie jakiegoś typu pliku, komunikat mówi teraz, którego i którą migrację uruchomić.
 
+### MAPP 3D: wszystkie głośniki o tej samej nazwie i cała sala do predykcji (u463)
+
+- **Głośniki o tej samej nazwie** — kilka elementów nazwanych tak samo (np. trzy „System Liniowy - LINA”: na statywach i na sztycy subwoofera) dostawało w projekcie MAPP 3D te same nazwy i identyfikatory, a MAPP 3D wczytywał tylko pierwszy z nich (reszta była tylko liniami rysunku). Teraz powtórzone nazwy dostają numery w kolejności sceny — „System Liniowy - LINA (1) 1”, „(1) 2”, „(2) 1” … — każdy zestaw osobno w MAPP 3D, w tabeli i na osobnym wyjściu procesora. Własne nazwy (np. „LINA L”, „LINA P”) zostają bez numerów.
+- **Cała sala do predykcji bez sceny w scenie** — powierzchnie predykcji z części sali były przycinane „od 1 m przed sceną”. Gdy w scenie nie ma elementu „Scena” (np. Level 27 ze stałym podestem w rzucie), punkt 0 jest w środku elementów, więc przycięcie odcinało pół sali. Bez sceny część sali idzie teraz w całości; ze sceną — jak dotąd od 1 m przed nią. „Strefa widowni” z edytora idzie zawsze tak, jak ją narysowano (jak na warstwie „Predykcja”).
+- Wymaga wdrożenia cad-service; potem „Przelicz” i nowy plik .mapp.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

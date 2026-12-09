@@ -1024,6 +1024,7 @@ def test_mapp_project_is_deterministic(outputs, tmp_path):
 
 def test_audience_zones_cut_out_rotated_dance_floor():
     scene = Scene(name="t")
+    scene.add(Item("stage", "Scena"))  # widownia od 1 m przed sceną (u463: tylko ze sceną)
     scene.add(Item("dance_floor", "Parkiet", x=4.0, y=-1.0, rz=30.0, params={"length": 5.0, "width": 4.0}))
     walls = {"MURY": np.array([[[-2.0, -8.5, 0.0], [20.5, -8.5, 0.0]], [[20.5, -8.5, 0.0], [20.5, 8.5, 0.0]],
                                [[20.5, 8.5, 0.0], [-2.0, 8.5, 0.0]]])}
@@ -1193,6 +1194,7 @@ def test_pdf_matrix(tmp_path):
 def test_audience_areas_from_scene():
     """Taras albo sala o nieregularnym kształcie: strefy widowni podane w scenie (wypukłe), parkiet wycięty."""
     scene = Scene(name="t")
+    scene.add(Item("stage", "Scena"))  # części sal przycięte do 1 m przed sceną (u463: tylko ze sceną)
     scene.venue = {"audience_areas": [[[0, -3], [10, -3], [10, 3], [0, 3]], [[10, -3], [20, -6], [20, 0], [10, 3]]]}
     scene.add(Item("dance_floor", "Parkiet", x=2.0, params={"length": 4.0, "width": 4.0}))
     zones = audience_zones(scene)
@@ -1205,6 +1207,7 @@ def test_audience_areas_from_scene():
     assert all(any(_inside_zone(z["punkty"], (m["x"], m["y"])) for z in zones) for m in mics.values())
     # Strefa niewypukła (u456: część sali z wcięciem) — wypukłe kawałki, razem całe pole od 1 m przed sceną (12 − pas x < 1).
     notched = Scene(name="wcięcie")
+    notched.add(Item("stage", "Scena"))
     notched.venue = {"audience_areas": [[[0, 0], [4, 0], [2, 1], [4, 4], [0, 4]]], "audience_names": ["Strefa wewnętrzna"]}
     added = audience_zones(notched)
     assert len(added) >= 2 and all(_is_convex(z["punkty"]) for z in added)
@@ -1243,6 +1246,42 @@ def test_audience_areas_from_editor():
         audience_zones(scene)
 
 
+def test_audience_without_stage_and_unique_speaker_names():
+    """u463 (Level 27): bez sceny w scenie punkt 0 jest w środku elementów — strefy z rzutu i sala bez przycinania „1 m przed
+    sceną”; strefy z edytora — jak narysowane także ze sceną. Głośniki o tej samej nazwie — nazwy z numerem, osobne gUID
+    i wyjścia procesora (MAPP 3D wczytywał tylko pierwszy z powtórzonym gUID)."""
+    walls = {"MURY": np.array([[[-2.0, -8.5, 0.0], [20.5, -8.5, 0.0]], [[20.5, -8.5, 0.0], [20.5, 8.5, 0.0]],
+                               [[20.5, 8.5, 0.0], [-2.0, 8.5, 0.0]]])}
+    hall = Scene(name="t")
+    hall.add(Item("table_round", "Stół", x=4.0))
+    assert sum(_area(z["punkty"]) for z in audience_zones(hall, walls, ["MURY"])) == pytest.approx((20.0 - -1.5) * 16.0)
+    plan = Scene(name="t")
+    plan.venue = {"audience_areas": [[[-6, -3], [6, -3], [6, 3], [-6, 3]]], "audience_names": ["Strefa wewnętrzna"]}
+    assert sum(_area(z["punkty"]) for z in audience_zones(plan)) == pytest.approx(72.0)
+    plan.add(Item("stage", "Scena"))
+    assert sum(_area(z["punkty"]) for z in audience_zones(plan)) == pytest.approx(5 * 6)
+    plan.venue["audience_source"] = "editor"
+    assert sum(_area(z["punkty"]) for z in audience_zones(plan)) == pytest.approx(72.0)
+    lina = CatalogEntry(key="lina", name="LINA", brand="Meyer Sound", model="LINA", size_m={"w": 0.515, "d": 0.389, "h": 0.213},
+                        mapp={"model": "LINA", "array_frame": "MG-MINA forward"})
+    scene = Scene(name="t", catalog={"lina": lina})
+    for x, y in ((-6.75, -10.2), (-6.6, 10.2), (-8.6, 2.85)):
+        scene.add(Item("speaker", "System Liniowy - LINA", x=x, y=y, z=1.8, catalog="lina",
+                       params={"count": 2, "stack": "stand", "hardware": "mub", "mapp_name": "System Liniowy - LINA"}))
+    scene.add(Item("speaker", "System Liniowy - LINA (2) 1", x=2.0, catalog="lina", params={"count": 1, "stack": "stand"}))
+    rows = speaker_rows(scene)
+    names = [r["nazwa"] for r in rows]
+    assert len(set(names)) == len(names) == 7
+    assert names[:6] == [f"System Liniowy - LINA ({k}) {n}" for k in (1, 2, 3) for n in (1, 2)]
+    assert names[6] == "System Liniowy - LINA (2) 1 (2)"
+    assert {r["model_mapp"] for r in rows} == {"LINA"} and {r["typ_mapp"] for r in rows} == {MAPP_INDIVIDUAL}
+    outputs, _ = assign_outputs(rows)
+    assert len(set(outputs.values())) == 4
+    root = ET.fromstring(loudspeaker_xml(rows, ["x"] * len(rows), "t")[0])
+    guids = [el.findtext("gUID") for el in root.findall("IndividualLS")]
+    assert len(guids) == 7 and len(set(guids)) == 7
+
+
 def _inside_zone(poly, point):
     from mavinci_cad.export_mapp_project import _inside
 
@@ -1279,8 +1318,9 @@ def test_joined_rooms_open_and_close_partitions():
         venue_for(data, ["A", "C"], stage)
     with pytest.raises(ValueError, match="Nieznane"):
         venue_for(data, ["D"], stage)
-    # Predykcja w MAPP 3D: powierzchnie tylko w wybranych częściach (przed sceną).
+    # Predykcja w MAPP 3D: powierzchnie tylko w wybranych częściach (przed sceną — u463: gdy scena jest w scenie).
     scene = Scene(name="t")
+    scene.add(Item("stage", "Scena"))
     scene.venue = two
     zones = audience_zones(scene)
     assert [z["nazwa"] for z in zones] == ["Widownia B", "Widownia C"]

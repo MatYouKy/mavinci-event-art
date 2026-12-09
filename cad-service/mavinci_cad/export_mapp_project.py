@@ -164,12 +164,20 @@ def _intersect_convex(poly, clip) -> list:
     return out
 
 
+def _from_stage(scene: Scene) -> bool:
+    """Widownia od AUDIENCE_START_M przed sceną — tylko gdy w scenie jest scena (punkt 0 na jej przedniej krawędzi, X w stronę
+    widowni). Bez sceny (np. sala ze stałym podestem w rzucie, Level 27) punkt 0 jest w środku elementów, a X to oś rzutu —
+    przycięcie odcinało pół sali (u463)."""
+    return bool(scene.by_kind("stage"))
+
+
 def _room_rect(scene: Scene, venue_segments, wall_layers) -> tuple[float, float, float, float] | None:
     walls = [venue_segments[n] for n in (wall_layers or []) if venue_segments and n in venue_segments]
     if walls:
         pts = np.concatenate([w.reshape(-1, 3) for w in walls])[:, :2]
         x1, y0, y1 = float(pts[:, 0].max()) - WALL_INSET_M, float(pts[:, 1].min()) + WALL_INSET_M, \
             float(pts[:, 1].max()) - WALL_INSET_M
+        front = float(pts[:, 0].min()) + WALL_INSET_M
     else:
         pts = [(i.x, i.y) for i in scene.items if i.kind in ("table_round", "table_rect", "dance_floor")]
         for i in scene.by_kind("dance_floor"):
@@ -178,7 +186,8 @@ def _room_rect(scene: Scene, venue_segments, wall_layers) -> tuple[float, float,
             return None
         arr = np.asarray(pts, dtype=float)
         x1, y0, y1 = float(arr[:, 0].max()) + 1.5, float(arr[:, 1].min()) - 1.5, float(arr[:, 1].max()) + 1.5
-    x0 = AUDIENCE_START_M
+        front = float(arr[:, 0].min()) - 1.5
+    x0 = AUDIENCE_START_M if _from_stage(scene) else front
     if x1 - x0 < 0.5 or y1 - y0 < 0.5:
         return None
     return x0, y0, x1, y1
@@ -378,7 +387,8 @@ AUDIENCE_KINDS = ("seated", "standing")
 
 def _explicit_zones(scene: Scene) -> list[tuple[str | None, list[tuple[float, float]], str]] | None:
     """Strefy widowni ze sceny z nazwą i rodzajem (`venue.audience_kinds`: `seated` — uszy 1,2 m, `standing` — 1,7 m;
-    bez listy — wszystkie siedzące). Niewypukłe dzielone na wypukłe kawałki (u456), przycięte do AUDIENCE_START_M od sceny."""
+    bez listy — wszystkie siedzące). Niewypukłe dzielone na wypukłe kawałki (u456); części sal z rzutu przycięte do
+    AUDIENCE_START_M od sceny, gdy w scenie jest scena (u463)."""
     areas = (scene.venue or {}).get("audience_areas")
     if not areas:
         return None
@@ -390,6 +400,9 @@ def _explicit_zones(scene: Scene) -> list[tuple[str | None, list[tuple[float, fl
         raise ValueError("venue.audience_kinds: podaj rodzaj dla każdej strefy widowni.")
     out = []
     start = [(AUDIENCE_START_M, -1e6), (1e6, -1e6), (1e6, 1e6), (AUDIENCE_START_M, 1e6)]
+    # Części sal z rzutu — od AUDIENCE_START_M przed sceną, gdy scena jest (u463); strefy z edytora („Strefa widowni”) — tak,
+    # jak je narysowano (jak warstwa „Predykcja” w edytorze).
+    clip = _from_stage(scene) and (scene.venue or {}).get("audience_source") != "editor"
     for k, area in enumerate(areas, 1):
         kind = str(kinds[k - 1]) if kinds else "seated"
         if kind not in AUDIENCE_KINDS:
@@ -403,7 +416,7 @@ def _explicit_zones(scene: Scene) -> list[tuple[str | None, list[tuple[float, fl
             label = names[k - 1] if names else k
             raise ValueError(f"Strefa widowni {label}: obrys przecina sam siebie — popraw go na rzucie.")
         for piece in pieces:
-            clipped = _clean(_intersect_convex(piece, start))
+            clipped = _clean(_intersect_convex(piece, start) if clip else piece)
             if len(clipped) >= 3 and _area(clipped) > 0.25:
                 out.append((str(names[k - 1]) if names else None, clipped, kind))
     return out
@@ -414,8 +427,9 @@ def audience_zones(scene: Scene, venue_segments=None, wall_layers=None) -> list[
 
     Strefy widowni: podane w scenie (`venue.audience_areas`), a bez nich sala od AUDIENCE_START_M
     przed sceną do tylnej ściany, między ścianami bocznymi (bez stref za sceną). Bez rzutu sali —
-    prostokąt wokół stołów i parkietu z marginesem 1,5 m. Strefy z edytora wizualizacji
-    (`venue.audience_source = "editor"`) mają nazwy jak w edytorze, a stojące (`audience_kinds`) — uszy 1,7 m.
+    prostokąt wokół stołów i parkietu z marginesem 1,5 m. Bez sceny w scenie (u463) — bez przycinania przed sceną. Strefy
+    z edytora wizualizacji (`venue.audience_source = "editor"`) mają nazwy jak w edytorze, a stojące (`audience_kinds`) — uszy
+    1,7 m; nie są przycinane.
     """
     explicit = _explicit_zones(scene)
     editor = (scene.venue or {}).get("audience_source") == "editor"

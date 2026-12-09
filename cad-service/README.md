@@ -150,7 +150,7 @@ Wybór części (`--czesci`, w scenie `venue.parts`) decyduje o całej reszcie:
 
 - ściana przesuwna między dwiema wybranymi częściami jest **otwarta** — zostaje tylko linią na podłodze;
 - ściana na granicy wyboru jest **zamknięta** — staje się ścianą w 3D (Capture, GLB) i w MAPP 3D;
-- strefy predykcji w MAPP 3D są tylko w wybranych częściach, po jednej na część, z jej nazwą (np. „Widownia Concordia”), od 1 m przed sceną;
+- strefy predykcji w MAPP 3D są tylko w wybranych częściach, po jednej na część, z jej nazwą (np. „Widownia Concordia”), od 1 m przed sceną (gdy w scenie jest scena — bez niej, np. sala ze stałym podestem w rzucie, cała część; u463);
 - wysokość sali to największa znana wysokość wybranych części (bez żadnej — 4 m); brak wysokości jest wypisany w `uwagi` i w raporcie (`sale_laczone`);
 - części muszą łączyć się ścianami przesuwnymi (np. Nautica I + Concordia bez Nautica II i III to błąd — to nie jest jedna sala).
 
@@ -237,11 +237,11 @@ Główny plik to **gotowy projekt `_mapp3d.mapp`** — otwiera się w MAPP 3D (F
 W projekcie są:
 
 - **rysunek** `_mapp3d.dxf` jako warstwa „Layer 1 (DXF)”, w metrach (jak po File → Import → DXF);
-- **wszystkie głośniki** z wizualizatora, w liczbie skrzyń jak w scenie — stos 2 × 900-LFC jako system Groundstacked, każda LINA i każdy głośnik punktowy jako Individual Loudspeaker;
+- **wszystkie głośniki** z wizualizatora, w liczbie skrzyń jak w scenie — stos 2 × 900-LFC jako system Groundstacked, każda LINA i każdy głośnik punktowy jako Individual Loudspeaker; kilka elementów o tej samej nazwie dostaje numery („System Liniowy - LINA (2) 1”) — osobne gUID i wyjścia procesora (u463: przy powtórzonym gUID MAPP 3D wczytywał tylko pierwszy);
 - **powierzchnie do predykcji** (Geometry, Predict i Through włączone) — Free Draw na podłodze sali z przesunięciem na wysokość uszu, jak radzi pomoc MAPP 3D:
   - parkiet — widownia stojąca, 1,7 m;
-  - reszta sali od 1 m przed sceną do tylnej ściany, 0,5 m od ścian — widownia siedząca, 1,2 m (wycięta wokół parkietu na wypukłe kawałki, bez nakładania);
-  - sala o nieregularnym kształcie, taras, plener — strefy widowni podane w scenie: `venue.audience_areas` (wielokąty w układzie sceny; od u456 niewypukłe — np. część sali z wcięciem przy barze albo łukiem — dzielone na wypukłe kawałki z tą samą nazwą: obrys uproszczony do 10 cm, trójkąty metodą uszu łączone, dopóki zostają wypukłe; obrys przecinający sam siebie — błąd; też przycięte do 1 m przed sceną);
+  - reszta sali od 1 m przed sceną do tylnej ściany, 0,5 m od ścian — widownia siedząca, 1,2 m (wycięta wokół parkietu na wypukłe kawałki, bez nakładania); bez sceny w scenie (u463) — od przedniej ściany, bez przycinania;
+  - sala o nieregularnym kształcie, taras, plener — strefy widowni podane w scenie: `venue.audience_areas` (wielokąty w układzie sceny; od u456 niewypukłe — np. część sali z wcięciem przy barze albo łukiem — dzielone na wypukłe kawałki z tą samą nazwą: obrys uproszczony do 10 cm, trójkąty metodą uszu łączone, dopóki zostają wypukłe; obrys przecinający sam siebie — błąd; części sal z rzutu przycięte do 1 m przed sceną, gdy w scenie jest scena; strefy z edytora — jak narysowane, u463);
   - bez rzutu sali — prostokąt wokół stołów i parkietu z zapasem 1,5 m;
 - **mikrofony**: środek i tył sali (1,2 m) oraz środek parkietu (1,7 m) — Measurement View działa od razu; gdy punkt wypada poza strefami (np. wygięty taras), mikrofon staje w strefie;
 - **procesor GALAXY 816 1**: każdy zestaw (pozycja sceny) na własnym wyjściu nazwanym jak zestaw (SUB L, MAIN L…); powyżej 16 zestawów — wspólne wyjście 16 i uwaga w raporcie;

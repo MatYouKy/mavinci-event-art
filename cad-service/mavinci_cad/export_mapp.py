@@ -162,6 +162,28 @@ def part_lines(part: Part, geo: Geometry) -> list[tuple[np.ndarray, np.ndarray]]
     return _box_lines(mesh.bounds, part.matrix)
 
 
+def _unique_names(bases: list[str], keep_first: bool = False) -> list[str]:
+    """Nazwy bez powtórzeń (u463): powtórzona nazwa — z numerem w nawiasie („System Liniowy - LINA (2)”), w kolejności sceny;
+    nazwy pojedyncze (i z `keep_first` — pierwsze wystąpienie) bez zmian."""
+    repeated = Counter(bases)
+    used = {b for b in bases if repeated[b] == 1 or keep_first}
+    counts: Counter = Counter()
+    out = []
+    for base in bases:
+        if repeated[base] == 1 or (keep_first and not counts[base]):
+            counts[base] += 1
+            out.append(base)
+            continue
+        while True:
+            counts[base] += 1
+            name = f"{base} ({counts[base]})"
+            if name not in used:
+                break
+        used.add(name)
+        out.append(name)
+    return out
+
+
 def speaker_rows(scene: Scene) -> list[dict]:
     """Obiekty do wstawienia w MAPP 3D, po jednym wierszu na obiekt.
 
@@ -173,7 +195,11 @@ def speaker_rows(scene: Scene) -> list[dict]:
     Individual Loudspeaker.
     """
     rows = []
-    for item in scene.by_kind("speaker"):
+    speakers = scene.by_kind("speaker")
+    # Nazwy bez powtórzeń (u463): MAPP 3D rozpoznaje głośniki po nazwie i gUID (z nazwy) — kilka elementów o tej samej nazwie
+    # (np. trzy „System Liniowy - LINA”) dawało te same gUID i MAPP 3D wczytywał tylko pierwszy; też osobne wyjścia procesora.
+    set_names = _unique_names([item.params.get("mapp_name") or item.name for item in speakers])
+    for item, name in zip(speakers, set_names):
         entry = scene.entry(item)
         mapp = entry.mapp if entry else {}
         model = mapp.get("model")
@@ -183,7 +209,6 @@ def speaker_rows(scene: Scene) -> list[dict]:
         size = entry.size_m if entry else {"d": 0.4, "h": 0.5}
         depth, height = size["d"], size["h"]
         matrix = item.matrix()
-        name = item.params.get("mapp_name") or item.name
 
         def row(nazwa: str, typ: str, punkt: str, elementy: str, liczba: int, local) -> dict:
             x, y, z = (float(round(v, 4)) for v in _transform(matrix, [local])[0])
@@ -277,6 +302,9 @@ def speaker_rows(scene: Scene) -> list[dict]:
                 r["obrot_z"] = _turned(item.rz)
                 r["pochylenie"] = round(-angle, 4)
             rows.append(r)
+    # Skrzynie osobno (nazwa zestawu i numer) też bez powtórzeń — np. element „A 1” obok skrzyni 1 elementu „A”.
+    for r, unique in zip(rows, _unique_names([r["nazwa"] for r in rows], keep_first=True)):
+        r["nazwa"] = unique
     outputs, _ = assign_outputs(rows)
     labels = output_labels(outputs)
     for r in rows:
