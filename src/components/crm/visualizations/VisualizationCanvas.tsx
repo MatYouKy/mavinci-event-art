@@ -16,7 +16,7 @@ import {
   splPrediction, standingAreas,
 } from '@/lib/CRM/visualizations/visualizationLayout';
 import {
-  TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, snapToWall, standSupport, surfaceTop, type SceneSolid,
+  TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, screenSpans, snapToWall, standSupport, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
 import { clickSelection, elementsLabel, linkPair } from '@/lib/CRM/visualizations/visualizationGroups';
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
@@ -134,6 +134,11 @@ interface Props {
    * identyfikatory, kopie zaznaczone) — przesuwa się kopia, oryginał zostaje; `null` — bez kopiowania przeciąganiem.
    */
   onDragCopy?: ((ids: string[]) => { items: SceneItem[]; map: Record<string, string> } | null) | null;
+  /**
+   * Próba przesunięcia albo obrócenia zablokowanych elementów (u461, kłódka): widok ich nie rusza (przeciąganie obraca widok jak
+   * tło), edytor mówi dlaczego.
+   */
+  onLocked?: ((ids: string[]) => void) | null;
   /** Linia odniesienia (np. ściana przy ekranie): na widoku z wymiarem do zaznaczonego elementu, odległość kursora. */
   reference: SceneReference | null;
   /** Podłoga sali (deski, płytki, wykładzina, beton) — wzór na podłodze; `null` — jasna. */
@@ -340,7 +345,7 @@ export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
   axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor, viewer = false, hidden,
-  onQuickLink = null, onDragCopy = null, onCabinet = null,
+  onQuickLink = null, onDragCopy = null, onCabinet = null, onLocked = null,
   lighting = null, onLightingChange = null,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
@@ -384,6 +389,8 @@ export default function VisualizationCanvas({
   const walkFrame = useRef<number | null>(null);
   const walkTime = useRef(0);
   const drag = useRef<Drag | null>(null);
+  /** Zablokowane elementy pod przeciąganiem (u461) — po przeciągnięciu (obrót widoku zamiast przesunięcia) edytor mówi dlaczego. */
+  const lockedTouch = useRef<string[] | null>(null);
   const frame = useRef<number | null>(null);
   /** Zakres sali, do którego dopasowano widok (nowy zakres — np. wczytane linie rzutu — dopasowuje ponownie). */
   const fitted = useRef<string | null>(null);
@@ -604,6 +611,8 @@ export default function VisualizationCanvas({
   useEffect(() => {
     if (renderer.current) renderer.current.onTexture = requestDraw;
   }, [requestDraw]);
+  // Wspólny obraz na kilka ekranów (u461): część obrazu na każdym ekranie zestawu.
+  const spans = useMemo(() => screenSpans(items, entryOf), [items, entryOf]);
   useEffect(() => {
     const pictures: ScenePicture[] = [];
     for (const item of items) {
@@ -626,16 +635,17 @@ export default function VisualizationCanvas({
       const screen = url ? itemScreen(item, entryOf(item)) : null;
       if (!url || !screen) continue;
       const [a, b, c, d] = screen.corners.map(([x, y, z]) => toGl(x, y, z));
-      // Wideo (u422) — `graphics` ma też adresy wideo (ścieżka `wideo/…mp4`); jasność ekranu LED i telewizora.
+      // Wideo (u422) — `graphics` ma też adresy wideo (ścieżka `wideo/…mp4`); jasność ekranu LED i telewizora; wspólny obraz na kilka
+      // ekranów (u461) — część obrazu na tym ekranie.
       const video = itemVideo(item);
       pictures.push({
         url, corners: [a, b, c, d], width: screen.width, height: screen.height, video: video ? graphics[video] ?? null : null,
-        gain: screenGain(screenLevel(item)),
+        gain: screenGain(screenLevel(item)), span: spans.get(item.id) ?? null,
       });
     }
     renderer.current?.setPictures(pictures);
     requestDraw();
-  }, [items, graphics, entryOf, requestDraw, hidden, selectedSet]);
+  }, [items, graphics, entryOf, requestDraw, hidden, selectedSet, spans]);
 
   const handles = useMemo(() => (editingRoom ? shapeHandles(plan ? null : room, shapes) : null), [editingRoom, plan, room, shapes]);
 
@@ -1112,6 +1122,7 @@ export default function VisualizationCanvas({
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     setLink(null);
+    lockedTouch.current = null;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     // Widok „Gość”: fokus na widoku — klawisze chodu działają po kliknięciu w scenę.
     if (state.current.mode === 'walk') event.currentTarget.focus({ preventScroll: true });
@@ -1152,8 +1163,15 @@ export default function VisualizationCanvas({
       if (cabinet !== null) onCabinet?.(hit.id, cabinet);
       const chosen = s.selectedSet;
       const mod = event.metaKey || event.ctrlKey;
+      // Zablokowane (u461) wśród przesuwanych — przeciąganie obraca widok jak tło (bez przesunięcia i obrotu elementów).
+      const lockedIn = (ids: Set<string>) => live.current.filter((i) => i.locked && ids.has(i.id)).map((i) => i.id);
       // ⌘ / Ctrl / Shift + kliknięcie: dodaje albo odejmuje element (całą najwyższą grupę); ⌘ + przeciągnięcie zaznaczonego obraca.
       if (mod || event.shiftKey) {
+        if (mod && chosen.has(hit.id) && !readOnly && lockedIn(chosen).length) {
+          onLocked?.(lockedIn(chosen));
+          drag.current = null;
+          return;
+        }
         if (mod && chosen.has(hit.id) && !readOnly) {
           const others = live.current.filter((i) => chosen.has(i.id));
           let group: Extract<Drag, { mode: 'rotate' }>['group'] = null;
@@ -1183,8 +1201,11 @@ export default function VisualizationCanvas({
         picked = new Set(unit);
       }
       // Niezaznaczony element (u431): kliknięcie zaznacza, przeciągnięcie obraca widok jak tło — przesuwa się dopiero zaznaczony
-      // element (bez przypadkowych przesunięć, a widok obraca się także nad parkietem, sceną czy stołami).
-      if (!picked.has(hit.id) || readOnly) {
+      // element (bez przypadkowych przesunięć, a widok obraca się także nad parkietem, sceną czy stołami); tak samo zablokowany
+      // (u461 — kopia Option / Alt + przeciągnięciem jest dozwolona: kopia nie jest zablokowana).
+      const blocked = picked.has(hit.id) && !readOnly && !copying ? lockedIn(picked) : [];
+      if (blocked.length) lockedTouch.current = blocked;
+      if (!picked.has(hit.id) || readOnly || blocked.length) {
         const pan = s.mode !== 'walk' && (s.mode !== 'perspective' || event.shiftKey);
         drag.current = {
           mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button, travel: 0, pick: hit.id,
@@ -1553,6 +1574,9 @@ export default function VisualizationCanvas({
     drag.current = null;
     if (!d) return;
     if (d.mode === 'orbit' || d.mode === 'pan') {
+      const locked = lockedTouch.current;
+      lockedTouch.current = null;
+      if (locked && d.moved && d.travel > 6) onLocked?.(locked);
       if (d.moved || cancelled) return;
       if (d.button === 2) {
         // Prawy przycisk bez przeciągania — menu (element pod kursorem).

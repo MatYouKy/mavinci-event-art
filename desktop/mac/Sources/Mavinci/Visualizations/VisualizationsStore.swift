@@ -164,6 +164,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var groupNames: [String: String] = [:]
     /// Pytanie „Usunąć …?” (Delete / Backspace, menu, panel).
     @Published var pendingRemoval: [String]?
+    /// Zablokowane elementy (u461), które przy `pendingRemoval` zostają na scenie — do treści pytania.
+    var pendingRemovalKept = 0
     /// Biblioteka grup (`nil` — bez migracji albo bez dostępu: sekcji nie ma) i prawo zapisu nowych grup.
     @Published private(set) var blocks: [SceneBlock]?
     @Published private(set) var canSaveBlocks = false
@@ -452,6 +454,19 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             workspace.snack = Snack(kind: .info, text: "Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.")
             return
         }
+        guard let path = await uploadGraphic(url), openedID == id else { return }
+        // Nowa grafika zastępuje wideo na ekranie (i wspólny obraz ekranów — u461).
+        update(itemID) {
+            SceneGraphics.clear(&$0)
+            $0.params["image"] = .text(path)
+        }
+        workspace.succeed("Grafika na „\(target.name)” — zapisz wizualizację")
+    }
+
+    /// Grafika z pliku przygotowana (PNG do 1920 px) i zapisana na serwerze — ścieżka w magazynie wizualizacji; `nil` — błąd
+    /// (komunikat w pasku).
+    private func uploadGraphic(_ url: URL) async -> String? {
+        guard let workspace, let id = openedID else { return nil }
         do {
             let reply = try await workspace.withPending("Wgrywanie grafiki…") { () async throws -> [String: JSONValue] in
                 guard let png = await Task.detached(priority: .userInitiated, operation: { SceneGraphicFile.preparedPNG(url) }).value else {
@@ -464,16 +479,12 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 if let path = reply["path"]?.text.nonEmpty, let image = SceneGraphicFile.image(png) { self.graphicImages[path] = image }
                 return reply
             }
-            guard openedID == id, let path = reply["path"]?.text.nonEmpty else { return }
+            guard openedID == id, let path = reply["path"]?.text.nonEmpty else { return nil }
             if let address = reply["url"]?.text.nonEmpty, let link = URL(string: address) { graphicURLs[path] = link }
-            // Nowa grafika zastępuje wideo na ekranie.
-            update(itemID) {
-                $0.params["image"] = .text(path)
-                $0.params["video"] = nil
-            }
-            workspace.succeed("Grafika na „\(target.name)” — zapisz wizualizację")
+            return path
         } catch {
             workspace.error = failureText(error, "Nie udało się wgrać grafiki.")
+            return nil
         }
     }
 
@@ -498,10 +509,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     func removeGraphic(_ itemID: String) {
         guard canEdit else { return }
-        update(itemID) {
-            $0.params["image"] = nil
-            $0.params["video"] = nil
-        }
+        update(itemID) { SceneGraphics.clear(&$0) }
     }
 
     // MARK: Wideo i jasność ekranów (u422)
@@ -514,17 +522,30 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             workspace.snack = Snack(kind: .info, text: "Wideo można dać na ekran LED albo inny sprzęt z ekranem (telewizor, monitor).")
             return
         }
+        guard let result = await uploadVideo(url), openedID == id else { return }
+        update(itemID) {
+            SceneGraphics.clear(&$0)
+            $0.params["image"] = .text(result.poster)
+            $0.params["video"] = .text(result.video)
+        }
+        workspace.succeed("Wideo na „\(target.name)” — zapisz wizualizację")
+    }
+
+    /// Wideo MP4 do magazynu wizualizacji (plik podpisanym adresem, sprawdzenie na serwerze) i jego klatka jako grafika — ścieżki
+    /// wideo i klatki; `nil` — błąd (komunikat w pasku).
+    private func uploadVideo(_ url: URL) async -> (video: String, poster: String)? {
+        guard let workspace, let id = openedID else { return nil }
         guard url.pathExtension.lowercased() == "mp4" || url.pathExtension.lowercased() == "m4v" else {
             workspace.error = "Wideo musi być plikiem MP4 (H.264) — zapisz film jako MP4."
-            return
+            return nil
         }
         guard let size = SceneVideoFile.size(url), size > 0 else {
             workspace.error = "Nie udało się odczytać pliku „\(url.lastPathComponent)”."
-            return
+            return nil
         }
         guard size <= SceneGraphics.videoMaxBytes else {
             workspace.error = "Wideo jest za duże (najwyżej \(SceneGraphics.videoMaxBytes / 1024 / 1024) MB)."
-            return
+            return nil
         }
         do {
             let result = try await workspace.withPending("Wgrywanie wideo… duży plik może się wysyłać kilka minut") { () async throws -> (video: String, poster: String, posterImage: CGImage, link: URL?, posterLink: URL?) in
@@ -556,18 +577,63 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 return (path, posterPath, frame, done["url"]?.text.nonEmpty.flatMap { URL(string: $0) },
                         poster["url"]?.text.nonEmpty.flatMap { URL(string: $0) })
             }
-            guard openedID == id else { return }
+            guard openedID == id else { return nil }
             graphicImages[result.poster] = result.posterImage
             if let link = result.posterLink { graphicURLs[result.poster] = link }
             if let link = result.link { videoURLs[result.video] = link }
-            update(itemID) {
-                $0.params["image"] = .text(result.poster)
-                $0.params["video"] = .text(result.video)
-            }
-            workspace.succeed("Wideo na „\(target.name)” — zapisz wizualizację")
+            return (result.video, result.poster)
         } catch {
             workspace.error = failureText(error, "Nie udało się wgrać wideo.")
+            return nil
         }
+    }
+
+    // MARK: Wspólny obraz na kilka ekranów (u461, jak w CRM)
+
+    /// Zaznaczone elementy z frontem na grafikę (ekrany LED, telewizory, ścianki).
+    var spanTargets: [SceneItem] { items.filter { selection.contains($0.id) && SceneGraphics.canHave($0) } }
+
+    /// Jeden obraz albo wideo na wszystkie zaznaczone ekrany (jak jedno źródło na procesorze LED): plik wgrany raz, na każdym
+    /// ekranie jego część (`SceneGraphics.spans`). Klucz zestawu — zaznaczona grupa (albo nowy); wideo tylko na ekranach z wideo
+    /// (LED, telewizor), na pozostałych — klatka.
+    func placeSpan(url: URL) async {
+        let targets = spanTargets
+        guard let workspace, canEdit, let id = openedID, targets.count >= 2 else { return }
+        let video = SceneVideoFile.isVideo(url)
+        let image: String
+        var clip: String? = nil
+        if video {
+            guard let result = await uploadVideo(url) else { return }
+            image = result.poster
+            clip = result.video
+        } else {
+            guard let path = await uploadGraphic(url) else { return }
+            image = path
+        }
+        guard openedID == id else { return }
+        let list = SceneGroups.units(items, selection)
+        let key = list.count == 1 && list[0].group ? list[0].key : SceneGroups.newID()
+        let chosen = Set(targets.map(\.id))
+        var next = items
+        for index in next.indices where chosen.contains(next[index].id) {
+            SceneGraphics.clear(&next[index])
+            next[index].params["image"] = .text(image)
+            next[index].params["image_span"] = .text(key)
+            if let clip, SceneGraphics.videoKinds.contains(next[index].kind) { next[index].params["video"] = .text(clip) }
+        }
+        apply(next)
+        workspace.succeed("\(clip == nil ? "Grafika" : "Wideo") na \(targets.count) ekranach jako jeden obraz — zapisz wizualizację")
+    }
+
+    /// Wspólny obraz zaznaczonych ekranów usunięty (jeden krok cofania).
+    func removeSpan() {
+        guard canEdit else { return }
+        let chosen = Set(spanTargets.map(\.id))
+        var next = items
+        for index in next.indices where chosen.contains(next[index].id) && SceneGraphics.path(next[index]) != nil {
+            SceneGraphics.clear(&next[index])
+        }
+        apply(next)
     }
 
     /// Jasność ekranu na żywo (suwak) albo z krokiem cofania (`finished`).
@@ -596,6 +662,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         let level = SceneGraphics.level(source)
         var next = items
         for index in next.indices where targets.contains(next[index].id) {
+            SceneGraphics.clear(&next[index])
             next[index].params["image"] = .text(image)
             next[index].params["video"] = video.map { SceneParam.text($0) }
             SceneGraphics.setLevel(level, in: &next[index])
@@ -820,7 +887,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     /// Zmiana wszystkich zaznaczonych elementów (strzałki).
     func updateSelection(_ change: (inout SceneItem) -> Void) {
-        guard canEdit, !selection.isEmpty else { return }
+        guard canEdit, !selection.isEmpty, !refuseLocked(selection, "przesunąć") else { return }
         var next = items
         for index in next.indices where selection.contains(next[index].id) { change(&next[index]) }
         apply(next)
@@ -1247,7 +1314,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     /// Element w poprzek linii odniesienia tak, by jego najbliższa krawędź była `value` m od niej.
     func setReferenceDistance(_ id: String, _ value: Double) {
-        guard canEdit, value.isFinite, let ref = referenceSetting, let item = items.first(where: { $0.id == id }) else { return }
+        guard canEdit, value.isFinite, let ref = referenceSetting, let item = items.first(where: { $0.id == id }),
+              !refuseLocked([id], "przesunąć") else { return }
         let now = SceneReferenceLine.distance(item, entry(item), ref).nearest
         let n = SceneReferenceLine.normal(ref)
         let shift = value - now
@@ -1481,16 +1549,19 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                let anchor = SceneTower.anchor(first, second, entry: { self.entry($0) }) {
                 let fixed = Set(SceneGroups.clickSelection(items, anchor.id == a ? b : a))
                 let moved = Set(SceneGroups.clickSelection(items, anchor.id)).subtracting(fixed)
-                linked = next.map { item in
-                    guard moved.contains(item.id) else { return item }
-                    var copy = item
-                    copy.x = ((item.x + anchor.dx) * 1000).rounded() / 1000
-                    copy.y = ((item.y + anchor.dy) * 1000).rounded() / 1000
-                    copy.z = ((item.z + anchor.dz) * 1000).rounded() / 1000
-                    return copy
+                // Zablokowane (u461) zostają na miejscu — bez dosunięcia, samo połączenie.
+                if lockedAmong(moved).isEmpty {
+                    linked = next.map { item in
+                        guard moved.contains(item.id) else { return item }
+                        var copy = item
+                        copy.x = ((item.x + anchor.dx) * 1000).rounded() / 1000
+                        copy.y = ((item.y + anchor.dy) * 1000).rounded() / 1000
+                        copy.z = ((item.z + anchor.dz) * 1000).rounded() / 1000
+                        return copy
+                    }
+                    let movedName = linked.first(where: { $0.id == anchor.id })?.name ?? ""
+                    text = "Połączone w „\(name)”: \(movedName) \(anchor.text) — przesuwają się razem."
                 }
-                let movedName = linked.first(where: { $0.id == anchor.id })?.name ?? ""
-                text = "Połączone w „\(name)”: \(movedName) \(anchor.text) — przesuwają się razem."
             }
             apply(linked)
             selection = Set(ids)
@@ -1509,7 +1580,12 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         let result = ScenePole.place(items, subId: subId, entry: { self.entry($0) }, choice: choice, catalog: entry, groupId: groupId)
         if result.created { groupNames[groupId] = SceneGroups.nextName(SceneGroups.usedNames(items, groupNames)) }
         apply(result.items)
-        selectedID = subId
+        // Ze stosu paneli grupy (u461) — zaznaczenie grupy zostaje (z nowym elementem na sztycy), inaczej — subwoofer.
+        if selection.count > 1 && selection.contains(subId) {
+            selection = Set(SceneGroups.clickSelection(result.items, subId))
+        } else {
+            selectedID = subId
+        }
     }
 
     /// Schody przy scenie (u449, jak w CRM): schody z magazynu pasujące do wysokości sceny, na środku wybranego boku, w grupie ze sceną.
@@ -1521,7 +1597,12 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         let result = SceneStage.addStairs(items, stageId: stageId, side: side, entry: pick.entry, groupId: groupId)
         if result.created { groupNames[groupId] = SceneGroups.nextName(SceneGroups.usedNames(items, groupNames)) }
         apply(result.items)
-        selectedID = stageId
+        // Ze stosu paneli grupy (u461) — zaznaczenie grupy zostaje (ze schodami).
+        if selection.count > 1 && selection.contains(stageId) {
+            selection = Set(SceneGroups.clickSelection(result.items, stageId))
+        } else {
+            selectedID = stageId
+        }
     }
 
     /// Schody z magazynu do sceny (u449): pasujące do jej wysokości; `nil` — brak schodów w katalogu.
@@ -1595,23 +1676,49 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     func selectGroup(_ group: String) { selection = inMode(SceneGroups.members(items, group)) }
 
     func align(_ mode: SceneGroups.AlignMode) {
-        guard canEdit, let next = SceneGroups.align(items, selection, mode, axis: axis.axis, entry: entry) else { return }
+        guard canEdit, !refuseLocked(selection, "wyrównać"),
+              let next = SceneGroups.align(items, selection, mode, axis: axis.axis, entry: entry) else { return }
         apply(next)
     }
 
     func distribute(across: Bool) {
-        guard canEdit, let next = SceneGroups.distribute(items, selection, across: across, axis: axis.axis, entry: entry) else { return }
+        guard canEdit, !refuseLocked(selection, "rozmieścić"),
+              let next = SceneGroups.distribute(items, selection, across: across, axis: axis.axis, entry: entry) else { return }
         apply(next)
     }
 
     func centerSelection() {
-        guard canEdit, let next = SceneGroups.centerOnAxis(items, selection, axis: axis.axis, entry: entry) else { return }
+        guard canEdit, !refuseLocked(selection, "przesunąć"),
+              let next = SceneGroups.centerOnAxis(items, selection, axis: axis.axis, entry: entry) else { return }
         apply(next)
     }
 
     func rotateSelection(by delta: Double) {
-        guard canEdit, !selection.isEmpty else { return }
+        guard canEdit, !selection.isEmpty, !refuseLocked(selection, "obrócić") else { return }
         apply(SceneGroups.rotate(items, selection, by: delta, entry: entry))
+    }
+
+    // MARK: Blokada (u461, jak w CRM)
+
+    /// Zablokowane elementy wśród `ids`.
+    func lockedAmong(_ ids: Set<String>) -> [SceneItem] { items.filter { $0.isLocked && ids.contains($0.id) } }
+
+    /// Zablokowane wśród `ids` — komunikat i `true` (przesunięcie, obrót, usunięcie się nie odbywa).
+    @discardableResult
+    func refuseLocked(_ ids: Set<String>, _ verb: String) -> Bool {
+        let locked = lockedAmong(ids)
+        guard !locked.isEmpty else { return false }
+        notice(locked.count == 1 ? "„\(locked[0].name)” jest zablokowany — odblokuj kłódkę, aby \(verb)."
+               : "W zaznaczeniu są zablokowane elementy (\(locked.count)) — odblokuj kłódkę, aby \(verb).")
+        return true
+    }
+
+    /// Kłódka na elementach `ids` (włączona albo wyłączona) — jeden krok cofania.
+    func setLocked(_ ids: Set<String>, _ locked: Bool) {
+        guard canEdit else { return }
+        var next = items
+        for index in next.indices where ids.contains(next[index].id) { next[index].locked = locked ? true : nil }
+        apply(next)
     }
 
     private func applyCopies(_ result: SceneGroups.CopyResult?) {
@@ -1622,15 +1729,21 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     /// Kopia zaznaczenia obok (⌘D, „Powiel obok”).
-    func duplicateSelection() {
-        guard canEdit, !selection.isEmpty else { return }
-        applyCopies(SceneGroups.duplicateNearby(items, selection, names: groupNames))
+    func duplicateSelection() { duplicateItems(selection) }
+
+    /// Kopia elementów `ids` obok (zaznaczenie albo — u461 — element w stosie paneli grupy).
+    func duplicateItems(_ ids: Set<String>) {
+        guard canEdit, !ids.isEmpty else { return }
+        applyCopies(SceneGroups.duplicateNearby(items, ids, names: groupNames))
     }
 
     /// Kopia zaznaczenia po drugiej stronie osi (położenie i kierunek odbite).
-    func mirrorSelection() {
-        guard canEdit, !selection.isEmpty else { return }
-        applyCopies(SceneGroups.mirror(items, selection, names: groupNames, axis: axis.axis))
+    func mirrorSelection() { mirrorItems(selection) }
+
+    /// Kopia elementów `ids` po drugiej stronie osi (zaznaczenie albo — u461 — element w stosie paneli grupy).
+    func mirrorItems(_ ids: Set<String>) {
+        guard canEdit, !ids.isEmpty else { return }
+        applyCopies(SceneGroups.mirror(items, ids, names: groupNames, axis: axis.axis))
     }
 
     /// „Powiel…”: kilka kopii zaznaczenia obok siebie (kierunek względem sceny, odstęp między obrysami).
@@ -1902,14 +2015,26 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     /// Delete / Backspace, menu, panel: pytanie przed usunięciem zaznaczonych.
-    func askRemoval() {
-        guard canEdit, !selection.isEmpty else { return }
-        pendingRemoval = items.map(\.id).filter { selection.contains($0) }
+    func askRemoval() { askRemoval(selection) }
+
+    /// Pytanie o usunięcie elementów `ids` (zaznaczenie albo — u461 — element w stosie paneli grupy): zablokowane zostają;
+    /// same zablokowane — komunikat zamiast pytania.
+    func askRemoval(_ chosen: Set<String>) {
+        guard canEdit, !chosen.isEmpty else { return }
+        let locked = Set(lockedAmong(chosen).map(\.id))
+        let ids = items.map(\.id).filter { chosen.contains($0) && !locked.contains($0) }
+        if ids.isEmpty {
+            refuseLocked(chosen, "usunąć")
+            return
+        }
+        pendingRemovalKept = locked.count
+        pendingRemoval = ids
     }
 
     func remove(_ ids: [String]) {
         guard canEdit else { return }
-        let drop = Set(ids)
+        let locked = Set(lockedAmong(Set(ids)).map(\.id))
+        let drop = Set(ids).subtracting(locked)
         apply(items.filter { !drop.contains($0.id) })
         selection.subtract(drop)
     }

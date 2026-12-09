@@ -359,6 +359,19 @@ enum SceneGroups {
         var map: [String: String] = [:]
     }
 
+    /// Kopia elementu (powielanie, biblioteka grup — jak `freshCopy` w CRM): bez blokady (u461) i z nowym kluczem wspólnego obrazu
+    /// ekranów (`image_span`) — kopie ekranów mają swój wspólny obraz (`spans` — klucze w tej kopii: stary → nowy).
+    private static func freshCopy(_ item: SceneItem, spans: inout [String: String]) -> SceneItem {
+        var out = item
+        out.locked = nil
+        if let span = out.params["image_span"]?.string {
+            let key = spans[span] ?? newID()
+            spans[span] = key
+            out.params["image_span"] = .text(key)
+        }
+        return out
+    }
+
     /// Kopie jednostek zaznaczenia: elementy z nowymi id, grupy jednostek (i grupy w nich) z nowymi id i nazwami kopii; grupy
     /// nad jednostką zostają (kopia elementu z grupy zostaje w tej grupie). `place` — położenie kopii (przesunięcie albo odbicie).
     private static func copyUnits(_ items: [SceneItem], _ selection: Set<String>, _ names: [String: String],
@@ -370,6 +383,7 @@ enum SceneGroups {
         var used = Set(names.values)
         var created: [SceneItem] = []
         var map: [String: String] = [:]
+        var spans: [String: String] = [:]
         for unit in list {
             var remap: [String: String] = [:]
             for id in unit.items {
@@ -387,7 +401,7 @@ enum SceneGroups {
                     nextNames[copy] = name
                     own.append(copy)
                 }
-                var placed = place(item)
+                var placed = freshCopy(place(item), spans: &spans)
                 placed.id = newID()
                 map[item.id] = placed.id
                 // Kopia urządzenia bez adresu DMX (u408) — adres ma jedno urządzenie; nowe dostaje go w „Adresy DMX”.
@@ -508,6 +522,7 @@ enum SceneGroups {
                 for g in own where groupNames[g] == nil { groupNames[g] = names[g] ?? "Grupa" }
                 let c = SceneLayout.coords(axis, item.x, item.y)
                 var local = item
+                local.locked = nil
                 local.x = r3(c.along - along)
                 local.y = r3(c.across - across)
                 local.rotation = SceneGeometry.normalize(item.rotation - axis.rotation)
@@ -533,6 +548,7 @@ enum SceneGroups {
         var nextNames = names
         var used = Set(names.values)
         var created: [SceneItem] = []
+        var spans: [String: String] = [:]
         for item in block.items {
             var groups: [String] = []
             for g in path(item) {
@@ -548,7 +564,7 @@ enum SceneGroups {
                 nextNames[id] = name
                 groups.append(id)
             }
-            var placed = item
+            var placed = freshCopy(item, spans: &spans)
             placed.id = newID()
             placed.x = r3(px + item.x * c - item.y * s)
             placed.y = r3(py + item.x * s + item.y * c)

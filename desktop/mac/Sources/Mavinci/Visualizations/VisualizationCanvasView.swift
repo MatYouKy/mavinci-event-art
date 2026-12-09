@@ -587,6 +587,9 @@ final class VisualizationSCNView: SCNView {
         let video: String?
         let videoReady: Bool
         let gain: Double
+        /// Wspólny obraz na kilka ekranów (u461): część obrazu na tym ekranie i klucz zestawu (jeden odtwarzacz wideo na zestaw).
+        let span: SceneGraphics.Span?
+        let spanKey: String?
         /// Parkiet z próbką podłogi ze zdjęcia: czy obraz próbki jest już wczytany (u407).
         let surfaceReady: Bool
         /// Światła włączone (u413): barwa i jasność światła urządzenia (szkło i odbłyśnik świecą); `nil` — zwykły wygląd.
@@ -680,6 +683,8 @@ final class VisualizationSCNView: SCNView {
     private var bounds: CGRect?
     private var fittedKey: String?
     private var drag: Drag?
+    /// Zablokowane elementy pod przeciąganiem (u461) — po przeciągnięciu (obrót widoku zamiast przesunięcia) komunikat.
+    private var lockedTouch: Set<String>?
     private var materials: [String: SCNMaterial] = [:]
     /// Siatki kompozycji dekoracji (ustawienia + część) — wspólne dla wszystkich stołów z tą samą kompozycją.
     private var decorGeometries: [String: SCNGeometry] = [:]
@@ -807,6 +812,7 @@ final class VisualizationSCNView: SCNView {
     private func syncItems() {
         var seen = Set<String>()
         var number = 0
+        let spans = SceneGraphics.spans(store.items, entry: entry)
         for item in store.items {
             seen.insert(item.id)
             var tableNumber: Int?
@@ -819,6 +825,7 @@ final class VisualizationSCNView: SCNView {
                               graphic: graphic, pictureReady: graphic.map { store.graphicImages[$0] != nil } ?? false,
                               video: video, videoReady: video.map { store.videoURLs[$0] != nil } ?? false,
                               gain: SceneGraphics.gain(SceneGraphics.level(item)),
+                              span: spans[item.id], spanKey: spans[item.id] == nil ? nil : SceneGraphics.span(item),
                               surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
                               glow: glowByItem[item.id].map { ItemGlow(color: $0.color, level: $0.level) },
                               support: SceneGeometry.standSupport(item, store.items),
@@ -837,7 +844,7 @@ final class VisualizationSCNView: SCNView {
         // dopóki gra jakieś wideo.
         var playing = Set<String>()
         for item in store.items where itemNodes[item.id]?.key.videoReady == true {
-            if let video = SceneGraphics.video(item) { playing.insert(Self.playerKey(item.id, video)) }
+            if let video = SceneGraphics.video(item) { playing.insert(Self.playerKey(itemNodes[item.id]?.key.spanKey ?? item.id, video)) }
         }
         for key in Array(videoPlayers.keys) where !playing.contains(key) {
             videoPlayers[key]?.player.pause()
@@ -846,7 +853,8 @@ final class VisualizationSCNView: SCNView {
         view?.rendersContinuously = !videoPlayers.isEmpty
     }
 
-    /// Odtwarzacz wideo ekranu (jeden na element i plik): w pętli, bez dźwięku, strumieniem z podpisanego adresu.
+    /// Odtwarzacz wideo ekranu (jeden na element i plik; wspólny obraz kilku ekranów — u461 — jeden na zestaw, ekrany grają
+    /// razem): w pętli, bez dźwięku, strumieniem z podpisanego adresu.
     private var videoPlayers: [String: (player: AVQueuePlayer, looper: AVPlayerLooper)] = [:]
 
     private static func playerKey(_ itemID: String, _ video: String) -> String { "\(itemID)|\(video)" }
@@ -874,6 +882,17 @@ final class VisualizationSCNView: SCNView {
         let element = SCNGeometryElement(indices: [UInt16(0), 1, 2, 0, 2, 3], primitiveType: .triangles)
         return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals), SCNGeometrySource(textureCoordinates: uv)],
                            elements: [element])
+    }
+
+    /// Wycinek obrazu na froncie: bez wspólnego obrazu — `coverCrop`; wspólny obraz kilku ekranów (u461, jak `spanCrop` w CRM) —
+    /// obraz przycięty do proporcji całości, z niego część ekranu (y od góry obrazu, części — od dołu).
+    private static func pictureCrop(image: Double, screen: Double, span: SceneGraphics.Span?) -> CGRect {
+        guard let span else { return coverCrop(image: image, screen: screen) }
+        let c = coverCrop(image: image, screen: span.width / span.height)
+        let x0 = Double(c.minX), y0 = Double(c.minY), w = Double(c.width), h = Double(c.height)
+        let x: Double = x0 + span.a0 * w
+        let y: Double = y0 + (1 - span.b1) * h
+        return CGRect(x: x, y: y, width: (span.a1 - span.a0) * w, height: (span.b1 - span.b0) * h)
     }
 
     /// Wycinek obrazu o proporcjach `image` wypełniający front o proporcjach `screen` (jak `coverCrop` w CRM).
@@ -971,11 +990,15 @@ final class VisualizationSCNView: SCNView {
         let aspect = screen.width / screen.height
         let plane: SCNGeometry
         let m = SCNMaterial()
+        let imageAspect = Double(image.width) / Double(max(1, image.height))
         // Wideo (u422): odtwarzacz jako obraz frontu, wycinek z proporcji klatki (klatka ma proporcje filmu).
-        if let video = key.video, key.videoReady, let player = videoPlayer(item.id, video) {
-            plane = croppedQuad(width: screen.width, height: screen.height,
-                                crop: Self.coverCrop(image: Double(image.width) / Double(max(1, image.height)), screen: aspect))
+        if let video = key.video, key.videoReady, let player = videoPlayer(key.spanKey ?? item.id, video) {
+            plane = croppedQuad(width: screen.width, height: screen.height, crop: Self.pictureCrop(image: imageAspect, screen: aspect, span: key.span))
             m.diffuse.contents = player
+        } else if let span = key.span {
+            // Wspólny obraz na kilka ekranów (u461): cały obraz, na froncie jego część.
+            plane = croppedQuad(width: screen.width, height: screen.height, crop: Self.pictureCrop(image: imageAspect, screen: aspect, span: span))
+            m.diffuse.contents = image
         } else {
             let cacheKey = "\(path)#\(String(format: "%.4f", aspect))"
             let cropped: CGImage
@@ -2166,6 +2189,7 @@ final class VisualizationSCNView: SCNView {
 
     func pointerDown(_ event: NSEvent, secondary: Bool) {
         guard let view else { return }
+        lockedTouch = nil
         let p = view.convert(event.locationInWindow, from: nil)
         if let pick = controller.pick, !secondary {
             if let at = floorPoint(p) { store.handlePick(pick, at: at) }
@@ -2297,6 +2321,11 @@ final class VisualizationSCNView: SCNView {
             return
         }
         if command || shift {
+            // Zablokowane (u461) — bez obrotu.
+            if command && chosen.contains(item.id) && store.canEdit && store.refuseLocked(chosen, "obrócić") {
+                drag = nil
+                return
+            }
             if command && chosen.contains(item.id) && store.canEdit {
                 drag = .rotate(rotation(of: item, at: p), moved: false)
                 return
@@ -2313,8 +2342,11 @@ final class VisualizationSCNView: SCNView {
             picked = store.selection
         }
         // Niezaznaczony element (u431): kliknięcie zaznacza, przeciągnięcie obraca widok jak tło — przesuwa się dopiero zaznaczony
-        // element (bez przypadkowych przesunięć, a widok obraca się także nad parkietem, sceną czy stołami).
-        guard picked.contains(item.id), store.canEdit else {
+        // element (bez przypadkowych przesunięć, a widok obraca się także nad parkietem, sceną czy stołami); tak samo zablokowany
+        // (u461 — kopia Option + przeciągnięciem jest dozwolona: kopia nie jest zablokowana).
+        let blocked = picked.contains(item.id) && store.canEdit && !copying ? store.lockedAmong(picked).map(\.id) : []
+        lockedTouch = blocked.isEmpty ? nil : Set(blocked)
+        guard picked.contains(item.id), store.canEdit, blocked.isEmpty else {
             let orbit = controller.mode == .walk || (controller.mode == .perspective && !shift)
             drag = .camera(orbit: orbit, last: p, moved: false, secondary: false, travel: 0, pick: item.id,
                            pivot: orbit ? pivotAt(p, hit: hit) : nil)
@@ -2616,8 +2648,12 @@ final class VisualizationSCNView: SCNView {
     func pointerUp(_ event: NSEvent) {
         guard let current = drag else { return }
         drag = nil
+        let locked = lockedTouch
+        lockedTouch = nil
         switch current {
-        case .camera(_, _, let moved, let secondary, _, let pick, _):
+        case .camera(_, _, let moved, let secondary, let travel, let pick, _):
+            // Przeciągnięcie zablokowanego (u461): widok się obrócił — powód zamiast przesunięcia.
+            if moved, travel > 6, let locked { store.refuseLocked(locked, "przesunąć") }
             if moved { break }
             // Prawy przycisk bez przeciągania — menu; lewy w niezaznaczony element — zaznacza go, w tło — bez zaznaczenia.
             if secondary {
@@ -2924,7 +2960,15 @@ final class VisualizationSCNView: SCNView {
         if store.blocks != nil {
             menu.addItem(menuItem("Zapisz w bibliotece…", enabled: store.canSaveBlocks) { store.askSaveBlock() })
         }
+        // Wspólny obraz na zaznaczone ekrany (u461).
+        let screens = store.spanTargets.count
+        if screens >= 2 {
+            menu.addItem(menuItem("Jeden obraz na \(screens) \(SceneGraphics.screensWord(screens))…", enabled: edit) { store.chooseSpan(video: false) })
+        }
         menu.addItem(.separator())
+        // Kłódka (u461): bez przesuwania, obracania i usuwania.
+        let allLocked = store.lockedAmong(store.selection).count == store.selection.count
+        menu.addItem(menuItem(allLocked ? "Odblokuj" : "Zablokuj", enabled: edit) { store.setLocked(store.selection, !allLocked) })
         menu.addItem(menuItem("Usuń…", enabled: edit) { store.askRemoval() })
         NSMenu.popUpContextMenu(menu, with: event, for: view)
     }

@@ -317,8 +317,11 @@ struct SceneItem: Codable, Identifiable, Equatable {
     /// Kompozycja dekoracji (rodzaj `composition`, `VisualizationDecor.swift`): kopia ustawień — wazon albo świecznik i pióra
     /// z magazynu; `params["library"]` — kompozycja z biblioteki, z której ją wstawiono.
     var decor: DecorConfig? = nil
+    /// Blokada (u461, kłódka, jak `locked` w CRM): bez przesuwania, obracania i usuwania; parametry zostają do zmiany. `nil` — bez.
+    var locked: Bool? = nil
 
     func number(_ key: String, _ fallback: Double) -> Double { params[key]?.number ?? fallback }
+    var isLocked: Bool { locked == true }
 }
 
 /// Obszar sali z trybu „Sala” (jak `SceneRoomShape` w CRM, `visualizationRoomShapes.ts`): prostokąt albo owal — dodany,
@@ -1629,6 +1632,98 @@ enum SceneGraphics {
     static func setLevel(_ level: Int, in item: inout SceneItem) {
         let n = min(100, max(0, level))
         item.params["screen_level"] = n == 100 ? nil : .number(Double(n))
+    }
+
+    // MARK: Wspólny obraz na kilka ekranów (u461, jak `itemSpan`, `withoutGraphic`, `screenSpans` w CRM)
+
+    /// Część obrazu na froncie ekranu (od lewej widza `a0`, od dołu `b0`, do prawej `a1`, do góry `b1` — 0–1) i wymiary całego
+    /// obrazu [m] (ekrany obok siebie bez przerw).
+    struct Span: Equatable {
+        let a0: Double, b0: Double, a1: Double, b1: Double
+        let width: Double, height: Double
+    }
+
+    /// „2 ekrany”, „5 ekranów”, „22 ekrany”.
+    static func screensWord(_ n: Int) -> String {
+        n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "ekrany" : "ekranów"
+    }
+
+    /// Klucz wspólnego obrazu (`params["image_span"]`) — tylko z grafiką.
+    static func span(_ item: SceneItem) -> String? {
+        guard let value = item.params["image_span"]?.string, !value.isEmpty, path(item) != nil else { return nil }
+        return value
+    }
+
+    /// Parametry bez grafiki, wideo i wspólnego obrazu ekranów (jasność ekranu zostaje).
+    static func clear(_ item: inout SceneItem) {
+        item.params["image"] = nil
+        item.params["video"] = nil
+        item.params["image_span"] = nil
+    }
+
+    /// Części wspólnego obrazu (jak `screenSpans` w CRM): ekrany z tym samym kluczem i grafiką; kolejność od lewej do prawej widza
+    /// wzdłuż średniego kierunku „w prawo” frontów, ekrany nachodzące na siebie w tym rzucie — w jednej kolumnie; szerokość obrazu
+    /// — suma szerokości kolumn, wysokość — od najniższego spodu do najwyższego wierzchu.
+    static func spans(_ items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?) -> [String: Span] {
+        struct Front { let id: String; let center: SIMD3<Double>; let yaw: Double; let width: Double; let height: Double }
+        struct Row { let id: String; let lo: Double; let hi: Double; let w: Double; let z0: Double; let z1: Double }
+        var sets: [String: [Front]] = [:]
+        var order: [String] = []
+        for item in items {
+            guard let key = span(item), let image = path(item), let screen = SceneGeometry.screen(item, entry(item)),
+                  screen.width > 0, screen.height > 0 else { continue }
+            let id = "\(key)|\(image)"
+            if sets[id] == nil { order.append(id) }
+            sets[id, default: []].append(Front(id: item.id, center: screen.center, yaw: screen.yaw, width: screen.width, height: screen.height))
+        }
+        var out: [String: Span] = [:]
+        for id in order {
+            guard let list = sets[id] else { continue }
+            var rx = 0.0, ry = 0.0
+            for f in list {
+                let t = f.yaw * .pi / 180
+                rx += -sin(t)
+                ry += cos(t)
+            }
+            let rl = (rx * rx + ry * ry).squareRoot()
+            if rl > 1e-9 { rx /= rl; ry /= rl } else { rx = 1; ry = 0 }
+            var rows: [Row] = list.map { (f: Front) -> Row in
+                let t = f.yaw * .pi / 180
+                let c: Double = f.center.x * rx + f.center.y * ry
+                let half: Double = f.width / 2 * (-sin(t) * rx + cos(t) * ry)
+                return Row(id: f.id, lo: Swift.min(c - half, c + half), hi: Swift.max(c - half, c + half), w: f.width,
+                           z0: f.center.z - f.height / 2, z1: f.center.z + f.height / 2)
+            }
+            rows.sort { (p: Row, q: Row) -> Bool in
+                let a = p.lo + p.hi, b = q.lo + q.hi
+                return a != b ? a < b : p.id < q.id
+            }
+            var columns: [(lo: Double, hi: Double, w: Double, rows: [Row])] = []
+            for row in rows {
+                if let last = columns.last {
+                    let overlap = Swift.min(last.hi, row.hi) - Swift.max(last.lo, row.lo)
+                    if overlap > 0.5 * Swift.min(last.hi - last.lo, row.hi - row.lo) {
+                        columns[columns.count - 1] = (Swift.min(last.lo, row.lo), Swift.max(last.hi, row.hi), Swift.max(last.w, row.w), last.rows + [row])
+                        continue
+                    }
+                }
+                columns.append((row.lo, row.hi, row.w, [row]))
+            }
+            let total: Double = columns.reduce(0) { $0 + $1.w }
+            let bottom: Double = rows.map(\.z0).min() ?? 0
+            let height: Double = (rows.map(\.z1).max() ?? 1) - bottom
+            guard total > 0, height > 0 else { continue }
+            var u = 0.0
+            for column in columns {
+                for row in column.rows {
+                    let u0: Double = u + (column.w - row.w) / 2
+                    out[row.id] = Span(a0: u0 / total, b0: (row.z0 - bottom) / height, a1: (u0 + row.w) / total, b1: (row.z1 - bottom) / height,
+                                       width: total, height: height)
+                }
+                u += column.w
+            }
+        }
+        return out
     }
 
     /// Telewizor (u460) albo inny sprzęt z ekranem (do „Powiel na telewizory”): nazwa z karty („telewizor”, „TV”, „monitor”,

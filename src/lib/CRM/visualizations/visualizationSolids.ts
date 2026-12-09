@@ -9,7 +9,7 @@ import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallDiameter, mirrorBallMotorOf, roomBounds, sceneKindInfo,
   seatingChairs, speakerCabinets, speakerLaid, speakerPole,
   speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, TRUSS_HORIZON,
-  trussHorizon, tvOf, type SceneCatalogEntry, type SceneFloor,
+  trussHorizon, tvOf, itemGraphic, itemSpan, type SceneCatalogEntry, type SceneFloor, type ScreenSpan,
   type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
@@ -722,6 +722,72 @@ export function itemScreen(item: SceneItem, entry: SceneCatalogEntry | null): {
   return { corners: [at(-1, z0), at(1, z0), at(1, z1), at(-1, z1)], width, height };
 }
 
+
+/**
+ * Wspólny obraz na kilka ekranów (u461, jak media serwer albo procesor LED z jednym źródłem): ekrany z tym samym kluczem
+ * `params.image_span` i tą samą grafiką. Kolejność od lewej do prawej widza — wzdłuż średniego kierunku „w prawo” frontów
+ * (rzut środków); ekrany nachodzące na siebie w tym rzucie (jeden nad drugim) — w jednej kolumnie. Szerokość obrazu to suma
+ * szerokości kolumn (ekrany obok siebie bez przerw, ekran pochylony — swoją szerokością), wysokość — od najniższego spodu do
+ * najwyższego wierzchu. Pojedynczy ekran — cały obraz (jak bez wspólnego obrazu).
+ */
+export function screenSpans(items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null): Map<string, ScreenSpan> {
+  type Front = { id: string; corners: [number, number, number][]; width: number };
+  const sets = new Map<string, Front[]>();
+  for (const item of items) {
+    const key = itemSpan(item);
+    if (!key) continue;
+    const screen = itemScreen(item, entryOf(item));
+    if (!screen || !(screen.width > 0) || !(screen.height > 0)) continue;
+    const id = `${key}|${itemGraphic(item)}`;
+    const list = sets.get(id) ?? [];
+    list.push({ id: item.id, corners: screen.corners, width: screen.width });
+    sets.set(id, list);
+  }
+  const out = new Map<string, ScreenSpan>();
+  for (const list of sets.values()) {
+    let rx = 0;
+    let ry = 0;
+    for (const f of list) {
+      const dx = f.corners[1][0] - f.corners[0][0];
+      const dy = f.corners[1][1] - f.corners[0][1];
+      const l = Math.hypot(dx, dy);
+      if (l > 1e-9) { rx += dx / l; ry += dy / l; }
+    }
+    const rl = Math.hypot(rx, ry);
+    [rx, ry] = rl > 1e-9 ? [rx / rl, ry / rl] : [1, 0];
+    const rows = list.map((f) => {
+      const p0 = f.corners[0][0] * rx + f.corners[0][1] * ry;
+      const p1 = f.corners[1][0] * rx + f.corners[1][1] * ry;
+      const zs = f.corners.map((c) => c[2]);
+      return { id: f.id, lo: Math.min(p0, p1), hi: Math.max(p0, p1), w: f.width, z0: Math.min(...zs), z1: Math.max(...zs) };
+    }).sort((p, q) => (p.lo + p.hi) - (q.lo + q.hi) || (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
+    const columns: { lo: number; hi: number; w: number; rows: typeof rows }[] = [];
+    for (const row of rows) {
+      const col = columns[columns.length - 1];
+      const overlap = col ? Math.min(col.hi, row.hi) - Math.max(col.lo, row.lo) : -1;
+      if (col && overlap > 0.5 * Math.min(col.hi - col.lo, row.hi - row.lo)) {
+        col.lo = Math.min(col.lo, row.lo);
+        col.hi = Math.max(col.hi, row.hi);
+        col.w = Math.max(col.w, row.w);
+        col.rows.push(row);
+      } else {
+        columns.push({ lo: row.lo, hi: row.hi, w: row.w, rows: [row] });
+      }
+    }
+    const W = columns.reduce((sum, col) => sum + col.w, 0);
+    const Z0 = Math.min(...rows.map((r) => r.z0));
+    const H = Math.max(...rows.map((r) => r.z1)) - Z0;
+    let u = 0;
+    for (const col of columns) {
+      for (const row of col.rows) {
+        const u0 = u + (col.w - row.w) / 2;
+        out.set(row.id, { part: [u0 / W, (row.z0 - Z0) / H, (u0 + row.w) / W, (row.z1 - Z0) / H], canvas: [W, H] });
+      }
+      u += col.w;
+    }
+  }
+  return out;
+}
 
 /**
  * Okno / drzwi przy najbliższej ścianie (do `maxDistance` m): punkt na ścianie i kierunek prostopadły do niej. Ściany —

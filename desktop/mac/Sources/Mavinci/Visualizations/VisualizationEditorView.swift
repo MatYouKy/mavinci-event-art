@@ -139,13 +139,17 @@ struct VisualizationEditorView: View {
     }
 
     private func removalText(_ ids: [String]) -> String {
+        // Zablokowane (u461) zostają — dopisek jak w CRM.
+        let kept = store.pendingRemovalKept > 0 ? " Zablokowane (\(store.pendingRemovalKept)) zostaną." : ""
         let list = SceneGroups.units(store.items, Set(ids))
         if list.count == 1, list[0].group {
             let name = store.groupNames[list[0].key] ?? "Grupa"
-            return "Grupa „\(name)” (\(list[0].items.count) el.) zniknie ze sceny. Cofniesz to ⌘Z."
+            return "Grupa „\(name)” (\(list[0].items.count) el.) zniknie ze sceny. Cofniesz to ⌘Z.\(kept)"
         }
-        if ids.count == 1, let item = store.items.first(where: { $0.id == ids[0] }) { return "„\(item.name)” zniknie ze sceny. Cofniesz to ⌘Z." }
-        return "Zaznaczone elementy (\(ids.count)) znikną ze sceny. Cofniesz to ⌘Z."
+        if ids.count == 1, let item = store.items.first(where: { $0.id == ids[0] }) {
+            return "„\(item.name)” zniknie ze sceny. Cofniesz to ⌘Z.\(kept)"
+        }
+        return "Zaznaczone elementy (\(ids.count)) znikną ze sceny. Cofniesz to ⌘Z.\(kept)"
     }
 
     /// „Zapisz” / ⌘S: najpierw kończy edycję pola tekstowego (wpisana wartość trafia do sceny), potem zapis.
@@ -211,6 +215,9 @@ struct VisualizationEditorView: View {
         VStack(alignment: .leading, spacing: 12) {
             if store.selection.count > 1 {
                 VisualizationSelectionPanel(store: store) { scene.repeatOpen = true }
+                // Ustawienia każdego elementu zaznaczonej grupy jeden pod drugim (u461).
+                VisualizationGroupItemsPanel(store: store, ceiling: ceiling) { item in picker = (item.kind, item.id, item.kind.pickerQuery ?? "") }
+                    .id(store.selection.sorted().joined(separator: "|"))
             } else if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }) {
                 VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id, item.kind.pickerQuery ?? "") }
             } else {
@@ -775,6 +782,8 @@ struct VisualizationItemPanel: View {
     @ObservedObject var store: VisualizationsStore
     let item: SceneItem
     let ceiling: Double?
+    /// Element zaznaczonej grupy w stosie paneli (u461): „Powiel”, „Powiel symetrycznie” i „Usuń” — tylko ten element.
+    var inGroup = false
     let changeEquipment: () -> Void
 
     private var entry: SceneCatalogItem? { item.equipmentId.flatMap { store.catalog[$0] } }
@@ -806,10 +815,21 @@ struct VisualizationItemPanel: View {
         Binding(get: { get(item) }, set: { v in store.update(item.id) { set(&$0, v) } })
     }
 
+    /// Zablokowany element (u461): położenie, kierunek i wysokość podstawy — tylko do odczytu.
+    private var fixed: Bool { item.isLocked }
+
     var body: some View {
         LocationPanel(title: item.kind.label, symbol: item.kind.symbol) {
             VStack(alignment: .leading, spacing: 8) {
-                if let top = SceneGroups.path(item).first {
+                // Kłódka (u461): bez przesuwania, obracania i usuwania; parametry zostają do zmiany.
+                Toggle(isOn: Binding(get: { item.isLocked }, set: { store.setLocked([item.id], $0) })) {
+                    Label(item.isLocked ? "Zablokowany" : "Zablokuj", systemImage: item.isLocked ? "lock.fill" : "lock.open")
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+                .disabled(!store.canEdit)
+                .help(item.isLocked ? "Kliknij, aby odblokować" : "Zablokuj — bez przesuwania, obracania i usuwania (parametry zostają do zmiany)")
+                if !inGroup, let top = SceneGroups.path(item).first {
                     HStack {
                         Text("W grupie „\(store.groupNames[top] ?? "Grupa")”").font(.caption).lineLimit(1)
                         Spacer()
@@ -836,15 +856,15 @@ struct VisualizationItemPanel: View {
                 }
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                     GridRow {
-                        field("X [m]", value({ $0.x }, { $0.x = ($1 * 1000).rounded() / 1000 }))
-                        field("Y [m]", value({ $0.y }, { $0.y = ($1 * 1000).rounded() / 1000 }))
+                        field("X [m]", value({ $0.x }, { $0.x = ($1 * 1000).rounded() / 1000 }), fixed: fixed)
+                        field("Y [m]", value({ $0.y }, { $0.y = ($1 * 1000).rounded() / 1000 }), fixed: fixed)
                     }
                     GridRow {
-                        field("Kierunek [°]", value({ $0.rotation }, { $0.rotation = SceneGeometry.normalize($1) }))
+                        field("Kierunek [°]", value({ $0.rotation }, { $0.rotation = SceneGeometry.normalize($1) }), fixed: fixed)
                         if !SceneKind.lockedHeight.contains(item.kind) {
                             field(item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]"
                                     : item.kind == .mirror_ball ? "Wysokość zawieszenia [m]" : "Wysokość podstawy [m]",
-                                  value({ $0.z }, { $0.z = min(50, max(-5, $1)) }))
+                                  value({ $0.z }, { $0.z = min(50, max(-5, $1)) }), fixed: fixed)
                         }
                     }
                     if item.kind == .speaker {
@@ -1018,8 +1038,10 @@ struct VisualizationItemPanel: View {
                     .font(.caption).foregroundStyle(ceiling.map { top > $0 - 0.1 } == true ? Color.red : Color.secondary)
                 if store.canEdit {
                     HStack {
-                        Button { store.duplicateSelection() } label: { Label("Powiel", systemImage: "plus.square.on.square") }
-                        Button(role: .destructive) { store.askRemoval() } label: { Label("Usuń", systemImage: "trash") }
+                        Button { store.duplicateItems(inGroup ? [item.id] : store.selection) } label: { Label("Powiel", systemImage: "plus.square.on.square") }
+                        Button(role: .destructive) { store.askRemoval(inGroup ? [item.id] : store.selection) } label: { Label("Usuń", systemImage: "trash") }
+                            .disabled(fixed)
+                            .help(fixed ? "Zablokowany — odblokuj kłódkę, aby usunąć" : "")
                     }
                 }
             }
@@ -1081,14 +1103,15 @@ struct VisualizationItemPanel: View {
             Text("Względem osi symetrii (w lewo patrząc ze sceny — plus)").font(.caption).foregroundStyle(.secondary)
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                 GridRow {
-                    field("Od osi [m]", Binding(get: { (c.across * 1000).rounded() / 1000 }, set: { move(along: c.along, across: $0) }))
-                    field("Od sceny [m]", Binding(get: { (c.along * 1000).rounded() / 1000 }, set: { move(along: $0, across: c.across) }))
+                    field("Od osi [m]", Binding(get: { (c.across * 1000).rounded() / 1000 }, set: { move(along: c.along, across: $0) }), fixed: fixed)
+                    field("Od sceny [m]", Binding(get: { (c.along * 1000).rounded() / 1000 }, set: { move(along: $0, across: c.across) }), fixed: fixed)
                 }
             }
             if store.canEdit {
                 HStack {
                     Button { move(along: c.along, across: 0) } label: { Label("Na oś", systemImage: "scope") }
-                    Button { store.mirrorSelection() } label: { Label("Powiel symetrycznie", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+                        .disabled(fixed)
+                    Button { store.mirrorItems(inGroup ? [item.id] : store.selection) } label: { Label("Powiel symetrycznie", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
                         .help("Kopia po drugiej stronie osi (położenie i kierunek odbite)")
                 }
                 .controlSize(.small)
@@ -1722,7 +1745,7 @@ struct VisualizationItemPanel: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text("Od linii odniesienia").font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .bottom, spacing: 8) {
-                field("Najbliższa krawędź [m]", Binding(get: { (d.nearest * 100).rounded() / 100 }, set: { store.setReferenceDistance(item.id, $0) }))
+                field("Najbliższa krawędź [m]", Binding(get: { (d.nearest * 100).rounded() / 100 }, set: { store.setReferenceDistance(item.id, $0) }), fixed: fixed)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Środek: \(format(d.center)) m").font(.caption)
                     Text("Wzdłuż linii: \(format(d.along)) m").font(.caption)
@@ -1801,11 +1824,12 @@ struct VisualizationItemPanel: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 
-    private func field(_ title: String, _ binding: Binding<Double>) -> some View {
+    /// Pole liczby; `fixed` — położenie zablokowanego elementu (u461), tylko do odczytu.
+    private func field(_ title: String, _ binding: Binding<Double>, fixed: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             TextField(title, value: binding, format: .number.precision(.fractionLength(0...3)))
-                .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit)
+                .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit || fixed)
         }
     }
 
@@ -2004,13 +2028,25 @@ struct VisualizationSelectionPanel: View {
         return text + ". ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — element w grupie, prawy przycisk — menu."
     }
 
+    /// Zaznaczone elementy (kolejność jak w scenie).
+    private var chosen: [SceneItem] { store.items.filter { store.selection.contains($0.id) } }
+
     var body: some View {
         let units = store.units
         let many = units.count >= 2
         let hasGroup = units.contains { $0.group }
+        let lockedCount = chosen.filter(\.isLocked).count
+        let allLocked = lockedCount == store.selection.count
         return LocationPanel(title: title, symbol: "square.on.square.dashed") {
             VStack(alignment: .leading, spacing: 8) {
-                Text(summary).font(.caption).foregroundStyle(.secondary)
+                // Kłódka (u461): wszystkie zaznaczone — bez przesuwania, obracania i usuwania.
+                Toggle(isOn: Binding(get: { allLocked }, set: { store.setLocked(store.selection, $0) })) {
+                    Label(allLocked ? "Zablokowane" : "Zablokuj wszystkie", systemImage: allLocked ? "lock.fill" : "lock.open")
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+                .disabled(!store.canEdit)
+                Text(summary + (lockedCount > 0 && !allLocked ? " Zablokowane: \(lockedCount)." : "")).font(.caption).foregroundStyle(.secondary)
                 if store.canEdit {
                     HStack {
                         Button { store.group() } label: { Label("Grupuj", systemImage: "rectangle.3.group") }
@@ -2050,8 +2086,76 @@ struct VisualizationSelectionPanel: View {
                         Button(role: .destructive) { store.askRemoval() } label: { Label("Usuń", systemImage: "trash") }
                     }
                 }
+                spanTools
                 // Światło zaznaczonych urządzeń (u413) — wszystkim naraz.
                 FixtureLightFields(store: store, ids: store.selection)
+            }
+        }
+    }
+
+    /// Wspólny obraz na zaznaczone ekrany (u461, jak w CRM): co najmniej dwa ekrany (LED, telewizory, ścianki) — grafika albo
+    /// wideo jako jeden obraz na wszystkie, wymiary całości.
+    @ViewBuilder private var spanTools: some View {
+        let screens = store.spanTargets
+        if screens.count >= 2 {
+            let key = SceneGraphics.span(screens[0])
+            let image = SceneGraphics.path(screens[0])
+            let shared = key != nil && screens.allSatisfy { SceneGraphics.span($0) == key && SceneGraphics.path($0) == image }
+            let span: SceneGraphics.Span? = shared
+                ? SceneGraphics.spans(store.items, entry: { item in item.equipmentId.flatMap { store.catalog[$0]?.catalog } })[screens[0].id] : nil
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Jeden obraz na \(screens.count) \(SceneGraphics.screensWord(screens.count))").font(.caption).foregroundStyle(.secondary)
+                if let span {
+                    Text("Cały obraz \(Self.metres(span.width)) × \(Self.metres(span.height)) m — na każdym ekranie jego część, od lewej do prawej patrząc na ekrany.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                if store.canEdit {
+                    HStack {
+                        Button { store.chooseSpan(video: false) } label: { Label("Grafika…", systemImage: "photo") }
+                        if screens.allSatisfy({ SceneGraphics.videoKinds.contains($0.kind) }) {
+                            Button { store.chooseSpan(video: true) } label: { Label("Wideo MP4…", systemImage: "film") }
+                        }
+                        if screens.contains(where: { SceneGraphics.path($0) != nil }) {
+                            Button { store.removeSpan() } label: { Label("Usuń", systemImage: "trash") }
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+        }
+    }
+
+    private static func metres(_ v: Double) -> String {
+        String(format: "%g", (v * 100).rounded() / 100).replacingOccurrences(of: ".", with: ",")
+    }
+}
+
+/// Elementy zaznaczonej grupy jeden pod drugim (u461, jak `GroupItemPanels` w CRM): nagłówek (rozwiń / zwiń), pod nim panel
+/// elementu — ustawienia bez rozgrupowania (np. subwoofer, sztyca i LINA na uchwycie). Do czterech elementów — rozwinięte.
+struct VisualizationGroupItemsPanel: View {
+    @ObservedObject var store: VisualizationsStore
+    let ceiling: Double?
+    let changeEquipment: (SceneItem) -> Void
+    @State private var open: [String: Bool] = [:]
+
+    var body: some View {
+        let chosen = store.items.filter { store.selection.contains($0.id) }
+        let auto = chosen.count <= 4
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(chosen) { item in
+                DisclosureGroup(isExpanded: Binding(get: { open[item.id] ?? auto }, set: { open[item.id] = $0 })) {
+                    VisualizationItemPanel(store: store, item: item, ceiling: ceiling, inGroup: true) { changeEquipment(item) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.kind.symbol).foregroundStyle(item.kind.color)
+                        Text(item.name).lineLimit(1)
+                        Spacer()
+                        Text(item.kind.label).font(.caption).foregroundStyle(.secondary)
+                        if item.isLocked { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
             }
         }
     }

@@ -7,7 +7,8 @@ import {
   AlertTriangle, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
   Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
-  ChevronDown, ChevronUp, Film, ImageMinus, ImagePlus, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, UserRound, X,
+  ChevronDown, ChevronUp, Film, ImageMinus, ImagePlus, Lock, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, Unlock,
+  UserRound, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -24,7 +25,7 @@ import {
   type PoleRiderChoice,
   fixSpeakerStacks, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
-  VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemVideo, screenLevel, withScreenLevel,
+  VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemSpan, itemVideo, screenLevel, withScreenLevel, withoutGraphic,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
   stageTopColor, stageTopCover, withItemDmx,
   TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide, TRUSS_HORIZON_SIDES,
@@ -44,7 +45,7 @@ import {
   placeBlock, rotateSelection, selectionUnits, ungroupSelection, usedGroupNames, type AlignMode, type CopyResult, type SceneBlock,
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
-import { snapToWall, standSupport, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
+import { screenSpans, snapToWall, standSupport, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
 import { QSC_KS_SIDE } from '@/lib/CRM/visualizations/visualizationQsc';
 import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
 import {
@@ -125,6 +126,8 @@ type EditorSnapshot = { items: SceneItem[]; room: SceneRoom | null; shapes: Scen
 type EditorMode = 'room' | 'arrange';
 /** Karty stojaków pod telewizor z magazynu według stojaka (u460). */
 type TvStandCards = Partial<Record<TvStandKey, SceneCatalogItem>>;
+/** Wybór pliku dla wspólnego obrazu zaznaczonych ekranów (u461) — zamiast id elementu. */
+const SPAN_TARGET = '#span';
 const isRoomKind = (kind: SceneKind) => ROOM_KINDS.includes(kind);
 const MODES: { mode: EditorMode; label: string; hint: string }[] = [
   { mode: 'room', label: 'Sala', hint: 'Kształt sali, obszary (dodaj, odejmij, część wspólna), słupy, okna, drzwi i źródła prądu. Reszta sceny jest wtedy zablokowana.' },
@@ -580,12 +583,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     try {
       const result = await uploadVisualizationGraphic(id, file, GRAPHIC_MAX_PX);
       if (result.url) setGraphicUrls((current) => ({ ...current, [result.path]: result.url! }));
-      // Nowa grafika zastępuje wideo na ekranie.
-      update(itemId, (item) => {
-        const params: Record<string, SceneParamValue> = { ...item.params, image: result.path };
-        delete params.video;
-        return { ...item, params };
-      });
+      // Nowa grafika zastępuje wideo na ekranie (i wspólny obraz ekranów — u461).
+      update(itemId, (item) => ({ ...item, params: { ...withoutGraphic(item.params), image: result.path } }));
       showSnackbar(`Grafika na „${target.name}” — zapisz wizualizację.`, 'success');
     } catch (error) {
       showSnackbar(errorText(error, 'Nie udało się wgrać grafiki.'), 'error');
@@ -597,12 +596,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     graphicTarget.current = itemId;
     graphicInput.current?.click();
   };
-  const removeGraphic = (itemId: string) => update(itemId, (item) => {
-    const params = { ...item.params };
-    delete params.image;
-    delete params.video;
-    return { ...item, params };
-  });
+  const removeGraphic = (itemId: string) => update(itemId, (item) => ({ ...item, params: withoutGraphic(item.params) }));
 
   // MARK: Wideo i jasność ekranów (u422)
 
@@ -619,7 +613,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         ...(result.video.url ? { [result.video.path]: result.video.url } : {}),
         ...(result.poster.url ? { [result.poster.path]: result.poster.url } : {}),
       }));
-      update(itemId, (item) => ({ ...item, params: { ...item.params, image: result.poster.path, video: result.video.path } }));
+      update(itemId, (item) => ({ ...item, params: { ...withoutGraphic(item.params), image: result.poster.path, video: result.video.path } }));
       showSnackbar(`Wideo na „${target.name}” — zapisz wizualizację.`, 'success');
     } catch (error) {
       showSnackbar(errorText(error, 'Nie udało się wgrać wideo.'), 'error');
@@ -648,13 +642,69 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!targets.size) { showSnackbar('W scenie nie ma telewizora ani monitora (inny sprzęt z ekranem).', 'info'); return; }
     apply(latest.current.map((item) => {
       if (!targets.has(item.id)) return item;
-      const params = withScreenLevel({ ...item.params, image }, screenLevel(source));
+      const params = withScreenLevel({ ...withoutGraphic(item.params), image }, screenLevel(source));
       if (video) params.video = video;
-      else delete params.video;
       return { ...item, params };
     }));
     showSnackbar(`${video ? 'Wideo' : 'Grafika'} z „${source.name}” na ${targets.size} ${targets.size === 1 ? 'ekranie' : 'ekranach'} — zapisz wizualizację.`, 'success');
   };
+  // MARK: Wspólny obraz na kilka ekranów (u461)
+
+  /** Zaznaczone elementy z frontem na grafikę (ekrany LED, telewizory, ścianki) — wspólny obraz. */
+  const spanTargets = () => latest.current.filter((i) => selection.includes(i.id) && canHaveGraphic(i));
+  /**
+   * Jeden obraz albo wideo na wszystkie zaznaczone ekrany (jak jedno źródło na procesorze LED): plik wgrany raz, na każdym
+   * ekranie jego część (`screenSpans`). Klucz zestawu — zaznaczona grupa (albo nowy); wideo tylko na ekranach z wideo (LED,
+   * telewizor), na pozostałych — klatka.
+   */
+  const placeSpan = async (file: File) => {
+    const targets = spanTargets();
+    if (!canEdit || targets.length < 2) return;
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+    showLoader(isVideo ? 'Wgrywam wideo' : 'Wgrywam grafikę', isVideo ? 'Duży plik może się wysyłać kilka minut — nie zamykaj karty.' : 'Proszę chwilę poczekać...');
+    try {
+      let image: string;
+      let video: string | null = null;
+      if (isVideo) {
+        const result = await uploadVisualizationVideo(id, file, GRAPHIC_MAX_PX, VIDEO_MAX_BYTES, VIDEO_POSTER_S);
+        setGraphicUrls((current) => ({
+          ...current,
+          ...(result.video.url ? { [result.video.path]: result.video.url } : {}),
+          ...(result.poster.url ? { [result.poster.path]: result.poster.url } : {}),
+        }));
+        image = result.poster.path;
+        video = result.video.path;
+      } else {
+        const result = await uploadVisualizationGraphic(id, file, GRAPHIC_MAX_PX);
+        if (result.url) setGraphicUrls((current) => ({ ...current, [result.path]: result.url! }));
+        image = result.path;
+      }
+      const single = units.length === 1 && units[0].group ? units[0].key : null;
+      const key = single ?? newId();
+      const chosen = new Set(targets.map((i) => i.id));
+      apply(latest.current.map((item) => {
+        if (!chosen.has(item.id)) return item;
+        const params: Record<string, SceneParamValue> = { ...withoutGraphic(item.params), image, image_span: key };
+        if (video && VIDEO_KINDS.includes(item.kind)) params.video = video;
+        return { ...item, params };
+      }));
+      showSnackbar(`${video ? 'Wideo' : 'Grafika'} na ${targets.length} ekranach jako jeden obraz — zapisz wizualizację.`, 'success');
+    } catch (error) {
+      showSnackbar(errorText(error, isVideo ? 'Nie udało się wgrać wideo.' : 'Nie udało się wgrać grafiki.'), 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+  const chooseSpan = (video: boolean) => {
+    graphicTarget.current = SPAN_TARGET;
+    (video ? videoInput : graphicInput).current?.click();
+  };
+  /** Wspólny obraz zaznaczonych ekranów usunięty (jeden krok cofania). */
+  const removeSpan = () => {
+    const chosen = new Set(spanTargets().map((i) => i.id));
+    apply(latest.current.map((item) => (chosen.has(item.id) && itemGraphic(item) ? { ...item, params: withoutGraphic(item.params) } : item)));
+  };
+
   /** Własne gobo (u423): obraz do magazynu wizualizacji (do 512 px) — ścieżka do `params.gobo`. */
   const uploadGobo = async (file: File): Promise<string | null> => {
     showLoader('Wgrywam gobo', 'Proszę chwilę poczekać...');
@@ -689,7 +739,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const setReferenceDistance = (itemId: string, value: number) => {
     const ref = settingsRef.current.reference;
     const item = latest.current.find((i) => i.id === itemId);
-    if (!ref || !item) return;
+    if (!ref || !item || refuseLocked([itemId], 'przesunąć')) return;
     const entry = item.equipmentId ? allCatalogRef.current[item.equipmentId]?.catalog ?? null : null;
     const now = itemReferenceDistance(item, entry, ref).nearest;
     const [nx, ny] = referenceNormal(ref);
@@ -699,6 +749,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   /** Zmiana wszystkich zaznaczonych elementów (strzałki, PageUp / PageDown). */
   const updateSelected = (change: (item: SceneItem) => SceneItem) => {
+    if (refuseLocked(selection, 'przesunąć')) return;
     const chosen = new Set(selection);
     apply(latest.current.map((item) => (chosen.has(item.id) ? change(item) : item)));
   };
@@ -717,12 +768,19 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   /** Usunięcie zaznaczonych (Delete / Backspace, menu, panel) — z pytaniem (jedno naraz). */
   const askingRef = useRef(false);
-  const askRemove = async (ids: string[] = selection) => {
-    if (!ids.length || !canEdit || askingRef.current) return;
+  const askRemove = async (all: string[] = selection) => {
+    if (!all.length || !canEdit || askingRef.current) return;
+    // Zablokowane (u461) zostają; same zablokowane — komunikat zamiast pytania.
+    const locked = new Set(lockedAmong(all).map((i) => i.id));
+    const ids = all.filter((id) => !locked.has(id));
+    if (!ids.length) { refuseLocked(all, 'usunąć'); return; }
     askingRef.current = true;
     let confirmed: boolean | void = false;
     try {
-      confirmed = await showConfirm({ title: 'Usuń z wizualizacji', message: `Usunąć ${selectionLabel(ids, true)}?`, confirmText: 'Usuń', cancelText: 'Anuluj' });
+      confirmed = await showConfirm({
+        title: 'Usuń z wizualizacji', message: `Usunąć ${selectionLabel(ids, true)}?${locked.size ? ` Zablokowane (${locked.size}) zostaną.` : ''}`,
+        confirmText: 'Usuń', cancelText: 'Anuluj',
+      });
     } finally {
       askingRef.current = false;
     }
@@ -783,16 +841,18 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const anchor = first && second ? linkAnchor(first, second, catalogEntry) : null;
     let linked = result.items;
     let movedName = '';
-    if (anchor) {
-      const fixed = new Set(clickSelection(latest.current, anchor.id === a ? b : a));
-      const moved = new Set(clickSelection(latest.current, anchor.id).filter((id) => !fixed.has(id)));
+    const fixedIds = anchor ? new Set(clickSelection(latest.current, anchor.id === a ? b : a)) : new Set<string>();
+    const movedIds = anchor ? clickSelection(latest.current, anchor.id).filter((id) => !fixedIds.has(id)) : [];
+    // Zablokowane (u461) zostają na miejscu — bez dosunięcia, samo połączenie.
+    if (anchor && !lockedAmong(movedIds).length) {
+      const moved = new Set(movedIds);
       const r3 = (v: number) => Math.round(v * 1000) / 1000;
       linked = linked.map((i) => (moved.has(i.id) ? { ...i, x: r3(i.x + anchor.dx), y: r3(i.y + anchor.dy), z: r3(i.z + anchor.dz) } : i));
       movedName = linked.find((i) => i.id === anchor.id)?.name ?? '';
     }
     apply(linked);
     setSelection(ids);
-    showSnackbar(anchor
+    showSnackbar(anchor && movedName
       ? `Połączone w „${name}”: ${movedName} ${anchor.text} — przesuwają się razem.`
       : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
   };
@@ -808,7 +868,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const result = placeOnPole(latest.current, subId, catalogEntry, choice, entry, newId(), groupId);
     if (result.created) setGroupNames((names) => ({ ...names, [groupId]: nextGroupName(usedGroupNames(latest.current, names)) }));
     apply(result.items);
-    setSelection([subId]);
+    // Ze stosu paneli grupy (u461) — zaznaczenie grupy zostaje (z nowym elementem na sztycy), inaczej — subwoofer.
+    setSelection((current) => (current.length > 1 && current.includes(subId) ? clickSelection(result.items, subId) : [subId]));
   };
   /** Schody przy scenie (u449): schody z magazynu pasujące do wysokości sceny, na środku wybranego boku, w grupie ze sceną. */
   const addStairs = (stageId: string, side: StageStairsSide) => {
@@ -820,7 +881,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const result = addStageStairs(latest.current, stageId, side, pick.entry, newId(), groupId);
     if (result.created) setGroupNames((names) => ({ ...names, [groupId]: nextGroupName(usedGroupNames(latest.current, names)) }));
     apply(result.items);
-    setSelection([stageId]);
+    setSelection((current) => (current.length > 1 && current.includes(stageId) ? clickSelection(result.items, stageId) : [stageId]));
   };
   const stairsFor = (item: SceneItem) => item.kind === 'stage'
     ? { pick: stageStairsEntry(Object.values(allCatalog), stageHeightOf(item)), onAdd: (side: StageStairsSide) => addStairs(item.id, side) }
@@ -934,18 +995,52 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     setGroupNames((names) => ({ ...names, [groupId]: clean || 'Grupa' }));
   };
   const alignTo = (mode: AlignMode) => {
+    if (refuseLocked(selection, 'wyrównać')) return;
     const next = alignSelection(latest.current, selection, mode, axis, catalogEntry);
     if (next) apply(next);
   };
   const distribute = (across: boolean) => {
+    if (refuseLocked(selection, 'rozmieścić')) return;
     const next = distributeSelection(latest.current, selection, across, axis, catalogEntry);
     if (next) apply(next);
   };
   const centerSelection = () => {
+    if (refuseLocked(selection, 'przesunąć')) return;
     const next = centerOnAxis(latest.current, selection, axis, catalogEntry);
     if (next) apply(next);
   };
-  const rotateBy = (delta: number) => apply(rotateSelection(latest.current, selection, delta, catalogEntry));
+  const rotateBy = (delta: number) => {
+    if (refuseLocked(selection, 'obrócić')) return;
+    apply(rotateSelection(latest.current, selection, delta, catalogEntry));
+  };
+
+  // MARK: Blokada (u461)
+
+  /** Zablokowane elementy wśród `ids`. */
+  const lockedAmong = (ids: Iterable<string>) => {
+    const chosen = new Set(ids);
+    return latest.current.filter((i) => i.locked && chosen.has(i.id));
+  };
+  /** Zablokowane wśród `ids` — komunikat i `true` (przesunięcie, obrót, usunięcie się nie odbywa). */
+  const refuseLocked = (ids: Iterable<string>, verb: string) => {
+    const locked = lockedAmong(ids);
+    if (!locked.length) return false;
+    showSnackbar(locked.length === 1
+      ? `„${locked[0].name}” jest zablokowany — odblokuj kłódkę, aby ${verb}.`
+      : `W zaznaczeniu są zablokowane elementy (${locked.length}) — odblokuj kłódkę, aby ${verb}.`, 'info');
+    return true;
+  };
+  /** Kłódka na elementach `ids` (włączona albo wyłączona) — jeden krok cofania. */
+  const setLocked = (ids: Iterable<string>, locked: boolean) => {
+    const chosen = new Set(ids);
+    apply(latest.current.map((item) => {
+      if (!chosen.has(item.id) || !!item.locked === locked) return item;
+      const next = { ...item };
+      if (locked) next.locked = true;
+      else delete next.locked;
+      return next;
+    }));
+  };
 
   // MARK: Kompozycje dekoracji
 
@@ -1168,7 +1263,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       { kind: 'item', label: 'Powiel obok', shortcut: `${mod}D`, disabled: !canEdit, onSelect: duplicate },
       { kind: 'item', label: 'Obróć o 90°', disabled: !canEdit, onSelect: () => rotateBy(90) },
       ...(blocks ? [{ kind: 'item' as const, label: 'Zapisz w bibliotece…', disabled: !canSaveBlocks, onSelect: askSaveBlock }] : []),
+      // Wspólny obraz na zaznaczone ekrany (u461).
+      ...(spanScreens.length >= 2 ? [
+        { kind: 'item' as const, label: `Jeden obraz na ${spanScreens.length} ${screensWord(spanScreens.length)}…`, disabled: !canEdit, onSelect: () => chooseSpan(false) },
+      ] : []),
       { kind: 'separator' },
+      // Kłódka (u461): bez przesuwania, obracania i usuwania.
+      { kind: 'item', label: lockedAmong(selection).length === selection.length ? 'Odblokuj' : 'Zablokuj', disabled: !canEdit,
+        onSelect: () => setLocked(selection, lockedAmong(selection).length !== selection.length) },
       { kind: 'item', label: 'Usuń…', shortcut: '⌫', danger: true, disabled: !canEdit, onSelect: () => { void askRemove(); } },
     );
     return entries;
@@ -1633,7 +1735,71 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const counts = useMemo(() => sceneEquipmentCounts({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items }, entries), [items, entries]);
   const seats = sceneSeats({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items });
   const selected = items.find((i) => i.id === selectedId) || null;
-  const tableSelected = selected?.kind === 'table_round' || selected?.kind === 'table_rect';
+  // Panele elementów: zaznaczony element albo (u461) każdy element zaznaczonej grupy jeden pod drugim.
+  const selectedItems = useMemo(() => {
+    const chosen = new Set(selection);
+    return items.filter((i) => chosen.has(i.id));
+  }, [items, selection]);
+  const tableSelected = selectedItems.some((i) => i.kind === 'table_round' || i.kind === 'table_rect');
+  // Wspólny obraz na zaznaczone ekrany (u461): co najmniej dwa ekrany (LED, telewizory, ścianki) w zaznaczeniu.
+  const spanScreens = selectedItems.filter((i) => canHaveGraphic(i));
+  const sharedSpan = (() => {
+    if (spanScreens.length < 2) return null;
+    const key = itemSpan(spanScreens[0]);
+    const image = itemGraphic(spanScreens[0]);
+    if (!key || spanScreens.some((i) => itemSpan(i) !== key || itemGraphic(i) !== image)) return null;
+    return screenSpans(items, catalogEntry).get(spanScreens[0].id) ?? null;
+  })();
+  const screensInfo = spanScreens.length >= 2 ? {
+    count: spanScreens.length, video: spanScreens.every((i) => VIDEO_KINDS.includes(i.kind)), canvas: sharedSpan?.canvas ?? null,
+    url: sharedSpan && itemGraphic(spanScreens[0]) ? graphicUrls[itemGraphic(spanScreens[0])!] ?? null : null,
+    playing: !!sharedSpan && !!itemVideo(spanScreens[0]), has: spanScreens.some((i) => !!itemGraphic(i)),
+    onImage: () => chooseSpan(false), onVideo: () => chooseSpan(true), onRemove: removeSpan,
+  } : null;
+  /**
+   * Panel właściwości elementu: zaznaczony element albo (u461) element zaznaczonej grupy w stosie paneli — wtedy „Powiel”,
+   * „Powiel symetrycznie” i „Usuń” dotyczą tylko tego elementu.
+   */
+  const itemPanel = (item: SceneItem, inGroup: boolean) => {
+    const ids = [item.id];
+    const table = item.kind === 'table_round' || item.kind === 'table_rect';
+    return (
+      <ItemPanel key={item.id} item={item} entry={item.equipmentId ? allCatalog[item.equipmentId] ?? null : null} canEdit={canEdit}
+        ceiling={ceiling} onChange={(patch) => update(item.id, patch)} onRemove={() => { void askRemove(ids); }}
+        onLock={canEdit ? (locked) => setLocked(ids, locked) : null}
+        cabinetFocus={cabinetFocus?.id === item.id ? cabinetFocus : null} support={standSupport(item, items)}
+        rider={riderFor(item)} stairs={stairsFor(item)}
+        owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
+        onEditDecor={decor ? () => setComposer({ itemId: item.id }) : null}
+        onDecorTables={item.decor ? () => placeOnTables(item.decor!, item.name, typeof item.params.library === 'string' ? item.params.library : null) : null}
+        tableWare={tableWare} towerParts={towerParts} tvStands={tvStands} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
+        onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
+        onDressTables={table ? () => dressAllTables(item) : null}
+        onDuplicate={inGroup ? () => applyCopies(duplicateNearby(latest.current, ids, namesRef.current, newId)) : duplicate}
+        onEquipment={() => setPicker({ kind: item.kind, replace: item.id, ...(PICKER_QUERY[item.kind] ? { query: PICKER_QUERY[item.kind] } : {}) })}
+        axis={axis} onMirror={inGroup ? () => applyCopies(mirrorSelection(latest.current, ids, namesRef.current, axis, newId)) : mirror}
+        standing={standing}
+        reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(item.id, v)}
+        surface={{ url: (path) => graphicUrls[path] ?? null, upload: uploadFloorSample }}
+        dmx={item.kind === 'fixture' ? { rows: dmxRows(items, catalogEntry), free: () => freePatch(latest.current, catalogEntry, item.id) } : null}
+        lightFields={item.kind === 'fixture' ? lightFields([item]) : null}
+        graphic={canHaveGraphic(item) ? {
+          url: itemGraphic(item) ? graphicUrls[itemGraphic(item)!] ?? null : null, has: !!itemGraphic(item),
+          onChoose: () => chooseGraphic(item.id), onRemove: () => removeGraphic(item.id),
+          screen: VIDEO_KINDS.includes(item.kind) ? {
+            video: !!itemVideo(item), level: screenLevel(item), onChooseVideo: () => chooseVideo(item.id),
+            onLevel: (v, commit) => changeScreenLevel(item.id, v, commit),
+            copies: item.kind === 'led_wall' && itemGraphic(item) ? screenProps(item.id).length : 0,
+            onCopy: () => copyToScreens(item.id),
+          } : null,
+          shared: itemSpan(item) !== null,
+        } : null}
+        passage={passage} passageStatus={PASSAGE_KINDS.includes(item.kind) ? passageStatus(item) : null}
+        group={!inGroup && groupPath(item).length ? {
+          name: groupNames[groupPath(item)[0]] || 'Grupa', onSelect: () => setSelection(clickSelection(items, item.id)),
+        } : null} />
+    );
+  };
   const wareAsked = useRef(false);
   useEffect(() => {
     if (!tableSelected || wareAsked.current) return;
@@ -1643,11 +1809,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       chargers: chargers.filter((i) => isChargerCard(i.catalog.name)), flutes: flutes.filter((i) => isFluteCard(i.catalog.name)),
     }));
   }, [tableSelected]);
-  const trussSelected = selected?.kind === 'truss';
+  const trussSelected = selectedItems.some((i) => i.kind === 'truss');
   useEffect(() => {
     if (trussSelected && canEdit) void loadTowerParts();
   }, [trussSelected, canEdit, loadTowerParts]);
-  const tvSelected = selected?.kind === 'tv';
+  const tvSelected = selectedItems.some((i) => i.kind === 'tv');
   useEffect(() => {
     if (tvSelected && canEdit) void loadTvStands();
   }, [tvSelected, canEdit, loadTvStands]);
@@ -1787,6 +1953,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             graphics={graphicUrls} onGraphicDrop={canEdit ? (itemId, file) => { void placeGraphic(itemId, file); } : null}
             onQuickLink={canEdit && mode === 'arrange' ? quickLink : null}
             onDragCopy={canEdit && mode === 'arrange' ? dragCopy : null}
+            onLocked={canEdit ? (ids) => { refuseLocked(ids, 'przesunąć'); } : null}
             reference={settings.reference} floor={settings.floor}
             lighting={settings.lighting} onLightingChange={canEdit ? changeLighting : null} />
           <input ref={graphicInput} type="file" accept="image/*" className="hidden"
@@ -1794,58 +1961,35 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               const file = e.target.files?.[0];
               const target = graphicTarget.current;
               e.target.value = '';
-              if (file && target) void placeGraphic(target, file);
+              if (file && target === SPAN_TARGET) void placeSpan(file);
+              else if (file && target) void placeGraphic(target, file);
             }} />
           <input ref={videoInput} type="file" accept="video/mp4,.mp4" className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
               const target = graphicTarget.current;
               e.target.value = '';
-              if (file && target) void placeVideo(target, file);
+              if (file && target === SPAN_TARGET) void placeSpan(file);
+              else if (file && target) void placeVideo(target, file);
             }} />
         </div>
 
         {/* Właściwości i wyniki */}
         <div className="w-80 shrink-0 space-y-3 overflow-y-auto">
           {selection.length > 1 ? (
-            <SelectionPanel count={selection.length} units={units.length} canEdit={canEdit}
-              title={units.length === 1 && units[0].group ? groupNames[units[0].key] || 'Grupa' : 'Zaznaczenie'}
-              hasGroup={units.some((u) => u.group)} onGroup={group} onUngroup={ungroup} onAlign={alignTo} onDistribute={distribute}
-              onCenter={centerSelection} onMirror={mirror} onRepeat={() => setRepeatOpen(true)} onDuplicate={duplicate} onRotate={() => rotateBy(90)}
-              onRemove={() => { void askRemove(); }} onSaveBlock={blocks && canSaveBlocks ? askSaveBlock : null}
-              lightFields={lightFields(items.filter((i) => i.kind === 'fixture' && selection.includes(i.id)))} />
+            <>
+              <SelectionPanel count={selection.length} units={units.length} canEdit={canEdit}
+                title={units.length === 1 && units[0].group ? groupNames[units[0].key] || 'Grupa' : 'Zaznaczenie'}
+                hasGroup={units.some((u) => u.group)} onGroup={group} onUngroup={ungroup} onAlign={alignTo} onDistribute={distribute}
+                onCenter={centerSelection} onMirror={mirror} onRepeat={() => setRepeatOpen(true)} onDuplicate={duplicate} onRotate={() => rotateBy(90)}
+                onRemove={() => { void askRemove(); }} onSaveBlock={blocks && canSaveBlocks ? askSaveBlock : null}
+                locked={selectedItems.filter((i) => i.locked).length} onLock={canEdit ? (locked) => setLocked(selection, locked) : null}
+                screens={screensInfo}
+                lightFields={lightFields(items.filter((i) => i.kind === 'fixture' && selection.includes(i.id)))} />
+              <GroupItemPanels key={selection.join('|')} items={selectedItems} render={(item) => itemPanel(item, true)} />
+            </>
           ) : selected ? (
-            <ItemPanel item={selected} entry={selected.equipmentId ? allCatalog[selected.equipmentId] ?? null : null} canEdit={canEdit}
-              ceiling={ceiling} onChange={(patch) => update(selected.id, patch)} onRemove={() => { void askRemove(); }}
-              cabinetFocus={cabinetFocus?.id === selected.id ? cabinetFocus : null} support={standSupport(selected, items)}
-              rider={riderFor(selected)} stairs={stairsFor(selected)}
-              owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
-              onEditDecor={decor ? () => setComposer({ itemId: selected.id }) : null}
-              onDecorTables={selected.decor ? () => placeOnTables(selected.decor!, selected.name, typeof selected.params.library === 'string' ? selected.params.library : null) : null}
-              tableWare={tableWare} towerParts={towerParts} tvStands={tvStands} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
-              onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
-              onDressTables={tableSelected ? () => dressAllTables(selected) : null}
-              onDuplicate={duplicate}
-              onEquipment={() => setPicker({ kind: selected.kind, replace: selected.id, ...(PICKER_QUERY[selected.kind] ? { query: PICKER_QUERY[selected.kind] } : {}) })}
-              axis={axis} onMirror={mirror} standing={standing}
-              reference={settings.reference} onReferenceDistance={(v) => setReferenceDistance(selected.id, v)}
-              surface={{ url: (path) => graphicUrls[path] ?? null, upload: uploadFloorSample }}
-              dmx={selected.kind === 'fixture' ? { rows: dmxRows(items, catalogEntry), free: () => freePatch(latest.current, catalogEntry, selected.id) } : null}
-              lightFields={selected.kind === 'fixture' ? lightFields([selected]) : null}
-              graphic={canHaveGraphic(selected) ? {
-                url: itemGraphic(selected) ? graphicUrls[itemGraphic(selected)!] ?? null : null, has: !!itemGraphic(selected),
-                onChoose: () => chooseGraphic(selected.id), onRemove: () => removeGraphic(selected.id),
-                screen: VIDEO_KINDS.includes(selected.kind) ? {
-                  video: !!itemVideo(selected), level: screenLevel(selected), onChooseVideo: () => chooseVideo(selected.id),
-                  onLevel: (v, commit) => changeScreenLevel(selected.id, v, commit),
-                  copies: selected.kind === 'led_wall' && itemGraphic(selected) ? screenProps(selected.id).length : 0,
-                  onCopy: () => copyToScreens(selected.id),
-                } : null,
-              } : null}
-              passage={passage} passageStatus={PASSAGE_KINDS.includes(selected.kind) ? passageStatus(selected) : null}
-              group={groupPath(selected).length ? {
-                name: groupNames[groupPath(selected)[0]] || 'Grupa', onSelect: () => setSelection(clickSelection(items, selected.id)),
-              } : null} />
+            itemPanel(selected, false)
           ) : (
             <div className={`${cardClass} space-y-3 p-4`}>
               <div className="flex items-center justify-between gap-2">
@@ -2297,10 +2441,12 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus, support, rider, stairs, tvStands,
+  lightFields, cabinetFocus, support, rider, stairs, tvStands, onLock,
 }: {
   /** Karty stojaków pod telewizor z magazynu (u460); `null` — jeszcze się wczytują. */
   tvStands: TvStandCards | null;
+  /** Kłódka (u461): blokada elementu; `null` — bez prawa edycji. */
+  onLock: ((locked: boolean) => void) | null;
   /** Schody przy scenie (u449): pasujące z magazynu (`pick: null` — brak w katalogu) i dodanie przy boku; `null` — nie scena. */
   stairs: { pick: { entry: SceneCatalogItem; fits: boolean } | null; onAdd: (side: StageStairsSide) => void } | null;
   /** Co stoi na sztycy subwoofera (u446, `SpeakerPolePanel`); `null` — element bez sztycy. */
@@ -2328,6 +2474,8 @@ function ItemPanel({
    */
   graphic: {
     url: string | null; has: boolean; onChoose: () => void; onRemove: () => void;
+    /** Wspólny obraz na kilka ekranów (u461) — ten ekran ma część obrazu. */
+    shared: boolean;
     screen: {
       video: boolean; level: number; onChooseVideo: () => void; onLevel: (level: number, commit: boolean) => void; copies: number; onCopy: () => void;
     } | null;
@@ -2350,10 +2498,12 @@ function ItemPanel({
   const onAxis = axisCoords(axis, item.x, item.y);
   const coverage = item.kind === 'speaker' ? speakerCoverage(item, entry?.catalog ?? null, standing) : null;
   const angles = entry?.catalog.coverage;
-  const numberField = (labelText: string, value: number, onValue: (v: number) => void, step = 0.05, unit = 'm') => (
+  // Zablokowany element (u461): położenie, kierunek i wysokość podstawy — tylko do odczytu.
+  const fixed = item.locked === true;
+  const numberField = (labelText: string, value: number, onValue: (v: number) => void, step = 0.05, unit = 'm', place = false) => (
     <label className="block">
       <span className={label}>{labelText}{unit ? ` [${unit}]` : ''}</span>
-      <input type="number" step={step} disabled={!canEdit} className={inputClass} value={Number.isFinite(value) ? value : 0}
+      <input type="number" step={step} disabled={!canEdit || (place && fixed)} className={inputClass} value={Number.isFinite(value) ? value : 0}
         onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onValue(v); }} />
     </label>
   );
@@ -2362,7 +2512,14 @@ function ItemPanel({
     <div className={`${cardClass} space-y-3 p-4`}>
       <div className="flex items-center gap-2">
         <span className="h-3 w-3 rounded-sm" style={{ background: info.color }} />
-        <h3 className="font-atom text-sm uppercase text-[#d3bb73]">{info.label}</h3>
+        <h3 className="flex-1 font-atom text-sm uppercase text-[#d3bb73]">{info.label}</h3>
+        {onLock ? (
+          <button type="button" className={`rounded-md p-1 hover:bg-[#d3bb73]/10 ${fixed ? 'text-[#d3bb73]' : 'text-[#e5e4e2]/50'}`}
+            title={fixed ? 'Zablokowany — kliknij, aby odblokować' : 'Zablokuj (bez przesuwania, obracania i usuwania)'}
+            aria-label={fixed ? 'Odblokuj' : 'Zablokuj'} aria-pressed={fixed} onClick={() => onLock(!fixed)}>
+            {fixed ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+          </button>
+        ) : fixed && <Lock className="h-4 w-4 text-[#d3bb73]" aria-label="Zablokowany" />}
       </div>
       {group && (
         <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0f1119]/50 px-2 py-1.5 text-xs text-[#e5e4e2]/80">
@@ -2388,23 +2545,23 @@ function ItemPanel({
         </div>
       )}
       <div className="grid grid-cols-2 gap-2">
-        {numberField('X', item.x, (v) => onChange({ x: v }))}
-        {numberField('Y', item.y, (v) => onChange({ y: v }))}
-        {numberField('Kierunek', item.rotation, (v) => onChange({ rotation: normalizeDegrees(v) }), 1, '°')}
+        {numberField('X', item.x, (v) => onChange({ x: v }), 0.05, 'm', true)}
+        {numberField('Y', item.y, (v) => onChange({ y: v }), 0.05, 'm', true)}
+        {numberField('Kierunek', item.rotation, (v) => onChange({ rotation: normalizeDegrees(v) }), 1, '°', true)}
         {!LOCKED_HEIGHT_KINDS.includes(item.kind) &&
           numberField(item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)' : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia' : 'Wysokość podstawy',
-            item.z, (v) => onChange({ z: v }))}
+            item.z, (v) => onChange({ z: v }), 0.05, 'm', true)}
         {item.kind === 'speaker' && numberField('Pochylenie', item.tilt, (v) => onChange({ tilt: v }), 1, '°')}
       </div>
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
         <p className={label}>Względem osi symetrii (w lewo patrząc ze sceny — plus)</p>
         <div className="grid grid-cols-2 gap-2">
-          {numberField('Od osi', Math.round(onAxis.across * 1000) / 1000, (v) => onChange(axisPoint(axis, onAxis.along, v)))}
-          {numberField('Od sceny', Math.round(onAxis.along * 1000) / 1000, (v) => onChange(axisPoint(axis, v, onAxis.across)))}
+          {numberField('Od osi', Math.round(onAxis.across * 1000) / 1000, (v) => onChange(axisPoint(axis, onAxis.along, v)), 0.05, 'm', true)}
+          {numberField('Od sceny', Math.round(onAxis.along * 1000) / 1000, (v) => onChange(axisPoint(axis, v, onAxis.across)), 0.05, 'm', true)}
         </div>
         {canEdit && (
           <div className="flex flex-wrap gap-1">
-            <button type="button" className={secondaryButton} onClick={() => onChange(axisPoint(axis, onAxis.along, 0))}><Crosshair className="h-4 w-4" />Na oś</button>
+            <button type="button" className={secondaryButton} disabled={fixed} onClick={() => onChange(axisPoint(axis, onAxis.along, 0))}><Crosshair className="h-4 w-4" />Na oś</button>
             <button type="button" className={secondaryButton} onClick={onMirror} title="Kopia po drugiej stronie osi (położenie i kierunek odbite)">
               <FlipHorizontal2 className="h-4 w-4" />Powiel symetrycznie
             </button>
@@ -2666,7 +2823,7 @@ function ItemPanel({
           <div className="space-y-1 rounded-lg bg-[#0f1119]/50 p-2">
             <p className={label}>Od linii odniesienia</p>
             <div className="grid grid-cols-2 gap-2">
-              <RoomDimension text="Najbliższa krawędź" value={Math.round(d.nearest * 100) / 100} min={-1000} max={1000} disabled={!canEdit}
+              <RoomDimension text="Najbliższa krawędź" value={Math.round(d.nearest * 100) / 100} min={-1000} max={1000} disabled={!canEdit || fixed}
                 onCommit={onReferenceDistance} />
               <div className="text-xs text-[#e5e4e2]/70">
                 <p>Środek: {metres(d.center)}</p>
@@ -2695,6 +2852,7 @@ function ItemPanel({
             ? <Image src={graphic.url} alt={graphic.screen?.video ? 'Klatka wideo na ekranie' : 'Grafika na ekranie'} width={320} height={180} unoptimized className="h-auto max-h-32 w-full rounded object-contain bg-black" />
             : <p className="text-xs text-[#e5e4e2]/60">Grafika wgrana (podgląd po odświeżeniu).</p>)}
           {graphic.screen?.video && <p className="text-[11px] text-[#e5e4e2]/60">Wideo gra w widoku w pętli, bez dźwięku. Na podglądzie — klatka z wideo (z niej pliki wizualizatora).</p>}
+          {graphic.shared && <p className="text-[11px] text-[#d3bb73]">Część wspólnego obrazu ekranów — zmiana tutaj dotyczy tylko tego ekranu.</p>}
           {canEdit && (
             <div className="flex flex-wrap gap-1">
               <button type="button" className={secondaryButton} onClick={graphic.onChoose}><ImagePlus className="h-4 w-4" />{graphic.has && !graphic.screen?.video ? 'Zmień grafikę…' : 'Wgraj grafikę…'}</button>
@@ -2729,7 +2887,8 @@ function ItemPanel({
       {canEdit && (
         <div className="flex gap-2">
           <button type="button" className={secondaryButton} onClick={onDuplicate}><Copy className="h-4 w-4" />Powiel</button>
-          <button type="button" className={dangerButton} onClick={onRemove}><Trash2 className="h-4 w-4" />Usuń</button>
+          <button type="button" className={dangerButton} disabled={fixed} title={fixed ? 'Zablokowany — odblokuj kłódkę, aby usunąć' : undefined}
+            onClick={onRemove}><Trash2 className="h-4 w-4" />Usuń</button>
         </div>
       )}
     </div>
@@ -3025,12 +3184,25 @@ function SpeakerStackPanel({ item, catalog, canEdit, focus, onParams }: {
 
 // MARK: Zaznaczenie i grupy
 
+/** „2 ekrany”, „5 ekranów”, „22 ekrany”. */
+const screensWord = (n: number) => (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'ekrany' : 'ekranów');
+
+/** Zaznaczenie: ekrany do wspólnego obrazu (u461) — liczba, wideo na wszystkich, wspólny obraz (wymiary całości, podgląd). */
+interface SpanScreens {
+  count: number; video: boolean; canvas: [number, number] | null; url: string | null; playing: boolean; has: boolean;
+  onImage: () => void; onVideo: () => void; onRemove: () => void;
+}
+
 function SelectionPanel({
   title, count, units, hasGroup, canEdit, onGroup, onUngroup, onAlign, onDistribute, onCenter, onMirror, onRepeat, onDuplicate, onRotate, onRemove,
-  onSaveBlock, lightFields,
+  onSaveBlock, lightFields, locked, onLock, screens,
 }: {
   /** Światło zaznaczonych urządzeń (u413) — wszystkim naraz; `null` — bez urządzeń w zaznaczeniu. */
   lightFields: ReactNode;
+  /** Kłódka (u461): ile zaznaczonych jest zablokowanych; blokada / odblokowanie wszystkich (`null` — bez prawa edycji). */
+  locked: number; onLock: ((locked: boolean) => void) | null;
+  /** Wspólny obraz na zaznaczone ekrany (u461); `null` — mniej niż dwa ekrany. */
+  screens: SpanScreens | null;
   title: string; count: number; units: number; hasGroup: boolean; canEdit: boolean;
   onGroup: () => void; onUngroup: () => void; onAlign: (mode: AlignMode) => void; onDistribute: (across: boolean) => void;
   onCenter: () => void; onMirror: () => void; onRepeat: () => void; onDuplicate: () => void; onRotate: () => void; onRemove: () => void;
@@ -3042,10 +3214,18 @@ function SelectionPanel({
     <div className={`${cardClass} space-y-3 p-4`}>
       <div className="flex items-center gap-2">
         <Layers className="h-4 w-4 text-[#d3bb73]" />
-        <h3 className="truncate font-atom text-sm uppercase text-[#d3bb73]">{title}</h3>
+        <h3 className="min-w-0 flex-1 truncate font-atom text-sm uppercase text-[#d3bb73]">{title}</h3>
+        {onLock ? (
+          <button type="button" className={`rounded-md p-1 hover:bg-[#d3bb73]/10 ${locked === count ? 'text-[#d3bb73]' : 'text-[#e5e4e2]/50'}`}
+            title={locked === count ? 'Zablokowane — kliknij, aby odblokować wszystkie' : 'Zablokuj wszystkie (bez przesuwania, obracania i usuwania)'}
+            aria-label={locked === count ? 'Odblokuj wszystkie' : 'Zablokuj wszystkie'} aria-pressed={locked === count}
+            onClick={() => onLock(locked !== count)}>
+            {locked === count ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+          </button>
+        ) : locked > 0 && <Lock className="h-4 w-4 text-[#d3bb73]" aria-label="Zablokowane" />}
       </div>
       <p className="text-xs text-[#e5e4e2]/60">
-        {elementsLabel(count)}{units > 1 ? ` · ${units} części (grupy przesuwają się w całości)` : ''}.
+        {elementsLabel(count)}{units > 1 ? ` · ${units} części (grupy przesuwają się w całości)` : ''}{locked > 0 && locked < count ? ` · zablokowane: ${locked}` : ''}.
         {' '}Cmd/Ctrl/Shift + klik — dodaj albo odejmij, dwuklik — element w grupie, prawy przycisk — menu.
       </p>
       {canEdit && (
@@ -3080,7 +3260,59 @@ function SelectionPanel({
           </div>
         </>
       )}
+      {screens && (
+        <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+          <p className={label}>Jeden obraz na {screens.count} {screensWord(screens.count)}</p>
+          {screens.canvas && screens.url && (
+            <Image src={screens.url} alt={screens.playing ? 'Klatka wspólnego wideo' : 'Wspólny obraz ekranów'} width={320} height={120} unoptimized
+              className="h-auto max-h-28 w-full rounded bg-black object-contain" />
+          )}
+          {screens.canvas && (
+            <p className="text-[11px] text-[#e5e4e2]/60">
+              Cały obraz {screens.canvas[0].toLocaleString('pl-PL', { maximumFractionDigits: 2 })} × {screens.canvas[1].toLocaleString('pl-PL', { maximumFractionDigits: 2 })} m
+              {' '}— na każdym ekranie jego część, od lewej do prawej patrząc na ekrany.
+            </p>
+          )}
+          {canEdit && (
+            <div className="flex flex-wrap gap-1">
+              <button type="button" className={secondaryButton} onClick={screens.onImage}><ImagePlus className="h-4 w-4" />Grafika…</button>
+              {screens.video && <button type="button" className={secondaryButton} onClick={screens.onVideo}><Film className="h-4 w-4" />Wideo MP4…</button>}
+              {screens.has && <button type="button" className={secondaryButton} onClick={screens.onRemove}><ImageMinus className="h-4 w-4" />Usuń</button>}
+            </div>
+          )}
+        </div>
+      )}
       {lightFields}
+    </div>
+  );
+}
+
+/**
+ * Elementy zaznaczonej grupy jeden pod drugim (u461): nagłówek (rozwiń / zwiń), pod nim panel elementu — ustawienia bez
+ * rozgrupowania (np. subwoofer, sztyca i LINA na uchwycie). Do czterech elementów — rozwinięte, większe grupy — zwinięte.
+ */
+function GroupItemPanels({ items, render }: { items: SceneItem[]; render: (item: SceneItem) => ReactNode }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const auto = items.length <= 4;
+  return (
+    <div className="space-y-2">
+      {items.map((item) => {
+        const info = sceneKindInfo(item.kind);
+        const shown = open[item.id] ?? auto;
+        return (
+          <div key={item.id} className="space-y-2">
+            <button type="button" className={`${cardClass} flex w-full items-center gap-2 px-3 py-2 text-left`} aria-expanded={shown}
+              onClick={() => setOpen((current) => ({ ...current, [item.id]: !shown }))}>
+              <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: info.color }} />
+              <span className="min-w-0 flex-1 truncate text-sm text-[#e5e4e2]">{item.name}</span>
+              <span className="shrink-0 text-[11px] text-[#e5e4e2]/50">{info.label}</span>
+              {item.locked && <Lock className="h-3.5 w-3.5 shrink-0 text-[#d3bb73]" aria-label="Zablokowany" />}
+              {shown ? <ChevronUp className="h-4 w-4 shrink-0 text-[#d3bb73]" /> : <ChevronDown className="h-4 w-4 shrink-0 text-[#d3bb73]" />}
+            </button>
+            {shown && render(item)}
+          </div>
+        );
+      })}
     </div>
   );
 }

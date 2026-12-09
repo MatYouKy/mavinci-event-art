@@ -554,11 +554,14 @@ def screen_gain(level: float) -> float:
     return (min(100.0, max(0.0, float(level))) / 100.0) ** (1 / 2.2)
 
 
-def picture_mesh(path: str | Path, x: float, y0: float, y1: float, z0: float, z1: float, gain: float = 1.0) -> trimesh.Trimesh:
+def picture_mesh(path: str | Path, x: float, y0: float, y1: float, z0: float, z1: float, gain: float = 1.0,
+                 part: tuple[float, float, float, float] | None = None, canvas: tuple[float, float] | None = None) -> trimesh.Trimesh:
     """Grafika z CRM (ekran LED, telewizor, ścianka — ``params.image``) jako mozaika kolorowych kratek na płaszczyźnie
     x = const (przodem w +X, jak front elementu), y0…y1 (od lewej widza), z0…z1. Obraz przycięty do proporcji frontu
     (bez rozciągania), zmniejszony do ``PICTURE_CELLS`` kratek i ``PICTURE_COLORS`` kolorów — kolory ścian jak w modelach
-    z kart sprzętu, więc ta sama grafika jest w GLB, USDZ, widokach i MVR. ``gain`` — jasność ekranu (``screen_gain``)."""
+    z kart sprzętu, więc ta sama grafika jest w GLB, USDZ, widokach i MVR. ``gain`` — jasność ekranu (``screen_gain``).
+    Wspólny obraz na kilka ekranów (u461, ``screenSpans`` w CRM): obraz przycięty do proporcji całości ``canvas`` (szerokość,
+    wysokość), z niego część ``part`` (od lewej, od dołu, do prawej, do góry — 0–1)."""
     from PIL import Image, ImageOps
 
     width, height = y1 - y0, z1 - z0
@@ -568,7 +571,7 @@ def picture_mesh(path: str | Path, x: float, y0: float, y1: float, z0: float, z1
         if raw.width * raw.height > PICTURE_MAX_PIXELS:
             raise ValueError("Grafika ma za dużo pikseli (najwyżej 4096 × 4096).")
         image = ImageOps.exif_transpose(raw).convert("RGB")
-    ratio = width / height
+    ratio = canvas[0] / canvas[1] if canvas else width / height
     iw, ih = image.size
     if iw / ih > ratio:
         cut = max(1, int(round(ih * ratio)))
@@ -576,6 +579,15 @@ def picture_mesh(path: str | Path, x: float, y0: float, y1: float, z0: float, z1
     else:
         cut = max(1, int(round(iw / ratio)))
         image = image.crop((0, (ih - cut) // 2, iw, (ih - cut) // 2 + cut))
+    if part:
+        # Część wspólnego obrazu: wiersz 0 obrazu to góra, więc „od dołu” liczone od dolnej krawędzi.
+        iw, ih = image.size
+        a0, b0, a1, b1 = part
+        left = min(int(round(a0 * iw)), iw - 1)
+        top = min(int(round((1 - b1) * ih)), ih - 1)
+        right = max(int(round(a1 * iw)), left + 1)
+        bottom = max(int(round((1 - b0) * ih)), top + 1)
+        image = image.crop((left, top, right, bottom))
     if width >= height:
         nx, ny = PICTURE_CELLS, max(1, int(round(PICTURE_CELLS * height / width)))
     else:
@@ -646,6 +658,24 @@ def _tv_spec(item: Item, entry) -> dict:
         raise ValueError(f"{item.name}: {exc}") from exc
 
 
+def _picture_span(item: Item) -> tuple[tuple[float, float, float, float] | None, tuple[float, float] | None]:
+    """Wspólny obraz na kilka ekranów (u461, ``params.image_part`` i ``params.image_canvas`` z CRM): część obrazu na tym froncie
+    i wymiary całości; brak — cały obraz na froncie."""
+    part, canvas = item.params.get("image_part"), item.params.get("image_canvas")
+    if part is None and canvas is None:
+        return None, None
+
+    def numbers(value, n):
+        ok = isinstance(value, (list, tuple)) and len(value) == n and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value)
+        return tuple(float(v) for v in value) if ok else None
+
+    p, c = numbers(part, 4), numbers(canvas, 2)
+    if p is None or c is None or not (0 <= p[0] < p[2] <= 1 and 0 <= p[1] < p[3] <= 1) or not (c[0] > 0 and c[1] > 0):
+        raise ValueError(f"{item.name}: image_part (0–1, od lewej i od dołu do prawej i do góry) i image_canvas (szerokość, wysokość > 0).")
+    return p, c
+
+
 def _picture_part(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -> Part | None:
     """Grafika z ``params.image`` (ścieżka pliku PNG z paczki — `package.py`) na froncie elementu; ``None`` — bez grafiki."""
     path = item.params.get("image") if item.kind in PICTURE_KINDS else None
@@ -659,9 +689,10 @@ def _picture_part(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) ->
     # Jasność ekranu LED i telewizora (u422, ``params.screen_level`` 0–100, brak — 100%).
     level = item.params.get("screen_level", 100)
     gain = screen_gain(level) if isinstance(level, (int, float)) and not isinstance(level, bool) else 1.0
+    part, canvas = _picture_span(item)
     try:
-        key = geo.register(_key("picture", path, x, y0, y1, z0, z1, round(gain, 4)),
-                           lambda: picture_mesh(path, x, y0, y1, z0, z1, gain))
+        key = geo.register(_key("picture", path, x, y0, y1, z0, z1, round(gain, 4), *(part or ()), *(canvas or ())),
+                           lambda: picture_mesh(path, x, y0, y1, z0, z1, gain, part, canvas))
     except (ValueError, OSError) as exc:  # uszkodzony albo nieobsługiwany plik — element bez grafiki, reszta sceny dalej
         note = f"{item.name}: grafika pominięta ({exc})."
         if note not in scene.notes:

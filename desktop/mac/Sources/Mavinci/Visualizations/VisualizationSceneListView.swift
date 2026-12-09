@@ -106,6 +106,8 @@ struct VisualizationSceneListView: View {
                     RoundedRectangle(cornerRadius: 2).fill(item.kind.color).frame(width: 10, height: 10)
                     Text(item.name).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
+                    // Kłódka (u461): zablokowany element.
+                    if item.isLocked { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
                     if group != nil { Image(systemName: "link").font(.caption2).foregroundStyle(.secondary) }
                 }
                 .padding(.vertical, 2)

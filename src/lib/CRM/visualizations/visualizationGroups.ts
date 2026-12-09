@@ -19,6 +19,21 @@ import {
 
 export const groupPath = (item: SceneItem): string[] => item.groups ?? [];
 
+/**
+ * Kopia elementu (powielanie, biblioteka grup): bez blokady (u461) i z nowym kluczem wspólnego obrazu ekranów (`image_span`) —
+ * kopie ekranów mają swój wspólny obraz, nie dołączają do oryginałów (`spans` — klucze w tej kopii: stary → nowy).
+ */
+function freshCopy(item: SceneItem, spans: Map<string, string>, newId: () => string): SceneItem {
+  const out = { ...item, params: { ...item.params } };
+  delete out.locked;
+  const span = out.params.image_span;
+  if (typeof span === 'string') {
+    if (!spans.has(span)) spans.set(span, newId());
+    out.params.image_span = spans.get(span)!;
+  }
+  return out;
+}
+
 /** „1 element”, „3 elementy”, „5 elementów”, „22 elementy” (odmiana po polsku). */
 export function elementsLabel(n: number): string {
   if (n === 1) return '1 element';
@@ -299,6 +314,7 @@ function copyUnits(
   const used = new Set(Object.values(nextNames));
   const created: SceneItem[] = [];
   const map: Record<string, string> = {};
+  const spans = new Map<string, string>();
   for (const unit of units) {
     const remap = new Map<string, string>();
     for (const id of unit.items) {
@@ -315,7 +331,7 @@ function copyUnits(
         return remap.get(g)!;
       });
       // Kopia urządzenia bez adresu DMX (u408) — adres ma jedno urządzenie; nowe dostaje go w „Adresy DMX”.
-      const copy = place(item, newId());
+      const copy = freshCopy(place(item, newId()), spans, newId);
       map[item.id] = copy.id;
       created.push(withGroups(copy.kind === 'fixture' ? { ...copy, params: withItemDmx(copy.params, null) } : copy, [...unit.context, ...own]));
     }
@@ -434,8 +450,10 @@ export function blockFromSelection(
       const own = groupPath(item).slice(unit.context.length);
       for (const g of own) if (!(g in groupNames)) groupNames[g] = names[g] || 'Grupa';
       const c = axisCoords(axis, item.x, item.y);
+      const plain = { ...item, params: { ...item.params } };
+      delete plain.locked;
       out.push(withGroups({
-        ...item, params: { ...item.params }, x: r3(c.along - along), y: r3(c.across - across), rotation: normalizeDegrees(item.rotation - axis.rotation),
+        ...plain, x: r3(c.along - along), y: r3(c.across - across), rotation: normalizeDegrees(item.rotation - axis.rotation),
       }, wrap ? [wrap, ...own] : own));
     }
   }
@@ -456,6 +474,7 @@ export function placeBlock(block: BlockDraft, at: { x: number; y: number }, axis
   const remap = new Map<string, string>();
   const nextNames = { ...names };
   const used = new Set(Object.values(names));
+  const spans = new Map<string, string>();
   const created = block.items.map((item) => {
     const groups = groupPath(item).map((g) => {
       if (!remap.has(g)) {
@@ -469,7 +488,7 @@ export function placeBlock(block: BlockDraft, at: { x: number; y: number }, axis
       return remap.get(g)!;
     });
     return withGroups({
-      ...item, id: newId(), params: { ...item.params },
+      ...freshCopy(item, spans, newId), id: newId(),
       x: r3(at.x + item.x * c - item.y * s), y: r3(at.y + item.x * s + item.y * c), rotation: normalizeDegrees(item.rotation + axis.rotation),
     }, groups);
   });

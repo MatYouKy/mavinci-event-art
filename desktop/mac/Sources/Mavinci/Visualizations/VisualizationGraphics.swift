@@ -126,6 +126,19 @@ extension VisualizationsStore {
         Task { await placeGobo(ids, url: url) }
     }
 
+    /// Wspólny obraz na zaznaczone ekrany (u461): wybór obrazu albo wideo MP4 (Finder) — jeden obraz na wszystkie ekrany.
+    func chooseSpan(video: Bool) {
+        guard canEdit else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = video ? [.mpeg4Movie] : [.image]
+        panel.message = video ? "Wideo na zaznaczone ekrany · MP4 (H.264), do 200 MB · jeden obraz na wszystkie ekrany"
+            : "Grafika na zaznaczone ekrany · obraz (JPG, PNG, HEIC…) · jeden obraz na wszystkie ekrany"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await placeSpan(url: url) }
+    }
+
     /// „Wgraj grafikę na ekran…”: wybór pliku obrazu (Finder) i grafika na froncie elementu.
     func chooseGraphic(_ itemID: String) {
         guard canEdit else { return }

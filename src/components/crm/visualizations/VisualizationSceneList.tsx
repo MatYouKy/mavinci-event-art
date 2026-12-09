@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { ChevronRight, Crosshair, Link2 } from 'lucide-react';
+import { ChevronRight, Crosshair, Link2, Lock } from 'lucide-react';
 import { ROOM_KINDS, SCENE_GROUPS, sceneKindInfo, type SceneGroup, type SceneItem } from '@/lib/CRM/visualizations/visualizationScene';
 import { clickSelection, groupPath } from '@/lib/CRM/visualizations/visualizationGroups';
 
@@ -101,7 +101,9 @@ export default function VisualizationSceneList({ items, mode, selection, groupNa
                         className={`flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 pl-5 pr-1 text-left text-sm ${selected ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'text-[#e5e4e2] hover:bg-[#d3bb73]/10'}`}>
                         <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: info.color }} />
                         <span className="truncate">{item.name}</span>
-                        {group && <Link2 className="ml-auto h-3 w-3 shrink-0 text-[#e5e4e2]/40" />}
+                        {/* Kłódka (u461): zablokowany element. */}
+                        {item.locked && <Lock className="ml-auto h-3 w-3 shrink-0 text-[#d3bb73]/80" aria-label="Zablokowany" />}
+                        {group && <Link2 className={`${item.locked ? '' : 'ml-auto '}h-3 w-3 shrink-0 text-[#e5e4e2]/40`} />}
                       </button>
                       <button type="button" aria-label="Pokaż w widoku" title="Pokaż w widoku (sam element)" onClick={() => only(item.id)}
                         className="shrink-0 p-1 text-[#e5e4e2]/40 opacity-0 hover:text-[#d3bb73] focus:opacity-100 group-hover/row:opacity-100">

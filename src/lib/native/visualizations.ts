@@ -22,6 +22,7 @@ import {
   type PowerSpot, type VisualizationPower, type VisualizationPowerPoint,
 } from '@/lib/CRM/visualizations/visualizationPower';
 import { BLOCK_MAX_ITEMS, BLOCK_NAME_MAX, blockSummary, type SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
+import { screenSpans } from '@/lib/CRM/visualizations/visualizationSolids';
 import {
   DECOR_FEATHER_COLORS, DECOR_LIMITS, DECOR_NAME_MAX, checkDecorConfig, decorBom, decorGlb, decorKey, decorSummary, decorTemplateInfo,
   isDecorTemplate, type DecorComposition, type DecorConfig, type DecorShape,
@@ -1118,7 +1119,9 @@ async function runBuild(ctx: NativeContext, id: string, onRevision?: (revision: 
     files.push({ name: 'rzut.dxf', data: Buffer.from(roomPlanDxf(room, sceneOpenings(scene), scene.shapes ?? []), 'utf8') });
   }
   const entries = Object.fromEntries(Object.values(catalog).map((item) => [item.equipmentId, item.catalog]));
-  const cad = cadScene(row.name, scene, entries, { parts, room, ceiling }, modelPaths);
+  // Wspólny obraz na kilka ekranów (u461): część obrazu na każdym ekranie — jak w edytorze.
+  const spans = screenSpans(scene.items, (item) => (item.equipmentId ? entries[item.equipmentId] ?? null : null));
+  const cad = cadScene(row.name, scene, entries, { parts, room, ceiling }, modelPaths, spans);
   // Znak wodny na widokach dla klienta (u410): adres strony, logo i od u432 czcionka nagłówków marki z oferty (inaczej firmy
   // domyślnej).
   const mark = await watermarkFor(ctx, row);

@@ -2053,6 +2053,43 @@ def test_tv():
             expand_scene(scene)
 
 
+def test_picture_span(tmp_path):
+    """Wspólny obraz na kilka ekranów (u461, ``screenSpans`` w CRM): obraz przycięty do proporcji całości (``image_canvas``),
+    na każdym froncie jego część (``image_part`` — od lewej, od dołu); zła część — błąd."""
+    from PIL import Image
+
+    from mavinci_cad.geometry import picture_mesh
+
+    png = tmp_path / "pas.png"
+    image = Image.new("RGB", (80, 20), (200, 0, 0))  # lewa połowa czerwona, prawa niebieska; obraz 4 : 1
+    image.paste((0, 0, 200), (40, 0, 80, 20))
+    image.save(png)
+
+    def colors(mesh):
+        return {tuple(int(v) for v in c[:3]) for c in mesh.visual.face_colors}
+
+    # Dwa ekrany 1 × 1 m obok siebie: całość 2 × 1 m — obraz przycięty do 2 : 1 (środek: czerwony | niebieski).
+    left = picture_mesh(str(png), 0.0, -0.5, 0.5, 0.0, 1.0, 1.0, (0.0, 0.0, 0.5, 1.0), (2.0, 1.0))
+    right = picture_mesh(str(png), 0.0, -0.5, 0.5, 0.0, 1.0, 1.0, (0.5, 0.0, 1.0, 1.0), (2.0, 1.0))
+    assert colors(left) == {(200, 0, 0)} and colors(right) == {(0, 0, 200)}
+    whole = picture_mesh(str(png), 0.0, -0.5, 0.5, 0.0, 1.0)  # jeden ekran 1 : 1 — środek obrazu, oba kolory
+    assert colors(whole) == {(200, 0, 0), (0, 0, 200)}
+    card = CatalogEntry(key="e", name="Ekran", size_m={"w": 1.0, "d": 0.1, "h": 1.0})
+    scene = Scene(name="ekrany", catalog={"e": card})
+    scene.add(Item("prop", "Lewy", x=0.0, y=0.5, catalog="e",
+                   params={"image": str(png), "image_part": [0, 0, 0.5, 1], "image_canvas": [2, 1]}))
+    scene.add(Item("prop", "Prawy", x=0.0, y=-0.5, catalog="e",
+                   params={"image": str(png), "image_part": [0.5, 0, 1, 1], "image_canvas": [2, 1]}))
+    parts, geo = expand_scene(scene)
+    pictures = {p.item.name: geo.mesh(p.geom_key) for p in parts if p.name.startswith("Grafika")}
+    assert colors(pictures["Lewy"]) == {(200, 0, 0)} and colors(pictures["Prawy"]) == {(0, 0, 200)}
+    for bad in ({"image_part": [0.5, 0, 0.5, 1], "image_canvas": [2, 1]}, {"image_part": [0, 0, 1, 1]},
+                {"image_part": [0, 0, 1, 1], "image_canvas": [0, 1]}):
+        scene.items[1].params = {"image": str(png), **bad}
+        with pytest.raises(ValueError):
+            expand_scene(scene)
+
+
 def test_truss_tower():
     """Wieża z kratownicy (u430): odcinki z magazynu pionowo od dołu na podstawie, płyta 31 × 31 cm na górze — jak w CRM
     (podstawa aluminiowa 5 mm + 2 m + 1 m + płyta 8 mm = 3,013 m); obrót elementu nie przesuwa wieży; karty w częściach."""

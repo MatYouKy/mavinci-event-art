@@ -61,6 +61,11 @@ export interface SceneItem {
   /** Grupy elementu od najwyższej do najniższej (grupy w grupach, ⌘G); brak — element poza grupami. */
   groups?: string[];
   /**
+   * Blokada (u461, kłódka): elementu nie da się przesunąć, obrócić ani usunąć w widoku, strzałkami, wyrównaniem ani z panelu —
+   * do odblokowania; parametry (kąty, grafika, światło) zostają do zmiany. Kopie nie są zablokowane.
+   */
+  locked?: boolean;
+  /**
    * Kompozycja dekoracji (rodzaj `composition`, `visualizationDecor.ts`): kopia ustawień — wazon albo świecznik i pióra
    * z magazynu; `params.library` — kompozycja z biblioteki, z której ją wstawiono.
    */
@@ -1636,6 +1641,31 @@ export function itemVideo(item: Pick<SceneItem, 'kind' | 'params'>): string | nu
   return VIDEO_KINDS.includes(item.kind) && typeof value === 'string' && VIDEO_PATH.test(value) && itemGraphic(item) ? value : null;
 }
 
+/**
+ * Wspólny obraz na kilka ekranów (u461): ekrany z tą samą grafiką (albo wideo) i tym samym kluczem `params.image_span` to jeden
+ * obraz rozłożony na wszystkie (jak jedno źródło na procesorze LED); części — `screenSpans` (`visualizationSolids.ts`).
+ */
+export interface ScreenSpan {
+  /** Część obrazu na froncie ekranu: od lewej widza, od dołu, do prawej, do góry — w częściach całego obrazu (0–1). */
+  part: [number, number, number, number];
+  /** Cały obraz: szerokość (ekrany obok siebie, bez przerw) i wysokość [m] — obraz przycięty do tych proporcji. */
+  canvas: [number, number];
+}
+
+export function itemSpan(item: Pick<SceneItem, 'kind' | 'params'>): string | null {
+  const value = item.params.image_span;
+  return typeof value === 'string' && value && itemGraphic(item) ? value : null;
+}
+
+/** Parametry bez grafiki, wideo i wspólnego obrazu ekranów (jasność ekranu zostaje). */
+export function withoutGraphic(params: Record<string, SceneParamValue>): Record<string, SceneParamValue> {
+  const out = { ...params };
+  delete out.image;
+  delete out.video;
+  delete out.image_span;
+  return out;
+}
+
 /** Wszystkie wideo sceny (do podpisanych adresów i kopii przy powielaniu wizualizacji; do wizualizatora nie idą). */
 export const sceneVideos = (scene: Pick<VisualizationScene, 'items'>) =>
   Array.from(new Set(scene.items.map(itemVideo).filter((v): v is string => !!v)));
@@ -2177,6 +2207,13 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       }
       params.image = source.image;
     }
+    // Wspólny obraz na kilka ekranów (u461): klucz zestawu — tylko z grafiką.
+    if (source.image_span !== undefined && source.image_span !== null && source.image_span !== '') {
+      if (params.image === undefined || typeof source.image_span !== 'string' || !ID.test(source.image_span)) {
+        return { scene: null, error: `${info.label}: nieprawidłowy wspólny obraz ekranów.` };
+      }
+      params.image_span = source.image_span;
+    }
     // Wideo na froncie (u422): tylko z klatką w `image`; jasność ekranu 0–100% (100 — bez zapisu).
     if (source.video !== undefined && source.video !== null && source.video !== '') {
       if (!VIDEO_KINDS.includes(kind) || typeof source.video !== 'string' || !VIDEO_PATH.test(source.video) || params.image === undefined) {
@@ -2401,7 +2438,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     const name = String(v.name ?? '').trim().slice(0, 120) || info.label;
     items.push({
       id, kind, name, equipmentId, x: round(x), y: round(y), z: round(z), rotation: normalizeDegrees(rotation), tilt: round(tilt, 2), params,
-      ...(groups ? { groups } : {}), ...(decor ? { decor } : {}),
+      ...(groups ? { groups } : {}), ...(decor ? { decor } : {}), ...(v.locked === true ? { locked: true } : {}),
     });
   }
   // Grupa ma w każdym elemencie te same grupy nad sobą (drzewo grup).
@@ -2556,6 +2593,7 @@ function cadCatalogFields(entry: SceneCatalogEntry, models: Record<string, strin
 export function cadScene(
   name: string, scene: VisualizationScene, catalog: Record<string, SceneCatalogEntry>,
   venue: { parts: string[]; room?: SceneRoom | null; ceiling?: number } | null, models: Record<string, string> = {},
+  spans: Map<string, ScreenSpan> = new Map(),
 ): CadSceneResult {
   const problems: string[] = [];
   const stage = scene.items.find((item) => item.kind === 'stage');
@@ -2856,6 +2894,12 @@ export function cadScene(
     if (graphic) {
       params.image = graphic;
       if (screenLevel(item) !== SCREEN_LEVEL_DEFAULT) params.screen_level = screenLevel(item);
+      // Wspólny obraz na kilka ekranów (u461): część obrazu na tym ekranie i proporcje całości (`screenSpans`).
+      const span = spans.get(item.id);
+      if (span && span.part.some((v, k) => v !== (k < 2 ? 0 : 1))) {
+        params.image_part = span.part.map((v) => round(v, 6));
+        params.image_canvas = span.canvas.map((v) => round(v, 4));
+      }
     }
     out.params = params;
     items.push(out);

@@ -662,6 +662,11 @@ export interface ScenePicture {
   video?: string | null;
   /** Mnożnik koloru (jasność ekranu, `screenGain`): 1 — pełna. */
   gain?: number;
+  /**
+   * Wspólny obraz na kilka ekranów (u461): część obrazu na tym froncie (od lewej, od dołu, do prawej, do góry — 0–1) z obrazu
+   * przyciętego do proporcji całości `canvas` (szerokość, wysokość).
+   */
+  span?: { part: [number, number, number, number]; canvas: [number, number] } | null;
 }
 
 /** Wideo na ekranach: element `<video>`, tekstura (bez mipmap — zmienia się co klatkę) i nowa klatka do wysłania. */
@@ -688,6 +693,18 @@ export function coverCrop(imageWidth: number, imageHeight: number, width: number
   }
   const t = image / screen;
   return [0, (1 - t) / 2, 1, t];
+}
+
+/**
+ * Wspólny obraz na kilka ekranów (u461): obraz przycięty do proporcji całości (`coverCrop`), z niego część ekranu (tekstura
+ * odwrócona przy wczytaniu — v od dołu obrazu, jak `part`).
+ */
+export function spanCrop(
+  imageWidth: number, imageHeight: number, span: { part: [number, number, number, number]; canvas: [number, number] },
+): [number, number, number, number] {
+  const [u, v, du, dv] = coverCrop(imageWidth, imageHeight, span.canvas[0], span.canvas[1]);
+  const [a0, b0, a1, b1] = span.part;
+  return [u + a0 * du, v + b0 * dv, (a1 - a0) * du, (b1 - b0) * dv];
 }
 
 /** Sześcian jednostkowy (−0,5…0,5): pozycja + normalna, 36 wierzchołków. */
@@ -808,6 +825,7 @@ export class SceneRenderer {
   private textures = new Map<string, { texture: WebGLTexture | null; width: number; height: number }>();
   private pictures: {
     url: string; width: number; height: number; repeat: [number, number] | null; selected: boolean; video: string | null; gain: number; data: Static;
+    span: ScenePicture['span'];
   }[] = [];
   private videos = new Map<string, VideoTexture>();
   /** Wczytana tekstura — widok do narysowania od nowa. */
@@ -1313,6 +1331,7 @@ export class SceneRenderer {
       const gain = Number.isFinite(p.gain) ? Math.min(1, Math.max(0, p.gain!)) : 1;
       return {
         url: p.url, width: p.width, height: p.height, repeat: p.repeat ?? null, selected: p.selected === true, video: p.video ?? null, gain,
+        span: p.span ?? null,
         data: { vao, buffer, vertices: 6 },
       };
     });
@@ -1514,7 +1533,8 @@ export class SceneRenderer {
       const video = this.videoFrame(picture.video);
       const texture = video ?? this.textures.get(picture.url);
       if (!texture?.texture) continue;
-      const crop = picture.repeat ? [0, 0, picture.repeat[0], picture.repeat[1]] : coverCrop(texture.width, texture.height, picture.width, picture.height);
+      const crop = picture.repeat ? [0, 0, picture.repeat[0], picture.repeat[1]]
+        : picture.span ? spanCrop(texture.width, texture.height, picture.span) : coverCrop(texture.width, texture.height, picture.width, picture.height);
       gl.uniform4f(this.uTexCrop, crop[0], crop[1], crop[2], crop[3]);
       // Tryb świateł: nawierzchnia (obraz powtarzany) przygaszona jak sala; ekrany świecą jak zawsze — z jasnością ekranu (u422).
       if (picture.selected) gl.uniform4f(this.uTexTint, SELECT[0], SELECT[1], SELECT[2], 0.55);
