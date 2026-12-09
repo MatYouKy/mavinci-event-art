@@ -52,7 +52,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .window: return "Okno"
         case .door: return "Drzwi"
         case .speaker_line: return "Linia głośników"
-        case .audience: return "Powierzchnia predykcji"
+        // Strefa widowni (u456: dawniej „Powierzchnia predykcji”) — powierzchnia predykcji w MAPP 3D i warstwa „Predykcja”.
+        case .audience: return "Strefa widowni"
         case .mirror_ball: return "Kula lustrzana"
         case .stanchion: return "Słupki z kordonem"
         }

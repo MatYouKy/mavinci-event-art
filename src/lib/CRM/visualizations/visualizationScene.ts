@@ -264,7 +264,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'mirror_ball', label: 'Kula lustrzana', equipmentKind: null, layer: 'Oświetlenie', color: '#c0c6cf', group: 'oswietlenie' },
   { kind: 'speaker', label: 'Nagłośnienie', equipmentKind: 'speaker', layer: 'Nagłośnienie', color: '#d62828', group: 'naglosnienie' },
   { kind: 'speaker_line', label: 'Linia głośników', equipmentKind: null, layer: 'Predykcja', color: '#e8590c', group: 'naglosnienie' },
-  { kind: 'audience', label: 'Powierzchnia predykcji', equipmentKind: null, layer: 'Predykcja', color: '#4dabf7', group: 'naglosnienie' },
+  // Strefa widowni (u456: dawniej „Powierzchnia predykcji”) — powierzchnia predykcji w MAPP 3D i warstwa „Predykcja”.
+  { kind: 'audience', label: 'Strefa widowni', equipmentKind: null, layer: 'Predykcja', color: '#4dabf7', group: 'naglosnienie' },
   { kind: 'table_round', label: 'Stół okrągły', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
   { kind: 'table_rect', label: 'Stół prostokątny', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },
   { kind: 'buffet', label: 'Bufet', equipmentKind: null, layer: 'Meble', color: '#c9a36b', group: 'meble' },

@@ -142,7 +142,7 @@ Część obiektów ma sale, które łączy się w jedną przez otwarcie ścian p
 
 - ściany stałe — zwykłe warstwy ścian (`SCIANY`, `MURY` …);
 - **każda ściana przesuwna na własnej warstwie** z nazwą od `PODZIAL` (np. `PODZIAL_NAUTICA_1_2`) — które części rozdziela, wynika z rysunku (ściana leży na granicy dwóch obrysów, z tolerancją 0,3 m na grubość ściany);
-- **każda część sali** — zamknięta polilinia na warstwie `CZESCI_SAL` (wypukły obrys, z niego strefa predykcji) i tekst w środku na tej samej warstwie: nazwa, po średniku wysokość, np. „Concordia; 4 m”. Warstwę można wyłączyć — wizualizator i tak ją czyta, a nie rysuje.
+- **każda część sali** — zamknięta polilinia na warstwie `CZESCI_SAL` (obrys, z niego strefa predykcji — od u456 niewypukły dzielony na wypukłe kawałki) i tekst w środku na tej samej warstwie: nazwa, po średniku wysokość, np. „Concordia; 4 m”. Warstwę można wyłączyć — wizualizator i tak ją czyta, a nie rysuje.
 
 Gdy rzutu nie da się poprawić (np. DWG od hotelu), to samo podaje się w pliku JSON `mavinci-obiekt` (przykład w `rooms.py`); `--obiekt` przyjmuje DXF albo JSON.
 
@@ -241,7 +241,7 @@ W projekcie są:
 - **powierzchnie do predykcji** (Geometry, Predict i Through włączone) — Free Draw na podłodze sali z przesunięciem na wysokość uszu, jak radzi pomoc MAPP 3D:
   - parkiet — widownia stojąca, 1,7 m;
   - reszta sali od 1 m przed sceną do tylnej ściany, 0,5 m od ścian — widownia siedząca, 1,2 m (wycięta wokół parkietu na wypukłe kawałki, bez nakładania);
-  - sala o nieregularnym kształcie, taras, plener — strefy widowni podane w scenie: `venue.audience_areas` (wielokąty w układzie sceny, każdy wypukły; też przycięte do 1 m przed sceną);
+  - sala o nieregularnym kształcie, taras, plener — strefy widowni podane w scenie: `venue.audience_areas` (wielokąty w układzie sceny; od u456 niewypukłe — np. część sali z wcięciem przy barze albo łukiem — dzielone na wypukłe kawałki z tą samą nazwą: obrys uproszczony do 10 cm, trójkąty metodą uszu łączone, dopóki zostają wypukłe; obrys przecinający sam siebie — błąd; też przycięte do 1 m przed sceną);
   - bez rzutu sali — prostokąt wokół stołów i parkietu z zapasem 1,5 m;
 - **mikrofony**: środek i tył sali (1,2 m) oraz środek parkietu (1,7 m) — Measurement View działa od razu; gdy punkt wypada poza strefami (np. wygięty taras), mikrofon staje w strefie;
 - **procesor GALAXY 816 1**: każdy zestaw (pozycja sceny) na własnym wyjściu nazwanym jak zestaw (SUB L, MAIN L…); powyżej 16 zestawów — wspólne wyjście 16 i uwaga w raporcie;

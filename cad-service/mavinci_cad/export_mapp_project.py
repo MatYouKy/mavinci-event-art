@@ -200,6 +200,156 @@ def _is_convex(poly) -> bool:
     return True
 
 
+def _turn(a, b, c) -> float:
+    return (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+
+
+def _simplify(poly, tol: float = 1e-6) -> list[tuple[float, float]]:
+    """Bez punktów na prostej między sąsiadami (łuki i boki z rzutu mają ich wiele)."""
+    pts = list(poly)
+    changed = True
+    while changed and len(pts) > 3:
+        changed = False
+        for i in range(len(pts)):
+            a, b, c = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
+            ab = math.hypot(b[0] - a[0], b[1] - a[1])
+            bc = math.hypot(c[0] - b[0], c[1] - b[1])
+            if ab < tol or abs(_turn(a, b, c)) <= tol * max(ab, bc, 1e-9):
+                del pts[i]
+                changed = True
+                break
+    return pts
+
+
+AUDIENCE_SIMPLIFY_M = 0.1   # u456: obrys niewypukłej strefy uproszczony do 10 cm (łuki z rzutu — mniej kawałków w MAPP 3D)
+
+
+def _douglas(points, tol: float) -> list:
+    """Łamana uproszczona metodą Douglasa–Peuckera (końce zostają)."""
+    if len(points) < 3:
+        return list(points)
+    a, b = points[0], points[-1]
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    best, far = -1.0, 0
+    for i in range(1, len(points) - 1):
+        p = points[i]
+        d = abs(dx * (p[1] - a[1]) - dy * (p[0] - a[0])) / length if length > 1e-12 else math.hypot(p[0] - a[0], p[1] - a[1])
+        if d > best:
+            best, far = d, i
+    if best <= tol:
+        return [a, b]
+    return _douglas(points[:far + 1], tol)[:-1] + _douglas(points[far:], tol)
+
+
+def _simplify_ring(poly, tol: float) -> list:
+    """Obrys zamknięty uproszczony do `tol` (podział w wierzchołku najdalszym od pierwszego)."""
+    if len(poly) < 4:
+        return list(poly)
+    far = max(range(len(poly)), key=lambda i: math.hypot(poly[i][0] - poly[0][0], poly[i][1] - poly[0][1]))
+    first = _douglas(poly[:far + 1], tol)
+    second = _douglas(poly[far:] + [poly[0]], tol)
+    return first[:-1] + second[:-1]
+
+
+def _in_triangle(p, a, b, c) -> bool:
+    """Punkt w trójkącie przeciwnie do ruchu wskazówek zegara albo na jego brzegu."""
+    eps = -1e-12
+    return _turn(a, b, p) >= eps and _turn(b, c, p) >= eps and _turn(c, a, p) >= eps
+
+
+def _convex_turns(pts) -> bool:
+    n = len(pts)
+    return all(_turn(pts[i - 1], pts[i], pts[(i + 1) % n]) >= -1e-9 for i in range(n))
+
+
+def _convex_parts(poly) -> list[list[tuple[float, float]]]:
+    """Wielokąt prosty (przeciwnie do ruchu wskazówek zegara) → wypukłe części (u456): podział na trójkąty metodą uszu, potem
+    usuwanie przekątnych, gdy obie sąsiednie części po połączeniu zostają wypukłe (Hertel–Mehlhorn — najwyżej 4 × więcej części
+    niż najmniej możliwych). Łuki z rzutu najpierw uproszczone do `AUDIENCE_SIMPLIFY_M` (mniej kawałków); gdy uproszczony obrys
+    się nie dzieli — pełny. Wielokąt samoprzecinający się — pusta lista."""
+    if not _convex_turns(_simplify(poly)):
+        rough = _clean(_simplify_ring(list(poly), AUDIENCE_SIMPLIFY_M))
+        if len(rough) >= 3 and _area(rough) > 0:
+            parts = _convex_split(rough)
+            if parts:
+                return parts
+    return _convex_split(poly)
+
+
+def _self_intersects(pts) -> bool:
+    """Czy boki wielokąta (niesąsiednie) przecinają się — obrys z rzutu narysowany „ósemką”."""
+    n = len(pts)
+
+    def cross(o, a, b) -> float:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            c, d = pts[j], pts[(j + 1) % n]
+            d1, d2 = cross(c, d, a), cross(c, d, b)
+            d3, d4 = cross(a, b, c), cross(a, b, d)
+            if ((d1 > 1e-12 and d2 < -1e-12) or (d1 < -1e-12 and d2 > 1e-12)) and \
+               ((d3 > 1e-12 and d4 < -1e-12) or (d3 < -1e-12 and d4 > 1e-12)):
+                return True
+    return False
+
+
+def _convex_split(poly) -> list[list[tuple[float, float]]]:
+    pts = _simplify(poly)
+    n = len(pts)
+    if n < 3 or _self_intersects(pts):
+        return []
+    if _convex_turns(pts):
+        return [pts]
+    idx = list(range(n))
+    tris: list[list[int]] = []
+    while len(idx) > 3:
+        m = len(idx)
+        # W uchu może leżeć tylko wierzchołek wklęsły.
+        reflex = [idx[k] for k in range(m) if _turn(pts[idx[k - 1]], pts[idx[k]], pts[idx[(k + 1) % m]]) <= 1e-12]
+        for k in range(m):
+            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % m]
+            a, b, c = pts[i0], pts[i1], pts[i2]
+            if _turn(a, b, c) <= 1e-12:
+                continue
+            if any(_in_triangle(pts[j], a, b, c) for j in reflex if j not in (i0, i1, i2)):
+                continue
+            tris.append([i0, i1, i2])
+            del idx[k]
+            break
+        else:
+            return []
+    tris.append(list(idx))
+    parts: dict[int, list[int]] = dict(enumerate(tris))
+    owner: dict[tuple[int, int], int] = {}
+    for pi, part in parts.items():
+        for k in range(3):
+            owner[(part[k], part[(k + 1) % 3])] = pi
+    diagonals = [(u, v) for (u, v) in owner if u < v and (v, u) in owner]
+    fresh = len(parts)
+    for u, v in diagonals:
+        pa, pb = owner[(u, v)], owner[(v, u)]
+        if pa == pb:
+            continue
+        a, b = parts[pa], parts[pb]
+        ia, ib = a.index(v), b.index(u)
+        joined = (a[ia:] + a[:ia]) + (b[ib:] + b[:ib])[1:-1]  # v … u, potem u … v bez końców
+        if not _convex_turns([pts[j] for j in joined]):
+            continue
+        del parts[pa], parts[pb]
+        owner.pop((u, v), None)
+        owner.pop((v, u), None)
+        parts[fresh] = joined
+        for k in range(len(joined)):
+            owner[(joined[k], joined[(k + 1) % len(joined)])] = fresh
+        fresh += 1
+    return [_clean([pts[j] for j in part]) for part in parts.values()]
+
+
 def _inside(poly, point) -> bool:
     """Punkt w wielokącie wypukłym (przeciwnie do ruchu wskazówek zegara)."""
     n = len(poly)
@@ -212,7 +362,7 @@ def _inside(poly, point) -> bool:
 
 def _explicit_areas(scene: Scene) -> list[list[tuple[float, float]]] | None:
     """Strefy widowni podane w scenie (`venue.audience_areas`, układ sceny) — np. taras albo sala
-    o nieregularnym kształcie. Każda strefa musi być wypukła; przycięta do AUDIENCE_START_M od sceny."""
+    o nieregularnym kształcie (niewypukła — w wypukłych kawałkach); przycięta do AUDIENCE_START_M od sceny."""
     labelled = _explicit_labelled(scene)
     return None if labelled is None else [poly for _, poly in labelled]
 
@@ -228,7 +378,7 @@ AUDIENCE_KINDS = ("seated", "standing")
 
 def _explicit_zones(scene: Scene) -> list[tuple[str | None, list[tuple[float, float]], str]] | None:
     """Strefy widowni ze sceny z nazwą i rodzajem (`venue.audience_kinds`: `seated` — uszy 1,2 m, `standing` — 1,7 m;
-    bez listy — wszystkie siedzące). Każda wypukła, przycięta do AUDIENCE_START_M od sceny."""
+    bez listy — wszystkie siedzące). Niewypukłe dzielone na wypukłe kawałki (u456), przycięte do AUDIENCE_START_M od sceny."""
     areas = (scene.venue or {}).get("audience_areas")
     if not areas:
         return None
@@ -247,11 +397,15 @@ def _explicit_zones(scene: Scene) -> list[tuple[str | None, list[tuple[float, fl
         poly = _clean([(float(p[0]), float(p[1])) for p in area])
         if len(poly) < 3 or _area(poly) <= 0:
             raise ValueError(f"Strefa widowni {k}: za mało punktów albo zerowe pole.")
-        if not _is_convex(poly):
-            raise ValueError(f"Strefa widowni {k} nie jest wypukła — podziel ją na wypukłe części.")
-        clipped = _clean(_intersect_convex(poly, start))
-        if len(clipped) >= 3 and _area(clipped) > 0.25:
-            out.append((str(names[k - 1]) if names else None, clipped, kind))
+        # Niewypukła (u456: np. część sali z wcięciem albo łukiem) — wypukłe kawałki z tą samą nazwą (MAPP 3D liczy je osobno).
+        pieces = [poly] if _is_convex(poly) else _convex_parts(poly)
+        if not pieces:
+            label = names[k - 1] if names else k
+            raise ValueError(f"Strefa widowni {label}: obrys przecina sam siebie — popraw go na rzucie.")
+        for piece in pieces:
+            clipped = _clean(_intersect_convex(piece, start))
+            if len(clipped) >= 3 and _area(clipped) > 0.25:
+                out.append((str(names[k - 1]) if names else None, clipped, kind))
     return out
 
 

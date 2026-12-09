@@ -24,8 +24,8 @@ from mavinci_cad.dwg import DwgError, dwg_to_dxf, sniff_dwg
 from mavinci_cad.export_3ds import LIMIT, edge_flags, read_3ds, write_3ds
 from mavinci_cad.export_mapp import (MAPP_FLOWN, MAPP_GROUNDSTACK, MAPP_INDIVIDUAL, REF_FRONT_FACE, REF_SYSTEM, _pl,
                                      speaker_rows, validate_mapp_dxf)
-from mavinci_cad.export_mapp_project import (STANDING_EAR_M, SEATED_EAR_M, _area, assign_outputs, audience_zones,
-                                             export_mapp_project, loudspeaker_xml, microphones, output_labels,
+from mavinci_cad.export_mapp_project import (STANDING_EAR_M, SEATED_EAR_M, _area, _clean, _convex_parts, _is_convex, assign_outputs,
+                                             audience_zones, export_mapp_project, loudspeaker_xml, microphones, output_labels,
                                              validate_mapp_project)
 from mavinci_cad.geometry import _picture_front, expand_scene, venue_parts
 from mavinci_cad.layout import RoundTable, layout_round_tables, min_center_distance
@@ -1203,8 +1203,22 @@ def test_audience_areas_from_scene():
     assert sum(_area(z["punkty"]) for z in seated) == pytest.approx(9 * 6 + 60 - 16.0)
     mics = {m["nazwa"]: m for m in microphones(zones)}
     assert all(any(_inside_zone(z["punkty"], (m["x"], m["y"])) for z in zones) for m in mics.values())
-    scene.venue["audience_areas"].append([[0, 0], [4, 0], [2, 1], [4, 4], [0, 4]])
-    with pytest.raises(ValueError, match="nie jest wypukła"):
+    # Strefa niewypukła (u456: część sali z wcięciem) — wypukłe kawałki, razem całe pole od 1 m przed sceną (12 − pas x < 1).
+    notched = Scene(name="wcięcie")
+    notched.venue = {"audience_areas": [[[0, 0], [4, 0], [2, 1], [4, 4], [0, 4]]], "audience_names": ["Strefa wewnętrzna"]}
+    added = audience_zones(notched)
+    assert len(added) >= 2 and all(_is_convex(z["punkty"]) for z in added)
+    assert sum(_area(z["punkty"]) for z in added) == pytest.approx(8.0)
+    assert [z["nazwa"] for z in added] == [f"Widownia Strefa wewnętrzna {k}" for k in range(1, len(added) + 1)]
+    # Łuk (pół koła z rzutu, 200 punktów) — kilka kawałków (obrys uproszczony do 10 cm), pole prawie całe.
+    arc = [[6 * math.cos(t), 6 * math.sin(t)] for t in (math.pi / 2 + k * math.pi / 200 for k in range(201))]
+    notch = [[0, -6], [0, -1], [2, -1], [2, 1], [0, 1], [0, 6]]
+    parts = _convex_parts(_clean([tuple(p) for p in arc + notch]))
+    assert 2 <= len(parts) <= 8 and all(_is_convex(p) for p in parts)
+    assert sum(_area(p) for p in parts) == pytest.approx(math.pi * 18 + 4, rel=0.01)
+    # Obrys przecinający sam siebie — błąd z nazwą.
+    scene.venue["audience_areas"] = [[[0, 0], [6, 0], [6, 4], [3, -2], [0, 4]]]
+    with pytest.raises(ValueError, match="przecina sam siebie"):
         audience_zones(scene)
 
 

@@ -666,6 +666,12 @@ Bryła: podstawa-talerz, słupek, kula na szczycie, kordon między sąsiednimi s
 
 Pliki — CRM: `visualizationStructures.ts` (`STANCHION`, `isStanchionCard`, `stanchionOf`, `stanchionCatenary`, `stanchionMeshes`), `visualizationScene.ts` (rodzaj `stanchion`: obrys, wysokość, pola, sprawdzenie, sztuki, eksport CAD), `visualizationSolids.ts`, `VisualizationPalette.tsx`, `VisualizationEditor.tsx` (`StanchionPanel`, `PICKER_QUERY`); Mac: `VisualizationModels.swift` (`SceneKind.stanchion`, `pickerQuery`), `VisualizationStructures.swift` (`SceneStructures.Stanchion`, `stanchion(_:)`), `VisualizationEditorView.swift` (`stanchionTools`, wyszukiwanie), `VisualizationPaletteView.swift`, `VisualizationsStore.swift`; wizualizator: `structures.py` (`STANCHION`, `stanchion_catenary`, `stanchion_parts`), `scene.py`, `geometry.py`, test `test_stanchions`, README.
 
+### Strefy widowni niewypukłe przy „Przelicz” (u456)
+
+„Przelicz” kończył się błędem „Strefa widowni 1 nie jest wypukła — podziel ją na wypukłe części”, gdy wybrana część sali z rzutu ma obrys z wcięciem albo łukiem (np. Level 27 — „Strefa wewnętrzna” z wcięciem przy barze). Projekt MAPP 3D przyjmuje tylko wypukłe powierzchnie predykcji, więc wizualizator dzieli teraz taki obrys sam: łuki upraszcza do 10 cm, dzieli na trójkąty i łączy je, dopóki zostają wypukłe (kilka kawałków: „Widownia Strefa wewnętrzna 1, 2, …”). Błąd zostaje tylko dla obrysu przecinającego sam siebie. Wymaga wdrożenia cad-service.
+
+Element „Powierzchnia predykcji” nazywa się teraz **Strefa widowni** (Dodaj → Nagłośnienie): prostokąt na widowni (długość, szerokość, siedząca 1,2 m / stojąca 1,7 m). Gdy w scenie jest choć jedna, zastępuje obrys sali w MAPP 3D i na warstwie „Predykcja”.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

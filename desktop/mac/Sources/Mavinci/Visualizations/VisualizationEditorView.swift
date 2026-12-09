@@ -993,7 +993,7 @@ struct VisualizationItemPanel: View {
                         ForEach(AudienceKind.allCases) { Text($0.label).tag($0) }
                     }
                     .disabled(!store.canEdit)
-                    Text("Powierzchnia predykcji w projekcie MAPP 3D. Gdy są w scenie, zastępują strefy liczone z sali.").font(.caption).foregroundStyle(.secondary)
+                    Text("Powierzchnia predykcji w MAPP 3D. Gdy są w scenie, zastępują obrys sali.").font(.caption).foregroundStyle(.secondary)
                 }
                 if item.kind == .speaker_line {
                     Text("Głośnik przesuwany w pobliżu linii przyciąga się do niej frontem (z Option — bez przyciągania). Linia nie trafia do plików.")

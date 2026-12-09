@@ -2539,7 +2539,7 @@ function ItemPanel({
           <select className={inputClass} disabled={!canEdit} value={String(item.params.ear || 'seated')} onChange={(e) => setParam('ear', e.target.value)}>
             {AUDIENCE_KINDS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
-          <span className="mt-1 block text-[11px] text-[#e5e4e2]/50">Powierzchnia predykcji w projekcie MAPP 3D. Gdy są w scenie, zastępują strefy liczone z sali.</span>
+          <span className="mt-1 block text-[11px] text-[#e5e4e2]/50">Powierzchnia predykcji w MAPP 3D. Gdy są w scenie, zastępują obrys sali.</span>
         </label>
       )}
       {item.kind === 'speaker_line' && <p className="text-xs text-[#e5e4e2]/60">Głośnik przesuwany w pobliżu linii przyciąga się do niej frontem (Alt wciśnięty w trakcie przeciągania — bez przyciągania). Linia nie trafia do plików.</p>}

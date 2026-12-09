@@ -3512,3 +3512,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneKind.stanchion` (etykieta, grupa, kolor, symbol, `numberParams`, `pickerQuery`), obrys, wysokość, nowy element, sztuki, bryła (`VisualizationModels.swift`), `SceneStructures.Stanchion`, `stanchion(_:)` (`VisualizationStructures.swift`), `stanchionTools` i `VisualizationCatalogSheet` (`VisualizationEditorView.swift`), paleta, `VisualizationsStore.add`.
 - cad-service: `STANCHION`, `stanchion_catenary`, `stanchion_parts`, `stanchion_mesh` (`structures.py`), rodzaj `stanchion` (`scene.py`, `geometry.py`), test `test_stanchions`, README. Siatki TS↔Python zgodne (1,2e-7 m — precyzja Float32 w CRM).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u456 — niewypukłe strefy widowni, „Strefa widowni” (wizualizator)
+
+- cad-service: `_convex_parts` (uproszczenie łuków do `AUDIENCE_SIMPLIFY_M`, trójkąty metodą uszu, Hertel–Mehlhorn), `_self_intersects`, `_explicit_zones` dzieli niewypukłe strefy zamiast błędu (`export_mapp_project.py`); test `test_audience_areas_from_scene`, README.
+- CRM: etykieta rodzaju `audience` — „Strefa widowni” (`visualizationScene.ts`), podpowiedź w panelu (`VisualizationEditor.tsx`).
+- Mac: `SceneKind.audience.label` — „Strefa widowni” (`VisualizationModels.swift`), podpowiedź (`VisualizationEditorView.swift`).
+- iPhone: brak edytora wizualizacji — bez zmian.
