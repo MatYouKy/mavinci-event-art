@@ -22,6 +22,10 @@ import {
 } from './visualizationFurniture';
 import { PEOPLE, PERSON_ROLES, personBounds, personOf, personRoleLabel } from './visualizationPeople';
 import { ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenFootprint, rollScreenOf } from './visualizationRollScreen';
+import {
+  ATTRACTION, ATTRACTION_TYPES, LAMP_SIDES, attractionCardType, attractionCards, attractionFootprint, attractionLabel, attractionOf, attractionTop,
+  type AttractionType,
+} from './visualizationAttractions';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   BEE_EYE_K10, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
@@ -44,7 +48,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person' | 'projection_screen';
+  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person' | 'projection_screen' | 'attraction';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -240,7 +244,7 @@ export interface SceneCatalogItem {
 }
 
 /** Grupy palety edytora (drzewo „Dodaj”). */
-export type SceneGroup = 'scena' | 'multimedia' | 'konstrukcje' | 'oswietlenie' | 'naglosnienie' | 'meble' | 'dekoracje' | 'sala';
+export type SceneGroup = 'scena' | 'multimedia' | 'konstrukcje' | 'oswietlenie' | 'naglosnienie' | 'meble' | 'dekoracje' | 'atrakcje' | 'sala';
 export const SCENE_GROUPS: { id: SceneGroup; label: string }[] = [
   { id: 'scena', label: 'Scena i parkiet' },
   { id: 'multimedia', label: 'Multimedia' },
@@ -249,6 +253,7 @@ export const SCENE_GROUPS: { id: SceneGroup; label: string }[] = [
   { id: 'naglosnienie', label: 'Nagłośnienie' },
   { id: 'meble', label: 'Stoły i meble' },
   { id: 'dekoracje', label: 'Dekoracje i dodatki' },
+  { id: 'atrakcje', label: 'Atrakcje' },
   { id: 'sala', label: 'Sala' },
 ];
 
@@ -295,6 +300,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”), można też bez karty.
   { kind: 'stanchion', label: 'Słupki z kordonem', equipmentKind: null, layer: 'Efekty i dodatki', color: '#b8913a', group: 'dekoracje' },
   { kind: 'prop', label: 'Inny sprzęt', equipmentKind: 'any', layer: 'Efekty i dodatki', color: '#6c757d', group: 'dekoracje' },
+  // Atrakcje (u477): stoły do kasyna (ruletka z kołem, blackjack, poker, Texas Hold’em), koło ruletki, fotolustro, ścianka dmuchana.
+  { kind: 'attraction', label: 'Atrakcja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#8e3b46', group: 'atrakcje' },
   { kind: 'column', label: 'Słup', equipmentKind: null, layer: 'Sala', color: '#a5a5a0', group: 'sala' },
   { kind: 'window', label: 'Okno', equipmentKind: null, layer: 'Sala', color: '#9ecae1', group: 'sala' },
   { kind: 'door', label: 'Drzwi', equipmentKind: null, layer: 'Sala', color: '#8d6e63', group: 'sala' },
@@ -317,7 +324,7 @@ export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
   'stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door', 'audience', 'speaker_line',
 ];
 /** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
-export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture', 'person'];
+export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture', 'person', 'attraction'];
 /** Rodzaje przyciągane do ścian sali. */
 export const WALL_KINDS: SceneKind[] = ['window', 'door'];
 /** Elementy sali (grupa „Sala”: słup, okno, drzwi) — edytowane w trybie „Sala”, w aranżacji zablokowane. */
@@ -1622,6 +1629,15 @@ export function newSceneItem(
       if (!entry) name = ready?.label ?? 'Mebel';
       break;
     }
+    case 'attraction': {
+      // Atrakcje (u477): rodzaj z karty magazynu albo z wpisu palety; wymiary z karty albo typowe, ustawienia — domyślne.
+      const ready = ATTRACTION_TYPES.find((t) => t.value === preset)?.value ?? null;
+      const type: AttractionType = (entry ? attractionCardType(entry.catalog) : null) ?? ready ?? 'roulette';
+      params.type = type;
+      z = 0;
+      if (!entry) name = attractionLabel(type);
+      break;
+    }
     case 'tv': {
       // Telewizor (u460): na stojaku (do 65" North Bayou, większy — Neomounts), środek ekranu 1,5 m; spoza magazynu — 65".
       const own = entry ? tvCardInches(entry.catalog, tvLibrary(entry.catalog)) : null;
@@ -2125,6 +2141,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Meble i parawany (u471): obrys mebla, parawan — zygzak paneli ze stopkami.
       ({ x0, x1, y0, y1 } = furnitureFootprint(furnitureOf(item, entry)));
       break;
+    case 'attraction':
+      // Atrakcje (u477): obrys stołu, koła, fotolustra z lampą albo ścianki na łuku.
+      ({ x0, x1, y0, y1 } = attractionFootprint(attractionOf(item, entry)));
+      break;
     case 'person':
       // Postać (u472): obrys postaci z instrumentem (z brył).
       ({ x0, x1, y0, y1 } = personBounds(personOf(item)));
@@ -2299,6 +2319,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'tv': return item.z + tvTop(tvOf(item, entry));
     case 'projection_screen': return item.z;
     case 'furniture': return item.z + furnitureOf(item, entry).h;
+    case 'attraction': return item.z + attractionTop(attractionOf(item, entry));
     case 'person': return item.z + personBounds(personOf(item)).top;
     default: return item.z + size.h;
   }
@@ -2535,6 +2556,40 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
           return { scene: null, error: `${info.label}: ${label} od ${range.min} do ${range.max}.` };
         }
         params[key] = whole ? n : round(n, 3);
+      }
+    }
+    if (kind === 'attraction') {
+      // Atrakcje (u477): rodzaj, kolor sukna / ścianki, koło na stole (karta, średnica), żetony, lampa fotolustra (karty lampy
+      // i czaszy, strona, wysokość), łuk ścianki.
+      const A = ATTRACTION;
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      if (given('type')) {
+        if (!ATTRACTION_TYPES.some((t) => t.value === source.type)) return { scene: null, error: `${info.label}: nieznany rodzaj atrakcji.` };
+        params.type = String(source.type);
+      }
+      if (given('color')) {
+        if (typeof source.color !== 'string' || !HEX_COLOR.test(source.color)) return { scene: null, error: `${info.label}: kolor w zapisie #rrggbb.` };
+        params.color = source.color.toLowerCase();
+      }
+      for (const key of ['wheel', 'chips', 'lamp']) if (source[key] === false) params[key] = false;
+      for (const key of ['wheel_id', 'lamp_id', 'dish_id']) {
+        if (!given(key)) continue;
+        if (typeof source[key] !== 'string' || !UUID.test(source[key] as string)) return { scene: null, error: `${info.label}: nieprawidłowa karta z magazynu.` };
+        params[key] = source[key] as string;
+      }
+      if (given('side')) {
+        if (!LAMP_SIDES.some((s) => s.value === source.side)) return { scene: null, error: `${info.label}: lampa z lewej albo z prawej.` };
+        params.side = String(source.side);
+      }
+      const limits: [string, string, { min: number; max: number }][] = [
+        ['wheel_d', 'średnica koła', { min: A.wheel.min, max: A.wheel.max }], ['lamp_height', 'wysokość lampy', A.lamp.height],
+        ['curve', 'głębokość łuku', A.wall.curve],
+      ];
+      for (const [key, label, range] of limits) {
+        if (!given(key)) continue;
+        const n = typeof source[key] === 'number' ? (source[key] as number) : NaN;
+        if (!Number.isFinite(n) || n < range.min || n > range.max) return { scene: null, error: `${info.label}: ${label} od ${range.min} do ${range.max} m.` };
+        params[key] = round(n, 3);
       }
     }
     if (kind === 'projection_screen') {
@@ -2782,7 +2837,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
 export const sceneEquipmentIds = (scene: VisualizationScene) => Array.from(new Set(scene.items.flatMap((item) => [
   item.equipmentId, ...(item.decor ? decorBom(item.decor).map((line) => line.equipmentId) : []),
   ...tableWarehouse(item.kind, item.params).map((line) => line.equipmentId),
-  ...(isTrussTower(item) ? trussTowerWarehouse(item, null).map((line) => line.equipmentId) : []), tvStandCard(item),
+  ...(isTrussTower(item) ? trussTowerWarehouse(item, null).map((line) => line.equipmentId) : []), tvStandCard(item), ...attractionCards(item),
 ]).filter((id): id is string => !!id)));
 
 /** Miejsca przy stołach i liczba stołów. */
@@ -2811,6 +2866,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     // Stojak telewizora z magazynu (u460) — także pod telewizorem spoza magazynu.
     const stand = tvStandCard(item);
     if (stand) counts.set(stand, (counts.get(stand) ?? 0) + 1);
+    // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze.
+    for (const card of attractionCards(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
     if (!item.equipmentId) continue;
     // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
     if (isTrussTower(item)) {
@@ -2976,7 +3033,7 @@ export function cadScene(
     }
     // Słupki z kordonem (u454), telewizor (u460) i meble (u471): bryła z parametrów — karta bez wymiarów dostaje wymiary słupka
     // (typowe), obudowy telewizora z przekątnej albo mebla (typowe; parawan Vonyx — z karty producenta).
-    const own = item.kind === 'stanchion' || item.kind === 'tv' || item.kind === 'furniture';
+    const own = item.kind === 'stanchion' || item.kind === 'tv' || item.kind === 'furniture' || item.kind === 'attraction';
     if (entry && !entry.size_m && !own) {
       problems.push(`${item.name}: na karcie sprzętu brakuje wymiarów — pominięty.`);
       continue;
@@ -2984,11 +3041,13 @@ export function cadScene(
     if (entry) {
       const tv = item.kind === 'tv' ? tvOf(item, entry) : null;
       const furniture = item.kind === 'furniture' ? furnitureOf(item, entry) : null;
+      const attraction = item.kind === 'attraction' ? attractionOf(item, entry) : null;
       usedCatalog[entry.key] = own && !entry.size_m
         ? {
           ...cadCatalogFields(entry, models),
           size_m: tv ? { w: tv.w, d: tv.d, h: tv.h } : furniture ? { w: round(furniture.w, 3), d: round(Math.max(0.01, furniture.d), 3), h: round(furniture.h, 3) }
-            : { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height },
+            : attraction ? { w: round(attraction.w, 3), d: round(attraction.d, 3), h: round(attraction.h, 3) }
+              : { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height },
         }
         : cadCatalogFields(entry, models);
     }
@@ -3163,6 +3222,15 @@ export function cadScene(
         Object.assign(params, {
           type: f.type, w: round(f.w, 4), d: round(f.d, 4), h: round(f.h, 4), seats: f.seats, color: f.color, style: f.style, panels: f.panels,
           fold: round(f.fold, 2), thickness: round(f.thickness, 4),
+        });
+        break;
+      }
+      case 'attraction': {
+        // Atrakcje (u477, `attractions.attraction_parts`): rodzaj i wymiary z karty albo typowe, ustawienia.
+        const a = attractionOf(item, entry);
+        Object.assign(params, {
+          type: a.type, w: round(a.w, 4), d: round(a.d, 4), h: round(a.h, 4), color: a.color, wheel: a.wheel, wheel_d: round(a.wheelD, 4), chips: a.chips,
+          lamp: a.lamp, side: a.side, lamp_height: round(a.lampHeight, 4), curve: round(a.curve, 4),
         });
         break;
       }

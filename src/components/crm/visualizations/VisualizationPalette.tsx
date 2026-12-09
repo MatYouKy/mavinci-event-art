@@ -8,6 +8,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { FURNITURE_PRESETS } from '@/lib/CRM/visualizations/visualizationFurniture';
+import { ATTRACTION_TYPES } from '@/lib/CRM/visualizations/visualizationAttractions';
 import { PERSON_ROLES, PERSON_ROLES_FEMALE } from '@/lib/CRM/visualizations/visualizationPeople';
 import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
 import { inputClass } from '../social/socialUi';
@@ -136,6 +137,15 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
             { id: 'furniture:stool-card', label: 'Hoker z magazynu…', color: info.color, action: 'other', other: { kind: 'furniture', query: 'hoker' } },
           ],
         });
+      } else if (info.kind === 'attraction') {
+        // Atrakcje (u477): kasyno i fotolustro — karta z magazynu dobierana przy dodaniu (bez karty — wymiary typowe).
+        for (const casino of [true, false]) {
+          branches.push({
+            id: casino ? 'attraction:casino' : 'attraction:photo', label: casino ? 'Kasyno' : 'Fotolustro',
+            leaves: ATTRACTION_TYPES.filter((t) => t.casino === casino)
+              .map((t): Leaf => ({ id: `attraction:${t.value}`, label: t.label, color: info.color, choice: { kind: 'attraction', preset: t.value } })),
+          });
+        }
       } else if (info.kind === 'decor') {
         for (const preset of DECOR_PRESETS) {
           loose.push({ id: `decor:${preset.id}`, label: preset.label, color: preset.color, choice: { kind: 'decor', preset: preset.id } });

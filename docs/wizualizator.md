@@ -810,6 +810,41 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - Panel postaci ma nowe pole **„Postać”**: mężczyzna albo kobieta. Działa przy każdej roli, więc dostępne są też DJ-ka, gitarzystka, basistka, perkusistka i klawiszowczyni (w spodniach). Zmiana postaci przywraca domyślny wzrost. Nazwa nadana automatycznie zmienia się razem z rolą i postacią, a nazwa wpisana ręcznie zostaje.
 - To samo działa w CRM (`visualizationPeople.ts`), na Macu (`VisualizationPeople.swift`) i w plikach wizualizatora (cad-service `people.py`, parametr `body`). Pliki pokażą postacie kobiet dopiero po wdrożeniu cad-service; do tego czasu wizualizator narysuje w ich miejscu postać mężczyzny.
 
+### Atrakcje: stoły do kasyna i fotolustro (u477)
+
+- Nowa grupa palety **„Atrakcje”** z dwiema gałęziami:
+  - **Kasyno**: stół do ruletki, stół do blackjacka, stół do pokera, stół okrągły Texas Hold’em, koło ruletki.
+  - **Fotolustro**: fotolustro, ścianka dmuchana.
+  Przy dodaniu edytor sam dobiera kartę z magazynu (stół do ruletki, Hot Casino, Texas Hold’em, Fotolustro, ścianka Budka4u). Bez karty element ma wymiary typowe.
+- Wymiary pochodzą z karty. Karty bez wymiarów dostają wymiary oszacowane ze zdjęć. Panel pokazuje, skąd są wymiary („z karty” albo „typowe”).
+  - Hot Casino (blackjack, poker): 200 × 100 × 78 cm.
+  - Koło ruletki: Ø 80 cm.
+  - Fotolustro: 80 × 50 × 165 cm.
+  Po wpisaniu wymiarów na karcie bryła przyjmie je sama.
+- **Ruletka** (karta 245 × 145 × 90 cm):
+  - blat na czterech nogach z oskrzyniem;
+  - niebieskie sukno z planszą europejską: zero, 36 liczb w kolorach, kolumny 2:1, tuziny i zakłady proste;
+  - czarny wałek podłokietnika z przodu i po bokach;
+  - przy końcu stołu drewno z kołem: 37 pól w kolejności europejskiej, tor kulki z rombami, wieżyczka.
+  W panelu: „Koło ruletki na stole” i „Średnica koła”. Koło liczy się na liście sprzętu („Koło od ruletki”).
+- **Blackjack i poker (Hot Casino)**:
+  - blat w kształcie jak na zdjęciach: prosta krawędź krupiera, ścięte narożniki, przód z trzech boków;
+  - drewniana ramka wokół ciemnego sukna;
+  - nadruk pól: 7 pól i łuk ubezpieczenia (blackjack) albo 5 par pól ANTE/BET (poker).
+- **Texas Hold’em** (karta 120 × 120 × 78 cm): czarny wałek, zielone sukno z kropkowanym okręgiem i logo, składane nogi z rurek.
+- **Żetony** na stołach do gry (kasetka krupiera, przy blackjacku but na karty, stosy żetonów) można wyłączyć. Są tylko w widoku. Karta „Żetony i karty do gry” nie trafia na listę sprzętu.
+- **Fotolustro**:
+  - czarna skrzynia z aluminiowymi krawędziami i uchwytami;
+  - przód pochylony o 10° ze srebrną ramą i lustrem;
+  - obok lampa błyskowa Quadralite Move X 200 z czaszą 41,5 cm na statywie, skierowana na miejsce przed lustrem.
+  W panelu: „Lampa z czaszą”, strona (z lewej albo z prawej patrząc na lustro) i wysokość lampy. Lampa i czasza liczą się na liście sprzętu.
+- **Ścianka dmuchana** (karta 300 × 230 × 23 cm):
+  - pikowany panel 17 × 11 poduszek między wałkami po bokach;
+  - łuk wklęsły do przodu; „Głębokość łuku” 0–1,2 m, domyślnie 0,6 m (oszacowane ze zdjęcia);
+  - kolor do zmiany.
+- Sukno stołów można przebarwić. Atrakcje stawia się na podłodze albo na scenie.
+- To samo działa w CRM (`visualizationAttractions.ts`), na Macu (`VisualizationAttractions.swift`) i w plikach wizualizatora (cad-service `attractions.py`, rodzaj `attraction`, warstwa „Efekty i dodatki”). Pliki pokażą atrakcje dopiero po wdrożeniu cad-service.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

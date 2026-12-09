@@ -25,7 +25,8 @@ struct VisualizationEditorView: View {
 
     /// Początkowe szukanie przy „Zmień” sprzęt (u452, u454, u460): rodzaj z kartą z wyszukiwania; meble (u471) — według rodzaju mebla.
     static func pickerQuery(_ item: SceneItem) -> String {
-        item.kind == .furniture ? SceneFurniture.of(item, nil).kind.query : item.kind.pickerQuery ?? ""
+        item.kind == .furniture ? SceneFurniture.of(item, nil).kind.query
+            : item.kind == .attraction ? SceneAttractions.of(item, nil).kind.query : item.kind.pickerQuery ?? ""
     }
 
     var body: some View {
@@ -56,7 +57,8 @@ struct VisualizationEditorView: View {
         .sheet(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } })) {
             if let picker {
                 VisualizationCatalogSheet(store: store, kind: picker.kind, initialQuery: picker.query,
-                                          plain: picker.kind.pickerQuery != nil && picker.kind != .furniture && picker.replace == nil
+                                          plain: picker.kind.pickerQuery != nil && picker.kind != .furniture && picker.kind != .attraction
+                                            && picker.replace == nil
                                             ? { store.add(picker.kind, entry: nil, at: scene.center) } : nil) { entry in
                     if let replace = picker.replace { store.replaceEquipment(replace, with: entry) }
                     else { store.add(picker.kind, entry: entry, at: scene.center) }
@@ -917,6 +919,10 @@ struct VisualizationItemPanel: View {
                 if item.kind == .furniture {
                     furnitureTools
                 }
+                if item.kind == .attraction {
+                    attractionTools
+                        .task(id: item.id) { await store.loadAttractionCards() }
+                }
                 if item.kind == .person {
                     personTools
                 }
@@ -1527,6 +1533,108 @@ struct VisualizationItemPanel: View {
             Text("\(Int((spec.w * 100).rounded())) × \(Int((spec.d * 100).rounded())) × \(Int((spec.h * 100).rounded())) cm"
                  + (entry?.catalog.size != nil ? " · z karty" : ""))
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Atrakcje (u477, jak `AttractionPanel` w CRM): karta z magazynu albo bez karty (wymiary typowe) i rodzaj; stoły — sukno,
+    /// żetony, ruletka — koło na stole i jego średnica; fotolustro — lampa z czaszą (strona, wysokość); ścianka — kolor, łuk.
+    @ViewBuilder private var attractionTools: some View {
+        let A = SceneAttractions.self
+        let spec = A.of(item, entry?.catalog)
+        let cards = store.attractionCards
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(entry?.catalog.name ?? "Spoza magazynu").font(.callout)
+                Spacer()
+                if store.canEdit { Button(entry == nil ? "Wybierz" : "Zmień", action: changeEquipment) }
+            }
+            if entry == nil {
+                Picker("Rodzaj", selection: Binding(get: { spec.kind }, set: { setAttractionKind($0, from: spec.kind) })) {
+                    ForEach(A.Kind.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+            }
+            if spec.kind.gameTable || spec.kind == .wall {
+                ColorPicker(spec.kind == .wall ? "Kolor" : "Sukno", selection: Binding(get: { Color(nsColor: NSColor(hex: spec.color) ?? .gray) }, set: { color in
+                    let hex = NSColor(color).hexString.lowercased()
+                    store.update(item.id) { $0.params["color"] = hex == spec.kind.color ? nil : .text(hex) }
+                }), supportsOpacity: false)
+                .disabled(!store.canEdit)
+            }
+            if spec.kind == .roulette {
+                Toggle("Koło ruletki na stole", isOn: Binding(get: { spec.wheel }, set: { on in
+                    store.update(item.id) {
+                        $0.params["wheel"] = on ? nil : .flag(false)
+                        $0.params["wheel_d"] = nil
+                        $0.params["wheel_id"] = on ? cards?.types[.wheel].map { SceneParam.text($0.equipmentId) } : nil
+                    }
+                }))
+                .disabled(!store.canEdit)
+                if spec.wheel {
+                    field("Średnica koła [m]", Binding(get: { spec.wheelD }, set: { v in
+                        guard v.isFinite else { return }
+                        let d = (Swift.min(A.wheel.range.upperBound, Swift.max(A.wheel.range.lowerBound, v)) * 100).rounded() / 100
+                        store.update(item.id) { $0.params["wheel_d"] = d == A.wheel.diameter ? nil : .number(d) }
+                    }), step: 0.05)
+                }
+            }
+            if spec.kind.gameTable {
+                Toggle("Żetony", isOn: Binding(get: { spec.chips }, set: { on in store.update(item.id) { $0.params["chips"] = on ? nil : .flag(false) } }))
+                    .disabled(!store.canEdit)
+            }
+            if spec.kind == .mirror {
+                Toggle("Lampa z czaszą", isOn: Binding(get: { spec.lamp }, set: { on in
+                    store.update(item.id) {
+                        $0.params["lamp"] = on ? nil : .flag(false)
+                        $0.params["lamp_id"] = on ? cards?.lamp.map { SceneParam.text($0.equipmentId) } : nil
+                        $0.params["dish_id"] = on ? cards?.dish.map { SceneParam.text($0.equipmentId) } : nil
+                        if !on { $0.params["side"] = nil; $0.params["lamp_height"] = nil }
+                    }
+                }))
+                .disabled(!store.canEdit)
+                if spec.lamp {
+                    Picker("Lampa", selection: Binding(get: { spec.side }, set: { side in
+                        store.update(item.id) { $0.params["side"] = side == .left ? nil : .text(side.rawValue) }
+                    })) {
+                        ForEach(A.LampSide.allCases) { Text($0.label).tag($0) }
+                    }
+                    .disabled(!store.canEdit)
+                    field("Wysokość lampy [m]", Binding(get: { spec.lampHeight }, set: { v in
+                        guard v.isFinite else { return }
+                        let h = (Swift.min(A.lampHeights.upperBound, Swift.max(A.lampHeights.lowerBound, v)) * 100).rounded() / 100
+                        store.update(item.id) { $0.params["lamp_height"] = h == A.lampHeightDefault ? nil : .number(h) }
+                    }), step: 0.05)
+                }
+            }
+            if spec.kind == .wall {
+                field("Głębokość łuku [m]", Binding(get: { spec.curve }, set: { v in
+                    guard v.isFinite else { return }
+                    let c = (Swift.min(A.wall.curve.upperBound, Swift.max(A.wall.curve.lowerBound, v)) * 100).rounded() / 100
+                    store.update(item.id) { $0.params["curve"] = c == A.wall.curveDefault ? nil : .number(c) }
+                }), step: 0.05)
+            }
+            Text(Self.attractionSummary(spec)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Wymiary atrakcji pod polami (jak w `AttractionPanel` w CRM).
+    static func attractionSummary(_ spec: SceneAttractions.Spec) -> String {
+        func cm(_ v: Double) -> Int { Int((v * 100).rounded()) }
+        let size = spec.kind == .texas || spec.kind == .wheel ? "Ø \(cm(spec.w)) cm" : "\(cm(spec.w)) × \(cm(spec.d)) cm"
+        let height = spec.kind == .wheel ? "" : " · wys. \(cm(spec.h)) cm"
+        return size + height + " · " + (spec.fromCard ? "z karty" : "typowe (karta bez wymiarów)")
+    }
+
+    /// Rodzaj atrakcji bez karty: ustawienia poprzedniego rodzaju znikają, nazwa nadana z rodzaju idzie za nim.
+    private func setAttractionKind(_ kind: SceneAttractions.Kind, from old: SceneAttractions.Kind) {
+        let cards = store.attractionCards
+        store.update(item.id) {
+            for key in ["color", "wheel", "wheel_id", "wheel_d", "chips", "lamp", "lamp_id", "dish_id", "side", "lamp_height", "curve"] { $0.params[key] = nil }
+            $0.params["type"] = .text(kind.rawValue)
+            if kind == .roulette, let wheel = cards?.types[.wheel] { $0.params["wheel_id"] = .text(wheel.equipmentId) }
+            if kind == .mirror, let lamp = cards?.lamp { $0.params["lamp_id"] = .text(lamp.equipmentId) }
+            if kind == .mirror, let dish = cards?.dish { $0.params["dish_id"] = .text(dish.equipmentId) }
+            if $0.name == old.label { $0.name = kind.label }
         }
     }
 
@@ -2805,6 +2913,8 @@ struct VisualizationCatalogSheet: View {
         case .tv: return SceneStructures.Tv.isCard(item.catalog)
         // Meble i parawany (u471): karty mebli i parawanów z całego magazynu.
         case .furniture: return SceneFurniture.cardType(item.catalog) != nil
+        // Atrakcje (u477): stoły do gry, koło ruletki, fotolustro, ścianka dmuchana.
+        case .attraction: return SceneAttractions.cardType(item.catalog) != nil
         default: return kind == .prop || item.sceneKind == kind
         }
     }
@@ -2852,7 +2962,7 @@ struct VisualizationCatalogSheet: View {
             guard searching else { return }
             try? await Task.sleep(nanoseconds: 300_000_000)
             // Telewizor (u460) i meble (u471): także karty bez wymiarów — przekątna z nazwy karty, wymiary typowe albo z karty producenta.
-            found = await store.searchEquipment(query, all: kind == .tv || kind == .furniture)
+            found = await store.searchEquipment(query, all: kind == .tv || kind == .furniture || kind == .attraction)
         }
     }
 }

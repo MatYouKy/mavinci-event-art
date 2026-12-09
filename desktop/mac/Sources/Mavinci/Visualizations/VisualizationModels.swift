@@ -28,7 +28,7 @@ enum SceneParam: Codable, Equatable, Hashable {
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
     case stage, stairs, led_wall, tv, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, furniture, dance_floor,
-         person, decor, composition, stanchion, prop, column, window, door, speaker_line, audience, mirror_ball, projection_screen
+         person, decor, composition, stanchion, prop, attraction, column, window, door, speaker_line, audience, mirror_ball, projection_screen
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -63,6 +63,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .furniture: return "Meble i parawany"
         // Postać na scenie z instrumentem (u472, `VisualizationPeople.swift`).
         case .person: return "Postać"
+        // Atrakcje (u477, `VisualizationAttractions.swift`): stoły do kasyna, koło ruletki, fotolustro, ścianka dmuchana.
+        case .attraction: return "Atrakcja"
         }
     }
     /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
@@ -71,7 +73,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         // Kula lustrzana (u452), słupki z kordonem (u454), telewizor (u460): karta z wyszukiwania w magazynie albo bez karty — jak
         // elementy bez sprzętu.
         case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience,
-             .mirror_ball, .stanchion, .tv, .furniture, .person, .projection_screen: return nil
+             .mirror_ball, .stanchion, .tv, .furniture, .person, .projection_screen, .attraction: return nil
         default: return self
         }
     }
@@ -85,11 +87,14 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .speaker, .speaker_line, .audience: return .naglosnienie
         case .table_round, .table_rect, .buffet, .seating, .furniture: return .meble
         case .decor, .composition, .stanchion, .prop: return .dekoracje
+        case .attraction: return .atrakcje
         case .column, .window, .door: return .sala
         }
     }
     /// Stawiane na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem).
-    var stackable: Bool { self == .decor || self == .composition || self == .prop || self == .tv || self == .furniture || self == .person }
+    var stackable: Bool {
+        self == .decor || self == .composition || self == .prop || self == .tv || self == .furniture || self == .person || self == .attraction
+    }
     /// Przyciągane do ścian sali.
     var onWall: Bool { self == .window || self == .door }
     /// Element sali (grupa „Sala”: słup, okno, drzwi) — edytowany w trybie „Sala”, w aranżacji zablokowany (jak `ROOM_KINDS` w CRM).
@@ -102,6 +107,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stanchion: return "kordon"
         case .tv: return "telewizor"
         case .furniture: return "parawan"
+        case .attraction: return "ruletk"
         default: return nil
         }
     }
@@ -137,6 +143,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stanchion: return Color(red: 0.72, green: 0.57, blue: 0.23)
         case .furniture: return Color(red: 0.44, green: 0.42, blue: 0.39)
         case .person: return Color(red: 0.69, green: 0.54, blue: 0.43)
+        case .attraction: return Color(red: 0.56, green: 0.23, blue: 0.27)
         }
     }
     var symbol: String {
@@ -168,13 +175,14 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stanchion: return "circle.and.line.horizontal"
         case .furniture: return "sofa"
         case .person: return "figure.stand"
+        case .attraction: return "die.face.5"
         }
     }
 }
 
 /// Grupy palety edytora (jak `SCENE_GROUPS` w CRM).
 enum SceneGroup: String, CaseIterable, Identifiable {
-    case scena, multimedia, konstrukcje, oswietlenie, naglosnienie, meble, dekoracje, sala
+    case scena, multimedia, konstrukcje, oswietlenie, naglosnienie, meble, dekoracje, atrakcje, sala
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -185,6 +193,7 @@ enum SceneGroup: String, CaseIterable, Identifiable {
         case .naglosnienie: return "Nagłośnienie"
         case .meble: return "Stoły i meble"
         case .dekoracje: return "Dekoracje i dodatki"
+        case .atrakcje: return "Atrakcje"
         case .sala: return "Sala"
         }
     }
@@ -2426,6 +2435,10 @@ enum SceneGeometry {
             // Meble i parawany (u471): obrys mebla, parawan — zygzak paneli ze stopkami.
             let f = SceneFurniture.footprint(SceneFurniture.of(item, entry))
             x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
+        case .attraction:
+            // Atrakcje (u477): obrys stołu, koła, fotolustra z lampą albo ścianki na łuku.
+            let f = SceneAttractions.footprint(SceneAttractions.of(item, entry))
+            x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
         case .person:
             // Postać (u472): obrys postaci z instrumentem (z brył).
             let b = ScenePeople.bounds(ScenePeople.of(item))
@@ -2517,6 +2530,7 @@ enum SceneGeometry {
         case .mirror_ball: return item.z
         case .stanchion: return item.z + SceneStructures.Stanchion.height
         case .furniture: return item.z + SceneFurniture.of(item, entry).h
+        case .attraction: return item.z + SceneAttractions.top(SceneAttractions.of(item, entry))
         case .person: return item.z + ScenePeople.bounds(ScenePeople.of(item)).top
         case .tv: return item.z + SceneStructures.Tv.top(SceneStructures.Tv.of(item, entry))
         case .projection_screen: return item.z
@@ -2725,6 +2739,12 @@ enum SceneGeometry {
             if type == .screen { params["style"] = .text((SceneFurniture.cardStyle(entry?.catalog) ?? .frame).rawValue) }
             z = stageHeight
             if entry == nil { name = ready?.label ?? "Mebel" }
+        case .attraction:
+            // Atrakcje (u477): rodzaj z karty magazynu albo z wpisu palety; wymiary z karty albo typowe, ustawienia — domyślne.
+            let type = SceneAttractions.cardType(entry?.catalog) ?? preset.flatMap(SceneAttractions.Kind.init(rawValue:)) ?? .roulette
+            params["type"] = .text(type.rawValue)
+            z = 0
+            if entry == nil { name = type.label }
         case .person:
             // Postać (u472): rola z wpisu palety (`rola` albo `rola:female` — kobieta, u476); wzrost i kolory — domyślne (w ustawieniach).
             let key = preset?.split(separator: ":", omittingEmptySubsequences: false).map(String.init) ?? []
@@ -2830,6 +2850,8 @@ enum SceneGeometry {
             for line in SceneTableware.warehouse(item) { counts[line.equipmentId, default: 0] += line.count }
             // Stojak telewizora z magazynu (u460) — także pod telewizorem spoza magazynu.
             if let stand = SceneStructures.Tv.standCard(item) { counts[stand, default: 0] += 1 }
+            // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze.
+            for card in SceneAttractions.cards(item) { counts[card, default: 0] += 1 }
             guard let id = item.equipmentId else { continue }
             // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
             if SceneTower.isTower(item) {
@@ -3185,6 +3207,9 @@ extension SceneGeometry {
         case .furniture:
             // Meble i parawany (u471): bryła z rodzaju, wymiarów (karta albo typowe) i ustawień; spód na wysokości elementu.
             parts(SceneFurniture.meshes(SceneFurniture.of(item, entry)), 0, 0, item.z)
+        case .attraction:
+            // Atrakcje (u477): stół do gry, koło, fotolustro z lampą albo ścianka; spód na wysokości elementu.
+            parts(SceneAttractions.meshes(SceneAttractions.of(item, entry)), 0, 0, item.z)
         case .person:
             // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
             parts(ScenePeople.meshes(ScenePeople.of(item)), 0, 0, item.z)

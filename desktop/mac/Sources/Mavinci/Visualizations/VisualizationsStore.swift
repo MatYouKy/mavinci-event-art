@@ -154,6 +154,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Karty stojaków pod telewizor z magazynu (u460): stojak (`ava1500`, `m1950e`) → karta; `nil` — jeszcze nie wczytane.
     @Published private(set) var tvStands: [String: SceneCatalogItem]?
     private var tvStandsTask: Task<Void, Never>?
+    /// Karty atrakcji z magazynu (u477): stół według rodzaju, koło, lampa i czasza; `nil` — jeszcze nie wczytane.
+    @Published private(set) var attractionCards: SceneAttractions.Cards?
+    private var attractionCardsTask: Task<Void, Never>?
     @Published private(set) var lines: PlanLinesFile?
     /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
     @Published var selection: Set<String> = []
@@ -789,6 +792,39 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     /// Szukanie w całym magazynie; `all` (u460: telewizor) — także karty bez wymiarów.
+    /// Karty atrakcji (u477, jak `loadAttractionCards` w CRM): stół według rodzaju, koło ruletki, fotolustro, ścianka, lampa i czasza
+    /// (także bez wymiarów).
+    func loadAttractionCards() async {
+        if attractionCards != nil { return }
+        if let running = attractionCardsTask {
+            await running.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            struct Reply: Decodable { let items: [SceneCatalogItem] }
+            guard let self else { return }
+            var found = SceneAttractions.Cards()
+            var answered = false
+            for query in SceneAttractions.search {
+                guard let data = try? await self.get(["op": "equipment", "q": query, "all": "1"]),
+                      let reply = try? JSONDecoder().decode(Reply.self, from: data) else { continue }
+                answered = true
+                for entry in reply.items {
+                    if let type = SceneAttractions.cardType(entry.catalog), found.types[type] == nil { found.types[type] = entry }
+                    if found.lamp == nil, SceneAttractions.isLampCard(entry.catalog) { found.lamp = entry }
+                    if found.dish == nil, SceneAttractions.isDishCard(entry.catalog) { found.dish = entry }
+                }
+            }
+            guard answered else { return }
+            let cards = Array(found.types.values) + [found.lamp, found.dish].compactMap { $0 }
+            for entry in cards where self.catalog[entry.equipmentId] == nil { self.catalog[entry.equipmentId] = entry }
+            self.attractionCards = found
+        }
+        attractionCardsTask = task
+        await task.value
+        attractionCardsTask = nil
+    }
+
     func searchEquipment(_ text: String, all: Bool = false) async -> [SceneCatalogItem] {
         struct Reply: Decodable { let items: [SceneCatalogItem] }
         var query = ["op": "equipment", "q": text]
@@ -998,6 +1034,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             } else if SceneFurniture.cardType(card) != nil {
                 // Meble i parawany (u471): karta mebla albo parawanu wybrana jako „inny sprzęt”.
                 kind = .furniture
+            } else if SceneAttractions.cardType(card) != nil {
+                // Atrakcje (u477): karta stołu do gry, koła, fotolustra albo ścianki wybrana jako „inny sprzęt”.
+                kind = .attraction
             }
         }
         // Telewizor (u460): najpierw karty stojaków z magazynu (stojak liczy się do listy sprzętu).
@@ -1008,10 +1047,20 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             }
             return
         }
-        if let entry { catalog[entry.equipmentId] = entry }
+        // Atrakcje (u477): najpierw karty z magazynu — stół według rodzaju z palety, koło, lampa i czasza (do listy sprzętu).
+        if kind == .attraction, !standsReady, attractionCards == nil {
+            Task { @MainActor [weak self] in
+                await self?.loadAttractionCards()
+                self?.add(chosen, entry: entry, at: point, preset: preset, dropped: dropped, standsReady: true)
+            }
+            return
+        }
+        let picked = kind == .attraction && entry == nil
+            ? preset.flatMap(SceneAttractions.Kind.init(rawValue:)).flatMap { attractionCards?.types[$0] } : entry
+        if let picked { catalog[picked.equipmentId] = picked }
         let stageHeight = stage?.number("height", 0) ?? 0
         let rotation = kind == .stage ? 0 : kind == .seating ? SceneGeometry.normalize((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0
-        var item = SceneGeometry.newItem(kind, at: point, rotation: rotation, entry: entry, stageHeight: stageHeight, preset: preset)
+        var item = SceneGeometry.newItem(kind, at: point, rotation: rotation, entry: picked, stageHeight: stageHeight, preset: preset)
         // Scena przy ścianie (u465): tyłem do niej, przodem do sali.
         if kind == .stage {
             let placed = SceneLayout.stagePlacement(item.x, item.y, depth: item.number("depth", 4), walls: wallSegments)
@@ -1027,6 +1076,13 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         if kind == .tv, let card = tvStands?[item.params["stand"]?.string == "m1950e" ? "m1950e" : "ava1500"] {
             item.params["stand_id"] = .text(card.equipmentId)
+        }
+        // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze — karty z magazynu do listy sprzętu.
+        if kind == .attraction {
+            let type = item.params["type"]?.string
+            if type == "roulette", let wheel = attractionCards?.types[.wheel] { item.params["wheel_id"] = .text(wheel.equipmentId) }
+            if type == "mirror", let lamp = attractionCards?.lamp { item.params["lamp_id"] = .text(lamp.equipmentId) }
+            if type == "mirror", let dish = attractionCards?.dish { item.params["dish_id"] = .text(dish.equipmentId) }
         }
         // Ekran zwijany z sufitu (u475): kaseta na suficie sali (jak słupy w widoku 3D).
         if kind == .projection_screen { item.z = ceiling }
@@ -1076,6 +1132,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 for key in ["width", "height", "panels", "style", "color"] { $0.params[key] = nil }
                 if let type = SceneFurniture.cardType(entry.catalog) { $0.params["type"] = .text(type.rawValue) }
                 if let style = SceneFurniture.cardStyle(entry.catalog) { $0.params["style"] = .text(style.rawValue) }
+            }
+            // Atrakcje (u477): rodzaj z nowej karty (inny rodzaj — bez ustawień poprzedniego), wymiary z karty.
+            if $0.kind == .attraction, let type = SceneAttractions.cardType(entry.catalog), $0.params["type"]?.string != type.rawValue {
+                for key in ["color", "wheel", "wheel_id", "wheel_d", "chips", "lamp", "lamp_id", "dish_id", "side", "lamp_height", "curve"] { $0.params[key] = nil }
+                $0.params["type"] = .text(type.rawValue)
             }
         }
     }

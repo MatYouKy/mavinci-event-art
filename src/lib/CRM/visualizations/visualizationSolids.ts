@@ -27,6 +27,7 @@ import {
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
+import { attractionMeshes, attractionOf } from './visualizationAttractions';
 import { personMeshes, personOf } from './visualizationPeople';
 import { rollScreenImage, rollScreenMeshes, rollScreenOf } from './visualizationRollScreen';
 import {
@@ -430,6 +431,10 @@ export function sceneItemSolids(
     case 'furniture':
       // Meble i parawany (u471): bryła z rodzaju, wymiarów (karta albo typowe) i ustawień; spód na wysokości elementu.
       parts(furnitureMeshes(furnitureOf(item, entry)), 0, 0, item.z);
+      break;
+    case 'attraction':
+      // Atrakcje (u477): stół do gry, koło, fotolustro z lampą albo ścianka; spód na wysokości elementu.
+      parts(attractionMeshes(attractionOf(item, entry)), 0, 0, item.z);
       break;
     case 'person':
       // Postać (u472): postać z instrumentem; stopy na wysokości elementu.

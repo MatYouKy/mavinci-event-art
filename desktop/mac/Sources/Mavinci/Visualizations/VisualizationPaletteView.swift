@@ -207,6 +207,15 @@ struct VisualizationPaletteView: View {
                     leaves.append(PaletteLeaf(id: "furniture:stool-card", label: "Hoker z magazynu…", color: kind.color, action: .other,
                                               other: (.furniture, "hoker")))
                     branches.append(PaletteBranch(id: "furniture", label: kind.label, leaves: leaves))
+                } else if kind == .attraction {
+                    // Atrakcje (u477): kasyno i fotolustro — karta z magazynu dobierana przy dodaniu (bez karty — wymiary typowe).
+                    for casino in [true, false] {
+                        let leaves = SceneAttractions.Kind.allCases.filter { $0.casino == casino }.map { type in
+                            PaletteLeaf(id: "attraction:\(type.rawValue)", label: type.label, color: kind.color,
+                                        choice: VisualizationPaletteChoice(kind: .attraction, preset: type.rawValue))
+                        }
+                        branches.append(PaletteBranch(id: casino ? "attraction:casino" : "attraction:photo", label: casino ? "Kasyno" : "Fotolustro", leaves: leaves))
+                    }
                 } else if kind == .decor {
                     for preset in DecorPreset.all {
                         loose.append(PaletteLeaf(id: "decor:\(preset.id)", label: preset.label, color: Color(nsColor: NSColor(hex: preset.color) ?? .gray),

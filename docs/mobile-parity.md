@@ -3650,3 +3650,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `VisualizationPeople.swift` (`ScenePeople.Body`, `Role.title(_:)`, `heightFemale`, `defaultHeight(_:)`, `Spec.body`, bryła kobiety); nowy element z wpisu `vocalist:female` (`VisualizationModels.swift`); wpis palety (`VisualizationPaletteView.swift`); pole „Postać” (`VisualizationEditorView.swift`).
 - cad-service: `people.py` (`BODIES`, `check_spec` z `body`, bryła kobiety), klucz bryły z postacią (`geometry.py`), test `test_people_female`, README.
 - iPhone: bez zmian.
+
+## u477 — atrakcje: stoły do kasyna i fotolustro
+
+- CRM: `visualizationAttractions.ts` (nowy: `ATTRACTION`, `ATTRACTION_TYPES`, `LAMP_SIDES`, `WHEEL_NUMBERS`, `RED_NUMBERS`, `attractionCardType`, `isAttractionLampCard`, `isAttractionDishCard`, `attractionOf`, `attractionCards`, `attractionFootprint`, `attractionTop`, `hotCasinoOutline`, `lampSpot`, `wheelHeight`, `attractionMeshes`); rodzaj `attraction` i grupa `atrakcje` w `visualizationScene.ts` (nowy element, obrys, wierzch, sprawdzenie, lista sprzętu z kołem, lampą i czaszą, pliki); bryła (`visualizationSolids.ts`); karty atrakcji z magazynu, „inny sprzęt” → atrakcja, wymiana karty, `AttractionPanel` (`VisualizationEditor.tsx`); gałęzie „Kasyno” i „Fotolustro” (`VisualizationPalette.tsx`).
+- Mac: `VisualizationAttractions.swift` (nowy: `SceneAttractions`); `SceneKind.attraction` i `SceneGroup.atrakcje` z etykietą, kolorem, symbolem, obrysem, wierzchem, nowym elementem, bryłą i listą sprzętu (`VisualizationModels.swift`); panel `attractionTools` i szukanie kart (`VisualizationEditorView.swift`); gałęzie palety (`VisualizationPaletteView.swift`); karty atrakcji, dodanie i wymiana karty (`VisualizationsStore.swift`).
+- cad-service: `attractions.py` (nowy), rodzaj `attraction` (`scene.py`, `geometry.py`), test `test_attractions`, README.
+- iPhone: bez zmian.

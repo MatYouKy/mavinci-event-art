@@ -85,6 +85,10 @@ import {
   PEOPLE, PERSON_BODIES, PERSON_ROLES, personHasAccent, personOf, personRoleLabel, type PersonBody, type PersonRole,
 } from '@/lib/CRM/visualizations/visualizationPeople';
 import {
+  ATTRACTION, ATTRACTION_TYPES, LAMP_SIDES, attractionCardType, attractionColor, attractionLabel, attractionOf, attractionQuery,
+  isAttractionDishCard, isAttractionLampCard, isGameTable, type AttractionType, type LampSide,
+} from '@/lib/CRM/visualizations/visualizationAttractions';
+import {
   ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenLayout, rollScreenOf, type RollCasing, type RollFormat,
 } from '@/lib/CRM/visualizations/visualizationRollScreen';
 import {
@@ -141,6 +145,10 @@ type EditorSnapshot = { items: SceneItem[]; room: SceneRoom | null; shapes: Scen
 type EditorMode = 'room' | 'arrange';
 /** Karty stojaków pod telewizor z magazynu według stojaka (u460). */
 type TvStandCards = Partial<Record<TvStandKey, SceneCatalogItem>>;
+/** Karty atrakcji z magazynu (u477): stoły, koło, fotolustro i ścianka według rodzaju, lampa i czasza przy fotolustrze. */
+type AttractionCards = { types: Partial<Record<AttractionType, SceneCatalogItem>>; lamp: SceneCatalogItem | null; dish: SceneCatalogItem | null };
+/** Szukanie kart atrakcji w magazynie (u477). */
+const ATTRACTION_SEARCH = ['ruletk', 'blackjack', 'poker', 'fotolustr', 'dmuchan', 'quadralite', 'czasza'];
 /** Wybór pliku dla wspólnego obrazu zaznaczonych ekranów (u461) — zamiast id elementu. */
 const SPAN_TARGET = '#span';
 const isRoomKind = (kind: SceneKind) => ROOM_KINDS.includes(kind);
@@ -192,6 +200,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [tvStands, setTvStands] = useState<TvStandCards | null>(null);
   const tvStandsRef = useRef<TvStandCards | null>(null);
   const tvStandsLoad = useRef<Promise<TvStandCards> | null>(null);
+  const [attractionCards, setAttractionCards] = useState<AttractionCards | null>(null);
+  const attractionCardsRef = useRef<AttractionCards | null>(null);
+  const attractionCardsLoad = useRef<Promise<AttractionCards> | null>(null);
   const [tablesOpen, setTablesOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
   /** Tryb edytora („Sala” / „Aranżacja”); pierwsze wczytanie: pusta scena — „Sala”. */
@@ -1030,6 +1041,34 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     return tvStandsLoad.current;
   }, []);
+  /** Karty atrakcji (u477): stół według rodzaju, koło ruletki, fotolustro, ścianka, lampa i czasza (także bez wymiarów). */
+  const loadAttractionCards = useCallback((): Promise<AttractionCards> => {
+    if (!attractionCardsLoad.current) {
+      attractionCardsLoad.current = Promise.all(ATTRACTION_SEARCH.map((q) => visualizationGet('equipment', { q, all: '1' }))).then((replies) => {
+        const found: AttractionCards = { types: {}, lamp: null, dish: null };
+        const entries = replies.flatMap((data) => (data.items || []) as SceneCatalogItem[]);
+        for (const entry of entries) {
+          const type = attractionCardType(entry.catalog);
+          if (type && !found.types[type]) found.types[type] = entry;
+          if (!found.lamp && isAttractionLampCard(entry.catalog)) found.lamp = entry;
+          if (!found.dish && isAttractionDishCard(entry.catalog)) found.dish = entry;
+        }
+        const cards = [...Object.values(found.types), found.lamp, found.dish].filter((e): e is SceneCatalogItem => !!e);
+        setCatalog((current) => {
+          const next = { ...current };
+          for (const entry of cards) if (!next[entry.equipmentId]) next[entry.equipmentId] = entry;
+          return next;
+        });
+        attractionCardsRef.current = found;
+        setAttractionCards(found);
+        return found;
+      }).catch((): AttractionCards => {
+        attractionCardsLoad.current = null;
+        return { types: {}, lamp: null, dish: null };
+      });
+    }
+    return attractionCardsLoad.current;
+  }, []);
   const ungroup = () => {
     const result = ungroupSelection(latest.current, selection);
     if (!result.items) { showSnackbar(result.error, 'warning'); return; }
@@ -1412,15 +1451,23 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       : chosen === 'prop' && entry && isStanchionCard(entry.catalog) ? 'stanchion'
         : chosen === 'prop' && entry && isTvCard(entry.catalog) ? 'tv'
           // Meble i parawany (u471): karta mebla albo parawanu wybrana jako „inny sprzęt”.
-          : chosen === 'prop' && entry && furnitureCardType(entry.catalog) ? 'furniture' : chosen;
+          : chosen === 'prop' && entry && furnitureCardType(entry.catalog) ? 'furniture'
+            // Atrakcje (u477): karta stołu do gry, koła, fotolustra albo ścianki wybrana jako „inny sprzęt”.
+            : chosen === 'prop' && entry && attractionCardType(entry.catalog) ? 'attraction' : chosen;
     // Telewizor (u460): najpierw karty stojaków z magazynu (stojak liczy się do listy sprzętu).
     if (kind === 'tv' && !standsReady && !tvStandsRef.current) {
       void loadTvStands().then(() => add(chosen, entry, preset, at, true));
       return;
     }
+    // Atrakcje (u477): najpierw karty z magazynu — stół według rodzaju z palety, koło, lampa i czasza (do listy sprzętu).
+    if (kind === 'attraction' && !standsReady && !attractionCardsRef.current) {
+      void loadAttractionCards().then(() => add(chosen, entry, preset, at, true));
+      return;
+    }
+    const picked = kind === 'attraction' && !entry && preset ? attractionCardsRef.current?.types[preset as AttractionType] ?? null : entry;
     const point = at ?? viewRef.current?.center() ?? { x: 0, y: 0 };
     const rotation = kind === 'stage' ? 0 : kind === 'seating' ? normalizeDegrees((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0;
-    const item = newSceneItem(kind, { ...point, rotation }, entry, newId(), stageHeight, preset);
+    const item = newSceneItem(kind, { ...point, rotation }, picked, newId(), stageHeight, preset);
     // Scena przy ścianie (u465): tyłem do niej, przodem do sali.
     if (kind === 'stage') Object.assign(item, stagePlacement(item.x, item.y, Number(item.params.depth) || 4, walls));
     if (kind === 'table_round' || kind === 'table_rect') {
@@ -1438,6 +1485,13 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const card = tvStandsRef.current?.[item.params.stand === 'm1950e' ? 'm1950e' : 'ava1500'];
       if (card) item.params.stand_id = card.equipmentId;
     }
+    // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze — karty z magazynu do listy sprzętu.
+    if (kind === 'attraction') {
+      const extra = attractionCardsRef.current;
+      if (item.params.type === 'roulette' && extra?.types.wheel) item.params.wheel_id = extra.types.wheel.equipmentId;
+      if (item.params.type === 'mirror' && extra?.lamp) item.params.lamp_id = extra.lamp.equipmentId;
+      if (item.params.type === 'mirror' && extra?.dish) item.params.dish_id = extra.dish.equipmentId;
+    }
     // Ekran zwijany z sufitu (u475): kaseta na suficie sali (najniższy sufit wybranych części, bez rzutu — wysokość sali; jak
     // słupy w widoku 3D).
     if (kind === 'projection_screen') item.z = sceneCeiling(plan?.parts ?? null, viz?.parts ?? [], plan ? null : room);
@@ -1445,7 +1499,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const stuck = snapToWall(item.x, item.y, walls, at ? 1.5 : 1000);
       if (stuck) Object.assign(item, { x: stuck.x, y: stuck.y, rotation: stuck.rotation });
     }
-    if (entry) setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }));
+    if (picked) setCatalog((current) => ({ ...current, [picked.equipmentId]: picked }));
     apply([...latest.current, item]);
     setSelection([item.id]);
   };
@@ -1474,7 +1528,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const params = replaced?.kind === 'mirror_ball' && entry.catalog.size_m ? withoutParam(replaced.params, 'diameter')
         : replaced?.kind === 'tv' && tvCardInches(entry.catalog, tvLibrary(entry.catalog)) !== null ? withoutParam(replaced.params, 'diagonal')
           // Meble i parawany (u471): rodzaj i wygląd z nowej karty, wymiary z karty (bez własnych).
-          : replaced?.kind === 'furniture' ? furnitureFromCard(replaced.params, entry.catalog) : null;
+          : replaced?.kind === 'furniture' ? furnitureFromCard(replaced.params, entry.catalog)
+            // Atrakcje (u477): rodzaj z nowej karty (inny rodzaj — bez jego ustawień), wymiary z karty.
+            : replaced?.kind === 'attraction' ? attractionFromCard(replaced.params, entry.catalog) : null;
       update(picker.replace, { equipmentId: entry.equipmentId, name: entry.catalog.name, ...(params ? { params } : {}) });
     } else {
       add(picker.kind, entry);
@@ -1833,13 +1889,15 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
         onEditDecor={decor ? () => setComposer({ itemId: item.id }) : null}
         onDecorTables={item.decor ? () => placeOnTables(item.decor!, item.name, typeof item.params.library === 'string' ? item.params.library : null) : null}
-        tableWare={tableWare} towerParts={towerParts} tvStands={tvStands} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
+        tableWare={tableWare} towerParts={towerParts} tvStands={tvStands} attractionCards={attractionCards} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
         onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
         onDressTables={table ? () => dressAllTables(item) : null}
         onDuplicate={inGroup ? () => applyCopies(duplicateNearby(latest.current, ids, namesRef.current, newId)) : duplicate}
         onEquipment={() => setPicker({
           kind: item.kind, replace: item.id,
-          ...(item.kind === 'furniture' ? { query: furnitureQuery(furnitureOf(item, null).type) } : PICKER_QUERY[item.kind] ? { query: PICKER_QUERY[item.kind] } : {}),
+          ...(item.kind === 'furniture' ? { query: furnitureQuery(furnitureOf(item, null).type) }
+            : item.kind === 'attraction' ? { query: attractionQuery(attractionOf(item, null).type) }
+              : PICKER_QUERY[item.kind] ? { query: PICKER_QUERY[item.kind] } : {}),
         })}
         axis={axis} onMirror={inGroup ? () => applyCopies(mirrorSelection(latest.current, ids, namesRef.current, axis, newId)) : mirror}
         standing={standing}
@@ -1886,6 +1944,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   useEffect(() => {
     if (tvSelected && canEdit) void loadTvStands();
   }, [tvSelected, canEdit, loadTvStands]);
+  const attractionSelected = selectedItems.some((i) => i.kind === 'attraction');
+  useEffect(() => {
+    if (attractionSelected && canEdit) void loadAttractionCards();
+  }, [attractionSelected, canEdit, loadAttractionCards]);
   /** Środek sali (oś bez sceny, „Środek sali”). */
   const venueCenter = useMemo(() => {
     const b = venueBounds(lines, (plan?.parts ?? []).map((p) => ({ outline: p.outline })), plan ? null : room, shapes);
@@ -2510,12 +2572,14 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, onLock, onLive,
+  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, attractionCards, onLock, onLive,
 }: {
   /** Parametry elementu na żywo z suwaka (u468): zmiana w widoku, krok cofania po puszczeniu (`commit`). */
   onLive: (params: Record<string, SceneParamValue>, commit: boolean) => void;
   /** Karty stojaków pod telewizor z magazynu (u460); `null` — jeszcze się wczytują. */
   tvStands: TvStandCards | null;
+  /** Karty atrakcji z magazynu (u477): koło, lampa i czasza; `null` — jeszcze się wczytują. */
+  attractionCards: AttractionCards | null;
   /** Kłódka (u461): blokada elementu; `null` — bez prawa edycji. */
   onLock: ((locked: boolean) => void) | null;
   /** Schody przy scenie (u449): pasujące z magazynu (`pick: null` — brak w katalogu) i dodanie przy boku; `null` — nie scena. */
@@ -2678,6 +2742,9 @@ function ItemPanel({
       {item.kind === 'stanchion' && <StanchionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'tv' && <TvPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} stands={tvStands} />}
       {item.kind === 'furniture' && <FurniturePanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
+      {item.kind === 'attraction' && (
+        <AttractionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} cards={attractionCards} />
+      )}
       {item.kind === 'person' && <PersonPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'projection_screen' && <RollScreenPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
@@ -4207,6 +4274,116 @@ function furnitureFromCard(params: Record<string, SceneParamValue>, card: SceneC
   return next;
 }
 
+/** Atrakcja z nowej karty (u477): rodzaj z karty; inny rodzaj — bez ustawień poprzedniego (kolor, koło, żetony, lampa, łuk). */
+function attractionFromCard(params: Record<string, SceneParamValue>, card: SceneCatalogItem['catalog']): Record<string, SceneParamValue> {
+  const type = attractionCardType(card);
+  if (!type || type === params.type) return params;
+  const own = ['color', 'wheel', 'wheel_id', 'wheel_d', 'chips', 'lamp', 'lamp_id', 'dish_id', 'side', 'lamp_height', 'curve'];
+  return { ...Object.fromEntries(Object.entries(params).filter(([k]) => !own.includes(k))), type };
+}
+
+/**
+ * Atrakcje (u477): karta z magazynu albo bez karty (wymiary typowe) i rodzaj; stoły — sukno, żetony, ruletka — koło na stole
+ * i jego średnica; fotolustro — lampa z czaszą (strona, wysokość); ścianka — kolor i głębokość łuku.
+ */
+function AttractionPanel({ item, entry, canEdit, onChange, onEquipment, cards }: {
+  item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void; onEquipment: () => void;
+  cards: AttractionCards | null;
+}) {
+  const spec = attractionOf(item, entry?.catalog ?? null);
+  const A = ATTRACTION;
+  const set = (patch: Record<string, SceneParamValue | null>, name?: string) => {
+    const params = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange(name ? { params, name } : { params });
+  };
+  const wheelId = cards?.types.wheel?.equipmentId ?? null;
+  const lampIds = { lamp_id: cards?.lamp?.equipmentId ?? null, dish_id: cards?.dish?.equipmentId ?? null };
+  const setType = (type: AttractionType) => {
+    const own = item.name === attractionLabel(spec.type);
+    set({
+      type, color: null, wheel: null, wheel_d: null, chips: null, lamp: null, side: null, lamp_height: null, curve: null,
+      wheel_id: type === 'roulette' ? wheelId : null, ...(type === 'mirror' ? lampIds : { lamp_id: null, dish_id: null }),
+    }, own ? attractionLabel(type) : undefined);
+  };
+  const cm = (v: number) => plNumber(v * 100, 0);
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <div>
+        <span className={label}>Z magazynu</span>
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-sm text-[#e5e4e2]">{entry ? entry.catalog.name : 'Spoza magazynu'}</span>
+          {canEdit && <button type="button" className={secondaryButton} onClick={onEquipment}>{entry ? 'Zmień' : 'Wybierz'}</button>}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {!entry && (
+          <label className="block">
+            <span className={label}>Rodzaj</span>
+            <select className={inputClass} disabled={!canEdit} value={spec.type} onChange={(e) => setType(e.target.value as AttractionType)}>
+              {ATTRACTION_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </label>
+        )}
+        {(isGameTable(spec.type) || spec.type === 'wall') && (
+          <label className="block">
+            <span className={label}>{spec.type === 'wall' ? 'Kolor' : 'Sukno'}</span>
+            <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+              value={spec.color} onChange={(e) => set({ color: e.target.value.toLowerCase() === attractionColor(spec.type) ? null : e.target.value.toLowerCase() })} />
+          </label>
+        )}
+        {spec.type === 'roulette' && spec.wheel && (
+          <RoomDimension text="Średnica koła" value={spec.wheelD} min={A.wheel.min} max={A.wheel.max} disabled={!canEdit}
+            onCommit={(v) => set({ wheel_d: v === A.wheel.diameter ? null : v })} />
+        )}
+        {spec.type === 'mirror' && spec.lamp && (
+          <>
+            <label className="block">
+              <span className={label}>Lampa</span>
+              <select className={inputClass} disabled={!canEdit} value={spec.side} onChange={(e) => set({ side: e.target.value === 'left' ? null : (e.target.value as LampSide) })}>
+                {LAMP_SIDES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+              </select>
+            </label>
+            <RoomDimension text="Wysokość lampy" value={spec.lampHeight} min={A.lamp.height.min} max={A.lamp.height.max} disabled={!canEdit}
+              onCommit={(v) => set({ lamp_height: v === A.lamp.height.default ? null : v })} />
+          </>
+        )}
+        {spec.type === 'wall' && (
+          <RoomDimension text="Głębokość łuku" value={spec.curve} min={A.wall.curve.min} max={A.wall.curve.max} disabled={!canEdit}
+            onCommit={(v) => set({ curve: v === A.wall.curve.default ? null : v })} />
+        )}
+      </div>
+      {spec.type === 'roulette' && (
+        <label className="flex items-center gap-2 text-sm text-[#e5e4e2]">
+          <input type="checkbox" disabled={!canEdit} checked={spec.wheel}
+            onChange={(e) => set({ wheel: e.target.checked ? null : false, wheel_d: null, wheel_id: e.target.checked ? wheelId : null })} />
+          Koło ruletki na stole
+        </label>
+      )}
+      {isGameTable(spec.type) && (
+        <label className="flex items-center gap-2 text-sm text-[#e5e4e2]">
+          <input type="checkbox" disabled={!canEdit} checked={spec.chips} onChange={(e) => set({ chips: e.target.checked ? null : false })} />
+          Żetony
+        </label>
+      )}
+      {spec.type === 'mirror' && (
+        <label className="flex items-center gap-2 text-sm text-[#e5e4e2]">
+          <input type="checkbox" disabled={!canEdit} checked={spec.lamp}
+            onChange={(e) => set(e.target.checked ? { lamp: null, ...lampIds } : { lamp: false, lamp_id: null, dish_id: null, side: null, lamp_height: null })} />
+          Lampa z czaszą
+        </label>
+      )}
+      <p className="text-xs text-[#e5e4e2]/50">
+        {spec.type === 'texas' || spec.type === 'wheel' ? `Ø ${cm(spec.w)} cm` : `${cm(spec.w)} × ${cm(spec.d)} cm`}
+        {spec.type === 'wheel' ? '' : ` · wys. ${cm(spec.h)} cm`} · {spec.fromCard ? 'z karty' : 'typowe (karta bez wymiarów)'}
+      </p>
+    </div>
+  );
+}
+
 /**
  * Meble i parawany (u471): karta z magazynu (krzesło reżyserskie, hoker, parawan) albo gotowy mebel spoza magazynu, rodzaj, miejsca
  * sofy, kolor; parawan — wygląd, panele, odchylenie paneli w zygzak, szerokość i wysokość.
@@ -4491,7 +4668,9 @@ function CatalogPicker({ kind, items, initialQuery = '', onPick, onClose, onPlai
     : kind === 'stanchion' ? (item: SceneCatalogItem) => isStanchionCard(item.catalog)
       : kind === 'tv' ? (item: SceneCatalogItem) => isTvCard(item.catalog)
         // Meble i parawany (u471): karty mebli i parawanów z całego magazynu.
-        : kind === 'furniture' ? (item: SceneCatalogItem) => furnitureCardType(item.catalog) !== null : null;
+        : kind === 'furniture' ? (item: SceneCatalogItem) => furnitureCardType(item.catalog) !== null
+          // Atrakcje (u477): stoły do gry, koło ruletki, fotolustro, ścianka dmuchana.
+          : kind === 'attraction' ? (item: SceneCatalogItem) => attractionCardType(item.catalog) !== null : null;
   const searching = info.equipmentKind === 'any' || only !== null;
   const [query, setQuery] = useState(initialQuery);
   const [found, setFound] = useState<SceneCatalogItem[]>([]);
@@ -4501,7 +4680,7 @@ function CatalogPicker({ kind, items, initialQuery = '', onPick, onClose, onPlai
     if (!searching || query.trim().length < 2) { setFound([]); return; }
     const timer = setTimeout(() => {
       // Telewizor (u460) i meble (u471): także karty bez wymiarów — przekątna z nazwy karty, wymiary typowe albo z karty producenta.
-      visualizationGet('equipment', { q: query, ...(kind === 'tv' || kind === 'furniture' ? { all: '1' } : {}) }).then((data) => setFound(data.items || [])).catch(() => setFound([]));
+      visualizationGet('equipment', { q: query, ...(kind === 'tv' || kind === 'furniture' || kind === 'attraction' ? { all: '1' } : {}) }).then((data) => setFound(data.items || [])).catch(() => setFound([]));
     }, 300);
     return () => clearTimeout(timer);
   }, [query, searching, kind]);
