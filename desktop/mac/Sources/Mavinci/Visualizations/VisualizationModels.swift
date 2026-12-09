@@ -27,14 +27,15 @@ enum SceneParam: Codable, Equatable, Hashable {
 }
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
-    case stage, stairs, led_wall, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor, composition,
-         stanchion, prop, column, window, door, speaker_line, audience, mirror_ball
+    case stage, stairs, led_wall, tv, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, dance_floor, decor,
+         composition, stanchion, prop, column, window, door, speaker_line, audience, mirror_ball
     var id: String { rawValue }
     var label: String {
         switch self {
         case .stage: return "Scena"
         case .stairs: return "Schody"
         case .led_wall: return "Ekran LED"
+        case .tv: return "Telewizor"
         case .truss: return "Kratownica"
         case .lift: return "Winda / wieża"
         case .fixture: return "Oświetlenie"
@@ -61,9 +62,10 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
     /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
     var equipmentKind: SceneKind? {
         switch self {
-        // Kula lustrzana (u452), słupki z kordonem (u454): karta z wyszukiwania w magazynie albo bez karty — jak elementy bez sprzętu.
+        // Kula lustrzana (u452), słupki z kordonem (u454), telewizor (u460): karta z wyszukiwania w magazynie albo bez karty — jak
+        // elementy bez sprzętu.
         case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience,
-             .mirror_ball, .stanchion: return nil
+             .mirror_ball, .stanchion, .tv: return nil
         default: return self
         }
     }
@@ -71,7 +73,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
     var group: SceneGroup {
         switch self {
         case .stage, .stairs, .dj_booth, .dance_floor: return .scena
-        case .led_wall: return .multimedia
+        case .led_wall, .tv: return .multimedia
         case .truss, .lift: return .konstrukcje
         case .fixture, .mirror_ball: return .oswietlenie
         case .speaker, .speaker_line, .audience: return .naglosnienie
@@ -81,14 +83,21 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         }
     }
     /// Stawiane na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem).
-    var stackable: Bool { self == .decor || self == .composition || self == .prop }
+    var stackable: Bool { self == .decor || self == .composition || self == .prop || self == .tv }
     /// Przyciągane do ścian sali.
     var onWall: Bool { self == .window || self == .door }
     /// Element sali (grupa „Sala”: słup, okno, drzwi) — edytowany w trybie „Sala”, w aranżacji zablokowany (jak `ROOM_KINDS` w CRM).
     var roomElement: Bool { self == .column || self == .window || self == .door }
     var needsEquipment: Bool { equipmentKind != nil }
-    /// Rodzaje z kartą z wyszukiwania w magazynie (u452, u454): początkowe szukanie; można też bez karty.
-    var pickerQuery: String? { self == .mirror_ball ? "kula disco" : self == .stanchion ? "kordon" : nil }
+    /// Rodzaje z kartą z wyszukiwania w magazynie (u452, u454, u460): początkowe szukanie; można też bez karty.
+    var pickerQuery: String? {
+        switch self {
+        case .mirror_ball: return "kula disco"
+        case .stanchion: return "kordon"
+        case .tv: return "telewizor"
+        default: return nil
+        }
+    }
     /// Rodzaje bez wysokości podstawy (jak pola w panelu elementu): przesuwane tylko po podłodze.
     static let lockedHeight: Set<SceneKind> = [.stage, .table_round, .table_rect, .buffet, .seating, .dance_floor, .lift, .column, .window, .door,
                                                .speaker_line, .audience]
@@ -98,6 +107,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stage: return Color(red: 0.23, green: 0.23, blue: 0.24)
         case .stairs: return Color(red: 0.33, green: 0.33, blue: 0.35)
         case .led_wall: return Color(red: 0.11, green: 0.21, blue: 0.34)
+        case .tv: return Color(red: 0.20, green: 0.23, blue: 0.25)
         case .truss: return Color(red: 0.55, green: 0.60, blue: 0.68)
         case .lift: return Color(red: 0.42, green: 0.46, blue: 0.49)
         case .fixture: return Color(red: 0.91, green: 0.77, blue: 0.42)
@@ -124,6 +134,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stage: return "square.split.bottomrightquarter"
         case .stairs: return "stairs"
         case .led_wall: return "tv"
+        case .tv: return "tv.fill"
         case .truss: return "line.3.horizontal"
         case .lift: return "arrow.up.to.line"
         case .fixture: return "lightbulb"
@@ -1556,10 +1567,10 @@ struct SceneFloor: Codable, Equatable {
     }
 }
 
-/// Grafika na froncie elementu (u398, jak `GRAPHIC_*` i `itemGraphic` w CRM): ekran LED, inny sprzęt (np. telewizor), ścianka.
-/// Plik PNG w magazynie wizualizacji (`<id>/grafika/<skrót>.png`), w scenie `params["image"]` — ścieżka bez id.
+/// Grafika na froncie elementu (u398, jak `GRAPHIC_*` i `itemGraphic` w CRM): ekran LED, telewizor (u460 — na szybie), inny sprzęt
+/// (monitor), ścianka. Plik PNG w magazynie wizualizacji (`<id>/grafika/<skrót>.png`), w scenie `params["image"]` — ścieżka bez id.
 enum SceneGraphics {
-    static let kinds: Set<SceneKind> = [.led_wall, .prop, .decor]
+    static let kinds: Set<SceneKind> = [.led_wall, .tv, .prop, .decor]
     /// Największy bok grafiki po przygotowaniu [px] i największy plik przyjmowany przez serwer.
     static let maxPixels = 1920
     static let maxBytes = 12 * 1024 * 1024
@@ -1587,8 +1598,8 @@ enum SceneGraphics {
 
     // MARK: Wideo i jasność ekranów (u422, jak `VIDEO_*`, `itemVideo`, `screenLevel`, `screenGain` w CRM)
 
-    /// Ekran LED i inny sprzęt (telewizor, monitor): wideo MP4 w pętli bez dźwięku, jasność ekranu.
-    static let videoKinds: Set<SceneKind> = [.led_wall, .prop]
+    /// Ekran LED, telewizor i inny sprzęt (monitor): wideo MP4 w pętli bez dźwięku, jasność ekranu.
+    static let videoKinds: Set<SceneKind> = [.led_wall, .tv, .prop]
     /// Największy plik wideo (limit koszyka `visualizations` — 200 MB) i sekunda filmu na klatkę (krótszy — jego trzecia część).
     static let videoMaxBytes = 200 * 1024 * 1024
     static let posterSeconds = 1.0
@@ -1620,9 +1631,10 @@ enum SceneGraphics {
         item.params["screen_level"] = n == 100 ? nil : .number(Double(n))
     }
 
-    /// Telewizor albo monitor (do „Powiel na telewizory”): nazwa z karty („telewizor”, „TV”, „monitor”, „ekran”, „display”,
-    /// przekątna w calach) — jak `isScreenProp` w CRM.
+    /// Telewizor (u460) albo inny sprzęt z ekranem (do „Powiel na telewizory”): nazwa z karty („telewizor”, „TV”, „monitor”,
+    /// „ekran”, „display”, przekątna w calach) — jak `isScreenProp` w CRM.
     static func isScreenProp(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Bool {
+        if item.kind == .tv { return true }
         guard item.kind == .prop, let entry else { return false }
         let text = [entry.name, entry.brand ?? "", entry.model ?? ""].joined(separator: " ")
         return text.range(of: #"telewizor|\btv\b|monitor|ekran|display|\b\d{2,3}\s?(?:"|”|cali|cal)"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -2187,6 +2199,10 @@ enum SceneGeometry {
             let S = SceneStructures.Stanchion.self
             let half = S.length(S.of(item)) / 2 + S.base / 2
             x0 = -S.base / 2; x1 = S.base / 2; y0 = -half; y1 = half
+        case .tv:
+            // Telewizor (u460): obudowa z podstawą stojaka, nóżkami albo uchwytem ściennym.
+            let f = SceneStructures.Tv.footprint(SceneStructures.Tv.of(item, entry))
+            x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
         case .table_rect:
             let chairs = item.number("sides", 2) > 0 && item.number("seats_per_side", 0) > 0 ? chairZone : 0
             let half = item.number("length", 1.8) / 2
@@ -2271,6 +2287,7 @@ enum SceneGeometry {
         // Kula lustrzana (u452): wysokość elementu to punkt zawieszenia (wierzch silnika).
         case .mirror_ball: return item.z
         case .stanchion: return item.z + SceneStructures.Stanchion.height
+        case .tv: return item.z + SceneStructures.Tv.top(SceneStructures.Tv.of(item, entry))
         default: return item.z + size.h
         }
     }
@@ -2472,6 +2489,16 @@ enum SceneGeometry {
             params = ["count": .number(Double(SceneStructures.Stanchion.countDefault)), "spacing": .number(SceneStructures.Stanchion.spacingDefault),
                       "rope": .text("red"), "post": .text("gold")]
             if entry == nil { name = "Słupki z kordonem" }
+        case .tv:
+            // Telewizor (u460): na stojaku (do 65" North Bayou, większy — Neomounts), środek ekranu 1,5 m; spoza magazynu — 65".
+            let T = SceneStructures.Tv.self
+            let own = entry.flatMap { T.cardInches($0.catalog) }
+            if own == nil { params["diagonal"] = .number(T.inchesDefault) }
+            let inches = own ?? T.inchesDefault
+            params["mount"] = .text("stand")
+            params["stand"] = .text(inches > T.stand("ava1500").inches.upperBound ? "m1950e" : "ava1500")
+            params["height"] = .number(T.heightDefault)
+            if entry == nil { name = T.name(inches) }
         default: break
         }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
@@ -2544,6 +2571,8 @@ enum SceneGeometry {
             }
             // Nakrycie stołu: podkładki pod talerz i kieliszki do szampana z magazynu — po sztuce na miejsce (u402).
             for line in SceneTableware.warehouse(item) { counts[line.equipmentId, default: 0] += line.count }
+            // Stojak telewizora z magazynu (u460) — także pod telewizorem spoza magazynu.
+            if let stand = SceneStructures.Tv.standCard(item) { counts[stand, default: 0] += 1 }
             guard let id = item.equipmentId else { continue }
             // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
             if SceneTower.isTower(item) {
@@ -2884,6 +2913,23 @@ extension SceneGeometry {
         case .stanchion:
             // Słupki z kordonem (u454): słupki w rzędzie, kordony między nimi.
             parts(SceneStructures.stanchion(SceneStructures.Stanchion.of(item)), 0, 0, item.z)
+        case .tv:
+            // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta) na stojaku, nóżkach albo uchwycie
+            // ściennym; pierwsza część — obudowa.
+            let spec = SceneStructures.Tv.of(item, entry)
+            let library: [MeyerMesh] = spec.model ? SceneLibrary.model(entry, kind: .prop).map { SceneLibrary.meshes($0) } ?? [] : []
+            if !library.isEmpty {
+                let center = SIMD3(item.x + spec.x * c, item.y + spec.x * s, item.z + spec.center)
+                for (index, mesh) in library.enumerated() {
+                    out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: spec.d, lateral: spec.w, height: spec.h,
+                                          yaw: item.rotation, pitch: 0, color: mesh.color, opacity: 1, meshKey: mesh.key, origin: center,
+                                          detail: index > 0))
+                }
+            } else if spec.model {
+                // Bez pliku modelu (kompilacja bez zasobów) — obudowa jako prostopadłościan.
+                add(.box, spec.x, 0, item.z + spec.center, spec.d, spec.w, spec.h, NSColor(hex: SceneStructures.Tv.frameColor))
+            }
+            parts(SceneStructures.tv(spec), 0, 0, item.z, attached: spec.model)
         case .composition:
             guard let decor = item.decor else {
                 add(.cylinder, 0, 0, item.z + 0.25, 0.3, 0.3, 0.5, opacity: 0.5)
@@ -2997,7 +3043,18 @@ extension SceneGeometry {
     /// Środek frontu (układ rzutu, z — wysokość), kierunek przodu [°], szerokość i wysokość; `nil` — element bez frontu na grafikę.
     static func screen(_ item: SceneItem, _ entry: SceneCatalogEntry?, gap: Double = 0.003)
         -> (center: SIMD3<Double>, yaw: Double, width: Double, height: Double)? {
-        guard SceneGraphics.canHave(item), let solid = solids(item, entry).first, solid.shape == .box else { return nil }
+        guard SceneGraphics.canHave(item) else { return nil }
+        // Telewizor (u460): grafika na szybie (w ramce).
+        if item.kind == .tv {
+            let r = SceneStructures.Tv.screenRect(SceneStructures.Tv.of(item, entry))
+            let a = item.rotation * .pi / 180
+            let fx: Double = r.x + gap
+            let ly: Double = (r.y0 + r.y1) / 2
+            let x: Double = item.x + fx * cos(a) - ly * sin(a)
+            let y: Double = item.y + fx * sin(a) + ly * cos(a)
+            return (SIMD3(x, y, item.z + (r.z0 + r.z1) / 2), item.rotation, r.y1 - r.y0, r.z1 - r.z0)
+        }
+        guard let solid = solids(item, entry).first, solid.shape == .box else { return nil }
         let t = solid.yaw * .pi / 180
         // Model z szybą (telewizor Sony, u417): grafika na szybie w ramce, nie na całym przodzie.
         if solid.meshKey != nil {

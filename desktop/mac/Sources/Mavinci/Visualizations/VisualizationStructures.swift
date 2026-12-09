@@ -2255,6 +2255,323 @@ extension SceneStructures {
     }
 }
 
+// MARK: Telewizory (u460)
+
+extension SceneStructures {
+    /// Telewizor (u460, jak `TV`, `tvSpec`, `tvMeshes` w CRM): ekran 16:9 z przekątnej w calach — z karty (nazwa albo model,
+    /// np. „Telewizor TV TOSHIBA 65"”) albo z parametru (`diagonal` — telewizor spoza magazynu, dowolna przekątna). Obudowa
+    /// z wymiarów karty, gdy to korpus (głębokość 1–15 cm — nie karton), albo z przekątnej: ramka 12 mm po bokach i u góry, 22 mm
+    /// u dołu, głębokość 7 cm (jak Toshiba 65": korpus 1462 × 843 × 74 mm, ekran 1439 × 809 mm); szyba 2 mm za czołem ramki, płyta
+    /// panelu 3 cm, z tyłu obudowa elektroniki. Sony FW-85BZ40L — gotowy model z pliku producenta (`SceneLibrary`).
+    /// Ustawienie: na stojaku (North Bayou AVA1500-60-1P albo Neomounts PLASMA-M1950E), na nóżkach albo na ścianie.
+    enum Tv {
+        enum Mount: String, CaseIterable, Identifiable {
+            case stand, feet, wall
+            var id: String { rawValue }
+            var label: String {
+                switch self {
+                case .stand: return "Na stojaku"
+                case .feet: return "Na nóżkach"
+                case .wall: return "Na ścianie"
+                }
+            }
+        }
+
+        /// Stojak na kółkach (jak `TvStand` w CRM): z kart producentów przekątne, wysokość środka uchwytu VESA nad podłogą,
+        /// podstawa; kolumny, półka i belka — z rysunku i zdjęć producenta, w przybliżeniu.
+        struct Stand {
+            let label: String
+            let inches: ClosedRange<Double>
+            let height: ClosedRange<Double>
+            let baseW: Double, baseD: Double
+            let footW: Double, footZ0: Double, footZ1: Double
+            let deckD: Double, deckZ0: Double, deckZ1: Double
+            let poleSpacing: Double, poleRound: Bool
+            let lowerW: Double, lowerD: Double, upperW: Double, upperD: Double, joint: Double
+            let shelfW: Double, shelfD: Double, shelfZ: Double, shelfT: Double, shelfX0: Double
+            let plateW: Double, plateH: Double, plateT: Double
+            let railsH: Double, railsSpacing: Double, railsW: Double, railsT: Double
+        }
+
+        static let inchesRange = 10.0...120.0, inchesDefault = 65.0
+        static let bezel = 0.012, chin = 0.022, depth = 0.07, panel = 0.03, recess = 0.002, glass = 0.001, cardDepth = 0.15
+        static let housingW = 0.72, housingZ0 = 0.1, housingZ1 = 0.72
+        static let heightRange = 0.3...5.0, heightDefault = 1.5
+        static let wall = 0.03, bracketW = 0.6, bracketH = 0.4
+        static let feetH = 0.07, feetD = 0.26, feetW = 0.07, feetPlate = 0.012, feetNeck = 0.03, feetInset = 0.18
+        static let casterR = 0.0375, casterW = 0.024, casterFork = 0.04, casterInset = 0.045
+        static let frameColor = "#17181b", glassColor = "#0a0b0d", backColor = "#232428", standColor = "#1d1e21", wheelColor = "#0f1012"
+        static let footColor = "#2b2c30"
+
+        /// Stojaki z magazynu: North Bayou AVA1500-60-1P — 32–65", środek uchwytu 1120–1520 mm, podstawa 848 × 577 mm, VESA do
+        /// 600 × 400; Neomounts PLASMA-M1950E — 60–100", środek uchwytu (VESA) 134–166 cm, podstawa 122 × 71 cm (karta magazynu),
+        /// VESA do 1000 × 600, półka na 72,5 / 77,5 / 82,5 cm.
+        static let standKeys = ["ava1500", "m1950e"]
+        static let stands: [String: Stand] = [
+            "ava1500": Stand(label: "North Bayou AVA1500-60-1P", inches: 32...65, height: 1.12...1.52, baseW: 0.848, baseD: 0.577,
+                             footW: 0.07, footZ0: 0.1, footZ1: 0.17, deckD: 0.12, deckZ0: 0.17, deckZ1: 0.25,
+                             poleSpacing: 0.16, poleRound: true, lowerW: 0.038, lowerD: 0.038, upperW: 0.03, upperD: 0.03, joint: 0.96,
+                             shelfW: 0.5, shelfD: 0.3, shelfZ: 0.74, shelfT: 0.006, shelfX0: -0.08,
+                             plateW: 0.58, plateH: 0.17, plateT: 0.02, railsH: 0.46, railsSpacing: 0.4, railsW: 0.03, railsT: 0.012),
+            "m1950e": Stand(label: "Neomounts PLASMA-M1950E", inches: 60...100, height: 1.34...1.66, baseW: 1.22, baseD: 0.71,
+                            footW: 0.08, footZ0: 0.1, footZ1: 0.135, deckD: 0.42, deckZ0: 0.11, deckZ1: 0.125,
+                            poleSpacing: 0.5, poleRound: false, lowerW: 0.08, lowerD: 0.04, upperW: 0.07, upperD: 0.035, joint: 1.1,
+                            shelfW: 0.38, shelfD: 0.26, shelfZ: 0.775, shelfT: 0.005, shelfX0: -0.03,
+                            plateW: 1.04, plateH: 0.12, plateT: 0.025, railsH: 0.62, railsSpacing: 0.4, railsW: 0.035, railsT: 0.012),
+        ]
+        static func stand(_ key: String) -> Stand { stands[key] ?? stands["ava1500"]! }
+
+        /// Obudowa, szyba (środek względem środka obudowy: `sy` w lewo, `dz` w górę; `glassX` — czoło szyby od środka obudowy),
+        /// ustawienie, stojak, środek obudowy nad podstawą (`center`) i w przód od punktu elementu (`x`).
+        struct Spec: Equatable {
+            var inches: Double
+            var w: Double, h: Double, d: Double
+            var sw: Double, sh: Double, sy: Double, dz: Double, glassX: Double
+            var model: Bool
+            var mount: Mount
+            var stand: String
+            var center: Double
+            var x: Double
+        }
+
+        private static let unitLength = 0.0254 / 337.0.squareRoot()
+        /// Szerokość i wysokość ekranu 16:9 o przekątnej `inches` [m].
+        static func screenSize(_ inches: Double) -> (w: Double, h: Double) { (inches * unitLength * 16, inches * unitLength * 9) }
+
+        private static func has(_ text: String, _ pattern: String) -> Bool {
+            text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        /// Karta telewizora z magazynu (nie stojak, uchwyt, pilot ani kabel) — jak `isTvCard` w CRM.
+        static func isCard(_ entry: SceneCatalogEntry) -> Bool {
+            let text = "\(entry.name) \(entry.brand ?? "") \(entry.model ?? "")"
+            return has(text, #"telewizor|\btv\b|bravia"#) && !has(text, #"stojak|statyw|uchwyt|wózek|wozek|trolley|wieszak|pilot|kabel|przew[óo]d"#)
+        }
+        /// Karta stojaka pod telewizor (model albo „stojak / statyw … telewizor”) — jak `isTvStandCard` w CRM.
+        static func isStandCard(_ entry: SceneCatalogEntry) -> Bool {
+            let text = "\(entry.name) \(entry.brand ?? "") \(entry.model ?? "")"
+            return has(text, #"AVA1500|M1950E"#) || (has(text, #"stojak|statyw|wózek|wozek|trolley"#) && has(text, #"telewizor|\btv\b"#))
+        }
+        /// Stojak z modelu karty; `nil` — inny model.
+        static func standModel(_ entry: SceneCatalogEntry) -> String? {
+            let text = "\(entry.name) \(entry.model ?? "")"
+            return has(text, "M1950E") ? "m1950e" : has(text, "AVA1500") ? "ava1500" : nil
+        }
+
+        private static func cardBody(_ size: SceneSize?) -> SceneSize? {
+            guard let size, size.d >= 0.01, size.d <= cardDepth, size.w > size.h, size.h >= 0.1 else { return nil }
+            return size
+        }
+        /// Gotowy model z szybą dla karty (Sony FW-85BZ40L) albo `nil`.
+        static func library(_ entry: SceneCatalogEntry?) -> SceneLibrary.Info? {
+            guard let model = SceneLibrary.model(entry, kind: .prop), let info = SceneLibrary.files[model], info.screen != nil else { return nil }
+            return info
+        }
+        /// Przekątna z karty: nazwa albo model („65"”, „85 cali”, „75''”, „55 in”), szyba gotowego modelu, szerokość korpusu;
+        /// `nil` — karta jej nie podaje (jak `tvCardInches` w CRM).
+        static func cardInches(_ entry: SceneCatalogEntry?) -> Double? {
+            guard let entry else { return nil }
+            let text = "\(entry.name) \(entry.model ?? "")"
+            let pattern = #"(?:^|[^\d.,])(\d{2,3}(?:[.,]\d)?)\s*(?:["”″]|''|cal[ie]?\b|in(?:ch)?\b)"#
+            if let found = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+                let match = String(text[found])
+                if let digits = match.range(of: #"\d{2,3}(?:[.,]\d)?"#, options: .regularExpression),
+                   let value = Double(match[digits].replacingOccurrences(of: ",", with: ".")), inchesRange.contains(value) {
+                    return value
+                }
+            }
+            if let info = library(entry), let screen = info.screen { return (screen.y1 - screen.y0) / (16 * unitLength) }
+            if let size = cardBody(entry.size) { return (size.w - 2 * bezel) / (16 * unitLength) }
+            return nil
+        }
+
+        /// Telewizor elementu (jak `tvSpec` w CRM): wysokość na stojaku — w zakresie stojaka, na ścianie — nie niżej niż połowa obudowy.
+        static func of(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Spec {
+            let raw: Double? = item.params["diagonal"]?.number
+            var given: Double? = nil
+            if let raw, raw.isFinite { given = Swift.min(inchesRange.upperBound, Swift.max(inchesRange.lowerBound, raw)) }
+            let inches: Double = cardInches(entry) ?? given ?? inchesDefault
+            var spec = Spec(inches: inches, w: 0, h: 0, d: 0, sw: 0, sh: 0, sy: 0, dz: 0, glassX: 0, model: false, mount: .stand,
+                            stand: "ava1500", center: 0, x: 0)
+            if let info = library(entry), let g = info.screen {
+                spec.w = info.w; spec.h = info.h; spec.d = info.d
+                spec.sw = g.y1 - g.y0; spec.sh = g.z1 - g.z0; spec.sy = (g.y0 + g.y1) / 2; spec.dz = (g.z0 + g.z1) / 2; spec.glassX = g.x
+                spec.model = true
+            } else if let size = cardBody(entry?.size) {
+                var sw: Double = Swift.min(screenSize(inches).w, size.w - 0.004)
+                var sh: Double = sw * 9 / 16
+                if sh > size.h - 0.004 {
+                    sh = size.h - 0.004
+                    sw = sh * 16 / 9
+                }
+                let side: Double = (size.w - sw) / 2
+                let top: Double = Swift.min(side, (size.h - sh) / 2)
+                let bottom: Double = size.h - sh - top
+                spec.w = size.w; spec.h = size.h; spec.d = size.d
+                spec.sw = sw; spec.sh = sh; spec.dz = (bottom - top) / 2; spec.glassX = size.d / 2 - recess
+            } else {
+                let screen = screenSize(inches)
+                spec.w = screen.w + 2 * bezel; spec.h = screen.h + bezel + chin; spec.d = depth
+                spec.sw = screen.w; spec.sh = screen.h; spec.dz = (chin - bezel) / 2; spec.glassX = depth / 2 - recess
+            }
+            spec.mount = Mount(rawValue: item.params["mount"]?.string ?? "") ?? .stand
+            if let key = item.params["stand"]?.string, key == "ava1500" || key == "m1950e" {
+                spec.stand = key
+            } else {
+                spec.stand = inches > stand("ava1500").inches.upperBound ? "m1950e" : "ava1500"
+            }
+            let rawHeight: Double? = item.params["height"]?.number
+            let wanted: Double = rawHeight.map { $0.isFinite ? $0 : heightDefault } ?? heightDefault
+            switch spec.mount {
+            case .stand:
+                let S = stand(spec.stand)
+                spec.center = Swift.min(S.height.upperBound, Swift.max(S.height.lowerBound, wanted))
+                spec.x = S.upperD / 2 + S.plateT + S.railsT + spec.d / 2
+            case .wall:
+                spec.center = Swift.max(spec.h / 2, Swift.min(heightRange.upperBound, Swift.max(heightRange.lowerBound, wanted)))
+                spec.x = wall + spec.d / 2
+            case .feet:
+                spec.center = feetH + spec.h / 2
+                spec.x = 0
+            }
+            return spec
+        }
+
+        /// Szyba w układzie elementu: czoło (w przód), od lewej do prawej widza (`y0` < `y1`), spód i wierzch nad podstawą.
+        static func screenRect(_ spec: Spec) -> (x: Double, y0: Double, y1: Double, z0: Double, z1: Double) {
+            (spec.x + spec.glassX, spec.sy - spec.sw / 2, spec.sy + spec.sw / 2, spec.center + spec.dz - spec.sh / 2, spec.center + spec.dz + spec.sh / 2)
+        }
+
+        /// Obrys na rzucie w układzie elementu (x — w przód, y — w lewo): telewizor z podstawą stojaka, nóżkami albo uchwytem.
+        static func footprint(_ spec: Spec) -> (x0: Double, x1: Double, y0: Double, y1: Double) {
+            let hw = spec.w / 2
+            switch spec.mount {
+            case .stand:
+                let S = stand(spec.stand)
+                let half = Swift.max(hw, S.baseW / 2)
+                return (Swift.min(-S.baseD / 2, spec.x - spec.d / 2), Swift.max(S.baseD / 2, spec.x + spec.d / 2), -half, half)
+            case .feet:
+                let half = Swift.max(feetD, spec.d) / 2
+                return (-half, half, -hw, hw)
+            case .wall:
+                return (0, spec.x + spec.d / 2, -hw, hw)
+            }
+        }
+
+        /// Stojak z magazynu do listy sprzętu (jak `tvStandCard` w CRM): na stojaku, z kartą stojaka (`stand_id`).
+        static func standCard(_ item: SceneItem) -> String? {
+            guard item.kind == .tv, let id = item.params["stand_id"]?.string, UUID(uuidString: id) != nil else { return nil }
+            let mount = item.params["mount"]?.string
+            return mount == "feet" || mount == "wall" ? nil : id
+        }
+
+        /// Nazwa telewizora spoza magazynu z przekątnej (jak `tvName` w CRM): „Telewizor 65"”, „Telewizor 65,5"”.
+        static func name(_ inches: Double) -> String {
+            let v = (inches * 10).rounded() / 10
+            let text = v == v.rounded() ? String(Int(v)) : String(v).replacingOccurrences(of: ".", with: ",")
+            return "Telewizor \(text)\""
+        }
+
+        /// Wierzch telewizora (albo kolumn stojaka) nad podstawą elementu [m].
+        static func top(_ spec: Spec) -> Double {
+            let plate: Double = spec.mount == .stand ? spec.center + stand(spec.stand).plateH / 2 : 0
+            return Swift.max(spec.center + spec.h / 2, plate)
+        }
+    }
+
+    /// Siatki telewizora (u460, jak `tvMeshes` w CRM) w układzie elementu (podstawa na z = 0): obudowa z ramką, szyba i obudowa
+    /// elektroniki (bez gotowego modelu), potem stojak, nóżki albo uchwyt ścienny. Pierwsza część — ramka (bez modelu) albo stojak.
+    static func tv(_ spec: Tv.Spec) -> [StructureMesh] {
+        func k(_ v: Double) -> Int { Int((v * 1e6).rounded(.toNearestOrAwayFromZero)) }
+        let body = "\(spec.model ? 1 : 0):\(k(spec.w)):\(k(spec.h)):\(k(spec.d)):\(k(spec.sw)):\(k(spec.sh)):\(k(spec.sy)):\(k(spec.dz))"
+        let id = "tv:\(body):\(spec.mount.rawValue):\(spec.mount == .stand ? spec.stand : ""):\(k(spec.center)):\(k(spec.x))"
+        return cached(id) {
+            let T = Tv.self
+            let parts = Pieces("prop:\(id)")
+            let X = spec.x, Z = spec.center
+            if !spec.model {
+                let frame = parts.of(T.frameColor)
+                let glass = parts.of(T.glassColor)
+                let back = parts.of(T.backColor)
+                let hw = spec.w / 2
+                let xf = X + spec.d / 2
+                let tp = Swift.min(spec.d, T.panel)
+                let xg = xf - T.recess
+                let xb = xg - T.glass
+                let zb = Z - spec.h / 2, zt = Z + spec.h / 2
+                let ys0 = spec.sy - spec.sw / 2, ys1 = spec.sy + spec.sw / 2
+                let zs0 = Z + spec.dz - spec.sh / 2, zs1 = Z + spec.dz + spec.sh / 2
+                // Płyta panelu za szybą, ramka wokół szyby (od szyby do czoła), szyba 2 mm za czołem ramki.
+                frame.box(xf - tp, xb, -hw, hw, zb, zt)
+                frame.box(xb, xf, -hw, hw, zs1, zt)
+                frame.box(xb, xf, -hw, hw, zb, zs0)
+                frame.box(xb, xf, -hw, ys0, zs0, zs1)
+                frame.box(xb, xf, ys1, hw, zs0, zs1)
+                glass.box(xb, xg, ys0, ys1, zs0, zs1)
+                // Obudowa elektroniki z tyłu (dolne dwie trzecie, środek szerokości).
+                if spec.d - tp > 0.002 {
+                    let bw = T.housingW * spec.w / 2
+                    back.box(X - spec.d / 2, xf - tp, -bw, bw, zb + T.housingZ0 * spec.h, zb + T.housingZ1 * spec.h)
+                }
+            }
+            let metal = parts.of(T.standColor, "mount")
+            switch spec.mount {
+            case .stand:
+                let S = T.stand(spec.stand)
+                let wheel = parts.of(T.wheelColor, "mount")
+                let yc = S.baseW / 2 - S.footW / 2
+                let xc = S.baseD / 2 - T.casterInset
+                for sy in [-1.0, 1.0] {
+                    // Noga podstawy, pod jej końcami kółka (koło i widelec).
+                    metal.box(-S.baseD / 2, S.baseD / 2, sy * yc - S.footW / 2, sy * yc + S.footW / 2, S.footZ0, S.footZ1)
+                    for sx in [-1.0, 1.0] {
+                        wheel.frustum(SIMD3(sx * xc, sy * yc - T.casterW / 2, T.casterR), SIMD3(sx * xc, sy * yc + T.casterW / 2, T.casterR),
+                                      T.casterR, T.casterR, 16, caps: true)
+                        metal.box(sx * xc - T.casterFork / 2, sx * xc + T.casterFork / 2, sy * yc - T.casterW / 2 - 0.004,
+                                  sy * yc + T.casterW / 2 + 0.004, T.casterR, S.footZ0)
+                    }
+                }
+                metal.box(-S.deckD / 2, S.deckD / 2, -yc, yc, S.deckZ0, S.deckZ1)
+                // Kolumny: dolna część do złącza, wyżej wysuwana — do wierzchu belki uchwytu.
+                let top = Z + S.plateH / 2
+                func tube(_ w: Double, _ d: Double, _ y: Double, _ z0: Double, _ z1: Double) {
+                    if S.poleRound {
+                        metal.frustum(SIMD3(0, y, z0), SIMD3(0, y, z1), w / 2, w / 2, 16, caps: true)
+                    } else {
+                        metal.box(-d / 2, d / 2, y - w / 2, y + w / 2, z0, z1)
+                    }
+                }
+                for sy in [-1.0, 1.0] {
+                    tube(S.lowerW, S.lowerD, sy * S.poleSpacing / 2, S.deckZ1, S.joint)
+                    tube(S.upperW, S.upperD, sy * S.poleSpacing / 2, S.joint, top)
+                }
+                metal.box(S.shelfX0, S.shelfX0 + S.shelfD, -S.shelfW / 2, S.shelfW / 2, S.shelfZ - S.shelfT, S.shelfZ)
+                // Belka uchwytu na kolumnach i szyny VESA do telewizora (nie dłuższe niż telewizor).
+                let xp = S.upperD / 2
+                metal.box(xp, xp + S.plateT, -S.plateW / 2, S.plateW / 2, Z - S.plateH / 2, Z + S.plateH / 2)
+                let rh = Swift.min(S.railsH, spec.h - 0.04) / 2
+                let rs = Swift.min(S.railsSpacing, spec.w - 0.1) / 2
+                for sy in [-1.0, 1.0] {
+                    metal.box(xp + S.plateT, xp + S.plateT + S.railsT, sy * rs - S.railsW / 2, sy * rs + S.railsW / 2, Z - rh, Z + rh)
+                }
+            case .feet:
+                // Dwie nóżki: stopka na podłożu i łącznik do spodu telewizora.
+                let foot = parts.of(T.footColor, "mount")
+                let yf = spec.w * (0.5 - T.feetInset)
+                for sy in [-1.0, 1.0] {
+                    foot.box(X - T.feetD / 2, X + T.feetD / 2, sy * yf - T.feetW / 2, sy * yf + T.feetW / 2, 0, T.feetPlate)
+                    foot.box(X - T.feetNeck / 2, X + T.feetNeck / 2, sy * yf - T.feetNeck / 2, sy * yf + T.feetNeck / 2, T.feetPlate, T.feetH + 0.02)
+                }
+            case .wall:
+                // Uchwyt ścienny płaski: płyta od ściany do tyłu telewizora.
+                let bw = Swift.min(T.bracketW, 0.5 * spec.w) / 2
+                let bh = Swift.min(T.bracketH, 0.5 * spec.h) / 2
+                metal.box(0, T.wall, -bw, bw, Z - bh, Z + bh)
+            }
+            return parts.done()
+        }
+    }
+}
+
 // MARK: Schody Alustage SM-04 (u458)
 
 extension SceneStructures {

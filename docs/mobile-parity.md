@@ -3539,3 +3539,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `speakerPoleTools` — liczba LINA i `MeyerArrayView` dla elementu na sztycy, `meyerHardwareRows(…, target:)`, `hardwareFrame` (`VisualizationEditorView.swift`), `VisualizationsStore.poleRider`, `catalogEntry`.
 - cad-service: bez zmian (LINA na uchwycie z kątami od u438).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u460 — telewizory (wizualizator)
+
+- CRM: rodzaj `tv` („Telewizor”, Multimedia, warstwa „Ekran LED”, `STACKABLE_KINDS`) — `TV`, `TV_STANDS`, `isTvCard`, `isTvStandCard`, `tvStandModel`, `tvCardInches`, `tvBody`, `tvSpec`, `tvScreenRect`, `tvFootprint`, `tvTop`, `tvMeshes` (`visualizationStructures.ts`); `tvLibrary`, `tvOf`, `tvName`, `tvStandCard`, sprawdzenie parametrów (`diagonal`, `mount`, `stand`, `stand_id`, `height`), lista sprzętu i `sceneEquipmentIds` ze stojakiem, `GRAPHIC_KINDS` / `VIDEO_KINDS` / `isScreenProp`, eksport do wizualizatora (`visualizationScene.ts`); bryły i szyba (`visualizationSolids.ts`); `TvPanel`, `loadTvStands`, „Inny sprzęt” → telewizor, wyszukiwanie z `all` (`VisualizationEditor.tsx`); paleta (`VisualizationPalette.tsx`); model Sony dla `tv` (`VisualizationCanvas.tsx`).
+- Mac: `SceneKind.tv`, `SceneStructures.Tv` i `SceneStructures.tv` (`VisualizationStructures.swift`), obrys, wierzch, nowy element, lista sprzętu, bryły, szyba, grafika i wideo (`VisualizationModels.swift`), `loadTvStands`, `tvStands`, `add` (telewizor z „Inny sprzęt”, karta stojaka), `searchEquipment(…, all:)`, `replaceEquipment` (`VisualizationsStore.swift`), `tvTools` (`VisualizationEditorView.swift`), paleta (`VisualizationPaletteView.swift`).
+- cad-service: rodzaj `tv` (`scene.py`, warstwa „Ekran LED”), `structures.TV`, `TV_STANDS`, `tv_spec`, `tv_screen_rect`, `tv_body_parts`, `tv_mount_parts`; `geometry.py` — telewizor (Sony — model z pliku) i osobno stojak / nóżki / uchwyt, grafika na szybie (`_tv_spec`, `_picture_front`, `PICTURE_KINDS`); test `test_tv`; README.
+- iPhone: brak edytora wizualizacji — bez zmian.

@@ -47,6 +47,7 @@ KINDS = {
     "prop",        # inny element: prostopadłościan z wymiarów sprzętu
     "mirror_ball", # kula lustrzana z silnikiem (u452)
     "stanchion",   # słupki z kordonem (u454)
+    "tv",          # telewizor na stojaku, nóżkach albo ścianie (u460)
 }
 
 LAYERS = {
@@ -64,6 +65,7 @@ LAYERS = {
     "prop": "Efekty i dodatki",
     "mirror_ball": "Oświetlenie",
     "stanchion": "Efekty i dodatki",
+    "tv": "Ekran LED",
 }
 
 

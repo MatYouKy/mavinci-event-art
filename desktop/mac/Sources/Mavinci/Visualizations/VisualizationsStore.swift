@@ -151,6 +151,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Karty magazynu do wieży z kratownicy (u430): odcinki Quadro 290 i podstawy; `nil` — jeszcze nie wczytane.
     @Published private(set) var towerParts: SceneTower.Parts?
     private var towerPartsTask: Task<Void, Never>?
+    /// Karty stojaków pod telewizor z magazynu (u460): stojak (`ava1500`, `m1950e`) → karta; `nil` — jeszcze nie wczytane.
+    @Published private(set) var tvStands: [String: SceneCatalogItem]?
+    private var tvStandsTask: Task<Void, Never>?
     @Published private(set) var lines: PlanLinesFile?
     /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
     @Published var selection: Set<String> = []
@@ -655,9 +658,42 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         towerPartsTask = nil
     }
 
-    func searchEquipment(_ text: String) async -> [SceneCatalogItem] {
+    /// Karty stojaków pod telewizor (u460): szukanie po modelach (AVA1500, M1950E), także karty bez wymiarów; wpisy trafiają do
+    /// katalogu sceny — nazwa i sztuki stojaka na liście sprzętu.
+    func loadTvStands() async {
+        if tvStands != nil { return }
+        if let running = tvStandsTask {
+            await running.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            struct Reply: Decodable { let items: [SceneCatalogItem] }
+            guard let self else { return }
+            var found: [String: SceneCatalogItem] = [:]
+            var answered = false
+            for query in ["AVA1500", "M1950E"] {
+                guard let data = try? await self.get(["op": "equipment", "q": query, "all": "1"]),
+                      let reply = try? JSONDecoder().decode(Reply.self, from: data) else { continue }
+                answered = true
+                for entry in reply.items where SceneStructures.Tv.isStandCard(entry.catalog) {
+                    if let key = SceneStructures.Tv.standModel(entry.catalog), found[key] == nil { found[key] = entry }
+                }
+            }
+            guard answered else { return }
+            for entry in found.values where self.catalog[entry.equipmentId] == nil { self.catalog[entry.equipmentId] = entry }
+            self.tvStands = found
+        }
+        tvStandsTask = task
+        await task.value
+        tvStandsTask = nil
+    }
+
+    /// Szukanie w całym magazynie; `all` (u460: telewizor) — także karty bez wymiarów.
+    func searchEquipment(_ text: String, all: Bool = false) async -> [SceneCatalogItem] {
         struct Reply: Decodable { let items: [SceneCatalogItem] }
-        guard text.trimmingCharacters(in: .whitespaces).count >= 2, let data = try? await get(["op": "equipment", "q": text]) else { return [] }
+        var query = ["op": "equipment", "q": text]
+        if all { query["all"] = "1" }
+        guard text.trimmingCharacters(in: .whitespaces).count >= 2, let data = try? await get(query) else { return [] }
         return (try? JSONDecoder().decode(Reply.self, from: data).items) ?? []
     }
 
@@ -845,10 +881,28 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     /// Nowy element w punkcie: kierunek jak scena (krzesła w rzędach — przodem do sceny), dekoracje na powierzchni pod spodem,
     /// okna i drzwi przy najbliższej ścianie (`dropped` — upuszczone z palety: przyciąganie tylko z bliska).
-    func add(_ chosen: SceneKind, entry: SceneCatalogItem?, at point: CGPoint, preset: String? = nil, dropped: Bool = false) {
-        // Kula lustrzana (u452) i słupki z kordonem (u454) wybrane jako „inny sprzęt” — od razu jako kula / słupki.
-        let kind: SceneKind = chosen == .prop && entry.map { SceneStructures.MirrorBall.isCard($0.catalog) } == true ? .mirror_ball
-            : chosen == .prop && entry.map { SceneStructures.Stanchion.isCard($0.catalog) } == true ? .stanchion : chosen
+    func add(_ chosen: SceneKind, entry: SceneCatalogItem?, at point: CGPoint, preset: String? = nil, dropped: Bool = false,
+             standsReady: Bool = false) {
+        // Kula lustrzana (u452), słupki z kordonem (u454) i telewizor (u460) wybrane jako „inny sprzęt” — od razu jako kula /
+        // słupki / telewizor.
+        var kind: SceneKind = chosen
+        if chosen == .prop, let card = entry?.catalog {
+            if SceneStructures.MirrorBall.isCard(card) {
+                kind = .mirror_ball
+            } else if SceneStructures.Stanchion.isCard(card) {
+                kind = .stanchion
+            } else if SceneStructures.Tv.isCard(card) {
+                kind = .tv
+            }
+        }
+        // Telewizor (u460): najpierw karty stojaków z magazynu (stojak liczy się do listy sprzętu).
+        if kind == .tv, !standsReady, tvStands == nil {
+            Task { @MainActor [weak self] in
+                await self?.loadTvStands()
+                self?.add(chosen, entry: entry, at: point, preset: preset, dropped: dropped, standsReady: true)
+            }
+            return
+        }
         if let entry { catalog[entry.equipmentId] = entry }
         let stageHeight = stage?.number("height", 0) ?? 0
         let rotation = kind == .stage ? 0 : kind == .seating ? SceneGeometry.normalize((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0
@@ -860,6 +914,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         if SceneTower.isTower(item) {
             item.z = SceneGeometry.surfaceTop(item.x, item.y, items: items)
             if let base = towerParts?.bases["alu60"] { item.params["base_id"] = .text(base.equipmentId) }
+        }
+        if kind == .tv, let card = tvStands?[item.params["stand"]?.string == "m1950e" ? "m1950e" : "ava1500"] {
+            item.params["stand_id"] = .text(card.equipmentId)
         }
         if kind.onWall, let stuck = SceneGeometry.snapToWall(item.x, item.y, walls: wallSegments, maxDistance: dropped ? 1.5 : 1000) {
             item.x = stuck.x; item.y = stuck.y; item.rotation = stuck.rotation
@@ -899,8 +956,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         catalog[entry.equipmentId] = entry
         update(id) {
             $0.equipmentId = entry.equipmentId; $0.name = entry.catalog.name
-            // Kula lustrzana (u452): średnica z nowej karty — parametr tylko bez karty.
+            // Kula lustrzana (u452): średnica z nowej karty — parametr tylko bez karty; telewizor (u460) — przekątna tak samo.
             if $0.kind == .mirror_ball, entry.catalog.size != nil { $0.params["diameter"] = nil }
+            if $0.kind == .tv, SceneStructures.Tv.cardInches(entry.catalog) != nil { $0.params["diagonal"] = nil }
         }
     }
 

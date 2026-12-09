@@ -1994,6 +1994,65 @@ def test_library_sub_and_tv():
     assert front == pytest.approx((0.03373, -0.9413, 0.94129, 0.5443 - 0.52668, 0.5443 + 0.53632), abs=1e-4)  # od spodu elementu
 
 
+def test_tv():
+    """Telewizor (u460, jak ``tvMeshes`` w CRM): Toshiba 65" z karty (korpus 1462 × 843 × 74 mm) na stojaku North Bayou AVA1500-60-1P
+    — środek ekranu 1,5 m, podstawa 848 × 577 mm; Sony FW-85BZ40L — gotowy model na stojaku Neomounts PLASMA-M1950E (środek ekranu
+    przycięty do 1,66 m), grafika na szybie; telewizory spoza magazynu: 98" na ścianie (tył 3 cm od ściany) i 43" na nóżkach na
+    stole; złe parametry — błąd."""
+    from mavinci_cad import structures
+
+    T, S = structures.TV, structures.TV_STANDS
+    toshiba = CatalogEntry(key="t", name='Telewizor TV TOSHIBA 65"', brand="TOSHIBA", model='65"',
+                           size_m={"w": 1.462, "d": 0.074, "h": 0.843})
+    sony = CatalogEntry(key="s", name='Telewizor TV SONY BRAVIA 85"', brand="SONY", model="FW-85BZ40L",
+                        size_m={"w": 2.036, "d": 0.258, "h": 1.239})
+    scene = Scene(name="tv", catalog={"t": toshiba, "s": sony})
+    scene.add(Item("tv", "Toshiba", x=1.0, catalog="t", params={"diagonal": 65, "mount": "stand", "stand": "ava1500", "height": 1.5}))
+    scene.add(Item("tv", "Sony", x=4.0, rz=90.0, catalog="s", params={"diagonal": 85, "mount": "stand", "stand": "m1950e", "height": 2.0}))
+    scene.add(Item("tv", "Ściana", x=8.0, params={"diagonal": 98, "mount": "wall", "height": 1.8}))
+    scene.add(Item("tv", "Stół", x=10.0, z=0.76, params={"diagonal": 43, "mount": "feet"}))
+    parts, geo = expand_scene(scene)
+    boxes, names = {}, {}
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        boxes.setdefault(part.item.name, []).append(mesh.bounds)
+        names.setdefault(part.item.name, []).append(part.name)
+    assert names["Toshiba"] == ['TOSHIBA 65"', "Stojak North Bayou AVA1500-60-1P"]
+    assert names["Stół"] == ["Stół", "Nóżki telewizora"] and names["Ściana"][1] == "Uchwyt ścienny telewizora"
+    a = S["ava1500"]
+    front = a["pole"]["upper"][1] / 2 + a["plate"]["t"] + a["rails"]["t"]
+    (b0, b1), (m0, m1) = boxes["Toshiba"]
+    assert b0 == pytest.approx((1.0 + front, -0.731, 1.5 - 0.4215), abs=1e-6)
+    assert b1 == pytest.approx((1.0 + front + 0.074, 0.731, 1.5 + 0.4215), abs=1e-6)
+    assert (m1[1] - m0[1], m1[0] - m0[0]) == pytest.approx((0.848, 0.577), abs=1e-6)  # podstawa z karty North Bayou
+    assert m0[2] == pytest.approx(0.0, abs=1e-9) and m1[2] == pytest.approx(1.5 + a["rails"]["h"] / 2, abs=1e-6)
+    # Sony: model z pliku (obrócony o 90°), środek ekranu w zakresie stojaka Neomounts.
+    (b0, b1), (m0, m1) = boxes["Sony"]
+    assert (b0[2] + b1[2]) / 2 == pytest.approx(S["m1950e"]["height"][1], abs=1e-3)
+    assert b1[0] - b0[0] == pytest.approx(1.8986, abs=1e-3) and b1[1] - b0[1] == pytest.approx(0.0717, abs=1e-3)
+    assert (m1[0] - m0[0], m1[1] - m0[1]) == pytest.approx((1.22, 0.71), abs=1e-6)
+    sony_parts = [p for p in parts if p.item.name == "Sony"]
+    n = S["m1950e"]
+    x = n["pole"]["upper"][1] / 2 + n["plate"]["t"] + n["rails"]["t"] + 0.0717 / 2
+    assert _picture_front(scene, scene.items[1], geo, sony_parts) == pytest.approx(
+        (x + 0.03373, -0.9413, 0.94129, 1.66 - 0.52668, 1.66 + 0.53632), abs=1e-4)
+    # Ściana: 98", tył 3 cm od ściany (punkt elementu), środek ekranu 1,8 m; ramka 12 mm, dół 22 mm.
+    w98, h98 = structures.tv_screen_size(98)
+    (b0, b1), (m0, m1) = boxes["Ściana"]
+    assert b0 == pytest.approx((8.0 + T["wall"], -(w98 / 2 + 0.012), 1.8 - (h98 + 0.034) / 2), abs=1e-6)
+    assert b1[0] == pytest.approx(8.0 + T["wall"] + T["depth"], abs=1e-6) and m0[0] == pytest.approx(8.0, abs=1e-9)
+    front = _picture_front(scene, scene.items[2], geo, [])
+    assert front[1:3] == pytest.approx((-w98 / 2, w98 / 2), abs=1e-9) and front[0] == pytest.approx(T["wall"] + T["depth"] - 0.002)
+    # Stół: nóżki od blatu (0,76 m), spód telewizora 7 cm wyżej.
+    (b0, b1), (m0, m1) = boxes["Stół"]
+    assert m0[2] == pytest.approx(0.76, abs=1e-9) and b0[2] == pytest.approx(0.76 + T["feet"]["h"], abs=1e-9)
+    for bad in ({"diagonal": 9}, {"mount": "ceiling"}, {"stand": "x"}, {"height": 6}):
+        scene.items[3].params = {"diagonal": 43, "mount": "feet", **bad}
+        with pytest.raises(ValueError):
+            expand_scene(scene)
+
+
 def test_truss_tower():
     """Wieża z kratownicy (u430): odcinki z magazynu pionowo od dołu na podstawie, płyta 31 × 31 cm na górze — jak w CRM
     (podstawa aluminiowa 5 mm + 2 m + 1 m + płyta 8 mm = 3,013 m); obrót elementu nie przesuwa wieży; karty w częściach."""

@@ -41,6 +41,8 @@ COLORS: dict[str, RGBA] = {
     "prop": (0.45, 0.45, 0.48, 1.0),
     "mirror": (0.83, 0.85, 0.87, 1.0),
     "stanchion": (0.72, 0.57, 0.23, 1.0),
+    "tv": (0.09, 0.09, 0.1, 1.0),
+    "tv_stand": (0.11, 0.11, 0.12, 1.0),
     "wall": (0.86, 0.85, 0.82, 1.0),
     "column": (0.80, 0.79, 0.76, 1.0),
     "floor": (0.55, 0.45, 0.35, 1.0),
@@ -539,7 +541,7 @@ def expand_scene(scene: Scene) -> tuple[list[Part], Geometry]:
 
 # --- grafika na froncie ---------------------------------------------------------------------
 
-PICTURE_KINDS = ("led_wall", "prop")
+PICTURE_KINDS = ("led_wall", "tv", "prop")
 PICTURE_CELLS = 120  # kratki na dłuższym boku frontu
 PICTURE_COLORS = 48  # kolory po redukcji (USDZ i 3DS — materiał na kolor)
 PICTURE_GAP = 0.003  # m przed frontem (bez migotania z jego ścianą)
@@ -609,6 +611,9 @@ def _picture_front(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -
         cab = entry.size_m if entry else {"w": 0.5, "h": 0.5, "d": 0.08}
         width = int(item.params["cols"]) * cab["w"]
         return 0.0, -width / 2, width / 2, 0.0, int(item.params["rows"]) * cab["h"]
+    if item.kind == "tv":
+        # Telewizor (u460): szyba w ramce (gotowy model Sony — szyba z modelu).
+        return structures.tv_screen_rect(_tv_spec(item, scene.entry(item)))
     if item.kind == "prop" and parts:
         # Gotowy model z szybą (telewizor Sony, u417): szyba w ramce, nie cały przód.
         entry = scene.entry(item)
@@ -621,6 +626,24 @@ def _picture_front(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -
         (_, y0, z0), (x1, y1, z1) = geo.mesh(parts[0].geom_key).bounds
         return float(x1), float(y0), float(y1), float(z0), float(z1)
     return None
+
+
+def _tv_spec(item: Item, entry) -> dict:
+    """Telewizor z parametrów CRM (u460): przekątna (z karty albo spoza magazynu), ustawienie, stojak, wysokość środka ekranu."""
+    p = item.params
+    T = structures.TV
+    inches = _num(p.get("diagonal", 65.0), "diagonal")
+    if not T["inches"][0] <= inches <= T["inches"][1]:
+        raise ValueError(f"{item.name}: przekątna od {T['inches'][0]:g} do {T['inches'][1]:g} cali.")
+    height = _num(p.get("height", 1.5), "height")
+    if not T["height"][0] <= height <= T["height"][1]:
+        raise ValueError(f"{item.name}: wysokość środka ekranu od {T['height'][0]:g} do {T['height'][1]:g} m.")
+    stand = p.get("stand", "m1950e" if inches > structures.TV_STANDS["ava1500"]["inches"][1] else "ava1500")
+    try:
+        return structures.tv_spec(inches, entry.size_m if entry else None, structures.library_model(entry, "prop"),
+                                  p.get("mount", "stand"), stand, height)
+    except ValueError as exc:
+        raise ValueError(f"{item.name}: {exc}") from exc
 
 
 def _picture_part(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -> Part | None:
@@ -962,6 +985,26 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         n = int(count)
         key = geo.register(_key("stanchion", n, spacing, rope, post), lambda: structures.stanchion_mesh(n, spacing, rope, post))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["stanchion"])
+        return out
+    if item.kind == "tv":
+        # Telewizor (u460, structures.py): obudowa z karty (korpus) albo z przekątnej, Sony FW-85BZ40L — gotowy model z pliku
+        # producenta (bez pliku — obudowa z wymiarów modelu); osobno stojak, nóżki albo uchwyt ścienny.
+        spec = _tv_spec(item, entry)
+        library = structures.library_model(entry, "prop") if spec["model"] else None
+        model_mesh = structures.library_mesh(library) if library else None
+        X, Z = spec["x"], spec["center"]
+        if model_mesh is not None:
+            key = geo.register(_key("lib-tv", library, X, Z), lambda: model_mesh.copy().apply_translation((X, 0.0, Z)))
+        else:
+            body = _key("tv", spec["inches"], spec["w"], spec["h"], spec["d"], spec["sw"], spec["sh"], spec["sy"], spec["dz"], X, Z)
+            key = geo.register(body, lambda: structures.tv_body_mesh(spec))
+        part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["tv"])
+        mount, stand = spec["mount"], spec["stand"]
+        mkey = geo.register(_key("tv-mount", mount, stand if mount == "stand" else "", spec["inches"], spec["w"], spec["h"], X, Z),
+                            lambda: structures.tv_mount_mesh(spec))
+        mname = (f"Stojak {structures.TV_STANDS[stand]['label']}" if mount == "stand"
+                 else "Nóżki telewizora" if mount == "feet" else "Uchwyt ścienny telewizora")
+        part(mname, np.eye(4), mkey, color=COLORS["tv_stand"], catalog=None)
         return out
     if item.kind == "dj_booth":
         s = entry.size_m

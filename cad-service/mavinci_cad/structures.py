@@ -1513,6 +1513,213 @@ def stanchion_mesh(count: int, spacing: float, rope: str, post: str) -> trimesh.
     return to_mesh(stanchion_parts(count, spacing, rope, post))
 
 
+# --- telewizory (u460) ---------------------------------------------------------------------------
+
+# Telewizor (u460, jak ``TV`` w CRM): ekran 16:9 z przekątnej w calach (z CRM — z karty albo spoza magazynu), obudowa z wymiarów
+# karty (korpus — głębokość 1–15 cm, szerokość większa od wysokości; wymiary kartonu pomijane) albo z przekątnej: ramka 12 mm po
+# bokach i u góry, 22 mm u dołu, głębokość 7 cm (Toshiba 65": korpus 1462 × 843 × 74 mm, ekran 1439 × 809 mm); szyba 2 mm za czołem
+# ramki, płyta panelu 3 cm, z tyłu obudowa elektroniki. Sony FW-85BZ40L — gotowy model z pliku producenta (``LIBRARY``).
+TV = {
+    "inches": (10.0, 120.0),
+    "bezel": 0.012,
+    "chin": 0.022,
+    "depth": 0.07,
+    "panel": 0.03,
+    "recess": 0.002,
+    "glass": 0.001,
+    "card_depth": 0.15,
+    "housing": {"w": 0.72, "z0": 0.1, "z1": 0.72},
+    "height": (0.3, 5.0),
+    "wall": 0.03,
+    "bracket": {"w": 0.6, "h": 0.4},
+    "feet": {"h": 0.07, "d": 0.26, "w": 0.07, "plate": 0.012, "neck": 0.03, "inset": 0.18},
+    "caster": {"r": 0.0375, "w": 0.024, "fork": 0.04, "inset": 0.045},
+    "colors": {"frame": "#17181b", "glass": "#0a0b0d", "back": "#232428", "stand": "#1d1e21", "wheel": "#0f1012",
+               "foot": "#2b2c30"},
+}
+
+# Stojaki z magazynu (u460, jak ``TV_STANDS`` w CRM): North Bayou AVA1500-60-1P — 32–65", środek uchwytu 1120–1520 mm nad podłogą,
+# podstawa 848 × 577 mm, VESA do 600 × 400; Neomounts PLASMA-M1950E — 60–100", środek uchwytu (VESA) 134–166 cm, podstawa
+# 122 × 71 cm (karta magazynu), VESA do 1000 × 600, półka na 72,5 / 77,5 / 82,5 cm. Kolumny, półka i belka — z rysunku i zdjęć
+# producenta, w przybliżeniu.
+TV_STANDS = {
+    "ava1500": {
+        "label": "North Bayou AVA1500-60-1P", "inches": (32, 65), "height": (1.12, 1.52),
+        "base": {"w": 0.848, "d": 0.577}, "foot": {"w": 0.07, "z0": 0.1, "z1": 0.17}, "deck": {"d": 0.12, "z0": 0.17, "z1": 0.25},
+        "pole": {"spacing": 0.16, "round": True, "lower": (0.038, 0.038), "upper": (0.03, 0.03), "joint": 0.96},
+        "shelf": {"w": 0.5, "d": 0.3, "z": 0.74, "t": 0.006, "x0": -0.08},
+        "plate": {"w": 0.58, "h": 0.17, "t": 0.02},
+        "rails": {"h": 0.46, "spacing": 0.4, "w": 0.03, "t": 0.012},
+    },
+    "m1950e": {
+        "label": "Neomounts PLASMA-M1950E", "inches": (60, 100), "height": (1.34, 1.66),
+        "base": {"w": 1.22, "d": 0.71}, "foot": {"w": 0.08, "z0": 0.1, "z1": 0.135}, "deck": {"d": 0.42, "z0": 0.11, "z1": 0.125},
+        "pole": {"spacing": 0.5, "round": False, "lower": (0.08, 0.04), "upper": (0.07, 0.035), "joint": 1.1},
+        "shelf": {"w": 0.38, "d": 0.26, "z": 0.775, "t": 0.005, "x0": -0.03},
+        "plate": {"w": 1.04, "h": 0.12, "t": 0.025},
+        "rails": {"h": 0.62, "spacing": 0.4, "w": 0.035, "t": 0.012},
+    },
+}
+TV_MOUNTS = ("stand", "feet", "wall")
+_TV_UNIT = 0.0254 / math.sqrt(337)
+
+
+def tv_screen_size(inches: float) -> tuple[float, float]:
+    """Szerokość i wysokość ekranu 16:9 o przekątnej ``inches`` [m]."""
+    return inches * _TV_UNIT * 16, inches * _TV_UNIT * 9
+
+
+def _tv_card_body(size) -> bool:
+    return bool(size) and 0.01 <= size["d"] <= TV["card_depth"] and size["w"] > size["h"] and size["h"] >= 0.1
+
+
+def tv_body(inches: float, size, library: str | None) -> dict:
+    """Obudowa i szyba (jak ``tvBody`` w CRM): przekątna, obudowa ``w``, ``h``, ``d``, szyba ``sw``, ``sh`` ze środkiem względem
+    środka obudowy (``sy`` w lewo, ``dz`` w górę), czoło szyby od środka obudowy (``glass_x``); ``model`` — gotowy model z pliku."""
+    if library:
+        s, g = LIBRARY[library]["size"], LIBRARY[library]["screen"]
+        return {"inches": inches, "w": s["w"], "h": s["h"], "d": s["d"], "sw": g["y1"] - g["y0"], "sh": g["z1"] - g["z0"],
+                "sy": (g["y0"] + g["y1"]) / 2, "dz": (g["z0"] + g["z1"]) / 2, "glass_x": g["x"], "model": True}
+    screen_w, _screen_h = tv_screen_size(inches)
+    if _tv_card_body(size):
+        sw = min(screen_w, size["w"] - 0.004)
+        sh = sw * 9 / 16
+        if sh > size["h"] - 0.004:
+            sh = size["h"] - 0.004
+            sw = sh * 16 / 9
+        side = (size["w"] - sw) / 2
+        top = min(side, (size["h"] - sh) / 2)
+        bottom = size["h"] - sh - top
+        return {"inches": inches, "w": size["w"], "h": size["h"], "d": size["d"], "sw": sw, "sh": sh, "sy": 0.0,
+                "dz": (bottom - top) / 2, "glass_x": size["d"] / 2 - TV["recess"], "model": False}
+    sw, sh = tv_screen_size(inches)
+    return {"inches": inches, "w": sw + 2 * TV["bezel"], "h": sh + TV["bezel"] + TV["chin"], "d": TV["depth"], "sw": sw, "sh": sh,
+            "sy": 0.0, "dz": (TV["chin"] - TV["bezel"]) / 2, "glass_x": TV["depth"] / 2 - TV["recess"], "model": False}
+
+
+def _tv_stand_front(S) -> float:
+    return S["pole"]["upper"][1] / 2 + S["plate"]["t"] + S["rails"]["t"]
+
+
+def tv_spec(inches: float, size, library: str | None, mount: str, stand: str, height: float) -> dict:
+    """Telewizor w elemencie (jak ``tvSpec`` w CRM): obudowa, ustawienie, stojak, środek obudowy nad podstawą (``center``)
+    i w przód od punktu elementu (``x``); wysokość na stojaku — w zakresie stojaka."""
+    if mount not in TV_MOUNTS:
+        raise ValueError("mount musi być 'stand', 'feet' albo 'wall'.")
+    if stand not in TV_STANDS:
+        raise ValueError("stand musi być 'ava1500' albo 'm1950e'.")
+    body = tv_body(inches, size, library)
+    if mount == "stand":
+        S = TV_STANDS[stand]
+        center, x = min(S["height"][1], max(S["height"][0], height)), _tv_stand_front(S) + body["d"] / 2
+    elif mount == "wall":
+        center = max(body["h"] / 2, min(TV["height"][1], max(TV["height"][0], height)))
+        x = TV["wall"] + body["d"] / 2
+    else:
+        center, x = TV["feet"]["h"] + body["h"] / 2, 0.0
+    return {**body, "mount": mount, "stand": stand, "center": center, "x": x}
+
+
+def tv_screen_rect(spec: dict) -> tuple[float, float, float, float, float]:
+    """Szyba w układzie elementu (jak ``tvScreenRect`` w CRM): czoło, od lewej do prawej widza, spód i wierzch nad podstawą."""
+    return (spec["x"] + spec["glass_x"], spec["sy"] - spec["sw"] / 2, spec["sy"] + spec["sw"] / 2,
+            spec["center"] + spec["dz"] - spec["sh"] / 2, spec["center"] + spec["dz"] + spec["sh"] / 2)
+
+
+def tv_body_parts(spec: dict):
+    """Obudowa telewizora bez gotowego modelu (jak początek ``tvMeshes`` w CRM): płyta panelu, ramka wokół szyby, szyba
+    i obudowa elektroniki z tyłu; podstawa elementu na z = 0, środek obudowy w (``x``, 0, ``center``)."""
+    T = TV
+    parts = _Pieces()
+    frame = parts.of(T["colors"]["frame"])
+    glass = parts.of(T["colors"]["glass"])
+    back = parts.of(T["colors"]["back"])
+    X, Z = spec["x"], spec["center"]
+    w, h, d = spec["w"], spec["h"], spec["d"]
+    hw = w / 2
+    xf = X + d / 2
+    tp = min(d, T["panel"])
+    xg = xf - T["recess"]
+    xb = xg - T["glass"]
+    zb, zt = Z - h / 2, Z + h / 2
+    ys0, ys1 = spec["sy"] - spec["sw"] / 2, spec["sy"] + spec["sw"] / 2
+    zs0, zs1 = Z + spec["dz"] - spec["sh"] / 2, Z + spec["dz"] + spec["sh"] / 2
+    frame.box(xf - tp, xb, -hw, hw, zb, zt)
+    frame.box(xb, xf, -hw, hw, zs1, zt)
+    frame.box(xb, xf, -hw, hw, zb, zs0)
+    frame.box(xb, xf, -hw, ys0, zs0, zs1)
+    frame.box(xb, xf, ys1, hw, zs0, zs1)
+    glass.box(xb, xg, ys0, ys1, zs0, zs1)
+    if d - tp > 0.002:
+        bw = T["housing"]["w"] * w / 2
+        back.box(X - d / 2, xf - tp, -bw, bw, zb + T["housing"]["z0"] * h, zb + T["housing"]["z1"] * h)
+    return parts.done()
+
+
+def tv_mount_parts(spec: dict):
+    """Stojak (nogi z kółkami, belka, kolumny, półka, belka uchwytu, szyny VESA), nóżki albo uchwyt ścienny (jak ``tvMeshes``
+    w CRM, po obudowie); podstawa elementu na z = 0."""
+    T = TV
+    parts = _Pieces()
+    metal = parts.of(T["colors"]["stand"], "mount")
+    X, Z = spec["x"], spec["center"]
+    if spec["mount"] == "stand":
+        S = TV_STANDS[spec["stand"]]
+        C = T["caster"]
+        wheel = parts.of(T["colors"]["wheel"], "mount")
+        yc = S["base"]["w"] / 2 - S["foot"]["w"] / 2
+        xc = S["base"]["d"] / 2 - C["inset"]
+        for sy in (-1, 1):
+            metal.box(-S["base"]["d"] / 2, S["base"]["d"] / 2, sy * yc - S["foot"]["w"] / 2, sy * yc + S["foot"]["w"] / 2,
+                      S["foot"]["z0"], S["foot"]["z1"])
+            for sx in (-1, 1):
+                wheel.frustum((sx * xc, sy * yc - C["w"] / 2, C["r"]), (sx * xc, sy * yc + C["w"] / 2, C["r"]), C["r"], C["r"], 16, True)
+                metal.box(sx * xc - C["fork"] / 2, sx * xc + C["fork"] / 2, sy * yc - C["w"] / 2 - 0.004, sy * yc + C["w"] / 2 + 0.004,
+                          C["r"], S["foot"]["z0"])
+        metal.box(-S["deck"]["d"] / 2, S["deck"]["d"] / 2, -yc, yc, S["deck"]["z0"], S["deck"]["z1"])
+        top = Z + S["plate"]["h"] / 2
+        pole = S["pole"]
+
+        def tube(size, y, z0, z1):
+            if pole["round"]:
+                metal.frustum((0.0, y, z0), (0.0, y, z1), size[0] / 2, size[0] / 2, 16, True)
+            else:
+                metal.box(-size[1] / 2, size[1] / 2, y - size[0] / 2, y + size[0] / 2, z0, z1)
+
+        for sy in (-1, 1):
+            tube(pole["lower"], sy * pole["spacing"] / 2, S["deck"]["z1"], pole["joint"])
+            tube(pole["upper"], sy * pole["spacing"] / 2, pole["joint"], top)
+        sh = S["shelf"]
+        metal.box(sh["x0"], sh["x0"] + sh["d"], -sh["w"] / 2, sh["w"] / 2, sh["z"] - sh["t"], sh["z"])
+        xp = pole["upper"][1] / 2
+        pl, rl = S["plate"], S["rails"]
+        metal.box(xp, xp + pl["t"], -pl["w"] / 2, pl["w"] / 2, Z - pl["h"] / 2, Z + pl["h"] / 2)
+        rh = min(rl["h"], spec["h"] - 0.04) / 2
+        rs = min(rl["spacing"], spec["w"] - 0.1) / 2
+        for sy in (-1, 1):
+            metal.box(xp + pl["t"], xp + pl["t"] + rl["t"], sy * rs - rl["w"] / 2, sy * rs + rl["w"] / 2, Z - rh, Z + rh)
+    elif spec["mount"] == "feet":
+        F = T["feet"]
+        foot = parts.of(T["colors"]["foot"], "mount")
+        yf = spec["w"] * (0.5 - F["inset"])
+        for sy in (-1, 1):
+            foot.box(X - F["d"] / 2, X + F["d"] / 2, sy * yf - F["w"] / 2, sy * yf + F["w"] / 2, 0.0, F["plate"])
+            foot.box(X - F["neck"] / 2, X + F["neck"] / 2, sy * yf - F["neck"] / 2, sy * yf + F["neck"] / 2, F["plate"], F["h"] + 0.02)
+    else:
+        bw = min(T["bracket"]["w"], 0.5 * spec["w"]) / 2
+        bh = min(T["bracket"]["h"], 0.5 * spec["h"]) / 2
+        metal.box(0.0, T["wall"], -bw, bw, Z - bh, Z + bh)
+    return parts.done()
+
+
+def tv_body_mesh(spec: dict) -> trimesh.Trimesh:
+    return to_mesh(tv_body_parts(spec))
+
+
+def tv_mount_mesh(spec: dict) -> trimesh.Trimesh:
+    return to_mesh(tv_mount_parts(spec))
+
+
 def to_mesh(parts) -> trimesh.Trimesh:
     """Części (kolor, wierzchołki trójkątów, normalne) → jedna siatka z kolorami ścian (GLB, USDZ, widoki — kolor części)."""
     vertices = np.concatenate([pos for _, pos, _ in parts])

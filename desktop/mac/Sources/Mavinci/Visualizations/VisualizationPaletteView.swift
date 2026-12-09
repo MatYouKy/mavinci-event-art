@@ -173,6 +173,11 @@ struct VisualizationPaletteView: View {
                     // Kula lustrzana (u452): karta z magazynu z wyszukiwania („Kula disco …”).
                     loose.append(PaletteLeaf(id: "mirror_ball", label: "Kula lustrzana z magazynu…", color: kind.color, action: .other,
                                              other: (.mirror_ball, "kula disco")))
+                } else if kind == .tv {
+                    // Telewizor (u460): karta z magazynu z wyszukiwania („Telewizor …”) albo spoza magazynu — przekątna w panelu.
+                    loose.append(PaletteLeaf(id: "tv", label: "Telewizor z magazynu…", color: kind.color, action: .other, other: (.tv, "telewizor")))
+                    loose.append(PaletteLeaf(id: "tv:plain", label: "Telewizor spoza magazynu", color: kind.color,
+                                             choice: VisualizationPaletteChoice(kind: .tv)))
                 } else if kind == .stanchion {
                     // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”).
                     loose.append(PaletteLeaf(id: "stanchion", label: "Słupki z kordonem z magazynu…", color: kind.color, action: .other,

@@ -688,6 +688,17 @@ Uwaga: producent podaje głębokość SM-04 400 mm, ale na zdjęciach każdy sto
 
 W panelu subwoofera, pod „Na sztycy”, gdy na sztycy stoi LINA na uchwycie U MUB albo jarzmie MYA, są teraz te same ustawienia co na statywie: **LINA na uchwycie / jarzmie** — 1 albo 2 (Meyer Sound: na sztycy najwyżej dwie) i rysunek z boku z kątami — pochylenie uchwytu (MUB przy dwóch LINA — otwory 0°, +5°, +10°; jedna — od −10° do +20°; MYA na sztycy — downtilt do 30°, uptilt do 90°) i kąt tylnego GuideALinka między skrzyniami, z wysokością, masą i ostrzeżeniami. Zmiany dotyczą głośnika na sztycy (to ten sam element, który można też zaznaczyć w widoku), więc lista sprzętu liczy obie LINA, a eksport (MAPP 3D, Capture) ma obie skrzynie z kątami.
 
+### Telewizory na stojakach, nóżkach i ścianie (u460)
+
+Nowy element **Telewizor** (Dodaj → Multimedia): **Telewizor z magazynu…** (wyszukiwanie kart „Telewizor …” — także bez wymiarów) albo **Telewizor spoza magazynu** z dowolną przekątną w calach (pole „Przekątna” w panelu; nazwa „Telewizor 65"” idzie za przekątną). Karta telewizora wybrana jako „Inny sprzęt” od razu staje się telewizorem.
+
+- Ekran zawsze 16:9 z przekątnej (65" — 143,9 × 80,9 cm). Obudowa z wymiarów karty, gdy to korpus telewizora (głębokość 1–15 cm — wymiary kartonu są pomijane; Toshiba 65" — 146,2 × 84,3 × 7,4 cm), albo z przekątnej: ramka 12 mm po bokach i u góry, 22 mm u dołu, głębokość 7 cm. Szyba 2 mm za czołem ramki, z tyłu obudowa elektroniki. Sony BRAVIA 85" (FW-85BZ40L) — gotowy model z pliku Sony.
+- **Ustawienie**: na stojaku, na nóżkach (stół, scena, podest — podstawa elementu z powierzchni pod spodem) albo na ścianie (uchwyt płaski, tył 3 cm od punktu elementu).
+- **Stojak**: North Bayou AVA1500-60-1P (32–65", środek uchwytu 1,12–1,52 m, podstawa 84,8 × 57,7 cm, kolumny z rur, półka) albo Neomounts PLASMA-M1950E (60–100", środek uchwytu 1,34–1,66 m, podstawa 122 × 71 cm, kolumny prostokątne, półka na 77,5 cm). Domyślnie do 65" North Bayou, większe — Neomounts. Wymiary podstaw i zakresy wysokości z kart producentów; kolumny, półki i belki uchwytów — z rysunku i zdjęć, w przybliżeniu. Przy przekątnej spoza zakresu stojaka panel to pokazuje.
+- Stojak z magazynu (karty „Stojak / Statyw do Telewizora” FIBER AVA1500-60-1P i „Stojak na kółkach do telewizora 85"” Neomounts) liczy się do listy sprzętu — także pod telewizorem spoza magazynu; brak — „Policz stojak z magazynu”.
+- **Środek ekranu nad podłożem** — na stojaku w zakresie stojaka, na ścianie 0,3–5 m.
+- Grafika i wideo jak na ekranie LED — na szybie w ramce, z jasnością; „Powiel na telewizory” z ekranu LED obejmuje wszystkie telewizory. To samo w CRM, na Macu, w linku dla klienta i w plikach (GLB, Capture — telewizor i stojak jako osobne obiekty, warstwa „Ekran LED”).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

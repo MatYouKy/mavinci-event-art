@@ -1057,6 +1057,341 @@ export function stanchionMeshes(spec: StanchionSpec): MeyerMesh[] {
   });
 }
 
+// MARK: Telewizory (u460)
+
+/** Ustawienie telewizora: na stojaku na kółkach, na nóżkach (stół, scena, podest) albo na ścianie (uchwyt płaski). */
+export type TvMount = 'stand' | 'feet' | 'wall';
+/** Stojaki z magazynu: North Bayou AVA1500-60-1P (FIBER) i Neomounts PLASMA-M1950E. */
+export type TvStandKey = 'ava1500' | 'm1950e';
+
+/**
+ * Stojak na kółkach pod telewizor (dwie kolumny, podstawa z czterema kółkami z hamulcem, półka, belka uchwytu z szynami VESA).
+ * Z kart producentów: przekątne, wysokość środka uchwytu VESA nad podłogą, podstawa (szerokość × głębokość), VESA; reszta
+ * (kolumny, półka, belka) — z rysunku i zdjęć producenta, w przybliżeniu.
+ */
+export interface TvStand {
+  label: string;
+  /** Przekątne ekranu z karty producenta ["]. */
+  inches: [number, number];
+  /** Wysokość środka uchwytu VESA nad podłogą [m] (regulacja). */
+  height: [number, number];
+  /** Podstawa: szerokość (w poprzek), głębokość [m]. */
+  base: { w: number; d: number };
+  /** Nogi podstawy na końcach (wzdłuż głębokości, z kółkami pod końcami): szerokość, spód, wierzch [m]. */
+  foot: { w: number; z0: number; z1: number };
+  /** Belka / płyta między nogami (w środku głębokości): głębokość, spód, wierzch [m]. */
+  deck: { d: number; z0: number; z1: number };
+  /**
+   * Kolumny: rozstaw osi, okrągłe (rura — średnica) albo prostokątne (w poprzek, w głąb); dolna część do `joint`, nad nią
+   * wysuwana (węższa) do wierzchu belki uchwytu [m].
+   */
+  pole: { spacing: number; round: boolean; lower: [number, number]; upper: [number, number]; joint: number };
+  /** Półka: szerokość, głębokość, wysokość wierzchu, grubość, tylna krawędź (od osi kolumn w przód) [m]. */
+  shelf: { w: number; d: number; z: number; t: number; x0: number };
+  /** Belka uchwytu na kolumnach: szerokość, wysokość, grubość [m]. */
+  plate: { w: number; h: number; t: number };
+  /** Szyny VESA (pionowe, do telewizora): długość, rozstaw osi, szerokość, grubość [m]. */
+  rails: { h: number; spacing: number; w: number; t: number };
+}
+
+/**
+ * Telewizor (u460): ekran 16:9 z przekątnej w calach — z karty (nazwa albo model, np. „Telewizor TV TOSHIBA 65"”) albo
+ * z parametru (`params.diagonal` — telewizor spoza magazynu, dowolna przekątna). Obudowa z wymiarów karty, gdy to korpus
+ * (głębokość do 15 cm — nie karton), albo z przekątnej: ramka 12 mm po bokach i u góry, 22 mm u dołu, głębokość 7 cm (jak
+ * Toshiba 65": korpus 1462 × 843 × 74 mm, ekran 1439 × 809 mm); szyba 2 mm za czołem ramki, płyta panelu 3 cm, z tyłu obudowa
+ * elektroniki. Sony FW-85BZ40L — gotowy model z pliku producenta (obudowa i szyba z modelu).
+ */
+export const TV = {
+  inches: { min: 10, max: 120, default: 65 },
+  bezel: 0.012,
+  chin: 0.022,
+  depth: 0.07,
+  panel: 0.03,
+  recess: 0.002,
+  glass: 0.001,
+  /** Wymiary karty to korpus telewizora, gdy głębokość od 1 do 15 cm, szerokość większa od wysokości. */
+  cardDepth: 0.15,
+  /** Obudowa elektroniki z tyłu: część szerokości obudowy, od–do wysokości obudowy (od spodu). */
+  housing: { w: 0.72, z0: 0.1, z1: 0.72 },
+  /** Wysokość środka ekranu nad podstawą elementu [m] (na stojaku — w zakresie stojaka; na ścianie). */
+  height: { min: 0.3, max: 5, default: 1.5 },
+  /** Uchwyt ścienny płaski: tył telewizora od ściany, największa płyta uchwytu [m]. */
+  wall: 0.03,
+  bracket: { w: 0.6, h: 0.4 },
+  /** Nóżki: wysokość spodu telewizora, stopka (głębokość, szerokość, grubość), łącznik, odsunięcie od boku (część szerokości). */
+  feet: { h: 0.07, d: 0.26, w: 0.07, plate: 0.012, neck: 0.03, inset: 0.18 },
+  /** Kółko stojaka: promień, szerokość, widelec, odsunięcie od przodu / tyłu nogi [m]. */
+  caster: { r: 0.0375, w: 0.024, fork: 0.04, inset: 0.045 },
+  colors: { frame: '#17181b', glass: '#0a0b0d', back: '#232428', stand: '#1d1e21', wheel: '#0f1012', foot: '#2b2c30' },
+} as const;
+
+/**
+ * Stojaki z magazynu (u460): North Bayou AVA1500-60-1P — 32–65", środek uchwytu 1120–1520 mm nad podłogą, podstawa
+ * 848 × 577 mm, VESA do 600 × 400, kolumny z rur wysuwane, półka AV; Neomounts PLASMA-M1950E — 60–100", środek uchwytu (VESA)
+ * 134–166 cm, podstawa 122 × 71 cm (karta magazynu), VESA do 1000 × 600, kolumny prostokątne, półka na 72,5 / 77,5 / 82,5 cm.
+ */
+export const TV_STANDS: Record<TvStandKey, TvStand> = {
+  ava1500: {
+    label: 'North Bayou AVA1500-60-1P', inches: [32, 65], height: [1.12, 1.52],
+    base: { w: 0.848, d: 0.577 }, foot: { w: 0.07, z0: 0.1, z1: 0.17 }, deck: { d: 0.12, z0: 0.17, z1: 0.25 },
+    pole: { spacing: 0.16, round: true, lower: [0.038, 0.038], upper: [0.03, 0.03], joint: 0.96 },
+    shelf: { w: 0.5, d: 0.3, z: 0.74, t: 0.006, x0: -0.08 },
+    plate: { w: 0.58, h: 0.17, t: 0.02 },
+    rails: { h: 0.46, spacing: 0.4, w: 0.03, t: 0.012 },
+  },
+  m1950e: {
+    label: 'Neomounts PLASMA-M1950E', inches: [60, 100], height: [1.34, 1.66],
+    base: { w: 1.22, d: 0.71 }, foot: { w: 0.08, z0: 0.1, z1: 0.135 }, deck: { d: 0.42, z0: 0.11, z1: 0.125 },
+    pole: { spacing: 0.5, round: false, lower: [0.08, 0.04], upper: [0.07, 0.035], joint: 1.1 },
+    shelf: { w: 0.38, d: 0.26, z: 0.775, t: 0.005, x0: -0.03 },
+    plate: { w: 1.04, h: 0.12, t: 0.025 },
+    rails: { h: 0.62, spacing: 0.4, w: 0.035, t: 0.012 },
+  },
+};
+export const TV_STAND_KEYS: TvStandKey[] = ['ava1500', 'm1950e'];
+export const TV_MOUNTS: { value: TvMount; label: string }[] = [
+  { value: 'stand', label: 'Na stojaku' }, { value: 'feet', label: 'Na nóżkach' }, { value: 'wall', label: 'Na ścianie' },
+];
+
+/** Przekątna w nazwie albo modelu karty: „65"”, „85 cali”, „75''”, „55 in”. */
+const TV_INCHES = /(?:^|[^\d.,])(\d{2,3}(?:[.,]\d)?)\s*(?:["”″]|''|cal[ie]?\b|in(?:ch)?\b)/i;
+/** Ekran 16:9: metry na cal przekątnej / 16 (szerokość) albo / 9 (wysokość). */
+const TV_UNIT = 0.0254 / Math.sqrt(337);
+
+/** Szerokość i wysokość ekranu 16:9 o przekątnej `inches` [m]. */
+export const tvScreenSize = (inches: number) => ({ w: inches * TV_UNIT * 16, h: inches * TV_UNIT * 9 });
+
+type TvCard = Pick<SceneCatalogEntry, 'name' | 'model' | 'size_m'> & Partial<Pick<SceneCatalogEntry, 'brand'>>;
+/** Gotowy model z szybą (Sony FW-85BZ40L): obudowa (w, d, h) i szyba w układzie obudowy (czoło szyby, od lewej widza, od dołu). */
+export interface TvLibrary {
+  size: { w: number; d: number; h: number };
+  screen: { x: number; y0: number; y1: number; z0: number; z1: number };
+}
+
+/** Karta telewizora z magazynu (nie stojak, uchwyt, pilot ani kabel). */
+export function isTvCard(entry: Pick<SceneCatalogEntry, 'name'> & Partial<Pick<SceneCatalogEntry, 'brand' | 'model'>>): boolean {
+  const text = `${entry.name} ${entry.brand ?? ''} ${entry.model ?? ''}`;
+  return /telewizor|\btv\b|bravia/i.test(text) && !/stojak|statyw|uchwyt|wózek|wozek|trolley|wieszak|pilot|kabel|przew[óo]d/i.test(text);
+}
+
+/** Karta stojaka pod telewizor (model albo „stojak / statyw … telewizor”). */
+export function isTvStandCard(entry: Pick<SceneCatalogEntry, 'name'> & Partial<Pick<SceneCatalogEntry, 'brand' | 'model'>>): boolean {
+  const text = `${entry.name} ${entry.brand ?? ''} ${entry.model ?? ''}`;
+  return /AVA1500|M1950E/i.test(text) || (/stojak|statyw|wózek|wozek|trolley/i.test(text) && /telewizor|\btv\b/i.test(text));
+}
+
+/** Stojak z modelu karty; `null` — inny model (bryła jak wybrany stojak). */
+export function tvStandModel(entry: Pick<SceneCatalogEntry, 'name'> & Partial<Pick<SceneCatalogEntry, 'model'>>): TvStandKey | null {
+  const text = `${entry.name} ${entry.model ?? ''}`;
+  return /M1950E/i.test(text) ? 'm1950e' : /AVA1500/i.test(text) ? 'ava1500' : null;
+}
+
+const tvCardBody = (size: SceneCatalogEntry['size_m']): size is { w: number; d: number; h: number } =>
+  !!size && size.d >= 0.01 && size.d <= TV.cardDepth && size.w > size.h && size.h >= 0.1;
+
+/** Przekątna z karty: nazwa albo model, szyba gotowego modelu, szerokość korpusu z karty; `null` — karta jej nie podaje. */
+export function tvCardInches(entry: TvCard | null, library: TvLibrary | null): number | null {
+  if (entry) {
+    const m = TV_INCHES.exec(`${entry.name} ${entry.model ?? ''}`);
+    const v = m ? Number(m[1].replace(',', '.')) : NaN;
+    if (v >= TV.inches.min && v <= TV.inches.max) return v;
+  }
+  if (library) return (library.screen.y1 - library.screen.y0) / (16 * TV_UNIT);
+  if (entry && tvCardBody(entry.size_m)) return (entry.size_m.w - 2 * TV.bezel) / (16 * TV_UNIT);
+  return null;
+}
+
+/**
+ * Obudowa i szyba: przekątna ["], obudowa (szerokość, wysokość, głębokość), szyba (szerokość, wysokość, środek względem środka
+ * obudowy — w lewo `sy`, w górę `dz`), czoło szyby od środka obudowy w przód (`glassX`); `model` — gotowy model z pliku.
+ */
+export interface TvBody {
+  inches: number;
+  w: number; h: number; d: number;
+  sw: number; sh: number; sy: number; dz: number; glassX: number;
+  model: boolean;
+}
+/** Telewizor w elemencie: ustawienie, stojak, środek obudowy nad podstawą (`center`) i w przód od punktu elementu (`x`). */
+export interface TvSpec extends TvBody { mount: TvMount; stand: TvStandKey; center: number; x: number }
+
+const tvNumber = (value: unknown): number => (typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN);
+
+export function tvBody(params: Record<string, unknown>, entry: TvCard | null, library: TvLibrary | null): TvBody {
+  const own = tvCardInches(entry, library);
+  const raw = tvNumber(params.diagonal);
+  const inches = own ?? (Number.isFinite(raw) ? Math.min(TV.inches.max, Math.max(TV.inches.min, raw)) : TV.inches.default);
+  if (library) {
+    const g = library.screen;
+    return {
+      inches, w: library.size.w, h: library.size.h, d: library.size.d,
+      sw: g.y1 - g.y0, sh: g.z1 - g.z0, sy: (g.y0 + g.y1) / 2, dz: (g.z0 + g.z1) / 2, glassX: g.x, model: true,
+    };
+  }
+  const screen = tvScreenSize(inches);
+  const size = entry?.size_m ?? null;
+  if (tvCardBody(size)) {
+    let sw = Math.min(screen.w, size.w - 0.004);
+    let sh = (sw * 9) / 16;
+    if (sh > size.h - 0.004) {
+      sh = size.h - 0.004;
+      sw = (sh * 16) / 9;
+    }
+    const side = (size.w - sw) / 2;
+    const top = Math.min(side, (size.h - sh) / 2);
+    const bottom = size.h - sh - top;
+    return { inches, w: size.w, h: size.h, d: size.d, sw, sh, sy: 0, dz: (bottom - top) / 2, glassX: size.d / 2 - TV.recess, model: false };
+  }
+  return {
+    inches, w: screen.w + 2 * TV.bezel, h: screen.h + TV.bezel + TV.chin, d: TV.depth,
+    sw: screen.w, sh: screen.h, sy: 0, dz: (TV.chin - TV.bezel) / 2, glassX: TV.depth / 2 - TV.recess, model: false,
+  };
+}
+
+export const tvMountOf = (params: Record<string, unknown>): TvMount => (params.mount === 'feet' || params.mount === 'wall' ? params.mount : 'stand');
+/** Stojak z parametru; bez niego — z przekątnej (do 65" North Bayou, większe — Neomounts). */
+export const tvStandOf = (params: Record<string, unknown>, inches: number): TvStandKey =>
+  params.stand === 'ava1500' || params.stand === 'm1950e' ? params.stand : inches > TV_STANDS.ava1500.inches[1] ? 'm1950e' : 'ava1500';
+/** Przód kolumn stojaka do tyłu telewizora: kolumna, belka uchwytu, szyny VESA. */
+const tvStandFront = (S: TvStand) => S.pole.upper[1] / 2 + S.plate.t + S.rails.t;
+
+/** Wysokość środka ekranu z parametru (na stojaku — w zakresie stojaka), bez parametru — 1,5 m. */
+export function tvSpec(params: Record<string, unknown>, entry: TvCard | null, library: TvLibrary | null): TvSpec {
+  const body = tvBody(params, entry, library);
+  const mount = tvMountOf(params);
+  const stand = tvStandOf(params, body.inches);
+  const raw = tvNumber(params.height);
+  const want = Number.isFinite(raw) ? raw : TV.height.default;
+  if (mount === 'stand') {
+    const S = TV_STANDS[stand];
+    return { ...body, mount, stand, center: Math.min(S.height[1], Math.max(S.height[0], want)), x: tvStandFront(S) + body.d / 2 };
+  }
+  if (mount === 'wall') {
+    return { ...body, mount, stand, center: Math.max(body.h / 2, Math.min(TV.height.max, Math.max(TV.height.min, want))), x: TV.wall + body.d / 2 };
+  }
+  return { ...body, mount, stand, center: TV.feet.h + body.h / 2, x: 0 };
+}
+
+/** Szyba w układzie elementu: czoło (w przód), od lewej do prawej widza (`y0` < `y1`), spód i wierzch nad podstawą elementu. */
+export const tvScreenRect = (spec: TvSpec) => ({
+  x: spec.x + spec.glassX, y0: spec.sy - spec.sw / 2, y1: spec.sy + spec.sw / 2,
+  z0: spec.center + spec.dz - spec.sh / 2, z1: spec.center + spec.dz + spec.sh / 2,
+});
+
+/** Obrys na rzucie w układzie elementu (x — w przód, y — w lewo): telewizor z podstawą stojaka, nóżkami albo uchwytem. */
+export function tvFootprint(spec: TvSpec): { x0: number; x1: number; y0: number; y1: number } {
+  const hw = spec.w / 2;
+  if (spec.mount === 'stand') {
+    const S = TV_STANDS[spec.stand];
+    const half = Math.max(hw, S.base.w / 2);
+    return { x0: Math.min(-S.base.d / 2, spec.x - spec.d / 2), x1: Math.max(S.base.d / 2, spec.x + spec.d / 2), y0: -half, y1: half };
+  }
+  if (spec.mount === 'feet') {
+    const half = Math.max(TV.feet.d, spec.d) / 2;
+    return { x0: -half, x1: half, y0: -hw, y1: hw };
+  }
+  return { x0: 0, x1: spec.x + spec.d / 2, y0: -hw, y1: hw };
+}
+
+/** Wierzch telewizora (albo kolumn stojaka) nad podstawą elementu [m]. */
+export const tvTop = (spec: TvSpec) =>
+  Math.max(spec.center + spec.h / 2, spec.mount === 'stand' ? spec.center + TV_STANDS[spec.stand].plate.h / 2 : 0);
+
+/**
+ * Siatki telewizora (u460) w układzie elementu (podstawa na z = 0): obudowa z ramką, szyba i obudowa elektroniki (bez gotowego
+ * modelu — ten dokłada edytor i wizualizator w środku obudowy `x`, `center`), potem stojak (nogi z kółkami, belka, kolumny,
+ * półka, belka uchwytu, szyny VESA), nóżki albo uchwyt ścienny. Pierwsza część — ramka (bez modelu) albo stojak.
+ */
+export function tvMeshes(spec: TvSpec): MeyerMesh[] {
+  const k = (v: number) => Math.round(v * 1e6);
+  const id = `tv:${spec.model ? 1 : 0}:${k(spec.w)}:${k(spec.h)}:${k(spec.d)}:${k(spec.sw)}:${k(spec.sh)}:${k(spec.sy)}:${k(spec.dz)}`
+    + `:${spec.mount}:${spec.mount === 'stand' ? spec.stand : ''}:${k(spec.center)}:${k(spec.x)}`;
+  return cached(id, () => {
+    const T = TV;
+    const parts = new Pieces(`prop:${id}`);
+    const X = spec.x;
+    const Z = spec.center;
+    if (!spec.model) {
+      const frame = parts.of(T.colors.frame);
+      const glass = parts.of(T.colors.glass);
+      const back = parts.of(T.colors.back);
+      const hw = spec.w / 2;
+      const xf = X + spec.d / 2;
+      const tp = Math.min(spec.d, T.panel);
+      const xg = xf - T.recess;
+      const xb = xg - T.glass;
+      const zb = Z - spec.h / 2;
+      const zt = Z + spec.h / 2;
+      const ys0 = spec.sy - spec.sw / 2;
+      const ys1 = spec.sy + spec.sw / 2;
+      const zs0 = Z + spec.dz - spec.sh / 2;
+      const zs1 = Z + spec.dz + spec.sh / 2;
+      // Płyta panelu za szybą, ramka wokół szyby (od szyby do czoła), szyba 2 mm za czołem ramki.
+      frame.box(xf - tp, xb, -hw, hw, zb, zt);
+      frame.box(xb, xf, -hw, hw, zs1, zt);
+      frame.box(xb, xf, -hw, hw, zb, zs0);
+      frame.box(xb, xf, -hw, ys0, zs0, zs1);
+      frame.box(xb, xf, ys1, hw, zs0, zs1);
+      glass.box(xb, xg, ys0, ys1, zs0, zs1);
+      // Obudowa elektroniki z tyłu (dolne dwie trzecie, środek szerokości).
+      if (spec.d - tp > 0.002) {
+        const bw = (T.housing.w * spec.w) / 2;
+        back.box(X - spec.d / 2, xf - tp, -bw, bw, zb + T.housing.z0 * spec.h, zb + T.housing.z1 * spec.h);
+      }
+    }
+    const metal = parts.of(T.colors.stand, 'mount');
+    if (spec.mount === 'stand') {
+      const S = TV_STANDS[spec.stand];
+      const C = T.caster;
+      const wheel = parts.of(T.colors.wheel, 'mount');
+      const yc = S.base.w / 2 - S.foot.w / 2;
+      const xc = S.base.d / 2 - C.inset;
+      for (const sy of [-1, 1]) {
+        // Noga podstawy, pod jej końcami kółka (koło i widelec).
+        metal.box(-S.base.d / 2, S.base.d / 2, sy * yc - S.foot.w / 2, sy * yc + S.foot.w / 2, S.foot.z0, S.foot.z1);
+        for (const sx of [-1, 1]) {
+          wheel.frustum([sx * xc, sy * yc - C.w / 2, C.r], [sx * xc, sy * yc + C.w / 2, C.r], C.r, C.r, 16, true);
+          metal.box(sx * xc - C.fork / 2, sx * xc + C.fork / 2, sy * yc - C.w / 2 - 0.004, sy * yc + C.w / 2 + 0.004, C.r, S.foot.z0);
+        }
+      }
+      metal.box(-S.deck.d / 2, S.deck.d / 2, -yc, yc, S.deck.z0, S.deck.z1);
+      // Kolumny: dolna część do złącza, wyżej wysuwana — do wierzchu belki uchwytu.
+      const top = Z + S.plate.h / 2;
+      const tube = (size: [number, number], y: number, z0: number, z1: number) => {
+        if (S.pole.round) metal.frustum([0, y, z0], [0, y, z1], size[0] / 2, size[0] / 2, 16, true);
+        else metal.box(-size[1] / 2, size[1] / 2, y - size[0] / 2, y + size[0] / 2, z0, z1);
+      };
+      for (const sy of [-1, 1]) {
+        tube(S.pole.lower, (sy * S.pole.spacing) / 2, S.deck.z1, S.pole.joint);
+        tube(S.pole.upper, (sy * S.pole.spacing) / 2, S.pole.joint, top);
+      }
+      metal.box(S.shelf.x0, S.shelf.x0 + S.shelf.d, -S.shelf.w / 2, S.shelf.w / 2, S.shelf.z - S.shelf.t, S.shelf.z);
+      // Belka uchwytu na kolumnach i szyny VESA do telewizora (nie dłuższe niż telewizor).
+      const xp = S.pole.upper[1] / 2;
+      metal.box(xp, xp + S.plate.t, -S.plate.w / 2, S.plate.w / 2, Z - S.plate.h / 2, Z + S.plate.h / 2);
+      const rh = Math.min(S.rails.h, spec.h - 0.04) / 2;
+      const rs = Math.min(S.rails.spacing, spec.w - 0.1) / 2;
+      for (const sy of [-1, 1]) {
+        metal.box(xp + S.plate.t, xp + S.plate.t + S.rails.t, sy * rs - S.rails.w / 2, sy * rs + S.rails.w / 2, Z - rh, Z + rh);
+      }
+    } else if (spec.mount === 'feet') {
+      // Dwie nóżki: stopka na podłożu i łącznik do spodu telewizora.
+      const F = T.feet;
+      const foot = parts.of(T.colors.foot, 'mount');
+      const yf = spec.w * (0.5 - F.inset);
+      for (const sy of [-1, 1]) {
+        foot.box(X - F.d / 2, X + F.d / 2, sy * yf - F.w / 2, sy * yf + F.w / 2, 0, F.plate);
+        foot.box(X - F.neck / 2, X + F.neck / 2, sy * yf - F.neck / 2, sy * yf + F.neck / 2, F.plate, F.h + 0.02);
+      }
+    } else {
+      // Uchwyt ścienny płaski: płyta od ściany do tyłu telewizora.
+      const bw = Math.min(T.bracket.w, 0.5 * spec.w) / 2;
+      const bh = Math.min(T.bracket.h, 0.5 * spec.h) / 2;
+      metal.box(0, T.wall, -bw, bw, Z - bh, Z + bh);
+    }
+    return parts.done();
+  });
+}
+
 export const GRAVITY = {
   plate: 0.563,
   plateT: 0.006,

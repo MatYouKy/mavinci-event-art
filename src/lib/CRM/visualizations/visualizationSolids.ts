@@ -9,7 +9,7 @@ import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallDiameter, mirrorBallMotorOf, roomBounds, sceneKindInfo,
   seatingChairs, speakerCabinets, speakerLaid, speakerPole,
   speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower, TRUSS_HORIZON,
-  trussHorizon, type SceneCatalogEntry, type SceneFloor,
+  trussHorizon, tvOf, type SceneCatalogEntry, type SceneFloor,
   type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
@@ -23,7 +23,7 @@ import { QSC_KS_SIDE } from './visualizationQsc';
 import {
   DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, liftMeshes, mirrorBallMeshes, poleMeshes, stairsMeshes, stanchionMeshes,
   stanchionOf, standMeshes, trussMeshes, type StairsCover,
-  trussTowerMeshes,
+  trussTowerMeshes, tvMeshes, tvScreenRect,
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
@@ -416,6 +416,25 @@ export function sceneItemSolids(
       // Słupki z kordonem (u454): słupki w rzędzie, kordony między nimi.
       parts(stanchionMeshes(stanchionOf(item)), 0, 0, item.z);
       break;
+    case 'tv': {
+      // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta, gdy wczytany) na stojaku, nóżkach
+      // albo uchwycie ściennym; pierwsza część — obudowa.
+      const spec = tvOf(item, entry);
+      const model = spec.model ? libraryModel(entry, 'prop') : null;
+      const library = model ? libraryMeshes(model) : [];
+      if (library.length) {
+        const center: [number, number, number] = [item.x + spec.x * c, item.y + spec.x * s, item.z + spec.center];
+        library.forEach((mesh, i) => out.push({
+          shape: 'box', center, size: [spec.d, spec.w, spec.h], yaw: item.rotation, pitch: 0, color: mesh.color, opacity: 1,
+          mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
+        }));
+      } else if (spec.model) {
+        // Model jeszcze się wczytuje — obudowa jako prostopadłościan.
+        add('box', spec.x, 0, item.z + spec.center, spec.d, spec.w, spec.h, '#17181b');
+      }
+      parts(tvMeshes(spec), 0, 0, item.z, spec.model);
+      break;
+    }
     case 'dj_booth': {
       // Stanowisko „na jednej nodze” (u450): blat z kompletem (2 × RP-8000 MK2, DJM-900NXS, DDJ-XP2 na plexi), kolumna, podstawa.
       if (djBoothLook(entry) === 'one-leg') {
@@ -662,6 +681,16 @@ export function itemScreen(item: SceneItem, entry: SceneCatalogEntry | null): {
   width: number; height: number;
 } | null {
   if (!canHaveGraphic(item)) return null;
+  // Telewizor (u460): grafika na szybie (w ramce).
+  if (item.kind === 'tv') {
+    const r = tvScreenRect(tvOf(item, entry));
+    const t = (item.rotation * Math.PI) / 180;
+    const c = Math.cos(t);
+    const s = Math.sin(t);
+    const fx = r.x + SCREEN_GAP_M;
+    const at = (ly: number, lz: number): [number, number, number] => [item.x + fx * c - ly * s, item.y + fx * s + ly * c, item.z + lz];
+    return { corners: [at(r.y0, r.z0), at(r.y1, r.z0), at(r.y1, r.z1), at(r.y0, r.z1)], width: r.y1 - r.y0, height: r.z1 - r.z0 };
+  }
   const solid = sceneItemSolids(item, entry)[0];
   // Model z szybą (telewizor Sony, u417): grafika na szybie w ramce, nie na całym przodzie.
   const model = item.kind === 'prop' ? libraryModel(entry, 'prop') : null;

@@ -868,6 +868,10 @@ struct VisualizationItemPanel: View {
                 if item.kind == .stanchion {
                     stanchionTools
                 }
+                if item.kind == .tv {
+                    tvTools
+                        .task(id: item.id) { await store.loadTvStands() }
+                }
                 if SceneClearance.kinds.contains(item.kind) {
                     passageTools
                 }
@@ -1403,6 +1407,95 @@ struct VisualizationItemPanel: View {
         }
     }
 
+    /// Telewizor (u460, jak `TvPanel` w CRM): karta z magazynu albo spoza magazynu (przekątna), ustawienie (stojak, nóżki, ściana),
+    /// stojak z magazynu (North Bayou AVA1500-60-1P albo Neomounts PLASMA-M1950E — liczony do listy sprzętu) i wysokość środka ekranu.
+    @ViewBuilder private var tvTools: some View {
+        let T = SceneStructures.Tv.self
+        let spec = T.of(item, entry?.catalog)
+        let own = T.cardInches(entry?.catalog)
+        let S = T.stand(spec.stand)
+        let card = store.tvStands?[spec.stand]
+        let range: ClosedRange<Double> = spec.mount == .stand ? S.height : T.heightRange
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(entry?.catalog.name ?? "Spoza magazynu").font(.callout)
+                Spacer()
+                if store.canEdit { Button(entry == nil ? "Wybierz" : "Zmień", action: changeEquipment) }
+            }
+            if own == nil {
+                field("Przekątna [cale]", Binding(get: { spec.inches }, set: { v in setTvDiagonal(v, from: spec.inches) }))
+            }
+            Text("\(oneDecimal(spec.inches))″ · ekran \(oneDecimal(spec.sw * 100)) × \(oneDecimal(spec.sh * 100)) cm")
+                .font(.caption).foregroundStyle(.secondary)
+            Picker("Ustawienie", selection: Binding(get: { spec.mount }, set: { setTvMount($0, card: card) })) {
+                ForEach(T.Mount.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            if spec.mount == .stand {
+                Picker("Stojak", selection: Binding(get: { spec.stand }, set: { setTvStand($0) })) {
+                    ForEach(T.standKeys, id: \.self) { key in
+                        Text(standLabel(key)).tag(key)
+                    }
+                }
+                .disabled(!store.canEdit)
+                if !S.inches.contains(spec.inches) {
+                    Text("Ten stojak jest na ekrany \(Int(S.inches.lowerBound))–\(Int(S.inches.upperBound))″.").font(.caption).foregroundStyle(.orange)
+                }
+                if store.canEdit, let card, T.standCard(item) == nil {
+                    Button("Policz stojak z magazynu") { store.update(item.id) { $0.params["stand_id"] = .text(card.equipmentId) } }
+                        .buttonStyle(.link).font(.caption)
+                }
+            }
+            if spec.mount != .feet {
+                field("Środek ekranu nad podłożem [m]", Binding(get: { (spec.center * 1000).rounded() / 1000 }, set: { v in
+                    guard v.isFinite else { return }
+                    let height: Double = Swift.min(range.upperBound, Swift.max(range.lowerBound, (v * 100).rounded() / 100))
+                    store.update(item.id) { $0.params["height"] = .number(height) }
+                }))
+            }
+        }
+    }
+
+    /// Stojak w wyborze: nazwa i przekątne z karty producenta.
+    private func standLabel(_ key: String) -> String {
+        let stand = SceneStructures.Tv.stand(key)
+        return "\(stand.label) (\(Int(stand.inches.lowerBound))–\(Int(stand.inches.upperBound))″)"
+    }
+
+    /// Liczba z jednym miejscem po przecinku (bez zera po przecinku): 65, 143,9.
+    private func oneDecimal(_ value: Double) -> String {
+        let v = (value * 10).rounded() / 10
+        return v == v.rounded() ? String(Int(v)) : String(v).replacingOccurrences(of: ".", with: ",")
+    }
+
+    /// Przekątna telewizora spoza magazynu (co 0,1 cala); nazwa nadana z przekątnej („Telewizor 65"”) idzie za nią, własna zostaje.
+    private func setTvDiagonal(_ value: Double, from old: Double) {
+        guard value.isFinite else { return }
+        let T = SceneStructures.Tv.self
+        let inches: Double = Swift.min(T.inchesRange.upperBound, Swift.max(T.inchesRange.lowerBound, (value * 10).rounded() / 10))
+        store.update(item.id) { (target: inout SceneItem) in
+            target.params["diagonal"] = .number(inches)
+            if target.name == T.name(old) { target.name = T.name(inches) }
+        }
+    }
+
+    /// Ustawienie telewizora; na stojaku bez karty stojaka — karta z magazynu (do listy sprzętu).
+    private func setTvMount(_ mount: SceneStructures.Tv.Mount, card: SceneCatalogItem?) {
+        store.update(item.id) { (target: inout SceneItem) in
+            target.params["mount"] = .text(mount.rawValue)
+            if mount == .stand, SceneStructures.Tv.standCard(target) == nil, let card { target.params["stand_id"] = .text(card.equipmentId) }
+        }
+    }
+
+    /// Stojak telewizora i jego karta z magazynu (brak karty — stojak nie liczy się do listy sprzętu).
+    private func setTvStand(_ key: String) {
+        let card = store.tvStands?[key]
+        store.update(item.id) { (target: inout SceneItem) in
+            target.params["stand"] = .text(key)
+            target.params["stand_id"] = card.map { SceneParam.text($0.equipmentId) }
+        }
+    }
+
     private var trussTools: some View {
         let upright = SceneTower.isTower(item)
         let size = entry?.catalog.size
@@ -1652,7 +1745,7 @@ struct VisualizationItemPanel: View {
         let level = SceneGraphics.level(item)
         let itemID = item.id
         return VStack(alignment: .leading, spacing: 6) {
-            Text("\(video ? "Wideo" : "Grafika") na froncie\(item.kind == .led_wall ? " ekranu" : "")").font(.caption).foregroundStyle(.secondary)
+            Text("\(video ? "Wideo" : "Grafika") na froncie\(item.kind == .led_wall || item.kind == .tv ? " ekranu" : "")").font(.caption).foregroundStyle(.secondary)
             if let image {
                 Image(decorative: image, scale: 1)
                     .resizable()
@@ -2305,7 +2398,7 @@ enum VisualizationLinkMode: String, Identifiable { case offer, event, send; var 
 struct VisualizationCatalogSheet: View {
     @ObservedObject var store: VisualizationsStore
     let kind: SceneKind
-    /// Początkowe szukanie (u452: kula lustrzana — „kula disco”, u454: słupki z kordonem — „kordon”).
+    /// Początkowe szukanie (u452: kula lustrzana — „kula disco”, u454: słupki z kordonem — „kordon”, u460: telewizor — „telewizor”).
     var initialQuery = ""
     /// Rodzaj z kartą z wyszukiwania (u452) — także bez karty z magazynu.
     var plain: (() -> Void)? = nil
@@ -2314,11 +2407,12 @@ struct VisualizationCatalogSheet: View {
     @State private var query = ""
     @State private var found: [SceneCatalogItem] = []
 
-    /// Kula lustrzana (u452), słupki z kordonem (u454): karty z wyszukiwania w całym magazynie, tylko tego rodzaju.
+    /// Kula lustrzana (u452), słupki z kordonem (u454), telewizor (u460): karty z wyszukiwania w całym magazynie, tylko tego rodzaju.
     private func allowed(_ item: SceneCatalogItem) -> Bool {
         switch kind {
         case .mirror_ball: return SceneStructures.MirrorBall.isCard(item.catalog)
         case .stanchion: return SceneStructures.Stanchion.isCard(item.catalog)
+        case .tv: return SceneStructures.Tv.isCard(item.catalog)
         default: return kind == .prop || item.sceneKind == kind
         }
     }
@@ -2365,7 +2459,8 @@ struct VisualizationCatalogSheet: View {
         .task(id: query) {
             guard searching else { return }
             try? await Task.sleep(nanoseconds: 300_000_000)
-            found = await store.searchEquipment(query)
+            // Telewizor (u460): także karty bez wymiarów — przekątna z nazwy karty.
+            found = await store.searchEquipment(query, all: kind == .tv)
         }
     }
 }

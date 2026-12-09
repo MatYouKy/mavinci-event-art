@@ -22,6 +22,7 @@ import {
   GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, defaultAim, fixtureKind, fixtureSpec, gravityPoleFor,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
   stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TrussBase,
+  TV, TV_STANDS, tvCardInches, tvFootprint, tvSpec, tvTop, type TvLibrary, type TvSpec,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -37,7 +38,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion';
+  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -257,6 +258,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'dj_booth', label: 'Stanowisko DJ', equipmentKind: 'dj_booth', layer: 'Scena', color: '#495057', group: 'scena' },
   { kind: 'dance_floor', label: 'Parkiet', equipmentKind: null, layer: 'Parkiet', color: '#bde0fe', group: 'scena' },
   { kind: 'led_wall', label: 'Ekran LED', equipmentKind: 'led_wall', layer: 'Ekran LED', color: '#1d3557', group: 'multimedia' },
+  // Telewizor (u460): karta z magazynu z wyszukiwania („Telewizor …”) albo spoza magazynu z dowolną przekątną (panel).
+  { kind: 'tv', label: 'Telewizor', equipmentKind: null, layer: 'Ekran LED', color: '#343a40', group: 'multimedia' },
   { kind: 'truss', label: 'Kratownica', equipmentKind: 'truss', layer: 'Konstrukcje', color: '#8d99ae', group: 'konstrukcje' },
   { kind: 'lift', label: 'Winda / wieża', equipmentKind: 'lift', layer: 'Konstrukcje', color: '#6c757d', group: 'konstrukcje' },
   { kind: 'fixture', label: 'Oświetlenie', equipmentKind: 'fixture', layer: 'Oświetlenie', color: '#e9c46a', group: 'oswietlenie' },
@@ -297,7 +300,7 @@ export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
   'stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door', 'audience', 'speaker_line',
 ];
 /** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
-export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop'];
+export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv'];
 /** Rodzaje przyciągane do ścian sali. */
 export const WALL_KINDS: SceneKind[] = ['window', 'door'];
 /** Elementy sali (grupa „Sala”: słup, okno, drzwi) — edytowane w trybie „Sala”, w aranżacji zablokowane. */
@@ -1549,6 +1552,15 @@ export function newSceneItem(
       Object.assign(params, { count: STANCHION.count.default, spacing: STANCHION.spacing.default, rope: 'red', post: 'gold' });
       if (!entry) name = 'Słupki z kordonem';
       break;
+    case 'tv': {
+      // Telewizor (u460): na stojaku (do 65" North Bayou, większy — Neomounts), środek ekranu 1,5 m; spoza magazynu — 65".
+      const own = entry ? tvCardInches(entry.catalog, tvLibrary(entry.catalog)) : null;
+      if (own === null) params.diagonal = TV.inches.default;
+      const inches = own ?? TV.inches.default;
+      Object.assign(params, { mount: 'stand', stand: inches > TV_STANDS.ava1500.inches[1] ? 'm1950e' : 'ava1500', height: TV.height.default });
+      if (!entry) name = tvName(inches);
+      break;
+    }
     default:
       break;
   }
@@ -1574,8 +1586,11 @@ export function newCompositionItem(
 
 // MARK: Grafika na ekranach (u398)
 
-/** Elementy z grafiką na froncie: ekran LED, inny sprzęt (telewizor, monitor) i dekoracje-prostopadłościany (ścianka, roll-up). */
-export const GRAPHIC_KINDS: SceneKind[] = ['led_wall', 'prop', 'decor'];
+/**
+ * Elementy z grafiką na froncie: ekran LED, telewizor (u460 — na szybie), inny sprzęt (monitor) i dekoracje-prostopadłościany
+ * (ścianka, roll-up).
+ */
+export const GRAPHIC_KINDS: SceneKind[] = ['led_wall', 'tv', 'prop', 'decor'];
 /** Grafika w magazynie wizualizacji: `<id wizualizacji>/grafika/<skrót treści>.png` — w scenie ścieżka bez id. */
 export const GRAPHIC_PATH = /^grafika\/[0-9a-f]{16}\.png$/;
 export const GRAPHIC_FOLDER = 'grafika';
@@ -1606,7 +1621,7 @@ export const sceneGraphics = (scene: Pick<VisualizationScene, 'items' | 'floor' 
  * Ekrany z wideo i jasnością: ekran LED i inny sprzęt (telewizor, monitor). Wideo MP4 gra na froncie w pętli bez dźwięku (CRM, Mac,
  * link dla klienta); `params.image` to wtedy klatka z wideo — z niej pliki wizualizatora (GLB, Capture) i podgląd przed wczytaniem.
  */
-export const VIDEO_KINDS: SceneKind[] = ['led_wall', 'prop'];
+export const VIDEO_KINDS: SceneKind[] = ['led_wall', 'tv', 'prop'];
 /** Wideo w magazynie wizualizacji: `<id wizualizacji>/wideo/<skrót treści>.mp4` — w scenie ścieżka bez id. */
 export const VIDEO_PATH = /^wideo\/[0-9a-f]{16}\.mp4$/;
 export const VIDEO_FOLDER = 'wideo';
@@ -1649,13 +1664,36 @@ export function withScreenLevel(params: Record<string, SceneParamValue>, level: 
 }
 
 /**
- * Inny sprzęt z ekranem (telewizor, monitor) — do „Powiel na telewizory” z ekranu LED: gotowy model z szybą (Sony) albo nazwa
- * z karty („telewizor”, „TV”, „monitor”, „ekran”, „display”, przekątna w calach).
+ * Ekran do „Powiel na telewizory” z ekranu LED: telewizor (u460) albo inny sprzęt z ekranem (monitor) — gotowy model z szybą
+ * (Sony) albo nazwa z karty („telewizor”, „TV”, „monitor”, „ekran”, „display”, przekątna w calach).
  */
 export function isScreenProp(item: Pick<SceneItem, 'kind'>, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null): boolean {
+  if (item.kind === 'tv') return true;
   if (item.kind !== 'prop' || !entry) return false;
   const text = [entry.name, entry.brand, entry.model].filter(Boolean).join(' ');
   return /telewizor|\btv\b|monitor|ekran|display|\b\d{2,3}\s?(?:"|”|cali|cal)/i.test(text);
+}
+
+// MARK: Telewizory (u460)
+
+/** Gotowy model z szybą dla karty telewizora (Sony FW-85BZ40L) albo `null`. */
+export function tvLibrary(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model' | 'mapp'> | null): TvLibrary | null {
+  const model = libraryModel(entry, 'prop');
+  const info = model ? LIBRARY_MODELS[model] : null;
+  return info?.screen ? { size: info.size, screen: info.screen } : null;
+}
+
+/** Telewizor elementu: obudowa, szyba, ustawienie i stojak (`visualizationStructures.ts` → `tvSpec`). */
+export const tvOf = (item: Pick<SceneItem, 'params'>, entry: SceneCatalogEntry | null): TvSpec =>
+  tvSpec(item.params, entry, tvLibrary(entry));
+
+/** Nazwa telewizora spoza magazynu z przekątnej: „Telewizor 65"”. */
+export const tvName = (inches: number) => `Telewizor ${String(Math.round(inches * 10) / 10).replace('.', ',')}"`;
+
+/** Stojak telewizora z magazynu do listy sprzętu: na stojaku, z kartą stojaka (`stand_id`). */
+export function tvStandCard(item: Pick<SceneItem, 'kind' | 'params'>): string | null {
+  const id = item.params.stand_id;
+  return item.kind === 'tv' && item.params.mount !== 'feet' && item.params.mount !== 'wall' && typeof id === 'string' && UUID.test(id) ? id : null;
 }
 
 // MARK: Podłoga ze zdjęcia i nawierzchnia parkietu (u407)
@@ -1890,6 +1928,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       x0 = -STANCHION.base / 2; x1 = STANCHION.base / 2; y0 = -half; y1 = half;
       break;
     }
+    case 'tv':
+      // Telewizor (u460): obudowa z podstawą stojaka, nóżkami albo uchwytem ściennym.
+      ({ x0, x1, y0, y1 } = tvFootprint(tvOf(item, entry)));
+      break;
     case 'table_rect': {
       const chairs = num(p.sides, 2) > 0 && num(p.seats_per_side, 0) > 0 ? CHAIR_ZONE_M : 0;
       const half = num(p.length, 1.8) / 2;
@@ -2055,6 +2097,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     // Kula lustrzana (u452): wysokość elementu to punkt zawieszenia (wierzch silnika).
     case 'mirror_ball': return item.z;
     case 'stanchion': return item.z + STANCHION.height;
+    case 'tv': return item.z + tvTop(tvOf(item, entry));
     default: return item.z + size.h;
   }
 }
@@ -2204,6 +2247,36 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (source.post !== undefined) {
         if (!STANCHION_POSTS.some((r) => r.value === source.post)) return { scene: null, error: `${info.label}: nieznany kolor słupków.` };
         params.post = String(source.post);
+      }
+    }
+    if (kind === 'tv') {
+      // Telewizor (u460): przekątna bez karty ["], ustawienie, stojak (i jego karta z magazynu), wysokość środka ekranu [m].
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      if (given('diagonal')) {
+        const n = Number(source.diagonal);
+        if (!Number.isFinite(n) || n < TV.inches.min || n > TV.inches.max) {
+          return { scene: null, error: `${info.label}: przekątna od ${TV.inches.min} do ${TV.inches.max} cali.` };
+        }
+        params.diagonal = round(n, 1);
+      }
+      if (given('mount')) {
+        if (source.mount !== 'stand' && source.mount !== 'feet' && source.mount !== 'wall') return { scene: null, error: `${info.label}: nieznane ustawienie.` };
+        params.mount = source.mount;
+      }
+      if (given('stand')) {
+        if (source.stand !== 'ava1500' && source.stand !== 'm1950e') return { scene: null, error: `${info.label}: nieznany stojak.` };
+        params.stand = source.stand;
+      }
+      if (given('stand_id')) {
+        if (typeof source.stand_id !== 'string' || !UUID.test(source.stand_id)) return { scene: null, error: `${info.label}: nieprawidłowy stojak z magazynu.` };
+        params.stand_id = source.stand_id;
+      }
+      if (given('height')) {
+        const n = Number(source.height);
+        if (!Number.isFinite(n) || n < TV.height.min || n > TV.height.max) {
+          return { scene: null, error: `${info.label}: wysokość środka ekranu od ${TV.height.min} do ${TV.height.max} m.` };
+        }
+        params.height = round(n, 3);
       }
     }
     if (kind === 'fixture') {
@@ -2401,7 +2474,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
 export const sceneEquipmentIds = (scene: VisualizationScene) => Array.from(new Set(scene.items.flatMap((item) => [
   item.equipmentId, ...(item.decor ? decorBom(item.decor).map((line) => line.equipmentId) : []),
   ...tableWarehouse(item.kind, item.params).map((line) => line.equipmentId),
-  ...(isTrussTower(item) ? trussTowerWarehouse(item, null).map((line) => line.equipmentId) : []),
+  ...(isTrussTower(item) ? trussTowerWarehouse(item, null).map((line) => line.equipmentId) : []), tvStandCard(item),
 ]).filter((id): id is string => !!id)));
 
 /** Miejsca przy stołach i liczba stołów. */
@@ -2427,6 +2500,9 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     }
     // Nakrycie stołu: podkładki pod talerz i kieliszki do szampana z magazynu — po sztuce na miejsce (u402).
     for (const line of tableWarehouse(item.kind, item.params)) counts.set(line.equipmentId, (counts.get(line.equipmentId) ?? 0) + line.count);
+    // Stojak telewizora z magazynu (u460) — także pod telewizorem spoza magazynu.
+    const stand = tvStandCard(item);
+    if (stand) counts.set(stand, (counts.get(stand) ?? 0) + 1);
     if (!item.equipmentId) continue;
     // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
     if (isTrussTower(item)) {
@@ -2589,15 +2665,17 @@ export function cadScene(
       problems.push(`${item.name}: sprzętu nie ma już w magazynie — pominięty.`);
       continue;
     }
-    // Słupki z kordonem (u454): bryła z parametrów — karta bez wymiarów dostaje wymiary słupka (typowe).
-    const own = item.kind === 'stanchion';
+    // Słupki z kordonem (u454) i telewizor (u460): bryła z parametrów — karta bez wymiarów dostaje wymiary słupka (typowe)
+    // albo obudowy telewizora z przekątnej.
+    const own = item.kind === 'stanchion' || item.kind === 'tv';
     if (entry && !entry.size_m && !own) {
       problems.push(`${item.name}: na karcie sprzętu brakuje wymiarów — pominięty.`);
       continue;
     }
     if (entry) {
+      const tv = item.kind === 'tv' ? tvOf(item, entry) : null;
       usedCatalog[entry.key] = own && !entry.size_m
-        ? { ...cadCatalogFields(entry, models), size_m: { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height } }
+        ? { ...cadCatalogFields(entry, models), size_m: tv ? { w: tv.w, d: tv.d, h: tv.h } : { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height } }
         : cadCatalogFields(entry, models);
     }
     const at = local(item.x, item.y);
@@ -2754,6 +2832,13 @@ export function cadScene(
         // Słupki z kordonem (u454): liczba, rozstaw, kordon i słupki (`structures.stanchion_parts`).
         const spec = stanchionOf(item);
         Object.assign(params, { count: spec.count, spacing: round(spec.spacing, 3), rope: spec.rope, post: spec.post });
+        break;
+      }
+      case 'tv': {
+        // Telewizor (u460): przekątna (z karty albo z parametru), ustawienie, stojak i wysokość środka ekranu (`structures.tv_parts`).
+        const spec = tvOf(item, entry);
+        Object.assign(params, { diagonal: round(spec.inches, 3), mount: spec.mount, stand: spec.stand });
+        if (spec.mount !== 'feet') params.height = round(spec.center, 4);
         break;
       }
       case 'dance_floor': {
