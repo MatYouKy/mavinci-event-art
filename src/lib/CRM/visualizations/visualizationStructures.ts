@@ -114,6 +114,8 @@ export const defaultAim = (type: string): FixtureAim => (fixtureKind(type) === '
  */
 export interface FixtureSpec {
   cells: number | null; layout: 'hex' | 'line' | null; portman?: PortmanModel | null;
+  /** Claypaky A.leda B-EYE K10 (u470) z rysunku producenta zamiast bryły z wymiarów karty. */
+  beeEye?: BeeEyeModel | null;
   /** Diody głowy ruchomej typu wash (u455) z nazwy albo modelu karty „19x15”, „7x40W” (liczba × moc); brak — siedem soczewek jak dotąd. */
   leds?: number | null;
 }
@@ -133,6 +135,7 @@ export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light' | 'name' | 'b
     cells: Number.isInteger(cells) && cells >= 1 && cells <= 64 ? cells : null,
     layout: light.layout === 'hex' || light.layout === 'line' ? light.layout : null,
     portman: portmanModel(entry),
+    beeEye: beeEyeModel(entry),
     leds: ledCount(entry),
   };
 }
@@ -153,6 +156,20 @@ export function portmanModel(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | '
   if (!brand || /hexaline|mini/i.test(text)) return null;
   const found = /\bp\s?([12])\b/i.exec(text);
   return found ? (found[1] === '1' ? 'p1' : 'p2') : null;
+}
+
+/** Głowa ruchoma Claypaky A.leda B-EYE K10 (u470). */
+export type BeeEyeModel = 'k10';
+
+/**
+ * Model B-EYE z karty (u470): K10 w modelu albo nazwie i A.leda (A.LEDA, Aleda), Claypaky albo B-EYE / Bee Eye(s) w marce, modelu
+ * albo nazwie — np. „A.LEDA Bee Eyes K10”. Jak `bee_eye_model` w `structures.py` i `SceneStructures.beeEyeModel` na Macu.
+ */
+export function beeEyeModel(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): BeeEyeModel | null {
+  if (!entry) return null;
+  const text = `${entry.brand ?? ''} ${entry.model ?? ''} ${entry.name ?? ''}`;
+  const family = /\ba[.\s-]?leda\b|clay\s*-?paky|\bb-?eye\b|\bbee\s*-?eyes?\b/i.test(text);
+  return family && /\bk\s?-?10\b/i.test(text) ? 'k10' : null;
 }
 
 export type FixtureLook = 'lens' | 'cells';
@@ -1613,6 +1630,7 @@ export function fixtureMeshes(
   const kind = fixtureKind(type);
   const portman = kind === 'retro' ? spec?.portman ?? null : null;
   if (portman) return portmanMeshes(portman, mount, aim);
+  if (kind === 'moving_head' && spec?.beeEye) return beeEyeMeshes(mount, aim);
   const style = kind === 'moving_head' ? look : 'cells';
   const hanging = mount === 'hanging';
   const a = clampAim(kind, aim ?? defaultAim(kind));
@@ -1912,6 +1930,134 @@ function barMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim
     // Pokrętło blokady pochylenia na osi.
     steel.frustum([0, side * (w / 2 + 0.007), f.pivot[2]], [0, side * (w / 2 + 0.022), f.pivot[2]], 0.014, 0.012, 12, true);
   }
+}
+
+// MARK: Claypaky A.leda B-EYE K10 (u470)
+
+/*
+ * A.leda B-EYE K10 — z rysunku wymiarowego w instrukcji Claypaky (A.LEDA B-EYE K10 / K10 EASY), niezależnie od wymiarów karty:
+ * wysokość z głowicą w górę 479 mm (zoom IN), z głowicą poziomo 423 mm, szerokość przez jarzmo 358 mm, podstawa 360 × 253 mm,
+ * głowica Ø 248 mm i 290 mm długości (zoom IN: 180 mm przed osią pochylenia, 110 mm za nią), oś pochylenia 299 mm nad spodem
+ * (479 − 180 = 423 − 124). Kształt części z instrukcji i zdjęć producenta: podstawa ze ściętymi narożnikami na 4 stopkach,
+ * wyświetlacz z przodu, uchwyty po bokach; obrotnica, płyta jarzma i dwa ramiona zaokrąglone wokół osi pochylenia z pokrywami
+ * silników; głowica — walec z kratką wentylacji z tyłu, pierścień czoła, w nim obrotowa płyta z 19 soczewkami (1 + 6 + 12, prawie
+ * stykające się — „plaster”). Grubości ramion, stopek i uchwytów — przyjęte ze zdjęć (rysunek ich nie podaje).
+ * Te same liczby: `BEE_EYE_K10` w `structures.py`, `SceneStructures.BeeEye` na Macu.
+ */
+export const BEE_EYE_K10 = {
+  height: 0.479, flat: 0.423, width: 0.358,
+  base: { d: 0.36, w: 0.253, h: 0.115, cut: 0.03, feet: 0.008, foot: 0.018, lip: 0.005 },
+  pivot: 0.299,
+  head: { r: 0.124, front: 0.18, back: 0.11, rim: 0.03, recess: 0.008, vents: [-0.085, -0.02] as const },
+  yoke: { turntable: 0.1, plate: [0.12, 0.135, 0.165] as const, depth: 0.12, gap: 0.016, arm: 0.036, cover: 0.05, coverT: 0.003 },
+  lenses: { count: 19, plate: 0.112, fill: 0.47, dome: 0.006 },
+} as const;
+
+/** Głowica K10 — odstęp i promień soczewek w płycie czoła (pełny plaster 19 soczewek w płycie Ø 224 mm). */
+function beeEyeLenses() {
+  const L = BEE_EYE_K10.lenses;
+  const pts = hexPoints(L.count);
+  const reach = Math.max(...pts.map(([x, y]) => Math.hypot(x, y)));
+  const pitch = L.plate / (reach + L.fill);
+  return { pts: pts.map(([a, b]): [number, number] => [a * pitch, b * pitch]), r: L.fill * pitch };
+}
+
+/** Wysokość K10 stojącej nad spodem (u470): ramiona albo głowica pochylona o `tilt` (0° — 423 mm, 90° — 479 mm). */
+export function beeEyeHeight(tilt: number): number {
+  const K = BEE_EYE_K10;
+  const t = (Math.max(-90, Math.min(90, tilt)) * Math.PI) / 180;
+  const head = K.pivot + Math.max(K.head.front * Math.sin(t), -K.head.back * Math.sin(t)) + K.head.r * Math.cos(t);
+  return Math.max(K.pivot + K.yoke.depth / 2, head);
+}
+
+function beeEyeMesh(parts: Pieces, aim: FixtureAim) {
+  const K = BEE_EYE_K10;
+  const body = parts.of(FIXTURE.body);
+  const yoke = parts.of(FIXTURE.yoke);
+  const bezel = parts.of(FIXTURE.bezel);
+  const glass = parts.of(FIXTURE.cells);
+  const display = parts.of(FIXTURE.display);
+  const b = K.base;
+  // Podstawa na stopkach, wyświetlacz z przodu, uchwyty po bokach.
+  for (const [x, y] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    bezel.frustum([x * (b.d / 2 - 0.04), y * (b.w / 2 - 0.035), 0], [x * (b.d / 2 - 0.04), y * (b.w / 2 - 0.035), b.feet], b.foot, b.foot, 12, true);
+  }
+  body.prismZ(chamfered(b.d / 2, b.w / 2, b.cut), b.feet, b.h);
+  yoke.prismZ(chamfered(b.d / 2 - b.lip, b.w / 2 - b.lip, b.cut), b.h, b.h + b.lip);
+  display.box(b.d / 2, b.d / 2 + 0.002, -0.045, 0.045, 0.055, 0.09);
+  for (const y of [-0.06, -0.075, 0.06, 0.075]) bezel.box(b.d / 2, b.d / 2 + 0.003, y - 0.005, y + 0.005, 0.068, 0.078);
+  for (const side of [-1, 1]) {
+    const y0 = side * (b.w / 2);
+    const y1 = side * (b.w / 2 + 0.022);
+    for (const x of [-0.07, 0.07]) body.box(x - 0.008, x + 0.008, Math.min(y0, y1), Math.max(y0, y1), 0.06, 0.075);
+    body.box(-0.078, 0.078, Math.min(y1, y1 - side * 0.012), Math.max(y1, y1 - side * 0.012), 0.06, 0.075);
+  }
+  // Obrotnica, płyta jarzma, ramiona z pokrywami silników — obracane o `pan` razem z głowicą.
+  const y = K.yoke;
+  const turned = parts.mark();
+  yoke.frustum([0, 0, y.plate[0]], [0, 0, y.plate[1]], y.turntable, 0.95 * y.turntable, 32, true);
+  const inner = K.head.r + y.gap;
+  const outer = inner + y.arm;
+  yoke.box(-y.depth / 2, y.depth / 2, -outer, outer, y.plate[1], y.plate[2]);
+  for (const side of [-1, 1]) {
+    const [a0, a1] = [side * inner, side * outer];
+    yoke.box(-y.depth / 2, y.depth / 2, Math.min(a0, a1), Math.max(a0, a1), y.plate[2], K.pivot);
+    yoke.frustum([0, a0, K.pivot], [0, a1, K.pivot], y.depth / 2, y.depth / 2, 32, true);
+    bezel.frustum([0, a1, K.pivot], [0, a1 + side * y.coverT, K.pivot], y.cover, 0.9 * y.cover, 32, true);
+    // Piasta głowicy na osi pochylenia, między głowicą a ramieniem.
+    yoke.frustum([0, side * (K.head.r - 0.004), K.pivot], [0, a0, K.pivot], 0.045, 0.045, 24, true);
+  }
+  // Głowica wzdłuż +x (przed pochyleniem): walec, kratka wentylacji z tyłu, pierścień czoła, płyta z 19 soczewkami.
+  const h = K.head;
+  const tilted = parts.mark();
+  const z = K.pivot;
+  body.frustum([-h.back, 0, z], [-h.back + 0.015, 0, z], 0.85 * h.r, h.r, 32, true);
+  // Kratka wentylacji — pas wgłębiony o 2 mm między dwiema częściami walca.
+  body.frustum([-h.back + 0.015, 0, z], [h.vents[0], 0, z], h.r, h.r, 32, true);
+  bezel.frustum([h.vents[0], 0, z], [h.vents[1], 0, z], h.r - 0.002, h.r - 0.002, 32, false);
+  body.frustum([h.vents[1], 0, z], [h.front - h.rim, 0, z], h.r, h.r, 32, true);
+  // Pierścień czoła (bez dna — w nim wgłębiona płyta soczewek) i jego czoło.
+  bezel.frustum([h.front - h.rim, 0, z], [h.front, 0, z], h.r, 0.97 * h.r, 32, false);
+  bezel.annulus([h.front, 0, z], [1, 0, 0], K.lenses.plate + 0.004, 0.97 * h.r, 32);
+  const plateX = h.front - h.recess;
+  bezel.frustum([plateX, 0, z], [h.front, 0, z], K.lenses.plate + 0.004, K.lenses.plate + 0.004, 32, false);
+  yoke.frustum([plateX - 0.002, 0, z], [plateX, 0, z], K.lenses.plate + 0.004, K.lenses.plate + 0.004, 32, true);
+  const lens = beeEyeLenses();
+  for (const [ly, lz] of lens.pts) {
+    glass.frustum([plateX, ly, z + lz], [plateX + K.lenses.dome, ly, z + lz], lens.r, 0.55 * lens.r, 16, true);
+  }
+  parts.rotateSince(tilted, [0, 0, z], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
+  parts.rotateSince(turned, [0, 0, 0], [0, 0, 1], (aim.pan * Math.PI) / 180);
+}
+
+/** Bryła K10 (u470, z rysunku Claypaky); `mount` — 'hanging' (pod punktem montażu), 'standing' albo 'stand'. */
+function beeEyeMeshes(mount: string, aim?: FixtureAim): MeyerMesh[] {
+  const hanging = mount === 'hanging';
+  const a = clampAim('moving_head', aim ?? defaultAim('moving_head'));
+  const id = `fx:bee-eye:k10:${hanging ? 'h' : 's'}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}`;
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    beeEyeMesh(parts, a);
+    return parts.done(hanging);
+  });
+}
+
+/** Światło K10 (przed obrotem wiszącej): środek czoła i 19 soczewek, pochylone i obrócone z głowicą. */
+function beeEyeBeam(aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
+  const K = BEE_EYE_K10;
+  const t = (-aim.tilt * Math.PI) / 180;
+  const pan = (aim.pan * Math.PI) / 180;
+  const pivot: V3 = [0, 0, K.pivot];
+  const face = K.head.front - K.head.recess + K.lenses.dome;
+  const place = (p: V3) => rotatePoint(rotatePoint(p, pivot, [0, 1, 0], t), [0, 0, 0], [0, 0, 1], pan);
+  const lens = beeEyeLenses();
+  return {
+    origins: [place([face, 0, K.pivot])],
+    dir: rotatePoint(rotatePoint([1, 0, 0], [0, 0, 0], [0, 1, 0], t), [0, 0, 0], [0, 0, 1], pan),
+    cells: lens.pts.map(([ly, lz]) => place([face, ly, K.pivot + lz])),
+    radius: lens.r,
+    aperture: K.lenses.plate,
+  };
 }
 
 // MARK: Portman P1 EVO i P2 EVO (u439)
@@ -2291,6 +2437,14 @@ export function fixtureBeam(
     cells = leds.map(([x, y]) => rotatePoint([x, y, Hh + 0.004], pivot, [0, 1, 0], t));
     radius = r;
     aperture = ring + r;
+  } else if (kind === 'moving_head' && spec?.beeEye) {
+    // Claypaky A.leda B-EYE K10 (u470): czoło i soczewki z rysunku producenta.
+    const b = beeEyeBeam(a);
+    origins = b.origins;
+    dir = b.dir;
+    cells = b.cells;
+    radius = b.radius;
+    aperture = b.aperture;
   } else if (portman) {
     // Portman P1 / P2 EVO (u439): czoła komórek z rysunków producenta.
     const b = portmanBeam(portman, mount, a.tilt);

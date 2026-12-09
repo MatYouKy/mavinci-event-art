@@ -2352,8 +2352,15 @@ enum SceneGeometry {
         return (d * 100).rounded() / 100
     }
 
+    /// Głowa ruchoma Claypaky A.leda B-EYE K10 (u470, jak `isBeeEye` w CRM) — bryła, obrys i wysokość z rysunku producenta.
+    static func isBeeEye(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Bool {
+        item.kind == .fixture && FixtureAim.kind(item.params["type"]?.string) == "moving_head" && SceneStructures.beeEyeModel(entry) != nil
+    }
+
     static func shape(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> SceneShape {
-        let size = entry?.size ?? defaultSize
+        // Claypaky A.leda B-EYE K10 (u470): obrys z rysunku producenta (podstawa 360 mm, jarzmo 358 mm), nie z karty.
+        let B = SceneStructures.BeeEye.self
+        let size = isBeeEye(item, entry) ? SceneSize(w: B.width, d: B.base.d, h: B.height) : entry?.size ?? defaultSize
         if item.kind == .table_round {
             let r = item.number("diameter", 1.8) / 2
             return .circle(center: CGPoint(x: item.x, y: item.y), radius: r + (item.number("seats", 0) > 0 ? chairZone : 0), inner: r)
@@ -2463,11 +2470,13 @@ enum SceneGeometry {
             if let pole = ScenePole.pole(item, entry) { return Swift.max(top, item.z + pole.top) }
             return top
         case .fixture:
-            // Portman P1 / P2 EVO (u439): wysokość z rysunku producenta (P2 stojąca — z podstawą i przedłużką z zestawu).
+            // Portman P1 / P2 EVO (u439): wysokość z rysunku producenta (P2 stojąca — z podstawą i przedłużką z zestawu); A.leda
+            // B-EYE K10 (u470) — z rysunku Claypaky, z pochyleniem głowicy.
             let mount = item.params["mount"]?.string ?? "standing"
             let retro = FixtureAim.kind(item.params["type"]?.string) == "retro"
             let portman = retro ? SceneStructures.portmanHeight(SceneStructures.portman(entry), mount: mount) : nil
-            return mount == "hanging" ? item.z : item.z + (portman ?? size.h)
+            let beeEye = isBeeEye(item, entry) ? SceneStructures.BeeEye.top(tilt: SceneLights.aim(item).tilt) : nil
+            return mount == "hanging" ? item.z : item.z + (portman ?? beeEye ?? size.h)
         case .table_round, .table_rect: return 0.76
         case .dance_floor: return 0.01
         case .buffet: return item.number("height", 0.9) + (item.number("dishes", 0) > 0 ? 0.3 : 0)

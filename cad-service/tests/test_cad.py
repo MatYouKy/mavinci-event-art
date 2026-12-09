@@ -1588,6 +1588,48 @@ def test_retro_and_bar_fixtures():
         expand_scene(scene)
 
 
+def test_bee_eye_k10():
+    """Claypaky A.leda B-EYE K10 (u470, jak sekcja „A.leda B-EYE K10” w `visualizationStructures.ts`): model z marki, modelu i nazwy
+    karty, bryła z rysunku producenta niezależnie od wymiarów karty (głowica w górę 479 mm, poziomo 423 mm, jarzmo 358 mm,
+    podstawa 360 mm), 19 soczewek; wisząca pod punktem montażu; w scenie — klucz bryły z modelem."""
+    from mavinci_cad import structures
+
+    def entry(name, brand, model):
+        return CatalogEntry(key="k", name=name, brand=brand, model=model, size_m={"w": 0.22, "d": 0.3, "h": 0.38})
+
+    assert structures.bee_eye_model(entry("A.LEDA Bee Eyes K10", "A.LEDA", "K10")) == "k10"
+    assert structures.bee_eye_model(entry("Clay Paky A.leda B-EYE K10 Easy", "Clay Paky", None)) == "k10"
+    assert structures.bee_eye_model(entry("Głowa B-EYE K20", "Clay Paky", "K20")) is None
+    assert structures.bee_eye_model(entry("Wash K10", "Stairville", "K10")) is None
+
+    def bounds(tilt, pan=0.0, mount="standing"):
+        parts = structures.fixture_parts("moving_head", "cells", mount, 0.22, 0.3, 0.38, (tilt, pan), None, None, None, None, "k10")
+        pts = np.concatenate([p for _, p, _ in parts])
+        return pts.min(axis=0), pts.max(axis=0), parts
+
+    lo, hi, parts = bounds(90)
+    assert hi[2] == pytest.approx(0.479, abs=1e-9) and lo[2] == pytest.approx(0.0, abs=1e-9)
+    assert (lo[1], hi[1]) == pytest.approx((-0.179, 0.179), abs=1e-9)
+    lo, hi, _ = bounds(0)
+    assert hi[2] == pytest.approx(0.423, abs=1e-9) and lo[0] == pytest.approx(-0.18, abs=1e-9)
+    assert structures.bee_eye_height(90) == pytest.approx(0.479) and structures.bee_eye_height(0) == pytest.approx(0.423)
+    lens_verts = 6 * 16 + 6 * (16 - 2)
+    assert sum(len(p) for c, p, _ in parts if c == structures.FIXTURE["cells"]) == 19 * lens_verts
+    for _, _, nrm in parts:
+        assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+    lo, hi, _ = bounds(45, 0, "hanging")
+    assert hi[2] == pytest.approx(0.0, abs=1e-9) and lo[2] < -0.5
+
+    scene = Scene(name="k10", catalog={"k": entry("A.LEDA Bee Eyes K10", "A.LEDA", "K10")})
+    scene.add(Item("fixture", "K10", catalog="k", z=3.0, params={"type": "moving_head", "mount": "hanging", "aim": [45, 0]}))
+    scene.add(Item("fixture", "K10 b", catalog="k", z=3.0, params={"type": "moving_head", "mount": "hanging", "aim": [45, 0]}))
+    out, geo = expand_scene(scene)
+    k10 = [p for p in out if p.name.startswith("A.LEDA")]
+    assert len(k10) == 2 and k10[0].geom_key == k10[1].geom_key and k10[0].geom_key.endswith("k10")
+    mesh = geo.mesh(k10[0].geom_key)
+    assert float(mesh.bounds[1][2] - mesh.bounds[0][2]) > 0.5  # bryła K10, nie karta (0,38 m)
+
+
 def test_portman_fixtures():
     """Portman P1 EVO i P2 EVO (u439, jak sekcja „Portman” w `visualizationStructures.ts`): model z marki i modelu karty, bryły
     z rysunków producenta (P1 1002 × 842 × 168 mm, oś obrotu 446,5 mm nad spodem jarzma, pochylenie głowicy; P2 1687 mm, na
@@ -2273,5 +2315,9 @@ def test_structures_in_scene():
     assert len(truss) == 2 and truss[:, 0, 1].min() == pytest.approx(-2.0) and truss[:, 1, 1].max() == pytest.approx(2.0)
     assert truss[:, 0, 2].min() == pytest.approx(3.5 - 0.149) and truss[:, 1, 2].max() == pytest.approx(3.5 + 0.149)
     assert bounds["Winda"][0][1][2] == pytest.approx(3.35 + 0.14) and bounds["Winda"][0][0][2] == pytest.approx(0.0)
-    assert bounds["Wisząca"][0][1][2] == pytest.approx(3.35) and bounds["Wisząca"][0][0][2] == pytest.approx(3.35 - 0.38, abs=0.005)
-    assert bounds["Stojąca"][0][0][2] == pytest.approx(0.4) and bounds["Stojąca"][0][1][2] == pytest.approx(0.78, abs=0.005)
+    # A.leda B-EYE K10 (u470): bryła z rysunku Claypaky, głowica 45° — wysokość z rysunku, nie z karty (0,38 m).
+    from mavinci_cad.structures import bee_eye_height
+    assert bounds["Wisząca"][0][1][2] == pytest.approx(3.35)
+    assert bounds["Wisząca"][0][0][2] == pytest.approx(3.35 - bee_eye_height(45), abs=0.005)
+    assert bounds["Stojąca"][0][0][2] == pytest.approx(0.4)
+    assert 0.4 + bee_eye_height(45) - 0.005 < bounds["Stojąca"][0][1][2] <= 0.4 + bee_eye_height(45) + 1e-9

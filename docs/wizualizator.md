@@ -751,6 +751,13 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - Poświata przy włączonych światłach — z okrągłych soczewek, snop z ich czoła. Pochylenie belki („Pochylenie” w sekcji „Światło”: 0° — w górę, 90° — przodem do przodu urządzenia) bez zmian.
 - To samo w CRM, na Macu i w plikach wizualizatora (cad-service: `BAR_LENS`, `_bar`) — pliki po wdrożeniu cad-service i „Przelicz”.
 
+### Głowa ruchoma A.leda B-EYE K10 z rysunku Claypaky (u470)
+
+- **A.LEDA Bee Eyes K10** (i każda głowa ruchoma, której karta ma K10 i A.leda / Claypaky / B-EYE / Bee Eye) ma bryłę z rysunku wymiarowego w instrukcji Claypaky (A.LEDA B-EYE K10), a nie prostopadłościany z wymiarów karty: podstawa 360 × 253 mm na 4 stopkach z wyświetlaczem z przodu i uchwytami po bokach, obrotnica, jarzmo 358 mm z ramionami zaokrąglonymi wokół osi i pokrywami silników, głowica — walec Ø 248 mm (180 mm przed osią pochylenia, 110 mm za nią) z wgłębioną kratką wentylacji, pierścieniem czoła i obrotową płytą z 19 soczewkami (1 + 6 + 12, „plaster”). Oś pochylenia 299 mm nad spodem: z głowicą w górę 479 mm, poziomo 423 mm (jak na rysunku). Grubości ramion, stopek i uchwytów — ze zdjęć (rysunek ich nie podaje).
+- Pochylenie i obrót głowicy („Pochylenie głowicy”, „Obrót głowicy”) obracają głowicę w jarzmie i jarzmo na podstawie; wisząca — pod punktem montażu. Snop i poświata wychodzą z 19 soczewek czoła.
+- Obrys na rzucie i wysokość elementu (np. co stoi na wierzchu) — z rysunku (360 × 358 mm), nie z karty. Karta „A.LEDA Bee Eyes K10” ma 22 × 30 × 38 cm — oryginał Claypaky to 36 × 36 × 48 cm (14,5–15 kg); jeśli Wasze głowy są oryginałami albo wiernymi kopiami, warto poprawić wymiary na karcie.
+- To samo w CRM (`BEE_EYE_K10`, `beeEyeModel`, `beeEyeHeight`), na Macu (`SceneStructures.BeeEye`, `beeEyeMeshes`) i w plikach wizualizatora (cad-service: `bee_eye_model`, `bee_eye_parts`) — pliki po wdrożeniu cad-service i „Przelicz”. W Capture głowa jest nadal z biblioteki Capture (typ „A.leda B-EYE K10”).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

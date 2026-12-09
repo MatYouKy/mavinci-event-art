@@ -947,10 +947,13 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         portman = structures.portman_model(entry) if structures.fixture_kind(ftype) == "retro" else None
         # Głowa ruchoma wash (u455): liczba diod z nazwy karty („19x15” — 19 diod w głowicy).
         leds = structures.led_count(entry) if structures.fixture_kind(ftype) == "moving_head" and look == "cells" else None
+        # Claypaky A.leda B-EYE K10 (u470, structures.py): bryła z rysunku producenta (marka i model karty), nie z wymiarów karty.
+        bee_eye = structures.bee_eye_model(entry) if structures.fixture_kind(ftype) == "moving_head" else None
         uploaded = _model_key(geo, entry, hanging=True)
         key = uploaded or geo.register(
-            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or "", leds or 0),
-            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds))
+            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or "", leds or 0,
+                 *((bee_eye,) if bee_eye else ())),
+            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds, bee_eye))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")

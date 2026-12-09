@@ -49,6 +49,8 @@ struct FixtureSpec: Equatable {
     var layout: String?
     var portman: String? = nil
     var leds: Int? = nil
+    /// Claypaky A.leda B-EYE K10 (u470, "k10") z rysunku producenta zamiast bryły z wymiarów karty.
+    var beeEye: String? = nil
 
     static func of(_ entry: SceneCatalogEntry?) -> FixtureSpec {
         let light = entry?.light ?? [:]
@@ -56,7 +58,8 @@ struct FixtureSpec: Equatable {
         let cells = raw.flatMap { v -> Int? in v == v.rounded() && v >= 1 && v <= 64 ? Int(v) : nil }
         let layout = light["layout"]?.string
         let checked = layout == "hex" || layout == "line" ? layout : nil
-        return FixtureSpec(cells: cells, layout: checked, portman: SceneStructures.portman(entry), leds: SceneStructures.ledCount(entry))
+        return FixtureSpec(cells: cells, layout: checked, portman: SceneStructures.portman(entry), leds: SceneStructures.ledCount(entry),
+                           beeEye: SceneStructures.beeEyeModel(entry))
     }
 }
 
@@ -699,6 +702,7 @@ enum SceneStructures {
         let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
         let kind = FixtureAim.kind(type)
         if kind == "retro", let portman = spec.portman { return portmanMeshes(portman, mount: mount, aim: aim) }
+        if kind == "moving_head", spec.beeEye != nil { return beeEyeMeshes(mount: mount, aim: aim) }
         let style = kind == "moving_head" ? (look == "cells" ? "cells" : "lens") : "cells"
         let hanging = mount == "hanging"
         let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
@@ -1029,6 +1033,123 @@ enum SceneStructures {
             }
             return out
         }()
+    }
+
+    /// Model B-EYE z karty (u470, jak `beeEyeModel` w CRM): K10 w modelu albo nazwie i A.leda, Claypaky albo B-EYE / Bee Eye(s)
+    /// w marce, modelu albo nazwie (np. „A.LEDA Bee Eyes K10”) — "k10"; `nil` — inna głowa.
+    static func beeEyeModel(_ entry: SceneCatalogEntry?) -> String? {
+        guard let entry else { return nil }
+        let text = "\(entry.brand ?? "") \(entry.model ?? "") \(entry.name)"
+        func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        return has(#"\ba[.\s-]?leda\b|clay\s*-?paky|\bb-?eye\b|\bbee\s*-?eyes?\b"#) && has(#"\bk\s?-?10\b"#) ? "k10" : nil
+    }
+
+    /// Claypaky A.leda B-EYE K10 (u470, jak sekcja „A.leda B-EYE K10” w `visualizationStructures.ts` i `BEE_EYE_K10` w
+    /// `structures.py`) — z rysunku wymiarowego w instrukcji Claypaky, niezależnie od wymiarów karty: wysokość z głowicą w górę
+    /// 479 mm (zoom IN), poziomo 423 mm, szerokość przez jarzmo 358 mm, podstawa 360 × 253 mm, głowica Ø 248 mm (180 mm przed osią
+    /// pochylenia, 110 mm za nią), oś pochylenia 299 mm nad spodem; podstawa na stopkach z wyświetlaczem i uchwytami, obrotnica,
+    /// jarzmo z ramionami i pokrywami silników, głowica z kratką wentylacji, pierścieniem czoła i 19 soczewkami (1 + 6 + 12).
+    enum BeeEye {
+        static let height = 0.479, flat = 0.423, width = 0.358, pivot = 0.299
+        static let base = (d: 0.36, w: 0.253, h: 0.115, cut: 0.03, feet: 0.008, foot: 0.018, lip: 0.005)
+        static let head = (r: 0.124, front: 0.18, back: 0.11, rim: 0.03, recess: 0.008, vents: (-0.085, -0.02))
+        static let yoke = (turntable: 0.1, plate: (0.12, 0.135, 0.165), depth: 0.12, gap: 0.016, arm: 0.036, cover: 0.05, coverT: 0.003)
+        static let lenses = (count: 19, plate: 0.112, fill: 0.47, dome: 0.006)
+
+        /// Wysokość K10 stojącej nad spodem (jak `beeEyeHeight` w CRM): ramiona albo głowica pochylona o `tilt` (0° — 423 mm,
+        /// 90° — 479 mm).
+        static func top(tilt: Double) -> Double {
+            let t = Swift.max(-90, Swift.min(90, tilt)) * .pi / 180
+            let top = pivot + Swift.max(head.front * sin(t), -head.back * sin(t)) + head.r * cos(t)
+            return Swift.max(pivot + yoke.depth / 2, top)
+        }
+
+        /// Soczewki w płycie czoła (y, z od osi głowicy) i ich promień.
+        static func lensSpots() -> (pts: [SIMD2<Double>], r: Double) {
+            let pts = SceneStructures.hexPoints(lenses.count)
+            let reach = pts.map { ($0.x * $0.x + $0.y * $0.y).squareRoot() }.max() ?? 0
+            let pitch = lenses.plate / (reach + lenses.fill)
+            return (pts.map { $0 * pitch }, lenses.fill * pitch)
+        }
+    }
+
+    /// Bryła K10 (u470, jak `beeEyeMeshes` w CRM); `mount` — "hanging" (pod punktem montażu), "standing" albo "stand".
+    static func beeEyeMeshes(mount: String, aim: FixtureAim?) -> [StructureMesh] {
+        let hanging = mount == "hanging"
+        let a = (aim ?? FixtureAim.defaults("moving_head")).clamped("moving_head")
+        let id = "fx:bee-eye:k10:\(hanging ? "h" : "s"):\(Int((a.tilt * 10).rounded())):\(Int((a.pan * 10).rounded()))"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            beeEyeBuild(parts, a)
+            return parts.done(flip: hanging)
+        }
+    }
+
+    private static func beeEyeBuild(_ parts: Pieces, _ aim: FixtureAim) {
+        let K = BeeEye.self
+        let body = parts.of(fxBody), yokeP = parts.of(fxYoke), bezel = parts.of(fxBezel), glass = parts.of(fxCells)
+        let display = parts.of(fxDisplay)
+        let b = K.base
+        for (x, y) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let c = SIMD2<Double>(x * (b.d / 2 - 0.04), y * (b.w / 2 - 0.035))
+            bezel.frustum(SIMD3(c.x, c.y, 0), SIMD3(c.x, c.y, b.feet), b.foot, b.foot, 12)
+        }
+        body.prismZ(chamfered(b.d / 2, b.w / 2, b.cut), b.feet, b.h)
+        yokeP.prismZ(chamfered(b.d / 2 - b.lip, b.w / 2 - b.lip, b.cut), b.h, b.h + b.lip)
+        display.box(b.d / 2, b.d / 2 + 0.002, -0.045, 0.045, 0.055, 0.09)
+        for y in [-0.06, -0.075, 0.06, 0.075] { bezel.box(b.d / 2, b.d / 2 + 0.003, y - 0.005, y + 0.005, 0.068, 0.078) }
+        for side in [-1.0, 1.0] {
+            let y0 = side * (b.w / 2), y1 = side * (b.w / 2 + 0.022)
+            for x in [-0.07, 0.07] { body.box(x - 0.008, x + 0.008, Swift.min(y0, y1), Swift.max(y0, y1), 0.06, 0.075) }
+            body.box(-0.078, 0.078, Swift.min(y1, y1 - side * 0.012), Swift.max(y1, y1 - side * 0.012), 0.06, 0.075)
+        }
+        // Obrotnica, płyta jarzma, ramiona z pokrywami silników — obracane o `pan` razem z głowicą.
+        let k = K.yoke, pivot = K.pivot, h = K.head
+        let turned = parts.mark()
+        yokeP.frustum(SIMD3(0, 0, k.plate.0), SIMD3(0, 0, k.plate.1), k.turntable, 0.95 * k.turntable, 32)
+        let inner = h.r + k.gap, outer = inner + k.arm
+        yokeP.box(-k.depth / 2, k.depth / 2, -outer, outer, k.plate.1, k.plate.2)
+        for side in [-1.0, 1.0] {
+            let a0 = side * inner, a1 = side * outer
+            yokeP.box(-k.depth / 2, k.depth / 2, Swift.min(a0, a1), Swift.max(a0, a1), k.plate.2, pivot)
+            yokeP.frustum(SIMD3(0, a0, pivot), SIMD3(0, a1, pivot), k.depth / 2, k.depth / 2, 32)
+            bezel.frustum(SIMD3(0, a1, pivot), SIMD3(0, a1 + side * k.coverT, pivot), k.cover, 0.9 * k.cover, 32)
+            // Piasta głowicy na osi pochylenia, między głowicą a ramieniem.
+            yokeP.frustum(SIMD3(0, side * (h.r - 0.004), pivot), SIMD3(0, a0, pivot), 0.045, 0.045, 24)
+        }
+        // Głowica wzdłuż +x (przed pochyleniem): walec z wgłębioną kratką wentylacji, pierścień czoła, płyta z 19 soczewkami.
+        let z = pivot
+        let tilted = parts.mark()
+        body.frustum(SIMD3(-h.back, 0, z), SIMD3(-h.back + 0.015, 0, z), 0.85 * h.r, h.r, 32)
+        body.frustum(SIMD3(-h.back + 0.015, 0, z), SIMD3(h.vents.0, 0, z), h.r, h.r, 32)
+        bezel.frustum(SIMD3(h.vents.0, 0, z), SIMD3(h.vents.1, 0, z), h.r - 0.002, h.r - 0.002, 32, caps: false)
+        body.frustum(SIMD3(h.vents.1, 0, z), SIMD3(h.front - h.rim, 0, z), h.r, h.r, 32)
+        bezel.frustum(SIMD3(h.front - h.rim, 0, z), SIMD3(h.front, 0, z), h.r, 0.97 * h.r, 32, caps: false)
+        let plate = K.lenses.plate + 0.004
+        bezel.annulus(SIMD3(h.front, 0, z), SIMD3(1, 0, 0), plate, 0.97 * h.r, 32)
+        let plateX = h.front - h.recess
+        bezel.frustum(SIMD3(plateX, 0, z), SIMD3(h.front, 0, z), plate, plate, 32, caps: false)
+        yokeP.frustum(SIMD3(plateX - 0.002, 0, z), SIMD3(plateX, 0, z), plate, plate, 32)
+        let spots = K.lensSpots()
+        for p in spots.pts {
+            glass.frustum(SIMD3(plateX, p.x, z + p.y), SIMD3(plateX + K.lenses.dome, p.x, z + p.y), spots.r, 0.55 * spots.r, 16)
+        }
+        parts.rotateSince(tilted, pivot: SIMD3(0, 0, z), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
+        parts.rotateSince(turned, pivot: SIMD3(0, 0, 0), axis: SIMD3(0, 0, 1), angle: aim.pan * .pi / 180)
+    }
+
+    /// Światło K10 (przed obrotem wiszącej): środek czoła i 19 soczewek, pochylone i obrócone z głowicą.
+    private static func beeEyeBeam(_ aim: FixtureAim)
+        -> (origins: [SIMD3<Double>], dir: SIMD3<Double>, cells: [SIMD3<Double>], radius: Double, aperture: Double) {
+        let K = BeeEye.self
+        let t = -aim.tilt * .pi / 180, pan = aim.pan * .pi / 180
+        let pv = SIMD3<Double>(0, 0, K.pivot), o = SIMD3<Double>(0, 0, 0)
+        let y = SIMD3<Double>(0, 1, 0), z = SIMD3<Double>(0, 0, 1)
+        let face = K.head.front - K.head.recess + K.lenses.dome
+        func place(_ p: SIMD3<Double>) -> SIMD3<Double> { rotated(rotated(p, pivot: pv, axis: y, angle: t), pivot: o, axis: z, angle: pan) }
+        let spots = K.lensSpots()
+        let dir = rotated(rotated(SIMD3(1, 0, 0), pivot: o, axis: y, angle: t), pivot: o, axis: z, angle: pan)
+        return ([place(SIMD3(face, 0, K.pivot))], dir, spots.pts.map { place(SIMD3(face, $0.x, K.pivot + $0.y)) }, spots.r, K.lenses.plate)
     }
 
     /// Model Portman z karty (u439, jak `portmanModel` w CRM): marka Portman (albo nazwa od „Portman”) i P1 / P2 w modelu albo
@@ -1386,6 +1507,14 @@ enum SceneStructures {
             cells = f.centers.map { rotated(SIMD3(0, $0, face), pivot: f.pivot, axis: y, angle: t) }
             radius = f.lens
             aperture = Swift.min(length / 2, 0.2)
+        case "moving_head" where spec.beeEye != nil:
+            // Claypaky A.leda B-EYE K10 (u470): czoło i soczewki z rysunku producenta.
+            let b = beeEyeBeam(a)
+            origins = b.origins
+            dir = b.dir
+            cells = b.cells
+            radius = b.radius
+            aperture = b.aperture
         default:
             let style = look == "cells" ? "cells" : "lens"
             let f = movingHeadFrame(style, W, D, Hh)

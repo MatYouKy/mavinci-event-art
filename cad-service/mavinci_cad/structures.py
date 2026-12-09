@@ -476,18 +476,21 @@ def clamp_aim(ftype: str, aim) -> tuple[float, float]:
 
 
 def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
-                  leds=None):
+                  leds=None, bee_eye=None):
     """Urządzenie z wymiarów karty — jak ``fixtureMeshes`` w CRM (stojące: podstawa na z = 0; wiszące: obrót o 180° wokół X);
     ``aim`` — (pochylenie, obrót) głowicy [°], brak — domyślne; ``cells`` / ``layout`` (u414) — komórki / sekcje / diody i układ
     komórek lampy retro z karty; ``portman`` (u439, ``portman_model``) — lampa retro Portman P1 / P2 EVO z rysunków producenta
     (``mount``: ``hanging``, ``standing`` — P2 na podstawie z przedłużką — albo ``stand``); ``leds`` (u455, ``led_count``) —
-    diody głowy ruchomej wash z nazwy karty („19x15” — 19), brak albo 7 — siedem soczewek."""
+    diody głowy ruchomej wash z nazwy karty („19x15” — 19), brak albo 7 — siedem soczewek; ``bee_eye`` (u470, ``bee_eye_model``) —
+    głowa ruchoma Claypaky A.leda B-EYE K10 z rysunku producenta."""
     W, D, Hh = max(0.05, w), max(0.05, d), max(0.05, h)
     kind = fixture_kind(ftype)
     style = ("cells" if look == "cells" else "lens") if kind == "moving_head" else "cells"
     tilt, pan = clamp_aim(kind, aim)
     if kind == "retro" and portman in ("p1", "p2"):
         return portman_parts(portman, mount, tilt)
+    if kind == "moving_head" and bee_eye == "k10":
+        return bee_eye_parts(mount, tilt, pan)
     n = cells if isinstance(cells, int) and not isinstance(cells, bool) and 1 <= cells <= 64 else None
     lay = layout if layout in ("hex", "line") else None
     parts = _Pieces()
@@ -779,6 +782,110 @@ PORTMAN_P2 = {
     "base": {"t": 0.007, "socket": 0.016, "socket_top": 0.049, "tube": 0.026},
 }
 PORTMAN_LABEL = {"p1": "Portman P1 EVO", "p2": "Portman P2 EVO"}
+
+
+# --- Claypaky A.leda B-EYE K10 (u470) ---------------------------------------------------------------------------------------
+# Z rysunku wymiarowego w instrukcji Claypaky (jak ``BEE_EYE_K10`` w CRM i ``SceneStructures.BeeEye`` na Macu): wysokość z głowicą
+# w górę 479 mm (zoom IN), poziomo 423 mm, szerokość przez jarzmo 358 mm, podstawa 360 × 253 mm, głowica Ø 248 mm (180 mm przed osią
+# pochylenia, 110 mm za nią), oś pochylenia 299 mm nad spodem; 19 soczewek (1 + 6 + 12) w płycie czoła. Grubości ramion, stopek
+# i uchwytów — ze zdjęć.
+BEE_EYE_K10 = {
+    "height": 0.479, "flat": 0.423, "width": 0.358,
+    "base": {"d": 0.36, "w": 0.253, "h": 0.115, "cut": 0.03, "feet": 0.008, "foot": 0.018, "lip": 0.005},
+    "pivot": 0.299,
+    "head": {"r": 0.124, "front": 0.18, "back": 0.11, "rim": 0.03, "recess": 0.008, "vents": (-0.085, -0.02)},
+    "yoke": {"turntable": 0.1, "plate": (0.12, 0.135, 0.165), "depth": 0.12, "gap": 0.016, "arm": 0.036, "cover": 0.05, "cover_t": 0.003},
+    "lenses": {"count": 19, "plate": 0.112, "fill": 0.47, "dome": 0.006},
+}
+
+
+def bee_eye_model(entry) -> str | None:
+    """Model B-EYE z karty — jak ``beeEyeModel`` w CRM: K10 w modelu albo nazwie i A.leda, Claypaky albo B-EYE / Bee Eye(s) w marce,
+    modelu albo nazwie; ``None`` — inna głowa."""
+    if entry is None:
+        return None
+    text = " ".join(str(getattr(entry, k, None) or "") for k in ("brand", "model", "name"))
+    family = re.search(r"\ba[.\s-]?leda\b|clay\s*-?paky|\bb-?eye\b|\bbee\s*-?eyes?\b", text, re.I)
+    return "k10" if family and re.search(r"\bk\s?-?10\b", text, re.I) else None
+
+
+def bee_eye_height(tilt: float) -> float:
+    """Wysokość K10 stojącej nad spodem (jak ``beeEyeHeight`` w CRM): ramiona albo głowica pochylona o ``tilt``."""
+    k = BEE_EYE_K10
+    t = math.radians(max(-90.0, min(90.0, tilt)))
+    head = k["pivot"] + max(k["head"]["front"] * math.sin(t), -k["head"]["back"] * math.sin(t)) + k["head"]["r"] * math.cos(t)
+    return max(k["pivot"] + k["yoke"]["depth"] / 2, head)
+
+
+def _bee_eye_lenses():
+    lenses = BEE_EYE_K10["lenses"]
+    pts = hex_points(lenses["count"])
+    reach = max(math.hypot(x, y) for x, y in pts)
+    pitch = lenses["plate"] / (reach + lenses["fill"])
+    return [(x * pitch, y * pitch) for x, y in pts], lenses["fill"] * pitch
+
+
+def _bee_eye(parts: _Pieces, tilt: float, pan: float) -> None:
+    """Bryła K10 — jak ``beeEyeMesh`` w CRM: podstawa na stopkach z wyświetlaczem i uchwytami, obrotnica, jarzmo z ramionami
+    i pokrywami silników, głowica z kratką wentylacji, pierścieniem czoła i 19 soczewkami."""
+    k = BEE_EYE_K10
+    body = parts.of(FIXTURE["body"])
+    yoke = parts.of(FIXTURE["yoke"])
+    bezel = parts.of(FIXTURE["bezel"])
+    glass = parts.of(FIXTURE["cells"])
+    display = parts.of(FIXTURE["display"])
+    b = k["base"]
+    for x, y in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        c = (x * (b["d"] / 2 - 0.04), y * (b["w"] / 2 - 0.035))
+        bezel.frustum((c[0], c[1], 0.0), (c[0], c[1], b["feet"]), b["foot"], b["foot"], 12, True)
+    body.prism_z(_chamfered(b["d"] / 2, b["w"] / 2, b["cut"]), b["feet"], b["h"])
+    yoke.prism_z(_chamfered(b["d"] / 2 - b["lip"], b["w"] / 2 - b["lip"], b["cut"]), b["h"], b["h"] + b["lip"])
+    display.box(b["d"] / 2, b["d"] / 2 + 0.002, -0.045, 0.045, 0.055, 0.09)
+    for y in (-0.06, -0.075, 0.06, 0.075):
+        bezel.box(b["d"] / 2, b["d"] / 2 + 0.003, y - 0.005, y + 0.005, 0.068, 0.078)
+    for side in (-1, 1):
+        y0, y1 = side * (b["w"] / 2), side * (b["w"] / 2 + 0.022)
+        for x in (-0.07, 0.07):
+            body.box(x - 0.008, x + 0.008, min(y0, y1), max(y0, y1), 0.06, 0.075)
+        body.box(-0.078, 0.078, min(y1, y1 - side * 0.012), max(y1, y1 - side * 0.012), 0.06, 0.075)
+    yk = k["yoke"]
+    turned = parts.mark()
+    yoke.frustum((0.0, 0.0, yk["plate"][0]), (0.0, 0.0, yk["plate"][1]), yk["turntable"], 0.95 * yk["turntable"], 32, True)
+    inner = k["head"]["r"] + yk["gap"]
+    outer = inner + yk["arm"]
+    yoke.box(-yk["depth"] / 2, yk["depth"] / 2, -outer, outer, yk["plate"][1], yk["plate"][2])
+    for side in (-1, 1):
+        a0, a1 = side * inner, side * outer
+        yoke.box(-yk["depth"] / 2, yk["depth"] / 2, min(a0, a1), max(a0, a1), yk["plate"][2], k["pivot"])
+        yoke.frustum((0.0, a0, k["pivot"]), (0.0, a1, k["pivot"]), yk["depth"] / 2, yk["depth"] / 2, 32, True)
+        bezel.frustum((0.0, a1, k["pivot"]), (0.0, a1 + side * yk["cover_t"], k["pivot"]), yk["cover"], 0.9 * yk["cover"], 32, True)
+        yoke.frustum((0.0, side * (k["head"]["r"] - 0.004), k["pivot"]), (0.0, a0, k["pivot"]), 0.045, 0.045, 24, True)
+    h = k["head"]
+    tilted = parts.mark()
+    z = k["pivot"]
+    body.frustum((-h["back"], 0.0, z), (-h["back"] + 0.015, 0.0, z), 0.85 * h["r"], h["r"], 32, True)
+    body.frustum((-h["back"] + 0.015, 0.0, z), (h["vents"][0], 0.0, z), h["r"], h["r"], 32, True)
+    bezel.frustum((h["vents"][0], 0.0, z), (h["vents"][1], 0.0, z), h["r"] - 0.002, h["r"] - 0.002, 32, False)
+    body.frustum((h["vents"][1], 0.0, z), (h["front"] - h["rim"], 0.0, z), h["r"], h["r"], 32, True)
+    bezel.frustum((h["front"] - h["rim"], 0.0, z), (h["front"], 0.0, z), h["r"], 0.97 * h["r"], 32, False)
+    plate = k["lenses"]["plate"] + 0.004
+    bezel.annulus((h["front"], 0.0, z), (1.0, 0.0, 0.0), plate, 0.97 * h["r"], 32)
+    plate_x = h["front"] - h["recess"]
+    bezel.frustum((plate_x, 0.0, z), (h["front"], 0.0, z), plate, plate, 32, False)
+    yoke.frustum((plate_x - 0.002, 0.0, z), (plate_x, 0.0, z), plate, plate, 32, True)
+    pts, r = _bee_eye_lenses()
+    for ly, lz in pts:
+        glass.frustum((plate_x, ly, z + lz), (plate_x + k["lenses"]["dome"], ly, z + lz), r, 0.55 * r, 16, True)
+    parts.rotate_since(tilted, (0.0, 0.0, z), (0.0, 1.0, 0.0), math.radians(-tilt))
+    parts.rotate_since(turned, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), math.radians(pan))
+
+
+def bee_eye_parts(mount: str, tilt: float = 45.0, pan: float = 0.0):
+    """Części K10 (u470); ``mount`` — ``hanging`` (pod punktem montażu) albo stojąca."""
+    tilt, pan = clamp_aim("moving_head", (tilt, pan))
+    parts = _Pieces()
+    _bee_eye(parts, tilt, pan)
+    return parts.done(flip=mount == "hanging")
 
 
 def portman_model(entry) -> str | None:
@@ -1770,11 +1877,11 @@ def lift_mesh(height: float) -> trimesh.Trimesh:
 
 
 def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
-                 leds=None) -> trimesh.Trimesh:
+                 leds=None, bee_eye=None) -> trimesh.Trimesh:
     """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy, ``cells`` /
     ``layout`` — komórki i układ z karty (u414), ``portman`` — lampa Portman P1 / P2 EVO (u439; P2 bez podstawy), ``leds`` —
-    diody głowy ruchomej wash (u455)."""
-    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman, leds))
+    diody głowy ruchomej wash (u455), ``bee_eye`` — A.leda B-EYE K10 (u470)."""
+    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman, leds, bee_eye))
 
 
 # --- gotowe modele głośników --------------------------------------------------------------------------------------------------

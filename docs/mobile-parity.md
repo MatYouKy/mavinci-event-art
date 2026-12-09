@@ -3603,3 +3603,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `barLens`, `barFrame`, `bar`, światło belki (`VisualizationStructures.swift`).
 - cad-service: `BAR_LENS`, `_bar_frame`, `_bar` (`structures.py`), test `test_retro_and_bar_fixtures`, README.
 - iPhone: bez zmian.
+
+## u470 — głowa ruchoma A.leda B-EYE K10 z rysunku Claypaky
+
+- CRM: `BEE_EYE_K10`, `beeEyeModel`, `beeEyeHeight`, `beeEyeMeshes`, `beeEyeBeam`, `FixtureSpec.beeEye` (`visualizationStructures.ts`); `isBeeEye`, obrys i wysokość elementu (`visualizationScene.ts`).
+- Mac: `SceneStructures.BeeEye`, `beeEyeModel`, `beeEyeMeshes`, `beeEyeBeam`, `FixtureSpec.beeEye` (`VisualizationStructures.swift`); `SceneGeometry.isBeeEye`, obrys i wysokość (`VisualizationModels.swift`).
+- cad-service: `BEE_EYE_K10`, `bee_eye_model`, `bee_eye_height`, `bee_eye_parts`, `fixture_parts` / `fixture_mesh` z `bee_eye` (`structures.py`), klucz bryły w `geometry.py`, test `test_bee_eye_k10`, README.
+- iPhone: bez zmian.
