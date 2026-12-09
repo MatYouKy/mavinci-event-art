@@ -487,6 +487,73 @@ enum SceneGroups {
         }
     }
 
+    // MARK: Przód sceny (u465, jak w CRM)
+
+    /// Zwrócone przodem do widowni (krzesła — do sceny): przy odwróceniu przodu sceny obracają się do nowej widowni.
+    static let stageFacingKinds: [SceneKind] = [.speaker, .speaker_line, .led_wall, .tv, .dj_booth, .seating]
+
+    /// Odwrócenie przodu sceny: elementy po zmianie; `moved` — z najniższej grupy sceny (obrócone razem z nią), `turned` — poza
+    /// grupą, przodem do nowej widowni, `locked` — zablokowane (u461), bez zmian.
+    struct StageFlip {
+        let items: [SceneItem]
+        let moved: Int
+        let turned: Int
+        let locked: Int
+    }
+
+    /// Odwrócenie przodu sceny (u465): scena obraca się o 180° wokół środka swojego obrysu (obrys zostaje, przód przechodzi na
+    /// przeciwną krawędź), elementy z jej najniższej grupy — razem z nią, wokół tego samego środka (schody z przodu sceny zostają
+    /// z przodu). Głośniki, linie głośników, ekrany LED, telewizory, stanowiska DJ i krzesła poza tą grupą zostają na miejscu,
+    /// a ich kierunek odbija się względem poprzecznej osi sceny — przodem do nowej widowni, z tym samym skosem. Zablokowane
+    /// zostają; `nil` — brak sceny albo scena zablokowana.
+    static func flipStage(_ items: [SceneItem], stageId: String) -> StageFlip? {
+        guard let stage = items.first(where: { $0.id == stageId && $0.kind == .stage }), !stage.isLocked else { return nil }
+        let d = stage.rotation
+        let depth = stage.number("depth", 4)
+        let t = d * .pi / 180
+        let cx = stage.x - depth / 2 * cos(t), cy = stage.y - depth / 2 * sin(t)
+        let group = path(stage).last
+        func turn(_ item: SceneItem) -> SceneItem {
+            var next = item
+            next.x = r3(2 * cx - item.x)
+            next.y = r3(2 * cy - item.y)
+            next.rotation = SceneGeometry.normalize(item.rotation + 180)
+            return next
+        }
+        var moved = 0, turned = 0, locked = 0
+        let next = items.map { item -> SceneItem in
+            if item.id == stage.id { return turn(item) }
+            let inGroup = group.map { path(item).contains($0) } ?? false
+            guard inGroup || stageFacingKinds.contains(item.kind) else { return item }
+            let rotation = inGroup ? item.rotation : SceneGeometry.normalize(180 + 2 * d - item.rotation)
+            if !inGroup && abs(SceneGeometry.normalize(rotation - item.rotation)) < 0.01 { return item }
+            if item.isLocked {
+                locked += 1
+                return item
+            }
+            if inGroup {
+                moved += 1
+                return turn(item)
+            }
+            turned += 1
+            var copy = item
+            copy.rotation = rotation
+            return copy
+        }
+        return StageFlip(items: next, moved: moved, turned: turned, locked: locked)
+    }
+
+    /// Komunikat po odwróceniu przodu sceny; `manualAxis` — oś symetrii ustawiona ręcznie (jej kierunek się nie zmienia).
+    static func stageFlipText(_ flip: StageFlip, manualAxis: Bool) -> String {
+        [
+            "Przód sceny odwrócony — widownia po drugiej stronie.",
+            flip.moved > 0 ? "Z grupą sceny: \(elementsLabel(flip.moved))." : "",
+            flip.turned > 0 ? "Przodem do nowej widowni: \(elementsLabel(flip.turned))." : "",
+            flip.locked > 0 ? "Zablokowane (\(flip.locked)) bez zmian." : "",
+            manualAxis ? "Oś symetrii jest ustawiona ręcznie — jej kierunek się nie zmienił." : "",
+        ].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     // MARK: Biblioteka grup
 
     static let blockNameLimit = 80

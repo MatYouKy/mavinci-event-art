@@ -1686,6 +1686,8 @@ struct VisualizationItemPanel: View {
         let layout = SceneStage.layout(item, entry?.catalog)
         let cover = SceneStage.cover(item.params)
         let top = SceneStage.top(item.params)
+        let room = store.stageRoom(item)
+        let itemID = item.id
         func setCover(_ change: @escaping (inout SceneItem) -> Void) {
             store.update(item.id) { target in
                 change(&target)
@@ -1693,6 +1695,16 @@ struct VisualizationItemPanel: View {
             }
         }
         return VStack(alignment: .leading, spacing: 6) {
+            // Przód sceny (u465): odwrócenie w miejscu; ostrzeżenie, gdy przed sceną prawie nie ma miejsca do ściany.
+            HStack(spacing: 8) {
+                Button { store.flipStageFront(itemID) } label: { Label("Odwróć przód sceny", systemImage: "arrow.left.arrow.right") }
+                    .controlSize(.small)
+                    .disabled(!store.canEdit || fixed)
+                    .help("Przód na przeciwnej krawędzi — scena zostaje w miejscu")
+                if SceneLayout.stageFacesWall(room), let front = room.front {
+                    Text("Przed sceną tylko \(format(front)) m do ściany.").font(.caption).foregroundStyle(.orange)
+                }
+            }
             Text("Podesty \(format(layout.across)) × \(format(layout.along)) m: \(layout.cols) × \(layout.rows) = \(layout.cols * layout.rows) szt.")
                 .font(.caption).foregroundStyle(.secondary)
             if !layout.fits {

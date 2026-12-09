@@ -402,6 +402,73 @@ export function rotateSelection(items: SceneItem[], selection: Iterable<string>,
   });
 }
 
+// MARK: Przód sceny (u465)
+
+/** Zwrócone przodem do widowni (krzesła — do sceny): przy odwróceniu przodu sceny obracają się do nowej widowni. */
+export const STAGE_FACING_KINDS: SceneKind[] = ['speaker', 'speaker_line', 'led_wall', 'tv', 'dj_booth', 'seating'];
+
+/** Odwrócenie przodu sceny: elementy po zmianie i liczby do komunikatu. */
+export interface StageFlip {
+  items: SceneItem[];
+  /** Z najniższej grupy sceny (np. schody dodane z panelu sceny) — obrócone razem ze sceną. */
+  moved: number;
+  /** Poza grupą sceny, `STAGE_FACING_KINDS` — w miejscu, przodem do nowej widowni. */
+  turned: number;
+  /** Zablokowane (u461) — bez zmian. */
+  locked: number;
+}
+
+/**
+ * Odwrócenie przodu sceny (u465): scena obraca się o 180° wokół środka swojego obrysu (obrys zostaje, przód przechodzi na
+ * przeciwną krawędź), elementy z jej najniższej grupy — razem z nią, wokół tego samego środka (schody z przodu sceny zostają
+ * z przodu). Głośniki, linie głośników, ekrany LED, telewizory, stanowiska DJ i krzesła poza tą grupą zostają na miejscu,
+ * a ich kierunek odbija się względem poprzecznej osi sceny — przodem do nowej widowni, z tym samym skosem. Zablokowane zostają;
+ * `null` — brak sceny albo scena zablokowana.
+ */
+export function flipStage(items: SceneItem[], stageId: string): StageFlip | null {
+  const stage = items.find((i) => i.id === stageId && i.kind === 'stage');
+  if (!stage || stage.locked) return null;
+  const d = stage.rotation;
+  const depth = Number.isFinite(Number(stage.params.depth)) ? Number(stage.params.depth) : 4;
+  const cx = stage.x - (depth / 2) * Math.cos((d * Math.PI) / 180);
+  const cy = stage.y - (depth / 2) * Math.sin((d * Math.PI) / 180);
+  const path = groupPath(stage);
+  const group = path.length ? path[path.length - 1] : null;
+  const turn = (item: SceneItem): SceneItem => ({ ...item, x: r3(2 * cx - item.x), y: r3(2 * cy - item.y), rotation: normalizeDegrees(item.rotation + 180) });
+  let moved = 0;
+  let turned = 0;
+  let locked = 0;
+  const next = items.map((item) => {
+    if (item.id === stage.id) return turn(item);
+    const inGroup = group !== null && groupPath(item).includes(group);
+    if (!inGroup && !STAGE_FACING_KINDS.includes(item.kind)) return item;
+    const rotation = inGroup ? item.rotation : normalizeDegrees(180 + 2 * d - item.rotation);
+    if (!inGroup && Math.abs(normalizeDegrees(rotation - item.rotation)) < 0.01) return item;
+    if (item.locked) {
+      locked += 1;
+      return item;
+    }
+    if (inGroup) {
+      moved += 1;
+      return turn(item);
+    }
+    turned += 1;
+    return { ...item, rotation };
+  });
+  return { items: next, moved, turned, locked };
+}
+
+/** Komunikat po odwróceniu przodu sceny; `manualAxis` — oś symetrii ustawiona ręcznie (jej kierunek się nie zmienia). */
+export function stageFlipText(flip: Pick<StageFlip, 'moved' | 'turned' | 'locked'>, manualAxis: boolean): string {
+  return [
+    'Przód sceny odwrócony — widownia po drugiej stronie.',
+    flip.moved ? `Z grupą sceny: ${elementsLabel(flip.moved)}.` : '',
+    flip.turned ? `Przodem do nowej widowni: ${elementsLabel(flip.turned)}.` : '',
+    flip.locked ? `Zablokowane (${flip.locked}) bez zmian.` : '',
+    manualAxis ? 'Oś symetrii jest ustawiona ręcznie — jej kierunek się nie zmienił.' : '',
+  ].filter(Boolean).join(' ');
+}
+
 // MARK: Biblioteka grup
 
 /** Zapisana grupa z biblioteki (`op=blocks`). */

@@ -946,8 +946,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         SceneGeometry.ceiling(payload?.plan, chosen: payload?.visualization.parts ?? [], room: payload?.plan == nil ? room : nil)
     }
 
-    /// Nowy element w punkcie: kierunek jak scena (krzesła w rzędach — przodem do sceny), dekoracje na powierzchni pod spodem,
-    /// okna i drzwi przy najbliższej ścianie (`dropped` — upuszczone z palety: przyciąganie tylko z bliska).
+    /// Nowy element w punkcie: kierunek jak scena (krzesła w rzędach — przodem do sceny), scena przy ścianie — tyłem do niej (u465),
+    /// dekoracje na powierzchni pod spodem, okna i drzwi przy najbliższej ścianie (`dropped` — upuszczone z palety: przyciąganie
+    /// tylko z bliska).
     func add(_ chosen: SceneKind, entry: SceneCatalogItem?, at point: CGPoint, preset: String? = nil, dropped: Bool = false,
              standsReady: Bool = false) {
         // Kula lustrzana (u452), słupki z kordonem (u454) i telewizor (u460) wybrane jako „inny sprzęt” — od razu jako kula /
@@ -974,6 +975,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         let stageHeight = stage?.number("height", 0) ?? 0
         let rotation = kind == .stage ? 0 : kind == .seating ? SceneGeometry.normalize((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0
         var item = SceneGeometry.newItem(kind, at: point, rotation: rotation, entry: entry, stageHeight: stageHeight, preset: preset)
+        // Scena przy ścianie (u465): tyłem do niej, przodem do sali.
+        if kind == .stage {
+            let placed = SceneLayout.stagePlacement(item.x, item.y, depth: item.number("depth", 4), walls: wallSegments)
+            item.x = placed.x; item.y = placed.y; item.rotation = placed.rotation
+        }
         if kind == .table_round || kind == .table_rect { item.name = "Stół \(items.filter { $0.kind == .table_round || $0.kind == .table_rect }.count + 1)" }
         if kind == .buffet { item.name = "Bufet \(items.filter { $0.kind == .buffet }.count + 1)" }
         if kind.stackable { item.z = SceneGeometry.surfaceTop(item.x, item.y, items: items) }
@@ -1608,6 +1614,17 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Schody z magazynu do sceny (u449): pasujące do jej wysokości; `nil` — brak schodów w katalogu.
     func stageStairs(_ stage: SceneItem) -> (entry: SceneCatalogItem, fits: Bool)? {
         SceneStage.stairsEntry(fullCatalog, height: SceneStage.height(stage))
+    }
+
+    /// Miejsce przed sceną i za nią do ścian sali (u465, panel sceny).
+    func stageRoom(_ stage: SceneItem) -> (front: Double?, back: Double?) { SceneLayout.stageRoom(stage, walls: wallSegments) }
+
+    /// Odwrócenie przodu sceny (u465, jak w CRM): scena w miejscu (przód na drugiej krawędzi), jej grupa razem z nią, głośniki,
+    /// ekrany, stanowiska DJ i krzesła — przodem do nowej widowni. Jeden krok cofania.
+    func flipStageFront(_ stageId: String) {
+        guard canEdit, !refuseLocked([stageId], "odwrócić"), let result = SceneGroups.flipStage(items, stageId: stageId) else { return }
+        apply(result.items)
+        workspace?.snack = Snack(kind: .success, text: SceneGroups.stageFlipText(result, manualAxis: axisSetting != nil))
     }
 
     /// Co stoi na sztycy subwoofera (u446): wartość wyboru (`other` — inny element z szybkiego łączenia, pusty — nic).

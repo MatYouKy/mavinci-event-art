@@ -88,6 +88,76 @@ enum SceneLayout {
         return (CGPoint(x: axis.x + dx * lo, y: axis.y + dy * lo), CGPoint(x: axis.x + dx * hi, y: axis.y + dy * hi))
     }
 
+    // MARK: Przód sceny (u465, jak w CRM)
+
+    /// Przed sceną mniej niż tyle metrów do ściany, a za nią więcej — przód sceny chyba w złą stronę.
+    static let stageFrontMin = 2.0
+
+    /// Odległość od punktu w kierunku `deg` do najbliższej ściany (płaska lista odcinków x1, y1, x2, y2); `nil` — bez ściany.
+    static func wallDistance(_ x: Double, _ y: Double, _ deg: Double, walls: [Double]) -> Double? {
+        let dx = cos(rad(deg)), dy = sin(rad(deg))
+        var best: Double?
+        var i = 0
+        while i + 3 < walls.count {
+            let ex = walls[i + 2] - walls[i], ey = walls[i + 3] - walls[i + 1]
+            let den = dx * ey - dy * ex
+            if abs(den) >= 1e-12 {
+                let wx = walls[i] - x, wy = walls[i + 1] - y
+                let t = (wx * ey - wy * ex) / den
+                let u = (wx * dy - wy * dx) / den
+                if t > 1e-6 && u >= -1e-9 && u <= 1 + 1e-9 && (best == nil || t < best!) { best = t }
+            }
+            i += 4
+        }
+        return best.map { r3($0) }
+    }
+
+    /// Miejsce przed sceną i za nią do ścian [m] — od przedniej i od tylnej krawędzi, w osi sceny; `nil` — bez ściany w tę stronę.
+    /// Promień zaczyna się 0,5 m w głębi sceny (ściana równo z krawędzią albo przecięta przez scenę — 0 m).
+    static func stageRoom(_ stage: SceneItem, walls: [Double]) -> (front: Double?, back: Double?) {
+        let depth = stage.number("depth", 4)
+        let inset = Swift.min(depth / 2, 0.5)
+        let c = cos(rad(stage.rotation)), s = sin(rad(stage.rotation))
+        func reach(_ along: Double, _ deg: Double) -> Double? {
+            wallDistance(stage.x + along * c, stage.y + along * s, deg, walls: walls).map { r3(Swift.max(0, $0 - inset)) }
+        }
+        return (reach(-inset, stage.rotation), reach(-depth + inset, stage.rotation + 180))
+    }
+
+    /// Przód sceny chyba w złą stronę: przed sceną mniej niż `stageFrontMin` do ściany, a za sceną więcej miejsca.
+    static func stageFacesWall(_ room: (front: Double?, back: Double?)) -> Bool {
+        guard let front = room.front, front < stageFrontMin else { return false }
+        return room.back.map { $0 > front } ?? true
+    }
+
+    /// Nowa scena bliżej ściany niż tyle metrów staje tyłem przy niej (jak okna i drzwi upuszczone przy ścianie).
+    static let stageWallSnap = 1.5
+
+    /// Nowa scena (u465): punkt bliżej ściany niż `stageWallSnap` — scena staje tyłem przy tej ścianie (tylna krawędź na ścianie),
+    /// przodem do sali, prostopadle do ściany; dalej od ścian — 0° (widownia wzdłuż +X rzutu), w punkcie. Ściany — płaska lista
+    /// odcinków (x1, y1, x2, y2).
+    static func stagePlacement(_ x: Double, _ y: Double, depth: Double, walls: [Double]) -> (x: Double, y: Double, rotation: Double) {
+        var best: (d: Double, nx: Double, ny: Double, side: Double)?
+        var i = 0
+        while i + 3 < walls.count {
+            defer { i += 4 }
+            let ax = walls[i], ay = walls[i + 1], vx = walls[i + 2] - ax, vy = walls[i + 3] - ay
+            let len = hypot(vx, vy)
+            if len < 1e-6 { continue }
+            let t = Swift.max(0, Swift.min(1, ((x - ax) * vx + (y - ay) * vy) / (len * len)))
+            let d = hypot(x - ax - vx * t, y - ay - vy * t)
+            // Strona ściany, po której jest punkt (normalna w stronę sali); punkt na linii ściany — strona nieznana.
+            let side = ((x - ax) * -vy + (y - ay) * vx) / len
+            if d > stageWallSnap || abs(side) < 1e-6 { continue }
+            if let best, d >= best.d { continue }
+            let sign: Double = side > 0 ? 1 : -1
+            best = (d, -vy / len * sign, vx / len * sign, abs(side))
+        }
+        guard let best else { return (x, y, 0) }
+        let shift = depth - best.side
+        return (r3(x + shift * best.nx), r3(y + shift * best.ny), SceneGeometry.normalize(atan2(best.ny, best.nx) * 180 / .pi))
+    }
+
     // MARK: Pierścienie przejść
 
     static let ringKinds: Set<SceneKind> = SceneClearance.kinds

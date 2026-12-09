@@ -34,15 +34,16 @@ import {
   type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
-  CLEARANCE_WALL, axisCoords, axisPoint, clearanceCheck, sceneAxis, speakerCoverage, standingAreas, type Polygon,
+  CLEARANCE_WALL, axisCoords, axisPoint, clearanceCheck, sceneAxis, speakerCoverage, stageFacesWall, stagePlacement, stageRoom, standingAreas,
+  type Polygon,
 } from '@/lib/CRM/visualizations/visualizationLayout';
 import {
   POWER_RATINGS_400, powerCapacityW, powerLoad, powerPointLabel, type VisualizationPower,
 } from '@/lib/CRM/visualizations/visualizationPower';
 import {
   ALIGN_MODES, BLOCK_NAME_MAX, SCENE_DIRECTIONS, alignSelection, blockFromSelection, centerOnAxis, clickSelection, distributeSelection,
-  duplicateInPlace, duplicateNearby, duplicateSelection, elementsLabel, groupPath, groupSelection, groupTree, groupMembers, dissolve, mirrorSelection, nextGroupName,
-  placeBlock, rotateSelection, selectionUnits, ungroupSelection, usedGroupNames, type AlignMode, type CopyResult, type SceneBlock,
+  duplicateInPlace, duplicateNearby, duplicateSelection, elementsLabel, flipStage, groupPath, groupSelection, groupTree, groupMembers, dissolve, mirrorSelection,
+  nextGroupName, placeBlock, rotateSelection, selectionUnits, stageFlipText, ungroupSelection, usedGroupNames, type AlignMode, type CopyResult, type SceneBlock,
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
 import { screenSpans, snapToWall, standSupport, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
@@ -886,6 +887,23 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const stairsFor = (item: SceneItem) => item.kind === 'stage'
     ? { pick: stageStairsEntry(Object.values(allCatalog), stageHeightOf(item)), onAdd: (side: StageStairsSide) => addStairs(item.id, side) }
     : null;
+  /**
+   * Odwrócenie przodu sceny (u465): scena w miejscu (przód na drugiej krawędzi), jej grupa razem z nią, głośniki, ekrany,
+   * stanowiska DJ i krzesła — przodem do nowej widowni. Jeden krok cofania.
+   */
+  const flipStageFront = (stageId: string) => {
+    if (!canEdit || refuseLocked([stageId], 'odwrócić')) return;
+    const result = flipStage(latest.current, stageId);
+    if (!result) return;
+    apply(result.items);
+    showSnackbar(stageFlipText(result, !!settings.axis), 'success');
+  };
+  /** Przód sceny w panelu (u465): miejsce przed sceną do ściany i ostrzeżenie, gdy przód jest chyba w złą stronę. */
+  const stageFrontFor = (item: SceneItem) => {
+    if (item.kind !== 'stage') return null;
+    const room = stageRoom(item, walls);
+    return { front: room.front, wall: stageFacesWall(room), onFlip: () => flipStageFront(item.id) };
+  };
   const riderFor = (item: SceneItem) => {
     if (item.kind !== 'speaker') return null;
     const pole = speakerPole(item, catalogEntry(item));
@@ -1215,6 +1233,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     const many = units.length >= 2;
     const single = selection.length === 1 ? items.find((i) => i.id === selection[0]) : undefined;
+    // Odwrócenie przodu sceny (u465): w zaznaczeniu jedna scena (zwykle z grupą — schodami).
+    const stages = items.filter((i) => i.kind === 'stage' && selection.includes(i.id));
+    const menuStage = stages.length === 1 ? stages[0] : null;
     const entries: SceneMenuEntry[] = [
       { kind: 'item', label: 'Grupuj', shortcut: `${mod}G`, disabled: !canEdit || !many, onSelect: group },
       { kind: 'item', label: 'Rozgrupuj', shortcut: `⇧${mod}G`, disabled: !canEdit || !units.some((u) => u.group), onSelect: ungroup },
@@ -1262,6 +1283,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       { kind: 'item', label: 'Powiel…', disabled: !canEdit, onSelect: () => setRepeatOpen(true) },
       { kind: 'item', label: 'Powiel obok', shortcut: `${mod}D`, disabled: !canEdit, onSelect: duplicate },
       { kind: 'item', label: 'Obróć o 90°', disabled: !canEdit, onSelect: () => rotateBy(90) },
+      ...(menuStage ? [{ kind: 'item' as const, label: 'Odwróć przód sceny', disabled: !canEdit, onSelect: () => flipStageFront(menuStage.id) }] : []),
       ...(blocks ? [{ kind: 'item' as const, label: 'Zapisz w bibliotece…', disabled: !canSaveBlocks, onSelect: askSaveBlock }] : []),
       // Wspólny obraz na zaznaczone ekrany (u461).
       ...(spanScreens.length >= 2 ? [
@@ -1351,8 +1373,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   }, [plan, lines, room, shapes, baseRings]);
 
   /**
-   * Nowy element w punkcie (domyślnie środek widoku): kierunek jak scena (krzesła w rzędach — przodem do sceny), dekoracje
-   * na powierzchni pod spodem (stół, bufet, scena), okna i drzwi przy najbliższej ścianie.
+   * Nowy element w punkcie (domyślnie środek widoku): kierunek jak scena (krzesła w rzędach — przodem do sceny), scena przy
+   * ścianie — tyłem do niej (u465), dekoracje na powierzchni pod spodem (stół, bufet, scena), okna i drzwi przy najbliższej ścianie.
    */
   const add = (chosen: SceneKind, entry: SceneCatalogItem | null, preset: string | null = null, at?: ScenePoint, standsReady = false) => {
     // Kula lustrzana (u452), słupki z kordonem (u454) i telewizor (u460) wybrane jako „inny sprzęt” — od razu jako kula / słupki /
@@ -1368,6 +1390,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const point = at ?? viewRef.current?.center() ?? { x: 0, y: 0 };
     const rotation = kind === 'stage' ? 0 : kind === 'seating' ? normalizeDegrees((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0;
     const item = newSceneItem(kind, { ...point, rotation }, entry, newId(), stageHeight, preset);
+    // Scena przy ścianie (u465): tyłem do niej, przodem do sali.
+    if (kind === 'stage') Object.assign(item, stagePlacement(item.x, item.y, Number(item.params.depth) || 4, walls));
     if (kind === 'table_round' || kind === 'table_rect') {
       item.name = `Stół ${latest.current.filter((i) => i.kind === 'table_round' || i.kind === 'table_rect').length + 1}`;
     }
@@ -1768,7 +1792,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         ceiling={ceiling} onChange={(patch) => update(item.id, patch)} onRemove={() => { void askRemove(ids); }}
         onLock={canEdit ? (locked) => setLocked(ids, locked) : null}
         cabinetFocus={cabinetFocus?.id === item.id ? cabinetFocus : null} support={standSupport(item, items)}
-        rider={riderFor(item)} stairs={stairsFor(item)}
+        rider={riderFor(item)} stairs={stairsFor(item)} stageFront={stageFrontFor(item)}
         owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
         onEditDecor={decor ? () => setComposer({ itemId: item.id }) : null}
         onDecorTables={item.decor ? () => placeOnTables(item.decor!, item.name, typeof item.params.library === 'string' ? item.params.library : null) : null}
@@ -2441,7 +2465,7 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus, support, rider, stairs, tvStands, onLock,
+  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, onLock,
 }: {
   /** Karty stojaków pod telewizor z magazynu (u460); `null` — jeszcze się wczytują. */
   tvStands: TvStandCards | null;
@@ -2449,6 +2473,11 @@ function ItemPanel({
   onLock: ((locked: boolean) => void) | null;
   /** Schody przy scenie (u449): pasujące z magazynu (`pick: null` — brak w katalogu) i dodanie przy boku; `null` — nie scena. */
   stairs: { pick: { entry: SceneCatalogItem; fits: boolean } | null; onAdd: (side: StageStairsSide) => void } | null;
+  /**
+   * Przód sceny (u465): miejsce przed sceną do ściany (`null` — bez ściany), `wall` — przód chyba w złą stronę, odwrócenie;
+   * `null` — nie scena.
+   */
+  stageFront: { front: number | null; wall: boolean; onFlip: () => void } | null;
   /** Co stoi na sztycy subwoofera (u446, `SpeakerPolePanel`); `null` — element bez sztycy. */
   rider: PoleRider | null;
   /** Skrzynia stosu wskazana w widoku (u437) — wiersz w „Skrzynie w stosie”. */
@@ -2611,6 +2640,17 @@ function ItemPanel({
         };
         return (
           <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+            {stageFront && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" className={secondaryButton} disabled={!canEdit || fixed} onClick={stageFront.onFlip}
+                  title="Przód na przeciwnej krawędzi — scena zostaje w miejscu">
+                  <ArrowLeftRight className="h-4 w-4" />Odwróć przód sceny
+                </button>
+                {stageFront.wall && stageFront.front !== null && (
+                  <span className="text-xs text-amber-300">Przed sceną tylko {metresShort(stageFront.front)} m do ściany.</span>
+                )}
+              </div>
+            )}
             <p className={label}>
               Podesty {metresShort(layout.across)} × {metresShort(layout.along)} m: {layout.cols} × {layout.rows} = {layout.cols * layout.rows} szt.
             </p>

@@ -100,6 +100,80 @@ export function axisSegment(axis: SceneAxis, bounds: [number, number, number, nu
   return [axis.x + dx * lo, axis.y + dy * lo, axis.x + dx * hi, axis.y + dy * hi];
 }
 
+// MARK: Przód sceny (u465)
+
+/** Przed sceną mniej niż tyle metrów do ściany, a za nią więcej — przód sceny chyba w złą stronę. */
+export const STAGE_FRONT_MIN_M = 2;
+
+/** Odległość od punktu w kierunku `deg` do najbliższej ściany (płaska lista odcinków x1, y1, x2, y2); `null` — bez ściany. */
+export function wallDistance(x: number, y: number, deg: number, walls: number[]): number | null {
+  const dx = Math.cos(rad(deg));
+  const dy = Math.sin(rad(deg));
+  let best: number | null = null;
+  for (let i = 0; i + 3 < walls.length; i += 4) {
+    const ex = walls[i + 2] - walls[i];
+    const ey = walls[i + 3] - walls[i + 1];
+    const den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const wx = walls[i] - x;
+    const wy = walls[i + 1] - y;
+    const t = (wx * ey - wy * ex) / den;
+    const u = (wx * dy - wy * dx) / den;
+    if (t > 1e-6 && u >= -1e-9 && u <= 1 + 1e-9 && (best === null || t < best)) best = t;
+  }
+  return best === null ? null : r3(best);
+}
+
+/**
+ * Miejsce przed sceną i za nią do ścian [m] — od przedniej i od tylnej krawędzi, w osi sceny; `null` — bez ściany w tę stronę.
+ * Promień zaczyna się 0,5 m w głębi sceny (ściana równo z krawędzią albo przecięta przez scenę — 0 m).
+ */
+export function stageRoom(stage: Pick<SceneItem, 'x' | 'y' | 'rotation' | 'params'>, walls: number[]): { front: number | null; back: number | null } {
+  const depth = num(stage.params.depth, 4);
+  const inset = Math.min(depth / 2, 0.5);
+  const c = Math.cos(rad(stage.rotation));
+  const s = Math.sin(rad(stage.rotation));
+  const reach = (along: number, deg: number) => {
+    const d = wallDistance(stage.x + along * c, stage.y + along * s, deg, walls);
+    return d === null ? null : r3(Math.max(0, d - inset));
+  };
+  return { front: reach(-inset, stage.rotation), back: reach(-depth + inset, stage.rotation + 180) };
+}
+
+/** Przód sceny chyba w złą stronę: przed sceną mniej niż `STAGE_FRONT_MIN_M` do ściany, a za sceną więcej miejsca. */
+export function stageFacesWall(room: { front: number | null; back: number | null }): boolean {
+  return room.front !== null && room.front < STAGE_FRONT_MIN_M && (room.back === null || room.back > room.front);
+}
+
+/** Nowa scena bliżej ściany niż tyle metrów staje tyłem przy niej (jak okna i drzwi upuszczone przy ścianie). */
+export const STAGE_WALL_SNAP_M = 1.5;
+
+/**
+ * Nowa scena (u465): punkt bliżej ściany niż `STAGE_WALL_SNAP_M` — scena staje tyłem przy tej ścianie (tylna krawędź na ścianie),
+ * przodem do sali, prostopadle do ściany; dalej od ścian — 0° (widownia wzdłuż +X rzutu), w punkcie. Ściany — płaska lista
+ * odcinków (x1, y1, x2, y2).
+ */
+export function stagePlacement(x: number, y: number, depth: number, walls: number[]): { x: number; y: number; rotation: number } {
+  let best: { d: number; nx: number; ny: number; side: number } | null = null;
+  for (let i = 0; i + 3 < walls.length; i += 4) {
+    const [ax, ay, bx, by] = [walls[i], walls[i + 1], walls[i + 2], walls[i + 3]];
+    const vx = bx - ax;
+    const vy = by - ay;
+    const len = Math.hypot(vx, vy);
+    if (len < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (len * len)));
+    const d = Math.hypot(x - ax - vx * t, y - ay - vy * t);
+    // Strona ściany, po której jest punkt (normalna w stronę sali); punkt na linii ściany — strona nieznana.
+    const side = ((x - ax) * -vy + (y - ay) * vx) / len;
+    if (d > STAGE_WALL_SNAP_M || Math.abs(side) < 1e-6 || (best && d >= best.d)) continue;
+    const sign = side > 0 ? 1 : -1;
+    best = { d, nx: (-vy / len) * sign, ny: (vx / len) * sign, side: Math.abs(side) };
+  }
+  if (!best) return { x, y, rotation: 0 };
+  const shift = depth - best.side;
+  return { x: r3(x + shift * best.nx), y: r3(y + shift * best.ny), rotation: normalizeDegrees((Math.atan2(best.ny, best.nx) * 180) / Math.PI) };
+}
+
 // MARK: Pierścienie przejść
 
 /** Elementy z pierścieniem przejścia (krzesła i obsługa dookoła). */

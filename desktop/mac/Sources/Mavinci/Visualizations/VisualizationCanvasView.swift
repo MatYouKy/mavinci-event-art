@@ -2874,8 +2874,8 @@ final class VisualizationSCNView: SCNView {
     // MARK: Menu pod prawym przyciskiem
 
     /// Menu: element spoza zaznaczenia zaznacza się (cała grupa); grupowanie, wyrównanie (patrząc ze sceny), rozmieszczanie
-    /// w równych odstępach, oś, powielanie, obrót, usuwanie; skrzynia stosu pod kursorem (u437) — obrót tyłem / przodem
-    /// i polaryzacja.
+    /// w równych odstępach, oś, powielanie, obrót, odwrócenie przodu sceny (u465), usuwanie; skrzynia stosu pod kursorem (u437)
+    /// — obrót tyłem / przodem i polaryzacja.
     private func showMenu(_ event: NSEvent) {
         guard let view else { return }
         let p = view.convert(event.locationInWindow, from: nil)
@@ -2957,6 +2957,12 @@ final class VisualizationSCNView: SCNView {
         menu.addItem(menuItem("Powiel…", enabled: edit) { controller.repeatOpen = true })
         menu.addItem(menuItem("Powiel obok", key: "d", enabled: edit) { store.duplicateSelection() })
         menu.addItem(menuItem("Obróć o 90°", enabled: edit) { store.rotateSelection(by: 90) })
+        // Odwrócenie przodu sceny (u465): w zaznaczeniu jedna scena (zwykle z grupą — schodami).
+        let stages = store.items.filter { $0.kind == .stage && store.selection.contains($0.id) }
+        if stages.count == 1 {
+            let stageId = stages[0].id
+            menu.addItem(menuItem("Odwróć przód sceny", enabled: edit) { store.flipStageFront(stageId) })
+        }
         if store.blocks != nil {
             menu.addItem(menuItem("Zapisz w bibliotece…", enabled: store.canSaveBlocks) { store.askSaveBlock() })
         }
