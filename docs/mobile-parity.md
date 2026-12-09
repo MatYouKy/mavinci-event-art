@@ -3490,3 +3490,11 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `SceneKind.mirror_ball`, `SceneGeometry.mirrorBallDiameter` / `mirrorBallMotor`, `SceneStructures.MirrorBall`, `mirrorBall(_:motor:)`, paleta, `VisualizationCatalogSheet` (początkowe szukanie, „Bez karty z magazynu”), `mirrorBallTools`, `VisualizationsStore.add` / `replaceEquipment`.
 - cad-service: `MIRROR_BALL`, `mirror_tile_shade`, `mirror_ball_tiles`, `mirror_ball_parts`, `mirror_ball_mesh` (`structures.py`), rodzaj `mirror_ball` (`scene.py`, `geometry.py`), test `test_mirror_ball`, README. Siatki TS↔Python zgodne (3e-8 m).
 - iPhone: brak edytora wizualizacji — bez zmian.
+
+## u455 — głowy ruchome IMRELAX, BSW-350 i 19x15 (wizualizator)
+
+- **Migracja** — `20261212300000_equipment_visual_moving_heads.sql` (wpisy „Wizualizacja” IMRELAX LED 300W, Stairville BSW-350 LED, SHEHDS 19x15 BEAM/WASH; wymiary z karty z zamianą osi dla IMRELAX i SHEHDS, kąt 15° dla SHEHDS).
+- CRM: `ledCount`, `HEAD_LEDS_MAX`, `FixtureSpec.leds`, diody wash w `headCells` / `movingHeadMesh` / `fixtureBeam` (`visualizationStructures.ts`).
+- Mac: `FixtureSpec.leds`, `SceneStructures.ledCount`, `headLeds`, `headCells` z diodami (`VisualizationStructures.swift`).
+- cad-service: `led_count`, `HEAD_LEDS_MAX`, `_head_leds`, `fixture_parts` / `fixture_mesh` z `leds`, klucz siatki z liczbą diod (`structures.py`, `geometry.py`), test `test_wash_head_leds`, README. Siatki TS↔Python zgodne (1,5e-8 m).
+- iPhone: brak edytora wizualizacji — bez zmian.

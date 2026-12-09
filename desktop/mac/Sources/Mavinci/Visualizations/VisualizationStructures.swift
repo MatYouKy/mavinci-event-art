@@ -42,11 +42,13 @@ struct FixtureAim: Equatable {
 }
 
 /// Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `nil` — z bryły. `portman` (u439) — lampa Portman
-/// P1 / P2 EVO z marki i modelu karty ("p1", "p2"; lampa retro rysowana z rysunków producenta).
+/// P1 / P2 EVO z marki i modelu karty ("p1", "p2"; lampa retro rysowana z rysunków producenta). `leds` (u455) — diody głowy
+/// ruchomej wash z nazwy albo modelu karty („19x15” — 19); brak — siedem soczewek jak dotąd.
 struct FixtureSpec: Equatable {
     var cells: Int?
     var layout: String?
     var portman: String? = nil
+    var leds: Int? = nil
 
     static func of(_ entry: SceneCatalogEntry?) -> FixtureSpec {
         let light = entry?.light ?? [:]
@@ -54,7 +56,7 @@ struct FixtureSpec: Equatable {
         let cells = raw.flatMap { v -> Int? in v == v.rounded() && v >= 1 && v <= 64 ? Int(v) : nil }
         let layout = light["layout"]?.string
         let checked = layout == "hex" || layout == "line" ? layout : nil
-        return FixtureSpec(cells: cells, layout: checked, portman: SceneStructures.portman(entry))
+        return FixtureSpec(cells: cells, layout: checked, portman: SceneStructures.portman(entry), leds: SceneStructures.ledCount(entry))
     }
 }
 
@@ -101,6 +103,29 @@ enum SceneStructures {
         let text = [entry.name, entry.brand ?? "", entry.model ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
         let pattern = #"b-?eye|bee\s*-?eyes?|wash|\bk\s?(10|15|20)\b"#
         return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil ? "cells" : "lens"
+    }
+
+    /// Najwięcej diod w głowicy wash z nazwy (pełne pierścienie: 1, 7, 19, 37, 61) — jak `HEAD_LEDS_MAX` w CRM.
+    static let headLedsMax = 61
+
+    /// Liczba diod z nazwy albo modelu karty (u455, jak `ledCount` w CRM): „19x15”, „19 x 15W”, „7×40 W” — pierwsza liczba (3–61);
+    /// inne — `nil`.
+    static func ledCount(_ entry: SceneCatalogEntry?) -> Int? {
+        guard let entry else { return nil }
+        let text = [entry.name, entry.model ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+        let pattern = #"(?:^|[^\d.,])(\d{1,2})\s*[x×]\s*\d{1,3}(?:[.,]\d+)?\s*w?(?![\d.,])"#
+        guard let found = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        // Dopasowanie zaczyna się znakiem przed liczbą (albo od początku) — liczba diod to pierwsze cyfry.
+        let isDigit: (Character) -> Bool = { ("0"..."9").contains($0) }
+        let digits = text[found].drop { !isDigit($0) }.prefix(while: isDigit)
+        guard let n = Int(digits) else { return nil }
+        return n >= 3 && n <= headLedsMax ? n : nil
+    }
+
+    /// Diody w głowicy głowy ruchomej (u455, jak `headLeds` w CRM): wash z liczbą diod z nazwy inną niż 7 — tyle diod; inaczej `nil`.
+    private static func headLeds(_ look: String, _ spec: FixtureSpec) -> Int? {
+        guard look == "cells", let n = spec.leds, n != 7 else { return nil }
+        return n
     }
 
     // MARK: Budowa siatek (jak `Piece` w CRM)
@@ -634,7 +659,8 @@ enum SceneStructures {
         let style = kind == "moving_head" ? (look == "cells" ? "cells" : "lens") : "cells"
         let hanging = mount == "hanging"
         let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
-        let cells = kind == "moving_head" ? nil : spec.cells
+        // Głowa ruchoma wash (u455): liczba diod z nazwy karty („19x15” — 19 diod).
+        let cells = kind == "moving_head" ? headLeds(style, spec) : spec.cells
         let layout = kind == "retro" ? spec.layout : nil
         let id = "fx:\(kind):\(style):\(hanging ? "h" : "s"):\(mm(W)):\(mm(D)):\(mm(Hh)):\(Int((a.tilt * 10).rounded())):\(Int((a.pan * 10).rounded()))"
             + ":\(cells.map(String.init) ?? ""):\(layout ?? "")"
@@ -645,7 +671,7 @@ enum SceneStructures {
             case "retro": retro(parts, W, D, Hh, a, FixtureSpec(cells: cells, layout: layout))
             case "bar": bar(parts, W, D, Hh, a, cells)
             case "gobo": projector(parts, W, D, Hh, a)
-            default: movingHead(parts, style, W, D, Hh, a)
+            default: movingHead(parts, style, W, D, Hh, a, cells)
             }
             return parts.done(flip: hanging)
         }
@@ -693,17 +719,26 @@ enum SceneStructures {
     /// Kierunek głowicy przed obrotem jarzma: pochylenie nad poziom w przód.
     private static func headAxis(_ tilt: Double) -> SIMD3<Double> { SIMD3(cos(tilt * .pi / 180), 0, sin(tilt * .pi / 180)) }
 
-    /// Soczewki głowicy (środki i promień) w układzie głowicy przed obrotem jarzma.
-    private static func headCells(_ look: String, _ rim: SIMD3<Double>, _ a: SIMD3<Double>, _ rh: Double) -> (centers: [SIMD3<Double>], radius: Double) {
+    /// Soczewki głowicy (środki i promień) w układzie głowicy przed obrotem jarzma; `leds` (u455) — diody wash w plastrze (19 — środek
+    /// i dwa pierścienie), inaczej siedem soczewek.
+    private static func headCells(_ look: String, _ rim: SIMD3<Double>, _ a: SIMD3<Double>, _ rh: Double,
+                                  _ leds: Int? = nil) -> (centers: [SIMD3<Double>], radius: Double) {
         guard look == "cells" else { return ([rim], 0.72 * rh) }
         let u = SIMD3<Double>(0, 1, 0)
         let v = cross(a, u)
+        if let leds {
+            let pts = hexPoints(leds)
+            let reach = pts.map { ($0.x * $0.x + $0.y * $0.y).squareRoot() }.max() ?? 0
+            let pitch = 0.9 * rh / (reach + 0.41)
+            return (pts.map { rim + u * ($0.x * pitch) + v * ($0.y * pitch) }, 0.41 * pitch)
+        }
         var cells = [SIMD2<Double>(0, 0)]
         for i in 0..<6 { cells.append(SIMD2(cos(Double(i) * .pi / 3) * 0.58 * rh, sin(Double(i) * .pi / 3) * 0.58 * rh)) }
         return (cells.map { rim + u * $0.x + v * $0.y }, 0.24 * rh)
     }
 
-    private static func movingHead(_ parts: Pieces, _ look: String, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim) {
+    private static func movingHead(_ parts: Pieces, _ look: String, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim,
+                                   _ leds: Int? = nil) {
         let body = parts.of(fxBody), yoke = parts.of(fxYoke), bezel = parts.of(fxBezel)
         let glass = parts.of(look == "cells" ? fxCells : fxLens), display = parts.of(fxDisplay)
         let f = movingHeadFrame(look, w, d, h)
@@ -723,8 +758,8 @@ enum SceneStructures {
         body.frustum(back, front, 0.82 * f.rh, f.rh, 20, caps: true)
         let rim = front + a * 0.006
         bezel.frustum(front, rim, f.rh, 0.96 * f.rh, 20, caps: true)
-        let cells = headCells(look, rim, a, f.rh)
-        let cap = look == "cells" ? 0.22 * f.rh : 0.68 * f.rh
+        let cells = headCells(look, rim, a, f.rh, leds)
+        let cap = look == "cells" ? (leds != nil ? 0.92 * cells.radius : 0.22 * f.rh) : 0.68 * f.rh
         for c in cells.centers { glass.frustum(c, c + a * 0.004, cells.radius, cap, look == "cells" ? 12 : 20, caps: true) }
         parts.rotateSince(turned, pivot: SIMD3(0, 0, 0), axis: SIMD3(0, 0, 1), angle: aim.pan * .pi / 180)
     }
@@ -1301,7 +1336,7 @@ enum SceneStructures {
             let f = movingHeadFrame(style, W, D, Hh)
             let axis = headAxis(a.tilt)
             let rim = SIMD3<Double>(0, 0, f.zt) + axis * (f.lh / 2) + axis * 0.01
-            let head = headCells(style, rim, axis, f.rh)
+            let head = headCells(style, rim, axis, f.rh, headLeds(style, spec))
             let pan = a.pan * .pi / 180
             let z = SIMD3<Double>(0, 0, 1), o = SIMD3<Double>(0, 0, 0)
             origins = [rotated(rim, pivot: o, axis: z, angle: pan)]

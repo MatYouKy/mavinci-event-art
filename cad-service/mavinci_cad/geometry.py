@@ -829,10 +829,12 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             raise ValueError(f"{item.name}: layout musi być 'hex' albo 'line'.")
         # Portman P1 / P2 EVO (u439, structures.py): bryła z rysunków producenta (marka i model karty), nie z wymiarów karty.
         portman = structures.portman_model(entry) if structures.fixture_kind(ftype) == "retro" else None
+        # Głowa ruchoma wash (u455): liczba diod z nazwy karty („19x15” — 19 diod w głowicy).
+        leds = structures.led_count(entry) if structures.fixture_kind(ftype) == "moving_head" and look == "cells" else None
         uploaded = _model_key(geo, entry, hanging=True)
         key = uploaded or geo.register(
-            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or ""),
-            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman))
+            _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or "", leds or 0),
+            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")

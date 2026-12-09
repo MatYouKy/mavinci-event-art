@@ -83,6 +83,22 @@ def fixture_look(entry) -> str:
     return "cells" if re.search(r"b-?eye|bee\s*-?eyes?|wash|\bk\s?(10|15|20)\b", text, re.I) else "lens"
 
 
+# Najwięcej diod w głowicy wash z nazwy (pełne pierścienie: 1, 7, 19, 37, 61) — jak ``HEAD_LEDS_MAX`` w CRM.
+HEAD_LEDS_MAX = 61
+_LEDS = re.compile(r"(?:^|[^\d.,])(\d{1,2})\s*[x×]\s*\d{1,3}(?:[.,]\d+)?\s*w?(?![\d.,])", re.I)
+
+
+def led_count(entry) -> int | None:
+    """Liczba diod z nazwy albo modelu karty (jak ``ledCount`` w CRM, u455): „19x15”, „19 x 15W”, „7×40 W” — pierwsza liczba
+    (3–61); inne — ``None``."""
+    if entry is None:
+        return None
+    text = " ".join(str(v) for v in (getattr(entry, "name", None), getattr(entry, "model", None)) if v)
+    m = _LEDS.search(text)
+    n = int(m.group(1)) if m else None
+    return n if n is not None and 3 <= n <= HEAD_LEDS_MAX else None
+
+
 # --- budowa siatek (jak ``Piece`` w CRM) ---------------------------------------------------------------------------------------
 
 def _unit(a):
@@ -459,11 +475,13 @@ def clamp_aim(ftype: str, aim) -> tuple[float, float]:
     return fit(tilt, limits["tilt"]), fit(pan, limits["pan"])
 
 
-def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None):
+def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
+                  leds=None):
     """Urządzenie z wymiarów karty — jak ``fixtureMeshes`` w CRM (stojące: podstawa na z = 0; wiszące: obrót o 180° wokół X);
     ``aim`` — (pochylenie, obrót) głowicy [°], brak — domyślne; ``cells`` / ``layout`` (u414) — komórki / sekcje / diody i układ
     komórek lampy retro z karty; ``portman`` (u439, ``portman_model``) — lampa retro Portman P1 / P2 EVO z rysunków producenta
-    (``mount``: ``hanging``, ``standing`` — P2 na podstawie z przedłużką — albo ``stand``)."""
+    (``mount``: ``hanging``, ``standing`` — P2 na podstawie z przedłużką — albo ``stand``); ``leds`` (u455, ``led_count``) —
+    diody głowy ruchomej wash z nazwy karty („19x15” — 19), brak albo 7 — siedem soczewek."""
     W, D, Hh = max(0.05, w), max(0.05, d), max(0.05, h)
     kind = fixture_kind(ftype)
     style = ("cells" if look == "cells" else "lens") if kind == "moving_head" else "cells"
@@ -482,7 +500,7 @@ def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: floa
     elif kind == "gobo":
         _projector(parts, W, D, Hh, tilt)
     else:
-        _moving_head(parts, style, W, D, Hh, tilt, pan)
+        _moving_head(parts, style, W, D, Hh, tilt, pan, _head_leds(style, leds))
     return parts.done(flip=mount == "hanging")
 
 
@@ -597,7 +615,13 @@ def _moving_head_frame(look: str, w: float, d: float, h: float):
     return hb, arm, half, rh, lh, h - reach(rh, lh)
 
 
-def _moving_head(parts: _Pieces, look: str, w: float, d: float, h: float, tilt: float = 45.0, pan: float = 0.0) -> None:
+def _head_leds(look: str, leds) -> int | None:
+    """Diody w głowicy (jak ``headLeds`` w CRM): wash z liczbą diod z nazwy inną niż 7 — tyle diod; inaczej ``None``."""
+    ok = isinstance(leds, int) and not isinstance(leds, bool) and 3 <= leds <= HEAD_LEDS_MAX
+    return leds if look == "cells" and ok and leds != 7 else None
+
+
+def _moving_head(parts: _Pieces, look: str, w: float, d: float, h: float, tilt: float = 45.0, pan: float = 0.0, leds=None) -> None:
     body = parts.of(FIXTURE["body"])
     yoke = parts.of(FIXTURE["yoke"])
     bezel = parts.of(FIXTURE["bezel"])
@@ -622,7 +646,16 @@ def _moving_head(parts: _Pieces, look: str, w: float, d: float, h: float, tilt: 
     bezel.frustum(front, rim, rh, 0.96 * rh, 20, True)
     u = (0.0, 1.0, 0.0)
     v = _cross(a, u)
-    if look == "cells":
+    if look == "cells" and leds:
+        # Wash z liczbą diod z nazwy (u455): plaster heksagonalny w 0,9 promienia głowicy.
+        pts = hex_points(leds)
+        reach = max(math.hypot(x, y) for x, y in pts)
+        pitch = 0.9 * rh / (reach + 0.41)
+        r = 0.41 * pitch
+        for x, y in pts:
+            c = _add(rim, _add(_scale(u, x * pitch), _scale(v, y * pitch)))
+            glass.frustum(c, _add(c, _scale(a, 0.004)), r, 0.92 * r, 12, True)
+    elif look == "cells":
         cells = [(0.0, 0.0)] + [(math.cos(i * math.pi / 3) * 0.58 * rh, math.sin(i * math.pi / 3) * 0.58 * rh) for i in range(6)]
         for cu, cv in cells:
             c = _add(rim, _add(_scale(u, cu), _scale(v, cv)))
@@ -1320,10 +1353,12 @@ def lift_mesh(height: float) -> trimesh.Trimesh:
     return to_mesh(lift_parts(height))
 
 
-def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None) -> trimesh.Trimesh:
+def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
+                 leds=None) -> trimesh.Trimesh:
     """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy, ``cells`` /
-    ``layout`` — komórki i układ z karty (u414), ``portman`` — lampa Portman P1 / P2 EVO (u439; P2 bez podstawy)."""
-    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman))
+    ``layout`` — komórki i układ z karty (u414), ``portman`` — lampa Portman P1 / P2 EVO (u439; P2 bez podstawy), ``leds`` —
+    diody głowy ruchomej wash (u455)."""
+    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman, leds))
 
 
 # --- gotowe modele głośników --------------------------------------------------------------------------------------------------

@@ -1663,6 +1663,38 @@ def test_library_speaker_models():
     assert tops[0][0] == pytest.approx(0.0, abs=0.002) and tops[1][1] == pytest.approx(2 * 0.642, abs=0.003)
 
 
+def test_wash_head_leds():
+    """Głowa ruchoma wash z liczbą diod z nazwy karty (u455, jak ``ledCount`` / ``headCells`` w CRM): „19x15” — 19 diod w plastrze
+    w obrysie głowicy, bez liczby albo 7 — siedem soczewek, spot — jedna soczewka; liczba diod w kluczu siatki."""
+    from mavinci_cad import structures
+
+    def entry(name, model=None):
+        return CatalogEntry(key=name, name=name, model=model, size_m={"w": 0.38, "d": 0.27, "h": 0.45})
+
+    assert structures.led_count(entry("SHEHDS 19x15 BEAM/WASH", "19x15 ")) == 19
+    assert structures.led_count(entry("LED PAR 7×18 W RGBWA+UV")) == 7
+    assert structures.led_count(entry("Wash 19 x 15W")) == 19
+    for name in ("A.LEDA Bee Eyes K10", "Kratownica 2x3 m", "IMRELAX LED 300W - 3 in 1 ", "Ekran 1920x1080"):
+        assert structures.led_count(entry(name)) is None
+
+    def glass(parts):
+        return [p for c, p, _ in parts if c == structures.FIXTURE["cells"]]
+
+    led19 = structures.fixture_parts("moving_head", "cells", "standing", 0.38, 0.27, 0.45, None, leds=19)
+    led7 = structures.fixture_parts("moving_head", "cells", "standing", 0.38, 0.27, 0.45, None, leds=7)
+    plain = structures.fixture_parts("moving_head", "cells", "standing", 0.38, 0.27, 0.45)
+    per = sum(len(p) for p in glass(plain)) // 7
+    assert sum(len(p) for p in glass(led19)) == 19 * per
+    assert sum(len(p) for p in glass(led7)) == 7 * per
+    spot = structures.fixture_parts("moving_head", "lens", "standing", 0.38, 0.27, 0.45, None, leds=19)
+    assert not glass(spot)
+    scene = Scene(name="wash", catalog={"w": entry("SHEHDS 19x15 BEAM/WASH", "19x15 "), "k": entry("A.LEDA Bee Eyes K10")})
+    scene.add(Item("fixture", "A", catalog="w", params={"type": "moving_head", "mount": "standing"}))
+    scene.add(Item("fixture", "B", catalog="k", params={"type": "moving_head", "mount": "standing"}))
+    parts, geo = expand_scene(scene)
+    assert parts[0].geom_key != parts[1].geom_key and parts[0].geom_key.endswith(":19")
+
+
 def test_mirror_ball():
     """Kula lustrzana (u452, jak ``mirrorBallMeshes`` w CRM): punkt zawieszenia na wysokości elementu, kula pod nim; silnik Varytec do kul
     mniejszych niż 40 cm, Stairville MBM40D od 40 cm, bez silnika — ucho; bez karty — średnica z parametru; zły silnik — błąd."""

@@ -638,6 +638,18 @@ Paleta **Oświetlenie → Kula lustrzana z magazynu…** otwiera szukanie w maga
 
 Bryła: kula z płaskich lusterek w pasach równoleżnikowych (bok lusterka ok. 1/30 średnicy, najmniej 1,2 cm, najwyżej 36 pasów; cztery odcienie srebra, ciemna fuga), nad nią pręt i silnik obrotowy z magazynu — do kul mniejszych niż 40 cm Varytec Mirror Ball Motor 20 kg (19 × 19 × 13,3 cm z karty), od 40 cm Stairville MBM40D (28,5 × 23,5 × 19 cm z karty, „do dużej kuli lustrzanej”); bez silnika (przełącznik „Silnik obrotowy”) — ucho. Wysokość elementu to **punkt zawieszenia** (wierzch silnika), domyślnie 3,35 m jak urządzenie wiszące; szybkie łączenie z kratownicą wiesza kulę pod dolną rurą. Silnik rysuje się, ale nie liczy w liście sprzętu. To samo w CRM, na Macu i w plikach wizualizatora (`structures.MIRROR_BALL`).
 
+### Głowy ruchome IMRELAX, BSW-350 i 19x15 (u455)
+
+Migracja `20261212300000_equipment_visual_moving_heads.sql` dodaje wpisy „Wizualizacja” (głowa ruchoma, stojąca — w scenie można ją powiesić albo postawić na statywie) dla trzech kart, więc pojawiają się w palecie **Oświetlenie**:
+
+- **IMRELAX LED 300W** (spot / beam / wash 3 w 1, jedna soczewka) — na karcie „Szerokość” 27 cm to głębokość, a „Długość” 34 cm — szerokość (podstawa i jarzmo są szersze niż głębokie), więc wymiary z karty: szerokość = Długość, głębokość = Szerokość.
+- **Stairville BSW-350 LED** (beam / spot / wash, zoom 5–35°, soczewka Ø 150 mm) — wymiary z karty bez zamiany (42 × 26,5 × 69,8 cm).
+- **SHEHDS 19x15 BEAM/WASH** (wash z zoomem 8–55°) — kąt świecenia 15° z danych producenta; na karcie „Wysokość” 27 cm wygląda na głębokość, a „Długość” 45 cm — na wysokość, więc: głębokość = Wysokość, wysokość = Długość (do sprawdzenia na urządzeniu).
+
+Bez typu z biblioteki Capture — przy imporcie Capture zapyta o typ („Identyfikuj…”), wybrany typ warto wpisać na kartę. Wpisy tylko tam, gdzie karta nie ma jeszcze wpisu, z wpisem w historii karty.
+
+Głowa ruchoma wash z liczbą diod w nazwie albo modelu karty („19x15”, „19 x 15W”, „7×40 W” — pierwsza liczba, 3–61) ma w głowicy tyle diod w plastrze heksagonalnym (19 — środek i dwa pierścienie) zamiast siedmiu soczewek; bez liczby albo przy 7 — siedem soczewek jak dotąd (B-EYE, K10). Każda dioda świeci (poświata). To samo w CRM, na Macu i w eksporcie CAD (`structures.led_count`).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

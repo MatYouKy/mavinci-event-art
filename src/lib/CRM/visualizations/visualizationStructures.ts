@@ -112,7 +112,20 @@ export const defaultAim = (type: string): FixtureAim => (fixtureKind(type) === '
  * Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `null` — z bryły. `portman` (u439) — lampa Portman
  * P1 / P2 EVO z marki i modelu karty (lampa retro rysowana z rysunków producenta).
  */
-export interface FixtureSpec { cells: number | null; layout: 'hex' | 'line' | null; portman?: PortmanModel | null }
+export interface FixtureSpec {
+  cells: number | null; layout: 'hex' | 'line' | null; portman?: PortmanModel | null;
+  /** Diody głowy ruchomej typu wash (u455) z nazwy albo modelu karty „19x15”, „7x40W” (liczba × moc); brak — siedem soczewek jak dotąd. */
+  leds?: number | null;
+}
+/** Najwięcej diod w głowicy wash z nazwy (pełne pierścienie: 1, 7, 19, 37, 61). */
+export const HEAD_LEDS_MAX = 61;
+/** Liczba diod z nazwy albo modelu: „19x15”, „19 x 15W”, „7×40 W” — pierwsza liczba (3–61); inne — `null`. */
+export function ledCount(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): number | null {
+  const text = [entry?.name, entry?.model].filter(Boolean).join(' ');
+  const m = /(?:^|[^\d.,])(\d{1,2})\s*[x×]\s*\d{1,3}(?:[.,]\d+)?\s*w?(?![\d.,])/i.exec(text);
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isInteger(n) && n >= 3 && n <= HEAD_LEDS_MAX ? n : null;
+}
 export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light' | 'name' | 'brand' | 'model'> | null | undefined): FixtureSpec {
   const light = entry?.light ?? {};
   const cells = Number(light.cells);
@@ -120,8 +133,11 @@ export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light' | 'name' | 'b
     cells: Number.isInteger(cells) && cells >= 1 && cells <= 64 ? cells : null,
     layout: light.layout === 'hex' || light.layout === 'line' ? light.layout : null,
     portman: portmanModel(entry),
+    leds: ledCount(entry),
   };
 }
+/** Diody w głowicy głowy ruchomej (u455): wash z liczbą diod z nazwy inną niż 7 — tyle diod; inaczej `null` (siedem soczewek). */
+const headLeds = (look: FixtureLook, spec?: FixtureSpec) => (look === 'cells' && spec?.leds && spec.leds !== 7 ? spec.leds : null);
 
 /** Lampa Portman (u439): P1 EVO (koło w jarzmie, 7 komórek) albo P2 EVO (kręgosłup, 6 komórek w 3 ramionach). */
 export type PortmanModel = 'p1' | 'p2';
@@ -972,7 +988,8 @@ export function fixtureMeshes(
   const style = kind === 'moving_head' ? look : 'cells';
   const hanging = mount === 'hanging';
   const a = clampAim(kind, aim ?? defaultAim(kind));
-  const cells = kind === 'moving_head' ? null : spec?.cells ?? null;
+  // Głowa ruchoma wash (u455): liczba diod z nazwy karty („19x15” — 19 diod).
+  const cells = kind === 'moving_head' ? headLeds(style, spec) : spec?.cells ?? null;
   const layout = kind === 'retro' ? spec?.layout ?? null : null;
   const id = `fx:${kind}:${style}:${hanging ? 'h' : 's'}:${mm(W)}:${mm(D)}:${mm(Hh)}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}:${cells ?? ''}:${layout ?? ''}`;
   return cached(id, () => {
@@ -981,7 +998,7 @@ export function fixtureMeshes(
     else if (kind === 'retro') retroMesh(parts, W, D, Hh, a, { cells, layout });
     else if (kind === 'bar') barMesh(parts, W, D, Hh, a, cells);
     else if (kind === 'gobo') projectorMesh(parts, W, D, Hh, a);
-    else movingHeadMesh(parts, style, W, D, Hh, a);
+    else movingHeadMesh(parts, style, W, D, Hh, a, cells);
     return parts.done(hanging);
   });
 }
@@ -1012,17 +1029,26 @@ function movingHeadFrame(look: FixtureLook, w: number, d: number, h: number) {
 /** Kierunek głowicy przed obrotem jarzma: pochylenie nad poziom w przód. */
 const headAxis = (tilt: number): V3 => [Math.cos((tilt * Math.PI) / 180), 0, Math.sin((tilt * Math.PI) / 180)];
 
-/** Soczewki głowicy (środki i promień) w układzie głowicy przed obrotem jarzma. */
-function headCells(look: FixtureLook, rim: V3, a: V3, rh: number): { centers: V3[]; radius: number } {
+/**
+ * Soczewki głowicy (środki i promień) w układzie głowicy przed obrotem jarzma; `leds` (u455) — diody wash w plastrze (19 — środek
+ * i dwa pierścienie), inaczej siedem soczewek.
+ */
+function headCells(look: FixtureLook, rim: V3, a: V3, rh: number, leds: number | null = null): { centers: V3[]; radius: number } {
   const u: V3 = [0, 1, 0];
   const v = cross(a, u);
   if (look !== 'cells') return { centers: [rim], radius: 0.72 * rh };
+  if (leds) {
+    const pts = hexPoints(leds);
+    const reach = Math.max(...pts.map(([x, y]) => Math.hypot(x, y)));
+    const pitch = (0.9 * rh) / (reach + 0.41);
+    return { centers: pts.map(([x, y]) => add(rim, add(scale(u, x * pitch), scale(v, y * pitch)))), radius: 0.41 * pitch };
+  }
   const cells: [number, number][] = [[0, 0]];
   for (let i = 0; i < 6; i++) cells.push([Math.cos((i * Math.PI) / 3) * 0.58 * rh, Math.sin((i * Math.PI) / 3) * 0.58 * rh]);
   return { centers: cells.map(([cu, cv]) => add(rim, add(scale(u, cu), scale(v, cv)))), radius: 0.24 * rh };
 }
 
-function movingHeadMesh(parts: Pieces, look: FixtureLook, w: number, d: number, h: number, aim: FixtureAim) {
+function movingHeadMesh(parts: Pieces, look: FixtureLook, w: number, d: number, h: number, aim: FixtureAim, leds: number | null = null) {
   const body = parts.of(FIXTURE.body);
   const yoke = parts.of(FIXTURE.yoke);
   const bezel = parts.of(FIXTURE.bezel);
@@ -1045,8 +1071,8 @@ function movingHeadMesh(parts: Pieces, look: FixtureLook, w: number, d: number, 
   body.frustum(back, front, 0.82 * rh, rh, 20, true);
   const rim = add(front, scale(a, 0.006));
   bezel.frustum(front, rim, rh, 0.96 * rh, 20, true);
-  const { centers, radius } = headCells(look, rim, a, rh);
-  const cap = look === 'cells' ? 0.22 * rh : 0.68 * rh;
+  const { centers, radius } = headCells(look, rim, a, rh, leds);
+  const cap = look === 'cells' ? (leds ? 0.92 * radius : 0.22 * rh) : 0.68 * rh;
   for (const c of centers) glass.frustum(c, add(c, scale(a, 0.004)), radius, cap, look === 'cells' ? 12 : 20, true);
   parts.rotateSince(turned, [0, 0, 0], [0, 0, 1], (aim.pan * Math.PI) / 180);
 }
@@ -1665,7 +1691,7 @@ export function fixtureBeam(
     const { rh, lh, zt } = movingHeadFrame(style, W, D, Hh);
     const axis = headAxis(a.tilt);
     const rim = add(add([0, 0, zt], scale(axis, lh / 2)), scale(axis, 0.01));
-    const head = headCells(style, rim, axis, rh);
+    const head = headCells(style, rim, axis, rh, headLeds(style, spec));
     const pan = (a.pan * Math.PI) / 180;
     origins = [rotatePoint(rim, [0, 0, 0], [0, 0, 1], pan)];
     dir = rotatePoint(axis, [0, 0, 0], [0, 0, 1], pan);
