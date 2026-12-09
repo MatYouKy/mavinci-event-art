@@ -28,7 +28,7 @@ enum SceneParam: Codable, Equatable, Hashable {
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
     case stage, stairs, led_wall, tv, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, furniture, dance_floor,
-         decor, composition, stanchion, prop, column, window, door, speaker_line, audience, mirror_ball
+         person, decor, composition, stanchion, prop, column, window, door, speaker_line, audience, mirror_ball
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -59,6 +59,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stanchion: return "Słupki z kordonem"
         // Meble sceniczne i parawany (u471, `VisualizationFurniture.swift`).
         case .furniture: return "Meble i parawany"
+        // Postać na scenie z instrumentem (u472, `VisualizationPeople.swift`).
+        case .person: return "Postać"
         }
     }
     /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
@@ -67,14 +69,14 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         // Kula lustrzana (u452), słupki z kordonem (u454), telewizor (u460): karta z wyszukiwania w magazynie albo bez karty — jak
         // elementy bez sprzętu.
         case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience,
-             .mirror_ball, .stanchion, .tv, .furniture: return nil
+             .mirror_ball, .stanchion, .tv, .furniture, .person: return nil
         default: return self
         }
     }
     /// Grupa palety (drzewo „Dodaj”, jak `SCENE_KINDS[].group` w CRM).
     var group: SceneGroup {
         switch self {
-        case .stage, .stairs, .dj_booth, .dance_floor: return .scena
+        case .stage, .stairs, .dj_booth, .dance_floor, .person: return .scena
         case .led_wall, .tv: return .multimedia
         case .truss, .lift: return .konstrukcje
         case .fixture, .mirror_ball: return .oswietlenie
@@ -85,7 +87,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         }
     }
     /// Stawiane na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem).
-    var stackable: Bool { self == .decor || self == .composition || self == .prop || self == .tv || self == .furniture }
+    var stackable: Bool { self == .decor || self == .composition || self == .prop || self == .tv || self == .furniture || self == .person }
     /// Przyciągane do ścian sali.
     var onWall: Bool { self == .window || self == .door }
     /// Element sali (grupa „Sala”: słup, okno, drzwi) — edytowany w trybie „Sala”, w aranżacji zablokowany (jak `ROOM_KINDS` w CRM).
@@ -131,6 +133,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .mirror_ball: return Color(red: 0.75, green: 0.78, blue: 0.81)
         case .stanchion: return Color(red: 0.72, green: 0.57, blue: 0.23)
         case .furniture: return Color(red: 0.44, green: 0.42, blue: 0.39)
+        case .person: return Color(red: 0.69, green: 0.54, blue: 0.43)
         }
     }
     var symbol: String {
@@ -160,6 +163,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .mirror_ball: return "circle.hexagongrid"
         case .stanchion: return "circle.and.line.horizontal"
         case .furniture: return "sofa"
+        case .person: return "figure.stand"
         }
     }
 }
@@ -2414,6 +2418,10 @@ enum SceneGeometry {
             // Meble i parawany (u471): obrys mebla, parawan — zygzak paneli ze stopkami.
             let f = SceneFurniture.footprint(SceneFurniture.of(item, entry))
             x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
+        case .person:
+            // Postać (u472): obrys postaci z instrumentem (z brył).
+            let b = ScenePeople.bounds(ScenePeople.of(item))
+            x0 = b.x0; x1 = b.x1; y0 = b.y0; y1 = b.y1
         case .table_rect:
             let chairs = item.number("sides", 2) > 0 && item.number("seats_per_side", 0) > 0 ? chairZone : 0
             let half = item.number("length", 1.8) / 2
@@ -2501,6 +2509,7 @@ enum SceneGeometry {
         case .mirror_ball: return item.z
         case .stanchion: return item.z + SceneStructures.Stanchion.height
         case .furniture: return item.z + SceneFurniture.of(item, entry).h
+        case .person: return item.z + ScenePeople.bounds(ScenePeople.of(item)).top
         case .tv: return item.z + SceneStructures.Tv.top(SceneStructures.Tv.of(item, entry))
         default: return item.z + size.h
         }
@@ -2707,6 +2716,12 @@ enum SceneGeometry {
             if type == .screen { params["style"] = .text((SceneFurniture.cardStyle(entry?.catalog) ?? .frame).rawValue) }
             z = stageHeight
             if entry == nil { name = ready?.label ?? "Mebel" }
+        case .person:
+            // Postać (u472): rola z wpisu palety; wzrost i kolory — domyślne (w ustawieniach).
+            let role = preset.flatMap(ScenePeople.Role.init(rawValue:)) ?? .vocalist
+            params["role"] = .text(role.rawValue)
+            z = stageHeight
+            name = role.label
         case .stanchion:
             // Słupki z kordonem (u454): cztery słupki co 1,4 m, kordon czerwony, słupki złote.
             params = ["count": .number(Double(SceneStructures.Stanchion.countDefault)), "spacing": .number(SceneStructures.Stanchion.spacingDefault),
@@ -3144,6 +3159,9 @@ extension SceneGeometry {
         case .furniture:
             // Meble i parawany (u471): bryła z rodzaju, wymiarów (karta albo typowe) i ustawień; spód na wysokości elementu.
             parts(SceneFurniture.meshes(SceneFurniture.of(item, entry)), 0, 0, item.z)
+        case .person:
+            // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
+            parts(ScenePeople.meshes(ScenePeople.of(item)), 0, 0, item.z)
         case .tv:
             // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta) na stojaku, nóżkach albo uchwycie
             // ściennym; pierwsza część — obudowa.

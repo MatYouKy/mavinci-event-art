@@ -80,6 +80,7 @@ import {
   FURNITURE, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureColor, furnitureOf, furnitureQuery, screenCardStyle,
   type FurnitureType, type ScreenStyle,
 } from '@/lib/CRM/visualizations/visualizationFurniture';
+import { PEOPLE, PERSON_ROLES, personHasAccent, personOf, type PersonRole } from '@/lib/CRM/visualizations/visualizationPeople';
 import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
   isMirrorBallCard, isStanchionCard, stanchionOf, towerSegmentKey,
@@ -2667,6 +2668,7 @@ function ItemPanel({
       {item.kind === 'stanchion' && <StanchionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'tv' && <TvPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} stands={tvStands} />}
       {item.kind === 'furniture' && <FurniturePanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
+      {item.kind === 'person' && <PersonPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
         <TableDressingPanel item={item} canEdit={canEdit} onChange={onChange} ware={tableWare} owned={owned} nameOf={nameOf} onWare={onWare}
           onAllTables={onDressTables} />
@@ -4257,6 +4259,50 @@ function FurniturePanel({ item, entry, canEdit, onChange, onEquipment }: {
       <p className="text-xs text-[#e5e4e2]/50">
         {plNumber(spec.w * 100, 0)} × {plNumber(spec.d * 100, 0)} × {plNumber(spec.h * 100, 0)} cm{fromCard ? ' · z karty' : ''}
       </p>
+    </div>
+  );
+}
+
+/** Postać (u472): rola (z instrumentem), wzrost, kolor ubrania i instrumentu (gitara, bas, kotły perkusji). */
+function PersonPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void }) {
+  const spec = personOf(item);
+  const H = PEOPLE.height;
+  const set = (patch: Record<string, SceneParamValue | null>, name?: string) => {
+    const params = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange(name ? { params, name } : { params });
+  };
+  const roleLabel = (role: PersonRole) => PERSON_ROLES.find((r) => r.value === role)?.label ?? 'Postać';
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className={label}>Rola</span>
+          <select className={inputClass} disabled={!canEdit} value={spec.role}
+            onChange={(e) => {
+              const role = e.target.value as PersonRole;
+              set({ role, color: null, accent: null }, item.name === roleLabel(spec.role) ? roleLabel(role) : undefined);
+            }}>
+            {PERSON_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+          </select>
+        </label>
+        <RoomDimension text="Wzrost" value={spec.height} min={H.min} max={H.max} disabled={!canEdit} onCommit={(v) => set({ height: v === H.default ? null : v })} />
+        <label className="block">
+          <span className={label}>Ubranie</span>
+          <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+            value={spec.color} onChange={(e) => set({ color: e.target.value.toLowerCase() })} />
+        </label>
+        {personHasAccent(spec.role) && (
+          <label className="block">
+            <span className={label}>{spec.role === 'drummer' ? 'Kotły' : 'Korpus'}</span>
+            <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+              value={spec.accent} onChange={(e) => set({ accent: e.target.value.toLowerCase() })} />
+          </label>
+        )}
+      </div>
     </div>
   );
 }

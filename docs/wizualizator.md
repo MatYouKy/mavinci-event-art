@@ -766,6 +766,14 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - Kolor obicia / siedziska / tkaniny w panelu; sofa — 2 albo 3 miejsca; mebel spoza magazynu — „Rodzaj”. Mebel z karty liczy się w sprzęcie jak inne karty.
 - To samo w CRM (`visualizationFurniture.ts`), na Macu (`VisualizationFurniture.swift`) i w plikach wizualizatora (cad-service: `furniture.py`, rodzaj `furniture`, warstwa „Meble”) — pliki po wdrożeniu cad-service. Grupa palety „Stoły i krzesła” nazywa się teraz „Stoły i meble”.
 
+### Postacie na scenie (u472)
+
+- Nowy rodzaj **„Postać”** (Dodaj → Scena → Postacie): **DJ** (słuchawki przy uchu, druga ręka na sprzęcie), **Wokalista** (mikrofon przy ustach), **Gitarzysta** (gitara elektryczna na pasku), **Basista** (gitara basowa), **Perkusista** (na stołku za zestawem: centrala 22″ z pedałem, werbel 14″, tomy 12″ i 13″, kocioł 16″, hi-hat 14″, crash 16″, ride 20″, pałki) i **Klawiszowiec** (klawiatura 88 klawiszy na statywie X). Postać staje na powierzchni pod spodem (scena, podest) przodem do widowni.
+- Postać 178 cm w proporcjach człowieka (głowa z włosami, tułów, ręce i nogi w postawie roli, buty); instrumenty w typowych wymiarach (gitara ok. 99 cm, bas ok. 120 cm, klawiatura 132 × 32 cm, klawisze na 1 m).
+- Panel postaci: **Rola**, **Wzrost** (1,5–2,0 m — skaluje postać razem z instrumentem), kolor **Ubrania** i — gitara, bas, perkusja — kolor **Korpusu** / **Kotłów**. Zmiana roli przywraca kolory roli; nazwa nadana z roli idzie za nią, własna zostaje.
+- Postać nie jest sprzętem (nie liczy się do listy sprzętu); w plikach wizualizatora — warstwa „Scena”.
+- To samo w CRM (`visualizationPeople.ts`), na Macu (`VisualizationPeople.swift`) i w plikach wizualizatora (cad-service: `people.py`, rodzaj `person`) — pliki po wdrożeniu cad-service.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

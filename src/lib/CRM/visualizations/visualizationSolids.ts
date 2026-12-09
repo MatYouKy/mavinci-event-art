@@ -27,6 +27,7 @@ import {
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
+import { personMeshes, personOf } from './visualizationPeople';
 import { TABLE_WARE, chairMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, type TableDressing } from './visualizationTableware';
 
 // Wysokość stołu, powierzchnia pod punktem i spód statywu (u445) — w `visualizationScene.ts` (paczka do wizualizatora), tu dla zgodności.
@@ -421,6 +422,10 @@ export function sceneItemSolids(
     case 'furniture':
       // Meble i parawany (u471): bryła z rodzaju, wymiarów (karta albo typowe) i ustawień; spód na wysokości elementu.
       parts(furnitureMeshes(furnitureOf(item, entry)), 0, 0, item.z);
+      break;
+    case 'person':
+      // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
+      parts(personMeshes(personOf(item)), 0, 0, item.z);
       break;
     case 'tv': {
       // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta, gdy wczytany) na stojaku, nóżkach

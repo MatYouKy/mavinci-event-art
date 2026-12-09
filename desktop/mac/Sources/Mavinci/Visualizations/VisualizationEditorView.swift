@@ -916,6 +916,9 @@ struct VisualizationItemPanel: View {
                 if item.kind == .furniture {
                     furnitureTools
                 }
+                if item.kind == .person {
+                    personTools
+                }
                 if item.kind == .tv {
                     tvTools
                         .task(id: item.id) { await store.loadTvStands() }
@@ -1520,6 +1523,36 @@ struct VisualizationItemPanel: View {
             Text("\(Int((spec.w * 100).rounded())) × \(Int((spec.d * 100).rounded())) × \(Int((spec.h * 100).rounded())) cm"
                  + (entry?.catalog.size != nil ? " · z karty" : ""))
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Postać (u472, jak `PersonPanel` w CRM): rola (z instrumentem), wzrost, kolor ubrania i instrumentu (gitara, bas, kotły perkusji).
+    @ViewBuilder private var personTools: some View {
+        let P = ScenePeople.self
+        let spec = P.of(item)
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Rola", selection: Binding(get: { spec.role }, set: { role in
+                store.update(item.id) {
+                    $0.params["role"] = .text(role.rawValue)
+                    $0.params["color"] = nil
+                    $0.params["accent"] = nil
+                    if $0.name == spec.role.label { $0.name = role.label }
+                }
+            })) {
+                ForEach(P.Role.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            field("Wzrost [m]", Binding(get: { spec.height }, set: { v in
+                guard v.isFinite else { return }
+                let h = Swift.min(P.heights.upperBound, Swift.max(P.heights.lowerBound, (v * 100).rounded() / 100))
+                store.update(item.id) {
+                    if h == P.heightDefault { $0.params["height"] = nil } else { $0.params["height"] = .number(h) }
+                }
+            }), step: 0.01)
+            dressingColor("Ubranie", spec.color, "color")
+            if spec.role.hasAccent {
+                dressingColor(spec.role == .drummer ? "Kotły" : "Korpus", spec.accent, "accent")
+            }
         }
     }
 

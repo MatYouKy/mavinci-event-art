@@ -8,6 +8,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { FURNITURE_PRESETS } from '@/lib/CRM/visualizations/visualizationFurniture';
+import { PERSON_ROLES } from '@/lib/CRM/visualizations/visualizationPeople';
 import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
 import { inputClass } from '../social/socialUi';
 import VisualizationHint from './VisualizationHint';
@@ -113,6 +114,12 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
       } else if (info.kind === 'stanchion') {
         // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”).
         loose.push({ id: 'stanchion', label: 'Słupki z kordonem z magazynu…', color: info.color, action: 'other', other: { kind: 'stanchion', query: 'kordon' } });
+      } else if (info.kind === 'person') {
+        // Postacie na scenie (u472): role z instrumentem.
+        branches.push({
+          id: 'person', label: 'Postacie',
+          leaves: PERSON_ROLES.map((r): Leaf => ({ id: `person:${r.value}`, label: r.label, color: info.color, choice: { kind: 'person', preset: r.value } })),
+        });
       } else if (info.kind === 'furniture') {
         // Meble i parawany (u471): gotowe meble spoza magazynu i karty z magazynu z wyszukiwania (także bez wymiarów).
         branches.push({

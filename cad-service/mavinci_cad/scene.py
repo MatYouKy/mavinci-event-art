@@ -49,6 +49,7 @@ KINDS = {
     "stanchion",   # słupki z kordonem (u454)
     "tv",          # telewizor na stojaku, nóżkach albo ścianie (u460)
     "furniture",   # meble sceniczne i parawany (u471)
+    "person",      # postać na scenie z instrumentem (u472)
 }
 
 LAYERS = {
@@ -68,6 +69,7 @@ LAYERS = {
     "stanchion": "Efekty i dodatki",
     "tv": "Ekran LED",
     "furniture": "Meble",
+    "person": "Scena",
 }
 
 

@@ -3617,3 +3617,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `VisualizationFurniture.swift` (nowy: `SceneFurniture`); `SceneKind.furniture` z etykietą, grupą, kolorem, symbolem, obrysem, wysokością, nowym elementem i bryłą (`VisualizationModels.swift`); panel mebla i szukanie kart (`VisualizationEditorView.swift`); karta jako „inny sprzęt” i zmiana karty (`VisualizationsStore.swift`); gałąź palety (`VisualizationPaletteView.swift`).
 - cad-service: `furniture.py` (nowy), rodzaj `furniture` (`scene.py`, `geometry.py`), test `test_furniture`, README.
 - iPhone: bez zmian.
+
+## u472 — postacie na scenie
+
+- CRM: `visualizationPeople.ts` (nowy: `PERSON_ROLES`, `PEOPLE`, `personOf`, `personHasAccent`, `personMeshes`, `personBounds`); rodzaj `person` w `visualizationScene.ts` (paleta, nowy element z roli, obrys, wysokość, sprawdzenie, pliki), bryła w `visualizationSolids.ts`; `PersonPanel` (`VisualizationEditor.tsx`); gałąź „Postacie” (`VisualizationPalette.tsx`).
+- Mac: `VisualizationPeople.swift` (nowy: `ScenePeople`); `SceneKind.person` z etykietą, grupą „Scena”, kolorem, symbolem, obrysem, wysokością, nowym elementem i bryłą (`VisualizationModels.swift`); panel postaci (`VisualizationEditorView.swift`); gałąź palety (`VisualizationPaletteView.swift`).
+- cad-service: `people.py` (nowy), rodzaj `person` (`scene.py`, `geometry.py`, warstwa „Scena”), test `test_people`, README.
+- iPhone: bez zmian.

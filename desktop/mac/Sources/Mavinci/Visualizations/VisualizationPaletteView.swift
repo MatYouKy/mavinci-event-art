@@ -182,6 +182,13 @@ struct VisualizationPaletteView: View {
                     // Słupki z kordonem (u454): karta z magazynu z wyszukiwania („Kordon Słupek Hotelowy”).
                     loose.append(PaletteLeaf(id: "stanchion", label: "Słupki z kordonem z magazynu…", color: kind.color, action: .other,
                                              other: (.stanchion, "kordon")))
+                } else if kind == .person {
+                    // Postacie na scenie (u472): role z instrumentem.
+                    let leaves = ScenePeople.Role.allCases.map { role in
+                        PaletteLeaf(id: "person:\(role.rawValue)", label: role.label, color: kind.color,
+                                    choice: VisualizationPaletteChoice(kind: .person, preset: role.rawValue))
+                    }
+                    branches.append(PaletteBranch(id: "person", label: "Postacie", leaves: leaves))
                 } else if kind == .furniture {
                     // Meble i parawany (u471): gotowe meble spoza magazynu i karty z magazynu z wyszukiwania (także bez wymiarów).
                     var leaves = SceneFurniture.presets.map { f in

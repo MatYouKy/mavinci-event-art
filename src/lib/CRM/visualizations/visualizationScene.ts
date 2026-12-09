@@ -20,6 +20,7 @@ import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualiz
 import {
   FURNITURE, FURNITURE_PRESETS, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureFootprint, furnitureOf, screenCardStyle,
 } from './visualizationFurniture';
+import { PEOPLE, PERSON_ROLES, personBounds, personOf } from './visualizationPeople';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   BEE_EYE_K10, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
@@ -42,7 +43,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture';
+  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -266,6 +267,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'stairs', label: 'Schody', equipmentKind: 'stairs', layer: 'Scena', color: '#55555a', group: 'scena' },
   { kind: 'dj_booth', label: 'Stanowisko DJ', equipmentKind: 'dj_booth', layer: 'Scena', color: '#495057', group: 'scena' },
   { kind: 'dance_floor', label: 'Parkiet', equipmentKind: null, layer: 'Parkiet', color: '#bde0fe', group: 'scena' },
+  // Postacie na scenie (u472): DJ, wokalista, gitarzysta, basista, perkusista, klawiszowiec — z instrumentem.
+  { kind: 'person', label: 'Postać', equipmentKind: null, layer: 'Scena', color: '#b08a6e', group: 'scena' },
   { kind: 'led_wall', label: 'Ekran LED', equipmentKind: 'led_wall', layer: 'Ekran LED', color: '#1d3557', group: 'multimedia' },
   // Telewizor (u460): karta z magazynu z wyszukiwania („Telewizor …”) albo spoza magazynu z dowolną przekątną (panel).
   { kind: 'tv', label: 'Telewizor', equipmentKind: null, layer: 'Ekran LED', color: '#343a40', group: 'multimedia' },
@@ -311,7 +314,7 @@ export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
   'stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door', 'audience', 'speaker_line',
 ];
 /** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
-export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture'];
+export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture', 'person'];
 /** Rodzaje przyciągane do ścian sali. */
 export const WALL_KINDS: SceneKind[] = ['window', 'door'];
 /** Elementy sali (grupa „Sala”: słup, okno, drzwi) — edytowane w trybie „Sala”, w aranżacji zablokowane. */
@@ -1595,6 +1598,14 @@ export function newSceneItem(
       Object.assign(params, { count: STANCHION.count.default, spacing: STANCHION.spacing.default, rope: 'red', post: 'gold' });
       if (!entry) name = 'Słupki z kordonem';
       break;
+    case 'person': {
+      // Postać (u472): rola z wpisu palety; wzrost i kolory — domyślne (w ustawieniach).
+      const role = PERSON_ROLES.find((r) => r.value === preset) ?? PERSON_ROLES[1];
+      params.role = role.value;
+      z = stageHeight;
+      name = role.label;
+      break;
+    }
     case 'furniture': {
       // Meble sceniczne i parawany (u471): rodzaj z karty magazynu albo z gotowego wpisu palety (sofa — 2 albo 3 miejsca).
       const ready = FURNITURE_PRESETS.find((f) => f.id === preset) ?? null;
@@ -2096,6 +2107,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Meble i parawany (u471): obrys mebla, parawan — zygzak paneli ze stopkami.
       ({ x0, x1, y0, y1 } = furnitureFootprint(furnitureOf(item, entry)));
       break;
+    case 'person':
+      // Postać (u472): obrys postaci z instrumentem (z brył).
+      ({ x0, x1, y0, y1 } = personBounds(personOf(item)));
+      break;
     case 'table_rect': {
       const chairs = num(p.sides, 2) > 0 && num(p.seats_per_side, 0) > 0 ? CHAIR_ZONE_M : 0;
       const half = num(p.length, 1.8) / 2;
@@ -2265,6 +2280,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'stanchion': return item.z + STANCHION.height;
     case 'tv': return item.z + tvTop(tvOf(item, entry));
     case 'furniture': return item.z + furnitureOf(item, entry).h;
+    case 'person': return item.z + personBounds(personOf(item)).top;
     default: return item.z + size.h;
   }
 }
@@ -2443,6 +2459,26 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (source.post !== undefined) {
         if (!STANCHION_POSTS.some((r) => r.value === source.post)) return { scene: null, error: `${info.label}: nieznany kolor słupków.` };
         params.post = String(source.post);
+      }
+    }
+    if (kind === 'person') {
+      // Postać (u472): rola, wzrost, kolor ubrania i instrumentu.
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      if (given('role')) {
+        if (!PERSON_ROLES.some((r) => r.value === source.role)) return { scene: null, error: `${info.label}: nieznana rola postaci.` };
+        params.role = String(source.role);
+      }
+      if (given('height')) {
+        const H = PEOPLE.height;
+        const n = typeof source.height === 'number' ? source.height : NaN;
+        if (!Number.isFinite(n) || n < H.min || n > H.max) return { scene: null, error: `${info.label}: wzrost od ${H.min} do ${H.max} m.` };
+        params.height = round(n, 3);
+      }
+      for (const key of ['color', 'accent']) {
+        if (!given(key)) continue;
+        const v = source[key];
+        if (typeof v !== 'string' || !HEX_COLOR.test(v)) return { scene: null, error: `${info.label}: kolor w zapisie #rrggbb.` };
+        params[key] = v.toLowerCase();
       }
     }
     if (kind === 'furniture') {
@@ -3068,6 +3104,12 @@ export function cadScene(
         // Słupki z kordonem (u454): liczba, rozstaw, kordon i słupki (`structures.stanchion_parts`).
         const spec = stanchionOf(item);
         Object.assign(params, { count: spec.count, spacing: round(spec.spacing, 3), rope: spec.rope, post: spec.post });
+        break;
+      }
+      case 'person': {
+        // Postać (u472): rola, wzrost i kolory (`people.person_parts`).
+        const person = personOf(item);
+        Object.assign(params, { role: person.role, height: round(person.height, 3), color: person.color, accent: person.accent });
         break;
       }
       case 'furniture': {

@@ -1643,6 +1643,52 @@ def test_furniture():
         expand_scene(scene)
 
 
+def test_people():
+    """Postacie na scenie (u472, jak ``visualizationPeople.ts`` w CRM): rola, wzrost i kolory z CRM — sprawdzone; stojąca postać
+    178 cm sięga 1,78 m, perkusista siedzi za zestawem; wzrost skaluje postać z instrumentem; w scenie warstwa „Scena”."""
+    from mavinci_cad import people
+
+    def spec(**kw):
+        base = {"role": "vocalist", "height": 1.78, "color": "#7a1f2b", "accent": "#1d1d21"}
+        base.update(kw)
+        return base
+
+    for bad in ({"role": "saksofonista"}, {"height": 2.4}, {"height": "x"}, {"color": "red"}, {"accent": None}):
+        with pytest.raises(ValueError):
+            people.check_spec(spec(**bad))
+    tops = {}
+    for role in people.ROLES:
+        s = people.check_spec(spec(role=role, accent="#8b1e1e"))
+        parts = people.person_parts(s)
+        pts = np.concatenate([p for _, p, _ in parts])
+        assert -1e-6 < pts[:, 2].min() < 0.02, role
+        tops[role] = float(pts[:, 2].max())
+        for _, _, nrm in parts:
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6), role
+    assert all(tops[r] == pytest.approx(1.778, abs=0.005) for r in people.ROLES if r != "drummer")
+    assert 1.3 < tops["drummer"] < 1.5
+    small = np.concatenate([p for _, p, _ in people.person_parts(people.check_spec(spec(role="keyboardist", height=1.602)))])
+    tall = np.concatenate([p for _, p, _ in people.person_parts(people.check_spec(spec(role="keyboardist")))])
+    assert np.allclose(small, tall * (1.602 / 1.78))
+    guitar = people.person_parts(people.check_spec(spec(role="guitarist", accent="#00ff00")))
+    body = np.concatenate([p for c, p, _ in guitar if c == "#00ff00"])
+    assert body[:, 0].max() > 0.15  # korpus gitary przed postacią
+
+    scene = Scene(name="zespół", catalog={})
+    scene.add(Item("person", "Wokalista", x=1.0, z=0.6, params=spec()))
+    scene.add(Item("person", "Wokalista 2", x=2.0, z=0.6, params=spec()))
+    scene.add(Item("person", "Perkusista", x=-1.0, z=0.6, params=spec(role="drummer", color="#1d1d21", accent="#7a1f2b")))
+    parts, geo = expand_scene(scene)
+    by = {p.item.name: p for p in parts}
+    assert by["Wokalista"].geom_key == by["Wokalista 2"].geom_key != by["Perkusista"].geom_key and by["Wokalista"].layer == "Scena"
+    mesh = geo.mesh(by["Wokalista"].geom_key).copy()
+    mesh.apply_transform(by["Wokalista"].matrix)
+    assert float(mesh.bounds[1][2]) == pytest.approx(0.6 + 1.778, abs=0.005)
+    scene.items[0].params = spec(role="dj", height=1.2)
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_bee_eye_k10():
     """Claypaky A.leda B-EYE K10 (u470, jak sekcja „A.leda B-EYE K10” w `visualizationStructures.ts`): model z marki, modelu i nazwy
     karty, bryła z rysunku producenta niezależnie od wymiarów karty (głowica w górę 479 mm, poziomo 423 mm, jarzmo 358 mm,
