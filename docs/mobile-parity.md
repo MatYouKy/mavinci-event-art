@@ -3695,3 +3695,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac**: „Dodaj osobę” w organizacji — wybór z listy ze stanowiskiem i „Głównym kontaktem”; „Lub utwórz nowy kontakt” otwiera pełny formularz kontaktu (`PersonEditorSheet`) z tą organizacją (duplikat — „Przypisz istniejący kontakt”). Formularz nowego kontaktu: „Główny kontakt w organizacji”. „Powiąż z organizacją” — „Główny kontakt”. Ołówek przy osobie (karta organizacji) i przy organizacji (karta kontaktu) — „Zmień powiązanie” (stanowisko, główny kontakt).
 - **Telefon**: aplikacja nie ma dodawania ani edycji kontaktów (tylko lista) — bez zmian.
 - Bez migracji (kolumny i uprawnienia `contact_organizations` już są).
+
+## u481 — Polityka prywatności: Facebook i Instagram (warunek przełączenia aplikacji Meta na „Live”)
+
+- **Przyczyna braku „Udostępnij”**: posty z CRM (3.12 i 10.12.2026) nie są widoczne publicznie — bez logowania strona Facebooka pokazuje jako ostatni post z 20.11, a link posta z CRM: „Te materiały nie są teraz dostępne”. Aplikacja Meta jest w trybie deweloperskim: posty z API widzą tylko osoby z rolą w aplikacji, więc nie mają przycisku „Udostępnij”. Instagram — post publiczny, z ikonami udostępniania.
+- **Naprawa (po stronie właściciela)**: przełączenie aplikacji Meta na „Live” (developers.facebook.com → aplikacja → przełącznik trybu). Meta wymaga: nazwy, ikony 1024×1024, kategorii, adresu polityki prywatności, regulaminu i instrukcji usunięcia danych. Wcześniejsze posty z trybu deweloperskiego stają się wtedy publiczne. Publikacja z CRM działa dalej dla osób z rolą w aplikacji (dostęp standardowy).
+- **Zmiana na stronie** (`src/app/(public)/polityka-prywatnosci/page.tsx`): nowa sekcja „9. Facebook i Instagram” (`#facebook-instagram`) — jakie dane przetwarza CRM przy obsłudze profili (identyfikatory i zaszyfrowane klucze dostępu, komentarze i wzmianki, statystyki postów), podstawa prawna i jak usunąć dane (e-mail, odłączenie aplikacji). Adres instrukcji usunięcia danych dla Meta: `https://mavinci.pl/polityka-prywatnosci#facebook-instagram`. Numeracja kolejnych sekcji +1.
+- CRM, Mac i telefon — bez zmian.

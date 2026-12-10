@@ -146,8 +146,49 @@ export default function PolitykaPrywatnosciPage() {
             </p>
           </section>
 
+          <section id="facebook-instagram" className="scroll-mt-28">
+            <h2 className="mb-4 text-2xl font-light text-[#e5e4e2]">9. Facebook i Instagram</h2>
+            <p className="mb-4 leading-relaxed">
+              Prowadzimy firmowe profile MAVINCI na Facebooku i Instagramie. Posty publikujemy i odpowiadamy na
+              komentarze z naszego systemu CRM, połączonego z tymi profilami przez aplikację zarejestrowaną w Meta for
+              Developers. Z aplikacji korzystają wyłącznie pracownicy MAVINCI do obsługi firmowych profili — nie służy
+              ona do logowania się w Serwisie mavinci.pl.
+            </p>
+            <p className="mb-4 leading-relaxed">W związku z tym przetwarzamy:</p>
+            <ul className="ml-6 list-disc space-y-2">
+              <li>
+                identyfikatory i nazwy naszej strony na Facebooku i konta na Instagramie oraz klucze dostępu do nich
+                (przechowywane w postaci zaszyfrowanej),
+              </li>
+              <li>
+                komentarze pod naszymi postami oraz oznaczenia i wzmianki o naszym profilu: nazwę i identyfikator
+                autora, treść, datę i link,
+              </li>
+              <li>statystyki naszych postów (np. zasięg, reakcje, udostępnienia).</li>
+            </ul>
+            <p className="mt-4 leading-relaxed">
+              Podstawa prawna: art. 6 ust. 1 lit. f RODO (prawnie uzasadniony interes administratora — prowadzenie
+              firmowych profili i odpowiadanie na komentarze). Dane na Facebooku i Instagramie przetwarza również Meta
+              Platforms Ireland Ltd. na zasadach opisanych w jej polityce prywatności.
+            </p>
+            <h3 className="mb-3 mt-6 text-xl font-light text-[#e5e4e2]">Usunięcie danych</h3>
+            <p className="mb-4 leading-relaxed">
+              Aby usunąć swoje dane zapisane w naszym systemie (np. komentarz lub wzmiankę), napisz na{' '}
+              <a href="mailto:biuro@mavinci.pl" className="text-[#d3bb73] underline underline-offset-2">
+                biuro@mavinci.pl
+              </a>{' '}
+              i podaj nazwę profilu oraz link do komentarza lub wzmianki. Usuniemy te dane i potwierdzimy to w
+              odpowiedzi.
+            </p>
+            <p className="leading-relaxed">
+              Pracownik, który połączył aplikację ze swoim kontem, może ją odłączyć w CRM albo usunąć w ustawieniach
+              Facebooka (Ustawienia i prywatność → Ustawienia → Aplikacje i witryny). O usunięcie zapisanych kluczy
+              dostępu i danych można też poprosić e-mailem na ten sam adres.
+            </p>
+          </section>
+
           <section>
-            <h2 className="mb-4 text-2xl font-light text-[#e5e4e2]">9. Zmiany w Polityce Prywatności</h2>
+            <h2 className="mb-4 text-2xl font-light text-[#e5e4e2]">10. Zmiany w Polityce Prywatności</h2>
             <p className="leading-relaxed">
               Administrator zastrzega sobie prawo do wprowadzania zmian w niniejszej Polityce Prywatności.
               O wszelkich zmianach użytkownicy zostaną poinformowani poprzez publikację nowej wersji na
@@ -156,7 +197,7 @@ export default function PolitykaPrywatnosciPage() {
           </section>
 
           <section>
-            <h2 className="mb-4 text-2xl font-light text-[#e5e4e2]">10. Kontakt</h2>
+            <h2 className="mb-4 text-2xl font-light text-[#e5e4e2]">11. Kontakt</h2>
             <p className="leading-relaxed">
               W sprawach związanych z ochroną danych osobowych można kontaktować się z Administratorem:
             </p>
