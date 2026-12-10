@@ -181,8 +181,14 @@ export const plainTextToEmailHtml = (text: string) =>
 // MARK: Treść HTML z edytora na Macu
 
 const MAIL_TAGS = new Set(['p', 'div', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'a', 'ul', 'ol', 'li', 'blockquote',
-  'span', 'font', 'sub', 'sup', 'h1', 'h2', 'h3', 'hr']);
-const MAIL_VOID = new Set(['br', 'hr']);
+  'span', 'font', 'sub', 'sup', 'h1', 'h2', 'h3', 'hr', 'img']);
+const MAIL_VOID = new Set(['br', 'hr', 'img']);
+/**
+ * Obraz w treści (u491, jak w Thunderbirdzie): tylko zapisany w treści (`data:image/png|jpeg|gif;base64`, do 8 MB) — funkcja poczty
+ * wysyła go jako część wiadomości z Content-ID. Adresy z sieci i inne typy — bez obrazu.
+ */
+const MAIL_IMAGE_SOURCE = /^data:image\/(?:png|jpe?g|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const MAIL_IMAGE_SOURCE_LENGTH = 11 * 1024 * 1024;
 const MAIL_DROP_WITH_CONTENT = new Set(['script', 'style', 'iframe', 'object', 'embed', 'template', 'noscript', 'svg', 'math', 'head',
   'title', 'textarea', 'select', 'button', 'video', 'audio', 'canvas']);
 const LENGTH = String.raw`(?:0|-?\d{1,4}(?:\.\d{1,3})?(?:px|em|rem|pt|%))`;
@@ -201,7 +207,12 @@ const MAIL_STYLES: Record<string, RegExp> = {
   'text-decoration': /^(?:none|underline|line-through)(?:\s+(?:underline|line-through))?$/i,
   'text-decoration-line': /^(?:none|underline|line-through)(?:\s+(?:underline|line-through))?$/i,
   'font-size': /^(?:\d{1,3}(?:\.\d{1,2})?(?:px|pt|em|rem|%)|x-small|small|medium|large|x-large|xx-large)$/i,
-  border: /^none$/i,
+  border: /^(?:none|0(?:px)?(?:\s+none)?)$/i,
+  // Obrazy w treści (u491): dopasowanie do szerokości u odbiorcy.
+  'max-width': /^(?:100%|\d{1,4}px)$/i,
+  width: /^(?:\d{1,4}px|\d{1,3}%|auto)$/i,
+  height: /^(?:auto|\d{1,4}px)$/i,
+  display: /^(?:block|inline|inline-block)$/i,
   'list-style-type': /^(?:disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman|none)$/i,
 };
 const escapeMailText = (value: string) =>
@@ -221,8 +232,8 @@ const mailStyle = (raw: string) => raw.split(';').map((rule) => {
 
 /**
  * Treść wiadomości z edytora na Macu: tylko znaczniki formatowania (akapity, listy, wcięcia, pogrubienie, kursywa, podkreślenie,
- * przekreślenie, linki, kolor i rozmiar tekstu) i bezpieczne style; skrypty, style, ramki, obrazy i formularze są usuwane,
- * niezamknięte znaczniki — domykane. Linki tylko `http(s)`, `mailto` i `tel`.
+ * przekreślenie, linki, kolor i rozmiar tekstu), obrazy w treści (`data:image`, u491) i bezpieczne style; skrypty, style, ramki,
+ * obrazy z sieci i formularze są usuwane, niezamknięte znaczniki — domykane. Linki tylko `http(s)`, `mailto` i `tel`.
  */
 export function sanitizeMailContentHtml(input: string) {
   const html = String(input || '');
@@ -268,8 +279,16 @@ export function sanitizeMailContentHtml(input: string) {
         attributes += ` color="${escapeMailAttribute(value)}"`;
       } else if (name === 'start' && tag === 'ol' && /^\d{1,4}$/.test(value)) {
         attributes += ` start="${value}"`;
+      } else if (tag === 'img' && name === 'src') {
+        if (value.length <= MAIL_IMAGE_SOURCE_LENGTH && MAIL_IMAGE_SOURCE.test(value)) attributes += ` src="${value}"`;
+      } else if (tag === 'img' && name === 'width' && /^\d{1,4}$/.test(value) && Number(value) > 0) {
+        attributes += ` width="${value}"`;
+      } else if (tag === 'img' && name === 'alt' && value.length <= 200) {
+        attributes += ` alt="${escapeMailAttribute(value)}"`;
       }
     }
+    // Obraz bez dozwolonego źródła — pomijany.
+    if (tag === 'img' && !/\ssrc="/.test(attributes)) continue;
     output += `<${tag}${attributes}>`;
     if (!MAIL_VOID.has(tag)) open.push(tag);
   }

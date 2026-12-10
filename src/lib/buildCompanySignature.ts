@@ -163,11 +163,17 @@ export const optimizeEmbeddedEmailImages = async (html: string): Promise<string>
 
   const imageTags = html.match(/<img\b[^>]*>/gi) ?? [];
   const replacements = new Map<string, string>();
+  // Obrazy wstawione w treść wiadomości (u491, `data-mail-image`) są już przygotowane w edytorze — zostają bez zmian.
+  const contentImages = new Set(
+    imageTags.filter((tag) => /\sdata-mail-image\b/i.test(tag))
+      .map((tag) => tag.match(/\bsrc\s*=\s*["'](data:image\/[^"']+)["']/i)?.[1])
+      .filter((source): source is string => Boolean(source)),
+  );
 
   await Promise.all(
     imageTags.map(async (tag) => {
       const source = tag.match(/\bsrc\s*=\s*["'](data:image\/[^"']+)["']/i)?.[1];
-      if (!source || replacements.has(source)) return;
+      if (!source || replacements.has(source) || contentImages.has(source)) return;
 
       const isSvg = /^data:image\/svg\+xml/i.test(source);
       const isOversized = source.length > 120_000;

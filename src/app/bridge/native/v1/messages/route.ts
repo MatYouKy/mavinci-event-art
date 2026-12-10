@@ -396,8 +396,10 @@ export async function POST(request: Request) {
             ...thread,
           });
         }
-        // Przekazanie może nie mieć własnej treści (jak w Thunderbirdzie) — wystarczy przekazywana wiadomość.
-        const hasContent = Boolean(String(body.text || '').trim()) || Boolean(forward && quotedHtml.trim());
+        // Przekazanie może nie mieć własnej treści (jak w Thunderbirdzie) — wystarczy przekazywana wiadomość; sam obraz w treści
+        // (u491) też jest treścią.
+        const hasContent = Boolean(String(body.text || '').trim()) || Boolean(forward && quotedHtml.trim())
+          || (typeof body.html === 'string' && /<img\b/i.test(body.html));
         if (!String(body.to || '').trim() || !String(body.subject || '').trim() || !hasContent) return failure('Wypełnij wszystkie pola');
         let scheduledAt: string | null = null;
         if (body.scheduledAt) {

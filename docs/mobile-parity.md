@@ -3709,3 +3709,11 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac**: ten sam przełącznik „Podział” obok „Ściany” w widoku 3D.
 - **Telefon**: aplikacja nie ma widoku 3D wizualizacji — nie dotyczy.
 - Ustawienie widoku, niezapisywane; bez migracji i bez zmian w plikach wizualizacji.
+
+## u491 — Wiadomości: obrazy w treści (jak w Thunderbirdzie)
+
+- **CRM** (nowa wiadomość, odpowiedź, przekazanie — Wiadomości, karta kontaktu, zapytanie, korespondencja eventu): przycisk obrazu na pasku edytora, wklejony obraz (zrzut ekranu) i zdjęcie upuszczone na treść trafiają do treści wiadomości, a nie do załączników; kliknięty obraz — „Mały / Średni / Duży” i usunięcie. Obraz zmniejszany do 1600 px (w treści do 560 px); limity: obraz 5 MB, obrazy w treści 10 MB, razem z załącznikami 20 MB. Kod: `src/components/crm/email/mailInlineImages.ts`, `UnifiedEmailComposer` (`inlineImages`).
+- **Mac**: to samo w oknie wiadomości — „Wstaw obraz w treść” na pasku, wklejenie, upuszczenie zdjęcia na treść (HEIC / TIFF → JPEG), rozmiar zaznaczonego obrazu na pasku; serwer przepuszcza obrazy `data:image` (PNG, JPEG, GIF) w `sanitizeMailContentHtml`.
+- Wysyłka bez zmian w funkcjach poczty: `send-email` zamienia obrazy z treści na części wiadomości z Content-ID (jak obrazy stopki); kopia w „Wysłanych” ma obrazy w treści. Bez migracji.
+- **Telefon**: okno wiadomości ma zwykły tekst — zdjęcia dalej jako załączniki (nie dotyczy).
+- Okna wysyłki dokumentów (oferta, faktura, umowa…) — bez obrazów w treści, jak dotąd.

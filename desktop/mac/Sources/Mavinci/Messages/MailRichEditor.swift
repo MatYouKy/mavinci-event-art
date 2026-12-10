@@ -1,5 +1,7 @@
 import AppKit
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 // MARK: Treść nowej wiadomości z formatowaniem (jak w Thunderbirdzie)
@@ -14,6 +16,9 @@ import WebKit
 // Odpowiedź i przekazanie (u339) — jak w Thunderbirdzie jeden dokument: treść, stopka i pod nią cytowana albo przekazywana
 // wiadomość (`setQuote`), którą można skrócić lub poprawić; pasek formatowania działa w treści i w cytacie. Cytat idzie do wysyłki
 // osobno (`currentQuote`) — serwer kładzie go pod treścią i stopką w szablonie skrzynki.
+// Obrazy w treści (u491, jak w Thunderbirdzie): „Wstaw obraz”, wklejony obraz (zrzut ekranu, „Kopiuj obraz”) i zdjęcie upuszczone
+// na treść trafiają do treści jako `data:image` (zmniejszone jak w CRM — `src/components/crm/email/mailInlineImages.ts`); funkcja
+// poczty wysyła je jako część wiadomości z Content-ID. Kliknięty obraz — rozmiar na pasku. Inne upuszczone pliki — załączniki.
 
 /// Stan formatowania w miejscu kursora (podświetlenie przycisków paska).
 struct MailEditorState: Equatable {
@@ -26,6 +31,9 @@ struct MailEditorState: Equatable {
     var align = "left"
     /// Adres linku pod kursorem (pusty — poza linkiem).
     var link = ""
+    /// Zaznaczony obraz w treści: szerokość w treści i szerokość obrazu [px] (0 — bez zaznaczonego obrazu).
+    var image = 0
+    var imageNatural = 0
 }
 
 /// Edytor treści i pasek formatowania: polecenia w `WKWebView` (skrypt edytora działa w osobnym świecie skryptów aplikacji,
@@ -34,6 +42,9 @@ struct MailEditorState: Equatable {
     @Published fileprivate(set) var state = MailEditorState()
     /// Prośba o okno linku (⌘K w treści).
     @Published fileprivate(set) var linkRequest = 0
+    /// Obrazy w treści (u491): wstawianie w toku i komunikat (pominięty obraz, limit).
+    @Published fileprivate(set) var imageBusy = false
+    @Published var imageNote: String?
     fileprivate weak var webView: WKWebView?
     /// Zmiana treści: HTML do wysyłki i zwykły tekst (z krótkim opóźnieniem po pisaniu).
     fileprivate var onChange: ((_ html: String, _ text: String) -> Void)?
@@ -64,6 +75,62 @@ struct MailEditorState: Equatable {
     func color(_ hex: String) { run("return window.__mail ? window.__mail.color(hex) : false", ["hex": hex]) }
     /// Link dla zaznaczenia (bez zaznaczenia — wstawia adres jako link).
     func link(_ url: String) { run("return window.__mail ? window.__mail.link(url) : false", ["url": url]) }
+
+    /// Obrazy w treści (u491): pliki obrazów w miejscu kursora albo w punkcie upuszczenia (współrzędne strony edytora). Obraz
+    /// większy niż 1600 px albo w innym formacie niż PNG, JPEG i GIF (HEIC, TIFF, WebP…) aplikacja zmniejsza i zapisuje jako
+    /// JPEG (PNG — z przezroczystością) z orientacją z EXIF; dalej edytor jak w CRM (rozmiar w treści, limity).
+    func insertImages(_ urls: [URL], at point: CGPoint? = nil) {
+        guard !urls.isEmpty else { return }
+        imageBusy = true
+        imageNote = nil
+        Task {
+            let prepared = await Task.detached(priority: .userInitiated) { urls.map { ($0.lastPathComponent, Self.prepareImage($0)) } }.value
+            var items: [[String: String]] = []
+            var skipped: [String] = []
+            for (name, image) in prepared {
+                guard let image else { skipped.append(name); continue }
+                items.append(["name": name, "type": image.type, "data": image.data.base64EncodedString()])
+            }
+            imageBusy = false
+            imageNote = skipped.isEmpty ? nil : "Nie udało się odczytać obrazu: \(skipped.joined(separator: ", "))."
+            guard !items.isEmpty else { return }
+            run("return window.__mail ? window.__mail.insertImages(items, x, y) : false",
+                ["items": items, "x": Double(point?.x ?? -1), "y": Double(point?.y ?? -1)])
+        }
+    }
+
+    /// Obraz do treści: PNG, JPEG i GIF do 1600 px bez zmian, inne — zmniejszone do 1600 px (`nil` — plik nie jest obrazem).
+    nonisolated private static func prepareImage(_ url: URL) -> (type: String, data: Data)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0 else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        let longEdge = max(width, height)
+        let type = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
+        let direct: [(UTType, String)] = [(.png, "image/png"), (.jpeg, "image/jpeg"), (.gif, "image/gif")]
+        if longEdge > 0, longEdge <= 1600, let type, let match = direct.first(where: { type.conforms(to: $0.0) }),
+           let data = try? Data(contentsOf: url) {
+            return (match.1, data)
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: longEdge > 0 ? min(1600, longEdge) : 1600,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let opaque: [CGImageAlphaInfo] = [.none, .noneSkipFirst, .noneSkipLast]
+        let alpha = !opaque.contains(image.alphaInfo)
+        let output = NSMutableData()
+        let format: UTType = alpha ? .png : .jpeg
+        guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, format.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, alpha ? nil : [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return (alpha ? "image/png" : "image/jpeg", output as Data)
+    }
+    /// Szerokość zaznaczonego obrazu w treści [px].
+    func imageSize(_ pixels: Int) { run("return window.__mail ? window.__mail.imageSize(pixels) : false", ["pixels": pixels]) }
+    /// Usunięcie zaznaczonego obrazu z treści.
+    func removeImage() { run("return window.__mail ? window.__mail.removeImage() : false", [:]) }
 
     /// Stopka wybranej skrzynki pod treścią (pusta — bez stopki).
     fileprivate func setSignature(_ html: String) {
@@ -107,10 +174,16 @@ struct MailEditorState: Equatable {
                 bold: message["bold"] as? Bool ?? false, italic: message["italic"] as? Bool ?? false,
                 underline: message["underline"] as? Bool ?? false, strike: message["strike"] as? Bool ?? false,
                 bullets: message["bullets"] as? Bool ?? false, numbers: message["numbers"] as? Bool ?? false,
-                align: message["align"] as? String ?? "left", link: message["link"] as? String ?? "")
+                align: message["align"] as? String ?? "left", link: message["link"] as? String ?? "",
+                image: (message["image"] as? NSNumber)?.intValue ?? 0, imageNatural: (message["imageNatural"] as? NSNumber)?.intValue ?? 0)
             if state != next { state = next }
         case "link":
             linkRequest += 1
+        case "imageBusy":
+            imageBusy = message["busy"] as? Bool ?? false
+        case "imageNote":
+            let text = message["text"] as? String ?? ""
+            imageNote = text.isEmpty ? nil : text
         default:
             break
         }
@@ -133,6 +206,8 @@ struct MailRichEditor: NSViewRepresentable {
     let signatureHTML: String
     /// Cytat odpowiedzi / przekazywana wiadomość pod stopką (`nil` — bez cytatu albo jeszcze niewczytany).
     var quoteHTML: String? = nil
+    /// Pliki upuszczone na treść, które nie są obrazami (u491) — załączniki okna wiadomości.
+    var onFiles: (([URL]) -> Void)? = nil
     let onChange: (_ html: String, _ text: String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -154,12 +229,16 @@ struct MailRichEditor: NSViewRepresentable {
         controller.onChange = onChange
         controller.setSignature(signatureHTML)
         controller.setQuote(quoteHTML)
+        view.editorController = controller
+        view.onFiles = onFiles
         view.loadHTMLString(MailEditorDocument.html, baseURL: nil)
         return view
     }
 
     func updateNSView(_ view: MailEditorWebView, context: Context) {
         controller.webView = view
+        view.editorController = controller
+        view.onFiles = onFiles
         controller.onChange = onChange
         controller.setSignature(signatureHTML)
         controller.setQuote(quoteHTML)
@@ -184,15 +263,72 @@ struct MailRichEditor: NSViewRepresentable {
     }
 }
 
-/// Edytor nie przyjmuje przeciąganych plików ani adresów — trafiają do okna wiadomości (`ComposeSheet.onDrop` → załączniki),
-/// przeciągnięty tekst wstawia się jak zwykle.
+/// Przeciągane pliki obsługuje aplikacja (u491): obrazy upuszczone na treść — w treść w miejscu upuszczenia, inne pliki —
+/// do załączników okna wiadomości (`onFiles`). Adresy z sieci edytor pomija; przeciągnięty tekst wstawia się jak zwykle.
 final class MailEditorWebView: WKWebView {
+    weak var editorController: MailEditorController?
+    var onFiles: (([URL]) -> Void)?
     private static let blocked: Set<String> = [
-        NSPasteboard.PasteboardType.fileURL.rawValue, NSPasteboard.PasteboardType.URL.rawValue, "NSFilenamesPboardType",
-        "Apple URL pasteboard type", "WebURLsWithTitlesPboardType", "CorePasteboardFlavorType 0x75726C20",
+        NSPasteboard.PasteboardType.URL.rawValue, "Apple URL pasteboard type", "WebURLsWithTitlesPboardType", "CorePasteboardFlavorType 0x75726C20",
     ]
     override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {
-        super.registerForDraggedTypes(newTypes.filter { !Self.blocked.contains($0.rawValue) })
+        var types = newTypes.filter { !Self.blocked.contains($0.rawValue) }
+        if !types.contains(.fileURL) { types.append(.fileURL) }
+        super.registerForDraggedTypes(types)
+    }
+
+    /// Pliki z przeciągnięcia (Finder) — `nil`, gdy przeciągany jest tekst.
+    private func fileURLs(_ info: NSDraggingInfo) -> [URL]? {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.isEmpty ? nil : urls
+    }
+    private static func isImage(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        fileURLs(sender) != nil ? .copy : super.draggingEntered(sender)
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        fileURLs(sender) != nil ? .copy : super.draggingUpdated(sender)
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if let sender, fileURLs(sender) != nil { return }
+        super.draggingExited(sender)
+    }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        fileURLs(sender) != nil ? true : super.prepareForDragOperation(sender)
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let urls = fileURLs(sender) else { return super.performDragOperation(sender) }
+        let images = urls.filter(Self.isImage)
+        let others = urls.filter { !Self.isImage($0) }
+        if !images.isEmpty {
+            let point = convert(sender.draggingLocation, from: nil)
+            editorController?.insertImages(images, at: CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
+        }
+        if !others.isEmpty { onFiles?(others) }
+        return true
+    }
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        if let sender, fileURLs(sender) != nil { return }
+        super.concludeDragOperation(sender)
+    }
+}
+
+/// Rozmiar obrazów `data:image` w HTML treści [B] (ten sam obraz liczony raz) — wspólny limit wiadomości z załącznikami (u491).
+enum MailInlineImageSize {
+    static func bytes(_ html: String) -> Int {
+        var total = 0
+        var seen = Set<Int>()
+        var search = html.startIndex..<html.endIndex
+        while let start = html.range(of: "data:image/", range: search) {
+            guard let comma = html.range(of: ",", range: start.upperBound..<html.endIndex),
+                  let end = html.range(of: "\"", range: comma.upperBound..<html.endIndex) else { break }
+            if seen.insert(html[start.lowerBound..<end.lowerBound].hashValue).inserted {
+                total += html.distance(from: comma.upperBound, to: end.lowerBound) * 3 / 4
+            }
+            search = end.upperBound..<html.endIndex
+        }
+        return total
     }
 }
 
@@ -264,6 +400,21 @@ enum MailEditorText {
             toggle("link", "Wstaw link (⌘K)", on: !controller.state.link.isEmpty) { openLink() }
                 .popover(isPresented: $linkOpen, arrowEdge: .bottom) { linkPopover }
             toggle("eraser", "Wyczyść formatowanie", on: false) { controller.exec("removeFormat") }
+            separator
+            toggle("photo", "Wstaw obraz w treść", on: false) { chooseImages() }
+            if controller.state.image > 0 {
+                Menu {
+                    ForEach(Self.imageSizes(natural: controller.state.imageNatural), id: \.name) { item in
+                        Button { controller.imageSize(Int(item.value) ?? 360) } label: {
+                            if Int(item.value) == controller.state.image { Label(item.name, systemImage: "checkmark") } else { Text(item.name) }
+                        }
+                    }
+                    Divider()
+                    Button("Usuń obraz", role: .destructive) { controller.removeImage() }
+                } label: { Image(systemName: "photo.badge.checkmark") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Rozmiar zaznaczonego obrazu")
+            }
+            if controller.imageBusy { ProgressView().controlSize(.mini).help("Wstawiam obraz…") }
             Spacer(minLength: 0)
         }
         .controlSize(.small)
@@ -271,6 +422,22 @@ enum MailEditorText {
     }
 
     private var separator: some View { Divider().frame(height: 16).padding(.horizontal, 4) }
+
+    /// Rozmiary obrazu w treści (jak w CRM): mały, średni, duży — do szerokości kolumny treści albo obrazu.
+    private static func imageSizes(natural: Int) -> [Choice] {
+        [Choice(name: "Mały", value: "200"), Choice(name: "Średni", value: "360"),
+         Choice(name: "Duży", value: String(natural > 0 ? min(560, natural) : 560))]
+    }
+
+    /// „Wstaw obraz”: wybór plików obrazów (kilka naraz) — w miejscu kursora.
+    private func chooseImages() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true; panel.canChooseDirectories = false; panel.canChooseFiles = true
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "Wstaw"
+        guard panel.runModal() == .OK else { return }
+        controller.insertImages(panel.urls)
+    }
 
     private func toggle(_ symbol: String, _ help: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -352,6 +519,8 @@ enum MailEditorDocument {
   #editor ul, #editor ol { margin: 0; padding-left: 26px; }
   #editor li { margin: 0; }
   #editor a { color: #7f1734; }
+  #editor img { max-width: 100%; height: auto; }
+  #editor img.mail-picked { outline: 2px solid #d3bb73; outline-offset: 1px; }
   #editor:empty::before { content: attr(data-placeholder); color: #9aa0a6; }
   #signature { cursor: default; -webkit-user-select: none; user-select: none; }
   #signature img { max-width: 100%; height: auto; }
@@ -392,6 +561,15 @@ enum MailEditorDocument {
     clone.querySelectorAll('ul, ol').forEach((element) => { element.style.margin = '0'; element.style.paddingLeft = '26px'; });
     clone.querySelectorAll('li').forEach((element) => { element.style.margin = '0'; });
     clone.querySelectorAll('a').forEach((element) => { if (!element.style.color) element.style.color = '#7f1734'; });
+    // Obrazy w treści (u491): dopasowane do szerokości u odbiorcy, bez znacznika zaznaczenia.
+    clone.querySelectorAll('img').forEach((image) => {
+      image.classList.remove('mail-picked');
+      if (!image.getAttribute('class')) image.removeAttribute('class');
+      image.removeAttribute('height');
+      image.style.maxWidth = '100%';
+      image.style.height = 'auto';
+      image.style.border = '0';
+    });
     return clone.innerHTML;
   }
   function plainText() { return (editor.innerText || '').replace(/ /g, ' '); }
@@ -415,11 +593,16 @@ enum MailEditorDocument {
     if (!selection || !selection.rangeCount || !inEditor(selection.anchorNode)) return;
     savedRange = selection.getRangeAt(0).cloneRange();
     const anchor = anchorAtSelection();
+    const picked = pickedImage();
+    editor.querySelectorAll('img.mail-picked').forEach((image) => { if (image !== picked) image.classList.remove('mail-picked'); });
+    if (picked) picked.classList.add('mail-picked');
     const state = {
       bold: document.queryCommandState('bold'), italic: document.queryCommandState('italic'),
       underline: document.queryCommandState('underline'), strike: document.queryCommandState('strikeThrough'),
       bullets: document.queryCommandState('insertUnorderedList'), numbers: document.queryCommandState('insertOrderedList'),
       align: alignment(), link: anchor ? (anchor.getAttribute('href') || '') : '',
+      image: picked ? (parseInt(picked.getAttribute('width') || '', 10) || Math.round(picked.getBoundingClientRect().width)) : 0,
+      imageNatural: picked ? picked.naturalWidth : 0,
     };
     const key = JSON.stringify(state);
     if (key !== lastState) { lastState = key; post('state', state); }
@@ -448,7 +631,128 @@ enum MailEditorDocument {
   function done() { notify(); reportState(); }
   const escapeHtml = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-  // Wklejanie: tylko formatowanie treści (bez obcych krojów, tła, obrazów i skryptów).
+  // Obrazy w treści (u491) — jak w CRM (`mailInlineImages.ts`): dłuższy bok do 1600 px, w treści do 560 px, łącznie do 10 MB.
+  const IMAGES = { longEdge: 1600, displayWidth: 560, totalBytes: 10 * 1024 * 1024, imageBytes: 5 * 1024 * 1024 };
+  const isImageType = (type, name) => /^image\/(png|jpe?g|gif|webp|bmp|svg\+xml|heic|heif|avif|tiff)$/i.test(type || '')
+    || (!type && /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?)$/i.test(name || ''));
+  const dataBytes = (src) => { const comma = src.indexOf(','); return comma < 0 ? 0 : Math.floor(((src.length - comma - 1) * 3) / 4); };
+  const formatBytes = (bytes) => bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB';
+  function imagesBytes() {
+    const seen = new Set();
+    let total = 0;
+    editor.querySelectorAll('img').forEach((image) => {
+      const src = image.getAttribute('src') || '';
+      if (src.startsWith('data:') && !seen.has(src)) { seen.add(src); total += dataBytes(src); }
+    });
+    return total;
+  }
+  function pickedImage() {
+    const selection = document.getSelection();
+    if (!selection || !selection.rangeCount) return null;
+    const range = selection.getRangeAt(0);
+    if (range.startContainer !== range.endContainer || range.endOffset !== range.startOffset + 1) return null;
+    const node = range.startContainer.childNodes ? range.startContainer.childNodes[range.startOffset] : null;
+    return node && node.nodeName === 'IMG' && editor.contains(node) ? node : null;
+  }
+  const loadImage = (url) => new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('decode'));
+    image.src = url;
+  });
+  function hasAlpha(image) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    const context = canvas.getContext('2d');
+    if (!context) return true;
+    context.drawImage(image, 0, 0, 64, 64);
+    const pixels = context.getImageData(0, 0, 64, 64).data;
+    for (let index = 3; index < pixels.length; index += 4) if (pixels[index] < 250) return true;
+    return false;
+  }
+  async function prepareImage(item) {
+    const name = item.name || 'obraz';
+    let image = null;
+    try { image = await loadImage(item.src); } catch (error) { image = null; }
+    if (!image || !image.naturalWidth || !image.naturalHeight) throw new Error('Nie udało się odczytać obrazu „' + name + '” — zapisz go jako JPG albo PNG i wstaw ponownie.');
+    const type = (item.type || item.src.slice(5, item.src.indexOf(';'))).toLowerCase();
+    const scale = Math.min(1, IMAGES.longEdge / Math.max(image.naturalWidth, image.naturalHeight));
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    let src = item.src;
+    if (!(/^image\/(png|jpe?g|gif)$/.test(type) && scale === 1 && dataBytes(item.src) <= 1.5 * 1048576)) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Nie udało się przygotować obrazu „' + name + '”.');
+      const png = /^image\/(png|gif)$/.test(type) || (!/^image\/jpe?g$/.test(type) && hasAlpha(image));
+      if (!png) { context.fillStyle = '#ffffff'; context.fillRect(0, 0, width, height); }
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(image, 0, 0, width, height);
+      src = canvas.toDataURL(png ? 'image/png' : 'image/jpeg', 0.88);
+      if (png && dataBytes(src) > 2.5 * 1048576 && !hasAlpha(image)) {
+        context.globalCompositeOperation = 'destination-over';
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, width, height);
+        src = canvas.toDataURL('image/jpeg', 0.88);
+      }
+    }
+    const bytes = dataBytes(src);
+    if (bytes > IMAGES.imageBytes) throw new Error('Obraz „' + name + '” ma po zmniejszeniu ' + formatBytes(bytes) + ' — limit jednego obrazu to ' + formatBytes(IMAGES.imageBytes) + '.');
+    return { src, width: Math.min(width, IMAGES.displayWidth), bytes };
+  }
+  const readFile = (file) => new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, type: file.type, src: String(reader.result || '') });
+    reader.onerror = () => resolve({ name: file.name, type: file.type, src: '' });
+    reader.readAsDataURL(file);
+  });
+  /** Kursor w treści: w punkcie (upuszczenie), w zapamiętanym miejscu treści albo na końcu treści (nie w cytacie). */
+  function caretForImages(x, y) {
+    if (x >= 0 && y >= 0 && document.caretRangeFromPoint) {
+      const range = document.caretRangeFromPoint(x, y);
+      if (range && regionOf(range.startContainer) === editor) {
+        editor.focus();
+        const selection = document.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        savedRange = range.cloneRange();
+        return;
+      }
+    }
+    if (savedRange && regionOf(savedRange.startContainer) === editor) restore(); else focusEnd(editor);
+  }
+  async function insertImageItems(items, x, y) {
+    post('imageBusy', { busy: true });
+    const problems = [];
+    let used = imagesBytes();
+    caretForImages(typeof x === 'number' ? x : -1, typeof y === 'number' ? y : -1);
+    for (const item of items) {
+      try {
+        if (!item.src || !item.src.startsWith('data:')) throw new Error('Nie udało się odczytać pliku „' + (item.name || 'obraz') + '”.');
+        const image = await prepareImage(item);
+        if (used + image.bytes > IMAGES.totalBytes) {
+          problems.push('Obrazy w treści mogą mieć łącznie najwyżej ' + formatBytes(IMAGES.totalBytes) + ' — „' + (item.name || 'obraz') + '” pominięty. Dodaj go jako załącznik.');
+          continue;
+        }
+        if (savedRange && regionOf(savedRange.startContainer) === editor) restore();
+        document.execCommand('insertHTML', false, '<img src="' + image.src + '" width="' + image.width + '">');
+        const selection = document.getSelection();
+        if (selection && selection.rangeCount) savedRange = selection.getRangeAt(0).cloneRange();
+        used += image.bytes;
+      } catch (error) {
+        problems.push(error && error.message ? error.message : 'Nie udało się wstawić obrazu.');
+      }
+    }
+    post('imageNote', { text: problems.join(' ') });
+    post('imageBusy', { busy: false });
+    done();
+    return true;
+  }
+
+  // Wklejanie: tylko formatowanie treści (bez obcych krojów, tła, obrazów z sieci i skryptów); obrazy zapisane w treści
+  // (`data:image`) zostają, obraz ze schowka bez tekstu (zrzut ekranu) — w treść (u491).
   const KEEP = new Set(['P', 'DIV', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'A', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'SPAN', 'SUB', 'SUP']);
   const DROP = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'IMG', 'SVG', 'META', 'LINK', 'TITLE', 'HEAD', 'NOSCRIPT', 'TEMPLATE',
     'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'VIDEO', 'AUDIO', 'CANVAS', 'PICTURE', 'SOURCE']);
@@ -459,6 +763,17 @@ enum MailEditorDocument {
       if (node.nodeType === 3) { target.appendChild(document.createTextNode(node.nodeValue)); return; }
       if (node.nodeType !== 1) return;
       const tag = node.tagName;
+      if (tag === 'IMG') {
+        const src = node.getAttribute('src') || '';
+        if (/^data:image\/(png|jpe?g|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(src)) {
+          const image = document.createElement('img');
+          image.setAttribute('src', src);
+          const width = parseInt(node.getAttribute('width') || '', 10);
+          if (width > 0) image.setAttribute('width', String(Math.min(width, IMAGES.displayWidth)));
+          target.appendChild(image);
+        }
+        return;
+      }
       if (DROP.has(tag)) return;
       const style = node.style || {};
       const href = tag === 'A' ? (node.getAttribute('href') || '').trim() : '';
@@ -486,6 +801,15 @@ enum MailEditorDocument {
   function onPaste(event) {
     const data = event.clipboardData;
     if (!data) return;
+    const files = Array.from(data.files || []).filter((file) => isImageType(file.type, file.name));
+    if (files.length && !(data.getData('text/plain') || '').trim()) {
+      event.preventDefault();
+      if (regionOf(event.target) !== editor) return;
+      const selection = document.getSelection();
+      if (selection && selection.rangeCount) savedRange = selection.getRangeAt(0).cloneRange();
+      Promise.all(files.map(readFile)).then((items) => insertImageItems(items));
+      return;
+    }
     event.preventDefault();
     const html = data.getData('text/html');
     const text = data.getData('text/plain');
@@ -499,7 +823,7 @@ enum MailEditorDocument {
     }
   }
   function onDrop(event) {
-    // Pliki obsługuje aplikacja (załączniki); obrazy przeciągnięte ze stron nie trafiają do treści.
+    // Pliki obsługuje aplikacja (obrazy — w treść, inne — załączniki); obrazy przeciągnięte ze stron nie trafiają do treści.
     if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) event.preventDefault();
   }
   function onKeyDown(event) {
@@ -526,6 +850,16 @@ enum MailEditorDocument {
     region.addEventListener('input', done);
   });
   document.addEventListener('selectionchange', reportState);
+  // Kliknięty obraz w treści — zaznaczony (pasek: rozmiar, usunięcie).
+  editor.addEventListener('click', (event) => {
+    if (!event.target || event.target.nodeName !== 'IMG') return;
+    const range = document.createRange();
+    range.selectNode(event.target);
+    const selection = document.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    reportState();
+  });
   // Klik poza edytowalnymi częściami (stopka, margines): kursor na końcu treści albo — poniżej początku cytatu — na końcu cytatu.
   page.addEventListener('mousedown', (event) => {
     if (inEditor(event.target)) return;
@@ -618,6 +952,24 @@ enum MailEditorDocument {
       done();
     },
     focusEnd,
+    insertImages(items, x, y) {
+      return insertImageItems((items || []).map((item) => ({ name: item.name, type: item.type, src: 'data:' + (item.type || 'application/octet-stream') + ';base64,' + item.data })), x, y);
+    },
+    imageSize(pixels) {
+      const image = editor.querySelector('img.mail-picked') || pickedImage();
+      if (!image) return false;
+      image.setAttribute('width', String(pixels));
+      image.removeAttribute('height');
+      done();
+      return true;
+    },
+    removeImage() {
+      const image = editor.querySelector('img.mail-picked') || pickedImage();
+      if (!image) return false;
+      image.remove();
+      done();
+      return true;
+    },
   };
   post('ready');
 })();

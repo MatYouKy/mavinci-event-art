@@ -194,21 +194,22 @@ import UniformTypeIdentifiers
         .padding(.horizontal, 20).padding(.vertical, 12)
     }
 
-    /// Treść wiadomości z paskiem formatowania i stopką skrzynki na końcu (białe tło i krój jak u odbiorcy). Pliki upuszczone
-    /// na treść trafiają do załączników (`onDrop` okna).
+    /// Treść wiadomości z paskiem formatowania i stopką skrzynki na końcu (białe tło i krój jak u odbiorcy). Obrazy upuszczone
+    /// na treść trafiają do treści (u491), inne pliki — do załączników (`onFiles`, poza treścią — `onDrop` okna).
     private var editorPane: some View {
         VStack(alignment: .leading, spacing: 6) {
             MailEditorToolbar(controller: editor)
-            MailRichEditor(controller: editor, signatureHTML: signature, quoteHTML: quote) { html, text in
+            MailRichEditor(controller: editor, signatureHTML: signature, quoteHTML: quote, onFiles: { urls in addFiles(urls) }) { html, text in
                 self.html = html
                 self.text = text
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.remove(.text) }
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || html.contains("<img") { missing.remove(.text) }
             }
             .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(missing.contains(.text) ? Color.red.opacity(0.85) : Color.primary.opacity(0.12),
                                                                     lineWidth: missing.contains(.text) ? 1.5 : 1))
             if missing.contains(.text) { Text("Napisz treść wiadomości.").font(.caption).foregroundStyle(.red) }
+            if let note = editor.imageNote { Text(note).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
             Text(signatureNote).font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
@@ -301,7 +302,10 @@ import UniformTypeIdentifiers
         if !accounts.contains(where: { $0.id == draft.accountId }) { empty.insert(.account) }
         if draft.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { empty.insert(.to) }
         if draft.subject.trimmingCharacters(in: .whitespaces).isEmpty { empty.insert(.subject) }
-        if draft.forward == nil && draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { empty.insert(.text) }
+        // Sam obraz w treści (u491) też jest treścią wiadomości.
+        if draft.forward == nil && draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !(draft.html ?? "").contains("<img") {
+            empty.insert(.text)
+        }
         missing = empty
         scheduleInvalid = scheduled && scheduledAt.timeIntervalSinceNow < 30
         if !empty.isEmpty || scheduleInvalid {
@@ -309,6 +313,13 @@ import UniformTypeIdentifiers
             return
         }
         if let limit = MailAttachmentLimits.problem(attachments) { attachmentNote = limit; return }
+        // Obrazy w treści jadą w tej samej wiadomości co załączniki — wspólny limit rozmiaru (jak w CRM).
+        let imageBytes = MailInlineImageSize.bytes(draft.html ?? "")
+        let fileBytes = attachments.reduce(0) { $0 + $1.size }
+        if imageBytes + fileBytes > MailAttachmentLimits.totalBytes {
+            attachmentNote = "Załączniki i obrazy w treści mają łącznie \(MailAttachmentLimits.sizeLabel(imageBytes + fileBytes)) — limit to \(MailAttachmentLimits.sizeLabel(MailAttachmentLimits.totalBytes)). Usuń część plików albo obrazów."
+            return
+        }
         sending = true; defer { sending = false }
         do {
             let notice = try await store.send(draft, attachments: attachments, scheduledAt: scheduled ? scheduledAt : nil)

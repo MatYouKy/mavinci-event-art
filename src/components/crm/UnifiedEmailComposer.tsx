@@ -1,9 +1,11 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, Code, Eye, Paperclip, Send } from 'lucide-react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { CalendarClock, Code, Eye, ImagePlus, Loader2, Paperclip, Send, Trash2 } from 'lucide-react';
 import 'react-quill/dist/quill.snow.css';
+import type ReactQuillType from 'react-quill';
+import type { ReactQuillProps } from 'react-quill';
 import {
   buildCompanyEmailBody,
   buildCompanySignatureHtml,
@@ -15,8 +17,35 @@ import { compareSendingAccounts } from '@/lib/CRM/messages/sendingAccount';
 import EmailAttachmentsField from '@/components/crm/email/EmailAttachmentsField';
 import { addMailFiles, draggingMailFiles, droppedMailFiles } from '@/components/crm/email/mailAttachmentFiles';
 import EmailQuoteFrame from './email/EmailQuoteFrame';
+import {
+  MAIL_INLINE_IMAGES, formatImageBytes, inlineImagesBytes, isMailImageFile, prepareMailImage,
+} from '@/components/crm/email/mailInlineImages';
+import { MAIL_ATTACHMENT_LIMITS } from '@/lib/CRM/messages/mailAttachments';
 
-const ReactQuill = dynamic(() => import('react-quill'), { ssr: false });
+/** Edytor Quill (tylko w przeglądarce) z dostępem do instancji — obrazy w treści (u491). */
+const ReactQuill = dynamic(async () => {
+  const { default: Quill } = await import('react-quill');
+  function QuillWithRef({ editorRef, ...props }: ReactQuillProps & { editorRef?: Ref<ReactQuillType> }) {
+    return <Quill ref={editorRef} {...props} />;
+  }
+  return QuillWithRef;
+}, { ssr: false });
+
+/** Instancja Quill 1.3 (react-quill) — tylko używane metody. */
+type QuillEditor = {
+  root: HTMLElement;
+  getSelection: (focus?: boolean) => { index: number; length: number } | null;
+  getLength: () => number;
+  getIndex: (blot: unknown) => number;
+  insertEmbed: (index: number, type: string, value: string, source?: string) => void;
+  formatText: (index: number, length: number, name: string, value: unknown, source?: string) => void;
+  deleteText: (index: number, length: number, source?: string) => void;
+  setSelection: (index: number, length: number, source?: string) => void;
+  on: (event: string, handler: () => void) => void;
+  off: (event: string, handler: () => void) => void;
+  clipboard: { addMatcher: (selector: string, matcher: (node: Node, delta: unknown) => unknown) => void };
+};
+type QuillClass = { find: (node: Node, bubble?: boolean) => unknown; import: (name: string) => new () => unknown };
 
 /** Czerwona obwódka pustego wymaganego pola (bez konfliktu z kolorem ramki pola). */
 const invalidRing = (error?: string) => (error ? ' ring-2 ring-red-400/70' : '');
@@ -139,18 +168,23 @@ interface UnifiedEmailComposerProps {
   attachmentsEventId?: string | null;
   /** Objaśnienie pod nagłówkiem załączników (np. dokument dołączany zawsze). */
   attachmentsHint?: ReactNode;
+  /**
+   * Obrazy w treści (u491, jak w Thunderbirdzie): przycisk obrazu na pasku, wklejony obraz i zdjęcie upuszczone na treść trafiają
+   * do treści wiadomości (funkcja poczty wysyła je jako część wiadomości z Content-ID), a kliknięty obraz ma wybór rozmiaru.
+   */
+  inlineImages?: boolean;
 }
 
-const emailEditorModules = {
-  toolbar: [
-    ['bold', 'italic', 'underline', 'strike'],
-    [{ list: 'ordered' }, { list: 'bullet' }],
-    [{ indent: '-1' }, { indent: '+1' }],
-    [{ align: [] }],
-    ['link'],
-    ['clean'],
-  ],
-};
+const emailEditorToolbar = [
+  ['bold', 'italic', 'underline', 'strike'],
+  [{ list: 'ordered' }, { list: 'bullet' }],
+  [{ indent: '-1' }, { indent: '+1' }],
+  [{ align: [] }],
+  ['link'],
+  ['clean'],
+];
+
+const emailEditorModules = { toolbar: emailEditorToolbar };
 
 const emailEditorFormats = [
   'bold',
@@ -163,6 +197,9 @@ const emailEditorFormats = [
   'align',
   'link',
 ];
+
+/** Obrazy w treści: obraz (`image`) z szerokością i opisem — bez wysokości (proporcje obrazu). */
+const emailEditorImageFormats = [...emailEditorFormats, 'image', 'width', 'alt'];
 
 export const plainTextToEmailHtml = (value: string): string => {
   const escaped = value
@@ -196,6 +233,15 @@ export const normalizeUnifiedEmailHtml = (html: string, compactSpacing = false):
         element.removeAttribute(attribute.name);
       }
     });
+
+    // Obrazy w treści (u491): dopasowane do szerokości u odbiorcy; znacznik `data-mail-image` — `optimizeEmbeddedEmailImages`
+    // (zmniejszanie obrazów stopki) ich nie rusza.
+    if (element.tagName === 'IMG') {
+      if (/^data:image\//i.test(element.getAttribute('src') || '')) element.setAttribute('data-mail-image', 'true');
+      element.style.maxWidth = '100%';
+      element.style.height = 'auto';
+      element.style.border = '0';
+    }
 
     // Wcięcie jak w edytorze (Quill: 3em na poziom).
     const indentMatch = element.className.match(/(?:^|\s)ql-indent-(\d+)(?:\s|$)/);
@@ -260,6 +306,8 @@ export const normalizeUnifiedEmailHtml = (html: string, compactSpacing = false):
 
 export const hasUnifiedEmailBody = (html: string): boolean => {
   if (!html) return false;
+  // Obraz w treści (u491) też jest treścią wiadomości.
+  if (/<img\b/i.test(html)) return true;
   if (typeof window !== 'undefined') {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     return Boolean(parsed.body.textContent?.replace(/\u00a0/g, ' ').trim());
@@ -377,12 +425,186 @@ export default function UnifiedEmailComposer({
   onAttachmentsChange,
   attachmentsEventId,
   attachmentsHint,
+  inlineImages = false,
 }: UnifiedEmailComposerProps) {
   const [replyMode, setReplyMode] = useState<'reply' | 'replyAll'>('reply');
   const [attachmentNote, setAttachmentNote] = useState<string | null>(null);
   const [fileDrag, setFileDrag] = useState(false);
   const dragDepth = useRef(0);
   const acceptsFiles = Boolean(attachments && onAttachmentsChange) && !disabled;
+  const imagesOn = inlineImages && !disabled;
+
+  // MARK: Obrazy w treści (u491)
+  const quillRef = useRef<QuillEditor | null>(null);
+  const editorBoxRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const [imageNote, setImageNote] = useState<string | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  /** Kliknięty obraz w treści: element i jego położenie w oknie treści (pasek rozmiaru nad obrazem). */
+  const [pickedImage, setPickedImage] = useState<{ image: HTMLImageElement; top: number; left: number; width: number; height: number } | null>(null);
+  const pickedRef = useRef<HTMLImageElement | null>(null);
+  pickedRef.current = pickedImage?.image ?? null;
+  const messageRef = useRef(draft.messageHtml);
+  messageRef.current = draft.messageHtml;
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+
+  const quillClass = () => (quillRef.current ? (quillRef.current.constructor as unknown as QuillClass) : null);
+
+  /** Położenie obrazu w oknie treści (przewijanym razem z cytatem przy odpowiedzi). */
+  const placeImage = useCallback((image: HTMLImageElement) => {
+    const box = editorBoxRef.current;
+    if (!box || !quillRef.current?.root.contains(image)) { setPickedImage(null); return; }
+    const outer = box.getBoundingClientRect();
+    const rect = image.getBoundingClientRect();
+    setPickedImage({
+      image, top: rect.top - outer.top + box.scrollTop, left: rect.left - outer.left + box.scrollLeft, width: rect.width, height: rect.height,
+    });
+  }, []);
+
+  /** Wstawienie obrazów w treść (w miejscu kursora albo `at`), z limitem rozmiaru obrazów w wiadomości. */
+  const insertImages = useCallback(async (files: File[], at?: number) => {
+    const quill = quillRef.current;
+    if (!quill || !files.length) return;
+    setImageBusy(true);
+    setImageNote(null);
+    let index = at ?? quill.getSelection(true)?.index ?? Math.max(0, quill.getLength() - 1);
+    let used = inlineImagesBytes(messageRef.current);
+    const attachmentBytes = (attachmentsRef.current || []).reduce((total, file) => total + (file.size || 0), 0);
+    const problems: string[] = [];
+    for (const file of files) {
+      try {
+        const image = await prepareMailImage(file);
+        if (used + image.bytes > MAIL_INLINE_IMAGES.totalBytes) {
+          problems.push(`Obrazy w treści mogą mieć łącznie najwyżej ${formatImageBytes(MAIL_INLINE_IMAGES.totalBytes)} — „${file.name}” pominięty. Dodaj go jako załącznik.`);
+          continue;
+        }
+        if (used + image.bytes + attachmentBytes > MAIL_ATTACHMENT_LIMITS.totalBytes) {
+          problems.push(`Załączniki i obrazy w treści przekroczyłyby ${formatImageBytes(MAIL_ATTACHMENT_LIMITS.totalBytes)} — „${file.name}” pominięty.`);
+          continue;
+        }
+        quill.insertEmbed(index, 'image', image.src, 'user');
+        quill.formatText(index, 1, 'width', String(image.width), 'user');
+        index += 1;
+        used += image.bytes;
+      } catch (error) {
+        problems.push(error instanceof Error ? error.message : `Nie udało się wstawić obrazu „${file.name}”.`);
+      }
+    }
+    quill.setSelection(index, 0, 'user');
+    setImageNote(problems.length ? problems.join(' ') : null);
+    setImageBusy(false);
+  }, []);
+  const insertImagesRef = useRef(insertImages);
+  insertImagesRef.current = insertImages;
+
+  /** Miejsce w treści pod punktem ekranu (upuszczony obraz). */
+  const indexAtPoint = (x: number, y: number): number | undefined => {
+    const quill = quillRef.current;
+    const Quill = quillClass();
+    if (!quill || !Quill) return undefined;
+    const doc = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+    let node: Node | null = null;
+    let offset = 0;
+    if (typeof doc.caretRangeFromPoint === 'function') {
+      const range = doc.caretRangeFromPoint(x, y);
+      if (range) { node = range.startContainer; offset = range.startOffset; }
+    } else if (typeof doc.caretPositionFromPoint === 'function') {
+      const position = doc.caretPositionFromPoint(x, y);
+      if (position) { node = position.offsetNode; offset = position.offset; }
+    }
+    if (!node || !quill.root.contains(node)) return undefined;
+    const blot = Quill.find(node, true) as { offset?: (root: unknown) => number } | null;
+    if (!blot) return undefined;
+    try {
+      return quill.getIndex(blot) + (node.nodeType === Node.TEXT_NODE ? offset : 0);
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** Instancja edytora: wklejanie obrazów, wybór obrazu kliknięciem, wklejony HTML tylko z obrazami w treści (`data:`). */
+  const detachRef = useRef<(() => void) | null>(null);
+  const attachEditor = useCallback((instance: ReactQuillType | null) => {
+    detachRef.current?.();
+    detachRef.current = null;
+    quillRef.current = null;
+    if (!instance || !inlineImages) return;
+    let quill: QuillEditor;
+    try {
+      quill = instance.getEditor() as unknown as QuillEditor;
+    } catch {
+      return;
+    }
+    quillRef.current = quill;
+    const Quill = quill.constructor as unknown as QuillClass;
+    const Delta = Quill.import('delta');
+    // Obrazy z wklejonego HTML: tylko zapisane w treści (`data:image`) — adresy z sieci i pliki lokalne nie trafią do wiadomości.
+    quill.clipboard.addMatcher('IMG', (node, delta) => (
+      /^data:image\//i.test((node as HTMLImageElement).getAttribute('src') || '') ? delta : new Delta()
+    ));
+    const root = quill.root;
+    const onPaste = (event: ClipboardEvent) => {
+      const data = event.clipboardData;
+      if (!data) return;
+      const images = Array.from(data.files || []).filter(isMailImageFile);
+      // Obraz ze schowka (zrzut ekranu, „Kopiuj obraz”) — bez tekstu; tekst z obrazem (np. z Worda) wkleja się jak dotąd.
+      if (!images.length || data.getData('text/plain').trim()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void insertImagesRef.current(images);
+    };
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.tagName === 'IMG') placeImage(target as HTMLImageElement);
+      else setPickedImage(null);
+    };
+    // Pisanie albo przewinięcie pola treści — pasek rozmiaru znika (wraca po kliknięciu obrazu).
+    const onKey = () => setPickedImage(null);
+    root.addEventListener('paste', onPaste, true);
+    root.addEventListener('click', onClick);
+    root.addEventListener('keydown', onKey);
+    root.addEventListener('scroll', onKey);
+    detachRef.current = () => {
+      root.removeEventListener('paste', onPaste, true);
+      root.removeEventListener('click', onClick);
+      root.removeEventListener('keydown', onKey);
+      root.removeEventListener('scroll', onKey);
+    };
+  }, [inlineImages, placeImage]);
+
+  // Po zmianie treści (np. rozmiaru obrazu) pasek idzie za obrazem; usunięty obraz — pasek znika.
+  useEffect(() => {
+    const image = pickedRef.current;
+    if (!image) return;
+    const frame = requestAnimationFrame(() => placeImage(image));
+    return () => cancelAnimationFrame(frame);
+  }, [draft.messageHtml, placeImage]);
+
+  const resizePicked = (width: number) => {
+    const quill = quillRef.current;
+    const Quill = quillClass();
+    if (!quill || !Quill || !pickedImage) return;
+    const blot = Quill.find(pickedImage.image);
+    if (!blot) return;
+    quill.formatText(quill.getIndex(blot), 1, 'width', String(width), 'user');
+    requestAnimationFrame(() => placeImage(pickedImage.image));
+  };
+  const removePicked = () => {
+    const quill = quillRef.current;
+    const Quill = quillClass();
+    if (!quill || !Quill || !pickedImage) return;
+    const blot = Quill.find(pickedImage.image);
+    if (blot) quill.deleteText(quill.getIndex(blot), 1, 'user');
+    setPickedImage(null);
+  };
+
+  // Przycisk obrazu na pasku edytora — wybór plików (moduły Quill stałe: obsługa przez ref).
+  const editorModules = useMemo(() => (inlineImages ? {
+    toolbar: { container: [...emailEditorToolbar.slice(0, -1), ['image'], ...emailEditorToolbar.slice(-1)], handlers: {
+      image: () => imageInputRef.current?.click(),
+    } },
+  } : emailEditorModules), [inlineImages]);
   const selectedAccountEmail = accounts.find((account) => account.id === draft.fromAccountId)
     ?.email_address;
 
@@ -407,8 +629,11 @@ export default function UnifiedEmailComposer({
 
   const change = (patch: Partial<UnifiedEmailDraft>) => onChange({ ...draft, ...patch });
 
-  /** Pliki upuszczone na okno wiadomości (poza polem „Załączniki”, które obsługuje je samo). */
-  const dropHandlers = acceptsFiles ? {
+  /**
+   * Pliki upuszczone na okno wiadomości (poza polem „Załączniki”, które obsługuje je samo); z obrazami w treści — zdjęcia
+   * upuszczone na treść trafiają do treści, reszta do załączników.
+   */
+  const dropHandlers = acceptsFiles || imagesOn ? {
     onDragEnter: (event: React.DragEvent<HTMLDivElement>) => {
       if (!draggingMailFiles(event.dataTransfer)) return;
       dragDepth.current += 1;
@@ -432,7 +657,18 @@ export default function UnifiedEmailComposer({
       if (!draggingMailFiles(event.dataTransfer)) return;
       event.preventDefault();
       const dropped = droppedMailFiles(event.dataTransfer);
-      const result = addMailFiles(attachments || [], dropped.files, dropped.skippedFolders);
+      let files = dropped.files;
+      if (imagesOn && quillRef.current?.root.contains(event.target as Node)) {
+        const images = files.filter(isMailImageFile);
+        files = files.filter((file) => !isMailImageFile(file));
+        if (images.length) void insertImages(images, indexAtPoint(event.clientX, event.clientY));
+        if (!files.length && !dropped.skippedFolders) return;
+      }
+      if (!acceptsFiles) {
+        if (files.length) setImageNote('Tutaj można dodać tylko obrazy do treści.');
+        return;
+      }
+      const result = addMailFiles(attachments || [], files, dropped.skippedFolders);
       onAttachmentsChange?.(result.files);
       setAttachmentNote(result.note);
     },
@@ -443,7 +679,8 @@ export default function UnifiedEmailComposer({
       {fileDrag && (
         <div className="pointer-events-none absolute -inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-[#d3bb73] bg-[#1c1f33]/80">
           <span className="flex items-center gap-2 rounded-full bg-[#0f1119] px-4 py-2 text-sm text-[#d3bb73]">
-            <Paperclip className="h-4 w-4" />Upuść, aby dołączyć pliki do wiadomości
+            <Paperclip className="h-4 w-4" />
+            {imagesOn ? 'Upuść, aby dołączyć pliki — zdjęcie upuszczone na treść trafi do treści' : 'Upuść, aby dołączyć pliki do wiadomości'}
           </span>
         </div>
       )}
@@ -602,16 +839,41 @@ export default function UnifiedEmailComposer({
               {editorAction}
             </div>
             {/* Odpowiedź / przekazanie: treść, stopka i cytat w jednym oknie przewijanym jako całość (jak w Thunderbirdzie). */}
-            <div className={`unified-email-editor ${quoteHtml !== undefined ? 'unified-email-editor--document max-h-[65vh] overflow-y-auto' : 'overflow-hidden'} rounded-lg border border-[#d3bb73]/25 bg-[#2c0b18] focus-within:border-[#e2cd8d]${invalidRing(fieldErrors?.messageHtml)}`}>
+            <div ref={editorBoxRef} className={`unified-email-editor relative ${quoteHtml !== undefined ? 'unified-email-editor--document max-h-[65vh] overflow-y-auto' : 'overflow-hidden'} rounded-lg border border-[#d3bb73]/25 bg-[#2c0b18] focus-within:border-[#e2cd8d]${invalidRing(fieldErrors?.messageHtml)}`}>
               <ReactQuill
+                editorRef={attachEditor}
                 theme="snow"
                 value={draft.messageHtml}
                 onChange={(messageHtml) => change({ messageHtml })}
                 readOnly={disabled}
-                modules={emailEditorModules}
-                formats={emailEditorFormats}
+                modules={editorModules}
+                formats={inlineImages ? emailEditorImageFormats : emailEditorFormats}
                 placeholder="Wpisz treść wiadomości..."
               />
+              {imagesOn && pickedImage && (
+                <>
+                  <div aria-hidden className="pointer-events-none absolute z-10 rounded-sm ring-2 ring-[#d3bb73]"
+                    style={{ top: pickedImage.top, left: pickedImage.left, width: pickedImage.width, height: pickedImage.height }} />
+                  <div role="toolbar" aria-label="Rozmiar obrazu w treści"
+                    className="absolute z-20 flex items-center gap-1 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33] p-1 text-xs shadow-lg"
+                    style={{ top: Math.max(4, pickedImage.top + 6), left: pickedImage.left + 6 }}>
+                    {([
+                      ['Mały', MAIL_INLINE_IMAGES.sizes.small],
+                      ['Średni', MAIL_INLINE_IMAGES.sizes.medium],
+                      ['Duży', Math.min(MAIL_INLINE_IMAGES.sizes.large, pickedImage.image.naturalWidth || MAIL_INLINE_IMAGES.sizes.large)],
+                    ] as const).map(([label, width]) => (
+                      <button key={label} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => resizePicked(width)}
+                        className={`rounded-md px-2 py-1 ${(Number(pickedImage.image.getAttribute('width')) || Math.round(pickedImage.width)) === width ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#e5e4e2] hover:bg-white/10'}`}>
+                        {label}
+                      </button>
+                    ))}
+                    <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={removePicked}
+                      className="rounded-md px-2 py-1 text-red-300 hover:bg-white/10" title="Usuń obraz z treści" aria-label="Usuń obraz z treści">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </>
+              )}
               {quoteHtml !== undefined && (
                 <div className="bg-white text-[#1c1f33] [color-scheme:light]">
                   {signaturePreviewHtml?.trim() ? (
@@ -622,6 +884,18 @@ export default function UnifiedEmailComposer({
               )}
             </div>
             {fieldErrors?.messageHtml && <p role="alert" className="mt-1 text-xs text-red-300">{fieldErrors.messageHtml}</p>}
+            {inlineImages && (
+              <input ref={imageInputRef} type="file" accept="image/*" multiple className="hidden" aria-hidden tabIndex={-1}
+                onChange={(event) => {
+                  const files = Array.from(event.target.files || []);
+                  event.target.value = '';
+                  if (files.length) void insertImages(files);
+                }} />
+            )}
+            {imageBusy && (
+              <p className="mt-2 flex items-center gap-2 text-xs text-[#d3bb73]"><Loader2 className="h-3.5 w-3.5 animate-spin" />Wstawiam obraz…</p>
+            )}
+            {imageNote && <p role="alert" className="mt-2 text-xs text-amber-200">{imageNote}</p>}
             {quoteHtml === undefined && signaturePreviewHtml?.trim() ? (
               <div className="mt-2 overflow-x-auto rounded-lg bg-white px-4 py-3 text-[#1c1f33] [color-scheme:light]">
                 <p className="mb-2 text-[11px] uppercase text-[#1c1f33]/45">Stopka na końcu wiadomości</p>
@@ -629,8 +903,13 @@ export default function UnifiedEmailComposer({
               </div>
             ) : null}
             <p className="mt-2 text-xs text-[#e5e4e2]/50">
-              Dostępne są listy, podpunkty, wcięcia, wyrównanie, linki i podstawowe formatowanie. Odstępy między wierszami są
-              takie jak w polu treści. Stopka jest dodawana automatycznie.
+              {inlineImages ? (
+                <><ImagePlus className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Obraz w treści: przycisk obrazu, wklej albo upuść na treść.
+                  Stopka jest dodawana automatycznie.</>
+              ) : (
+                <>Dostępne są listy, podpunkty, wcięcia, wyrównanie, linki i podstawowe formatowanie. Odstępy między wierszami są
+                  takie jak w polu treści. Stopka jest dodawana automatycznie.</>
+              )}
             </p>
             {afterEditor}
           </div>

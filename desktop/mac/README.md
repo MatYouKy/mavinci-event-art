@@ -222,9 +222,9 @@ w `MavinciApp`); `dismiss()` w formularzu zamyka okno. Okno przywrócone po pono
 
 Okno wiadomości (`ComposeSheet` w `Messages/MessageSheets.swift`): u góry nadawca, adresy i temat, niżej treść, a w odpowiedzi pod
 treścią **cała wiadomość, na którą odpowiadasz** (z jej wcześniejszą korespondencją — jak w Thunderbirdzie; podział przesuwany).
-Cytat do wysyłanej wiadomości dołącza serwer, jak dotąd. **Przeciąganie plików**: pliki upuszczone w oknie — także na treść
-— trafiają do załączników (foldery są pomijane z informacją); „Z Dysku…” dołącza pliki z Dysku (zob. „Okna wysyłki: załączniki
-z komputera i z Dysku”).
+Cytat do wysyłanej wiadomości dołącza serwer, jak dotąd. **Przeciąganie plików**: pliki upuszczone w oknie trafiają do załączników
+(foldery są pomijane z informacją), a **zdjęcie upuszczone na treść — do treści** (u491; inne pliki upuszczone na treść — do
+załączników); „Z Dysku…” dołącza pliki z Dysku (zob. „Okna wysyłki: załączniki z komputera i z Dysku”).
 
 **Treść z formatowaniem jak w Thunderbirdzie** (`Messages/MailRichEditor.swift`): edytor HTML w WebKit (skrypt edytora w osobnym
 świecie skryptów, treść i stopka nie uruchamiają własnych) z paskiem: pogrubienie, kursywa, podkreślenie (⌘B, ⌘I, ⌘U), przekreślenie,
@@ -233,7 +233,13 @@ rozmiar (mały, zwykły, duży, bardzo duży) i kolor tekstu, wypunktowanie, num
 i „Wyczyść formatowanie”. Treść ma krój, rozmiar i odstępy jak wiadomość u odbiorcy (Arial 14 px, interlinia 1,6, białe tło, wiersze
 bez dodatkowych odstępów), a **na końcu treści jest stopka wybranej skrzynki** (`op=signature`) — tak jak w Thunderbirdzie widać od
 razu wynik; stopki nie edytuje się w oknie. Wklejanie zachowuje pogrubienia, kursywę, podkreślenia, listy, wyrównanie i linki
-(bez obcych krojów, kolorów tła i obrazów). Do wysyłki idzie HTML z odstępami zapisanymi w stylach (`html`; serwer zostawia tylko
+(bez obcych krojów, kolorów tła i obrazów z adresów). **Obrazy w treści (u491, jak w Thunderbirdzie)**: przycisk „Wstaw obraz w treść”
+(kilka plików), wklejony obraz (zrzut ekranu, „Kopiuj obraz”) i zdjęcie upuszczone na treść trafiają w treść w miejscu kursora albo
+upuszczenia — obraz jest częścią wiadomości, a nie załącznikiem (funkcja poczty wysyła go z Content-ID). Obraz większy niż 1600 px
+albo w innym formacie niż PNG / JPEG / GIF (HEIC, TIFF, WebP…) aplikacja zmniejsza i zapisuje jako JPEG (PNG — z przezroczystością),
+z orientacją z EXIF; w treści ma szerokość do 560 px. Kliknięty obraz: przycisk na pasku — „Mały / Średni / Duży” (200 / 360 / do
+560 px) i „Usuń obraz”. Limity jak w CRM: jeden obraz do 5 MB, obrazy w treści łącznie do 10 MB, obrazy z załącznikami do 20 MB
+(komunikat pod treścią / przy wysyłce). Sam obraz bez tekstu też jest treścią. Do wysyłki idzie HTML z odstępami zapisanymi w stylach (`html`; serwer zostawia tylko
 znaczniki i style treści — `sanitizeMailContentHtml` w `src/lib/native/messages.ts`) i zwykły tekst (`text`, sprawdzenie pustej
 treści). „Podgląd” i odbiorca widzą tę samą treść co okno — wcześniej każdy wiersz był osobnym akapitem z domyślnym odstępem.
 Zwykły tekst z innych okien (np. wiadomość z zapytania) też trafia do wiadomości jako wiersze bez dodatkowych odstępów.

@@ -13,7 +13,9 @@ import UnifiedEmailComposer, {
 } from './UnifiedEmailComposer';
 import { resolveScheduledEmailDate } from '@/lib/emailScheduling';
 import { preferredSendingAccountId } from '@/lib/CRM/messages/sendingAccount';
-import { mailFilesProblem } from './email/mailAttachmentFiles';
+import { mailFilesProblem, mailFilesSize } from './email/mailAttachmentFiles';
+import { inlineImagesBytes } from './email/mailInlineImages';
+import { MAIL_ATTACHMENT_LIMITS, formatMailAttachmentSize } from '@/lib/CRM/messages/mailAttachments';
 
 interface ComposeEmailModalProps {
   isOpen: boolean;
@@ -406,6 +408,12 @@ export default function ComposeEmailModal({
       alert(attachmentProblem);
       return;
     }
+    // Obrazy w treści (u491) jadą w tej samej wiadomości co załączniki — wspólny limit rozmiaru.
+    const mailBytes = mailFilesSize(attachments) + inlineImagesBytes(body);
+    if (mailBytes > MAIL_ATTACHMENT_LIMITS.totalBytes) {
+      alert(`Załączniki i obrazy w treści mają łącznie ${formatMailAttachmentSize(mailBytes)} — limit to ${formatMailAttachmentSize(MAIL_ATTACHMENT_LIMITS.totalBytes)}. Usuń część plików albo obrazów.`);
+      return;
+    }
 
     let resolvedScheduledAt: string | null;
     try {
@@ -454,7 +462,10 @@ export default function ComposeEmailModal({
           ? body.replace(/<[^>]*>/g, ' ').trim()
           : new DOMParser().parseFromString(body, 'text/html').body.textContent?.trim() || '',
       });
-      setBody(plainTextToEmailHtml(improved.body));
+      // Obrazy z treści (u491) zostają — AI poprawia tylko tekst, obrazy wracają pod nim w tej samej kolejności.
+      const images = typeof window === 'undefined' ? []
+        : Array.from(new DOMParser().parseFromString(body, 'text/html').body.querySelectorAll('img')).map((image) => `<p>${image.outerHTML}</p>`);
+      setBody(plainTextToEmailHtml(improved.body) + images.join(''));
       if (improved.subject) setSubject(improved.subject);
     } catch (error: any) {
       console.error('Error improving email with AI:', error);
@@ -484,6 +495,7 @@ export default function ComposeEmailModal({
           <UnifiedEmailComposer
             draft={composerDraft}
             onChange={updateComposerDraft}
+            inlineImages
             accounts={selectableEmailAccounts}
             disabled={sending}
             showPreview={showPreview}
