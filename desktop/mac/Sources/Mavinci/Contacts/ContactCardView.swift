@@ -37,6 +37,10 @@ enum ContactCardTab: String, Identifiable {
 /// Arkusze karty.
 enum ContactCardSheet: Identifiable {
     case edit, linkPerson, linkOrganization, decisionMaker, segmentation
+    /// „Dodaj osobę” → „Lub utwórz nowy kontakt”: pełny formularz kontaktu przy tej organizacji (u480).
+    case newPerson
+    /// Zmiana powiązania osoby z organizacją (stanowisko, „Główny kontakt”).
+    case editLink(ContactLinkEdit)
     case merge(ContactEntry)
     /// „Dodaj zapytanie” z danymi klienta (`ContactQuickActions`).
     case newInquiry(NewInquiryClient)
@@ -46,6 +50,8 @@ enum ContactCardSheet: Identifiable {
         case .edit: return "edit"
         case .linkPerson: return "link-person"
         case .linkOrganization: return "link-organization"
+        case .newPerson: return "new-person"
+        case .editLink(let link): return "edit-link-\(link.relationId)"
         case .decisionMaker: return "decision-maker"
         case .segmentation: return "segmentation"
         case .merge(let entry): return "merge-\(entry.id)"
@@ -672,6 +678,10 @@ enum ContactCardConfirm: Identifiable {
             }
             .buttonStyle(.plain)
             .help("Otwórz kartę kontaktu")
+            Button {
+                sheet = .editLink(ContactLinkEdit(relationId: person.relationId, name: person.name, position: person.position, primary: person.primary))
+            } label: { Image(systemName: "pencil") }
+                .buttonStyle(.borderless).help("Zmień stanowisko lub główny kontakt")
             Button { confirm = .unlink(relationId: person.relationId, name: person.name, organization: false) } label: { Image(systemName: "trash") }
                 .buttonStyle(.borderless).foregroundStyle(.red).help("Usuń powiązanie z organizacją")
         }
@@ -699,6 +709,10 @@ enum ContactCardConfirm: Identifiable {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    Button {
+                        sheet = .editLink(ContactLinkEdit(relationId: link.relationId, name: link.name, position: link.position, primary: link.primary))
+                    } label: { Image(systemName: "pencil") }
+                        .buttonStyle(.borderless).help("Zmień stanowisko lub główny kontakt")
                     Button { confirm = .unlink(relationId: link.relationId, name: link.name, organization: true) } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless).foregroundStyle(.red).help("Usuń powiązanie z organizacją")
                 }
@@ -1016,7 +1030,20 @@ enum ContactCardConfirm: Identifiable {
         case .edit:
             ContactEditorHost(store: store, mode: .edit(ref))
         case .linkPerson:
-            LinkPersonSheet(store: store, organizationID: ref.id, linked: Set((card?.persons ?? []).map(\.id)))
+            LinkPersonSheet(store: store, organizationID: ref.id, linked: Set((card?.persons ?? []).map(\.id))) {
+                // Najpierw zamknięcie wyboru, potem formularz — dwa arkusze naraz macOS nie pokazuje.
+                sheet = nil
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    sheet = .newPerson
+                }
+            }
+        case .newPerson:
+            PersonEditorSheet(store: store, mode: .create(.contact), initialOrganizationID: ref.id, linkExistingToOrganization: true) { _ in
+                Task { await store.loadCard(ref) }
+            }
+        case .editLink(let link):
+            EditLinkSheet(store: store, link: link, reload: ref)
         case .linkOrganization:
             LinkOrganizationSheet(store: store, contactID: ref.id, linked: Set((card?.organizations ?? []).map(\.id)), position: card?.contact?.position ?? "")
         case .decisionMaker:

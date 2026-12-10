@@ -44,6 +44,9 @@ import OrganizationFormFields, { clientBusinessTypes } from '@/components/crm/co
 import OrganizationInvoiceBuyerSection from '@/components/crm/contacts/organization/OrganizationInvoiceBuyerSection';
 import { requiresKrsForLegalForm } from '@/lib/organizations/organizationLegalForm';
 import { formatPhone, phoneDuplicateConditions } from '@/lib/CRM/client/phoneFormat';
+import PersonContactFields from '@/components/crm/contacts/person/PersonContactFields';
+import OrganizationLinkFields, { useOrganizationOptions } from '@/components/crm/contacts/person/OrganizationLinkFields';
+import { linkPersonToOrganization, type PersonContactValues } from '@/components/crm/contacts/person/personContact';
 
 const cleanNip = (value: string) => value.replace(/\D/g, '');
 
@@ -122,6 +125,9 @@ export default function NewContactPage() {
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [showNewContactForm, setShowNewContactForm] = useState(false);
+  /** Organizacja nowego kontaktu firmowego (u480): powiązanie ze stanowiskiem z pola „Stanowisko”. */
+  const [organizationLink, setOrganizationLink] = useState({ organizationId: '', primary: false });
+  const organizationOptions = useOrganizationOptions(contactType === 'contact');
   const [newContact, setNewContact] = useState<NewContactForm>({
     firstName: '',
     lastName: '',
@@ -669,15 +675,37 @@ export default function NewContactPage() {
 
         if (contactError) throw contactError;
 
+        // Kontakt firmowy od razu przy organizacji — błąd powiązania nie cofa dodanego kontaktu.
+        let linkWarning = '';
+        const linkedOrganization = contactType === 'contact' ? organizationLink.organizationId : '';
+        if (linkedOrganization) {
+          try {
+            await linkPersonToOrganization({
+              contactId: contact.id,
+              organizationId: linkedOrganization,
+              position: newContact.position,
+              primary: organizationLink.primary,
+            });
+          } catch (linkError: any) {
+            linkWarning = `Kontakt dodany, ale nie udało się powiązać go z organizacją${
+              linkError?.message ? `: ${linkError.message}` : ''
+            }. Zrób to w sekcji „Organizacje” karty kontaktu.`;
+          }
+        }
+
         if (skippedAlternativeContactName) {
           showSnackbar(
             'Osoba prywatna została dodana, ale opis kontaktu alternatywnego wymaga aktualizacji bazy danych',
             'warning',
           );
+        } else if (linkWarning) {
+          showSnackbar(linkWarning, 'warning');
         } else {
           showSnackbar(
             contactType === 'contact'
-              ? 'Kontakt dodany pomyślnie'
+              ? linkedOrganization
+                ? 'Kontakt dodany i powiązany z organizacją'
+                : 'Kontakt dodany pomyślnie'
               : 'Osoba prywatna dodana pomyślnie',
             'success',
           );
@@ -1249,7 +1277,53 @@ export default function NewContactPage() {
                 </div>
               )}
 
-              {(contactType === 'contact' || contactType === 'individual') && (
+              {contactType === 'contact' && (
+                <>
+                  <PersonContactFields
+                    values={{
+                      firstName: newContact.firstName,
+                      lastName: newContact.lastName,
+                      position: newContact.position,
+                      nip: newContact.nip,
+                      email: newContact.email,
+                      phone: newContact.phone,
+                      mobile: newContact.mobile,
+                      businessPhone: newContact.businessPhone,
+                      address: formData.address,
+                      postalCode: formData.postalCode,
+                      city: formData.city,
+                      notes: formData.notes,
+                    }}
+                    onChange={(patch: Partial<PersonContactValues>) => {
+                      const { address, postalCode, city, notes, ...person } = patch;
+                      if (Object.keys(person).length) setNewContact((current) => ({ ...current, ...person }));
+                      if (address !== undefined || postalCode !== undefined || city !== undefined || notes !== undefined) {
+                        setFormData((current) => ({
+                          ...current,
+                          ...(address !== undefined ? { address } : {}),
+                          ...(postalCode !== undefined ? { postalCode } : {}),
+                          ...(city !== undefined ? { city } : {}),
+                          ...(notes !== undefined ? { notes } : {}),
+                        }));
+                      }
+                    }}
+                    errors={formErrors}
+                  />
+                  <div className="border-t border-gray-700 pt-6">
+                    <h3 className="mb-4 text-lg font-semibold text-white">Organizacja</h3>
+                    <OrganizationLinkFields
+                      organizationId={organizationLink.organizationId}
+                      primary={organizationLink.primary}
+                      onChange={setOrganizationLink}
+                      options={organizationOptions.options}
+                      loading={organizationOptions.loading}
+                      failed={organizationOptions.failed}
+                    />
+                  </div>
+                </>
+              )}
+
+              {contactType === 'individual' && (
                 <div className="border-t border-gray-700 pt-6">
                   <h3 className="mb-4 text-lg font-semibold text-white">Dane osobowe</h3>
                   <div className="space-y-4">
@@ -1293,46 +1367,6 @@ export default function NewContactPage() {
                         </ContactValidationField>
                       </div>
                     </div>
-
-                    {contactType === 'contact' && (
-                      <>
-                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                          <div>
-                            <label className="mb-1 block text-sm text-gray-400">
-                              Stanowisko <span className="text-xs text-gray-500">(opcjonalne)</span>
-                            </label>
-                            <input
-                              type="text"
-                              value={newContact.position}
-                              onChange={(e) =>
-                                setNewContact({ ...newContact, position: e.target.value })
-                              }
-                              className="w-full rounded border border-gray-700 bg-[#0f1119] px-3 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                              placeholder="np. Kierownik sprzedaży"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-sm text-gray-400">
-                              NIP <span className="text-xs text-gray-500">(dla JDG)</span>
-                            </label>
-                            <ContactValidationField
-                              field={'person.nip'}
-                              error={formErrors['person.nip']}
-                            >
-                              <input
-                                type="text"
-                                value={newContact.nip}
-                                onChange={(e) =>
-                                  setNewContact({ ...newContact, nip: e.target.value })
-                                }
-                                className="w-full rounded border border-gray-700 bg-[#0f1119] px-3 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                                placeholder="0000000000"
-                              />
-                            </ContactValidationField>
-                          </div>
-                        </div>
-                      </>
-                    )}
 
                     {contactType === 'individual' && (
                       <>
@@ -1420,7 +1454,7 @@ export default function NewContactPage() {
                 </div>
               )}
 
-              {(contactType === 'contact' || contactType === 'individual') && (
+              {contactType === 'individual' && (
                 <div className="border-t border-gray-700 pt-6">
                   <h3 className="mb-4 text-lg font-semibold text-white">Dane kontaktowe</h3>
                   <div className="space-y-4">
@@ -1442,10 +1476,7 @@ export default function NewContactPage() {
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       <div>
                         <label className="mb-2 block text-sm font-medium text-gray-300">
-                          {contactType === 'individual' ? 'Telefon główny' : 'Telefon prywatny'}{' '}
-                          {contactType === 'individual' && (
-                            <span className="text-xs text-gray-500">(opcjonalne)</span>
-                          )}
+                          Telefon główny <span className="text-xs text-gray-500">(opcjonalne)</span>
                         </label>
                         <ContactValidationField
                           field={'person.phone'}
@@ -1462,50 +1493,6 @@ export default function NewContactPage() {
                           />
                         </ContactValidationField>
                       </div>
-                      {contactType === 'contact' && (
-                        <>
-                          <div>
-                            <label className="mb-2 block text-sm font-medium text-gray-300">
-                              Telefon komórkowy{' '}
-                              <span className="text-xs text-gray-500">(opcjonalne)</span>
-                            </label>
-                            <ContactValidationField
-                              field={'person.mobile'}
-                              error={formErrors['person.mobile']}
-                            >
-                              <input
-                                type="tel"
-                                value={newContact.mobile}
-                                onChange={(e) =>
-                                  setNewContact({ ...newContact, mobile: e.target.value })
-                                }
-                                className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                                placeholder="600 123 456"
-                              />
-                            </ContactValidationField>
-                          </div>
-                          <div>
-                            <label className="mb-2 block text-sm font-medium text-gray-300">
-                              Telefon firmowy{' '}
-                              <span className="text-xs text-gray-500">(opcjonalne)</span>
-                            </label>
-                            <ContactValidationField
-                              field={'person.businessPhone'}
-                              error={formErrors['person.businessPhone']}
-                            >
-                              <input
-                                type="tel"
-                                value={newContact.businessPhone}
-                                onChange={(e) =>
-                                  setNewContact({ ...newContact, businessPhone: e.target.value })
-                                }
-                                className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                                placeholder="22 123 4567"
-                              />
-                            </ContactValidationField>
-                          </div>
-                        </>
-                      )}
                       {contactType === 'individual' && (
                         <>
                           <div>
@@ -1553,7 +1540,7 @@ export default function NewContactPage() {
                 </div>
               )}
 
-              {(contactType === 'contact' || contactType === 'individual') && (
+              {contactType === 'individual' && (
                 <div className="border-t border-gray-700 pt-6">
                   <h3 className="mb-4 text-lg font-semibold text-white">Adres</h3>
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

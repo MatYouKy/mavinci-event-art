@@ -1,7 +1,7 @@
 import SwiftUI
 
 // MARK: Arkusze karty kontaktu i organizacji — jak okna w `/crm/contacts/[id]`: osoba kontaktowa (z listy albo nowa), powiązanie
-// kontaktu z organizacją, osoba decyzyjna (`OrganizationRepresentatives`), segmentacja i komunikacja (`CustomerSegmentationPanel`),
+// kontaktu z organizacją i jego zmiana (stanowisko, główny kontakt), osoba decyzyjna (`OrganizationRepresentatives`), segmentacja i komunikacja (`CustomerSegmentationPanel`),
 // scalanie duplikatu (`Customer360Panel`) i nowa lokalizacja (`AddLocationModal`). Zapis przez `/bridge/native/v1/contacts`.
 
 extension ContactsStore {
@@ -88,108 +88,128 @@ extension ContactsStore {
 
 // MARK: Osoba kontaktowa organizacji
 
-/// „Dodaj osobę”: wybór z listy kontaktów albo nowa osoba (imię, nazwisko, stanowisko, e-mail, telefony, główny kontakt).
+/// „Dodaj osobę”: wybór z listy kontaktów (stanowisko, główny kontakt) albo „Lub utwórz nowy kontakt” — pełny formularz kontaktu
+/// (`PersonEditorSheet` z tą organizacją, u480 — te same pola i sprawdzenie duplikatu co „Nowy kontakt”).
 @MainActor struct LinkPersonSheet: View {
     @ObservedObject var store: ContactsStore
     let organizationID: String
     let linked: Set<String>
+    /// Nowy kontakt — karta otwiera formularz kontaktu przy tej organizacji.
+    let onCreateNew: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var creating = false
     @State private var selectedID = ""
     @State private var position = ""
-    @State private var person: [String: String] = [:]
     @State private var primary = false
-    @State private var errors: [String: String] = [:]
     @State private var problem: String?
     @State private var saving = false
 
     private var ref: ContactRef { ContactRef(id: organizationID, kind: .organization) }
     private var candidates: [ContactEntry] { store.contacts.filter { $0.contactKind == .contact && !linked.contains($0.id) } }
-    private func value(_ key: String) -> String { (person[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var incomplete: Bool { creating ? value("first_name").isEmpty || value("last_name").isEmpty : selectedID.isEmpty }
 
     var body: some View {
-        ContactSheetChrome(title: creating ? "Utwórz nową osobę kontaktową" : "Wybierz osobę kontaktową",
+        ContactSheetChrome(title: "Wybierz osobę kontaktową",
                            subtitle: store.card(organizationID)?.organization?.displayName ?? store.entry(organizationID)?.name ?? "",
-                           action: "Dodaj", pendingText: "Dodawanie osoby kontaktowej…", disabled: incomplete, saving: saving, problem: problem,
+                           action: "Dodaj", pendingText: "Dodawanie osoby kontaktowej…", disabled: selectedID.isEmpty, saving: saving, problem: problem,
                            perform: { Task { await save() } }) {
             Form {
-                if creating { createFields } else { selectFields }
+                Section {
+                    if let entry = store.entry(selectedID) {
+                        ContactPickedRow(symbol: "person.fill.checkmark", title: entry.name, detail: entry.email) { selectedID = "" }
+                    } else {
+                        ContactSearchPicker(prompt: "Kliknij i zacznij pisać…", candidates: candidates) { entry in
+                            selectedID = entry.id
+                            if position.trimmingCharacters(in: .whitespaces).isEmpty { position = entry.position }
+                        }
+                    }
+                    TextField("Stanowisko w organizacji", text: $position, prompt: Text("np. Menedżer"))
+                    Toggle("Główny kontakt w organizacji", isOn: $primary)
+                } header: {
+                    Text("Wybierz z listy kontaktów")
+                } footer: {
+                    if candidates.isEmpty { Text("Brak kontaktów do wyboru — utwórz nowy.").font(.caption).foregroundStyle(.secondary) }
+                }
+                Section {
+                    Button { onCreateNew() } label: { Label("Lub utwórz nowy kontakt", systemImage: "plus") }
+                }
             }
             .formStyle(.grouped)
             .disabled(saving)
         }
-        .frame(minWidth: 480, idealWidth: 540, minHeight: 440, idealHeight: 540)
-    }
-
-    @ViewBuilder private var selectFields: some View {
-        Section {
-            if let entry = store.entry(selectedID) {
-                ContactPickedRow(symbol: "person.fill.checkmark", title: entry.name, detail: entry.email) { selectedID = "" }
-            } else {
-                ContactSearchPicker(prompt: "Kliknij i zacznij pisać…", candidates: candidates) { entry in
-                    selectedID = entry.id
-                    if position.trimmingCharacters(in: .whitespaces).isEmpty { position = entry.position }
-                }
-            }
-            TextField("Stanowisko w organizacji", text: $position, prompt: Text("np. Menedżer"))
-        } header: {
-            Text("Wybierz z listy kontaktów")
-        } footer: {
-            if candidates.isEmpty { Text("Brak kontaktów do wyboru — utwórz nowy.").font(.caption).foregroundStyle(.secondary) }
-        }
-        Section {
-            Button { creating = true; problem = nil } label: { Label("Lub utwórz nowy kontakt", systemImage: "plus") }
-        }
-    }
-
-    @ViewBuilder private var createFields: some View {
-        Section {
-            Button { creating = false; problem = nil; errors = [:] } label: { Label("Wróć do wyboru z listy", systemImage: "chevron.left") }
-                .buttonStyle(.link)
-        }
-        Section("Osoba") {
-            field("first_name", "Imię *", prompt: "Jan")
-            field("last_name", "Nazwisko *", prompt: "Kowalski")
-            field("position", "Stanowisko", prompt: "Menedżer")
-            field("email", "E-mail", prompt: "jan.kowalski@example.com")
-            field("phone", "Telefon", prompt: "22 123 45 67")
-            field("mobile", "Telefon komórkowy", prompt: "500 123 456")
-            Toggle("Główny kontakt", isOn: $primary)
-        }
-    }
-
-    private func field(_ key: String, _ label: String, prompt: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            TextField(label, text: Binding(get: { person[key] ?? "" }, set: { person[key] = $0; errors.removeValue(forKey: key) }), prompt: Text(prompt))
-            if let issue = errors[key] { Text(issue).font(.caption).foregroundStyle(.red) }
-        }
+        .frame(minWidth: 480, idealWidth: 540, minHeight: 400, idealHeight: 460)
     }
 
     private func save() async {
         problem = nil
-        errors = [:]
         saving = true
         defer { saving = false }
         do {
-            if creating {
-                var data: [String: JSONValue] = [:]
-                for key in ["first_name", "last_name", "position", "email", "phone", "mobile"] { data[key] = .string(value(key)) }
-                data["primary"] = .bool(primary)
-                _ = try await store.submit("linkNew", ["organizationId": .string(organizationID), "data": .object(data)], reload: ref)
-            } else {
-                let body: [String: JSONValue] = [
-                    "organizationId": .string(organizationID), "contactId": .string(selectedID),
-                    "position": .string(position.trimmingCharacters(in: .whitespacesAndNewlines)),
-                ]
-                _ = try await store.submit("link", body, reload: ref)
-            }
+            let body: [String: JSONValue] = [
+                "organizationId": .string(organizationID), "contactId": .string(selectedID),
+                "position": .string(position.trimmingCharacters(in: .whitespacesAndNewlines)), "primary": .bool(primary),
+            ]
+            _ = try await store.submit("link", body, reload: ref)
             dismiss()
-        } catch let failure as NativeFailure {
-            errors = failure.fieldErrors
-            problem = failure.message
         } catch {
             problem = store.failureText(error, "Błąd podczas przypisywania")
+        }
+    }
+}
+
+/// Powiązanie osoby z organizacją do zmiany (karta organizacji — osoba, karta kontaktu — organizacja).
+struct ContactLinkEdit: Hashable {
+    var relationId: String
+    var name: String
+    var position: String
+    var primary: Bool
+}
+
+/// „Zmień powiązanie”: stanowisko w organizacji i „Główny kontakt” (u480, jak w CRM).
+@MainActor struct EditLinkSheet: View {
+    @ObservedObject var store: ContactsStore
+    let link: ContactLinkEdit
+    let reload: ContactRef
+    @Environment(\.dismiss) private var dismiss
+    @State private var position: String
+    @State private var primary: Bool
+    @State private var problem: String?
+    @State private var saving = false
+
+    init(store: ContactsStore, link: ContactLinkEdit, reload: ContactRef) {
+        self.store = store
+        self.link = link
+        self.reload = reload
+        _position = State(initialValue: link.position)
+        _primary = State(initialValue: link.primary)
+    }
+
+    var body: some View {
+        ContactSheetChrome(title: "Zmień powiązanie", subtitle: link.name, action: "Zapisz", pendingText: "Zapisywanie powiązania…",
+                           disabled: false, saving: saving, problem: problem, perform: { Task { await save() } }) {
+            Form {
+                Section {
+                    TextField("Stanowisko w organizacji", text: $position, prompt: Text("np. Kierownik sprzedaży"))
+                    Toggle("Główny kontakt w organizacji", isOn: $primary)
+                }
+            }
+            .formStyle(.grouped)
+            .disabled(saving)
+        }
+        .frame(minWidth: 420, idealWidth: 480, minHeight: 240, idealHeight: 280)
+    }
+
+    private func save() async {
+        problem = nil
+        saving = true
+        defer { saving = false }
+        do {
+            let body: [String: JSONValue] = [
+                "relationId": .string(link.relationId), "position": .string(position.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "primary": .bool(primary),
+            ]
+            _ = try await store.submit("linkUpdate", body, reload: reload)
+            dismiss()
+        } catch {
+            problem = store.failureText(error, "Błąd podczas zapisywania powiązania")
         }
     }
 }
@@ -204,6 +224,7 @@ extension ContactsStore {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedID = ""
     @State private var position: String
+    @State private var primary = false
     @State private var problem: String?
     @State private var saving = false
 
@@ -230,10 +251,9 @@ extension ContactsStore {
                         ContactSearchPicker(prompt: "Wyszukaj organizację…", candidates: candidates) { selectedID = $0.id }
                     }
                     TextField("Stanowisko w organizacji", text: $position, prompt: Text("np. Kierownik sprzedaży"))
+                    Toggle("Główny kontakt w organizacji", isOn: $primary)
                 } header: {
                     Text("Organizacja")
-                } footer: {
-                    Text("Kontakt pojawi się w zakładce „Osoby kontaktowe” organizacji.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
@@ -249,7 +269,7 @@ extension ContactsStore {
         do {
             let body: [String: JSONValue] = [
                 "organizationId": .string(selectedID), "contactId": .string(contactID),
-                "position": .string(position.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "position": .string(position.trimmingCharacters(in: .whitespacesAndNewlines)), "primary": .bool(primary),
             ]
             _ = try await store.submit("link", body, reload: ContactRef(id: contactID, kind: store.entry(contactID)?.contactKind ?? .contact))
             dismiss()

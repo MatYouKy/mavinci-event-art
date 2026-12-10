@@ -423,7 +423,25 @@ export async function createEntity(ctx: NativeContext, body: Row) {
     return { ok: true, id, kind: 'organization', message: 'Organizacja dodana pomyślnie', warnings };
   }
 
-  if (kind !== 'contact' && kind !== 'individual') fail('Wybierz typ kontaktu.');
+  if (kind !== 'contact' && kind !== 'individual') return fail('Wybierz typ kontaktu.');
+  const id = await insertPerson(ctx, kind, data);
+  const organizationId = text(body.organizationId);
+  if (kind === 'contact' && uuid.test(organizationId)) {
+    try {
+      await saveRelation(ctx, { contactId: id, organizationId, position: data.position, primary: body.organizationPrimary === true });
+    } catch {
+      warnings.push('Kontakt został dodany, ale nie udało się powiązać go z organizacją. Zrób to w karcie kontaktu.');
+    }
+  }
+  invalidateContacts();
+  return { ok: true, id, kind, message: kind === 'contact' ? 'Kontakt dodany pomyślnie' : 'Osoba prywatna dodana pomyślnie', warnings };
+}
+
+/**
+ * Nowy kontakt firmowy albo osoba prywatna — walidacja, telefony z kierunkowym, wykrywanie duplikatu (409 z `existingId`) i zapis.
+ * Wspólne dla „Nowy kontakt” i „Dodaj osobę” w organizacji (u480; CRM — `src/components/crm/contacts/person/personContact.ts`).
+ */
+async function insertPerson(ctx: NativeContext, kind: 'contact' | 'individual', data: Row): Promise<string> {
   const person = {
     firstName: text(data.first_name), lastName: text(data.last_name), email: text(data.email), phone: text(data.phone),
     mobile: text(data.mobile), businessPhone: kind === 'contact' ? text(data.business_phone) : '', nip: kind === 'contact' ? text(data.nip) : '',
@@ -456,15 +474,24 @@ export async function createEntity(ctx: NativeContext, body: Row) {
   }
   const { data: created, error } = await ctx.supabase.from('contacts').insert([row]).select('id').single();
   check(error, 'Błąd podczas dodawania kontaktu');
-  const id = text(object(created).id);
-  const organizationId = text(body.organizationId);
-  if (kind === 'contact' && uuid.test(organizationId)) {
-    const { error: linkError } = await ctx.supabase.from('contact_organizations')
-      .insert({ contact_id: id, organization_id: organizationId, position: orNull(data.position), is_current: true });
-    if (linkError) warnings.push('Kontakt został dodany, ale nie udało się powiązać go z organizacją. Zrób to w karcie organizacji.');
-  }
-  invalidateContacts();
-  return { ok: true, id, kind, message: kind === 'contact' ? 'Kontakt dodany pomyślnie' : 'Osoba prywatna dodana pomyślnie', warnings };
+  return text(object(created).id);
+}
+
+/**
+ * Powiązanie osoby z organizacją: stanowisko i „Główny kontakt”. Para osoba–organizacja jest w bazie unikalna — dawne
+ * (zakończone) powiązanie wraca jako bieżące zamiast drugiego wiersza; bieżące — błąd „już powiązana”.
+ */
+async function saveRelation(ctx: NativeContext, link: { contactId: string; organizationId: string; position: unknown; primary: boolean }) {
+  const { data: existing, error: readError } = await ctx.supabase.from('contact_organizations').select('id,is_current')
+    .eq('organization_id', link.organizationId).eq('contact_id', link.contactId).maybeSingle();
+  check(readError, 'Nie udało się sprawdzić powiązania.');
+  const current = existing as Row | null;
+  if (current && current.is_current !== false) fail('Ta osoba jest już powiązana z tą organizacją.');
+  const values = { position: orNull(link.position), is_primary: link.primary, is_current: true };
+  const { error } = current
+    ? await ctx.supabase.from('contact_organizations').update({ ...values, ended_at: null }).eq('id', text(current.id))
+    : await ctx.supabase.from('contact_organizations').insert({ ...values, contact_id: link.contactId, organization_id: link.organizationId });
+  check(error, 'Błąd podczas przypisywania');
 }
 
 /** Osoba kontaktowa utworzona od razu (formularz nowej organizacji: nowa osoba albo reprezentant z rejestru). */
@@ -487,37 +514,40 @@ export async function linkContact(ctx: NativeContext, body: Row) {
   const organizationId = text(body.organizationId), contactId = text(body.contactId);
   if (!uuid.test(organizationId) || !uuid.test(contactId)) fail('Wybierz osobę i organizację.');
   await requireTab(ctx, 'contacts');
-  const { data: existing, error: readError } = await ctx.supabase.from('contact_organizations').select('id')
-    .eq('organization_id', organizationId).eq('contact_id', contactId).eq('is_current', true).limit(1);
-  check(readError, 'Nie udało się sprawdzić powiązania.');
-  if (existing?.length) fail('Ta osoba jest już powiązana z tą organizacją.');
-  const { error } = await ctx.supabase.from('contact_organizations').insert({
-    contact_id: contactId, organization_id: organizationId, position: orNull(body.position), is_current: true,
-  });
-  check(error, 'Błąd podczas przypisywania');
+  await saveRelation(ctx, { contactId, organizationId, position: body.position, primary: body.primary === true });
   invalidateContacts();
   return { ok: true, message: 'Osoba kontaktowa przypisana do organizacji' };
 }
 
+/** „Dodaj osobę” → nowy kontakt: pełny formularz kontaktu (jak „Nowy kontakt”), od razu przy organizacji. */
 export async function linkNewContact(ctx: NativeContext, body: Row) {
   const organizationId = text(body.organizationId);
   if (!uuid.test(organizationId)) fail('Nieprawidłowa organizacja.');
   await requireTab(ctx, 'contacts');
   const data = object(body.data);
-  if (!trimmed(data.first_name) || !trimmed(data.last_name)) fail('Wprowadź imię i nazwisko', 400, { first_name: 'Imię jest wymagane', last_name: 'Nazwisko jest wymagane' });
-  const errors = personErrors({ firstName: text(data.first_name), lastName: text(data.last_name), email: text(data.email), phone: text(data.phone), mobile: text(data.mobile) });
-  if (Object.keys(errors).length) fail('Popraw dane osoby kontaktowej.', 400, errors);
-  const { data: created, error } = await ctx.supabase.from('contacts').insert({
-    first_name: trimmed(data.first_name), last_name: trimmed(data.last_name), email: orNull(data.email), phone: orNull(data.phone),
-    mobile: orNull(data.mobile), contact_type: 'contact', status: 'active', created_by: ctx.employee.id,
-  }).select('id').single();
-  check(error, 'Błąd podczas dodawania');
-  const { error: relationError } = await ctx.supabase.from('contact_organizations').insert({
-    contact_id: text(object(created).id), organization_id: organizationId, position: orNull(data.position), is_primary: !!data.primary, is_current: true,
-  });
+  const id = await insertPerson(ctx, 'contact', data);
+  try {
+    await saveRelation(ctx, { contactId: id, organizationId, position: data.position, primary: data.primary === true });
+  } catch (cause) {
+    invalidateContacts();
+    const reason = cause instanceof Error && cause.message ? cause.message : 'błąd';
+    fail(`Kontakt utworzono, ale nie udało się powiązać go z organizacją: ${reason}. Przypisz go z listy.`);
+  }
   invalidateContacts();
-  if (relationError) fail(`Kontakt utworzono, ale nie udało się powiązać go z organizacją: ${relationError.message || 'błąd'}. Przypisz go z listy.`);
-  return { ok: true, id: text(object(created).id), message: 'Osoba kontaktowa dodana' };
+  return { ok: true, id, message: 'Osoba kontaktowa dodana' };
+}
+
+/** Zmiana powiązania osoby z organizacją: stanowisko i „Główny kontakt” (karta kontaktu i organizacji). */
+export async function updateLink(ctx: NativeContext, body: Row) {
+  const relationId = text(body.relationId);
+  if (!uuid.test(relationId)) fail('Nieprawidłowe powiązanie.');
+  await requireTab(ctx, 'contacts');
+  const { data, error } = await ctx.supabase.from('contact_organizations')
+    .update({ position: orNull(body.position), is_primary: body.primary === true }).eq('id', relationId).select('id');
+  check(error, 'Błąd podczas zapisywania powiązania');
+  if (!data?.length) fail('Nie znaleziono powiązania albo nie masz uprawnień do jego zmiany.', 404);
+  invalidateContacts();
+  return { ok: true, message: 'Powiązanie zaktualizowane' };
 }
 
 export async function unlinkContact(ctx: NativeContext, relationId: string) {

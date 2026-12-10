@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { User, Building2, Plus, Trash2, Briefcase, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
+import { existingPersonName, quickOrganizationPerson } from '@/components/crm/contacts/person/personContact';
 
 interface ClientSelectorTabsProps {
   initialClientType: 'individual' | 'business';
@@ -492,32 +493,14 @@ export default function ClientSelectorTabs({
     }
 
     try {
-      const { data: contact, error: contactError } = await supabase
-        .from('contacts')
-        .insert([
-          {
-            first_name: newBusinessContactData.first_name,
-            last_name: newBusinessContactData.last_name,
-            email: newBusinessContactData.email,
-            phone: newBusinessContactData.phone,
-            position: newBusinessContactData.position,
-            contact_type: 'contact',
-          },
-        ])
-        .select()
-        .single();
-
-      if (contactError) throw contactError;
-
-      const { error: orgError } = await supabase.from('contact_organizations').insert([
-        {
-          contact_id: (contact as any).id,
-          organization_id: organizationId,
-          // jeśli masz is_primary -> możesz tu ustawić is_primary: false
-        },
-      ]);
-
-      if (orgError) throw orgError;
+      // Te same zasady co „Nowy kontakt” (u480): walidacja, telefon z kierunkowym, istniejący kontakt zamiast duplikatu.
+      const { existing } = await quickOrganizationPerson(organizationId, {
+        firstName: newBusinessContactData.first_name,
+        lastName: newBusinessContactData.last_name,
+        email: newBusinessContactData.email,
+        phone: newBusinessContactData.phone,
+        position: newBusinessContactData.position,
+      });
 
       // odśwież kontakty firmy i auto-pick primary (niech zostanie primary z bazy)
       await fetchBusinessContacts(false);
@@ -531,7 +514,12 @@ export default function ClientSelectorTabs({
         position: '',
         role: '',
       });
-      showSnackbar('Osoba kontaktowa dodana', 'success');
+      showSnackbar(
+        existing
+          ? `Ta osoba jest już w kontaktach (${existingPersonName(existing)}) — przypisano ją do organizacji`
+          : 'Osoba kontaktowa dodana',
+        'success',
+      );
     } catch (error: any) {
       showSnackbar(error.message || 'Błąd podczas dodawania osoby', 'error');
     }

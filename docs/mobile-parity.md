@@ -3683,3 +3683,15 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
   - kopia strony tej samej domeny (inna ścieżka) — bez zmian („dopisz jej własną treść”);
   - obca domena z tą samą ścieżką (kopia strony na cudzej domenie) — wcześniej pomijana, teraz w kolejce z opisem.
 - Otwarte błędy tych stron w dzienniku zamkną się same przy następnej liście dnia („Problem ustąpił — strona wróciła do kolejki zgłoszeń”).
+
+## u480 — Kontakty: organizacja przy tworzeniu i edycji kontaktu, jeden formularz osoby kontaktowej
+
+- **CRM — „Nowy kontakt”** (`/crm/contacts/new`, typ „Kontakt”): pola osoby ze wspólnego komponentu `PersonContactFields` (dane osobowe, dane kontaktowe, adres) i nowa sekcja „Organizacja” (`OrganizationLinkFields`: wyszukiwanie po nazwie, NIP-ie i mieście, „Główny kontakt w organizacji”). Stanowisko z pola „Stanowisko” trafia też do powiązania. Błąd powiązania nie cofa dodanego kontaktu (ostrzeżenie).
+- **CRM — karta kontaktu** (zakładka „Dane kontaktowe”, w widoku i w edycji): sekcja „Organizacje” (`ContactOrganizationsSection`) — lista bieżących powiązań, „Powiąż z organizacją”, zmiana stanowiska i „Głównego kontaktu”, usunięcie powiązania (potwierdzenie). Organizacje w nagłówku karty odświeżają się po zmianie.
+- **CRM — organizacja → „Osoby kontaktowe” → „Dodaj osobę”** (`AddContactPersonModal`): wybór z listy ze stanowiskiem i „Głównym kontaktem”; „Lub utwórz nowy kontakt” — pełny formularz (te same pola, walidacja, telefony z kierunkowym i NIP co „Nowy kontakt”, notatki). Duplikat (e-mail, telefon, NIP) — „Przypisz istniejący kontakt” albo „Otwórz kartę kontaktu”.
+- **CRM — event** (`ClientSelectorTabs`, `EditEventClientModal`, szybkie dodanie osoby organizacji): te same zasady (`quickOrganizationPerson`) — walidacja, zapis telefonu z kierunkowym, istniejący kontakt zamiast duplikatu (przypisany do organizacji i eventu bez drugiego wpisu).
+- **Wspólna logika** (`src/components/crm/contacts/person/personContact.ts`): wiersz kontaktu, wykrywanie duplikatu, powiązanie z organizacją. Para osoba–organizacja jest w bazie unikalna (`contact_organizations_contact_id_organization_id_key`) — dawne, zakończone powiązanie wraca jako bieżące zamiast błędu bazy.
+- **Serwer aplikacji natywnych** (`src/lib/native/contactCard.ts`, `/bridge/native/v1/contacts`): `insertPerson` i `saveRelation` wspólne dla `create` (nowe pole `organizationPrimary`), `link` (`primary`) i `linkNew` (pełne pola kontaktu, duplikat — 409); nowa operacja `linkUpdate {relationId, position, primary}`.
+- **Mac**: „Dodaj osobę” w organizacji — wybór z listy ze stanowiskiem i „Głównym kontaktem”; „Lub utwórz nowy kontakt” otwiera pełny formularz kontaktu (`PersonEditorSheet`) z tą organizacją (duplikat — „Przypisz istniejący kontakt”). Formularz nowego kontaktu: „Główny kontakt w organizacji”. „Powiąż z organizacją” — „Główny kontakt”. Ołówek przy osobie (karta organizacji) i przy organizacji (karta kontaktu) — „Zmień powiązanie” (stanowisko, główny kontakt).
+- **Telefon**: aplikacja nie ma dodawania ani edycji kontaktów (tylko lista) — bez zmian.
+- Bez migracji (kolumny i uprawnienia `contact_organizations` już są).

@@ -79,6 +79,8 @@ enum ContactEditorMode: Identifiable, Equatable {
     var initialValues: [String: String] = [:]
     /// Dodawanie od razu przy organizacji (np. „Dodaj osobę do …” w kreatorze sprzedawcy).
     var initialOrganizationID: String? = nil
+    /// „Dodaj osobę” w karcie organizacji (u480): przy duplikacie — „Przypisz istniejący kontakt” do wybranej organizacji.
+    var linkExistingToOrganization = false
     /// Po zapisie: identyfikator kontaktu zamiast otwierania jego karty (kreator sprzedawcy wybiera tę osobę).
     var onSaved: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
@@ -91,6 +93,7 @@ enum ContactEditorMode: Identifiable, Equatable {
     @State private var saving = false
     @State private var prepared = false
     @State private var organizationID = ""
+    @State private var organizationPrimary = false
     @FocusState private var focused: String?
 
     private var kind: ContactKind { mode.kind }
@@ -200,7 +203,9 @@ enum ContactEditorMode: Identifiable, Equatable {
                     if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).textSelection(.enabled) }
                     ForEach(otherErrors, id: \.self) { Text($0).font(.caption).foregroundStyle(.red) }
                     if let duplicateID, let existing = store.entry(duplicateID) {
-                        if let onSaved {
+                        if linkExistingToOrganization && !organizationID.isEmpty {
+                            Button("Przypisz istniejący kontakt: \(existing.name)") { Task { await linkExisting(existing.id) } }
+                        } else if let onSaved {
                             Button("Użyj istniejącego kontaktu: \(existing.name)") {
                                 onSaved(existing.id)
                                 dismiss()
@@ -219,21 +224,21 @@ enum ContactEditorMode: Identifiable, Equatable {
         .disabled(saving)
     }
 
-    /// Kontakt od razu przy organizacji (opcjonalnie) — stanowisko z pola „Stanowisko”.
+    /// Kontakt od razu przy organizacji (opcjonalnie) — stanowisko z pola „Stanowisko”, „Główny kontakt” (u480, jak w CRM).
     private var organizationSection: some View {
         Section {
             if let organization = store.entry(organizationID) {
                 HStack {
                     Label(organization.name, systemImage: "building.2")
                     Spacer()
-                    Button("Usuń wybór") { organizationID = "" }.controlSize(.small)
+                    Button("Usuń wybór") { organizationID = ""; organizationPrimary = false }.controlSize(.small)
                 }
+            } else {
+                ContactSearchPicker(prompt: "Wyszukaj organizację…", candidates: store.contacts.filter(\.isOrganization)) { organizationID = $0.id }
             }
-            ContactSearchPicker(prompt: "Wyszukaj organizację…", candidates: store.contacts.filter(\.isOrganization)) { organizationID = $0.id }
+            Toggle("Główny kontakt w organizacji", isOn: $organizationPrimary).disabled(organizationID.isEmpty)
         } header: {
             Text("Organizacja (opcjonalnie)")
-        } footer: {
-            Text("Powiązanie możesz też dodać później w karcie kontaktu albo organizacji.").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -320,6 +325,24 @@ enum ContactEditorMode: Identifiable, Equatable {
         }?.id
     }
 
+    /// Duplikat przy „Dodaj osobę” w organizacji: istniejący kontakt przypisany do organizacji (stanowisko z formularza).
+    private func linkExisting(_ id: String) async {
+        problem = nil
+        saving = true
+        defer { saving = false }
+        do {
+            let body: [String: JSONValue] = [
+                "organizationId": .string(organizationID), "contactId": .string(id), "position": .string(trimmed("position")),
+                "primary": .bool(organizationPrimary),
+            ]
+            _ = try await store.submit("link", body, reload: nil)
+            onSaved?(id)
+            dismiss()
+        } catch {
+            problem = store.failureText(error, "Błąd podczas przypisywania")
+        }
+    }
+
     private func save() async {
         problem = nil; duplicateID = nil
         errors = validate()
@@ -334,7 +357,10 @@ enum ContactEditorMode: Identifiable, Equatable {
                 var data: [String: JSONValue] = [:]
                 for key in keys { data[key] = .string(trimmed(key)) }
                 var body: [String: JSONValue] = ["kind": .string(kind.rawValue), "data": .object(data)]
-                if !organizationID.isEmpty { body["organizationId"] = .string(organizationID) }
+                if !organizationID.isEmpty {
+                    body["organizationId"] = .string(organizationID)
+                    body["organizationPrimary"] = .bool(organizationPrimary)
+                }
                 let reply = try await store.post("create", body)
                 let id = reply["id"]?.text ?? ""
                 store.workspace?.succeed(reply["message"]?.text.nonEmpty ?? "Kontakt dodany")

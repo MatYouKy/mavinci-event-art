@@ -2,7 +2,7 @@ import { can, nativeContext, nativeJson, nativeUnauthorized, readJson, type Nati
 import { contactsItems, contactsState, invalidateContacts } from '@/lib/native/contacts';
 import {
   CardFailure, contactCard, createEntity, createSegment, decisionMaker, invoiceBuyers, linkContact, linkNewContact, mergeContacts,
-  organizationNote, quickContact, saveDomains, saveOwnership, saveSegmentation, searchLocations, unlinkContact, updateOrganization,
+  organizationNote, quickContact, saveDomains, saveOwnership, saveSegmentation, searchLocations, unlinkContact, updateLink, updateOrganization,
 } from '@/lib/native/contactCard';
 import { customer360, customer360Mail, customerInquiries, customerOffers, inquiryClient, offersToSend } from '@/lib/native/contactCustomer360';
 
@@ -142,6 +142,8 @@ export async function POST(request: Request) {
         return nativeJson(await linkContact(ctx, body));
       case 'linkNew':
         return nativeJson(await linkNewContact(ctx, body));
+      case 'linkUpdate':
+        return nativeJson(await updateLink(ctx, body));
       case 'unlink':
         return nativeJson(await unlinkContact(ctx, String(body.relationId || '')));
       case 'decisionMaker':

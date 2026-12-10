@@ -3,7 +3,7 @@
 
 import { systemLabel } from '@/lib/ui/systemLabels';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import OrganizationDetailsSection from '@/components/crm/contacts/organization/OrganizationDetailsSection';
 import OrganizationHotelSpaces from '@/components/crm/contacts/organization/OrganizationHotelSpaces';
 import {
@@ -37,8 +37,6 @@ import {
   StickyNote,
   Receipt,
   Calendar,
-  ChevronDown,
-  Check,
   Wrench,
   Search,
   BadgePercent,
@@ -60,6 +58,8 @@ import CustomerOffersPanel from '@/components/crm/contacts/CustomerOffersPanel';
 import CustomerInquiryHistory from '@/components/crm/contacts/CustomerInquiryHistory';
 import Customer360Panel from '@/components/crm/contacts/Customer360Panel';
 import ContactOrganizationLinks from '@/components/crm/contacts/ContactOrganizationLinks';
+import ContactOrganizationsSection from '@/components/crm/contacts/person/ContactOrganizationsSection';
+import AddContactPersonModal from '@/components/crm/contacts/person/AddContactPersonModal';
 import Organization360Panel from '@/components/crm/contacts/Organization360Panel';
 import ResponsiveActionBar from '@/components/crm/ResponsiveActionBar';
 import ComposeEmailModal from '@/components/crm/ComposeEmailModal';
@@ -332,18 +332,8 @@ export default function OrganizationDetailPage() {
   const [loadingGUS, setLoadingGUS] = useState(false);
   const [registryLookup, setRegistryLookup] = useState<GUSCompanyData | null>(null);
   const [showAddContactModal, setShowAddContactModal] = useState(false);
-  const [addContactMode, setAddContactMode] = useState<'select' | 'create'>('select');
-  const [availableContacts, setAvailableContacts] = useState<any[]>([]);
-  const [selectedContactId, setSelectedContactId] = useState('');
-  const [newContact, setNewContact] = useState({
-    first_name: '',
-    last_name: '',
-    position: '',
-    email: '',
-    phone: '',
-    mobile: '',
-    is_primary: false,
-  });
+  /** Zmiana organizacji kontaktu (sekcja „Organizacje”) — odświeża organizacje w nagłówku karty. */
+  const [organizationLinksVersion, setOrganizationLinksVersion] = useState(0);
 
   const [newNoteText, setNewNoteText] = useState('');
   const [addingNote, setAddingNote] = useState(false);
@@ -362,46 +352,6 @@ export default function OrganizationDetailPage() {
   const [primaryContact, setPrimaryContact] = useState<Contact | null>(null);
   const [legalRepresentative, setLegalRepresentative] = useState<Contact | null>(null);
 
-  //blok search
-
-  const [contactQuery, setContactQuery] = useState('');
-  const [contactOpen, setContactOpen] = useState(false);
-  const contactWrapRef = useRef<HTMLDivElement | null>(null);
-
-  const selectedContact = useMemo(() => {
-    return availableContacts.find((c) => c.id === selectedContactId) || null;
-  }, [availableContacts, selectedContactId]);
-
-  const contactLabel = (contact: any) => {
-    const name =
-      contact.full_name || `${contact.first_name || ''} ${contact.last_name || ''}`.trim();
-    return `${name || 'Bez nazwy'}${contact.email ? ` (${contact.email})` : ''}`;
-  };
-
-  const filteredContacts = useMemo(() => {
-    const q = contactQuery.trim().toLowerCase();
-    if (!q) return availableContacts;
-
-    return availableContacts.filter((c) => {
-      const hay = [c.full_name, c.first_name, c.last_name, c.email]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-
-      return hay.includes(q);
-    });
-  }, [availableContacts, contactQuery]);
-
-  useEffect(() => {
-    const onDocMouseDown = (e: MouseEvent) => {
-      if (!contactWrapRef.current) return;
-      if (!contactWrapRef.current.contains(e.target as Node)) setContactOpen(false);
-    };
-    document.addEventListener('mousedown', onDocMouseDown);
-    return () => document.removeEventListener('mousedown', onDocMouseDown);
-  }, []);
-
-  //koneic bloku
 
   useEffect(() => {
     if (organizationId) {
@@ -923,102 +873,6 @@ export default function OrganizationDetailPage() {
     }
   };
 
-  const fetchAvailableContacts = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('contacts')
-        .select('id, full_name, first_name, last_name, email, phone, contact_type')
-        .in('contact_type', ['contact', 'individual']);
-
-      if (error) throw error;
-
-      const alreadyLinkedIds = contactPersons.map((cp) => cp.id);
-      const available = (data || []).filter((c) => !alreadyLinkedIds.includes(c.id));
-
-      setAvailableContacts(available);
-    } catch (error: any) {
-      console.error('Error fetching contacts:', error);
-    }
-  };
-
-  const handleLinkExistingContact = async () => {
-    if (!selectedContactId) {
-      showSnackbar('Wybierz osobę kontaktową', 'error');
-      return;
-    }
-
-    try {
-      const { error } = await supabase.from('contact_organizations').insert({
-        contact_id: selectedContactId,
-        organization_id: organizationId,
-        is_current: true,
-      });
-
-      if (error) throw error;
-
-      showSnackbar('Osoba kontaktowa przypisana do organizacji', 'success');
-      setShowAddContactModal(false);
-      setSelectedContactId('');
-      setAddContactMode('select');
-      fetchData();
-    } catch (error: any) {
-      showSnackbar(error.message || 'Błąd podczas przypisywania', 'error');
-    }
-  };
-
-  const handleAddContact = async () => {
-    if (!newContact.first_name.trim() || !newContact.last_name.trim()) {
-      showSnackbar('Wprowadź imię i nazwisko', 'error');
-      return;
-    }
-
-    try {
-      const fullName = `${newContact.first_name} ${newContact.last_name}`.trim();
-
-      const { data: newContactData, error: contactError } = await supabase
-        .from('contacts')
-        .insert({
-          first_name: newContact.first_name.trim(),
-          last_name: newContact.last_name.trim(),
-          email: newContact.email?.trim() || null,
-          phone: newContact.phone?.trim() || null,
-          mobile: newContact.mobile?.trim() || null,
-          contact_type: 'contact',
-          status: 'active',
-          created_by: currentEmployee?.id || null,
-        })
-        .select()
-        .single();
-
-      if (contactError) throw contactError;
-
-      const { error: relationError } = await supabase.from('contact_organizations').insert({
-        contact_id: newContactData.id,
-        organization_id: organizationId,
-        position: newContact.position?.trim() || null,
-        is_primary: newContact.is_primary,
-        is_current: true,
-      });
-
-      if (relationError) throw relationError;
-
-      showSnackbar('Osoba kontaktowa dodana', 'success');
-      setShowAddContactModal(false);
-      setNewContact({
-        first_name: '',
-        last_name: '',
-        position: '',
-        email: '',
-        phone: '',
-        mobile: '',
-        is_primary: false,
-      });
-      fetchData();
-    } catch (error: any) {
-      showSnackbar(error.message || 'Błąd podczas dodawania', 'error');
-    }
-  };
-
   const handleAddNote = async () => {
     if (!newNoteText.trim()) {
       showSnackbar('Wprowadź treść notatki', 'error');
@@ -1246,7 +1100,7 @@ export default function OrganizationDetailPage() {
                 {!isIndividual && contact.position && (
                   <p className="mt-1 text-gray-400">{contact.position}</p>
                 )}
-                <ContactOrganizationLinks key={contact.id} contactId={contact.id} />
+                <ContactOrganizationLinks key={`${contact.id}-${organizationLinksVersion}`} contactId={contact.id} />
               </div>
             </div>
 
@@ -1408,6 +1262,7 @@ export default function OrganizationDetailPage() {
 
           {/* Dane kontaktu */}
           {activeTab === 'details' && (
+          <>
           <div className="rounded-lg border border-gray-700 bg-[#1a1d2e] p-6">
             <h2 className="mb-4 text-xl font-semibold text-white">Dane kontaktowe</h2>
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -1699,6 +1554,14 @@ export default function OrganizationDetailPage() {
               )}
             </div>
           </div>
+          {!isIndividual && (
+            <ContactOrganizationsSection
+              contactId={contact.id}
+              contactPosition={contact.position || null}
+              onChanged={() => setOrganizationLinksVersion((version) => version + 1)}
+            />
+          )}
+          </>
           )}
         </div>
       </div>
@@ -1939,11 +1802,7 @@ export default function OrganizationDetailPage() {
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-xl font-semibold text-white">Osoby kontaktowe</h2>
               <button
-                onClick={() => {
-                  setAddContactMode('select');
-                  fetchAvailableContacts();
-                  setShowAddContactModal(true);
-                }}
+                onClick={() => setShowAddContactModal(true)}
                 className="flex items-center space-x-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-[#0f1119] transition-colors hover:bg-[#c4a859]"
               >
                 <Plus className="h-5 w-5" />
@@ -2273,250 +2132,16 @@ export default function OrganizationDetailPage() {
       </div>
 
       {showAddContactModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-lg border border-gray-700 bg-[#1a1d2e] p-6">
-            <h2 className="mb-4 text-xl font-bold text-white">
-              {addContactMode === 'select'
-                ? 'Wybierz osobę kontaktową'
-                : 'Utwórz nową osobę kontaktową'}
-            </h2>
-
-            {addContactMode === 'select' ? (
-              <div className="space-y-4">
-                <div ref={contactWrapRef} className="relative">
-                  <label className="mb-2 block text-sm font-medium text-gray-300">
-                    Wybierz z listy kontaktów
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setContactOpen(true);
-                      // po otwarciu pokazuj wszystkie, a filtrowanie zacznie działać od wpisu
-                      // (jeśli wolisz: setContactQuery('');)
-                    }}
-                    className="w-full text-left"
-                  >
-                    <div className="relative">
-                      <input
-                        value={
-                          contactOpen
-                            ? contactQuery
-                            : selectedContact
-                              ? contactLabel(selectedContact)
-                              : contactQuery
-                        }
-                        onChange={(e) => {
-                          setContactQuery(e.target.value);
-                          setContactOpen(true);
-                          // jeśli użytkownik zaczyna pisać od nowa – odznacz kontakt (opcjonalnie)
-                          // setSelectedContactId('');
-                        }}
-                        onFocus={() => setContactOpen(true)}
-                        placeholder="Kliknij i zacznij pisać..."
-                        className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 pr-10 text-white focus:border-[#d3bb73] focus:outline-none"
-                      />
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                    </div>
-                  </button>
-
-                  {contactOpen && (
-                    <div className="absolute z-50 mt-2 max-h-64 w-full overflow-auto rounded-lg border border-gray-700 bg-[#0f1119] shadow-xl">
-                      {filteredContacts.length === 0 ? (
-                        <div className="px-4 py-3 text-sm text-gray-400">Brak wyników</div>
-                      ) : (
-                        <ul className="py-1">
-                          {/* "Wyczyść wybór" */}
-                          <li>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedContactId('');
-                                setContactQuery('');
-                                setContactOpen(false);
-                              }}
-                              className="w-full px-4 py-2 text-left text-sm text-gray-400 hover:bg-white/5"
-                            >
-                              -- Wyczyść wybór --
-                            </button>
-                          </li>
-
-                          {filteredContacts.map((contact) => {
-                            const isSelected = contact.id === selectedContactId;
-                            return (
-                              <li key={contact.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedContactId(contact.id);
-                                    setContactQuery(contactLabel(contact)); // opcjonalnie: wypełnij input opisem
-                                    setContactOpen(false);
-                                  }}
-                                  className={[
-                                    'flex w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm transition-colors',
-                                    isSelected
-                                      ? 'bg-[#d3bb73]/10 text-[#d3bb73]'
-                                      : 'text-white hover:bg-white/5',
-                                  ].join(' ')}
-                                >
-                                  <span className="truncate">{contactLabel(contact)}</span>
-                                  {isSelected && <Check className="h-4 w-4 flex-shrink-0" />}
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="border-t border-gray-700 pt-4">
-                  <button data-crm-action="secondary"
-                    onClick={() => setAddContactMode('create')}
-                    className="flex w-full items-center justify-center space-x-2 rounded-lg border border-[#d3bb73] px-4 py-2 text-[#d3bb73] transition-colors hover:bg-[#d3bb73]/10"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>Lub utwórz nowy kontakt</span>
-                  </button>
-                </div>
-
-                <div className="mt-6 flex items-center space-x-2">
-                  <button
-                    onClick={() => {
-                      setShowAddContactModal(false);
-                      setSelectedContactId('');
-                      setContactQuery('');
-                      setContactOpen(false);
-                    }}
-                    className="flex-1 rounded-lg border border-gray-700 px-4 py-2 text-gray-300 transition-colors hover:bg-[#0f1119]"
-                  >
-                    Anuluj
-                  </button>
-                  <button
-                    onClick={handleLinkExistingContact}
-                    disabled={!selectedContactId}
-                    className="flex-1 rounded-lg bg-[#d3bb73] px-4 py-2 font-medium text-[#0f1119] transition-colors hover:bg-[#c4a859] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Dodaj
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div>
-                <button
-                  onClick={() => setAddContactMode('select')}
-                  className="mb-4 flex items-center space-x-1 text-sm text-[#d3bb73] hover:underline"
-                >
-                  <span>← Wróć do wyboru z listy</span>
-                </button>
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-gray-300">Imię *</label>
-                      <input
-                        type="text"
-                        value={newContact.first_name}
-                        onChange={(e) =>
-                          setNewContact({ ...newContact, first_name: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                        placeholder="Jan"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-gray-300">
-                        Nazwisko *
-                      </label>
-                      <input
-                        type="text"
-                        value={newContact.last_name}
-                        onChange={(e) =>
-                          setNewContact({ ...newContact, last_name: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                        placeholder="Kowalski"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="mb-2 block text-sm font-medium text-gray-300">
-                      Stanowisko
-                    </label>
-                    <input
-                      type="text"
-                      value={newContact.position}
-                      onChange={(e) => setNewContact({ ...newContact, position: e.target.value })}
-                      className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                      placeholder="Menedżer"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-2 block text-sm font-medium text-gray-300">Email</label>
-                    <input
-                      type="email"
-                      value={newContact.email}
-                      onChange={(e) => setNewContact({ ...newContact, email: e.target.value })}
-                      className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                      placeholder="jan.kowalski@example.com"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-gray-300">
-                        Telefon stacjonarny
-                      </label>
-                      <input
-                        type="tel"
-                        value={newContact.phone}
-                        onChange={(e) => setNewContact({ ...newContact, phone: e.target.value })}
-                        className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                        placeholder="22 123 45 67"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-gray-300">
-                        Telefon komórkowy
-                      </label>
-                      <input
-                        type="tel"
-                        value={newContact.mobile}
-                        onChange={(e) => setNewContact({ ...newContact, mobile: e.target.value })}
-                        className="w-full rounded-lg border border-gray-700 bg-[#0f1119] px-4 py-2 text-white focus:border-[#d3bb73] focus:outline-none"
-                        placeholder="500 123 456"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={newContact.is_primary}
-                      onChange={(e) =>
-                        setNewContact({ ...newContact, is_primary: e.target.checked })
-                      }
-                      className="h-4 w-4"
-                    />
-                    <label className="text-sm text-gray-300">Główny kontakt</label>
-                  </div>
-                </div>
-                <div className="mt-6 flex items-center space-x-2">
-                  <button
-                    onClick={() => setShowAddContactModal(false)}
-                    className="flex-1 rounded-lg border border-gray-700 px-4 py-2 text-gray-300 transition-colors hover:bg-[#0f1119]"
-                  >
-                    Anuluj
-                  </button>
-                  <button
-                    onClick={handleAddContact}
-                    className="flex-1 rounded-lg bg-[#d3bb73] px-4 py-2 font-medium text-[#0f1119] transition-colors hover:bg-[#c4a859]"
-                  >
-                    Utwórz
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <AddContactPersonModal
+          organizationId={organization.id}
+          organizationName={displayName}
+          linkedContactIds={contactPersons.map((person) => person.id)}
+          onClose={() => setShowAddContactModal(false)}
+          onSaved={() => {
+            setShowAddContactModal(false);
+            fetchData();
+          }}
+        />
       )}
 
       {/* Modal dodawania lokalizacji */}

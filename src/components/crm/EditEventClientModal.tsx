@@ -5,6 +5,7 @@ import { X, User, Building2, Plus, Trash2, Briefcase } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import SearchCombobox from '@/components/crm/SearchCombobox';
+import { existingPersonName, quickOrganizationPerson } from '@/components/crm/contacts/person/personContact';
 
 interface EditEventClientModalProps {
   isOpen: boolean;
@@ -208,45 +209,30 @@ export default function EditEventClientModal({
     }
 
     try {
-      // Utwórz kontakt
-      const { data: contact, error: contactError } = await supabase
-        .from('contacts')
-        .insert([
+      // Kontakt przy organizacji — te same zasady co „Nowy kontakt” (u480): walidacja, telefon z kierunkowym, istniejący
+      // kontakt zamiast duplikatu.
+      const { contactId, existing } = await quickOrganizationPerson(organizationId, {
+        firstName: newBusinessContactData.first_name,
+        lastName: newBusinessContactData.last_name,
+        email: newBusinessContactData.email,
+        phone: newBusinessContactData.phone,
+        position: newBusinessContactData.position,
+      });
+
+      // Dodaj do event_contact_persons (istniejąca osoba eventu — bez drugiego wpisu)
+      const alreadyInEvent = eventContactPersons.some((person) => person.contact_id === contactId);
+      if (!alreadyInEvent) {
+        const { error: eventError } = await supabase.from('event_contact_persons').insert([
           {
-            first_name: newBusinessContactData.first_name,
-            last_name: newBusinessContactData.last_name,
-            email: newBusinessContactData.email,
-            phone: newBusinessContactData.phone,
-            position: newBusinessContactData.position,
-            contact_type: 'contact',
+            event_id: eventId,
+            contact_id: contactId,
+            role: newBusinessContactData.role,
+            is_primary: eventContactPersons.length === 0,
           },
-        ])
-        .select()
-        .single();
+        ]);
 
-      if (contactError) throw contactError;
-
-      // Przypisz do organizacji
-      const { error: orgError } = await supabase.from('contact_organizations').insert([
-        {
-          contact_id: contact.id,
-          organization_id: organizationId,
-        },
-      ]);
-
-      if (orgError) throw orgError;
-
-      // Dodaj do event_contact_persons
-      const { error: eventError } = await supabase.from('event_contact_persons').insert([
-        {
-          event_id: eventId,
-          contact_id: contact.id,
-          role: newBusinessContactData.role,
-          is_primary: eventContactPersons.length === 0,
-        },
-      ]);
-
-      if (eventError) throw eventError;
+        if (eventError) throw eventError;
+      }
 
       await fetchBusinessContacts();
       await fetchEventContactPersons();
@@ -259,7 +245,12 @@ export default function EditEventClientModal({
         position: '',
         role: '',
       });
-      showSnackbar('Osoba kontaktowa dodana', 'success');
+      showSnackbar(
+        existing
+          ? `Ta osoba jest już w kontaktach (${existingPersonName(existing)}) — przypisano ją do organizacji i eventu`
+          : 'Osoba kontaktowa dodana',
+        'success',
+      );
     } catch (error: any) {
       showSnackbar(error.message || 'Błąd podczas dodawania osoby', 'error');
     }
