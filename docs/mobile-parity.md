@@ -3657,3 +3657,18 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Mac: `VisualizationAttractions.swift` (nowy: `SceneAttractions`); `SceneKind.attraction` i `SceneGroup.atrakcje` z etykietą, kolorem, symbolem, obrysem, wierzchem, nowym elementem, bryłą i listą sprzętu (`VisualizationModels.swift`); panel `attractionTools` i szukanie kart (`VisualizationEditorView.swift`); gałęzie palety (`VisualizationPaletteView.swift`); karty atrakcji, dodanie i wymiana karty (`VisualizationsStore.swift`).
 - cad-service: `attractions.py` (nowy), rodzaj `attraction` (`scene.py`, `geometry.py`), test `test_attractions`, README.
 - iPhone: bez zmian.
+
+## u478 — KSeF: data zapłaty przy „Oznacz jako opłaconą” i zmiana ręcznej wpłaty
+
+- Zgłoszenie: po „Oznacz jako opłaconą” wpłata miała zawsze dzisiejszą datę, a w oknie „Płatność i termin” ręcznej wpłaty nie dało się poprawić (tylko usunąć).
+- **Serwer natywny** (`src/lib/native/financeKsef.ts`, trasa `/bridge/native/v1/finance`):
+  - `ksefPaid {id, date?}` zapisuje wpłatę pozostałej kwoty z podaną datą (bez daty — dziś, Europe/Warsaw). Data musi być w formacie `YYYY-MM-DD` i nie późniejsza niż dziś.
+  - Nowe `ksefPaymentUpdate {paymentId, amount, date, notes}` zmienia kwotę, datę (nie późniejszą niż dziś) i uwagi ręcznej wpłaty. Wpłatę z wyciągu zmienia się tylko przez dopasowanie transakcji. Status i data zapłaty faktury przeliczają się w bazie (wyzwalacz `trg_recalc_ksef_payment_status_upd`). Polityka RLS `ksef_invoice_payments_manage` pozwala na zmianę przy „Zarządzaniu finansami”, więc migracja nie jest potrzebna.
+- **CRM** (`KSeFIntegrationPanel.tsx`):
+  - „Oznacz jako opłaconą” (przy korekcie „Oznacz jako rozliczoną”) otwiera okno z kwotą i datą zapłaty (domyślnie dziś, najpóźniej dziś).
+  - W oknie „Edycja płatności” przy ręcznej wpłacie jest ołówek: kwota, data i notatka w wierszu, zapis i anulowanie.
+  - Domyślna data nowej wpłaty to dzień lokalny (wcześniej dzień UTC z `toISOString`).
+- **Mac** (`FinanceKsefView.swift`):
+  - „Oznacz jako opłaconą…” / „Oznacz jako rozliczoną…” otwiera okno `FinKsefPaidSheet` z kwotą i datą zapłaty (najpóźniej dziś).
+  - W oknie „Płatność i termin” ręczną wpłatę zmienia się ołówkiem (kwota, data, uwagi — `ksefPaymentUpdate`).
+- **Telefon**: bez zmian (brak KSeF w aplikacji).

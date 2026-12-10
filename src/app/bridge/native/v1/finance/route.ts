@@ -51,6 +51,7 @@ import {
   ksefRemovePayment,
   ksefResolveReview,
   ksefSavePayment,
+  ksefUpdatePayment,
 } from '@/lib/native/financeKsef';
 
 export const runtime = 'nodejs';
@@ -84,8 +85,9 @@ export const maxDuration = 120;
  * finalSearch&kind=event|organization&q=… | finalCandidates&advance=…&mode=…&event=…&org=… |
  * finalItems&advance=…&snapshot=…&event=… | finalNumber&company=… | POST op=finalCreate {advance, mode, event, org, selected,
  * companyId, items, recipient, useCustomNumber, customNumber, issueDate, saleDate, paymentTermDays}.
- * KSeF (`src/lib/native/financeKsef.ts`): GET op=ksef | ksefInvoices&company=… | POST op=ksefPaid {id} | ksefUnpaid {id} |
- * ksefPaymentAdd {id, amount, date, notes} | ksefPaymentRemove {paymentId} | ksefPaymentSave {id, dueDate, paymentDate} |
+ * KSeF (`src/lib/native/financeKsef.ts`): GET op=ksef | ksefInvoices&company=… | POST op=ksefPaid {id, date?} | ksefUnpaid {id} |
+ * ksefPaymentAdd {id, amount, date, notes} | ksefPaymentUpdate {paymentId, amount, date, notes} | ksefPaymentRemove {paymentId} |
+ * ksefPaymentSave {id, dueDate, paymentDate} |
  * ksefReviewResolve {id} | ksefDelete {id}. Synchronizacja — trasy `/bridge/ksef/auth/token` i `/bridge/ksef/invoices/*`.
  * Rozliczenie korekty „in minus” (`src/lib/invoices/ksefCorrectionSettlement.ts`): GET op=ksefCorrection&id=… | POST
  * op=ksefCorrectionLink {correctionId, documentId, transactionId, amount} | ksefCorrectionUnlink {correctionId, transactionId,
@@ -236,6 +238,8 @@ export async function POST(request: Request) {
         return nativeJson(await ksefMarkUnpaid(ctx, body));
       case 'ksefPaymentAdd':
         return nativeJson(await ksefAddPayment(ctx, body));
+      case 'ksefPaymentUpdate':
+        return nativeJson(await ksefUpdatePayment(ctx, body));
       case 'ksefPaymentRemove':
         return nativeJson(await ksefRemovePayment(ctx, body));
       case 'ksefPaymentSave':

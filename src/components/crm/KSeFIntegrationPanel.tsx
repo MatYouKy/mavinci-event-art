@@ -23,6 +23,8 @@ import {
   Star,
   Search,
   RotateCcw,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { financeEntities } from '@/lib/invoices/financeEntities';
@@ -165,6 +167,10 @@ const getInvoiceTypeBadgeColor = (type: string): string => {
       return 'text-[#d3bb73] bg-[#d3bb73]/10';
   }
 };
+
+/** Dzisiejsza data w strefie przeglądarki (YYYY-MM-DD) — domyślna data zapłaty i wpłaty (u478; `toISOString` dawał dzień UTC). */
+const localDay = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 /** Korekta „in minus” (ujemna kwota do zapłaty) — rozliczana zwrotem albo kompensatą, nie „opłacana”. */
 const isNegativeKsefInvoice = (invoice: KSeFInvoice) =>
@@ -312,6 +318,13 @@ export default function KSeFIntegrationPanel({ filterCompanyIds }: KSeFIntegrati
   const [newPaymentAmount, setNewPaymentAmount] = useState('');
   const [newPaymentDate, setNewPaymentDate] = useState('');
   const [newPaymentNotes, setNewPaymentNotes] = useState('');
+  // „Oznacz jako opłaconą” (u478): okno z datą zapłaty; zmiana ręcznej wpłaty w oknie płatności (kwota, data, uwagi).
+  const [markPaidInvoice, setMarkPaidInvoice] = useState<KSeFInvoice | null>(null);
+  const [markPaidDate, setMarkPaidDate] = useState('');
+  const [editedPaymentId, setEditedPaymentId] = useState<string | null>(null);
+  const [editedPaymentAmount, setEditedPaymentAmount] = useState('');
+  const [editedPaymentDate, setEditedPaymentDate] = useState('');
+  const [editedPaymentNotes, setEditedPaymentNotes] = useState('');
   const [viewMode, setViewMode] = useState<KSeFViewMode>('table');
   const [sortKey, setSortKey] = useState<KSeFSortKey>('issue_date');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
@@ -785,24 +798,51 @@ export default function KSeFIntegrationPanel({ filterCompanyIds }: KSeFIntegrati
     showSnackbar('Podgląd XML nie został jeszcze przepięty na nowe API Next.js', 'error');
   };
 
-  const handleMarkAsPaid = async (invoice: KSeFInvoice) => {
+  /** Pozostała kwota do zapłaty (rozliczenia) według rejestru wpłat. */
+  const remainingToPay = (invoice: KSeFInvoice) => {
+    const alreadyPaid = (paymentsMap[invoice.id] || []).reduce(
+      (sum, payment) => sum + Number(payment.amount || 0),
+      0,
+    );
+    return Math.max(
+      Math.abs(Number(invoice.amount_to_pay_gross ?? invoice.gross_amount ?? 0)) - alreadyPaid,
+      0,
+    );
+  };
+
+  /** „Oznacz jako opłaconą” (u478): najpierw okno z datą zapłaty (domyślnie dziś). */
+  const handleMarkAsPaid = (invoice: KSeFInvoice) => {
+    if (remainingToPay(invoice) <= 0.009) {
+      showSnackbar('Faktura jest już rozliczona w rejestrze wpłat', 'success');
+      return;
+    }
+    setMarkPaidInvoice(invoice);
+    setMarkPaidDate(localDay());
+  };
+
+  /** Wpłata pozostałej kwoty z datą z okna. */
+  const handleConfirmMarkAsPaid = async () => {
+    const invoice = markPaidInvoice;
+    if (!invoice) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(markPaidDate)) {
+      showSnackbar('Podaj datę zapłaty', 'error');
+      return;
+    }
+    if (markPaidDate > localDay()) {
+      showSnackbar('Data zapłaty nie może być późniejsza niż dziś', 'error');
+      return;
+    }
     try {
-      const alreadyPaid = (paymentsMap[invoice.id] || []).reduce(
-        (sum, payment) => sum + Number(payment.amount || 0),
-        0,
-      );
-      const remaining = Math.max(
-        Math.abs(Number(invoice.amount_to_pay_gross ?? invoice.gross_amount ?? 0)) - alreadyPaid,
-        0,
-      );
+      const remaining = remainingToPay(invoice);
       if (remaining <= 0.009) {
         showSnackbar('Faktura jest już rozliczona w rejestrze wpłat', 'success');
+        setMarkPaidInvoice(null);
         return;
       }
       const { error } = await supabase.from('ksef_invoice_payments').insert({
         ksef_invoice_id: invoice.id,
-        amount: remaining,
-        payment_date: new Date().toISOString().slice(0, 10),
+        amount: Math.round(remaining * 100) / 100,
+        payment_date: markPaidDate,
         notes: isNegativeKsefInvoice(invoice) ? 'Ręczne oznaczenie korekty jako rozliczonej' : 'Ręczne oznaczenie jako opłacona',
         created_by: currentEmployee?.id ?? null,
       });
@@ -810,6 +850,7 @@ export default function KSeFIntegrationPanel({ filterCompanyIds }: KSeFIntegrati
       if (error) throw error;
 
       showSnackbar(isNegativeKsefInvoice(invoice) ? 'Korekta oznaczona jako rozliczona' : 'Faktura oznaczona jako opłacona', 'success');
+      setMarkPaidInvoice(null);
       await loadInvoices();
     } catch (error: any) {
       console.error('Error marking invoice as paid:', error);
@@ -895,8 +936,64 @@ export default function KSeFIntegrationPanel({ filterCompanyIds }: KSeFIntegrati
     setPaymentDueDate(invoice.payment_due_date || '');
     setEditingPayments(paymentsMap[invoice.id] || []);
     setNewPaymentAmount('');
-    setNewPaymentDate(new Date().toISOString().split('T')[0]);
+    setNewPaymentDate(localDay());
     setNewPaymentNotes('');
+    setEditedPaymentId(null);
+  };
+
+  /** Zmiana ręcznej wpłaty (u478): pola kwoty, daty i uwag w wierszu wpłaty. */
+  const handleStartEditPayment = (payment: KSeFInvoicePayment) => {
+    setEditedPaymentId(payment.id);
+    setEditedPaymentAmount(String(Number(payment.amount)));
+    setEditedPaymentDate(String(payment.payment_date || '').slice(0, 10));
+    setEditedPaymentNotes(payment.notes || '');
+  };
+
+  const handleSaveEditedPayment = async (payment: KSeFInvoicePayment) => {
+    if (payment.bank_match_id) {
+      showSnackbar('Wpłatę z wyciągu zmienisz przez dopasowanie transakcji', 'error');
+      return;
+    }
+    const amount = parseFloat(editedPaymentAmount.replace(/\s/g, '').replace(',', '.'));
+    if (!amount || amount <= 0) {
+      showSnackbar('Podaj poprawną kwotę wpłaty', 'error');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editedPaymentDate)) {
+      showSnackbar('Podaj datę wpłaty', 'error');
+      return;
+    }
+    if (editedPaymentDate > localDay()) {
+      showSnackbar('Data wpłaty nie może być późniejsza niż dziś', 'error');
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('ksef_invoice_payments')
+        .update({
+          amount: Math.round(amount * 100) / 100,
+          payment_date: editedPaymentDate,
+          notes: editedPaymentNotes.trim() || null,
+        })
+        .eq('id', payment.id)
+        .is('bank_match_id', null)
+        .select()
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!data) {
+        showSnackbar('Nie zapisano wpłaty. Brak uprawnień albo wpłata została w międzyczasie zmieniona.', 'error');
+        return;
+      }
+
+      setEditingPayments((prev) => prev.map((p) => (p.id === payment.id ? (data as KSeFInvoicePayment) : p)));
+      setEditedPaymentId(null);
+      showSnackbar('Wpłata zapisana', 'success');
+      await loadInvoices();
+    } catch (error: any) {
+      console.error('Error updating payment:', error);
+      showSnackbar(error.message || 'Błąd zapisu wpłaty', 'error');
+    }
   };
 
   const handleAddPartialPayment = async () => {
@@ -1912,35 +2009,91 @@ export default function KSeFIntegrationPanel({ filterCompanyIds }: KSeFIntegrati
 
                 {editingPayments.length > 0 ? (
                   <div className="mb-3 max-h-40 space-y-2 overflow-y-auto">
-                    {editingPayments.map((p) => (
-                      <div
-                        key={p.id}
-                        className="flex items-center justify-between rounded border border-[#d3bb73]/10 bg-[#252945] px-3 py-2 text-sm"
-                      >
-                        <div>
-                          <div className="text-[#e5e4e2]">
-                            {Number(p.amount).toFixed(2)} PLN
+                    {editingPayments.map((p) =>
+                      editedPaymentId === p.id ? (
+                        <div key={p.id} className="space-y-2 rounded border border-[#d3bb73]/30 bg-[#252945] px-3 py-2 text-sm">
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              aria-label="Kwota wpłaty"
+                              value={editedPaymentAmount}
+                              onChange={(e) => setEditedPaymentAmount(e.target.value)}
+                              className="rounded-lg border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-1.5 text-sm text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none"
+                            />
+                            <input
+                              type="date"
+                              max={localDay()}
+                              aria-label="Data wpłaty"
+                              value={editedPaymentDate}
+                              onChange={(e) => setEditedPaymentDate(e.target.value)}
+                              className="rounded-lg border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-1.5 text-sm text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none"
+                            />
                           </div>
-                          <div className="text-xs text-[#e5e4e2]/50">
-                            {new Date(p.payment_date).toLocaleDateString('pl-PL')}
-                            {p.notes ? ` · ${p.notes}` : ''}
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              placeholder="Notatka (opcjonalnie)"
+                              value={editedPaymentNotes}
+                              onChange={(e) => setEditedPaymentNotes(e.target.value)}
+                              className="min-w-0 flex-1 rounded-lg border border-[#d3bb73]/20 bg-[#1c1f33] px-3 py-1.5 text-sm text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none"
+                            />
+                            <button
+                              onClick={() => handleSaveEditedPayment(p)}
+                              className="text-green-400 hover:text-green-300"
+                              title="Zapisz wpłatę"
+                            >
+                              <Check className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => setEditedPaymentId(null)}
+                              className="text-[#e5e4e2]/60 hover:text-[#e5e4e2]"
+                              title="Anuluj"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
                           </div>
                         </div>
-                        {p.bank_match_id ? (
-                          <span className="rounded bg-blue-500/15 px-2 py-1 text-xs text-blue-300">
-                            Wyciąg bankowy
-                          </span>
-                        ) : (
-                          <button
-                            onClick={() => handleRemovePartialPayment(p)}
-                            className="text-red-400 hover:text-red-300"
-                            title="Usuń wpłatę"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                      ) : (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between rounded border border-[#d3bb73]/10 bg-[#252945] px-3 py-2 text-sm"
+                        >
+                          <div>
+                            <div className="text-[#e5e4e2]">
+                              {Number(p.amount).toFixed(2)} PLN
+                            </div>
+                            <div className="text-xs text-[#e5e4e2]/50">
+                              {new Date(p.payment_date).toLocaleDateString('pl-PL')}
+                              {p.notes ? ` · ${p.notes}` : ''}
+                            </div>
+                          </div>
+                          {p.bank_match_id ? (
+                            <span className="rounded bg-blue-500/15 px-2 py-1 text-xs text-blue-300">
+                              Wyciąg bankowy
+                            </span>
+                          ) : (
+                            <div className="flex items-center gap-3">
+                              <button
+                                onClick={() => handleStartEditPayment(p)}
+                                className="text-[#d3bb73] hover:text-[#e5d4a0]"
+                                title="Zmień kwotę, datę albo notatkę"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                onClick={() => handleRemovePartialPayment(p)}
+                                className="text-red-400 hover:text-red-300"
+                                title="Usuń wpłatę"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ),
+                    )}
                   </div>
                 ) : (
                   <div className="mb-3 text-xs text-[#e5e4e2]/40">Brak zarejestrowanych wpłat.</div>
@@ -1997,6 +2150,61 @@ export default function KSeFIntegrationPanel({ filterCompanyIds }: KSeFIntegrati
                 className="rounded-lg bg-[#d3bb73] px-4 py-2 text-sm font-medium text-[#1c1f33] hover:bg-[#d3bb73]/90"
               >
                 Zapisz
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {markPaidInvoice && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#d3bb73]/20 bg-[#1c1f33] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#d3bb73]/10 p-6">
+              <h3 className="text-xl font-medium text-[#e5e4e2]">
+                {isNegativeKsefInvoice(markPaidInvoice) ? 'Oznacz korektę jako rozliczoną' : 'Oznacz jako opłaconą'}
+              </h3>
+              <button onClick={() => setMarkPaidInvoice(null)} className="text-[#e5e4e2]/60 hover:text-[#e5e4e2]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-4 p-6">
+              <div>
+                <div className="mb-1 text-sm text-[#e5e4e2]/60">Faktura</div>
+                <div className="text-base font-medium text-[#e5e4e2]">
+                  {markPaidInvoice.invoice_number || markPaidInvoice.ksef_reference_number}
+                </div>
+              </div>
+              <div>
+                <div className="mb-1 text-sm text-[#e5e4e2]/60">
+                  {isNegativeKsefInvoice(markPaidInvoice) ? 'Kwota rozliczenia' : 'Kwota wpłaty'}
+                </div>
+                <div className="text-base font-medium text-[#d3bb73]">{remainingToPay(markPaidInvoice).toFixed(2)} PLN</div>
+              </div>
+              <div>
+                <label className="mb-2 block text-sm text-[#e5e4e2]">
+                  {isNegativeKsefInvoice(markPaidInvoice) ? 'Data rozliczenia' : 'Data zapłaty'}
+                </label>
+                <input
+                  type="date"
+                  max={localDay()}
+                  value={markPaidDate}
+                  onChange={(e) => setMarkPaidDate(e.target.value)}
+                  className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#252945] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-3 border-t border-[#d3bb73]/10 p-6">
+              <button
+                onClick={() => setMarkPaidInvoice(null)}
+                className="rounded-lg border border-[#d3bb73]/20 px-4 py-2 text-sm text-[#e5e4e2] hover:bg-[#252945]"
+              >
+                Anuluj
+              </button>
+              <button
+                onClick={handleConfirmMarkAsPaid}
+                className="rounded-lg bg-[#d3bb73] px-4 py-2 text-sm font-medium text-[#1c1f33] hover:bg-[#d3bb73]/90"
+              >
+                {isNegativeKsefInvoice(markPaidInvoice) ? 'Oznacz jako rozliczoną' : 'Oznacz jako opłaconą'}
               </button>
             </div>
           </div>

@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: KSeF (jak zakładka CRM „KSeF”, `KSeFIntegrationPanel`) — faktury pobrane z KSeF wybranej działalności (wystawione
 // i otrzymane), stan konfiguracji i automatycznej synchronizacji, synchronizacja za zakres dat, rejestr wpłat (pełna
-// zapłata, wpłaty częściowe, termin), uwagi do płatności, dziennik synchronizacji i podgląd faktury z XML. Konfiguracja
+// zapłata z datą zapłaty, wpłaty częściowe, zmiana ręcznej wpłaty — u478, termin), uwagi do płatności, dziennik
+// synchronizacji i podgląd faktury z XML. Konfiguracja
 // KSeF (certyfikat, token) — w CRM. Korekta „in minus” (zwrot): „Rozlicz korektę / zwrot…” (`FinKsefCorrectionSheet`).
 // Serwer: `/bridge/native/v1/finance` (`ksef`, `ksefInvoices`, `ksef…`) i trasy CRM `/bridge/ksef/auth/token`,
 // `/bridge/ksef/invoices/issued|received` z tokenem pracownika.
@@ -131,6 +132,7 @@ enum FinKsefText {
     @State private var showLogs = false
     @State private var preview: BankPreviewItem?
     @State private var editing: FinKsefInvoice?
+    @State private var markingPaid: FinKsefInvoice?
     @State private var removing: FinKsefInvoice?
     @State private var correction: FinKsefInvoice?
 
@@ -184,6 +186,9 @@ enum FinKsefText {
         .sheet(item: $preview) { item in BankPreviewSheet(item: item, store: store) }
         .sheet(item: $editing) { invoice in
             if let company { FinKsefPaymentSheet(store: store, companyID: company.companyId, invoice: invoice) }
+        }
+        .sheet(item: $markingPaid) { invoice in
+            if let company { FinKsefPaidSheet(store: store, companyID: company.companyId, invoice: invoice) }
         }
         .sheet(item: $correction) { invoice in
             if let company { FinKsefCorrectionSheet(store: store, companyID: company.companyId, invoiceID: invoice.id) }
@@ -376,9 +381,7 @@ enum FinKsefText {
         if reply.canManage {
             Divider()
             if invoice.remaining > 0.009 {
-                Button(invoice.negative ? "Oznacz jako rozliczoną" : "Oznacz jako opłaconą") {
-                    Task { await store.ksefAction("Zapisywanie wpłaty…", "ksefPaid", ["id": .string(invoice.id)], company: company.companyId) }
-                }
+                Button(invoice.negative ? "Oznacz jako rozliczoną…" : "Oznacz jako opłaconą…") { markingPaid = invoice }
             }
             if invoice.payments.contains(where: { !$0.fromBank }) {
                 Button("Oznacz jako nieopłaconą") { Task { await store.ksefAction("Usuwanie ręcznych wpłat…", "ksefUnpaid", ["id": .string(invoice.id)], company: company.companyId) } }
@@ -423,6 +426,39 @@ enum FinKsefText {
     }
 }
 
+// MARK: Oznacz jako opłaconą — data zapłaty (u478, jak okno „Oznacz jako opłaconą” w zakładce KSeF CRM)
+
+@MainActor private struct FinKsefPaidSheet: View {
+    @ObservedObject var store: FinanceBankStore
+    let companyID: String
+    let invoice: FinKsefInvoice
+    @Environment(\.dismiss) private var dismiss
+    @State private var date = Date()
+
+    var body: some View {
+        let negative = invoice.negative
+        BankSheetFrame(negative ? "Rozliczenie korekty \(invoice.number ?? invoice.ksefNumber)" : "Zapłata faktury \(invoice.number ?? invoice.ksefNumber)",
+                       symbol: "checkmark.circle", subtitle: invoice.party, busy: store.busy) {
+            Form {
+                LabeledContent(negative ? "Kwota rozliczenia" : "Kwota wpłaty", value: FinFormat.money(invoice.remaining, invoice.currency))
+                DatePicker(negative ? "Data rozliczenia" : "Data zapłaty", selection: $date, in: ...Date(), displayedComponents: .date)
+            }
+            .formStyle(.grouped)
+        } footer: {
+            Spacer()
+            Button("Anuluj", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(negative ? "Oznacz jako rozliczoną" : "Oznacz jako opłaconą") {
+                Task {
+                    let body: [String: JSONValue] = ["id": .string(invoice.id), "date": .string(FinanceText.dayString(date))]
+                    if await store.ksefAction("Zapisywanie wpłaty…", "ksefPaid", body, company: companyID) { dismiss() }
+                }
+            }
+            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        }
+        .frame(minWidth: 440, idealWidth: 480, minHeight: 260, idealHeight: 300)
+    }
+}
+
 // MARK: Płatność i termin (jak okno edycji płatności w zakładce KSeF CRM)
 
 @MainActor private struct FinKsefPaymentSheet: View {
@@ -438,6 +474,11 @@ enum FinKsefText {
     @State private var date = Date()
     @State private var notes = ""
     @State private var prepared = false
+    /// Zmieniana ręczna wpłata (u478): kwota, data, uwagi.
+    @State private var editedID: String?
+    @State private var editedAmount = ""
+    @State private var editedDate = Date()
+    @State private var editedNotes = ""
 
     private var current: FinKsefInvoice { store.ksefLists[companyID]?.invoices.first { $0.id == invoice.id } ?? invoice }
 
@@ -448,18 +489,34 @@ enum FinKsefText {
                 Section("Wpłaty") {
                     if current.payments.isEmpty { Text("Brak wpłat w rejestrze.").foregroundStyle(.secondary) }
                     ForEach(current.payments) { payment in
-                        HStack {
-                            Text(FinFormat.day(payment.date)).monospacedDigit()
-                            Text(FinFormat.money(payment.amount, current.currency)).monospacedDigit()
-                            if let notes = payment.notes { Text(notes).foregroundStyle(.secondary).lineLimit(1) }
-                            Spacer()
-                            if payment.fromBank {
-                                Text("z wyciągu").font(.caption).foregroundStyle(.secondary)
-                            } else {
-                                Button { Task { await store.ksefAction("Usuwanie wpłaty…", "ksefPaymentRemove", ["paymentId": .string(payment.id)], company: companyID) } } label: {
-                                    Image(systemName: "trash")
+                        if editedID == payment.id {
+                            HStack {
+                                TextField("Kwota", text: $editedAmount, prompt: Text("Kwota")).frame(width: 110)
+                                DatePicker("Data wpłaty", selection: $editedDate, in: ...Date(), displayedComponents: .date)
+                                TextField("Uwagi", text: $editedNotes, prompt: Text("Uwagi (opcjonalnie)"))
+                                Button("Zapisz") { saveEdited(payment) }
+                                    .disabled((BankFormat.parse(editedAmount) ?? 0) <= 0)
+                                Button("Anuluj") { editedID = nil }
+                            }
+                            .labelsHidden()
+                        } else {
+                            HStack {
+                                Text(FinFormat.day(payment.date)).monospacedDigit()
+                                Text(FinFormat.money(payment.amount, current.currency)).monospacedDigit()
+                                if let notes = payment.notes { Text(notes).foregroundStyle(.secondary).lineLimit(1) }
+                                Spacer()
+                                if payment.fromBank {
+                                    Text("z wyciągu").font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    Button { startEditing(payment) } label: { Image(systemName: "pencil") }
+                                        .buttonStyle(.borderless)
+                                        .help("Zmień kwotę, datę albo uwagi")
+                                    Button { Task { await store.ksefAction("Usuwanie wpłaty…", "ksefPaymentRemove", ["paymentId": .string(payment.id)], company: companyID) } } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help("Usuń wpłatę")
                                 }
-                                .buttonStyle(.borderless)
                             }
                         }
                     }
@@ -510,6 +567,25 @@ enum FinKsefText {
             if let value = invoice.dueDate.flatMap({ FinFormat.date($0) }) { hasDue = true; due = value }
             if let value = invoice.paymentDate.flatMap({ FinFormat.date($0) }) { hasPaid = true; paidDate = value }
             amount = invoice.remaining > 0.009 ? BankFormat.plain(invoice.remaining) : ""
+        }
+    }
+
+    private func startEditing(_ payment: FinKsefInvoice.Payment) {
+        editedID = payment.id
+        editedAmount = BankFormat.plain(payment.amount)
+        editedDate = payment.date.flatMap { FinFormat.date($0) } ?? Date()
+        editedNotes = payment.notes ?? ""
+    }
+
+    /// Zapis zmienionej ręcznej wpłaty (`ksefPaymentUpdate`); status i data zapłaty faktury przeliczają się w bazie.
+    private func saveEdited(_ payment: FinKsefInvoice.Payment) {
+        Task {
+            let value = BankFormat.parse(editedAmount) ?? 0
+            let body: [String: JSONValue] = [
+                "paymentId": .string(payment.id), "amount": .string(String(value)), "date": .string(FinanceText.dayString(editedDate)),
+                "notes": .string(editedNotes),
+            ]
+            if await store.ksefAction("Zapisywanie wpłaty…", "ksefPaymentUpdate", body, company: companyID) { editedID = nil }
         }
     }
 }

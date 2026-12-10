@@ -15,8 +15,9 @@ import {
  * KSeF dla Maca (jak zakładka CRM „KSeF”, `KSeFIntegrationPanel`): działalności z aktywną konfiguracją KSeF (bez sekretów),
  * faktury pobrane z KSeF (wystawione i otrzymane, z numerem KSeF), rejestr wpłat (`ksef_invoice_payments`), uwagi do
  * płatności (`financial_payment_review_issues`) i dziennik synchronizacji. Czynności jak w CRM: „Oznacz jako opłaconą”
- * (wpłata pozostałej kwoty), „Oznacz jako nieopłaconą” (usunięcie ręcznych wpłat, dopasowania z wyciągów zostają), wpłaty
- * częściowe, termin i data pełnej zapłaty, zamknięcie uwagi, usunięcie z lokalnej bazy (administrator). Synchronizacja
+ * (wpłata pozostałej kwoty z datą zapłaty z okna, u478), „Oznacz jako nieopłaconą” (usunięcie ręcznych wpłat, dopasowania
+ * z wyciągów zostają), wpłaty częściowe i zmiana ręcznej wpłaty (kwota, data, uwagi — u478), termin i data pełnej zapłaty,
+ * zamknięcie uwagi, usunięcie z lokalnej bazy (administrator). Synchronizacja
  * z KSeF — trasy CRM `/bridge/ksef/auth/token` i `/bridge/ksef/invoices/issued|received` (token pracownika). Konfiguracja
  * KSeF (certyfikat, token) — w CRM. Rozliczenie korekty „in minus” (zwrot) — jak okno CRM „Rozlicz korektę / zwrot”
  * (`src/lib/invoices/ksefCorrectionSettlement.ts`): faktura korygowana, płatność i zwrot z wyciągu, kompensata.
@@ -193,14 +194,24 @@ async function paidSoFar(ctx: NativeContext, id: string) {
   return ((data || []) as Row[]).reduce((sum, payment) => sum + num(payment.amount), 0);
 }
 
-/** „Oznacz jako opłaconą” (korekta „in minus” — „rozliczoną”) — wpłata pozostałej kwoty z dzisiejszą datą (jak w CRM). */
+/** Data zapłaty z okna (u478): `YYYY-MM-DD`, nie późniejsza niż dziś (Europe/Warsaw); bez daty — dzisiejsza. */
+function paidDay(value: unknown, label: string) {
+  const date = str(value).slice(0, 10);
+  if (!date) return warsawToday();
+  if (!DAY.test(date)) fail(`Nieprawidłowa ${label}.`);
+  if (date > warsawToday()) fail(`${label[0].toUpperCase()}${label.slice(1)} nie może być późniejsza niż dziś.`);
+  return date;
+}
+
+/** „Oznacz jako opłaconą” (korekta „in minus” — „rozliczoną”) — wpłata pozostałej kwoty z datą zapłaty z okna (jak w CRM). */
 export async function ksefMarkPaid(ctx: NativeContext, body: Row) {
   const { id, invoice } = await manageableInvoice(ctx, body.id);
+  const date = paidDay(body.date, 'data zapłaty');
   const negative = num(invoice.amount_to_pay_gross ?? invoice.gross_amount) < 0;
   const remaining = Math.max(Math.abs(num(invoice.amount_to_pay_gross ?? invoice.gross_amount)) - await paidSoFar(ctx, id), 0);
   if (remaining <= 0.009) return { ok: true, message: 'Faktura jest już rozliczona w rejestrze wpłat' };
   const { error } = await ctx.supabase.from('ksef_invoice_payments').insert({
-    ksef_invoice_id: id, amount: Math.round(remaining * 100) / 100, payment_date: warsawToday(),
+    ksef_invoice_id: id, amount: Math.round(remaining * 100) / 100, payment_date: date,
     notes: negative ? 'Ręczne oznaczenie korekty jako rozliczonej' : 'Ręczne oznaczenie jako opłacona', created_by: ctx.employee.id,
   });
   if (error) fail(error.message || 'Błąd podczas oznaczania faktury');
@@ -239,6 +250,30 @@ export async function ksefRemovePayment(ctx: NativeContext, body: Row) {
   const { error } = await ctx.supabase.from('ksef_invoice_payments').delete().eq('id', paymentId).is('bank_match_id', null);
   if (error) fail(error.message || 'Błąd usuwania wpłaty');
   return { ok: true, message: 'Wpłata usunięta' };
+}
+
+/**
+ * Zmiana ręcznej wpłaty (u478): kwota, data (nie późniejsza niż dziś) i uwagi — np. faktyczna data zapłaty po „Oznacz jako
+ * opłaconą”. Wpłata z wyciągu — tylko przez dopasowanie transakcji. Status i data zapłaty faktury przeliczają się w bazie
+ * (wyzwalacz `trg_recalc_ksef_payment_status_upd`).
+ */
+export async function ksefUpdatePayment(ctx: NativeContext, body: Row) {
+  const paymentId = str(body.paymentId).trim();
+  if (!UUID.test(paymentId)) fail('Nieprawidłowa wpłata.');
+  const { data: payment, error: readError } = await ctx.supabase.from('ksef_invoice_payments').select('id,ksef_invoice_id,bank_match_id').eq('id', paymentId).maybeSingle();
+  if (readError || !payment) fail('Nie znaleziono wpłaty.', 404);
+  if (payment.bank_match_id) fail('Wpłatę z wyciągu zmienisz przez dopasowanie transakcji');
+  await manageableInvoice(ctx, payment.ksef_invoice_id);
+  const amount = Number(str(body.amount).replace(/\s/g, '').replace(',', '.'));
+  if (!Number.isFinite(amount) || amount <= 0) fail('Podaj poprawną kwotę wpłaty');
+  if (!str(body.date)) fail('Podaj datę wpłaty');
+  const date = paidDay(body.date, 'data wpłaty');
+  const { data, error } = await ctx.supabase.from('ksef_invoice_payments')
+    .update({ amount: Math.round(amount * 100) / 100, payment_date: date, notes: str(body.notes).trim() || null })
+    .eq('id', paymentId).is('bank_match_id', null).select('id');
+  if (error) fail(error.message || 'Błąd zapisu wpłaty');
+  if (!data?.length) fail('Nie zapisano wpłaty. Brak uprawnień albo wpłata została w międzyczasie zmieniona.');
+  return { ok: true, message: 'Wpłata zapisana' };
 }
 
 /** Termin płatności i — bez zapisanych wpłat — data pełnej zapłaty albo status nieopłacona / po terminie (jak w CRM). */
