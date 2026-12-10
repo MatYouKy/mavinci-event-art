@@ -3672,3 +3672,14 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
   - „Oznacz jako opłaconą…” / „Oznacz jako rozliczoną…” otwiera okno `FinKsefPaidSheet` z kwotą i datą zapłaty (najpóźniej dziś).
   - W oknie „Płatność i termin” ręczną wpłatę zmienia się ołówkiem (kwota, data, uwagi — `ksefPaymentUpdate`).
 - **Telefon**: bez zmian (brak KSeF w aplikacji).
+
+## u479 — SEO i indeksowanie: strona uznana przez Google za kopię obcej domeny
+
+- **Objaw**: w „Błędy i problemy” trzy strony (`/agencja-eventowa/olsztyn`, `/oferta/konferencje/mragowo`, `/oferta/technika-sceniczna/warszawa`) z opisem „Google uznał ją za kopię strony / — dopisz jej własną treść”. W bazie (`seo_index_requests.google_canonical`) Google wskazywał jako oryginał obcą domenę (`https://www.747live.bet/`), stan „Duplikat, użytkownik nie oznaczył strony kanonicznej”, ostatnie pobranie 6–9.10.2026. Opis pokazywał tylko ścieżkę adresu Google, więc obca domena wyglądała jak strona główna mavinci.pl.
+- **Stan stron (10.12.2026)**: 200, własny `<link rel="canonical">`, `index, follow`, własny tytuł i H1. Google przy pobraniu nie widział adresu kanonicznego, który strony technika sceniczna i konferencje miały już wtedy w kodzie — pobrał więc inną odpowiedź niż strona (zwykle strona błędu albo pusta odpowiedź przy chwilowej awarii). Treść strony nie ma tu znaczenia.
+- **Zmiana** (`src/lib/native/websiteSeoSchedule.server.ts`, tylko serwer — CRM, Mac i telefon pokazują opisy z serwera):
+  - adres kanoniczny Google na innej domenie (bez „www.”) nie trafia do „Błędy i problemy”, tylko do kolejki zgłoszeń z opisem: która domena i kiedy Google pobrał stronę, „to nie kwestia treści; zgłoś ją ponownie”;
+  - błąd dopiero wtedy, gdy Google pobierze stronę po zgłoszeniu i nadal wskaże obcą domenę — z instrukcją „Przetestuj wersję opublikowaną” w Search Console;
+  - kopia strony tej samej domeny (inna ścieżka) — bez zmian („dopisz jej własną treść”);
+  - obca domena z tą samą ścieżką (kopia strony na cudzej domenie) — wcześniej pomijana, teraz w kolejce z opisem.
+- Otwarte błędy tych stron w dzienniku zamkną się same przy następnej liście dnia („Problem ustąpił — strona wróciła do kolejki zgłoszeń”).

@@ -21,9 +21,11 @@ import {
  *     popyt z Search Console, stan strony),
  *  3. pierwsze pozycje kolejki — sprawdzenie w Google (zindeksowane wypadają, wchodzą następne), aż lista dnia jest pewna,
  *  4. lista dnia (`seo_index_batches`) i powiadomienie do osób z harmonogramu.
- * Strony, którym zgłoszenie nie pomoże (blokada w robots.txt, noindex, Google uznał je za kopię innej strony, błąd pobrania po
- * zgłoszeniu, brak indeksu mimo 3 zgłoszeń) — osobno, „Błędy i problemy”, z opisem, co się stało. Strona zgłoszona ponad
- * 2 tygodnie temu, a wciąż poza indeksem — wraca do kolejki z niższą wagą (najwyżej 3 zgłoszenia od ostatniej zmiany strony).
+ * Strony, którym zgłoszenie nie pomoże (blokada w robots.txt, noindex, Google uznał je za kopię innej strony tej domeny, błąd
+ * pobrania po zgłoszeniu, brak indeksu mimo 3 zgłoszeń) — osobno, „Błędy i problemy”, z opisem, co się stało. Strona, którą
+ * Google uznał za kopię obcej domeny (u479: zwykle po pobraniu strony błędu albo pustej strony — treść nie ma tu znaczenia),
+ * idzie do kolejki z opisem; błąd dopiero, gdy Google pobierze ją po zgłoszeniu i nadal wskaże obcą domenę. Strona zgłoszona
+ * ponad 2 tygodnie temu, a wciąż poza indeksem — wraca do kolejki z niższą wagą (najwyżej 3 zgłoszenia od ostatniej zmiany strony).
  * Dziennik (u351, `seo_index_events`): zgłoszenia, strony w indeksie, błędy stron (i ich ustąpienie), błędy sprawdzania w Google
  * (harmonogram idzie dalej), nieudane listy i fazy: active → submitted (wszystko zgłoszone, czekamy na Google) → done
  * (indeksowanie zakończone — powiadomienie z podsumowaniem; harmonogram czuwa i wraca sam przy nowych lub zmienionych stronach).
@@ -140,13 +142,37 @@ const isoOrNull = (value: string | null | undefined) => {
 /** „3.12.2026” (czas polski). */
 const plDay = (value: string | null | undefined) => (value ? new Date(value).toLocaleDateString('pl-PL', { timeZone: 'Europe/Warsaw' }) : '');
 
+/**
+ * Obca domena, którą Google wybrał jako oryginał strony (adres kanoniczny Google na innej domenie niż strona, np.
+ * „www.747live.bet”) — nazwa hosta do opisu; ta sama domena, brak albo błędny adres — ''.
+ */
+function foreignCanonical(item: SeoUrl): string {
+  const canonical = item.google?.canonical;
+  const key = canonical ? hostKey(canonical) : '';
+  if (!canonical || !key || key === hostKey(item.url)) return '';
+  try {
+    return new URL(canonical).host.toLowerCase();
+  } catch {
+    return key;
+  }
+}
+
+/** Opis w kolejce: strona uznana za kopię obcej domeny (pobrana przed zgłoszeniem) — co się stało i co zrobić; inaczej ''. */
+function foreignNote(item: SeoUrl): string {
+  const host = foreignCanonical(item);
+  if (!host) return '';
+  const crawl = item.google?.lastCrawl ? ` przy pobraniu ${plDay(item.google.lastCrawl)}` : '';
+  return `Google${crawl} wskazał jako oryginał obcą stronę ${host} — to nie kwestia treści; zgłoś ją ponownie, żeby Google pobrał aktualną wersję.`;
+}
+
 /** Strona, której zgłoszenie nic nie da, dopóki jej nie poprawimy — opis albo null. */
 function fixNeeded(item: SeoUrl): string | null {
   const google = item.google;
   if (!google || item.status === 'indexed') return null;
   if (google.robotsState === 'DISALLOWED') return 'Zablokowana w robots.txt — Google jej nie pobierze.';
   if (google.indexingState?.startsWith('BLOCKED')) return 'Strona blokuje indeksowanie (noindex) — usuń blokadę albo zdejmij ją z mapy strony.';
-  if (google.canonical && pathOf(google.canonical) !== pathOf(item.url)) {
+  // Obca domena jako oryginał — nie kopia naszej treści; zgłoszenie pomaga (`foreignNote`, błąd po zgłoszeniu — `pageError`).
+  if (google.canonical && !foreignCanonical(item) && pathOf(google.canonical) !== pathOf(item.url)) {
     return `Google uznał ją za kopię strony ${pathOf(google.canonical)} — dopisz jej własną treść (np. szczegóły oferty, realizacje, FAQ), żeby się różniła.`;
   }
   return null;
@@ -154,7 +180,8 @@ function fixNeeded(item: SeoUrl): string | null {
 
 /**
  * Błąd strony po zgłoszeniu: Google pobrał ją po zgłoszeniu i dostał błąd albo nie zindeksował jej mimo 3 zgłoszeń (od ostatniej
- * zmiany strony, ostatnie ponad 2 tygodnie temu) — opis albo null. Blokady i kopie innych stron — `fixNeeded`.
+ * zmiany strony, ostatnie ponad 2 tygodnie temu) albo po zgłoszeniu nadal wskazuje obcą domenę jako oryginał — opis albo null.
+ * Blokady i kopie innych stron tej domeny — `fixNeeded`.
  */
 function pageError(item: SeoUrl, submissions: number, now: number): string | null {
   const fix = fixNeeded(item);
@@ -164,6 +191,11 @@ function pageError(item: SeoUrl, submissions: number, now: number): string | nul
   const fetchError = google.fetchState ? FETCH_ERRORS[google.fetchState] : undefined;
   if (fetchError && time(google.lastCrawl) >= time(item.requestedAt)) {
     return `Google pobrał stronę po zgłoszeniu (${plDay(google.lastCrawl)}) i dostał: ${fetchError}. Sprawdź, czy strona działa, i zgłoś ją ponownie.`;
+  }
+  const foreign = foreignCanonical(item);
+  if (foreign && time(google.lastCrawl) >= time(item.requestedAt)) {
+    return `Google pobrał stronę po zgłoszeniu (${plDay(google.lastCrawl)}) i nadal wskazuje jako oryginał obcą stronę ${foreign}. `
+      + 'Sprawdź w Search Console („Sprawdź adres URL” → „Przetestuj wersję opublikowaną”), co widzi Google — czy to ta sama strona co u odwiedzających.';
   }
   if (submissions >= MAX_REQUESTS && now - time(item.requestedAt) >= REQUEUE_MS && google.verdict && google.verdict !== 'PASS'
     && time(google.checkedAt) > time(item.requestedAt)) {
@@ -194,7 +226,10 @@ function rank(urls: SeoUrl[], context: PriorityContext, log: EventLog, now = Dat
       continue;
     }
     const status = priorityStatus(item, now, submissions);
-    if (status) queue.push({ item, status, ...pagePriority(item.path, status, context, item.google?.state) });
+    if (!status) continue;
+    const priority = pagePriority(item.path, status, context, item.google?.state);
+    const note = foreignNote(item);
+    queue.push({ item, status, ...priority, reason: note ? `${priority.reason} · ${note}` : priority.reason });
   }
   const order = (a: Candidate, b: Candidate) => b.score - a.score || a.item.path.localeCompare(b.item.path);
   return { queue: queue.sort(order), errors: errors.sort(order) };
