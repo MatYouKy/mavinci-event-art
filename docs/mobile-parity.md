@@ -3702,3 +3702,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Naprawa (po stronie właściciela)**: przełączenie aplikacji Meta na „Live” (developers.facebook.com → aplikacja → przełącznik trybu). Meta wymaga: nazwy, ikony 1024×1024, kategorii, adresu polityki prywatności, regulaminu i instrukcji usunięcia danych. Wcześniejsze posty z trybu deweloperskiego stają się wtedy publiczne. Publikacja z CRM działa dalej dla osób z rolą w aplikacji (dostęp standardowy).
 - **Zmiana na stronie** (`src/app/(public)/polityka-prywatnosci/page.tsx`): nowa sekcja „9. Facebook i Instagram” (`#facebook-instagram`) — jakie dane przetwarza CRM przy obsłudze profili (identyfikatory i zaszyfrowane klucze dostępu, komentarze i wzmianki, statystyki postów), podstawa prawna i jak usunąć dane (e-mail, odłączenie aplikacji). Adres instrukcji usunięcia danych dla Meta: `https://mavinci.pl/polityka-prywatnosci#facebook-instagram`. Numeracja kolejnych sekcji +1.
 - CRM, Mac i telefon — bez zmian.
+
+## u490 — Wizualizator: przycisk „Podział” (ukrycie ścian przesuwnych)
+
+- **CRM i link dla klienta**: przycisk „Podział” obok „Ściany” (tylko przy rzucie ze ścianami przesuwnymi) — ukrywa przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.
+- **Mac**: ten sam przełącznik „Podział” obok „Ściany” w widoku 3D.
+- **Telefon**: aplikacja nie ma widoku 3D wizualizacji — nie dotyczy.
+- Ustawienie widoku, niezapisywane; bez migracji i bez zmian w plikach wizualizacji.

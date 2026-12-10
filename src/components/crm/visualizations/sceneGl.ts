@@ -222,7 +222,8 @@ export interface VenueMeshes {
   partitions: Float32Array;
   floor: Float32Array;
   floorOther: Float32Array;
-  lines: { color: [number, number, number, number]; data: Float32Array }[];
+  /** Linie rzutu na podłodze; `partition` — linia ściany przesuwnej (ukrywana razem z podziałem sali, u490). */
+  lines: { color: [number, number, number, number]; data: Float32Array; partition?: boolean }[];
   bounds: [number, number, number, number] | null;
   /** Odcinki ścian (x1, y1, x2, y2) — koniec snopa światła na ścianie (u413). */
   segments: number[];
@@ -357,7 +358,7 @@ export function venueMeshes(v: VenueInput): VenueMeshes {
   }
   lines.push({ color: hex('#b8b5aa'), data: lineData(other, 0.006) });
   lines.push({ color: hex('#2a9d8f'), data: lineData(doors, 0.008) });
-  lines.push({ color: hex('#e07a1f'), data: lineData(partitions, 0.01) });
+  lines.push({ color: hex('#e07a1f'), data: lineData(partitions, 0.01), partition: true });
   lines.push({ color: hex('#1f2330'), data: lineData(walls, 0.012) });
   return {
     walls: extrude(walls, v.ceiling),
@@ -805,7 +806,7 @@ export class SceneRenderer {
   private meshes = new Map<string, MeshBatch>();
   private statics: { walls: Static; partitions: Static; floor: Static; floorOther: Static };
   private zones: { mesh: Static; texture: WebGLTexture | null; period: [number, number]; color: [number, number, number, number] }[] = [];
-  private lines: { color: [number, number, number, number]; data: Static }[] = [];
+  private lines: { color: [number, number, number, number]; data: Static; partition: boolean }[] = [];
   /** Linie pomocnicze edytora (oś, przejścia, pokrycie głośników) — rysowane na końcu, półprzezroczyste. */
   private overlay: { color: [number, number, number, number]; data: Static }[] = [];
   private uLitViewProj: WebGLUniformLocation | null;
@@ -837,6 +838,8 @@ export class SceneRenderer {
   private uFloorLight: WebGLUniformLocation | null;
   private floorTexture: { texture: WebGLTexture; period: [number, number] } | null = null;
   showWalls = true;
+  /** Podział sali (u490): przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze. */
+  showPartitions = true;
   /** Tryb świateł (u413): światło sali i dym 0–1; `null` — zwykły widok. */
   private lighting: { ambient: number; haze: number } | null = null;
   /** Dane świateł (tekstura RGBA32F, 3 × liczba świateł) na jednostce 1, liczba świateł na powierzchniach. */
@@ -1169,7 +1172,7 @@ export class SceneRenderer {
     this.lines = meshes.lines.filter((l) => l.data.length).map((l) => {
       const mesh = this.staticMesh(12);
       this.upload(mesh, l.data, 12);
-      return { color: l.color, data: mesh };
+      return { color: l.color, data: mesh, partition: !!l.partition };
     });
   }
 
@@ -1672,6 +1675,7 @@ export class SceneRenderer {
     // Tryb świateł: linie rzutu i siatka przygaszone jak sala.
     const dim = lightMode ? 0.3 : 1;
     for (const line of this.lines) {
+      if (line.partition && !this.showPartitions) continue;
       gl.uniform4f(this.uLineColor, line.color[0] * dim, line.color[1] * dim, line.color[2] * dim, line.color[3]);
       gl.bindVertexArray(line.data.vao);
       gl.drawArrays(gl.LINES, 0, line.data.vertices);
@@ -1692,7 +1696,7 @@ export class SceneRenderer {
     this.drawHeat(viewProj);
     if (this.showWalls) {
       if (!lightMode) this.drawStatic(this.statics.walls, [0.62, 0.64, 0.7, 0.28]);
-      this.drawStatic(this.statics.partitions, [0.88, 0.48, 0.12, lightMode ? 0.1 : 0.18]);
+      if (this.showPartitions) this.drawStatic(this.statics.partitions, [0.88, 0.48, 0.12, lightMode ? 0.1 : 0.18]);
     }
     if (this.lighting) this.drawLights(viewProj, height, eye);
     if (this.overlay.length) {

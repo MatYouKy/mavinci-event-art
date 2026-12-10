@@ -157,6 +157,8 @@ struct SceneQuickLink: Equatable {
     static let modeKey = "visualizations.viewMode"
     @Published private(set) var mode: SceneViewMode
     @Published var walls = true
+    /// Podział sali (u490): przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.
+    @Published var partitions = true
     /// Warstwy pomocnicze (zapamiętane): oś symetrii, pierścienie przejść, pokrycie głośników.
     @Published var showAxis: Bool { didSet { UserDefaults.standard.set(showAxis, forKey: "visualizations.layer.axis") } }
     @Published var showRings: Bool { didSet { UserDefaults.standard.set(showRings, forKey: "visualizations.layer.rings") } }
@@ -296,6 +298,11 @@ struct VisualizationCanvasView: View {
                                          "Sala przygaszona, urządzenia świecą swoim kolorem, jasnością i kątem — plamy na podłodze i ścianach, snopy w dymie. Zmiany widać od razu.")
                         Toggle(isOn: $controller.walls) { Label("Ściany", systemImage: controller.walls ? "eye" : "eye.slash") }
                             .infoPopover(controller.walls ? "Ukryj ściany" : "Pokaż ściany", "Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.")
+                        if !(store.lines?.linie.podzialy ?? []).isEmpty {
+                            Toggle(isOn: $controller.partitions) { Label("Podział", systemImage: controller.partitions ? "eye" : "eye.slash") }
+                                .infoPopover(controller.partitions ? "Ukryj podział sali" : "Pokaż podział sali",
+                                             "Przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.")
+                        }
                         Toggle(isOn: $controller.showAxis) { Label("Oś", systemImage: "scope") }
                             .infoPopover("Oś", "Oś symetrii — elementy przyciągają się do niej.")
                         Toggle(isOn: $controller.showRings) { Label("Przejścia", systemImage: "circle.dashed") }
@@ -673,6 +680,8 @@ final class VisualizationSCNView: SCNView {
     private var glowByItem: [String: SceneLight] = [:]
     /// Ściany sali (odcinki) z ostatniej budowy sali — koniec snopa na ścianie.
     private var venueWalls: [Double] = []
+    /// Ściany przesuwne i ich linie na podłodze (u490) — ukrywane przyciskiem „Podział”.
+    private var partitionNodes: [SCNNode] = []
     private var ambientNode = SCNNode()
     private var sunNode = SCNNode()
     private var fillNode = SCNNode()
@@ -794,6 +803,7 @@ final class VisualizationSCNView: SCNView {
             buildVenue(key)
         }
         wallsRoot.isHidden = !controller.walls
+        for node in partitionNodes { node.isHidden = !controller.partitions }
         syncLights(ceiling: key.ceiling)
         syncItems()
         syncHandles()
@@ -1612,6 +1622,7 @@ final class VisualizationSCNView: SCNView {
     private func buildVenue(_ key: VenueKey) {
         venueRoot.childNodes.filter { $0 !== wallsRoot }.forEach { $0.removeFromParentNode() }
         wallsRoot.childNodes.forEach { $0.removeFromParentNode() }
+        partitionNodes = []
         var walls: [Double] = []
         var partitions: [Double] = []
         var floors: [(outline: [[Double]], chosen: Bool)] = []
@@ -1686,7 +1697,7 @@ final class VisualizationSCNView: SCNView {
         }
         addLines(key.lines?.linie.inne ?? [], z: 0.006, color: NSColor(red: 0.72, green: 0.71, blue: 0.67, alpha: 1))
         addLines(key.lines?.linie.drzwi ?? [], z: 0.008, color: NSColor(red: 0.16, green: 0.62, blue: 0.56, alpha: 1))
-        addLines(partitions, z: 0.01, color: NSColor(red: 0.88, green: 0.48, blue: 0.12, alpha: 1))
+        if let line = addLines(partitions, z: 0.01, color: NSColor(red: 0.88, green: 0.48, blue: 0.12, alpha: 1)) { partitionNodes.append(line) }
         addLines(walls, z: 0.012, color: Self.ink)
         venueWalls = walls
         if let geometry = Self.quads(walls, height: key.ceiling) {
@@ -1712,6 +1723,7 @@ final class VisualizationSCNView: SCNView {
             node.renderingOrder = 11
             node.categoryBitMask = Self.venueMask
             wallsRoot.addChildNode(node)
+            partitionNodes.append(node)
         }
         for part in key.parts where part.outline.count >= 3 {
             let cx = part.outline.map { $0[0] }.reduce(0, +) / Double(part.outline.count)
@@ -1723,13 +1735,14 @@ final class VisualizationSCNView: SCNView {
         }
     }
 
-    private func addLines(_ flat: [Double], z: Double, color: NSColor) {
-        guard let geometry = Self.lineGeometry(flat, z: z) else { return }
+    @discardableResult private func addLines(_ flat: [Double], z: Double, color: NSColor) -> SCNNode? {
+        guard let geometry = Self.lineGeometry(flat, z: z) else { return nil }
         geometry.materials = [material(color, constant: true)]
         let node = SCNNode(geometry: geometry)
         node.name = Self.lineName
         node.categoryBitMask = Self.venueMask
         venueRoot.addChildNode(node)
+        return node
     }
 
     private static let plainWalls = "walls.plain"

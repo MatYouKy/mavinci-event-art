@@ -358,6 +358,9 @@ export default function VisualizationCanvas({
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<SceneViewMode>(() => (viewer ? 'perspective' : readMode()));
   const [walls, setWalls] = useState(true);
+  /** Podział sali (u490): przezroczyste ściany przesuwne między częściami sali — można ukryć. */
+  const [partitions, setPartitions] = useState(true);
+  const hasPartitions = (lines?.linie.podzialy?.length ?? 0) > 0;
   const [layers, setLayers] = useState<Layers>(() => (viewer ? VIEWER_LAYERS : readLayers()));
   // Modele Meyer Sound z plików CAD: wczytane po pierwszym głośniku Meyer w scenie, potem scena rysowana od nowa.
   const [meyerCad, setMeyerCad] = useState(meyerCadVersion);
@@ -740,6 +743,11 @@ export default function VisualizationCanvas({
     if (renderer.current) renderer.current.showWalls = walls;
     requestDraw();
   }, [walls, requestDraw]);
+
+  useEffect(() => {
+    if (renderer.current) renderer.current.showPartitions = partitions;
+    requestDraw();
+  }, [partitions, requestDraw]);
 
   useEffect(() => {
     // Własne gobo (u423) — obraz z magazynu wizualizacji (`graphics`: ścieżka → adres).
@@ -1750,6 +1758,15 @@ export default function VisualizationCanvas({
               {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
             </button>
           </VisualizationHint>
+          {hasPartitions && (
+            <VisualizationHint placement="top" title={partitions ? 'Ukryj podział sali' : 'Pokaż podział sali'}
+              text="Przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.">
+              <button type="button" onClick={() => setPartitions((p) => !p)} aria-pressed={!partitions}
+                className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
+                {partitions ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Podział
+              </button>
+            </VisualizationHint>
+          )}
           {!viewer && ([
             { key: 'axis', label: 'Oś', title: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
             { key: 'rings', label: 'Przejścia', title: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },

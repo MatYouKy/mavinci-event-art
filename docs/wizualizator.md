@@ -845,6 +845,12 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - Sukno stołów można przebarwić. Atrakcje stawia się na podłodze albo na scenie.
 - To samo działa w CRM (`visualizationAttractions.ts`), na Macu (`VisualizationAttractions.swift`) i w plikach wizualizatora (cad-service `attractions.py`, rodzaj `attraction`, warstwa „Efekty i dodatki”). Pliki pokażą atrakcje dopiero po wdrożeniu cad-service.
 
+### Przycisk „Podział” — ukrycie ścian przesuwnych (u490)
+
+- Przy rzucie obiektu ze ścianami przesuwnymi (sale łączone z części) obok „Ściany” jest przycisk **„Podział”** — w CRM, w linku dla klienta i na Macu. Ukrywa przezroczyste ściany przesuwne między częściami sali i ich pomarańczowe linie na podłodze; „Ściany” nadal ukrywa wszystkie ściany razem z podziałem. Przy sali bez podziałów przycisku nie ma.
+- To ustawienie widoku (jak „Ściany”) — nie zapisuje się w wizualizacji i nie zmienia plików (Capture, MAPP 3D, GLB, widoki z serwera).
+- Kod: `sceneGl.ts` (`showPartitions`, linie podłogi z `partition`), `VisualizationCanvas.tsx`; Mac `VisualizationCanvasView.swift` (`controller.partitions`, `partitionNodes`).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.
