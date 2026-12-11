@@ -93,23 +93,183 @@ enum SceneVideoFile {
         (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
     }
 
-    /// Wideo do wgrania: MP4 (rozszerzenie albo typ pliku).
+    /// Wideo do wgrania: MP4, MOV i inne filmy (rozszerzenie albo typ pliku) — przed wysłaniem kompresowane (u494).
     static func isVideo(_ url: URL) -> Bool {
         if ["mp4", "m4v", "mov"].contains(url.pathExtension.lowercased()) { return true }
         guard let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType else { return false }
         return type.conforms(to: .movie)
     }
+
+    // MARK: Kompresja (u494)
+
+    /// Wideo do wysłania bez zmian: MP4 / M4V z H.264, dłuższy bok do 1920 px, do 60 MB.
+    static func ready(_ url: URL, size: Int) async -> Bool {
+        guard ["mp4", "m4v"].contains(url.pathExtension.lowercased()), size <= SceneGraphics.videoPassBytes else { return false }
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let loaded = try? await track.load(.naturalSize, .formatDescriptions) else { return false }
+        let (natural, formats) = loaded
+        guard max(abs(natural.width), abs(natural.height)) <= CGFloat(SceneGraphics.maxPixels) else { return false }
+        return !formats.isEmpty && formats.allSatisfy { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_H264 }
+    }
+
+    /// Kompresja filmu (MOV, ProRes, HEVC, 4K…) do MP4 z H.264: dłuższy bok do 1920 px, do 30 klatek/s, bez dźwięku, przepływność
+    /// z `SceneGraphics.videoBitrate` — plik tymczasowy do wysłania (usuwa go wywołujący). `progress` — procent (0–99), z wątku tła.
+    static func compress(_ url: URL, progress: @escaping @Sendable (Int) -> Void) async throws -> URL {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw NativeFailure(status: 415, message: "„\(url.lastPathComponent)” nie ma obrazu wideo.", fieldErrors: [:])
+        }
+        let (natural, transform, nominal) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+        let seconds = try await asset.load(.duration).seconds
+        guard seconds.isFinite, seconds > 0, natural.width > 0, natural.height > 0 else {
+            throw NativeFailure(status: 415, message: "Nie udało się odczytać wymiarów albo długości filmu.", fieldErrors: [:])
+        }
+        let scale = min(1, Double(SceneGraphics.maxPixels) / Double(max(abs(natural.width), abs(natural.height))))
+        let width = max(2, Int((Double(abs(natural.width)) * scale / 2).rounded()) * 2)
+        let height = max(2, Int((Double(abs(natural.height)) * scale / 2).rounded()) * 2)
+        let fps = nominal > 0 ? min(Double(nominal), SceneGraphics.videoFrameRate) : SceneGraphics.videoFrameRate
+        guard let bitrate = SceneGraphics.videoBitrate(width: width, height: height, fps: fps, seconds: seconds) else {
+            throw NativeFailure(status: 413, message: "Film jest za długi na ekran w wizualizacji (najwyżej około 50 minut) — skróć go.", fieldErrors: [:])
+        }
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        ])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else {
+            throw NativeFailure(status: 415, message: "Nie udało się odczytać filmu „\(url.lastPathComponent)”.", fieldErrors: [:])
+        }
+        reader.add(output)
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("mavinci-wideo-\(UUID().uuidString).mp4")
+        let writer = try AVAssetWriter(outputURL: target, fileType: .mp4)
+        // Indeks filmu na początku pliku — odtwarzanie z magazynu zaczyna się przed pobraniem całości.
+        writer.shouldOptimizeForNetworkUse = true
+        let compression: [String: Any] = [
+            AVVideoAverageBitRateKey: bitrate,
+            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            AVVideoMaxKeyFrameIntervalKey: max(1, Int((fps * 2).rounded())),
+            AVVideoExpectedSourceFrameRateKey: max(1, Int(fps.rounded())),
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
+            AVVideoCompressionPropertiesKey: compression,
+        ])
+        input.expectsMediaDataInRealTime = false
+        // Obrót z pliku (film z telefonu nagrany pionowo) zostaje w MP4.
+        input.transform = transform
+        guard writer.canAdd(input) else {
+            throw NativeFailure(status: 415, message: "Nie udało się przygotować kompresji filmu.", fieldErrors: [:])
+        }
+        writer.add(input)
+        guard reader.startReading() else {
+            throw NativeFailure(status: 415, message: "Nie udało się odczytać filmu „\(url.lastPathComponent)” — \(reader.error?.localizedDescription ?? "nieznany format").", fieldErrors: [:])
+        }
+        guard writer.startWriting() else {
+            reader.cancelReading()
+            throw NativeFailure(status: 500, message: "Nie udało się zapisać skompresowanego filmu.", fieldErrors: [:])
+        }
+        let job = VideoCompression(reader: reader, output: output, writer: writer, input: input, seconds: seconds, fps: fps, progress: progress)
+        do {
+            try await job.run()
+        } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw error
+        }
+        return target
+    }
+}
+
+/// Przebieg kompresji (`SceneVideoFile.compress`): klatki z czytnika do zapisu na kolejce tła — co druga klatka filmu 60 kl./s
+/// pominięta (do 30 kl./s), procent postępu przy każdej zmianie. Stan zmieniany tylko na kolejce kompresji.
+private final class VideoCompression: @unchecked Sendable {
+    private let reader: AVAssetReader
+    private let output: AVAssetReaderTrackOutput
+    private let writer: AVAssetWriter
+    private let input: AVAssetWriterInput
+    private let seconds: Double
+    /// Najmniejszy odstęp zapisanych klatek (z zapasem na niedokładne znaczniki czasu).
+    private let step: CMTime
+    private let progress: @Sendable (Int) -> Void
+    private let queue = DispatchQueue(label: "pl.mavinci.visualization-video")
+    private var started = false
+    private var finished = false
+    private var start = CMTime.zero
+    private var last = CMTime.invalid
+    private var percent = -1
+
+    init(reader: AVAssetReader, output: AVAssetReaderTrackOutput, writer: AVAssetWriter, input: AVAssetWriterInput,
+         seconds: Double, fps: Double, progress: @escaping @Sendable (Int) -> Void) {
+        self.reader = reader
+        self.output = output
+        self.writer = writer
+        self.input = input
+        self.seconds = seconds
+        self.step = CMTime(seconds: 0.9 / fps, preferredTimescale: 600_000)
+        self.progress = progress
+    }
+
+    func run() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            input.requestMediaDataWhenReady(on: queue) { self.pump(continuation) }
+        }
+    }
+
+    private func failure(_ text: String) -> NativeFailure { NativeFailure(status: 415, message: text, fieldErrors: [:]) }
+
+    private func pump(_ continuation: CheckedContinuation<Void, Error>) {
+        while !finished && input.isReadyForMoreMediaData {
+            guard let buffer = output.copyNextSampleBuffer() else {
+                finished = true
+                input.markAsFinished()
+                if reader.status == .failed || !started {
+                    writer.cancelWriting()
+                    continuation.resume(throwing: failure(started ? "Nie udało się odczytać całego filmu — plik może być uszkodzony." : "Film nie ma klatek obrazu."))
+                    return
+                }
+                writer.finishWriting { [self] in
+                    if writer.status == .completed { continuation.resume() }
+                    else { continuation.resume(throwing: failure("Nie udało się zapisać skompresowanego filmu.")) }
+                }
+                return
+            }
+            let time = CMSampleBufferGetPresentationTimeStamp(buffer)
+            guard time.isValid, CMSampleBufferGetImageBuffer(buffer) != nil else { continue }
+            if !started {
+                writer.startSession(atSourceTime: time)
+                start = time
+                started = true
+            }
+            if last.isValid && CMTimeCompare(CMTimeSubtract(time, last), step) < 0 { continue }
+            guard input.append(buffer) else {
+                finished = true
+                reader.cancelReading()
+                writer.cancelWriting()
+                continuation.resume(throwing: failure("Nie udało się skompresować filmu."))
+                return
+            }
+            last = time
+            let value = min(99, max(0, Int(CMTimeSubtract(time, start).seconds / seconds * 100)))
+            if value != percent {
+                percent = value
+                progress(value)
+            }
+        }
+    }
 }
 
 extension VisualizationsStore {
-    /// „Wgraj wideo na ekran…” (u422): wybór pliku MP4 (Finder) i wideo na froncie ekranu LED albo telewizora.
+    /// „Wgraj wideo na ekran…” (u422): wybór filmu (Finder; od u494 także MOV i duże pliki — kompresja) i wideo na froncie ekranu.
     func chooseVideo(_ itemID: String) {
         guard canEdit else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.mpeg4Movie]
-        panel.message = "Wideo na ekran · MP4 (H.264), do 200 MB · gra w pętli bez dźwięku, wypełni front"
+        panel.allowedContentTypes = [.movie]
+        panel.message = "Wideo na ekran · MP4, MOV… · duży plik aplikacja skompresuje do 1920 px · gra w pętli bez dźwięku, wypełni front"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await placeVideo(itemID, url: url) }
     }
@@ -126,14 +286,14 @@ extension VisualizationsStore {
         Task { await placeGobo(ids, url: url) }
     }
 
-    /// Wspólny obraz na zaznaczone ekrany (u461): wybór obrazu albo wideo MP4 (Finder) — jeden obraz na wszystkie ekrany.
+    /// Wspólny obraz na zaznaczone ekrany (u461): wybór obrazu albo filmu (Finder) — jeden obraz na wszystkie ekrany.
     func chooseSpan(video: Bool) {
         guard canEdit else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = video ? [.mpeg4Movie] : [.image]
-        panel.message = video ? "Wideo na zaznaczone ekrany · MP4 (H.264), do 200 MB · jeden obraz na wszystkie ekrany"
+        panel.allowedContentTypes = video ? [.movie] : [.image]
+        panel.message = video ? "Wideo na zaznaczone ekrany · MP4, MOV… · duży plik aplikacja skompresuje do 1920 px · jeden obraz na wszystkie ekrany"
             : "Grafika na zaznaczone ekrany · obraz (JPG, PNG, HEIC…) · jeden obraz na wszystkie ekrany"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await placeSpan(url: url) }

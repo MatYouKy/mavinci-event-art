@@ -522,7 +522,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     // MARK: Wideo i jasność ekranów (u422)
 
-    /// Wideo MP4 na ekran LED albo telewizor (jak `placeVideo` w CRM): klatka jako grafika ekranu, plik prosto do magazynu
+    /// Wideo na ekran LED albo telewizor (jak `placeVideo` w CRM): klatka jako grafika ekranu, plik prosto do magazynu
     /// podpisanym adresem (`op=video_upload`), sprawdzenie na serwerze (`op=video_done`), `params["video"]` i `params["image"]`.
     func placeVideo(_ itemID: String, url: URL) async {
         guard let workspace, canEdit, let id = openedID, let target = items.first(where: { $0.id == itemID }) else { return }
@@ -539,32 +539,45 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         workspace.succeed("Wideo na „\(target.name)” — zapisz wizualizację")
     }
 
-    /// Wideo MP4 do magazynu wizualizacji (plik podpisanym adresem, sprawdzenie na serwerze) i jego klatka jako grafika — ścieżki
-    /// wideo i klatki; `nil` — błąd (komunikat w pasku).
+    /// Wideo do magazynu wizualizacji (plik podpisanym adresem, sprawdzenie na serwerze) i jego klatka jako grafika — ścieżki
+    /// wideo i klatki; `nil` — błąd (komunikat w pasku). Od u494 film większy niż 60 MB, ponad 1920 px albo w innym formacie niż
+    /// MP4 z H.264 (MOV, ProRes, HEVC, 4K — np. 500 MB z kamery) jest najpierw kompresowany na Macu do MP4 1920 px
+    /// (`SceneVideoFile.compress`, postęp w oknie); do magazynu idzie plik do 200 MB.
     private func uploadVideo(_ url: URL) async -> (video: String, poster: String)? {
         guard let workspace, let id = openedID else { return nil }
-        guard url.pathExtension.lowercased() == "mp4" || url.pathExtension.lowercased() == "m4v" else {
-            workspace.error = "Wideo musi być plikiem MP4 (H.264) — zapisz film jako MP4."
-            return nil
-        }
         guard let size = SceneVideoFile.size(url), size > 0 else {
             workspace.error = "Nie udało się odczytać pliku „\(url.lastPathComponent)”."
             return nil
         }
-        guard size <= SceneGraphics.videoMaxBytes else {
-            workspace.error = "Wideo jest za duże (najwyżej \(SceneGraphics.videoMaxBytes / 1024 / 1024) MB)."
-            return nil
-        }
         do {
-            let result = try await workspace.withPending("Wgrywanie wideo… duży plik może się wysyłać kilka minut") { () async throws -> (video: String, poster: String, posterImage: CGImage, link: URL?, posterLink: URL?) in
+            let result = try await workspace.withPending("Przygotowuję wideo…") { () async throws -> (video: String, poster: String, posterImage: CGImage, link: URL?, posterLink: URL?) in
                 let frame = try await SceneVideoFile.poster(url)
                 guard let png = SceneGraphicFile.png(frame) else {
                     throw NativeFailure(status: 415, message: "Nie udało się przygotować klatki wideo.", fieldErrors: [:])
                 }
-                guard let hash = await Task.detached(priority: .userInitiated, operation: { SceneVideoFile.hash(url) }).value else {
+                // Kompresja (u494): MP4 z H.264 do 1920 px i do 60 MB idzie bez zmian; inny — plik tymczasowy, usuwany po wysłaniu.
+                var compressed: URL?
+                defer { if let compressed { try? FileManager.default.removeItem(at: compressed) } }
+                if !(await SceneVideoFile.ready(url, size: size)) {
+                    workspace.pending = "Kompresuję wideo…"
+                    compressed = try await SceneVideoFile.compress(url) { percent in
+                        Task { @MainActor in
+                            // Spóźnione zgłoszenie postępu nie nadpisuje „Wgrywanie wideo…” ani zamkniętego okna postępu.
+                            guard workspace.pending?.hasPrefix("Kompresuję wideo") == true else { return }
+                            workspace.pending = "Kompresuję wideo… \(percent)% — duży film może zająć kilka minut"
+                        }
+                    }
+                }
+                let file = compressed ?? url
+                let bytes = SceneVideoFile.size(file) ?? 0
+                guard bytes > 0, bytes <= SceneGraphics.videoMaxBytes else {
+                    throw NativeFailure(status: 413, message: "Wideo ma \(bytes / 1024 / 1024) MB — najwyżej \(SceneGraphics.videoMaxBytes / 1024 / 1024) MB. Skróć film.", fieldErrors: [:])
+                }
+                workspace.pending = "Wgrywanie wideo… duży plik może się wysyłać kilka minut"
+                guard let hash = await Task.detached(priority: .userInitiated, operation: { SceneVideoFile.hash(file) }).value else {
                     throw NativeFailure(status: 400, message: "Nie udało się odczytać pliku „\(url.lastPathComponent)”.", fieldErrors: [:])
                 }
-                let prepared = try await self.post("video_upload", ["id": .string(id), "hash": .string(hash), "bytes": .number(Double(size))])
+                let prepared = try await self.post("video_upload", ["id": .string(id), "hash": .string(hash), "bytes": .number(Double(bytes))])
                 guard let path = prepared["path"]?.text.nonEmpty else { throw AppError.invalidResponse }
                 if prepared["exists"] != .bool(true) {
                     guard let address = prepared["uploadUrl"]?.text.nonEmpty, let upload = URL(string: address) else { throw AppError.invalidResponse }
@@ -574,7 +587,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                     request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
                     request.setValue("true", forHTTPHeaderField: "x-upsert")
                     request.setValue("max-age=31536000", forHTTPHeaderField: "cache-control")
-                    let (_, response) = try await URLSession.shared.upload(for: request, fromFile: url)
+                    let (_, response) = try await URLSession.shared.upload(for: request, fromFile: file)
                     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                         throw NativeFailure(status: 502, message: "Nie udało się wysłać wideo — sprawdź połączenie i spróbuj ponownie.", fieldErrors: [:])
                     }

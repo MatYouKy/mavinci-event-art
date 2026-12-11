@@ -3,6 +3,7 @@
 import { supabase } from '@/lib/supabase/browser';
 import type { LocationRoomSize, SceneCatalogItem, VisualizationScene } from '@/lib/CRM/visualizations/visualizationScene';
 import type { VisualizationPower } from '@/lib/CRM/visualizations/visualizationPower';
+import { compressScreenVideo, isMp4File, isVideoFile, recorderType, videoFits } from './videoCompress';
 
 /* Wizualizacje w CRM — wywołania `/bridge/native/v1/visualizations` tokenem sesji (te same co Mac). */
 
@@ -121,24 +122,37 @@ function loadVideo(file: Blob): Promise<{ video: HTMLVideoElement; revoke: () =>
     video.onloadeddata = () => resolve({ video, revoke });
     video.onerror = () => {
       revoke();
-      reject(new VisualizationCallError('Przeglądarka nie odtwarza tego pliku — zapisz film jako MP4 (H.264).', 400, {}));
+      reject(new VisualizationCallError(
+        'Przeglądarka nie odtwarza tego pliku — wgraj go w aplikacji Mavinci na Maca (MOV, ProRes, HEVC) albo zapisz jako MP4 (H.264).', 400, {},
+      ));
     };
     video.src = url;
   });
 }
 
+/** Okno postępu wgrywania wideo: tytuł i opis (kompresja, wysyłanie). */
+export type VideoUploadStatus = (title: string, description: string) => void;
+
+const clock = (seconds: number) => {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+};
+
 /**
- * Wideo na ekran LED albo telewizor (u422): plik MP4 → klatka (sekunda filmu, krótszy — jego trzecia część) jako grafika ekranu
+ * Wideo na ekran LED albo telewizor (u422): plik wideo → klatka (sekunda filmu, krótszy — jego trzecia część) jako grafika ekranu
  * (`params.image` — pliki wizualizatora i podgląd), skrót treści, wysłanie pliku prosto do magazynu podpisanym adresem
- * i sprawdzenie na serwerze. Zwraca ścieżki i podpisane adresy wideo i klatki.
+ * i sprawdzenie na serwerze. Od u494 duży plik (powyżej 60 MB, ponad 1920 px, inny format niż MP4 — np. 500 MB z kamery) jest
+ * najpierw kompresowany w przeglądarce do MP4 1920 px (`videoCompress.ts`, postęp w `onStatus`); w magazynie do `maxBytes`.
+ * Zwraca ścieżki i podpisane adresy wideo i klatki.
  */
 export async function uploadVisualizationVideo(
-  id: string, file: File, maxPx: number, maxBytes: number, posterAt: number,
+  id: string, file: File, maxPx: number, maxBytes: number, posterAt: number, onStatus?: VideoUploadStatus,
 ): Promise<{ video: { path: string; url: string | null }; poster: { path: string; url: string | null } }> {
-  if (!(file.type === 'video/mp4' || /\.mp4$/i.test(file.name))) throw new VisualizationCallError('Wideo musi być plikiem MP4.', 400, {});
-  if (file.size > maxBytes) throw new VisualizationCallError(`Wideo jest za duże (najwyżej ${Math.round(maxBytes / 1024 / 1024)} MB).`, 413, {});
+  if (!isVideoFile(file)) throw new VisualizationCallError('To nie jest plik wideo (MP4, MOV, M4V, WebM).', 400, {});
   const { video, revoke } = await loadVideo(file);
   let poster: Blob | null = null;
+  let sourceWidth = 0;
+  let sourceHeight = 0;
   try {
     const duration = Number.isFinite(video.duration) ? video.duration : 0;
     const at = duration > 3 * posterAt ? posterAt : duration / 3;
@@ -151,6 +165,8 @@ export async function uploadVisualizationVideo(
     const width = video.videoWidth;
     const height = video.videoHeight;
     if (!width || !height) throw new VisualizationCallError('Plik nie ma obrazu wideo.', 400, {});
+    sourceWidth = width;
+    sourceHeight = height;
     const scale = Math.min(1, maxPx / Math.max(width, height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * scale));
@@ -165,14 +181,40 @@ export async function uploadVisualizationVideo(
     revoke();
   }
   if (!poster) throw new VisualizationCallError('Przeglądarka nie przygotowała klatki wideo.', 400, {});
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
+  // Kompresja (u494): MP4 do 1920 px i do 60 MB idzie bez zmian; większy albo w innym formacie — MP4 1920 px w przeglądarce.
+  let upload: File = file;
+  if (!videoFits(file, sourceWidth, sourceHeight)) {
+    const mimeType = recorderType();
+    if (mimeType) {
+      onStatus?.('Kompresuję wideo', 'Przygotowuję film…');
+      try {
+        upload = await compressScreenVideo(file, {
+          mimeType,
+          onProgress: (progress) => onStatus?.('Kompresuję wideo', progress.paused
+            ? `Wstrzymane na ${progress.percent}% — wróć do tej karty, aby dokończyć.`
+            : `${progress.percent}% · ${clock(progress.done)} z ${clock(progress.total)} — kompresja trwa tyle, ile film; nie przełączaj karty.`),
+        });
+      } catch (error) {
+        throw new VisualizationCallError(error instanceof Error ? error.message : 'Nie udało się skompresować filmu.', 415, {});
+      }
+    } else if (!(isMp4File(file) && file.size <= maxBytes)) {
+      throw new VisualizationCallError(
+        'Ta przeglądarka nie kompresuje wideo — użyj Chrome albo Safari, wgraj film w aplikacji Mavinci na Maca albo zapisz go jako MP4 do 200 MB.', 415, {},
+      );
+    }
+  }
+  if (upload.size > maxBytes) {
+    throw new VisualizationCallError(`Wideo ma ${Math.round(upload.size / 1024 / 1024)} MB — najwyżej ${Math.round(maxBytes / 1024 / 1024)} MB. Skróć film.`, 413, {});
+  }
+  onStatus?.('Wgrywam wideo', 'Wysyłam film do wizualizacji — nie zamykaj karty.');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await upload.arrayBuffer()));
   const hash = Array.from(digest.slice(0, 8)).map((b) => b.toString(16).padStart(2, '0')).join('');
-  const prepared = await visualizationPost('video_upload', { id, hash, bytes: file.size }) as { path: string; exists: boolean; uploadUrl: string | null };
+  const prepared = await visualizationPost('video_upload', { id, hash, bytes: upload.size }) as { path: string; exists: boolean; uploadUrl: string | null };
   if (!prepared.exists && prepared.uploadUrl) {
     let ok = false;
     try {
       const res = await fetch(prepared.uploadUrl, {
-        method: 'PUT', headers: { 'Content-Type': 'video/mp4', 'x-upsert': 'true', 'cache-control': 'max-age=31536000' }, body: file,
+        method: 'PUT', headers: { 'Content-Type': 'video/mp4', 'x-upsert': 'true', 'cache-control': 'max-age=31536000' }, body: upload,
       });
       ok = res.ok;
     } catch {

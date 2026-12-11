@@ -3731,3 +3731,9 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM**: nie dotyczy — przeglądarka ma własne Wstecz / Dalej (adresy stron CRM).
 - **Telefon**: nie dotyczy — nawigacja stosu ekranów z przyciskiem i gestem powrotu.
 - Bez migracji i zmian na serwerze.
+
+## u494 — Wizualizator: duże filmy na ekranach — kompresja przy wgrywaniu
+
+- **CRM i Mac**: na ekran LED, telewizor i wspólny obraz ekranów można wgrać duży film (np. 500 MB, 4K, MOV) — przed wysłaniem kompresja do MP4 (H.264) 1920 px, do 30 kl./s, bez dźwięku, około 30 MB na minutę Full HD (plik do 180 MB); MP4 do 1920 px i do 60 MB bez zmian. Mac — AVFoundation (szybko, także ProRes i HEVC); CRM — w przeglądarce w trakcie odtwarzania (Chrome, Edge, Safari; czas jak długość filmu, karta w tle — wstrzymane). Opis: `docs/wizualizator.md` (u494).
+- **Telefon**: aplikacja nie ma edytora wizualizacji — nie dotyczy.
+- Bez migracji i zmian na serwerze (magazyn — do 200 MB jak dotąd).

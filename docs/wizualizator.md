@@ -851,6 +851,27 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - To ustawienie widoku (jak „Ściany”) — nie zapisuje się w wizualizacji i nie zmienia plików (Capture, MAPP 3D, GLB, widoki z serwera).
 - Kod: `sceneGl.ts` (`showPartitions`, linie podłogi z `partition`), `VisualizationCanvas.tsx`; Mac `VisualizationCanvasView.swift` (`controller.partitions`, `partitionNodes`).
 
+### Duże filmy na ekranach — kompresja przy wgrywaniu (u494)
+
+Na ekran LED, telewizor i wspólny obraz kilku ekranów można wgrać duży film (np. 500 MB z kamery, 4K, MOV, ProRes, HEVC) —
+przed wysłaniem jest kompresowany do MP4 (H.264): dłuższy bok do 1920 px (jak grafika ekranu), do 30 klatek/s, bez dźwięku
+(ekran gra bez dźwięku), przepływność 0,07 bita na piksel klatki, 0,8–5 Mb/s — około 30 MB na minutę filmu Full HD (500 MB
+z kamery → zwykle kilkadziesiąt MB), wyraźny obraz na ekranie w scenie. Dłuższy film dostaje mniejszą przepływność, żeby plik
+zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film dłuższy niż około 50 minut — komunikat. MP4 do
+1920 px i do 60 MB (na Macu: z H.264) idzie bez zmian. Klatka ekranu — z oryginału.
+
+- **Mac** (`SceneVideoFile.compress`, `VisualizationGraphics.swift`): AVFoundation (odczyt → zapis H.264 sprzętowo) — szybko,
+  w oknie „Kompresuję wideo… N%”, potem „Wgrywanie wideo…”. Wybór pliku i przeciąganie z Findera przyjmują MOV, MP4, M4V i inne
+  filmy, które odtwarza macOS (także ProRes i HEVC); obrót z pliku (film pionowy z telefonu) zostaje. Plik tymczasowy usuwany po
+  wysłaniu.
+- **CRM** (`videoCompress.ts`): kompresja w przeglądarce w trakcie odtwarzania filmu (płótno 1920 px nagrywane do MP4 —
+  Chrome, Edge, Safari), więc trwa tyle, ile film; okno postępu „Kompresuję wideo — N% · 1:02 z 2:57”. Karta w tle — kompresja
+  wstrzymana do powrotu („Wstrzymane na N% — wróć do tej karty”). Przeglądarka bez nagrywania MP4 (np. Firefox) — MP4 do 200 MB
+  bez zmian, większy albo inny format — komunikat z podpowiedzią (Chrome / Safari albo aplikacja na Macu). Plik, którego
+  przeglądarka nie odtwarza (ProRes, MOV z nietypowym kodekiem) — wgraj w aplikacji na Macu.
+- Przyciski „Wgraj wideo…” / „Wideo…” (wcześniej „… MP4”), podpowiedź pod nimi: „Wideo: MP4, MOV… — duży plik jest przy
+  wgrywaniu kompresowany do 1920 px (około 30 MB na minutę filmu)”. Serwer i magazyn bez zmian.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

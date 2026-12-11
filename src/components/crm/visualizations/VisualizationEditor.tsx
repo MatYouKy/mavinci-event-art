@@ -106,6 +106,7 @@ import {
   VisualizationCallError, buildInBackground, errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
   type EventLink, type OfferLink, type PlanLines, type VisualizationPayload, uploadVisualizationGraphic, uploadVisualizationVideo,
 } from './visualizationsApi';
+import { isVideoFile } from './videoCompress';
 
 /*
  * Edytor wizualizacji (CRM): scena w 3D (`VisualizationCanvas` — widoki 3D, Z góry, Przód, Bok) na rzucie obiektu z częściami
@@ -605,7 +606,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const target = latest.current.find((i) => i.id === itemId);
     if (!canEdit || !target) return;
     // Plik wideo (przeciągnięty na element albo wybrany) — wideo na ekranie (u422).
-    if (file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name)) { await placeVideo(itemId, file); return; }
+    if (isVideoFile(file)) { await placeVideo(itemId, file); return; }
     if (!canHaveGraphic(target)) { showSnackbar('Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.', 'warning'); return; }
     showLoader('Wgrywam grafikę', 'Proszę chwilę poczekać...');
     try {
@@ -628,14 +629,17 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
   // MARK: Wideo i jasność ekranów (u422)
 
-  /** Wideo MP4 na ekran LED albo telewizor: klatka jako grafika, plik prosto do magazynu, `params.video` i `params.image`. */
+  /**
+   * Wideo na ekran LED albo telewizor: klatka jako grafika, plik prosto do magazynu, `params.video` i `params.image`. Duży plik
+   * (MOV, 4K, powyżej 60 MB) — najpierw kompresja do MP4 1920 px z postępem w oknie (u494).
+   */
   const placeVideo = async (itemId: string, file: File) => {
     const target = latest.current.find((i) => i.id === itemId);
     if (!canEdit || !target) return;
     if (!VIDEO_KINDS.includes(target.kind)) { showSnackbar('Wideo można dać na ekran LED albo inny sprzęt z ekranem (telewizor, monitor).', 'warning'); return; }
-    showLoader('Wgrywam wideo', 'Duży plik może się wysyłać kilka minut — nie zamykaj karty.');
+    showLoader('Wgrywam wideo', 'Przygotowuję film…');
     try {
-      const result = await uploadVisualizationVideo(id, file, GRAPHIC_MAX_PX, VIDEO_MAX_BYTES, VIDEO_POSTER_S);
+      const result = await uploadVisualizationVideo(id, file, GRAPHIC_MAX_PX, VIDEO_MAX_BYTES, VIDEO_POSTER_S, showLoader);
       setGraphicUrls((current) => ({
         ...current,
         ...(result.video.url ? { [result.video.path]: result.video.url } : {}),
@@ -701,13 +705,13 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const placeSpan = async (file: File) => {
     const targets = spanTargets();
     if (!canEdit || targets.length < 2) return;
-    const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
-    showLoader(isVideo ? 'Wgrywam wideo' : 'Wgrywam grafikę', isVideo ? 'Duży plik może się wysyłać kilka minut — nie zamykaj karty.' : 'Proszę chwilę poczekać...');
+    const isVideo = isVideoFile(file);
+    showLoader(isVideo ? 'Wgrywam wideo' : 'Wgrywam grafikę', isVideo ? 'Przygotowuję film…' : 'Proszę chwilę poczekać...');
     try {
       let image: string;
       let video: string | null = null;
       if (isVideo) {
-        const result = await uploadVisualizationVideo(id, file, GRAPHIC_MAX_PX, VIDEO_MAX_BYTES, VIDEO_POSTER_S);
+        const result = await uploadVisualizationVideo(id, file, GRAPHIC_MAX_PX, VIDEO_MAX_BYTES, VIDEO_POSTER_S, showLoader);
         setGraphicUrls((current) => ({
           ...current,
           ...(result.video.url ? { [result.video.path]: result.video.url } : {}),
@@ -2095,7 +2099,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               if (file && target === SPAN_TARGET) void placeSpan(file);
               else if (file && target) void placeGraphic(target, file);
             }} />
-          <input ref={videoInput} type="file" accept="video/mp4,.mp4" className="hidden"
+          <input ref={videoInput} type="file" accept="video/*,.mp4,.m4v,.mov,.webm,.mkv" className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
               const target = graphicTarget.current;
@@ -3020,7 +3024,7 @@ function ItemPanel({
           {canEdit && (
             <div className="flex flex-wrap gap-1">
               <button type="button" className={secondaryButton} onClick={graphic.onChoose}><ImagePlus className="h-4 w-4" />{graphic.has && !graphic.screen?.video && !graphic.mirror?.source ? 'Zmień grafikę…' : 'Wgraj grafikę…'}</button>
-              {graphic.screen && <button type="button" className={secondaryButton} onClick={graphic.screen.onChooseVideo}><Film className="h-4 w-4" />{graphic.screen.video && !graphic.mirror?.source ? 'Zmień wideo…' : 'Wgraj wideo MP4…'}</button>}
+              {graphic.screen && <button type="button" className={secondaryButton} onClick={graphic.screen.onChooseVideo}><Film className="h-4 w-4" />{graphic.screen.video && !graphic.mirror?.source ? 'Zmień wideo…' : 'Wgraj wideo…'}</button>}
               {graphic.mirror && !graphic.mirror.source && graphic.mirror.main && (
                 <button type="button" className={secondaryButton} onClick={graphic.mirror.onMirror}
                   title={`Pokazuje to, co „${graphic.mirror.main}” (największy ekran LED) — także po zmianie jego grafiki albo wideo.`}>
@@ -3048,7 +3052,7 @@ function ItemPanel({
           )}
           <p className="text-[11px] text-[#e5e4e2]/50">
             Obraz {graphic.screen ? 'albo wideo ' : ''}wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z dysku na element w widoku albo wybrać z menu pod prawym przyciskiem.
-            {graphic.screen ? ' Wideo: MP4 (H.264), do 200 MB.' : ''}
+            {graphic.screen ? ' Wideo: MP4, MOV… — duży plik jest przy wgrywaniu kompresowany do 1920 px (około 30 MB na minutę filmu).' : ''}
           </p>
         </div>
       )}
@@ -3447,7 +3451,7 @@ function SelectionPanel({
           {canEdit && (
             <div className="flex flex-wrap gap-1">
               <button type="button" className={secondaryButton} onClick={screens.onImage}><ImagePlus className="h-4 w-4" />Grafika…</button>
-              {screens.video && <button type="button" className={secondaryButton} onClick={screens.onVideo}><Film className="h-4 w-4" />Wideo MP4…</button>}
+              {screens.video && <button type="button" className={secondaryButton} onClick={screens.onVideo}><Film className="h-4 w-4" />Wideo…</button>}
               {screens.has && <button type="button" className={secondaryButton} onClick={screens.onRemove}><ImageMinus className="h-4 w-4" />Usuń</button>}
             </div>
           )}

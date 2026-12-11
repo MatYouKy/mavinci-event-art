@@ -1629,6 +1629,21 @@ enum SceneGraphics {
     static let videoMaxBytes = 200 * 1024 * 1024
     static let posterSeconds = 1.0
 
+    // Kompresja wideo przy wgrywaniu (u494, jak `VIDEO_COMPRESS` w `videoCompress.ts` w CRM): MP4 (H.264), dłuższy bok do 1920 px,
+    // do 30 klatek/s, bez dźwięku, 0,07 bita na piksel klatki (0,8–5 Mb/s — około 30 MB na minutę Full HD), plik do 180 MB.
+    // MP4 z H.264 do 1920 px i do 60 MB idzie bez zmian.
+    static let videoFrameRate = 30.0
+    static let videoPassBytes = 60 * 1024 * 1024
+    static let videoOutputBytes = 180 * 1024 * 1024
+
+    /// Przepływność [b/s] dla wymiarów i długości filmu; dłuższy film — mniejsza (plik do 180 MB); `nil` — film za długi.
+    static func videoBitrate(width: Int, height: Int, fps: Double, seconds: Double) -> Int? {
+        let wanted = min(5_000_000, max(800_000, Double(width * height) * fps * 0.07))
+        let fit = Double(videoOutputBytes) * 8 / max(seconds, 1) * 0.92
+        let rate = min(wanted, fit)
+        return rate >= 400_000 ? Int(rate) : nil
+    }
+
     /// Ścieżka wideo `wideo/<16 znaków 0-9a-f>.mp4` (jak `VIDEO_PATH` w CRM).
     static func isVideoPath(_ value: String) -> Bool {
         guard value.hasPrefix("wideo/"), value.hasSuffix(".mp4") else { return false }

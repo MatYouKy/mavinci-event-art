@@ -2125,7 +2125,7 @@ struct VisualizationItemPanel: View {
                     // Wideo MP4 (u422) — ekran LED i telewizor.
                     if screen {
                         Button { store.chooseVideo(itemID) } label: {
-                            Label(video && mirrorSource == nil ? "Zmień wideo…" : "Wgraj wideo MP4…", systemImage: "film")
+                            Label(video && mirrorSource == nil ? "Zmień wideo…" : "Wgraj wideo…", systemImage: "film")
                         }
                     }
                     if path != nil {
@@ -2163,7 +2163,7 @@ struct VisualizationItemPanel: View {
                     .controlSize(.small)
                     .help("Wszystkie telewizory i monitory pokazują to, co ten ekran — także po zmianie grafiki albo wideo.")
             }
-            Text("Obraz\(screen ? " albo wideo" : "") wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z Findera na element w widoku albo wybrać z menu pod prawym przyciskiem.\(screen ? " Wideo: MP4 (H.264), do 200 MB." : "")")
+            Text("Obraz\(screen ? " albo wideo" : "") wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z Findera na element w widoku albo wybrać z menu pod prawym przyciskiem.\(screen ? " Wideo: MP4, MOV… — duży plik aplikacja kompresuje przy wgrywaniu do 1920 px (około 30 MB na minutę filmu)." : "")")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(8)
@@ -2506,7 +2506,7 @@ struct VisualizationSelectionPanel: View {
                     HStack {
                         Button { store.chooseSpan(video: false) } label: { Label("Grafika…", systemImage: "photo") }
                         if screens.allSatisfy({ SceneGraphics.videoKinds.contains($0.kind) }) {
-                            Button { store.chooseSpan(video: true) } label: { Label("Wideo MP4…", systemImage: "film") }
+                            Button { store.chooseSpan(video: true) } label: { Label("Wideo…", systemImage: "film") }
                         }
                         if screens.contains(where: { SceneGraphics.path($0) != nil }) {
                             Button { store.removeSpan() } label: { Label("Usuń", systemImage: "trash") }
