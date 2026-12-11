@@ -287,79 +287,51 @@ struct VisualizationCanvasView: View {
                 .padding(8)
             }
             .overlay(alignment: .topTrailing) {
-                VStack(alignment: .trailing, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Toggle(isOn: Binding(get: { store.lighting.on }, set: { v in
-                            var next = store.lighting
-                            next.on = v
-                            store.setLighting(next)
-                        })) { Label("Światła", systemImage: "lightbulb") }
-                            .infoPopover(store.lighting.on ? "Wyłącz światła" : "Światła",
-                                         "Sala przygaszona, urządzenia świecą swoim kolorem, jasnością i kątem — plamy na podłodze i ścianach, snopy w dymie. Zmiany widać od razu.")
-                        Toggle(isOn: $controller.walls) { Label("Ściany", systemImage: controller.walls ? "eye" : "eye.slash") }
-                            .infoPopover(controller.walls ? "Ukryj ściany" : "Pokaż ściany", "Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.")
-                        if !(store.lines?.linie.podzialy ?? []).isEmpty {
-                            Toggle(isOn: $controller.partitions) { Label("Podział", systemImage: controller.partitions ? "eye" : "eye.slash") }
-                                .infoPopover(controller.partitions ? "Ukryj podział sali" : "Pokaż podział sali",
-                                             "Przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.")
-                        }
-                        Toggle(isOn: $controller.showAxis) { Label("Oś", systemImage: "scope") }
-                            .infoPopover("Oś", "Oś symetrii — elementy przyciągają się do niej.")
-                        Toggle(isOn: $controller.showRings) { Label("Przejścia", systemImage: "circle.dashed") }
-                            .infoPopover("Przejścia", ringsHint)
-                        Toggle(isOn: $controller.showCoverage) { Label("Pokrycie", systemImage: "dot.radiowaves.right") }
-                            .infoPopover("Pokrycie", "Oś i krawędzie pokrycia głośników do wysokości uszu widowni.")
-                        Toggle(isOn: $controller.showSpl) { Label("Predykcja", systemImage: "waveform") }
-                            .infoPopover("Predykcja", "Szacunkowe ciśnienie na wysokości uszu: gdzie najgłośniej i jak się rozchodzi (nie MAPP).")
-                        Toggle(isOn: $controller.showPower) { Label("Prąd", systemImage: "powerplug") }
-                            .infoPopover("Prąd", "Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła.")
-                        Button { controller.fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                            .infoPopover("Cała sala", controller.mode == .walk ? "Gość wraca na miejsce widowni, twarzą do sceny." : "Widok tak, żeby było widać całą salę.")
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .padding(4)
-                    .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
-                    if store.lighting.on {
-                        VStack(alignment: .leading, spacing: 4) {
-                            lightSlider("Sala", \.ambient, help: "Światło sali (0 — ciemno, tylko urządzenia)")
-                            lightSlider("Dym", \.haze, help: "Dym (haze) — snopy w powietrzu")
-                            Text(lightsText).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(width: 240)
-                        .padding(8)
-                        .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
-                    }
-                    if controller.showSpl {
-                        // Legenda predykcji (u451): barwy od 0 dB do −24 dB.
-                        VStack(spacing: 2) {
-                            LinearGradient(colors: SceneLayout.Spl.stops.map { Color(red: $0.rgb.x / 255, green: $0.rgb.y / 255, blue: $0.rgb.z / 255) },
-                                           startPoint: .leading, endPoint: .trailing)
-                                .frame(height: 8)
-                                .clipShape(RoundedRectangle(cornerRadius: 3))
-                            HStack {
-                                Text("0 dB")
-                                Spacer()
-                                Text("−\(Int(-SceneLayout.Spl.floor)) dB")
+                // Pasek narzędzi widoku (u495): przyciski jeden pod drugim przy prawej krawędzi, panele warstw obok.
+                HStack(alignment: .top, spacing: 6) {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if store.lighting.on {
+                            VStack(alignment: .leading, spacing: 4) {
+                                lightSlider("Sala", \.ambient, help: "Światło sali (0 — ciemno, tylko urządzenia)")
+                                lightSlider("Dym", \.haze, help: "Dym (haze) — snopy w powietrzu")
+                                Text(lightsText).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
-                            .font(.caption2).foregroundStyle(.secondary)
+                            .frame(width: 240)
+                            .padding(8)
+                            .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
                         }
-                        .frame(width: 240)
-                        .padding(8)
-                        .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
-                        .help("Każda skrzynia tak samo głośna, spadek z odległością i z kątem od osi (−6 dB na krawędzi pokrycia z karty), bez subwooferów i odbić")
+                        if controller.showSpl {
+                            // Legenda predykcji (u451): barwy od 0 dB do −24 dB.
+                            VStack(spacing: 2) {
+                                LinearGradient(colors: SceneLayout.Spl.stops.map { Color(red: $0.rgb.x / 255, green: $0.rgb.y / 255, blue: $0.rgb.z / 255) },
+                                               startPoint: .leading, endPoint: .trailing)
+                                    .frame(height: 8)
+                                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                                HStack {
+                                    Text("0 dB")
+                                    Spacer()
+                                    Text("−\(Int(-SceneLayout.Spl.floor)) dB")
+                                }
+                                .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .frame(width: 240)
+                            .padding(8)
+                            .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                            .help("Każda skrzynia tak samo głośna, spadek z odległością i z kątem od osi (−6 dB na krawędzi pokrycia z karty), bez subwooferów i odbić")
+                        }
+                        if controller.showRings {
+                            Text(conflictsText)
+                                .font(.caption2)
+                                .foregroundStyle(controller.conflicts == 0 ? Color(red: 0.18, green: 0.62, blue: 0.27) : Color.white)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(controller.conflicts == 0 ? Color.white.opacity(0.85) : Color(red: 0.88, green: 0.19, blue: 0.19),
+                                            in: RoundedRectangle(cornerRadius: 4))
+                                .allowsHitTesting(false)
+                        }
                     }
-                    if controller.showRings {
-                        Text(conflictsText)
-                            .font(.caption2)
-                            .foregroundStyle(controller.conflicts == 0 ? Color(red: 0.18, green: 0.62, blue: 0.27) : Color.white)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(controller.conflicts == 0 ? Color.white.opacity(0.85) : Color(red: 0.88, green: 0.19, blue: 0.19),
-                                        in: RoundedRectangle(cornerRadius: 4))
-                            .allowsHitTesting(false)
-                    }
+                    .environment(\.colorScheme, .light)
+                    SceneToolRail(groups: toolGroups)
                 }
-                .environment(\.colorScheme, .light)
                 .padding(8)
             }
             .overlay(alignment: .bottomLeading) {
@@ -393,6 +365,48 @@ struct VisualizationCanvasView: View {
 }
 
 extension VisualizationCanvasView {
+    /// Przyciski paska narzędzi widoku (u495) w trzech grupach: sala, warstwy pomocnicze, kamera.
+    var toolGroups: [[SceneToolItem]] {
+        var room: [SceneToolItem] = [
+            SceneToolItem(id: "lights", title: "Światła", icon: "lightbulb",
+                          hintTitle: store.lighting.on ? "Wyłącz światła" : "Światła",
+                          hint: "Sala przygaszona, urządzenia świecą swoim kolorem, jasnością i kątem — plamy na podłodze i ścianach, snopy w dymie. Zmiany widać od razu.",
+                          isOn: store.lighting.on) {
+                var next = store.lighting
+                next.on.toggle()
+                store.setLighting(next)
+            },
+            SceneToolItem(id: "walls", title: "Ściany", icon: controller.walls ? "eye" : "eye.slash",
+                          hintTitle: controller.walls ? "Ukryj ściany" : "Pokaż ściany",
+                          hint: "Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.", isOn: controller.walls) { controller.walls.toggle() },
+        ]
+        if !(store.lines?.linie.podzialy ?? []).isEmpty {
+            room.append(SceneToolItem(id: "partitions", title: "Podział", icon: controller.partitions ? "eye" : "eye.slash",
+                                      hintTitle: controller.partitions ? "Ukryj podział sali" : "Pokaż podział sali",
+                                      hint: "Przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.",
+                                      isOn: controller.partitions) { controller.partitions.toggle() })
+        }
+        let layers: [SceneToolItem] = [
+            SceneToolItem(id: "axis", title: "Oś", icon: "scope", hintTitle: "Oś", hint: "Oś symetrii — elementy przyciągają się do niej.",
+                          isOn: controller.showAxis) { controller.showAxis.toggle() },
+            SceneToolItem(id: "rings", title: "Przejścia", icon: "circle.dashed", hintTitle: "Przejścia", hint: ringsHint,
+                          isOn: controller.showRings) { controller.showRings.toggle() },
+            SceneToolItem(id: "coverage", title: "Pokrycie", icon: "dot.radiowaves.right", hintTitle: "Pokrycie",
+                          hint: "Oś i krawędzie pokrycia głośników do wysokości uszu widowni.", isOn: controller.showCoverage) { controller.showCoverage.toggle() },
+            SceneToolItem(id: "spl", title: "Predykcja", icon: "waveform", hintTitle: "Predykcja",
+                          hint: "Szacunkowe ciśnienie na wysokości uszu: gdzie najgłośniej i jak się rozchodzi (nie MAPP).",
+                          isOn: controller.showSpl) { controller.showSpl.toggle() },
+            SceneToolItem(id: "power", title: "Prąd", icon: "powerplug", hintTitle: "Prąd",
+                          hint: "Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła.", isOn: controller.showPower) { controller.showPower.toggle() },
+        ]
+        let camera: [SceneToolItem] = [
+            SceneToolItem(id: "fit", title: "Cała sala", icon: "arrow.up.left.and.arrow.down.right", hintTitle: "Cała sala",
+                          hint: controller.mode == .walk ? "Gość wraca na miejsce widowni, twarzą do sceny." : "Widok tak, żeby było widać całą salę.",
+                          isOn: nil) { controller.fit() },
+        ]
+        return [room, layers, camera]
+    }
+
     /// Suwak ustawień świateł (światło sali, dym 0–100 %).
     func lightSlider(_ title: String, _ path: WritableKeyPath<SceneLighting, Double>, help: String) -> some View {
         HStack(spacing: 6) {

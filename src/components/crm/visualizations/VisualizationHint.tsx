@@ -14,7 +14,8 @@ const HINT_DELAY_MS = 1000;
 export default function VisualizationHint({ title, text, placement = 'top', className, children }: {
   title: string;
   text?: string;
-  placement?: 'top' | 'bottom';
+  /** `left` — pionowy pasek narzędzi przy prawej krawędzi widoku (u495). */
+  placement?: 'top' | 'bottom' | 'left';
   /** Klasy obudowy przycisku (np. `w-full` w siatce przycisków). */
   className?: string;
   children: ReactNode;

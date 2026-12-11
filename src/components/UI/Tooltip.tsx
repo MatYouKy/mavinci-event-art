@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, useCallback, ReactNode, useMemo, type FocusEvent as ReactFocusEvent } from 'react';
 import { createPortal } from 'react-dom';
 
-type Placement = 'top' | 'bottom';
+/** Strona wyzwalacza z dymkiem; `left` / `right` — np. pionowy pasek narzędzi przy krawędzi (u495). */
+type Placement = 'top' | 'bottom' | 'left' | 'right';
 
 interface PopoverProps {
   trigger?: ReactNode;
@@ -138,6 +139,25 @@ export default function Popover({
     const pr = p.getBoundingClientRect();
     const vw = document.documentElement.clientWidth;
     const vh = document.documentElement.clientHeight;
+
+    // Z boku (u495): na wysokości środka wyzwalacza, po drugiej stronie, gdy brak miejsca.
+    if (placement === 'left' || placement === 'right') {
+      let sideLeft = placement === 'left' ? r.left - pr.width - offset : r.right + offset;
+      let sideFinal: Placement = placement;
+      if (placement === 'left' && sideLeft < 8 && r.right + pr.width + offset < vw - 8) {
+        sideFinal = 'right';
+        sideLeft = r.right + offset;
+      }
+      if (placement === 'right' && sideLeft + pr.width > vw - 8 && r.left - pr.width - offset > 8) {
+        sideFinal = 'left';
+        sideLeft = r.left - pr.width - offset;
+      }
+      sideLeft = Math.min(Math.max(sideLeft, 8), vw - pr.width - 8);
+      const sideTop = Math.min(Math.max(r.top + r.height / 2 - pr.height / 2, 8), Math.max(8, vh - pr.height - 8));
+      setSide(sideFinal);
+      setCoords({ left: sideLeft, top: sideTop });
+      return;
+    }
 
     let top = placement === 'top' ? r.top - pr.height - offset : r.bottom + offset;
     let left = r.left + r.width / 2 - pr.width / 2;
@@ -320,24 +340,42 @@ export default function Popover({
       onMouseEnter={effectiveOpenOn === 'hover' ? startOpen : undefined}
       onMouseLeave={effectiveOpenOn === 'hover' ? startClose : undefined}
     >
-      <div
-        aria-hidden
-        className="absolute left-1/2 -translate-x-1/2"
-        style={{
-          top: side === 'bottom' ? -8 : undefined,
-          bottom: side === 'top' ? -8 : undefined,
-        }}
-      >
-        <span
-          className="block h-0 w-0"
+      {side === 'left' || side === 'right' ? (
+        <div
+          aria-hidden
+          className="absolute top-1/2 -translate-y-1/2"
+          style={{ right: side === 'left' ? -8 : undefined, left: side === 'right' ? -8 : undefined }}
+        >
+          <span
+            className="block h-0 w-0"
+            style={{
+              borderTop: '8px solid transparent',
+              borderBottom: '8px solid transparent',
+              borderLeft: side === 'left' ? '8px solid #0f1119' : undefined,
+              borderRight: side === 'right' ? '8px solid #0f1119' : undefined,
+            }}
+          />
+        </div>
+      ) : (
+        <div
+          aria-hidden
+          className="absolute left-1/2 -translate-x-1/2"
           style={{
-            borderLeft: '8px solid transparent',
-            borderRight: '8px solid transparent',
-            borderTop: side === 'bottom' ? '8px solid #0f1119' : undefined,
-            borderBottom: side === 'top' ? '8px solid #0f1119' : undefined,
+            top: side === 'bottom' ? -8 : undefined,
+            bottom: side === 'top' ? -8 : undefined,
           }}
-        />
-      </div>
+        >
+          <span
+            className="block h-0 w-0"
+            style={{
+              borderLeft: '8px solid transparent',
+              borderRight: '8px solid transparent',
+              borderTop: side === 'bottom' ? '8px solid #0f1119' : undefined,
+              borderBottom: side === 'top' ? '8px solid #0f1119' : undefined,
+            }}
+          />
+        </div>
+      )}
 
       <div
         className={[

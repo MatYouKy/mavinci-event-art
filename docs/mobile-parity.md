@@ -3737,3 +3737,8 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM i Mac**: na ekran LED, telewizor i wspólny obraz ekranów można wgrać duży film (np. 500 MB, 4K, MOV) — przed wysłaniem kompresja do MP4 (H.264) 1920 px, do 30 kl./s, bez dźwięku, około 30 MB na minutę Full HD (plik do 180 MB); MP4 do 1920 px i do 60 MB bez zmian. Mac — AVFoundation (szybko, także ProRes i HEVC); CRM — w przeglądarce w trakcie odtwarzania (Chrome, Edge, Safari; czas jak długość filmu, karta w tle — wstrzymane). Opis: `docs/wizualizator.md` (u494).
 - **Telefon**: aplikacja nie ma edytora wizualizacji — nie dotyczy.
 - Bez migracji i zmian na serwerze (magazyn — do 200 MB jak dotąd).
+
+## u495 — Wizualizator: pasek narzędzi widoku jak w Photoshopie
+
+- **CRM i Mac** — przyciski widoku („Światła” … „Cała sala”) w pionowym pasku przy prawej krawędzi: wąski — same ikony z dymkiem po lewej, rozciągnięty (przeciągnięcie lewej krawędzi albo « / ») — ikony z nazwami; szerokość zapamiętana. Ciemne tło marki, włączona warstwa — złote tło (na Macu złote napisy na jasnym tle były słabo widoczne).
+- **Telefon** — bez zmian (wizualizator tylko w CRM i na Macu).

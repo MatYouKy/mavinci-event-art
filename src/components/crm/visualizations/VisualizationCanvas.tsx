@@ -37,7 +37,7 @@ import { PALETTE_MIME, type PaletteChoice } from './VisualizationPalette';
 import { floorPattern, floorPatternUrl, floorPeriod } from './floorPattern';
 import type { VisualizationPowerPoint } from '@/lib/CRM/visualizations/visualizationPower';
 import type { PlanLines, VisualizationPlan } from './visualizationsApi';
-import VisualizationHint from './VisualizationHint';
+import SceneToolRail from './SceneToolRail';
 import VisualizationShortcuts from './VisualizationShortcuts';
 import { sceneShortcuts } from './sceneShortcuts';
 
@@ -1741,90 +1741,74 @@ export default function VisualizationCanvas({
           </button>
         ))}
       </div>
-      <div className="absolute right-2 top-2 flex max-w-[70%] flex-col items-end gap-1">
-        {/* Dymki przycisków nad nimi (u432) — nie zasłaniają suwaków „Światła” pod przyciskami. */}
-        <div className="flex flex-wrap justify-end gap-1">
-          <VisualizationHint placement="top" title={light.on ? 'Wyłącz światła' : 'Światła'}
-            text="Sala przygaszona, urządzenia świecą swoim kolorem, jasnością i kątem — plamy na podłodze i ścianach, snopy w dymie. Zmiany widać od razu.">
-            <button type="button" onClick={() => setLight({ on: !light.on })} aria-pressed={light.on}
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${light.on
-                ? 'border-[#1c1f33] bg-[#1c1f33] text-[#d3bb73]' : 'border-[#1f2330]/15 bg-white/90 text-[#1f2330] hover:bg-white'}`}>
-              <Lightbulb className="h-3.5 w-3.5" />Światła
-            </button>
-          </VisualizationHint>
-          <VisualizationHint placement="top" title={walls ? 'Ukryj ściany' : 'Pokaż ściany'} text="Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.">
-            <button type="button" onClick={() => setWalls((w) => !w)}
-              className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
-              {walls ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Ściany
-            </button>
-          </VisualizationHint>
-          {hasPartitions && (
-            <VisualizationHint placement="top" title={partitions ? 'Ukryj podział sali' : 'Pokaż podział sali'}
-              text="Przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.">
-              <button type="button" onClick={() => setPartitions((p) => !p)} aria-pressed={!partitions}
-                className="flex items-center gap-1 rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-xs text-[#1f2330] shadow-sm hover:bg-white">
-                {partitions ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}Podział
-              </button>
-            </VisualizationHint>
+      {/* Pasek narzędzi widoku (u495): przyciski jeden pod drugim przy prawej krawędzi, panele warstw obok, po lewej. */}
+      <div className="pointer-events-none absolute right-2 top-2 flex max-w-[80%] items-start gap-1.5">
+        <div className="flex min-w-0 flex-col items-end gap-1">
+          {layers.spl && !viewer && (
+            <div className="pointer-events-auto w-60 space-y-1 rounded-lg border border-[#1f2330]/15 bg-white/90 p-2 text-[11px] text-[#1f2330] shadow-sm"
+              title="Każda skrzynia tak samo głośna, spadek z odległością i z kątem od osi (−6 dB na krawędzi pokrycia z karty), bez subwooferów i odbić">
+              {spl ? (
+                <>
+                  <div className="h-2 rounded" style={{ background: `linear-gradient(to right, ${SPL_LEGEND.map((s) => s.color).join(', ')})` }} />
+                  <div className="flex justify-between text-[#1f2330]/70"><span>0 dB</span><span>−{Math.abs(SPL_MAP.floor)} dB</span></div>
+                </>
+              ) : <span className="text-[#1f2330]/70">Brak głośników do predykcji</span>}
+            </div>
           )}
-          {!viewer && ([
-            { key: 'axis', label: 'Oś', title: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
-            { key: 'rings', label: 'Przejścia', title: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },
-            { key: 'coverage', label: 'Pokrycie', title: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
-            { key: 'spl', label: 'Predykcja', title: 'Szacunkowe ciśnienie na wysokości uszu: gdzie najgłośniej i jak się rozchodzi (nie MAPP)', Icon: AudioWaveform },
-            { key: 'power', label: 'Prąd', title: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
-          ] as const).map(({ key, label: text, title, Icon }) => (
-            <VisualizationHint key={key} placement="top" title={text} text={title}>
-              <button type="button" onClick={() => toggleLayer(key)}
-                className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs shadow-sm ${layers[key]
-                  ? 'border-[#1c1f33] bg-[#1c1f33] text-[#d3bb73]' : 'border-[#1f2330]/15 bg-white/90 text-[#1f2330] hover:bg-white'}`}>
-                <Icon className="h-3.5 w-3.5" />{text}
-              </button>
-            </VisualizationHint>
-          ))}
-          <VisualizationHint placement="top" title="Cała sala" text={mode === 'walk' ? 'Gość wraca na miejsce widowni, twarzą do sceny.' : 'Widok tak, żeby było widać całą salę.'}>
-            <button type="button" onClick={() => fit()} aria-label="Cała sala"
-              className="rounded-lg border border-[#1f2330]/15 bg-white/90 px-2 py-1.5 text-[#1f2330] shadow-sm hover:bg-white">
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-          </VisualizationHint>
+          {light.on && (
+            <div className="pointer-events-auto w-60 space-y-1.5 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33]/90 p-2 text-[11px] text-[#e5e4e2] shadow-sm">
+              {([
+                { key: 'ambient', text: 'Sala', title: 'Światło sali (0 — ciemno, tylko urządzenia)' },
+                { key: 'haze', text: 'Dym', title: 'Dym (haze) — snopy w powietrzu' },
+              ] as const).map(({ key, text, title }) => (
+                <label key={key} className="flex items-center gap-2" title={title}>
+                  <span className="w-8 shrink-0">{text}</span>
+                  <input type="range" min={0} max={100} step={1} value={light[key]} aria-label={title}
+                    onChange={(e) => setLight({ [key]: Number(e.target.value) })} className="min-w-0 flex-1 accent-[#d3bb73]" />
+                  <span className="w-9 shrink-0 text-right tabular-nums">{light[key]}%</span>
+                </label>
+              ))}
+              <p className="text-[#e5e4e2]/60">
+                {lightStats.all
+                  ? `Świeci ${lightStats.lit} z ${lightStats.all} urządzeń${viewer ? '' : ' · kolor, jasność i kierunek — w panelu urządzenia'}.`
+                  : 'W scenie nie ma urządzeń oświetleniowych.'}
+              </p>
+            </div>
+          )}
+          {layers.rings && (
+            <div className={`pointer-events-none rounded px-2 py-1 text-[11px] ${conflicts ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#2f9e44]'}`}>
+              {conflicts ? `Za mało przejścia: ${elementsLabel(conflicts)}` : 'Przejścia bez kolizji'}
+            </div>
+          )}
         </div>
-        {layers.spl && !viewer && (
-          <div className="w-60 space-y-1 rounded-lg border border-[#1f2330]/15 bg-white/90 p-2 text-[11px] text-[#1f2330] shadow-sm"
-            title="Każda skrzynia tak samo głośna, spadek z odległością i z kątem od osi (−6 dB na krawędzi pokrycia z karty), bez subwooferów i odbić">
-            {spl ? (
-              <>
-                <div className="h-2 rounded" style={{ background: `linear-gradient(to right, ${SPL_LEGEND.map((s) => s.color).join(', ')})` }} />
-                <div className="flex justify-between text-[#1f2330]/70"><span>0 dB</span><span>−{Math.abs(SPL_MAP.floor)} dB</span></div>
-              </>
-            ) : <span className="text-[#1f2330]/70">Brak głośników do predykcji</span>}
-          </div>
-        )}
-        {light.on && (
-          <div className="w-60 space-y-1.5 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33]/90 p-2 text-[11px] text-[#e5e4e2] shadow-sm">
-            {([
-              { key: 'ambient', text: 'Sala', title: 'Światło sali (0 — ciemno, tylko urządzenia)' },
-              { key: 'haze', text: 'Dym', title: 'Dym (haze) — snopy w powietrzu' },
-            ] as const).map(({ key, text, title }) => (
-              <label key={key} className="flex items-center gap-2" title={title}>
-                <span className="w-8 shrink-0">{text}</span>
-                <input type="range" min={0} max={100} step={1} value={light[key]} aria-label={title}
-                  onChange={(e) => setLight({ [key]: Number(e.target.value) })} className="min-w-0 flex-1 accent-[#d3bb73]" />
-                <span className="w-9 shrink-0 text-right tabular-nums">{light[key]}%</span>
-              </label>
-            ))}
-            <p className="text-[#e5e4e2]/60">
-              {lightStats.all
-                ? `Świeci ${lightStats.lit} z ${lightStats.all} urządzeń${viewer ? '' : ' · kolor, jasność i kierunek — w panelu urządzenia'}.`
-                : 'W scenie nie ma urządzeń oświetleniowych.'}
-            </p>
-          </div>
-        )}
-        {layers.rings && (
-          <div className={`pointer-events-none rounded px-2 py-1 text-[11px] ${conflicts ? 'bg-[#e03131] text-white' : 'bg-white/85 text-[#2f9e44]'}`}>
-            {conflicts ? `Za mało przejścia: ${elementsLabel(conflicts)}` : 'Przejścia bez kolizji'}
-          </div>
-        )}
+        <SceneToolRail groups={[
+          [
+            {
+              key: 'lights', label: 'Światła', title: light.on ? 'Wyłącz światła' : 'Światła', Icon: Lightbulb, on: light.on,
+              text: 'Sala przygaszona, urządzenia świecą swoim kolorem, jasnością i kątem — plamy na podłodze i ścianach, snopy w dymie. Zmiany widać od razu.',
+              onClick: () => setLight({ on: !light.on }),
+            },
+            {
+              key: 'walls', label: 'Ściany', title: walls ? 'Ukryj ściany' : 'Pokaż ściany', Icon: walls ? Eye : EyeOff, on: walls,
+              text: 'Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.', onClick: () => setWalls((w) => !w),
+            },
+            ...(hasPartitions ? [{
+              key: 'partitions', label: 'Podział', title: partitions ? 'Ukryj podział sali' : 'Pokaż podział sali', Icon: partitions ? Eye : EyeOff,
+              on: partitions, text: 'Przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.', onClick: () => setPartitions((p) => !p),
+            }] : []),
+          ],
+          viewer ? [] : ([
+            { key: 'axis', label: 'Oś', text: 'Oś symetrii — elementy przyciągają się do niej', Icon: Crosshair },
+            { key: 'rings', label: 'Przejścia', text: `Pierścienie przejść wokół stołów (przejście ${metres(passage)} m) — kolizje na czerwono`, Icon: CircleDashed },
+            { key: 'coverage', label: 'Pokrycie', text: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
+            { key: 'spl', label: 'Predykcja', text: 'Szacunkowe ciśnienie na wysokości uszu: gdzie najgłośniej i jak się rozchodzi (nie MAPP)', Icon: AudioWaveform },
+            { key: 'power', label: 'Prąd', text: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
+          ] as const).map(({ key, label, text, Icon }) => ({ key, label, title: label, text, Icon, on: layers[key], onClick: () => toggleLayer(key) })),
+          [{
+            key: 'fit', label: 'Cała sala', title: 'Cała sala', Icon: Maximize2, onClick: () => fit(),
+            text: mode === 'walk' ? 'Gość wraca na miejsce widowni, twarzą do sceny.' : 'Widok tak, żeby było widać całą salę.',
+          }],
+        ]} />
       </div>
       <div ref={readout} className="pointer-events-none absolute bottom-9 left-2 rounded bg-white/85 px-2 text-[11px] tabular-nums text-[#1f2330] empty:hidden" />
       {link && onQuickLink && (

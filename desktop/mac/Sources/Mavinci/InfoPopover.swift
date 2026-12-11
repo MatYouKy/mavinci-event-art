@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor private struct InfoPopoverModifier: ViewModifier {
     let title: String
     let text: String
+    let edge: Edge
     @State private var shown = false
     @State private var over = false
 
@@ -21,7 +22,7 @@ import SwiftUI
             })
             .accessibilityLabel(title)
             .accessibilityHint(text)
-            .popover(isPresented: $shown, arrowEdge: .bottom) {
+            .popover(isPresented: $shown, arrowEdge: edge) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.callout.weight(.semibold))
                     if !text.isEmpty {
@@ -42,8 +43,9 @@ import SwiftUI
 }
 
 extension View {
-    /// Dymek „co to”: `title` — nazwa (np. „Zaznacz grupę”), `text` — do czego służy.
-    func infoPopover(_ title: String, _ text: String = "") -> some View {
-        modifier(InfoPopoverModifier(title: title, text: text))
+    /// Dymek „co to”: `title` — nazwa (np. „Zaznacz grupę”), `text` — do czego służy, `edge` — strona przycisku z dymkiem
+    /// (u495: pasek narzędzi wizualizacji przy prawej krawędzi — dymek po lewej).
+    func infoPopover(_ title: String, _ text: String = "", edge: Edge = .bottom) -> some View {
+        modifier(InfoPopoverModifier(title: title, text: text, edge: edge))
     }
 }

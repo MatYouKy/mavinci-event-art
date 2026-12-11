@@ -872,6 +872,14 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
 - Przyciski „Wgraj wideo…” / „Wideo…” (wcześniej „… MP4”), podpowiedź pod nimi: „Wideo: MP4, MOV… — duży plik jest przy
   wgrywaniu kompresowany do 1920 px (około 30 MB na minutę filmu)”. Serwer i magazyn bez zmian.
 
+## Pasek narzędzi widoku jak w Photoshopie (u495)
+
+- **Przyciski jeden pod drugim** (CRM, Mac, link dla klienta) — „Światła”, „Ściany”, „Podział”, „Oś”, „Przejścia”, „Pokrycie”, „Predykcja”, „Prąd” i „Cała sala” stoją w pionowym pasku przy prawej krawędzi widoku, w trzech grupach (sala, warstwy pomocnicze, kamera) oddzielonych kreską. Panele warstw (suwaki „Światła”, legenda „Predykcja”, kolizje „Przejścia”) — obok paska, po lewej.
+- **Wąski i rozciągnięty** — wąski: same ikony, nazwa i opis w dymku po lewej stronie przycisku; rozciągnięty: ikony z nazwami. Zmiana — przeciągnięcie lewej krawędzi paska (w lewo — z nazwami, w prawo — same ikony) albo przycisk « / » na górze paska. Szerokość zapamiętana (CRM — w przeglądarce, Mac — w ustawieniach aplikacji).
+- **Czytelność** — pasek w ciemnym kolorze marki, włączona warstwa ma złote tło i ciemną ikonę, wyłączona — jasną ikonę; wcześniej złote napisy na jasnym tle zlewały się z tłem (Mac).
+- **Dymki z boku** — `VisualizationHint` przyjmuje `placement="left"`, wspólny dymek CRM (`components/UI/Tooltip`) — strony `left` / `right` (z przeniesieniem na drugą stronę, gdy brak miejsca); na Macu `infoPopover(…, edge: .leading)`.
+- **Kod** — CRM `SceneToolRail.tsx` (pasek; przyciski w `VisualizationCanvas.tsx`), Mac `SceneToolRail.swift` (przyciski w `VisualizationCanvasView.toolGroups`).
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.
