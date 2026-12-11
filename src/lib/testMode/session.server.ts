@@ -4,8 +4,10 @@ import { createClient } from '@supabase/supabase-js';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import {
   TEST_MODE_MAX_HOURS,
+  TEST_MODE_MESSAGES,
   bearerTestToken,
   buildTestToken,
+  parseTestToken,
   rollbackApplied,
   testModeBlockBody,
   testModeDecision,
@@ -279,7 +281,7 @@ export async function forwardTestRequest(
   session: TestSession, method: string, path: string, incoming: Headers, body?: ArrayBuffer | null,
 ): Promise<Response> {
   const pathname = path.split('?')[0];
-  const decision = testModeDecision(method, pathname);
+  const decision = testModeDecision(method, pathname, session.kind);
   if (decision.kind === 'block') return testModeErrorResponse(decision.message, 423);
   if (decision.kind === 'logout') return new Response(null, { status: 204 });
   if (decision.kind === 'session') return json(placeholderSession(session), 200);
@@ -415,7 +417,8 @@ export async function openTestSessionFor(input: {
   }
   const target = prepared as { admin_employee_id: string; target_auth_user_id: string; label: string; landing: string };
 
-  await verifyRollbackSupport();
+  // Tryb testera zapisuje naprawdę (konto testowe) — wycofanie zapisów nie jest potrzebne.
+  if (input.kind !== 'tester') await verifyRollbackSupport();
 
   const { data: found, error: userError } = await admin.auth.admin.getUserById(target.target_auth_user_id);
   const email = found?.user?.email;
@@ -481,6 +484,18 @@ export async function revokeAuthSession(accessToken: string) {
     headers: { apikey: ANON_KEY, Authorization: `Bearer ${accessToken}` },
     cache: 'no-store',
   }).catch(() => undefined);
+}
+
+/**
+ * Zapis przez trasę serwera CRM (PDF oferty, konfigurator) z kluczem zastępczym: wolno tylko w trybie testera (konto testowe).
+ * „Widok jako” administratora — błąd 423, bo trasa zapisuje kluczem serwisowym i nie da się tego wycofać. Bez trybu — nic.
+ * Middleware przepuszcza te trasy po ciasteczku trybu (`testerServerWriteAllowed`); tu decyduje sesja zapisana w bazie.
+ */
+export async function assertTestModeServerWrite(token: string | null | undefined) {
+  const key = parseTestToken(token);
+  if (!key) return;
+  const session = await loadTestSession(key.id, key.secret);
+  if (session.kind !== 'tester') throw new TestModeError(TEST_MODE_MESSAGES.server, 423);
 }
 
 /** Opcje `global` klienta Supabase z tokenem z nagłówka: klucz zastępczy trybu testowego — zapytania w imieniu oglądanej osoby. */

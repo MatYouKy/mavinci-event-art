@@ -3703,6 +3703,14 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Zmiana na stronie** (`src/app/(public)/polityka-prywatnosci/page.tsx`): nowa sekcja „9. Facebook i Instagram” (`#facebook-instagram`) — jakie dane przetwarza CRM przy obsłudze profili (identyfikatory i zaszyfrowane klucze dostępu, komentarze i wzmianki, statystyki postów), podstawa prawna i jak usunąć dane (e-mail, odłączenie aplikacji). Adres instrukcji usunięcia danych dla Meta: `https://mavinci.pl/polityka-prywatnosci#facebook-instagram`. Numeracja kolejnych sekcji +1.
 - CRM, Mac i telefon — bez zmian.
 
+## u482 — Szybka wycena w portalu sprzedawcy i tryb testera
+
+- **Portal** (`/seller/szybka-wycena`): jeden ekran z ceną na żywo i „Pobierz PDF”; menu skrócone (reszta pod „Więcej”). Opis: `docs/seller-quick-quote.md`.
+- **CRM** Sprzedawcy → „Szybka wycena”: reguły marki z podglądem; „Tryb testera”: wejście do portalu jako konto testowe (`docs/test-mode.md`).
+- Nowe uprawnienie `presentations_seller_test` (sekcja Prezentacje w edytorze dostępu) — w aplikacji nie zmienia żadnego ekranu.
+- Mobile: nie dotyczy — portal sprzedawcy jest stroną WWW, reguły i tryb testera są w CRM w przeglądarce; aplikacja nie ma ustawień portalu ani trybu testowego dla sprzedawców.
+- Mac: nie dotyczy — portal i ustawienia sprzedawców otwierają się w CRM w przeglądarce.
+
 ## u490 — Wizualizator: przycisk „Podział” (ukrycie ścian przesuwnych)
 
 - **CRM i link dla klienta**: przycisk „Podział” obok „Ściany” (tylko przy rzucie ze ścianami przesuwnymi) — ukrywa przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.
@@ -3718,12 +3726,25 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Telefon**: okno wiadomości ma zwykły tekst — zdjęcia dalej jako załączniki (nie dotyczy).
 - Okna wysyłki dokumentów (oferta, faktura, umowa…) — bez obrazów w treści, jak dotąd.
 
+## u483 — Kreator oferty w portalu: podpowiedzi klienta, sala po zaznaczeniu, pakiety z dodatkami
+
+- Portal (`/seller/offers/new`, `/seller/szybka-wycena`): pola klienta i firmy z natychmiastowymi podpowiedziami kontaktów, sala tylko po zaznaczeniu, pakiet z dodatkami jako karty ze zdjęciami; dodatek bez stawki indywidualnej — cena katalogowa +20%. Opis: `docs/seller-portal.md` („Kreator: klient, sala, pakiety z dodatkami”).
+- Tryb testowy administratora na koncie testowym sprzedawcy = tryb testera (zapis i PDF).
+- Mobile: nie dotyczy — portal sprzedawcy jest stroną WWW; aplikacja nie ma kreatora ofert sprzedawcy (generowanie ofert tylko w CRM i na Macu).
+- Mac: nie dotyczy — portal sprzedawcy otwiera się w przeglądarce.
+
 ## u492 — Wiadomości: obraz w treści jako blok (Mac), „Podgląd” na pasku okna (CRM), klik w podpowiedź adresu (Mac)
 
 - **Mac — obraz w treści**: osobny blok treści — kursor nie staje obok obrazu (na całej jego wysokości), nad i pod obrazem zawsze jest wiersz na tekst (jak w Thunderbirdzie). Klik w obraz — zaznaczenie (rozmiar i „Usuń obraz” na pasku; ⌫ / Delete usuwa, ↩ — nowy wiersz pod obrazem, Esc / strzałki — odznaczenie); ⌫ na początku wiersza pod obrazem zaznacza obraz. Wysyłany HTML: obraz jako blok, bez pustego wiersza przed pierwszym i po ostatnim obrazie. Kod: `MailRichEditor.swift` (skrypt edytora).
 - **CRM — „Podgląd” / „Edycja”**: na dolnym pasku okna, po lewej (na wysokości „Anuluj” i „Wyślij”) we wszystkich oknach wysyłki z `UnifiedEmailComposer` — nowa wiadomość / odpowiedź / przekazanie, oferta, faktura, umowa, kalkulacja, dokument eventu, broszura (nowa i zapisana). Wspólny przycisk `EmailPreviewToggle`.
 - **Mac — podpowiedzi adresatów** (Do / DW / UDW we wszystkich oknach wysyłki): klik w podpowiedź wstawia adres przy wciśnięciu przycisku myszy, pole zostaje w edycji z kursorem za adresem (wcześniej w polu zostawał wpisany fragment). CRM — bez zmian (klik i ↩ wstawiają adres); telefon — bez zmian (listy w przewijanych widokach z `keyboardShouldPersistTaps="handled"`).
 - Telefon: okno wiadomości ma zwykły tekst — obrazy w treści nie dotyczą. Bez migracji.
+
+## u484 — Strefa kasynowa: cena od liczby stołów
+
+- Katalog (migracja `20261212360000_casino_zone_table_pricing.sql`): 1 / 2 / 3 stoły = 1800 / 3000 / 4500 zł, każdy kolejny +1500 zł, ruletka +400 zł, logistyka 700 zł. Portal: karty rodzajów stołów, ilości liczy serwer (`src/lib/seller/tablePackage.ts`).
+- Mobile: nie dotyczy — aplikacja nie konfiguruje ofert (oferty tylko w CRM i na Macu); dane katalogu czyta bez zmian.
+- Mac: nie dotyczy kodu — oferta na Macu korzysta z tych samych dodatków katalogu (ilości wpisuje pracownik, jak w CRM).
 
 ## u493 — Mac: Wstecz / Dalej (historia stron okna)
 

@@ -8,7 +8,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, CalendarSearch, Check, ChevronDow
 import { supabase } from '@/lib/supabase/browser';
 import { sellerCommissionsVisible, sellerMoney, useSellerPortalContext } from '@/lib/seller/portal';
 import SellerDatePicker from '../../_components/SellerDatePicker';
-import SellerClientPicker from '../../_components/SellerClientPicker';
+import SellerClientFields from '@/components/seller/SellerClientFields';
 import SellerEventSchedule from '@/components/seller/SellerEventSchedule';
 import { buildSellerEventSchedule, hasLegacySellerEventRange, sellerEventDaysFrom, validSellerDay, type SellerEventDay } from '@/lib/seller/eventSchedule';
 import SearchCombobox from '@/components/crm/SearchCombobox';
@@ -81,6 +81,8 @@ export default function NewSellerOfferPage() {
   const [arrangements, setArrangements] = useState<SellerArrangements | null>(null);
   const [roomId, setRoomId] = useState('');
   const [roomChanged, setRoomChanged] = useState(false);
+  // Sala / teren tylko po zaznaczeniu (null — jeszcze bez decyzji: zaznaczone, gdy oferta ma już salę).
+  const [venueOn, setVenueOn] = useState<boolean | null>(null);
   const [editingCommercialModel, setEditingCommercialModel] = useState<'markup' | 'commission'>('markup');
   const [catalogAlert, setCatalogAlert] = useState<string | null>(null);
   const [title, setTitle] = useState('Oferta obsługi wydarzenia');
@@ -709,15 +711,16 @@ export default function NewSellerOfferPage() {
 
         {step === 0 && <section aria-labelledby="wizard-step-guest" className="space-y-5 rounded-xl bg-[#1c1f33] p-4 sm:p-5">
           <div><h2 id="wizard-step-guest" className="text-lg uppercase">Klient i termin</h2><p className="mt-1 text-xs text-white/50">Kto zamawia, kiedy i gdzie. Termin jest potrzebny do PDF — szkic zapiszesz bez niego.</p></div>
-          <div>
-            <SellerClientPicker key={`${context.profile.id}:${brandId}`} companyId={brandId}
-              client={{ name: clientName, company: clientCompany, email: clientEmail, phone: clientPhone }}
-              onSelect={(client) => { setClientName(client.name); setClientCompany(client.company); setClientEmail(client.email); setClientPhone(client.phone); setStepError(''); }} />
-            <p className="mt-2 text-xs text-white/50">Wybierz zapisany kontakt albo wpisz dane nowego klienta poniżej.</p>
-          </div>
+          <SellerClientFields key={`${context.profile.id}:${brandId}`} companyId={brandId} inputClass={fieldClass}
+            value={{ name: clientName, company: clientCompany, email: clientEmail, phone: clientPhone }}
+            onChange={(patch) => {
+              if (patch.name !== undefined) setClientName(patch.name);
+              if (patch.company !== undefined) setClientCompany(patch.company);
+              if (patch.email !== undefined) setClientEmail(patch.email);
+              if (patch.phone !== undefined) setClientPhone(patch.phone);
+              setStepError('');
+            }} />
           <div className="grid gap-4 md:grid-cols-2">
-            <label className="text-xs text-white/55">Klient — imię i nazwisko<input autoComplete="off" value={clientName} onChange={(event) => { setClientName(event.target.value); setStepError(''); }} className={`${fieldClass} mt-1.5`} placeholder="np. Anna Kowalska" /></label>
-            <label className="text-xs text-white/55">Firma klienta<input autoComplete="off" value={clientCompany} onChange={(event) => { setClientCompany(event.target.value); setStepError(''); }} className={`${fieldClass} mt-1.5`} placeholder="Opcjonalnie" /></label>
             <label className="text-xs text-white/55">E-mail<input type="email" inputMode="email" autoComplete="off" value={clientEmail} onChange={(event) => setClientEmail(event.target.value)} className={`${fieldClass} mt-1.5`} /></label>
             <label className="text-xs text-white/55">Telefon<input type="tel" inputMode="tel" autoComplete="off" value={clientPhone} onChange={(event) => setClientPhone(event.target.value)} className={`${fieldClass} mt-1.5`} /></label>
           </div>
@@ -731,7 +734,16 @@ export default function NewSellerOfferPage() {
             <label className="text-xs text-white/55">Liczba gości<input type="number" inputMode="numeric" min={1} max={100000} step={1} value={guestCount} onChange={(event) => { setGuestCount(event.target.value); setStepError(''); }} className={`${fieldClass} mt-1.5`} placeholder="np. 120" /></label>
           </div>
           {hotel?.location && <div className="space-y-3 rounded-lg bg-white/[0.03] p-3">
-            <p className="text-sm font-medium">Sala lub teren na zewnątrz · {hotel.location.name}</p>
+            <label className="flex min-h-10 cursor-pointer items-center gap-3 text-sm font-medium">
+              <input type="checkbox" className="h-5 w-5 accent-[#d3bb73]" disabled={saving || arrangements?.can_edit === false}
+                checked={venueOn ?? Boolean(roomId)}
+                onChange={(event) => {
+                  setVenueOn(event.target.checked);
+                  if (!event.target.checked && roomId) { setRoomId(''); setRoomChanged(true); setEventLocation(hotel.location!.name); }
+                }} />
+              Wydarzenie w sali lub na terenie hotelu · {hotel.location.name}
+            </label>
+            {(venueOn ?? Boolean(roomId)) && <>
             <SearchCombobox value={roomId} disabled={saving || arrangements?.can_edit === false}
               options={[
                 ...hotel.location.rooms.map(room => ({ id: room.id, label: `${room.name}${room.kind === 'outdoor' ? ' · teren na zewnątrz' : ''}` })),
@@ -742,6 +754,7 @@ export default function NewSellerOfferPage() {
             {roomId && <details><summary className="flex min-h-10 cursor-pointer items-center text-xs text-[#d3bb73]">Szczegóły i materiały przestrzeni</summary><div className="mt-3"><p className="mb-3 whitespace-pre-wrap text-sm text-white/60">{hotel.location.rooms.find(room => room.id === roomId)?.notes}</p><TechnicalDetailsView value={hotel.location.rooms.find(room => room.id === roomId)?.technical}/></div></details>}
             {!hotel.location.rooms.length && <RoomsRequest />}
             <p className="text-xs text-white/50">Wybrana przestrzeń trafi też do ustaleń realizacji. Bez wyboru pozostanie do uzgodnienia.</p>
+            </>}
           </div>}
           {hotel && !hotel.location && <div className="rounded-lg bg-white/[0.03] p-3"><RoomsRequest /></div>}
           <label className="block text-xs text-white/55">Miejsce wydarzenia<input value={eventLocation} onChange={(event) => setEventLocation(event.target.value)} className={`${fieldClass} mt-1.5`} placeholder={context.profile.organization?.name || 'Hotel / adres'} /></label>

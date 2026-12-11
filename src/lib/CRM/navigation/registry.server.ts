@@ -211,7 +211,8 @@ export const allNavigation: NavigationItemDTO[] = [
         module: 'clients',
         // Opiekun sprzedawców zewnętrznych to pracownik sprzedaży (offers_manage), nie tylko osoba z dostępem do kontaktów.
         // Zakres danych (tylko moi sprzedawcy) wymusza baza: get_my_seller_cockpit / get_crm_seller_directory.
-        anyPermissions: ['contacts_view', 'offers_manage', 'finances_manage'],
+        // `presentations_seller_test` — tryb testera portalu (przycisk „Tryb testera” na tej stronie, u482).
+        anyPermissions: ['contacts_view', 'offers_manage', 'finances_manage', 'presentations_seller_test'],
       },
       {
         // Prezentacje: podgląd — dostęp do ofert albo `presentations_view`; przygotowanie — `presentations_manage` / `offers_manage`

@@ -7,7 +7,7 @@ import { loadReviewHistory } from '@/lib/seller/reviewThread.server';
 import { canConfirmEquipment } from '@/lib/seller/equipmentReview';
 import { createClient } from '@supabase/supabase-js';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
-import { testModeAuthClient, testModeGlobalFor } from '@/lib/testMode/session.server';
+import { assertTestModeServerWrite, testModeAuthClient, testModeGlobalFor } from '@/lib/testMode/session.server';
 import { renderSellerOfferPdf } from '@/lib/seller/renderOfferPdf.server';
 import { deliveryTimestamp, sellerReviewIdentity, type SellerOfferSummaryData } from '@/lib/seller/delivery';
 import { validSellerDay } from '@/lib/seller/eventSchedule';
@@ -218,6 +218,8 @@ export async function GET(request: NextRequest,{params}:{params:{id:string}}){
 
 export async function POST(request: NextRequest,{params}:{params:{id:string}}){
   try{
+    // Tryb testera (konto testowe) zapisuje naprawdę; „widok jako” administratora — 423 (docs/test-mode.md).
+    await assertTestModeServerWrite(request.headers.get('authorization')?.replace(/^Bearer\s+/i,''));
     const {admin,user,actor,state}=await authorize(request,params.id);
     const body=await request.json();
     const offerId=params.id;

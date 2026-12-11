@@ -31,6 +31,7 @@
  *   mavinci_live_wedding_show, mavinci_live_streaming - sekcje aplikacji desktopowej
  * - website_edit - edycja strony WWW (portfolio, usługi, zespół, itp.)
  * - presentations_view, presentations_manage - Strefa sprzedawcy → Prezentacje
+ * - presentations_seller_test - Strefa sprzedawcy → tryb testera portalu (konto testowe; daje go też offers_create / offers_manage, u482)
  * - visualizations_view, visualizations_create, visualizations_manage - Wizualizacje: korzystanie, tworzenie, zarządzanie (u466, u467)
  */
 

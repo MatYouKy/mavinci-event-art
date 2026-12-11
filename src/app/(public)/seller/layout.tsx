@@ -7,6 +7,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   BadgePercent,
   CalendarDays,
+  ChevronDown,
   CalendarSearch,
   CircleUser,
   FileText,
@@ -21,6 +22,7 @@ import {
   Settings,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { sellerAnyCommissionsVisible, useSellerPortalContext } from '@/lib/seller/portal';
@@ -30,18 +32,21 @@ import { HelpButton, HelpDrawerHost } from '@/components/help/HelpDrawer';
 import { SELLER_HELP } from '@/lib/help/sellerHelp';
 import TestModeBar from '@/components/crm/testMode/TestModeBar';
 
+// Menu proste na start (opinie hoteli: portal przytłaczał): najczęstsze czynności na wierzchu, reszta pod „Więcej”.
 const navigation = [
-  { name: 'Pulpit', href: '/seller', icon: LayoutDashboard },
-  { name: 'Moje oferty', href: '/seller/offers', icon: FileText },
-  { name: 'Zapytania', href: '/seller/inquiries', icon: CalendarSearch },
-  { name: 'Kontakty', href: '/seller/contacts', icon: Users },
-  { name: 'Wydarzenia', href: '/seller/realizations', icon: CalendarDays },
-  { name: 'Rozmowy z opiekunem', href: '/seller/messages', icon: MessageSquare },
-  { name: 'Materiały dla hotelu', href: '/seller/materials', icon: QrCode },
-  { name: 'Moje wynagrodzenie', href: '/seller/commissions', icon: BadgePercent },
-  { name: 'Ustawienia', href: '/seller/profile', icon: Settings },
-  { name: 'Pomoc', href: '/seller/help', icon: LifeBuoy },
+  { name: 'Szybka wycena', href: '/seller/szybka-wycena', icon: Zap, primary: true },
+  { name: 'Pulpit', href: '/seller', icon: LayoutDashboard, primary: true },
+  { name: 'Moje oferty', href: '/seller/offers', icon: FileText, primary: true },
+  { name: 'Rozmowy z opiekunem', href: '/seller/messages', icon: MessageSquare, primary: true },
+  { name: 'Zapytania', href: '/seller/inquiries', icon: CalendarSearch, primary: false },
+  { name: 'Wydarzenia', href: '/seller/realizations', icon: CalendarDays, primary: false },
+  { name: 'Kontakty', href: '/seller/contacts', icon: Users, primary: false },
+  { name: 'Materiały dla hotelu', href: '/seller/materials', icon: QrCode, primary: false },
+  { name: 'Moje wynagrodzenie', href: '/seller/commissions', icon: BadgePercent, primary: false },
+  { name: 'Ustawienia', href: '/seller/profile', icon: Settings, primary: false },
+  { name: 'Pomoc', href: '/seller/help', icon: LifeBuoy, primary: true },
 ];
+const MORE_KEY = 'mavinci.seller.navMore';
 // Page names for the top bar on nested routes (the page itself owns the h1).
 const sectionTitle = (pathname: string) => {
   if (pathname === '/seller/offers/new') return 'Kreator oferty';
@@ -124,6 +129,23 @@ export default function SellerLayout({ children }: { children: React.ReactNode }
   );
   // Hidden until MAVINCI reveals commissions for at least one brand of this seller.
   const hasCommissionHistoryAccess = sellerAnyCommissionsVisible(sellerContext);
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    try { setMoreOpen(window.localStorage.getItem(MORE_KEY) === '1'); } catch { /* bez pamięci przeglądarki — zwinięte */ }
+  }, []);
+  const toggleMore = () => setMoreOpen((open) => {
+    try { window.localStorage.setItem(MORE_KEY, open ? '0' : '1'); } catch { /* bez pamięci przeglądarki */ }
+    return !open;
+  });
+  const navBadge = (href: string) => ({
+    '/seller/messages': inboxCounts.messages, '/seller/offers': inboxCounts.offerNotices, '/seller/inquiries': inboxCounts.inquiries,
+    '/seller/commissions': inboxCounts.commissions, '/seller/realizations': inboxCounts.realizations,
+  } as Record<string, number>)[href] || 0;
+  const visibleNavigation = navigation.filter((item) => item.href !== '/seller/commissions' || hasCommissionHistoryAccess);
+  const isActive = (href: string) => pathname === href || (href !== '/seller' && pathname.startsWith(`${href}/`));
+  const secondary = visibleNavigation.filter((item) => !item.primary);
+  // „Więcej” rozwija się samo, gdy jest tam bieżący ekran albo coś nowego.
+  const showMore = moreOpen || secondary.some((item) => isActive(item.href) || navBadge(item.href) > 0);
 
   const handleLogout = async () => {
     await supabase.auth.signOut({ scope: 'local' });
@@ -179,8 +201,25 @@ export default function SellerLayout({ children }: { children: React.ReactNode }
 
             <nav className="flex-1 overflow-y-auto px-4 py-6">
               <ul className="space-y-1">
-                {navigation.filter((item) => item.href !== '/seller/commissions' || hasCommissionHistoryAccess).map((item) => {
-                  const active = pathname === item.href || (item.href !== '/seller' && pathname.startsWith(`${item.href}/`));
+                {[
+                  ...visibleNavigation.filter((item) => item.primary && item.href !== '/seller/help'),
+                  'more' as const,
+                  ...(showMore ? secondary : []),
+                  ...visibleNavigation.filter((item) => item.href === '/seller/help'),
+                ].map((item) => {
+                  if (item === 'more') {
+                    return (
+                      <li key="more">
+                        <button type="button" onClick={toggleMore} aria-expanded={showMore}
+                          className="flex w-full items-center gap-3 rounded-lg px-4 py-3 text-sm font-light text-[#e5e4e2]/50 transition hover:bg-[#d3bb73]/10 hover:text-[#e5e4e2]">
+                          <ChevronDown className={`h-5 w-5 transition-transform ${showMore ? 'rotate-180' : ''}`} />
+                          {showMore ? 'Mniej' : 'Więcej'}
+                          {!showMore && secondary.some((entry) => navBadge(entry.href) > 0) && <span className="ml-auto h-2 w-2 rounded-full bg-rose-500/90" aria-label="Nowe powiadomienia" />}
+                        </button>
+                      </li>
+                    );
+                  }
+                  const active = isActive(item.href);
                   return (
                     <li key={item.href}>
                       <Link

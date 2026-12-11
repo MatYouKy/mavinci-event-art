@@ -22,7 +22,8 @@ type SellerTarget = { kind: 'seller'; id: string; name: string; organization: st
 type HistoryRow = {
   id: string;
   admin: string | null;
-  kind: 'employee' | 'seller';
+  /** `tester` — tryb testera portalu (pracownik na koncie testowym sprzedawcy, Sprzedawcy → „Tryb testera”). */
+  kind: 'employee' | 'seller' | 'tester';
   target: string;
   started_at: string;
   ended_at: string | null;
@@ -305,7 +306,7 @@ export default function TestModePanel() {
                   <tr key={row.id} className="border-t border-white/5">
                     <td className="py-2 pr-3 text-[#e5e4e2]/80">{when(row.started_at)}</td>
                     <td className="py-2 pr-3 text-[#e5e4e2]/80">{row.admin || '—'}</td>
-                    <td className="py-2 pr-3 text-[#e5e4e2]">{row.target}</td>
+                    <td className="py-2 pr-3 text-[#e5e4e2]">{row.target}{row.kind === 'tester' && <span className="ml-2 text-xs text-amber-200/70">tryb testera</span>}</td>
                     <td className="py-2 text-[#e5e4e2]/70">
                       {row.active ? (
                         <span className="inline-flex items-center gap-1 text-amber-200"><ShieldCheck className="h-3.5 w-3.5" />W toku</span>

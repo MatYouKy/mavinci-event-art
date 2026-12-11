@@ -17,7 +17,11 @@ export const TEST_MODE_PROXY_PATH = '/bridge/test-mode/sb';
 export const TEST_MODE_MAX_HOURS = 8;
 export const TEST_TOKEN_SIGNATURE = 'mavinci-test';
 
-export type TestModeKind = 'employee' | 'seller';
+/**
+ * `employee`, `seller` — „widok jako” administratora (zapis wycofany). `tester` — tryb testera portalu sprzedawcy: pracownik
+ * wchodzi na konto testowe sprzedawcy (`seller_test_accounts`) i zapisuje naprawdę (oferty, PDF) — to dane testowe.
+ */
+export type TestModeKind = 'employee' | 'seller' | 'tester';
 export type TestModeLabel = { v: 1; id: string; kind: TestModeKind; label: string; landing: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -51,7 +55,7 @@ export function decodeTestModeLabel(value: string | null | undefined): TestModeL
   try {
     const parsed = JSON.parse(base64UrlDecode(decodeURIComponent(value))) as Partial<TestModeLabel>;
     if (parsed?.v !== 1 || typeof parsed.id !== 'string' || !UUID.test(parsed.id)) return null;
-    if (parsed.kind !== 'employee' && parsed.kind !== 'seller') return null;
+    if (parsed.kind !== 'employee' && parsed.kind !== 'seller' && parsed.kind !== 'tester') return null;
     return {
       v: 1,
       id: parsed.id,
@@ -152,16 +156,36 @@ export const TEST_MODE_MESSAGES = {
   functions: 'Tryb testowy: funkcje serwera Supabase są wyłączone (mogą wysyłać wiadomości albo zapisywać dane).',
   account: 'Tryb testowy: logowanie i zmiana danych konta są wyłączone.',
   other: 'Tryb testowy: to zapytanie jest wyłączone.',
+  testerAccount: 'Tryb testera: logowanie i zmiana danych konta testowego są wyłączone.',
+  testerFunctions: 'Tryb testera: funkcje serwera Supabase (e-maile) są wyłączone na koncie testowym.',
 } as const;
+
+/** Wyjście z trybu testera wraca do strefy sprzedawcy w CRM. */
+export const TESTER_EXIT_LANDING = '/crm/salespeople?tester=1';
+/** Trasy serwera CRM, które portal sprzedawcy wywołuje zapisem (PDF, konfigurator) — w trybie testera działają naprawdę. */
+export const TESTER_SERVER_WRITE_PREFIXES = ['/bridge/seller/offers/', '/bridge/seller/catalog/'] as const;
+export const testerServerWriteAllowed = (pathname: string) => TESTER_SERVER_WRITE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 
 const READ = new Set(['GET', 'HEAD']);
 /** Odczyt plików, który Supabase wykonuje metodą POST: podpisane adresy i lista plików. */
 const STORAGE_READ_POST = ['/storage/v1/object/sign/', '/storage/v1/object/list/'];
 
-/** Co zrobić z zapytaniem do Supabase (`pathname` względem adresu projektu, np. `/rest/v1/events`). */
-export function testModeDecision(method: string, pathname: string): TestModeDecision {
+/**
+ * Co zrobić z zapytaniem do Supabase (`pathname` względem adresu projektu, np. `/rest/v1/events`). Tryb testera (`tester`):
+ * zapis do bazy i plików wykonuje się naprawdę (konto testowe), zmiany konta i funkcje Edge — zablokowane.
+ */
+export function testModeDecision(method: string, pathname: string, kind: TestModeKind = 'employee'): TestModeDecision {
   const verb = method.toUpperCase();
   const read = READ.has(verb);
+  if (kind === 'tester') {
+    if (pathname.startsWith('/rest/v1/') || pathname.startsWith('/storage/v1/')) return { kind: 'forward', rollback: false };
+    if (pathname === '/auth/v1/user') return read ? { kind: 'forward', rollback: false } : { kind: 'block', message: TEST_MODE_MESSAGES.testerAccount };
+    if (pathname === '/auth/v1/token') return verb === 'POST' ? { kind: 'session' } : { kind: 'block', message: TEST_MODE_MESSAGES.testerAccount };
+    if (pathname === '/auth/v1/logout') return { kind: 'logout' };
+    if (pathname.startsWith('/auth/v1/')) return { kind: 'block', message: TEST_MODE_MESSAGES.testerAccount };
+    if (pathname.startsWith('/functions/v1/')) return { kind: 'block', message: TEST_MODE_MESSAGES.testerFunctions };
+    return { kind: 'block', message: TEST_MODE_MESSAGES.other };
+  }
   if (pathname.startsWith('/rest/v1/')) return { kind: 'forward', rollback: !read };
   if (pathname === '/auth/v1/user') return read ? { kind: 'forward', rollback: false } : { kind: 'block', message: TEST_MODE_MESSAGES.account };
   if (pathname === '/auth/v1/token') return verb === 'POST' ? { kind: 'session' } : { kind: 'block', message: TEST_MODE_MESSAGES.account };

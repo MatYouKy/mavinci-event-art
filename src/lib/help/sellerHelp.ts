@@ -7,7 +7,7 @@ import type { HelpManual } from './helpTypes';
  *
  * Treść zatwierdza opiekun sprzedawców (decyzja 15.11.2026, AGENTS.md) w dokumencie „Instrukcje do zatwierdzenia”:
  * https://claude.ai/artifact/FgT91hYw1CrY8aKN1P7Nsq
- * Zatwierdzono: jeszcze nie — pierwsza wersja czeka na przegląd.
+ * Zatwierdzono: jeszcze nie — pierwsza wersja czeka na przegląd. Rozdział „Szybka wycena” (u482, 10.12.2026) — nowy, do przeglądu.
  */
 export const SELLER_HELP: HelpManual = {
   audience: 'seller',
@@ -32,6 +32,27 @@ export const SELLER_HELP: HelpManual = {
       faq: [
         { q: 'Czym różni się przyjęcie oferty od potwierdzenia wydarzenia?', a: 'Opiekun najpierw przyjmuje ofertę (sprawdza możliwości). Potem osobno potwierdza termin i przygotowanie wydarzenia. Oba kroki widzisz na osi.' },
         { q: 'Czy muszę czekać na opiekuna, zanim pokażę ofertę klientowi?', a: 'Nie, jeśli ceny są z Twojego cennika. Gdy dodasz pozycję własną albo obniżysz cenę poniżej stawki, kreator sam poprosi opiekuna o zgodę. PDF dla klienta i link odblokują się po zgodzie.' },
+      ],
+    },
+    {
+      id: 'szybka-wycena',
+      title: 'Szybka wycena',
+      summary: 'Najszybsza droga do ceny i PDF: ustawiasz kilka rzeczy na jednym ekranie, a cena liczy się od razu.',
+      steps: [
+        'Wybierz rodzaj wydarzenia, np. wesele albo event firmowy.',
+        'Ustaw liczbę gości suwakiem albo przyciskami „−” i „+”. Jeśli jest suwak czasu, ustaw też godziny.',
+        'Wybierz poziom: każdy kafelek pokazuje od razu swoją cenę.',
+        'Dobierz dodatki. Przy każdym widzisz, o ile zmieni się cena.',
+        'Wpisz klienta i datę wydarzenia, a potem „Pobierz PDF oferty”.',
+      ],
+      notes: [
+        'Ceny pochodzą z Twojego cennika MAVINCI. Pod „Co zawiera” zobaczysz wszystkie pozycje.',
+        '„Zapisz szkic” zapisuje ofertę bez PDF — dokończysz ją później w „Moich ofertach”.',
+        '„Dopracuj” otwiera tę samą ofertę w pełnym kreatorze: marża, rabat, własne pozycje, dane klienta.',
+      ],
+      faq: [
+        { q: 'Nie widzę szybkiej wyceny dla mojej marki.', a: 'Opiekun jeszcze jej nie ustawił. Przygotuj ofertę w kreatorze albo napisz do opiekuna.' },
+        { q: 'Czy szybka wycena wymaga zgody opiekuna na cenę?', a: 'Nie. Ceny są z Twojego cennika, więc PDF możesz od razu przekazać klientowi.' },
       ],
     },
     {
@@ -72,7 +93,8 @@ export const SELLER_HELP: HelpManual = {
       title: 'Kreator oferty krok po kroku',
       summary: 'Kreator ma trzy kroki: klient i termin, usługi, podsumowanie. Każdy krok pokazuje listę braków przed przejściem dalej.',
       steps: [
-        'Klient i termin — wybierz zapisany kontakt albo wpisz nowego klienta. Dodaj dni wydarzenia, liczbę gości i salę.',
+        'Klient i termin — zacznij pisać imię albo firmę, a kreator podpowie Twoje kontakty. Dodaj dni wydarzenia i liczbę gości. Salę wybierzesz po zaznaczeniu „Wydarzenie w sali lub na terenie hotelu”.',
+        'Pakiet z dodatkami, np. strefa kasynowa — wybierz, ile stołów każdego rodzaju, przyciskami − i +. Cena zależy od łącznej liczby stołów, logistyka dolicza się sama.',
         'Usługi — dodaj usługi z katalogu MAVINCI. Możesz dodać własną pozycję hotelu.',
         'Do rozważenia przez klienta — opcjonalne propozycje. Są w PDF osobno, poza sumą oferty.',
         'Podsumowanie — sprawdź ceny, tytuł, ważność i wstęp dla klienta. Zapisz i wygeneruj PDF.',
@@ -190,6 +212,7 @@ export const SELLER_HELP: HelpManual = {
     commission: { text: 'Kwota prowizji pojawi się, gdy opiekun włączy jej widoczność. Liczy się od zysku po kosztach wydarzenia.', chapter: 'wynagrodzenie' },
   },
   chapterFor(pathname) {
+    if (pathname.startsWith('/seller/szybka-wycena')) return 'szybka-wycena';
     if (pathname === '/seller/offers/new' || pathname.startsWith('/seller/products/')) return 'kreator';
     if (/^\/seller\/offers\/[^/]+/.test(pathname)) return 'wysylka';
     if (pathname.startsWith('/seller/offers')) return 'jak-to-dziala';

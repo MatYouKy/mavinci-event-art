@@ -65,6 +65,44 @@ Migracja: `supabase/migrations/20261115190000_seller_onboarding_and_demo_join.sq
 
 `get_seller_event_summary(p_event)` (sesja sprzedawcy) — „Moje wynagrodzenie” (przy każdym wydarzeniu „Podsumowanie wydarzenia — skąd ta kwota”, `?event=<id>` otwiera to wydarzenie) i realizacja z portalu. Dostęp: sprzedawca jest w podsumowaniu wydarzenia (albo ma wpis prowizji w wydarzeniu) i marka ma widoczne wynagrodzenie. Wynik: `{event{id, name, date, end_date, location, cancelled}, source forecast|submitted|approved, as_of, base_rule profit|revenue_minus_subcontractors, forecast, lines[{kind, category, name, net_amount, date, to_confirm}], totals{revenue_net, subcontractor_net, direct_cost_net, team_net, external_commission_lines, event_costs_net, profit_before_external, external_commission_auto, own_commission_cost, other_sellers_cost, profit_net, partner_base, rounding_difference}, mine{rate, rate_label, base, amount, company_cost, payment_method, dividend_tax_rate}|null, commissions[{id, entry_kind, status, amount, paid_amount, offset_amount}]}` — typy i odczyt: `src/lib/seller/sellerEventSummary.ts`. Wysłane / zatwierdzone podsumowanie = wersja z chwili wysłania / zatwierdzenia (`event_settlement_versions`), inaczej prognoza. Pozycje włączone do podsumowania z kwotą netto; ekipa jedną kwotą (bez nazwisk i stawek), prowizje / narzuty innych sprzedawców bez nazwisk; bez prowizji pracowników, notatek, opisów i autorów zmian. Starsze zatwierdzenia (sprzed zasady „od zysku”) mają `base_rule = revenue_minus_subcontractors` i taki opis.
 
+## Szybka wycena i tryb testera (u482)
+
+- **Szybka wycena** (`/seller/szybka-wycena`) — pierwszy ekran dla hotelu: rodzaj wydarzenia, liczba gości, czas, poziom
+  i dodatki, cena na żywo, „Pobierz PDF”. Reguły ustawia opiekun / sprzedaż w CRM: Sprzedawcy → „Szybka wycena”.
+  Opis: `docs/seller-quick-quote.md`. Menu portalu skrócone — reszta pod „Więcej”.
+- **Tryb testera** — pracownicy wchodzą do portalu jako konto testowe jednym kliknięciem (Sprzedawcy → „Tryb testera”).
+  Opis: `docs/test-mode.md` („Tryb testera portalu sprzedawcy”).
+
+## Kreator: klient, sala, pakiety z dodatkami (u483)
+
+- **Klient i firma** (`SellerClientFields`, kreator i szybka wycena): pola same podpowiadają kontakty sprzedawcy. Lista
+  `sales_partner_clients` (RLS — własne, nieusunięte) wczytuje się raz, filtr działa przy każdym znaku w przeglądarce
+  (bez polskich znaków, kilka słów). Osoba → imię i nazwisko, firma, e-mail, telefon; organizacja → firma i osoby tej
+  organizacji na górze podpowiedzi. Osobne pole „Twoi zapisani klienci” zniknęło; „Zapisz klienta do moich kontaktów” —
+  pod polami, tylko dla danych spoza kontaktów.
+- **Sala lub teren** — dopiero po zaznaczeniu „Wydarzenie w sali lub na terenie hotelu” (odznaczenie usuwa wybraną salę
+  z oferty). Oferta z zapisaną salą otwiera się zaznaczona.
+- **Pakiet z dodatkami** (np. „Strefa kasynowa”, `SellerAddonPackage` w `SellerProductConfigurator`): zdjęcie i opis pakietu,
+  „W cenie pakietu”, pozycje liczone raz za realizację (jednostka „realizacja”, np. logistyka) — doliczane automatycznie, bez
+  pola; dodatki jako karty ze zdjęciem wariantu (dopasowanie po nazwie: „Dodatkowy stół ruletka” ↔ wariant „Stół ruletka”,
+  `addonVariantMatch.ts`, test `tests/addon-variant-match.test.mts`), ceną i −/+; podsumowanie z sumą. Zdjęcia (podpisane
+  adresy) zwraca `GET /bridge/seller/catalog/[id]/configuration` w `presentation` — poza kluczem rewizji.
+- **Cena dodatku bez stawki indywidualnej** = cena katalogowa +20% (jak cena produktu w `resolve_seller_product_price`).
+  Dotąd dodatek bez stawki był „do wyceny przez opiekuna” i blokował zapis (np. logistyka strefy kasynowej). Dodatek
+  oznaczony w katalogu jako wycena indywidualna zostaje „Cena u opiekuna” i blokuje zatwierdzenie z komunikatem.
+  Stawki składników magazynowych (scena, LED) — bez zmian (bez dziedziczenia).
+- **Pakiet liczony od liczby stołów** (u484, `src/lib/seller/tablePackage.ts`, test `tests/table-package.test.mts`): gdy pakiet ma
+  warianty (rodzaje) i dodatek „ponad limit” w jednostce „stół”, portal pokazuje karty rodzajów (zdjęcie wariantu, −/+),
+  a ilości dodatków w jednostce „stół” liczy serwer z wybranych rodzajów (`table_counts` w zapisie wyceny; „ponad limit” =
+  łączna liczba stołów, dodatek ilościowy z nazwą wariantu = liczba stołów tego rodzaju). Wybór zostaje w konfiguracji
+  (`seller_table_counts`) do ponownej edycji, opis pozycji: „Stoły: 2 × Stół blackjack, 1 × Stół ruletka”. Pozycje „raz za
+  realizację” (logistyka) — ilość zawsze z katalogu, także gdy przeglądarka przyśle inną.
+  Strefa kasynowa (migracja `20261212360000_casino_zone_table_pricing.sql`, ceny katalogowe netto): 1 stół 1800 zł, 2 stoły
+  3000 zł, 3 stoły 4500 zł, każdy kolejny +1500 zł, ruletka +400 zł / stół, logistyka 700 zł; wariant ruletki 1800 zł
+  (dopłata jest dodatkiem). W CRM: w obu pozycjach „Stoły …” łączna liczba stołów, w dopłacie — liczba ruletek.
+- **Tryb testowy na koncie testowym**: wejście administratora z Ustawień → „Tryb testowy” na sprzedawcę oznaczonego jako
+  konto testowe otwiera tryb testera (zapis i PDF działają). Prawdziwy hotel — nadal „widok jako” z wycofanym zapisem.
+
 ## Szybkie zapytania i kod QR
 
 - **„Sprawdź termin”** w portalu (`submit_seller_inquiry`): gość, e-mail albo telefon, data (nie z przeszłości), liczba gości, rodzaj (`wedding|conference|gala|party|corporate|other`), miejsce, budżet netto, uwagi. Idempotentne po `p_request_id`. Trafia do opiekuna (i zastępcy; bez nich — do administratorów).

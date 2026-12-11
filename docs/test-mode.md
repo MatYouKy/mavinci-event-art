@@ -85,6 +85,30 @@ pracowników to zwykłe przyjęcie przez administratora (to samo jest w karcie e
   nie wygasła i należy do administratora (`private.test_mode_session_admin`), i wykonuje przyjęcie w imieniu tego administratora.
 - Inne zapisy w trybie testowym bez zmian (wycofane albo zablokowane).
 
+## Tryb testera portalu sprzedawcy (u482)
+
+Pracownicy testują portal hotelu bez logowania na „fałszywych” sprzedawców. Sprzedawcy → przycisk **„Tryb testera”**
+(`SellerTesterPanel`) → „Wejdź do portalu” przy koncie testowym. Migracja `20261212350000_seller_quick_quote_and_tester.sql`.
+
+- **Kto**: administrator, uprawnienie „Strefa sprzedawcy — tryb testera” (`presentations_seller_test`) albo tworzenie /
+  zarządzanie ofertami (`offers_create`, `offers_manage`) — `private.seller_tester_employee`. Bez prawa przycisk się nie pokazuje.
+- **Na kogo**: tylko sprzedawców oznaczonych przez administratora jako **konto testowe** (`seller_test_accounts`, osobna tabela —
+  zmiana profilu sprzedawcy przelicza prowizje), aktywnych, z włączonym portalem i kontem logowania. Oznaczanie: w tym samym
+  oknie, „Oznacz jako testowe” / „Zdejmij oznaczenie” (`set_seller_test_account`, tylko administrator), lista:
+  `get_seller_tester_state()`.
+- **Sesja**: ten sam mechanizm co „widok jako” (sesja w tle, klucz zastępczy, `private.test_mode_sessions`), rodzaj `tester`
+  (`test_mode_prepare` / `test_mode_open` sprawdzają prawo testera i oznaczenie konta). Pasek „Tryb testera · konto: … · zmiany
+  zapisują się na koncie testowym”, „Wyjdź z trybu” wraca do `/crm/salespeople?tester=1`. Jedna sesja na pracownika; kilka osób
+  może testować to samo konto naraz. 8 godzin. Wpis w dzienniku wejść (Ustawienia → „Tryb testowy”, oznaczenie „tryb testera”).
+- **Zapis jest prawdziwy** (konto testowe): baza i pliki bez wycofania (`testModeDecision(…, 'tester')`), trasy portalu
+  z zapisem — PDF oferty i konfigurator (`/bridge/seller/offers/*`, `/bridge/seller/catalog/*`) — przepuszcza middleware po
+  ciasteczku trybu, a same trasy sprawdzają rodzaj sesji w bazie (`assertTestModeServerWrite`): „widok jako” administratora
+  dostaje tam nadal 423. Zablokowane: funkcje Edge (e-maile), zmiana hasła i danych konta, pozostałe zapisy serwera CRM.
+  Bez sprawdzania wycofania przy wejściu (nie jest potrzebne).
+- Oferty konta testowego trafiają do jego opiekuna jak każde inne — ustaw opiekunem osobę, która testuje także stronę opiekuna.
+- Mac i telefon: nie dotyczy (portal sprzedawcy jest w przeglądarce; `/bridge/test-mode/start` z kluczem w nagłówku odrzuca
+  rodzaj `tester`).
+
 ## Aplikacja na Maca
 
 Ustawienia (⌘,) → „Tryb testowy” (tylko administrator, tylko pracownicy — widok portalu sprzedawcy sprawdza się w przeglądarce).

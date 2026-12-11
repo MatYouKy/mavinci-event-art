@@ -5,8 +5,10 @@ import {
   TEST_MODE_MESSAGES,
   TEST_MODE_NATIVE_BODY_LIMIT,
   bearerTestToken,
+  decodeTestModeLabel,
   jsonBodyOp,
   testModeNativeReadAllowed,
+  testerServerWriteAllowed,
 } from '@/lib/testMode/shared';
 
 /*
@@ -16,6 +18,10 @@ import {
  * e-mail, wystawić dokument albo zapisać plik naprawdę. Wyjątek dla aplikacji natywnych: odczyty natywnego API wysyłane
  * metodą POST (`testModeNativeReadAllowed`, np. synchronizacja). Zapytania do bazy idą przez `/bridge/test-mode/sb` (zapis
  * wycofany). Bez trybu testowego — nic się nie zmienia.
+ *
+ * Tryb testera portalu sprzedawcy (konto testowe, zapis prawdziwy): przepuszczamy trasy sprzedawcy z PDF oferty
+ * i konfiguratorem (`testerServerWriteAllowed`). Ciasteczko z rodzajem trybu można podrobić, więc trasy same sprawdzają
+ * rodzaj sesji w bazie (`assertTestModeServerWrite`) — „widok jako” dostaje tam 423.
  */
 
 const blocked = () =>
@@ -51,6 +57,8 @@ export async function middleware(request: NextRequest) {
   const serverAction = request.headers.has('next-action');
   if (!serverAction && (method === 'GET' || method === 'HEAD' || method === 'OPTIONS')) return NextResponse.next();
   if (bearerMode && !serverAction && method === 'POST' && (await nativeRead(request))) return NextResponse.next();
+  if (cookieMode && !serverAction && testerServerWriteAllowed(request.nextUrl.pathname)
+    && decodeTestModeLabel(request.cookies.get(TEST_MODE_COOKIE)?.value)?.kind === 'tester') return NextResponse.next();
   return blocked();
 }
 

@@ -21,6 +21,7 @@ export const dynamic = 'force-dynamic';
 
 /*
  * Wejście w tryb testowy „widok jako” (`docs/test-mode.md`). Tylko administrator (sprawdza baza: `test_mode_prepare`).
+ * Rodzaj `tester` — tryb testera portalu sprzedawcy: pracownik z prawem testowania wchodzi na konto testowe (tylko przeglądarka).
  * Serwer sprawdza, że baza wycofuje zapisy próbne, otwiera w tle sesję wybranej osoby (link logowania wygenerowany na
  * serwerze — bez e-maila) i zapisuje ją zaszyfrowaną (`openTestSessionFor`).
  * - Przeglądarka (Ustawienia → „Tryb testowy”, ciasteczka): ciasteczko sesji podmienione na sesję zastępczą; sesja
@@ -49,7 +50,7 @@ export async function POST(request: Request) {
   } catch {
     return fail('Nieprawidłowe dane.', 400);
   }
-  const kind: TestModeKind | null = body.kind === 'employee' ? 'employee' : body.kind === 'seller' ? 'seller' : null;
+  let kind: TestModeKind | null = body.kind === 'employee' ? 'employee' : body.kind === 'seller' ? 'seller' : body.kind === 'tester' ? 'tester' : null;
   const targetId = typeof body.id === 'string' && UUID.test(body.id) ? body.id : null;
   if (!kind || !targetId) return fail('Wybierz osobę.', 400);
   const userAgent = request.headers.get('user-agent');
@@ -59,6 +60,7 @@ export async function POST(request: Request) {
       // Mac / telefon: administrator rozpoznany po własnym kluczu; sesja zastępcza w odpowiedzi (bez ciasteczek).
       if (parseTestToken(bearer)) return fail('Jesteś już w trybie testowym — najpierw wyjdź z trybu.', 409);
       if (kind !== 'employee') {
+        if (kind === 'tester') return fail('Tryb testera portalu sprzedawcy włączysz w CRM w przeglądarce (Sprzedawcy → „Tryb testera”).', 400);
         return fail('Widok sprzedawcy zewnętrznego sprawdzisz w CRM w przeglądarce (Ustawienia → „Tryb testowy”).', 400);
       }
       const { data: auth, error } = await createSupabaseAdminClient().auth.getUser(bearer);
@@ -77,6 +79,12 @@ export async function POST(request: Request) {
 
     const cookieStore = cookies();
     if (isTestModeCookies(cookieStore.getAll())) return fail('Jesteś już w trybie testowym — najpierw wyjdź z trybu.', 409);
+    // Konto testowe sprzedawcy (Sprzedawcy → „Tryb testera”) także z Ustawień → „Tryb testowy”: zapis prawdziwy i PDF działa,
+    // zamiast „widoku jako” z wycofanym zapisem. Prawdziwy hotel — bez zmian (zapis wycofany).
+    if (kind === 'seller') {
+      const { data: testAccount } = await createSupabaseAdminClient().from('seller_test_accounts').select('sales_partner_id').eq('sales_partner_id', targetId).maybeSingle();
+      if (testAccount) kind = 'tester';
+    }
 
     // Sesja administratora: odświeżona przy sprawdzeniu (nowe klucze) trafia do kopii przywracanej po wyjściu — bez tego stary
     // klucz odświeżania byłby już zużyty i po wyjściu trzeba by logować się ponownie.
@@ -98,7 +106,7 @@ export async function POST(request: Request) {
     const base = `sb-${SUPABASE_PROJECT_REF}-auth-token`;
     const adminCookies = adminStore.getAll().filter((cookie) => isChunkLike(cookie.name, base) && cookie.value)
       .map(({ name, value }) => ({ name, value }));
-    const opened = await openTestSessionFor({ adminAuthUserId: auth.user.id, kind, targetId, userAgent, adminCookies });
+    const opened = await openTestSessionFor({ adminAuthUserId: auth.user.id, kind: kind!, targetId, userAgent, adminCookies });
 
     const placeholder = placeholderSession(opened);
     const chunks = createChunks(base, `base64-${stringToBase64URL(JSON.stringify(placeholder))}`);
@@ -114,7 +122,7 @@ export async function POST(request: Request) {
       response.cookies.set(chunk.name, chunk.value, { path: '/', sameSite: 'lax', httpOnly: false, secure, maxAge });
     }
     response.cookies.set(TEST_MODE_KEY_COOKIE, `${opened.id}.${opened.secret}`, { path: '/', sameSite: 'lax', httpOnly: true, secure, maxAge });
-    response.cookies.set(TEST_MODE_COOKIE, encodeTestModeLabel({ v: 1, id: opened.id, kind, label: opened.label, landing: opened.landing }), {
+    response.cookies.set(TEST_MODE_COOKIE, encodeTestModeLabel({ v: 1, id: opened.id, kind: opened.kind, label: opened.label, landing: opened.landing }), {
       path: '/', sameSite: 'lax', httpOnly: false, secure, maxAge,
     });
     return response;

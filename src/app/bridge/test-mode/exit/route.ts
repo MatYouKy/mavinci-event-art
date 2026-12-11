@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { isChunkLike } from '@supabase/ssr';
 import { SUPABASE_PROJECT_REF } from '@/lib/supabase/projectUrl';
-import { TEST_MODE_COOKIE, TEST_MODE_KEY_COOKIE, bearerTestToken, parseTestKey } from '@/lib/testMode/shared';
+import { TEST_MODE_COOKIE, TEST_MODE_KEY_COOKIE, bearerTestToken, parseTestKey, TESTER_EXIT_LANDING } from '@/lib/testMode/shared';
 import { closeTestSession, forgetTestSession, readTestSessionRow } from '@/lib/testMode/session.server';
 
 export const runtime = 'nodejs';
@@ -51,11 +51,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ active: false }, { headers: { 'Cache-Control': 'no-store' } });
   }
   let adminCookies: Array<{ name: string; value: string }> = [];
+  let tester = false;
   if (key) {
     try {
       const found = await readTestSessionRow(key.id, key.secret);
       if (found) {
         adminCookies = found.payload?.admin_cookies || [];
+        tester = found.row.kind === 'tester';
         await closeTestSession(key.id, 'exit');
       }
     } catch (error) {
@@ -68,7 +70,7 @@ export async function POST(request: Request) {
   const secure = new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production';
   const restored = new Set(adminCookies.map((cookie) => cookie.name));
   const response = NextResponse.json(
-    { active: true, landing: adminCookies.length ? '/crm/settings?tab=test' : '/login' },
+    { active: true, landing: adminCookies.length ? (tester ? TESTER_EXIT_LANDING : '/crm/settings?tab=test') : '/login' },
     { headers: { 'Cache-Control': 'no-store' } },
   );
   for (const cookie of cookieStore.getAll()) {

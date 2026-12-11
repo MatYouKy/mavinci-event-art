@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, ArrowRight, BadgePercent, CalendarCheck, CalendarSearch, CheckCircle2, FileText, Hourglass, Loader2, Plus, RefreshCw, Send } from 'lucide-react';
+import { AlertTriangle, ArrowRight, BadgePercent, CalendarCheck, CalendarSearch, CheckCircle2, FileText, Hourglass, Loader2, Plus, RefreshCw, Send, Zap } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { sellerAnyCommissionsVisible, sellerCommissionsVisible, sellerMoney, useSellerPortalContext } from '@/lib/seller/portal';
 import { loadSellerOfferDeliveries, loadSellerOfferPdfs, sellerOfferStage, sellerOfferToneClass, type SellerOfferDelivery } from '@/lib/seller/offerStatus';
@@ -140,9 +140,18 @@ export default function SellerDashboard() {
           </div>
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <Link href="/seller/inquiries" className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-white/[0.06] px-4 py-2.5 text-sm hover:bg-white/10 sm:flex-none"><CalendarSearch className="h-4 w-4 text-[#d3bb73]" />Sprawdź termin</Link>
-            <Link href="/seller/offers/new" className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-[#d3bb73] px-5 py-2.5 text-sm font-medium text-[#111522] sm:flex-none"><Plus className="h-4 w-4" />Przygotuj ofertę</Link>
+            <Link href="/seller/offers/new" className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-white/[0.06] px-4 py-2.5 text-sm hover:bg-white/10 sm:flex-none"><Plus className="h-4 w-4 text-[#d3bb73]" />Kreator oferty</Link>
           </div>
         </header>
+
+        <Link href="/seller/szybka-wycena" className="group flex flex-wrap items-center gap-4 rounded-2xl bg-gradient-to-r from-[#d3bb73]/20 via-[#d3bb73]/10 to-transparent p-5 transition hover:from-[#d3bb73]/25 sm:p-6">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#d3bb73] text-[#111522]"><Zap className="h-6 w-6" aria-hidden /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-lg font-medium text-[#e5e4e2]">Szybka wycena</span>
+            <span className="block text-sm text-white/55">Liczba gości, kilka suwaków i cena od razu. PDF dla klienta w minutę.</span>
+          </span>
+          <span className="flex items-center gap-2 text-sm font-medium text-[#d3bb73]">Wyceń teraz <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" /></span>
+        </Link>
 
         <SellerWelcomeChecklist context={context} offerCount={offers.length} onboarding={onboarding} />
         <SellerOnboardingGuide context={context} onboarding={onboarding} autoOpen={!loadingOffers && !offersError && offers.length === 0} />

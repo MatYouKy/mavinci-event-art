@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
-import { testModeAuthClient, testModeGlobalFor } from '@/lib/testMode/session.server';
+import { assertTestModeServerWrite, testModeAuthClient, testModeGlobalFor } from '@/lib/testMode/session.server';
 import { sellerConfigurationCatalog, applySellerSelection } from '@/lib/seller/productConfiguration.server';
 import { configurationPrice, validateConfiguration } from '@/lib/CRM/Offers/offerAddons';
 import { calculateModular, modularScope, modularTitle } from '@/lib/CRM/Offers/modularProduct';
 import { isSellerLedPackage, sellerLedPackageScope } from '@/lib/seller/ledPackage';
 import { missingSellerConfigurationRate } from '@/lib/seller/productSelection';
+import { applyTableCounts, isTableDrivenAddon, tableCountsSummary, tableTotal } from '@/lib/seller/tablePackage';
+import type { ProductAddon } from '@/lib/CRM/Offers/offerAddons';
+
+/** Pozycja liczona raz za realizację (np. logistyka) — ilość zawsze z katalogu, nie z przeglądarki. */
+const automaticAddon = (addon: ProductAddon) => addon.kind === 'quantity' && addon.unit === 'realizacja' && addon.quantity >= 1;
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,6 +56,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
 
 export async function PUT(request: NextRequest, { params }: { params: { id: string } }) {
   try {
+    await assertTestModeServerWrite(request.headers.get('authorization')?.replace(/^Bearer\s+/i, ''));
     const a = await authorize(request, params.id);
     if (!a.crm) throw new Error('Stawki indywidualne ustala opiekun w CRM.');
     const body = await request.json();
@@ -73,6 +79,7 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   try {
+    await assertTestModeServerWrite(request.headers.get('authorization')?.replace(/^Bearer\s+/i, ''));
     const a = await authorize(request, params.id);
     if (a.crm) throw new Error('Ten zapis jest przeznaczony dla portalu sprzedawcy.');
     const raw = await request.text();
@@ -81,7 +88,20 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     const catalog = await sellerConfigurationCatalog(a.admin, a.partner, a.company, params.id, a.basePrice);
     if (catalog.revision !== body.revision) throw new Error('Zmieniły się stawki lub składniki. Otwórz ponownie konfigurator i sprawdź nową wycenę.');
     if (catalog.rates.some(r => r.key === 'stage:deck' && r.price === null)) throw new Error('Opiekun musi uzupełnić Twoją cenę blatu. Brak ceny nie oznacza bezpłatnego produktu.');
-    const configuration = applySellerSelection(catalog.configuration, body.configuration);
+    let configuration = applySellerSelection(catalog.configuration, body.configuration);
+    if (!configuration.modular) {
+      const template = new Map(catalog.configuration.addons.map((addon) => [addon.id, addon]));
+      configuration = { ...configuration, addons: configuration.addons.map((addon) => {
+        const original = template.get(addon.id);
+        return original && automaticAddon(original) ? { ...addon, quantity: original.quantity, enabled: original.enabled } : addon;
+      }) };
+    }
+    // Pakiet liczony od liczby stołów: ilości dodatków „stół” wynikają z wybranych rodzajów (`tablePackage.ts`).
+    const tableVariants = catalog.table_variants;
+    if (tableVariants?.length) {
+      configuration = applyTableCounts(configuration, tableVariants, body.table_counts);
+      if (tableTotal((configuration as unknown as { seller_table_counts: Record<string, number> }).seller_table_counts) < 1) throw new Error('Wybierz co najmniej jeden stół.');
+    }
     const missing = missingSellerConfigurationRate(configuration, catalog.rates);
     if (missing) throw new Error(missing);
     if (configuration.modular) configuration.base_unit_price = calculateModular(configuration.modular).total;
@@ -89,7 +109,10 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     if (error) throw new Error(error.replace('Uzupełnij stawkę:', 'Poproś opiekuna o wycenę:'));
     const price = configurationPrice(configuration);
     const name = configuration.modular ? modularTitle(configuration.modular) : catalog.name;
-    const description = isSellerLedPackage(configuration) ? sellerLedPackageScope(configuration).join('\n') : configuration.modular ? modularScope(configuration.modular).join('\n') : configuration.addons.filter(a => a.enabled || a.quantity > 0).map(a => a.name).join('\n');
+    const tableSummary = tableVariants?.length
+      ? `Stoły: ${tableCountsSummary(tableVariants, (configuration as unknown as { seller_table_counts: Record<string, number> }).seller_table_counts)}` : '';
+    const description = isSellerLedPackage(configuration) ? sellerLedPackageScope(configuration).join('\n') : configuration.modular ? modularScope(configuration.modular).join('\n')
+      : [tableSummary, ...configuration.addons.filter(a => (a.enabled || a.quantity > 0) && !(tableSummary && isTableDrivenAddon(a))).map(a => a.name)].filter(Boolean).join('\n');
     const quote = await a.admin.from('seller_configuration_quotes').insert({ sales_partner_id: a.partner, my_company_id: a.company, product_id: params.id, configuration, price_net: price, name, description }).select('id').single();
     if (quote.error) throw new Error('Nie udało się zapisać wyceny. Nic nie zostało dodane do oferty.');
     return json({ id: quote.data.id, configuration, price, name, description });

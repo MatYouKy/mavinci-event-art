@@ -8,6 +8,7 @@ import {
   BarChart3,
   Building2,
   Check,
+  FlaskConical,
   Hotel,
   LayoutDashboard,
   ListChecks,
@@ -19,6 +20,7 @@ import {
   Search,
   Tags,
   UserRound,
+  Zap,
 } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { formatCommissionMoney } from '@/lib/CRM/events/eventCommission';
@@ -36,6 +38,8 @@ import { sellerInboxCounts } from '@/lib/seller/inbox';
 import SalesCommissionSettingsSection from '@/components/crm/commissions/SalesCommissionSettingsSection';
 import { refreshSellerSidebarBadge, useSellerSidebarBadge } from '@/lib/seller/sidebarBadge';
 import SellerManagerCockpit from '@/components/crm/sellers/SellerManagerCockpit';
+import QuickQuoteEditor from '@/components/crm/sellers/QuickQuoteEditor';
+import SellerTesterPanel, { useSellerTesterState } from '@/components/crm/sellers/SellerTesterPanel';
 import { PortalAccountPill, SellerCountChip, formatSellerRelative, sellerWriteErrorText } from '@/components/crm/sellers/sellerUi';
 
 type CommissionSummaryRow = {
@@ -94,14 +98,18 @@ export default function SalespeoplePage() {
   const [typeFilter, setTypeFilter] = useState<'all' | PartnerType>('all');
   const [scopeFilter, setScopeFilter] = useState<'all' | 'mine'>('all');
   const [todayCount, setTodayCount] = useState(0);
-  const view: 'cockpit' | 'directory' = searchParams.get('view') === 'directory' ? 'directory' : 'cockpit';
-  const setView = (next: 'cockpit' | 'directory') => {
+  const viewParam = searchParams.get('view');
+  const view: 'cockpit' | 'directory' | 'quick' = viewParam === 'directory' ? 'directory' : viewParam === 'quick' ? 'quick' : 'cockpit';
+  const setView = (next: 'cockpit' | 'directory' | 'quick') => {
     const params = new URLSearchParams(searchParams.toString());
-    if (next === 'directory') params.set('view', 'directory'); else params.delete('view');
+    if (next === 'cockpit') params.delete('view'); else params.set('view', next);
     const query = params.toString();
     router.replace(`/crm/salespeople${query ? `?${query}` : ''}`, { scroll: false });
   };
   const [showForm, setShowForm] = useState(false);
+  // Tryb testera portalu (konto testowe jednym kliknięciem); `?tester=1` — powrót z trybu otwiera listę.
+  const tester = useSellerTesterState();
+  const [testerOpen, setTesterOpen] = useState(() => searchParams.get('tester') === '1');
   const [newContactId, setNewContactId] = useState<string | undefined>();
 
   const loadData = useCallback(async (background = false) => {
@@ -374,6 +382,11 @@ export default function SalespeoplePage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {tester.state?.can_test && (
+              <button type="button" onClick={() => setTesterOpen(true)} className="flex items-center gap-2 rounded-lg bg-amber-300/10 px-4 py-2.5 text-sm text-amber-100 hover:bg-amber-300/15">
+                <FlaskConical className="h-4 w-4 text-amber-300" /> Tryb testera
+              </button>
+            )}
             <Link href="/crm/salespeople/demo" className="flex items-center gap-2 rounded-lg bg-white/5 px-4 py-2.5 text-sm text-[#e5e4e2]/80 hover:bg-white/10">
               <Presentation className="h-4 w-4 text-[#d3bb73]" /> Pokaż portal hotelowi
             </Link>
@@ -385,6 +398,14 @@ export default function SalespeoplePage() {
           </div>
         </header>
 
+        <SellerTesterPanel open={testerOpen && Boolean(tester.state?.can_test)} onClose={() => {
+          setTesterOpen(false);
+          if (searchParams.get('tester')) {
+            const params = new URLSearchParams(searchParams.toString());
+            params.delete('tester');
+            router.replace(`/crm/salespeople${params.toString() ? `?${params}` : ''}`, { scroll: false });
+          }
+        }} state={tester.state} loading={tester.loading} reload={tester.reload} />
         <HelpDrawerHost audience="manager" defaultChapter={showForm ? 'nowy-sprzedawca' : workspaceProfile ? 'rola' : 'kokpit'} />
         {workspaceProfile && <section className="rounded-xl bg-black/10 p-4"><Link href="/crm/salespeople" className="mb-4 inline-block text-xs text-[#d3bb73]">← Wróć do sprzedawców</Link><CrmSellerWorkspace key={workspaceProfile.id} partnerId={workspaceProfile.id} contactId={workspaceProfile.contact_id || undefined} /></section>}
 
@@ -416,6 +437,7 @@ export default function SalespeoplePage() {
             {([
               { id: 'cockpit', label: 'Kokpit opiekuna', icon: LayoutDashboard, count: todayCount },
               { id: 'directory', label: 'Kartoteka sprzedawców', icon: ListChecks, count: 0 },
+              { id: 'quick', label: 'Szybka wycena', icon: Zap, count: 0 },
             ] as const).map((item) => (
               <button key={item.id} type="button" data-crm-tab-active={view === item.id} onClick={() => setView(item.id)} className={`flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm transition-colors ${view === item.id ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'bg-white/[0.03] text-white/55 hover:bg-white/5'}`}>
                 <item.icon className="h-4 w-4" />{item.label}<SellerCountChip count={item.count} />
@@ -423,7 +445,7 @@ export default function SalespeoplePage() {
             ))}
           </nav>
 
-          {view === 'cockpit' ? <SellerManagerCockpit onTodayCount={setTodayCount} /> : loading ? (
+          {view === 'quick' ? <QuickQuoteEditor /> : view === 'cockpit' ? <SellerManagerCockpit onTodayCount={setTodayCount} /> : loading ? (
             <div className="flex min-h-[40vh] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-[#d3bb73]" /></div>
           ) : loadError ? (
             <div role="alert" className="rounded-xl bg-amber-400/10 p-5 text-sm text-amber-100/80">

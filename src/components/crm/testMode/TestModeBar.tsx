@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlaskConical, Loader2, LogOut } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import {
-  TEST_MODE_COOKIE, decodeTestModeLabel, readCookie, setTestModeNavigation, testModeNavigating, type TestModeLabel,
+  TEST_MODE_COOKIE, TESTER_EXIT_LANDING, decodeTestModeLabel, readCookie, setTestModeNavigation, testModeNavigating, type TestModeLabel,
 } from '@/lib/testMode/shared';
 
 /*
@@ -12,6 +12,8 @@ import {
  * informacja, że zmiany nie są zapisywane, i „Wyjdź z trybu”. Wylogowanie w trybie testowym też kończy tryb (wraca sesja
  * administratora). Sesja zakończona gdzie indziej (nowe wejście na Macu albo w telefonie, 8 godzin) — pasek sam wychodzi z trybu
  * (`/bridge/test-mode/status` przy powrocie do karty i co minutę): wraca administrator albo strona logowania.
+ * Tryb testera (konto testowe sprzedawcy): „Tryb testera · konto: …”, zmiany zapisują się na koncie testowym, wyjście wraca do
+ * strefy sprzedawcy w CRM.
  */
 
 export default function TestModeBar() {
@@ -47,7 +49,7 @@ export default function TestModeBar() {
     try {
       const response = await fetch('/bridge/test-mode/exit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const body = (await response.json().catch(() => null)) as { landing?: string } | null;
-      if (body?.landing === '/login' || body?.landing === '/crm/settings?tab=test') landing = body.landing;
+      if (body?.landing === '/login' || body?.landing === '/crm/settings?tab=test' || body?.landing === TESTER_EXIT_LANDING) landing = body.landing;
     } catch {
       landing = '/login';
     }
@@ -93,6 +95,7 @@ export default function TestModeBar() {
   }, [exit, label]);
 
   if (!label) return null;
+  const tester = label.kind === 'tester';
 
   return (
     <div
@@ -103,9 +106,9 @@ export default function TestModeBar() {
       <div className="pointer-events-auto flex max-w-full items-center gap-3 rounded-full border border-amber-300/60 bg-[#2a1d05]/95 py-1.5 pl-4 pr-1.5 text-sm text-amber-100 shadow-2xl shadow-black/50 backdrop-blur">
         <FlaskConical className="h-4 w-4 shrink-0 text-amber-300" aria-hidden />
         <span className="min-w-0 truncate">
-          <span className="font-medium uppercase tracking-wide text-amber-300">Tryb testowy</span>
-          <span className="text-amber-100/90"> · widok: {label.label || (label.kind === 'seller' ? 'sprzedawca zewnętrzny' : 'pracownik')}</span>
-          <span className="hidden text-amber-100/60 md:inline"> · zmiany nie są zapisywane</span>
+          <span className="font-medium uppercase tracking-wide text-amber-300">{tester ? 'Tryb testera' : 'Tryb testowy'}</span>
+          <span className="text-amber-100/90"> · {tester ? 'konto' : 'widok'}: {label.label || (label.kind === 'employee' ? 'pracownik' : 'sprzedawca zewnętrzny')}</span>
+          <span className="hidden text-amber-100/60 md:inline"> · {tester ? 'zmiany zapisują się na koncie testowym' : 'zmiany nie są zapisywane'}</span>
         </span>
         <button
           type="button"
