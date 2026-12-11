@@ -74,7 +74,13 @@ import AppKit
     var body: some Commands {
         // Plik → Nowe okno (⇧⌘N) / Nowa karta (⇧⌘T) — ⌘N zostaje dla „Nowe zadanie / spotkanie / wiadomość” w sekcjach.
         CommandGroup(replacing: .newItem) { WindowMenuItems(workspace: focused ?? hub.keyWorkspace) }
-        CommandMenu("Mavinci") { MavinciMenuItems(workspace: focused ?? hub.keyWorkspace) }
+        CommandMenu("Mavinci") {
+            // Wstecz (⌘[) / Dalej (⌘]) — strony okna na pierwszym planie (`NavigationHistory.swift`).
+            let workspace = focused ?? hub.keyWorkspace
+            NavigationHistoryMenuItems(workspace: workspace, history: workspace.activeNavigation.history, enabled: focused != nil)
+            Divider()
+            MavinciMenuItems(workspace: workspace)
+        }
     }
 }
 
@@ -294,6 +300,11 @@ struct RootView: View {
                             .environmentObject(state).environmentObject(nav).environment(\.crmTheme, state.theme).tint(state.theme.accent)
                     }
                     .toolbar {
+                        // Wstecz / Dalej — poprzednia i następna strona okna (przytrzymanie — lista stron; ⌘[ / ⌘]).
+                        ToolbarItemGroup(placement: .navigation) {
+                            NavigationHistoryButton(history: nav.history, direction: -1)
+                            NavigationHistoryButton(history: nav.history, direction: 1)
+                        }
                         ToolbarItemGroup(placement: .primaryAction) {
                             // Skan i zdjęcie dokumentu (skaner, iPhone / iPad) zapisane w CRM albo na Macu; dokument spoza KSeF. Ikona skanu
                             // (dokument w wizjerze) zamiast „+”: „+” na paskach dodaje rekordy w sekcjach, a tu chodzi o skan / zdjęcie.
@@ -348,6 +359,8 @@ struct RootView: View {
         // Tryb testowy „widok jako” — pasek z „Wyjdź z trybu” zawsze na górze, na środku okna (`TestMode/TestMode.swift`).
         .safeAreaInset(edge: .top, spacing: 0) { TestModeBanner() }
         .sheet(isPresented: $help) { HelpView() }
+        // Historia stron okna (Wstecz / Dalej) — obserwacja nawigacji i sekcji tego okna.
+        .onAppear { nav.history.attach(workspace: state, nav: nav) }
         // Sprawdzanie nowej wersji aplikacji — raz na uruchomienie, w pierwszym obszarze (kolejne okna dzielą jego aktualizacje).
         .task { if !state.isSecondary { state.updater.start() } }
         .onChange(of: nav.selection) { _, next in
@@ -481,6 +494,7 @@ struct HelpView: View {
                     Text("Kalendarz i Eventy używają wspólnego zakresu uprawnień i tego samego zbioru eventów. Kolorowe obramowanie wpisu odpowiada kategorii w CRM. Eventy i oferty domyślnie pomijają przeszłe i zamknięte rekordy; zaznacz Pokaż również ukryte lub Szukaj również w ukrytych, aby je odnaleźć. Filtr nie rozszerza uprawnień do danych.")
                     Text("Przetargi domyślnie pokazują aktywne sprawy. Na liście są ocena dopasowania, zamawiający i czas do terminu. Szczegóły zawierają dane jak modal CRM oraz obserwowanie, opiekuna, utworzenie zapytania, notatki, status i ocenę manualną. Starsze i ukryte pozycje włączysz filtrem.")
                     Text("⌘R odświeża dane, ⌘1 otwiera Mój dzień, ⌘2 zapytania, ⌘3 zadania. W Moich zadaniach ⌘N tworzy prywatne zadanie, a ⌘E edytuje zaznaczone.")
+                    Text("Wstecz i Dalej: strzałki na pasku okna, ⌘[ i ⌘] albo boczne przyciski myszy wracają do poprzednio otwartej strony (sekcja, karta wydarzenia, kontaktu, oferty, zapytania, pracownika…) i z powrotem — bez ponownego przechodzenia ścieżki. Przytrzymaj strzałkę, aby wybrać stronę z listy. Każde okno i karta ma własną historię.")
                     Text("Okna i karty: Plik → Nowe okno (⇧⌘N) albo Nowa karta (⇧⌘T) otwiera bieżącą sekcję obok; prawy przycisk na pozycji paska bocznego albo na evencie w liście: Otwórz w nowym oknie / w nowej karcie; menu ikony Mavinci w Docku: lista okien i Nowe okno. Każde okno i każda karta ma własny stan — sekcję, podsekcję (np. Finansów), otwarty rekord i filtry — więc praca w jednym oknie nie zmienia drugiego i go nie spowalnia. Karta przeciągnięta z paska kart do osobnego okna zachowuje swój stan. Zapis w jednym oknie widać w drugim po odświeżeniu (co minutę, po przejściu do okna, ⌘R). Wylogowanie zamyka pozostałe okna. Karty obsługujesz jak w Finderze (Widok → Pokaż pasek kart, Okno → Scal wszystkie okna).")
                     Text("Zapytania: przejmij nieprzypisaną sprawę, zapisz wykonany kontakt lub odłóż przypomnienie o godzinę. Po wykonaniu kontaktu możesz wybrać termin kolejnego działania. Ostateczne uprawnienia sprawdza baza danych.")
                     Text("Zadania: twórz prywatne zadania, zmieniaj tytuł, opis, priorytet, termin i etap. Zapis wymaga połączenia. Konflikt zmian wymaga odświeżenia; formularz zachowuje wpisany tekst.")

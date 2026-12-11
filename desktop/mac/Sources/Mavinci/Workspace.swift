@@ -742,6 +742,8 @@ import Network
         if module == .offers && !shownElsewhere(module: .offers) { offers.openedID = nil }
         // Wejście do Kontaktów pokazuje listę (karta otwiera się przez `showContact` albo z listy).
         if module == .contacts && !shownElsewhere(module: .contacts) { contacts.opened = nil }
+        // Wejście do Zapytań pokazuje lejek (karta zapytania — z lejka, `showInquiryWorkspace` albo Wstecz / Dalej).
+        if module == .inquiries && !shownElsewhere(module: .inquiries) { inquiries.openedID = nil }
         sidebarHref = navigation.flatMap(\.flattened).first { $0.module == module }?.href ?? sidebarHref
     }
     func eventAPI() -> HTTPBackend? { backend }

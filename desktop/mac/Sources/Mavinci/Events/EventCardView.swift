@@ -9,6 +9,8 @@ import AppKit
     let eventID: String
     var initialTab: String?
     @EnvironmentObject private var state: Workspace
+    /// Nawigacja okna — bieżąca zakładka trafia do trasy karty (Wstecz wraca na tę samą zakładkę, u493).
+    @EnvironmentObject private var nav: WindowNavigation
     @Environment(\.crmTheme) private var theme
     @State private var tab = "details"
     @State private var preview: NativePreview?
@@ -23,6 +25,9 @@ import AppKit
             }
             // Ponowne otwarcie tej samej karty z innej zakładki (powiadomienie, link) — przejście do wskazanej zakładki.
             .onChange(of: initialTab) { if let initialTab { tab = initialTab } }
+            .onChange(of: tab) { _, next in
+                if nav.eventRoute?.id == eventID, nav.eventRoute?.tab != next { nav.eventRoute?.tab = next }
+            }
             .onChange(of: state.refreshEventToken) { Task { await state.eventCards.load(eventID) } }
             .sheet(item: $preview) { NativeDocumentPreview(preview: $0) }
     }

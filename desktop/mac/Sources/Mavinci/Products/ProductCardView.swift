@@ -118,8 +118,8 @@ enum ProductSectionFields {
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
-            .keyboardShortcut("[", modifiers: .command)
-            .help("Wróć do katalogu produktów (⌘[)")
+            // ⌘[ to Wstecz w całej aplikacji (poprzednia strona okna, `NavigationHistory.swift`) — także do katalogu, jeśli z niego przyszedłeś.
+            .help("Wróć do katalogu produktów")
             Divider().frame(height: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text(detail?.name ?? store.product(productID)?.name ?? "Produkt").font(.headline).lineLimit(1)

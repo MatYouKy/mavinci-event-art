@@ -41,6 +41,8 @@ import Combine
     @Published var chatOpen = false
     @Published var chatMinimized = false
     @Published var chatRoute: ChatRoute = .list
+    /// Wstecz / Dalej (u493) — odwiedzone strony tego okna (`NavigationHistory.swift`).
+    let history = NavigationHistory()
     /// Okno AppKit (od pojawienia się na ekranie) i okno, do którego nowe okno dołącza jako karta.
     weak var window: NSWindow?
     weak var tabHost: NSWindow?
@@ -58,6 +60,7 @@ import Combine
         nativeSet = nil; nativeFocus = nil; screen = nil; sidebarHref = "/crm"; sidebarVisibility = .all; webItem = nil
         sellerAppointment = nil; systemHealthShown = false; documentScanShown = false
         chatOpen = false; chatMinimized = false; chatRoute = .list
+        history.clear()
     }
 }
 
@@ -180,6 +183,7 @@ extension Workspace {
     /// Zamknięte okno: nawigacja przestaje odbierać czynności. Ostatnie okno zostawia ją dla następnego.
     func detach(_ nav: WindowNavigation) {
         nav.observers.removeAll()
+        nav.history.stop()
         nav.window = nil
         nav.tabHost = nil
         nav.claimed = false

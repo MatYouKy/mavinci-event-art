@@ -57,8 +57,6 @@ struct InquiryActions {
     @State private var removal: InquiryRemoval?
     @State private var deleting: InquiryRemoval?
     @State private var targeted: InquiryStage?
-    /// Otwarta karta zapytania — zastępuje lejek do powrotu („Lejek zapytań”).
-    @State private var workspaceID: String?
     @State private var addingInquiry = false
     @State private var slaSettings = false
 
@@ -123,12 +121,13 @@ struct InquiryActions {
         guard let id = store.workspaceRequest else { return }
         store.workspaceRequest = nil
         selectedID = id
-        workspaceID = id
+        store.openedID = id
     }
 
     @ViewBuilder private var page: some View {
-        if let id = workspaceID {
-            InquiryWorkspaceView(store: store, inquiryID: id, close: { workspaceID = nil },
+        // Otwarta karta zapytania (`store.openedID`) zastępuje lejek do powrotu („Lejek zapytań”).
+        if let id = store.openedID {
+            InquiryWorkspaceView(store: store, inquiryID: id, close: { store.openedID = nil },
                                  editSales: { editing = InquiryEditRequest(inquiry: $0) })
                 .navigationTitle(store.inquiry(id)?.titleLabel ?? "Zapytanie")
                 .navigationSubtitle("Karta zapytania")
@@ -356,12 +355,12 @@ struct InquiryActions {
     private var actions: InquiryActions {
         InquiryActions(
             open: { selectedID = $0.id; inspectorShown = true },
-            work: { selectedID = $0.id; workspaceID = $0.id },
+            work: { selectedID = $0.id; store.openedID = $0.id },
             edit: { editing = InquiryEditRequest(inquiry: $0) },
             claim: { inquiry in Task { if await store.claim(inquiry) { scope = .mine } } },
             contact: { contactTarget = $0 },
             snooze: { inquiry in Task { await store.snooze(inquiry) } },
-            handoff: { selectedID = $0.id; workspaceID = $0.id },
+            handoff: { selectedID = $0.id; store.openedID = $0.id },
             remove: { inquiry in
                 Task {
                     guard let mode = await store.removalMode(inquiry) else { return }

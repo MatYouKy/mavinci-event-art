@@ -3724,3 +3724,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **CRM — „Podgląd” / „Edycja”**: na dolnym pasku okna, po lewej (na wysokości „Anuluj” i „Wyślij”) we wszystkich oknach wysyłki z `UnifiedEmailComposer` — nowa wiadomość / odpowiedź / przekazanie, oferta, faktura, umowa, kalkulacja, dokument eventu, broszura (nowa i zapisana). Wspólny przycisk `EmailPreviewToggle`.
 - **Mac — podpowiedzi adresatów** (Do / DW / UDW we wszystkich oknach wysyłki): klik w podpowiedź wstawia adres przy wciśnięciu przycisku myszy, pole zostaje w edycji z kursorem za adresem (wcześniej w polu zostawał wpisany fragment). CRM — bez zmian (klik i ↩ wstawiają adres); telefon — bez zmian (listy w przewijanych widokach z `keyboardShouldPersistTaps="handled"`).
 - Telefon: okno wiadomości ma zwykły tekst — obrazy w treści nie dotyczą. Bez migracji.
+
+## u493 — Mac: Wstecz / Dalej (historia stron okna)
+
+- **Mac**: strzałki ← / → na początku paska okna, Mavinci → Wstecz (⌘[) / Dalej (⌘]) i boczne przyciski myszy — powrót do poprzednio otwartej strony (sekcja, karta wydarzenia z zakładką, karta kontaktu, oferty, zapytania, pracownika, sprzętu, pojazdu, produktu, lokalizacji, arkusz bazy, wizualizacja, część Finansów…) i z powrotem, bez ponownego przechodzenia ścieżki; przytrzymanie strzałki — lista stron. Każde okno i karta ma własną historię. Kod: `desktop/mac/Sources/Mavinci/NavigationHistory.swift`. Karta zapytania zapamiętana w `InquiriesStore.openedID` (wcześniej stan widoku). Na karcie produktu ⌘[ = Wstecz (przycisk „Katalog produktów” bez zmian).
+- **CRM**: nie dotyczy — przeglądarka ma własne Wstecz / Dalej (adresy stron CRM).
+- **Telefon**: nie dotyczy — nawigacja stosu ekranów z przyciskiem i gestem powrotu.
+- Bez migracji i zmian na serwerze.

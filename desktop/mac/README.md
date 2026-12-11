@@ -137,6 +137,24 @@ Mavinci to jedna aplikacja z **jedną ikoną w Docku** — okna są w menu jej i
 - Pliki pobrane przez aplikację nie mają kwarantanny, więc po aktualizacji macOS nie pyta ponownie o zgodę.
 - Kopia z folderu budowania (`yarn build:mac`), z obrazu dysku, bez podpisu zespołu albo w folderze bez prawa zapisu pokazuje nową wersję, ale się nie podmienia. Pokazuje wtedy powód i przycisk „Pobierz instalator (DMG)”.
 
+### Wstecz / Dalej — historia stron okna (u493)
+
+Jak w Finderze i Safari: strzałki **← / →** na początku paska okna, Mavinci → **Wstecz (⌘[)** / **Dalej (⌘])** i boczne przyciski
+myszy (wstecz / dalej) wracają do poprzednio otwartej strony i z powrotem — bez ponownego przechodzenia ścieżki (np. zapytanie →
+kontakt → wydarzenie → ← kontakt → ← zapytanie). **Przytrzymanie strzałki** pokazuje listę stron (tytuł okna, do 15), wybór przechodzi
+od razu o kilka kroków. Każde okno i każda karta ma własną historię (do 60 stron wstecz); wylogowanie ją czyści. Strzałki są wyłączone,
+gdy nie ma dokąd wrócić i w trakcie edycji w formularzu.
+
+Strona to: sekcja albo ekran z paska bocznego, karta wydarzenia (z ostatnio otwartą zakładką), strona CRM w przeglądarce oraz rekord
+otwarty w sekcji — karta kontaktu i podwykonawcy, lista podwykonawców, strona oferty, karta zapytania („Obsługa zapytania” — od u493
+zapamiętana w `InquiriesStore.openedID`), karta pracownika (z zakładką), sprzętu, zestawu, kabla, wynajmu i wypożyczenia klientowi,
+rozliczenie zakupów, karta produktu, pojazdu (z zakładką), czas pracy pracownika, arkusz bazy danych, lokalizacja, wizualizacja i część
+Finansów. Zmiana zakładki karty nie jest nową stroną (powrót trafia na tę samą zakładkę); strona widoczna krócej niż 0,6 s (pośredni
+krok przejścia, np. lista tuż przed otwarciem karty) nie trafia do historii. Zaznaczenie na liście z panelem obok (Wiadomości, Umowy,
+Poradniki, Realizacje…) nie jest stroną. Przywrócenie strony działa jak przejście z paska bocznego; otwarta wizualizacja z
+niezapisanymi zmianami najpierw pyta o zapis (jak przy otwieraniu innej wizualizacji). Kod: `NavigationHistory.swift`
+(`NavSlot.all` — rekordy sekcji), `WindowNavigation.history`.
+
 ## Praca w tle — jak OneDrive (pasek menu, start z systemem)
 
 Mavinci to podstawowa aplikacja do pracy, więc działa cały czas — także bez okna (`Finder/BackgroundMode.swift`):
@@ -343,7 +361,8 @@ Kopia jest nieaktywna i od razu otwiera się jej karta. Bez uprawnień do Mavinc
 pomijana (komunikat mówi, której zabrakło); błąd w części podstawowej usuwa kopię i skopiowane pliki. Ceny sprzedawców nie są kopiowane.
 CRM — ikona „Duplikuj” przy produkcie w katalogu i „Duplikuj” na karcie produktu (`useDuplicateProduct`).
 
-Na karcie produktu powrót do katalogu to wyraźny przycisk „Katalog produktów” na początku paska (duży, z ramką) i skrót ⌘[.
+Na karcie produktu powrót do katalogu to wyraźny przycisk „Katalog produktów” na początku paska (duży, z ramką). Skrót ⌘[ to od u493
+„Wstecz” w całej aplikacji (poprzednia strona okna — także katalog, jeśli z niego otwarto produkt; zob. „Wstecz / Dalej”).
 
 ## Opiekun nowego zapytania — osoba dodająca
 

@@ -24,6 +24,8 @@ struct InquiryIndex: Codable {
     @Published var employees: [MeetingPerson] = []
     /// Karta zapytania do otwarcia od razu (np. z kalendarza — jak `/crm/inquiries/<id>` w CRM).
     @Published var workspaceRequest: String?
+    /// Otwarta karta zapytania („Obsługa zapytania”) zamiast lejka — strona historii okna (Wstecz / Dalej, u493).
+    @Published var openedID: String?
     /// Otwarte pytania o postęp według zapytania (`InquiryChat.swift`) — oznaczenia w lejku; bez kopii na dysku.
     @Published private(set) var statusRequests: [String: [InquiryStatusRequest]] = [:]
 
@@ -62,7 +64,7 @@ struct InquiryIndex: Codable {
         syncTask?.cancel(); saveTask?.cancel(); syncTask = nil; saveTask = nil
         if clearDisk, let file { try? file.clear() }
         file = nil; namespace = nil; index = InquiryIndex(); recentLocal = [:]
-        inquiries = []; access = nil; syncing = false; lastSync = nil; loadError = nil; busy = []; employees = []; workspaceRequest = nil
+        inquiries = []; access = nil; syncing = false; lastSync = nil; loadError = nil; busy = []; employees = []; workspaceRequest = nil; openedID = nil
         statusRequests = [:]
     }
     func publishStatusRequests(_ next: [String: [InquiryStatusRequest]]) {
