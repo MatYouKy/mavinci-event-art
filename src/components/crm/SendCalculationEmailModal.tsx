@@ -5,6 +5,7 @@ import { X, Send, Mail, Loader } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import UnifiedEmailComposer, {
+  EmailPreviewToggle,
   buildUnifiedEmailHtml,
   hasUnifiedEmailBody,
   loadUnifiedEmailAccounts,
@@ -449,9 +450,7 @@ Proszę o zapoznanie się z treścią. W razie pytań lub uwag pozostaję do dys
             accountsLoading={loadingAccounts}
             disabled={loading}
             showPreview={showPreview}
-            onShowPreviewChange={setShowPreview}
             previewHtml={previewHtml}
-            previewLoading={previewLoading}
             recipientHint={contactPerson?.email ? (
               <span>
                 Kontakt główny: {contactPerson.name} ({contactPerson.email})
@@ -570,6 +569,8 @@ Proszę o zapoznanie się z treścią. W razie pytań lub uwag pozostaję do dys
           data-crm-modal-bar="true"
           className="flex items-center justify-end gap-3 border-t border-[#d3bb73]/20 p-6"
         >
+          {/* „Podgląd” na pasku okna, po lewej — jak w pozostałych oknach wysyłki (u492). */}
+          <EmailPreviewToggle showPreview={showPreview} onShowPreviewChange={setShowPreview} loading={previewLoading} className="mr-auto px-6 py-2.5" />
           <button
             onClick={onClose}
             disabled={loading}

@@ -135,10 +135,9 @@ interface UnifiedEmailComposerProps {
   accounts: UnifiedEmailAccount[];
   accountsLoading?: boolean;
   disabled?: boolean;
+  /** Podgląd zamiast formularza; przełącznik „Podgląd” / „Edycja” jest na dolnym pasku okna (`EmailPreviewToggle`). */
   showPreview: boolean;
-  onShowPreviewChange: (show: boolean) => void;
   previewHtml: string;
-  previewLoading?: boolean;
   recipientEditor?: ReactNode;
   allowScheduling?: boolean;
   recipientHint?: ReactNode;
@@ -398,6 +397,36 @@ const getDefaultScheduledAt = (): string => {
   return toLocalDateTimeInput(candidate);
 };
 
+/**
+ * „Podgląd” / „Edycja” okna wysyłki (u492): na dolnym pasku okna, po lewej — na wysokości „Anuluj” i „Wyślij” (wcześniej
+ * nad formularzem). Ten sam przycisk we wszystkich oknach z `UnifiedEmailComposer`.
+ */
+export function EmailPreviewToggle({
+  showPreview,
+  onShowPreviewChange,
+  loading = false,
+  disabled = false,
+  className = 'px-6 py-2.5',
+}: {
+  showPreview: boolean;
+  onShowPreviewChange: (show: boolean) => void;
+  loading?: boolean;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onShowPreviewChange(!showPreview)}
+      disabled={loading || disabled}
+      className={`flex items-center gap-2 rounded-lg bg-[#0f1119] text-[#d3bb73] transition-colors hover:bg-[#1a1d2e] disabled:opacity-50 ${className}`}
+    >
+      {showPreview ? <Code className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      {loading ? 'Przygotowuję…' : showPreview ? 'Edycja' : 'Podgląd'}
+    </button>
+  );
+}
+
 export default function UnifiedEmailComposer({
   draft,
   onChange,
@@ -405,9 +434,7 @@ export default function UnifiedEmailComposer({
   accountsLoading = false,
   disabled = false,
   showPreview,
-  onShowPreviewChange,
   previewHtml,
-  previewLoading = false,
   recipientEditor,
   allowScheduling = true,
   recipientHint,
@@ -684,49 +711,36 @@ export default function UnifiedEmailComposer({
           </span>
         </div>
       )}
-      <div className="flex items-center justify-between gap-3">
-        {replyContext && replyAllCc ? (
-          <div className="inline-flex rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setReplyMode('reply');
-                change({ cc: '' });
-              }}
-              className={`rounded-md px-3 py-1.5 text-xs transition-colors ${
-                replyMode === 'reply' ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#e5e4e2]/70'
-              }`}
-            >
-              Odpowiedz
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setReplyMode('replyAll');
-                change({ cc: replyAllCc });
-              }}
-              className={`rounded-md px-3 py-1.5 text-xs transition-colors ${
-                replyMode === 'replyAll'
-                  ? 'bg-[#d3bb73] text-[#1c1f33]'
-                  : 'text-[#e5e4e2]/70'
-              }`}
-            >
-              Odpowiedz wszystkim
-            </button>
-          </div>
-        ) : (
-          <span />
-        )}
-        <button
-          type="button"
-          onClick={() => onShowPreviewChange(!showPreview)}
-          disabled={previewLoading}
-          className="ml-auto flex items-center gap-2 rounded-lg bg-[#0f1119] px-3 py-2 text-[#d3bb73] transition-colors hover:bg-[#1a1d2e] disabled:opacity-50"
-        >
-          {showPreview ? <Code className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          {previewLoading ? 'Przygotowuję…' : showPreview ? 'Edycja' : 'Podgląd'}
-        </button>
-      </div>
+      {replyContext && replyAllCc && (
+        <div className="inline-flex rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] p-1">
+          <button
+            type="button"
+            onClick={() => {
+              setReplyMode('reply');
+              change({ cc: '' });
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs transition-colors ${
+              replyMode === 'reply' ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#e5e4e2]/70'
+            }`}
+          >
+            Odpowiedz
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setReplyMode('replyAll');
+              change({ cc: replyAllCc });
+            }}
+            className={`rounded-md px-3 py-1.5 text-xs transition-colors ${
+              replyMode === 'replyAll'
+                ? 'bg-[#d3bb73] text-[#1c1f33]'
+                : 'text-[#e5e4e2]/70'
+            }`}
+          >
+            Odpowiedz wszystkim
+          </button>
+        </div>
+      )}
 
       {showPreview ? (
         <div>

@@ -3717,3 +3717,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - Wysyłka bez zmian w funkcjach poczty: `send-email` zamienia obrazy z treści na części wiadomości z Content-ID (jak obrazy stopki); kopia w „Wysłanych” ma obrazy w treści. Bez migracji.
 - **Telefon**: okno wiadomości ma zwykły tekst — zdjęcia dalej jako załączniki (nie dotyczy).
 - Okna wysyłki dokumentów (oferta, faktura, umowa…) — bez obrazów w treści, jak dotąd.
+
+## u492 — Wiadomości: obraz w treści jako blok (Mac), „Podgląd” na pasku okna (CRM), klik w podpowiedź adresu (Mac)
+
+- **Mac — obraz w treści**: osobny blok treści — kursor nie staje obok obrazu (na całej jego wysokości), nad i pod obrazem zawsze jest wiersz na tekst (jak w Thunderbirdzie). Klik w obraz — zaznaczenie (rozmiar i „Usuń obraz” na pasku; ⌫ / Delete usuwa, ↩ — nowy wiersz pod obrazem, Esc / strzałki — odznaczenie); ⌫ na początku wiersza pod obrazem zaznacza obraz. Wysyłany HTML: obraz jako blok, bez pustego wiersza przed pierwszym i po ostatnim obrazie. Kod: `MailRichEditor.swift` (skrypt edytora).
+- **CRM — „Podgląd” / „Edycja”**: na dolnym pasku okna, po lewej (na wysokości „Anuluj” i „Wyślij”) we wszystkich oknach wysyłki z `UnifiedEmailComposer` — nowa wiadomość / odpowiedź / przekazanie, oferta, faktura, umowa, kalkulacja, dokument eventu, broszura (nowa i zapisana). Wspólny przycisk `EmailPreviewToggle`.
+- **Mac — podpowiedzi adresatów** (Do / DW / UDW we wszystkich oknach wysyłki): klik w podpowiedź wstawia adres przy wciśnięciu przycisku myszy, pole zostaje w edycji z kursorem za adresem (wcześniej w polu zostawał wpisany fragment). CRM — bez zmian (klik i ↩ wstawiają adres); telefon — bez zmian (listy w przewijanych widokach z `keyboardShouldPersistTaps="handled"`).
+- Telefon: okno wiadomości ma zwykły tekst — obrazy w treści nie dotyczą. Bez migracji.

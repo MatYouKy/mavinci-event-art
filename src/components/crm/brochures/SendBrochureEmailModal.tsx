@@ -5,7 +5,7 @@ import { Modal } from '@/components/UI/Modal';
 import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
-import UnifiedEmailComposer, { buildUnifiedEmailHtml, hasUnifiedEmailBody, loadUnifiedEmailAccounts, type UnifiedEmailAccount, type UnifiedEmailDraft } from '@/components/crm/UnifiedEmailComposer';
+import UnifiedEmailComposer, { EmailPreviewToggle, buildUnifiedEmailHtml, hasUnifiedEmailBody, loadUnifiedEmailAccounts, type UnifiedEmailAccount, type UnifiedEmailDraft } from '@/components/crm/UnifiedEmailComposer';
 import BrochureRecipients from './BrochureRecipients';
 import BrochureValidationPanel from './BrochureValidationPanel';
 import { BrochureValidationError, type BrochureValidationIssue } from '@/lib/brochures/validation';
@@ -100,11 +100,11 @@ export default function SendBrochureEmailModal({brochureId,context,onClose,onSen
    {error&&<p role="alert" className="whitespace-pre-line text-sm text-amber-200">{error}</p>}
    {validationIssues.length>0&&<BrochureValidationPanel brochureId={selected} issues={validationIssues} disabled={Boolean(busy)}/>}
    <label className="block text-sm text-white/70">Broszura<select disabled={loading||locked||Boolean(brochureId)} value={selected} onChange={e=>setSelected(e.target.value)} className="mt-2 w-full rounded-lg border border-white/5 bg-black/15 p-3 text-white"><option value="">Wybierz broszurę</option>{brochures.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
-   <UnifiedEmailComposer draft={draft} onChange={setDraft} accounts={accounts} accountsLoading={loading} disabled={locked||Boolean(busy)} allowScheduling={false} recipientEditor={<BrochureRecipients value={recipients} onChange={setRecipients} context={context} disabled={locked||Boolean(busy)}/>} showPreview={showPreview} onShowPreviewChange={setShowPreview} previewHtml={preview} previewLoading={previewLoading}/>
+   <UnifiedEmailComposer draft={draft} onChange={setDraft} accounts={accounts} accountsLoading={loading} disabled={locked||Boolean(busy)} allowScheduling={false} recipientEditor={<BrochureRecipients value={recipients} onChange={setRecipients} context={context} disabled={locked||Boolean(busy)}/>} showPreview={showPreview} previewHtml={preview}/>
    <p className="text-xs leading-5 text-white/50">Po przygotowaniu sprawdzisz załączniki i zatwierdzisz wysyłkę. Utworzymy {recipients.length} osobnych wiadomości. Treść i odbiorcy zostaną zablokowani dla przygotowanej wysyłki.</p>
    {deliveries.length>0&&<div className="space-y-3">{deliveries.map(d=><div key={d.id} className="rounded-lg bg-white/5 p-3 text-sm"><p>{d.recipient_email}</p><p className={`mt-1 text-xs ${d.status==='sent'?'text-green-300':'text-white/55'}`}>{deliveryLabels[d.status]}</p>{d.error_message&&<p className="mt-1 whitespace-pre-line text-xs text-amber-200">{d.error_message}</p>}<button type="button" disabled={Boolean(busy)} onClick={()=>void viewPdf(d.generation_id)} className="mt-2 inline-flex items-center gap-2 text-xs text-[#d3bb73]"><FileText className="h-4 w-4"/>Sprawdź załącznik PDF</button></div>)}</div>}
    {pdf&&<div><a href={pdf} target="_blank" rel="noreferrer" className="text-xs text-[#d3bb73]">Otwórz załącznik osobno</a><iframe title="Załączona broszura" src={pdf} className="mt-2 h-96 w-full rounded-lg bg-white"/></div>}
-   <div className="flex flex-wrap justify-end gap-3"><button type="button" disabled={Boolean(busy)} onClick={onClose} className="rounded-lg bg-white/5 px-4 py-2 text-sm">Zamknij</button>
+   <div className="flex flex-wrap items-center justify-end gap-3"><EmailPreviewToggle showPreview={showPreview} onShowPreviewChange={setShowPreview} loading={previewLoading} className="mr-auto px-4 py-2 text-sm"/><button type="button" disabled={Boolean(busy)} onClick={onClose} className="rounded-lg bg-white/5 px-4 py-2 text-sm">Zamknij</button>
     {!ready&&<button type="button" disabled={loading||Boolean(busy)||!brochure||!recipients.length} onClick={()=>void prepare()} className="rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#250914]">{locked?'Przygotuj brakujące załączniki':'Przygotuj wiadomości i PDF-y'}</button>}
     {ready&&pending>0&&<button type="button" disabled={Boolean(busy)} onClick={()=>void send()} className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#250914]"><Send className="h-4 w-4"/>Wyślij osobne wiadomości ({pending})</button>}
    </div>

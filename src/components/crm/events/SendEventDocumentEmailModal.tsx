@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 import UnifiedEmailComposer, {
+  EmailPreviewToggle,
   buildUnifiedEmailHtml,
   hasUnifiedEmailBody,
   loadUnifiedEmailAccounts,
@@ -219,9 +220,7 @@ export default function SendEventDocumentEmailModal({
               accountsLoading={accountsLoading}
               disabled={sending}
               showPreview={showPreview}
-              onShowPreviewChange={setShowPreview}
               previewHtml={previewHtml}
-              previewLoading={previewLoading}
               allowScheduling
               recipientHint={context.recipientName ? <span>Adresat: {context.recipientName}</span> : null}
               attachments={extraFiles}
@@ -280,6 +279,8 @@ export default function SendEventDocumentEmailModal({
         </div>
 
         <div data-crm-modal-bar="true" className="flex items-center justify-end gap-3 border-t border-[#d3bb73]/20 p-6">
+          {/* „Podgląd” na pasku okna, po lewej — jak w pozostałych oknach wysyłki (u492). */}
+          {!loadError && context && <EmailPreviewToggle showPreview={showPreview} onShowPreviewChange={setShowPreview} loading={previewLoading} className="mr-auto px-6 py-2.5" />}
           <button type="button" onClick={onClose} disabled={sending}
             className="rounded-lg px-6 py-2.5 text-[#e5e4e2]/80 transition-colors hover:bg-[#d3bb73]/10 disabled:opacity-50">
             Anuluj

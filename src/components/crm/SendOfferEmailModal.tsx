@@ -14,6 +14,7 @@ import {
   resolveScheduledEmailDate,
 } from '@/lib/emailScheduling';
 import UnifiedEmailComposer, {
+  EmailPreviewToggle,
   buildUnifiedEmailContent,
   buildUnifiedEmailHtml,
   hasUnifiedEmailBody,
@@ -353,9 +354,7 @@ W razie pytań proszę o kontakt.`),
             accountsLoading={loadingAccounts || loadingEmployee}
             disabled={loading || aiBusy}
             showPreview={showPreview}
-            onShowPreviewChange={setShowPreview}
             previewHtml={previewHtml}
-            previewLoading={previewLoading}
             recipientHint={clientName ? <span>Klient: {clientName}</span> : null}
             attachments={attachments}
             onAttachmentsChange={setAttachments}
@@ -370,6 +369,8 @@ W razie pytań proszę o kontakt.`),
         </div>
 
         <div className="flex items-center justify-end gap-3 border-t border-[#d3bb73]/20 p-6">
+          {/* „Podgląd” na pasku okna, po lewej — jak w pozostałych oknach wysyłki (u492). */}
+          <EmailPreviewToggle showPreview={showPreview} onShowPreviewChange={setShowPreview} loading={previewLoading} className="mr-auto px-6 py-2.5" />
           <button
             onClick={onClose}
             disabled={loading || aiBusy}

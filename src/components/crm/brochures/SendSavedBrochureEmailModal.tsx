@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FileText, Pencil, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import UnifiedEmailComposer, {
-  buildUnifiedEmailHtml, hasUnifiedEmailBody, loadUnifiedEmailAccounts,
+  EmailPreviewToggle, buildUnifiedEmailHtml, hasUnifiedEmailBody, loadUnifiedEmailAccounts,
   normalizeUnifiedEmailHtml, plainTextToEmailHtml, unifiedEmailHtmlToPlainText, type UnifiedEmailAccount, type UnifiedEmailDraft,
 } from '@/components/crm/UnifiedEmailComposer';
 import { supabase } from '@/lib/supabase/browser';
@@ -381,8 +381,8 @@ export default function SendSavedBrochureEmailModal({ generationId, onClose, onS
             <label className="flex items-start gap-2"><input type="checkbox" checked={confirmResend} disabled={locked} onChange={event => setConfirmResend(event.target.checked)} className="mt-1" /><span>Chcę przygotować kolejną wiadomość z tą samą wersją PDF.</span></label>
           </div>}
           <UnifiedEmailComposer draft={draft} onChange={setDraft} accounts={accounts} accountsLoading={loading}
-            disabled={locked} allowScheduling={false} showPreview={showPreview} onShowPreviewChange={setShowPreview}
-            previewHtml={preview} previewLoading={previewLoading}
+            disabled={locked} allowScheduling={false} showPreview={showPreview}
+            previewHtml={preview}
             recipientEditor={<label className="block text-sm text-white/70">Do
               <input type="email" maxLength={200} value={draft.to} disabled={locked} readOnly={editingDelivery || Boolean(fixedEmail(source))}
                 onChange={event => setDraft(current => ({ ...current, to: event.target.value }))}
@@ -438,7 +438,9 @@ export default function SendSavedBrochureEmailModal({ generationId, onClose, onS
         </>}
       </>}
       {busy && <p role="status" className="text-sm text-[#d3bb73]">{busy}</p>}
-      <div className="flex flex-wrap justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {source && (!delivery || editingDelivery) && <EmailPreviewToggle showPreview={showPreview} onShowPreviewChange={setShowPreview}
+          loading={previewLoading} className="mr-auto px-4 py-2 text-sm" />}
         <button type="button" disabled={locked} onClick={onClose} className="rounded-lg bg-white/5 px-4 py-2 text-sm disabled:opacity-40">Zamknij</button>
         {editingDelivery && <button type="button" disabled={locked} onClick={() => {
           setEditingDelivery(false); setShowPreview(false); setAiResult(''); setAiOpen(false); setError('');

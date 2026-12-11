@@ -6,6 +6,7 @@ import { X, Send, RefreshCw, Paperclip, Trash2, Sparkles } from 'lucide-react';
 import { generateEmailSignature } from './EmailSignatureGenerator';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import UnifiedEmailComposer, {
+  EmailPreviewToggle,
   buildUnifiedEmailHtml,
   hasUnifiedEmailBody,
   plainTextToEmailHtml,
@@ -499,9 +500,7 @@ export default function ComposeEmailModal({
             accounts={selectableEmailAccounts}
             disabled={sending}
             showPreview={showPreview}
-            onShowPreviewChange={setShowPreview}
             previewHtml={previewHtml}
-            previewLoading={loadingSignature}
             signaturePreviewHtml={companySignatureEnabled ? companySignatureHtml : ''}
             quoteHtml={replyContext ? replyQuoteHtml : undefined}
             onQuoteChange={setEditedQuote}
@@ -717,7 +716,9 @@ export default function ComposeEmailModal({
           ))}
         </div>
 
-        <div className="flex justify-end gap-4 border-t border-[#d3bb73]/20 p-6">
+        <div className="flex items-center justify-end gap-4 border-t border-[#d3bb73]/20 p-6">
+          {/* „Podgląd” na pasku okna, po lewej — na wysokości „Anuluj” i „Wyślij” (u492). */}
+          <EmailPreviewToggle showPreview={showPreview} onShowPreviewChange={setShowPreview} loading={loadingSignature} className="mr-auto px-6 py-3" />
           <button
             onClick={onClose}
             className="rounded-lg bg-[#0f1119] px-6 py-3 text-white transition-colors hover:bg-[#1a1d2e]"

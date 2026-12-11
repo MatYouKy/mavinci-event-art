@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: Pole adresatów („Do:”, „DW:”, „UDW:”) z podpowiedziami jak w Thunderbirdzie — 1:1 z CRM (`RecipientInput.tsx`).
@@ -6,6 +7,9 @@ import SwiftUI
 // pracownika — RLS) z powiązaniem: organizacja i liczba wiadomości. ↑ / ↓ — wybór, ↩ lub ⇥ — wstawienie adresu (z „, ” na
 // następny), Esc — zamknięcie listy; kliknięcie w podpowiedź też ją wstawia. Gdy lista jest otwarta, okno wyłącza skróty ↩
 // („Wyślij”) i Esc („Anuluj”) przez `openField` — ↩ nie wyśle wiadomości w trakcie wybierania adresu.
+// Kliknięcie w podpowiedź (u492) działa przy wciśnięciu przycisku myszy (`RecipientPressArea` — widok, który nie przejmuje
+// fokusu): pole adresu zostaje w edycji, a wybrany adres trafia od razu do pola z kursorem na końcu (wcześniej klik mógł zamknąć
+// listę razem z utratą fokusu pola i w polu zostawał wpisany fragment).
 
 struct RecipientSuggestion: Decodable, Identifiable, Equatable {
     let email: String
@@ -222,10 +226,9 @@ enum RecipientText {
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(entry.offset == selected ? theme.accent.opacity(0.16) : Color.clear)
-                .contentShape(Rectangle())
-                .onTapGesture { choose(suggestion) }
-                .onHover { inside in if inside { selected = entry.offset } }
+                .overlay(RecipientPressArea(onPress: { choose(suggestion) }, onHover: { inside in if inside { selected = entry.offset } }))
                 .accessibilityElement(children: .combine)
+                .accessibilityAction { choose(suggestion) }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAddTraits(entry.offset == selected ? .isSelected : [])
             }
@@ -250,9 +253,17 @@ enum RecipientText {
 
     private func choose(_ suggestion: RecipientSuggestion) {
         search?.cancel()
-        text = RecipientText.insert(text, email: suggestion.email)
+        let typed = text
+        let next = RecipientText.insert(typed, email: suggestion.email)
+        text = next
         close()
         focused = true
+        // Pole w edycji pokazuje tekst edytora pola AppKit — wybrany adres wprost do niego, kursor na końcu (kolejny adres
+        // dopisuje się po „, ”).
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor, editor.string == typed {
+            editor.string = next
+            editor.setSelectedRange(NSRange(location: (next as NSString).length, length: 0))
+        }
     }
 
     private func close() {
@@ -281,5 +292,42 @@ enum RecipientText {
             suggestions = items
             selected = 0
         }
+    }
+}
+
+/// Obszar podpowiedzi: wybór przy wciśnięciu przycisku myszy i podświetlenie pod kursorem. Widok nie przyjmuje fokusu, więc
+/// klik nie kończy edycji pola adresu (lista nie znika przed wstawieniem adresu).
+private struct RecipientPressArea: NSViewRepresentable {
+    let onPress: () -> Void
+    let onHover: (Bool) -> Void
+
+    func makeNSView(context: Context) -> PressView {
+        let view = PressView()
+        view.onPress = onPress
+        view.onHover = onHover
+        return view
+    }
+
+    func updateNSView(_ view: PressView, context: Context) {
+        view.onPress = onPress
+        view.onHover = onHover
+    }
+
+    final class PressView: NSView {
+        var onPress: (() -> Void)?
+        var onHover: ((Bool) -> Void)?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override var acceptsFirstResponder: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { onPress?() }
+        override func mouseEntered(with event: NSEvent) { onHover?(true) }
+        override func mouseExited(with event: NSEvent) { onHover?(false) }
     }
 }

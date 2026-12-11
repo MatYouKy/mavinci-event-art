@@ -19,6 +19,8 @@ import WebKit
 // Obrazy w treści (u491, jak w Thunderbirdzie): „Wstaw obraz”, wklejony obraz (zrzut ekranu, „Kopiuj obraz”) i zdjęcie upuszczone
 // na treść trafiają do treści jako `data:image` (zmniejszone jak w CRM — `src/components/crm/email/mailInlineImages.ts`); funkcja
 // poczty wysyła je jako część wiadomości z Content-ID. Kliknięty obraz — rozmiar na pasku. Inne upuszczone pliki — załączniki.
+// Obraz jest osobnym blokiem treści (u492): kursor nie staje obok obrazu (na całej jego wysokości), a nad i pod obrazem zawsze
+// jest wiersz na tekst. Klik w obraz — zaznaczenie (⌫ / Delete usuwa, ↩ — nowy wiersz pod obrazem, Esc — odznaczenie).
 
 /// Stan formatowania w miejscu kursora (podświetlenie przycisków paska).
 struct MailEditorState: Equatable {
@@ -520,7 +522,10 @@ enum MailEditorDocument {
   #editor li { margin: 0; }
   #editor a { color: #7f1734; }
   #editor img { max-width: 100%; height: auto; }
-  #editor img.mail-picked { outline: 2px solid #d3bb73; outline-offset: 1px; }
+  #editor .mail-image { margin: 0; cursor: default; }
+  #editor .mail-image img { display: block; }
+  #editor .mail-image.mail-picked img { outline: 2px solid #d3bb73; outline-offset: 2px; }
+  #editor.mail-picking { caret-color: transparent; }
   #editor:empty::before { content: attr(data-placeholder); color: #9aa0a6; }
   #signature { cursor: default; -webkit-user-select: none; user-select: none; }
   #signature img { max-width: 100%; height: auto; }
@@ -561,11 +566,19 @@ enum MailEditorDocument {
     clone.querySelectorAll('ul, ol').forEach((element) => { element.style.margin = '0'; element.style.paddingLeft = '26px'; });
     clone.querySelectorAll('li').forEach((element) => { element.style.margin = '0'; });
     clone.querySelectorAll('a').forEach((element) => { if (!element.style.color) element.style.color = '#7f1734'; });
-    // Obrazy w treści (u491): dopasowane do szerokości u odbiorcy, bez znacznika zaznaczenia.
+    // Obrazy w treści (u491, u492): blok z obrazem dopasowanym do szerokości u odbiorcy; pusty wiersz przed pierwszym
+    // i po ostatnim obrazie (miejsce na tekst w oknie) nie trafia do wiadomości.
+    while (isEmptyLine(clone.firstChild) && isImageBlock(clone.firstChild.nextSibling)) clone.firstChild.remove();
+    while (isEmptyLine(clone.lastChild) && isImageBlock(clone.lastChild.previousSibling)) clone.lastChild.remove();
+    clone.querySelectorAll('.mail-image').forEach((block) => {
+      block.removeAttribute('contenteditable');
+      block.removeAttribute('class');
+    });
     clone.querySelectorAll('img').forEach((image) => {
-      image.classList.remove('mail-picked');
-      if (!image.getAttribute('class')) image.removeAttribute('class');
+      image.removeAttribute('class');
+      image.removeAttribute('draggable');
       image.removeAttribute('height');
+      image.style.display = 'block';
       image.style.maxWidth = '100%';
       image.style.height = 'auto';
       image.style.border = '0';
@@ -593,9 +606,7 @@ enum MailEditorDocument {
     if (!selection || !selection.rangeCount || !inEditor(selection.anchorNode)) return;
     savedRange = selection.getRangeAt(0).cloneRange();
     const anchor = anchorAtSelection();
-    const picked = pickedImage();
-    editor.querySelectorAll('img.mail-picked').forEach((image) => { if (image !== picked) image.classList.remove('mail-picked'); });
-    if (picked) picked.classList.add('mail-picked');
+    const picked = pickedBlock ? pickedBlock.querySelector('img') : null;
     const state = {
       bold: document.queryCommandState('bold'), italic: document.queryCommandState('italic'),
       underline: document.queryCommandState('underline'), strike: document.queryCommandState('strikeThrough'),
@@ -646,13 +657,207 @@ enum MailEditorDocument {
     });
     return total;
   }
-  function pickedImage() {
+
+  // Obraz w treści jest osobnym blokiem (u492) `<div class="mail-image" contenteditable="false">` między wierszami treści:
+  // kursor nie staje obok obrazu, a nad i pod obrazem zawsze jest wiersz na tekst — jak w Thunderbirdzie.
+  let pickedBlock = null;
+  const isImageBlock = (node) => Boolean(node && node.nodeType === 1 && node.classList.contains('mail-image'));
+  function emptyLine() {
+    const line = document.createElement('div');
+    line.appendChild(document.createElement('br'));
+    return line;
+  }
+  function isEmptyLine(node) {
+    if (!node || isImageBlock(node)) return false;
+    if (node.nodeType === 3) return !node.nodeValue.replace(/[​\n]/g, '').length;
+    if (node.nodeType !== 1 || (node.nodeName !== 'DIV' && node.nodeName !== 'P')) return false;
+    return !node.querySelector('img') && !(node.textContent || '').replace(/​/g, '').length;
+  }
+  function imageBlock(src, width) {
+    const block = document.createElement('div');
+    block.className = 'mail-image';
+    block.setAttribute('contenteditable', 'false');
+    const image = document.createElement('img');
+    image.setAttribute('src', src);
+    if (width > 0) image.setAttribute('width', String(Math.min(width, IMAGES.displayWidth)));
+    image.setAttribute('draggable', 'false');
+    block.appendChild(image);
+    return block;
+  }
+  /** Wiersz treści (dziecko edytora), w którym jest węzeł. */
+  function lineOf(node) {
+    if (!node || node === editor || !editor.contains(node)) return null;
+    while (node.parentNode !== editor) node = node.parentNode;
+    return node;
+  }
+  /** Obrazy poza blokiem (wklejone) — w osobny blok; wiersz przed pierwszym, po ostatnim i między sąsiednimi obrazami. */
+  function normalizeImages() {
+    editor.querySelectorAll('img').forEach((image) => {
+      const holder = image.parentNode;
+      if (isImageBlock(holder) && holder.parentNode === editor && holder.querySelectorAll('img').length === 1) return;
+      const src = image.getAttribute('src') || '';
+      const width = parseInt(image.getAttribute('width') || '', 10) || 0;
+      const line = lineOf(image);
+      image.remove();
+      if (!/^data:image\//i.test(src)) return;
+      const block = imageBlock(src, width);
+      if (line && isEmptyLine(line)) line.replaceWith(block);
+      else if (line) line.after(block);
+      else editor.appendChild(block);
+    });
+    editor.querySelectorAll('.mail-image').forEach((block) => { if (!block.querySelector('img')) block.remove(); });
+    Array.from(editor.children).forEach((block) => {
+      if (!isImageBlock(block)) return;
+      if (!block.previousSibling) block.before(emptyLine());
+      if (!block.nextSibling || isImageBlock(block.nextSibling)) block.after(emptyLine());
+    });
+    if (pickedBlock && !editor.contains(pickedBlock)) pickedBlock = null;
+  }
+  /** Kursor na początku albo na końcu wiersza treści. */
+  function caretIn(node, atEnd) {
+    if (document.activeElement !== editor) editor.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    range.collapse(!atEnd);
     const selection = document.getSelection();
-    if (!selection || !selection.rangeCount) return null;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    savedRange = range.cloneRange();
+  }
+  /** Zaznaczenie obrazu (ramka, kursor ukryty w wierszu pod obrazem); `null` — bez zaznaczenia. */
+  function pick(block) {
+    if (pickedBlock && pickedBlock !== block) pickedBlock.classList.remove('mail-picked');
+    pickedBlock = block && editor.contains(block) ? block : null;
+    editor.classList.toggle('mail-picking', Boolean(pickedBlock));
+    if (pickedBlock) {
+      pickedBlock.classList.add('mail-picked');
+      normalizeImages();
+      caretIn(pickedBlock.nextSibling, false);
+    }
+    reportState();
+  }
+  function unpick() { if (pickedBlock) pick(null); }
+  /** Usunięcie zaznaczonego obrazu; pusty wiersz po nim znika, gdy nad obrazem jest tekst. */
+  function deletePicked() {
+    const block = pickedBlock;
+    if (!block) return false;
+    const previous = block.previousSibling;
+    const next = block.nextSibling;
+    pick(null);
+    block.remove();
+    if (previous && next && isEmptyLine(next) && !isImageBlock(previous)) {
+      next.remove();
+      normalizeImages();
+      caretIn(previous, true);
+    } else {
+      normalizeImages();
+      const target = next && editor.contains(next) ? next : (previous && editor.contains(previous) ? previous : null);
+      if (target) caretIn(target, target !== next); else focusEnd(editor);
+    }
+    done();
+    return true;
+  }
+  /** Czy przed kursorem (albo za nim — `end`) w wierszu nie ma tekstu ani obrazu. */
+  function atLineEdge(line, container, offset, end) {
+    const probe = document.createRange();
+    if (end) { probe.setStart(container, offset); probe.setEnd(line, line.nodeType === 3 ? line.length : line.childNodes.length); }
+    else { probe.setStart(line, 0); probe.setEnd(container, offset); }
+    return !probe.toString() && !probe.cloneContents().querySelector('img');
+  }
+  /** Klawisze przy obrazie: zaznaczony obraz (⌫ / Delete, ↩, strzałki, Esc) i ⌫ / Delete tuż przy obrazie. */
+  function handleImageKeys(event) {
+    if (pickedBlock) {
+      const block = pickedBlock;
+      if (event.metaKey || event.ctrlKey || event.altKey) { unpick(); return false; }
+      if (event.key === 'Backspace' || event.key === 'Delete') { event.preventDefault(); deletePicked(); return true; }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        const line = emptyLine();
+        block.after(line);
+        pick(null);
+        caretIn(line, false);
+        done();
+        return true;
+      }
+      if (event.key === 'Escape' || event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        pick(null);
+        return true;
+      }
+      if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        const previous = block.previousSibling;
+        pick(null);
+        if (previous && !isImageBlock(previous)) caretIn(previous, true);
+        return true;
+      }
+      unpick();
+      return false;
+    }
+    if ((event.key !== 'Backspace' && event.key !== 'Delete') || event.metaKey || event.ctrlKey || event.altKey) return false;
+    const selection = document.getSelection();
+    if (!selection || !selection.rangeCount || !selection.isCollapsed) return false;
     const range = selection.getRangeAt(0);
-    if (range.startContainer !== range.endContainer || range.endOffset !== range.startOffset + 1) return null;
-    const node = range.startContainer.childNodes ? range.startContainer.childNodes[range.startOffset] : null;
-    return node && node.nodeName === 'IMG' && editor.contains(node) ? node : null;
+    const line = lineOf(range.startContainer);
+    if (!line || isImageBlock(line)) return false;
+    const forward = event.key === 'Delete';
+    const neighbour = forward ? line.nextSibling : line.previousSibling;
+    if (!isImageBlock(neighbour) || !atLineEdge(line, range.startContainer, range.startOffset, forward)) return false;
+    event.preventDefault();
+    // Pusty wiersz między obrazem a tekstem znika jak zwykły pusty wiersz; inaczej ⌫ / Delete zaznacza obraz (drugi raz — usuwa).
+    const other = forward ? line.previousSibling : line.nextSibling;
+    if (isEmptyLine(line) && other && !isImageBlock(other)) {
+      line.remove();
+      caretIn(other, forward);
+      done();
+    } else {
+      pick(neighbour);
+    }
+    return true;
+  }
+  /**
+   * Obraz w miejscu kursora: pusty wiersz — zamiast niego, początek wiersza — nad nim, koniec — pod nim, środek — wiersz
+   * dzielony na dwa. Kursor w wierszu pod obrazem.
+   */
+  function insertImageBlock(block) {
+    let selection = document.getSelection();
+    if (!selection || !selection.rangeCount || regionOf(selection.getRangeAt(0).startContainer) !== editor) {
+      focusEnd(editor);
+      selection = document.getSelection();
+    }
+    const range = selection.getRangeAt(0);
+    if (!range.collapsed) { range.deleteContents(); range.collapse(true); }
+    const container = range.startContainer;
+    const offset = range.startOffset;
+    let line = lineOf(container);
+    if (!line) {
+      const child = container === editor ? editor.childNodes[offset] : null;
+      if (child) child.before(block); else editor.appendChild(block);
+    } else if (isImageBlock(line)) {
+      line.after(block);
+    } else if (isEmptyLine(line)) {
+      line.replaceWith(block);
+    } else {
+      if (line.nodeType === 3) {
+        const wrapper = document.createElement('div');
+        line.replaceWith(wrapper);
+        wrapper.appendChild(line);
+        line = wrapper;
+      }
+      if (atLineEdge(line, container, offset, false)) line.before(block);
+      else if (atLineEdge(line, container, offset, true)) line.after(block);
+      else {
+        const tail = document.createRange();
+        tail.setStart(container, offset);
+        tail.setEnd(line, line.childNodes.length);
+        const rest = line.cloneNode(false);
+        rest.appendChild(tail.extractContents());
+        line.after(block);
+        block.after(rest);
+      }
+    }
+    normalizeImages();
+    caretIn(block.nextSibling, false);
   }
   const loadImage = (url) => new Promise((resolve, reject) => {
     const image = new Image();
@@ -727,6 +932,7 @@ enum MailEditorDocument {
     post('imageBusy', { busy: true });
     const problems = [];
     let used = imagesBytes();
+    unpick();
     caretForImages(typeof x === 'number' ? x : -1, typeof y === 'number' ? y : -1);
     for (const item of items) {
       try {
@@ -737,9 +943,7 @@ enum MailEditorDocument {
           continue;
         }
         if (savedRange && regionOf(savedRange.startContainer) === editor) restore();
-        document.execCommand('insertHTML', false, '<img src="' + image.src + '" width="' + image.width + '">');
-        const selection = document.getSelection();
-        if (selection && selection.rangeCount) savedRange = selection.getRangeAt(0).cloneRange();
+        insertImageBlock(imageBlock(image.src, image.width));
         used += image.bytes;
       } catch (error) {
         problems.push(error && error.message ? error.message : 'Nie udało się wstawić obrazu.');
@@ -818,6 +1022,7 @@ enum MailEditorDocument {
       const holder = document.createElement('div');
       cleanInto(parsed.body, holder);
       document.execCommand('insertHTML', false, holder.innerHTML);
+      if (regionOf(event.target) === editor) { normalizeImages(); done(); }
     } else if (text) {
       document.execCommand('insertText', false, text);
     }
@@ -827,6 +1032,7 @@ enum MailEditorDocument {
     if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) event.preventDefault();
   }
   function onKeyDown(event) {
+    if (event.currentTarget === editor && handleImageKeys(event)) return;
     if (event.metaKey && !event.altKey && !event.ctrlKey) {
       const key = event.key.toLowerCase();
       const command = { b: 'bold', i: 'italic', u: 'underline' }[key];
@@ -847,23 +1053,24 @@ enum MailEditorDocument {
     region.addEventListener('paste', onPaste);
     region.addEventListener('drop', onDrop);
     region.addEventListener('keydown', onKeyDown);
-    region.addEventListener('input', done);
+    region.addEventListener('input', () => { if (region === editor) normalizeImages(); done(); });
   });
   document.addEventListener('selectionchange', reportState);
-  // Kliknięty obraz w treści — zaznaczony (pasek: rozmiar, usunięcie).
-  editor.addEventListener('click', (event) => {
-    if (!event.target || event.target.nodeName !== 'IMG') return;
-    const range = document.createRange();
-    range.selectNode(event.target);
-    const selection = document.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    reportState();
+  // Klik w obraz — zaznaczenie (pasek: rozmiar, usunięcie); klik obok obrazu — kursor w wierszu pod nim.
+  editor.addEventListener('mousedown', (event) => {
+    const block = event.target && event.target.closest ? event.target.closest('.mail-image') : null;
+    if (!block || !editor.contains(block)) { unpick(); return; }
+    event.preventDefault();
+    if (event.target.nodeName === 'IMG') { pick(block); return; }
+    pick(null);
+    normalizeImages();
+    caretIn(block.nextSibling, false);
   });
   // Klik poza edytowalnymi częściami (stopka, margines): kursor na końcu treści albo — poniżej początku cytatu — na końcu cytatu.
   page.addEventListener('mousedown', (event) => {
     if (inEditor(event.target)) return;
     event.preventDefault();
+    unpick();
     focusEnd(hasQuote && event.clientY >= quote.getBoundingClientRect().top ? quote : editor);
   });
   signature.addEventListener('click', (event) => event.preventDefault());
@@ -884,6 +1091,8 @@ enum MailEditorDocument {
     setContent(html) {
       editor.innerHTML = html && html.trim() ? html : '<div><br></div>';
       savedRange = null;
+      pickedBlock = null;
+      normalizeImages();
       notifyNow();
     },
     setSignature(html) {
@@ -956,7 +1165,7 @@ enum MailEditorDocument {
       return insertImageItems((items || []).map((item) => ({ name: item.name, type: item.type, src: 'data:' + (item.type || 'application/octet-stream') + ';base64,' + item.data })), x, y);
     },
     imageSize(pixels) {
-      const image = editor.querySelector('img.mail-picked') || pickedImage();
+      const image = pickedBlock ? pickedBlock.querySelector('img') : null;
       if (!image) return false;
       image.setAttribute('width', String(pixels));
       image.removeAttribute('height');
@@ -964,11 +1173,7 @@ enum MailEditorDocument {
       return true;
     },
     removeImage() {
-      const image = editor.querySelector('img.mail-picked') || pickedImage();
-      if (!image) return false;
-      image.remove();
-      done();
-      return true;
+      return deletePicked();
     },
   };
   post('ready');

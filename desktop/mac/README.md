@@ -237,8 +237,13 @@ razu wynik; stopki nie edytuje się w oknie. Wklejanie zachowuje pogrubienia, ku
 (kilka plików), wklejony obraz (zrzut ekranu, „Kopiuj obraz”) i zdjęcie upuszczone na treść trafiają w treść w miejscu kursora albo
 upuszczenia — obraz jest częścią wiadomości, a nie załącznikiem (funkcja poczty wysyła go z Content-ID). Obraz większy niż 1600 px
 albo w innym formacie niż PNG / JPEG / GIF (HEIC, TIFF, WebP…) aplikacja zmniejsza i zapisuje jako JPEG (PNG — z przezroczystością),
-z orientacją z EXIF; w treści ma szerokość do 560 px. Kliknięty obraz: przycisk na pasku — „Mały / Średni / Duży” (200 / 360 / do
-560 px) i „Usuń obraz”. Limity jak w CRM: jeden obraz do 5 MB, obrazy w treści łącznie do 10 MB, obrazy z załącznikami do 20 MB
+z orientacją z EXIF; w treści ma szerokość do 560 px. **Obraz jest osobnym blokiem treści (u492)**: kursor nie staje obok obrazu
+(na całej jego wysokości), a nad i pod obrazem zawsze jest wiersz na tekst — obraz w środku wiersza dzieli go na dwa. Kliknięty obraz
+jest zaznaczony (złota ramka): przycisk na pasku — „Mały / Średni / Duży” (200 / 360 / do 560 px) i „Usuń obraz”; ⌫ / Delete
+usuwa obraz, ↩ — nowy wiersz pod obrazem, Esc i strzałki — odznaczenie. ⌫ na początku wiersza pod obrazem (Delete na końcu wiersza
+nad nim) zaznacza obraz, drugi raz — usuwa; pusty wiersz między obrazem a tekstem znika jak zwykły pusty wiersz. Wklejony obraz
+trafia do osobnego bloku. W wysyłanym HTML obraz jest blokiem (`display: block`), a pusty wiersz przed pierwszym i po ostatnim
+obrazie (miejsce na tekst w oknie) jest pomijany. Limity jak w CRM: jeden obraz do 5 MB, obrazy w treści łącznie do 10 MB, obrazy z załącznikami do 20 MB
 (komunikat pod treścią / przy wysyłce). Sam obraz bez tekstu też jest treścią. Do wysyłki idzie HTML z odstępami zapisanymi w stylach (`html`; serwer zostawia tylko
 znaczniki i style treści — `sanitizeMailContentHtml` w `src/lib/native/messages.ts`) i zwykły tekst (`text`, sprawdzenie pustej
 treści). „Podgląd” i odbiorca widzą tę samą treść co okno — wcześniej każdy wiersz był osobnym akapitem z domyślnym odstępem.
@@ -396,7 +401,9 @@ wiadomości z 3 lat, bez adresów no-reply). Każda podpowiedź ma powiązanie: 
 organizację (bieżącą kontaktu albo po domenie adresu) i liczbę wiadomości, np. „Omega Hotel · 3 wysłane, 5 odebranych · ostatnio
 03.11.2026”. Kolejność: trafność (początek słowa przed fragmentem), częstość i świeżość korespondencji, znany kontakt.
 ↑ / ↓ — wybór, ↩ lub ⇥ — wstawienie adresu (z „, ” na następny; adres już wpisany nie dubluje się), Esc — zamknięcie listy,
-kliknięcie też wstawia. Gdy lista jest otwarta, ↩ nie wysyła wiadomości, a Esc nie zamyka okna.
+kliknięcie też wstawia — przy wciśnięciu przycisku myszy, a pole zostaje w edycji z kursorem za wstawionym adresem (u492; wcześniej
+klik mógł zamknąć listę razem z utratą fokusu pola i w polu zostawał wpisany fragment). Gdy lista jest otwarta, ↩ nie wysyła
+wiadomości, a Esc nie zamyka okna.
 
 Pola z podpowiedziami (`Messages/RecipientField.swift`): Nowa wiadomość / odpowiedź / przekazanie, wysyłka oferty, wiadomość
 z zapytania, faktura i przypomnienie o płatności, kalkulacja, umowa. Dane: `GET /bridge/native/v1/recipients?q=` → funkcja bazy
