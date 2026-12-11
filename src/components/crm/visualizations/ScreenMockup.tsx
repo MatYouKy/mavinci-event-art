@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { SCREEN_LAYOUT_LIMITS } from '@/lib/CRM/visualizations/visualizationScene';
-import { screenNumber, type ScreenGroup, type ScreenLayout } from '@/lib/CRM/visualizations/screenLayout';
+import { closeupCenter, screenNumber, type ScreenGroup, type ScreenLayout } from '@/lib/CRM/visualizations/screenLayout';
 import { paintCloseup, paintOverview, type MockupImage } from './screenMockupDraw';
 
 /** Powiększenia zbliżenia: ile pikseli podglądu na jeden piksel ekranu. */
@@ -55,7 +55,8 @@ export default function ScreenMockup({ group, material, layout, onLayout, classN
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    setFocus(paintCloseup(ctx, [width, CLOSEUP_H], group, material, layout, center, zoom));
+    // W przerwie między ekranami (u497) — zbliżenie najbliższego ekranu.
+    setFocus(paintCloseup(ctx, [width, CLOSEUP_H], group, material, layout, closeupCenter(group, center), zoom));
   }, [group, material, layout, center, zoom, width]);
 
   useEffect(() => {

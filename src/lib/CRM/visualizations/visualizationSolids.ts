@@ -9,7 +9,7 @@ import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallDiameter, mirrorBallMotorOf, roomBounds, sceneKindInfo,
   seatingChairs, speakerCabinets, speakerLaid, speakerPole,
   speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower,
-  trussHorizon, tvOf, itemGraphic, itemSpan, type SceneCatalogEntry, type SceneFloor, type ScreenSpan,
+  trussHorizon, tvOf, itemGraphic, itemSpan, itemSpanGaps, type SceneCatalogEntry, type SceneFloor, type ScreenSpan,
   type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
@@ -767,11 +767,14 @@ export function itemScreen(item: SceneItem, entry: SceneCatalogEntry | null): {
  * `params.image_span` i tą samą grafiką. Kolejność od lewej do prawej widza — wzdłuż średniego kierunku „w prawo” frontów
  * (rzut środków); ekrany nachodzące na siebie w tym rzucie (jeden nad drugim) — w jednej kolumnie. Szerokość obrazu to suma
  * szerokości kolumn (ekrany obok siebie bez przerw, ekran pochylony — swoją szerokością), wysokość — od najniższego spodu do
- * najwyższego wierzchu. Pojedynczy ekran — cały obraz (jak bez wspólnego obrazu).
+ * najwyższego wierzchu. Pojedynczy ekran — cały obraz (jak bez wspólnego obrazu). Z przerwami (u497, `image_gaps` na którymkolwiek
+ * ekranie zestawu) — każdy ekran w miejscu ze środka swojego rzutu, swoją szerokością: obraz od skrajnej lewej do skrajnej prawej
+ * krawędzi, przerwy między ekranami są jego częścią (niewidoczną). `gap` — największa przerwa między kolumnami [m].
  */
 export function screenSpans(items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null): Map<string, ScreenSpan> {
   type Front = { id: string; corners: [number, number, number][]; width: number };
   const sets = new Map<string, Front[]>();
+  const withGaps = new Set<string>();
   for (const item of items) {
     const key = itemSpan(item);
     if (!key) continue;
@@ -781,9 +784,10 @@ export function screenSpans(items: SceneItem[], entryOf: (item: SceneItem) => Sc
     const list = sets.get(id) ?? [];
     list.push({ id: item.id, corners: screen.corners, width: screen.width });
     sets.set(id, list);
+    if (itemSpanGaps(item)) withGaps.add(id);
   }
   const out = new Map<string, ScreenSpan>();
-  for (const list of sets.values()) {
+  for (const [setId, list] of sets) {
     let rx = 0;
     let ry = 0;
     for (const f of list) {
@@ -813,14 +817,31 @@ export function screenSpans(items: SceneItem[], entryOf: (item: SceneItem) => Sc
         columns.push({ lo: row.lo, hi: row.hi, w: row.w, rows: [row] });
       }
     }
-    const W = columns.reduce((sum, col) => sum + col.w, 0);
     const Z0 = Math.min(...rows.map((r) => r.z0));
     const H = Math.max(...rows.map((r) => r.z1)) - Z0;
+    let gap = 0;
+    for (let k = 1; k < columns.length; k += 1) {
+      const a = columns[k - 1];
+      const b = columns[k];
+      gap = Math.max(gap, ((b.lo + b.hi) / 2 - b.w / 2) - ((a.lo + a.hi) / 2 + a.w / 2));
+    }
+    gap = Math.round(gap * 1000) / 1000;
+    if (withGaps.has(setId)) {
+      // Z przerwami (u497): ekran w miejscu ze środka rzutu, swoją szerokością.
+      const left = Math.min(...rows.map((r) => (r.lo + r.hi) / 2 - r.w / 2));
+      const W = Math.max(...rows.map((r) => (r.lo + r.hi) / 2 + r.w / 2)) - left;
+      for (const row of rows) {
+        const u0 = (row.lo + row.hi) / 2 - row.w / 2 - left;
+        out.set(row.id, { part: [u0 / W, (row.z0 - Z0) / H, (u0 + row.w) / W, (row.z1 - Z0) / H], canvas: [W, H], gap });
+      }
+      continue;
+    }
+    const W = columns.reduce((sum, col) => sum + col.w, 0);
     let u = 0;
     for (const col of columns) {
       for (const row of col.rows) {
         const u0 = u + (col.w - row.w) / 2;
-        out.set(row.id, { part: [u0 / W, (row.z0 - Z0) / H, (u0 + row.w) / W, (row.z1 - Z0) / H], canvas: [W, H] });
+        out.set(row.id, { part: [u0 / W, (row.z0 - Z0) / H, (u0 + row.w) / W, (row.z1 - Z0) / H], canvas: [W, H], gap });
       }
       u += col.w;
     }

@@ -108,7 +108,7 @@ import {
 } from './visualizationsApi';
 import { isVideoFile } from './videoCompress';
 import ScreenLayoutDialog, { type ScreenLayoutResult } from './ScreenLayoutDialog';
-import { screenGroupOf, uploadLongEdge, withScreenLayout } from '@/lib/CRM/visualizations/screenLayout';
+import { screenGroupOf, uploadLongEdge, withScreenLayout, withSpanGaps } from '@/lib/CRM/visualizations/screenLayout';
 
 /*
  * Edytor wizualizacji (CRM): scena w 3D (`VisualizationCanvas` — widoki 3D, Z góry, Przód, Bok) na rzucie obiektu z częściami
@@ -1879,6 +1879,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   /** Ekran otwarty w „Makiecie ekranu” (u496) — ten sam obiekt, dopóki ekran się nie zmienia (rysunek bez zbędnych powtórzeń). */
   const screenGroupJson = screenDialog ? JSON.stringify(screenGroupOf(items, catalogEntry, screenDialog)) : 'null';
   const screenGroup = useMemo(() => JSON.parse(screenGroupJson) as ReturnType<typeof screenGroupOf>, [screenGroupJson]);
+  /** Ten sam ekran z przerwami między ekranami włączonymi albo wyłączonymi (u497) — podgląd w makiecie przed zapisem. */
+  const regroupScreen = useCallback((gaps: boolean) => {
+    if (!screenDialog) return null;
+    const current = screenGroupOf(items, catalogEntry, screenDialog);
+    return current ? screenGroupOf(withSpanGaps(items, current.panels.map((panel) => panel.id), gaps), catalogEntry, screenDialog) : null;
+  }, [items, catalogEntry, screenDialog]);
   const entries = useMemo(() => Object.fromEntries(Object.values(allCatalog).map((i) => [i.equipmentId, i.catalog])), [allCatalog]);
   const counts = useMemo(() => sceneEquipmentCounts({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items }, entries), [items, entries]);
   const seats = sceneSeats({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items });
@@ -2481,7 +2487,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       )}
       {tablesOpen && <TablesDialog passage={passage} onClose={() => setTablesOpen(false)} onAdd={addTables} />}
       {screenGroup && (
-        <ScreenLayoutDialog visualizationId={id} group={screenGroup} graphicUrls={graphicUrls} canEdit={canEdit} approval={screenApproval}
+        <ScreenLayoutDialog visualizationId={id} group={screenGroup} regroup={regroupScreen} graphicUrls={graphicUrls} canEdit={canEdit} approval={screenApproval}
           shared={!!payload?.visualization.shareUrl} onClose={() => setScreenDialog(null)} onApply={applyScreenLayout} />
       )}
       {composer && decor && (() => {

@@ -58,6 +58,10 @@ struct ScreenGroup: Equatable {
     let video: String?
     let layout: ScreenLayout?
     let source: ScreenSource?
+    /// Wspólny obraz kilku ekranów (u497): największa przerwa między ekranami obok siebie [m] (0 — stykają się) i czy obraz ją
+    /// uwzględnia (`image_gaps` — ekrany w miejscach jak w przestrzeni, płótno z przerwami).
+    var gap: Double = 0
+    var gaps = false
     var hasPixels: Bool { pixelsW != nil && pixelsH != nil }
 }
 
@@ -155,9 +159,10 @@ enum ScreenMockup {
                 break
             }
             let first = members.first(where: { layout($0) != nil }) ?? members[0]
+            let gap = key.hasPrefix("span:") ? panels.map { spans[$0.id]?.gap ?? 0 }.reduce(0, max) : 0
             out.append(ScreenGroup(key: key, panels: panels, width: size.w, height: size.h, pixelsW: pixels?.w, pixelsH: pixels?.h, pitch: pitch,
                                    image: SceneGraphics.path(first) ?? "", video: members.lazy.compactMap { SceneGraphics.video($0) }.first,
-                                   layout: layout(first), source: source(first)))
+                                   layout: layout(first), source: source(first), gap: gap, gaps: members.contains { SceneGraphics.spanGaps($0) }))
         }
         return out
     }
@@ -165,6 +170,36 @@ enum ScreenMockup {
     /// Ekran do makiety z tym elementem; `nil` — element nie jest ekranem LED z grafiką ani częścią takiego wspólnego obrazu.
     static func group(of itemID: String, in items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?) -> ScreenGroup? {
         groups(items, entry: entry).first { $0.panels.contains { $0.id == itemID } }
+    }
+
+    /// Środek zbliżenia (u497, jak `closeupCenter` w CRM): wybrane miejsce na ekranie, a w przerwie między ekranami (wspólny obraz
+    /// z przerwami) albo poza ekranami — środek najbliższego ekranu (na wysokości wybranego miejsca).
+    static func closeupCenter(_ group: ScreenGroup, _ center: CGPoint) -> CGPoint {
+        let cx = Double(center.x), cy = Double(center.y)
+        var best = center
+        var distance = Double.infinity
+        for panel in group.panels {
+            let dx = max(panel.x0 - cx, 0, cx - panel.x1)
+            let dy = max(panel.y0 - cy, 0, cy - panel.y1)
+            if dx == 0 && dy == 0 { return center }
+            if dx * dx + dy * dy < distance {
+                distance = dx * dx + dy * dy
+                best = CGPoint(x: (panel.x0 + panel.x1) / 2, y: min(panel.y1, max(panel.y0, cy)))
+            }
+        }
+        return best
+    }
+
+    /// Elementy z przerwami między ekranami wspólnego obrazu włączonymi albo wyłączonymi (u497, jak `withSpanGaps` w CRM) — dla
+    /// ekranów z `ids`.
+    static func withGaps(_ items: [SceneItem], ids: [String], gaps: Bool) -> [SceneItem] {
+        let chosen = Set(ids)
+        return items.map { item in
+            guard chosen.contains(item.id), SceneGraphics.span(item) != nil else { return item }
+            var copy = item
+            copy.params["image_gaps"] = gaps ? .flag(true) : nil
+            return copy
+        }
     }
 
     // MARK: Ułożenie
@@ -234,9 +269,11 @@ enum ScreenMockup {
     }
 
     /// Parametry elementu po ułożeniu (jak `withScreenLayout` w CRM): złożona grafika (i wideo — tylko ekrany z wideo), oryginał
-    /// i ułożenie; `layout` `nil` — powrót do oryginału bez ułożenia.
-    static func apply(_ item: inout SceneItem, image: String, video: String?, source: ScreenSource, layout: ScreenLayout?) {
+    /// i ułożenie; `layout` `nil` — powrót do oryginału bez ułożenia. `gaps` (u497) — przerwy między ekranami wspólnego obrazu
+    /// (tylko ekrany ze wspólnym obrazem); `nil` — bez zmiany.
+    static func apply(_ item: inout SceneItem, image: String, video: String?, source: ScreenSource, layout: ScreenLayout?, gaps: Bool? = nil) {
         let withVideo = SceneGraphics.videoKinds.contains(item.kind) && item.params["video"]?.string != nil
+        if let gaps, item.params["image_span"]?.string != nil { item.params["image_gaps"] = gaps ? .flag(true) : nil }
         for key in SceneGraphics.layoutParams { item.params[key] = nil }
         item.params["image"] = .text(image)
         item.params["video"] = withVideo ? video.map { SceneParam.text($0) } : nil
@@ -307,9 +344,17 @@ enum ScreenMockup {
             let n = group.panels.count
             lines.append(ScreenInfoLine(label: "Ekran", value: "\(n) \(SceneGraphics.screensWord(n)) jako jeden obraz · \(metres)"))
         }
+        // Przerwy między ekranami wspólnego obrazu (u497).
+        let gapped = group.panels.count > 1 && group.gap > 0.01
+        if gapped {
+            lines.append(ScreenInfoLine(label: "Przerwy między ekranami", value: group.gaps
+                ? "uwzględnione — do \(text(group.gap)) m; obraz ciągły jak w przestrzeni, w przerwach niewidoczny"
+                : "pominięte — ekrany obok siebie jak jedno wyjście procesora (przerwa do \(text(group.gap)) m)"))
+        }
         if let pw = group.pixelsW, let ph = group.pixelsH {
             let pitch = group.pitch.map { text($0, 1) }
-            lines.append(ScreenInfoLine(label: "Rozdzielczość ekranu", value: "\(pw) × \(ph) px" + (pitch.map { " · rozstaw pikseli \($0) mm (P\($0))" } ?? "")))
+            lines.append(ScreenInfoLine(label: gapped && group.gaps ? "Rozdzielczość płótna (z przerwami)" : "Rozdzielczość ekranu",
+                                        value: "\(pw) × \(ph) px" + (pitch.map { " · rozstaw pikseli \($0) mm (P\($0))" } ?? "")))
         } else {
             lines.append(ScreenInfoLine(label: "Rozdzielczość ekranu",
                                         value: "nieznana — uzupełnij rozdzielczość kabinetu na karcie sprzętu (zakładka „Wizualizacja”)", tone: .warn))
@@ -481,10 +526,13 @@ enum ScreenMockup {
 // MARK: Okno „Makieta ekranu”
 
 /// Makieta ekranu (u496, jak `ScreenLayoutDialog` w CRM): podgląd ekranu z kabinetami i zbliżenie, ułożenie, opis skali,
-/// akceptacja klienta, „Pobierz w rozdzielczości ekranu” i „Zapisz ułożenie”.
+/// akceptacja klienta, „Pobierz w rozdzielczości ekranu” i „Zapisz ułożenie”. Od u497 przerwy między ekranami wspólnego
+/// obrazu (przełącznik) oraz suwaki z polami skali i przesunięcia.
 @MainActor struct ScreenLayoutSheet: View {
     @ObservedObject var store: VisualizationsStore
-    let group: ScreenGroup
+    let itemID: String
+    /// Ekran jak w wizualizacji (przy otwarciu okna i po zmianach sceny).
+    let initial: ScreenGroup
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
     @State private var layout: ScreenLayout
@@ -494,15 +542,26 @@ enum ScreenMockup {
     @State private var zoom = 8
     @State private var dragStart: ScreenLayout?
     @State private var busy = false
+    /// Przerwy między ekranami wspólnego obrazu (u497): płótno z przerwami albo ekrany obok siebie; `alternate` — ten sam ekran
+    /// z przełącznikiem innym niż w wizualizacji (podgląd przed zapisem).
+    @State private var gaps: Bool
+    @State private var alternate: ScreenGroup?
 
     private static let overviewMax = CGSize(width: 760, height: 400)
     private static let closeupHeight: CGFloat = 190
+    private static let controlsWidth: CGFloat = 330
 
-    init(store: VisualizationsStore, group: ScreenGroup) {
+    init(store: VisualizationsStore, itemID: String, group: ScreenGroup) {
         self.store = store
-        self.group = group
+        self.itemID = itemID
+        initial = group
         _layout = State(initialValue: group.layout ?? .standard)
+        _gaps = State(initialValue: group.gaps)
     }
+
+    /// Ekran w oknie: jak w wizualizacji albo — po zmianie przełącznika przerw — z przerwami włączonymi albo wyłączonymi.
+    private var group: ScreenGroup { gaps == initial.gaps ? initial : alternate ?? initial }
+    private var canGap: Bool { initial.panels.count > 1 && initial.gap > 0.01 }
 
     private var sourceImage: String { group.source?.image ?? group.image }
     private var sourceVideo: String? { group.source != nil ? group.source?.video : group.video }
@@ -523,7 +582,7 @@ enum ScreenMockup {
             Text("Makieta ekranu").font(.title3.weight(.light))
             HStack(alignment: .top, spacing: 18) {
                 preview.frame(width: Self.overviewMax.width)
-                controls.frame(width: 300)
+                controls.frame(width: Self.controlsWidth)
             }
             HStack {
                 Button("Zamknij") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
@@ -538,8 +597,11 @@ enum ScreenMockup {
             }
         }
         .padding(20)
-        .frame(width: Self.overviewMax.width + 300 + 18 + 40)
+        .frame(width: Self.overviewMax.width + Self.controlsWidth + 18 + 40)
         .task { await loadMaterial() }
+        .onChange(of: gaps) { _, next in
+            alternate = next == initial.gaps ? nil : store.screenGroup(of: itemID, gaps: next)
+        }
     }
 
     // MARK: Podgląd
@@ -553,7 +615,8 @@ enum ScreenMockup {
                 let scale = max(1, displayScale)
                 let close = group.hasPixels ? ScreenMockup.closeup(Int(Self.overviewMax.width * scale), Int(Self.closeupHeight * scale),
                                                                     zoom: Double(zoom) * Double(scale), line: Double(scale), group: group,
-                                                                    material: material, layout: layout, center: center) : nil
+                                                                    material: material, layout: layout,
+                                                                    center: ScreenMockup.closeupCenter(group, center)) : nil
                 if let image = ScreenMockup.overview(Int(shown.width * scale), Int(shown.height * scale), line: Double(scale), group: group,
                                                      material: material, layout: layout, focus: close?.focus) {
                     Image(decorative: image, scale: scale)
@@ -651,12 +714,13 @@ enum ScreenMockup {
             }
             .pickerStyle(.segmented).labelsHidden().disabled(size == nil)
             .help("Wypełnij — przycięte brzegi · Dopasuj — cały materiał, czarne pola · 1:1 px — piksel w piksel · Skala — własna (100% = piksel w piksel)")
+            if canGap {
+                Toggle("Uwzględnij przerwy między ekranami (\(ScreenMockup.text(initial.gap)) m)", isOn: $gaps)
+                    .toggleStyle(.checkbox)
+            }
             if layout.fit == .scale {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Skala [%]").font(.caption).foregroundStyle(.secondary)
-                    TextField("Skala", value: scaleBinding, format: .number.precision(.fractionLength(0...1)))
-                        .textFieldStyle(.roundedBorder).labelsHidden()
-                }
+                SliderNumberField(title: "Skala [%]", value: scaleBinding, slider: ScreenMockup.scaleMin...400, step: 1,
+                                  range: ScreenMockup.scaleMin...ScreenMockup.scaleMax, digits: 0...1)
             }
             HStack(alignment: .top, spacing: 12) {
                 alignGrid
@@ -684,14 +748,15 @@ enum ScreenMockup {
         }
     }
 
+    /// Przesunięcie [px ekranu]: suwak o szerokość / wysokość płótna w obie strony, w polu — do dwóch (jak granica przesunięcia).
     private var shiftFields: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("W prawo [px]").font(.caption).foregroundStyle(.secondary)
-            TextField("W prawo", value: shiftBinding(true), format: .number.precision(.fractionLength(0)))
-                .textFieldStyle(.roundedBorder).labelsHidden()
-            Text("W dół [px]").font(.caption).foregroundStyle(.secondary)
-            TextField("W dół", value: shiftBinding(false), format: .number.precision(.fractionLength(0)))
-                .textFieldStyle(.roundedBorder).labelsHidden()
+        let b = base
+        let limit = ScreenMockup.shiftLimit
+        return VStack(alignment: .leading, spacing: 8) {
+            SliderNumberField(title: "W prawo [px]", value: shiftBinding(true), slider: -b.w...b.w, step: 1,
+                              range: (-b.w * limit)...(b.w * limit))
+            SliderNumberField(title: "W dół [px]", value: shiftBinding(false), slider: -b.h...b.h, step: 1,
+                              range: (-b.h * limit)...(b.h * limit))
         }
     }
 
@@ -762,15 +827,16 @@ enum ScreenMockup {
         guard let material else { return }
         busy = true
         defer { busy = false }
-        await store.downloadScreen(group: group, material: material, layout: layout, video: sourceVideo != nil)
+        // Wideo z ekranu powstaje przy zapisie — po zmianie przerw najpierw zapis (jak w CRM).
+        await store.downloadScreen(group: group, material: material, layout: layout, video: sourceVideo != nil, saved: gaps == initial.gaps)
     }
 
     private func save() async {
         guard let material, let size else { return }
         let source = ScreenSource(image: sourceImage, video: sourceVideo, width: size.w, height: size.h)
-        if layout.isDefault && group.layout == nil { dismiss(); return }
+        if layout.isDefault && initial.layout == nil && gaps == initial.gaps { dismiss(); return }
         busy = true
-        let done = await store.applyScreenLayout(group: group, source: source, material: material, layout: layout.isDefault ? nil : layout)
+        let done = await store.applyScreenLayout(group: group, source: source, material: material, layout: layout.isDefault ? nil : layout, gaps: gaps)
         busy = false
         if done { dismiss() }
     }

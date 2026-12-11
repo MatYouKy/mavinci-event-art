@@ -1,5 +1,5 @@
 import {
-  GRAPHIC_PATH, SCREEN_FITS, SCREEN_LAYOUT_LIMITS, SCREEN_LAYOUT_PARAMS, VIDEO_KINDS, VIDEO_PATH, itemGraphic, itemSpan, itemVideo,
+  GRAPHIC_PATH, SCREEN_FITS, SCREEN_LAYOUT_LIMITS, SCREEN_LAYOUT_PARAMS, VIDEO_KINDS, VIDEO_PATH, itemGraphic, itemSpan, itemSpanGaps, itemVideo,
   type SceneCatalogEntry, type SceneItem, type SceneKind, type SceneParamValue, type ScreenFit,
 } from './visualizationScene';
 import { itemScreen, screenSpans } from './visualizationSolids';
@@ -54,6 +54,12 @@ export interface ScreenGroup {
   pixels: [number, number] | null;
   /** Rozstaw pikseli [mm] (pierwszy ekran LED z rozdzielczością). */
   pitch: number | null;
+  /**
+   * Wspólny obraz kilku ekranów (u497): największa przerwa między ekranami obok siebie [m] (0 — stykają się) i czy obraz ją
+   * uwzględnia (`image_gaps` — ekrany w miejscach jak w przestrzeni, płótno z przerwami).
+   */
+  gap: number;
+  gaps: boolean;
   /** Grafika i wideo na ekranie teraz (po ułożeniu — złożone w rozdzielczości ekranu). */
   image: string;
   video: string | null;
@@ -159,8 +165,9 @@ export function screenGroups(items: SceneItem[], entryOf: (item: SceneItem) => S
       break;
     }
     const first = members.find((item) => itemLayout(item)) ?? members[0];
+    const gap = key.startsWith('span:') ? Math.max(0, ...panels.map((panel) => spans.get(panel.id)?.gap ?? 0)) : 0;
     out.push({
-      key, panels, size, pixels, pitch,
+      key, panels, size, pixels, pitch, gap, gaps: members.some(itemSpanGaps),
       image: itemGraphic(first)!, video: members.map(itemVideo).find((v): v is string => !!v) ?? null,
       layout: itemLayout(first), source: itemSource(first),
     });
@@ -168,9 +175,40 @@ export function screenGroups(items: SceneItem[], entryOf: (item: SceneItem) => S
   return out;
 }
 
+/**
+ * Środek zbliżenia (u497): wybrane miejsce na ekranie, a w przerwie między ekranami (wspólny obraz z przerwami) albo poza
+ * ekranami — środek najbliższego ekranu (na wysokości wybranego miejsca).
+ */
+export function closeupCenter(group: ScreenGroup, center: [number, number]): [number, number] {
+  let best = center;
+  let distance = Infinity;
+  for (const { rect: [a, b, c, d] } of group.panels) {
+    const dx = Math.max(a - center[0], 0, center[0] - c);
+    const dy = Math.max(b - center[1], 0, center[1] - d);
+    if (dx === 0 && dy === 0) return center;
+    if (dx * dx + dy * dy < distance) {
+      distance = dx * dx + dy * dy;
+      best = [(a + c) / 2, Math.min(d, Math.max(b, center[1]))];
+    }
+  }
+  return best;
+}
+
 /** Ekran do makiety z tym elementem; `null` — element nie jest ekranem LED z grafiką ani częścią takiego wspólnego obrazu. */
 export function screenGroupOf(items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null, itemId: string): ScreenGroup | null {
   return screenGroups(items, entryOf).find((group) => group.panels.some((panel) => panel.id === itemId)) ?? null;
+}
+
+/** Elementy z przerwami między ekranami wspólnego obrazu włączonymi albo wyłączonymi (u497) — dla ekranów z `ids`. */
+export function withSpanGaps(items: SceneItem[], ids: string[], gaps: boolean): SceneItem[] {
+  const chosen = new Set(ids);
+  return items.map((item) => {
+    if (!chosen.has(item.id) || !itemSpan(item)) return item;
+    const params = { ...item.params };
+    if (gaps) params.image_gaps = true;
+    else delete params.image_gaps;
+    return { ...item, params };
+  });
 }
 
 /**
@@ -241,10 +279,15 @@ export const isDefaultLayout = (layout: ScreenLayout) => layout.fit === 'fill' &
  */
 export function withScreenLayout(
   item: Pick<SceneItem, 'kind' | 'params'>,
-  result: { image: string; video: string | null; source: ScreenSource; layout: ScreenLayout | null },
+  result: { image: string; video: string | null; source: ScreenSource; layout: ScreenLayout | null; gaps?: boolean },
 ): Record<string, SceneParamValue> {
   const params: Record<string, SceneParamValue> = { ...item.params };
   for (const key of SCREEN_LAYOUT_PARAMS) delete params[key];
+  // Przerwy między ekranami wspólnego obrazu (u497) — tylko ekrany ze wspólnym obrazem.
+  if (result.gaps !== undefined && typeof params.image_span === 'string') {
+    if (result.gaps) params.image_gaps = true;
+    else delete params.image_gaps;
+  }
   const withVideo = VIDEO_KINDS.includes(item.kind) && typeof item.params.video === 'string';
   params.image = result.image;
   if (withVideo && result.video) params.video = result.video;
@@ -321,10 +364,23 @@ export function screenInfoLines(group: ScreenGroup, layout: ScreenLayout, materi
   } else {
     lines.push({ label: 'Ekran', value: `${group.panels.length} ${screensWord(group.panels.length)} jako jeden obraz · ${metres}` });
   }
+  // Przerwy między ekranami wspólnego obrazu (u497).
+  const gapped = group.panels.length > 1 && group.gap > 0.01;
+  if (gapped) {
+    lines.push({
+      label: 'Przerwy między ekranami',
+      value: group.gaps
+        ? `uwzględnione — do ${screenNumber(group.gap)} m; obraz ciągły jak w przestrzeni, w przerwach niewidoczny`
+        : `pominięte — ekrany obok siebie jak jedno wyjście procesora (przerwa do ${screenNumber(group.gap)} m)`,
+    });
+  }
   if (group.pixels) {
     // Rozstaw jak w nazwach kabinetów (Mavinci LIVE → ekran LED: „500×500 P2,6” — 192 px na 500 mm).
     const pitch = group.pitch ? screenNumber(group.pitch, 1) : null;
-    lines.push({ label: 'Rozdzielczość ekranu', value: `${group.pixels[0]} × ${group.pixels[1]} px${pitch ? ` · rozstaw pikseli ${pitch} mm (P${pitch})` : ''}` });
+    lines.push({
+      label: gapped && group.gaps ? 'Rozdzielczość płótna (z przerwami)' : 'Rozdzielczość ekranu',
+      value: `${group.pixels[0]} × ${group.pixels[1]} px${pitch ? ` · rozstaw pikseli ${pitch} mm (P${pitch})` : ''}`,
+    });
   } else {
     lines.push({ label: 'Rozdzielczość ekranu', value: 'nieznana — uzupełnij rozdzielczość kabinetu na karcie sprzętu (zakładka „Wizualizacja”)', tone: 'warn' });
   }

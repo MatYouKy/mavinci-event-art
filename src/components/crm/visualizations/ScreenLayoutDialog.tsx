@@ -21,6 +21,8 @@ export interface ScreenLayoutResult {
   video: string | null;
   source: ScreenSource;
   layout: ScreenLayout | null;
+  /** Przerwy między ekranami wspólnego obrazu (u497). */
+  gaps: boolean;
   /** Nowe podpisane adresy (ścieżka → adres). */
   urls: Record<string, string>;
 }
@@ -65,9 +67,11 @@ function saveFile(blob: Blob, name: string) {
  * (grafika do 4096 px, wideo do 3840 px) i daje go na ekran — widok, link dla klienta i pliki wizualizatora pokazują to samo.
  * „Pobierz w rozdzielczości ekranu” — plik dla realizatora.
  */
-export default function ScreenLayoutDialog({ visualizationId, group, graphicUrls, canEdit, approval, shared, onClose, onApply }: {
+export default function ScreenLayoutDialog({ visualizationId, group: initial, regroup, graphicUrls, canEdit, approval, shared, onClose, onApply }: {
   visualizationId: string;
   group: ScreenGroup;
+  /** Ten sam ekran z przerwami między ekranami włączonymi albo wyłączonymi (u497). */
+  regroup: (gaps: boolean) => ScreenGroup | null;
   graphicUrls: Record<string, string>;
   canEdit: boolean;
   approval: ScreenApproval | null;
@@ -77,12 +81,16 @@ export default function ScreenLayoutDialog({ visualizationId, group, graphicUrls
 }) {
   const { showSnackbar } = useSnackbar();
   const { showLoader, hideLoader } = useGlobalLoader();
+  // Przerwy między ekranami wspólnego obrazu (u497): płótno z przerwami albo ekrany obok siebie.
+  const [gaps, setGaps] = useState(initial.gaps);
+  const group = useMemo(() => (gaps === initial.gaps ? initial : regroup(gaps) ?? initial), [gaps, initial, regroup]);
+  const canGap = initial.panels.length > 1 && initial.gap > 0.01;
   const sourceImage = group.source?.image ?? group.image;
   const sourceVideo = group.source ? group.source.video : group.video;
   const [blob, setBlob] = useState<Blob | null>(null);
   const [material, setMaterial] = useState<MockupImage | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [layout, setLayout] = useState<ScreenLayout>(group.layout ?? SCREEN_LAYOUT_DEFAULT);
+  const [layout, setLayout] = useState<ScreenLayout>(initial.layout ?? SCREEN_LAYOUT_DEFAULT);
   const [busy, setBusy] = useState(false);
 
   // Oryginał materiału z magazynu (obraz w pamięci — składanie i podgląd bez ograniczeń adresów z innej domeny).
@@ -140,8 +148,8 @@ export default function ScreenLayoutDialog({ visualizationId, group, graphicUrls
     if (!material || !group.pixels) return;
     const name = `ekran-${group.pixels[0]}x${group.pixels[1]}`;
     if (sourceVideo) {
-      const saved = group.video && graphicUrls[group.video];
-      const sameLayout = JSON.stringify(group.layout ?? SCREEN_LAYOUT_DEFAULT) === JSON.stringify(layout);
+      const saved = initial.video && graphicUrls[initial.video];
+      const sameLayout = JSON.stringify(initial.layout ?? SCREEN_LAYOUT_DEFAULT) === JSON.stringify(layout) && gaps === initial.gaps;
       if (!saved || !sameLayout) { showSnackbar('Najpierw zapisz ułożenie — plik wideo powstaje przy zapisie.', 'info'); return; }
       showLoader('Pobieram wideo', 'Proszę chwilę poczekać...');
       try {
@@ -170,8 +178,8 @@ export default function ScreenLayoutDialog({ visualizationId, group, graphicUrls
     if (!material || !size || !blob || busy) return;
     const source: ScreenSource = { image: sourceImage, video: sourceVideo, width: size[0], height: size[1] };
     if (isDefaultLayout(layout)) {
-      if (!group.layout) { onClose(); return; }
-      onApply({ image: source.image, video: source.video, source, layout: null, urls: {} });
+      if (!initial.layout && gaps === initial.gaps) { onClose(); return; }
+      onApply({ image: source.image, video: source.video, source, layout: null, gaps, urls: {} });
       return;
     }
     setBusy(true);
@@ -201,7 +209,7 @@ export default function ScreenLayoutDialog({ visualizationId, group, graphicUrls
         video = done.path;
         if (done.url) urls[done.path] = done.url;
       }
-      onApply({ image: image.path, video, source, layout, urls });
+      onApply({ image: image.path, video, source, layout, gaps, urls });
     } catch (error) {
       showSnackbar(errorText(error, 'Nie udało się ułożyć materiału na ekranie.'), 'error');
     } finally {
@@ -236,12 +244,24 @@ export default function ScreenLayoutDialog({ visualizationId, group, graphicUrls
                   </button>
                 ))}
               </div>
-              {layout.fit === 'scale' && (
-                <label className="block">
-                  <span className="mb-1 block text-xs text-[#e5e4e2]/60">Skala [%]</span>
-                  <input type="number" className={inputClass} min={SCREEN_LAYOUT_LIMITS.scaleMin} max={SCREEN_LAYOUT_LIMITS.scaleMax} step={1}
-                    value={Math.round(layout.scale * 10) / 10} onChange={(e) => setScale(Number(e.target.value))} />
+              {canGap && (
+                <label className="flex items-start gap-2 text-sm text-[#e5e4e2]">
+                  <input type="checkbox" checked={gaps} onChange={(e) => setGaps(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#d3bb73]" />
+                  <span>Uwzględnij przerwy między ekranami ({screenNumber(initial.gap)} m)</span>
                 </label>
+              )}
+              {layout.fit === 'scale' && (
+                <div>
+                  <span className="mb-1 block text-xs text-[#e5e4e2]/60">Skala [%]</span>
+                  <div className="flex items-center gap-2">
+                    <input type="range" min={SCREEN_LAYOUT_LIMITS.scaleMin} max={400} step={1} aria-label="Skala [%] — suwak"
+                      value={Math.min(400, layout.scale)} onChange={(e) => setScale(Number(e.target.value))} className="min-w-0 flex-1 accent-[#d3bb73]" />
+                    <div className="w-24 shrink-0">
+                      <input type="number" aria-label="Skala [%]" className={inputClass} min={SCREEN_LAYOUT_LIMITS.scaleMin} max={SCREEN_LAYOUT_LIMITS.scaleMax} step={1}
+                        value={Math.round(layout.scale * 10) / 10} onChange={(e) => setScale(Number(e.target.value))} />
+                    </div>
+                  </div>
+                </div>
               )}
               <div className="flex items-start gap-3">
                 <div className="grid shrink-0 grid-cols-3 gap-1" role="group" aria-label="Wyrównanie materiału">
@@ -253,14 +273,25 @@ export default function ScreenLayoutDialog({ visualizationId, group, graphicUrls
                     </button>
                   ))}
                 </div>
-                <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
-                  {(['x', 'y'] as const).map((axis) => (
-                    <label key={axis} className="block">
-                      <span className="mb-1 block text-xs text-[#e5e4e2]/60">{axis === 'x' ? 'W prawo [px]' : 'W dół [px]'}</span>
-                      <input type="number" className={inputClass} step={1} value={shiftPx(layout[axis], axis === 'x' ? 0 : 1)}
-                        onChange={(e) => setShift(axis, Number(e.target.value))} />
-                    </label>
-                  ))}
+                <div className="min-w-0 flex-1 space-y-2">
+                  {(['x', 'y'] as const).map((axis) => {
+                    const span = base[axis === 'x' ? 0 : 1];
+                    return (
+                      <div key={axis}>
+                        <span className="mb-1 block text-xs text-[#e5e4e2]/60">{axis === 'x' ? 'W prawo [px]' : 'W dół [px]'}</span>
+                        <div className="flex items-center gap-2">
+                          <input type="range" min={-span} max={span} step={1} aria-label={axis === 'x' ? 'W prawo [px] — suwak' : 'W dół [px] — suwak'}
+                            value={shiftPx(layout[axis], axis === 'x' ? 0 : 1)} onChange={(e) => setShift(axis, Number(e.target.value))}
+                            className="min-w-0 flex-1 accent-[#d3bb73]" />
+                          <div className="w-24 shrink-0">
+                            <input type="number" aria-label={axis === 'x' ? 'W prawo [px]' : 'W dół [px]'} className={inputClass} step={1}
+                              value={shiftPx(layout[axis], axis === 'x' ? 0 : 1)}
+                              onChange={(e) => setShift(axis, Number(e.target.value))} />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
               {size && <p className="text-xs text-[#e5e4e2]/50">Przeciągnij materiał na ekranie, aby go przesunąć · skala ×{screenNumber(k)}</p>}

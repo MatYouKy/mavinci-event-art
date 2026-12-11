@@ -1743,14 +1743,26 @@ export function itemVideo(item: Pick<SceneItem, 'kind' | 'params'>): string | nu
 export interface ScreenSpan {
   /** Część obrazu na froncie ekranu: od lewej widza, od dołu, do prawej, do góry — w częściach całego obrazu (0–1). */
   part: [number, number, number, number];
-  /** Cały obraz: szerokość (ekrany obok siebie, bez przerw) i wysokość [m] — obraz przycięty do tych proporcji. */
+  /**
+   * Cały obraz: szerokość (ekrany obok siebie, bez przerw — a z `image_gaps`, u497, z przerwami jak w przestrzeni) i wysokość [m] —
+   * obraz przycięty do tych proporcji.
+   */
   canvas: [number, number];
+  /** Największa przerwa między ekranami obok siebie [m] (0 — ekrany się stykają) — do „Makiety ekranu” (u497). */
+  gap?: number;
 }
 
 export function itemSpan(item: Pick<SceneItem, 'kind' | 'params'>): string | null {
   const value = item.params.image_span;
   return typeof value === 'string' && value && itemGraphic(item) ? value : null;
 }
+
+/**
+ * Przerwy między ekranami wspólnego obrazu (u497, `params.image_gaps`): ekrany z przerwą (np. metr między ekranami) dostają części
+ * obrazu jak w przestrzeni — obraz ciągły dla widowni, w przerwie jego część niewidoczna (jak kompozycja sceny w serwerze mediów).
+ * Bez tego — ekrany obok siebie bez przerw (jak jedno wyjście procesora LED).
+ */
+export const itemSpanGaps = (item: Pick<SceneItem, 'kind' | 'params'>) => item.params.image_gaps === true && itemSpan(item) !== null;
 
 /**
  * Parametry bez grafiki, wideo, wspólnego obrazu ekranów, powielenia ekranu głównego i ułożenia materiału (u496) — jasność
@@ -1761,6 +1773,7 @@ export function withoutGraphic(params: Record<string, SceneParamValue>): Record<
   delete out.image;
   delete out.video;
   delete out.image_span;
+  delete out.image_gaps;
   delete out.mirror;
   for (const key of SCREEN_LAYOUT_PARAMS) delete out[key];
   return out;
@@ -1811,6 +1824,8 @@ export function screenApprovalContent(items: SceneItem[]): string {
     .map((item) => [
       item.id, item.equipmentId ?? '', String(item.params.cols ?? ''), String(item.params.rows ?? ''), itemGraphic(item) ?? '',
       itemVideo(item) ?? '', itemSpan(item) ?? '', ...SCREEN_LAYOUT_PARAMS.map((key) => String(item.params[key] ?? '')),
+      // Przerwy między ekranami (u497) — tylko gdy włączone (treść sprzed u497 bez zmian).
+      ...(itemSpanGaps(item) ? ['gaps'] : []),
     ]);
   return rows.length ? JSON.stringify(rows) : '';
 }
@@ -2460,6 +2475,8 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         return { scene: null, error: `${info.label}: nieprawidłowy wspólny obraz ekranów.` };
       }
       params.image_span = source.image_span;
+      // Przerwy między ekranami wspólnego obrazu (u497).
+      if (source.image_gaps === true) params.image_gaps = true;
     }
     // Wideo na froncie (u422): tylko z klatką w `image`; jasność ekranu 0–100% (100 — bez zapisu).
     if (source.video !== undefined && source.video !== null && source.video !== '') {

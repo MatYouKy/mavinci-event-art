@@ -646,8 +646,12 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     /// Ekran do makiety z tym elementem (ekran LED z grafiką albo część wspólnego obrazu z ekranem LED); `nil` — bez makiety.
-    func screenGroup(of itemID: String) -> ScreenGroup? {
-        ScreenMockup.group(of: itemID, in: items, entry: { self.entry($0) })
+    /// `gaps` (u497) — ten sam ekran z przerwami między ekranami wspólnego obrazu włączonymi albo wyłączonymi (podgląd w makiecie).
+    func screenGroup(of itemID: String, gaps: Bool? = nil) -> ScreenGroup? {
+        guard let current = ScreenMockup.group(of: itemID, in: items, entry: { self.entry($0) }) else { return nil }
+        guard let gaps, gaps != current.gaps else { return current }
+        let changed = ScreenMockup.withGaps(items, ids: current.panels.map(\.id), gaps: gaps)
+        return ScreenMockup.group(of: itemID, in: changed, entry: { self.entry($0) }) ?? current
     }
 
     /// Obraz grafiki z magazynu (podpisany adres z `get`); `nil` — brak adresu albo błąd pobrania.
@@ -660,8 +664,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     /// „Zapisz ułożenie”: materiał złożony w rozdzielczości ekranu (grafika do 4096 px i 12 MB, wideo do 3840 px — kompresja
-    /// z ułożeniem na Macu), na wszystkich ekranach zestawu jeden krok cofania; `layout` `nil` — oryginał bez ułożenia.
-    func applyScreenLayout(group: ScreenGroup, source: ScreenSource, material: CGImage, layout: ScreenLayout?) async -> Bool {
+    /// z ułożeniem na Macu), na wszystkich ekranach zestawu jeden krok cofania; `layout` `nil` — oryginał bez ułożenia. `gaps`
+    /// (u497) — przerwy między ekranami wspólnego obrazu; `group` — ekran z tym ustawieniem przerw.
+    func applyScreenLayout(group: ScreenGroup, source: ScreenSource, material: CGImage, layout: ScreenLayout?, gaps: Bool? = nil) async -> Bool {
         guard let workspace, canEdit, let id = openedID else { return false }
         var image = source.image
         var clip = source.video
@@ -733,7 +738,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         let ids = Set(group.panels.map(\.id))
         var next = items
         for index in next.indices where ids.contains(next[index].id) {
-            ScreenMockup.apply(&next[index], image: image, video: clip, source: source, layout: layout)
+            ScreenMockup.apply(&next[index], image: image, video: clip, source: source, layout: layout, gaps: gaps)
         }
         apply(next)
         workspace.succeed(layout == nil ? "Materiał wypełnia ekran jak bez ułożenia — zapisz wizualizację" : "Materiał ułożony na ekranie — zapisz wizualizację")
@@ -742,12 +747,13 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     /// „Pobierz w rozdzielczości ekranu” — plik dla realizatora: grafika w pełnej rozdzielczości ekranu (PNG), wideo — złożone wideo
     /// z ekranu (po zapisie ułożenia).
-    func downloadScreen(group: ScreenGroup, material: CGImage, layout: ScreenLayout, video: Bool) async {
+    func downloadScreen(group: ScreenGroup, material: CGImage, layout: ScreenLayout, video: Bool, saved: Bool = true) async {
         guard let workspace, let pw = group.pixelsW, let ph = group.pixelsH else { return }
         let name = "ekran-\(pw)x\(ph)"
         let panel = NSSavePanel()
         if video {
-            guard let clip = group.video, let address = videoURLs[clip], (group.layout ?? .standard) == layout else {
+            // `saved` (u497) — przerwy między ekranami jak w zapisanym ułożeniu.
+            guard saved, let clip = group.video, let address = videoURLs[clip], (group.layout ?? .standard) == layout else {
                 workspace.snack = Snack(kind: .info, text: "Najpierw zapisz ułożenie — plik wideo powstaje przy zapisie.")
                 return
             }

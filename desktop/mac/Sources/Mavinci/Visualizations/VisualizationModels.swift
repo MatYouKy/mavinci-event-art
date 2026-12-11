@@ -1679,6 +1679,8 @@ enum SceneGraphics {
     struct Span: Equatable {
         let a0: Double, b0: Double, a1: Double, b1: Double
         let width: Double, height: Double
+        /// Największa przerwa między ekranami obok siebie [m] (0 — stykają się) — do „Makiety ekranu” (u497).
+        var gap: Double = 0
     }
 
     /// „2 ekrany”, „5 ekranów”, „22 ekrany”.
@@ -1692,6 +1694,10 @@ enum SceneGraphics {
         return value
     }
 
+    /// Przerwy między ekranami wspólnego obrazu (u497, `params["image_gaps"]`, jak `itemSpanGaps` w CRM): części obrazu jak
+    /// w przestrzeni — obraz ciągły dla widowni, w przerwie niewidoczny. Bez tego — ekrany obok siebie bez przerw.
+    static func spanGaps(_ item: SceneItem) -> Bool { item.params["image_gaps"]?.bool == true && span(item) != nil }
+
     /// Ułożenie materiału na ekranie (u496, „Makieta ekranu”, jak `SCREEN_LAYOUT_PARAMS` w CRM): oryginał i sposób ułożenia.
     static let layoutParams = ["source_image", "source_video", "source_w", "source_h", "layout_fit", "layout_scale", "layout_x", "layout_y"]
 
@@ -1701,24 +1707,28 @@ enum SceneGraphics {
         item.params["image"] = nil
         item.params["video"] = nil
         item.params["image_span"] = nil
+        item.params["image_gaps"] = nil
         item.params["mirror"] = nil
         for key in layoutParams { item.params[key] = nil }
     }
 
     /// Części wspólnego obrazu (jak `screenSpans` w CRM): ekrany z tym samym kluczem i grafiką; kolejność od lewej do prawej widza
     /// wzdłuż średniego kierunku „w prawo” frontów, ekrany nachodzące na siebie w tym rzucie — w jednej kolumnie; szerokość obrazu
-    /// — suma szerokości kolumn, wysokość — od najniższego spodu do najwyższego wierzchu.
+    /// — suma szerokości kolumn, wysokość — od najniższego spodu do najwyższego wierzchu. Z przerwami (u497, `image_gaps`) — każdy
+    /// ekran w miejscu ze środka swojego rzutu, swoją szerokością (obraz od skrajnej lewej do skrajnej prawej krawędzi).
     static func spans(_ items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?) -> [String: Span] {
         struct Front { let id: String; let center: SIMD3<Double>; let yaw: Double; let width: Double; let height: Double }
         struct Row { let id: String; let lo: Double; let hi: Double; let w: Double; let z0: Double; let z1: Double }
         var sets: [String: [Front]] = [:]
         var order: [String] = []
+        var withGaps: Set<String> = []
         for item in items {
             guard let key = span(item), let image = path(item), let screen = SceneGeometry.screen(item, entry(item)),
                   screen.width > 0, screen.height > 0 else { continue }
             let id = "\(key)|\(image)"
             if sets[id] == nil { order.append(id) }
             sets[id, default: []].append(Front(id: item.id, center: screen.center, yaw: screen.yaw, width: screen.width, height: screen.height))
+            if spanGaps(item) { withGaps.insert(id) }
         }
         var out: [String: Span] = [:]
         for id in order {
@@ -1753,16 +1763,36 @@ enum SceneGraphics {
                 }
                 columns.append((row.lo, row.hi, row.w, [row]))
             }
-            let total: Double = columns.reduce(0) { $0 + $1.w }
             let bottom: Double = rows.map(\.z0).min() ?? 0
             let height: Double = (rows.map(\.z1).max() ?? 1) - bottom
+            var gap = 0.0
+            for k in columns.indices.dropFirst() {
+                let a = columns[k - 1], b = columns[k]
+                let space: Double = ((b.lo + b.hi) / 2 - b.w / 2) - ((a.lo + a.hi) / 2 + a.w / 2)
+                gap = Swift.max(gap, space)
+            }
+            gap = (gap * 1000).rounded() / 1000
+            if withGaps.contains(id) {
+                // Z przerwami (u497): ekran w miejscu ze środka rzutu, swoją szerokością.
+                let left: Double = rows.map { ($0.lo + $0.hi) / 2 - $0.w / 2 }.min() ?? 0
+                let right: Double = rows.map { ($0.lo + $0.hi) / 2 + $0.w / 2 }.max() ?? 0
+                let total: Double = right - left
+                guard total > 0, height > 0 else { continue }
+                for row in rows {
+                    let u0: Double = (row.lo + row.hi) / 2 - row.w / 2 - left
+                    out[row.id] = Span(a0: u0 / total, b0: (row.z0 - bottom) / height, a1: (u0 + row.w) / total, b1: (row.z1 - bottom) / height,
+                                       width: total, height: height, gap: gap)
+                }
+                continue
+            }
+            let total: Double = columns.reduce(0) { $0 + $1.w }
             guard total > 0, height > 0 else { continue }
             var u = 0.0
             for column in columns {
                 for row in column.rows {
                     let u0: Double = u + (column.w - row.w) / 2
                     out[row.id] = Span(a0: u0 / total, b0: (row.z0 - bottom) / height, a1: (u0 + row.w) / total, b1: (row.z1 - bottom) / height,
-                                       width: total, height: height)
+                                       width: total, height: height, gap: gap)
                 }
                 u += column.w
             }

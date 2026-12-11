@@ -3749,3 +3749,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Link dla klienta**: sekcja „Ekran LED — materiał i skala” z makietą i „Akceptuję materiał i skalę”.
 - **Telefon**: bez edytora wizualizacji — nie dotyczy (karta sprzętu w aplikacji mobilnej korzysta ze wspólnego `equipmentVisualProfile.ts`, nowe pola są opcjonalne).
 - **Migracja 20261212375000** (uruchomić przed wdrożeniem): `equipment_visual_profiles.led_pixels_w` / `led_pixels_h` (192 × 192 px dla kabinetów 50 × 50 cm) i `visualizations.screen_approval`.
+
+## u497 — Wizualizator: przerwy między ekranami w makiecie ekranu, suwaki z polami, strzałki w polach liczb
+
+- **CRM i Mac**: „Makieta ekranu” — przełącznik „Uwzględnij przerwy między ekranami” dla wspólnego obrazu ekranów, które się nie stykają (`params.image_gaps`: części obrazu jak w przestrzeni, płótno z przerwami; widok 3D, link dla klienta i pliki tak samo), suwaki z polami skali i przesunięcia, zbliżenie w przerwie — najbliższy ekran. Opis: `docs/wizualizator.md` (u497).
+- **Mac**: pola liczb z „−” / „+” w całej aplikacji — strzałki góra / dół z klawiatury przy fokusie w polu (z Shift — o 10 kroków); nowe `NumberField` i `SliderNumberField` (`NumberStepper.swift`).
+- **Telefon**: bez edytora wizualizacji — nie dotyczy.
+- Bez migracji (parametr w scenie wizualizacji).

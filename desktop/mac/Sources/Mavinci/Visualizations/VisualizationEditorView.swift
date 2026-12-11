@@ -135,7 +135,7 @@ struct VisualizationEditorView: View {
         .sheet(isPresented: Binding(get: { store.screenSheet != nil }, set: { if !$0 { store.screenSheet = nil } })) {
             // Makieta ekranu LED (u496).
             if let id = store.screenSheet, let group = store.screenGroup(of: id) {
-                ScreenLayoutSheet(store: store, group: group)
+                ScreenLayoutSheet(store: store, itemID: id, group: group)
             }
         }
         .sheet(isPresented: $scene.repeatOpen) {
@@ -2182,13 +2182,11 @@ struct VisualizationItemPanel: View {
     }
 
     /// Pole liczby; `fixed` — położenie zablokowanego elementu (u461), tylko do odczytu. Strzałki góra / dół (u464) — krok jak
-    /// w CRM: `step`, a bez niego z jednostki w tytule (`visualizationStep`).
+    /// w CRM: `step`, a bez niego z jednostki w tytule (`visualizationStep`); od u497 także strzałki z klawiatury w polu (`NumberField`).
     private func field(_ title: String, _ binding: Binding<Double>, fixed: Bool = false, step: Double? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            TextField(title, value: binding, format: .number.precision(.fractionLength(0...3)))
-                .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit || fixed)
-                .numberStepper(binding, step: step ?? visualizationStep(title), disabled: !store.canEdit || fixed)
+            NumberField(title: title, value: binding, step: step ?? visualizationStep(title), digits: 0...3, disabled: !store.canEdit || fixed)
         }
     }
 
@@ -2733,9 +2731,7 @@ struct VisualizationRoomShapesPanel: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             let binding = Binding(get: { value }, set: { (v: Double) in if v.isFinite, v != value { commit(v) } })
-            TextField(title, value: binding, format: .number.precision(.fractionLength(0...2)))
-                .textFieldStyle(.roundedBorder).labelsHidden().disabled(!store.canEdit)
-                .numberStepper(binding, step: visualizationStep(title), disabled: !store.canEdit)
+            NumberField(title: title, value: binding, step: visualizationStep(title), digits: 0...2, disabled: !store.canEdit)
         }
     }
 }
