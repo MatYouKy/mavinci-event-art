@@ -2,7 +2,7 @@ import 'server-only';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import { brandOf, type ShareBrand } from '@/lib/materials/materialSharePublic.server';
 import { VISUALIZATION_BUCKET, sceneSeats, type SceneCatalogItem, type VisualizationScene } from '@/lib/CRM/visualizations/visualizationScene';
-import { visualizationShowcase } from '@/lib/native/visualizations';
+import { screenSignature, visualizationShowcase } from '@/lib/native/visualizations';
 import type { VisualizationPlan } from '@/components/crm/visualizations/visualizationsApi';
 
 /*
@@ -45,6 +45,11 @@ export interface SharedVisualization {
   brand: ShareBrand;
   /** Znak wodny na scenie 3D: adres strony marki (bez „https://”) i logo. */
   watermark: { text: string; logoUrl: string | null };
+  /**
+   * Ekran LED — materiał i skala (u496): skrót treści ekranów zapisanej sceny (`screenSignature`; pusty — brak ekranu LED
+   * z materiałem) i akceptacja klienta dla tej treści (`null` — jeszcze nie zaakceptował albo ekrany zmieniono po akceptacji).
+   */
+  screens: { signature: string; approval: { name: string; at: string } | null };
 }
 
 export async function sharedVisualization(token: string): Promise<SharedVisualization | null> {
@@ -84,11 +89,61 @@ export async function sharedVisualization(token: string): Promise<SharedVisualiz
   }
   const site = (brand.website || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim().slice(0, 60);
   const { seats, tables } = sceneSeats(live.scene);
+  const signature = screenSignature(live.scene);
+  const approval = signature ? await readScreenApproval(admin, String(row.id)) : null;
   return {
     name: String(row.name || 'Wizualizacja'),
     locationName: row.locations?.name ?? null,
     updatedAt: row.updated_at ?? null,
     seats, tables, turntable, views, usdz: url('scena_usdz'), live, brand,
     watermark: { text: site || 'www.mavinci.pl', logoUrl: brand.logoUrl },
+    screens: {
+      signature,
+      approval: approval && approval.signature === signature ? { name: approval.name, at: approval.at } : null,
+    },
   };
+}
+
+// MARK: Akceptacja materiału i skali ekranu (u496)
+
+/** Akceptacja zapisana przy wizualizacji; `null` — brak albo baza sprzed migracji 20261212375000 (bez kolumny). */
+async function readScreenApproval(admin: ReturnType<typeof createSupabaseAdminClient>, id: string) {
+  const { data, error } = await admin.from('visualizations').select('screen_approval').eq('id', id).maybeSingle();
+  if (error || !data) return null;
+  const raw = (data as { screen_approval?: unknown }).screen_approval;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.signature !== 'string' || typeof value.name !== 'string' || typeof value.accepted_at !== 'string') return null;
+  return { signature: value.signature, name: value.name, at: value.accepted_at };
+}
+
+export type ScreenAcceptResult = { ok: true; approval: { name: string; at: string } } | { ok: false; status: number; error: string };
+
+/**
+ * „Akceptuję materiał i skalę” w linku dla klienta: imię i nazwisko oraz skrót treści ekranów, które klient widział — gdy scena
+ * zmieniła się w międzyczasie (inny skrót), akceptacja nie przechodzi (klient odświeża stronę). Zapis kluczem serwisowym
+ * w `visualizations.screen_approval` (kto, kiedy, skrót); zmiana ekranów po akceptacji — edytor i link pokazują, że trzeba
+ * zaakceptować od nowa.
+ */
+export async function acceptSharedScreens(token: string, rawName: unknown, rawSignature: unknown): Promise<ScreenAcceptResult> {
+  if (!TOKEN.test(token)) return { ok: false, status: 404, error: 'Ten link nie istnieje.' };
+  const name = typeof rawName === 'string' ? rawName.trim().replace(/\s+/g, ' ') : '';
+  if (name.length < 2 || name.length > 120) return { ok: false, status: 400, error: 'Wpisz imię i nazwisko (od 2 do 120 znaków).' };
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin.from('visualizations').select('id,scene').eq('share_token', token).maybeSingle();
+  if (error || !data) return { ok: false, status: 404, error: 'Ten link nie istnieje.' };
+  const row = data as { id: string; scene?: { items?: unknown } | null };
+  const items = (Array.isArray(row.scene?.items) ? row.scene!.items : []) as VisualizationScene['items'];
+  const signature = screenSignature({ items });
+  if (!signature) return { ok: false, status: 409, error: 'W wizualizacji nie ma już ekranu LED z materiałem — odśwież stronę.' };
+  if (rawSignature !== signature) return { ok: false, status: 409, error: 'Ekran zmienił się w międzyczasie — odśwież stronę i sprawdź go jeszcze raz.' };
+  const at = new Date().toISOString();
+  const { data: saved, error: saveError } = await admin.from('visualizations')
+    .update({ screen_approval: { signature, name, accepted_at: at } }).eq('id', row.id).eq('share_token', token).select('id');
+  if (saveError) {
+    console.error('[visualization-share] screens', saveError.message);
+    return { ok: false, status: 503, error: 'Nie udało się zapisać akceptacji — spróbuj ponownie za chwilę.' };
+  }
+  if (!saved?.length) return { ok: false, status: 404, error: 'Ten link nie istnieje.' };
+  return { ok: true, approval: { name, at } };
 }

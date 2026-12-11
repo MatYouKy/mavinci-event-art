@@ -13,7 +13,8 @@ import { LOCATION_PLAN_BUCKET, planNameKey } from '@/lib/CRM/locations/locationP
 import {
   DEFAULT_ROOM, VISUALIZATION_BUCKET, VISUALIZATION_SCENE_FORMAT, VISUALIZATION_SCENE_VERSION, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
   DEFAULT_CEILING_M, GRAPHIC_FOLDER, GRAPHIC_MAX_BYTES, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentIds,
-  itemDmx, sceneGraphics, sceneOpenings, sceneVideos, withItemDmx, withItemFloor, VIDEO_FOLDER, VIDEO_MAX_BYTES, VIDEO_PATH,
+  itemDmx, sceneGraphics, sceneOpenings, sceneSources, sceneVideos, screenApprovalContent, withItemDmx, withItemFloor, VIDEO_FOLDER, VIDEO_MAX_BYTES,
+  VIDEO_PATH,
   visualizationFileName, visualizationSummary,
   type LocationRoomSize, type SceneCatalogItem, type SceneKind, type SceneRoom, type VisualizationScene,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -266,7 +267,8 @@ export async function visualizationCatalog(ctx: NativeContext) {
     const entry = visualCatalogItem(equipment as Row & { id: string }, profile);
     if (entry.problems.length) continue;
     items.push({ equipmentId: entry.equipmentId, kind: entry.kind as SceneKind, defaults: entry.defaults,
-      catalog: { ...entry.catalog, coverage: entry.coverage, power_w: powerWatts(equipment) }, hasModel: !!visualModelFromRow(row), fallback: false });
+      catalog: { ...entry.catalog, coverage: entry.coverage, power_w: powerWatts(equipment), led_px: entry.ledPx },
+      hasModel: !!visualModelFromRow(row), fallback: false });
   }
   items.sort((a, b) => a.catalog.name.localeCompare(b.catalog.name, 'pl'));
   return { items };
@@ -304,7 +306,7 @@ async function sceneCatalog(db: NativeContext['supabase'], ids: string[]) {
     const entry = visualCatalogItem(item as Row & { id: string }, profile);
     const model = visualModelFromRow(row);
     catalog[entry.equipmentId] = { equipmentId: entry.equipmentId, kind: entry.kind as SceneKind, defaults: entry.defaults,
-      catalog: { ...entry.catalog, coverage: entry.coverage, power_w: powerWatts(item) }, hasModel: !!model, fallback: false };
+      catalog: { ...entry.catalog, coverage: entry.coverage, power_w: powerWatts(item), led_px: entry.ledPx }, hasModel: !!model, fallback: false };
     if (model) models[entry.equipmentId] = model.glbPath;
   }
   for (const row of (equipment.data || []) as Row[]) {
@@ -381,14 +383,42 @@ async function graphicLinks(db: NativeContext['supabase'], id: string, paths: st
   return out;
 }
 
+// MARK: Akceptacja materiału i skali ekranu przez klienta (u496)
+
+export interface ScreenApprovalState {
+  /** Kto i kiedy zaakceptował w linku dla klienta. */
+  name: string;
+  at: string;
+  /** Akceptacja dotyczy zapisanej sceny; `false` — ekrany zmieniono po akceptacji (klient akceptuje od nowa). */
+  current: boolean;
+}
+
+/** Skrót treści akceptacji (`screenApprovalContent`): SHA-256, 32 znaki; pusty — w scenie nie ma ekranu LED z materiałem. */
+export function screenSignature(scene: Pick<VisualizationScene, 'items'>): string {
+  const content = screenApprovalContent(scene.items);
+  return content ? createHash('sha256').update(content).digest('hex').slice(0, 32) : '';
+}
+
+/** Akceptacja z `visualizations.screen_approval` (migracja 20261212375000) wobec sceny; `null` — brak akceptacji. */
+export function screenApprovalState(raw: unknown, scene: Pick<VisualizationScene, 'items'>): ScreenApprovalState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const approval = raw as Row;
+  if (typeof approval.signature !== 'string' || typeof approval.name !== 'string' || typeof approval.accepted_at !== 'string') return null;
+  const signature = screenSignature(scene);
+  return { name: approval.name, at: approval.accepted_at, current: !!signature && approval.signature === signature };
+}
+
 export async function getVisualization(ctx: NativeContext, id: string, origin: string) {
   const r = await rights(ctx);
   const row = await readRow(ctx, checkId(id));
   const scene = sceneOf(row);
+  // Oryginały materiałów ułożonych na ekranach (u496) — do „Makiety ekranu”.
+  const sources = sceneSources(scene);
   const [plan, { catalog }, files, power, owner, graphics, videos] = await Promise.all([
     planDetail(ctx.supabase, row.plan_id ?? null), sceneCatalog(ctx.supabase, sceneEquipmentIds(scene)), buildLinks(ctx, row),
-    visualizationPower(ctx, row, scene), ownerName(ctx, ownerOf(row)), graphicLinks(ctx.supabase, String(row.id), sceneGraphics(scene)),
-    graphicLinks(ctx.supabase, String(row.id), sceneVideos(scene), VIDEO_LINK_TTL),
+    visualizationPower(ctx, row, scene), ownerName(ctx, ownerOf(row)),
+    graphicLinks(ctx.supabase, String(row.id), Array.from(new Set([...sceneGraphics(scene), ...sources.graphics]))),
+    graphicLinks(ctx.supabase, String(row.id), Array.from(new Set([...sceneVideos(scene), ...sources.videos])), VIDEO_LINK_TTL),
   ]);
   return {
     visualization: {
@@ -421,6 +451,8 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
       canAssign: 'owner_id' in row && (r.manage || (r.edit && ownerOf(row) === ctx.employee.id)),
       /** Grafiki na ekranach (`params.image` → podpisany adres, u398). */
       graphics,
+      /** Akceptacja materiału i skali ekranu przez klienta (u496); `null` — brak (albo baza sprzed migracji 20261212375000). */
+      screenApproval: screenApprovalState(row.screen_approval, scene),
       /** Wideo na ekranach (`params.video` → podpisany adres, u422) — osobno, bo to nie obrazy. */
       videos,
     },
@@ -768,7 +800,11 @@ export async function updateVisualization(ctx: NativeContext, body: Row) {
     }
     fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
   }
-  return { ok: true, revision: (data![0] as Row).revision as number };
+  return {
+    ok: true, revision: (data![0] as Row).revision as number,
+    // Akceptacja ekranu przez klienta wobec zapisanej sceny (u496) — edytor pokazuje, czy zmiana ją unieważniła.
+    ...(patch.scene !== undefined ? { screenApproval: screenApprovalState(row.screen_approval, patch.scene as VisualizationScene) } : {}),
+  };
 }
 
 async function removeFolder(ctx: NativeContext, prefix: string, keep: string[] = []) {
@@ -1287,7 +1323,8 @@ export async function duplicateVisualization(ctx: NativeContext, body: Row) {
   const copyId = (data as Row).id as string;
   // Grafiki i wideo na ekranach: kopia plików w folderze nowej wizualizacji (ścieżki w scenie bez id zostają te same).
   const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
-  for (const path of [...sceneGraphics(scene), ...sceneVideos(scene)]) {
+  const sources = sceneSources(scene);
+  for (const path of Array.from(new Set([...sceneGraphics(scene), ...sceneVideos(scene), ...sources.graphics, ...sources.videos]))) {
     const { error: copyError } = await bucket.copy(`${row.id}/${path}`, `${copyId}/${path}`);
     if (copyError) console.error('[visualizations] copy graphic', copyError.message);
   }

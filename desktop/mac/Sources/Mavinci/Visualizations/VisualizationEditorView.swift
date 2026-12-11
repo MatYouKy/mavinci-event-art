@@ -132,6 +132,12 @@ struct VisualizationEditorView: View {
                 }
             }
         }
+        .sheet(isPresented: Binding(get: { store.screenSheet != nil }, set: { if !$0 { store.screenSheet = nil } })) {
+            // Makieta ekranu LED (u496).
+            if let id = store.screenSheet, let group = store.screenGroup(of: id) {
+                ScreenLayoutSheet(store: store, group: group)
+            }
+        }
         .sheet(isPresented: $scene.repeatOpen) {
             VisualizationRepeatSheet(passage: store.passage, title: store.selectionTitle) { copies, direction, gap in
                 store.repeatSelection(copies: copies, direction: direction, gap: gap)
@@ -2142,6 +2148,11 @@ struct VisualizationItemPanel: View {
                         .help("Pokazuje to, co „\(main.name)” (największy ekran LED) — także po zmianie jego grafiki albo wideo.")
                 }
             }
+            if store.screenGroup(of: itemID) != nil {
+                Button { store.screenSheet = itemID } label: { Label("Makieta ekranu…", systemImage: "square.grid.3x3") }
+                    .controlSize(.small)
+                    .help("Ekran z kabinetami, materiał w skali ekranu, zbliżenie piksel po pikselu i ułożenie materiału; klient akceptuje skalę w linku.")
+            }
             if screen {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -2163,7 +2174,7 @@ struct VisualizationItemPanel: View {
                     .controlSize(.small)
                     .help("Wszystkie telewizory i monitory pokazują to, co ten ekran — także po zmianie grafiki albo wideo.")
             }
-            Text("Obraz\(screen ? " albo wideo" : "") wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z Findera na element w widoku albo wybrać z menu pod prawym przyciskiem.\(screen ? " Wideo: MP4, MOV… — duży plik aplikacja kompresuje przy wgrywaniu do 1920 px (około 30 MB na minutę filmu)." : "")")
+            Text("Obraz\(screen ? " albo wideo" : "") wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z Findera na element w widoku albo wybrać z menu pod prawym przyciskiem.\(screen ? " Wideo: MP4, MOV… — duży plik aplikacja kompresuje przy wgrywaniu do 1920 px, na ekran LED — do rozdzielczości ekranu (najwyżej 3840 px)." : "")")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(8)

@@ -229,6 +229,11 @@ export interface SceneCatalogEntry {
    * świecenia [°]. Do wizualizatora idą jako parametry elementu (`params.cells`, `params.layout`), nie w katalogu.
    */
   light?: Record<string, string | number> | null;
+  /**
+   * Kabinet ekranu LED z karty (u496): rozdzielczość kabinetu [px] — skala materiału w „Makiecie ekranu” (rozdzielczość ekranu =
+   * kabinety × piksele). Tylko edytor i link dla klienta, nie idzie do cad-service.
+   */
+  led_px?: { w: number; h: number } | null;
 }
 
 /** Pozycja katalogu w edytorze: rodzaj elementu z karty („Wizualizacja”) albo „inny element” dla sprzętu bez wpisu. */
@@ -1747,19 +1752,68 @@ export function itemSpan(item: Pick<SceneItem, 'kind' | 'params'>): string | nul
   return typeof value === 'string' && value && itemGraphic(item) ? value : null;
 }
 
-/** Parametry bez grafiki, wideo, wspólnego obrazu ekranów i powielenia ekranu głównego (jasność ekranu zostaje). */
+/**
+ * Parametry bez grafiki, wideo, wspólnego obrazu ekranów, powielenia ekranu głównego i ułożenia materiału (u496) — jasność
+ * ekranu zostaje.
+ */
 export function withoutGraphic(params: Record<string, SceneParamValue>): Record<string, SceneParamValue> {
   const out = { ...params };
   delete out.image;
   delete out.video;
   delete out.image_span;
   delete out.mirror;
+  for (const key of SCREEN_LAYOUT_PARAMS) delete out[key];
   return out;
 }
 
 /** Wszystkie wideo sceny (do podpisanych adresów i kopii przy powielaniu wizualizacji; do wizualizatora nie idą). */
 export const sceneVideos = (scene: Pick<VisualizationScene, 'items'>) =>
   Array.from(new Set(scene.items.map(itemVideo).filter((v): v is string => !!v)));
+
+// MARK: Ułożenie materiału na ekranie LED (u496, „Makieta ekranu”)
+
+/**
+ * Ułożenie materiału na ekranie (ekran LED albo wspólny obraz kilku ekranów): `fill` — wypełnia ekran (przycięty do proporcji,
+ * jak bez ułożenia), `fit` — cały materiał, czarne pola, `scale` — własna skala (100% — piksel materiału na piksel ekranu).
+ * Edytor składa materiał na płótnie w rozdzielczości ekranu i zapisuje wynik jako zwykłą grafikę / wideo ekranu (`image`,
+ * `video`) — widok, link dla klienta i pliki wizualizatora pokazują go bez zmian. Oryginał zostaje w `source_image`
+ * (klatka / grafika), `source_video`, `source_w` × `source_h` [px] — do zmiany ułożenia; położenie `layout_x`, `layout_y` —
+ * przesunięcie środka materiału od środka ekranu w częściach szerokości i wysokości ekranu (w prawo, w dół).
+ */
+export const SCREEN_FITS = ['fill', 'fit', 'scale'] as const;
+export type ScreenFit = (typeof SCREEN_FITS)[number];
+export const SCREEN_LAYOUT_LIMITS = { scaleMin: 1, scaleMax: 1000, shift: 2, sourceMax: 16384 } as const;
+export const SCREEN_LAYOUT_PARAMS = ['source_image', 'source_video', 'source_w', 'source_h', 'layout_fit', 'layout_scale', 'layout_x', 'layout_y'] as const;
+
+/** Oryginały materiałów ułożonych na ekranach (u496): grafiki i wideo — do podpisanych adresów w edytorze i kopii przy powielaniu. */
+export function sceneSources(scene: Pick<VisualizationScene, 'items'>): { graphics: string[]; videos: string[] } {
+  const graphics = new Set<string>();
+  const videos = new Set<string>();
+  for (const item of scene.items) {
+    if (!itemGraphic(item) || typeof item.params.layout_fit !== 'string') continue;
+    const image = item.params.source_image;
+    const video = item.params.source_video;
+    if (typeof image === 'string' && GRAPHIC_PATH.test(image)) graphics.add(image);
+    if (typeof video === 'string' && VIDEO_PATH.test(video)) videos.add(video);
+  }
+  return { graphics: Array.from(graphics), videos: Array.from(videos) };
+}
+
+/**
+ * Treść akceptacji klienta (u496, link dla klienta → „Ekran LED — materiał i skala”): ekrany LED z grafiką — sprzęt, kabinety,
+ * grafika / wideo, wspólny obraz i ułożenie. Zmiana czegokolwiek z tego (po zapisie) — klient akceptuje od nowa. Pusty — w scenie
+ * nie ma ekranu LED z materiałem. Serwer zapisuje skrót SHA-256 tej treści.
+ */
+export function screenApprovalContent(items: SceneItem[]): string {
+  const rows = items
+    .filter((item) => item.kind === 'led_wall' && itemGraphic(item))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((item) => [
+      item.id, item.equipmentId ?? '', String(item.params.cols ?? ''), String(item.params.rows ?? ''), itemGraphic(item) ?? '',
+      itemVideo(item) ?? '', itemSpan(item) ?? '', ...SCREEN_LAYOUT_PARAMS.map((key) => String(item.params[key] ?? '')),
+    ]);
+  return rows.length ? JSON.stringify(rows) : '';
+}
 
 /** Jasność ekranu [%] (ekran LED, telewizor): 100 — pełna (bez zapisu). */
 export const SCREEN_LEVEL_DEFAULT = 100;
@@ -2421,6 +2475,46 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       }
       if (Math.round(n) !== SCREEN_LEVEL_DEFAULT) params.screen_level = Math.round(n);
     }
+    // Ułożenie materiału na ekranie (u496): sposób, skala, położenie i oryginał — tylko z grafiką (wideo — z oryginałem wideo).
+    if (source.layout_fit !== undefined && source.layout_fit !== null && source.layout_fit !== '') {
+      const fit = source.layout_fit;
+      if (params.image === undefined || typeof fit !== 'string' || !(SCREEN_FITS as readonly string[]).includes(fit)) {
+        return { scene: null, error: `${info.label}: nieprawidłowe ułożenie materiału na ekranie.` };
+      }
+      const original = source.source_image;
+      if (typeof original !== 'string' || !GRAPHIC_PATH.test(original)) return { scene: null, error: `${info.label}: brak oryginału materiału na ekranie.` };
+      const sourceVideo = source.source_video;
+      if (sourceVideo !== undefined && sourceVideo !== null && sourceVideo !== '') {
+        if (params.video === undefined || typeof sourceVideo !== 'string' || !VIDEO_PATH.test(sourceVideo)) {
+          return { scene: null, error: `${info.label}: nieprawidłowy oryginał wideo na ekranie.` };
+        }
+        params.source_video = sourceVideo;
+      }
+      const w = Number(source.source_w);
+      const h = Number(source.source_h);
+      if (![w, h].every((v) => Number.isInteger(v) && v >= 1 && v <= SCREEN_LAYOUT_LIMITS.sourceMax)) {
+        return { scene: null, error: `${info.label}: nieprawidłowy rozmiar materiału na ekranie.` };
+      }
+      params.layout_fit = fit;
+      params.source_image = original;
+      params.source_w = w;
+      params.source_h = h;
+      if (fit === 'scale') {
+        const scale = Number(source.layout_scale);
+        if (!Number.isFinite(scale) || scale < SCREEN_LAYOUT_LIMITS.scaleMin || scale > SCREEN_LAYOUT_LIMITS.scaleMax) {
+          return { scene: null, error: `${info.label}: skala materiału od ${SCREEN_LAYOUT_LIMITS.scaleMin} do ${SCREEN_LAYOUT_LIMITS.scaleMax}%.` };
+        }
+        params.layout_scale = Math.round(scale * 10) / 10;
+      }
+      for (const key of ['layout_x', 'layout_y'] as const) {
+        const raw = source[key];
+        if (raw === undefined || raw === null || raw === '') continue;
+        const v = Number(raw);
+        if (!Number.isFinite(v) || Math.abs(v) > SCREEN_LAYOUT_LIMITS.shift) return { scene: null, error: `${info.label}: nieprawidłowe położenie materiału.` };
+        const rounded = Math.round(v * 1e6) / 1e6;
+        if (rounded !== 0) params[key] = rounded;
+      }
+    }
     // Powielenie ekranu głównego (u467): id ekranu w scenie — telewizor i inny sprzęt z ekranem.
     if (source.mirror !== undefined && source.mirror !== null && source.mirror !== '') {
       if (!MIRROR_KINDS.includes(kind) || typeof source.mirror !== 'string' || !ID.test(source.mirror)) {
@@ -2915,6 +3009,7 @@ function cadCatalogFields(entry: SceneCatalogEntry, models: Record<string, strin
   delete fields.coverage;
   delete fields.power_w;
   delete fields.light;
+  delete fields.led_px;
   return { ...fields, ...(models[entry.key] ? { model_glb: models[entry.key] } : {}) };
 }
 

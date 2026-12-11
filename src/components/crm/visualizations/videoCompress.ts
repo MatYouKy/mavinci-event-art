@@ -3,9 +3,11 @@
 /*
  * Wideo na ekran w wizualizacji (u494): duży plik (np. 500 MB, 4K, MOV) jest przed wysłaniem kompresowany do MP4 (H.264)
  * z dłuższym bokiem do 1920 px, do 30 klatek/s, bez dźwięku (ekran gra bez dźwięku), przepływność według rozdzielczości:
- * 0,07 bita na piksel klatki, 0,8–5 Mb/s — około 30 MB na minutę filmu Full HD; dłuższy film dostaje mniejszą przepływność,
+ * 0,07 bita na piksel klatki, 0,8–12 Mb/s — około 30 MB na minutę filmu Full HD; dłuższy film dostaje mniejszą przepływność,
  * tak aby plik zmieścił się w 180 MB (magazyn przyjmuje do 200 MB). Te same zasady ma aplikacja na Macu
- * (`SceneVideoFile.compress`). MP4 z dłuższym bokiem do 1920 px i do 60 MB idzie bez zmian.
+ * (`SceneVideoFile.compress`). MP4 z dłuższym bokiem do 1920 px i do 60 MB idzie bez zmian. Od u496 na ekran LED z rozdzielczością
+ * kabinetu na karcie — dłuższy bok jak rozdzielczość ekranu (do 3840 px), a „Makieta ekranu” składa film na płótnie ekranu
+ * (`layout` — czarne tło, film w miejscu z ułożenia).
  *
  * Przeglądarka kompresuje w trakcie odtwarzania filmu (kompresja trwa tyle, ile film): klatki z `<video>` na płótno 1920 px
  * i nagrywanie płótna `MediaRecorder` do MP4 (Chrome, Edge, Safari). Karta w tle — kompresja wstrzymana do powrotu.
@@ -19,7 +21,8 @@ export const VIDEO_COMPRESS = {
   /** Bity na piksel klatki — wyraźny obraz na ekranie w scenie przy małym pliku. */
   bitsPerPixel: 0.07,
   minBitrate: 800_000,
-  maxBitrate: 5_000_000,
+  /** Do 12 Mb/s — film 4K na ekranie LED (u496); Full HD i tak ma około 4,4 Mb/s. */
+  maxBitrate: 12_000_000,
   /** MP4 do 1920 px i do tylu bajtów — wysyłany bez kompresji. */
   passBytes: 60 * 1024 * 1024,
   /** Plik po kompresji najwyżej (zapas do limitu magazynu — 200 MB). */
@@ -36,9 +39,9 @@ export function videoBitrate(width: number, height: number, fps: number, seconds
   return rate >= 400_000 ? Math.round(rate) : null;
 }
 
-/** Wymiary po kompresji: dłuższy bok do 1920 px, liczby parzyste (wymóg H.264). */
-export function videoSize(width: number, height: number): { width: number; height: number } {
-  const scale = Math.min(1, VIDEO_COMPRESS.longEdge / Math.max(width, height));
+/** Wymiary po kompresji: dłuższy bok do `longEdge` px (domyślnie 1920), liczby parzyste (wymóg H.264). */
+export function videoSize(width: number, height: number, longEdge: number = VIDEO_COMPRESS.longEdge): { width: number; height: number } {
+  const scale = Math.min(1, longEdge / Math.max(width, height));
   const even = (value: number) => Math.max(2, Math.round((value * scale) / 2) * 2);
   return { width: even(width), height: even(height) };
 }
@@ -49,9 +52,9 @@ export const isVideoFile = (file: File) => file.type.startsWith('video/') || /\.
 /** MP4 (typ albo rozszerzenie) — jedyny format zapisywany w magazynie. */
 export const isMp4File = (file: File) => file.type === 'video/mp4' || /\.(mp4|m4v)$/i.test(file.name);
 
-/** Plik do wysłania bez kompresji: MP4, dłuższy bok do 1920 px, do 60 MB. */
-export const videoFits = (file: File, width: number, height: number) =>
-  isMp4File(file) && file.size <= VIDEO_COMPRESS.passBytes && Math.max(width, height) <= VIDEO_COMPRESS.longEdge;
+/** Plik do wysłania bez kompresji: MP4, dłuższy bok do `longEdge` px (domyślnie 1920), do 60 MB. */
+export const videoFits = (file: File, width: number, height: number, longEdge: number = VIDEO_COMPRESS.longEdge) =>
+  isMp4File(file) && file.size <= VIDEO_COMPRESS.passBytes && Math.max(width, height) <= longEdge;
 
 const RECORDER_TYPES = ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1.4d0028', 'video/mp4;codecs=avc1.42E01F', 'video/mp4;codecs=avc1', 'video/mp4'];
 
@@ -108,13 +111,20 @@ async function videoDuration(video: HTMLVideoElement): Promise<number> {
 /** Bez postępu tak długo (karta na wierzchu) — kompresja przerwana z komunikatem. */
 const STALL_MS = 30_000;
 
+/** Film złożony na płótnie ekranu (u496, „Makieta ekranu”): wymiary nagrania i miejsce filmu na płótnie (czarne tło). */
+export interface VideoLayout {
+  width: number;
+  height: number;
+  rect: (videoWidth: number, videoHeight: number) => { x: number; y: number; w: number; h: number };
+}
+
 /**
- * Kompresja filmu do MP4 (H.264) 1920 px w przeglądarce (opis na początku pliku). `mimeType` — z `recorderType()`.
- * Zwraca plik MP4 do wysłania.
+ * Kompresja filmu do MP4 (H.264) 1920 px w przeglądarce (opis na początku pliku). `mimeType` — z `recorderType()`, `longEdge` —
+ * dłuższy bok (u496, rozdzielczość ekranu LED), `layout` — film złożony na płótnie ekranu. Zwraca plik MP4 do wysłania.
  */
 export async function compressScreenVideo(
   file: File,
-  options: { mimeType: string; onProgress?: (progress: VideoCompressProgress) => void },
+  options: { mimeType: string; onProgress?: (progress: VideoCompressProgress) => void; longEdge?: number; layout?: VideoLayout },
 ): Promise<File> {
   const url = URL.createObjectURL(file);
   const video = document.createElement('video');
@@ -156,7 +166,9 @@ export async function compressScreenVideo(
     });
     const total = await videoDuration(video);
     if (!video.videoWidth || !video.videoHeight || !(total > 0)) throw new VideoCompressError('Nie udało się odczytać wymiarów albo długości filmu.');
-    const size = videoSize(video.videoWidth, video.videoHeight);
+    const layout = options.layout ?? null;
+    const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
+    const size = layout ? { width: even(layout.width), height: even(layout.height) } : videoSize(video.videoWidth, video.videoHeight, options.longEdge);
     const bitrate = videoBitrate(size.width, size.height, VIDEO_COMPRESS.fps, total);
     if (!bitrate) throw new VideoCompressError('Film jest za długi na ekran w wizualizacji (najwyżej około 50 minut) — skróć go.');
 
@@ -165,9 +177,17 @@ export async function compressScreenVideo(
     canvas.height = size.height;
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) throw new VideoCompressError('Przeglądarka nie przygotowała kompresji filmu.');
+    context.imageSmoothingQuality = 'high';
     context.fillStyle = '#000000';
     context.fillRect(0, 0, size.width, size.height);
-    const draw = () => context.drawImage(video, 0, 0, size.width, size.height);
+    const place = layout ? layout.rect(video.videoWidth, video.videoHeight) : null;
+    const draw = place
+      ? () => {
+        context.fillStyle = '#000000';
+        context.fillRect(0, 0, size.width, size.height);
+        context.drawImage(video, place.x, place.y, place.w, place.h);
+      }
+      : () => context.drawImage(video, 0, 0, size.width, size.height);
 
     stream = canvas.captureStream(VIDEO_COMPRESS.fps);
     let recorder: MediaRecorder;

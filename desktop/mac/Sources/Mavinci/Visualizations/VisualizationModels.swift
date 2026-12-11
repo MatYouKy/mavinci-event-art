@@ -1630,15 +1630,16 @@ enum SceneGraphics {
     static let posterSeconds = 1.0
 
     // Kompresja wideo przy wgrywaniu (u494, jak `VIDEO_COMPRESS` w `videoCompress.ts` w CRM): MP4 (H.264), dłuższy bok do 1920 px,
-    // do 30 klatek/s, bez dźwięku, 0,07 bita na piksel klatki (0,8–5 Mb/s — około 30 MB na minutę Full HD), plik do 180 MB.
-    // MP4 z H.264 do 1920 px i do 60 MB idzie bez zmian.
+    // do 30 klatek/s, bez dźwięku, 0,07 bita na piksel klatki (0,8–12 Mb/s — około 30 MB na minutę Full HD), plik do 180 MB.
+    // MP4 z H.264 do 1920 px i do 60 MB idzie bez zmian. Od u496 na ekran LED z rozdzielczością kabinetu — dłuższy bok jak
+    // rozdzielczość ekranu (do 3840 px, `ScreenMockup.uploadLongEdge`).
     static let videoFrameRate = 30.0
     static let videoPassBytes = 60 * 1024 * 1024
     static let videoOutputBytes = 180 * 1024 * 1024
 
     /// Przepływność [b/s] dla wymiarów i długości filmu; dłuższy film — mniejsza (plik do 180 MB); `nil` — film za długi.
     static func videoBitrate(width: Int, height: Int, fps: Double, seconds: Double) -> Int? {
-        let wanted = min(5_000_000, max(800_000, Double(width * height) * fps * 0.07))
+        let wanted = min(12_000_000, max(800_000, Double(width * height) * fps * 0.07))
         let fit = Double(videoOutputBytes) * 8 / max(seconds, 1) * 0.92
         let rate = min(wanted, fit)
         return rate >= 400_000 ? Int(rate) : nil
@@ -1691,12 +1692,17 @@ enum SceneGraphics {
         return value
     }
 
-    /// Parametry bez grafiki, wideo, wspólnego obrazu ekranów i powielenia ekranu głównego (jasność ekranu zostaje).
+    /// Ułożenie materiału na ekranie (u496, „Makieta ekranu”, jak `SCREEN_LAYOUT_PARAMS` w CRM): oryginał i sposób ułożenia.
+    static let layoutParams = ["source_image", "source_video", "source_w", "source_h", "layout_fit", "layout_scale", "layout_x", "layout_y"]
+
+    /// Parametry bez grafiki, wideo, wspólnego obrazu ekranów, powielenia ekranu głównego i ułożenia materiału (u496) — jasność
+    /// ekranu zostaje.
     static func clear(_ item: inout SceneItem) {
         item.params["image"] = nil
         item.params["video"] = nil
         item.params["image_span"] = nil
         item.params["mirror"] = nil
+        for key in layoutParams { item.params[key] = nil }
     }
 
     /// Części wspólnego obrazu (jak `screenSpans` w CRM): ekrany z tym samym kluczem i grafiką; kolejność od lewej do prawej widza
@@ -1890,6 +1896,9 @@ struct SceneSize: Codable, Equatable { let w: Double; let d: Double; let h: Doub
 /// Kąty pokrycia głośnika z karty producenta [°].
 struct SceneCoverage: Codable, Equatable { let h: Double?; let v: Double? }
 
+/// Rozdzielczość kabinetu ekranu LED z karty (u496) [px].
+struct SceneLedPixels: Codable, Equatable { let w: Int; let h: Int }
+
 struct SceneCatalogEntry: Codable, Equatable {
     let key: String
     let name: String
@@ -1908,8 +1917,11 @@ struct SceneCatalogEntry: Codable, Equatable {
     /// Urządzenie oświetleniowe z karty (u414): `cells` — komórki / sekcje / diody, `layout` — układ komórek lampy retro, `beam` — kąt
     /// świecenia [°] (`VisualizationLights.swift`, bryły w `VisualizationStructures.swift`).
     var light: [String: SceneParam]? = nil
+    /// Kabinet ekranu LED z karty (u496): rozdzielczość kabinetu — skala materiału w „Makiecie ekranu” (`ScreenMockup.swift`).
+    var ledPx: SceneLedPixels? = nil
     enum CodingKeys: String, CodingKey {
         case key, name, brand, model, coverage, mapp, capture, light
+        case ledPx = "led_px"
         case powerW = "power_w"
         case equipmentID = "equipment_id"
         case size = "size_m"
@@ -2060,6 +2072,16 @@ struct VisualizationDetail: Codable, Equatable {
     let graphics: [String: String]?
     /// Wideo na ekranach (u422): ścieżka `params["video"]` → podpisany adres; brak — starszy serwer.
     let videos: [String: String]?
+    /// Akceptacja materiału i skali ekranu przez klienta (u496); brak — nie zaakceptował (albo starszy serwer).
+    let screenApproval: VisualizationScreenApproval?
+}
+
+/// Akceptacja materiału i skali ekranu LED w linku dla klienta (u496, jak `ScreenApproval` w CRM): kto, kiedy, czy dotyczy zapisanej
+/// sceny (`current` — `false`: ekrany zmieniono po akceptacji, klient akceptuje od nowa).
+struct VisualizationScreenApproval: Codable, Equatable {
+    let name: String
+    let at: String
+    let current: Bool
 }
 
 struct VisualizationPayload: Codable, Equatable {

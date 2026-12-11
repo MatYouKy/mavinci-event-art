@@ -21,8 +21,10 @@ const SharedSceneViewer = dynamic(() => import('./SharedSceneViewer'), {
   ssr: false,
   loading: () => <div className="h-full min-h-[300px] animate-pulse rounded-2xl bg-white/5" aria-label="Wczytywanie sceny 3D" />,
 });
+// „Ekran LED — materiał i skala” (u496) — makieta ekranu rysowana w przeglądarce, pod pierwszym ekranem strony.
+const SharedScreens = dynamic(() => import('./SharedScreens'), { ssr: false });
 
-export default function SharedVisualizationView({ view }: { view: SharedVisualization }) {
+export default function SharedVisualizationView({ view, token }: { view: SharedVisualization; token: string }) {
   const { brand } = view;
   const [frame, setFrame] = useState(0);
   const [spinning, setSpinning] = useState(true);
@@ -57,7 +59,8 @@ export default function SharedVisualizationView({ view }: { view: SharedVisualiz
   } as CSSProperties;
   const site = brand.website ? brand.website.replace(/^https?:\/\//i, '').replace(/\/$/, '') : null;
   // Pod sceną są jeszcze obracany podgląd i widoki z wizualizatora — inaczej stopka mieści się na pierwszym ekranie (bez przewijania).
-  const below = count > 0 || view.views.length > 0;
+  // Od u496 także „Ekran LED — materiał i skala” (makieta ekranu i akceptacja klienta).
+  const below = count > 0 || view.views.length > 0 || !!view.screens.signature;
   const footer = (compact: boolean) => (
     <footer className={`border-t border-white/10 text-center ${compact ? 'shrink-0 space-y-1 pt-3' : 'space-y-3 pt-6'}`}>
       <p className="text-xs text-white/40">Wizualizacja poglądowa — ostateczne ustawienie potwierdzamy po wizji lokalnej.</p>
@@ -142,6 +145,8 @@ export default function SharedVisualizationView({ view }: { view: SharedVisualiz
               <p className="inline-flex items-center gap-2 text-sm text-white/70"><Box className="h-4 w-4 text-[color:var(--accent)]" />Dotknij, żeby postawić scenę w swoim otoczeniu (AR)</p>
             </section>
           )}
+
+          <SharedScreens token={token} live={view.live} screens={view.screens} />
 
           <section className="grid grid-cols-1 gap-4 md:grid-cols-2 print:hidden" onContextMenu={(e) => e.preventDefault()}>
             {view.views.map((v) => (

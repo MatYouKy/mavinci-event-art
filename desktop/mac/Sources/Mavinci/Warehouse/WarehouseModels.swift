@@ -183,6 +183,9 @@ struct EquipmentVisualProfile: Codable, Hashable {
     /// Kąty pokrycia głośnika z karty producenta [°]; brak w kopii karty sprzed u383.
     var coverageH: Double? = nil
     var coverageV: Double? = nil
+    /// Kabinet ekranu LED (u496): rozdzielczość kabinetu [px] — skala materiału w „Makiecie ekranu”; brak w kopii karty sprzed u496.
+    var ledPixelsW: Int? = nil
+    var ledPixelsH: Int? = nil
     var notes: String
     var updatedAt: String?
     var updatedBy: String

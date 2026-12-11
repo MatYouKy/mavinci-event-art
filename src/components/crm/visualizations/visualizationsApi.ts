@@ -1,9 +1,9 @@
 'use client';
 
 import { supabase } from '@/lib/supabase/browser';
-import type { LocationRoomSize, SceneCatalogItem, VisualizationScene } from '@/lib/CRM/visualizations/visualizationScene';
+import { GRAPHIC_MAX_BYTES, type LocationRoomSize, type SceneCatalogItem, type VisualizationScene } from '@/lib/CRM/visualizations/visualizationScene';
 import type { VisualizationPower } from '@/lib/CRM/visualizations/visualizationPower';
-import { compressScreenVideo, isMp4File, isVideoFile, recorderType, videoFits } from './videoCompress';
+import { compressScreenVideo, isMp4File, isVideoFile, recorderType, videoFits, type VideoLayout } from './videoCompress';
 
 /* Wizualizacje w CRM — wywołania `/bridge/native/v1/visualizations` tokenem sesji (te same co Mac). */
 
@@ -89,18 +89,29 @@ export async function uploadVisualizationGraphic(id: string, file: Blob, maxPx: 
   } catch {
     throw new VisualizationCallError('Nie udało się odczytać obrazu.', 400, {});
   }
-  const scale = Math.min(1, maxPx / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext('2d');
-  if (!context) throw new VisualizationCallError('Przeglądarka nie przygotowała obrazu.', 400, {});
-  context.fillStyle = '#000000';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  // PNG większy niż 12 MB (np. zdjęcie 3840 px na ekran LED, u496) — mniejszy o 20%, aż się zmieści.
+  let scale = Math.min(1, maxPx / Math.max(bitmap.width, bitmap.height));
+  let png: Blob | null = null;
+  try {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new VisualizationCallError('Przeglądarka nie przygotowała obrazu.', 400, {});
+      context.fillStyle = '#000000';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!png || png.size <= GRAPHIC_MAX_BYTES) break;
+      scale *= 0.8;
+    }
+  } finally {
+    bitmap.close();
+  }
   if (!png) throw new VisualizationCallError('Przeglądarka nie przygotowała obrazu.', 400, {});
+  if (png.size > GRAPHIC_MAX_BYTES) throw new VisualizationCallError('Grafika jest za duża (najwyżej 12 MB po przygotowaniu).', 413, {});
   return call(`${ENDPOINT}?${new URLSearchParams({ op: 'graphic', id }).toString()}`, {
     method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png,
   });
@@ -139,10 +150,62 @@ const clock = (seconds: number) => {
 };
 
 /**
+ * MP4 do magazynu wizualizacji: skrót treści, plik prosto do magazynu podpisanym adresem (`op=video_upload`) i sprawdzenie na
+ * serwerze (`op=video_done`). Zwraca ścieżkę i podpisany adres.
+ */
+export async function sendVisualizationVideo(id: string, upload: Blob, onStatus?: VideoUploadStatus): Promise<{ path: string; url: string | null }> {
+  onStatus?.('Wgrywam wideo', 'Wysyłam film do wizualizacji — nie zamykaj karty.');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await upload.arrayBuffer()));
+  const hash = Array.from(digest.slice(0, 8)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const prepared = await visualizationPost('video_upload', { id, hash, bytes: upload.size }) as { path: string; exists: boolean; uploadUrl: string | null };
+  if (!prepared.exists && prepared.uploadUrl) {
+    let ok = false;
+    try {
+      const res = await fetch(prepared.uploadUrl, {
+        method: 'PUT', headers: { 'Content-Type': 'video/mp4', 'x-upsert': 'true', 'cache-control': 'max-age=31536000' }, body: upload,
+      });
+      ok = res.ok;
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new VisualizationCallError('Nie udało się wysłać wideo — sprawdź połączenie i spróbuj ponownie.', 502, {});
+  }
+  const done = await visualizationPost('video_done', { id, path: prepared.path }) as { path: string; url: string | null };
+  return { path: done.path, url: done.url ?? null };
+}
+
+/**
+ * Film złożony na płótnie ekranu (u496, „Makieta ekranu”): kompresja z ułożeniem w przeglądarce (trwa tyle, ile film) i zapis
+ * w magazynie. Zwraca ścieżkę i podpisany adres.
+ */
+export async function uploadLaidOutVideo(id: string, file: File, layout: VideoLayout, maxBytes: number, onStatus?: VideoUploadStatus) {
+  const mimeType = recorderType();
+  if (!mimeType) {
+    throw new VisualizationCallError('Ta przeglądarka nie składa wideo — użyj Chrome albo Safari albo aplikacji Mavinci na Maca.', 415, {});
+  }
+  let laid: File;
+  try {
+    laid = await compressScreenVideo(file, {
+      mimeType, layout,
+      onProgress: (progress) => onStatus?.('Układam wideo na ekranie', progress.paused
+        ? `Wstrzymane na ${progress.percent}% — wróć do tej karty, aby dokończyć.`
+        : `${progress.percent}% · ${clock(progress.done)} z ${clock(progress.total)} — trwa tyle, ile film; nie przełączaj karty.`),
+    });
+  } catch (error) {
+    throw new VisualizationCallError(error instanceof Error ? error.message : 'Nie udało się ułożyć filmu na ekranie.', 415, {});
+  }
+  if (laid.size > maxBytes) {
+    throw new VisualizationCallError(`Wideo ma ${Math.round(laid.size / 1024 / 1024)} MB — najwyżej ${Math.round(maxBytes / 1024 / 1024)} MB. Skróć film.`, 413, {});
+  }
+  return sendVisualizationVideo(id, laid, onStatus);
+}
+
+/**
  * Wideo na ekran LED albo telewizor (u422): plik wideo → klatka (sekunda filmu, krótszy — jego trzecia część) jako grafika ekranu
  * (`params.image` — pliki wizualizatora i podgląd), skrót treści, wysłanie pliku prosto do magazynu podpisanym adresem
- * i sprawdzenie na serwerze. Od u494 duży plik (powyżej 60 MB, ponad 1920 px, inny format niż MP4 — np. 500 MB z kamery) jest
- * najpierw kompresowany w przeglądarce do MP4 1920 px (`videoCompress.ts`, postęp w `onStatus`); w magazynie do `maxBytes`.
+ * i sprawdzenie na serwerze. Od u494 duży plik (powyżej 60 MB, ponad `maxPx`, inny format niż MP4 — np. 500 MB z kamery) jest
+ * najpierw kompresowany w przeglądarce do MP4 `maxPx` (`videoCompress.ts`, postęp w `onStatus`); w magazynie do `maxBytes`.
+ * `maxPx` — 1920 px, a od u496 na ekran LED z rozdzielczością kabinetu — rozdzielczość ekranu (do 3840 px; klatka tak samo).
  * Zwraca ścieżki i podpisane adresy wideo i klatki.
  */
 export async function uploadVisualizationVideo(
@@ -181,15 +244,15 @@ export async function uploadVisualizationVideo(
     revoke();
   }
   if (!poster) throw new VisualizationCallError('Przeglądarka nie przygotowała klatki wideo.', 400, {});
-  // Kompresja (u494): MP4 do 1920 px i do 60 MB idzie bez zmian; większy albo w innym formacie — MP4 1920 px w przeglądarce.
+  // Kompresja (u494): MP4 do `maxPx` i do 60 MB idzie bez zmian; większy albo w innym formacie — MP4 `maxPx` w przeglądarce.
   let upload: File = file;
-  if (!videoFits(file, sourceWidth, sourceHeight)) {
+  if (!videoFits(file, sourceWidth, sourceHeight, maxPx)) {
     const mimeType = recorderType();
     if (mimeType) {
       onStatus?.('Kompresuję wideo', 'Przygotowuję film…');
       try {
         upload = await compressScreenVideo(file, {
-          mimeType,
+          mimeType, longEdge: maxPx,
           onProgress: (progress) => onStatus?.('Kompresuję wideo', progress.paused
             ? `Wstrzymane na ${progress.percent}% — wróć do tej karty, aby dokończyć.`
             : `${progress.percent}% · ${clock(progress.done)} z ${clock(progress.total)} — kompresja trwa tyle, ile film; nie przełączaj karty.`),
@@ -206,25 +269,9 @@ export async function uploadVisualizationVideo(
   if (upload.size > maxBytes) {
     throw new VisualizationCallError(`Wideo ma ${Math.round(upload.size / 1024 / 1024)} MB — najwyżej ${Math.round(maxBytes / 1024 / 1024)} MB. Skróć film.`, 413, {});
   }
-  onStatus?.('Wgrywam wideo', 'Wysyłam film do wizualizacji — nie zamykaj karty.');
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await upload.arrayBuffer()));
-  const hash = Array.from(digest.slice(0, 8)).map((b) => b.toString(16).padStart(2, '0')).join('');
-  const prepared = await visualizationPost('video_upload', { id, hash, bytes: upload.size }) as { path: string; exists: boolean; uploadUrl: string | null };
-  if (!prepared.exists && prepared.uploadUrl) {
-    let ok = false;
-    try {
-      const res = await fetch(prepared.uploadUrl, {
-        method: 'PUT', headers: { 'Content-Type': 'video/mp4', 'x-upsert': 'true', 'cache-control': 'max-age=31536000' }, body: upload,
-      });
-      ok = res.ok;
-    } catch {
-      ok = false;
-    }
-    if (!ok) throw new VisualizationCallError('Nie udało się wysłać wideo — sprawdź połączenie i spróbuj ponownie.', 502, {});
-  }
-  const done = await visualizationPost('video_done', { id, path: prepared.path }) as { path: string; url: string | null };
+  const done = await sendVisualizationVideo(id, upload, onStatus);
   const image = await uploadVisualizationGraphic(id, new File([poster], 'klatka.png', { type: 'image/png' }), maxPx);
-  return { video: { path: done.path, url: done.url ?? null }, poster: image };
+  return { video: done, poster: image };
 }
 
 export interface VisualizationListItem {
@@ -317,6 +364,16 @@ export interface VisualizationDetail {
   graphics?: Record<string, string>;
   /** Wideo na ekranach: ścieżka (`params.video`) → podpisany adres na godzinę (u422). */
   videos?: Record<string, string>;
+  /** Akceptacja materiału i skali ekranu przez klienta (u496); `null` / brak — nie zaakceptował (albo starszy serwer). */
+  screenApproval?: ScreenApproval | null;
+}
+
+/** Akceptacja materiału i skali ekranu LED w linku dla klienta (u496): kto, kiedy, czy dotyczy zapisanej sceny. */
+export interface ScreenApproval {
+  name: string;
+  at: string;
+  /** `false` — ekrany zmieniono po akceptacji (klient akceptuje od nowa). */
+  current: boolean;
 }
 
 export interface VisualizationPayload {

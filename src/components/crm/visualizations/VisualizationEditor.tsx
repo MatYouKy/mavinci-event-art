@@ -8,7 +8,7 @@ import {
   AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
   Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
   ChevronDown, ChevronUp, Film, ImageMinus, ImagePlus, Lock, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, Unlock,
-  Unlink, UserRound, X,
+  Monitor, Unlink, UserRound, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -104,9 +104,11 @@ import VisualizationSceneList from './VisualizationSceneList';
 import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
 import {
   VisualizationCallError, buildInBackground, errorText, eventLabel, offerLabel, visualizationGet, visualizationPost,
-  type EventLink, type OfferLink, type PlanLines, type VisualizationPayload, uploadVisualizationGraphic, uploadVisualizationVideo,
+  type EventLink, type OfferLink, type PlanLines, type ScreenApproval, type VisualizationPayload, uploadVisualizationGraphic, uploadVisualizationVideo,
 } from './visualizationsApi';
 import { isVideoFile } from './videoCompress';
+import ScreenLayoutDialog, { type ScreenLayoutResult } from './ScreenLayoutDialog';
+import { screenGroupOf, uploadLongEdge, withScreenLayout } from '@/lib/CRM/visualizations/screenLayout';
 
 /*
  * Edytor wizualizacji (CRM): scena w 3D (`VisualizationCanvas` — widoki 3D, Z góry, Przód, Bok) na rzucie obiektu z częściami
@@ -163,6 +165,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const { showLoader, hideLoader } = useGlobalLoader();
   const { showDialog, hideDialog, showConfirm } = useDialog();
   const [payload, setPayload] = useState<VisualizationPayload | null>(null);
+  /** „Makieta ekranu” (u496): element, dla którego jest otwarta, i akceptacja materiału i skali przez klienta. */
+  const [screenDialog, setScreenDialog] = useState<string | null>(null);
+  const [screenApproval, setScreenApproval] = useState<ScreenApproval | null>(null);
   const [lines, setLines] = useState<PlanLines | null>(null);
   const [items, setItems] = useState<SceneItem[]>([]);
   const [catalog, setCatalog] = useState<Record<string, SceneCatalogItem>>({});
@@ -265,6 +270,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const data = (await visualizationGet('get', { id })) as VisualizationPayload;
       const replace = !keepItems || (!dirtyRef.current && data.visualization.revision !== revision.current);
       setPayload(data);
+      setScreenApproval(data.visualization.screenApproval ?? null);
       setName(data.visualization.name);
       // Grafiki i wideo (u422) — w jednym słowniku ścieżka → adres (ścieżki się nie powtarzają: `grafika/…png`, `wideo/…mp4`).
       setGraphicUrls((current) => ({ ...current, ...(data.visualization.graphics ?? {}), ...(data.visualization.videos ?? {}) }));
@@ -439,6 +445,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         id, revision: revision.current, scene: sceneDoc(snapshot.items, snapshot.room, snapshot.settings, snapshot.names, snapshot.shapes),
       });
       revision.current = reply.revision;
+      // Akceptacja ekranu przez klienta wobec zapisanej sceny (u496): zmiana ekranu po akceptacji — klient akceptuje od nowa.
+      if (reply.screenApproval !== undefined) setScreenApproval(reply.screenApproval ?? null);
       setSavedKey(key);
       showSnackbar('Wizualizacja zapisana', 'success');
       if (snapshot.items.length) scheduleRefresh();
@@ -610,7 +618,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!canHaveGraphic(target)) { showSnackbar('Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.', 'warning'); return; }
     showLoader('Wgrywam grafikę', 'Proszę chwilę poczekać...');
     try {
-      const result = await uploadVisualizationGraphic(id, file, GRAPHIC_MAX_PX);
+      const result = await uploadVisualizationGraphic(id, file, graphicLongEdge([itemId]));
       if (result.url) setGraphicUrls((current) => ({ ...current, [result.path]: result.url! }));
       // Nowa grafika zastępuje wideo na ekranie (i wspólny obraz ekranów — u461).
       update(itemId, (item) => ({ ...item, params: { ...withoutGraphic(item.params), image: result.path } }));
@@ -626,6 +634,21 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     graphicInput.current?.click();
   };
   const removeGraphic = (itemId: string) => update(itemId, (item) => ({ ...item, params: withoutGraphic(item.params) }));
+  /**
+   * Dłuższy bok materiału przy wgrywaniu (u496): ekran LED z rozdzielczością kabinetu — rozdzielczość ekranu (albo wspólnego
+   * obrazu zaznaczonych ekranów), 1920–3840 px; inne ekrany — 1920 px.
+   */
+  const graphicLongEdge = (ids: string[]) => Math.max(GRAPHIC_MAX_PX, uploadLongEdge(latest.current, ids, catalogEntry));
+  /** „Makieta ekranu” → „Zapisz ułożenie” (u496): złożona grafika (i wideo) na wszystkich ekranach zestawu, jeden krok cofania. */
+  const applyScreenLayout = (result: ScreenLayoutResult) => {
+    const group = screenDialog ? screenGroupOf(latest.current, catalogEntry, screenDialog) : null;
+    setScreenDialog(null);
+    if (!group) return;
+    if (Object.keys(result.urls).length) setGraphicUrls((current) => ({ ...current, ...result.urls }));
+    const ids = new Set(group.panels.map((panel) => panel.id));
+    apply(latest.current.map((item) => (ids.has(item.id) ? { ...item, params: withScreenLayout(item, result) } : item)));
+    showSnackbar(result.layout ? 'Materiał ułożony na ekranie — zapisz wizualizację.' : 'Materiał wypełnia ekran jak bez ułożenia — zapisz wizualizację.', 'success');
+  };
 
   // MARK: Wideo i jasność ekranów (u422)
 
@@ -639,7 +662,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!VIDEO_KINDS.includes(target.kind)) { showSnackbar('Wideo można dać na ekran LED albo inny sprzęt z ekranem (telewizor, monitor).', 'warning'); return; }
     showLoader('Wgrywam wideo', 'Przygotowuję film…');
     try {
-      const result = await uploadVisualizationVideo(id, file, GRAPHIC_MAX_PX, VIDEO_MAX_BYTES, VIDEO_POSTER_S, showLoader);
+      const result = await uploadVisualizationVideo(id, file, graphicLongEdge([itemId]), VIDEO_MAX_BYTES, VIDEO_POSTER_S, showLoader);
       setGraphicUrls((current) => ({
         ...current,
         ...(result.video.url ? { [result.video.path]: result.video.url } : {}),
@@ -711,7 +734,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       let image: string;
       let video: string | null = null;
       if (isVideo) {
-        const result = await uploadVisualizationVideo(id, file, GRAPHIC_MAX_PX, VIDEO_MAX_BYTES, VIDEO_POSTER_S, showLoader);
+        const result = await uploadVisualizationVideo(id, file, graphicLongEdge(targets.map((i) => i.id)), VIDEO_MAX_BYTES, VIDEO_POSTER_S, showLoader);
         setGraphicUrls((current) => ({
           ...current,
           ...(result.video.url ? { [result.video.path]: result.video.url } : {}),
@@ -720,7 +743,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         image = result.poster.path;
         video = result.video.path;
       } else {
-        const result = await uploadVisualizationGraphic(id, file, GRAPHIC_MAX_PX);
+        const result = await uploadVisualizationGraphic(id, file, graphicLongEdge(targets.map((i) => i.id)));
         if (result.url) setGraphicUrls((current) => ({ ...current, [result.path]: result.url! }));
         image = result.path;
       }
@@ -1325,6 +1348,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           ? [{ kind: 'item' as const, label: itemVideo(single) ? 'Zmień wideo na ekranie…' : 'Wgraj wideo na ekran…', disabled: !canEdit, onSelect: () => chooseVideo(single.id) }]
           : []),
         ...(itemGraphic(single) ? [{ kind: 'item' as const, label: itemVideo(single) ? 'Usuń wideo' : 'Usuń grafikę', disabled: !canEdit, onSelect: () => removeGraphic(single.id) }] : []),
+        // Makieta ekranu LED (u496).
+        ...(screenGroupOf(items, catalogEntry, single.id) ? [{ kind: 'item' as const, label: 'Makieta ekranu…', onSelect: () => setScreenDialog(single.id) }] : []),
       );
     }
     if (single && menuCabinet?.id === single.id) {
@@ -1851,6 +1876,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const allCatalogRef = useRef(allCatalog);
   allCatalogRef.current = allCatalog;
   const catalogEntry = useCallback((i: SceneItem) => (i.equipmentId ? allCatalog[i.equipmentId]?.catalog ?? null : null), [allCatalog]);
+  /** Ekran otwarty w „Makiecie ekranu” (u496) — ten sam obiekt, dopóki ekran się nie zmienia (rysunek bez zbędnych powtórzeń). */
+  const screenGroupJson = screenDialog ? JSON.stringify(screenGroupOf(items, catalogEntry, screenDialog)) : 'null';
+  const screenGroup = useMemo(() => JSON.parse(screenGroupJson) as ReturnType<typeof screenGroupOf>, [screenGroupJson]);
   const entries = useMemo(() => Object.fromEntries(Object.values(allCatalog).map((i) => [i.equipmentId, i.catalog])), [allCatalog]);
   const counts = useMemo(() => sceneEquipmentCounts({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items }, entries), [items, entries]);
   const seats = sceneSeats({ format: VISUALIZATION_SCENE_FORMAT, version: 1, items });
@@ -1912,6 +1940,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         graphic={canHaveGraphic(item) ? {
           url: itemGraphic(item) ? graphicUrls[itemGraphic(item)!] ?? null : null, has: !!itemGraphic(item),
           onChoose: () => chooseGraphic(item.id), onRemove: () => removeGraphic(item.id),
+          mockup: screenGroupOf(items, catalogEntry, item.id) ? () => setScreenDialog(item.id) : null,
           screen: VIDEO_KINDS.includes(item.kind) ? {
             video: !!itemVideo(item), level: screenLevel(item), onChooseVideo: () => chooseVideo(item.id),
             onLevel: (v, commit) => changeScreenLevel(item.id, v, commit),
@@ -2451,6 +2480,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           onPlain={PICKER_QUERY[picker.kind] && !picker.replace ? () => { add(picker.kind, null); setPicker(null); } : undefined} />
       )}
       {tablesOpen && <TablesDialog passage={passage} onClose={() => setTablesOpen(false)} onAdd={addTables} />}
+      {screenGroup && (
+        <ScreenLayoutDialog visualizationId={id} group={screenGroup} graphicUrls={graphicUrls} canEdit={canEdit} approval={screenApproval}
+          shared={!!payload?.visualization.shareUrl} onClose={() => setScreenDialog(null)} onApply={applyScreenLayout} />
+      )}
       {composer && decor && (() => {
         const item = composer.itemId ? items.find((i) => i.id === composer.itemId) : null;
         return (
@@ -2618,6 +2651,8 @@ function ItemPanel({
    */
   graphic: {
     url: string | null; has: boolean; onChoose: () => void; onRemove: () => void;
+    /** „Makieta ekranu” (u496) — ekran LED z grafiką albo część wspólnego obrazu z ekranem LED; `null` — bez makiety. */
+    mockup: (() => void) | null;
     /** Wspólny obraz na kilka ekranów (u461) — ten ekran ma część obrazu. */
     shared: boolean;
     /**
@@ -3035,6 +3070,12 @@ function ItemPanel({
               {graphic.has && <button type="button" className={secondaryButton} onClick={graphic.onRemove}><ImageMinus className="h-4 w-4" />Usuń</button>}
             </div>
           )}
+          {graphic.mockup && (
+            <button type="button" className={secondaryButton} onClick={graphic.mockup}
+              title="Ekran z kabinetami, materiał w skali ekranu, zbliżenie piksel po pikselu i ułożenie materiału; klient akceptuje skalę w linku.">
+              <Monitor className="h-4 w-4" />Makieta ekranu…
+            </button>
+          )}
           {graphic.screen && (
             <label className="block" title="Jasność ekranu jak w ustawieniach ekranu LED albo telewizora — widać ją w widoku, w linku dla klienta i w plikach.">
               <span className="flex items-baseline justify-between">
@@ -3052,7 +3093,7 @@ function ItemPanel({
           )}
           <p className="text-[11px] text-[#e5e4e2]/50">
             Obraz {graphic.screen ? 'albo wideo ' : ''}wypełnia front (przycięty do proporcji). Plik można też przeciągnąć z dysku na element w widoku albo wybrać z menu pod prawym przyciskiem.
-            {graphic.screen ? ' Wideo: MP4, MOV… — duży plik jest przy wgrywaniu kompresowany do 1920 px (około 30 MB na minutę filmu).' : ''}
+            {graphic.screen ? ' Wideo: MP4, MOV… — duży plik jest przy wgrywaniu kompresowany do 1920 px, na ekran LED — do rozdzielczości ekranu (najwyżej 3840 px).' : ''}
           </p>
         </div>
       )}

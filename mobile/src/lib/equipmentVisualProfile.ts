@@ -55,6 +55,12 @@ export interface EquipmentVisualProfile {
   /** Głośnik: kąt pokrycia z karty producenta [°] — poziomy i pionowy (pusty: nieznany albo zależny od grona, np. subwoofer). */
   coverageH: number | null;
   coverageV: number | null;
+  /**
+   * Kabinet ekranu LED (u496): rozdzielczość kabinetu [px] w poziomie i w pionie — skala materiału w „Makiecie ekranu”
+   * wizualizatora (rozdzielczość ekranu = kabinety × piksele kabinetu); puste — nieznana.
+   */
+  ledPixelsW: number | null;
+  ledPixelsH: number | null;
   notes: string;
 }
 
@@ -131,7 +137,7 @@ export const VISUAL_MAPP_SUGGESTIONS = {
 
 export const VISUAL_LIMITS = {
   captureManufacturer: 120, captureName: 200, captureMode: 200, mapp: 120, notes: 2000, channels: 512, coverageH: 360, coverageV: 180,
-  cells: 64, beamMin: 2, beamMax: 120,
+  cells: 64, beamMin: 2, beamMax: 120, ledPixelsMin: 8, ledPixelsMax: 2048,
 };
 
 const KIND_VALUES = VISUAL_KINDS.map((option) => option.value);
@@ -185,6 +191,8 @@ export function visualProfileForKind(kind: VisualKind, base?: EquipmentVisualPro
     speakerStack: speaker ? from?.speakerStack ?? 'ground' : null,
     coverageH: speaker ? from?.coverageH ?? null : null,
     coverageV: speaker ? from?.coverageV ?? null : null,
+    ledPixelsW: kind === 'led_wall' ? from?.ledPixelsW ?? null : null,
+    ledPixelsH: kind === 'led_wall' ? from?.ledPixelsH ?? null : null,
     notes: from?.notes ?? '',
   };
 }
@@ -219,6 +227,8 @@ export function visualProfileFromRow(row: Record<string, unknown> | null | undef
     speakerStack: isSpeakerStack(row.speaker_stack) ? row.speaker_stack : null,
     coverageH: angle(row.coverage_h_deg),
     coverageV: angle(row.coverage_v_deg),
+    ledPixelsW: row.led_pixels_w != null && Number.isInteger(Number(row.led_pixels_w)) ? Number(row.led_pixels_w) : null,
+    ledPixelsH: row.led_pixels_h != null && Number.isInteger(Number(row.led_pixels_h)) ? Number(row.led_pixels_h) : null,
     notes: typeof row.notes === 'string' ? row.notes : '',
     updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
     updatedBy: [clean(author.name), clean(author.surname)].filter(Boolean).join(' '),
@@ -286,6 +296,21 @@ export function checkVisualProfile(input: unknown): VisualProfileCheck {
     profile.captureChannels = channels;
   }
 
+  if (data.kind === 'led_wall') {
+    // Rozdzielczość kabinetu ekranu LED (u496): oba wymiary albo żaden.
+    const pixels = (raw: unknown) => (raw == null || raw === '' ? null : Number(String(raw).trim()));
+    const w = pixels(data.ledPixelsW);
+    const h = pixels(data.ledPixelsH);
+    if ((w == null) !== (h == null)) return fail('Podaj rozdzielczość kabinetu w poziomie i w pionie (oba pola) albo zostaw oba puste.');
+    for (const value of [w, h]) {
+      if (value != null && (!Number.isInteger(value) || value < VISUAL_LIMITS.ledPixelsMin || value > VISUAL_LIMITS.ledPixelsMax)) {
+        return fail(`Rozdzielczość kabinetu: liczba całkowita od ${VISUAL_LIMITS.ledPixelsMin} do ${VISUAL_LIMITS.ledPixelsMax} px.`);
+      }
+    }
+    profile.ledPixelsW = w;
+    profile.ledPixelsH = h;
+  }
+
   if (data.kind === 'speaker') {
     if (!isSpeakerStack(data.speakerStack)) return fail('Wybierz domyślne ustawienie głośnika.');
     const model = clean(data.mappModel);
@@ -337,6 +362,8 @@ export function visualProfileColumns(profile: EquipmentVisualProfile) {
     speaker_stack: profile.speakerStack,
     coverage_h_deg: profile.coverageH,
     coverage_v_deg: profile.coverageV,
+    led_pixels_w: profile.ledPixelsW,
+    led_pixels_h: profile.ledPixelsH,
     notes: orNull(profile.notes),
   };
 }
@@ -348,6 +375,11 @@ export function visualCoverageText(profile: Pick<EquipmentVisualProfile, 'covera
   if (profile.coverageH != null) return `${deg(profile.coverageH)} poziomo`;
   if (profile.coverageV != null) return `${deg(profile.coverageV)} pionowo`;
   return '';
+}
+
+/** Rozdzielczość kabinetu ekranu LED jednym wierszem: „192 × 192 px”; pusty — nieznana (u496). */
+export function visualLedText(profile: Pick<EquipmentVisualProfile, 'ledPixelsW' | 'ledPixelsH'>): string {
+  return profile.ledPixelsW != null && profile.ledPixelsH != null ? `${profile.ledPixelsW} × ${profile.ledPixelsH} px` : '';
 }
 
 /** Komórki i kąt świecenia urządzenia jednym wierszem: „7 komórek w plastrze, kąt 94°”; pusty — bez danych (u414). */
@@ -406,6 +438,10 @@ export function visualProfileSummary(profile: EquipmentVisualProfile | null): st
     if (coverage) parts.push(`pokrycie ${coverage}`);
     parts.push(visualSpeakerStackLabel(profile.speakerStack).toLowerCase());
   }
+  if (profile.kind === 'led_wall') {
+    const pixels = visualLedText(profile);
+    if (pixels) parts.push(`kabinet ${pixels}`);
+  }
   if (profile.notes) parts.push(`notatka: ${profile.notes}`);
   return parts.filter(Boolean).join(' · ');
 }
@@ -452,6 +488,8 @@ export interface VisualCatalogItem {
   problems: string[];
   /** Głośnik: kąty pokrycia [°] — dla edytora wizualizacji (nie dla cad-service). */
   coverage: { h: number | null; v: number | null } | null;
+  /** Kabinet ekranu LED (u496): rozdzielczość kabinetu [px] — dla edytora wizualizacji (nie dla cad-service); `null` — nieznana. */
+  ledPx: { w: number; h: number } | null;
 }
 
 /** Wpis katalogu wizualizatora dla sprzętu z wpisem w `equipment_visual_profiles` — jak `catalog_from_crm` w cad-service. */
@@ -520,6 +558,8 @@ export function visualCatalogItem(item: VisualCatalogSource, profile: EquipmentV
     problems,
     coverage: profile.kind === 'speaker' && (profile.coverageH != null || profile.coverageV != null)
       ? { h: profile.coverageH, v: profile.coverageV } : null,
+    ledPx: profile.kind === 'led_wall' && profile.ledPixelsW != null && profile.ledPixelsH != null
+      ? { w: profile.ledPixelsW, h: profile.ledPixelsH } : null,
   };
 }
 

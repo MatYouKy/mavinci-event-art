@@ -91,6 +91,12 @@ enum VisualLabels {
         }
     }
 
+    /// Rozdzielczość kabinetu ekranu LED jednym wierszem — jak `visualLedText` w CRM („192 × 192 px”).
+    static func led(_ p: EquipmentVisualProfile) -> String {
+        guard let w = p.ledPixelsW, let h = p.ledPixelsH else { return "" }
+        return "\(w) × \(h) px"
+    }
+
     static func label(_ options: [VisualOption], _ value: String?) -> String { options.first { $0.value == value }?.label ?? "" }
     static func kind(_ value: String) -> String { label(kinds, value) }
     static func dimension(_ value: String) -> String { label(cardDimensions, value) }
@@ -133,6 +139,8 @@ struct EquipmentVisualDraft: Equatable {
     var speakerStack = "ground"
     var coverageH = ""
     var coverageV = ""
+    var ledPixelsW = ""
+    var ledPixelsH = ""
     var notes = ""
 
     init() {}
@@ -152,6 +160,8 @@ struct EquipmentVisualDraft: Equatable {
         speakerStack = p.speakerStack ?? "ground"
         coverageH = p.coverageH.map { VisualLabels.degrees($0) } ?? ""
         coverageV = p.coverageV.map { VisualLabels.degrees($0) } ?? ""
+        ledPixelsW = p.ledPixelsW.map(String.init) ?? ""
+        ledPixelsH = p.ledPixelsH.map(String.init) ?? ""
         notes = p.notes
     }
 
@@ -175,6 +185,7 @@ struct EquipmentVisualDraft: Equatable {
             "mappArrayFrame": .string(meyerModel ? mappArrayFrame : ""),
             "speakerStack": .string(speakerStack),
             "coverageH": angle(coverageH), "coverageV": angle(coverageV),
+            "ledPixelsW": angle(ledPixelsW), "ledPixelsH": angle(ledPixelsH),
             "notes": .string(notes),
         ])
     }
@@ -291,6 +302,10 @@ struct EquipmentVisualDraft: Equatable {
             rows.append(SummaryRow(label: "Domyślne ustawienie", value: VisualLabels.label(VisualLabels.speakerStacks, v.speakerStack)))
             rows.append(SummaryRow(label: "Kąt pokrycia", value: VisualLabels.coverage(v).nonEmpty ?? "nieznany"))
         }
+        if v.kind == "led_wall" {
+            rows.append(SummaryRow(label: "Rozdzielczość kabinetu",
+                                   value: VisualLabels.led(v).nonEmpty ?? "nieznana — potrzebna do skali materiału w „Makiecie ekranu”"))
+        }
         if !v.notes.isEmpty { rows.append(SummaryRow(label: "Notatka", value: v.notes)) }
         return rows
     }
@@ -360,6 +375,15 @@ struct EquipmentVisualDraft: Equatable {
             }
             if d.wrappedValue.kind == "fixture" { fixtureFields(d) }
             if d.wrappedValue.kind == "speaker" { speakerFields(d) }
+            if d.wrappedValue.kind == "led_wall" {
+                VStack(alignment: .leading, spacing: 3) {
+                    LazyVGrid(columns: grid, alignment: .leading, spacing: 12) {
+                        field("Rozdzielczość kabinetu w poziomie [px]", d.ledPixelsW, prompt: "np. 192")
+                        field("Rozdzielczość kabinetu w pionie [px]", d.ledPixelsH, prompt: "np. 192")
+                    }
+                    Text("Z karty producenta — skala materiału w „Makiecie ekranu” wizualizacji.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text("Notatka").font(.caption).foregroundStyle(.secondary)
                 TextField("", text: d.notes, axis: .vertical).lineLimit(2...6).textFieldStyle(.roundedBorder)

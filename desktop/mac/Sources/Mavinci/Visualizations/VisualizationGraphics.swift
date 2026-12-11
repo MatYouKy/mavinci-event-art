@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreImage
 import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -102,20 +103,24 @@ enum SceneVideoFile {
 
     // MARK: Kompresja (u494)
 
-    /// Wideo do wysłania bez zmian: MP4 / M4V z H.264, dłuższy bok do 1920 px, do 60 MB.
-    static func ready(_ url: URL, size: Int) async -> Bool {
+    /// Wideo do wysłania bez zmian: MP4 / M4V z H.264, dłuższy bok do `longEdge` px (domyślnie 1920; u496 — ekran LED do 3840),
+    /// do 60 MB.
+    static func ready(_ url: URL, size: Int, longEdge: Int = SceneGraphics.maxPixels) async -> Bool {
         guard ["mp4", "m4v"].contains(url.pathExtension.lowercased()), size <= SceneGraphics.videoPassBytes else { return false }
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let loaded = try? await track.load(.naturalSize, .formatDescriptions) else { return false }
         let (natural, formats) = loaded
-        guard max(abs(natural.width), abs(natural.height)) <= CGFloat(SceneGraphics.maxPixels) else { return false }
+        guard max(abs(natural.width), abs(natural.height)) <= CGFloat(longEdge) else { return false }
         return !formats.isEmpty && formats.allSatisfy { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_H264 }
     }
 
-    /// Kompresja filmu (MOV, ProRes, HEVC, 4K…) do MP4 z H.264: dłuższy bok do 1920 px, do 30 klatek/s, bez dźwięku, przepływność
-    /// z `SceneGraphics.videoBitrate` — plik tymczasowy do wysłania (usuwa go wywołujący). `progress` — procent (0–99), z wątku tła.
-    static func compress(_ url: URL, progress: @escaping @Sendable (Int) -> Void) async throws -> URL {
+    /// Kompresja filmu (MOV, ProRes, HEVC, 4K…) do MP4 z H.264: dłuższy bok do `longEdge` px (domyślnie 1920; u496 — ekran LED
+    /// do 3840), do 30 klatek/s, bez dźwięku, przepływność z `SceneGraphics.videoBitrate` — plik tymczasowy do wysłania (usuwa go
+    /// wywołujący). `layout` (u496, „Makieta ekranu”) — film złożony na płótnie ekranu: czarne tło, film w miejscu z ułożenia.
+    /// `progress` — procent (0–99), z wątku tła.
+    static func compress(_ url: URL, longEdge: Int = SceneGraphics.maxPixels, layout: SceneVideoLayout? = nil,
+                         progress: @escaping @Sendable (Int) -> Void) async throws -> URL {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw NativeFailure(status: 415, message: "„\(url.lastPathComponent)” nie ma obrazu wideo.", fieldErrors: [:])
@@ -125,16 +130,17 @@ enum SceneVideoFile {
         guard seconds.isFinite, seconds > 0, natural.width > 0, natural.height > 0 else {
             throw NativeFailure(status: 415, message: "Nie udało się odczytać wymiarów albo długości filmu.", fieldErrors: [:])
         }
-        let scale = min(1, Double(SceneGraphics.maxPixels) / Double(max(abs(natural.width), abs(natural.height))))
-        let width = max(2, Int((Double(abs(natural.width)) * scale / 2).rounded()) * 2)
-        let height = max(2, Int((Double(abs(natural.height)) * scale / 2).rounded()) * 2)
+        let scale = min(1, Double(longEdge) / Double(max(abs(natural.width), abs(natural.height))))
+        let width = layout.map { max(2, $0.width / 2 * 2) } ?? max(2, Int((Double(abs(natural.width)) * scale / 2).rounded()) * 2)
+        let height = layout.map { max(2, $0.height / 2 * 2) } ?? max(2, Int((Double(abs(natural.height)) * scale / 2).rounded()) * 2)
         let fps = nominal > 0 ? min(Double(nominal), SceneGraphics.videoFrameRate) : SceneGraphics.videoFrameRate
         guard let bitrate = SceneGraphics.videoBitrate(width: width, height: height, fps: fps, seconds: seconds) else {
             throw NativeFailure(status: 413, message: "Film jest za długi na ekran w wizualizacji (najwyżej około 50 minut) — skróć go.", fieldErrors: [:])
         }
         let reader = try AVAssetReader(asset: asset)
+        // Ułożenie (u496): klatki w RGB — składanie na płótnie ekranu w Core Image.
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferPixelFormatTypeKey as String: layout == nil ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA,
         ])
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else {
@@ -151,20 +157,30 @@ enum SceneVideoFile {
             AVVideoMaxKeyFrameIntervalKey: max(1, Int((fps * 2).rounded())),
             AVVideoExpectedSourceFrameRateKey: max(1, Int(fps.rounded())),
         ]
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        var settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
-            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
             AVVideoCompressionPropertiesKey: compression,
-        ])
+        ]
+        if layout == nil { settings[AVVideoScalingModeKey] = AVVideoScalingModeResizeAspect }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
-        // Obrót z pliku (film z telefonu nagrany pionowo) zostaje w MP4.
-        input.transform = transform
+        // Obrót z pliku (film z telefonu nagrany pionowo) zostaje w MP4; przy ułożeniu — obrócony już na płótnie.
+        if layout == nil { input.transform = transform }
         guard writer.canAdd(input) else {
             throw NativeFailure(status: 415, message: "Nie udało się przygotować kompresji filmu.", fieldErrors: [:])
         }
         writer.add(input)
+        var composer: VideoComposer?
+        if let layout {
+            let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+            ])
+            composer = VideoComposer(adaptor: adaptor, natural: natural, transform: transform, width: width, height: height, layout: layout)
+        }
         guard reader.startReading() else {
             throw NativeFailure(status: 415, message: "Nie udało się odczytać filmu „\(url.lastPathComponent)” — \(reader.error?.localizedDescription ?? "nieznany format").", fieldErrors: [:])
         }
@@ -172,13 +188,60 @@ enum SceneVideoFile {
             reader.cancelReading()
             throw NativeFailure(status: 500, message: "Nie udało się zapisać skompresowanego filmu.", fieldErrors: [:])
         }
-        let job = VideoCompression(reader: reader, output: output, writer: writer, input: input, seconds: seconds, fps: fps, progress: progress)
+        let job = VideoCompression(reader: reader, output: output, writer: writer, input: input, composer: composer, seconds: seconds, fps: fps,
+                                   progress: progress)
         do {
             try await job.run()
         } catch {
             try? FileManager.default.removeItem(at: target)
             throw error
         }
+        return target
+    }
+}
+
+/// Film złożony na płótnie ekranu (u496, „Makieta ekranu”): wymiary nagrania [px] i miejsce filmu (wymiary filmu po obrocie →
+/// prostokąt od lewego górnego rogu płótna, jak `layoutRect` w CRM).
+struct SceneVideoLayout: Sendable {
+    let width: Int
+    let height: Int
+    let rect: @Sendable (Double, Double) -> CGRect
+}
+
+/// Składanie klatki na płótnie ekranu (u496): obrót z pliku, skala i położenie z ułożenia, czarne tło — Core Image, bez dopasowania
+/// barw (wartości pikseli jak w kompresji bez ułożenia). Używane tylko na kolejce kompresji.
+private final class VideoComposer: @unchecked Sendable {
+    let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    private let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+    private let transform: CGAffineTransform
+    private let extent: CGRect
+    private let background: CIImage
+
+    init(adaptor: AVAssetWriterInputPixelBufferAdaptor, natural: CGSize, transform: CGAffineTransform, width: Int, height: Int, layout: SceneVideoLayout) {
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        self.adaptor = adaptor
+        extent = canvas
+        background = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: canvas)
+        // Obrót z pliku jest w układzie z początkiem w lewym górnym rogu, Core Image — w lewym dolnym: odbicie przed i po obrocie.
+        let shown = CGRect(origin: .zero, size: natural).applying(transform)
+        let displayW = abs(shown.width), displayH = abs(shown.height)
+        let flipNatural = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: natural.height)
+        let flipDisplay = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: displayH)
+        let oriented = CGAffineTransform(a: transform.a, b: transform.b, c: transform.c, d: transform.d, tx: transform.tx - shown.minX, ty: transform.ty - shown.minY)
+        let upright = flipNatural.concatenating(oriented).concatenating(flipDisplay)
+        let r = layout.rect(Double(displayW), Double(displayH))
+        let place = CGAffineTransform(scaleX: r.width / displayW, y: r.height / displayH)
+            .concatenating(CGAffineTransform(translationX: r.minX, y: CGFloat(height) - r.minY - r.height))
+        self.transform = upright.concatenating(place)
+    }
+
+    /// Klatka złożona na płótnie (bufor z puli zapisu); `nil` — brak bufora.
+    func compose(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        guard let pool = adaptor.pixelBufferPool else { return nil }
+        var target: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &target) == kCVReturnSuccess, let target else { return nil }
+        let frame = CIImage(cvPixelBuffer: source).transformed(by: transform).composited(over: background).cropped(to: extent)
+        context.render(frame, to: target, bounds: extent, colorSpace: nil)
         return target
     }
 }
@@ -190,6 +253,8 @@ private final class VideoCompression: @unchecked Sendable {
     private let output: AVAssetReaderTrackOutput
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
+    /// Ułożenie na płótnie ekranu (u496); `nil` — klatki bez zmian.
+    private let composer: VideoComposer?
     private let seconds: Double
     /// Najmniejszy odstęp zapisanych klatek (z zapasem na niedokładne znaczniki czasu).
     private let step: CMTime
@@ -201,12 +266,13 @@ private final class VideoCompression: @unchecked Sendable {
     private var last = CMTime.invalid
     private var percent = -1
 
-    init(reader: AVAssetReader, output: AVAssetReaderTrackOutput, writer: AVAssetWriter, input: AVAssetWriterInput,
+    init(reader: AVAssetReader, output: AVAssetReaderTrackOutput, writer: AVAssetWriter, input: AVAssetWriterInput, composer: VideoComposer?,
          seconds: Double, fps: Double, progress: @escaping @Sendable (Int) -> Void) {
         self.reader = reader
         self.output = output
         self.writer = writer
         self.input = input
+        self.composer = composer
         self.seconds = seconds
         self.step = CMTime(seconds: 0.9 / fps, preferredTimescale: 600_000)
         self.progress = progress
@@ -244,7 +310,20 @@ private final class VideoCompression: @unchecked Sendable {
                 started = true
             }
             if last.isValid && CMTimeCompare(CMTimeSubtract(time, last), step) < 0 { continue }
-            guard input.append(buffer) else {
+            let appended: Bool
+            if let composer {
+                guard let source = CMSampleBufferGetImageBuffer(buffer), let frame = composer.compose(source) else {
+                    finished = true
+                    reader.cancelReading()
+                    writer.cancelWriting()
+                    continuation.resume(throwing: failure("Nie udało się ułożyć filmu na ekranie."))
+                    return
+                }
+                appended = composer.adaptor.append(frame, withPresentationTime: time)
+            } else {
+                appended = input.append(buffer)
+            }
+            guard appended else {
                 finished = true
                 reader.cancelReading()
                 writer.cancelWriting()
@@ -269,7 +348,7 @@ extension VisualizationsStore {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.movie]
-        panel.message = "Wideo na ekran · MP4, MOV… · duży plik aplikacja skompresuje do 1920 px · gra w pętli bez dźwięku, wypełni front"
+        panel.message = "Wideo na ekran · MP4, MOV… · duży plik aplikacja skompresuje (ekran LED — do rozdzielczości ekranu) · gra w pętli bez dźwięku"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await placeVideo(itemID, url: url) }
     }
@@ -293,7 +372,7 @@ extension VisualizationsStore {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.allowedContentTypes = video ? [.movie] : [.image]
-        panel.message = video ? "Wideo na zaznaczone ekrany · MP4, MOV… · duży plik aplikacja skompresuje do 1920 px · jeden obraz na wszystkie ekrany"
+        panel.message = video ? "Wideo na zaznaczone ekrany · MP4, MOV… · duży plik aplikacja skompresuje (ekran LED — do rozdzielczości ekranu) · jeden obraz na wszystkie ekrany"
             : "Grafika na zaznaczone ekrany · obraz (JPG, PNG, HEIC…) · jeden obraz na wszystkie ekrany"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await placeSpan(url: url) }

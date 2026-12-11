@@ -3013,6 +3013,8 @@ final class VisualizationSCNView: SCNView {
                 menu.addItem(menuItem(video ? "Zmień wideo na ekranie…" : "Wgraj wideo na ekran…", enabled: edit) { store.chooseVideo(id) })
             }
             if has { menu.addItem(menuItem(video ? "Usuń wideo" : "Usuń grafikę", enabled: edit) { store.removeGraphic(id) }) }
+            // Makieta ekranu LED (u496).
+            if store.screenGroup(of: id) != nil { menu.addItem(menuItem("Makieta ekranu…", enabled: true) { store.screenSheet = id }) }
         }
         // Skrzynia stosu pod kursorem (u437): obrót tyłem / przodem (900-LFC — z ustawieniami Meyer Sound) i polaryzacja.
         if let hit, let id = store.selectedID, id == hit.id, let item = store.items.first(where: { $0.id == id }), item.kind == .speaker,

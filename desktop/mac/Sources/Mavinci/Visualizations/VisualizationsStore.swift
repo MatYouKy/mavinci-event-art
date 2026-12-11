@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // „Wizualizacje” na Macu — jak `VisualizationsWorkspace` / `VisualizationEditor` w CRM:
 // lista, nowa wizualizacja (nazwa, lokalizacja → rzut i części sal albo sale i wymiary sali; z oferty — oferta przypięta),
@@ -143,6 +145,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     @Published private(set) var graphicImages: [String: CGImage] = [:]
     /// Wideo na ekranach (u422): ścieżka `params["video"]` → podpisany adres (odtwarzanie strumieniem w scenie).
     @Published private(set) var videoURLs: [String: URL] = [:]
+    /// „Makieta ekranu” (u496): element, dla którego jest otwarta, i akceptacja materiału i skali przez klienta (zapisana scena).
+    @Published var screenSheet: String?
+    @Published private(set) var screenApproval: VisualizationScreenApproval?
     @Published private(set) var catalog: [String: SceneCatalogItem] = [:]
     @Published private(set) var fullCatalog: [SceneCatalogItem] = []
     /// Podkładki pod talerz i kieliszki do szampana z magazynu (panel stołu, u402) — wczytywane przy pierwszym stole.
@@ -275,7 +280,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         scope = .mine; locationFilter = ""; ownersEnabled = false; me = nil
         list = []; payload = nil; items = []; room = nil; shapes = []; catalog = [:]; fullCatalog = []; lines = nil; openedID = nil; selection = []
         groupNames = [:]; pendingRemoval = nil; blocks = nil; canSaveBlocks = false; blockSheet = nil; pendingBlockRemoval = nil
-        decor = nil; composer = nil; graphicURLs = [:]; graphicImages = [:]; videoURLs = [:]
+        decor = nil; composer = nil; graphicURLs = [:]; graphicImages = [:]; videoURLs = [:]; screenSheet = nil; screenApproval = nil
         clearHistory(); savedDoc = nil; leave = nil; conflictOpen = false
     }
 
@@ -350,6 +355,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         groupNames = [:]
         pendingRemoval = nil
         payload = nil
+        screenSheet = nil
+        screenApproval = nil
         items = []
         room = nil
         shapes = []
@@ -386,6 +393,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             guard openedID == id else { return }
             let replace = !keepItems || (!hasChanges && detail.visualization.revision != revision)
             payload = detail
+            screenApproval = detail.visualization.screenApproval
             power = detail.power
             catalog.merge(detail.catalog) { _, new in new }
             if replace {
@@ -462,7 +470,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             workspace.snack = Snack(kind: .info, text: "Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.")
             return
         }
-        guard let path = await uploadGraphic(url), openedID == id else { return }
+        guard let path = await uploadGraphic(url, longEdge: uploadLongEdge([itemID])), openedID == id else { return }
         // Nowa grafika zastępuje wideo na ekranie (i wspólny obraz ekranów — u461).
         update(itemID) {
             SceneGraphics.clear(&$0)
@@ -471,13 +479,25 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         workspace.succeed("Grafika na „\(target.name)” — zapisz wizualizację")
     }
 
-    /// Grafika z pliku przygotowana (PNG do 1920 px) i zapisana na serwerze — ścieżka w magazynie wizualizacji; `nil` — błąd
-    /// (komunikat w pasku).
-    private func uploadGraphic(_ url: URL) async -> String? {
+    /// Grafika z pliku przygotowana (PNG do `longEdge` px — 1920, a od u496 na ekran LED do rozdzielczości ekranu, najwyżej 3840)
+    /// i zapisana na serwerze — ścieżka w magazynie wizualizacji; `nil` — błąd (komunikat w pasku).
+    private func uploadGraphic(_ url: URL, longEdge: Int = SceneGraphics.maxPixels) async -> String? {
         guard let workspace, let id = openedID else { return nil }
         do {
             let reply = try await workspace.withPending("Wgrywanie grafiki…") { () async throws -> [String: JSONValue] in
-                guard let png = await Task.detached(priority: .userInitiated, operation: { SceneGraphicFile.preparedPNG(url) }).value else {
+                // PNG większy niż 12 MB (np. zdjęcie 3840 px na ekran LED) — mniejszy o 20%, aż się zmieści.
+                let prepared = await Task.detached(priority: .userInitiated, operation: { () -> Data? in
+                    var side = longEdge
+                    var png = SceneGraphicFile.preparedPNG(url, maxPixels: side)
+                    var attempt = 0
+                    while let data = png, data.count > SceneGraphics.maxBytes, attempt < 6 {
+                        side = max(64, Int(Double(side) * 0.8))
+                        png = SceneGraphicFile.preparedPNG(url, maxPixels: side)
+                        attempt += 1
+                    }
+                    return png
+                }).value
+                guard let png = prepared else {
                     throw NativeFailure(status: 415, message: "„\(url.lastPathComponent)” nie jest obrazem.", fieldErrors: [:])
                 }
                 guard png.count <= SceneGraphics.maxBytes else {
@@ -530,7 +550,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             workspace.snack = Snack(kind: .info, text: "Wideo można dać na ekran LED albo inny sprzęt z ekranem (telewizor, monitor).")
             return
         }
-        guard let result = await uploadVideo(url), openedID == id else { return }
+        guard let result = await uploadVideo(url, longEdge: uploadLongEdge([itemID])), openedID == id else { return }
         update(itemID) {
             SceneGraphics.clear(&$0)
             $0.params["image"] = .text(result.poster)
@@ -540,10 +560,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     /// Wideo do magazynu wizualizacji (plik podpisanym adresem, sprawdzenie na serwerze) i jego klatka jako grafika — ścieżki
-    /// wideo i klatki; `nil` — błąd (komunikat w pasku). Od u494 film większy niż 60 MB, ponad 1920 px albo w innym formacie niż
-    /// MP4 z H.264 (MOV, ProRes, HEVC, 4K — np. 500 MB z kamery) jest najpierw kompresowany na Macu do MP4 1920 px
-    /// (`SceneVideoFile.compress`, postęp w oknie); do magazynu idzie plik do 200 MB.
-    private func uploadVideo(_ url: URL) async -> (video: String, poster: String)? {
+    /// wideo i klatki; `nil` — błąd (komunikat w pasku). Od u494 film większy niż 60 MB, ponad `longEdge` px albo w innym formacie
+    /// niż MP4 z H.264 (MOV, ProRes, HEVC, 4K — np. 500 MB z kamery) jest najpierw kompresowany na Macu do MP4 `longEdge` px
+    /// (`SceneVideoFile.compress`, postęp w oknie); do magazynu idzie plik do 200 MB. `longEdge` — 1920, a od u496 na ekran LED
+    /// z rozdzielczością kabinetu — rozdzielczość ekranu (do 3840 px; klatka tak samo).
+    private func uploadVideo(_ url: URL, longEdge: Int = SceneGraphics.maxPixels) async -> (video: String, poster: String)? {
         guard let workspace, let id = openedID else { return nil }
         guard let size = SceneVideoFile.size(url), size > 0 else {
             workspace.error = "Nie udało się odczytać pliku „\(url.lastPathComponent)”."
@@ -551,16 +572,16 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         do {
             let result = try await workspace.withPending("Przygotowuję wideo…") { () async throws -> (video: String, poster: String, posterImage: CGImage, link: URL?, posterLink: URL?) in
-                let frame = try await SceneVideoFile.poster(url)
+                let frame = try await SceneVideoFile.poster(url, maxPixels: longEdge)
                 guard let png = SceneGraphicFile.png(frame) else {
                     throw NativeFailure(status: 415, message: "Nie udało się przygotować klatki wideo.", fieldErrors: [:])
                 }
                 // Kompresja (u494): MP4 z H.264 do 1920 px i do 60 MB idzie bez zmian; inny — plik tymczasowy, usuwany po wysłaniu.
                 var compressed: URL?
                 defer { if let compressed { try? FileManager.default.removeItem(at: compressed) } }
-                if !(await SceneVideoFile.ready(url, size: size)) {
+                if !(await SceneVideoFile.ready(url, size: size, longEdge: longEdge)) {
                     workspace.pending = "Kompresuję wideo…"
-                    compressed = try await SceneVideoFile.compress(url) { percent in
+                    compressed = try await SceneVideoFile.compress(url, longEdge: longEdge) { percent in
                         Task { @MainActor in
                             // Spóźnione zgłoszenie postępu nie nadpisuje „Wgrywanie wideo…” ani zamkniętego okna postępu.
                             guard workspace.pending?.hasPrefix("Kompresuję wideo") == true else { return }
@@ -574,29 +595,10 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                     throw NativeFailure(status: 413, message: "Wideo ma \(bytes / 1024 / 1024) MB — najwyżej \(SceneGraphics.videoMaxBytes / 1024 / 1024) MB. Skróć film.", fieldErrors: [:])
                 }
                 workspace.pending = "Wgrywanie wideo… duży plik może się wysyłać kilka minut"
-                guard let hash = await Task.detached(priority: .userInitiated, operation: { SceneVideoFile.hash(file) }).value else {
-                    throw NativeFailure(status: 400, message: "Nie udało się odczytać pliku „\(url.lastPathComponent)”.", fieldErrors: [:])
-                }
-                let prepared = try await self.post("video_upload", ["id": .string(id), "hash": .string(hash), "bytes": .number(Double(bytes))])
-                guard let path = prepared["path"]?.text.nonEmpty else { throw AppError.invalidResponse }
-                if prepared["exists"] != .bool(true) {
-                    guard let address = prepared["uploadUrl"]?.text.nonEmpty, let upload = URL(string: address) else { throw AppError.invalidResponse }
-                    var request = URLRequest(url: upload)
-                    request.httpMethod = "PUT"
-                    request.timeoutInterval = 1800
-                    request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
-                    request.setValue("true", forHTTPHeaderField: "x-upsert")
-                    request.setValue("max-age=31536000", forHTTPHeaderField: "cache-control")
-                    let (_, response) = try await URLSession.shared.upload(for: request, fromFile: file)
-                    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                        throw NativeFailure(status: 502, message: "Nie udało się wysłać wideo — sprawdź połączenie i spróbuj ponownie.", fieldErrors: [:])
-                    }
-                }
-                let done = try await self.post("video_done", ["id": .string(id), "path": .string(path)])
+                let sent = try await self.sendVideoFile(file, id: id)
                 let poster = try await self.postGraphic(id, png: png)
                 guard let posterPath = poster["path"]?.text.nonEmpty else { throw AppError.invalidResponse }
-                return (path, posterPath, frame, done["url"]?.text.nonEmpty.flatMap { URL(string: $0) },
-                        poster["url"]?.text.nonEmpty.flatMap { URL(string: $0) })
+                return (sent.path, posterPath, frame, sent.link, poster["url"]?.text.nonEmpty.flatMap { URL(string: $0) })
             }
             guard openedID == id else { return nil }
             graphicImages[result.poster] = result.posterImage
@@ -606,6 +608,179 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         } catch {
             workspace.error = failureText(error, "Nie udało się wgrać wideo.")
             return nil
+        }
+    }
+
+    /// MP4 do magazynu wizualizacji: skrót treści, plik podpisanym adresem (`op=video_upload`), sprawdzenie na serwerze
+    /// (`op=video_done`) — ścieżka i podpisany adres. Wywoływane w oknie postępu.
+    private func sendVideoFile(_ file: URL, id: String) async throws -> (path: String, link: URL?) {
+        let bytes = SceneVideoFile.size(file) ?? 0
+        guard let hash = await Task.detached(priority: .userInitiated, operation: { SceneVideoFile.hash(file) }).value else {
+            throw NativeFailure(status: 400, message: "Nie udało się odczytać pliku „\(file.lastPathComponent)”.", fieldErrors: [:])
+        }
+        let prepared = try await post("video_upload", ["id": .string(id), "hash": .string(hash), "bytes": .number(Double(bytes))])
+        guard let path = prepared["path"]?.text.nonEmpty else { throw AppError.invalidResponse }
+        if prepared["exists"] != .bool(true) {
+            guard let address = prepared["uploadUrl"]?.text.nonEmpty, let upload = URL(string: address) else { throw AppError.invalidResponse }
+            var request = URLRequest(url: upload)
+            request.httpMethod = "PUT"
+            request.timeoutInterval = 1800
+            request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
+            request.setValue("true", forHTTPHeaderField: "x-upsert")
+            request.setValue("max-age=31536000", forHTTPHeaderField: "cache-control")
+            let (_, response) = try await URLSession.shared.upload(for: request, fromFile: file)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw NativeFailure(status: 502, message: "Nie udało się wysłać wideo — sprawdź połączenie i spróbuj ponownie.", fieldErrors: [:])
+            }
+        }
+        let done = try await post("video_done", ["id": .string(id), "path": .string(path)])
+        return (path, done["url"]?.text.nonEmpty.flatMap { URL(string: $0) })
+    }
+
+    // MARK: Makieta ekranu LED (u496, jak `ScreenLayoutDialog` w CRM)
+
+    /// Dłuższy bok materiału przy wgrywaniu: ekran LED z rozdzielczością kabinetu — rozdzielczość ekranu (albo wspólnego obrazu
+    /// zaznaczonych ekranów), 1920–3840 px; inne ekrany — 1920 px.
+    func uploadLongEdge(_ ids: [String]) -> Int {
+        max(SceneGraphics.maxPixels, ScreenMockup.uploadLongEdge(items, ids: ids, entry: { self.entry($0) }))
+    }
+
+    /// Ekran do makiety z tym elementem (ekran LED z grafiką albo część wspólnego obrazu z ekranem LED); `nil` — bez makiety.
+    func screenGroup(of itemID: String) -> ScreenGroup? {
+        ScreenMockup.group(of: itemID, in: items, entry: { self.entry($0) })
+    }
+
+    /// Obraz grafiki z magazynu (podpisany adres z `get`); `nil` — brak adresu albo błąd pobrania.
+    func loadGraphicImage(_ path: String) async -> CGImage? {
+        if let image = graphicImages[path] { return image }
+        guard let url = graphicURLs[path], let id = openedID, let loaded = try? await URLSession.shared.data(from: url), openedID == id,
+              let image = SceneGraphicFile.image(loaded.0) else { return nil }
+        graphicImages[path] = image
+        return image
+    }
+
+    /// „Zapisz ułożenie”: materiał złożony w rozdzielczości ekranu (grafika do 4096 px i 12 MB, wideo do 3840 px — kompresja
+    /// z ułożeniem na Macu), na wszystkich ekranach zestawu jeden krok cofania; `layout` `nil` — oryginał bez ułożenia.
+    func applyScreenLayout(group: ScreenGroup, source: ScreenSource, material: CGImage, layout: ScreenLayout?) async -> Bool {
+        guard let workspace, canEdit, let id = openedID else { return false }
+        var image = source.image
+        var clip = source.video
+        if let layout {
+            do {
+                let result = try await workspace.withPending("Układam materiał na ekranie…") { () async throws -> (image: String, video: String?) in
+                    let base = ScreenMockup.base(group)
+                    let png = await Task.detached(priority: .userInitiated, operation: { () -> Data? in
+                        var out = ScreenMockup.bakeSize(base.w, base.h, max: ScreenMockup.imageMax)
+                        var data = ScreenMockup.png(out.w, out.h, group: group, material: material, layout: layout)
+                        var attempt = 0
+                        while let current = data, current.count > SceneGraphics.maxBytes, attempt < 6 {
+                            out = (max(1, Int((Double(out.w) * 0.8).rounded())), max(1, Int((Double(out.h) * 0.8).rounded())))
+                            data = ScreenMockup.png(out.w, out.h, group: group, material: material, layout: layout)
+                            attempt += 1
+                        }
+                        return data
+                    }).value
+                    guard let png, png.count <= SceneGraphics.maxBytes else {
+                        throw NativeFailure(status: 413, message: "Nie udało się przygotować obrazu ekranu.", fieldErrors: [:])
+                    }
+                    let reply = try await self.postGraphic(id, png: png)
+                    guard let path = reply["path"]?.text.nonEmpty else { throw AppError.invalidResponse }
+                    if let baked = SceneGraphicFile.image(png) { self.graphicImages[path] = baked }
+                    if let address = reply["url"]?.text.nonEmpty, let link = URL(string: address) { self.graphicURLs[path] = link }
+                    guard let video = source.video else { return (path, nil) }
+                    // Wideo: oryginał z magazynu, kompresja z ułożeniem na płótnie ekranu, wysłanie.
+                    guard let address = self.videoURLs[video] else {
+                        throw NativeFailure(status: 404, message: "Brak adresu wideo — odśwież wizualizację i spróbuj ponownie.", fieldErrors: [:])
+                    }
+                    workspace.pending = "Pobieram wideo…"
+                    let (downloaded, response) = try await URLSession.shared.download(from: address)
+                    // Plik tymczasowy z rozszerzeniem .mp4 — AVFoundation rozpoznaje po nim format.
+                    let original = FileManager.default.temporaryDirectory.appendingPathComponent("mavinci-oryginal-\(UUID().uuidString).mp4")
+                    try FileManager.default.moveItem(at: downloaded, to: original)
+                    defer { try? FileManager.default.removeItem(at: original) }
+                    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                        throw NativeFailure(status: 502, message: "Nie udało się pobrać wideo — sprawdź połączenie i spróbuj ponownie.", fieldErrors: [:])
+                    }
+                    let frame = ScreenMockup.bakeSize(base.w, base.h, max: ScreenMockup.videoMax, even: true)
+                    let plan = SceneVideoLayout(width: frame.w, height: frame.h) { w, h in
+                        ScreenMockup.rect(layout, material: (w, h), base: base, target: (Double(frame.w), Double(frame.h)))
+                    }
+                    workspace.pending = "Układam wideo na ekranie…"
+                    let laid = try await SceneVideoFile.compress(original, layout: plan) { percent in
+                        Task { @MainActor in
+                            guard workspace.pending?.hasPrefix("Układam wideo") == true else { return }
+                            workspace.pending = "Układam wideo na ekranie… \(percent)%"
+                        }
+                    }
+                    defer { try? FileManager.default.removeItem(at: laid) }
+                    let bytes = SceneVideoFile.size(laid) ?? 0
+                    guard bytes > 0, bytes <= SceneGraphics.videoMaxBytes else {
+                        throw NativeFailure(status: 413, message: "Wideo ma \(bytes / 1024 / 1024) MB — najwyżej \(SceneGraphics.videoMaxBytes / 1024 / 1024) MB. Skróć film.", fieldErrors: [:])
+                    }
+                    workspace.pending = "Wgrywanie wideo… duży plik może się wysyłać kilka minut"
+                    let sent = try await self.sendVideoFile(laid, id: id)
+                    if let link = sent.link { self.videoURLs[sent.path] = link }
+                    return (path, sent.path)
+                }
+                image = result.image
+                clip = result.video
+            } catch {
+                workspace.error = failureText(error, "Nie udało się ułożyć materiału na ekranie.")
+                return false
+            }
+        }
+        guard openedID == id else { return false }
+        let ids = Set(group.panels.map(\.id))
+        var next = items
+        for index in next.indices where ids.contains(next[index].id) {
+            ScreenMockup.apply(&next[index], image: image, video: clip, source: source, layout: layout)
+        }
+        apply(next)
+        workspace.succeed(layout == nil ? "Materiał wypełnia ekran jak bez ułożenia — zapisz wizualizację" : "Materiał ułożony na ekranie — zapisz wizualizację")
+        return true
+    }
+
+    /// „Pobierz w rozdzielczości ekranu” — plik dla realizatora: grafika w pełnej rozdzielczości ekranu (PNG), wideo — złożone wideo
+    /// z ekranu (po zapisie ułożenia).
+    func downloadScreen(group: ScreenGroup, material: CGImage, layout: ScreenLayout, video: Bool) async {
+        guard let workspace, let pw = group.pixelsW, let ph = group.pixelsH else { return }
+        let name = "ekran-\(pw)x\(ph)"
+        let panel = NSSavePanel()
+        if video {
+            guard let clip = group.video, let address = videoURLs[clip], (group.layout ?? .standard) == layout else {
+                workspace.snack = Snack(kind: .info, text: "Najpierw zapisz ułożenie — plik wideo powstaje przy zapisie.")
+                return
+            }
+            panel.allowedContentTypes = [.mpeg4Movie]
+            panel.nameFieldStringValue = "\(name).mp4"
+            guard panel.runModal() == .OK, let target = panel.url else { return }
+            do {
+                try await workspace.withPending("Pobieram wideo…") {
+                    let (downloaded, _) = try await URLSession.shared.download(from: address)
+                    if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+                    try FileManager.default.moveItem(at: downloaded, to: target)
+                }
+                workspace.succeed("Zapisano \(target.lastPathComponent)")
+            } catch {
+                workspace.error = failureText(error, "Nie udało się pobrać wideo.")
+            }
+            return
+        }
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "\(name).png"
+        guard panel.runModal() == .OK, let target = panel.url else { return }
+        do {
+            try await workspace.withPending("Przygotowuję plik…") {
+                guard let png = await Task.detached(priority: .userInitiated, operation: {
+                    ScreenMockup.png(pw, ph, group: group, material: material, layout: layout)
+                }).value else {
+                    throw NativeFailure(status: 500, message: "Nie udało się przygotować obrazu ekranu.", fieldErrors: [:])
+                }
+                try png.write(to: target, options: .atomic)
+            }
+            workspace.succeed("Zapisano \(target.lastPathComponent)")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się zapisać pliku.")
         }
     }
 
@@ -623,12 +798,13 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         let video = SceneVideoFile.isVideo(url)
         let image: String
         var clip: String? = nil
+        let longEdge = uploadLongEdge(targets.map(\.id))
         if video {
-            guard let result = await uploadVideo(url) else { return }
+            guard let result = await uploadVideo(url, longEdge: longEdge) else { return }
             image = result.poster
             clip = result.video
         } else {
-            guard let path = await uploadGraphic(url) else { return }
+            guard let path = await uploadGraphic(url, longEdge: longEdge) else { return }
             image = path
         }
         guard openedID == id else { return }
@@ -2256,6 +2432,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             }
             guard openedID == id else { return true }
             revision = Int(reply["revision"]?.number ?? Double(revision))
+            // Akceptacja ekranu przez klienta wobec zapisanej sceny (u496): zmiana ekranu po akceptacji — klient akceptuje od nowa.
+            if let approval = reply["screenApproval"] {
+                screenApproval = approval == .null ? nil
+                    : (try? JSONEncoder().encode(approval)).flatMap { try? JSONDecoder().decode(VisualizationScreenApproval.self, from: $0) }
+            }
             savedDoc = snapshot
             workspace.succeed("Wizualizacja zapisana")
             if !snapshot.items.isEmpty { scheduleRefresh() }

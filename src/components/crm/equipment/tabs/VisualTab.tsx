@@ -13,7 +13,7 @@ import {
   VISUAL_KINDS, VISUAL_LIMITS, VISUAL_MAPP_DEFAULT_PROXY,
   VISUAL_MAPP_SUGGESTIONS, VISUAL_SPEAKER_STACKS, checkVisualProfile, visualCaptureText, visualDimensionLabel, visualFixtureMountLabel,
   visualFixtureTypeLabel, visualKindLabel, visualLightText, visualMappText, visualProfileColumns, visualProfileForKind, visualProfileFromRow,
-  visualCoverageText, visualModelFromRow, visualProfileSummary, visualSpeakerStackLabel,
+  visualCoverageText, visualLedText, visualModelFromRow, visualProfileSummary, visualSpeakerStackLabel,
   type EquipmentVisualAxes, type EquipmentVisualProfile, type EquipmentVisualRecord, type VisualAxis, type VisualFixtureLayout, type VisualFixtureMount,
   type VisualFixtureType, type VisualKind, type VisualModel, type VisualSpeakerStack,
 } from '@/lib/CRM/equipment/visualProfile';
@@ -339,6 +339,21 @@ export function VisualTab({ equipment, canManage }: VisualTabProps) {
             </>
           )}
 
+          {draft.kind === 'led_wall' && (
+            <div className="md:col-span-2">
+              <label className={LABEL}>Rozdzielczość kabinetu [px]</label>
+              <div className="grid grid-cols-2 gap-4">
+                <input type="number" min={VISUAL_LIMITS.ledPixelsMin} max={VISUAL_LIMITS.ledPixelsMax} step={1} className={FIELD}
+                  placeholder="w poziomie, np. 192" aria-label="Rozdzielczość kabinetu w poziomie [px]"
+                  value={draft.ledPixelsW ?? ''} onChange={(e) => update({ ledPixelsW: e.target.value === '' ? null : Number(e.target.value) })} />
+                <input type="number" min={VISUAL_LIMITS.ledPixelsMin} max={VISUAL_LIMITS.ledPixelsMax} step={1} className={FIELD}
+                  placeholder="w pionie, np. 192" aria-label="Rozdzielczość kabinetu w pionie [px]"
+                  value={draft.ledPixelsH ?? ''} onChange={(e) => update({ ledPixelsH: e.target.value === '' ? null : Number(e.target.value) })} />
+              </div>
+              <p className={HINT}>Z karty producenta — skala materiału w „Makiecie ekranu” wizualizacji.</p>
+            </div>
+          )}
+
           {draft.kind === 'speaker' && (
             <>
               <div className="md:col-span-2">
@@ -501,6 +516,7 @@ export function VisualTab({ equipment, canManage }: VisualTabProps) {
     rows.push(['Domyślne ustawienie', visualSpeakerStackLabel(record.speakerStack)]);
     rows.push(['Kąt pokrycia', visualCoverageText(record) || 'nieznany']);
   }
+  if (record.kind === 'led_wall') rows.push(['Rozdzielczość kabinetu', visualLedText(record) || 'nieznana — potrzebna do skali materiału w „Makiecie ekranu”']);
   if (record.notes) rows.push(['Notatka', record.notes]);
   const changed = [formatDateTime(record.updatedAt), record.updatedBy].filter(Boolean).join(' · ');
 

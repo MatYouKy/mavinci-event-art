@@ -22,5 +22,5 @@ export default async function SharedVisualizationPage({ params }: { params: { to
     view = null;
   }
   if (!view) notFound();
-  return <SharedVisualizationView view={view} />;
+  return <SharedVisualizationView view={view} token={params.token} />;
 }

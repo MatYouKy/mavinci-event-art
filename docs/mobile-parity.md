@@ -3742,3 +3742,10 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 
 - **CRM i Mac** — przyciski widoku („Światła” … „Cała sala”) w pionowym pasku przy prawej krawędzi: wąski — same ikony z dymkiem po lewej, rozciągnięty (przeciągnięcie lewej krawędzi albo « / ») — ikony z nazwami; szerokość zapamiętana. Ciemne tło marki, włączona warstwa — złote tło (na Macu złote napisy na jasnym tle były słabo widoczne).
 - **Telefon** — bez zmian (wizualizator tylko w CRM i na Macu).
+
+## u496 — Wizualizator: makieta ekranu LED, skala materiału i akceptacja klienta
+
+- **CRM i Mac**: rozdzielczość kabinetu na karcie sprzętu („Wizualizacja”, kabinet ekranu LED); wgrywanie na ekran LED do rozdzielczości ekranu (1920–3840 px); „Makieta ekranu…” — ekran z kabinetami, zbliżenie piksel po pikselu, opis skali, ułożenie (wypełnij / dopasuj / 1:1 px / skala, przeciąganie, wyrównanie, przesunięcie w px), „Zapisz ułożenie” (złożenie w rozdzielczości ekranu — grafika i wideo), „Pobierz w rozdzielczości ekranu”, stan akceptacji klienta. Opis: `docs/wizualizator.md` (u496).
+- **Link dla klienta**: sekcja „Ekran LED — materiał i skala” z makietą i „Akceptuję materiał i skalę”.
+- **Telefon**: bez edytora wizualizacji — nie dotyczy (karta sprzętu w aplikacji mobilnej korzysta ze wspólnego `equipmentVisualProfile.ts`, nowe pola są opcjonalne).
+- **Migracja 20261212375000** (uruchomić przed wdrożeniem): `equipment_visual_profiles.led_pixels_w` / `led_pixels_h` (192 × 192 px dla kabinetów 50 × 50 cm) i `visualizations.screen_approval`.
