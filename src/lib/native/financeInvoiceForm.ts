@@ -1,6 +1,6 @@
 import 'server-only';
 import type { NativeContext } from './auth';
-import { filterFinanceCompanies, loadInvoiceFinanceAccess, type InvoiceFinanceAccess } from '@/lib/invoices/financeAccess';
+import { canIssueInvoiceInCompany, loadInvoiceFinanceAccess, type InvoiceFinanceAccess } from '@/lib/invoices/financeAccess';
 import { financeEntities } from '@/lib/invoices/financeEntities';
 import { getAcceptedCalculationInvoicePrefill, getAcceptedOfferInvoicePrefill } from '@/lib/invoices/acceptedOfferPrefill';
 import {
@@ -85,7 +85,8 @@ async function issueCompanies(ctx: NativeContext, access: InvoiceFinanceAccess):
   if (error) fail('Nie udało się wczytać działalności dostępnych do wystawienia faktury.', 500);
   // Fakturę wystawia działalność (firma z NIP) — marka bez NIP (np. Event Rulers) nie.
   const list = financeEntities(((data || []) as Row[]).map((company) => ({ ...company, id: String(company.id) })));
-  return filterFinanceCompanies(access, list, 'invoices_issue');
+  // „Wystawianie faktur” albo zakres „Faktury za własne eventy” (event z własnej sprzedaży pilnuje baza).
+  return list.filter((company) => canIssueInvoiceInCompany(access, company.id));
 }
 const companyOut = (company: Row) => ({
   id: String(company.id),
@@ -438,7 +439,7 @@ export async function invoiceNumberPeek(ctx: NativeContext, typeParam: unknown, 
   const type = trimmed(typeParam) as InvoiceType;
   const companyId = trimmed(companyParam);
   if (!INVOICE_TYPES.includes(type) || !UUID.test(companyId)) fail('Wybierz firmę i typ dokumentu.');
-  if (!filterFinanceCompanies(access, [{ id: companyId }], 'invoices_issue').length) fail('Brak uprawnień do wystawiania faktur tej działalności.', 403);
+  if (!canIssueInvoiceInCompany(access, companyId)) fail('Brak uprawnień do wystawiania faktur tej działalności.', 403);
   const { data, error } = await ctx.supabase.rpc('peek_next_invoice_number', { p_invoice_type: type, p_my_company_id: companyId });
   if (error) fail(error.message || 'Nie udało się wygenerować numeru faktury.');
   return { number: str(data) };

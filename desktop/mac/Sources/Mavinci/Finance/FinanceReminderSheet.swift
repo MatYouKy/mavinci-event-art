@@ -177,6 +177,7 @@ import SwiftUI
                                 HStack(spacing: 6) {
                                     Text(recipient.name)
                                     if recipient.preferred { Text("OPIEKUN").font(.caption2.weight(.semibold)).foregroundStyle(theme.accent) }
+                                    else if recipient.eventContact == true { Text("KONTAKT EVENTU").font(.caption2.weight(.semibold)).foregroundStyle(theme.accent) }
                                 }
                                 if let position = recipient.position { Text(position).font(.caption).foregroundStyle(.secondary) }
                                 Text(recipient.email).font(.caption).foregroundStyle(theme.accent.opacity(0.8))

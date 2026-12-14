@@ -172,8 +172,17 @@ enum ContactCardConfirm: Identifiable {
             prepare()
             await store.loadCard(ref)
             prepare()
+            applyRequestedTab()
         }
+        .onChange(of: store.requestedTab) { _, _ in applyRequestedTab() }
         .onChange(of: stamp) { _, _ in prepare() }
+    }
+
+    /// Zakładka wskazana z innego ekranu (`Workspace.showContact(_:tab:)`), gdy karta ją pokazuje.
+    private func applyRequestedTab() {
+        guard let requested = store.requestedTab, let card else { return }
+        if tabs(card).contains(requested) { tab = requested }
+        store.requestedTab = nil
     }
 
     private func prepare() {

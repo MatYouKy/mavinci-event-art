@@ -4,6 +4,7 @@ import type { NativeContext } from './auth';
 import { sendingAccounts } from './offerActions';
 import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
 import { canFinanceCompany, loadInvoiceFinanceAccess } from '@/lib/invoices/financeAccess';
+import { loadInvoiceEmailRecipients } from '@/lib/invoices/invoiceEmailRecipients';
 import { parseVatWhitelistRequest, runVatWhitelistCheck } from '@/lib/invoices/vatWhitelist.server';
 import { generateStoredInvoicePdf } from '@/lib/invoices/print/storeInvoicePdf.server';
 import { getInvoiceKsefRecipient } from '@/lib/invoices/ksefRecipient';
@@ -559,68 +560,18 @@ async function remindableInvoice(ctx: NativeContext, invoiceId: unknown, mode: E
   return { invoice, companyId };
 }
 
-type Recipient = { contactId: string | null; email: string; name: string; position: string | null; preferred: boolean };
-
-/** Adresaci jak w CRM: osoby organizacji nabywcy (płatnicy wydarzenia i główna osoba wyżej), adres organizacji, adres z faktury. */
+/**
+ * Adresaci jak w CRM (wspólna funkcja `loadInvoiceEmailRecipients`): płatnicy wydarzenia, kontakt przypisany do wydarzenia,
+ * główna osoba organizacji, adres organizacji, adres z faktury. Pierwszy jest wybrany.
+ */
 async function reminderRecipients(ctx: NativeContext, invoice: Row) {
-  const buyerEmail = str(invoice.buyer_email).trim();
-  const buyerName = str(invoice.buyer_name);
-  const organizationId = strOrNull(invoice.organization_id);
-  if (!organizationId) {
-    return {
-      organizationName: buyerName,
-      options: buyerEmail ? [{ contactId: strOrNull(invoice.buyer_contact_id), email: buyerEmail, name: buyerName || buyerEmail, position: null, preferred: true }] : [],
-    };
-  }
-  const [organizationResult, contactsResult, billingResult] = await Promise.all([
-    ctx.supabase.from('organizations').select('id,name,alias,email').eq('id', organizationId).maybeSingle(),
-    ctx.supabase.from('contact_organizations')
-      .select('contact_id, position, is_primary, contact:contacts(id,full_name,first_name,last_name,email)')
-      .eq('organization_id', organizationId).eq('is_current', true).order('is_primary', { ascending: false }),
-    invoice.event_id
-      ? ctx.supabase.from('event_billing_contacts').select('contact_id,is_primary')
-        .eq('event_id', invoice.event_id).eq('organization_id', organizationId).order('is_primary', { ascending: false })
-      : Promise.resolve({ data: [] as Row[], error: null }),
-  ]);
-  const organization = organizationResult.data as Row | null;
-  const preferredIds = new Set(rows(billingResult.data).map((row) => str(row.contact_id)));
-  const people = rows(contactsResult.data)
-    .map((relation): (Recipient & { primary: boolean }) | null => {
-      const contact = object(Array.isArray(relation.contact) ? relation.contact[0] : relation.contact);
-      if (!contact.email) return null;
-      return {
-        contactId: str(contact.id),
-        email: str(contact.email).trim(),
-        name: str(contact.full_name) || `${str(contact.first_name)} ${str(contact.last_name)}`.trim() || str(contact.email),
-        position: strOrNull(relation.position),
-        preferred: preferredIds.has(str(contact.id)),
-        primary: relation.is_primary === true,
-      };
-    })
-    .filter((item): item is Recipient & { primary: boolean } => item !== null)
-    .sort((left, right) => {
-      if (left.preferred !== right.preferred) return left.preferred ? -1 : 1;
-      if (left.primary !== right.primary) return left.primary ? -1 : 1;
-      return left.name.localeCompare(right.name, 'pl');
-    });
-  const options: Recipient[] = people.map(({ primary: _primary, ...option }) => option);
-  if (organization?.email) {
-    options.push({
-      contactId: null, email: str(organization.email).trim(), name: str(organization.alias) || str(organization.name),
-      position: 'Ogólny adres organizacji', preferred: options.length === 0,
-    });
-  }
-  if (buyerEmail && !options.some((option) => option.email === buyerEmail)) {
-    options.push({
-      contactId: strOrNull(invoice.buyer_contact_id), email: buyerEmail, name: buyerName || buyerEmail,
-      position: 'Adres zapisany na fakturze', preferred: options.length === 0,
-    });
-  }
-  return {
-    organizationName: str(organization?.alias) || str(organization?.name) || buyerName,
-    options: options.filter((option, index, all) =>
-      all.findIndex((candidate) => candidate.email.toLowerCase() === option.email.toLowerCase()) === index),
-  };
+  return loadInvoiceEmailRecipients(ctx.supabase, {
+    event_id: strOrNull(invoice.event_id),
+    organization_id: strOrNull(invoice.organization_id),
+    buyer_contact_id: strOrNull(invoice.buyer_contact_id),
+    buyer_email: strOrNull(invoice.buyer_email),
+    buyer_name: strOrNull(invoice.buyer_name),
+  });
 }
 
 /** Okno „Wyślij przypomnienie” / „Wyślij email”: skrzynki, adresaci, temat i treść jak w CRM, stan PDF. */

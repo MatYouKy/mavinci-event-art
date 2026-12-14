@@ -10,6 +10,7 @@ import {
   type SellerReadinessAction, type SellerReadinessFacts, type SellerReadinessState,
 } from '@/lib/seller/readiness';
 import { requestPortalAccess } from './CrmSellerProfileSettings';
+import SellerPortalLinkButton from './SellerPortalLinkButton';
 
 const stateIcon: Record<SellerReadinessState, { Icon: typeof Check; className: string; label: string }> = {
   done: { Icon: Check, className: 'bg-emerald-300/15 text-emerald-200', label: 'Zrobione' },
@@ -67,7 +68,7 @@ export default function CrmSellerReadiness({ partnerId, onOpenSettings, onOpenBr
       setResending(true);
       try {
         const result = await requestPortalAccess(partnerId, true);
-        showSnackbar(result.emailSent ? `Zaproszenie wysłano ponownie na ${result.email}.` : `Konto ${result.email} jest już połączone z portalem.`, 'success');
+        showSnackbar(result.emailSent ? `Zaproszenie wysłano na ${result.email}.` : `Konto ${result.email} jest już połączone z portalem.`, 'success');
         void load();
       } catch (cause) {
         showSnackbar(cause instanceof Error ? cause.message : 'Nie udało się wysłać zaproszenia.', 'error');
@@ -103,6 +104,8 @@ export default function CrmSellerReadiness({ partnerId, onOpenSettings, onOpenBr
           ? <Link href={step.action.href} className="shrink-0 rounded-lg bg-[#d3bb73]/10 px-3 py-2 text-xs text-[#d3bb73] hover:bg-[#d3bb73]/15">{step.action.label}</Link>
           : <button type="button" disabled={resending && step.action.kind === 'resend'} onClick={() => void runAction(step.action!)} className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#d3bb73]/10 px-3 py-2 text-xs text-[#d3bb73] hover:bg-[#d3bb73]/15 disabled:opacity-50">
               {step.action.kind === 'resend' && (resending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />)}{step.action.label}</button>)}
+        {step.action?.kind === 'resend' && <SellerPortalLinkButton partnerId={partnerId}
+          className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs text-[#d3bb73] hover:bg-white/10 disabled:opacity-50" label="Skopiuj link" />}
       </li>;
     })}</ol>}
   </section>;

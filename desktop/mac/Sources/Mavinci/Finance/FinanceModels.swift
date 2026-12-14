@@ -302,6 +302,8 @@ struct FinReminderSetup: Decodable {
         var name: String
         var position: String?
         var preferred: Bool
+        /// Kontakt przypisany do wydarzenia (`events.contact_person_id`); brak u starszego serwera CRM.
+        var eventContact: Bool?
         var id: String { email.lowercased() }
     }
     var invoiceId: String

@@ -8,7 +8,7 @@ import { ArrowLeft, CalendarDays, Link2, Plus, Trash2, Save } from 'lucide-react
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { useInvoiceFinanceAccess } from '@/hooks/useInvoiceFinanceAccess';
-import { filterFinanceCompanies } from '@/lib/invoices/financeAccess';
+import { canIssueInvoiceInCompany, issuesOnlyOwnEventInvoices } from '@/lib/invoices/financeAccess';
 import BuyerSearchInput from './components/BuyerSearchInput';
 import AddBuyerModal from './components/AddBuyerModal';
 import InvoiceNumberInput from './components/InvoiceNumberInput';
@@ -136,6 +136,8 @@ export default function NewInvoicePage() {
     loading: employeeLoading,
   } = useCurrentEmployee();
   const { access: financeAccess, loading: financeAccessLoading, error: financeAccessError } = useInvoiceFinanceAccess();
+  // Zakres „Faktury za własne eventy”: faktura zawsze powiązana z eventem z własnej sprzedaży (bez wypożyczeń).
+  const ownEventOnly = issuesOnlyOwnEventInvoices(financeAccess);
   const canUseInvoiceEvent = (id: string) => !id || Boolean(financeAccess && (
     financeAccess.scope === 'company' || financeAccess.soldEventIds.includes(id)
   ));
@@ -1014,8 +1016,8 @@ export default function NewInvoicePage() {
         let companiesList = financeEntities(companiesRes.data as MyCompany[]);
 
         if (!isAdmin) {
-          // Wystawianie faktur: tylko działalności z poziomem ≥ „Wystawianie faktur” (get_invoice_finance_access).
-          companiesList = filterFinanceCompanies(financeAccess, companiesList, 'invoices_issue');
+          // Wystawianie faktur: działalności z poziomem ≥ „Wystawianie faktur” albo z zakresu „Faktury za własne eventy”.
+          companiesList = companiesList.filter((company) => canIssueInvoiceInCompany(financeAccess, company.id));
         }
 
         finalCompaniesList = companiesList;
@@ -1300,6 +1302,10 @@ export default function NewInvoicePage() {
     }
     if (!financeAccess?.canIssueInvoices || !canUseInvoiceEvent(selectedEventId)) {
       showSnackbar('Nie masz uprawnień do wystawienia faktury dla tego eventu.', 'error');
+      return;
+    }
+    if (ownEventOnly && !selectedEventId) {
+      showSnackbar('Fakturę możesz wystawić tylko za event ze swojej sprzedaży — wybierz event.', 'warning');
       return;
     }
     if ((!isPartyDataCorrection && !isPaid && !calculatePaymentDueDate())
@@ -2378,7 +2384,9 @@ export default function NewInvoicePage() {
                     Powiąż fakturę z
                   </p>
                   <div role="radiogroup" aria-labelledby="invoice-link-target" className="mb-3 inline-flex rounded-lg border border-[#d3bb73]/20 bg-[#0a0d1a] p-1">
-                    {([['event', 'Event'], ['rental', 'Wypożyczenie']] as const).map(([target, label]) => (
+                    {([['event', 'Event'], ['rental', 'Wypożyczenie']] as const)
+                      .filter(([target]) => !ownEventOnly || target === 'event')
+                      .map(([target, label]) => (
                       <button key={target} type="button" role="radio" aria-checked={linkTarget === target}
                         onClick={() => void handleLinkTargetChange(target)}
                         className={`rounded-md px-4 py-1.5 text-sm transition-colors ${linkTarget === target ? 'bg-[#d3bb73] text-[#1c1f33]' : 'text-[#e5e4e2]/70 hover:text-[#e5e4e2]'}`}>

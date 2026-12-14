@@ -288,7 +288,7 @@ struct SellerArrangementDraft: Equatable {
                 HStack(spacing: 12) {
                     Button(customRoom ? "Wybierz z bazy hotelu" : "Inna przestrzeń — wpisz ręcznie") { customRoom.toggle() }.buttonStyle(.link).font(.caption)
                     if let organization = hotel.organization {
-                        Button("Ustawienia przestrzeni i kontaktów") { state.openCRM("/crm/contacts/\(organization.id)?tab=branding#hotel-directory") }
+                        Button("Ustawienia przestrzeni i kontaktów") { state.showContact(organization.id, tab: .branding) }
                             .buttonStyle(.link).font(.caption).help("Baza sal i kontaktów hotelu w ustawieniach organizacji")
                     }
                 }

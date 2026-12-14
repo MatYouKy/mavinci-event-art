@@ -680,8 +680,17 @@ struct SellerSettingsRequest: Identifiable {
                     }
                     Spacer()
                     if let org = model.organization {
-                        Button("Organizacja w CRM") { state.openCRM("/crm/contacts/\(org.id)") }
-                        if let location = org.locationId { Button("Lokalizacja w CRM") { state.openCRM("/crm/locations/\(location)") } }
+                        // W aplikacji (zamyka ustawienia); z niezapisanymi zmianami — w CRM, żeby ich nie stracić.
+                        Button("Organizacja") {
+                            if model.dirty { state.openCRM("/crm/contacts/\(org.id)") } else { dismiss(); state.showContact(org.id) }
+                        }
+                        .help(model.dirty ? "Masz niezapisane zmiany — organizacja otworzy się w CRM" : "Karta organizacji w aplikacji")
+                        if let location = org.locationId {
+                            Button("Lokalizacja") {
+                                if model.dirty { state.openCRM("/crm/locations/\(location)") } else { dismiss(); state.showLocation(location) }
+                            }
+                            .help(model.dirty ? "Masz niezapisane zmiany — lokalizacja otworzy się w CRM" : "Sale i informacje techniczne w aplikacji")
+                        }
                     }
                     Button("Wyczyść") { model.organizationID = ""; model.organization = nil }
                 }

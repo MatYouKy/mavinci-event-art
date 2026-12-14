@@ -3,7 +3,7 @@ import type { NativeContext } from './auth';
 import { commissionPaymentLabels, DEFAULT_DIVIDEND_TAX_RATE } from '@/lib/CRM/events/eventCommission';
 import { SELLER_PARTNER_TYPE_LABELS, SELLER_PROFILE_STATUS_LABELS, sellerEffectiveDefaultCompany } from '@/lib/seller/sellerProfileForm';
 import { SELLER_WARNING_LABELS, parseSellerCockpit, type SellerCockpit } from '@/lib/seller/sellerCockpit';
-import { check, invitePortalAccess, newSellerOrganizations, normalize, sellerDirectory, type NewSellerForm } from './sellerCreate';
+import { check, newSellerOrganizations, normalize, sellerDirectory, type NewSellerForm } from './sellerCreate';
 
 /*
  * Karta sprzedawcy na Macu → „Ustawienia” — to samo co zakładka „Ustawienia” karty sprzedawcy w CRM (`CrmSellerWorkspace`):
@@ -172,8 +172,9 @@ export async function sellerSettings(ctx: NativeContext, partnerParam: unknown) 
   const contactId = profile.contact_id || null;
   const contactQuery = (id: string) => {
     const query = ctx.supabase.from('contacts').select('id,full_name,email').eq('id', id);
-    // Pracownik bez roli administratora widzi tylko swoje kontakty — jak lista osób w CRM.
-    return access.is_admin ? query : query.eq('owner_id', access.employee_id);
+    // Istniejący profil z kartoteki (baza zawęża ją do opiekuna i zastępcy) — bez filtra opiekuna kontaktu, jak w CRM:
+    // zastępca albo opiekun sprzedawcy, który nie prowadzi samego kontaktu, też otwiera ustawienia (u485).
+    return query;
   };
   const none = Promise.resolve({ data: [] as Row[], error: null });
   const [people, staff, companies, savedTerms, defaults, organization] = await Promise.all([
@@ -294,11 +295,6 @@ export async function saveSellerSettings(ctx: NativeContext, request: Request, b
     return { ok: true, level: 'error', message: 'Profil zapisano, ale nie udało się zapisać warunków marek. Popraw ustawienia i zapisz ponownie. '
       + writeError(termsError, 'Baza odrzuciła zmianę warunków.') };
   }
-  if (!form.portalEnabled) return { ok: true, level: 'success', message: 'Profil sprzedawcy został zaktualizowany' };
-  const portal = await invitePortalAccess(request, partnerId);
-  if (!portal.ok) return { ok: true, level: 'warning', message: `Profil i warunki zapisano, ale nie udało się przygotować dostępu do portalu: ${portal.error}` };
-  return {
-    ok: true, level: 'success',
-    message: portal.emailSent ? `Sprzedawca zapisany. Wiadomość do ustawienia hasła wysłano na ${portal.email}` : `Sprzedawca zapisany. Konto ${portal.email} jest połączone z portalem`,
-  };
+  // Zapis nie wysyła zaproszenia — opiekun wysyła je sam z „Gotowości do pracy”, kiedy zdecyduje (jak w CRM).
+  return { ok: true, level: 'success', message: 'Profil sprzedawcy został zaktualizowany' };
 }

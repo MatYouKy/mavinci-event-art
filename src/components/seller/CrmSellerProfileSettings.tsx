@@ -94,7 +94,7 @@ export const partnerStatusLabels: Record<PartnerStatus, string> = {
 const fieldClass =
   'w-full rounded-lg border border-[#d3bb73]/15 bg-[#0f1119] px-3 py-2.5 text-sm text-[#e5e4e2] outline-none placeholder:text-[#e5e4e2]/25 focus:border-[#d3bb73]/25';
 
-export const requestPortalAccess = async (profileId: string, forceEmail = false) => {
+export const requestPortalAccess = async (profileId: string, forceEmail = false, delivery: 'email' | 'link' = 'email') => {
     const { data: sessionData } = await supabase.auth.getSession();
     const accessToken = sessionData.session?.access_token;
     if (!accessToken) throw new Error('Sesja wygasła. Zaloguj się ponownie.');
@@ -102,11 +102,11 @@ export const requestPortalAccess = async (profileId: string, forceEmail = false)
     const response = await fetch('/bridge/seller/invite', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify({ salesPartnerId: profileId, forceEmail }),
+      body: JSON.stringify({ salesPartnerId: profileId, forceEmail, delivery }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Nie udało się przygotować dostępu do portalu');
-    return result as { invited: boolean; alreadyLinked: boolean; emailSent: boolean; email: string };
+    return result as { invited: boolean; alreadyLinked: boolean; emailSent: boolean; email: string; actionUrl?: string; newAccount?: boolean };
 };
 
 type Props = {
@@ -167,7 +167,10 @@ export default function CrmSellerProfileSettings({ partnerId, contactId, onCance
       let contactQuery = supabase.from('contacts').select('id,full_name,email').order('full_name');
       if (selectedContactId) contactQuery = contactQuery.eq('id', selectedContactId);
       else contactQuery = contactQuery.limit(1500);
-      if (!access.is_admin) contactQuery = contactQuery.eq('owner_id', access.employee_id);
+      // Nowy sprzedawca: pracownik mianuje tylko swoje kontakty (jak `seller_directory_crm_row_access` przy zapisie). Istniejący
+      // profil z kartoteki (baza zawęża ją do opiekuna i zastępcy) — bez filtra opiekuna kontaktu: zastępca albo opiekun
+      // sprzedawcy, który nie prowadzi samego kontaktu, też zmienia ustawienia (wcześniej formularz go blokował).
+      if (!access.is_admin && !profile) contactQuery = contactQuery.eq('owner_id', access.employee_id);
       let employeeQuery = supabase.from('employees').select('id,name,surname,email').order('surname');
       if (profile?.employee_id) employeeQuery = employeeQuery.eq('id', profile.employee_id);
       else employeeQuery = employeeQuery.eq('is_active', true);
@@ -352,20 +355,9 @@ export default function CrmSellerProfileSettings({ partnerId, contactId, onCance
 
     if (operationRevision !== loadRevision.current) return;
     let successMessage = editingId ? 'Profil sprzedawcy został zaktualizowany' : 'Sprzedawca został dodany';
-    if (portalEnabled) {
-      try {
-        const access = await requestPortalAccess(salesPartnerId);
-        successMessage = access.emailSent
-          ? `Sprzedawca zapisany. Wiadomość do ustawienia hasła wysłano na ${access.email}`
-          : `Sprzedawca zapisany. Konto ${access.email} jest połączone z portalem`;
-      } catch (error: any) {
-        if (operationRevision !== loadRevision.current) return;
-        setSaving(false);
-        const message = `Profil i warunki zapisano, ale nie udało się przygotować dostępu do portalu: ${error.message}`;
-        setSaveNotice(message);
-        showSnackbar(message, 'warning');
-        return;
-      }
+    // Zapis nie wysyła zaproszenia — opiekun sam decyduje, kiedy (przycisk w „Gotowości do pracy” / na liście sprzedawców).
+    if (portalEnabled && !portalAuthUserId) {
+      successMessage += '. Dostęp do portalu włączony — zaproszenie wyślij przyciskiem „Wyślij zaproszenie”, kiedy zdecydujesz';
     }
 
     if (operationRevision !== loadRevision.current) return;
@@ -446,7 +438,7 @@ export default function CrmSellerProfileSettings({ partnerId, contactId, onCance
         <section className="space-y-4 rounded-xl bg-white/[0.035] p-5" aria-labelledby="seller-access-heading">
           <h3 id="seller-access-heading" className="scroll-mt-24 text-sm font-medium">{!editingId && '3. '}Dostęp do portalu</h3>
                 <div className={`rounded-lg border p-3 ${personSource === 'contact' ? 'border-sky-300/10 bg-sky-300/5' : 'border-white/5 bg-white/[0.02] opacity-45'}`}>
-                  <label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={portalEnabled} disabled={personSource !== 'contact'} onChange={(event) => setPortalEnabled(event.target.checked)} className="mt-0.5" /><span><span className="block text-sky-100">Nadaj dostęp do portalu sprzedawcy</span><span className="mt-1 block text-xs text-sky-100/45">Przy pierwszym nadaniu dostępu zapis utworzy lub połączy konto i wyśle zaproszenie na e-mail kontaktu. Zmiana ustawień istniejącego konta nie wysyła ponownie danych logowania. Portal pokazuje tylko dane tego sprzedawcy.</span></span></label>
+                  <label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={portalEnabled} disabled={personSource !== 'contact'} onChange={(event) => setPortalEnabled(event.target.checked)} className="mt-0.5" /><span><span className="block text-sky-100">Nadaj dostęp do portalu sprzedawcy</span><span className="mt-1 block text-xs text-sky-100/45">Zapis nie wysyła zaproszenia — po zapisie przycisk „Wyślij zaproszenie” (albo „Link do logowania”) w „Gotowości do pracy” i na liście sprzedawców. Ty decydujesz, kiedy hotel je dostanie. Portal pokazuje tylko dane tego sprzedawcy.</span></span></label>
                   {portalEnabled && personSource === 'contact' && <p className="mt-3 text-xs text-sky-100/45">Kontakt będzie mógł się zalogować, wylogować, samodzielnie zmienić hasło oraz odzyskać je z ekranu logowania.</p>}
                 </div>
 
@@ -460,7 +452,7 @@ export default function CrmSellerProfileSettings({ partnerId, contactId, onCance
               <button type="button" onClick={() => scrollToSection(problem.section)} className="text-left text-xs leading-5 text-amber-100/75 hover:text-amber-50">• {problem.text}</button>
             </li>)}</ul>
           </div>
-        : !editingId && <p className="flex items-center gap-2 text-xs text-emerald-200/80"><Check className="h-4 w-4" />Wszystko gotowe do zapisu{portalEnabled ? ' — zapis wyśle zaproszenie do portalu.' : '.'}</p>}
+        : !editingId && <p className="flex items-center gap-2 text-xs text-emerald-200/80"><Check className="h-4 w-4" />Wszystko gotowe do zapisu{portalEnabled ? ' — zaproszenie do portalu wyślesz po zapisie, kiedy zdecydujesz.' : '.'}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" disabled={saving} onClick={() => onCancel ? onCancel() : setAttempt(value => value + 1)} className="rounded-lg bg-white/5 px-4 py-2 text-sm text-white/60 disabled:opacity-40">{onCancel ? 'Anuluj' : 'Odrzuć niezapisane zmiany'}</button>
         <button type="button" disabled={saving} onClick={() => void savePartner()} className="flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm font-medium text-[#111522] disabled:opacity-50">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Zapisz ustawienia</button>

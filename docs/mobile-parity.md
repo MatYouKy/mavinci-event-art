@@ -3777,3 +3777,47 @@ Panel „Przegląd” w karcie wydarzenia otwiera się domyślnie. Na stałe (na
 - **Mac**: pola liczb z „−” / „+” w całej aplikacji — strzałki góra / dół z klawiatury przy fokusie w polu (z Shift — o 10 kroków); nowe `NumberField` i `SliderNumberField` (`NumberStepper.swift`).
 - **Telefon**: bez edytora wizualizacji — nie dotyczy.
 - Bez migracji (parametr w scenie wizualizacji).
+
+## u485 — Zaproszenie sprzedawcy: link do skopiowania, zmiana e-maila po zaproszeniu
+
+- CRM: „Link do logowania” (kartoteka, „Gotowość do pracy”) — link do pierwszego logowania bez e-maila z systemu (`/bridge/seller/invite`, `delivery: 'link'`). Ponowne zaproszenie przenosi nieużywane konto portalu na aktualny e-mail kontaktu.
+- Mobile: nie dotyczy — aplikacja wysyła tylko ponowne zaproszenie e-mailem (ta sama trasa, poprawka adresu działa też tam); kopiowanie linku — w CRM.
+- Mac: nie dotyczy kodu — zaproszenie z Maca idzie tą samą trasą (poprawka adresu działa); kopiowanie linku — w CRM w przeglądarce.
+- Ustawienia istniejącego sprzedawcy dla zastępcy / opiekuna bez kontaktu na sobie — CRM i Mac (serwer natywny) poprawione razem; aplikacja mobilna nie ma ustawień sprzedawcy (nie dotyczy).
+
+## u486 — Faktury za własne eventy (zakres `finances_event_invoices`)
+
+- **CRM**: osoba z poziomem „Własna sprzedaż” i zakresem „Faktury za własne eventy” wystawia faktury i wysyła do KSeF tylko za eventy ze swojej sprzedaży (opis: `docs/faktury-wlasne-eventy.md`).
+- **Mac**: działa przez serwer natywny (lista działalności do wystawienia, czynności na fakturze) — bez zmian w Swift. Zakres nadaje się w CRM w przeglądarce (Uprawnienia → Finanse i dane), jeśli edytor uprawnień w Macu go nie pokaże.
+- **Telefon**: nie wystawia faktur — nie dotyczy.
+- **Migracja 20261212380000** (uruchomić przed wdrożeniem).
+
+## u487 — Zaproszenie do portalu sprzedawcy dopiero na żądanie opiekuna
+
+- **CRM i Mac** (serwer `src/lib/native/sellerCreate.ts`, `sellerSettings.ts`): zapis sprzedawcy z „Nadaj dostęp do portalu” nie tworzy konta i nie wysyła e-maila. „Gotowość do pracy” → „Logowanie do portalu” pokazuje „Wyślij zaproszenie” (i w CRM „Link do logowania”), lista sprzedawców — „Zaproś”. Opiekun decyduje, kiedy hotel dostanie zaproszenie.
+- Mac: kreator „Nowy sprzedawca” bez pola osobistej wiadomości — wiadomość dopisuje się przy wysyłce z karty sprzedawcy.
+- **Telefon**: wspólna kopia `mobile/src/lib/sellerReadiness.ts` — „Wyślij zaproszenie” także dla dostępu bez konta; treści okna wysyłki bez „ponownie”. `managerHelp.ts` zaktualizowane w obu kopiach.
+- Bez migracji.
+
+## u488 — E-mail z fakturą: domyślnie kontakt przypisany do eventu; Mac — link do logowania sprzedawcy
+
+- **CRM i Mac** — wspólna funkcja `src/lib/invoices/invoiceEmailRecipients.ts` (`SendInvoiceEmailModal` w CRM, `reminderRecipients` w `src/lib/native/finance.ts` dla Maca): kolejność adresatów — płatnicy eventu (opiekun), **kontakt przypisany do eventu** (`events.contact_person_id`, znacznik „kontakt eventu”; dopisany także, gdy nie jest bieżącą osobą organizacji), główna osoba organizacji, alfabetycznie, adres organizacji, adres z faktury. Pierwszy jest wybrany. Dotyczy „Wyślij fakturę” i przypomnień.
+- **Mac**: `Recipient.eventContact` (opcjonalne — starszy serwer), znacznik „KONTAKT EVENTU”.
+- **Mac — sprzedawcy**: w oknie „Wyślij zaproszenie do portalu” przycisk „Kopiuj link do logowania” (`SellersStore.inviteLink`, `/bridge/seller/invite` z `delivery: "link"`) — jak „Link do logowania” w CRM (u485).
+- **Telefon**: nie wysyła faktur e-mailem — nie dotyczy; link do logowania — nie dotyczy (ponowne zaproszenie e-mailem bez zmian).
+- Bez migracji.
+
+## u489 — Mac: komplet narzędzi opiekuna sprzedawców (bez przechodzenia do CRM)
+
+Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
+- **„Szybka wycena”** — trzecia zakładka w „Sprzedawcach” (`SellerQuickQuoteView.swift`), 1:1 z `QuickQuoteEditor`: marka, „Widoczna dla hoteli”, rodzaje wydarzeń, suwaki gości i czasu, poziomy (kolejność, usuwanie z pakietami), tabela „Co zawiera poziom” (rodzaj × poziom), pozycje z katalogu (wariant, stała ilość / według gości / za godzinę ponad czas w cenie, „tylko gdy gości od–do”), dodatki, lista „Do sprawdzenia” i podgląd „tak zobaczy hotel”. Serwer: `src/lib/native/sellerQuickQuote.ts` (`/bridge/native/v1/sellers` — GET `quickQuote`, POST `quickQuotePreview`, `quickQuoteSave`); wycenę liczy ta sama funkcja co portal.
+- **„Tryb testera”** — przycisk w pasku „Sprzedawców”: portal sprzedawcy jest stroną WWW, więc otwiera `/crm/salespeople?tester=1` w przeglądarce.
+- **„Link do logowania”** w oknie zaproszenia (u488).
+- **Odnośniki w aplikacji zamiast CRM**: „Gotowość do pracy” → „Dodaj sale” / „Otwórz organizację” (`Workspace.openSellerTarget`), ustawienia sprzedawcy → „Organizacja” / „Lokalizacja” (bez niezapisanych zmian), ustalenia wydarzenia → „Ustawienia przestrzeni i kontaktów” otwiera kartę organizacji na zakładce „Branding ofert” (`Workspace.showContact(_:tab:)`, `ContactsStore.requestedTab`).
+- Zostają w CRM: portal sprzedawcy i tryb testera (strony WWW), „Rozliczenia” sprzedawcy dla osób bez dostępu do konta prowizji (zależne od uprawnień).
+- `managerHelp.ts` (obie kopie) — opis aplikacji na Maca uzupełniony. **Telefon**: bez zmian (opiekun pracuje na Macu). Bez migracji.
+
+## u490 — Karta faktury bez starego zakresu modułu „invoices”
+
+- **CRM**: `/crm/invoices/[id]` nie wymaga już starego `invoices_view` / `invoices_manage` (nic nie nadają) — dostęp rozstrzyga `get_invoice_finance_access` (poziom w „Finansach według działalności”, zakres „Faktury za własne eventy”). Wcześniej osoba z poziomem w działalności, ale bez starego zakresu, po wystawieniu faktury była odsyłana na pulpit i nie mogła wysłać faktury do KSeF.
+- **Mac**: karta faktury korzysta z serwera natywnego (bez starego zakresu) — bez zmian. **Telefon**: nie dotyczy. Bez migracji.

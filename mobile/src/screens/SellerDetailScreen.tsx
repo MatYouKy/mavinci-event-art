@@ -129,8 +129,8 @@ export default function SellerDetailScreen() {
   const resend = () => {
     if (resending) return;
     Alert.alert(
-      'Wysłać zaproszenie ponownie?',
-      'Sprzedawca dostanie e-mail z nowym linkiem do ustawienia hasła w portalu. Poprzedni link przestanie działać.',
+      'Wysłać zaproszenie?',
+      'Sprzedawca dostanie e-mail z linkiem do ustawienia hasła w portalu. Jeśli wysłano je wcześniej, poprzedni link przestanie działać.',
       [
         { text: 'Anuluj', style: 'cancel' },
         {
@@ -142,7 +142,7 @@ export default function SellerDetailScreen() {
               Alert.alert(
                 result.emailSent ? 'Zaproszenie wysłane' : 'Konto jest już połączone',
                 result.emailSent
-                  ? `Zaproszenie wysłano ponownie${result.email ? ` na ${result.email}` : ''}.`
+                  ? `Zaproszenie wysłano${result.email ? ` na ${result.email}` : ''}.`
                   : `Konto ${result.email || 'sprzedawcy'} jest już połączone z portalem.`,
               );
               void load();

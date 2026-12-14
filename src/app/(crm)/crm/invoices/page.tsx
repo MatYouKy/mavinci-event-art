@@ -44,7 +44,7 @@ import PermissionGuard from '@/components/crm/PermissionGuard';
 import SystemBadge from '@/components/UI/SystemBadge';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { useInvoiceFinanceAccess } from '@/hooks/useInvoiceFinanceAccess';
-import { canFinanceCompany } from '@/lib/invoices/financeAccess';
+import { canFinanceCompany, canManageInvoiceRow } from '@/lib/invoices/financeAccess';
 import ResponsiveActionBar from '@/components/crm/ResponsiveActionBar';
 import { useDialog } from '@/contexts/DialogContext';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -408,10 +408,11 @@ export default function InvoicesPage() {
   const issuableCompanyIds = useMemo<string[]>(() => {
     if (!financeAccess) return [];
     if (financeAccess.isAdmin) return myCompanies.map((c) => c.id);
-    return financeAccess.invoiceIssueCompanyIds;
+    // + działalności z zakresu „Faktury za własne eventy” (tylko eventy z własnej sprzedaży — pilnuje formularz i baza).
+    return Array.from(new Set([...financeAccess.invoiceIssueCompanyIds, ...(financeAccess.ownEventInvoiceCompanyIds ?? [])]));
   }, [financeAccess, myCompanies]);
 
-  // Sprzedawca (poziom „Własna sprzedaż”) nie wystawia faktur — robi to administrator lub osoba z „Wystawianiem faktur”.
+  // Sprzedawca (poziom „Własna sprzedaż”) nie wystawia faktur — chyba że ma zakres „Faktury za własne eventy”.
   const canIssueAny = Boolean(financeAccess?.canIssueInvoices && issuableCompanyIds.length > 0);
   const { showConfirm } = useDialog();
   const { showSnackbar } = useSnackbar();
@@ -1330,7 +1331,7 @@ export default function InvoicesPage() {
                                     });
                                     setShowFinalInvoiceWizard(true);
                                   }}
-                                  canManage={canFinanceCompany(financeAccess, invoice.my_company_id, 'invoices_issue')}
+                                  canManage={canManageInvoiceRow(financeAccess, invoice)}
                                   canDelete={isDeletableInvoiceDraft(invoice)
                                     && canFinanceCompany(financeAccess, invoice.my_company_id, 'finance_manage')}
                                   isAdmin={isAdmin}

@@ -32,7 +32,10 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
     if (!hasPermission(employee)) return NextResponse.json({ error: 'Brak uprawnień do zapraszania sprzedawców' }, { status: 403 });
 
-    const { salesPartnerId, forceEmail = false, message } = await request.json();
+    const { salesPartnerId, forceEmail = false, message, delivery } = await request.json();
+    // `delivery: 'link'` — bez e-maila: link do pierwszego logowania (albo ustawienia nowego hasła) wraca do CRM, a pracownik
+    // wysyła go sprzedawcy własną wiadomością (SMS, WhatsApp, własny e-mail). Ten sam link co w zaproszeniu e-mailem.
+    const linkOnly = delivery === 'link';
     if (!salesPartnerId) return NextResponse.json({ error: 'Nie wskazano sprzedawcy' }, { status: 400 });
     // Osobista wiadomość zapraszającego (CRM, aplikacja na Maca) — opcjonalna, dołączana do e-maila jako tekst.
     const personalMessage = typeof message === 'string' ? message.trim().slice(0, 2000) : '';
@@ -81,6 +84,32 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Powiązane konto logowania już nie istnieje' }, { status: 409 });
       }
       linkedUser = data.user;
+      // Adres e-mail kontaktu zmieniono po zaproszeniu (np. literówka): konto portalu dalej ma stary adres, a ponowne
+      // zaproszenie szłoby tam. Konto, na które nikt się jeszcze nie zalogował, przenosimy na aktualny adres kontaktu;
+      // konto już używane zmienia się świadomie (sprzedawca loguje się tym adresem) — tylko komunikat.
+      const accountEmail = String(linkedUser.email || '').toLocaleLowerCase();
+      const contactEmail = String(contact.email).trim().toLocaleLowerCase();
+      if (accountEmail && accountEmail !== contactEmail) {
+        if (linkedUser.last_sign_in_at) {
+          return NextResponse.json({
+            error: `Konto portalu loguje się adresem ${linkedUser.email}, a kontakt ma teraz ${contact.email}. Sprzedawca już korzystał z konta — zmień adres logowania w porozumieniu z nim albo przywróć poprzedni adres w kontakcie. Niczego nie wysłano.`,
+          }, { status: 409 });
+        }
+        let owner: any = null;
+        for (let page = 1; page <= 10 && !owner; page += 1) {
+          const { data: listed } = await admin.auth.admin.listUsers({ page, perPage: 100 });
+          owner = listed?.users?.find((user) => user.id !== linkedUser.id && user.email?.toLocaleLowerCase() === contactEmail);
+          if (!listed?.users || listed.users.length < 100) break;
+        }
+        if (owner) {
+          return NextResponse.json({ error: `Adres ${contact.email} ma już inne konto logowania. Użyj innego adresu albo napisz do administratora. Niczego nie wysłano.` }, { status: 409 });
+        }
+        const { data: moved, error: moveError } = await admin.auth.admin.updateUserById(linkedUser.id, { email: contactEmail, email_confirm: true });
+        if (moveError || !moved?.user) {
+          return NextResponse.json({ error: moveError?.message || 'Nie udało się zmienić adresu konta portalu. Niczego nie wysłano.' }, { status: 400 });
+        }
+        linkedUser = moved.user;
+      }
     } else {
       for (let page = 1; page <= 10 && !linkedUser; page += 1) {
         const { data } = await admin.auth.admin.listUsers({ page, perPage: 100 });
@@ -155,7 +184,7 @@ export async function POST(request: NextRequest) {
       if (linkError) return NextResponse.json({ error: linkError.message }, { status: 400 });
     }
 
-    const shouldSendEmail = invited || foundExistingUser || forceEmail;
+    const shouldSendEmail = invited || foundExistingUser || forceEmail || linkOnly;
     if (!invited && shouldSendEmail) {
       const accountEmail = linkedUser.email || contact.email;
       const { data, error: recoveryError } = await admin.auth.admin.generateLink({
@@ -168,6 +197,16 @@ export async function POST(request: NextRequest) {
       }
       linkToken = data.properties.hashed_token;
       linkType = 'recovery';
+    }
+
+    if (linkOnly) {
+      if (!linkToken || !linkType) return NextResponse.json({ error: 'Nie udało się przygotować linku. Spróbuj ponownie.' }, { status: 400 });
+      return NextResponse.json({
+        success: true, invited, alreadyLinked, emailSent: false, linkOnly: true,
+        actionUrl: passwordAccessUrl('seller', linkToken, linkType),
+        newAccount: linkType === 'invite',
+        email: linkedUser.email || contact.email,
+      }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     let emailSent = false;

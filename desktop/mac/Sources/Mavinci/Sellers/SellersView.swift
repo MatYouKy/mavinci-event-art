@@ -5,7 +5,7 @@ import SwiftUI
 // „Pokaż portal hotelowi” (`/crm/salespeople/demo`) — `SellerDemoView.swift` w miejscu kokpitu.
 
 @MainActor struct SellersView: View {
-    enum Tab: String { case cockpit, sellers }
+    enum Tab: String { case cockpit, sellers, quick }
     @EnvironmentObject private var state: Workspace
     /// Okno tego widoku — rozmowa wskazana spoza ekranu otwiera się tylko w oknie, w którym pracuje użytkownik.
     @EnvironmentObject private var nav: WindowNavigation
@@ -33,6 +33,8 @@ import SwiftUI
                     switch tab {
                     case .cockpit: cockpit(data)
                     case .sellers: sellers(data)
+                    // „Szybka wycena” — reguły kalkulatora w portalu (`SellerQuickQuoteView.swift`, jak `?view=quick` w CRM).
+                    case .quick: SellerQuickQuoteView(store: store)
                     }
                 } else if let error = store.loadError {
                     ContentUnavailableView {
@@ -97,8 +99,9 @@ import SwiftUI
             Picker("Widok", selection: $tab) {
                 Text("Kokpit opiekuna").tag(Tab.cockpit)
                 Text("Sprzedawcy").tag(Tab.sellers)
+                Text("Szybka wycena").tag(Tab.quick)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 280)
+            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 400)
             if let data = store.cockpit, data.viewer.isAdmin {
                 Picker("Opiekun", selection: Binding(get: { store.managerFilter }, set: { value in
                     store.managerFilter = value
@@ -118,6 +121,9 @@ import SwiftUI
                 .disabled(store.loading).help("Odśwież kokpit")
             Button { helpShown = true } label: { Label("Instrukcja opiekuna", systemImage: "questionmark.circle") }
                 .help("Instrukcja opiekuna sprzedawców — ta sama co znak „?” w CRM")
+            // Tryb testera — portal sprzedawcy na koncie testowym; portal jest stroną WWW, więc otwiera się w przeglądarce (CRM).
+            Button { state.openCRM("/crm/salespeople?tester=1") } label: { Label("Tryb testera", systemImage: "testtube.2") }
+                .help("Otwiera w przeglądarce portal sprzedawcy na koncie testowym — bez logowania na fikcyjnych sprzedawców")
             Button { store.demo = SellerDemoRequest() } label: { Label("Pokaż portal hotelowi", systemImage: "rectangle.on.rectangle") }
                 .help("Tryb pokazowy portalu sprzedawcy w barwach hotelu — niczego nie zapisuje ani nie wysyła")
             Button { newSellerShown = true } label: { Label("Dodaj sprzedawcę", systemImage: "person.badge.plus") }

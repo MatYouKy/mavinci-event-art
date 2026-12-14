@@ -461,14 +461,8 @@ export async function createSeller(ctx: NativeContext, request: Request, raw: Re
     });
     if (error) warnings.push(`Nie przypisano opiekuna: ${error.message || 'błąd zapisu'}. Przypisz go w karcie sprzedawcy.`);
   }
-  let invited = false;
-  if (form.portalEnabled) {
-    const portal = await invitePortalAccess(request, id, form.inviteMessage || '');
-    if (!portal.ok) warnings.push(`Profil i warunki zapisano, ale nie udało się przygotować dostępu do portalu: ${portal.error}. Wyślij zaproszenie z „Gotowości do pracy”.`);
-    else {
-      invited = true;
-      messages.push(portal.emailSent ? `Wiadomość do ustawienia hasła wysłano na ${portal.email}.` : `Konto ${portal.email} jest połączone z portalem.`);
-    }
-  }
+  // Zapis nie wysyła zaproszenia — opiekun wysyła je sam z „Gotowości do pracy”, kiedy zdecyduje (jak w CRM).
+  const invited = false;
+  if (form.portalEnabled) messages.push('Dostęp do portalu włączony — zaproszenie wyślij z „Gotowości do pracy”, kiedy zdecydujesz.');
   return { ok: true, id, contactId, invited, warnings, message: ['Sprzedawca został dodany.', ...messages].join(' ') };
 }

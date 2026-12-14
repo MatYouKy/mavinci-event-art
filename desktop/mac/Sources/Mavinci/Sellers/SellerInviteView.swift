@@ -1,5 +1,7 @@
 import SwiftUI
 
+import AppKit
+
 // MARK: Zaproszenie do portalu sprzedawcy — co dostaje sprzedawca i osobista wiadomość. E-mail buduje serwer CRM
 // (`src/lib/seller/accessEmail.server.ts`, wysyłka `/bridge/seller/invite`): link do ustawienia hasła, adres logowania i login,
 // „Jak zacząć” (przewodnik i instrukcja portalu, marki), kontakt do opiekuna (bez opiekuna — zapraszający pracownik) i wiadomość.
@@ -53,12 +55,15 @@ struct SellerInviteContents: View {
     @Environment(\.dismiss) private var dismiss
     @State private var message = ""
     @State private var sending = false
+    /// Link do pierwszego logowania (bez e-maila z systemu) — skopiowany do schowka, widoczny w oknie.
+    @State private var link: String?
+    @State private var linkEmail = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Wyślij dostęp do portalu").font(.title3.weight(.light))
+                    Text("Wyślij zaproszenie do portalu").font(.title3.weight(.light))
                     Text(sellerName).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -71,7 +76,19 @@ struct SellerInviteContents: View {
                 Text("Jeśli sprzedawca ma już konto, link pozwoli mu ustawić nowe hasło. Marki z aktywnych warunków serwer dopisze do instrukcji.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if let link {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Link skopiowany do schowka — wklej go we własną wiadomość\(linkEmail.isEmpty ? "" : " (login: \(linkEmail))"). Link jest jednorazowy i wygasa; nie wysyłaj go nikomu innemu.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(link).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
+                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
             HStack {
+                Button(sending ? "Przygotowanie…" : "Kopiuj link do logowania") { Task { await copyLink() } }
+                    .help("Link do pierwszego logowania bez e-maila z systemu — wyślesz go sam, np. SMS-em lub z własnej poczty.")
+                    .disabled(sending || !state.canWrite)
                 Spacer()
                 Button(sending ? "Wysyłanie…" : "Wyślij e-mail") { Task { await send() } }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
@@ -81,6 +98,17 @@ struct SellerInviteContents: View {
         .padding(20)
         .frame(width: 560)
         .onChange(of: message) { _, value in if value.count > 2000 { message = String(value.prefix(2000)) } }
+    }
+
+    private func copyLink() async {
+        sending = true
+        defer { sending = false }
+        guard let result = await store.inviteLink(partnerID) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(result.url, forType: .string)
+        link = result.url
+        linkEmail = result.email
+        onSent()
     }
 
     private func send() async {

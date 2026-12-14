@@ -36,6 +36,7 @@ import {
 } from '@/components/crm/invoices/helpers/buildInvoicePdfHtml';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { useInvoiceFinanceAccess } from '@/hooks/useInvoiceFinanceAccess';
+import { canManageInvoiceRow, issuesOnlyOwnEventInvoices } from '@/lib/invoices/financeAccess';
 import { resolveInvoiceIssuerName } from '@/lib/invoices/resolveInvoiceIssuerName';
 import { loadCanonicalBankPaymentDisplay, formatCanonicalBankPayment, type CanonicalBankPaymentDisplay } from '@/lib/invoices/canonicalBankPaymentDisplay';
 import { getInvoiceKsefRecipient } from '@/lib/invoices/ksefRecipient';
@@ -1099,8 +1100,12 @@ export default function InvoiceDetailPage({ params }: { params: { id: string } }
     }
   };
 
+  // Pełne „Wystawianie faktur” albo zakres „Faktury za własne eventy” (własny dokument eventu z własnej sprzedaży).
+  const canIssueThisInvoice = Boolean(financeAccess?.canIssueInvoices && invoice && (
+    !issuesOnlyOwnEventInvoices(financeAccess) || canManageInvoiceRow(financeAccess, invoice)));
+
   const handleSendToKSeF = async () => {
-    if (!invoice || showKSeFModal || !financeAccess?.canIssueInvoices
+    if (!invoice || showKSeFModal || !canIssueThisInvoice
       || completedKsefSend?.invoiceId === invoice.id
       || ['pending', 'sent', 'accepted'].includes(invoice.ksef_status?.trim().toLowerCase() || '')
       || invoice.ksef_reference_number) return;
@@ -1185,7 +1190,7 @@ export default function InvoiceDetailPage({ params }: { params: { id: string } }
       Boolean(invoice?.ksef_reference_number) ||
       completedKsefSend?.invoiceId === invoice?.id;
     const canSendToKSeF =
-      financeAccess?.canIssueInvoices &&
+      canIssueThisInvoice &&
       !invoice?.is_proforma &&
       invoice?.invoice_type !== 'proforma' &&
       invoice?.status !== 'cancelled' &&
@@ -1307,7 +1312,7 @@ export default function InvoiceDetailPage({ params }: { params: { id: string } }
     accepted: 'Zaakceptowana', rejected: 'Odrzucona', sent: 'Wysłana',
     pending: 'W trakcie wysyłki', error: 'Błąd wysyłki', draft: 'Szkic', not_sent: 'Niewysłana',
   } as Record<string, string>)[ksefStatus] || 'Status do sprawdzenia';
-  const canChangeInvoiceStatus = financeAccess.canManageCompanyFinance || financeAccess.canIssueInvoices;
+  const canChangeInvoiceStatus = financeAccess.canManageCompanyFinance || canIssueThisInvoice;
   const isProformaDocument = invoice.is_proforma || invoice.invoice_type === 'proforma';
   const printCaption = invoicePrintCaption(invoice);
   const hasPaymentBasis = !isFinalInvoicePreview || (invoice.settlement_summary != null
@@ -1327,7 +1332,10 @@ export default function InvoiceDetailPage({ params }: { params: { id: string } }
     && !invoice.ksef_reference_number && !['pending', 'sent', 'accepted'].includes(ksefStatus);
 
   return (
-    <PermissionGuard module={financeAccess.scope === 'sales' ? undefined : 'invoices'}>
+    // Dostęp do faktury rozstrzyga poziom w „Finansach według działalności” (`get_invoice_finance_access`, sprawdzony wyżej) —
+    // nie stary zakres modułu „invoices” (invoices_view / invoices_manage nic już nie nadają). Wcześniej osoba z poziomem
+    // w działalności, ale bez starego zakresu (np. „Faktury za własne eventy”), po wystawieniu faktury wracała na pulpit.
+    <PermissionGuard>
       <div className="min-h-screen bg-[#0a0d1a] p-6">
         <div className="w-full">
           <button

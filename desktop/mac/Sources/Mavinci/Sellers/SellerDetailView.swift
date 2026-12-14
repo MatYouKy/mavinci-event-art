@@ -195,7 +195,8 @@ import SwiftUI
             // „Ustaw wygląd” — ustawienia z rozwiniętym podglądem brandingu i wizytówki.
             settings = SellerSettingsRequest(focus: "branding")
         case "link":
-            state.openCRM(action.href ?? card.links.card)
+            // „Dodaj sale” / „Otwórz organizację” — lokalizacja i organizacja w aplikacji (reszta — CRM).
+            state.openSellerTarget(action.href ?? card.links.card)
         default:
             // Sekcje ustawień (organizacja, marki, dostęp, opiekun) — arkusz ustawień przewinięty do wskazanej sekcji.
             settings = SellerSettingsRequest(focus: action.section)
@@ -378,5 +379,19 @@ struct SellerJourneyBar: View {
         }
         .frame(maxWidth: 320)
         .accessibilityLabel("Etap \(min(index, Self.labels.count - 1) + 1) z \(Self.labels.count): \(Self.labels[max(0, min(index, Self.labels.count - 1))])")
+    }
+}
+
+extension Workspace {
+    /// Odnośniki z „Gotowości do pracy” i ustawień sprzedawcy: `/crm/locations/<id>` i `/crm/contacts/<id>` otwiera w aplikacji
+    /// (ekran Lokalizacji, karta organizacji), pozostałe — w CRM.
+    func openSellerTarget(_ href: String) {
+        let path = href.split(separator: "?").first.map(String.init) ?? href
+        let parts = path.split(separator: "/").map(String.init)
+        if parts.count == 3, parts[0] == "crm", UUID(uuidString: parts[2]) != nil {
+            if parts[1] == "locations" { showLocation(parts[2]); return }
+            if parts[1] == "contacts" { showContact(parts[2]); return }
+        }
+        openCRM(href)
     }
 }

@@ -16,6 +16,7 @@ import {
 } from '@/lib/native/sellerPricing';
 import { hotelVenue, offerBranding } from '@/lib/native/offerBranding';
 import { sellerDemo } from '@/lib/native/sellerDemo';
+import { quickQuoteEditor, quickQuotePreview, quickQuoteSave } from '@/lib/native/sellerQuickQuote';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,6 +50,8 @@ export const maxDuration = 60;
  * organizacji): GET op=branding&id=…(sprzedawca, opcjonalnie)&organization=… | hotelVenue&organization=….
  * Tryb pokazowy „Pokaż portal hotelowi” (`src/lib/native/sellerDemo.ts`): GET op=demo&organization=…&contact=…&hotel=… —
  * prowadzący, marki, katalog usług i nazwa hotelu; bez zapisów.
+ * Szybka wycena (`src/lib/native/sellerQuickQuote.ts`): GET op=quickQuote; POST op=quickQuotePreview {config, input} |
+ * quickQuoteSave {company, config, active, version}.
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -123,6 +126,8 @@ export async function GET(request: Request) {
         return nativeJson(await hotelVenue(ctx, url.searchParams.get('organization')));
       case 'demo':
         return nativeJson(await sellerDemo(ctx, request, url.searchParams));
+      case 'quickQuote':
+        return nativeJson(await quickQuoteEditor(ctx));
       default:
         return failure('Nieznana operacja.');
     }
@@ -192,6 +197,10 @@ export async function POST(request: Request) {
         return nativeJson(await saveSellerPriceList(ctx, body));
       case 'componentSave':
         return nativeJson(await saveSellerComponentPrices(request, body));
+      case 'quickQuotePreview':
+        return nativeJson(await quickQuotePreview(ctx, body));
+      case 'quickQuoteSave':
+        return nativeJson(await quickQuoteSave(ctx, body));
       case 'inquiryConvert': {
         const { data, error } = await ctx.supabase.rpc('convert_seller_inquiry', { p_inquiry: id });
         if (error) throw error;

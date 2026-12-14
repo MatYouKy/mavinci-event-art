@@ -312,11 +312,51 @@ enum SellerTone {
                 return body
             }
             let email = result["email"]?.text ?? ""
-            workspace.succeed(result["emailSent"]?.flag == true ? "Zaproszenie wysłano ponownie na \(email)." : "Konto \(email) jest już połączone z portalem.")
+            workspace.succeed(result["emailSent"]?.flag == true ? "Zaproszenie wysłano na \(email)." : "Konto \(email) jest już połączone z portalem.")
             return true
         } catch {
             workspace.error = failureText(error, "Nie udało się wysłać zaproszenia.")
             return false
+        }
+    }
+
+    /// Link do pierwszego logowania bez e-maila z systemu (jak „Link do logowania” w CRM): `/bridge/seller/invite`
+    /// z `delivery: "link"`. Opiekun wkleja go we własną wiadomość. Zwraca link i adres (login) albo `nil` (komunikat w `workspace`).
+    func inviteLink(_ partnerId: String) async -> (url: String, email: String)? {
+        guard let api, let workspace, workspace.canWrite,
+              let url = URL(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/seller/invite") else {
+            workspace?.error = "Link do logowania wymaga połączenia z serwerem CRM."
+            return nil
+        }
+        do {
+            let result: [String: JSONValue] = try await workspace.withPending("Przygotowanie linku…") {
+                var request = URLRequest(url: url)
+                request.httpMethod = "POST"
+                request.timeoutInterval = 60
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.setValue("application/json", forHTTPHeaderField: "Accept")
+                request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
+                request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
+                let payload: [String: JSONValue] = ["salesPartnerId": .string(partnerId), "forceEmail": .bool(true), "delivery": .string("link")]
+                request.httpBody = try JSONEncoder().encode(payload)
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 401 { throw AppError.unauthorized }
+                let body = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+                guard (200..<300).contains(status) else {
+                    let message = body["error"]?.text ?? ""
+                    throw NativeFailure(status: status, message: message.isEmpty ? "Nie udało się przygotować linku (HTTP \(status))." : message, fieldErrors: [:])
+                }
+                return body
+            }
+            guard let link = result["actionUrl"]?.text, !link.isEmpty else {
+                workspace.error = "Serwer CRM nie zwrócił linku — zaktualizuj CRM albo wyślij zaproszenie e-mailem."
+                return nil
+            }
+            return (link, result["email"]?.text ?? "")
+        } catch {
+            workspace.error = failureText(error, "Nie udało się przygotować linku do logowania.")
+            return nil
         }
     }
 }

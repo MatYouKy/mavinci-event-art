@@ -91,10 +91,10 @@ export function sellerReadinessSteps(facts: SellerReadinessFacts): SellerReadine
       state: account === 'active' ? 'done' : account === 'invited' ? 'waiting' : 'todo',
       detail: account === 'active' ? `Hotel zalogował się${portal.last_sign_in_at ? ` (ostatnio ${dateLabel(portal.last_sign_in_at)})` : ''}.`
         : account === 'invited' ? `Zaproszenie wysłane${portal.invited_at ? ` ${dateLabel(portal.invited_at)}` : ''} — hotel jeszcze się nie zalogował. Link w e-mailu wygasa; w razie potrzeby wyślij go ponownie.`
-        : portal.enabled ? 'Dostęp jest włączony, ale konto nie jest połączone. Zapisz ustawienia ponownie, aby wysłać zaproszenie.'
-        : 'Włącz „Nadaj dostęp do portalu sprzedawcy” i zapisz — zaproszenie wyjdzie na e-mail kontaktu.',
+        : portal.enabled ? 'Dostęp jest włączony, zaproszenie nie zostało jeszcze wysłane. Wyślij je e-mailem albo skopiuj link do pierwszego logowania, kiedy zdecydujesz.'
+        : 'Włącz „Nadaj dostęp do portalu sprzedawcy” i zapisz — potem wyślij zaproszenie przyciskiem w tym kroku.',
       action: account === 'invited' ? { kind: 'resend', label: 'Wyślij zaproszenie ponownie' }
-        : account === 'none' ? { kind: 'settings', section: 'access', label: portal.enabled ? 'Wyślij zaproszenie' : 'Nadaj dostęp' } : undefined,
+        : account === 'none' ? (portal.enabled ? { kind: 'resend', label: 'Wyślij zaproszenie' } : { kind: 'settings', section: 'access', label: 'Nadaj dostęp' }) : undefined,
     },
     {
       key: 'branding', label: 'Wygląd ofert (logo i kolory)', required: false,

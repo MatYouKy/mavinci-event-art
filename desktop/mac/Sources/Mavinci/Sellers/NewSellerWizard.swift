@@ -1071,8 +1071,8 @@ struct NewSellerTermDraft: Identifiable, Equatable {
         VStack(alignment: .leading, spacing: 12) {
             Toggle(isOn: $model.portalEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Nadaj dostęp do portalu sprzedawcy i wyślij zaproszenie")
-                    Text("Zapis utworzy lub połączy konto i wyśle na e-mail kontaktu jednorazowy link do ustawienia hasła, adres logowania i instrukcję. Po pierwszym logowaniu hotel przejdzie przewodnik „Witaj w portalu MAVINCI”.")
+                    Text("Nadaj dostęp do portalu sprzedawcy")
+                    Text("Zapis nie wysyła zaproszenia. Wyślesz je sam z „Gotowości do pracy” w karcie sprzedawcy (z osobistą wiadomością), kiedy zdecydujesz. Po pierwszym logowaniu hotel przejdzie przewodnik „Witaj w portalu MAVINCI”.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1080,11 +1080,6 @@ struct NewSellerTermDraft: Identifiable, Equatable {
             if model.portalEnabled && model.personSource == "contact" {
                 SellerInviteContents(email: model.person?.email, contactName: inviteContactName(setup), managerAssigned: setup.isAdmin && !model.managerID.isEmpty,
                                      brands: model.activeTerms.map(\.name))
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("Wiadomość od Ciebie (opcjonalnie) — np. powitanie i termin pierwszej rozmowy", text: $model.inviteMessage, axis: .vertical)
-                        .lineLimit(3...6).textFieldStyle(.roundedBorder)
-                    Text("Wiadomość trafi do e-maila nad instrukcją, podpisana Twoim imieniem i nazwiskiem.").font(.caption).foregroundStyle(.secondary)
-                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Podsumowanie").font(.headline)

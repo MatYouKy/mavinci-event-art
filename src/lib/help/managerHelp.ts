@@ -49,7 +49,7 @@ export const MANAGER_HELP: HelpManual = {
         'W karcie kontaktu lub organizacji wybierz „Mianuj sprzedawcą” (albo „Dodaj sprzedawcę” w Sprzedawcach).',
         'Krok 1: osoba i hotel — rodzaj współpracy, status aktywny i organizacja, w imieniu której hotel składa oferty.',
         'Krok 2: marki i prowizja — aktywne marki, sposób rozliczenia, prowizja i domyślny cennik nowych ofert.',
-        'Krok 3: dostęp do portalu — zaznacz, aby po zapisie wysłać zaproszenie na e-mail kontaktu.',
+        'Krok 3: dostęp do portalu — zaznacz, aby włączyć portal. Zapis nie wysyła zaproszenia: wyślij je sam przyciskiem „Wyślij zaproszenie” albo skopiuj link do pierwszego logowania, kiedy zdecydujesz.',
         'Lista „Do uzupełnienia” nad przyciskiem zapisu pokazuje od razu wszystkie braki.',
         'Po zapisie sprawdź „Gotowość do pracy” w sprzedaży sprzedawcy: sale w lokalizacji, opiekun, logowanie, wygląd ofert, pierwsza oferta.',
       ],
@@ -156,7 +156,7 @@ export const MANAGER_HELP: HelpManual = {
       summary: 'Kokpit, karty sprzedawców, nowego sprzedawcę, zgodę na cenę i ocenę oferty masz w CRM i na Macu. Ustawienia istniejącego sprzedawcy, potwierdzenie realizacji i wynagrodzenie prowadzisz w CRM w przeglądarce.',
       steps: [
         'CRM — kokpit, ocena oferty, potwierdzenie eventu, ustawienia sprzedawcy, „Gotowość do pracy”, wynagrodzenie.',
-        'Aplikacja na Maca — „Sprzedawcy”: kokpit „Dziś”, oferty na osi, karta sprzedawcy z „Gotowością do pracy”, kreator „Nowy sprzedawca”, odpowiedzi na zapytania klientów i ta instrukcja.',
+        'Aplikacja na Maca — „Sprzedawcy”: kokpit „Dziś”, oferty na osi, karta sprzedawcy z „Gotowością do pracy” (zaproszenie e-mailem albo link do logowania), kreator „Nowy sprzedawca”, „Szybka wycena”, odpowiedzi na zapytania klientów i ta instrukcja. „Tryb testera” otwiera portal na koncie testowym w przeglądarce.',
         'Na Macu karta oferty z portalu ma oś, zgodę na cenę i ocenę: PDF z wysłania, termin, zespół, analizę sprzętu i decyzję. Potwierdzenie realizacji — w CRM.',
         'Aplikacja mobilna — Profil → „Moi sprzedawcy”: sprawy „Dziś”, oś w 5 etapach, karta sprzedawcy z „Gotowością do pracy” i ofertami na osi, ponowne zaproszenie i ta instrukcja. W „Moim dniu” karta „Sprzedawcy — do zrobienia”.',
         'Na telefonie rozmowy i eventy otwierają się w aplikacji. Ocena oferty, zgoda na cenę i ustawienia sprzedawcy otwierają CRM w przeglądarce.',

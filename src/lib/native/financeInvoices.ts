@@ -1,6 +1,6 @@
 import 'server-only';
 import type { NativeContext } from './auth';
-import { canFinanceCompany, loadInvoiceFinanceAccess, type InvoiceFinanceAccess } from '@/lib/invoices/financeAccess';
+import { canFinanceCompany, canIssueInvoiceInCompany, canManageInvoiceRow, loadInvoiceFinanceAccess, type InvoiceFinanceAccess } from '@/lib/invoices/financeAccess';
 import { getInvoiceKsefRecipient } from '@/lib/invoices/ksefRecipient';
 import { getInvoicePartyDataCorrection } from '@/lib/invoices/partyDataCorrection';
 
@@ -115,7 +115,8 @@ const isFinal = (invoice: Row) => invoice.invoice_type === 'final' || str(invoic
 /** Uprawnienia czynności karty (jak warunki w `/crm/invoices/[id]`), z poziomem w działalności faktury. */
 function actionsOf(access: InvoiceFinanceAccess, invoice: Row, payment: BankPayment | undefined) {
   const companyId = strOrNull(invoice.my_company_id);
-  const canChange = canFinanceCompany(access, companyId, 'invoices_issue');
+  // + zakres „Faktury za własne eventy”: własny dokument eventu z własnej sprzedaży.
+  const canChange = canManageInvoiceRow(access, { my_company_id: companyId, event_id: strOrNull(invoice.event_id), created_by: strOrNull(invoice.created_by) });
   const paymentStatus = str(invoice.payment_status) || (invoice.status === 'paid' ? 'paid' : 'unpaid');
   const proforma = isProforma(invoice);
   const refund = invoice.invoice_type === 'corrective' && num(invoice.total_gross) < 0;
@@ -204,7 +205,7 @@ async function entityCompanies(ctx: NativeContext, access: InvoiceFinanceAccess)
       id: String(company.id),
       name: str(company.name),
       isDefault: company.is_default === true,
-      canIssue: canFinanceCompany(access, String(company.id), 'invoices_issue'),
+      canIssue: canIssueInvoiceInCompany(access, String(company.id)),
       canManage: canFinanceCompany(access, String(company.id), 'finance_manage'),
     }));
 }

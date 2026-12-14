@@ -12,6 +12,20 @@ Migracja: `supabase/migrations/20261105150000_seller_manager_cockpit.sql` (wymag
 - **Prowizja = % od zysku netto wydarzenia** po kosztach i po koszcie samej prowizji (`docs/event-commissions.md`). Stawkę ustala się przy mianowaniu (karta sprzedawcy: „Prowizja (% od zysku)”, nowa marka ma od razu włączone rozliczenie prowizyjne), a dla jednego wydarzenia — w jego podsumowaniu.
 - Start (opiekunowie z opiekunów kontaktów, widoczność) wykonuje się raz — znacznik `[start:2026-11-05]` w komentarzu tabeli `sales_partner_audit`; ponowne uruchomienie migracji nie zmienia decyzji opiekunów.
 - Usunięcie pracownika czyści go jako opiekuna / zastępcę (klucz obcy) — bez blokady strażnika.
+- **„Link do logowania”** (u485, `SellerPortalLinkButton`): w kartotece sprzedawców i w „Gotowości do pracy” (przy
+  ponownym zaproszeniu) — zamiast e-maila z systemu link do pierwszego logowania (konto nowe) albo do ustawienia nowego hasła
+  (konto istnieje): `/bridge/seller/invite` z `delivery: 'link'` (te same warunki i uprawnienia co zaproszenie e-mailem;
+  zwraca `actionUrl`, nic nie wysyła). Okno: link do skopiowania i gotowa wiadomość do edycji. Link jednorazowy, ważny tyle,
+  ile ustawienie Supabase Auth dla linków e-mail; nowy link unieważnia poprzedni.
+- **Ustawienia sprzedawcy dla zastępcy i opiekuna** (u485): formularz ustawień istniejącego sprzedawcy (CRM
+  `CrmSellerProfileSettings`, Mac `src/lib/native/sellerSettings.ts`) nie filtruje już kontaktu po jego opiekunie — kartotekę
+  zawęża baza (opiekun, zastępca, administrator), a zapis sprawdza `seller_directory_crm_row_access`. Dotąd zastępca
+  (np. Mariusz przy Monice Jurgin) widział „Możesz zarządzać tylko przypisanymi do Ciebie sprzedawcami” mimo zgody bazy.
+  Nowego sprzedawcę pracownik mianuje nadal tylko ze swoich kontaktów.
+- **Zmiana e-maila po zaproszeniu** (u485): konto portalu ma adres z chwili zaproszenia. Gdy adres kontaktu zmieniono później,
+  „Wyślij zaproszenie ponownie” (`/bridge/seller/invite`) przenosi konto na aktualny adres kontaktu — tylko jeśli nikt się na
+  nie jeszcze nie zalogował i adresu nie ma inne konto; konto już używane — komunikat, niczego nie wysyła. Dotąd ponowne
+  zaproszenie szło na stary adres (przypadek 14.12.2026: zaproszenie na jegmaniek@wp.pl, potem w kontakcie m.jeglinski@wp.pl).
 - Historia zmian sprzedawcy (`sales_partner_audit`, tylko dopisywanie): profil, opiekun, warunki marek, widoczność wynagrodzenia, konto portalu — z autorem i powodem (`get_seller_audit`).
 - Warunki marek zapisuje opiekun / zastępca (z `contacts_manage`), finanse, administrator, a sprzedawcę bez opiekuna — osoba, która go założyła (`created_by` ustawia baza z sesji).
 - Konto portalu (`portal_auth_user_id`) podłącza tylko zaproszenie do portalu (rola serwisowa); odłączyć można. Kontaktu, który jest sprzedawcą, nie da się usunąć — zmień status sprzedawcy na „nieaktywny”.

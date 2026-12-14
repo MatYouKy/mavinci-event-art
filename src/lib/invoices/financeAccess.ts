@@ -14,6 +14,13 @@ export type InvoiceFinanceAccess = {
   canPlanOwnEventCosts?: boolean;
   canViewOwnInvoices: boolean;
   canIssueInvoices: boolean;
+  /**
+   * Zakres „Faktury za własne eventy” (finances_event_invoices) przy poziomie „Własna sprzedaż”: wystawia faktury
+   * tylko za eventy z własnej sprzedaży (soldEventIds), w działalnościach z ownEventInvoiceCompanyIds.
+   * Brak pól = baza bez migracji 20261212380000 (traktujemy jak false / []).
+   */
+  canIssueOwnEventInvoices?: boolean;
+  ownEventInvoiceCompanyIds?: string[];
   canViewCompanyFinance: boolean;
   canManageCompanyFinance: boolean;
   managedSellerContactIds: string[];
@@ -50,6 +57,34 @@ export function canFinanceCompany(
   return financeLevelAtLeast(financeCompanyLevel(access, companyId), required);
 }
 
+/** Czy może wystawiać faktury w działalności: poziom „Wystawianie faktur” albo zakres „Faktury za własne eventy”. */
+export function canIssueInvoiceInCompany(access: InvoiceFinanceAccess | null | undefined, companyId: string | null | undefined): boolean {
+  if (!access || !companyId) return false;
+  return canFinanceCompany(access, companyId, 'invoices_issue')
+    || Boolean(access.canIssueOwnEventInvoices && access.ownEventInvoiceCompanyIds?.includes(companyId));
+}
+
+/** Wystawia wyłącznie faktury za własne eventy (nie ma pełnego „Wystawiania faktur” w żadnej działalności). */
+export function issuesOnlyOwnEventInvoices(access: InvoiceFinanceAccess | null | undefined): boolean {
+  return Boolean(access && !access.isAdmin && access.canIssueOwnEventInvoices && access.invoiceIssueCompanyIds.length === 0);
+}
+
+/**
+ * Czy może zmieniać dokument (szkic, status, KSeF) — jak w bazie can_manage_invoice: pełny poziom w działalności
+ * albo zakres „własne eventy”: własny dokument eventu z własnej sprzedaży.
+ */
+export function canManageInvoiceRow(
+  access: InvoiceFinanceAccess | null | undefined,
+  invoice: { my_company_id?: string | null; event_id?: string | null; created_by?: string | null },
+): boolean {
+  if (!access || !invoice.my_company_id) return false;
+  if (canFinanceCompany(access, invoice.my_company_id, 'invoices_issue')) return true;
+  return Boolean(access.canIssueOwnEventInvoices
+    && access.ownEventInvoiceCompanyIds?.includes(invoice.my_company_id)
+    && invoice.event_id && access.soldEventIds.includes(invoice.event_id)
+    && invoice.created_by && [access.employeeId, access.authUserId].includes(invoice.created_by));
+}
+
 /**
  * Działalności z co najmniej danym poziomem spośród podanych (np. lista z my_companies).
  * Administrator dostaje wszystkie podane działalności.
@@ -78,5 +113,12 @@ export async function loadInvoiceFinanceAccess(client: SupabaseClient): Promise<
     || !data.companyLevels || typeof data.companyLevels !== 'object' || Array.isArray(data.companyLevels)) {
     throw new Error('Nie udało się ustalić zakresu dostępu do finansów. Odśwież stronę lub skontaktuj się z administratorem.');
   }
-  return { ...data, companyLevels: normalizeFinanceCompanyAccess(data.companyLevels) } as InvoiceFinanceAccess;
+  const ownCompanies = Array.isArray(data.ownEventInvoiceCompanyIds)
+    ? data.ownEventInvoiceCompanyIds.filter((id: unknown): id is string => typeof id === 'string') : [];
+  return {
+    ...data,
+    canIssueOwnEventInvoices: data.canIssueOwnEventInvoices === true,
+    ownEventInvoiceCompanyIds: ownCompanies,
+    companyLevels: normalizeFinanceCompanyAccess(data.companyLevels),
+  } as InvoiceFinanceAccess;
 }

@@ -144,6 +144,7 @@ export const PERMISSION_SCOPE_GROUPS: PermissionScopeGroup[] = [
       // (employees.finance_company_access). Stare invoices_view / invoices_manage / ksef_manage nic już nie nadają.
       { key: 'finances_view', label: 'Wartości finansowe eventów (budżet, koszty)', description: 'Widzi budżet, przychód, koszty i prowizje eventów, które widzi, w dostępnych działalnościach. Nie obejmuje banku, faktur ani dokumentów działalności.' },
       { key: 'finances_manage', label: 'Wartości finansowe eventów (budżet, koszty) — edycja', description: 'Może edytować budżety, koszty i prowizje widocznych eventów w dostępnych działalnościach. Nie obejmuje banku, faktur ani dokumentów działalności.' },
+      { key: 'finances_event_invoices', label: 'Faktury za własne eventy', description: 'Przy poziomie „Własna sprzedaż” w działalności: wystawia faktury (także zaliczkowe, proformy, korekty własnych) i wysyła je do KSeF wyłącznie za eventy ze swojej sprzedaży, z działalności przypisanej do eventu. Nie widzi faktur firmy, kosztów działalności, banku ani deklaracji. Przy poziomie „Wystawianie faktur” lub wyższym nic nie zmienia.' },
       { key: 'databases_view', label: 'Podgląd baz danych', description: 'Widzi udostępnione bazy danych.' },
       { key: 'databases_manage', label: 'Zarządzanie bazami danych', description: 'Może tworzyć, edytować i udostępniać bazy.' },
       { key: 'tenders_view', label: 'Podgląd przetargów', description: 'Widzi przetargi i wyniki dopasowania.' },

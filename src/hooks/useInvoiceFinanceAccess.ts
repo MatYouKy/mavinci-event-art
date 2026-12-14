@@ -8,7 +8,8 @@ function accessSignature(access: InvoiceFinanceAccess): string {
   // These ID lists describe sets; a different database ordering is not a permission change.
   return JSON.stringify([
     access.employeeId, access.authUserId, access.scope,
-    access.canViewOwnInvoices, access.canIssueInvoices,
+    access.canViewOwnInvoices, access.canIssueInvoices, Boolean(access.canIssueOwnEventInvoices),
+    [...(access.ownEventInvoiceCompanyIds ?? [])].sort(),
     access.canViewCompanyFinance, access.canManageCompanyFinance,
     access.isAdmin, access.canViewEventFinance, access.canManageEventFinance,
     Object.entries(access.companyLevels).sort(([a], [b]) => a.localeCompare(b)),

@@ -7,6 +7,7 @@ import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { compareSendingAccounts } from '@/lib/CRM/messages/sendingAccount';
 import { linkDocumentEmailToEvent } from '@/lib/CRM/events/eventCorrespondence';
+import { loadInvoiceEmailRecipients, type InvoiceEmailRecipient } from '@/lib/invoices/invoiceEmailRecipients';
 import {
   dispatchCrmEmail,
   formatScheduledEmailDate,
@@ -43,13 +44,7 @@ interface SendInvoiceEmailModalProps {
   onSent?: () => void;
 }
 
-interface RecipientOption {
-  contactId: string | null;
-  email: string;
-  name: string;
-  position: string | null;
-  preferred: boolean;
-}
+type RecipientOption = InvoiceEmailRecipient;
 
 interface EmailAccount {
   id: string;
@@ -250,118 +245,14 @@ export default function SendInvoiceEmailModal({
         if (evt?.my_company_id) setInvoiceCompanyId(evt.my_company_id);
       }
 
-      const organizationId = inv?.organization_id || null;
-      if (!organizationId) {
-        const fallback: RecipientOption[] = clientEmail
-          ? [
-              {
-                contactId: inv?.buyer_contact_id || null,
-                email: clientEmail,
-                name: inv?.buyer_name || clientName || clientEmail,
-                position: null,
-                preferred: true,
-              },
-            ]
-          : [];
-        setRecipientOptions(fallback);
-        setRecipientsLoading(false);
-        return;
-      }
-
-      const [organizationResult, contactsResult, preferredContactsResult] = await Promise.all([
-        supabase
-          .from('organizations')
-          .select('id,name,alias,email')
-          .eq('id', organizationId)
-          .maybeSingle(),
-        supabase
-          .from('contact_organizations')
-          .select(
-            `
-              contact_id,
-              position,
-              is_primary,
-              contact:contacts(id,full_name,first_name,last_name,email)
-            `,
-          )
-          .eq('organization_id', organizationId)
-          .eq('is_current', true)
-          .order('is_primary', { ascending: false }),
-        inv?.event_id
-          ? supabase
-              .from('event_billing_contacts')
-              .select('contact_id,is_primary')
-              .eq('event_id', inv.event_id)
-              .eq('organization_id', organizationId)
-              .order('is_primary', { ascending: false })
-          : Promise.resolve({ data: [], error: null }),
-      ]);
-
-      const organization = organizationResult.data;
-      const preferredContactIds = new Set(
-        (preferredContactsResult.data || []).map((row) => row.contact_id),
+      // Kolejność jak w aplikacji na Maca: płatnicy eventu, kontakt przypisany do eventu, główna osoba organizacji.
+      const { organizationName, options: deduplicated } = await loadInvoiceEmailRecipients(
+        supabase,
+        inv || {},
+        { email: clientEmail, name: clientName },
       );
-
-      const optionsWithPriority = (contactsResult.data || [])
-        .map((relation: any) => {
-          const contact = relation.contact;
-          if (!contact?.email) return null;
-          return {
-            contactId: contact.id,
-            email: String(contact.email).trim(),
-            name:
-              contact.full_name ||
-              `${contact.first_name || ''} ${contact.last_name || ''}`.trim() ||
-              contact.email,
-            position: relation.position || null,
-            preferred: preferredContactIds.has(contact.id),
-            organizationPrimary: Boolean(relation.is_primary),
-          };
-        })
-        .filter(Boolean)
-        .sort((left: any, right: any) => {
-          if (left.preferred !== right.preferred) return left.preferred ? -1 : 1;
-          if (left.organizationPrimary !== right.organizationPrimary) {
-            return left.organizationPrimary ? -1 : 1;
-          }
-          return left.name.localeCompare(right.name, 'pl');
-        });
-
-      const options: RecipientOption[] = optionsWithPriority.map(
-        ({ organizationPrimary: _organizationPrimary, ...option }: any) => option,
-      );
-
-      if (organization?.email) {
-        options.push({
-          contactId: null,
-          email: String(organization.email).trim(),
-          name: organization.alias || organization.name,
-          position: 'Ogólny adres organizacji',
-          preferred: options.length === 0,
-        });
-      }
-
-      if (inv?.buyer_email && !options.some((option) => option.email === inv.buyer_email)) {
-        options.push({
-          contactId: inv.buyer_contact_id || null,
-          email: String(inv.buyer_email).trim(),
-          name: inv.buyer_name || inv.buyer_email,
-          position: 'Adres zapisany na fakturze',
-          preferred: options.length === 0,
-        });
-      }
-
-      const deduplicated = options.filter(
-        (option, index, all) =>
-          all.findIndex(
-            (candidate) => candidate.email.toLowerCase() === option.email.toLowerCase(),
-          ) === index,
-      );
-
       setRecipientOptions(deduplicated);
-      setRecipientOrganizationName(
-        organization?.alias || organization?.name || inv?.buyer_name || '',
-      );
+      setRecipientOrganizationName(organizationName);
 
       const suggestedRecipient = deduplicated[0];
       if (suggestedRecipient) {
@@ -668,6 +559,11 @@ export default function SendInvoiceEmailModal({
                           {recipient.preferred && (
                             <span className="ml-2 text-[10px] uppercase tracking-wide text-[#d3bb73]">
                               opiekun
+                            </span>
+                          )}
+                          {recipient.eventContact && !recipient.preferred && (
+                            <span className="ml-2 text-[10px] uppercase tracking-wide text-[#d3bb73]">
+                              kontakt eventu
                             </span>
                           )}
                         </span>

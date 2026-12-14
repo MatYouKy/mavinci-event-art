@@ -22,6 +22,8 @@ struct ContactIndex: Codable {
     @Published var loadError: String?
     /// Kontakt wskazany z innej sekcji (np. spotkanie, zapytanie) — widok zaznacza go i otwiera szczegóły.
     @Published var focusID: String?
+    /// Zakładka karty do pokazania po otwarciu (np. „Branding ofert” z ustaleń wydarzenia); karta zeruje ją po użyciu.
+    @Published var requestedTab: ContactCardTab?
     /// Otwarta karta (organizacja, kontakt, osoba prywatna) zamiast listy — jak `/crm/contacts/[id]`.
     @Published var opened: ContactRef?
     /// Lista podwykonawców zamiast kontaktów (`/crm/subcontractors`) i otwarta karta podwykonawcy (`SubcontractorsView`).
@@ -304,6 +306,11 @@ extension ContactsStore {
 extension Workspace {
     /// Karta kontaktu lub organizacji (spotkanie, zapytanie, `/crm/contacts/<id>`) — jak strona `/crm/contacts/<id>`;
     /// rekord spoza kopii listy — po synchronizacji. Bez dostępu — komunikat.
+    /// Karta z wybraną zakładką (gdy jest dostępna dla użytkownika; inaczej — „Szczegóły”).
+    func showContact(_ id: String, tab: ContactCardTab) {
+        contacts.requestedTab = tab
+        showContact(id)
+    }
     func showContact(_ id: String) {
         guard employee?.canView(.contacts) == true else { notice = "Nie masz dostępu do kontaktów."; return }
         switchSection(.contacts)
