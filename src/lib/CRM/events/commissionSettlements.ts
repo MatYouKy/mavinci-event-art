@@ -1,4 +1,5 @@
 import type { CommissionPaymentMethod, CommissionStatus } from './eventCommission';
+import type { CommissionStatementsData } from './commissionStatements';
 
 export type CommissionSettlementMode = 'crm' | 'seller';
 export type CommissionSettlementAccountType = 'contact' | 'partner' | 'employee' | 'organization';
@@ -85,4 +86,9 @@ export type CommissionSettlementsResponse = {
   /** The existing commission model is denominated in PLN; no FX is inferred. */
   currency: 'PLN';
   commissions: CommissionSettlement[];
+  /**
+   * Rozliczenia (zestawienia) konta i stawki do podglądu wyliczenia — tylko widok CRM (u498, `get_commission_statements`);
+   * `null` — baza bez rozliczeń (przed migracją 20261215100000) albo brak dostępu do nich.
+   */
+  statements?: CommissionStatementsData | null;
 };

@@ -3,7 +3,7 @@ import { sellerCard, sellersCockpit, sellersHelp } from '@/lib/native/sellers';
 import { decideSellerOfferPrice, sellerOfferReview } from '@/lib/native/sellerOffer';
 import { createSeller, newSellerLookup, newSellerOrganizations, newSellerPeople, newSellerSetup, validateNewSeller } from '@/lib/native/sellerCreate';
 import {
-  approveCommission, commissionAccount, commissionPayroll, deductCommission, payoutCommission, type CommissionReply,
+  approveCommission, commissionAccount, commissionPayroll, deductCommission, payoutCommission, saveCommissionStatement, type CommissionReply,
 } from '@/lib/native/teamCommissions';
 import {
   openSellerConversation, readSellerChat, sellerAudit, sellerChatMessages, sellerConversations, sendSellerChatMessage,
@@ -36,7 +36,8 @@ export const maxDuration = 60;
  * zaproszenie z osobistą wiadomością `form.inviteMessage`).
  * Ponowne zaproszenie do portalu: `/bridge/seller/invite` (token pracownika, jak w CRM). Dostęp rozstrzyga baza.
  * Konto prowizji i narzutów sprzedawcy (`src/lib/native/teamCommissions.ts`, konto `partner`): GET op=commissions&id=…;
- * POST op=commissionApprove | commissionPayout | commissionDeduct | commissionPayroll {id: sprzedawca, …} — jak na karcie pracownika.
+ * POST op=commissionApprove | commissionPayout | commissionDeduct | commissionPayroll | commissionStatement {id: sprzedawca, …} — jak na
+ * karcie pracownika.
  * Rozmowy ze sprzedawcą i historia zmian (`src/lib/native/sellerChat.ts`): GET op=conversations&id=… (sprzedawca) |
  * messages&id=…&before=… (rozmowa) | audit&id=…&limit=…; POST op=chatOpen {id: sprzedawca, companyId, offerId?} |
  * chatSend {id: rozmowa, messageId, body} | chatRead {id: rozmowa, through}.
@@ -179,6 +180,8 @@ export async function POST(request: Request) {
         return reply(await deductCommission(ctx, body));
       case 'commissionPayroll':
         return reply(await commissionPayroll(ctx, 'partner', id, body));
+      case 'commissionStatement':
+        return reply(await saveCommissionStatement(ctx, 'partner', id, body));
       case 'chatOpen':
         return nativeJson(await openSellerConversation(ctx, body));
       case 'chatSend':

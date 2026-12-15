@@ -5,15 +5,18 @@ import Charts
 // (zarobione, wypłacone, do wypłaty, prognoza, do potrącenia — jak `CommissionEarningsChart` w CRM), wykres miesięczny, warunki
 // „Prowizja od sprzedaży”, rejestr naliczeń (Do rozliczenia / Wszystkie / Historia wypłat — jak `CommissionSettlementsPanel`)
 // i rozliczenie przy wypłacie wynagrodzenia (`CommissionPayrollSheet`). Zapisy — osoby z „Zarządzaniem finansami”.
+// Od u498 (jak zakładka „Prowizje” w CRM): okres listy (miesiąc, nierozliczone do dnia), zaznaczanie eventów, „Rozlicz
+// zaznaczone…” z wyliczeniem (`CommissionStatementSheet`) i lista „Rozliczenia” — widzi ją też sam pracownik.
 
 enum CommissionListMode: String, CaseIterable, Identifiable {
-    case open, all, history
+    case open, all, history, statements
     var id: String { rawValue }
     var label: String {
         switch self {
         case .open: return "Do rozliczenia"
         case .all: return "Wszystkie naliczenia"
         case .history: return "Historia wypłat"
+        case .statements: return "Rozliczenia"
         }
     }
 }
@@ -57,6 +60,11 @@ private struct CommissionHistoryEntry: Identifiable {
     @State private var payroll = false
     @State private var editingTerms = false
     @State private var reloading = false
+    @State private var period: CommissionPeriod = .all
+    @State private var untilDate = DayDates.today
+    @State private var checked: Set<String> = []
+    @State private var statementDraft: CommissionStatementDraft?
+    @State private var expandedStatement: String?
 
     private var account: EmployeeCommissionAccount? { store.commissionAccount(employeeID) }
     private var mode: CommissionListMode { CommissionListMode(rawValue: modeRaw) ?? .open }
@@ -99,6 +107,12 @@ private struct CommissionHistoryEntry: Identifiable {
         .sheet(isPresented: $payroll, onDismiss: { Task { await reload() } }) {
             if let account {
                 CommissionPayrollSheet(store: store, employeeID: employeeID, employeeName: employeeName, account: account)
+                    .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
+            }
+        }
+        .sheet(item: $statementDraft, onDismiss: { checked = []; Task { await reload() } }) { draft in
+            if let account, let rates = account.statementRates {
+                CommissionStatementSheet(store: store, accountID: employeeID, name: employeeName, kind: kind, account: account, rates: rates, draft: draft)
                     .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
             }
         }
@@ -156,7 +170,7 @@ private struct CommissionHistoryEntry: Identifiable {
             } else {
                 chartCard(stats)
             }
-            listCard(rows)
+            listCard(rows, account: account)
         }
     }
 
@@ -204,7 +218,15 @@ private struct CommissionHistoryEntry: Identifiable {
                                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 8)
-                        Button { payroll = true } label: { Label(kind == .partner ? "Rozlicz wypłatę…" : "Rozlicz przy wypłacie…", systemImage: "checkmark.circle") }
+                        Button {
+                            // Rozliczenie z wyliczeniem (u498); serwer bez rozliczeń — dotychczasowe „Rozlicz przy wypłacie”.
+                            if account.statementRates != nil {
+                                let inPeriod = payable.filter { period.contains(CommissionPeriod.day($0.eventDate)) }
+                                statementDraft = CommissionStatementDraft(selected: Set((checked.isEmpty ? inPeriod.map(\.id) : Array(checked))), period: period)
+                            } else {
+                                payroll = true
+                            }
+                        } label: { Label(account.statementRates != nil ? "Rozlicz prowizje…" : kind == .partner ? "Rozlicz wypłatę…" : "Rozlicz przy wypłacie…", systemImage: "checkmark.circle") }
                             .buttonStyle(.borderedProminent)
                     }
                     .padding(12)
@@ -386,32 +408,46 @@ private struct CommissionHistoryEntry: Identifiable {
 
     // MARK: Rejestr
 
-    private func listCard(_ rows: [EmployeeCommission]) -> some View {
+    private func listCard(_ rows: [EmployeeCommission], account: EmployeeCommissionAccount) -> some View {
+        // „Rozliczenia” zapamiętane z innego konta, a serwer bez rozliczeń — lista „Do rozliczenia”.
+        let mode = self.mode == .statements && account.statements == nil ? CommissionListMode.open : self.mode
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         let matches: (EmployeeCommission) -> Bool = { row in
             needle.isEmpty || [row.eventName, row.beneficiaryName, row.companyName ?? "", row.day].joined(separator: " ").lowercased().contains(needle)
         }
-        let open = rows.filter { $0.isOpen && matches($0) }
-        let all = rows.filter(matches)
+        // Okres listy (u498): dzień eventu (naliczenia), dzień wypłaty (historia), dzień rozliczenia (rozliczenia).
+        let periodRows = rows.filter { period.contains(CommissionPeriod.day($0.eventDate)) }
+        let open = periodRows.filter { $0.isOpen && matches($0) }
+        let all = periodRows.filter(matches)
         let history = rows.flatMap { row in row.payments.map { CommissionHistoryEntry(row: row, payment: $0) } }
+            .filter { period.contains($0.payment.paymentDate) }
             .filter { entry in matches(entry.row) || [entry.payment.reference ?? "", entry.payment.note ?? ""].joined(separator: " ").lowercased().contains(needle) }
             .sorted { a, b in
                 (a.payment.paymentDate ?? "", a.payment.recordedAt ?? "", b.payment.id) > (b.payment.paymentDate ?? "", b.payment.recordedAt ?? "", a.payment.id)
             }
-        let counts: [CommissionListMode: Int] = [.open: open.count, .all: all.count, .history: history.count]
+        let statements = (account.statements ?? []).filter { statementShown($0, needle: needle) }
+        let modes = CommissionListMode.allCases.filter { $0 != .statements || account.statements != nil }
+        let counts: [CommissionListMode: Int] = [.open: open.count, .all: all.count, .history: history.count, .statements: statements.count]
         let list = mode == .open ? open : all
+        let selecting = account.canManage && account.statementRates != nil && (mode == .open || mode == .all)
         return TeamCard(title: "Naliczenia i wypłaty", symbol: "list.bullet.rectangle") {
             VStack(alignment: .leading, spacing: 10) {
+                periodBar(rows)
                 HStack(spacing: 12) {
                     Picker("Widok", selection: $modeRaw) {
-                        ForEach(CommissionListMode.allCases) { item in Text(verbatim: "\(item.label) (\(counts[item] ?? 0))").tag(item.rawValue) }
+                        ForEach(modes) { item in Text(verbatim: "\(item.label) (\(counts[item] ?? 0))").tag(item.rawValue) }
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     Spacer(minLength: 8)
-                    TextField("", text: $query, prompt: Text(mode == .history ? "Event, opis lub numer wypłaty…" : "Event lub beneficjent…"))
+                    TextField("", text: $query, prompt: Text(mode == .history ? "Event, opis lub numer wypłaty…" : mode == .statements ? "Opis rozliczenia lub event…" : "Event lub beneficjent…"))
                         .textFieldStyle(.roundedBorder).frame(width: 260)
                 }
+                if period != .all && (mode == .open || mode == .all) { periodTotals(periodRows) }
+                if selecting { selectionBar(list) }
                 switch mode {
+                case .statements:
+                    if statements.isEmpty { emptyList(needle.isEmpty ? "Brak rozliczeń w tym okresie." : "Brak wyników dla tego wyszukiwania.") }
+                    LazyVStack(spacing: 8) { ForEach(statements) { CommissionStatementRow(statement: $0, expanded: $expandedStatement) } }
                 case .history:
                     if history.isEmpty { emptyList(needle.isEmpty ? "Brak zapisanych wypłat." : "Brak wyników dla tego wyszukiwania.") }
                     LazyVStack(spacing: 8) { ForEach(history) { historyRow($0) } }
@@ -419,9 +455,133 @@ private struct CommissionHistoryEntry: Identifiable {
                     if list.isEmpty {
                         emptyList(!needle.isEmpty ? "Brak wyników dla tego wyszukiwania." : mode == .open ? "Brak nierozliczonych prowizji w tym zakresie." : "Brak naliczeń w tym zakresie.")
                     }
-                    LazyVStack(spacing: 8) { ForEach(list) { commissionRow($0) } }
+                    LazyVStack(spacing: 8) { ForEach(list) { commissionRow($0, selecting: selecting) } }
                 }
             }
+        }
+    }
+
+    // MARK: Okres i zaznaczanie (u498)
+
+    /// Rozliczenie w widoku: marka, okres (dzień rozliczenia) i wyszukiwanie (opis, notatka, marka, eventy).
+    private func statementShown(_ item: CommissionStatementRecord, needle: String) -> Bool {
+        if !brand.isEmpty && item.companyId != brand { return false }
+        if !period.contains(item.paymentDate) { return false }
+        if needle.isEmpty { return true }
+        var words: [String] = [item.reference ?? "", item.note ?? "", item.companyName ?? ""]
+        words.append(contentsOf: item.items.map { $0.eventName ?? "" })
+        return words.joined(separator: " ").lowercased().contains(needle)
+    }
+
+    /// Miesiące z eventów na koncie i bieżący miesiąc — od najnowszego.
+    private func periodMonths(_ rows: [EmployeeCommission]) -> [String] {
+        var months: Set<String> = [String(DayDates.string(Date()).prefix(7))]
+        for row in rows { if let day = CommissionPeriod.day(row.eventDate) { months.insert(String(day.prefix(7))) } }
+        return months.sorted(by: >)
+    }
+
+    private func periodBar(_ rows: [EmployeeCommission]) -> some View {
+        let months = periodMonths(rows)
+        let kind = Binding<String>(get: {
+            switch period {
+            case .all: return "all"
+            case .month: return "month"
+            case .until: return "until"
+            }
+        }, set: { value in
+            checked = []
+            switch value {
+            case "month": period = .month(months.first ?? String(DayDates.string(Date()).prefix(7)))
+            case "until": period = .until(DayDates.string(untilDate))
+            default: period = .all
+            }
+        })
+        let month = Binding<String>(get: {
+            if case .month(let value) = period { return value }
+            return months.first ?? ""
+        }, set: { value in checked = []; period = .month(value) })
+        return HStack(spacing: 10) {
+            Label("Okres", systemImage: "calendar").foregroundStyle(.secondary)
+            Picker("Okres", selection: kind) {
+                Text("Wszystkie").tag("all")
+                Text("Miesiąc").tag("month")
+                Text("Nierozliczone do dnia").tag("until")
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            if case .month = period {
+                Picker("Miesiąc", selection: month) {
+                    ForEach(months, id: \.self) { Text(verbatim: CommissionPeriod.monthLabel($0)).tag($0) }
+                }
+                .labelsHidden().frame(width: 180)
+            }
+            if case .until = period {
+                DatePicker("Do dnia", selection: Binding(get: { untilDate }, set: { value in
+                    untilDate = value
+                    checked = []
+                    period = .until(DayDates.string(value))
+                }), displayedComponents: .date)
+                .labelsHidden().fixedSize()
+                Text("data eventu").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Sumy okresu jak w CRM: naliczone i zatwierdzone, wypłacone, do rozliczenia (po otwartych potrąceniach), prognoza.
+    private func periodTotals(_ rows: [EmployeeCommission]) -> some View {
+        var earned = 0, paid = 0, payable = 0, planned = 0
+        for row in rows where row.status != "cancelled" && !row.waiting {
+            let sign = row.isDeduction ? -1 : 1
+            if row.status == "planned" { planned += sign * CommissionText.cents(row.amount); continue }
+            earned += sign * CommissionText.cents(row.amount)
+            if !row.isDeduction {
+                paid += CommissionText.cents(row.paidAmount)
+                payable += row.remainingCents
+            } else if row.status == "approved" {
+                payable -= row.toOffsetCents
+            }
+        }
+        return HStack(spacing: 18) {
+            Text(verbatim: "Okres: " + period.label).foregroundStyle(.secondary)
+            Text(verbatim: "Naliczone: " + CommissionText.money(cents: earned))
+            Text(verbatim: "Wypłacone: " + CommissionText.money(cents: paid)).foregroundStyle(green)
+            Text(verbatim: "Do rozliczenia: " + CommissionText.money(cents: payable)).foregroundStyle(theme.accent)
+            if planned != 0 { Text(verbatim: "Planowane: " + CommissionText.money(cents: planned)).foregroundStyle(.secondary) }
+            Spacer(minLength: 0)
+        }
+        .font(.caption).monospacedDigit()
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder private func selectionBar(_ list: [EmployeeCommission]) -> some View {
+        let selectable = list.filter(\.payable)
+        let chosen = (account?.commissions ?? []).filter { checked.contains($0.id) && $0.payable }
+        let chosenCents = chosen.reduce(0) { $0 + $1.remainingCents }
+        let companies = Set(chosen.map { $0.companyId ?? "" })
+        let allChecked = !selectable.isEmpty && selectable.allSatisfy { checked.contains($0.id) }
+        if !selectable.isEmpty {
+            HStack(spacing: 10) {
+                if chosen.isEmpty {
+                    Text(verbatim: "Do rozliczenia w tym widoku: \(selectable.count) \(CommissionStatementCalc.commissionsWord(selectable.count)). Zaznacz eventy, za które się rozliczacie.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(verbatim: "Zaznaczono \(chosen.count) \(CommissionStatementCalc.commissionsWord(chosen.count)) · " + CommissionText.money(cents: chosenCents))
+                    if companies.count > 1 { Text("— różne marki, rozlicz osobno").foregroundStyle(red) }
+                }
+                Spacer(minLength: 8)
+                Button(allChecked ? "Odznacz wszystkie" : "Zaznacz wszystkie") {
+                    if allChecked { checked.subtract(selectable.map(\.id)) } else { checked.formUnion(selectable.map(\.id)) }
+                }
+                Button("Rozlicz zaznaczone…", systemImage: "checkmark.circle") {
+                    statementDraft = CommissionStatementDraft(selected: Set(chosen.map(\.id)), period: period)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(chosen.isEmpty || companies.count > 1)
+            }
+            .font(.callout)
+            .padding(10)
+            .background(theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
@@ -434,10 +594,20 @@ private struct CommissionHistoryEntry: Identifiable {
             .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(color)
     }
 
-    private func commissionRow(_ row: EmployeeCommission) -> some View {
+    private func commissionRow(_ row: EmployeeCommission, selecting: Bool) -> some View {
         let chip = CommissionText.chip(row, accent: theme.accent)
         let dateLine = [row.day.isEmpty ? "Bez daty eventu" : row.day, row.companyName ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let on = checked.contains(row.id)
         return HStack(alignment: .top, spacing: 14) {
+            if selecting {
+                Toggle("Rozlicz", isOn: Binding(get: { checked.contains(row.id) }, set: { value in
+                    if value { checked.insert(row.id) } else { checked.remove(row.id) }
+                }))
+                .toggleStyle(.checkbox).labelsHidden()
+                .disabled(!row.payable)
+                .opacity(row.payable ? 1 : 0)
+                .help(row.payable ? "Zaznacz do rozliczenia" : "")
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Button { state.showEvent(row.eventId) } label: {
                     Text(verbatim: row.eventName.isEmpty ? "Event" : row.eventName).fontWeight(.medium).multilineTextAlignment(.leading)
@@ -460,7 +630,7 @@ private struct CommissionHistoryEntry: Identifiable {
             action(row).frame(width: 180, alignment: .trailing)
         }
         .padding(12)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .background(on && row.payable ? theme.accent.opacity(0.08) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder private func details(_ row: EmployeeCommission) -> some View {

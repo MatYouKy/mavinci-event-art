@@ -99,7 +99,8 @@ export default function MyCommissionsPanel({ compact = false, className = '' }: 
   };
 
   const visibleGroups = compact ? groups.slice(0, COMPACT_EVENTS) : groups;
-  const ownHref = data?.employee_id ? `/crm/employees/${data.employee_id}` : null;
+  // Karta pracownika, zakładka „Prowizje” (u498) — lista, okresy i rozliczenia.
+  const ownHref = data?.employee_id ? `/crm/employees/${data.employee_id}?tab=commissions` : null;
 
   return (
     <section aria-labelledby="my-commissions-heading" className={`rounded-xl bg-[#1c1f33] ${compact ? 'p-5' : 'p-5 sm:p-6'} ${className}`}>

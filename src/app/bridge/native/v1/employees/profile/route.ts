@@ -5,7 +5,8 @@ import {
   emailAccounts, employeePermissions, qualifications, saveCertification, saveLicense, savePermissions, savePersonalAccount, saveSkill, deactivatePersonalAccount,
 } from '@/lib/native/teamProfile';
 import {
-  approveCommission, commissionAccount, commissionPayroll, deductCommission, payoutCommission, saveCommissionTerms, type CommissionReply,
+  approveCommission, commissionAccount, commissionPayroll, deductCommission, payoutCommission, saveCommissionStatement, saveCommissionTerms,
+  type CommissionReply,
 } from '@/lib/native/teamCommissions';
 import { composeSignatureHtml } from '@/lib/native/messages';
 
@@ -199,6 +200,9 @@ export async function POST(request: Request) {
         return reply(await deductCommission(ctx, body));
       case 'commissionPayroll':
         return reply(await commissionPayroll(ctx, 'employee', employeeId, body));
+      // Rozliczenie zaznaczonych prowizji z wyliczeniem (u498, jak „Rozlicz zaznaczone” w CRM).
+      case 'commissionStatement':
+        return reply(await saveCommissionStatement(ctx, 'employee', employeeId, body));
       case 'commissionTerms':
         if (!access.isAdmin) return failure('Prowizję pracownika ustawia administrator.', 403);
         return reply(await saveCommissionTerms(ctx, employeeId, data));

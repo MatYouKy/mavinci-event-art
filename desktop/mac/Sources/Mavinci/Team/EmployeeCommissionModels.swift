@@ -27,6 +27,9 @@ struct EmployeeCommissionAccount: Decodable {
     var stats: EmployeeCommissionStatsSet?
     /// Dzisiejsza data w Polsce (RRRR-MM-DD) według serwera.
     var today: String?
+    /// Rozliczenia (zestawienia) konta i stawki do wyliczenia (u498); `nil` — serwer albo baza bez rozliczeń.
+    var statements: [CommissionStatementRecord]?
+    var statementRates: CommissionStatementRates?
 }
 
 struct EmployeeCommissionTerms: Decodable, Equatable {

@@ -20,6 +20,7 @@ import {
   Award,
   Trash2,
   Loader2,
+  BadgePercent,
 } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { supabase } from '@/lib/supabase/browser';
@@ -40,6 +41,8 @@ import EmployeeEventsTab from '@/components/crm/employee/tabs/EmployeeEventsTab'
 import { EmployeeDocumentsTab } from '@/components/crm/employee/tabs/EmployeeDocumentsTab';
 import { PersonnelContractsPanel } from '@/components/crm/personnel/PersonnelContractsPanel';
 import EmployeeOverviewTab from '@/components/crm/employee/tabs/EmployeeOverviewTab';
+import EmployeeCommissionsTab from '@/components/crm/employee/tabs/EmployeeCommissionsTab';
+import { useInvoiceFinanceAccess } from '@/hooks/useInvoiceFinanceAccess';
 import EmployeeCompensationCard from '@/components/crm/personnel/EmployeeCompensationCard';
 import EmployeeSectionFrame, { type EmployeeSection } from '@/components/crm/employee/components/EmployeeSectionFrame';
 import { useDialog } from '@/contexts/DialogContext';
@@ -82,7 +85,7 @@ export default function EmployeeDetailPage() {
   const profileSearchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState<string>(() => {
     const tab = profileSearchParams.get('tab');
-    return tab === 'permissions' || tab === 'timeline' ? tab : 'overview';
+    return tab === 'permissions' || tab === 'timeline' || tab === 'commissions' ? tab : 'overview';
   });
   // Edycja sekcjami: każda karta ma własne „Edytuj / Zapisz” (jak karta sprzętu w Magazynie na Macu).
   const [editingSection, setEditingSection] = useState<EmployeeSection | null>(null);
@@ -136,6 +139,11 @@ export default function EmployeeDetailPage() {
   // Zdjęcie i kadry: jak sekcje karty (administrator, „Zarządzanie pracownikami” albo własny profil).
   const canEditPhoto = canEdit || isOwnProfile;
   const canViewOwnProfile = isOwnProfile || canEdit || isAdmin;
+  // Zakładka „Prowizje” (u498): własne konto albo dostęp do rozliczeń prowizji (jak commission_settlement_can_access w bazie —
+  // finanse wydarzeń albo działalności od poziomu „Faktury”). Dostęp do danych i tak sprawdza baza.
+  const { access: financeAccess } = useInvoiceFinanceAccess();
+  const canViewCommissions = isOwnProfile || isAdmin || canViewModule('finances')
+    || Boolean(financeAccess && (financeAccess.isAdmin || financeAccess.canViewEventFinance || financeAccess.invoiceViewCompanyIds.length > 0));
 
   const fetchEmployeeDetails = async (): Promise<boolean> => {
     try {
@@ -737,6 +745,7 @@ export default function EmployeeDetailPage() {
           ...(currentEmployee?.id === employeeId
             ? [{ id: 'tasks', label: 'Zadania', icon: CheckSquare }]
             : []),
+          ...(canViewCommissions ? [{ id: 'commissions', label: 'Prowizje', icon: BadgePercent }] : []),
           ...(canViewOwnProfile ? [{ id: 'events', label: 'Eventy', icon: Calendar }] : []),
           ...(canViewOwnProfile ? [{ id: 'timeline', label: 'Oś czasu', icon: Clock }] : []),
         ].map((tab) => (
@@ -803,8 +812,12 @@ export default function EmployeeDetailPage() {
           isAdmin={isAdmin}
           accessLevels={accessLevels}
           emailAccounts={emailAccounts}
-          isOwnProfile={isOwnProfile}
         />
+      )}
+
+      {/* Prowizje i ich rozliczenia (u498) — osobna zakładka; pracownik widzi własne (tylko do odczytu). */}
+      {activeTab === 'commissions' && canViewCommissions && (
+        <EmployeeCommissionsTab employeeId={employeeId} isAdmin={isAdmin} isOwnProfile={isOwnProfile} />
       )}
 
       {/* Dokumenty pracownika — Dysk → Pracownicy → pracownik → Dokumenty (ten sam folder w Finderze, na Macu i w telefonie). */}

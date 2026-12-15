@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo } from 'react';
 import { Mail } from 'lucide-react';
 import EmployeeAddressCardComponent from '../components/EmployeeAddressCardComponent';
 import EmployeeBasicInfoCardComponent from '../components/EmployeeBasicInfoCardComponent';
@@ -9,10 +9,6 @@ import EmployeeEmailAccountsCardComponent from '../components/EmployeeEmailAccou
 import EmployeeWebsiteVisibilityCardComponent from '../components/EmployeeWebsiteVisibilityCardComponent';
 import EmployeeStructureCard from '../components/EmployeeStructureCard';
 import EmployeeSectionFrame, { type EmployeeSection } from '../components/EmployeeSectionFrame';
-import { supabase } from '@/lib/supabase/browser';
-import CommissionAccountCard from '@/components/crm/commissions/CommissionAccountCard';
-import EmployeeSalesCommissionTermsCard from '@/components/crm/commissions/EmployeeSalesCommissionTermsCard';
-import MyCommissionsPanel from '@/components/crm/commissions/MyCommissionsPanel';
 
 interface EmployeeOverviewTabProps {
   employee: any;
@@ -29,8 +25,6 @@ interface EmployeeOverviewTabProps {
   isAdmin: boolean;
   accessLevels: any[];
   emailAccounts: any[];
-  /** Profil zalogowanego pracownika — „Moje prowizje” i własne warunki (tylko do odczytu). */
-  isOwnProfile?: boolean;
 }
 
 export const EmployeeOverviewTab: React.FC<EmployeeOverviewTabProps> = ({
@@ -46,25 +40,7 @@ export const EmployeeOverviewTab: React.FC<EmployeeOverviewTabProps> = ({
   isAdmin,
   accessLevels,
   emailAccounts,
-  isOwnProfile = false,
 }) => {
-  const [sellerEmployeeId, setSellerEmployeeId] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    setSellerEmployeeId(null);
-    supabase
-      .from('sales_partner_profiles')
-      .select('id')
-      .eq('employee_id', employee.id)
-      .in('status', ['active', 'onboarding'])
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (active && !error && data) setSellerEmployeeId(employee.id);
-      });
-    return () => {
-      active = false;
-    };
-  }, [employee.id]);
   const frame = (section: EmployeeSection, allowed: boolean) => ({
     section,
     editing: editingSection,
@@ -127,17 +103,8 @@ export const EmployeeOverviewTab: React.FC<EmployeeOverviewTabProps> = ({
         <EmployeeEmailAccountsCardComponent emailAccounts={emailAccounts} />
       )}
 
-      {/* Wynagrodzenie i koszt pracy (pensja / stawka) — w zakładce „Umowy i rozliczenia”. */}
-      {sellerEmployeeId === employee.id && <CommissionAccountCard accountType="employee" accountId={employee.id} />}
-
-      <EmployeeSalesCommissionTermsCard key={`sales-terms:${employee.id}`} employeeId={employee.id} isAdmin={isAdmin} isOwnProfile={isOwnProfile} />
-
-      {isOwnProfile && <MyCommissionsPanel className="lg:col-span-2" />}
-
-      {/* Administrator: rejestr prowizji pracownika (udział w sprzedaży), także bez profilu sprzedawcy. */}
-      {isAdmin && !isOwnProfile && sellerEmployeeId !== employee.id && (
-        <CommissionAccountCard className="lg:col-span-2" accountType="employee" accountId={employee.id} />
-      )}
+      {/* Wynagrodzenie i koszt pracy (pensja / stawka) — w zakładce „Umowy i rozliczenia”; prowizje i ich rozliczenia —
+          w zakładce „Prowizje” (u498). */}
     </div>
   );
 };

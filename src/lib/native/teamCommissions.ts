@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { NativeContext } from './auth';
 import type { CommissionSettlement } from '@/lib/CRM/events/commissionSettlements';
 import { buildCommissionSettlementStats } from '@/lib/CRM/events/commissionSettlementStats';
+import { commissionStatementParams, parseCommissionStatement, parseCommissionStatements } from '@/lib/CRM/events/commissionStatements';
 
 /*
  * Konto prowizji w aplikacji na Maca — zakładka „Prowizje” karty pracownika (konto `employee`) i sekcja „Prowizje i narzuty”
@@ -16,6 +17,10 @@ import { buildCommissionSettlementStats } from '@/lib/CRM/events/commissionSettl
  * wypłaty albo to samo wydarzenie — jak w bazie), potem wypłata pozostałej kwoty każdej zaznaczonej prowizji z jedną datą, numerem
  * listy płac i opisem. Klucz operacji zależy od klucza rozliczenia i salda przed zapisem: ponowienie po niepewnej odpowiedzi daje ten sam
  * klucz (baza nie zapisze drugi raz), a po zapisanej operacji saldo jest już inne. Tokenem pracownika — uprawnienia sprawdza baza.
+ *
+ * Rozliczenie (u498, `commissionStatement`): zaznaczone prowizje jednym zapisem w bazie (`save_commission_statement` — potrącenia,
+ * wypłaty i zestawienie z wyliczeniem w jednej transakcji), jak „Rozlicz zaznaczone” w CRM. Konto zwraca też rozliczenia
+ * (`statements`) i stawki do podglądu wyliczenia (`statementRates`); przed migracją 20261215100000 — `null`.
  */
 
 type Row = Record<string, any>;
@@ -206,6 +211,8 @@ export async function commissionAccount(ctx: NativeContext, accountType: Commiss
   }
   // Warunki „Prowizja od sprzedaży” dotyczą pracownika; warunki sprzedawcy są w jego karcie (marki).
   const terms = accountType === 'employee' ? await loadTerms(ctx, accountId, own) : null;
+  const statementsReply = await ctx.supabase.rpc('get_commission_statements', { p_account_type: accountType, p_account_id: accountId });
+  const statements = statementsReply.error ? null : parseCommissionStatements(statementsReply.data);
   const persons = account.canManage ? await commissionPersons(ctx, account.rows.map((row) => row.id)) : new Map<string, CommissionPerson>();
   const companies = new Map<string, { name: string; rows: CommissionSettlement[] }>();
   for (const row of account.rows) {
@@ -225,7 +232,49 @@ export async function commissionAccount(ctx: NativeContext, accountType: Commiss
         .sort((a, b) => a.name.localeCompare(b.name, 'pl')),
     },
     today: warsawToday(),
+    statements: statements ? statements.statements.map(statementJson) : null,
+    statementRates: statements ? statements.rates : null,
   } };
+}
+
+/** Rozliczenie dla aplikacji (camelCase, jak reszta konta prowizji). */
+function statementJson(statement: NonNullable<ReturnType<typeof parseCommissionStatement>>) {
+  return {
+    id: statement.id,
+    companyId: statement.my_company_id,
+    companyName: statement.company_name,
+    method: statement.method,
+    periodFrom: statement.period_from,
+    periodTo: statement.period_to,
+    paymentDate: statement.payment_date,
+    reference: statement.reference,
+    note: statement.note,
+    commissionsAmount: statement.commissions_amount,
+    offsetAmount: statement.offset_amount,
+    amount: statement.amount,
+    grossAmount: statement.gross_amount,
+    employeeSocialAmount: statement.employee_social_amount,
+    healthAmount: statement.health_amount,
+    pitAmount: statement.pit_amount,
+    employerSocialAmount: statement.employer_social_amount,
+    employerCostAmount: statement.employer_cost_amount,
+    citRate: statement.cit_rate,
+    citAmount: statement.cit_amount,
+    dividendRate: statement.dividend_rate,
+    dividendTaxAmount: statement.dividend_tax_amount,
+    payoutAmount: statement.payout_amount,
+    rates: statement.rates,
+    createdAt: statement.created_at,
+    createdByName: statement.created_by_name,
+    items: statement.items.map((item) => ({
+      commissionId: item.commission_id,
+      kind: item.kind,
+      amount: item.amount,
+      eventId: item.event_id,
+      eventName: item.event_name,
+      eventDate: item.event_date,
+    })),
+  };
 }
 
 // MARK: Pojedyncze czynności (jak `/bridge/commissions/settlements` i `CommissionSettlementsPanel`)
@@ -438,4 +487,22 @@ export async function commissionPayroll(ctx: NativeContext, accountType: Commiss
     done: errors === 0, stopped: false, uncertain, lines, paid: paidCents / 100, offset: offsetCents / 100,
     message: errors ? `Nie zapisano ${errors} z ${ordered.length} wypłat — szczegóły na liście.` : null,
   } };
+}
+
+// MARK: Rozliczenie (zestawienie) — jak „Rozlicz zaznaczone” w CRM
+
+export async function saveCommissionStatement(ctx: NativeContext, accountType: CommissionAccountType, accountId: string, body: Row): Promise<CommissionReply<Row>> {
+  const checked = commissionStatementParams(body, { type: accountType, id: accountId });
+  if (!checked.ok) return fail(checked.error);
+  const { data, error } = await ctx.supabase.rpc('save_commission_statement', checked.params);
+  if (error) {
+    if (['PGRST202', '42883', '42P01', '42703'].includes(error.code || '')) {
+      return fail('Rozliczenia prowizji wymagają aktualizacji bazy danych (migracja 20261215100000).', 503);
+    }
+    return dbFailure(error, 'Nie udało się potwierdzić zapisu rozliczenia. Ponów — ten sam identyfikator nie zapisze go drugi raz.');
+  }
+  const result = (data || {}) as Row;
+  const statement = parseCommissionStatement(result.statement);
+  if (result.ok !== true || !statement) return fail('Brak potwierdzenia zapisu rozliczenia. Ponów — nie zapisze się drugi raz.', 500);
+  return { ok: true, data: { ok: true, duplicate: result.duplicate === true, statement: statementJson(statement) } };
 }

@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server.app';
 import type { CommissionSettlementsResponse } from '@/lib/CRM/events/commissionSettlements';
+import { parseCommissionStatements } from '@/lib/CRM/events/commissionStatements';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,6 +57,11 @@ export async function GET(request: Request) {
     // never grants access to another seller's commission or internal cost.
     const result = data as CommissionSettlementsResponse;
     if (eventId) result.commissions = result.commissions.filter(row => row.event_id === eventId);
+    // Rozliczenia (zestawienia) konta — karta osoby w CRM. Brak funkcji w bazie (przed migracją) nie blokuje listy prowizji.
+    if (mode === 'crm' && !eventId) {
+      const statements = await client.rpc('get_commission_statements', { p_account_type: accountType, p_account_id: accountId });
+      result.statements = statements.error ? null : parseCommissionStatements(statements.data);
+    }
     return NextResponse.json(result, {
       headers: { 'Cache-Control': 'private, no-store' },
     });

@@ -3821,3 +3821,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 
 - **CRM**: `/crm/invoices/[id]` nie wymaga już starego `invoices_view` / `invoices_manage` (nic nie nadają) — dostęp rozstrzyga `get_invoice_finance_access` (poziom w „Finansach według działalności”, zakres „Faktury za własne eventy”). Wcześniej osoba z poziomem w działalności, ale bez starego zakresu, po wystawieniu faktury była odsyłana na pulpit i nie mogła wysłać faktury do KSeF.
 - **Mac**: karta faktury korzysta z serwera natywnego (bez starego zakresu) — bez zmian. **Telefon**: nie dotyczy. Bez migracji.
+
+## u498 — Prowizje: osobna zakładka, okresy, „Rozlicz zaznaczone” z wyliczeniem i lista rozliczeń
+
+- **CRM**: zakładka „Prowizje” na karcie pracownika (wcześniej rejestr w „Przeglądzie”): warunki „Prowizja od sprzedaży” i panel rozliczeń. Panel (także konta sprzedawców, kontaktów, organizacji): okres listy (miesiąc, nierozliczone do dnia), zaznaczanie eventów, „Rozlicz zaznaczone…” — sposób (z wynagrodzeniem: nasze netto = brutto, szacunek netto na konto; gotówka z zysku: CIT i podatek od dywidendy, na rękę; faktura / inny), wyliczenie, zapis jednym wywołaniem (`save_commission_statement`), lista „Rozliczenia” z pełnym wyliczeniem — widzi ją też sam pracownik. Opis: `docs/commission-statements.md`.
+- **Mac**: to samo w zakładce „Prowizje” (pracownik) i „Prowizje i narzuty” (sprzedawca): okres, zaznaczanie, „Rozlicz zaznaczone…” / „Rozlicz prowizje…” (`CommissionStatementSheet`), widok „Rozliczenia”. Serwer bez rozliczeń — dotychczasowe „Rozlicz przy wypłacie”.
+- **Telefon**: bez zakładki prowizji pracownika — nie dotyczy (później).
+- **Migracja 20261215100000** (uruchomić przed wdrożeniem): `commission_statements`, `commission_statement_items`, `get_commission_statements`, `save_commission_statement`.
