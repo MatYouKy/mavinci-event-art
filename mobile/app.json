@@ -67,7 +67,8 @@
       "expo-video",
       "./plugins/withMavinciFiles",
       "./plugins/withMavinciWidgets",
-      "./plugins/withMavinciWatch"
+      "./plugins/withMavinciWatch",
+      "./plugins/withMavinciLocalNetwork"
     ],
     "ios": {
       "supportsTablet": true,

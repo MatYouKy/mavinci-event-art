@@ -975,7 +975,7 @@ export class SceneRenderer {
       return;
     }
     this.lighting = { ambient: Math.min(1, Math.max(0, lighting.ambient / 100)), haze: Math.min(1, Math.max(0, lighting.haze / 100)) };
-    const lit = lights.filter((l) => l.level > 0);
+    const lit = lights.filter((l) => l.level > 0 || l.cellLooks?.some((cell) => cell.level > 0));
     const surface = lit.slice(0, MAX_LIGHTS);
     const data = new Float32Array(Math.max(1, surface.length) * LIGHT_TEXELS * 4);
     const beams: number[] = [];
@@ -1006,10 +1006,13 @@ export class SceneRenderer {
       beams.push(o[0], o[1], o[2], l.aperture, d[0], d[1], d[2], l.aperture + length * Math.tan(half), r, g, b, strength, length, 0, 0, 0);
       // Poświaty zwrócone w kierunku świecenia (u453: odblask w kuli lustrzanej — do głowy, `cellDir`).
       const hd = l.cellDir ? normalize(toGl(l.cellDir[0], l.cellDir[1], l.cellDir[2])) : d;
-      for (const cell of l.cells) {
+      l.cells.forEach((cell, j) => {
         const c = toGl(cell[0], cell[1], cell[2]);
-        halos.push(c[0], c[1], c[2], Math.max(0.02, l.cellRadius * 3.2), r, g, b, l.level * 0.9, hd[0], hd[1], hd[2], 0);
-      }
+        // na żywo (Mavinci LIVE): każda komórka swoją barwą i jasnością
+        const own = l.cellLooks?.[j];
+        const [cr, cg, cb] = own ? lightRgb(own.color) : [r, g, b];
+        halos.push(c[0], c[1], c[2], Math.max(0.02, l.cellRadius * 3.2), cr, cg, cb, (own ? own.level : l.level) * 0.9, hd[0], hd[1], hd[2], 0);
+      });
     });
     this.writeLights(data, Math.max(1, surface.length));
     this.lightCount = surface.length;

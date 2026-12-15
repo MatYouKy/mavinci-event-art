@@ -896,6 +896,16 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
 - **Suwaki z polami** — skala [%] (suwak 1–400%, pole 1–1000%) i przesunięcie w prawo / w dół [px] (suwak ± szerokość / wysokość płótna, pole ± dwie) mają suwak i pole liczby obok siebie (CRM i Mac).
 - **Pola liczb na Macu** — „−” / „+” obok pól i strzałki góra / dół z klawiatury, gdy pole ma fokus: zmiana o krok pola (z Shift — o 10 kroków), nowa wartość od razu w polu, kursor zostaje w polu (wszystkie pola liczb z „−” / „+” w aplikacji, także poza wizualizatorem; liczba wpisana, a jeszcze niezatwierdzona, jest punktem wyjścia). Pola położenia i wymiarów elementów wizualizatora oraz makiety ekranu używają nowego pola liczby (`NumberField`; z suwakiem — `SliderNumberField`), pozostałe dotychczasowych pól (`numberStepper`). W CRM pola liczb (`<input type="number">`) robią to same.
 
+## Światła na żywo z Mavinci LIVE (Light Desk)
+
+Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami
+DMX (uniwersum i adres z „Adresy DMX”), położenie na rzucie (względem przedniej krawędzi sceny) i grupy — to patch i plan sceny
+Light Desk. Potem nadaje co 100 ms wygląd urządzeń (jasność, kolor, pochylenie i obrót głów) na prywatnym kanale Realtime
+`light-live:<id wizualizacji>` (migracja `20261214201707_light_live_channel.sql`; dostęp do kanału = dostęp do wizualizacji).
+W edytorze przycisk „Na żywo z Mavinci LIVE” włącza światła w widoku i rysuje je z tych wiadomości (`visualizationLive.ts`,
+`useLightLive.ts`): nic nie trafia do sceny, a do wyłączenia podglądu scena jest tylko do oglądania. Tylko CRM w przeglądarce —
+aplikacja mobilna i Mac nie mają podglądu na żywo.
+
 ## Ograniczenia, które trzeba znać
 
 - LibreDWG pomija część zaawansowanych obiektów nowszych wersji DWG. Odnośniki zewnętrzne (XREF) trzeba wcześniej związać w AutoCAD.

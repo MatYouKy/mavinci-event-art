@@ -89,7 +89,8 @@ export type ModuleName =
   | 'time_tracking'
   | 'databases'
   | 'invoices'
-  | 'tenders';
+  | 'tenders'
+  | 'mavinci_live';
 
 export interface MenuItem {
   icon: string;
@@ -149,6 +150,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { icon: 'clock', label: 'Czas pracy', screen: 'TimeTracking', module: 'time_tracking' },
   { icon: 'users', label: 'Pracownicy', screen: 'Employees', module: 'employees' },
   { icon: 'truck', label: 'Flota', screen: 'Fleet', module: 'fleet' },
+  { icon: 'radio', label: 'Mavinci LIVE', screen: 'MavinciLive', module: 'mavinci_live' },
   { icon: 'package', label: 'Sprzęt', screen: 'Equipment', module: 'equipment' },
   { icon: 'repeat', label: 'Rental', screen: 'Rental', anyPermissions: RENTAL_PERMISSIONS },
   { icon: 'shopping-cart', label: 'Zakupy', screen: 'Purchases', visibleFor: (employee) => canOpenPurchases(employee) },

@@ -13,6 +13,7 @@ import {
   mirrorBallTiles, type FixtureAim, type FixtureLook,
 } from './visualizationStructures';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from './visualizationScene';
+import { liveCellIndex, mixLiveCells } from './visualizationLive';
 
 /** Grafika w magazynie wizualizacji (jak `GRAPHIC_PATH` w `visualizationScene.ts` — tu bez importu, by nie zapętlić modułów). */
 const GRAPHIC_FILE = /^grafika\/[0-9a-f]{16}\.png$/;
@@ -310,7 +311,14 @@ export interface SceneLight {
   length: number;
   /** Gobo (u423) i układ tarczy w snopie (`goboFrame`); `null` — bez gobo. */
   gobo: (FixtureGobo & { u: V3; v: V3 }) | null;
+  /** Na żywo z Mavinci LIVE: barwa i jasność 0–1 każdej komórki (`cells`) osobno — żarówki, diody, segmenty. */
+  cellLooks?: Array<{ color: string; level: number }>;
+  /** Na żywo: szkło / korpus z własnym kolorem (aura Portmana); brak — szkło w barwie światła. */
+  glass?: { color: string; level: number };
 }
+
+/** Na żywo z Mavinci LIVE: piksele i korpus urządzeń (`visualizationLive.ts`). */
+export type SceneLiveCells = Record<string, { px?: Array<[number, string]>; b?: [number, string] }>;
 
 /** Snop najdalej na tyle metrów (duże sale, światło w otwartą przestrzeń). */
 export const BEAM_REACH_M = 30;
@@ -423,6 +431,7 @@ function mirrorReflections(light: SceneLight, ball: MirrorBallSpot, count: numbe
  */
 export function sceneLights(
   items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null, ceiling: number, walls: number[],
+  live: SceneLiveCells | null = null,
 ): SceneLight[] {
   const out: SceneLight[] = [];
   // Światła głów ruchomych spot / beam (jedna soczewka) — tylko one odbijają się od kul lustrzanych (u453).
@@ -445,13 +454,35 @@ export function sceneLights(
     const gobo = fixtureGobo(item, entry);
     const frame = gobo ? goboFrame(dir, gobo.angle) : null;
     const spot = fixtureKind(type) === 'moving_head' && fixtureLook(entry) === 'lens';
+    // Na żywo (Mavinci LIVE): każda komórka lampy z własną barwą i jasnością; snop odcinka — z jego komórek.
+    const px = live?.[item.id]?.px;
+    const cellLooks = px?.length && beam.cells.length
+      ? beam.cells.map((_, j) => {
+        const cell = px[liveCellIndex(j, beam.cells.length, px.length, fixtureSpec(entry)?.portman === 'p1')];
+        return { color: cell[1], level: cell[0] / 100 };
+      })
+      : null;
+    const body = live?.[item.id]?.b;
     // Belka LED (u414) świeci z kilku odcinków wzdłuż belki — poświaty sekcji przy pierwszym.
     beam.origins.forEach((local, k) => {
       const origin = place(local);
+      let color = light.color;
+      let level = light.on ? light.level / 100 : 0;
+      if (px?.length) {
+        // odcinek k z O: piksele z jego części lampy (cała lampa — gdy jeden snop)
+        const n = beam.origins.length;
+        const from = Math.floor((k * px.length) / n);
+        const to = Math.max(from + 1, Math.floor(((k + 1) * px.length) / n));
+        const [l, c] = mixLiveCells(px.slice(from, to));
+        color = c;
+        level = l / 100;
+      }
       const made: SceneLight = {
-        itemId: item.id, origin, dir, color: light.color, level: light.on ? light.level / 100 : 0, beam: light.beam,
+        itemId: item.id, origin, dir, color, level, beam: light.beam,
         aperture: beam.aperture, cells: k === 0 ? beam.cells.map(place) : [], cellRadius: beam.radius,
         length: beamLength(origin, dir, ceiling, walls), gobo: gobo && frame ? { ...gobo, ...frame } : null,
+        ...(k === 0 && cellLooks ? { cellLooks } : {}),
+        ...(body ? { glass: { color: body[1], level: body[0] / 100 } } : {}),
       };
       out.push(made);
       if (spot && made.level > 0) spots.push(made);

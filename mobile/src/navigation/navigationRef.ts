@@ -36,6 +36,7 @@ const MENU_TAB_SCREENS = new Set([
 /** Ekrany otwierane z działu menu — w menu podświetlony jest ten dział. */
 const MENU_SECTION_OF: Record<string, string> = {
   Presentation: 'Presentations',
+  MavinciLive: 'MavinciLive',
   ShowcaseOffer: 'Presentations',
   SocialPost: 'SocialMedia',
   SocialQuickPost: 'SocialMedia',

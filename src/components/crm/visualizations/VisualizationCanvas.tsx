@@ -23,7 +23,7 @@ import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/
 import { loadMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyerCad';
 import { libraryModel, loadLibraryModel } from '@/lib/CRM/visualizations/visualizationLibrary';
 import { FIXTURE_GLOW } from '@/lib/CRM/visualizations/visualizationStructures';
-import { LIGHTING_DEFAULT, glowColor, sceneLights, type SceneLighting } from '@/lib/CRM/visualizations/visualizationLights';
+import { LIGHTING_DEFAULT, glowColor, sceneLights, type SceneLighting, type SceneLiveCells } from '@/lib/CRM/visualizations/visualizationLights';
 import {
   CORNER_ANGLE_STEP, CORNER_ANGLE_STEP_SHIFT, CORNER_ANGLE_TOLERANCE, FLOOR_ZONE_DEFAULT, ROOM_SHAPE_COLORS, roomShapeCorner, roomShapeFromDrag, roomShapeRing,
   roomSnapTargets, snapCornerAngles, snapRoomPoint, snapRoomShapeMove,
@@ -156,6 +156,8 @@ interface Props {
    */
   lighting?: SceneLighting | null;
   onLightingChange?: ((lighting: SceneLighting) => void) | null;
+  /** Na żywo z Mavinci LIVE: piksele i korpus urządzeń (`visualizationLive.ts`); podane — światła zawsze włączone. */
+  liveCells?: SceneLiveCells | null;
 }
 
 /** Warstwy pomocnicze widoku (zapamiętane w przeglądarce). */
@@ -341,12 +343,44 @@ function referenceSegment(ref: SceneReference, bounds: [number, number, number, 
   return [mx - ux, my - uy, mx + ux, my + uy];
 }
 
+/** Najbliżej punktu obrotu w widoku 3D [m]; dalsze przybliżanie przesuwa kamerę do przodu. */
+const ORBIT_MIN_DISTANCE = 0.3;
+
+/**
+ * Przybliżanie w widoku 3D jak w programach 3D (Capture, MagicQ): w stronę punktu pod kursorem (`toward`, układ rzutu), a przy
+ * samym punkcie obrotu kamera jedzie dalej do przodu razem z nim — można podejść do lampy na kilka centymetrów.
+ */
+function perspectiveZoom(cam: Camera, factor: number, toward: Vec3 | null) {
+  if (factor < 1 && toward) {
+    const k = 1 - factor;
+    cam.target = [cam.target[0] + (toward[0] - cam.target[0]) * k, cam.target[1] + (toward[1] - cam.target[1]) * k, cam.target[2] + (toward[2] - cam.target[2]) * k];
+  }
+  const next = cam.distance * factor;
+  if (factor >= 1 || next >= ORBIT_MIN_DISTANCE) {
+    cam.distance = Math.min(2000, Math.max(ORBIT_MIN_DISTANCE, next));
+    return;
+  }
+  // przy punkcie obrotu: krok do przodu wzdłuż kierunku patrzenia (ok. 15 cm na ruch kółka)
+  const step = Math.max(0.02, (1 - factor) * 2);
+  const e = rad(cam.elevation);
+  const a = rad(cam.azimuth);
+  cam.target = [
+    cam.target[0] - step * Math.cos(e) * Math.cos(a),
+    cam.target[1] - step * Math.cos(e) * Math.sin(a),
+    Math.max(0, cam.target[2] - step * Math.sin(e)),
+  ];
+  cam.distance = ORBIT_MIN_DISTANCE;
+}
+
+/** Renderer na płótno — przy ponownym montażu (Strict Mode) ten sam, bez drugiego kontekstu WebGL. */
+const CANVAS_RENDERERS = new WeakMap<HTMLCanvasElement, SceneRenderer>();
+
 export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
   axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor, viewer = false, hidden,
   onQuickLink = null, onDragCopy = null, onCabinet = null, onLocked = null,
-  lighting = null, onLightingChange = null,
+  lighting = null, onLightingChange = null, liveCells = null,
 }: Props) {
   const selectedId = selection.length === 1 ? selection[0] : null;
   const selectedSet = useMemo(() => new Set(selection), [selection]);
@@ -380,7 +414,9 @@ export default function VisualizationCanvas({
   const camera = useRef<Camera>({ target: [0, 0, 0], azimuth: -35, elevation: 38, distance: 30, span: 15, walk: { x: 0, y: 0, heading: 0, pitch: 0, eye: EYE_HEIGHT } });
   // Światła (u413): ustawienia sceny (edytor — zapis w scenie) albo tylko tego widoku (link dla klienta, bez prawa zmian).
   const [ownLighting, setOwnLighting] = useState<SceneLighting>(() => ({ ...LIGHTING_DEFAULT, ...(lighting ?? {}) }));
-  const light: SceneLighting = onLightingChange ? { ...LIGHTING_DEFAULT, ...(lighting ?? {}) } : ownLighting;
+  const sceneLight: SceneLighting = onLightingChange ? { ...LIGHTING_DEFAULT, ...(lighting ?? {}) } : ownLighting;
+  // na żywo z Mavinci LIVE światła są zawsze włączone (sala i dym — jak w ustawieniach)
+  const light: SceneLighting = liveCells ? { ...sceneLight, on: true } : sceneLight;
   const setLight = (patch: Partial<SceneLighting>) => {
     const next = { ...light, ...patch };
     if (onLightingChange) onLightingChange(next);
@@ -514,7 +550,9 @@ export default function VisualizationCanvas({
     const canvas = glCanvas.current;
     if (!canvas) return;
     try {
-      renderer.current = new SceneRenderer(canvas);
+      // Ponowny montaż na tym samym płótnie (React Strict Mode w trybie deweloperskim) — ten sam renderer i kontekst.
+      renderer.current = CANVAS_RENDERERS.get(canvas) ?? new SceneRenderer(canvas);
+      CANVAS_RENDERERS.set(canvas, renderer.current);
     } catch (error) {
       setFailed(error instanceof Error ? error.message : 'Nie udało się uruchomić widoku 3D.');
     }
@@ -522,9 +560,17 @@ export default function VisualizationCanvas({
     canvas.addEventListener('webglcontextlost', lost);
     return () => {
       canvas.removeEventListener('webglcontextlost', lost);
+      // bez wyzerowania `requestDraw` uważałby, że klatka już czeka — widok zostawał czarny
       if (frame.current !== null) cancelAnimationFrame(frame.current);
-      renderer.current?.dispose();
+      frame.current = null;
+      const r = renderer.current;
       renderer.current = null;
+      // zwolnienie karty graficznej dopiero, gdy płótno naprawdę zniknęło ze strony
+      window.setTimeout(() => {
+        if (canvas.isConnected) return;
+        CANVAS_RENDERERS.delete(canvas);
+        r?.dispose();
+      }, 0);
     };
   }, []);
 
@@ -696,8 +742,8 @@ export default function VisualizationCanvas({
   // Światła urządzeń (u413): położenie, kierunek i snop do podłogi, sufitu albo ściany — tylko z włączonymi światłami.
   const lightsOn = light.on;
   const lights = useMemo(
-    () => (lightsOn ? sceneLights(items.filter((item) => !hidden?.(item)), entryOf, ceiling, venue.segments) : []),
-    [lightsOn, items, hidden, entryOf, ceiling, venue.segments],
+    () => (lightsOn ? sceneLights(items.filter((item) => !hidden?.(item)), entryOf, ceiling, venue.segments, liveCells ?? null) : []),
+    [lightsOn, items, hidden, entryOf, ceiling, venue.segments, liveCells],
   );
   // „Świeci X z Y urządzeń” — urządzenia, nie snopy (belka LED świeci z kilku odcinków, kula lustrzana odbija światło — u453).
   const lightStats = useMemo(() => {
@@ -718,12 +764,14 @@ export default function VisualizationCanvas({
         // Szkło świeci pełną jasnością, odbłyśnik lampy retro — połową (`FIXTURE_GLOW`, u414).
         const share = lit && solid.mesh ? FIXTURE_GLOW.get(solid.color) : undefined;
         const glass = share !== undefined;
-        const base = glass && lit ? { ...solid, color: glowColor({ color: lit.color, level: lit.level * share }) } : solid;
+        // na żywo: szkło / korpus z własnym kolorem (aura Portmana)
+        const glassLook = lit?.glass ?? lit;
+        const base = glass && lit && glassLook ? { ...solid, color: glowColor({ color: glassLook.color, level: glassLook.level * share }) } : solid;
         // Płomienie świec na stołach (u473) świecą (sam kolor, bez cieniowania) — jak na Macu.
         const flame = !dim && !!solid.mesh && solid.mesh.key.endsWith(':flame');
         return {
           solid: dim ? { ...base, opacity: base.opacity * 0.3 } : base, selected: selectedSet.has(item.id),
-          glow: (glass && !dim && !!lit && lit.level > 0) || flame,
+          glow: (glass && !dim && !!lit && (lit.glass ?? lit).level > 0) || flame,
         };
       });
     });
@@ -1118,7 +1166,7 @@ export default function VisualizationCanvas({
   const zoomBy = (factor: number) => {
     const cam = camera.current;
     if (state.current.mode === 'walk') { walkStep(Math.max(-1, Math.min(1, (1 - factor) * 6))); return; }
-    if (state.current.mode === 'perspective') cam.distance = Math.min(2000, Math.max(1, cam.distance * factor));
+    if (state.current.mode === 'perspective') perspectiveZoom(cam, factor, null);
     else cam.span = Math.min(1000, Math.max(0.5, cam.span * factor));
     requestDraw();
   };
@@ -1656,6 +1704,14 @@ export default function VisualizationCanvas({
     if (p) onDrop(choice, { x: snap(p[0], 0.05), y: snap(p[1], 0.05) });
   };
 
+  /** Punkt pod kursorem do przybliżania w 3D (aktualne funkcje trafiania — efekt kółka powstaje raz). */
+  const zoomPoint = useRef<(clientX: number, clientY: number) => Vec3 | null>(() => null);
+  zoomPoint.current = (clientX, clientY) => {
+    const look = ray(clientX, clientY);
+    const under = look ? pickItem(look.origin, look.dir, live.current.filter((i) => hittable(i) && !hidden?.(i)), entryOf, ceiling) : null;
+    return pivotAt(clientX, clientY, under?.point ?? null);
+  };
+
   // Kółko / gest: przybliżenie (w rzutach wokół kursora).
   useEffect(() => {
     const el = glCanvas.current;
@@ -1676,7 +1732,8 @@ export default function VisualizationCanvas({
         w.x += Math.cos(rad(w.heading)) * step;
         w.y += Math.sin(rad(w.heading)) * step;
       } else if (s.mode === 'perspective') {
-        cam.distance = Math.min(2000, Math.max(1, cam.distance * factor));
+        // w stronę elementu albo podłogi pod kursorem
+        perspectiveZoom(cam, factor, zoomPoint.current(event.clientX, event.clientY));
       } else {
         const rect = el.getBoundingClientRect();
         const { view } = cameraMatrices(s.mode, cam, s.audience, s.size.w, s.size.h);

@@ -12,6 +12,7 @@ import StackBackButton, { usesStackBackButton } from './StackBackButton';
 
 import LoginScreen from '../screens/LoginScreen';
 import MainTabNavigator from './MainTabNavigator';
+import MavinciLiveScreen from '../screens/MavinciLiveScreen';
 import NotificationsScreen from '../screens/NotificationsScreen';
 import EmailMessageDetailScreen from '../screens/EmailMessageDetailScreen';
 import MailComposeScreen, { type MailComposeMode } from '../screens/MailComposeScreen';
@@ -78,6 +79,8 @@ export type RootStackParamList = {
   /** Strefa sprzedawcy → Prezentacje: działy i karty na spotkania z klientami (podgląd jak u klienta). */
   Presentations: undefined;
   Presentation: { id: string; title?: string };
+  /** Mavinci LIVE: pełny ekran sterowania realizacją (iPad), powrót przyciskiem „CRM”. */
+  MavinciLive: undefined;
   /**
    * Oferta ze spotkania (koszyk z pokazu, klient, utworzenie oferty i PDF); `configure` — konfigurator sceny lub ekranu LED na start;
    * `inquiry` — oferta do zapytania z karty zapytania (klient i zapytanie od razu w szkicu).
@@ -119,7 +122,7 @@ export type RootStackParamList = {
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 /** Ekrany pełnoekranowe bez stałego paska bocznego tabletu (prezentacja u klienta — cały ekran dla karty). */
-const SIDEBAR_HIDDEN = new Set(['Presentation']);
+const SIDEBAR_HIDDEN = new Set(['Presentation', 'MavinciLive']);
 
 export default function RootNavigator() {
   const { session, loading } = useAuth();
@@ -348,6 +351,11 @@ export default function RootNavigator() {
                       <HelpButton label="Instrukcja prezentacji z przykładem" onPress={() => navigation.navigate('SellerHelp', { audience: 'presentations' })} />
                     ),
                   })}
+                />
+                <Stack.Screen
+                  name="MavinciLive"
+                  component={MavinciLiveScreen}
+                  options={{ headerShown: false, gestureEnabled: false }}
                 />
                 <Stack.Screen
                   name="Presentation"

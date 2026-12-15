@@ -8,7 +8,7 @@ import {
   AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
   Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
   ChevronDown, ChevronUp, Film, ImageMinus, ImagePlus, Lock, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, Unlock,
-  Monitor, Unlink, UserRound, X,
+  Monitor, Radio, Unlink, UserRound, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -99,6 +99,8 @@ import {
 } from '@/lib/CRM/visualizations/visualizationStructures';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
+import { useLightLive } from './useLightLive';
+import { withLiveLooks } from '@/lib/CRM/visualizations/visualizationLive';
 import VisualizationPalette, { type PaletteChoice } from './VisualizationPalette';
 import VisualizationSceneList from './VisualizationSceneList';
 import VisualizationSceneMenu, { type SceneMenuEntry } from './VisualizationSceneMenu';
@@ -230,6 +232,13 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   roomRef.current = room;
   /** Oś symetrii (ręczna — inaczej oś sceny) i przejście między stołami — zapisywane razem ze sceną. */
   const [settings, setSettings] = useState<SceneSettings>({ axis: null, clearance: null, reference: null, floor: null, lighting: null });
+  /**
+   * Światła na żywo z Mavinci LIVE (Light Desk, `visualizationLive.ts`): wygląd urządzeń tylko w widoku — bez zapisu w scenie;
+   * w tym czasie scena jest tylko do podglądu (przesunięcie zapisałoby światła z konsoli).
+   */
+  const [liveOn, setLiveOn] = useState(false);
+  const live = useLightLive(id, liveOn);
+  const shownItems = useMemo(() => (liveOn ? withLiveLooks(items, live.looks) : items), [liveOn, items, live.looks]);
   /** Grafiki na ekranach: ścieżka (`params.image`) → podpisany adres podglądu (u398). */
   const [graphicUrls, setGraphicUrls] = useState<Record<string, string>>({});
   /** Wybór pliku grafiki dla elementu (ukryte pole pliku). */
@@ -2070,6 +2079,22 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             </VisualizationHint>
           ))}
         </div>
+        <VisualizationHint placement="bottom" title="Na żywo z Mavinci LIVE"
+          text="Światła z Light Desk w Mavinci LIVE (kolor, jasność, kierunek głów) w widoku tej wizualizacji. W Mavinci LIVE: Light DMX → Wizualizacja i sieć → import z tej wizualizacji i „Wysyłaj światła do CRM”. Podgląd nie zmienia sceny; w tym czasie edycja jest wyłączona.">
+          <button type="button" onClick={() => setLiveOn((on) => !on)} aria-pressed={liveOn}
+            className={liveOn ? `${primaryButton}` : secondaryButton}>
+            <Radio className="h-4 w-4" />Na żywo z Mavinci LIVE
+          </button>
+        </VisualizationHint>
+        {liveOn && (
+          <span className={`text-xs ${live.state === 'live' ? 'text-emerald-300' : live.state === 'error' ? 'text-red-300' : 'text-amber-300'}`}>
+            {live.state === 'live' ? `Odbiór · ${Object.keys(live.looks ?? {}).length} urządzeń`
+              : live.state === 'error' ? 'Brak dostępu do kanału (migracja 20261214201707?)'
+              : live.state === 'stale' ? 'Mavinci LIVE przestał nadawać'
+              : live.state === 'waiting' ? 'Czekam na Mavinci LIVE…'
+              : 'Łączenie…'}
+          </span>
+        )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <VisualizationHint placement="bottom" title="Cofnij (Cmd/Ctrl+Z)" text="Ostatnia zmiana sceny: elementy, kształt sali i jej kształty, grupy.">
             <button type="button" aria-label="Cofnij" className={secondaryButton} onClick={doUndo} disabled={!canEdit || !undo.current.length}><Undo2 className="h-4 w-4" /></button>
@@ -2111,8 +2136,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 
         {/* Scena w 3D */}
         <div className="min-w-0 flex-1">
-          <VisualizationCanvas items={items} catalog={allCatalog} plan={plan} lines={lines} parts={viz.parts} room={plan ? null : room}
-            selection={selection} readOnly={!canEdit} viewRef={viewRef} onSelect={selectInMode} onMenu={openMenu} onChange={onCanvasChange}
+          <VisualizationCanvas items={shownItems} catalog={allCatalog} plan={plan} lines={lines} parts={viz.parts} room={plan ? null : room}
+            selection={selection} readOnly={!canEdit || liveOn} viewRef={viewRef} onSelect={selectInMode} onMenu={openMenu} onChange={onCanvasChange}
             onCabinet={(id, index) => setCabinetFocus({ id, index, seq: Date.now() })}
             walls={walls} editorMode={mode} onRoomChange={changeShape} onDrop={(choice, at) => choosePalette(choice, at)}
             shapes={shapes} onShapesChange={changeShapes} baseRings={baseRings} drawTool={drawKind ? { kind: drawKind, op: drawOp } : null}
@@ -2125,7 +2150,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             onDragCopy={canEdit && mode === 'arrange' ? dragCopy : null}
             onLocked={canEdit ? (ids) => { refuseLocked(ids, 'przesunąć'); } : null}
             reference={settings.reference} floor={settings.floor}
-            lighting={settings.lighting} onLightingChange={canEdit ? changeLighting : null} />
+            lighting={settings.lighting} onLightingChange={canEdit ? changeLighting : null}
+            liveCells={liveOn ? (live.looks ?? {}) : null} />
           <input ref={graphicInput} type="file" accept="image/*" className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
