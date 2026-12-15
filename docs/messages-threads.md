@@ -29,6 +29,40 @@ synchronizacja zacznie je zapisywać, wystarczy podać je w `threadRefs` pozycji
 Dane: `MessageListItem.messageId` i `threadRefs` (`src/lib/CRM/messages/messagesQueries.ts` — lista i wyszukiwanie),
 kopia na Macu — `src/lib/native/mail.ts` (`messageId`, `threadRefs` w pozycjach), telefon — odczyt w `MessagesScreen.tsx`.
 
+## Osoba wątku w skrzynce wspólnej (u500)
+
+Decyzja: skrzynka wspólna (np. biuro@) zostaje jedynym adresem dla klienta — cała korespondencja jest w CRM i widzą ją
+członkowie skrzynki — ale odpowiedzi klienta trafiają do osoby, która prowadzi rozmowę. Bez „Adresu do odpowiedzi”
+(Reply-To) na prywatną skrzynkę pracownika: rozmowa nie wychodzi z firmowej skrzynki (urlop, zastępstwo, zmiana opiekuna).
+
+- **Osoba wątku** — nowa wiadomość w skrzynce wspólnej dostaje przypisanie od razu przy zapisie (wyzwalacz
+  `ab_received_email_thread_owner`, `private.mail_thread_owner`), według pierwszej pasującej reguły:
+  1. wątek zapytania — opiekun zapytania (`inquiry_owner_id`, przez `crm_message_sales_context`);
+  2. osoba przypisana do ostatniej odebranej wiadomości wątku;
+  3. nikt nie był przypisany — osoba, która ostatnia odpowiedziała z tej skrzynki po ostatniej odebranej wiadomości.
+  Wątek liczy się jak na liście: nagłówki (`In-Reply-To` / `References` z `raw_headers`, gdy synchronizacja je zapisze,
+  oraz ten sam `Message-ID`) albo „Re:” / „Odp:” / „Fwd:”… z tym samym tematem (do 90 dni) i tą samą osobą po drugiej
+  stronie (`private.mail_thread_subject`, `private.mail_addresses` — jak `mailThreadSubject`, `mailAddresses`). Osoba musi
+  być aktywna i mieć dostęp do Wiadomości (`messages_view` / `messages_manage`), inaczej — następna reguła.
+- **Odpowiedź przejmuje nieprzypisany wątek** — odpowiedź z CRM ze skrzynki wspólnej przypisuje wiadomość, na którą
+  odpowiedziano (`In-Reply-To`), do osoby odpowiadającej (`sent_email_claims_thread`). Wątku przypisanego komuś innemu
+  odpowiedź nie przejmuje (pomoc w cudzym wątku), a wiadomości zapytania przypisuje dalej zapytanie.
+- **Ręczne przypisanie** („Przypisz”) wskazuje osobę dla kolejnych wiadomości wątku (okno przypisania w CRM, na Macu i w
+  aplikacji pokazuje to jednym zdaniem). „Usuń przypisanie” ostatniej wiadomości — kolejne trafiają znów do całej skrzynki.
+- **Powiadomienia** (`notify_new_received_email`): wiadomość w przypisanym wątku — tylko osoba wątku, także gdy nie jest
+  członkiem skrzynki albo skrzynkę wyciszyła (wyciszenie i ukrycie dotyczą wiadomości nieprzypisanych); wyłączone
+  powiadomienia o e-mailach w ustawieniach obowiązują. Nikt nie dostaje powiadomienia o własnej wiadomości (odebrana kopia
+  wysłanej z CRM, wiadomość z adresu pracownika). Przypisanie samemu sobie — także odpowiedzią — nie powiadamia
+  (`notify_message_assignment`); powiadomienie o przypisaniu otwiera wiadomość (`/crm/messages/<id>?type=received`).
+- **Nadawca** — wysyłka ze skrzynki wspólnej przez pracownika: „Imię Nazwisko | nazwa skrzynki” <adres skrzynki>
+  (`mailboxSenderName`, `src/lib/CRM/messages/mailSenderName.ts`; kopie w `send-email` i `send-offer-email`, test
+  `tests/mail-sender-name.test.mts`). Odpowiedź klienta wraca na adres skrzynki. Skrzynka osobista, systemowa i wiadomości
+  serwera — nazwa skrzynki jak dotąd. Stopka jest już osobista (szablon firmy z danymi osoby wysyłającej).
+- Błąd ustalania osoby nie blokuje zapisu poczty ani wysłanej wiadomości (ostrzeżenie w logu bazy) — wiadomość zostaje
+  nieprzypisana i powiadamia całą skrzynkę jak dotąd.
+- Migracja `20261215140000_mail_thread_owner.sql`; funkcje `send-email` i `send-offer-email` trzeba wdrożyć
+  (`supabase functions deploy send-email send-offer-email`). Bez wdrożenia funkcji — przypisania działają, nadawca jak dotąd.
+
 ## Opiekun zapytania z lejka
 
 - Plakietki „W lejku · etap” i stan analizy AI na liście mają rozmiar etykiet „Wysłane / Odebrane”

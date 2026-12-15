@@ -137,6 +137,7 @@ export function AssignSheet({ message, notice, onClose, onSaved }: {
           emptyText="Brak pracowników z dostępem do wiadomości."
         />
       ) : null}
+      {message.type === 'received' ? <Text style={kit.muted}>Kolejne wiadomości w tym wątku trafią do wybranej osoby.</Text> : null}
     </Sheet>
   );
 }

@@ -3835,3 +3835,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Mac**: to samo w „Rozliczenie” → „Zamknięcie” i prowizjach (`EventSettlementTab`); zapis przez serwer natywny zakładki „summary” (`src/lib/native/eventSettlement.ts` — `approve_event_settlement_directly` na liście dozwolonych zapisów).
 - **Telefon**: to samo w zakładce „Podsumowanie” (`SummaryTab`), wspólny plik `eventSettlement.ts` (`settlementSelfApproval`, `settlementApprovedDirectly`).
 - **Migracja 20261215120000** (uruchomić przed wdrożeniem): `private.employee_is_crm_admin`, znacznik `is_admin` w prowizjach podsumowania, `can_approve_direct` w `get_event_settlement`, `approve_event_settlement_directly`. Bez migracji — dotychczasowy obieg (wysłanie i zatwierdzenie).
+
+## u500 — Wiadomości: osoba wątku w skrzynce wspólnej
+
+- **Baza (wszędzie)**: nowa wiadomość w skrzynce wspólnej trafia od razu do osoby wątku — opiekun zapytania, osoba przypisana do ostatniej wiadomości albo ta, która odpowiedziała w nieprzypisanym wątku; odpowiedź z CRM przejmuje nieprzypisany wątek; powiadomienie dostaje tylko osoba wątku (także spoza skrzynki i mimo wyciszenia); bez powiadomień o własnych wiadomościach i przypisaniu samemu sobie. Opis: `docs/messages-threads.md`.
+- **CRM**: okno „Przypisz wiadomość” — zdanie, że kolejne wiadomości wątku trafią do wybranej osoby.
+- **Mac**: to samo w `AssignMessageSheet`. **Telefon**: to samo w `AssignSheet` (`MailSheets.tsx`).
+- **Wysyłka**: ze skrzynki wspólnej nadawca „Imię Nazwisko | nazwa skrzynki” (`send-email`, `send-offer-email` — do wdrożenia; dotyczy CRM, Maca i telefonu, bo wszystkie wysyłają przez te funkcje).
+- **Migracja 20261215140000** (uruchomić przed wdrożeniem): `ab_received_email_thread_owner`, `sent_email_claims_thread`, nowe `notify_new_received_email` i `notify_message_assignment`.

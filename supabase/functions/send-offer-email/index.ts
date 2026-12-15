@@ -21,6 +21,19 @@ async function assertSalesDocumentPermission(service: any, kind: string, id: str
   const { data, error } = await service.rpc('sales_actor_can_manage', { p_kind: kind, p_document: id, p_user: userId });
   if (error || !data) throw new Error('Brak uprawnień do dokumentu');
 }
+// mailboxSenderName — kopia src/lib/CRM/messages/mailSenderName.ts (u500): skrzynka wspólna — „Imię Nazwisko | nazwa skrzynki”.
+function mailboxSenderName(
+  account: { account_type?: string | null; from_name?: string | null },
+  sender: { name?: string | null; surname?: string | null } | null | undefined,
+): string {
+  const clean = (value: unknown) => String(value ?? '').replace(/["<>\\\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const person = sender ? clean(`${sender.name ?? ''} ${sender.surname ?? ''}`) : '';
+  if (account.account_type !== 'shared' || !person) return String(account.from_name ?? '');
+  const mailbox = clean(account.from_name);
+  if (!mailbox || mailbox.toLowerCase() === person.toLowerCase()) return person.slice(0, 120);
+  return `${person} | ${mailbox}`.slice(0, 120);
+}
+// mailboxSenderName — koniec kopii
 
 interface RelayEmailAttachment {
   filename: string;
@@ -547,7 +560,7 @@ Deno.serve(async (req: Request) => {
         username: emailAccount.smtp_username,
         password: emailAccount.smtp_password,
         from: emailAccount.email_address,
-        fromName: emailAccount.from_name,
+        fromName: mailboxSenderName(emailAccount, employee),
         replyTo: emailAccount.email_address,
       },
       to,

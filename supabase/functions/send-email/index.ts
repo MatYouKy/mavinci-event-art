@@ -66,6 +66,19 @@ async function assertSalesMailbox(service: any, accountId: string, userId: strin
   if (account.employee_id !== employee.id && !assignment && !employee.permissions?.includes('admin') && employee.role !== 'admin' && employee.access_level !== 'admin') throw new Error('Brak dostępu do skrzynki');
   return employee.id;
 }
+// mailboxSenderName — kopia src/lib/CRM/messages/mailSenderName.ts (u500): skrzynka wspólna — „Imię Nazwisko | nazwa skrzynki”.
+function mailboxSenderName(
+  account: { account_type?: string | null; from_name?: string | null },
+  sender: { name?: string | null; surname?: string | null } | null | undefined,
+): string {
+  const clean = (value: unknown) => String(value ?? '').replace(/["<>\\\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const person = sender ? clean(`${sender.name ?? ''} ${sender.surname ?? ''}`) : '';
+  if (account.account_type !== 'shared' || !person) return String(account.from_name ?? '');
+  const mailbox = clean(account.from_name);
+  if (!mailbox || mailbox.toLowerCase() === person.toLowerCase()) return person.slice(0, 120);
+  return `${person} | ${mailbox}`.slice(0, 120);
+}
+// mailboxSenderName — koniec kopii
 
 interface RelayEmailAttachment {
   filename: string;
@@ -215,6 +228,7 @@ interface EmailAccount {
   smtp_use_tls: boolean;
   email_address: string;
   from_name: string;
+  account_type?: string | null;
 }
 
 Deno.serve(async (req: Request) => {
@@ -454,6 +468,12 @@ Deno.serve(async (req: Request) => {
       const account = emailAccount as EmailAccount;
       imapSettings = { host: account.imap_host, port: account.imap_port,
         username: account.imap_username, password: account.imap_password, secure: account.imap_use_ssl };
+      // Skrzynka wspólna: nadawca z imieniem osoby, która pisze (u500); skrzynka osobista i wiadomości serwera — jak dotąd.
+      let senderPerson: { name?: string | null; surname?: string | null } | null = null;
+      if (account.account_type === 'shared' && salesEmployeeId) {
+        const { data: person } = await supabase.from('employees').select('name,surname').eq('id', salesEmployeeId).maybeSingle();
+        senderPerson = person ?? null;
+      }
       smtpSettings = {
         host: account.smtp_host,
         port: account.smtp_port,
@@ -461,7 +481,7 @@ Deno.serve(async (req: Request) => {
         password: account.smtp_password,
         useTls: account.smtp_use_tls,
         from: account.email_address,
-        fromName: account.from_name,
+        fromName: mailboxSenderName(account, senderPerson),
       };
     } else {
       throw new Error("Either emailAccountId or smtpConfig must be provided");

@@ -185,6 +185,9 @@ export default function AssignMessageModal({
               ))}
             </div>
           )}
+          {messageType === 'received' && (
+            <p className="mt-3 text-xs text-[#e5e4e2]/50">Kolejne wiadomości w tym wątku trafią do wybranej osoby.</p>
+          )}
         </div>
 
         <div className="flex gap-3 border-t border-[#d3bb73]/10 p-6">

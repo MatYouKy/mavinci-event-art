@@ -378,6 +378,10 @@ private struct ComposeWindowTitle: View {
                     }.tag(employee.id)
                 }.frame(minHeight: 280)
             }
+            // Osoba wątku (u500): kolejne wiadomości klienta w tym wątku dostaje przypisana osoba.
+            if message.type == "received" {
+                Text("Kolejne wiadomości w tym wątku trafią do wybranej osoby.").font(.caption).foregroundStyle(.secondary)
+            }
             if let problem { Text(problem).foregroundStyle(.orange).font(.callout) }
             HStack {
                 if message.assigned_to != nil {
