@@ -3843,3 +3843,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Mac**: to samo w `AssignMessageSheet`. **Telefon**: to samo w `AssignSheet` (`MailSheets.tsx`).
 - **Wysyłka**: ze skrzynki wspólnej nadawca „Imię Nazwisko | nazwa skrzynki” (`send-email`, `send-offer-email` — do wdrożenia; dotyczy CRM, Maca i telefonu, bo wszystkie wysyłają przez te funkcje).
 - **Migracja 20261215140000** (uruchomić przed wdrożeniem): `ab_received_email_thread_owner`, `sent_email_claims_thread`, nowe `notify_new_received_email` i `notify_message_assignment`.
+
+## u501 — Social media: zdjęcia z Materiałów
+
+- **CRM**: biblioteka social media — „Z Materiałów” (`SocialMaterialPicker`): wszystkie zdjęcia, albumy, marki i foldery Materiałów, wyszukiwanie, wiele zdjęć naraz; „W bibliotece” przy zdjęciach już dodanych; w kreatorze posta jedno zdjęcie od razu w poście.
+- **Mac**: to samo — `SocialMaterialPickerSheet` (biblioteka i wybór zdjęcia do posta).
+- **Telefon**: biblioteka (Aparat / Galeria / Materiały) i szybki post („Z Materiałów”) — `SocialMaterialsModal`.
+- **Serwer**: `op=materials`, `op=materialPhotos`, `assetImport {materialFileId}`; przeglądanie Materiałów wspólne z Prezentacjami (`materialPhotos.server.ts`). Opis: `docs/social-materials.md`.
+- **Migracja 20261215160000** (uruchomić przed wdrożeniem): źródło `material` w `social_assets`.

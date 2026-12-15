@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 // MARK: Social media → Biblioteka — 1:1 z CRM: filtry (status, zgoda klienta, użycie, wydarzenie, wyszukiwanie), siatka zdjęć
 // ze zgodą i liczbą postów, wgrywanie z Findera (przeciąganie i okno wyboru — HEIC zapisywany jako JPEG), import z plików
-// wydarzenia i z realizacji na stronie, karta zdjęcia (opis, wydarzenie, zgoda zdjęcia / wydarzenia / klienta, archiwum,
+// wydarzenia, z realizacji na stronie i z Materiałów (u501, `SocialMaterialPickerSheet`), karta zdjęcia (opis, wydarzenie, zgoda zdjęcia / wydarzenia / klienta, archiwum,
 // usunięcie, „Nowy post z tego zdjęcia”). W trybie wyboru (`onPick`) — wybór zdjęcia do grafiki posta; tam też można wgrać
 // zdjęcie z dysku lub przeciągnąć je z Findera (jedno wgrane zdjęcie od razu trafia do posta).
 
@@ -16,6 +16,7 @@ import UniformTypeIdentifiers
     @State private var dropping = false
     @State private var openedAsset: SocialAsset?
     @State private var importer: SocialImportKind?
+    @State private var materialsShown = false
     @State private var eventPickerShown = false
 
     private var access: SocialAccess? { store.home?.access }
@@ -27,7 +28,7 @@ import UniformTypeIdentifiers
         VStack(alignment: .leading, spacing: 10) {
             filters
             if canUpload {
-                Text((onPick == nil ? "Przeciągnij zdjęcia z Findera na bibliotekę." : "Wybierz zdjęcie z biblioteki albo przeciągnij je z Findera / wgraj z dysku — jedno wgrane zdjęcie od razu trafi do posta.")
+                Text((onPick == nil ? "Przeciągnij zdjęcia z Findera na bibliotekę." : "Wybierz zdjęcie z biblioteki, z Materiałów albo przeciągnij je z Findera / wgraj z dysku — jedno nowe zdjęcie od razu trafi do posta.")
                      + (store.libraryFilter.eventName.map { " Nowe zdjęcia zostaną powiązane z „\($0)”." } ?? ""))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -47,6 +48,13 @@ import UniformTypeIdentifiers
         }
         .sheet(item: $importer) { kind in
             SocialImportSheet(store: store, kind: kind).environmentObject(state).environment(\.crmTheme, theme)
+        }
+        .sheet(isPresented: $materialsShown) {
+            // W kreatorze posta jedno zdjęcie z Materiałów od razu trafia do posta.
+            SocialMaterialPickerSheet(store: store, single: onPick != nil) { assets in
+                if let onPick, assets.count == 1, let asset = assets.first { onPick(asset) }
+            }
+            .environmentObject(state).environment(\.crmTheme, theme)
         }
         .sheet(isPresented: $eventPickerShown) {
             SocialEventPickerSheet(store: store) { event in
@@ -86,6 +94,7 @@ import UniformTypeIdentifiers
             Spacer(minLength: 8)
             if canUpload {
                 Button { choose() } label: { Label("Wgraj z dysku", systemImage: "square.and.arrow.up") }.buttonStyle(.borderedProminent)
+                Button { materialsShown = true } label: { Label("Z Materiałów", systemImage: "externaldrive") }
                 Button { importer = .event } label: { Label("Z plików eventu", systemImage: "folder") }
                 Button { importer = .portfolio } label: { Label("Z realizacji", systemImage: "photo.stack") }
             }

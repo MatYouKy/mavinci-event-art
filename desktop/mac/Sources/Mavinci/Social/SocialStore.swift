@@ -825,6 +825,54 @@ struct SocialLibraryFilter: Equatable {
         await loadLibrary()
     }
 
+    // MARK: Z Materiałów (u501)
+
+    /// Marki i foldery Materiałów z liczbą zdjęć oraz albumy (okno „Z Materiałów”).
+    func materialsBase() async throws -> SocialMaterialsReply {
+        guard let api, let companyID = home?.company.id else { throw AppError.server }
+        return try JSONDecoder().decode(SocialMaterialsReply.self, from: try await api.get("/social", query: ["op": "materials", "company": companyID]))
+    }
+
+    /// Zdjęcia albumu, folderu, głównego folderu marki (`materialCompany`) albo wszystkie — z `assetId`, gdy są już w bibliotece.
+    func materialPhotos(album: String?, folder: String?, materialCompany: String?, query: String, offset: Int = 0) async throws -> SocialMaterialPhotosReply {
+        guard let api, let companyID = home?.company.id else { throw AppError.server }
+        var params: [String: String] = ["op": "materialPhotos", "company": companyID, "offset": String(offset)]
+        let text = query.trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty { params["q"] = text }
+        if let album { params["album"] = album }
+        if let folder { params["folder"] = folder }
+        if let materialCompany { params["materialCompany"] = materialCompany }
+        return try JSONDecoder().decode(SocialMaterialPhotosReply.self, from: try await api.get("/social", query: params))
+    }
+
+    /// Zaznaczone zdjęcia z Materiałów do biblioteki (już będące w bibliotece — bez kopii); zwraca zdjęcia biblioteki.
+    func importMaterials(_ photos: [SocialMaterialPhoto], announce: Bool) async -> [SocialAsset] {
+        guard let companyID = home?.company.id else { return [] }
+        var assets: [SocialAsset] = []
+        var added = 0
+        var existing = 0
+        for (index, photo) in photos.enumerated() {
+            if let assetID = photo.assetId {
+                if let asset = await assetDetail(assetID)?.asset { assets.append(asset); existing += 1 }
+                continue
+            }
+            let pending: String = photos.count > 1 ? "Dodaję zdjęcia z Materiałów (\(index + 1)/\(photos.count))" : "Dodaję zdjęcie z Materiałów"
+            let body: [String: JSONValue] = ["companyId": .string(companyID), "materialFileId": .string(photo.id)]
+            guard let data = await run(pending, "assetImport", body, success: nil),
+                  let reply = try? JSONDecoder().decode(SocialAssetDetail.self, from: data), let asset = reply.asset else { continue }
+            assets.append(asset)
+            if reply.duplicateOf != nil { existing += 1 } else { added += 1 }
+        }
+        if announce && !assets.isEmpty {
+            var parts: [String] = []
+            if added > 0 { parts.append("Dodano do biblioteki: \(added)") }
+            if existing > 0 { parts.append("już w bibliotece: \(existing)") }
+            workspace?.succeed(parts.joined(separator: ", "))
+        }
+        await loadLibrary()
+        return assets
+    }
+
     /// Zmiana zdjęcia w bibliotece (opis, powiązania, zgoda, status); zwraca nową kartę zdjęcia.
     func updateAsset(_ asset: SocialAsset, _ patch: [String: JSONValue], success: String) async -> SocialAssetDetail? {
         var body = patch

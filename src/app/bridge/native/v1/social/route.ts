@@ -1,7 +1,7 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import {
   assetCreate, assetDelete, assetDetail, assetFinish, assetImport, assetUpdate, assetUpload, consentSave, eventImages, eventsPicker,
-  libraryList, portfolioPicker,
+  libraryList, materialPhotos, materialsPicker, portfolioPicker,
 } from '@/lib/social/socialAssets.server';
 import { httpStatus, isUuid } from '@/lib/social/socialCommon.server';
 import {
@@ -29,6 +29,8 @@ export const maxDuration = 300;
  * Token pracownika (Bearer), RLS i funkcje bazy jak w przeglądarce (`src/lib/social/*`).
  * GET op=home&company&from&to | post&id | library&company&status&event&consent&used&q&offset&limit | asset&id |
  *   events&company&q | eventImages&event | portfolio&q | brandbook&company | package&id (ZIP: grafiki + opis.txt) |
+ *   materials&company (marki, foldery i albumy Materiałów) | materialPhotos&company&album|folder|materialCompany&q&offset
+ *   (zdjęcia Materiałów z `assetId`, gdy zdjęcie jest już w bibliotece marki) — „Z Materiałów”, u501 |
  *   comments&post | comments&company&filter=unanswered (wątki komentarzy Facebook i Instagram) |
  *   stats&company&days=7|28|90&report (zakładka „Statystyki” i raport tygodniowy „Trendy i rekomendacje”) |
  *   appearance&company&refresh=1 (wygląd marki: zdjęcie profilowe, dane kont z Meta, link do strony www — `socialAppearance.server.ts`).
@@ -43,7 +45,7 @@ export const maxDuration = 300;
  *   transition {id, action, revision, note, url} | schedule {id, updatedAt, scheduledAt} | duplicate {id} | deletePost {id} |
  *   suggest {id} | assist {id, mode: write | rewrite | hashtags, topic, goal, tone, length, rewrite, instruction, usePhoto,
  *   caption, hashtags, headline, subline, eventId, assetId, channels} (asystent AI — wynik bez zapisu w poście) | assetCreate {companyId, eventId, fileName, mimeType, bytes, source} | assetFinish {id} |
- *   assetImport {companyId, eventFileId | portfolioProjectId + imageUrl} | assetUpdate {id, updatedAt, …} | assetDelete {id} |
+ *   assetImport {companyId, eventFileId | portfolioProjectId + imageUrl | materialFileId} | assetUpdate {id, updatedAt, …} | assetDelete {id} |
  *   consent {eventId | organizationId, status, channels, note} | settings {companyId, …} | template {companyId, id?, …, defaultStyle} |
  *   schedulePublication {id, scheduledAt, revision} | publishNow {id, revision} (publikacja w Meta, wynik w `publishResult`) |
  *   commentsRefresh {postId | companyId, filter} | reply {commentId, message, scope: post | company, filter} |
@@ -82,6 +84,10 @@ export async function GET(request: Request) {
         return nativeJson(await eventsPicker(ctx, params));
       case 'eventImages':
         return nativeJson(await eventImages(ctx, params.get('event') || ''));
+      case 'materials':
+        return nativeJson(await materialsPicker(ctx, params));
+      case 'materialPhotos':
+        return nativeJson(await materialPhotos(ctx, params));
       case 'portfolio':
         return nativeJson(await portfolioPicker(ctx, params));
       case 'brandbook':

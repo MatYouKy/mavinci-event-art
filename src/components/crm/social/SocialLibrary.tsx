@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, CalendarDays, Check, FolderOpen, ImagePlus, Images, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import { Archive, CalendarDays, Check, FolderOpen, FolderTree, ImagePlus, Images, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
@@ -14,10 +14,12 @@ import {
   socialGet, socialPost, uploadSocialPhoto, type SocialAsset, type SocialAssetDetail, type SocialEventOption, type SocialLibrary as LibraryData,
 } from './socialApi';
 import { ConsentBadge, cardClass, dangerButton, errorMessage, inputClass, primaryButton, secondaryButton, shortDate } from './socialUi';
+import SocialMaterialPicker from './SocialMaterialPicker';
 
 /*
  * Biblioteka zdjęć marki: filtry (status, zgoda klienta, użycie, wydarzenie, wyszukiwanie), wgrywanie z dysku
- * (także przeciąganie), import z plików wydarzenia i z realizacji na stronie, karta zdjęcia (opis, powiązania, zgoda
+ * (także przeciąganie), import z Materiałów (u501 — w kreatorze posta zdjęcie od razu trafia do posta), z plików wydarzenia
+ * i z realizacji na stronie, karta zdjęcia (opis, powiązania, zgoda
  * klienta na poziomie zdjęcia, wydarzenia i klienta, archiwum, usunięcie, nowy post z tego zdjęcia).
  * W trybie wyboru (kreator posta) też można wgrać zdjęcie z dysku lub przeciągnąć je z pulpitu — jedno wgrane zdjęcie
  * od razu trafia do posta.
@@ -37,7 +39,7 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
   const [loading, setLoading] = useState(true);
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
-  const [importer, setImporter] = useState<'event' | 'portfolio' | null>(null);
+  const [importer, setImporter] = useState<'material' | 'event' | 'portfolio' | null>(null);
   const [eventPicker, setEventPicker] = useState(false);
   const [dropping, setDropping] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -134,6 +136,7 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
             <input ref={fileInput} type="file" multiple accept={SOCIAL_UPLOAD_TYPES.join(',')} className="hidden"
               onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ''; void upload(files); }} />
             <button type="button" className={primaryButton} onClick={() => fileInput.current?.click()}><Upload className="h-4 w-4" />Wgraj z dysku</button>
+            <button type="button" className={secondaryButton} onClick={() => setImporter('material')}><FolderTree className="h-4 w-4" />Z Materiałów</button>
             <button type="button" className={secondaryButton} onClick={() => setImporter('event')}><FolderOpen className="h-4 w-4" />Z plików eventu</button>
             <button type="button" className={secondaryButton} onClick={() => setImporter('portfolio')}><ImagePlus className="h-4 w-4" />Z realizacji na stronie</button>
           </div>
@@ -142,7 +145,7 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
       {access.create && (
         <p className="mb-3 text-xs text-[#e5e4e2]/40">
           {pickMode
-            ? 'Wybierz zdjęcie z biblioteki albo wgraj nowe z dysku (także przeciągając je tutaj) — jedno wgrane zdjęcie od razu trafi do posta.'
+            ? 'Wybierz zdjęcie z biblioteki, z Materiałów albo wgraj nowe z dysku (także przeciągając je tutaj) — jedno nowe zdjęcie od razu trafi do posta.'
             : 'Możesz też przeciągnąć zdjęcia z dysku na tę sekcję.'}
           {event ? ` Nowe zdjęcia zostaną powiązane z „${event.name}”.` : ''}
         </p>
@@ -180,7 +183,16 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
 
       {selected && <AssetModal id={selected} onClose={() => setSelected(null)} onCreatePost={onCreatePost}
         onChanged={() => { void load(); onChanged(); }} />}
-      {importer && <ImportModal kind={importer} companyId={companyId} onClose={() => setImporter(null)}
+      {importer === 'material' && (
+        <SocialMaterialPicker companyId={companyId} single={Boolean(pickMode)} onClose={() => setImporter(null)}
+          onDone={(picked) => {
+            setImporter(null);
+            void load();
+            onChanged();
+            if (pickMode && picked.length === 1) pickMode.onPick(picked[0]);
+          }} />
+      )}
+      {(importer === 'event' || importer === 'portfolio') && <ImportModal kind={importer} companyId={companyId} onClose={() => setImporter(null)}
         onImported={() => { void load(); onChanged(); }} />}
       {eventPicker && <EventPicker companyId={companyId} onClose={() => setEventPicker(false)} onPick={(item) => { setEvent(item); setOffset(0); setEventPicker(false); }} />}
     </section>

@@ -10,6 +10,7 @@ import {
 } from '../lib/socialShared';
 import SocialCommentsList from '../components/Social/SocialCommentsList';
 import SocialStatsView from '../components/Social/SocialStatsView';
+import SocialMaterialsModal from '../components/Social/SocialMaterialsModal';
 import {
   pickSocialPhoto, socialCanvasLabel, socialErrorMessage, socialGet, socialManualChannel, socialPost, uploadSocialPhoto, type SocialAssetItem, type SocialHome,
   type SocialLibrary, type SocialPostDetail, type SocialPostItem,
@@ -18,7 +19,8 @@ import { LibraryModal } from './SocialQuickPostScreen';
 
 /*
  * Marketing → „Social media” w aplikacji: „Do akceptacji” (posty czekające na akceptującego, do poprawy u autora i z błędem
- * publikacji), „Plan” (posty z terminem i szkice), „Biblioteka” (zdjęcia marki i propozycje z wydarzeń) i „Komentarze”
+ * publikacji), „Plan” (posty z terminem i szkice), „Biblioteka” (zdjęcia marki i propozycje z wydarzeń; dodawanie z aparatu,
+ * galerii i z Materiałów — u501) i „Komentarze”
  * (Facebook i Instagram, odpowiedzi jako marka) i „Statystyki” (wyniki z Meta, najlepsze pory, raport tygodniowy „Trendy
  * i rekomendacje”). Szybki post lub relacja z szablonu marki — ekran „Szybki post”; siatka profilu / panorama z wybranego zdjęcia
  * (przycisk siatki w nagłówku albo zdjęcie w bibliotece; kształt i układ — na karcie posta); post — karta
@@ -69,6 +71,8 @@ export default function SocialMediaScreen() {
   const [error, setError] = useState('');
   /** Wybór zdjęcia do nowej siatki profilu / panoramy. */
   const [canvasPicking, setCanvasPicking] = useState(false);
+  /** „Z Materiałów” — zdjęcia z Materiałów do biblioteki. */
+  const [materials, setMaterials] = useState(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -274,8 +278,9 @@ export default function SocialMediaScreen() {
           </View>
           {home.access.create && (
             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-              <TouchableOpacity style={styles.secondary} onPress={() => void addPhoto('camera')}><Feather name="camera" size={16} color={colors.primary.gold} /><Text style={styles.secondaryText}>Zrób zdjęcie</Text></TouchableOpacity>
-              <TouchableOpacity style={styles.secondary} onPress={() => void addPhoto('library')}><Feather name="image" size={16} color={colors.primary.gold} /><Text style={styles.secondaryText}>Z galerii</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.secondary} onPress={() => void addPhoto('camera')}><Feather name="camera" size={16} color={colors.primary.gold} /><Text style={styles.secondaryText}>Aparat</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.secondary} onPress={() => void addPhoto('library')}><Feather name="image" size={16} color={colors.primary.gold} /><Text style={styles.secondaryText}>Galeria</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.secondary} onPress={() => setMaterials(true)}><Feather name="hard-drive" size={16} color={colors.primary.gold} /><Text style={styles.secondaryText}>Materiały</Text></TouchableOpacity>
             </View>
           )}
           <View style={styles.grid}>
@@ -292,6 +297,8 @@ export default function SocialMediaScreen() {
           {library && library.assets.length === 0 && <Text style={[styles.muted, { textAlign: 'center' }]}>Brak zdjęć w tym widoku.</Text>}
         </ScrollView>
       )}
+      <SocialMaterialsModal visible={materials} companyId={home.company.id} single={false} onClose={() => setMaterials(false)}
+        onDone={() => { setMaterials(false); void load(); }} />
     </View>
   );
 }

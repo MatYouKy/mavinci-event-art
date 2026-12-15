@@ -12,9 +12,10 @@ import {
   pickSocialPhoto, socialErrorMessage, socialGet, socialPost, uploadSocialPhoto, type PickedPhoto, type SocialAssetItem,
   type SocialEventOption, type SocialLibrary, type SocialPostDetail,
 } from '../lib/socialApi';
+import SocialMaterialsModal from '../components/Social/SocialMaterialsModal';
 
 /*
- * Szybki post lub relacja z szablonu marki (telefon): zdjęcie (aparat, galeria albo biblioteka), wydarzenie, rodzaj
+ * Szybki post lub relacja z szablonu marki (telefon): zdjęcie (aparat, galeria, biblioteka albo Materiały — u501), wydarzenie, rodzaj
  * (post 4:5, relacja 9:16 albo oba), tytuł i podpis grafiki, termin. Serwer kadruje automatycznie (propozycja z analizy
  * zdjęcia) i generuje grafiki z szablonu marki — te same pliki co w CRM i na Macu. Opis (także AI) i wysłanie do akceptacji —
  * na karcie posta, która otwiera się po utworzeniu.
@@ -48,6 +49,7 @@ export default function SocialQuickPostScreen() {
   const [picker, setPicker] = useState<'date' | 'time' | null>(null);
   const [eventModal, setEventModal] = useState(false);
   const [libraryModal, setLibraryModal] = useState(false);
+  const [materialsModal, setMaterialsModal] = useState(false);
   /** Karuzela (post 4:5): kolejne zdjęcia z biblioteki marki. */
   const [extra, setExtra] = useState<Array<{ id: string; thumbnailUrl: string | null }>>([]);
   const [extraModal, setExtraModal] = useState(false);
@@ -111,6 +113,11 @@ export default function SocialQuickPostScreen() {
           <TouchableOpacity style={styles.secondary} onPress={() => void choosePhoto('camera')}><Feather name="camera" size={15} color={colors.primary.gold} /><Text style={styles.secondaryText}>Aparat</Text></TouchableOpacity>
           <TouchableOpacity style={styles.secondary} onPress={() => void choosePhoto('library')}><Feather name="image" size={15} color={colors.primary.gold} /><Text style={styles.secondaryText}>Galeria</Text></TouchableOpacity>
           <TouchableOpacity style={styles.secondary} onPress={() => setLibraryModal(true)}><Feather name="grid" size={15} color={colors.primary.gold} /><Text style={styles.secondaryText}>Biblioteka</Text></TouchableOpacity>
+        </View>
+        <View style={styles.rowButtons}>
+          <TouchableOpacity style={[styles.secondary, !companyId && { opacity: 0.4 }]} onPress={() => setMaterialsModal(true)} disabled={!companyId}>
+            <Feather name="hard-drive" size={15} color={colors.primary.gold} /><Text style={styles.secondaryText}>Z Materiałów</Text>
+          </TouchableOpacity>
         </View>
 
         {kind !== 'story' && (
@@ -197,6 +204,15 @@ export default function SocialQuickPostScreen() {
         setPhoto(null);
         if (!event && value.eventId) setEvent({ id: value.eventId, name: value.eventName || 'Event' });
         setLibraryModal(false);
+      }} />
+      <SocialMaterialsModal visible={materialsModal} companyId={companyId} single onClose={() => setMaterialsModal(false)} onDone={(assets) => {
+        const value = assets[0];
+        setMaterialsModal(false);
+        if (!value) return;
+        setAsset({ id: value.id, thumbnailUrl: value.thumbnailUrl });
+        setCompanyId(value.companyId);
+        setPhoto(null);
+        if (!event && value.eventId) setEvent({ id: value.eventId, name: value.eventName || 'Event' });
       }} />
       <LibraryModal visible={extraModal} companyId={companyId} onClose={() => setExtraModal(false)} onPick={(value) => {
         setExtraModal(false);

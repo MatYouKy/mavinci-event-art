@@ -465,6 +465,7 @@ struct SocialAsset: Codable, Identifiable, Hashable {
         case "portfolio": return "Z realizacji na stronie"
         case "camera": return "Z telefonu"
         case "mac": return "Z Maca"
+        case "material": return "Z Materiałów"
         default: return "Z dysku"
         }
     }

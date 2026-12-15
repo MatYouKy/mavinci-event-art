@@ -1,6 +1,10 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { NativeContext } from '@/lib/native/auth';
+import { materialAccess, materialCompanies, type MaterialCompany } from '@/lib/materials/materials.server';
+import {
+  MATERIAL_IMAGE_TYPES, materialAlbumOptions, materialPhotoTree, materialPickPhotos, type MaterialPhotoBrand,
+} from '@/lib/materials/materialPhotos.server';
 import { analyzeSocialImage } from './socialAnalyze.server';
 import {
   check, downloadSocialFile, employeeNames, fail, fetchPublicStorageFile, isObject, isOwnPublicStorageUrl, isUuid,
@@ -16,7 +20,7 @@ import {
  * Biblioteka social media: zdjęcia marki z powiązaniem z wydarzeniem / realizacją i statusem zgody klienta.
  * Wgrywanie: `assetCreate` (wpis „wgrywanie” i ścieżka) → aplikacja wgrywa plik do `social-media` tokenem pracownika →
  * `assetFinish` (analiza w Chromium: wymiary, wersja robocza, miniatura, kadry; duplikat — usunięcie i wskazanie istniejącego).
- * Import z plików wydarzenia i z realizacji na stronie — serwer kopiuje plik i analizuje. Członek zespołu wydarzenia
+ * Import z plików wydarzenia, z realizacji na stronie i z Materiałów (u501) — serwer kopiuje plik i analizuje. Członek zespołu wydarzenia
  * (bez uprawnień social media) dodaje zdjęcie jako propozycję. Zgoda: zdjęcie → wydarzenie → klient (`social_asset_consent`).
  */
 
@@ -323,14 +327,36 @@ async function discardUpload(ctx: NativeContext, row: Row) {
   await ctx.supabase.from('social_assets').delete().eq('id', row.id).eq('status', 'uploading');
 }
 
-/** Import zdjęcia z plików wydarzenia (`event_files`) albo galerii realizacji na stronie (`portfolio_projects`). */
+/**
+ * Import zdjęcia z plików wydarzenia (`event_files`), galerii realizacji na stronie (`portfolio_projects`) albo z Materiałów
+ * (`material_files`, u501 — odnośnik do pliku w `source_ref`, wydarzenie pliku dla zgody klienta).
+ */
 export async function assetImport(ctx: NativeContext, body: Row) {
   let bytes: Buffer;
   let fileName: string;
   let eventId: string | null = null;
   let portfolioId: string | null = null;
+  let sourceRef: string | null = null;
   let source: SocialAssetSource;
-  if (isUuid(body.eventFileId)) {
+  if (isUuid(body.materialFileId)) {
+    const companyId = uuidOrNull(body.companyId);
+    if (!companyId || !(await socialAccess(ctx, companyId)).create) fail('Zdjęcia z Materiałów dodaje do biblioteki twórca treści.', 403);
+    const { data: file, error } = await ctx.supabase.from('material_files')
+      .select('id, name, storage_path, mime_type, size_bytes, status, event_id').eq('id', body.materialFileId).maybeSingle();
+    if (error) fail('Materiały nie są dostępne albo nie masz do nich dostępu.', 403);
+    if (!file || file.status !== 'ready') fail('Nie znaleziono zdjęcia w Materiałach.', 404);
+    if (!MATERIAL_IMAGE_TYPES.includes(text(file.mime_type).toLowerCase())) fail('Z Materiałów można dodać zdjęcia JPEG, PNG i WebP.', 415);
+    if (Number(file.size_bytes) > SOCIAL_LIMITS.uploadBytes) fail('Zdjęcie może mieć najwyżej 40 MB.', 413);
+    const { data: blob, error: downloadError } = await ctx.supabase.storage.from('materials').download(String(file.storage_path));
+    if (downloadError || !blob) fail('Nie udało się pobrać zdjęcia z Materiałów.', 502);
+    bytes = Buffer.from(await blob.arrayBuffer());
+    fileName = text(file.name) || 'zdjecie.jpg';
+    // Wydarzenie pliku (zgoda klienta) — tylko gdy pracownik je widzi.
+    eventId = uuidOrNull(file.event_id);
+    if (eventId && !(await eventInfo(ctx, eventId))) eventId = null;
+    sourceRef = String(file.id);
+    source = 'material';
+  } else if (isUuid(body.eventFileId)) {
     const { data: file, error } = await ctx.supabase.from('event_files').select('id, event_id, file_path, mime_type, original_name, name, file_size')
       .eq('id', body.eventFileId).maybeSingle();
     check(error, 'Nie udało się pobrać pliku eventu.');
@@ -341,6 +367,7 @@ export async function assetImport(ctx: NativeContext, body: Row) {
     bytes = Buffer.from(await blob.arrayBuffer());
     fileName = text(file.original_name) || text(file.name) || 'zdjecie.jpg';
     eventId = uuidOrNull(file.event_id);
+    sourceRef = String(file.id);
     source = 'event_file';
   } else if (isUuid(body.portfolioProjectId) && typeof body.imageUrl === 'string') {
     const imageUrl = body.imageUrl.trim();
@@ -380,7 +407,7 @@ export async function assetImport(ctx: NativeContext, body: Row) {
   await uploadSocialFile(ctx.supabase, created.path, bytes, type);
   const patch: Row = { source };
   if (portfolioId) patch.portfolio_project_id = portfolioId;
-  if (body.eventFileId) patch.source_ref = String(body.eventFileId);
+  if (sourceRef) patch.source_ref = sourceRef;
   const { error } = await ctx.supabase.from('social_assets').update(patch).eq('id', created.assetId);
   check(error, 'Nie udało się zapisać źródła zdjęcia.');
   return assetFinish(ctx, created.assetId, bytes);
@@ -564,6 +591,73 @@ export async function portfolioPicker(ctx: NativeContext, params: URLSearchParam
       date: text(row.event_date) || null,
       images: portfolioImageUrls(row).slice(0, 40),
     })),
+  };
+}
+
+const MATERIALS_NO_ACCESS = 'Zdjęcia są w Materiałach — potrzebne uprawnienie „Materiały — podgląd”.';
+
+/**
+ * „Z Materiałów” (u501): marki i foldery Materiałów z liczbą zdjęć i albumy — dla twórcy treści marki `company`
+ * z dostępem do Materiałów („Materiały — podgląd”).
+ */
+export async function materialsPicker(ctx: NativeContext, params: URLSearchParams) {
+  const companyId = uuidOrNull(params.get('company'));
+  if (!companyId) fail('Wybierz markę.', 400);
+  if (!(await socialAccess(ctx, companyId)).create) fail('Zdjęcia z Materiałów dodaje do biblioteki twórca treści.', 403);
+  if (!(await materialAccess(ctx, null)).view) {
+    return { tree: [] as MaterialPhotoBrand[], albums: [], canView: false, problem: MATERIALS_NO_ACCESS };
+  }
+  const brands = await materialCompanies(ctx).catch(() => [] as MaterialCompany[]);
+  const [tree, albums] = await Promise.all([
+    materialPhotoTree(ctx, brands).catch((error: unknown): MaterialPhotoBrand[] => {
+      console.error('[social] materials tree', (error as { message?: string })?.message);
+      return [];
+    }),
+    materialAlbumOptions(ctx),
+  ]);
+  return { tree, albums, canView: true, problem: '' };
+}
+
+/**
+ * Zdjęcia Materiałów do wyboru (`album` | `folder` | `materialCompany` — główny folder marki | wszystkie, `q`, `offset`) z informacją,
+ * czy zdjęcie jest już w bibliotece marki `company` (zaimportowane z tego pliku albo ta sama treść — SHA-256): `assetId`.
+ */
+export async function materialPhotos(ctx: NativeContext, params: URLSearchParams) {
+  const companyId = uuidOrNull(params.get('company'));
+  if (!companyId) fail('Wybierz markę.', 400);
+  if (!(await socialAccess(ctx, companyId)).create) fail('Zdjęcia z Materiałów dodaje do biblioteki twórca treści.', 403);
+  const scope = new URLSearchParams();
+  for (const [key, target] of [['album', 'album'], ['folder', 'folder'], ['materialCompany', 'company'], ['q', 'q'], ['offset', 'offset']] as const) {
+    const value = params.get(key);
+    if (value) scope.set(target, value);
+  }
+  const reply = await materialPickPhotos(ctx, scope, { noAccess: MATERIALS_NO_ACCESS });
+  const ids = reply.photos.map((photo) => photo.id);
+  const inLibrary = new Map<string, string>();
+  if (ids.length) {
+    const { data: files } = await ctx.supabase.from('material_files').select('id, content_sha256').in('id', ids);
+    const shaOf = new Map(((files || []) as Row[]).filter((row) => text(row.content_sha256)).map((row) => [text(row.content_sha256), String(row.id)]));
+    const [byRef, bySha] = await Promise.all([
+      ctx.supabase.from('social_assets').select('id, source_ref').eq('company_id', companyId).eq('source', 'material')
+        .in('source_ref', ids).in('status', ['ready', 'proposed']),
+      shaOf.size
+        ? ctx.supabase.from('social_assets').select('id, content_sha256').eq('company_id', companyId)
+          .in('content_sha256', Array.from(shaOf.keys())).in('status', ['ready', 'proposed'])
+        : Promise.resolve({ data: [] as Row[] }),
+    ]);
+    for (const row of (byRef.data || []) as Row[]) inLibrary.set(text(row.source_ref), String(row.id));
+    for (const row of (bySha.data || []) as Row[]) {
+      const fileId = shaOf.get(text(row.content_sha256));
+      if (fileId && !inLibrary.has(fileId)) inLibrary.set(fileId, String(row.id));
+    }
+  }
+  return {
+    photos: reply.photos.map((photo) => ({
+      id: photo.id, name: photo.name, thumbnailUrl: photo.thumbnailUrl, width: photo.width, height: photo.height,
+      assetId: inLibrary.get(photo.id) || null,
+    })),
+    hasMore: reply.hasMore === true,
+    problem: reply.problem || '',
   };
 }
 

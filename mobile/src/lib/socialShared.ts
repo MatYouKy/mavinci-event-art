@@ -235,13 +235,14 @@ export const SOCIAL_ASSET_STATUS_LABELS: Record<SocialAssetStatus, string> = {
   archived: 'Archiwum',
 };
 
-export type SocialAssetSource = 'upload' | 'event_file' | 'portfolio' | 'camera' | 'mac';
+export type SocialAssetSource = 'upload' | 'event_file' | 'portfolio' | 'camera' | 'mac' | 'material';
 export const SOCIAL_ASSET_SOURCE_LABELS: Record<SocialAssetSource, string> = {
   upload: 'Z dysku',
   event_file: 'Z plików eventu',
   portfolio: 'Z realizacji na stronie',
   camera: 'Z telefonu',
   mac: 'Z Maca',
+  material: 'Z Materiałów',
 };
 
 /** Limity jak w bazie. */
