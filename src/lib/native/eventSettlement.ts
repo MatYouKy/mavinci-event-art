@@ -43,6 +43,8 @@ registerEventTab('summary', summaryTab);
 /** Funkcje zapisu podsumowania (jak `mutate` w `useEventSettlement`) — wszystkie zwracają pełne podsumowanie. */
 const WRITES = new Set([
   'submit_event_settlement', 'approve_event_settlement', 'return_event_settlement', 'reopen_event_settlement',
+  // Administrator: zatwierdzenie od razu z wersji roboczej (u499).
+  'approve_event_settlement_directly',
   'save_event_settlement_line', 'delete_event_settlement_line', 'link_event_cost_invoice', 'add_event_settlement_seller',
   'remove_event_settlement_seller', 'set_event_settlement_seller_rate', 'set_event_sales_shares',
   // „Nowa pozycja” → Pracownik: powiązanie wpisu czasu pracy z eventem i zapis zasady jako wynagrodzenia w karcie pracownika.

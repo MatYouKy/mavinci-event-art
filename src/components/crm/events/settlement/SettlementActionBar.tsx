@@ -1,6 +1,6 @@
 'use client';
 import { CheckCircle2, RotateCcw, Send, Undo2 } from 'lucide-react';
-import { formatPln, type EventSettlement } from '@/lib/events/settlement/eventSettlement';
+import { formatPln, settlementSelfApproval, type EventSettlement } from '@/lib/events/settlement/eventSettlement';
 import type { AskConfirm } from './SettlementLineRow';
 import type { SettlementMutate } from './useEventSettlement';
 import { accentButtonClass, dangerButtonClass, primaryButtonClass, secondaryButtonClass } from './settlementUi';
@@ -28,6 +28,7 @@ function KeyTotals({ settlement }: { settlement: EventSettlement }) {
 /**
  * Obieg podsumowania: wysłanie (sprzedaż), zatwierdzenie / zwrot / ponowne otwarcie (administrator).
  * Każda operacja z potwierdzeniem; wysłanie i zatwierdzenie przekazują source_key (baza odrzuci nieaktualne dane).
+ * Administrator (u499) nie wysyła do zatwierdzenia — „Zatwierdź podsumowanie” od razu z wersji roboczej (`can_approve_direct`).
  */
 export default function SettlementActionBar({
   eventId,
@@ -42,9 +43,12 @@ export default function SettlementActionBar({
   mutate: SettlementMutate;
   askConfirm: AskConfirm;
 }) {
-  const { can_submit, can_approve, can_return, can_reopen, can_edit, status } = settlement;
-  const showSubmitHint = can_edit && !can_submit && status === 'draft';
-  if (!can_submit && !can_approve && !can_return && !can_reopen && !showSubmitHint) return null;
+  const { can_approve, can_return, can_reopen, can_edit, status } = settlement;
+  // Administrator zatwierdza od razu, bez wysyłania; baza bez migracji 20261215120000 — dotychczasowe wysłanie.
+  const approver = settlementSelfApproval(settlement);
+  const can_submit = settlement.can_submit && !approver;
+  const showSubmitHint = can_edit && !settlement.can_submit && status === 'draft';
+  if (!can_submit && !approver && !can_approve && !can_return && !can_reopen && !showSubmitHint) return null;
   const disabled = Boolean(busy);
 
   const submit = () =>
@@ -63,6 +67,27 @@ export default function SettlementActionBar({
           'submit_event_settlement',
           { p_event_id: eventId, p_note: note || null, p_expected_source_key: settlement.source_key },
           'Podsumowanie wysłane do zatwierdzenia.',
+        ),
+    );
+
+  const approveDirectly = () =>
+    askConfirm(
+      {
+        key: `approve-direct:${settlement.source_key}`,
+        title: 'Zatwierdzić podsumowanie?',
+        description: settlement.clawback
+          ? 'Event jest anulowany — zatwierdzenie wyzeruje prowizje.'
+          : 'Zatwierdzasz od razu, bez wysyłania do zatwierdzenia. Prowizje staną się „do wypłaty” z zamrożoną podstawą; późniejsza zmiana wymaga ponownego otwarcia.',
+        body: <KeyTotals settlement={settlement} />,
+        confirmLabel: 'Zatwierdź',
+        note: { label: 'Notatka', required: false, placeholder: 'Np. koszty potwierdzone z fakturami' },
+      },
+      note =>
+        mutate(
+          'approve',
+          'approve_event_settlement_directly',
+          { p_event_id: eventId, p_expected_source_key: settlement.source_key, p_note: note || null },
+          'Podsumowanie zatwierdzone — prowizje są do wypłaty.',
         ),
     );
 
@@ -134,7 +159,13 @@ export default function SettlementActionBar({
 
   return (
     <section aria-label="Obieg podsumowania" className="flex flex-wrap items-center gap-2 rounded-xl bg-white/5 p-3 sm:p-4">
-      {(can_submit || showSubmitHint) && (
+      {approver && (
+        <button type="button" disabled={disabled || settlement.can_approve_direct !== true} onClick={approveDirectly} className={primaryButtonClass}>
+          <CheckCircle2 className="h-4 w-4" aria-hidden />
+          Zatwierdź podsumowanie
+        </button>
+      )}
+      {(can_submit || (showSubmitHint && !approver)) && (
         <button type="button" disabled={disabled || !can_submit} onClick={submit} className={primaryButtonClass}>
           <Send className="h-4 w-4" aria-hidden />
           Wyślij do zatwierdzenia
@@ -159,7 +190,11 @@ export default function SettlementActionBar({
         </button>
       )}
       {showSubmitHint && (
-        <p className="text-xs text-[#e5e4e2]/55">Uzupełnij pozycje z listy „Do uzupełnienia przed wysłaniem”, aby wysłać podsumowanie.</p>
+        <p className="text-xs text-[#e5e4e2]/55">
+          {approver
+            ? 'Uzupełnij pozycje z listy „Do uzupełnienia przed zatwierdzeniem”, aby zatwierdzić podsumowanie.'
+            : 'Uzupełnij pozycje z listy „Do uzupełnienia przed wysłaniem”, aby wysłać podsumowanie.'}
+        </p>
       )}
       {status === 'submitted' && can_return && !can_approve && !settlement.submitted_stale && (
         <p className="text-xs text-[#e5e4e2]/55">Zatwierdzenie jest niedostępne — sprawdź listę „Do uzupełnienia”.</p>

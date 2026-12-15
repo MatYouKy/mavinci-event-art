@@ -118,6 +118,8 @@ export type SettlementRpc =
   | 'link_event_cost_invoice'
   | 'submit_event_settlement'
   | 'approve_event_settlement'
+  // Administrator: zatwierdzenie od razu z wersji roboczej (u499).
+  | 'approve_event_settlement_directly'
   | 'return_event_settlement'
   | 'reopen_event_settlement'
   | 'set_event_settlement_seller_rate'

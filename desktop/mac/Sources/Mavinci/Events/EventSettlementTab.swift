@@ -54,6 +54,8 @@ struct Settlement: Decodable {
         var employee_id: String; var name: String; var share_percent: Double; var source: String; var client_owned: Bool; var client_label: String?
         var client_checked_at: String?; var enabled: Bool; var blocked_reason: String?; var rate: Double; var rate_reason: String?
         var retained: Bool; var base: Double; var amount: Double; var company_cost: Double; var payment_method: String; var employer_social_rate: Double?
+        /// Administrator (właściciel) — bez prowizji od sprzedaży i bez ostrzeżenia (u499; starsza baza — brak).
+        var is_admin: Bool?
         var id: String { employee_id }
     }
     struct VersionPerson: Decodable, Hashable { var name: String; var amount: Double; var rate: Double; var share_percent: Double? }
@@ -72,7 +74,18 @@ struct Settlement: Decodable {
     var issues: [String]; var warnings: [String]; var finished: Bool; var forecast: Bool; var clawback: Bool; var source_key: String
     var stale: Bool; var submitted_stale: Bool; var submitted: Stamp?; var approved: Stamp?; var returned: Stamp?
     var can_edit: Bool; var can_submit: Bool; var can_approve: Bool; var can_return: Bool; var can_reopen: Bool; var can_edit_shares: Bool
+    /// Administrator: zatwierdzenie od razu z wersji roboczej (u499); `nil` — baza przed migracją 20261215120000 (wysłanie i zatwierdzenie).
+    var can_approve_direct: Bool?
     var versions: [Version]; var commissions: [Commission]
+
+    /// Administrator w wersji roboczej zatwierdza od razu, bez „Wyślij do zatwierdzenia” (jak `settlementSelfApproval` w CRM).
+    var selfApproval: Bool { can_approve_direct != nil && status == "draft" && can_edit && can_edit_shares }
+
+    /// Zatwierdzone od razu przez administratora (wysłanie i zatwierdzenie w jednej operacji — ten sam czas i osoba).
+    var approvedDirectly: Bool {
+        guard let sent = submitted, let done = approved else { return false }
+        return sent.at == done.at && sent.by_name == done.by_name
+    }
 }
 
 /// Etykiety i formatowanie jak `eventSettlement.ts` / `settlementUi.ts`.
@@ -475,14 +488,18 @@ struct SettlementConfirm: Identifiable {
                         chip(SettlementText.statuses[s.status] ?? s.status, statusColor)
                         if s.revision > 0 { Text("wersja \(s.revision)").font(.caption).foregroundStyle(.secondary) }
                     }
-                    Text("Przychody i koszty netto uzupełniają się same. Prowizje liczy baza — tutaj sprawdzasz, poprawiasz pozycje i wysyłasz do zatwierdzenia.")
+                    Text(s.selfApproval || s.approvedDirectly ? "Przychody i koszty netto uzupełniają się same. Prowizje liczy baza — tutaj sprawdzasz, poprawiasz pozycje i zatwierdzasz."
+                                        : "Przychody i koszty netto uzupełniają się same. Prowizje liczy baza — tutaj sprawdzasz, poprawiasz pozycje i wysyłasz do zatwierdzenia.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }.help("Odśwież").disabled(refreshing)
             }
-            if let submitted = s.submitted { stamp("Wysłane do zatwierdzenia", submitted) }
-            if let approved = s.approved { stamp("Zatwierdzone", approved) }
+            if let submitted = s.submitted, !s.approvedDirectly { stamp("Wysłane do zatwierdzenia", submitted) }
+            if let approved = s.approved {
+                // Zatwierdzone od razu przez administratora — notatka przy zatwierdzeniu, bez „Wysłane do zatwierdzenia”.
+                stamp("Zatwierdzone", s.approvedDirectly ? Settlement.Stamp(at: approved.at, note: s.submitted?.note, by_name: approved.by_name) : approved)
+            }
             if let returned = s.returned, s.status == "draft" { stamp("Zwrócone do poprawy", returned) }
             if s.clawback {
                 banner("Event anulowano po zatwierdzeniu podsumowania. Ponowne zatwierdzenie wyzeruje prowizje: niewypłacone zostaną anulowane, a wypłacone zamienią się w potrącenia.",
@@ -495,11 +512,13 @@ struct SettlementConfirm: Identifiable {
                        "info.circle", CrmTheme.rgb(0x93c5fd))
             }
             if !s.finished && s.status == "draft" {
-                banner("Event jeszcze się nie zakończył — prowizje są prognozą. Podsumowanie wyślesz po zakończeniu.", "info.circle", CrmTheme.rgb(0x93c5fd))
+                banner(s.selfApproval ? "Event jeszcze się nie zakończył — prowizje są prognozą. Podsumowanie zatwierdzisz po zakończeniu."
+                                      : "Event jeszcze się nie zakończył — prowizje są prognozą. Podsumowanie wyślesz po zakończeniu.", "info.circle", CrmTheme.rgb(0x93c5fd))
             }
             if !s.issues.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("Do uzupełnienia przed wysłaniem", systemImage: "exclamationmark.circle").font(.callout.weight(.semibold))
+                    Label(s.selfApproval ? "Do uzupełnienia przed zatwierdzeniem" : "Do uzupełnienia przed wysłaniem", systemImage: "exclamationmark.circle")
+                        .font(.callout.weight(.semibold))
                     ForEach(s.issues, id: \.self) { issue in Text("• " + issue).font(.callout) }
                 }
                 .foregroundStyle(CrmTheme.rgb(0xfca5a5)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -527,20 +546,31 @@ struct SettlementConfirm: Identifiable {
     // MARK: Obieg
 
     @ViewBuilder private func actionBar(_ s: Settlement) -> some View {
+        // Administrator zatwierdza od razu (u499) — zamiast „Wyślij do zatwierdzenia”.
+        let direct = s.selfApproval
+        let canSubmit = s.can_submit && !direct
         let showHint = s.can_edit && !s.can_submit && s.status == "draft"
-        if s.can_submit || s.can_approve || s.can_return || s.can_reopen || showHint {
+        if canSubmit || direct || s.can_approve || s.can_return || s.can_reopen || showHint {
             card {
                 HStack(spacing: 10) {
-                    if s.can_submit || showHint {
+                    if direct {
+                        Button { approveDirectly(s) } label: { Label("Zatwierdź podsumowanie", systemImage: "checkmark.circle") }
+                            .buttonStyle(.borderedProminent).disabled(busy != nil || s.can_approve_direct != true)
+                    }
+                    if canSubmit || (showHint && !direct) {
                         Button { submit(s) } label: { Label("Wyślij do zatwierdzenia", systemImage: "paperplane") }
-                            .buttonStyle(.borderedProminent).disabled(busy != nil || !s.can_submit)
+                            .buttonStyle(.borderedProminent).disabled(busy != nil || !canSubmit)
                     }
                     if s.can_approve { Button { approve(s) } label: { Label("Zatwierdź", systemImage: "checkmark.circle") }.buttonStyle(.borderedProminent).disabled(busy != nil) }
                     if s.can_return { Button { giveBack() } label: { Label("Zwróć do poprawy", systemImage: "arrow.uturn.backward") }.disabled(busy != nil) }
                     if s.can_reopen { Button { reopen() } label: { Label("Otwórz ponownie", systemImage: "arrow.counterclockwise") }.disabled(busy != nil) }
                     Spacer()
                 }
-                if showHint { Text("Uzupełnij pozycje z listy „Do uzupełnienia przed wysłaniem”, aby wysłać podsumowanie.").font(.caption).foregroundStyle(.secondary) }
+                if showHint {
+                    Text(direct ? "Uzupełnij pozycje z listy „Do uzupełnienia przed zatwierdzeniem”, aby zatwierdzić podsumowanie."
+                                : "Uzupełnij pozycje z listy „Do uzupełnienia przed wysłaniem”, aby wysłać podsumowanie.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if s.status == "submitted" && s.can_return && !s.can_approve && !s.submitted_stale {
                     Text("Zatwierdzenie jest niedostępne — sprawdź listę „Do uzupełnienia”.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -556,6 +586,21 @@ struct SettlementConfirm: Identifiable {
                                     note: .init(label: "Notatka dla zatwierdzającego", required: false, placeholder: "Np. koszt transportu potwierdzony z fakturą…")) { note, _ in
             await mutate("submit", "submit_event_settlement", ["p_note": note.isEmpty ? .null : .string(note), "p_expected_source_key": .string(key)],
                          "Podsumowanie wysłane do zatwierdzenia.")
+        }
+    }
+
+    /// Administrator: zatwierdzenie od razu z wersji roboczej (`approve_event_settlement_directly`, u499).
+    private func approveDirectly(_ s: Settlement) {
+        let key = s.source_key
+        confirm = SettlementConfirm(title: "Zatwierdzić podsumowanie?",
+                                    description: s.clawback ? "Event jest anulowany — zatwierdzenie wyzeruje prowizje."
+                                        : "Zatwierdzasz od razu, bez wysyłania do zatwierdzenia. Prowizje staną się „do wypłaty” z zamrożoną podstawą; późniejsza zmiana wymaga ponownego otwarcia.",
+                                    body: s.clawback ? "Niewypłacone prowizje zostaną anulowane, a wypłacone zamienią się w potrącenia z kolejnych prowizji tych osób." : nil,
+                                    showTotals: true, confirmLabel: "Zatwierdź",
+                                    note: .init(label: "Notatka", required: false, placeholder: "Np. koszty potwierdzone z fakturami")) { note, _ in
+            await mutate("approve", "approve_event_settlement_directly",
+                         ["p_expected_source_key": .string(key), "p_note": note.isEmpty ? .null : .string(note)],
+                         "Podsumowanie zatwierdzone — prowizje są do wypłaty.")
         }
     }
 
@@ -748,7 +793,10 @@ struct SettlementConfirm: Identifiable {
                 Text(SettlementText.percent(item.rate) + " od " + SettlementText.pln(item.base) + share).font(.caption)
                 if let reason = item.rate_reason?.nonEmpty { Text(reason).font(.caption).foregroundStyle(.secondary) }
                 Text(payment).font(.caption).foregroundStyle(.secondary)
-                if !item.enabled { Text(item.blocked_reason ?? "Pracownik nie ma włączonej prowizji od sprzedaży.").font(.caption).foregroundStyle(CrmTheme.rgb(0xfcd34d)) }
+                if !item.enabled && item.is_admin == true && item.blocked_reason?.nonEmpty == nil {
+                    // Administrator (właściciel) rozlicza się sam — bez prowizji, bez ostrzeżenia (u499).
+                    Text("Administrator — bez prowizji od sprzedaży.").font(.caption).foregroundStyle(.secondary)
+                } else if !item.enabled { Text(item.blocked_reason ?? "Pracownik nie ma włączonej prowizji od sprzedaży.").font(.caption).foregroundStyle(CrmTheme.rgb(0xfcd34d)) }
                 else if let blocked = item.blocked_reason?.nonEmpty { Text(blocked).font(.caption).foregroundStyle(CrmTheme.rgb(0xfcd34d)) }
             }
             Spacer()

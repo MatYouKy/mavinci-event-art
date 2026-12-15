@@ -3828,3 +3828,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Mac**: to samo w zakładce „Prowizje” (pracownik) i „Prowizje i narzuty” (sprzedawca): okres, zaznaczanie, „Rozlicz zaznaczone…” / „Rozlicz prowizje…” (`CommissionStatementSheet`), widok „Rozliczenia”. Serwer bez rozliczeń — dotychczasowe „Rozlicz przy wypłacie”.
 - **Telefon**: bez zakładki prowizji pracownika — nie dotyczy (później).
 - **Migracja 20261215100000** (uruchomić przed wdrożeniem): `commission_statements`, `commission_statement_items`, `get_commission_statements`, `save_commission_statement`.
+
+## u499 — Podsumowanie eventu: administrator zatwierdza od razu, bez ostrzeżenia o prowizji
+
+- **CRM**: administrator (właściciel) w wersji roboczej ma „Zatwierdź podsumowanie” zamiast „Wyślij do zatwierdzenia” (`approve_event_settlement_directly`, opcjonalna notatka; nieaktywne przy brakach z listy „Do uzupełnienia przed zatwierdzeniem”). Przy administratorze jako sprzedawcy eventu — „Administrator — bez prowizji od sprzedaży” zamiast ostrzeżenia; baza nie dodaje już uwagi „… nie ma włączonej prowizji od sprzedaży” dla administratora. Zatwierdzone od razu — w nagłówku tylko „Zatwierdzone” z notatką. Opis: `docs/event-commissions.md`.
+- **Mac**: to samo w „Rozliczenie” → „Zamknięcie” i prowizjach (`EventSettlementTab`); zapis przez serwer natywny zakładki „summary” (`src/lib/native/eventSettlement.ts` — `approve_event_settlement_directly` na liście dozwolonych zapisów).
+- **Telefon**: to samo w zakładce „Podsumowanie” (`SummaryTab`), wspólny plik `eventSettlement.ts` (`settlementSelfApproval`, `settlementApprovedDirectly`).
+- **Migracja 20261215120000** (uruchomić przed wdrożeniem): `private.employee_is_crm_admin`, znacznik `is_admin` w prowizjach podsumowania, `can_approve_direct` w `get_event_settlement`, `approve_event_settlement_directly`. Bez migracji — dotychczasowy obieg (wysłanie i zatwierdzenie).

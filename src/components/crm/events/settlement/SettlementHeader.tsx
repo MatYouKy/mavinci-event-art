@@ -1,6 +1,11 @@
 'use client';
 import { AlertTriangle, AlertCircle, Info, RefreshCw } from 'lucide-react';
-import { SETTLEMENT_STATUS_LABELS, type EventSettlement } from '@/lib/events/settlement/eventSettlement';
+import {
+  SETTLEMENT_STATUS_LABELS,
+  settlementApprovedDirectly,
+  settlementSelfApproval,
+  type EventSettlement,
+} from '@/lib/events/settlement/eventSettlement';
 import { formatSettlementDate } from './settlementUi';
 
 const STATUS_CHIP: Record<EventSettlement['status'], string> = {
@@ -20,6 +25,10 @@ export default function SettlementHeader({
   onRefresh: () => void;
 }) {
   const { status, submitted, approved, returned } = settlement;
+  // Administrator zatwierdza od razu (u499) — bez wysyłania do zatwierdzenia.
+  const selfApproval = settlementSelfApproval(settlement);
+  // Zatwierdzone od razu przez administratora — bez osobnego „Wysłane do zatwierdzenia”, notatka przy zatwierdzeniu.
+  const direct = settlementApprovedDirectly(settlement);
   // Ostrzeżenie o anulowaniu po zatwierdzeniu pokazujemy osobnym banerem (baza dodaje je też do warnings).
   const warnings = settlement.clawback
     ? settlement.warnings.filter(warning => !warning.startsWith('Event anulowany po zatwierdzeniu') && !warning.startsWith('Wydarzenie anulowane po zatwierdzeniu'))
@@ -42,7 +51,8 @@ export default function SettlementHeader({
             )}
           </div>
           <p className="mt-1 text-xs text-[#e5e4e2]/55">
-            Przychody i koszty netto uzupełniają się same. Prowizje liczy baza — tutaj sprawdzasz, poprawiasz pozycje i wysyłasz do zatwierdzenia.
+            Przychody i koszty netto uzupełniają się same. Prowizje liczy baza — tutaj sprawdzasz, poprawiasz pozycje i{' '}
+            {selfApproval || direct ? 'zatwierdzasz.' : 'wysyłasz do zatwierdzenia.'}
           </p>
         </div>
         <button
@@ -59,7 +69,7 @@ export default function SettlementHeader({
 
       {(submitted || approved || (returned && status === 'draft')) && (
         <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-          {submitted && (
+          {submitted && !direct && (
             <div className="rounded-lg bg-white/[0.03] px-3 py-2">
               <dt className="text-xs text-[#e5e4e2]/50">Wysłane do zatwierdzenia</dt>
               <dd className="mt-0.5 text-[#e5e4e2]">
@@ -76,6 +86,9 @@ export default function SettlementHeader({
                 {formatSettlementDate(approved.at, true)}
                 {approved.by_name && <span className="text-[#e5e4e2]/60"> · {approved.by_name}</span>}
               </dd>
+              {direct && submitted?.note && (
+                <dd className="mt-1 whitespace-pre-wrap break-words text-xs text-[#e5e4e2]/60">{submitted.note}</dd>
+              )}
             </div>
           )}
           {returned && status === 'draft' && (
@@ -122,7 +135,7 @@ export default function SettlementHeader({
       {!settlement.finished && status === 'draft' && (
         <p className="mt-3 flex items-start gap-2 rounded-lg bg-white/[0.03] px-3 py-2 text-sm text-[#e5e4e2]/70">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#d3bb73]" aria-hidden />
-          Event jeszcze się nie zakończył — prowizje są prognozą. Podsumowanie wyślesz po zakończeniu.
+          Event jeszcze się nie zakończył — prowizje są prognozą. Podsumowanie {selfApproval ? 'zatwierdzisz' : 'wyślesz'} po zakończeniu.
         </p>
       )}
 
@@ -130,7 +143,7 @@ export default function SettlementHeader({
         <div role="alert" className="mt-3 rounded-lg bg-red-500/10 px-3 py-2">
           <p className="flex items-center gap-2 text-sm font-medium text-red-200">
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-            Do uzupełnienia przed wysłaniem
+            {selfApproval ? 'Do uzupełnienia przed zatwierdzeniem' : 'Do uzupełnienia przed wysłaniem'}
           </p>
           <ul className="mt-1.5 list-disc space-y-1 pl-6 text-sm text-red-100/90">
             {settlement.issues.map(issue => (

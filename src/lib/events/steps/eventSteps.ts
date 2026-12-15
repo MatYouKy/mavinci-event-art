@@ -536,7 +536,7 @@ export const EVENT_STEPS_HELP: EventStepsHelpSection[] = [
       },
       {
         title: 'Wyślij podsumowanie eventu',
-        how: 'Po evencie zakładka „Podsumowanie”: przychody i koszty netto uzupełniają się same (faktury, koszty, podwykonawcy, ekipa, prowizje). Potwierdź netto przy kosztach wpisanych ręcznie, dopisz brakujące pozycje, oznacz wykonawców zewnętrznych i kliknij „Wyślij do zatwierdzenia”. Krok zamknie się sam; po zatwierdzeniu przez administratora prowizje są do wypłaty.',
+        how: 'Po evencie zakładka „Podsumowanie”: przychody i koszty netto uzupełniają się same (faktury, koszty, podwykonawcy, ekipa, prowizje). Potwierdź netto przy kosztach wpisanych ręcznie, dopisz brakujące pozycje, oznacz wykonawców zewnętrznych i kliknij „Wyślij do zatwierdzenia”. Krok zamknie się sam; po zatwierdzeniu przez administratora prowizje są do wypłaty. Administrator nie wysyła — klika „Zatwierdź podsumowanie” i zatwierdza od razu.',
       },
     ],
     closeScope: [

@@ -30,7 +30,9 @@ import {
   formatPln,
   internalCommissionLabel,
   settlementLineCanEdit,
+  settlementApprovedDirectly,
   settlementLinesBySection,
+  settlementSelfApproval,
   settlementTotalValue,
 } from '../../../lib/eventSettlement';
 import {
@@ -103,7 +105,9 @@ const SECTION_TOTAL: Record<SettlementCategory, keyof SettlementTotals> = {
 };
 const COST_SWITCH: SettlementCategory[] = ['subcontractor', 'direct_cost'];
 /** Po błędzie tych czynności dane mogły się zmienić w międzyczasie — odczyt od nowa. */
-const WORKFLOW: SettlementRpc[] = ['submit_event_settlement', 'approve_event_settlement', 'return_event_settlement', 'reopen_event_settlement'];
+const WORKFLOW: SettlementRpc[] = [
+  'submit_event_settlement', 'approve_event_settlement', 'approve_event_settlement_directly', 'return_event_settlement', 'reopen_event_settlement',
+];
 
 /** Objaśnienie wiersza wyniku (wartości i nazwy — SETTLEMENT_TOTAL_ROWS ze wspólnego pliku). */
 function totalHint(keys: (keyof SettlementTotals)[], totals: SettlementTotals): string | null {
@@ -378,6 +382,17 @@ export function SummaryTab({
     run: (note) => run('Wysyłam podsumowanie…', 'submit_event_settlement',
       { p_event_id: eventId, p_note: note || null, p_expected_source_key: data.source_key }, 'Podsumowanie wysłane do zatwierdzenia.'),
   });
+  // Administrator (u499): zatwierdza od razu z wersji roboczej, bez wysyłania do zatwierdzenia.
+  const approveDirectly = () => setConfirm({
+    key: `approve-direct:${data.source_key}`, title: 'Zatwierdzić podsumowanie?', confirmLabel: 'Zatwierdź',
+    description: data.clawback
+      ? 'Event jest anulowany — zatwierdzenie wyzeruje prowizje.'
+      : 'Zatwierdzasz od razu, bez wysyłania do zatwierdzenia. Prowizje staną się „do wypłaty” z zamrożoną podstawą; późniejsza zmiana wymaga ponownego otwarcia.',
+    body: <KeyTotals totals={totals} />,
+    note: { label: 'Notatka', required: false, placeholder: 'Np. koszty potwierdzone z fakturami' },
+    run: (note) => run('Zatwierdzam podsumowanie…', 'approve_event_settlement_directly',
+      { p_event_id: eventId, p_expected_source_key: data.source_key, p_note: note || null }, 'Podsumowanie zatwierdzone — prowizje są do wypłaty.'),
+  });
   const approve = () => setConfirm({
     key: `approve:${data.source_key}`, title: 'Zatwierdzić podsumowanie?', confirmLabel: 'Zatwierdź',
     description: data.clawback
@@ -429,8 +444,13 @@ export function SummaryTab({
     setTimeout(() => navigation.navigate('FinanceScan', { settlementEventId: eventId }), 350);
   };
 
+  // Administrator zatwierdza od razu (u499) — zamiast „Wyślij do zatwierdzenia”; baza przed migracją — dotychczasowy obieg.
+  const selfApproval = settlementSelfApproval(data);
+  // Zatwierdzone od razu przez administratora — bez „Wysłane”, notatka przy zatwierdzeniu.
+  const approvedDirectly = settlementApprovedDirectly(data);
+  const canSubmit = data.can_submit && !selfApproval;
   const showSubmitHint = canEdit && !data.can_submit && data.status === 'draft';
-  const hasWorkflow = data.can_submit || data.can_approve || data.can_return || data.can_reopen || showSubmitHint;
+  const hasWorkflow = canSubmit || selfApproval || data.can_approve || data.can_return || data.can_reopen || showSubmitHint;
 
   // MARK: Sekcje
 
@@ -449,15 +469,17 @@ export function SummaryTab({
         {data.revision > 0 && <Text style={styles.meta}>wersja {data.revision}</Text>}
       </View>
       <Text style={styles.hint}>
-        Przychody i koszty netto uzupełniają się same. Prowizje liczy baza — tutaj sprawdzasz, poprawiasz pozycje i wysyłasz do zatwierdzenia.
+        Przychody i koszty netto uzupełniają się same. Prowizje liczy baza — tutaj sprawdzasz, poprawiasz pozycje i
+        {selfApproval || approvedDirectly ? ' zatwierdzasz.' : ' wysyłasz do zatwierdzenia.'}
       </Text>
-      {!!data.submitted && (
+      {!!data.submitted && !approvedDirectly && (
         <Text style={styles.meta}>{joinMeta(`Wysłane ${formatSettlementDate(data.submitted.at, true)}`, data.submitted.by_name)}</Text>
       )}
-      {!!data.submitted?.note && <Text style={styles.note}>{data.submitted.note}</Text>}
+      {!!data.submitted?.note && !approvedDirectly && <Text style={styles.note}>{data.submitted.note}</Text>}
       {!!data.approved && (
         <Text style={styles.meta}>{joinMeta(`Zatwierdzone ${formatSettlementDate(data.approved.at, true)}`, data.approved.by_name)}</Text>
       )}
+      {approvedDirectly && !!data.submitted?.note && <Text style={styles.note}>{data.submitted.note}</Text>}
       {!!data.returned && data.status === 'draft' && (
         <View style={styles.returned}>
           <Text style={[styles.meta, { color: WARNING_TEXT }]}>
@@ -481,14 +503,18 @@ export function SummaryTab({
         </Banner>
       )}
       {!data.finished && data.status === 'draft' && (
-        <Banner icon="info" color={colors.primary.gold}>Event jeszcze się nie zakończył — prowizje są prognozą. Podsumowanie wyślesz po zakończeniu.</Banner>
+        <Banner icon="info" color={colors.primary.gold}>
+          Event jeszcze się nie zakończył — prowizje są prognozą. Podsumowanie {selfApproval ? 'zatwierdzisz' : 'wyślesz'} po zakończeniu.
+        </Banner>
       )}
       {state.status === 'error' && !!state.message && (
         <Text accessibilityRole="alert" style={styles.errorText}>{state.message}</Text>
       )}
       {data.issues.length > 0 && (
         <View style={styles.group}>
-          <Text style={[styles.sectionTitle, { color: ERROR_TEXT }]}>Do uzupełnienia przed wysłaniem</Text>
+          <Text style={[styles.sectionTitle, { color: ERROR_TEXT }]}>
+            {selfApproval ? 'Do uzupełnienia przed zatwierdzeniem' : 'Do uzupełnienia przed wysłaniem'}
+          </Text>
           {data.issues.map((issue, index) => (
             <View key={`issue-${index}`} style={styles.bulletRow}>
               <Feather name="alert-circle" size={13} color={ERROR_TEXT} style={styles.bulletIcon} />
@@ -515,12 +541,23 @@ export function SummaryTab({
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Obieg podsumowania</Text>
       <View style={styles.actions}>
-        {(data.can_submit || showSubmitHint) && <SmallButton label="Wyślij do zatwierdzenia" icon="send" primary disabled={busy || !data.can_submit} onPress={submit} />}
+        {selfApproval && (
+          <SmallButton label="Zatwierdź podsumowanie" icon="check-circle" primary disabled={busy || data.can_approve_direct !== true} onPress={approveDirectly} />
+        )}
+        {(canSubmit || (showSubmitHint && !selfApproval)) && (
+          <SmallButton label="Wyślij do zatwierdzenia" icon="send" primary disabled={busy || !canSubmit} onPress={submit} />
+        )}
         {data.can_approve && <SmallButton label="Zatwierdź" icon="check-circle" primary disabled={busy} onPress={approve} />}
         {data.can_return && <SmallButton label="Zwróć do poprawy" icon="corner-up-left" danger disabled={busy} onPress={giveBack} />}
         {data.can_reopen && <SmallButton label="Otwórz ponownie" icon="rotate-ccw" disabled={busy} onPress={reopen} />}
       </View>
-      {showSubmitHint && <Text style={styles.hint}>Uzupełnij pozycje z listy „Do uzupełnienia przed wysłaniem”, aby wysłać podsumowanie.</Text>}
+      {showSubmitHint && (
+        <Text style={styles.hint}>
+          {selfApproval
+            ? 'Uzupełnij pozycje z listy „Do uzupełnienia przed zatwierdzeniem”, aby zatwierdzić podsumowanie.'
+            : 'Uzupełnij pozycje z listy „Do uzupełnienia przed wysłaniem”, aby wysłać podsumowanie.'}
+        </Text>
+      )}
       {data.status === 'submitted' && data.can_return && !data.can_approve && !data.submitted_stale && (
         <Text style={styles.hint}>Zatwierdzenie jest niedostępne — sprawdź listę „Do uzupełnienia”.</Text>
       )}
@@ -638,7 +675,11 @@ export function SummaryTab({
               item.payment_method === 'payroll' && item.employer_social_rate != null ? `składki pracodawcy ${formatPercent(item.employer_social_rate)}` : null,
             )}
           </Text>
-          {!item.enabled && <Text style={[styles.meta, { color: WARNING_TEXT }]}>{item.blocked_reason || 'Pracownik nie ma włączonej prowizji od sprzedaży.'}</Text>}
+          {/* Administrator (właściciel) rozlicza się sam — bez prowizji, bez ostrzeżenia (u499). */}
+          {!item.enabled && item.is_admin && !item.blocked_reason && <Text style={styles.meta}>Administrator — bez prowizji od sprzedaży.</Text>}
+          {!item.enabled && (!item.is_admin || !!item.blocked_reason) && (
+            <Text style={[styles.meta, { color: WARNING_TEXT }]}>{item.blocked_reason || 'Pracownik nie ma włączonej prowizji od sprzedaży.'}</Text>
+          )}
           {item.enabled && !!item.blocked_reason && <Text style={[styles.meta, { color: WARNING_TEXT }]}>{item.blocked_reason}</Text>}
         </View>
       ))}

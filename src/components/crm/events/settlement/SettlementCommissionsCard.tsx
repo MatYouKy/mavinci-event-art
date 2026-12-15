@@ -126,7 +126,11 @@ export default function SettlementCommissionsCard({
                       ? ` · koszt firmy ze składkami pracodawcy ${formatPercent(item.employer_social_rate)}`
                       : ''}
                   </p>
-                  {!item.enabled && (
+                  {/* Administrator (właściciel) rozlicza się sam — bez prowizji, bez ostrzeżenia (u499). */}
+                  {!item.enabled && item.is_admin && !item.blocked_reason && (
+                    <p className="mt-1 text-xs text-[#e5e4e2]/50">Administrator — bez prowizji od sprzedaży.</p>
+                  )}
+                  {!item.enabled && (!item.is_admin || item.blocked_reason) && (
                     <p className="mt-1 text-xs text-amber-200/90">
                       {item.blocked_reason || 'Pracownik nie ma włączonej prowizji od sprzedaży.'}
                     </p>

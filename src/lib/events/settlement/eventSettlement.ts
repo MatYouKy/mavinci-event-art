@@ -123,6 +123,8 @@ export type SettlementInternalCommission = {
   client_check_basis: string | null;
   enabled: boolean;
   blocked_reason: string | null;
+  /** Administrator (właściciel) — bez prowizji od sprzedaży i bez ostrzeżenia (u499, migracja 20261215120000). */
+  is_admin: boolean;
   rate: number;
   rate_reason: string | null;
   retained: boolean;
@@ -199,6 +201,12 @@ export type EventSettlement = {
   can_edit: boolean;
   can_submit: boolean;
   can_approve: boolean;
+  /**
+   * Administrator: zatwierdzenie od razu z wersji roboczej (`approve_event_settlement_directly`) zamiast „Wyślij do zatwierdzenia”
+   * (u499); `false` — nie teraz (braki w podsumowaniu albo nie administrator). `null` — baza przed migracją 20261215120000
+   * (dotychczasowy obieg: wysłanie i zatwierdzenie).
+   */
+  can_approve_direct: boolean | null;
   can_return: boolean;
   can_reopen: boolean;
   can_edit_shares: boolean;
@@ -217,6 +225,23 @@ const numOrNull = (value: unknown): number | null => {
 };
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value : null);
 const bool = (value: unknown): boolean => value === true;
+
+/**
+ * Administrator w wersji roboczej (u499): zatwierdza podsumowanie od razu, bez „Wyślij do zatwierdzenia” (`can_edit_shares` —
+ * może zatwierdzać, `can_approve_direct` ≠ null — baza po migracji 20261215120000). CRM, telefon (wspólny plik) i Mac.
+ */
+export function settlementSelfApproval(settlement: Pick<EventSettlement, 'status' | 'can_edit' | 'can_edit_shares' | 'can_approve_direct'>): boolean {
+  return settlement.can_approve_direct !== null && settlement.status === 'draft' && settlement.can_edit && settlement.can_edit_shares;
+}
+
+/**
+ * Zatwierdzone od razu przez administratora (u499): wysłanie i zatwierdzenie w jednej operacji bazy (ten sam czas i osoba) —
+ * nagłówek pokazuje tylko „Zatwierdzone” z notatką, bez „Wysłane do zatwierdzenia”.
+ */
+export function settlementApprovedDirectly(settlement: Pick<EventSettlement, 'submitted' | 'approved'>): boolean {
+  const { submitted, approved } = settlement;
+  return !!submitted && !!approved && submitted.at === approved.at && submitted.by_name === approved.by_name;
+}
 const arr = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
 const TOTAL_KEYS: (keyof SettlementTotals)[] = [
@@ -309,6 +334,7 @@ export function parseEventSettlement(data: unknown): EventSettlement | null {
       client_check_basis: text(item.client_check_basis),
       enabled: bool(item.enabled),
       blocked_reason: text(item.blocked_reason),
+      is_admin: bool(item.is_admin),
       rate: num(item.rate),
       rate_reason: text(item.rate_reason),
       retained: bool(item.retained),
@@ -352,6 +378,7 @@ export function parseEventSettlement(data: unknown): EventSettlement | null {
     can_edit: bool(raw.can_edit),
     can_submit: bool(raw.can_submit),
     can_approve: bool(raw.can_approve),
+    can_approve_direct: typeof raw.can_approve_direct === 'boolean' ? raw.can_approve_direct : null,
     can_return: bool(raw.can_return),
     can_reopen: bool(raw.can_reopen),
     can_edit_shares: bool(raw.can_edit_shares),
