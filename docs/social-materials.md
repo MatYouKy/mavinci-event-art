@@ -28,3 +28,11 @@ a nie tylko z dysku, plików eventu i realizacji na stronie. To „Etap 4” pla
 - Telefon: `mobile/src/components/Social/SocialMaterialsModal.tsx` (biblioteka — `SocialMediaScreen`, szybki post —
   `SocialQuickPostScreen`).
 - Migracja `20261215160000_social_material_source.sql` — źródło `material` w `social_assets` i indeks `source_ref`.
+
+## Okna wyboru (u503)
+
+- Brak dostępu do Materiałów albo błąd serwera — małe okno z komunikatem i „Zamknij” (CRM, Mac), bez pustej przeglądarki.
+- Mac, „Z plików eventu” / „Z realizacji na stronie”: okno na wysokość treści, dopóki nie ma siatki zdjęć albo listy; zamknięcie
+  wyboru eventu bez wyboru zamyka też okno importu (jak w CRM).
+- „Nieznana operacja.” z serwera (Mac i telefon nowsze niż CRM na serwerze) — komunikat, że funkcja wymaga aktualizacji serwera.
+  Nowe opcje (np. „Z Materiałów”) działają dopiero po wdrożeniu CRM (`yarn deploy`).

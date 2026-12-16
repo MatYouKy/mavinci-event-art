@@ -3857,3 +3857,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Serwer** (CRM, Mac i telefon — powiadomienia i push są wspólne): „Post do akceptacji” do akceptujących oraz „Post zatwierdzony” / „Post do poprawy” do autora — od razu, o każdej porze (wcześniej czekały na okno 08:00–15:00). Nieaktualne powiadomienia posta oznaczane jako przeczytane po zmianie statusu. Opis: `docs/social-review-notifications.md`.
 - **Mac, telefon**: bez zmian w aplikacjach.
 - **Migracja 20261216090000** (uruchomić): `enqueue_crm_business_notification` z rodzajami „od razu”, wyzwalacz `social_posts_review_notifications`.
+
+## u503 — Social media: okna wyboru zdjęć na wysokość treści
+
+- **CRM**: „Z Materiałów” bez dostępu albo z błędem — małe okno z komunikatem; „Z realizacji na stronie” bez realizacji — komunikat.
+- **Mac**: „Z plików eventu” i „Z realizacji na stronie” — okno na wysokość treści do czasu siatki zdjęć; zamknięcie wyboru eventu zamyka import (jak w CRM); „Z Materiałów” bez dostępu albo z błędem — małe okno. „Nieznana operacja.” → informacja o potrzebnej aktualizacji serwera.
+- **Telefon**: „Nieznana operacja.” → ta sama informacja (`socialErrorMessage`).

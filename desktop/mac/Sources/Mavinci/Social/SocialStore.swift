@@ -236,11 +236,16 @@ struct SocialLibraryFilter: Equatable {
     }
 
     func failureText(_ error: Error, _ fallback: String) -> String {
-        if let failure = error as? NativeFailure { return failure.message }
+        if let failure = error as? NativeFailure {
+            // Aplikacja nowsza niż CRM na serwerze — serwer nie zna jeszcze tej operacji.
+            return failure.message == "Nieznana operacja." ? Self.serverOutdated : failure.message
+        }
         if error is URLError { return "Brak połączenia z serwerem CRM. Spróbuj ponownie." }
         if let error = error as? AppError { return error.localizedDescription }
         return fallback
     }
+
+    static let serverOutdated = "Ta funkcja nie jest jeszcze dostępna na serwerze CRM — potrzebna aktualizacja serwera."
 
     // MARK: Kalendarz
     /// Dni siatki miesiąca (od poniedziałku do niedzieli) i zakres do pobrania.

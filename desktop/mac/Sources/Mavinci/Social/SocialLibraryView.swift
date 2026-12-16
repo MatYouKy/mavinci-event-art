@@ -262,17 +262,24 @@ enum SocialImportKind: String, Identifiable {
             HStack { Spacer(); Button("Zamknij") { dismiss() }.keyboardShortcut(.cancelAction) }
         }
         .padding(20)
-        .frame(width: 760, height: 620)
+        // Siatka i lista — stała wysokość okna; sam tytuł, ładowanie albo komunikat — okno na wysokość treści.
+        .frame(width: 760, height: hasGrid ? 620 : nil)
         .task {
             if kind == .portfolio { projects = await store.portfolio(query: "") } else { eventPickerShown = true }
         }
-        .sheet(isPresented: $eventPickerShown) {
+        // Zamknięcie wyboru eventu bez wyboru zamyka też to okno (jak w CRM).
+        .sheet(isPresented: $eventPickerShown, onDismiss: { if event == nil { dismiss() } }) {
             SocialEventPickerSheet(store: store) { picked in
                 event = picked
                 files = nil
                 Task { files = await store.eventFiles(picked.id) }
             }
         }
+    }
+
+    private var hasGrid: Bool {
+        if kind == .event { return files?.isEmpty == false }
+        return project != nil || projects?.isEmpty == false
     }
 
     private var title: String {
@@ -282,8 +289,9 @@ enum SocialImportKind: String, Identifiable {
 
     @ViewBuilder private var eventContent: some View {
         Button { eventPickerShown = true } label: { Label(event == nil ? "Wybierz event" : "Inny event", systemImage: "calendar") }
-        if let files {
-            if files.isEmpty { Text("Ten event nie ma zdjęć w plikach.").foregroundStyle(.secondary) }
+        if let files, files.isEmpty {
+            Text("Ten event nie ma zdjęć w plikach.").foregroundStyle(.secondary)
+        } else if let files {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                     ForEach(files) { file in
@@ -308,7 +316,7 @@ enum SocialImportKind: String, Identifiable {
                 }
             }
         } else if event != nil {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+            ProgressView().frame(maxWidth: .infinity, minHeight: 120)
         }
     }
 
@@ -325,6 +333,8 @@ enum SocialImportKind: String, Identifiable {
                     }
                 }
             }
+        } else if let projects, projects.isEmpty {
+            Text("Brak realizacji ze zdjęciami.").foregroundStyle(.secondary)
         } else if let projects {
             List(projects) { item in
                 Button { project = item } label: {
@@ -341,7 +351,7 @@ enum SocialImportKind: String, Identifiable {
                 .buttonStyle(.plain)
             }
         } else {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+            ProgressView().frame(maxWidth: .infinity, minHeight: 120)
         }
     }
 }

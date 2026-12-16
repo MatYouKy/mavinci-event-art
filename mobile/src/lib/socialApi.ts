@@ -296,4 +296,10 @@ export async function uploadSocialPhoto(photo: PickedPhoto, options: { eventId?:
   return body || {};
 }
 
-export const socialErrorMessage = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+export const SOCIAL_SERVER_OUTDATED = 'Ta funkcja nie jest jeszcze dostępna na serwerze CRM — potrzebna aktualizacja serwera.';
+
+/** Komunikat błędu; „Nieznana operacja.” — aplikacja nowsza niż CRM na serwerze. */
+export const socialErrorMessage = (error: unknown, fallback: string) => {
+  const message = error instanceof Error && error.message ? error.message : fallback;
+  return message === 'Nieznana operacja.' ? SOCIAL_SERVER_OUTDATED : message;
+};

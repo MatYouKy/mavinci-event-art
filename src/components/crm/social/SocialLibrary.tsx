@@ -287,7 +287,7 @@ function ImportModal({ kind, companyId, onClose, onImported }: { kind: 'event' |
           ))}
         </div>
       ))}
-      {kind === 'portfolio' && !current && (!projects ? <p className="text-sm text-[#e5e4e2]/50">Ładowanie…</p> : (
+      {kind === 'portfolio' && !current && (!projects ? <p className="text-sm text-[#e5e4e2]/50">Ładowanie…</p> : projects.length === 0 ? <p className="text-sm text-[#e5e4e2]/50">Brak realizacji ze zdjęciami.</p> : (
         <div className="space-y-1.5">
           {projects.map((item) => (
             <button key={item.id} type="button" onClick={() => setProject(item.id)} className="flex w-full items-center gap-3 rounded-lg border border-[#d3bb73]/10 bg-[#0f1119]/60 p-2 text-left hover:border-[#d3bb73]/40">

@@ -73,14 +73,19 @@ private struct SocialMaterialFolderTile: Identifiable {
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
             Divider()
-            HStack(spacing: 0) {
-                sidebar.frame(width: 240)
+            if let base, !base.canView {
+                // Brak dostępu albo błąd — okno na wysokość komunikatu.
+                Text(base.problem ?? "Brak dostępu do Materiałów.").foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(20)
                 Divider()
-                VStack(alignment: .leading, spacing: 10) {
-                    if let base, !base.canView {
-                        Text(base.problem ?? "Brak dostępu do Materiałów.").foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
+                HStack { Spacer(); Button("Zamknij") { dismiss() }.keyboardShortcut(.cancelAction) }
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+            } else {
+                HStack(spacing: 0) {
+                    sidebar.frame(width: 240)
+                    Divider()
+                    VStack(alignment: .leading, spacing: 10) {
                         TextField(placeholder, text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 420)
                         if place != nil { breadcrumb }
                         ZStack {
@@ -106,25 +111,28 @@ private struct SocialMaterialFolderTile: Identifiable {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    .padding(16)
                 }
-                .padding(16)
+                Divider()
+                HStack(spacing: 10) {
+                    Text("Zdjęcie trafi do biblioteki z odnośnikiem do pliku w Materiałach; zgoda klienta — z eventu pliku.")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer()
+                    if !selected.isEmpty && !single { Button("Wyczyść zaznaczenie") { selected = [] }.buttonStyle(.link) }
+                    Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(single ? "Wybierz" : "Dodaj do biblioteki (\(selected.count))") { Task { await confirm() } }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(selected.isEmpty || importing)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 12)
             }
-            Divider()
-            HStack(spacing: 10) {
-                Text("Zdjęcie trafi do biblioteki z odnośnikiem do pliku w Materiałach; zgoda klienta — z eventu pliku.")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                Spacer()
-                if !selected.isEmpty && !single { Button("Wyczyść zaznaczenie") { selected = [] }.buttonStyle(.link) }
-                Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(single ? "Wybierz" : "Dodaj do biblioteki (\(selected.count))") { Task { await confirm() } }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(selected.isEmpty || importing)
-            }
-            .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(width: 1180, height: 780)
+        .frame(width: blocked ? 520 : 1180, height: blocked ? nil : 780)
         .task { await loadBase() }
         .task(id: "photos|\(album ?? "")|\(placeKey)|\(query)|\(base?.canView == true)") { await loadPhotos() }
     }
+
+    /// Brak dostępu do Materiałów albo błąd serwera — małe okno z komunikatem zamiast przeglądarki.
+    private var blocked: Bool { base?.canView == false }
 
     // MARK: Pasek boczny: wszystkie zdjęcia, albumy, drzewo Materiałów
 

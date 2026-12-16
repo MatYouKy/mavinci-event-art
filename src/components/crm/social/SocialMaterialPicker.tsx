@@ -257,58 +257,65 @@ export default function SocialMaterialPicker({ companyId, single = false, onClos
     return rows;
   };
 
+  const blocked = Boolean(base && !base.canView);
   return (
     <OverlayPortal>
       <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-6" role="dialog" aria-modal="true"
         aria-label="Zdjęcia z Materiałów" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-        <div className="relative flex h-full max-h-[920px] w-full max-w-[1500px] flex-col overflow-hidden rounded-2xl border border-[#d3bb73]/15 bg-[#1c1f33] text-[#e5e4e2] shadow-2xl">
+        <div className={`relative flex w-full flex-col overflow-hidden rounded-2xl border border-[#d3bb73]/15 bg-[#1c1f33] text-[#e5e4e2] shadow-2xl ${blocked ? 'max-w-lg' : 'h-full max-h-[920px] max-w-[1500px]'}`}>
           <header className="flex items-center gap-3 border-b border-[#d3bb73]/10 px-5 py-4">
             <h2 className="mr-auto text-xl font-light">{single ? 'Zdjęcie z Materiałów' : 'Zdjęcia z Materiałów'}</h2>
             <button type="button" onClick={onClose} aria-label="Zamknij" className="rounded-lg p-2 text-[#e5e4e2]/60 hover:bg-[#e5e4e2]/5 hover:text-[#e5e4e2]"><X className="h-5 w-5" /></button>
           </header>
 
-          <div className="flex min-h-0 flex-1">
-            <aside className="hidden w-64 shrink-0 space-y-1 overflow-y-auto border-r border-[#d3bb73]/10 p-3 md:block">
-              <button type="button" onClick={() => { setAlbum(null); setPlace(null); setQuery(''); }}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ${!album && !place ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'text-[#e5e4e2]/75 hover:bg-[#e5e4e2]/5'}`}>
-                <Images className="h-4 w-4 shrink-0" /><span className="truncate">Wszystkie zdjęcia</span>
-              </button>
-              {albums.length > 0 && <div className="px-2 pb-1 pt-3 text-[11px] uppercase tracking-wide text-[#e5e4e2]/40">Albumy</div>}
-              {albums.map((item) => (
-                <button key={item.id} type="button" onClick={() => { setAlbum(item.id); setPlace(null); setQuery(''); }}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${album === item.id ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'text-[#e5e4e2]/75 hover:bg-[#e5e4e2]/5'}`}>
-                  {item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" className="h-8 w-8 shrink-0 rounded object-cover" />
-                    : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-[#0f1119]"><Library className="h-4 w-4 text-[#d3bb73]/40" /></span>}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{item.name}</span>
-                    <span className="block truncate text-[11px] text-[#e5e4e2]/40">{item.count} zdj.{albums.some((other) => other.companyId !== item.companyId) ? ` · ${item.companyName}` : ''}</span>
-                  </span>
-                </button>
-              ))}
-              {tree.length > 0 && (
-                <>
-                  <button type="button" onClick={() => openPlace({ companyId: null, folderId: null })} title="Materiały — marki i foldery"
-                    className={`flex w-full items-center gap-1.5 rounded px-2 pb-1 pt-4 text-left text-[11px] uppercase tracking-wide ${place && !place.companyId ? 'text-[#d3bb73]' : 'text-[#e5e4e2]/40 hover:text-[#e5e4e2]/70'}`}>
-                    <FolderTree className="h-3.5 w-3.5" />Materiały
+          {blocked ? (
+            // Brak dostępu albo błąd — okno na wysokość komunikatu.
+            <>
+              <p className="px-5 py-6 text-sm text-[#e5e4e2]/60">{base?.problem}</p>
+              <footer className="flex justify-end border-t border-[#d3bb73]/10 px-5 py-3">
+                <button type="button" className={secondaryButton} onClick={onClose}>Zamknij</button>
+              </footer>
+            </>
+          ) : (
+            <>
+              <div className="flex min-h-0 flex-1">
+                <aside className="hidden w-64 shrink-0 space-y-1 overflow-y-auto border-r border-[#d3bb73]/10 p-3 md:block">
+                  <button type="button" onClick={() => { setAlbum(null); setPlace(null); setQuery(''); }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ${!album && !place ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'text-[#e5e4e2]/75 hover:bg-[#e5e4e2]/5'}`}>
+                    <Images className="h-4 w-4 shrink-0" /><span className="truncate">Wszystkie zdjęcia</span>
                   </button>
-                  {tree.map((brand) => (
-                    <Fragment key={brand.companyId}>
-                      {treeRow({
-                        key: brandKey(brand.companyId), level: 0, name: brand.companyName, Icon: Building2, count: brand.total,
-                        hasChildren: brand.folders.length > 0, target: { companyId: brand.companyId, folderId: null },
-                      })}
-                      {expanded.has(brandKey(brand.companyId)) && brandRows(brand)}
-                    </Fragment>
+                  {albums.length > 0 && <div className="px-2 pb-1 pt-3 text-[11px] uppercase tracking-wide text-[#e5e4e2]/40">Albumy</div>}
+                  {albums.map((item) => (
+                    <button key={item.id} type="button" onClick={() => { setAlbum(item.id); setPlace(null); setQuery(''); }}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${album === item.id ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'text-[#e5e4e2]/75 hover:bg-[#e5e4e2]/5'}`}>
+                      {item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" className="h-8 w-8 shrink-0 rounded object-cover" />
+                        : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-[#0f1119]"><Library className="h-4 w-4 text-[#d3bb73]/40" /></span>}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{item.name}</span>
+                        <span className="block truncate text-[11px] text-[#e5e4e2]/40">{item.count} zdj.{albums.some((other) => other.companyId !== item.companyId) ? ` · ${item.companyName}` : ''}</span>
+                      </span>
+                    </button>
                   ))}
-                </>
-              )}
-            </aside>
+                  {tree.length > 0 && (
+                    <>
+                      <button type="button" onClick={() => openPlace({ companyId: null, folderId: null })} title="Materiały — marki i foldery"
+                        className={`flex w-full items-center gap-1.5 rounded px-2 pb-1 pt-4 text-left text-[11px] uppercase tracking-wide ${place && !place.companyId ? 'text-[#d3bb73]' : 'text-[#e5e4e2]/40 hover:text-[#e5e4e2]/70'}`}>
+                        <FolderTree className="h-3.5 w-3.5" />Materiały
+                      </button>
+                      {tree.map((brand) => (
+                        <Fragment key={brand.companyId}>
+                          {treeRow({
+                            key: brandKey(brand.companyId), level: 0, name: brand.companyName, Icon: Building2, count: brand.total,
+                            hasChildren: brand.folders.length > 0, target: { companyId: brand.companyId, folderId: null },
+                          })}
+                          {expanded.has(brandKey(brand.companyId)) && brandRows(brand)}
+                        </Fragment>
+                      ))}
+                    </>
+                  )}
+                </aside>
 
-            <section className="flex min-w-0 flex-1 flex-col">
-              {base && !base.canView ? (
-                <p className="p-8 text-sm text-[#e5e4e2]/60">{base.problem}</p>
-              ) : (
-                <>
+                <section className="flex min-w-0 flex-1 flex-col">
                   <div className="flex flex-wrap items-center gap-2 px-5 pb-3 pt-4">
                     <label className="relative min-w-[220px] flex-1">
                       <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[#e5e4e2]/40" />
@@ -391,23 +398,23 @@ export default function SocialMaterialPicker({ companyId, single = false, onClos
                       </p>
                     )}
                   </div>
-                </>
-              )}
-            </section>
-          </div>
+                </section>
+              </div>
 
-          <footer className="flex flex-wrap items-center gap-3 border-t border-[#d3bb73]/10 px-5 py-3">
-            <p className="mr-auto text-xs text-[#e5e4e2]/45">
-              Zdjęcie trafi do biblioteki z odnośnikiem do pliku w Materiałach; zgoda klienta — z eventu pliku.
-            </p>
-            {selected.length > 0 && !single && (
-              <button type="button" className="text-xs text-[#e5e4e2]/50 hover:text-[#e5e4e2]" onClick={() => setSelected([])}>Wyczyść zaznaczenie</button>
-            )}
-            <button type="button" className={secondaryButton} onClick={onClose}>Anuluj</button>
-            <button type="button" className={primaryButton} disabled={!selected.length} onClick={() => void confirm()}>
-              {single ? 'Wybierz' : `Dodaj do biblioteki (${selected.length})`}
-            </button>
-          </footer>
+              <footer className="flex flex-wrap items-center gap-3 border-t border-[#d3bb73]/10 px-5 py-3">
+                <p className="mr-auto text-xs text-[#e5e4e2]/45">
+                  Zdjęcie trafi do biblioteki z odnośnikiem do pliku w Materiałach; zgoda klienta — z eventu pliku.
+                </p>
+                {selected.length > 0 && !single && (
+                  <button type="button" className="text-xs text-[#e5e4e2]/50 hover:text-[#e5e4e2]" onClick={() => setSelected([])}>Wyczyść zaznaczenie</button>
+                )}
+                <button type="button" className={secondaryButton} onClick={onClose}>Anuluj</button>
+                <button type="button" className={primaryButton} disabled={!selected.length} onClick={() => void confirm()}>
+                  {single ? 'Wybierz' : `Dodaj do biblioteki (${selected.length})`}
+                </button>
+              </footer>
+            </>
+          )}
         </div>
       </div>
     </OverlayPortal>
