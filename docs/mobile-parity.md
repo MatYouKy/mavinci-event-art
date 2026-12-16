@@ -3851,3 +3851,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Telefon**: biblioteka (Aparat / Galeria / Materiały) i szybki post („Z Materiałów”) — `SocialMaterialsModal`.
 - **Serwer**: `op=materials`, `op=materialPhotos`, `assetImport {materialFileId}`; przeglądanie Materiałów wspólne z Prezentacjami (`materialPhotos.server.ts`). Opis: `docs/social-materials.md`.
 - **Migracja 20261215160000** (uruchomić przed wdrożeniem): źródło `material` w `social_assets`.
+
+## u502 — Social media: powiadomienia o akceptacji postów od razu
+
+- **Serwer** (CRM, Mac i telefon — powiadomienia i push są wspólne): „Post do akceptacji” do akceptujących oraz „Post zatwierdzony” / „Post do poprawy” do autora — od razu, o każdej porze (wcześniej czekały na okno 08:00–15:00). Nieaktualne powiadomienia posta oznaczane jako przeczytane po zmianie statusu. Opis: `docs/social-review-notifications.md`.
+- **Mac, telefon**: bez zmian w aplikacjach.
+- **Migracja 20261216090000** (uruchomić): `enqueue_crm_business_notification` z rodzajami „od razu”, wyzwalacz `social_posts_review_notifications`.
