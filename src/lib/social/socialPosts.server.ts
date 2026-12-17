@@ -250,8 +250,10 @@ function layoutCrop(own: unknown, asset: Row, format: SocialFormat, aspect: numb
   return socialAspectCrop(width, height, aspect);
 }
 
+/** Zdjęcie z wersją roboczą do grafiki; wideo (u506) trafia do relacji bez grafiki z szablonu. */
 const usableAsset = (asset: Row | null | undefined): asset is Row =>
-  Boolean(asset?.work_path && Number(asset.width) && Number(asset.height));
+  Boolean(asset?.work_path && Number(asset.width) && Number(asset.height) && asset.kind !== 'video');
+const isVideoAsset = (asset: Row | null | undefined) => asset?.kind === 'video';
 
 function renderSource(variant: VariantRow, slots: SlotRow[] = []) {
   const asset = variant.assetRow;
@@ -406,7 +408,7 @@ async function slideRows(ctx: NativeContext, postId: string): Promise<SlideRow[]
 /** Grafika zdjęcia karuzeli: szablon i styl okładki w tym formacie (albo pierwszej okładki), bez tytułu, podpisu i napisu. */
 function slideSource(slide: SlideRow, variants: VariantRow[]) {
   const asset = slide.assetRow;
-  if (!asset?.work_path || !Number(asset.width) || !Number(asset.height) || !isSocialFormat(slide.format)) return null;
+  if (!usableAsset(asset) || !isSocialFormat(slide.format)) return null;
   const cover = variants.find((variant) => variant.format === slide.format) || variants[0];
   return {
     format: slide.format as SocialFormat,
@@ -550,7 +552,9 @@ function metaProblems(
     const problem = account ? account.channels[channel].problem
       : `nie udało się sprawdzić połączenia z ${channel === 'linkedin_page' ? 'LinkedIn' : 'Meta'}.`;
     const format = channelFormat(channel, renderedFormats);
-    const slidesMissing = format && slides.some((slide) => !slide.formats.some((item) => item.format === format && item.renderedUrl));
+    // Wideo (u506) — klatka relacji bez grafiki (plik filmu).
+    const slidesMissing = format && slides.some((slide) => slide.asset?.kind !== 'video'
+      && !slide.formats.some((item) => item.format === format && item.renderedUrl));
     return [
       problem ? `${label}: ${problem}` : null,
       tilesReady === null ? (format ? null : `${label}: brak wygenerowanej grafiki — zapisz post.`)
@@ -612,6 +616,8 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
   const variantDTOs: SocialVariantDTO[] = variants.map((variant) => {
     const source = renderSource(variant, slots);
     const expected = template && source && !template.problems.length ? renderHash(template, source) : null;
+    // Wideo (u506): bez grafiki z szablonu — zawsze aktualne (stary render poprzedniego zdjęcia pomijamy).
+    const video = isVideoAsset(variant.assetRow);
     return {
       id: String(variant.id),
       format: variant.format as SocialFormat,
@@ -623,9 +629,9 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
       style: variantStyle(variant.style),
       kicker: text(variant.kicker),
       aspect: Math.round(socialLayoutSlotAspect(variantLayout(variant), 0, variant.format as SocialFormat) * 10000) / 10000,
-      renderedUrl: variant.rendered_path ? rendered.get(variant.rendered_path) || null : null,
-      renderedAt: text(variant.rendered_at) || null,
-      upToDate: Boolean(expected && variant.render_hash === expected && variant.rendered_path) && tilesReady !== false,
+      renderedUrl: !video && variant.rendered_path ? rendered.get(variant.rendered_path) || null : null,
+      renderedAt: video ? null : text(variant.rendered_at) || null,
+      upToDate: video || (Boolean(expected && variant.render_hash === expected && variant.rendered_path) && tilesReady !== false),
       asset: variant.asset_id ? assetById.get(String(variant.asset_id)) || null : null,
     };
   });
@@ -641,12 +647,13 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
     }
     const source = slideSource(slide, variants);
     const expected = template && source && !template.problems.length ? renderHash(template, source) : null;
+    const video = isVideoAsset(slide.assetRow);
     entry.formats.push({
       format: slide.format as SocialFormat,
       crop: isSocialCrop(slide.crop) ? slide.crop : null,
       effectiveCrop: source?.crop || null,
-      renderedUrl: slide.rendered_path ? rendered.get(slide.rendered_path) || null : null,
-      upToDate: Boolean(expected && slide.render_hash === expected && slide.rendered_path),
+      renderedUrl: !video && slide.rendered_path ? rendered.get(slide.rendered_path) || null : null,
+      upToDate: video || Boolean(expected && slide.render_hash === expected && slide.rendered_path),
     });
   }
 
@@ -772,7 +779,8 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
       submit: Array.isArray(submitProblems.data) ? (submitProblems.data as unknown[]).map(text) : [],
       publish: Array.isArray(publishProblems.data) ? (publishProblems.data as unknown[]).map(text) : [],
       meta: metaProblems(metaAccount, channels.filter((channel) => !publications.some((item) => item.channel === channel && item.status === 'published')),
-        variantDTOs.filter((variant) => variant.assetId && variant.renderedUrl).map((variant) => variant.format), slideDTOs, tilesReady),
+        variantDTOs.filter((variant) => variant.assetId && (variant.renderedUrl || variant.asset?.kind === 'video')).map((variant) => variant.format),
+        slideDTOs, tilesReady),
     },
     publications,
     meta: metaAccount ? metaStatusDTO(metaAccount) : null,
@@ -1637,9 +1645,14 @@ export async function assistPost(ctx: NativeContext, body: Row) {
 /** Paczka do ręcznej publikacji: grafiki kanałów (JPEG) i opis z hashtagami (opis.txt). */
 export async function postPackage(ctx: NativeContext, id: string): Promise<{ fileName: string; zip: Buffer }> {
   const row = await postRow(ctx, id);
-  const variants = (await variantRows(ctx, id)).filter((variant) => variant.rendered_path);
+  // Wideo (u506): plik filmu zamiast grafiki (MP4 / MOV).
+  const media = (item: { rendered_path?: unknown; assetRow: Row | null }) => (isVideoAsset(item.assetRow)
+    ? { path: text(item.assetRow?.storage_path), extension: text(item.assetRow?.storage_path).split('.').pop() || 'mp4' }
+    : item.rendered_path ? { path: String(item.rendered_path), extension: 'jpg' } : null);
+  const variants = (await variantRows(ctx, id)).filter((variant) => media(variant));
   if (!variants.length) fail('Post nie ma jeszcze grafik. Zapisz post, żeby je wygenerować.', 409);
-  const slides = (await slideRows(ctx, id)).filter((slide) => slide.rendered_path);
+  const slides = (await slideRows(ctx, id)).filter((slide) => media(slide));
+  const nameOf = (item: { rendered_path?: unknown; assetRow: Row | null }, stem: string) => `${stem}.${media(item)?.extension || 'jpg'}`;
   const base = safeFileName(text(row.title), 'post');
   const files: Array<{ name: string; data: Buffer }> = [];
   const canvas = variantsCanvas(variants);
@@ -1660,13 +1673,16 @@ export async function postPackage(ctx: NativeContext, id: string): Promise<{ fil
     return { fileName: `${base}.zip`, zip: createZip(files) };
   }
   for (const variant of variants) {
-    files.push({ name: `${base}-${formatSlug(variant.format as SocialFormat)}.jpg`, data: await downloadSocialFile(ctx.supabase, String(variant.rendered_path)) });
+    files.push({
+      name: nameOf(variant, `${base}-${formatSlug(variant.format as SocialFormat)}`),
+      data: await downloadSocialFile(ctx.supabase, String(media(variant)?.path)),
+    });
   }
   // Karuzela: kolejne zdjęcia z numerem (okładka — bez numeru, czyli 1.).
   for (const slide of slides) {
     files.push({
-      name: `${base}-${formatSlug(slide.format as SocialFormat)}-${Number(slide.position) + 1}.jpg`,
-      data: await downloadSocialFile(ctx.supabase, String(slide.rendered_path)),
+      name: nameOf(slide, `${base}-${formatSlug(slide.format as SocialFormat)}-${Number(slide.position) + 1}`),
+      data: await downloadSocialFile(ctx.supabase, String(media(slide)?.path)),
     });
   }
   const hashtags = Array.isArray(row.hashtags) ? row.hashtags.map(text) : [];
@@ -1675,10 +1691,11 @@ export async function postPackage(ctx: NativeContext, id: string): Promise<{ fil
   const guide = channels.map((channel) => {
     const format = channelFormat(channel, formats);
     const extra = format
-      ? slides.filter((slide) => slide.format === format).map((slide) => `${base}-${formatSlug(format)}-${Number(slide.position) + 1}.jpg`)
+      ? slides.filter((slide) => slide.format === format).map((slide) => nameOf(slide, `${base}-${formatSlug(format)}-${Number(slide.position) + 1}`))
       : [];
     const label = SOCIAL_CHANNEL_LABELS[channel];
-    const first = format ? `${base}-${formatSlug(format)}.jpg` : 'brak grafiki';
+    const cover = format ? variants.find((variant) => variant.format === format) : null;
+    const first = cover ? nameOf(cover, `${base}-${formatSlug(format as SocialFormat)}`) : 'brak grafiki';
     return `${label}: ${extra.length ? `${isSocialStoryChannel(channel) ? 'klatki relacji' : 'karuzela'} — ${[first, ...extra].join(', ')}` : first}`;
   }).join('\n');
   files.push({ name: 'opis.txt', data: Buffer.from(`${socialPublicationText(text(row.caption), hashtags)}\n\n---\n${guide}\n`, 'utf8') });
@@ -1771,7 +1788,8 @@ async function requireMetaReady(ctx: NativeContext, row: Row) {
   const published = new Set(((data || []) as Row[]).filter((item) => item.status === 'published').map((item) => String(item.channel)));
   const pending = channelsOf(row.channels).filter((channel) => !published.has(channel));
   const problems = metaProblems(account, pending,
-    variants.filter((variant) => variant.asset_id && variant.rendered_path && isSocialFormat(variant.format)).map((variant) => variant.format as SocialFormat));
+    variants.filter((variant) => variant.asset_id && (variant.rendered_path || isVideoAsset(variant.assetRow)) && isSocialFormat(variant.format))
+      .map((variant) => variant.format as SocialFormat));
   const message = socialPublicationText(String(row.caption || ''), Array.isArray(row.hashtags) ? row.hashtags.map(String) : []);
   if (pending.includes('instagram_feed') && message.length > INSTAGRAM_CAPTION_LIMIT) {
     problems.push(`${SOCIAL_CHANNEL_LABELS.instagram_feed}: opis z hashtagami ma ${message.length} znaków — Instagram przyjmuje najwyżej ${INSTAGRAM_CAPTION_LIMIT}.`);

@@ -315,19 +315,49 @@ const notBefore = (value: unknown, since: number) => {
 };
 
 /** Kontener Instagram gotowy do publikacji (zdjęcia zwykle od razu; czekamy najwyżej ~20 s). */
-async function waitForContainer(token: string, containerId: string) {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+/** Kontener Instagram gotowy do publikacji; wideo (u506) Instagram przetwarza dłużej — do ok. 3 minut. */
+async function waitForContainer(token: string, containerId: string, video = false) {
+  for (let attempt = 0; attempt < (video ? 60 : 8); attempt += 1) {
     const result = await metaGraph<{ status_code?: string; status?: string }>(containerId, {
       token, label: 'Instagram', params: { fields: 'status_code,status' },
     });
     const status = text(result.status_code);
     if (status === 'FINISHED') return;
     if (status === 'ERROR' || status === 'EXPIRED') {
-      throw new Error(`Instagram odrzucił grafikę${result.status ? ` (${result.status})` : ''}.`);
+      throw new Error(`Instagram odrzucił ${video ? 'wideo' : 'grafikę'}${result.status ? ` (${result.status})` : ''}.`);
     }
-    await sleep(2500);
+    await sleep(video ? 3000 : 2500);
   }
-  throw new Error('Instagram jeszcze przetwarza grafikę — ponów publikację za chwilę.');
+  throw new Error(`Instagram jeszcze przetwarza ${video ? 'wideo' : 'grafikę'} — ponów publikację za chwilę.`);
+}
+
+/**
+ * Wysyłka filmu relacji strony do Facebooka (`rupload`): najpierw adres pliku (`file_url` — Facebook pobiera film sam), gdy
+ * się nie uda — plik z serwera CRM (`offset` 0, `file_size`).
+ */
+async function uploadFacebookVideo(admin: SupabaseClient, token: string, uploadUrl: string, path: string, fileUrl: string) {
+  const send = async (headers: Record<string, string>, body?: Buffer) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 180_000);
+    try {
+      const response = await fetch(uploadUrl, {
+        method: 'POST', headers: { Authorization: `OAuth ${token}`, ...headers }, body: body ? new Uint8Array(body) : undefined,
+        cache: 'no-store', signal: controller.signal,
+      });
+      const payload = await response.json().catch(() => ({})) as Row;
+      const problem = isObject(payload.error) ? text((payload.error as Row).message) : '';
+      return { ok: response.ok && (payload.success === true || payload.success === 'true'), problem };
+    } catch (error) {
+      return { ok: false, problem: errorMessage(error) };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const byUrl = await send({ file_url: fileUrl });
+  if (byUrl.ok) return;
+  const bytes = await downloadSocialFile(admin, path);
+  const byFile = await send({ offset: '0', file_size: String(bytes.length) }, bytes);
+  if (!byFile.ok) throw new Error(`Facebook nie przyjął wideo relacji${byFile.problem || byUrl.problem ? ` (${byFile.problem || byUrl.problem})` : ''}.`);
 }
 
 /**
@@ -406,7 +436,10 @@ async function publishChannel(
   admin: SupabaseClient, account: SocialMetaAccount, post: Row, channel: SocialChannel, format: SocialFormat, paths: string[], message: string,
   /** Kafelek siatki profilu (osobny post Instagram) i posty już opublikowane z innych kafelków. */
   tile = 0, exclude: string[] = [],
+  /** Klatka relacji z wideo (u506): `paths[0]` — plik filmu w bibliotece. */
+  video = false,
 ) {
+  if (video && !isSocialStoryChannel(channel)) throw new PrecheckError('wideo trafia tylko do relacji.');
   const publication = await publicationRow(admin, post, channel, format, tile);
   if (publication.status === 'published') return;
   const token = account.pageToken as string;
@@ -442,6 +475,32 @@ async function publishChannel(
     }
   };
   const taggingNote = () => (taggingProblem ? `Opublikowano bez oznaczeń — ${taggingProblem}`.slice(0, 1000) : null);
+
+  if (channel === 'facebook_story' && video) {
+    // Relacja strony z wideo: wysyłka filmu (start → plik → koniec); niepewny wynik — tylko przy zakończeniu (tworzy relację).
+    const start = await metaGraph<{ video_id?: string; upload_url?: string }>(`${account.pageId}/video_stories`, {
+      token, method: 'POST', label: 'Facebook — relacja', params: { upload_phase: 'start' }, timeoutMs: 60_000,
+    });
+    const videoId = text(start.video_id);
+    const uploadUrl = httpsOrNull(start.upload_url);
+    if (!videoId || !uploadUrl) throw new Error('Facebook nie przygotował wysyłki wideo relacji.');
+    await uploadFacebookVideo(admin, token, uploadUrl, paths[0], imageUrl);
+    let story: { post_id?: string };
+    try {
+      story = await metaGraph(`${account.pageId}/video_stories`, {
+        token, method: 'POST', label: 'Facebook — relacja', params: { upload_phase: 'finish', video_id: videoId }, timeoutMs: 120_000,
+      });
+    } catch (error) {
+      throw uncertain(error);
+    }
+    const externalId = text(story.post_id);
+    await updatePublication(admin, publication.id, {
+      status: 'published', external_id: externalId || null,
+      permalink: externalId ? await facebookStoryPermalink(token, account.pageId as string, externalId) : null,
+      published_at: new Date().toISOString(), error: null,
+    });
+    return;
+  }
 
   if (channel === 'facebook_story') {
     // Relacja strony: zdjęcie bez publikacji, potem relacja z nim (niepewny wynik — tylko przy samej relacji).
@@ -548,14 +607,17 @@ async function publishChannel(
     // Kafelek siatki bez hashtagów — bez opisu.
     // Relacja z kilku klatek: oznaczenia kont tylko na pierwszej (jedno powiadomienie dla oznaczonych).
     const created = await createMedia(channel === 'instagram_story'
-      ? { image_url: imageUrl, media_type: 'STORIES', user_tags: tile <= 1 ? tagsJson(tags.storyTags.map((username) => ({ username }))) : null }
+      ? {
+        ...(video ? { video_url: imageUrl } : { image_url: imageUrl }), media_type: 'STORIES',
+        user_tags: tile <= 1 ? tagsJson(tags.storyTags.map((username) => ({ username }))) : null,
+      }
       : { image_url: imageUrl, ...(message ? { caption: message } : {}), user_tags: photoTags(tile || 1), location_id: placeId, collaborators },
     'Instagram');
     container = text(created.id);
     if (!container) throw new Error('Instagram nie zwrócił identyfikatora kontenera.');
     await updatePublication(admin, publication.id, { container_id: container });
   }
-  await waitForContainer(token, container);
+  await waitForContainer(token, container, video);
   let media: { id?: string };
   try {
     media = await metaGraph(`${account.instagramId}/media_publish`, {
@@ -631,13 +693,23 @@ async function publishClaimedPost(admin: SupabaseClient, postId: string, actorId
     if (Array.isArray(problems) && problems.length) throw new Error((problems as unknown[]).map(text).join(' '));
     const account = await loadMetaAccount(admin, String(post.company_id));
     const [{ data: variantData }, { data: slideData }, { data: tileData }] = await Promise.all([
-      admin.from('social_post_variants').select('format, rendered_path, render_hash, asset_id, layout').eq('post_id', postId),
-      admin.from('social_post_slides').select('format, position, rendered_path').eq('post_id', postId).order('position'),
+      admin.from('social_post_variants').select('format, rendered_path, render_hash, asset_id, layout, asset:social_assets(kind, storage_path)').eq('post_id', postId),
+      admin.from('social_post_slides').select('format, position, rendered_path, asset:social_assets(kind, storage_path)').eq('post_id', postId).order('position'),
       admin.from('social_post_tiles').select('position, rendered_path, render_hash').eq('post_id', postId).order('position'),
     ]);
+    // Wideo (u506): plik filmu zamiast grafiki — tylko w relacjach (pozostałe kanały — błąd przed wysyłką).
+    const videoPath = (row: Row) => (isObject(row.asset) && row.asset.kind === 'video' && text(row.asset.storage_path) ? text(row.asset.storage_path) : null);
     const rendered = new Map<SocialFormat, string>();
+    const videos = new Set<string>();
     for (const variant of (variantData || []) as Row[]) {
-      if (variant.rendered_path && variant.asset_id && isSocialFormat(variant.format)) rendered.set(variant.format, String(variant.rendered_path));
+      if (!variant.asset_id || !isSocialFormat(variant.format)) continue;
+      const movie = videoPath(variant);
+      if (movie) {
+        rendered.set(variant.format, movie);
+        videos.add(movie);
+      } else if (variant.rendered_path) {
+        rendered.set(variant.format, String(variant.rendered_path));
+      }
     }
     const slides = (slideData || []) as Row[];
     const channels = CHANNEL_ORDER.filter((channel) => Array.isArray(post.channels) && post.channels.includes(channel));
@@ -713,11 +785,15 @@ async function publishClaimedPost(admin: SupabaseClient, postId: string, actorId
         // wysyłamy niepełnej karuzeli ani relacji.
         const extra = slides.filter((slide) => slide.format === format);
         const positions = new Set(slides.map((slide) => Number(slide.position)));
-        if (extra.length < positions.size || extra.some((slide) => !slide.rendered_path)) {
+        if (extra.length < positions.size || extra.some((slide) => !slide.rendered_path && !videoPath(slide))) {
           throw new PrecheckError(isSocialStoryChannel(channel)
             ? 'brak grafik klatek relacji — zapisz post, żeby je utworzyć.' : 'brak grafik karuzeli — zapisz post, żeby je utworzyć.');
         }
-        const paths = [rendered.get(format) as string, ...extra.map((slide) => String(slide.rendered_path))];
+        for (const slide of extra) if (videoPath(slide)) videos.add(videoPath(slide) as string);
+        const paths = [rendered.get(format) as string, ...extra.map((slide) => videoPath(slide) || String(slide.rendered_path))];
+        if (!isSocialStoryChannel(channel) && paths.some((path) => videos.has(path))) {
+          throw new PrecheckError('wideo trafia tylko do relacji — usuń ten kanał albo wybierz zdjęcie.');
+        }
         if (channel === 'linkedin_page') {
           await publishLinkedInChannel(admin, account.linkedinAccount, post, format, paths, message);
         } else if (isSocialStoryChannel(channel)) {
@@ -729,7 +805,7 @@ async function publishClaimedPost(admin: SupabaseClient, postId: string, actorId
             const { data: done } = await admin.from('social_publications').select('external_id')
               .eq('post_id', postId).eq('channel', channel).eq('status', 'published').neq('tile', tile);
             const exclude = ((done || []) as Row[]).map((row) => text(row.external_id)).filter(Boolean);
-            await publishChannel(admin, account, post, channel, format, [path], message, tile, exclude);
+            await publishChannel(admin, account, post, channel, format, [path], message, tile, exclude, videos.has(path));
             if (index < frames.length - 1) await sleep(1500);
           }
         } else {

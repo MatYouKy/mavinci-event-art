@@ -7,9 +7,9 @@ import { Feather } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { appPalette, colors, spacing, borderRadius, typography } from '../theme';
-import { SOCIAL_LIMITS, socialDateLabel, type SocialChannel, type SocialFormat } from '../lib/socialShared';
+import { SOCIAL_LIMITS, socialDateLabel, socialVideoDuration, type SocialChannel, type SocialFormat } from '../lib/socialShared';
 import {
-  pickSocialPhoto, socialErrorMessage, socialGet, socialPost, uploadSocialPhoto, type PickedPhoto, type SocialAssetItem,
+  pickSocialPhoto, socialErrorMessage, socialGet, socialPost, uploadSocialPhoto, uploadSocialVideo, type PickedPhoto, type SocialAssetItem,
   type SocialEventOption, type SocialLibrary, type SocialPostDetail,
 } from '../lib/socialApi';
 import SocialMaterialsModal from '../components/Social/SocialMaterialsModal';
@@ -21,7 +21,10 @@ import SocialMaterialsModal from '../components/Social/SocialMaterialsModal';
  * na karcie posta, która otwiera się po utworzeniu.
  * Relacja (u505): Instagram i Facebook, domyślnie „Samo zdjęcie” (bez logo i napisów), kolejne zdjęcia — kolejne klatki;
  * „Opublikuj relację” (uprawnienie „Publikacja”) albo wysłanie do akceptacji — na karcie posta. `kind: 'story'` — start od relacji.
+ * Wideo (u506): w relacji film z aparatu (do 60 s) albo z galerii, także jako kolejna klatka; w poście — same zdjęcia.
  */
+
+type PickedAsset = { id: string; thumbnailUrl: string | null; kind?: string; durationMs?: number | null };
 
 type Kind = 'post' | 'story' | 'both';
 const KIND_LABELS: Record<Kind, string> = { post: 'Post 4:5', story: 'Relacja 9:16', both: 'Post + relacja' };
@@ -36,8 +39,10 @@ export default function SocialQuickPostScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
-  const [asset, setAsset] = useState<{ id: string; thumbnailUrl: string | null } | null>(
-    route.params?.assetId ? { id: route.params.assetId, thumbnailUrl: route.params.assetThumb ?? null } : null,
+  const [asset, setAsset] = useState<PickedAsset | null>(
+    route.params?.assetId ? {
+      id: route.params.assetId, thumbnailUrl: route.params.assetThumb ?? null, kind: route.params.assetKind, durationMs: route.params.assetDuration ?? null,
+    } : null,
   );
   const [event, setEvent] = useState<{ id: string; name: string } | null>(
     route.params?.eventId ? { id: route.params.eventId, name: route.params.eventName || 'Event' } : null,
@@ -57,7 +62,7 @@ export default function SocialQuickPostScreen() {
   const [libraryModal, setLibraryModal] = useState(false);
   const [materialsModal, setMaterialsModal] = useState(false);
   /** Karuzela (post 4:5) i klatki relacji: kolejne zdjęcia z biblioteki marki. */
-  const [extra, setExtra] = useState<Array<{ id: string; thumbnailUrl: string | null }>>([]);
+  const [extra, setExtra] = useState<PickedAsset[]>([]);
   const [extraModal, setExtraModal] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const subject = story ? 'Relacja' : 'Szybki post';
@@ -68,7 +73,7 @@ export default function SocialQuickPostScreen() {
 
   const choosePhoto = async (source: 'camera' | 'library') => {
     try {
-      const picked = await pickSocialPhoto(source);
+      const picked = await pickSocialPhoto(source, { video: story });
       if (picked) { setPhoto(picked); setAsset(null); }
     } catch (cause) {
       Alert.alert('Zdjęcie', socialErrorMessage(cause, 'Nie udało się wybrać zdjęcia.'));
@@ -77,17 +82,29 @@ export default function SocialQuickPostScreen() {
 
   const create = async () => {
     if (!photo && !asset) { Alert.alert(subject, 'Wybierz zdjęcie.'); return; }
+    // Wideo trafia tylko do relacji (Instagram i Facebook nie publikują go tu w poście z szablonu).
+    if (!story && (photo?.kind === 'video' || asset?.kind === 'video' || extra.some((item) => item.kind === 'video'))) {
+      Alert.alert(subject, 'Wideo trafia tylko do relacji — wybierz rodzaj „Relacja 9:16” albo zdjęcie.');
+      return;
+    }
     try {
       let assetId = asset?.id || null;
       let targetCompany = companyId;
       if (photo) {
-        setBusy('Wgrywam zdjęcie');
-        const uploaded = await uploadSocialPhoto(photo, { eventId: event?.id || null, companyId: companyId || null });
+        const video = photo.kind === 'video';
+        setBusy(video ? 'Wysyłam wideo' : 'Wgrywam zdjęcie');
+        const uploaded = video
+          ? await uploadSocialVideo(photo, { eventId: event?.id || null, companyId: companyId || null },
+            (fraction) => setBusy(`Wysyłam wideo — ${Math.round(fraction * 100)}%`))
+          : await uploadSocialPhoto(photo, { eventId: event?.id || null, companyId: companyId || null });
         assetId = uploaded.asset?.id || uploaded.duplicateOf || null;
-        if (!assetId) throw new Error('Nie udało się dodać zdjęcia do biblioteki.');
-        // Zdjęcie jest już w bibliotece — dalej pracujemy na nim (bez ponownego wgrywania przy kolejnej próbie).
+        if (!assetId) throw new Error(video ? 'Nie udało się dodać wideo do biblioteki.' : 'Nie udało się dodać zdjęcia do biblioteki.');
+        // Plik jest już w bibliotece — dalej pracujemy na nim (bez ponownego wgrywania przy kolejnej próbie).
         targetCompany = uploaded.asset?.companyId || targetCompany;
-        setAsset({ id: assetId, thumbnailUrl: uploaded.asset?.thumbnailUrl ?? photo.uri });
+        setAsset({
+          id: assetId, thumbnailUrl: uploaded.asset?.thumbnailUrl ?? (video ? null : photo.uri),
+          kind: video ? 'video' : 'photo', durationMs: video ? photo.durationMs ?? null : null,
+        });
         setCompanyId(targetCompany);
         setPhoto(null);
       }
@@ -113,15 +130,18 @@ export default function SocialQuickPostScreen() {
     }
   };
 
-  const preview = photo?.uri || asset?.thumbnailUrl || null;
+  const previewVideo = photo ? photo.kind === 'video' : asset?.kind === 'video';
+  const preview = previewVideo ? asset?.thumbnailUrl || null : photo?.uri || asset?.thumbnailUrl || null;
+  const previewDuration = photo?.kind === 'video' ? photo.durationMs : asset?.durationMs;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xxl }}>
-        <Text style={styles.label}>Zdjęcie</Text>
+        <Text style={styles.label}>{story ? 'Zdjęcie albo wideo' : 'Zdjęcie'}</Text>
         {preview ? <Image source={{ uri: preview }} style={styles.preview} resizeMode="cover" /> : (
-          <View style={[styles.preview, styles.placeholder]}><Feather name="image" size={32} color={colors.text.tertiary} /></View>
+          <View style={[styles.preview, styles.placeholder]}><Feather name={previewVideo ? 'film' : 'image'} size={32} color={colors.text.tertiary} /></View>
         )}
+        {previewVideo && <Text style={styles.muted}>Wideo {socialVideoDuration(previewDuration)} — trafi do relacji w całości, bez logo i napisów.</Text>}
         <View style={styles.rowButtons}>
           <TouchableOpacity style={styles.secondary} onPress={() => void choosePhoto('camera')}><Feather name="camera" size={15} color={colors.primary.gold} /><Text style={styles.secondaryText}>Aparat</Text></TouchableOpacity>
           <TouchableOpacity style={styles.secondary} onPress={() => void choosePhoto('library')}><Feather name="image" size={15} color={colors.primary.gold} /><Text style={styles.secondaryText}>Galeria</Text></TouchableOpacity>
@@ -138,7 +158,7 @@ export default function SocialQuickPostScreen() {
           {extra.map((item, index) => (
             <TouchableOpacity key={`${item.id}-${index}`} onPress={() => setExtra((current) => current.filter((_, position) => position !== index))}>
               {item.thumbnailUrl ? <Image source={{ uri: item.thumbnailUrl }} style={{ width: 72, height: 90, borderRadius: borderRadius.sm }} />
-                : <View style={[styles.placeholder, { width: 72, height: 90 }]} />}
+                : <View style={[styles.placeholder, { width: 72, height: 90 }]}>{item.kind === 'video' && <Feather name="film" size={18} color={colors.text.tertiary} />}</View>}
               <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 10, padding: 2 }}>
                 <Feather name="x" size={12} color={colors.white} />
               </View>
@@ -226,8 +246,8 @@ export default function SocialQuickPostScreen() {
       </ScrollView>
 
       <EventModal visible={eventModal} companyId={companyId} onClose={() => setEventModal(false)} onPick={(value) => { setEvent({ id: value.id, name: value.name }); setEventModal(false); }} />
-      <LibraryModal visible={libraryModal} companyId={companyId} onClose={() => setLibraryModal(false)} onPick={(value) => {
-        setAsset({ id: value.id, thumbnailUrl: value.thumbnailUrl });
+      <LibraryModal visible={libraryModal} companyId={companyId} videos={story} onClose={() => setLibraryModal(false)} onPick={(value) => {
+        setAsset({ id: value.id, thumbnailUrl: value.thumbnailUrl, kind: value.kind, durationMs: value.durationMs ?? null });
         setCompanyId(value.companyId);
         setPhoto(null);
         if (!event && value.eventId) setEvent({ id: value.eventId, name: value.eventName || 'Event' });
@@ -242,11 +262,11 @@ export default function SocialQuickPostScreen() {
         setPhoto(null);
         if (!event && value.eventId) setEvent({ id: value.eventId, name: value.eventName || 'Event' });
       }} />
-      <LibraryModal visible={extraModal} companyId={companyId} onClose={() => setExtraModal(false)} onPick={(value) => {
+      <LibraryModal visible={extraModal} companyId={companyId} videos={story} onClose={() => setExtraModal(false)} onPick={(value) => {
         setExtraModal(false);
         if (asset && value.id === asset.id) return;
         setExtra((current) => (current.length >= SOCIAL_LIMITS.slides || current.some((item) => item.id === value.id) ? current
-          : [...current, { id: value.id, thumbnailUrl: value.thumbnailUrl }]));
+          : [...current, { id: value.id, thumbnailUrl: value.thumbnailUrl, kind: value.kind, durationMs: value.durationMs ?? null }]));
         if (!companyId) setCompanyId(value.companyId);
       }} />
       <Modal visible={busy !== null} transparent animationType="fade">
@@ -300,17 +320,18 @@ function EventModal({ visible, companyId, onClose, onPick }: {
   );
 }
 
-export function LibraryModal({ visible, companyId, onClose, onPick }: {
-  visible: boolean; companyId: string | null; onClose: () => void; onPick: (asset: SocialAssetItem) => void;
+/** Biblioteka marki do wyboru; `videos` (relacja, u506) — także wideo, inaczej same zdjęcia. */
+export function LibraryModal({ visible, companyId, onClose, onPick, videos = false }: {
+  visible: boolean; companyId: string | null; onClose: () => void; onPick: (asset: SocialAssetItem) => void; videos?: boolean;
 }) {
   const [library, setLibrary] = useState<SocialLibrary | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!visible) return;
-    socialGet<SocialLibrary>('library', { company: companyId, status: 'ready', limit: '60' })
+    socialGet<SocialLibrary>('library', { company: companyId, status: 'ready', limit: '60', kind: videos ? null : 'photo' })
       .then((result) => { setLibrary(result); setError(''); })
       .catch((cause) => setError(socialErrorMessage(cause, 'Nie udało się pobrać biblioteki.')));
-  }, [visible, companyId]);
+  }, [visible, companyId, videos]);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.container, { paddingTop: Platform.OS === 'ios' ? 50 : spacing.md }]}>
@@ -323,7 +344,11 @@ export function LibraryModal({ visible, companyId, onClose, onPick }: {
             ListEmptyComponent={<Text style={styles.muted}>Biblioteka jest pusta.</Text>}
             renderItem={({ item }) => (
               <TouchableOpacity style={{ width: '33.33%', padding: 3 }} onPress={() => onPick(item)}>
-                {item.thumbnailUrl ? <Image source={{ uri: item.thumbnailUrl }} style={{ width: '100%', aspectRatio: 0.8, borderRadius: borderRadius.sm }} /> : <View style={{ width: '100%', aspectRatio: 0.8, backgroundColor: colors.background.tertiary }} />}
+                {item.thumbnailUrl ? <Image source={{ uri: item.thumbnailUrl }} style={{ width: '100%', aspectRatio: 0.8, borderRadius: borderRadius.sm }} />
+                  : <View style={[styles.placeholder, { width: '100%', aspectRatio: 0.8, borderRadius: borderRadius.sm }]}>{item.kind === 'video' && <Feather name="film" size={20} color={colors.text.tertiary} />}</View>}
+                {item.kind === 'video' && (
+                  <View style={styles.videoBadge}><Feather name="film" size={10} color={colors.white} /><Text style={styles.videoBadgeText}>{socialVideoDuration(item.durationMs)}</Text></View>
+                )}
               </TouchableOpacity>
             )} />
         )}
@@ -355,4 +380,6 @@ const styles = StyleSheet.create({
   modalCard: { backgroundColor: colors.background.elevated, borderRadius: borderRadius.xl, padding: spacing.lg, alignItems: 'center', gap: spacing.sm },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.md },
   listRow: { padding: spacing.md, borderRadius: borderRadius.md, backgroundColor: colors.background.secondary, gap: 4 },
+  videoBadge: { position: 'absolute', right: 7, bottom: 7, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 8, paddingHorizontal: 5, paddingVertical: 1 },
+  videoBadgeText: { color: colors.white, fontSize: 10 },
 });

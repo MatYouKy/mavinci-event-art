@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase/browser';
 import type { SocialLayoutDefinition } from '@/lib/social/socialLayout';
 import type { SocialAccess, SocialAssetSource, SocialAssetStatus, SocialBrandInterest, SocialChannel, SocialCommentPlatform, SocialConsentSource, SocialConsentStatus, SocialCrop, SocialCrops, SocialFormat, SocialGraphicStyle, SocialMention, SocialMetricValues, SocialPlace, SocialPostAction, SocialPostStatus, SocialPostTags } from '@/lib/social/socialShared';
 import type { SocialTemplateSettings } from '@/lib/social/socialGraphic';
+import { clientThumbnail, putObject } from '../materials/materialsApi';
 
 /*
  * Klient API social media w CRM — to samo API co Mac i telefon (`/bridge/native/v1/social`, token sesji pracownika,
@@ -103,6 +104,8 @@ export type SocialConsentState = { status: string; channels: string[]; source: S
 export type SocialAsset = {
   id: string; companyId: string; kind: string; source: SocialAssetSource; status: SocialAssetStatus; title: string; note: string;
   originalName: string; width: number | null; height: number | null; thumbnailUrl: string | null; workUrl: string | null; crops: SocialCrops;
+  /** Wideo do relacji (u506): długość i podpisany link do filmu. */
+  durationMs?: number | null; videoUrl?: string | null;
   eventId: string | null; eventName: string | null; eventDate: string | null; organizationId: string | null; organizationName: string | null;
   portfolioProjectId: string | null; portfolioTitle: string | null; visibleBrands: string[]; consentStatus: SocialConsentStatus;
   consentChannels: string[]; consentNote: string; consentBy: string | null; consentAt: string | null; consent: SocialConsentState;
@@ -285,4 +288,33 @@ export async function uploadSocialPhoto(file: File, options: { companyId?: strin
     throw new Error('Nie udało się wgrać zdjęcia. Sprawdź połączenie i spróbuj ponownie.');
   }
   return socialPost<SocialAssetDetail>('assetFinish', { id: created.assetId });
+}
+
+/**
+ * Wideo z dysku do relacji (u506): okładka, wymiary i długość w przeglądarce (jak w Materiałach) → wpis i podpisane adresy →
+ * film (z postępem) i okładka prosto do magazynu → sprawdzenie na serwerze (MP4 / MOV, 3–60 s). Błąd sprząta wpis.
+ */
+export async function uploadSocialVideo(
+  file: File, options: { companyId?: string | null; eventId?: string | null }, onProgress?: (fraction: number) => void,
+): Promise<SocialAssetDetail> {
+  const poster = await clientThumbnail(file, 'video');
+  const durationMs = poster?.duration ? Math.round(poster.duration * 1000) : null;
+  const created = await socialPost<{ assetId: string; uploadUrl: string; posterUploadUrl: string | null }>('assetCreate', {
+    companyId: options.companyId || null, eventId: options.eventId || null, fileName: file.name, mimeType: file.type, bytes: file.size,
+    source: 'upload', durationMs,
+  });
+  const signal = new AbortController().signal;
+  try {
+    await putObject(created.uploadUrl, file, file.type, (loaded) => onProgress?.(file.size ? loaded / file.size : 0), signal);
+    let posterSent = false;
+    if (poster?.blob && created.posterUploadUrl) {
+      posterSent = await putObject(created.posterUploadUrl, poster.blob, 'image/jpeg', () => undefined, signal).then(() => true, () => false);
+    }
+    return await socialPost<SocialAssetDetail>('assetFinish', {
+      id: created.assetId, poster: posterSent, durationMs, width: poster?.width ?? null, height: poster?.height ?? null,
+    });
+  } catch (error) {
+    await socialPost('assetDelete', { id: created.assetId }).catch(() => undefined);
+    throw error;
+  }
 }

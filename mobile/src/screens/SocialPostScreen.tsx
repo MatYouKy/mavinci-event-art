@@ -14,7 +14,7 @@ import {
   SOCIAL_CHANNEL_LABELS, SOCIAL_FORMAT_INFO, SOCIAL_GRAPHIC_STYLES, SOCIAL_GRAPHIC_STYLE_HINTS, SOCIAL_GRAPHIC_STYLE_LIST, SOCIAL_KICKER_SUGGESTIONS,
   SOCIAL_LIMITS, SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS,
   SOCIAL_METRICS, SOCIAL_METRIC_LABELS, SOCIAL_PUBLICATION_STATUS_LABELS, formatSocialNumber, formatSocialPercent, normalizeHashtags, socialConsentAllows, socialDateLabel, socialPostEditable, socialPublicationText,
-  isSocialStoryChannel, socialIsStory,
+  isSocialStoryChannel, socialIsStory, socialVideoDuration,
   type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
 } from '../lib/socialShared';
 import SocialAssistantCard from '../components/Social/SocialAssistantCard';
@@ -27,6 +27,7 @@ import {
 import { LibraryModal } from './SocialQuickPostScreen';
 import { PhotoPermissionError, saveChatPhoto } from '../services/saveChatPhoto';
 import { SocialStatusBadge } from './SocialMediaScreen';
+import ChatVideoPreview from '../components/ChatVideoPreview';
 
 /*
  * Karta posta social media w aplikacji: grafiki wygenerowane na serwerze (te same pliki co w CRM i na Macu), opis
@@ -76,7 +77,10 @@ export default function SocialPostScreen() {
   const [commentsY, setCommentsY] = useState<number | null>(null);
   const scrolledToComments = useRef(false);
   /** Karuzela: kolejne zdjęcia (grafika w formacie feedu albo miniatura zdjęcia); `slidesChanged` — do zapisu. */
-  const [slides, setSlides] = useState<Array<{ assetId: string; image: string | null }>>([]);
+  /** Kolejne zdjęcia (karuzela, klatki relacji); `video` — wideo relacji (u506). */
+  const [slides, setSlides] = useState<Array<{ assetId: string; image: string | null; video?: boolean }>>([]);
+  /** Podgląd wideo relacji na pełnym ekranie (u506). */
+  const [videoPreview, setVideoPreview] = useState<string | null>(null);
   const [slidesChanged, setSlidesChanged] = useState(false);
   /** Przeciąganie zdjęcia karuzeli — przewijanie ekranu i paska wyłączone. */
   const [slideDragging, setSlideDragging] = useState(false);
@@ -91,7 +95,7 @@ export default function SocialPostScreen() {
   /** Wybór z biblioteki: zdjęcie karuzeli, miejsce kolażu albo zdjęcie posta (siatka profilu / panorama). */
   const [libraryTarget, setLibraryTarget] = useState<'slide' | 'main' | number>('slide');
   /** Zdjęcie dużej grafiki (siatka / panorama) — zmiana z biblioteki; kadr — propozycja serwera w proporcjach miejsca. */
-  const [mainAsset, setMainAsset] = useState<{ id: string; image: string | null } | null>(null);
+  const [mainAsset, setMainAsset] = useState<{ id: string; image: string | null; video?: boolean } | null>(null);
   const [mainChanged, setMainChanged] = useState(false);
   // Oznaczenia (lokalizacja, współtwórcy, konta) — wysyłane przy zapisie tylko po zmianie.
   const [tags, setTags] = useState<SocialPostTags>(EMPTY_SOCIAL_TAGS);
@@ -110,6 +114,7 @@ export default function SocialPostScreen() {
     setSlides([...(value.slides || [])].sort((a, b) => a.position - b.position).map((slide) => ({
       assetId: slide.assetId,
       image: (feed ? slide.formats.find((item) => item.format === feed)?.renderedUrl : null) || slide.asset?.thumbnailUrl || null,
+      video: slide.asset?.kind === 'video',
     })));
     setSlidesChanged(false);
     setLayoutChoice(value.layout ? { id: value.layout.id, key: value.layout.key } : null);
@@ -120,7 +125,7 @@ export default function SocialPostScreen() {
     })));
     setCollageChanged(false);
     const main = value.variants.find((variant) => variant.format === '4:5') || value.variants[0];
-    setMainAsset(main?.assetId ? { id: main.assetId, image: main.asset?.thumbnailUrl || null } : null);
+    setMainAsset(main?.assetId ? { id: main.assetId, image: main.asset?.thumbnailUrl || null, video: main.asset?.kind === 'video' } : null);
     setMainChanged(false);
     setTags(value.post.tags || EMPTY_SOCIAL_TAGS);
     setTagsChanged(false);
@@ -428,7 +433,17 @@ export default function SocialPostScreen() {
             return (
               <View key={variant.id} style={{ width, padding: spacing.md, gap: spacing.xs }}>
                 <Text style={styles.muted}>{info.label}{variant.upToDate ? '' : ' · grafika nieaktualna — zapisz post'}</Text>
-                {variant.renderedUrl
+                {variant.asset?.kind === 'video' ? (
+                  // Wideo relacji (u506): okładka (albo ikona filmu) — dotknięcie otwiera film.
+                  <TouchableOpacity onPress={() => variant.asset?.videoUrl && setVideoPreview(variant.asset.videoUrl)} disabled={!variant.asset.videoUrl}
+                    accessibilityRole="button" accessibilityLabel="Obejrzyj wideo relacji">
+                    {variant.asset.thumbnailUrl
+                      ? <Image source={{ uri: variant.asset.thumbnailUrl }} style={{ width: imageWidth, height: Math.min(imageWidth * info.height / info.width, 560), borderRadius: borderRadius.md }} resizeMode="contain" />
+                      : <View style={[styles.placeholder, { width: imageWidth, height: Math.min(imageWidth * info.height / info.width, 560) }]} />}
+                    <View style={styles.videoPlay}><Feather name="play" size={28} color={colors.white} /></View>
+                    <Text style={styles.muted}>Wideo {socialVideoDuration(variant.asset.durationMs)} — w relacji bez logo i napisów.</Text>
+                  </TouchableOpacity>
+                ) : variant.renderedUrl
                   ? <Image source={{ uri: variant.renderedUrl }} style={{ width: imageWidth, height: Math.min(imageWidth * info.height / info.width, 560), borderRadius: borderRadius.md }} resizeMode="contain" />
                   : <View style={[styles.placeholder, { width: imageWidth, height: imageWidth * info.height / info.width }]}><Feather name="image" size={28} color={colors.text.tertiary} /></View>}
                 {variant.renderedUrl && (
@@ -563,8 +578,9 @@ export default function SocialPostScreen() {
                 <View style={{ width: 112, gap: 4 }}>
                   {slide.image
                     ? <Image source={{ uri: slide.image }} style={{ width: 112, height: 140, borderRadius: borderRadius.md }} />
-                    : <View style={[styles.placeholder, { width: 112, height: 140 }]}><Feather name="image" size={20} color={colors.text.tertiary} /></View>}
-                  <Text style={styles.muted}>Zdjęcie {index + 2}</Text>
+                    : <View style={[styles.placeholder, { width: 112, height: 140 }]}><Feather name={slide.video ? 'film' : 'image'} size={20} color={colors.text.tertiary} /></View>}
+                  {slide.video && slide.image && <View style={styles.videoMark}><Feather name="film" size={12} color={colors.white} /></View>}
+                  <Text style={styles.muted}>{slide.video ? 'Wideo' : 'Zdjęcie'} {index + 2}</Text>
                   {editable && (
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                       <TouchableOpacity disabled={index === 0} hitSlop={8}
@@ -627,7 +643,7 @@ export default function SocialPostScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               {mainAsset?.image
                 ? <Image source={{ uri: mainAsset.image }} style={{ width: 64, height: 80, borderRadius: borderRadius.md }} />
-                : <View style={[styles.placeholder, { width: 64, height: 80 }]}><Feather name="image" size={20} color={colors.text.tertiary} /></View>}
+                : <View style={[styles.placeholder, { width: 64, height: 80 }]}><Feather name={mainAsset?.video ? 'film' : 'image'} size={20} color={colors.text.tertiary} /></View>}
               {editable && (
                 <TouchableOpacity style={styles.link} onPress={() => { setLibraryTarget('main'); setLibraryOpen(true); }}>
                   <Feather name="image" size={14} color={colors.primary.gold} />
@@ -909,10 +925,12 @@ export default function SocialPostScreen() {
         </View>
       </Modal>
 
-      <LibraryModal visible={libraryOpen} companyId={detail.post.companyId} onClose={() => { setLibraryOpen(false); setLibraryTarget('slide'); }} onPick={(asset) => {
+      <LibraryModal visible={libraryOpen} companyId={detail.post.companyId}
+        videos={socialIsStory(detail.post.channels) && typeof libraryTarget !== 'number'}
+        onClose={() => { setLibraryOpen(false); setLibraryTarget('slide'); }} onPick={(asset) => {
         setLibraryOpen(false);
         if (libraryTarget === 'main') {
-          setMainAsset({ id: asset.id, image: asset.thumbnailUrl });
+          setMainAsset({ id: asset.id, image: asset.thumbnailUrl, video: asset.kind === 'video' });
           setMainChanged(true);
           setDirty(true);
           setLibraryTarget('slide');
@@ -927,10 +945,12 @@ export default function SocialPostScreen() {
           return;
         }
         if (slides.length >= SOCIAL_LIMITS.slides) return;
-        setSlides((current) => [...current, { assetId: asset.id, image: asset.thumbnailUrl }]);
+        setSlides((current) => [...current, { assetId: asset.id, image: asset.thumbnailUrl, video: asset.kind === 'video' }]);
         setSlidesChanged(true);
         setDirty(true);
       }} />
+
+      {videoPreview && <ChatVideoPreview uri={videoPreview} onClose={() => setVideoPreview(null)} />}
 
       <Modal visible={busy !== null} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
@@ -954,6 +974,8 @@ const styles = StyleSheet.create({
   muted: { color: colors.text.tertiary, fontSize: typography.fontSizes.xs },
   input: { borderWidth: 1, borderColor: colors.border.hover, borderRadius: borderRadius.md, padding: spacing.sm, color: colors.text.primary, backgroundColor: colors.background.tertiary, fontSize: typography.fontSizes.sm },
   placeholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background.tertiary, borderRadius: borderRadius.md },
+  videoPlay: { position: 'absolute', top: '40%', alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 32, padding: 14 },
+  videoMark: { position: 'absolute', top: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 10, padding: 3 },
   note: { marginHorizontal: spacing.md, marginTop: spacing.md, borderWidth: 1, borderRadius: borderRadius.lg, padding: spacing.md, gap: 4, backgroundColor: colors.background.secondary },
   noteTitle: { color: colors.text.primary, fontWeight: typography.fontWeights.semibold, fontSize: typography.fontSizes.sm },
   link: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: spacing.xs },

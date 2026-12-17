@@ -1,9 +1,11 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from './supabase';
-import type {
-  SocialAccess, SocialAssetStatus, SocialBrandInterest, SocialChannel, SocialCommentPlatform, SocialConsentSource, SocialCrop, SocialFormat,
-  SocialGraphicStyle, SocialMention, SocialMetricValues, SocialPlace, SocialPostAction, SocialPostStatus, SocialPostTags,
+import {
+  SOCIAL_LIMITS, isSocialVideoType, socialStoryVideoProblem,
+  type SocialAccess, type SocialAssetStatus, type SocialBrandInterest, type SocialChannel, type SocialCommentPlatform, type SocialConsentSource,
+  type SocialCrop, type SocialFormat, type SocialGraphicStyle, type SocialMention, type SocialMetricValues, type SocialPlace, type SocialPostAction,
+  type SocialPostStatus, type SocialPostTags,
 } from './socialShared';
 
 /*
@@ -22,6 +24,8 @@ export type SocialAssetItem = {
   id: string; companyId: string; status: SocialAssetStatus; title: string; originalName: string; thumbnailUrl: string | null;
   workUrl: string | null; width: number | null; height: number | null; eventId: string | null; eventName: string | null;
   consent: SocialConsentState; usedIn: number; updatedAt: string;
+  /** Wideo do relacji (u506): `kind: 'video'`, długość i podpisany link do filmu. */
+  kind?: string; durationMs?: number | null; videoUrl?: string | null;
 };
 export type SocialPostItem = {
   id: string; companyId: string; title: string; status: SocialPostStatus; channels: SocialChannel[]; scheduledAt: string | null;
@@ -235,23 +239,41 @@ export async function socialPost<T>(op: string, body: Record<string, unknown>): 
   return parse<T>(response);
 }
 
-export type PickedPhoto = { uri: string; mimeType: string; fileName: string; bytes: number };
+export type PickedPhoto = {
+  uri: string; mimeType: string; fileName: string; bytes: number;
+  /** Wideo do relacji (u506) — z wymiarami i długością z galerii / aparatu. */
+  kind?: 'photo' | 'video'; width?: number | null; height?: number | null; durationMs?: number | null;
+};
 
-/** Zdjęcie z aparatu albo galerii (JPEG — zdjęcia HEIC aplikacja zapisuje jako JPEG). `null` — anulowano. */
-export async function pickSocialPhoto(source: 'camera' | 'library'): Promise<PickedPhoto | null> {
+/**
+ * Zdjęcie z aparatu albo galerii (JPEG — zdjęcia HEIC aplikacja zapisuje jako JPEG). `video` (relacja, u506) — także film
+ * (aparat nagrywa najwyżej 60 s). `null` — anulowano.
+ */
+export async function pickSocialPhoto(source: 'camera' | 'library', options: { video?: boolean } = {}): Promise<PickedPhoto | null> {
   if (source === 'camera') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) throw new Error('Aby zrobić zdjęcie, zezwól aplikacji na dostęp do aparatu w ustawieniach.');
   }
-  // `Compatible` — iOS oddaje JPEG zamiast HEIC (serwer przyjmuje JPEG, PNG i WebP).
-  const options: ImagePicker.ImagePickerOptions = {
-    mediaTypes: ['images'], quality: 0.9, exif: false,
+  // `Compatible` — iOS oddaje JPEG zamiast HEIC (serwer przyjmuje JPEG, PNG i WebP) i film w zgodnym formacie.
+  const pickerOptions: ImagePicker.ImagePickerOptions = {
+    mediaTypes: options.video ? ['images', 'videos'] : ['images'], quality: 0.9, exif: false,
     preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+    ...(options.video ? { videoMaxDuration: SOCIAL_LIMITS.videoMaxMs / 1000 } : {}),
   };
-  const result = source === 'camera' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+  const result = source === 'camera' ? await ImagePicker.launchCameraAsync(pickerOptions) : await ImagePicker.launchImageLibraryAsync(pickerOptions);
   if (result.canceled || !result.assets?.length) return null;
   const asset = result.assets[0];
-  const extension = (asset.uri.split('?')[0].split('.').pop() || 'jpg').toLowerCase();
+  const extension = (asset.uri.split('?')[0].split('.').pop() || (asset.type === 'video' ? 'mov' : 'jpg')).toLowerCase();
+  if (asset.type === 'video') {
+    const info = await FileSystem.getInfoAsync(asset.uri);
+    const mimeType = asset.mimeType && isSocialVideoType(asset.mimeType) ? asset.mimeType.toLowerCase() : extension === 'mp4' ? 'video/mp4' : 'video/quicktime';
+    return {
+      uri: asset.uri, mimeType, kind: 'video',
+      fileName: asset.fileName || `wideo-${Date.now()}.${mimeType === 'video/mp4' ? 'mp4' : 'mov'}`,
+      bytes: asset.fileSize ?? (info.exists && 'size' in info ? Number(info.size) : 0),
+      width: asset.width || null, height: asset.height || null, durationMs: asset.duration ? Math.round(asset.duration) : null,
+    };
+  }
   const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType)
     ? asset.mimeType
     : extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -296,6 +318,40 @@ export async function uploadSocialPhoto(photo: PickedPhoto, options: { eventId?:
     throw new Error(body?.error || `Nie udało się wgrać zdjęcia (HTTP ${result.status}).`);
   }
   return body || {};
+}
+
+/**
+ * Wideo do relacji (u506): wpis i podpisany adres → film prosto do magazynu (z postępem, jak w Materiałach) → sprawdzenie
+ * na serwerze (MP4 / MOV, 3–60 s). Telefon wysyła film bez okładki (biblioteka pokazuje ikonę filmu). Błąd sprząta wpis.
+ */
+export async function uploadSocialVideo(
+  video: PickedPhoto, options: { eventId?: string | null; companyId?: string | null }, onProgress?: (fraction: number) => void,
+): Promise<UploadResult> {
+  if (video.bytes > SOCIAL_LIMITS.videoBytes) throw new Error('Wideo może mieć najwyżej 100 MB.');
+  const problem = video.durationMs ? socialStoryVideoProblem(video.durationMs) : null;
+  if (problem) throw new Error(problem);
+  const ticket = await socialPost<{ assetId: string; uploadUrl?: string }>('assetCreate', {
+    companyId: options.companyId || null, eventId: options.eventId || null, fileName: video.fileName, mimeType: video.mimeType,
+    bytes: video.bytes, source: 'camera', durationMs: video.durationMs ?? null,
+  });
+  try {
+    if (!ticket.uploadUrl) throw new Error(SOCIAL_SERVER_OUTDATED);
+    const task = FileSystem.createUploadTask(ticket.uploadUrl, video.uri, {
+      httpMethod: 'PUT',
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      headers: { 'Content-Type': video.mimeType, 'x-upsert': 'false', 'cache-control': 'max-age=31536000' },
+    }, (progress) => onProgress?.(progress.totalBytesExpectedToSend ? progress.totalBytesSent / progress.totalBytesExpectedToSend : 0));
+    const result = await task.uploadAsync();
+    if (!result || result.status < 200 || result.status >= 300) {
+      throw new Error(result?.status === 413 ? 'Wideo jest za duże dla magazynu.' : 'Nie udało się wysłać wideo. Sprawdź połączenie i spróbuj ponownie.');
+    }
+    return await socialPost<UploadResult>('assetFinish', {
+      id: ticket.assetId, poster: false, durationMs: video.durationMs ?? null, width: video.width ?? null, height: video.height ?? null,
+    });
+  } catch (error) {
+    await socialPost('assetDelete', { id: ticket.assetId }).catch(() => undefined);
+    throw error;
+  }
 }
 
 export const SOCIAL_SERVER_OUTDATED = 'Ta funkcja nie jest jeszcze dostępna na serwerze CRM — potrzebna aktualizacja serwera.';

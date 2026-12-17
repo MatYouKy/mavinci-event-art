@@ -41,6 +41,8 @@ struct SocialLibraryFilter: Equatable {
     var eventID: String?
     var eventName: String?
     var offset = 0
+    /// Rodzaj (u506): „photo” — same zdjęcia (wybór do posta), pusty — zdjęcia i wideo.
+    var kind = ""
 }
 
 /// Obrazy social media: pamięć i dysk (`~/Library/Caches/Mavinci/social`). Klucz — ścieżka pliku bez podpisu linku
@@ -751,6 +753,7 @@ struct SocialLibraryFilter: Equatable {
         if !filter.used.isEmpty { query["used"] = filter.used }
         if !filter.query.trimmingCharacters(in: .whitespaces).isEmpty { query["q"] = filter.query.trimmingCharacters(in: .whitespaces) }
         if let eventID = filter.eventID { query["event"] = eventID }
+        if !filter.kind.isEmpty { query["kind"] = filter.kind }
         do {
             let data = try JSONDecoder().decode(SocialLibraryPage.self, from: try await api.get("/social", query: query))
             guard owner == workspace?.employee?.id, filter == libraryFilter else { return }
@@ -764,14 +767,31 @@ struct SocialLibraryFilter: Equatable {
 
     /// Zdjęcia z Findera lub z okna wyboru: JPEG, PNG i WebP bez zmian (do 24 MB), inne (HEIC, TIFF) i większe — JPEG
     /// z orientacją zapisaną w pikselach. Każde zdjęcie: wpis w bibliotece → plik przez serwer CRM → analiza.
+    /// Wideo (u506, `videos`): MP4 / MOV do 100 MB, 3–60 s — film i okładka prosto do magazynu (`uploadVideo`).
     /// Zwraca wgrane zdjęcia (także te, które już były w bibliotece) — kreator posta wstawia je od razu.
-    @discardableResult func upload(_ urls: [URL], eventID: String? = nil) async -> [SocialAsset] {
+    @discardableResult func upload(_ urls: [URL], eventID: String? = nil, videos: Bool = true) async -> [SocialAsset] {
         guard let workspace, let companyID = home?.company.id else { return [] }
         guard workspace.canWrite else { workspace.error = "Zapis wymaga połączenia z serwerem CRM."; return [] }
         var added = 0, duplicates = 0
         var errors: [String] = []
         var assets: [SocialAsset] = []
         for (index, url) in urls.enumerated() {
+            if Self.isVideo(url) {
+                guard videos else {
+                    errors.append("„\(url.lastPathComponent)”: wideo trafia tylko do relacji — wybierz zdjęcie.")
+                    continue
+                }
+                do {
+                    let reply = try await workspace.withPending("Wysyłam wideo (\(index + 1)/\(urls.count))") {
+                        try await uploadVideo(url, companyID: companyID, eventID: eventID, title: "Wysyłam wideo (\(index + 1)/\(urls.count))")
+                    }
+                    added += 1
+                    if let asset = reply.asset { assets.append(asset) }
+                } catch {
+                    errors.append(failureText(error, "Nie udało się wysłać „\(url.lastPathComponent)”."))
+                }
+                continue
+            }
             do {
                 try await workspace.withPending("Wgrywam zdjęcia (\(index + 1)/\(urls.count))") {
                     let (data, mime) = try Self.prepare(url)
@@ -796,6 +816,52 @@ struct SocialLibraryFilter: Equatable {
         await loadLibrary()
         await load(quiet: true)
         return assets
+    }
+
+    /// Film (rozszerzenie pliku — rodzaj filmu w systemie: MOV, MP4, M4V).
+    nonisolated static func isVideo(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .movie) ?? false
+    }
+
+    /// Wideo do relacji (u506): okładka, wymiary i długość z pliku (jak w Materiałach — `MaterialMedia`) → wpis i podpisane
+    /// adresy → film (z postępem) i okładka prosto do magazynu (`MaterialsTransfer`) → sprawdzenie na serwerze (3–60 s).
+    /// Błąd sprząta wpis.
+    private func uploadVideo(_ url: URL, companyID: String, eventID: String?, title: String) async throws -> SocialAssetDetail {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        let size = MaterialMedia.size(of: url)
+        if size > 100 * 1024 * 1024 { throw NativeFailure(status: 413, message: "„\(name)” ma więcej niż 100 MB.", fieldErrors: [:]) }
+        let mime = MaterialMedia.mime(forName: name)
+        let facts = await MaterialMedia.facts(for: url, name: name)
+        let durationMs = facts.duration.map { ($0 * 1000).rounded() }
+        var body: [String: JSONValue] = [
+            "companyId": .string(companyID), "fileName": .string(name), "mimeType": .string(mime), "bytes": .number(Double(size)),
+            "source": .string("mac"), "durationMs": durationMs.map { .number($0) } ?? .null,
+        ]
+        if let eventID { body["eventId"] = .string(eventID) }
+        let ticket = try JSONDecoder().decode(SocialUploadTicket.self, from: try await post("assetCreate", body))
+        do {
+            guard let raw = ticket.uploadUrl, let target = URL(string: raw) else {
+                throw NativeFailure(status: 409, message: "Ta funkcja nie jest jeszcze dostępna na serwerze CRM — potrzebna aktualizacja serwera.", fieldErrors: [:])
+            }
+            try await MaterialsTransfer.put(file: url, to: target, mime: mime) { [weak self] sent in
+                let percent = size > 0 ? Int(Double(sent) / Double(size) * 100) : 0
+                Task { @MainActor in self?.workspace?.pending = "\(title) — \(percent)%" }
+            }
+            var poster = false
+            if let thumb = facts.thumbnail, let raw = ticket.posterUploadUrl, let posterURL = URL(string: raw) {
+                poster = (try? await MaterialsTransfer.put(data: thumb, to: posterURL, mime: "image/jpeg")) != nil
+            }
+            let reply = try await post("assetFinish", [
+                "id": .string(ticket.assetId), "poster": .bool(poster), "durationMs": durationMs.map { .number($0) } ?? .null,
+                "width": facts.width.map { .number(Double($0)) } ?? .null, "height": facts.height.map { .number(Double($0)) } ?? .null,
+            ], timeout: 180)
+            return try JSONDecoder().decode(SocialAssetDetail.self, from: reply)
+        } catch {
+            _ = try? await post("assetDelete", ["id": .string(ticket.assetId)])
+            throw error
+        }
     }
 
     private func uploadBytes(_ data: Data, mime: String, assetID: String) async throws -> SocialAssetDetail {

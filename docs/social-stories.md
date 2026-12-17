@@ -1,8 +1,8 @@
 # Social media — relacje na Instagramie i Facebooku (u505)
 
 Prośba właściciela (17.12.2026): relacje pokazują, co aktualnie robimy, i poprawiają dowód społeczny.
-Decyzje: zdjęcia i wideo (wideo — osobny etap, `docs/social-stories-video.md`); osoba z uprawnieniem „Publikacja” publikuje
-relację od razu, bez akceptacji; pozostali wysyłają ją do akceptacji.
+Decyzje: zdjęcia i wideo (wideo — u506, niżej); osoba z uprawnieniem „Publikacja” publikuje relację od razu, bez akceptacji;
+pozostali wysyłają ją do akceptacji.
 
 ## Jak działa
 
@@ -24,7 +24,22 @@ relację od razu, bez akceptacji; pozostali wysyłają ją do akceptacji.
 - Relacja nie ma opisu ani komentarzy (Instagram i Facebook nie publikują opisu relacji przez API); statystyki — relacje
   Instagram przez 24 h (jak dotąd), relacje Facebook bez statystyk.
 
-## Migracja
+## Wideo w relacji (u506)
+
+- **Biblioteka**: wideo MP4 / MOV do 100 MB, od 3 do 60 s (limity relacji Instagram i Facebook). CRM i Mac — „Wgraj z dysku”
+  albo przeciągnięcie pliku (okładka, wymiary i długość liczone w przeglądarce / na Macu jak w Materiałach); telefon — film
+  z aparatu (nagrywanie do 60 s) albo z galerii w „Relacji” (bez okładki — biblioteka pokazuje ikonę filmu). Film idzie prosto
+  do magazynu (podpisany adres, postęp), serwer czyta nagłówek filmu (długość, wymiary po obrocie; `socialVideo.ts`).
+- **Gdzie**: tylko w relacji — okładka 9:16 i kolejne klatki (w poście, siatce i kolażu — same zdjęcia; baza blokuje wideo
+  poza relacją). Wideo trafia do relacji w całości — bez kadru, logo i napisów (grafika z szablonu tylko dla zdjęć).
+- **Publikacja**: Instagram — kontener `STORIES` z `video_url` (czekamy na przetworzenie do ok. 3 minut); Facebook —
+  `video_stories` (start → plik: adres `file_url`, a gdy się nie uda — plik z serwera CRM → koniec).
+- **Paczka do pobrania** zawiera pliki filmów (MP4 / MOV) zamiast grafik.
+
+## Migracje
+
+`20261217180000_social_story_video.sql` — wideo w bibliotece (`kind = 'video'`, `duration_ms`), magazyn `social-media` przyjmuje
+MP4 / MOV do 100 MB, braki posta: wideo tylko w relacji, nie w kolażu, 3–60 s.
 
 `20261217170000_social_stories.sql` — przed wdrożeniem CRM: kanał `facebook_story` (posty, publikacje, statystyki), klatki
 9:16 (`social_post_slides`), styl `photo`, `tile` do 10, `private.social_post_is_story`, zmiany funkcji
@@ -42,3 +57,7 @@ przerywa się, gdy definicja wygląda inaczej), `social_metrics_due` (bez relacj
 - Mac: `SocialChannel.facebookStory`, styl „Samo zdjęcie”, „Opublikuj relację”, klatki (`SocialModels.swift`,
   `SocialStore.swift`, `SocialPostEditorView.swift`).
 - Telefon: „Opublikuj relację”, klatki relacji (`SocialPostScreen.tsx`), szybka relacja (`SocialQuickPostScreen.tsx`).
+- Wideo (u506): `assetCreate` / `assetFinish` dla wideo (`socialAssets.server.ts`), nagłówek filmu (`socialVideo.ts`, test
+  `tests/social-video.test.mts`), publikacja (`socialMeta.server.ts`), wgrywanie: CRM `uploadSocialVideo` (`socialApi.ts`,
+  okładka z `materialsApi.ts`), Mac `SocialStore.uploadVideo` (`MaterialMedia`, `MaterialsTransfer`), telefon `uploadSocialVideo`
+  (`mobile/src/lib/socialApi.ts`).

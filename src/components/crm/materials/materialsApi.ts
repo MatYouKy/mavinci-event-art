@@ -327,8 +327,8 @@ async function pdfThumbnail(file: File): Promise<ClientThumbnail | null> {
   }
 }
 
-/** Miniatura i wymiary przygotowane w przeglądarce (zdjęcie, wideo, PDF, dźwięk); błąd — bez miniatury. */
-async function clientThumbnail(file: File, kind: MaterialKind): Promise<ClientThumbnail | null> {
+/** Miniatura i wymiary przygotowane w przeglądarce (zdjęcie, wideo, PDF, dźwięk); błąd — bez miniatury. Także okładka wideo relacji (u506). */
+export async function clientThumbnail(file: File, kind: MaterialKind): Promise<ClientThumbnail | null> {
   try {
     if (kind === 'image' && file.size <= THUMB_IMAGE_MAX_BYTES) return await withTimeout(imageThumbnail(file), 20_000, null);
     if (kind === 'video') return await withTimeout(mediaThumbnail(file, true), 15_000, null);
@@ -350,8 +350,8 @@ async function sha256(file: File): Promise<string | null> {
   }
 }
 
-/** PUT na podpisany adres magazynu z postępem (XHR); przerwanie przez `signal`. */
-function putObject(url: string, body: Blob, contentType: string, onProgress: (loaded: number) => void, signal: AbortSignal) {
+/** PUT na podpisany adres magazynu z postępem (XHR); przerwanie przez `signal`. Także wideo relacji (u506). */
+export function putObject(url: string, body: Blob, contentType: string, onProgress: (loaded: number) => void, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();

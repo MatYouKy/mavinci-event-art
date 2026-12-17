@@ -7,9 +7,13 @@ import UniformTypeIdentifiers
 // wydarzenia, z realizacji na stronie i z Materiałów (u501, `SocialMaterialPickerSheet`), karta zdjęcia (opis, wydarzenie, zgoda zdjęcia / wydarzenia / klienta, archiwum,
 // usunięcie, „Nowy post z tego zdjęcia”). W trybie wyboru (`onPick`) — wybór zdjęcia do grafiki posta; tam też można wgrać
 // zdjęcie z dysku lub przeciągnąć je z Findera (jedno wgrane zdjęcie od razu trafia do posta).
+// Wideo do relacji (u506): MP4 / MOV do 100 MB, 3–60 s — oznaczenie i długość na kafelku, podgląd filmu w karcie,
+// „Nowa relacja z tego wideo”; w kreatorze posta wideo jest do wyboru tylko w relacji (`videos`).
 
 @MainActor struct SocialLibraryView: View {
     @ObservedObject var store: SocialStore
+    /// Wideo do wyboru i wgrania (u506) — w poście same zdjęcia.
+    var videos: Bool = true
     var onPick: ((SocialAsset) -> Void)? = nil
     @EnvironmentObject private var state: Workspace
     @Environment(\.crmTheme) private var theme
@@ -28,7 +32,9 @@ import UniformTypeIdentifiers
         VStack(alignment: .leading, spacing: 10) {
             filters
             if canUpload {
-                Text((onPick == nil ? "Przeciągnij zdjęcia z Findera na bibliotekę." : "Wybierz zdjęcie z biblioteki, z Materiałów albo przeciągnij je z Findera / wgraj z dysku — jedno nowe zdjęcie od razu trafi do posta.")
+                Text((onPick == nil ? "Przeciągnij zdjęcia i wideo (do relacji, 3–60 s) z Findera na bibliotekę."
+                      : videos ? "Wybierz zdjęcie albo wideo z biblioteki, z Materiałów albo przeciągnij je z Findera / wgraj z dysku — jeden nowy plik od razu trafi do posta."
+                      : "Wybierz zdjęcie z biblioteki, z Materiałów albo przeciągnij je z Findera / wgraj z dysku — jedno nowe zdjęcie od razu trafi do posta.")
                      + (store.libraryFilter.eventName.map { " Nowe zdjęcia zostaną powiązane z „\($0)”." } ?? ""))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -43,6 +49,13 @@ import UniformTypeIdentifiers
             return true
         }
         .task(id: store.libraryFilter) { await store.loadLibrary() }
+        .onAppear {
+            let kind = videos ? "" : "photo"
+            if store.libraryFilter.kind != kind {
+                store.libraryFilter.kind = kind
+                store.libraryFilter.offset = 0
+            }
+        }
         .sheet(item: $openedAsset) { asset in
             SocialAssetSheet(store: store, asset: asset).environmentObject(state).environment(\.crmTheme, theme)
         }
@@ -110,7 +123,7 @@ import UniformTypeIdentifiers
                 if page.assets.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "photo.on.rectangle").font(.largeTitle).foregroundStyle(theme.accent.opacity(0.5))
-                        Text("Brak zdjęć w tym widoku.").foregroundStyle(.secondary)
+                        Text(videos ? "Brak zdjęć i wideo w tym widoku." : "Brak zdjęć w tym widoku.").foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity).padding(40)
                 }
@@ -138,6 +151,11 @@ import UniformTypeIdentifiers
             VStack(alignment: .leading, spacing: 4) {
                 ZStack(alignment: .topLeading) {
                     SocialImageView(url: asset.thumbnailUrl).aspectRatio(0.8, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
+                    if asset.isVideo {
+                        Label(asset.durationLabel, systemImage: "video.fill").font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Capsule().fill(Color.black.opacity(0.7))).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(5)
+                    }
                     SocialConsentBadge(consent: asset.consent, compact: true).padding(5)
                     if asset.usedIn > 0 {
                         Text("w postach: \(asset.usedIn)").font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
@@ -162,7 +180,9 @@ import UniformTypeIdentifiers
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.jpeg, .png, .webP, .heic, .heif, .tiff]
+        var types: [UTType] = [.jpeg, .png, .webP, .heic, .heif, .tiff]
+        if videos { types += [.mpeg4Movie, .quickTimeMovie] }
+        panel.allowedContentTypes = types
         panel.prompt = "Dodaj do biblioteki"
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
@@ -172,7 +192,7 @@ import UniformTypeIdentifiers
 
     /// Wgranie do biblioteki; w kreatorze posta jedno wgrane zdjęcie (nowe albo już będące w bibliotece) od razu w poście.
     private func uploadAndPick(_ urls: [URL], eventID: String?) async {
-        let assets = await store.upload(urls, eventID: eventID)
+        let assets = await store.upload(urls, eventID: eventID, videos: videos)
         if let onPick, urls.count == 1, let asset = assets.first { onPick(asset) }
     }
 
@@ -389,10 +409,15 @@ enum SocialImportKind: String, Identifiable {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    SocialImageView(url: asset.workUrl ?? asset.thumbnailUrl, contentMode: .fit).frame(maxHeight: 360).frame(maxWidth: .infinity)
+                    if asset.isVideo, let url = asset.videoUrl {
+                        SocialVideoFrameView(url: url, poster: asset.workUrl ?? asset.thumbnailUrl, controls: true).frame(height: 360).frame(maxWidth: .infinity)
+                    } else {
+                        SocialImageView(url: asset.workUrl ?? asset.thumbnailUrl, contentMode: .fit).frame(maxHeight: 360).frame(maxWidth: .infinity)
+                    }
                     HStack(spacing: 8) {
                         Text(asset.statusLabel); Text("·"); Text(asset.sourceLabel)
                         if let width = asset.width, let height = asset.height { Text("·"); Text("\(Int(width))×\(Int(height)) px") }
+                        if asset.isVideo { Text("·"); Text("wideo \(asset.durationLabel)") }
                         if let name = asset.createdByName { Text("·"); Text("dodał(a): \(name)") }
                         SocialConsentBadge(consent: asset.consent)
                     }
@@ -511,8 +536,13 @@ enum SocialImportKind: String, Identifiable {
     private var actions: some View {
         HStack(spacing: 8) {
             if asset.status != "archived" {
-                Button { let id = asset.id; dismiss(); Task { await store.createPost(assetID: id) } } label: { Label("Nowy post z tego zdjęcia", systemImage: "plus") }
-                    .buttonStyle(.borderedProminent)
+                if asset.isVideo {
+                    Button { let id = asset.id; dismiss(); Task { await store.createStory(assetID: id) } } label: { Label("Nowa relacja z tego wideo", systemImage: "iphone") }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button { let id = asset.id; dismiss(); Task { await store.createPost(assetID: id) } } label: { Label("Nowy post z tego zdjęcia", systemImage: "plus") }
+                        .buttonStyle(.borderedProminent)
+                }
             }
             if asset.status == "proposed" { Button { Task { await update(["status": .string("ready")], "Zdjęcie przyjęte do biblioteki") } } label: { Label("Przyjmij do biblioteki", systemImage: "checkmark") } }
             if asset.status != "archived" {

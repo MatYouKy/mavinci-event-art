@@ -13,8 +13,8 @@ import { useDialog } from '@/contexts/DialogContext';
 import {
   SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, SOCIAL_FORMATS, SOCIAL_FORMAT_INFO, SOCIAL_KICKER_SUGGESTIONS, SOCIAL_LIMITS,
   SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS, channelFormat, effectiveCrop, isSocialCrop, isSocialSlideFormat, normalizeHashtags,
-  isSocialStoryChannel, socialPostEditable, socialPublicationText, type SocialChannel, type SocialCrop, type SocialFormat, type SocialGraphicStyle,
-  type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
+  isSocialStoryChannel, socialIsStory, socialPostEditable, socialPublicationText, socialVideoDuration, type SocialChannel, type SocialCrop,
+  type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
 } from '@/lib/social/socialShared';
 import {
   downloadSocialPackage, socialGet, socialPost, type SocialAsset, type SocialEventOption, type SocialPostDetail,
@@ -88,6 +88,18 @@ const HISTORY_LABELS: Record<string, string> = {
 };
 
 /** Domyślny termin planowania: zapisany termin w przyszłości albo jutro 18:00. */
+/** Wideo relacji (u506): film w całości — bez kadru, logo i napisów. */
+function VideoFrame({ asset }: { asset: SocialAsset }) {
+  return (
+    <div className="space-y-2">
+      {asset.videoUrl
+        ? <video src={asset.videoUrl} poster={asset.workUrl || undefined} controls playsInline className="mx-auto max-h-[60vh] rounded-lg bg-black" />
+        : <p className="text-sm text-[#e5e4e2]/50">Nie udało się wczytać wideo — odśwież widok.</p>}
+      <p className="text-center text-[11px] text-[#e5e4e2]/45">Wideo {socialVideoDuration(asset.durationMs)} trafia do relacji w całości — bez kadru, logo i napisów.</p>
+    </div>
+  );
+}
+
 function defaultScheduleInput(value: string | null) {
   const saved = value ? new Date(value) : null;
   if (saved && saved.getTime() > Date.now() + 5 * 60_000) return toLocalInput(saved.toISOString());
@@ -429,6 +441,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
     const local = draft.variants[format];
     if (!local.enabled) return null;
     const asset = local.asset;
+    if (asset?.kind === 'video') return { format, renderedUrl: null, live: null, videoUrl: asset.videoUrl || null };
     const unchanged = !dirty && saved?.upToDate;
     // Duża grafika: plik wariantu to tylko kafelek 1 — podgląd całości zawsze na żywo (ten sam HTML co render).
     if (unchanged && saved?.renderedUrl && !layoutDefinition?.canvas) return { format, renderedUrl: saved.renderedUrl, live: null };
@@ -514,6 +527,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
     if (!detail || !draft) return null;
     const slide = draft.slides[index];
     if (!slide) return null;
+    if (slide.asset.kind === 'video') return { format, renderedUrl: null, live: null, videoUrl: slide.asset.videoUrl || null };
     const saved = (detail.slides || []).find((item) => item.position === index + 1);
     const savedFormat = saved?.formats.find((item) => item.format === format);
     if (!dirty && saved?.assetId === slide.asset.id && savedFormat?.upToDate && savedFormat.renderedUrl) {
@@ -906,7 +920,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               ) : slide && slideIndex !== null ? (
                 <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_300px]">
                   <div className="min-w-0">
-                    {slideAsset?.workUrl && slideAsset.width && slideAsset.height && slideCrop ? (
+                    {slideAsset?.kind === 'video' ? <VideoFrame asset={slideAsset} /> : slideAsset?.workUrl && slideAsset.width && slideAsset.height && slideCrop ? (
                       <SocialCropEditor imageUrl={slideAsset.workUrl} imageWidth={slideAsset.width} imageHeight={slideAsset.height}
                         format={active} crop={slideCrop} proposal={slideAsset.crops[active] || null}
                         guides={detail.spec?.styleGuides?.[draft.style]?.[active] || detail.spec?.guides[active] || null}
@@ -965,7 +979,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               ) : (
                 <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_300px]">
                   <div className="min-w-0">
-                    {activeAsset.workUrl && activeAsset.width && activeAsset.height && activeCrop ? (
+                    {activeAsset.kind === 'video' ? <VideoFrame asset={activeAsset} /> : activeAsset.workUrl && activeAsset.width && activeAsset.height && activeCrop ? (
                       <SocialCropEditor imageUrl={activeAsset.workUrl} imageWidth={activeAsset.width} imageHeight={activeAsset.height}
                         format={active} crop={activeCrop} proposal={activeAsset.crops[active] || null}
                         guides={layoutDefinition ? null : detail.spec?.styleGuides?.[draft.style]?.[active] || detail.spec?.guides[active] || null}
@@ -975,7 +989,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                     {editable && (
                       <div className="mt-3 flex flex-wrap justify-center gap-2">
                         <button type="button" className={secondaryButton} onClick={() => setPicker(active)}><Images className="h-4 w-4" />Inne zdjęcie</button>
-                        {activeVariant.crop && <button type="button" className={secondaryButton} onClick={() => changeVariant(active, { crop: null, touched: true })}><RotateCcw className="h-4 w-4" />Kadr z propozycji</button>}
+                        {activeVariant.crop && activeAsset.kind !== 'video' && <button type="button" className={secondaryButton} onClick={() => changeVariant(active, { crop: null, touched: true })}><RotateCcw className="h-4 w-4" />Kadr z propozycji</button>}
                       </div>
                     )}
                   </div>
@@ -1077,6 +1091,8 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
         <Modal open onClose={() => setPicker(null)} title={picker === 'all' ? 'Zdjęcie dla wszystkich formatów' : `Zdjęcie — ${SOCIAL_FORMAT_INFO[picker].label}`} scrollBody>
           <SocialLibrary companyId={detail.post.companyId} access={detail.access} onCreatePost={() => undefined} onChanged={() => undefined}
             pickMode={{
+              // Wideo (u506) — tylko w relacji (9:16).
+              kinds: socialIsStory(draft.channels) && (picker === 'all' || picker === '9:16') ? 'all' : 'photo',
               onPick: (asset) => {
                 if (picker === 'all') {
                   setDraft((current) => current ? {
@@ -1097,6 +1113,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
           title={slidePicker === 'add' ? `Dodaj zdjęcia do karuzeli (${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1})` : `Zdjęcie ${slidePicker + 2} karuzeli`}>
           <SocialLibrary companyId={detail.post.companyId} access={detail.access} onCreatePost={() => undefined} onChanged={() => undefined}
             pickMode={{
+              kinds: socialIsStory(draft.channels) ? 'all' : 'photo',
               onPick: (asset) => {
                 if (slidePicker === 'add') {
                   if (draft.slides.length >= SOCIAL_LIMITS.slides) { showSnackbar(`Karuzela ma już ${SOCIAL_LIMITS.slides + 1} zdjęć.`, 'warning'); setSlidePicker(null); return; }
@@ -1116,6 +1133,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
         <Modal open onClose={() => setSlotPicker(null)} scrollBody title={`Zdjęcie ${slotPicker + 1} kolażu`}>
           <SocialLibrary companyId={detail.post.companyId} access={detail.access} onCreatePost={() => undefined} onChanged={() => undefined}
             pickMode={{
+              kinds: 'photo',
               onPick: (asset) => {
                 const slot = slotPicker;
                 changeSlot(slot, () => ({ slot, asset, crops: {}, touched: Object.fromEntries(SOCIAL_FORMATS.map((format) => [format, true])) as SlotDraft['touched'] }));

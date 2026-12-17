@@ -27,6 +27,8 @@ export type GraphicSource = {
   } | null;
   /** Wycinek dużej grafiki w px (kafelek siatki, slajd panoramy) — podgląd na żywo tylko tej części. */
   viewport?: { x: number; y: number; width: number; height: number } | null;
+  /** Wideo relacji (u506): film zamiast grafiki (bez logo i napisów). */
+  videoUrl?: string | null;
 };
 
 /** Grafika w szerokości `width` px: plik z serwera albo ramka z podglądem na żywo (ten sam HTML co render, po `delay` ms bez zmian). */
@@ -63,6 +65,9 @@ export function GraphicView({ source, width, className = '', delay = 120 }: { so
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveKey]);
 
+  if (source?.videoUrl) {
+    return <video src={source.videoUrl} muted loop autoPlay playsInline aria-label="Wideo relacji" className={`block bg-black object-cover ${className}`} style={{ width, height }} />;
+  }
   if (!source || (!source.renderedUrl && !live)) {
     return <div className={`flex items-center justify-center bg-[#0f1119] text-[#d3bb73]/40 ${className}`} style={{ width, height }}><Images className="h-6 w-6" /></div>;
   }

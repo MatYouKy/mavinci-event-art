@@ -69,6 +69,8 @@ export type RootStackParamList = {
   SocialQuickPost: {
     companyId?: string | null; assetId?: string; assetThumb?: string | null; eventId?: string | null; eventName?: string | null;
     kind?: 'post' | 'story';
+    /** Wideo z biblioteki (u506): rodzaj i długość (ms). */
+    assetKind?: string; assetDuration?: number | null;
   } | undefined;
   /** Marketing → Realizacje: portfolio strony (kopie robocze, SEO, publikacja). */
   /** `eventId` — szkic realizacji z karty eventu („Dodaj realizację do portfolio”). */

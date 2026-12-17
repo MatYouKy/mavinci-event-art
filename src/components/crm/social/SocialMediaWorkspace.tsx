@@ -330,10 +330,15 @@ export default function SocialMediaWorkspace() {
 
         {tab === 'library' && home && (
           <SocialLibrary key={`${home.company.id}-${libraryVersion}`} companyId={home.company.id} access={home.access}
-            onCreatePost={async (assetId) => {
-              const detail = await run('Tworzę post', () => socialPost<SocialPostDetail>('createPost', {
-                companyId: home.company.id, assetId, channels: ['instagram_feed', 'facebook_feed'],
-              }), 'Utworzono szkic posta ze zdjęciem');
+            onCreatePost={async (assetId, kind) => {
+              // Wideo (u506) — relacja (Instagram i Facebook, 9:16, bez logo i napisów).
+              const detail = kind === 'video'
+                ? await run('Tworzę relację', () => socialPost<SocialPostDetail>('createPost', {
+                  companyId: home.company.id, assetId, channels: ['instagram_story', 'facebook_story'], formats: ['9:16'], graphicStyle: 'photo', title: 'Relacja',
+                }), 'Utworzono relację z wideo')
+                : await run('Tworzę post', () => socialPost<SocialPostDetail>('createPost', {
+                  companyId: home.company.id, assetId, channels: ['instagram_feed', 'facebook_feed'],
+                }), 'Utworzono szkic posta ze zdjęciem');
               if (detail) { openPost(detail.post.id); void load(true); }
             }}
             onChanged={() => void load(true)} />

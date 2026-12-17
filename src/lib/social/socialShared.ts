@@ -281,6 +281,10 @@ export const SOCIAL_LIMITS = {
   /** Odpowiedź na komentarz (Facebook i Instagram). */
   reply: 1000,
   uploadBytes: 40 * 1024 * 1024,
+  /** Wideo do relacji (u506): MP4 / MOV do 100 MB, od 3 do 60 s (Instagram i Facebook). */
+  videoBytes: 100 * 1024 * 1024,
+  videoMinMs: 3_000,
+  videoMaxMs: 60_000,
   /** Kolejne zdjęcia karuzeli (poza okładką) — Instagram przyjmuje najwyżej 10 zdjęć w poście. */
   slides: 9,
 } as const;
@@ -290,6 +294,26 @@ export const SOCIAL_SLIDE_FORMATS: SocialFormat[] = ['4:5', '1:1', '9:16', '1.91
 export const isSocialSlideFormat = (format: SocialFormat) => SOCIAL_SLIDE_FORMATS.includes(format);
 
 export const SOCIAL_UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+/** Wideo do relacji (u506) — film z telefonu (MOV) albo MP4. */
+export const SOCIAL_VIDEO_TYPES = ['video/mp4', 'video/quicktime'] as const;
+export const isSocialVideoType = (mime: string | null | undefined) =>
+  (SOCIAL_VIDEO_TYPES as readonly string[]).includes(String(mime || '').toLowerCase());
+
+/** Długość wideo: „0:45”, „1:05”. */
+export function socialVideoDuration(ms: number | null | undefined) {
+  const seconds = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** Wideo pasuje do relacji (3–60 s); `null` — w porządku, inaczej powód. */
+export function socialStoryVideoProblem(ms: number | null | undefined): string | null {
+  const value = Number(ms) || 0;
+  if (value < SOCIAL_LIMITS.videoMinMs) return 'Wideo w relacji musi mieć co najmniej 3 s.';
+  if (value > SOCIAL_LIMITS.videoMaxMs) {
+    return `Wideo w relacji może mieć najwyżej 60 s (ten film: ${(value / 1000).toFixed(1).replace('.', ',')} s) — przytnij go w telefonie i dodaj ponownie.`;
+  }
+  return null;
+}
 
 // Kadry ------------------------------------------------------------------------------------------------------------------
 

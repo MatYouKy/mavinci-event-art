@@ -1,17 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, CalendarDays, Check, FolderOpen, FolderTree, ImagePlus, Images, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import { Archive, CalendarDays, Check, Film, FolderOpen, FolderTree, ImagePlus, Images, Plus, Search, Smartphone, Trash2, Upload, X } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
 import {
   SOCIAL_ASSET_SOURCE_LABELS, SOCIAL_ASSET_STATUS_LABELS, SOCIAL_CONSENT_LABELS, SOCIAL_CONSENT_PLATFORMS, SOCIAL_CONSENT_PLATFORM_LABELS,
-  SOCIAL_CONSENT_SOURCE_LABELS, SOCIAL_CONSENT_STATUSES, SOCIAL_LIMITS, SOCIAL_UPLOAD_TYPES, type SocialAccess, type SocialConsentStatus,
+  SOCIAL_CONSENT_SOURCE_LABELS, SOCIAL_CONSENT_STATUSES, SOCIAL_LIMITS, SOCIAL_UPLOAD_TYPES, SOCIAL_VIDEO_TYPES, isSocialVideoType,
+  socialVideoDuration, type SocialAccess, type SocialConsentStatus,
 } from '@/lib/social/socialShared';
 import {
-  socialGet, socialPost, uploadSocialPhoto, type SocialAsset, type SocialAssetDetail, type SocialEventOption, type SocialLibrary as LibraryData,
+  socialGet, socialPost, uploadSocialPhoto, uploadSocialVideo, type SocialAsset, type SocialAssetDetail, type SocialEventOption,
+  type SocialLibrary as LibraryData,
 } from './socialApi';
 import { ConsentBadge, cardClass, dangerButton, errorMessage, inputClass, primaryButton, secondaryButton, shortDate } from './socialUi';
 import SocialMaterialPicker from './SocialMaterialPicker';
@@ -23,11 +25,17 @@ import SocialMaterialPicker from './SocialMaterialPicker';
  * klienta na poziomie zdjęcia, wydarzenia i klienta, archiwum, usunięcie, nowy post z tego zdjęcia).
  * W trybie wyboru (kreator posta) też można wgrać zdjęcie z dysku lub przeciągnąć je z pulpitu — jedno wgrane zdjęcie
  * od razu trafia do posta.
+ * Wideo do relacji (u506): MP4 / MOV do 100 MB, 3–60 s — wgrywanie z postępem, oznaczenie i długość na kafelku, podgląd filmu
+ * w karcie. W kreatorze posta wideo jest do wyboru tylko w relacji (`kinds: 'all'`), w poście — same zdjęcia (`photo`).
  */
 
-type Props = { companyId: string; access: SocialAccess; onCreatePost: (assetId: string) => void; onChanged: () => void; pickMode?: { onPick: (asset: SocialAsset) => void } };
+type Props = {
+  companyId: string; access: SocialAccess; onCreatePost: (assetId: string, kind: string) => void; onChanged: () => void;
+  pickMode?: { onPick: (asset: SocialAsset) => void; kinds?: 'photo' | 'all' };
+};
 
 export default function SocialLibrary({ companyId, access, onCreatePost, onChanged, pickMode }: Props) {
+  const videos = pickMode?.kinds !== 'photo';
   const { showSnackbar } = useSnackbar();
   const { showLoader, hideLoader } = useGlobalLoader();
   const [status, setStatus] = useState<'ready' | 'proposed' | 'archived'>('ready');
@@ -48,14 +56,14 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
     setLoading(true);
     try {
       setData(await socialGet<LibraryData>('library', {
-        company: companyId, status, consent, used, q: query.trim(), event: event?.id, offset, limit: 60,
+        company: companyId, status, consent, used, q: query.trim(), event: event?.id, offset, limit: 60, kind: videos ? undefined : 'photo',
       }));
     } catch (cause) {
       showSnackbar(errorMessage(cause, 'Nie udało się pobrać biblioteki.'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [companyId, status, consent, used, query, event?.id, offset, showSnackbar]);
+  }, [companyId, status, consent, used, query, event?.id, offset, videos, showSnackbar]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, query ? 300 : 0);
@@ -63,10 +71,11 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
   }, [load, query]);
 
   const upload = async (files: File[]) => {
-    const images = files.filter((file) => (SOCIAL_UPLOAD_TYPES as readonly string[]).includes(file.type));
+    const images = files.filter((file) => (SOCIAL_UPLOAD_TYPES as readonly string[]).includes(file.type) || (videos && isSocialVideoType(file.type)));
     const skipped = files.length - images.length;
     if (!images.length) {
-      showSnackbar('Dodaj zdjęcia JPEG, PNG albo WebP (HEIC zapisz najpierw jako JPEG).', 'warning');
+      showSnackbar(videos ? 'Dodaj zdjęcia JPEG, PNG albo WebP (HEIC zapisz najpierw jako JPEG) albo wideo MP4 lub MOV.'
+        : 'Dodaj zdjęcia JPEG, PNG albo WebP (HEIC zapisz najpierw jako JPEG).', 'warning');
       return;
     }
     let added = 0;
@@ -74,10 +83,16 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
     const errors: string[] = [];
     const uploaded: SocialAsset[] = [];
     for (const [index, file] of images.entries()) {
-      showLoader(`Wgrywam zdjęcia (${index + 1}/${images.length})`, 'Zdjęcie jest analizowane — wymiary, miniatura i propozycje kadrów.');
+      const video = isSocialVideoType(file.type);
+      const title = `Wgrywam ${video ? 'wideo' : 'zdjęcia'} (${index + 1}/${images.length})`;
+      showLoader(title, video ? 'Film trafia prosto do biblioteki — potem sprawdzimy jego długość.' : 'Zdjęcie jest analizowane — wymiary, miniatura i propozycje kadrów.');
       try {
-        if (file.size > SOCIAL_LIMITS.uploadBytes) throw new Error(`„${file.name}” ma więcej niż 40 MB.`);
-        const result = await uploadSocialPhoto(file, { companyId, eventId: event?.id || null });
+        if (!video && file.size > SOCIAL_LIMITS.uploadBytes) throw new Error(`„${file.name}” ma więcej niż 40 MB.`);
+        if (video && file.size > SOCIAL_LIMITS.videoBytes) throw new Error(`„${file.name}” ma więcej niż 100 MB.`);
+        const result = video
+          ? await uploadSocialVideo(file, { companyId, eventId: event?.id || null },
+            (fraction) => showLoader(title, `Wysłano ${Math.round(fraction * 100)}%`))
+          : await uploadSocialPhoto(file, { companyId, eventId: event?.id || null });
         if (result.duplicateOf) duplicates += 1; else added += 1;
         if (result.asset) uploaded.push(result.asset);
       } catch (cause) {
@@ -133,7 +148,7 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
         </div>
         {access.create && (
           <div className="flex flex-wrap gap-2">
-            <input ref={fileInput} type="file" multiple accept={SOCIAL_UPLOAD_TYPES.join(',')} className="hidden"
+            <input ref={fileInput} type="file" multiple accept={[...SOCIAL_UPLOAD_TYPES, ...(videos ? SOCIAL_VIDEO_TYPES : [])].join(',')} className="hidden"
               onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ''; void upload(files); }} />
             <button type="button" className={primaryButton} onClick={() => fileInput.current?.click()}><Upload className="h-4 w-4" />Wgraj z dysku</button>
             <button type="button" className={secondaryButton} onClick={() => setImporter('material')}><FolderTree className="h-4 w-4" />Z Materiałów</button>
@@ -145,27 +160,33 @@ export default function SocialLibrary({ companyId, access, onCreatePost, onChang
       {access.create && (
         <p className="mb-3 text-xs text-[#e5e4e2]/40">
           {pickMode
-            ? 'Wybierz zdjęcie z biblioteki, z Materiałów albo wgraj nowe z dysku (także przeciągając je tutaj) — jedno nowe zdjęcie od razu trafi do posta.'
-            : 'Możesz też przeciągnąć zdjęcia z dysku na tę sekcję.'}
+            ? `Wybierz ${videos ? 'zdjęcie albo wideo' : 'zdjęcie'} z biblioteki, z Materiałów albo wgraj nowe z dysku (także przeciągając je tutaj) — jeden nowy plik od razu trafi do posta.`
+            : 'Możesz też przeciągnąć zdjęcia i wideo (do relacji, 3–60 s) z dysku na tę sekcję.'}
           {event ? ` Nowe zdjęcia zostaną powiązane z „${event.name}”.` : ''}
         </p>
       )}
 
       {loading && !data ? <p className="p-8 text-center text-sm text-[#e5e4e2]/45">Ładowanie biblioteki…</p> : (
         <>
-          {assets.length === 0 && <div className="p-10 text-center text-sm text-[#e5e4e2]/45"><Images className="mx-auto mb-3 h-8 w-8 text-[#d3bb73]/40" />Brak zdjęć w tym widoku.</div>}
+          {assets.length === 0 && <div className="p-10 text-center text-sm text-[#e5e4e2]/45"><Images className="mx-auto mb-3 h-8 w-8 text-[#d3bb73]/40" />{videos ? 'Brak zdjęć i wideo w tym widoku.' : 'Brak zdjęć w tym widoku.'}</div>}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8">
             {assets.map((asset) => (
               <button key={asset.id} type="button" onClick={() => (pickMode ? pickMode.onPick(asset) : setSelected(asset.id))}
                 className="group overflow-hidden rounded-lg border border-[#d3bb73]/10 bg-[#0f1119]/60 text-left hover:border-[#d3bb73]/40">
                 <div className="relative aspect-[4/5] bg-[#0f1119]">
-                  {asset.thumbnailUrl && <img src={asset.thumbnailUrl} alt={asset.title || asset.originalName} className="h-full w-full object-cover" loading="lazy" />}
+                  {asset.thumbnailUrl ? <img src={asset.thumbnailUrl} alt={asset.title || asset.originalName} className="h-full w-full object-cover" loading="lazy" />
+                    : asset.kind === 'video' ? <Film className="absolute inset-0 m-auto h-8 w-8 text-[#d3bb73]/40" /> : null}
+                  {asset.kind === 'video' && (
+                    <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px]">
+                      <Film className="h-3 w-3" />{socialVideoDuration(asset.durationMs)}
+                    </span>
+                  )}
                   <span className="absolute left-1.5 top-1.5"><ConsentBadge consent={asset.consent} compact /></span>
                   {asset.usedIn > 0 && <span className="absolute right-1.5 top-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[10px]">w postach: {asset.usedIn}</span>}
                   {asset.status === 'proposed' && <span className="absolute bottom-1.5 left-1.5 rounded-full bg-sky-500/80 px-2 py-0.5 text-[10px] text-white">Propozycja</span>}
                 </div>
                 <div className="space-y-0.5 p-2">
-                  <div className="truncate text-xs text-[#e5e4e2]">{asset.title || asset.originalName || 'Zdjęcie'}</div>
+                  <div className="truncate text-xs text-[#e5e4e2]">{asset.title || asset.originalName || (asset.kind === 'video' ? 'Wideo' : 'Zdjęcie')}</div>
                   <div className="truncate text-[11px] text-[#e5e4e2]/45">{asset.eventName || asset.portfolioTitle || SOCIAL_ASSET_SOURCE_LABELS[asset.source]}</div>
                 </div>
               </button>
@@ -314,7 +335,7 @@ function ImportModal({ kind, companyId, onClose, onImported }: { kind: 'event' |
   );
 }
 
-function AssetModal({ id, onClose, onCreatePost, onChanged }: { id: string; onClose: () => void; onCreatePost: (assetId: string) => void; onChanged: () => void }) {
+function AssetModal({ id, onClose, onCreatePost, onChanged }: { id: string; onClose: () => void; onCreatePost: (assetId: string, kind: string) => void; onChanged: () => void }) {
   const { showSnackbar } = useSnackbar();
   const { showLoader, hideLoader } = useGlobalLoader();
   const { showConfirm } = useDialog();
@@ -355,10 +376,13 @@ function AssetModal({ id, onClose, onCreatePost, onChanged }: { id: string; onCl
   return (
     <Modal open onClose={onClose} title={asset.title || asset.originalName || 'Zdjęcie'} scrollBody>
       <div className="space-y-4">
-        {asset.workUrl || asset.thumbnailUrl ? <img src={asset.workUrl || asset.thumbnailUrl || ''} alt="" className="max-h-[50vh] w-full rounded-lg object-contain" /> : null}
+        {asset.kind === 'video' && asset.videoUrl
+          ? <video src={asset.videoUrl} poster={asset.workUrl || asset.thumbnailUrl || undefined} controls playsInline className="max-h-[50vh] w-full rounded-lg bg-black object-contain" />
+          : asset.workUrl || asset.thumbnailUrl ? <img src={asset.workUrl || asset.thumbnailUrl || ''} alt="" className="max-h-[50vh] w-full rounded-lg object-contain" /> : null}
         <div className="flex flex-wrap items-center gap-2 text-xs text-[#e5e4e2]/55">
           <span>{SOCIAL_ASSET_STATUS_LABELS[asset.status]}</span>·<span>{SOCIAL_ASSET_SOURCE_LABELS[asset.source]}</span>
           {asset.width && asset.height && <>·<span>{asset.width}×{asset.height} px</span></>}
+          {asset.kind === 'video' && <>·<span>wideo {socialVideoDuration(asset.durationMs)}</span></>}
           {asset.createdByName && <>·<span>dodał(a): {asset.createdByName}</span></>}
           <ConsentBadge consent={asset.consent} />
         </div>
@@ -409,7 +433,9 @@ function AssetModal({ id, onClose, onCreatePost, onChanged }: { id: string; onCl
         )}
         {canEdit && (
           <div className="flex flex-wrap gap-2 border-t border-[#d3bb73]/10 pt-4">
-            {asset.status !== 'archived' && <button type="button" className={primaryButton} onClick={() => { onCreatePost(asset.id); onClose(); }}><Plus className="h-4 w-4" />Nowy post z tego zdjęcia</button>}
+            {asset.status !== 'archived' && (asset.kind === 'video'
+              ? <button type="button" className={primaryButton} onClick={() => { onCreatePost(asset.id, asset.kind); onClose(); }}><Smartphone className="h-4 w-4" />Nowa relacja z tego wideo</button>
+              : <button type="button" className={primaryButton} onClick={() => { onCreatePost(asset.id, asset.kind); onClose(); }}><Plus className="h-4 w-4" />Nowy post z tego zdjęcia</button>)}
             {asset.status === 'proposed' && <button type="button" className={secondaryButton} onClick={() => void update({ status: 'ready' }, 'Zdjęcie przyjęte do biblioteki')}><Check className="h-4 w-4" />Przyjmij do biblioteki</button>}
             {asset.status !== 'archived'
               ? <button type="button" className={secondaryButton} onClick={() => void update({ status: 'archived' }, 'Zdjęcie przeniesione do archiwum')}><Archive className="h-4 w-4" />Do archiwum</button>

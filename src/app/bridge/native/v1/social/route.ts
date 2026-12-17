@@ -47,7 +47,7 @@ export const maxDuration = 300;
  *   na żywo i miniatury stylów na Macu) |
  *   transition {id, action, revision, note, url} | schedule {id, updatedAt, scheduledAt} | duplicate {id} | deletePost {id} |
  *   suggest {id} | assist {id, mode: write | rewrite | hashtags, topic, goal, tone, length, rewrite, instruction, usePhoto,
- *   caption, hashtags, headline, subline, eventId, assetId, channels} (asystent AI — wynik bez zapisu w poście) | assetCreate {companyId, eventId, fileName, mimeType, bytes, source} | assetFinish {id} |
+ *   caption, hashtags, headline, subline, eventId, assetId, channels} (asystent AI — wynik bez zapisu w poście) | assetCreate {companyId, eventId, fileName, mimeType, bytes, source, durationMs?} (wideo MP4 / MOV — także uploadUrl, posterUploadUrl; u506) | assetFinish {id, poster?, durationMs?, width?, height?} |
  *   assetImport {companyId, eventFileId | portfolioProjectId + imageUrl | materialFileId} | assetUpdate {id, updatedAt, …} | assetDelete {id} |
  *   consent {eventId | organizationId, status, channels, note} | settings {companyId, …} | template {companyId, id?, …, defaultStyle} |
  *   schedulePublication {id, scheduledAt, revision} | publishNow {id, revision} (publikacja w Meta, wynik w `publishResult`) |
@@ -195,7 +195,7 @@ export async function POST(request: Request) {
         return nativeJson(await assetCreate(ctx, body));
       case 'assetFinish':
         if (!isUuid(id)) return failure('Nie znaleziono zdjęcia.', 404);
-        return nativeJson(await assetFinish(ctx, id));
+        return nativeJson(await assetFinish(ctx, id, undefined, body));
       case 'assetImport':
         return nativeJson(await assetImport(ctx, body));
       case 'assetUpdate':

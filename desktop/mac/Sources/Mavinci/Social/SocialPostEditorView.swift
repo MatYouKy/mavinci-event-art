@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import AVKit
 
 // MARK: Social media → kreator posta — 1:1 z CRM (`SocialPostEditor`): kanały, termin, wydarzenie, szablon, styl grafiki
 // (karuzela: kolejne zdjęcia z kadrem w każdym formacie feedu, kolejność przeciąganiem, podglądy ze strzałkami),
@@ -288,6 +289,8 @@ private enum SocialPickerTarget: Identifiable {
     /// Grafika formatu w podglądach: plik z serwera, gdy aktualny i bez zmian; inaczej podgląd na żywo — zdjęcie w kadrze
     /// z formularza (jak `#photo` w HTML grafiki) i warstwa szablonu z serwera.
     private func graphic(_ detail: SocialPostDetail, _ format: SocialFormat) -> SocialGraphicSource? {
+        // Wideo relacji (u506): film bez grafiki z szablonu.
+        if let asset = draft.variant(format).asset, asset.isVideo { return .video(url: asset.videoUrl, poster: asset.thumbnailUrl) }
         let saved = detail.variant(format)
         if canvasOf(detail) == nil, !liveNeeded(detail), let saved, saved.upToDate, let url = saved.renderedUrl { return .rendered(url) }
         guard let photo = livePhoto(detail, format) else { return canvasOf(detail) == nil ? saved?.renderedUrl.map { SocialGraphicSource.rendered($0) } : nil }
@@ -418,7 +421,7 @@ private enum SocialPickerTarget: Identifiable {
                     Spacer()
                     Button("Zamknij") { picker = nil }.keyboardShortcut(.cancelAction)
                 }
-                SocialLibraryView(store: store) { asset in choose(asset, for: target) }
+                SocialLibraryView(store: store, videos: pickerAllowsVideo(target)) { asset in choose(asset, for: target) }
             }
             .padding(20)
             .frame(width: 980, height: 700)
@@ -830,6 +833,12 @@ private enum SocialPickerTarget: Identifiable {
                 Text("Ten format jest wyłączony.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(40)
             } else if let slot = selectedCollageSlot(detail, variant) {
                 slotEditor(detail, slot: slot, editable: editable)
+            } else if let asset = variant.asset, asset.isVideo {
+                VStack(spacing: 8) {
+                    videoBox(asset)
+                    if editable { Button { picker = .format(active) } label: { Label("Inne zdjęcie albo wideo", systemImage: "photo") } }
+                }
+                .frame(maxWidth: .infinity)
             } else if let asset = variant.asset, let width = asset.width, let height = asset.height, let workURL = asset.workUrl {
                 let layout = layoutDefinition(detail)
                 let aspect: Double? = layout?.slotAspect(0, active)
@@ -1052,9 +1061,9 @@ private enum SocialPickerTarget: Identifiable {
             }
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
-                    slideThumb(url: variant.asset?.thumbnailUrl, label: "1 · okładka", selected: slideIndex == nil) { slideIndex = nil }
+                    slideThumb(url: variant.asset?.thumbnailUrl, label: "1 · okładka", selected: slideIndex == nil, video: variant.asset?.isVideo == true) { slideIndex = nil }
                     ForEach(Array(draft.slides.enumerated()), id: \.offset) { item in
-                        slideThumb(url: item.element.asset.thumbnailUrl, label: "\(item.offset + 2)", selected: slideIndex == item.offset) { slideIndex = item.offset }
+                        slideThumb(url: item.element.asset.thumbnailUrl, label: "\(item.offset + 2)", selected: slideIndex == item.offset, video: item.element.asset.isVideo) { slideIndex = item.offset }
                             .draggable("mavinci-social-slide:\(item.offset)")
                             .dropDestination(for: String.self) { values, _ in
                                 guard editable, let value = values.first, value.hasPrefix("mavinci-social-slide:"),
@@ -1071,10 +1080,13 @@ private enum SocialPickerTarget: Identifiable {
         .background(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12)))
     }
 
-    private func slideThumb(url: String?, label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func slideThumb(url: String?, label: String, selected: Bool, video: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             SocialImageView(url: url)
                 .frame(width: 56, height: 68).clipped()
+                .overlay(alignment: .topTrailing) {
+                    if video { Image(systemName: "video.fill").font(.system(size: 9)).padding(3).background(Circle().fill(Color.black.opacity(0.6))).foregroundStyle(.white).padding(3) }
+                }
                 .overlay(alignment: .bottom) {
                     Text(label).font(.system(size: 9, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 1)
                         .background(Color.black.opacity(0.6)).foregroundStyle(.white)
@@ -1088,7 +1100,20 @@ private enum SocialPickerTarget: Identifiable {
     /// Edytor kadru zdjęcia karuzeli w aktywnym formacie i jego grafika (z serwera albo na żywo — warstwa bez tekstów).
     @ViewBuilder private func slideEditor(_ detail: SocialPostDetail, index: Int, editable: Bool) -> some View {
         let item = draft.slides[index]
-        if let width = item.asset.width, let height = item.asset.height, let workURL = item.asset.workUrl {
+        if item.asset.isVideo {
+            VStack(spacing: 8) {
+                videoBox(item.asset)
+                if editable {
+                    HStack {
+                        Button { moveSlide(index, to: index - 1) } label: { Image(systemName: "chevron.left") }.disabled(index == 0).help("Wcześniej")
+                        Button { moveSlide(index, to: index + 1) } label: { Image(systemName: "chevron.right") }.disabled(index >= draft.slides.count - 1).help("Dalej")
+                        Button { picker = .slide(index) } label: { Label("Inne zdjęcie albo wideo", systemImage: "photo") }
+                        Button(role: .destructive) { draft.slides.remove(at: index); slideIndex = nil } label: { Label("Usuń klatkę", systemImage: "trash") }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        } else if let width = item.asset.width, let height = item.asset.height, let workURL = item.asset.workUrl {
             let crop = item.crops[active] ?? item.asset.proposal(active) ?? SocialCrop.center(width: width, height: height, format: active)
             HStack(alignment: .top, spacing: 14) {
                 VStack(spacing: 8) {
@@ -1121,10 +1146,35 @@ private enum SocialPickerTarget: Identifiable {
         }
     }
 
+    /// Wideo (u506) — tylko w relacji: okładka 9:16 („dla wszystkich formatów” albo 9:16) i kolejne klatki.
+    private func pickerAllowsVideo(_ target: SocialPickerTarget) -> Bool {
+        guard SocialChannel.isStory(draft.channels) else { return false }
+        switch target {
+        case .all, .slideAdd, .slide: return true
+        case .format(let format): return format == .story
+        case .collage: return false
+        }
+    }
+
+    /// Wideo relacji (u506): film w całości — bez kadru, logo i napisów.
+    private func videoBox(_ asset: SocialAsset) -> some View {
+        VStack(spacing: 6) {
+            if let url = asset.videoUrl {
+                SocialVideoFrameView(url: url, poster: asset.workUrl ?? asset.thumbnailUrl, controls: true).frame(width: 270, height: 480)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                Text("Nie udało się wczytać wideo — odśwież widok.").foregroundStyle(.secondary).padding(30)
+            }
+            Text("Wideo \(asset.durationLabel) trafia do relacji w całości — bez kadru, logo i napisów.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
     /// Grafika zdjęcia karuzeli: plik z serwera (bez zmian) albo podgląd na żywo — zdjęcie w kadrze i warstwa stylu bez tekstów.
     private func slideGraphic(_ detail: SocialPostDetail, _ index: Int, _ format: SocialFormat) -> SocialGraphicSource? {
         guard draft.slides.indices.contains(index) else { return nil }
         let item = draft.slides[index]
+        if item.asset.isVideo { return .video(url: item.asset.videoUrl, poster: item.asset.thumbnailUrl) }
         let saved = detail.slides?.first { $0.position == index + 1 }
         let savedFormat = saved?.format(format)
         if !dirty, saved?.assetId == item.asset.id, savedFormat?.upToDate == true, let url = savedFormat?.renderedUrl { return .rendered(url) }
@@ -1764,6 +1814,8 @@ enum SocialGraphicSource {
     case layout(photos: [SocialLayoutPhotoSource], overlay: NSImage?, pending: Bool)
     /// Kafelek dużej grafiki (siatka profilu, panorama): wycinek podglądu całości (`canvas` i `viewport` w px).
     indirect case tile(SocialGraphicSource, canvas: CGSize, viewport: CGRect)
+    /// Wideo relacji (u506): film (podpisany link) i okładka do czasu wczytania.
+    case video(url: String?, poster: String?)
 }
 
 /// Zdjęcie w miejscu układu: wersja robocza (brak — miejsce jeszcze bez zdjęcia), kadr w proporcjach miejsca, prostokąt 0…1
@@ -1834,9 +1886,44 @@ struct SocialGraphicView: View {
                 .clipped()
         case .rendered(let url):
             SocialImageView(url: url, contentMode: .fill).frame(width: width, height: height).clipped()
+        case .video(let url, let poster):
+            if let url {
+                SocialVideoFrameView(url: url, poster: poster).frame(width: width, height: height).clipped()
+            } else {
+                SocialImageView(url: poster, contentMode: .fill).frame(width: width, height: height).clipped()
+            }
         case nil:
             SocialImageView(url: nil, contentMode: .fill).frame(width: width, height: height).clipped()
         }
+    }
+}
+
+/// Wideo relacji (u506): film w pętli bez dźwięku (podgląd) albo z przyciskami (karta wideo, edytor); do wczytania — okładka.
+struct SocialVideoFrameView: View {
+    let url: String
+    let poster: String?
+    var controls = false
+    @State private var player: AVQueuePlayer?
+    @State private var looper: AVPlayerLooper?
+
+    var body: some View {
+        ZStack {
+            Color.black
+            SocialImageView(url: poster, contentMode: .fit)
+            if let player { VideoPlayer(player: player) }
+        }
+        .task(id: url) { start() }
+        .onDisappear { player?.pause() }
+    }
+
+    private func start() {
+        guard let address = URL(string: url) else { return }
+        player?.pause()
+        let queue = AVQueuePlayer()
+        queue.isMuted = !controls
+        looper = AVPlayerLooper(player: queue, templateItem: AVPlayerItem(url: address))
+        player = queue
+        if !controls { queue.play() }
     }
 }
 

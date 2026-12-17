@@ -455,8 +455,17 @@ struct SocialAsset: Codable, Identifiable, Hashable {
     var createdAt: String
     var updatedAt: String
     var usedIn: Int
+    /// Wideo do relacji (u506): długość i podpisany link do filmu (starszy serwer — brak).
+    var durationMs: Double?
+    var videoUrl: String?
 
-    var displayTitle: String { title.isEmpty ? (originalName.isEmpty ? "Zdjęcie" : originalName) : title }
+    var isVideo: Bool { kind == "video" }
+    /// Długość wideo, np. „0:45” (jak `socialVideoDuration`).
+    var durationLabel: String {
+        let seconds = max(0, Int(((durationMs ?? 0) / 1000).rounded()))
+        return "\(seconds / 60):" + String(format: "%02d", seconds % 60)
+    }
+    var displayTitle: String { title.isEmpty ? (originalName.isEmpty ? (isVideo ? "Wideo" : "Zdjęcie") : originalName) : title }
     var statusLabel: String {
         switch status {
         case "proposed": return "Propozycja"
@@ -1370,6 +1379,9 @@ struct SocialUploadTicket: Codable {
     var path: String
     var companyId: String
     var proposal: Bool
+    /// Wideo (u506): podpisane adresy wysyłki filmu i okładki prosto do magazynu.
+    var uploadUrl: String?
+    var posterUploadUrl: String?
 }
 
 // MARK: Statystyki (Etap 3) — te same metryki, pory i formatowanie co `socialShared.ts` w CRM i w telefonie.

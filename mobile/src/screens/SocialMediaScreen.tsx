@@ -6,7 +6,7 @@ import { Feather } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { colors, spacing, borderRadius, typography } from '../theme';
 import {
-  SOCIAL_CHANNEL_LABELS, socialConsentAllows, socialDateLabel, socialPostStatusLabel, type SocialChannel, type SocialPostStatus,
+  SOCIAL_CHANNEL_LABELS, socialConsentAllows, socialDateLabel, socialPostStatusLabel, socialVideoDuration, type SocialChannel, type SocialPostStatus,
 } from '../lib/socialShared';
 import SocialCommentsList from '../components/Social/SocialCommentsList';
 import SocialStatsView from '../components/Social/SocialStatsView';
@@ -138,11 +138,19 @@ export default function SocialMediaScreen() {
 
   const openAsset = (asset: SocialAssetItem) => {
     if (!home?.access.create) return;
-    const actions: Array<{ text: string; style?: 'cancel' | 'destructive'; onPress?: () => void }> = [
-      { text: 'Szybki post z tego zdjęcia', onPress: () => navigation.navigate('SocialQuickPost', { companyId: asset.companyId, assetId: asset.id, assetThumb: asset.thumbnailUrl, eventId: asset.eventId, eventName: asset.eventName }) },
-      { text: 'Relacja z tego zdjęcia', onPress: () => navigation.navigate('SocialQuickPost', { companyId: asset.companyId, assetId: asset.id, assetThumb: asset.thumbnailUrl, eventId: asset.eventId, eventName: asset.eventName, kind: 'story' }) },
-    ];
-    if (asset.status === 'ready') actions.push({ text: 'Siatka profilu / panorama z tego zdjęcia', onPress: () => void createCanvas(asset) });
+    const video = asset.kind === 'video';
+    const story = () => navigation.navigate('SocialQuickPost', {
+      companyId: asset.companyId, assetId: asset.id, assetThumb: asset.thumbnailUrl, eventId: asset.eventId, eventName: asset.eventName, kind: 'story',
+      assetKind: asset.kind, assetDuration: asset.durationMs ?? null,
+    });
+    // Wideo (u506) — tylko relacja.
+    const actions: Array<{ text: string; style?: 'cancel' | 'destructive'; onPress?: () => void }> = video
+      ? [{ text: 'Relacja z tego wideo', onPress: story }]
+      : [
+        { text: 'Szybki post z tego zdjęcia', onPress: () => navigation.navigate('SocialQuickPost', { companyId: asset.companyId, assetId: asset.id, assetThumb: asset.thumbnailUrl, eventId: asset.eventId, eventName: asset.eventName }) },
+        { text: 'Relacja z tego zdjęcia', onPress: story },
+      ];
+    if (asset.status === 'ready' && !video) actions.push({ text: 'Siatka profilu / panorama z tego zdjęcia', onPress: () => void createCanvas(asset) });
     if (asset.status === 'proposed') {
       actions.push({
         text: 'Przyjmij do biblioteki',
@@ -293,7 +301,11 @@ export default function SocialMediaScreen() {
           <View style={styles.grid}>
             {(library?.assets || []).map((asset) => (
               <TouchableOpacity key={asset.id} style={styles.tile} onPress={() => openAsset(asset)}>
-                {asset.thumbnailUrl ? <Image source={{ uri: asset.thumbnailUrl }} style={styles.tileImage} /> : <View style={[styles.tileImage, styles.thumbEmpty]} />}
+                {asset.thumbnailUrl ? <Image source={{ uri: asset.thumbnailUrl }} style={styles.tileImage} />
+                  : <View style={[styles.tileImage, styles.thumbEmpty]}>{asset.kind === 'video' && <Feather name="film" size={20} color={colors.text.tertiary} />}</View>}
+                {asset.kind === 'video' && (
+                  <View style={styles.videoBadge}><Feather name="film" size={10} color={colors.white} /><Text style={styles.videoBadgeText}>{socialVideoDuration(asset.durationMs)}</Text></View>
+                )}
                 <View style={[styles.consent, { backgroundColor: socialConsentAllows(asset.consent.status) ? 'rgba(34,197,94,0.85)' : 'rgba(245,158,11,0.85)' }]}>
                   <Text style={styles.consentText}>{socialConsentAllows(asset.consent.status) ? 'Zgoda ✓' : 'Zgoda ?'}</Text>
                 </View>
@@ -338,6 +350,8 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   tile: { width: '31%', gap: 4 },
   tileImage: { width: '100%', aspectRatio: 0.8, borderRadius: borderRadius.md },
+  videoBadge: { position: 'absolute', right: 6, top: 6, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 8, paddingHorizontal: 5, paddingVertical: 1 },
+  videoBadgeText: { color: colors.white, fontSize: 10 },
   tileTitle: { color: colors.text.secondary, fontSize: 11 },
   consent: { position: 'absolute', top: 4, left: 4, borderRadius: borderRadius.full, paddingHorizontal: 6, paddingVertical: 1 },
   consentText: { color: colors.white, fontSize: 10, fontWeight: typography.fontWeights.semibold },

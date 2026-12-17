@@ -7,14 +7,15 @@ import {
 } from '@/lib/materials/materialPhotos.server';
 import { analyzeSocialImage } from './socialAnalyze.server';
 import {
-  check, downloadSocialFile, employeeNames, fail, fetchPublicStorageFile, isObject, isOwnPublicStorageUrl, isUuid,
+  SOCIAL_BUCKET, check, downloadSocialFile, employeeNames, fail, fetchPublicStorageFile, isObject, isOwnPublicStorageUrl, isUuid,
   removeSocialFiles, requireAccess, signedUrls, sniffImageType, socialAccess, socialCompanies, text, uploadSocialFile, uuidOrNull,
   type Row,
 } from './socialCommon.server';
 import {
-  SOCIAL_CONSENT_PLATFORMS, SOCIAL_CONSENT_STATUSES, SOCIAL_LIMITS, SOCIAL_UPLOAD_TYPES, type SocialAccess, type SocialAssetSource,
-  type SocialAssetStatus, type SocialConsentSource, type SocialConsentStatus, type SocialCrops,
+  SOCIAL_CONSENT_PLATFORMS, SOCIAL_CONSENT_STATUSES, SOCIAL_LIMITS, SOCIAL_UPLOAD_TYPES, isSocialVideoType, socialStoryVideoProblem,
+  type SocialAccess, type SocialAssetSource, type SocialAssetStatus, type SocialConsentSource, type SocialConsentStatus, type SocialCrops,
 } from './socialShared';
+import { rangeReader, readVideoInfo } from './socialVideo';
 
 /*
  * Biblioteka social media: zdjęcia marki z powiązaniem z wydarzeniem / realizacją i statusem zgody klienta.
@@ -22,11 +23,14 @@ import {
  * `assetFinish` (analiza w Chromium: wymiary, wersja robocza, miniatura, kadry; duplikat — usunięcie i wskazanie istniejącego).
  * Import z plików wydarzenia, z realizacji na stronie i z Materiałów (u501) — serwer kopiuje plik i analizuje. Członek zespołu wydarzenia
  * (bez uprawnień social media) dodaje zdjęcie jako propozycję. Zgoda: zdjęcie → wydarzenie → klient (`social_asset_consent`).
+ * Wideo do relacji (u506): `assetCreate` z typem MP4 / MOV zwraca podpisane adresy wysyłki filmu i okładki (plik prosto do
+ * magazynu, z postępem — jak w Materiałach) → `assetFinish` (długość i wymiary z nagłówka filmu, 3–60 s; okładka — miniatura
+ * i wersja robocza, bez niej biblioteka pokazuje ikonę filmu). Wideo nie ma kadrów ani grafiki z szablonu.
  */
 
-export const ASSET_FIELDS = 'id, company_id, kind, source, status, storage_path, work_path, thumbnail_path, original_name, mime_type, bytes, width, height, content_sha256, title, note, event_id, portfolio_project_id, organization_id, visible_brands, consent_status, consent_channels, consent_note, consent_by, consent_at, crops, created_by, created_at, updated_at, consent:social_asset_consent';
+export const ASSET_FIELDS = 'id, company_id, kind, source, status, storage_path, work_path, thumbnail_path, original_name, mime_type, bytes, width, height, duration_ms, content_sha256, title, note, event_id, portfolio_project_id, organization_id, visible_brands, consent_status, consent_channels, consent_note, consent_by, consent_at, crops, created_by, created_at, updated_at, consent:social_asset_consent';
 
-const EXTENSIONS: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const EXTENSIONS: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
 
 export type SocialConsentState = { status: string; channels: string[]; source: SocialConsentSource };
 
@@ -41,6 +45,9 @@ export type SocialAssetDTO = {
   originalName: string;
   width: number | null;
   height: number | null;
+  /** Wideo (u506): długość i podpisany link do filmu (podgląd relacji). */
+  durationMs: number | null;
+  videoUrl: string | null;
   thumbnailUrl: string | null;
   workUrl: string | null;
   crops: SocialCrops;
@@ -96,7 +103,7 @@ export async function assetDTOs(ctx: NativeContext, rows: Row[], options: { work
     portfolioIds.length ? ctx.supabase.from('portfolio_projects').select('id, title').in('id', portfolioIds) : Promise.resolve({ data: [] }),
     ctx.supabase.from('social_post_variants').select('asset_id, post_id').in('asset_id', ids),
     employeeNames(ctx.supabase, rows.map((row) => row.created_by)),
-    signedUrls(ctx.supabase, rows.flatMap((row) => [row.thumbnail_path, options.work ? row.work_path : null])),
+    signedUrls(ctx.supabase, rows.flatMap((row) => [row.thumbnail_path, options.work ? row.work_path : null, row.kind === 'video' ? row.storage_path : null])),
     ctx.supabase.from('social_post_slides').select('asset_id, post_id').in('asset_id', ids),
     ctx.supabase.from('social_post_slots').select('asset_id, post_id').in('asset_id', ids),
   ]);
@@ -123,6 +130,8 @@ export async function assetDTOs(ctx: NativeContext, rows: Row[], options: { work
       originalName: text(row.original_name),
       width: Number(row.width) || null,
       height: Number(row.height) || null,
+      durationMs: Number(row.duration_ms) || null,
+      videoUrl: row.kind === 'video' && row.storage_path ? urls.get(row.storage_path) || null : null,
       thumbnailUrl: row.thumbnail_path ? urls.get(row.thumbnail_path) || null : null,
       workUrl: options.work && row.work_path ? urls.get(row.work_path) || null : null,
       crops: isObject(row.crops) ? (row.crops as SocialCrops) : {},
@@ -168,6 +177,10 @@ export async function libraryList(ctx: NativeContext, params: URLSearchParams) {
   else if (['ready', 'proposed', 'archived'].includes(status)) query = query.eq('status', status);
   const eventId = uuidOrNull(params.get('event'));
   if (eventId) query = query.eq('event_id', eventId);
+  // Rodzaj (u506): `photo` — zdjęcia i grafiki (posty), `video` — wideo (relacje); bez filtra — wszystko.
+  const kind = params.get('kind');
+  if (kind === 'video') query = query.eq('kind', 'video');
+  else if (kind === 'photo') query = query.neq('kind', 'video');
   const q = (params.get('q') || '').trim().slice(0, 80).replace(/[%,()]/g, ' ');
   if (q) query = query.or(`title.ilike.%${q}%,original_name.ilike.%${q}%,note.ilike.%${q}%`);
   const consent = params.get('consent');
@@ -224,14 +237,23 @@ async function eventInfo(ctx: NativeContext, eventId: string) {
   return data as Row | null;
 }
 
-/** Nowe zdjęcie: wpis „wgrywanie” i ścieżka pliku do wgrania tokenem pracownika. */
+/**
+ * Nowe zdjęcie albo wideo: wpis „wgrywanie” i ścieżka pliku do wgrania tokenem pracownika. Wideo (u506) — dodatkowo podpisane
+ * adresy wysyłki filmu (`uploadUrl`) i okładki JPEG (`posterUploadUrl`); długość z aplikacji (`durationMs`) sprawdzamy od razu.
+ */
 export async function assetCreate(ctx: NativeContext, body: Row) {
   const mimeType = text(body.mimeType).toLowerCase();
-  if (!(SOCIAL_UPLOAD_TYPES as readonly string[]).includes(mimeType)) {
-    fail('Dodaj zdjęcie JPEG, PNG albo WebP (zdjęcia HEIC zapisz najpierw jako JPEG).', 415);
+  const video = isSocialVideoType(mimeType);
+  if (!video && !(SOCIAL_UPLOAD_TYPES as readonly string[]).includes(mimeType)) {
+    fail('Dodaj zdjęcie JPEG, PNG albo WebP (zdjęcia HEIC zapisz najpierw jako JPEG) albo wideo MP4 lub MOV.', 415);
   }
   const bytes = Number(body.bytes) || 0;
-  if (bytes > SOCIAL_LIMITS.uploadBytes) fail('Zdjęcie może mieć najwyżej 40 MB.', 413);
+  if (!video && bytes > SOCIAL_LIMITS.uploadBytes) fail('Zdjęcie może mieć najwyżej 40 MB.', 413);
+  if (video && bytes > SOCIAL_LIMITS.videoBytes) fail('Wideo może mieć najwyżej 100 MB.', 413);
+  if (video && Number(body.durationMs) > 0) {
+    const problem = socialStoryVideoProblem(Number(body.durationMs));
+    if (problem) fail(problem, 422);
+  }
   const source = (['upload', 'camera', 'mac'].includes(text(body.source)) ? text(body.source) : 'upload') as SocialAssetSource;
   const eventId = uuidOrNull(body.eventId);
   const event = eventId ? await eventInfo(ctx, eventId) : null;
@@ -249,7 +271,7 @@ export async function assetCreate(ctx: NativeContext, body: Row) {
   const { error } = await ctx.supabase.from('social_assets').insert({
     id,
     company_id: companyId,
-    kind: 'photo',
+    kind: video ? 'video' : 'photo',
     source,
     storage_path: path,
     original_name: text(body.fileName).slice(0, 255),
@@ -262,14 +284,108 @@ export async function assetCreate(ctx: NativeContext, body: Row) {
   if (error && (error.code === '42501' || /row-level security/i.test(error.message || ''))) {
     fail('Zdjęcie z eventu może dodać członek zespołu tego eventu albo twórca treści.', 403);
   }
-  check(error, 'Nie udało się przygotować wgrywania zdjęcia.');
-  return { assetId: id, bucket: 'social-media', path, companyId, proposal: !access.create };
+  check(error, video ? 'Nie udało się przygotować wgrywania wideo.' : 'Nie udało się przygotować wgrywania zdjęcia.');
+  if (!video) return { assetId: id, bucket: 'social-media', path, companyId, proposal: !access.create };
+  const posterPath = `${companyId}/assets/${id}/poster.jpg`;
+  const [uploadUrl, posterUploadUrl] = await Promise.all([signUpload(ctx, path), signUpload(ctx, posterPath)]);
+  if (!uploadUrl) {
+    await discardUpload(ctx, { id, company_id: companyId, storage_path: path });
+    fail('Nie udało się przygotować wysyłki wideo.', 502);
+  }
+  return { assetId: id, bucket: 'social-media', path, companyId, proposal: !access.create, kind: 'video', uploadUrl, posterPath, posterUploadUrl };
 }
 
-/** Analiza wgranego pliku i zapis wersji roboczej, miniatury i kadrów; duplikat w marce — usunięcie wgranego. */
-export async function assetFinish(ctx: NativeContext, id: string, bytesOverride?: Buffer) {
+/** Podpisany adres wysyłki pliku do `social-media` (2 h, tokenem pracownika — zasady magazynu jak przy wgrywaniu zdjęcia). */
+async function signUpload(ctx: NativeContext, path: string) {
+  const { data, error } = await ctx.supabase.storage.from(SOCIAL_BUCKET).createSignedUploadUrl(path);
+  if (error || !data?.signedUrl) return null;
+  return data.signedUrl;
+}
+
+/** Rozmiar pliku w `social-media` (informacje o obiekcie, a bez nich — lista folderu); 0 — brak pliku. */
+async function storedSize(ctx: NativeContext, path: string) {
+  const bucket = ctx.supabase.storage.from(SOCIAL_BUCKET);
+  const { data: stored } = await bucket.info(path).catch(() => ({ data: null }));
+  if (Number(stored?.size) > 0) return Number(stored?.size);
+  const slash = path.lastIndexOf('/');
+  const name = path.slice(slash + 1);
+  const { data: listed } = await bucket.list(path.slice(0, slash), { search: name, limit: 10 });
+  const item = (listed || []).find((entry) => entry.name === name);
+  return Number(isObject(item?.metadata) ? (item?.metadata as Row).size : 0) || 0;
+}
+
+/**
+ * Wideo wgrane do magazynu: rozmiar, nagłówek filmu (długość, wymiary po obrocie, MP4 / MOV — gdy nieczytelny, wartości
+ * z aplikacji, jak w Materiałach; plik i tak sprawdza Meta przy publikacji), limit relacji (3–60 s) i okładka z aplikacji.
+ */
+async function videoFinish(ctx: NativeContext, row: Row, body: Row) {
+  const id = String(row.id);
+  const base = `${row.company_id}/assets/${id}`;
+  const path = String(row.storage_path);
+  const size = await storedSize(ctx, path);
+  if (!size) {
+    await discardUpload(ctx, row);
+    fail('Nie znaleziono wgranego wideo — dodaj je ponownie.', 409);
+  }
+  if (size > SOCIAL_LIMITS.videoBytes) {
+    await discardUpload(ctx, row);
+    fail('Wideo może mieć najwyżej 100 MB.', 413);
+  }
+  const url = (await signedUrls(ctx.supabase, [path])).get(path);
+  const parsed = url ? await readVideoInfo(rangeReader(url), size).catch((error: unknown) => {
+    console.warn('[social-video] header', (error as { message?: string })?.message);
+    return null;
+  }) : null;
+  const durationMs = parsed?.durationMs ?? (Math.round(Number(body.durationMs)) || 0);
+  const width = parsed?.width ?? (Math.round(Number(body.width)) || 0);
+  const height = parsed?.height ?? (Math.round(Number(body.height)) || 0);
+  if (!durationMs || !width || !height) {
+    await discardUpload(ctx, row);
+    fail('Nie udało się odczytać filmu — dodaj wideo MP4 albo MOV.', 415);
+  }
+  const problem = socialStoryVideoProblem(durationMs);
+  if (problem) {
+    await discardUpload(ctx, row);
+    fail(problem, 422);
+  }
+  // Okładka (klatka filmu z aplikacji): miniatura i wersja robocza; nieudana — wideo bez okładki (ikona filmu).
+  let poster: Row = {};
+  if (body.poster === true) {
+    try {
+      const bytes = await downloadSocialFile(ctx.supabase, `${base}/poster.jpg`);
+      const type = sniffImageType(bytes);
+      if (type) {
+        const analysis = await analyzeSocialImage(bytes, type);
+        await uploadSocialFile(ctx.supabase, `${base}/work.jpg`, analysis.work, 'image/jpeg');
+        await uploadSocialFile(ctx.supabase, `${base}/thumb.jpg`, analysis.thumbnail, 'image/jpeg');
+        poster = { work_path: `${base}/work.jpg`, thumbnail_path: `${base}/thumb.jpg` };
+      }
+    } catch (error) {
+      console.warn('[social-video] poster', (error as { message?: string })?.message);
+    }
+  }
+  const access = await socialAccess(ctx, String(row.company_id));
+  const { error } = await ctx.supabase.from('social_assets').update({
+    status: access.create ? 'ready' : 'proposed',
+    width,
+    height,
+    duration_ms: durationMs,
+    bytes: size,
+    mime_type: parsed?.container === 'mp4' ? 'video/mp4' : parsed?.container === 'mov' ? 'video/quicktime' : text(row.mime_type),
+    ...poster,
+  }).eq('id', id);
+  check(error, 'Nie udało się zapisać wideo w bibliotece.');
+  return assetDetail(ctx, id);
+}
+
+/**
+ * Analiza wgranego pliku i zapis wersji roboczej, miniatury i kadrów; duplikat w marce — usunięcie wgranego. Wideo (u506) —
+ * `videoFinish` (`body`: `poster`, wartości z aplikacji `durationMs`, `width`, `height`).
+ */
+export async function assetFinish(ctx: NativeContext, id: string, bytesOverride?: Buffer, body: Row = {}) {
   const row = await assetRow(ctx, id);
   if (row.status !== 'uploading') return assetDetail(ctx, id);
+  if (row.kind === 'video') return videoFinish(ctx, row, body);
   const original = bytesOverride || await downloadSocialFile(ctx.supabase, String(row.storage_path));
   const type = sniffImageType(original);
   if (!type) {
@@ -310,6 +426,7 @@ export async function assetFinish(ctx: NativeContext, id: string, bytesOverride?
 export async function assetUpload(ctx: NativeContext, id: string, bytes: Buffer) {
   const row = await assetRow(ctx, id);
   if (row.status !== 'uploading' || row.created_by !== ctx.employee.id) fail('To zdjęcie jest już w bibliotece.', 409);
+  if (row.kind === 'video') fail('Wideo wysyła się prosto do magazynu (adres z `assetCreate`) — zaktualizuj aplikację.', 409);
   if (!bytes.length) fail('Pusty plik.', 400);
   if (bytes.length > SOCIAL_LIMITS.uploadBytes) fail('Zdjęcie może mieć najwyżej 40 MB.', 413);
   const type = sniffImageType(bytes);
@@ -323,7 +440,7 @@ export async function assetUpload(ctx: NativeContext, id: string, bytes: Buffer)
 
 async function discardUpload(ctx: NativeContext, row: Row) {
   const base = `${row.company_id}/assets/${row.id}`;
-  await removeSocialFiles(ctx.supabase, [String(row.storage_path), `${base}/work.jpg`, `${base}/thumb.jpg`]);
+  await removeSocialFiles(ctx.supabase, [String(row.storage_path), `${base}/work.jpg`, `${base}/thumb.jpg`, `${base}/poster.jpg`]);
   await ctx.supabase.from('social_assets').delete().eq('id', row.id).eq('status', 'uploading');
 }
 
@@ -463,7 +580,8 @@ export async function assetDelete(ctx: NativeContext, id: string) {
   const { data, error } = await ctx.supabase.from('social_assets').delete().eq('id', id).select('id');
   check(error, 'Nie udało się usunąć zdjęcia.');
   if (!data?.length) fail('Nie udało się usunąć zdjęcia.', 403);
-  await removeSocialFiles(ctx.supabase, [row.storage_path, row.work_path, row.thumbnail_path]);
+  // Wideo (u506): także okładka z aplikacji.
+  await removeSocialFiles(ctx.supabase, [row.storage_path, row.work_path, row.thumbnail_path, row.kind === 'video' ? `${row.company_id}/assets/${row.id}/poster.jpg` : null]);
   return { deleted: id };
 }
 

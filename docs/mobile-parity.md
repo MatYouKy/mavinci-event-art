@@ -3878,3 +3878,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Telefon**: szybka relacja (Instagram i Facebook, „Samo zdjęcie”, kolejne klatki), „Opublikuj relację”, klatki relacji na karcie posta.
 - **Serwer**: `op=publishStory`, publikacja relacji Facebook (`photo_stories`) i klatek (`tile` 1…10). Relacja po akceptacji wychodzi od razu. Opis: `docs/social-stories.md`.
 - **Migracja 20261217170000** (uruchomić przed wdrożeniem).
+
+## u506 — Social media: wideo w relacjach
+
+- **CRM**: wideo MP4 / MOV (do 100 MB, 3–60 s) w bibliotece — wgrywanie z postępem, okładka z przeglądarki, oznaczenie i długość na kafelku, „Nowa relacja z tego wideo”; w relacji wideo jako okładka i kolejne klatki, podgląd filmu w edytorze i w podglądzie relacji.
+- **Mac**: to samo — wgrywanie (okno wyboru, przeciąganie; okładka i długość jak w Materiałach), kafelek z długością, karta z filmem, wideo w relacji (podgląd AVKit).
+- **Telefon**: w „Relacji” film z aparatu (do 60 s) albo z galerii (wysyłka z postępem), wideo z biblioteki jako okładka i kolejne klatki, podgląd filmu na karcie posta.
+- **Serwer**: `assetCreate` / `assetFinish` dla wideo (podpisane adresy, nagłówek filmu), `kind` w bibliotece, publikacja relacji z wideo (Instagram `video_url`, Facebook `video_stories`). Opis: `docs/social-stories.md`.
+- **Migracja 20261217180000** (uruchomić przed wdrożeniem, po 20261217170000).
