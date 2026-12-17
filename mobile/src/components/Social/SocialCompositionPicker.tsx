@@ -11,7 +11,10 @@ import { socialGet, socialOverlay, type SocialLayoutsReply, type SocialOverlayRe
  * rozdzielczości. Na starcie — domyślny styl marki.
  */
 
-export type SocialComposition = { style: SocialGraphicStyle; layout: { id: string | null; key: string | null; name: string } | null };
+/** Wybrana kompozycja: styl albo układ (z definicją — podgląd w edytorze relacji, u511). */
+export type SocialComposition = {
+  style: SocialGraphicStyle; layout: { id: string | null; key: string | null; name: string; definition?: Record<string, unknown> } | null;
+};
 
 type Option = {
   key: string; label: string; style: SocialGraphicStyle; layout: { id: string | null; key: string | null; name: string; definition: Record<string, unknown> } | null;
@@ -19,8 +22,10 @@ type Option = {
 
 const CARD = 66;
 
-export default function SocialCompositionPicker({ companyId, format, photoUri, headline, subline, value, onChange }: {
+export default function SocialCompositionPicker({ companyId, templateId = null, format, photoUri, headline, subline, value, onChange }: {
   companyId: string | null;
+  /** Szablon posta (brak — domyślny szablon marki). */
+  templateId?: string | null;
   format: SocialFormat;
   photoUri: string | null;
   headline: string;
@@ -39,7 +44,7 @@ export default function SocialCompositionPicker({ companyId, format, photoUri, h
   useEffect(() => {
     if (!companyId) return undefined;
     let alive = true;
-    socialGet<SocialLayoutsReply>('layouts', { company: companyId }).then((result) => {
+    socialGet<SocialLayoutsReply>('layouts', { company: companyId, template: templateId }).then((result) => {
       if (!alive) return;
       setReply(result);
       if (!valueRef.current) onChangeRef.current({ style: result.template?.defaultStyle || 'classic', layout: null });
@@ -47,7 +52,7 @@ export default function SocialCompositionPicker({ companyId, format, photoUri, h
       if (alive && !valueRef.current) onChangeRef.current({ style: 'classic', layout: null });
     });
     return () => { alive = false; };
-  }, [companyId]);
+  }, [companyId, templateId]);
 
   const defaultStyle: SocialGraphicStyle = reply?.template?.defaultStyle || 'classic';
   const options: Option[] = [
@@ -58,7 +63,7 @@ export default function SocialCompositionPicker({ companyId, format, photoUri, h
       .map((item) => ({ key: `p:${item.key}`, label: item.name, style: defaultStyle, layout: { id: null, key: item.key, name: item.name, definition: item.definition } })),
   ];
   const request = (option: Option): SocialOverlayRequest | null => (companyId && reply?.template?.ready && !(option.style === 'photo' && !option.layout) ? {
-    companyId, templateId: null, format, headline: headline.trim(), subline: subline.trim(), style: option.style, kicker: '',
+    companyId, templateId, format, headline: headline.trim(), subline: subline.trim(), style: option.style, kicker: '',
     layout: option.layout?.definition || null, thumb: true,
   } : null);
   const requests = options.map((option) => request(option)).map((item) => (item ? JSON.stringify(item) : ''));
@@ -95,7 +100,10 @@ export default function SocialCompositionPicker({ companyId, format, photoUri, h
           return (
             <TouchableOpacity key={option.key} style={{ width: CARD, gap: 3 }} accessibilityRole="button" accessibilityState={{ selected: on }}
               accessibilityLabel={`Kompozycja: ${option.label}`}
-              onPress={() => onChange({ style: option.style, layout: option.layout ? { id: option.layout.id, key: option.layout.key, name: option.layout.name } : null })}>
+              onPress={() => onChange({
+                style: option.style,
+                layout: option.layout ? { id: option.layout.id, key: option.layout.key, name: option.layout.name, definition: option.layout.definition } : null,
+              })}>
               <View style={[styles.card, { height }, on && styles.cardActive]}>
                 {photoUri ? <Image source={{ uri: photoUri }} resizeMode="cover" style={StyleSheet.absoluteFill} /> : null}
                 {thumb ? <Image source={{ uri: thumb }} resizeMode="stretch" style={StyleSheet.absoluteFill} /> : null}

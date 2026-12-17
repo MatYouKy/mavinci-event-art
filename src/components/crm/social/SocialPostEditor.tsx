@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeft, CalendarClock, CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCopy, Copy, Download, History,
+  AlertTriangle, ArrowLeft, Award, CalendarClock, CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCopy, Copy, Download, History,
   Images, LayoutTemplate, Link2, PauseCircle, Plus, RefreshCw, RotateCcw, Save, Send, Trash2, Undo2, X, XCircle, Zap,
 } from 'lucide-react';
 import OverlayPortal from '@/components/UI/OverlayPortal';
@@ -15,6 +15,7 @@ import {
   SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS, channelFormat, effectiveCrop, isSocialCrop, isSocialSlideFormat, normalizeHashtags,
   isSocialStoryChannel, socialIsStory, socialPostEditable, socialPublicationText, socialVideoDuration, type SocialChannel, type SocialCrop,
   type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags, type SocialStoryText,
+  SOCIAL_STORY_TEXT_LIMITS, newSocialStoryLogo, newSocialStoryText,
 } from '@/lib/social/socialShared';
 import {
   downloadSocialPackage, socialGet, socialPost, type SocialAsset, type SocialEventOption, type SocialFrameComposition, type SocialPostDetail,
@@ -656,9 +657,29 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
     if (!activeVariant.enabled || !activeAsset || activeAsset.kind === 'video') return null;
     return { texts: activeVariant.texts, label: draft.slides.length ? 'Klatka 1 · okładka' : 'Relacja', onChange: (texts) => changeVariant('9:16', { texts }) };
   })();
+  // Narzędzia na grafice relacji (u511, jak w Instagramie i w telefonie): napis i logo dodane od razu na podglądzie.
+  const storyFull = storyTexts ? storyTexts.texts.length >= SOCIAL_STORY_TEXT_LIMITS.count : true;
+  const storyLogos = detail.spec?.logos || [];
+  const storyAdd = (item: SocialStoryText) => {
+    if (!storyTexts || storyFull) return;
+    storyTexts.onChange([...storyTexts.texts, item]);
+    setStoryTextSel(item.id);
+  };
   const storyHandles = storyTexts ? (
-    <StoryTextHandles texts={storyTexts.texts} selected={storyTextSel} onSelect={setStoryTextSel} disabled={!editable}
-      onMove={(id, x, y) => storyTexts.onChange(storyTexts.texts.map((item) => (item.id === id ? { ...item, x, y } : item)))} />
+    <>
+      <StoryTextHandles texts={storyTexts.texts} selected={storyTextSel} onSelect={setStoryTextSel} disabled={!editable}
+        onMove={(id, x, y) => storyTexts.onChange(storyTexts.texts.map((item) => (item.id === id ? { ...item, x, y } : item)))} />
+      {editable && (
+        <div className="absolute right-2 top-2 flex flex-col gap-1.5">
+          <button type="button" title="Dodaj napis" aria-label="Dodaj napis" disabled={storyFull} onClick={() => storyAdd(newSocialStoryText(storyTexts.texts))}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-xs font-bold text-white hover:bg-black/75 disabled:opacity-40">Aa</button>
+          {storyLogos.length > 0 && (
+            <button type="button" title="Dodaj logo" aria-label="Dodaj logo" disabled={storyFull} onClick={() => storyAdd(newSocialStoryLogo(storyTexts.texts, storyLogos[0].id))}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75 disabled:opacity-40"><Award className="h-4 w-4" /></button>
+          )}
+        </div>
+      )}
+    </>
   ) : null;
   const actions = detail.actions;
 

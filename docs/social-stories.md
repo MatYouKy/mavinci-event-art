@@ -88,6 +88,21 @@ z księgi znaku.
 - Zapis: `slides[].compositions['9:16']` — `{ style, headline, subline, kicker, layout: { id } | { key } | null }` albo `null`
   (styl okładki); serwer zapisuje migawkę układu (ten sam układ — dotychczasowa migawka). Zmiana kompozycji — nowa wersja posta.
 
+## Edycja relacji na grafice (u511)
+
+Prośba właściciela (17.12.2026): dodawanie elementów z poziomu zdjęcia, jak w Instagramie — przewijanie w dół jest uciążliwe.
+
+- **Telefon — karta relacji**: u góry klatki relacji (przesuwane), na grafice narzędzia: „Aa” (napis), logo, kompozycja;
+  dotknięcie grafiki otwiera edytor tej klatki. Post z relacją i feedem — „Edytuj relację na grafice” pod grafiką 9:16.
+- **Telefon — edytor relacji** (cały ekran, czarne tło): grafika 9:16, narzędzia na grafice; napis — pisanie nad klawiaturą
+  (kolory nad klawiaturą, tło: bez tła / tło / cień / gradient, font tytułu albo podpisu, A− / A+); napis i logo — przeciąganie
+  palcem, dwa palce — wielkość, upuszczenie na kosz — usunięcie, dotknięcie napisu — edycja; logo — pasek z wariantami
+  logo, tłem i koszem; kompozycja — arkusz z miniaturami stylów i układów marki i tekstami (okładka — styl, układ i teksty
+  posta; kolejne klatki — „Jak okładka” albo własna); pasek miniatur klatek u dołu. „Gotowe” zapisuje post i generuje
+  grafiki (chwilę po zamknięciu edytora); „Anuluj” przy zmianach pyta o odrzucenie.
+- **CRM i Mac**: na podglądzie relacji przyciski „Aa” i logo — napis albo logo od razu na grafice (dalsza edycja w panelu
+  „Napisy”).
+
 ## Migracje
 
 `20261217200000_social_slide_compositions.sql` — kompozycja klatki: `composition jsonb` w `social_post_slides` (obiekt albo

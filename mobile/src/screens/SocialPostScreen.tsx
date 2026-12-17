@@ -21,7 +21,7 @@ import SocialAssistantCard from '../components/Social/SocialAssistantCard';
 import SocialCommentsList from '../components/Social/SocialCommentsList';
 import SocialTagsSection from '../components/Social/SocialTagsSection';
 import { SocialCaptionField } from '../components/Social/SocialSuggest';
-import SocialStoryTextsModal, { type StoryTextFrame } from '../components/Social/SocialStoryTextsModal';
+import SocialStoryTextsModal, { type StoryEditorFrame, type StoryEditorTool } from '../components/Social/SocialStoryTextsModal';
 import {
   sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialFrameInput, socialGet, socialManualChannel, socialPost, type SocialCanvasShape,
   type SocialFrameComposition, type SocialPostDetail,
@@ -111,7 +111,10 @@ export default function SocialPostScreen() {
   // Napisy na relacji (u508): okładka 9:16 (kolejne klatki — w `slides`), edytor i warstwy szablonu do podglądu.
   const [storyTexts, setStoryTexts] = useState<SocialStoryText[]>([]);
   const [storyTextsChanged, setStoryTextsChanged] = useState(false);
-  const [storyTextsOpen, setStoryTextsOpen] = useState(false);
+  /** Edytor relacji na grafice (u511): klatka i narzędzie od razu po otwarciu (Aa, logo, kompozycja). */
+  const [storyEditor, setStoryEditor] = useState<{ frame: number; tool: StoryEditorTool | null } | null>(null);
+  /** Zapis po „Gotowe” w edytorze relacji (po zamknięciu okna — iOS nie pokazuje dwóch okien naraz). */
+  const [autoSave, setAutoSave] = useState(0);
 
   const apply = (value: SocialPostDetail) => {
     setDetail(value);
@@ -230,6 +233,17 @@ export default function SocialPostScreen() {
     if (!quiet) Alert.alert('Social media', detail.canvas ? 'Zapisano post i pocięto grafikę na kafelki.' : 'Zapisano post i wygenerowano grafiki.');
     return result;
   };
+
+  // „Gotowe” w edytorze relacji: zapis i nowe grafiki chwilę po zamknięciu edytora (bieżące wartości — przez ref).
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const runRef = useRef(run);
+  runRef.current = run;
+  useEffect(() => {
+    if (!autoSave) return undefined;
+    const timer = setTimeout(() => { void runRef.current('Zapisuję relację', () => saveRef.current(true)); }, 500);
+    return () => clearTimeout(timer);
+  }, [autoSave]);
 
   const transition = (action: SocialPostAction, extra: { note?: string; url?: string } = {}) => run(SOCIAL_POST_ACTION_LABELS[action], async () => {
     let current = detail!;
@@ -362,19 +376,29 @@ export default function SocialPostScreen() {
   const storyVariant = detail.canvas ? null : detail.variants.find((variant) => variant.format === '9:16') || null;
   const coverLayout = !layoutChoice ? null
     : detail.layout && sameChoice(layoutChoice, savedLayout) && !layoutRefresh ? detail.layout.definition : chosenLayout?.definition || detail.layout?.definition || null;
-  const overlayBase = { companyId: detail.post.companyId, templateId: detail.post.templateId, format: '9:16' as SocialFormat, style };
-  const storyFrames: StoryTextFrame[] = storyVariant ? [
+  // Kompozycja okładki = styl, układ i teksty posta (edytor relacji zmienia je tak samo jak pola niżej).
+  const coverComposition: SocialFrameComposition = {
+    style, headline, subline, kicker,
+    layout: coverLayout && layoutChoice ? {
+      id: layoutChoice.id, key: layoutChoice.key, name: chosenLayout?.name || detail.layout?.name || 'Układ', definition: coverLayout,
+    } : null,
+  };
+  const storyFrames: StoryEditorFrame[] = storyVariant ? [
     {
-      key: 'cover', label: slides.length ? '1 · okładka' : 'Relacja', video: storyVariant.asset?.kind === 'video', texts: storyTexts,
+      key: 'cover', label: 'Okładka', video: storyVariant.asset?.kind === 'video', texts: storyTexts,
       photo: storyVariant.asset?.workUrl ? { uri: storyVariant.asset.workUrl, crop: storyVariant.effectiveCrop || null } : null,
-      overlay: { ...overlayBase, headline: headline.trim(), subline: subline.trim(), kicker: kicker.trim(), layout: coverLayout },
+      composition: coverComposition,
     },
     ...slides.map((slide, index) => ({
-      key: `${slide.assetId}-${index}`, label: String(index + 2), video: Boolean(slide.video), texts: slide.texts || [],
+      key: `${slide.assetId}-${index}`, label: `Klatka ${index + 2}`, video: Boolean(slide.video), texts: slide.texts || [],
       photo: slide.work ? { uri: slide.work, crop: slide.crop || null } : slide.image ? { uri: slide.image, crop: null } : null,
-      overlay: { ...overlayBase, headline: '', subline: '', kicker: '', layout: null },
       composition: slide.composition || null,
     })),
+  ] : [];
+  /** Grafiki klatek na karcie: okładka i kolejne klatki (pliki z serwera; zmiany — po zapisie). */
+  const storyPages = storyVariant ? [
+    { key: 'cover', image: storyVariant.renderedUrl || storyVariant.asset?.thumbnailUrl || null, video: storyVariant.asset?.kind === 'video', videoUrl: storyVariant.asset?.videoUrl || null },
+    ...slides.map((slide, index) => ({ key: `${slide.assetId}-${index}`, image: slide.image, video: Boolean(slide.video), videoUrl: null as string | null })),
   ] : [];
   const storyTextCount = storyFrames.reduce((sum, frame) => sum + (frame.video ? 0 : frame.texts.length), 0);
   const pickLayout = (choice: { id: string | null; key: string | null } | null, refresh = false) => {
@@ -472,6 +496,54 @@ export default function SocialPostScreen() {
               </TouchableOpacity>
             )}
           </View>
+        ) : storyVariant && detail.variants.every((variant) => variant.format === '9:16') ? (
+          // Relacja (u511): klatki jak w Instagramie — dotknięcie grafiki albo narzędzia na niej otwiera edytor tej klatki.
+          <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
+            {storyPages.map((page, index) => {
+              const frameHeight = Math.min((width - spacing.md * 2) * 16 / 9, 560);
+              const frameWidth = (frameHeight * 9) / 16;
+              const canEdit = editable && !page.video;
+              return (
+                <View key={page.key} style={{ width, padding: spacing.md, gap: spacing.xs }}>
+                  <Text style={styles.muted}>
+                    {storyPages.length > 1 ? `Klatka ${index + 1}/${storyPages.length}` : 'Relacja 9:16'}
+                    {storyTextsChanged || (dirty && index === 0) ? ' · zmiany — nowa grafika po zapisie' : index === 0 && !storyVariant.upToDate ? ' · grafika nieaktualna — zapisz post' : ''}
+                  </Text>
+                  <TouchableOpacity activeOpacity={0.9} style={{ width: frameWidth, height: frameHeight, alignSelf: 'center' }}
+                    accessibilityRole="button" accessibilityLabel={canEdit ? `Edytuj klatkę ${index + 1}` : 'Obejrzyj wideo'}
+                    onPress={() => {
+                      if (page.video) { if (page.videoUrl) setVideoPreview(page.videoUrl); return; }
+                      if (canEdit) setStoryEditor({ frame: index, tool: null });
+                    }}>
+                    {page.image
+                      ? <Image source={{ uri: page.image }} style={{ width: frameWidth, height: frameHeight, borderRadius: borderRadius.md }} resizeMode="cover" />
+                      : <View style={[styles.placeholder, { width: frameWidth, height: frameHeight }]}><Feather name={page.video ? 'film' : 'image'} size={28} color={colors.text.tertiary} /></View>}
+                    {page.video && <View style={styles.videoPlay}><Feather name="play" size={28} color={colors.white} /></View>}
+                    {canEdit && (
+                      <View style={styles.storyTools}>
+                        <TouchableOpacity style={styles.storyTool} onPress={() => setStoryEditor({ frame: index, tool: 'text' })} accessibilityRole="button" accessibilityLabel="Dodaj napis">
+                          <Text style={styles.storyToolText}>Aa</Text>
+                        </TouchableOpacity>
+                        {(detail.spec?.logos || []).length > 0 && (
+                          <TouchableOpacity style={styles.storyTool} onPress={() => setStoryEditor({ frame: index, tool: 'logo' })} accessibilityRole="button" accessibilityLabel="Dodaj logo">
+                            <Feather name="award" size={19} color={colors.white} />
+                          </TouchableOpacity>
+                        )}
+                        <TouchableOpacity style={styles.storyTool} onPress={() => setStoryEditor({ frame: index, tool: 'composition' })} accessibilityRole="button" accessibilityLabel="Kompozycja">
+                          <Feather name="layers" size={19} color={colors.white} />
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                  {index === 0 && storyVariant.renderedUrl && !page.video && (
+                    <TouchableOpacity style={styles.link} onPress={() => void saveImage(storyVariant.renderedUrl)}>
+                      <Feather name="download" size={14} color={colors.primary.gold} /><Text style={styles.linkText}>Zapisz grafikę w Zdjęciach</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              );
+            })}
+          </ScrollView>
         ) : (
         <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
           {detail.variants.map((variant) => {
@@ -496,6 +568,12 @@ export default function SocialPostScreen() {
                 {variant.renderedUrl && (
                   <TouchableOpacity style={styles.link} onPress={() => void saveImage(variant.renderedUrl)}>
                     <Feather name="download" size={14} color={colors.primary.gold} /><Text style={styles.linkText}>Zapisz grafikę w Zdjęciach</Text>
+                  </TouchableOpacity>
+                )}
+                {/* Post z relacją (u511): edytor relacji — napisy, logo i kompozycja na grafice. */}
+                {variant.format === '9:16' && editable && variant.asset?.kind !== 'video' && (
+                  <TouchableOpacity style={styles.link} onPress={() => setStoryEditor({ frame: 0, tool: null })} accessibilityRole="button">
+                    <Feather name="edit-3" size={14} color={colors.primary.gold} /><Text style={styles.linkText}>Edytuj relację na grafice</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -661,7 +739,7 @@ export default function SocialPostScreen() {
           <View style={styles.section}>
             <Text style={styles.label}>Napisy i kompozycje klatek{storyTextCount ? ` — ${storyTextCount} napisów` : ''}</Text>
             {editable && (
-              <TouchableOpacity style={styles.link} onPress={() => setStoryTextsOpen(true)} accessibilityRole="button">
+              <TouchableOpacity style={styles.link} onPress={() => setStoryEditor({ frame: 0, tool: null })} accessibilityRole="button">
                 <Feather name="type" size={14} color={colors.primary.gold} />
                 <Text style={styles.linkText}>{storyTextCount ? 'Edytuj napisy i klatki' : 'Napisy i kompozycje klatek'}</Text>
               </TouchableOpacity>
@@ -1012,19 +1090,30 @@ export default function SocialPostScreen() {
 
       {videoPreview && <ChatVideoPreview uri={videoPreview} onClose={() => setVideoPreview(null)} />}
 
-      {storyTextsOpen && (
-        <SocialStoryTextsModal frames={storyFrames} logos={detail.spec?.logos || []} layouts={detail.layouts || []} coverStyle={style}
-          shade={detail.spec?.colors.overlay || null}
-          onClose={() => setStoryTextsOpen(false)} onDone={(result) => {
-          setStoryTextsOpen(false);
+      {storyEditor && (
+        <SocialStoryTextsModal companyId={detail.post.companyId} templateId={detail.post.templateId} frames={storyFrames}
+          initialFrame={storyEditor.frame} initialTool={storyEditor.tool} logos={detail.spec?.logos || []} shade={detail.spec?.colors.overlay || null}
+          onClose={() => setStoryEditor(null)} onDone={(result) => {
+          setStoryEditor(null);
           const before = JSON.stringify([storyFrames.map((frame) => frame.texts), storyFrames.map((frame) => frame.composition)]);
           if (JSON.stringify([result.texts, result.compositions]) === before) return;
           setStoryTexts(result.texts[0] || []);
           setSlides((current) => current.map((slide, index) => ({
             ...slide, texts: result.texts[index + 1] || [], composition: result.compositions[index + 1] || null,
           })));
+          // Okładka: styl, teksty i układ posta.
+          const cover = result.compositions[0];
+          if (cover) {
+            setStyle(cover.style);
+            setHeadline(cover.headline);
+            setSubline(cover.subline);
+            setKicker(cover.kicker);
+            const choice = cover.layout ? { id: cover.layout.id, key: cover.layout.key } : null;
+            if (!sameChoice(choice, layoutChoice)) pickLayout(choice);
+          }
           setStoryTextsChanged(true);
           setDirty(true);
+          setAutoSave((value) => value + 1);
         }} />
       )}
 
@@ -1052,6 +1141,10 @@ const styles = StyleSheet.create({
   placeholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background.tertiary, borderRadius: borderRadius.md },
   videoPlay: { position: 'absolute', top: '40%', alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 32, padding: 14 },
   videoMark: { position: 'absolute', top: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 10, padding: 3 },
+  // Narzędzia na grafice relacji (u511) — jak w Instagramie.
+  storyTools: { position: 'absolute', top: spacing.sm, right: spacing.sm, gap: spacing.sm },
+  storyTool: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)' },
+  storyToolText: { color: colors.white, fontSize: 16, fontWeight: '700' },
   note: { marginHorizontal: spacing.md, marginTop: spacing.md, borderWidth: 1, borderRadius: borderRadius.lg, padding: spacing.md, gap: 4, backgroundColor: colors.background.secondary },
   noteTitle: { color: colors.text.primary, fontWeight: typography.fontWeights.semibold, fontSize: typography.fontSizes.sm },
   link: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: spacing.xs },

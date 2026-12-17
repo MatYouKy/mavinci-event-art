@@ -1208,6 +1208,9 @@ private enum SocialPickerTarget: Identifiable {
                         .overlay(alignment: .topLeading) {
                             storyTextHandles(storyTextFrame(detail, draft.variant(active)), width: 240, height: 240 / active.aspect, editable: editable)
                         }
+                        .overlay(alignment: .topTrailing) {
+                            storyQuickTools(storyTextFrame(detail, draft.variant(active)), editable: editable, logos: detail.spec?.logos ?? [])
+                        }
                 }
                 .frame(width: 240)
             }
@@ -1357,6 +1360,37 @@ private enum SocialPickerTarget: Identifiable {
         return texts.map { (id: $0.id, distance: hypot($0.x * width - x, $0.y * height - y)) }
             .filter { $0.distance <= 16 }
             .min { $0.distance < $1.distance }?.id
+    }
+
+    /// Narzędzia na grafice relacji (u511, jak w Instagramie i w telefonie): napis i logo dodane od razu na podglądzie.
+    @ViewBuilder private func storyQuickTools(_ frame: SocialStoryTextFrame?, editable: Bool, logos: [SocialStoryLogo]) -> some View {
+        if let frame, editable {
+            let texts = storyTexts(frame)
+            let full = texts.count >= socialStoryTextLimits.count
+            VStack(spacing: 6) {
+                Button {
+                    let item = SocialStoryText.new(after: texts)
+                    setStoryTexts(frame, texts + [item])
+                    storyTextSelection = item.id
+                } label: {
+                    Text("Aa").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.white)
+                        .frame(width: 28, height: 28).background(Circle().fill(Color.black.opacity(0.55)))
+                }
+                .buttonStyle(.plain).disabled(full).help("Dodaj napis")
+                if let logo = logos.first {
+                    Button {
+                        let item = SocialStoryText.newLogo(after: texts, logo: logo.id)
+                        setStoryTexts(frame, texts + [item])
+                        storyTextSelection = item.id
+                    } label: {
+                        Image(systemName: "seal").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.white)
+                            .frame(width: 28, height: 28).background(Circle().fill(Color.black.opacity(0.55)))
+                    }
+                    .buttonStyle(.plain).disabled(full).help("Dodaj logo")
+                }
+            }
+            .padding(6)
+        }
     }
 
     /// Numery napisów nad podglądem relacji — przeciągnięcie przesuwa napis (położenie zapisujemy po puszczeniu, potem
@@ -1651,6 +1685,10 @@ private enum SocialPickerTarget: Identifiable {
                 .overlay(alignment: .topLeading) {
                     storyTextHandles(storyTextFrame(detail, draft.variant(active)), width: 240, height: 240 / active.aspect,
                                      editable: detail.access.create && detail.post.status.editable)
+                }
+                .overlay(alignment: .topTrailing) {
+                    storyQuickTools(storyTextFrame(detail, draft.variant(active)), editable: detail.access.create && detail.post.status.editable,
+                                    logos: detail.spec?.logos ?? [])
                 }
             if let at = saved?.renderedAt, current { Text("Wygenerowano \(SocialDates.dateTime(at))").font(.caption2).foregroundStyle(.secondary) }
             if !dirty && detail.variants.contains(where: { $0.assetId != nil && !$0.upToDate }) && detail.access.create && detail.post.status.editable {

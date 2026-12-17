@@ -3946,3 +3946,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Telefon**: „Napisy i kompozycje klatek” — kompozycja klatki (styl, układ, teksty) obok napisów, podgląd z serwera.
 - **Serwer**: `composition` klatki (migawka układu), render i karta posta. Opis: `docs/social-stories.md`.
 - **Migracja 20261217200000** (uruchomić przed wdrożeniem, po 20261217190000).
+
+## u511 — Social media: edycja relacji na grafice (jak w Instagramie)
+
+- **Telefon**: karta relacji — klatki u góry z narzędziami na grafice (Aa, logo, kompozycja); edytor na całym ekranie — napis nad klawiaturą z kolorami i tłem, przeciąganie, dwa palce — wielkość, kosz, kompozycja w arkuszu, miniatury klatek; „Gotowe” zapisuje i generuje grafiki.
+- **CRM / Mac**: na podglądzie relacji przyciski „Aa” i logo (napis albo logo od razu na grafice).
+- **Serwer**: bez zmian (bez migracji).
