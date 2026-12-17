@@ -1,4 +1,5 @@
 import 'server-only';
+import { createHmac } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decryptMarketingCredentials } from '@/lib/marketing/crypto.server';
 import { META_SOCIAL_SCOPES, MetaGraphError, hasMetaScope, metaGraph, missingMetaScopes } from '@/lib/marketing/metaGraph.server';
@@ -924,6 +925,15 @@ export async function publicationsForExternalIds(admin: SupabaseClient, ids: { f
 const TAG_PARAMS = ['user_tags', 'location_id', 'collaborators'];
 const tagsJson = (value: unknown[]) => (value.length ? JSON.stringify(value) : null);
 
+/** Adres strony miejsca („ul. X 1, 00-001 Miasto”) z pola `location` Graph API. */
+const pageAddress = (location: Row | null) => (location
+  ? [text(location.street), [text(location.zip), text(location.city)].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+  : '').slice(0, 200);
+
+/** Strona ma adres albo współrzędne — Instagram przyjmie ją jako lokalizację. */
+const pageHasLocation = (location: Row | null) =>
+  Boolean(location && (location.latitude != null || text(location.street) || text(location.city)));
+
 /**
  * Strona na Facebooku do lokalizacji posta — z numeru ID, linku z ID albo nazwy strony w adresie (odczyt tokenem strony
  * marki). `hasLocation: false` — strona bez adresu (Instagram jej nie przyjmie); null — nie udało się sprawdzić.
@@ -947,18 +957,145 @@ export async function resolveFacebookPage(companyId: string, input: string): Pro
     const id = text(page.id);
     if (!/^[0-9]{5,25}$/.test(id)) throw new Error('Facebook nie zwrócił ID strony.');
     const location = isObject(page.location) ? page.location : null;
-    const address = location
-      ? [text(location.street), [text(location.zip), text(location.city)].filter(Boolean).join(' ')].filter(Boolean).join(', ')
-      : '';
-    return {
-      pageId: id,
-      name: text(page.name) || null,
-      address: address.slice(0, 200),
-      hasLocation: Boolean(location && (location.latitude != null || text(location.street) || text(location.city))),
-    };
+    return { pageId: id, name: text(page.name) || null, address: pageAddress(location), hasLocation: pageHasLocation(location) };
   } catch {
     if (pageId) return unchecked();
     fail('Nie udało się odczytać strony z Facebooka — wklej numer ID strony (na Facebooku: Informacje → Przejrzystość strony).');
+  }
+}
+
+// Podpowiedzi miejsc i kont (u504) -------------------------------------------------------------------------------------
+
+/** `appsecret_proof` do zapytań tokenem użytkownika (Meta wymaga go np. przy wyszukiwaniu stron); null — brak sekretu aplikacji. */
+function appSecretProof(token: string): string | null {
+  const secret = process.env.META_APP_SECRET;
+  return secret ? createHmac('sha256', secret).update(token).digest('hex') : null;
+}
+
+/** Token użytkownika, który połączył Meta z marką (tylko serwer); null — brak albo nie da się odczytać. */
+async function loadMetaUserToken(admin: SupabaseClient, companyId: string): Promise<string | null> {
+  const { data } = await admin.from('marketing_integrations').select('credentials_encrypted')
+    .eq('company_id', companyId).eq('provider', 'meta').maybeSingle();
+  const encrypted = (data as Row | null)?.credentials_encrypted;
+  if (!encrypted) return null;
+  try {
+    return text(decryptMarketingCredentials<MetaCredentials>(String(encrypted)).user_access_token) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Limit zapytań podpowiedzi do Meta na konto (okno 10 min) — wpisywanie nie zużyje limitów Graph API marki. */
+const suggestCalls = new Map<string, number[]>();
+function suggestAllowed(key: string, limit: number): boolean {
+  const now = Date.now();
+  const recent = (suggestCalls.get(key) || []).filter((at) => now - at < 10 * 60_000);
+  if (recent.length >= limit) {
+    suggestCalls.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  if (suggestCalls.size > 500) suggestCalls.clear();
+  suggestCalls.set(key, recent);
+  return true;
+}
+
+/** Wyszukiwanie stron odrzucone przez Metę (brak funkcji aplikacji) — integracja → do kiedy nie pytamy ponownie i dlaczego. */
+const placeSearchBlocked = new Map<string, { until: number; problem: string }>();
+const PLACE_SEARCH_FEATURE = 'Wyszukiwanie miejsc na Facebooku wymaga w aplikacji Meta funkcji „Page Public Metadata Access” — wklej link do strony miejsca.';
+
+/**
+ * Strony miejsc na Facebooku pasujące do nazwy (`/pages/search`, token użytkownika z `appsecret_proof`). Meta zwraca wyniki
+ * aplikacjom z funkcją „Page Public Metadata Access” (App Review) — bez niej `available: false` z wyjaśnieniem (sprawdzamy
+ * ponownie po godzinie, więc po przyznaniu funkcji wyszukiwanie zacznie działać samo).
+ */
+export async function searchFacebookPlaces(companyId: string, query: string): Promise<{
+  places: Array<{ pageId: string; name: string; address: string; hasLocation: boolean }>;
+  available: boolean;
+  problem: string | null;
+}> {
+  const admin = createSupabaseAdminClient();
+  const account = await loadMetaAccount(admin, companyId);
+  if (!account.connected || !account.pageToken) {
+    return { places: [], available: false, problem: 'Meta nie jest połączona z marką — wklej link do strony miejsca na Facebooku.' };
+  }
+  const key = account.integrationId || companyId;
+  const blocked = placeSearchBlocked.get(key);
+  if (blocked && blocked.until > Date.now()) return { places: [], available: false, problem: blocked.problem };
+  if (!suggestAllowed(`places:${key}`, 60)) {
+    return { places: [], available: true, problem: 'Dużo wyszukiwań naraz — spróbuj za kilka minut albo wklej link do strony miejsca.' };
+  }
+  const token = (await loadMetaUserToken(admin, companyId)) || account.pageToken;
+  const proof = appSecretProof(token);
+  try {
+    const result = await metaGraph<{ data?: unknown[] }>('pages/search', {
+      token, label: 'Facebook — wyszukiwanie miejsc', timeoutMs: 8000,
+      params: { q: query, fields: 'id,name,location', limit: 10, ...(proof ? { appsecret_proof: proof } : {}) },
+    });
+    const places = (Array.isArray(result.data) ? result.data : []).filter(isObject).map((item) => {
+      const location = isObject(item.location) ? item.location : null;
+      return { pageId: text(item.id), name: text(item.name).trim().slice(0, 120), address: pageAddress(location), hasLocation: pageHasLocation(location) };
+    }).filter((item) => /^[0-9]{5,25}$/.test(item.pageId) && item.name);
+    return { places, available: true, problem: null };
+  } catch (error) {
+    if (error instanceof MetaGraphError && !error.transient) {
+      const feature = error.code === 10 || (error.code !== null && error.code >= 200 && error.code <= 299)
+        || /page public|feature|permission/i.test(error.message);
+      const problem = feature ? PLACE_SEARCH_FEATURE : `${error.message} — wklej link do strony miejsca.`.slice(0, 400);
+      placeSearchBlocked.set(key, { until: Date.now() + 60 * 60_000, problem });
+      console.warn('[social-places] search', errorMessage(error));
+      return { places: [], available: false, problem };
+    }
+    return { places: [], available: true, problem: 'Facebook chwilowo nie odpowiada — spróbuj za chwilę albo wklej link do strony miejsca.' };
+  }
+}
+
+export type InstagramProfile = { username: string; name: string | null; pictureUrl: string | null; followers: number | null };
+
+/** Sprawdzone konta Instagram (konto marki:nazwa) — 24 h znalezione, 1 h nieznalezione. */
+const profileLookups = new Map<string, { at: number; profile: InstagramProfile | null }>();
+
+/**
+ * Konto Instagram o dokładnie tej nazwie (`business_discovery` — Instagram zwraca tylko konta firmowe i twórców).
+ * `checked: false` — nie udało się sprawdzić (brak połączenia, limit, chwilowy błąd), wtedy nie wiemy, czy konto istnieje.
+ */
+export async function lookupInstagramAccount(companyId: string, username: string): Promise<{ profile: InstagramProfile | null; checked: boolean }> {
+  if (!/^[a-z0-9._]{1,30}$/.test(username)) return { profile: null, checked: false };
+  const account = await loadMetaAccount(createSupabaseAdminClient(), companyId);
+  if (!account.pageToken || !account.instagramId) return { profile: null, checked: false };
+  const key = `${account.instagramId}:${username}`;
+  const cached = profileLookups.get(key);
+  if (cached && Date.now() - cached.at < (cached.profile ? 24 : 1) * 3600_000) return { profile: cached.profile, checked: true };
+  if (!suggestAllowed(`accounts:${account.instagramId}`, 80)) return { profile: null, checked: false };
+  const remember = (profile: InstagramProfile | null) => {
+    if (profileLookups.size > 2000) profileLookups.clear();
+    profileLookups.set(key, { at: Date.now(), profile });
+    return { profile, checked: true };
+  };
+  try {
+    const result = await metaGraph<{ business_discovery?: unknown }>(account.instagramId, {
+      token: account.pageToken, label: 'Instagram — konto', timeoutMs: 8000,
+      params: { fields: `business_discovery.username(${username}){username,name,profile_picture_url,followers_count}` },
+    });
+    const found = isObject(result.business_discovery) ? result.business_discovery : null;
+    const name = found ? text(found.username).toLowerCase() : '';
+    if (!found || !/^[a-z0-9._]{1,30}$/.test(name)) return remember(null);
+    const picture = text(found.profile_picture_url);
+    const followers = Number(found.followers_count);
+    return remember({
+      username: name,
+      name: text(found.name).trim().slice(0, 120) || null,
+      pictureUrl: /^https:\/\/\S+$/.test(picture) ? picture : null,
+      followers: Number.isFinite(followers) && followers >= 0 ? followers : null,
+    });
+  } catch (error) {
+    // Brak uprawnień, wygasły token, limit, chwilowy błąd — nie wiemy, czy konto istnieje.
+    if (!(error instanceof MetaGraphError) || error.transient || error.code === 190 || error.code === 10
+      || (error.code !== null && error.code >= 200 && error.code <= 299)) {
+      return { profile: null, checked: false };
+    }
+    // Konto osobiste, prywatne albo nieistniejące — Meta zwraca błąd „nie znaleziono”.
+    return remember(null);
   }
 }
 

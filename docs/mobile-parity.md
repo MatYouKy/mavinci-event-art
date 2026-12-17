@@ -3863,3 +3863,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **CRM**: „Z Materiałów” bez dostępu albo z błędem — małe okno z komunikatem; „Z realizacji na stronie” bez realizacji — komunikat.
 - **Mac**: „Z plików eventu” i „Z realizacji na stronie” — okno na wysokość treści do czasu siatki zdjęć; zamknięcie wyboru eventu zamyka import (jak w CRM); „Z Materiałów” bez dostępu albo z błędem — małe okno. „Nieznana operacja.” → informacja o potrzebnej aktualizacji serwera.
 - **Telefon**: „Nieznana operacja.” → ta sama informacja (`socialErrorMessage`).
+
+## u504 — Social media: podpowiedzi miejsc i kont Instagram
+
+- **CRM**: lokalizacja — „Szukaj miejsca albo wklej link z Facebooka” (lista marki, wcześniejsze posty, strony z Facebooka, link); współtwórcy, oznaczenia na zdjęciach i w relacji — podpowiedzi znanych kont ze zdjęciem i obserwującymi; @ w opisie posta (`SocialSuggest.tsx`).
+- **Mac**: to samo — `SocialPlaceField`, `SocialAccountField`, @ na końcu opisu (`SocialMentionBar`).
+- **Telefon**: to samo — `SocialPlaceField`, `SocialAccountField`, `SocialCaptionField` (`components/Social/SocialSuggest.tsx`).
+- **Serwer**: `op=placeSearch`, `op=accountSearch` (bez migracji). Opis: `docs/social-suggestions.md`.

@@ -870,6 +870,12 @@ private enum SocialPickerTarget: Identifiable {
                 .font(.body).frame(height: 150).scrollContentBackground(.hidden)
                 .padding(6).background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
                 .disabled(!editable)
+            if editable {
+                // @wzmianka na końcu opisu — podpowiedzi kont (jak w CRM i w telefonie).
+                SocialMentionBar(text: $draft.caption) { query, lookup in
+                    await store.accountSearch(companyID: detail.company.id, eventID: draft.eventID, query: query, lookup: lookup)
+                }
+            }
             if canvas?.isGrid == true {
                 Text("Opis z hashtagami trafia do kafelka 1 (lewy górny, publikowany na końcu); pozostałe kafelki dostają same hashtagi.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -883,6 +889,10 @@ private enum SocialPickerTarget: Identifiable {
                 tags: $draft.tags, editable: editable, channels: draft.channels,
                 photoCount: canvasOf(detail).map(\.tileCount) ?? (1 + draft.slides.count),
                 places: detail.places ?? [], suggestion: detail.placeSuggestion,
+                searchPlaces: { query in try await store.placeSearch(companyID: detail.company.id, query: query) },
+                searchAccounts: { query, lookup in
+                    await store.accountSearch(companyID: detail.company.id, eventID: draft.eventID, query: query, lookup: lookup)
+                },
                 onAddPlace: { facebook, name in await store.savePlace(companyID: detail.company.id, facebook: facebook, name: name) },
                 onDeletePlace: { place in await store.deletePlace(place, companyID: detail.company.id) }
             )

@@ -19,6 +19,7 @@ import {
 import SocialAssistantCard from '../components/Social/SocialAssistantCard';
 import SocialCommentsList from '../components/Social/SocialCommentsList';
 import SocialTagsSection from '../components/Social/SocialTagsSection';
+import { SocialCaptionField } from '../components/Social/SocialSuggest';
 import {
   sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialGet, socialManualChannel, socialPost, type SocialCanvasShape, type SocialPostDetail,
 } from '../lib/socialApi';
@@ -344,7 +345,8 @@ export default function SocialPostScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView ref={scrollRef} style={styles.container} contentContainerStyle={{ paddingBottom: spacing.xxl }} scrollEnabled={!slideDragging}>
+      <ScrollView ref={scrollRef} style={styles.container} contentContainerStyle={{ paddingBottom: spacing.xxl }} scrollEnabled={!slideDragging}
+        keyboardShouldPersistTaps="handled">
         {canvas ? (
           <View style={styles.section}>
             <Text style={styles.muted}>{canvas.label} · po 1080×1350 px{tilesReady ? '' : ' · kafelki nieaktualne — zapisz post'}</Text>
@@ -728,7 +730,8 @@ export default function SocialPostScreen() {
           <TextInput style={styles.input} value={subline} editable={editable} maxLength={SOCIAL_LIMITS.subline} placeholder="Realizacja · miejsce" placeholderTextColor={colors.text.tertiary}
             onChangeText={(value) => { setSubline(value); setDirty(true); }} />
           <Text style={styles.label}>Opis ({caption.length}/{SOCIAL_LIMITS.caption})</Text>
-          <TextInput style={[styles.input, { minHeight: 120, textAlignVertical: 'top' }]} multiline value={caption} editable={editable} maxLength={SOCIAL_LIMITS.caption}
+          <SocialCaptionField style={[styles.input, { minHeight: 120, textAlignVertical: 'top' }]} value={caption} editable={editable} maxLength={SOCIAL_LIMITS.caption}
+            companyId={detail.company.id} eventId={detail.post.eventId}
             onChangeText={(value) => { setCaption(value); setDirty(true); }} />
           {canvas?.mode === 'grid' && (
             <Text style={styles.muted}>Opis z hashtagami trafia do kafelka 1 (lewy górny, publikowany na końcu); pozostałe kafelki dostają same hashtagi.</Text>
@@ -744,7 +747,7 @@ export default function SocialPostScreen() {
         {/* Oznaczenia zaraz pod opisem — lokalizacja, współtwórcy i konta to część udostępniania posta. */}
         <SocialTagsSection tags={tags} editable={editable} channels={detail.post.channels}
           photoCount={canvas ? canvas.tiles : 1 + slides.length} places={detail.places || []} placeSuggestion={detail.placeSuggestion || null}
-          companyId={detail.company.id} onBusy={setBusy}
+          companyId={detail.company.id} eventId={detail.post.eventId} onBusy={setBusy}
           onChange={(next) => { setTags(next); setTagsChanged(true); setDirty(true); }}
           onPlaces={(places) => setDetail((current) => (current ? { ...current, places } : current))} />
 

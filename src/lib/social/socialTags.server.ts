@@ -117,14 +117,16 @@ export const mentionDTO = (row: Row): SocialMention => ({
   mentionedAt: text(row.mentioned_at) || null,
 });
 
+/** Klucz wyszukiwania: małe litery bez polskich znaków i interpunkcji („Hotel Gołębiewski, Karpacz” → „hotel golebiewski karpacz”). */
+export const searchKey = (value: string) => value.toLocaleLowerCase('pl-PL').replace(/ł/g, 'l').normalize('NFKD')
+  .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
 /** Miejsce z listy pasujące do lokalizacji eventu (nazwa albo adres zawiera nazwę miejsca) — podpowiedź w edytorze. */
 export function suggestedPlace(places: SocialPlace[], eventLocation: string | null | undefined): SocialPlace | null {
-  const normalize = (value: string) => value.toLocaleLowerCase('pl-PL').normalize('NFKD').replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ').trim();
-  const location = normalize(text(eventLocation));
+  const location = searchKey(text(eventLocation));
   if (location.length < 3) return null;
   return places.find((place) => {
-    const name = normalize(place.name);
+    const name = searchKey(place.name);
     return name.length >= 3 && (location.includes(name) || name.includes(location));
   }) || null;
 }

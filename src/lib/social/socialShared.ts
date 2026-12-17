@@ -870,6 +870,93 @@ export function socialTagsSummary(tags: SocialPostTags | null | undefined): stri
   ].filter(Boolean).join(' · ');
 }
 
+// Podpowiedzi miejsc i kont (u504) ---------------------------------------------------------------------------------------
+
+/**
+ * Podpowiedź lokalizacji: miejsce z listy marki (`saved`), z wcześniejszego posta (`used`), z wyszukiwania stron na Facebooku
+ * (`facebook` — Meta udostępnia je z funkcją „Page Public Metadata Access”) albo z wklejonego linku do strony (`link`).
+ */
+export type SocialPlaceSuggestion = {
+  pageId: string;
+  name: string;
+  address: string;
+  /** `false` — strona bez adresu (Instagram nie przyjmie lokalizacji); `null` — nie sprawdzono. */
+  hasLocation: boolean | null;
+  source: 'saved' | 'used' | 'facebook' | 'link';
+  /** Wpis na liście miejsc marki (`social_places.id`); `null` — miejsca nie ma jeszcze na liście. */
+  placeId: string | null;
+};
+
+export type SocialPlaceSearch = {
+  places: SocialPlaceSuggestion[];
+  /** Wyszukiwanie stron na Facebooku: `problem` — dlaczego nie działa (lista marki i wklejony link działają zawsze). */
+  facebook: { available: boolean; problem: string | null };
+};
+
+export type SocialAccountSource = 'instagram' | 'event' | 'used' | 'mentioned' | 'contact' | 'brand' | 'team' | 'commented';
+
+/**
+ * Podpowiedź konta Instagram: skąd je znamy (oznaczane wcześniej, oznaczyło nas, kontakt eventu lub CRM, nasza marka, zespół,
+ * komentarz) oraz — gdy Instagram zna konto firmowe albo twórcy — nazwa, zdjęcie profilowe i liczba obserwujących.
+ */
+export type SocialAccountSuggestion = {
+  username: string;
+  name: string | null;
+  pictureUrl: string | null;
+  followers: number | null;
+  source: SocialAccountSource;
+};
+
+export type SocialAccountSearch = {
+  accounts: SocialAccountSuggestion[];
+  /** Wpisana pełna nazwa, której Instagram nie zna jako konta firmowego ani twórcy (konto osobiste, prywatne albo literówka). */
+  unknown: string | null;
+};
+
+export const SOCIAL_ACCOUNT_SOURCES: Record<SocialAccountSource, string> = {
+  instagram: 'Instagram',
+  event: 'Event',
+  used: 'Oznaczane',
+  mentioned: 'Oznaczył nas',
+  contact: 'Kontakt',
+  brand: 'Marka',
+  team: 'Zespół',
+  commented: 'Komentarz',
+};
+
+/** Liczba obserwujących: „842 obserwujących”, „12,3 tys. obserwujących”, „1,2 mln obserwujących”. */
+export function socialFollowers(count: number | null | undefined): string {
+  if (count === null || count === undefined || !Number.isFinite(count) || count < 0) return '';
+  const short = (value: number, unit: string) => `${String(Math.round(value * 10) / 10).replace('.', ',')} ${unit}`;
+  const label = count >= 999_950 ? short(count / 1_000_000, 'mln') : count >= 10_000 ? short(count / 1000, 'tys.') : String(Math.round(count));
+  return `${label} obserwujących`;
+}
+
+/**
+ * Wzmianka „@ko…” wpisywana tuż przed kursorem (opis posta): początek (znak @) i wpisany fragment nazwy (małe litery);
+ * `null` — kursor nie stoi we wzmiance (także adres e-mail „a@b” — przed @ jest litera).
+ */
+export function socialMentionAt(value: string, cursor: number): { start: number; query: string } | null {
+  const end = Math.max(0, Math.min(value.length, Math.round(cursor)));
+  const match = value.slice(0, end).match(/(?:^|[^A-Za-z0-9._@])@([A-Za-z0-9._]{0,30})$/);
+  if (!match) return null;
+  return { start: end - match[1].length - 1, query: match[1].toLowerCase() };
+}
+
+/**
+ * Opis z wybranym kontem w miejscu wpisywanej wzmianki: „@konto ” (spacja, jeśli dalej nie ma odstępu), także gdy kursor
+ * stoi w środku nazwy — reszta wpisanej nazwy jest zastępowana. `cursor` — pozycja za wstawioną wzmianką i odstępem.
+ */
+export function socialInsertMention(value: string, cursor: number, username: string): { text: string; cursor: number } {
+  const end = Math.max(0, Math.min(value.length, Math.round(cursor)));
+  const mention = socialMentionAt(value, end);
+  if (!mention) return { text: value, cursor: end };
+  const rest = value.slice(end).replace(/^[A-Za-z0-9._]+/, '');
+  const spaced = /^\s/.test(rest);
+  const inserted = `@${username}${spaced ? '' : ' '}`;
+  return { text: value.slice(0, mention.start) + inserted + rest, cursor: mention.start + inserted.length + (spaced ? 1 : 0) };
+}
+
 /** Wyłączniki powiadomień social media w profilu (employees.preferences.notifications; brak klucza — włączone). */
 export const SOCIAL_NOTIFICATION_PREFERENCES = [
   {

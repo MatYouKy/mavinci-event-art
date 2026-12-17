@@ -6,7 +6,7 @@ import {
 import { httpStatus, isUuid } from '@/lib/social/socialCommon.server';
 import {
   assistPost, brandbookOptions, createPost, deletePlace, deletePost, duplicatePost, graphicOverlay, notificationPreferences, postPackage,
-  publishNow, refreshComments, renderPost, replyComment, saveNotificationPreferences, savePlace, socialPlaces,
+  publishNow, refreshComments, renderPost, replyComment, saveNotificationPreferences, savePlace, socialAccountSearch, socialPlaceSearch, socialPlaces,
   savePost, saveSettings, saveTemplate, schedulePost, schedulePublication, socialComments, socialHome, socialPost, suggestPost,
   transitionPost,
 } from '@/lib/social/socialPosts.server';
@@ -33,7 +33,9 @@ export const maxDuration = 300;
  *   (zdjęcia Materiałów z `assetId`, gdy zdjęcie jest już w bibliotece marki) — „Z Materiałów”, u501 |
  *   comments&post | comments&company&filter=unanswered (wątki komentarzy Facebook i Instagram) |
  *   stats&company&days=7|28|90&report (zakładka „Statystyki” i raport tygodniowy „Trendy i rekomendacje”) |
- *   appearance&company&refresh=1 (wygląd marki: zdjęcie profilowe, dane kont z Meta, link do strony www — `socialAppearance.server.ts`).
+ *   appearance&company&refresh=1 (wygląd marki: zdjęcie profilowe, dane kont z Meta, link do strony www — `socialAppearance.server.ts`) |
+ *   placeSearch&company&q (podpowiedzi lokalizacji: lista marki, wcześniejsze posty, Facebook, wklejony link — u504) |
+ *   accountSearch&company&q&event&lookup=1 (podpowiedzi kont Instagram; `lookup` — sprawdzenie pełnej nazwy w Instagramie — u504).
  * POST ?op=upload&id=<zdjęcie> — bajty zdjęcia (po assetCreate; Mac i telefon).
  * POST ?op=brandImage&company&kind=profile|share — bajty obrazu (do 15 MB) → publiczne adresy (zapis: brandProfile / siteShare).
  * POST JSON op=brandProfile {companyId, imageUrl, iconUrl, applyToSite} | facebookPicture {companyId} |
@@ -96,6 +98,10 @@ export async function GET(request: Request) {
         return nativeJson(await socialComments(ctx, params));
       case 'places':
         return nativeJson(await socialPlaces(ctx, params));
+      case 'placeSearch':
+        return nativeJson(await socialPlaceSearch(ctx, params));
+      case 'accountSearch':
+        return nativeJson(await socialAccountSearch(ctx, params));
       case 'notificationPreferences':
         return nativeJson(await notificationPreferences(ctx));
       case 'layouts':

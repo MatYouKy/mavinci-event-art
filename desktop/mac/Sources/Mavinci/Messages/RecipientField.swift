@@ -296,8 +296,9 @@ enum RecipientText {
 }
 
 /// Obszar podpowiedzi: wybór przy wciśnięciu przycisku myszy i podświetlenie pod kursorem. Widok nie przyjmuje fokusu, więc
-/// klik nie kończy edycji pola adresu (lista nie znika przed wstawieniem adresu).
-private struct RecipientPressArea: NSViewRepresentable {
+/// klik nie kończy edycji pola adresu (lista nie znika przed wstawieniem adresu). Także podpowiedzi kont i miejsc w social
+/// media (`SocialTags.swift`, u504).
+struct RecipientPressArea: NSViewRepresentable {
     let onPress: () -> Void
     let onHover: (Bool) -> Void
 

@@ -17,10 +17,11 @@ import {
   socialPublicationText, socialEngagementRate, socialMetricsFromRow,
   type SocialAccess, type SocialChannel, type SocialCommentPlatform, type SocialMetricValues, type SocialCrop, type SocialFormat, type SocialGraphicStyle, type SocialPostAction,
   type SocialPostStatus, SOCIAL_NOTIFICATION_PREFERENCES, SOCIAL_TAG_LIMITS, type SocialMention, type SocialNotificationPreferences,
-  type SocialPlace, type SocialPostTags,
+  type SocialPlace, type SocialPostTags, facebookPageIdFromInput, facebookPageSlugFromInput, socialUsername,
+  type SocialAccountSearch, type SocialAccountSource, type SocialAccountSuggestion, type SocialPlaceSearch, type SocialPlaceSuggestion,
 } from './socialShared';
 import {
-  MENTION_FIELDS, PLACE_FIELDS, mentionDTO, placeDTO, suggestedPlace, tagsCopy, tagsFromRow, tagsPatch,
+  MENTION_FIELDS, PLACE_FIELDS, mentionDTO, placeDTO, searchKey, suggestedPlace, tagsCopy, tagsFromRow, tagsPatch,
 } from './socialTags.server';
 import { createZip } from './zip.server';
 import { LINKEDIN_TEXT_LIMIT } from './socialLinkedIn.server';
@@ -29,8 +30,8 @@ import {
   socialCanvasTileCount, socialCropFitsAspect, socialLayoutPreset, socialLayoutSlotAspect, socialLayoutSlots, type SocialCanvas, type SocialLayoutDefinition,
 } from './socialLayout';
 import {
-  INSTAGRAM_CAPTION_LIMIT, errorMessage, instagramRecentMedia, metaStatusDTO, replyAsBrand, resolveFacebookPage, runSocialPublishing,
-  socialMetaAccount, syncSocialComments, syncSocialMentions,
+  INSTAGRAM_CAPTION_LIMIT, errorMessage, instagramRecentMedia, lookupInstagramAccount, metaStatusDTO, replyAsBrand, resolveFacebookPage,
+  runSocialPublishing, searchFacebookPlaces, socialMetaAccount, syncSocialComments, syncSocialMentions,
   type SocialMetaAccount, type SocialMetaStatus,
 } from './socialMeta.server';
 import { brandAppearance, type SocialBrandAppearance } from './socialAppearance.server';
@@ -2029,6 +2030,167 @@ export async function savePlace(ctx: NativeContext, body: Row) {
   }, { onConflict: 'company_id,page_id' }).select(PLACE_FIELDS).single();
   check(error, 'Nie udało się zapisać miejsca.');
   return { place: placeDTO(data as Row), places: await placesFor(ctx, companyId) };
+}
+
+/**
+ * Podpowiedzi lokalizacji (u504) — pole „Szukaj miejsca”: miejsca z listy marki i z wcześniejszych postów pasujące do
+ * wpisanej nazwy lub adresu, strony miejsc z Facebooka (gdy Meta udostępnia wyszukiwanie) albo — dla wklejonego linku
+ * lub numeru ID — ta strona. Wybór miejsca spoza listy zapisuje je na liście marki (`placeSave`).
+ */
+export async function socialPlaceSearch(ctx: NativeContext, params: URLSearchParams): Promise<SocialPlaceSearch> {
+  const companies = await socialCompanies(ctx);
+  const company = companies.find((item) => item.id === uuidOrNull(params.get('company'))) || companies[0];
+  if (!company) fail('Nie masz dostępu do social media.', 403);
+  await requireAccess(ctx, company.id, 'view');
+  const query = text(params.get('q')).trim().slice(0, 200);
+  const saved = await placesFor(ctx, company.id);
+  const savedSuggestion = (place: SocialPlace): SocialPlaceSuggestion => ({
+    pageId: place.pageId, name: place.name, address: place.address, hasLocation: place.hasLocation, source: 'saved', placeId: place.id,
+  });
+
+  // Wklejony link albo numer ID strony — jedna podpowiedź (z listy, jeśli już tam jest).
+  if (facebookPageIdFromInput(query) || facebookPageSlugFromInput(query)) {
+    const page = await resolveFacebookPage(company.id, query);
+    const known = saved.find((place) => place.pageId === page.pageId);
+    return {
+      places: [known ? savedSuggestion(known) : {
+        pageId: page.pageId, name: page.name || `Strona ${page.pageId}`, address: page.address, hasLocation: page.hasLocation,
+        source: 'link', placeId: null,
+      }],
+      facebook: { available: true, problem: null },
+    };
+  }
+
+  const { data: usedRows } = await ctx.supabase.from('social_posts').select('location_page_id, location_name')
+    .eq('company_id', company.id).not('location_page_id', 'is', null).order('updated_at', { ascending: false }).limit(200);
+  const used = new Map<string, SocialPlaceSuggestion>();
+  for (const row of (usedRows || []) as Row[]) {
+    const pageId = text(row.location_page_id);
+    if (!/^[0-9]{5,25}$/.test(pageId) || used.has(pageId) || saved.some((place) => place.pageId === pageId)) continue;
+    used.set(pageId, { pageId, name: text(row.location_name) || 'Lokalizacja', address: '', hasLocation: null, source: 'used', placeId: null });
+  }
+  const key = searchKey(query);
+  const matches = (item: SocialPlaceSuggestion) => !key || searchKey(`${item.name} ${item.address}`).includes(key);
+  const places = [...saved.map(savedSuggestion), ...used.values()].filter(matches);
+
+  let facebook: SocialPlaceSearch['facebook'] = { available: true, problem: null };
+  if (key.length >= 3) {
+    const found = await searchFacebookPlaces(company.id, query);
+    facebook = { available: found.available, problem: found.problem };
+    for (const page of found.places) {
+      if (places.some((item) => item.pageId === page.pageId)) continue;
+      places.push({ ...page, source: 'facebook', placeId: null });
+    }
+  }
+  return { places: places.slice(0, 20), facebook };
+}
+
+const ACCOUNT_SOURCE_RANK: Record<SocialAccountSource, number> = {
+  instagram: 0, event: 1, used: 2, mentioned: 3, contact: 4, brand: 5, team: 6, commented: 7,
+};
+
+/**
+ * Podpowiedzi kont Instagram (u504) — współtwórcy, oznaczenia na zdjęciach i w relacji, @wzmianki w opisie. Instagram nie
+ * udostępnia wyszukiwarki kont, więc podpowiadamy konta, które znamy: z eventu posta (kontakt i osoby organizacji), oznaczane
+ * wcześniej w postach marki, konta, które oznaczyły markę, kontakty CRM, nasze marki, zespół i autorów komentarzy. Pełna nazwa
+ * (od 3 znaków, `lookup=1`) — sprawdzenie w Instagramie (`business_discovery`: nazwa, zdjęcie, obserwujący kont firmowych
+ * i twórców); `unknown` — Instagram nie zna takiego konta firmowego ani twórcy.
+ */
+export async function socialAccountSearch(ctx: NativeContext, params: URLSearchParams): Promise<SocialAccountSearch> {
+  const companies = await socialCompanies(ctx);
+  const company = companies.find((item) => item.id === uuidOrNull(params.get('company'))) || companies[0];
+  if (!company) fail('Nie masz dostępu do social media.', 403);
+  await requireAccess(ctx, company.id, 'view');
+  const raw = text(params.get('q')).trim().replace(/^@+/, '').slice(0, 100);
+  const typed = socialUsername(raw);
+  const key = searchKey(raw);
+  const eventId = uuidOrNull(params.get('event'));
+  const account = await socialMetaAccount(company.id).catch(() => null);
+  const own = text(account?.instagramUsername).toLowerCase();
+
+  const found = new Map<string, SocialAccountSuggestion & { count: number }>();
+  const add = (value: unknown, source: SocialAccountSource, name?: unknown) => {
+    const username = socialUsername(text(value));
+    if (!username || username === own) return;
+    const label = text(name).trim().slice(0, 120) || null;
+    const current = found.get(username);
+    if (!current) {
+      found.set(username, { username, name: label, pictureUrl: null, followers: null, source, count: 1 });
+      return;
+    }
+    current.count += 1;
+    if (ACCOUNT_SOURCE_RANK[source] < ACCOUNT_SOURCE_RANK[current.source]) current.source = source;
+    if (!current.name && label) current.name = label;
+  };
+  const event = eventId
+    ? ((await ctx.supabase.from('events').select('organization_id, contact_person_id').eq('id', eventId).maybeSingle()).data as Row | null)
+    : null;
+  const [eventContact, eventPeople, posts, mentions, comments, contacts, people, team, brands] = await Promise.all([
+    uuidOrNull(event?.contact_person_id)
+      ? ctx.supabase.from('contacts').select('instagram_url, full_name').eq('id', uuidOrNull(event?.contact_person_id) as string).maybeSingle()
+      : Promise.resolve({ data: null }),
+    uuidOrNull(event?.organization_id)
+      ? ctx.supabase.from('contact_persons').select('instagram_url, full_name').eq('organization_id', uuidOrNull(event?.organization_id) as string)
+        .not('instagram_url', 'is', null).limit(50)
+      : Promise.resolve({ data: [] }),
+    ctx.supabase.from('social_posts').select('collaborators, user_tags, story_tags').eq('company_id', company.id)
+      .order('updated_at', { ascending: false }).limit(300),
+    ctx.supabase.from('social_mentions').select('author_username, author_name').eq('company_id', company.id).eq('platform', 'instagram')
+      .not('author_username', 'is', null).order('mentioned_at', { ascending: false, nullsFirst: false }).limit(200),
+    ctx.supabase.from('social_comments').select('author_name').eq('company_id', company.id).eq('platform', 'instagram').eq('is_own', false)
+      .order('commented_at', { ascending: false, nullsFirst: false }).limit(300),
+    ctx.supabase.from('contacts').select('instagram_url, full_name').not('instagram_url', 'is', null).neq('instagram_url', '').limit(300),
+    ctx.supabase.from('contact_persons').select('instagram_url, full_name').not('instagram_url', 'is', null).neq('instagram_url', '').limit(300),
+    ctx.supabase.from('employees').select('instagram_url, name, surname').not('instagram_url', 'is', null).neq('instagram_url', '').limit(200),
+    ctx.supabase.from('my_companies').select('id, instagram_url, name').not('instagram_url', 'is', null).neq('instagram_url', '').limit(50),
+  ]);
+  const rows = (result: { data: unknown }) => (Array.isArray(result.data) ? result.data : result.data ? [result.data] : []) as Row[];
+
+  for (const row of rows(eventContact)) add(row.instagram_url, 'event', row.full_name);
+  for (const row of rows(eventPeople)) add(row.instagram_url, 'event', row.full_name);
+  for (const row of rows(posts)) {
+    for (const name of Array.isArray(row.collaborators) ? row.collaborators : []) add(name, 'used');
+    for (const tag of Array.isArray(row.user_tags) ? row.user_tags : []) add(isObject(tag) ? tag.username : '', 'used');
+    for (const name of Array.isArray(row.story_tags) ? row.story_tags : []) add(name, 'used');
+  }
+  for (const row of rows(mentions)) add(row.author_username, 'mentioned', row.author_name);
+  for (const row of rows(contacts)) add(row.instagram_url, 'contact', row.full_name);
+  for (const row of rows(people)) add(row.instagram_url, 'contact', row.full_name);
+  for (const row of rows(brands)) if (text(row.id) !== company.id) add(row.instagram_url, 'brand', row.name);
+  for (const row of rows(team)) add(row.instagram_url, 'team', [text(row.name), text(row.surname)].filter(Boolean).join(' '));
+  for (const row of rows(comments)) add(row.author_name, 'commented');
+
+  let unknown: string | null = null;
+  if (params.get('lookup') === '1' && typed && typed.length >= 3 && typed !== own) {
+    const { profile, checked } = await lookupInstagramAccount(company.id, typed);
+    if (profile) {
+      const current = found.get(profile.username);
+      found.set(profile.username, {
+        username: profile.username,
+        name: profile.name || current?.name || null,
+        pictureUrl: profile.pictureUrl,
+        followers: profile.followers,
+        source: current?.source || 'instagram',
+        count: current?.count || 0,
+      });
+    } else if (checked && !found.has(typed)) {
+      unknown = typed;
+    }
+  }
+
+  const needle = typed || '';
+  const accounts = Array.from(found.values())
+    .filter((item) => !raw || (needle && item.username.includes(needle)) || (key && searchKey(item.name || '').includes(key)))
+    .sort((a, b) => Number(b.username === needle) - Number(a.username === needle)
+      || ACCOUNT_SOURCE_RANK[a.source] - ACCOUNT_SOURCE_RANK[b.source]
+      || Number(Boolean(needle) && b.username.startsWith(needle)) - Number(Boolean(needle) && a.username.startsWith(needle))
+      || b.count - a.count
+      || a.username.localeCompare(b.username))
+    .slice(0, 10)
+    .map((item): SocialAccountSuggestion => ({
+      username: item.username, name: item.name, pictureUrl: item.pictureUrl, followers: item.followers, source: item.source,
+    }));
+  return { accounts, unknown };
 }
 
 /** Usunięcie miejsca z listy — posty z tą lokalizacją ją zachowują (nazwa i ID strony są zapisane w poście). */

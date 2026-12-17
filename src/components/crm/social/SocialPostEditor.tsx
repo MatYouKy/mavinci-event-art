@@ -29,6 +29,7 @@ import {
 } from '@/lib/social/socialLayout';
 import SocialAssistant from './SocialAssistant';
 import SocialTagsCard from './SocialTagsCard';
+import { SocialCaptionInput } from './SocialSuggest';
 import SocialComments from './SocialComments';
 import { MetaPublishPanel } from './SocialMetaPanel';
 import SocialLibrary, { EventPicker } from './SocialLibrary';
@@ -966,8 +967,9 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                   <h3 className="text-sm font-medium">Opis posta</h3>
                   <span className={`text-xs ${draft.caption.length > SOCIAL_LIMITS.caption * 0.9 ? 'text-amber-200' : 'text-[#e5e4e2]/40'}`}>{draft.caption.length}/{SOCIAL_LIMITS.caption}</span>
                 </div>
-                <textarea disabled={!editable} value={draft.caption} maxLength={SOCIAL_LIMITS.caption} rows={6} onChange={(e) => change({ caption: e.target.value })} className={inputClass}
-                  placeholder="Krótko i z klasą: co się wydarzyło, dla kogo, co nas wyróżnia." />
+                <SocialCaptionInput disabled={!editable} value={draft.caption} maxLength={SOCIAL_LIMITS.caption} rows={6} onChange={(caption) => change({ caption })}
+                  className={inputClass} companyId={detail.company.id} eventId={draft.eventId}
+                  placeholder="Krótko i z klasą: co się wydarzyło, dla kogo, co nas wyróżnia. @ — oznacz konto." />
                 {canvas?.mode === 'grid' && <p className="text-[11px] text-[#e5e4e2]/45">Opis z hashtagami trafia do kafelka 1 (lewy górny, publikowany na końcu); pozostałe kafelki dostają same hashtagi.</p>}
                 <label className="block text-sm">Hashtagi <span className={`text-xs ${hashtagCount > SOCIAL_LIMITS.hashtags ? 'text-red-300' : 'text-[#e5e4e2]/40'}`}>({hashtagCount}/{SOCIAL_LIMITS.hashtags})</span>
                   <input disabled={!editable} value={draft.hashtags} onChange={(e) => change({ hashtags: e.target.value })} className={`${inputClass} mt-1`} placeholder="#mavinci #eventy #gala" />
@@ -992,7 +994,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               {/* Oznaczenia zaraz pod opisem — lokalizacja, współtwórcy i konta to część udostępniania posta. */}
               <SocialTagsCard embedded tags={draft.tags} onChange={(tags) => change({ tags })} editable={editable} channels={draft.channels}
                 photoCount={canvas ? socialCanvasTiles(canvas).length : 1 + draft.slides.length}
-                places={detail.places || []} placeSuggestion={detail.placeSuggestion || null} companyId={detail.company.id} run={run}
+                places={detail.places || []} placeSuggestion={detail.placeSuggestion || null} companyId={detail.company.id} eventId={draft.eventId} run={run}
                 onPlaces={(places) => setDetail((current) => (current ? { ...current, places } : current))} />
             </section>
 

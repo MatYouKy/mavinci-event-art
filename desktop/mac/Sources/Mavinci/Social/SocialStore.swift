@@ -182,6 +182,8 @@ struct SocialLibraryFilter: Equatable {
     private var overlayOrder: [String] = []
     private var overlayLoading: Set<String> = []
     private var overlayFailedAt: [String: Date] = [:]
+    /// Podpowiedzi kont (u504) — krótka pamięć zapytań `accountSearch`.
+    private var accountSearches: [String: (at: Date, reply: SocialAccountSearchReply)] = [:]
 
     private var namespace: String?
     private var homeFile: SealedFile<SocialHome>?
@@ -974,6 +976,31 @@ struct SocialLibraryFilter: Equatable {
               let reply = try? JSONDecoder().decode(SocialPlacesReply.self, from: data) else { return nil }
         replacePlaces(companyID: companyID, reply.places)
         return reply.place
+    }
+
+    // MARK: Podpowiedzi miejsc i kont (u504) — `placeSearch`, `accountSearch` (jak w CRM i w telefonie)
+
+    func placeSearch(companyID: String, query: String) async throws -> SocialPlaceSearchReply {
+        guard let api else { throw AppError.server }
+        return try JSONDecoder().decode(SocialPlaceSearchReply.self, from: try await api.get("/social", query: [
+            "op": "placeSearch", "company": companyID, "q": query,
+        ]))
+    }
+
+    /// Konta Instagram pasujące do wpisanego fragmentu; `lookup` — sprawdzenie pełnej nazwy w Instagramie. Krótka pamięć
+    /// (2 min) — ten sam fragment w kilku polach albo cofnięta litera nie pyta serwera ponownie.
+    func accountSearch(companyID: String, eventID: String?, query: String, lookup: Bool) async -> SocialAccountSearchReply? {
+        let key = [companyID, eventID ?? "", query.lowercased(), lookup ? "1" : "0"].joined(separator: "|")
+        if let cached = accountSearches[key], Date().timeIntervalSince(cached.at) < 120 { return cached.reply }
+        guard let api else { return nil }
+        var params = ["op": "accountSearch", "company": companyID, "q": query]
+        if let eventID { params["event"] = eventID }
+        if lookup { params["lookup"] = "1" }
+        guard let data = try? await api.get("/social", query: params),
+              let reply = try? JSONDecoder().decode(SocialAccountSearchReply.self, from: data) else { return nil }
+        if accountSearches.count > 300 { accountSearches.removeAll() }
+        accountSearches[key] = (Date(), reply)
+        return reply
     }
 
     func deletePlace(_ place: SocialPlace, companyID: String) async {
