@@ -1362,7 +1362,8 @@ export async function savePost(ctx: NativeContext, body: Row) {
 /**
  * Warstwa grafiki bez zdjęcia (PNG z przezroczystym tłem) do podglądu kadru na żywo na Macu — szablon jak przy renderze
  * posta (wybrany albo domyślny marki), tytuł, podpis, styl, napis nad tytułem i napisy relacji (u508) z formularza (jeszcze
- * niezapisane; także miniatury stylów); telefon bierze ją jako tło edytora napisów relacji. Bez zapisu w bazie i magazynie.
+ * niezapisane; także miniatury stylów); telefon — podgląd w edytorze napisów relacji i miniatury kompozycji w szybkiej
+ * relacji (`thumb` — ćwierć rozdzielczości, u509). Bez zapisu w bazie i magazynie.
  */
 export async function graphicOverlay(ctx: NativeContext, body: Row): Promise<Buffer> {
   const companyId = uuidOrNull(body.companyId);
@@ -1381,6 +1382,7 @@ export async function graphicOverlay(ctx: NativeContext, body: Row): Promise<Buf
     kicker: kickerText(body.kicker),
     layout,
     texts: normalizeSocialStoryTexts(typeof body.texts === 'string' ? safeJson(body.texts) : body.texts),
+    thumb: body.thumb === true,
   });
 }
 

@@ -1,10 +1,10 @@
 // Napisy na relacji (u508): normalizacja napisów z żądania i z bazy (limity, położenie, wielkość, kolor, tło, font),
-// kontrast tekstu na tle w kolorze napisu i nowy napis w kreatorze.
+// kontrast tekstu na tle w kolorze napisu i nowy napis w kreatorze; gradient i logo z księgi znaku (u509).
 // Uruchomienie: node --experimental-strip-types --test tests/social-story-texts.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SOCIAL_STORY_TEXT_LIMITS, newSocialStoryText, normalizeSocialStoryTexts, socialStoryTextContrast,
+  SOCIAL_STORY_TEXT_LIMITS, newSocialStoryLogo, newSocialStoryText, normalizeSocialStoryTexts, socialStoryTextContrast,
 } from '../src/lib/social/socialShared.ts';
 
 test('brak napisów i błędne dane — pusta lista', () => {
@@ -67,4 +67,33 @@ test('nowy napis: kolejny numer, niżej od poprzednich, poprawny po normalizacji
   assert.equal(second.id, 't3');
   assert.ok(second.y > first.y);
   assert.deepEqual(normalizeSocialStoryTexts([second]), [second]);
+});
+
+test('gradient (u509) — tło zachowane', () => {
+  const [item] = normalizeSocialStoryTexts([{ text: 'Gala', background: 'gradient' }]);
+  assert.equal(item.background, 'gradient');
+  assert.equal('logo' in item, false);
+});
+
+test('logo z księgi znaku (u509): bez tekstu, wysokość w zakresie logo, identyfikator małymi literami', () => {
+  const id = '0B5F0C1E-1111-4222-8333-944455556666';
+  const [logo] = normalizeSocialStoryTexts([{ id: 'l1', logo: id, text: 'ignorowany', size: 2000, background: 'box', color: '#FFD60A' }]);
+  assert.deepEqual(logo, {
+    id: 'l1', text: '', x: 0.5, y: 0.5, size: SOCIAL_STORY_TEXT_LIMITS.logoMaxSize, color: '#ffd60a', background: 'box', font: 'title', logo: id.toLowerCase(),
+  });
+  const [small] = normalizeSocialStoryTexts([{ logo: id, size: 1 }]);
+  assert.equal(small.size, SOCIAL_STORY_TEXT_LIMITS.logoMinSize);
+  const [plain] = normalizeSocialStoryTexts([{ logo: id }]);
+  assert.equal(plain.size, SOCIAL_STORY_TEXT_LIMITS.logoDefaultSize);
+  // Błędny identyfikator: zwykły napis (bez tekstu — pomijany).
+  assert.deepEqual(normalizeSocialStoryTexts([{ logo: 'logo.png' }]), []);
+  assert.equal(normalizeSocialStoryTexts([{ logo: 'x', text: 'A' }])[0].logo, undefined);
+});
+
+test('nowe logo: kolejny numer, u góry grafiki, poprawne po normalizacji', () => {
+  const first = newSocialStoryText([]);
+  const logo = newSocialStoryLogo([first], '0b5f0c1e-1111-4222-8333-944455556666');
+  assert.equal(logo.id, 't2');
+  assert.equal(logo.y, 0.2);
+  assert.deepEqual(normalizeSocialStoryTexts([logo]), [logo]);
 });

@@ -16,6 +16,7 @@ import {
 } from '../lib/socialApi';
 import SocialMaterialsModal from '../components/Social/SocialMaterialsModal';
 import { SocialAccountField } from '../components/Social/SocialSuggest';
+import SocialCompositionPicker, { type SocialComposition } from '../components/Social/SocialCompositionPicker';
 import ImageGalleryViewer from '../components/ImageViewer/ImageGalleryViewer';
 
 /*
@@ -23,7 +24,8 @@ import ImageGalleryViewer from '../components/ImageViewer/ImageGalleryViewer';
  * (post 4:5, relacja 9:16 albo oba), tytuł i podpis grafiki, termin. Serwer kadruje automatycznie (propozycja z analizy
  * zdjęcia) i generuje grafiki z szablonu marki — te same pliki co w CRM i na Macu. Opis (także AI) i wysłanie do akceptacji —
  * na karcie posta, która otwiera się po utworzeniu.
- * Relacja (u505): Instagram i Facebook, domyślnie „Samo zdjęcie” (bez logo i napisów), kolejne zdjęcia — kolejne klatki;
+ * Relacja (u505): Instagram i Facebook, kolejne zdjęcia — kolejne klatki; kompozycja (u509) — style i układy marki z miniaturami
+ * (na starcie domyślny styl marki; „Samo zdjęcie” — bez logo i napisów);
  * „Opublikuj relację” (uprawnienie „Publikacja”) albo wysłanie do akceptacji — na karcie posta. `kind: 'story'` — start od relacji.
  * Wideo (u506): w relacji film z aparatu (do 60 s) albo z galerii, także jako kolejna klatka; w poście — same zdjęcia.
  * Oznaczenia w relacji (u508): konta Instagram z podpowiedziami (@), jak w oznaczeniach na karcie posta.
@@ -55,10 +57,10 @@ export default function SocialQuickPostScreen() {
   // Marka z ekranu Social media albo — dla zdjęcia z biblioteki — marka zdjęcia (serwer sprawdza zgodność).
   const [companyId, setCompanyId] = useState<string | null>(route.params?.companyId ?? null);
   const [kind, setKind] = useState<Kind>(route.params?.kind === 'story' ? 'story' : 'post');
-  /** Relacja: logo i napisy z szablonu marki (domyślnie samo zdjęcie — styl „photo”). */
-  const [branded, setBranded] = useState(false);
+  /** Kompozycja grafiki (u509): styl albo układ marki; `null` — jeszcze nie wczytano (serwer: domyślny styl marki). */
+  const [composition, setComposition] = useState<SocialComposition | null>(null);
   const story = kind === 'story';
-  const texts = !story || branded;
+  const texts = !(composition && !composition.layout && composition.style === 'photo');
   const [headline, setHeadline] = useState('');
   const [subline, setSubline] = useState('');
   const [scheduledAt, setScheduledAt] = useState<Date | null>(null);
@@ -145,7 +147,8 @@ export default function SocialQuickPostScreen() {
         subline: texts ? subline.trim() : '',
         scheduledAt: scheduledAt ? scheduledAt.toISOString() : null,
         ...(story ? { title: 'Relacja' } : {}),
-        ...(story && !branded ? { graphicStyle: 'photo' } : {}),
+        ...(composition ? { graphicStyle: composition.style } : {}),
+        ...(composition?.layout ? { layout: composition.layout.id ? { id: composition.layout.id } : { key: composition.layout.key } } : {}),
         ...(extra.length ? { slides: extra.map((item) => ({ assetId: item.id })) } : {}),
         ...(storyChannel && storyTags.length ? { tags: { storyTags } } : {}),
       });
@@ -214,18 +217,9 @@ export default function SocialQuickPostScreen() {
           ))}
         </View>
 
-        {story && (
-          <>
-            <Text style={styles.label}>Grafika relacji</Text>
-            <View style={styles.rowButtons}>
-              {([[false, 'Samo zdjęcie'], [true, 'Logo i napisy']] as const).map(([value, label]) => (
-                <TouchableOpacity key={label} style={[styles.chip, branded === value && styles.chipActive]} onPress={() => setBranded(value)}>
-                  <Text style={[styles.chipText, branded === value && styles.chipTextActive]}>{label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </>
-        )}
+        <Text style={styles.label}>Kompozycja{composition?.layout ? ` — ${composition.layout.name}` : ''}</Text>
+        <SocialCompositionPicker companyId={companyId} format={kind === 'post' ? '4:5' : '9:16'} photoUri={preview}
+          headline={headline} subline={subline} value={composition} onChange={setComposition} />
 
         {texts && (
           <>

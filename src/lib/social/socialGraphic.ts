@@ -316,6 +316,8 @@ export type SocialGraphicInput = {
   photos?: Array<{ src: string; crop: SocialCrop } | null>;
   /** Napisy na relacji (u508) — nad wszystkimi warstwami. */
   texts?: SocialStoryText[];
+  /** Pliki logo z księgi znaku dla napisów z logo (u509): identyfikator → adres (`data:` w renderze). */
+  storyLogos?: Record<string, string>;
 };
 
 const escapeXml = (value: string) =>
@@ -365,29 +367,51 @@ const px = (value: number) => `${value.toFixed(2)}px`;
 /**
  * Napisy na relacji (u508): bloki tekstu wyśrodkowane w punkcie (`x`, `y`), zawijane do 88% szerokości grafiki; wielkość
  * w px przy szerokości 1080. Tło „box” — pasek w kolorze napisu pod każdą linią (tekst w kolorze kontrastowym), „shadow” —
- * cień. Zwraca znaczniki, CSS i ładowanie fontów (render czeka na fonty).
+ * cień, „gradient” (u509) — pas przez całą szerokość grafiki w kolorze przyciemnienia marki, zanikający w górę i w dół.
+ * Logo z księgi znaku (u509) — obraz o wysokości `size` (tło „box” — tabliczka w kolorze napisu). Zwraca znaczniki, CSS
+ * i ładowanie fontów (render czeka na fonty i obrazy).
  */
 function storyTextLayer(input: SocialGraphicInput, W: number, H: number, titleFamily: string, captionFamily: string) {
   const items = input.texts || [];
   if (!items.length) return { html: '', css: '', loads: [] as string[] };
   const k = W / 1080;
   const loads: string[] = [];
-  const html = items.map((item) => {
+  const rules: string[] = [];
+  const shade = parseHexColor(input.colors.overlay) || [0, 0, 0];
+  const html = items.map((item, index) => {
     const size = item.size * k;
+    const color = /^#[0-9a-f]{6}$/i.test(item.color) ? item.color : '#ffffff';
+    const id = `sn${index}`;
+    if (item.background === 'gradient') {
+      // Pas pod napisem: szerszy niż grafika (środek w napisie), wystaje nad i pod tekst o ~0,9 wielkości.
+      const pad = size * 0.9;
+      rules.push(`#${id}::before{content:'';position:absolute;z-index:-1;left:50%;top:${px(-pad)};bottom:${px(-pad)};width:${px(W * 2)};transform:translateX(-50%);`
+        + `background:linear-gradient(to bottom,${css(shade, 0)} 0%,${css(shade, 0.78)} 32%,${css(shade, 0.78)} 68%,${css(shade, 0)} 100%);}`);
+    }
+    const position = `left:${px(item.x * W)};top:${px(item.y * H)}`;
+    if (item.logo) {
+      const src = input.storyLogos?.[item.logo];
+      if (!src) return '';
+      const shadow = item.background === 'shadow' ? `filter:drop-shadow(0 ${px(size * 0.03)} ${px(size * 0.12)} rgba(0,0,0,0.6));` : '';
+      const image = `<img alt="" src="${src.replaceAll('"', '%22')}" style="display:block;height:${px(size)};width:auto;max-width:${px(W * 0.88)};object-fit:contain;${shadow}">`;
+      const plate = item.background === 'box'
+        ? `<span style="display:inline-block;background:${color};padding:${px(size * 0.14)} ${px(size * 0.22)};border-radius:${px(size * 0.16)};">${image}</span>`
+        : image;
+      return `<div class="note logo" id="${id}" style="${position}">${plate}</div>`;
+    }
     const family = item.font === 'caption' ? captionFamily : titleFamily;
     const font = item.font === 'caption' ? input.captionFont : input.titleFont;
     if (font.src) loads.push(`document.fonts.load(${JSON.stringify(`${size.toFixed(0)}px ${item.font === 'caption' ? 'MvSocialCaption' : 'MvSocialTitle'}`)},${JSON.stringify(item.text)})`);
-    const color = /^#[0-9a-f]{6}$/i.test(item.color) ? item.color : '#ffffff';
     const look = item.background === 'box'
       ? `color:${socialStoryTextContrast(color)};background:${color};padding:${px(size * 0.1)} ${px(size * 0.32)};border-radius:${px(size * 0.22)};`
       : `color:${color};${item.background === 'shadow' ? `text-shadow:0 ${px(size * 0.04)} ${px(size * 0.22)} rgba(0,0,0,0.65);` : ''}`;
     const lines = escapeXml(item.text).split('\n').join('<br>');
-    return `<div class="note" style="left:${px(item.x * W)};top:${px(item.y * H)};font-size:${px(size)};font-family:${family}"><span style="${look}">${lines}</span></div>`;
+    return `<div class="note" id="${id}" style="${position};font-size:${px(size)};font-family:${family}"><span style="${look}">${lines}</span></div>`;
   });
   return {
     html: html.join(''),
     css: `.note{position:absolute;transform:translate(-50%,-50%);width:max-content;max-width:${px(W * 0.88)};text-align:center;line-height:1.24;font-weight:400;overflow-wrap:anywhere;pointer-events:none;}`
-      + '.note span{-webkit-box-decoration-break:clone;box-decoration-break:clone;}',
+      + '.note span{-webkit-box-decoration-break:clone;box-decoration-break:clone;}.note.logo{line-height:0;}' + rules.join(''),
     loads,
   };
 }

@@ -11,7 +11,7 @@ import {
 } from './socialGraphic';
 import {
   SOCIAL_FORMATS, SOCIAL_GRAPHIC_STYLE_LIST, formatSlug, isSocialGraphicStyle, type SocialCrop, type SocialFormat,
-  type SocialGraphicStyle, type SocialStoryText,
+  type SocialGraphicStyle, type SocialStoryLogoOption, type SocialStoryText,
 } from './socialShared';
 import { socialCanvasTiles, socialLayoutFrame, type SocialLayoutDefinition } from './socialLayout';
 
@@ -39,6 +39,8 @@ export type LoadedTemplate = {
   /** Styl nowych postów (ustawienia szablonu) — nie wpływa na grafiki istniejących postów. */
   defaultStyle: SocialGraphicStyle;
   logo: BrandLogo | null;
+  /** Wszystkie logo z księgi znaku marki (z plikiem) — logo w napisach relacji (u509). */
+  logos: BrandLogo[];
   titleFont: BrandFont | null;
   captionFont: BrandFont | null;
   overlay: BrandColor | null;
@@ -83,6 +85,10 @@ export async function loadTemplates(ctx: NativeContext, companyId: string, onlyI
   const logoRows = byId(logos.data as Row[] | null);
   const fontRows = byId(fonts.data as Row[] | null);
   const colorRows = byId(colors.data as Row[] | null);
+  const allLogos = ((logos.data || []) as Row[]).map((row): BrandLogo | null => {
+    const url = brandbookPublicUrl(row.url);
+    return url ? { id: String(row.id), label: text(row.label), variant: text(row.variant), url } : null;
+  }).filter((item): item is BrandLogo => Boolean(item)).sort((a, b) => (a.label || a.variant).localeCompare(b.label || b.variant, 'pl'));
   return rows.map((row) => {
     const logoRow = logoRows.get(text(row.logo_id));
     const logoUrl = logoRow ? brandbookPublicUrl(logoRow.url) : null;
@@ -95,6 +101,7 @@ export async function loadTemplates(ctx: NativeContext, companyId: string, onlyI
       settings: parseSocialTemplateSettings(row.settings),
       defaultStyle: templateDefaultStyle(row.settings),
       logo: logoRow && logoUrl ? { id: String(logoRow.id), label: text(logoRow.label), variant: text(logoRow.variant), url: logoUrl } : null,
+      logos: allLogos,
       titleFont: brandFont(fontRows.get(text(row.title_font_id))),
       captionFont: brandFont(fontRows.get(text(row.caption_font_id))),
       overlay: brandColor(colorRows.get(text(row.overlay_color_id))),
@@ -150,13 +157,44 @@ const fontMime = (url: string) => {
 
 /** Proporcje logo (szerokość / wysokość) — nakładka edytora kadru. */
 async function logoAspect(template: LoadedTemplate): Promise<number | null> {
-  if (!template.logo) return null;
+  return template.logo ? fileAspect(template.logo.url) : null;
+}
+
+/** Proporcje pliku PNG z księgi znaku (inny format albo błąd — `null`). */
+async function fileAspect(url: string): Promise<number | null> {
   try {
-    const size = pngSize((await brandFile(template.logo.url, 8_000_000)).bytes);
+    const size = pngSize((await brandFile(url, 8_000_000)).bytes);
     return size ? size.width / size.height : null;
   } catch {
     return null;
   }
+}
+
+/** Logo marki do napisów relacji (u509) — najwyżej 12, z proporcjami (podgląd w aplikacjach). */
+async function storyLogoOptions(template: LoadedTemplate): Promise<SocialStoryLogoOption[]> {
+  const list = template.logos.slice(0, 12);
+  const aspects = await Promise.all(list.map((logo) => fileAspect(logo.url)));
+  return list.map((logo, index) => ({ id: logo.id, label: logo.label || logo.variant || 'Logo', variant: logo.variant, src: logo.url, aspect: aspects[index] }));
+}
+
+/** Logo z księgi znaku użyte w napisach (identyfikator → adres pliku); nieznane logo — pomijane. */
+function storyLogoRefs(template: LoadedTemplate, texts: SocialStoryText[] | undefined): Array<[string, string]> {
+  const ids = Array.from(new Set((texts || []).map((item) => item.logo).filter((id): id is string => Boolean(id))));
+  return ids.map((id) => [id, template.logos.find((logo) => logo.id === id)?.url || ''] as [string, string]).filter(([, url]) => Boolean(url));
+}
+
+/** Pliki logo z napisów jako `data:` (render bez sieci). */
+async function storyLogoSources(template: LoadedTemplate, texts: SocialStoryText[] | undefined): Promise<Record<string, string>> {
+  const refs = storyLogoRefs(template, texts);
+  const files = await Promise.all(refs.map(([, url]) => brandFile(url, 8_000_000).catch(() => null)));
+  const result: Record<string, string> = {};
+  refs.forEach(([id], index) => {
+    const file = files[index];
+    if (!file) return;
+    const type = pngSize(file.bytes) ? 'image/png' : file.contentType.startsWith('image/') ? file.contentType : 'image/png';
+    result[id] = `data:${type};base64,${file.bytes.toString('base64')}`;
+  });
+  return result;
 }
 
 export type SocialTemplateDTO = {
@@ -215,10 +253,12 @@ export type SocialGraphicSpec = {
   /** Strefy każdego stylu grafiki — nakładka edytora kadru (Mac, CRM). */
   styleGuides: Record<SocialGraphicStyle, Record<SocialFormat, ReturnType<typeof socialLayoutGuides>>>;
   defaultStyle: SocialGraphicStyle;
+  /** Logo z księgi znaku do napisów relacji (u509). */
+  logos: SocialStoryLogoOption[];
 };
 
 export async function graphicSpec(template: LoadedTemplate): Promise<SocialGraphicSpec> {
-  const aspect = await logoAspect(template);
+  const [aspect, logos] = await Promise.all([logoAspect(template), storyLogoOptions(template)]);
   return {
     templateId: template.id,
     ready: template.problems.length === 0,
@@ -236,6 +276,7 @@ export async function graphicSpec(template: LoadedTemplate): Promise<SocialGraph
       format, socialLayoutGuides(template.settings, format, aspect, style),
     ]))])) as SocialGraphicSpec['styleGuides'],
     defaultStyle: template.defaultStyle,
+    logos,
   };
 }
 
@@ -281,8 +322,10 @@ export function renderHash(template: LoadedTemplate, source: RenderSource): stri
       layout: source.layout,
       slots: (source.slots || []).map((slot) => (slot ? [slot.workPath, roundCrop(slot.crop)] : null)),
     } : {}),
-    // Napisy na relacji (u508) — bez napisów skrót jak dotąd (istniejące grafiki aktualne).
+    // Napisy na relacji (u508) — bez napisów skrót jak dotąd (istniejące grafiki aktualne); logo w napisach (u509) — także
+    // adres pliku (nowy plik w księdze znaku → nowa grafika).
     ...(source.texts?.length ? { texts: source.texts } : {}),
+    ...(storyLogoRefs(template, source.texts).length ? { storyLogos: storyLogoRefs(template, source.texts) } : {}),
   });
   return createHash('sha256').update(payload).digest('hex').slice(0, 32);
 }
@@ -308,8 +351,9 @@ async function brandAssets(template: LoadedTemplate) {
 /** HTML grafiki z danymi osadzonymi jako `data:` (render bez sieci): szablon marki, zdjęcia (z kolażem), teksty, układ. */
 async function graphicHtml(ctx: NativeContext, template: LoadedTemplate, source: RenderSource): Promise<string> {
   const slotSources = source.layout ? source.slots || [] : [];
-  const [brand, photo, ...slotPhotos] = await Promise.all([
+  const [brand, storyLogos, photo, ...slotPhotos] = await Promise.all([
     brandAssets(template),
+    storyLogoSources(template, source.texts),
     downloadSocialFile(ctx.supabase, source.workPath),
     ...slotSources.map((slot) => (slot ? downloadSocialFile(ctx.supabase, slot.workPath) : Promise.resolve(null))),
   ]);
@@ -327,6 +371,7 @@ async function graphicHtml(ctx: NativeContext, template: LoadedTemplate, source:
       return slot && bytes ? { src: `data:image/jpeg;base64,${bytes.toString('base64')}`, crop: slot.crop } : null;
     }),
     texts: source.texts || [],
+    storyLogos,
   });
   return html;
 }
@@ -356,16 +401,18 @@ export async function renderOverlay(
   template: LoadedTemplate,
   input: {
     format: SocialFormat; headline: string; subline: string; style: SocialGraphicStyle; kicker: string; layout?: SocialLayoutDefinition | null;
-    /** Napisy na relacji (u508) — także w warstwie podglądu na Macu. */
+    /** Napisy na relacji (u508) — także w warstwie podglądu na Macu i w edytorze napisów na telefonie. */
     texts?: SocialStoryText[];
+    /** Miniatura (u509, wybór kompozycji na telefonie) — warstwa w ćwierci rozdzielczości. */
+    thumb?: boolean;
   },
 ): Promise<Buffer> {
   const key = JSON.stringify([RENDER_VERSION, template.id, template.updatedAt, template.settings, template.logo?.url, template.titleFont?.url,
     template.captionFont?.url, template.overlay?.hex, template.accent?.hex, template.textColor?.hex, input.format, input.headline, input.subline,
-    input.style, input.kicker, input.layout || null, input.texts || []]);
+    input.style, input.kicker, input.layout || null, input.texts || [], storyLogoRefs(template, input.texts), input.thumb === true]);
   const cached = overlayCache.get(key);
   if (cached && Date.now() - cached.at < OVERLAY_TTL_MS) return cached.bytes;
-  const brand = await brandAssets(template);
+  const [brand, storyLogos] = await Promise.all([brandAssets(template), storyLogoSources(template, input.texts)]);
   const html = buildSocialGraphicHtml({
     format: input.format,
     photo: null,
@@ -376,13 +423,14 @@ export async function renderOverlay(
     kicker: input.kicker,
     layout: input.layout || null,
     texts: input.texts || [],
+    storyLogos,
     transparent: true,
   });
-  // Duża grafika (siatka, panorama) — warstwa w połowie rozdzielczości (podgląd na Macu, mniej danych).
+  // Duża grafika (siatka, panorama) — warstwa w połowie rozdzielczości (podgląd na Macu, mniej danych); miniatura — w ćwierci.
   const { width, height } = socialLayoutFrame(input.layout || null, input.format);
   let bytes: Buffer;
   try {
-    bytes = await renderHtmlToImage(html, { width, height, type: 'png', transparent: true, scale: input.layout?.canvas ? 0.5 : 1 });
+    bytes = await renderHtmlToImage(html, { width, height, type: 'png', transparent: true, scale: input.thumb ? 0.25 : input.layout?.canvas ? 0.5 : 1 });
   } catch (error) {
     console.error('[social-overlay]', error);
     fail('Nie udało się przygotować podglądu grafiki. Spróbuj ponownie za chwilę.', 502);

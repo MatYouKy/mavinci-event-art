@@ -127,13 +127,13 @@ export default function SocialMediaWorkspace() {
   };
 
   /**
-   * Relacja (u505): Instagram i Facebook, format 9:16, styl „Samo zdjęcie” — w kreatorze zdjęcie i kolejne klatki; osoba
-   * z uprawnieniem „Publikacja” publikuje ją od razu, pozostali wysyłają do akceptacji.
+   * Relacja (u505): Instagram i Facebook, format 9:16, domyślny styl marki (u509; „Samo zdjęcie” — do wyboru w kreatorze) —
+   * w kreatorze zdjęcie i kolejne klatki; osoba z uprawnieniem „Publikacja” publikuje ją od razu, pozostali wysyłają do akceptacji.
    */
   const createStory = async () => {
     if (!home) return;
     const detail = await run('Tworzę relację', () => socialPost<SocialPostDetail>('createPost', {
-      companyId: home.company.id, channels: ['instagram_story', 'facebook_story'], formats: ['9:16'], graphicStyle: 'photo', title: 'Relacja',
+      companyId: home.company.id, channels: ['instagram_story', 'facebook_story'], formats: ['9:16'], title: 'Relacja',
     }), 'Utworzono relację — dodaj zdjęcie i kolejne klatki');
     if (detail) {
       openPost(detail.post.id);
@@ -331,10 +331,10 @@ export default function SocialMediaWorkspace() {
         {tab === 'library' && home && (
           <SocialLibrary key={`${home.company.id}-${libraryVersion}`} companyId={home.company.id} access={home.access}
             onCreatePost={async (assetId, kind) => {
-              // Wideo (u506) — relacja (Instagram i Facebook, 9:16, bez logo i napisów).
+              // Wideo (u506) — relacja (Instagram i Facebook, 9:16; film bez logo i napisów, kolejne klatki ze zdjęć — styl marki).
               const detail = kind === 'video'
                 ? await run('Tworzę relację', () => socialPost<SocialPostDetail>('createPost', {
-                  companyId: home.company.id, assetId, channels: ['instagram_story', 'facebook_story'], formats: ['9:16'], graphicStyle: 'photo', title: 'Relacja',
+                  companyId: home.company.id, assetId, channels: ['instagram_story', 'facebook_story'], formats: ['9:16'], title: 'Relacja',
                 }), 'Utworzono relację z wideo')
                 : await run('Tworzę post', () => socialPost<SocialPostDetail>('createPost', {
                   companyId: home.company.id, assetId, channels: ['instagram_feed', 'facebook_feed'],

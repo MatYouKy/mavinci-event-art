@@ -62,6 +62,8 @@ export function GraphicView({ source, width, className = '', delay = 120 }: { so
         layout: live.layout || null,
         photos: live.photos || [],
         texts: live.texts || [],
+        // Logo w napisach relacji (u509) — pliki z księgi znaku (publiczne adresy, jak logo szablonu).
+        storyLogos: Object.fromEntries((live.spec.logos || []).map((logo) => [logo.id, logo.src])),
       }));
     }, delay);
     return () => window.clearTimeout(timer);

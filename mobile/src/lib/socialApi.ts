@@ -5,7 +5,7 @@ import {
   SOCIAL_LIMITS, isSocialVideoType, socialStoryVideoProblem,
   type SocialAccess, type SocialAssetStatus, type SocialBrandInterest, type SocialChannel, type SocialCommentPlatform, type SocialConsentSource,
   type SocialCrop, type SocialFormat, type SocialGraphicStyle, type SocialMention, type SocialMetricValues, type SocialPlace, type SocialPostAction,
-  type SocialPostStatus, type SocialPostTags, type SocialStoryText,
+  type SocialPostStatus, type SocialPostTags, type SocialStoryLogoOption, type SocialStoryText,
 } from './socialShared';
 
 /*
@@ -175,6 +175,8 @@ export type SocialPostDetail = {
   /** „Opublikuj relację” bez akceptacji (u505; starszy serwer — brak). */
   canPublishStory?: boolean;
   variants: SocialVariant[];
+  /** Szablon marki do podglądów: kolory i logo z księgi znaku do napisów relacji (u509; starszy serwer — bez `logos`). */
+  spec?: { ready: boolean; colors: { overlay: string; accent: string; text: string }; logos?: SocialStoryLogoOption[] } | null;
   /** Karuzela (starszy serwer — brak). */
   slides?: SocialSlide[];
   /** Układ jako dane, układy do wyboru i zdjęcia kolażu (starszy serwer — brak). */
@@ -245,15 +247,23 @@ export async function socialPost<T>(op: string, body: Record<string, unknown>): 
   return parse<T>(response);
 }
 
+/** Warstwa grafiki do pobrania: marka, szablon, format, teksty, styl albo układ (definicja), napisy relacji, miniatura. */
+export type SocialOverlayRequest = {
+  companyId: string; templateId: string | null; format: SocialFormat; headline: string; subline: string; style: SocialGraphicStyle; kicker: string;
+  layout?: Record<string, unknown> | null;
+  texts?: SocialStoryText[];
+  /** Miniatura (wybór kompozycji) — ćwierć rozdzielczości. */
+  thumb?: boolean;
+};
+
 /**
  * Warstwa grafiki bez zdjęcia (PNG, przezroczyste tło — logo, przyciemnienia, tytuł i podpis) z serwera, jak podgląd na żywo
- * na Macu: ten sam HTML i Chromium co render. Edytor napisów relacji (u508) kładzie ją na zdjęciu w kadrze. Wynik jako
- * `data:` URI (kilka ostatnich w pamięci); `null` — brak szablonu albo połączenia (podgląd bez warstwy).
+ * na Macu: ten sam HTML i Chromium co render. Edytor napisów relacji (u508) kładzie ją na zdjęciu w kadrze (z napisami
+ * w foncie marki — u509), szybki post i relacja — miniatury kompozycji (u509). Wynik jako `data:` URI (kilka ostatnich
+ * w pamięci); `null` — brak szablonu albo połączenia (podgląd bez warstwy).
  */
 const overlayCache = new Map<string, string>();
-export async function socialOverlay(body: {
-  companyId: string; templateId: string | null; format: SocialFormat; headline: string; subline: string; style: SocialGraphicStyle; kicker: string;
-}): Promise<string | null> {
+export async function socialOverlay(body: SocialOverlayRequest): Promise<string | null> {
   const key = JSON.stringify(body);
   const cached = overlayCache.get(key);
   if (cached) return cached;
@@ -273,12 +283,19 @@ export async function socialOverlay(body: {
     });
     if (!uri || !uri.startsWith('data:image/')) return null;
     overlayCache.set(key, uri);
-    if (overlayCache.size > 6) overlayCache.delete(overlayCache.keys().next().value as string);
+    if (overlayCache.size > 24) overlayCache.delete(overlayCache.keys().next().value as string);
     return uri;
   } catch {
     return null;
   }
 }
+
+/** Układy grafik marki i gotowe układy (`op=layouts`) — wybór kompozycji w szybkim poście i relacji (u509). */
+export type SocialLayoutsReply = {
+  layouts: Array<{ id: string; name: string; definition: Record<string, unknown>; slots: number; archived: boolean }>;
+  presets: Array<{ key: string; name: string; description: string; definition: Record<string, unknown>; slots: number }>;
+  template: { id: string; ready: boolean; defaultStyle?: SocialGraphicStyle } | null;
+};
 
 export type PickedPhoto = {
   uri: string; mimeType: string; fileName: string; bytes: number;

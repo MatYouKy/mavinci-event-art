@@ -317,13 +317,18 @@ export function socialStoryVideoProblem(ms: number | null | undefined): string |
 
 // Napisy na relacji (u508) ------------------------------------------------------------------------------------------------
 
-/** Tło napisu: brak, pasek w kolorze napisu (tekst w kontrastowym kolorze — jak w Instagramie), cień pod tekstem. */
-export type SocialStoryTextBackground = 'none' | 'box' | 'shadow';
+/**
+ * Tło napisu: brak, pasek w kolorze napisu (tekst w kontrastowym kolorze — jak w Instagramie), cień pod tekstem albo gradient
+ * (u509) — pas przez całą szerokość grafiki w kolorze przyciemnienia marki, miękko zanikający w górę i w dół.
+ */
+export type SocialStoryTextBackground = 'none' | 'box' | 'shadow' | 'gradient';
 /** Font napisu z księgi znaku: tytułowy albo podpisu. */
 export type SocialStoryTextFont = 'title' | 'caption';
 /**
  * Napis na grafice relacji (9:16): środek (`x`, `y`) w ułamkach szerokości i wysokości grafiki, wielkość w px przy szerokości
  * 1080 px, kolor `#rrggbb`. Kilka linii — znak nowej linii; szerokość najwyżej 88% grafiki (dłuższy tekst się zawija).
+ * Logo (u509): `logo` — logo z księgi znaku marki (identyfikator) zamiast tekstu; `size` — wysokość logo, `color` — kolor
+ * tła „box”.
  */
 export type SocialStoryText = {
   id: string;
@@ -334,12 +339,16 @@ export type SocialStoryText = {
   color: string;
   background: SocialStoryTextBackground;
   font: SocialStoryTextFont;
+  logo?: string;
 };
 
-export const SOCIAL_STORY_TEXT_LIMITS = { count: 6, length: 140, lines: 4, minSize: 28, maxSize: 200, defaultSize: 76, step: 8 } as const;
+export const SOCIAL_STORY_TEXT_LIMITS = {
+  count: 6, length: 140, lines: 4, minSize: 28, maxSize: 200, defaultSize: 76, step: 8,
+  logoMinSize: 32, logoMaxSize: 640, logoDefaultSize: 160, logoStep: 16,
+} as const;
 /** Kolory napisów (jak paleta w Instagramie: biały, czarny, złoty marki i kilka wyrazistych). */
 export const SOCIAL_STORY_TEXT_COLORS = ['#ffffff', '#111111', '#d3bb73', '#ffd60a', '#ff453a', '#ff2d92', '#0a84ff', '#30d158'] as const;
-export const SOCIAL_STORY_TEXT_BACKGROUNDS: Record<SocialStoryTextBackground, string> = { none: 'Bez tła', box: 'Tło', shadow: 'Cień' };
+export const SOCIAL_STORY_TEXT_BACKGROUNDS: Record<SocialStoryTextBackground, string> = { none: 'Bez tła', box: 'Tło', shadow: 'Cień', gradient: 'Gradient' };
 export const SOCIAL_STORY_TEXT_FONTS: Record<SocialStoryTextFont, string> = { title: 'Tytuł', caption: 'Podpis' };
 
 const storyTextNumber = (value: unknown, fallback: number, min: number, max: number) => {
@@ -347,28 +356,36 @@ const storyTextNumber = (value: unknown, fallback: number, min: number, max: num
   return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
 };
 
-/** Napisy z żądania albo bazy: najwyżej 6, tekst do 140 znaków i 4 linii, położenie w kadrze, wielkość, kolor z `#rrggbb`. */
+/**
+ * Napisy z żądania albo bazy: najwyżej 6, tekst do 140 znaków i 4 linii, położenie w kadrze, wielkość, kolor z `#rrggbb`;
+ * logo (u509) — identyfikator logo z księgi znaku i wysokość (napis bez tekstu).
+ */
 export function normalizeSocialStoryTexts(value: unknown): SocialStoryText[] {
   if (!Array.isArray(value)) return [];
   const result: SocialStoryText[] = [];
   for (const item of value) {
     if (!item || typeof item !== 'object' || result.length >= SOCIAL_STORY_TEXT_LIMITS.count) continue;
     const row = item as Record<string, unknown>;
+    const logo = typeof row.logo === 'string' && /^[0-9a-f-]{36}$/i.test(row.logo) ? row.logo.toLowerCase() : null;
     const lines = String(row.text ?? '').replace(/\r\n?/g, '\n').split('\n').map((line) => line.replace(/\s+/g, ' ').trim());
-    const text = lines.filter((line, index) => line || (index > 0 && index < lines.length - 1)).slice(0, SOCIAL_STORY_TEXT_LIMITS.lines)
+    const text = logo ? '' : lines.filter((line, index) => line || (index > 0 && index < lines.length - 1)).slice(0, SOCIAL_STORY_TEXT_LIMITS.lines)
       .join('\n').trim().slice(0, SOCIAL_STORY_TEXT_LIMITS.length);
-    if (!text) continue;
+    if (!text && !logo) continue;
     const color = String(row.color ?? '').toLowerCase();
     const id = String(row.id ?? '').replace(/[^a-z0-9-]/gi, '').slice(0, 40) || `t${result.length + 1}`;
+    const size = logo
+      ? storyTextNumber(row.size, SOCIAL_STORY_TEXT_LIMITS.logoDefaultSize, SOCIAL_STORY_TEXT_LIMITS.logoMinSize, SOCIAL_STORY_TEXT_LIMITS.logoMaxSize)
+      : storyTextNumber(row.size, SOCIAL_STORY_TEXT_LIMITS.defaultSize, SOCIAL_STORY_TEXT_LIMITS.minSize, SOCIAL_STORY_TEXT_LIMITS.maxSize);
     result.push({
       id: result.some((entry) => entry.id === id) ? `${id}-${result.length + 1}` : id,
       text,
       x: Math.round(storyTextNumber(row.x, 0.5, 0, 1) * 10000) / 10000,
       y: Math.round(storyTextNumber(row.y, 0.5, 0, 1) * 10000) / 10000,
-      size: Math.round(storyTextNumber(row.size, SOCIAL_STORY_TEXT_LIMITS.defaultSize, SOCIAL_STORY_TEXT_LIMITS.minSize, SOCIAL_STORY_TEXT_LIMITS.maxSize)),
+      size: Math.round(size),
       color: /^#[0-9a-f]{6}$/.test(color) ? color : '#ffffff',
-      background: row.background === 'box' || row.background === 'shadow' ? row.background : 'none',
+      background: row.background === 'box' || row.background === 'shadow' || row.background === 'gradient' ? row.background : 'none',
       font: row.font === 'caption' ? 'caption' : 'title',
+      ...(logo ? { logo } : {}),
     });
   }
   return result;
@@ -387,6 +404,19 @@ export function newSocialStoryText(existing: SocialStoryText[], text = 'Napis'):
   while (existing.some((item) => item.id === `t${index}`)) index += 1;
   return { id: `t${index}`, text, x: 0.5, y: 0.5 + Math.min(0.3, existing.length * 0.08), size: SOCIAL_STORY_TEXT_LIMITS.defaultSize, color: '#ffffff', background: 'shadow', font: 'title' };
 }
+
+/** Nowe logo z księgi znaku (u509) — u góry grafiki, poniżej strefy zasłanianej przez Instagram. */
+export function newSocialStoryLogo(existing: SocialStoryText[], logo: string): SocialStoryText {
+  let index = existing.length + 1;
+  while (existing.some((item) => item.id === `t${index}`)) index += 1;
+  return {
+    id: `t${index}`, text: '', x: 0.5, y: 0.2, size: SOCIAL_STORY_TEXT_LIMITS.logoDefaultSize, color: '#ffffff', background: 'none', font: 'title',
+    logo: logo.toLowerCase(),
+  };
+}
+
+/** Logo z księgi znaku do napisów relacji (u509): identyfikator, nazwa, wariant, adres pliku i proporcje (szerokość / wysokość). */
+export type SocialStoryLogoOption = { id: string; label: string; variant: string; src: string; aspect: number | null };
 
 // Kadry ------------------------------------------------------------------------------------------------------------------
 

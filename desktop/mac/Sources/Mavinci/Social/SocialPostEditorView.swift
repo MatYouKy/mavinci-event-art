@@ -917,7 +917,7 @@ private enum SocialPickerTarget: Identifiable {
                 }
                 .frame(maxWidth: .infinity).padding(40)
             }
-            if let frame = storyTextFrame(detail, variant) { storyTextsPanel(frame, editable: editable) }
+            if let frame = storyTextFrame(detail, variant) { storyTextsPanel(frame, editable: editable, logos: detail.spec?.logos ?? []) }
             Divider()
             HStack {
                 Text("Opis posta").font(.headline)
@@ -1276,8 +1276,9 @@ private enum SocialPickerTarget: Identifiable {
         }
     }
 
-    /// Lista napisów klatki: tekst, kolor, tło, font i wielkość; „Dodaj napis” — na środku grafiki.
-    private func storyTextsPanel(_ frame: SocialStoryTextFrame, editable: Bool) -> some View {
+    /// Lista napisów klatki: tekst albo logo z księgi znaku (u509), kolor, tło, font i wielkość; „Dodaj napis” — na środku grafiki,
+    /// „Dodaj logo” — u góry.
+    private func storyTextsPanel(_ frame: SocialStoryTextFrame, editable: Bool, logos: [SocialStoryLogo]) -> some View {
         let texts = storyTexts(frame)
         let label: String
         switch frame {
@@ -1296,17 +1297,25 @@ private enum SocialPickerTarget: Identifiable {
                         storyTextSelection = item.id
                     } label: { Label("Dodaj napis", systemImage: "plus") }
                     .disabled(texts.count >= socialStoryTextLimits.count)
+                    if let first = logos.first {
+                        Button {
+                            let item = SocialStoryText.newLogo(after: texts, logo: first.id)
+                            setStoryTexts(frame, texts + [item])
+                            storyTextSelection = item.id
+                        } label: { Label("Dodaj logo", systemImage: "seal") }
+                        .disabled(texts.count >= socialStoryTextLimits.count)
+                    }
                 }
             }
             ForEach(Array(texts.enumerated()), id: \.element.id) { item in
-                storyTextRow(frame, item.element, index: item.offset, editable: editable)
+                storyTextRow(frame, item.element, index: item.offset, editable: editable, logos: logos)
             }
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12)))
     }
 
-    private func storyTextRow(_ frame: SocialStoryTextFrame, _ text: SocialStoryText, index: Int, editable: Bool) -> some View {
+    private func storyTextRow(_ frame: SocialStoryTextFrame, _ text: SocialStoryText, index: Int, editable: Bool, logos: [SocialStoryLogo]) -> some View {
         let selected = storyTextSelection == text.id
         let content = Binding<String>(
             get: { storyTexts(frame).first { $0.id == text.id }?.text ?? "" },
@@ -1320,10 +1329,32 @@ private enum SocialPickerTarget: Identifiable {
         let size = Binding<Double>(
             get: { storyTexts(frame).first { $0.id == text.id }?.size ?? socialStoryTextLimits.defaultSize },
             set: { value in updateStoryText(frame, text.id) { $0.size = value.rounded() } })
+        let isLogo = text.logo != nil
+        let sizeRange: ClosedRange<Double> = isLogo ? socialStoryTextLimits.logoMinSize...socialStoryTextLimits.logoMaxSize
+            : socialStoryTextLimits.minSize...socialStoryTextLimits.maxSize
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
                 Text("\(index + 1)").font(.caption.weight(.semibold)).foregroundStyle(theme.accent).frame(width: 16).padding(.top, 4)
-                TextField("Napis", text: content, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).disabled(!editable)
+                if isLogo {
+                    // Logo z księgi znaku: wybór wariantu (np. jasne / ciemne).
+                    HStack(spacing: 6) {
+                        ForEach(logos) { logo in
+                            let on = text.logo == logo.id
+                            Button { updateStoryText(frame, text.id) { $0.logo = logo.id } } label: {
+                                SocialImageView(url: logo.src, contentMode: .fit).frame(width: 72, height: 32).padding(4)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? theme.accent : Color.primary.opacity(0.2), lineWidth: on ? 2 : 1))
+                            }
+                            .buttonStyle(.plain).disabled(!editable).help(logo.label)
+                        }
+                        if !logos.contains(where: { $0.id == text.logo }) {
+                            Text("Logo usunięte z księgi znaku").font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                } else {
+                    TextField("Napis", text: content, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).disabled(!editable)
+                }
                 if editable {
                     Button(role: .destructive) {
                         let next = storyTexts(frame).filter { $0.id != text.id }
@@ -1334,27 +1365,32 @@ private enum SocialPickerTarget: Identifiable {
                 }
             }
             HStack(spacing: 6) {
-                ForEach(socialStoryTextColors, id: \.self) { color in
-                    let on = text.color == color
-                    Button { updateStoryText(frame, text.id) { $0.color = color } } label: {
-                        Circle().fill(Color(nsColor: NSColor(hex: color) ?? .white)).frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(on ? theme.accent : Color.primary.opacity(0.25), lineWidth: on ? 2 : 1))
+                // Logo: kolor tylko dla tabliczki („Tło”).
+                if !isLogo || text.background == "box" {
+                    ForEach(socialStoryTextColors, id: \.self) { color in
+                        let on = text.color == color
+                        Button { updateStoryText(frame, text.id) { $0.color = color } } label: {
+                            Circle().fill(Color(nsColor: NSColor(hex: color) ?? .white)).frame(width: 16, height: 16)
+                                .overlay(Circle().stroke(on ? theme.accent : Color.primary.opacity(0.25), lineWidth: on ? 2 : 1))
+                        }
+                        .buttonStyle(.plain).disabled(!editable).help(color)
                     }
-                    .buttonStyle(.plain).disabled(!editable).help(color)
                 }
                 Picker("Tło", selection: background) {
                     ForEach(socialStoryTextBackgrounds, id: \.key) { option in Text(option.label).tag(option.key) }
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!editable)
-                Picker("Font", selection: font) {
-                    ForEach(socialStoryTextFonts, id: \.key) { option in Text(option.label).tag(option.key) }
+                if !isLogo {
+                    Picker("Font", selection: font) {
+                        ForEach(socialStoryTextFonts, id: \.key) { option in Text(option.label).tag(option.key) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!editable)
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!editable)
             }
             .padding(.leading, 24)
             HStack(spacing: 8) {
                 Text("Wielkość").font(.caption).foregroundStyle(.secondary)
-                Slider(value: size, in: socialStoryTextLimits.minSize...socialStoryTextLimits.maxSize, step: socialStoryTextLimits.step).disabled(!editable)
+                Slider(value: size, in: sizeRange, step: isLogo ? socialStoryTextLimits.logoStep : socialStoryTextLimits.step).disabled(!editable)
                 Text("\(Int(text.size))").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 30, alignment: .trailing)
             }
             .padding(.leading, 24)

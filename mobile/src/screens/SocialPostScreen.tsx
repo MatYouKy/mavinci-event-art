@@ -23,7 +23,7 @@ import SocialTagsSection from '../components/Social/SocialTagsSection';
 import { SocialCaptionField } from '../components/Social/SocialSuggest';
 import SocialStoryTextsModal, { type StoryTextFrame } from '../components/Social/SocialStoryTextsModal';
 import {
-  sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialGet, socialManualChannel, socialOverlay, socialPost, type SocialCanvasShape,
+  sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialGet, socialManualChannel, socialPost, type SocialCanvasShape,
   type SocialPostDetail,
 } from '../lib/socialApi';
 import { LibraryModal } from './SocialQuickPostScreen';
@@ -111,7 +111,6 @@ export default function SocialPostScreen() {
   const [storyTexts, setStoryTexts] = useState<SocialStoryText[]>([]);
   const [storyTextsChanged, setStoryTextsChanged] = useState(false);
   const [storyTextsOpen, setStoryTextsOpen] = useState(false);
-  const [storyOverlays, setStoryOverlays] = useState<{ cover: string | null | undefined; blank: string | null | undefined }>({ cover: undefined, blank: undefined });
 
   const apply = (value: SocialPostDetail) => {
     setDetail(value);
@@ -334,29 +333,6 @@ export default function SocialPostScreen() {
   }
 
   const editable = detail.access.create && socialPostEditable(detail.post.status);
-  // Napisy na relacji (u508): okładka 9:16 i kolejne klatki (wideo — bez napisów).
-  const storyVariant = detail.canvas ? null : detail.variants.find((variant) => variant.format === '9:16') || null;
-  const storyFrames: StoryTextFrame[] = storyVariant ? [
-    {
-      key: 'cover', label: slides.length ? '1 · okładka' : 'Relacja', video: storyVariant.asset?.kind === 'video', texts: storyTexts,
-      photo: storyVariant.asset?.workUrl ? { uri: storyVariant.asset.workUrl, crop: storyVariant.effectiveCrop || null } : null,
-      overlay: storyOverlays.cover,
-    },
-    ...slides.map((slide, index) => ({
-      key: `${slide.assetId}-${index}`, label: String(index + 2), video: Boolean(slide.video), texts: slide.texts || [],
-      photo: slide.work ? { uri: slide.work, crop: slide.crop || null } : slide.image ? { uri: slide.image, crop: null } : null,
-      overlay: storyOverlays.blank,
-    })),
-  ] : [];
-  const storyTextCount = storyFrames.reduce((sum, frame) => sum + (frame.video ? 0 : frame.texts.length), 0);
-  const openStoryTexts = () => {
-    setStoryTextsOpen(true);
-    // Warstwa szablonu do podglądu (bez napisów): okładka z tytułem i podpisem, kolejne klatki — sam styl. Układ okładki — bez warstwy.
-    const base = { companyId: detail.post.companyId, templateId: detail.post.templateId, format: '9:16' as SocialFormat, style };
-    setStoryOverlays({ cover: layoutChoice ? null : undefined, blank: slides.length ? undefined : null });
-    if (!layoutChoice) void socialOverlay({ ...base, headline, subline, kicker }).then((cover) => setStoryOverlays((current) => ({ ...current, cover })));
-    if (slides.length) void socialOverlay({ ...base, headline: '', subline: '', kicker: '' }).then((blank) => setStoryOverlays((current) => ({ ...current, blank })));
-  };
   const problems = Array.from(new Set([...detail.problems.submit, ...detail.problems.publish]));
   const assets = Array.from(new Map([
     ...detail.variants.filter((variant) => variant.asset).map((variant) => [variant.asset!.id, variant.asset!] as const),
@@ -375,6 +351,25 @@ export default function SocialPostScreen() {
   // Ten sam układ co w poście (bez „nowej wersji”) — liczba zdjęć z zapisanej migawki; inny — z aktualnej wersji układu.
   const layoutSlots = !layoutChoice ? 1
     : detail.layout && sameChoice(layoutChoice, savedLayout) && !layoutRefresh ? detail.layout.slots : chosenLayout?.slots || detail.layout?.slots || 1;
+  // Napisy na relacji (u508): okładka 9:16 i kolejne klatki (wideo — bez napisów); podgląd — warstwa z serwera w bieżącym stylu,
+  // układzie i tekstach okładki (kolejne klatki — sam styl), z napisami w foncie marki (u509).
+  const storyVariant = detail.canvas ? null : detail.variants.find((variant) => variant.format === '9:16') || null;
+  const coverLayout = !layoutChoice ? null
+    : detail.layout && sameChoice(layoutChoice, savedLayout) && !layoutRefresh ? detail.layout.definition : chosenLayout?.definition || detail.layout?.definition || null;
+  const overlayBase = { companyId: detail.post.companyId, templateId: detail.post.templateId, format: '9:16' as SocialFormat, style };
+  const storyFrames: StoryTextFrame[] = storyVariant ? [
+    {
+      key: 'cover', label: slides.length ? '1 · okładka' : 'Relacja', video: storyVariant.asset?.kind === 'video', texts: storyTexts,
+      photo: storyVariant.asset?.workUrl ? { uri: storyVariant.asset.workUrl, crop: storyVariant.effectiveCrop || null } : null,
+      overlay: { ...overlayBase, headline: headline.trim(), subline: subline.trim(), kicker: kicker.trim(), layout: coverLayout },
+    },
+    ...slides.map((slide, index) => ({
+      key: `${slide.assetId}-${index}`, label: String(index + 2), video: Boolean(slide.video), texts: slide.texts || [],
+      photo: slide.work ? { uri: slide.work, crop: slide.crop || null } : slide.image ? { uri: slide.image, crop: null } : null,
+      overlay: { ...overlayBase, headline: '', subline: '', kicker: '', layout: null },
+    })),
+  ] : [];
+  const storyTextCount = storyFrames.reduce((sum, frame) => sum + (frame.video ? 0 : frame.texts.length), 0);
   const pickLayout = (choice: { id: string | null; key: string | null } | null, refresh = false) => {
     const option = choice ? allLayouts.find((item) => sameChoice(item, choice)) : null;
     const count = !choice ? 1 : detail.layout && sameChoice(choice, savedLayout) && !refresh ? detail.layout.slots : option?.slots || 1;
@@ -659,7 +654,7 @@ export default function SocialPostScreen() {
           <View style={styles.section}>
             <Text style={styles.label}>Napisy na relacji{storyTextCount ? ` — ${storyTextCount}` : ''}</Text>
             {editable && (
-              <TouchableOpacity style={styles.link} onPress={openStoryTexts} accessibilityRole="button">
+              <TouchableOpacity style={styles.link} onPress={() => setStoryTextsOpen(true)} accessibilityRole="button">
                 <Feather name="type" size={14} color={colors.primary.gold} />
                 <Text style={styles.linkText}>{storyTextCount ? 'Edytuj napisy' : 'Dodaj napisy'}</Text>
               </TouchableOpacity>
@@ -1011,7 +1006,8 @@ export default function SocialPostScreen() {
       {videoPreview && <ChatVideoPreview uri={videoPreview} onClose={() => setVideoPreview(null)} />}
 
       {storyTextsOpen && (
-        <SocialStoryTextsModal frames={storyFrames} onClose={() => setStoryTextsOpen(false)} onDone={(all) => {
+        <SocialStoryTextsModal frames={storyFrames} logos={detail.spec?.logos || []} shade={detail.spec?.colors.overlay || null}
+          onClose={() => setStoryTextsOpen(false)} onDone={(all) => {
           setStoryTextsOpen(false);
           if (JSON.stringify(all) === JSON.stringify(storyFrames.map((frame) => frame.texts))) return;
           setStoryTexts(all[0] || []);

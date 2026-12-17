@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
   useWindowDimensions,
@@ -6,17 +6,18 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, typography } from '../../theme';
 import {
-  SOCIAL_STORY_TEXT_BACKGROUNDS, SOCIAL_STORY_TEXT_COLORS, SOCIAL_STORY_TEXT_FONTS, SOCIAL_STORY_TEXT_LIMITS, newSocialStoryText,
-  socialStoryTextContrast, type SocialCrop, type SocialStoryText, type SocialStoryTextBackground, type SocialStoryTextFont,
+  SOCIAL_STORY_TEXT_BACKGROUNDS, SOCIAL_STORY_TEXT_COLORS, SOCIAL_STORY_TEXT_FONTS, SOCIAL_STORY_TEXT_LIMITS, newSocialStoryLogo, newSocialStoryText,
+  socialStoryTextContrast, type SocialCrop, type SocialStoryLogoOption, type SocialStoryText, type SocialStoryTextBackground, type SocialStoryTextFont,
 } from '../../lib/socialShared';
+import { socialOverlay, type SocialOverlayRequest } from '../../lib/socialApi';
 
 /*
  * Napisy na relacji (u508) — edytor na telefonie: klatki relacji (okładka i kolejne zdjęcia), napis przeciągany palcem
- * w dowolne miejsce grafiki 9:16, tekst, kolor, tło (pasek w kolorze napisu albo cień), font tytułu albo podpisu i wielkość.
- * Podgląd: zdjęcie w kadrze, warstwa szablonu z serwera (logo, tytuł, przyciemnienia — jak podgląd na Macu) i napisy
- * narysowane w aplikacji (font przybliżony). Grafikę z napisami w foncie marki generuje serwer po zapisie posta — tak samo
- * jak w CRM i na Macu. Jedno okno (bez okien zagnieżdżonych — iOS); rodzic montuje je tylko na czas edycji (kopia napisów
- * przy otwarciu — „Anuluj” nic nie zmienia).
+ * w dowolne miejsce grafiki 9:16, tekst, kolor, tło (pasek w kolorze napisu, cień albo gradient w kolorze marki — u509), font
+ * tytułu albo podpisu, wielkość; logo z księgi znaku (u509). Podgląd: zdjęcie w kadrze i warstwa z serwera (ten sam HTML
+ * i Chromium co grafika) — z napisami w foncie z księgi znaku (u509), wczytywana chwilę po zmianie; w trakcie przeciągania
+ * i pisania — napisy narysowane w aplikacji (font przybliżony). Jedno okno (bez okien zagnieżdżonych — iOS); rodzic montuje
+ * je tylko na czas edycji (kopia napisów przy otwarciu — „Anuluj” nic nie zmienia).
  */
 
 export type StoryTextFrame = {
@@ -24,22 +25,28 @@ export type StoryTextFrame = {
   label: string;
   /** Zdjęcie w kadrze 9:16 (wersja robocza; brak kadru — wypełnienie środkiem); `null` — brak zdjęcia. */
   photo: { uri: string; crop: SocialCrop | null } | null;
-  /** Warstwa szablonu (PNG, `data:` URI) — wczytywana przez rodzica; `undefined` — jeszcze się wczytuje. */
-  overlay: string | null | undefined;
+  /** Warstwa szablonu z serwera (styl, tytuł, podpis, układ) — bez napisów; `null` — podgląd bez warstwy. */
+  overlay: Omit<SocialOverlayRequest, 'texts' | 'thumb'> | null;
   texts: SocialStoryText[];
   /** Wideo trafia do relacji bez obróbki — bez napisów. */
   video: boolean;
 };
 
 const ROUND = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
+/** Zwłoka przed pobraniem dokładnego podglądu z serwera (po ostatniej zmianie). */
+const EXACT_DELAY_MS = 700;
 
 /** Pierwsza klatka do edycji: wskazana albo pierwsza bez wideo. */
 const startFrame = (frames: StoryTextFrame[], wanted: number) => (frames[wanted] && !frames[wanted].video
   ? wanted : Math.max(0, frames.findIndex((frame) => !frame.video)));
 
-export default function SocialStoryTextsModal({ frames, initialFrame = 0, onClose, onDone }: {
+export default function SocialStoryTextsModal({ frames, initialFrame = 0, logos, shade, onClose, onDone }: {
   frames: StoryTextFrame[];
   initialFrame?: number;
+  /** Logo z księgi znaku marki (u509). */
+  logos: SocialStoryLogoOption[];
+  /** Kolor przyciemnienia marki — tło „Gradient” w podglądzie przybliżonym. */
+  shade: string | null;
   onClose: () => void;
   /** Napisy każdej klatki (kolejność jak `frames`). */
   onDone: (texts: SocialStoryText[][]) => void;
@@ -48,10 +55,15 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, onClos
   const [texts, setTexts] = useState<SocialStoryText[][]>(() => frames.map((frame) => frame.texts.map((item) => ({ ...item }))));
   const [frameIndex, setFrameIndex] = useState(() => startFrame(frames, initialFrame));
   const [selected, setSelected] = useState<string | null>(() => frames[startFrame(frames, initialFrame)]?.texts[0]?.id || null);
-  /** Przeciąganie napisu — przewijanie okna wyłączone. */
+  /** Przeciąganie napisu — przewijanie okna wyłączone, dokładny podgląd czeka. */
   const [dragging, setDragging] = useState(false);
   /** Prostokąty napisów względem ich pola (z układu; pole: 88% szerokości, środek w punkcie napisu) — trafienie palcem w cały napis. */
   const rects = useRef(new Map<string, { x: number; y: number; width: number; height: number }>());
+  /** Warstwy z serwera: żądanie (JSON) → obraz (`null` — nie udało się); ostatnie kilka. */
+  const [layers, setLayers] = useState<Record<string, string | null>>({});
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
+  const pending = useRef(new Set<string>());
 
   // Podgląd 9:16 mieszczący się nad panelem edycji.
   const W = Math.floor(Math.min(screenWidth - spacing.md * 2, (screenHeight * 0.46 * 9) / 16));
@@ -61,12 +73,41 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, onClos
   const current = texts[frameIndex] || [];
   const active = current.find((item) => item.id === selected) || null;
 
+  // Warstwa bez napisów (od razu) i z napisami w foncie marki (po chwili bez zmian).
+  const baseKey = frame?.overlay && !frame.video ? JSON.stringify({ ...frame.overlay, texts: [] }) : '';
+  const exactKey = frame?.overlay && !frame.video && current.length ? JSON.stringify({ ...frame.overlay, texts: current }) : '';
+  const load = (key: string) => {
+    if (key in layersRef.current || pending.current.has(key)) return;
+    pending.current.add(key);
+    void socialOverlay(JSON.parse(key) as SocialOverlayRequest).then((uri) => {
+      pending.current.delete(key);
+      setLayers((all) => {
+        const next = { ...all, [key]: uri };
+        const keys = Object.keys(next);
+        if (keys.length > 8) delete next[keys[0]];
+        return next;
+      });
+    });
+  };
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    if (baseKey) loadRef.current(baseKey);
+  }, [baseKey]);
+  useEffect(() => {
+    if (!exactKey || dragging) return undefined;
+    const timer = setTimeout(() => loadRef.current(exactKey), EXACT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [exactKey, dragging]);
+  const exact = exactKey ? layers[exactKey] : undefined;
+  const base = baseKey ? layers[baseKey] : undefined;
+  const showExact = Boolean(exact) && !dragging;
+
   const update = (id: string, patch: Partial<SocialStoryText>) => {
     setTexts((all) => all.map((list, index) => (index === frameIndex ? list.map((item) => (item.id === id ? { ...item, ...patch } : item)) : list)));
   };
-  const add = () => {
+  const append = (item: SocialStoryText) => {
     if (current.length >= SOCIAL_STORY_TEXT_LIMITS.count) return;
-    const item = newSocialStoryText(current);
     setTexts((all) => all.map((list, index) => (index === frameIndex ? [...list, item] : list)));
     setSelected(item.id);
   };
@@ -126,6 +167,10 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, onClos
   const crop = photo?.crop || null;
   const photoWidth = crop ? W / Math.max(crop.w, 0.01) : W;
   const photoHeight = crop ? H / Math.max(crop.h, 0.01) : H;
+  const logoOf = (id: string | undefined) => logos.find((logo) => logo.id === id) || null;
+  const limits = active?.logo
+    ? { min: SOCIAL_STORY_TEXT_LIMITS.logoMinSize, max: SOCIAL_STORY_TEXT_LIMITS.logoMaxSize, step: SOCIAL_STORY_TEXT_LIMITS.logoStep }
+    : { min: SOCIAL_STORY_TEXT_LIMITS.minSize, max: SOCIAL_STORY_TEXT_LIMITS.maxSize, step: SOCIAL_STORY_TEXT_LIMITS.step };
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
@@ -161,87 +206,140 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, onClos
                     ? { position: 'absolute', width: photoWidth, height: photoHeight, left: -crop.x * photoWidth, top: -crop.y * photoHeight }
                     : StyleSheet.absoluteFill} />
               ) : null}
-              {frame?.overlay ? <Image source={{ uri: frame.overlay }} resizeMode="stretch" style={StyleSheet.absoluteFill} /> : null}
-              {frame && frame.overlay === undefined && <ActivityIndicator color={colors.primary.gold} style={styles.loading} />}
+              {showExact ? <Image source={{ uri: exact as string }} resizeMode="stretch" style={StyleSheet.absoluteFill} />
+                : base ? <Image source={{ uri: base }} resizeMode="stretch" style={StyleSheet.absoluteFill} /> : null}
+              {frame && !frame.video && frame.overlay && (base === undefined || (exactKey && exact === undefined && !dragging)) && (
+                <ActivityIndicator color={colors.primary.gold} style={styles.loading} />
+              )}
               {current.map((item) => {
                 const size = item.size * k;
                 const box = item.background === 'box';
                 const look = item.font === 'caption' ? styles.caption : styles.heading;
                 const left = item.x * W - W * 0.44;
                 const top = item.y * H - H / 2;
+                const logo = item.logo ? logoOf(item.logo) : null;
+                const lines = item.logo ? 1 : item.text.split('\n').length;
+                // Napisy z aplikacji: widoczne, dopóki nie ma dokładnego podglądu z serwera (zawsze mierzone — trafienie palcem).
                 return (
-                  <View key={item.id} style={[styles.note, { left, top, width: W * 0.88, height: H }]}>
+                  <View key={item.id} style={[styles.note, { left, top, width: W * 0.88, height: H, opacity: showExact ? 0 : 1 }]}>
+                    {item.background === 'gradient' && (
+                      <View style={{
+                        position: 'absolute', left: -left - W * 0.06, width: W * 1.12, top: H / 2 - (lines * size * 1.24) / 2 - size * 0.9,
+                        height: lines * size * 1.24 + size * 1.8, backgroundColor: shade || '#000000', opacity: 0.6,
+                      }} />
+                    )}
                     <View style={[styles.box, selected === item.id && styles.boxActive]}
                       onLayout={(event) => {
                         const layout = event.nativeEvent.layout;
                         rects.current.set(`${frameIndex}:${item.id}`, { x: layout.x, y: layout.y, width: layout.width, height: layout.height });
                       }}>
-                    <Text style={[look, {
-                      fontSize: size, lineHeight: size * 1.24, color: box ? socialStoryTextContrast(item.color) : item.color,
-                      ...(box ? {
-                        backgroundColor: item.color, paddingHorizontal: size * 0.32, paddingVertical: size * 0.1, borderRadius: size * 0.22, overflow: 'hidden' as const,
-                      } : {}),
-                      ...(item.background === 'shadow' ? {
-                        textShadowColor: 'rgba(0,0,0,0.65)', textShadowOffset: { width: 0, height: size * 0.04 }, textShadowRadius: size * 0.22,
-                      } : {}),
-                    }]}>{item.text}</Text>
+                      {item.logo ? (
+                        <View style={box ? { backgroundColor: item.color, paddingHorizontal: size * 0.22, paddingVertical: size * 0.14, borderRadius: size * 0.16 } : null}>
+                          {logo
+                            ? <Image source={{ uri: logo.src }} resizeMode="contain" style={{ height: size, width: Math.min(W * 0.84, size * (logo.aspect || 3)) }} />
+                            : <View style={{ height: size, width: size * 2 }} />}
+                        </View>
+                      ) : (
+                        <Text style={[look, {
+                          fontSize: size, lineHeight: size * 1.24, color: box ? socialStoryTextContrast(item.color) : item.color,
+                          ...(box ? {
+                            backgroundColor: item.color, paddingHorizontal: size * 0.32, paddingVertical: size * 0.1, borderRadius: size * 0.22, overflow: 'hidden' as const,
+                          } : {}),
+                          ...(item.background === 'shadow' ? {
+                            textShadowColor: 'rgba(0,0,0,0.65)', textShadowOffset: { width: 0, height: size * 0.04 }, textShadowRadius: size * 0.22,
+                          } : {}),
+                        }]}>{item.text}</Text>
+                      )}
                     </View>
                   </View>
                 );
               })}
+              {/* Ramka zaznaczenia także nad dokładnym podglądem. */}
+              {showExact && active && (() => {
+                const rect = rects.current.get(`${frameIndex}:${active.id}`);
+                if (!rect) return null;
+                return (
+                  <View style={[styles.boxActive, styles.selection, {
+                    left: active.x * W - W * 0.44 + rect.x, top: active.y * H - H / 2 + rect.y, width: rect.width, height: rect.height,
+                  }]} />
+                );
+              })()}
             </View>
           </View>
-          <Text style={[styles.muted, { textAlign: 'center' }]}>Przeciągnij napis palcem. Font marki — na grafice po zapisie.</Text>
+          <Text style={[styles.muted, { textAlign: 'center' }]}>Przeciągnij napis palcem. Podgląd w foncie marki pojawia się chwilę po zmianie.</Text>
 
           <View style={styles.row}>
             {current.map((item, index) => (
               <TouchableOpacity key={item.id} style={[styles.chip, selected === item.id && styles.chipActive]} onPress={() => setSelected(item.id)}
                 accessibilityRole="button" accessibilityState={{ selected: selected === item.id }}>
-                <Text style={[styles.chipText, selected === item.id && styles.chipTextActive]} numberOfLines={1}>{index + 1}. {item.text.split('\n')[0]}</Text>
+                <Text style={[styles.chipText, selected === item.id && styles.chipTextActive]} numberOfLines={1}>
+                  {index + 1}. {item.logo ? `Logo${logoOf(item.logo) ? ` · ${logoOf(item.logo)?.label}` : ''}` : item.text.split('\n')[0]}
+                </Text>
               </TouchableOpacity>
             ))}
             {current.length < SOCIAL_STORY_TEXT_LIMITS.count && frame && !frame.video && (
-              <TouchableOpacity style={[styles.chip, styles.add]} onPress={add} accessibilityRole="button">
-                <Feather name="plus" size={14} color={colors.primary.gold} /><Text style={styles.chipTextActive}>Dodaj napis</Text>
-              </TouchableOpacity>
+              <>
+                <TouchableOpacity style={[styles.chip, styles.add]} onPress={() => append(newSocialStoryText(current))} accessibilityRole="button">
+                  <Feather name="plus" size={14} color={colors.primary.gold} /><Text style={styles.chipTextActive}>Dodaj napis</Text>
+                </TouchableOpacity>
+                {logos.length > 0 && (
+                  <TouchableOpacity style={[styles.chip, styles.add]} onPress={() => append(newSocialStoryLogo(current, logos[0].id))} accessibilityRole="button">
+                    <Feather name="image" size={14} color={colors.primary.gold} /><Text style={styles.chipTextActive}>Dodaj logo</Text>
+                  </TouchableOpacity>
+                )}
+              </>
             )}
           </View>
 
           {active && (
             <View style={styles.panel}>
-              <TextInput style={styles.input} value={active.text} multiline maxLength={SOCIAL_STORY_TEXT_LIMITS.length} placeholder="Napis"
-                placeholderTextColor={colors.text.tertiary} onChangeText={(value) => update(active.id, { text: value })} />
-              <View style={styles.row}>
-                {SOCIAL_STORY_TEXT_COLORS.map((color) => (
-                  <TouchableOpacity key={color} onPress={() => update(active.id, { color })} accessibilityRole="button" accessibilityLabel={`Kolor ${color}`}
-                    style={[styles.swatch, { backgroundColor: color }, active.color === color && styles.swatchActive]} />
-                ))}
-              </View>
+              {active.logo ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bar} contentContainerStyle={styles.chips}>
+                  {logos.map((logo) => (
+                    <TouchableOpacity key={logo.id} onPress={() => update(active.id, { logo: logo.id })} accessibilityRole="button" accessibilityLabel={`Logo: ${logo.label}`}
+                      style={[styles.logoOption, active.logo === logo.id && styles.swatchActive]}>
+                      <Image source={{ uri: logo.src }} resizeMode="contain" style={{ width: 84, height: 30 }} />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              ) : (
+                <TextInput style={styles.input} value={active.text} multiline maxLength={SOCIAL_STORY_TEXT_LIMITS.length} placeholder="Napis"
+                  placeholderTextColor={colors.text.tertiary} onChangeText={(value) => update(active.id, { text: value })} />
+              )}
+              {(!active.logo || active.background === 'box') && (
+                <View style={styles.row}>
+                  {SOCIAL_STORY_TEXT_COLORS.map((color) => (
+                    <TouchableOpacity key={color} onPress={() => update(active.id, { color })} accessibilityRole="button" accessibilityLabel={`Kolor ${color}`}
+                      style={[styles.swatch, { backgroundColor: color }, active.color === color && styles.swatchActive]} />
+                  ))}
+                </View>
+              )}
               <View style={styles.row}>
                 {(Object.keys(SOCIAL_STORY_TEXT_BACKGROUNDS) as SocialStoryTextBackground[]).map((value) => (
                   <TouchableOpacity key={value} style={[styles.chip, active.background === value && styles.chipActive]} onPress={() => update(active.id, { background: value })}>
                     <Text style={[styles.chipText, active.background === value && styles.chipTextActive]}>{SOCIAL_STORY_TEXT_BACKGROUNDS[value]}</Text>
                   </TouchableOpacity>
                 ))}
-                {(Object.keys(SOCIAL_STORY_TEXT_FONTS) as SocialStoryTextFont[]).map((value) => (
+                {!active.logo && (Object.keys(SOCIAL_STORY_TEXT_FONTS) as SocialStoryTextFont[]).map((value) => (
                   <TouchableOpacity key={value} style={[styles.chip, active.font === value && styles.chipActive]} onPress={() => update(active.id, { font: value })}>
                     <Text style={[styles.chipText, active.font === value && styles.chipTextActive]}>{SOCIAL_STORY_TEXT_FONTS[value]}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
               <View style={[styles.row, { alignItems: 'center' }]}>
-                <TouchableOpacity style={styles.chip} disabled={active.size <= SOCIAL_STORY_TEXT_LIMITS.minSize} accessibilityLabel="Mniejszy napis"
-                  onPress={() => update(active.id, { size: Math.max(SOCIAL_STORY_TEXT_LIMITS.minSize, active.size - SOCIAL_STORY_TEXT_LIMITS.step) })}>
+                <TouchableOpacity style={styles.chip} disabled={active.size <= limits.min} accessibilityLabel="Mniejszy"
+                  onPress={() => update(active.id, { size: Math.max(limits.min, active.size - limits.step) })}>
                   <Text style={styles.chipText}>A−</Text>
                 </TouchableOpacity>
                 <Text style={styles.muted}>{active.size}</Text>
-                <TouchableOpacity style={styles.chip} disabled={active.size >= SOCIAL_STORY_TEXT_LIMITS.maxSize} accessibilityLabel="Większy napis"
-                  onPress={() => update(active.id, { size: Math.min(SOCIAL_STORY_TEXT_LIMITS.maxSize, active.size + SOCIAL_STORY_TEXT_LIMITS.step) })}>
+                <TouchableOpacity style={styles.chip} disabled={active.size >= limits.max} accessibilityLabel="Większy"
+                  onPress={() => update(active.id, { size: Math.min(limits.max, active.size + limits.step) })}>
                   <Text style={styles.chipText}>A+</Text>
                 </TouchableOpacity>
                 <View style={{ flex: 1 }} />
                 <TouchableOpacity style={styles.link} onPress={() => remove(active.id)} accessibilityRole="button">
-                  <Feather name="trash-2" size={16} color={colors.status.error} /><Text style={[styles.chipText, { color: colors.status.error }]}>Usuń napis</Text>
+                  <Feather name="trash-2" size={16} color={colors.status.error} />
+                  <Text style={[styles.chipText, { color: colors.status.error }]}>{active.logo ? 'Usuń logo' : 'Usuń napis'}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -273,11 +371,13 @@ const styles = StyleSheet.create({
   // Ramka zaznaczenia zawsze zajmuje miejsce (przezroczysta) — zaznaczenie nie przesuwa napisu.
   box: { padding: 2, borderWidth: 1, borderColor: 'transparent', borderRadius: 4, maxWidth: '100%' },
   boxActive: { borderColor: colors.primary.gold, borderStyle: 'dashed' },
+  selection: { position: 'absolute', borderWidth: 1, borderRadius: 4 },
   heading: { fontWeight: '700', textAlign: 'center' },
   caption: { fontWeight: '400', textAlign: 'center' },
   panel: { gap: spacing.sm },
   input: { marginHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border.hover, borderRadius: borderRadius.md, padding: spacing.sm, color: colors.text.primary, backgroundColor: colors.background.tertiary, fontSize: typography.fontSizes.sm, minHeight: 64, textAlignVertical: 'top' },
   swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
   swatchActive: { borderWidth: 3, borderColor: colors.primary.gold },
+  logoOption: { padding: 6, borderRadius: borderRadius.md, borderWidth: 1, borderColor: colors.border.hover, backgroundColor: 'rgba(0,0,0,0.45)' },
   link: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: spacing.xs },
 });

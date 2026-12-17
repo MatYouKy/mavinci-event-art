@@ -534,6 +534,15 @@ struct SocialSpecLogo: Codable, Hashable {
     var aspect: Double?
 }
 
+/// Logo z księgi znaku do napisów relacji (u509, jak `SocialStoryLogoOption`).
+struct SocialStoryLogo: Codable, Hashable, Identifiable {
+    var id: String
+    var label: String
+    var variant: String
+    var src: String
+    var aspect: Double?
+}
+
 /// Część danych szablonu potrzebna na Macu: gotowość, logo i strefy grafiki dla nakładki edytora kadru (styl → format).
 struct SocialSpec: Codable, Hashable {
     var templateId: String
@@ -542,6 +551,8 @@ struct SocialSpec: Codable, Hashable {
     var guides: [String: SocialGuides]
     var styleGuides: [String: [String: SocialGuides]]?
     var defaultStyle: String?
+    /// Logo z księgi znaku do napisów relacji (u509; starszy serwer — brak).
+    var logos: [SocialStoryLogo]?
 
     /// Strefy formatu w stylu grafiki (starszy serwer bez stylów — strefy stylu „Klasyczny”).
     func guides(_ style: SocialGraphicStyle, _ format: SocialFormat) -> SocialGuides? {
@@ -1029,7 +1040,8 @@ enum SocialGraphicStyle: String, CaseIterable, Identifiable {
 // MARK: Napisy na relacji (u508, jak `SocialStoryText` w `socialShared.ts`)
 
 /// Napis w dowolnym miejscu grafiki relacji: środek napisu `x`, `y` (0…1), wielkość w px grafiki 1080×1920, kolor `#rrggbb`,
-/// tło (`none` / `box` — pasek w kolorze napisu / `shadow` — cień) i font (`title` / `caption` z księgi znaku).
+/// tło (`none` / `box` — pasek w kolorze napisu / `shadow` — cień / `gradient` — pas w kolorze marki, u509) i font
+/// (`title` / `caption` z księgi znaku). `logo` (u509) — logo z księgi znaku zamiast tekstu (`size` — wysokość logo).
 struct SocialStoryText: Codable, Hashable, Identifiable {
     var id: String
     var text: String
@@ -1039,10 +1051,21 @@ struct SocialStoryText: Codable, Hashable, Identifiable {
     var color: String
     var background: String
     var font: String
+    var logo: String?
 
     var json: JSONValue {
-        .object(["id": .string(id), "text": .string(text), "x": .number(x), "y": .number(y), "size": .number(size), "color": .string(color),
-                 "background": .string(background), "font": .string(font)])
+        var object: [String: JSONValue] = ["id": .string(id), "text": .string(text), "x": .number(x), "y": .number(y), "size": .number(size),
+                                           "color": .string(color), "background": .string(background), "font": .string(font)]
+        if let logo { object["logo"] = .string(logo) }
+        return .object(object)
+    }
+
+    /// Nowe logo z księgi znaku u góry grafiki, poniżej strefy zasłanianej przez Instagram (jak `newSocialStoryLogo`).
+    static func newLogo(after existing: [SocialStoryText], logo: String) -> SocialStoryText {
+        var index = existing.count + 1
+        while existing.contains(where: { $0.id == "t\(index)" }) { index += 1 }
+        return SocialStoryText(id: "t\(index)", text: "", x: 0.5, y: 0.2, size: socialStoryTextLimits.logoDefaultSize, color: "#ffffff",
+                               background: "none", font: "title", logo: logo.lowercased())
     }
 
     /// Nowy napis na środku grafiki (kolejne niżej), biały z cieniem, font tytułu (jak `newSocialStoryText`).
@@ -1054,8 +1077,9 @@ struct SocialStoryText: Codable, Hashable, Identifiable {
     }
 }
 
-/// Limity napisów (jak `SOCIAL_STORY_TEXT_LIMITS`).
-let socialStoryTextLimits = (count: 6, length: 140, minSize: 28.0, maxSize: 200.0, defaultSize: 76.0, step: 8.0)
+/// Limity napisów (jak `SOCIAL_STORY_TEXT_LIMITS`; logo — u509).
+let socialStoryTextLimits = (count: 6, length: 140, minSize: 28.0, maxSize: 200.0, defaultSize: 76.0, step: 8.0,
+                             logoMinSize: 32.0, logoMaxSize: 640.0, logoDefaultSize: 160.0, logoStep: 16.0)
 /// Kolory napisów (jak `SOCIAL_STORY_TEXT_COLORS`).
 let socialStoryTextColors = ["#ffffff", "#111111", "#d3bb73", "#ffd60a", "#ff453a", "#ff2d92", "#0a84ff", "#30d158"]
 /// Wartość do wyboru (tło, font napisu).
@@ -1065,7 +1089,7 @@ struct SocialStoryTextOption: Hashable {
 }
 /// Tło i font napisu (jak `SOCIAL_STORY_TEXT_BACKGROUNDS` i `SOCIAL_STORY_TEXT_FONTS`).
 let socialStoryTextBackgrounds = [SocialStoryTextOption(key: "none", label: "Bez tła"), SocialStoryTextOption(key: "box", label: "Tło"),
-                                  SocialStoryTextOption(key: "shadow", label: "Cień")]
+                                  SocialStoryTextOption(key: "shadow", label: "Cień"), SocialStoryTextOption(key: "gradient", label: "Gradient")]
 let socialStoryTextFonts = [SocialStoryTextOption(key: "title", label: "Tytuł"), SocialStoryTextOption(key: "caption", label: "Podpis")]
 
 /// Podpowiedzi napisu nad tytułem (jak `SOCIAL_KICKER_SUGGESTIONS`) i limity (jak `SOCIAL_LIMITS.kicker`).

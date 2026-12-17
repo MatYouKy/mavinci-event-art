@@ -7,8 +7,8 @@ pozostali wysyłają ją do akceptacji.
 ## Jak działa
 
 - **Nowa relacja** — CRM („Nowa relacja” obok „Nowy post”), Mac i telefon („Relacja” w szybkim poście): kanały
-  „Instagram — relacja” i „Facebook — relacja”, format 9:16, styl „Samo zdjęcie” (bez logo i napisów). Styl można zmienić
-  na dowolny styl marki (logo, tytuł i podpis z księgi znaku).
+  „Instagram — relacja” i „Facebook — relacja”, format 9:16, domyślny styl marki (u509; wcześniej „Samo zdjęcie”). Styl
+  można zmienić na dowolny styl albo układ marki, także „Samo zdjęcie” (bez logo i napisów).
 - **Klatki** — zdjęcie relacji i kolejne zdjęcia („Klatki relacji”, do 10): każda klatka to osobna relacja, publikowana
   w tej kolejności. Kolejne klatki — ten sam styl, bez tytułu i podpisu (własne napisy — niżej, u508). Post z kanałami postu i relacji publikuje w relacji okładkę
   i kolejne zdjęcia karuzeli jako klatki.
@@ -60,6 +60,22 @@ w szybkiej relacji**.
   relacja na Facebooku nie ma oznaczeń.
 - Zmiana napisów to zmiana treści posta (nowa wersja — jak przy kadrze i tekstach grafiki).
 
+## Kompozycje relacji (u509)
+
+Prośba właściciela (17.12.2026): relacje z kompozycjami jak przy dodawaniu posta — cienie i gradienty, logotypy i font
+z księgi znaku.
+
+- **Nowa relacja** (CRM, Mac, telefon) startuje od domyślnego stylu marki (przyciemnienia, logo, tytuł i podpis w foncie
+  z księgi znaku); „Samo zdjęcie” — do wyboru.
+- **Szybki post i relacja na telefonie** — „Kompozycja”: miniatury wszystkich stylów i układów marki z jednym zdjęciem
+  (wybrane zdjęcie pod warstwą z serwera, z tytułem i podpisem; ★ — domyślny styl marki) zamiast „Samo zdjęcie / Logo i napisy”.
+  Miniatury: `op=overlay` z `thumb` (ćwierć rozdzielczości).
+- **Napisy**: tło „Gradient” — pas przez całą szerokość grafiki w kolorze przyciemnienia marki, zanikający w górę i w dół;
+  „Dodaj logo” — logo z księgi znaku marki (wybór wariantu, wysokość, cień albo tabliczka w kolorze) w dowolnym miejscu.
+  Pliki logo osadzane w renderze jak logo szablonu; nowy plik logo w księdze znaku — nowa grafika.
+- **Podgląd napisów na telefonie** — warstwa z serwera z napisami w foncie z księgi znaku (chwilę po zmianie); podczas
+  przeciągania i pisania — napisy rysowane w aplikacji.
+
 ## Migracje
 
 `20261217190000_social_story_texts.sql` — napisy na relacji: `texts jsonb` w `social_post_variants` i `social_post_slides`
@@ -88,6 +104,10 @@ przerywa się, gdy definicja wygląda inaczej), `social_metrics_due` (bez relacj
   `tests/social-video.test.mts`), publikacja (`socialMeta.server.ts`), wgrywanie: CRM `uploadSocialVideo` (`socialApi.ts`,
   okładka z `materialsApi.ts`), Mac `SocialStore.uploadVideo` (`MaterialMedia`, `MaterialsTransfer`), telefon `uploadSocialVideo`
   (`mobile/src/lib/socialApi.ts`).
+- Kompozycje (u509): `newSocialStoryLogo`, `SocialStoryLogoOption` (`socialShared.ts`), gradient i logo w napisach
+  (`socialGraphic.ts`), logo marki w `graphicSpec` i renderze (`socialTemplate.server.ts`), CRM `SocialStoryTexts.tsx`,
+  Mac `storyTextsPanel`, telefon `SocialStoryTextsModal.tsx` (podgląd z serwera), `SocialCompositionPicker.tsx` (szybki post
+  i relacja).
 - Napisy (u508): `SocialStoryText`, `normalizeSocialStoryTexts`, `newSocialStoryText` (`socialShared.ts`, test
   `tests/social-story-texts.test.mts`), warstwa napisów w grafice (`socialGraphic.ts`), zapis i render (`socialPosts.server.ts`,
   `socialTemplate.server.ts`, także `op=overlay`), CRM `SocialStoryTexts.tsx`, Mac `SocialPostEditorView.swift`

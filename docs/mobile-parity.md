@@ -3899,3 +3899,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Telefon**: karta posta — „Napisy na relacji” (edytor na całym ekranie: klatki, napis przeciągany palcem, kolor, tło, font, A− / A+; podgląd z warstwą szablonu z serwera); szybka relacja — „Oznacz konta w relacji (@)” z podpowiedziami kont.
 - **Serwer**: `texts` w grafikach i klatkach relacji (zapis, render, `op=overlay`). Opis: `docs/social-stories.md`.
 - **Migracja 20261217190000** (uruchomić przed wdrożeniem, po 20261217180000).
+
+## u509 — Social media: kompozycje relacji (gradient i logo w napisach, font marki w podglądzie, wybór kompozycji)
+
+- **CRM**: nowa relacja startuje od domyślnego stylu marki; napisy — tło „Gradient” (pas w kolorze marki) i „Dodaj logo” (logo z księgi znaku, wariant, wysokość, cień albo tabliczka).
+- **Mac**: to samo — domyślny styl marki w nowej relacji, „Gradient” i „Dodaj logo” w panelu „Napisy” (podgląd z serwera).
+- **Telefon**: szybki post i relacja — „Kompozycja” z miniaturami stylów i układów marki (domyślny styl marki); edytor napisów — „Gradient”, „Dodaj logo”, podgląd z serwera w foncie z księgi znaku.
+- **Serwer**: logo marki w `spec.logos`, logo i gradient w renderze napisów, `op=overlay` z `thumb` (bez migracji). Opis: `docs/social-stories.md`.

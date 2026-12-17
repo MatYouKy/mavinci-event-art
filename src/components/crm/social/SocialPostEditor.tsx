@@ -1051,7 +1051,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
 
               {storyTexts && (
                 <SocialStoryTexts texts={storyTexts.texts} onChange={storyTexts.onChange} selected={storyTextSel} onSelect={setStoryTextSel}
-                  disabled={!editable} label={storyTexts.label} />
+                  disabled={!editable} label={storyTexts.label} logos={detail.spec?.logos || []} />
               )}
 
               <div className="space-y-3 border-t border-[#d3bb73]/10 pt-4">

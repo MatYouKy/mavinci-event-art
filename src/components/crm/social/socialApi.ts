@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabase/browser';
 import type { SocialLayoutDefinition } from '@/lib/social/socialLayout';
-import type { SocialAccess, SocialAssetSource, SocialAssetStatus, SocialBrandInterest, SocialChannel, SocialCommentPlatform, SocialConsentSource, SocialConsentStatus, SocialCrop, SocialCrops, SocialFormat, SocialGraphicStyle, SocialMention, SocialMetricValues, SocialPlace, SocialPostAction, SocialPostStatus, SocialPostTags, SocialStoryText } from '@/lib/social/socialShared';
+import type { SocialAccess, SocialAssetSource, SocialAssetStatus, SocialBrandInterest, SocialChannel, SocialCommentPlatform, SocialConsentSource, SocialConsentStatus, SocialCrop, SocialCrops, SocialFormat, SocialGraphicStyle, SocialMention, SocialMetricValues, SocialPlace, SocialPostAction, SocialPostStatus, SocialPostTags, SocialStoryLogoOption, SocialStoryText } from '@/lib/social/socialShared';
 import type { SocialTemplateSettings } from '@/lib/social/socialGraphic';
 import { clientThumbnail, putObject } from '../materials/materialsApi';
 
@@ -126,6 +126,8 @@ export type SocialSpec = {
   titleFont: { family: string; src: string | null }; captionFont: { family: string; src: string | null };
   colors: { overlay: string; accent: string; text: string }; settings: SocialTemplateSettings; guides: Record<SocialFormat, SocialGuides>;
   styleGuides?: Record<SocialGraphicStyle, Record<SocialFormat, SocialGuides>>; defaultStyle?: SocialGraphicStyle;
+  /** Logo z księgi znaku do napisów relacji (u509; starszy serwer — brak). */
+  logos?: SocialStoryLogoOption[];
 };
 export type SocialVariant = {
   id: string; format: SocialFormat; assetId: string | null; crop: SocialCrop | null; effectiveCrop: SocialCrop | null; headline: string; subline: string;

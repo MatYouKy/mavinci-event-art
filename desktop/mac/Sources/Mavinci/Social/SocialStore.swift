@@ -399,14 +399,14 @@ struct SocialLibraryFilter: Equatable {
         }
     }
 
-    /// Relacja na Instagramie i Facebooku (u505): 9:16, styl „Samo zdjęcie”; zdjęcie i kolejne klatki — w kreatorze.
+    /// Relacja na Instagramie i Facebooku (u505): 9:16, domyślny styl marki (u509; „Samo zdjęcie” — do wyboru w kreatorze);
+    /// zdjęcie i kolejne klatki — w kreatorze.
     func createStory(assetID: String? = nil) async {
         guard let companyID = home?.company.id else { return }
         var body: [String: JSONValue] = [
             "companyId": .string(companyID),
             "channels": .array([.string(SocialChannel.instagramStory.rawValue), .string(SocialChannel.facebookStory.rawValue)]),
             "formats": .array([.string(SocialFormat.story.rawValue)]),
-            "graphicStyle": .string(SocialGraphicStyle.photo.rawValue),
             "title": .string("Relacja"),
         ]
         if let assetID { body["assetId"] = .string(assetID) }
