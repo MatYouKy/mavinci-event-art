@@ -397,6 +397,24 @@ struct SocialLibraryFilter: Equatable {
         }
     }
 
+    /// Relacja na Instagramie i Facebooku (u505): 9:16, styl „Samo zdjęcie”; zdjęcie i kolejne klatki — w kreatorze.
+    func createStory(assetID: String? = nil) async {
+        guard let companyID = home?.company.id else { return }
+        var body: [String: JSONValue] = [
+            "companyId": .string(companyID),
+            "channels": .array([.string(SocialChannel.instagramStory.rawValue), .string(SocialChannel.facebookStory.rawValue)]),
+            "formats": .array([.string(SocialFormat.story.rawValue)]),
+            "graphicStyle": .string(SocialGraphicStyle.photo.rawValue),
+            "title": .string("Relacja"),
+        ]
+        if let assetID { body["assetId"] = .string(assetID) }
+        if let detail = await runDetail("Tworzę relację", "createPost", body,
+                                        success: assetID == nil ? "Utworzono relację — dodaj zdjęcie i kolejne klatki" : "Utworzono relację") {
+            tab = .calendar
+            openedPostID = detail.post.id
+        }
+    }
+
     /// Siatka profilu (domyślnie baner z 3 kafelków; kształt i układ zmienisz w kreatorze) albo panorama — jak w CRM.
     func createCanvas() async {
         guard let companyID = home?.company.id else { return }
@@ -455,6 +473,19 @@ struct SocialLibraryFilter: Equatable {
                                            success: nil, timeout: 300) else { return nil }
         switch result.publishResult?.status {
         case "published": workspace?.succeed("Post opublikowany")
+        case "failed": workspace?.error = result.publishResult?.error ?? "Publikacja nie powiodła się."
+        default: workspace?.notice = "Publikacja trwa — karta odświeży się sama."
+        }
+        return result
+    }
+
+    /// „Opublikuj relację” (u505) — bez akceptacji (uprawnienie „Publikacja”): zatwierdzenie i publikacja od razu.
+    @discardableResult func publishStory(_ detail: SocialPostDetail) async -> SocialPostDetail? {
+        guard let result = await runDetail("Publikuję relację", "publishStory",
+                                           ["id": .string(detail.post.id), "revision": .number(Double(detail.post.revision))],
+                                           success: nil, timeout: 300) else { return nil }
+        switch result.publishResult?.status {
+        case "published": workspace?.succeed("Relacja opublikowana")
         case "failed": workspace?.error = result.publishResult?.error ?? "Publikacja nie powiodła się."
         default: workspace?.notice = "Publikacja trwa — karta odświeży się sama."
         }

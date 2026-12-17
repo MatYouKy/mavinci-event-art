@@ -10,6 +10,7 @@ import { syncSocialMetrics, warsawDate } from './socialMetrics.server';
 import { brandInterestFor, brandRange, refreshBrandInterest, saveBrandTerms } from './socialBrand.server';
 import {
   SOCIAL_BEST_TIMES_MIN_POSTS, SOCIAL_BEST_TIMES_MIN_SAMPLE, SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, SOCIAL_FORMATS, SOCIAL_METRICS,
+  isSocialStoryChannel,
   SOCIAL_STATS_RANGES, SOCIAL_TIME_BANDS, SOCIAL_WEEKDAYS, formatSocialNumber, formatSocialPercent, socialChangeLabel,
   socialEngagementRate, socialMetricsFromRow, socialPeriodLabel, socialPlural, socialSlotLabel, socialTimeBand,
   type SocialAccess, type SocialBrandInterest, type SocialChannel, type SocialMetricValues,
@@ -102,12 +103,15 @@ function totalsOf(rows: Row[]): SocialTotals {
 export type SocialBestTime = { weekday: number; band: number; label: string; posts: number; rate: number; avgReach: number; avgInteractions: number };
 export type SocialBestTimes = { sample: number; minSample: number; cells: SocialBestTime[]; top: SocialBestTime[] };
 
+/** Relacje (Instagram, Facebook — u505) — poza najlepszymi porami publikacji (filtr PostgREST `not in`). */
+const STORY_CHANNELS_FILTER = '(instagram_story,facebook_story)';
+
 /** Najlepsze pory z własnych wyników: posty w feedzie (bez relacji), średni wskaźnik zaangażowania w porze. */
 function bestTimesOf(rows: Row[]): SocialBestTimes {
   const cells = new Map<string, { weekday: number; band: number; posts: number; rate: number; reach: number; interactions: number }>();
   let sample = 0;
   for (const row of rows) {
-    if (row.channel === 'instagram_story') continue;
+    if (isSocialStoryChannel(row.channel)) continue;
     const metrics = socialMetricsFromRow(isObject(row.metrics) ? row.metrics : null);
     const rate = socialEngagementRate(metrics);
     const slot = warsawSlot(row.published_at);
@@ -351,7 +355,7 @@ export async function socialStats(ctx: NativeContext, params: URLSearchParams): 
     ctx.supabase.from('social_publications').select(PUBLICATION_FIELDS).eq('company_id', company.id).eq('status', 'published')
       .gte('published_at', previousFrom.toISOString()).order('published_at', { ascending: false }).limit(1000),
     ctx.supabase.from('social_publications').select('channel, published_at, metrics').eq('company_id', company.id).eq('status', 'published')
-      .neq('channel', 'instagram_story').gte('published_at', new Date(now - BEST_TIMES_DAYS * DAY).toISOString()).limit(1000),
+      .not('channel', 'in', STORY_CHANNELS_FILTER).gte('published_at', new Date(now - BEST_TIMES_DAYS * DAY).toISOString()).limit(1000),
     ctx.supabase.rpc('social_metrics_timeline', { p_company: company.id, p_from: warsawDate(from), p_to: warsawDate(new Date(now)) }),
     ctx.supabase.from('marketing_ai_insights').select(REPORT_LIST_FIELDS).eq('company_id', company.id).eq('kind', 'social_weekly')
       .order('period_start', { ascending: false }).limit(12),
@@ -670,7 +674,7 @@ export async function generateSocialWeeklyReport(options: { companyId: string; w
     admin.from('social_publications').select(PUBLICATION_FIELDS).eq('company_id', companyId).eq('status', 'published')
       .gte('published_at', previousAt).lt('published_at', endAt).limit(1000),
     admin.from('social_publications').select('channel, published_at, metrics').eq('company_id', companyId).eq('status', 'published')
-      .neq('channel', 'instagram_story').gte('published_at', new Date(Date.parse(endAt) - BEST_TIMES_DAYS * DAY).toISOString())
+      .not('channel', 'in', STORY_CHANNELS_FILTER).gte('published_at', new Date(Date.parse(endAt) - BEST_TIMES_DAYS * DAY).toISOString())
       .lt('published_at', endAt).limit(1000),
     admin.from('social_comments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).is('parent_external_id', null)
       .eq('is_own', false).gte('commented_at', startAt).lt('commented_at', endAt),

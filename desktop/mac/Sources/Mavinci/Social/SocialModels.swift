@@ -36,13 +36,15 @@ enum SocialFormat: String, Codable, CaseIterable, Identifiable, Hashable {
 }
 
 enum SocialChannel: String, Codable, CaseIterable, Identifiable, Hashable {
-    case instagramFeed = "instagram_feed", instagramStory = "instagram_story", facebookFeed = "facebook_feed", linkedinPage = "linkedin_page"
+    case instagramFeed = "instagram_feed", instagramStory = "instagram_story", facebookFeed = "facebook_feed", facebookStory = "facebook_story"
+    case linkedinPage = "linkedin_page"
     var id: String { rawValue }
     var label: String {
         switch self {
         case .instagramFeed: return "Instagram — post"
         case .instagramStory: return "Instagram — relacja"
         case .facebookFeed: return "Facebook — post"
+        case .facebookStory: return "Facebook — relacja"
         case .linkedinPage: return "LinkedIn — post"
         }
     }
@@ -50,10 +52,14 @@ enum SocialChannel: String, Codable, CaseIterable, Identifiable, Hashable {
     var formats: [SocialFormat] {
         switch self {
         case .instagramFeed: return [.portrait, .square]
-        case .instagramStory: return [.story]
+        case .instagramStory, .facebookStory: return [.story]
         case .facebookFeed, .linkedinPage: return [.landscape, .portrait, .square]
         }
     }
+    /// Kanał relacji (Instagram, Facebook) — każda klatka to osobna relacja (u505).
+    var isStory: Bool { self == .instagramStory || self == .facebookStory }
+    /// Relacja — post wyłącznie z kanałami relacji (jak `socialIsStory`).
+    static func isStory(_ channels: Set<SocialChannel>) -> Bool { !channels.isEmpty && channels.allSatisfy(\.isStory) }
     /// Kanał publikowany przez Meta (Facebook, Instagram); LinkedIn — osobna integracja marki (`isMetaChannel`).
     var isMeta: Bool { self != .linkedinPage }
     func format(in available: [SocialFormat]) -> SocialFormat? { formats.first { available.contains($0) } }
@@ -896,9 +902,10 @@ struct SocialSlot: Codable, Hashable {
     func format(_ format: SocialFormat) -> Format? { formats.first { $0.format == format } }
 }
 
-/// Karuzela: najwyżej 9 kolejnych zdjęć (Instagram — 10 w poście), tylko formaty feedu (`SOCIAL_SLIDE_FORMATS`).
+/// Karuzela i klatki relacji: najwyżej 9 kolejnych zdjęć (Instagram — 10 w poście), formaty feedu i relacji 9:16
+/// (`SOCIAL_SLIDE_FORMATS`).
 let socialSlidesLimit = 9
-let socialSlideFormats: [SocialFormat] = [.portrait, .square, .landscape]
+let socialSlideFormats: [SocialFormat] = [.portrait, .square, .story, .landscape]
 
 struct SocialAiSuggestion: Codable, Hashable {
     var caption: String
@@ -976,7 +983,7 @@ struct SocialAssistReply: Codable {
 // MARK: Style grafik (te same wartości co `SOCIAL_GRAPHIC_STYLES` w `src/lib/social/socialShared.ts`)
 
 enum SocialGraphicStyle: String, CaseIterable, Identifiable {
-    case classic, frame, mat, cinema, vignette, cover
+    case classic, frame, mat, cinema, vignette, cover, photo
     var id: String { rawValue }
 
     init(raw: String?) { self = raw.flatMap { SocialGraphicStyle(rawValue: $0) } ?? .classic }
@@ -989,6 +996,7 @@ enum SocialGraphicStyle: String, CaseIterable, Identifiable {
         case .cinema: return "Kino"
         case .vignette: return "Winieta"
         case .cover: return "Okładka"
+        case .photo: return "Samo zdjęcie"
         }
     }
 
@@ -1000,6 +1008,7 @@ enum SocialGraphicStyle: String, CaseIterable, Identifiable {
         case .cinema: return "Kinowe pasy u góry i u dołu: logo na górnym pasie, tytuł i podpis na dolnym."
         case .vignette: return "Ciemna winieta wokół kadru — mocniejszy nastrój i uwaga na środku zdjęcia."
         case .cover: return "Układ okładki: logo w rogu, duży tytuł wyrównany do lewej."
+        case .photo: return "Zdjęcie bez logo i napisów — relacja „na żywo” z eventu."
         }
     }
 }
@@ -1246,6 +1255,8 @@ struct SocialPostDetail: Codable {
     var access: SocialAccess
     var actions: [SocialPostAction]
     var canPublishNow: Bool?
+    /// „Opublikuj relację” bez akceptacji (u505; starszy serwer — brak).
+    var canPublishStory: Bool?
     var variants: [SocialVariant]
     /// Karuzela (starszy serwer — brak).
     var slides: [SocialSlide]?

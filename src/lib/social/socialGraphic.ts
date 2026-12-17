@@ -274,9 +274,11 @@ export function socialLayoutGuides(settings: SocialTemplateSettings, format: Soc
   const rect = (x: number, y: number, w: number, h: number): SocialGuideRect => ({
     x: round(x / layout.width), y: round(y / layout.height), w: round(w / layout.width), h: round(h / layout.height),
   });
+  // Samo zdjęcie — bez logo i tekstów: puste ramki (edytor kadru pokazuje tylko strefy relacji).
+  const bare = style === 'photo';
   return {
-    logo: rect(logo.x, logo.y, logo.w, logo.h),
-    text: rect(textLeft, textTop, layout.textMaxWidth, textBottom - textTop),
+    logo: bare ? rect(0, 0, 0, 0) : rect(logo.x, logo.y, logo.w, logo.h),
+    text: bare ? rect(0, 0, 0, 0) : rect(textLeft, textTop, layout.textMaxWidth, textBottom - textTop),
     unsafeTop: layout.insetTop > 0 ? rect(0, 0, layout.width, layout.insetTop) : null,
     unsafeBottom: layout.insetBottom > 0 ? rect(0, layout.height - layout.insetBottom, layout.width, layout.insetBottom) : null,
     /** Widoczna część zdjęcia — poza nią passe-partout albo kinowe pasy (`null` — zdjęcie na całej grafice). */
@@ -371,6 +373,8 @@ export function buildSocialGraphicHtml(input: SocialGraphicInput): string {
   const bottomTint = overlay.map((channel) => channel * (1 - input.settings.bottomShade.darken)) as [number, number, number];
   const cx = W / 2;
   const background = input.transparent ? 'transparent' : css(overlay, 1);
+  // Samo zdjęcie (u505): bez przyciemnień, logo i napisów — relacja „na żywo” z eventu.
+  const bare = style === 'photo';
 
   let photo = '';
   if (input.photo) {
@@ -430,7 +434,7 @@ export function buildSocialGraphicHtml(input: SocialGraphicInput): string {
 
   let logo = '';
   let logoCss = '';
-  if (input.logo) {
+  if (input.logo && !bare) {
     const src = input.logo.src.replaceAll('"', '%22');
     if (layout.logo.mode === 'width') {
       logo = `<img id="logo" alt="" src="${src}">`;
@@ -453,7 +457,7 @@ export function buildSocialGraphicHtml(input: SocialGraphicInput): string {
   const svgParts: string[] = [];
   const titleFamily = fontStack('MvSocialTitle', input.titleFont);
   const captionFamily = fontStack('MvSocialCaption', input.captionFont);
-  if (kicker && layout.kicker) {
+  if (kicker && layout.kicker && !bare) {
     svgParts.push(textNode('kicker', kicker, layout.kicker, css(accent, 1), captionFamily));
     if (layout.align === 'center') {
       const height = Math.max(1, 1.2 * s);
@@ -462,17 +466,17 @@ export function buildSocialGraphicHtml(input: SocialGraphicInput): string {
       svgParts.push(`<rect id="kicker-r" x="0" y="${y.toFixed(2)}" width="0" height="${height.toFixed(2)}" fill="${css(accent, 0.8)}"/>`);
     }
   }
-  if (headline) {
+  if (headline && !bare) {
     svgParts.push(textNode('title', headline, layout.title, css(text, 1), titleFamily));
   }
-  if ((headline || subline) && layout.line.width > 0) {
+  if ((headline || subline) && layout.line.width > 0 && !bare) {
     svgParts.push(`<rect x="${layout.line.x.toFixed(2)}" y="${layout.line.top.toFixed(2)}" width="${layout.line.width.toFixed(2)}" height="${layout.line.height.toFixed(2)}" fill="${css(accent, 1)}"/>`);
   }
-  if (subline) {
+  if (subline && !bare) {
     svgParts.push(textNode('caption', subline, layout.caption, css(accent, 1), captionFamily));
   }
 
-  const fontLoads = [
+  const fontLoads = bare ? [] : [
     headline && input.titleFont.src ? `document.fonts.load(${JSON.stringify(`${layout.title.size.toFixed(0)}px MvSocialTitle`)},${JSON.stringify(headline)})` : '',
     subline && input.captionFont.src ? `document.fonts.load(${JSON.stringify(`${layout.caption.size.toFixed(0)}px MvSocialCaption`)},${JSON.stringify(subline)})` : '',
     kicker && layout.kicker && input.captionFont.src ? `document.fonts.load(${JSON.stringify(`${layout.kicker.size.toFixed(0)}px MvSocialCaption`)},${JSON.stringify(kicker)})` : '',

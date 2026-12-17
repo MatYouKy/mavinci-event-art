@@ -65,9 +65,10 @@ export type RootStackParamList = {
   SocialMedia: { segment?: 'comments' | 'stats'; report?: string } | undefined;
   /** `comments` — z powiadomienia o komentarzach (przewinięcie do komentarzy). */
   SocialPost: { postId: string; comments?: boolean };
-  /** Szybki post lub relacja z szablonu; parametry — zdjęcie z biblioteki, marka i wydarzenie. */
+  /** Szybki post lub relacja z szablonu; parametry — zdjęcie z biblioteki, marka i wydarzenie; `kind: 'story'` — relacja (u505). */
   SocialQuickPost: {
     companyId?: string | null; assetId?: string; assetThumb?: string | null; eventId?: string | null; eventName?: string | null;
+    kind?: 'post' | 'story';
   } | undefined;
   /** Marketing → Realizacje: portfolio strony (kopie robocze, SEO, publikacja). */
   /** `eventId` — szkic realizacji z karty eventu („Dodaj realizację do portfolio”). */

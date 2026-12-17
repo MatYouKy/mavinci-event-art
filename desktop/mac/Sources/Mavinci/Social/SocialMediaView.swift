@@ -86,6 +86,8 @@ import SwiftUI
             if home.access.create {
                 Button { Task { await store.createCanvas() } } label: { Label("Siatka / panorama", systemImage: "square.grid.3x3") }
                     .help("Jedna duża grafika pocięta na kafelki siatki profilu albo slajdy panoramy")
+                Button { Task { await store.createStory() } } label: { Label("Nowa relacja", systemImage: "iphone") }
+                    .help("Relacja na Instagramie i Facebooku — zdjęcia z tego, co dzieje się teraz")
                 Button { Task { await store.createPost() } } label: { Label("Nowy post", systemImage: "plus") }.buttonStyle(.borderedProminent)
             }
         }

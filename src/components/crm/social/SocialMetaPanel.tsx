@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { AlertTriangle, CalendarClock, CheckCircle2, CircleDashed, ExternalLink, Facebook, Instagram, Linkedin, RefreshCw, XCircle } from 'lucide-react';
 import {
   SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, SOCIAL_METRICS, SOCIAL_METRIC_HINTS, SOCIAL_METRIC_LABELS, SOCIAL_PUBLICATION_STATUS_LABELS,
-  formatSocialNumber, formatSocialPercent, isMetaChannel, type SocialAccess, type SocialChannel,
+  formatSocialNumber, formatSocialPercent, isMetaChannel, isSocialStoryChannel, type SocialAccess, type SocialChannel,
 } from '@/lib/social/socialShared';
 import type { SocialMetaStatus, SocialPostDetail } from './socialApi';
 import { cardClass, dateTimeLabel } from './socialUi';
@@ -89,10 +89,14 @@ export function MetaPublishPanel({ detail, onRefreshMetrics }: { detail: SocialP
       )}
       <ul className="space-y-1.5 text-xs">
         {post.channels.map((channel) => {
-          // Siatka profilu: osobny post Instagram na kafelek — stan zbiorczy i lista kafelków.
-          const tileRows = detail.canvas?.mode === 'grid'
+          // Siatka profilu: osobny post Instagram na kafelek; relacja z kilkoma klatkami: osobna relacja na klatkę (u505) —
+          // stan zbiorczy i lista kafelków / klatek.
+          const frames = isSocialStoryChannel(channel);
+          const tileRows = detail.canvas?.mode === 'grid' || frames
             ? publications.filter((item) => item.channel === channel && (item.tile || 0) > 0).sort((a, b) => (a.tile || 0) - (b.tile || 0)) : [];
-          const tileTotal = detail.canvas?.mode === 'grid' ? detail.canvas.tiles : 0;
+          const tileTotal = detail.canvas?.mode === 'grid' ? detail.canvas.tiles
+            : frames && tileRows.length ? Math.max(tileRows.length, Math.min(10, 1 + (detail.slides?.length || 0))) : 0;
+          const tileLabel = frames ? 'Klatka' : 'Kafelek';
           const tilesPublished = tileRows.filter((item) => item.status === 'published').length;
           const publication = tileTotal
             ? (tileRows.length ? { ...(tileRows.find((item) => item.status !== 'published') || tileRows[0]), status: tilesPublished === tileTotal ? 'published' : tileRows.some((item) => item.status === 'failed') ? 'failed' : tileRows.some((item) => item.status === 'sending') ? 'sending' : 'pending' } : undefined)
@@ -109,7 +113,7 @@ export function MetaPublishPanel({ detail, onRefreshMetrics }: { detail: SocialP
                 <span className="font-medium">{SOCIAL_CHANNEL_LABELS[channel]}</span>
                 <span className="text-[#e5e4e2]/45">
                   {publication ? SOCIAL_PUBLICATION_STATUS_LABELS[publication.status] || publication.status : manual ? 'publikacja ręczna' : problem ? 'niegotowy' : 'gotowy'}
-                  {tileTotal ? ` · ${tilesPublished}/${tileTotal} kafelków` : ''}
+                  {tileTotal ? ` · ${tilesPublished}/${tileTotal} ${frames ? 'klatek' : 'kafelków'}` : ''}
                 </span>
                 <span className="flex-1" />
                 {!tileTotal && publication?.permalink && <a href={publication.permalink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#d3bb73] hover:underline">Otwórz<ExternalLink className="h-3 w-3" /></a>}
@@ -118,9 +122,9 @@ export function MetaPublishPanel({ detail, onRefreshMetrics }: { detail: SocialP
                 <div className="mt-1 flex flex-wrap gap-1">
                   {tileRows.map((item) => (
                     item.permalink
-                      ? <a key={item.tile} href={item.permalink} target="_blank" rel="noreferrer" className="rounded border border-emerald-400/30 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:underline">Kafelek {item.tile}</a>
+                      ? <a key={item.tile} href={item.permalink} target="_blank" rel="noreferrer" className="rounded border border-emerald-400/30 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:underline">{tileLabel} {item.tile}</a>
                       : <span key={item.tile} title={item.error || ''} className={`rounded border px-1.5 py-0.5 text-[10px] ${item.status === 'failed' ? 'border-red-400/30 text-red-200' : 'border-[#d3bb73]/15 text-[#e5e4e2]/50'}`}>
-                        Kafelek {item.tile}: {SOCIAL_PUBLICATION_STATUS_LABELS[item.status] || item.status}
+                        {tileLabel} {item.tile}: {SOCIAL_PUBLICATION_STATUS_LABELS[item.status] || item.status}
                       </span>
                   ))}
                 </div>

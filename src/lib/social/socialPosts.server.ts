@@ -13,7 +13,8 @@ import {
 import {
   SOCIAL_CHANNELS, SOCIAL_FORMATS, SOCIAL_LIMITS, SOCIAL_SLIDE_FORMATS, channelFormat, defaultFormatsForChannels, effectiveCrop, fitCrop, formatSlug,
   SOCIAL_CHANNEL_LABELS, isSocialAiGoal, isSocialAiLength, isSocialAiRewrite, isSocialAiTone, isSocialChannel, isSocialCrop, isSocialFormat,
-  isSocialGraphicStyle, normalizeHashtags, socialCanPublishNow, socialCommentPlatform, socialConsentAllows, socialPostActions,
+  isSocialGraphicStyle, isSocialStoryChannel, normalizeHashtags, socialCanPublishNow, socialCanPublishStory, socialCommentPlatform,
+  socialConsentAllows, socialIsStory, socialPostActions,
   socialPublicationText, socialEngagementRate, socialMetricsFromRow,
   type SocialAccess, type SocialChannel, type SocialCommentPlatform, type SocialMetricValues, type SocialCrop, type SocialFormat, type SocialGraphicStyle, type SocialPostAction,
   type SocialPostStatus, SOCIAL_NOTIFICATION_PREFERENCES, SOCIAL_TAG_LIMITS, type SocialMention, type SocialNotificationPreferences,
@@ -365,7 +366,7 @@ const variantsCanvas = (variants: Row[]): SocialCanvas | null => variants.map((v
 /** Kanały dozwolone dla dużej grafiki: siatka — tylko feed Instagram; panorama — bez relacji. */
 function canvasChannels(canvas: SocialCanvas, channels: SocialChannel[]): SocialChannel[] {
   if (canvas.mode === 'grid') return ['instagram_feed'];
-  const allowed = channels.filter((channel) => channel !== 'instagram_story');
+  const allowed = channels.filter((channel) => !isSocialStoryChannel(channel));
   return allowed.length ? allowed : ['instagram_feed', 'facebook_feed'];
 }
 
@@ -469,6 +470,8 @@ export type SocialPostDetail = {
   actions: SocialPostAction[];
   /** „Opublikuj teraz” / „Ponów publikację” (publikujący, zatwierdzona wersja). */
   canPublishNow: boolean;
+  /** „Opublikuj relację” bez akceptacji (publikujący, relacja przed zatwierdzeniem — u505). */
+  canPublishStory: boolean;
   variants: SocialVariantDTO[];
   /** Kolejne zdjęcia karuzeli (feed Instagram i Facebook) — okładka to `variants`. */
   slides: SocialSlideDTO[];
@@ -547,13 +550,13 @@ function metaProblems(
     const problem = account ? account.channels[channel].problem
       : `nie udało się sprawdzić połączenia z ${channel === 'linkedin_page' ? 'LinkedIn' : 'Meta'}.`;
     const format = channelFormat(channel, renderedFormats);
-    const slidesMissing = channel !== 'instagram_story' && format
-      && slides.some((slide) => !slide.formats.some((item) => item.format === format && item.renderedUrl));
+    const slidesMissing = format && slides.some((slide) => !slide.formats.some((item) => item.format === format && item.renderedUrl));
     return [
       problem ? `${label}: ${problem}` : null,
       tilesReady === null ? (format ? null : `${label}: brak wygenerowanej grafiki — zapisz post.`)
         : tilesReady ? null : `${label}: brak aktualnych kafelków — zapisz post.`,
-      tilesReady === null && slidesMissing ? `${label}: brak grafik karuzeli — zapisz post.` : null,
+      tilesReady === null && slidesMissing
+        ? `${label}: brak grafik ${isSocialStoryChannel(channel) ? 'klatek relacji' : 'karuzeli'} — zapisz post.` : null,
     ].filter((item): item is string => Boolean(item));
   });
 }
@@ -755,6 +758,7 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
       status: listItem.status, authorId: listItem.authorId, revision: listItem.revision, approvedRevision: listItem.approvedRevision,
     }, access, { partial: publications.some((publication) => publication.status === 'published') }),
     canPublishNow: socialCanPublishNow(listItem, access),
+    canPublishStory: socialCanPublishStory(listItem, access),
     variants: variantDTOs,
     slides: slideDTOs,
     layout: postLayout,
@@ -1670,12 +1674,12 @@ export async function postPackage(ctx: NativeContext, id: string): Promise<{ fil
   const formats = variants.map((variant) => variant.format as SocialFormat);
   const guide = channels.map((channel) => {
     const format = channelFormat(channel, formats);
-    const extra = format && channel !== 'instagram_story'
+    const extra = format
       ? slides.filter((slide) => slide.format === format).map((slide) => `${base}-${formatSlug(format)}-${Number(slide.position) + 1}.jpg`)
       : [];
     const label = SOCIAL_CHANNEL_LABELS[channel];
     const first = format ? `${base}-${formatSlug(format)}.jpg` : 'brak grafiki';
-    return `${label}: ${extra.length ? `karuzela — ${[first, ...extra].join(', ')}` : first}`;
+    return `${label}: ${extra.length ? `${isSocialStoryChannel(channel) ? 'klatki relacji' : 'karuzela'} — ${[first, ...extra].join(', ')}` : first}`;
   }).join('\n');
   files.push({ name: 'opis.txt', data: Buffer.from(`${socialPublicationText(text(row.caption), hashtags)}\n\n---\n${guide}\n`, 'utf8') });
   return { fileName: `${base}.zip`, zip: createZip(files) };
@@ -1830,6 +1834,25 @@ export async function publishNow(ctx: NativeContext, body: Row) {
     ...detail,
     publishResult: result ? { status: result.status, error: result.error } : { status: 'publishing', error: null },
   };
+}
+
+/**
+ * „Opublikuj relację” (u505, decyzja właściciela 17.12.2026): osoba z uprawnieniem „Publikacja” publikuje relację od razu,
+ * bez akceptacji — zatwierdzenie (`publish_story`, z adnotacją w historii) i publikacja jak „Opublikuj teraz”.
+ */
+export async function publishStory(ctx: NativeContext, body: Row) {
+  const row = await postRow(ctx, text(body.id));
+  await requireAccess(ctx, String(row.company_id), 'publish');
+  expectedRevision(body, row);
+  if (!socialIsStory(channelsOf(row.channels))) fail('Bez akceptacji można opublikować tylko relację (kanały relacji Instagram i Facebook).', 409);
+  if (['draft', 'changes_requested', 'in_review'].includes(text(row.status))) {
+    await requireMetaReady(ctx, row);
+    const { error } = await ctx.supabase.rpc('social_post_transition', {
+      p_post_id: row.id, p_action: 'publish_story', p_expected_revision: Number(row.revision), p_note: null, p_published_url: null,
+    });
+    check(error, 'Nie udało się zatwierdzić relacji.');
+  }
+  return publishNow(ctx, { id: row.id, revision: row.revision });
 }
 
 export type SocialCommentDTO = {

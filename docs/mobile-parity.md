@@ -3870,3 +3870,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Mac**: to samo — `SocialPlaceField`, `SocialAccountField`, @ na końcu opisu (`SocialMentionBar`).
 - **Telefon**: to samo — `SocialPlaceField`, `SocialAccountField`, `SocialCaptionField` (`components/Social/SocialSuggest.tsx`).
 - **Serwer**: `op=placeSearch`, `op=accountSearch` (bez migracji). Opis: `docs/social-suggestions.md`.
+
+## u505 — Social media: relacje na Instagramie i Facebooku
+
+- **CRM**: „Nowa relacja” (Instagram i Facebook, 9:16, styl „Samo zdjęcie”), klatki relacji (kolejne zdjęcia 9:16), „Opublikuj relację” bez akceptacji (uprawnienie „Publikacja”), podgląd relacji z klatkami.
+- **Mac**: kanał „Facebook — relacja”, styl „Samo zdjęcie”, klatki relacji, „Opublikuj relację”, „Nowa relacja”.
+- **Telefon**: szybka relacja (Instagram i Facebook, „Samo zdjęcie”, kolejne klatki), „Opublikuj relację”, klatki relacji na karcie posta.
+- **Serwer**: `op=publishStory`, publikacja relacji Facebook (`photo_stories`) i klatek (`tile` 1…10). Relacja po akceptacji wychodzi od razu. Opis: `docs/social-stories.md`.
+- **Migracja 20261217170000** (uruchomić przed wdrożeniem).

@@ -162,6 +162,8 @@ export type SocialPostDetail = {
   access: SocialAccess;
   actions: SocialPostAction[];
   canPublishNow?: boolean;
+  /** „Opublikuj relację” bez akceptacji (u505; starszy serwer — brak). */
+  canPublishStory?: boolean;
   variants: SocialVariant[];
   /** Karuzela (starszy serwer — brak). */
   slides?: SocialSlide[];

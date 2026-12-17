@@ -214,15 +214,41 @@ export function CanvasGridPreview({ tiles, grid }: { tiles: GraphicSource[]; gri
   );
 }
 
-export function StoryPreview({ source, account, logoUrl, photoUrl }: { source: GraphicSource | null; account: string; logoUrl: string | null; photoUrl?: string | null }) {
+/**
+ * Relacja: okładka i kolejne klatki (u505) — paski postępu u góry jak w aplikacji, stuknięcie w lewą / prawą połowę
+ * przełącza klatkę.
+ */
+export function StoryPreview({ source, frames = [], account, logoUrl, photoUrl }: {
+  source: GraphicSource | null; frames?: Array<GraphicSource | null>; account: string; logoUrl: string | null; photoUrl?: string | null;
+}) {
   const width = 260;
   const height = Math.round((width * 16) / 9);
+  const all = [source, ...frames];
+  const [index, setIndex] = useState(0);
+  const current = Math.min(index, all.length - 1);
   return (
     <div className="relative mx-auto overflow-hidden rounded-[22px] border border-white/10 bg-black" style={{ width, height }}>
-      <GraphicView source={source} width={width} />
-      <div className="absolute left-0 top-0 w-full p-2">
-        <div className="mb-2 h-0.5 w-full rounded bg-white/40"><div className="h-full w-1/3 rounded bg-white" /></div>
-        <div className="flex items-center gap-2 text-xs text-white"><Avatar logoUrl={logoUrl} photoUrl={photoUrl} /><span className="font-semibold">{account}</span><span className="text-white/60">2 godz.</span></div>
+      <GraphicView source={all[current]} width={width} />
+      {all.length > 1 && (
+        <>
+          <button type="button" aria-label="Poprzednia klatka" disabled={current === 0} onClick={() => setIndex(current - 1)}
+            className="absolute inset-y-0 left-0 w-1/2 cursor-pointer disabled:cursor-default" />
+          <button type="button" aria-label="Następna klatka" disabled={current === all.length - 1} onClick={() => setIndex(current + 1)}
+            className="absolute inset-y-0 right-0 w-1/2 cursor-pointer disabled:cursor-default" />
+        </>
+      )}
+      <div className="pointer-events-none absolute left-0 top-0 w-full p-2">
+        <div className="mb-2 flex gap-0.5">
+          {all.map((_, item) => (
+            <div key={item} className="h-0.5 flex-1 rounded bg-white/40">
+              <div className={`h-full rounded bg-white ${item < current ? 'w-full' : item === current ? 'w-1/3' : 'w-0'}`} />
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-white">
+          <Avatar logoUrl={logoUrl} photoUrl={photoUrl} /><span className="font-semibold">{account}</span><span className="text-white/60">2 godz.</span>
+          {all.length > 1 && <span className="ml-auto text-white/70">{current + 1}/{all.length}</span>}
+        </div>
       </div>
       <div className="absolute bottom-0 left-0 flex w-full items-center gap-2 p-2">
         <span className="flex-1 rounded-full border border-white/50 px-3 py-1.5 text-[11px] text-white/80">Wyślij wiadomość</span>

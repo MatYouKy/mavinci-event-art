@@ -23,7 +23,7 @@ import {
 } from './portfolioApi';
 import PortfolioPhotoPicker from './PortfolioPhotoPicker';
 import PortfolioAssistant from './PortfolioAssistant';
-import { SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, SOCIAL_LIMITS, type SocialChannel } from '@/lib/social/socialShared';
+import { SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, SOCIAL_LIMITS, isSocialStoryChannel, type SocialChannel } from '@/lib/social/socialShared';
 
 /*
  * Karta realizacji (Marketing → Realizacje): kopia robocza realizacji strony — podstawy i wydarzenie, zdjęcie główne
@@ -922,7 +922,7 @@ export default function PortfolioEditor({ id, cities, categories, onChanged, onD
                 <label key={channel} className="flex items-center gap-2">
                   <input type="checkbox" checked={socialChannels.includes(channel)}
                     onChange={(event) => setSocialChannels((current) => (event.target.checked ? [...current, channel] : current.filter((item) => item !== channel)))} />
-                  {SOCIAL_CHANNEL_LABELS[channel]}{channel === 'instagram_story' ? ' (tylko okładka)' : ''}
+                  {SOCIAL_CHANNEL_LABELS[channel]}{isSocialStoryChannel(channel) ? ' (tylko okładka)' : ''}
                 </label>
               ))}
             </div>

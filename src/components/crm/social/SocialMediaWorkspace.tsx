@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  BarChart3, CalendarDays, ChevronLeft, ChevronRight, Grid3x3, Images, LayoutTemplate, ListChecks, MessagesSquare, Plus, RefreshCw, Settings2, Sparkles,
+  BarChart3, CalendarDays, ChevronLeft, ChevronRight, Grid3x3, Images, LayoutTemplate, ListChecks, MessagesSquare, Plus, RefreshCw, Settings2, Smartphone,
+  Sparkles,
 } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
@@ -125,6 +126,21 @@ export default function SocialMediaWorkspace() {
     }
   };
 
+  /**
+   * Relacja (u505): Instagram i Facebook, format 9:16, styl „Samo zdjęcie” — w kreatorze zdjęcie i kolejne klatki; osoba
+   * z uprawnieniem „Publikacja” publikuje ją od razu, pozostali wysyłają do akceptacji.
+   */
+  const createStory = async () => {
+    if (!home) return;
+    const detail = await run('Tworzę relację', () => socialPost<SocialPostDetail>('createPost', {
+      companyId: home.company.id, channels: ['instagram_story', 'facebook_story'], formats: ['9:16'], graphicStyle: 'photo', title: 'Relacja',
+    }), 'Utworzono relację — dodaj zdjęcie i kolejne klatki');
+    if (detail) {
+      openPost(detail.post.id);
+      void load(true);
+    }
+  };
+
   /** Siatka profilu (domyślnie baner z 3 kafelków; kształt i układ zmienisz w kreatorze) albo panorama. */
   const createCanvas = async () => {
     if (!home) return;
@@ -208,6 +224,7 @@ export default function SocialMediaWorkspace() {
             {access?.approve && <button type="button" className={secondaryButton} onClick={() => setSettingsOpen(true)}><Settings2 className="h-4 w-4" />Wygląd marki, szablony i AI</button>}
             {access?.approve && <button type="button" className={secondaryButton} onClick={() => setLayoutsOpen(true)}><LayoutTemplate className="h-4 w-4" />Układy grafik</button>}
             {access?.create && <button type="button" className={secondaryButton} onClick={() => void createCanvas()} title="Jedna duża grafika pocięta na kafelki siatki profilu albo slajdy panoramy"><Grid3x3 className="h-4 w-4" />Siatka / panorama</button>}
+            {access?.create && <button type="button" className={secondaryButton} onClick={() => void createStory()} title="Relacja na Instagramie i Facebooku — zdjęcia z tego, co dzieje się teraz"><Smartphone className="h-4 w-4" />Nowa relacja</button>}
             {access?.create && <button type="button" className={primaryButton} onClick={() => void createPost()}><Plus className="h-4 w-4" />Nowy post</button>}
           </div>
         </header>

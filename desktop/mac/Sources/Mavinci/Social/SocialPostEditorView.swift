@@ -154,6 +154,7 @@ private enum SocialPickerTarget: Identifiable {
     @State private var confirmDelete = false
     @State private var confirmCancel = false
     @State private var confirmPublishNow = false
+    @State private var confirmPublishStory = false
     @State private var scheduleShown = false
     @State private var scheduleDate = Date()
     /// Edytor układów grafik na całej szerokości (kreator posta zostaje z niezapisanymi zmianami).
@@ -242,7 +243,7 @@ private enum SocialPickerTarget: Identifiable {
         if next.isGrid {
             draft.channels = [.instagramFeed]
         } else {
-            draft.channels.remove(.instagramStory)
+            draft.channels = draft.channels.filter { !$0.isStory }
             if draft.channels.isEmpty { draft.channels = [.instagramFeed, .facebookFeed] }
         }
     }
@@ -442,6 +443,12 @@ private enum SocialPickerTarget: Identifiable {
                 : "Post trafi teraz na: " + detail.post.channels.map(\.label).joined(separator: ", ") + "."
             Text(message)
         }
+        .confirmationDialog("Opublikować relację?", isPresented: $confirmPublishStory, titleVisibility: .visible) {
+            Button("Opublikuj relację") { Task { await publishStory(detail) } }
+            Button("Wróć", role: .cancel) {}
+        } message: {
+            Text("Relacja trafi teraz na: " + detail.post.channels.map(\.label).joined(separator: ", ") + ". Bez akceptacji — masz uprawnienie „Publikacja”.")
+        }
         .confirmationDialog("Niezapisane zmiany", isPresented: $confirmClose, titleVisibility: .visible) {
             Button("Zamknij bez zapisu", role: .destructive) { store.openedPostID = nil }
             Button("Wróć do edycji", role: .cancel) {}
@@ -472,7 +479,17 @@ private enum SocialPickerTarget: Identifiable {
             Text("wersja \(detail.post.revision)\(dirty ? " · niezapisane zmiany" : "")").font(.caption).foregroundStyle(.secondary)
             Spacer(minLength: 8)
             if editable { Button { Task { await save(detail) } } label: { Label("Zapisz", systemImage: "square.and.arrow.down") }.buttonStyle(.borderedProminent).keyboardShortcut("s", modifiers: .command) }
-            if detail.actions.contains(.submit) { Button { Task { await act(detail, .submit) } } label: { Label("Wyślij do akceptacji", systemImage: "paperplane") }.buttonStyle(.borderedProminent) }
+            if detail.canPublishStory == true {
+                Button { confirmPublishStory = true } label: { Label("Opublikuj relację", systemImage: "bolt.fill") }
+                    .buttonStyle(.borderedProminent).help("Relacja bez akceptacji — masz uprawnienie „Publikacja”")
+            }
+            if detail.actions.contains(.submit) {
+                if detail.canPublishStory == true {
+                    Button { Task { await act(detail, .submit) } } label: { Label("Wyślij do akceptacji", systemImage: "paperplane") }
+                } else {
+                    Button { Task { await act(detail, .submit) } } label: { Label("Wyślij do akceptacji", systemImage: "paperplane") }.buttonStyle(.borderedProminent)
+                }
+            }
             if detail.actions.contains(.approve) {
                 Button { Task { await act(detail, .approve) } } label: { Label("Zatwierdź", systemImage: "checkmark.seal") }
                     .buttonStyle(.borderedProminent).disabled(dirty).help(dirty ? "Najpierw zapisz zmiany" : "")
@@ -532,7 +549,7 @@ private enum SocialPickerTarget: Identifiable {
             card {
                 Text("Publikacja").font(.headline)
                 let canvas = canvasOf(detail)
-                ForEach(SocialChannel.allCases.filter { channel in canvas.map { $0.isGrid ? channel == .instagramFeed : channel != .instagramStory } ?? true }) { channel in
+                ForEach(SocialChannel.allCases.filter { channel in canvas.map { $0.isGrid ? channel == .instagramFeed : !channel.isStory } ?? true }) { channel in
                     HStack {
                         Toggle(channel.label, isOn: Binding(get: { draft.channels.contains(channel) }, set: { on in
                             if on { draft.channels.insert(channel) } else { draft.channels.remove(channel) }
@@ -1023,8 +1040,10 @@ private enum SocialPickerTarget: Identifiable {
     private func carouselStrip(_ variant: SocialVariantDraft, editable: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("Karuzela").font(.callout.weight(.semibold))
-                Text("\(1 + draft.slides.count)/\(socialSlidesLimit + 1) zdjęć · Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — tylko okładka. Kolejne zdjęcia: ten sam styl, bez tekstów.")
+                Text(active == .story ? "Klatki relacji" : "Karuzela").font(.callout.weight(.semibold))
+                Text(active == .story
+                     ? "\(1 + draft.slides.count)/\(socialSlidesLimit + 1) klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: ten sam styl, bez tekstów."
+                     : "\(1 + draft.slides.count)/\(socialSlidesLimit + 1) zdjęć · Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — kolejne klatki. Kolejne zdjęcia: ten sam styl, bez tekstów.")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: 8)
                 if editable && draft.slides.count < socialSlidesLimit {
@@ -1203,7 +1222,7 @@ private enum SocialPickerTarget: Identifiable {
             channels: SocialChannel.allCases.filter { draft.channels.contains($0) })
     }
 
-    /// Zdjęcia karuzeli w formacie kanału (relacja i brak formatu feedu — bez karuzeli).
+    /// Zdjęcia karuzeli albo kolejne klatki relacji (9:16, u505) w formacie kanału (brak formatu — bez kolejnych zdjęć).
     private func slideGraphics(_ detail: SocialPostDetail, _ format: SocialFormat?) -> [SocialGraphicSource?] {
         guard let format, socialSlideFormats.contains(format) else { return [] }
         return draft.slides.indices.map { slideGraphic(detail, $0, format) }
@@ -1272,8 +1291,14 @@ private enum SocialPickerTarget: Identifiable {
             case .grid:
                 SocialGridPreview(graphic: feed.flatMap { graphic(detail, $0) }, format: feed ?? .portrait, grid: detail.grid)
             case .story:
-                if let story { SocialStoryPreview(graphic: graphic(detail, story), account: igAccount, logo: logo, photo: igPhoto) }
-                else { Text("Włącz format „Relacja 9:16” i kanał „Instagram — relacja”, żeby zobaczyć relację.").font(.callout).foregroundStyle(.secondary).padding(20) }
+                // Relacja tylko na Facebooku — konto strony; kolejne klatki — zdjęcia karuzeli w formacie 9:16 (u505).
+                let facebookOnly = draft.channels.contains(.facebookStory) && !draft.channels.contains(.instagramStory)
+                if let story {
+                    SocialStoryPreview(graphic: graphic(detail, story), account: facebookOnly ? fbAccount : igAccount, logo: logo,
+                                       photo: facebookOnly ? fbPhoto : igPhoto, frames: slideGraphics(detail, story))
+                } else {
+                    Text("Włącz format „Relacja 9:16” i kanał relacji (Instagram albo Facebook), żeby zobaczyć relację.").font(.callout).foregroundStyle(.secondary).padding(20)
+                }
             case .facebook:
                 SocialFacebookPreview(graphic: facebook.flatMap { graphic(detail, $0) }, format: facebook ?? .portrait, account: fbAccount, logo: logo, caption: text,
                                       slides: slideGraphics(detail, facebook), photo: fbPhoto)
@@ -1290,7 +1315,7 @@ private enum SocialPickerTarget: Identifiable {
             if detail.post.status == .published, let link = detail.post.publishedUrl, let url = URL(string: link) {
                 Link(destination: url) { Label("Opublikowany post", systemImage: "link") }
             }
-            if (detail.publications ?? []).contains(where: { $0.status == "published" && $0.channel != .instagramStory }) || (detail.comments?.total ?? 0) > 0 {
+            if (detail.publications ?? []).contains(where: { $0.status == "published" && !$0.channel.isStory }) || (detail.comments?.total ?? 0) > 0 {
                 Divider()
                 SocialCommentsView(store: store, postID: detail.post.id).id("social-comments")
             }
@@ -1329,10 +1354,14 @@ private enum SocialPickerTarget: Identifiable {
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.1)))
                 }
                 ForEach(detail.post.channels, id: \.self) { channel in
-                    // Siatka profilu: osobny post Instagram na kafelek — stan zbiorczy i lista kafelków (jak w CRM).
-                    let tileTotal = detail.canvas?.mode == "grid" ? (detail.canvas?.tiles ?? 0) : 0
-                    let tileRows: [SocialPublication] = tileTotal > 0
+                    // Siatka profilu: osobny post Instagram na kafelek; relacja z kilkoma klatkami: osobna relacja na klatkę (u505) —
+                    // stan zbiorczy i lista kafelków / klatek (jak w CRM).
+                    let gridTotal = detail.canvas?.mode == "grid" ? (detail.canvas?.tiles ?? 0) : 0
+                    let tileRows: [SocialPublication] = gridTotal > 0 || channel.isStory
                         ? publications.filter({ $0.channel == channel && ($0.tile ?? 0) > 0 }).sorted(by: { ($0.tile ?? 0) < ($1.tile ?? 0) }) : []
+                    let tileTotal = gridTotal > 0 ? gridTotal
+                        : channel.isStory && !tileRows.isEmpty ? max(tileRows.count, min(10, 1 + (detail.slides?.count ?? 0))) : 0
+                    let tileLabel = channel.isStory ? "Klatka" : "Kafelek"
                     let tilesPublished = tileRows.filter({ $0.status == "published" }).count
                     let publication: SocialPublication? = tileTotal > 0 ? gridPublication(tileRows, total: tileTotal) : publications.first(where: { $0.channel == channel })
                     let problem = detail.meta?.channel(channel)?.problem
@@ -1346,7 +1375,7 @@ private enum SocialPickerTarget: Identifiable {
                         HStack(spacing: 6) {
                             Image(systemName: symbol).foregroundStyle(tint)
                             Text(channel.label).font(.caption.weight(.semibold))
-                            Text(stateLabel + (tileTotal > 0 ? " · \(tilesPublished)/\(tileTotal) kafelków" : "")).font(.caption2).foregroundStyle(.secondary)
+                            Text(stateLabel + (tileTotal > 0 ? " · \(tilesPublished)/\(tileTotal) \(channel.isStory ? "klatek" : "kafelków")" : "")).font(.caption2).foregroundStyle(.secondary)
                             Spacer()
                             if tileTotal == 0, let link = publication?.permalink, let url = URL(string: link) {
                                 Link(destination: url) { Label("Otwórz", systemImage: "arrow.up.right.square") }.font(.caption2)
@@ -1356,11 +1385,11 @@ private enum SocialPickerTarget: Identifiable {
                             WrapLayout(spacing: 4) {
                                 ForEach(tileRows, id: \.tile) { item in
                                     if let link = item.permalink, let url = URL(string: link) {
-                                        Link(destination: url) { Text("Kafelek \(item.tile ?? 0)").font(.caption2) }
+                                        Link(destination: url) { Text("\(tileLabel) \(item.tile ?? 0)").font(.caption2) }
                                             .padding(.horizontal, 5).padding(.vertical, 2)
                                             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.green.opacity(0.4)))
                                     } else {
-                                        Text("Kafelek \(item.tile ?? 0): \(item.statusLabel)").font(.caption2)
+                                        Text("\(tileLabel) \(item.tile ?? 0): \(item.statusLabel)").font(.caption2)
                                             .foregroundStyle(item.status == "failed" ? Color.red : Color.secondary)
                                             .padding(.horizontal, 5).padding(.vertical, 2)
                                             .overlay(RoundedRectangle(cornerRadius: 4).stroke(item.status == "failed" ? Color.red.opacity(0.4) : Color.primary.opacity(0.15)))
@@ -1515,6 +1544,18 @@ private enum SocialPickerTarget: Identifiable {
         let result = await store.runDetail("Zapisuję post i generuję grafiki", "savePost", payload(detail), success: quiet ? nil : "Zapisano post i wygenerowano grafiki")
         if result != nil { loadedRevision = nil; syncDraft() }
         return result
+    }
+
+    /// „Opublikuj relację” — najpierw zapis zmian, potem zatwierdzenie i publikacja (u505).
+    private func publishStory(_ detail: SocialPostDetail) async {
+        var current = detail
+        if dirty && detail.access.create && detail.post.status.editable {
+            guard let saved = await save(detail, quiet: true) else { return }
+            current = saved
+        }
+        await store.publishStory(current)
+        loadedRevision = nil
+        syncDraft()
     }
 
     private func act(_ detail: SocialPostDetail, _ action: SocialPostAction, note: String? = nil, url: String? = nil) async {
@@ -1949,18 +1990,52 @@ struct SocialCanvasGridPreview: View {
     }
 }
 
+/// Relacja (jak `StoryPreview` w CRM): klatki — okładka i kolejne zdjęcia, pasek postępu z odcinkiem na klatkę, kliknięcie
+/// lewej / prawej połowy — poprzednia / następna klatka (u505).
 struct SocialStoryPreview: View {
     let graphic: SocialGraphicSource?
     let account: String
     let logo: String?
     var photo: String? = nil
+    var frames: [SocialGraphicSource?] = []
+    @State private var index = 0
     var body: some View {
         let width: Double = 260
+        let all = [graphic] + frames
+        let current = min(index, all.count - 1)
         ZStack(alignment: .top) {
-            SocialGraphicView(source: graphic, width: width, height: width * 16 / 9)
+            SocialGraphicView(source: all[current], width: width, height: width * 16 / 9)
+            if all.count > 1 {
+                HStack(spacing: 0) {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { index = max(0, current - 1) }
+                    Color.clear.contentShape(Rectangle()).onTapGesture { index = min(all.count - 1, current + 1) }
+                }
+                .accessibilityElement()
+                .accessibilityLabel("Klatka \(current + 1) z \(all.count)")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: index = min(all.count - 1, current + 1)
+                    case .decrement: index = max(0, current - 1)
+                    @unknown default: break
+                    }
+                }
+            }
             VStack(spacing: 6) {
-                Capsule().fill(Color.white.opacity(0.4)).frame(height: 2).overlay(alignment: .leading) { Capsule().fill(Color.white).frame(width: width / 3, height: 2) }
-                HStack(spacing: 6) { SocialAvatar(logo: logo, photo: photo); Text(account).font(.caption.weight(.semibold)); Text("2 godz.").font(.caption).opacity(0.7); Spacer() }
+                HStack(spacing: 3) {
+                    ForEach(0..<all.count, id: \.self) { position in
+                        Capsule().fill(Color.white.opacity(position < current ? 1 : 0.4)).frame(height: 2)
+                            .overlay(alignment: .leading) {
+                                if position == current {
+                                    GeometryReader { proxy in Capsule().fill(Color.white).frame(width: proxy.size.width / 3, height: 2) }
+                                }
+                            }
+                    }
+                }
+                .frame(height: 2)
+                HStack(spacing: 6) {
+                    SocialAvatar(logo: logo, photo: photo); Text(account).font(.caption.weight(.semibold)); Text("2 godz.").font(.caption).opacity(0.7); Spacer()
+                    if all.count > 1 { Text("\(current + 1)/\(all.count)").font(.caption2.monospacedDigit()).opacity(0.8) }
+                }
                 Spacer()
                 HStack(spacing: 8) {
                     Text("Wyślij wiadomość").font(.caption2).padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)

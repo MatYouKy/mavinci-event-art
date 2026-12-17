@@ -166,7 +166,10 @@ export type SocialPostDetail = {
     /** Oznaczenia posta (brak — starszy serwer). */
     tags?: SocialPostTags;
   };
-  access: SocialAccess; actions: SocialPostAction[]; canPublishNow: boolean; variants: SocialVariant[];
+  access: SocialAccess; actions: SocialPostAction[]; canPublishNow: boolean;
+  /** „Opublikuj relację” bez akceptacji (u505; starszy serwer — brak). */
+  canPublishStory?: boolean;
+  variants: SocialVariant[];
   /** Karuzela (brak — starszy serwer). */
   slides?: SocialSlide[];
   /** Układ jako dane (zamiast stylu), układy do wyboru i zdjęcia kolażu. */

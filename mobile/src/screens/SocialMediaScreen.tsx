@@ -140,6 +140,7 @@ export default function SocialMediaScreen() {
     if (!home?.access.create) return;
     const actions: Array<{ text: string; style?: 'cancel' | 'destructive'; onPress?: () => void }> = [
       { text: 'Szybki post z tego zdjęcia', onPress: () => navigation.navigate('SocialQuickPost', { companyId: asset.companyId, assetId: asset.id, assetThumb: asset.thumbnailUrl, eventId: asset.eventId, eventName: asset.eventName }) },
+      { text: 'Relacja z tego zdjęcia', onPress: () => navigation.navigate('SocialQuickPost', { companyId: asset.companyId, assetId: asset.id, assetThumb: asset.thumbnailUrl, eventId: asset.eventId, eventName: asset.eventName, kind: 'story' }) },
     ];
     if (asset.status === 'ready') actions.push({ text: 'Siatka profilu / panorama z tego zdjęcia', onPress: () => void createCanvas(asset) });
     if (asset.status === 'proposed') {
@@ -213,6 +214,12 @@ export default function SocialMediaScreen() {
           </Text>
           {metaProblem ? <Text style={[styles.muted, { color: colors.status.warning }]} numberOfLines={2}>Publikacja: {metaProblem}</Text> : null}
         </View>
+        {home.access.create && (
+          <TouchableOpacity style={styles.iconButton} onPress={() => navigation.navigate('SocialQuickPost', { companyId: home.company.id, kind: 'story' })}
+            accessibilityRole="button" accessibilityLabel="Nowa relacja na Instagramie i Facebooku">
+            <Feather name="smartphone" size={18} color={colors.primary.gold} />
+          </TouchableOpacity>
+        )}
         {home.access.create && (
           <TouchableOpacity style={styles.iconButton} onPress={() => setCanvasPicking(true)}
             accessibilityRole="button" accessibilityLabel="Siatka profilu / panorama — wybierz zdjęcie">

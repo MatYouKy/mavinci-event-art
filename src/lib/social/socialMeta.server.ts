@@ -13,7 +13,7 @@ import {
 } from './socialLinkedIn.server';
 import {
   SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, channelFormat, facebookPageIdFromInput, facebookPageSlugFromInput, isSocialFormat,
-  socialChannelPlatform, socialPublicationText, type SocialChannel, type SocialFormat,
+  isSocialStoryChannel, socialChannelPlatform, socialPublicationText, type SocialChannel, type SocialFormat,
 } from './socialShared';
 
 /*
@@ -118,12 +118,12 @@ export async function loadMetaAccount(admin: SupabaseClient, companyId: string):
     if (!decrypted) return `Nie udało się odczytać zapisanego dostępu do Meta — ${REAUTHORIZE}.`;
     if (!pageId) return 'Wybierz stronę Facebook w ustawieniach marketingu marki.';
     if (!pageToken) return `Brak tokenu strony Facebook — ${REAUTHORIZE}.`;
-    const required = channel === 'facebook_feed' ? META_SOCIAL_SCOPES.facebookPublish : META_SOCIAL_SCOPES.instagramPublish;
+    const required = socialChannelPlatform(channel) === 'facebook' ? META_SOCIAL_SCOPES.facebookPublish : META_SOCIAL_SCOPES.instagramPublish;
     const missing = missingMetaScopes(scopes, required);
     if (missing.length) {
       return `brak uprawnień Meta: ${missing.join(', ')} — dodaj je w konfiguracji logowania aplikacji Meta i ${REAUTHORIZE}.`;
     }
-    if (channel !== 'facebook_feed' && !instagramId) {
+    if (socialChannelPlatform(channel) === 'instagram' && !instagramId) {
       return `strona Facebook marki nie ma połączonego konta Instagram firmowego — połącz je w ustawieniach strony i ${REAUTHORIZE}.`;
     }
     return null;
@@ -221,7 +221,9 @@ export async function instagramRecentMedia(account: SocialMetaAccount, companyId
 const MAX_ATTEMPTS = 5;
 /** Instagram: opis razem z hashtagami. */
 export const INSTAGRAM_CAPTION_LIMIT = 2200;
-const CHANNEL_ORDER: SocialChannel[] = ['instagram_feed', 'facebook_feed', 'linkedin_page', 'instagram_story'];
+const CHANNEL_ORDER: SocialChannel[] = ['instagram_feed', 'facebook_feed', 'linkedin_page', 'instagram_story', 'facebook_story'];
+/** Najwięcej klatek relacji (okładka i kolejne zdjęcia) — `social_publications.tile` 1…10. */
+const STORY_FRAMES = 10;
 
 export type SocialPublishResult = { postId: string; status: string; error: string | null };
 
@@ -279,6 +281,17 @@ async function facebookPermalink(token: string, postId: string) {
   }
 }
 
+/** Link do relacji strony (lista relacji Facebook Stories API); null — Meta go nie podała. */
+async function facebookStoryPermalink(token: string, pageId: string, postId: string) {
+  try {
+    const stories = await metaGraph<{ data?: Row[] }>(`${pageId}/stories`, { token, label: 'Link do relacji Facebook', params: { limit: 10 } });
+    const found = (stories.data || []).find((item) => text(item.post_id) === postId);
+    return found ? httpsOrNull(found.url) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function instagramPermalink(token: string, mediaId: string) {
   try {
     const result = await metaGraph<{ permalink?: string }>(mediaId, { token, label: 'Link do posta Instagram', params: { fields: 'permalink' } });
@@ -289,6 +302,13 @@ async function instagramPermalink(token: string, mediaId: string) {
 }
 
 const sameText = (a: unknown, b: string) => text(a).replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
+/** Czas relacji strony z Facebook Stories API (sekundy od 1970 albo data ISO) jako data ISO; '' — brak. */
+const storyTime = (value: unknown) => {
+  const raw = text(value).trim();
+  if (!raw) return '';
+  const date = /^[0-9]{9,11}$/.test(raw) ? new Date(Number(raw) * 1000) : new Date(raw);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+};
 const notBefore = (value: unknown, since: number) => {
   const time = new Date(text(value)).getTime();
   return Number.isFinite(time) && time >= since;
@@ -334,6 +354,20 @@ async function recoverPublication(
       });
       return 'done';
     }
+    if (channel === 'facebook_story') {
+      // Relacja strony: ostatnie relacje utworzone po rozpoczęciu wysyłki (pomijając klatki już przypisane innym wierszom).
+      const stories = await metaGraph<{ data?: Row[] }>(`${account.pageId}/stories`, {
+        token, label: 'Facebook — relacja', params: { limit: 10 },
+      });
+      const found = (stories.data || []).find((item) => notBefore(storyTime(item.creation_time), since)
+        && !exclude.includes(text(item.post_id)));
+      if (!found) return null;
+      await updatePublication(admin, publication.id, {
+        status: 'published', external_id: text(found.post_id) || null, permalink: httpsOrNull(found.url),
+        published_at: storyTime(found.creation_time) || new Date().toISOString(), error: null,
+      });
+      return 'done';
+    }
     if (!publication.container_id) return null;
     const container = await metaGraph<{ status_code?: string }>(publication.container_id, {
       token, label: 'Instagram', params: { fields: 'status_code' },
@@ -365,7 +399,8 @@ async function recoverPublication(
 /**
  * Publikacja kanału. `paths` — grafika okładki i (feed Instagram, Facebook) kolejne zdjęcia karuzeli w tym samym formacie:
  * Instagram — karuzela (kontenery zdjęć `is_carousel_item` + kontener `CAROUSEL`), Facebook — jeden post z kilkoma zdjęciami
- * (zdjęcia bez publikacji + post `/feed` z `attached_media`). Relacja — zawsze jedno zdjęcie.
+ * (zdjęcia bez publikacji + post `/feed` z `attached_media`). Relacja — jedna klatka na wywołanie (`tile` — numer klatki):
+ * Instagram — kontener `STORIES`, Facebook — zdjęcie bez publikacji i `photo_stories` (u505).
  */
 async function publishChannel(
   admin: SupabaseClient, account: SocialMetaAccount, post: Row, channel: SocialChannel, format: SocialFormat, paths: string[], message: string,
@@ -383,10 +418,10 @@ async function publishChannel(
   }
   await updatePublication(admin, publication.id, {
     status: 'sending', attempts: (Number(publication.attempts) || 0) + 1, attempted_at: new Date().toISOString(), error: null, format,
-    account_id: channel === 'facebook_feed' ? account.pageId : account.instagramId,
+    account_id: socialChannelPlatform(channel) === 'facebook' ? account.pageId : account.instagramId,
   });
   const imageUrls: string[] = [];
-  for (const path of channel === 'instagram_story' ? paths.slice(0, 1) : paths.slice(0, 10)) imageUrls.push(await signedImageUrl(admin, path));
+  for (const path of isSocialStoryChannel(channel) ? paths.slice(0, 1) : paths.slice(0, 10)) imageUrls.push(await signedImageUrl(admin, path));
   const imageUrl = imageUrls[0];
   // Oznaczenia (u338): lokalizacja i współtwórcy — post i karuzela (siatka profilu: tylko kafelek 1 z opisem); konta na
   // zdjęciach — według numeru zdjęcia (siatka: numer kafelka); relacja — konta bez miejsca na zdjęciu (bez naklejki).
@@ -407,6 +442,30 @@ async function publishChannel(
     }
   };
   const taggingNote = () => (taggingProblem ? `Opublikowano bez oznaczeń — ${taggingProblem}`.slice(0, 1000) : null);
+
+  if (channel === 'facebook_story') {
+    // Relacja strony: zdjęcie bez publikacji, potem relacja z nim (niepewny wynik — tylko przy samej relacji).
+    const photo = await metaGraph<{ id?: string }>(`${account.pageId}/photos`, {
+      token, method: 'POST', label: 'Facebook — relacja', params: { url: imageUrl, published: false }, timeoutMs: 90_000,
+    });
+    const photoId = text(photo.id);
+    if (!photoId) throw new Error('Facebook nie przyjął zdjęcia relacji.');
+    let story: { post_id?: string };
+    try {
+      story = await metaGraph(`${account.pageId}/photo_stories`, {
+        token, method: 'POST', label: 'Facebook — relacja', params: { photo_id: photoId }, timeoutMs: 90_000,
+      });
+    } catch (error) {
+      throw uncertain(error);
+    }
+    const externalId = text(story.post_id);
+    await updatePublication(admin, publication.id, {
+      status: 'published', external_id: externalId || null,
+      permalink: externalId ? await facebookStoryPermalink(token, account.pageId as string, externalId) : null,
+      published_at: new Date().toISOString(), error: null,
+    });
+    return;
+  }
 
   if (channel === 'facebook_feed' && imageUrls.length > 1) {
     // Kilka zdjęć: najpierw zdjęcia bez publikacji, potem jeden post z nimi (niepewny wynik — tylko przy samym poście).
@@ -487,8 +546,9 @@ async function publishChannel(
   }
   if (!container) {
     // Kafelek siatki bez hashtagów — bez opisu.
+    // Relacja z kilku klatek: oznaczenia kont tylko na pierwszej (jedno powiadomienie dla oznaczonych).
     const created = await createMedia(channel === 'instagram_story'
-      ? { image_url: imageUrl, media_type: 'STORIES', user_tags: tagsJson(tags.storyTags.map((username) => ({ username }))) }
+      ? { image_url: imageUrl, media_type: 'STORIES', user_tags: tile <= 1 ? tagsJson(tags.storyTags.map((username) => ({ username }))) : null }
       : { image_url: imageUrl, ...(message ? { caption: message } : {}), user_tags: photoTags(tile || 1), location_id: placeId, collaborators },
     'Instagram');
     container = text(created.id);
@@ -614,7 +674,7 @@ async function publishClaimedPost(admin: SupabaseClient, postId: string, actorId
             }
             continue;
           }
-          if (channel === 'instagram_story') throw new PrecheckError('panorama nie trafia do relacji — usuń ten kanał.');
+          if (isSocialStoryChannel(channel)) throw new PrecheckError('panorama nie trafia do relacji — usuń ten kanał.');
           if (channel === 'instagram_feed' && message.length > INSTAGRAM_CAPTION_LIMIT) {
             throw new PrecheckError(`opis z hashtagami ma ${message.length} znaków — Instagram przyjmuje najwyżej ${INSTAGRAM_CAPTION_LIMIT}.`);
           }
@@ -637,6 +697,7 @@ async function publishClaimedPost(admin: SupabaseClient, postId: string, actorId
       }
     }
     for (const channel of canvas ? [] : channels) {
+      let tile = 0;
       try {
         const format = channelFormat(channel, Array.from(rendered.keys()));
         if (!format) throw new PrecheckError('brak wygenerowanej grafiki — zapisz post, żeby ją utworzyć.');
@@ -648,19 +709,36 @@ async function publishClaimedPost(admin: SupabaseClient, postId: string, actorId
         if (channel === 'linkedin_page' && message.length > LINKEDIN_TEXT_LIMIT) {
           throw new PrecheckError(`opis z hashtagami ma ${message.length} znaków — LinkedIn przyjmuje najwyżej ${LINKEDIN_TEXT_LIMIT}.`);
         }
-        // Karuzela (feed): kolejne zdjęcia w formacie okładki kanału — bez grafiki któregoś zdjęcia nie wysyłamy niepełnej karuzeli.
-        const extra = channel === 'instagram_story' ? [] : slides.filter((slide) => slide.format === format);
+        // Karuzela (feed) i klatki relacji: kolejne zdjęcia w formacie okładki kanału — bez grafiki któregoś zdjęcia nie
+        // wysyłamy niepełnej karuzeli ani relacji.
+        const extra = slides.filter((slide) => slide.format === format);
         const positions = new Set(slides.map((slide) => Number(slide.position)));
-        if (channel !== 'instagram_story' && (extra.length < positions.size || extra.some((slide) => !slide.rendered_path))) {
-          throw new PrecheckError('brak grafik karuzeli — zapisz post, żeby je utworzyć.');
+        if (extra.length < positions.size || extra.some((slide) => !slide.rendered_path)) {
+          throw new PrecheckError(isSocialStoryChannel(channel)
+            ? 'brak grafik klatek relacji — zapisz post, żeby je utworzyć.' : 'brak grafik karuzeli — zapisz post, żeby je utworzyć.');
         }
         const paths = [rendered.get(format) as string, ...extra.map((slide) => String(slide.rendered_path))];
-        if (channel === 'linkedin_page') await publishLinkedInChannel(admin, account.linkedinAccount, post, format, paths, message);
-        else await publishChannel(admin, account, post, channel, format, paths, message);
+        if (channel === 'linkedin_page') {
+          await publishLinkedInChannel(admin, account.linkedinAccount, post, format, paths, message);
+        } else if (isSocialStoryChannel(channel)) {
+          // Relacja: każda klatka osobno, w kolejności (klatka 1 — okładka); błąd klatki zatrzymuje kolejne (bez zmiany
+          // kolejności). Jedna klatka — `tile` 0 (jak dotąd), kilka — `tile` 1…n.
+          const frames = paths.slice(0, STORY_FRAMES);
+          for (const [index, path] of frames.entries()) {
+            tile = frames.length > 1 ? index + 1 : 0;
+            const { data: done } = await admin.from('social_publications').select('external_id')
+              .eq('post_id', postId).eq('channel', channel).eq('status', 'published').neq('tile', tile);
+            const exclude = ((done || []) as Row[]).map((row) => text(row.external_id)).filter(Boolean);
+            await publishChannel(admin, account, post, channel, format, [path], message, tile, exclude);
+            if (index < frames.length - 1) await sleep(1500);
+          }
+        } else {
+          await publishChannel(admin, account, post, channel, format, paths, message);
+        }
       } catch (error) {
-        const failure = `${SOCIAL_CHANNEL_LABELS[channel]}: ${errorMessage(error)}`.slice(0, 2000);
+        const failure = `${SOCIAL_CHANNEL_LABELS[channel]}${tile ? ` (klatka ${tile})` : ''}: ${errorMessage(error)}`.slice(0, 2000);
         errors.push(failure);
-        const { data: publication } = await admin.from('social_publications').select('id, status').eq('post_id', postId).eq('channel', channel).eq('tile', 0).maybeSingle();
+        const { data: publication } = await admin.from('social_publications').select('id, status').eq('post_id', postId).eq('channel', channel).eq('tile', tile).maybeSingle();
         if (publication && publication.status !== 'published') {
           // Niepewny wynik wysyłki i braki sprzed wysyłki nie zmieniają stanu kanału (bez ryzyka podwójnej publikacji).
           const keep = error instanceof UncertainPublishError || error instanceof PrecheckError;

@@ -13,7 +13,7 @@ import { useDialog } from '@/contexts/DialogContext';
 import {
   SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, SOCIAL_FORMATS, SOCIAL_FORMAT_INFO, SOCIAL_KICKER_SUGGESTIONS, SOCIAL_LIMITS,
   SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS, channelFormat, effectiveCrop, isSocialCrop, isSocialSlideFormat, normalizeHashtags,
-  socialPostEditable, socialPublicationText, type SocialChannel, type SocialCrop, type SocialFormat, type SocialGraphicStyle,
+  isSocialStoryChannel, socialPostEditable, socialPublicationText, type SocialChannel, type SocialCrop, type SocialFormat, type SocialGraphicStyle,
   type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
 } from '@/lib/social/socialShared';
 import {
@@ -348,6 +348,32 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
     else showSnackbar('Publikacja trwa — karta odświeży się sama.', 'info');
   };
 
+  // „Opublikuj relację” (u505) — bez akceptacji (uprawnienie „Publikacja”): zapis zmian, zatwierdzenie i publikacja od razu.
+  const publishStory = async () => {
+    if (!detail) return;
+    const confirmed = await showConfirm({
+      title: 'Opublikować relację?',
+      message: `Relacja trafi teraz na: ${draft?.channels.map((channel) => SOCIAL_CHANNEL_LABELS[channel]).join(', ') || ''}. Bez akceptacji — masz uprawnienie „Publikacja”.`,
+      confirmText: 'Opublikuj relację',
+    });
+    if (!confirmed) return;
+    let current = detail;
+    if (dirty && editable) {
+      const saved = await save(true);
+      if (!saved) return;
+      current = saved;
+    }
+    const result = await run('Publikuję relację', () => socialPost<SocialPostDetail>('publishStory', {
+      id: current.post.id, revision: current.post.revision,
+    }), undefined, 'Wysyłam klatki relacji do Instagrama i Facebooka…');
+    if (!result) return;
+    apply(result);
+    onChanged();
+    if (result.publishResult?.status === 'published') showSnackbar('Relacja opublikowana', 'success');
+    else if (result.publishResult?.status === 'failed') showSnackbar(result.publishResult.error || 'Publikacja nie powiodła się.', 'error');
+    else showSnackbar('Publikacja trwa — karta odświeży się sama.', 'info');
+  };
+
   // Wyniki kanałów z Meta (Etap 3) — treść opublikowanego posta jest zablokowana, więc odświeżenie nie gubi zmian.
   const refreshMetrics = async () => {
     if (!detail) return;
@@ -442,7 +468,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
     const next = definition?.canvas;
     if (!next || !draft) return;
     const channels: SocialChannel[] = next.mode === 'grid' ? ['instagram_feed']
-      : draft.channels.filter((channel) => channel !== 'instagram_story');
+      : draft.channels.filter((channel) => !isSocialStoryChannel(channel));
     change({ channels: channels.length ? channels : ['instagram_feed', 'facebook_feed'] });
   };
 
@@ -557,7 +583,12 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
           <span className="text-xs text-[#e5e4e2]/40">wersja {detail.post.revision}{dirty ? ' · niezapisane zmiany' : ''}</span>
           <span className="flex-1" />
           {editable && <button type="button" className={primaryButton} onClick={() => void save()}><Save className="h-4 w-4" />Zapisz</button>}
-          {actions.includes('submit') && <button type="button" className={primaryButton} onClick={() => void transition('submit')}><Send className="h-4 w-4" />Wyślij do akceptacji</button>}
+          {detail.canPublishStory && (
+            <button type="button" className={primaryButton} title="Relacja bez akceptacji — masz uprawnienie „Publikacja”" onClick={() => void publishStory()}>
+              <Zap className="h-4 w-4" />Opublikuj relację
+            </button>
+          )}
+          {actions.includes('submit') && <button type="button" className={detail.canPublishStory ? secondaryButton : primaryButton} onClick={() => void transition('submit')}><Send className="h-4 w-4" />Wyślij do akceptacji</button>}
           {actions.includes('approve') && <button type="button" className={primaryButton} disabled={dirty} title={dirty ? 'Najpierw zapisz zmiany' : ''} onClick={() => void transition('approve')}><CheckCircle2 className="h-4 w-4" />Zatwierdź</button>}
           {actions.includes('request_changes') && <button type="button" className={secondaryButton} onClick={() => { setNote(''); setNoteAction('request_changes'); }}><XCircle className="h-4 w-4" />Do poprawy</button>}
           {detail.canPublishNow && (
@@ -593,7 +624,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               <section className={`${cardClass} space-y-3 p-4`}>
                 <h3 className="text-sm font-medium">Publikacja</h3>
                 <div className="space-y-1.5">
-                  {SOCIAL_CHANNELS.filter((channel) => !canvas || (canvas.mode === 'grid' ? channel === 'instagram_feed' : channel !== 'instagram_story')).map((channel) => (
+                  {SOCIAL_CHANNELS.filter((channel) => !canvas || (canvas.mode === 'grid' ? channel === 'instagram_feed' : !isSocialStoryChannel(channel))).map((channel) => (
                     <label key={channel} className="flex items-center gap-2 text-sm">
                       <input type="checkbox" disabled={!editable || canvas?.mode === 'grid'} checked={draft.channels.includes(channel)}
                         onChange={(e) => change({ channels: e.target.checked ? [...draft.channels, channel] : draft.channels.filter((item) => item !== channel) })} />
@@ -819,8 +850,10 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               {carouselOn && (
                 <div className="space-y-2 rounded-lg border border-[#d3bb73]/10 p-2">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-medium">Karuzela</span>
-                    <span className="text-[#e5e4e2]/45">{1 + draft.slides.length}/{SOCIAL_LIMITS.slides + 1} zdjęć · Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — tylko okładka. Kolejne zdjęcia: ten sam styl, bez tekstów.</span>
+                    <span className="font-medium">{active === '9:16' ? 'Klatki relacji' : 'Karuzela'}</span>
+                    <span className="text-[#e5e4e2]/45">{active === '9:16'
+                      ? `${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1} klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: ten sam styl, bez tekstów.`
+                      : `${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1} zdjęć · Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — kolejne klatki. Kolejne zdjęcia: ten sam styl, bez tekstów.`}</span>
                     <span className="flex-1" />
                     {editable && draft.slides.length < SOCIAL_LIMITS.slides && (
                       <button type="button" className={secondaryButton} onClick={() => setSlidePicker('add')}><Plus className="h-4 w-4" />Dodaj zdjęcia</button>
@@ -1020,8 +1053,9 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               {preview === 'feed' && <InstagramFeedPreview source={feedFormat ? variantSource(feedFormat) : null} slides={feedSlides} account={igAccount} photoUrl={igPhoto} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
               {preview === 'grid' && <ProfileGridPreview current={feedFormat ? variantSource(feedFormat) : null} grid={detail.grid} />}
               {preview === 'story' && (storyFormat
-                ? <StoryPreview source={variantSource(storyFormat)} account={igAccount} photoUrl={igPhoto} logoUrl={detail.template?.logoUrl || null} />
-                : <p className="p-6 text-center text-sm text-[#e5e4e2]/45">Włącz format „Relacja 9:16” i kanał „Instagram — relacja”, żeby zobaczyć relację.</p>)}
+                ? <StoryPreview source={variantSource(storyFormat)} frames={draft.slides.map((_, index) => slideSource(index, storyFormat))}
+                  account={igAccount} photoUrl={igPhoto} logoUrl={detail.template?.logoUrl || null} />
+                : <p className="p-6 text-center text-sm text-[#e5e4e2]/45">Włącz format „Relacja 9:16” i kanał relacji (Instagram albo Facebook), żeby zobaczyć relację.</p>)}
               {preview === 'facebook' && <FacebookPreview source={fbFormat ? variantSource(fbFormat) : null} slides={fbSlides} account={fbAccount} photoUrl={fbPhoto} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
               {preview === 'linkedin' && <LinkedInPreview source={linkedinFormat ? variantSource(linkedinFormat) : null} slides={linkedinSlides} account={detail.meta?.linkedin?.organizationName || detail.company.name} logoUrl={detail.template?.logoUrl || null} caption={publicationText} />}
               </>)}
@@ -1029,7 +1063,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               {detail.post.status === 'published' && detail.post.publishedUrl && (
                 <a href={detail.post.publishedUrl} target="_blank" rel="noreferrer" className={secondaryButton}><Link2 className="h-4 w-4" />Opublikowany post</a>
               )}
-              {(detail.publications.some((item) => item.status === 'published' && item.channel !== 'instagram_story') || detail.comments.total > 0) && (
+              {(detail.publications.some((item) => item.status === 'published' && !isSocialStoryChannel(item.channel)) || detail.comments.total > 0) && (
                 <div id="social-post-comments" className="border-t border-[#d3bb73]/10 pt-3">
                   <SocialComments postId={detail.post.id} />
                 </div>

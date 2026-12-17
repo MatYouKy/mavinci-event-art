@@ -14,6 +14,7 @@ import {
   SOCIAL_CHANNEL_LABELS, SOCIAL_FORMAT_INFO, SOCIAL_GRAPHIC_STYLES, SOCIAL_GRAPHIC_STYLE_HINTS, SOCIAL_GRAPHIC_STYLE_LIST, SOCIAL_KICKER_SUGGESTIONS,
   SOCIAL_LIMITS, SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS,
   SOCIAL_METRICS, SOCIAL_METRIC_LABELS, SOCIAL_PUBLICATION_STATUS_LABELS, formatSocialNumber, formatSocialPercent, normalizeHashtags, socialConsentAllows, socialDateLabel, socialPostEditable, socialPublicationText,
+  isSocialStoryChannel, socialIsStory,
   type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
 } from '../lib/socialShared';
 import SocialAssistantCard from '../components/Social/SocialAssistantCard';
@@ -233,6 +234,34 @@ export default function SocialPostScreen() {
     ]);
   };
 
+  // „Opublikuj relację” (u505) — bez akceptacji (uprawnienie „Publikacja”): zapis zmian, zatwierdzenie i publikacja od razu.
+  const publishStory = () => {
+    if (!detail) return;
+    Alert.alert('Opublikować relację?',
+      `Relacja trafi teraz na: ${detail.post.channels.map((channel) => SOCIAL_CHANNEL_LABELS[channel]).join(', ')}. Bez akceptacji — masz uprawnienie „Publikacja”.`, [
+        { text: 'Anuluj', style: 'cancel' },
+        {
+          text: 'Opublikuj',
+          onPress: async () => {
+            setBusy('Publikuję relację');
+            try {
+              let current = detail;
+              if (dirty && current.access.create && socialPostEditable(current.post.status)) current = await save(true) || current;
+              const result = await socialPost<SocialPostDetail>('publishStory', { id: current.post.id, revision: current.post.revision });
+              apply(result);
+              if (result.publishResult?.status === 'published') Alert.alert('Social media', 'Relacja opublikowana.');
+              else if (result.publishResult?.status === 'failed') Alert.alert('Publikacja', result.publishResult.error || 'Publikacja nie powiodła się.');
+              else Alert.alert('Social media', 'Publikacja trwa — karta odświeży się sama.');
+            } catch (cause) {
+              Alert.alert('Publikacja', socialErrorMessage(cause, 'Nie udało się opublikować relacji.'));
+            } finally {
+              setBusy(null);
+            }
+          },
+        },
+      ]);
+  };
+
   const schedule = () => {
     if (!detail) return;
     setScheduleOpen(false);
@@ -447,15 +476,19 @@ export default function SocialPostScreen() {
             {detail.post.status === 'publishing' && <Text style={[styles.body, { color: colors.status.info }]}>Trwa publikacja…</Text>}
             {detail.post.status === 'failed' && detail.post.publishError ? <Text style={[styles.body, { color: colors.status.error }]}>{detail.post.publishError}</Text> : null}
             {detail.post.channels.map((channel) => {
-              // Siatka profilu: osobny post Instagram na kafelek — stan zbiorczy i lista kafelków (jak w CRM i na Macu).
-              const tileRows = tileTotal
+              // Siatka profilu: osobny post Instagram na kafelek; relacja z kilkoma klatkami: osobna relacja na klatkę (u505) — stan
+              // zbiorczy i lista kafelków / klatek (jak w CRM i na Macu).
+              const frames = isSocialStoryChannel(channel);
+              const tileRows = tileTotal || frames
                 ? (detail.publications || []).filter((item) => item.channel === channel && (item.tile || 0) > 0).sort((a, b) => (a.tile || 0) - (b.tile || 0)) : [];
+              const rowTotal = tileTotal || (frames && tileRows.length ? Math.max(tileRows.length, Math.min(10, 1 + (detail.slides?.length || 0))) : 0);
+              const tileLabel = frames ? 'Klatka' : 'Kafelek';
               const tilesPublished = tileRows.filter((item) => item.status === 'published').length;
               const firstTile = tileRows.find((item) => item.status !== 'published') || tileRows[0];
-              const publication = tileTotal
+              const publication = rowTotal
                 ? (firstTile ? {
                   ...firstTile,
-                  status: tilesPublished === tileTotal ? 'published' : tileRows.some((item) => item.status === 'failed') ? 'failed'
+                  status: tilesPublished === rowTotal ? 'published' : tileRows.some((item) => item.status === 'failed') ? 'failed'
                     : tileRows.some((item) => item.status === 'sending') ? 'sending' : 'pending',
                 } : undefined)
                 : (detail.publications || []).find((item) => item.channel === channel);
@@ -465,21 +498,21 @@ export default function SocialPostScreen() {
                 <View key={channel} style={{ gap: 2 }}>
                   <Text style={styles.body}>
                     {publication?.status === 'published' ? '✓' : publication?.status === 'failed' ? '✗' : manual ? '○' : problem ? '!' : '•'} {SOCIAL_CHANNEL_LABELS[channel]} — {publication ? SOCIAL_PUBLICATION_STATUS_LABELS[publication.status] || publication.status : manual ? 'publikacja ręczna' : problem ? 'niegotowy' : 'gotowy'}
-                    {tileTotal ? ` · ${tilesPublished}/${tileTotal} kafelków` : ''}
+                    {rowTotal ? ` · ${tilesPublished}/${rowTotal} ${frames ? 'klatek' : 'kafelków'}` : ''}
                   </Text>
-                  {!tileTotal && publication?.permalink ? (
+                  {!rowTotal && publication?.permalink ? (
                     <TouchableOpacity onPress={() => void Linking.openURL(publication.permalink!)}><Text style={styles.linkText}>Otwórz post ↗</Text></TouchableOpacity>
                   ) : null}
                   {tileRows.length > 0 && (
                     <View style={styles.chips}>
                       {tileRows.map((item) => (item.permalink ? (
                         <TouchableOpacity key={item.tile} style={[styles.chip, { borderColor: colors.status.success }]} onPress={() => void Linking.openURL(item.permalink!)}>
-                          <Text style={[styles.chipText, { color: colors.status.success }]}>Kafelek {item.tile} ↗</Text>
+                          <Text style={[styles.chipText, { color: colors.status.success }]}>{tileLabel} {item.tile} ↗</Text>
                         </TouchableOpacity>
                       ) : (
                         <View key={item.tile} style={[styles.chip, item.status === 'failed' && { borderColor: colors.status.error }]}>
                           <Text style={[styles.chipText, item.status === 'failed' && { color: colors.status.error }]}>
-                            Kafelek {item.tile}: {SOCIAL_PUBLICATION_STATUS_LABELS[item.status] || item.status}
+                            {tileLabel} {item.tile}: {SOCIAL_PUBLICATION_STATUS_LABELS[item.status] || item.status}
                           </Text>
                         </View>
                       )))}
@@ -514,7 +547,9 @@ export default function SocialPostScreen() {
 
         {!canvas && (slides.length > 0 || (editable && detail.variants.some((variant) => variant.assetId && SOCIAL_SLIDE_FORMATS.includes(variant.format)))) && (
           <View style={styles.section}>
-            <Text style={styles.label}>Karuzela — {1 + slides.length}/{SOCIAL_LIMITS.slides + 1} zdjęć (Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami)</Text>
+            <Text style={styles.label}>{socialIsStory(detail.post.channels)
+              ? `Klatki relacji — ${1 + slides.length}/${SOCIAL_LIMITS.slides + 1} (każda klatka to osobna relacja, w tej kolejności)`
+              : `Karuzela — ${1 + slides.length}/${SOCIAL_LIMITS.slides + 1} zdjęć (Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — kolejne klatki)`}</Text>
             {editable && slides.length > 1 && <Text style={styles.muted}>Przeciągnij zdjęcie za uchwyt ≡, żeby zmienić kolejność.</Text>}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }} scrollEnabled={!slideDragging}>
               <ReorderableList horizontal items={slides} keyOf={(slide, index) => `${slide.assetId}-${index}`} gap={spacing.sm} disabled={!editable}
@@ -777,8 +812,13 @@ export default function SocialPostScreen() {
           {editable && dirty && (
             <TouchableOpacity style={styles.primary} onPress={() => void run('Zapisuję', () => save())}><Text style={styles.primaryText}>Zapisz zmiany</Text></TouchableOpacity>
           )}
+          {detail.canPublishStory && (
+            <TouchableOpacity style={styles.primary} onPress={publishStory}><Text style={styles.primaryText}>Opublikuj relację</Text></TouchableOpacity>
+          )}
           {detail.actions.includes('submit') && (
-            <TouchableOpacity style={styles.primary} onPress={() => void transition('submit')}><Text style={styles.primaryText}>Wyślij do akceptacji</Text></TouchableOpacity>
+            <TouchableOpacity style={detail.canPublishStory ? styles.secondary : styles.primary} onPress={() => void transition('submit')}>
+              <Text style={detail.canPublishStory ? styles.secondaryText : styles.primaryText}>Wyślij do akceptacji</Text>
+            </TouchableOpacity>
           )}
           {detail.actions.includes('approve') && (
             <TouchableOpacity style={styles.primary} onPress={() => void transition('approve')}><Text style={styles.primaryText}>Zatwierdź</Text></TouchableOpacity>
@@ -810,7 +850,7 @@ export default function SocialPostScreen() {
           <TouchableOpacity style={styles.link} onPress={() => navigation.goBack()}><Text style={styles.linkText}>Wróć do listy</Text></TouchableOpacity>
         </View>
 
-        {((detail.publications || []).some((item) => item.status === 'published' && item.channel !== 'instagram_story') || (detail.comments?.total || 0) > 0) && (
+        {((detail.publications || []).some((item) => item.status === 'published' && !isSocialStoryChannel(item.channel)) || (detail.comments?.total || 0) > 0) && (
           <View style={[styles.section, { paddingTop: spacing.lg }]} onLayout={(event) => setCommentsY(event.nativeEvent.layout.y)}>
             <SocialCommentsList postId={detail.post.id} />
           </View>

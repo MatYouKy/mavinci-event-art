@@ -5,7 +5,8 @@
  * te same reguły co w bazie (migracje 20261119200000_marketing_social_media.sql, 20261119220000_social_media_publishing.sql,
  * 20261119230000_social_media_insights.sql, 20261120140000_social_graphic_styles.sql i 20261121120000_social_carousels.sql).
  * Statystyki: metryki, pory publikacji i formatowanie liczb (bez `Intl`). Style grafik i napis nad tytułem. Karuzele.
- * LinkedIn (`linkedin_page`, migracja 20261121140000_social_linkedin.sql).
+ * LinkedIn (`linkedin_page`, migracja 20261121140000_social_linkedin.sql). Relacje Instagram i Facebook (u505, migracja
+ * 20261217170000_social_stories.sql): kanał `facebook_story`, klatki relacji (kolejne zdjęcia 9:16), styl „Samo zdjęcie”.
  */
 
 export const SOCIAL_FORMATS = ['4:5', '1:1', '9:16', '1.91:1'] as const;
@@ -27,7 +28,7 @@ export const formatAspect = (format: SocialFormat) => SOCIAL_FORMAT_INFO[format]
 /** Nazwa pliku bez dwukropka: „4x5”, „1x1”, „9x16”, „1.91x1”. */
 export const formatSlug = (format: SocialFormat) => format.replace(':', 'x');
 
-export const SOCIAL_CHANNELS = ['instagram_feed', 'instagram_story', 'facebook_feed', 'linkedin_page'] as const;
+export const SOCIAL_CHANNELS = ['instagram_feed', 'instagram_story', 'facebook_feed', 'facebook_story', 'linkedin_page'] as const;
 export type SocialChannel = (typeof SOCIAL_CHANNELS)[number];
 
 export const isSocialChannel = (value: unknown): value is SocialChannel =>
@@ -37,6 +38,7 @@ export const SOCIAL_CHANNEL_LABELS: Record<SocialChannel, string> = {
   instagram_feed: 'Instagram — post',
   instagram_story: 'Instagram — relacja',
   facebook_feed: 'Facebook — post',
+  facebook_story: 'Facebook — relacja',
   linkedin_page: 'LinkedIn — post',
 };
 
@@ -45,8 +47,15 @@ export const SOCIAL_CHANNEL_FORMATS: Record<SocialChannel, SocialFormat[]> = {
   instagram_feed: ['4:5', '1:1'],
   instagram_story: ['9:16'],
   facebook_feed: ['1.91:1', '4:5', '1:1'],
+  facebook_story: ['9:16'],
   linkedin_page: ['1.91:1', '4:5', '1:1'],
 };
+
+/** Kanały relacji (Instagram, Facebook): grafika 9:16, każda klatka (okładka i kolejne zdjęcia) to osobna relacja. */
+export const SOCIAL_STORY_CHANNELS: readonly SocialChannel[] = ['instagram_story', 'facebook_story'];
+export const isSocialStoryChannel = (channel: SocialChannel) => SOCIAL_STORY_CHANNELS.includes(channel);
+/** Relacja — post wyłącznie z kanałami relacji (jak `private.social_post_is_story` w bazie). */
+export const socialIsStory = (channels: readonly SocialChannel[]) => channels.length > 0 && channels.every(isSocialStoryChannel);
 
 /** Kanały publikowane przez Meta (Facebook, Instagram); LinkedIn — osobna integracja marki. */
 export const isMetaChannel = (channel: SocialChannel) => channel !== 'linkedin_page';
@@ -63,7 +72,7 @@ export function channelFormat(channel: SocialChannel, formats: SocialFormat[]): 
 export function defaultFormatsForChannels(channels: SocialChannel[]): SocialFormat[] {
   const formats = new Set<SocialFormat>();
   if (channels.includes('instagram_feed') || channels.includes('facebook_feed') || channels.includes('linkedin_page')) formats.add('4:5');
-  if (channels.includes('instagram_story')) formats.add('9:16');
+  if (channels.some(isSocialStoryChannel)) formats.add('9:16');
   if (!formats.size) formats.add('4:5');
   return SOCIAL_FORMATS.filter((format) => formats.has(format));
 }
@@ -166,6 +175,16 @@ export function socialPostActions(
   return actions;
 }
 
+/**
+ * „Opublikuj relację” bez akceptacji (decyzja właściciela 17.12.2026): osoba z uprawnieniem „Publikacja”, relacja (tylko
+ * kanały relacji), szkic, post do poprawy albo czekający na akceptację. Pozostali wysyłają relację do akceptacji — po
+ * zatwierdzeniu relacja wychodzi od razu (albo w terminie ustawionym przez autora).
+ */
+export const socialCanPublishStory = (
+  post: { status: SocialPostStatus; channels: readonly SocialChannel[] },
+  access: SocialAccess,
+) => access.publish && socialIsStory(post.channels) && ['draft', 'changes_requested', 'in_review'].includes(post.status);
+
 /** „Opublikuj teraz” (zatwierdzony, zaplanowany) albo „Ponów publikację” (błąd) — publikujący, zatwierdzona wersja. */
 export const socialCanPublishNow = (
   post: { status: SocialPostStatus; revision: number; approvedRevision: number | null },
@@ -266,8 +285,8 @@ export const SOCIAL_LIMITS = {
   slides: 9,
 } as const;
 
-/** Formaty z karuzelą (feed Instagram i Facebook); relacja (9:16) ma jedno zdjęcie. */
-export const SOCIAL_SLIDE_FORMATS: SocialFormat[] = ['4:5', '1:1', '1.91:1'];
+/** Formaty z kolejnymi zdjęciami: karuzela (feed Instagram, Facebook, LinkedIn) i klatki relacji (9:16 — każda osobno). */
+export const SOCIAL_SLIDE_FORMATS: SocialFormat[] = ['4:5', '1:1', '9:16', '1.91:1'];
 export const isSocialSlideFormat = (format: SocialFormat) => SOCIAL_SLIDE_FORMATS.includes(format);
 
 export const SOCIAL_UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
@@ -466,6 +485,7 @@ export const SOCIAL_GRAPHIC_STYLES = {
   cinema: 'Kino',
   vignette: 'Winieta',
   cover: 'Okładka',
+  photo: 'Samo zdjęcie',
 } as const;
 export type SocialGraphicStyle = keyof typeof SOCIAL_GRAPHIC_STYLES;
 export const SOCIAL_GRAPHIC_STYLE_LIST = Object.keys(SOCIAL_GRAPHIC_STYLES) as SocialGraphicStyle[];
@@ -477,6 +497,7 @@ export const SOCIAL_GRAPHIC_STYLE_HINTS: Record<SocialGraphicStyle, string> = {
   cinema: 'Kinowe pasy u góry i u dołu: logo na górnym pasie, tytuł i podpis na dolnym.',
   vignette: 'Ciemna winieta wokół kadru — mocniejszy nastrój i uwaga na środku zdjęcia.',
   cover: 'Układ okładki: logo w rogu, duży tytuł wyrównany do lewej.',
+  photo: 'Zdjęcie bez logo i napisów — relacja „na żywo” z eventu.',
 };
 
 /** Podpowiedzi napisu nad tytułem (wpisać można dowolny). */

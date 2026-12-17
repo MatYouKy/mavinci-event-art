@@ -6,7 +6,8 @@ import {
 import { httpStatus, isUuid } from '@/lib/social/socialCommon.server';
 import {
   assistPost, brandbookOptions, createPost, deletePlace, deletePost, duplicatePost, graphicOverlay, notificationPreferences, postPackage,
-  publishNow, refreshComments, renderPost, replyComment, saveNotificationPreferences, savePlace, socialAccountSearch, socialPlaceSearch, socialPlaces,
+  publishNow, publishStory, refreshComments, renderPost, replyComment, saveNotificationPreferences, savePlace, socialAccountSearch,
+  socialPlaceSearch, socialPlaces,
   savePost, saveSettings, saveTemplate, schedulePost, schedulePublication, socialComments, socialHome, socialPost, suggestPost,
   transitionPost,
 } from '@/lib/social/socialPosts.server';
@@ -50,6 +51,7 @@ export const maxDuration = 300;
  *   assetImport {companyId, eventFileId | portfolioProjectId + imageUrl | materialFileId} | assetUpdate {id, updatedAt, …} | assetDelete {id} |
  *   consent {eventId | organizationId, status, channels, note} | settings {companyId, …} | template {companyId, id?, …, defaultStyle} |
  *   schedulePublication {id, scheduledAt, revision} | publishNow {id, revision} (publikacja w Meta, wynik w `publishResult`) |
+ *   publishStory {id, revision} (relacja bez akceptacji — osoba z uprawnieniem „Publikacja”, u505) |
  *   commentsRefresh {postId | companyId, filter} | reply {commentId, message, scope: post | company, filter} |
  *   metricsRefresh {postId} → karta posta | metricsRefresh {companyId, days, report} → statystyki |
  *   reportGenerate {companyId, weekStart?, days} (twórca treści; raport za poprzedni albo wskazany tydzień) → statystyki |
@@ -210,6 +212,8 @@ export async function POST(request: Request) {
         return nativeJson(await schedulePublication(ctx, body));
       case 'publishNow':
         return nativeJson(await publishNow(ctx, body));
+      case 'publishStory':
+        return nativeJson(await publishStory(ctx, body));
       case 'commentsRefresh':
         return nativeJson(await refreshComments(ctx, body));
       case 'reply':

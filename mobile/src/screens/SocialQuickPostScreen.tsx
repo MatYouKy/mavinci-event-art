@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import {
   ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput,
   TouchableOpacity, View,
@@ -19,14 +19,16 @@ import SocialMaterialsModal from '../components/Social/SocialMaterialsModal';
  * (post 4:5, relacja 9:16 albo oba), tytuł i podpis grafiki, termin. Serwer kadruje automatycznie (propozycja z analizy
  * zdjęcia) i generuje grafiki z szablonu marki — te same pliki co w CRM i na Macu. Opis (także AI) i wysłanie do akceptacji —
  * na karcie posta, która otwiera się po utworzeniu.
+ * Relacja (u505): Instagram i Facebook, domyślnie „Samo zdjęcie” (bez logo i napisów), kolejne zdjęcia — kolejne klatki;
+ * „Opublikuj relację” (uprawnienie „Publikacja”) albo wysłanie do akceptacji — na karcie posta. `kind: 'story'` — start od relacji.
  */
 
 type Kind = 'post' | 'story' | 'both';
 const KIND_LABELS: Record<Kind, string> = { post: 'Post 4:5', story: 'Relacja 9:16', both: 'Post + relacja' };
 const KIND_CHANNELS: Record<Kind, SocialChannel[]> = {
   post: ['instagram_feed', 'facebook_feed'],
-  story: ['instagram_story'],
-  both: ['instagram_feed', 'facebook_feed', 'instagram_story'],
+  story: ['instagram_story', 'facebook_story'],
+  both: ['instagram_feed', 'facebook_feed', 'instagram_story', 'facebook_story'],
 };
 const KIND_FORMATS: Record<Kind, SocialFormat[]> = { post: ['4:5'], story: ['9:16'], both: ['4:5', '9:16'] };
 
@@ -42,7 +44,11 @@ export default function SocialQuickPostScreen() {
   );
   // Marka z ekranu Social media albo — dla zdjęcia z biblioteki — marka zdjęcia (serwer sprawdza zgodność).
   const [companyId, setCompanyId] = useState<string | null>(route.params?.companyId ?? null);
-  const [kind, setKind] = useState<Kind>('post');
+  const [kind, setKind] = useState<Kind>(route.params?.kind === 'story' ? 'story' : 'post');
+  /** Relacja: logo i napisy z szablonu marki (domyślnie samo zdjęcie — styl „photo”). */
+  const [branded, setBranded] = useState(false);
+  const story = kind === 'story';
+  const texts = !story || branded;
   const [headline, setHeadline] = useState('');
   const [subline, setSubline] = useState('');
   const [scheduledAt, setScheduledAt] = useState<Date | null>(null);
@@ -50,10 +56,15 @@ export default function SocialQuickPostScreen() {
   const [eventModal, setEventModal] = useState(false);
   const [libraryModal, setLibraryModal] = useState(false);
   const [materialsModal, setMaterialsModal] = useState(false);
-  /** Karuzela (post 4:5): kolejne zdjęcia z biblioteki marki. */
+  /** Karuzela (post 4:5) i klatki relacji: kolejne zdjęcia z biblioteki marki. */
   const [extra, setExtra] = useState<Array<{ id: string; thumbnailUrl: string | null }>>([]);
   const [extraModal, setExtraModal] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const subject = story ? 'Relacja' : 'Szybki post';
+
+  useLayoutEffect(() => {
+    navigation.setOptions({ title: subject.toLocaleUpperCase('pl-PL') });
+  }, [navigation, subject]);
 
   const choosePhoto = async (source: 'camera' | 'library') => {
     try {
@@ -65,7 +76,7 @@ export default function SocialQuickPostScreen() {
   };
 
   const create = async () => {
-    if (!photo && !asset) { Alert.alert('Szybki post', 'Wybierz zdjęcie.'); return; }
+    if (!photo && !asset) { Alert.alert(subject, 'Wybierz zdjęcie.'); return; }
     try {
       let assetId = asset?.id || null;
       let targetCompany = companyId;
@@ -80,21 +91,23 @@ export default function SocialQuickPostScreen() {
         setCompanyId(targetCompany);
         setPhoto(null);
       }
-      setBusy('Tworzę grafiki');
+      setBusy(story ? 'Tworzę relację' : 'Tworzę grafiki');
       const detail = await socialPost<SocialPostDetail>('createPost', {
         companyId: targetCompany || null,
         assetId,
         eventId: event?.id || null,
         channels: KIND_CHANNELS[kind],
         formats: KIND_FORMATS[kind],
-        headline: headline.trim(),
-        subline: subline.trim(),
+        headline: texts ? headline.trim() : '',
+        subline: texts ? subline.trim() : '',
         scheduledAt: scheduledAt ? scheduledAt.toISOString() : null,
-        ...(kind !== 'story' && extra.length ? { slides: extra.map((item) => ({ assetId: item.id })) } : {}),
+        ...(story ? { title: 'Relacja' } : {}),
+        ...(story && !branded ? { graphicStyle: 'photo' } : {}),
+        ...(extra.length ? { slides: extra.map((item) => ({ assetId: item.id })) } : {}),
       });
       navigation.replace('SocialPost', { postId: detail.post.id });
     } catch (cause) {
-      Alert.alert('Szybki post', socialErrorMessage(cause, 'Nie udało się utworzyć posta.'));
+      Alert.alert(subject, socialErrorMessage(cause, story ? 'Nie udało się utworzyć relacji.' : 'Nie udało się utworzyć posta.'));
     } finally {
       setBusy(null);
     }
@@ -120,28 +133,24 @@ export default function SocialQuickPostScreen() {
           </TouchableOpacity>
         </View>
 
-        {kind !== 'story' && (
-          <>
-            <Text style={styles.label}>Karuzela — kolejne zdjęcia ({1 + extra.length}/{SOCIAL_LIMITS.slides + 1})</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
-              {extra.map((item, index) => (
-                <TouchableOpacity key={`${item.id}-${index}`} onPress={() => setExtra((current) => current.filter((_, position) => position !== index))}>
-                  {item.thumbnailUrl ? <Image source={{ uri: item.thumbnailUrl }} style={{ width: 72, height: 90, borderRadius: borderRadius.sm }} />
-                    : <View style={[styles.placeholder, { width: 72, height: 90 }]} />}
-                  <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 10, padding: 2 }}>
-                    <Feather name="x" size={12} color={colors.white} />
-                  </View>
-                </TouchableOpacity>
-              ))}
-              {extra.length < SOCIAL_LIMITS.slides && (
-                <TouchableOpacity style={[styles.placeholder, { width: 72, height: 90, borderRadius: borderRadius.sm }]} onPress={() => setExtraModal(true)}>
-                  <Feather name="plus" size={20} color={colors.primary.gold} />
-                </TouchableOpacity>
-              )}
-            </ScrollView>
-            <Text style={styles.muted}>Instagram — przesuwane zdjęcia, Facebook — post z kilkoma zdjęciami. Kolejne zdjęcia: ten sam styl, bez tekstów. Dotknij zdjęcia, żeby je usunąć.</Text>
-          </>
-        )}
+        <Text style={styles.label}>{story ? 'Klatki relacji' : 'Karuzela'} — kolejne zdjęcia ({1 + extra.length}/{SOCIAL_LIMITS.slides + 1})</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
+          {extra.map((item, index) => (
+            <TouchableOpacity key={`${item.id}-${index}`} onPress={() => setExtra((current) => current.filter((_, position) => position !== index))}>
+              {item.thumbnailUrl ? <Image source={{ uri: item.thumbnailUrl }} style={{ width: 72, height: 90, borderRadius: borderRadius.sm }} />
+                : <View style={[styles.placeholder, { width: 72, height: 90 }]} />}
+              <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 10, padding: 2 }}>
+                <Feather name="x" size={12} color={colors.white} />
+              </View>
+            </TouchableOpacity>
+          ))}
+          {extra.length < SOCIAL_LIMITS.slides && (
+            <TouchableOpacity style={[styles.placeholder, { width: 72, height: 90, borderRadius: borderRadius.sm }]} onPress={() => setExtraModal(true)}>
+              <Feather name="plus" size={20} color={colors.primary.gold} />
+            </TouchableOpacity>
+          )}
+        </ScrollView>
+        <Text style={styles.muted}>{story ? 'Każde zdjęcie to osobna klatka relacji, w tej kolejności.' : 'Instagram — przesuwane zdjęcia, Facebook — post z kilkoma zdjęciami.'} Kolejne zdjęcia: ten sam styl, bez tekstów. Dotknij zdjęcia, żeby je usunąć.</Text>
 
         <Text style={styles.label}>Event</Text>
         <TouchableOpacity style={styles.input} onPress={() => setEventModal(true)}>
@@ -157,10 +166,27 @@ export default function SocialQuickPostScreen() {
           ))}
         </View>
 
-        <Text style={styles.label}>Tytuł na grafice ({headline.length}/{SOCIAL_LIMITS.headlineRecommended} zalecane)</Text>
-        <TextInput style={styles.input} value={headline} onChangeText={setHeadline} maxLength={SOCIAL_LIMITS.headline} placeholder="Od koncepcji po ostatni akord" placeholderTextColor={colors.text.tertiary} />
-        <Text style={styles.label}>Podpis (np. realizacja · miejsce)</Text>
-        <TextInput style={styles.input} value={subline} onChangeText={setSubline} maxLength={SOCIAL_LIMITS.subline} placeholder="Jubileusz 30 lat · Hotel Marina" placeholderTextColor={colors.text.tertiary} />
+        {story && (
+          <>
+            <Text style={styles.label}>Grafika relacji</Text>
+            <View style={styles.rowButtons}>
+              {([[false, 'Samo zdjęcie'], [true, 'Logo i napisy']] as const).map(([value, label]) => (
+                <TouchableOpacity key={label} style={[styles.chip, branded === value && styles.chipActive]} onPress={() => setBranded(value)}>
+                  <Text style={[styles.chipText, branded === value && styles.chipTextActive]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        )}
+
+        {texts && (
+          <>
+            <Text style={styles.label}>Tytuł na grafice ({headline.length}/{SOCIAL_LIMITS.headlineRecommended} zalecane)</Text>
+            <TextInput style={styles.input} value={headline} onChangeText={setHeadline} maxLength={SOCIAL_LIMITS.headline} placeholder="Od koncepcji po ostatni akord" placeholderTextColor={colors.text.tertiary} />
+            <Text style={styles.label}>Podpis (np. realizacja · miejsce)</Text>
+            <TextInput style={styles.input} value={subline} onChangeText={setSubline} maxLength={SOCIAL_LIMITS.subline} placeholder="Jubileusz 30 lat · Hotel Marina" placeholderTextColor={colors.text.tertiary} />
+          </>
+        )}
 
         <Text style={styles.label}>Termin publikacji</Text>
         <View style={styles.rowButtons}>
@@ -192,9 +218,11 @@ export default function SocialQuickPostScreen() {
         )}
 
         <TouchableOpacity style={styles.primary} onPress={() => void create()} disabled={busy !== null}>
-          <Text style={styles.primaryText}>Utwórz post z szablonu marki</Text>
+          <Text style={styles.primaryText}>{story ? 'Utwórz relację' : 'Utwórz post z szablonu marki'}</Text>
         </TouchableOpacity>
-        <Text style={styles.muted}>Kadr dobierze serwer (propozycja z analizy zdjęcia) — możesz go poprawić w CRM albo na Macu. Opis, opisy AI i wysłanie do akceptacji — na następnym ekranie.</Text>
+        <Text style={styles.muted}>{story
+          ? 'Kadr dobierze serwer. Na następnym ekranie: „Opublikuj relację” albo wysłanie do akceptacji.'
+          : 'Kadr dobierze serwer (propozycja z analizy zdjęcia) — możesz go poprawić w CRM albo na Macu. Opis, opisy AI i wysłanie do akceptacji — na następnym ekranie.'}</Text>
       </ScrollView>
 
       <EventModal visible={eventModal} companyId={companyId} onClose={() => setEventModal(false)} onPick={(value) => { setEvent({ id: value.id, name: value.name }); setEventModal(false); }} />

@@ -1526,7 +1526,7 @@ enum PortfolioDrop {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Kanały").font(.callout)
                 ForEach(SocialChannel.allCases) { channel in
-                    Toggle(channel.label + (channel == .instagramStory ? " (tylko okładka)" : ""), isOn: Binding(
+                    Toggle(channel.label + (channel.isStory ? " (tylko okładka)" : ""), isOn: Binding(
                         get: { channels.contains(channel) },
                         set: { on in if on { channels.insert(channel) } else { channels.remove(channel) } }
                     ))
