@@ -116,6 +116,10 @@ export interface FixtureSpec {
   cells: number | null; layout: 'hex' | 'line' | null; portman?: PortmanModel | null;
   /** Claypaky A.leda B-EYE K10 (u470) z rysunku producenta zamiast bryły z wymiarów karty. */
   beeEye?: BeeEyeModel | null;
+  /** Stairville BSW-350 LED („Wulkan”, u498) z rysunku producenta zamiast bryły z wymiarów karty. */
+  bsw?: BswModel | null;
+  /** Głowa ruchoma z opisu (u499, `HEAD_MODELS`): SHEHDS 19x15 beam/wash, IMRELAX 300 W. */
+  head?: HeadModelKey | null;
   /** Diody głowy ruchomej typu wash (u455) z nazwy albo modelu karty „19x15”, „7x40W” (liczba × moc); brak — siedem soczewek jak dotąd. */
   leds?: number | null;
 }
@@ -136,6 +140,8 @@ export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light' | 'name' | 'b
     layout: light.layout === 'hex' || light.layout === 'line' ? light.layout : null,
     portman: portmanModel(entry),
     beeEye: beeEyeModel(entry),
+    bsw: bswModel(entry),
+    head: headModel(entry),
     leds: ledCount(entry),
   };
 }
@@ -170,6 +176,19 @@ export function beeEyeModel(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'm
   const text = `${entry.brand ?? ''} ${entry.model ?? ''} ${entry.name ?? ''}`;
   const family = /\ba[.\s-]?leda\b|clay\s*-?paky|\bb-?eye\b|\bbee\s*-?eyes?\b/i.test(text);
   return family && /\bk\s?-?10\b/i.test(text) ? 'k10' : null;
+}
+
+/** Głowa ruchoma Stairville BSW-350 LED (u498). */
+export type BswModel = 'bsw350';
+
+/**
+ * Model Stairville z karty (u498): BSW-350 (BSW 350, BSW350) w marce, modelu albo nazwie — np. „Stairville BSW-350 LED”.
+ * Jak `bsw_model` w `structures.py` i `SceneStructures.bswModel` na Macu.
+ */
+export function bswModel(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): BswModel | null {
+  if (!entry) return null;
+  const text = `${entry.brand ?? ''} ${entry.model ?? ''} ${entry.name ?? ''}`;
+  return /\bbsw\s*-?\s*350\b/i.test(text) ? 'bsw350' : null;
 }
 
 export type FixtureLook = 'lens' | 'cells';
@@ -1631,6 +1650,8 @@ export function fixtureMeshes(
   const portman = kind === 'retro' ? spec?.portman ?? null : null;
   if (portman) return portmanMeshes(portman, mount, aim);
   if (kind === 'moving_head' && spec?.beeEye) return beeEyeMeshes(mount, aim);
+  if (kind === 'moving_head' && spec?.bsw) return bswMeshes(mount, aim);
+  if (kind === 'moving_head' && spec?.head) return headModelMeshes(spec.head, mount, aim);
   const style = kind === 'moving_head' ? look : 'cells';
   const hanging = mount === 'hanging';
   const a = clampAim(kind, aim ?? defaultAim(kind));
@@ -1932,131 +1953,479 @@ function barMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim
   }
 }
 
-// MARK: Claypaky A.leda B-EYE K10 (u470)
+// MARK: Claypaky A.leda B-EYE K10 (u470; od u499 wzorem głów ruchomych z opisu)
 
 /*
- * A.leda B-EYE K10 — z rysunku wymiarowego w instrukcji Claypaky (A.LEDA B-EYE K10 / K10 EASY), niezależnie od wymiarów karty:
- * wysokość z głowicą w górę 479 mm (zoom IN), z głowicą poziomo 423 mm, szerokość przez jarzmo 358 mm, podstawa 360 × 253 mm,
- * głowica Ø 248 mm i 290 mm długości (zoom IN: 180 mm przed osią pochylenia, 110 mm za nią), oś pochylenia 299 mm nad spodem
- * (479 − 180 = 423 − 124). Kształt części z instrukcji i zdjęć producenta: podstawa ze ściętymi narożnikami na 4 stopkach,
- * wyświetlacz z przodu, uchwyty po bokach; obrotnica, płyta jarzma i dwa ramiona zaokrąglone wokół osi pochylenia z pokrywami
- * silników; głowica — walec z kratką wentylacji z tyłu, pierścień czoła, w nim obrotowa płyta z 19 soczewkami (1 + 6 + 12, prawie
- * stykające się — „plaster”). Grubości ramion, stopek i uchwytów — przyjęte ze zdjęć (rysunek ich nie podaje).
- * Te same liczby: `BEE_EYE_K10` w `structures.py`, `SceneStructures.BeeEye` na Macu.
+ * A.leda B-EYE K10 — wymiary z rysunku Claypaky (z głowicą w górę 479 mm, poziomo 423 mm, jarzmo 358 mm, oś pochylenia 299 mm nad
+ * spodem), od u499 rysowana wzorem `HEAD_MODELS.k10` (sekcja „Głowy ruchome z opisu”): głowica — zaokrąglony kwadrat
+ * z 19 komórkami sześciokątnymi, podstawa z pałąkami — jak lampa z magazynu na zdjęciu karty.
  */
-export const BEE_EYE_K10 = {
-  height: 0.479, flat: 0.423, width: 0.358,
-  base: { d: 0.36, w: 0.253, h: 0.115, cut: 0.03, feet: 0.008, foot: 0.018, lip: 0.005 },
-  pivot: 0.299,
-  head: { r: 0.124, front: 0.18, back: 0.11, rim: 0.03, recess: 0.008, vents: [-0.085, -0.02] as const },
-  yoke: { turntable: 0.1, plate: [0.12, 0.135, 0.165] as const, depth: 0.12, gap: 0.016, arm: 0.036, cover: 0.05, coverT: 0.003 },
-  lenses: { count: 19, plate: 0.112, fill: 0.47, dome: 0.006 },
-} as const;
-
-/** Głowica K10 — odstęp i promień soczewek w płycie czoła (pełny plaster 19 soczewek w płycie Ø 224 mm). */
-function beeEyeLenses() {
-  const L = BEE_EYE_K10.lenses;
-  const pts = hexPoints(L.count);
-  const reach = Math.max(...pts.map(([x, y]) => Math.hypot(x, y)));
-  const pitch = L.plate / (reach + L.fill);
-  return { pts: pts.map(([a, b]): [number, number] => [a * pitch, b * pitch]), r: L.fill * pitch };
-}
+export const BEE_EYE_K10 = { height: 0.479, flat: 0.423, width: 0.358, base: { d: 0.25 } } as const;
 
 /** Wysokość K10 stojącej nad spodem (u470): ramiona albo głowica pochylona o `tilt` (0° — 423 mm, 90° — 479 mm). */
 export function beeEyeHeight(tilt: number): number {
-  const K = BEE_EYE_K10;
-  const t = (Math.max(-90, Math.min(90, tilt)) * Math.PI) / 180;
-  const head = K.pivot + Math.max(K.head.front * Math.sin(t), -K.head.back * Math.sin(t)) + K.head.r * Math.cos(t);
-  return Math.max(K.pivot + K.yoke.depth / 2, head);
+  return headModelHeight('k10', tilt);
 }
 
-function beeEyeMesh(parts: Pieces, aim: FixtureAim) {
-  const K = BEE_EYE_K10;
+/** Bryła K10; `mount` — 'hanging' (pod punktem montażu), 'standing' albo 'stand'. */
+function beeEyeMeshes(mount: string, aim?: FixtureAim): MeyerMesh[] {
+  return headModelMeshes('k10', mount, aim);
+}
+
+/** Światło K10 (przed obrotem wiszącej): środek czoła i 19 komórek, pochylone i obrócone z głowicą. */
+function beeEyeBeam(aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
+  return headModelBeam('k10', aim);
+}
+
+// MARK: Stairville BSW-350 LED (u498)
+
+/*
+ * Stairville BSW-350 LED („Wulkan”) — z rysunku wymiarowego w instrukcji Thomann (13.09.2023), niezależnie od wymiarów karty:
+ * wysokość z głowicą w górę 698 mm, z głowicą poziomo 547 mm, szerokość 420 mm (jarzmo) / 422 mm (podstawa z uchwytami),
+ * podstawa 265 mm głębokości i 122 mm wysokości, ramiona do 488 mm, głowica 500 mm długości (271 mm przed osią pochylenia —
+ * czoło z soczewką Ø 150 mm, 229 mm za nią — tył z wentylatorem), 239 mm grubości (rzut z boku), ok. 300 mm szerokości przy osi
+ * i 190 mm przy czole (rzut z przodu); oś pochylenia 427,5 mm nad spodem (547 − 239 / 2 = 698 − 271). Przekroje głowicy
+ * (zaokrąglone prostokąty), grubość ramion (50 mm), głębokość jarzma (121 mm) i obrotnica — odczytane z rysunku.
+ * Te same liczby: `BSW_350` w `structures.py`, `SceneStructures.Bsw350` na Macu.
+ */
+export const BSW_350 = {
+  height: 0.698, flat: 0.547, width: 0.422,
+  base: { d: 0.265, w: 0.395, h: 0.122, cut: 0.03, feet: 0.008, foot: 0.02, handle: 0.0135 },
+  pivot: 0.4275,
+  head: {
+    front: 0.271, back: 0.229, hh: 0.1195, lens: 0.075, fan: 0.055,
+    /** Przekroje głowicy wzdłuż osi świecenia: [x, pół szerokości (y), pół grubości (z), promień narożnika]. */
+    sections: [
+      [-0.229, 0.1, 0.085, 0.05], [-0.19, 0.13, 0.105, 0.06], [-0.08, 0.15, 0.118, 0.07], [0.06, 0.15, 0.1195, 0.07],
+      [0.2, 0.12, 0.1195, 0.06], [0.25, 0.1, 0.1195, 0.05], [0.271, 0.095, 0.1195, 0.05],
+    ] as readonly (readonly [number, number, number, number])[],
+  },
+  yoke: { turntable: 0.11, plate: [0.122, 0.135, 0.165] as const, depth: 0.121, arm: 0.05, half: 0.21 },
+} as const;
+
+/** Wysokość BSW-350 stojącej nad spodem (u498): ramiona albo głowica pochylona o `tilt` (0° — 547 mm, 90° — 698 mm). */
+export function bswHeight(tilt: number): number {
+  const B = BSW_350;
+  const t = (Math.max(-90, Math.min(90, tilt)) * Math.PI) / 180;
+  const head = B.pivot + Math.max(B.head.front * Math.sin(t), -B.head.back * Math.sin(t)) + B.head.hh * Math.cos(t);
+  return Math.max(B.pivot + B.yoke.depth / 2, head);
+}
+
+/** Przekrój głowicy BSW-350 (zaokrąglony prostokąt w płaszczyźnie y–z na wysokości osi `z`): punkty i normalne. */
+function bswRing(x: number, hw: number, hh: number, r: number, z: number): { pts: V3[]; ns: V3[] } {
+  const pts: V3[] = [];
+  const ns: V3[] = [];
+  const corners: [number, number, number][] = [[hw - r, hh - r, 0], [-(hw - r), hh - r, 90], [-(hw - r), -(hh - r), 180], [hw - r, -(hh - r), 270]];
+  for (const [cy, cz, a0] of corners) {
+    for (let k = 0; k <= 4; k++) {
+      const t = ((a0 + (k * 90) / 4) * Math.PI) / 180;
+      pts.push([x, cy + r * Math.cos(t), z + cz + r * Math.sin(t)]);
+      ns.push([0, Math.cos(t), Math.sin(t)]);
+    }
+  }
+  return { pts, ns };
+}
+
+function bswMesh(parts: Pieces, aim: FixtureAim) {
+  const B = BSW_350;
+  const body = parts.of(FIXTURE.body);
+  const yoke = parts.of(FIXTURE.yoke);
+  const bezel = parts.of(FIXTURE.bezel);
+  const glass = parts.of(FIXTURE.lens);
+  const display = parts.of(FIXTURE.display);
+  const b = B.base;
+  // Podstawa na stopkach, wyświetlacz i przyciski z przodu, uchwyty po bokach (z nimi 422 mm).
+  for (const [x, y] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    bezel.frustum([x * (b.d / 2 - 0.035), y * (b.w / 2 - 0.04), 0], [x * (b.d / 2 - 0.035), y * (b.w / 2 - 0.04), b.feet], b.foot, b.foot, 12, true);
+  }
+  body.prismZ(chamfered(b.d / 2, b.w / 2, b.cut), b.feet, b.h);
+  display.box(b.d / 2, b.d / 2 + 0.002, -0.06, -0.01, 0.045, 0.095);
+  for (const [y, z] of [[0.01, 0.08], [0.03, 0.08], [0.01, 0.06], [0.03, 0.06]]) bezel.box(b.d / 2, b.d / 2 + 0.003, y - 0.006, y + 0.006, z - 0.006, z + 0.006);
+  for (const side of [-1, 1]) {
+    const y0 = side * (b.w / 2);
+    const y1 = side * (b.w / 2 + b.handle);
+    body.box(-0.09, 0.09, Math.min(y0, y1), Math.max(y0, y1), 0.04, 0.09);
+  }
+  // Obrotnica, poprzeczka jarzma i dwa ramiona zaokrąglone wokół osi pochylenia — obracane o `pan` razem z głowicą.
+  const k = B.yoke;
+  const turned = parts.mark();
+  yoke.frustum([0, 0, k.plate[0]], [0, 0, k.plate[1]], k.turntable, 0.95 * k.turntable, 32, true);
+  yoke.box(-k.depth / 2, k.depth / 2, -k.half, k.half, k.plate[1], k.plate[2]);
+  const inner = k.half - k.arm;
+  for (const side of [-1, 1]) {
+    const [a0, a1] = [side * inner, side * k.half];
+    yoke.box(-k.depth / 2, k.depth / 2, Math.min(a0, a1), Math.max(a0, a1), k.plate[2], B.pivot);
+    yoke.frustum([0, a0, B.pivot], [0, a1, B.pivot], k.depth / 2, k.depth / 2, 32, true);
+    // Okno pokrywy silnika na ramieniu (sześciokąt na rysunku) i piasta głowicy na osi pochylenia.
+    bezel.box(-0.025, 0.025, Math.min(a1, a1 + side * 0.003), Math.max(a1, a1 + side * 0.003), k.plate[2] + 0.06, B.pivot - 0.08);
+    yoke.frustum([0, side * (B.head.sections[3][1] - 0.004), B.pivot], [0, a0, B.pivot], 0.04, 0.04, 24, true);
+  }
+  // Głowica wzdłuż +x (przed pochyleniem): bryła z przekrojów, z tyłu kratka wentylatora, z przodu pierścień i soczewka Ø 150 mm.
+  const h = B.head;
+  const z = B.pivot;
+  const tilted = parts.mark();
+  const rings = h.sections.map(([x, hw, hh, r]) => bswRing(x, hw, hh, r, z));
+  for (let i = 0; i + 1 < rings.length; i++) {
+    const [a, c] = [rings[i], rings[i + 1]];
+    const n = a.pts.length;
+    for (let j = 0; j < n; j++) {
+      const j1 = (j + 1) % n;
+      body.tri(a.pts[j], a.pts[j1], c.pts[j1], a.ns[j], a.ns[j1], c.ns[j1]);
+      body.tri(a.pts[j], c.pts[j1], c.pts[j], a.ns[j], c.ns[j1], c.ns[j]);
+    }
+  }
+  body.flat(rings[0].pts, [-1, 0, 0]);
+  body.flat(rings[rings.length - 1].pts, [1, 0, 0]);
+  bezel.disk([-h.back - 0.002, 0, z], [-1, 0, 0], h.fan, 24);
+  bezel.annulus([h.front + 0.001, 0, z], [1, 0, 0], h.lens, h.lens + 0.012, 32);
+  glass.frustum([h.front, 0, z], [h.front + 0.004, 0, z], h.lens, 0.96 * h.lens, 32, true);
+  parts.rotateSince(tilted, [0, 0, z], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
+  parts.rotateSince(turned, [0, 0, 0], [0, 0, 1], (aim.pan * Math.PI) / 180);
+}
+
+/** Bryła BSW-350 (u498, z rysunku Thomann); `mount` — 'hanging' (pod punktem montażu), 'standing' albo 'stand'. */
+function bswMeshes(mount: string, aim?: FixtureAim): MeyerMesh[] {
+  const hanging = mount === 'hanging';
+  const a = clampAim('moving_head', aim ?? defaultAim('moving_head'));
+  const id = `fx:bsw:350:${hanging ? 'h' : 's'}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}`;
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    bswMesh(parts, a);
+    return parts.done(hanging);
+  });
+}
+
+/** Światło BSW-350 (przed obrotem wiszącej): środek soczewki w czole, pochylony i obrócony z głowicą. */
+function bswBeam(aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
+  const B = BSW_350;
+  const t = (-aim.tilt * Math.PI) / 180;
+  const pan = (aim.pan * Math.PI) / 180;
+  const place = (p: V3) => rotatePoint(rotatePoint(p, [0, 0, B.pivot], [0, 1, 0], t), [0, 0, 0], [0, 0, 1], pan);
+  const origin = place([B.head.front + 0.004, 0, B.pivot]);
+  return {
+    origins: [origin],
+    dir: rotatePoint(rotatePoint([1, 0, 0], [0, 0, 0], [0, 1, 0], t), [0, 0, 0], [0, 0, 1], pan),
+    cells: [origin],
+    radius: B.head.lens,
+    aperture: B.head.lens,
+  };
+}
+
+// MARK: Głowy ruchome z opisu (u499)
+
+/*
+ * Głowy ruchome rysowane z opisu (u499): jeden wzór bryły dla kilku lamp — podstawa na stopkach z panelem (wyświetlacz i przyciski
+ * z przodu), uchwytami i kratkami po bokach; obrotnica, poprzeczka i ramiona jarzma zaokrąglone wokół osi pochylenia z pokrywami
+ * silników i kratkami; głowica z przekrojów (zaokrąglone prostokąty wzdłuż osi), z tyłu kratka wentylatora, z przodu pierścień
+ * czoła i wgłębiona płyta: plaster okrągłych soczewek (`round`), komórki sześciokątne (`hex`) albo jedna soczewka (`lens`).
+ * Wymiary z instrukcji producenta i kart, kształty ze zdjęć na kartach sprzętu (oś x — przód, y — w bok, z — w górę; głowica
+ * przed pochyleniem wzdłuż +x). Te same liczby: `HEAD_MODELS` w `structures.py`, `SceneStructures.HeadModels` na Macu.
+ *
+ * - `k10` — A.LEDA B-EYE K10 (taki jak w magazynie): wysokość z głowicą w górę 479 mm, poziomo 423 mm, jarzmo 358 mm (rysunek
+ *   Claypaky); głowica — zaokrąglony kwadrat 248 mm, 19 komórek sześciokątnych w plastrze (zdjęcie z karty), podstawa 270 × 250 mm
+ *   z pałąkami po bokach.
+ * - `wash1915` — SHEHDS LED Beam+Wash 19x15W RGBW Zoom: 400 × 310 × 220 mm (instrukcja SHEHDS), głowica — walec Ø 230 mm
+ *   z zaokrąglonym tyłem, 19 soczewek w plastrze w pierścieniu czoła, zoom 10–60°.
+ * - `imrelax300` — IMRELAX LED 300W BSW 3 w 1: 590 × 340 × 270 mm (karta), długa głowica spot z jedną soczewką w tubusie,
+ *   kratki na bokach głowicy i ramion, zoom 7–21°.
+ */
+export type HeadModelKey = 'k10' | 'wash1915' | 'imrelax300';
+/** Przekrój głowicy: x względem osi pochylenia, pół szerokości, pół wysokości, promień narożnika. */
+type HeadSection = readonly [number, number, number, number];
+export interface HeadModel {
+  base: { d: number; w: number; h: number; cut: number; feet: number; foot: number; handle: 'loop' | 'grip'; reach: number; vents: number };
+  pivot: number;
+  yoke: { turntable: number; plate: readonly [number, number, number]; depth: number; inner: number; arm: number; cover: number; vents: number };
+  /** Przekroje od tyłu do czoła; `vents` — kratka na bokach głowicy: x od, x do, liczba listew (0 — brak). */
+  head: { sections: readonly HeadSection[]; vents: readonly [number, number, number] };
+  /** Czoło: rodzaj, liczba soczewek, promień płyty, wgłębienie, wypełnienie (promień soczewki / odstęp), wypukłość soczewki. */
+  face: {
+    kind: 'round' | 'hex' | 'lens'; count: number; plate: number; recess: number; fill: number; dome: number;
+    /** Soczewki w koncentrycznych pierścieniach (liczba, promień) zamiast plastra, ich promień i ringi między pierścieniami. */
+    rings?: readonly (readonly [number, number])[]; lensR?: number; dividers?: readonly number[];
+  };
+  /** Kąt wiązki [°] od–do (zoom). */
+  beam: readonly [number, number];
+}
+
+const circle = (x: number, r: number): HeadSection => [x, r, r, r];
+export const HEAD_MODELS: Record<HeadModelKey, HeadModel> = {
+  k10: {
+    base: { d: 0.25, w: 0.27, h: 0.115, cut: 0.03, feet: 0.01, foot: 0.018, handle: 'loop', reach: 0.03, vents: 4 },
+    pivot: 0.299,
+    yoke: { turntable: 0.06, plate: [0.115, 0.135, 0.165], depth: 0.12, inner: 0.143, arm: 0.036, cover: 0.05, vents: 5 },
+    head: {
+      sections: [[-0.11, 0.095, 0.095, 0.03], [-0.095, 0.115, 0.115, 0.035], [-0.06, 0.124, 0.124, 0.04], [0.15, 0.124, 0.124, 0.04], [0.172, 0.121, 0.121, 0.039], [0.18, 0.118, 0.118, 0.037]],
+      vents: [0, 0, 0],
+    },
+    face: { kind: 'hex', count: 19, plate: 0.106, recess: 0.008, fill: 1 / Math.sqrt(3), dome: 0.007 },
+    beam: [4, 60],
+  },
+  wash1915: {
+    base: { d: 0.22, w: 0.29, h: 0.105, cut: 0.02, feet: 0.012, foot: 0.016, handle: 'grip', reach: 0.012, vents: 4 },
+    pivot: 0.29,
+    yoke: { turntable: 0.05, plate: [0.105, 0.115, 0.135], depth: 0.13, inner: 0.123, arm: 0.03, cover: 0.042, vents: 5 },
+    head: {
+      sections: [circle(-0.105, 0.07), circle(-0.095, 0.095), circle(-0.075, 0.11), circle(-0.04, 0.115), circle(0.07, 0.115), circle(0.095, 0.115), circle(0.1, 0.112)],
+      vents: [0, 0, 0],
+    },
+    // Soczewki w trzech pierścieniach (1 + 6 + 12, sterowane osobno — segmenty 1–3) z ringami między nimi, jak na lampie.
+    face: {
+      kind: 'round', count: 19, plate: 0.098, recess: 0.006, fill: 0.47, dome: 0.009,
+      rings: [[1, 0], [6, 0.036], [12, 0.076]], lensR: 0.016, dividers: [0.018, 0.056, 0.094],
+    },
+    beam: [10, 60],
+  },
+  imrelax300: {
+    base: { d: 0.27, w: 0.31, h: 0.11, cut: 0.055, feet: 0.012, foot: 0.02, handle: 'grip', reach: 0.015, vents: 3 },
+    pivot: 0.37,
+    yoke: { turntable: 0.07, plate: [0.11, 0.113, 0.13], depth: 0.15, inner: 0.128, arm: 0.04, cover: 0.048, vents: 6 },
+    head: {
+      sections: [[-0.17, 0.075, 0.07, 0.05], [-0.15, 0.1, 0.095, 0.05], [-0.1, 0.118, 0.112, 0.05], [0.05, 0.12, 0.115, 0.05], [0.15, 0.105, 0.1, 0.05], [0.2, 0.09, 0.088, 0.045], [0.22, 0.088, 0.086, 0.045]],
+      vents: [-0.09, 0.0, 5],
+    },
+    face: { kind: 'lens', count: 1, plate: 0.068, recess: 0.028, fill: 0.85, dome: 0.006 },
+    beam: [7, 21],
+  },
+};
+
+/** Model z karty (marka, model, nazwa): SHEHDS 19x15 beam/wash, IMRELAX 300 W; `null` — inna lampa (K10 — `beeEyeModel`). */
+export function headModel(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): HeadModelKey | null {
+  if (!entry) return null;
+  const text = [entry.brand, entry.model, entry.name].filter(Boolean).join(' ');
+  if (/\bshehds\b/i.test(text) && /\b19\s*[x×]\s*15\b/i.test(text)) return 'wash1915';
+  if (/\bimrelax\b/i.test(text) && /\b300\s*w?\b/i.test(text)) return 'imrelax300';
+  return null;
+}
+
+/** Wysokość lampy stojącej nad spodem przy pochyleniu `tilt` (ramiona albo najwyższy punkt głowicy). */
+export function headModelHeight(key: HeadModelKey, tilt: number): number {
+  const M = HEAD_MODELS[key];
+  const t = (Math.max(-90, Math.min(90, tilt)) * Math.PI) / 180;
+  const head = Math.max(...M.head.sections.map(([x, , hh]) => x * Math.sin(t) + hh * Math.cos(t)));
+  return M.pivot + Math.max(M.yoke.depth / 2, head);
+}
+
+/** Obrys lampy (do rzutu i ramki): szerokość przez jarzmo albo podstawę z uchwytami, głębokość, wysokość z głowicą w górę. */
+export function headModelSize(key: HeadModelKey): { w: number; d: number; h: number } {
+  const M = HEAD_MODELS[key];
+  const outer = M.yoke.inner + M.yoke.arm;
+  return { w: 2 * Math.max(outer, M.base.w / 2 + M.base.reach), d: Math.max(M.base.d, M.yoke.depth), h: headModelHeight(key, 90) };
+}
+
+/** Środki soczewek w płycie czoła (y, z względem osi) i promień soczewki. */
+function headLenses(M: HeadModel): { pts: [number, number][]; r: number; pitch: number } {
+  const F = M.face;
+  if (F.rings && F.lensR) {
+    const pts: [number, number][] = [];
+    for (const [n, R] of F.rings) {
+      for (let j = 0; j < n; j++) {
+        const a = Math.PI / 2 + (j * 2 * Math.PI) / n;
+        pts.push(R > 0 ? [R * Math.cos(a), R * Math.sin(a)] : [0, 0]);
+      }
+    }
+    return { pts, r: F.lensR, pitch: 0 };
+  }
+  if (F.count <= 1) return { pts: [[0, 0]], r: F.plate * F.fill, pitch: 0 };
+  const pts = hexPoints(F.count);
+  const reach = Math.max(...pts.map(([a, b]) => Math.hypot(a, b)));
+  const pitch = F.plate / (reach + F.fill);
+  return { pts: pts.map(([a, b]): [number, number] => [a * pitch, b * pitch]), r: F.fill * pitch, pitch };
+}
+
+/** Sześciokąt (wierzchołki co 60° od 30° — ostrym końcem w górę) w płaszczyźnie x, środek (y, z). */
+function hexUp(x: number, y: number, z: number, R: number): V3[] {
+  return Array.from({ length: 6 }, (_, k): V3 => {
+    const a = ((30 + 60 * k) * Math.PI) / 180;
+    return [x, y + R * Math.cos(a), z + R * Math.sin(a)];
+  });
+}
+
+/** Przekrój głowicy (zaokrąglony prostokąt w płaszczyźnie y–z na wysokości osi `z`): 4 × 9 punktów i normalne. */
+function headRing(x: number, hw: number, hh: number, r: number, z: number): { pts: V3[]; ns: V3[] } {
+  const pts: V3[] = [];
+  const ns: V3[] = [];
+  const corners: [number, number, number][] = [[hw - r, hh - r, 0], [-(hw - r), hh - r, 90], [-(hw - r), -(hh - r), 180], [hw - r, -(hh - r), 270]];
+  for (const [cy, cz, a0] of corners) {
+    for (let k = 0; k < 9; k++) {
+      const t = ((a0 + (k * 90) / 8) * Math.PI) / 180;
+      pts.push([x, cy + r * Math.cos(t), z + cz + r * Math.sin(t)]);
+      ns.push([0, Math.cos(t), Math.sin(t)]);
+    }
+  }
+  return { pts, ns };
+}
+
+/** Ramię jarzma w rzucie bocznym (x, z): prostokąt od poprzeczki do osi, góra zaokrąglona wokół osi pochylenia. */
+function armProfile(M: HeadModel): [number, number][] {
+  const r = M.yoke.depth / 2;
+  const pts: [number, number][] = [[-r, M.yoke.plate[2]], [r, M.yoke.plate[2]]];
+  for (let k = 0; k <= 12; k++) {
+    const a = (k / 12) * Math.PI;
+    pts.push([r * Math.cos(a), M.pivot + r * Math.sin(a)]);
+  }
+  return pts;
+}
+
+function headModelMesh(parts: Pieces, M: HeadModel, aim: FixtureAim) {
   const body = parts.of(FIXTURE.body);
   const yoke = parts.of(FIXTURE.yoke);
   const bezel = parts.of(FIXTURE.bezel);
   const glass = parts.of(FIXTURE.cells);
   const display = parts.of(FIXTURE.display);
-  const b = K.base;
-  // Podstawa na stopkach, wyświetlacz z przodu, uchwyty po bokach.
+  const steel = parts.of(FIXTURE.steel);
+  const b = M.base;
+  // Podstawa na stopkach; z przodu panel z wyświetlaczem i krzyżem przycisków, po bokach kratki i uchwyty.
   for (const [x, y] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-    bezel.frustum([x * (b.d / 2 - 0.04), y * (b.w / 2 - 0.035), 0], [x * (b.d / 2 - 0.04), y * (b.w / 2 - 0.035), b.feet], b.foot, b.foot, 12, true);
+    const at: V3 = [x * (b.d / 2 - b.cut - 0.012), y * (b.w / 2 - b.cut - 0.012), 0];
+    bezel.frustum(at, [at[0], at[1], b.feet], b.foot, b.foot, 12, true);
   }
   body.prismZ(chamfered(b.d / 2, b.w / 2, b.cut), b.feet, b.h);
-  yoke.prismZ(chamfered(b.d / 2 - b.lip, b.w / 2 - b.lip, b.cut), b.h, b.h + b.lip);
-  display.box(b.d / 2, b.d / 2 + 0.002, -0.045, 0.045, 0.055, 0.09);
-  for (const y of [-0.06, -0.075, 0.06, 0.075]) bezel.box(b.d / 2, b.d / 2 + 0.003, y - 0.005, y + 0.005, 0.068, 0.078);
-  for (const side of [-1, 1]) {
-    const y0 = side * (b.w / 2);
-    const y1 = side * (b.w / 2 + 0.022);
-    for (const x of [-0.07, 0.07]) body.box(x - 0.008, x + 0.008, Math.min(y0, y1), Math.max(y0, y1), 0.06, 0.075);
-    body.box(-0.078, 0.078, Math.min(y1, y1 - side * 0.012), Math.max(y1, y1 - side * 0.012), 0.06, 0.075);
+  yoke.prismZ(chamfered(b.d / 2 - 0.005, b.w / 2 - 0.005, b.cut), b.h, b.h + 0.004);
+  const fx = b.d / 2;
+  bezel.box(fx, fx + 0.002, -0.08, 0.065, b.feet + 0.2 * (b.h - b.feet), b.feet + 0.9 * (b.h - b.feet));
+  const zMid = b.feet + 0.55 * (b.h - b.feet);
+  display.box(fx + 0.002, fx + 0.0035, -0.065, -0.015, zMid - 0.022, zMid + 0.022);
+  for (const [y, z] of [[0.03, zMid], [0.03, zMid + 0.016], [0.03, zMid - 0.016], [0.014, zMid], [0.046, zMid]]) {
+    steel.box(fx + 0.002, fx + 0.005, y - 0.005, y + 0.005, z - 0.005, z + 0.005);
   }
-  // Obrotnica, płyta jarzma, ramiona z pokrywami silników — obracane o `pan` razem z głowicą.
-  const y = K.yoke;
+  for (const side of [-1, 1]) {
+    const ys = side * (b.w / 2);
+    for (let i = 0; i < b.vents; i++) {
+      const z = b.feet + 0.25 * (b.h - b.feet) + i * 0.012;
+      bezel.box(-b.d / 2 + b.cut + 0.01, -0.03, Math.min(ys, ys + side * 0.002), Math.max(ys, ys + side * 0.002), z - 0.003, z + 0.003);
+    }
+    const zh = b.feet + 0.6 * (b.h - b.feet);
+    const yo = side * (b.w / 2 + b.reach);
+    if (b.handle === 'loop') {
+      for (const x of [-0.075, 0.075]) bezel.beam([x, ys, zh], [x, yo, zh], 0.008, 0.01, [1, 0, 0]);
+      bezel.beam([-0.083, yo, zh], [0.083, yo, zh], 0.008, 0.01, [0, 1, 0]);
+    } else {
+      bezel.box(-0.07, 0.03, Math.min(ys, yo), Math.max(ys, yo), zh - 0.012, zh + 0.012);
+    }
+  }
+  // Obrotnica, poprzeczka i ramiona jarzma z pokrywami silników i kratkami — obracane o `pan` razem z głowicą.
+  const k = M.yoke;
+  const outer = k.inner + k.arm;
   const turned = parts.mark();
-  yoke.frustum([0, 0, y.plate[0]], [0, 0, y.plate[1]], y.turntable, 0.95 * y.turntable, 32, true);
-  const inner = K.head.r + y.gap;
-  const outer = inner + y.arm;
-  yoke.box(-y.depth / 2, y.depth / 2, -outer, outer, y.plate[1], y.plate[2]);
+  steel.frustum([0, 0, k.plate[0]], [0, 0, k.plate[1]], k.turntable, k.turntable, 32, true);
+  yoke.box(-k.depth / 2, k.depth / 2, -outer, outer, k.plate[1], k.plate[2]);
+  const hubR = Math.max(...M.head.sections.map(([, hw]) => hw));
   for (const side of [-1, 1]) {
-    const [a0, a1] = [side * inner, side * outer];
-    yoke.box(-y.depth / 2, y.depth / 2, Math.min(a0, a1), Math.max(a0, a1), y.plate[2], K.pivot);
-    yoke.frustum([0, a0, K.pivot], [0, a1, K.pivot], y.depth / 2, y.depth / 2, 32, true);
-    bezel.frustum([0, a1, K.pivot], [0, a1 + side * y.coverT, K.pivot], y.cover, 0.9 * y.cover, 32, true);
-    // Piasta głowicy na osi pochylenia, między głowicą a ramieniem.
-    yoke.frustum([0, side * (K.head.r - 0.004), K.pivot], [0, a0, K.pivot], 0.045, 0.045, 24, true);
+    const [a0, a1] = [side * k.inner, side * outer];
+    slabY(yoke, armProfile(M), Math.min(a0, a1), Math.max(a0, a1));
+    bezel.frustum([0, a1, M.pivot], [0, a1 + side * 0.003, M.pivot], k.cover, 0.92 * k.cover, 32, true);
+    steel.disk([0, a1 + side * 0.0035, M.pivot], [0, side, 0], 0.012, 16);
+    for (let i = 0; i < k.vents; i++) {
+      const z = k.plate[2] + 0.025 + i * 0.012;
+      if (z > M.pivot - k.cover - 0.01) break;
+      bezel.box(-k.depth / 2 + 0.02, k.depth / 2 - 0.02, Math.min(a1, a1 + side * 0.002), Math.max(a1, a1 + side * 0.002), z - 0.003, z + 0.003);
+    }
+    yoke.frustum([0, side * (hubR - 0.004), M.pivot], [0, a0, M.pivot], 0.04, 0.04, 24, true);
   }
-  // Głowica wzdłuż +x (przed pochyleniem): walec, kratka wentylacji z tyłu, pierścień czoła, płyta z 19 soczewkami.
-  const h = K.head;
+  // Głowica wzdłuż +x (przed pochyleniem): bryła z przekrojów, kratka wentylatora z tyłu, kratki na bokach, czoło.
+  const z = M.pivot;
   const tilted = parts.mark();
-  const z = K.pivot;
-  body.frustum([-h.back, 0, z], [-h.back + 0.015, 0, z], 0.85 * h.r, h.r, 32, true);
-  // Kratka wentylacji — pas wgłębiony o 2 mm między dwiema częściami walca.
-  body.frustum([-h.back + 0.015, 0, z], [h.vents[0], 0, z], h.r, h.r, 32, true);
-  bezel.frustum([h.vents[0], 0, z], [h.vents[1], 0, z], h.r - 0.002, h.r - 0.002, 32, false);
-  body.frustum([h.vents[1], 0, z], [h.front - h.rim, 0, z], h.r, h.r, 32, true);
-  // Pierścień czoła (bez dna — w nim wgłębiona płyta soczewek) i jego czoło.
-  bezel.frustum([h.front - h.rim, 0, z], [h.front, 0, z], h.r, 0.97 * h.r, 32, false);
-  bezel.annulus([h.front, 0, z], [1, 0, 0], K.lenses.plate + 0.004, 0.97 * h.r, 32);
-  const plateX = h.front - h.recess;
-  bezel.frustum([plateX, 0, z], [h.front, 0, z], K.lenses.plate + 0.004, K.lenses.plate + 0.004, 32, false);
-  yoke.frustum([plateX - 0.002, 0, z], [plateX, 0, z], K.lenses.plate + 0.004, K.lenses.plate + 0.004, 32, true);
-  const lens = beeEyeLenses();
-  for (const [ly, lz] of lens.pts) {
-    glass.frustum([plateX, ly, z + lz], [plateX + K.lenses.dome, ly, z + lz], lens.r, 0.55 * lens.r, 16, true);
+  const S = M.head.sections;
+  const rings = S.map(([x, hw, hh, r]) => headRing(x, hw, hh, r, z));
+  for (let i = 0; i + 1 < rings.length; i++) {
+    const [a, c] = [rings[i], rings[i + 1]];
+    for (let j = 0; j < a.pts.length; j++) {
+      const j1 = (j + 1) % a.pts.length;
+      body.tri(a.pts[j], a.pts[j1], c.pts[j1], a.ns[j], a.ns[j1], c.ns[j1]);
+      body.tri(a.pts[j], c.pts[j1], c.pts[j], a.ns[j], c.ns[j1], c.ns[j]);
+    }
+  }
+  const [x0, hw0, hh0] = S[0];
+  body.flat(rings[0].pts, [-1, 0, 0]);
+  const fan = 0.75 * Math.min(hw0, hh0);
+  bezel.disk([x0 - 0.001, 0, z], [-1, 0, 0], fan, 32);
+  for (const f of [0.35, 0.65]) yoke.annulus([x0 - 0.0015, 0, z], [-1, 0, 0], f * fan, f * fan + 0.004, 32);
+  const [vx0, vx1, vn] = M.head.vents;
+  for (let i = 0; i < vn; i++) {
+    const dz = (i - (vn - 1) / 2) * 0.014;
+    for (const side of [-1, 1]) {
+      const y = side * hubR;
+      bezel.box(vx0, vx1, Math.min(y - side * 0.001, y + side * 0.002), Math.max(y - side * 0.001, y + side * 0.002), z + dz - 0.0035, z + dz + 0.0035);
+    }
+  }
+  // Czoło: pierścień od obrysu głowicy do płyty, wgłębienie, płyta z soczewkami.
+  const F = M.face;
+  const front = rings[rings.length - 1];
+  const xf = S[S.length - 1][0];
+  const rim = F.plate + 0.004;
+  for (let j = 0; j < front.pts.length; j++) {
+    const j1 = (j + 1) % front.pts.length;
+    const at = (p: V3): V3 => {
+      const a = Math.atan2(p[2] - z, p[1]);
+      return [xf, rim * Math.cos(a), z + rim * Math.sin(a)];
+    };
+    bezel.flat([front.pts[j], front.pts[j1], at(front.pts[j1]), at(front.pts[j])], [1, 0, 0]);
+  }
+  const xp = xf - F.recess;
+  bezel.frustum([xp, 0, z], [xf, 0, z], rim, rim, 48, false);
+  bezel.disk([xp, 0, z], [1, 0, 0], rim, 48);
+  const lens = headLenses(M);
+  if (F.kind === 'hex') {
+    const R = lens.pitch / Math.sqrt(3);
+    const cell = 0.006;
+    for (const [ly, lz] of lens.pts) {
+      const outerHex = hexUp(xp + cell, ly, z + lz, 0.97 * R);
+      const innerHex = hexUp(xp + cell, ly, z + lz, 0.8 * R);
+      for (let q = 0; q < 6; q++) {
+        const q1 = (q + 1) % 6;
+        yoke.flat([innerHex[q], outerHex[q], outerHex[q1], innerHex[q1]], [1, 0, 0]);
+        const t = ((60 + 60 * q) * Math.PI) / 180;
+        const base0 = hexUp(xp, ly, z + lz, 0.8 * R);
+        steel.flat([base0[q], base0[q1], innerHex[q1], innerHex[q]], [0, -Math.cos(t), -Math.sin(t)]);
+      }
+      glass.frustum([xp + 0.001, ly, z + lz], [xp + 0.001 + F.dome, ly, z + lz], 0.62 * R, 0.35 * R, 16, true);
+    }
+  } else {
+    // Ringi między pierścieniami soczewek: wystające o 4 mm, 2,5 mm szerokości.
+    for (const R of F.dividers ?? []) {
+      const [r0, r1, t] = [R - 0.00125, R + 0.00125, 0.004];
+      yoke.frustum([xp, 0, z], [xp + t, 0, z], r1, r1, 64, false);
+      yoke.frustum([xp + t, 0, z], [xp, 0, z], r0, r0, 64, false);
+      yoke.annulus([xp + t, 0, z], [1, 0, 0], r0, r1, 64);
+    }
+    for (const [ly, lz] of lens.pts) {
+      yoke.annulus([xp + 0.0005, ly, z + lz], [1, 0, 0], lens.r, Math.min(lens.r * 1.12, lens.r + 0.006), 24);
+      glass.frustum([xp, ly, z + lz], [xp + F.dome, ly, z + lz], lens.r, 0.55 * lens.r, F.kind === 'lens' ? 40 : 18, true);
+    }
   }
   parts.rotateSince(tilted, [0, 0, z], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
   parts.rotateSince(turned, [0, 0, 0], [0, 0, 1], (aim.pan * Math.PI) / 180);
 }
 
-/** Bryła K10 (u470, z rysunku Claypaky); `mount` — 'hanging' (pod punktem montażu), 'standing' albo 'stand'. */
-function beeEyeMeshes(mount: string, aim?: FixtureAim): MeyerMesh[] {
+/** Bryła lampy z opisu (u499); `mount` — 'hanging' (pod punktem montażu), 'standing' albo 'stand'. */
+function headModelMeshes(key: HeadModelKey, mount: string, aim?: FixtureAim): MeyerMesh[] {
   const hanging = mount === 'hanging';
   const a = clampAim('moving_head', aim ?? defaultAim('moving_head'));
-  const id = `fx:bee-eye:k10:${hanging ? 'h' : 's'}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}`;
+  const id = `fx:head:${key}:${hanging ? 'h' : 's'}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}`;
   return cached(id, () => {
     const parts = new Pieces(`prop:${id}`);
-    beeEyeMesh(parts, a);
+    headModelMesh(parts, HEAD_MODELS[key], a);
     return parts.done(hanging);
   });
 }
 
-/** Światło K10 (przed obrotem wiszącej): środek czoła i 19 soczewek, pochylone i obrócone z głowicą. */
-function beeEyeBeam(aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
-  const K = BEE_EYE_K10;
+/** Światło lampy z opisu (przed obrotem wiszącej): środek czoła i soczewki, pochylone i obrócone z głowicą. */
+function headModelBeam(key: HeadModelKey, aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
+  const M = HEAD_MODELS[key];
   const t = (-aim.tilt * Math.PI) / 180;
   const pan = (aim.pan * Math.PI) / 180;
-  const pivot: V3 = [0, 0, K.pivot];
-  const face = K.head.front - K.head.recess + K.lenses.dome;
+  const pivot: V3 = [0, 0, M.pivot];
+  const S = M.head.sections;
+  const face = S[S.length - 1][0] - M.face.recess + M.face.dome;
   const place = (p: V3) => rotatePoint(rotatePoint(p, pivot, [0, 1, 0], t), [0, 0, 0], [0, 0, 1], pan);
-  const lens = beeEyeLenses();
+  const lens = headLenses(M);
   return {
-    origins: [place([face, 0, K.pivot])],
+    origins: [place([face, 0, M.pivot])],
     dir: rotatePoint(rotatePoint([1, 0, 0], [0, 0, 0], [0, 1, 0], t), [0, 0, 0], [0, 0, 1], pan),
-    cells: lens.pts.map(([ly, lz]) => place([face, ly, K.pivot + lz])),
+    cells: lens.pts.map(([ly, lz]) => place([face, ly, M.pivot + lz])),
     radius: lens.r,
-    aperture: K.lenses.plate,
+    aperture: M.face.plate,
   };
 }
 
@@ -2437,9 +2806,17 @@ export function fixtureBeam(
     cells = leds.map(([x, y]) => rotatePoint([x, y, Hh + 0.004], pivot, [0, 1, 0], t));
     radius = r;
     aperture = ring + r;
-  } else if (kind === 'moving_head' && spec?.beeEye) {
-    // Claypaky A.leda B-EYE K10 (u470): czoło i soczewki z rysunku producenta.
-    const b = beeEyeBeam(a);
+  } else if (kind === 'moving_head' && spec?.bsw) {
+    // Stairville BSW-350 LED (u498): soczewka Ø 150 mm w czole głowicy z rysunku producenta.
+    const b = bswBeam(a);
+    origins = b.origins;
+    dir = b.dir;
+    cells = b.cells;
+    radius = b.radius;
+    aperture = b.aperture;
+  } else if (kind === 'moving_head' && (spec?.beeEye || spec?.head)) {
+    // Claypaky A.leda B-EYE K10 (u470) i głowy ruchome z opisu (u499): czoło i soczewki z bryły.
+    const b = spec.head ? headModelBeam(spec.head, a) : beeEyeBeam(a);
     origins = b.origins;
     dir = b.dir;
     cells = b.cells;

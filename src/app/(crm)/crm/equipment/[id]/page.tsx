@@ -52,6 +52,7 @@ import { equipmentApi } from '../store/equipmentApi';
 import { EquipmentTabsCarouselType } from '../types/equipment.types';
 import { FilesTab } from '@/components/crm/equipment/tabs/FilesTab';
 import { VisualTab } from '@/components/crm/equipment/tabs/VisualTab';
+import { FixtureLibraryTab } from '@/components/crm/equipment/tabs/FixtureLibraryTab';
 
 /* ----------------------------- helpers ----------------------------- */
 const normalizeUuid = (v: unknown): string | null =>
@@ -579,6 +580,10 @@ export default function EquipmentDetailPage() {
 
       {/* VISUALIZER CATALOG */}
       {activeTab === 'visual' && <VisualTab equipment={equipment} canManage={canEdit} />}
+
+      {activeTab === 'library' && (
+        <FixtureLibraryTab equipment={equipment} canManage={canEdit} onOpenFiles={() => setActiveTab('files')} />
+      )}
 
       {/* HISTORY */}
       {activeTab === 'history' && <HistoryTab history={editHistory} loading={historyLoading} />}

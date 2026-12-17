@@ -1818,10 +1818,77 @@ def test_attractions():
     assert by["Ruletka"].layer == "Efekty i dodatki"
 
 
+def test_bsw_350():
+    """Stairville BSW-350 LED (u498, jak sekcja „Stairville BSW-350 LED” w `visualizationStructures.ts`): model z marki, modelu
+    i nazwy karty, bryła z rysunku Thomann niezależnie od wymiarów karty (głowica w górę 698 mm, poziomo 547 mm, podstawa
+    z uchwytami 422 mm, głowica 271 mm przed osią i 229 mm za nią)."""
+    from mavinci_cad import structures
+
+    def entry(name, brand, model):
+        return CatalogEntry(key="k", name=name, brand=brand, model=model, size_m={"w": 0.4, "d": 0.3, "h": 0.7})
+
+    assert structures.bsw_model(entry("Stairville BSW-350 LED", "Stairville", "BSW-350 LED")) == "bsw350"
+    assert structures.bsw_model(entry("Wulkan BSW 350", None, None)) == "bsw350"
+    assert structures.bsw_model(entry("Stairville BSW-100 LED", "Stairville", "BSW-100")) is None
+
+    def bounds(tilt):
+        parts = structures.fixture_parts("moving_head", "lens", "standing", 0.4, 0.3, 0.7, (tilt, 0.0), None, None, None, None, None, "bsw350")
+        pts = np.concatenate([p for _, p, _ in parts])
+        for _, _, nrm in parts:
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+        return pts.min(axis=0), pts.max(axis=0)
+
+    lo, hi = bounds(90)
+    assert hi[2] == pytest.approx(0.698 + 0.005, abs=0.002) and lo[2] == pytest.approx(0.0, abs=1e-9)
+    assert (lo[1], hi[1]) == pytest.approx((-0.213, 0.213), abs=0.002)
+    lo, hi = bounds(0)
+    assert hi[2] == pytest.approx(0.547, abs=1e-6) and lo[0] == pytest.approx(-0.231, abs=0.002)
+    assert structures.bsw_height(90) == pytest.approx(0.6985) and structures.bsw_height(0) == pytest.approx(0.547)
+
+
+def test_head_models():
+    """Głowy ruchome z opisu (u499, jak sekcja „Głowy ruchome z opisu” w `visualizationStructures.ts`): SHEHDS 19x15 beam/wash
+    (400 × 310 × 220 mm z instrukcji SHEHDS, 19 soczewek) i IMRELAX 300 W (590 mm z karty, jedna soczewka) — model z marki, modelu
+    i nazwy karty, bryła z opisu niezależnie od wymiarów karty; w scenie — klucz bryły z modelem."""
+    from mavinci_cad import structures
+
+    def entry(name, brand, model):
+        return CatalogEntry(key="k", name=name, brand=brand, model=model, size_m={"w": 0.38, "d": 0.27, "h": 0.45})
+
+    assert structures.head_model(entry("SHEHDS 19x15 BEAM/WASH", "SHEHDS", "19x15 ")) == "wash1915"
+    assert structures.head_model(entry("IMRELAX LED 300W - 3 in 1 ", "IMRELAX", "LED 300W")) == "imrelax300"
+    assert structures.head_model(entry("Wash 19x15", "Stairville", None)) is None
+    assert structures.head_model(entry("A.LEDA Bee Eyes K10", "A.LEDA", "K10")) is None
+
+    def bounds(key, tilt):
+        parts = structures.fixture_parts("moving_head", "cells", "standing", 0.38, 0.27, 0.45, (tilt, 0.0), None, None, None, None, None,
+                                         None, key)
+        for _, _, nrm in parts:
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+        pts = np.concatenate([p for _, p, _ in parts])
+        return pts.min(axis=0), pts.max(axis=0), parts
+
+    lo, hi, parts = bounds("wash1915", 0)
+    assert hi[2] == pytest.approx(0.405, abs=1e-9) and lo[2] == pytest.approx(0.0, abs=1e-9)
+    assert (lo[1], hi[1]) == pytest.approx((-0.157, 0.157), abs=1e-9)
+    lens_verts = 6 * 18 + 6 * (18 - 2)
+    assert sum(len(p) for c, p, _ in parts if c == structures.FIXTURE["cells"]) == 19 * lens_verts
+    lo, hi, _ = bounds("imrelax300", 90)
+    assert hi[2] == pytest.approx(0.59, abs=1e-9)
+    assert structures.head_model_height("imrelax300", 90) == pytest.approx(0.59)
+    assert structures.head_model_height("wash1915", 0) == pytest.approx(0.405)
+
+    scene = Scene(name="heads", catalog={"k": entry("SHEHDS 19x15 BEAM/WASH", "SHEHDS", "19x15")})
+    scene.add(Item("fixture", "Wash", catalog="k", z=0.0, params={"type": "moving_head", "mount": "standing", "aim": [45, 0]}))
+    out, geo = expand_scene(scene)
+    assert out[0].geom_key.endswith("wash1915")
+
+
 def test_bee_eye_k10():
     """Claypaky A.leda B-EYE K10 (u470, jak sekcja „A.leda B-EYE K10” w `visualizationStructures.ts`): model z marki, modelu i nazwy
-    karty, bryła z rysunku producenta niezależnie od wymiarów karty (głowica w górę 479 mm, poziomo 423 mm, jarzmo 358 mm,
-    podstawa 360 mm), 19 soczewek; wisząca pod punktem montażu; w scenie — klucz bryły z modelem."""
+    karty, bryła z rysunku producenta niezależnie od wymiarów karty (głowica w górę 479 mm, poziomo 423 mm, jarzmo 358 mm z pokrywami
+    silników 365 mm, od u499 wzorem głów z opisu — podstawa 250 mm, czoło 180 mm przed osią), 19 komórek; wisząca pod punktem
+    montażu; w scenie — klucz bryły z modelem."""
     from mavinci_cad import structures
 
     def entry(name, brand, model):
@@ -1839,9 +1906,9 @@ def test_bee_eye_k10():
 
     lo, hi, parts = bounds(90)
     assert hi[2] == pytest.approx(0.479, abs=1e-9) and lo[2] == pytest.approx(0.0, abs=1e-9)
-    assert (lo[1], hi[1]) == pytest.approx((-0.179, 0.179), abs=1e-9)
+    assert (lo[1], hi[1]) == pytest.approx((-0.1825, 0.1825), abs=1e-9)
     lo, hi, _ = bounds(0)
-    assert hi[2] == pytest.approx(0.423, abs=1e-9) and lo[0] == pytest.approx(-0.18, abs=1e-9)
+    assert hi[2] == pytest.approx(0.423, abs=1e-9) and lo[0] == pytest.approx(-0.125, abs=1e-9) and hi[0] == pytest.approx(0.18, abs=1e-9)
     assert structures.bee_eye_height(90) == pytest.approx(0.479) and structures.bee_eye_height(0) == pytest.approx(0.423)
     lens_verts = 6 * 16 + 6 * (16 - 2)
     assert sum(len(p) for c, p, _ in parts if c == structures.FIXTURE["cells"]) == 19 * lens_verts

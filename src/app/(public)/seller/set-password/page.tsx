@@ -6,7 +6,10 @@ import { useRouter } from 'next/navigation';
 import { CheckCircle2, Eye, EyeOff, Loader2, LockKeyhole } from 'lucide-react';
 
 import { supabase } from '@/lib/supabase/browser';
-import { PASSWORD_ACCESS_ORIGIN, passwordAccessUrl } from '@/lib/passwordAccess';
+import {
+  ACCESS_LINK_MESSAGES, PASSWORD_ACCESS_ORIGIN, passwordAccessLinkUrl, passwordAccessUrl,
+  type AccessLinkStatus,
+} from '@/lib/passwordAccess';
 import { verifyPasswordAccessToken } from '@/lib/passwordAccess.browser';
 
 const validatePassword = (password: string) => {
@@ -29,12 +32,40 @@ export default function SellerSetPasswordPage() {
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
+  // Własny link (`?access=`, 14 dni): przy otwarciu tylko go sprawdzamy, token Supabase powstaje przy zapisie hasła.
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [linkEmail, setLinkEmail] = useState('');
+  const [linkStatus, setLinkStatus] = useState<AccessLinkStatus | null>(null);
 
   useEffect(() => {
     let active = true;
 
     const verifyAccessLink = async () => {
       const params = new URLSearchParams(window.location.search);
+      const access = params.get('access');
+      if (access) {
+        if (window.location.origin !== PASSWORD_ACCESS_ORIGIN) {
+          window.location.replace(passwordAccessLinkUrl('seller', access));
+          return;
+        }
+        const response = await fetch(`/bridge/auth/access-link?token=${encodeURIComponent(access)}`, { cache: 'no-store' });
+        const check = await response.json().catch(() => null);
+        if (!active) return;
+        if (!response.ok || !check) throw new Error('check');
+        setLinkStatus(check.status);
+        if (check.status !== 'ok') {
+          setError(ACCESS_LINK_MESSAGES[check.status as Exclude<AccessLinkStatus, 'ok'>] || ACCESS_LINK_MESSAGES.missing);
+          setCheckingLink(false);
+          return;
+        }
+        setAccessToken(access);
+        setAccessMode(check.type === 'recovery' ? 'recovery' : 'invite');
+        setLinkEmail(check.email || '');
+        setLinkReady(true);
+        setCheckingLink(false);
+        return;
+      }
+
       const tokenHash = params.get('token_hash');
       const type = params.get('type');
 
@@ -93,12 +124,49 @@ export default function SellerSetPasswordPage() {
     }
 
     setSaving(true);
+    if (accessToken) {
+      // Dopiero teraz (kliknięcie człowieka) powstaje token Supabase — od razu go używamy.
+      const response = await fetch('/bridge/auth/access-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'redeem', token: accessToken }),
+      }).catch(() => null);
+      const redeem = response ? await response.json().catch(() => null) : null;
+      if (!response?.ok || !redeem?.tokenHash) {
+        setSaving(false);
+        if (redeem?.status && redeem.status !== 'ok') {
+          setLinkStatus(redeem.status);
+          setLinkReady(false);
+          setError(ACCESS_LINK_MESSAGES[redeem.status as Exclude<AccessLinkStatus, 'ok'>] || ACCESS_LINK_MESSAGES.missing);
+        } else {
+          setError(redeem?.error || 'Nie udało się połączyć z serwerem. Sprawdź połączenie i spróbuj ponownie.');
+        }
+        return;
+      }
+      const { error: verificationError } = await verifyPasswordAccessToken(redeem.tokenHash, 'recovery');
+      if (verificationError) {
+        setSaving(false);
+        setError('Nie udało się potwierdzić dostępu. Spróbuj ponownie za chwilę.');
+        return;
+      }
+    }
     const { error: updateError } = await supabase.auth.updateUser({ password });
-    setSaving(false);
     if (updateError) {
+      setSaving(false);
       setError(updateError.message || 'Nie udało się zapisać hasła.');
       return;
     }
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      // Hasło ustawione — wszystkie linki tej osoby przestają działać (kolejne kliknięcie pokaże „Zaloguj się”).
+      await fetch('/bridge/auth/access-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ action: 'complete' }),
+      }).catch(() => null);
+    }
+    setSaving(false);
+    window.history.replaceState({}, '', '/seller/set-password');
 
     setSuccess(true);
     setPassword('');
@@ -151,7 +219,7 @@ export default function SellerSetPasswordPage() {
               <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-red-400/10 text-red-200">
                 <LockKeyhole className="h-8 w-8" />
               </span>
-              <h1 className="mt-6 text-2xl font-light">Nie można otworzyć linku</h1>
+              <h1 className="mt-6 text-2xl font-light">{linkStatus === 'used' ? 'Hasło jest już ustawione' : 'Nie można otworzyć linku'}</h1>
               <p className="mt-3 text-sm leading-6 text-red-100/70">{error}</p>
               <button
                 type="button"
@@ -168,6 +236,7 @@ export default function SellerSetPasswordPage() {
                   {accessMode === 'invite' ? 'Pierwsze logowanie' : 'Reset hasła'}
                 </p>
                 <h1 className="mt-2 text-3xl font-light">Ustaw swoje hasło</h1>
+                {linkEmail && <p className="mt-3 text-sm leading-6 text-white/65">Konto: <span className="text-[#d3bb73]">{linkEmail}</span></p>}
                 <p className="mt-3 text-sm leading-6 text-white/50">Minimum 8 znaków, w tym wielka i mała litera oraz cyfra.</p>
               </div>
 

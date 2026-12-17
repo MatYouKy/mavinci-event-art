@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 import SceneKit
 import SwiftUI
 
@@ -174,6 +175,9 @@ struct SceneQuickLink: Equatable {
     @Published var repeatOpen = false
     /// Elementy bez wystarczającego przejścia (warstwa „Przejścia”).
     @Published var conflicts = 0
+    /// Na żywo z Mavinci LIVE (`MavinciLiveLink`): urządzenia świecą tym, co grają lampy (pokaz, MagicQ, Light Desk) — tylko w widoku,
+    /// bez zapisu w scenie; panel „Mavinci LIVE” w edytorze programuje zaznaczone lampy.
+    @Published var live = false { didSet { if live != oldValue { coordinator?.liveChanged() } } }
     /// Położenie kursora w metrach (osobny obiekt — zmienia się przy każdym ruchu myszy).
     let readout = VisualizationReadout()
     weak var coordinator: VisualizationSceneCoordinator?
@@ -290,11 +294,11 @@ struct VisualizationCanvasView: View {
                 // Pasek narzędzi widoku (u495): przyciski jeden pod drugim przy prawej krawędzi, panele warstw obok.
                 HStack(alignment: .top, spacing: 6) {
                     VStack(alignment: .trailing, spacing: 6) {
-                        if store.lighting.on {
+                        if store.lighting.on || controller.live {
                             VStack(alignment: .leading, spacing: 4) {
                                 lightSlider("Sala", \.ambient, help: "Światło sali (0 — ciemno, tylko urządzenia)")
                                 lightSlider("Dym", \.haze, help: "Dym (haze) — snopy w powietrzu")
-                                Text(lightsText).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                Text(controller.live ? "Na żywo z Mavinci LIVE — światło urządzeń z Light Desk / pokazu, bez zapisu w scenie." : lightsText).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(width: 240)
                             .padding(8)
@@ -376,6 +380,10 @@ extension VisualizationCanvasView {
                 next.on.toggle()
                 store.setLighting(next)
             },
+            SceneToolItem(id: "live", title: "Na żywo", icon: "dot.radiowaves.left.and.right",
+                          hintTitle: controller.live ? "Zakończ podgląd na żywo" : "Na żywo z Mavinci LIVE",
+                          hint: "Lampy świecą tym, co grają w Mavinci LIVE (pokaz, MagicQ albo Light Desk) — w tej sieci albo na tym Macu, bez internetu. Zaznaczone lampy programujesz w panelu po prawej. Nic nie zapisuje w scenie.",
+                          isOn: controller.live) { controller.live.toggle() },
             SceneToolItem(id: "walls", title: "Ściany", icon: controller.walls ? "eye" : "eye.slash",
                           hintTitle: controller.walls ? "Ukryj ściany" : "Pokaż ściany",
                           hint: "Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.", isOn: controller.walls) { controller.walls.toggle() },
@@ -692,6 +700,11 @@ final class VisualizationSCNView: SCNView {
     private let lightsRoot = SCNNode()
     private var lightsKey: LightsKey?
     private var glowByItem: [String: SceneLight] = [:]
+    /// Na żywo z Mavinci LIVE: ostatnia klatka świateł i odświeżanie najwyżej ~25 razy na sekundę.
+    private var liveFrame: MavinciLiveFrame?
+    private var liveSubscription: AnyCancellable?
+    private var liveSyncPending = false
+    private var liveSyncedAt = Date.distantPast
     /// Ściany sali (odcinki) z ostatniej budowy sali — koniec snopa na ścianie.
     private var venueWalls: [Double] = []
     /// Ściany przesuwne i ich linie na podłodze (u490) — ukrywane przyciskiem „Podział”.
@@ -742,6 +755,60 @@ final class VisualizationSCNView: SCNView {
         self.controller = controller
         super.init()
         controller.coordinator = self
+        liveSubscription = MavinciLiveLink.shared.frames.sink { [weak self] frame in self?.receiveLive(frame) }
+    }
+
+    // MARK: Na żywo z Mavinci LIVE
+
+    /// Elementy do rysowania: na żywo urządzenia mają światło z Mavinci LIVE (jak `withLiveLooks` w CRM) — urządzenie bez wpisu
+    /// (lampa bez odpowiednika w patchu Light Desk albo jeszcze nic nie przyszło) jest zgaszone. Scena w magazynie bez zmian.
+    private var sceneItems: [SceneItem] {
+        guard controller.live else { return store.items }
+        let looks = liveFrame?.visualization == store.openedID ? liveFrame?.items ?? [:] : [:]
+        return store.items.map { item in
+            guard item.kind == .fixture else { return item }
+            var next = item
+            guard let look = looks[item.id] else {
+                next.params["light_on"] = .flag(false)
+                next.params["light_level"] = .number(0)
+                return next
+            }
+            next.params["light_on"] = .flag(look.level > 0)
+            next.params["light_color"] = .text(look.color)
+            next.params["light_level"] = .number(look.level)
+            if let tilt = look.tilt, let pan = look.pan {
+                next.params["aim_tilt"] = .number(tilt)
+                next.params["aim_pan"] = .number(pan)
+            }
+            return next
+        }
+    }
+
+    private func receiveLive(_ frame: MavinciLiveFrame) {
+        guard controller.live else { return }
+        liveFrame = frame
+        guard !liveSyncPending else { return }
+        liveSyncPending = true
+        let wait = Swift.max(0, 0.04 - Date().timeIntervalSince(liveSyncedAt))
+        Task { @MainActor [weak self] in
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            guard let self else { return }
+            self.liveSyncPending = false
+            self.liveSyncedAt = Date()
+            self.syncLive()
+        }
+    }
+
+    /// Tylko światła i urządzenia (bez sali, uchwytów i kamery) — klatka z Mavinci LIVE.
+    private func syncLive() {
+        guard view != nil, let key = venueKey else { return }
+        syncLights(ceiling: key.ceiling)
+        syncItems()
+    }
+
+    func liveChanged() {
+        if !controller.live { liveFrame = nil }
+        sync()
     }
 
     func attach(_ view: VisualizationSCNView) {
@@ -836,10 +903,12 @@ final class VisualizationSCNView: SCNView {
     private func entry(_ item: SceneItem) -> SceneCatalogEntry? { item.equipmentId.flatMap { store.catalog[$0]?.catalog } }
 
     private func syncItems() {
+        // na żywo — urządzenia ze światłem z Mavinci LIVE (kierunek głowy); poza tym elementy z magazynu
+        let items = sceneItems
         var seen = Set<String>()
         var number = 0
-        let spans = SceneGraphics.spans(store.items, entry: entry)
-        for item in store.items {
+        let spans = SceneGraphics.spans(items, entry: entry)
+        for item in items {
             seen.insert(item.id)
             var tableNumber: Int?
             if item.kind == .table_round || item.kind == .table_rect { number += 1; tableNumber = number }
@@ -847,7 +916,7 @@ final class VisualizationSCNView: SCNView {
             let video = SceneGraphics.video(item)
             let spanKey = spans[item.id] == nil ? nil : SceneGraphics.span(item)
             // Telewizor powielający ekran (u467) gra z odtwarzacza tego ekranu — wideo równo z nim.
-            let source = SceneGraphics.mirror(item).flatMap { id in store.items.first(where: { $0.id == id }) }
+            let source = SceneGraphics.mirror(item).flatMap { id in items.first(where: { $0.id == id }) }
             let player = source.map { spans[$0.id] == nil ? $0.id : SceneGraphics.span($0) ?? $0.id } ?? spanKey ?? item.id
             let key = ItemKey(item: item, size: entry(item)?.size, selected: store.selection.contains(item.id),
                               dimmed: store.editorMode == .room && !item.kind.roomElement, number: tableNumber,
@@ -858,8 +927,8 @@ final class VisualizationSCNView: SCNView {
                               span: spans[item.id], spanKey: spanKey, player: player,
                               surfaceReady: SceneFloor.of(item)?.sample.map { store.graphicImages[$0.image] != nil } ?? false,
                               glow: glowByItem[item.id].map { ItemGlow(color: $0.color, level: $0.level) },
-                              support: SceneGeometry.standSupport(item, store.items),
-                              stairsCover: item.kind == .stairs ? SceneStage.stairsCover(item, store.items, entry(item)) : nil)
+                              support: SceneGeometry.standSupport(item, items),
+                              stairsCover: item.kind == .stairs ? SceneStage.stairsCover(item, items, entry(item)) : nil)
             if let existing = itemNodes[item.id], existing.key == key { continue }
             itemNodes[item.id]?.node.removeFromParentNode()
             let node = itemNode(item, key: key)
@@ -873,7 +942,7 @@ final class VisualizationSCNView: SCNView {
         // Wideo (u422): odtwarzacze ekranów, których już nie ma (albo mają inne wideo), zatrzymane; widok rysowany na bieżąco,
         // dopóki gra jakieś wideo.
         var playing = Set<String>()
-        for item in store.items where itemNodes[item.id]?.key.videoReady == true {
+        for item in items where itemNodes[item.id]?.key.videoReady == true {
             if let video = SceneGraphics.video(item) { playing.insert(Self.playerKey(itemNodes[item.id]?.key.player ?? item.id, video)) }
         }
         for key in Array(videoPlayers.keys) where !playing.contains(key) {
@@ -1769,10 +1838,13 @@ final class VisualizationSCNView: SCNView {
     /// reflektory na bryłach (najwyżej `maxSpots` — SceneKit oświetla bryłę najwyżej 8 światłami), snopy w dymie, poświaty
     /// soczewek i plamy na podłodze i ścianach (rysowane, bo podłogę i ściany SceneKit oświetliłby tylko 8 światłami).
     private func syncLights(ceiling: Double) {
-        let lighting = store.lighting
+        var lighting = store.lighting
+        // na żywo z Mavinci LIVE światła są zawsze włączone (sala przygaszona)
+        if controller.live { lighting.on = true }
         let on = lighting.on
+        let items = sceneItems
         // Kule lustrzane (u453) też — odbijają światło głów spot / beam.
-        let fixtures = store.items.filter { $0.kind == .fixture || $0.kind == .mirror_ball }
+        let fixtures = items.filter { $0.kind == .fixture || $0.kind == .mirror_ball }
         let key = LightsKey(fixtures: on ? fixtures : [], sizes: on ? fixtures.map { entry($0)?.size } : [],
                             looks: on ? fixtures.map { SceneStructures.look(entry($0)) } : [], lighting: on ? lighting : .standard,
                             ceiling: ceiling, walls: on ? venueWalls : [],
@@ -1791,7 +1863,7 @@ final class VisualizationSCNView: SCNView {
         sunNode.light?.intensity = CGFloat(on ? 650 * ambient : 650)
         fillNode.light?.intensity = CGFloat(on ? 260 * ambient : 260)
         guard on else { glowByItem = [:]; return }
-        let lights = SceneLights.lights(store.items, entry: { self.entry($0) }, ceiling: ceiling, walls: venueWalls)
+        let lights = SceneLights.lights(items, entry: { self.entry($0) }, ceiling: ceiling, walls: venueWalls)
         glowByItem = Dictionary(lights.map { ($0.itemID, $0) }, uniquingKeysWith: { a, _ in a })
         let haze = lighting.haze / 100
         var spots = 0

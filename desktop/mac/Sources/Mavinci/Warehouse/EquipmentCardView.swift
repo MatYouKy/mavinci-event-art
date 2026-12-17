@@ -465,7 +465,11 @@ struct UnitEditorRequest: Identifiable {
     }
 
     private func tabs(_ d: EquipmentDetail) -> [EquipmentCardTab] {
-        EquipmentCardTab.allCases.filter { !(d.cable != nil && $0 == .components) && !(isNew && ($0 == .history || $0 == .visual)) }
+        EquipmentCardTab.allCases.filter {
+            !(d.cable != nil && $0 == .components) && !(isNew && ($0 == .history || $0 == .visual || $0 == .library))
+                // „Biblioteka lampy” (u499) — urządzenia oświetleniowe (wpis „Wizualizacja” jako lampa) i karty z opisem lampy.
+                && ($0 != .library || d.visual?.kind == "fixture" || d.fixture != nil)
+        }
     }
     private func tabLabel(_ t: EquipmentCardTab, _ d: EquipmentDetail) -> String {
         switch t {
@@ -504,6 +508,7 @@ struct UnitEditorRequest: Identifiable {
         case .gallery: if isNew { PendingGalleryCard(urls: $pendingImages) } else { EquipmentGalleryTab(store: store, detail: d) }
         case .files: if isNew { PendingFilesCard(urls: $pendingFiles) } else { EquipmentFilesTab(store: store, detail: d) }
         case .visual: EquipmentVisualTab(store: store, detail: d, canEdit: canEdit)
+        case .library: EquipmentFixtureLibraryTab(store: store, detail: d, canEdit: canEdit, openFiles: { tab = .files })
         }
     }
 

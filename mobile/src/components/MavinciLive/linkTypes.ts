@@ -109,8 +109,33 @@ export interface LightsLinkState {
   pressedExecutorIds: string[];
   intensity: number;
   speed: number;
-  buttons: Array<{ id: string; index: number; label: string; color: string; mode: string; cueName: string | null }>;
+  buttons: Array<{
+    id: string; index: number; label: string; color: string; mode: string; cueName: string | null;
+    /** Nowsza wersja komputera: jak w „EXEC na ekran”. */
+    subtitle?: string; configured?: boolean; momentary?: boolean; active?: boolean;
+  }>;
+  execLayout?: 'easy' | 'full';
+  currentCueId?: number;
+  tempo?: number;
+  faders?: Array<LightsLinkFader | null>;
+  master?: LightsLinkFader | null;
+  sceneButtons?: LightsLinkAux[];
+  trackButtons?: Array<LightsLinkAux | null>;
+  shiftButton?: { id: string; label: string } | null;
+  fading?: Record<string, 'in' | 'out'>;
+  /** Bank i kolor Position jak na Control One (nowsze wersje komputera). */
+  one?: { page: number; color: number | null };
+  colors?: Array<{ index: number; label: string; css: string | null }>;
+  /** W konfiguracji jest wytwornica dymu (przycisk FOG). */
+  fog?: boolean;
+  /** Hazer (Light Desk → Dym): wł./wył., moc i wentylator 0–100. */
+  haze?: { on: boolean; output: number; fan: number } | null;
+  quiz?: { active: boolean; quizName: string; categoryName: string; slideNumber: number; totalSlides: number; questionNumber: number; totalQuestions: number; slideLabel: string } | null;
 }
+
+export interface LightsLinkFader { id: string; label: string; scope: string; value: number; externalChanged: boolean }
+
+export interface LightsLinkAux { id: string; label: string; action: string; shiftAction: string; assigned: boolean; shiftAssigned: boolean }
 
 /** Teleturnieje: strona otwarta na komputerze i kontekst quizu. */
 export interface ShowsLinkState {
@@ -138,3 +163,100 @@ export const EXEC_COLORS: Record<string, string> = {
   green: '#22c55e',
   red: '#ef4444',
 };
+
+/** Quiz — panel prowadzącego (quizgame/src/link/quizLink.ts, temat „quiz”). */
+export interface QuizLinkState {
+  active: boolean;
+  quizName?: string;
+  phase?: string;
+  phaseLabel?: string;
+  categoryName?: string;
+  categoryNumber?: number;
+  totalCategories?: number;
+  slideNumber?: number;
+  totalSlides?: number;
+  questionNumber?: number;
+  totalQuestions?: number;
+  slideKind?: string;
+  slideTitle?: string;
+  stepLabel?: string | null;
+  nextStep?: { pilot: string; label: string; then?: string } | null;
+  question?: {
+    type: string;
+    typeLabel: string;
+    text: string;
+    answers: string[];
+    correct: string | null;
+    hostNote: string | null;
+    answered: number;
+    expected: number;
+    missing: string[];
+    ftpBuzzer: string | null;
+    revealed: boolean;
+  } | null;
+  timer?: { left: number; running: boolean } | null;
+  revealLock?: { timeLeft: number; answered: number; expected: number } | null;
+  /** Trwa zbieranie odpowiedzi (nowsze wersje komputera). */
+  listening?: boolean;
+  declaration?: {
+    name: string; index: number; total: number; members: string[]; unassigned: number;
+    /** Nowsze wersje komputera: pełna deklaracja jak w panelu prowadzącego. */
+    isLast?: boolean;
+    tables?: Array<{ index: number; name: string; defaultName: string; customName: string; active: boolean; members: QuizLinkPilot[] }>;
+    unassignedPilots?: QuizLinkPilot[];
+  } | null;
+  /** Stoliki quizu — nazwy można zmieniać przez cały quiz (akcja `table-rename`). */
+  tables?: Array<{ index: number; name: string; defaultName: string; customName: string; members: number }> | null;
+  ranking?: Array<{ rank: number; name: string; score: number }>;
+  teams?: Array<{ rank: number; name: string; score: number }>;
+  language?: string | null;
+  notice?: string | null;
+  emergency?: boolean;
+  canUndo?: boolean;
+}
+
+export interface QuizLinkPilot { playerId: string; pilotId: number | null; label: string }
+
+export type QuizMasterButton = 'OK' | 'START' | 'STOP' | 'VIEW' | 'STATISTIC' | 'F1' | 'F2' | 'PREV' | 'POWER';
+
+/** Familiada — panel prowadzącego (quizgame/src/link/familiadaLink.ts, temat „familiada”). */
+export type FamiliadaTeamId = 'red' | 'blue';
+
+export interface FamiliadaLinkTeam {
+  id: FamiliadaTeamId;
+  name: string;
+  score: number;
+  losses: number;
+  status: string | null;
+  active: boolean;
+  buzzed: boolean;
+  faceoff: boolean;
+  canGiveChance: boolean;
+  showBigMiss: boolean;
+  canBigMiss: boolean;
+  bigMissUsed: boolean;
+  canMiss: boolean;
+  canAward: boolean;
+  awarded: boolean;
+}
+
+export interface FamiliadaLinkState {
+  active: boolean;
+  phase?: 'welcome' | 'intro' | 'game' | 'finish';
+  showTitle?: string;
+  gameName?: string | null;
+  introSecondsLeft?: number;
+  startBlocker?: string | null;
+  roundNumber?: number;
+  totalRounds?: number;
+  question?: string;
+  multiplier?: number;
+  roundScore?: number;
+  stage?: { code: string; title: string; hint: string };
+  options?: Array<{ id: string; number: number; text: string; points: number; revealed: boolean }>;
+  canChooseAnswer?: boolean;
+  canNextFaceoff?: boolean;
+  next?: { action: 'next-round' | 'finish'; label: string; enabled: boolean } | null;
+  teams?: { red: FamiliadaLinkTeam; blue: FamiliadaLinkTeam };
+  winner?: FamiliadaTeamId | null;
+}

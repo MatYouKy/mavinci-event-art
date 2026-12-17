@@ -9,6 +9,7 @@ import {
   type VisualModel,
 } from '@/lib/CRM/equipment/visualProfile';
 import { CadServiceError, convertEquipmentModel } from './cadService';
+import { FIXTURE_LIBRARY_TABLE, checkFixtureDefinition, fixtureLibraryFromRow } from '@/lib/CRM/equipment/fixtureLibrary';
 
 /*
  * Magazyn na Macu (`/crm/equipment`): katalog sprzętu i zestawów jak `getEquipmentFeed` (z liczbą sztuk i dostępnych),
@@ -170,7 +171,7 @@ const time = (value: unknown) => (typeof value === 'string' ? Date.parse(value) 
 async function buildDetails(ctx: NativeContext, ids?: string[]) {
   const s = ctx.supabase;
   const scope = (query: any, column: string) => (ids ? query.in(column, ids) : query);
-  const [items, categories, units, history, images, files, components, compatible, visual] = await Promise.all([
+  const [items, categories, units, history, images, files, components, compatible, visual, fixtures] = await Promise.all([
     pages(() => scope(s.from('equipment_items').select('*').is('deleted_at', null), 'id')),
     pages(() => s.from('warehouse_categories').select('id,parent_id,special_properties')),
     pages(() => scope(s.from('equipment_units').select('*, storage_locations:storage_locations(id,name)'), 'equipment_id')),
@@ -185,6 +186,8 @@ async function buildDetails(ctx: NativeContext, ids?: string[]) {
       compatible_kit:compatible_kit_id(id,name,thumbnail_url,equipment_kit_items(quantity,equipment:equipment_items(name,model))),
       compatible_cable:compatible_cable_id(id,name,thumbnail_url,stock_quantity,stock_unit,length_meters)`), 'equipment_id')),
     visualRows(ctx, { ids }),
+    // Biblioteka lamp (u499); przed migracją 20261215180000 tabeli nie ma — karty bez opisu lampy.
+    pages(() => scope(s.from(FIXTURE_LIBRARY_TABLE).select('equipment_id,definition,updated_at'), 'equipment_id')).catch(() => [] as Row[]),
   ]);
   const categoryById = new Map(categories.map((row) => [String(row.id), row]));
   const props = (value: unknown) => new Map((Array.isArray(value) ? value : [])
@@ -196,6 +199,10 @@ async function buildDetails(ctx: NativeContext, ids?: string[]) {
   const componentsBy = group(components, 'equipment_id');
   const compatibleBy = group(compatible, 'equipment_id');
   const visualBy = new Map(visual.map((row) => [String(row.equipment_id), row]));
+  const fixtureBy = new Map((fixtures as Row[]).flatMap((row) => {
+    const entry = fixtureLibraryFromRow(row);
+    return entry ? [[entry.equipmentId, entry] as const] : [];
+  }));
   const out = new Map<string, Record<string, unknown>>();
   for (const row of items) {
     const id = String(row.id);
@@ -281,6 +288,9 @@ async function buildDetails(ctx: NativeContext, ids?: string[]) {
       // Katalog wizualizatora (zakładka „Wizualizacja”) — `null`, gdy sprzęt nie ma wpisu; model 3D — `null`, gdy nie wgrano.
       visual: visualProfileFromRow(visualBy.get(id)),
       visualModel: visualModelFromRow(visualBy.get(id)),
+      // Biblioteka lamp (zakładka „Biblioteka lampy”): opis lampy w formacie Mavinci LIVE i data zmiany; `null` — brak opisu.
+      fixture: fixtureBy.get(id)?.definition ?? null,
+      fixtureUpdatedAt: fixtureBy.get(id)?.updatedAt ?? null,
     });
   }
   return out;
@@ -725,4 +735,38 @@ export async function createEquipment(ctx: NativeContext, data: Row): Promise<{ 
   }
   invalidateWarehouse();
   return { id, warnings };
+}
+
+// MARK: Biblioteka lamp (u499)
+
+/**
+ * Biblioteka lamp (`equipment_fixture_profiles`, docs/biblioteka-lamp.md): wszystkie wpisy z nazwą, marką i modelem karty — dla
+ * Mavinci LIVE (`GET op=fixtureLibrary`) i Maca. Wpisy z opisem, który nie przechodzi sprawdzenia, są pomijane.
+ */
+export async function fixtureLibraryList(ctx: NativeContext) {
+  const { data, error } = await ctx.supabase.from(FIXTURE_LIBRARY_TABLE)
+    .select('equipment_id,definition,updated_at,equipment_items:equipment_id(name,brand,model,user_manual_url,deleted_at)');
+  if (error) throw error;
+  const fixtures = ((data || []) as Row[]).flatMap((row) => {
+    const item = row.equipment_items as Row | null;
+    const entry = fixtureLibraryFromRow(row);
+    if (!entry || !item || item.deleted_at) return [];
+    return [{ ...entry, name: String(item.name || ''), brand: item.brand ?? null, model: item.model ?? null, manualUrl: item.user_manual_url ?? null }];
+  });
+  fixtures.sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+  return { fixtures };
+}
+
+/** Zapis opisu lampy na karcie (`definition` — opis w formacie Mavinci LIVE, `null` — usunięcie); błąd jako tekst. */
+export async function saveFixtureProfile(ctx: NativeContext, equipmentId: string, definition: unknown): Promise<string | null> {
+  if (definition === null) {
+    const { error } = await ctx.supabase.from(FIXTURE_LIBRARY_TABLE).delete().eq('equipment_id', equipmentId);
+    return error ? error.message : null;
+  }
+  const check = checkFixtureDefinition(definition);
+  if (!check.definition) return check.error;
+  const { data, error } = await ctx.supabase.from(FIXTURE_LIBRARY_TABLE)
+    .upsert({ equipment_id: equipmentId, definition: check.definition }, { onConflict: 'equipment_id' }).select('equipment_id');
+  if (error) return error.message;
+  return data?.length ? null : 'Nie masz uprawnień do zmiany biblioteki lamp.';
 }

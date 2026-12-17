@@ -29,7 +29,13 @@ struct VisualizationEditorView: View {
             : item.kind == .attraction ? SceneAttractions.of(item, nil).kind.query : item.kind.pickerQuery ?? ""
     }
 
+    // Ciało podzielone na dwie części (edytor + okna i potwierdzenia) — jedna długa łańcuchowa składnia przekraczała czas
+    // sprawdzania typów kompilatora Swift („unable to type-check this expression in reasonable time”).
     var body: some View {
+        editorSheets(editorDialogs(editorBase))
+    }
+
+    private var editorBase: some View {
         VStack(alignment: .leading, spacing: 10) {
             toolbar
             HStack(alignment: .top, spacing: 10) {
@@ -54,6 +60,14 @@ struct VisualizationEditorView: View {
         .onChange(of: detail?.name) { _, new in name = new ?? "" }
         .onChange(of: undoManager) { _, new in store.undoManager = new }
         .onChange(of: store.editorMode) { _, _ in scene.pick = nil }
+        // Na żywo z Mavinci LIVE: światła tej wizualizacji i zaznaczone lampy w programatorze Light Desk.
+        .onChange(of: scene.live) { _, live in
+            MavinciLiveLink.shared.watch(live ? store.openedID : nil)
+            if live { VisualizationLivePanel.sendSelection(store) }
+        }
+        .onChange(of: store.openedID) { _, id in if scene.live { MavinciLiveLink.shared.watch(id) } }
+        .onChange(of: store.selection) { _, _ in if scene.live { VisualizationLivePanel.sendSelection(store) } }
+        .onDisappear { if scene.live { MavinciLiveLink.shared.watch(nil) } }
         .sheet(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } })) {
             if let picker {
                 VisualizationCatalogSheet(store: store, kind: picker.kind, initialQuery: picker.query,
@@ -86,6 +100,10 @@ struct VisualizationEditorView: View {
         }
         .quickLookPreview($quickLook)
         .background(WindowEditedMarker(edited: store.hasChanges).frame(width: 0, height: 0))
+    }
+
+    @ViewBuilder private func editorDialogs<Content: View>(_ content: Content) -> some View {
+        content
         .confirmationDialog("Zapisać zmiany w wizualizacji „\(detail?.name ?? "")”?",
                             isPresented: Binding(get: { store.leave != nil }, set: { if !$0 { store.leave = nil } }),
                             titleVisibility: .visible, presenting: store.leave) { request in
@@ -123,6 +141,15 @@ struct VisualizationEditorView: View {
         } message: { block in
             Text("„\(block.name)” zniknie z palety „Zapisane grupy”. Wizualizacje, w których ją wstawiono, się nie zmienią.")
         }
+    }
+
+    /// Makieta ekranu LED otwarta (`store.screenSheet`) — osobno, żeby kompilator nie sprawdzał tego w łańcuchu modyfikatorów.
+    private var screenSheetShown: Binding<Bool> {
+        Binding(get: { store.screenSheet != nil }, set: { if !$0 { store.screenSheet = nil } })
+    }
+
+    @ViewBuilder private func editorSheets<Content: View>(_ content: Content) -> some View {
+        content
         .sheet(item: $store.composer) { target in
             if let decor = store.decor {
                 let item = target.itemID.flatMap { id in store.items.first { $0.id == id } }
@@ -132,7 +159,7 @@ struct VisualizationEditorView: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { store.screenSheet != nil }, set: { if !$0 { store.screenSheet = nil } })) {
+        .sheet(isPresented: screenSheetShown) {
             // Makieta ekranu LED (u496).
             if let id = store.screenSheet, let group = store.screenGroup(of: id) {
                 ScreenLayoutSheet(store: store, itemID: id, group: group)
@@ -227,6 +254,7 @@ struct VisualizationEditorView: View {
 
     @ViewBuilder private var inspector: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if scene.live { VisualizationLivePanel(store: store) }
             if store.selection.count > 1 {
                 VisualizationSelectionPanel(store: store) { scene.repeatOpen = true }
                 // Ustawienia każdego elementu zaznaczonej grupy jeden pod drugim (u461).

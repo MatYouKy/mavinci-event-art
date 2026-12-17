@@ -3844,6 +3844,13 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Wysyłka**: ze skrzynki wspólnej nadawca „Imię Nazwisko | nazwa skrzynki” (`send-email`, `send-offer-email` — do wdrożenia; dotyczy CRM, Maca i telefonu, bo wszystkie wysyłają przez te funkcje).
 - **Migracja 20261215140000** (uruchomić przed wdrożeniem): `ab_received_email_thread_owner`, `sent_email_claims_thread`, nowe `notify_new_received_email` i `notify_message_assignment`.
 
+## u501 — Mac: wizualizator na żywo z Mavinci LIVE (lokalnie) i programowanie Light Desk
+
+- **Mac**: przycisk „Na żywo” w pasku narzędzi widoku wizualizacji i panel „Mavinci LIVE”: połączenie z Mavinci LIVE w sieci lokalnej albo na tym Macu (Mavinci Link, kod parowania, potem token w pęku kluczy), światła lamp na żywo (~30/s, każde źródło Control One: pokaz Mavinci, MagicQ, Light Desk) bez zapisu w scenie, programator Light Desk z zaznaczonych lamp (jasność, kolor, pan/tilt, wyczyść, zapis CUE) i lista CUE / sekwencji z GO / Stop. Kod: `MavinciLiveLink.swift`, `VisualizationLivePanel.swift`, `VisualizationCanvasView.swift` (`sceneItems`, `live` w kontrolerze widoku), `VisualizationEditorView.swift`. Opis: `docs/wizualizator.md` → „Światła na żywo z Mavinci LIVE”.
+- **CRM**: bez zmian — podgląd w przeglądarce dalej przez Realtime (zapas, gdy nie ma Maca w sieci); komentarz w `visualizationLive.ts` zaktualizowany.
+- **Telefon**: nie dotyczy — brak wizualizatora 3D z trybem na żywo; tablet steruje światłem w zakładce Mavinci LIVE.
+- **Mavinci LIVE** (repo quizgame): strumień `light-live` (subskrypcja per wizualizacja, tylko dla zamawiających), temat `light-desk`.
+
 ## u501 — Social media: zdjęcia z Materiałów
 
 - **CRM**: biblioteka social media — „Z Materiałów” (`SocialMaterialPicker`): wszystkie zdjęcia, albumy, marki i foldery Materiałów, wyszukiwanie, wiele zdjęć naraz; „W bibliotece” przy zdjęciach już dodanych; w kreatorze posta jedno zdjęcie od razu w poście.
@@ -3851,6 +3858,31 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Telefon**: biblioteka (Aparat / Galeria / Materiały) i szybki post („Z Materiałów”) — `SocialMaterialsModal`.
 - **Serwer**: `op=materials`, `op=materialPhotos`, `assetImport {materialFileId}`; przeglądanie Materiałów wspólne z Prezentacjami (`materialPhotos.server.ts`). Opis: `docs/social-materials.md`.
 - **Migracja 20261215160000** (uruchomić przed wdrożeniem): źródło `material` w `social_assets`.
+
+## u491 — Wizualizacja na żywo z Mavinci LIVE: kąt świecenia (zoom) i gobo
+
+- **CRM** (`src/lib/CRM/visualizations/visualizationLive.ts`): `LiveLook.z` (kąt świecenia °) i `LiveLook.g` ([wzór gobo albo „” = otwarte, obrót°]); `withLiveLooks` ustawia `params.beam` i `params.gobo`. Test: `tests/light-live.test.mts`. Mavinci LIVE: `node scripts/sync-visualizer.cjs` (kopia w `src/vendor` już zaktualizowana).
+- **Mac** (`MavinciLiveLink.swift`, natywny wizualizator): nowe pola są pomijane — na Macu na żywo bez zoomu i gobo (do zrobienia).
+- **Telefon**: brak podglądu na żywo — nie dotyczy. Bez migracji.
+
+## u498 — makieta Stairville BSW-350 LED („Wulkan”) w wizualizatorze
+
+- Bryła z rysunku wymiarowego Thomann (698 mm w górę / 547 mm poziomo, podstawa 265 × 395 mm z uchwytami 422 mm, oś pochylenia 427,5 mm,
+  głowica 271 mm przed osią z soczewką Ø 150 mm i 229 mm za nią z wentylatorem), rozpoznawana po marce/modelu/nazwie karty (`BSW-350`, `BSW 350`).
+- Web: `visualizationStructures.ts` (`BSW_350`, `bswModel`, `bswMesh`, `bswBeam`), `visualizationScene.ts` (rzut i wysokość).
+- Mac: `VisualizationStructures.swift` (`Bsw350`, `bswMeshes`, `bswBeam`), `VisualizationModels.swift`.
+- CAD (eksport sceny): `cad-service/mavinci_cad/structures.py` (`BSW_350`, `bsw_model`, `bsw_parts`), `geometry.py` (klucz bryły), test `test_bsw_350`.
+- Mobile: brak widoku 3D — bez zmian.
+- Mavinci LIVE: po `node scripts/sync-visualizer.cjs` scena 3D w Light Desk ma tę samą bryłę.
+
+## u499 — biblioteka lamp i makiety K10 / SHEHDS 19x15 / IMRELAX
+
+- Web: zakładka „Biblioteka lampy” na karcie sprzętu (`FixtureLibraryTab.tsx`), most `warehouse` (`op=fixtureProfile`, `GET op=fixtureLibrary`),
+  opis lampy w katalogu wizualizacji (`catalog[id].fixture`), migracja `20261215180000_equipment_fixture_library.sql` — `docs/biblioteka-lamp.md`.
+- Mac: zakładka „Biblioteka lampy” (`EquipmentFixtureLibraryTab.swift`; pole `fixture` karty z serwera), bez podglądu 3D (makieta —
+  „Wizualizacja”); makiety głów z opisu (`SceneStructures.headModels`).
+- CAD: `HEAD_MODELS` w `structures.py`, klucz bryły w `geometry.py`.
+- Mobile: karta sprzętu na telefonie bez zakładki — opis lampy dostępny przez most (`warehouse?op=fixtureLibrary`), do dodania później.
 
 ## u502 — Social media: powiadomienia o akceptacji postów od razu
 

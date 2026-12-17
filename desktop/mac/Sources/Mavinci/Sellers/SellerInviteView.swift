@@ -20,7 +20,7 @@ struct SellerInviteContents: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Co otrzyma sprzedawca").font(.headline)
             Text("E-mail z MAVINCI na adres \(email ?? "z karty kontaktu"):").font(.callout).foregroundStyle(.secondary)
-            item("key", "Link do ustawienia hasła", "Przycisk „Utwórz hasło i zacznij” — link jednorazowy, ważny przez ograniczony czas.")
+            item("key", "Link do ustawienia hasła", "Przycisk „Utwórz hasło i zacznij” — link ważny 14 dni, do ustawienia hasła.")
             item("person.badge.key", "Adres logowania i login", "mavinci.pl/login · login: \(email ?? "adres e-mail kontaktu")")
             item("book", "Instrukcja „Jak zacząć”", "Przewodnik „Witaj w portalu MAVINCI” po pierwszym logowaniu i stała instrukcja: mavinci.pl/seller/help.")
             if !brands.isEmpty { item("tag", "Marki w portalu", brands.joined(separator: ", ")) }
@@ -78,7 +78,7 @@ struct SellerInviteContents: View {
             }
             if let link {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Link skopiowany do schowka — wklej go we własną wiadomość\(linkEmail.isEmpty ? "" : " (login: \(linkEmail))"). Link jest jednorazowy i wygasa; nie wysyłaj go nikomu innemu.")
+                    Text("Link skopiowany do schowka — wklej go we własną wiadomość\(linkEmail.isEmpty ? "" : " (login: \(linkEmail))"). Link jest ważny 14 dni, do ustawienia hasła; nie wysyłaj go nikomu innemu.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Text(link).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
                         .padding(8).frame(maxWidth: .infinity, alignment: .leading)

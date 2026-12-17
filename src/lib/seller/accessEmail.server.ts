@@ -109,7 +109,7 @@ const buildEmailHtml = ({
   const brands = (sellerGuide?.brands || []).map((name) => name.trim()).filter(Boolean).map(escapeHtml).join(', ');
   const guideSteps: [string, string][] = sellerGuide ? [
     [isNewAccount ? 'Utwórz hasło' : 'Ustaw hasło',
-      'Kliknij przycisk powyżej. Link jest jednorazowy i ważny przez ograniczony czas — gdy wygaśnie, poproś opiekuna o nowy.'],
+      'Kliknij przycisk powyżej. Link jest ważny przez 14 dni, do chwili ustawienia hasła — gdy wygaśnie, poproś opiekuna o nowy.'],
     ['Zaloguj się do portalu',
       `Adres logowania: <a class="email-link" href="${escapeHtml(SELLER_LOGIN_URL)}" style="${linkStyle}">${escapeHtml(SELLER_LOGIN_URL.replace(/^https:\/\//, ''))}</a> · login: <strong class="email-strong" style="color:#312b31;">${safeEmail}</strong>. Zapisz ten adres w zakładkach przeglądarki.`],
     ['Poznaj portal',

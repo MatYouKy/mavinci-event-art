@@ -91,11 +91,19 @@ class MavinciLinkClient {
     if (last?.token) void this.connect(last.host, last.port);
   }
 
-  async connect(host: string, port = LINK_PORT, code?: string) {
+  /** Ostatnio używany komputer (do automatycznego połączenia, gdy zmienił adres IP). */
+  lastComputerId() { return this.stored?.lastId || null; }
+
+  /**
+   * `computerId` — zaufany komputer rozpoznajemy po identyfikatorze, nie po adresie: po zmianie IP
+   * (inne Wi‑Fi, kabel, DHCP) token nadal jest wysyłany i nie trzeba parować od nowa.
+   */
+  async connect(host: string, port = LINK_PORT, code?: string, computerId?: string) {
     const stored = await this.load();
     this.disconnect(false);
     this.wantConnected = true;
-    const known = stored.saved.find((item) => item.host === host && item.port === port);
+    const known = (computerId ? stored.saved.find((item) => item.id === computerId) : undefined)
+      || stored.saved.find((item) => item.host === host && item.port === port);
     const computer: LinkComputer = known || { id: '', name: host, host, port };
     this.update({ state: 'connecting', computer, error: null, topics: {} });
     const socket = new WebSocket(`ws://${host}:${port}/link`);

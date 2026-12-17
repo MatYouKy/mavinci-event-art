@@ -257,6 +257,9 @@ struct EquipmentDetail: Codable, Hashable {
     var visual: EquipmentVisualProfile? = nil
     /// Model 3D z katalogu wizualizatora; `nil` — bez modelu (albo karta z kopii sprzed u376).
     var visualModel: EquipmentVisualModel? = nil
+    /// Opis lampy z biblioteki lamp (u499, zakładka „Biblioteka lampy”); `nil` — brak opisu (albo karta z kopii sprzed u499).
+    var fixture: FixtureLibraryDefinition? = nil
+    var fixtureUpdatedAt: String? = nil
 
     var availableUnits: Int { units.filter { $0.status == "available" }.count }
     /// Ilość bez numerów sztuk: przewód (specyfikacja kabla) albo kategoria z flagą „simple_quantity”.
@@ -493,20 +496,20 @@ struct UnitEvent: Codable, Hashable, Identifiable {
 }
 
 enum EquipmentCardTab: String, CaseIterable, Identifiable {
-    case details, technical, purchase, components, units, gallery, files, visual, history
+    case details, technical, purchase, components, units, gallery, files, visual, library, history
     var id: String { rawValue }
     var label: String {
         switch self {
         case .details: return "Podstawowe"; case .technical: return "Parametry techniczne"; case .purchase: return "Informacje zakupowe"
         case .components: return "Skład zestawu"; case .units: return "Jednostki"; case .gallery: return "Galeria"
-        case .files: return "Pliki"; case .visual: return "Wizualizacja"; case .history: return "Historia"
+        case .files: return "Pliki"; case .visual: return "Wizualizacja"; case .library: return "Biblioteka lampy"; case .history: return "Historia"
         }
     }
     var symbol: String {
         switch self {
         case .details: return "info.circle"; case .technical: return "wrench.and.screwdriver"; case .purchase: return "banknote"
         case .components: return "square.stack.3d.up"; case .units: return "shippingbox"; case .gallery: return "photo.on.rectangle"
-        case .files: return "doc"; case .visual: return "cube.transparent"; case .history: return "clock.arrow.circlepath"
+        case .files: return "doc"; case .visual: return "cube.transparent"; case .library: return "book"; case .history: return "clock.arrow.circlepath"
         }
     }
 }

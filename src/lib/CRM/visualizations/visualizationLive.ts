@@ -3,14 +3,16 @@
  * kanale Realtime `light-live:<id wizualizacji>` (migracja 20261214201707_light_live_channel.sql). Wpis elementu sceny:
  * obiekt `LiveLook` (cała lampa, kierunek głowy, piksele i korpus — każda komórka lampy osobno). Wygląd zastępuje zapisane
  * światło tylko w widoku edytora (bez zapisu w scenie); `bye` — Mavinci LIVE przestał nadawać.
- * Tylko CRM (przeglądarka); aplikacja mobilna i Mac nie mają podglądu na żywo.
+ * CRM w przeglądarce (przez internet, tylko źródło Light Desk). Aplikacja na Maca łączy się z Mavinci LIVE lokalnie (Mavinci Link,
+ * strumień `light-live`, każde źródło Control One — `desktop/mac/.../MavinciLiveLink.swift`); aplikacja mobilna nie ma podglądu.
  */
 import type { SceneItem, SceneParamValue } from './visualizationScene';
 
 /**
  * Wygląd urządzenia z Mavinci LIVE: `l` — jasność 0–100, `c` — kolor całej lampy, `a` — [pochylenie°, obrót°] głowy,
  * `px` — piksele w kolejności kanałów [jasność, kolor] (żarówki Portmana, diody listwy, segmenty washa), `b` — korpus
- * z własnym kolorem obok pikseli (aura Portmana).
+ * z własnym kolorem obok pikseli (aura Portmana), `z` — kąt świecenia [°] z zoomu, `g` — gobo [wzór z `GOBO_PATTERNS`
+ * albo „” = otwarte, obrót°] (wzór poglądowy dla numeru gobo w kole urządzenia).
  */
 export interface LiveLook {
   l: number;
@@ -18,6 +20,8 @@ export interface LiveLook {
   a?: [number, number];
   px?: Array<[number, string]>;
   b?: [number, string];
+  z?: number;
+  g?: [string, number];
 }
 export interface LiveLooks { at: number; items: Record<string, LiveLook> }
 
@@ -56,6 +60,10 @@ export function parseLiveLooks(payload: unknown): LiveLooks | null {
     }
     const body = pair(v.b);
     if (body) look.b = body;
+    if (Number.isFinite(Number(v.z)) && v.z !== null && v.z !== '') look.z = Math.min(90, Math.max(1, Number(v.z)));
+    if (Array.isArray(v.g) && v.g.length === 2 && typeof v.g[0] === 'string' && v.g[0].length <= 40 && Number.isFinite(Number(v.g[1]))) {
+      look.g = [v.g[0], Math.min(180, Math.max(-180, Number(v.g[1])))];
+    }
     items[id] = look;
   }
   return { at: Number(raw.t) || Date.now(), items };
@@ -99,6 +107,12 @@ export function withLiveLooks(items: SceneItem[], looks: Record<string, LiveLook
     if (look.a) {
       params.aim_tilt = look.a[0];
       params.aim_pan = look.a[1];
+    }
+    // wiązka z Light Desk: kąt z zoomu, gobo z koła urządzenia („” — otwarte, bez gobo)
+    if (look.z !== undefined) params.beam = look.z;
+    if (look.g) {
+      delete params.gobo; delete params.gobo_angle; delete params.gobo_invert;
+      if (look.g[0]) { params.gobo = look.g[0]; if (look.g[1]) params.gobo_angle = look.g[1]; }
     }
     return { ...item, params };
   });

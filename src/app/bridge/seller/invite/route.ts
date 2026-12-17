@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import { sendSellerAccessEmail } from '@/lib/seller/accessEmail.server';
 import { passwordAccessUrl } from '@/lib/passwordAccess';
+import { createPasswordAccessLink } from '@/lib/passwordAccessLinks.server';
 
 export const runtime = 'nodejs';
 
@@ -120,9 +121,10 @@ export async function POST(request: NextRequest) {
     }
 
     let invited = false;
-    let linkToken: string | null = null;
     let linkType: 'invite' | 'recovery' | null = null;
     if (!linkedUser) {
+      // generateLink tworzy konto (niepotwierdzone). Jego token Supabase nie trafia do e-maila — wygasa po godzinie.
+      // Sprzedawca dostaje własny link (14 dni, `password_access_links`), niżej.
       const { data, error } = await admin.auth.admin.generateLink({
         type: 'invite',
         email: contact.email,
@@ -135,7 +137,6 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: error?.message || 'Nie udało się przygotować zaproszenia' }, { status: 400 });
       }
       linkedUser = data.user;
-      linkToken = data.properties.hashed_token;
       linkType = 'invite';
       invited = true;
     }
@@ -186,33 +187,40 @@ export async function POST(request: NextRequest) {
 
     const shouldSendEmail = invited || foundExistingUser || forceEmail || linkOnly;
     if (!invited && shouldSendEmail) {
-      const accountEmail = linkedUser.email || contact.email;
-      const { data, error: recoveryError } = await admin.auth.admin.generateLink({
-        type: 'recovery',
-        email: accountEmail,
-        options: { redirectTo: passwordAccessUrl('seller') },
-      });
-      if (recoveryError || !data.properties?.hashed_token) {
-        return NextResponse.json({ error: recoveryError?.message || 'Nie udało się przygotować linku do ustawienia hasła' }, { status: 400 });
+      // Konto, które nie ustawiło jeszcze hasła (nie przyjęło zaproszenia), dalej dostaje „Utwórz hasło”.
+      linkType = linkedUser.email_confirmed_at || linkedUser.last_sign_in_at ? 'recovery' : 'invite';
+    }
+
+    // Własny link (14 dni): token Supabase powstaje dopiero, gdy sprzedawca zapisze hasło — `/bridge/auth/access-link`.
+    let actionUrl: string | null = null;
+    if (shouldSendEmail && linkType) {
+      try {
+        const link = await createPasswordAccessLink(admin, {
+          authUserId: linkedUser.id,
+          email: linkedUser.email || contact.email,
+          portal: 'seller',
+          type: linkType,
+          createdBy: employee?.id || null,
+        });
+        actionUrl = link.url;
+      } catch (linkError: any) {
+        return NextResponse.json({ error: linkError?.message || 'Nie udało się przygotować linku do ustawienia hasła' }, { status: 400 });
       }
-      linkToken = data.properties.hashed_token;
-      linkType = 'recovery';
     }
 
     if (linkOnly) {
-      if (!linkToken || !linkType) return NextResponse.json({ error: 'Nie udało się przygotować linku. Spróbuj ponownie.' }, { status: 400 });
+      if (!actionUrl || !linkType) return NextResponse.json({ error: 'Nie udało się przygotować linku. Spróbuj ponownie.' }, { status: 400 });
       return NextResponse.json({
         success: true, invited, alreadyLinked, emailSent: false, linkOnly: true,
-        actionUrl: passwordAccessUrl('seller', linkToken, linkType),
+        actionUrl,
         newAccount: linkType === 'invite',
         email: linkedUser.email || contact.email,
       }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     let emailSent = false;
-    if (shouldSendEmail && linkToken && linkType) {
+    if (shouldSendEmail && actionUrl && linkType) {
       const accountEmail = linkedUser.email || contact.email;
-      const actionUrl = passwordAccessUrl('seller', linkToken, linkType);
       const invitedBy = [employee?.name, employee?.surname].filter(Boolean).join(' ') || null;
       // Instrukcja „Jak zacząć”: marki z aktywnych warunków, opiekun sprzedawcy (bez opiekuna — zapraszający pracownik).
       const brands = activeTerms.map((term) => {

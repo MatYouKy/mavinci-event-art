@@ -28,7 +28,7 @@ import {
 } from './visualizationAttractions';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
-  BEE_EYE_K10, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
+  BEE_EYE_K10, BSW_350, bswHeight, bswModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
   fixtureSpec, gravityPoleFor,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
   stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TrussBase,
@@ -246,6 +246,12 @@ export interface SceneCatalogItem {
   hasModel: boolean;
   /** Sprzęt bez wpisu w katalogu wizualizatora — w scenie jako prostopadłościan z wymiarów karty. */
   fallback: boolean;
+  /**
+   * Opis lampy z biblioteki lamp (u499, `equipment_fixture_profiles`, typ `FixtureLibraryDefinition` w
+   * `src/lib/CRM/equipment/fixtureLibrary.ts`: kanały, tryby DMX, gobosy, kolory) — dla Mavinci LIVE
+   * (typ urządzenia przy imporcie sceny); edytor i cad-service go nie używają.
+   */
+  fixture?: Record<string, unknown> | null;
 }
 
 /** Grupy palety edytora (drzewo „Dodaj”). */
@@ -2141,11 +2147,22 @@ export function referenceFromWalls(walls: number[], x: number, y: number, inside
 export const isBeeEye = (item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneCatalogEntry | null | undefined) =>
   item.kind === 'fixture' && fixtureKind(item.params.type) === 'moving_head' && beeEyeModel(entry) !== null;
 
+/** Głowa ruchoma Stairville BSW-350 LED (u498) — bryła, obrys i wysokość z rysunku producenta. */
+export const isBsw = (item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneCatalogEntry | null | undefined) =>
+  item.kind === 'fixture' && fixtureKind(item.params.type) === 'moving_head' && bswModel(entry) !== null;
+
+/** Głowa ruchoma z opisu (u499: SHEHDS 19x15, IMRELAX 300 W) — model bryły, obrys i wysokość z `HEAD_MODELS`; inna — `null`. */
+export const sceneHeadModel = (item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneCatalogEntry | null | undefined) =>
+  item.kind === 'fixture' && fixtureKind(item.params.type) === 'moving_head' ? headModel(entry) : null;
+
 /** Obrys elementu na rzucie (układ rzutu) — do rysowania, zaznaczania i sprawdzania kolizji. */
 export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null): SceneShape {
   const p = item.params;
   // Claypaky A.leda B-EYE K10 (u470): obrys z rysunku producenta (podstawa 360 mm, jarzmo 358 mm), nie z karty.
-  const size = isBeeEye(item, entry) ? { w: BEE_EYE_K10.width, d: BEE_EYE_K10.base.d, h: BEE_EYE_K10.height } : entry?.size_m ?? DEFAULT_SIZE;
+  // Stairville BSW-350 LED (u498): obrys z rysunku Thomann (422 × 265 mm). Głowy z opisu (u499) — z `HEAD_MODELS`.
+  const head = sceneHeadModel(item, entry);
+  const size = head ? headModelSize(head) : isBeeEye(item, entry) ? { w: BEE_EYE_K10.width, d: BEE_EYE_K10.base.d, h: BEE_EYE_K10.height }
+    : isBsw(item, entry) ? { w: BSW_350.width, d: BSW_350.base.d, h: BSW_350.height } : entry?.size_m ?? DEFAULT_SIZE;
   if (item.kind === 'table_round') {
     const r = num(p.diameter, 1.8) / 2;
     return { type: 'circle', center: { x: item.x, y: item.y }, radius: r + (num(p.seats, 0) > 0 ? CHAIR_ZONE_M : 0), inner: r };
@@ -2368,7 +2385,8 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
       // Portman P1 / P2 EVO (u439): wysokość z rysunku producenta (P2 stojąca — z podstawą i przedłużką z zestawu); A.leda B-EYE
       // K10 (u470) — z rysunku Claypaky, z pochyleniem głowicy.
       const portman = fixtureKind(p.type) === 'retro' ? portmanHeight(portmanModel(entry), String(p.mount ?? 'standing')) : null;
-      const beeEye = isBeeEye(item, entry) ? beeEyeHeight(fixtureAim(item).tilt) : null;
+      const head = sceneHeadModel(item, entry);
+      const beeEye = head ? headModelHeight(head, fixtureAim(item).tilt) : isBeeEye(item, entry) ? beeEyeHeight(fixtureAim(item).tilt) : isBsw(item, entry) ? bswHeight(fixtureAim(item).tilt) : null;
       return p.mount === 'hanging' ? item.z : item.z + (portman ?? beeEye ?? size.h);
     }
     case 'table_round': case 'table_rect': return 0.76;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import {
-  createEquipment, deleteVisualModel, equipmentDetail, invalidateWarehouse, isWarehouseSet, rotateVisualModel, saveEquipment, saveVisualProfile,
+  createEquipment, deleteVisualModel, equipmentDetail, fixtureLibraryList, saveFixtureProfile, invalidateWarehouse, isWarehouseSet, rotateVisualModel, saveEquipment, saveVisualProfile,
   uploadVisualModel, visualCatalogExport, visualModelLinks, warehouseAccess, warehouseDictionaries, warehouseSetItems, warehouseSetKeys,
   warehouseSetState,
 } from '@/lib/native/warehouse';
@@ -22,7 +22,8 @@ export const maxDuration = 60;
  * Zbiory (katalog, karty, zestawy, przewody) synchronizowane przyrostowo na dysk Maca. Tokenem pracownika — RLS jak w przeglądarce.
  * Katalog wizualizatora: wpis na karcie (`op=visual`) i cały katalog dla cad-service i edytora sceny (`GET op=visualCatalog`).
  * Model 3D sprzętu: wgranie (multipart `op=visualModel`), adresy plików (`GET op=visualModel`), obrót (`op=visualModelRotate`)
- * i usunięcie (`op=visualModelDelete`).
+ * i usunięcie (`op=visualModelDelete`). Biblioteka lamp (u499): lista opisów lamp dla Mavinci LIVE i Maca (`GET op=fixtureLibrary`),
+ * zapis i usunięcie opisu na karcie (`op=fixtureProfile`, `data.definition` — opis albo `null`).
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -66,6 +67,9 @@ export async function GET(request: Request) {
     }
     if (op === 'visualCatalog') {
       return nativeJson(await visualCatalogExport(ctx));
+    }
+    if (op === 'fixtureLibrary') {
+      return nativeJson(await fixtureLibraryList(ctx));
     }
     if (op === 'visualModel') {
       if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
@@ -223,6 +227,14 @@ export async function POST(request: Request) {
         if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
         if (!('profile' in data)) return failure('Nieprawidłowe dane.');
         const problem = await saveVisualProfile(ctx, id, data);
+        return problem ? failure(problem) : nativeJson({ ok: true });
+      }
+
+      case 'fixtureProfile': {
+        // Biblioteka lamp (u499): `data.definition` — opis lampy w formacie Mavinci LIVE, `null` — usunięcie wpisu.
+        if (!uuid.test(id)) return failure('Nieprawidłowy sprzęt.');
+        if (!('definition' in data)) return failure('Nieprawidłowe dane.');
+        const problem = await saveFixtureProfile(ctx, id, data.definition);
         return problem ? failure(problem) : nativeJson({ ok: true });
       }
 

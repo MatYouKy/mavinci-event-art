@@ -29,10 +29,15 @@ import {
   type VmixLinkState,
   type LightsLinkState,
   type ShowsLinkState,
+  type QuizLinkState,
+  type FamiliadaLinkState,
   EXEC_COLORS,
 } from '../components/MavinciLive/linkTypes';
 import { borderRadius, colors, spacing } from '../theme';
 import { useContentWidth, useTabletLayout } from '../hooks/useTabletLayout';
+import { QuizHostPanel } from '../components/MavinciLive/QuizHostPanel';
+import { FamiliadaHostPanel } from '../components/MavinciLive/FamiliadaHostPanel';
+import { LightsExecPanel } from '../components/MavinciLive/LightsExecPanel';
 
 const PGM = '#ef4a5a';
 const PVW = '#3ccf7e';
@@ -90,7 +95,11 @@ export default function MavinciLiveScreen() {
       : module === 'lights'
         ? <LightsTab state={link.topics.lights as LightsLinkState | undefined} />
         : module === 'shows'
-          ? <ShowsTab state={link.topics.shows as ShowsLinkState | undefined} />
+          ? <ShowsTab
+            state={link.topics.shows as ShowsLinkState | undefined}
+            quiz={link.topics.quiz as QuizLinkState | undefined}
+            familiada={link.topics.familiada as FamiliadaLinkState | undefined}
+          />
           : tab === 'vmix'
             ? <VmixTab state={link.topics.vmix as VmixLinkState | undefined} />
             : tab === 'vision'
@@ -125,7 +134,15 @@ function ConnectView() {
     setScanning(true);
     try {
       const prefixes = await localNetworkPrefixes(mavinciLink.getSnapshot().saved);
-      await discoverComputers(prefixes, (computer) => setFound((current) => current.some((item) => item.id === computer.id) ? current : [...current, computer]), signal);
+      await discoverComputers(prefixes, (computer) => {
+        setFound((current) => current.some((item) => item.id === computer.id) ? current : [...current, computer]);
+        // Zaufany komputer, z którym iPad był ostatnio połączony, łączy się sam — także pod nowym adresem IP.
+        const snapshot = mavinciLink.getSnapshot();
+        const saved = snapshot.saved.find((item) => item.id === computer.id);
+        if (saved?.token && computer.id === mavinciLink.lastComputerId() && snapshot.state !== 'connected' && snapshot.state !== 'connecting') {
+          void mavinciLink.connect(computer.host, computer.port, undefined, computer.id);
+        }
+      }, signal);
     } finally {
       if (!signal.cancelled) setScanning(false);
     }
@@ -156,7 +173,7 @@ function ConnectView() {
 
   const open = (computer: LinkComputer & { trusted?: boolean }) => {
     if (computer.trusted) {
-      void mavinciLink.connect(computer.host, computer.port);
+      void mavinciLink.connect(computer.host, computer.port, undefined, computer.id);
     } else {
       setCode('');
       setCodeFor(computer);
@@ -164,7 +181,7 @@ function ConnectView() {
   };
 
   return <ScrollView style={styles.screen} contentContainerStyle={styles.connectContent} keyboardShouldPersistTaps="handled">
-    <Text style={styles.lead}>Na komputerze: Realizacja wizji → Konfiguracja → Mavinci Link → „Pozwól sterować tym komputerem”. iPad musi być w tej samej sieci Wi‑Fi.</Text>
+    <Text style={styles.lead}>Na komputerze: Ustawienia aplikacji → Mavinci Link → „Pozwól sterować tym komputerem”. iPad musi być w tej samej sieci Wi‑Fi.</Text>
 
     {link.state === 'connecting' && <View style={styles.statusRow}><ActivityIndicator color={colors.primary.gold} /><Text style={styles.statusText}>Łączę z {link.computer?.name}…</Text></View>}
     {link.error && link.state !== 'connecting' && link.state !== 'needs-code' && <Text style={styles.errorText}>{link.error}</Text>}
@@ -198,7 +215,7 @@ function ConnectView() {
       {link.state === 'denied' && <Text style={styles.errorText}>Nieprawidłowy kod — sprawdź aktualny kod na komputerze.</Text>}
       <View style={styles.row}>
         <TextInput style={[styles.input, styles.codeInput]} value={code} onChangeText={(value) => setCode(value.replace(/[^0-9]/g, '').slice(0, 6))} keyboardType="number-pad" placeholder="000000" placeholderTextColor={colors.text.tertiary} maxLength={6} autoFocus />
-        <TouchableOpacity style={[styles.primaryButton, code.length !== 6 && styles.disabled]} disabled={code.length !== 6} onPress={() => void mavinciLink.connect(codeFor.host, codeFor.port, code)}>
+        <TouchableOpacity style={[styles.primaryButton, code.length !== 6 && styles.disabled]} disabled={code.length !== 6} onPress={() => void mavinciLink.connect(codeFor.host, codeFor.port, code, codeFor.id || undefined)}>
           <Text style={styles.primaryText}>Paruj</Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.ghostButton} onPress={() => setCodeFor(null)}><Text style={styles.ghostText}>Anuluj</Text></TouchableOpacity>
@@ -471,9 +488,15 @@ function VisionTab({ state }: { state: VisionLinkState | undefined }) {
 // ---------- światło ----------
 
 function LightsTab({ state }: { state: LightsLinkState | undefined }) {
+  if (!state) return <View style={styles.center}><ActivityIndicator color={colors.primary.gold} /><Text style={styles.statusText}>Pobieram stan światła…</Text></View>;
+  // Nowsza wersja komputera wysyła pełny widok „EXEC na ekran” (fadery, sceny, opisy EXEC).
+  if (state.faders) return <LightsExecPanel state={state} />;
+  return <LegacyLightsTab state={state} />;
+}
+
+function LegacyLightsTab({ state }: { state: LightsLinkState }) {
   const contentWidth = useContentWidth();
   const [error, setError] = useState<string | null>(null);
-  if (!state) return <View style={styles.center}><ActivityIndicator color={colors.primary.gold} /><Text style={styles.statusText}>Pobieram stan światła…</Text></View>;
   const columns = 8;
   const gap = spacing.sm;
   const padWidth = Math.floor((contentWidth - spacing.md * 2 - gap * (columns - 1)) / columns);
@@ -537,7 +560,15 @@ const ROUTE_NAMES: Array<[string, string]> = [
   ['shows', 'Teleturnieje'],
 ];
 
-function ShowsTab({ state }: { state: ShowsLinkState | undefined }) {
+function ShowsTab({ state, quiz: quizHost, familiada }: {
+  state: ShowsLinkState | undefined;
+  quiz: QuizLinkState | undefined;
+  familiada: FamiliadaLinkState | undefined;
+}) {
+  // Trwa quiz na komputerze: pełny panel prowadzącego (przyciski pilota master, pytanie, poprawna odpowiedź).
+  if (quizHost?.active) return <QuizHostPanel state={quizHost} />;
+  // Familiada otwarta na komputerze: panel prowadzącego (odpowiedzi, szanse, błędy, punkty).
+  if (familiada?.active) return <FamiliadaHostPanel state={familiada} />;
   if (!state) return <View style={styles.center}><ActivityIndicator color={colors.primary.gold} /><Text style={styles.statusText}>Pobieram stan teleturniejów…</Text></View>;
   const page = ROUTE_NAMES.find(([key]) => state.route.toLowerCase().includes(key))?.[1] || state.route;
   const quiz = state.quiz;
@@ -556,8 +587,13 @@ function ShowsTab({ state }: { state: ShowsLinkState | undefined }) {
         <View style={styles.bus}><Text style={styles.busLabel}>ETAP</Text><Text style={styles.busName} numberOfLines={1}>{quiz.step || quiz.phase}</Text></View>
       </View>
       {!!quiz.slideLabel && <Text style={styles.hint}>{quiz.slideLabel}</Text>}
-    </View> : <View style={styles.card}><Text style={styles.cardTitle}>Żaden quiz nie jest teraz prowadzony</Text></View>}
-    <Text style={styles.hint}>Prowadzenie quizu i Familiady z iPada (panel prowadzącego) to kolejny etap — tutaj pojawią się przyciski sterowania.</Text>
+    </View> : <View style={styles.card}>
+      <Text style={styles.cardTitle}>{state.route.toLowerCase().includes('familiada')
+        ? 'Familiada jest otwarta, ale komputer nie wysyła jej stanu'
+        : 'Żaden teleturniej nie jest teraz prowadzony'}</Text>
+      {state.route.toLowerCase().includes('familiada') && <Text style={styles.hint}>Zaktualizuj Mavinci LIVE na komputerze — panel Familiady na tablecie wymaga nowej wersji.</Text>}
+    </View>}
+    <Text style={styles.hint}>Gdy na komputerze wystartuje quiz (Quiz Show → Zagraj) albo otworzysz Familiadę, pojawi się tu panel prowadzącego.</Text>
   </ScrollView>;
 }
 

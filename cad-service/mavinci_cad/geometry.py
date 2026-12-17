@@ -956,11 +956,15 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         leds = structures.led_count(entry) if structures.fixture_kind(ftype) == "moving_head" and look == "cells" else None
         # Claypaky A.leda B-EYE K10 (u470, structures.py): bryła z rysunku producenta (marka i model karty), nie z wymiarów karty.
         bee_eye = structures.bee_eye_model(entry) if structures.fixture_kind(ftype) == "moving_head" else None
+        # Stairville BSW-350 LED (u498, structures.py): bryła z rysunku producenta (marka i model karty), nie z wymiarów karty.
+        bsw = structures.bsw_model(entry) if structures.fixture_kind(ftype) == "moving_head" and not bee_eye else None
+        # Głowy ruchome z opisu (u499, structures.py ``HEAD_MODELS``): SHEHDS 19x15, IMRELAX 300 W.
+        head = structures.head_model(entry) if structures.fixture_kind(ftype) == "moving_head" and not (bee_eye or bsw) else None
         uploaded = _model_key(geo, entry, hanging=True)
         key = uploaded or geo.register(
             _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or "", leds or 0,
-                 *((bee_eye,) if bee_eye else ())),
-            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds, bee_eye))
+                 *((bee_eye,) if bee_eye else ()), *((bsw,) if bsw else ()), *((head,) if head else ())),
+            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds, bee_eye, bsw, head))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")

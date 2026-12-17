@@ -51,6 +51,10 @@ struct FixtureSpec: Equatable {
     var leds: Int? = nil
     /// Claypaky A.leda B-EYE K10 (u470, "k10") z rysunku producenta zamiast bryły z wymiarów karty.
     var beeEye: String? = nil
+    /// Stairville BSW-350 LED („Wulkan”, u498, "bsw350") z rysunku producenta zamiast bryły z wymiarów karty.
+    var bsw: String? = nil
+    /// Głowa ruchoma z opisu (u499, "wash1915" — SHEHDS 19x15, "imrelax300" — IMRELAX 300 W).
+    var head: String? = nil
 
     static func of(_ entry: SceneCatalogEntry?) -> FixtureSpec {
         let light = entry?.light ?? [:]
@@ -59,7 +63,8 @@ struct FixtureSpec: Equatable {
         let layout = light["layout"]?.string
         let checked = layout == "hex" || layout == "line" ? layout : nil
         return FixtureSpec(cells: cells, layout: checked, portman: SceneStructures.portman(entry), leds: SceneStructures.ledCount(entry),
-                           beeEye: SceneStructures.beeEyeModel(entry))
+                           beeEye: SceneStructures.beeEyeModel(entry), bsw: SceneStructures.bswModel(entry),
+                           head: SceneStructures.headModel(entry))
     }
 }
 
@@ -703,6 +708,8 @@ enum SceneStructures {
         let kind = FixtureAim.kind(type)
         if kind == "retro", let portman = spec.portman { return portmanMeshes(portman, mount: mount, aim: aim) }
         if kind == "moving_head", spec.beeEye != nil { return beeEyeMeshes(mount: mount, aim: aim) }
+        if kind == "moving_head", spec.bsw != nil { return bswMeshes(mount: mount, aim: aim) }
+        if kind == "moving_head", let head = spec.head { return headModelMeshes(head, mount: mount, aim: aim) }
         let style = kind == "moving_head" ? (look == "cells" ? "cells" : "lens") : "cells"
         let hanging = mount == "hanging"
         let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
@@ -1044,112 +1051,409 @@ enum SceneStructures {
         return has(#"\ba[.\s-]?leda\b|clay\s*-?paky|\bb-?eye\b|\bbee\s*-?eyes?\b"#) && has(#"\bk\s?-?10\b"#) ? "k10" : nil
     }
 
-    /// Claypaky A.leda B-EYE K10 (u470, jak sekcja „A.leda B-EYE K10” w `visualizationStructures.ts` i `BEE_EYE_K10` w
-    /// `structures.py`) — z rysunku wymiarowego w instrukcji Claypaky, niezależnie od wymiarów karty: wysokość z głowicą w górę
-    /// 479 mm (zoom IN), poziomo 423 mm, szerokość przez jarzmo 358 mm, podstawa 360 × 253 mm, głowica Ø 248 mm (180 mm przed osią
-    /// pochylenia, 110 mm za nią), oś pochylenia 299 mm nad spodem; podstawa na stopkach z wyświetlaczem i uchwytami, obrotnica,
-    /// jarzmo z ramionami i pokrywami silników, głowica z kratką wentylacji, pierścieniem czoła i 19 soczewkami (1 + 6 + 12).
+    /// Claypaky A.leda B-EYE K10 (u470; od u499 wzorem głów ruchomych z opisu — `headModels["k10"]`, jak `BEE_EYE_K10` w CRM):
+    /// wymiary z rysunku Claypaky (z głowicą w górę 479 mm, poziomo 423 mm, jarzmo 358 mm, oś pochylenia 299 mm), wygląd jak lampa
+    /// z magazynu (głowica — zaokrąglony kwadrat z 19 komórkami sześciokątnymi, podstawa z pałąkami).
     enum BeeEye {
         static let height = 0.479, flat = 0.423, width = 0.358, pivot = 0.299
-        static let base = (d: 0.36, w: 0.253, h: 0.115, cut: 0.03, feet: 0.008, foot: 0.018, lip: 0.005)
-        static let head = (r: 0.124, front: 0.18, back: 0.11, rim: 0.03, recess: 0.008, vents: (-0.085, -0.02))
-        static let yoke = (turntable: 0.1, plate: (0.12, 0.135, 0.165), depth: 0.12, gap: 0.016, arm: 0.036, cover: 0.05, coverT: 0.003)
-        static let lenses = (count: 19, plate: 0.112, fill: 0.47, dome: 0.006)
+        static let base = (d: 0.25, w: 0.27)
 
-        /// Wysokość K10 stojącej nad spodem (jak `beeEyeHeight` w CRM): ramiona albo głowica pochylona o `tilt` (0° — 423 mm,
-        /// 90° — 479 mm).
-        static func top(tilt: Double) -> Double {
-            let t = Swift.max(-90, Swift.min(90, tilt)) * .pi / 180
-            let top = pivot + Swift.max(head.front * sin(t), -head.back * sin(t)) + head.r * cos(t)
-            return Swift.max(pivot + yoke.depth / 2, top)
-        }
-
-        /// Soczewki w płycie czoła (y, z od osi głowicy) i ich promień.
-        static func lensSpots() -> (pts: [SIMD2<Double>], r: Double) {
-            let pts = SceneStructures.hexPoints(lenses.count)
-            let reach = pts.map { ($0.x * $0.x + $0.y * $0.y).squareRoot() }.max() ?? 0
-            let pitch = lenses.plate / (reach + lenses.fill)
-            return (pts.map { $0 * pitch }, lenses.fill * pitch)
-        }
+        /// Wysokość K10 stojącej nad spodem (jak `beeEyeHeight` w CRM): 0° — 423 mm, 90° — 479 mm.
+        static func top(tilt: Double) -> Double { SceneStructures.headModelHeight("k10", tilt) }
     }
 
     /// Bryła K10 (u470, jak `beeEyeMeshes` w CRM); `mount` — "hanging" (pod punktem montażu), "standing" albo "stand".
-    static func beeEyeMeshes(mount: String, aim: FixtureAim?) -> [StructureMesh] {
+    static func beeEyeMeshes(mount: String, aim: FixtureAim?) -> [StructureMesh] { headModelMeshes("k10", mount: mount, aim: aim) }
+
+    /// Światło K10 (przed obrotem wiszącej): środek czoła i 19 komórek, pochylone i obrócone z głowicą.
+    private static func beeEyeBeam(_ aim: FixtureAim)
+        -> (origins: [SIMD3<Double>], dir: SIMD3<Double>, cells: [SIMD3<Double>], radius: Double, aperture: Double) {
+        headModelBeam("k10", aim)
+    }
+
+    // MARK: Głowy ruchome z opisu (u499)
+
+    /// Głowa ruchoma z opisu (u499, jak `HeadModel` / `HEAD_MODELS` w CRM i `HEAD_MODELS` w `structures.py`): podstawa na stopkach
+    /// z panelem, uchwytami i kratkami, obrotnica i jarzmo z pokrywami silników i kratkami, głowica z przekrojów (x, pół szerokości,
+    /// pół wysokości, promień narożnika) z kratką wentylatora z tyłu, czoło: plaster soczewek ("round"), komórki sześciokątne
+    /// ("hex") albo jedna soczewka ("lens"). Wymiary z instrukcji i kart, kształty ze zdjęć na kartach sprzętu.
+    struct HeadModel {
+        let base: (d: Double, w: Double, h: Double, cut: Double, feet: Double, foot: Double, loop: Bool, reach: Double, vents: Int)
+        let pivot: Double
+        let yoke: (turntable: Double, plate: (Double, Double, Double), depth: Double, inner: Double, arm: Double, cover: Double, vents: Int)
+        let sections: [(Double, Double, Double, Double)]
+        let vents: (Double, Double, Int)
+        let face: (kind: String, count: Int, plate: Double, recess: Double, fill: Double, dome: Double)
+        let beam: (Double, Double)
+        /// Soczewki w koncentrycznych pierścieniach (liczba, promień) zamiast plastra, ich promień i ringi między pierścieniami.
+        var rings: [(Int, Double)] = []
+        var lensR: Double = 0
+        var dividers: [Double] = []
+    }
+
+    static let headModels: [String: HeadModel] = {
+        func circle(_ x: Double, _ r: Double) -> (Double, Double, Double, Double) { (x, r, r, r) }
+        return [
+            "k10": HeadModel(
+                base: (0.25, 0.27, 0.115, 0.03, 0.01, 0.018, true, 0.03, 4), pivot: 0.299,
+                yoke: (0.06, (0.115, 0.135, 0.165), 0.12, 0.143, 0.036, 0.05, 5),
+                sections: [(-0.11, 0.095, 0.095, 0.03), (-0.095, 0.115, 0.115, 0.035), (-0.06, 0.124, 0.124, 0.04), (0.15, 0.124, 0.124, 0.04),
+                           (0.172, 0.121, 0.121, 0.039), (0.18, 0.118, 0.118, 0.037)],
+                vents: (0, 0, 0), face: ("hex", 19, 0.106, 0.008, 1 / 3.0.squareRoot(), 0.007), beam: (4, 60)),
+            "wash1915": HeadModel(
+                base: (0.22, 0.29, 0.105, 0.02, 0.012, 0.016, false, 0.012, 4), pivot: 0.29,
+                yoke: (0.05, (0.105, 0.115, 0.135), 0.13, 0.123, 0.03, 0.042, 5),
+                sections: [circle(-0.105, 0.07), circle(-0.095, 0.095), circle(-0.075, 0.11), circle(-0.04, 0.115), circle(0.07, 0.115),
+                           circle(0.095, 0.115), circle(0.1, 0.112)],
+                vents: (0, 0, 0), face: ("round", 19, 0.098, 0.006, 0.47, 0.009), beam: (10, 60),
+                rings: [(1, 0), (6, 0.036), (12, 0.076)], lensR: 0.016, dividers: [0.018, 0.056, 0.094]),
+            "imrelax300": HeadModel(
+                base: (0.27, 0.31, 0.11, 0.055, 0.012, 0.02, false, 0.015, 3), pivot: 0.37,
+                yoke: (0.07, (0.11, 0.113, 0.13), 0.15, 0.128, 0.04, 0.048, 6),
+                sections: [(-0.17, 0.075, 0.07, 0.05), (-0.15, 0.1, 0.095, 0.05), (-0.1, 0.118, 0.112, 0.05), (0.05, 0.12, 0.115, 0.05),
+                           (0.15, 0.105, 0.1, 0.05), (0.2, 0.09, 0.088, 0.045), (0.22, 0.088, 0.086, 0.045)],
+                vents: (-0.09, 0.0, 5), face: ("lens", 1, 0.068, 0.028, 0.85, 0.006), beam: (7, 21)),
+        ]
+    }()
+
+    /// Model z karty (u499, jak `headModel` w CRM): SHEHDS 19x15 — "wash1915", IMRELAX 300 W — "imrelax300"; `nil` — inna lampa.
+    static func headModel(_ entry: SceneCatalogEntry?) -> String? {
+        guard let entry else { return nil }
+        let text = [entry.brand, entry.model, entry.name].compactMap { $0 }.joined(separator: " ")
+        func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        if has(#"\bshehds\b"#) && has(#"\b19\s*[x×]\s*15\b"#) { return "wash1915" }
+        if has(#"\bimrelax\b"#) && has(#"\b300\s*w?\b"#) { return "imrelax300" }
+        return nil
+    }
+
+    /// Wysokość lampy z opisu stojącej nad spodem przy pochyleniu `tilt` (jak `headModelHeight` w CRM).
+    static func headModelHeight(_ key: String, _ tilt: Double) -> Double {
+        guard let M = headModels[key] else { return 0 }
+        let t = Swift.max(-90, Swift.min(90, tilt)) * .pi / 180
+        let head = M.sections.map { $0.0 * sin(t) + $0.2 * cos(t) }.max() ?? 0
+        return M.pivot + Swift.max(M.yoke.depth / 2, head)
+    }
+
+    /// Obrys lampy z opisu (jak `headModelSize` w CRM): szerokość przez jarzmo albo podstawę z uchwytami, głębokość, wysokość
+    /// z głowicą w górę.
+    static func headModelSize(_ key: String) -> SceneSize? {
+        guard let M = headModels[key] else { return nil }
+        let outer = M.yoke.inner + M.yoke.arm
+        return SceneSize(w: 2 * Swift.max(outer, M.base.w / 2 + M.base.reach), d: Swift.max(M.base.d, M.yoke.depth), h: headModelHeight(key, 90))
+    }
+
+    private static func headLenses(_ M: HeadModel) -> (pts: [SIMD2<Double>], r: Double, pitch: Double) {
+        let F = M.face
+        if !M.rings.isEmpty && M.lensR > 0 {
+            var pts: [SIMD2<Double>] = []
+            for (n, R) in M.rings {
+                for j in 0..<n {
+                    let a = Double.pi / 2 + Double(j) * 2 * .pi / Double(n)
+                    pts.append(R > 0 ? SIMD2(R * cos(a), R * sin(a)) : SIMD2(0, 0))
+                }
+            }
+            return (pts, M.lensR, 0)
+        }
+        if F.count <= 1 { return ([SIMD2(0, 0)], F.plate * F.fill, 0) }
+        let pts = hexPoints(F.count)
+        let reach = pts.map { ($0.x * $0.x + $0.y * $0.y).squareRoot() }.max() ?? 0
+        let pitch = F.plate / (reach + F.fill)
+        return (pts.map { $0 * pitch }, F.fill * pitch, pitch)
+    }
+
+    private static func hexUp(_ x: Double, _ y: Double, _ z: Double, _ R: Double) -> [SIMD3<Double>] {
+        (0..<6).map { k -> SIMD3<Double> in
+            let a = (30 + 60 * Double(k)) * .pi / 180
+            return SIMD3(x, y + R * cos(a), z + R * sin(a))
+        }
+    }
+
+    private static func headRing(_ x: Double, _ hw: Double, _ hh: Double, _ r: Double, _ z: Double) -> (pts: [SIMD3<Double>], ns: [SIMD3<Double>]) {
+        var pts: [SIMD3<Double>] = [], ns: [SIMD3<Double>] = []
+        for (cy, cz, a0) in [(hw - r, hh - r, 0.0), (-(hw - r), hh - r, 90.0), (-(hw - r), -(hh - r), 180.0), (hw - r, -(hh - r), 270.0)] {
+            for k in 0..<9 {
+                let t = (a0 + Double(k) * 90 / 8) * .pi / 180
+                pts.append(SIMD3(x, cy + r * cos(t), z + cz + r * sin(t)))
+                ns.append(SIMD3(0, cos(t), sin(t)))
+            }
+        }
+        return (pts, ns)
+    }
+
+    private static func armProfile(_ M: HeadModel) -> [SIMD2<Double>] {
+        let r = M.yoke.depth / 2
+        var pts = [SIMD2(-r, M.yoke.plate.2), SIMD2(r, M.yoke.plate.2)]
+        for k in 0...12 {
+            let a = Double(k) / 12 * .pi
+            pts.append(SIMD2(r * cos(a), M.pivot + r * sin(a)))
+        }
+        return pts
+    }
+
+    /// Bryła lampy z opisu (u499, jak `headModelMeshes` w CRM); `mount` — "hanging" (pod punktem montażu), "standing" albo "stand".
+    static func headModelMeshes(_ key: String, mount: String, aim: FixtureAim?) -> [StructureMesh] {
         let hanging = mount == "hanging"
         let a = (aim ?? FixtureAim.defaults("moving_head")).clamped("moving_head")
-        let id = "fx:bee-eye:k10:\(hanging ? "h" : "s"):\(Int((a.tilt * 10).rounded())):\(Int((a.pan * 10).rounded()))"
+        let id = "fx:head:\(key):\(hanging ? "h" : "s"):\(Int((a.tilt * 10).rounded())):\(Int((a.pan * 10).rounded()))"
         return cached(id) {
             let parts = Pieces("prop:\(id)")
-            beeEyeBuild(parts, a)
+            if let M = headModels[key] { headModelBuild(parts, M, a) }
             return parts.done(flip: hanging)
         }
     }
 
-    private static func beeEyeBuild(_ parts: Pieces, _ aim: FixtureAim) {
-        let K = BeeEye.self
+    private static func headModelBuild(_ parts: Pieces, _ M: HeadModel, _ aim: FixtureAim) {
         let body = parts.of(fxBody), yokeP = parts.of(fxYoke), bezel = parts.of(fxBezel), glass = parts.of(fxCells)
-        let display = parts.of(fxDisplay)
-        let b = K.base
+        let display = parts.of(fxDisplay), steel = parts.of(fxSteel)
+        let b = M.base
         for (x, y) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-            let c = SIMD2<Double>(x * (b.d / 2 - 0.04), y * (b.w / 2 - 0.035))
+            let c = SIMD2<Double>(x * (b.d / 2 - b.cut - 0.012), y * (b.w / 2 - b.cut - 0.012))
             bezel.frustum(SIMD3(c.x, c.y, 0), SIMD3(c.x, c.y, b.feet), b.foot, b.foot, 12)
         }
         body.prismZ(chamfered(b.d / 2, b.w / 2, b.cut), b.feet, b.h)
-        yokeP.prismZ(chamfered(b.d / 2 - b.lip, b.w / 2 - b.lip, b.cut), b.h, b.h + b.lip)
-        display.box(b.d / 2, b.d / 2 + 0.002, -0.045, 0.045, 0.055, 0.09)
-        for y in [-0.06, -0.075, 0.06, 0.075] { bezel.box(b.d / 2, b.d / 2 + 0.003, y - 0.005, y + 0.005, 0.068, 0.078) }
-        for side in [-1.0, 1.0] {
-            let y0 = side * (b.w / 2), y1 = side * (b.w / 2 + 0.022)
-            for x in [-0.07, 0.07] { body.box(x - 0.008, x + 0.008, Swift.min(y0, y1), Swift.max(y0, y1), 0.06, 0.075) }
-            body.box(-0.078, 0.078, Swift.min(y1, y1 - side * 0.012), Swift.max(y1, y1 - side * 0.012), 0.06, 0.075)
+        yokeP.prismZ(chamfered(b.d / 2 - 0.005, b.w / 2 - 0.005, b.cut), b.h, b.h + 0.004)
+        let fx = b.d / 2
+        bezel.box(fx, fx + 0.002, -0.08, 0.065, b.feet + 0.2 * (b.h - b.feet), b.feet + 0.9 * (b.h - b.feet))
+        let zMid = b.feet + 0.55 * (b.h - b.feet)
+        display.box(fx + 0.002, fx + 0.0035, -0.065, -0.015, zMid - 0.022, zMid + 0.022)
+        for (y, z) in [(0.03, zMid), (0.03, zMid + 0.016), (0.03, zMid - 0.016), (0.014, zMid), (0.046, zMid)] {
+            steel.box(fx + 0.002, fx + 0.005, y - 0.005, y + 0.005, z - 0.005, z + 0.005)
         }
-        // Obrotnica, płyta jarzma, ramiona z pokrywami silników — obracane o `pan` razem z głowicą.
-        let k = K.yoke, pivot = K.pivot, h = K.head
+        for side in [-1.0, 1.0] {
+            let ys = side * (b.w / 2)
+            for i in 0..<b.vents {
+                let z = b.feet + 0.25 * (b.h - b.feet) + Double(i) * 0.012
+                bezel.box(-b.d / 2 + b.cut + 0.01, -0.03, Swift.min(ys, ys + side * 0.002), Swift.max(ys, ys + side * 0.002), z - 0.003, z + 0.003)
+            }
+            let zh = b.feet + 0.6 * (b.h - b.feet), yo = side * (b.w / 2 + b.reach)
+            if b.loop {
+                for x in [-0.075, 0.075] { bezel.beam(SIMD3(x, ys, zh), SIMD3(x, yo, zh), 0.008, 0.01, SIMD3(1, 0, 0)) }
+                bezel.beam(SIMD3(-0.083, yo, zh), SIMD3(0.083, yo, zh), 0.008, 0.01, SIMD3(0, 1, 0))
+            } else {
+                bezel.box(-0.07, 0.03, Swift.min(ys, yo), Swift.max(ys, yo), zh - 0.012, zh + 0.012)
+            }
+        }
+        let k = M.yoke, outer = k.inner + k.arm
         let turned = parts.mark()
-        yokeP.frustum(SIMD3(0, 0, k.plate.0), SIMD3(0, 0, k.plate.1), k.turntable, 0.95 * k.turntable, 32)
-        let inner = h.r + k.gap, outer = inner + k.arm
+        steel.frustum(SIMD3(0, 0, k.plate.0), SIMD3(0, 0, k.plate.1), k.turntable, k.turntable, 32)
         yokeP.box(-k.depth / 2, k.depth / 2, -outer, outer, k.plate.1, k.plate.2)
+        let hubR = M.sections.map { $0.1 }.max() ?? 0
         for side in [-1.0, 1.0] {
-            let a0 = side * inner, a1 = side * outer
-            yokeP.box(-k.depth / 2, k.depth / 2, Swift.min(a0, a1), Swift.max(a0, a1), k.plate.2, pivot)
-            yokeP.frustum(SIMD3(0, a0, pivot), SIMD3(0, a1, pivot), k.depth / 2, k.depth / 2, 32)
-            bezel.frustum(SIMD3(0, a1, pivot), SIMD3(0, a1 + side * k.coverT, pivot), k.cover, 0.9 * k.cover, 32)
-            // Piasta głowicy na osi pochylenia, między głowicą a ramieniem.
-            yokeP.frustum(SIMD3(0, side * (h.r - 0.004), pivot), SIMD3(0, a0, pivot), 0.045, 0.045, 24)
+            let a0 = side * k.inner, a1 = side * outer
+            slabY(yokeP, armProfile(M), Swift.min(a0, a1), Swift.max(a0, a1))
+            bezel.frustum(SIMD3(0, a1, M.pivot), SIMD3(0, a1 + side * 0.003, M.pivot), k.cover, 0.92 * k.cover, 32)
+            steel.disk(SIMD3(0, a1 + side * 0.0035, M.pivot), SIMD3(0, side, 0), 0.012, 16)
+            for i in 0..<k.vents {
+                let z = k.plate.2 + 0.025 + Double(i) * 0.012
+                if z > M.pivot - k.cover - 0.01 { break }
+                bezel.box(-k.depth / 2 + 0.02, k.depth / 2 - 0.02, Swift.min(a1, a1 + side * 0.002), Swift.max(a1, a1 + side * 0.002), z - 0.003, z + 0.003)
+            }
+            yokeP.frustum(SIMD3(0, side * (hubR - 0.004), M.pivot), SIMD3(0, a0, M.pivot), 0.04, 0.04, 24)
         }
-        // Głowica wzdłuż +x (przed pochyleniem): walec z wgłębioną kratką wentylacji, pierścień czoła, płyta z 19 soczewkami.
-        let z = pivot
+        let z = M.pivot
         let tilted = parts.mark()
-        body.frustum(SIMD3(-h.back, 0, z), SIMD3(-h.back + 0.015, 0, z), 0.85 * h.r, h.r, 32)
-        body.frustum(SIMD3(-h.back + 0.015, 0, z), SIMD3(h.vents.0, 0, z), h.r, h.r, 32)
-        bezel.frustum(SIMD3(h.vents.0, 0, z), SIMD3(h.vents.1, 0, z), h.r - 0.002, h.r - 0.002, 32, caps: false)
-        body.frustum(SIMD3(h.vents.1, 0, z), SIMD3(h.front - h.rim, 0, z), h.r, h.r, 32)
-        bezel.frustum(SIMD3(h.front - h.rim, 0, z), SIMD3(h.front, 0, z), h.r, 0.97 * h.r, 32, caps: false)
-        let plate = K.lenses.plate + 0.004
-        bezel.annulus(SIMD3(h.front, 0, z), SIMD3(1, 0, 0), plate, 0.97 * h.r, 32)
-        let plateX = h.front - h.recess
-        bezel.frustum(SIMD3(plateX, 0, z), SIMD3(h.front, 0, z), plate, plate, 32, caps: false)
-        yokeP.frustum(SIMD3(plateX - 0.002, 0, z), SIMD3(plateX, 0, z), plate, plate, 32)
-        let spots = K.lensSpots()
-        for p in spots.pts {
-            glass.frustum(SIMD3(plateX, p.x, z + p.y), SIMD3(plateX + K.lenses.dome, p.x, z + p.y), spots.r, 0.55 * spots.r, 16)
+        let S = M.sections
+        let rings = S.map { headRing($0.0, $0.1, $0.2, $0.3, z) }
+        for i in 0..<(rings.count - 1) {
+            let a = rings[i], c = rings[i + 1]
+            for j in 0..<a.pts.count {
+                let j1 = (j + 1) % a.pts.count
+                body.tri(a.pts[j], a.pts[j1], c.pts[j1], a.ns[j], a.ns[j1], c.ns[j1])
+                body.tri(a.pts[j], c.pts[j1], c.pts[j], a.ns[j], c.ns[j1], c.ns[j])
+            }
+        }
+        let first = S[0]
+        body.flat(rings[0].pts, SIMD3(-1, 0, 0))
+        let fan = 0.75 * Swift.min(first.1, first.2)
+        bezel.disk(SIMD3(first.0 - 0.001, 0, z), SIMD3(-1, 0, 0), fan, 32)
+        for f in [0.35, 0.65] { yokeP.annulus(SIMD3(first.0 - 0.0015, 0, z), SIMD3(-1, 0, 0), f * fan, f * fan + 0.004, 32) }
+        let (vx0, vx1, vn) = M.vents
+        for i in 0..<vn {
+            let dz = (Double(i) - Double(vn - 1) / 2) * 0.014
+            for side in [-1.0, 1.0] {
+                let y = side * hubR
+                bezel.box(vx0, vx1, Swift.min(y - side * 0.001, y + side * 0.002), Swift.max(y - side * 0.001, y + side * 0.002), z + dz - 0.0035, z + dz + 0.0035)
+            }
+        }
+        let F = M.face
+        let front = rings[rings.count - 1]
+        let xf = S[S.count - 1].0, rim = F.plate + 0.004
+        func at(_ p: SIMD3<Double>) -> SIMD3<Double> {
+            let a = atan2(p.z - z, p.y)
+            return SIMD3(xf, rim * cos(a), z + rim * sin(a))
+        }
+        for j in 0..<front.pts.count {
+            let j1 = (j + 1) % front.pts.count
+            bezel.flat([front.pts[j], front.pts[j1], at(front.pts[j1]), at(front.pts[j])], SIMD3(1, 0, 0))
+        }
+        let xp = xf - F.recess
+        bezel.frustum(SIMD3(xp, 0, z), SIMD3(xf, 0, z), rim, rim, 48, caps: false)
+        bezel.disk(SIMD3(xp, 0, z), SIMD3(1, 0, 0), rim, 48)
+        let lens = headLenses(M)
+        if F.kind == "hex" {
+            let R = lens.pitch / 3.0.squareRoot(), cell = 0.006
+            for p in lens.pts {
+                let outerHex = hexUp(xp + cell, p.x, z + p.y, 0.97 * R), innerHex = hexUp(xp + cell, p.x, z + p.y, 0.8 * R)
+                let base0 = hexUp(xp, p.x, z + p.y, 0.8 * R)
+                for q in 0..<6 {
+                    let q1 = (q + 1) % 6
+                    yokeP.flat([innerHex[q], outerHex[q], outerHex[q1], innerHex[q1]], SIMD3(1, 0, 0))
+                    let t = (60 + 60 * Double(q)) * .pi / 180
+                    steel.flat([base0[q], base0[q1], innerHex[q1], innerHex[q]], SIMD3(0, -cos(t), -sin(t)))
+                }
+                glass.frustum(SIMD3(xp + 0.001, p.x, z + p.y), SIMD3(xp + 0.001 + F.dome, p.x, z + p.y), 0.62 * R, 0.35 * R, 16)
+            }
+        } else {
+            // Ringi między pierścieniami soczewek: wystające o 4 mm, 2,5 mm szerokości.
+            for R in M.dividers {
+                let r0 = R - 0.00125, r1 = R + 0.00125, t = 0.004
+                yokeP.frustum(SIMD3(xp, 0, z), SIMD3(xp + t, 0, z), r1, r1, 64, caps: false)
+                yokeP.frustum(SIMD3(xp + t, 0, z), SIMD3(xp, 0, z), r0, r0, 64, caps: false)
+                yokeP.annulus(SIMD3(xp + t, 0, z), SIMD3(1, 0, 0), r0, r1, 64)
+            }
+            for p in lens.pts {
+                yokeP.annulus(SIMD3(xp + 0.0005, p.x, z + p.y), SIMD3(1, 0, 0), lens.r, Swift.min(lens.r * 1.12, lens.r + 0.006), 24)
+                glass.frustum(SIMD3(xp, p.x, z + p.y), SIMD3(xp + F.dome, p.x, z + p.y), lens.r, 0.55 * lens.r, F.kind == "lens" ? 40 : 18)
+            }
         }
         parts.rotateSince(tilted, pivot: SIMD3(0, 0, z), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
         parts.rotateSince(turned, pivot: SIMD3(0, 0, 0), axis: SIMD3(0, 0, 1), angle: aim.pan * .pi / 180)
     }
 
-    /// Światło K10 (przed obrotem wiszącej): środek czoła i 19 soczewek, pochylone i obrócone z głowicą.
-    private static func beeEyeBeam(_ aim: FixtureAim)
+    /// Światło lampy z opisu (przed obrotem wiszącej): środek czoła i soczewki, pochylone i obrócone z głowicą.
+    private static func headModelBeam(_ key: String, _ aim: FixtureAim)
         -> (origins: [SIMD3<Double>], dir: SIMD3<Double>, cells: [SIMD3<Double>], radius: Double, aperture: Double) {
-        let K = BeeEye.self
+        let M = headModels[key] ?? headModels["k10"]!
         let t = -aim.tilt * .pi / 180, pan = aim.pan * .pi / 180
-        let pv = SIMD3<Double>(0, 0, K.pivot), o = SIMD3<Double>(0, 0, 0)
+        let pv = SIMD3<Double>(0, 0, M.pivot), o = SIMD3<Double>(0, 0, 0)
+        let y = SIMD3<Double>(0, 1, 0), zA = SIMD3<Double>(0, 0, 1)
+        let face = M.sections[M.sections.count - 1].0 - M.face.recess + M.face.dome
+        func place(_ p: SIMD3<Double>) -> SIMD3<Double> { rotated(rotated(p, pivot: pv, axis: y, angle: t), pivot: o, axis: zA, angle: pan) }
+        let lens = headLenses(M)
+        let dir = rotated(rotated(SIMD3(1, 0, 0), pivot: o, axis: y, angle: t), pivot: o, axis: zA, angle: pan)
+        return ([place(SIMD3(face, 0, M.pivot))], dir, lens.pts.map { place(SIMD3(face, $0.x, M.pivot + $0.y)) }, lens.r, M.face.plate)
+    }
+
+    /// Model Stairville z karty (u498, jak `bswModel` w CRM): BSW-350 (BSW 350, BSW350) w marce, modelu albo nazwie — "bsw350";
+    /// `nil` — inna głowa.
+    static func bswModel(_ entry: SceneCatalogEntry?) -> String? {
+        guard let entry else { return nil }
+        let text = "\(entry.brand ?? "") \(entry.model ?? "") \(entry.name)"
+        return text.range(of: #"\bbsw\s*-?\s*350\b"#, options: [.regularExpression, .caseInsensitive]) != nil ? "bsw350" : nil
+    }
+
+    /// Stairville BSW-350 LED (u498, jak sekcja „Stairville BSW-350 LED” w `visualizationStructures.ts` i `BSW_350` w
+    /// `structures.py`) — z rysunku wymiarowego w instrukcji Thomann: wysokość z głowicą w górę 698 mm, poziomo 547 mm, szerokość
+    /// 420 / 422 mm, podstawa 265 × 122 mm, ramiona do 488 mm, głowica 500 mm (271 mm przed osią pochylenia — soczewka Ø 150 mm,
+    /// 229 mm za nią — wentylator), 239 mm grubości, ok. 300 mm szerokości przy osi i 190 mm przy czole; oś pochylenia 427,5 mm.
+    enum Bsw350 {
+        static let height = 0.698, flat = 0.547, width = 0.422, pivot = 0.4275
+        static let base = (d: 0.265, w: 0.395, h: 0.122, cut: 0.03, feet: 0.008, foot: 0.02, handle: 0.0135)
+        static let head = (front: 0.271, back: 0.229, hh: 0.1195, lens: 0.075, fan: 0.055)
+        /// Przekroje głowicy wzdłuż osi świecenia: (x, pół szerokości y, pół grubości z, promień narożnika).
+        static let sections: [(Double, Double, Double, Double)] = [
+            (-0.229, 0.1, 0.085, 0.05), (-0.19, 0.13, 0.105, 0.06), (-0.08, 0.15, 0.118, 0.07), (0.06, 0.15, 0.1195, 0.07),
+            (0.2, 0.12, 0.1195, 0.06), (0.25, 0.1, 0.1195, 0.05), (0.271, 0.095, 0.1195, 0.05),
+        ]
+        static let yoke = (turntable: 0.11, plate: (0.122, 0.135, 0.165), depth: 0.121, arm: 0.05, half: 0.21)
+
+        /// Wysokość BSW-350 stojącej nad spodem (jak `bswHeight` w CRM): 0° — 547 mm, 90° — 698 mm.
+        static func top(tilt: Double) -> Double {
+            let t = Swift.max(-90, Swift.min(90, tilt)) * .pi / 180
+            let top = pivot + Swift.max(head.front * sin(t), -head.back * sin(t)) + head.hh * cos(t)
+            return Swift.max(pivot + yoke.depth / 2, top)
+        }
+
+        /// Przekrój głowicy (zaokrąglony prostokąt w płaszczyźnie y–z na wysokości osi `z`): punkty i normalne.
+        static func ring(_ x: Double, _ hw: Double, _ hh: Double, _ r: Double, _ z: Double) -> (pts: [SIMD3<Double>], ns: [SIMD3<Double>]) {
+            var pts: [SIMD3<Double>] = [], ns: [SIMD3<Double>] = []
+            for (cy, cz, a0) in [(hw - r, hh - r, 0.0), (-(hw - r), hh - r, 90.0), (-(hw - r), -(hh - r), 180.0), (hw - r, -(hh - r), 270.0)] {
+                for k in 0...4 {
+                    let t = (a0 + Double(k) * 90 / 4) * .pi / 180
+                    pts.append(SIMD3(x, cy + r * cos(t), z + cz + r * sin(t)))
+                    ns.append(SIMD3(0, cos(t), sin(t)))
+                }
+            }
+            return (pts, ns)
+        }
+    }
+
+    /// Bryła BSW-350 (u498, jak `bswMeshes` w CRM); `mount` — "hanging" (pod punktem montażu), "standing" albo "stand".
+    static func bswMeshes(mount: String, aim: FixtureAim?) -> [StructureMesh] {
+        let hanging = mount == "hanging"
+        let a = (aim ?? FixtureAim.defaults("moving_head")).clamped("moving_head")
+        let id = "fx:bsw:350:\(hanging ? "h" : "s"):\(Int((a.tilt * 10).rounded())):\(Int((a.pan * 10).rounded()))"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            bswBuild(parts, a)
+            return parts.done(flip: hanging)
+        }
+    }
+
+    private static func bswBuild(_ parts: Pieces, _ aim: FixtureAim) {
+        let B = Bsw350.self
+        let body = parts.of(fxBody), yokeP = parts.of(fxYoke), bezel = parts.of(fxBezel), glass = parts.of(fxLens)
+        let display = parts.of(fxDisplay)
+        let b = B.base
+        // Podstawa na stopkach, wyświetlacz i przyciski z przodu, uchwyty po bokach (z nimi 422 mm).
+        for (x, y) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let c = SIMD2<Double>(x * (b.d / 2 - 0.035), y * (b.w / 2 - 0.04))
+            bezel.frustum(SIMD3(c.x, c.y, 0), SIMD3(c.x, c.y, b.feet), b.foot, b.foot, 12)
+        }
+        body.prismZ(chamfered(b.d / 2, b.w / 2, b.cut), b.feet, b.h)
+        display.box(b.d / 2, b.d / 2 + 0.002, -0.06, -0.01, 0.045, 0.095)
+        for (y, z) in [(0.01, 0.08), (0.03, 0.08), (0.01, 0.06), (0.03, 0.06)] {
+            bezel.box(b.d / 2, b.d / 2 + 0.003, y - 0.006, y + 0.006, z - 0.006, z + 0.006)
+        }
+        for side in [-1.0, 1.0] {
+            let y0 = side * (b.w / 2), y1 = side * (b.w / 2 + b.handle)
+            body.box(-0.09, 0.09, Swift.min(y0, y1), Swift.max(y0, y1), 0.04, 0.09)
+        }
+        // Obrotnica, poprzeczka jarzma i dwa ramiona zaokrąglone wokół osi pochylenia — obracane o `pan` razem z głowicą.
+        let k = B.yoke, pivot = B.pivot, h = B.head
+        let turned = parts.mark()
+        yokeP.frustum(SIMD3(0, 0, k.plate.0), SIMD3(0, 0, k.plate.1), k.turntable, 0.95 * k.turntable, 32)
+        yokeP.box(-k.depth / 2, k.depth / 2, -k.half, k.half, k.plate.1, k.plate.2)
+        let inner = k.half - k.arm
+        for side in [-1.0, 1.0] {
+            let a0 = side * inner, a1 = side * k.half
+            yokeP.box(-k.depth / 2, k.depth / 2, Swift.min(a0, a1), Swift.max(a0, a1), k.plate.2, pivot)
+            yokeP.frustum(SIMD3(0, a0, pivot), SIMD3(0, a1, pivot), k.depth / 2, k.depth / 2, 32)
+            // Okno pokrywy silnika na ramieniu i piasta głowicy na osi pochylenia.
+            bezel.box(-0.025, 0.025, Swift.min(a1, a1 + side * 0.003), Swift.max(a1, a1 + side * 0.003), k.plate.2 + 0.06, pivot - 0.08)
+            yokeP.frustum(SIMD3(0, side * (B.sections[3].1 - 0.004), pivot), SIMD3(0, a0, pivot), 0.04, 0.04, 24)
+        }
+        // Głowica wzdłuż +x (przed pochyleniem): bryła z przekrojów, z tyłu kratka wentylatora, z przodu pierścień i soczewka.
+        let z = pivot
+        let tilted = parts.mark()
+        let rings = B.sections.map { Bsw350.ring($0.0, $0.1, $0.2, $0.3, z) }
+        for i in 0..<(rings.count - 1) {
+            let a = rings[i], c = rings[i + 1], n = a.pts.count
+            for j in 0..<n {
+                let j1 = (j + 1) % n
+                body.tri(a.pts[j], a.pts[j1], c.pts[j1], a.ns[j], a.ns[j1], c.ns[j1])
+                body.tri(a.pts[j], c.pts[j1], c.pts[j], a.ns[j], c.ns[j1], c.ns[j])
+            }
+        }
+        body.flat(rings[0].pts, SIMD3(-1, 0, 0))
+        body.flat(rings[rings.count - 1].pts, SIMD3(1, 0, 0))
+        bezel.disk(SIMD3(-h.back - 0.002, 0, z), SIMD3(-1, 0, 0), h.fan, 24)
+        bezel.annulus(SIMD3(h.front + 0.001, 0, z), SIMD3(1, 0, 0), h.lens, h.lens + 0.012, 32)
+        glass.frustum(SIMD3(h.front, 0, z), SIMD3(h.front + 0.004, 0, z), h.lens, 0.96 * h.lens, 32)
+        parts.rotateSince(tilted, pivot: SIMD3(0, 0, z), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
+        parts.rotateSince(turned, pivot: SIMD3(0, 0, 0), axis: SIMD3(0, 0, 1), angle: aim.pan * .pi / 180)
+    }
+
+    /// Światło BSW-350 (przed obrotem wiszącej): środek soczewki w czole, pochylony i obrócony z głowicą.
+    private static func bswBeam(_ aim: FixtureAim)
+        -> (origins: [SIMD3<Double>], dir: SIMD3<Double>, cells: [SIMD3<Double>], radius: Double, aperture: Double) {
+        let B = Bsw350.self
+        let t = -aim.tilt * .pi / 180, pan = aim.pan * .pi / 180
+        let pv = SIMD3<Double>(0, 0, B.pivot), o = SIMD3<Double>(0, 0, 0)
         let y = SIMD3<Double>(0, 1, 0), z = SIMD3<Double>(0, 0, 1)
-        let face = K.head.front - K.head.recess + K.lenses.dome
-        func place(_ p: SIMD3<Double>) -> SIMD3<Double> { rotated(rotated(p, pivot: pv, axis: y, angle: t), pivot: o, axis: z, angle: pan) }
-        let spots = K.lensSpots()
+        let origin = rotated(rotated(SIMD3(B.head.front + 0.004, 0, B.pivot), pivot: pv, axis: y, angle: t), pivot: o, axis: z, angle: pan)
         let dir = rotated(rotated(SIMD3(1, 0, 0), pivot: o, axis: y, angle: t), pivot: o, axis: z, angle: pan)
-        return ([place(SIMD3(face, 0, K.pivot))], dir, spots.pts.map { place(SIMD3(face, $0.x, K.pivot + $0.y)) }, spots.r, K.lenses.plate)
+        return ([origin], dir, [origin], B.head.lens, B.head.lens)
     }
 
     /// Model Portman z karty (u439, jak `portmanModel` w CRM): marka Portman (albo nazwa od „Portman”) i P1 / P2 w modelu albo
@@ -1507,9 +1811,17 @@ enum SceneStructures {
             cells = f.centers.map { rotated(SIMD3(0, $0, face), pivot: f.pivot, axis: y, angle: t) }
             radius = f.lens
             aperture = Swift.min(length / 2, 0.2)
-        case "moving_head" where spec.beeEye != nil:
-            // Claypaky A.leda B-EYE K10 (u470): czoło i soczewki z rysunku producenta.
-            let b = beeEyeBeam(a)
+        case "moving_head" where spec.bsw != nil:
+            // Stairville BSW-350 LED (u498): soczewka Ø 150 mm w czole głowicy z rysunku producenta.
+            let b = bswBeam(a)
+            origins = b.origins
+            dir = b.dir
+            cells = b.cells
+            radius = b.radius
+            aperture = b.aperture
+        case "moving_head" where spec.beeEye != nil || spec.head != nil:
+            // Claypaky A.leda B-EYE K10 (u470) i głowy ruchome z opisu (u499): czoło i soczewki z bryły.
+            let b = spec.head.map { headModelBeam($0, a) } ?? beeEyeBeam(a)
             origins = b.origins
             dir = b.dir
             cells = b.cells

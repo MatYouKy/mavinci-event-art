@@ -12,6 +12,7 @@ export type EquipmentTabsCarouselType =
   | 'gallery'
   | 'files'
   | 'visual'
+  | 'library'
   | 'history';
 
 /** =========================

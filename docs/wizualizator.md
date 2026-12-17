@@ -903,8 +903,21 @@ DMX (uniwersum i adres z „Adresy DMX”), położenie na rzucie (względem prz
 Light Desk. Potem nadaje co 100 ms wygląd urządzeń (jasność, kolor, pochylenie i obrót głów) na prywatnym kanale Realtime
 `light-live:<id wizualizacji>` (migracja `20261214201707_light_live_channel.sql`; dostęp do kanału = dostęp do wizualizacji).
 W edytorze przycisk „Na żywo z Mavinci LIVE” włącza światła w widoku i rysuje je z tych wiadomości (`visualizationLive.ts`,
-`useLightLive.ts`): nic nie trafia do sceny, a do wyłączenia podglądu scena jest tylko do oglądania. Tylko CRM w przeglądarce —
-aplikacja mobilna i Mac nie mają podglądu na żywo.
+`useLightLive.ts`): nic nie trafia do sceny, a do wyłączenia podglądu scena jest tylko do oglądania. W przeglądarce działa tylko
+przy źródle Control One „Light Desk” i przez internet (Realtime, co 100 ms).
+
+**Mac — na żywo lokalnie i programowanie (u501).** Aplikacja na Maca łączy się z Mavinci LIVE bezpośrednio w sieci lokalnej albo na
+tym samym Macu (Mavinci Link — jak tablet: `ws://<komputer>:8790/link`, pierwsze połączenie z kodem z Mavinci LIVE → Ustawienia
+aplikacji → Mavinci Link, potem token w pęku kluczy). Bez internetu, ok. 30 klatek/s, przy każdym źródle Control One (pokaz Mavinci,
+MagicQ, Light Desk). Przycisk „Na żywo” w pasku narzędzi widoku włącza światła i panel „Mavinci LIVE” po prawej: połączenie
+(zapamiętane komputery, „Szukaj w sieci”, „Ten Mac”, adres IP), liczba lamp tej wizualizacji w patchu Mavinci LIVE i źródło obrazu,
+programator Light Desk — lampy zaznaczone w scenie są zaznaczone w Mavinci LIVE (te z elementem tej wizualizacji w patchu), jasność,
+kolor (kolor bez jasności zapala lampę na 100%), pan/tilt, „Wyczyść”, „Zapisz CUE” (nowe CUE z zaznaczonych — pad Control One
+w trybie Light Desk) — oraz lista CUE i sekwencji z GO / Stop. Sekwencje (kroki, chase) tworzy się w Mavinci LIVE → Light Desk.
+Scena w magazynie się nie zmienia (światła tylko w widoku). Kod: `desktop/mac/.../Visualizations/MavinciLiveLink.swift` (połączenie,
+strumień `light-live`, temat `light-desk`), `VisualizationLivePanel.swift`, nakładka świateł w `VisualizationCanvasView.swift`
+(`sceneItems`). Po stronie Mavinci LIVE (repo quizgame): strumień `light-live` w `electron/Link/mavinci-link.ts` i `electron/main.ts`,
+`src/link/lightDeskLink.ts`. Mobile: nie dotyczy — telefon nie ma wizualizatora 3D z tym trybem.
 
 ## Ograniczenia, które trzeba znać
 

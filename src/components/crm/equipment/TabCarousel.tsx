@@ -1,4 +1,5 @@
-import { Dispatch, SetStateAction } from 'react';
+import { Dispatch, SetStateAction, useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase/browser';
 import type { EquipmentTabsCarouselType } from '@/app/(crm)/crm/equipment/types/equipment.types';
 
 interface TabCarouselProps {
@@ -15,6 +16,20 @@ interface Tab {
 
 export function TabCarousel({ activeTab, setActiveTab, equipment, units }: TabCarouselProps) {
   const isCable = !!equipment?.cable_specs;
+  // „Biblioteka lampy” (u499) — dla urządzeń oświetleniowych (wpis „Wizualizacja” jako lampa) i kart z opisem lampy.
+  const [isLight, setIsLight] = useState(false);
+  useEffect(() => {
+    const id = equipment?.id;
+    if (!id) return;
+    let alive = true;
+    Promise.all([
+      supabase.from('equipment_visual_profiles').select('kind').eq('equipment_id', id).maybeSingle(),
+      supabase.from('equipment_fixture_profiles').select('equipment_id').eq('equipment_id', id).maybeSingle(),
+    ]).then(([visual, fixture]) => {
+      if (alive) setIsLight(visual.data?.kind === 'fixture' || !!fixture.data);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [equipment?.id]);
 
   const allTabs: Tab[] = [
     { id: 'details', label: 'Podstawowe' },
@@ -25,12 +40,11 @@ export function TabCarousel({ activeTab, setActiveTab, equipment, units }: TabCa
     { id: 'gallery', label: `Galeria (${equipment?.equipment_images?.length || 0})` },
     { id: 'files', label: `Pliki (${equipment?.equipment_files?.length || 0})` },
     { id: 'visual', label: 'Wizualizacja' },
+    { id: 'library', label: 'Biblioteka lampy' },
     { id: 'history', label: 'Historia' },
   ];
 
-  console.log('equipment', equipment);
-
-  const tabs = isCable ? allTabs.filter(tab => tab.id !== 'components') : allTabs;
+  const tabs = allTabs.filter((tab) => !(isCable && tab.id === 'components') && (tab.id !== 'library' || isLight));
 
   return (
     <div className="relative border-b border-[#d3bb73]/10">

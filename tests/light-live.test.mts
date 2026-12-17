@@ -39,3 +39,19 @@ test('komórki lampy: kolejność, Portman P1 i mieszanie odcinków', () => {
   assert.deepEqual(mixLiveCells([[100, '#ff0000'], [0, '#0000ff']]), [100, '#ff0000']);
   assert.deepEqual(mixLiveCells([[50, '#ff0000'], [50, '#0000ff']]), [50, '#800080']);
 });
+
+test('wiązka z Light Desk: kąt z zoomu i gobo (otwarte usuwa gobo sceny)', () => {
+  const parsed = parseLiveLooks({ t: 1, items: { a: { l: 50, c: '#ffffff', z: 200, g: ['gwiazda', 30] }, b: { l: 50, c: '#ffffff', g: [5, 0] } } });
+  assert.deepEqual(parsed?.items.a, { l: 50, c: '#ffffff', z: 90, g: ['gwiazda', 30] });
+  assert.deepEqual(parsed?.items.b, { l: 50, c: '#ffffff' });
+  const items = [{ id: 'a', kind: 'fixture', name: 'Głowa', equipmentId: null, x: 0, y: 0, z: 0, rotation: 0, tilt: 0, params: { type: 'moving_head', gobo: 'kropki', gobo_invert: true } }];
+  const withGobo = withLiveLooks(items as never, { a: { l: 50, c: '#ffffff', z: 12, g: ['gwiazda', 30] } });
+  assert.equal(withGobo[0].params.beam, 12);
+  assert.equal(withGobo[0].params.gobo, 'gwiazda');
+  assert.equal(withGobo[0].params.gobo_angle, 30);
+  assert.equal(withGobo[0].params.gobo_invert, undefined);
+  const open = withLiveLooks(items as never, { a: { l: 50, c: '#ffffff', g: ['', 0] } });
+  assert.equal(open[0].params.gobo, undefined);
+  const untouched = withLiveLooks(items as never, { a: { l: 50, c: '#ffffff' } });
+  assert.equal(untouched[0].params.gobo, 'kropki');
+});

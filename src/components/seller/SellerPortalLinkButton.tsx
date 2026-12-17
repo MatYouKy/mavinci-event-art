@@ -10,7 +10,7 @@ import { requestPortalAccess } from './CrmSellerProfileSettings';
  * „Link do logowania” (Sprzedawcy: kartoteka i „Gotowość do pracy”): zamiast e-maila z systemu CRM przygotowuje link do
  * pierwszego logowania (albo ustawienia nowego hasła, gdy konto już jest) — `/bridge/seller/invite` z `delivery: 'link'`.
  * Pracownik kopiuje link albo gotową wiadomość i wysyła sprzedawcy sam (SMS, WhatsApp, własna skrzynka). Link jest
- * jednorazowy; nowy link unieważnia poprzedni.
+ * ważny 14 dni, do ustawienia hasła (`password_access_links`).
  */
 
 const fieldClass = 'w-full rounded-lg bg-[#0f1119] px-3 py-2.5 text-sm text-[#e5e4e2] outline-none ring-1 ring-white/[0.06] focus:ring-[#d3bb73]/30';
@@ -23,7 +23,7 @@ const draftMessage = (name: string, url: string, newAccount: boolean) => [
     : 'przesyłam link do ustawienia hasła w portalu sprzedawcy MAVINCI:',
   url,
   '',
-  'Link działa jednorazowo. Po ustawieniu hasła logujesz się na mavinci.pl/login.',
+  'Link jest ważny 14 dni. Po ustawieniu hasła logujesz się na mavinci.pl/login.',
   '',
   'Pozdrawiam',
 ].join('\n');
@@ -91,7 +91,7 @@ export default function SellerPortalLinkButton({ partnerId, sellerName, classNam
               <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={9} className={`${fieldClass} mt-1.5 leading-6`} />
             </label>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="max-w-md text-xs leading-5 text-white/40">Link działa jednorazowo i przez ograniczony czas. Przekaż go tylko tej osobie — kto go otworzy, ustawi hasło do jej konta. Nowy link unieważnia poprzedni.</p>
+              <p className="max-w-md text-xs leading-5 text-white/40">Link jest ważny 14 dni, do chwili ustawienia hasła. Przekaż go tylko tej osobie — kto go otworzy, ustawi hasło do jej konta.</p>
               <button type="button" onClick={() => void copy('message')} className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-sm text-[#d3bb73] hover:bg-white/10">
                 {copied === 'message' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} Kopiuj wiadomość z linkiem
               </button>

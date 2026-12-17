@@ -2446,10 +2446,28 @@ enum SceneGeometry {
         item.kind == .fixture && FixtureAim.kind(item.params["type"]?.string) == "moving_head" && SceneStructures.beeEyeModel(entry) != nil
     }
 
+    /// Głowa ruchoma z opisu (u499, jak `sceneHeadModel` w CRM): SHEHDS 19x15, IMRELAX 300 W — model bryły; inna — `nil`.
+    static func headModel(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> String? {
+        item.kind == .fixture && FixtureAim.kind(item.params["type"]?.string) == "moving_head" ? SceneStructures.headModel(entry) : nil
+    }
+
+    /// Głowa ruchoma Stairville BSW-350 LED (u498, jak `isBsw` w CRM) — bryła, obrys i wysokość z rysunku producenta.
+    static func isBsw(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Bool {
+        item.kind == .fixture && FixtureAim.kind(item.params["type"]?.string) == "moving_head" && SceneStructures.bswModel(entry) != nil
+    }
+
     static func shape(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> SceneShape {
         // Claypaky A.leda B-EYE K10 (u470): obrys z rysunku producenta (podstawa 360 mm, jarzmo 358 mm), nie z karty.
         let B = SceneStructures.BeeEye.self
-        let size = isBeeEye(item, entry) ? SceneSize(w: B.width, d: B.base.d, h: B.height) : entry?.size ?? defaultSize
+        let BSW = SceneStructures.Bsw350.self
+        var size: SceneSize = entry?.size ?? defaultSize
+        if let head = headModel(item, entry), let modelled = SceneStructures.headModelSize(head) {
+            size = modelled
+        } else if isBeeEye(item, entry) {
+            size = SceneSize(w: B.width, d: B.base.d, h: B.height)
+        } else if isBsw(item, entry) {
+            size = SceneSize(w: BSW.width, d: BSW.base.d, h: BSW.height)
+        }
         if item.kind == .table_round {
             let r = item.number("diameter", 1.8) / 2
             return .circle(center: CGPoint(x: item.x, y: item.y), radius: r + (item.number("seats", 0) > 0 ? chairZone : 0), inner: r)
@@ -2580,7 +2598,15 @@ enum SceneGeometry {
             let mount = item.params["mount"]?.string ?? "standing"
             let retro = FixtureAim.kind(item.params["type"]?.string) == "retro"
             let portman = retro ? SceneStructures.portmanHeight(SceneStructures.portman(entry), mount: mount) : nil
-            let beeEye = isBeeEye(item, entry) ? SceneStructures.BeeEye.top(tilt: SceneLights.aim(item).tilt) : nil
+            let tilt = SceneLights.aim(item).tilt
+            var beeEye: Double? = nil
+            if let head = headModel(item, entry) {
+                beeEye = SceneStructures.headModelHeight(head, tilt)
+            } else if isBeeEye(item, entry) {
+                beeEye = SceneStructures.BeeEye.top(tilt: tilt)
+            } else if isBsw(item, entry) {
+                beeEye = SceneStructures.Bsw350.top(tilt: tilt)
+            }
             return mount == "hanging" ? item.z : item.z + (portman ?? beeEye ?? size.h)
         case .table_round, .table_rect: return 0.76
         case .dance_floor: return 0.01

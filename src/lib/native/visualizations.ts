@@ -1,4 +1,5 @@
 import 'server-only';
+import { FIXTURE_LIBRARY_TABLE, fixtureLibraryFromRow } from '@/lib/CRM/equipment/fixtureLibrary';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { NativeContext } from './auth';
 import { can } from './auth';
@@ -293,9 +294,11 @@ async function sceneCatalog(db: NativeContext['supabase'], ids: string[]) {
   const models: Record<string, string> = {};
   if (!ids.length) return { catalog, models };
   const s = db;
-  const [profiles, equipment] = await Promise.all([
+  const [profiles, equipment, fixtures] = await Promise.all([
     s.from('equipment_visual_profiles').select(`*, equipment_items:equipment_id(${EQUIPMENT_FIELDS})`).in('equipment_id', ids),
     s.from('equipment_items').select(EQUIPMENT_FIELDS).in('id', ids),
+    // Biblioteka lamp (u499): opisy lamp dla Mavinci LIVE; bez tabeli (migracja jeszcze nie wgrana) — scena bez opisów.
+    s.from(FIXTURE_LIBRARY_TABLE).select('equipment_id,definition,updated_at').in('equipment_id', ids),
   ]);
   if (profiles.error) throw profiles.error;
   if (equipment.error) throw equipment.error;
@@ -311,6 +314,10 @@ async function sceneCatalog(db: NativeContext['supabase'], ids: string[]) {
   }
   for (const row of (equipment.data || []) as Row[]) {
     if (!catalog[row.id] && !row.deleted_at) catalog[row.id] = fallbackItem(row);
+  }
+  for (const row of (fixtures.error ? [] : fixtures.data || []) as Row[]) {
+    const entry = fixtureLibraryFromRow(row);
+    if (entry && catalog[entry.equipmentId]) catalog[entry.equipmentId].fixture = entry.definition as unknown as Record<string, unknown>;
   }
   return { catalog, models };
 }
