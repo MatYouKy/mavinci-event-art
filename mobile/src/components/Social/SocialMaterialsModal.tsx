@@ -5,13 +5,21 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, typography } from '../../theme';
 import { socialErrorMessage, socialGet, socialPost, type SocialAssetItem } from '../../lib/socialApi';
+import { materialUrl } from '../../lib/materialsApi';
+import ImageGalleryViewer from '../ImageViewer/ImageGalleryViewer';
 
 /*
  * „Z Materiałów” (u501) — zdjęcia z Materiałów do biblioteki social media marki, jak w CRM i na Macu: wszystkie zdjęcia
  * (najnowsze), albumy, marki i foldery Materiałów, wyszukiwanie po nazwie pliku. Zaznaczone zdjęcia serwer kopiuje do biblioteki
  * (kadry, zgoda klienta z eventu pliku, odnośnik do pliku w Materiałach); zdjęcie, które już jest w bibliotece, ma znacznik
  * „W bibliotece” i nie kopiuje się drugi raz. `single` — wybór jednego zdjęcia do szybkiego posta.
+ * Przytrzymanie zdjęcia (u507) — podgląd na całym ekranie (galeria z powiększaniem, zdjęcie w pełnej jakości z Materiałów),
+ * z niego zaznaczenie albo — przy jednym zdjęciu — wybór. Ładowanie na tym samym ekranie, nie w osobnym oknie: zamknięcie
+ * dwóch okien naraz (ładowanie i wybór) zostawiało na iPhonie czarny ekran.
  */
+
+/** Okno podglądu musi się zamknąć, zanim zamknie się wybór (iOS nie zamyka dwóch okien naraz). */
+const AFTER_VIEWER_MS = 500;
 
 type PhotoFolder = { id: string; parentId: string | null; name: string; total: number; coverUrl: string | null };
 type PhotoBrand = { companyId: string; companyName: string; total: number; coverUrl: string | null; folders: PhotoFolder[] };
@@ -43,6 +51,9 @@ export default function SocialMaterialsModal({ visible, companyId, single, onClo
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<MaterialPhoto[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Podgląd na całym ekranie: numer zdjęcia na liście i adresy zdjęć w pełnej jakości (pobrane przy oglądaniu). */
+  const [viewer, setViewer] = useState<number | null>(null);
+  const [full, setFull] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!visible) return;
@@ -133,14 +144,30 @@ export default function SocialMaterialsModal({ visible, companyId, single, onClo
     return single ? [photo] : [...current, photo].slice(0, 40);
   });
 
-  const confirm = async () => {
-    if (!companyId || !selected.length) return;
+  /** Zdjęcia do podglądu (z miniaturą); zdjęcie w pełnej jakości — miniatura od razu, plik z Materiałów, gdy się wczyta. */
+  const viewable = useMemo(() => photos.filter((photo) => photo.thumbnailUrl), [photos]);
+  const loadFull = (index: number) => {
+    const photo = viewable[index];
+    if (!photo || full[photo.id]) return;
+    materialUrl('material', photo.id)
+      .then(({ url }) => setFull((current) => ({ ...current, [photo.id]: url })))
+      .catch(() => undefined);
+  };
+  const openViewer = (photo: MaterialPhoto) => {
+    const index = viewable.findIndex((item) => item.id === photo.id);
+    if (index < 0) return;
+    setViewer(index);
+    loadFull(index);
+  };
+
+  const confirm = async (chosen: MaterialPhoto[] = selected) => {
+    if (!companyId || !chosen.length) return;
     const assets: SocialAssetItem[] = [];
     let added = 0;
     let existing = 0;
     const errors: string[] = [];
-    for (const [index, photo] of selected.entries()) {
-      setBusy(selected.length > 1 ? `Dodaję zdjęcia z Materiałów (${index + 1}/${selected.length})` : 'Dodaję zdjęcie z Materiałów');
+    for (const [index, photo] of chosen.entries()) {
+      setBusy(chosen.length > 1 ? `Dodaję zdjęcia z Materiałów (${index + 1}/${chosen.length})` : 'Dodaję zdjęcie z Materiałów');
       try {
         const reply = photo.assetId
           ? await socialGet<AssetReply>('asset', { id: photo.assetId })
@@ -154,12 +181,23 @@ export default function SocialMaterialsModal({ visible, companyId, single, onClo
       }
     }
     setBusy(null);
-    if (errors.length) Alert.alert('Materiały', errors.slice(0, 3).join('\n'));
-    if (!assets.length) return;
-    if (!single) {
-      Alert.alert('Biblioteka', [added ? `Dodano do biblioteki: ${added}` : '', existing ? `już w bibliotece: ${existing}` : ''].filter(Boolean).join(', '));
+    if (!assets.length) {
+      if (errors.length) Alert.alert('Materiały', errors.slice(0, 3).join('\n'));
+      return;
     }
     onDone(assets);
+    // Podsumowanie po zamknięciu okna wyboru (komunikat nad zamykanym oknem też blokował ekran).
+    const summary = [
+      !single && added ? `Dodano do biblioteki: ${added}` : '', !single && existing ? `już w bibliotece: ${existing}` : '', ...errors.slice(0, 3),
+    ].filter(Boolean).join('\n');
+    if (summary) setTimeout(() => Alert.alert(errors.length ? 'Materiały' : 'Biblioteka', summary), AFTER_VIEWER_MS);
+  };
+
+  /** Wybór z podglądu: najpierw zamknięcie podglądu, potem dodanie zdjęcia i zamknięcie okna wyboru. */
+  const chooseFromViewer = (photo: MaterialPhoto) => {
+    setSelected([photo]);
+    setViewer(null);
+    setTimeout(() => void confirm([photo]), AFTER_VIEWER_MS);
   };
 
   const chip = (key: string, label: string, active: boolean, onPress: () => void) => (
@@ -182,7 +220,7 @@ export default function SocialMaterialsModal({ visible, companyId, single, onClo
         ) : (
           <>
             <TextInput style={styles.input} value={query} onChangeText={setQuery} placeholder={placeholder} placeholderTextColor={colors.text.tertiary} />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.chips}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsBar} contentContainerStyle={styles.chips}>
               {chip('all', 'Wszystkie', view.kind === 'all', () => setView(ALL))}
               {tree.length > 0 && chip('place', 'Materiały', placeActive, () => setView({ kind: 'place', companyId: null, folderId: null }))}
               {(base.albums || []).map((item) => chip(item.id, `${item.name} (${item.count})`, view.kind === 'album' && view.id === item.id,
@@ -202,7 +240,8 @@ export default function SocialMaterialsModal({ visible, companyId, single, onClo
                 if ('photo' in item) {
                   const active = selected.some((entry) => entry.id === item.photo.id);
                   return (
-                    <TouchableOpacity style={styles.cell} onPress={() => toggle(item.photo)} accessibilityLabel={item.photo.name}>
+                    <TouchableOpacity style={styles.cell} onPress={() => toggle(item.photo)} onLongPress={() => openViewer(item.photo)} delayLongPress={300}
+                      accessibilityLabel={item.photo.name} accessibilityHint="Przytrzymaj, aby zobaczyć na całym ekranie">
                       {item.photo.thumbnailUrl ? <Image source={{ uri: item.photo.thumbnailUrl }} style={[styles.image, active && styles.imageActive]} />
                         : <View style={[styles.image, styles.empty, active && styles.imageActive]}><Feather name="image" size={20} color={colors.text.tertiary} /></View>}
                       {item.photo.assetId ? <View style={styles.badge}><Text style={styles.badgeText}>W bibliotece</Text></View> : null}
@@ -222,16 +261,34 @@ export default function SocialMaterialsModal({ visible, companyId, single, onClo
                 );
               }} />
             <View style={styles.footer}>
+              <Text style={[styles.muted, { textAlign: 'center' }]}>Przytrzymaj zdjęcie — podgląd na całym ekranie.</Text>
               <TouchableOpacity style={[styles.primary, !selected.length && { opacity: 0.4 }]} disabled={!selected.length || busy !== null} onPress={() => void confirm()}>
                 <Text style={styles.primaryText}>{single ? 'Wybierz' : `Dodaj do biblioteki (${selected.length})`}</Text>
               </TouchableOpacity>
             </View>
           </>
         )}
+        {busy !== null && (
+          <View style={styles.backdrop}><View style={styles.modalCard}><ActivityIndicator color={colors.primary.gold} size="large" /><Text style={styles.body}>{busy}…</Text></View></View>
+        )}
       </View>
-      <Modal visible={busy !== null} transparent animationType="fade">
-        <View style={styles.backdrop}><View style={styles.modalCard}><ActivityIndicator color={colors.primary.gold} size="large" /><Text style={styles.body}>{busy}…</Text></View></View>
-      </Modal>
+      <ImageGalleryViewer
+        images={viewable.map((photo) => ({ uri: full[photo.id] || photo.thumbnailUrl || '', title: photo.name }))}
+        index={viewer}
+        onClose={() => setViewer(null)}
+        onIndexChange={loadFull}
+        footer={(index) => {
+          const photo = viewable[index];
+          if (!photo) return null;
+          const active = selected.some((entry) => entry.id === photo.id);
+          return (
+            <TouchableOpacity style={styles.viewerButton} onPress={() => (single ? chooseFromViewer(photo) : toggle(photo))}>
+              <Feather name={active ? 'check-circle' : 'circle'} size={18} color={colors.background.primary} />
+              <Text style={styles.primaryText}>{single ? 'Wybierz to zdjęcie' : active ? 'Zaznaczone — odznacz' : 'Zaznacz'}</Text>
+            </TouchableOpacity>
+          );
+        }}
+      />
     </Modal>
   );
 }
@@ -243,6 +300,8 @@ const styles = StyleSheet.create({
   body: { color: colors.text.primary, fontSize: typography.fontSizes.sm },
   muted: { color: colors.text.tertiary, fontSize: typography.fontSizes.xs },
   input: { marginHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border.hover, borderRadius: borderRadius.md, padding: spacing.sm, color: colors.text.primary, backgroundColor: colors.background.tertiary, fontSize: typography.fontSizes.sm },
+  // Pasek filtrów nie kurczy się pod listą zdjęć (wcześniej przyciski były spłaszczone, bez widocznego tekstu).
+  chipsBar: { flexGrow: 0, flexShrink: 0 },
   chips: { gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   chip: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: borderRadius.full, backgroundColor: colors.background.secondary, maxWidth: 220 },
   chipActive: { backgroundColor: 'rgba(211,187,115,0.18)' },
@@ -260,9 +319,10 @@ const styles = StyleSheet.create({
   folderLabel: { position: 'absolute', left: 3, right: 3, bottom: 3, padding: 6, backgroundColor: 'rgba(0,0,0,0.55)', borderBottomLeftRadius: borderRadius.sm, borderBottomRightRadius: borderRadius.sm },
   folderName: { color: colors.white, fontSize: 12 },
   folderCount: { color: 'rgba(255,255,255,0.7)', fontSize: 10 },
-  footer: { padding: spacing.md, paddingBottom: Platform.OS === 'ios' ? spacing.xl : spacing.md, borderTopWidth: 1, borderTopColor: colors.border.default },
+  footer: { padding: spacing.md, paddingTop: spacing.sm, gap: spacing.sm, paddingBottom: Platform.OS === 'ios' ? spacing.xl : spacing.md, borderTopWidth: 1, borderTopColor: colors.border.default },
   primary: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary.gold, paddingVertical: spacing.md, borderRadius: borderRadius.md },
   primaryText: { color: colors.background.primary, fontWeight: typography.fontWeights.semibold, fontSize: typography.fontSizes.sm },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
+  viewerButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.primary.gold, paddingVertical: spacing.md, borderRadius: borderRadius.md },
   modalCard: { backgroundColor: colors.background.elevated, borderRadius: borderRadius.xl, padding: spacing.lg, alignItems: 'center', gap: spacing.sm },
 });

@@ -3886,3 +3886,8 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Telefon**: w „Relacji” film z aparatu (do 60 s) albo z galerii (wysyłka z postępem), wideo z biblioteki jako okładka i kolejne klatki, podgląd filmu na karcie posta.
 - **Serwer**: `assetCreate` / `assetFinish` dla wideo (podpisane adresy, nagłówek filmu), `kind` w bibliotece, publikacja relacji z wideo (Instagram `video_url`, Facebook `video_stories`). Opis: `docs/social-stories.md`.
 - **Migracja 20261217180000** (uruchomić przed wdrożeniem, po 20261217170000).
+
+## u507 — Telefon: podgląd zdjęć przy wyborze, czarny ekran po „Wybierz”
+
+- **Telefon**: przytrzymanie zdjęcia w „Zdjęcia z Materiałów” i w „Bibliotece” — podgląd na całym ekranie z „Zaznacz” / „Wybierz to zdjęcie”; po „Wybierz” bez czarnego ekranu (ładowanie w tym samym oknie); widoczne nazwy filtrów.
+- **CRM / Mac**: bez zmian (gest przytrzymania dotyczy telefonu).

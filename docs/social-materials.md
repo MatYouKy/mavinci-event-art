@@ -36,3 +36,12 @@ a nie tylko z dysku, plików eventu i realizacji na stronie. To „Etap 4” pla
   wyboru eventu bez wyboru zamyka też okno importu (jak w CRM).
 - „Nieznana operacja.” z serwera (Mac i telefon nowsze niż CRM na serwerze) — komunikat, że funkcja wymaga aktualizacji serwera.
   Nowe opcje (np. „Z Materiałów”) działają dopiero po wdrożeniu CRM (`yarn deploy`).
+
+## Telefon: podgląd i wybór (u507)
+
+- Przytrzymanie zdjęcia w „Zdjęcia z Materiałów” i w „Bibliotece” — podgląd na całym ekranie (`ImageGalleryViewer`: powiększanie,
+  przewijanie między zdjęciami; z Materiałów — plik w pełnej jakości, z biblioteki — wersja robocza). Z podglądu: „Zaznacz”
+  albo — przy wyborze jednego zdjęcia — „Wybierz to zdjęcie” (dodanie dopiero po zamknięciu podglądu).
+- Czarny ekran po „Wybierz”: okno ładowania było osobnym oknem w oknie wyboru i oba zamykały się naraz (iOS tego nie obsługuje).
+  Teraz ładowanie jest warstwą w tym samym oknie, a podsumowanie pokazuje się po zamknięciu okna wyboru.
+- Pasek filtrów („Wszystkie”, „Materiały”, albumy) nie kurczy się już pod listą zdjęć — tekst przycisków jest widoczny.

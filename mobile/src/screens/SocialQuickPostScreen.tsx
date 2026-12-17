@@ -13,6 +13,7 @@ import {
   type SocialEventOption, type SocialLibrary, type SocialPostDetail,
 } from '../lib/socialApi';
 import SocialMaterialsModal from '../components/Social/SocialMaterialsModal';
+import ImageGalleryViewer from '../components/ImageViewer/ImageGalleryViewer';
 
 /*
  * Szybki post lub relacja z szablonu marki (telefon): zdjęcie (aparat, galeria, biblioteka albo Materiały — u501), wydarzenie, rodzaj
@@ -320,12 +321,18 @@ function EventModal({ visible, companyId, onClose, onPick }: {
   );
 }
 
-/** Biblioteka marki do wyboru; `videos` (relacja, u506) — także wideo, inaczej same zdjęcia. */
+/**
+ * Biblioteka marki do wyboru; `videos` (relacja, u506) — także wideo, inaczej same zdjęcia. Przytrzymanie (u507) — podgląd na
+ * całym ekranie (wersja robocza zdjęcia, okładka wideo) z wyborem; wybór dopiero po zamknięciu podglądu (iOS nie zamyka dwóch
+ * okien naraz — zostawał czarny ekran).
+ */
 export function LibraryModal({ visible, companyId, onClose, onPick, videos = false }: {
   visible: boolean; companyId: string | null; onClose: () => void; onPick: (asset: SocialAssetItem) => void; videos?: boolean;
 }) {
   const [library, setLibrary] = useState<SocialLibrary | null>(null);
   const [error, setError] = useState('');
+  const [viewer, setViewer] = useState<number | null>(null);
+  const viewable = (library?.assets || []).filter((item) => item.workUrl || item.thumbnailUrl);
   useEffect(() => {
     if (!visible) return;
     socialGet<SocialLibrary>('library', { company: companyId, status: 'ready', limit: '60', kind: videos ? null : 'photo' })
@@ -343,7 +350,8 @@ export function LibraryModal({ visible, companyId, onClose, onPick, videos = fal
           <FlatList data={library.assets} numColumns={3} keyExtractor={(item) => item.id} contentContainerStyle={{ padding: spacing.sm }}
             ListEmptyComponent={<Text style={styles.muted}>Biblioteka jest pusta.</Text>}
             renderItem={({ item }) => (
-              <TouchableOpacity style={{ width: '33.33%', padding: 3 }} onPress={() => onPick(item)}>
+              <TouchableOpacity style={{ width: '33.33%', padding: 3 }} onPress={() => onPick(item)} delayLongPress={300}
+                onLongPress={() => { const index = viewable.findIndex((entry) => entry.id === item.id); if (index >= 0) setViewer(index); }}>
                 {item.thumbnailUrl ? <Image source={{ uri: item.thumbnailUrl }} style={{ width: '100%', aspectRatio: 0.8, borderRadius: borderRadius.sm }} />
                   : <View style={[styles.placeholder, { width: '100%', aspectRatio: 0.8, borderRadius: borderRadius.sm }]}>{item.kind === 'video' && <Feather name="film" size={20} color={colors.text.tertiary} />}</View>}
                 {item.kind === 'video' && (
@@ -352,7 +360,25 @@ export function LibraryModal({ visible, companyId, onClose, onPick, videos = fal
               </TouchableOpacity>
             )} />
         )}
+        {library && library.assets.length > 0 && <Text style={[styles.muted, { textAlign: 'center', padding: spacing.sm }]}>Przytrzymaj zdjęcie — podgląd na całym ekranie.</Text>}
       </View>
+      <ImageGalleryViewer
+        images={viewable.map((item) => ({
+          uri: item.workUrl || item.thumbnailUrl || '',
+          title: [item.title || item.originalName || (item.kind === 'video' ? 'Wideo' : 'Zdjęcie'), item.kind === 'video' ? `wideo ${socialVideoDuration(item.durationMs)}` : ''].filter(Boolean).join(' · '),
+        }))}
+        index={viewer}
+        onClose={() => setViewer(null)}
+        footer={(index) => {
+          const item = viewable[index];
+          if (!item) return null;
+          return (
+            <TouchableOpacity style={styles.primary} onPress={() => { setViewer(null); setTimeout(() => onPick(item), 500); }}>
+              <Text style={styles.primaryText}>{item.kind === 'video' ? 'Wybierz to wideo' : 'Wybierz to zdjęcie'}</Text>
+            </TouchableOpacity>
+          );
+        }}
+      />
     </Modal>
   );
 }
