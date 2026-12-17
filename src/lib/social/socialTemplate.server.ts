@@ -11,7 +11,7 @@ import {
 } from './socialGraphic';
 import {
   SOCIAL_FORMATS, SOCIAL_GRAPHIC_STYLE_LIST, formatSlug, isSocialGraphicStyle, type SocialCrop, type SocialFormat,
-  type SocialGraphicStyle,
+  type SocialGraphicStyle, type SocialStoryText,
 } from './socialShared';
 import { socialCanvasTiles, socialLayoutFrame, type SocialLayoutDefinition } from './socialLayout';
 
@@ -250,6 +250,8 @@ export type RenderSource = {
   /** Układ jako dane (zamiast stylu) i zdjęcia kolażu: indeks = numer miejsca 1–3 (miejsce 0 — `workPath`). */
   layout?: SocialLayoutDefinition | null;
   slots?: Array<{ workPath: string; crop: SocialCrop } | null>;
+  /** Napisy na relacji (u508). */
+  texts?: SocialStoryText[];
 };
 
 const roundCrop = (crop: SocialCrop) => [crop.x, crop.y, crop.w, crop.h].map((value) => Math.round(value * 10000) / 10000);
@@ -279,6 +281,8 @@ export function renderHash(template: LoadedTemplate, source: RenderSource): stri
       layout: source.layout,
       slots: (source.slots || []).map((slot) => (slot ? [slot.workPath, roundCrop(slot.crop)] : null)),
     } : {}),
+    // Napisy na relacji (u508) — bez napisów skrót jak dotąd (istniejące grafiki aktualne).
+    ...(source.texts?.length ? { texts: source.texts } : {}),
   });
   return createHash('sha256').update(payload).digest('hex').slice(0, 32);
 }
@@ -322,6 +326,7 @@ async function graphicHtml(ctx: NativeContext, template: LoadedTemplate, source:
       const bytes = slotPhotos[index];
       return slot && bytes ? { src: `data:image/jpeg;base64,${bytes.toString('base64')}`, crop: slot.crop } : null;
     }),
+    texts: source.texts || [],
   });
   return html;
 }
@@ -349,11 +354,15 @@ const OVERLAY_TTL_MS = 10 * 60_000;
 
 export async function renderOverlay(
   template: LoadedTemplate,
-  input: { format: SocialFormat; headline: string; subline: string; style: SocialGraphicStyle; kicker: string; layout?: SocialLayoutDefinition | null },
+  input: {
+    format: SocialFormat; headline: string; subline: string; style: SocialGraphicStyle; kicker: string; layout?: SocialLayoutDefinition | null;
+    /** Napisy na relacji (u508) — także w warstwie podglądu na Macu. */
+    texts?: SocialStoryText[];
+  },
 ): Promise<Buffer> {
   const key = JSON.stringify([RENDER_VERSION, template.id, template.updatedAt, template.settings, template.logo?.url, template.titleFont?.url,
     template.captionFont?.url, template.overlay?.hex, template.accent?.hex, template.textColor?.hex, input.format, input.headline, input.subline,
-    input.style, input.kicker, input.layout || null]);
+    input.style, input.kicker, input.layout || null, input.texts || []]);
   const cached = overlayCache.get(key);
   if (cached && Date.now() - cached.at < OVERLAY_TTL_MS) return cached.bytes;
   const brand = await brandAssets(template);
@@ -366,6 +375,7 @@ export async function renderOverlay(
     style: input.style,
     kicker: input.kicker,
     layout: input.layout || null,
+    texts: input.texts || [],
     transparent: true,
   });
   // Duża grafika (siatka, panorama) — warstwa w połowie rozdzielczości (podgląd na Macu, mniej danych).

@@ -648,20 +648,25 @@ struct SocialLibraryFilter: Equatable {
     // MARK: Podgląd kadru na żywo
 
     nonisolated static func overlayKey(company: String, template: String?, format: SocialFormat, headline: String, subline: String,
-                                       style: SocialGraphicStyle = .classic, kicker: String = "", layout: SocialLayoutDefinition? = nil) -> String {
+                                       style: SocialGraphicStyle = .classic, kicker: String = "", layout: SocialLayoutDefinition? = nil,
+                                       texts: [SocialStoryText] = []) -> String {
         let clean: (String) -> String = { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
         // Układ jako dane: warstwa zależy od całej definicji (skrót w obrębie uruchomienia aplikacji).
         let layoutKey = layout.map { "L\($0.hashValue)" } ?? "-"
-        return [company, template ?? "-", format.rawValue, clean(headline), clean(subline), style.rawValue, clean(kicker), layoutKey].joined(separator: "|")
+        // Napisy na relacji (u508): treść, położenie i wygląd (skrót w obrębie uruchomienia aplikacji).
+        let textsKey = texts.isEmpty ? "-" : "T\(texts.hashValue)"
+        return [company, template ?? "-", format.rawValue, clean(headline), clean(subline), style.rawValue, clean(kicker), layoutKey, textsKey]
+            .joined(separator: "|")
     }
 
     /// Warstwa z serwera (`POST /social` `op=overlay`, ten sam HTML i Chromium co render grafiki; z układem — tło z otworami
     /// w miejscach zdjęć) — raz na klucz;
     /// po błędzie (np. szablon marki niegotowy) kolejna próba najwcześniej po 30 s.
     func loadOverlay(company: String, template: String?, format: SocialFormat, headline: String, subline: String,
-                     style: SocialGraphicStyle = .classic, kicker: String = "", layout: SocialLayoutDefinition? = nil) async {
+                     style: SocialGraphicStyle = .classic, kicker: String = "", layout: SocialLayoutDefinition? = nil,
+                     texts: [SocialStoryText] = []) async {
         let key = Self.overlayKey(company: company, template: template, format: format, headline: headline, subline: subline, style: style,
-                                  kicker: kicker, layout: layout)
+                                  kicker: kicker, layout: layout, texts: texts)
         guard overlays[key] == nil, !overlayLoading.contains(key), let api else { return }
         if let failed = overlayFailedAt[key], Date().timeIntervalSince(failed) < 30 { return }
         overlayLoading.insert(key)
@@ -673,6 +678,8 @@ struct SocialLibraryFilter: Equatable {
                 "style": .string(style.rawValue), "kicker": .string(kicker),
                 // Układ: warstwa z otworami w miejscach zdjęć (Mac wkłada pod nią zdjęcia w prostokątach miejsc).
                 "layout": layout?.json ?? .null,
+                // Napisy na relacji (u508) — w warstwie, nad zdjęciem.
+                "texts": .array(texts.map(\.json)),
             ])
             guard let image = NSImage(data: data) else { overlayFailedAt[key] = Date(); return }
             overlays[key] = image

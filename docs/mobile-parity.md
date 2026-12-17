@@ -3891,3 +3891,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 
 - **Telefon**: przytrzymanie zdjęcia w „Zdjęcia z Materiałów” i w „Bibliotece” — podgląd na całym ekranie z „Zaznacz” / „Wybierz to zdjęcie”; po „Wybierz” bez czarnego ekranu (ładowanie w tym samym oknie); widoczne nazwy filtrów.
 - **CRM / Mac**: bez zmian (gest przytrzymania dotyczy telefonu).
+
+## u508 — Social media: napisy na relacji i oznaczenia w szybkiej relacji
+
+- **CRM**: format „Relacja 9:16”, okładka i kolejne klatki — panel „Napisy” (do 6 na klatkę: tekst, kolor, tło, font tytułu albo podpisu, wielkość), numery napisów przeciągane na podglądzie (podgląd na żywo — ten sam HTML co render).
+- **Mac**: to samo — panel „Napisy” pod kadrem, numery przeciągane na podglądzie (warstwa z serwera z napisami).
+- **Telefon**: karta posta — „Napisy na relacji” (edytor na całym ekranie: klatki, napis przeciągany palcem, kolor, tło, font, A− / A+; podgląd z warstwą szablonu z serwera); szybka relacja — „Oznacz konta w relacji (@)” z podpowiedziami kont.
+- **Serwer**: `texts` w grafikach i klatkach relacji (zapis, render, `op=overlay`). Opis: `docs/social-stories.md`.
+- **Migracja 20261217190000** (uruchomić przed wdrożeniem, po 20261217180000).

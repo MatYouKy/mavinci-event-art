@@ -560,6 +560,8 @@ struct SocialVariant: Codable, Identifiable, Hashable {
     /// Styl grafiki i napis nad tytułem (starszy serwer — brak: „Klasyczny” bez napisu).
     var style: String?
     var kicker: String?
+    /// Napisy na relacji (u508; starszy serwer — brak).
+    var texts: [SocialStoryText]?
     /// Proporcje kadru: format albo — w układzie — miejsce zdjęcia 1 (starszy serwer — brak).
     var aspect: Double?
     var renderedUrl: String?
@@ -576,6 +578,8 @@ struct SocialSlide: Codable, Hashable {
         var effectiveCrop: SocialCrop?
         var renderedUrl: String?
         var upToDate: Bool
+        /// Napisy klatki relacji (u508; starszy serwer — brak).
+        var texts: [SocialStoryText]?
     }
     var position: Int
     var assetId: String
@@ -1021,6 +1025,48 @@ enum SocialGraphicStyle: String, CaseIterable, Identifiable {
         }
     }
 }
+
+// MARK: Napisy na relacji (u508, jak `SocialStoryText` w `socialShared.ts`)
+
+/// Napis w dowolnym miejscu grafiki relacji: środek napisu `x`, `y` (0…1), wielkość w px grafiki 1080×1920, kolor `#rrggbb`,
+/// tło (`none` / `box` — pasek w kolorze napisu / `shadow` — cień) i font (`title` / `caption` z księgi znaku).
+struct SocialStoryText: Codable, Hashable, Identifiable {
+    var id: String
+    var text: String
+    var x: Double
+    var y: Double
+    var size: Double
+    var color: String
+    var background: String
+    var font: String
+
+    var json: JSONValue {
+        .object(["id": .string(id), "text": .string(text), "x": .number(x), "y": .number(y), "size": .number(size), "color": .string(color),
+                 "background": .string(background), "font": .string(font)])
+    }
+
+    /// Nowy napis na środku grafiki (kolejne niżej), biały z cieniem, font tytułu (jak `newSocialStoryText`).
+    static func new(after existing: [SocialStoryText]) -> SocialStoryText {
+        var index = existing.count + 1
+        while existing.contains(where: { $0.id == "t\(index)" }) { index += 1 }
+        return SocialStoryText(id: "t\(index)", text: "Napis", x: 0.5, y: 0.5 + min(0.3, Double(existing.count) * 0.08),
+                               size: socialStoryTextLimits.defaultSize, color: "#ffffff", background: "shadow", font: "title")
+    }
+}
+
+/// Limity napisów (jak `SOCIAL_STORY_TEXT_LIMITS`).
+let socialStoryTextLimits = (count: 6, length: 140, minSize: 28.0, maxSize: 200.0, defaultSize: 76.0, step: 8.0)
+/// Kolory napisów (jak `SOCIAL_STORY_TEXT_COLORS`).
+let socialStoryTextColors = ["#ffffff", "#111111", "#d3bb73", "#ffd60a", "#ff453a", "#ff2d92", "#0a84ff", "#30d158"]
+/// Wartość do wyboru (tło, font napisu).
+struct SocialStoryTextOption: Hashable {
+    let key: String
+    let label: String
+}
+/// Tło i font napisu (jak `SOCIAL_STORY_TEXT_BACKGROUNDS` i `SOCIAL_STORY_TEXT_FONTS`).
+let socialStoryTextBackgrounds = [SocialStoryTextOption(key: "none", label: "Bez tła"), SocialStoryTextOption(key: "box", label: "Tło"),
+                                  SocialStoryTextOption(key: "shadow", label: "Cień")]
+let socialStoryTextFonts = [SocialStoryTextOption(key: "title", label: "Tytuł"), SocialStoryTextOption(key: "caption", label: "Podpis")]
 
 /// Podpowiedzi napisu nad tytułem (jak `SOCIAL_KICKER_SUGGESTIONS`) i limity (jak `SOCIAL_LIMITS.kicker`).
 let socialKickerSuggestions = ["Realizacja", "Za kulisami", "Zapowiedź", "Case study", "Nowość"]

@@ -7,12 +7,15 @@ import { Feather } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { appPalette, colors, spacing, borderRadius, typography } from '../theme';
-import { SOCIAL_LIMITS, socialDateLabel, socialVideoDuration, type SocialChannel, type SocialFormat } from '../lib/socialShared';
+import {
+  SOCIAL_LIMITS, SOCIAL_TAG_HINTS, SOCIAL_TAG_LIMITS, socialDateLabel, socialUsernames, socialVideoDuration, type SocialChannel, type SocialFormat,
+} from '../lib/socialShared';
 import {
   pickSocialPhoto, socialErrorMessage, socialGet, socialPost, uploadSocialPhoto, uploadSocialVideo, type PickedPhoto, type SocialAssetItem,
   type SocialEventOption, type SocialLibrary, type SocialPostDetail,
 } from '../lib/socialApi';
 import SocialMaterialsModal from '../components/Social/SocialMaterialsModal';
+import { SocialAccountField } from '../components/Social/SocialSuggest';
 import ImageGalleryViewer from '../components/ImageViewer/ImageGalleryViewer';
 
 /*
@@ -23,6 +26,7 @@ import ImageGalleryViewer from '../components/ImageViewer/ImageGalleryViewer';
  * Relacja (u505): Instagram i Facebook, domyślnie „Samo zdjęcie” (bez logo i napisów), kolejne zdjęcia — kolejne klatki;
  * „Opublikuj relację” (uprawnienie „Publikacja”) albo wysłanie do akceptacji — na karcie posta. `kind: 'story'` — start od relacji.
  * Wideo (u506): w relacji film z aparatu (do 60 s) albo z galerii, także jako kolejna klatka; w poście — same zdjęcia.
+ * Oznaczenia w relacji (u508): konta Instagram z podpowiedziami (@), jak w oznaczeniach na karcie posta.
  */
 
 type PickedAsset = { id: string; thumbnailUrl: string | null; kind?: string; durationMs?: number | null };
@@ -66,7 +70,28 @@ export default function SocialQuickPostScreen() {
   const [extra, setExtra] = useState<PickedAsset[]>([]);
   const [extraModal, setExtraModal] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Oznaczone konta w relacji Instagram (u508) — zapis razem z postem. */
+  const [storyTags, setStoryTags] = useState<string[]>([]);
+  const [tagError, setTagError] = useState<string | null>(null);
+  const storyChannel = KIND_CHANNELS[kind].includes('instagram_story');
   const subject = story ? 'Relacja' : 'Szybki post';
+
+  /** Konta z pola (jedno albo kilka po przecinku); `false` i komunikat — wpis, który nie jest nazwą konta, albo ponad limit. */
+  const addStoryTags = (input: string) => {
+    const { usernames, invalid } = socialUsernames(input);
+    if (invalid.length || !usernames.length) {
+      setTagError(`„${(invalid[0] || input).trim().slice(0, 60)}” to nie jest nazwa konta Instagram.`);
+      return false;
+    }
+    const next = Array.from(new Set([...storyTags, ...usernames]));
+    if (next.length > SOCIAL_TAG_LIMITS.storyTags) {
+      setTagError(`Oznaczenia w relacji: najwyżej ${SOCIAL_TAG_LIMITS.storyTags}.`);
+      return false;
+    }
+    setTagError(null);
+    setStoryTags(next);
+    return true;
+  };
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: subject.toLocaleUpperCase('pl-PL') });
@@ -122,6 +147,7 @@ export default function SocialQuickPostScreen() {
         ...(story ? { title: 'Relacja' } : {}),
         ...(story && !branded ? { graphicStyle: 'photo' } : {}),
         ...(extra.length ? { slides: extra.map((item) => ({ assetId: item.id })) } : {}),
+        ...(storyChannel && storyTags.length ? { tags: { storyTags } } : {}),
       });
       navigation.replace('SocialPost', { postId: detail.post.id });
     } catch (cause) {
@@ -137,7 +163,8 @@ export default function SocialQuickPostScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xxl }}>
+      <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xxl }}
+        keyboardShouldPersistTaps="handled">
         <Text style={styles.label}>{story ? 'Zdjęcie albo wideo' : 'Zdjęcie'}</Text>
         {preview ? <Image source={{ uri: preview }} style={styles.preview} resizeMode="cover" /> : (
           <View style={[styles.preview, styles.placeholder]}><Feather name={previewVideo ? 'film' : 'image'} size={32} color={colors.text.tertiary} /></View>
@@ -206,6 +233,29 @@ export default function SocialQuickPostScreen() {
             <TextInput style={styles.input} value={headline} onChangeText={setHeadline} maxLength={SOCIAL_LIMITS.headline} placeholder="Od koncepcji po ostatni akord" placeholderTextColor={colors.text.tertiary} />
             <Text style={styles.label}>Podpis (np. realizacja · miejsce)</Text>
             <TextInput style={styles.input} value={subline} onChangeText={setSubline} maxLength={SOCIAL_LIMITS.subline} placeholder="Jubileusz 30 lat · Hotel Marina" placeholderTextColor={colors.text.tertiary} />
+          </>
+        )}
+
+        {storyChannel && (
+          <>
+            <Text style={styles.label}>Oznacz konta w relacji (@)</Text>
+            {storyTags.length > 0 && (
+              <View style={styles.tags}>
+                {storyTags.map((username) => (
+                  <TouchableOpacity key={username} style={styles.tag} accessibilityRole="button" accessibilityLabel={`Usuń oznaczenie @${username}`}
+                    onPress={() => setStoryTags((current) => current.filter((item) => item !== username))}>
+                    <Text style={styles.chipTextActive}>@{username}</Text>
+                    <Feather name="x" size={12} color={colors.primary.gold} />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+            {storyTags.length < SOCIAL_TAG_LIMITS.storyTags && (
+              <SocialAccountField companyId={companyId || ''} eventId={event?.id || null} accessibilityLabel="Konto w relacji"
+                inputStyle={styles.input} buttonStyle={styles.iconButton} onAdd={addStoryTags} />
+            )}
+            {tagError ? <Text style={styles.error}>{tagError}</Text> : null}
+            <Text style={styles.muted}>{SOCIAL_TAG_HINTS.storyTags}</Text>
           </>
         )}
 
@@ -400,6 +450,9 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: 'rgba(211,187,115,0.18)' },
   chipText: { color: colors.text.secondary, fontSize: typography.fontSizes.xs },
   chipTextActive: { color: colors.primary.gold, fontWeight: typography.fontWeights.semibold },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: borderRadius.full, backgroundColor: 'rgba(211,187,115,0.18)' },
+  error: { color: colors.status.error, fontSize: typography.fontSizes.xs },
   primary: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary.gold, paddingVertical: spacing.md, borderRadius: borderRadius.md },
   primaryText: { color: colors.background.primary, fontWeight: typography.fontWeights.semibold, fontSize: typography.fontSizes.sm },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },

@@ -14,7 +14,7 @@ import {
   SOCIAL_CHANNELS, SOCIAL_CHANNEL_LABELS, SOCIAL_FORMATS, SOCIAL_FORMAT_INFO, SOCIAL_KICKER_SUGGESTIONS, SOCIAL_LIMITS,
   SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS, channelFormat, effectiveCrop, isSocialCrop, isSocialSlideFormat, normalizeHashtags,
   isSocialStoryChannel, socialIsStory, socialPostEditable, socialPublicationText, socialVideoDuration, type SocialChannel, type SocialCrop,
-  type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
+  type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags, type SocialStoryText,
 } from '@/lib/social/socialShared';
 import {
   downloadSocialPackage, socialGet, socialPost, type SocialAsset, type SocialEventOption, type SocialPostDetail,
@@ -31,6 +31,7 @@ import SocialAssistant from './SocialAssistant';
 import SocialTagsCard from './SocialTagsCard';
 import { SocialCaptionInput } from './SocialSuggest';
 import SocialComments from './SocialComments';
+import SocialStoryTexts, { StoryTextHandles } from './SocialStoryTexts';
 import { MetaPublishPanel } from './SocialMetaPanel';
 import SocialLibrary, { EventPicker } from './SocialLibrary';
 import {
@@ -50,9 +51,16 @@ import {
  * (ten sam plik dla CRM, Maca i telefonu).
  */
 
-type VariantDraft = { enabled: boolean; asset: SocialAsset | null; crop: SocialCrop | null; touched: boolean };
-/** Kolejne zdjęcie karuzeli: kadr w formatach feedu (`null` — propozycja zdjęcia); `touched` — kadr zmieniony w kreatorze. */
-type SlideDraft = { asset: SocialAsset; crops: Partial<Record<SocialFormat, SocialCrop | null>>; touched: Partial<Record<SocialFormat, boolean>> };
+/** Wariant formatu; `texts` — napisy na relacji (u508, edycja w formacie 9:16). */
+type VariantDraft = { enabled: boolean; asset: SocialAsset | null; crop: SocialCrop | null; touched: boolean; texts: SocialStoryText[] };
+/**
+ * Kolejne zdjęcie karuzeli: kadr w formatach feedu (`null` — propozycja zdjęcia); `touched` — kadr zmieniony w kreatorze;
+ * `texts` — napisy klatki relacji (u508) w formacie.
+ */
+type SlideDraft = {
+  asset: SocialAsset; crops: Partial<Record<SocialFormat, SocialCrop | null>>; touched: Partial<Record<SocialFormat, boolean>>;
+  texts: Partial<Record<SocialFormat, SocialStoryText[]>>;
+};
 /** Zdjęcie kolażu w miejscu 1–3 układu (miejsce 0 — zdjęcie wariantu): kadr w każdym formacie w proporcjach miejsca. */
 type SlotDraft = { slot: number; asset: SocialAsset; crops: Partial<Record<SocialFormat, SocialCrop | null>>; touched: Partial<Record<SocialFormat, boolean>> };
 type Draft = {
@@ -112,7 +120,7 @@ function defaultScheduleInput(value: string | null) {
 function draftFrom(detail: SocialPostDetail): Draft {
   const variants = Object.fromEntries(SOCIAL_FORMATS.map((format) => {
     const variant = detail.variants.find((item) => item.format === format);
-    return [format, { enabled: Boolean(variant), asset: variant?.asset || null, crop: variant?.crop || null, touched: false }];
+    return [format, { enabled: Boolean(variant), asset: variant?.asset || null, crop: variant?.crop || null, touched: false, texts: variant?.texts || [] }];
   })) as Record<SocialFormat, VariantDraft>;
   const first = detail.variants[0];
   return {
@@ -134,6 +142,7 @@ function draftFrom(detail: SocialPostDetail): Draft {
       asset: slide.asset as SocialAsset,
       crops: Object.fromEntries(slide.formats.map((item) => [item.format, item.crop])) as SlideDraft['crops'],
       touched: {},
+      texts: Object.fromEntries(slide.formats.map((item) => [item.format, item.texts || []])) as SlideDraft['texts'],
     })),
     layout: detail.layout ? { id: detail.layout.id, key: detail.layout.key } : null,
     layoutRefresh: false,
@@ -189,6 +198,8 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
   const [note, setNote] = useState('');
   const [publishUrl, setPublishUrl] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
+  /** Zaznaczony napis na relacji (u508) — numer nad podglądem i karta na liście. */
+  const [storyTextSel, setStoryTextSel] = useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleAt, setScheduleAt] = useState('');
 
@@ -297,11 +308,13 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
         subline: draft.subline,
         style: draft.style,
         kicker: draft.kicker,
+        texts: draft.variants[format].texts,
       })),
-      // Karuzela: kolejność = pozycje; kadr tylko w zmienionych formatach (pozostałe — zapisane kadry tego zdjęcia).
+      // Karuzela: kolejność = pozycje; kadr tylko w zmienionych formatach (pozostałe — zapisane kadry tego zdjęcia); napisy klatek relacji.
       slides: draft.slides.map((slide) => ({
         assetId: slide.asset.id,
         crops: Object.fromEntries(SOCIAL_SLIDE_FORMATS.filter((format) => slide.touched[format]).map((format) => [format, slide.crops[format] ?? null])),
+        texts: { '9:16': slide.texts['9:16'] || [] },
       })),
       // Układ (ten sam co w poście — serwer zostawia zapisaną migawkę) i zdjęcia kolażu z kadrami zmienionymi w kreatorze.
       layout: draft.layout ? { id: draft.layout.id, key: draft.layout.key, ...(draft.layoutRefresh ? { refresh: true } : {}) } : null,
@@ -453,7 +466,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
       format, renderedUrl: null,
       live: {
         spec: detail.spec, photoUrl: asset.workUrl, crop, headline: draft.headline, subline: draft.subline, style: draft.style, kicker: draft.kicker,
-        layout: layoutDefinition, photos: slotPhotos(format),
+        layout: layoutDefinition, photos: slotPhotos(format), texts: local.texts,
       },
     };
   }, [detail, draft, dirty, cropFor, layoutDefinition, slotPhotos]);
@@ -537,7 +550,10 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
     if (!asset.workUrl || !asset.width || !asset.height || !detail.spec?.ready) return { format, renderedUrl: savedFormat?.renderedUrl || null, live: null };
     const local = slide.crops[format];
     const crop = local && isSocialCrop(local) ? local : effectiveCrop(null, asset.crops, asset.width, asset.height, format);
-    return { format, renderedUrl: null, live: { spec: detail.spec, photoUrl: asset.workUrl, crop, headline: '', subline: '', style: draft.style, kicker: '' } };
+    return {
+      format, renderedUrl: null,
+      live: { spec: detail.spec, photoUrl: asset.workUrl, crop, headline: '', subline: '', style: draft.style, kicker: '', texts: slide.texts[format] || [] },
+    };
   }, [detail, draft, dirty]);
 
   const enabledFormats = useMemo(() => (draft ? SOCIAL_FORMATS.filter((format) => draft.variants[format].enabled && draft.variants[format].asset) : []), [draft]);
@@ -584,6 +600,24 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
   const feedSlides = feedFormat && isSocialSlideFormat(feedFormat) ? draft.slides.map((_, index) => slideSource(index, feedFormat)) : [];
   const fbSlides = fbFormat && isSocialSlideFormat(fbFormat) ? draft.slides.map((_, index) => slideSource(index, fbFormat)) : [];
   const linkedinSlides = linkedinFormat && isSocialSlideFormat(linkedinFormat) ? draft.slides.map((_, index) => slideSource(index, linkedinFormat)) : [];
+  // Napisy na relacji (u508): okładka albo klatka 9:16 ze zdjęciem — wideo trafia do relacji bez obróbki, więc bez napisów.
+  const storyTexts: { texts: SocialStoryText[]; label: string; onChange: (texts: SocialStoryText[]) => void } | null = (() => {
+    if (active !== '9:16' || canvas || slotDraft) return null;
+    if (slide && slideIndex !== null) {
+      if (slide.asset.kind === 'video') return null;
+      const index = slideIndex;
+      return {
+        texts: slide.texts['9:16'] || [], label: `Klatka ${index + 2}`,
+        onChange: (texts) => changeSlides((slides) => slides.map((item, position) => (position === index ? { ...item, texts: { ...item.texts, '9:16': texts } } : item))),
+      };
+    }
+    if (!activeVariant.enabled || !activeAsset || activeAsset.kind === 'video') return null;
+    return { texts: activeVariant.texts, label: draft.slides.length ? 'Klatka 1 · okładka' : 'Relacja', onChange: (texts) => changeVariant('9:16', { texts }) };
+  })();
+  const storyHandles = storyTexts ? (
+    <StoryTextHandles texts={storyTexts.texts} selected={storyTextSel} onSelect={setStoryTextSel} disabled={!editable}
+      onMove={(id, x, y) => storyTexts.onChange(storyTexts.texts.map((item) => (item.id === id ? { ...item, x, y } : item)))} />
+  ) : null;
   const actions = detail.actions;
 
   return (
@@ -866,7 +900,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-medium">{active === '9:16' ? 'Klatki relacji' : 'Karuzela'}</span>
                     <span className="text-[#e5e4e2]/45">{active === '9:16'
-                      ? `${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1} klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: ten sam styl, bez tekstów.`
+                      ? `${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1} klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: ten sam styl, bez tytułu i podpisu — własne napisy dodasz niżej.`
                       : `${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1} zdjęć · Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — kolejne klatki. Kolejne zdjęcia: ten sam styl, bez tekstów.`}</span>
                     <span className="flex-1" />
                     {editable && draft.slides.length < SOCIAL_LIMITS.slides && (
@@ -939,8 +973,11 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                     )}
                   </div>
                   <div className="space-y-2">
-                    <div className="text-xs text-[#e5e4e2]/50">Zdjęcie {slideIndex + 2} karuzeli — {SOCIAL_FORMAT_INFO[active].label}</div>
-                    <GraphicView source={slideSource(slideIndex, active)} width={300} className="rounded-lg" />
+                    <div className="text-xs text-[#e5e4e2]/50">{active === '9:16' ? `Klatka ${slideIndex + 2} relacji` : `Zdjęcie ${slideIndex + 2} karuzeli`} — {SOCIAL_FORMAT_INFO[active].label}</div>
+                    <div className="relative w-[300px]">
+                      <GraphicView source={slideSource(slideIndex, active)} width={300} className="rounded-lg" />
+                      {storyHandles}
+                    </div>
                     <p className="text-[11px] text-[#e5e4e2]/40">Kadr ustawiasz osobno w każdym formacie feedu (4:5, 1:1, 1,91:1).</p>
                   </div>
                 </div>
@@ -995,7 +1032,10 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                   </div>
                   <div className="space-y-2">
                     <div className="text-xs text-[#e5e4e2]/50">{dirty || !detail.variants.find((item) => item.format === active)?.upToDate ? 'Podgląd na żywo (ten sam szablon co render)' : 'Grafika z serwera'}</div>
-                    <GraphicView source={variantSource(active)} width={300} className="rounded-lg" />
+                    <div className="relative w-[300px]">
+                      <GraphicView source={variantSource(active)} width={300} className="rounded-lg" />
+                      {storyHandles}
+                    </div>
                     {!dirty && detail.variants.find((item) => item.format === active)?.renderedAt && (
                       <p className="text-[11px] text-[#e5e4e2]/40">Wygenerowano {dateTimeLabel(detail.variants.find((item) => item.format === active)?.renderedAt)}</p>
                     )}
@@ -1007,6 +1047,11 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                     )}
                   </div>
                 </div>
+              )}
+
+              {storyTexts && (
+                <SocialStoryTexts texts={storyTexts.texts} onChange={storyTexts.onChange} selected={storyTextSel} onSelect={setStoryTextSel}
+                  disabled={!editable} label={storyTexts.label} />
               )}
 
               <div className="space-y-3 border-t border-[#d3bb73]/10 pt-4">
@@ -1117,12 +1162,14 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               onPick: (asset) => {
                 if (slidePicker === 'add') {
                   if (draft.slides.length >= SOCIAL_LIMITS.slides) { showSnackbar(`Karuzela ma już ${SOCIAL_LIMITS.slides + 1} zdjęć.`, 'warning'); setSlidePicker(null); return; }
-                  changeSlides((slides) => (slides.length >= SOCIAL_LIMITS.slides ? slides : [...slides, { asset, crops: {}, touched: {} }]));
+                  changeSlides((slides) => (slides.length >= SOCIAL_LIMITS.slides ? slides : [...slides, { asset, crops: {}, touched: {}, texts: {} }]));
                   showSnackbar('Dodano zdjęcie do karuzeli — wybierz kolejne albo zamknij okno', 'success');
                   if (draft.slides.length + 1 >= SOCIAL_LIMITS.slides) setSlidePicker(null);
                 } else {
                   const index = slidePicker;
-                  changeSlides((slides) => slides.map((item, position) => (position === index ? { asset, crops: {}, touched: Object.fromEntries(SOCIAL_SLIDE_FORMATS.map((format) => [format, true])) } : item)));
+                  // Inne zdjęcie klatki: napisy zostają (to ta sama klatka relacji).
+                  changeSlides((slides) => slides.map((item, position) => (position === index
+                    ? { asset, crops: {}, touched: Object.fromEntries(SOCIAL_SLIDE_FORMATS.map((format) => [format, true])), texts: item.texts } : item)));
                   setSlidePicker(null);
                 }
               },

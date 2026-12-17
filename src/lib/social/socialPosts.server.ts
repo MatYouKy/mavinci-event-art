@@ -12,6 +12,7 @@ import {
 } from './socialTemplate.server';
 import {
   SOCIAL_CHANNELS, SOCIAL_FORMATS, SOCIAL_LIMITS, SOCIAL_SLIDE_FORMATS, channelFormat, defaultFormatsForChannels, effectiveCrop, fitCrop, formatSlug,
+  normalizeSocialStoryTexts, type SocialStoryText,
   SOCIAL_CHANNEL_LABELS, isSocialAiGoal, isSocialAiLength, isSocialAiRewrite, isSocialAiTone, isSocialChannel, isSocialCrop, isSocialFormat,
   isSocialGraphicStyle, isSocialStoryChannel, normalizeHashtags, socialCanPublishNow, socialCanPublishStory, socialCommentPlatform,
   socialConsentAllows, socialIsStory, socialPostActions,
@@ -55,10 +56,10 @@ import { brandAppearance, type SocialBrandAppearance } from './socialAppearance.
  */
 
 const POST_FIELDS = 'id, company_id, title, status, channels, scheduled_at, caption, hashtags, template_id, event_id, portfolio_project_id, ai_suggestions, author_id, revision, submitted_at, submitted_by, reviewed_at, reviewed_by, review_note, approved_revision, published_at, published_by, published_url, cancelled_at, created_at, updated_at, updated_by, scheduled_by, publish_attempts, publish_error, location_page_id, location_name, collaborators, user_tags, story_tags';
-const VARIANT_FIELDS = 'id, post_id, format, asset_id, crop, headline, subline, style, kicker, layout_id, layout, rendered_path, render_hash, rendered_at, updated_at';
+const VARIANT_FIELDS = 'id, post_id, format, asset_id, crop, headline, subline, style, kicker, texts, layout_id, layout, rendered_path, render_hash, rendered_at, updated_at';
 const SLOT_FIELDS = 'id, post_id, slot, format, asset_id, crop, updated_at';
 const LAYOUT_FIELDS = 'id, company_id, name, definition, is_archived, updated_at';
-const SLIDE_FIELDS = 'id, post_id, position, format, asset_id, crop, rendered_path, render_hash, rendered_at, updated_at';
+const SLIDE_FIELDS = 'id, post_id, position, format, asset_id, crop, texts, rendered_path, render_hash, rendered_at, updated_at';
 
 /** Styl grafiki wariantu (wartość spoza listy — „Klasyczny”). */
 const variantStyle = (value: unknown): SocialGraphicStyle => (isSocialGraphicStyle(value) ? value : 'classic');
@@ -271,6 +272,7 @@ function renderSource(variant: VariantRow, slots: SlotRow[] = []) {
     subline: text(variant.subline),
     style: variantStyle(variant.style),
     kicker: text(variant.kicker),
+    texts: normalizeSocialStoryTexts(variant.texts),
     layout,
     // Zdjęcia kolażu (miejsca 1…n-1) w tym formacie; brak zdjęcia — tło układu w tym miejscu.
     slots: layout ? Array.from({ length: socialLayoutSlots(layout) }, (_, slot) => {
@@ -419,6 +421,8 @@ function slideSource(slide: SlideRow, variants: VariantRow[]) {
     subline: '',
     style: variantStyle(cover?.style),
     kicker: '',
+    // Napisy klatki relacji (u508) — własne napisy tego zdjęcia.
+    texts: normalizeSocialStoryTexts(slide.texts),
   };
 }
 
@@ -427,7 +431,11 @@ export type SocialSlideDTO = {
   position: number;
   assetId: string;
   asset: SocialAssetDTO | null;
-  formats: Array<{ format: SocialFormat; crop: SocialCrop | null; effectiveCrop: SocialCrop | null; renderedUrl: string | null; upToDate: boolean }>;
+  formats: Array<{
+    format: SocialFormat; crop: SocialCrop | null; effectiveCrop: SocialCrop | null; renderedUrl: string | null; upToDate: boolean;
+    /** Napisy klatki relacji (u508). */
+    texts: SocialStoryText[];
+  }>;
 };
 
 export type SocialVariantDTO = {
@@ -441,6 +449,8 @@ export type SocialVariantDTO = {
   /** Styl grafiki i napis nad tytułem (np. „Realizacja”). */
   style: SocialGraphicStyle;
   kicker: string;
+  /** Napisy na relacji (u508) — tekst w dowolnym miejscu grafiki. */
+  texts: SocialStoryText[];
   /** Proporcje kadru zdjęcia (szerokość / wysokość): format albo — w układzie — miejsce 0. */
   aspect: number;
   renderedUrl: string | null;
@@ -628,6 +638,7 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
       subline: text(variant.subline),
       style: variantStyle(variant.style),
       kicker: text(variant.kicker),
+      texts: normalizeSocialStoryTexts(variant.texts),
       aspect: Math.round(socialLayoutSlotAspect(variantLayout(variant), 0, variant.format as SocialFormat) * 10000) / 10000,
       renderedUrl: !video && variant.rendered_path ? rendered.get(variant.rendered_path) || null : null,
       renderedAt: video ? null : text(variant.rendered_at) || null,
@@ -654,6 +665,7 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
       effectiveCrop: source?.crop || null,
       renderedUrl: !video && slide.rendered_path ? rendered.get(slide.rendered_path) || null : null,
       upToDate: video || Boolean(expected && slide.render_hash === expected && slide.rendered_path),
+      texts: normalizeSocialStoryTexts(slide.texts),
     });
   }
 
@@ -901,6 +913,8 @@ function postPatch(body: Row): Row {
 type VariantInput = {
   format: SocialFormat; assetId: string | null; crop: SocialCrop | null; headline: string; subline: string;
   style?: SocialGraphicStyle; kicker?: string;
+  /** Napisy na relacji (u508); brak — dotychczasowe napisy formatu. */
+  texts?: SocialStoryText[];
 };
 
 function variantInputs(value: unknown): VariantInput[] | null {
@@ -918,6 +932,7 @@ function variantInputs(value: unknown): VariantInput[] | null {
       subline: text(item.subline).trim().replace(/\s+/g, ' ').slice(0, SOCIAL_LIMITS.subline),
       ...(isSocialGraphicStyle(item.style) ? { style: item.style } : {}),
       ...('kicker' in item ? { kicker: kickerText(item.kicker) } : {}),
+      ...('texts' in item ? { texts: normalizeSocialStoryTexts(item.texts) } : {}),
     });
   }
   return result;
@@ -970,14 +985,16 @@ async function saveVariants(
       : null;
     const style = input.style ?? (existing ? variantStyle(existing.style) : postStyle);
     const kicker = input.kicker ?? (existing ? text(existing.kicker) : postKicker);
+    const texts = input.texts ?? (existing ? normalizeSocialStoryTexts(existing.texts) : []);
     const values = {
-      asset_id: input.assetId, crop, headline: input.headline, subline: input.subline, style, kicker,
+      asset_id: input.assetId, crop, headline: input.headline, subline: input.subline, style, kicker, texts,
       layout_id: definition ? layout.id : null, layout: definition ? layout.snapshot : null,
     };
     if (existing) {
       const same = existing.asset_id === input.assetId && JSON.stringify(existing.crop ?? null) === JSON.stringify(crop)
         && text(existing.headline) === input.headline && text(existing.subline) === input.subline
         && variantStyle(existing.style) === style && text(existing.kicker) === kicker
+        && JSON.stringify(normalizeSocialStoryTexts(existing.texts)) === JSON.stringify(texts)
         && uuidOrNull(existing.layout_id) === values.layout_id && JSON.stringify(existing.layout ?? null) === JSON.stringify(values.layout);
       if (same) continue;
       const { error } = await ctx.supabase.from('social_post_variants').update(values).eq('id', existing.id);
@@ -989,8 +1006,13 @@ async function saveVariants(
   }
 }
 
-/** Zdjęcie karuzeli z żądania: zdjęcie z biblioteki i (opcjonalnie) kadry w formatach feedu. */
-type SlideInput = { assetId: string; crops: Partial<Record<SocialFormat, SocialCrop | null>> };
+/**
+ * Zdjęcie karuzeli z żądania: zdjęcie z biblioteki i (opcjonalnie) kadry w formatach feedu; napisy klatki relacji (u508)
+ * w formacie — brak klucza: dotychczasowe napisy tego zdjęcia.
+ */
+type SlideInput = {
+  assetId: string; crops: Partial<Record<SocialFormat, SocialCrop | null>>; texts?: Partial<Record<SocialFormat, SocialStoryText[]>>;
+};
 
 function slideInputs(value: unknown): SlideInput[] | null {
   if (!Array.isArray(value)) return null;
@@ -1006,7 +1028,14 @@ function slideInputs(value: unknown): SlideInput[] | null {
         if (format in source) crops[format] = isSocialCrop(source[format]) ? (source[format] as SocialCrop) : null;
       }
     }
-    result.push({ assetId, crops });
+    const texts: Partial<Record<SocialFormat, SocialStoryText[]>> = {};
+    if (isObject(item) && isObject(item.texts)) {
+      const source = item.texts as Row;
+      for (const format of SOCIAL_SLIDE_FORMATS) {
+        if (format in source) texts[format] = normalizeSocialStoryTexts(source[format]);
+      }
+    }
+    result.push({ assetId, crops, texts });
   }
   if (result.length > SOCIAL_LIMITS.slides) {
     fail(`Karuzela może mieć najwyżej ${SOCIAL_LIMITS.slides + 1} zdjęć (okładka i ${SOCIAL_LIMITS.slides} kolejnych).`);
@@ -1029,8 +1058,9 @@ async function saveSlides(ctx: NativeContext, post: Row, inputs: SlideInput[] | 
     const byPosition = new Map<number, SlideInput>();
     for (const slide of current) {
       const position = Number(slide.position);
-      const entry = byPosition.get(position) || { assetId: String(slide.asset_id), crops: {} };
+      const entry = byPosition.get(position) || { assetId: String(slide.asset_id), crops: {}, texts: {} };
       if (entry.assetId === String(slide.asset_id) && isSocialCrop(slide.crop)) entry.crops[slide.format as SocialFormat] = slide.crop;
+      if (entry.assetId === String(slide.asset_id) && entry.texts) entry.texts[slide.format as SocialFormat] = normalizeSocialStoryTexts(slide.texts);
       byPosition.set(position, entry);
     }
     wanted = Array.from(byPosition.entries()).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);
@@ -1050,7 +1080,7 @@ async function saveSlides(ctx: NativeContext, post: Row, inputs: SlideInput[] | 
     }
   }
   const existing = new Map(current.map((slide) => [`${slide.position}|${slide.format}`, slide]));
-  const desired = new Map<string, { position: number; format: SocialFormat; asset_id: string; crop: SocialCrop | null }>();
+  const desired = new Map<string, { position: number; format: SocialFormat; asset_id: string; crop: SocialCrop | null; texts: SocialStoryText[] }>();
   wanted.forEach((input, index) => {
     const asset = assets.get(input.assetId);
     if (!asset) return;
@@ -1062,7 +1092,10 @@ async function saveSlides(ctx: NativeContext, post: Row, inputs: SlideInput[] | 
       const previous = current.find((slide) => String(slide.asset_id) === input.assetId && slide.format === format && isSocialCrop(slide.crop));
       const raw = format in input.crops ? input.crops[format] ?? null : previous ? (previous.crop as SocialCrop) : null;
       const crop = raw ? fitCrop(raw, Number(asset.width), Number(asset.height), format) : null;
-      desired.set(key, { position, format, asset_id: input.assetId, crop });
+      // Napisy: z żądania albo dotychczasowe napisy tego zdjęcia w tym formacie (także po zmianie kolejności).
+      const earlier = current.find((slide) => String(slide.asset_id) === input.assetId && slide.format === format);
+      const texts = input.texts && format in input.texts ? input.texts[format] || [] : normalizeSocialStoryTexts(earlier?.texts);
+      desired.set(key, { position, format, asset_id: input.assetId, crop, texts });
     }
   });
   const removed = current.filter((slide) => !desired.has(`${slide.position}|${slide.format}`));
@@ -1074,8 +1107,10 @@ async function saveSlides(ctx: NativeContext, post: Row, inputs: SlideInput[] | 
   for (const [key, values] of desired) {
     const slide = existing.get(key);
     if (slide) {
-      if (String(slide.asset_id) === values.asset_id && JSON.stringify(slide.crop ?? null) === JSON.stringify(values.crop)) continue;
-      const { error } = await ctx.supabase.from('social_post_slides').update({ asset_id: values.asset_id, crop: values.crop }).eq('id', slide.id);
+      if (String(slide.asset_id) === values.asset_id && JSON.stringify(slide.crop ?? null) === JSON.stringify(values.crop)
+        && JSON.stringify(normalizeSocialStoryTexts(slide.texts)) === JSON.stringify(values.texts)) continue;
+      const { error } = await ctx.supabase.from('social_post_slides')
+        .update({ asset_id: values.asset_id, crop: values.crop, texts: values.texts }).eq('id', slide.id);
       check(error, 'Nie udało się zapisać zdjęcia karuzeli.');
     } else {
       const { error } = await ctx.supabase.from('social_post_slides').insert({ post_id: post.id, ...values });
@@ -1326,8 +1361,8 @@ export async function savePost(ctx: NativeContext, body: Row) {
 
 /**
  * Warstwa grafiki bez zdjęcia (PNG z przezroczystym tłem) do podglądu kadru na żywo na Macu — szablon jak przy renderze
- * posta (wybrany albo domyślny marki), tytuł, podpis, styl i napis nad tytułem z formularza (jeszcze niezapisane; także
- * miniatury stylów). Bez zapisu w bazie i magazynie.
+ * posta (wybrany albo domyślny marki), tytuł, podpis, styl, napis nad tytułem i napisy relacji (u508) z formularza (jeszcze
+ * niezapisane; także miniatury stylów); telefon bierze ją jako tło edytora napisów relacji. Bez zapisu w bazie i magazynie.
  */
 export async function graphicOverlay(ctx: NativeContext, body: Row): Promise<Buffer> {
   const companyId = uuidOrNull(body.companyId);
@@ -1345,6 +1380,7 @@ export async function graphicOverlay(ctx: NativeContext, body: Row): Promise<Buf
     style: variantStyle(body.style),
     kicker: kickerText(body.kicker),
     layout,
+    texts: normalizeSocialStoryTexts(typeof body.texts === 'string' ? safeJson(body.texts) : body.texts),
   });
 }
 
@@ -1424,6 +1460,7 @@ export async function duplicatePost(ctx: NativeContext, id: string) {
       subline: text(variant.subline),
       style: variantStyle(variant.style),
       kicker: text(variant.kicker),
+      texts: normalizeSocialStoryTexts(variant.texts),
     })), 'classic', (() => {
     // Ten sam układ (ta sama migawka definicji — kopia wygląda jak oryginał).
     const used = variants.find((variant) => variantLayout(variant));
@@ -1444,8 +1481,9 @@ export async function duplicatePost(ctx: NativeContext, id: string) {
   for (const slide of slides) {
     if (!['ready', 'proposed'].includes(text(slide.assetRow?.status))) continue;
     const position = Number(slide.position);
-    const entry = byPosition.get(position) || { assetId: String(slide.asset_id), crops: {} };
+    const entry = byPosition.get(position) || { assetId: String(slide.asset_id), crops: {}, texts: {} };
     if (isSocialCrop(slide.crop)) entry.crops[slide.format as SocialFormat] = slide.crop;
+    if (entry.texts) entry.texts[slide.format as SocialFormat] = normalizeSocialStoryTexts(slide.texts);
     byPosition.set(position, entry);
   }
   const copied = Array.from(byPosition.entries()).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);

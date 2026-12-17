@@ -1,5 +1,6 @@
 import {
-  SOCIAL_FORMAT_INFO, SOCIAL_FORMATS, socialGraphicText, type SocialCrop, type SocialFormat, type SocialGraphicStyle,
+  SOCIAL_FORMAT_INFO, SOCIAL_FORMATS, socialGraphicText, socialStoryTextContrast, type SocialCrop, type SocialFormat, type SocialGraphicStyle,
+  type SocialStoryText,
 } from './socialShared';
 import {
   socialLayoutFrame, socialLayoutRect, type SocialLayoutColor, type SocialLayoutDefinition, type SocialLayoutElement, type SocialLayoutPhoto,
@@ -20,6 +21,8 @@ import {
  * Układ jako dane (`layout`, `socialLayout.ts`) zastępuje styl: tło w kolorze roli, zdjęcia w miejscach (kolaż; zdjęcie 0 —
  * `photo`, kolejne — `photos[n]`), przyciemnienia, prostokąty, logo i teksty z definicji. Warstwa bez zdjęć ma tło
  * z otworami w miejscach zdjęć (maska SVG) — Mac wkłada zdjęcia pod warstwę w tych samych prostokątach.
+ * Napisy na relacji (u508, `texts`): teksty w dowolnym miejscu kadru nad wszystkimi warstwami (font tytułu albo podpisu
+ * z księgi znaku, kolor, tło w kolorze napisu albo cień) — także w stylu „Samo zdjęcie” i w warstwie podglądu.
  */
 
 export type SocialFormatLayout = { scale: number; insetTopPx: number; insetBottomPx: number };
@@ -311,6 +314,8 @@ export type SocialGraphicInput = {
   layout?: SocialLayoutDefinition | null;
   /** Zdjęcia kolażu: indeks = numer miejsca (1–3; miejsce 0 to `photo`), kadr w proporcjach miejsca. */
   photos?: Array<{ src: string; crop: SocialCrop } | null>;
+  /** Napisy na relacji (u508) — nad wszystkimi warstwami. */
+  texts?: SocialStoryText[];
 };
 
 const escapeXml = (value: string) =>
@@ -356,6 +361,36 @@ const fontStack = (name: string, font: SocialFontFace) =>
   font.src ? `'${name}'` : font.family.split(',').map((part) => `'${part.trim().replace(/['"]/g, '')}'`).join(',');
 
 const px = (value: number) => `${value.toFixed(2)}px`;
+
+/**
+ * Napisy na relacji (u508): bloki tekstu wyśrodkowane w punkcie (`x`, `y`), zawijane do 88% szerokości grafiki; wielkość
+ * w px przy szerokości 1080. Tło „box” — pasek w kolorze napisu pod każdą linią (tekst w kolorze kontrastowym), „shadow” —
+ * cień. Zwraca znaczniki, CSS i ładowanie fontów (render czeka na fonty).
+ */
+function storyTextLayer(input: SocialGraphicInput, W: number, H: number, titleFamily: string, captionFamily: string) {
+  const items = input.texts || [];
+  if (!items.length) return { html: '', css: '', loads: [] as string[] };
+  const k = W / 1080;
+  const loads: string[] = [];
+  const html = items.map((item) => {
+    const size = item.size * k;
+    const family = item.font === 'caption' ? captionFamily : titleFamily;
+    const font = item.font === 'caption' ? input.captionFont : input.titleFont;
+    if (font.src) loads.push(`document.fonts.load(${JSON.stringify(`${size.toFixed(0)}px ${item.font === 'caption' ? 'MvSocialCaption' : 'MvSocialTitle'}`)},${JSON.stringify(item.text)})`);
+    const color = /^#[0-9a-f]{6}$/i.test(item.color) ? item.color : '#ffffff';
+    const look = item.background === 'box'
+      ? `color:${socialStoryTextContrast(color)};background:${color};padding:${px(size * 0.1)} ${px(size * 0.32)};border-radius:${px(size * 0.22)};`
+      : `color:${color};${item.background === 'shadow' ? `text-shadow:0 ${px(size * 0.04)} ${px(size * 0.22)} rgba(0,0,0,0.65);` : ''}`;
+    const lines = escapeXml(item.text).split('\n').join('<br>');
+    return `<div class="note" style="left:${px(item.x * W)};top:${px(item.y * H)};font-size:${px(size)};font-family:${family}"><span style="${look}">${lines}</span></div>`;
+  });
+  return {
+    html: html.join(''),
+    css: `.note{position:absolute;transform:translate(-50%,-50%);width:max-content;max-width:${px(W * 0.88)};text-align:center;line-height:1.24;font-weight:400;overflow-wrap:anywhere;pointer-events:none;}`
+      + '.note span{-webkit-box-decoration-break:clone;box-decoration-break:clone;}',
+    loads,
+  };
+}
 
 /** Pełny dokument HTML grafiki w wymiarach formatu. */
 export function buildSocialGraphicHtml(input: SocialGraphicInput): string {
@@ -476,11 +511,12 @@ export function buildSocialGraphicHtml(input: SocialGraphicInput): string {
     svgParts.push(textNode('caption', subline, layout.caption, css(accent, 1), captionFamily));
   }
 
-  const fontLoads = bare ? [] : [
+  const notes = storyTextLayer(input, W, H, titleFamily, captionFamily);
+  const fontLoads = [...notes.loads, ...(bare ? [] : [
     headline && input.titleFont.src ? `document.fonts.load(${JSON.stringify(`${layout.title.size.toFixed(0)}px MvSocialTitle`)},${JSON.stringify(headline)})` : '',
     subline && input.captionFont.src ? `document.fonts.load(${JSON.stringify(`${layout.caption.size.toFixed(0)}px MvSocialCaption`)},${JSON.stringify(subline)})` : '',
     kicker && layout.kicker && input.captionFont.src ? `document.fonts.load(${JSON.stringify(`${layout.kicker.size.toFixed(0)}px MvSocialCaption`)},${JSON.stringify(kicker)})` : '',
-  ].filter(Boolean);
+  ])].filter(Boolean);
 
   // Dopasowanie: tekst szerszy niż pole między marginesami jest zmniejszany (z odstępem liter); kreski przy napisie
   // nad tytułem układają się po obu stronach jego zmierzonej szerokości.
@@ -507,10 +543,12 @@ html,body{margin:0;padding:0;width:${W}px;height:${H}px;overflow:hidden;backgrou
 ${logoCss}
 svg{position:absolute;left:0;top:0;overflow:visible;}
 text{font-weight:400;}
+${notes.css}
 </style></head><body><div id="canvas">${photo}
 ${decor.join('\n')}
 ${logo}
 <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${svgParts.join('')}</svg>
+${notes.html}
 </div><script>${script}</script></body></html>`;
 }
 
@@ -573,7 +611,8 @@ function buildLayoutHtml(input: SocialGraphicInput, layout: SocialLayoutDefiniti
   const captionFamily = fontStack('MvSocialCaption', input.captionFont);
   const parts: string[] = [];
   const fits: Array<{ id: string; max: number; anchor: string; x: number }> = [];
-  const loads: string[] = [];
+  const notes = storyTextLayer(input, W, H, titleFamily, captionFamily);
+  const loads: string[] = [...notes.loads];
   let textIndex = 0;
   for (const element of layout.elements) {
     if (element.type === 'photo') continue;
@@ -633,7 +672,9 @@ html,body{margin:0;padding:0;width:${W}px;height:${H}px;overflow:hidden;backgrou
 .logo img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;}
 .layer{position:absolute;left:0;top:0;overflow:visible;}
 text{font-weight:400;}
+${notes.css}
 </style></head><body><div id="canvas">${backdrop}${photoParts.join('')}
 ${parts.join('\n')}
+${notes.html}
 </div><script>${script}</script></body></html>`;
 }

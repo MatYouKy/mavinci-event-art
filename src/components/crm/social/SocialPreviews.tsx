@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bookmark, ChevronLeft, ChevronRight, Globe2, Heart, Images, MessageCircle, MoreHorizontal, Repeat2, Send, Share2, ThumbsUp } from 'lucide-react';
 import { buildSocialGraphicHtml } from '@/lib/social/socialGraphic';
-import { SOCIAL_FORMAT_INFO, type SocialCrop, type SocialFormat, type SocialGraphicStyle } from '@/lib/social/socialShared';
+import { SOCIAL_FORMAT_INFO, type SocialCrop, type SocialFormat, type SocialGraphicStyle, type SocialStoryText } from '@/lib/social/socialShared';
 import {
   socialCanvasSeams, socialCanvasSize, socialCanvasTiles, socialLayoutFrame, type SocialCanvas, type SocialLayoutDefinition,
 } from '@/lib/social/socialLayout';
@@ -24,6 +24,8 @@ export type GraphicSource = {
     /** Układ jako dane (zamiast stylu) i zdjęcia kolażu (indeks = miejsce 1–3) z kadrami w proporcjach miejsc. */
     layout?: SocialLayoutDefinition | null;
     photos?: Array<{ src: string; crop: SocialCrop } | null>;
+    /** Napisy na relacji (u508). */
+    texts?: SocialStoryText[];
   } | null;
   /** Wycinek dużej grafiki w px (kafelek siatki, slajd panoramy) — podgląd na żywo tylko tej części. */
   viewport?: { x: number; y: number; width: number; height: number } | null;
@@ -40,7 +42,7 @@ export function GraphicView({ source, width, className = '', delay = 120 }: { so
   const view = live && source?.viewport ? source.viewport : { x: 0, y: 0, width: info.width, height: info.height };
   const height = Math.round((width * view.height) / view.width);
   const liveKey = live ? JSON.stringify([source?.format, live.photoUrl, live.crop, live.headline, live.subline, live.style, live.kicker, live.spec.templateId, live.spec.colors,
-    live.layout || null, live.photos || null]) : '';
+    live.layout || null, live.photos || null, live.texts || null]) : '';
 
   useEffect(() => {
     if (!live || !source) { setHtml(''); return; }
@@ -59,6 +61,7 @@ export function GraphicView({ source, width, className = '', delay = 120 }: { so
         kicker: live.kicker,
         layout: live.layout || null,
         photos: live.photos || [],
+        texts: live.texts || [],
       }));
     }, delay);
     return () => window.clearTimeout(timer);

@@ -10,7 +10,7 @@ pozostali wysyłają ją do akceptacji.
   „Instagram — relacja” i „Facebook — relacja”, format 9:16, styl „Samo zdjęcie” (bez logo i napisów). Styl można zmienić
   na dowolny styl marki (logo, tytuł i podpis z księgi znaku).
 - **Klatki** — zdjęcie relacji i kolejne zdjęcia („Klatki relacji”, do 10): każda klatka to osobna relacja, publikowana
-  w tej kolejności. Kolejne klatki — ten sam styl, bez tekstów. Post z kanałami postu i relacji publikuje w relacji okładkę
+  w tej kolejności. Kolejne klatki — ten sam styl, bez tytułu i podpisu (własne napisy — niżej, u508). Post z kanałami postu i relacji publikuje w relacji okładkę
   i kolejne zdjęcia karuzeli jako klatki.
 - **Akceptacja**:
   - osoba z uprawnieniem „Publikacja” — „Opublikuj relację”: zapis, zatwierdzenie z adnotacją w historii („Relacja bez
@@ -36,7 +36,34 @@ pozostali wysyłają ją do akceptacji.
   `video_stories` (start → plik: adres `file_url`, a gdy się nie uda — plik z serwera CRM → koniec).
 - **Paczka do pobrania** zawiera pliki filmów (MP4 / MOV) zamiast grafik.
 
+## Napisy na relacji i oznaczenia w szybkiej relacji (u508)
+
+Prośba właściciela (17.12.2026): relacje w Instagramie pozwalają dodać muzykę, GIF-y i napisy, oznaczenia i współtwórców.
+API Meta nie dodaje do relacji muzyki, GIF-ów, ankiet, linków, lokalizacji ani współtwórców (to naklejki dostępne tylko
+w aplikacji Instagram; muzyka przez API — tylko w rolkach). Wybór właściciela: **napisy na relacji** i **oznaczenia
+w szybkiej relacji**.
+
+- **Napisy** — na każdej klatce relacji ze zdjęciem (okładka 9:16 i kolejne klatki), do 6 na klatkę: tekst (do 140 znaków,
+  4 linie), położenie w dowolnym miejscu (przeciąganie), wielkość, kolor (biały, czarny, złoty marki i kilka wyrazistych), tło
+  (bez tła, pasek w kolorze napisu — tekst czarny albo biały dla kontrastu, cień) i font tytułu albo podpisu z księgi znaku.
+  Serwer wypala napisy w grafice relacji (ten sam HTML i Chromium co reszta grafiki), więc wyglądają tak samo na Instagramie
+  i Facebooku. Wideo trafia do relacji bez obróbki — bez napisów.
+- **Gdzie edytować**:
+  - CRM — format „Relacja 9:16”, okładka albo klatka: panel „Napisy” pod kadrem, numery napisów przeciągane na podglądzie
+    (podgląd na żywo — ten sam HTML co render);
+  - Mac — to samo (podgląd: zdjęcie w kadrze i warstwa z serwera z napisami, odświeżana po zmianie);
+  - telefon — karta posta, „Napisy na relacji” → edytor na całym ekranie: klatki, napis przeciągany palcem, kolor, tło, font,
+    A− / A+; podgląd: zdjęcie w kadrze, warstwa szablonu z serwera i napisy w foncie zbliżonym (font marki — na grafice po
+    zapisie). Napisy zapisuje „Zapisz zmiany”.
+- **Oznaczenia w szybkiej relacji** (telefon) — pole „Oznacz konta w relacji (@)” z podpowiedziami kont (jak w oznaczeniach
+  na karcie posta). Instagram oznacza konta bez naklejki (konto dostaje powiadomienie) — tylko na pierwszej klatce;
+  relacja na Facebooku nie ma oznaczeń.
+- Zmiana napisów to zmiana treści posta (nowa wersja — jak przy kadrze i tekstach grafiki).
+
 ## Migracje
+
+`20261217190000_social_story_texts.sql` — napisy na relacji: `texts jsonb` w `social_post_variants` i `social_post_slides`
+(tablica, do 6 napisów), zmiana napisów podnosi wersję posta (`social_post_variants_touch_post`, `social_post_slides_touch_post`).
 
 `20261217180000_social_story_video.sql` — wideo w bibliotece (`kind = 'video'`, `duration_ms`), magazyn `social-media` przyjmuje
 MP4 / MOV do 100 MB, braki posta: wideo tylko w relacji, nie w kolażu, 3–60 s.
@@ -61,3 +88,8 @@ przerywa się, gdy definicja wygląda inaczej), `social_metrics_due` (bez relacj
   `tests/social-video.test.mts`), publikacja (`socialMeta.server.ts`), wgrywanie: CRM `uploadSocialVideo` (`socialApi.ts`,
   okładka z `materialsApi.ts`), Mac `SocialStore.uploadVideo` (`MaterialMedia`, `MaterialsTransfer`), telefon `uploadSocialVideo`
   (`mobile/src/lib/socialApi.ts`).
+- Napisy (u508): `SocialStoryText`, `normalizeSocialStoryTexts`, `newSocialStoryText` (`socialShared.ts`, test
+  `tests/social-story-texts.test.mts`), warstwa napisów w grafice (`socialGraphic.ts`), zapis i render (`socialPosts.server.ts`,
+  `socialTemplate.server.ts`, także `op=overlay`), CRM `SocialStoryTexts.tsx`, Mac `SocialPostEditorView.swift`
+  (`storyTextsPanel`, `storyTextHandles`), telefon `SocialStoryTextsModal.tsx`, `socialOverlay` (`mobile/src/lib/socialApi.ts`),
+  oznaczenia w szybkiej relacji (`SocialQuickPostScreen.tsx`).

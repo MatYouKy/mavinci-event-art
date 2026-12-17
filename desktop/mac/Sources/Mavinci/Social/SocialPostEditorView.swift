@@ -17,13 +17,23 @@ private struct SocialVariantDraft: Equatable {
     var asset: SocialAsset?
     var crop: SocialCrop?
     var touched: Bool
+    /// Napisy na relacji (u508; edycja w formacie 9:16).
+    var texts: [SocialStoryText] = []
 }
 
-/// Kolejne zdjęcie karuzeli: kadry w formatach feedu (brak — propozycja zdjęcia); `touched` — kadr zmieniony w kreatorze.
+/// Kolejne zdjęcie karuzeli: kadry w formatach feedu (brak — propozycja zdjęcia); `touched` — kadr zmieniony w kreatorze;
+/// `texts` — napisy klatki relacji (u508) w formacie.
 private struct SocialSlideDraft: Equatable {
     var asset: SocialAsset
     var crops: [SocialFormat: SocialCrop] = [:]
     var touched: Set<SocialFormat> = []
+    var texts: [SocialFormat: [SocialStoryText]] = [:]
+}
+
+/// Klatka relacji z napisami (u508): okładka (warianty) albo kolejna klatka.
+private enum SocialStoryTextFrame: Equatable {
+    case cover
+    case slide(Int)
 }
 
 /// Zdjęcie kolażu w miejscu 1–3 układu (miejsce 0 — zdjęcie wariantu): kadry w formatach w proporcjach miejsca.
@@ -82,13 +92,17 @@ private struct SocialPostDraft: Equatable {
         kicker = detail.variants.first?.kicker ?? ""
         for format in SocialFormat.allCases {
             let saved = detail.variant(format)
-            variants[format] = SocialVariantDraft(enabled: saved != nil, asset: saved?.asset, crop: saved?.crop, touched: false)
+            variants[format] = SocialVariantDraft(enabled: saved != nil, asset: saved?.asset, crop: saved?.crop, touched: false, texts: saved?.texts ?? [])
         }
         slides = (detail.slides ?? []).sorted { $0.position < $1.position }.compactMap { slide -> SocialSlideDraft? in
             guard let asset = slide.asset else { return nil }
             var crops: [SocialFormat: SocialCrop] = [:]
-            for item in slide.formats { if let crop = item.crop { crops[item.format] = crop } }
-            return SocialSlideDraft(asset: asset, crops: crops)
+            var texts: [SocialFormat: [SocialStoryText]] = [:]
+            for item in slide.formats {
+                if let crop = item.crop { crops[item.format] = crop }
+                if let value = item.texts, !value.isEmpty { texts[item.format] = value }
+            }
+            return SocialSlideDraft(asset: asset, crops: crops, texts: texts)
         }
         layout = detail.layout?.choice
         slots = (detail.slots ?? []).sorted { $0.slot < $1.slot }.compactMap { item -> SocialSlotDraft? in
@@ -160,6 +174,9 @@ private enum SocialPickerTarget: Identifiable {
     @State private var scheduleDate = Date()
     /// Edytor układów grafik na całej szerokości (kreator posta zostaje z niezapisanymi zmianami).
     @State private var layoutsShown = false
+    /// Napisy na relacji (u508): zaznaczony napis i przeciągany numer (położenie zapisujemy po puszczeniu).
+    @State private var storyTextSelection: String?
+    @State private var storyTextDrag: (id: String, point: CGPoint)?
 
     private var detail: SocialPostDetail? { store.detail(postID) }
     private var dirty: Bool { draft != baseline }
@@ -170,9 +187,9 @@ private enum SocialPickerTarget: Identifiable {
     }
 
     private func overlayKey(_ detail: SocialPostDetail, _ format: SocialFormat, style: SocialGraphicStyle? = nil,
-                            layout: SocialLayoutDefinition? = nil) -> String {
+                            layout: SocialLayoutDefinition? = nil, texts: [SocialStoryText] = []) -> String {
         SocialStore.overlayKey(company: detail.post.companyId, template: draft.templateID, format: format, headline: draft.headline,
-                               subline: draft.subline, style: style ?? draft.style, kicker: draft.kicker, layout: layout)
+                               subline: draft.subline, style: style ?? draft.style, kicker: draft.kicker, layout: layout, texts: texts)
     }
 
     /// Definicja wybranego układu: migawka zapisana w poście (ten sam wybór, bez „nowej wersji”) albo aktualna z listy układów.
@@ -249,27 +266,36 @@ private enum SocialPickerTarget: Identifiable {
         }
     }
 
-    /// Warstwa zdjęć karuzeli: styl okładki bez tytułu, podpisu i napisu.
-    private func slideOverlayKey(_ detail: SocialPostDetail, _ format: SocialFormat) -> String {
+    /// Warstwa zdjęć karuzeli: styl okładki bez tytułu, podpisu i napisu; klatki relacji — z własnymi napisami (u508).
+    private func slideOverlayKey(_ detail: SocialPostDetail, _ format: SocialFormat, texts: [SocialStoryText] = []) -> String {
         SocialStore.overlayKey(company: detail.post.companyId, template: draft.templateID, format: format, headline: "", subline: "",
-                               style: draft.style, kicker: "")
+                               style: draft.style, kicker: "", texts: texts)
     }
 
     /// Warstwy do pobrania (kolejność ładowania): podgląd na żywo w bieżącym stylu, potem miniatury pozostałych stylów,
     /// na końcu warstwa zdjęć karuzeli (bez tekstów) w formatach feedu.
-    private func overlayRequests(_ detail: SocialPostDetail) -> [(format: SocialFormat, style: SocialGraphicStyle, blank: Bool, layout: SocialLayoutDefinition?)] {
-        // Podgląd na żywo: z układem — warstwa układu (tło z otworami na zdjęcia); miniatury stylów — zawsze bez układu.
+    private func overlayRequests(_ detail: SocialPostDetail)
+        -> [(format: SocialFormat, style: SocialGraphicStyle, blank: Bool, layout: SocialLayoutDefinition?, texts: [SocialStoryText])] {
+        // Podgląd na żywo: z układem — warstwa układu (tło z otworami na zdjęcia) i napisy relacji (u508); miniatury stylów —
+        // zawsze bez układu i napisów.
         let layout = layoutDefinition(detail)
-        var list = overlayFormats(detail).map { (format: $0, style: draft.style, blank: false, layout: layout) }
+        var list = overlayFormats(detail).map { (format: $0, style: draft.style, blank: false, layout: layout, texts: draft.variant($0).texts) }
         if styleThumbnailsShown(detail) {
             for style in [draft.style] + SocialGraphicStyle.allCases.filter({ $0 != draft.style })
-            where !list.contains(where: { $0.format == active && $0.style == style && !$0.blank && $0.layout == nil }) {
-                list.append((format: active, style: style, blank: false, layout: nil))
+            where !list.contains(where: { $0.format == active && $0.style == style && !$0.blank && $0.layout == nil && $0.texts.isEmpty }) {
+                list.append((format: active, style: style, blank: false, layout: nil, texts: []))
             }
         }
         if !draft.slides.isEmpty, detail.spec?.ready != false, (detail.access.create && detail.post.status.editable) || liveNeeded(detail) {
             for format in draft.formatsWithPhoto where socialSlideFormats.contains(format) {
-                list.append((format: format, style: draft.style, blank: true, layout: nil))
+                list.append((format: format, style: draft.style, blank: true, layout: nil, texts: []))
+                // Klatki relacji z napisami: osobna warstwa każdej (ta sama treść — jedna warstwa).
+                for slide in draft.slides where !slide.asset.isVideo {
+                    let texts = slide.texts[format] ?? []
+                    if !texts.isEmpty, !list.contains(where: { $0.blank && $0.format == format && $0.texts == texts }) {
+                        list.append((format: format, style: draft.style, blank: true, layout: nil, texts: texts))
+                    }
+                }
             }
         }
         return list
@@ -308,9 +334,11 @@ private enum SocialPickerTarget: Identifiable {
                     photos.append(SocialLayoutPhotoSource(workURL: nil, crop: SocialCrop(x: 0, y: 0, w: 1, h: 1), rect: rect, radius: layout.previewRadius(slot)))
                 }
             }
-            return .layout(photos: photos, overlay: store.overlays[overlayKey(detail, format, layout: layout)], pending: detail.spec?.ready != false)
+            return .layout(photos: photos, overlay: store.overlays[overlayKey(detail, format, layout: layout, texts: draft.variant(format).texts)],
+                           pending: detail.spec?.ready != false)
         }
-        return .live(workURL: photo.work, crop: photo.crop, overlay: store.overlays[overlayKey(detail, format)], pending: detail.spec?.ready != false)
+        return .live(workURL: photo.work, crop: photo.crop, overlay: store.overlays[overlayKey(detail, format, texts: draft.variant(format).texts)],
+                     pending: detail.spec?.ready != false)
     }
 
     /// Zdjęcie formatu w kadrze z formularza (jak `#photo` w HTML grafiki) — wersja robocza i kadr.
@@ -365,13 +393,16 @@ private enum SocialPickerTarget: Identifiable {
                 if Task.isCancelled { return }
                 await store.loadOverlay(company: detail.post.companyId, template: draft.templateID, format: request.format,
                                         headline: request.blank ? "" : draft.headline, subline: request.blank ? "" : draft.subline,
-                                        style: request.style, kicker: request.blank ? "" : draft.kicker, layout: request.layout)
+                                        style: request.style, kicker: request.blank ? "" : draft.kicker, layout: request.layout,
+                                        texts: request.texts)
             }
         }
     }
 
     private func overlayPlan(_ detail: SocialPostDetail) -> String {
-        overlayRequests(detail).map { $0.blank ? slideOverlayKey(detail, $0.format) : overlayKey(detail, $0.format, style: $0.style, layout: $0.layout) }.joined(separator: "\n")
+        overlayRequests(detail).map {
+            $0.blank ? slideOverlayKey(detail, $0.format, texts: $0.texts) : overlayKey(detail, $0.format, style: $0.style, layout: $0.layout, texts: $0.texts)
+        }.joined(separator: "\n")
     }
 
     /// Nowa wersja posta z serwera — formularz od nowa (niezapisane zmiany zostają, jeśli to ta sama wersja).
@@ -886,6 +917,7 @@ private enum SocialPickerTarget: Identifiable {
                 }
                 .frame(maxWidth: .infinity).padding(40)
             }
+            if let frame = storyTextFrame(detail, variant) { storyTextsPanel(frame, editable: editable) }
             Divider()
             HStack {
                 Text("Opis posta").font(.headline)
@@ -1051,7 +1083,7 @@ private enum SocialPickerTarget: Identifiable {
             HStack(spacing: 8) {
                 Text(active == .story ? "Klatki relacji" : "Karuzela").font(.callout.weight(.semibold))
                 Text(active == .story
-                     ? "\(1 + draft.slides.count)/\(socialSlidesLimit + 1) klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: ten sam styl, bez tekstów."
+                     ? "\(1 + draft.slides.count)/\(socialSlidesLimit + 1) klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: ten sam styl, bez tytułu i podpisu — własne napisy dodasz niżej."
                      : "\(1 + draft.slides.count)/\(socialSlidesLimit + 1) zdjęć · Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — kolejne klatki. Kolejne zdjęcia: ten sam styl, bez tekstów.")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: 8)
@@ -1135,15 +1167,203 @@ private enum SocialPickerTarget: Identifiable {
                 }
                 .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Zdjęcie \(index + 2) karuzeli — \(active.label)").font(.caption).foregroundStyle(.secondary)
+                    Text(active == .story ? "Klatka \(index + 2) relacji — \(active.label)" : "Zdjęcie \(index + 2) karuzeli — \(active.label)")
+                        .font(.caption).foregroundStyle(.secondary)
                     SocialGraphicView(source: slideGraphic(detail, index, active), width: 240, height: 240 / active.aspect)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(alignment: .topLeading) {
+                            storyTextHandles(storyTextFrame(detail, draft.variant(active)), width: 240, height: 240 / active.aspect, editable: editable)
+                        }
                 }
                 .frame(width: 240)
             }
         } else {
             Text("Zdjęcie nie ma jeszcze wersji roboczej.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(40)
         }
+    }
+
+    // MARK: Napisy na relacji (u508)
+
+    /// Klatka 9:16 z napisami: kolejna klatka (wybrana w pasku) albo okładka; wideo trafia do relacji bez obróbki — bez napisów.
+    private func storyTextFrame(_ detail: SocialPostDetail, _ variant: SocialVariantDraft) -> SocialStoryTextFrame? {
+        guard active == .story, canvasOf(detail) == nil, variant.enabled, selectedCollageSlot(detail, variant) == nil else { return nil }
+        if let index = selectedSlide(variant), slotEdit == nil {
+            return draft.slides[index].asset.isVideo ? nil : SocialStoryTextFrame.slide(index)
+        }
+        guard let asset = variant.asset, !asset.isVideo else { return nil }
+        return SocialStoryTextFrame.cover
+    }
+
+    private func storyTexts(_ frame: SocialStoryTextFrame) -> [SocialStoryText] {
+        switch frame {
+        case .cover: return draft.variant(.story).texts
+        case .slide(let index): return draft.slides.indices.contains(index) ? draft.slides[index].texts[.story] ?? [] : []
+        }
+    }
+
+    private func setStoryTexts(_ frame: SocialStoryTextFrame, _ texts: [SocialStoryText]) {
+        switch frame {
+        case .cover:
+            var item = draft.variant(.story)
+            item.texts = texts
+            draft.variants[.story] = item
+        case .slide(let index):
+            guard draft.slides.indices.contains(index) else { return }
+            draft.slides[index].texts[.story] = texts
+        }
+    }
+
+    private func updateStoryText(_ frame: SocialStoryTextFrame, _ id: String, _ change: (inout SocialStoryText) -> Void) {
+        setStoryTexts(frame, storyTexts(frame).map { item in
+            guard item.id == id else { return item }
+            var next = item
+            change(&next)
+            return next
+        })
+    }
+
+    /// Napis pod kursorem (numer ma 22 pt — przyjmujemy do 16 pt od środka).
+    private func nearestStoryText(_ texts: [SocialStoryText], to point: CGPoint, width: Double, height: Double) -> String? {
+        let x = Double(point.x), y = Double(point.y)
+        return texts.map { (id: $0.id, distance: hypot($0.x * width - x, $0.y * height - y)) }
+            .filter { $0.distance <= 16 }
+            .min { $0.distance < $1.distance }?.id
+    }
+
+    /// Numery napisów nad podglądem relacji — przeciągnięcie przesuwa napis (położenie zapisujemy po puszczeniu, potem
+    /// serwer odświeża warstwę podglądu z napisami).
+    @ViewBuilder private func storyTextHandles(_ frame: SocialStoryTextFrame?, width: Double, height: Double, editable: Bool) -> some View {
+        if let frame, !storyTexts(frame).isEmpty {
+            let texts = storyTexts(frame)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ForEach(Array(texts.enumerated()), id: \.element.id) { item in
+                    let selected = storyTextSelection == item.element.id
+                    let dragged: CGPoint? = storyTextDrag.flatMap { $0.id == item.element.id ? $0.point : nil }
+                    Text("\(item.offset + 1)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(selected ? Color.black : Color.white)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(selected ? theme.accent : Color.black.opacity(0.55)))
+                        .overlay(Circle().stroke(selected ? theme.accent : Color.white.opacity(0.7), lineWidth: 1))
+                        .position(dragged ?? CGPoint(x: item.element.x * width, y: item.element.y * height))
+                }
+            }
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard let id = storyTextDrag?.id ?? nearestStoryText(texts, to: value.startLocation, width: width, height: height) else { return }
+                        storyTextSelection = id
+                        guard editable else { return }
+                        let x = min(width, max(0, Double(value.location.x)))
+                        let y = min(height, max(0, Double(value.location.y)))
+                        storyTextDrag = (id: id, point: CGPoint(x: x, y: y))
+                    }
+                    .onEnded { _ in
+                        guard let drag = storyTextDrag else { return }
+                        storyTextDrag = nil
+                        let x = (Double(drag.point.x) / width * 1000).rounded() / 1000
+                        let y = (Double(drag.point.y) / height * 1000).rounded() / 1000
+                        updateStoryText(frame, drag.id) { item in
+                            item.x = min(1, max(0, x))
+                            item.y = min(1, max(0, y))
+                        }
+                    }
+            )
+            .help("Przeciągnij numer, żeby przesunąć napis")
+        }
+    }
+
+    /// Lista napisów klatki: tekst, kolor, tło, font i wielkość; „Dodaj napis” — na środku grafiki.
+    private func storyTextsPanel(_ frame: SocialStoryTextFrame, editable: Bool) -> some View {
+        let texts = storyTexts(frame)
+        let label: String
+        switch frame {
+        case .cover: label = draft.slides.isEmpty ? "Relacja" : "Klatka 1 · okładka"
+        case .slide(let index): label = "Klatka \(index + 2)"
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label("Napisy", systemImage: "textformat").font(.callout.weight(.semibold))
+                Text("\(label) · \(texts.count)/\(socialStoryTextLimits.count) · przeciągnij numer na podglądzie").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if editable {
+                    Button {
+                        let item = SocialStoryText.new(after: texts)
+                        setStoryTexts(frame, texts + [item])
+                        storyTextSelection = item.id
+                    } label: { Label("Dodaj napis", systemImage: "plus") }
+                    .disabled(texts.count >= socialStoryTextLimits.count)
+                }
+            }
+            ForEach(Array(texts.enumerated()), id: \.element.id) { item in
+                storyTextRow(frame, item.element, index: item.offset, editable: editable)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12)))
+    }
+
+    private func storyTextRow(_ frame: SocialStoryTextFrame, _ text: SocialStoryText, index: Int, editable: Bool) -> some View {
+        let selected = storyTextSelection == text.id
+        let content = Binding<String>(
+            get: { storyTexts(frame).first { $0.id == text.id }?.text ?? "" },
+            set: { value in updateStoryText(frame, text.id) { $0.text = String(value.prefix(socialStoryTextLimits.length)) } })
+        let background = Binding<String>(
+            get: { storyTexts(frame).first { $0.id == text.id }?.background ?? "shadow" },
+            set: { value in updateStoryText(frame, text.id) { $0.background = value } })
+        let font = Binding<String>(
+            get: { storyTexts(frame).first { $0.id == text.id }?.font ?? "title" },
+            set: { value in updateStoryText(frame, text.id) { $0.font = value } })
+        let size = Binding<Double>(
+            get: { storyTexts(frame).first { $0.id == text.id }?.size ?? socialStoryTextLimits.defaultSize },
+            set: { value in updateStoryText(frame, text.id) { $0.size = value.rounded() } })
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Text("\(index + 1)").font(.caption.weight(.semibold)).foregroundStyle(theme.accent).frame(width: 16).padding(.top, 4)
+                TextField("Napis", text: content, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).disabled(!editable)
+                if editable {
+                    Button(role: .destructive) {
+                        let next = storyTexts(frame).filter { $0.id != text.id }
+                        setStoryTexts(frame, next)
+                        storyTextSelection = next.last?.id
+                    } label: { Image(systemName: "trash") }
+                    .help("Usuń napis")
+                }
+            }
+            HStack(spacing: 6) {
+                ForEach(socialStoryTextColors, id: \.self) { color in
+                    let on = text.color == color
+                    Button { updateStoryText(frame, text.id) { $0.color = color } } label: {
+                        Circle().fill(Color(nsColor: NSColor(hex: color) ?? .white)).frame(width: 16, height: 16)
+                            .overlay(Circle().stroke(on ? theme.accent : Color.primary.opacity(0.25), lineWidth: on ? 2 : 1))
+                    }
+                    .buttonStyle(.plain).disabled(!editable).help(color)
+                }
+                Picker("Tło", selection: background) {
+                    ForEach(socialStoryTextBackgrounds, id: \.key) { option in Text(option.label).tag(option.key) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!editable)
+                Picker("Font", selection: font) {
+                    ForEach(socialStoryTextFonts, id: \.key) { option in Text(option.label).tag(option.key) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!editable)
+            }
+            .padding(.leading, 24)
+            HStack(spacing: 8) {
+                Text("Wielkość").font(.caption).foregroundStyle(.secondary)
+                Slider(value: size, in: socialStoryTextLimits.minSize...socialStoryTextLimits.maxSize, step: socialStoryTextLimits.step).disabled(!editable)
+                Text("\(Int(text.size))").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 30, alignment: .trailing)
+            }
+            .padding(.leading, 24)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? theme.accent.opacity(0.08) : Color.clear))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? theme.accent.opacity(0.4) : Color.primary.opacity(0.1)))
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { storyTextSelection = text.id })
     }
 
     /// Wideo (u506) — tylko w relacji: okładka 9:16 („dla wszystkich formatów” albo 9:16) i kolejne klatki.
@@ -1183,7 +1403,8 @@ private enum SocialPickerTarget: Identifiable {
             return nil
         }
         let crop = item.crops[format] ?? item.asset.proposal(format) ?? SocialCrop.center(width: width, height: height, format: format)
-        return SocialGraphicSource.live(workURL: work, crop: crop, overlay: store.overlays[slideOverlayKey(detail, format)], pending: detail.spec?.ready != false)
+        return SocialGraphicSource.live(workURL: work, crop: crop, overlay: store.overlays[slideOverlayKey(detail, format, texts: item.texts[format] ?? [])],
+                                        pending: detail.spec?.ready != false)
     }
 
     private func setCrop(_ crop: SocialCrop) {
@@ -1256,6 +1477,10 @@ private enum SocialPickerTarget: Identifiable {
             Text(title).font(.caption).foregroundStyle(current ? Color.secondary : Color.orange).fixedSize(horizontal: false, vertical: true)
             SocialGraphicView(source: graphic(detail, active), width: 240, height: 240 / active.aspect)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .topLeading) {
+                    storyTextHandles(storyTextFrame(detail, draft.variant(active)), width: 240, height: 240 / active.aspect,
+                                     editable: detail.access.create && detail.post.status.editable)
+                }
             if let at = saved?.renderedAt, current { Text("Wygenerowano \(SocialDates.dateTime(at))").font(.caption2).foregroundStyle(.secondary) }
             if !dirty && detail.variants.contains(where: { $0.assetId != nil && !$0.upToDate }) && detail.access.create && detail.post.status.editable {
                 Button { Task { await store.runDetail("Generuję grafiki", "renderPost", ["id": .string(detail.post.id)], success: "Grafiki są aktualne") } } label: { Label("Odśwież grafiki", systemImage: "arrow.clockwise") }
@@ -1558,6 +1783,7 @@ private enum SocialPickerTarget: Identifiable {
                 "subline": .string(draft.subline),
                 "style": .string(draft.style.rawValue),
                 "kicker": .string(draft.kicker),
+                "texts": .array(item.texts.map(\.json)),
             ])
         }
         return [
@@ -1572,11 +1798,13 @@ private enum SocialPickerTarget: Identifiable {
             "eventId": draft.eventID.map(JSONValue.string) ?? .null,
             "tags": draft.tags.json,
             "variants": .array(variants),
-            // Karuzela: kolejność = pozycje; kadr tylko w zmienionych formatach (`null` — propozycja), pozostałe — zapisane kadry.
+            // Karuzela: kolejność = pozycje; kadr tylko w zmienionych formatach (`null` — propozycja), pozostałe — zapisane kadry;
+            // napisy klatek relacji (u508).
             "slides": .array(draft.slides.map { item in
                 var crops: [String: JSONValue] = [:]
                 for format in socialSlideFormats where item.touched.contains(format) { crops[format.rawValue] = item.crops[format]?.json ?? .null }
-                return JSONValue.object(["assetId": .string(item.asset.id), "crops": .object(crops)])
+                let texts: JSONValue = .object([SocialFormat.story.rawValue: .array((item.texts[.story] ?? []).map(\.json))])
+                return JSONValue.object(["assetId": .string(item.asset.id), "crops": .object(crops), "texts": texts])
             }),
             // Układ (ten sam co w poście — serwer zostawia zapisaną migawkę) i zdjęcia kolażu z kadrami zmienionymi w kreatorze.
             "layout": draft.layout?.json(refresh: draft.layoutRefresh) ?? .null,
@@ -1622,11 +1850,12 @@ private enum SocialPickerTarget: Identifiable {
     private func choose(_ asset: SocialAsset, for target: SocialPickerTarget) {
         switch target {
         case .all:
+            // Inne zdjęcie: napisy relacji zostają (u508).
             for format in SocialFormat.allCases where draft.variant(format).enabled {
-                draft.variants[format] = SocialVariantDraft(enabled: true, asset: asset, crop: nil, touched: true)
+                draft.variants[format] = SocialVariantDraft(enabled: true, asset: asset, crop: nil, touched: true, texts: draft.variant(format).texts)
             }
         case .format(let format):
-            draft.variants[format] = SocialVariantDraft(enabled: true, asset: asset, crop: nil, touched: true)
+            draft.variants[format] = SocialVariantDraft(enabled: true, asset: asset, crop: nil, touched: true, texts: draft.variant(format).texts)
         case .slideAdd:
             guard draft.slides.count < socialSlidesLimit else { picker = nil; return }
             draft.slides.append(SocialSlideDraft(asset: asset))
@@ -1634,7 +1863,9 @@ private enum SocialPickerTarget: Identifiable {
             if draft.slides.count >= socialSlidesLimit { picker = nil }
             return
         case .slide(let index):
-            if draft.slides.indices.contains(index) { draft.slides[index] = SocialSlideDraft(asset: asset, crops: [:], touched: Set(socialSlideFormats)) }
+            if draft.slides.indices.contains(index) {
+                draft.slides[index] = SocialSlideDraft(asset: asset, crops: [:], touched: Set(socialSlideFormats), texts: draft.slides[index].texts)
+            }
         case .collage(let slot):
             draft.slots.removeAll { $0.slot == slot }
             draft.slots.append(SocialSlotDraft(slot: slot, asset: asset, crops: [:], touched: Set(SocialFormat.allCases)))

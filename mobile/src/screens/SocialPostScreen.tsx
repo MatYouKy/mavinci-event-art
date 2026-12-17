@@ -15,14 +15,16 @@ import {
   SOCIAL_LIMITS, SOCIAL_POST_ACTION_LABELS, SOCIAL_POST_ACTION_SUCCESS, SOCIAL_SLIDE_FORMATS,
   SOCIAL_METRICS, SOCIAL_METRIC_LABELS, SOCIAL_PUBLICATION_STATUS_LABELS, formatSocialNumber, formatSocialPercent, normalizeHashtags, socialConsentAllows, socialDateLabel, socialPostEditable, socialPublicationText,
   isSocialStoryChannel, socialIsStory, socialVideoDuration,
-  type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags,
+  type SocialCrop, type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags, type SocialStoryText,
 } from '../lib/socialShared';
 import SocialAssistantCard from '../components/Social/SocialAssistantCard';
 import SocialCommentsList from '../components/Social/SocialCommentsList';
 import SocialTagsSection from '../components/Social/SocialTagsSection';
 import { SocialCaptionField } from '../components/Social/SocialSuggest';
+import SocialStoryTextsModal, { type StoryTextFrame } from '../components/Social/SocialStoryTextsModal';
 import {
-  sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialGet, socialManualChannel, socialPost, type SocialCanvasShape, type SocialPostDetail,
+  sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialGet, socialManualChannel, socialOverlay, socialPost, type SocialCanvasShape,
+  type SocialPostDetail,
 } from '../lib/socialApi';
 import { LibraryModal } from './SocialQuickPostScreen';
 import { PhotoPermissionError, saveChatPhoto } from '../services/saveChatPhoto';
@@ -77,8 +79,13 @@ export default function SocialPostScreen() {
   const [commentsY, setCommentsY] = useState<number | null>(null);
   const scrolledToComments = useRef(false);
   /** Karuzela: kolejne zdjęcia (grafika w formacie feedu albo miniatura zdjęcia); `slidesChanged` — do zapisu. */
-  /** Kolejne zdjęcia (karuzela, klatki relacji); `video` — wideo relacji (u506). */
-  const [slides, setSlides] = useState<Array<{ assetId: string; image: string | null; video?: boolean }>>([]);
+  /**
+   * Kolejne zdjęcia (karuzela, klatki relacji); `video` — wideo relacji (u506); `work` i `crop` — zdjęcie w kadrze 9:16 i `texts` —
+   * napisy klatki relacji (u508).
+   */
+  const [slides, setSlides] = useState<Array<{
+    assetId: string; image: string | null; video?: boolean; work?: string | null; crop?: SocialCrop | null; texts?: SocialStoryText[];
+  }>>([]);
   /** Podgląd wideo relacji na pełnym ekranie (u506). */
   const [videoPreview, setVideoPreview] = useState<string | null>(null);
   const [slidesChanged, setSlidesChanged] = useState(false);
@@ -100,6 +107,11 @@ export default function SocialPostScreen() {
   // Oznaczenia (lokalizacja, współtwórcy, konta) — wysyłane przy zapisie tylko po zmianie.
   const [tags, setTags] = useState<SocialPostTags>(EMPTY_SOCIAL_TAGS);
   const [tagsChanged, setTagsChanged] = useState(false);
+  // Napisy na relacji (u508): okładka 9:16 (kolejne klatki — w `slides`), edytor i warstwy szablonu do podglądu.
+  const [storyTexts, setStoryTexts] = useState<SocialStoryText[]>([]);
+  const [storyTextsChanged, setStoryTextsChanged] = useState(false);
+  const [storyTextsOpen, setStoryTextsOpen] = useState(false);
+  const [storyOverlays, setStoryOverlays] = useState<{ cover: string | null | undefined; blank: string | null | undefined }>({ cover: undefined, blank: undefined });
 
   const apply = (value: SocialPostDetail) => {
     setDetail(value);
@@ -111,12 +123,20 @@ export default function SocialPostScreen() {
     setKicker(value.variants[0]?.kicker || '');
     const feed = value.channelFormats?.instagram_feed || value.channelFormats?.facebook_feed
       || value.variants.map((variant) => variant.format).find((format) => SOCIAL_SLIDE_FORMATS.includes(format)) || null;
-    setSlides([...(value.slides || [])].sort((a, b) => a.position - b.position).map((slide) => ({
-      assetId: slide.assetId,
-      image: (feed ? slide.formats.find((item) => item.format === feed)?.renderedUrl : null) || slide.asset?.thumbnailUrl || null,
-      video: slide.asset?.kind === 'video',
-    })));
+    setSlides([...(value.slides || [])].sort((a, b) => a.position - b.position).map((slide) => {
+      const story = slide.formats.find((item) => item.format === '9:16');
+      return {
+        assetId: slide.assetId,
+        image: (feed ? slide.formats.find((item) => item.format === feed)?.renderedUrl : null) || slide.asset?.thumbnailUrl || null,
+        video: slide.asset?.kind === 'video',
+        work: slide.asset?.workUrl || null,
+        crop: story?.effectiveCrop || null,
+        texts: story?.texts || [],
+      };
+    }));
     setSlidesChanged(false);
+    setStoryTexts(value.variants.find((variant) => variant.format === '9:16')?.texts || []);
+    setStoryTextsChanged(false);
     setLayoutChoice(value.layout ? { id: value.layout.id, key: value.layout.key } : null);
     setLayoutChanged(false);
     setLayoutRefresh(false);
@@ -187,14 +207,16 @@ export default function SocialPostScreen() {
       updatedAt: detail.post.updatedAt,
       caption,
       hashtags: normalizeHashtags(hashtags),
-      ...(textChanged || mainChanged ? {
+      ...(textChanged || mainChanged || storyTextsChanged ? {
         variants: baseVariants.map((variant) => ({
           format: variant.format, assetId: mainChanged ? mainAsset?.id || null : variant.assetId, crop: mainChanged ? null : variant.crop,
           headline, subline, style, kicker,
+          // Napisy na relacji (u508) — okładka 9:16; pozostałe formaty bez zmian.
+          ...(storyTextsChanged && variant.format === '9:16' ? { texts: storyTexts } : {}),
         })),
       } : {}),
-      // Karuzela: kolejność zdjęć (kadry zapisane w CRM albo na Macu zostają; nowe zdjęcia — propozycja kadru).
-      ...(slidesChanged ? { slides: slides.map((slide) => ({ assetId: slide.assetId })) } : {}),
+      // Karuzela: kolejność zdjęć (kadry zapisane w CRM albo na Macu zostają; nowe zdjęcia — propozycja kadru) i napisy klatek relacji.
+      ...(slidesChanged || storyTextsChanged ? { slides: slides.map((slide) => ({ assetId: slide.assetId, texts: { '9:16': slide.texts || [] } })) } : {}),
       // Układ i kolaż (kadry zapisane w CRM albo na Macu zostają; nowe zdjęcia — propozycja kadru w proporcjach miejsca).
       ...(layoutChanged ? { layout: layoutChoice ? { ...layoutChoice, ...(layoutRefresh ? { refresh: true } : {}) } : null } : {}),
       ...(layoutChanged || collageChanged ? { slots: collage.map((item) => ({ slot: item.slot, assetId: item.assetId })) } : {}),
@@ -312,6 +334,29 @@ export default function SocialPostScreen() {
   }
 
   const editable = detail.access.create && socialPostEditable(detail.post.status);
+  // Napisy na relacji (u508): okładka 9:16 i kolejne klatki (wideo — bez napisów).
+  const storyVariant = detail.canvas ? null : detail.variants.find((variant) => variant.format === '9:16') || null;
+  const storyFrames: StoryTextFrame[] = storyVariant ? [
+    {
+      key: 'cover', label: slides.length ? '1 · okładka' : 'Relacja', video: storyVariant.asset?.kind === 'video', texts: storyTexts,
+      photo: storyVariant.asset?.workUrl ? { uri: storyVariant.asset.workUrl, crop: storyVariant.effectiveCrop || null } : null,
+      overlay: storyOverlays.cover,
+    },
+    ...slides.map((slide, index) => ({
+      key: `${slide.assetId}-${index}`, label: String(index + 2), video: Boolean(slide.video), texts: slide.texts || [],
+      photo: slide.work ? { uri: slide.work, crop: slide.crop || null } : slide.image ? { uri: slide.image, crop: null } : null,
+      overlay: storyOverlays.blank,
+    })),
+  ] : [];
+  const storyTextCount = storyFrames.reduce((sum, frame) => sum + (frame.video ? 0 : frame.texts.length), 0);
+  const openStoryTexts = () => {
+    setStoryTextsOpen(true);
+    // Warstwa szablonu do podglądu (bez napisów): okładka z tytułem i podpisem, kolejne klatki — sam styl. Układ okładki — bez warstwy.
+    const base = { companyId: detail.post.companyId, templateId: detail.post.templateId, format: '9:16' as SocialFormat, style };
+    setStoryOverlays({ cover: layoutChoice ? null : undefined, blank: slides.length ? undefined : null });
+    if (!layoutChoice) void socialOverlay({ ...base, headline, subline, kicker }).then((cover) => setStoryOverlays((current) => ({ ...current, cover })));
+    if (slides.length) void socialOverlay({ ...base, headline: '', subline: '', kicker: '' }).then((blank) => setStoryOverlays((current) => ({ ...current, blank })));
+  };
   const problems = Array.from(new Set([...detail.problems.submit, ...detail.problems.publish]));
   const assets = Array.from(new Map([
     ...detail.variants.filter((variant) => variant.asset).map((variant) => [variant.asset!.id, variant.asset!] as const),
@@ -607,6 +652,19 @@ export default function SocialPostScreen() {
               )}
             </ScrollView>
             {slidesChanged && <Text style={styles.muted}>Zapisz post — serwer wygeneruje grafiki karuzeli (ten sam styl co okładka, bez tekstów).</Text>}
+          </View>
+        )}
+
+        {storyFrames.some((frame) => !frame.video) && (editable || storyTextCount > 0) && (
+          <View style={styles.section}>
+            <Text style={styles.label}>Napisy na relacji{storyTextCount ? ` — ${storyTextCount}` : ''}</Text>
+            {editable && (
+              <TouchableOpacity style={styles.link} onPress={openStoryTexts} accessibilityRole="button">
+                <Feather name="type" size={14} color={colors.primary.gold} />
+                <Text style={styles.linkText}>{storyTextCount ? 'Edytuj napisy' : 'Dodaj napisy'}</Text>
+              </TouchableOpacity>
+            )}
+            {storyTextsChanged && <Text style={styles.muted}>Zapisz post — serwer wypali napisy w grafice relacji.</Text>}
           </View>
         )}
 
@@ -945,12 +1003,23 @@ export default function SocialPostScreen() {
           return;
         }
         if (slides.length >= SOCIAL_LIMITS.slides) return;
-        setSlides((current) => [...current, { assetId: asset.id, image: asset.thumbnailUrl, video: asset.kind === 'video' }]);
+        setSlides((current) => [...current, { assetId: asset.id, image: asset.thumbnailUrl, video: asset.kind === 'video', work: asset.workUrl, crop: null, texts: [] }]);
         setSlidesChanged(true);
         setDirty(true);
       }} />
 
       {videoPreview && <ChatVideoPreview uri={videoPreview} onClose={() => setVideoPreview(null)} />}
+
+      {storyTextsOpen && (
+        <SocialStoryTextsModal frames={storyFrames} onClose={() => setStoryTextsOpen(false)} onDone={(all) => {
+          setStoryTextsOpen(false);
+          if (JSON.stringify(all) === JSON.stringify(storyFrames.map((frame) => frame.texts))) return;
+          setStoryTexts(all[0] || []);
+          setSlides((current) => current.map((slide, index) => ({ ...slide, texts: all[index + 1] || [] })));
+          setStoryTextsChanged(true);
+          setDirty(true);
+        }} />
+      )}
 
       <Modal visible={busy !== null} transparent animationType="fade">
         <View style={styles.modalBackdrop}>

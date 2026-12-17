@@ -315,6 +315,79 @@ export function socialStoryVideoProblem(ms: number | null | undefined): string |
   return null;
 }
 
+// Napisy na relacji (u508) ------------------------------------------------------------------------------------------------
+
+/** Tło napisu: brak, pasek w kolorze napisu (tekst w kontrastowym kolorze — jak w Instagramie), cień pod tekstem. */
+export type SocialStoryTextBackground = 'none' | 'box' | 'shadow';
+/** Font napisu z księgi znaku: tytułowy albo podpisu. */
+export type SocialStoryTextFont = 'title' | 'caption';
+/**
+ * Napis na grafice relacji (9:16): środek (`x`, `y`) w ułamkach szerokości i wysokości grafiki, wielkość w px przy szerokości
+ * 1080 px, kolor `#rrggbb`. Kilka linii — znak nowej linii; szerokość najwyżej 88% grafiki (dłuższy tekst się zawija).
+ */
+export type SocialStoryText = {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  background: SocialStoryTextBackground;
+  font: SocialStoryTextFont;
+};
+
+export const SOCIAL_STORY_TEXT_LIMITS = { count: 6, length: 140, lines: 4, minSize: 28, maxSize: 200, defaultSize: 76, step: 8 } as const;
+/** Kolory napisów (jak paleta w Instagramie: biały, czarny, złoty marki i kilka wyrazistych). */
+export const SOCIAL_STORY_TEXT_COLORS = ['#ffffff', '#111111', '#d3bb73', '#ffd60a', '#ff453a', '#ff2d92', '#0a84ff', '#30d158'] as const;
+export const SOCIAL_STORY_TEXT_BACKGROUNDS: Record<SocialStoryTextBackground, string> = { none: 'Bez tła', box: 'Tło', shadow: 'Cień' };
+export const SOCIAL_STORY_TEXT_FONTS: Record<SocialStoryTextFont, string> = { title: 'Tytuł', caption: 'Podpis' };
+
+const storyTextNumber = (value: unknown, fallback: number, min: number, max: number) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+};
+
+/** Napisy z żądania albo bazy: najwyżej 6, tekst do 140 znaków i 4 linii, położenie w kadrze, wielkość, kolor z `#rrggbb`. */
+export function normalizeSocialStoryTexts(value: unknown): SocialStoryText[] {
+  if (!Array.isArray(value)) return [];
+  const result: SocialStoryText[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || result.length >= SOCIAL_STORY_TEXT_LIMITS.count) continue;
+    const row = item as Record<string, unknown>;
+    const lines = String(row.text ?? '').replace(/\r\n?/g, '\n').split('\n').map((line) => line.replace(/\s+/g, ' ').trim());
+    const text = lines.filter((line, index) => line || (index > 0 && index < lines.length - 1)).slice(0, SOCIAL_STORY_TEXT_LIMITS.lines)
+      .join('\n').trim().slice(0, SOCIAL_STORY_TEXT_LIMITS.length);
+    if (!text) continue;
+    const color = String(row.color ?? '').toLowerCase();
+    const id = String(row.id ?? '').replace(/[^a-z0-9-]/gi, '').slice(0, 40) || `t${result.length + 1}`;
+    result.push({
+      id: result.some((entry) => entry.id === id) ? `${id}-${result.length + 1}` : id,
+      text,
+      x: Math.round(storyTextNumber(row.x, 0.5, 0, 1) * 10000) / 10000,
+      y: Math.round(storyTextNumber(row.y, 0.5, 0, 1) * 10000) / 10000,
+      size: Math.round(storyTextNumber(row.size, SOCIAL_STORY_TEXT_LIMITS.defaultSize, SOCIAL_STORY_TEXT_LIMITS.minSize, SOCIAL_STORY_TEXT_LIMITS.maxSize)),
+      color: /^#[0-9a-f]{6}$/.test(color) ? color : '#ffffff',
+      background: row.background === 'box' || row.background === 'shadow' ? row.background : 'none',
+      font: row.font === 'caption' ? 'caption' : 'title',
+    });
+  }
+  return result;
+}
+
+/** Kolor tekstu na tle w kolorze napisu: czarny na jasnym, biały na ciemnym. */
+export function socialStoryTextContrast(color: string): string {
+  const hex = /^#[0-9a-f]{6}$/i.test(color) ? color.slice(1) : 'ffffff';
+  const [r, g, b] = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? '#111111' : '#ffffff';
+}
+
+/** Nowy napis na środku kadru (biały, font tytułowy, cień — czytelny na każdym zdjęciu). */
+export function newSocialStoryText(existing: SocialStoryText[], text = 'Napis'): SocialStoryText {
+  let index = existing.length + 1;
+  while (existing.some((item) => item.id === `t${index}`)) index += 1;
+  return { id: `t${index}`, text, x: 0.5, y: 0.5 + Math.min(0.3, existing.length * 0.08), size: SOCIAL_STORY_TEXT_LIMITS.defaultSize, color: '#ffffff', background: 'shadow', font: 'title' };
+}
+
 // Kadry ------------------------------------------------------------------------------------------------------------------
 
 export type SocialCrop = { x: number; y: number; w: number; h: number };

@@ -5,7 +5,7 @@ import {
   SOCIAL_LIMITS, isSocialVideoType, socialStoryVideoProblem,
   type SocialAccess, type SocialAssetStatus, type SocialBrandInterest, type SocialChannel, type SocialCommentPlatform, type SocialConsentSource,
   type SocialCrop, type SocialFormat, type SocialGraphicStyle, type SocialMention, type SocialMetricValues, type SocialPlace, type SocialPostAction,
-  type SocialPostStatus, type SocialPostTags,
+  type SocialPostStatus, type SocialPostTags, type SocialStoryText,
 } from './socialShared';
 
 /*
@@ -113,11 +113,17 @@ export type SocialVariant = {
   renderedAt: string | null; upToDate: boolean; asset: SocialAssetItem | null;
   /** Styl grafiki i napis nad tytułem (starszy serwer — brak). */
   style?: SocialGraphicStyle; kicker?: string;
+  /** Kadr użyty w grafice (własny, propozycja albo środek) i napisy na relacji (u508; starszy serwer — brak). */
+  effectiveCrop?: SocialCrop | null; texts?: SocialStoryText[];
 };
 /** Kolejne zdjęcie karuzeli (pozycja 1–9; okładka to `variants`) z grafikami w formatach feedu. */
 export type SocialSlide = {
   position: number; assetId: string; asset: SocialAssetItem | null;
-  formats: Array<{ format: SocialFormat; crop: SocialCrop | null; renderedUrl: string | null; upToDate: boolean }>;
+  formats: Array<{
+    format: SocialFormat; crop: SocialCrop | null; renderedUrl: string | null; upToDate: boolean;
+    /** Kadr użyty w grafice i napisy klatki relacji (u508; starszy serwer — brak). */
+    effectiveCrop?: SocialCrop | null; texts?: SocialStoryText[];
+  }>;
 };
 /** Układ grafiki do wyboru (układ marki — `id`, gotowy — `key`); `slots` — liczba zdjęć (kolejne niż pierwsze — kolaż). */
 export type SocialLayoutOption = {
@@ -237,6 +243,41 @@ export async function socialPost<T>(op: string, body: Record<string, unknown>): 
     throw new Error('Brak połączenia. Spróbuj ponownie za chwilę.');
   }
   return parse<T>(response);
+}
+
+/**
+ * Warstwa grafiki bez zdjęcia (PNG, przezroczyste tło — logo, przyciemnienia, tytuł i podpis) z serwera, jak podgląd na żywo
+ * na Macu: ten sam HTML i Chromium co render. Edytor napisów relacji (u508) kładzie ją na zdjęciu w kadrze. Wynik jako
+ * `data:` URI (kilka ostatnich w pamięci); `null` — brak szablonu albo połączenia (podgląd bez warstwy).
+ */
+const overlayCache = new Map<string, string>();
+export async function socialOverlay(body: {
+  companyId: string; templateId: string | null; format: SocialFormat; headline: string; subline: string; style: SocialGraphicStyle; kicker: string;
+}): Promise<string | null> {
+  const key = JSON.stringify(body);
+  const cached = overlayCache.get(key);
+  if (cached) return cached;
+  try {
+    const response = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { ...(await headers(true)), Accept: 'image/png' },
+      body: JSON.stringify({ ...body, op: 'overlay' }),
+    });
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    const uri = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    if (!uri || !uri.startsWith('data:image/')) return null;
+    overlayCache.set(key, uri);
+    if (overlayCache.size > 6) overlayCache.delete(overlayCache.keys().next().value as string);
+    return uri;
+  } catch {
+    return null;
+  }
 }
 
 export type PickedPhoto = {
