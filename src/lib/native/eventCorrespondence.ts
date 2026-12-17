@@ -133,7 +133,7 @@ async function senderAccount(ctx: NativeContext, accountId: unknown) {
 async function preview(ctx: NativeContext, eventId: string, body: Row) {
   const account = await senderAccount(ctx, body.accountId);
   const [recipient, quote] = await Promise.all([loadEventMailRecipient(ctx.supabase, eventId), replyQuote(ctx, body.replyId)]);
-  const html = await composeEventEmail(ctx, account.id, String(body.subject || ''), String(body.text || ''), body.replyId ? '' : recipient.name);
+  const html = await composeEventEmail(ctx, account.id, String(body.subject || ''), String(body.text || ''), body.replyId ? '' : recipient.name, body.html);
   return { html: emailPreviewDocument(`${html}${quote.html}`) };
 }
 
@@ -162,7 +162,7 @@ export async function sendCorrespondenceEmail(ctx: NativeContext, accessToken: s
     scheduledAt = date.toISOString();
   }
   const [recipient, quote] = await Promise.all([loadEventMailRecipient(ctx.supabase, eventId), replyQuote(ctx, body.replyId)]);
-  const html = await composeEventEmail(ctx, account.id, subject, message, body.replyId ? '' : recipient.name);
+  const html = await composeEventEmail(ctx, account.id, subject, message, body.replyId ? '' : recipient.name, body.html);
   const result = await dispatchCrmEmail({
     accessToken,
     functionName: 'send-email',

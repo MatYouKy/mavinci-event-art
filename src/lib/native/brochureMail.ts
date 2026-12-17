@@ -1,7 +1,7 @@
 import 'server-only';
 import type { NativeContext } from './auth';
 import { fail } from './offers';
-import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
+import { emailPreviewDocument, mailContentHtml } from './messages';
 import { sendingAccounts } from './offerActions';
 import { brochureAccess } from './brochures';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
@@ -22,6 +22,8 @@ const uuid = (value: unknown, message: string) => {
   return id;
 };
 const text = (value: unknown) => (value == null ? '' : String(value));
+/** Najdłuższa treść przygotowanej wysyłki (`bodyHtml` w `/bridge/brochures/deliveries`). */
+const BROCHURE_BODY_LIMIT = 2_000_000;
 
 export const BROCHURE_MAIL_SUBJECT = 'Propozycja współpracy eventowej — Mavinci';
 export const BROCHURE_MAIL_TEXT = 'Dzień dobry,\n\nw załączeniu przesyłam broszurę z propozycją współpracy oraz zakresem usług eventowych Mavinci.\n\n'
@@ -67,7 +69,10 @@ export async function brochureMailCompose(ctx: NativeContext, body: Row) {
   return composeBrochureEmail(ctx, text(brochure.my_company_id) || null, body);
 }
 
-/** Treść wiadomości z broszurą (szablon i stopka marki broszury, skrzynka nadawcy) — wysyłka nowej i zapisanej wersji PDF. */
+/**
+ * Treść wiadomości z broszurą (szablon i stopka marki broszury, skrzynka nadawcy) — wysyłka nowej i zapisanej wersji PDF.
+ * `html` — treść z formatowaniem z okna na Macu (u512, `mailContentHtml`); bez niej `text` jako zwykły tekst.
+ */
 export async function composeBrochureEmail(ctx: NativeContext, companyId: string | null, body: Row) {
   const accounts = await sendingAccounts(ctx);
   const account = accounts.find((item) => item.id === text(body.accountId));
@@ -82,13 +87,17 @@ export async function composeBrochureEmail(ctx: NativeContext, companyId: string
     employeeId: ctx.employee.id,
     companyId,
     emailAccountId: account!.id,
-    content: plainTextToEmailHtml(content),
+    content: mailContentHtml(content, body.html),
     contentIsHtml: true,
     subject,
     recipientName: text(body.recipientName).trim() || undefined,
     signatureHtml: signature.html,
     purpose: 'offer',
   } as any);
+  // Przygotowana wysyłka (`/bridge/brochures/deliveries`) przyjmuje treść do 2 000 000 znaków — obrazy w treści ją powiększają.
+  if (String(result.html || '').length > BROCHURE_BODY_LIMIT) {
+    fail('Obrazy w treści są za duże dla wiadomości z broszurą. Zmniejsz albo usuń część obrazów (np. rozmiar „Mały”).');
+  }
   return { bodyHtml: result.html, html: emailPreviewDocument(result.html) };
 }
 

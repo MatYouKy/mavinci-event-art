@@ -431,7 +431,7 @@ async function senderAccount(ctx: NativeContext, accountId: unknown) {
 async function emailPreview(ctx: NativeContext, scope: CalcScope, body: Row) {
   await ownCalculation(ctx, scope, String(body.calculationId || ''));
   const account = await senderAccount(ctx, body.accountId);
-  const email = await composeOfferEmail(ctx, account.id, String(body.subject || ''), String(body.text || ''), '');
+  const email = await composeOfferEmail(ctx, account.id, String(body.subject || ''), String(body.text || ''), '', body.html);
   return { html: emailPreviewDocument(email.html) };
 }
 
@@ -491,7 +491,7 @@ async function sendEmail(ctx: NativeContext, accessToken: string, scope: CalcSco
     }
   }
   attachments.push(...extraAttachments);
-  const email = await composeOfferEmail(ctx, account.id, subject, message, '');
+  const email = await composeOfferEmail(ctx, account.id, subject, message, '', body.html);
   const result = await dispatchCrmEmail({
     accessToken,
     functionName: 'send-email',

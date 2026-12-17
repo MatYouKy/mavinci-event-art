@@ -1163,6 +1163,9 @@ enum InquiryClientMail {
     @State private var bcc = ""
     @State private var subject = ""
     @State private var text = ""
+    /// Treść z formatowaniem (listy, justowanie… — u512) do podglądu i wysyłki; `text` — ta sama treść jako zwykły tekst.
+    @State private var html = ""
+    @StateObject private var editor = MailEditorController(initialHTML: "")
     /// Pliki z komputera (także przeciągnięte na okno) i z Dysku (`MailAttachmentsSection`).
     @State private var attachments: [AttachmentFile] = []
     @State private var attachmentNote: String?
@@ -1191,13 +1194,15 @@ enum InquiryClientMail {
                         TextField("Temat:", text: $subject, prompt: Text("Temat wiadomości"))
                     }
                     Section {
-                        TextEditor(text: $text).font(.body).frame(minHeight: 220)
+                        MailBodyEditor(controller: editor, text: $text, html: $html, height: 280, disabled: working != nil) { urls in
+                            attachmentNote = AttachmentFile.add(urls, to: &attachments)
+                        }
                         HStack {
                             Text("Stopka i szablon wybranej skrzynki zostaną dodane automatycznie — zobacz „Podgląd”.").font(.caption).foregroundStyle(.secondary)
                             Spacer()
                             Button { Task { await improve() } } label: { Label("Popraw z AI", systemImage: "sparkles") }
                                 .disabled(working != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .help("AI poprawi język i ton — bez dopisywania cen, terminów ani obietnic")
+                                .help("AI poprawi język i ton — bez dopisywania cen, terminów ani obietnic. Poprawiony tekst zastąpi treść razem z formatowaniem.")
                         }
                     } header: { Text("Wiadomość:") }
                     Section("Załączniki:") {
@@ -1231,7 +1236,7 @@ enum InquiryClientMail {
             }
             .padding(16)
         }
-        .frame(minWidth: 720, idealWidth: 760, minHeight: 640, idealHeight: 760)
+        .frame(minWidth: 720, idealWidth: 760, minHeight: 640, idealHeight: 820)
         .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && working != "send")
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
@@ -1256,7 +1261,7 @@ enum InquiryClientMail {
             accountId = next.accountId
             to = next.to
             subject = next.subject
-            text = next.text
+            setContent(next.text)
         } catch {
             loadProblem = store.failureText(error, "Nie udało się przygotować wiadomości.")
         }
@@ -1268,11 +1273,18 @@ enum InquiryClientMail {
         do {
             let improved = try await store.workspacePost(InquiryImproved.self, "workspaceEmailImprove", inquiryID,
                                                          ["subject": .string(subject), "text": .string(text)], timeout: 120, refresh: false)
-            if !improved.text.isEmpty { text = improved.text }
+            if !improved.text.isEmpty { setContent(improved.text) }
             if !improved.subject.isEmpty { subject = improved.subject }
         } catch {
             problem = store.failureText(error, "Nie udało się poprawić wiadomości.")
         }
+    }
+
+    /// Treść z serwera (szkic, poprawka AI) — zwykły tekst w edytorze.
+    private func setContent(_ value: String) {
+        text = value
+        html = MailEditorText.html(value)
+        editor.replaceContent(html)
     }
 
     private func showPreview() async {
@@ -1280,7 +1292,8 @@ enum InquiryClientMail {
         defer { working = nil }
         do {
             let reply = try await store.workspacePost([String: JSONValue].self, "workspaceEmailPreview", inquiryID,
-                                                      ["accountId": .string(accountId), "subject": .string(subject), "text": .string(text)], refresh: false)
+                                                      ["accountId": .string(accountId), "subject": .string(subject), "text": .string(text), "html": .string(html)],
+                                                      refresh: false)
             previewHTML = reply["html"]?.text ?? ""
         } catch {
             problem = store.failureText(error, "Nie udało się przygotować podglądu.")
@@ -1293,13 +1306,13 @@ enum InquiryClientMail {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { problem = "Wypełnij wszystkie pola"; return }
         guard setup?.accounts.contains(where: { $0.id == accountId }) == true else { problem = "Wybierz konto, z którego chcesz wysłać wiadomość"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
-        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
+        if let limit = MailBodyLimits.problem(html: html, attachments: attachments) { problem = limit; return }
         working = "send"; problem = nil
         defer { working = nil }
         do {
             var body: [String: JSONValue] = [
                 "accountId": .string(accountId), "to": .string(to), "cc": .string(cc), "bcc": .string(bcc),
-                "subject": .string(subject), "text": .string(text), "attachments": try AttachmentFile.payload(attachments),
+                "subject": .string(subject), "text": .string(text), "html": .string(html), "attachments": try AttachmentFile.payload(attachments),
             ]
             if scheduled { body["scheduledAt"] = .string(MeetingDates.iso(scheduledAt)) }
             _ = try await store.workspacePost([String: JSONValue].self, "workspaceEmailSend", inquiryID, body, timeout: 180)

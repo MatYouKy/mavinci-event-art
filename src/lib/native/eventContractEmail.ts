@@ -2,7 +2,7 @@ import 'server-only';
 import type { NativeContext } from './auth';
 import { registerEventActions, registerEventQueries } from './eventTabs';
 import { sendingAccounts } from './offerActions';
-import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
+import { emailPreviewDocument, mailContentHtml } from './messages';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import { linkEventEmail } from '@/lib/CRM/events/eventCorrespondence';
@@ -69,14 +69,17 @@ async function senderAccount(ctx: NativeContext, accountId: unknown) {
   return account;
 }
 
-/** Treść jak `buildUnifiedEmailHtml` z celem „contract”: szablon i stopka firmy skrzynki nadawczej. */
-async function composeContractEmail(ctx: NativeContext, accountId: string, subject: string, text: string, recipientName: string) {
+/**
+ * Treść jak `buildUnifiedEmailHtml` z celem „contract”: szablon i stopka firmy skrzynki nadawczej. `html` — treść
+ * z formatowaniem z okna na Macu (u512, `mailContentHtml`); bez niej `text` jako zwykły tekst.
+ */
+async function composeContractEmail(ctx: NativeContext, accountId: string, subject: string, text: string, recipientName: string, html?: unknown) {
   const signature = await buildCompanySignatureHtml({ client: ctx.supabase, employeeId: ctx.employee.id, emailAccountId: accountId } as any);
   const result = await buildCompanyEmailBody({
     client: ctx.supabase,
     employeeId: ctx.employee.id,
     emailAccountId: accountId,
-    content: plainTextToEmailHtml(text),
+    content: mailContentHtml(text, html),
     contentIsHtml: true,
     subject,
     recipientName,
@@ -151,7 +154,7 @@ async function emailPreview(ctx: NativeContext, eventId: string, body: Row) {
   await sendableContract(ctx, eventId, String(body.contractId || ''));
   const account = await senderAccount(ctx, body.accountId);
   const client = await eventClient(ctx, eventId);
-  const html = await composeContractEmail(ctx, account.id, String(body.subject || ''), String(body.text || ''), client.name);
+  const html = await composeContractEmail(ctx, account.id, String(body.subject || ''), String(body.text || ''), client.name, body.html);
   return { html: emailPreviewDocument(html) };
 }
 
@@ -216,7 +219,7 @@ export async function sendContractEmail(ctx: NativeContext, accessToken: string,
   }
   attachments.push(...extraAttachments);
   const client = await eventClient(ctx, eventId);
-  const html = await composeContractEmail(ctx, account.id, subject, message, client.name);
+  const html = await composeContractEmail(ctx, account.id, subject, message, client.name, body.html);
   const result = await dispatchCrmEmail({
     accessToken,
     functionName: 'send-email',

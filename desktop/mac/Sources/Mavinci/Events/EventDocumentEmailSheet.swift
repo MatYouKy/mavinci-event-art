@@ -6,7 +6,8 @@ import SwiftUI
 // dodatkowe pliki eventu oraz pliki z komputera (także przeciągnięte na okno) i z Dysku (`MailAttachmentsSection`), wysyłka
 // teraz albo zaplanowana. Wiadomość trafia do zakładki „Korespondencja” eventu.
 // Serwer: `emailSetup` (zakładki „agenda” / „wedding”), `emailPreview` i `sendEventDocumentEmail`
-// w `src/lib/native/eventDocumentEmail.ts` (wysyłka `op=documentEmail` w `/bridge/native/v1/events/card`).
+// w `src/lib/native/eventDocumentEmail.ts` (wysyłka `op=documentEmail` w `/bridge/native/v1/events/card`). Treść z formatowaniem
+// jak w Thunderbirdzie — `MailBodyEditor` (u512).
 
 enum EventDocumentEmailKind: String, Identifiable {
     case agenda
@@ -45,12 +46,14 @@ struct EventDocumentEmailSetup: Decodable {
 
 extension EventCardStore {
     /// Podgląd wiadomości ze stopką i szablonem skrzynki (bez zapisu).
-    func documentEmailPreview(_ eventID: String, kind: EventDocumentEmailKind, accountId: String, subject: String, text: String) async throws -> String {
+    func documentEmailPreview(_ eventID: String, kind: EventDocumentEmailKind, accountId: String, subject: String, text: String,
+                              html: String = "") async throws -> String {
         guard let api else { throw AppError.configuration }
         struct Reply: Decodable { let html: String }
         let body: [String: JSONValue] = [
             "op": .string("tabAction"), "id": .string(eventID), "eventId": .string(eventID), "tab": .string(kind.tab),
             "action": .string("emailPreview"), "accountId": .string(accountId), "subject": .string(subject), "text": .string(text),
+            "html": .string(html),
         ]
         return try JSONDecoder().decode(Reply.self, from: try await api.post("/events/card", body)).html
     }
@@ -58,7 +61,7 @@ extension EventCardStore {
     /// Wysyłka albo zaplanowanie (pliki eventu `fileIds` pobiera serwer, pliki z komputera i z Dysku idą w `attachments`);
     /// zwraca komunikat jak w CRM (z ostrzeżeniem serwera pocztowego, gdy jest).
     func sendDocumentEmail(_ eventID: String, kind: EventDocumentEmailKind, accountId: String, to: String, cc: String, bcc: String,
-                           subject: String, text: String, fileIDs: [String], scheduledAt: Date?,
+                           subject: String, text: String, html: String = "", fileIDs: [String], scheduledAt: Date?,
                            attachments: [AttachmentFile] = []) async throws -> String {
         guard let api, let workspace, workspace.canWrite else {
             throw NativeFailure(status: 0, message: "Wysyłka wymaga połączenia z serwerem CRM.", fieldErrors: [:])
@@ -67,7 +70,7 @@ extension EventCardStore {
         var body: [String: JSONValue] = [
             "op": .string("documentEmail"), "id": .string(eventID), "document": .string(kind.rawValue),
             "accountId": .string(accountId), "to": .string(to), "cc": .string(cc), "bcc": .string(bcc), "subject": .string(subject),
-            "text": .string(text), "fileIds": .array(fileIDs.map { JSONValue.string($0) }),
+            "text": .string(text), "html": .string(html), "fileIds": .array(fileIDs.map { JSONValue.string($0) }),
             "scheduledAt": scheduledAt.map { JSONValue.string(MeetingDates.iso($0)) } ?? .null,
         ]
         if !attachments.isEmpty { body["attachments"] = try AttachmentFile.payload(attachments) }
@@ -98,6 +101,9 @@ extension EventCardStore {
     @State private var bcc = ""
     @State private var subject = ""
     @State private var text = ""
+    /// Treść z formatowaniem (u512) do podglądu i wysyłki; `text` — ta sama treść jako zwykły tekst.
+    @State private var html = ""
+    @StateObject private var editor = MailEditorController(initialHTML: "")
     @State private var scheduled = false
     @State private var scheduledAt = ComposeSheet.defaultSchedule
     @State private var includeFiles = false
@@ -147,7 +153,7 @@ extension EventCardStore {
             }
             .padding(16).crmBar()
         }
-        .frame(minWidth: 720, idealWidth: 780, minHeight: 640, idealHeight: 740)
+        .frame(minWidth: 720, idealWidth: 780, minHeight: 640, idealHeight: 800)
         .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
@@ -182,7 +188,9 @@ extension EventCardStore {
                 TextField("Temat:", text: $subject, prompt: Text("Temat wiadomości"))
             }
             Section("Wiadomość:") {
-                TextEditor(text: $text).font(.body).frame(minHeight: 160)
+                MailBodyEditor(controller: editor, text: $text, html: $html, disabled: sending) { urls in
+                    attachmentNote = AttachmentFile.add(urls, to: &attachments)
+                }
                 Text("Stopka i szablon wybranej skrzynki zostaną dodane automatycznie — zobacz „Podgląd”.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Załączniki") {
@@ -251,6 +259,8 @@ extension EventCardStore {
             to = next.to
             subject = next.subject
             text = next.text
+            html = MailEditorText.html(next.text)
+            editor.replaceContent(html)
             setup = next
         } catch {
             loadError = store.failureText(error, "Błąd podczas ładowania kont email")
@@ -261,7 +271,7 @@ extension EventCardStore {
         previewLoading = true
         defer { previewLoading = false }
         do {
-            previewHTML = try await store.documentEmailPreview(eventID, kind: kind, accountId: accountId, subject: subject, text: text)
+            previewHTML = try await store.documentEmailPreview(eventID, kind: kind, accountId: accountId, subject: subject, text: text, html: html)
         } catch {
             problem = store.failureText(error, "Nie udało się przygotować podglądu.")
         }
@@ -275,12 +285,12 @@ extension EventCardStore {
         if setup?.accounts.isEmpty == true { problem = "Nie masz skonfigurowanych kont pocztowych"; return }
         if accountId.isEmpty { problem = "Wybierz konto pocztowe nadawcy"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
-        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
+        if let limit = MailBodyLimits.problem(html: html, attachments: attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
             let notice = try await store.sendDocumentEmail(eventID, kind: kind, accountId: accountId, to: to.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                           cc: cc, bcc: bcc, subject: subject.trimmingCharacters(in: .whitespacesAndNewlines), text: text,
+                                                           cc: cc, bcc: bcc, subject: subject.trimmingCharacters(in: .whitespacesAndNewlines), text: text, html: html,
                                                            fileIDs: includeFiles ? Array(fileIDs) : [], scheduledAt: scheduled ? scheduledAt : nil,
                                                            attachments: attachments)
             await sent()

@@ -461,26 +461,28 @@ enum FinDeadlinesList: String, CaseIterable, Identifiable {
         return try JSONDecoder().decode(FinReminderSetup.self, from: try await api.get("/finance", query: ["op": "reminder", "invoice": invoiceID, "mode": mode.rawValue]))
     }
 
-    func reminderPreview(_ invoiceID: String, accountId: String, subject: String, text: String, recipientName: String,
+    /// `html` — treść z formatowaniem z edytora (u512); `text` — ta sama treść jako zwykły tekst.
+    func reminderPreview(_ invoiceID: String, accountId: String, subject: String, text: String, html: String = "", recipientName: String,
                          mode: FinEmailMode = .reminder) async throws -> String {
         struct Reply: Decodable { var html: String }
         guard let api else { throw AppError.configuration }
         let body: [String: JSONValue] = [
             "op": .string("reminderPreview"), "invoiceId": .string(invoiceID), "accountId": .string(accountId),
-            "subject": .string(subject), "text": .string(text), "recipientName": .string(recipientName), "mode": .string(mode.rawValue),
+            "subject": .string(subject), "text": .string(text), "html": .string(html), "recipientName": .string(recipientName),
+            "mode": .string(mode.rawValue),
         ]
         return try JSONDecoder().decode(Reply.self, from: try await api.post("/finance", body)).html
     }
 
     /// Wysyłka z PDF faktury i dodatkowymi plikami okna (`attachments` — z komputera i z Dysku).
     func reminderSend(_ invoiceID: String, accountId: String, to: String, cc: String, bcc: String, subject: String, text: String,
-                      recipientName: String, scheduledAt: Date?, mode: FinEmailMode = .reminder,
+                      html: String = "", recipientName: String, scheduledAt: Date?, mode: FinEmailMode = .reminder,
                       attachments: [AttachmentFile] = []) async throws -> FinReminderResult {
         guard let api else { throw AppError.configuration }
         var body: [String: JSONValue] = [
             "op": .string("reminderSend"), "invoiceId": .string(invoiceID), "accountId": .string(accountId), "to": .string(to),
-            "cc": .string(cc), "bcc": .string(bcc), "subject": .string(subject), "text": .string(text), "recipientName": .string(recipientName),
-            "mode": .string(mode.rawValue),
+            "cc": .string(cc), "bcc": .string(bcc), "subject": .string(subject), "text": .string(text), "html": .string(html),
+            "recipientName": .string(recipientName), "mode": .string(mode.rawValue),
         ]
         if let scheduledAt { body["scheduledAt"] = .string(MeetingDates.iso(scheduledAt)) }
         if !attachments.isEmpty { body["attachments"] = try AttachmentFile.payload(attachments) }

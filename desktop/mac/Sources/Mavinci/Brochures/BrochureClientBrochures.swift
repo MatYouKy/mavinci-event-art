@@ -73,13 +73,15 @@ extension BrochuresStore {
         return try Self.snakeDecoder.decode(BrochureSavedSetup.self, from: try await api.get("/brochures?op=savedSetup&id=\(generationId)"))
     }
 
-    /// Treść wiadomości zapisanej wersji (marka broszury, stopka skrzynki): `bodyHtml` do zapisu, `html` do podglądu.
-    func savedCompose(_ generationId: String, accountId: String, subject: String, text: String) async throws -> (bodyHtml: String, html: String) {
+    /// Treść wiadomości zapisanej wersji (marka broszury, stopka skrzynki): `bodyHtml` do zapisu, `html` do podglądu. `content` —
+    /// treść z formatowaniem z edytora (u512); `text` — ta sama treść jako zwykły tekst.
+    func savedCompose(_ generationId: String, accountId: String, subject: String, text: String,
+                      content: String = "") async throws -> (bodyHtml: String, html: String) {
         struct Reply: Decodable { var bodyHtml: String; var html: String }
         guard let api else { throw AppError.configuration }
         let body: [String: JSONValue] = [
             "op": .string("savedCompose"), "generationId": .string(generationId), "accountId": .string(accountId),
-            "subject": .string(subject), "text": .string(text),
+            "subject": .string(subject), "text": .string(text), "html": .string(content),
         ]
         let reply = try JSONDecoder().decode(Reply.self, from: try await api.post("/brochures", body))
         return (reply.bodyHtml, reply.html)
@@ -383,6 +385,9 @@ private struct SavedMailRoute: Identifiable {
     @State private var to = ""
     @State private var subject = ""
     @State private var text = ""
+    /// Treść z formatowaniem (u512) do podglądu i zapisu; `text` — ta sama treść jako zwykły tekst.
+    @State private var contentHTML = ""
+    @StateObject private var editor = MailEditorController(initialHTML: "")
     @State private var delivery: BrochureDelivery?
     @State private var previous: BrochureDelivery?
     @State private var editing = false
@@ -435,7 +440,7 @@ private struct SavedMailRoute: Identifiable {
         .sheet(item: $pdf) { file in OfferPdfViewer(file: file) }
     }
 
-    private var previewKey: String { "\(previewShown)|\(accountId)|\(subject)|\(text)|\(reviewing)" }
+    private var previewKey: String { "\(previewShown)|\(accountId)|\(subject)|\(contentHTML.hashValue)|\(reviewing)" }
 
     // MARK: Widoki
 
@@ -496,7 +501,7 @@ private struct SavedMailRoute: Identifiable {
     @ViewBuilder private func composer(_ setup: BrochureSavedSetup) -> some View {
         if editing {
             Section {
-                Text("Edytujesz przygotowaną wiadomość. Po zapisaniu ponownie sprawdzisz podgląd z aktualną stopką. Odbiorca i PDF pozostają bez zmian. Treść zapisze się jako zwykły tekst (formatowanie nadane w CRM nie zostanie zachowane).")
+                Text("Edytujesz przygotowaną wiadomość. Po zapisaniu ponownie sprawdzisz podgląd z aktualną stopką. Odbiorca i PDF pozostają bez zmian. Treść wraca do edycji jako zwykły tekst — formatowanie (np. listy) nadaj ponownie paskiem nad treścią.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } else if let previous {
@@ -522,7 +527,7 @@ private struct SavedMailRoute: Identifiable {
         }
         .disabled(locked)
         Section {
-            TextEditor(text: $text).font(.body).frame(minHeight: 170).disabled(locked)
+            MailBodyEditor(controller: editor, text: $text, html: $contentHTML, height: 240, disabled: locked)
             HStack {
                 Toggle("Podgląd ze stopką", isOn: $previewShown)
                 Spacer()
@@ -561,7 +566,7 @@ private struct SavedMailRoute: Identifiable {
                 TextEditor(text: $aiResult).font(.body).frame(minHeight: 140)
                 HStack {
                     Button("Zastąp treść propozycją") {
-                        text = aiResult.trimmingCharacters(in: .whitespacesAndNewlines)
+                        setContent(aiResult.trimmingCharacters(in: .whitespacesAndNewlines))
                         aiResult = ""
                         aiOpen = false
                         store.workspace?.succeed("Zastosowano propozycję. Możesz dalej edytować wiadomość przed wysłaniem.")
@@ -620,7 +625,7 @@ private struct SavedMailRoute: Identifiable {
             accountId = loaded.accounts.first?.id ?? ""
             to = loaded.to
             subject = loaded.subject
-            text = loaded.text
+            setContent(loaded.text)
             aiInstruction = loaded.aiInstruction
             delivery = loaded.delivery
             previous = loaded.previous
@@ -628,6 +633,13 @@ private struct SavedMailRoute: Identifiable {
         } catch {
             loadError = store.failureText(error, "Nie udało się otworzyć formularza wysyłki broszury.")
         }
+    }
+
+    /// Treść z serwera (szablon, zapisana wiadomość, propozycja AI) — zwykły tekst w edytorze.
+    private func setContent(_ value: String) {
+        text = value
+        contentHTML = MailEditorText.html(value)
+        editor.replaceContent(contentHTML)
     }
 
     private func report(_ failure: Error?, _ fallback: String) {
@@ -641,7 +653,8 @@ private struct SavedMailRoute: Identifiable {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         try? await Task.sleep(for: .milliseconds(400))
         guard !Task.isCancelled else { return }
-        if let result = try? await store.savedCompose(generationId, accountId: accountId, subject: subject, text: text), !Task.isCancelled {
+        if let result = try? await store.savedCompose(generationId, accountId: accountId, subject: subject, text: text, content: contentHTML),
+           !Task.isCancelled {
             previewHtml = result.html
         }
     }
@@ -654,7 +667,7 @@ private struct SavedMailRoute: Identifiable {
             let draft = try await store.savedEdit(delivery.id)
             accountId = draft.accountId
             subject = draft.subject
-            text = draft.text
+            setContent(draft.text)
             to = delivery.recipientEmail
             editing = true
             previewShown = false
@@ -702,7 +715,7 @@ private struct SavedMailRoute: Identifiable {
         error = nil
         var html = ""
         do {
-            html = try await store.savedCompose(generationId, accountId: accountId, subject: title, text: text).bodyHtml
+            html = try await store.savedCompose(generationId, accountId: accountId, subject: title, text: text, content: contentHTML).bodyHtml
             var body: [String: JSONValue]
             if let edited {
                 body = ["action": .string("update_saved"), "deliveryId": .string(edited.id), "emailAccountId": .string(accountId),

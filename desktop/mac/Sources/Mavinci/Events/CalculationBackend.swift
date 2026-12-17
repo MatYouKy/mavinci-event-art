@@ -18,6 +18,8 @@ struct CalculationEmailDraft {
     var scheduledAt: Date?
     /// Pliki z komputera (także przeciągnięte na okno) i z Dysku — wysyłane w `attachments` obok PDF i plików eventu.
     var attachments: [AttachmentFile] = []
+    /// Treść z formatowaniem z edytora (u512); `text` — ta sama treść jako zwykły tekst.
+    var html = ""
 }
 
 struct CalculationBackend {
@@ -77,11 +79,11 @@ struct CalculationBackend {
             logistics: { query, params in try await store.tabQueryData(eventID, "logistics", query, params) },
             previewEmail: { draft in
                 try await store.calculationEmailPreview(eventID, calculationID: draft.calculationID, accountId: draft.accountId,
-                                                        subject: draft.subject, text: draft.text)
+                                                        subject: draft.subject, text: draft.text, html: draft.html)
             },
             sendEmail: { draft in
                 try await store.sendCalculationEmail(eventID, calculationID: draft.calculationID, accountId: draft.accountId, to: draft.to,
-                                                     cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text,
+                                                     cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, html: draft.html,
                                                      fileIDs: draft.fileIDs, scheduledAt: draft.scheduledAt, attachments: draft.attachments)
             },
             failure: { error, fallback in store.failureText(error, fallback) },

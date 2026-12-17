@@ -71,13 +71,15 @@ extension OffersStore {
         try await readAction("/offers?op=eventSetup&id=\(id)", as: OfferEventSetup.self)
     }
 
-    fileprivate func emailFields(_ id: String, accountId: String, subject: String, text: String, recipientName: String) -> [String: JSONValue] {
-        ["id": .string(id), "accountId": .string(accountId), "subject": .string(subject), "text": .string(text), "recipientName": .string(recipientName)]
+    /// `html` — treść z formatowaniem z edytora (u512); `text` — ta sama treść jako zwykły tekst.
+    fileprivate func emailFields(_ id: String, accountId: String, subject: String, text: String, html: String, recipientName: String) -> [String: JSONValue] {
+        ["id": .string(id), "accountId": .string(accountId), "subject": .string(subject), "text": .string(text), "html": .string(html),
+         "recipientName": .string(recipientName)]
     }
 
-    func emailPreview(_ id: String, accountId: String, subject: String, text: String, recipientName: String) async throws -> String {
+    func emailPreview(_ id: String, accountId: String, subject: String, text: String, html: String = "", recipientName: String) async throws -> String {
         struct Reply: Decodable { var html: String }
-        var body = emailFields(id, accountId: accountId, subject: subject, text: text, recipientName: recipientName)
+        var body = emailFields(id, accountId: accountId, subject: subject, text: text, html: html, recipientName: recipientName)
         body["op"] = .string("emailPreview")
         return try await postAction(body, as: Reply.self).html
     }
@@ -92,10 +94,10 @@ extension OffersStore {
 
     /// Wysyłka (albo zaplanowanie) oferty z PDF i dodatkowymi plikami (`attachments` — z komputera i z Dysku); zwraca komunikat
     /// dla pracownika i ewentualne ostrzeżenie funkcji poczty.
-    func emailSend(_ id: String, accountId: String, to: String, cc: String, bcc: String, subject: String, text: String,
+    func emailSend(_ id: String, accountId: String, to: String, cc: String, bcc: String, subject: String, text: String, html: String = "",
                    recipientName: String, scheduledAt: Date?, attachments: [AttachmentFile] = []) async throws -> (notice: String, warning: String?) {
         struct Reply: Decodable { var scheduled: Bool; var scheduledAt: String?; var warning: String? }
-        var body = emailFields(id, accountId: accountId, subject: subject, text: text, recipientName: recipientName)
+        var body = emailFields(id, accountId: accountId, subject: subject, text: text, html: html, recipientName: recipientName)
         body["op"] = .string("emailSend")
         body["to"] = .string(to)
         body["cc"] = .string(cc)
@@ -138,6 +140,9 @@ extension OffersStore {
     @State private var bcc = ""
     @State private var subject = ""
     @State private var text = ""
+    /// Treść z formatowaniem (u512) do podglądu i wysyłki; `text` — ta sama treść jako zwykły tekst.
+    @State private var html = ""
+    @StateObject private var editor = MailEditorController(initialHTML: "")
     @State private var scheduled = false
     @State private var scheduledAt = ComposeSheet.defaultSchedule
     @State private var aiOpen = false
@@ -189,7 +194,7 @@ extension OffersStore {
             }
             .padding(16).crmBar()
         }
-        .frame(minWidth: 760, idealWidth: 820, minHeight: 680, idealHeight: 780)
+        .frame(minWidth: 760, idealWidth: 820, minHeight: 680, idealHeight: 840)
         .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
@@ -224,7 +229,9 @@ extension OffersStore {
                 TextField("Temat:", text: $subject, prompt: Text("Temat wiadomości"))
             }
             Section("Wiadomość:") {
-                TextEditor(text: $text).font(.body).frame(minHeight: 180).disabled(aiBusy)
+                MailBodyEditor(controller: editor, text: $text, html: $html, disabled: aiBusy || sending) { urls in
+                    attachmentNote = AttachmentFile.add(urls, to: &attachments)
+                }
                 HStack {
                     Text("Stopka i szablon wybranej skrzynki zostaną dodane automatycznie — zobacz „Podgląd”.").font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -265,10 +272,11 @@ extension OffersStore {
                 TextEditor(text: $aiResult).font(.body).frame(minHeight: 140)
                 HStack {
                     Button("Użyj propozycji") {
-                        text = aiResult.trimmingCharacters(in: .whitespacesAndNewlines)
+                        setContent(aiResult.trimmingCharacters(in: .whitespacesAndNewlines))
                         aiResult = ""
                         aiOpen = false
                     }
+                    .help("Propozycja zastąpi treść wiadomości razem z formatowaniem")
                     .buttonStyle(.borderedProminent)
                     .disabled(aiResult.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button("Odrzuć") { aiResult = "" }
@@ -286,18 +294,26 @@ extension OffersStore {
             accountId = next.accounts.first?.id ?? ""
             to = next.to
             subject = next.subject
-            text = next.text
+            setContent(next.text)
             setup = next
         } catch {
             loadError = store.failureText(error, "Nie udało się pobrać skrzynek pracownika")
         }
     }
 
+    /// Treść z serwera (szablon, propozycja AI) — zwykły tekst w edytorze.
+    private func setContent(_ value: String) {
+        text = value
+        html = MailEditorText.html(value)
+        editor.replaceContent(html)
+    }
+
     private func showPreview() async {
         previewLoading = true
         defer { previewLoading = false }
         do {
-            previewHTML = try await store.emailPreview(offerID, accountId: accountId, subject: subject, text: text, recipientName: setup?.recipientName ?? "")
+            previewHTML = try await store.emailPreview(offerID, accountId: accountId, subject: subject, text: text, html: html,
+                                                       recipientName: setup?.recipientName ?? "")
         } catch {
             problem = store.failureText(error, "Nie udało się przygotować podglądu.")
         }
@@ -321,11 +337,11 @@ extension OffersStore {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { problem = "Wprowadź treść wiadomości"; return }
         if accountId.isEmpty { problem = "Wybierz skrzynkę pracownika, z której ma zostać wysłana oferta"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
-        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
+        if let limit = MailBodyLimits.problem(html: html, attachments: attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
-            let result = try await store.emailSend(offerID, accountId: accountId, to: to, cc: cc, bcc: bcc, subject: subject, text: text,
+            let result = try await store.emailSend(offerID, accountId: accountId, to: to, cc: cc, bcc: bcc, subject: subject, text: text, html: html,
                                                    recipientName: setup?.recipientName ?? "", scheduledAt: scheduled ? scheduledAt : nil,
                                                    attachments: attachments)
             store.workspace?.succeed(result.notice)

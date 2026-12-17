@@ -3952,3 +3952,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Telefon**: karta relacji — klatki u góry z narzędziami na grafice (Aa, logo, kompozycja); edytor na całym ekranie — napis nad klawiaturą z kolorami i tłem, przeciąganie, dwa palce — wielkość, kosz, kompozycja w arkuszu, miniatury klatek; „Gotowe” zapisuje i generuje grafiki.
 - **CRM / Mac**: na podglądzie relacji przyciski „Aa” i logo (napis albo logo od razu na grafice).
 - **Serwer**: bez zmian (bez migracji).
+
+## u512 — Wiadomości do klienta: formatowanie treści jak w Thunderbirdzie
+
+- **Mac**: okna wiadomości do klienta (zapytanie, oferta, kalkulacja, umowa, agenda i Karta Weselna, korespondencja eventu, faktura i przypomnienie o płatności, broszura) — edytor z paskiem jak w „Nowej wiadomości”: wypunktowanie, numeracja, wcięcia, wyrównanie z justowaniem, pogrubienie, kolor, rozmiar, link, obraz w treści. Opis: `docs/mail-formatting.md`.
+- **CRM**: bez zmian (te okna już mają `UnifiedEmailComposer` z listami i justowaniem).
+- **Telefon**: bez zmian — treść jako zwykły tekst (jak cała poczta w aplikacji mobilnej).
+- **Serwer**: podgląd i wysyłka przyjmują `html` z edytora (`mailContentHtml` → `sanitizeMailContentHtml`), bez niego — zwykły tekst jak dotąd (bez migracji).

@@ -3,7 +3,8 @@ import SwiftUI
 // MARK: Broszury, część G3 — „Wyślij broszurę” (`SendBrochureEmailModal`, `BrochureRecipients`) i historia wysyłek
 // (`BrochureDeliveryHistory`). Każdy odbiorca dostaje osobną wiadomość i własny PDF; przygotowanie i wysyłka przez
 // `/bridge/brochures/deliveries` tokenem pracownika, jak w CRM. Serwer: `src/lib/native/brochureMail.ts`. Okno wysyłki i historia
-// działają w edytorze broszury i w karcie klienta (część G5, `BrochureClientBrochures.swift`).
+// działają w edytorze broszury i w karcie klienta (część G5, `BrochureClientBrochures.swift`). Treść z formatowaniem jak
+// w Thunderbirdzie — `MailBodyEditor` (u512).
 
 struct BrochureMailSetup: Decodable {
     struct Account: Decodable, Identifiable {
@@ -117,13 +118,15 @@ extension BrochuresStore {
         return try JSONDecoder().decode(BrochureMailSetup.self, from: try await api.get("/brochures?op=mailSetup&id=\(id)"))
     }
 
-    /// Treść wiadomości z szablonem i stopką: `bodyHtml` do wysyłki, `html` do podglądu.
-    func mailCompose(_ id: String, accountId: String, subject: String, text: String, recipientName: String) async throws -> (bodyHtml: String, html: String) {
+    /// Treść wiadomości z szablonem i stopką: `bodyHtml` do wysyłki, `html` do podglądu. `content` — treść z formatowaniem
+    /// z edytora (u512); `text` — ta sama treść jako zwykły tekst.
+    func mailCompose(_ id: String, accountId: String, subject: String, text: String, content: String = "",
+                     recipientName: String) async throws -> (bodyHtml: String, html: String) {
         struct Reply: Decodable { var bodyHtml: String; var html: String }
         guard let api else { throw AppError.configuration }
         let body: [String: JSONValue] = [
             "op": .string("mailCompose"), "id": .string(id), "accountId": .string(accountId), "subject": .string(subject),
-            "text": .string(text), "recipientName": .string(recipientName),
+            "text": .string(text), "html": .string(content), "recipientName": .string(recipientName),
         ]
         let reply = try JSONDecoder().decode(Reply.self, from: try await api.post("/brochures", body))
         return (reply.bodyHtml, reply.html)
@@ -204,6 +207,9 @@ extension BrochuresStore {
     @State private var accountId = ""
     @State private var subject = ""
     @State private var text = ""
+    /// Treść z formatowaniem (u512) do podglądu i wysyłki; `text` — ta sama treść jako zwykły tekst.
+    @State private var contentHTML = ""
+    @StateObject private var editor = MailEditorController(initialHTML: "")
     @State private var recipients: [BrochureRecipient] = []
     @State private var locked = false
     @State private var deliveries: [BrochureDelivery] = []
@@ -262,7 +268,7 @@ extension BrochuresStore {
                             ForEach(setup.accounts) { account in Text(account.label).tag(account.id) }
                         }
                         TextField("Temat", text: $subject)
-                        TextField("", text: $text, axis: .vertical).lineLimit(6...14).labelsHidden()
+                        MailBodyEditor(controller: editor, text: $text, html: $contentHTML, height: 240, disabled: locked || busy != nil)
                         Toggle("Podgląd wiadomości ze stopką", isOn: $previewShown)
                         if previewShown {
                             EmailWebView(html: previewHtml.isEmpty ? "<p style=\"font-family:-apple-system;color:#888\">Przygotowywanie podglądu…</p>" : previewHtml)
@@ -307,7 +313,7 @@ extension BrochuresStore {
         }
     }
 
-    private var previewKey: String { "\(previewShown)|\(accountId)|\(subject)|\(text)|\(recipients.first?.name ?? "")" }
+    private var previewKey: String { "\(previewShown)|\(accountId)|\(subject)|\(contentHTML.hashValue)|\(recipients.first?.name ?? "")" }
     private var prepareTitle: String { locked ? "Przygotuj brakujące załączniki" : "Przygotuj wiadomości i PDF-y" }
 
     private var footer: some View {
@@ -399,6 +405,8 @@ extension BrochuresStore {
             if first {
                 subject = loaded.subject
                 text = loaded.text
+                contentHTML = MailEditorText.html(loaded.text)
+                editor.replaceContent(contentHTML)
             }
             error = loaded.accounts.isEmpty ? "Brak skrzynki, z której możesz wysyłać wiadomości. Dodaj skrzynkę w ustawieniach poczty CRM." : nil
         } catch {
@@ -412,7 +420,8 @@ extension BrochuresStore {
         }
         try? await Task.sleep(for: .milliseconds(400))
         guard !Task.isCancelled else { return }
-        if let result = try? await store.mailCompose(brochureId, accountId: accountId, subject: subject, text: text, recipientName: recipients.first?.name ?? "") {
+        if let result = try? await store.mailCompose(brochureId, accountId: accountId, subject: subject, text: text, content: contentHTML,
+                                                     recipientName: recipients.first?.name ?? "") {
             if !Task.isCancelled { previewHtml = result.html }
         }
     }
@@ -445,7 +454,8 @@ extension BrochuresStore {
                 stage = "Przygotowanie treści wiadomości"
                 busy = "Przygotowywanie wiadomości \(index + 1) z \(recipients.count) · \(recipient.email)"
                 // Najpierw dokładna treść, potem spersonalizowany załącznik (jak w CRM).
-                let composed = try await store.mailCompose(brochureId, accountId: accountId, subject: subject, text: text, recipientName: recipient.name)
+                let composed = try await store.mailCompose(brochureId, accountId: accountId, subject: subject, text: text, content: contentHTML,
+                                                           recipientName: recipient.name)
                 var generationId = generated[recipient.email]
                 if generationId == nil {
                     stage = "Generowanie załącznika PDF"

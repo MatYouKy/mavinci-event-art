@@ -2,7 +2,7 @@ import 'server-only';
 import { createClient } from '@supabase/supabase-js';
 import type { NativeContext } from './auth';
 import { sendingAccounts } from './offerActions';
-import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
+import { emailPreviewDocument, mailContentHtml } from './messages';
 import { canFinanceCompany, loadInvoiceFinanceAccess } from '@/lib/invoices/financeAccess';
 import { loadInvoiceEmailRecipients } from '@/lib/invoices/invoiceEmailRecipients';
 import { parseVatWhitelistRequest, runVatWhitelistCheck } from '@/lib/invoices/vatWhitelist.server';
@@ -611,15 +611,18 @@ async function reminderAccount(ctx: NativeContext, accountId: unknown) {
   return account;
 }
 
-/** Treść jak `buildUnifiedEmailContent` z celem „invoice”: szablon i stopka firmy faktury dla skrzynki nadawczej. */
-async function composeReminder(ctx: NativeContext, accountId: string, companyId: string | null, subject: string, text: string, recipientName: string) {
+/**
+ * Treść jak `buildUnifiedEmailContent` z celem „invoice”: szablon i stopka firmy faktury dla skrzynki nadawczej. `html` — treść
+ * z formatowaniem z okna na Macu (u512, `mailContentHtml`); bez niej `text` jako zwykły tekst.
+ */
+async function composeReminder(ctx: NativeContext, accountId: string, companyId: string | null, subject: string, text: string, recipientName: string, html?: unknown) {
   const signature = await buildCompanySignatureHtml({ client: ctx.supabase, employeeId: ctx.employee.id, emailAccountId: accountId, companyId } as any);
   const result = await buildCompanyEmailBody({
     client: ctx.supabase,
     employeeId: ctx.employee.id,
     emailAccountId: accountId,
     companyId,
-    content: plainTextToEmailHtml(text),
+    content: mailContentHtml(text, html),
     contentIsHtml: true,
     subject,
     recipientName,
@@ -632,7 +635,7 @@ async function composeReminder(ctx: NativeContext, accountId: string, companyId:
 export async function reminderPreview(ctx: NativeContext, body: Row) {
   const { companyId } = await remindableInvoice(ctx, body.invoiceId, emailMode(body.mode));
   const account = await reminderAccount(ctx, body.accountId);
-  const email = await composeReminder(ctx, account.id, companyId, str(body.subject), str(body.text), str(body.recipientName));
+  const email = await composeReminder(ctx, account.id, companyId, str(body.subject), str(body.text), str(body.recipientName), body.html);
   return { html: emailPreviewDocument(email.html) };
 }
 
@@ -685,7 +688,7 @@ export async function sendReminder(ctx: NativeContext, accessToken: string, body
   }
   const recipientName = str(body.recipientName);
   const pdf = await invoicePdf(ctx, invoice);
-  const email = await composeReminder(ctx, account.id, companyId, subject, text, recipientName);
+  const email = await composeReminder(ctx, account.id, companyId, subject, text, recipientName, body.html);
   const result = await dispatchCrmEmail({
     accessToken,
     functionName: 'send-invoice-email',

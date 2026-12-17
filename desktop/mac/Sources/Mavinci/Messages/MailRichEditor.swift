@@ -50,7 +50,9 @@ struct MailEditorState: Equatable {
     fileprivate weak var webView: WKWebView?
     /// Zmiana treści: HTML do wysyłki i zwykły tekst (z krótkim opóźnieniem po pisaniu).
     fileprivate var onChange: ((_ html: String, _ text: String) -> Void)?
-    private let initialHTML: String
+    private var initialHTML: String
+    /// Ostatnia treść z edytora — gdy widok edytora powstaje od nowa (np. wiersz formularza poza ekranem), treść wraca (u512).
+    private var latestHTML: String?
     private var ready = false
     private var signatureHTML = ""
     private var appliedSignature: String?
@@ -62,6 +64,14 @@ struct MailEditorState: Equatable {
 
     init(initialHTML: String) {
         self.initialHTML = initialHTML
+    }
+
+    /// Nowa treść całego edytora (wczytany szkic, propozycja AI — u512); przed wczytaniem edytora zostaje treścią początkową.
+    func replaceContent(_ html: String) {
+        initialHTML = html
+        latestHTML = nil
+        guard ready else { return }
+        run("return window.__mail ? window.__mail.setContent(html) : false", ["html": html])
     }
 
     private func run(_ body: String, _ arguments: [String: Any]) {
@@ -165,12 +175,14 @@ struct MailEditorState: Equatable {
         switch type {
         case "ready":
             ready = true
-            run("return window.__mail ? window.__mail.setContent(html) : false", ["html": initialHTML])
+            run("return window.__mail ? window.__mail.setContent(html) : false", ["html": latestHTML ?? initialHTML])
             applySignature()
             applyQuote()
         case "change":
             if quoteApplied, let quote = message["quote"] as? String { currentQuote = quote }
-            onChange?(message["html"] as? String ?? "", message["text"] as? String ?? "")
+            let html = message["html"] as? String ?? ""
+            latestHTML = html
+            onChange?(html, message["text"] as? String ?? "")
         case "state":
             let next = MailEditorState(
                 bold: message["bold"] as? Bool ?? false, italic: message["italic"] as? Bool ?? false,

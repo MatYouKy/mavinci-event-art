@@ -178,6 +178,16 @@ export const plainTextToEmailHtml = (text: string) =>
     })
     .join('');
 
+/**
+ * Treść wiadomości do wysyłki: HTML z edytora z formatowaniem na Macu (listy, wcięcia, wyrównanie z justowaniem, kolor, rozmiar,
+ * linki, obrazy — okna wiadomości do klienta, u512) po `sanitizeMailContentHtml`; bez niego (starsza aplikacja, telefon) — zwykły
+ * tekst jak dotąd. Gdy po oczyszczeniu z HTML nic nie zostaje — także zwykły tekst.
+ */
+export function mailContentHtml(text: string, html?: unknown) {
+  const clean = typeof html === 'string' && html.trim() ? sanitizeMailContentHtml(html) : '';
+  return clean || plainTextToEmailHtml(text);
+}
+
 // MARK: Treść HTML z edytora na Macu
 
 const MAIL_TAGS = new Set(['p', 'div', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'a', 'ul', 'ol', 'li', 'blockquote',
@@ -321,7 +331,7 @@ export async function composeEmailHtml(client: SupabaseClient, opts: {
     client,
     employeeId: opts.employeeId,
     emailAccountId: opts.accountId,
-    content: typeof opts.html === 'string' && opts.html.trim() ? sanitizeMailContentHtml(opts.html) : plainTextToEmailHtml(opts.text),
+    content: mailContentHtml(opts.text, opts.html),
     contentIsHtml: true,
     subject: opts.subject,
     signatureHtml: signature.html,

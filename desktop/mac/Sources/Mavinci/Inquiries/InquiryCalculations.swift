@@ -46,7 +46,7 @@ extension InquiriesStore {
         struct Reply: Decodable { let html: String }
         let body: [String: JSONValue] = [
             "calculationId": .string(draft.calculationID), "accountId": .string(draft.accountId),
-            "subject": .string(draft.subject), "text": .string(draft.text),
+            "subject": .string(draft.subject), "text": .string(draft.text), "html": .string(draft.html),
         ]
         let data = try await calcAction(inquiryID, "emailPreview", body, success: nil, pending: nil, refresh: false)
         return try JSONDecoder().decode(Reply.self, from: data).html
@@ -61,7 +61,8 @@ extension InquiriesStore {
         var body: [String: JSONValue] = [
             "op": .string("calcEmail"), "id": .string(inquiryID), "calculationId": .string(draft.calculationID),
             "accountId": .string(draft.accountId), "to": .string(draft.to), "cc": .string(draft.cc), "bcc": .string(draft.bcc),
-            "subject": .string(draft.subject), "text": .string(draft.text), "fileIds": .array(draft.fileIDs.map { JSONValue.string($0) }),
+            "subject": .string(draft.subject), "text": .string(draft.text), "html": .string(draft.html),
+            "fileIds": .array(draft.fileIDs.map { JSONValue.string($0) }),
             "scheduledAt": draft.scheduledAt.map { JSONValue.string(MeetingDates.iso($0)) } ?? .null,
         ]
         if !draft.attachments.isEmpty { body["attachments"] = try AttachmentFile.payload(draft.attachments) }

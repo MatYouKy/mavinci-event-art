@@ -1,7 +1,7 @@
 import 'server-only';
 import type { NativeContext } from './auth';
 import { fail, offerDetail } from './offers';
-import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
+import { emailPreviewDocument, mailContentHtml } from './messages';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import { inquiryTitleLabel } from '@/lib/ui/systemLabels';
@@ -96,15 +96,16 @@ export async function offerEmailSetup(ctx: NativeContext, id: string) {
 
 /**
  * Treść wysyłki jak `buildUnifiedEmailContent` z celem „offer”: szablon i stopka firmy skrzynki nadawczej. Tak samo
- * wysyła się kalkulację (`SendCalculationEmailModal`, `src/lib/native/eventCalculations.ts`).
+ * wysyła się kalkulację (`SendCalculationEmailModal`, `src/lib/native/eventCalculations.ts`). `html` — treść z formatowaniem
+ * z okna na Macu (u512, `mailContentHtml`); bez niej `body` jako zwykły tekst.
  */
-export async function composeOfferEmail(ctx: NativeContext, accountId: string, subject: string, body: string, recipientName: string) {
+export async function composeOfferEmail(ctx: NativeContext, accountId: string, subject: string, body: string, recipientName: string, html?: unknown) {
   const signature = await buildCompanySignatureHtml({ client: ctx.supabase, employeeId: ctx.employee.id, emailAccountId: accountId });
   const result = await buildCompanyEmailBody({
     client: ctx.supabase,
     employeeId: ctx.employee.id,
     emailAccountId: accountId,
-    content: plainTextToEmailHtml(body),
+    content: mailContentHtml(body, html),
     contentIsHtml: true,
     subject,
     recipientName,
@@ -124,7 +125,7 @@ async function allowedAccount(ctx: NativeContext, accountId: unknown) {
 export async function offerEmailPreview(ctx: NativeContext, body: Row) {
   await managed(ctx, uuid(body.id));
   const account = await allowedAccount(ctx, body.accountId);
-  const email = await composeOfferEmail(ctx, account.id, text(body.subject), text(body.text), text(body.recipientName));
+  const email = await composeOfferEmail(ctx, account.id, text(body.subject), text(body.text), text(body.recipientName), body.html);
   return { html: emailPreviewDocument(email.html) };
 }
 
@@ -170,7 +171,7 @@ export async function sendOfferEmail(ctx: NativeContext, body: Row, accessToken:
     scheduledAt = date.toISOString();
   }
   const recipientName = text(body.recipientName);
-  const email = await composeOfferEmail(ctx, account.id, subject, message, recipientName);
+  const email = await composeOfferEmail(ctx, account.id, subject, message, recipientName, body.html);
   const { data: document, error } = await ctx.supabase.from('offers').select('generated_pdf_url, modified_after_generation').eq('id', id).single();
   if (error) fail(error.message || 'Nie udało się sprawdzić PDF oferty.');
   if (!(document as Row).generated_pdf_url || (document as Row).modified_after_generation) fail('Wygeneruj aktualny PDF oferty przed wysyłką.');

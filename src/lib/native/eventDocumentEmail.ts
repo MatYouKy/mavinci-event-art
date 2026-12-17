@@ -2,7 +2,7 @@ import 'server-only';
 import type { NativeContext } from './auth';
 import { registerEventActions, registerEventQueries } from './eventTabs';
 import { sendingAccounts } from './offerActions';
-import { emailPreviewDocument, plainTextToEmailHtml } from './messages';
+import { emailPreviewDocument, mailContentHtml } from './messages';
 import { buildCompanyEmailBody, buildCompanySignatureHtml } from '@/lib/buildCompanySignature';
 import { dispatchCrmEmail } from '@/lib/emailScheduling';
 import { linkEventEmail } from '@/lib/CRM/events/eventCorrespondence';
@@ -49,15 +49,16 @@ async function senderAccount(ctx: NativeContext, accountId: unknown) {
 
 /**
  * Treść jak `buildUnifiedEmailHtml` z celem „general”: szablon i stopka firmy skrzynki nadawczej (także wiadomości
- * z zakładki „Korespondencja” — `src/lib/native/eventCorrespondence.ts`).
+ * z zakładki „Korespondencja” — `src/lib/native/eventCorrespondence.ts`). `html` — treść z formatowaniem z okna na Macu
+ * (u512, `mailContentHtml`); bez niej `text` jako zwykły tekst.
  */
-export async function composeEventEmail(ctx: NativeContext, accountId: string, subject: string, text: string, recipientName: string) {
+export async function composeEventEmail(ctx: NativeContext, accountId: string, subject: string, text: string, recipientName: string, html?: unknown) {
   const signature = await buildCompanySignatureHtml({ client: ctx.supabase, employeeId: ctx.employee.id, emailAccountId: accountId } as any);
   const result = await buildCompanyEmailBody({
     client: ctx.supabase,
     employeeId: ctx.employee.id,
     emailAccountId: accountId,
-    content: plainTextToEmailHtml(text),
+    content: mailContentHtml(text, html),
     contentIsHtml: true,
     subject,
     recipientName,
@@ -100,7 +101,7 @@ async function emailPreview(ctx: NativeContext, eventId: string, kind: EventDocu
   await assertCanSend(ctx, eventId);
   const account = await senderAccount(ctx, body.accountId);
   const context = await loadEventDocumentEmailContext(ctx.supabase, eventId, kind);
-  const html = await composeEventEmail(ctx, account.id, String(body.subject || ''), String(body.text || ''), context.recipientName);
+  const html = await composeEventEmail(ctx, account.id, String(body.subject || ''), String(body.text || ''), context.recipientName, body.html);
   return { html: emailPreviewDocument(html) };
 }
 
@@ -161,7 +162,7 @@ export async function sendEventDocumentEmail(ctx: NativeContext, accessToken: st
     });
   }
   attachments.push(...extraAttachments);
-  const html = await composeEventEmail(ctx, account.id, subject, message, context.recipientName);
+  const html = await composeEventEmail(ctx, account.id, subject, message, context.recipientName, body.html);
   const result = await dispatchCrmEmail({
     accessToken,
     functionName: 'send-email',

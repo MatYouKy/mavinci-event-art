@@ -454,6 +454,9 @@ private struct EventCorrespondenceComposeSetup: Decodable {
     @State private var bcc = ""
     @State private var subject = ""
     @State private var text = ""
+    /// Treść z formatowaniem jak w Thunderbirdzie (`MailBodyEditor`, u512); `text` — ta sama treść jako zwykły tekst.
+    @State private var html = ""
+    @StateObject private var editor = MailEditorController(initialHTML: "")
     @State private var scheduled = false
     @State private var scheduledAt = ComposeSheet.defaultSchedule
     @State private var previewHTML: String?
@@ -498,7 +501,7 @@ private struct EventCorrespondenceComposeSetup: Decodable {
             }
             .padding(16).crmBar()
         }
-        .frame(minWidth: 700, idealWidth: 760, minHeight: 600, idealHeight: 700)
+        .frame(minWidth: 700, idealWidth: 760, minHeight: 600, idealHeight: 780)
         .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
@@ -533,7 +536,9 @@ private struct EventCorrespondenceComposeSetup: Decodable {
                 TextField("Temat:", text: $subject, prompt: Text("Temat wiadomości"))
             }
             Section("Wiadomość:") {
-                TextEditor(text: $text).font(.body).frame(minHeight: 180)
+                MailBodyEditor(controller: editor, text: $text, html: $html, disabled: sending) { urls in
+                    attachmentNote = AttachmentFile.add(urls, to: &attachments)
+                }
                 Text("Stopka i szablon wybranej skrzynki zostaną dodane automatycznie — zobacz „Podgląd”. Wiadomość trafi do korespondencji eventu.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -580,7 +585,7 @@ private struct EventCorrespondenceComposeSetup: Decodable {
     private func requestBody() -> [String: JSONValue] {
         var body: [String: JSONValue] = [
             "accountId": .string(accountId), "to": .string(to.trimmingCharacters(in: .whitespacesAndNewlines)), "cc": .string(cc), "bcc": .string(bcc),
-            "subject": .string(subject.trimmingCharacters(in: .whitespacesAndNewlines)), "text": .string(text),
+            "subject": .string(subject.trimmingCharacters(in: .whitespacesAndNewlines)), "text": .string(text), "html": .string(html),
         ]
         if let reply = compose.reply { body["replyId"] = .string(reply.id) }
         return body
@@ -602,7 +607,7 @@ private struct EventCorrespondenceComposeSetup: Decodable {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { problem = "Wprowadź treść wiadomości"; return }
         if accountId.isEmpty { problem = "Wybierz konto pocztowe nadawcy"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
-        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
+        if let limit = MailBodyLimits.problem(html: html, attachments: attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {

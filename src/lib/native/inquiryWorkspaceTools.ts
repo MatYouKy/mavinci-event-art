@@ -160,7 +160,9 @@ export async function inquiryEmailPreview(ctx: NativeContext, body: Row) {
   const id = inquiryId(body.id);
   await requireManage(ctx, id);
   const account = await senderAccount(ctx, body.accountId);
-  const html = await composeEmailHtml(ctx.supabase, { employeeId: ctx.employee.id, accountId: account.id, subject: text(body.subject), text: text(body.text) });
+  const html = await composeEmailHtml(ctx.supabase, {
+    employeeId: ctx.employee.id, accountId: account.id, subject: text(body.subject), text: text(body.text), html: text(body.html),
+  });
   return { html: emailPreviewDocument(html) };
 }
 
@@ -191,7 +193,8 @@ export async function sendInquiryEmail(ctx: NativeContext, accessToken: string, 
       return { filename: text(file.filename), content: file.content, contentType: text(file.contentType) || 'application/octet-stream' };
     });
   if (total > MAX_ATTACHMENTS_BYTES) fail('Łączny rozmiar załączników przekracza 25 MB.');
-  const html = await composeEmailHtml(ctx.supabase, { employeeId: ctx.employee.id, accountId: account.id, subject, text: message });
+  // Treść z formatowaniem z okna na Macu (`html`, u512) — oczyszczona; bez niej zwykły tekst.
+  const html = await composeEmailHtml(ctx.supabase, { employeeId: ctx.employee.id, accountId: account.id, subject, text: message, html: text(body.html) });
   const result = await dispatchCrmEmail({
     accessToken,
     functionName: 'send-email',

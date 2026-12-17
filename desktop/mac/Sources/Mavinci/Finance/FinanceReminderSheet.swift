@@ -4,7 +4,7 @@ import SwiftUI
 // i „invoice”): skrzynka pracownika, adresaci z organizacji nabywcy (płatnik wydarzenia oznaczony „opiekun”), temat i treść
 // (monit — z terminem i kwotą do zapłaty), PDF faktury w załączniku (bez zapisanego PDF — wygenerowany i zapisany) i dodatkowe
 // pliki (z komputera — także przeciągnięte na okno — i z Dysku, `MailAttachmentsSection`), podgląd ze stopką i szablonem firmy,
-// wysyłka teraz albo zaplanowana; monit — wpis w historii monitów.
+// wysyłka teraz albo zaplanowana; monit — wpis w historii monitów. Treść z formatowaniem jak w Thunderbirdzie — `MailBodyEditor` (u512).
 // Serwer: `/bridge/native/v1/finance` (`reminder`, `reminderPreview`, `reminderSend`, parametr `mode`).
 
 @MainActor struct FinanceReminderSheet: View {
@@ -24,6 +24,9 @@ import SwiftUI
     @State private var bcc = ""
     @State private var subject = ""
     @State private var text = ""
+    /// Treść z formatowaniem (u512) do podglądu i wysyłki; `text` — ta sama treść jako zwykły tekst.
+    @State private var html = ""
+    @StateObject private var editor = MailEditorController(initialHTML: "")
     @State private var scheduled = false
     @State private var scheduledAt = ComposeSheet.defaultSchedule
     @State private var previewHTML: String?
@@ -87,7 +90,7 @@ import SwiftUI
             }
             .padding(16).crmBar()
         }
-        .frame(minWidth: 760, idealWidth: 820, minHeight: 680, idealHeight: 780)
+        .frame(minWidth: 760, idealWidth: 820, minHeight: 680, idealHeight: 840)
         .mailAttachmentDrop($attachments, note: $attachmentNote, enabled: setup != nil && !sending)
         .task { await load() }
         .sheet(isPresented: Binding(get: { previewHTML != nil }, set: { if !$0 { previewHTML = nil } })) {
@@ -136,7 +139,9 @@ import SwiftUI
                 TextField("Temat:", text: $subject, prompt: Text("Temat wiadomości"))
             }
             Section("Wiadomość:") {
-                TextEditor(text: $text).font(.body).frame(minHeight: 200)
+                MailBodyEditor(controller: editor, text: $text, html: $html, height: 280, disabled: sending) { urls in
+                    attachmentNote = AttachmentFile.add(urls, to: &attachments)
+                }
                 Text("Stopka i szablon wybranej skrzynki zostaną dodane automatycznie — zobacz „Podgląd”.").font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -201,6 +206,8 @@ import SwiftUI
             recipientName = next.recipientName
             subject = next.subject
             text = next.text
+            html = MailEditorText.html(next.text)
+            editor.replaceContent(html)
             setup = next
         } catch {
             loadError = store.failureText(error, "Nie udało się pobrać skrzynek pracownika")
@@ -216,7 +223,8 @@ import SwiftUI
         previewLoading = true
         defer { previewLoading = false }
         do {
-            previewHTML = try await store.reminderPreview(setup.invoiceId, accountId: accountId, subject: subject, text: text, recipientName: effectiveRecipientName, mode: mode)
+            previewHTML = try await store.reminderPreview(setup.invoiceId, accountId: accountId, subject: subject, text: text, html: html,
+                                                          recipientName: effectiveRecipientName, mode: mode)
         } catch {
             problem = store.failureText(error, "Nie udało się przygotować podglądu.")
         }
@@ -230,11 +238,11 @@ import SwiftUI
         if accountId.isEmpty { problem = "Wybierz skrzynkę pracownika, z której ma zostać wysłana faktura"; return }
         if scheduled && scheduledAt.timeIntervalSinceNow < 30 { problem = "Termin wysyłki musi przypadać w przyszłości"; return }
         guard store.workspace?.canWrite == true else { problem = "Wysyłka wymaga połączenia z serwerem CRM."; return }
-        if let limit = MailAttachmentLimits.problem(attachments) { problem = limit; return }
+        if let limit = MailBodyLimits.problem(html: html, attachments: attachments) { problem = limit; return }
         sending = true
         defer { sending = false }
         do {
-            let result = try await store.reminderSend(setup.invoiceId, accountId: accountId, to: to, cc: cc, bcc: bcc, subject: subject, text: text,
+            let result = try await store.reminderSend(setup.invoiceId, accountId: accountId, to: to, cc: cc, bcc: bcc, subject: subject, text: text, html: html,
                                                       recipientName: effectiveRecipientName, scheduledAt: scheduled ? scheduledAt : nil, mode: mode,
                                                       attachments: attachments)
             if result.scheduled, let at = result.scheduledAt, let date = MeetingDates.parse(at) {
