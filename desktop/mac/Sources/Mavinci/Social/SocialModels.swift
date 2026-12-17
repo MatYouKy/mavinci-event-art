@@ -591,6 +591,9 @@ struct SocialSlide: Codable, Hashable {
         var upToDate: Bool
         /// Napisy klatki relacji (u508; starszy serwer — brak).
         var texts: [SocialStoryText]?
+        /// Własna kompozycja klatki relacji (u510; brak — styl okładki) i proporcje kadru.
+        var composition: SocialFrameComposition?
+        var aspect: Double?
     }
     var position: Int
     var assetId: String
@@ -599,6 +602,34 @@ struct SocialSlide: Codable, Hashable {
 
     func format(_ format: SocialFormat) -> Format? { formats.first { $0.format == format } }
 }
+
+/// Kompozycja klatki relacji (u510, jak `SocialFrameComposition` w CRM): własny styl albo układ z jednym zdjęciem i teksty grafiki.
+struct SocialFrameComposition: Codable, Hashable {
+    struct Layout: Codable, Hashable {
+        var id: String?
+        var key: String?
+        var name: String
+        var definition: SocialLayoutDefinition
+        var choice: SocialLayoutChoice { SocialLayoutChoice(id: id, key: key) }
+        var identity: String { id ?? key ?? name }
+    }
+    var style: String
+    var headline: String
+    var subline: String
+    var kicker: String
+    var layout: Layout?
+
+    var graphicStyle: SocialGraphicStyle { SocialGraphicStyle(raw: style) }
+    /// Do zapisu: układ jako wskazanie (serwer zostawia zapisaną migawkę tego samego układu).
+    var json: JSONValue {
+        .object(["style": .string(style), "headline": .string(headline), "subline": .string(subline), "kicker": .string(kicker),
+                 "layout": layout?.choice.json ?? .null])
+    }
+}
+
+/// Limity tytułu i podpisu grafiki (jak `SOCIAL_LIMITS.headline` / `subline`).
+let socialHeadlineLimit = 80
+let socialSublineLimit = 120
 
 // MARK: Układy grafik jako dane (`socialLayout.ts`)
 

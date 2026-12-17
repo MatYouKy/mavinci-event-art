@@ -23,8 +23,8 @@ import SocialTagsSection from '../components/Social/SocialTagsSection';
 import { SocialCaptionField } from '../components/Social/SocialSuggest';
 import SocialStoryTextsModal, { type StoryTextFrame } from '../components/Social/SocialStoryTextsModal';
 import {
-  sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialGet, socialManualChannel, socialPost, type SocialCanvasShape,
-  type SocialPostDetail,
+  sameSocialCanvas, socialCanvasOf, socialErrorMessage, socialFrameInput, socialGet, socialManualChannel, socialPost, type SocialCanvasShape,
+  type SocialFrameComposition, type SocialPostDetail,
 } from '../lib/socialApi';
 import { LibraryModal } from './SocialQuickPostScreen';
 import { PhotoPermissionError, saveChatPhoto } from '../services/saveChatPhoto';
@@ -80,11 +80,12 @@ export default function SocialPostScreen() {
   const scrolledToComments = useRef(false);
   /** Karuzela: kolejne zdjęcia (grafika w formacie feedu albo miniatura zdjęcia); `slidesChanged` — do zapisu. */
   /**
-   * Kolejne zdjęcia (karuzela, klatki relacji); `video` — wideo relacji (u506); `work` i `crop` — zdjęcie w kadrze 9:16 i `texts` —
-   * napisy klatki relacji (u508).
+   * Kolejne zdjęcia (karuzela, klatki relacji); `video` — wideo relacji (u506); `work` i `crop` — zdjęcie w kadrze 9:16, `texts` —
+   * napisy klatki relacji (u508), `composition` — własna kompozycja klatki (u510; brak — styl okładki).
    */
   const [slides, setSlides] = useState<Array<{
     assetId: string; image: string | null; video?: boolean; work?: string | null; crop?: SocialCrop | null; texts?: SocialStoryText[];
+    composition?: SocialFrameComposition | null;
   }>>([]);
   /** Podgląd wideo relacji na pełnym ekranie (u506). */
   const [videoPreview, setVideoPreview] = useState<string | null>(null);
@@ -131,6 +132,7 @@ export default function SocialPostScreen() {
         work: slide.asset?.workUrl || null,
         crop: story?.effectiveCrop || null,
         texts: story?.texts || [],
+        composition: story?.composition || null,
       };
     }));
     setSlidesChanged(false);
@@ -215,7 +217,11 @@ export default function SocialPostScreen() {
         })),
       } : {}),
       // Karuzela: kolejność zdjęć (kadry zapisane w CRM albo na Macu zostają; nowe zdjęcia — propozycja kadru) i napisy klatek relacji.
-      ...(slidesChanged || storyTextsChanged ? { slides: slides.map((slide) => ({ assetId: slide.assetId, texts: { '9:16': slide.texts || [] } })) } : {}),
+      ...(slidesChanged || storyTextsChanged ? {
+        slides: slides.map((slide) => ({
+          assetId: slide.assetId, texts: { '9:16': slide.texts || [] }, compositions: { '9:16': socialFrameInput(slide.composition) },
+        })),
+      } : {}),
       // Układ i kolaż (kadry zapisane w CRM albo na Macu zostają; nowe zdjęcia — propozycja kadru w proporcjach miejsca).
       ...(layoutChanged ? { layout: layoutChoice ? { ...layoutChoice, ...(layoutRefresh ? { refresh: true } : {}) } : null } : {}),
       ...(layoutChanged || collageChanged ? { slots: collage.map((item) => ({ slot: item.slot, assetId: item.assetId })) } : {}),
@@ -367,6 +373,7 @@ export default function SocialPostScreen() {
       key: `${slide.assetId}-${index}`, label: String(index + 2), video: Boolean(slide.video), texts: slide.texts || [],
       photo: slide.work ? { uri: slide.work, crop: slide.crop || null } : slide.image ? { uri: slide.image, crop: null } : null,
       overlay: { ...overlayBase, headline: '', subline: '', kicker: '', layout: null },
+      composition: slide.composition || null,
     })),
   ] : [];
   const storyTextCount = storyFrames.reduce((sum, frame) => sum + (frame.video ? 0 : frame.texts.length), 0);
@@ -652,14 +659,14 @@ export default function SocialPostScreen() {
 
         {storyFrames.some((frame) => !frame.video) && (editable || storyTextCount > 0) && (
           <View style={styles.section}>
-            <Text style={styles.label}>Napisy na relacji{storyTextCount ? ` — ${storyTextCount}` : ''}</Text>
+            <Text style={styles.label}>Napisy i kompozycje klatek{storyTextCount ? ` — ${storyTextCount} napisów` : ''}</Text>
             {editable && (
               <TouchableOpacity style={styles.link} onPress={() => setStoryTextsOpen(true)} accessibilityRole="button">
                 <Feather name="type" size={14} color={colors.primary.gold} />
-                <Text style={styles.linkText}>{storyTextCount ? 'Edytuj napisy' : 'Dodaj napisy'}</Text>
+                <Text style={styles.linkText}>{storyTextCount ? 'Edytuj napisy i klatki' : 'Napisy i kompozycje klatek'}</Text>
               </TouchableOpacity>
             )}
-            {storyTextsChanged && <Text style={styles.muted}>Zapisz post — serwer wypali napisy w grafice relacji.</Text>}
+            {storyTextsChanged && <Text style={styles.muted}>Zapisz post — serwer wygeneruje grafiki relacji z napisami i kompozycjami.</Text>}
           </View>
         )}
 
@@ -1006,12 +1013,16 @@ export default function SocialPostScreen() {
       {videoPreview && <ChatVideoPreview uri={videoPreview} onClose={() => setVideoPreview(null)} />}
 
       {storyTextsOpen && (
-        <SocialStoryTextsModal frames={storyFrames} logos={detail.spec?.logos || []} shade={detail.spec?.colors.overlay || null}
-          onClose={() => setStoryTextsOpen(false)} onDone={(all) => {
+        <SocialStoryTextsModal frames={storyFrames} logos={detail.spec?.logos || []} layouts={detail.layouts || []} coverStyle={style}
+          shade={detail.spec?.colors.overlay || null}
+          onClose={() => setStoryTextsOpen(false)} onDone={(result) => {
           setStoryTextsOpen(false);
-          if (JSON.stringify(all) === JSON.stringify(storyFrames.map((frame) => frame.texts))) return;
-          setStoryTexts(all[0] || []);
-          setSlides((current) => current.map((slide, index) => ({ ...slide, texts: all[index + 1] || [] })));
+          const before = JSON.stringify([storyFrames.map((frame) => frame.texts), storyFrames.map((frame) => frame.composition)]);
+          if (JSON.stringify([result.texts, result.compositions]) === before) return;
+          setStoryTexts(result.texts[0] || []);
+          setSlides((current) => current.map((slide, index) => ({
+            ...slide, texts: result.texts[index + 1] || [], composition: result.compositions[index + 1] || null,
+          })));
           setStoryTextsChanged(true);
           setDirty(true);
         }} />

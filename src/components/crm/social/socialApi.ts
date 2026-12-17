@@ -161,7 +161,16 @@ export type SocialSlot = {
 /** Kolejne zdjęcie karuzeli (pozycja 1–9; okładka to `variants`) z grafikami w formatach feedu. */
 export type SocialSlide = {
   position: number; assetId: string; asset: SocialAsset | null;
-  formats: Array<{ format: SocialFormat; crop: SocialCrop | null; effectiveCrop: SocialCrop | null; renderedUrl: string | null; upToDate: boolean; texts: SocialStoryText[] }>;
+  formats: Array<{
+    format: SocialFormat; crop: SocialCrop | null; effectiveCrop: SocialCrop | null; renderedUrl: string | null; upToDate: boolean; texts: SocialStoryText[];
+    /** Własna kompozycja klatki relacji (u510; `null` — styl okładki) i proporcje kadru (starszy serwer — brak). */
+    composition?: SocialFrameComposition | null; aspect?: number;
+  }>;
+};
+/** Kompozycja klatki relacji (u510): własny styl albo układ z jednym zdjęciem i teksty grafiki. */
+export type SocialFrameComposition = {
+  style: SocialGraphicStyle; headline: string; subline: string; kicker: string;
+  layout: { id: string | null; key: string | null; name: string; definition: SocialLayoutDefinition } | null;
 };
 export type SocialAiSuggestion = { caption: string; hashtags: string[]; headline: string; subline: string; model?: string; createdAt?: string };
 export type SocialPostDetail = {

@@ -6,18 +6,20 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, typography } from '../../theme';
 import {
-  SOCIAL_STORY_TEXT_BACKGROUNDS, SOCIAL_STORY_TEXT_COLORS, SOCIAL_STORY_TEXT_FONTS, SOCIAL_STORY_TEXT_LIMITS, newSocialStoryLogo, newSocialStoryText,
-  socialStoryTextContrast, type SocialCrop, type SocialStoryLogoOption, type SocialStoryText, type SocialStoryTextBackground, type SocialStoryTextFont,
+  SOCIAL_GRAPHIC_STYLES, SOCIAL_GRAPHIC_STYLE_LIST, SOCIAL_LIMITS, SOCIAL_STORY_TEXT_BACKGROUNDS, SOCIAL_STORY_TEXT_COLORS, SOCIAL_STORY_TEXT_FONTS,
+  SOCIAL_STORY_TEXT_LIMITS, newSocialStoryLogo, newSocialStoryText, socialStoryTextContrast, type SocialCrop, type SocialGraphicStyle,
+  type SocialStoryLogoOption, type SocialStoryText, type SocialStoryTextBackground, type SocialStoryTextFont,
 } from '../../lib/socialShared';
-import { socialOverlay, type SocialOverlayRequest } from '../../lib/socialApi';
+import { socialOverlay, type SocialFrameComposition, type SocialLayoutOption, type SocialOverlayRequest } from '../../lib/socialApi';
 
 /*
  * Napisy na relacji (u508) — edytor na telefonie: klatki relacji (okładka i kolejne zdjęcia), napis przeciągany palcem
  * w dowolne miejsce grafiki 9:16, tekst, kolor, tło (pasek w kolorze napisu, cień albo gradient w kolorze marki — u509), font
  * tytułu albo podpisu, wielkość; logo z księgi znaku (u509). Podgląd: zdjęcie w kadrze i warstwa z serwera (ten sam HTML
  * i Chromium co grafika) — z napisami w foncie z księgi znaku (u509), wczytywana chwilę po zmianie; w trakcie przeciągania
- * i pisania — napisy narysowane w aplikacji (font przybliżony). Jedno okno (bez okien zagnieżdżonych — iOS); rodzic montuje
- * je tylko na czas edycji (kopia napisów przy otwarciu — „Anuluj” nic nie zmienia).
+ * i pisania — napisy narysowane w aplikacji (font przybliżony). Kolejne klatki (u510): kompozycja „Jak okładka” albo „Własna”
+ * — styl, układ z jednym zdjęciem i teksty klatki. Jedno okno (bez okien zagnieżdżonych — iOS); rodzic montuje je tylko
+ * na czas edycji (kopia przy otwarciu — „Anuluj” nic nie zmienia).
  */
 
 export type StoryTextFrame = {
@@ -30,7 +32,24 @@ export type StoryTextFrame = {
   texts: SocialStoryText[];
   /** Wideo trafia do relacji bez obróbki — bez napisów. */
   video: boolean;
+  /** Kolejna klatka (u510): własna kompozycja (`null` — styl okładki); okładka — `undefined` (kompozycja na karcie posta). */
+  composition?: SocialFrameComposition | null;
 };
+
+/** Wynik edycji: napisy i kompozycje klatek (kolejność jak `frames`; okładka — `undefined`). */
+export type StoryFramesResult = { texts: SocialStoryText[][]; compositions: Array<SocialFrameComposition | null | undefined> };
+
+/** Prostokąt miejsca zdjęcia 0 w układzie (format 9:16) — podgląd zdjęcia w układzie klatki. */
+function layoutPhotoRect(definition: Record<string, unknown> | null | undefined): { x: number; y: number; w: number; h: number } | null {
+  const elements = definition && Array.isArray(definition.elements) ? (definition.elements as Array<Record<string, unknown>>) : [];
+  const photo = elements.find((item) => item.type === 'photo' && Number(item.slot || 0) === 0);
+  if (!photo) return null;
+  const formats = photo.formats && typeof photo.formats === 'object' ? (photo.formats as Record<string, unknown>) : {};
+  const raw = (formats['9:16'] || photo.rect) as Record<string, unknown> | undefined;
+  if (!raw) return null;
+  const rect = { x: Number(raw.x), y: Number(raw.y), w: Number(raw.w), h: Number(raw.h) };
+  return [rect.x, rect.y, rect.w, rect.h].every(Number.isFinite) && rect.w > 0 && rect.h > 0 ? rect : null;
+}
 
 const ROUND = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
 /** Zwłoka przed pobraniem dokładnego podglądu z serwera (po ostatniej zmianie). */
@@ -40,19 +59,24 @@ const EXACT_DELAY_MS = 700;
 const startFrame = (frames: StoryTextFrame[], wanted: number) => (frames[wanted] && !frames[wanted].video
   ? wanted : Math.max(0, frames.findIndex((frame) => !frame.video)));
 
-export default function SocialStoryTextsModal({ frames, initialFrame = 0, logos, shade, onClose, onDone }: {
+export default function SocialStoryTextsModal({ frames, initialFrame = 0, logos, layouts, coverStyle, shade, onClose, onDone }: {
   frames: StoryTextFrame[];
   initialFrame?: number;
   /** Logo z księgi znaku marki (u509). */
   logos: SocialStoryLogoOption[];
+  /** Układy marki i gotowe (u510) — na klatce tylko z jednym zdjęciem. */
+  layouts: SocialLayoutOption[];
+  /** Styl okładki — start własnej kompozycji klatki. */
+  coverStyle: SocialGraphicStyle;
   /** Kolor przyciemnienia marki — tło „Gradient” w podglądzie przybliżonym. */
   shade: string | null;
   onClose: () => void;
-  /** Napisy każdej klatki (kolejność jak `frames`). */
-  onDone: (texts: SocialStoryText[][]) => void;
+  onDone: (result: StoryFramesResult) => void;
 }) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [texts, setTexts] = useState<SocialStoryText[][]>(() => frames.map((frame) => frame.texts.map((item) => ({ ...item }))));
+  const [compositions, setCompositions] = useState<Array<SocialFrameComposition | null | undefined>>(() => frames.map((frame) => frame.composition));
+  const frameLayouts = layouts.filter((option) => option.slots === 1 && !(option.definition as Record<string, unknown>).canvas && !option.archived);
   const [frameIndex, setFrameIndex] = useState(() => startFrame(frames, initialFrame));
   const [selected, setSelected] = useState<string | null>(() => frames[startFrame(frames, initialFrame)]?.texts[0]?.id || null);
   /** Przeciąganie napisu — przewijanie okna wyłączone, dokładny podgląd czeka. */
@@ -72,10 +96,18 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, logos,
   const frame = frames[frameIndex];
   const current = texts[frameIndex] || [];
   const active = current.find((item) => item.id === selected) || null;
+  // Kompozycja klatki (u510): własna — styl albo układ i teksty zamiast stylu okładki.
+  const composition = compositions[frameIndex];
+  const setComposition = (next: SocialFrameComposition | null) => setCompositions((all) => all.map((item, index) => (index === frameIndex ? next : item)));
+  const overlay = frame?.overlay && composition ? {
+    ...frame.overlay, style: composition.style, headline: composition.headline.trim(), subline: composition.subline.trim(),
+    kicker: composition.kicker.trim(), layout: composition.layout?.definition || null,
+  } : frame?.overlay || null;
+  const slotRect = composition?.layout ? layoutPhotoRect(composition.layout.definition) : null;
 
   // Warstwa bez napisów (od razu) i z napisami w foncie marki (po chwili bez zmian).
-  const baseKey = frame?.overlay && !frame.video ? JSON.stringify({ ...frame.overlay, texts: [] }) : '';
-  const exactKey = frame?.overlay && !frame.video && current.length ? JSON.stringify({ ...frame.overlay, texts: current }) : '';
+  const baseKey = overlay && !frame?.video ? JSON.stringify({ ...overlay, texts: [] }) : '';
+  const exactKey = overlay && !frame?.video && current.length ? JSON.stringify({ ...overlay, texts: current }) : '';
   const load = (key: string) => {
     if (key in layersRef.current || pending.current.has(key)) return;
     pending.current.add(key);
@@ -178,7 +210,7 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, logos,
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} hitSlop={8} accessibilityRole="button"><Text style={styles.cancel}>Anuluj</Text></TouchableOpacity>
           <Text style={styles.title}>Napisy na relacji</Text>
-          <TouchableOpacity onPress={() => onDone(texts)} hitSlop={8} accessibilityRole="button"><Text style={styles.done}>Gotowe</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => onDone({ texts, compositions })} hitSlop={8} accessibilityRole="button"><Text style={styles.done}>Gotowe</Text></TouchableOpacity>
         </View>
         <ScrollView contentContainerStyle={{ paddingBottom: spacing.xxl, gap: spacing.sm }} keyboardShouldPersistTaps="handled" scrollEnabled={!dragging}>
           {frames.length > 1 && (
@@ -200,7 +232,12 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, logos,
           <View style={[styles.frame, { width: W, height: H }]} {...pan.panHandlers}>
             {/* Warstwy podglądu bez dotyku — palec trafia w ramkę (położenie liczone względem niej). */}
             <View style={StyleSheet.absoluteFill} pointerEvents="none">
-              {photo ? (
+              {photo && slotRect ? (
+                // Układ klatki: zdjęcie w miejscu układu (wypełnienie środkiem; kadr ustawisz w CRM albo na Macu).
+                <View style={{ position: 'absolute', left: slotRect.x * W, top: slotRect.y * H, width: slotRect.w * W, height: slotRect.h * H, overflow: 'hidden' }}>
+                  <Image source={{ uri: photo.uri }} resizeMode="cover" style={StyleSheet.absoluteFill} />
+                </View>
+              ) : photo ? (
                 <Image source={{ uri: photo.uri }} resizeMode={crop ? 'stretch' : 'cover'}
                   style={crop
                     ? { position: 'absolute', width: photoWidth, height: photoHeight, left: -crop.x * photoWidth, top: -crop.y * photoHeight }
@@ -208,7 +245,7 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, logos,
               ) : null}
               {showExact ? <Image source={{ uri: exact as string }} resizeMode="stretch" style={StyleSheet.absoluteFill} />
                 : base ? <Image source={{ uri: base }} resizeMode="stretch" style={StyleSheet.absoluteFill} /> : null}
-              {frame && !frame.video && frame.overlay && (base === undefined || (exactKey && exact === undefined && !dragging)) && (
+              {frame && !frame.video && overlay && (base === undefined || (exactKey && exact === undefined && !dragging)) && (
                 <ActivityIndicator color={colors.primary.gold} style={styles.loading} />
               )}
               {current.map((item) => {
@@ -267,6 +304,57 @@ export default function SocialStoryTextsModal({ frames, initialFrame = 0, logos,
             </View>
           </View>
           <Text style={[styles.muted, { textAlign: 'center' }]}>Przeciągnij napis palcem. Podgląd w foncie marki pojawia się chwilę po zmianie.</Text>
+
+          {frame && !frame.video && composition !== undefined && (
+            <View style={styles.panel}>
+              <View style={styles.row}>
+                <Text style={[styles.muted, { alignSelf: 'center' }]}>Kompozycja klatki:</Text>
+                <TouchableOpacity style={[styles.chip, !composition && styles.chipActive]} onPress={() => setComposition(null)} accessibilityRole="button"
+                  accessibilityState={{ selected: !composition }}>
+                  <Text style={[styles.chipText, !composition && styles.chipTextActive]}>Jak okładka</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.chip, Boolean(composition) && styles.chipActive]} accessibilityRole="button" accessibilityState={{ selected: Boolean(composition) }}
+                  onPress={() => { if (!composition) setComposition({ style: coverStyle, headline: '', subline: '', kicker: '', layout: null }); }}>
+                  <Text style={[styles.chipText, Boolean(composition) && styles.chipTextActive]}>Własna</Text>
+                </TouchableOpacity>
+              </View>
+              {composition && (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bar} contentContainerStyle={styles.chips}>
+                    {SOCIAL_GRAPHIC_STYLE_LIST.map((style) => {
+                      const on = !composition.layout && composition.style === style;
+                      return (
+                        <TouchableOpacity key={style} style={[styles.chip, on && styles.chipActive]} accessibilityRole="button" accessibilityState={{ selected: on }}
+                          onPress={() => setComposition({ ...composition, style, layout: null })}>
+                          <Text style={[styles.chipText, on && styles.chipTextActive]}>{SOCIAL_GRAPHIC_STYLES[style]}{style === coverStyle ? ' ★' : ''}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                    {frameLayouts.map((option) => {
+                      const on = Boolean(composition.layout) && (option.id ? composition.layout?.id === option.id : composition.layout?.key === option.key);
+                      return (
+                        <TouchableOpacity key={option.id || option.key || option.name} style={[styles.chip, on && styles.chipActive]} accessibilityRole="button"
+                          accessibilityState={{ selected: on }}
+                          onPress={() => setComposition({ ...composition, layout: { id: option.id, key: option.key, name: option.name, definition: option.definition } })}>
+                          <Text style={[styles.chipText, on && styles.chipTextActive]}>Układ: {option.name}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                  {composition.style !== 'photo' || composition.layout ? (
+                    <>
+                      <TextInput style={[styles.input, styles.line]} value={composition.headline} maxLength={SOCIAL_LIMITS.headline} placeholder="Tytuł klatki"
+                        placeholderTextColor={colors.text.tertiary} onChangeText={(value) => setComposition({ ...composition, headline: value })} />
+                      <TextInput style={[styles.input, styles.line]} value={composition.subline} maxLength={SOCIAL_LIMITS.subline} placeholder="Podpis"
+                        placeholderTextColor={colors.text.tertiary} onChangeText={(value) => setComposition({ ...composition, subline: value })} />
+                      <TextInput style={[styles.input, styles.line]} value={composition.kicker} maxLength={SOCIAL_LIMITS.kicker} placeholder="Napis nad tytułem (opcjonalnie)"
+                        placeholderTextColor={colors.text.tertiary} onChangeText={(value) => setComposition({ ...composition, kicker: value })} />
+                    </>
+                  ) : null}
+                </>
+              )}
+            </View>
+          )}
 
           <View style={styles.row}>
             {current.map((item, index) => (
@@ -376,6 +464,7 @@ const styles = StyleSheet.create({
   caption: { fontWeight: '400', textAlign: 'center' },
   panel: { gap: spacing.sm },
   input: { marginHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border.hover, borderRadius: borderRadius.md, padding: spacing.sm, color: colors.text.primary, backgroundColor: colors.background.tertiary, fontSize: typography.fontSizes.sm, minHeight: 64, textAlignVertical: 'top' },
+  line: { minHeight: 40 },
   swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
   swatchActive: { borderWidth: 3, borderColor: colors.primary.gold },
   logoOption: { padding: 6, borderRadius: borderRadius.md, borderWidth: 1, borderColor: colors.border.hover, backgroundColor: 'rgba(0,0,0,0.45)' },

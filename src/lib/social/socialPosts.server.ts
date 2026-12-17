@@ -59,7 +59,7 @@ const POST_FIELDS = 'id, company_id, title, status, channels, scheduled_at, capt
 const VARIANT_FIELDS = 'id, post_id, format, asset_id, crop, headline, subline, style, kicker, texts, layout_id, layout, rendered_path, render_hash, rendered_at, updated_at';
 const SLOT_FIELDS = 'id, post_id, slot, format, asset_id, crop, updated_at';
 const LAYOUT_FIELDS = 'id, company_id, name, definition, is_archived, updated_at';
-const SLIDE_FIELDS = 'id, post_id, position, format, asset_id, crop, texts, rendered_path, render_hash, rendered_at, updated_at';
+const SLIDE_FIELDS = 'id, post_id, position, format, asset_id, crop, texts, composition, rendered_path, render_hash, rendered_at, updated_at';
 
 /** Styl grafiki wariantu (wartość spoza listy — „Klasyczny”). */
 const variantStyle = (value: unknown): SocialGraphicStyle => (isSocialGraphicStyle(value) ? value : 'classic');
@@ -407,22 +407,65 @@ async function slideRows(ctx: NativeContext, postId: string): Promise<SlideRow[]
     .sort((a, b) => Number(a.position) - Number(b.position) || SOCIAL_FORMATS.indexOf(a.format) - SOCIAL_FORMATS.indexOf(b.format));
 }
 
-/** Grafika zdjęcia karuzeli: szablon i styl okładki w tym formacie (albo pierwszej okładki), bez tytułu, podpisu i napisu. */
+/**
+ * Kompozycja klatki relacji (u510): własny styl albo układ z jednym zdjęciem (migawka definicji ze źródłem) i teksty grafiki;
+ * `null` — styl okładki bez tytułu, podpisu i napisu.
+ */
+type FrameComposition = { style: SocialGraphicStyle; headline: string; subline: string; kicker: string; layout: Row | null };
+
+function storedComposition(raw: unknown): FrameComposition | null {
+  if (!isObject(raw)) return null;
+  const layout = isObject(raw.layout) && parseSocialLayout(raw.layout) ? (raw.layout as Row) : null;
+  return {
+    style: variantStyle(raw.style),
+    headline: text(raw.headline).trim().replace(/\s+/g, ' ').slice(0, SOCIAL_LIMITS.headline),
+    subline: text(raw.subline).trim().replace(/\s+/g, ' ').slice(0, SOCIAL_LIMITS.subline),
+    kicker: kickerText(raw.kicker),
+    layout,
+  };
+}
+
+/** Kompozycja klatki w karcie posta: styl, teksty i układ (wskazanie, nazwa, definicja). */
+export type SocialFrameCompositionDTO = {
+  style: SocialGraphicStyle; headline: string; subline: string; kicker: string;
+  layout: { id: string | null; key: string | null; name: string; definition: SocialLayoutDefinition } | null;
+};
+
+function compositionDTO(composition: FrameComposition | null): SocialFrameCompositionDTO | null {
+  if (!composition) return null;
+  const definition = composition.layout ? parseSocialLayout(composition.layout) : null;
+  const source = layoutSource(composition.layout);
+  return {
+    style: composition.style, headline: composition.headline, subline: composition.subline, kicker: composition.kicker,
+    layout: definition ? { id: source.id, key: source.key, name: source.name, definition } : null,
+  };
+}
+
+/**
+ * Grafika zdjęcia karuzeli: szablon i styl okładki w tym formacie (albo pierwszej okładki), bez tytułu, podpisu i napisu;
+ * klatka relacji z własną kompozycją (u510) — jej styl albo układ i teksty.
+ */
 function slideSource(slide: SlideRow, variants: VariantRow[]) {
   const asset = slide.assetRow;
   if (!usableAsset(asset) || !isSocialFormat(slide.format)) return null;
+  const format = slide.format as SocialFormat;
   const cover = variants.find((variant) => variant.format === slide.format) || variants[0];
+  const composition = storedComposition(slide.composition);
+  const layout = composition?.layout ? parseSocialLayout(composition.layout) : null;
   return {
-    format: slide.format as SocialFormat,
+    format,
     workPath: String(asset.work_path),
-    crop: effectiveCrop(isSocialCrop(slide.crop) ? slide.crop : null, isObject(asset.crops) ? asset.crops : null,
-      Number(asset.width), Number(asset.height), slide.format as SocialFormat),
-    headline: '',
-    subline: '',
-    style: variantStyle(cover?.style),
-    kicker: '',
+    crop: layout
+      ? layoutCrop(slide.crop, asset, format, socialLayoutSlotAspect(layout, 0, format))
+      : effectiveCrop(isSocialCrop(slide.crop) ? slide.crop : null, isObject(asset.crops) ? asset.crops : null,
+        Number(asset.width), Number(asset.height), format),
+    headline: composition?.headline || '',
+    subline: composition?.subline || '',
+    style: composition ? composition.style : variantStyle(cover?.style),
+    kicker: composition?.kicker || '',
     // Napisy klatki relacji (u508) — własne napisy tego zdjęcia.
     texts: normalizeSocialStoryTexts(slide.texts),
+    ...(layout ? { layout, slots: [] } : {}),
   };
 }
 
@@ -435,6 +478,9 @@ export type SocialSlideDTO = {
     format: SocialFormat; crop: SocialCrop | null; effectiveCrop: SocialCrop | null; renderedUrl: string | null; upToDate: boolean;
     /** Napisy klatki relacji (u508). */
     texts: SocialStoryText[];
+    /** Własna kompozycja klatki (u510; `null` — styl okładki) i proporcje kadru (format albo miejsce zdjęcia w układzie). */
+    composition: SocialFrameCompositionDTO | null;
+    aspect: number;
   }>;
 };
 
@@ -666,6 +712,8 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
       renderedUrl: !video && slide.rendered_path ? rendered.get(slide.rendered_path) || null : null,
       upToDate: video || Boolean(expected && slide.render_hash === expected && slide.rendered_path),
       texts: normalizeSocialStoryTexts(slide.texts),
+      composition: compositionDTO(storedComposition(slide.composition)),
+      aspect: Math.round(socialLayoutSlotAspect(source?.layout || null, 0, slide.format as SocialFormat) * 10000) / 10000,
     });
   }
 
@@ -1012,6 +1060,10 @@ async function saveVariants(
  */
 type SlideInput = {
   assetId: string; crops: Partial<Record<SocialFormat, SocialCrop | null>>; texts?: Partial<Record<SocialFormat, SocialStoryText[]>>;
+  /** Kompozycja klatki z żądania (u510): `null` — styl okładki; układ — `{ id }` albo `{ key }` (rozpoznawany przy zapisie). */
+  compositions?: Partial<Record<SocialFormat, Row | null>>;
+  /** Zapisane kompozycje (bez sprawdzania układu) — ten sam post albo kopia posta. */
+  storedCompositions?: Partial<Record<SocialFormat, Row | null>>;
 };
 
 function slideInputs(value: unknown): SlideInput[] | null {
@@ -1035,12 +1087,67 @@ function slideInputs(value: unknown): SlideInput[] | null {
         if (format in source) texts[format] = normalizeSocialStoryTexts(source[format]);
       }
     }
-    result.push({ assetId, crops, texts });
+    const compositions: Partial<Record<SocialFormat, Row | null>> = {};
+    if (isObject(item) && isObject(item.compositions)) {
+      const source = item.compositions as Row;
+      for (const format of SOCIAL_SLIDE_FORMATS) {
+        if (format in source) compositions[format] = isObject(source[format]) ? (source[format] as Row) : null;
+      }
+    }
+    result.push({ assetId, crops, texts, compositions });
   }
   if (result.length > SOCIAL_LIMITS.slides) {
     fail(`Karuzela może mieć najwyżej ${SOCIAL_LIMITS.slides + 1} zdjęć (okładka i ${SOCIAL_LIMITS.slides} kolejnych).`);
   }
   return result;
+}
+
+/** Zapisana kompozycja klatki w postaci do bazy (znormalizowana; nieprawidłowa — `null`). */
+function storedRow(raw: Row | null): Row | null {
+  const composition = storedComposition(raw);
+  return composition ? { ...composition } : null;
+}
+
+/**
+ * Kompozycja klatki z żądania (u510): styl, teksty i układ z jednym zdjęciem — `{ id }` (układ marki) albo `{ key }` (gotowy
+ * układ). Ten sam układ co dotychczas (bez `refresh`) — zapisana migawka; inny — aktualna wersja układu. `null` — styl okładki.
+ */
+async function frameComposition(
+  ctx: NativeContext, companyId: string, requested: Row | null, previous: Row | null, cache: Map<string, Promise<Row>>,
+): Promise<Row | null> {
+  if (!requested) return null;
+  const base = storedComposition({ ...requested, layout: null });
+  if (!base) return null;
+  const value = isObject(requested.layout) ? requested.layout : null;
+  if (!value) return { ...base, layout: null };
+  const before = previous && isObject(previous.layout) && parseSocialLayout(previous.layout) ? (previous.layout as Row) : null;
+  const beforeSource = layoutSource(before);
+  const id = uuidOrNull(value.id);
+  const key = typeof value.key === 'string' ? value.key : '';
+  if (before && value.refresh !== true && ((id && beforeSource.id === id) || (!id && key && beforeSource.key === key))) return { ...base, layout: before };
+  const cacheKey = id ? `id:${id}` : `key:${key}`;
+  let snapshot = cache.get(cacheKey);
+  if (!snapshot) {
+    snapshot = (async () => {
+      if (id) {
+        const { data } = await ctx.supabase.from('social_layouts').select(LAYOUT_FIELDS).eq('id', id).eq('company_id', companyId).maybeSingle();
+        const row = data as Row | null;
+        if (!row) fail('Nie znaleziono układu w tej marce.', 404);
+        if (row.is_archived && beforeSource.id !== id) fail('Ten układ jest w archiwum — wybierz inny.', 409);
+        const definition = parseSocialLayout(row.definition);
+        if (!definition) fail('Układ jest niekompletny — popraw go w edytorze układów.', 422);
+        return { ...definition, source: { kind: 'brand', id, name: text(row.name) } } as Row;
+      }
+      const preset = socialLayoutPreset(key);
+      if (!preset) fail('Nieznany układ grafiki.', 400);
+      return { ...preset.definition, source: { kind: 'preset', key, name: preset.name } } as Row;
+    })();
+    cache.set(cacheKey, snapshot);
+  }
+  const layout = await snapshot;
+  const definition = parseSocialLayout(layout);
+  if (!definition || definition.canvas || socialLayoutSlots(definition) !== 1) fail('Na klatce relacji wybierz układ z jednym zdjęciem.', 400);
+  return { ...base, layout };
 }
 
 /**
@@ -1058,9 +1165,12 @@ async function saveSlides(ctx: NativeContext, post: Row, inputs: SlideInput[] | 
     const byPosition = new Map<number, SlideInput>();
     for (const slide of current) {
       const position = Number(slide.position);
-      const entry = byPosition.get(position) || { assetId: String(slide.asset_id), crops: {}, texts: {} };
+      const entry = byPosition.get(position) || { assetId: String(slide.asset_id), crops: {}, texts: {}, storedCompositions: {} };
       if (entry.assetId === String(slide.asset_id) && isSocialCrop(slide.crop)) entry.crops[slide.format as SocialFormat] = slide.crop;
       if (entry.assetId === String(slide.asset_id) && entry.texts) entry.texts[slide.format as SocialFormat] = normalizeSocialStoryTexts(slide.texts);
+      if (entry.assetId === String(slide.asset_id) && entry.storedCompositions) {
+        entry.storedCompositions[slide.format as SocialFormat] = isObject(slide.composition) ? (slide.composition as Row) : null;
+      }
       byPosition.set(position, entry);
     }
     wanted = Array.from(byPosition.entries()).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);
@@ -1080,7 +1190,12 @@ async function saveSlides(ctx: NativeContext, post: Row, inputs: SlideInput[] | 
     }
   }
   const existing = new Map(current.map((slide) => [`${slide.position}|${slide.format}`, slide]));
-  const desired = new Map<string, { position: number; format: SocialFormat; asset_id: string; crop: SocialCrop | null; texts: SocialStoryText[] }>();
+  const desired = new Map<string, {
+    position: number; format: SocialFormat; asset_id: string; crop: SocialCrop | null; texts: SocialStoryText[]; composition: Row | null;
+  }>();
+  // Układy klatek z żądania (u510) — raz na układ.
+  const frameLayouts = new Map<string, Promise<Row>>();
+  const resolved: Array<Promise<void>> = [];
   wanted.forEach((input, index) => {
     const asset = assets.get(input.assetId);
     if (!asset) return;
@@ -1091,13 +1206,30 @@ async function saveSlides(ctx: NativeContext, post: Row, inputs: SlideInput[] | 
       if (!existing.has(key) && !['ready', 'proposed'].includes(text(asset.status))) continue;
       const previous = current.find((slide) => String(slide.asset_id) === input.assetId && slide.format === format && isSocialCrop(slide.crop));
       const raw = format in input.crops ? input.crops[format] ?? null : previous ? (previous.crop as SocialCrop) : null;
-      const crop = raw ? fitCrop(raw, Number(asset.width), Number(asset.height), format) : null;
       // Napisy: z żądania albo dotychczasowe napisy tego zdjęcia w tym formacie (także po zmianie kolejności).
       const earlier = current.find((slide) => String(slide.asset_id) === input.assetId && slide.format === format);
       const texts = input.texts && format in input.texts ? input.texts[format] || [] : normalizeSocialStoryTexts(earlier?.texts);
-      desired.set(key, { position, format, asset_id: input.assetId, crop, texts });
+      // Kompozycja (u510): z żądania, zapisana (kopia posta) albo dotychczasowa kompozycja tego zdjęcia w tym formacie.
+      const kept = earlier && isObject(earlier.composition) ? (earlier.composition as Row) : null;
+      const entry = { position, format, asset_id: input.assetId, crop: raw, texts, composition: kept };
+      if (input.storedCompositions && format in input.storedCompositions) entry.composition = storedRow(input.storedCompositions[format] ?? null);
+      if (input.compositions && format in input.compositions) {
+        const requested = input.compositions[format] ?? null;
+        resolved.push(frameComposition(ctx, String(post.company_id), requested, kept, frameLayouts).then((value) => { entry.composition = value; }));
+      }
+      desired.set(key, entry);
     }
   });
+  await Promise.all(resolved);
+  // Kadr w proporcjach formatu, a przy własnym układzie klatki (u510) — w proporcjach miejsca zdjęcia w układzie.
+  for (const values of desired.values()) {
+    const asset = assets.get(values.asset_id);
+    if (!values.crop || !asset) continue;
+    const layout = values.composition && isObject(values.composition.layout) ? parseSocialLayout(values.composition.layout) : null;
+    values.crop = layout
+      ? fitAspectCrop(values.crop, Number(asset.width), Number(asset.height), socialLayoutSlotAspect(layout, 0, values.format))
+      : fitCrop(values.crop, Number(asset.width), Number(asset.height), values.format);
+  }
   const removed = current.filter((slide) => !desired.has(`${slide.position}|${slide.format}`));
   if (removed.length) {
     const { error } = await ctx.supabase.from('social_post_slides').delete().in('id', removed.map((slide) => slide.id));
@@ -1108,9 +1240,10 @@ async function saveSlides(ctx: NativeContext, post: Row, inputs: SlideInput[] | 
     const slide = existing.get(key);
     if (slide) {
       if (String(slide.asset_id) === values.asset_id && JSON.stringify(slide.crop ?? null) === JSON.stringify(values.crop)
-        && JSON.stringify(normalizeSocialStoryTexts(slide.texts)) === JSON.stringify(values.texts)) continue;
+        && JSON.stringify(normalizeSocialStoryTexts(slide.texts)) === JSON.stringify(values.texts)
+        && JSON.stringify(slide.composition ?? null) === JSON.stringify(values.composition)) continue;
       const { error } = await ctx.supabase.from('social_post_slides')
-        .update({ asset_id: values.asset_id, crop: values.crop, texts: values.texts }).eq('id', slide.id);
+        .update({ asset_id: values.asset_id, crop: values.crop, texts: values.texts, composition: values.composition }).eq('id', slide.id);
       check(error, 'Nie udało się zapisać zdjęcia karuzeli.');
     } else {
       const { error } = await ctx.supabase.from('social_post_slides').insert({ post_id: post.id, ...values });
@@ -1483,9 +1616,10 @@ export async function duplicatePost(ctx: NativeContext, id: string) {
   for (const slide of slides) {
     if (!['ready', 'proposed'].includes(text(slide.assetRow?.status))) continue;
     const position = Number(slide.position);
-    const entry = byPosition.get(position) || { assetId: String(slide.asset_id), crops: {}, texts: {} };
+    const entry = byPosition.get(position) || { assetId: String(slide.asset_id), crops: {}, texts: {}, storedCompositions: {} };
     if (isSocialCrop(slide.crop)) entry.crops[slide.format as SocialFormat] = slide.crop;
     if (entry.texts) entry.texts[slide.format as SocialFormat] = normalizeSocialStoryTexts(slide.texts);
+    if (entry.storedCompositions) entry.storedCompositions[slide.format as SocialFormat] = isObject(slide.composition) ? (slide.composition as Row) : null;
     byPosition.set(position, entry);
   }
   const copied = Array.from(byPosition.entries()).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);

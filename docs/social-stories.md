@@ -10,7 +10,7 @@ pozostali wysyłają ją do akceptacji.
   „Instagram — relacja” i „Facebook — relacja”, format 9:16, domyślny styl marki (u509; wcześniej „Samo zdjęcie”). Styl
   można zmienić na dowolny styl albo układ marki, także „Samo zdjęcie” (bez logo i napisów).
 - **Klatki** — zdjęcie relacji i kolejne zdjęcia („Klatki relacji”, do 10): każda klatka to osobna relacja, publikowana
-  w tej kolejności. Kolejne klatki — ten sam styl, bez tytułu i podpisu (własne napisy — niżej, u508). Post z kanałami postu i relacji publikuje w relacji okładkę
+  w tej kolejności. Kolejne klatki — styl okładki bez tytułu i podpisu albo własna kompozycja (u510), napisy (u508). Post z kanałami postu i relacji publikuje w relacji okładkę
   i kolejne zdjęcia karuzeli jako klatki.
 - **Akceptacja**:
   - osoba z uprawnieniem „Publikacja” — „Opublikuj relację”: zapis, zatwierdzenie z adnotacją w historii („Relacja bez
@@ -76,7 +76,22 @@ z księgi znaku.
 - **Podgląd napisów na telefonie** — warstwa z serwera z napisami w foncie z księgi znaku (chwilę po zmianie); podczas
   przeciągania i pisania — napisy rysowane w aplikacji.
 
+## Kompozycja na każdej klatce (u510)
+
+- Kolejna klatka relacji: „Jak okładka” (styl okładki bez tytułu i podpisu — jak dotąd) albo „Własna” — dowolny styl marki
+  albo układ z jednym zdjęciem (układy marki i gotowe) oraz własny tytuł, podpis i napis nad tytułem. Napisy i logo (u508,
+  u509) — na każdej klatce niezależnie od kompozycji.
+- CRM — panel „Kompozycja klatki N” pod kadrem (miniatury stylów, układy, teksty; podgląd na żywo); Mac — ten sam panel
+  (podgląd z serwera); telefon — w edytorze „Napisy i kompozycje klatek” (styl, układ, teksty; podgląd z serwera).
+- Własny układ: kadr zdjęcia w proporcjach miejsca zdjęcia w układzie (zmiana układu — kadr od propozycji). Na telefonie
+  podgląd zdjęcia w układzie wypełnia miejsce środkiem; kadr ustawisz w CRM albo na Macu.
+- Zapis: `slides[].compositions['9:16']` — `{ style, headline, subline, kicker, layout: { id } | { key } | null }` albo `null`
+  (styl okładki); serwer zapisuje migawkę układu (ten sam układ — dotychczasowa migawka). Zmiana kompozycji — nowa wersja posta.
+
 ## Migracje
+
+`20261217200000_social_slide_compositions.sql` — kompozycja klatki: `composition jsonb` w `social_post_slides` (obiekt albo
+`NULL`), zmiana kompozycji podnosi wersję posta (`social_post_slides_touch_post`). Po 20261217190000.
 
 `20261217190000_social_story_texts.sql` — napisy na relacji: `texts jsonb` w `social_post_variants` i `social_post_slides`
 (tablica, do 6 napisów), zmiana napisów podnosi wersję posta (`social_post_variants_touch_post`, `social_post_slides_touch_post`).
@@ -104,6 +119,9 @@ przerywa się, gdy definicja wygląda inaczej), `social_metrics_due` (bez relacj
   `tests/social-video.test.mts`), publikacja (`socialMeta.server.ts`), wgrywanie: CRM `uploadSocialVideo` (`socialApi.ts`,
   okładka z `materialsApi.ts`), Mac `SocialStore.uploadVideo` (`MaterialMedia`, `MaterialsTransfer`), telefon `uploadSocialVideo`
   (`mobile/src/lib/socialApi.ts`).
+- Kompozycja klatki (u510): `storedComposition`, `frameComposition`, `slideSource` (`socialPosts.server.ts`), CRM
+  `SocialPostEditor.tsx` (`frameCrop`, panel kompozycji), Mac `frameCompositionPanel`, `SocialOverlayRequest`
+  (`SocialPostEditorView.swift`), telefon `SocialStoryTextsModal.tsx`, `socialFrameInput` (`mobile/src/lib/socialApi.ts`).
 - Kompozycje (u509): `newSocialStoryLogo`, `SocialStoryLogoOption` (`socialShared.ts`), gradient i logo w napisach
   (`socialGraphic.ts`), logo marki w `graphicSpec` i renderze (`socialTemplate.server.ts`), CRM `SocialStoryTexts.tsx`,
   Mac `storyTextsPanel`, telefon `SocialStoryTextsModal.tsx` (podgląd z serwera), `SocialCompositionPicker.tsx` (szybki post

@@ -123,8 +123,20 @@ export type SocialSlide = {
     format: SocialFormat; crop: SocialCrop | null; renderedUrl: string | null; upToDate: boolean;
     /** Kadr użyty w grafice i napisy klatki relacji (u508; starszy serwer — brak). */
     effectiveCrop?: SocialCrop | null; texts?: SocialStoryText[];
+    /** Własna kompozycja klatki relacji (u510; `null` — styl okładki; starszy serwer — brak). */
+    composition?: SocialFrameComposition | null;
   }>;
 };
+/** Kompozycja klatki relacji (u510): własny styl albo układ z jednym zdjęciem i teksty grafiki. */
+export type SocialFrameComposition = {
+  style: SocialGraphicStyle; headline: string; subline: string; kicker: string;
+  layout: { id: string | null; key: string | null; name: string; definition: Record<string, unknown> } | null;
+};
+/** Kompozycja klatki do zapisu: układ jako wskazanie (`id` — układ marki, `key` — gotowy układ). */
+export const socialFrameInput = (composition: SocialFrameComposition | null | undefined) => (composition ? {
+  style: composition.style, headline: composition.headline, subline: composition.subline, kicker: composition.kicker,
+  layout: composition.layout ? { id: composition.layout.id, key: composition.layout.key } : null,
+} : null);
 /** Układ grafiki do wyboru (układ marki — `id`, gotowy — `key`); `slots` — liczba zdjęć (kolejne niż pierwsze — kolaż). */
 export type SocialLayoutOption = {
   id: string | null; key: string | null; name: string; description: string; definition: Record<string, unknown>; slots: number; archived: boolean;

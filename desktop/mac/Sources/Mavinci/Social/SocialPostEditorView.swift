@@ -28,6 +28,19 @@ private struct SocialSlideDraft: Equatable {
     var crops: [SocialFormat: SocialCrop] = [:]
     var touched: Set<SocialFormat> = []
     var texts: [SocialFormat: [SocialStoryText]] = [:]
+    /// Własna kompozycja klatki relacji (u510; brak — styl okładki bez tekstów).
+    var compositions: [SocialFormat: SocialFrameComposition] = [:]
+}
+
+/// Warstwa podglądu do pobrania z serwera: format, styl, teksty, układ i napisy relacji.
+private struct SocialOverlayRequest: Equatable {
+    var format: SocialFormat
+    var style: SocialGraphicStyle
+    var headline: String
+    var subline: String
+    var kicker: String
+    var layout: SocialLayoutDefinition?
+    var texts: [SocialStoryText]
 }
 
 /// Klatka relacji z napisami (u508): okładka (warianty) albo kolejna klatka.
@@ -98,11 +111,13 @@ private struct SocialPostDraft: Equatable {
             guard let asset = slide.asset else { return nil }
             var crops: [SocialFormat: SocialCrop] = [:]
             var texts: [SocialFormat: [SocialStoryText]] = [:]
+            var compositions: [SocialFormat: SocialFrameComposition] = [:]
             for item in slide.formats {
                 if let crop = item.crop { crops[item.format] = crop }
                 if let value = item.texts, !value.isEmpty { texts[item.format] = value }
+                if let composition = item.composition { compositions[item.format] = composition }
             }
-            return SocialSlideDraft(asset: asset, crops: crops, texts: texts)
+            return SocialSlideDraft(asset: asset, crops: crops, texts: texts, compositions: compositions)
         }
         layout = detail.layout?.choice
         slots = (detail.slots ?? []).sorted { $0.slot < $1.slot }.compactMap { item -> SocialSlotDraft? in
@@ -266,35 +281,46 @@ private enum SocialPickerTarget: Identifiable {
         }
     }
 
-    /// Warstwa zdjęć karuzeli: styl okładki bez tytułu, podpisu i napisu; klatki relacji — z własnymi napisami (u508).
-    private func slideOverlayKey(_ detail: SocialPostDetail, _ format: SocialFormat, texts: [SocialStoryText] = []) -> String {
-        SocialStore.overlayKey(company: detail.post.companyId, template: draft.templateID, format: format, headline: "", subline: "",
-                               style: draft.style, kicker: "", texts: texts)
+    /// Warstwa klatki: własna kompozycja (u510) albo styl okładki bez tekstów; z napisami klatki (u508).
+    private func frameRequest(_ slide: SocialSlideDraft, _ format: SocialFormat) -> SocialOverlayRequest {
+        let texts = slide.texts[format] ?? []
+        guard let composition = slide.compositions[format] else {
+            return SocialOverlayRequest(format: format, style: draft.style, headline: "", subline: "", kicker: "", layout: nil, texts: texts)
+        }
+        return SocialOverlayRequest(format: format, style: composition.graphicStyle, headline: composition.headline, subline: composition.subline,
+                                    kicker: composition.kicker, layout: composition.layout?.definition, texts: texts)
+    }
+
+    private func requestKey(_ detail: SocialPostDetail, _ request: SocialOverlayRequest) -> String {
+        SocialStore.overlayKey(company: detail.post.companyId, template: draft.templateID, format: request.format, headline: request.headline,
+                               subline: request.subline, style: request.style, kicker: request.kicker, layout: request.layout, texts: request.texts)
     }
 
     /// Warstwy do pobrania (kolejność ładowania): podgląd na żywo w bieżącym stylu, potem miniatury pozostałych stylów,
-    /// na końcu warstwa zdjęć karuzeli (bez tekstów) w formatach feedu.
-    private func overlayRequests(_ detail: SocialPostDetail)
-        -> [(format: SocialFormat, style: SocialGraphicStyle, blank: Bool, layout: SocialLayoutDefinition?, texts: [SocialStoryText])] {
+    /// na końcu warstwy zdjęć karuzeli i klatek relacji (styl okładki bez tekstów albo własna kompozycja, z napisami).
+    private func overlayRequests(_ detail: SocialPostDetail) -> [SocialOverlayRequest] {
         // Podgląd na żywo: z układem — warstwa układu (tło z otworami na zdjęcia) i napisy relacji (u508); miniatury stylów —
         // zawsze bez układu i napisów.
         let layout = layoutDefinition(detail)
-        var list = overlayFormats(detail).map { (format: $0, style: draft.style, blank: false, layout: layout, texts: draft.variant($0).texts) }
+        var list = overlayFormats(detail).map {
+            SocialOverlayRequest(format: $0, style: draft.style, headline: draft.headline, subline: draft.subline, kicker: draft.kicker,
+                                 layout: layout, texts: draft.variant($0).texts)
+        }
         if styleThumbnailsShown(detail) {
-            for style in [draft.style] + SocialGraphicStyle.allCases.filter({ $0 != draft.style })
-            where !list.contains(where: { $0.format == active && $0.style == style && !$0.blank && $0.layout == nil && $0.texts.isEmpty }) {
-                list.append((format: active, style: style, blank: false, layout: nil, texts: []))
+            for style in [draft.style] + SocialGraphicStyle.allCases.filter({ $0 != draft.style }) {
+                let request = SocialOverlayRequest(format: active, style: style, headline: draft.headline, subline: draft.subline,
+                                                   kicker: draft.kicker, layout: nil, texts: [])
+                if !list.contains(request) { list.append(request) }
             }
         }
         if !draft.slides.isEmpty, detail.spec?.ready != false, (detail.access.create && detail.post.status.editable) || liveNeeded(detail) {
             for format in draft.formatsWithPhoto where socialSlideFormats.contains(format) {
-                list.append((format: format, style: draft.style, blank: true, layout: nil, texts: []))
-                // Klatki relacji z napisami: osobna warstwa każdej (ta sama treść — jedna warstwa).
+                let blank = SocialOverlayRequest(format: format, style: draft.style, headline: "", subline: "", kicker: "", layout: nil, texts: [])
+                if !list.contains(blank) { list.append(blank) }
+                // Klatki z napisami albo własną kompozycją: osobna warstwa każdej (ta sama treść — jedna warstwa).
                 for slide in draft.slides where !slide.asset.isVideo {
-                    let texts = slide.texts[format] ?? []
-                    if !texts.isEmpty, !list.contains(where: { $0.blank && $0.format == format && $0.texts == texts }) {
-                        list.append((format: format, style: draft.style, blank: true, layout: nil, texts: texts))
-                    }
+                    let request = frameRequest(slide, format)
+                    if !list.contains(request) { list.append(request) }
                 }
             }
         }
@@ -392,17 +418,14 @@ private enum SocialPickerTarget: Identifiable {
             for request in requests {
                 if Task.isCancelled { return }
                 await store.loadOverlay(company: detail.post.companyId, template: draft.templateID, format: request.format,
-                                        headline: request.blank ? "" : draft.headline, subline: request.blank ? "" : draft.subline,
-                                        style: request.style, kicker: request.blank ? "" : draft.kicker, layout: request.layout,
-                                        texts: request.texts)
+                                        headline: request.headline, subline: request.subline, style: request.style, kicker: request.kicker,
+                                        layout: request.layout, texts: request.texts)
             }
         }
     }
 
     private func overlayPlan(_ detail: SocialPostDetail) -> String {
-        overlayRequests(detail).map {
-            $0.blank ? slideOverlayKey(detail, $0.format, texts: $0.texts) : overlayKey(detail, $0.format, style: $0.style, layout: $0.layout, texts: $0.texts)
-        }.joined(separator: "\n")
+        overlayRequests(detail).map { requestKey(detail, $0) }.joined(separator: "\n")
     }
 
     /// Nowa wersja posta z serwera — formularz od nowa (niezapisane zmiany zostają, jeśli to ta sama wersja).
@@ -917,6 +940,7 @@ private enum SocialPickerTarget: Identifiable {
                 }
                 .frame(maxWidth: .infinity).padding(40)
             }
+            if case .slide(let index)? = storyTextFrame(detail, variant) { frameCompositionPanel(detail, index: index, editable: editable) }
             if let frame = storyTextFrame(detail, variant) { storyTextsPanel(frame, editable: editable, logos: detail.spec?.logos ?? []) }
             Divider()
             HStack {
@@ -1083,7 +1107,7 @@ private enum SocialPickerTarget: Identifiable {
             HStack(spacing: 8) {
                 Text(active == .story ? "Klatki relacji" : "Karuzela").font(.callout.weight(.semibold))
                 Text(active == .story
-                     ? "\(1 + draft.slides.count)/\(socialSlidesLimit + 1) klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: ten sam styl, bez tytułu i podpisu — własne napisy dodasz niżej."
+                     ? "\(1 + draft.slides.count)/\(socialSlidesLimit + 1) klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: styl okładki albo własna kompozycja, napisy — niżej."
                      : "\(1 + draft.slides.count)/\(socialSlidesLimit + 1) zdjęć · Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — kolejne klatki. Kolejne zdjęcia: ten sam styl, bez tekstów.")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: 8)
@@ -1146,15 +1170,25 @@ private enum SocialPickerTarget: Identifiable {
             }
             .frame(maxWidth: .infinity)
         } else if let width = item.asset.width, let height = item.asset.height, let workURL = item.asset.workUrl {
-            let crop = item.crops[active] ?? item.asset.proposal(active) ?? SocialCrop.center(width: width, height: height, format: active)
+            // Własna kompozycja klatki (u510): styl albo układ (kadr w proporcjach miejsca zdjęcia).
+            let composition = item.compositions[active]
+            let frameLayout = composition?.layout?.definition
+            let aspect: Double? = frameLayout?.slotAspect(0, active)
+            let crop: SocialCrop = frameLayout.flatMap { layoutCrop(item.asset, item.crops[active], active, slot: 0, layout: $0) }
+                ?? item.crops[active] ?? item.asset.proposal(active) ?? SocialCrop.center(width: width, height: height, format: active)
             HStack(alignment: .top, spacing: 14) {
                 VStack(spacing: 8) {
                     SocialCropEditor(imageURL: workURL, imageWidth: width, imageHeight: height, format: active, crop: crop,
-                                     guides: detail.spec?.guides(draft.style, active), disabled: !editable) { next in setSlideCrop(index, next) }
+                                     guides: frameLayout == nil ? detail.spec?.guides(composition?.graphicStyle ?? draft.style, active) : nil,
+                                     aspect: aspect, disabled: !editable) { next in setSlideCrop(index, next) }
                     if editable {
                         HStack {
-                            Button { setSlideCrop(index, crop.zoomed(0.92, width: width, height: height, format: active)) } label: { Image(systemName: "plus.magnifyingglass") }.help("Przybliż")
-                            Button { setSlideCrop(index, crop.zoomed(1.08, width: width, height: height, format: active)) } label: { Image(systemName: "minus.magnifyingglass") }.help("Oddal")
+                            Button {
+                                setSlideCrop(index, aspect.map { crop.zoomed(0.92, width: width, height: height, aspect: $0) } ?? crop.zoomed(0.92, width: width, height: height, format: active))
+                            } label: { Image(systemName: "plus.magnifyingglass") }.help("Przybliż")
+                            Button {
+                                setSlideCrop(index, aspect.map { crop.zoomed(1.08, width: width, height: height, aspect: $0) } ?? crop.zoomed(1.08, width: width, height: height, format: active))
+                            } label: { Image(systemName: "minus.magnifyingglass") }.help("Oddal")
                             Button { setSlideCrop(index, nil) } label: { Label("Propozycja", systemImage: "sparkles") }
                             Button { moveSlide(index, to: index - 1) } label: { Image(systemName: "chevron.left") }.disabled(index == 0).help("Wcześniej")
                             Button { moveSlide(index, to: index + 1) } label: { Image(systemName: "chevron.right") }.disabled(index >= draft.slides.count - 1).help("Dalej")
@@ -1180,6 +1214,101 @@ private enum SocialPickerTarget: Identifiable {
         } else {
             Text("Zdjęcie nie ma jeszcze wersji roboczej.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(40)
         }
+    }
+
+    // MARK: Kompozycja klatki relacji (u510)
+
+    /// Zmiana kompozycji klatki; inny układ — kadr od propozycji w proporcjach nowego miejsca zdjęcia.
+    private func setFrameComposition(_ index: Int, _ next: SocialFrameComposition?) {
+        guard draft.slides.indices.contains(index) else { return }
+        let before = draft.slides[index].compositions[.story]
+        if before?.layout?.definition != next?.layout?.definition {
+            draft.slides[index].crops[.story] = nil
+            draft.slides[index].touched.insert(.story)
+        }
+        draft.slides[index].compositions[.story] = next
+    }
+
+    private func frameTextBinding(_ index: Int, _ path: WritableKeyPath<SocialFrameComposition, String>, limit: Int) -> Binding<String> {
+        Binding(
+            get: { draft.slides.indices.contains(index) ? draft.slides[index].compositions[.story]?[keyPath: path] ?? "" : "" },
+            set: { value in
+                guard draft.slides.indices.contains(index), var next = draft.slides[index].compositions[.story] else { return }
+                next[keyPath: path] = String(value.prefix(limit))
+                draft.slides[index].compositions[.story] = next
+            })
+    }
+
+    /// Kompozycja klatki: „Jak okładka” (styl okładki bez tekstów) albo „Własna” — styl, układ z jednym zdjęciem i teksty klatki.
+    private func frameCompositionPanel(_ detail: SocialPostDetail, index: Int, editable: Bool) -> some View {
+        let composition = draft.slides.indices.contains(index) ? draft.slides[index].compositions[.story] : nil
+        let options = (detail.layouts ?? []).filter { $0.slots == 1 && $0.definition.canvas == nil }
+        let own = Binding<Bool>(
+            get: { composition != nil },
+            set: { value in
+                setFrameComposition(index, value ? (composition ?? SocialFrameComposition(style: draft.style.rawValue, headline: "", subline: "", kicker: "", layout: nil)) : nil)
+            })
+        let style = Binding<SocialGraphicStyle>(
+            get: { composition?.graphicStyle ?? draft.style },
+            set: { value in
+                guard var next = composition else { return }
+                next.style = value.rawValue
+                setFrameComposition(index, next)
+            })
+        let layout = Binding<String>(
+            get: { composition?.layout?.identity ?? "" },
+            set: { value in
+                guard var next = composition else { return }
+                if let option = options.first(where: { $0.identity == value }) {
+                    next.layout = SocialFrameComposition.Layout(id: option.id, key: option.key, name: option.name, definition: option.definition)
+                } else if value.isEmpty {
+                    next.layout = nil
+                }
+                setFrameComposition(index, next)
+            })
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label("Kompozycja klatki \(index + 2)", systemImage: "rectangle.3.group").font(.callout.weight(.semibold))
+                Spacer(minLength: 8)
+                Picker("Kompozycja", selection: own) {
+                    Text("Jak okładka").tag(false)
+                    Text("Własna").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!editable)
+            }
+            if let composition {
+                HStack(spacing: 8) {
+                    Picker("Styl", selection: style) {
+                        ForEach(SocialGraphicStyle.allCases) { item in
+                            Text(item.label + (detail.template?.graphicStyle == item ? " ★" : "")).tag(item)
+                        }
+                    }
+                    .frame(maxWidth: 240).disabled(!editable || composition.layout != nil)
+                    Picker("Układ", selection: layout) {
+                        Text("Bez układu (styl)").tag("")
+                        ForEach(options, id: \.identity) { option in Text(option.name).tag(option.identity) }
+                        if let current = composition.layout, !options.contains(where: { $0.identity == current.identity }) {
+                            Text(current.name).tag(current.identity)
+                        }
+                    }
+                    .frame(maxWidth: 280).disabled(!editable)
+                }
+                HStack(spacing: 8) {
+                    TextField("Napis nad tytułem", text: frameTextBinding(index, \.kicker, limit: socialKickerLimit)).textFieldStyle(.roundedBorder)
+                    TextField("Tytuł", text: frameTextBinding(index, \.headline, limit: socialHeadlineLimit)).textFieldStyle(.roundedBorder)
+                    TextField("Podpis", text: frameTextBinding(index, \.subline, limit: socialSublineLimit)).textFieldStyle(.roundedBorder)
+                }
+                .disabled(!editable)
+                if composition.layout != nil {
+                    Text("Układ zastępuje styl na tej klatce.").font(.caption2).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Styl okładki bez tytułu i podpisu. „Własna” — inny styl albo układ i własne teksty tej klatki.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12)))
     }
 
     // MARK: Napisy na relacji (u508)
@@ -1438,9 +1567,15 @@ private enum SocialPickerTarget: Identifiable {
             if let url = savedFormat?.renderedUrl { return SocialGraphicSource.rendered(url) }
             return nil
         }
+        let overlay = store.overlays[requestKey(detail, frameRequest(item, format))]
+        // Własny układ klatki (u510): zdjęcie w miejscu układu pod warstwą układu z serwera.
+        if let layout = item.compositions[format]?.layout?.definition, let rect = layout.slotRect(0, format),
+           let crop = layoutCrop(item.asset, item.crops[format], format, slot: 0, layout: layout) {
+            return .layout(photos: [SocialLayoutPhotoSource(workURL: work, crop: crop, rect: rect, radius: layout.previewRadius(0))], overlay: overlay,
+                           pending: detail.spec?.ready != false)
+        }
         let crop = item.crops[format] ?? item.asset.proposal(format) ?? SocialCrop.center(width: width, height: height, format: format)
-        return SocialGraphicSource.live(workURL: work, crop: crop, overlay: store.overlays[slideOverlayKey(detail, format, texts: item.texts[format] ?? [])],
-                                        pending: detail.spec?.ready != false)
+        return SocialGraphicSource.live(workURL: work, crop: crop, overlay: overlay, pending: detail.spec?.ready != false)
     }
 
     private func setCrop(_ crop: SocialCrop) {
@@ -1840,7 +1975,9 @@ private enum SocialPickerTarget: Identifiable {
                 var crops: [String: JSONValue] = [:]
                 for format in socialSlideFormats where item.touched.contains(format) { crops[format.rawValue] = item.crops[format]?.json ?? .null }
                 let texts: JSONValue = .object([SocialFormat.story.rawValue: .array((item.texts[.story] ?? []).map(\.json))])
-                return JSONValue.object(["assetId": .string(item.asset.id), "crops": .object(crops), "texts": texts])
+                // Kompozycja klatki relacji (u510; brak — styl okładki).
+                let compositions: JSONValue = .object([SocialFormat.story.rawValue: item.compositions[.story]?.json ?? .null])
+                return JSONValue.object(["assetId": .string(item.asset.id), "crops": .object(crops), "texts": texts, "compositions": compositions])
             }),
             // Układ (ten sam co w poście — serwer zostawia zapisaną migawkę) i zdjęcia kolażu z kadrami zmienionymi w kreatorze.
             "layout": draft.layout?.json(refresh: draft.layoutRefresh) ?? .null,
@@ -1900,7 +2037,8 @@ private enum SocialPickerTarget: Identifiable {
             return
         case .slide(let index):
             if draft.slides.indices.contains(index) {
-                draft.slides[index] = SocialSlideDraft(asset: asset, crops: [:], touched: Set(socialSlideFormats), texts: draft.slides[index].texts)
+                draft.slides[index] = SocialSlideDraft(asset: asset, crops: [:], touched: Set(socialSlideFormats), texts: draft.slides[index].texts,
+                                                       compositions: draft.slides[index].compositions)
             }
         case .collage(let slot):
             draft.slots.removeAll { $0.slot == slot }

@@ -3906,3 +3906,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Mac**: to samo — domyślny styl marki w nowej relacji, „Gradient” i „Dodaj logo” w panelu „Napisy” (podgląd z serwera).
 - **Telefon**: szybki post i relacja — „Kompozycja” z miniaturami stylów i układów marki (domyślny styl marki); edytor napisów — „Gradient”, „Dodaj logo”, podgląd z serwera w foncie z księgi znaku.
 - **Serwer**: logo marki w `spec.logos`, logo i gradient w renderze napisów, `op=overlay` z `thumb` (bez migracji). Opis: `docs/social-stories.md`.
+
+## u510 — Social media: kompozycja na każdej klatce relacji
+
+- **CRM**: kolejna klatka relacji — „Jak okładka” albo „Własna”: styl albo układ z jednym zdjęciem marki, tytuł, podpis i napis nad tytułem (podgląd na żywo, kadr w proporcjach miejsca zdjęcia).
+- **Mac**: ten sam panel „Kompozycja klatki” (podgląd z serwera, kadr w proporcjach miejsca zdjęcia).
+- **Telefon**: „Napisy i kompozycje klatek” — kompozycja klatki (styl, układ, teksty) obok napisów, podgląd z serwera.
+- **Serwer**: `composition` klatki (migawka układu), render i karta posta. Opis: `docs/social-stories.md`.
+- **Migracja 20261217200000** (uruchomić przed wdrożeniem, po 20261217190000).

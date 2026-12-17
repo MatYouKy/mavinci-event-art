@@ -17,7 +17,7 @@ import {
   type SocialFormat, type SocialGraphicStyle, type SocialPostAction, EMPTY_SOCIAL_TAGS, type SocialPostTags, type SocialStoryText,
 } from '@/lib/social/socialShared';
 import {
-  downloadSocialPackage, socialGet, socialPost, type SocialAsset, type SocialEventOption, type SocialPostDetail,
+  downloadSocialPackage, socialGet, socialPost, type SocialAsset, type SocialEventOption, type SocialFrameComposition, type SocialPostDetail,
 } from './socialApi';
 import SocialCropEditor from './SocialCropEditor';
 import SocialStylePicker from './SocialStylePicker';
@@ -60,7 +60,30 @@ type VariantDraft = { enabled: boolean; asset: SocialAsset | null; crop: SocialC
 type SlideDraft = {
   asset: SocialAsset; crops: Partial<Record<SocialFormat, SocialCrop | null>>; touched: Partial<Record<SocialFormat, boolean>>;
   texts: Partial<Record<SocialFormat, SocialStoryText[]>>;
+  /** Własna kompozycja klatki relacji (u510; brak / `null` — styl okładki bez tekstów). */
+  compositions: Partial<Record<SocialFormat, SocialFrameComposition | null>>;
 };
+
+/** Kompozycja klatki do zapisu (u510): układ jako wskazanie (`id` — układ marki, `key` — gotowy układ). */
+function frameInput(composition: SocialFrameComposition | null) {
+  if (!composition) return null;
+  return {
+    style: composition.style, headline: composition.headline, subline: composition.subline, kicker: composition.kicker,
+    layout: composition.layout ? { id: composition.layout.id, key: composition.layout.key } : null,
+  };
+}
+
+/** Kadr klatki: z własnym układem (u510) — w proporcjach miejsca zdjęcia (zapisany, propozycja albo środek); bez — jak dotąd. */
+function frameCrop(asset: SocialAsset, own: SocialCrop | null | undefined, format: SocialFormat, layout: SocialLayoutDefinition | null): SocialCrop {
+  const width = asset.width || 1;
+  const height = asset.height || 1;
+  if (!layout) return own && isSocialCrop(own) ? own : effectiveCrop(null, asset.crops, width, height, format);
+  const aspect = socialLayoutSlotAspect(layout, 0, format);
+  if (own && isSocialCrop(own) && socialCropFitsAspect(own, width, height, aspect)) return own;
+  const proposal = asset.crops?.[format];
+  if (proposal && isSocialCrop(proposal) && socialCropFitsAspect(proposal, width, height, aspect)) return proposal;
+  return socialAspectCrop(width, height, aspect);
+}
 /** Zdjęcie kolażu w miejscu 1–3 układu (miejsce 0 — zdjęcie wariantu): kadr w każdym formacie w proporcjach miejsca. */
 type SlotDraft = { slot: number; asset: SocialAsset; crops: Partial<Record<SocialFormat, SocialCrop | null>>; touched: Partial<Record<SocialFormat, boolean>> };
 type Draft = {
@@ -143,6 +166,7 @@ function draftFrom(detail: SocialPostDetail): Draft {
       crops: Object.fromEntries(slide.formats.map((item) => [item.format, item.crop])) as SlideDraft['crops'],
       touched: {},
       texts: Object.fromEntries(slide.formats.map((item) => [item.format, item.texts || []])) as SlideDraft['texts'],
+      compositions: Object.fromEntries(slide.formats.map((item) => [item.format, item.composition || null])) as SlideDraft['compositions'],
     })),
     layout: detail.layout ? { id: detail.layout.id, key: detail.layout.key } : null,
     layoutRefresh: false,
@@ -315,6 +339,8 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
         assetId: slide.asset.id,
         crops: Object.fromEntries(SOCIAL_SLIDE_FORMATS.filter((format) => slide.touched[format]).map((format) => [format, slide.crops[format] ?? null])),
         texts: { '9:16': slide.texts['9:16'] || [] },
+        // Kompozycja klatki relacji (u510): układ — wskazanie (serwer zostawia zapisaną migawkę tego samego układu).
+        compositions: { '9:16': frameInput(slide.compositions['9:16'] || null) },
       })),
       // Układ (ten sam co w poście — serwer zostawia zapisaną migawkę) i zdjęcia kolażu z kadrami zmienionymi w kreatorze.
       layout: draft.layout ? { id: draft.layout.id, key: draft.layout.key, ...(draft.layoutRefresh ? { refresh: true } : {}) } : null,
@@ -548,11 +574,17 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
     }
     const asset = slide.asset;
     if (!asset.workUrl || !asset.width || !asset.height || !detail.spec?.ready) return { format, renderedUrl: savedFormat?.renderedUrl || null, live: null };
-    const local = slide.crops[format];
-    const crop = local && isSocialCrop(local) ? local : effectiveCrop(null, asset.crops, asset.width, asset.height, format);
+    // Własna kompozycja klatki (u510): jej styl albo układ i teksty; bez — styl okładki bez tekstów.
+    const composition = slide.compositions[format] || null;
+    const layout = composition?.layout?.definition || null;
+    const crop = frameCrop(asset, slide.crops[format], format, layout);
     return {
       format, renderedUrl: null,
-      live: { spec: detail.spec, photoUrl: asset.workUrl, crop, headline: '', subline: '', style: draft.style, kicker: '', texts: slide.texts[format] || [] },
+      live: {
+        spec: detail.spec, photoUrl: asset.workUrl, crop, headline: composition?.headline || '', subline: composition?.subline || '',
+        style: composition ? composition.style : draft.style, kicker: composition?.kicker || '', texts: slide.texts[format] || [],
+        layout, photos: [],
+      },
     };
   }, [detail, draft, dirty]);
 
@@ -594,9 +626,19 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
   const previewTab: PreviewTab = previewTabs.some(([key]) => key === preview) ? preview : previewTabs[0][0];
   const slide = carouselOn && slideIndex !== null ? draft.slides[slideIndex] || null : null;
   const slideAsset = slide?.asset || null;
-  const slideCrop = slide && slideAsset?.width && slideAsset.height
-    ? (slide.crops[active] && isSocialCrop(slide.crops[active]) ? slide.crops[active] as SocialCrop : effectiveCrop(null, slideAsset.crops, slideAsset.width, slideAsset.height, active))
-    : null;
+  const slideComposition = slide ? slide.compositions[active] || null : null;
+  const slideLayout = slideComposition?.layout?.definition || null;
+  const slideCrop = slide && slideAsset?.width && slideAsset.height ? frameCrop(slideAsset, slide.crops[active], active, slideLayout) : null;
+  /** Kompozycja klatki relacji (u510) — zmiana układu: kadr od propozycji w proporcjach nowego miejsca zdjęcia. */
+  const changeFrameComposition = (index: number, next: SocialFrameComposition | null) => changeSlides((slides) => slides.map((item, position) => {
+    if (position !== index) return item;
+    const before = item.compositions['9:16'] || null;
+    const layoutChanged = JSON.stringify(before?.layout?.definition || null) !== JSON.stringify(next?.layout?.definition || null);
+    return {
+      ...item, compositions: { ...item.compositions, '9:16': next },
+      ...(layoutChanged ? { crops: { ...item.crops, '9:16': null }, touched: { ...item.touched, '9:16': true } } : {}),
+    };
+  }));
   const feedSlides = feedFormat && isSocialSlideFormat(feedFormat) ? draft.slides.map((_, index) => slideSource(index, feedFormat)) : [];
   const fbSlides = fbFormat && isSocialSlideFormat(fbFormat) ? draft.slides.map((_, index) => slideSource(index, fbFormat)) : [];
   const linkedinSlides = linkedinFormat && isSocialSlideFormat(linkedinFormat) ? draft.slides.map((_, index) => slideSource(index, linkedinFormat)) : [];
@@ -900,7 +942,7 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-medium">{active === '9:16' ? 'Klatki relacji' : 'Karuzela'}</span>
                     <span className="text-[#e5e4e2]/45">{active === '9:16'
-                      ? `${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1} klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: ten sam styl, bez tytułu i podpisu — własne napisy dodasz niżej.`
+                      ? `${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1} klatek · każda klatka to osobna relacja (Instagram i Facebook), w tej kolejności. Kolejne klatki: styl okładki albo własna kompozycja, napisy — niżej.`
                       : `${1 + draft.slides.length}/${SOCIAL_LIMITS.slides + 1} zdjęć · Instagram — przesuwane zdjęcia, Facebook i LinkedIn — post z kilkoma zdjęciami, relacja — kolejne klatki. Kolejne zdjęcia: ten sam styl, bez tekstów.`}</span>
                     <span className="flex-1" />
                     {editable && draft.slides.length < SOCIAL_LIMITS.slides && (
@@ -957,7 +999,8 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                     {slideAsset?.kind === 'video' ? <VideoFrame asset={slideAsset} /> : slideAsset?.workUrl && slideAsset.width && slideAsset.height && slideCrop ? (
                       <SocialCropEditor imageUrl={slideAsset.workUrl} imageWidth={slideAsset.width} imageHeight={slideAsset.height}
                         format={active} crop={slideCrop} proposal={slideAsset.crops[active] || null}
-                        guides={detail.spec?.styleGuides?.[draft.style]?.[active] || detail.spec?.guides[active] || null}
+                        guides={slideLayout ? null : detail.spec?.styleGuides?.[slideComposition?.style || draft.style]?.[active] || detail.spec?.guides[active] || null}
+                        aspect={slideLayout ? socialLayoutSlotAspect(slideLayout, 0, active) : null}
                         disabled={!editable} onChange={(crop) => changeSlides((slides) => slides.map((item, position) => (position === slideIndex
                           ? { ...item, crops: { ...item.crops, [active]: crop }, touched: { ...item.touched, [active]: true } } : item)))} />
                     ) : <p className="text-sm text-[#e5e4e2]/50">Zdjęcie nie ma jeszcze wersji roboczej.</p>}
@@ -1046,6 +1089,58 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
                       }}><RefreshCw className="h-4 w-4" />Odśwież grafiki</button>
                     )}
                   </div>
+                </div>
+              )}
+
+              {active === '9:16' && slide && slideIndex !== null && slide.asset.kind !== 'video' && (
+                <div className="space-y-3 rounded-lg border border-[#d3bb73]/10 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="flex items-center gap-2 text-sm font-medium"><LayoutTemplate className="h-4 w-4 text-[#d3bb73]" />Kompozycja klatki {slideIndex + 2}</h4>
+                    <span className="flex-1" />
+                    <div className="flex overflow-hidden rounded-lg border border-[#d3bb73]/15 text-xs">
+                      <button type="button" disabled={!editable} onClick={() => changeFrameComposition(slideIndex, null)}
+                        className={`px-3 py-1.5 ${!slideComposition ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'text-[#e5e4e2]/70'}`}>Jak okładka</button>
+                      <button type="button" disabled={!editable}
+                        onClick={() => !slideComposition && changeFrameComposition(slideIndex, { style: draft.style, headline: '', subline: '', kicker: '', layout: null })}
+                        className={`px-3 py-1.5 ${slideComposition ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'text-[#e5e4e2]/70'}`}>Własna</button>
+                    </div>
+                  </div>
+                  {!slideComposition ? (
+                    <p className="text-xs text-[#e5e4e2]/45">Styl okładki bez tytułu i podpisu. „Własna” — inny styl albo układ i własne teksty tej klatki.</p>
+                  ) : (
+                    <>
+                      <SocialStylePicker spec={detail.spec} format="9:16" photoUrl={slideAsset?.workUrl || null}
+                        crop={slideAsset?.width && slideAsset.height ? frameCrop(slideAsset, slide.crops['9:16'], '9:16', null) : null}
+                        headline={slideComposition.headline} subline={slideComposition.subline} kicker={slideComposition.kicker}
+                        value={slideComposition.style} defaultStyle={detail.template?.defaultStyle || null} disabled={!editable}
+                        onChange={(style) => changeFrameComposition(slideIndex, { ...slideComposition, style })} />
+                      <SocialLayoutPicker options={(detail.layouts || []).filter((option) => option.slots === 1 && !option.definition.canvas)}
+                        value={slideComposition.layout ? { id: slideComposition.layout.id, key: slideComposition.layout.key } : null} format="9:16"
+                        colors={detail.spec?.colors || null} disabled={!editable}
+                        onChange={(choice) => {
+                          const option = choice ? (detail.layouts || []).find((item) => sameLayoutChoice({ id: item.id, key: item.key }, choice)) : null;
+                          changeFrameComposition(slideIndex, {
+                            ...slideComposition,
+                            layout: option ? { id: option.id, key: option.key, name: option.name, definition: option.definition } : null,
+                          });
+                        }} />
+                      {slideComposition.layout && <p className="text-[11px] text-[#e5e4e2]/45">Układ zastępuje styl na tej klatce.</p>}
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <label className="block text-xs text-[#e5e4e2]/60">Napis nad tytułem
+                          <input disabled={!editable} value={slideComposition.kicker} maxLength={SOCIAL_LIMITS.kicker} className={`${inputClass} mt-1`}
+                            onChange={(event) => changeFrameComposition(slideIndex, { ...slideComposition, kicker: event.target.value })} />
+                        </label>
+                        <label className="block text-xs text-[#e5e4e2]/60">Tytuł
+                          <input disabled={!editable} value={slideComposition.headline} maxLength={SOCIAL_LIMITS.headline} className={`${inputClass} mt-1`}
+                            onChange={(event) => changeFrameComposition(slideIndex, { ...slideComposition, headline: event.target.value })} />
+                        </label>
+                        <label className="block text-xs text-[#e5e4e2]/60">Podpis
+                          <input disabled={!editable} value={slideComposition.subline} maxLength={SOCIAL_LIMITS.subline} className={`${inputClass} mt-1`}
+                            onChange={(event) => changeFrameComposition(slideIndex, { ...slideComposition, subline: event.target.value })} />
+                        </label>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1162,14 +1257,14 @@ export default function SocialPostEditor({ postId, onClose, onChanged, onOpenPos
               onPick: (asset) => {
                 if (slidePicker === 'add') {
                   if (draft.slides.length >= SOCIAL_LIMITS.slides) { showSnackbar(`Karuzela ma już ${SOCIAL_LIMITS.slides + 1} zdjęć.`, 'warning'); setSlidePicker(null); return; }
-                  changeSlides((slides) => (slides.length >= SOCIAL_LIMITS.slides ? slides : [...slides, { asset, crops: {}, touched: {}, texts: {} }]));
+                  changeSlides((slides) => (slides.length >= SOCIAL_LIMITS.slides ? slides : [...slides, { asset, crops: {}, touched: {}, texts: {}, compositions: {} }]));
                   showSnackbar('Dodano zdjęcie do karuzeli — wybierz kolejne albo zamknij okno', 'success');
                   if (draft.slides.length + 1 >= SOCIAL_LIMITS.slides) setSlidePicker(null);
                 } else {
                   const index = slidePicker;
                   // Inne zdjęcie klatki: napisy zostają (to ta sama klatka relacji).
                   changeSlides((slides) => slides.map((item, position) => (position === index
-                    ? { asset, crops: {}, touched: Object.fromEntries(SOCIAL_SLIDE_FORMATS.map((format) => [format, true])), texts: item.texts } : item)));
+                    ? { asset, crops: {}, touched: Object.fromEntries(SOCIAL_SLIDE_FORMATS.map((format) => [format, true])), texts: item.texts, compositions: item.compositions } : item)));
                   setSlidePicker(null);
                 }
               },
