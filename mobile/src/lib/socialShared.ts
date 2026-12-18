@@ -162,7 +162,9 @@ export function socialPostActions(
   const own = Boolean(access.employeeId && post.authorId === access.employeeId);
   const approvedVersion = post.approvedRevision === post.revision;
   const partial = options.partial === true;
-  if (access.create && (post.status === 'draft' || post.status === 'changes_requested')) actions.push('submit');
+  // Administrator zatwierdza własny post od razu ze szkicu — bez „Wyślij do akceptacji” (u519, docs/admin-own-actions.md).
+  const selfApprove = own && access.admin && access.approve;
+  if (access.create && (post.status === 'draft' || post.status === 'changes_requested')) actions.push(selfApprove ? 'approve' : 'submit');
   if (access.approve && post.status === 'in_review' && (!own || access.admin)) actions.push('approve');
   if (access.approve && !partial && ['in_review', 'approved', 'scheduled', 'failed'].includes(post.status)) actions.push('request_changes');
   if (access.publish && (post.status === 'approved' || post.status === 'failed') && approvedVersion) actions.push('schedule');

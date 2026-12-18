@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * — jeden opis stanu dla CRM (`OfferApprovalBanner` w karcie „Informacje”) i Maca (`OfferApprovalPanel`, przez `offerDetail`).
  * Sprzedawca: „Wyślij do akceptacji” z uzasadnieniem (`request_offer_approval`; administrator dostaje powiadomienie).
  * Administrator albo zarządzający finansami (`current_employee_can_approve_offers`): wysyła ofertę od razu, bez prośby;
+ * przy własnej ofercie (`own`) nie ma czego akceptować — tylko informacja (u519, docs/admin-own-actions.md);
  * prośbę sprzedawcy „Zaakceptuj” albo „Odrzuć” z powodem (`decide_offer_approval`; powód odrzucenia jest wymagany,
  * sprzedawca dostaje powiadomienie i widzi powód przy ofercie). Wysyłkę bez akceptacji blokuje też serwer (`send-offer-email`).
  */
@@ -24,6 +25,8 @@ export type OfferGuardrailStatus = {
   approval_decided_at?: string | null;
   can_send: boolean;
   can_approve: boolean;
+  /** Oferta zalogowanej osoby (autor); starsza baza — brak. */
+  own?: boolean;
   limits: { enabled: boolean; max_discount_percent: number | string; min_margin_percent: number | string };
 };
 
@@ -160,6 +163,17 @@ export function offerApprovalView(status: OfferGuardrailStatus | null | undefine
       canRequest: !approver,
       canApprove: approver,
       blocksSending,
+    };
+  }
+
+  // Własna oferta akceptującego (administrator, zarządzający finansami): wysyła ją od razu — nic do akceptowania.
+  if (approver && status.own === true) {
+    return {
+      ...base,
+      tone: 'info',
+      title: discount ? 'Rabat ponad limit — Twoja oferta, wysyłasz bez akceptacji' : 'Warunki ponad próg — Twoja oferta, wysyłasz bez akceptacji',
+      reasons,
+      hint: 'Akceptacja dotyczy ofert sprzedawców — przy własnej ofercie decydujesz sam.',
     };
   }
 

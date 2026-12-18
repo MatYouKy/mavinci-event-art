@@ -287,7 +287,7 @@ struct RevealablePasswordField: View {
             HStack {
                 Spacer()
                 Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
-                Button(saving ? "Zapisywanie…" : "Złóż wniosek") { Task { await submit() } }
+                Button(saving ? "Zapisywanie…" : store.workspace?.employee?.isAdmin == true ? "Zapisz" : "Złóż wniosek") { Task { await submit() } }
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(saving)
             }.padding(16)
         }

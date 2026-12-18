@@ -266,7 +266,8 @@ struct TeamIndex: Codable {
     func addAbsence(employeeId: String, type: String, start: Date, end: Date, allDay: Bool, notes: String) async throws {
         try await post("absence", ["employeeId": .string(employeeId), "type": .string(type), "start": .string(MeetingDates.iso(start)),
                                    "end": .string(MeetingDates.iso(end)), "allDay": .bool(allDay), "notes": .string(notes)])
-        workspace?.succeed("Wniosek o nieobecność został złożony")
+        // Nieobecność wpisana przez administratora baza zatwierdza od razu (u519, docs/admin-own-actions.md).
+        workspace?.succeed(workspace?.employee?.isAdmin == true ? "Nieobecność zapisana i zatwierdzona" : "Wniosek o nieobecność został złożony")
         await loadDetail(employeeId)
     }
     func decideAbsence(_ absence: EmployeeAbsence, employeeId: String, approve: Bool, note: String) async throws {

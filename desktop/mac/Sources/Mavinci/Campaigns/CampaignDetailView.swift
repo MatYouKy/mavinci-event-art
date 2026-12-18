@@ -104,7 +104,7 @@ import SwiftUI
             actions: MailCampaignDeliveryActions(
                 test: { sendTest() },
                 submit: { guarded("Przekazywanie do zatwierdzenia…", "submit") },
-                approve: { act("Zatwierdzanie kampanii…", "approve") },
+                approve: { guarded("Zatwierdzanie kampanii…", "approve") },
                 schedule: { schedule() },
                 pause: { act("Wstrzymywanie kampanii…", "pause") },
                 resume: { act("Wznawianie kampanii…", "resume") },

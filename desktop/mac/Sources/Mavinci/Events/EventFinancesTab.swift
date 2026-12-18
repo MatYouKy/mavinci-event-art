@@ -697,6 +697,8 @@ enum FinanceText {
                 }
             }
             TextField("Opis — dodatkowe informacje...", text: $details, axis: .vertical).lineLimit(2...4).textFieldStyle(.roundedBorder)
+                // Koszt wpisany przez zatwierdzającego jest domyślnie zatwierdzony — nie zatwierdza sam siebie drugi raz (u519).
+                .onAppear { if canApprove && status == "pending" && name.isEmpty { status = "approved" } }
             HStack {
                 Button { Task { await submit() } } label: { Label("Zapisz", systemImage: "checkmark") }.buttonStyle(.borderedProminent).disabled(saving)
                 Button { cancel() } label: { Label("Anuluj", systemImage: "xmark") }

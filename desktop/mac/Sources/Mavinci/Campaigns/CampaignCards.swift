@@ -479,7 +479,11 @@ struct MailCampaignDeliveryActions {
     }
 
     @ViewBuilder private var approvalButtons: some View {
-        if campaign.state == .draft && access.canManage {
+        // Szkic zatwierdza od razu osoba z prawem zatwierdzania — bez przekazywania samej sobie (u519).
+        if campaign.state == .draft && access.canManage && access.canApprove {
+            Button(action: actions.approve) { Label("Zatwierdź kampanię", systemImage: "checkmark.shield") }
+                .buttonStyle(.borderedProminent).tint(CrmTheme.rgb(0x34d399)).disabled(campaign.hasBrochure)
+        } else if campaign.state == .draft && access.canManage {
             Button(action: actions.submit) { Label("Przekaż do zatwierdzenia", systemImage: "checkmark.shield") }
                 .buttonStyle(.borderedProminent).disabled(campaign.hasBrochure)
         }

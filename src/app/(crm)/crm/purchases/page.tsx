@@ -5,6 +5,8 @@ import { useSearchParams } from 'next/navigation';
 import { AlertTriangle, ChevronLeft, ChevronRight, Plus, RefreshCw, ShoppingCart } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useDialog } from '@/contexts/DialogContext';
+import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
+import { isAdmin } from '@/lib/permissions';
 import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 import PurchaseFormModal from '@/components/crm/purchases/PurchaseFormModal';
 import PurchaseMonthView from '@/components/crm/purchases/PurchaseMonthView';
@@ -47,6 +49,7 @@ function PurchasesScreen() {
   const params = useSearchParams();
   const { showSnackbar } = useSnackbar();
   const { showConfirm } = useDialog();
+  const { employee: currentEmployee } = useCurrentEmployee();
   const now = purchaseCurrentMonth();
   const [tab, setTab] = useState<Tab>('mine');
   const [period, setPeriod] = useState(() => {
@@ -60,6 +63,8 @@ function PurchasesScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<PurchaseDocument | 'new' | null>(null);
   const [submitting, setSubmitting] = useState<PurchaseMonthCompany | null>(null);
+  // Administrator z prawem zatwierdzania w działalności rozlicza własne zakupy od razu (`purchase_submit`, u519).
+  const selfApprove = Boolean(submitting?.can_approve) && isAdmin(currentEmployee);
   const [submitNote, setSubmitNote] = useState('');
   const [rows, setRows] = useState<PurchaseReviewRow[] | null>(null);
   const [reviewing, setReviewing] = useState<PurchaseMonth | null>(null);
@@ -166,7 +171,8 @@ function PurchasesScreen() {
       setState((current) => (current ? { ...current, month: next } : current));
       setSubmitting(null);
       setSubmitNote('');
-      showSnackbar('Rozliczenie wysłane do zatwierdzenia.', 'success');
+      const company = next.companies?.find((item) => item.id === submitting.id);
+      showSnackbar(company?.settlement?.status === 'approved' ? 'Rozliczenie zatwierdzone.' : 'Rozliczenie wysłane do zatwierdzenia.', 'success');
     } catch (failure) {
       showSnackbar(purchaseErrorMessage(failure, 'Nie udało się wysłać rozliczenia.'), 'error');
     } finally {
@@ -330,17 +336,19 @@ function PurchasesScreen() {
       )}
 
       {submitting && (
-        <PurchaseModal title="Wyślij rozliczenie" subtitle={`${submitting.name} · ${purchaseMonthLabel(period.year, period.month)}`} onClose={() => setSubmitting(null)}
+        <PurchaseModal title={selfApprove ? 'Zatwierdź rozliczenie' : 'Wyślij rozliczenie'} subtitle={`${submitting.name} · ${purchaseMonthLabel(period.year, period.month)}`} onClose={() => setSubmitting(null)}
           footer={(
             <>
               <button type="button" className={purchaseButton} onClick={() => setSubmitting(null)}>Anuluj</button>
-              <button type="button" className={purchasePrimaryButton} onClick={() => void submit()} disabled={Boolean(busy)}>Wyślij do zatwierdzenia</button>
+              <button type="button" className={purchasePrimaryButton} onClick={() => void submit()} disabled={Boolean(busy)}>{selfApprove ? 'Zatwierdź rozliczenie' : 'Wyślij do zatwierdzenia'}</button>
             </>
           )}>
           <div className="space-y-3 text-sm text-[#e5e4e2]/80">
             <p>{submitDocuments.length} dok. · razem {purchaseTotalsText(purchaseTotals(submitDocuments))}.</p>
-            <p>Po wysłaniu dokumentów z tego miesiąca nie da się zmieniać, dopóki osoba z finansów nie zatwierdzi albo nie zwróci rozliczenia.</p>
-            <PurchaseField label="Uwaga dla finansów (opcjonalnie)">
+            <p>{selfApprove
+              ? 'Rozliczasz własne zakupy jako administrator — rozliczenie od razu będzie zatwierdzone.'
+              : 'Po wysłaniu dokumentów z tego miesiąca nie da się zmieniać, dopóki osoba z finansów nie zatwierdzi albo nie zwróci rozliczenia.'}</p>
+            <PurchaseField label={selfApprove ? 'Notatka (opcjonalnie)' : 'Uwaga dla finansów (opcjonalnie)'}>
               <textarea className={`${purchaseInput} min-h-[80px]`} maxLength={2000} value={submitNote} onChange={(event) => setSubmitNote(event.target.value)} />
             </PurchaseField>
           </div>

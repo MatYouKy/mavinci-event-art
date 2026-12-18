@@ -7,6 +7,8 @@ import {
 import { decidePurchaseMonth, submitPurchaseMonth } from '../../lib/purchasesApi';
 import { PurchaseMonthSections, pui } from './purchasesUi';
 import { colors } from '../../theme';
+import { useAuth } from '../../contexts/AuthContext';
+import { isAdmin } from '../../lib/permissions';
 
 /*
  * Okna Zakupów w telefonie — jak w CRM i na Macu: „Wyślij rozliczenie” (pracownik, z uwagą dla finansów), rozliczenie pracownika
@@ -20,23 +22,29 @@ export function PurchaseSubmitSheet({ month, company, notice, onClose, onSubmitt
   month: PurchaseMonth | null; company: PurchaseMonthCompany | null; notice: Notice; onClose: () => void; onSubmitted: (month: PurchaseMonth) => void;
 }) {
   const [note, setNote] = useState('');
+  const { employee } = useAuth();
   useEffect(() => { if (company) setNote(''); }, [company]);
   const documents = month && company ? month.documents.filter((document) => document.company_id === company.id) : [];
+  // Administrator z prawem zatwierdzania w działalności rozlicza własne zakupy od razu (`purchase_submit`, u519).
+  const selfApprove = Boolean(company?.can_approve) && isAdmin(employee);
 
   const submit = async () => {
     if (!month || !company) return;
-    const next = await notice.run('Wysyłanie rozliczenia…', () => submitPurchaseMonth(company.id, month.year, month.month, note),
-      'Rozliczenie wysłane do zatwierdzenia.');
+    const next = await notice.run(selfApprove ? 'Zatwierdzanie rozliczenia…' : 'Wysyłanie rozliczenia…',
+      () => submitPurchaseMonth(company.id, month.year, month.month, note),
+      selfApprove ? 'Rozliczenie zatwierdzone.' : 'Rozliczenie wysłane do zatwierdzenia.');
     if (next) onSubmitted(next);
   };
 
   return (
-    <Sheet visible={!!(month && company)} title="Wyślij rozliczenie" onClose={onClose}
+    <Sheet visible={!!(month && company)} title={selfApprove ? 'Zatwierdź rozliczenie' : 'Wyślij rozliczenie'} onClose={onClose}
       subtitle={month && company ? `${company.name} · ${purchaseMonthLabel(month.year, month.month)}` : undefined}
-      footer={<SheetActions onCancel={onClose} onConfirm={() => void submit()} label="Wyślij do zatwierdzenia" saving={!!notice.busy} />}>
+      footer={<SheetActions onCancel={onClose} onConfirm={() => void submit()} label={selfApprove ? 'Zatwierdź rozliczenie' : 'Wyślij do zatwierdzenia'} saving={!!notice.busy} />}>
       <Text style={pui.textSm}>{documents.length} dok. · razem {purchaseTotalsText(purchaseTotals(documents))}.</Text>
-      <Text style={pui.muted}>Po wysłaniu dokumentów z tego miesiąca nie da się zmieniać, dopóki osoba z finansów nie zatwierdzi albo nie zwróci rozliczenia.</Text>
-      <Label>Uwaga dla finansów (opcjonalnie)</Label>
+      <Text style={pui.muted}>{selfApprove
+        ? 'Rozliczasz własne zakupy jako administrator — rozliczenie od razu będzie zatwierdzone.'
+        : 'Po wysłaniu dokumentów z tego miesiąca nie da się zmieniać, dopóki osoba z finansów nie zatwierdzi albo nie zwróci rozliczenia.'}</Text>
+      <Label>{selfApprove ? 'Notatka (opcjonalnie)' : 'Uwaga dla finansów (opcjonalnie)'}</Label>
       <TextInput value={note} onChangeText={setNote} multiline maxLength={2000} style={[kit.input, kit.multiline]} placeholderTextColor={colors.text.tertiary} />
     </Sheet>
   );

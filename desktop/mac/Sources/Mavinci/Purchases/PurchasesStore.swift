@@ -304,7 +304,8 @@ enum PurchaseTab: String, CaseIterable, Identifiable {
                 current.month = next
                 state = current
             }
-            workspace.succeed("Rozliczenie wysłane do zatwierdzenia.")
+            let approved: Bool = next.companies.first(where: { $0.id == company.id })?.status == .approved
+            workspace.succeed(approved ? "Rozliczenie zatwierdzone." : "Rozliczenie wysłane do zatwierdzenia.")
             return nil
         } catch {
             return failureText(error, "Nie udało się wysłać rozliczenia.")

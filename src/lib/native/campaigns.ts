@@ -239,7 +239,17 @@ export async function submitCampaign(ctx: NativeContext, id: string) {
 
 export async function approveCampaign(ctx: NativeContext, id: string) {
   if (!campaignsAccess(ctx).canApprove) fail('Nie masz uprawnień do zatwierdzania kampanii.', 403);
-  const { error } = await ctx.supabase.rpc('approve_mailing_campaign', { p_campaign_id: id, p_note: null });
+  const current = await campaignRow(ctx, id);
+  // Szkic zatwierdza od razu osoba z prawem zatwierdzania — bez przekazywania samej sobie (u519).
+  if (current.status === 'draft') {
+    requireManage(ctx);
+    if (current.brochure_generation_id) {
+      fail('To szkic powiązany z wersją PDF broszury — zatwierdzenie i masowa wysyłka są zablokowane do czasu aktywacji kontrolowanej dystrybucji linku.');
+    }
+  }
+  const { error } = current.status === 'draft'
+    ? await ctx.supabase.rpc('approve_mailing_campaign_directly', { p_campaign_id: id, p_note: null })
+    : await ctx.supabase.rpc('approve_mailing_campaign', { p_campaign_id: id, p_note: null });
   check(error, 'Nie udało się zatwierdzić kampanii.');
   return { message: 'Kampania zatwierdzona. Możesz teraz bezpiecznie zaplanować wysyłkę.' };
 }

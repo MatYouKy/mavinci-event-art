@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase/browser';
 
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
+import { isAdmin } from '@/lib/permissions';
 import { useState } from 'react';
 
 interface AddAbsenceModalProps {
@@ -43,7 +44,8 @@ export const AddAbsenceModal: React.FC<AddAbsenceModalProps> = ({
       });
 
       if (error) throw error;
-      showSnackbar('Wniosek o nieobecność został złożony', 'success');
+      // Nieobecność wpisana przez administratora baza zatwierdza od razu (u519, docs/admin-own-actions.md).
+      showSnackbar(isAdmin(currentEmployee) ? 'Nieobecność zapisana i zatwierdzona' : 'Wniosek o nieobecność został złożony', 'success');
       onSuccess();
     } catch (error) {
       console.error('Error creating absence:', error);

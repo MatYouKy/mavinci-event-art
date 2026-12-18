@@ -369,7 +369,10 @@ export default function CampaignsPageClient() {
 
   const approveCampaign = () => void runAction('approve', async () => {
     if (!draft) return;
-    const { error } = await supabase.rpc('approve_mailing_campaign', { p_campaign_id: draft.id, p_note: null });
+    // Szkic zatwierdza od razu osoba z prawem zatwierdzania — bez przekazywania samej sobie (u519).
+    const { error } = draft.status === 'draft'
+      ? await supabase.rpc('approve_mailing_campaign_directly', { p_campaign_id: draft.id, p_note: null })
+      : await supabase.rpc('approve_mailing_campaign', { p_campaign_id: draft.id, p_note: null });
     if (error) throw error;
     await loadBaseData();
     showSnackbar('Kampania zatwierdzona. Możesz teraz bezpiecznie zaplanować wysyłkę.', 'success');
@@ -535,7 +538,8 @@ export default function CampaignsPageClient() {
                   <div className="mt-4 space-y-2 text-xs text-[#e5e4e2]/50"><div className="flex items-center gap-2">{draft.eligible_count > 0 ? <CheckCircle2 className="h-4 w-4 text-emerald-300" /> : <AlertTriangle className="h-4 w-4 text-amber-300" />} Grupa odbiorców została przeliczona</div><div className="flex items-center gap-2">{draft.test_sent_at ? <CheckCircle2 className="h-4 w-4 text-emerald-300" /> : <AlertTriangle className="h-4 w-4 text-amber-300" />} Wiadomość testowa została wysłana</div></div>
                   {draft.brochure_generation_id && <div className="mt-4 rounded-lg border border-violet-400/20 bg-violet-400/10 p-3 text-xs leading-5 text-violet-100">To bezpieczny szkic powiązany z konkretną wersją PDF. Zatwierdzenie i masowa wysyłka są zablokowane do czasu aktywacji kontrolowanej dystrybucji linku.</div>}
                   <div className="mt-5 flex flex-wrap gap-2">
-                    {draft.status === 'draft' && canManage && <button type="button" onClick={submitForApproval} disabled={Boolean(busyAction) || Boolean(draft.brochure_generation_id)} className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2.5 text-sm font-medium text-[#1c1f33] disabled:opacity-40"><ShieldCheck className="h-4 w-4" /> Przekaż do zatwierdzenia</button>}
+                    {draft.status === 'draft' && canManage && canApprove && <button type="button" onClick={approveCampaign} disabled={Boolean(busyAction) || Boolean(draft.brochure_generation_id)} className="inline-flex items-center gap-2 rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-medium text-[#0f1119] disabled:opacity-40"><ShieldCheck className="h-4 w-4" /> Zatwierdź kampanię</button>}
+                    {draft.status === 'draft' && canManage && !canApprove && <button type="button" onClick={submitForApproval} disabled={Boolean(busyAction) || Boolean(draft.brochure_generation_id)} className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2.5 text-sm font-medium text-[#1c1f33] disabled:opacity-40"><ShieldCheck className="h-4 w-4" /> Przekaż do zatwierdzenia</button>}
                     {draft.status === 'pending_approval' && canApprove && <button type="button" onClick={approveCampaign} disabled={Boolean(busyAction)} className="inline-flex items-center gap-2 rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-medium text-[#0f1119] disabled:opacity-40"><ShieldCheck className="h-4 w-4" /> Zatwierdź kampanię</button>}
                   </div>
 

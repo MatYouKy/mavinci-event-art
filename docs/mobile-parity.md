@@ -3997,3 +3997,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **CRM i Mac**: „Zaakceptuj brak” przy zestawie zapisuje akceptację (wcześniej błąd „…: rezerwacje wymagają 2, sprawnych 1, brakuje 1”). „Rozwiąż konflikt” przy zestawie pokazuje jego brakujący sprzęt i zamienniki z tej samej kategorii magazynu („Zamiast: …”) — zapis rozkłada zestaw na sprzęt; przy sprzęcie dostępność zamienników liczona w terminie eventu (wcześniej tylko egzemplarze „dostępne”, a przy zestawie pusta lista). Opis: `docs/offer-reservation.md`.
 - **Telefon**: nie dotyczy — akceptacja oferty z rezerwacją sprzętu jest tylko w CRM i na Macu.
 - **Baza / serwer**: migracja `20261218170000_offer_reservation_kit_conflicts.sql` (`validate_event_kit_inventory`, `offer_reservation_demand`, `get_offer_selected_equipment`, nowa `get_offer_reservation_substitutes`); Mac: `offerSubstitutes` / `saveOfferSubstitution` w `src/lib/native/offerReservation.ts`.
+
+## u519 — Administrator nie akceptuje sam siebie (audyt akceptacji i prowizji)
+
+- **CRM i Mac**: oferta administratora z rabatem ponad limit — informacja zamiast „Zaakceptuj warunki”; finanse eventu bez „uzupełnij prowizję” i ostrzeżenia dla autora-administratora; koszt wpisany przez zatwierdzającego domyślnie „Zatwierdzony”; kampania — „Zatwierdź kampanię” od razu ze szkicu; nieobecność wpisana przez administratora od razu zatwierdzona. Opis: `docs/admin-own-actions.md`.
+- **CRM, Mac i telefon**: zakupy — administrator „Zatwierdź rozliczenie” od razu; social media — „Zatwierdź” własnego posta ze szkicu; podsumowanie eventu — wiersz administratora bez stawki i formy wypłaty.
+- **Baza**: migracja `20261219090000_admin_own_actions.sql` (`purchase_submit`, `notify_absence_request`, nowy wyzwalacz nieobecności, `social_post_transition`, `get_offer_guardrail_status.own`, nowa `approve_mailing_campaign_directly`).

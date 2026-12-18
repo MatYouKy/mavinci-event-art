@@ -10,6 +10,7 @@ import EventFinancialControls from '@/components/crm/events/EventFinancialContro
 import { timeEntryCompanyRate, type CompensationSnapshot } from '@/lib/personnel/compensation';
 import { getOfferTotals } from '@/lib/CRM/Offers/offerTotals';
 import { AUTOMATIC_COMMISSION_HINT, isAutomaticCommission } from '@/lib/CRM/events/commissionSettlements';
+import { isAdmin as employeeIsAdmin } from '@/lib/permissions';
 
 interface FinancialSummary {
   expected_revenue: number;
@@ -197,6 +198,8 @@ export default function EventFinancesTab({ eventId }: Props) {
   const [personnelCostError,setPersonnelCostError]=useState(false);
   const [profitabilityTimeEntries, setProfitabilityTimeEntries] = useState<ProfitabilityTimeEntry[]>([]);
   const [eventSalesperson, setEventSalesperson] = useState<EventSalesperson | null>(null);
+  /** Autor oferty jest administratorem — bez prowizji od sprzedaży, więc bez „uzupełnij prowizję” i ostrzeżenia (u519). */
+  const [salespersonIsAdmin, setSalespersonIsAdmin] = useState(false);
   const [assignedEmployeeCount, setAssignedEmployeeCount] = useState(0);
   const [eventCommissions, setEventCommissions] = useState<EventCommission[]>([]);
   const [commissionsAvailable, setCommissionsAvailable] = useState(true);
@@ -361,11 +364,14 @@ export default function EventFinancesTab({ eventId }: Props) {
       if (offerRes.data?.created_by) {
         const { data: salespersonData } = await supabase
           .from('employees')
-          .select('name, surname')
+          .select('name, surname, role, access_level, permissions')
           .eq('id', offerRes.data.created_by)
           .maybeSingle();
-        setEventSalesperson(salespersonData || null);
+        const admin = employeeIsAdmin(salespersonData as Parameters<typeof employeeIsAdmin>[0]);
+        setSalespersonIsAdmin(admin);
+        setEventSalesperson(salespersonData && !admin ? { name: salespersonData.name, surname: salespersonData.surname } : null);
       } else {
+        setSalespersonIsAdmin(false);
         setEventSalesperson(null);
       }
 
@@ -444,7 +450,8 @@ export default function EventFinancesTab({ eventId }: Props) {
         amount: 0,
         cost_date: new Date().toISOString().split('T')[0],
         category_id: '',
-        status: 'pending',
+        // Koszt wpisany przez zatwierdzającego jest domyślnie zatwierdzony — nie zatwierdza sam siebie drugi raz (u519).
+        status: financeAccess.canApproveCosts ? 'approved' : 'pending',
         payment_method: 'transfer',
       });
       fetchFinancialData();
@@ -687,7 +694,7 @@ export default function EventFinancesTab({ eventId }: Props) {
       ? `${assignedEmployeeCount} przypisanych pracowników bez zarejestrowanego czasu`
       : null,
     acceptedOffer && !acceptedOffer.created_by ? 'Oferta nie ma przypisanego autora / sprzedawcy' : null,
-    acceptedOffer?.created_by && !hasExplicitSalesCommission ? 'Nie zarejestrowano prowizji sprzedawcy' : null,
+    acceptedOffer?.created_by && !hasExplicitSalesCommission && !salespersonIsAdmin ? 'Nie zarejestrowano prowizji sprzedawcy' : null,
     !commissionsAvailable ? 'Uruchom migrację rejestru prowizji' : null,
     pendingCosts > 0 ? `${pendingCosts} kosztów czeka na zatwierdzenie` : null,
   ].filter(Boolean) as string[];
@@ -1239,7 +1246,11 @@ export default function EventFinancesTab({ eventId }: Props) {
           <div className="flex items-center gap-3">
             {financeAccess.canManageCosts && (
             <button
-              onClick={() => setShowAddCost(!showAddCost)}
+              onClick={() => {
+                // Koszt wpisany przez zatwierdzającego jest domyślnie zatwierdzony (u519); można wybrać inny status.
+                if (!showAddCost) setCostForm((form) => ({ ...form, status: financeAccess.canApproveCosts ? 'approved' : 'pending' }));
+                setShowAddCost(!showAddCost);
+              }}
               className="flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90"
             >
               <Plus className="h-4 w-4" />

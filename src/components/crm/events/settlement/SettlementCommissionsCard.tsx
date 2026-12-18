@@ -94,7 +94,10 @@ export default function SettlementCommissionsCard({
         <p className="mt-2 text-sm text-[#e5e4e2]/50">Nie zapisano sprzedawcy eventu.</p>
       ) : (
         <ul className="mt-2 space-y-2">
-          {internal.map(item => (
+          {internal.map(item => {
+            // Administrator (właściciel) rozlicza się sam — bez prowizji, więc bez stawki i formy wypłaty (u499, u519).
+            const ownerWithoutCommission = !item.enabled && item.is_admin === true && !item.blocked_reason;
+            return (
             <li key={item.employee_id} className="rounded-lg bg-white/[0.03] px-3 py-2.5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -118,16 +121,19 @@ export default function SettlementCommissionsCard({
                       <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-[#e5e4e2]/55">Stawka z zatwierdzonego rozliczenia</span>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-[#e5e4e2]/60">{internalCommissionLabel(item)}</p>
-                  {item.rate_reason && <p className="text-xs text-[#e5e4e2]/45">{item.rate_reason}</p>}
-                  <p className="text-[11px] text-[#e5e4e2]/40">
-                    {COMMISSION_PAYMENT_LABELS[item.payment_method] ?? item.payment_method}
-                    {item.payment_method === 'payroll' && item.employer_social_rate != null
-                      ? ` · koszt firmy ze składkami pracodawcy ${formatPercent(item.employer_social_rate)}`
-                      : ''}
-                  </p>
-                  {/* Administrator (właściciel) rozlicza się sam — bez prowizji, bez ostrzeżenia (u499). */}
-                  {!item.enabled && item.is_admin && !item.blocked_reason && (
+                  {!ownerWithoutCommission && (
+                    <>
+                      <p className="mt-1 text-xs text-[#e5e4e2]/60">{internalCommissionLabel(item)}</p>
+                      {item.rate_reason && <p className="text-xs text-[#e5e4e2]/45">{item.rate_reason}</p>}
+                      <p className="text-[11px] text-[#e5e4e2]/40">
+                        {COMMISSION_PAYMENT_LABELS[item.payment_method] ?? item.payment_method}
+                        {item.payment_method === 'payroll' && item.employer_social_rate != null
+                          ? ` · koszt firmy ze składkami pracodawcy ${formatPercent(item.employer_social_rate)}`
+                          : ''}
+                      </p>
+                    </>
+                  )}
+                  {ownerWithoutCommission && (
                     <p className="mt-1 text-xs text-[#e5e4e2]/50">Administrator — bez prowizji od sprzedaży.</p>
                   )}
                   {!item.enabled && (!item.is_admin || item.blocked_reason) && (
@@ -140,7 +146,8 @@ export default function SettlementCommissionsCard({
                 <Amounts amount={item.amount} companyCost={item.company_cost} />
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 

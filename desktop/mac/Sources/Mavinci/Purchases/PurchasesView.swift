@@ -550,17 +550,20 @@ private struct PurchaseDecision: Identifiable {
     @ObservedObject var store: PurchasesStore
     let month: PurchaseMonth
     let company: PurchaseMonthCompany
+    @EnvironmentObject private var state: Workspace
     @Environment(\.dismiss) private var dismiss
     @State private var note = ""
     @State private var working = false
     @State private var problem: String?
 
     private var documents: [PurchaseDocument] { month.documents.filter { $0.companyId == company.id } }
+    /// Administrator z prawem zatwierdzania w działalności rozlicza własne zakupy od razu (`purchase_submit`, u519).
+    private var selfApprove: Bool { company.canApprove && state.employee?.isAdmin == true }
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Wyślij rozliczenie").font(.title2.bold())
+                Text(selfApprove ? "Zatwierdź rozliczenie" : "Wyślij rozliczenie").font(.title2.bold())
                 Text("\(company.name) · \(PurchaseFormat.monthLabel(month.year, month.month))").foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -568,10 +571,12 @@ private struct PurchaseDecision: Identifiable {
             Form {
                 Section {
                     Text("\(documents.count) dok. · razem \(PurchaseFormat.totalsText(PurchaseFormat.totals(documents))).")
-                    Text("Po wysłaniu dokumentów z tego miesiąca nie da się zmieniać, dopóki osoba z finansów nie zatwierdzi albo nie zwróci rozliczenia.")
+                    Text(selfApprove
+                         ? "Rozliczasz własne zakupy jako administrator — rozliczenie od razu będzie zatwierdzone."
+                         : "Po wysłaniu dokumentów z tego miesiąca nie da się zmieniać, dopóki osoba z finansów nie zatwierdzi albo nie zwróci rozliczenia.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                Section("Uwaga dla finansów (opcjonalnie)") {
+                Section(selfApprove ? "Notatka (opcjonalnie)" : "Uwaga dla finansów (opcjonalnie)") {
                     TextEditor(text: $note).font(.body).frame(minHeight: 80)
                 }
                 if let problem { Section { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) } }
@@ -580,13 +585,13 @@ private struct PurchaseDecision: Identifiable {
             HStack {
                 Spacer()
                 Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Wyślij do zatwierdzenia") { Task { await run() } }
+                Button(selfApprove ? "Zatwierdź rozliczenie" : "Wyślij do zatwierdzenia") { Task { await run() } }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(working)
             }
             .padding(16)
         }
         .frame(width: 520)
-        .overlay { if working { PendingOverlay(text: "Wysyłanie rozliczenia…") } }
+        .overlay { if working { PendingOverlay(text: selfApprove ? "Zatwierdzanie rozliczenia…" : "Wysyłanie rozliczenia…") } }
     }
 
     private func run() async {

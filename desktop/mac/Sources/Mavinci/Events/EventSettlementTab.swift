@@ -781,6 +781,8 @@ struct SettlementConfirm: Identifiable {
         let label: String = item.client_label.map { " (" + $0 + ")" } ?? ""
         let checked: String = item.client_checked_at.map { " · sprawdzono " + SettlementText.date($0) } ?? ""
         let owned: String = "Klient własny" + label + checked
+        // Administrator (właściciel) rozlicza się sam — bez prowizji, więc bez stawki i formy wypłaty (u499, u519).
+        let ownerWithoutCommission: Bool = !item.enabled && item.is_admin == true && item.blocked_reason?.nonEmpty == nil
         return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -790,11 +792,12 @@ struct SettlementConfirm: Identifiable {
                     if !item.source.isEmpty { Text(SettlementText.shareSources[item.source] ?? item.source).font(.caption).foregroundStyle(.secondary) }
                     if item.retained { chip("Stawka z zatwierdzonego rozliczenia", Color.secondary) }
                 }
-                Text(SettlementText.percent(item.rate) + " od " + SettlementText.pln(item.base) + share).font(.caption)
-                if let reason = item.rate_reason?.nonEmpty { Text(reason).font(.caption).foregroundStyle(.secondary) }
-                Text(payment).font(.caption).foregroundStyle(.secondary)
-                if !item.enabled && item.is_admin == true && item.blocked_reason?.nonEmpty == nil {
-                    // Administrator (właściciel) rozlicza się sam — bez prowizji, bez ostrzeżenia (u499).
+                if !ownerWithoutCommission {
+                    Text(SettlementText.percent(item.rate) + " od " + SettlementText.pln(item.base) + share).font(.caption)
+                    if let reason = item.rate_reason?.nonEmpty { Text(reason).font(.caption).foregroundStyle(.secondary) }
+                    Text(payment).font(.caption).foregroundStyle(.secondary)
+                }
+                if ownerWithoutCommission {
                     Text("Administrator — bez prowizji od sprzedaży.").font(.caption).foregroundStyle(.secondary)
                 } else if !item.enabled { Text(item.blocked_reason ?? "Pracownik nie ma włączonej prowizji od sprzedaży.").font(.caption).foregroundStyle(CrmTheme.rgb(0xfcd34d)) }
                 else if let blocked = item.blocked_reason?.nonEmpty { Text(blocked).font(.caption).foregroundStyle(CrmTheme.rgb(0xfcd34d)) }

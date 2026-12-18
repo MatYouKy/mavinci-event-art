@@ -4,6 +4,7 @@ import { registerEventActions, registerEventTab } from './eventTabs';
 import { timeEntryCompanyRate } from '@/lib/personnel/compensation';
 import { getOfferTotals, roundMoney } from '@/lib/CRM/Offers/offerTotals';
 import { AUTOMATIC_COMMISSION_HINT, isAutomaticCommission } from '@/lib/CRM/events/commissionSettlements';
+import { isAdmin as employeeIsAdmin } from '@/lib/permissions';
 
 /**
  * Zakładka „Finanse” (`EventFinancesTab` + `EventFinancialControls`): sposób rozliczenia i terminy płatności, zamknięcie
@@ -137,9 +138,12 @@ async function financesTab(ctx: NativeContext, eventId: string) {
   const personnel = personnelRes.data as Row | null;
 
   let salesperson: string | null = null;
+  // Administrator jako autor oferty nie dostaje prowizji od sprzedaży — bez „uzupełnij prowizję” i ostrzeżenia (u519).
+  let salespersonAdmin = false;
   if (offer?.created_by) {
-    const { data } = await s.from('employees').select('name, surname').eq('id', offer.created_by).maybeSingle();
-    salesperson = data ? `${(data as Row).name ?? ''} ${(data as Row).surname ?? ''}`.trim() : null;
+    const { data } = await s.from('employees').select('name, surname, role, access_level, permissions').eq('id', offer.created_by).maybeSingle();
+    salespersonAdmin = employeeIsAdmin(data as Parameters<typeof employeeIsAdmin>[0]);
+    salesperson = data && !salespersonAdmin ? `${(data as Row).name ?? ''} ${(data as Row).surname ?? ''}`.trim() : null;
   }
   const source = (sourceRes.data as Row | null)?.financial_source === 'calculation' ? 'calculation' : 'offer';
   let calcName: string | null = null;
@@ -183,7 +187,7 @@ async function financesTab(ctx: NativeContext, eventId: string) {
     missingRates > 0 ? `${missingRates} wpisów czasu bez stawki` : null,
     assigned > 0 && timeEntries.length === 0 ? `${assigned} przypisanych pracowników bez zarejestrowanego czasu` : null,
     offer && !offer.created_by ? 'Oferta nie ma przypisanego autora / sprzedawcy' : null,
-    offer?.created_by && !hasSalesCommission ? 'Nie zarejestrowano prowizji sprzedawcy' : null,
+    offer?.created_by && !hasSalesCommission && !salespersonAdmin ? 'Nie zarejestrowano prowizji sprzedawcy' : null,
     commissionsRes.error ? 'Uruchom migrację rejestru prowizji' : null,
     pendingCosts > 0 ? `${pendingCosts} kosztów czeka na zatwierdzenie` : null,
   ].filter(Boolean);

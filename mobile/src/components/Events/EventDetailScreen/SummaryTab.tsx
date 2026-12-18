@@ -665,16 +665,21 @@ export function SummaryTab({
               Klient własny{item.client_label ? ` (${item.client_label})` : ''}{item.client_checked_at ? ` · sprawdzono ${formatSettlementDate(item.client_checked_at)}` : ''}
             </Text>
           )}
-          <Text style={styles.meta}>{internalCommissionLabel(item)}</Text>
-          {!!item.rate_reason && <Text style={styles.meta}>{item.rate_reason}</Text>}
-          <Text style={styles.meta}>
-            {joinMeta(
-              SALES_SHARE_SOURCE_LABELS[item.source] || null,
-              item.retained ? 'stawka z zatwierdzonego rozliczenia' : null,
-              COMMISSION_PAYMENT_LABELS[item.payment_method] || null,
-              item.payment_method === 'payroll' && item.employer_social_rate != null ? `składki pracodawcy ${formatPercent(item.employer_social_rate)}` : null,
-            )}
-          </Text>
+          {/* Administrator (właściciel) — bez prowizji, więc bez stawki i formy wypłaty (u519). */}
+          {!(!item.enabled && item.is_admin && !item.blocked_reason) && (
+            <>
+              <Text style={styles.meta}>{internalCommissionLabel(item)}</Text>
+              {!!item.rate_reason && <Text style={styles.meta}>{item.rate_reason}</Text>}
+              <Text style={styles.meta}>
+                {joinMeta(
+                  SALES_SHARE_SOURCE_LABELS[item.source] || null,
+                  item.retained ? 'stawka z zatwierdzonego rozliczenia' : null,
+                  COMMISSION_PAYMENT_LABELS[item.payment_method] || null,
+                  item.payment_method === 'payroll' && item.employer_social_rate != null ? `składki pracodawcy ${formatPercent(item.employer_social_rate)}` : null,
+                )}
+              </Text>
+            </>
+          )}
           {/* Administrator (właściciel) rozlicza się sam — bez prowizji, bez ostrzeżenia (u499). */}
           {!item.enabled && item.is_admin && !item.blocked_reason && <Text style={styles.meta}>Administrator — bez prowizji od sprzedaży.</Text>}
           {!item.enabled && (!item.is_admin || !!item.blocked_reason) && (
