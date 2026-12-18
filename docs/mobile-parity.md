@@ -3980,3 +3980,8 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Telefon**: `EmployeeAvatar` — to samo (proporcje zdjęcia po wczytaniu); obejmuje m.in. komunikator, zadania i zespół.
 - **Mac**: bez zmian — już tak rysował (`EmployeeAvatarView`).
 - **Serwer**: bez zmian (bez migracji, zapisane kadry bez zmian).
+
+## u516 — KSeF na Macu: kolumna „Netto”
+
+- **Mac**: lista faktur KSeF (Wystawione / Otrzymane) — kolumna „Netto” przed „Brutto” (z sortowaniem), suma netto obok brutto i kwoty do zapłaty, wyszukiwanie także po kwocie netto — jak tabela KSeF w CRM.
+- **CRM**: bez zmian (kolumna i suma netto już są). **Telefon**: bez listy KSeF. **Serwer**: bez zmian (kwota netto już przychodzi).

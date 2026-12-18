@@ -291,7 +291,8 @@ enum FinKsefText {
             if payment == "paid" && !paid { return false }
             if payment == "review" && !invoice.needsReview { return false }
             guard !needle.isEmpty else { return true }
-            return [invoice.number ?? "", invoice.ksefNumber, invoice.party, invoice.side == "issued" ? (invoice.buyerNip ?? "") : (invoice.sellerNip ?? ""), BankFormat.plain(invoice.gross)]
+            return [invoice.number ?? "", invoice.ksefNumber, invoice.party, invoice.side == "issued" ? (invoice.buyerNip ?? "") : (invoice.sellerNip ?? ""),
+                    BankFormat.plain(invoice.gross), BankFormat.plain(invoice.net)]
                 .joined(separator: " ").lowercased().contains(needle)
         }
         .sorted(using: sortOrder)
@@ -302,6 +303,7 @@ enum FinKsefText {
         let sideRows = reply.invoices.filter { $0.side == side }
         let issuedCount = reply.invoices.filter { $0.side == "issued" }.count
         let receivedCount = reply.invoices.count - issuedCount
+        let net = sideRows.reduce(0.0) { total, invoice in total + invoice.net }
         let gross = sideRows.reduce(0.0) { total, invoice in total + invoice.gross }
         let open = sideRows.reduce(0.0) { total, invoice in total + invoice.remaining }
         return VStack(spacing: 0) {
@@ -320,7 +322,7 @@ enum FinKsefText {
                 .labelsHidden().fixedSize()
                 TextField("Szukaj: numer, kontrahent, NIP, kwota", text: $search).textFieldStyle(.roundedBorder)
                 Spacer(minLength: 0)
-                Text("Brutto: \(FinFormat.money(gross)) · do zapłaty: \(FinFormat.money(open))")
+                Text("Netto: \(FinFormat.money(net)) · Brutto: \(FinFormat.money(gross)) · do zapłaty: \(FinFormat.money(open))")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
             }
             .controlSize(.small)
@@ -340,6 +342,11 @@ enum FinKsefText {
                     Text(invoice.party).lineLimit(1)
                 }
                 .width(min: 150, ideal: 220)
+                // Kwota netto jak kolumna „Netto” w tabeli KSeF w CRM (u516).
+                TableColumn("Netto", value: \.net) { invoice in
+                    Text(FinFormat.money(invoice.net, invoice.currency)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .width(min: 96, ideal: 116, max: 140)
                 TableColumn("Brutto", value: \.gross) { invoice in
                     Text(FinFormat.money(invoice.gross, invoice.currency)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }
