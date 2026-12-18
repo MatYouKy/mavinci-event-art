@@ -3959,3 +3959,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **CRM**: bez zmian (te okna już mają `UnifiedEmailComposer` z listami i justowaniem).
 - **Telefon**: bez zmian — treść jako zwykły tekst (jak cała poczta w aplikacji mobilnej).
 - **Serwer**: podgląd i wysyłka przyjmują `html` z edytora (`mailContentHtml` → `sanitizeMailContentHtml`), bez niego — zwykły tekst jak dotąd (bez migracji).
+
+## u513 — Kalkulacja: suma częściowa pod sekcjami
+
+- **Mac**: edytor kalkulacji (event i zapytanie) — pod tabelą każdej sekcji (Pozycje, Ludzie, Transport, Pozostałe) wiersz „Suma częściowa” z netto i brutto w kolumnach sum, jak stopka tabeli w CRM.
+- **Tablet / telefon**: edytor kalkulacji zapytania — ta sama „Suma częściowa” pod pozycjami sekcji (kwoty pod kwotami wierszy).
+- **CRM**: bez zmian (`CategorySection` już ma stopkę „Suma częściowa”).
+- **Serwer**: bez zmian (bez migracji).

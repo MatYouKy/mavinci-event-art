@@ -656,6 +656,7 @@ struct CalculationItemRequest: Identifiable {
             ForEach(group) { line in
                 row(line, transport: transport)
             }
+            if !group.isEmpty { subtotalRow(group) }
         } header: {
             HStack(spacing: 8) {
                 Label(category.label, systemImage: category.symbol).font(.headline)
@@ -668,6 +669,22 @@ struct CalculationItemRequest: Identifiable {
             }
             .padding(.top, 6)
         }
+    }
+
+    /// Suma częściowa pod pozycjami sekcji — jak stopka tabeli `CategorySection` w CRM: netto i brutto w kolumnach sum (u513).
+    private func subtotalRow(_ group: [CalculationLine]) -> some View {
+        let net = group.reduce(0.0) { $0 + $1.net }
+        let gross = group.reduce(0.0) { $0 + $1.gross }
+        return HStack(spacing: 8) {
+            Text("Suma częściowa").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            Text(CalculationMath.money(net)).font(.callout.weight(.semibold)).frame(width: 90, alignment: .trailing)
+            Text(CalculationMath.money(gross)).font(.callout.weight(.semibold)).foregroundStyle(theme.accent).frame(width: 90, alignment: .trailing)
+            Color.clear.frame(width: 24, height: 1)
+        }
+        .padding(.vertical, 6)
+        .overlay(alignment: .top) { Divider() }
+        .moveDisabled(true)
     }
 
     private func columns(_ transport: Bool) -> some View {

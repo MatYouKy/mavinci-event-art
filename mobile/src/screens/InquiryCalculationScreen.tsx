@@ -329,6 +329,17 @@ export default function InquiryCalculationScreen() {
               <ReorderableList items={group} keyOf={(line) => line.id} disabled={locked} gap={spacing.xs} onDragChange={setDragging}
                 onMove={(from, to) => reorder(category.id, from, to)} renderItem={(line, _index, handle) => row(line, handle)} />
             )}
+            {group.length ? (
+              // Suma częściowa sekcji — jak stopka tabeli `CategorySection` w CRM (u513).
+              // Kwoty pod kwotami wierszy: odstęp i przycisk menu pozycji (44) oraz wcięcie z ramką wiersza.
+              <View style={[styles.subtotal, { paddingRight: (readOnly ? 0 : 44 + spacing.xs) + spacing.xs + 1 }]}>
+                <Text style={styles.subtotalLabel}>Suma częściowa</Text>
+                <View style={styles.amounts}>
+                  <Text style={[kit.text, styles.strong]}>{calcMoney(group.reduce((sum, line) => sum + lineNet(line), 0))}</Text>
+                  <Text style={[kit.muted, styles.strong, { color: colors.primary.gold }]}>{calcMoney(group.reduce((sum, line) => sum + lineGross(line), 0))}</Text>
+                </View>
+              </View>
+            ) : null}
           </View>
         );
       })}
@@ -497,6 +508,11 @@ const styles = StyleSheet.create({
   section: { gap: spacing.xs, padding: spacing.sm, borderRadius: borderRadius.lg, backgroundColor: glow(0.03) },
   sectionTitle: { color: colors.text.primary, fontSize: typography.fontSizes.lg, fontWeight: typography.fontWeights.semibold },
   empty: { textAlign: 'center', paddingVertical: spacing.sm },
+  subtotal: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm, paddingTop: spacing.xs, paddingHorizontal: spacing.xs,
+    borderTopWidth: 1, borderTopColor: glow(0.12),
+  },
+  subtotalLabel: { color: colors.text.secondary, fontSize: typography.fontSizes.xs, fontWeight: typography.fontWeights.semibold, textTransform: 'uppercase' },
   line: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.xs, paddingHorizontal: spacing.xs, borderRadius: borderRadius.md,
     backgroundColor: colors.background.tertiary, borderWidth: 1, borderColor: glow(0.06),
