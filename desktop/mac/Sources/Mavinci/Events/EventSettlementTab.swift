@@ -88,6 +88,75 @@ struct Settlement: Decodable {
     }
 }
 
+/// Pozycje, których dotyczy komunikat podsumowania — „Pokaż pozycje” otwiera okno tylko z nimi (u520; jak `settlementMessageFix`
+/// i `settlementFixLines` w CRM). Rozpoznanie po początku tekstu z bazy, pozycje — warunkami z `event_settlement_compute`.
+enum SettlementFixKind: String {
+    case confirmNet, missingRate, missingFuel, sourceChanged
+
+    static func of(_ message: String) -> SettlementFixKind? {
+        if message.hasPrefix("Potwierdź kwotę netto") { return .confirmNet }
+        if message.hasPrefix("Ekipa bez stawki") { return .missingRate }
+        if message.hasPrefix("Pojazdy bez kosztu paliwa") { return .missingFuel }
+        if message.hasPrefix("Kwota źródłowa części pozycji") { return .sourceChanged }
+        return nil
+    }
+
+    var title: String {
+        switch self {
+        case .confirmNet: return "Potwierdź kwotę netto"
+        case .missingRate: return "Ekipa bez stawki"
+        case .missingFuel: return "Pojazdy bez kosztu paliwa"
+        case .sourceChanged: return "Zmieniona kwota źródłowa"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .confirmNet: return "Sprawdź kwotę i kliknij „Potwierdź netto” albo wpisz właściwą kwotę („Zmień netto”)."
+        case .missingRate: return "Wpisz koszt ekipy w pozycji („Zmień netto”) albo uzupełnij wynagrodzenie osoby w Personelu."
+        case .missingFuel: return "Wpisz koszt paliwa w pozycji („Zmień netto”) albo uzupełnij trasę i spalanie auta w Logistyce."
+        case .sourceChanged: return "Kwota z dokumentu zmieniła się po Twojej korekcie — potwierdź nową kwotę albo wpisz właściwą."
+        }
+    }
+
+    func lines(_ lines: [Settlement.Line]) -> [Settlement.Line] {
+        let unchanged: (Settlement.Line) -> Bool = { $0.included && $0.net_amount == ($0.suggested_net ?? 0) }
+        switch self {
+        case .confirmNet: return lines.filter { $0.needs_confirmation }
+        case .missingRate:
+            return lines.filter { line in
+                let note = line.auto_note ?? ""
+                return line.source_type == "team" && unchanged(line) && (note.hasPrefix("Brak stawki") || note.hasPrefix("Część czasu bez stawki"))
+            }
+        case .missingFuel:
+            return lines.filter { $0.source_type == "vehicle" && unchanged($0) && ($0.auto_note ?? "").hasPrefix("Brak danych do wyliczenia paliwa") }
+        case .sourceChanged: return lines.filter { $0.source_changed }
+        }
+    }
+}
+
+/// Komunikat bez pozycji do pokazania — przejście do części rozliczenia (przychody, sprzedawca eventu).
+enum SettlementMessageTarget {
+    case revenue, shares
+
+    static func of(_ message: String) -> SettlementMessageTarget? {
+        if message.hasPrefix("Brak przychodu netto") || message.hasPrefix("Przychód pochodzi z prognozy") { return .revenue }
+        if message.hasPrefix("Udziały sprzedawców") { return .shares }
+        return nil
+    }
+
+    var label: String { self == .revenue ? "Przejdź do przychodów" : "Przejdź do sprzedawcy eventu" }
+    var part: RozliczeniePart { self == .revenue ? .revenue : .commissions }
+}
+
+/// Okno „Pokaż pozycje”: rodzaj, klucze pozycji w chwili otwarcia i treść komunikatu (podpowiedź uwagi przy zwrocie).
+struct SettlementFix: Identifiable {
+    let id = UUID()
+    var kind: SettlementFixKind
+    var keys: [String]
+    var message: String
+}
+
 /// Etykiety i formatowanie jak `eventSettlement.ts` / `settlementUi.ts`.
 enum SettlementText {
     static let statuses = ["draft": "Wersja robocza", "submitted": "Czeka na zatwierdzenie", "approved": "Zatwierdzone"]
@@ -356,6 +425,10 @@ struct SettlementConfirm: Identifiable {
     @State private var sellerCost = false
     @State private var refreshing = false
     @State private var showAllHistory = false
+    /// „Pokaż pozycje” przy komunikacie (u520).
+    @State private var fixing: SettlementFix?
+    /// Sekcja zakładki „Rozliczenie” (`EventSettlementWorkspace`) — „Przejdź do …” przy komunikacie.
+    @AppStorage("eventSettlement.part") private var partRaw = RozliczeniePart.result.rawValue
 
     private var data: SettlementTabData? { store.tab(eventID, "summary", as: SettlementTabData.self) }
 
@@ -388,6 +461,11 @@ struct SettlementConfirm: Identifiable {
         }
         .sheet(item: $confirm) { request in
             SettlementConfirmSheet(request: request, settlement: data?.settlement, busy: busy != nil) { confirm = nil }
+                .environment(\.crmTheme, state.theme).tint(state.theme.accent)
+        }
+        .sheet(item: $fixing) { fix in
+            SettlementFixSheet(store: store, eventID: eventID, fix: fix, busy: busy, mutate: mutate,
+                               returnRequest: { returnConfirm(initial: $0) }, reopenRequest: { reopenConfirm() }) { fixing = nil }
                 .environment(\.crmTheme, state.theme).tint(state.theme.accent)
         }
         .sheet(isPresented: $addingInvoice) {
@@ -517,9 +595,10 @@ struct SettlementConfirm: Identifiable {
             }
             if !s.issues.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label(s.selfApproval ? "Do uzupełnienia przed zatwierdzeniem" : "Do uzupełnienia przed wysłaniem", systemImage: "exclamationmark.circle")
+                    Label(s.selfApproval || s.status == "submitted" ? "Do uzupełnienia przed zatwierdzeniem" : "Do uzupełnienia przed wysłaniem",
+                          systemImage: "exclamationmark.circle")
                         .font(.callout.weight(.semibold))
-                    ForEach(s.issues, id: \.self) { issue in Text("• " + issue).font(.callout) }
+                    ForEach(s.issues, id: \.self) { issue in message(issue, s) }
                 }
                 .foregroundStyle(CrmTheme.rgb(0xfca5a5)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(CrmTheme.rgb(0xef4444).opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
@@ -527,10 +606,29 @@ struct SettlementConfirm: Identifiable {
             if !warnings.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Uwagi").font(.callout.weight(.semibold))
-                    ForEach(warnings, id: \.self) { warning in Text("• " + warning).font(.callout) }
+                    ForEach(warnings, id: \.self) { warning in message(warning, s) }
                 }
                 .foregroundStyle(CrmTheme.rgb(0xfcd34d)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(CrmTheme.rgb(0xf59e0b).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+    }
+
+    /// Komunikat z przyciskiem (u520): „Pokaż pozycje” — okno tylko z pozycjami, których dotyczy; „Przejdź do …” — sekcja rozliczenia.
+    private func message(_ text: String, _ s: Settlement) -> some View {
+        let kind: SettlementFixKind? = SettlementFixKind.of(text)
+        let count: Int = kind.map { $0.lines(s.lines).count } ?? 0
+        let target: SettlementMessageTarget? = part == nil ? nil : SettlementMessageTarget.of(text)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("• " + text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let kind, count > 0 {
+                Button { fixing = SettlementFix(kind: kind, keys: kind.lines(s.lines).map(\.key), message: text) } label: {
+                    Label(count == 1 ? "Pokaż pozycję" : "Pokaż pozycje (\(count))", systemImage: "list.bullet.rectangle")
+                }
+                .controlSize(.small).fixedSize()
+            } else if let target, target != .shares || s.can_edit_shares {
+                Button { partRaw = target.part.rawValue } label: { Label(target.label, systemImage: "arrow.right") }
+                    .controlSize(.small).fixedSize()
             }
         }
     }
@@ -614,16 +712,23 @@ struct SettlementConfirm: Identifiable {
         }
     }
 
-    private func giveBack() {
-        confirm = SettlementConfirm(title: "Zwrócić podsumowanie do poprawy?", description: "Osoba, która wysłała podsumowanie, dostanie powiadomienie z Twoją uwagą.",
-                                    confirmLabel: "Zwróć do poprawy", danger: true,
-                                    note: .init(label: "Co trzeba poprawić", required: true, placeholder: "Np. brakuje faktury za nagłośnienie")) { note, _ in
+    private func giveBack() { confirm = returnConfirm(initial: "") }
+
+    /// „Zwróć do poprawy” — z paska obiegu i z okna „Pokaż pozycje” (u520; `initial` — treść komunikatu jako podpowiedź uwagi).
+    private func returnConfirm(initial: String) -> SettlementConfirm {
+        SettlementConfirm(title: "Zwrócić podsumowanie do poprawy?",
+                          description: "Podsumowanie wróci do wersji roboczej. Osoba, która je wysłała, dostanie powiadomienie z Twoją uwagą.",
+                          confirmLabel: "Zwróć do poprawy", danger: true,
+                          note: .init(label: "Co trzeba poprawić", required: true, placeholder: "Np. brakuje faktury za nagłośnienie", initial: initial)) { note, _ in
             await mutate("return", "return_event_settlement", ["p_note": .string(note)], "Podsumowanie zwrócone do poprawy.")
         }
     }
 
-    private func reopen() {
-        confirm = SettlementConfirm(title: "Otworzyć podsumowanie ponownie?",
+    private func reopen() { confirm = reopenConfirm() }
+
+    /// „Otwórz ponownie” — z paska obiegu i z okna „Pokaż pozycje” (u520).
+    private func reopenConfirm() -> SettlementConfirm {
+        SettlementConfirm(title: "Otworzyć podsumowanie ponownie?",
                                     description: "Podsumowanie wróci do wersji roboczej. Po ponownym zatwierdzeniu wpisy bez wypłat przyjmą nowe kwoty, a po wypłacie powstanie dopłata albo potrącenie.",
                                     confirmLabel: "Otwórz ponownie", danger: true,
                                     note: .init(label: "Powód ponownego otwarcia", required: true, placeholder: "Np. doszła faktura kosztowa po zatwierdzeniu"),
@@ -923,6 +1028,101 @@ struct SettlementConfirm: Identifiable {
             if !people.isEmpty { Text(people.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+// MARK: „Pokaż pozycje” (`SettlementFixDialog`)
+
+/// Okno tylko z pozycjami, których dotyczy komunikat podsumowania (u520), z tymi samymi czynnościami co na liście pozycji. Pozycje
+/// z chwili otwarcia — po potwierdzeniu zostają w oknie z nowym stanem. Gdy podsumowanie czeka na zatwierdzenie albo jest
+/// zatwierdzone, okno mówi, co zrobić, i daje ten przycisk (zwrot do poprawy z podpowiedzią uwagi, ponowne otwarcie).
+@MainActor private struct SettlementFixSheet: View {
+    @ObservedObject var store: EventCardStore
+    let eventID: String
+    let fix: SettlementFix
+    let busy: String?
+    let mutate: (String, String, [String: JSONValue], String?) async -> Bool
+    let returnRequest: (String) -> SettlementConfirm
+    let reopenRequest: () -> SettlementConfirm
+    let close: () -> Void
+    @Environment(\.crmTheme) private var theme
+    @State private var confirm: SettlementConfirm?
+
+    private var settlement: Settlement? { store.tab(eventID, "summary", as: SettlementTabData.self)?.settlement }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(fix.kind.title).font(.title3.bold())
+                Text(fix.message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let s = settlement {
+                        content(s)
+                    } else {
+                        Text("Pozycje zmieniły się — odśwież podsumowanie.").foregroundStyle(.secondary)
+                    }
+                }
+                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 240, maxHeight: 520)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Zamknij") { close() }.keyboardShortcut(.cancelAction).disabled(busy != nil)
+            }
+            .padding(16)
+        }
+        .frame(width: 780)
+        .sheet(item: $confirm) { request in
+            SettlementConfirmSheet(request: request, settlement: settlement, busy: busy != nil) { confirm = nil }
+                .environment(\.crmTheme, theme).tint(theme.accent)
+        }
+    }
+
+    @ViewBuilder private func content(_ s: Settlement) -> some View {
+        let lines: [Settlement.Line] = fix.keys.compactMap { key in s.lines.first { $0.key == key } }
+        let remaining: Int = fix.kind.lines(s.lines).count
+        if !s.can_edit && s.status == "submitted" && s.can_return {
+            notice("Podsumowanie czeka na zatwierdzenie — pozycje zmienisz po zwrocie do poprawy.") {
+                Button(role: .destructive) { confirm = returnRequest(fix.message) } label: {
+                    Label("Zwróć do poprawy", systemImage: "arrow.uturn.backward")
+                }
+                .disabled(busy != nil)
+            }
+        } else if !s.can_edit && s.status == "submitted" {
+            Label("Podsumowanie czeka na zatwierdzenie — pozycje zmienisz, gdy administrator zwróci je do poprawy.", systemImage: "info.circle")
+                .font(.callout).foregroundStyle(.secondary)
+        } else if !s.can_edit && s.status == "approved" && s.can_reopen {
+            notice("Podsumowanie jest zatwierdzone — pozycje zmienisz po ponownym otwarciu.") {
+                Button { confirm = reopenRequest() } label: { Label("Otwórz ponownie", systemImage: "arrow.counterclockwise") }.disabled(busy != nil)
+            }
+        } else if s.can_edit && remaining > 0 {
+            Text(fix.kind.hint).font(.callout).foregroundStyle(.secondary)
+        } else if s.can_edit {
+            Label("Gotowe — w tych pozycjach nie ma już nic do uzupełnienia.", systemImage: "checkmark.circle.fill")
+                .font(.callout).foregroundStyle(CrmTheme.rgb(0x6ee7b7))
+        }
+        if lines.isEmpty {
+            Text("Pozycje zmieniły się — odśwież podsumowanie.").font(.callout).foregroundStyle(.secondary)
+        }
+        ForEach(lines) { line in
+            SettlementLineView(line: line, canEdit: s.can_edit, busy: busy, mutate: mutate, ask: { confirm = $0 }, editManual: {})
+        }
+    }
+
+    private func notice<Action: View>(_ text: String, @ViewBuilder action: () -> Action) -> some View {
+        HStack(spacing: 10) {
+            Label(text, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(CrmTheme.rgb(0xfcd34d))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            action()
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background(CrmTheme.rgb(0xf59e0b).opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

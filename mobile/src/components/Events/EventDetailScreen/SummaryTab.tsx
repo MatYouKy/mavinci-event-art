@@ -13,6 +13,7 @@ import {
   type CommissionStatus,
   type EventSettlement,
   SALES_SHARE_SOURCE_LABELS,
+  SETTLEMENT_FIX_HINTS,
   SETTLEMENT_CASH_LABEL,
   SETTLEMENT_CATEGORY_HINTS,
   SETTLEMENT_CATEGORY_LABELS,
@@ -31,7 +32,10 @@ import {
   internalCommissionLabel,
   settlementLineCanEdit,
   settlementApprovedDirectly,
+  settlementFixBlocker,
+  settlementFixLines,
   settlementLinesBySection,
+  settlementMessageFix,
   settlementSelfApproval,
   settlementTotalValue,
 } from '../../../lib/eventSettlement';
@@ -185,6 +189,8 @@ export function SummaryTab({
   const [addingSeller, setAddingSeller] = useState(false);
   const [rateFor, setRateFor] = useState<SettlementExternalCommission | null>(null);
   const [sharesOpen, setSharesOpen] = useState(false);
+  // „Pokaż pozycje” przy komunikacie — pozycje, których dotyczy, rozwinięte pod nim (u520).
+  const [openFix, setOpenFix] = useState<string | null>(null);
   const lock = useRef(false);
   const { data } = state;
   const canEditRef = useRef(false);
@@ -201,6 +207,7 @@ export function SummaryTab({
     setAddingSeller(false);
     setRateFor(null);
     setSharesOpen(false);
+    setOpenFix(null);
   }, [eventId]);
 
   // Powrót ze skanera („Zeskanuj dokument spoza KSeF”) z nowym dokumentem — od razu przypisanie go do eventu.
@@ -411,10 +418,11 @@ export function SummaryTab({
     run: () => run('Zatwierdzam podsumowanie…', 'approve_event_settlement',
       { p_event_id: eventId, p_expected_source_key: data.source_key }, 'Podsumowanie zatwierdzone — prowizje są do wypłaty.'),
   });
-  const giveBack = () => setConfirm({
-    key: 'return', title: 'Zwrócić podsumowanie do poprawy?', confirmLabel: 'Zwróć do poprawy', danger: true,
-    description: 'Osoba, która wysłała podsumowanie, dostanie powiadomienie z Twoją uwagą.',
-    note: { label: 'Co trzeba poprawić', required: true, placeholder: 'Np. brakuje faktury za nagłośnienie' },
+  // `initial` — treść komunikatu z „Pokaż pozycje” jako podpowiedź uwagi (u520).
+  const giveBack = (initial = '') => setConfirm({
+    key: `return:${initial}`, title: 'Zwrócić podsumowanie do poprawy?', confirmLabel: 'Zwróć do poprawy', danger: true,
+    description: 'Podsumowanie wróci do wersji roboczej. Osoba, która je wysłała, dostanie powiadomienie z Twoją uwagą.',
+    note: { label: 'Co trzeba poprawić', required: true, placeholder: 'Np. brakuje faktury za nagłośnienie', initial },
     run: (note) => run('Zwracam podsumowanie…', 'return_event_settlement', { p_event_id: eventId, p_note: note }, 'Podsumowanie zwrócone do poprawy.'),
   });
   const reopen = () => setConfirm({
@@ -451,6 +459,64 @@ export function SummaryTab({
   const canSubmit = data.can_submit && !selfApproval;
   const showSubmitHint = canEdit && !data.can_submit && data.status === 'draft';
   const hasWorkflow = canSubmit || selfApproval || data.can_approve || data.can_return || data.can_reopen || showSubmitHint;
+
+  /** Pozycja z czynnościami — na liście pozycji i pod komunikatem („Pokaż pozycje”, u520). */
+  const lineCard = (line: SettlementLine) => (
+    <LineCard key={line.key} line={line} canEdit={canEdit} disabled={busy}
+      onToggle={(next) => toggleIncluded(line, next)}
+      onCash={(next) => toggleCash(line, next)}
+      onCategory={(category) => changeCategory(line, category)}
+      onConfirmNet={() => void saveLine(line, { confirmed: true }, 'Kwota netto potwierdzona.')}
+      onNet={() => setNetLine(line)}
+      onNote={() => setNoteLine(line)}
+      onEditManual={() => setManual(line)}
+      onDeleteManual={() => deleteManual(line)}
+      onReset={() => resetLine(line)} />
+  );
+
+  /** Komunikat z „Pokaż pozycje” — pozycje, których dotyczy, z tymi samymi czynnościami albo to, co trzeba zrobić najpierw. */
+  const message = (text: string, index: number, kindOf: 'issue' | 'warning') => {
+    const kind = settlementMessageFix(text);
+    const fixLines = kind ? settlementFixLines(data.lines, kind) : [];
+    const open = openFix === text && fixLines.length > 0;
+    const blocker = settlementFixBlocker(data);
+    return (
+      <View key={`${kindOf}-${index}`} style={{ gap: 6 }}>
+        <View style={styles.bulletRow}>
+          <Feather name={kindOf === 'issue' ? 'alert-circle' : 'alert-triangle'} size={13} color={kindOf === 'issue' ? ERROR_TEXT : WARNING_TEXT}
+            style={styles.bulletIcon} />
+          <Text style={[styles.bulletText, kindOf === 'issue' && { color: ERROR_TEXT }]}>{text}</Text>
+        </View>
+        {kind && fixLines.length > 0 && (
+          <View style={styles.actions}>
+            <SmallButton label={open ? 'Ukryj pozycje' : fixLines.length === 1 ? 'Pokaż pozycję' : `Pokaż pozycje (${fixLines.length})`}
+              icon={open ? 'chevron-up' : 'list'} onPress={() => setOpenFix(open ? null : text)} />
+          </View>
+        )}
+        {open && kind && (
+          <View style={{ gap: 6 }}>
+            {blocker === 'return' && (
+              <View style={styles.actions}>
+                <Text style={[styles.hint, styles.flex]}>Podsumowanie czeka na zatwierdzenie — pozycje zmienisz po zwrocie do poprawy.</Text>
+                <SmallButton label="Zwróć do poprawy" icon="corner-up-left" danger disabled={busy} onPress={() => giveBack(text)} />
+              </View>
+            )}
+            {blocker === 'reopen' && (
+              <View style={styles.actions}>
+                <Text style={[styles.hint, styles.flex]}>Podsumowanie jest zatwierdzone — pozycje zmienisz po ponownym otwarciu.</Text>
+                <SmallButton label="Otwórz ponownie" icon="rotate-ccw" disabled={busy} onPress={reopen} />
+              </View>
+            )}
+            {blocker === 'waiting' && (
+              <Text style={styles.hint}>Podsumowanie czeka na zatwierdzenie — pozycje zmienisz, gdy administrator zwróci je do poprawy.</Text>
+            )}
+            {!blocker && canEdit && <Text style={styles.hint}>{SETTLEMENT_FIX_HINTS[kind]}</Text>}
+            {fixLines.map(lineCard)}
+          </View>
+        )}
+      </View>
+    );
+  };
 
   // MARK: Sekcje
 
@@ -513,25 +579,15 @@ export function SummaryTab({
       {data.issues.length > 0 && (
         <View style={styles.group}>
           <Text style={[styles.sectionTitle, { color: ERROR_TEXT }]}>
-            {selfApproval ? 'Do uzupełnienia przed zatwierdzeniem' : 'Do uzupełnienia przed wysłaniem'}
+            {selfApproval || data.status === 'submitted' ? 'Do uzupełnienia przed zatwierdzeniem' : 'Do uzupełnienia przed wysłaniem'}
           </Text>
-          {data.issues.map((issue, index) => (
-            <View key={`issue-${index}`} style={styles.bulletRow}>
-              <Feather name="alert-circle" size={13} color={ERROR_TEXT} style={styles.bulletIcon} />
-              <Text style={[styles.bulletText, { color: ERROR_TEXT }]}>{issue}</Text>
-            </View>
-          ))}
+          {data.issues.map((issue, index) => message(issue, index, 'issue'))}
         </View>
       )}
       {warnings.length > 0 && (
         <View style={styles.group}>
           <Text style={[styles.sectionTitle, { color: WARNING_TEXT }]}>Uwagi</Text>
-          {warnings.map((warning, index) => (
-            <View key={`warning-${index}`} style={styles.bulletRow}>
-              <Feather name="alert-triangle" size={13} color={WARNING_TEXT} style={styles.bulletIcon} />
-              <Text style={styles.bulletText}>{warning}</Text>
-            </View>
-          ))}
+          {warnings.map((warning, index) => message(warning, index, 'warning'))}
         </View>
       )}
     </View>
@@ -548,7 +604,7 @@ export function SummaryTab({
           <SmallButton label="Wyślij do zatwierdzenia" icon="send" primary disabled={busy || !canSubmit} onPress={submit} />
         )}
         {data.can_approve && <SmallButton label="Zatwierdź" icon="check-circle" primary disabled={busy} onPress={approve} />}
-        {data.can_return && <SmallButton label="Zwróć do poprawy" icon="corner-up-left" danger disabled={busy} onPress={giveBack} />}
+        {data.can_return && <SmallButton label="Zwróć do poprawy" icon="corner-up-left" danger disabled={busy} onPress={() => giveBack()} />}
         {data.can_reopen && <SmallButton label="Otwórz ponownie" icon="rotate-ccw" disabled={busy} onPress={reopen} />}
       </View>
       {showSubmitHint && (
@@ -608,18 +664,7 @@ export function SummaryTab({
             <Text style={styles.groupTitle}>{section.label} ({section.lines.length})</Text>
             <Text style={styles.groupTotal}>{formatPln(totals[SECTION_TOTAL[section.id]])}</Text>
           </View>
-          {section.lines.length === 0 ? <Text style={styles.empty}>Brak pozycji.</Text> : section.lines.map((line) => (
-            <LineCard key={line.key} line={line} canEdit={canEdit} disabled={busy}
-              onToggle={(next) => toggleIncluded(line, next)}
-              onCash={(next) => toggleCash(line, next)}
-              onCategory={(category) => changeCategory(line, category)}
-              onConfirmNet={() => void saveLine(line, { confirmed: true }, 'Kwota netto potwierdzona.')}
-              onNet={() => setNetLine(line)}
-              onNote={() => setNoteLine(line)}
-              onEditManual={() => setManual(line)}
-              onDeleteManual={() => deleteManual(line)}
-              onReset={() => resetLine(line)} />
-          ))}
+          {section.lines.length === 0 ? <Text style={styles.empty}>Brak pozycji.</Text> : section.lines.map(lineCard)}
         </View>
       ))}
     </View>

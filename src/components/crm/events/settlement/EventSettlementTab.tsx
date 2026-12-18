@@ -3,15 +3,23 @@ import { useCallback, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import CostInvoiceLinkDialog from './CostInvoiceLinkDialog';
 import SalesSharesEditor from './SalesSharesEditor';
-import SettlementActionBar from './SettlementActionBar';
+import SettlementActionBar, { askReopenSettlement, askReturnSettlement } from './SettlementActionBar';
 import SettlementCommissionsCard from './SettlementCommissionsCard';
 import SettlementConfirmDialog, { type SettlementConfirmRequest } from './SettlementConfirmDialog';
+import SettlementFixDialog, { type SettlementFixRequest } from './SettlementFixDialog';
 import SettlementHeader from './SettlementHeader';
 import SettlementHistory from './SettlementHistory';
 import SettlementLinesTable from './SettlementLinesTable';
 import SettlementTotalsCard from './SettlementTotalsCard';
 import { useEventSettlement } from './useEventSettlement';
 import { SETTLEMENT_MIGRATION_NOTICE } from './settlementUi';
+import { settlementFixLines, type SettlementMessageTarget } from '@/lib/events/settlement/eventSettlement';
+
+/** „Przejdź do …” przy komunikacie podsumowania — sekcja na tej samej stronie (u520). */
+const TARGET_ELEMENT: Record<SettlementMessageTarget, string> = {
+  revenue: 'settlement-lines-heading',
+  shares: 'settlement-shares',
+};
 
 type PendingConfirm = { request: SettlementConfirmRequest; run: (note: string, option: boolean) => Promise<boolean> };
 
@@ -26,6 +34,8 @@ export default function EventSettlementTab({ eventId }: { eventId: string }) {
   // Po pierwszym 42501 (brak dostępu do finansów wydarzenia) przycisk „Dodaj fakturę kosztową” znika.
   const [invoiceForbidden, setInvoiceForbidden] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // „Pokaż pozycje” przy komunikacie — okno tylko z pozycjami, których dotyczy (u520).
+  const [fix, setFix] = useState<SettlementFixRequest | null>(null);
 
   const askConfirm = useCallback((request: SettlementConfirmRequest, run: (note: string, option: boolean) => Promise<boolean>) => {
     setConfirm({ request, run });
@@ -71,7 +81,13 @@ export default function EventSettlementTab({ eventId }: { eventId: string }) {
 
   return (
     <div className="space-y-6" aria-busy={Boolean(busy)}>
-      <SettlementHeader settlement={settlement} refreshing={refreshing} onRefresh={() => void refresh()} />
+      <SettlementHeader
+        settlement={settlement}
+        refreshing={refreshing}
+        onRefresh={() => void refresh()}
+        onShowFix={(kind, message) => setFix({ kind, message, keys: settlementFixLines(settlement.lines, kind).map(line => line.key) })}
+        onGoTo={target => document.getElementById(TARGET_ELEMENT[target])?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+      />
       {loadError && (
         <p role="status" className="rounded-lg bg-amber-400/10 px-3 py-2 text-xs text-amber-100/90">
           {loadError}
@@ -96,13 +112,26 @@ export default function EventSettlementTab({ eventId }: { eventId: string }) {
       <div className={`grid gap-6 ${settlement.can_edit_shares ? 'lg:grid-cols-[minmax(0,1fr)_minmax(320px,420px)]' : ''}`}>
         <SettlementCommissionsCard eventId={eventId} settlement={settlement} busy={busy} mutate={mutate} askConfirm={askConfirm} />
         {settlement.can_edit_shares && (
-          <div className="lg:self-start">
+          <div id="settlement-shares" className="scroll-mt-4 lg:self-start">
             <SalesSharesEditor eventId={eventId} internal={settlement.internal} busy={busy} mutate={mutate} />
           </div>
         )}
       </div>
 
       <SettlementHistory versions={settlement.versions} />
+
+      {/* Przed oknem potwierdzenia — potwierdzenie (np. zwrot do poprawy) otwiera się nad nim. */}
+      <SettlementFixDialog
+        eventId={eventId}
+        settlement={settlement}
+        fix={fix}
+        busy={busy}
+        mutate={mutate}
+        askConfirm={askConfirm}
+        onReturn={note => askReturnSettlement(eventId, mutate, askConfirm, note)}
+        onReopen={() => askReopenSettlement(eventId, mutate, askConfirm)}
+        onClose={() => setFix(null)}
+      />
 
       <SettlementConfirmDialog
         request={confirm?.request ?? null}

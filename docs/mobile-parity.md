@@ -4003,3 +4003,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **CRM i Mac**: oferta administratora z rabatem ponad limit — informacja zamiast „Zaakceptuj warunki”; finanse eventu bez „uzupełnij prowizję” i ostrzeżenia dla autora-administratora; koszt wpisany przez zatwierdzającego domyślnie „Zatwierdzony”; kampania — „Zatwierdź kampanię” od razu ze szkicu; nieobecność wpisana przez administratora od razu zatwierdzona. Opis: `docs/admin-own-actions.md`.
 - **CRM, Mac i telefon**: zakupy — administrator „Zatwierdź rozliczenie” od razu; social media — „Zatwierdź” własnego posta ze szkicu; podsumowanie eventu — wiersz administratora bez stawki i formy wypłaty.
 - **Baza**: migracja `20261219090000_admin_own_actions.sql` (`purchase_submit`, `notify_absence_request`, nowy wyzwalacz nieobecności, `social_post_transition`, `get_offer_guardrail_status.own`, nowa `approve_mailing_campaign_directly`).
+
+## u520 — Podsumowanie eventu: „Pokaż pozycje” przy komunikatach
+
+- **CRM i Mac**: przy „Potwierdź kwotę netto w pozycjach”, „Ekipa bez stawki”, „Pojazdy bez kosztu paliwa” i „Kwota źródłowa … zmieniła się” — „Pokaż pozycje”: okno tylko z tymi pozycjami (Potwierdź netto, Zmień netto, notatka); przy podsumowaniu czekającym na zatwierdzenie — „Zwróć do poprawy” w tym oknie (uwaga podpowiedziana), przy zatwierdzonym — „Otwórz ponownie”. Brak przychodu / udziały ≠ 100% — „Przejdź do …”. Opis: `docs/event-commissions.md`.
+- **Telefon**: „Pokaż pozycje” rozwija te pozycje pod komunikatem (bez okna w oknie), z tymi samymi czynnościami i „Zwróć do poprawy” / „Otwórz ponownie”.
+- **Serwer**: bez zmian (pozycje rozpoznaje wspólny `eventSettlement.ts`; Mac — `SettlementFixKind`).

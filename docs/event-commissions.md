@@ -42,6 +42,15 @@ Obieg (`event_settlements`, wersje w `event_settlement_versions` — niezmienne)
 
 Kroki realizacji (etap „Rozliczenie”): „Wyślij podsumowanie wydarzenia” (sprzedaż) i „Zatwierdź podsumowanie wydarzenia” (administrator) zamykają się same — po zatwierdzeniu od razu przez administratora oba naraz.
 
+**Co zrobić z komunikatem (u520):** przy komunikatach „Do uzupełnienia” i „Uwagi”, które dotyczą konkretnych pozycji
+(„Potwierdź kwotę netto w pozycjach”, „Ekipa bez stawki”, „Pojazdy bez kosztu paliwa”, „Kwota źródłowa … zmieniła się”), jest
+„Pokaż pozycje” — CRM i Mac otwierają okno tylko z tymi pozycjami (te same czynności: „Potwierdź netto”, „Zmień netto”, notatka,
+wliczenie), telefon rozwija je pod komunikatem. Gdy podsumowanie czeka na zatwierdzenie, okno mówi, że pozycje zmienia się po
+zwrocie do poprawy, i daje „Zwróć do poprawy” (uwaga podpowiedziana treścią komunikatu); przy zatwierdzonym — „Otwórz ponownie”.
+Przy braku przychodu i udziałach ≠ 100% — „Przejdź do przychodów” / „Przejdź do sprzedawcy eventu” (CRM, Mac). Pozycje
+rozpoznaje `settlementMessageFix` / `settlementFixLines` (`eventSettlement.ts`, Mac: `SettlementFixKind`) tymi samymi warunkami co
+`event_settlement_compute`. Nagłówek listy przy podsumowaniu czekającym na zatwierdzenie: „Do uzupełnienia przed zatwierdzeniem”.
+
 Administrator jako sprzedawca wydarzenia nie ma prowizji od sprzedaży: pozycja w prowizjach ma znacznik `is_admin` (`private.employee_is_crm_admin` — rola, poziom dostępu albo uprawnienie „admin”), podsumowanie nie dodaje ostrzeżenia „… nie ma włączonej prowizji od sprzedaży”, a CRM, Mac i aplikacja pokazują przy nim „Administrator — bez prowizji od sprzedaży”. Ostrzeżenie dla pozostałych pracowników bez włączonej prowizji — bez zmian.
 
 ## Ochrona i historia

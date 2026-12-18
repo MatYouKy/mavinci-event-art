@@ -653,6 +653,74 @@ export function settlementLinesBySection(lines: SettlementLine[]): { id: Settlem
 }
 
 /**
+ * Pozycje, których dotyczy komunikat podsumowania („Do uzupełnienia”, „Uwagi”) — przycisk „Pokaż pozycje” otwiera okno tylko
+ * z nimi (u520). Rozpoznanie po początku tekstu z bazy, pozycje — tymi samymi warunkami co `event_settlement_compute`.
+ * CRM, telefon (wspólny plik) i Mac (`SettlementFix`).
+ */
+export type SettlementFixKind = 'confirm_net' | 'missing_rate' | 'missing_fuel' | 'source_changed';
+
+export const SETTLEMENT_FIX_TITLES: Record<SettlementFixKind, string> = {
+  confirm_net: 'Potwierdź kwotę netto',
+  missing_rate: 'Ekipa bez stawki',
+  missing_fuel: 'Pojazdy bez kosztu paliwa',
+  source_changed: 'Zmieniona kwota źródłowa',
+};
+
+export const SETTLEMENT_FIX_HINTS: Record<SettlementFixKind, string> = {
+  confirm_net: 'Sprawdź kwotę i kliknij „Potwierdź netto” albo wpisz właściwą kwotę („Zmień netto”).',
+  missing_rate: 'Wpisz koszt ekipy w pozycji („Zmień netto”) albo uzupełnij wynagrodzenie osoby w Personelu.',
+  missing_fuel: 'Wpisz koszt paliwa w pozycji („Zmień netto”) albo uzupełnij trasę i spalanie auta w Logistyce.',
+  source_changed: 'Kwota z dokumentu zmieniła się po Twojej korekcie — potwierdź nową kwotę albo wpisz właściwą.',
+};
+
+const SETTLEMENT_FIX_PREFIXES: [string, SettlementFixKind][] = [
+  ['Potwierdź kwotę netto', 'confirm_net'],
+  ['Ekipa bez stawki', 'missing_rate'],
+  ['Pojazdy bez kosztu paliwa', 'missing_fuel'],
+  ['Kwota źródłowa części pozycji', 'source_changed'],
+];
+
+export function settlementMessageFix(message: string): SettlementFixKind | null {
+  return SETTLEMENT_FIX_PREFIXES.find(([prefix]) => message.startsWith(prefix))?.[1] ?? null;
+}
+
+export function settlementFixLines(lines: SettlementLine[], kind: SettlementFixKind): SettlementLine[] {
+  const unchanged = (line: SettlementLine) => line.included && line.net_amount === (line.suggested_net ?? 0);
+  switch (kind) {
+    case 'confirm_net':
+      return lines.filter(line => line.needs_confirmation);
+    case 'missing_rate':
+      return lines.filter(line => line.source_type === 'team' && unchanged(line)
+        && /^(Brak stawki|Część czasu bez stawki)/.test(line.auto_note ?? ''));
+    case 'missing_fuel':
+      return lines.filter(line => line.source_type === 'vehicle' && unchanged(line)
+        && (line.auto_note ?? '').startsWith('Brak danych do wyliczenia paliwa'));
+    case 'source_changed':
+      return lines.filter(line => line.source_changed);
+  }
+}
+
+/** Komunikaty bez pozycji do pokazania — przejście do części podsumowania (przychody, sprzedawca eventu). */
+export type SettlementMessageTarget = 'revenue' | 'shares';
+
+export function settlementMessageTarget(message: string): SettlementMessageTarget | null {
+  if (message.startsWith('Brak przychodu netto') || message.startsWith('Przychód pochodzi z prognozy')) return 'revenue';
+  if (message.startsWith('Udziały sprzedawców')) return 'shares';
+  return null;
+}
+
+/**
+ * Co blokuje zmianę pozycji w oknie „Pokaż pozycje”: podsumowanie czeka na zatwierdzenie (zwrot do poprawy — administrator)
+ * albo jest zatwierdzone (ponowne otwarcie); `null` — pozycje można zmieniać albo osoba ich nie zmienia.
+ */
+export function settlementFixBlocker(settlement: Pick<EventSettlement, 'status' | 'can_edit' | 'can_return' | 'can_reopen'>): 'return' | 'reopen' | 'waiting' | null {
+  if (settlement.can_edit) return null;
+  if (settlement.status === 'submitted') return settlement.can_return ? 'return' : 'waiting';
+  if (settlement.status === 'approved' && settlement.can_reopen) return 'reopen';
+  return null;
+}
+
+/**
  * Wiersze wyniku podsumowania — ta sama kolejność i nazwy w CRM i w aplikacji (docs/event-commissions.md).
  * Kilka pól w `keys` = suma pól zwróconych przez bazę (prowizje zewnętrzne: pozycje + naliczone).
  */

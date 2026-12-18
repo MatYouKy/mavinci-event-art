@@ -1,12 +1,67 @@
 'use client';
-import { AlertTriangle, AlertCircle, Info, RefreshCw } from 'lucide-react';
+import { AlertTriangle, AlertCircle, ArrowRight, Info, ListChecks, RefreshCw } from 'lucide-react';
 import {
   SETTLEMENT_STATUS_LABELS,
   settlementApprovedDirectly,
+  settlementFixLines,
+  settlementMessageFix,
+  settlementMessageTarget,
   settlementSelfApproval,
   type EventSettlement,
+  type SettlementFixKind,
+  type SettlementMessageTarget,
 } from '@/lib/events/settlement/eventSettlement';
 import { formatSettlementDate } from './settlementUi';
+
+const TARGET_LABELS: Record<SettlementMessageTarget, string> = {
+  revenue: 'Przejdź do przychodów',
+  shares: 'Przejdź do sprzedawcy eventu',
+};
+
+/**
+ * Przycisk przy komunikacie (u520): „Pokaż pozycje” — okno tylko z pozycjami, których dotyczy komunikat; „Przejdź do …” —
+ * część podsumowania, w której to się uzupełnia.
+ */
+function MessageAction({
+  message,
+  settlement,
+  onShowFix,
+  onGoTo,
+}: {
+  message: string;
+  settlement: EventSettlement;
+  onShowFix?: (kind: SettlementFixKind, message: string) => void;
+  onGoTo?: (target: SettlementMessageTarget) => void;
+}) {
+  const kind = settlementMessageFix(message);
+  const count = kind ? settlementFixLines(settlement.lines, kind).length : 0;
+  if (kind && count > 0 && onShowFix) {
+    return (
+      <button
+        type="button"
+        onClick={() => onShowFix(kind, message)}
+        className="ml-2 inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 align-middle text-xs font-medium text-[#e5e4e2] hover:bg-white/15"
+      >
+        <ListChecks className="h-3.5 w-3.5" aria-hidden />
+        {count === 1 ? 'Pokaż pozycję' : `Pokaż pozycje (${count})`}
+      </button>
+    );
+  }
+  const target = settlementMessageTarget(message);
+  if (target && onGoTo && (target !== 'shares' || settlement.can_edit_shares)) {
+    return (
+      <button
+        type="button"
+        onClick={() => onGoTo(target)}
+        className="ml-2 inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 align-middle text-xs font-medium text-[#e5e4e2] hover:bg-white/15"
+      >
+        {TARGET_LABELS[target]}
+        <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+      </button>
+    );
+  }
+  return null;
+}
 
 const STATUS_CHIP: Record<EventSettlement['status'], string> = {
   draft: 'bg-white/10 text-[#e5e4e2]/80',
@@ -19,10 +74,16 @@ export default function SettlementHeader({
   settlement,
   refreshing,
   onRefresh,
+  onShowFix,
+  onGoTo,
 }: {
   settlement: EventSettlement;
   refreshing: boolean;
   onRefresh: () => void;
+  /** „Pokaż pozycje” przy komunikacie — okno z pozycjami do uzupełnienia (u520). */
+  onShowFix?: (kind: SettlementFixKind, message: string) => void;
+  /** „Przejdź do …” przy komunikacie bez pozycji. */
+  onGoTo?: (target: SettlementMessageTarget) => void;
 }) {
   const { status, submitted, approved, returned } = settlement;
   // Administrator zatwierdza od razu (u499) — bez wysyłania do zatwierdzenia.
@@ -143,12 +204,13 @@ export default function SettlementHeader({
         <div role="alert" className="mt-3 rounded-lg bg-red-500/10 px-3 py-2">
           <p className="flex items-center gap-2 text-sm font-medium text-red-200">
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-            {selfApproval ? 'Do uzupełnienia przed zatwierdzeniem' : 'Do uzupełnienia przed wysłaniem'}
+            {selfApproval || status === 'submitted' ? 'Do uzupełnienia przed zatwierdzeniem' : 'Do uzupełnienia przed wysłaniem'}
           </p>
           <ul className="mt-1.5 list-disc space-y-1 pl-6 text-sm text-red-100/90">
             {settlement.issues.map(issue => (
               <li key={issue} className="break-words">
                 {issue}
+                <MessageAction message={issue} settlement={settlement} onShowFix={onShowFix} onGoTo={onGoTo} />
               </li>
             ))}
           </ul>
@@ -161,6 +223,7 @@ export default function SettlementHeader({
             {warnings.map(warning => (
               <li key={warning} className="break-words">
                 {warning}
+                <MessageAction message={warning} settlement={settlement} onShowFix={onShowFix} onGoTo={onGoTo} />
               </li>
             ))}
           </ul>

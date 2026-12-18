@@ -120,42 +120,9 @@ export default function SettlementActionBar({
         ),
     );
 
-  const giveBack = () =>
-    askConfirm(
-      {
-        key: 'return',
-        title: 'Zwrócić podsumowanie do poprawy?',
-        description: 'Osoba, która wysłała podsumowanie, dostanie powiadomienie z Twoją uwagą.',
-        confirmLabel: 'Zwróć do poprawy',
-        tone: 'danger',
-        note: { label: 'Co trzeba poprawić', required: true, placeholder: 'Np. brakuje faktury za nagłośnienie' },
-      },
-      note => mutate('return', 'return_event_settlement', { p_event_id: eventId, p_note: note }, 'Podsumowanie zwrócone do poprawy.'),
-    );
+  const giveBack = () => askReturnSettlement(eventId, mutate, askConfirm);
 
-  const reopen = () =>
-    askConfirm(
-      {
-        key: 'reopen',
-        title: 'Otworzyć podsumowanie ponownie?',
-        description:
-          'Podsumowanie wróci do wersji roboczej. Po ponownym zatwierdzeniu wpisy bez wypłat przyjmą nowe kwoty, a po wypłacie powstanie dopłata albo potrącenie.',
-        confirmLabel: 'Otwórz ponownie',
-        tone: 'danger',
-        note: { label: 'Powód ponownego otwarcia', required: true, placeholder: 'Np. doszła faktura kosztowa po zatwierdzeniu' },
-        option: {
-          label: 'Przelicz stawki według aktualnych warunków',
-          hint: 'Zwykle zatwierdzona prowizja zachowuje swoją stawkę. Zaznacz, gdy stawka była ustawiona błędnie i została już poprawiona przy pracowniku lub w kartotece sprzedawców. Dotyczy wszystkich osób w evencie — kogo zmiana obejmie, pokażą ostrzeżenia podsumowania.',
-        },
-      },
-      (note, refreshRates) =>
-        mutate(
-          'reopen',
-          'reopen_event_settlement',
-          { p_event_id: eventId, p_reason: note, p_refresh_rates: refreshRates },
-          refreshRates ? 'Podsumowanie otwarte ponownie — stawki zostaną przeliczone.' : 'Podsumowanie otwarte ponownie.',
-        ),
-    );
+  const reopen = () => askReopenSettlement(eventId, mutate, askConfirm);
 
   return (
     <section aria-label="Obieg podsumowania" className="flex flex-wrap items-center gap-2 rounded-xl bg-white/5 p-3 sm:p-4">
@@ -200,5 +167,49 @@ export default function SettlementActionBar({
         <p className="text-xs text-[#e5e4e2]/55">Zatwierdzenie jest niedostępne — sprawdź listę „Do uzupełnienia”.</p>
       )}
     </section>
+  );
+}
+
+/**
+ * „Zwróć do poprawy” (administrator) — z paska obiegu i z okna „Pokaż pozycje” (u520). `initialNote` — podpowiedź uwagi
+ * (treść komunikatu, którego dotyczą pozycje); uwaga jest wymagana przez bazę.
+ */
+export function askReturnSettlement(eventId: string, mutate: SettlementMutate, askConfirm: AskConfirm, initialNote = '') {
+  askConfirm(
+    {
+      key: `return:${initialNote}`,
+      title: 'Zwrócić podsumowanie do poprawy?',
+      description: 'Podsumowanie wróci do wersji roboczej. Osoba, która je wysłała, dostanie powiadomienie z Twoją uwagą.',
+      confirmLabel: 'Zwróć do poprawy',
+      tone: 'danger',
+      note: { label: 'Co trzeba poprawić', required: true, placeholder: 'Np. brakuje faktury za nagłośnienie', initial: initialNote },
+    },
+    note => mutate('return', 'return_event_settlement', { p_event_id: eventId, p_note: note }, 'Podsumowanie zwrócone do poprawy.'),
+  );
+}
+
+/** „Otwórz ponownie” zatwierdzone podsumowanie — z paska obiegu i z okna „Pokaż pozycje” (u520). */
+export function askReopenSettlement(eventId: string, mutate: SettlementMutate, askConfirm: AskConfirm) {
+  askConfirm(
+    {
+      key: 'reopen',
+      title: 'Otworzyć podsumowanie ponownie?',
+      description:
+        'Podsumowanie wróci do wersji roboczej. Po ponownym zatwierdzeniu wpisy bez wypłat przyjmą nowe kwoty, a po wypłacie powstanie dopłata albo potrącenie.',
+      confirmLabel: 'Otwórz ponownie',
+      tone: 'danger',
+      note: { label: 'Powód ponownego otwarcia', required: true, placeholder: 'Np. doszła faktura kosztowa po zatwierdzeniu' },
+      option: {
+        label: 'Przelicz stawki według aktualnych warunków',
+        hint: 'Zwykle zatwierdzona prowizja zachowuje swoją stawkę. Zaznacz, gdy stawka była ustawiona błędnie i została już poprawiona przy pracowniku lub w kartotece sprzedawców. Dotyczy wszystkich osób w evencie — kogo zmiana obejmie, pokażą ostrzeżenia podsumowania.',
+      },
+    },
+    (note, refreshRates) =>
+      mutate(
+        'reopen',
+        'reopen_event_settlement',
+        { p_event_id: eventId, p_reason: note, p_refresh_rates: refreshRates },
+        refreshRates ? 'Podsumowanie otwarte ponownie — stawki zostaną przeliczone.' : 'Podsumowanie otwarte ponownie.',
+      ),
   );
 }
