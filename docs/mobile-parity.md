@@ -3985,3 +3985,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 
 - **Mac**: lista faktur KSeF (Wystawione / Otrzymane) — kolumna „Netto” przed „Brutto” (z sortowaniem), suma netto obok brutto i kwoty do zapłaty, wyszukiwanie także po kwocie netto — jak tabela KSeF w CRM.
 - **CRM**: bez zmian (kolumna i suma netto już są). **Telefon**: bez listy KSeF. **Serwer**: bez zmian (kwota netto już przychodzi).
+
+## u517 — Faktura końcowa z kalkulacji, zaliczka w podsumowaniu eventu
+
+- **CRM i Mac**: „Wystaw fakturę końcową (rozliczenie zaliczek)” dla eventu z kalkulacją jako źródłem cen — pełna wartość zamówienia i pozycje z zaakceptowanej kalkulacji (wcześniej błąd „Kwoty pozycji … nie odpowiadają”), zaliczki pomniejszają kwotę do zapłaty; wybór źródła pozycji w formularzu faktury pokazuje kwoty kalkulacji zamiast 0 zł. Opis: `docs/event-settlement-costs.md`.
+- **Podsumowanie eventu (CRM, Mac, telefon)**: faktura zaliczkowa nie liczy się obok „Przychód planowany” z kalkulacji lub budżetu (jak przy prognozie z oferty) — przychód netto bez podwójnej zaliczki.
+- **Serwer**: `getAcceptedCalculationInvoicePrefill` (`src/lib/invoices/acceptedOfferPrefill.ts`, wspólny dla CRM i Maca); migracja `20261218160000_event_settlement_advance_forecast.sql`.

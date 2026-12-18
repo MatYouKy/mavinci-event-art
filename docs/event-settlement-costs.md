@@ -164,3 +164,20 @@ Zapis: administrator albo osoba z uprawnieniem do zarządzania Personelem.
 **Kto widzi wpisy:** podsumowanie wypełnia sprzedawca eventu, finanse albo administrator. Wpisy dowolnej osoby widzi kadra,
 administrator i osoba z dostępem do ewidencji czasu (`private.can_read_employee_time`); osoby z ekipy eventu — także
 sprzedawca, ale bez tytułów i opisów wpisów (same godziny).
+
+## Zaliczka a prognoza przychodu (18.12.2026, migracja `20261218160000_event_settlement_advance_forecast.sql`)
+
+Do czasu faktury VAT / końcowej (albo przychodu gotówkowego) przychód eventu jest prognozą: z zaakceptowanej oferty, a bez
+oferty — **„Przychód planowany”** z kalkulacji lub budżetu eventu. Prognoza obejmuje całe zamówienie, więc **faktura
+zaliczkowa jest jej częścią** i nie liczy się drugi raz: pozycja zaliczki jest widoczna, ale niewliczona, z notatką
+„Zaliczka — do czasu faktury końcowej przychód prognozujemy z oferty” albo „… z kalkulacji lub budżetu eventu”. Wcześniej
+pomijana była tylko przy ofercie — przy kalkulacji przychód netto wychodził zawyżony o zaliczkę (np. 16 260,16 + 40 459,14).
+
+Po fakturze końcowej: liczy się faktura końcowa (pełna wartość zamówienia), prognoza znika, a zaliczka rozliczona w fakturze
+końcowej nie liczy się drugi raz — bez zmian.
+
+**Faktura końcowa z kalkulacji** (CRM, Mac — „Wystaw fakturę końcową (rozliczenie zaliczek)”): pozycje i pełna wartość
+zamówienia pochodzą z zaakceptowanej kalkulacji eventu (netto pozycji w groszach, VAT liczony pozycjami — jak podsumowanie
+kalkulacji). Zaliczki pomniejszają wyłącznie kwotę do zapłaty. Wcześniej podsumowanie kalkulacji wychodziło zerowe
+(`getAcceptedCalculationInvoicePrefill`), więc faktura końcowa z kalkulacji kończyła się błędem „Kwoty pozycji eventu …
+nie odpowiadają jego uzgodnionemu podsumowaniu”, a wybór źródła pozycji w formularzu faktury pokazywał 0 zł.

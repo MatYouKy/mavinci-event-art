@@ -130,12 +130,25 @@ export function getAcceptedCalculationInvoicePrefill(calculation: {
   const sourceItems = [...(calculation.event_calculation_items || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   if (!sourceItems.length) throw new Error('Zaakceptowana kalkulacja nie zawiera pozycji.');
   const prepared = sourceItems.map((item, index) => {
-    const quantity = numeric(item.quantity, 1) * Math.max(1, numeric(item.days, 1));
-    const net = roundMoney(quantity * numeric(item.unit_price));
+    const days = Math.max(1, numeric(item.days, 1));
+    const quantity = numeric(item.quantity, 1) * days;
+    // Netto pozycji tak samo jak podsumowanie kalkulacji (`getOfferPricingTotals`, `rowNet`): ilość × cena × dni, w groszach.
+    const net = roundMoney(numeric(item.quantity, 1) * numeric(item.unit_price) * days);
     return invoiceLine(item.name?.trim() || 'Pozycja kalkulacji', quantity, item.unit || 'szt.', net, numeric(item.vat_rate, 23), index);
   });
+  // Podsumowanie kalkulacji (netto, VAT pozycjami, brutto). Wcześniej przekazywano `event`, którego `getOfferPricingTotals` nie
+  // czyta — sumy wychodziły zerowe, a faktura końcowa z kalkulacji kończyła się błędem „Kwoty pozycji … nie odpowiadają” (u517).
   const totals = getOfferPricingTotals({
-    event: { financial_source: 'calculation', accepted_calculation: { event_calculation_items: sourceItems } },
+    pricing_source: 'calculation',
+    calculation_snapshot: {
+      // Te same wartości co pozycje faktury (brak ilości = 1, brak stawki = 23%).
+      event_calculation_items: sourceItems.map((item) => ({
+        quantity: numeric(item.quantity, 1),
+        unit_price: numeric(item.unit_price),
+        days: item.days,
+        vat_rate: numeric(item.vat_rate, 23),
+      })),
+    },
   });
   return {
     items: prepared.map((row) => row.item), totals,
