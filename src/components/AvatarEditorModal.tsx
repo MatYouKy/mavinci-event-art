@@ -12,10 +12,10 @@ import {
   PHOTO_FRAME_SCALE_MIN,
   PhotoFrame,
   TeamCardPhotoPreview,
-  photoFrameTransform,
   readPhotoFrame,
   usePhotoFrameDrag,
 } from '@/components/team/TeamCardPhoto';
+import { FramedPhoto } from '@/components/team/FramedPhoto';
 
 /**
  * Kadr zdjęcia pracownika w tych samych jednostkach, w których rysują go CRM (`EmployeeAvatar`), aplikacja na Maca,
@@ -269,14 +269,8 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                   onPointerUp={drag.end}
                   onPointerCancel={drag.end}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element -- podgląd także pliku z dysku (blob:); jak EmployeeAvatar: „cover”, przesunięcie w %, skala */}
-                  <img
-                    src={src}
-                    alt={employeeName}
-                    draggable={false}
-                    className="pointer-events-none h-full w-full"
-                    style={{ objectFit: 'cover', transform: photoFrameTransform(avatar) }}
-                  />
+                  {/* Jak `EmployeeAvatar`, Mac i telefon: przesunięcie odsłania też części zdjęcia obcinane przez „cover” (u515). */}
+                  {src && <FramedPhoto src={src} alt={employeeName} frame={avatar} />}
                 </div>
               </div>
 

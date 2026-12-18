@@ -10,6 +10,7 @@ import { supabase } from '@/lib/supabase/browser';
 import type { MessageListItem } from '@/store/api/messagesApi';
 import { canClaimMessageInquiry, messageInquirySaveFeedback } from '@/lib/CRM/messages/salesContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
+import { AvatarPhoto, type AvatarMetadataLike } from '@/components/team/FramedPhoto';
 
 interface Employee {
   id: string;
@@ -17,6 +18,8 @@ interface Employee {
   name: string;
   surname: string;
   avatar_url: string | null;
+  /** Kadr awatara (u515). */
+  avatar_metadata?: AvatarMetadataLike;
 }
 
 interface CreateInquiryFromMessageModalProps {
@@ -54,7 +57,7 @@ export default function CreateInquiryFromMessageModal({
     try {
       const { data, error } = await supabase
         .from('employees')
-        .select('id, auth_user_id, name, surname, avatar_url')
+        .select('id, auth_user_id, name, surname, avatar_url, avatar_metadata')
         .eq('is_active', true)
         .order('name');
 
@@ -152,11 +155,7 @@ export default function CreateInquiryFromMessageModal({
                     }`}
                   >
                     {emp.avatar_url ? (
-                      <img
-                        src={emp.avatar_url}
-                        alt=""
-                        className="h-8 w-8 rounded-full object-cover"
-                      />
+                      <AvatarPhoto src={emp.avatar_url} metadata={emp.avatar_metadata} size={32} />
                     ) : (
                       <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1f33]">
                         <User className="h-4 w-4 text-[#e5e4e2]/50" />

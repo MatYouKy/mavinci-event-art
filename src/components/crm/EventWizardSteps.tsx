@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { Plus, Trash2, Search, Check, AlertCircle, Star, Award } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
+import { AvatarPhoto } from '@/components/team/FramedPhoto';
 
 // Step 2: Oferta
 export function OfferStep({ createOffer, setCreateOffer, offerData, setOfferData }: any) {
@@ -575,11 +576,7 @@ export function TeamStep({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       {employee.avatar_url ? (
-                        <img
-                          src={employee.avatar_url}
-                          alt={employee.full_name}
-                          className="h-10 w-10 rounded-full"
-                        />
+                        <AvatarPhoto src={employee.avatar_url} metadata={employee.avatar_metadata} size={40} alt={employee.full_name} />
                       ) : (
                         <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#d3bb73]/20">
                           <span className="text-sm font-medium text-[#d3bb73]">

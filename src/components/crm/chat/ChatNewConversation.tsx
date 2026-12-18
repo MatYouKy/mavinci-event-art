@@ -6,6 +6,7 @@ import { useState, useEffect } from 'react';
 import { ArrowLeft, Search, Users, Check } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { Conversation } from './ChatWidget';
+import { AvatarPhoto, type AvatarMetadataLike } from '@/components/team/FramedPhoto';
 
 interface EmployeeOption {
   id: string;
@@ -13,6 +14,8 @@ interface EmployeeOption {
   surname: string;
   nickname: string | null;
   avatar_url: string | null;
+  /** Kadr awatara (u515). */
+  avatar_metadata?: AvatarMetadataLike;
   role: string | null;
 }
 
@@ -40,7 +43,7 @@ export default function ChatNewConversation({ currentEmployeeId, initialEmployee
   const fetchEmployees = async () => {
     const { data } = await supabase
       .from('employees')
-      .select('id, name, surname, nickname, avatar_url, role')
+      .select('id, name, surname, nickname, avatar_url, avatar_metadata, role')
       .neq('id', currentEmployeeId)
       .eq('is_active', true)
       .order('name', { ascending: true });
@@ -134,7 +137,7 @@ export default function ChatNewConversation({ currentEmployeeId, initialEmployee
     const empIds = (parts || []).map((p) => p.employee_id);
     const { data: emps } = await supabase
       .from('employees')
-      .select('id, name, surname, nickname, avatar_url')
+      .select('id, name, surname, nickname, avatar_url, avatar_metadata')
       .in('id', empIds);
 
     const empMap = new Map((emps || []).map((e) => [e.id, e]));
@@ -251,7 +254,7 @@ export default function ChatNewConversation({ currentEmployeeId, initialEmployee
               >
                 {/* Avatar */}
                 {emp.avatar_url ? (
-                  <img src={emp.avatar_url} alt="" className="h-9 w-9 rounded-full object-cover" />
+                  <AvatarPhoto src={emp.avatar_url} metadata={emp.avatar_metadata} size={36} />
                 ) : (
                   <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#d3bb73]/15 text-xs font-semibold text-[#d3bb73]">
                     {(emp.nickname || emp.name || '').charAt(0).toUpperCase()}

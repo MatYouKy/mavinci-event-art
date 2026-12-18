@@ -36,6 +36,15 @@ z „Zarządzaniem pracownikami” bez roli administratora zmienia cudzy profil)
   przeglądarki) i na Macu (`EmployeePhotoSheet`, `.onDrop(of: [.fileURL])` jak miniaturka stopki w „Kontach Email”).
   Przeciąganie zdjęcia w podglądzie nadal ustawia kadr (to gest wskaźnika, nie przeciąganie pliku).
 - Telefon pokazuje zapisane zdjęcie i kadr awatara jak dotąd.
+- **Kadr bez ucinania zdjęcia (u515):** kadr awatara (`translate(posX%, posY%) scale()`, % rozmiaru ramki) przesuwa zdjęcie,
+  które wypełnia kółko jak „cover”, ale **nie jest do niego przycięte przed przesunięciem** — przesunięcie odsłania też części
+  obcinane przez „cover” (np. czubek głowy na pionowym zdjęciu). Tak rysował już Mac (`EmployeeAvatarView`, `EmployeePhotoSheet`);
+  CRM i telefon przycinały zdjęcie do kwadratu, więc kadr przesunięty w dół pokazywał pusty pas i ucięte czoło. Teraz:
+  CRM — `FramedPhoto` / `AvatarPhoto` (`src/components/team/FramedPhoto.tsx`) w `EmployeeAvatar`, edytorze „Zdjęcie pracownika”,
+  pasku strony (`Navbar`), opiekunie w strefie sprzedawcy, komunikatorze (lista rozmów, rozmowa, nowa rozmowa — z
+  `avatar_metadata`), zadaniach eventu, oknach przypisania wiadomości i zapytania, harmonogramie zasobów, kreatorze eventu, trybie
+  testowym i broszurze oferty technicznej (`useCurrentEmployee` pobiera `avatar_metadata`); telefon — `EmployeeAvatar`
+  (proporcje zdjęcia po wczytaniu). Kadry, w których nic się nie odsłaniało, wyglądają jak dotąd; zapisanych kadrów nie zmieniamy.
 
 ## „Umowy i rozliczenia”
 

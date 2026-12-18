@@ -3973,3 +3973,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Mac**: to samo w karcie „Rozliczenie czasu pracy” (koszt z serwera `op=settlementCost`); stawki umowy z gotówką opisane „netto na rękę (gotówka)”.
 - **Telefon**: bez zmian — aplikacja mobilna nie ma rozliczania czasu pracy ani umów personelu.
 - **Serwer**: `settlementCost` w `src/lib/native/timeTracking.ts` (bez migracji). Opis: `docs/employee-card.md`.
+
+## u515 — Awatary: kadr bez ucinania zdjęcia
+
+- **CRM**: kadr awatara odsłania przy przesunięciu całe zdjęcie (jak na Macu) — `EmployeeAvatar`, edytor zdjęcia, pasek strony, opiekun w strefie sprzedawcy, komunikator (z kadrem z `avatar_metadata`), zadania eventu, przypisanie wiadomości, harmonogram zasobów, kreator eventu, tryb testowy, broszura oferty. Opis: `docs/employee-card.md`.
+- **Telefon**: `EmployeeAvatar` — to samo (proporcje zdjęcia po wczytaniu); obejmuje m.in. komunikator, zadania i zespół.
+- **Mac**: bez zmian — już tak rysował (`EmployeeAvatarView`).
+- **Serwer**: bez zmian (bez migracji, zapisane kadry bez zmian).

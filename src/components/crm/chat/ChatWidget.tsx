@@ -9,6 +9,7 @@ import ChatConversationList from './ChatConversationList';
 import ChatConversationView from './ChatConversationView';
 import ChatNewConversation from './ChatNewConversation';
 import { fetchChatUnreadCounts, markChatDelivered } from '@/lib/CRM/chat/chatReadState';
+import type { AvatarMetadataLike } from '@/components/team/FramedPhoto';
 
 export interface Conversation {
   id: string;
@@ -36,6 +37,8 @@ export interface ConversationParticipant {
     surname: string;
     nickname?: string | null;
     avatar_url?: string | null;
+    /** Kadr awatara — zdjęcie jak w `EmployeeAvatar` (u515). */
+    avatar_metadata?: AvatarMetadataLike;
   };
 }
 
@@ -168,7 +171,7 @@ export default function ChatWidget({ employee }: { employee: IEmployee }) {
       const empIds = Array.from(new Set((allParticipants || []).map((p) => p.employee_id)));
       const { data: employees } = await supabase
         .from('employees')
-        .select('id, name, surname, nickname, avatar_url')
+        .select('id, name, surname, nickname, avatar_url, avatar_metadata')
         .in('id', empIds);
 
       const empMap = new Map((employees || []).map((e) => [e.id, e]));

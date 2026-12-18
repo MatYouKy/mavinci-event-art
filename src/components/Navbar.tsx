@@ -14,6 +14,7 @@ import { supabase } from '@/lib/supabase/browser';
 import { Notification } from './crm/NotificationCenter';
 import { IEmployee } from '@/app/(crm)/crm/employees/type';
 import Image from 'next/image';
+import { FramedPhoto, avatarPhotoFrame } from '@/components/team/FramedPhoto';
 
 const navLinks = [
   { label: 'Agencja eventowa', href: '/agencja-eventowa' },
@@ -248,17 +249,8 @@ export default function Navbar({
     return 'U';
   };
 
-  const getAvatarStyle = () => {
-    if (!employee?.avatar_metadata?.desktop?.position) {
-      return {};
-    }
-    const { posX, posY, scale } = employee.avatar_metadata.desktop.position;
-    const objectFit = employee.avatar_metadata.desktop.objectFit || 'cover';
-    return {
-      objectFit: objectFit as any,
-      transform: `translate(${posX}%, ${posY}%) scale(${scale})`,
-    };
-  };
+  // Kadr awatara bez przycinania zdjęcia przed przesunięciem — jak w CRM, na Macu i w telefonie (`FramedPhoto`, u515).
+  const avatarPhoto = avatarPhotoFrame(employee?.avatar_metadata);
 
   const displayName = getDisplayName();
   const avatarUrl =
@@ -376,15 +368,8 @@ export default function Navbar({
                     className="flex items-center gap-2 rounded-full bg-[#800020]/20 px-3 py-2 text-sm font-medium text-[#e5e4e2] transition-colors duration-200 hover:bg-[#800020]/30"
                   >
                     {avatarUrl ? (
-                      <div className="h-8 w-8 overflow-hidden rounded-full border-2 border-[#d3bb73]/30">
-                        <Image
-                          src={avatarUrl}
-                          alt={displayName}
-                          width={32}
-                          height={32}
-                          className="h-full w-full"
-                          style={getAvatarStyle()}
-                        />
+                      <div className="relative h-8 w-8 overflow-hidden rounded-full border-2 border-[#d3bb73]/30">
+                        <FramedPhoto src={avatarUrl} alt={displayName} frame={avatarPhoto.frame} fit={avatarPhoto.fit} size={32} />
                       </div>
                     ) : (
                       <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#d3bb73]/30 bg-gradient-to-br from-[#d3bb73] to-[#d3bb73]/60">
@@ -404,15 +389,8 @@ export default function Navbar({
                       <div className="border-b border-[#d3bb73]/20 bg-gradient-to-br from-[#d3bb73]/10 to-transparent p-4">
                         <div className="mb-2 flex items-center gap-3">
                           {avatarUrl ? (
-                            <div className="h-12 w-12 overflow-hidden rounded-full border-2 border-[#d3bb73]/30">
-                              <Image
-                                src={avatarUrl}
-                                alt={displayName}
-                                width={48}
-                                height={48}
-                                className="h-full w-full"
-                                style={getAvatarStyle()}
-                              />
+                            <div className="relative h-12 w-12 overflow-hidden rounded-full border-2 border-[#d3bb73]/30">
+                              <FramedPhoto src={avatarUrl} alt={displayName} frame={avatarPhoto.frame} fit={avatarPhoto.fit} size={48} />
                             </div>
                           ) : (
                             <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#d3bb73]/30 bg-gradient-to-br from-[#d3bb73] to-[#d3bb73]/60">
@@ -628,15 +606,8 @@ export default function Navbar({
                 <div className="mt-4 space-y-2">
                   <div className="flex items-center gap-2 rounded-lg bg-[#d3bb73]/10 px-4 py-2">
                     {avatarUrl ? (
-                      <div className="h-9 w-9 flex-shrink-0 overflow-hidden rounded-full border-2 border-[#d3bb73]/30">
-                        <Image
-                          src={avatarUrl}
-                          alt={displayName}
-                          width={36}
-                          height={36}
-                          className="h-full w-full"
-                          style={getAvatarStyle()}
-                        />
+                      <div className="relative h-9 w-9 flex-shrink-0 overflow-hidden rounded-full border-2 border-[#d3bb73]/30">
+                        <FramedPhoto src={avatarUrl} alt={displayName} frame={avatarPhoto.frame} fit={avatarPhoto.fit} size={36} />
                       </div>
                     ) : (
                       <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border-2 border-[#d3bb73]/30 bg-gradient-to-br from-[#d3bb73] to-[#d3bb73]/60">

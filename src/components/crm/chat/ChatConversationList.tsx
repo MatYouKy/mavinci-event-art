@@ -4,6 +4,7 @@ import { Search, Plus, Check, CheckCheck } from 'lucide-react';
 import { useState } from 'react';
 import { chatPreviewPrefix, chatReceiptStatus, type ChatReadMarker } from '@/lib/CRM/chat/chatReadState';
 import { Conversation } from './ChatWidget';
+import { AvatarPhoto } from '@/components/team/FramedPhoto';
 
 interface Props {
   conversations: Conversation[];
@@ -139,11 +140,7 @@ export default function ChatConversationList({
               {/* Avatar */}
               <div className="relative shrink-0">
                 {getOtherParticipant(conv)?.employee?.avatar_url ? (
-                  <img
-                    src={getOtherParticipant(conv)!.employee!.avatar_url!}
-                    alt=""
-                    className="h-10 w-10 rounded-full object-cover"
-                  />
+                  <AvatarPhoto src={getOtherParticipant(conv)!.employee!.avatar_url!} metadata={getOtherParticipant(conv)!.employee!.avatar_metadata} size={40} />
                 ) : (
                   <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#d3bb73]/15 text-sm font-semibold text-[#d3bb73]">
                     {conv.is_group ? (

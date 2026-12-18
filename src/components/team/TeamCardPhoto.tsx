@@ -60,7 +60,8 @@ export function usePhotoFrameDrag() {
     apply: (frame: PhotoFrame) => void,
     zoom = 1,
   ) => {
-    const image = event.currentTarget.querySelector('img');
+    // Awatar (`FramedPhoto`): przesunięcie liczy się w % ramki — warstwy `data-photo-frame`, nie wystającego poza nią zdjęcia.
+    const image = event.currentTarget.querySelector<HTMLElement>('[data-photo-frame]') || event.currentTarget.querySelector('img');
     if (!image) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);

@@ -4,7 +4,7 @@
 import { systemLabel } from '@/lib/ui/systemLabels';
 
 import React, { useState, useMemo, useCallback, memo, useRef, useEffect } from 'react';
-import Image from 'next/image';
+import { AvatarPhoto, type AvatarMetadataLike } from '@/components/team/FramedPhoto';
 import { Trash2, GripVertical, Save, X } from 'lucide-react';
 import {
   EventPhase,
@@ -60,6 +60,8 @@ interface ResourceRow {
   type: ResourceType;
   name: string;
   avatar_url?: string;
+  /** Kadr zdjęcia pracownika (u515); auta i sprzęt — bez kadru. */
+  avatar_metadata?: AvatarMetadataLike;
   category?: string;
   assignments: Assignment[];
   hasConflicts?: boolean;
@@ -109,17 +111,9 @@ const ActionButtons = memo<ActionButtonsProps>(({ onSave, onDiscard, isLoading }
 ActionButtons.displayName = 'ActionButtons';
 
 // Avatar komponent
-const ResourceAvatar = memo<{ avatar_url?: string; name: string }>(({ avatar_url, name }) => {
+const ResourceAvatar = memo<{ avatar_url?: string; metadata?: AvatarMetadataLike; name: string }>(({ avatar_url, metadata, name }) => {
   if (avatar_url) {
-    return (
-      <Image
-        src={avatar_url}
-        alt={name}
-        width={24}
-        height={24}
-        className="h-6 w-6 rounded-full object-cover"
-      />
-    );
+    return <AvatarPhoto src={avatar_url} metadata={metadata} size={24} alt={name} />;
   }
   return (
     <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[#d3bb73]/25 text-[10px] font-bold text-[#d3bb73]">
@@ -360,7 +354,7 @@ const AssignmentBar = memo<AssignmentBarProps>(
         )}
 
         <div className="flex flex-1 items-center gap-2 overflow-hidden">
-          <ResourceAvatar avatar_url={resource.avatar_url} name={resource.name} />
+          <ResourceAvatar avatar_url={resource.avatar_url} metadata={resource.avatar_metadata} name={resource.name} />
 
           <span className="truncate text-xs font-semibold text-[#e5e4e2]">{resource.name}</span>
 
@@ -833,6 +827,7 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
         type: 'employee',
         name: `${emp.name} ${emp.surname}`,
         avatar_url: emp.avatar_url,
+        avatar_metadata: emp.avatar_metadata,
         assignments,
       };
     });
@@ -1059,7 +1054,7 @@ export const ResourceTimeline: React.FC<ResourceTimelineProps> = ({
             )}
             {resource.assignments.length === 0 && isEmployee && (
               <div className="absolute inset-y-0 left-4 z-30 flex items-center gap-2 text-[#e5e4e2]/55">
-                <ResourceAvatar avatar_url={resource.avatar_url} name={resource.name} />
+                <ResourceAvatar avatar_url={resource.avatar_url} metadata={resource.avatar_metadata} name={resource.name} />
                 <span className="text-xs font-medium">{resource.name}</span>
                 <span className="rounded-full border border-[#d3bb73]/20 bg-[#1c1f33] px-2 py-0.5 text-[10px] text-[#d3bb73]/80">
                   Bez ustalonych godzin

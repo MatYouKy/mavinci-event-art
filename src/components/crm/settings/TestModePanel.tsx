@@ -10,6 +10,7 @@ import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { DEPARTMENTS, department } from '@/lib/CRM/meetings/teamAvailability';
 import { TEST_MODE_MAX_HOURS, setTestModeNavigation } from '@/lib/testMode/shared';
 import TestModePersonPopover, { type TestModeEmployeeTarget } from './TestModePersonPopover';
+import { AvatarPhoto } from '@/components/team/FramedPhoto';
 
 /*
  * Ustawienia → „Tryb testowy” (tylko administrator, `docs/test-mode.md`): wybór pracownika albo sprzedawcy zewnętrznego
@@ -224,7 +225,7 @@ export default function TestModePanel() {
                           onMouseLeave={hoverClose}
                           className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d3bb73]/60">
                           {person.avatar_url
-                            ? <img src={person.avatar_url} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" loading="lazy" />
+                            ? <AvatarPhoto src={person.avatar_url} metadata={person.avatar_metadata} size={40} />
                             : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#d3bb73]/15 text-sm text-[#d3bb73]">{initials(person.name)}</span>}
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm text-[#e5e4e2]">{person.name || 'Pracownik'}</span>

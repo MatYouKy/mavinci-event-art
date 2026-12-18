@@ -20,7 +20,7 @@ import { useMobile } from '@/hooks/useMobile';
 import TaskCard from '../../../../../../../components/crm/TaskCard';
 import { Task } from '@/components/crm/TaskCard';
 import type { IEmployee } from '@/app/(crm)/crm/employees/type';
-import Image from 'next/image';
+import { AvatarPhoto } from '@/components/team/FramedPhoto';
 import { sendTaskAssignmentPush } from '@/lib/CRM/tasks/sendTaskAssignmentPush';
 import TaskDueField from '@/components/crm/tasks/TaskDueField';
 import { taskDueIso, taskDueParts } from '@/lib/CRM/tasks/taskDue';
@@ -278,7 +278,7 @@ export default function EventTasksBoard({ eventId, canManage }: EventTasksBoardP
 
           const { data: employee } = await supabase
             .from('employees')
-            .select('id, name, surname, avatar_url, email, phone_number')
+            .select('id, name, surname, avatar_url, avatar_metadata, email, phone_number')
             .eq('id', newAssignee.employee_id)
             .maybeSingle();
 
@@ -369,6 +369,7 @@ export default function EventTasksBoard({ eventId, canManage }: EventTasksBoardP
               name,
               surname,
               avatar_url,
+              avatar_metadata,
               email,
               phone_number
             )
@@ -414,7 +415,7 @@ export default function EventTasksBoard({ eventId, canManage }: EventTasksBoardP
     try {
       const { data, error } = await supabase
         .from('employees')
-        .select('id, name, surname, avatar_url')
+        .select('id, name, surname, avatar_url, avatar_metadata')
         .eq('is_active', true)
         .order('name');
 
@@ -1156,13 +1157,7 @@ export default function EventTasksBoard({ eventId, canManage }: EventTasksBoardP
                   >
                     <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#d3bb73]/20">
                       {employee.avatar_url ? (
-                        <Image
-                          width={40}
-                          height={40}
-                          src={employee.avatar_url}
-                          alt=""
-                          className="h-full w-full object-cover"
-                        />
+                        <AvatarPhoto src={employee.avatar_url} metadata={employee.avatar_metadata} size={40} />
                       ) : (
                         <span className="text-sm text-[#e5e4e2]">
                           {employee.name[0]}

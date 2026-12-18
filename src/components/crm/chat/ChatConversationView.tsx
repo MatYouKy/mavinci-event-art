@@ -20,6 +20,7 @@ import {
   CheckCheck,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
+import { AvatarPhoto, type AvatarMetadataLike } from '@/components/team/FramedPhoto';
 import {
   CHAT_TYPING_EVENT,
   CHAT_TYPING_SEND_INTERVAL_MS,
@@ -48,6 +49,8 @@ interface SenderInfo {
   surname: string;
   nickname?: string | null;
   avatar_url?: string | null;
+  /** Kadr awatara (u515). */
+  avatar_metadata?: AvatarMetadataLike;
 }
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -353,7 +356,7 @@ export default function ChatConversationView({
     if (senderIds.length > 0) {
       const { data: emps } = await supabase
         .from('employees')
-        .select('id, name, surname, nickname, avatar_url')
+        .select('id, name, surname, nickname, avatar_url, avatar_metadata')
         .in('id', senderIds);
       const map = new Map<string, SenderInfo>((emps || []).map((e: SenderInfo) => [e.id, e]));
       setSenders(map);
@@ -402,7 +405,7 @@ export default function ChatConversationView({
       if (senderIds.length > 0) {
         const { data: employees } = await supabase
           .from('employees')
-          .select('id, name, surname, nickname, avatar_url')
+          .select('id, name, surname, nickname, avatar_url, avatar_metadata')
           .in('id', senderIds);
 
         if (employees) {
@@ -840,7 +843,7 @@ export default function ChatConversationView({
     const readAt = participantsState.get(employeeId)?.last_read_at;
     const label = `${participantName(employeeId)} — wyświetlono${readAt ? ` ${formatMessageTime(readAt)}` : ''}`;
     return employee?.avatar_url ? (
-      <img key={employeeId} src={employee.avatar_url} alt={label} title={label} className="h-3.5 w-3.5 rounded-full object-cover" />
+      <AvatarPhoto key={employeeId} src={employee.avatar_url} metadata={employee.avatar_metadata} size={14} alt={label} title={label} />
     ) : (
       <span
         key={employeeId}
@@ -883,11 +886,7 @@ export default function ChatConversationView({
         </button>
         <div className="relative">
           {otherParticipant?.employee?.avatar_url ? (
-            <img
-              src={otherParticipant.employee.avatar_url}
-              alt=""
-              className="h-8 w-8 rounded-full object-cover"
-            />
+            <AvatarPhoto src={otherParticipant.employee.avatar_url} metadata={otherParticipant.employee.avatar_metadata} size={32} />
           ) : (
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#d3bb73]/15 text-xs font-semibold text-[#d3bb73]">
               {conversationName.charAt(0).toUpperCase()}
@@ -1054,11 +1053,7 @@ export default function ChatConversationView({
                     {!isMine && !consecutive && conversation.is_group && !isSelectMode && (
                       <div className="mr-1.5 mt-auto shrink-0">
                         {sender?.avatar_url ? (
-                          <img
-                            src={sender.avatar_url}
-                            alt=""
-                            className="h-6 w-6 rounded-full object-cover"
-                          />
+                          <AvatarPhoto src={sender.avatar_url} metadata={sender.avatar_metadata} size={24} />
                         ) : (
                           <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[#d3bb73]/10 text-[9px] font-semibold text-[#d3bb73]">
                             {(sender?.nickname || sender?.name || '?').charAt(0).toUpperCase()}

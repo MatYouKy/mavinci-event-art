@@ -5,6 +5,7 @@ import { X, User, Check } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { supabase } from '@/lib/supabase/browser';
+import { AvatarPhoto, type AvatarMetadataLike } from '@/components/team/FramedPhoto';
 
 interface Employee {
   id: string;
@@ -12,6 +13,8 @@ interface Employee {
   surname: string;
   email: string;
   avatar_url: string | null;
+  /** Kadr awatara (u515). */
+  avatar_metadata?: AvatarMetadataLike;
 }
 
 interface AssignMessageModalProps {
@@ -45,7 +48,7 @@ export default function AssignMessageModal({
     try {
       const { data, error } = await supabase
         .from('employees')
-        .select('id, name, surname, email, avatar_url, permissions, role')
+        .select('id, name, surname, email, avatar_url, avatar_metadata, permissions, role')
         .eq('is_active', true)
         .order('name');
 
@@ -165,11 +168,7 @@ export default function AssignMessageModal({
                 >
                   <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[#d3bb73]/20">
                     {employee.avatar_url ? (
-                      <img
-                        src={employee.avatar_url}
-                        alt={employee.name}
-                        className="h-full w-full rounded-full object-cover"
-                      />
+                      <AvatarPhoto src={employee.avatar_url} metadata={employee.avatar_metadata} size={40} alt={employee.name} />
                     ) : (
                       <User className="h-5 w-5 text-[#d3bb73]" />
                     )}

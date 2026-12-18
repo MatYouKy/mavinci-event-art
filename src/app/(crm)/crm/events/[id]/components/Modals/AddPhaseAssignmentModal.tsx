@@ -7,7 +7,7 @@ import { useGetEventPhasesQuery } from '@/store/api/eventPhasesApi';
 import { useGetEmployeesQuery } from '@/app/(crm)/crm/employees/store/employeeApi';
 import { useGetEventEmployeesQuery } from '../../../store/api/eventsApi';
 import { useSnackbar } from '@/contexts/SnackbarContext';
-import Image from 'next/image';
+import { AvatarPhoto } from '@/components/team/FramedPhoto';
 import { supabase } from '@/lib/supabase/browser';
 import { useEventWorkspace } from '@/components/crm/events/EventWorkspaceProvider';
 
@@ -409,13 +409,7 @@ export const AddPhaseAssignmentModal: React.FC<AddPhaseAssignmentModalProps> = (
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-3">
                             {employee.avatar_url ? (
-                              <Image
-                                src={employee.avatar_url}
-                                alt={employee.name}
-                                width={40}
-                                height={40}
-                                className="h-10 w-10 rounded-full object-cover"
-                              />
+                              <AvatarPhoto src={employee.avatar_url} metadata={employee.avatar_metadata} size={40} alt={employee.name} />
                             ) : (
                               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#d3bb73]/20 text-[#d3bb73]">
                                 {employee.name?.[0]}
@@ -483,13 +477,7 @@ export const AddPhaseAssignmentModal: React.FC<AddPhaseAssignmentModalProps> = (
                       >
                         <div className="flex items-center gap-3">
                           {employee.avatar_url ? (
-                            <Image
-                              src={employee.avatar_url}
-                              alt={employee.name}
-                              width={40}
-                              height={40}
-                              className="h-10 w-10 rounded-full object-cover"
-                            />
+                            <AvatarPhoto src={employee.avatar_url} metadata={employee.avatar_metadata} size={40} alt={employee.name} />
                           ) : (
                             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e5e4e2]/10 text-[#e5e4e2]">
                               {employee.name?.[0]}
@@ -523,13 +511,7 @@ export const AddPhaseAssignmentModal: React.FC<AddPhaseAssignmentModalProps> = (
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     {selectedEmployee.avatar_url ? (
-                      <Image
-                        src={selectedEmployee.avatar_url}
-                        alt={selectedEmployee.name}
-                        width={48}
-                        height={48}
-                        className="h-12 w-12 rounded-full object-cover"
-                      />
+                      <AvatarPhoto src={selectedEmployee.avatar_url} metadata={selectedEmployee.avatar_metadata} size={48} alt={selectedEmployee.name} />
                     ) : (
                       <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#d3bb73]/20 text-lg font-bold text-[#d3bb73]">
                         {selectedEmployee.name?.[0]}

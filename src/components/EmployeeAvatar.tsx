@@ -3,7 +3,7 @@
 import React from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { IEmployee } from '@/app/(crm)/crm/employees/type';
-import Image from 'next/image';
+import { FramedPhoto, avatarPhotoFrame } from '@/components/team/FramedPhoto';
 interface ImagePosition {
   posX: number;
   posY: number;
@@ -99,8 +99,8 @@ export const EmployeeAvatar: React.FC<EmployeeAvatarProps> = (props) => {
     
     const status = showActivityStatus ? getStatus() : 'offline';
 
-  const position = avatarMetadata?.desktop?.position || { posX: 0, posY: 0, scale: 1 };
-  const objectFit = avatarMetadata?.desktop?.objectFit || 'cover';
+  // Kadr bez przycinania zdjęcia przed przesunięciem — jak na Macu i w telefonie (`FramedPhoto`, u515).
+  const photo = avatarPhotoFrame(avatarMetadata);
 
   // ✅ kropka skaluje się z avatarem (min 6px, max 14px)
   const dot = Math.max(6, Math.min(14, Math.round(size * 0.18)));
@@ -114,17 +114,7 @@ export const EmployeeAvatar: React.FC<EmployeeAvatarProps> = (props) => {
         onClick={onClick}
       >
         {avatarUrl ? (
-          <Image
-            width={size}
-            height={size}
-            src={avatarUrl as string}
-            alt={employeeName}
-            className="h-full w-full"
-            style={{
-              objectFit: objectFit as any,
-              transform: `translate(${position.posX}%, ${position.posY}%) scale(${position.scale})`,
-            }}
-          />
+          <FramedPhoto src={avatarUrl} alt={employeeName} frame={photo.frame} fit={photo.fit} size={size} />
         ) : (
           <div
             className="flex h-full w-full items-center justify-center bg-[#1c1f33] text-[#e5e4e2]/40"

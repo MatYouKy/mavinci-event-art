@@ -27,6 +27,7 @@ import {
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import Image from 'next/image';
+import { AvatarPhoto } from '@/components/team/FramedPhoto';
 import { uploadImage } from '@/lib/storage';
 
 interface BrochureContent {
@@ -1080,12 +1081,12 @@ const TechnicalOfferBrochure = ({
                   {employee ? (
                     <div className="space-y-6 rounded-2xl border border-[#d3bb73]/30 bg-[#1c1f33]/80 p-8 text-center backdrop-blur">
                       {employee.avatar_url && (
-                        <Image
+                        <AvatarPhoto
                           src={employee.avatar_url}
+                          metadata={employee.avatar_metadata}
+                          size={192}
                           alt={`${employee.name} ${employee.surname}`}
-                          className="mx-auto h-48 w-48 rounded-full border-4 border-[#d3bb73]/40 object-cover shadow-2xl"
-                          width={100}
-                          height={100}
+                          className="mx-auto border-4 border-[#d3bb73]/40 shadow-2xl"
                         />
                       )}
                       <div>
