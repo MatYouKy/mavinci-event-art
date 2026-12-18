@@ -26,6 +26,12 @@ export const personnelButton = 'rounded-lg bg-[#d3bb73] px-4 py-2 text-sm font-m
 export const personnelSecondary = 'rounded-lg bg-white/5 px-3 py-2 text-sm hover:bg-white/10 disabled:opacity-50';
 export const payBasisLabels = { hourly: 'Za godzinę', monthly: 'Miesięcznie', fixed: 'Za całe zlecenie', piecework: 'Akord — za jednostkę' };
 export const rateBasisLabels = { gross: 'Brutto', net: 'Netto' };
+/** „Podstawa” stawki umowy w formularzu — przy wypłacie gotówką (`payment_method = 'cash'`) netto to kwota do ręki (u514). */
+export const rateBasisOptionLabel = (basis: 'gross' | 'net', paymentMethod?: string | null) =>
+  basis === 'gross' ? 'Brutto — przed potrąceniami' : paymentMethod === 'cash' ? 'Netto — gotówką na rękę' : 'Netto — do wypłaty';
+/** Podstawa w opisie stawki: „brutto”, „netto” albo „netto na rękę (gotówka)”. */
+export const rateBasisText = (basis: 'gross' | 'net', paymentMethod?: string | null) =>
+  basis === 'gross' ? 'brutto' : paymentMethod === 'cash' ? 'netto na rękę (gotówka)' : 'netto';
 export const personName = (p: Pick<PersonnelPerson, 'name' | 'surname'>) => [p.name, p.surname].filter(Boolean).join(' ');
 export const personnelMoney = (n: number, currency = 'PLN') => new Intl.NumberFormat('pl-PL', { style: 'currency', currency }).format(Number(n));
 export const personnelDate = (v?: string | null) => v ? v.slice(0,10).split('-').reverse().join('.') : '—';

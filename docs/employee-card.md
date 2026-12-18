@@ -47,6 +47,15 @@ z „Zarządzaniem pracownikami” bez roli administratora zmienia cudzy profil)
   miesiąca = kwota ÷ wymiar godzin (`working_time_norm`: dni robocze × 8 h bez świąt), wypłata = godziny z ewidencji × stawka.
   Ewidencja godzin → „Rozlicz pracownika” podpowiada stawkę i kwotę za każdy miesiąc (`get_employee_time_settlement_preview` → `pay`),
   przy kilku miesiącach — „Rozlicz do końca: <miesiąc>”. Koszt pracy w podsumowaniu eventu bez zmian (pensja ÷ wymiar godzin).
+- **Koszt dla spółki w „Rozlicz pracownika”** (u514, CRM i Mac, bez migracji): obok „Do wypłaty netto” — godziny × koszt godziny
+  dla wpisanej stawki netto według „Wynagrodzenie i koszt pracy” (podstawa współpracy, gotówka / przelew, finansowanie):
+  zlecenie / UoP — z ZUS i podatkami, „Zysk po CIT i dywidendzie” — z CIT i podatkiem od dywidendy, „Inna — ustalenia
+  indywidualne” ze środków firmowych — równy wypłacie (`settlementCompanyCost` w `src/lib/personnel/compensation.ts`, jak koszt
+  godzin w rozliczeniu eventu; Mac — `op=settlementCost`). Widać go tylko z dostępem do wynagrodzeń; bez „Wynagrodzenie i koszt
+  pracy” pracownika — podpowiedź, co uzupełnić. Sposób wypłaty (gotówka / przelew) w opisie formularza też z tej karty.
+- **Stawka umowy z wypłatą gotówką** (u514): w szczegółach umowy „Warunki wynagrodzenia” → „Podstawa” przy umowie ze sposobem
+  wypłaty „Gotówka” (np. ustalenia ustne) — „Netto — gotówką na rękę” (domyślnie) albo „Brutto”; stawka w opisie: „30,00 zł netto
+  na rękę (gotówka) · Za godzinę” (CRM i szczegóły umowy na Macu).
 - **Mac (nowe, bez przekierowania do CRM):** `EmployeePersonnelView`
   - „Wynagrodzenie i koszt pracy” — podgląd, edycja sekcji, porównanie dla godzin w miesiącu (liczy serwer `compensationComparison`,
     także dla niezapisanego formularza), skróty „Ewidencja godzin” i (administrator) „Wspólne parametry kosztów”;

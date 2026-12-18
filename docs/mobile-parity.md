@@ -3966,3 +3966,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Tablet / telefon**: edytor kalkulacji zapytania — ta sama „Suma częściowa” pod pozycjami sekcji (kwoty pod kwotami wierszy).
 - **CRM**: bez zmian (`CategorySection` już ma stopkę „Suma częściowa”).
 - **Serwer**: bez zmian (bez migracji).
+
+## u514 — Rozliczenia pracowników: gotówka na rękę i koszt dla spółki
+
+- **CRM**: „Rozlicz pracownika” (Ewidencja godzin) — obok „Do wypłaty netto” kwota **„Koszt dla spółki”** z opisem (godziny × koszt godziny według „Wynagrodzenie i koszt pracy”: zlecenie / UoP z ZUS i podatkami, zysk po CIT i dywidendzie albo „Inna” — równy wypłacie); bez warunków pracownika — podpowiedź, co uzupełnić. Szczegóły umowy → „Warunki wynagrodzenia” przy wypłacie gotówką: „Netto — gotówką na rękę”.
+- **Mac**: to samo w karcie „Rozliczenie czasu pracy” (koszt z serwera `op=settlementCost`); stawki umowy z gotówką opisane „netto na rękę (gotówka)”.
+- **Telefon**: bez zmian — aplikacja mobilna nie ma rozliczania czasu pracy ani umów personelu.
+- **Serwer**: `settlementCost` w `src/lib/native/timeTracking.ts` (bez migracji). Opis: `docs/employee-card.md`.

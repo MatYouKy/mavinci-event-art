@@ -2,7 +2,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '@/lib/supabase/browser';
 import { ContractDateField, isContractDate } from '@/components/crm/invoices/ContractTermFields';
-import { type PersonnelRate, payBasisLabels, rateBasisLabels, personnelDate as date, personnelMoney as money, personnelInput as input, personnelButton as button, personnelSecondary as secondary } from '@/lib/personnel/workspace';
+import { type PersonnelRate, payBasisLabels, rateBasisOptionLabel, rateBasisText, personnelDate as date, personnelMoney as money, personnelInput as input, personnelButton as button, personnelSecondary as secondary } from '@/lib/personnel/workspace';
 import { PersonnelPdfPreview } from './PersonnelPdfPreview';
 import { buildPersonnelPdf, downloadPersonnelPdf } from '@/lib/personnel/contractPdf';
 import type { PersonnelTemplate } from './PersonnelTemplates';
@@ -24,7 +24,8 @@ export function PersonnelContractDetails({ contractId, readOnly, onChanged, refr
     ]);
     const failure=results.find(r=>r.error)?.error;if(failure)throw failure;
     const c=results[0].data;setContract(c);setRates((results[1].data||[]) as PersonnelRate[]);setDocuments((results[2].data||[]) as SavedDocument[]);setTemplates((results[3].data||[]) as PersonnelTemplate[]);
-    setForm(f=>({...f,from:f.from||c.start_date||'',to:f.to||c.end_date||''}));
+    // Wypłata gotówką (np. ustalenia ustne) — stawka domyślnie netto na rękę, dopóki nie wpisano kwoty.
+    setForm(f=>({...f,from:f.from||c.start_date||'',to:f.to||c.end_date||'',rateBasis:!f.rate&&c.payment_method==='cash'?'net':f.rateBasis}));
   },[contractId,readOnly]);
   useEffect(()=>{setForm({from:'',to:'',basis:'hourly',rateBasis:'gross',rate:'',cost:'',unit:''});setPreview(null);setError('');void load().catch(e=>setError(e.message));},[load,refreshKey]);
   const useNetPlan=()=>{
@@ -58,12 +59,13 @@ export function PersonnelContractDetails({ contractId, readOnly, onChanged, refr
   return <div className="space-y-5 text-[var(--brand-platinum)]">
     {error&&<p role="alert" className="rounded-lg bg-red-400/5 p-3 text-sm text-red-300">{error}</p>}
     <section className="space-y-3 rounded-xl bg-white/[0.035] p-4"><h4 className="font-medium">Warunki wynagrodzenia</h4>
-      {rates.length?rates.map(r=><div key={r.id} className="rounded-lg bg-white/[0.035] p-3 text-sm"><p>{money(r.rate,contract.currency)} {rateBasisLabels[r.rate_basis].toLowerCase()} · {payBasisLabels[r.pay_basis]}{r.unit_label?` (${r.unit_label})`:null}</p>{!readOnly && !documents.length && <button type="button" disabled={busy} onClick={()=>void removeRate(r.id)} className="mt-1 text-xs text-[#d3bb73]">Usuń niewykorzystaną stawkę</button>}<p className="mt-1 text-xs opacity-60">{date(r.valid_from)} – {r.valid_to?date(r.valid_to):'bezterminowo'}{r.company_cost_rate!=null?` · Szacowany koszt firmy: ${money(r.company_cost_rate,contract.currency)}`:''}</p></div>):<p className="text-sm opacity-60">Dodaj stawkę obowiązującą dla tej umowy. Umowa o pracę wymaga stawki brutto; wzór dzieła wymaga jednej kwoty za całość.</p>}
+      {rates.length?rates.map(r=><div key={r.id} className="rounded-lg bg-white/[0.035] p-3 text-sm"><p>{money(r.rate,contract.currency)} {rateBasisText(r.rate_basis,contract.payment_method)} · {payBasisLabels[r.pay_basis]}{r.unit_label?` (${r.unit_label})`:null}</p>{!readOnly && !documents.length && <button type="button" disabled={busy} onClick={()=>void removeRate(r.id)} className="mt-1 text-xs text-[#d3bb73]">Usuń niewykorzystaną stawkę</button>}<p className="mt-1 text-xs opacity-60">{date(r.valid_from)} – {r.valid_to?date(r.valid_to):'bezterminowo'}{r.company_cost_rate!=null?` · Szacowany koszt firmy: ${money(r.company_cost_rate,contract.currency)}`:''}</p></div>):<p className="text-sm opacity-60">Dodaj stawkę obowiązującą dla tej umowy. Umowa o pracę wymaga stawki brutto; wzór dzieła wymaga jednej kwoty za całość.</p>}
       {!readOnly && !documents.length && contract.planned_net_amount!=null && <div className="space-y-2"><button type="button" disabled={busy||hasUnsavedChanges} className={secondary} onClick={useNetPlan}>Przenieś plan netto do formularza stawki</button><p className="text-xs leading-5 opacity-60">Sprawdź okres i zapisz stawkę poniżej. Koszt firmy to szacunek przed efektem CIT; dla godzin i akordu zależy od planowanej miesięcznej liczby jednostek. Ta stawka będzie używana w ewidencji pracy i planowanej rentowności.</p></div>}
       {!readOnly && !documents.length && <details open={!rates.length}><summary className="cursor-pointer text-sm text-[#d3bb73]">Dodaj okres stawki</summary><fieldset disabled={busy} className="mt-3 grid gap-3 sm:grid-cols-2">
         <ContractDateField label="Stawka od" value={form.from} onChange={from=>setForm({...form,from})}/><ContractDateField label="Stawka do (puste = bezterminowo)" value={form.to} onChange={to=>setForm({...form,to})}/>
         <label className="text-xs">Sposób naliczania<select className={input} value={form.basis} onChange={e=>setForm({...form,basis:e.target.value})}>{Object.entries(payBasisLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
-        <label className="text-xs">Podstawa<select className={input} value={form.rateBasis} onChange={e=>setForm({...form,rateBasis:e.target.value})}>{Object.entries(rateBasisLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+        <label className="text-xs">Podstawa<select className={input} value={form.rateBasis} onChange={e=>setForm({...form,rateBasis:e.target.value})}>{(contract.payment_method==='cash'?(['net','gross'] as const):(['gross','net'] as const)).map(k=><option key={k} value={k}>{rateBasisOptionLabel(k,contract.payment_method)}</option>)}</select></label>
+        {contract.payment_method==='cash'&&<p className="text-xs leading-5 opacity-60 sm:col-span-2">Wypłata gotówką za potwierdzeniem odbioru (sposób wypłaty z kroku „Praca i okres”). „Netto — gotówką na rękę” to kwota, którą osoba dostaje do ręki; koszt firmy za tę samą jednostkę wpisz w polu poniżej.</p>}
         {form.basis==='piecework'&&<label className="text-xs sm:col-span-2">Jednostka akordu<input className={input} value={form.unit} onChange={e=>setForm({...form,unit:e.target.value})} placeholder="Np. sztuka, montaż, stanowisko"/></label>}
         <label className="text-xs">Kwota ({contract.currency})<input type="number" min="0.01" step="0.01" className={input} value={form.rate} onChange={e=>setForm({...form,rate:e.target.value})}/></label>
         <label className="text-xs">Szacowany koszt firmy za tę samą jednostkę<input type="number" min="0" step="0.01" className={input} value={form.cost} onChange={e=>setForm({...form,cost:e.target.value})}/></label>

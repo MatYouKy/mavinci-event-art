@@ -546,10 +546,11 @@ enum PersonnelCopy {
         }
         return "—"
     }
-    /// „35,00 zł brutto · Za godzinę (montaż)”.
-    static func rate(_ rate: EmployeeContractDetailReply.Rate, _ currency: String) -> String {
+    /// „35,00 zł brutto · Za godzinę (montaż)”; przy wypłacie gotówką — „30,00 zł netto na rękę (gotówka) · Za godzinę” (`rateBasisText`, u514).
+    static func rate(_ rate: EmployeeContractDetailReply.Rate, _ currency: String, paymentMethod: String = "") -> String {
         let money: String = PersonnelText.money(rate.rate, currency)
-        let basis: String = PersonnelText.label(PersonnelText.rateBasisShort, rate.rateBasis).lowercased()
+        let basis: String = rate.rateBasis == "net" && paymentMethod == "cash"
+            ? "netto na rękę (gotówka)" : PersonnelText.label(PersonnelText.rateBasisShort, rate.rateBasis).lowercased()
         let pay: String = PersonnelText.label(PersonnelText.payBasisShort, rate.payBasis)
         guard let unit = rate.unit else { return "\(money) \(basis) · \(pay)" }
         return "\(money) \(basis) · \(pay) (\(unit))"
@@ -865,7 +866,7 @@ enum PersonnelView {
             } else {
                 ForEach(detail.rates) { rate in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(PersonnelCopy.rate(rate, contract.currency))
+                        Text(PersonnelCopy.rate(rate, contract.currency, paymentMethod: contract.paymentMethod))
                         Text(PersonnelCopy.rateValidity(rate, contract.currency)).font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)

@@ -1,6 +1,6 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import {
-  assignContract, deleteEntry, entryHistory, postDiscussion, resolveDiscussion, saveSettlement, settlementPreview, startTimer, stopTimer,
+  assignContract, deleteEntry, entryHistory, postDiscussion, resolveDiscussion, saveSettlement, settlementCost, settlementPreview, startTimer, stopTimer,
   timeContracts, timeDashboard, timeDiscussions, timeEarnings, timeEmployee, timeHome, updateEntry, voidSettlement,
 } from '@/lib/native/timeTracking';
 
@@ -10,7 +10,8 @@ export const maxDuration = 60;
 
 /*
  * Czas pracy dla aplikacji na Maca (`src/lib/native/timeTracking.ts`): GET op=home | dashboard&from&to[&employee] |
- * employee&id&from&to | history&entry | discussions | settlement&employee&until | earnings&employee&month | contracts&employee;
+ * employee&id&from&to | history&entry | discussions | settlement&employee&until | settlementCost&employee&hours&rate (koszt dla
+ * spółki, u514) | earnings&employee&month | contracts&employee;
  * POST op=start | stop {id} | update {id, updatedAt, …} | delete {id} | discussionPost {entryId, body} |
  * discussionResolve {entryId, resolved} | settlementSave {requestId, employeeId, until, hours, rate, previous, signature, notes, accept} |
  * settlementVoid {id, reason} | assignContract {entryId, contractId}. Tokenem pracownika — dostęp rozstrzyga baza.
@@ -49,6 +50,9 @@ export async function GET(request: Request) {
       case 'settlement':
         if (!uuid.test(q('employee'))) return failure('Nieprawidłowy pracownik.');
         return nativeJson(await settlementPreview(ctx, q('employee'), q('until')));
+      case 'settlementCost':
+        if (!uuid.test(q('employee'))) return failure('Nieprawidłowy pracownik.');
+        return nativeJson(await settlementCost(ctx, q('employee'), q('hours'), q('rate')));
       case 'earnings':
         if (!uuid.test(q('employee'))) return failure('Nieprawidłowy pracownik.');
         return nativeJson(await timeEarnings(ctx, q('employee'), q('month')));

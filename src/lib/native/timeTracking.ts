@@ -4,6 +4,7 @@ import { imageCrop } from './team';
 import { allRows } from './page';
 import { fetchPublicHolidays, holidayDateLabel, indexHolidays, workingTimeNorm, workingTimeNormSentence } from '@/lib/CRM/calendar/publicHolidays';
 import { workAmounts, type PersonnelWork } from '@/lib/personnel/workspace';
+import { settlementCompanyCost, type CompensationSettings, type EmployeeCompensation } from '@/lib/personnel/compensation';
 
 /*
  * Czas pracy na Macu (`/crm/time-tracking`): moje wpisy z licznikiem (start, stop, edycja z kontrolą wersji, usuwanie), wymiar
@@ -344,6 +345,27 @@ export async function settlementPreview(ctx: NativeContext, employeeId: string, 
     history: ((Array.isArray(preview.history) ? preview.history : []) as Row[]).map((row) => settlement(row)!),
     minutes: Number(preview.minutes) || 0, entryCount: Number(preview.entry_count) || 0, crossingCount: Number(preview.crossing_count) || 0,
     signature: text(preview.signature), pay,
+  };
+}
+
+/**
+ * Koszt dla spółki w „Rozlicz pracownika” (u514): godziny × koszt godziny dla stawki netto według „Wynagrodzenie i koszt pracy”
+ * (`settlementCompanyCost` — jak w przeglądarce i w koszcie godzin rozliczenia eventu). Tokenem pracownika: bez dostępu
+ * do wynagrodzeń (RLS `compensation_can_access`) — `available: false`; brak warunków pracownika — `missing: true`.
+ */
+export async function settlementCost(ctx: NativeContext, employeeId: string, hours: unknown, rate: unknown) {
+  const decimal = (value: unknown) => Number(text(value).trim().replace(',', '.'));
+  const [profileRes, settingsRes] = await Promise.all([
+    ctx.supabase.from('employee_compensation').select('*').eq('employee_id', employeeId).maybeSingle(),
+    ctx.supabase.from('compensation_settings').select('*').eq('id', 1).maybeSingle(),
+  ]);
+  if (profileRes.error || settingsRes.error || !settingsRes.data) return { available: false, missing: false, paymentMethod: null, cost: null };
+  const profile = profileRes.data as EmployeeCompensation | null;
+  if (!profile) return { available: true, missing: true, paymentMethod: null, cost: null };
+  const cost = settlementCompanyCost(profile, settingsRes.data as CompensationSettings, decimal(hours), decimal(rate));
+  return {
+    available: true, missing: false, paymentMethod: profile.payment_method === 'cash' ? 'cash' : 'bank',
+    cost: cost ? { hourly: cost.hourly, total: cost.total, method: cost.method } : null,
   };
 }
 

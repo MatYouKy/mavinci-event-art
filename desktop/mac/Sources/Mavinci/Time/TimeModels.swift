@@ -267,6 +267,18 @@ struct WorkTimePay: Decodable, Hashable {
     var months: [Month]
 }
 
+/// Koszt dla spółki w „Rozlicz pracownika” (`op=settlementCost`, u514): godziny × koszt godziny dla stawki netto według
+/// „Wynagrodzenie i koszt pracy” — jak w CRM (`settlementCompanyCost`).
+struct WorkTimeSettlementCost: Decodable, Hashable {
+    struct Cost: Decodable, Hashable { var hourly: Double; var total: Double; var method: String }
+    /// `false` — bez dostępu do wynagrodzeń: kosztu się nie pokazuje.
+    var available: Bool
+    /// Pracownik nie ma „Wynagrodzenie i koszt pracy”.
+    var missing: Bool
+    var paymentMethod: String?
+    var cost: Cost?
+}
+
 /// Umowa pracownika do rozliczenia czasu (bez szkiców).
 struct WorkTimeContract: Decodable, Identifiable, Hashable {
     var id: String

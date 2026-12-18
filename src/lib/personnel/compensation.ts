@@ -156,6 +156,42 @@ export function compensationComparison(
 }
 
 export type CompensationSnapshot = { profile: EmployeeCompensation; settings: CompensationSettings };
+
+const percent = (value: number) => String(Number(value)).replace('.', ',');
+/**
+ * Jak liczony jest koszt spółki według „Wynagrodzenie i koszt pracy” (podstawa współpracy, wypłata, finansowanie) — opis pod kwotą
+ * kosztu w „Rozlicz pracownika” (u514).
+ */
+export function compensationCostMethod(profile: Pick<EmployeeCompensation, 'contract_kind' | 'payment_method' | 'funding_source'>, s: CompensationSettings) {
+  const payout = profile.payment_method === 'cash' ? 'wypłata gotówką' : 'wypłata przelewem';
+  if (profile.funding_source === 'dividend') return `Zysk po CIT i dywidendzie, ${payout} — z CIT ${percent(s.cit_rate)}% i podatkiem od dywidendy ${percent(s.dividend_rate)}%`;
+  if (profile.contract_kind === 'employment') return `Umowa o pracę, ${payout} — z ZUS i podatkami`;
+  if (profile.contract_kind === 'mandate') return `Umowa zlecenie, ${payout} — z ZUS i podatkami`;
+  return `Inna — ustalenia indywidualne, ${payout}: koszt równy wypłacie`;
+}
+/**
+ * Koszt spółki rozliczenia czasu pracy (u514): godziny × koszt godziny dla stawki netto — jak koszt godzin w rozliczeniu eventu
+ * (`timeEntryCompanyRate`, `private.compensation_hour_cost`) według „Wynagrodzenie i koszt pracy” pracownika. `null` — brak
+ * dodatniej liczby godzin lub stawki albo parametrów do policzenia.
+ */
+export function settlementCompanyCost(profile: EmployeeCompensation, s: CompensationSettings, hours: number, netRate: number) {
+  if (!Number.isFinite(hours) || hours <= 0 || !Number.isFinite(netRate) || netRate <= 0) return null;
+  // Parametry jako liczby także wtedy, gdy przyszły tekstem (kolumny `numeric`).
+  const settings: CompensationSettings = { ...s };
+  for (const key of Object.keys(compensationSettingLabels) as (keyof typeof compensationSettingLabels)[]) settings[key] = Number(s[key]);
+  let hourly: number;
+  try {
+    hourly = timeEntryCompanyRate({
+      hourly_rate: netRate,
+      compensation_snapshot: { profile: { ...profile, pay_basis: 'hourly', rate_basis: 'net', hourly_rate: netRate }, settings },
+    });
+  } catch {
+    return null;
+  }
+  if (!Number.isFinite(hourly) || hourly <= 0) return null;
+  const rate = money(hourly);
+  return { hourly: rate, total: money(rate * hours), method: compensationCostMethod(profile, settings), paymentMethod: profile.payment_method };
+}
 export function timeEntryCompanyRate(entry: { hourly_rate: number | null; compensation_snapshot?: CompensationSnapshot | null }) {
   const snapshot = entry.compensation_snapshot;
   if (!snapshot) return Number(entry.hourly_rate || 0);

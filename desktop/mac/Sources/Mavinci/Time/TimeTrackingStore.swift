@@ -136,6 +136,11 @@ import SwiftUI
         try await get(WorkTimeSettlementPreview.self, ["op": "settlement", "employee": employee, "until": MeetingDates.iso(until)])
     }
 
+    /// Koszt dla spółki dla wpisanych godzin i stawki netto (u514).
+    func settlementCost(employee: String, hours: Double, rate: Double) async throws -> WorkTimeSettlementCost {
+        try await get(WorkTimeSettlementCost.self, ["op": "settlementCost", "employee": employee, "hours": String(hours), "rate": String(rate)])
+    }
+
     func earnings(employee: String, month: String) async throws -> WorkTimeEarnings {
         try await get(WorkTimeEarnings.self, ["op": "earnings", "employee": employee, "month": month])
     }

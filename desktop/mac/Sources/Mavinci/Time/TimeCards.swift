@@ -29,6 +29,8 @@ import AppKit
     @State private var voiding = false
     @State private var voidReason = ""
     @State private var sequence = 0
+    /// Koszt dla spółki wpisanych godzin i stawki (u514) — `nil`: brak dostępu, danych albo jeszcze nie policzono.
+    @State private var costReply: WorkTimeSettlementCost?
 
     /// `dateTo` — koniec okresu raportu: gdy już minął, rozliczenie domyślnie do 23:59:59 tego dnia (jak w CRM).
     init(store: TimeTrackingStore, employeeID: String, dateTo: String?) {
@@ -55,6 +57,9 @@ import AppKit
         return count != (preview.minutes / 60 * 100).rounded() / 100
     }
     private var needsAcceptance: Bool { differs || preview?.latestChanged == true }
+    /// Wypłata gotówką — z podpowiedzi warunków albo z „Wynagrodzenie i koszt pracy”.
+    private var cash: Bool { (preview?.pay?.paymentMethod ?? costReply?.paymentMethod) == "cash" }
+    private var costKey: String { "\(employeeID)|\(hours)|\(rate)|\(expanded)|\(preview?.canManage == true)|\(store.revision)" }
     private var valid: Bool {
         guard let count, let hourly, until <= Date(), count > 0, count <= 1_000_000, hourly > 0, hourly <= 1_000_000 else { return false }
         if let latest = preview?.latest?.untilDate { return until > latest }
@@ -109,6 +114,7 @@ import AppKit
             }
         }
         .task(id: "\(employeeID)|\(Int(until.timeIntervalSince1970))|\(store.revision)") { await load() }
+        .task(id: costKey) { await loadCost() }
         .alert("Cofnij ostatnie rozliczenie", isPresented: $voiding) {
             TextField("Powód", text: $voidReason)
             Button("Cofnij rozliczenie", role: .destructive) { undo() }
@@ -120,7 +126,7 @@ import AppKit
         VStack(alignment: .leading, spacing: 12) {
             Text((preview.latest.map { "Kolejne rozliczenie obejmie okres po \(WorkTimeFormat.dateTime($0.until))." }
                   ?? "Pierwsze rozliczenie obejmie dotychczasowy raport do wskazanego momentu.")
-                 + WorkTimePayCopy.note(preview.pay))
+                 + WorkTimePayCopy.note(cash: cash))
                 .font(.callout).foregroundStyle(.secondary)
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
                 GridRow {
@@ -163,10 +169,16 @@ import AppKit
                 Toggle("Potwierdzam, że wpisana liczba godzin uwzględnia uzgodnione korekty i zamyka rozliczenie pracy do wskazanego momentu.", isOn: $accepted)
                     .toggleStyle(.checkbox).font(.callout)
             }
-            HStack {
+            HStack(alignment: .bottom, spacing: 28) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(preview.pay?.paymentMethod == "cash" ? "Do wypłaty netto — gotówką" : "Do wypłaty netto").font(.caption).foregroundStyle(.secondary)
+                    Text(cash ? "Do wypłaty netto — gotówką" : "Do wypłaty netto").font(.caption).foregroundStyle(.secondary)
                     Text(WorkTimeFormat.money(amount)).font(.title2.weight(.semibold)).foregroundStyle(theme.accent)
+                }
+                if let cost = costReply?.cost {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Koszt dla spółki").font(.caption).foregroundStyle(.secondary)
+                        Text(WorkTimeFormat.money(cost.total)).font(.title2.weight(.semibold))
+                    }
                 }
                 Spacer()
                 Button {
@@ -178,6 +190,13 @@ import AppKit
                     }
                 }
                 .buttonStyle(.borderedProminent).disabled(!canApply)
+            }
+            if let cost = costReply?.cost, let count {
+                Text("Koszt dla spółki: \(WorkTimeFormat.number(count)) godz. × \(WorkTimeFormat.money(cost.hourly)) / h — \(cost.method). Według „Wynagrodzenie i koszt pracy” w profilu pracownika, jak koszt godzin w rozliczeniu eventu.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if costReply?.missing == true {
+                Text("Koszt dla spółki: uzupełnij „Wynagrodzenie i koszt pracy” w profilu pracownika — podstawę współpracy, sposób wypłaty (gotówka / przelew) i finansowanie.")
+                    .font(.caption).foregroundStyle(workTimeOrange).fixedSize(horizontal: false, vertical: true)
             }
             if !valid && !loading {
                 Text("Wpisz dodatnią liczbę godzin i stawkę (do dwóch miejsc po przecinku), a także moment późniejszy od poprzedniego rozliczenia i nie późniejszy niż teraz.")
@@ -273,6 +292,26 @@ import AppKit
         if mine == sequence { loading = false }
     }
 
+    /// Koszt dla spółki wpisanych godzin i stawki (u514) — po krótkiej przerwie w pisaniu, tylko w otwartym formularzu
+    /// z uprawnieniami; bez dostępu do wynagrodzeń serwer zwraca `available: false` i kosztu nie ma.
+    private func loadCost() async {
+        guard expanded, preview?.canManage == true else { costReply = nil; return }
+        guard let count, let hourly, count > 0, hourly > 0 else {
+            costReply = costReply.map { WorkTimeSettlementCost(available: $0.available, missing: $0.missing, paymentMethod: $0.paymentMethod, cost: nil) }
+            return
+        }
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        guard !Task.isCancelled else { return }
+        do {
+            let next = try await store.settlementCost(employee: employeeID, hours: count, rate: hourly)
+            guard !Task.isCancelled else { return }
+            costReply = next.available ? next : nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            costReply = nil
+        }
+    }
+
     private func save(_ preview: WorkTimeSettlementPreview) {
         guard canApply, let count, let hourly else { return }
         guard state.canWrite else { problem = "Zapis wymaga połączenia z serwerem CRM."; return }
@@ -327,8 +366,8 @@ import AppKit
 /// Teksty podpowiedzi wypłaty — składane interpolacją w osobnych funkcjach (bez długich łańcuchów „+” w widokach).
 enum WorkTimePayCopy {
     static func decimal(_ value: Double) -> String { String(format: "%.2f", value).replacingOccurrences(of: ".", with: ",") }
-    static func note(_ pay: WorkTimePay?) -> String {
-        let how: String = pay?.paymentMethod == "cash" ? "wypłatę gotówką przekazujesz osobno" : "przelew wykonujesz osobno"
+    static func note(cash: Bool) -> String {
+        let how: String = cash ? "wypłatę gotówką przekazujesz osobno" : "przelew wykonujesz osobno"
         return " Kwota dotyczy wypłaty netto. Zapis zachowuje uzgodnienie w raporcie czasu pracy; \(how)."
     }
     static func terms(_ pay: WorkTimePay) -> String {

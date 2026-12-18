@@ -5,6 +5,8 @@ import { CalendarDays, CheckCircle2, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { personnelInput as input, personnelButton as button, personnelSecondary as secondary } from '@/lib/personnel/workspace';
+import { settlementCompanyCost, type CompensationSettings, type EmployeeCompensation } from '@/lib/personnel/compensation';
+import { loadCompensationSettings, loadEmployeeCompensation } from '@/lib/personnel/compensationData';
 
 type Settlement = {
   id: string; settled_until: string; hours: number; hourly_rate: number; amount: number;
@@ -56,6 +58,8 @@ export default function EmployeeTimeSettlements({ employeeId, dateTo, refreshKey
   // Stawka wpisana ręcznie — podpowiedź z warunków wynagrodzenia jej nie nadpisuje.
   const rateEdited = useRef(false);
   const retry = useRef<{ key: string; id: string } | null>(null);
+  /** „Wynagrodzenie i koszt pracy” i wspólne parametry kosztów — do kosztu dla spółki (u514). */
+  const [costing, setCosting] = useState<{ profile: EmployeeCompensation | null; settings: CompensationSettings } | null>(null);
   const parsedDate = parseDate(date);
   const until = parsedDate && /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time) ? new Date(`${parsedDate}T${time.length === 5 ? time + ':00' : time}`).toISOString() : '';
   const load = useCallback(async () => {
@@ -83,7 +87,19 @@ export default function EmployeeTimeSettlements({ employeeId, dateTo, refreshKey
     const channel = supabase.channel(`time-settlement-${employeeId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'time_entries', filter: `employee_id=eq.${employeeId}` }, focus).subscribe();
     return () => { ++sequence.current; window.removeEventListener('focus', focus); void supabase.removeChannel(channel); };
   }, [load, refreshKey]);
+  const canManage = preview?.can_manage === true;
+  useEffect(() => {
+    if (!canManage) { setCosting(null); return; }
+    let live = true;
+    // Koszt dla spółki tylko z dostępem do wynagrodzeń (RLS `compensation_can_access`) — bez niego sekcji nie ma.
+    Promise.all([loadEmployeeCompensation(employeeId), loadCompensationSettings()])
+      .then(([profile, settings]) => { if (live) setCosting({ profile, settings }); })
+      .catch(() => { if (live) setCosting(null); });
+    return () => { live = false; };
+  }, [canManage, employeeId, refreshKey]);
   const count = decimal(hours), hourlyRate = decimal(rate);
+  const cost = costing?.profile ? settlementCompanyCost(costing.profile, costing.settings, count, hourlyRate) : null;
+  const cash = (preview?.pay?.payment_method ?? costing?.profile?.payment_method) === 'cash';
   const amount = Number.isFinite(count * hourlyRate) ? Math.round((count * hourlyRate + Number.EPSILON) * 100) / 100 : 0;
   const differs = preview ? count !== Math.round(Number(preview.minutes) / 60 * 100) / 100 : false;
   const needsAcceptance = differs || Boolean(preview?.latest_changed);
@@ -127,7 +143,7 @@ export default function EmployeeTimeSettlements({ employeeId, dateTo, refreshKey
     {preview?.latest_changed && <p className="text-sm text-amber-200">Raport za wcześniej rozliczony okres został zmieniony. Sprawdź dodane lub poprawione godziny przed kolejnym rozliczeniem.</p>}
     {preview?.latest && <p className="text-sm opacity-65">Ostatnio: {preview.latest.hours} godz. × {money(Number(preview.latest.hourly_rate))} netto = <strong>{money(Number(preview.latest.amount))} netto</strong></p>}
     {expanded && preview?.can_manage && <fieldset disabled={busy} className="space-y-4 rounded-lg bg-black/10 p-4">
-      <p className="text-xs opacity-60">{preview.latest ? `Kolejne rozliczenie obejmie okres po ${when(preview.latest.settled_until)}.` : 'Pierwsze rozliczenie obejmie dotychczasowy raport do wskazanego momentu.'} Kwota dotyczy wypłaty netto. Zapis zachowuje uzgodnienie w raporcie czasu pracy; {preview.pay?.payment_method === 'cash' ? 'wypłatę gotówką przekazujesz osobno' : 'przelew wykonujesz osobno'}.</p>
+      <p className="text-xs opacity-60">{preview.latest ? `Kolejne rozliczenie obejmie okres po ${when(preview.latest.settled_until)}.` : 'Pierwsze rozliczenie obejmie dotychczasowy raport do wskazanego momentu.'} Kwota dotyczy wypłaty netto. Zapis zachowuje uzgodnienie w raporcie czasu pracy; {cash ? 'wypłatę gotówką przekazujesz osobno' : 'przelew wykonujesz osobno'}.</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="text-xs"><label htmlFor={`settlement-date-${employeeId}`}>Rozliczony do dnia</label><div className="flex items-center gap-1"><input id={`settlement-date-${employeeId}`} className={input} value={date} placeholder="DD.MM.RRRR" inputMode="numeric" maxLength={10} onChange={event => { hoursEdited.current = false; setDate(event.target.value); }} /><label className="relative mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/5"><CalendarDays className="h-4 w-4" /><input type="date" aria-label="Wybierz dzień rozliczenia" max={isoDate(new Date())} value={parsedDate} onClick={event => event.currentTarget.showPicker?.()} onChange={event => { hoursEdited.current = false; setDate(dateText(event.target.value)); }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></label></div></div>
         <label className="text-xs">Do godziny<input className={input} type="time" step={1} value={time} onChange={event => { hoursEdited.current = false; setTime(event.target.value); }} /></label>
@@ -144,7 +160,10 @@ export default function EmployeeTimeSettlements({ employeeId, dateTo, refreshKey
       {preview.crossing_count > 0 && <p className="text-sm text-amber-200">Wpis czasu trwa przez wybrany moment. Zakończ go lub wybierz moment pomiędzy wpisami.</p>}
       <label className="block text-xs">Notatka (opcjonalnie)<textarea rows={2} className={input} maxLength={2000} value={notes} onChange={event => setNotes(event.target.value)} /></label>
       {needsAcceptance && <label className="flex items-start gap-2 text-sm text-amber-100"><input type="checkbox" className="mt-1" checked={accepted} onChange={event => setAccepted(event.target.checked)} />Potwierdzam, że wpisana liczba godzin uwzględnia uzgodnione korekty i zamyka rozliczenie pracy do wskazanego momentu.</label>}
-      <div className="flex flex-wrap items-end justify-between gap-3"><p className="text-sm">Do wypłaty netto{preview.pay?.payment_method === 'cash' ? ' — gotówką' : ''}<strong className="mt-1 block text-2xl text-[#d3bb73]">{money(amount)}</strong></p><button type="button" className={`${button} inline-flex items-center gap-2`} disabled={busy || loading || !!error || !valid || preview.crossing_count > 0 || needsAcceptance && !accepted} onClick={() => void save()}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}Zastosuj rozliczenie</button></div>
+      <div className="flex flex-wrap items-end justify-between gap-3"><div className="flex flex-wrap items-end gap-x-10 gap-y-3"><p className="text-sm">Do wypłaty netto{cash ? ' — gotówką' : ''}<strong className="mt-1 block text-2xl text-[#d3bb73]">{money(amount)}</strong></p>
+        {cost && <p className="text-sm">Koszt dla spółki<strong className="mt-1 block text-2xl">{money(cost.total)}</strong></p>}</div><button type="button" className={`${button} inline-flex items-center gap-2`} disabled={busy || loading || !!error || !valid || preview.crossing_count > 0 || needsAcceptance && !accepted} onClick={() => void save()}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}Zastosuj rozliczenie</button></div>
+      {cost && <p className="text-xs opacity-65">Koszt dla spółki: {number(count)} godz. × {money(cost.hourly)} / h — {cost.method}. Według „Wynagrodzenie i koszt pracy” w profilu pracownika, jak koszt godzin w rozliczeniu eventu.</p>}
+      {costing && !costing.profile && <p className="text-xs text-amber-200">Koszt dla spółki: uzupełnij „Wynagrodzenie i koszt pracy” w profilu pracownika — podstawę współpracy, sposób wypłaty (gotówka / przelew) i finansowanie.</p>}
       {!valid && !loading && <p className="text-xs text-amber-200">Wpisz dodatnią liczbę godzin i stawkę (do dwóch miejsc po przecinku), a także moment późniejszy od poprzedniego rozliczenia i nie późniejszy niż teraz.</p>}
     </fieldset>}
     {error && <p role="alert" className="text-sm text-amber-200">{error} <button type="button" disabled={busy} className="underline" onClick={() => void load()}>Odśwież podgląd</button></p>}
