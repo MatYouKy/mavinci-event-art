@@ -75,6 +75,26 @@ struct OfferSubstitute: Decodable, Identifiable, Hashable {
     var thumbnailUrl: String?
     var available: Int
     var components: [Component]
+    /// Zastępowany sprzęt i zamiennik (ten sam zamiennik może pasować do dwóch brakujących sprzętów zestawu); brak — starszy serwer.
+    var key: String?
+    /// Zastępowany sprzęt: wiersz oferty albo — przy zestawie — jego brakujący sprzęt.
+    var replacesId: String?
+    var replacesName: String?
+    /// Brakujące sztuki — domyślna ilość zamiennika przy zestawie.
+    var suggested: Int?
+    var rowKey: String { key ?? id }
+}
+
+/// „Rozwiąż konflikt”: zamienniki, brakujący sprzęt (przy zestawie) i powód, gdy zestawu nie da się rozłożyć.
+struct OfferSubstitutes: Decodable {
+    struct Source: Decodable, Identifiable, Hashable {
+        var id: String
+        var name: String
+        var missing: Double
+    }
+    var substitutes: [OfferSubstitute]
+    var message: String?
+    var sources: [Source]?
 }
 
 extension OffersStore {
@@ -83,18 +103,20 @@ extension OffersStore {
         return try JSONDecoder().decode(OfferReservationState.self, from: try await api.get("/offers?op=reservation&id=\(id)&package=\(packageID ?? "")"))
     }
 
-    func substitutes(_ id: String, item: String) async throws -> [OfferSubstitute] {
+    func substitutes(_ id: String, item: String, type: String, packageID: String?) async throws -> OfferSubstitutes {
         guard let api else { throw AppError.configuration }
-        struct Reply: Decodable { var substitutes: [OfferSubstitute] }
-        return try JSONDecoder().decode(Reply.self, from: try await api.get("/offers?op=substitutes&id=\(id)&item=\(item)")).substitutes
+        return try JSONDecoder().decode(OfferSubstitutes.self, from: try await api.get(
+            "/offers?op=substitutes&id=\(id)&item=\(item)&type=\(type)&package=\(packageID ?? "")"))
     }
 
-    func saveSubstitution(_ id: String, from: String, to: String, quantity: Int, addComponents: Bool, packageID: String?) async throws -> OfferReservationState {
+    func saveSubstitution(_ id: String, from: String, type: String, component: String?, to: String, quantity: Int, addComponents: Bool,
+                          packageID: String?) async throws -> OfferReservationState {
         guard let api, workspace?.canWrite == true else {
             throw NativeFailure(status: 0, message: "Zapis wymaga połączenia z serwerem CRM.", fieldErrors: [:])
         }
         let body: [String: JSONValue] = [
-            "op": .string("substitutionSave"), "id": .string(id), "fromItemId": .string(from), "toItemId": .string(to),
+            "op": .string("substitutionSave"), "id": .string(id), "fromItemId": .string(from), "itemType": .string(type),
+            "componentId": component.map { JSONValue.string($0) } ?? .null, "toItemId": .string(to),
             "quantity": .number(Double(quantity)), "addComponents": .bool(addComponents), "packageId": packageID.map { JSONValue.string($0) } ?? .null,
         ]
         return try JSONDecoder().decode(OfferReservationState.self, from: try await api.post("/offers", body))
@@ -492,6 +514,9 @@ private extension View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.crmTheme) private var theme
     @State private var substitutes: [OfferSubstitute] = []
+    /// Przy zestawie: brakujący sprzęt; `message` — dlaczego nie ma czego zamienić (np. zestaw z kablami).
+    @State private var sources: [OfferSubstitutes.Source] = []
+    @State private var message: String?
     @State private var quantities: [String: Double] = [:]
     @State private var loading = true
     @State private var problem: String?
@@ -547,17 +572,28 @@ private extension View {
                 Button("Ponów") { Task { await load() } }
             }
         } else if substitutes.isEmpty {
-            Text("Nie znaleziono dostępnych zamienników w tej kategorii.").font(.callout).foregroundStyle(.secondary).padding(.vertical, 30)
+            Text(message ?? (isKit && !sources.isEmpty
+                ? "Brakuje: \(missingText). Nie znaleziono dostępnych zamienników w tej kategorii."
+                : "Nie znaleziono dostępnych zamienników w tej kategorii."))
+                .font(.callout).foregroundStyle(.secondary).padding(.vertical, 30)
         } else {
-            Text("Zastępujesz \(OfferText.number(item.required)) szt. Wybierz zamiennik i podaj jego ilość — nie musi być taka sama.")
+            Text(isKit
+                ? "W zestawie brakuje: \(missingText). Wybrany zamiennik zastąpi brakujący sprzęt, a zestaw zostanie rozłożony na pojedynczy sprzęt."
+                : "Zastępujesz \(OfferText.number(item.required)) szt. Wybierz zamiennik i podaj jego ilość — nie musi być taka sama.")
                 .font(.caption).foregroundStyle(.secondary)
             if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
-            ForEach(substitutes) { substitute in row(substitute) }
+            ForEach(substitutes, id: \.rowKey) { substitute in row(substitute) }
         }
     }
 
+    private var isKit: Bool { item.type == "kit" }
+
+    private var missingText: String {
+        sources.map { "\($0.name) — \(OfferText.number($0.missing)) szt." }.joined(separator: ", ")
+    }
+
     private func row(_ substitute: OfferSubstitute) -> some View {
-        let quantity = quantities[substitute.id]
+        let quantity = quantities[substitute.rowKey]
         let valid = quantity.map { $0 == $0.rounded() && $0 >= 1 && $0 <= Double(substitute.available) } ?? false
         return HStack(spacing: 12) {
             Group {
@@ -580,11 +616,14 @@ private extension View {
                 if !(substitute.brand + substitute.model).isEmpty {
                     Text("\(substitute.brand) \(substitute.model)").font(.caption).foregroundStyle(.secondary)
                 }
+                if isKit, let replaced = substitute.replacesName, !replaced.isEmpty {
+                    Text("Zamiast: \(replaced)").font(.caption).foregroundStyle(.secondary)
+                }
                 Text("Dostępne: \(substitute.available) szt.").font(.caption).foregroundStyle(.green)
             }
             Spacer()
             ProductField(label: "Ilość zamiennika") {
-                ProductNumberField(value: Binding(get: { quantity }, set: { quantities[substitute.id] = $0 }), nullable: true).frame(width: 80)
+                ProductNumberField(value: Binding(get: { quantity }, set: { quantities[substitute.rowKey] = $0 }), nullable: true).frame(width: 80)
             }
             .frame(width: 110)
             Button(saving ? "Zapisuję…" : "Wybierz") { choose(substitute) }
@@ -621,9 +660,13 @@ private extension View {
         problem = nil
         defer { loading = false }
         do {
-            substitutes = try await store.substitutes(offerID, item: item.itemId)
+            let reply = try await store.substitutes(offerID, item: item.itemId, type: item.type, packageID: packageId)
+            substitutes = reply.substitutes
+            sources = reply.sources ?? []
+            message = reply.message
             for substitute in substitutes {
-                quantities[substitute.id] = Double(min(substitute.available, max(1, Int(item.required))))
+                let wanted = isKit ? (substitute.suggested ?? 1) : Int(item.required)
+                quantities[substitute.rowKey] = Double(min(substitute.available, max(1, wanted)))
             }
         } catch {
             problem = "Nie udało się pobrać zamienników. Spróbuj ponownie."
@@ -631,7 +674,7 @@ private extension View {
     }
 
     private func choose(_ substitute: OfferSubstitute) {
-        guard let value = quantities[substitute.id], value == value.rounded(), value >= 1, value <= Double(substitute.available) else {
+        guard let value = quantities[substitute.rowKey], value == value.rounded(), value >= 1, value <= Double(substitute.available) else {
             problem = "Podaj pełną liczbę sztuk od 1 do dostępnej ilości."
             return
         }
@@ -646,9 +689,10 @@ private extension View {
         saving = true
         defer { saving = false }
         do {
-            let next = try await store.saveSubstitution(offerID, from: item.itemId, to: substitute.id, quantity: quantity,
-                                                        addComponents: components, packageID: packageId)
-            state.succeed(components ? "Dodano wymagane komponenty. Zapisano zamiennik: \(quantity) szt." : "Zapisano zamiennik: \(quantity) szt.")
+            let next = try await store.saveSubstitution(offerID, from: item.itemId, type: item.type, component: substitute.replacesId,
+                                                        to: substitute.id, quantity: quantity, addComponents: components, packageID: packageId)
+            let unpacked = isKit ? " Zestaw „\(item.name)” rozłożono na sprzęt." : ""
+            state.succeed((components ? "Dodano wymagane komponenty. Zapisano zamiennik: \(quantity) szt." : "Zapisano zamiennik: \(quantity) szt.") + unpacked)
             onSaved(next)
             dismiss()
         } catch {

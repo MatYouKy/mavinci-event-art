@@ -3991,3 +3991,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **CRM i Mac**: „Wystaw fakturę końcową (rozliczenie zaliczek)” dla eventu z kalkulacją jako źródłem cen — pełna wartość zamówienia i pozycje z zaakceptowanej kalkulacji (wcześniej błąd „Kwoty pozycji … nie odpowiadają”), zaliczki pomniejszają kwotę do zapłaty; wybór źródła pozycji w formularzu faktury pokazuje kwoty kalkulacji zamiast 0 zł. Opis: `docs/event-settlement-costs.md`.
 - **Podsumowanie eventu (CRM, Mac, telefon)**: faktura zaliczkowa nie liczy się obok „Przychód planowany” z kalkulacji lub budżetu (jak przy prognozie z oferty) — przychód netto bez podwójnej zaliczki.
 - **Serwer**: `getAcceptedCalculationInvoicePrefill` (`src/lib/invoices/acceptedOfferPrefill.ts`, wspólny dla CRM i Maca); migracja `20261218160000_event_settlement_advance_forecast.sql`.
+
+## u518 — „Zarezerwuj sprzęt”: zaakceptowany brak zestawu i zamienniki przy zestawie
+
+- **CRM i Mac**: „Zaakceptuj brak” przy zestawie zapisuje akceptację (wcześniej błąd „…: rezerwacje wymagają 2, sprawnych 1, brakuje 1”). „Rozwiąż konflikt” przy zestawie pokazuje jego brakujący sprzęt i zamienniki z tej samej kategorii magazynu („Zamiast: …”) — zapis rozkłada zestaw na sprzęt; przy sprzęcie dostępność zamienników liczona w terminie eventu (wcześniej tylko egzemplarze „dostępne”, a przy zestawie pusta lista). Opis: `docs/offer-reservation.md`.
+- **Telefon**: nie dotyczy — akceptacja oferty z rezerwacją sprzętu jest tylko w CRM i na Macu.
+- **Baza / serwer**: migracja `20261218170000_offer_reservation_kit_conflicts.sql` (`validate_event_kit_inventory`, `offer_reservation_demand`, `get_offer_selected_equipment`, nowa `get_offer_reservation_substitutes`); Mac: `offerSubstitutes` / `saveOfferSubstitution` w `src/lib/native/offerReservation.ts`.

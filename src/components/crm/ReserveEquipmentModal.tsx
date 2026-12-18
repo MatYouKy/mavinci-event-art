@@ -14,7 +14,6 @@ import EventAcceptanceConfirmationPreview, { useEventAcceptanceConfirmationPrevi
 import { sendEventAcceptanceConfirmation } from '@/lib/CRM/events/eventAcceptanceConfirmation';
 
 interface EquipmentItem {
-  warehouse_category_id: any;
   item_type: 'item' | 'kit';
   item_id: string;
   item_name: string;
@@ -48,11 +47,26 @@ interface AcceptancePackage {
 interface SubstitutionItem {
   thumbnail_url?: string | null;
   id: string;
+  /** Sprzęt zastępowany i zamiennik — ten sam zamiennik może pasować do dwóch brakujących sprzętów zestawu. */
+  key: string;
   name: string;
+  available: number;
   available_qty: number;
-  brand?: string;
-  model?: string;
+  brand?: string | null;
+  model?: string | null;
+  /** Zastępowany sprzęt: wiersz oferty albo brakujący sprzęt zestawu (`get_offer_reservation_substitutes`). */
+  replaces_id: string;
+  replaces_name: string;
+  /** Brakujące sztuki — domyślna ilość zamiennika przy zestawie. */
+  suggested: number;
   required_components?: RequiredComponent[];
+}
+
+interface SubstitutionSource {
+  id: string;
+  name: string;
+  required: number;
+  missing: number;
 }
 
 interface RequiredComponent {
@@ -121,6 +135,9 @@ export default function ReserveEquipmentModal({
   const [currentConflictItem, setCurrentConflictItem] = useState<EquipmentItem | null>(null);
   const [substitutions, setSubstitutions] = useState<SubstitutionItem[]>([]);
   const [substitutionError, setSubstitutionError] = useState('');
+  /** Dlaczego przy zestawie nie ma czego zamienić (kable, brak samych zestawów) — z bazy. */
+  const [substitutionMessage, setSubstitutionMessage] = useState('');
+  const [substitutionSources, setSubstitutionSources] = useState<SubstitutionSource[]>([]);
   const [substitutionQuantities, setSubstitutionQuantities] = useState<Record<string, string>>({});
   const [selectedSubstitutionQty, setSelectedSubstitutionQty] = useState(1);
   const [savingSubstitution, setSavingSubstitution] = useState(false);
@@ -128,7 +145,7 @@ export default function ReserveEquipmentModal({
   const [loadingSubstitutions, setLoadingSubstitutions] = useState(false);
   const [showRequiredComponentsModal, setShowRequiredComponentsModal] = useState(false);
   const [requiredComponents, setRequiredComponents] = useState<RequiredComponent[]>([]);
-  const [selectedSubstitutionId, setSelectedSubstitutionId] = useState<string | null>(null);
+  const [selectedSubstitutionKey, setSelectedSubstitutionKey] = useState<string | null>(null);
   const { showSnackbar } = useSnackbar();
   const dispatch = useDispatch();
 
@@ -138,6 +155,8 @@ export default function ReserveEquipmentModal({
     setCurrentConflictItem(null);
     setSubstitutions([]);
     setSubstitutionError('');
+    setSubstitutionMessage('');
+    setSubstitutionSources([]);
     if (open && offerId) {
       setEquipmentError('');
       setResourceIssues([]);
@@ -272,61 +291,37 @@ export default function ReserveEquipmentModal({
       setLoadingSubstitutions(true);
       setSubstitutions([]);
       setSubstitutionError('');
-  
-      let warehouseCategoryId = item.warehouse_category_id;
-  
-      if (!warehouseCategoryId && item.item_type === 'item') {
-        const { data: itemData, error: itemError } = await supabase
-          .from('equipment_items')
-          .select('warehouse_category_id')
-          .eq('id', item.item_id)
-          .single();
-  
-        if (itemError) throw itemError;
-        warehouseCategoryId = itemData?.warehouse_category_id;
-      }
-  
-      if (!warehouseCategoryId) {
-        setSubstitutions([]);
-        return;
-      }
-  
-      const { data, error } = await supabase
-        .from('equipment_items')
-        .select('id, name, brand, model, thumbnail_url, warehouse_category_id')
-        .eq('warehouse_category_id', warehouseCategoryId)
-        .neq('id', item.item_id)
-        .order('name');
-  
+      setSubstitutionMessage('');
+      setSubstitutionSources([]);
+
+      // Zamienniki z tej samej kategorii magazynu z dostępnością w terminie eventu; przy zestawie — jego brakującego sprzętu.
+      const { data, error } = await supabase.rpc('get_offer_reservation_substitutes', {
+        p_offer_id: offerId,
+        p_item_type: item.item_type,
+        p_item_id: item.item_id,
+        p_package_id: packageMode ? selectedPackageId : null,
+      });
       if (error) throw error;
-  
-      const itemsWithAvailability = await Promise.all(
-        (data || []).map(async (substitute) => {
-          const { count, error: countError } = await supabase
-            .from('equipment_units')
-            .select('*', { count: 'exact', head: true })
-            .eq('equipment_id', substitute.id)
-            .eq('status', 'available');
+      const reply = (data || {}) as { message?: string | null; sources?: SubstitutionSource[]; substitutes?: SubstitutionItem[] };
+      const found = (reply.substitutes || []).map((sub) => ({
+        ...sub,
+        available_qty: Math.max(0, Math.floor(Number(sub.available) || 0)),
+        suggested: Math.max(0, Math.ceil(Number(sub.suggested) || 0)),
+      }));
+      const components = new Map<string, RequiredComponent[]>();
+      for (const sub of found) {
+        if (!components.has(sub.id)) components.set(sub.id, await checkRequiredComponents(sub.id));
+      }
+      const available = found
+        .map((sub) => ({ ...sub, required_components: components.get(sub.id) || [] }))
+        .filter((sub) => sub.available_qty > 0);
 
-          if (countError) throw countError;
-
-          const requiredComponents = await checkRequiredComponents(substitute.id);
-
-          return {
-            ...substitute,
-            available_qty: count || 0,
-            required_components: requiredComponents,
-          };
-        })
-      );
-
-      const available = itemsWithAvailability.filter(
-        (sub) => sub.available_qty > 0
-      );
-
+      setSubstitutionMessage(reply.message || '');
+      setSubstitutionSources(reply.sources || []);
       setSubstitutions(available);
       setSubstitutionQuantities(Object.fromEntries(available.map((sub) => [
-        sub.id, String(Math.min(sub.available_qty, Math.max(1, item.required_qty))),
+        sub.key,
+        String(Math.min(sub.available_qty, Math.max(1, item.item_type === 'kit' ? sub.suggested : item.required_qty))),
       ])));
     } catch (err: any) {
       console.error('Error loading substitutions:', err);
@@ -407,10 +402,10 @@ export default function ReserveEquipmentModal({
     }
   };
 
-  const handleSelectSubstitution = async (substitutionId: string) => {
+  const handleSelectSubstitution = async (substitutionKey: string) => {
     if (!currentConflictItem || substitutionBusyRef.current) return;
-    const quantity = Number(substitutionQuantities[substitutionId]);
-    const substitute = substitutions.find((sub) => sub.id === substitutionId);
+    const quantity = Number(substitutionQuantities[substitutionKey]);
+    const substitute = substitutions.find((sub) => sub.key === substitutionKey);
     if (!substitute || !Number.isInteger(quantity) || quantity < 1 || quantity > substitute.available_qty) {
       showSnackbar('Podaj pełną liczbę sztuk od 1 do dostępnej ilości.', 'error');
       return;
@@ -418,30 +413,32 @@ export default function ReserveEquipmentModal({
     substitutionBusyRef.current = true;
     setSavingSubstitution(true);
     try {
-      const required = await checkRequiredComponents(substitutionId);
+      const required = await checkRequiredComponents(substitute.id);
       setSelectedSubstitutionQty(quantity);
       if (required.length > 0) {
-        setSelectedSubstitutionId(substitutionId);
+        setSelectedSubstitutionKey(substitutionKey);
         setRequiredComponents(required);
         setShowRequiredComponentsModal(true);
         return;
       }
-      await saveSubstitution(substitutionId, quantity);
+      await saveSubstitution(substitutionKey, quantity);
     } finally {
       substitutionBusyRef.current = false;
       setSavingSubstitution(false);
     }
   };
 
-  const saveSubstitution = async (substitutionId: string, quantity: number = selectedSubstitutionQty) => {
-    if (!currentConflictItem) return;
+  const saveSubstitution = async (substitutionKey: string, quantity: number = selectedSubstitutionQty) => {
+    const substitute = substitutions.find((sub) => sub.key === substitutionKey);
+    if (!currentConflictItem || !substitute) return;
 
     try {
+      // Przy zestawie zastępowany jest jego brakujący sprzęt — zestaw rozkłada się wtedy na sprzęt (`get_offer_selected_equipment`).
       const { error: deleteError } = await supabase
         .from('offer_equipment_substitutions')
         .delete()
         .eq('offer_id', offerId)
-        .eq('from_item_id', currentConflictItem.item_id);
+        .eq('from_item_id', substitute.replaces_id);
 
       if (deleteError) throw deleteError;
 
@@ -449,18 +446,23 @@ export default function ReserveEquipmentModal({
         .from('offer_equipment_substitutions')
         .insert({
           offer_id: offerId,
-          from_item_id: currentConflictItem.item_id,
-          to_item_id: substitutionId,
+          from_item_id: substitute.replaces_id,
+          to_item_id: substitute.id,
           qty: quantity,
         });
 
       if (error) throw error;
 
-      showSnackbar(`Zapisano zamiennik: ${quantity} szt.`, 'success');
+      showSnackbar(
+        currentConflictItem.item_type === 'kit'
+          ? `Zapisano zamiennik: ${quantity} szt. Zestaw „${currentConflictItem.item_name}” rozłożono na sprzęt.`
+          : `Zapisano zamiennik: ${quantity} szt.`,
+        'success',
+      );
       setShowSubstitutionModal(false);
       setShowRequiredComponentsModal(false);
       setCurrentConflictItem(null);
-      setSelectedSubstitutionId(null);
+      setSelectedSubstitutionKey(null);
       setRequiredComponents([]);
       await loadEquipment();
     } catch (err: any) {
@@ -470,7 +472,7 @@ export default function ReserveEquipmentModal({
   };
 
   const handleAddRequiredComponents = async () => {
-    if (!selectedSubstitutionId || !offerId || substitutionBusyRef.current) return;
+    if (!selectedSubstitutionKey || !offerId || substitutionBusyRef.current) return;
     substitutionBusyRef.current = true;
     setSavingSubstitution(true);
 
@@ -516,7 +518,7 @@ export default function ReserveEquipmentModal({
         }
       }
 
-      await saveSubstitution(selectedSubstitutionId);
+      await saveSubstitution(selectedSubstitutionKey);
       showSnackbar('Dodano wymagane komponenty', 'success');
     } catch (err: any) {
       console.error('Error adding required components:', err);
@@ -987,13 +989,17 @@ export default function ReserveEquipmentModal({
               ) : substitutions.length === 0 ? (
                 <div className="rounded-lg border border-yellow-500/20 bg-yellow-500/10 p-4">
                   <p className="text-sm text-yellow-400">
-                    Nie znaleziono dostępnych zamienników w tej kategorii.
+                    {substitutionMessage || (currentConflictItem.item_type === 'kit' && substitutionSources.length > 0
+                      ? `Brakuje: ${substitutionSources.map((source) => `${source.name} — ${source.missing} szt.`).join(', ')}. Nie znaleziono dostępnych zamienników w tej kategorii.`
+                      : 'Nie znaleziono dostępnych zamienników w tej kategorii.')}
                   </p>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <p className="mb-4 text-sm text-[#e5e4e2]/60">
-                    Zastępujesz {currentConflictItem.required_qty} szt. Wybierz zamiennik i podaj jego ilość — nie musi być taka sama.
+                    {currentConflictItem.item_type === 'kit'
+                      ? `W zestawie brakuje: ${substitutionSources.map((source) => `${source.name} — ${source.missing} szt.`).join(', ')}. Wybrany zamiennik zastąpi brakujący sprzęt, a zestaw zostanie rozłożony na pojedynczy sprzęt.`
+                      : `Zastępujesz ${currentConflictItem.required_qty} szt. Wybierz zamiennik i podaj jego ilość — nie musi być taka sama.`}
                   </p>
                   {substitutions.map((sub) => {
                     const hasRequiredComponents =
@@ -1001,7 +1007,7 @@ export default function ReserveEquipmentModal({
 
                     return (
                       <div
-                        key={sub.id}
+                        key={sub.key}
                         className={`rounded-lg border ${
                           hasRequiredComponents
                             ? 'border-yellow-500/20 bg-yellow-500/5'
@@ -1036,6 +1042,7 @@ export default function ReserveEquipmentModal({
                               )}
                             </div>
                             {(sub.brand || sub.model) && <div title={`${sub.brand || ''} ${sub.model || ''}`} className="truncate text-xs text-[#e5e4e2]/50">{sub.brand} {sub.model}</div>}
+                            {currentConflictItem.item_type === 'kit' && <div title={`Zamiast: ${sub.replaces_name}`} className="truncate text-xs text-[#e5e4e2]/50">Zamiast: {sub.replaces_name}</div>}
                             <div className="text-xs text-green-400 sm:hidden">Dostępne: {sub.available_qty} szt.</div>
                           </div>
                           <div className="hidden shrink-0 whitespace-nowrap text-xs text-green-400 sm:block">Dostępne: {sub.available_qty} szt.</div>
@@ -1045,16 +1052,16 @@ export default function ReserveEquipmentModal({
                               type="number" min={1} max={sub.available_qty} step={1}
                               aria-label={`Ilość zamiennika: ${sub.name}`}
                               title="Ilość zamiennika"
-                              value={substitutionQuantities[sub.id] ?? ''}
+                              value={substitutionQuantities[sub.key] ?? ''}
                               disabled={savingSubstitution}
-                              onChange={(event) => setSubstitutionQuantities((previous) => ({ ...previous, [sub.id]: event.target.value }))}
+                              onChange={(event) => setSubstitutionQuantities((previous) => ({ ...previous, [sub.key]: event.target.value }))}
                               className="h-9 w-14 rounded-lg border border-white/10 bg-black/20 px-2 text-sm text-[#e5e4e2] focus:outline-none focus:bg-white/10 sm:w-16"
                             />
                           </label>
                           <button
                             type="button"
-                            disabled={savingSubstitution || !Number.isInteger(Number(substitutionQuantities[sub.id])) || Number(substitutionQuantities[sub.id]) < 1 || Number(substitutionQuantities[sub.id]) > sub.available_qty}
-                            onClick={() => void handleSelectSubstitution(sub.id)}
+                            disabled={savingSubstitution || !Number.isInteger(Number(substitutionQuantities[sub.key])) || Number(substitutionQuantities[sub.key]) < 1 || Number(substitutionQuantities[sub.key]) > sub.available_qty}
+                            onClick={() => void handleSelectSubstitution(sub.key)}
                             className="h-9 shrink-0 rounded-lg bg-[#d3bb73] px-2 text-xs font-medium text-[#0f1119] hover:bg-[#c4ac64] disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 sm:text-sm"
                           >{savingSubstitution ? 'Zapisuję…' : 'Wybierz'}</button>
                         </div>
@@ -1097,7 +1104,7 @@ export default function ReserveEquipmentModal({
                 onClick={() => {
                   setShowRequiredComponentsModal(false);
                   setRequiredComponents([]);
-                  setSelectedSubstitutionId(null);
+                  setSelectedSubstitutionKey(null);
                 }}
                 className="rounded-lg p-2 text-[#e5e4e2]/60 transition-colors hover:bg-[#e5e4e2]/10 hover:text-[#e5e4e2]"
               >
@@ -1183,7 +1190,7 @@ export default function ReserveEquipmentModal({
                 onClick={() => {
                   setShowRequiredComponentsModal(false);
                   setRequiredComponents([]);
-                  setSelectedSubstitutionId(null);
+                  setSelectedSubstitutionKey(null);
                 }}
                 className="rounded-lg px-4 py-2 text-sm text-[#e5e4e2]/60 transition-colors hover:bg-[#e5e4e2]/10 hover:text-[#e5e4e2]"
               >
@@ -1193,11 +1200,11 @@ export default function ReserveEquipmentModal({
                 <button
                   disabled={savingSubstitution}
                   onClick={async () => {
-                    if (!selectedSubstitutionId || substitutionBusyRef.current) return;
+                    if (!selectedSubstitutionKey || substitutionBusyRef.current) return;
                     substitutionBusyRef.current = true;
                     setSavingSubstitution(true);
                     try {
-                      await saveSubstitution(selectedSubstitutionId);
+                      await saveSubstitution(selectedSubstitutionKey);
                     } finally {
                       substitutionBusyRef.current = false;
                       setSavingSubstitution(false);

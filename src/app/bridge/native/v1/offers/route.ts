@@ -92,7 +92,7 @@ export const maxDuration = 300;
  * treść oferty, `translate-offer`). Sam PDF generuje `/bridge/offers/generate-pdf` (postęp w strumieniu, jak w CRM).
  * Czynności (`src/lib/native/offerActions.ts`): GET op=emailSetup&id=… | linkChoices&id=…&kind=event|inquiry&search=… |
  * eventSetup&id=…; POST op=emailPreview | emailAI | emailSend | link | draftRevision | eventCreate. Akceptacja z wydarzeniem
- * i rezerwacja sprzętu (`src/lib/native/offerReservation.ts`): GET op=reservation&id=…&package=… | substitutes&id=…&item=…;
+ * i rezerwacja sprzętu (`src/lib/native/offerReservation.ts`): GET op=reservation&id=…&package=… | substitutes&id=…&item=…&type=…&package=…;
  * POST op=substitutionSave | reservationConfirm. Kreator nowej oferty (`src/lib/native/offerWizard.ts`): GET op=wizardEvents |
  * wizardSetup&event=…; POST op=wizardPreview | wizardCreate | wizardContact | wizardAssumptionsAI {eventId, items, goal, guestCount,
  * productNames, instructions, generateGoal} („Zaproponuj z AI” przed utworzeniem oferty) | wizardSuggest {eventId, items, guestCount,
@@ -139,7 +139,8 @@ export async function GET(request: Request) {
       case 'linkChoices': return nativeJson(await offerLinkChoices(ctx, url.searchParams.get('id') || '', url.searchParams.get('kind') || 'event', url.searchParams.get('search') || ''));
       case 'eventSetup': return nativeJson(await offerEventSetup(ctx, url.searchParams.get('id') || ''));
       case 'reservation': return nativeJson(await offerReservation(ctx, url.searchParams.get('id') || '', url.searchParams.get('package')));
-      case 'substitutes': return nativeJson(await offerSubstitutes(ctx, url.searchParams.get('id') || '', url.searchParams.get('item') || ''));
+      case 'substitutes': return nativeJson(await offerSubstitutes(ctx, url.searchParams.get('id') || '', url.searchParams.get('item') || '',
+        url.searchParams.get('type'), url.searchParams.get('package')));
       case 'wizardEvents': return nativeJson(await offerWizardEvents(ctx));
       case 'wizardSetup': return nativeJson(await offerWizardSetup(ctx, url.searchParams.get('event') || ''));
       case 'templates': return nativeJson(await offerTemplatesState(ctx));

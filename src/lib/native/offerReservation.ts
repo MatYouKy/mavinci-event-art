@@ -6,7 +6,8 @@ import { eventConfirmationPreview, sendEventConfirmation } from './eventCard';
 /*
  * Oferty na Macu, część D3 — akceptacja oferty z wydarzeniem i rezerwacja sprzętu jak `ReserveEquipmentModal`: wybór
  * akceptowanego pakietu, kontrola konfiguracji pozycji z pakietami, sprzęt z dostępnością w terminie wydarzenia
- * (`get_offer_equipment_for_reservation`), zamienniki z tej samej kategorii magazynu (z wymaganymi komponentami),
+ * (`get_offer_equipment_for_reservation`), zamienniki z tej samej kategorii magazynu z dostępnością w terminie
+ * (`get_offer_reservation_substitutes`, przy zestawie — jego brakującego sprzętu; z wymaganymi komponentami),
  * akceptowanie braków, opcjonalne potwierdzenie realizacji dla klienta i zapis `reserve_selected_equipment`.
  */
 
@@ -92,11 +93,9 @@ async function equipmentOf(ctx: NativeContext, offerId: string, packageId: strin
  */
 export async function offerReservation(ctx: NativeContext, id: string, requestedPackage: string | null) {
   const offerId = uuid(id);
-  const { offer, packages, packageMode } = await context(ctx, offerId);
-  const packageId = packageMode
-    ? (packages.find((pkg) => pkg.id === requestedPackage)?.id || packages.find((pkg) => pkg.id === offer.accepted_package_id)?.id
-      || packages.find((pkg) => pkg.recommended)?.id || packages[0]?.id || null)
-    : null;
+  const offerContext = await context(ctx, offerId);
+  const { offer, packages, packageMode } = offerContext;
+  const packageId = packageOf(offerContext, requestedPackage);
   const variants = packageMode
     ? packages.find((pkg) => pkg.id === packageId)?.variants || []
     : ((offer.offer_items || []) as Row[]).map((item) => text(item.product_variant?.name)).filter(Boolean);
@@ -152,58 +151,105 @@ async function requiredComponents(ctx: NativeContext, equipmentId: string): Prom
   }).filter((component) => component.equipmentId || component.kitId || component.cableId);
 }
 
-async function availableUnits(ctx: NativeContext, equipmentId: string) {
-  const { count, error } = await ctx.supabase.from('equipment_units').select('*', { count: 'exact', head: true })
-    .eq('equipment_id', equipmentId).eq('status', 'available');
-  if (error) fail('Nie udało się pobrać zamienników. Spróbuj ponownie.');
-  return count || 0;
+type Substitute = {
+  id: string; key: string; name: string; brand: string; model: string; thumbnailUrl: string | null; available: number;
+  replacesId: string; replacesName: string; suggested: number;
+};
+
+/**
+ * Zamienniki z bazy (`get_offer_reservation_substitutes`): brakujący sprzęt pozycji — przy zestawie jego brakujący sprzęt —
+ * i aktywny sprzęt z tej samej kategorii magazynu z liczbą sztuk dostępnych w terminie eventu (reguła okna rezerwacji).
+ */
+async function substitutesOf(ctx: NativeContext, offerId: string, type: 'item' | 'kit', itemId: string, packageId: string | null) {
+  const { data, error } = await ctx.supabase.rpc('get_offer_reservation_substitutes', {
+    p_offer_id: offerId, p_item_type: type, p_item_id: itemId, p_package_id: packageId,
+  });
+  if (error) fail(error.message || 'Nie udało się pobrać zamienników. Spróbuj ponownie.');
+  const reply = (data || {}) as Row;
+  const substitutes: Substitute[] = ((reply.substitutes || []) as Row[]).map((row) => ({
+    id: String(row.id), key: text(row.key) || String(row.id), name: text(row.name), brand: text(row.brand), model: text(row.model),
+    thumbnailUrl: row.thumbnail_url || null, available: Math.max(0, Math.floor(Number(row.available) || 0)),
+    replacesId: String(row.replaces_id), replacesName: text(row.replaces_name), suggested: Math.max(0, Math.ceil(Number(row.suggested) || 0)),
+  }));
+  const sources = ((reply.sources || []) as Row[]).map((row) => ({
+    id: String(row.id), name: text(row.name), required: Number(row.required) || 0, missing: Number(row.missing) || 0,
+  }));
+  return { message: text(reply.message) || null, sources, substitutes };
 }
 
-/** „Rozwiąż konflikt”: dostępny sprzęt z tej samej kategorii magazynu (bez zestawów — jak w CRM). */
-export async function offerSubstitutes(ctx: NativeContext, id: string, itemId: string) {
-  const offerId = uuid(id);
-  await context(ctx, offerId);
-  const equipmentId = uuid(itemId, 'Nieprawidłowy sprzęt.');
-  const { data: item, error } = await ctx.supabase.from('equipment_items').select('warehouse_category_id').eq('id', equipmentId).maybeSingle();
+/** Rodzaj pozycji okna rezerwacji: starsza aplikacja nie przesyła go — wtedy sprzęt albo zestaw po identyfikatorze. */
+async function itemType(ctx: NativeContext, value: unknown, itemId: string): Promise<'item' | 'kit'> {
+  if (value === 'item' || value === 'kit') return value;
+  const { data, error } = await ctx.supabase.from('equipment_items').select('id').eq('id', itemId).maybeSingle();
   if (error) fail('Nie udało się pobrać zamienników. Spróbuj ponownie.');
-  const category = (item as Row | null)?.warehouse_category_id;
-  if (!category) return { substitutes: [] };
-  const { data, error: listError } = await ctx.supabase.from('equipment_items').select('id, name, brand, model, thumbnail_url, warehouse_category_id')
-    .eq('warehouse_category_id', category).neq('id', equipmentId).order('name');
-  if (listError) fail('Nie udało się pobrać zamienników. Spróbuj ponownie.');
-  const rows = await Promise.all(((data || []) as Row[]).map(async (row) => ({
-    id: String(row.id), name: text(row.name), brand: text(row.brand), model: text(row.model), thumbnailUrl: row.thumbnail_url || null,
-    available: await availableUnits(ctx, String(row.id)),
-    components: await requiredComponents(ctx, String(row.id)),
-  })));
-  return { substitutes: rows.filter((row) => row.available > 0) };
+  return data ? 'item' : 'kit';
+}
+
+/** Pakiet okna rezerwacji: wskazany, zaakceptowany, polecany albo pierwszy (jak `offerReservation`). */
+function packageOf(context: { offer: Row; packages: { id: string; recommended: boolean }[]; packageMode: boolean }, requested: string | null) {
+  const { offer, packages, packageMode } = context;
+  return packageMode
+    ? (packages.find((pkg) => pkg.id === requested)?.id || packages.find((pkg) => pkg.id === offer.accepted_package_id)?.id
+      || packages.find((pkg) => pkg.recommended)?.id || packages[0]?.id || null)
+    : null;
 }
 
 /**
- * Zapis zamiennika (poprzedni dla tego sprzętu jest zastępowany); `addComponents` — wymagane komponenty trafiają do sprzętu
- * wydarzenia jako zarezerwowane (ilość na sztukę zamiennika albo stała).
+ * „Rozwiąż konflikt”: zamienniki z tej samej kategorii magazynu z dostępnością w terminie eventu i wymaganymi komponentami.
+ * Przy zestawie — zamienniki jego brakującego sprzętu (zapis rozkłada zestaw na sprzęt), `message` — gdy nie da się zamienić.
+ */
+export async function offerSubstitutes(ctx: NativeContext, id: string, itemId: string, type: string | null, requestedPackage: string | null) {
+  const offerId = uuid(id);
+  const offerContext = await context(ctx, offerId);
+  const source = uuid(itemId, 'Nieprawidłowy sprzęt.');
+  const kind = await itemType(ctx, type, source);
+  const result = await substitutesOf(ctx, offerId, kind, source, packageOf(offerContext, requestedPackage));
+  const components = new Map<string, Component[]>();
+  for (const substitute of result.substitutes) {
+    if (!components.has(substitute.id)) components.set(substitute.id, await requiredComponents(ctx, substitute.id));
+  }
+  return {
+    itemType: kind,
+    message: result.message,
+    sources: result.sources,
+    substitutes: result.substitutes.map((substitute) => ({ ...substitute, components: components.get(substitute.id) || [] })),
+  };
+}
+
+/**
+ * Zapis zamiennika (poprzedni dla tego samego sprzętu jest zastępowany); przy zestawie zamieniany jest jego brakujący sprzęt
+ * (`componentId`), a zestaw rozkłada się na sprzęt (`get_offer_selected_equipment`). `addComponents` — wymagane komponenty
+ * trafiają do sprzętu wydarzenia jako zarezerwowane (ilość na sztukę zamiennika albo stała).
  */
 export async function saveOfferSubstitution(ctx: NativeContext, body: Row) {
   const offerId = uuid(body.id);
-  const { offer } = await context(ctx, offerId);
+  const offerContext = await context(ctx, offerId);
+  const { offer } = offerContext;
   const fromId = uuid(body.fromItemId, 'Nieprawidłowy sprzęt.');
   const toId = uuid(body.toItemId, 'Wybierz zamiennik.');
+  const componentId = body.componentId ? uuid(body.componentId, 'Nieprawidłowy sprzęt.') : null;
   const quantity = Number(body.quantity);
-  const available = await availableUnits(ctx, toId);
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > available) fail('Podaj pełną liczbę sztuk od 1 do dostępnej ilości.');
+  const kind = await itemType(ctx, body.itemType, fromId);
+  const packageId = packageOf(offerContext, body.packageId ? text(body.packageId) : null);
+  const { substitutes } = await substitutesOf(ctx, offerId, kind, fromId, packageId);
+  const matches = substitutes.filter((substitute) => substitute.id === toId && (!componentId || substitute.replacesId === componentId));
+  if (matches.length > 1) fail('Wybierz sprzęt zestawu, który zastępujesz — zaktualizuj aplikację.');
+  const target = matches[0];
+  if (!target) fail('Ten zamiennik nie jest już dostępny w terminie eventu. Odśwież listę zamienników.');
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > target.available) fail('Podaj pełną liczbę sztuk od 1 do dostępnej ilości.');
   if (body.addComponents === true) {
     for (const component of await requiredComponents(ctx, toId)) {
       const count = component.fixed ? component.quantity : component.quantity * quantity;
-      const target = component.equipmentId ? { equipment_id: component.equipmentId } : component.kitId ? { kit_id: component.kitId } : { cable_id: component.cableId };
-      const { error } = await ctx.supabase.from('event_equipment').insert({ event_id: offer.event_id, ...target, quantity: count, status: 'reserved', offer_id: offerId });
+      const row = component.equipmentId ? { equipment_id: component.equipmentId } : component.kitId ? { kit_id: component.kitId } : { cable_id: component.cableId };
+      const { error } = await ctx.supabase.from('event_equipment').insert({ event_id: offer.event_id, ...row, quantity: count, status: 'reserved', offer_id: offerId });
       if (error) fail(error.message || 'Błąd podczas dodawania komponentów');
     }
   }
-  const { error: deleteError } = await ctx.supabase.from('offer_equipment_substitutions').delete().eq('offer_id', offerId).eq('from_item_id', fromId);
+  const { error: deleteError } = await ctx.supabase.from('offer_equipment_substitutions').delete().eq('offer_id', offerId).eq('from_item_id', target.replacesId);
   if (deleteError) fail(deleteError.message || 'Błąd podczas zapisywania substytucji');
-  const { error } = await ctx.supabase.from('offer_equipment_substitutions').insert({ offer_id: offerId, from_item_id: fromId, to_item_id: toId, qty: quantity });
+  const { error } = await ctx.supabase.from('offer_equipment_substitutions').insert({ offer_id: offerId, from_item_id: target.replacesId, to_item_id: toId, qty: quantity });
   if (error) fail(error.message || 'Błąd podczas zapisywania substytucji');
-  return offerReservation(ctx, offerId, body.packageId ? text(body.packageId) : null);
+  return offerReservation(ctx, offerId, packageId);
 }
 
 // MARK: Akceptacja i rezerwacja
