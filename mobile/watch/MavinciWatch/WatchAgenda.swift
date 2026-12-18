@@ -110,8 +110,16 @@ enum WatchTime {
         if allDay {
             return calendar.isDate(start, inSameDayAs: lastMoment) ? "cały dzień" : "do " + shortDay.string(from: lastMoment)
         }
-        if calendar.isDate(start, inSameDayAs: lastMoment) { return clock.string(from: start) + "–" + clock.string(from: end) }
+        if calendar.isDate(start, inSameDayAs: lastMoment) || endsSameNight(start: start, end: end) {
+            return clock.string(from: start) + "–" + clock.string(from: end)
+        }
         return clock.string(from: start) + " – " + shortDay.string(from: end) + " " + clock.string(from: end)
+    }
+
+    /// Koniec następnego dnia najpóźniej o 06:00 (np. 19:00–02:00) — ta sama noc, bez daty końca (decyzja 18.12.2026).
+    static func endsSameNight(start: Date, end: Date) -> Bool {
+        guard let nextDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: start)) else { return false }
+        return end > nextDay && end <= nextDay.addingTimeInterval(6 * 3600)
     }
 
     /// Termin w szczegółach: „środa, 26.11 · 12:00–14:00”, „pt. 4.12 18:00 – sob. 5.12 02:00”.

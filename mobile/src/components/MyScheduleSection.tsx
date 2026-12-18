@@ -16,6 +16,7 @@ import { colors, spacing, typography, borderRadius } from '../theme';
  * „Mój plan” na pulpicie — te same dane co oś czasu na pulpicie CRM (get_employee_schedule,
  * migracja 20261109140000_employee_schedule.sql): wydarzenia, fazy, spotkania, kontakty w zapytaniach,
  * zadania z terminem, oddzwonienia i nieobecności. Dziś albo dziś i dwa kolejne dni; na telefonie — lista godzin.
+ * Wydarzenie przez północ kończące się do 06:00 — jedna pozycja w dniu rozpoczęcia (po północy „Trwa”, póki trwa).
  * Starsza baza bez funkcji → sekcja ukryta.
  */
 
@@ -100,8 +101,31 @@ function dayTitle(day: Date, today: Date) {
   return `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)} · ${date}`;
 }
 
+/** Godzina, do której (włącznie) koniec następnego dnia liczy się jeszcze jako „ta sama noc”. */
+const NIGHT_END_HOUR = 6;
+
+/**
+ * Wydarzenie przez północ (np. 19:00–02:00): zaczyna się jednego dnia i kończy następnego najpóźniej o 06:00.
+ * W szybkim podglądzie to jedna pozycja w dniu rozpoczęcia, nie dwie (decyzja 18.12.2026).
+ */
+function isOvernight(item: Item) {
+  if (item.allDay) return false;
+  const nextDay = addDays(startOfDay(item.start), 1).getTime();
+  return item.end > nextDay && item.end <= nextDay + NIGHT_END_HOUR * 60 * 60 * 1000;
+}
+
+/** Czy pozycja ma się pojawić w dniu [dayStart, dayEnd). Nocna — w dniu rozpoczęcia, a po północy tylko dopóki trwa. */
+function showsOnDay(item: Item, dayStart: number, dayEnd: number, now: number) {
+  if (!(item.start < dayEnd && item.end > dayStart)) return false;
+  if (!isOvernight(item) || item.start >= dayStart) return true;
+  return now >= dayStart && now < item.end;
+}
+
 function itemTime(item: Item, dayStart: number) {
   if (item.allDay) return 'cały dzień';
+  if (isOvernight(item)) {
+    return item.start < dayStart ? `Trwa · do ${time(item.end)}` : `${time(item.start)}–${time(item.end)}`;
+  }
   const from = item.start < dayStart ? 'od wczoraj' : time(item.start);
   const to = item.end > dayStart + DAY ? 'dalej' : time(item.end);
   return `${from}–${to}`;
@@ -141,7 +165,7 @@ export default function MyScheduleSection({ refreshKey }: { refreshKey: number }
     const start = day.getTime();
     const end = addDays(day, 1).getTime();
     const dayItems = items
-      .filter((item) => item.start < end && item.end > start)
+      .filter((item) => showsOnDay(item, start, end, now))
       .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start - b.start);
     return { day, start, items: dayItems };
   });

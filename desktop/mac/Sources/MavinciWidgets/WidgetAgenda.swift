@@ -223,7 +223,7 @@ struct AgendaWidgetView: View {
     private func moment(_ item: AgendaItem) -> String {
         if item.ongoing(at: now) {
             if item.allDay { return "Dziś · cały dzień" }
-            let until = WidgetTime.calendar.isDate(item.end, inSameDayAs: now)
+            let until = WidgetTime.calendar.isDate(item.end, inSameDayAs: now) || Self.endsSameNight(item)
                 ? WidgetTime.clock.string(from: item.end)
                 : WidgetTime.day(item.end.addingTimeInterval(-1), now: now)
             return "Teraz · do \(until)"
@@ -234,6 +234,14 @@ struct AgendaWidgetView: View {
         }
         let day = WidgetTime.day(item.start, now: now)
         return item.allDay ? "\(day) · cały dzień" : "\(day), \(WidgetTime.clock.string(from: item.start))"
+    }
+
+    /// Koniec następnego dnia najpóźniej o 06:00 (np. 19:00–02:00) — „Teraz · do 02:00” zamiast „do Jutro” (decyzja 18.12.2026).
+    private static func endsSameNight(_ item: AgendaItem) -> Bool {
+        if item.allDay { return false }
+        let calendar = WidgetTime.calendar
+        guard let nextDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: item.start)) else { return false }
+        return item.end > nextDay && item.end <= nextDay.addingTimeInterval(6 * 3600)
     }
 
     /// Godzina w wierszu: „14:00”, „Teraz”, „Cały dzień”.
