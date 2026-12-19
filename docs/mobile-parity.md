@@ -4009,3 +4009,8 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **CRM i Mac**: przy „Potwierdź kwotę netto w pozycjach”, „Ekipa bez stawki”, „Pojazdy bez kosztu paliwa” i „Kwota źródłowa … zmieniła się” — „Pokaż pozycje”: okno tylko z tymi pozycjami (Potwierdź netto, Zmień netto, notatka); przy podsumowaniu czekającym na zatwierdzenie — „Zwróć do poprawy” w tym oknie (uwaga podpowiedziana), przy zatwierdzonym — „Otwórz ponownie”. Brak przychodu / udziały ≠ 100% — „Przejdź do …”. Opis: `docs/event-commissions.md`.
 - **Telefon**: „Pokaż pozycje” rozwija te pozycje pod komunikatem (bez okna w oknie), z tymi samymi czynnościami i „Zwróć do poprawy” / „Otwórz ponownie”.
 - **Serwer**: bez zmian (pozycje rozpoznaje wspólny `eventSettlement.ts`; Mac — `SettlementFixKind`).
+
+## u521 — Podsumowanie eventu: pozycje zablokowane mówią, co zrobić
+
+- **CRM, Mac i telefon**: gdy podsumowanie czeka na zatwierdzenie albo jest zatwierdzone, nad listą pozycji jest powód i przycisk („Zwróć do poprawy” z podpowiedzianą uwagą / „Otwórz ponownie”; bez uprawnień — sama informacja). Pozycja „Do potwierdzenia netto” (i ze zmienioną kwotą źródłową) ma ten sam przycisk przy sobie; po zwrocie — „Potwierdź netto” w tym samym miejscu. Mac: Przychody, Koszty i Prowizje w „Rozliczeniu”. Opis: `docs/event-commissions.md`.
+- **Serwer**: bez zmian.

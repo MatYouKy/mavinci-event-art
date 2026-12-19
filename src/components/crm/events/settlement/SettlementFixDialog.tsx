@@ -1,5 +1,5 @@
 'use client';
-import { CheckCircle2, Info, RotateCcw, Undo2 } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import EventStepDialog from '../steps/EventStepDialog';
 import {
   SETTLEMENT_FIX_HINTS,
@@ -12,7 +12,8 @@ import {
 } from '@/lib/events/settlement/eventSettlement';
 import SettlementLineRow, { type AskConfirm } from './SettlementLineRow';
 import type { SettlementMutate } from './useEventSettlement';
-import { dangerButtonClass, secondaryButtonClass } from './settlementUi';
+import SettlementLockNotice from './SettlementLockNotice';
+import { secondaryButtonClass } from './settlementUi';
 
 /** Pozycje z komunikatu podsumowania: rodzaj, klucze w chwili otwarcia i treść komunikatu (podpowiedź uwagi przy zwrocie). */
 export type SettlementFixRequest = { kind: SettlementFixKind; keys: string[]; message: string };
@@ -56,29 +57,8 @@ export default function SettlementFixDialog({
   return (
     <EventStepDialog open wide title={SETTLEMENT_FIX_TITLES[fix.kind]} description={fix.message} onClose={onClose} busy={disabled}>
       <div className="space-y-4">
-        {blocker === 'return' && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-400/10 px-3 py-2.5 text-sm text-amber-100">
-            <span className="min-w-0 flex-1">Podsumowanie czeka na zatwierdzenie — pozycje zmienisz po zwrocie do poprawy.</span>
-            <button type="button" disabled={disabled} onClick={() => onReturn(fix.message)} className={dangerButtonClass}>
-              <Undo2 className="h-4 w-4" aria-hidden />
-              Zwróć do poprawy
-            </button>
-          </div>
-        )}
-        {blocker === 'reopen' && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-400/10 px-3 py-2.5 text-sm text-amber-100">
-            <span className="min-w-0 flex-1">Podsumowanie jest zatwierdzone — pozycje zmienisz po ponownym otwarciu.</span>
-            <button type="button" disabled={disabled} onClick={onReopen} className={secondaryButtonClass}>
-              <RotateCcw className="h-4 w-4" aria-hidden />
-              Otwórz ponownie
-            </button>
-          </div>
-        )}
-        {blocker === 'waiting' && (
-          <p className="flex items-start gap-2 rounded-lg bg-white/[0.04] px-3 py-2.5 text-sm text-[#e5e4e2]/70">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#d3bb73]" aria-hidden />
-            Podsumowanie czeka na zatwierdzenie — pozycje zmienisz, gdy administrator zwróci je do poprawy.
-          </p>
+        {blocker && (
+          <SettlementLockNotice lock={blocker} disabled={disabled} onReturn={() => onReturn(fix.message)} onReopen={onReopen} />
         )}
         {!blocker && settlement.can_edit && remaining > 0 && <p className="text-sm text-[#e5e4e2]/70">{SETTLEMENT_FIX_HINTS[fix.kind]}</p>}
         {!blocker && settlement.can_edit && remaining === 0 && (

@@ -1,17 +1,21 @@
 'use client';
 import { useState, type FormEvent } from 'react';
-import { Check, Loader2, Pencil, RotateCcw, StickyNote, Trash2 } from 'lucide-react';
+import { Check, Loader2, Lock, Pencil, RotateCcw, StickyNote, Trash2, Undo2 } from 'lucide-react';
 import {
   SETTLEMENT_CASH_HINT,
   SETTLEMENT_CASH_LABEL,
   SETTLEMENT_CATEGORY_HINTS,
   SETTLEMENT_CATEGORY_LABELS,
+  SETTLEMENT_LINE_LOCK_TEXT,
   SETTLEMENT_SOURCE_LABELS,
   formatPln,
   settlementLineCanEdit,
+  settlementLineNeedsAction,
+  settlementLineReturnNote,
   type SettlementCategory,
   type SettlementEditableField,
   type SettlementLine,
+  type SettlementLock,
 } from '@/lib/events/settlement/eventSettlement';
 import SettlementSwitch from './SettlementSwitch';
 import type { SettlementConfirmRequest } from './SettlementConfirmDialog';
@@ -37,6 +41,8 @@ export default function SettlementLineRow({
   mutate,
   askConfirm,
   onEditManual,
+  lock = null,
+  onUnlock,
 }: {
   eventId: string;
   line: SettlementLine;
@@ -49,6 +55,10 @@ export default function SettlementLineRow({
   mutate: SettlementMutate;
   askConfirm: AskConfirm;
   onEditManual: (line: SettlementLine) => void;
+  /** Podsumowanie czeka na zatwierdzenie albo jest zatwierdzone — pozycja do potwierdzenia mówi, co zrobić (u521). */
+  lock?: SettlementLock | null;
+  /** Zwrot do poprawy (z podpowiedzią uwagi) albo ponowne otwarcie — zależnie od `lock`. */
+  onUnlock?: (note: string) => void;
 }) {
   const [editingNet, setEditingNet] = useState(false);
   const [netText, setNetText] = useState('');
@@ -380,6 +390,19 @@ export default function SettlementLineRow({
             <button type="button" disabled={disabled} onClick={resetOverride} className={smallButtonClass} title="Usuń zmiany tej pozycji">
               <RotateCcw className="h-3.5 w-3.5" aria-hidden />
               Przywróć automatyczne
+            </button>
+          )}
+        </div>
+      )}
+
+      {!canEdit && lock && settlementLineNeedsAction(line) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-[#e5e4e2]/60">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-amber-200/80" aria-hidden />
+          <span className="min-w-0">{SETTLEMENT_LINE_LOCK_TEXT[lock]}</span>
+          {lock !== 'waiting' && onUnlock && (
+            <button type="button" disabled={disabled} onClick={() => onUnlock(settlementLineReturnNote(line))} className={smallButtonClass}>
+              {lock === 'return' ? <Undo2 className="h-3.5 w-3.5" aria-hidden /> : <RotateCcw className="h-3.5 w-3.5" aria-hidden />}
+              {lock === 'return' ? 'Zwróć do poprawy' : 'Otwórz ponownie'}
             </button>
           )}
         </div>

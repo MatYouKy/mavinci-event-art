@@ -710,14 +710,44 @@ export function settlementMessageTarget(message: string): SettlementMessageTarge
 }
 
 /**
- * Co blokuje zmianę pozycji w oknie „Pokaż pozycje”: podsumowanie czeka na zatwierdzenie (zwrot do poprawy — administrator)
- * albo jest zatwierdzone (ponowne otwarcie); `null` — pozycje można zmieniać albo osoba ich nie zmienia.
+ * Dlaczego pozycji nie da się zmienić: podsumowanie czeka na zatwierdzenie (`return` — osoba może je zwrócić do poprawy,
+ * `waiting` — czeka na administratora) albo jest zatwierdzone (`reopen` — osoba może je otworzyć ponownie).
  */
-export function settlementFixBlocker(settlement: Pick<EventSettlement, 'status' | 'can_edit' | 'can_return' | 'can_reopen'>): 'return' | 'reopen' | 'waiting' | null {
+export type SettlementLock = 'return' | 'reopen' | 'waiting';
+
+/**
+ * Blokada pozycji — okno „Pokaż pozycje” (u520), pasek nad listą pozycji i pozycje do potwierdzenia (u521); `null` — pozycje
+ * można zmieniać albo osoba ich nie zmienia.
+ */
+export function settlementFixBlocker(settlement: Pick<EventSettlement, 'status' | 'can_edit' | 'can_return' | 'can_reopen'>): SettlementLock | null {
   if (settlement.can_edit) return null;
   if (settlement.status === 'submitted') return settlement.can_return ? 'return' : 'waiting';
   if (settlement.status === 'approved' && settlement.can_reopen) return 'reopen';
   return null;
+}
+
+/** Pasek nad listą pozycji i okno „Pokaż pozycje” (Mac: `SettlementLock.text`). */
+export const SETTLEMENT_LOCK_TEXT: Record<SettlementLock, string> = {
+  return: 'Podsumowanie czeka na zatwierdzenie — pozycje zmienisz po zwrocie do poprawy.',
+  reopen: 'Podsumowanie jest zatwierdzone — pozycje zmienisz po ponownym otwarciu.',
+  waiting: 'Podsumowanie czeka na zatwierdzenie — pozycje zmienisz, gdy administrator zwróci je do poprawy.',
+};
+
+/** Przy pozycji, która czeka na potwierdzenie, gdy podsumowania nie da się zmienić (Mac: `SettlementLock.lineText`). */
+export const SETTLEMENT_LINE_LOCK_TEXT: Record<SettlementLock, string> = {
+  return: 'Potwierdzisz po zwrocie podsumowania do poprawy.',
+  reopen: 'Zmienisz po ponownym otwarciu podsumowania.',
+  waiting: 'Potwierdzisz, gdy administrator zwróci podsumowanie do poprawy.',
+};
+
+/** Pozycja czeka na potwierdzenie netto albo jej kwota źródłowa się zmieniła — przy blokadzie dostaje przycisk odblokowania. */
+export function settlementLineNeedsAction(line: Pick<SettlementLine, 'needs_confirmation' | 'source_changed'>): boolean {
+  return line.needs_confirmation || line.source_changed;
+}
+
+/** Podpowiedź uwagi przy zwrocie do poprawy z pozycji (osoba, która wysłała podsumowanie, dostaje ją w powiadomieniu). */
+export function settlementLineReturnNote(line: Pick<SettlementLine, 'name' | 'needs_confirmation'>): string {
+  return `${line.needs_confirmation ? 'Do potwierdzenia netto' : 'Zmieniona kwota źródłowa'}: ${line.name}`;
 }
 
 /**

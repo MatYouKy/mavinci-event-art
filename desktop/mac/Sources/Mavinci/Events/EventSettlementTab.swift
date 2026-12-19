@@ -157,6 +157,48 @@ struct SettlementFix: Identifiable {
     var message: String
 }
 
+/// Dlaczego pozycji nie da się zmienić (u521; jak `settlementFixBlocker` i `SETTLEMENT_LOCK_TEXT` w CRM): podsumowanie czeka
+/// na zatwierdzenie (zwrot do poprawy albo czekanie na administratora) albo jest zatwierdzone (ponowne otwarcie).
+enum SettlementLock {
+    case giveBack, reopen, waiting
+
+    static func of(_ s: Settlement) -> SettlementLock? {
+        if s.can_edit { return nil }
+        if s.status == "submitted" { return s.can_return ? .giveBack : .waiting }
+        if s.status == "approved" && s.can_reopen { return .reopen }
+        return nil
+    }
+
+    /// Pasek nad listą pozycji i okno „Pokaż pozycje”.
+    var text: String {
+        switch self {
+        case .giveBack: return "Podsumowanie czeka na zatwierdzenie — pozycje zmienisz po zwrocie do poprawy."
+        case .reopen: return "Podsumowanie jest zatwierdzone — pozycje zmienisz po ponownym otwarciu."
+        case .waiting: return "Podsumowanie czeka na zatwierdzenie — pozycje zmienisz, gdy administrator zwróci je do poprawy."
+        }
+    }
+
+    /// Przy pozycji, która czeka na potwierdzenie.
+    var lineText: String {
+        switch self {
+        case .giveBack: return "Potwierdzisz po zwrocie podsumowania do poprawy."
+        case .reopen: return "Zmienisz po ponownym otwarciu podsumowania."
+        case .waiting: return "Potwierdzisz, gdy administrator zwróci podsumowanie do poprawy."
+        }
+    }
+
+    var actionLabel: String { self == .giveBack ? "Zwróć do poprawy" : "Otwórz ponownie" }
+    var actionIcon: String { self == .giveBack ? "arrow.uturn.backward" : "arrow.counterclockwise" }
+
+    /// Pozycja czeka na potwierdzenie netto albo jej kwota źródłowa się zmieniła (`settlementLineNeedsAction`).
+    static func needsAction(_ line: Settlement.Line) -> Bool { line.needs_confirmation || line.source_changed }
+
+    /// Podpowiedź uwagi przy zwrocie do poprawy z pozycji (`settlementLineReturnNote`).
+    static func returnNote(_ line: Settlement.Line) -> String {
+        (line.needs_confirmation ? "Do potwierdzenia netto: " : "Zmieniona kwota źródłowa: ") + line.name
+    }
+}
+
 /// Etykiety i formatowanie jak `eventSettlement.ts` / `settlementUi.ts`.
 enum SettlementText {
     static let statuses = ["draft": "Wersja robocza", "submitted": "Czeka na zatwierdzenie", "approved": "Zatwierdzone"]
@@ -781,6 +823,9 @@ struct SettlementConfirm: Identifiable {
                     Button { manualEditor = "new" } label: { Label("Dodaj pozycję", systemImage: "plus") }.disabled(busy != nil || manualEditor != nil)
                 }
             }
+            if let lock = SettlementLock.of(s) {
+                SettlementLockBanner(lock: lock, busy: busy != nil) { unlockLines(s, s.issues.joined(separator: " ")) }
+            }
             if s.can_edit && manualEditor == "new" {
                 SettlementManualForm(store: store, eventID: eventID, line: nil, busy: busy, save: saveManual, mutate: mutate, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
             }
@@ -800,7 +845,8 @@ struct SettlementConfirm: Identifiable {
                         if s.can_edit && manualEditor == line.key {
                             SettlementManualForm(store: store, eventID: eventID, line: line, busy: busy, save: saveManual, mutate: mutate, linkSeller: { manualEditor = nil; sellerCost = true }) { manualEditor = nil }
                         } else {
-                            SettlementLineView(line: line, canEdit: s.can_edit, busy: busy, mutate: mutate, ask: { confirm = $0 }, editManual: { manualEditor = line.key })
+                            SettlementLineView(line: line, canEdit: s.can_edit, busy: busy, mutate: mutate, ask: { confirm = $0 }, editManual: { manualEditor = line.key },
+                                               lock: SettlementLock.of(s), unlock: { unlockLines(s, $0) })
                         }
                     }
                 }
@@ -811,6 +857,16 @@ struct SettlementConfirm: Identifiable {
 
     private func saveManual(_ payload: [String: JSONValue], _ edit: Bool) async -> Bool {
         await mutate("manual", "save_event_settlement_line", ["p_line": .object(payload)], edit ? "Pozycja zapisana." : "Pozycja dodana do podsumowania.")
+    }
+
+    /// Odblokowanie pozycji — z paska nad listą i z pozycji do potwierdzenia (u521): zwrot do poprawy z podpowiedzią uwagi
+    /// albo ponowne otwarcie.
+    private func unlockLines(_ s: Settlement, _ note: String) {
+        switch SettlementLock.of(s) {
+        case .giveBack: confirm = returnConfirm(initial: note)
+        case .reopen: confirm = reopenConfirm()
+        case .waiting, nil: break
+        }
     }
 
     // MARK: Wynik
@@ -1086,20 +1142,8 @@ struct SettlementConfirm: Identifiable {
     @ViewBuilder private func content(_ s: Settlement) -> some View {
         let lines: [Settlement.Line] = fix.keys.compactMap { key in s.lines.first { $0.key == key } }
         let remaining: Int = fix.kind.lines(s.lines).count
-        if !s.can_edit && s.status == "submitted" && s.can_return {
-            notice("Podsumowanie czeka na zatwierdzenie — pozycje zmienisz po zwrocie do poprawy.") {
-                Button(role: .destructive) { confirm = returnRequest(fix.message) } label: {
-                    Label("Zwróć do poprawy", systemImage: "arrow.uturn.backward")
-                }
-                .disabled(busy != nil)
-            }
-        } else if !s.can_edit && s.status == "submitted" {
-            Label("Podsumowanie czeka na zatwierdzenie — pozycje zmienisz, gdy administrator zwróci je do poprawy.", systemImage: "info.circle")
-                .font(.callout).foregroundStyle(.secondary)
-        } else if !s.can_edit && s.status == "approved" && s.can_reopen {
-            notice("Podsumowanie jest zatwierdzone — pozycje zmienisz po ponownym otwarciu.") {
-                Button { confirm = reopenRequest() } label: { Label("Otwórz ponownie", systemImage: "arrow.counterclockwise") }.disabled(busy != nil)
-            }
+        if let lock = SettlementLock.of(s) {
+            SettlementLockBanner(lock: lock, busy: busy != nil) { confirm = lock == .giveBack ? returnRequest(fix.message) : reopenRequest() }
         } else if s.can_edit && remaining > 0 {
             Text(fix.kind.hint).font(.callout).foregroundStyle(.secondary)
         } else if s.can_edit {
@@ -1113,16 +1157,30 @@ struct SettlementConfirm: Identifiable {
             SettlementLineView(line: line, canEdit: s.can_edit, busy: busy, mutate: mutate, ask: { confirm = $0 }, editManual: {})
         }
     }
+}
 
-    private func notice<Action: View>(_ text: String, @ViewBuilder action: () -> Action) -> some View {
-        HStack(spacing: 10) {
-            Label(text, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(CrmTheme.rgb(0xfcd34d))
+/// Dlaczego pozycji nie da się zmienić i przycisk, który to zmienia (u521; `SettlementLockNotice` w CRM) — nad listą pozycji
+/// i w oknie „Pokaż pozycje”.
+@MainActor private struct SettlementLockBanner: View {
+    let lock: SettlementLock
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        if lock == .waiting {
+            Label(lock.text, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            action()
+        } else {
+            HStack(spacing: 10) {
+                Label(lock.text, systemImage: "lock.fill").font(.callout).foregroundStyle(CrmTheme.rgb(0xfcd34d))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(role: lock == .giveBack ? ButtonRole.destructive : nil, action: action) { Label(lock.actionLabel, systemImage: lock.actionIcon) }
+                    .disabled(busy)
+            }
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(CrmTheme.rgb(0xf59e0b).opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(CrmTheme.rgb(0xf59e0b).opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -1135,6 +1193,10 @@ struct SettlementConfirm: Identifiable {
     let mutate: (String, String, [String: JSONValue], String?) async -> Bool
     let ask: (SettlementConfirm) -> Void
     let editManual: () -> Void
+    /// Podsumowanie czeka na zatwierdzenie albo jest zatwierdzone — pozycja do potwierdzenia mówi, co zrobić (u521).
+    var lock: SettlementLock? = nil
+    /// Zwrot do poprawy (z podpowiedzią uwagi) albo ponowne otwarcie — zależnie od `lock`.
+    var unlock: (String) -> Void = { _ in }
     @Environment(\.crmTheme) private var theme
     @State private var editingNet = false
     @State private var netText = ""
@@ -1238,6 +1300,7 @@ struct SettlementConfirm: Identifiable {
                 Text("Zmienione: " + who + (line.updated_at.map { " · " + SettlementText.date($0, time: true) } ?? "")).font(.caption2).foregroundStyle(.secondary)
             }
             if showControls { controls(showCategorySwitch) }
+            if !canEdit, let lock, SettlementLock.needsAction(line) { lockRow(lock) }
             if showCategorySwitch { Text(SettlementText.hints[line.category] ?? "").font(.caption2).foregroundStyle(.secondary) }
             if editingNet { netForm }
             if editingNote { noteForm }
@@ -1252,6 +1315,16 @@ struct SettlementConfirm: Identifiable {
         let to: String = SettlementText.pln(line.suggested_net)
         let extra: String = canEdit && !can("confirm") && can("net") ? " Wpisz kwotę ponownie („Zmień netto”) albo przywróć wartości automatyczne." : ""
         return "Kwota źródła zmieniła się z " + from + " na " + to + " — potwierdź ponownie." + extra
+    }
+
+    private func lockRow(_ lock: SettlementLock) -> some View {
+        HStack(spacing: 8) {
+            Label(lock.lineText, systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
+            if lock != .waiting {
+                Button { unlock(SettlementLock.returnNote(line)) } label: { Label(lock.actionLabel, systemImage: lock.actionIcon) }
+                    .controlSize(.small).disabled(disabled)
+            }
+        }
     }
 
     private func tag(_ text: String, _ color: Color) -> some View {

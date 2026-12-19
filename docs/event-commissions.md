@@ -51,6 +51,13 @@ Przy braku przychodu i udziałach ≠ 100% — „Przejdź do przychodów” / �
 rozpoznaje `settlementMessageFix` / `settlementFixLines` (`eventSettlement.ts`, Mac: `SettlementFixKind`) tymi samymi warunkami co
 `event_settlement_compute`. Nagłówek listy przy podsumowaniu czekającym na zatwierdzenie: „Do uzupełnienia przed zatwierdzeniem”.
 
+**Pozycje zablokowane (u521):** gdy podsumowania nie da się zmienić, lista pozycji (CRM, Mac — Przychody, Koszty, Prowizje;
+telefon) zaczyna się paskiem z powodem i przyciskiem: czeka na zatwierdzenie — „Zwróć do poprawy” (uwaga podpowiedziana listą
+„Do uzupełnienia”), zatwierdzone — „Otwórz ponownie”, czeka na administratora — sama informacja. Pozycja do potwierdzenia netto albo
+ze zmienioną kwotą źródłową ma ten sam przycisk przy sobie (uwaga: „Do potwierdzenia netto: <pozycja>”) — po zwrocie pojawiają się przy
+niej „Potwierdź netto” i „Zmień netto”. Wspólne: `settlementFixBlocker`, `SETTLEMENT_LOCK_TEXT`, `settlementLineNeedsAction`
+(Mac: `SettlementLock`).
+
 Administrator jako sprzedawca wydarzenia nie ma prowizji od sprzedaży: pozycja w prowizjach ma znacznik `is_admin` (`private.employee_is_crm_admin` — rola, poziom dostępu albo uprawnienie „admin”), podsumowanie nie dodaje ostrzeżenia „… nie ma włączonej prowizji od sprzedaży”, a CRM, Mac i aplikacja pokazują przy nim „Administrator — bez prowizji od sprzedaży”. Ostrzeżenie dla pozostałych pracowników bez włączonej prowizji — bez zmian.
 
 ## Ochrona i historia

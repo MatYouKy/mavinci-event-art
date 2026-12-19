@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { FilePlus2, Plus } from 'lucide-react';
 import {
   formatPln,
+  settlementFixBlocker,
   settlementLinesBySection,
   type EventSettlement,
   type SettlementCategory,
@@ -10,6 +11,8 @@ import {
   type SettlementTotals,
 } from '@/lib/events/settlement/eventSettlement';
 import ManualLineForm from './ManualLineForm';
+import { askReopenSettlement, askReturnSettlement } from './SettlementActionBar';
+import SettlementLockNotice from './SettlementLockNotice';
 import SettlementLineRow, { type AskConfirm } from './SettlementLineRow';
 import type { SettlementMutate } from './useEventSettlement';
 import { accentButtonClass } from './settlementUi';
@@ -42,6 +45,13 @@ export default function SettlementLinesTable({
   const [manualEditor, setManualEditor] = useState<SettlementLine | 'new' | null>(null);
   const sections = settlementLinesBySection(settlement.lines);
   const canEdit = settlement.can_edit;
+  // Podsumowanie czeka na zatwierdzenie albo jest zatwierdzone — pasek z powodem i przyciskiem; pozycje do potwierdzenia
+  // dostają ten sam przycisk (u521). Uwaga przy zwrocie — podpowiedziana listą „Do uzupełnienia” albo nazwą pozycji.
+  const lock = settlementFixBlocker(settlement);
+  const unlock = (note: string) => {
+    if (lock === 'return') askReturnSettlement(eventId, mutate, askConfirm, note);
+    else if (lock === 'reopen') askReopenSettlement(eventId, mutate, askConfirm);
+  };
 
   return (
     <section aria-labelledby="settlement-lines-heading" className="rounded-xl bg-white/5 p-4 sm:p-5">
@@ -74,6 +84,17 @@ export default function SettlementLinesTable({
           </div>
         )}
       </div>
+
+      {lock && (
+        <div className="mt-4">
+          <SettlementLockNotice
+            lock={lock}
+            disabled={Boolean(busy)}
+            onReturn={() => unlock(settlement.issues.join(' '))}
+            onReopen={() => unlock('')}
+          />
+        </div>
+      )}
 
       {canEdit && manualEditor === 'new' && (
         <div className="mt-4">
@@ -119,6 +140,8 @@ export default function SettlementLinesTable({
                       mutate={mutate}
                       askConfirm={askConfirm}
                       onEditManual={setManualEditor}
+                      lock={lock}
+                      onUnlock={unlock}
                     />
                   ),
                 )}

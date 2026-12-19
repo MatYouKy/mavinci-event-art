@@ -14,6 +14,8 @@ import {
   type EventSettlement,
   SALES_SHARE_SOURCE_LABELS,
   SETTLEMENT_FIX_HINTS,
+  SETTLEMENT_LINE_LOCK_TEXT,
+  SETTLEMENT_LOCK_TEXT,
   SETTLEMENT_CASH_LABEL,
   SETTLEMENT_CATEGORY_HINTS,
   SETTLEMENT_CATEGORY_LABELS,
@@ -25,6 +27,7 @@ import {
   type SettlementCategory,
   type SettlementExternalCommission,
   type SettlementLine,
+  type SettlementLock,
   type SettlementStatus,
   type SettlementTotals,
   formatPercent,
@@ -34,6 +37,8 @@ import {
   settlementApprovedDirectly,
   settlementFixBlocker,
   settlementFixLines,
+  settlementLineNeedsAction,
+  settlementLineReturnNote,
   settlementLinesBySection,
   settlementMessageFix,
   settlementSelfApproval,
@@ -460,9 +465,37 @@ export function SummaryTab({
   const showSubmitHint = canEdit && !data.can_submit && data.status === 'draft';
   const hasWorkflow = canSubmit || selfApproval || data.can_approve || data.can_return || data.can_reopen || showSubmitHint;
 
-  /** Pozycja z czynnościami — na liście pozycji i pod komunikatem („Pokaż pozycje”, u520). */
-  const lineCard = (line: SettlementLine) => (
+  // Podsumowanie czeka na zatwierdzenie albo jest zatwierdzone — powód i przycisk nad listą pozycji i pod komunikatem;
+  // pozycje do potwierdzenia dostają ten sam przycisk (u521).
+  const lineLock = settlementFixBlocker(data);
+  const unlock = (note: string) => {
+    if (lineLock === 'return') giveBack(note);
+    else if (lineLock === 'reopen') reopen();
+  };
+  /** Powód blokady pozycji i przycisk — `note` podpowiada uwagę przy zwrocie do poprawy. */
+  const lockNotice = (note: string) => {
+    if (!lineLock) return null;
+    if (lineLock === 'waiting') return <Banner icon="info" color={INFO_TEXT}>{SETTLEMENT_LOCK_TEXT.waiting}</Banner>;
+    return (
+      <View style={{ gap: 6 }}>
+        <Banner icon="lock" color={WARNING_TEXT}>{SETTLEMENT_LOCK_TEXT[lineLock]}</Banner>
+        <View style={styles.actions}>
+          {lineLock === 'return'
+            ? <SmallButton label="Zwróć do poprawy" icon="corner-up-left" danger disabled={busy} onPress={() => giveBack(note)} />
+            : <SmallButton label="Otwórz ponownie" icon="rotate-ccw" disabled={busy} onPress={reopen} />}
+        </View>
+      </View>
+    );
+  };
+
+  /**
+   * Pozycja z czynnościami — na liście pozycji i pod komunikatem („Pokaż pozycje”, u520). Na liście (`withLock`) pozycja
+   * do potwierdzenia przy blokadzie dostaje przycisk odblokowania (u521); pod komunikatem jest on już nad pozycjami.
+   */
+  const lineCard = (line: SettlementLine, withLock = false) => (
     <LineCard key={line.key} line={line} canEdit={canEdit} disabled={busy}
+      lock={withLock ? lineLock : null}
+      onUnlock={unlock}
       onToggle={(next) => toggleIncluded(line, next)}
       onCash={(next) => toggleCash(line, next)}
       onCategory={(category) => changeCategory(line, category)}
@@ -479,7 +512,6 @@ export function SummaryTab({
     const kind = settlementMessageFix(text);
     const fixLines = kind ? settlementFixLines(data.lines, kind) : [];
     const open = openFix === text && fixLines.length > 0;
-    const blocker = settlementFixBlocker(data);
     return (
       <View key={`${kindOf}-${index}`} style={{ gap: 6 }}>
         <View style={styles.bulletRow}>
@@ -495,23 +527,9 @@ export function SummaryTab({
         )}
         {open && kind && (
           <View style={{ gap: 6 }}>
-            {blocker === 'return' && (
-              <View style={styles.actions}>
-                <Text style={[styles.hint, styles.flex]}>Podsumowanie czeka na zatwierdzenie — pozycje zmienisz po zwrocie do poprawy.</Text>
-                <SmallButton label="Zwróć do poprawy" icon="corner-up-left" danger disabled={busy} onPress={() => giveBack(text)} />
-              </View>
-            )}
-            {blocker === 'reopen' && (
-              <View style={styles.actions}>
-                <Text style={[styles.hint, styles.flex]}>Podsumowanie jest zatwierdzone — pozycje zmienisz po ponownym otwarciu.</Text>
-                <SmallButton label="Otwórz ponownie" icon="rotate-ccw" disabled={busy} onPress={reopen} />
-              </View>
-            )}
-            {blocker === 'waiting' && (
-              <Text style={styles.hint}>Podsumowanie czeka na zatwierdzenie — pozycje zmienisz, gdy administrator zwróci je do poprawy.</Text>
-            )}
-            {!blocker && canEdit && <Text style={styles.hint}>{SETTLEMENT_FIX_HINTS[kind]}</Text>}
-            {fixLines.map(lineCard)}
+            {lockNotice(text)}
+            {!lineLock && canEdit && <Text style={styles.hint}>{SETTLEMENT_FIX_HINTS[kind]}</Text>}
+            {fixLines.map((line) => lineCard(line))}
           </View>
         )}
       </View>
@@ -658,13 +676,14 @@ export function SummaryTab({
           <SmallButton label="Dodaj pozycję" icon="plus" disabled={busy} onPress={() => setManual('new')} />
         </View>
       )}
+      {lockNotice(data.issues.join(' '))}
       {settlementLinesBySection(data.lines).map((section) => (
         <View key={section.id} style={styles.group}>
           <View style={styles.groupHead}>
             <Text style={styles.groupTitle}>{section.label} ({section.lines.length})</Text>
             <Text style={styles.groupTotal}>{formatPln(totals[SECTION_TOTAL[section.id]])}</Text>
           </View>
-          {section.lines.length === 0 ? <Text style={styles.empty}>Brak pozycji.</Text> : section.lines.map(lineCard)}
+          {section.lines.length === 0 ? <Text style={styles.empty}>Brak pozycji.</Text> : section.lines.map((line) => lineCard(line, true))}
         </View>
       ))}
     </View>
@@ -878,7 +897,7 @@ export function SummaryTab({
 
 /** Pozycja podsumowania z korektami (pola, które baza pozwala zmienić: `editable`). */
 function LineCard({
-  line, canEdit, disabled, onToggle, onCash, onCategory, onConfirmNet, onNet, onNote, onEditManual, onDeleteManual, onReset,
+  line, canEdit, disabled, onToggle, onCash, onCategory, onConfirmNet, onNet, onNote, onEditManual, onDeleteManual, onReset, lock = null, onUnlock,
 }: {
   line: SettlementLine;
   /** Podsumowanie w wersji roboczej i osoba może je zmieniać (can_edit z bazy). */
@@ -894,6 +913,10 @@ function LineCard({
   onEditManual: () => void;
   onDeleteManual: () => void;
   onReset: () => void;
+  /** Podsumowanie czeka na zatwierdzenie albo jest zatwierdzone — pozycja do potwierdzenia mówi, co zrobić (u521). */
+  lock?: SettlementLock | null;
+  /** Zwrot do poprawy (z podpowiedzią uwagi) albo ponowne otwarcie — zależnie od `lock`. */
+  onUnlock?: (note: string) => void;
 }) {
   const manual = line.source_type === 'manual';
   const can = (field: Parameters<typeof settlementLineCanEdit>[1]) => canEdit && settlementLineCanEdit(line, field);
@@ -988,6 +1011,16 @@ function LineCard({
           {manual && can('name') && <SmallButton label="Edytuj" icon="edit-2" disabled={disabled} onPress={onEditManual} />}
           {manual && can('delete') && <SmallButton label="Usuń" icon="trash-2" danger disabled={disabled} onPress={onDeleteManual} />}
           {!manual && !!line.line_id && <SmallButton label="Przywróć automatyczne" icon="rotate-ccw" disabled={disabled} onPress={onReset} />}
+        </View>
+      )}
+      {!canEdit && !!lock && settlementLineNeedsAction(line) && (
+        <View style={styles.actions}>
+          <Feather name="lock" size={12} color={WARNING_TEXT} />
+          <Text style={[styles.metaSoft, styles.flex]}>{SETTLEMENT_LINE_LOCK_TEXT[lock]}</Text>
+          {lock !== 'waiting' && !!onUnlock && (
+            <SmallButton label={lock === 'return' ? 'Zwróć do poprawy' : 'Otwórz ponownie'} icon={lock === 'return' ? 'corner-up-left' : 'rotate-ccw'}
+              disabled={disabled} onPress={() => onUnlock(settlementLineReturnNote(line))} />
+          )}
         </View>
       )}
       {showCategorySwitch && <Text style={styles.metaSoft}>{SETTLEMENT_CATEGORY_HINTS[line.category]}</Text>}
