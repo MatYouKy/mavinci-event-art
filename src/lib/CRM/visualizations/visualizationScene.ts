@@ -31,7 +31,7 @@ import {
 } from './visualizationScenery';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
-  BEE_EYE_K10, BSW_350, bswHeight, bswModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
+  BEE_EYE_K10, BSW_350, bswHeight, bswModel, REVUE_150, revueHeight, revueModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
   fixtureSpec, gravityPoleFor, GRAVITY, GRAVITY_PLATE_TOP, STAND_POLES, STAND_POLE_KINDS, gravityPole, type StandPole,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
   stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TowerBase, type TrussBase,
@@ -2475,6 +2475,10 @@ export const isBeeEye = (item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneC
 export const isBsw = (item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneCatalogEntry | null | undefined) =>
   item.kind === 'fixture' && fixtureKind(item.params.type) === 'moving_head' && bswModel(entry) !== null;
 
+/** Reflektor profilowy Stairville RevueLED 150 Profile (u531, projektor) — bryła, obrys i wysokość z instrukcji i zdjęć producenta. */
+export const isRevue = (item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneCatalogEntry | null | undefined) =>
+  item.kind === 'fixture' && fixtureKind(item.params.type) === 'gobo' && revueModel(entry) !== null;
+
 /** Głowa ruchoma z opisu (u499: SHEHDS 19x15, IMRELAX 300 W) — model bryły, obrys i wysokość z `HEAD_MODELS`; inna — `null`. */
 export const sceneHeadModel = (item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneCatalogEntry | null | undefined) =>
   item.kind === 'fixture' && fixtureKind(item.params.type) === 'moving_head' ? headModel(entry) : null;
@@ -2483,10 +2487,12 @@ export const sceneHeadModel = (item: Pick<SceneItem, 'kind' | 'params'>, entry: 
 export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null): SceneShape {
   const p = item.params;
   // Claypaky A.leda B-EYE K10 (u470): obrys z rysunku producenta (podstawa 360 mm, jarzmo 358 mm), nie z karty.
-  // Stairville BSW-350 LED (u498): obrys z rysunku Thomann (422 × 265 mm). Głowy z opisu (u499) — z `HEAD_MODELS`.
+  // Stairville BSW-350 LED (u498): obrys z rysunku Thomann (422 × 265 mm). Głowy z opisu (u499) — z `HEAD_MODELS`. Stairville
+  // RevueLED 150 Profile (u531): 360 × 643 mm z instrukcji (niżej — od tyłu do ramki filtra względem osi pałąka).
   const head = sceneHeadModel(item, entry);
   const size = head ? headModelSize(head) : isBeeEye(item, entry) ? { w: BEE_EYE_K10.width, d: BEE_EYE_K10.base.d, h: BEE_EYE_K10.height }
-    : isBsw(item, entry) ? { w: BSW_350.width, d: BSW_350.base.d, h: BSW_350.height } : entry?.size_m ?? DEFAULT_SIZE;
+    : isBsw(item, entry) ? { w: BSW_350.width, d: BSW_350.base.d, h: BSW_350.height }
+    : isRevue(item, entry) ? { w: REVUE_150.width, d: REVUE_150.depth, h: REVUE_150.height } : entry?.size_m ?? DEFAULT_SIZE;
   if (item.kind === 'table_round') {
     const r = num(p.diameter, 1.8) / 2;
     return { type: 'circle', center: { x: item.x, y: item.y }, radius: r + (num(p.seats, 0) > 0 ? CHAIR_ZONE_M : 0), inner: r };
@@ -2603,6 +2609,13 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       break;
     case 'speaker_line':
       x0 = -0.06; x1 = 0.06; y0 = -num(p.length, 8) / 2; y1 = -y0;
+      break;
+    case 'fixture':
+      // Stairville RevueLED 150 Profile (u531): od tyłu obudowy do czoła ramki filtra względem osi pałąka (punktu montażu).
+      if (isRevue(item, entry)) {
+        x0 = -REVUE_150.rear;
+        x1 = REVUE_150.front;
+      }
       break;
     case 'speaker': {
       // Meyer Sound: obrys skrzyń, ramy i uchwytów z olinowania (`visualizationMeyer.ts`).
@@ -2853,10 +2866,12 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     }
     case 'fixture': {
       // Portman P1 / P2 EVO (u439): wysokość z rysunku producenta (P2 stojąca — z podstawą i przedłużką z zestawu); A.leda B-EYE
-      // K10 (u470) — z rysunku Claypaky, z pochyleniem głowicy.
+      // K10 (u470) — z rysunku Claypaky, z pochyleniem głowicy; RevueLED 150 Profile (u531) — z pochyleniem, z dźwigniami noży.
       const portman = fixtureKind(p.type) === 'retro' ? portmanHeight(portmanModel(entry), String(p.mount ?? 'standing')) : null;
       const head = sceneHeadModel(item, entry);
-      const beeEye = head ? headModelHeight(head, fixtureAim(item).tilt) : isBeeEye(item, entry) ? beeEyeHeight(fixtureAim(item).tilt) : isBsw(item, entry) ? bswHeight(fixtureAim(item).tilt) : null;
+      const tilt = fixtureAim(item).tilt;
+      const beeEye = head ? headModelHeight(head, tilt) : isBeeEye(item, entry) ? beeEyeHeight(tilt) : isBsw(item, entry) ? bswHeight(tilt)
+        : isRevue(item, entry) ? revueHeight(tilt) : null;
       return p.mount === 'hanging' ? item.z : item.z + (portman ?? beeEye ?? size.h);
     }
     case 'table_round': case 'table_rect': return 0.76;

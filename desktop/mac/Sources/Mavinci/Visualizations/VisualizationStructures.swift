@@ -55,6 +55,9 @@ struct FixtureSpec: Equatable {
     var bsw: String? = nil
     /// Głowa ruchoma z opisu (u499, "wash1915" — SHEHDS 19x15, "imrelax300" — IMRELAX 300 W).
     var head: String? = nil
+    /// Reflektor profilowy Stairville RevueLED 150 Profile (u531, "revue150") z instrukcji i zdjęć producenta zamiast bryły
+    /// z wymiarów karty.
+    var revue: String? = nil
 
     static func of(_ entry: SceneCatalogEntry?) -> FixtureSpec {
         let light = entry?.light ?? [:]
@@ -64,7 +67,7 @@ struct FixtureSpec: Equatable {
         let checked = layout == "hex" || layout == "line" ? layout : nil
         return FixtureSpec(cells: cells, layout: checked, portman: SceneStructures.portman(entry), leds: SceneStructures.ledCount(entry),
                            beeEye: SceneStructures.beeEyeModel(entry), bsw: SceneStructures.bswModel(entry),
-                           head: SceneStructures.headModel(entry))
+                           head: SceneStructures.headModel(entry), revue: SceneStructures.revueModel(entry))
     }
 }
 
@@ -876,6 +879,7 @@ enum SceneStructures {
         if kind == "moving_head", spec.beeEye != nil { return beeEyeMeshes(mount: mount, aim: aim) }
         if kind == "moving_head", spec.bsw != nil { return bswMeshes(mount: mount, aim: aim) }
         if kind == "moving_head", let head = spec.head { return headModelMeshes(head, mount: mount, aim: aim) }
+        if kind == "gobo", spec.revue != nil { return revueMeshes(mount: mount, aim: aim) }
         let style = kind == "moving_head" ? (look == "cells" ? "cells" : "lens") : "cells"
         let hanging = mount == "hanging"
         let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
@@ -1622,6 +1626,157 @@ enum SceneStructures {
         return ([origin], dir, [origin], B.head.lens, B.head.lens)
     }
 
+    /// Model Stairville z karty (u531, jak `revueModel` w CRM): RevueLED 150 (Revue LED 150) i „Profile” / „Profil” w marce,
+    /// modelu albo nazwie — "revue150"; `nil` — inna lampa.
+    static func revueModel(_ entry: SceneCatalogEntry?) -> String? {
+        guard let entry else { return nil }
+        let text = "\(entry.brand ?? "") \(entry.model ?? "") \(entry.name)"
+        func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        return has(#"\brevue\s*-?\s*led\s*-?\s*150\b"#) && has(#"\bprofil"#) ? "revue150" : nil
+    }
+
+    /// Stairville RevueLED 150 Profile (u531, jak sekcja „Stairville RevueLED 150 Profile” w `visualizationStructures.ts`
+    /// i `REVUE_150` w `structures.py`) — z instrukcji Thomann (W × H × D 360 × 465 × 643 mm) i zdjęć produktu (widok z boku
+    /// z obrotu 360°, skala z długości 643 mm): bryła obrotowa wzdłuż osi świecenia (tylna obudowa Ø 196 mm z wentylatorem,
+    /// wyświetlaczem i uchwytami, szyjka, korpus Ø 203–208 mm z dźwigniami noży, tubus Ø 167 mm z pokrętłami ostrości, przód
+    /// Ø 205 mm), kwadratowa ramka filtra 205 × 205 mm z otworem na soczewkę Ø 132 mm, pałąk 246 mm z piastami i pokrętłami
+    /// blokady; oś pochylenia 266 mm przed tyłem i 361 mm nad poprzeczką. Stojąca — poprzeczka na z = 0.
+    enum Revue150 {
+        static let width = 0.36, height = 0.465, depth = 0.643
+        static let pivot = 0.3612, rear = 0.2662, front = 0.3768, body = 0.1017
+        /// Obrys bryły obrotowej od tyłu do ramki filtra: (x od osi pochylenia, promień) [m].
+        static let profile: [(Double, Double)] = [
+            (-0.2662, 0.0892), (-0.2621, 0.0963), (-0.2579, 0.098), (-0.1641, 0.098), (-0.1616, 0.0954), (-0.1574, 0.0879),
+            (-0.1532, 0.077), (-0.149, 0.0548), (-0.1465, 0.0255), (-0.1306, 0.0255), (-0.1281, 0.0607), (-0.1239, 0.0783),
+            (-0.1197, 0.0829), (-0.1155, 0.0883), (-0.1114, 0.0929), (-0.1072, 0.0984), (-0.103, 0.1009), (-0.0988, 0.1017),
+            (0.0477, 0.1017), (0.0561, 0.1038), (0.1147, 0.1038), (0.1189, 0.0988), (0.1482, 0.0835), (0.247, 0.0835),
+            (0.2487, 0.077), (0.2528, 0.0754), (0.257, 0.0758), (0.3115, 0.1009), (0.3173, 0.1026), (0.3508, 0.1026),
+        ]
+        static let lens = 0.066, frame = 0.1026, fan = 0.035
+        static let yoke = (half: 0.123, bar: 0.0067, arm: 0.02, hub: 0.0435, knob: 0.157)
+        static let loops = (x0: -0.2428, x1: -0.2185, r: 0.1381, half: 0.05, bar: 0.012)
+        static let shutters = (x: 0.0519, t: 0.004, tip: 0.18, half: 0.015)
+        static let focus = (x: 0.1691, r: 0.0085, from: 0.0795, top: 0.1034)
+
+        /// Punkty skrajne głowicy w płaszczyźnie x–z (od osi pochylenia, przed pochyleniem) — jak `revueReach` w CRM.
+        static func reach() -> [(Double, Double)] {
+            var pts: [(Double, Double)] = []
+            func pair(_ x: Double, _ z: Double) { pts += [(x, z), (x, -z)] }
+            for (x, r) in profile { pair(x, r) }
+            pair(profile[profile.count - 1].0, frame)
+            pair(front, frame)
+            pair(loops.x0, loops.r)
+            pair(loops.x1, loops.r)
+            pair(shutters.x - shutters.t / 2, shutters.tip)
+            pair(shutters.x + shutters.t / 2, shutters.tip)
+            pair(focus.x - focus.r, focus.top)
+            pair(focus.x + focus.r, focus.top)
+            pair(-rear - 0.002, fan)
+            return pts
+        }
+
+        /// Wysokość stojącej na pałąku (jak `revueHeight` w CRM): 0° — 541 mm, 90° — 738 mm.
+        static func top(tilt: Double) -> Double {
+            let t = Swift.max(-90, Swift.min(90, tilt)) * .pi / 180
+            let head = reach().map { $0.0 * sin(t) + $0.1 * cos(t) }.max() ?? 0
+            return pivot + Swift.max(yoke.hub, head)
+        }
+    }
+
+    /// Bryła RevueLED 150 Profile (u531, jak `revueMeshes` w CRM); `mount` — "hanging" (pod punktem montażu), "standing" albo "stand".
+    static func revueMeshes(mount: String, aim: FixtureAim?) -> [StructureMesh] {
+        let hanging = mount == "hanging"
+        let a = (aim ?? FixtureAim.defaults("gobo")).clamped("gobo")
+        let id = "fx:revue:150:\(hanging ? "h" : "s"):\(Int((a.tilt * 10).rounded()))"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            revueBuild(parts, a)
+            return parts.done(flip: hanging)
+        }
+    }
+
+    private static func revueBuild(_ parts: Pieces, _ aim: FixtureAim) {
+        let R = Revue150.self
+        let body = parts.of(fxBody), yokeP = parts.of(fxYoke), bezel = parts.of(fxBezel), glass = parts.of(fxLens)
+        let display = parts.of(fxDisplay)
+        let k = R.yoke, z = R.pivot
+        // Pałąk: poprzeczka na z = 0, ramiona zaokrąglone przy osi, piasty przy korpusie i pokrętła blokady na zewnątrz ramion.
+        yokeP.box(-k.arm, k.arm, -k.half, k.half, 0, k.bar)
+        let inner = k.half - k.bar
+        for side in [-1.0, 1.0] {
+            let a0 = side * inner, a1 = side * k.half
+            yokeP.box(-k.arm, k.arm, Swift.min(a0, a1), Swift.max(a0, a1), k.bar, z)
+            yokeP.frustum(SIMD3(0, a0, z), SIMD3(0, a1, z), k.arm, k.arm, 24)
+            yokeP.frustum(SIMD3(0, side * (R.body - 0.004), z), SIMD3(0, a0, z), k.hub, k.hub, 32)
+            let stem = side * (k.half + 0.014)
+            bezel.frustum(SIMD3(0, a1, z), SIMD3(0, stem, z), 0.007, 0.007, 12)
+            bezel.box(-0.012, 0.012, Swift.min(stem, side * k.knob), Swift.max(stem, side * k.knob), z - 0.032, z + 0.032)
+        }
+        // Głowica wzdłuż +x (przed pochyleniem): bryła obrotowa z obrysu, z tyłu wentylator, wyświetlacz (nad wentylatorem
+        // w wiszącej, jak na zdjęciach) i uchwyty.
+        let tilted = parts.mark()
+        let P = R.profile
+        for i in 0..<(P.count - 1) {
+            body.frustum(SIMD3(P[i].0, 0, z), SIMD3(P[i + 1].0, 0, z), P[i].1, P[i + 1].1, 32, caps: false)
+        }
+        body.disk(SIMD3(P[0].0, 0, z), SIMD3(-1, 0, 0), P[0].1, 32)
+        bezel.disk(SIMD3(-R.rear - 0.002, 0, z), SIMD3(-1, 0, 0), R.fan, 24)
+        display.box(-R.rear - 0.002, -R.rear, -0.025, 0.025, z - 0.065, z - 0.045)
+        let L = R.loops
+        for s in [-1.0, 1.0] {
+            let r0 = z + s * 0.09, r1 = z + s * L.r
+            for y in [-L.half, L.half - L.bar] { body.box(L.x0, L.x1, y, y + L.bar, Swift.min(r0, r1), Swift.max(r0, r1)) }
+            let b0 = z + s * (L.r - L.bar), b1 = z + s * L.r
+            body.box(L.x0, L.x1, -L.half, L.half, Swift.min(b0, b1), Swift.max(b0, b1))
+        }
+        // Dźwignie noży w płaszczyźnie noży (góra, dół, boki) i pokrętła ostrości na tubusie.
+        let S = R.shutters
+        let x0 = S.x - S.t / 2, x1 = S.x + S.t / 2
+        for s in [-1.0, 1.0] {
+            let r0 = s * (R.body - 0.007), r1 = s * S.tip
+            bezel.box(x0, x1, -S.half, S.half, z + Swift.min(r0, r1), z + Swift.max(r0, r1))
+            bezel.box(x0, x1, Swift.min(r0, r1), Swift.max(r0, r1), z - S.half, z + S.half)
+        }
+        let F = R.focus
+        for s in [-1.0, 1.0] { bezel.frustum(SIMD3(F.x, 0, z + s * F.from), SIMD3(F.x, 0, z + s * F.top), F.r, F.r, 12) }
+        // Ramka filtra: kwadrat z okrągłym otworem (32 czworokąty między okręgiem soczewki a kwadratem), za otworem soczewka.
+        let f0 = P[P.count - 1].0, f1 = R.front
+        let ring = (0...32).map { i -> (c: SIMD2<Double>, q: SIMD2<Double>) in
+            let t = Double(i % 32) / 32 * .pi * 2
+            let c = cos(t), sn = sin(t)
+            let q = R.frame / Swift.max(abs(c), abs(sn))
+            return (SIMD2(c * R.lens, sn * R.lens), SIMD2(c * q, sn * q))
+        }
+        for i in 0..<32 {
+            let a = ring[i], b = ring[i + 1]
+            for (x, n) in [(f1, 1.0), (f0, -1.0)] {
+                bezel.flat([SIMD3(x, a.c.x, z + a.c.y), SIMD3(x, a.q.x, z + a.q.y), SIMD3(x, b.q.x, z + b.q.y), SIMD3(x, b.c.x, z + b.c.y)],
+                           SIMD3(n, 0, 0))
+            }
+            // Ścianka otworu — normalne do osi.
+            let wall = unit(SIMD3(0, -(a.c.x + b.c.x), -(a.c.y + b.c.y)))
+            bezel.flat([SIMD3(f0, a.c.x, z + a.c.y), SIMD3(f1, a.c.x, z + a.c.y), SIMD3(f1, b.c.x, z + b.c.y), SIMD3(f0, b.c.x, z + b.c.y)],
+                       wall)
+        }
+        let h = R.frame
+        bezel.flat([SIMD3(f0, -h, z + h), SIMD3(f1, -h, z + h), SIMD3(f1, h, z + h), SIMD3(f0, h, z + h)], SIMD3(0, 0, 1))
+        bezel.flat([SIMD3(f0, -h, z - h), SIMD3(f1, -h, z - h), SIMD3(f1, h, z - h), SIMD3(f0, h, z - h)], SIMD3(0, 0, -1))
+        bezel.flat([SIMD3(f0, h, z - h), SIMD3(f1, h, z - h), SIMD3(f1, h, z + h), SIMD3(f0, h, z + h)], SIMD3(0, 1, 0))
+        bezel.flat([SIMD3(f0, -h, z - h), SIMD3(f1, -h, z - h), SIMD3(f1, -h, z + h), SIMD3(f0, -h, z + h)], SIMD3(0, -1, 0))
+        glass.frustum(SIMD3(f0 - 0.004, 0, z), SIMD3(f0, 0, z), R.lens, 0.96 * R.lens, 32)
+        parts.rotateSince(tilted, pivot: SIMD3(0, 0, z), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
+    }
+
+    /// Światło RevueLED 150 Profile (przed obrotem wiszącej): czoło ramki filtra na osi, soczewka Ø 132 mm, pochylone z głowicą.
+    private static func revueBeam(_ aim: FixtureAim)
+        -> (origins: [SIMD3<Double>], dir: SIMD3<Double>, cells: [SIMD3<Double>], radius: Double, aperture: Double) {
+        let R = Revue150.self
+        let t = -aim.tilt * .pi / 180
+        let y = SIMD3<Double>(0, 1, 0), o = SIMD3<Double>(0, 0, 0)
+        let origin = rotated(SIMD3(R.front + 0.002, 0, R.pivot), pivot: SIMD3(0, 0, R.pivot), axis: y, angle: t)
+        return ([origin], rotated(SIMD3(1, 0, 0), pivot: o, axis: y, angle: t), [origin], R.lens, R.lens)
+    }
+
     /// Model Portman z karty (u439, jak `portmanModel` w CRM): marka Portman (albo nazwa od „Portman”) i P1 / P2 w modelu albo
     /// nazwie — bez P1 Hexaline i wersji mini; `nil` — inna lampa.
     static func portman(_ entry: SceneCatalogEntry?) -> String? {
@@ -1956,6 +2111,14 @@ enum SceneStructures {
                 radius = 0.6 * frame.pod
                 aperture = 0.5 * Swift.min(W, Hh)
             }
+        case "gobo" where spec.revue != nil:
+            // Stairville RevueLED 150 Profile (u531): soczewka Ø 132 mm w otworze ramki filtra z instrukcji i zdjęć producenta.
+            let b = revueBeam(a)
+            origins = b.origins
+            dir = b.dir
+            cells = b.cells
+            radius = b.radius
+            aperture = b.aperture
         case "gobo":
             let f = projectorFrame(W, D, Hh)
             let t = -a.tilt * .pi / 180

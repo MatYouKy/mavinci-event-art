@@ -121,6 +121,8 @@ export interface FixtureSpec {
   bsw?: BswModel | null;
   /** Głowa ruchoma z opisu (u499, `HEAD_MODELS`): SHEHDS 19x15 beam/wash, IMRELAX 300 W. */
   head?: HeadModelKey | null;
+  /** Reflektor profilowy Stairville RevueLED 150 Profile (u531) z instrukcji i zdjęć producenta zamiast bryły z wymiarów karty. */
+  revue?: RevueModel | null;
   /** Diody głowy ruchomej typu wash (u455) z nazwy albo modelu karty „19x15”, „7x40W” (liczba × moc); brak — siedem soczewek jak dotąd. */
   leds?: number | null;
 }
@@ -143,6 +145,7 @@ export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light' | 'name' | 'b
     beeEye: beeEyeModel(entry),
     bsw: bswModel(entry),
     head: headModel(entry),
+    revue: revueModel(entry),
     leds: ledCount(entry),
   };
 }
@@ -1833,6 +1836,7 @@ export function fixtureMeshes(
   if (kind === 'moving_head' && spec?.beeEye) return beeEyeMeshes(mount, aim);
   if (kind === 'moving_head' && spec?.bsw) return bswMeshes(mount, aim);
   if (kind === 'moving_head' && spec?.head) return headModelMeshes(spec.head, mount, aim);
+  if (kind === 'gobo' && spec?.revue) return revueMeshes(mount, aim);
   const style = kind === 'moving_head' ? look : 'cells';
   const hanging = mount === 'hanging';
   const a = clampAim(kind, aim ?? defaultAim(kind));
@@ -2290,6 +2294,174 @@ function bswBeam(aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radius
     radius: B.head.lens,
     aperture: B.head.lens,
   };
+}
+
+// MARK: Stairville RevueLED 150 Profile (u531)
+
+/*
+ * Stairville RevueLED 150 Profile 3200K 26° — reflektor profilowy z instrukcji Thomann (W × H × D 360 × 465 × 643 mm, montaż
+ * wiszący lub stojący) i zdjęć produktu (widok z boku z obrotu 360° w sklepie Thomann, skala z długości 643 mm), niezależnie od
+ * wymiarów karty: bryła obrotowa wzdłuż osi świecenia — tylna obudowa Ø 196 mm z wentylatorem, wyświetlaczem i uchwytami u góry
+ * i u dołu, szyjka Ø 51 mm, korpus Ø 203–208 mm z płaszczyzną noży (4 dźwignie — z nimi 360 mm w poprzek), tubus obiektywu
+ * Ø 167 mm z pokrętłami ostrości, rozszerzający się przód Ø 205 mm i kwadratowa ramka filtra 205 × 205 mm z otworem na soczewkę
+ * Ø 132 mm. Pałąk z płaskownika 40 × 6,7 mm, 246 mm szerokości, z piastami i pokrętłami blokady; oś pochylenia 266 mm przed tyłem
+ * i 361 mm nad poprzeczką (465 mm bez korpusu Ø 208 mm). Oś x — w przód, y — w lewo, z — w górę; stojąca — poprzeczka na z = 0;
+ * 0° — soczewką poziomo w przód, dodatnie — w górę (wisząca — w dół). Te same liczby: `REVUE_150` w `structures.py`,
+ * `SceneStructures.Revue150` na Macu.
+ */
+export const REVUE_150 = {
+  width: 0.36, height: 0.465, depth: 0.643,
+  /** Oś pochylenia nad poprzeczką pałąka; tył i przód (czoło ramki filtra) od osi; promień korpusu przy osi. */
+  pivot: 0.3612, rear: 0.2662, front: 0.3768, body: 0.1017,
+  /** Obrys bryły obrotowej od tyłu do ramki filtra: [x od osi pochylenia, promień] [m]. */
+  profile: [
+    [-0.2662, 0.0892], [-0.2621, 0.0963], [-0.2579, 0.098], [-0.1641, 0.098], [-0.1616, 0.0954], [-0.1574, 0.0879],
+    [-0.1532, 0.077], [-0.149, 0.0548], [-0.1465, 0.0255], [-0.1306, 0.0255], [-0.1281, 0.0607], [-0.1239, 0.0783],
+    [-0.1197, 0.0829], [-0.1155, 0.0883], [-0.1114, 0.0929], [-0.1072, 0.0984], [-0.103, 0.1009], [-0.0988, 0.1017],
+    [0.0477, 0.1017], [0.0561, 0.1038], [0.1147, 0.1038], [0.1189, 0.0988], [0.1482, 0.0835], [0.247, 0.0835],
+    [0.2487, 0.077], [0.2528, 0.0754], [0.257, 0.0758], [0.3115, 0.1009], [0.3173, 0.1026], [0.3508, 0.1026],
+  ] as readonly (readonly [number, number])[],
+  /** Soczewka (promień otworu w ramce), ramka filtra (pół boku), wentylator z tyłu. */
+  lens: 0.066, frame: 0.1026, fan: 0.035,
+  /** Pałąk: pół szerokości z zewnątrz, grubość i pół szerokości płaskownika, piasta, koniec pokrętła blokady od osi. */
+  yoke: { half: 0.123, bar: 0.0067, arm: 0.02, hub: 0.0435, knob: 0.157 },
+  /** Uchwyty tylnej obudowy (góra i dół): od x0 do x1, do promienia r, pół szerokości, grubość. */
+  loops: { x0: -0.2428, x1: -0.2185, r: 0.1381, half: 0.05, bar: 0.012 },
+  /** Dźwignie noży (góra, dół, boki): środek płaszczyzny noży, grubość, koniec od osi, pół szerokości. */
+  shutters: { x: 0.0519, t: 0.004, tip: 0.18, half: 0.015 },
+  /** Pokrętła ostrości (góra i dół tubusa): położenie, promień, od promienia do promienia. */
+  focus: { x: 0.1691, r: 0.0085, from: 0.0795, top: 0.1034 },
+} as const;
+
+/** Reflektor profilowy Stairville RevueLED 150 Profile (u531). */
+export type RevueModel = 'revue150';
+
+/**
+ * Model Stairville z karty (u531): RevueLED 150 (Revue LED 150) i „Profile” / „Profil” w marce, modelu albo nazwie — np.
+ * „Stairville RevueLED 150 Profile 3200K 26°”. Jak `revue_model` w `structures.py` i `SceneStructures.revueModel` na Macu.
+ */
+export function revueModel(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): RevueModel | null {
+  if (!entry) return null;
+  const text = `${entry.brand ?? ''} ${entry.model ?? ''} ${entry.name ?? ''}`;
+  return /\brevue\s*-?\s*led\s*-?\s*150\b/i.test(text) && /\bprofil/i.test(text) ? 'revue150' : null;
+}
+
+/** Punkty skrajne głowicy w płaszczyźnie x–z (od osi pochylenia, przed pochyleniem): obrys, ramka, uchwyty, dźwignie, pokrętła. */
+function revueReach(): [number, number][] {
+  const R = REVUE_150;
+  const pts: [number, number][] = [];
+  const pair = (x: number, z: number) => pts.push([x, z], [x, -z]);
+  for (const [x, r] of R.profile) pair(x, r);
+  pair(R.profile[R.profile.length - 1][0], R.frame);
+  pair(R.front, R.frame);
+  pair(R.loops.x0, R.loops.r);
+  pair(R.loops.x1, R.loops.r);
+  pair(R.shutters.x - R.shutters.t / 2, R.shutters.tip);
+  pair(R.shutters.x + R.shutters.t / 2, R.shutters.tip);
+  pair(R.focus.x - R.focus.r, R.focus.top);
+  pair(R.focus.x + R.focus.r, R.focus.top);
+  pair(-R.rear - 0.002, R.fan);
+  return pts;
+}
+
+/** Wysokość RevueLED 150 Profile stojącej na pałąku (u531): wierzch głowicy pochylonej o `tilt` (0° — 541 mm, 90° — 738 mm). */
+export function revueHeight(tilt: number): number {
+  const R = REVUE_150;
+  const t = (Math.max(-90, Math.min(90, tilt)) * Math.PI) / 180;
+  const head = Math.max(...revueReach().map(([x, z]) => x * Math.sin(t) + z * Math.cos(t)));
+  return R.pivot + Math.max(R.yoke.hub, head);
+}
+
+function revueMesh(parts: Pieces, aim: FixtureAim) {
+  const R = REVUE_150;
+  const body = parts.of(FIXTURE.body);
+  const yoke = parts.of(FIXTURE.yoke);
+  const bezel = parts.of(FIXTURE.bezel);
+  const glass = parts.of(FIXTURE.lens);
+  const display = parts.of(FIXTURE.display);
+  const k = R.yoke;
+  const z = R.pivot;
+  // Pałąk: poprzeczka na z = 0, ramiona zaokrąglone przy osi, piasty przy korpusie i pokrętła blokady na zewnątrz ramion.
+  yoke.box(-k.arm, k.arm, -k.half, k.half, 0, k.bar);
+  const inner = k.half - k.bar;
+  for (const side of [-1, 1]) {
+    const [a0, a1] = [side * inner, side * k.half];
+    yoke.box(-k.arm, k.arm, Math.min(a0, a1), Math.max(a0, a1), k.bar, z);
+    yoke.frustum([0, a0, z], [0, a1, z], k.arm, k.arm, 24, true);
+    yoke.frustum([0, side * (R.body - 0.004), z], [0, a0, z], k.hub, k.hub, 32, true);
+    const stem = side * (k.half + 0.014);
+    bezel.frustum([0, a1, z], [0, stem, z], 0.007, 0.007, 12, true);
+    bezel.box(-0.012, 0.012, Math.min(stem, side * k.knob), Math.max(stem, side * k.knob), z - 0.032, z + 0.032);
+  }
+  // Głowica wzdłuż +x (przed pochyleniem): bryła obrotowa z obrysu, z tyłu wentylator, wyświetlacz (nad wentylatorem w wiszącej,
+  // jak na zdjęciach) i uchwyty.
+  const tilted = parts.mark();
+  const P = R.profile;
+  for (let i = 0; i + 1 < P.length; i++) body.frustum([P[i][0], 0, z], [P[i + 1][0], 0, z], P[i][1], P[i + 1][1], 32, false);
+  body.disk([P[0][0], 0, z], [-1, 0, 0], P[0][1], 32);
+  bezel.disk([-R.rear - 0.002, 0, z], [-1, 0, 0], R.fan, 24);
+  display.box(-R.rear - 0.002, -R.rear, -0.025, 0.025, z - 0.065, z - 0.045);
+  const L = R.loops;
+  for (const s of [-1, 1]) {
+    const [r0, r1] = [z + s * 0.09, z + s * L.r];
+    for (const y of [-L.half, L.half - L.bar]) body.box(L.x0, L.x1, y, y + L.bar, Math.min(r0, r1), Math.max(r0, r1));
+    const [b0, b1] = [z + s * (L.r - L.bar), z + s * L.r];
+    body.box(L.x0, L.x1, -L.half, L.half, Math.min(b0, b1), Math.max(b0, b1));
+  }
+  // Dźwignie noży w płaszczyźnie noży (góra, dół, boki) i pokrętła ostrości na tubusie.
+  const S = R.shutters;
+  const [x0, x1] = [S.x - S.t / 2, S.x + S.t / 2];
+  for (const s of [-1, 1]) {
+    const [r0, r1] = [s * (R.body - 0.007), s * S.tip];
+    bezel.box(x0, x1, -S.half, S.half, z + Math.min(r0, r1), z + Math.max(r0, r1));
+    bezel.box(x0, x1, Math.min(r0, r1), Math.max(r0, r1), z - S.half, z + S.half);
+  }
+  const F = R.focus;
+  for (const s of [-1, 1]) bezel.frustum([F.x, 0, z + s * F.from], [F.x, 0, z + s * F.top], F.r, F.r, 12, true);
+  // Ramka filtra: kwadrat z okrągłym otworem (32 czworokąty między okręgiem soczewki a kwadratem), za otworem soczewka.
+  const [f0, f1] = [P[P.length - 1][0], R.front];
+  const ring = Array.from({ length: 33 }, (_, i) => {
+    const t = ((i % 32) / 32) * Math.PI * 2;
+    const [c, s] = [Math.cos(t), Math.sin(t)];
+    const q = R.frame / Math.max(Math.abs(c), Math.abs(s));
+    return { c: [c * R.lens, s * R.lens] as const, q: [c * q, s * q] as const };
+  });
+  for (let i = 0; i < 32; i++) {
+    const [a, b] = [ring[i], ring[i + 1]];
+    for (const [x, n] of [[f1, 1], [f0, -1]] as const) {
+      bezel.flat([[x, a.c[0], z + a.c[1]], [x, a.q[0], z + a.q[1]], [x, b.q[0], z + b.q[1]], [x, b.c[0], z + b.c[1]]], [n, 0, 0]);
+    }
+    // Ścianka otworu — normalne do osi.
+    const wall = unit([0, -(a.c[0] + b.c[0]), -(a.c[1] + b.c[1])]);
+    bezel.flat([[f0, a.c[0], z + a.c[1]], [f1, a.c[0], z + a.c[1]], [f1, b.c[0], z + b.c[1]], [f0, b.c[0], z + b.c[1]]], wall);
+  }
+  const h = R.frame;
+  bezel.flat([[f0, -h, z + h], [f1, -h, z + h], [f1, h, z + h], [f0, h, z + h]], [0, 0, 1]);
+  bezel.flat([[f0, -h, z - h], [f1, -h, z - h], [f1, h, z - h], [f0, h, z - h]], [0, 0, -1]);
+  bezel.flat([[f0, h, z - h], [f1, h, z - h], [f1, h, z + h], [f0, h, z + h]], [0, 1, 0]);
+  bezel.flat([[f0, -h, z - h], [f1, -h, z - h], [f1, -h, z + h], [f0, -h, z + h]], [0, -1, 0]);
+  glass.frustum([f0 - 0.004, 0, z], [f0, 0, z], R.lens, 0.96 * R.lens, 32, true);
+  parts.rotateSince(tilted, [0, 0, z], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
+}
+
+/** Bryła RevueLED 150 Profile (u531, z instrukcji i zdjęć Thomann); `mount` — 'hanging' (pod punktem montażu), 'standing' albo 'stand'. */
+function revueMeshes(mount: string, aim?: FixtureAim): MeyerMesh[] {
+  const hanging = mount === 'hanging';
+  const a = clampAim('gobo', aim ?? defaultAim('gobo'));
+  const id = `fx:revue:150:${hanging ? 'h' : 's'}:${Math.round(a.tilt * 10)}`;
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    revueMesh(parts, a);
+    return parts.done(hanging);
+  });
+}
+
+/** Światło RevueLED 150 Profile (przed obrotem wiszącej): czoło ramki filtra na osi, soczewka Ø 132 mm, pochylone z głowicą. */
+function revueBeam(aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
+  const R = REVUE_150;
+  const t = (-aim.tilt * Math.PI) / 180;
+  const origin = rotatePoint([R.front + 0.002, 0, R.pivot], [0, 0, R.pivot], [0, 1, 0], t);
+  return { origins: [origin], dir: rotatePoint([1, 0, 0], [0, 0, 0], [0, 1, 0], t), cells: [origin], radius: R.lens, aperture: R.lens };
 }
 
 // MARK: Głowy ruchome z opisu (u499)
@@ -3021,6 +3193,14 @@ export function fixtureBeam(
     cells = frame.centers.map(([y, z]) => rotatePoint([cup.bulbX, y, z], pivot, [0, 1, 0], t));
     radius = 0.6 * frame.pod;
     aperture = 0.5 * Math.min(W, Hh);
+  } else if (kind === 'gobo' && spec?.revue) {
+    // Stairville RevueLED 150 Profile (u531): soczewka Ø 132 mm w otworze ramki filtra z instrukcji i zdjęć producenta.
+    const b = revueBeam(a);
+    origins = b.origins;
+    dir = b.dir;
+    cells = b.cells;
+    radius = b.radius;
+    aperture = b.aperture;
   } else if (kind === 'gobo') {
     const f = projectorFrame(W, D, Hh);
     const t = (-a.tilt * Math.PI) / 180;

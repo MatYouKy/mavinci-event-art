@@ -1938,6 +1938,48 @@ def test_bsw_350():
     assert structures.bsw_height(90) == pytest.approx(0.6985) and structures.bsw_height(0) == pytest.approx(0.547)
 
 
+def test_revue_150():
+    """Stairville RevueLED 150 Profile (u531, jak sekcja „Stairville RevueLED 150 Profile” w `visualizationStructures.ts`): model
+    z marki, modelu i nazwy karty, projektor z instrukcji i zdjęć Thomann niezależnie od wymiarów karty (360 × 465 × 643 mm — szerokość
+    z dźwigniami noży, wysokość do korpusu nad poprzeczką pałąka, od tyłu do czoła ramki filtra); wisząca pod punktem montażu;
+    w scenie — klucz bryły z modelem."""
+    from mavinci_cad import structures
+
+    def entry(name, brand, model):
+        return CatalogEntry(key="k", name=name, brand=brand, model=model, size_m={"w": 0.465, "d": 0.643, "h": 0.36})
+
+    assert structures.revue_model(entry("Stairville RevueLED 150 Profile 3200K 26°", "Stairville", "RevueLED 150 Profile")) == "revue150"
+    assert structures.revue_model(entry("Revue LED 150 Profil 19°", None, None)) == "revue150"
+    assert structures.revue_model(entry("Stairville RevueLED 120 Profile", "Stairville", None)) is None
+    assert structures.revue_model(entry("Stairville RevueLED 150 Fresnel", "Stairville", None)) is None
+
+    def bounds(tilt, mount="standing"):
+        parts = structures.fixture_parts("gobo", "lens", mount, 0.465, 0.643, 0.36, (tilt, 0.0), None, None, None, None, None, None,
+                                         None, "revue150")
+        for _, _, nrm in parts:
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+        pts = np.concatenate([p for _, p, _ in parts])
+        return pts.min(axis=0), pts.max(axis=0)
+
+    k = structures.REVUE_150
+    lo, hi = bounds(0)
+    assert (lo[0], hi[0]) == pytest.approx((-k["rear"] - 0.002, k["front"]), abs=1e-9)
+    assert k["rear"] + k["front"] == pytest.approx(0.643)
+    assert (lo[1], hi[1]) == pytest.approx((-0.18, 0.18), abs=1e-9)
+    assert lo[2] == pytest.approx(0.0, abs=1e-9) and k["pivot"] + 0.1038 == pytest.approx(0.465)
+    for tilt in (-90, -45, 0, 30, 60, 90):
+        assert bounds(tilt)[1][2] == pytest.approx(structures.revue_height(tilt), abs=2e-6)
+    assert structures.revue_height(90) == pytest.approx(0.738) and structures.revue_height(0) == pytest.approx(0.5412)
+    lo, hi = bounds(30, "hanging")
+    assert hi[2] == pytest.approx(0.0, abs=1e-9) and lo[2] == pytest.approx(-structures.revue_height(30), abs=2e-6)
+
+    scene = Scene(name="profil", catalog={"k": entry("Stairville RevueLED 150 Profile 3200K 26°", "Stairville", "RevueLED 150 Profile")})
+    scene.add(Item("fixture", "Profil", catalog="k", z=3.0, params={"type": "gobo", "mount": "hanging", "aim": [-30, 0]}))
+    scene.add(Item("fixture", "PAR", catalog="k", z=0.0, params={"type": "par", "mount": "standing"}))
+    out, geo = expand_scene(scene)
+    assert out[0].geom_key.endswith("revue150") and not out[1].geom_key.endswith("revue150")
+
+
 def test_head_models():
     """Głowy ruchome z opisu (u499, jak sekcja „Głowy ruchome z opisu” w `visualizationStructures.ts`): SHEHDS 19x15 beam/wash
     (400 × 310 × 220 mm z instrukcji SHEHDS, 19 soczewek) i IMRELAX 300 W (590 mm z karty, jedna soczewka) — model z marki, modelu

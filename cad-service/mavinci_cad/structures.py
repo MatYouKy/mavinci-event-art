@@ -628,14 +628,15 @@ def clamp_aim(ftype: str, aim) -> tuple[float, float]:
 
 
 def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
-                  leds=None, bee_eye=None, bsw=None, head=None):
+                  leds=None, bee_eye=None, bsw=None, head=None, revue=None):
     """Urządzenie z wymiarów karty — jak ``fixtureMeshes`` w CRM (stojące: podstawa na z = 0; wiszące: obrót o 180° wokół X);
     ``aim`` — (pochylenie, obrót) głowicy [°], brak — domyślne; ``cells`` / ``layout`` (u414) — komórki / sekcje / diody i układ
     komórek lampy retro z karty; ``portman`` (u439, ``portman_model``) — lampa retro Portman P1 / P2 EVO z rysunków producenta
     (``mount``: ``hanging``, ``standing`` — P2 na podstawie z przedłużką — albo ``stand``); ``leds`` (u455, ``led_count``) —
     diody głowy ruchomej wash z nazwy karty („19x15” — 19), brak albo 7 — siedem soczewek; ``bee_eye`` (u470, ``bee_eye_model``) —
     głowa ruchoma Claypaky A.leda B-EYE K10 z rysunku producenta; ``bsw`` (u498, ``bsw_model``) — Stairville BSW-350 LED
-    z rysunku producenta; ``head`` (u499, ``head_model``) — głowa ruchoma z opisu (SHEHDS 19x15, IMRELAX 300 W)."""
+    z rysunku producenta; ``head`` (u499, ``head_model``) — głowa ruchoma z opisu (SHEHDS 19x15, IMRELAX 300 W); ``revue`` (u531,
+    ``revue_model``) — projektor Stairville RevueLED 150 Profile z instrukcji i zdjęć producenta."""
     W, D, Hh = max(0.05, w), max(0.05, d), max(0.05, h)
     kind = fixture_kind(ftype)
     style = ("cells" if look == "cells" else "lens") if kind == "moving_head" else "cells"
@@ -648,6 +649,8 @@ def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: floa
         return bsw_parts(mount, tilt, pan)
     if kind == "moving_head" and head in HEAD_MODELS:
         return head_model_parts(head, mount, tilt, pan)
+    if kind == "gobo" and revue == "revue150":
+        return revue_parts(mount, tilt)
     n = cells if isinstance(cells, int) and not isinstance(cells, bool) and 1 <= cells <= 64 else None
     lay = layout if layout in ("hex", "line") else None
     parts = _Pieces()
@@ -1301,6 +1304,146 @@ def bsw_parts(mount: str, tilt: float = 45.0, pan: float = 0.0):
     tilt, pan = clamp_aim("moving_head", (tilt, pan))
     parts = _Pieces()
     _bsw(parts, tilt, pan)
+    return parts.done(flip=mount == "hanging")
+
+
+# --- Stairville RevueLED 150 Profile (u531) ----------------------------------------------------------------------------------
+# Z instrukcji Thomann (W × H × D 360 × 465 × 643 mm) i zdjęć produktu (widok z boku z obrotu 360°, skala z długości 643 mm) —
+# jak ``REVUE_150`` w CRM i ``SceneStructures.Revue150`` na Macu: bryła obrotowa wzdłuż osi świecenia (tylna obudowa Ø 196 mm
+# z wentylatorem, wyświetlaczem i uchwytami, szyjka, korpus Ø 203–208 mm z dźwigniami noży, tubus Ø 167 mm z pokrętłami
+# ostrości, rozszerzający się przód Ø 205 mm), kwadratowa ramka filtra 205 × 205 mm z otworem na soczewkę Ø 132 mm, pałąk
+# z płaskownika 40 × 6,7 mm (246 mm szerokości) z piastami i pokrętłami blokady; oś pochylenia 266 mm przed tyłem i 361 mm nad
+# poprzeczką. Stojąca — poprzeczka na z = 0; 0° — soczewką poziomo w przód, dodatnie — w górę.
+REVUE_150 = {
+    "width": 0.36, "height": 0.465, "depth": 0.643,
+    "pivot": 0.3612, "rear": 0.2662, "front": 0.3768, "body": 0.1017,
+    "profile": (
+        (-0.2662, 0.0892), (-0.2621, 0.0963), (-0.2579, 0.098), (-0.1641, 0.098), (-0.1616, 0.0954), (-0.1574, 0.0879),
+        (-0.1532, 0.077), (-0.149, 0.0548), (-0.1465, 0.0255), (-0.1306, 0.0255), (-0.1281, 0.0607), (-0.1239, 0.0783),
+        (-0.1197, 0.0829), (-0.1155, 0.0883), (-0.1114, 0.0929), (-0.1072, 0.0984), (-0.103, 0.1009), (-0.0988, 0.1017),
+        (0.0477, 0.1017), (0.0561, 0.1038), (0.1147, 0.1038), (0.1189, 0.0988), (0.1482, 0.0835), (0.247, 0.0835),
+        (0.2487, 0.077), (0.2528, 0.0754), (0.257, 0.0758), (0.3115, 0.1009), (0.3173, 0.1026), (0.3508, 0.1026),
+    ),
+    "lens": 0.066, "frame": 0.1026, "fan": 0.035,
+    "yoke": {"half": 0.123, "bar": 0.0067, "arm": 0.02, "hub": 0.0435, "knob": 0.157},
+    "loops": {"x0": -0.2428, "x1": -0.2185, "r": 0.1381, "half": 0.05, "bar": 0.012},
+    "shutters": {"x": 0.0519, "t": 0.004, "tip": 0.18, "half": 0.015},
+    "focus": {"x": 0.1691, "r": 0.0085, "from": 0.0795, "top": 0.1034},
+}
+
+
+def revue_model(entry) -> str | None:
+    """Model Stairville z karty — jak ``revueModel`` w CRM: RevueLED 150 (Revue LED 150) i „Profile” / „Profil” w marce, modelu
+    albo nazwie; ``None`` — inna lampa."""
+    if entry is None:
+        return None
+    text = " ".join(str(getattr(entry, k, None) or "") for k in ("brand", "model", "name"))
+    return "revue150" if re.search(r"\brevue\s*-?\s*led\s*-?\s*150\b", text, re.I) and re.search(r"\bprofil", text, re.I) else None
+
+
+def _revue_reach():
+    """Punkty skrajne głowicy w płaszczyźnie x–z (od osi pochylenia, przed pochyleniem) — jak ``revueReach`` w CRM."""
+    k = REVUE_150
+    pts = []
+
+    def pair(x, z):
+        pts.extend(((x, z), (x, -z)))
+
+    for x, r in k["profile"]:
+        pair(x, r)
+    pair(k["profile"][-1][0], k["frame"])
+    pair(k["front"], k["frame"])
+    pair(k["loops"]["x0"], k["loops"]["r"])
+    pair(k["loops"]["x1"], k["loops"]["r"])
+    s = k["shutters"]
+    pair(s["x"] - s["t"] / 2, s["tip"])
+    pair(s["x"] + s["t"] / 2, s["tip"])
+    f = k["focus"]
+    pair(f["x"] - f["r"], f["top"])
+    pair(f["x"] + f["r"], f["top"])
+    pair(-k["rear"] - 0.002, k["fan"])
+    return pts
+
+
+def revue_height(tilt: float) -> float:
+    """Wysokość RevueLED 150 Profile stojącej na pałąku (jak ``revueHeight`` w CRM): 0° — 541 mm, 90° — 738 mm."""
+    k = REVUE_150
+    t = math.radians(max(-90.0, min(90.0, tilt)))
+    head = max(x * math.sin(t) + z * math.cos(t) for x, z in _revue_reach())
+    return k["pivot"] + max(k["yoke"]["hub"], head)
+
+
+def _revue(parts: _Pieces, tilt: float) -> None:
+    """Bryła RevueLED 150 Profile — jak ``revueMesh`` w CRM: pałąk z piastami i pokrętłami, głowica obrotowa z wentylatorem,
+    wyświetlaczem i uchwytami z tyłu, dźwigniami noży, pokrętłami ostrości i ramką filtra z soczewką."""
+    k = REVUE_150
+    body = parts.of(FIXTURE["body"])
+    yoke = parts.of(FIXTURE["yoke"])
+    bezel = parts.of(FIXTURE["bezel"])
+    glass = parts.of(FIXTURE["lens"])
+    display = parts.of(FIXTURE["display"])
+    y = k["yoke"]
+    z = k["pivot"]
+    yoke.box(-y["arm"], y["arm"], -y["half"], y["half"], 0.0, y["bar"])
+    inner = y["half"] - y["bar"]
+    for side in (-1, 1):
+        a0, a1 = side * inner, side * y["half"]
+        yoke.box(-y["arm"], y["arm"], min(a0, a1), max(a0, a1), y["bar"], z)
+        yoke.frustum((0.0, a0, z), (0.0, a1, z), y["arm"], y["arm"], 24, True)
+        yoke.frustum((0.0, side * (k["body"] - 0.004), z), (0.0, a0, z), y["hub"], y["hub"], 32, True)
+        stem = side * (y["half"] + 0.014)
+        bezel.frustum((0.0, a1, z), (0.0, stem, z), 0.007, 0.007, 12, True)
+        bezel.box(-0.012, 0.012, min(stem, side * y["knob"]), max(stem, side * y["knob"]), z - 0.032, z + 0.032)
+    tilted = parts.mark()
+    P = k["profile"]
+    for (xa, ra), (xb, rb) in zip(P, P[1:]):
+        body.frustum((xa, 0.0, z), (xb, 0.0, z), ra, rb, 32, False)
+    body.disk((P[0][0], 0.0, z), (-1.0, 0.0, 0.0), P[0][1], 32)
+    bezel.disk((-k["rear"] - 0.002, 0.0, z), (-1.0, 0.0, 0.0), k["fan"], 24)
+    display.box(-k["rear"] - 0.002, -k["rear"], -0.025, 0.025, z - 0.065, z - 0.045)
+    lp = k["loops"]
+    for s in (-1, 1):
+        r0, r1 = z + s * 0.09, z + s * lp["r"]
+        for yy in (-lp["half"], lp["half"] - lp["bar"]):
+            body.box(lp["x0"], lp["x1"], yy, yy + lp["bar"], min(r0, r1), max(r0, r1))
+        b0, b1 = z + s * (lp["r"] - lp["bar"]), z + s * lp["r"]
+        body.box(lp["x0"], lp["x1"], -lp["half"], lp["half"], min(b0, b1), max(b0, b1))
+    sh = k["shutters"]
+    x0, x1 = sh["x"] - sh["t"] / 2, sh["x"] + sh["t"] / 2
+    for s in (-1, 1):
+        r0, r1 = s * (k["body"] - 0.007), s * sh["tip"]
+        bezel.box(x0, x1, -sh["half"], sh["half"], z + min(r0, r1), z + max(r0, r1))
+        bezel.box(x0, x1, min(r0, r1), max(r0, r1), z - sh["half"], z + sh["half"])
+    f = k["focus"]
+    for s in (-1, 1):
+        bezel.frustum((f["x"], 0.0, z + s * f["from"]), (f["x"], 0.0, z + s * f["top"]), f["r"], f["r"], 12, True)
+    f0, f1 = P[-1][0], k["front"]
+    ring = []
+    for i in range(33):
+        t = (i % 32) / 32 * math.pi * 2
+        c, sn = math.cos(t), math.sin(t)
+        q = k["frame"] / max(abs(c), abs(sn))
+        ring.append(((c * k["lens"], sn * k["lens"]), (c * q, sn * q)))
+    for i in range(32):
+        (ac, aq), (bc, bq) = ring[i], ring[i + 1]
+        for x, n in ((f1, 1.0), (f0, -1.0)):
+            bezel.flat([(x, ac[0], z + ac[1]), (x, aq[0], z + aq[1]), (x, bq[0], z + bq[1]), (x, bc[0], z + bc[1])], (n, 0.0, 0.0))
+        wall = _unit((0.0, -(ac[0] + bc[0]), -(ac[1] + bc[1])))
+        bezel.flat([(f0, ac[0], z + ac[1]), (f1, ac[0], z + ac[1]), (f1, bc[0], z + bc[1]), (f0, bc[0], z + bc[1])], wall)
+    h = k["frame"]
+    bezel.flat([(f0, -h, z + h), (f1, -h, z + h), (f1, h, z + h), (f0, h, z + h)], (0.0, 0.0, 1.0))
+    bezel.flat([(f0, -h, z - h), (f1, -h, z - h), (f1, h, z - h), (f0, h, z - h)], (0.0, 0.0, -1.0))
+    bezel.flat([(f0, h, z - h), (f1, h, z - h), (f1, h, z + h), (f0, h, z + h)], (0.0, 1.0, 0.0))
+    bezel.flat([(f0, -h, z - h), (f1, -h, z - h), (f1, -h, z + h), (f0, -h, z + h)], (0.0, -1.0, 0.0))
+    glass.frustum((f0 - 0.004, 0.0, z), (f0, 0.0, z), k["lens"], 0.96 * k["lens"], 32, True)
+    parts.rotate_since(tilted, (0.0, 0.0, z), (0.0, 1.0, 0.0), math.radians(-tilt))
+
+
+def revue_parts(mount: str, tilt: float = 0.0):
+    """Części RevueLED 150 Profile (u531); ``mount`` — ``hanging`` (pod punktem montażu) albo stojąca (na pałąku)."""
+    tilt, _ = clamp_aim("gobo", (tilt, 0.0))
+    parts = _Pieces()
+    _revue(parts, tilt)
     return parts.done(flip=mount == "hanging")
 
 
@@ -2322,12 +2465,12 @@ def lift_mesh(height: float) -> trimesh.Trimesh:
 
 
 def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
-                 leds=None, bee_eye=None, bsw=None, head=None) -> trimesh.Trimesh:
+                 leds=None, bee_eye=None, bsw=None, head=None, revue=None) -> trimesh.Trimesh:
     """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy, ``cells`` /
     ``layout`` — komórki i układ z karty (u414), ``portman`` — lampa Portman P1 / P2 EVO (u439; P2 bez podstawy), ``leds`` —
     diody głowy ruchomej wash (u455), ``bee_eye`` — A.leda B-EYE K10 (u470), ``bsw`` — Stairville BSW-350 LED (u498),
-    ``head`` — głowa ruchoma z opisu (u499)."""
-    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman, leds, bee_eye, bsw, head))
+    ``head`` — głowa ruchoma z opisu (u499), ``revue`` — Stairville RevueLED 150 Profile (u531)."""
+    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman, leds, bee_eye, bsw, head, revue))
 
 
 # --- gotowe modele głośników --------------------------------------------------------------------------------------------------

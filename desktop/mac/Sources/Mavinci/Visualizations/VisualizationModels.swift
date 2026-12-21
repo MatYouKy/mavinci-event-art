@@ -2528,6 +2528,12 @@ enum SceneGeometry {
         item.kind == .fixture && FixtureAim.kind(item.params["type"]?.string) == "moving_head" && SceneStructures.bswModel(entry) != nil
     }
 
+    /// Reflektor profilowy Stairville RevueLED 150 Profile (u531, jak `isRevue` w CRM; projektor) — bryła, obrys i wysokość
+    /// z instrukcji i zdjęć producenta.
+    static func isRevue(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Bool {
+        item.kind == .fixture && FixtureAim.kind(item.params["type"]?.string) == "gobo" && SceneStructures.revueModel(entry) != nil
+    }
+
     static func shape(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> SceneShape {
         // Claypaky A.leda B-EYE K10 (u470): obrys z rysunku producenta (podstawa 360 mm, jarzmo 358 mm), nie z karty.
         let B = SceneStructures.BeeEye.self
@@ -2539,6 +2545,9 @@ enum SceneGeometry {
             size = SceneSize(w: B.width, d: B.base.d, h: B.height)
         } else if isBsw(item, entry) {
             size = SceneSize(w: BSW.width, d: BSW.base.d, h: BSW.height)
+        } else if isRevue(item, entry) {
+            // Stairville RevueLED 150 Profile (u531): 360 × 643 mm z instrukcji (niżej — od tyłu do ramki filtra względem osi pałąka).
+            size = SceneSize(w: SceneStructures.Revue150.width, d: SceneStructures.Revue150.depth, h: SceneStructures.Revue150.height)
         }
         if item.kind == .table_round {
             let r = item.number("diameter", 1.8) / 2
@@ -2634,6 +2643,11 @@ enum SceneGeometry {
             x0 = -item.number("length", 10) / 2; x1 = -x0; y0 = -item.number("width", 8) / 2; y1 = -y0
         case .speaker_line:
             x0 = -0.06; x1 = 0.06; y0 = -item.number("length", 8) / 2; y1 = -y0
+        case .fixture:
+            // Stairville RevueLED 150 Profile (u531): od tyłu obudowy do czoła ramki filtra względem osi pałąka (punktu montażu).
+            if isRevue(item, entry) {
+                x0 = -SceneStructures.Revue150.rear; x1 = SceneStructures.Revue150.front
+            }
         case .speaker:
             // Meyer Sound: obrys skrzyń, ramy i uchwytów z olinowania (`VisualizationMeyer.swift`).
             if let rig = SceneMeyer.rig(item, entry) {
@@ -2676,7 +2690,8 @@ enum SceneGeometry {
             return top
         case .fixture:
             // Portman P1 / P2 EVO (u439): wysokość z rysunku producenta (P2 stojąca — z podstawą i przedłużką z zestawu); A.leda
-            // B-EYE K10 (u470) — z rysunku Claypaky, z pochyleniem głowicy.
+            // B-EYE K10 (u470) — z rysunku Claypaky, z pochyleniem głowicy; RevueLED 150 Profile (u531) — z pochyleniem, z dźwigniami
+            // noży.
             let mount = item.params["mount"]?.string ?? "standing"
             let retro = FixtureAim.kind(item.params["type"]?.string) == "retro"
             let portman = retro ? SceneStructures.portmanHeight(SceneStructures.portman(entry), mount: mount) : nil
@@ -2688,6 +2703,8 @@ enum SceneGeometry {
                 beeEye = SceneStructures.BeeEye.top(tilt: tilt)
             } else if isBsw(item, entry) {
                 beeEye = SceneStructures.Bsw350.top(tilt: tilt)
+            } else if isRevue(item, entry) {
+                beeEye = SceneStructures.Revue150.top(tilt: tilt)
             }
             return mount == "hanging" ? item.z : item.z + (portman ?? beeEye ?? size.h)
         case .table_round, .table_rect: return 0.76

@@ -4075,3 +4075,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 ## u530 — akumulatorowy PAR SHEHDS 6x18W w magazynie i wizualizatorze
 
 - Baza: migracja `20261221200000_equipment_shehds_battery_par.sql` — karta sprzętu (0 szt., zamówiony) i wpis katalogu wizualizatora (PAR stojący, 6 diod, 40°). Kod bez zmian: CRM, Mac i iPhone widzą kartę z bazy.
+
+## u531 — reflektor profilowy Stairville RevueLED 150 Profile w wizualizatorze
+
+- Baza: migracja `20261221210000_equipment_visual_revue_profile.sql` — wpis katalogu wizualizatora (projektor, podwieszony, 26°, wymiary z karty przypisane odwrotnie: szerokość = Wysokość, wysokość = Szerokość).
+- CRM: `REVUE_150`, `revueModel`, `revueHeight`, `revueMeshes`, `revueBeam`, `FixtureSpec.revue` (`visualizationStructures.ts`); `isRevue`, obrys i wysokość (`visualizationScene.ts`); bryła z rysunku i zdjęć w bibliotece lamp (`FixtureLibraryTab.tsx`).
+- Mac: `SceneStructures.Revue150`, `revueModel`, `revueMeshes`, `revueBeam`, `FixtureSpec.revue` (`VisualizationStructures.swift`); `isRevue`, obrys i wysokość (`VisualizationModels.swift`).
+- cad-service: `REVUE_150`, `revue_model`, `revue_height`, `revue_parts` (`structures.py`), wykrywanie przy lampie (`geometry.py`), test `test_revue_150`, README.
+- iPhone: bez zmian.

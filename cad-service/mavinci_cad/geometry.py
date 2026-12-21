@@ -1017,11 +1017,14 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         bsw = structures.bsw_model(entry) if structures.fixture_kind(ftype) == "moving_head" and not bee_eye else None
         # Głowy ruchome z opisu (u499, structures.py ``HEAD_MODELS``): SHEHDS 19x15, IMRELAX 300 W.
         head = structures.head_model(entry) if structures.fixture_kind(ftype) == "moving_head" and not (bee_eye or bsw) else None
+        # Stairville RevueLED 150 Profile (u531, structures.py): projektor z instrukcji i zdjęć producenta, nie z wymiarów karty.
+        revue = structures.revue_model(entry) if structures.fixture_kind(ftype) == "gobo" else None
         uploaded = _model_key(geo, entry, hanging=True)
         key = uploaded or geo.register(
             _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or "", leds or 0,
-                 *((bee_eye,) if bee_eye else ()), *((bsw,) if bsw else ()), *((head,) if head else ())),
-            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds, bee_eye, bsw, head))
+                 *((bee_eye,) if bee_eye else ()), *((bsw,) if bsw else ()), *((head,) if head else ()), *((revue,) if revue else ())),
+            lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds, bee_eye, bsw, head,
+                                            revue))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")

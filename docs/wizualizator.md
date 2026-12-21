@@ -1014,6 +1014,25 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
 - **Dane karty** (strona produktu SHEHDS): 6 × 18 W RGBWA+UV, kąt 40°, 13,5 × 13,5 × 20 cm, 2,35 kg, akumulator 8800 mAh (4 h pełna jasność, 20 h jeden kolor, ładowanie 7–8 h), WiFi 2,4 GHz, pilot, DMX512 6/10 kanałów, RDM, IP44. Moc pusta — w pracy bez kabla, więc „Źródła prądu” liczą ją jako sprzęt bez poboru na karcie.
 - **Wizualizator**: reflektor PAR stojący (uplight), 6 diod, kąt 40° — bryła PAR z wymiarów karty (jak SHEHDS 7 × 18 W), pochylenie na pałąku z panelu „Światło”.
 
+### Reflektor profilowy Stairville RevueLED 150 Profile (u531)
+
+- **Sprzęt**: Stairville RevueLED 150 Profile 3200K 26° (karta w magazynie, 2 szt.) — reflektor profilowy z nożami, LED 3200 K.
+- **Migracja** `20261221210000_equipment_visual_revue_profile.sql` (uruchamia właściciel) dodaje wpis wizualizatora: „Projektor gobo”, podwieszony, kąt 26°. Na karcie szerokość (46,5 cm) i wysokość (36 cm) są zamienione względem instrukcji (360 × 465 × 643 mm). Wpis przypisuje wymiary odwrotnie, więc karta zostaje bez zmian.
+- **Bryła** z instrukcji Thomann (W × H × D 360 × 465 × 643 mm) i zdjęć produktu (widok z boku z obrotu 360°, skala z długości 643 mm), niezależnie od wymiarów karty. Wizualizator rozpoznaje „RevueLED 150” i „Profile” w marce, modelu albo nazwie karty:
+  - tył: obudowa Ø 196 mm z wentylatorem, wyświetlaczem i uchwytami u góry i u dołu;
+  - środek: szyjka Ø 51 mm i korpus Ø 203–208 mm z 4 dźwigniami noży (z nimi 360 mm w poprzek);
+  - przód: tubus Ø 167 mm z pokrętłami ostrości, rozszerzający się przód Ø 205 mm i kwadratowa ramka filtra 205 × 205 mm z otworem na soczewkę Ø 132 mm;
+  - pałąk: płaskownik 40 × 6,7 mm, 246 mm szerokości, z piastami i pokrętłami blokady. Oś pochylenia leży 266 mm przed tyłem i 361 mm nad poprzeczką (465 mm minus korpus Ø 208 mm).
+- **Pochylenie** z panelu „Światło” (−90…90°, 0° — soczewką poziomo w przód). Wisząca — poprzeczka pałąka w punkcie montażu. Stojąca — na poprzeczce; wysokość z dźwigniami noży: 54 cm poziomo, 74 cm soczewką w górę.
+- **Obrys** na rzucie: 360 × 643 mm od tyłu do ramki filtra, względem osi pałąka (punktu montażu), więc przód wystaje 377 mm, a tył 266 mm.
+- **Światło**: snop z otworu ramki filtra, soczewka Ø 132 mm, kąt z wpisu (26°).
+- **Uproszczenia**: dźwignie noży to proste płytki (na zdjęciach — z uchem, każda pod innym kątem). Uchwyty z tyłu i pokrętła to bryły z wymiarów odczytanych ze zdjęć.
+- **Kod**:
+  - CRM: `REVUE_150`, `revueModel`, `revueHeight`, `revueMeshes`, `revueBeam` w `visualizationStructures.ts`; `isRevue`, obrys i wysokość w `visualizationScene.ts`; „Bryła z rysunku i zdjęć producenta” w bibliotece lamp (`FixtureLibraryTab.tsx`);
+  - Mac: `SceneStructures.Revue150`, `revueModel`, `revueMeshes`, `revueBeam` w `VisualizationStructures.swift`; `isRevue`, obrys i wysokość w `VisualizationModels.swift`;
+  - cad-service: `REVUE_150`, `revue_model`, `revue_height`, `revue_parts` w `structures.py`, wykrywanie w `geometry.py` (test `test_revue_150`).
+- **Zgodność** — siatki w CRM i cad-service zgodne co do wierzchołka (5 ustawień, stojąca i wisząca). Starsza aplikacja na Macu i cad-service przed wdrożeniem pokażą zwykły projektor gobo z wymiarów (przypisanych we wpisie).
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami
