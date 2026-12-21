@@ -134,6 +134,23 @@ export function navigateToTask(taskId: string) {
   }
 }
 
+/** Szybkie akcje w nagłówku: nowe zadanie — tablica „Moje” otwiera formularz nowego zadania. */
+export function navigateToNewTask() {
+  if (navigationRef.isReady()) {
+    navigationRef.navigate('Main', {
+      screen: 'Tasks',
+      params: { screen: 'TasksList', params: { create: Date.now() } },
+    });
+  }
+}
+
+/** Szybkie akcje w nagłówku: nowe spotkanie — zakładka „Spotkania” otwiera formularz nowego spotkania. */
+export function navigateToNewMeeting() {
+  if (navigationRef.isReady()) {
+    navigationRef.navigate('Main', { screen: 'Meetings', params: { create: Date.now() } });
+  }
+}
+
 /** Spotkanie z planu dnia — zakładka „Spotkania” otwiera je po identyfikatorze. */
 export function navigateToMeeting(meetingId: string) {
   if (navigationRef.isReady()) {

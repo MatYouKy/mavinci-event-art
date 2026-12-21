@@ -5,7 +5,8 @@ import TaskDetailScreen from '../screens/TaskDetailScreen';
 import PermissionGate from '../components/PermissionGate';
 
 export type TasksStackParamList = {
-  TasksList: undefined;
+  /** `create` — kolejne wywołanie „Nowe zadanie” z szybkich akcji otwiera formularz ponownie. */
+  TasksList: { create?: number } | undefined;
   TaskDetail: { taskId: string };
 };
 

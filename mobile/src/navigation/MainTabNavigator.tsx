@@ -28,6 +28,7 @@ import ClientsScreen from '../screens/ClientsScreen';
 import TendersScreen from '../screens/TendersScreen';
 import MessagesScreen from '../screens/MessagesScreen';
 import CustomDrawer, { setMenuBadge } from '../components/CustomDrawer';
+import QuickActions from '../components/QuickActions';
 import { useTabletLayout } from '../hooks/useTabletLayout';
 import { useUnreadChatCount } from '../services/chatNotifications';
 import { useUnreadMailCount } from '../hooks/useUnreadMailCount';
@@ -204,9 +205,14 @@ export default function MainTabNavigator() {
             </View>
           ),
           headerRight: () => (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            {/* Szybkie akcje: głosem, zadanie, zapytanie, spotkanie (20.12.2026). */}
+            <QuickActions />
             <TouchableOpacity
               onPress={() => navigation.navigate('Notifications' as never)}
               style={{ marginRight: 16, position: 'relative' }}
+              accessibilityRole="button"
+              accessibilityLabel="Powiadomienia"
             >
               <Feather name="bell" color={colors.text.primary} size={24} />
               {unreadCount > 0 && (
@@ -230,6 +236,7 @@ export default function MainTabNavigator() {
                 </View>
               )}
             </TouchableOpacity>
+            </View>
           ),
           headerStyle: {
             backgroundColor: colors.background.secondary,

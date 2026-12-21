@@ -16,7 +16,7 @@ import { normalizeEstimateInput, scopeLabel, typeLabel, type EstimateInput, type
 type Row = Record<string, any>;
 type Product = { id: string; name: string; category: string; unit: string; price: number; minQty: number; description: string; uses: number; median: number | null };
 
-const MODEL = () => process.env.OPENAI_INQUIRY_ESTIMATE_MODEL || process.env.OPENAI_INQUIRY_ASSISTANT_MODEL || 'gpt-5-mini';
+const MODEL = () => process.env.OPENAI_INQUIRY_ESTIMATE_MODEL || process.env.OPENAI_INQUIRY_ASSISTANT_MODEL || 'gpt-5.4-mini';
 const PER_CLIENT_HOUR = 8;
 const AI_PER_DAY = 150;
 const CACHE_MS = 3 * 86_400_000;

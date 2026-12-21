@@ -3,7 +3,7 @@ import {
   ActivityIndicator, Animated, Keyboard, PanResponder, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput,
   TouchableOpacity, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, typography, glow, ink, withAlpha } from '../theme';
@@ -124,6 +124,7 @@ export default function TasksScreen() {
   const me = employee?.id ?? null;
 
   const [board, setBoard] = useState<TaskBoardKind>('mine');
+  const createRequest = useRoute<RouteProp<TasksStackParamList, 'TasksList'>>().params?.create;
   const [data, setData] = useState<TaskBoardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -150,6 +151,15 @@ export default function TasksScreen() {
   const canCreate = access?.canCreate ?? board === 'mine';
   const canManage = access?.canManage ?? board === 'mine';
   const canMove = access?.canMove ?? board === 'mine';
+
+  // Szybkie akcje w nagłówku („Zadanie”) — nowe zadanie na tablicy „Moje”.
+  const handledCreate = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!createRequest || handledCreate.current === createRequest) return;
+    handledCreate.current = createRequest;
+    setBoard('mine');
+    setEditor({ key: Date.now(), task: null, column: 'todo' });
+  }, [createRequest]);
 
   // MARK: Wczytywanie
 

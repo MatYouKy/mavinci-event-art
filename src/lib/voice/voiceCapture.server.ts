@@ -42,7 +42,7 @@ export type VoiceReply = {
   record: VoiceRecord | null;
 };
 
-const MODEL = () => process.env.OPENAI_VOICE_MODEL || process.env.OPENAI_INQUIRY_ASSISTANT_MODEL || 'gpt-5-mini';
+const MODEL = () => process.env.OPENAI_VOICE_MODEL || process.env.OPENAI_INQUIRY_ASSISTANT_MODEL || 'gpt-5.4-mini';
 const PER_HOUR = 30;
 const PER_DAY = 500;
 const CHOICE_MS = 15 * 60_000;

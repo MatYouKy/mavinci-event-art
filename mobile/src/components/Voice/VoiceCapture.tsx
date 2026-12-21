@@ -9,7 +9,8 @@ import { VOICE_KIND_LABEL, voicePost, type VoiceReply } from '../../lib/voiceApi
  * „Głosem” — szybki wpis spotkania, zadania albo zapytania (u354, docs/voice-capture.md). Tekst dyktuje się mikrofonem
  * klawiatury (bez dodatkowych uprawnień aplikacji); serwer CRM rozpoznaje rodzaj i szczegóły, zapisuje wpis i odpowiada
  * zdaniem potwierdzenia. Sprzeczna data → wybór terminu jednym stuknięciem. Ten sam mechanizm co skrót Siri na zegarku.
- * `variant`: `card` — przycisk na Pulpicie, `icon` — ikona w nagłówku (Spotkania); `onSaved` — np. odświeżenie listy.
+ * `variant`: `card` — przycisk na karcie, `icon` — ikona w nagłówku (Spotkania), `none` — bez przycisku, okno otwierane z zewnątrz
+ * (`visible` + `onClose`, szybkie akcje obok dzwonka); `onSaved` — np. odświeżenie listy.
  */
 
 const EXAMPLES = [
@@ -20,8 +21,19 @@ const EXAMPLES = [
   'Zadanie: przygotować sprzęt na piątek, dodaj do zadania Mariusza Jeglińskiego',
 ];
 
-export default function VoiceCapture({ variant = 'card', onSaved }: { variant?: 'card' | 'icon'; onSaved?: (reply: VoiceReply) => void }) {
-  const [open, setOpen] = useState(false);
+type Props = {
+  variant?: 'card' | 'icon' | 'none';
+  onSaved?: (reply: VoiceReply) => void;
+  /** Tylko `variant="none"`: okno otwarte z zewnątrz. */
+  visible?: boolean;
+  onClose?: () => void;
+};
+
+export default function VoiceCapture({ variant = 'card', onSaved, visible, onClose }: Props) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const controlled = variant === 'none';
+  const open = controlled ? Boolean(visible) : ownOpen;
+  const setOpen = (value: boolean) => { if (controlled) { if (!value) onClose?.(); } else setOwnOpen(value); };
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<VoiceReply | null>(null);
@@ -66,7 +78,7 @@ export default function VoiceCapture({ variant = 'card', onSaved }: { variant?: 
 
   return (
     <>
-      {variant === 'icon' ? (
+      {variant === 'none' ? null : variant === 'icon' ? (
         <TouchableOpacity style={styles.iconButton} onPress={() => setOpen(true)} accessibilityLabel="Szybki wpis głosem">
           <Feather name="mic" size={18} color={colors.primary.gold} />
         </TouchableOpacity>

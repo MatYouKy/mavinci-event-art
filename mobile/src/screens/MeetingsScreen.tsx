@@ -261,13 +261,15 @@ async function requestNotificationPermissions() {
 interface MeetingsScreenProps {
   initialMeetingId?: string | null;
   /** `requestId` — kolejne wskazanie tego samego spotkania (powiadomienie, plan dnia) otwiera szczegóły ponownie. */
-  route?: { params?: { meetingId?: string; requestId?: number } };
+  route?: { params?: { meetingId?: string; requestId?: number; create?: number } };
   onBack?: () => void;
 }
 
 export default function MeetingsScreen({ initialMeetingId: initialId, route, onBack }: MeetingsScreenProps) {
   const initialMeetingId = initialId || route?.params?.meetingId;
   const meetingRequestId = route?.params?.requestId;
+  /** Szybkie akcje w nagłówku („Spotkanie”) — formularz nowego spotkania. */
+  const createRequest = route?.params?.create;
   const { employee } = useAuth();
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -475,6 +477,17 @@ export default function MeetingsScreen({ initialMeetingId: initialId, route, onB
     setSelectedLocation(null);
     setLocationSearch('');
   };
+  const handledCreate = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!createRequest || handledCreate.current === createRequest) return;
+    handledCreate.current = createRequest;
+    setEditingMeeting(null);
+    setSelectedMeeting(null);
+    resetForm();
+    setShowNewMeeting(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createRequest]);
+
   const openEditMeeting = (meeting: Meeting) => {
     const start = meeting.datetime_start ? new Date(meeting.datetime_start) : new Date();
 
