@@ -25,6 +25,10 @@ import SwiftUI
     @State private var pricingShown = false
     /// Ponowne wysłanie dostępu do portalu z osobistą wiadomością (`SellerInviteView.swift`).
     @State private var inviteShown = false
+    /// „Dostęp do portalu” — konto, linki i dziennik logowania (`SellerAccessView.swift`, u522).
+    @State private var accessShown = false
+    /// Z okna dostępu: po jego zamknięciu otwórz ustawienia (sekcja dostępu).
+    @State private var accessSettingsPending = false
     /// „Rozliczenia” — przewinięcie do konta prowizji i narzutów na tej karcie.
     @State private var scrollTarget: String?
     /// Pokazanie / ukrycie wynagrodzenia w portalu (cała zakładka albo marka) — okno z powodem i powiadomieniem.
@@ -82,6 +86,12 @@ import SwiftUI
             }
             .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
         }
+        .sheet(isPresented: $accessShown, onDismiss: {
+            if accessSettingsPending { accessSettingsPending = false; settings = SellerSettingsRequest(focus: "access") }
+        }) {
+            SellerAccessSheet(store: store, seller: seller, onChanged: { Task { await load() } }, onOpenSettings: { accessSettingsPending = true })
+                .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
+        }
         .sheet(item: $settings) { request in
             SellerSettingsSheet(store: store, seller: seller, focus: request.focus)
                 .environmentObject(state).environment(\.crmTheme, state.theme).tint(state.theme.accent)
@@ -106,7 +116,11 @@ import SwiftUI
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(seller.name).font(.title2.weight(.light)).textSelection(.enabled)
                 chip(seller.statusLabel, tone: seller.status == "active" ? "success" : "neutral")
-                chip(seller.portalLabel, tone: seller.portalAccount == "active" ? "success" : seller.portalAccount == "invited" ? "waiting" : "neutral")
+                if let access = card?.access ?? seller.access {
+                    chip(access.label, tone: access.tone).help(access.title)
+                } else {
+                    chip(seller.portalLabel, tone: seller.portalAccount == "active" ? "success" : seller.portalAccount == "invited" ? "waiting" : "neutral")
+                }
             }
             Text(seller.organization ?? "Bez organizacji").foregroundStyle(.secondary)
             HStack(spacing: 14) {
@@ -118,6 +132,7 @@ import SwiftUI
             HStack(spacing: 8) {
                 Button("Karta w CRM") { state.openCRM(card?.links.card ?? seller.cardHref) }
                 Button { chatShown = true } label: { Label("Rozmowa", systemImage: "bubble.left.and.bubble.right") }
+                Button { accessShown = true } label: { Label("Dostęp do portalu", systemImage: "key") }
                 Button { auditShown = true } label: { Label("Historia zmian", systemImage: "clock.arrow.circlepath") }
                 Button { settings = SellerSettingsRequest(focus: nil) } label: { Label("Ustawienia", systemImage: "gearshape") }
                 if card != nil { Button { pricingShown = true } label: { Label("Indywidualne ceny", systemImage: "tag") } }
@@ -182,6 +197,9 @@ import SwiftUI
             if let action = step.action {
                 Button(action.label) { run(action, card: card) }.controlSize(.small).disabled(action.kind == "resend" && !state.canWrite)
             }
+            if step.key == "portal" && card.access != nil {
+                Button("Szczegóły") { accessShown = true }.controlSize(.small).help("Konto, linki do ustawienia hasła i próby logowania")
+            }
         }
         .padding(10).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
@@ -231,7 +249,7 @@ import SwiftUI
                 if card.manager.name != nil && !card.manager.ok {
                     Text("Opiekun nie ma uprawnień do prowadzenia sprzedawców.").font(.caption).foregroundStyle(.orange)
                 }
-                LabeledContent("Portal", value: card.portal.account == "active" ? "Aktywny" : card.portal.account == "invited" ? "Zaproszony" : "Bez konta")
+                LabeledContent("Portal", value: card.access?.label ?? (card.portal.account == "active" ? "Aktywny" : card.portal.account == "invited" ? "Zaproszony" : "Bez konta"))
                 if let last = card.portal.lastSignInAt { LabeledContent("Ostatnie logowanie", value: SellerDates.relative(last)) }
             }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)

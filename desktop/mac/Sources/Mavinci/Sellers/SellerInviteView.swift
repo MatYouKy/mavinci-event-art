@@ -78,7 +78,7 @@ struct SellerInviteContents: View {
             }
             if let link {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Link skopiowany do schowka — wklej go we własną wiadomość\(linkEmail.isEmpty ? "" : " (login: \(linkEmail))"). Link jest ważny 14 dni, do ustawienia hasła; nie wysyłaj go nikomu innemu.")
+                    Text("Link skopiowany do schowka — wklej go we własną wiadomość\(linkEmail.isEmpty ? "" : " (login: \(linkEmail))"). Link jest ważny 14 dni, do ustawienia hasła; poprzedni przestał działać. Nie wysyłaj go nikomu innemu.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Text(link).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
                         .padding(8).frame(maxWidth: .infinity, alignment: .leading)

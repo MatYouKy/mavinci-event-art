@@ -330,7 +330,13 @@ import SwiftUI
                             }
                         }
                         Text(seller.organization ?? "Bez organizacji").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        Text("\(seller.portalLabel) · ofert: \(seller.offers.total)").font(.caption2).foregroundStyle(.tertiary)
+                        if let access = seller.access, !access.quiet {
+                            // Problem z dostępem do portalu (u522) — link nieotwarty, bez hasła, nieudane logowanie…
+                            (Text(access.label).foregroundColor(SellerTone.color(access.tone, accent: theme.accent)) + Text(" · ofert: \(seller.offers.total)").foregroundColor(.secondary))
+                                .font(.caption2).help(access.title)
+                        } else {
+                            Text("\(seller.portalLabel) · ofert: \(seller.offers.total)").font(.caption2).foregroundStyle(.tertiary)
+                        }
                     }
                     .padding(.vertical, 3).tag(seller.id)
                 }

@@ -12,6 +12,24 @@ import {
 } from '@/lib/passwordAccess';
 import { verifyPasswordAccessToken } from '@/lib/passwordAccess.browser';
 
+// Błędy zapisu hasła z Supabase Auth po polsku (u522).
+const UPDATE_ERRORS: Record<string, string> = {
+  same_password: 'Nowe hasło musi być inne niż poprzednie.',
+  weak_password: 'Hasło jest za słabe. Użyj dłuższego hasła z wielką i małą literą oraz cyfrą.',
+  session_not_found: 'Sesja wygasła. Otwórz link z wiadomości jeszcze raz.',
+};
+
+/** Nieudany zapis hasła w dzienniku dostępu — opiekun zobaczy powód (`/bridge/auth/access-link`, `failed`). */
+const reportFailure = (token: string | null, stage: 'verify' | 'update', error: { code?: string; message?: string } | null) => {
+  if (!token) return;
+  void fetch('/bridge/auth/access-link', {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'failed', token, stage, code: error?.code || null, message: error?.message || null }),
+  }).catch(() => undefined);
+};
+
 const validatePassword = (password: string) => {
   if (password.length < 8) return 'Hasło musi mieć minimum 8 znaków.';
   if (!/[A-Z]/.test(password)) return 'Hasło musi zawierać co najmniej jedną wielką literę.';
@@ -145,6 +163,7 @@ export default function SellerSetPasswordPage() {
       }
       const { error: verificationError } = await verifyPasswordAccessToken(redeem.tokenHash, 'recovery');
       if (verificationError) {
+        reportFailure(accessToken, 'verify', verificationError as { code?: string; message?: string });
         setSaving(false);
         setError('Nie udało się potwierdzić dostępu. Spróbuj ponownie za chwilę.');
         return;
@@ -152,8 +171,10 @@ export default function SellerSetPasswordPage() {
     }
     const { error: updateError } = await supabase.auth.updateUser({ password });
     if (updateError) {
+      const code = (updateError as { code?: string }).code || '';
+      reportFailure(accessToken, 'update', { code, message: updateError.message });
       setSaving(false);
-      setError(updateError.message || 'Nie udało się zapisać hasła.');
+      setError(UPDATE_ERRORS[code] || updateError.message || 'Nie udało się zapisać hasła.');
       return;
     }
     const { data: { session } } = await supabase.auth.getSession();
@@ -162,7 +183,7 @@ export default function SellerSetPasswordPage() {
       await fetch('/bridge/auth/access-link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({ action: 'complete' }),
+        body: JSON.stringify({ action: 'complete', token: accessToken }),
       }).catch(() => null);
     }
     setSaving(false);

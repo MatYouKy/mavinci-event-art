@@ -6,6 +6,39 @@ import SwiftUI
 // z tych samych źródeł co przeglądarka: oś w 5 etapach (`offerJourney.ts`), kroki gotowości (`readiness.ts`),
 // instrukcja (`src/lib/help/managerHelp.ts`). Aplikacja tylko wyświetla i wywołuje te same operacje.
 
+/// Dostęp do portalu w skrócie (u522) — diagnoza ze wspólnego `portalAccess.ts`: lista, nagłówek karty, „Gotowość do pracy”.
+/// Brak (nil) przed migracją 20261221100000 albo bez prawa wglądu.
+struct SellerAccessSummary: Decodable, Hashable {
+    let code: String
+    let tone: String
+    let label: String
+    let title: String
+    let detail: String
+    let action: String
+    let actionLabel: String?
+    /// Dostęp działa albo jest świadomie wyłączony — na liście bez znacznika.
+    var quiet: Bool { code == "active" || code == "disabled" }
+}
+
+/// „Dostęp do portalu” (`op=access`, `SellerAccessView.swift`) — diagnoza, konto, linki do ustawienia hasła i dziennik zdarzeń.
+/// Daty sformatował serwer (czas polski).
+struct SellerAccessState: Decodable {
+    struct Account: Decodable { let email: String; let emailMatches: Bool; let hasPassword: Bool; let createdAt: String?; let lastSignInAt: String? }
+    struct Link: Decodable, Identifiable {
+        let id: String; let createdAt: String; let createdBy: String?; let delivery: String?; let kind: String
+        let expiresAt: String; let state: String; let stateTone: String; let opens: String; let password: String
+    }
+    struct Event: Decodable, Identifiable { let id: String; let at: String; let title: String; let detail: String?; let tone: String }
+    let diagnosis: SellerAccessSummary
+    let canSend: Bool
+    let hasActiveLink: Bool
+    let account: Account?
+    let contactEmail: String?
+    let failedLogins: Int
+    let links: [Link]
+    let events: [Event]
+}
+
 /// Kokpit opiekuna (`op=cockpit`).
 struct SellerCockpitState: Decodable {
     struct Viewer: Decodable { let employeeId: String?; let isAdmin: Bool }
@@ -59,6 +92,8 @@ struct SellerCockpitState: Decodable {
         let hasMoney: Bool
         let warnings: [String]
         let cardHref: String
+        /// Dostęp do portalu (u522) — link, hasło, logowanie.
+        let access: SellerAccessSummary?
     }
     let viewer: Viewer
     let managers: [Manager]
@@ -96,6 +131,8 @@ struct SellerCardState: Decodable {
     let readinessError: String?
     let manager: Manager
     let portal: Portal
+    /// Dostęp do portalu (u522).
+    let access: SellerAccessSummary?
     let terms: [Term]
     let canViewOffers: Bool
     let offers: [Offer]
@@ -280,37 +317,52 @@ enum SellerTone {
         }
     }
 
-    /// Ponowne zaproszenie do portalu — ta sama trasa co w CRM (`/bridge/seller/invite`, token pracownika); `message` — osobista
-    /// wiadomość w e-mailu (opcjonalna).
-    func resendInvite(_ partnerId: String, message: String = "") async -> Bool {
+    /// „Dostęp do portalu” (`op=access`) — diagnoza, konto, linki i dziennik zdarzeń sprzedawcy.
+    func access(_ id: String) async throws -> SellerAccessState {
+        guard let api else { throw AppError.configuration }
+        let owner = workspace?.employee?.id
+        let data = try JSONDecoder().decode(SellerAccessState.self, from: try await api.get("/sellers?op=access&id=\(id)"))
+        guard owner == workspace?.employee?.id else { throw AppError.unauthorized }
+        return data
+    }
+
+    /// Wspólne wywołanie `/bridge/seller/invite` (ta sama trasa co w CRM, token pracownika): zaproszenie e-mailem, link do
+    /// skopiowania, unieważnienie linków. Okno „w toku” z tekstem `pending`; błąd serwera — komunikat trasy.
+    private func invitePost(_ payload: [String: JSONValue], pending: String, failure: String) async throws -> [String: JSONValue] {
         guard let api, let workspace, workspace.canWrite,
               let url = URL(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/seller/invite") else {
-            workspace?.error = "Wysłanie zaproszenia wymaga połączenia z serwerem CRM."
-            return false
+            throw NativeFailure(status: 0, message: "Dostęp do portalu wymaga połączenia z serwerem CRM.", fieldErrors: [:])
         }
-        do {
-            let result: [String: JSONValue] = try await workspace.withPending("Wysyłanie zaproszenia…") {
-                var request = URLRequest(url: url)
-                request.httpMethod = "POST"
-                request.timeoutInterval = 60
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.setValue("application/json", forHTTPHeaderField: "Accept")
-                request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
-                request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
-                var payload: [String: JSONValue] = ["salesPartnerId": .string(partnerId), "forceEmail": .bool(true)]
-                let note = message.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !note.isEmpty { payload["message"] = .string(note) }
-                request.httpBody = try JSONEncoder().encode(payload)
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if status == 401 { throw AppError.unauthorized }
-                let body = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
-                guard (200..<300).contains(status) else {
-                    let message = body["error"]?.text ?? ""
-                    throw NativeFailure(status: status, message: message.isEmpty ? "Nie udało się wysłać zaproszenia (HTTP \(status))." : message, fieldErrors: [:])
-                }
-                return body
+        return try await workspace.withPending(pending) {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 60
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
+            request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
+            request.httpBody = try JSONEncoder().encode(payload)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 401 { throw AppError.unauthorized }
+            let body = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+            guard (200..<300).contains(status) else {
+                let message = body["error"]?.text ?? ""
+                throw NativeFailure(status: status, message: message.isEmpty ? "\(failure) (HTTP \(status))." : message, fieldErrors: [:])
             }
+            return body
+        }
+    }
+
+    /// Ponowne zaproszenie do portalu — ta sama trasa co w CRM (`/bridge/seller/invite`, token pracownika); `message` — osobista
+    /// wiadomość w e-mailu (opcjonalna). Nowy link zastępuje poprzedni.
+    func resendInvite(_ partnerId: String, message: String = "") async -> Bool {
+        guard let workspace else { return false }
+        do {
+            var payload: [String: JSONValue] = ["salesPartnerId": .string(partnerId), "forceEmail": .bool(true)]
+            let note = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !note.isEmpty { payload["message"] = .string(note) }
+            let result = try await invitePost(payload, pending: "Wysyłanie zaproszenia…", failure: "Nie udało się wysłać zaproszenia")
             let email = result["email"]?.text ?? ""
             workspace.succeed(result["emailSent"]?.flag == true ? "Zaproszenie wysłano na \(email)." : "Konto \(email) jest już połączone z portalem.")
             return true
@@ -320,35 +372,28 @@ enum SellerTone {
         }
     }
 
+    /// „Unieważnij link” (u522): ważne linki do ustawienia hasła przestają działać. `true` — zrobione (komunikat w `workspace`).
+    func revokeLinks(_ partnerId: String) async -> Bool {
+        guard let workspace else { return false }
+        do {
+            let result = try await invitePost(["salesPartnerId": .string(partnerId), "action": .string("revoke")],
+                                              pending: "Unieważnianie linku…", failure: "Nie udało się unieważnić linku")
+            let revoked = Int(result["revoked"]?.number ?? 0)
+            workspace.succeed(revoked > 0 ? "Link unieważniony — sprzedawca nie ustawi nim hasła." : "Nie było ważnych linków do unieważnienia.")
+            return true
+        } catch {
+            workspace.error = failureText(error, "Nie udało się unieważnić linku.")
+            return false
+        }
+    }
+
     /// Link do pierwszego logowania bez e-maila z systemu (jak „Link do logowania” w CRM): `/bridge/seller/invite`
     /// z `delivery: "link"`. Opiekun wkleja go we własną wiadomość. Zwraca link i adres (login) albo `nil` (komunikat w `workspace`).
     func inviteLink(_ partnerId: String) async -> (url: String, email: String)? {
-        guard let api, let workspace, workspace.canWrite,
-              let url = URL(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/seller/invite") else {
-            workspace?.error = "Link do logowania wymaga połączenia z serwerem CRM."
-            return nil
-        }
+        guard let workspace else { return nil }
         do {
-            let result: [String: JSONValue] = try await workspace.withPending("Przygotowanie linku…") {
-                var request = URLRequest(url: url)
-                request.httpMethod = "POST"
-                request.timeoutInterval = 60
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.setValue("application/json", forHTTPHeaderField: "Accept")
-                request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
-                request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
-                let payload: [String: JSONValue] = ["salesPartnerId": .string(partnerId), "forceEmail": .bool(true), "delivery": .string("link")]
-                request.httpBody = try JSONEncoder().encode(payload)
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if status == 401 { throw AppError.unauthorized }
-                let body = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
-                guard (200..<300).contains(status) else {
-                    let message = body["error"]?.text ?? ""
-                    throw NativeFailure(status: status, message: message.isEmpty ? "Nie udało się przygotować linku (HTTP \(status))." : message, fieldErrors: [:])
-                }
-                return body
-            }
+            let result = try await invitePost(["salesPartnerId": .string(partnerId), "forceEmail": .bool(true), "delivery": .string("link")],
+                                              pending: "Przygotowanie linku…", failure: "Nie udało się przygotować linku")
             guard let link = result["actionUrl"]?.text, !link.isEmpty else {
                 workspace.error = "Serwer CRM nie zwrócił linku — zaktualizuj CRM albo wyślij zaproszenie e-mailem."
                 return nil

@@ -50,6 +50,8 @@ export default function SellerPortalLinkButton({ partnerId, sellerName, classNam
       setResult(next);
       setMessage(draftMessage(sellerName || '', next.url, next.newAccount));
       setCopied(null);
+      // Nowy link zastąpił poprzedni — „Dostęp do portalu”, gotowość i lista sprzedawców odświeżają się (u522).
+      window.dispatchEvent(new Event('seller-workspace-changed'));
     } catch (cause) {
       showSnackbar(cause instanceof Error ? cause.message : 'Nie udało się przygotować linku.', 'error');
     } finally {
@@ -91,7 +93,7 @@ export default function SellerPortalLinkButton({ partnerId, sellerName, classNam
               <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={9} className={`${fieldClass} mt-1.5 leading-6`} />
             </label>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="max-w-md text-xs leading-5 text-white/40">Link jest ważny 14 dni, do chwili ustawienia hasła. Przekaż go tylko tej osobie — kto go otworzy, ustawi hasło do jej konta.</p>
+              <p className="max-w-md text-xs leading-5 text-white/40">Link jest ważny 14 dni, do chwili ustawienia hasła; poprzedni przestał działać. Przekaż go tylko tej osobie — kto go otworzy, ustawi hasło do jej konta.</p>
               <button type="button" onClick={() => void copy('message')} className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-sm text-[#d3bb73] hover:bg-white/10">
                 {copied === 'message' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} Kopiuj wiadomość z linkiem
               </button>

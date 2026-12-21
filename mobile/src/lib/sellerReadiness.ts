@@ -43,7 +43,20 @@ const GUIDE_STEPS = ['hotel_checked', 'branding_seen', 'manager_met', 'journey_s
 
 const dateLabel = (value: string | null | undefined) => value ? new Date(value).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' }) : '';
 
-export function sellerReadinessSteps(facts: SellerReadinessFacts): SellerReadinessStep[] {
+/**
+ * Diagnoza dostępu do portalu (`sellerAccessDiagnosis` z `portalAccess.ts`, u522) — gdy jest, krok „Logowanie do portalu”
+ * mówi, co się dzieje z linkiem i logowaniem (np. otworzył link, ale nie ustawił hasła), zamiast samego „zalogował się”.
+ */
+export type SellerReadinessAccess = {
+  code: string;
+  tone: 'success' | 'waiting' | 'warning' | 'danger' | 'neutral';
+  title: string;
+  detail: string;
+  action: 'invite' | 'renew' | 'settings' | 'none';
+  actionLabel: string | null;
+};
+
+export function sellerReadinessSteps(facts: SellerReadinessFacts, access?: SellerReadinessAccess | null): SellerReadinessStep[] {
   const org = facts.organization;
   const brands = facts.brands || { active: 0, default_ok: false, commission: false, commissions_visible: false };
   const portal = facts.portal || { enabled: false };
@@ -51,6 +64,8 @@ export function sellerReadinessSteps(facts: SellerReadinessFacts): SellerReadine
   const contact = facts.person.kind === 'contact';
   const guideDone = facts.guide?.completed === true;
   const guideSteps = GUIDE_STEPS.filter((key) => facts.guide?.[key] === true).length;
+  // Wyłączony dostęp i brak zaproszenia — jak dotąd (przycisk „Nadaj dostęp” / „Wyślij zaproszenie”).
+  const accessStep = access && access.code !== 'disabled' && access.code !== 'not_invited' && portal.enabled;
   const steps: SellerReadinessStep[] = [
     {
       key: 'person', label: 'Osoba z adresem e-mail', required: true,
@@ -86,7 +101,13 @@ export function sellerReadinessSteps(facts: SellerReadinessFacts): SellerReadine
         : 'Bez opiekuna rozmowy i zgody na ceny trafiają do administratorów. Przypisz opiekuna.',
       action: facts.manager?.ok ? undefined : { kind: 'settings', section: 'manager', label: 'Przypisz opiekuna' },
     },
-    {
+    accessStep ? {
+      key: 'portal', label: 'Logowanie do portalu', required: true,
+      state: access.code === 'active' ? 'done' : access.tone === 'waiting' ? 'waiting' : 'todo',
+      detail: `${access.title}. ${access.detail}`.trim(),
+      action: access.action === 'renew' ? { kind: 'resend', label: access.actionLabel || 'Wyślij nowy link' }
+        : access.action === 'settings' ? { kind: 'settings', section: 'access', label: access.actionLabel || 'Ustawienia dostępu' } : undefined,
+    } : {
       key: 'portal', label: 'Logowanie do portalu', required: true,
       state: account === 'active' ? 'done' : account === 'invited' ? 'waiting' : 'todo',
       detail: account === 'active' ? `Hotel zalogował się${portal.last_sign_in_at ? ` (ostatnio ${dateLabel(portal.last_sign_in_at)})` : ''}.`

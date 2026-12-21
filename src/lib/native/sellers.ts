@@ -17,6 +17,11 @@ import {
 } from '@/lib/seller/sellerCockpit';
 import { SELLER_JOURNEY_ACTOR_LABELS, SELLER_JOURNEY_STAGES_TEAM, sellerJourney, sellerWorkspaceJourneyInput, type SellerWorkspaceOfferFacts } from '@/lib/seller/offerJourney';
 import { SELLER_READINESS_MIGRATION, sellerReadinessSteps, sellerReadinessSummary, type SellerReadinessFacts } from '@/lib/seller/readiness';
+import {
+  SELLER_ACCESS_DELIVERY_LABELS, SELLER_ACCESS_LINK_STATE_LABELS, SELLER_PORTAL_ACCESS_MIGRATION,
+  parseSellerPortalAccess, parseSellerPortalAccessList, sellerAccessDiagnosis, sellerAccessEventText,
+  type SellerAccessDiagnosis, type SellerAccessLinkState, type SellerAccessTone,
+} from '@/lib/seller/portalAccess';
 import { MANAGER_HELP } from '@/lib/help/managerHelp';
 
 /**
@@ -53,6 +58,18 @@ const plDate = (value: string | null | undefined) => {
   return Number.isFinite(date.getTime()) ? date.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Warsaw' }) : null;
 };
 const missing = (error: { code?: string } | null | undefined) => ['PGRST202', '42883', '42P01'].includes(error?.code || '');
+const plDateTime = (value: string | null | undefined) => {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString('pl-PL', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw',
+  }) : null;
+};
+/** Diagnoza dostępu do portalu dla listy i karty na Macu (`SellerAccessView.swift`) — teksty ze wspólnego `portalAccess.ts`. */
+const accessBlock = (diagnosis: SellerAccessDiagnosis) => ({
+  code: diagnosis.code, tone: diagnosis.tone, label: diagnosis.label, title: diagnosis.title, detail: diagnosis.detail,
+  action: diagnosis.action, actionLabel: diagnosis.actionLabel,
+});
 
 export const sellerCardHref = (seller: { id: string; contact_id?: string | null }, section?: string) => {
   const base = seller.contact_id ? `/crm/contacts/${seller.contact_id}?tab=seller` : `/crm/salespeople?seller=${seller.id}`;
@@ -146,7 +163,7 @@ function todayGroups(cockpit: SellerCockpit): SellerCockpitGroup[] {
   return groups;
 }
 
-const sellerRow = (seller: SellerCockpitSeller) => ({
+const sellerRow = (seller: SellerCockpitSeller, access?: SellerAccessDiagnosis | null) => ({
   id: seller.id,
   contactId: seller.contact_id,
   name: seller.name,
@@ -169,13 +186,17 @@ const sellerRow = (seller: SellerCockpitSeller) => ({
   hasMoney: seller.payable > 0 || seller.forecast > 0,
   warnings: seller.warnings.map((code) => SELLER_WARNING_LABELS[code as keyof typeof SELLER_WARNING_LABELS] || 'Ostrzeżenie'),
   cardHref: sellerCardHref(seller),
+  // Dostęp do portalu (u522) — brak przed migracją 20261221100000.
+  access: access ? accessBlock(access) : null,
 });
 
 export async function sellersCockpit(ctx: NativeContext, managerFilter: string | null) {
-  const [{ data, error }, prices] = await Promise.all([
+  const [{ data, error }, prices, accessList] = await Promise.all([
     ctx.supabase.rpc('get_my_seller_cockpit', managerFilter ? { p_manager: managerFilter } : {}),
     // Zgoda na cenę (migracja 20261114230000) — bez migracji grupa jest pusta, kokpit działa dalej.
     ctx.supabase.rpc('get_my_seller_price_requests', managerFilter ? { p_manager: managerFilter } : {}),
+    // Dostęp do portalu (migracja 20261221100000) — bez migracji lista bez stanu linków i logowania.
+    ctx.supabase.rpc('get_seller_portal_access_list'),
   ]);
   if (error) {
     if (missing(error)) throw Object.assign(new Error('Kokpit opiekuna wymaga migracji 20261105150000_seller_manager_cockpit.sql.'), { status: 409 });
@@ -217,7 +238,10 @@ export async function sellersCockpit(ctx: NativeContext, managerFilter: string |
         href: sellerCardHref({ id: warning.sales_partner_id, contact_id: seller?.contact_id }, settings ? 'settings' : undefined),
       };
     }),
-    sellers: sellers.map(sellerRow),
+    sellers: sellers.map((seller) => {
+      const access = accessList.error ? null : parseSellerPortalAccessList(accessList.data).get(seller.id);
+      return sellerRow(seller, access ? sellerAccessDiagnosis(access) : null);
+    }),
     priceRequestsError: prices.error && !missing(prices.error) ? 'Nie udało się wczytać próśb o zgodę na cenę.' : null,
   };
 }
@@ -230,11 +254,14 @@ type WorkspaceEvent = { id: string; name: string; event_date: string; status: st
 
 /** Karta sprzedawcy: „Gotowość do pracy”, oferty na osi, realizacje, marki, opiekun i konto w portalu. */
 export async function sellerCard(ctx: NativeContext, partnerId: string) {
-  const [profile, readiness, workspace] = await Promise.all([
+  const [profile, readiness, workspace, accessResult] = await Promise.all([
     ctx.supabase.from('sales_partner_profiles').select('id,contact_id').eq('id', partnerId).maybeSingle(),
     ctx.supabase.rpc('get_crm_seller_readiness', { p_partner: partnerId }),
     ctx.supabase.rpc('get_crm_seller_workspace', { p_partner: partnerId }),
+    ctx.supabase.rpc('get_seller_portal_access', { p_partner: partnerId }),
   ]);
+  const parsedAccess = accessResult.error ? null : parseSellerPortalAccess(accessResult.data);
+  const access = parsedAccess ? sellerAccessDiagnosis(parsedAccess) : null;
   if (workspace.error) {
     if (workspace.error.code === '42501') throw Object.assign(new Error(workspace.error.message || 'Brak dostępu do tego sprzedawcy.'), { status: 403 });
     throw workspace.error;
@@ -279,7 +306,7 @@ export async function sellerCard(ctx: NativeContext, partnerId: string) {
     readinessError = missing(readiness.error) ? `„Gotowość do pracy” wymaga migracji ${SELLER_READINESS_MIGRATION}.`
       : readiness.error.message || 'Nie udało się sprawdzić gotowości sprzedawcy.';
   } else {
-    const steps = sellerReadinessSteps(readiness.data as SellerReadinessFacts);
+    const steps = sellerReadinessSteps(readiness.data as SellerReadinessFacts, access);
     readinessBlock = { summary: sellerReadinessSummary(steps), steps };
   }
   return {
@@ -289,6 +316,7 @@ export async function sellerCard(ctx: NativeContext, partnerId: string) {
     readinessError,
     manager: { name: managerName, backupName: data.manager?.backup_manager_name || null, ok: data.manager?.manager_ok === true },
     portal: { account: data.portal?.portal_account || 'none', lastSignInAt: data.portal?.last_sign_in_at || null },
+    access: access ? accessBlock(access) : null,
     terms: (data.terms || []).map((term) => ({
       companyId: term.my_company_id, name: term.name, active: term.is_active, commission: term.commission_enabled,
       rate: term.rate, commissionsVisible: term.commissions_visible,
@@ -304,6 +332,54 @@ export async function sellerCard(ctx: NativeContext, partnerId: string) {
       settlements: sellerCardHref(card, 'settlements'),
       pricing: `/crm/salespeople/${partnerId}/pricing`,
     },
+  };
+}
+
+const LINK_STATE_TONE: Record<SellerAccessLinkState, SellerAccessTone> = { active: 'waiting', used: 'success', expired: 'neutral', revoked: 'neutral' };
+
+/**
+ * „Dostęp do portalu” (u522, `op=access`): diagnoza, konto, linki i dziennik zdarzeń — jak `SellerPortalAccessPanel` w CRM.
+ * Daty sformatowane po polsku (czas polski), teksty ze wspólnego `portalAccess.ts`. Akcje (nowy link e-mailem lub do skopiowania,
+ * unieważnienie) — `/bridge/seller/invite`, tą samą trasą co CRM.
+ */
+export async function sellerAccess(ctx: NativeContext, partnerId: string) {
+  const { data, error } = await ctx.supabase.rpc('get_seller_portal_access', { p_partner: partnerId });
+  if (error) {
+    if (missing(error)) throw Object.assign(new Error(`Dostęp do portalu wymaga migracji ${SELLER_PORTAL_ACCESS_MIGRATION}.`), { status: 409 });
+    if (error.code === '42501') throw Object.assign(new Error(error.message || 'Brak dostępu do tego sprzedawcy.'), { status: 403 });
+    throw error;
+  }
+  const access = parseSellerPortalAccess(data);
+  if (!access) throw Object.assign(new Error('Brak danych o dostępie do portalu.'), { status: 404 });
+  const diagnosis = sellerAccessDiagnosis(access);
+  const account = access.account;
+  return {
+    diagnosis: accessBlock(diagnosis),
+    canSend: access.enabled && access.status === 'active' && !access.account_missing,
+    hasActiveLink: access.links.some((link) => link.state === 'active'),
+    account: account ? {
+      email: account.email, emailMatches: account.email_matches, hasPassword: account.has_password,
+      createdAt: plDateTime(account.created_at), lastSignInAt: plDateTime(account.last_sign_in_at),
+    } : null,
+    contactEmail: access.contact_email,
+    failedLogins: access.failed_logins,
+    links: access.links.map((link) => ({
+      id: link.id,
+      createdAt: plDateTime(link.created_at) || '',
+      createdBy: link.created_by_name,
+      delivery: link.delivery ? SELLER_ACCESS_DELIVERY_LABELS[link.delivery] : null,
+      kind: link.type === 'invite' ? 'pierwsze logowanie' : 'nowe hasło',
+      expiresAt: plDateTime(link.expires_at) || '',
+      state: link.state === 'revoked' && link.revoke_reason === 'replaced' ? 'Zastąpiony nowym' : SELLER_ACCESS_LINK_STATE_LABELS[link.state],
+      stateTone: LINK_STATE_TONE[link.state],
+      opens: link.open_count ? `${link.open_count}× · ostatnio ${plDateTime(link.last_opened_at) || ''}`.trim() : 'Nie otwarto',
+      password: link.used_at ? `Ustawione ${plDateTime(link.used_at) || ''}`.trim()
+        : link.redeem_count ? `Próby: ${link.redeem_count} · ${plDateTime(link.last_redeemed_at) || ''}`.trim() : '—',
+    })),
+    events: access.events.map((event) => {
+      const text = sellerAccessEventText(event);
+      return { id: event.id, at: plDateTime(event.at) || '', title: text.title, detail: text.detail, tone: text.tone };
+    }),
   };
 }
 

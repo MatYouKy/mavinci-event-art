@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RouteProp, useIsFocused, useRoute } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation/RootNavigator';
@@ -13,8 +13,16 @@ import {
   type SellerDetailOffer,
   fetchSellerDetail,
   resendSellerInvite,
+  revokeSellerLinks,
   sellerCockpitCrmPath,
+  sellerPortalLink,
 } from '../lib/sellerCockpitApi';
+import {
+  SELLER_ACCESS_DELIVERY_LABELS,
+  SELLER_ACCESS_LINK_STATE_LABELS,
+  type SellerAccessTone,
+  sellerAccessEventText,
+} from '../lib/sellerPortalAccess';
 import {
   SELLER_JOURNEY_ACTOR_LABELS,
   SELLER_JOURNEY_FILTERS,
@@ -32,7 +40,8 @@ import { STATUS_LABELS as EVENT_STATUS_LABELS } from './EventsScreen';
  * „Gotowość do pracy” (kroki z sellerReadiness.ts), oferty na osi w 5 etapach (offerJourney.ts, widok opiekuna),
  * rozmowy i wydarzenia. Rozmowy i wydarzenia otwierają się w aplikacji; ustawienia sprzedawcy, sale w lokalizacji,
  * wygląd ofert i ocena oferty — w CRM w przeglądarce. „Wyślij zaproszenie ponownie” działa w aplikacji
- * (ta sama trasa co w CRM i na Macu).
+ * (ta sama trasa co w CRM i na Macu). „Dostęp do portalu” (u522): co się dzieje z linkiem, hasłem i logowaniem
+ * (sellerPortalAccess.ts), nowy link e-mailem albo do udostępnienia, unieważnienie linku, linki i dziennik zdarzeń.
  */
 
 type DetailRoute = RouteProp<RootStackParamList, 'SellerDetail'>;
@@ -70,6 +79,15 @@ const READINESS_ICONS: Record<SellerReadinessState, { icon: IconName; color: str
   optional: { icon: 'circle', color: colors.text.tertiary, label: 'Zalecane' },
 };
 
+/** Kolory diagnozy dostępu do portalu — także lista „Moi sprzedawcy”. */
+export const SELLER_ACCESS_TONE_COLORS: Record<SellerAccessTone, string> = {
+  success: colors.status.success,
+  waiting: colors.status.info,
+  warning: colors.status.warning,
+  danger: colors.status.error,
+  neutral: colors.text.tertiary,
+};
+
 const PORTAL_ACCOUNT_COLORS: Record<SellerPortalAccount, string> = {
   active: colors.status.success,
   invited: colors.status.warning,
@@ -88,6 +106,7 @@ export default function SellerDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState('all');
   const [resending, setResending] = useState(false);
+  const [linkBusy, setLinkBusy] = useState(false);
   const readVersion = useRef(0);
   const card = { id: sellerId, contact_id: contactId };
 
@@ -157,6 +176,49 @@ export default function SellerDetailScreen() {
     );
   };
 
+  // Link do ustawienia hasła bez e-maila z CRM — opiekun wysyła go sam (SMS, WhatsApp, poczta). Poprzedni link przestaje działać.
+  const shareLink = async () => {
+    if (linkBusy) return;
+    setLinkBusy(true);
+    try {
+      const result = await sellerPortalLink(CRM_WEB_URL, sellerId);
+      void load();
+      await Share.share({
+        message: [
+          `Dzień dobry${name ? ` ${name.split(' ')[0]}` : ''},`,
+          result.newAccount
+            ? 'zapraszam do portalu sprzedawcy MAVINCI. Pod linkiem ustawisz hasło i od razu się zalogujesz:'
+            : 'przesyłam link do ustawienia hasła w portalu sprzedawcy MAVINCI:',
+          result.url,
+          `Link jest ważny 14 dni. Login: ${result.email}. Po ustawieniu hasła logujesz się na mavinci.pl/login.`,
+        ].join('\n\n'),
+      });
+    } catch (error) {
+      Alert.alert('Nie udało się przygotować linku', error instanceof Error ? error.message : 'Spróbuj ponownie.');
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const revoke = () => {
+    Alert.alert('Unieważnić link?', 'Sprzedawca nie ustawi hasła żadnym wysłanym linkiem. Jeśli ma już hasło, nadal się zaloguje.', [
+      { text: 'Anuluj', style: 'cancel' },
+      {
+        text: 'Unieważnij',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const revoked = await revokeSellerLinks(CRM_WEB_URL, sellerId);
+            Alert.alert(revoked ? 'Link unieważniony' : 'Brak ważnych linków', revoked ? 'Sprzedawca nie ustawi nim hasła.' : 'Nie było ważnych linków do unieważnienia.');
+            void load();
+          } catch (error) {
+            Alert.alert('Nie udało się unieważnić linku', error instanceof Error ? error.message : 'Spróbuj ponownie.');
+          }
+        },
+      },
+    ]);
+  };
+
   const runAction = (action: SellerReadinessAction) => {
     if (action.kind === 'resend') resend();
     else if (action.kind === 'link') openInCrmWeb(action.href);
@@ -172,10 +234,14 @@ export default function SellerDetailScreen() {
       {data && (
         <>
           <View style={styles.chipRow}>
-            <Chip
-              text={SELLER_PORTAL_ACCOUNT_LABELS[data.portal.account as SellerPortalAccount] || 'Bez konta w portalu'}
-              color={PORTAL_ACCOUNT_COLORS[data.portal.account as SellerPortalAccount] || colors.text.tertiary}
-            />
+            {data.accessDiagnosis ? (
+              <Chip text={data.accessDiagnosis.label} color={SELLER_ACCESS_TONE_COLORS[data.accessDiagnosis.tone]} />
+            ) : (
+              <Chip
+                text={SELLER_PORTAL_ACCOUNT_LABELS[data.portal.account as SellerPortalAccount] || 'Bez konta w portalu'}
+                color={PORTAL_ACCOUNT_COLORS[data.portal.account as SellerPortalAccount] || colors.text.tertiary}
+              />
+            )}
             {!data.manager.ok && <Chip text={data.manager.name ? 'Opiekun bez uprawnień' : 'Brak opiekuna'} color={colors.status.warning} />}
           </View>
           <Text style={styles.metaMuted}>
@@ -255,6 +321,18 @@ export default function SellerDetailScreen() {
             ))}
           </View>
         )}
+
+        {/* Dostęp do portalu */}
+        {data.access && data.accessDiagnosis && <AccessSection
+          access={data.access}
+          diagnosis={data.accessDiagnosis}
+          busy={resending || linkBusy}
+          onSend={resend}
+          onShare={() => void shareLink()}
+          onRevoke={revoke}
+          onSettings={() => openInCrmWeb(sellerCockpitCrmPath.sellerCard(card, 'settings'))}
+          onAll={() => openInCrmWeb(sellerCockpitCrmPath.sellerCard(card, 'access'))}
+        />}
 
         {/* Oferty na osi */}
         <Text style={styles.sectionTitle}>Oferty na osi ({data.offers.length})</Text>
@@ -379,6 +457,94 @@ function ActionButton({ icon, label, onPress }: { icon: IconName; label: string;
   );
 }
 
+const ACCESS_EVENTS_SHOWN = 15;
+
+/** „Dostęp do portalu” — diagnoza, czynności, konto, ostatnie linki i dziennik (jak zakładka w CRM). */
+function AccessSection({ access, diagnosis, busy, onSend, onShare, onRevoke, onSettings, onAll }: {
+  access: NonNullable<SellerDetail['access']>;
+  diagnosis: NonNullable<SellerDetail['accessDiagnosis']>;
+  busy: boolean;
+  onSend: () => void;
+  onShare: () => void;
+  onRevoke: () => void;
+  onSettings: () => void;
+  onAll: () => void;
+}) {
+  const canSend = access.enabled && access.status === 'active' && !access.account_missing;
+  const renewable = diagnosis.action === 'invite' || diagnosis.action === 'renew' || diagnosis.code === 'active' || diagnosis.code === 'password_set';
+  const account = access.account;
+  return (
+    <>
+      <Text style={styles.sectionTitle}>Dostęp do portalu</Text>
+      <View style={styles.row}>
+        <View style={styles.chipRow}>
+          <Chip text={diagnosis.label} color={SELLER_ACCESS_TONE_COLORS[diagnosis.tone]} />
+        </View>
+        <Text style={styles.rowTitle}>{diagnosis.title}</Text>
+        {!!diagnosis.detail && <Text style={styles.meta}>{diagnosis.detail}</Text>}
+        <View style={styles.actions}>
+          {canSend && renewable && <ActionButton icon="mail" label={diagnosis.action === 'invite' ? 'Wyślij zaproszenie' : 'Wyślij nowy link'} onPress={onSend} />}
+          {canSend && renewable && <ActionButton icon="share-2" label="Udostępnij link" onPress={onShare} />}
+          {diagnosis.action === 'settings' && <ActionButton icon="settings" label={diagnosis.actionLabel || 'Ustawienia dostępu'} onPress={onSettings} />}
+          {access.links.some((link) => link.state === 'active') && <ActionButton icon="slash" label="Unieważnij link" onPress={onRevoke} />}
+          {busy && <ActivityIndicator size="small" color={colors.primary.gold} />}
+        </View>
+        <Text style={styles.metaMuted}>
+          {joinMeta(
+            account ? `Login: ${account.email}` : 'Brak konta',
+            account && !account.email_matches && access.contact_email ? `w kontakcie: ${access.contact_email}` : null,
+            account ? (account.has_password ? 'hasło ustawione' : 'bez hasła') : null,
+            account?.last_sign_in_at ? `logowanie ${formatDate(account.last_sign_in_at, true)}` : null,
+            access.failed_logins ? `nieudane logowania: ${access.failed_logins}` : null,
+          )}
+        </Text>
+      </View>
+      {access.links.slice(0, 3).map((link) => (
+        <View key={link.id} style={styles.row}>
+          <Text style={styles.kindText}>
+            {joinMeta(link.delivery ? SELLER_ACCESS_DELIVERY_LABELS[link.delivery] : 'Link', link.type === 'invite' ? 'pierwsze logowanie' : 'nowe hasło')}
+          </Text>
+          <Text style={styles.rowTitle}>
+            {link.state === 'revoked' && link.revoke_reason === 'replaced' ? 'Zastąpiony nowym' : SELLER_ACCESS_LINK_STATE_LABELS[link.state]}
+          </Text>
+          <Text style={styles.metaMuted}>
+            {joinMeta(
+              `utworzony ${formatDate(link.created_at, true)}`,
+              link.created_by_name,
+              `ważny do ${formatDate(link.expires_at, true)}`,
+              link.open_count ? `otwarty ${link.open_count}×, ostatnio ${formatDate(link.last_opened_at, true)}` : 'nie otwarto',
+              link.used_at ? `hasło ${formatDate(link.used_at, true)}` : link.redeem_count ? `próby zapisu hasła: ${link.redeem_count}` : null,
+            )}
+          </Text>
+        </View>
+      ))}
+      {access.events.length > 0 && (
+        <View style={styles.row}>
+          <Text style={styles.rowTitle}>Co robił sprzedawca</Text>
+          {access.events.slice(0, ACCESS_EVENTS_SHOWN).map((event) => {
+            const text = sellerAccessEventText(event);
+            return (
+              <View key={event.id} style={styles.chipRow}>
+                <View style={[styles.eventDot, { backgroundColor: SELLER_ACCESS_TONE_COLORS[text.tone] }]} />
+                <Text style={[styles.meta, { flex: 1 }]}>
+                  {text.title}
+                  {!!text.detail && <Text style={styles.metaMuted}>{` · ${text.detail}`}</Text>}
+                </Text>
+                <Text style={styles.metaMuted}>{formatDate(event.at, true)}</Text>
+              </View>
+            );
+          })}
+          {access.events.length > ACCESS_EVENTS_SHOWN && (
+            <TouchableOpacity accessibilityRole="button" onPress={onAll}>
+              <Text style={styles.link}>Cały dziennik w CRM</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+    </>
+  );
+}
+
 function ReadinessRow({ step, busy, onAction }: { step: SellerReadinessStep; busy: boolean; onAction: (action: SellerReadinessAction) => void }) {
   const look = READINESS_ICONS[step.state];
   const action = step.action;
@@ -494,6 +660,7 @@ const styles = StyleSheet.create({
   meta: { color: colors.text.secondary, fontSize: typography.fontSizes.xs, lineHeight: 17 },
   metaMuted: { color: colors.text.tertiary, fontSize: typography.fontSizes.xs, lineHeight: 17 },
   chipRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  eventDot: { width: 7, height: 7, borderRadius: 4 },
   chip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: borderRadius.sm },
   chipText: { fontSize: 11, fontWeight: typography.fontWeights.semibold },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },

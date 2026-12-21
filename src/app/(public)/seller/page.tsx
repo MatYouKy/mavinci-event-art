@@ -43,6 +43,21 @@ export default function SellerDashboard() {
   const [retry, setRetry] = useState(0);
   const revision = useOfferRefresh(context ? `sales_partner_id=eq.${context.profile.id}` : undefined);
   const onboarding = useSellerOnboarding(context?.profile.id);
+  // Zalogowany, ale portal nie wczytał danych sprzedawcy („Konto nie ma jeszcze dostępu”) — opiekun zobaczy odmowę i jej powód
+  // w dzienniku dostępu (u522, `/bridge/auth/login-event`).
+  const accessDenied = !contextLoading && !context && !contextError;
+  useEffect(() => {
+    if (!accessDenied) return;
+    void (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+      await fetch('/bridge/auth/login-event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ outcome: 'denied' }),
+      });
+    })().catch(() => undefined);
+  }, [accessDenied]);
 
   useEffect(() => {
     if (!context) {

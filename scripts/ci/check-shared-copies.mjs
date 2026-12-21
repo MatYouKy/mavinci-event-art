@@ -26,6 +26,7 @@ const PAIRS = [
   ['src/lib/seller/sellerCockpit.ts', 'mobile/src/lib/sellerCockpit.ts'],
   ['src/lib/seller/offerJourney.ts', 'mobile/src/lib/offerJourney.ts'],
   ['src/lib/seller/readiness.ts', 'mobile/src/lib/sellerReadiness.ts'],
+  ['src/lib/seller/portalAccess.ts', 'mobile/src/lib/sellerPortalAccess.ts'],
   ['src/lib/help/helpTypes.ts', 'mobile/src/lib/helpTypes.ts'],
   ['src/lib/help/managerHelp.ts', 'mobile/src/lib/managerHelp.ts'],
   ['src/lib/help/presentationsHelp.ts', 'mobile/src/lib/presentationsHelp.ts'],

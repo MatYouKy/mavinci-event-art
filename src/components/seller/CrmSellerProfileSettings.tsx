@@ -109,6 +109,21 @@ export const requestPortalAccess = async (profileId: string, forceEmail = false,
     return result as { invited: boolean; alreadyLinked: boolean; emailSent: boolean; email: string; actionUrl?: string; newAccount?: boolean };
 };
 
+/** „Unieważnij link” (u522): ważne linki do ustawienia hasła przestają działać. Zwraca liczbę unieważnionych. */
+export const revokePortalLinks = async (profileId: string) => {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+  if (!accessToken) throw new Error('Sesja wygasła. Zaloguj się ponownie.');
+  const response = await fetch('/bridge/seller/invite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ salesPartnerId: profileId, action: 'revoke' }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Nie udało się unieważnić linku.');
+  return Number(result.revoked) || 0;
+};
+
 type Props = {
   partnerId?: string;
   contactId?: string;

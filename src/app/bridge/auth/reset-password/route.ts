@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { sendPasswordAccessEmail } from '@/lib/seller/accessEmail.server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
-import { passwordAccessUrl } from '@/lib/passwordAccess';
+import { accessDeviceLabel, passwordAccessUrl } from '@/lib/passwordAccess';
+import {
+  createPasswordAccessLink, discardPasswordAccessLink, finalizePasswordAccessLink, recordPortalAccessEvent,
+} from '@/lib/passwordAccessLinks.server';
 
 export const runtime = 'nodejs';
 
@@ -62,6 +65,45 @@ export async function POST(request: NextRequest) {
     const isSeller = Boolean(sellerProfile) || authUser.user_metadata?.portal === 'seller';
     const portal = isSeller ? 'seller' : 'crm';
 
+    const employeeName = [employee?.name, employee?.surname].filter(Boolean).join(' ');
+    const recipientName = sellerContact?.full_name
+      || employeeName
+      || authUser.user_metadata?.full_name
+      || null;
+
+    // Sprzedawca (u522): własny link (14 dni, otwarcia i zapis hasła w dzienniku dostępu) zamiast tokenu Supabase ważnego godzinę —
+    // hotele otwierają pocztę później. Konto, które nie ustawiło jeszcze hasła, dostaje „Pierwsze logowanie”. Opiekun widzi prośbę.
+    // Pracownik CRM — jak dotąd (strona /reset-password obsługuje token Supabase).
+    if (isSeller) {
+      const type = authUser.email_confirmed_at || authUser.last_sign_in_at ? 'recovery' : 'invite';
+      const link = await createPasswordAccessLink(admin, {
+        authUserId: authUser.id,
+        email: authUser.email || email,
+        portal: 'seller',
+        type,
+        salesPartnerId: sellerProfile?.id || null,
+        delivery: 'reset',
+      });
+      try {
+        await sendPasswordAccessEmail({
+          to: authUser.email || email,
+          recipientName,
+          actionUrl: link.url,
+          isNewAccount: false,
+          portal: 'seller',
+        });
+      } catch (sendError) {
+        await discardPasswordAccessLink(admin, link.id);
+        throw sendError;
+      }
+      await finalizePasswordAccessLink(admin, link, { authUserId: authUser.id, type, delivery: 'reset' });
+      await recordPortalAccessEvent(admin, {
+        event: 'reset_requested', authUserId: authUser.id, linkId: link.id,
+        detail: { device: accessDeviceLabel(request.headers.get('user-agent')), expires_at: link.expiresAt.toISOString() },
+      });
+      return NextResponse.json({ success: true, message: SUCCESS_MESSAGE });
+    }
+
     const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
       type: 'recovery',
       email: authUser.email || email,
@@ -74,11 +116,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Nie udało się przygotować linku. Spróbuj ponownie.' }, { status: 500 });
     }
 
-    const employeeName = [employee?.name, employee?.surname].filter(Boolean).join(' ');
-    const recipientName = sellerContact?.full_name
-      || employeeName
-      || authUser.user_metadata?.full_name
-      || null;
     const actionUrl = passwordAccessUrl(portal, tokenHash, 'recovery');
 
     await sendPasswordAccessEmail({
@@ -86,7 +123,7 @@ export async function POST(request: NextRequest) {
       recipientName,
       actionUrl,
       isNewAccount: false,
-      portal: isSeller ? 'seller' : 'crm',
+      portal: 'crm',
     });
 
     return NextResponse.json({ success: true, message: SUCCESS_MESSAGE });

@@ -9,6 +9,13 @@ import {
   sellerReadinessSummary,
 } from './sellerReadiness';
 import type { SellerConversation } from './sellerChat';
+import {
+  type SellerAccessDiagnosis,
+  type SellerPortalAccess,
+  parseSellerPortalAccess,
+  parseSellerPortalAccessList,
+  sellerAccessDiagnosis,
+} from './sellerPortalAccess';
 
 /*
  * Kokpit opiekuna sprzedawców zewnętrznych w aplikacji — to samo RPC co CRM: get_my_seller_cockpit
@@ -21,7 +28,8 @@ import type { SellerConversation } from './sellerChat';
 type RpcError = { code?: string; message?: string } | null | undefined;
 
 export type SellerCockpitResult =
-  | { status: 'ready'; data: SellerCockpit }
+  /** `access` — dostęp do portalu każdego sprzedawcy (u522); pusty przed migracją 20261221100000. */
+  | { status: 'ready'; data: SellerCockpit; access: Map<string, SellerAccessDiagnosis> }
   /** RPC jeszcze niewdrożone (starsza baza) — wejście ukryte. */
   | { status: 'missing' }
   /** Brak konta pracownika / dostępu (42501) — wejście ukryte. */
@@ -52,10 +60,16 @@ export async function fetchSellerCockpit(): Promise<SellerCockpitResult> {
       return { status: 'error', message: cockpitErrorMessage(error, fallback) };
     }
     const cockpit = parseSellerCockpit(data);
-    // Prośby o zgodę na cenę (migracja 20261114230000) — bez migracji grupa zostaje pusta.
-    const prices = await supabase.rpc('get_my_seller_price_requests');
+    // Prośby o zgodę na cenę (migracja 20261114230000) — bez migracji grupa zostaje pusta. Dostęp do portalu (20261221100000)
+    // — bez migracji lista bez stanu linków i logowania.
+    const [prices, accessList] = await Promise.all([
+      supabase.rpc('get_my_seller_price_requests'),
+      supabase.rpc('get_seller_portal_access_list'),
+    ]);
     cockpit.today.price_requests = prices.error ? [] : parseSellerPriceRequests(prices.data);
-    return { status: 'ready', data: cockpit };
+    const access = new Map<string, SellerAccessDiagnosis>();
+    if (!accessList.error) parseSellerPortalAccessList(accessList.data).forEach((item, id) => access.set(id, sellerAccessDiagnosis(item)));
+    return { status: 'ready', data: cockpit, access };
   } catch (error) {
     console.warn('Error loading seller cockpit:', error);
     return { status: 'error', message: cockpitErrorMessage(error, fallback) };
@@ -126,6 +140,9 @@ export type SellerDetail = {
   readinessError: string | null;
   manager: { name: string | null; backupName: string | null; ok: boolean };
   portal: { account: string; lastSignInAt: string | null };
+  /** Dostęp do portalu (u522): konto, linki, dziennik i diagnoza — brak przed migracją 20261221100000. */
+  access: SellerPortalAccess | null;
+  accessDiagnosis: SellerAccessDiagnosis | null;
   canViewOffers: boolean;
   offers: SellerDetailOffer[];
   events: SellerDetailEvent[];
@@ -140,11 +157,14 @@ export type SellerDetailResult =
 export async function fetchSellerDetail(partnerId: string): Promise<SellerDetailResult> {
   const fallback = 'Nie udało się pobrać karty sprzedawcy.';
   try {
-    const [readiness, workspace, conversations] = await Promise.all([
+    const [readiness, workspace, conversations, accessResult] = await Promise.all([
       supabase.rpc('get_crm_seller_readiness', { p_partner: partnerId }),
       supabase.rpc('get_crm_seller_workspace', { p_partner: partnerId }),
       supabase.rpc('list_seller_conversations', { p_partner: partnerId }),
+      supabase.rpc('get_seller_portal_access', { p_partner: partnerId }),
     ]);
+    const access = accessResult.error ? null : parseSellerPortalAccess(accessResult.data);
+    const accessDiagnosis = access ? sellerAccessDiagnosis(access) : null;
     if (workspace.error) {
       if (workspace.error.code === '42501') return { status: 'denied', message: workspace.error.message || 'Brak dostępu do tego sprzedawcy.' };
       return { status: 'error', message: cockpitErrorMessage(workspace.error, fallback) };
@@ -178,7 +198,7 @@ export async function fetchSellerDetail(partnerId: string): Promise<SellerDetail
         ? `„Gotowość do pracy” wymaga aktualizacji bazy (${SELLER_READINESS_MIGRATION}).`
         : cockpitErrorMessage(readiness.error, 'Nie udało się sprawdzić gotowości sprzedawcy.');
     } else if (readiness.data) {
-      const steps = sellerReadinessSteps(readiness.data as SellerReadinessFacts);
+      const steps = sellerReadinessSteps(readiness.data as SellerReadinessFacts, accessDiagnosis);
       readinessBlock = { steps, summary: sellerReadinessSummary(steps) };
     }
     return {
@@ -188,6 +208,8 @@ export async function fetchSellerDetail(partnerId: string): Promise<SellerDetail
         readinessError,
         manager: { name: managerName, backupName: data.manager?.backup_manager_name || null, ok: data.manager?.manager_ok === true },
         portal: { account: data.portal?.portal_account || 'none', lastSignInAt: data.portal?.last_sign_in_at || null },
+        access,
+        accessDiagnosis,
         canViewOffers: data.can_view_offers === true,
         offers: offers.map((offer) => ({
           id: offer.id,
@@ -215,10 +237,10 @@ export async function fetchSellerDetail(partnerId: string): Promise<SellerDetail
 }
 
 /**
- * Ponowne zaproszenie do portalu — ta sama trasa co „Wyślij zaproszenie ponownie” w CRM i na Macu
- * (`/bridge/seller/invite`, token sesji pracownika; uprawnienia i warunki sprawdza serwer).
+ * `/bridge/seller/invite` — ta sama trasa co w CRM i na Macu (token sesji pracownika; uprawnienia i warunki sprawdza serwer):
+ * zaproszenie e-mailem, link do udostępnienia, unieważnienie linków.
  */
-export async function resendSellerInvite(crmUrl: string, partnerId: string): Promise<{ email: string; emailSent: boolean }> {
+async function postSellerInvite(crmUrl: string, body: Record<string, unknown>, failure: string): Promise<Record<string, unknown>> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) throw new Error('Zaloguj się ponownie.');
   let response: Response;
@@ -226,12 +248,32 @@ export async function resendSellerInvite(crmUrl: string, partnerId: string): Pro
     response = await fetch(`${crmUrl}/bridge/seller/invite`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ salesPartnerId: partnerId, forceEmail: true }),
+      body: JSON.stringify(body),
     });
   } catch {
     throw new Error('Brak połączenia. Spróbuj ponownie za chwilę.');
   }
-  const result = (await response.json().catch(() => null)) as { error?: string; email?: string; emailSent?: boolean } | null;
-  if (!response.ok) throw new Error(result?.error || `Nie udało się wysłać zaproszenia (HTTP ${response.status}).`);
-  return { email: String(result?.email || ''), emailSent: result?.emailSent === true };
+  const result = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!response.ok) throw new Error((typeof result?.error === 'string' && result.error) || `${failure} (HTTP ${response.status}).`);
+  return result || {};
+}
+
+/** Ponowne zaproszenie do portalu e-mailem — nowy link zastępuje poprzedni. */
+export async function resendSellerInvite(crmUrl: string, partnerId: string): Promise<{ email: string; emailSent: boolean }> {
+  const result = await postSellerInvite(crmUrl, { salesPartnerId: partnerId, forceEmail: true }, 'Nie udało się wysłać zaproszenia');
+  return { email: String(result.email || ''), emailSent: result.emailSent === true };
+}
+
+/** Link do ustawienia hasła bez e-maila z systemu (jak „Skopiuj nowy link” w CRM) — opiekun udostępnia go sam (u522). */
+export async function sellerPortalLink(crmUrl: string, partnerId: string): Promise<{ url: string; email: string; newAccount: boolean }> {
+  const result = await postSellerInvite(crmUrl, { salesPartnerId: partnerId, forceEmail: true, delivery: 'link' }, 'Nie udało się przygotować linku');
+  const url = typeof result.actionUrl === 'string' ? result.actionUrl : '';
+  if (!url) throw new Error('Serwer nie zwrócił linku. Zaktualizuj CRM albo wyślij zaproszenie e-mailem.');
+  return { url, email: String(result.email || ''), newAccount: result.newAccount !== false };
+}
+
+/** „Unieważnij link” (u522): ważne linki do ustawienia hasła przestają działać. Zwraca liczbę unieważnionych. */
+export async function revokeSellerLinks(crmUrl: string, partnerId: string): Promise<number> {
+  const result = await postSellerInvite(crmUrl, { salesPartnerId: partnerId, action: 'revoke' }, 'Nie udało się unieważnić linku');
+  return Number(result.revoked) || 0;
 }

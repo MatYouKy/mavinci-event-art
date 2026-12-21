@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Check, ChevronDown, Circle, Hourglass, Loader2, RefreshCw, Send, UserCheck } from 'lucide-react';
+import { Check, ChevronDown, Circle, Hourglass, KeyRound, Loader2, RefreshCw, Send, UserCheck } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { supabase } from '@/lib/supabase/browser';
 import {
   SELLER_READINESS_MIGRATION, sellerReadinessSteps, sellerReadinessSummary,
   type SellerReadinessAction, type SellerReadinessFacts, type SellerReadinessState,
 } from '@/lib/seller/readiness';
+import { parseSellerPortalAccess, sellerAccessDiagnosis, type SellerAccessDiagnosis } from '@/lib/seller/portalAccess';
 import { requestPortalAccess } from './CrmSellerProfileSettings';
 import SellerPortalLinkButton from './SellerPortalLinkButton';
 
@@ -23,13 +24,17 @@ const stateIcon: Record<SellerReadinessState, { Icon: typeof Check; className: s
  * „Gotowość do pracy” — lista w sprzedaży sprzedawcy (podsumowanie i ustawienia): co jeszcze ustawić po dodaniu sprzedawcy,
  * czy hotel się zalogował, przeszedł przewodnik i wysłał pierwszą ofertę. Po komplecie zwija się do jednej linii.
  */
-export default function CrmSellerReadiness({ partnerId, onOpenSettings, onOpenBranding }: {
+export default function CrmSellerReadiness({ partnerId, onOpenSettings, onOpenBranding, onOpenAccess }: {
   partnerId: string;
   onOpenSettings: (section: 'organization' | 'pricing' | 'access' | 'manager') => void;
   onOpenBranding: () => void;
+  /** „Szczegóły” przy kroku logowania — zakładka „Dostęp do portalu” (u522). */
+  onOpenAccess?: () => void;
 }) {
   const { showSnackbar } = useSnackbar();
   const [facts, setFacts] = useState<SellerReadinessFacts | null>(null);
+  // Diagnoza dostępu (u522): krok „Logowanie do portalu” mówi, co się dzieje z linkiem i hasłem. Bez migracji — jak dotąd.
+  const [access, setAccess] = useState<SellerAccessDiagnosis | null>(null);
   const [error, setError] = useState('');
   const [hidden, setHidden] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -38,7 +43,12 @@ export default function CrmSellerReadiness({ partnerId, onOpenSettings, onOpenBr
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error: loadError } = await supabase.rpc('get_crm_seller_readiness', { p_partner: partnerId });
+    const [{ data, error: loadError }, accessResult] = await Promise.all([
+      supabase.rpc('get_crm_seller_readiness', { p_partner: partnerId }),
+      supabase.rpc('get_seller_portal_access', { p_partner: partnerId }),
+    ]);
+    const parsedAccess = accessResult.error ? null : parseSellerPortalAccess(accessResult.data);
+    setAccess(parsedAccess ? sellerAccessDiagnosis(parsedAccess) : null);
     if (loadError) {
       if (loadError.code === '42501') setHidden(true);
       else setError(['PGRST202', '42883'].includes(loadError.code || '')
@@ -58,7 +68,7 @@ export default function CrmSellerReadiness({ partnerId, onOpenSettings, onOpenBr
   if (error) return <p role="status" className="rounded-xl bg-white/[0.035] p-4 text-xs text-white/50">{error}</p>;
   if (!facts) return loading ? <p role="status" className="flex items-center gap-2 rounded-xl bg-white/[0.035] p-4 text-xs text-white/45"><Loader2 className="h-4 w-4 animate-spin" />Sprawdzanie gotowości sprzedawcy…</p> : null;
 
-  const steps = sellerReadinessSteps(facts);
+  const steps = sellerReadinessSteps(facts, access);
   const summary = sellerReadinessSummary(steps);
   const open = expanded ?? !summary.complete;
   const runAction = async (action: SellerReadinessAction) => {
@@ -106,6 +116,8 @@ export default function CrmSellerReadiness({ partnerId, onOpenSettings, onOpenBr
               {step.action.kind === 'resend' && (resending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />)}{step.action.label}</button>)}
         {step.action?.kind === 'resend' && <SellerPortalLinkButton partnerId={partnerId}
           className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs text-[#d3bb73] hover:bg-white/10 disabled:opacity-50" label="Skopiuj link" />}
+        {step.key === 'portal' && access && onOpenAccess && <button type="button" onClick={onOpenAccess}
+          className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs text-[#d3bb73] hover:bg-white/10"><KeyRound className="h-3.5 w-3.5" />Szczegóły</button>}
       </li>;
     })}</ol>}
   </section>;

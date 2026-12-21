@@ -28,14 +28,16 @@ export function passwordAccessLinkUrl(portal: PasswordAccessPortal, accessToken:
   return url.toString();
 }
 
-export type AccessLinkStatus = 'ok' | 'expired' | 'used' | 'missing';
+// `revoked` — link zastąpiony nowszym albo unieważniony przez opiekuna (u522): działa tylko najnowszy link.
+export type AccessLinkStatus = 'ok' | 'expired' | 'used' | 'revoked' | 'missing';
 
 export function accessLinkStatus(
-  link: { expires_at: string | Date; used_at?: string | Date | null } | null | undefined,
+  link: { expires_at: string | Date; used_at?: string | Date | null; revoked_at?: string | Date | null } | null | undefined,
   now: Date = new Date(),
 ): AccessLinkStatus {
   if (!link) return 'missing';
   if (link.used_at) return 'used';
+  if (link.revoked_at) return 'revoked';
   return new Date(link.expires_at).getTime() > now.getTime() ? 'ok' : 'expired';
 }
 
@@ -51,4 +53,19 @@ export const ACCESS_LINK_MESSAGES: Record<Exclude<AccessLinkStatus, 'ok'>, strin
   missing: 'Ten link nie istnieje albo jest niepełny. Skopiuj cały adres z wiadomości albo poproś opiekuna w MAVINCI o nowy dostęp.',
   expired: 'Ten link wygasł. Poproś opiekuna w MAVINCI o ponowne wysłanie dostępu.',
   used: 'Hasło do tego konta zostało już ustawione. Zaloguj się — a jeśli nie pamiętasz hasła, użyj „Nie pamiętasz hasła?” na ekranie logowania.',
+  revoked: 'Ten link zastąpiono nowym. Otwórz najnowszą wiadomość od MAVINCI albo poproś opiekuna o nowy link.',
 };
+
+/**
+ * Urządzenie do dziennika dostępu sprzedawcy (np. „iPhone · Safari”) — z nagłówka User-Agent, bez adresu IP i wersji.
+ * Pomaga opiekunowi: link otwarty na telefonie, a logowanie na komputerze.
+ */
+export function accessDeviceLabel(userAgent: string | null | undefined) {
+  const ua = String(userAgent || '');
+  if (!ua) return null;
+  const system = /iPad/.test(ua) ? 'iPad' : /iPhone|iPod/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android'
+    : /Windows/.test(ua) ? 'Windows' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Linux|CrOS/.test(ua) ? 'Linux' : null;
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Firefox\/|FxiOS/.test(ua) ? 'Firefox'
+    : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : null;
+  return [system, browser].filter(Boolean).join(' · ') || null;
+}

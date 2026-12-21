@@ -1,5 +1,5 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
-import { sellerCard, sellersCockpit, sellersHelp } from '@/lib/native/sellers';
+import { sellerAccess, sellerCard, sellersCockpit, sellersHelp } from '@/lib/native/sellers';
 import { decideSellerOfferPrice, sellerOfferReview } from '@/lib/native/sellerOffer';
 import { createSeller, newSellerLookup, newSellerOrganizations, newSellerPeople, newSellerSetup, validateNewSeller } from '@/lib/native/sellerCreate';
 import {
@@ -25,7 +25,8 @@ export const maxDuration = 60;
 /*
  * Sprzedawcy zewnętrzni dla aplikacji na Maca (`src/lib/native/sellers.ts`): GET op=cockpit&manager=… (kokpit opiekuna: „Dziś”,
  * oś w 5 etapach, sprzedawcy, wydarzenia, ostrzeżenia) | seller&id=… (karta: „Gotowość do pracy”, oferty na osi, realizacje,
- * marki) | help (instrukcja opiekuna z `src/lib/help/managerHelp.ts`); POST op=inquiryRespond {id, status, response} |
+ * marki) | access&id=… (dostęp do portalu: diagnoza, konto, linki, dziennik — u522) | help (instrukcja opiekuna
+ * z `src/lib/help/managerHelp.ts`); POST op=inquiryRespond {id, status, response} |
  * inquiryConvert {id} — zapytania klientów od sprzedawców (`respond_seller_inquiry`, `convert_seller_inquiry`), jak w CRM.
  * Ocena oferty z portalu (`src/lib/native/sellerOffer.ts`): GET op=offer&id=… (stan jak w CRM, zgoda na cenę, oś, warunki decyzji);
  * POST op=priceDecide {id, decision approved|changes_requested, note, expectedKey}. Decyzję oceny, PDF i analizę sprzętu
@@ -80,6 +81,11 @@ export async function GET(request: Request) {
         const id = url.searchParams.get('id') || '';
         if (!uuid.test(id)) return failure('Nieprawidłowy sprzedawca.');
         return nativeJson(await sellerCard(ctx, id));
+      }
+      case 'access': {
+        const id = url.searchParams.get('id') || '';
+        if (!uuid.test(id)) return failure('Nieprawidłowy sprzedawca.');
+        return nativeJson(await sellerAccess(ctx, id));
       }
       case 'help':
         return nativeJson(sellersHelp());

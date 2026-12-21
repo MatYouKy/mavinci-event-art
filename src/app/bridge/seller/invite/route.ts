@@ -3,7 +3,9 @@ import { createClient } from '@supabase/supabase-js';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import { sendSellerAccessEmail } from '@/lib/seller/accessEmail.server';
 import { passwordAccessUrl } from '@/lib/passwordAccess';
-import { createPasswordAccessLink } from '@/lib/passwordAccessLinks.server';
+import {
+  createPasswordAccessLink, discardPasswordAccessLink, finalizePasswordAccessLink, revokePasswordAccessLinks,
+} from '@/lib/passwordAccessLinks.server';
 
 export const runtime = 'nodejs';
 
@@ -33,7 +35,7 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
     if (!hasPermission(employee)) return NextResponse.json({ error: 'Brak uprawnień do zapraszania sprzedawców' }, { status: 403 });
 
-    const { salesPartnerId, forceEmail = false, message, delivery } = await request.json();
+    const { salesPartnerId, forceEmail = false, message, delivery, action } = await request.json();
     // `delivery: 'link'` — bez e-maila: link do pierwszego logowania (albo ustawienia nowego hasła) wraca do CRM, a pracownik
     // wysyła go sprzedawcy własną wiadomością (SMS, WhatsApp, własny e-mail). Ten sam link co w zaproszeniu e-mailem.
     const linkOnly = delivery === 'link';
@@ -55,6 +57,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Brak dostępu do wskazanego sprzedawcy' }, { status: 403 });
     }
     const contact = Array.isArray((profile as any)?.contact) ? (profile as any).contact[0] : (profile as any)?.contact;
+
+    // „Unieważnij linki” (u522): wszystkie ważne linki do ustawienia hasła przestają działać — także przy wyłączonym portalu.
+    if (action === 'revoke') {
+      if (!profile.portal_auth_user_id) {
+        return NextResponse.json({ error: 'Sprzedawca nie ma jeszcze konta portalu — nie ma linków do unieważnienia.' }, { status: 400 });
+      }
+      const revoked = await revokePasswordAccessLinks(admin, { authUserId: profile.portal_auth_user_id, actorId: employee?.id || null });
+      return NextResponse.json({ success: true, revoked }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
     if (!profile.portal_enabled || profile.status !== 'active' || !contact) {
       return NextResponse.json({ error: 'Profil nie jest aktywnym sprzedawcą zewnętrznym z włączonym portalem' }, { status: 400 });
     }
@@ -192,7 +204,10 @@ export async function POST(request: NextRequest) {
     }
 
     // Własny link (14 dni): token Supabase powstaje dopiero, gdy sprzedawca zapisze hasło — `/bridge/auth/access-link`.
+    // Nowy link zastępuje wcześniejsze dopiero po wysłaniu (`finalizePasswordAccessLink`); link, którego nie udało się wysłać,
+    // jest usuwany — wcześniejszy działa dalej. Dziennik dostępu: „Nowy link” z osobą i sposobem wysyłki.
     let actionUrl: string | null = null;
+    let accessLink: { id: string; expiresAt: Date } | null = null;
     if (shouldSendEmail && linkType) {
       try {
         const link = await createPasswordAccessLink(admin, {
@@ -201,15 +216,19 @@ export async function POST(request: NextRequest) {
           portal: 'seller',
           type: linkType,
           createdBy: employee?.id || null,
+          salesPartnerId: profile.id,
+          delivery: linkOnly ? 'link' : 'email',
         });
         actionUrl = link.url;
+        accessLink = link;
       } catch (linkError: any) {
         return NextResponse.json({ error: linkError?.message || 'Nie udało się przygotować linku do ustawienia hasła' }, { status: 400 });
       }
     }
 
     if (linkOnly) {
-      if (!actionUrl || !linkType) return NextResponse.json({ error: 'Nie udało się przygotować linku. Spróbuj ponownie.' }, { status: 400 });
+      if (!actionUrl || !linkType || !accessLink) return NextResponse.json({ error: 'Nie udało się przygotować linku. Spróbuj ponownie.' }, { status: 400 });
+      await finalizePasswordAccessLink(admin, accessLink, { authUserId: linkedUser.id, type: linkType, delivery: 'link', actorId: employee?.id || null });
       return NextResponse.json({
         success: true, invited, alreadyLinked, emailSent: false, linkOnly: true,
         actionUrl,
@@ -232,24 +251,32 @@ export async function POST(request: NextRequest) {
         : { data: null };
       const guidePerson = manager || employee;
       const guideName = [guidePerson?.name, guidePerson?.surname].filter(Boolean).join(' ');
-      await sendSellerAccessEmail({
-        to: accountEmail,
-        recipientName: contact.full_name,
-        actionUrl,
-        isNewAccount: linkType === 'invite',
-        invitedBy,
-        guide: {
-          brands,
-          contact: guideName ? {
-            label: manager ? 'Twój opiekun w MAVINCI' : 'Kontakt w MAVINCI',
-            name: guideName,
-            email: guidePerson?.email || null,
-            phone: guidePerson?.phone_number || null,
-          } : null,
-          message: personalMessage || null,
-          messageFrom: invitedBy,
-        },
-      });
+      try {
+        await sendSellerAccessEmail({
+          to: accountEmail,
+          recipientName: contact.full_name,
+          actionUrl,
+          isNewAccount: linkType === 'invite',
+          invitedBy,
+          guide: {
+            brands,
+            contact: guideName ? {
+              label: manager ? 'Twój opiekun w MAVINCI' : 'Kontakt w MAVINCI',
+              name: guideName,
+              email: guidePerson?.email || null,
+              phone: guidePerson?.phone_number || null,
+            } : null,
+            message: personalMessage || null,
+            messageFrom: invitedBy,
+          },
+        });
+      } catch (sendError) {
+        if (accessLink) await discardPasswordAccessLink(admin, accessLink.id);
+        throw sendError;
+      }
+      if (accessLink) {
+        await finalizePasswordAccessLink(admin, accessLink, { authUserId: linkedUser.id, type: linkType, delivery: 'email', actorId: employee?.id || null });
+      }
       emailSent = true;
     }
 

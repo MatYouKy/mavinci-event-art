@@ -4014,3 +4014,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 
 - **CRM, Mac i telefon**: gdy podsumowanie czeka na zatwierdzenie albo jest zatwierdzone, nad listą pozycji jest powód i przycisk („Zwróć do poprawy” z podpowiedzianą uwagą / „Otwórz ponownie”; bez uprawnień — sama informacja). Pozycja „Do potwierdzenia netto” (i ze zmienioną kwotą źródłową) ma ten sam przycisk przy sobie; po zwrocie — „Potwierdź netto” w tym samym miejscu. Mac: Przychody, Koszty i Prowizje w „Rozliczeniu”. Opis: `docs/event-commissions.md`.
 - **Serwer**: bez zmian.
+
+## u522 — Dostęp sprzedawcy do portalu: diagnoza, linki, dziennik logowania
+
+- **CRM**: zakładka „Dostęp do portalu” w sprzedaży sprzedawcy — co się dzieje (link nieotwarty, otwarty bez hasła, wejście bez hasła, link wygasł/zastąpiony, nieudane logowanie, zły adres logowania, odmowa portalu), „Wyślij nowy link e-mailem”, „Skopiuj nowy link”, „Unieważnij link”, konto, linki, dziennik. Krok „Logowanie do portalu” w gotowości i znacznik na liście sprzedawców według diagnozy. Ekran logowania po polsku.
+- **Mac**: „Dostęp do portalu” na karcie sprzedawcy (to samo, natywnie, z tabelą linków), „Szczegóły” przy kroku logowania, znacznik na liście.
+- **Telefon i tablet**: sekcja „Dostęp do portalu” na karcie sprzedawcy („Wyślij nowy link”, „Udostępnij link”, „Unieważnij link”, linki, dziennik), znacznik w „Moich sprzedawcach”.
+- **Serwer**: migracja `20261221100000_seller_portal_access_tracking.sql`; wspólne `src/lib/seller/portalAccess.ts` ↔ `mobile/src/lib/sellerPortalAccess.ts`. Opis: `docs/linki-dostepowe.md`.

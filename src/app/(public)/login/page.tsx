@@ -6,6 +6,24 @@ import { Lock, Mail } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { TEST_MODE_COOKIE, readCookie } from '@/lib/testMode/shared';
 
+// Komunikaty Supabase Auth po polsku (u522) — sprzedawcy z hoteli dostawali „Invalid login credentials” i nie wiedzieli, co dalej.
+const LOGIN_ERRORS: Record<string, string> = {
+  invalid_credentials: 'Nieprawidłowy e-mail lub hasło. Pierwsze logowanie? Ustaw hasło linkiem z zaproszenia. Nie pamiętasz hasła? Kliknij „Nie pamiętasz hasła?”.',
+  email_not_confirmed: 'Konto nie zostało jeszcze aktywowane. Otwórz link z zaproszenia albo poproś opiekuna w MAVINCI o nowy.',
+  user_banned: 'Konto jest zablokowane. Skontaktuj się z MAVINCI.',
+  over_request_rate_limit: 'Zbyt wiele prób logowania. Odczekaj kilka minut i spróbuj ponownie.',
+};
+
+/** Dziennik dostępu sprzedawców (`/bridge/auth/login-event`) — bez czekania; błąd nie wpływa na logowanie. */
+const reportLogin = (body: { outcome: 'ok' | 'failed'; email?: string; code?: string }, accessToken?: string) => {
+  void fetch('/bridge/auth/login-event', {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
+    body: JSON.stringify(body),
+  }).catch(() => undefined);
+};
+
 export default function CRMLoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
@@ -65,7 +83,9 @@ export default function CRMLoginPage() {
       });
 
       if (signInError) {
-        setError(signInError.message);
+        const code = (signInError as { code?: string }).code || '';
+        setError(LOGIN_ERRORS[code] || signInError.message);
+        reportLogin({ outcome: 'failed', email, code: code || 'unknown' });
         setLoading(false);
         return;
       }
@@ -73,6 +93,7 @@ export default function CRMLoginPage() {
       if (data.session) {
         const { data: sellerContext } = await supabase.rpc('get_seller_portal_context');
         const isSellerAccount = data.user?.user_metadata?.portal === 'seller';
+        if (sellerContext || isSellerAccount) reportLogin({ outcome: 'ok' }, data.session.access_token);
         router.push(sellerContext || isSellerAccount ? '/seller' : '/crm');
       }
     } catch (err: any) {

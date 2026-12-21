@@ -24,6 +24,8 @@ import {
   sellerCockpitTodayCount,
 } from '../lib/sellerCockpit';
 import { SELLER_COCKPIT_DATABASE_UPDATE_MESSAGE, fetchSellerCockpit, sellerCockpitCrmPath } from '../lib/sellerCockpitApi';
+import type { SellerAccessDiagnosis } from '../lib/sellerPortalAccess';
+import { SELLER_ACCESS_TONE_COLORS } from './SellerDetailScreen';
 import { STATUS_LABELS as EVENT_STATUS_LABELS } from './EventsScreen';
 
 /*
@@ -190,6 +192,8 @@ export default function SellerCockpitScreen() {
   const focused = useIsFocused();
   const canOpenEvents = canView(employee, 'events');
   const [data, setData] = useState<SellerCockpit | null>(null);
+  // Dostęp do portalu sprzedawców (u522) — znacznik przy sprzedawcy z problemem (link nieotwarty, bez hasła, nieudane logowanie).
+  const [access, setAccess] = useState<Map<string, SellerAccessDiagnosis>>(new Map());
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [message, setMessage] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -201,6 +205,7 @@ export default function SellerCockpitScreen() {
     if (signal?.aborted || version !== readVersion.current) return;
     if (result.status === 'ready') {
       setData(result.data);
+      setAccess(result.access);
       setStatus('ready');
       setMessage('');
     } else if (result.status === 'error') {
@@ -367,6 +372,7 @@ export default function SellerCockpitScreen() {
           <SellerCard
             key={seller.id}
             seller={seller}
+            access={access.get(seller.id)}
             showManager={isAdmin}
             onOpen={() => navigation.navigate('SellerDetail', {
               sellerId: seller.id,
@@ -423,7 +429,12 @@ export default function SellerCockpitScreen() {
   );
 }
 
-function SellerCard({ seller, showManager, onOpen }: { seller: SellerCockpitSeller; showManager: boolean; onOpen: () => void }) {
+function SellerCard({ seller, access, showManager, onOpen }: {
+  seller: SellerCockpitSeller;
+  access?: SellerAccessDiagnosis;
+  showManager: boolean;
+  onOpen: () => void;
+}) {
   const accountColor = PORTAL_ACCOUNT_COLORS[seller.portal_account];
   const lastActivity = seller.last_activity_at || seller.last_sign_in_at;
   return (
@@ -450,6 +461,11 @@ function SellerCard({ seller, showManager, onOpen }: { seller: SellerCockpitSell
               : 'Portal wyłączony'}
           </Text>
         </View>
+        {!!access && access.code !== 'active' && access.code !== 'disabled' && (
+          <View style={[styles.chip, { backgroundColor: `${SELLER_ACCESS_TONE_COLORS[access.tone]}26` }]}>
+            <Text style={[styles.chipText, { color: SELLER_ACCESS_TONE_COLORS[access.tone] }]}>{access.label}</Text>
+          </View>
+        )}
         {seller.warnings.map((warning) => (
           <View key={warning} style={[styles.chip, styles.chipWarning]}>
             <Text style={[styles.chipText, { color: colors.status.warning }]}>{warningLabel(warning)}</Text>

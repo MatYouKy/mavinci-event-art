@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
-import { accessLinkStatus, maskEmail, passwordAccessUrl } from '@/lib/passwordAccess';
-import { findPasswordAccessLink } from '@/lib/passwordAccessLinks.server';
+import { accessDeviceLabel, accessLinkStatus, maskEmail, passwordAccessUrl } from '@/lib/passwordAccess';
+import { findPasswordAccessLink, recordPortalAccessEvent } from '@/lib/passwordAccessLinks.server';
 
 export const runtime = 'nodejs';
 
@@ -11,18 +11,27 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
 /**
  * Własne linki dostępowe (`?access=` na /seller/set-password, tabela `password_access_links`).
  *
- * GET `?token=` — tylko sprawdza link (ważny / wygasł / hasło już ustawione). Niczego nie zużywa, więc skaner poczty,
- * który otwiera linki z wiadomości, nie psuje dostępu.
+ * GET `?token=` — tylko sprawdza link (ważny / wygasł / zastąpiony / hasło już ustawione). Niczego nie zużywa, więc skaner
+ * poczty, który otwiera linki z wiadomości, nie psuje dostępu. Wywołuje go skrypt strony, więc otwarcie oznacza stronę
+ * wczytaną w przeglądarce — trafia do dziennika dostępu sprzedawcy („Otworzył link”, u522).
  * POST `{ action: 'redeem', token }` — wywoływany dopiero przy zapisie hasła: tworzy świeży token Supabase (recovery)
  * i zwraca jego skrót; przeglądarka od razu robi `verifyOtp`, więc godzinny limit Supabase nie ma znaczenia.
  * Recovery potwierdza też adres konta, które nie przyjęło jeszcze zaproszenia.
- * POST `{ action: 'complete' }` z sesją — hasło zapisane: wszystkie linki tej osoby przestają działać.
+ * POST `{ action: 'complete', token? }` z sesją — hasło zapisane: wszystkie linki tej osoby przestają działać.
+ * POST `{ action: 'failed', token, stage, code, message }` — strona nie zapisała hasła (potwierdzenie linku albo zapis):
+ * opiekun widzi powód w dzienniku dostępu.
  */
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get('token') || '';
   const admin = createSupabaseAdminClient();
   const link = await findPasswordAccessLink(admin, token);
   const status = accessLinkStatus(link);
+  if (link) {
+    await recordPortalAccessEvent(admin, {
+      event: 'link_opened', linkId: link.id, authUserId: link.auth_user_id,
+      detail: { status, device: accessDeviceLabel(request.headers.get('user-agent')) },
+    });
+  }
   return NextResponse.json({
     status,
     email: link ? maskEmail(link.email) : null,
@@ -35,6 +44,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
     const admin = createSupabaseAdminClient();
+    const device = accessDeviceLabel(request.headers.get('user-agent'));
 
     if (body?.action === 'complete') {
       const bearer = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
@@ -46,6 +56,27 @@ export async function POST(request: NextRequest) {
         .update({ used_at: new Date().toISOString() })
         .eq('auth_user_id', authData.user.id)
         .is('used_at', null);
+      const link = body?.token ? await findPasswordAccessLink(admin, String(body.token)) : null;
+      await recordPortalAccessEvent(admin, {
+        event: 'password_set', authUserId: authData.user.id,
+        linkId: link && link.auth_user_id === authData.user.id ? link.id : null, detail: { device },
+      });
+      return NextResponse.json({ success: true }, { headers: NO_STORE });
+    }
+
+    if (body?.action === 'failed') {
+      const link = await findPasswordAccessLink(admin, String(body?.token || ''));
+      if (link) {
+        await recordPortalAccessEvent(admin, {
+          event: 'password_failed', linkId: link.id, authUserId: link.auth_user_id,
+          detail: {
+            stage: body?.stage === 'verify' ? 'verify' : 'update',
+            code: typeof body?.code === 'string' ? body.code.replace(/[^a-z0-9_]/gi, '').slice(0, 60) : null,
+            message: typeof body?.message === 'string' ? body.message.trim().slice(0, 200) : null,
+            device,
+          },
+        });
+      }
       return NextResponse.json({ success: true }, { headers: NO_STORE });
     }
 
@@ -77,6 +108,7 @@ export async function POST(request: NextRequest) {
       .from('password_access_links')
       .update({ redeem_count: (link.redeem_count || 0) + 1, last_redeemed_at: new Date().toISOString() })
       .eq('id', link.id);
+    await recordPortalAccessEvent(admin, { event: 'password_started', linkId: link.id, authUserId: link.auth_user_id, detail: { device } });
 
     return NextResponse.json({ tokenHash, type: 'recovery' }, { headers: NO_STORE });
   } catch (error: any) {
