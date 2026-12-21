@@ -4071,3 +4071,7 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: nowy `VisualizationStandPlate.swift` (`SceneStand`); `Gravity.sat3`, `poleKinds`, `stand(top:pole:withPlate:)` (`VisualizationStructures.swift`); `standSupport`, bryły, lista sprzętu (`VisualizationModels.swift`); `ItemKey.standPlate` (`VisualizationCanvasView.swift`); `fixtureStandTools`, `setStand` (`VisualizationEditorView.swift`); `loadStandCards`, `standSelected`, `quickLink` (`VisualizationsStore.swift`).
 - cad-service: `STAND_POLES`, `stand_parts(top, pole, with_plate, with_pole)` (`structures.py`), `stand_pole`, `stand_plate`, `stand_catalog`, `stand_pole_catalog` przy lampie (`geometry.py`), test `test_stand_shared_plate`, README.
 - iPhone: bez zmian.
+
+## u530 — akumulatorowy PAR SHEHDS 6x18W w magazynie i wizualizatorze
+
+- Baza: migracja `20261221200000_equipment_shehds_battery_par.sql` — karta sprzętu (0 szt., zamówiony) i wpis katalogu wizualizatora (PAR stojący, 6 diod, 40°). Kod bez zmian: CRM, Mac i iPhone widzą kartę z bazy.

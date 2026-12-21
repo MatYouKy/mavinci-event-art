@@ -1007,6 +1007,13 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
   - cad-service: `STAND_POLES`, `stand_parts(top, pole, with_plate, with_pole)` w `structures.py`, parametry `stand_pole`, `stand_plate`, `stand_catalog`, `stand_pole_catalog` (test `test_stand_shared_plate`).
 - **Zgodność** — siatki statywów w CRM i cad-service zgodne co do wierzchołka (7 wariantów); starsze statywy bez zmian.
 
+### Akumulatorowy PAR SHEHDS 6x18W (u530)
+
+- **Sprzęt**: SHEHDS 6x18W Wireless Battery Par (SHE-RCBaP0618F) — zamówiony 21.12.2026 w zestawie 8 albo 10 szt. ze skrzynią ładującą, jeszcze niedostarczony.
+- **Migracja** `20261221200000_equipment_shehds_battery_par.sql` (uruchamia właściciel) dodaje kartę w magazynie (Oświetlenie → PAR LED) bez egzemplarzy — stan 0 szt. Egzemplarze dodaje magazyn przy przyjęciu dostawy; do tego czasu lampa jest w palecie wizualizatora, a lista sprzętu sceny pokazuje 0 w magazynie.
+- **Dane karty** (strona produktu SHEHDS): 6 × 18 W RGBWA+UV, kąt 40°, 13,5 × 13,5 × 20 cm, 2,35 kg, akumulator 8800 mAh (4 h pełna jasność, 20 h jeden kolor, ładowanie 7–8 h), WiFi 2,4 GHz, pilot, DMX512 6/10 kanałów, RDM, IP44. Moc pusta — w pracy bez kabla, więc „Źródła prądu” liczą ją jako sprzęt bez poboru na karcie.
+- **Wizualizator**: reflektor PAR stojący (uplight), 6 diod, kąt 40° — bryła PAR z wymiarów karty (jak SHEHDS 7 × 18 W), pochylenie na pałąku z panelu „Światło”.
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami
