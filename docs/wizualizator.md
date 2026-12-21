@@ -985,6 +985,28 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
   - cad-service: `base: corner`, `foot`, `foot_catalog` przy wieży (`geometry.py`), `tower_box_parts`, `truss_foot_parts`, `tower_base_thickness` (`structures.py`), test `test_truss_tower_corner_base`.
 - **Zgodność** — siatki wieży na Corner Boksie w CRM i cad-service są zgodne co do wierzchołka (3 warianty). Starsza aplikacja na Macu pokaże taką wieżę na płycie aluminiowej, a cad-service przed wdrożeniem — bez boksu i trawersów (odcinki od podłogi).
 
+### Dwie lampy na jednej płycie Gravity, sztyca do wyboru (u529)
+
+- **Po co**: na jednej płycie Gravity WB stawiamy dwa Portmany P1 EVO. Przedni stoi na krótkiej sztycy Athletic SAT-3, tylny — w gnieździe zaraz za nim, na sztycy Gravity 240 cm (TLS P 431). Wysokości ustawia się osobno.
+- **Płyta** WB 431 B ma 3 gniazda M20 (dane Adam Hall i karta magazynu): na środku, 21 cm za środkiem i jeszcze 20 cm w prawo. Lampa ze statywem stoi w środkowym gnieździe, a gniazda poza środkiem są za nią (od widowni).
+- **Sztyca** (panel lampy „Na statywie Gravity”, CRM i Mac) — do wyboru, ze sztukami w magazynie:
+  - Athletic SAT-3 — 0,76–1,16 m nad gniazdem (karta magazynu: gwint M20, rura 35 mm, zacisk śrubą);
+  - Gravity SP 2332 B — 0,82–1,40 m;
+  - Gravity TLS P 431 — 1,43–2,40 m.
+
+  Nowa lampa na statywie dostaje sztycę dobraną do wysokości (jak dotąd SP 2332 B albo TLS P 431). Starsze sceny zostają przy doborze po wysokości („Gravity — dobór po wysokości”), dopóki nie wybierze się sztycy. Gdy wybrana sztyca nie ustawi wysokości lampy, panel to mówi.
+- **Dwie lampy na płycie**: postaw obie lampy na statywach, przysuń je, zaznacz obie i kliknij ikonę powiązania. Niższa zostaje (sztyca w środku płyty), wyższa staje w wolnym gnieździe za nią (najpierw 21 cm za środkiem, potem drugie) — bez własnej płyty, obie w jednej grupie. Wysokości się nie zmieniają.
+- **Panel tylnej lampy**: „Na płycie lampy …” — gniazdo (zmiana przestawia lampę do gniazda) i „Osobny statyw z własną płytą”. Lampa przesunięta poza gniazdo (np. bez grupy albo po obrocie przedniej) wraca do własnej płyty i panel podpowiada gniazdo.
+- **Zasłanianie**: panel obu lamp podaje, o ile przednia zasłania tylną (wierzch przedniej nad spodem tylnej) albo jaki jest prześwit. P1 EVO na statywie ma 84,15 cm (rysunek producenta).
+- **Lista sprzętu**: płyta (karta „Gravity WB”) liczy się raz na płytę, sztyce osobno (SAT-3, SP 2332 B, GTLSP431). Karty dobierają się same z magazynu (szukanie „Gravity” i „SAT-3”); bez karty panel mówi „… nie liczy się do listy sprzętu” i ma „Policz z magazynu”. Starsze lampy na statywach bez kart — jak dotąd poza listą.
+- **Pliki wizualizatora** — przy wybranej sztycy płyta i sztyca to osobne części (z kartami — nazwy z kart), tylna lampa ma samą sztycę od wierzchu płyty przedniej. Starsze sceny — jak dotąd jedna część „Statyw Gravity …”.
+- **Głośniki na statywie** — bez zmian (sztyca Gravity dobierana po wysokości).
+- **Kod**:
+  - CRM: `STAND_POLES`, `STAND_SOCKETS`, `standMeshes(top, pole, withPlate)` w `visualizationStructures.ts`; `standPoleOf`, `standSocketPoint`, `standHostOf`, `standGuests`, `standPlate`, `standLink`, `standCover`, `standCardKind`, `standWarehouse`, sprawdzenie sceny (`stand_pole`, `stand_base_id`, `stand_pole_id`, `stand_host`, `stand_socket`) i `cadScene` w `visualizationScene.ts`; `FixtureStandPanel`, szybkie łączenie i karty z magazynu w `VisualizationEditor.tsx`; `sceneItemSolids(…, plate)`;
+  - Mac: nowy `VisualizationStandPlate.swift` (`SceneStand`), `Gravity.sat3`, `stand(top:pole:withPlate:)` w `VisualizationStructures.swift`, `fixtureStandTools` w `VisualizationEditorView.swift`, `loadStandCards` i szybkie łączenie w `VisualizationsStore.swift`;
+  - cad-service: `STAND_POLES`, `stand_parts(top, pole, with_plate, with_pole)` w `structures.py`, parametry `stand_pole`, `stand_plate`, `stand_catalog`, `stand_pole_catalog` (test `test_stand_shared_plate`).
+- **Zgodność** — siatki statywów w CRM i cad-service zgodne co do wierzchołka (7 wariantów); starsze statywy bez zmian.
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami

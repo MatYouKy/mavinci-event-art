@@ -3043,6 +3043,8 @@ enum SceneGeometry {
             if let stand = SceneStructures.Tv.standCard(item) { counts[stand, default: 0] += 1 }
             // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze.
             for card in SceneAttractions.cards(item) { counts[card, default: 0] += 1 }
+            // Statyw pod urządzeniem (u529): płyta (raz na płytę — drugie urządzenie stoi na płycie pierwszego) i sztyca.
+            for card in SceneStand.warehouse(item, items) { counts[card, default: 0] += 1 }
             guard let id = item.equipmentId else { continue }
             // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
             if SceneTower.isTower(item) {
@@ -3107,13 +3109,16 @@ extension SceneGeometry {
         let onStand = (item.kind == .fixture && item.params["mount"]?.string == "stand")
             || (item.kind == .speaker && item.params["stack"]?.string == "stand")
         guard onStand else { return 0 }
+        // Na płycie innego urządzenia (u529): płyta leży tam, gdzie płyta gospodarza.
+        if let shared = SceneStand.host(item, items) { return standSupport(shared.host, items) }
         let top = surfaceTop(item.x, item.y, items: items, except: item.id)
         return top > 0 && top < item.z - 0.1 ? top : 0
     }
 
-    /// Bryły elementu; `stairsCover` (u458) — obicie schodów jak scena, przy której stoją (`SceneStage.stairsCover`).
+    /// Bryły elementu; `stairsCover` (u458) — obicie schodów jak scena, przy której stoją (`SceneStage.stairsCover`); `plate` (u529,
+    /// `SceneStand.plate`) — `false`: urządzenie na płycie innego, pod nim sama sztyca od gniazda.
     static func solids(_ item: SceneItem, _ entry: SceneCatalogEntry?, ceiling: Double = SceneRoom.defaultCeiling, support: Double = 0,
-                       stairsCover: SceneStructures.StairsCover? = nil) -> [SceneSolid] {
+                       stairsCover: SceneStructures.StairsCover? = nil, plate: Bool = true) -> [SceneSolid] {
         let size = entry?.size ?? defaultSize
         let color = NSColor(item.kind.color)
         let t = item.rotation * .pi / 180
@@ -3259,8 +3264,11 @@ extension SceneGeometry {
             let mount = raw == "hanging" ? "hanging" : raw == "stand" ? "stand" : "standing"
             parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
                                           w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item), spec: FixtureSpec.of(entry)), 0, 0, item.z)
-            // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu.
-            if item.params["mount"]?.string == "stand" { parts(SceneStructures.stand(top: item.z - support), 0, 0, support, attached: true) }
+            // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu. Od u529
+            // sztyca z panelu, a na płycie innego urządzenia — sama sztyca od gniazda.
+            if item.params["mount"]?.string == "stand" {
+                parts(SceneStructures.stand(top: item.z - support, pole: SceneStand.pole(item), withPlate: plate), 0, 0, support, attached: true)
+            }
         case .speaker:
             let count = max(1, Int(item.number("count", 1).rounded()))
             // Ustawienie dozwolone dla karty (u440: subwoofer nie stoi na statywie).

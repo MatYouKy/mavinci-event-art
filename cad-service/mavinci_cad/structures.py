@@ -1596,14 +1596,26 @@ def stand_top(top: float) -> float:
     return min(4.0, max(GRAVITY_PLATE_TOP + 0.1, float(top) if math.isfinite(top) else 1.8))
 
 
+# Sztyce statywu na płycie WB 431 B do wyboru (u529, jak ``STAND_POLES`` w CRM) [m nad gniazdem M20]: Gravity TLS P 431 i SP 2332 B
+# oraz Athletic SAT-3 z magazynu (karta: gwint M20, rura 35 mm, 760–1160 mm, zacisk śrubą; rura dolna 38 mm jak w SP 2332 B).
+STAND_POLES = {
+    "sat3": {"label": "Athletic SAT-3", "lower_r": 0.019, "upper_r": 0.0175, "min": 0.76, "max": 1.16, "reserve": 0.06},
+    "sp": {"label": "Gravity SP 2332 B", **GRAVITY["sp"]},
+    "tls": {"label": "Gravity TLS P 431", **GRAVITY["tls"]},
+}
+
+
 def _corner_arc(cx: float, cy: float, r: float, a0: float, a1: float):
     return [(cx + math.cos(a0 + (a1 - a0) * k / 4) * r, cy + math.sin(a0 + (a1 - a0) * k / 4) * r) for k in range(5)]
 
 
-def stand_parts(top: float):
-    """Statyw Gravity od podłogi do ``top`` (wierzch sztycy) — jak ``standMeshes`` w CRM: podstawa WB 431 B, sztyca według wysokości."""
+def stand_parts(top: float, pole: str | None = None, with_plate: bool = True, with_pole: bool = True):
+    """Statyw Gravity od podłogi do ``top`` (wierzch sztycy) — jak ``standMeshes`` w CRM: podstawa WB 431 B, sztyca według wysokości.
+    Od u529 sztyca do wyboru (``pole``: ``sat3`` / ``sp`` / ``tls``, ``None`` — dobór Gravity po wysokości) i części osobno:
+    ``with_plate`` — płyta, ``with_pole`` — sztyca (bez płyty: drugie urządzenie na płycie innego, sama sztyca od gniazda)."""
     g = GRAVITY
     T = stand_top(top)
+    kind = pole or gravity_pole(T)
     parts = _Pieces()
     plate = parts.of(g["plate_color"], "stand")
     black = parts.of(g["plastic"], "stand")
@@ -1617,6 +1629,10 @@ def stand_parts(top: float):
     outer = h - g["slot_edge"]
     z0 = g["feet_h"]
     z1 = GRAVITY_PLATE_TOP
+    if not with_plate:
+        if with_pole:
+            _gravity_pole(black, chrome, tube, z1, T, kind)
+        return parts.done()
     for side in (-1, 1):
         half = [(side * sw, -h),
                 *_corner_arc(side * (h - r), -h + r, r, -math.pi / 2, -math.pi if side < 0 else 0.0),
@@ -1635,16 +1651,17 @@ def stand_parts(top: float):
         chrome.frustum((sx, sy, z1), (sx, sy, z1 + 0.003), g["socket_r"], g["socket_r"], 16, False)
         chrome.annulus((sx, sy, z1 + 0.003), (0.0, 0.0, 1.0), g["thread_r"], g["socket_r"], 16)
         black.disk((sx, sy, z1 + 0.0005), (0.0, 0.0, 1.0), g["thread_r"], 16)
-    _gravity_pole(black, chrome, tube, z1, T, gravity_pole(T))
+    if with_pole:
+        _gravity_pole(black, chrome, tube, z1, T, kind)
     return parts.done()
 
 
 def _gravity_pole(black, chrome, tube, z1: float, T: float, kind: str) -> None:
-    """Sztyca Gravity od gniazda M20 (``z1``) do wierzchu (``T``) — w statywie i w gnieździe subwoofera (u438), jak
-    ``gravityPoleParts`` w CRM: TLS P 431 z tuleją stabilizującą albo SP 2332 B z nakrętką M20, rury, zacisk z pokrętłem."""
-    g = GRAVITY
+    """Sztyca od gniazda M20 (``z1``) do wierzchu (``T``) — w statywie i w gnieździe subwoofera (u438), jak ``gravityPoleParts``
+    w CRM: TLS P 431 z tuleją stabilizującą albo SP 2332 B / Athletic SAT-3 (u529) z nakrętką M20, rury, zacisk z pokrętłem
+    (SP — z zawleczką)."""
     tls = kind == "tls"
-    pole = g["tls"] if tls else g["sp"]
+    pole = STAND_POLES[kind]
     lower_top = min(z1 + pole["min"] - pole["reserve"], T - 0.03)
     if tls:
         black.frustum((0.0, 0.0, z1), (0.0, 0.0, z1 + 0.004), 0.028, 0.028, 20, True)
@@ -1660,12 +1677,12 @@ def _gravity_pole(black, chrome, tube, z1: float, T: float, kind: str) -> None:
     black.frustum((collar_r - 0.002, 0.0, lower_top - 0.035), (collar_r + 0.024, 0.0, lower_top - 0.035), knob, knob, 20, True)
     if tls:
         black.box(collar_r - 0.004, collar_r + 0.018, -0.012, 0.012, lower_top - 0.115, lower_top - 0.07)
-    else:
+    elif kind == "sp":
         chrome.frustum((0.0, -collar_r - 0.02, lower_top - 0.1), (0.0, collar_r + 0.02, lower_top - 0.1), 0.003, 0.003, 8, True)
 
 
-def stand_mesh(top: float) -> trimesh.Trimesh:
-    return to_mesh(stand_parts(top))
+def stand_mesh(top: float, pole: str | None = None, with_plate: bool = True, with_pole: bool = True) -> trimesh.Trimesh:
+    return to_mesh(stand_parts(top, pole, with_plate, with_pole))
 
 
 def pole_parts(z1: float, top: float):

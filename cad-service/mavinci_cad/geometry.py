@@ -790,11 +790,33 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         # elementu, zawsze pionowo.
         base = stand_base()
         top = structures.stand_top(item.z - base)
-        pole = "TLS P 431" if structures.gravity_pole(top) == "tls" else "SP 2332 B"
-        key = geo.register(_key("stand", top), lambda: structures.stand_mesh(top))
-        out.append(Part(name=f"Statyw Gravity WB 431 B + {pole}", matrix=item_matrix(item.x, item.y, base, item.rz), geom_key=key,
-                        mvr_class="SceneObject", color=COLORS["prop"], item=item, layer=item.layer, catalog=None, fixture=None,
-                        outline="box"))
+        matrix = item_matrix(item.x, item.y, base, item.rz)
+        # Urządzenie (u529, jak w CRM): sztyca z panelu (``stand_pole``), drugie urządzenie na płycie innego (``stand_plate: false``)
+        # — sama sztyca od gniazda; karty płyty (``stand_catalog``) i sztycy (``stand_pole_catalog``) — płyta i sztyca osobno, z kartą.
+        pole = p.get("stand_pole")
+        if pole is not None and pole not in structures.STAND_POLES:
+            raise ValueError(f"{item.name}: stand_pole musi być 'sat3', 'sp' albo 'tls'.")
+        plate = p.get("stand_plate", True)
+        if not isinstance(plate, bool):
+            raise ValueError(f"{item.name}: stand_plate musi być true albo false.")
+        plate_card = p.get("stand_catalog") if p.get("stand_catalog") in scene.catalog else None
+        pole_card = p.get("stand_pole_catalog") if p.get("stand_pole_catalog") in scene.catalog else None
+        if pole is None and plate and plate_card is None and pole_card is None:
+            label = "TLS P 431" if structures.gravity_pole(top) == "tls" else "SP 2332 B"
+            key = geo.register(_key("stand", top), lambda: structures.stand_mesh(top))
+            out.append(Part(name=f"Statyw Gravity WB 431 B + {label}", matrix=matrix, geom_key=key, mvr_class="SceneObject",
+                            color=COLORS["prop"], item=item, layer=item.layer, catalog=None, fixture=None, outline="box"))
+            return
+        kind = pole or structures.gravity_pole(top)
+        if plate:
+            key = geo.register(_key("stand_plate"), lambda: structures.stand_mesh(top, kind, True, False))
+            out.append(Part(name=scene.catalog[plate_card].label() if plate_card else "Płyta Gravity WB 431 B", matrix=matrix, geom_key=key,
+                            mvr_class="SceneObject", color=COLORS["prop"], item=item, layer=item.layer, catalog=plate_card, fixture=None,
+                            outline="box"))
+        key = geo.register(_key("stand_pole", top, kind), lambda: structures.stand_mesh(top, kind, False, True))
+        name = scene.catalog[pole_card].label() if pole_card else f"Sztyca {structures.STAND_POLES[kind]['label']}"
+        out.append(Part(name=name, matrix=matrix, geom_key=key, mvr_class="SceneObject", color=COLORS["prop"], item=item, layer=item.layer,
+                        catalog=pole_card, fixture=None, outline="box"))
 
     if item.kind == "stage":
         deck = p.get("deck", {"w": 1.0, "d": 2.0, "t": 0.09})

@@ -159,6 +159,10 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Karty stojaków pod telewizor z magazynu (u460): stojak (`ava1500`, `m1950e`) → karta; `nil` — jeszcze nie wczytane.
     @Published private(set) var tvStands: [String: SceneCatalogItem]?
     private var tvStandsTask: Task<Void, Never>?
+    /// Karty statywu pod urządzeniem z magazynu (u529): `plate` (płyta Gravity WB) i sztyce (`sat3`, `sp`, `tls`); `nil` — jeszcze
+    /// nie wczytane.
+    @Published private(set) var standCards: [String: SceneCatalogItem]?
+    private var standCardsTask: Task<Void, Never>?
     /// Karty atrakcji z magazynu (u477): stół według rodzaju, koło, lampa i czasza; `nil` — jeszcze nie wczytane.
     @Published private(set) var attractionCards: SceneAttractions.Cards?
     private var attractionCardsTask: Task<Void, Never>?
@@ -990,6 +994,35 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         tvStandsTask = task
         await task.value
         tvStandsTask = nil
+    }
+
+    /// Karty statywu pod urządzeniem (u529, jak `loadStandCards` w CRM): szukanie „Gravity” (płyta WB, sztyce TLS P 431 i SP 2332 B)
+    /// i „SAT-3” (Athletic), także karty bez wymiarów; wpisy trafiają do katalogu sceny — nazwy i sztuki na liście sprzętu.
+    func loadStandCards() async {
+        if standCards != nil { return }
+        if let running = standCardsTask {
+            await running.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            struct Reply: Decodable { let items: [SceneCatalogItem] }
+            guard let self else { return }
+            var entries: [SceneCatalogItem] = []
+            var answered = false
+            for query in ["Gravity", "SAT-3"] {
+                guard let data = try? await self.get(["op": "equipment", "q": query, "all": "1"]),
+                      let reply = try? JSONDecoder().decode(Reply.self, from: data) else { continue }
+                answered = true
+                entries += reply.items
+            }
+            guard answered else { return }
+            let found = SceneStand.cards(entries)
+            for entry in found.values where self.catalog[entry.equipmentId] == nil { self.catalog[entry.equipmentId] = entry }
+            self.standCards = found
+        }
+        standCardsTask = task
+        await task.value
+        standCardsTask = nil
     }
 
     /// Szukanie w całym magazynie; `all` (u460: telewizor) — także karty bez wymiarów.
@@ -1879,6 +1912,36 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             var text = "Połączone w „\(name)” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia."
             // Scenografia (u523): para z najbliższych sobie elementów obu jednostek (bok do boku, góra na boku pod nią).
             let unitA = SceneGroups.clickSelection(items, a), unitB = SceneGroups.clickSelection(items, b)
+            // Dwie lampy na statywach (u529): wyższa staje w wolnym gnieździe płyty za niższą — jedna płyta, dwie sztyce.
+            if let lampA = next.first(where: { unitA.contains($0.id) && SceneStand.onStand($0) }),
+               let lampB = next.first(where: { unitB.contains($0.id) && SceneStand.onStand($0) }),
+               let plate = SceneStand.link(lampA, lampB, next) {
+                let guestUnit = unitA.contains(plate.guestId) ? unitA : unitB
+                let hostUnit = guestUnit == unitA ? unitB : unitA
+                let moved = hostUnit.contains(plate.guestId) ? Set([plate.guestId]) : Set(guestUnit).subtracting(hostUnit)
+                if lockedAmong(moved).isEmpty {
+                    linked = next.map { item in
+                        var copy = item
+                        if moved.contains(item.id) {
+                            copy.x = ((item.x + plate.dx) * 1000).rounded() / 1000
+                            copy.y = ((item.y + plate.dy) * 1000).rounded() / 1000
+                        }
+                        if item.id == plate.guestId {
+                            copy.params["stand_host"] = .text(plate.hostId)
+                            copy.params["stand_socket"] = .number(Double(plate.socket))
+                        }
+                        return copy
+                    }
+                    let guestName = next.first(where: { $0.id == plate.guestId })?.name ?? ""
+                    let hostName = next.first(where: { $0.id == plate.hostId })?.name ?? ""
+                    let socket = SceneStand.sockets.first(where: { $0.value == plate.socket })?.label ?? ""
+                    text = "Połączone w „\(name)”: „\(guestName)” na płycie „\(hostName)”, w gnieździe \(socket) — przesuwają się razem."
+                }
+                apply(linked)
+                selection = Set(ids)
+                workspace.succeed(text)
+                return
+            }
             // Kratownice (u526): złącze do złącza — przesuwana jednostka obraca się i dosuwa ścianą do złącza drugiej.
             let itemsA = next.filter { unitA.contains($0.id) }, itemsB = next.filter { unitB.contains($0.id) }
             if let joint = SceneTower.link(itemsA, itemsB, items: next, entry: { self.entry($0) }) {
@@ -2011,6 +2074,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         for index in next.indices where targets.contains(next[index].id) {
             next[index].params[next[index].kind == .fixture ? "mount" : "stack"] = .text("stand")
             if !SceneStructures.Gravity.range.contains(next[index].z) { next[index].z = 1.8 }
+            // Urządzenie (u529): sztyca dobrana do wysokości i karty płyty i sztycy z magazynu.
+            SceneStand.choose(&next[index], z: next[index].z, cards: standCards)
         }
         apply(next)
         let skipped = subs.isEmpty ? "" : " Subwoofery zostają na podłodze."

@@ -53,6 +53,9 @@ import {
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
 import { screenSpans, snapToWall, standSupport, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
+import {
+  standCardsOf, standCover, standHostOf, standGuests, standLink, standPoleLength, standPoleNote, standPoleOf, standSocketPoint, type StandCards,
+} from '@/lib/CRM/visualizations/visualizationScene';
 import { QSC_KS_SIDE } from '@/lib/CRM/visualizations/visualizationQsc';
 import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
 import {
@@ -101,6 +104,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationRollScreen';
 import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
+  STAND_POLES, STAND_POLE_KINDS, STAND_SOCKETS, type StandPole,
   isMirrorBallCard, isStanchionCard, stanchionOf, towerSegmentKey,
   type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, tvStandRange, type TvMount,
   type TvStandKey,
@@ -216,6 +220,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [tvStands, setTvStands] = useState<TvStandCards | null>(null);
   const tvStandsRef = useRef<TvStandCards | null>(null);
   const tvStandsLoad = useRef<Promise<TvStandCards> | null>(null);
+  /** Karty statywu pod urządzeniem z magazynu (u529): płyta Gravity WB i sztyce; `null` — jeszcze nie wczytane. */
+  const [standCards, setStandCards] = useState<StandCards | null>(null);
+  const standCardsRef = useRef<StandCards | null>(null);
+  const standCardsLoad = useRef<Promise<StandCards> | null>(null);
   const [attractionCards, setAttractionCards] = useState<AttractionCards | null>(null);
   const attractionCardsRef = useRef<AttractionCards | null>(null);
   const attractionCardsLoad = useRef<Promise<AttractionCards> | null>(null);
@@ -924,6 +932,29 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     // Scenografia (u523): para z najbliższych sobie elementów obu jednostek (bok do boku, góra na boku pod nią).
     const unitA = clickSelection(latest.current, a);
     const unitB = clickSelection(latest.current, b);
+    // Dwie lampy na statywach (u529): wyższa staje w wolnym gnieździe płyty za niższą — jedna płyta, dwie sztyce.
+    const standIn = (unit: string[]) => result.items.find((i) => unit.includes(i.id) && i.kind === 'fixture' && i.params.mount === 'stand');
+    const pickedA = standIn(unitA);
+    const pickedB = standIn(unitB);
+    const plate = pickedA && pickedB ? standLink(pickedA, pickedB, result.items) : null;
+    if (plate) {
+      const guestUnit = unitA.includes(plate.guestId) ? unitA : unitB;
+      const hostUnit = guestUnit === unitA ? unitB : unitA;
+      const movedIds = hostUnit.includes(plate.guestId) ? [plate.guestId] : guestUnit.filter((id) => !hostUnit.includes(id));
+      const free = !lockedAmong(movedIds).length;
+      const moved = new Set(movedIds);
+      const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      apply(free ? result.items.map((i) => {
+        const placed = moved.has(i.id) ? { ...i, x: r3(i.x + plate.dx), y: r3(i.y + plate.dy) } : i;
+        return i.id === plate.guestId ? { ...placed, params: { ...placed.params, stand_host: plate.hostId, stand_socket: plate.socket } } : placed;
+      }) : result.items);
+      setSelection(ids);
+      const nameOfItem = (id: string) => result.items.find((i) => i.id === id)?.name ?? '';
+      const socket = STAND_SOCKETS.find((s) => s.value === plate.socket)?.label ?? '';
+      showSnackbar(free ? `Połączone w „${name}”: „${nameOfItem(plate.guestId)}” na płycie „${nameOfItem(plate.hostId)}”, w gnieździe ${socket} — przesuwają się razem.`
+        : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
+      return;
+    }
     // Kratownice (u526): złącze do złącza — przesuwana jednostka obraca się i dosuwa ścianą do złącza drugiej.
     const itemsA = result.items.filter((i) => unitA.includes(i.id));
     const itemsB = result.items.filter((i) => unitB.includes(i.id));
@@ -1010,6 +1041,36 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const room = stageRoom(item, walls);
     return { front: room.front, wall: stageFacesWall(room), onFlip: () => flipStageFront(item.id) };
   };
+  /**
+   * Statyw pod urządzeniem w panelu (u529): długość sztycy, płyta innego urządzenia (gniazdo, przejście do gniazda, odłączenie)
+   * i zasłanianie lamp na jednej płycie; `null` — urządzenie nie stoi na statywie.
+   */
+  const standFor = (item: SceneItem): FixtureStand | null => {
+    if (item.kind !== 'fixture' || item.params.mount !== 'stand') return null;
+    const entryOf = (i: SceneItem) => (i.equipmentId ? allCatalog[i.equipmentId]?.catalog ?? null : null);
+    const shared = standHostOf(item, items);
+    const hostId = typeof item.params.stand_host === 'string' ? item.params.stand_host : null;
+    const hostItem = shared?.host
+      ?? (hostId ? items.find((i) => i.id === hostId && i.id !== item.id && i.kind === 'fixture' && i.params.mount === 'stand') ?? null : null);
+    let host: FixtureStand['host'] = null;
+    if (hostItem && !standHostOf(hostItem, items)) {
+      const taken = new Set(standGuests(hostItem, items).filter((g) => g.id !== item.id).map((g) => (Number(g.params.stand_socket) === 2 ? 2 : 1)));
+      host = {
+        name: hostItem.name, socket: shared?.socket ?? null, free: ([1, 2] as const).filter((s) => !taken.has(s)),
+        onSocket: (socket) => {
+          const at = standSocketPoint(hostItem, socket);
+          update(item.id, { x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000, params: { ...item.params, stand_socket: socket } });
+        },
+        onDetach: () => update(item.id, {
+          params: Object.fromEntries(Object.entries(item.params).filter(([key]) => key !== 'stand_host' && key !== 'stand_socket')),
+        }),
+      };
+    }
+    const covers = shared
+      ? [{ name: shared.host.name, front: false, cover: standCover(shared.host, entryOf(shared.host), item) }]
+      : standGuests(item, items).map((g) => ({ name: g.name, front: true, cover: standCover(item, entryOf(item), g) }));
+    return { length: standPoleLength(item, items), host, covers };
+  };
   const riderFor = (item: SceneItem) => {
     if (item.kind !== 'speaker') return null;
     const pole = speakerPole(item, catalogEntry(item));
@@ -1041,7 +1102,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     apply(latest.current.map((item) => {
       if (!targets.has(item.id)) return item;
       const params = item.kind === 'fixture' ? { ...item.params, mount: 'stand' } : { ...item.params, stack: 'stand' };
-      return { ...item, ...standPatch(item, params, true) };
+      return { ...item, ...standPatch(item, params, true, standCardsRef.current) };
     }));
     showSnackbar(`Na statywie Gravity: ${targets.size} ${targets.size === 1 ? 'element' : 'elementy'} — wysokość statywu w polu „Wysokość”.${
       subs.length ? ' Subwoofery zostają na podłodze.' : ''}`, 'success');
@@ -1110,6 +1171,30 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       });
     }
     return tvStandsLoad.current;
+  }, []);
+  /**
+   * Karty statywu pod urządzeniem (u529): szukanie „Gravity” (płyta WB, sztyce TLS P 431 i SP 2332 B) i „SAT-3” (Athletic), także karty
+   * bez wymiarów; wpisy trafiają do katalogu sceny — nazwy i sztuki na liście sprzętu.
+   */
+  const loadStandCards = useCallback((): Promise<StandCards> => {
+    if (!standCardsLoad.current) {
+      standCardsLoad.current = Promise.all(['Gravity', 'SAT-3'].map((q) => visualizationGet('equipment', { q, all: '1' }))).then((replies) => {
+        const found = standCardsOf(replies.flatMap((data) => (data.items || []) as SceneCatalogItem[]));
+        const cards = Object.values(found).filter((e): e is SceneCatalogItem => !!e);
+        setCatalog((current) => {
+          const next = { ...current };
+          for (const entry of cards) if (!next[entry.equipmentId]) next[entry.equipmentId] = entry;
+          return next;
+        });
+        standCardsRef.current = found;
+        setStandCards(found);
+        return found;
+      }).catch((): StandCards => {
+        standCardsLoad.current = null;
+        return {};
+      });
+    }
+    return standCardsLoad.current;
   }, []);
   /** Karty atrakcji (u477): stół według rodzaju, koło ruletki, fotolustro, ścianka, lampa i czasza (także bez wymiarów). */
   const loadAttractionCards = useCallback((): Promise<AttractionCards> => {
@@ -1997,6 +2082,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         onEditDecor={decor ? () => setComposer({ itemId: item.id }) : null}
         onDecorTables={item.decor ? () => placeOnTables(item.decor!, item.name, typeof item.params.library === 'string' ? item.params.library : null) : null}
         tableWare={tableWare} towerParts={towerParts} tvStands={tvStands} attractionCards={attractionCards} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
+        standCards={standCards} stand={standFor(item)}
         onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
         onDressTables={table ? () => dressAllTables(item) : null}
         onDuplicate={inGroup ? () => applyCopies(duplicateNearby(latest.current, ids, namesRef.current, newId)) : duplicate}
@@ -2052,6 +2138,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   useEffect(() => {
     if (tvSelected && canEdit) void loadTvStands();
   }, [tvSelected, canEdit, loadTvStands]);
+  const fixtureSelected = selectedItems.some((i) => i.kind === 'fixture');
+  useEffect(() => {
+    if (fixtureSelected && canEdit) void loadStandCards();
+  }, [fixtureSelected, canEdit, loadStandCards]);
   const attractionSelected = selectedItems.some((i) => i.kind === 'attraction');
   useEffect(() => {
     if (attractionSelected && canEdit) void loadAttractionCards();
@@ -2663,10 +2753,114 @@ function RoomDimension({ text, value, min, max, disabled, onCommit, unit = 'm' }
 const withoutParam = (params: Record<string, SceneParamValue>, key: string): Record<string, SceneParamValue> =>
   Object.fromEntries(Object.entries(params).filter(([k]) => k !== key));
 
-/** Zmiana ustawienia na statyw Gravity (u416): wysokość spoza zakresu statywu — 1,8 m (TLS P 431). */
-function standPatch(item: SceneItem, params: SceneItem['params'], stand: boolean): Partial<SceneItem> {
-  if (!stand || (item.z >= GRAVITY_RANGE.min && item.z <= GRAVITY_RANGE.max)) return { params };
-  return { params, z: 1.8 };
+/**
+ * Zmiana ustawienia na statyw Gravity (u416): wysokość spoza zakresu statywu — 1,8 m (TLS P 431). Urządzenie oświetleniowe (u529):
+ * sztyca dobrana do wysokości zapisana w scenie (dalej do zmiany w panelu) i karty płyty i sztycy z magazynu (`cards`).
+ */
+function standPatch(item: SceneItem, params: SceneItem['params'], stand: boolean, cards: StandCards | null = null): Partial<SceneItem> {
+  const z = !stand || (item.z >= GRAVITY_RANGE.min && item.z <= GRAVITY_RANGE.max) ? item.z : 1.8;
+  let next = params;
+  if (stand && item.kind === 'fixture' && !standPoleOf({ params })) {
+    const pole = gravityPole(z);
+    next = { ...params, stand_pole: pole };
+    const plateCard = cards?.plate?.equipmentId;
+    const poleCard = cards?.[pole]?.equipmentId;
+    if (plateCard && typeof params.stand_base_id !== 'string') next.stand_base_id = plateCard;
+    if (poleCard) next.stand_pole_id = poleCard;
+  }
+  return z === item.z ? { params: next } : { params: next, z };
+}
+
+/** Statyw pod urządzeniem w panelu (u529, `standFor`). */
+interface FixtureStand {
+  /** Długość sztycy nad gniazdem [m]. */
+  length: number;
+  /**
+   * Płyta innego urządzenia: nazwa, gniazdo (`null` — urządzenie poza gniazdem, z własną płytą), wolne gniazda, przejście do gniazda
+   * i osobny statyw; `null` — urządzenie z własną płytą.
+   */
+  host: { name: string; socket: 1 | 2 | null; free: (1 | 2)[]; onSocket: (socket: 1 | 2) => void; onDetach: () => void } | null;
+  /** Lampy na tej samej płycie: nazwa drugiej, `front` — ta stoi z przodu (w środku płyty), o ile przednia zasłania tylną [m]. */
+  covers: { name: string; front: boolean; cover: number }[];
+}
+
+/**
+ * Statyw pod urządzeniem (u529): sztyca do wyboru (Athletic SAT-3, Gravity SP 2332 B, TLS P 431) ze sztukami w magazynie, płyta
+ * i sztyca na liście sprzętu („Policz z magazynu”), gniazdo na płycie innej lampy i zasłanianie lamp na jednej płycie.
+ */
+function FixtureStandPanel({ item, stand, cards, support, canEdit, onChange }: {
+  item: SceneItem; stand: FixtureStand; cards: StandCards | null; support: number; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void;
+}) {
+  const pole = standPoleOf(item);
+  const note = standPoleNote(pole ?? gravityPole(item.z - support), stand.length);
+  const set = (patch: Record<string, SceneParamValue | null>) => {
+    const params = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange({ params });
+  };
+  const shared = stand.host?.socket != null;
+  const cm = (v: number) => Math.round(Math.abs(v) * 100);
+  const counted = (what: string, card: SceneCatalogItem | null | undefined, key: string) => (
+    <p className="text-xs text-amber-300">
+      {what} nie liczy się do listy sprzętu — {card ? 'karta jest w magazynie.' : cards ? 'nie ma jej karty w magazynie.' : 'wczytuję magazyn…'}
+      {card && canEdit && (
+        <button type="button" className="ml-1 text-[#d3bb73] hover:underline" onClick={() => set({ [key]: card.equipmentId })}>Policz z magazynu</button>
+      )}
+    </p>
+  );
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <label className="block">
+        <span className={label}>Sztyca</span>
+        <select className={inputClass} disabled={!canEdit} value={pole ?? ''}
+          onChange={(e) => { const value = e.target.value as StandPole; set({ stand_pole: value, stand_pole_id: cards?.[value]?.equipmentId ?? null }); }}>
+          {!pole && <option value="">Gravity — dobór po wysokości</option>}
+          {STAND_POLE_KINDS.map((kind) => {
+            const card = cards?.[kind];
+            const p = STAND_POLES[kind];
+            return (
+              <option key={kind} value={kind}>
+                {p.label} {metresShort(p.min)}–{metresShort(p.max)} m{card ? ` — magazyn (${card.catalog.quantity_owned ?? '?'} szt.)` : ''}
+              </option>
+            );
+          })}
+        </select>
+      </label>
+      <p className="text-xs text-[#e5e4e2]/60">
+        {shared ? `Sztyca ${metres(stand.length)} nad gniazdem płyty lampy „${stand.host!.name}”` : `Płyta Gravity WB 431 B, sztyca ${metres(stand.length)} nad gniazdem`}
+        {support > 0 ? ` · na podwyższeniu ${metres(support)}` : ''}
+      </p>
+      {note && <p className="text-xs text-amber-300">{note}</p>}
+      {!shared && typeof item.params.stand_base_id !== 'string' && counted('Płyta', cards?.plate, 'stand_base_id')}
+      {pole && typeof item.params.stand_pole_id !== 'string' && counted('Sztyca', cards?.[pole], 'stand_pole_id')}
+      {stand.host && (
+        <label className="block">
+          <span className={label}>Na płycie lampy „{stand.host.name}”</span>
+          <select className={inputClass} disabled={!canEdit} value={stand.host.socket ?? ''}
+            onChange={(e) => stand.host!.onSocket(Number(e.target.value) === 2 ? 2 : 1)}>
+            {stand.host.socket === null && <option value="">Poza gniazdem — własna płyta</option>}
+            {STAND_SOCKETS.filter((s) => stand.host!.free.includes(s.value)).map((s) => <option key={s.value} value={s.value}>Gniazdo {s.label}</option>)}
+          </select>
+        </label>
+      )}
+      {stand.host && canEdit && (
+        <button type="button" className="text-xs text-[#d3bb73] hover:underline" onClick={stand.host.onDetach}>Osobny statyw z własną płytą</button>
+      )}
+      {stand.covers.map((c) => (
+        <p key={c.name} className={`text-xs ${c.cover > 0.005 ? 'text-amber-300' : 'text-[#e5e4e2]/60'}`}>
+          {c.front
+            ? c.cover > 0.005 ? `Ta lampa zasłania tylną „${c.name}” na ${cm(c.cover)} cm — podnieś tylną albo obniż tę.` : `Tylna lampa „${c.name}” — ${cm(c.cover)} cm nad tą.`
+            : c.cover > 0.005 ? `Przednia lampa „${c.name}” zasłania tę na ${cm(c.cover)} cm — podnieś tę albo obniż przednią.` : `Nad przednią lampą „${c.name}” — prześwit ${cm(c.cover)} cm.`}
+        </p>
+      ))}
+      {!stand.host && !stand.covers.length && (
+        <p className="text-xs text-[#e5e4e2]/50">Druga lampa na tej płycie: przysuń ją, zaznacz obie i kliknij ikonę powiązania.</p>
+      )}
+    </div>
+  );
 }
 
 /** Opis statywu pod elementem: sztyca według wysokości i zakres. */
@@ -2701,8 +2895,12 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, attractionCards, onLock, onLive,
+  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, attractionCards, onLock, onLive, standCards, stand,
 }: {
+  /** Karty statywu z magazynu (u529): płyta Gravity WB i sztyce; `null` — jeszcze się wczytują. */
+  standCards: StandCards | null;
+  /** Statyw pod urządzeniem (u529, `FixtureStandPanel`); `null` — urządzenie nie stoi na statywie. */
+  stand: FixtureStand | null;
   /** Parametry elementu na żywo z suwaka (u468): zmiana w widoku, krok cofania po puszczeniu (`commit`). */
   onLive: (params: Record<string, SceneParamValue>, commit: boolean) => void;
   /** Karty stojaków pod telewizor z magazynu (u460); `null` — jeszcze się wczytują. */
@@ -2989,12 +3187,12 @@ function ItemPanel({
         <label className="block">
           <span className={label}>Mocowanie</span>
           <select className={inputClass} disabled={!canEdit} value={String(item.params.mount || 'standing')}
-            onChange={(e) => onChange(standPatch(item, { ...item.params, mount: e.target.value }, e.target.value === 'stand'))}>
+            onChange={(e) => onChange(standPatch(item, { ...item.params, mount: e.target.value }, e.target.value === 'stand', standCards))}>
             {FIXTURE_MOUNTS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </label>
       )}
-      {item.kind === 'fixture' && item.params.mount === 'stand' && <p className="text-xs text-[#e5e4e2]/60">{standText(item.z, support)}</p>}
+      {stand && <FixtureStandPanel item={item} stand={stand} cards={standCards} support={support} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'fixture' && lightFields}
       {item.kind === 'fixture' && dmx && (
         <FixtureDmxFields item={item} rows={dmx.rows} canEdit={canEdit} free={dmx.free}

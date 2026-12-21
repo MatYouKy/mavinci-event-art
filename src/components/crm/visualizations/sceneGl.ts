@@ -9,7 +9,7 @@
  * Układ GL: x = X rzutu, y = wysokość (Z rzutu), z = −Y rzutu. Macierze kolumnowo (jak w WebGL).
  */
 
-import { sceneItemSolids, standSupport, triangulatePolygon, type SceneSolid, type SolidMesh } from '@/lib/CRM/visualizations/visualizationSolids';
+import { sceneItemSolids, standPlate, standSupport, triangulatePolygon, type SceneSolid, type SolidMesh } from '@/lib/CRM/visualizations/visualizationSolids';
 import {
   roomBounds, roomFloorTriangles, roomWallSegments, stairsCoverOf, type SceneCatalogEntry, type SceneItem, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -194,7 +194,7 @@ export function pickItem(
   let best: { id: string; distance: number; point: Vec3 } | null = null;
   for (const item of items) {
     const cover = item.kind === 'stairs' ? stairsCoverOf(item, items, entryOf(item)) : null;
-    for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items), cover)) {
+    for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items), cover, standPlate(item, items))) {
       const t = raySolid(origin, dir, solid);
       if (t !== null && (!best || t < best.distance)) {
         best = { id: item.id, distance: t, point: [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t] };

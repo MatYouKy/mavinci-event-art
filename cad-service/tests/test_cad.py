@@ -2119,6 +2119,59 @@ def test_gravity_stand():
     assert np.allclose(stands[0].matrix[:3, 3], (2, 1, 0)) and np.allclose(stands[1].matrix[:3, 3], (6, 1, 0))
 
 
+def test_stand_shared_plate():
+    """Dwie lampy na jednej płycie Gravity (u529, jak w CRM): przednia na Athletic SAT-3 w środkowym gnieździe, tylna na TLS P 431
+    w gnieździe 21 cm za nią — bez własnej płyty (``stand_plate: false``); płyta i sztyce osobno, z kartami; zła sztyca — błąd."""
+    from mavinci_cad import structures
+
+    sat = np.concatenate([p for _, p, _ in structures.stand_parts(0.9, "sat3")])
+    assert sat[:, 2].max() == pytest.approx(0.9) and abs(sat[:, 0]).max() == pytest.approx(0.2815, abs=1e-9)
+    pole = np.concatenate([p for _, p, _ in structures.stand_parts(1.95, "tls", with_plate=False)])
+    assert pole[:, 2].min() == pytest.approx(structures.GRAVITY_PLATE_TOP) and pole[:, 2].max() == pytest.approx(1.95)
+    assert abs(pole[:, :2]).max() < 0.1
+    # Płyta i sztyca osobno = cały statyw (te same trójkąty).
+    whole = np.concatenate([p for _, p, _ in structures.stand_parts(1.95, "tls")])
+    split = np.concatenate([p for _, p, _ in structures.stand_parts(1.95, "tls", with_pole=False)] + [pole])
+    assert len(whole) == len(split) and np.allclose(np.sort(whole, axis=0), np.sort(split, axis=0))
+    # SAT-3 — bez zawleczki SP 2332 B.
+    assert sum(len(p) for _, p, _ in structures.stand_parts(1.0, "sat3")) < sum(len(p) for _, p, _ in structures.stand_parts(1.0, "sp"))
+    scene = Scene(name="dwie", catalog={
+        "p1": CatalogEntry(key="p1", name="Portman P1 EVO", size_m={"w": 0.99, "d": 0.17, "h": 0.85}),
+        "wb": CatalogEntry(key="wb", name="Gravity WB Podstawa do sztyc Gwint m20", brand="Gravity", model="Gravity WB",
+                           size_m={"w": 0.563, "d": 0.563, "h": 0.015}),
+        "sat": CatalogEntry(key="sat", name="SZTYCA Z GWINTEM GŁOŚNIKOWA 116cm", brand="ATHLETIC", model="SAT-3", size_m={"w": 0.038, "d": 0.038, "h": 1.16}),
+        "tls": CatalogEntry(key="tls", name="SZTYCA Drążek dystansowy 240cm", brand="Gravity", model="GTLSP431", size_m={"w": 0.04, "d": 0.04, "h": 2.4}),
+    })
+    scene.add(Item("fixture", "Przód", catalog="p1", x=2, y=1, z=0.9, rz=90, params={
+        "type": "retro", "mount": "standing", "stand": True, "stand_pole": "sat3", "stand_catalog": "wb", "stand_pole_catalog": "sat"}))
+    scene.add(Item("fixture", "Tył", catalog="p1", x=2, y=1 - 0.21, z=1.95, rz=90, params={
+        "type": "retro", "mount": "standing", "stand": True, "stand_pole": "tls", "stand_plate": False, "stand_pole_catalog": "tls"}))
+    parts, geo = expand_scene(scene)
+    stands = [p for p in parts if p.catalog in ("wb", "sat", "tls")]
+    assert [(p.item.name, p.catalog, p.name) for p in stands] == [
+        ("Przód", "wb", "Gravity Gravity WB"), ("Przód", "sat", "ATHLETIC SAT-3"), ("Tył", "tls", "Gravity GTLSP431")]
+    bounds = []
+    for part in stands:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        bounds.append(mesh.bounds)
+    assert bounds[0][1][2] == pytest.approx(structures.GRAVITY_PLATE_TOP + 0.004)  # płyta z gumą uchwytów
+    assert bounds[1][1][2] == pytest.approx(0.9) and bounds[2][1][2] == pytest.approx(1.95)
+    assert bounds[2][0][2] == pytest.approx(structures.GRAVITY_PLATE_TOP)
+    # Gniazdo tylnej sztycy 21 cm za środkiem płyty: przy rz = 90 — w −Y (tuleja TLS Ø 56 mm; pokrętło zacisku w +Y); w obrysie płyty.
+    assert (bounds[2][0][0] + bounds[2][1][0]) / 2 == pytest.approx(2, abs=1e-6)
+    assert bounds[2][0][1] == pytest.approx(1 - 0.21 - 0.028, abs=1e-6) and bounds[2][0][1] > bounds[0][0][1]
+    # Bez kart — płyta i sztyca z nazw.
+    scene.items[0].params = {"type": "retro", "mount": "standing", "stand": True, "stand_pole": "sp"}
+    parts, _ = expand_scene(scene)
+    assert [p.name for p in parts if p.item.name == "Przód" and p.mvr_class == "SceneObject" and p.catalog is None][:2] == [
+        "Płyta Gravity WB 431 B", "Sztyca Gravity SP 2332 B"]
+    for bad in ({"stand_pole": "x"}, {"stand_plate": "nie"}):
+        scene.items[0].params = {"type": "retro", "mount": "standing", "stand": True, **bad}
+        with pytest.raises(ValueError):
+            expand_scene(scene)
+
+
 def test_library_speaker_models():
     """Gotowe modele głośników z plików CAD producentów (data/meyer/ULTRA-X40.glb, data/rcf/ART-932-A.glb — te same pliki co
     public/models w CRM): wymiary skrzyń, dopasowanie do karty (bez zastępczego ULTRA-X40 w MAPP), model w scenie na podłodze."""

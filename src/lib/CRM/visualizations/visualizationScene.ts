@@ -32,7 +32,7 @@ import {
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   BEE_EYE_K10, BSW_350, bswHeight, bswModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
-  fixtureSpec, gravityPoleFor,
+  fixtureSpec, gravityPoleFor, GRAVITY, GRAVITY_PLATE_TOP, STAND_POLES, STAND_POLE_KINDS, gravityPole, type StandPole,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
   stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TowerBase, type TrussBase,
   TRUSS_CORNER, trussCornerPoint, type TrussCornerKind, type TrussCornerPlane,
@@ -2644,9 +2644,135 @@ const toLocal = (item: SceneItem, x: number, y: number) => {
 export function standSupport(item: SceneItem, items: SceneItem[]): number {
   const onStand = (item.kind === 'fixture' && item.params.mount === 'stand') || (item.kind === 'speaker' && item.params.stack === 'stand');
   if (!onStand) return 0;
+  // Na płycie innego urządzenia (u529): płyta leży tam, gdzie płyta gospodarza.
+  const shared = standHostOf(item, items);
+  if (shared) return standSupport(shared.host, items);
   const top = surfaceTop(item.x, item.y, items, item.id);
   return top > 0 && top < item.z - 0.1 ? top : 0;
 }
+
+// MARK: Statyw pod urządzeniem: sztyca do wyboru i dwa urządzenia na jednej płycie (u529)
+
+/** Urządzenie oświetleniowe na statywie Gravity (u416). */
+const onFixtureStand = (item: Pick<SceneItem, 'kind' | 'params'>) => item.kind === 'fixture' && item.params.mount === 'stand';
+
+/** Sztyca statywu urządzenia (u529): wybrana w panelu (`stand_pole`); `null` — starsze sceny, Gravity dobierana po wysokości. */
+export function standPoleOf(item: Pick<SceneItem, 'params'>): StandPole | null {
+  const raw = item.params.stand_pole;
+  return typeof raw === 'string' && (STAND_POLE_KINDS as string[]).includes(raw) ? (raw as StandPole) : null;
+}
+
+/** Sztyca w statywie o wysokości `height` (od spodu płyty do wierzchu sztycy): wybrana albo dobrana po wysokości. */
+export const standPoleKind = (item: Pick<SceneItem, 'params'>, height: number): StandPole => standPoleOf(item) ?? gravityPole(height);
+
+/** Gniazdo M20 płyty urządzenia `host` w rzucie [m]: `GRAVITY.sockets` w układzie urządzenia (0 — środek, 1 i 2 — z tyłu). */
+export function standSocketPoint(host: Pick<SceneItem, 'x' | 'y' | 'rotation'>, socket: number): { x: number; y: number } {
+  const [lx, ly] = GRAVITY.sockets[socket] ?? GRAVITY.sockets[0];
+  const t = (host.rotation * Math.PI) / 180;
+  return { x: host.x + lx * Math.cos(t) - ly * Math.sin(t), y: host.y + lx * Math.sin(t) + ly * Math.cos(t) };
+}
+
+/** Odległość od gniazda, przy której urządzenie jeszcze w nim stoi [m] (jak urządzenie na sztycy subwoofera — u438). */
+const STAND_SOCKET_TOLERANCE = 0.02;
+
+/** Gospodarz z `stand_host`, jeśli urządzenie stoi w jego gnieździe (bez sprawdzania, czy gospodarz sam stoi na cudzej płycie). */
+function standSocketOf(item: SceneItem, items: SceneItem[]): { host: SceneItem; socket: 1 | 2 } | null {
+  const id = item.params.stand_host;
+  if (!onFixtureStand(item) || typeof id !== 'string' || id === item.id) return null;
+  const host = items.find((other) => other.id === id);
+  if (!host || !onFixtureStand(host)) return null;
+  const socket = Number(item.params.stand_socket) === 2 ? 2 : 1;
+  const at = standSocketPoint(host, socket);
+  return Math.hypot(item.x - at.x, item.y - at.y) <= STAND_SOCKET_TOLERANCE ? { host, socket } : null;
+}
+
+/**
+ * Płyta innego urządzenia pod urządzeniem (u529): drugie urządzenie na statywie stoi w gnieździe płyty WB 431 B za urządzeniem
+ * `stand_host` (`stand_socket` 1 — 21 cm za środkiem, 2 — jeszcze 20 cm w prawo) — bez własnej płyty, sztyca od tego gniazda.
+ * Gospodarz ma własną płytę (sztyca w środkowym gnieździe); urządzenie poza gniazdem (±2 cm w rzucie, np. przesunięte bez grupy
+ * albo po obrocie gospodarza) — znów z własną płytą.
+ */
+export function standHostOf(item: SceneItem, items: SceneItem[]): { host: SceneItem; socket: 1 | 2 } | null {
+  const shared = standSocketOf(item, items);
+  return shared && !standSocketOf(shared.host, items) ? shared : null;
+}
+
+/** Urządzenia w gniazdach płyty urządzenia `host` (u529). */
+export const standGuests = (host: SceneItem, items: SceneItem[]) => items.filter((other) => standHostOf(other, items)?.host.id === host.id);
+
+/** Statyw z własną płytą (u529) — `false`: drugie urządzenie na płycie innego (sama sztyca). */
+export const standPlate = (item: SceneItem, items: SceneItem[]) => !standHostOf(item, items);
+
+/** Długość sztycy nad gniazdem [m]: od wierzchu płyty (na podłodze albo podwyższeniu) do spodu urządzenia. */
+export const standPoleLength = (item: SceneItem, items: SceneItem[]) => item.z - standSupport(item, items) - GRAVITY_PLATE_TOP;
+
+/** Uwaga, gdy wybrana sztyca nie ustawi tej długości (u529); `null` — w zakresie. */
+export function standPoleNote(kind: StandPole, length: number): string | null {
+  const pole = STAND_POLES[kind];
+  if (length >= pole.min - 1e-6 && length <= pole.max + 1e-6) return null;
+  const fmt = (v: number) => v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${pole.label} ma od ${fmt(pole.min)} do ${fmt(pole.max)} m nad gniazdem — ${
+    length < pole.min ? 'wybierz krótszą sztycę albo podnieś urządzenie' : 'wybierz dłuższą sztycę albo obniż urządzenie'}.`;
+}
+
+/**
+ * Szybkie łączenie dwóch urządzeń na statywach (u529): niższe zostaje (sztyca w środku płyty), wyższe staje za nim w wolnym gnieździe
+ * tej płyty — bez własnej płyty, wysokości bez zmian. `null` — to nie dwa urządzenia na statywach albo oba gniazda zajęte.
+ */
+export function standLink(a: SceneItem, b: SceneItem, items: SceneItem[]):
+  { hostId: string; guestId: string; socket: 1 | 2; dx: number; dy: number } | null {
+  if (!onFixtureStand(a) || !onFixtureStand(b) || a.id === b.id) return null;
+  const [host, guest] = b.z < a.z - 1e-6 ? [b, a] : [a, b];
+  // Gospodarz bez własnej płyty (sam stoi na cudzej) — nie przyjmie drugiego urządzenia.
+  if (standHostOf(host, items)) return null;
+  const taken = new Set(standGuests(host, items).filter((other) => other.id !== guest.id).map((other) => (Number(other.params.stand_socket) === 2 ? 2 : 1)));
+  const socket = ([1, 2] as const).find((s) => !taken.has(s));
+  if (!socket) return null;
+  const at = standSocketPoint(host, socket);
+  return { hostId: host.id, guestId: guest.id, socket, dx: round(at.x - guest.x), dy: round(at.y - guest.y) };
+}
+
+/**
+ * Lampy na jednej płycie (u529): o ile przednia (w środku płyty) zasłania tylną w pionie [m] — wierzch przedniej nad spodem tylnej;
+ * ≤ 0 — tylna świeci nad przednią (prześwit).
+ */
+export const standCover = (front: SceneItem, frontEntry: SceneCatalogEntry | null, back: SceneItem) => sceneItemTop(front, frontEntry) - back.z;
+
+/** Karty statywu z magazynu (u529): płyta WB 431 B i sztyce — rodzaj z marki, modelu albo nazwy karty; `null` — inna karta. */
+export type StandCardKind = 'plate' | StandPole;
+export function standCardKind(card: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'>): StandCardKind | null {
+  const text = `${card.brand ?? ''} ${card.model ?? ''} ${card.name}`;
+  if (/TLS\s?P\s?431|GTLSP431/i.test(text)) return 'tls';
+  if (/SP\s?2332/i.test(text)) return 'sp';
+  if (/\bSAT[-\s]?3\b/i.test(text)) return 'sat3';
+  if (/gravity/i.test(text) && /\bWB\b|WB\s?431|podstawa do sztyc/i.test(text)) return 'plate';
+  return null;
+}
+export type StandCards = Partial<Record<StandCardKind, SceneCatalogItem>>;
+/** Karty statywu z wyników szukania „Gravity” i „SAT-3” (u529) — pierwsza karta każdego rodzaju (po nazwie). */
+export function standCardsOf(items: SceneCatalogItem[]): StandCards {
+  const out: StandCards = {};
+  for (const item of [...items].sort((a, b) => a.catalog.name.localeCompare(b.catalog.name, 'pl'))) {
+    const kind = standCardKind(item.catalog);
+    if (kind && !out[kind]) out[kind] = item;
+  }
+  return out;
+}
+
+/** Karty statywu do listy sprzętu (u529): płyta (`stand_base_id`, tylko urządzenie z własną płytą) i sztyca (`stand_pole_id`). */
+export function standWarehouse(item: SceneItem, items: SceneItem[]): string[] {
+  if (!onFixtureStand(item)) return [];
+  const out: string[] = [];
+  const base = item.params.stand_base_id;
+  if (typeof base === 'string' && UUID.test(base) && standPlate(item, items)) out.push(base);
+  const pole = item.params.stand_pole_id;
+  if (typeof pole === 'string' && UUID.test(pole) && standPoleOf(item)) out.push(pole);
+  return out;
+}
+
+/** Wszystkie karty statywu urządzenia (u529) — do katalogu sceny (bez sprawdzania wspólnej płyty). */
+const standCardIds = (item: SceneItem) => (onFixtureStand(item)
+  ? [item.params.stand_base_id, item.params.stand_pole_id].filter((v): v is string => typeof v === 'string' && UUID.test(v)) : []);
 
 /** Kula lustrzana (u452): średnica i silnik — w `visualizationStructures.ts` (u453: potrzebne też światłom, bez zapętlenia modułów). */
 export { MIRROR_BALL_LIMITS, mirrorBallDiameter, mirrorBallMotorOf };
@@ -3177,6 +3303,27 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' || source.mount === 'stand' ? source.mount : 'standing';
       params.type = typeof source.type === 'string' && /^[a-z_]{1,30}$/.test(source.type) ? source.type : 'moving_head';
+      // Statyw (u529): sztyca, karty płyty i sztycy z magazynu, płyta innego urządzenia (gospodarz i gniazdo).
+      if (params.mount === 'stand') {
+        const has = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+        if (has('stand_pole')) {
+          if (!(STAND_POLE_KINDS as unknown[]).includes(source.stand_pole)) return { scene: null, error: `${info.label}: nieznana sztyca statywu.` };
+          params.stand_pole = source.stand_pole as string;
+        }
+        for (const key of ['stand_base_id', 'stand_pole_id']) {
+          if (!has(key)) continue;
+          if (typeof source[key] !== 'string' || !UUID.test(source[key] as string)) return { scene: null, error: `${info.label}: nieprawidłowy statyw z magazynu.` };
+          params[key] = source[key] as string;
+        }
+        if (has('stand_host')) {
+          if (typeof source.stand_host !== 'string' || !ID.test(source.stand_host)) return { scene: null, error: `${info.label}: nieprawidłowa płyta statywu.` };
+          params.stand_host = source.stand_host;
+          if (has('stand_socket')) {
+            if (source.stand_socket !== 1 && source.stand_socket !== 2) return { scene: null, error: `${info.label}: gniazdo płyty 1 albo 2.` };
+            params.stand_socket = source.stand_socket;
+          }
+        }
+      }
       // Adres DMX (u408): uniwersum i adres startowy — patch do testu oświetlenia (MVR dla Capture).
       if ((source.dmx_universe ?? '') !== '' || (source.dmx_address ?? '') !== '') {
         const patch = itemDmx({ kind, params: source });
@@ -3370,6 +3517,7 @@ export const sceneEquipmentIds = (scene: VisualizationScene) => Array.from(new S
   item.equipmentId, ...(item.decor ? decorBom(item.decor).map((line) => line.equipmentId) : []),
   ...tableWarehouse(item.kind, item.params).map((line) => line.equipmentId),
   ...(isTrussTower(item) ? trussTowerWarehouse(item, null).map((line) => line.equipmentId) : []), tvStandCard(item), ...attractionCards(item),
+  ...standCardIds(item),
 ]).filter((id): id is string => !!id)));
 
 /** Miejsca przy stołach i liczba stołów. */
@@ -3400,6 +3548,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     if (stand) counts.set(stand, (counts.get(stand) ?? 0) + 1);
     // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze.
     for (const card of attractionCards(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
+    // Statyw pod urządzeniem (u529): płyta (raz na płytę — drugie urządzenie stoi na płycie pierwszego) i sztyca.
+    for (const card of standWarehouse(item, scene.items)) counts.set(card, (counts.get(card) ?? 0) + 1);
     if (!item.equipmentId) continue;
     // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
     if (isTrussTower(item)) {
@@ -3683,7 +3833,26 @@ export function cadScene(
       case 'fixture': {
         Object.assign(params, { type: p.type || 'moving_head', mount: p.mount === 'hanging' ? 'hanging' : 'standing' });
         // Na statywie Gravity (u416): urządzenie stojące, statyw pod nim — osobna bryła w plikach (starszy wizualizator go pomija).
-        if (p.mount === 'stand') params.stand = true;
+        if (p.mount === 'stand') {
+          params.stand = true;
+          // Sztyca z panelu i wspólna płyta (u529): drugie urządzenie na płycie innego — sama sztyca od gniazda; karty płyty
+          // i sztycy z magazynu — części z kartą (lista sprzętu w raporcie).
+          const pole = standPoleOf(item);
+          if (pole) params.stand_pole = pole;
+          const plate = standPlate(item, scene.items);
+          if (!plate) params.stand_plate = false;
+          const plateCard = plate && typeof p.stand_base_id === 'string' ? catalog[p.stand_base_id] ?? null : null;
+          if (plateCard) {
+            usedCatalog[plateCard.key] = { ...cadCatalogFields(plateCard, models), size_m: { w: GRAVITY.plate, d: GRAVITY.plate, h: GRAVITY_PLATE_TOP } };
+            params.stand_catalog = plateCard.key;
+          }
+          const poleCard = pole && typeof p.stand_pole_id === 'string' ? catalog[p.stand_pole_id] ?? null : null;
+          if (pole && poleCard) {
+            const r = STAND_POLES[pole].lowerR * 2;
+            usedCatalog[poleCard.key] = { ...cadCatalogFields(poleCard, models), size_m: { w: r, d: r, h: STAND_POLES[pole].max } };
+            params.stand_pole_catalog = poleCard.key;
+          }
+        }
         // Statyw na podwyższeniu (u445): spód statywu na jego wierzchu.
         const standBase = p.mount === 'stand' ? standSupport(item, scene.items) : 0;
         if (standBase > 0) params.stand_base = round(standBase, 3);

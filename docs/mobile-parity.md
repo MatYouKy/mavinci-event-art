@@ -4064,3 +4064,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: `towerCornerBase`, `towerBoxPins`, `towerBaseThickness`, `trussTower(…, foot:)` (`VisualizationStructures.swift`); `SceneTower.foot`, `bounds`, `warehouse`, obrys, bryły (`VisualizationModels.swift`); podstawa i trawersy w `straightTrussTools` (`VisualizationEditorView.swift`).
 - cad-service: `tower_box_parts`, `truss_foot_parts`, `tower_base_thickness` (`structures.py`), podstawa `corner` przy wieży (`geometry.py`), test `test_truss_tower_corner_base`, README.
 - iPhone: bez zmian.
+
+## u529 — dwie lampy na jednej płycie Gravity, sztyca do wyboru
+
+- CRM: `STAND_POLES`, `STAND_SOCKETS`, `standMeshes(top, pole, withPlate)` (`visualizationStructures.ts`); `standPoleOf`, `standSocketPoint`, `standHostOf`, `standGuests`, `standPlate`, `standLink`, `standCover`, `standCardKind`, `standCardsOf`, `standWarehouse`, `standSupport` dla lampy na cudzej płycie, sprawdzenie sceny i `cadScene` (`visualizationScene.ts`); `sceneItemSolids(…, plate)` (`visualizationSolids.ts`, `VisualizationCanvas.tsx`, `sceneGl.ts`); `FixtureStandPanel`, `loadStandCards`, `standPatch`, szybkie łączenie (`VisualizationEditor.tsx`).
+- Mac: nowy `VisualizationStandPlate.swift` (`SceneStand`); `Gravity.sat3`, `poleKinds`, `stand(top:pole:withPlate:)` (`VisualizationStructures.swift`); `standSupport`, bryły, lista sprzętu (`VisualizationModels.swift`); `ItemKey.standPlate` (`VisualizationCanvasView.swift`); `fixtureStandTools`, `setStand` (`VisualizationEditorView.swift`); `loadStandCards`, `standSelected`, `quickLink` (`VisualizationsStore.swift`).
+- cad-service: `STAND_POLES`, `stand_parts(top, pole, with_plate, with_pole)` (`structures.py`), `stand_pole`, `stand_plate`, `stand_catalog`, `stand_pole_catalog` przy lampie (`geometry.py`), test `test_stand_shared_plate`, README.
+- iPhone: bez zmian.

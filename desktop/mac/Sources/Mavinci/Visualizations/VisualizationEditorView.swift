@@ -841,9 +841,141 @@ struct VisualizationItemPanel: View {
     private var entry: SceneCatalogItem? { item.equipmentId.flatMap { store.catalog[$0] } }
 
     /// Zmiana mocowania / ustawienia (u416): na statyw Gravity — wysokość spoza zakresu statywu zmieniona na 1,8 m (TLS P 431).
-    static func setStand(_ item: inout SceneItem, key: String, value: String, stand: Bool) {
+    /// Urządzenie oświetleniowe (u529): sztyca dobrana do wysokości zapisana w scenie i karty płyty i sztycy z magazynu (`cards`).
+    static func setStand(_ item: inout SceneItem, key: String, value: String, stand: Bool, cards: [String: SceneCatalogItem]? = nil) {
         item.params[key] = .text(value)
         if stand && !SceneStructures.Gravity.range.contains(item.z) { item.z = 1.8 }
+        if stand { SceneStand.choose(&item, z: item.z, cards: cards) }
+    }
+
+    /// Lampy na jednej płycie (u529): nazwa drugiej lampy, `front` — ta stoi z przodu, o ile przednia zasłania tylną [m].
+    private struct StandCover: Identifiable {
+        let id: String
+        let name: String
+        let front: Bool
+        let cover: Double
+    }
+
+    private func standCovers(_ items: [SceneItem]) -> [StandCover] {
+        if let shared = SceneStand.host(item, items) {
+            return [StandCover(id: shared.host.id, name: shared.host.name, front: false,
+                               cover: SceneStand.cover(shared.host, store.catalogEntry(shared.host), item))]
+        }
+        return SceneStand.guests(item, items).map {
+            StandCover(id: $0.id, name: $0.name, front: true, cover: SceneStand.cover(item, entry?.catalog, $0))
+        }
+    }
+
+    private func standCoverText(_ c: StandCover) -> String {
+        let cm = Int((abs(c.cover) * 100).rounded())
+        if c.front {
+            return c.cover > 0.005 ? "Ta lampa zasłania tylną „\(c.name)” na \(cm) cm — podnieś tylną albo obniż tę." : "Tylna lampa „\(c.name)” — \(cm) cm nad tą."
+        }
+        return c.cover > 0.005 ? "Przednia lampa „\(c.name)” zasłania tę na \(cm) cm — podnieś tę albo obniż przednią." : "Nad przednią lampą „\(c.name)” — prześwit \(cm) cm."
+    }
+
+    /// Lampa, na której płycie stoi (albo stała — po przesunięciu poza gniazdo) ta lampa; `nil` — własna płyta bez wskazania.
+    private func standHostItem(_ items: [SceneItem]) -> SceneItem? {
+        if let shared = SceneStand.host(item, items) { return shared.host }
+        guard let id = item.params["stand_host"]?.string,
+              let host = items.first(where: { $0.id == id && $0.id != item.id && SceneStand.onStand($0) }),
+              SceneStand.host(host, items) == nil else { return nil }
+        return host
+    }
+
+    private func standPoleLabel(_ kind: String, _ cards: [String: SceneCatalogItem]?) -> String {
+        let pole = SceneStructures.Gravity.standPole(kind)
+        let label = "\(SceneStructures.Gravity.poleLabel(kind)) \(SceneTower.metres(pole.min).dropLast(2))–\(SceneTower.metres(pole.max))"
+        guard let card = cards?[kind] else { return label }
+        return label + " — magazyn (\(card.catalog.quantityOwned.map(String.init) ?? "?") szt.)"
+    }
+
+    private func standCount(_ what: String, _ card: SceneCatalogItem?, key: String, loaded: Bool) -> some View {
+        let reason = card != nil ? "karta jest w magazynie." : loaded ? "nie ma jej karty w magazynie." : "wczytuję magazyn…"
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text("\(what) nie liczy się do listy sprzętu — " + reason).font(.caption).foregroundStyle(.orange)
+            if let card, store.canEdit {
+                Button("Policz z magazynu") { store.update(item.id) { $0.params[key] = .text(card.equipmentId) } }.buttonStyle(.link).font(.caption)
+            }
+        }
+    }
+
+    /// Statyw pod urządzeniem (u529, jak `FixtureStandPanel` w CRM): sztyca do wyboru (Athletic SAT-3, Gravity SP 2332 B, TLS P 431)
+    /// ze sztukami w magazynie, płyta i sztyca na liście sprzętu, gniazdo na płycie innej lampy i zasłanianie lamp na jednej płycie.
+    @ViewBuilder private var fixtureStandTools: some View {
+        let items = store.items
+        let cards = store.standCards
+        let support = SceneGeometry.standSupport(item, items)
+        let length = SceneStand.poleLength(item, items)
+        let pole = SceneStand.pole(item)
+        let shared = SceneStand.host(item, items)
+        let host = standHostItem(items)
+        let note = SceneStand.poleNote(pole ?? SceneStructures.Gravity.autoPole(item.z - support), length)
+        let placeText = shared.map { "Sztyca \(SceneTower.metres(length)) nad gniazdem płyty lampy „\($0.host.name)”" }
+            ?? "Płyta Gravity WB 431 B, sztyca \(SceneTower.metres(length)) nad gniazdem"
+        Picker("Sztyca", selection: Binding(get: { pole ?? "" }, set: { setStandPole($0) })) {
+            if pole == nil { Text("Gravity — dobór po wysokości").tag("") }
+            ForEach(SceneStructures.Gravity.poleKinds, id: \.self) { kind in
+                Text(standPoleLabel(kind, cards)).tag(kind)
+            }
+        }
+        .disabled(!store.canEdit)
+        Text(placeText + (support > 0 ? " · na podwyższeniu \(SceneTower.metres(support))" : "")).font(.caption).foregroundStyle(.secondary)
+        if let note { Text(note).font(.caption).foregroundStyle(.orange) }
+        if shared == nil, item.params["stand_base_id"]?.string == nil {
+            standCount("Płyta", cards?["plate"], key: "stand_base_id", loaded: cards != nil)
+        }
+        if let pole, item.params["stand_pole_id"]?.string == nil {
+            standCount("Sztyca", cards?[pole], key: "stand_pole_id", loaded: cards != nil)
+        }
+        if let host {
+            let taken = Set(SceneStand.guests(host, items).filter { $0.id != item.id }.map { $0.params["stand_socket"]?.number == 2 ? 2 : 1 })
+            Picker("Na płycie lampy „\(host.name)”", selection: Binding(get: { shared?.socket ?? 0 }, set: { setStandSocket($0, host: host) })) {
+                if shared == nil { Text("Poza gniazdem — własna płyta").tag(0) }
+                ForEach(SceneStand.sockets.filter { !taken.contains($0.value) }, id: \.value) { socket in
+                    Text("Gniazdo \(socket.label)").tag(socket.value)
+                }
+            }
+            .disabled(!store.canEdit)
+            if store.canEdit {
+                Button("Osobny statyw z własną płytą") { detachStand() }.buttonStyle(.link).font(.caption)
+            }
+        }
+        let covers = standCovers(items)
+        ForEach(covers) { c in
+            Text(standCoverText(c)).font(.caption).foregroundStyle(c.cover > 0.005 ? Color.orange : Color.secondary)
+        }
+        if host == nil && covers.isEmpty {
+            Text("Druga lampa na tej płycie: przysuń ją, zaznacz obie i kliknij ikonę powiązania.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func setStandPole(_ kind: String) {
+        guard SceneStructures.Gravity.poleKinds.contains(kind) else { return }
+        let card: String? = store.standCards?[kind]?.equipmentId
+        store.update(item.id) { target in
+            target.params["stand_pole"] = .text(kind)
+            target.params["stand_pole_id"] = card.map { SceneParam.text($0) }
+        }
+    }
+
+    /// Lampa do gniazda płyty innej lampy (u529): położenie gniazda w rzucie.
+    private func setStandSocket(_ socket: Int, host: SceneItem) {
+        guard socket == 1 || socket == 2 else { return }
+        let at = SceneStand.socketPoint(host, socket)
+        store.update(item.id) { target in
+            target.x = (at.x * 1000).rounded() / 1000
+            target.y = (at.y * 1000).rounded() / 1000
+            target.params["stand_socket"] = .number(Double(socket))
+        }
+    }
+
+    /// Osobny statyw (u529): lampa bez wskazania płyty innej — z własną płytą.
+    private func detachStand() {
+        store.update(item.id) { target in
+            target.params["stand_host"] = nil
+            target.params["stand_socket"] = nil
+        }
     }
 
     /// Opis statywu pod elementem: sztyca według wysokości i zakres (jak `standText` w CRM).
@@ -987,13 +1119,14 @@ struct VisualizationItemPanel: View {
                 }
                 if item.kind == .fixture {
                     Picker("Mocowanie", selection: Binding(get: { item.params["mount"]?.string ?? "standing" }, set: { v in
-                        store.update(item.id) { Self.setStand(&$0, key: "mount", value: v, stand: v == "stand") }
+                        store.update(item.id) { Self.setStand(&$0, key: "mount", value: v, stand: v == "stand", cards: store.standCards) }
                     })) {
                         Text("Wisząca").tag("hanging"); Text("Stojąca").tag("standing"); Text("Na statywie Gravity").tag("stand")
                     }
                     .disabled(!store.canEdit)
+                    .task(id: item.id) { await store.loadStandCards() }
                     if item.params["mount"]?.string == "stand" {
-                        Text(Self.standText(item.z, support: SceneGeometry.standSupport(item, store.items))).font(.caption).foregroundStyle(.secondary)
+                        fixtureStandTools
                     }
                     FixtureLightFields(store: store, ids: [item.id])
                     FixtureDmxFields(store: store, item: item)

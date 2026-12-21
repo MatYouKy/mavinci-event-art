@@ -11,7 +11,7 @@ import {
   speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussCornerOf,
   trussCornerPlane, trussTower,
   trussHorizon, tvOf, itemGraphic, itemSpan, itemSpanGaps, type SceneCatalogEntry, type SceneFloor, type ScreenSpan,
-  type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
+  type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standPlate, standPoleOf, standSupport, surfaceTop,
 } from './visualizationScene';
 import type { SceneRoomShape } from './visualizationRoomShapes';
 import { decorKey, decorParts, type DecorPart } from './visualizationDecor';
@@ -37,7 +37,7 @@ import {
 } from './visualizationTableware';
 
 // Wysokość stołu, powierzchnia pod punktem i spód statywu (u445) — w `visualizationScene.ts` (paczka do wizualizatora), tu dla zgodności.
-export { TABLE_HEIGHT_M, standSupport, surfaceTop };
+export { TABLE_HEIGHT_M, standPlate, standSupport, surfaceTop };
 
 /** Siatka bryły (trójkąty: pozycje i normalne) — część kompozycji dekoracji albo bryły Meyer Sound. */
 export type SolidMesh = Pick<DecorPart, 'positions' | 'normals'>;
@@ -90,10 +90,12 @@ export const STANDING = '#f08c00';
 
 /** Bryły elementu w układzie rzutu (z kierunkiem i pochyleniem elementu); słupy sięgają sufitu (`ceiling`). */
 /**
- * Bryły elementu; `stairsCover` (u458) — obicie schodów jak scena, przy której stoją (`stairsCoverOf`).
+ * Bryły elementu; `stairsCover` (u458) — obicie schodów jak scena, przy której stoją (`stairsCoverOf`); `plate` (u529, `standPlate`) —
+ * `false`: urządzenie na płycie innego, pod nim sama sztyca od gniazda.
  */
 export function sceneItemSolids(
   item: SceneItem, entry: SceneCatalogEntry | null, ceiling = DEFAULT_CEILING_M, support = 0, stairsCover: StairsCover | null = null,
+  plate = true,
 ): SceneSolid[] {
   const size = entry?.size_m ?? DEFAULT_SIZE;
   const p = item.params;
@@ -260,8 +262,9 @@ export function sceneItemSolids(
         String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : p.mount === 'stand' ? 'stand' : 'standing',
         size.w, size.d, size.h, fixtureAim(item), fixtureSpec(entry),
       ), 0, 0, item.z);
-      // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu.
-      if (p.mount === 'stand') parts(standMeshes(item.z - support), 0, 0, support, true);
+      // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu. Od u529
+      // sztyca z panelu, a na płycie innego urządzenia — sama sztyca od gniazda.
+      if (p.mount === 'stand') parts(standMeshes(item.z - support, standPoleOf(item), plate), 0, 0, support, true);
       break;
     case 'speaker': {
       const count = Math.max(1, Math.round(num(p.count, 1)));

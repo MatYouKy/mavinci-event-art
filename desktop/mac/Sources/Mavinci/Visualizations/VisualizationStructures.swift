@@ -745,6 +745,16 @@ enum SceneStructures {
         static func top(_ top: Double) -> Double { Swift.min(4, Swift.max(plateTop + 0.1, top.isFinite ? top : 1.8)) }
         /// Długość sztycy nad gniazdem: od najkrótszej SP 2332 B do najdłuższej TLS P 431 (między 1,40 a 1,43 m — luka).
         static let poleRange = (min: sp.min, max: tls.max, gap: (sp.max, tls.min))
+        /// Sztyce statywu do wyboru (u529, jak `STAND_POLES` w CRM): Athletic SAT-3 z magazynu (karta: M20, rura 35 mm, 760–1160 mm,
+        /// zacisk śrubą; rura dolna 38 mm jak w SP 2332 B), Gravity SP 2332 B i TLS P 431.
+        static let sat3 = Pole(lowerR: 0.019, upperR: 0.0175, min: 0.76, max: 1.16, reserve: 0.06)
+        static let poleKinds = ["sat3", "sp", "tls"]
+        static func standPole(_ kind: String) -> Pole { kind == "tls" ? tls : kind == "sp" ? sp : sat3 }
+        static func poleLabel(_ kind: String) -> String {
+            kind == "tls" ? "Gravity TLS P 431" : kind == "sp" ? "Gravity SP 2332 B" : "Athletic SAT-3"
+        }
+        /// Sztyca Gravity dobrana po wysokości wierzchu (starsze sceny bez `stand_pole`).
+        static func autoPole(_ top: Double) -> String { isTLS(top) ? "tls" : "sp" }
     }
 
     /// Łuk narożnika płyty (środek, kąty od–do [rad], 4 odcinki — 5 punktów).
@@ -756,11 +766,13 @@ enum SceneStructures {
     }
 
     /// Statyw Gravity od podłogi do `top` (wierzch sztycy) w układzie elementu — jak `standMeshes` w CRM: podstawa WB 431 B, sztyca
-    /// według wysokości; gniazda M20 po stronie −x, uchwyty na krawędziach ±y.
-    static func stand(top: Double) -> [StructureMesh] {
+    /// według wysokości; gniazda M20 po stronie −x, uchwyty na krawędziach ±y. Od u529 sztyca do wyboru (`pole`: `sat3`, `sp`, `tls`;
+    /// `nil` — dobór Gravity po wysokości) i statyw bez płyty (`withPlate: false` — drugie urządzenie na płycie innego, sama sztyca).
+    static func stand(top: Double, pole: String? = nil, withPlate: Bool = true) -> [StructureMesh] {
         typealias G = Gravity
         let T = G.top(top)
-        let id = "stand:\(mm(T))"
+        let kind = pole.flatMap { G.poleKinds.contains($0) ? $0 : nil }
+        let id = kind == nil && withPlate ? "stand:\(mm(T))" : "stand:\(mm(T)):\(kind ?? "auto"):\(withPlate ? 1 : 0)"
         return cached(id) {
             let parts = Pieces("prop:\(id)")
             let plate = parts.of(G.plateColor, "stand"), black = parts.of(G.plastic, "stand"), chrome = parts.of(G.chrome, "stand")
@@ -768,6 +780,11 @@ enum SceneStructures {
             let h = G.plate / 2, r = G.corner, sw = G.slotW / 2
             let inner = h - G.slotEdge - G.slotD, outer = h - G.slotEdge
             let z0 = G.feetH, z1 = G.plateTop
+            let poleKind = kind ?? G.autoPole(T)
+            guard withPlate else {
+                gravityPole(black, chrome, tube, z1, T, kind: poleKind)
+                return parts.done()
+            }
             // Płyta: boki z zaokrąglonymi narożnikami, środek między uchwytami i mostki nad wycięciami.
             for side in [-1.0, 1.0] {
                 var half: [SIMD2<Double>] = [SIMD2(side * sw, -h)]
@@ -796,16 +813,17 @@ enum SceneStructures {
                 black.disk(SIMD3(socket.x, socket.y, z1 + 0.0005), SIMD3(0, 0, 1), G.threadR, 16)
             }
             // Sztyca w środkowym gnieździe.
-            gravityPole(black, chrome, tube, z1, T, tls: G.isTLS(T))
+            gravityPole(black, chrome, tube, z1, T, kind: poleKind)
             return parts.done()
         }
     }
 
-    /// Sztyca Gravity od gniazda M20 (`z1`) do wierzchu (`T`) — w statywie (u416) i w gnieździe subwoofera (u438), jak
-    /// `gravityPoleParts` w CRM: TLS P 431 z tuleją stabilizującą albo SP 2332 B z nakrętką M20, rury, zacisk z pokrętłem.
-    private static func gravityPole(_ black: Piece, _ chrome: Piece, _ tube: Piece, _ z1: Double, _ T: Double, tls: Bool) {
-        typealias G = Gravity
-        let pole = tls ? G.tls : G.sp
+    /// Sztyca od gniazda M20 (`z1`) do wierzchu (`T`) — w statywie (u416) i w gnieździe subwoofera (u438), jak `gravityPoleParts`
+    /// w CRM: TLS P 431 z tuleją stabilizującą albo SP 2332 B / Athletic SAT-3 (u529) z nakrętką M20, rury, zacisk z pokrętłem
+    /// (SP — z zawleczką).
+    private static func gravityPole(_ black: Piece, _ chrome: Piece, _ tube: Piece, _ z1: Double, _ T: Double, kind: String) {
+        let tls = kind == "tls"
+        let pole = Gravity.standPole(kind)
         let lowerTop = Swift.min(z1 + pole.min - pole.reserve, T - 0.03)
         if tls {
             // Tuleja stabilizująca z kołnierzem.
@@ -826,7 +844,7 @@ enum SceneStructures {
         black.frustum(SIMD3(collarR - 0.002, 0, lowerTop - 0.035), SIMD3(collarR + 0.024, 0, lowerTop - 0.035), knob, knob, 20, caps: true)
         if tls {
             black.box(collarR - 0.004, collarR + 0.018, -0.012, 0.012, lowerTop - 0.115, lowerTop - 0.07)
-        } else {
+        } else if kind == "sp" {
             chrome.frustum(SIMD3(0, -collarR - 0.02, lowerTop - 0.1), SIMD3(0, collarR + 0.02, lowerTop - 0.1), 0.003, 0.003, 8, caps: true)
         }
     }
@@ -840,7 +858,7 @@ enum SceneStructures {
         return cached(id) {
             let parts = Pieces("prop:\(id)")
             gravityPole(parts.of(Gravity.plastic, "pole"), parts.of(Gravity.chrome, "pole"), parts.of(Gravity.tube, "pole"), base, T,
-                        tls: Gravity.isTLS(length: T - base))
+                        kind: Gravity.isTLS(length: T - base) ? "tls" : "sp")
             return parts.done()
         }
     }

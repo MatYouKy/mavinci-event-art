@@ -1680,6 +1680,24 @@ export const GRAVITY_POLE_RANGE = { min: GRAVITY.sp.min, max: GRAVITY.tls.max, g
 /** Wysokość wierzchu sztycy po ograniczeniu do bryły (od płyty + 10 cm do 4 m). */
 export const standTop = (top: number) => Math.min(4, Math.max(GRAVITY_PLATE_TOP + 0.1, Number.isFinite(top) ? top : 1.8));
 
+/**
+ * Sztyce statywu na płycie WB 431 B do wyboru (u529) [m nad gniazdem M20]: Gravity TLS P 431 i SP 2332 B (karty Adam Hall) oraz
+ * Athletic SAT-3 z magazynu (karta: gwint M20, rura 35 mm, płynna regulacja 760–1160 mm, zacisk śrubą). Rura dolna SAT-3 38 mm —
+ * jak w SP 2332 B (karta podaje tylko rurę 35 mm).
+ */
+export const STAND_POLES = {
+  sat3: { label: 'Athletic SAT-3', lowerR: 0.019, upperR: 0.0175, min: 0.76, max: 1.16, reserve: 0.06 },
+  sp: { label: 'Gravity SP 2332 B', ...GRAVITY.sp },
+  tls: { label: 'Gravity TLS P 431', ...GRAVITY.tls },
+} as const;
+export type StandPole = keyof typeof STAND_POLES;
+export const STAND_POLE_KINDS: StandPole[] = ['sat3', 'sp', 'tls'];
+/** Gniazda płyty WB 431 B poza środkiem (u529): numer gniazda w `GRAVITY.sockets` i opis — drugie urządzenie na tej samej płycie. */
+export const STAND_SOCKETS = [
+  { value: 1, label: '21 cm za środkiem płyty' },
+  { value: 2, label: '21 cm za środkiem i 20 cm w prawo' },
+] as const;
+
 /** Łuk narożnika płyty (środek, kąty od–do [rad], 4 odcinki — 5 punktów). */
 function cornerArc(cx: number, cy: number, r: number, a0: number, a1: number): [number, number][] {
   return Array.from({ length: 5 }, (_, k) => {
@@ -1691,13 +1709,15 @@ function cornerArc(cx: number, cy: number, r: number, a0: number, a1: number): [
 /**
  * Statyw Gravity od podłogi do `top` (wierzch sztycy) w układzie elementu: podstawa WB 431 B, sztyca według wysokości
  * (`gravityPole`); gniazda M20 po stronie −x, uchwyty na krawędziach ±y. To samo w `VisualizationStructures.swift`
- * i `structures.py` (`stand_mesh`).
+ * i `structures.py` (`stand_mesh`). Od u529 sztyca do wyboru (`pole`, `null` — dobór Gravity po wysokości) i statyw bez płyty
+ * (`withPlate = false` — drugie urządzenie na płycie innego: sama sztyca od gniazda).
  */
-export function standMeshes(top: number): MeyerMesh[] {
+export function standMeshes(top: number, pole: StandPole | null = null, withPlate = true): MeyerMesh[] {
   const T = standTop(top);
-  return cached(`stand:${mm(T)}`, () => {
+  const key = pole === null && withPlate ? mm(T) : `${mm(T)}:${pole ?? 'auto'}:${withPlate ? 1 : 0}`;
+  return cached(`stand:${key}`, () => {
     const g = GRAVITY;
-    const parts = new Pieces(`prop:stand:${mm(T)}`);
+    const parts = new Pieces(`prop:stand:${key}`);
     const plate = parts.of(g.plateColor, 'stand');
     const black = parts.of(g.plastic, 'stand');
     const chrome = parts.of(g.chrome, 'stand');
@@ -1710,6 +1730,10 @@ export function standMeshes(top: number): MeyerMesh[] {
     const outer = h - g.slotEdge;
     const z0 = g.feetH;
     const z1 = GRAVITY_PLATE_TOP;
+    if (!withPlate) {
+      gravityPoleParts(black, chrome, tube, z1, T, pole ?? gravityPole(T));
+      return parts.done();
+    }
     // Płyta: boki z zaokrąglonymi narożnikami, środek między uchwytami i mostki nad wycięciami.
     for (const side of [-1, 1]) {
       const half: [number, number][] = [
@@ -1738,20 +1762,19 @@ export function standMeshes(top: number): MeyerMesh[] {
       black.disk([sx, sy, z1 + 0.0005], [0, 0, 1], g.threadR, 16);
     }
     // Sztyca w środkowym gnieździe.
-    gravityPoleParts(black, chrome, tube, z1, T, gravityPole(T));
+    gravityPoleParts(black, chrome, tube, z1, T, pole ?? gravityPole(T));
     return parts.done();
   });
 }
 
 /**
- * Sztyca Gravity od gniazda M20 (`z1`) do wierzchu (`T`) — w statywie (u416) i w gnieździe subwoofera (u438): TLS P 431 z tuleją
- * stabilizującą albo SP 2332 B z nakrętką M20, rura dolna, rura wysuwana 35 mm z zaślepką, zacisk z pokrętłem (TLS — dźwignia
- * LockPin, SP — zawleczka).
+ * Sztyca od gniazda M20 (`z1`) do wierzchu (`T`) — w statywie (u416) i w gnieździe subwoofera (u438): TLS P 431 z tuleją
+ * stabilizującą albo SP 2332 B / Athletic SAT-3 (u529) z nakrętką M20, rura dolna, rura wysuwana 35 mm z zaślepką, zacisk
+ * z pokrętłem (TLS — dźwignia LockPin, SP — zawleczka, SAT-3 — sama śruba).
  */
-function gravityPoleParts(black: Piece, chrome: Piece, tube: Piece, z1: number, T: number, kind: GravityPole) {
-  const g = GRAVITY;
+function gravityPoleParts(black: Piece, chrome: Piece, tube: Piece, z1: number, T: number, kind: StandPole) {
   const tls = kind === 'tls';
-  const pole = tls ? g.tls : g.sp;
+  const pole = STAND_POLES[kind];
   const lowerTop = Math.min(z1 + pole.min - pole.reserve, T - 0.03);
   if (tls) {
     // Tuleja stabilizująca z kołnierzem.
@@ -1771,7 +1794,7 @@ function gravityPoleParts(black: Piece, chrome: Piece, tube: Piece, z1: number, 
   const knob = tls ? 0.022 : 0.016;
   black.frustum([collarR - 0.002, 0, lowerTop - 0.035], [collarR + 0.024, 0, lowerTop - 0.035], knob, knob, 20, true);
   if (tls) black.box(collarR - 0.004, collarR + 0.018, -0.012, 0.012, lowerTop - 0.115, lowerTop - 0.07);
-  else chrome.frustum([0, -collarR - 0.02, lowerTop - 0.1], [0, collarR + 0.02, lowerTop - 0.1], 0.003, 0.003, 8, true);
+  else if (kind === 'sp') chrome.frustum([0, -collarR - 0.02, lowerTop - 0.1], [0, collarR + 0.02, lowerTop - 0.1], 0.003, 0.003, 8, true);
 }
 
 /**

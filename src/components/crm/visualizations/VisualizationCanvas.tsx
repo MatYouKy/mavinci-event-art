@@ -16,7 +16,7 @@ import {
   splPrediction, standingAreas,
 } from '@/lib/CRM/visualizations/visualizationLayout';
 import {
-  TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, screenSpans, snapToWall, standSupport, surfaceTop, type SceneSolid,
+  TABLE_HEIGHT_M, itemFloorTop, itemScreen, sceneItemSolids, screenSpans, snapToWall, standPlate, standSupport, surfaceTop, type SceneSolid,
 } from '@/lib/CRM/visualizations/visualizationSolids';
 import { clickSelection, elementsLabel, linkPair } from '@/lib/CRM/visualizations/visualizationGroups';
 import { meyerCadVersion, meyerMeshKinds, meyerRig, subscribeMeyerCad } from '@/lib/CRM/visualizations/visualizationMeyer';
@@ -761,7 +761,7 @@ export default function VisualizationCanvas({
       const lit = glowing.get(item.id);
       // Schody (u458): obicie jak scena, przy której stoją.
       const cover = item.kind === 'stairs' ? stairsCoverOf(item, items, entryOf(item)) : null;
-      return sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items), cover).map((solid) => {
+      return sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, items), cover, standPlate(item, items)).map((solid) => {
         // Szkło świeci pełną jasnością, odbłyśnik lampy retro — połową (`FIXTURE_GLOW`, u414).
         const share = lit && solid.mesh ? FIXTURE_GLOW.get(solid.color) : undefined;
         const glass = share !== undefined;
@@ -1014,7 +1014,7 @@ export default function VisualizationCanvas({
     for (const item of s.items) {
       if (!chosen.has(item.id)) continue;
       const cover = item.kind === 'stairs' ? stairsCoverOf(item, s.items, entryOf(item)) : null;
-      for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, s.items), cover)) {
+      for (const solid of sceneItemSolids(item, entryOf(item), ceiling, standSupport(item, s.items), cover, standPlate(item, s.items))) {
         const r = Math.hypot(solid.size[0], solid.size[1]) / 2;
         x0 = Math.min(x0, solid.center[0] - r);
         x1 = Math.max(x1, solid.center[0] + r);
