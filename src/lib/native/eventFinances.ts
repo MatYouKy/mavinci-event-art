@@ -5,6 +5,7 @@ import { timeEntryCompanyRate } from '@/lib/personnel/compensation';
 import { getOfferTotals, roundMoney } from '@/lib/CRM/Offers/offerTotals';
 import { AUTOMATIC_COMMISSION_HINT, isAutomaticCommission } from '@/lib/CRM/events/commissionSettlements';
 import { isAdmin as employeeIsAdmin } from '@/lib/permissions';
+import { invoiceDisplayStatus } from '@/lib/invoices/invoiceDisplayStatus';
 
 /**
  * Zakładka „Finanse” (`EventFinancesTab` + `EventFinancialControls`): sposób rozliczenia i terminy płatności, zamknięcie
@@ -219,7 +220,8 @@ async function financesTab(ctx: NativeContext, eventId: string) {
       amount: num(c.amount), companyCost: num(c.company_cost_amount ?? c.amount), status: c.status || 'planned', automatic: isAutomaticCommission(c as any),
     })),
     invoices: ((invoicesRes.data || []) as Row[]).map((i) => ({
-      id: i.id, number: i.invoice_number || '', type: i.invoice_type || '', status: i.status || 'pending', issueDate: i.issue_date ?? null, gross: num(i.total_gross),
+      // Status faktury (u527): jak lista faktur — opłacona pro forma jako `paid`.
+      id: i.id, number: i.invoice_number || '', type: i.invoice_type || '', status: invoiceDisplayStatus(i), issueDate: i.issue_date ?? null, gross: num(i.total_gross),
       buyer: i.buyer_name || '', arrangement: i.billing_arrangement ?? null, allocated: num(i.allocated_gross), shared: num(i.shared_event_count || 1),
     })),
     costs: costs.map((c) => ({

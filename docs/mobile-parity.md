@@ -4050,3 +4050,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: `SceneStructures.trussCorner` (`VisualizationStructures.swift`); nowy `VisualizationTrussJoints.swift` (`SceneTower.corner`, `joints`, `snap`, `link`, `moveUnit`); `Parts.corners`, kotwiczenie, obrys, wierzch, lista sprzętu, bryły (`VisualizationModels.swift`); odbicie L (`VisualizationLayout.swift`); paleta (`VisualizationPaletteView.swift`); `cornerTools` (`VisualizationEditorView.swift`); `loadTowerParts`, `add`, `choosePalette`, `quickLink` (`VisualizationsStore.swift`); przyciąganie (`VisualizationCanvasView.swift`).
 - cad-service: `truss_corner_parts`, `truss_corner_mesh` (`structures.py`), narożnik przy rodzaju `truss` (`geometry.py`), test `test_truss_corners`, README.
 - iPhone: bez zmian.
+
+## u527 — pro forma opłacona po wystawieniu faktury na jej podstawie
+
+- Baza: migracja `20261221190000_proforma_paid_when_invoiced.sql` — proforma opłacona, gdy wystawiono na jej podstawie fakturę zaliczkową, VAT albo końcową (linki konwersji, `proforma_converted_to_invoice_id`, `related_invoice_id`); przeliczenie dawnych proform (`docs/proforma-status.md`).
+- CRM: wspólny status `src/lib/invoices/invoiceDisplayStatus.ts`; rozliczenie eventu — sekcja „Faktury” ze statusami faktur zamiast kosztów (`EventFinancesTab.tsx`); karta kontaktu (`contacts/[id]/page.tsx`), „Klient 360°” (`Organization360Panel.tsx`), lista faktur (`invoices/page.tsx`); bez „Faktura z pro formy” przy opłaconej proformie (`invoices/[id]/page.tsx`).
+- Mac: rozliczenie eventu — statusy faktur jak w Finansach (`EventFinancesTab.swift`, serwer `eventFinances.ts`); „Klient 360°” (`contactCustomer360.ts`); Finanse — `financeInvoices.ts` (bez konwersji opłaconej proformy).
+- iPhone: bez zmian (nie pokazuje faktur sprzedaży).

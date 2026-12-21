@@ -1296,7 +1296,8 @@ export default function InvoiceDetailPage({ params }: { params: { id: string } }
       onClick: () => router.push(`/crm/invoices/new?type=corrective&related=${invoice.id}`),
     });
   }
-  if (invoice.is_proforma && invoice.status !== 'cancelled' && !invoice.proforma_converted_to_invoice_id) {
+  // Opłacona pro forma (u527) ma już wystawioną fakturę — zaliczkową albo VAT.
+  if (invoice.is_proforma && invoice.status !== 'cancelled' && !invoice.proforma_converted_to_invoice_id && paymentStatus !== 'paid') {
     documentActions.push({
       label: 'Faktura z pro formy',
       description: 'Utwórz fakturę VAT lub zaliczkową na podstawie tej pro formy.',

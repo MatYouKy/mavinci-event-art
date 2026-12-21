@@ -3,6 +3,7 @@ import type { NativeContext } from './auth';
 import { canFinanceCompany, canIssueInvoiceInCompany, canManageInvoiceRow, loadInvoiceFinanceAccess, type InvoiceFinanceAccess } from '@/lib/invoices/financeAccess';
 import { getInvoiceKsefRecipient } from '@/lib/invoices/ksefRecipient';
 import { getInvoicePartyDataCorrection } from '@/lib/invoices/partyDataCorrection';
+import { isPaidProforma, isProformaInvoice as isProforma } from '@/lib/invoices/invoiceDisplayStatus';
 
 /*
  * Faktury (rejestr sprzedaży) dla Maca — jak zakładka CRM „Lokalne faktury” (`/crm/invoices`) i karta faktury
@@ -108,8 +109,6 @@ async function bankPayments(ctx: NativeContext, invoices: Row[]): Promise<Record
   return result;
 }
 
-const isProforma = (invoice: Row) => invoice.is_proforma === true || invoice.invoice_type === 'proforma';
-const isPaidProforma = (invoice: Row) => isProforma(invoice) && invoice.status !== 'draft' && invoice.status !== 'cancelled' && invoice.payment_status === 'paid';
 const isFinal = (invoice: Row) => invoice.invoice_type === 'final' || str(invoice.invoice_number).startsWith('FKO/');
 
 /** Uprawnienia czynności karty (jak warunki w `/crm/invoices/[id]`), z poziomem w działalności faktury. */
@@ -137,7 +136,8 @@ function actionsOf(access: InvoiceFinanceAccess, invoice: Row, payment: BankPaym
     canSendKsef: canChange && !proforma && invoice.status !== 'cancelled' && invoice.buyer_is_private_person !== true && !ksefInProgressOrDone,
     ksefResend: ksefStatus === 'rejected',
     canUpo: ksefStatus === 'accepted' && Boolean(invoice.ksef_reference_number),
-    canConvertProforma: invoice.is_proforma === true && invoice.status !== 'cancelled' && !invoice.proforma_converted_to_invoice_id,
+    // Opłacona pro forma (u527) ma już wystawioną fakturę — zaliczkową albo VAT.
+    canConvertProforma: invoice.is_proforma === true && invoice.status !== 'cancelled' && !invoice.proforma_converted_to_invoice_id && !isPaidProforma(invoice),
     paymentStatus,
     paymentBase: Number.isFinite(paymentBase) ? paymentBase : 0,
     canMarkPaid: canChange && invoice.correction_kind !== 'party_data'

@@ -3,7 +3,7 @@
 import CustomerInquiryHistory from './CustomerInquiryHistory';
 import CustomerOwnerField from './CustomerOwnerField';
 
-import { systemLabel } from '@/lib/ui/systemLabels';
+import { invoiceStatusLabel } from '@/lib/invoices/invoiceDisplayStatus';
 import { formatSystemSubject } from '@/lib/ui/systemLabels';
 import SystemBadge from '@/components/UI/SystemBadge';
 
@@ -125,7 +125,7 @@ export default function Organization360Panel({ organization }: { organization: O
       supabase.from('tasks').select('id, title, inquiry_stage, status, estimated_value, next_action_at, created_at').eq('is_inquiry', true).eq('organization_id', organization.id).order('created_at', { ascending: false }).limit(100),
       supabase.from('offers').select('id, offer_number, status, created_at').eq('organization_id', organization.id).order('created_at', { ascending: false }).limit(100),
       supabase.from('events').select('id, name, status, event_date').eq('organization_id', organization.id).order('event_date', { ascending: false }).limit(100),
-      supabase.from('invoices').select('id, invoice_number, status, issue_date, total_gross, organization_id, service_recipient_organization_id, billing_arrangement').or(`organization_id.eq.${organization.id},service_recipient_organization_id.eq.${organization.id}`).order('issue_date', { ascending: false }).limit(100),
+      supabase.from('invoices').select('id, invoice_number, status, payment_status, invoice_type, is_proforma, issue_date, total_gross, organization_id, service_recipient_organization_id, billing_arrangement').or(`organization_id.eq.${organization.id},service_recipient_organization_id.eq.${organization.id}`).order('issue_date', { ascending: false }).limit(100),
       supabase.from('contact_organizations').select('position, is_primary, contact:contacts(id, full_name, email, phone, mobile)').eq('organization_id', organization.id).eq('is_current', true),
       supabase.from('employees').select('id, name, surname, role, access_level, access_levels(slug)').eq('is_active', true).order('surname'),
       supabase.rpc('organization360_correspondence', { p_organization_id: organization.id, p_offset: 0 }),
@@ -152,14 +152,15 @@ export default function Organization360Panel({ organization }: { organization: O
         kind: 'invoice' as const,
         title: `Faktura ${item.invoice_number}`,
         date: item.issue_date,
+        // Status faktury jak na liście faktur (u527: opłacona pro forma — „Opłacona”).
         status:
           item.organization_id === organization.id
             ? item.billing_arrangement === 'hotel'
-              ? `${systemLabel(item.status)} · płatnik: hotel`
-              : systemLabel(item.status)
+              ? `${invoiceStatusLabel(item)} · płatnik: hotel`
+              : invoiceStatusLabel(item)
             : item.billing_arrangement === 'hotel'
-              ? `${systemLabel(item.status)} · opłacana przez hotel`
-              : `${systemLabel(item.status)} · inny płatnik`,
+              ? `${invoiceStatusLabel(item)} · opłacana przez hotel`
+              : `${invoiceStatusLabel(item)} · inny płatnik`,
         href: `/crm/invoices/${item.id}`,
       })),
       ...mailActivities(correspondence.data || []),

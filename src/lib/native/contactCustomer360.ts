@@ -2,6 +2,7 @@ import 'server-only';
 import { can, type NativeContext } from './auth';
 import { CardFailure } from './contactCard';
 import { formatSystemSubject, inquiryTitleLabel, systemLabel, systemTone } from '@/lib/ui/systemLabels';
+import { invoiceDisplayStatus, invoiceStatusLabel } from '@/lib/invoices/invoiceDisplayStatus';
 import { STAGES } from '@/lib/CRM/inquiries/pipeline';
 import { venueOutdatedOffers } from '@/lib/CRM/Offers/offerVenueBackground';
 
@@ -212,7 +213,7 @@ async function organization360(ctx: NativeContext, id: string) {
       .order('created_at', { ascending: false }).limit(100),
     s.from('offers').select('id, offer_number, status, created_at').eq('organization_id', id).order('created_at', { ascending: false }).limit(100),
     s.from('events').select('id, name, status, event_date').eq('organization_id', id).order('event_date', { ascending: false }).limit(100),
-    s.from('invoices').select('id, invoice_number, status, issue_date, total_gross, organization_id, service_recipient_organization_id, billing_arrangement')
+    s.from('invoices').select('id, invoice_number, status, payment_status, invoice_type, is_proforma, issue_date, total_gross, organization_id, service_recipient_organization_id, billing_arrangement')
       .or(`organization_id.eq.${id},service_recipient_organization_id.eq.${id}`).order('issue_date', { ascending: false }).limit(100),
     s.from('contact_organizations').select('position, is_primary, contact:contacts(id, full_name, email, phone, mobile)').eq('organization_id', id).eq('is_current', true),
     s.rpc('organization360_correspondence', { p_organization_id: id, p_offset: 0 }),
@@ -239,12 +240,14 @@ async function organization360(ctx: NativeContext, id: string) {
       target: { type: 'event', id: str(item.id) }, status: badge(item.status),
     })),
     ...rows(invoices.data).map((item) => {
+      // Status faktury jak na liście faktur (u527: opłacona pro forma — „Opłacona”).
+      const status = invoiceStatusLabel(item);
       const label = str(item.organization_id) === id
-        ? item.billing_arrangement === 'hotel' ? `${systemLabel(item.status)} · płatnik: hotel` : systemLabel(item.status)
-        : item.billing_arrangement === 'hotel' ? `${systemLabel(item.status)} · opłacana przez hotel` : `${systemLabel(item.status)} · inny płatnik`;
+        ? item.billing_arrangement === 'hotel' ? `${status} · płatnik: hotel` : status
+        : item.billing_arrangement === 'hotel' ? `${status} · opłacana przez hotel` : `${status} · inny płatnik`;
       return {
         id: `invoice-${str(item.id)}`, kind: 'invoice', title: `Faktura ${str(item.invoice_number)}`, description: '', date: str(item.issue_date),
-        target: { type: 'invoice', id: str(item.id) }, status: badge(item.status, label),
+        target: { type: 'invoice', id: str(item.id) }, status: badge(invoiceDisplayStatus(item), label),
       };
     }),
     ...mailActivities(mail),

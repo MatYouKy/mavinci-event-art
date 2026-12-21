@@ -11,6 +11,7 @@ import { timeEntryCompanyRate, type CompensationSnapshot } from '@/lib/personnel
 import { getOfferTotals } from '@/lib/CRM/Offers/offerTotals';
 import { AUTOMATIC_COMMISSION_HINT, isAutomaticCommission } from '@/lib/CRM/events/commissionSettlements';
 import { isAdmin as employeeIsAdmin } from '@/lib/permissions';
+import { INVOICE_STATUS_LABELS, invoiceDisplayStatus, type InvoiceDisplayStatus } from '@/lib/invoices/invoiceDisplayStatus';
 
 interface FinancialSummary {
   expected_revenue: number;
@@ -51,6 +52,8 @@ interface Invoice {
   invoice_number: string;
   invoice_type: string;
   status: string;
+  payment_status?: string | null;
+  is_proforma?: boolean | null;
   issue_date: string;
   total_gross: number;
   buyer_name: string;
@@ -623,6 +626,25 @@ export default function EventFinancesTab({ eventId }: Props) {
         className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-medium ${config.color}`}
       >
         {config.label}
+      </span>
+    );
+  };
+
+  /** Status faktury (u527): jak lista faktur — opłacona pro forma (wystawiono na jej podstawie fakturę) jako „Opłacona”. */
+  const getInvoiceStatusBadge = (invoice: Invoice) => {
+    const colors: Record<InvoiceDisplayStatus, string> = {
+      draft: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
+      proforma: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
+      issued: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
+      sent: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
+      paid: 'bg-green-500/20 text-green-400 border-green-500/30',
+      overdue: 'bg-red-500/20 text-red-400 border-red-500/30',
+      cancelled: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
+    };
+    const status = invoiceDisplayStatus(invoice);
+    return (
+      <span className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-medium ${colors[status]}`}>
+        {INVOICE_STATUS_LABELS[status]}
       </span>
     );
   };
@@ -1218,7 +1240,7 @@ export default function EventFinancesTab({ eventId }: Props) {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3">{getStatusBadge(invoice.status)}</td>
+                      <td className="px-4 py-3">{getInvoiceStatusBadge(invoice)}</td>
                       <td className="px-4 py-3 text-right">
                         <button
                           onClick={() => router.push(`/crm/invoices/${invoice.id}`)}

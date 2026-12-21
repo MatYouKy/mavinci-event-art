@@ -509,7 +509,8 @@ enum FinanceText {
 
     /// Wiersz faktury jak w natywnej tabeli: Lp., numer, typ, nabywca, data, status (kropka), kwota; dwuklik otwiera fakturę.
     private func invoiceRow(_ invoice: FinancesTabData.Invoice, _ index: Int) -> some View {
-        let status = FinanceText.costStatus[invoice.status] ?? FinanceText.costStatus["pending"]!
+        // Status faktury jak w Finansach (u527): serwer podaje opłaconą pro formę jako `paid` (wystawiono na jej podstawie fakturę).
+        let status = (FinInvoiceText.status(invoice.status), FinInvoiceText.statusColor(invoice.status))
         let payer: String? = invoice.arrangement == nil || invoice.arrangement == "direct" ? nil
             : (invoice.arrangement == "hotel" ? "Płatność przez hotel" : (invoice.arrangement == "agency" ? "Płatność przez agencję" : "Płatność przez inną organizację"))
         let shared: String? = invoice.shared > 1 ? "Wspólna · \(Int(invoice.shared)) eventy · udział eventu: " + FinanceText.money(invoice.allocated) : nil

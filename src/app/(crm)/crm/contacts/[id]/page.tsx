@@ -79,6 +79,7 @@ import { SellerCountBadge } from '@/components/seller/SellerInboxPanel';
 import { sellerInboxCounts, useSellerInbox } from '@/lib/seller/inbox';
 import SellerContactBadge from '@/components/crm/contacts/SellerContactBadge';
 import OrganizationSellersPanel from '@/components/crm/sellers/OrganizationSellersPanel';
+import { invoiceDisplayStatus, invoiceStatusLabel } from '@/lib/invoices/invoiceDisplayStatus';
 
 export interface Organization {
   primary_contact: any;
@@ -1984,24 +1985,18 @@ export default function OrganizationDetailPage() {
                         <div className="flex-1">
                           <div className="mb-2 flex items-center gap-3">
                             <h3 className="font-medium text-white">{invoice.invoice_number}</h3>
+                            {/* Status jak na liście faktur (u527: opłacona pro forma — „Opłacona”). */}
                             <span
                               className={`rounded px-2 py-1 text-xs ${
-                                invoice.status === 'paid'
-                                  ? 'bg-green-500/20 text-green-400'
-                                  : invoice.status === 'issued'
-                                    ? 'bg-blue-500/20 text-blue-400'
-                                    : invoice.status === 'draft'
-                                      ? 'bg-gray-500/20 text-gray-400'
-                                      : 'bg-red-500/20 text-red-400'
+                                ({
+                                  paid: 'bg-green-500/20 text-green-400', issued: 'bg-blue-500/20 text-blue-400',
+                                  sent: 'bg-purple-500/20 text-purple-400', proforma: 'bg-cyan-500/20 text-cyan-300',
+                                  draft: 'bg-gray-500/20 text-gray-400', cancelled: 'bg-gray-500/20 text-gray-400',
+                                  overdue: 'bg-red-500/20 text-red-400',
+                                })[invoiceDisplayStatus(invoice)]
                               }`}
                             >
-                              {invoice.status === 'paid'
-                                ? 'Opłacona'
-                                : invoice.status === 'issued'
-                                  ? 'Wystawiona'
-                                  : invoice.status === 'draft'
-                                    ? 'Szkic'
-                                    : invoice.status}
+                              {invoiceStatusLabel(invoice)}
                             </span>
                           </div>
                           <div className="text-sm text-gray-400">

@@ -45,6 +45,7 @@ import SystemBadge from '@/components/UI/SystemBadge';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { useInvoiceFinanceAccess } from '@/hooks/useInvoiceFinanceAccess';
 import { canFinanceCompany, canManageInvoiceRow } from '@/lib/invoices/financeAccess';
+import { isPaidProforma } from '@/lib/invoices/invoiceDisplayStatus';
 import ResponsiveActionBar from '@/components/crm/ResponsiveActionBar';
 import { useDialog } from '@/contexts/DialogContext';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -105,13 +106,7 @@ interface Invoice {
   };
 }
 
-function isPaidProforma(invoice: Invoice): boolean {
-  return (invoice.is_proforma === true || invoice.invoice_type === 'proforma')
-    && invoice.status !== 'draft'
-    && invoice.status !== 'cancelled'
-    && invoice.payment_status === 'paid';
-}
-
+/** Pro forma, na podstawie której wystawiono fakturę, jest opłacona (u527, `invoiceDisplayStatus.ts`). */
 function getInvoiceDisplayStatus(invoice: Invoice): Invoice['status'] {
   return isPaidProforma(invoice) ? 'paid' : invoice.status;
 }
