@@ -1509,6 +1509,26 @@ export function stageDecks(item: Pick<SceneItem, 'params'>, entry: SceneCatalogE
   return { across, along, thickness: Math.min(deck.h > 0 ? deck.h : DEFAULT_DECK.h, num(p.height, 0.4)), width, depth, cols, rows, fits, decks };
 }
 
+/** Ułożenie podestów sceny (u525): dłuższym bokiem prostopadle do tyłu sceny (w głąb) albo równolegle (wzdłuż tyłu). */
+export type StageDeckLayout = 'perpendicular' | 'parallel';
+export const STAGE_DECK_LAYOUTS: { value: StageDeckLayout; label: string }[] = [
+  { value: 'perpendicular', label: 'Dłuższym bokiem prostopadle do tyłu' },
+  { value: 'parallel', label: 'Dłuższym bokiem równolegle do tyłu' },
+];
+
+/** Ułożenie podestów sceny (u525); `null` — podesty kwadratowe (ułożenie bez znaczenia). */
+export function stageDeckLayout(item: Pick<SceneItem, 'params'>, entry: SceneCatalogEntry | null): StageDeckLayout | null {
+  const { across, along } = stageDecks(item, entry);
+  if (Math.abs(across - along) < 1e-9) return null;
+  return across > along ? 'parallel' : 'perpendicular';
+}
+
+/** `deck_turn` dla ułożenia podestów z karty (u525): obrót tylko wtedy, gdy karta kładzie podest inaczej. */
+export function stageDeckTurn(entry: SceneCatalogEntry | null, layout: StageDeckLayout): boolean {
+  const deck = entry?.size_m ?? DEFAULT_DECK;
+  return layout === 'parallel' ? deck.d > deck.w : deck.w > deck.d;
+}
+
 /** Nowy element w punkcie rzutu: parametry domyślne rodzaju i wpisu katalogu. */
 export function newSceneItem(
   kind: SceneKind, at: { x: number; y: number; rotation?: number }, entry: SceneCatalogItem | null, id: string,

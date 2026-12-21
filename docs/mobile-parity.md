@@ -4036,3 +4036,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: `VisualizationScenery.swift` — `Piece.stand`, `standPanels`, `panels`, `layers`, `front`, `accent`; wpis palety (`VisualizationPaletteView.swift`); `sceneryTools` i `setScenery` (`VisualizationEditorView.swift`).
 - cad-service: `scenery.py` (`gatsby-stand`, `layers`, `panels`, `accent`), klucz bryły z `accent` (`geometry.py`), test `test_scenery`, README.
 - iPhone: bez zmian.
+
+## u525 — ikony ścian i podziału, ułożenie podestów sceny
+
+- CRM: „Ściany” i „Podział” w pasku narzędzi z własnymi ikonami (`BrickWall`, `SplitSquareHorizontal`) zamiast oka (`VisualizationCanvas.tsx`); `STAGE_DECK_LAYOUTS`, `stageDeckLayout`, `stageDeckTurn` (`visualizationScene.ts`); „Ułożenie podestów” (prostopadle / równolegle do tyłu sceny) zamiast pola „Podesty dłuższym bokiem w poprzek sceny” (`VisualizationEditor.tsx`).
+- Mac: ikony `cube.transparent` i `rectangle.split.2x1` (`VisualizationCanvasView.swift`); `SceneStage.DeckLayout`, `deckLayout`, `deckTurn` (`VisualizationModels.swift`); „Ułożenie podestów” w `stageTools` (`VisualizationEditorView.swift`).
+- cad-service: bez zmian (`deck_turn` jak dotąd).
+- iPhone: bez zmian.

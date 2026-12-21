@@ -2113,10 +2113,16 @@ struct VisualizationItemPanel: View {
                 Text("Szerokość albo głębokość nie składa się z całych podestów — ostatni rząd jest węższy, a „Przelicz” pominie scenę. Dopasuj wymiary albo obróć podesty.")
                     .font(.caption).foregroundStyle(.orange)
             }
-            Toggle("Podesty dłuższym bokiem w poprzek sceny", isOn: Binding(get: { item.params["deck_turn"]?.bool ?? false }, set: { v in
-                store.update(item.id) { $0.params["deck_turn"] = .flag(v) }
-            }))
-            .disabled(!store.canEdit)
+            // Ułożenie podestów (u525): prostopadle albo równolegle do tyłu sceny — kwadratowe bez wyboru.
+            if let deckLayout = SceneStage.deckLayout(item, entry?.catalog) {
+                Picker("Ułożenie podestów", selection: Binding(get: { deckLayout }, set: { v in
+                    let turn = SceneStage.deckTurn(entry?.catalog, v)
+                    store.update(itemID) { $0.params["deck_turn"] = .flag(turn) }
+                })) {
+                    ForEach(SceneStage.DeckLayout.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!store.canEdit)
+            }
             Picker("Obicie boków", selection: Binding(get: { cover }, set: { v in setCover { $0.params["cover"] = .text(v.rawValue) } })) {
                 ForEach(SceneStage.Cover.allCases) { Text($0.label).tag($0) }
             }

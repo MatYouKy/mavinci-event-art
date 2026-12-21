@@ -1404,6 +1404,26 @@ enum SceneStage {
     struct Panel { let lx: Double, ly: Double, lz: Double, sx: Double, sy: Double, sz: Double, color: NSColor }
 
     static let defaultDeck = SceneSize(w: 1, d: 2, h: 0.09)
+
+    /// Ułożenie podestów (u525, jak `STAGE_DECK_LAYOUTS` w CRM): dłuższym bokiem prostopadle do tyłu sceny (w głąb) albo równolegle.
+    enum DeckLayout: String, CaseIterable, Identifiable {
+        case perpendicular, parallel
+        var id: String { rawValue }
+        var label: String { self == .perpendicular ? "Dłuższym bokiem prostopadle do tyłu" : "Dłuższym bokiem równolegle do tyłu" }
+    }
+
+    /// Ułożenie podestów sceny (u525); `nil` — podesty kwadratowe (ułożenie bez znaczenia).
+    static func deckLayout(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> DeckLayout? {
+        let l = layout(item, entry)
+        if abs(l.across - l.along) < 1e-9 { return nil }
+        return l.across > l.along ? .parallel : .perpendicular
+    }
+
+    /// `deck_turn` dla ułożenia podestów z karty (u525): obrót tylko wtedy, gdy karta kładzie podest inaczej.
+    static func deckTurn(_ entry: SceneCatalogEntry?, _ layout: DeckLayout) -> Bool {
+        let deck = entry?.size ?? defaultDeck
+        return layout == .parallel ? deck.d > deck.w : deck.w > deck.d
+    }
     static let frameColor = NSColor(hex: "#a7abb1") ?? .gray
     static let topColor = NSColor(hex: "#3b2f27") ?? .brown
     static let gap = 0.004

@@ -27,7 +27,8 @@ import {
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemSpan, itemVideo, screenLevel, withScreenLevel, withoutGraphic,
   itemMirror, mainScreen, syncScreenMirrors,
-  FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides, stageDecks, withItemFloor,
+  FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_DECK_LAYOUTS, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides,
+  stageDeckLayout, stageDeckTurn, stageDecks, withItemFloor, type StageDeckLayout,
   stageTopColor, stageTopCover, withItemDmx,
   TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide, TRUSS_HORIZON, TRUSS_HORIZON_SIDES,
   horizonColor, horizonFolds,
@@ -2851,6 +2852,8 @@ function ItemPanel({
       {item.kind === 'stage' && (() => {
         // Podesty jak w magazynie (np. 1 × 2 m), obicie boków (u399) i pokrycie wierzchu (u401).
         const layout = stageDecks(item, entry?.catalog ?? null);
+        // Ułożenie podestów (u525): prostopadle albo równolegle do tyłu sceny — kwadratowe bez wyboru.
+        const deckLayout = stageDeckLayout(item, entry?.catalog ?? null);
         const cover = stageCover(item.params);
         const top = stageTopCover(item.params);
         const setCover = (patch: Record<string, SceneParamValue>) => {
@@ -2879,10 +2882,15 @@ function ItemPanel({
                 Szerokość albo głębokość nie składa się z całych podestów — ostatni rząd jest węższy, a „Przelicz” pominie scenę. Dopasuj wymiary albo obróć podesty.
               </p>
             )}
-            <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
-              <input type="checkbox" disabled={!canEdit} checked={item.params.deck_turn === true} onChange={(e) => setParam('deck_turn', e.target.checked)} />
-              Podesty dłuższym bokiem w poprzek sceny
-            </label>
+            {deckLayout && (
+              <label className="block">
+                <span className={label}>Ułożenie podestów</span>
+                <select className={inputClass} disabled={!canEdit} value={deckLayout}
+                  onChange={(e) => setParam('deck_turn', stageDeckTurn(entry?.catalog ?? null, e.target.value as StageDeckLayout))}>
+                  {STAGE_DECK_LAYOUTS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+                </select>
+              </label>
+            )}
             <label className="block">
               <span className={label}>Obicie boków</span>
               <select className={inputClass} disabled={!canEdit} value={cover} onChange={(e) => setCover({ cover: e.target.value })}>

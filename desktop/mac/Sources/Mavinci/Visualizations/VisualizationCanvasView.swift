@@ -384,12 +384,13 @@ extension VisualizationCanvasView {
                           hintTitle: controller.live ? "Zakończ podgląd na żywo" : "Na żywo z Mavinci LIVE",
                           hint: "Lampy świecą tym, co grają w Mavinci LIVE (pokaz, MagicQ albo Light Desk) — w tej sieci albo na tym Macu, bez internetu. Zaznaczone lampy programujesz w panelu po prawej. Nic nie zapisuje w scenie.",
                           isOn: controller.live) { controller.live.toggle() },
-            SceneToolItem(id: "walls", title: "Ściany", icon: controller.walls ? "eye" : "eye.slash",
+            // Własne ikony ścian i podziału (u525) — stan pokazuje złote tło, jak przy warstwach.
+            SceneToolItem(id: "walls", title: "Ściany", icon: "cube.transparent",
                           hintTitle: controller.walls ? "Ukryj ściany" : "Pokaż ściany",
                           hint: "Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.", isOn: controller.walls) { controller.walls.toggle() },
         ]
         if !(store.lines?.linie.podzialy ?? []).isEmpty {
-            room.append(SceneToolItem(id: "partitions", title: "Podział", icon: controller.partitions ? "eye" : "eye.slash",
+            room.append(SceneToolItem(id: "partitions", title: "Podział", icon: "rectangle.split.2x1",
                                       hintTitle: controller.partitions ? "Ukryj podział sali" : "Pokaż podział sali",
                                       hint: "Przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.",
                                       isOn: controller.partitions) { controller.partitions.toggle() })

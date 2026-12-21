@@ -4,7 +4,7 @@ import {
   useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject,
   type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { AudioWaveform, CircleDashed, Crosshair, Eye, EyeOff, Lightbulb, Link2, Maximize2, PlugZap, Radar } from 'lucide-react';
+import { AudioWaveform, BrickWall, CircleDashed, Crosshair, Lightbulb, Link2, Maximize2, PlugZap, Radar, SplitSquareHorizontal } from 'lucide-react';
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, sceneItemShape, screenGain, screenLevel,
   AUDIENCE_EAR_M, floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
@@ -1846,11 +1846,12 @@ export default function VisualizationCanvas({
               onClick: () => setLight({ on: !light.on }),
             },
             {
-              key: 'walls', label: 'Ściany', title: walls ? 'Ukryj ściany' : 'Pokaż ściany', Icon: walls ? Eye : EyeOff, on: walls,
+              // Własne ikony ścian i podziału (u525) — stan pokazuje złote tło, jak przy warstwach.
+              key: 'walls', label: 'Ściany', title: walls ? 'Ukryj ściany' : 'Pokaż ściany', Icon: BrickWall, on: walls,
               text: 'Ściany sali w 3D — ukryte nie zasłaniają sceny i stołów.', onClick: () => setWalls((w) => !w),
             },
             ...(hasPartitions ? [{
-              key: 'partitions', label: 'Podział', title: partitions ? 'Ukryj podział sali' : 'Pokaż podział sali', Icon: partitions ? Eye : EyeOff,
+              key: 'partitions', label: 'Podział', title: partitions ? 'Ukryj podział sali' : 'Pokaż podział sali', Icon: SplitSquareHorizontal,
               on: partitions, text: 'Przezroczyste ściany przesuwne między częściami sali i ich linie na podłodze.', onClick: () => setPartitions((p) => !p),
             }] : []),
           ],
