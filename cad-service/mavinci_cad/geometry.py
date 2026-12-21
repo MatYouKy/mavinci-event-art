@@ -884,6 +884,28 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             # Wieża (u430): podstawa w Z = 0 elementu (``item.z`` — podłoga albo scena), odcinki pionowo od dołu, płyta 31 × 31 na górze.
             floor_plate = p.get("base") if p.get("base") in structures.TRUSS_PLATES and p.get("base") != "top" else None
             z = 0.0
+            if p.get("base") == "corner":
+                # Corner Box na podłodze (u528, jak ``trussTowerMeshes`` w CRM): sześcian 29 cm ze środkiem 14,5 cm nad ``item.z``,
+                # z boków trawersy ``foot`` w przód i w tył (wzdłuż osi X elementu, ``structures.truss_foot_parts``).
+                foot = _num(p.get("foot", 1.0), "foot")
+                if not any(abs(foot - length) < 0.005 for length in structures.TRUSS_SEGMENTS):
+                    raise ValueError(f"{item.name}: foot musi być długością odcinka Quadro 290 (0,75 / 1 / 1,5 / 2 m).")
+                h = structures.TRUSS_CORNER["box"] / 2
+                key = geo.register(_key("tower_box", bool(p.get("black"))), lambda: structures.tower_box_mesh(bool(p.get("black"))))
+                base_key = p.get("base_catalog")
+                catalog = base_key if base_key in scene.catalog else None
+                part(scene.catalog[catalog].label() if catalog else "Narożnik Corner Box 29 × 29 cm", item_matrix(0, 0, h), key,
+                     mvr="Truss", color=color, catalog=catalog)
+                foot_key = p.get("foot_catalog")
+                foot_catalog = foot_key if foot_key in scene.catalog else None
+                fkey = geo.register(_key("truss_foot", foot, section, bool(p.get("black"))),
+                                    lambda: structures.truss_foot_mesh(foot, section, bool(p.get("black"))))
+                label = (scene.catalog[foot_catalog].label() if foot_catalog else "Kratownica Quadro 290") + f" {foot:g} m"
+                for sign in (1.0, -1.0):
+                    part(label, item_matrix(sign * (h + foot / 2), 0, h), fkey, mvr="Truss", color=color, catalog=foot_catalog)
+                z = structures.TRUSS_CORNER["box"]
+            elif p.get("base") not in (None, "none") and not floor_plate:
+                raise ValueError(f"{item.name}: base musi być podstawą Quadro (alu60 / steel60 / heavy60 / steel80) albo 'corner'.")
             if floor_plate:
                 plate = structures.TRUSS_PLATES[floor_plate]
                 key = geo.register(_key("plate", floor_plate), lambda b=floor_plate: structures.plate_mesh(b))

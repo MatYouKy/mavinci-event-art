@@ -969,6 +969,22 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
   - cad-service: `truss_corner_parts` w `structures.py`, parametry `corner` i `plane` przy rodzaju `truss` (test `test_truss_corners`).
 - **Zgodność** — siatki narożników w CRM i cad-service są zgodne co do wierzchołka (8 wariantów). Pliki wizualizatora pokażą narożniki po wdrożeniu cad-service; starsza aplikacja na Macu pokaże narożnik jako kratownicę w linii.
 
+### Wieża na Corner Boksie z trawersami w przód i w tył (u528)
+
+- **Po co**: wieża bez płyty — na dole Corner Box, z niego trawersy leżące na podłodze w przód i w tył, żeby wieża się nie kołysała.
+- **Panel wieży** (CRM, Mac) → „Podstawa przy podłodze” → **„Corner Box + trawersy w przód i w tył”**:
+  - Corner Box z magazynu (Stageworx ST34B-Box, 29 × 29 × 29 cm) stoi na podłodze, odcinki wieży zaczynają się na jego wierzchu — wieża jest o 29 cm wyższa niż sama suma odcinków;
+  - **„Trawersy w przód i w tył (po 1 szt.)”** — odcinek Quadro 290 z magazynu: 0,75 / 1 / 1,5 / 2 m, domyślnie 1 m;
+  - trawersy idą wzdłuż przodu elementu (oś „przód–tył” wieży); kierunek zmienia obrót wieży.
+- **Lista sprzętu**: Corner Box — 1 szt., trawersy — 2 szt. karty odcinka tej długości. Przy wierszu odcinka stan magazynu liczy też trawersy (np. wieża 2 × 1 m i trawersy 1 m — 4 szt.). Bez karty w magazynie panel to mówi i ma „Policz z magazynu”.
+- **Obrys** na rzucie: trawersy z boksem (np. przy 1 m — 229 × 29 cm). Złącze wieży u dołu jest zajęte przez boks — przyciąganie i szybkie łączenie działają tylko u góry.
+- **Bryła**: boks i trawersy jak Corner Box i odcinki w kratownicy; sworznie złączy boksu tylko w ścianach z trawersami i odcinkiem, więc nic nie wystaje pod podłogę.
+- **Kod**:
+  - CRM: `TowerBase` (`corner`), `towerBaseThickness`, `TOWER_BOX_PINS`, `trussTowerMeshes(…, foot)` w `visualizationStructures.ts`; `TOWER_CORNER_BASE`, `TrussTower.foot`, `trussTowerBounds`, `trussTowerWarehouse`, sprawdzenie sceny (`foot_length`, `foot_id`) i `cadScene` (`foot`, `foot_catalog`) w `visualizationScene.ts`; panel w `VisualizationEditor.tsx`;
+  - Mac: `towerCornerBase`, `towerBoxPins`, `trussTower(…, foot:)` w `VisualizationStructures.swift`; `SceneTower.foot`, `bounds`, `warehouse` w `VisualizationModels.swift`; wybór trawersów w `VisualizationEditorView.swift`;
+  - cad-service: `base: corner`, `foot`, `foot_catalog` przy wieży (`geometry.py`), `tower_box_parts`, `truss_foot_parts`, `tower_base_thickness` (`structures.py`), test `test_truss_tower_corner_base`.
+- **Zgodność** — siatki wieży na Corner Boksie w CRM i cad-service są zgodne co do wierzchołka (3 warianty). Starsza aplikacja na Macu pokaże taką wieżę na płycie aluminiowej, a cad-service przed wdrożeniem — bez boksu i trawersów (odcinki od podłogi).
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami

@@ -565,27 +565,53 @@ export const TRUSS_PLATES = {
 } as const;
 export type TrussBase = 'alu60' | 'steel60' | 'heavy60' | 'steel80';
 export const TRUSS_BASES: TrussBase[] = ['alu60', 'steel60', 'heavy60', 'steel80'];
+/**
+ * Podstawa wieży (u528): płyta Quadro przy podłodze albo `corner` — Corner Box na podłodze, z którego wychodzą trawersy
+ * stabilizujące w przód i w tył (leżą na podłodze, żeby wieża się nie kołysała).
+ */
+export type TowerBase = TrussBase | 'corner';
+/** Grubość podstawy wieży [m]: płyta — blacha, Corner Box — bok sześcianu (odcinki zaczynają się na jego wierzchu). */
+export const towerBaseThickness = (base: TowerBase) => (base === 'corner' ? TRUSS_CORNER.box : TRUSS_PLATES[base].thickness);
+/**
+ * Ściany Corner Boksu w podstawie wieży ze sworzniami złączy (u528): tylko tam, gdzie coś jest wpięte — trawersy (−x, +x) i odcinek
+ * wieży (+z); bez sworzni w dolnej ścianie i z boków nic nie wystaje pod podłogę. Bit `2k` — ściana −k, `2k + 1` — +k (k: 0 — x, 1 — y,
+ * 2 — z).
+ */
+export const TOWER_BOX_PINS = 0b100011;
 
 /** Wysokość wieży [m] od spodu podstawy do wierzchu (na nim stoi lampa): podstawa, odcinki, płyta na górze. */
-export function towerHeight(segments: number[], base: TrussBase | null, top: boolean): number {
+export function towerHeight(segments: number[], base: TowerBase | null, top: boolean): number {
   const sum = segments.reduce((a, b) => a + b, 0);
-  return (base ? TRUSS_PLATES[base].thickness : 0) + sum + (top ? TRUSS_PLATES.top.thickness : 0);
+  return (base ? towerBaseThickness(base) : 0) + sum + (top ? TRUSS_PLATES.top.thickness : 0);
 }
 
 /**
  * Wieża z kratownicy (u430): podstawa na podłodze (środek w (0, 0)), odcinki pionowo jeden na drugim (rury przy złączach stykają
- * się z płytą — półzłącza płyty są w rurach), na górze opcjonalnie płyta 31 × 31 cm.
+ * się z płytą — półzłącza płyty są w rurach), na górze opcjonalnie płyta 31 × 31 cm. Od u528 podstawa `corner`: Corner Box
+ * na podłodze i trawersy długości `foot` w przód i w tył (wzdłuż osi x elementu), środek przekroju na wysokości środka boksu.
  */
-export function trussTowerMeshes(segments: number[], section: number, base: TrussBase | null, top: boolean, black = true): MeyerMesh[] {
+export function trussTowerMeshes(
+  segments: number[], section: number, base: TowerBase | null, top: boolean, black = true, foot = 1,
+): MeyerMesh[] {
   const S = Math.max(0.1, section);
   const list = segments.map((l) => Math.max(0.1, l));
-  const key = `${list.map(mm).join('+')}:${mm(S)}:${base ?? 'none'}:${top ? 1 : 0}:${black ? 1 : 0}`;
+  const F = Math.max(0.1, foot);
+  const key = `${list.map(mm).join('+')}:${mm(S)}:${base ?? 'none'}${base === 'corner' ? `-${mm(F)}` : ''}:${top ? 1 : 0}:${black ? 1 : 0}`;
   return cached(`tower:${key}`, () => {
     const parts = new Pieces(`prop:tower:${key}`);
     const metal = parts.of(black ? TRUSS.black : TRUSS.silver);
     const pins = parts.of(TRUSS.steel);
     let z = 0;
-    if (base) {
+    if (base === 'corner') {
+      const h = TRUSS_CORNER.box / 2;
+      trussBox(metal, pins, TRUSS_CORNER.section, [0, 0, h], TOWER_BOX_PINS);
+      // Trawers: odcinek poziomy obrócony o 90° — wzdłuż −x, przekrój w y i z (jak `truss_foot_parts` w cad-service).
+      for (const side of [-1, 1]) {
+        const cx = side * (h + F / 2);
+        trussSegment(metal, pins, F, S, (x, along, y) => [cx - along, x, h + y]);
+      }
+      z = TRUSS_CORNER.box;
+    } else if (base) {
       const plate = TRUSS_PLATES[base];
       parts.of(plate.color).box(-plate.side / 2, plate.side / 2, -plate.side / 2, plate.side / 2, 0, plate.thickness);
       z = plate.thickness;
@@ -633,8 +659,11 @@ function cornerBays(span: number, section: number): number {
   return span > 0.05 ? Math.max(1, Math.round(span / spacing)) : 0;
 }
 
-/** Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i jedna diagonala na każdej ścianie. */
-function trussBox(metal: Piece, pins: Piece, S: number) {
+/**
+ * Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i jedna diagonala na każdej ścianie; środek w `o`, sworznie
+ * w ścianach z maski `faces` (u528: podstawa wieży — na podłodze, `TOWER_BOX_PINS`).
+ */
+function trussBox(metal: Piece, pins: Piece, S: number, o: V3 = [0, 0, 0], faces = 0b111111) {
   const c = S / 2 - TRUSS.chord;
   const h = S / 2;
   const sl = Math.min(TRUSS.sleeveLength, S / 4);
@@ -644,7 +673,7 @@ function trussBox(metal: Piece, pins: Piece, S: number) {
     p[k] = a;
     p[(k + 1) % 3] = u;
     p[(k + 2) % 3] = v;
-    return p;
+    return [p[0] + o[0], p[1] + o[1], p[2] + o[2]];
   };
   const corners: [number, number][] = [[-c, -c], [c, -c], [c, c], [-c, c]];
   for (let k = 0; k < 3; k++) {
@@ -652,6 +681,7 @@ function trussBox(metal: Piece, pins: Piece, S: number) {
       metal.frustum(at(k, -h + sl, u, v), at(k, h - sl, u, v), TRUSS.chord, TRUSS.chord, 12, false);
       for (const end of [-1, 1]) {
         metal.frustum(at(k, end * h, u, v), at(k, end * (h - sl), u, v), TRUSS.sleeve, TRUSS.sleeve, 12, true);
+        if (!(faces & (1 << (2 * k + (end > 0 ? 1 : 0))))) continue;
         const a = end * (h - Math.min(TRUSS.pinFrom, sl / 2));
         pins.frustum(at(k, a, u - TRUSS.sleeve - 0.012, v), at(k, a, u + TRUSS.sleeve + 0.012, v), TRUSS.pin, TRUSS.pin, 6, true);
       }

@@ -484,24 +484,50 @@ enum SceneStructures {
     /// Typowa płyta Quadro 290 31 × 31 cm na górze (grubość przyjęta 8 mm; takiej karty nie ma w magazynie).
     static let trussTopPlate = TrussPlate(label: "Płyta Quadro 290 31 × 31 cm", side: 0.31, thickness: 0.008, color: trussBlack)
 
-    /// Wysokość wieży [m] od spodu podstawy do wierzchu (na nim stoi lampa).
-    static func towerHeight(_ segments: [Double], base: String?, top: Bool) -> Double {
-        let plate = base.flatMap { trussPlates[$0] }?.thickness ?? 0
-        return plate + segments.reduce(0, +) + (top ? trussTopPlate.thickness : 0)
+    /// Podstawa wieży „Corner Box + trawersy w przód i w tył” (u528, `TowerBase` `corner` w CRM): Corner Box na podłodze, z niego
+    /// trawersy stabilizujące (odcinki z magazynu) leżące na podłodze, żeby wieża się nie kołysała.
+    static let towerCornerBase = "corner"
+    /// Ściany Corner Boksu w podstawie wieży ze sworzniami złączy (u528, jak `TOWER_BOX_PINS`): trawersy (−x, +x) i odcinek wieży
+    /// (+z) — w dolnej ścianie i z boków nic nie wystaje pod podłogę. Bit `2k` — ściana −k, `2k + 1` — +k.
+    static let towerBoxPins = 0b100011
+
+    /// Grubość podstawy wieży [m]: płyta — blacha, Corner Box (u528) — bok sześcianu (odcinki zaczynają się na jego wierzchu).
+    static func towerBaseThickness(_ base: String?) -> Double {
+        guard let base else { return 0 }
+        return base == towerCornerBase ? cornerBox : trussPlates[base]?.thickness ?? 0
     }
 
-    /// Wieża: podstawa na podłodze (środek w (0, 0)), odcinki pionowo jeden na drugim, na górze opcjonalnie płyta 31 × 31 cm.
-    static func trussTower(segments: [Double], section: Double, base: String?, top: Bool, black: Bool = true) -> [StructureMesh] {
+    /// Wysokość wieży [m] od spodu podstawy do wierzchu (na nim stoi lampa).
+    static func towerHeight(_ segments: [Double], base: String?, top: Bool) -> Double {
+        towerBaseThickness(base) + segments.reduce(0, +) + (top ? trussTopPlate.thickness : 0)
+    }
+
+    /// Wieża: podstawa na podłodze (środek w (0, 0)), odcinki pionowo jeden na drugim, na górze opcjonalnie płyta 31 × 31 cm. Od u528
+    /// podstawa `corner`: Corner Box na podłodze i trawersy długości `foot` w przód i w tył (wzdłuż osi x elementu).
+    static func trussTower(segments: [Double], section: Double, base: String?, top: Bool, black: Bool = true,
+                           foot: Double = 1) -> [StructureMesh] {
         let S = Swift.max(0.1, section)
         let list = segments.map { Swift.max(0.1, $0) }
-        let plate = base.flatMap { trussPlates[$0] }
-        let key = "\(list.map { String(mm($0)) }.joined(separator: "+")):\(mm(S)):\(base ?? "none"):\(top ? 1 : 0):\(black ? 1 : 0)"
+        let F = Swift.max(0.1, foot)
+        let corner = base == towerCornerBase
+        let plate = corner ? nil : base.flatMap { trussPlates[$0] }
+        let baseKey = (base ?? "none") + (corner ? "-\(mm(F))" : "")
+        let key = "\(list.map { String(mm($0)) }.joined(separator: "+")):\(mm(S)):\(baseKey):\(top ? 1 : 0):\(black ? 1 : 0)"
         return cached("tower:\(key)") {
             let parts = Pieces("prop:tower:\(key)")
             let metal = parts.of(black ? trussBlack : trussSilver)
             let pins = parts.of(trussSteel)
             var z = 0.0
-            if let plate {
+            if corner {
+                let h = cornerBox / 2
+                trussBox(metal, pins, cornerSection, SIMD3(0, 0, h), faces: towerBoxPins)
+                // Trawers: odcinek poziomy obrócony o 90° — wzdłuż −x, przekrój w y i z (jak `truss_foot_parts` w cad-service).
+                for side in [-1.0, 1.0] {
+                    let cx = side * (h + F / 2)
+                    trussSegment(metal, pins, F, S) { x, along, y in SIMD3(cx - along, x, h + y) }
+                }
+                z = cornerBox
+            } else if let plate {
                 parts.of(plate.color).box(-plate.side / 2, plate.side / 2, -plate.side / 2, plate.side / 2, 0, plate.thickness)
                 z = plate.thickness
             }
@@ -543,8 +569,9 @@ enum SceneStructures {
         return span > 0.05 ? Swift.max(1, Int((span / spacing + 0.5).rounded(.down))) : 0
     }
 
-    /// Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i jedna diagonala na każdej ścianie.
-    private static func trussBox(_ metal: Piece, _ pins: Piece, _ S: Double) {
+    /// Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i jedna diagonala na każdej ścianie; środek w `o`, sworznie
+    /// w ścianach z maski `faces` (u528: podstawa wieży — `towerBoxPins`).
+    private static func trussBox(_ metal: Piece, _ pins: Piece, _ S: Double, _ o: SIMD3<Double> = .zero, faces: Int = 0b111111) {
         let c = S / 2 - chord, h = S / 2
         let sl = Swift.min(sleeveLength, S / 4)
         // Punkt: `a` wzdłuż osi `k`, `u` i `v` wzdłuż dwóch kolejnych osi.
@@ -553,7 +580,7 @@ enum SceneStructures {
             p[k] = a
             p[(k + 1) % 3] = u
             p[(k + 2) % 3] = v
-            return p
+            return p + o
         }
         let corners: [(Double, Double)] = [(-c, -c), (c, -c), (c, c), (-c, c)]
         for k in 0..<3 {
@@ -561,6 +588,7 @@ enum SceneStructures {
                 metal.frustum(at(k, -h + sl, u, v), at(k, h - sl, u, v), chord, chord, 12, caps: false)
                 for end in [-1.0, 1.0] {
                     metal.frustum(at(k, end * h, u, v), at(k, end * (h - sl), u, v), sleeve, sleeve, 12, caps: true)
+                    guard faces & (1 << (2 * k + (end > 0 ? 1 : 0))) != 0 else { continue }
                     let a = end * (h - Swift.min(pinFrom, sl / 2))
                     pins.frustum(at(k, a, u - sleeve - 0.012, v), at(k, a, u + sleeve + 0.012, v), pin, pin, 6, caps: true)
                 }

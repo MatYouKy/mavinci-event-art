@@ -354,6 +354,18 @@ def truss_parts(length: float, section: float, black: bool = True, upright: bool
     return parts.done()
 
 
+def truss_foot_parts(length: float, section: float, black: bool = True):
+    """Trawers stabilizujący wieży na Corner Boksie (u528): odcinek poziomo wzdłuż osi X (środek w (0, 0, 0)) — jak trawersy
+    w ``trussTowerMeshes`` w CRM (odcinek poziomy obrócony o 90°, rury i złącza liczone wprost w tym ułożeniu)."""
+    L = max(0.1, length)
+    S = max(0.1, section)
+    parts = _Pieces()
+    metal = parts.of(TRUSS["black"] if black else TRUSS["silver"])
+    pins = parts.of(TRUSS["steel"])
+    _truss_segment(metal, pins, L, S, lambda x, along, y: (-along, x, y))
+    return parts.done()
+
+
 # --- wieża z kratownicy (u430) ------------------------------------------------------------------------------------------------
 
 # Odcinki Quadro 290 z magazynu [m] (od dołu najdłuższe) i płyty: podstawy przy podłodze (grubość blachy z karty; aluminiowa —
@@ -369,9 +381,14 @@ TRUSS_PLATES = {
 }
 
 
+def tower_base_thickness(base: str) -> float:
+    """Grubość podstawy wieży [m] — jak ``towerBaseThickness`` w CRM: płyta — blacha, ``corner`` (u528) — bok Corner Boksu."""
+    return TRUSS_CORNER["box"] if base == "corner" else TRUSS_PLATES[base]["thickness"]
+
+
 def tower_height(segments, base: str | None, top: bool) -> float:
     """Wysokość wieży od spodu podstawy do wierzchu [m] — jak ``towerHeight`` w CRM."""
-    return (TRUSS_PLATES[base]["thickness"] if base else 0.0) + sum(segments) + (TRUSS_PLATES["top"]["thickness"] if top else 0.0)
+    return (tower_base_thickness(base) if base else 0.0) + sum(segments) + (TRUSS_PLATES["top"]["thickness"] if top else 0.0)
 
 
 def plate_parts(kind: str):
@@ -411,8 +428,9 @@ def _corner_bays(span: float, section: float) -> int:
     return max(1, round_half_up(span / spacing)) if span > 0.05 else 0
 
 
-def _truss_box(metal, pins, S: float) -> None:
-    """Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i diagonala na każdej ścianie — jak ``trussBox`` w CRM."""
+def _truss_box(metal, pins, S: float, faces: int = 0b111111) -> None:
+    """Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i diagonala na każdej ścianie — jak ``trussBox`` w CRM;
+    sworznie w ścianach z maski ``faces`` (u528, bit ``2k`` — ściana −k, ``2k + 1`` — +k)."""
     c = S / 2 - TRUSS["chord"]
     h = S / 2
     sl = min(TRUSS["sleeve_length"], S / 4)
@@ -430,6 +448,8 @@ def _truss_box(metal, pins, S: float) -> None:
             metal.frustum(at(k, -h + sl, u, v), at(k, h - sl, u, v), TRUSS["chord"], TRUSS["chord"], 12, False)
             for end in (-1, 1):
                 metal.frustum(at(k, end * h, u, v), at(k, end * (h - sl), u, v), TRUSS["sleeve"], TRUSS["sleeve"], 12, True)
+                if not faces & (1 << (2 * k + (1 if end > 0 else 0))):
+                    continue
                 a = end * (h - min(TRUSS["pin_from"], sl / 2))
                 pins.frustum(at(k, a, u - TRUSS["sleeve"] - 0.012, v), at(k, a, u + TRUSS["sleeve"] + 0.012, v), TRUSS["pin"], TRUSS["pin"],
                              6, True)
@@ -497,6 +517,20 @@ def truss_corner_parts(kind: str, plane: str = "flat", black: bool = True):
         _truss_box(metal, pins, TRUSS_CORNER["section"])
     else:
         _truss_l(metal, pins, TRUSS_CORNER["section"], TRUSS_CORNER["leg"], plane)
+    return parts.done()
+
+
+# Ściany Corner Boksu w podstawie wieży ze sworzniami (u528, jak ``TOWER_BOX_PINS`` w CRM): trawersy (−X, +X) i odcinek wieży (+Z).
+TOWER_BOX_PINS = 0b100011
+
+
+def tower_box_parts(black: bool = True):
+    """Corner Box w podstawie wieży (u528): jak narożnik ``box`` (środek w (0, 0, 0)), sworznie tylko w ścianach z wpiętymi
+    trawersami i odcinkiem — nic nie wystaje pod podłogę."""
+    parts = _Pieces()
+    metal = parts.of(TRUSS["black"] if black else TRUSS["silver"])
+    pins = parts.of(TRUSS["steel"])
+    _truss_box(metal, pins, TRUSS_CORNER["section"], TOWER_BOX_PINS)
     return parts.done()
 
 
@@ -2248,6 +2282,14 @@ def to_mesh(parts) -> trimesh.Trimesh:
 
 def truss_mesh(length: float, section: float, black: bool = True, upright: bool = False) -> trimesh.Trimesh:
     return to_mesh(truss_parts(length, section, black, upright))
+
+
+def tower_box_mesh(black: bool = True) -> trimesh.Trimesh:
+    return to_mesh(tower_box_parts(black))
+
+
+def truss_foot_mesh(length: float, section: float, black: bool = True) -> trimesh.Trimesh:
+    return to_mesh(truss_foot_parts(length, section, black))
 
 
 def plate_mesh(kind: str) -> trimesh.Trimesh:

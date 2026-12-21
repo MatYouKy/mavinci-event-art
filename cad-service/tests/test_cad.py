@@ -2680,6 +2680,50 @@ def test_truss_tower():
     assert boxes[0, 1, 0] - boxes[0, 0, 0] == pytest.approx(side)
 
 
+def test_truss_tower_corner_base():
+    """Wieża na Corner Boksie (u528, jak ``trussTowerMeshes`` w CRM): sześcian 29 cm na podłodze (``item.z``), trawersy 1 m w przód
+    i w tył wzdłuż osi X elementu (rury na podłodze), odcinki od wierzchu boksu; karty boksu i trawersów w częściach; zły trawers
+    albo podstawa — błąd."""
+    from mavinci_cad import structures
+
+    assert structures.tower_height([2.0, 1.0], "corner", False) == pytest.approx(3.29)
+    seg2 = CatalogEntry(key="s2", name="TRAWERS 2m System Quadro 290 Black", size_m={"w": 0.29, "d": 2.0, "h": 0.29})
+    seg1 = CatalogEntry(key="s1", name="TRAWERS 1m System Quadro 290 Black", size_m={"w": 0.29, "d": 1.0, "h": 0.29})
+    box = CatalogEntry(key="c", name="Corner Box", brand="STAGEWORX", model="ST34B-Box", size_m={"w": 0.29, "d": 0.29, "h": 0.29})
+    scene = Scene(name="t", catalog={"s2": seg2, "s1": seg1, "c": box})
+    scene.add(Item("truss", "Wieża", x=1.0, y=2.0, z=0.4, catalog="s2", params={
+        "upright": True, "segments": ["s2"], "section": 0.29, "black": True, "base": "corner", "base_catalog": "c",
+        "foot": 1.0, "foot_catalog": "s1", "top_plate": False}))
+    parts, geo = expand_scene(scene)
+    assert [(p.catalog, p.mvr_class) for p in parts] == [("c", "Truss"), ("s1", "Truss"), ("s1", "Truss"), ("s2", "Truss")]
+    boxes = []
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        boxes.append(mesh.bounds)
+    boxes = np.array(boxes)
+    # Boks: środek 14,5 cm nad podłogą; sworznie tylko w ścianach z trawersami i odcinkiem — pod podłogę wystają jedynie gniazda
+    # złączy (4 mm za rurami), w poprzek sworznie trawersów (16,1 cm od środka).
+    assert boxes[0].mean(0) == pytest.approx([1.0, 2.0, 0.545], abs=1e-6)
+    assert boxes[0, 0, 2] == pytest.approx(0.4 - 0.004, abs=1e-6) and boxes[0, 1, 1] == pytest.approx(2.161, abs=1e-6)
+    full = np.concatenate([p for _, p, _ in structures.truss_corner_parts("box")])
+    based = np.concatenate([p for _, p, _ in structures.tower_box_parts()])
+    assert full[:, 2].min() == pytest.approx(-0.161) and based[:, 2].min() == pytest.approx(-0.149)
+    # Trawersy: od ścian boksu (±14,5 cm) na 1 m w ±X, w poprzek ±16,1 cm (sworznie), w pionie gniazda złączy 4 mm za rurami.
+    assert boxes[1, 0, 0] == pytest.approx(1.145, abs=1e-6) and boxes[1, 1, 0] == pytest.approx(2.145, abs=1e-6)
+    assert boxes[2, 0, 0] == pytest.approx(-0.145, abs=1e-6) and boxes[2, 1, 0] == pytest.approx(0.855, abs=1e-6)
+    for k in (1, 2):
+        assert boxes[k, 0, 1] == pytest.approx(2.0 - 0.161, abs=1e-6) and boxes[k, 1, 1] == pytest.approx(2.0 + 0.161, abs=1e-6)
+        assert boxes[k, 0, 2] == pytest.approx(0.4 - 0.004, abs=1e-6) and boxes[k, 1, 2] == pytest.approx(0.69 + 0.004, abs=1e-6)
+    # Odcinek 2 m od wierzchu boksu.
+    assert boxes[3, 0, 2] == pytest.approx(0.69) and boxes[3, 1, 2] == pytest.approx(2.69)
+    for bad in ({"foot": 1.2}, {"base": "x"}):
+        scene.items[0].params = {**scene.items[0].params, **bad}
+        with pytest.raises(ValueError):
+            expand_scene(scene)
+        scene.items[0].params = {**scene.items[0].params, "foot": 1.0, "base": "corner"}
+
+
 def test_truss_corners():
     """Narożniki kratownicy (u526, jak ``trussCornerMeshes`` w CRM): Corner Box — sześcian 29 cm ze środkiem węzła w ``item.z``
     (gniazda złączy wystają 4 mm, sworznie 16 mm — jak w odcinkach); L 90° — ramiona do 35,5 cm od węzła, ułożenie pionowe (ramię

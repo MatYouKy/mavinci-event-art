@@ -233,7 +233,7 @@ export function sceneItemSolids(
       // Wieża (u430): podstawa na wysokości `item.z`, odcinki pionowo jeden na drugim, płyta 31 × 31 cm na górze.
       if (isTrussTower(item)) {
         const tower = trussTower(p, size.d);
-        parts(trussTowerMeshes(tower.segments, size.w, tower.base, tower.top), 0, 0, item.z);
+        parts(trussTowerMeshes(tower.segments, size.w, tower.base, tower.top, true, tower.foot), 0, 0, item.z);
         break;
       }
       // Segmenty z karty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek.

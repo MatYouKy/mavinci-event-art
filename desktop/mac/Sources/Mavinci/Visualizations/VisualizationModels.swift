@@ -2227,10 +2227,17 @@ struct SceneTower: Equatable {
 
     /// Długości odcinków od dołu [m].
     var segments: [Double]
-    /// Podstawa (`alu60`, `steel60`, `heavy60`, `steel80`); `nil` — bez podstawy.
+    /// Podstawa (`alu60`, `steel60`, `heavy60`, `steel80`; od u528 `corner` — Corner Box z trawersami w przód i w tył); `nil` — bez
+    /// podstawy.
     var base: String?
     /// Płyta 31 × 31 cm na górze.
     var top: Bool
+    /// Długość trawersów stabilizujących przy podstawie `corner` [m] (odcinek z magazynu, domyślnie 1 m).
+    var foot: Double
+
+    /// Podstawa „Corner Box + trawersy” (u528, `TOWER_CORNER_BASE` w CRM): opis w panelu i domyślna długość trawersów.
+    static let cornerBaseLabel = "Corner Box + trawersy w przód i w tył"
+    static let standardFoot = 1.0
 
     static func isTower(_ item: SceneItem) -> Bool { item.kind == .truss && item.params["upright"]?.bool == true }
 
@@ -2283,7 +2290,8 @@ struct SceneTower: Equatable {
                        amplitude: amplitude, color: horizonColor(item.params))
     }
 
-    /// Wieża z parametrów elementu (`seg_2000` …, `base`, `top_plate`); bez odcinków — jeden odcinek z karty.
+    /// Wieża z parametrów elementu (`seg_2000` …, `base`, `top_plate`, u528: `foot_length` — trawersy przy podstawie `corner`); bez
+    /// odcinków — jeden odcinek z karty.
     init(_ params: [String: SceneParam], cardLength: Double = 2) {
         var list: [Double] = []
         for length in SceneStructures.towerSegments {
@@ -2295,21 +2303,36 @@ struct SceneTower: Equatable {
         let raw = params["base"]?.string
         if raw == "none" {
             base = nil
+        } else if raw == SceneStructures.towerCornerBase {
+            base = raw
         } else if let raw, SceneStructures.trussBases.contains(raw) {
             base = raw
         } else {
             base = "alu60"
         }
         top = params["top_plate"]?.bool == true
+        let footLength = params["foot_length"]?.number ?? Self.standardFoot
+        foot = SceneStructures.towerSegments.first { abs($0 - footLength) < 0.005 } ?? Self.standardFoot
     }
 
     /// Wysokość od spodu podstawy do wierzchu [m].
     var height: Double { SceneStructures.towerHeight(segments, base: base, top: top) }
 
-    /// Bok kwadratu obrysu w rzucie [m]: podstawa, płyta na górze albo przekrój kratownicy.
+    /// Podstawa na Corner Boksie z trawersami (u528).
+    var cornerBase: Bool { base == SceneStructures.towerCornerBase }
+
+    /// Bok kwadratu obrysu w rzucie [m]: podstawa, płyta na górze albo przekrój kratownicy (Corner Box — bok sześcianu).
     func side(_ section: Double) -> Double {
-        let plate = base.flatMap { SceneStructures.trussPlates[$0] }?.side ?? 0
+        let plate = cornerBase ? SceneStructures.cornerBox : base.flatMap { SceneStructures.trussPlates[$0] }?.side ?? 0
         return Swift.max(section, plate, top ? SceneStructures.trussTopPlate.side : 0)
+    }
+
+    /// Obrys w układzie elementu [m] (u528, jak `trussTowerBounds` w CRM): kwadrat podstawy albo — na Corner Boksie — trawersy
+    /// w przód i w tył (wzdłuż x) i boks w poprzek.
+    func bounds(_ section: Double) -> (x0: Double, x1: Double, y0: Double, y1: Double) {
+        let half = side(section) / 2
+        let along = cornerBase ? Swift.max(half, SceneStructures.cornerBox / 2 + foot) : half
+        return (-along, along, -half, half)
     }
 
     private static func isID(_ value: SceneParam?) -> String? {
@@ -2317,7 +2340,9 @@ struct SceneTower: Equatable {
         return text
     }
 
-    /// Karty magazynu wieży i sztuki: odcinki (`seg_2000_id` …; bez wpisu — karta elementu tej długości) i podstawa (`base_id`).
+    /// Karty magazynu wieży i sztuki: odcinki (`seg_2000_id` …; bez wpisu — karta elementu tej długości) i podstawa (`base_id`; przy
+    /// `corner` — Corner Box). Trawersy przy podstawie `corner` (u528): 2 sztuki karty `foot_id` (bez wpisu — karta odcinka wieży tej
+    /// długości albo elementu).
     static func warehouse(_ item: SceneItem, cardLength: Double?) -> [(equipmentId: String, count: Int)] {
         let tower = SceneTower(item.params, cardLength: cardLength ?? 2)
         var out: [(equipmentId: String, count: Int)] = []
@@ -2334,6 +2359,11 @@ struct SceneTower: Equatable {
             if let card { add(card, n) }
         }
         if tower.base != nil, let base = isID(item.params["base_id"]) { add(base, 1) }
+        if tower.cornerBase {
+            let own = isID(item.params["foot_id"]) ?? isID(item.params["\(SceneStructures.towerSegmentKey(tower.foot))_id"])
+            let sameCard: Bool = cardLength.map { abs($0 - tower.foot) < 0.005 } ?? false
+            if let card = own ?? (sameCard ? item.equipmentId : nil) { add(card, 2) }
+        }
         return out
     }
 
@@ -2539,8 +2569,9 @@ enum SceneGeometry {
                 let b = SceneTower.cornerBounds(corner, SceneTower.cornerPlane(item))
                 x0 = b.x0; x1 = b.x1; y0 = b.y0; y1 = b.y1
             } else if SceneTower.isTower(item) {
-                let half = SceneTower(item.params, cardLength: size.d).side(size.w) / 2
-                x0 = -half; x1 = half; y0 = -half; y1 = half
+                // Wieża (u430): kwadrat podstawy; na Corner Boksie (u528) — z trawersami w przód i w tył.
+                let b = SceneTower(item.params, cardLength: size.d).bounds(size.w)
+                x0 = b.x0; x1 = b.x1; y0 = b.y0; y1 = b.y1
             } else {
                 let length = item.number("count", 4) * size.d
                 x0 = -size.w / 2; x1 = size.w / 2; y0 = -length / 2; y1 = length / 2
@@ -3199,7 +3230,8 @@ extension SceneGeometry {
         case .truss where SceneTower.isTower(item):
             // Wieża (u430): podstawa na wysokości `item.z`, odcinki pionowo jeden na drugim, płyta 31 × 31 cm na górze.
             let tower = SceneTower(item.params, cardLength: size.d)
-            parts(SceneStructures.trussTower(segments: tower.segments, section: size.w, base: tower.base, top: tower.top), 0, 0, item.z)
+            parts(SceneStructures.trussTower(segments: tower.segments, section: size.w, base: tower.base, top: tower.top, foot: tower.foot),
+                  0, 0, item.z)
         case .truss:
             // Segmenty z karty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek.
             let count = max(1, Int(item.number("count", 4).rounded()))

@@ -30,7 +30,8 @@ import {
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_DECK_LAYOUTS, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides,
   stageDeckLayout, stageDeckTurn, stageDecks, withItemFloor, type StageDeckLayout,
   stageTopColor, stageTopCover, withItemDmx,
-  TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide, TRUSS_HORIZON, TRUSS_HORIZON_SIDES,
+  TOWER_CORNER_BASE, TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerBounds, trussTowerHeight, trussTowerParts, trussTowerSide,
+  TRUSS_HORIZON, TRUSS_HORIZON_SIDES,
   TRUSS_CORNER_KINDS, TRUSS_CORNER_PLANES, moveTrussUnit, trussCornerBounds, trussCornerFromCard, trussCornerFromPreset, trussCornerOf, trussCornerPlane,
   trussCornerPreset, trussLink,
   horizonColor, horizonFolds,
@@ -4014,7 +4015,9 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
         { z: 0, ...(item.name === 'Kratownica' ? { name: 'Wieża z kratownicy' } : {}) });
       return;
     }
-    const cleared: Record<string, SceneParamValue | null> = { upright: null, base: null, base_id: null, top_plate: null, count: 4 };
+    const cleared: Record<string, SceneParamValue | null> = {
+      upright: null, base: null, base_id: null, top_plate: null, foot_length: null, foot_id: null, count: 4,
+    };
     for (const length of TRUSS_SEGMENTS) {
       cleared[towerSegmentKey(length)] = null;
       cleared[`${towerSegmentKey(length)}_id`] = null;
@@ -4077,13 +4080,24 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
     patch[`${key}_id`] = n > 0 ? parts?.segments[key]?.equipmentId ?? (typeof own === 'string' ? own : null) : null;
     set(patch);
   };
+  const footCard = (length: number) => parts?.segments[towerSegmentKey(length)] ?? null;
   const setBase = (value: string) => {
-    if (value === 'none') { set({ base: 'none', base_id: null }); return; }
+    if (value === 'none') { set({ base: 'none', base_id: null, foot_length: null, foot_id: null }); return; }
+    // Corner Box na podłodze i trawersy w przód i w tył (u528) — karty z magazynu.
+    if (value === 'corner') {
+      set({ base: 'corner', base_id: parts?.corners.box?.equipmentId ?? null, foot_id: footCard(tower.foot)?.equipmentId ?? null });
+      return;
+    }
     const base = value as TrussBase;
-    set({ base, base_id: parts?.bases[base]?.equipmentId ?? null });
+    set({ base, base_id: parts?.bases[base]?.equipmentId ?? null, foot_length: null, foot_id: null });
   };
-  const baseCard = tower.base ? parts?.bases[tower.base] ?? null : null;
+  const setFoot = (length: number) => set({ foot_length: length === TOWER_CORNER_BASE.foot ? null : length, foot_id: footCard(length)?.equipmentId ?? null });
+  const cornerBase = tower.base === 'corner';
+  const baseCard = tower.base === 'corner' ? parts?.corners.box ?? null : tower.base ? parts?.bases[tower.base] ?? null : null;
   const baseCounted = typeof item.params.base_id === 'string';
+  const feetCard = cornerBase ? footCard(tower.foot) : null;
+  const feetCounted = typeof item.params.foot_id === 'string' || (cornerBase && typeof item.params[`${towerSegmentKey(tower.foot)}_id`] === 'string');
+  const bounds = trussTowerBounds(tower, size?.w ?? 0.29);
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
       {orientation}
@@ -4092,12 +4106,14 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
         const card = parts?.segments[towerSegmentKey(length)] ?? null;
         const owned = card?.catalog.quantity_owned ?? null;
         const n = countOf(length);
+        // Trawersy przy Corner Boksie (u528) to te same odcinki z magazynu.
+        const used = n + (cornerBase && tower.foot === length ? 2 : 0);
         return (
           <label key={length} className="flex items-center gap-2 text-xs">
             <span className="w-12 text-[#e5e4e2]/80">{metresShort(length)} m</span>
             <input type="number" min={0} max={TOWER_LIMITS.each} step={1} disabled={!canEdit} className={`${inputClass} w-16`} value={n}
               onChange={(e) => setCount(length, Number(e.target.value))} />
-            <span className={owned !== null && n > owned ? 'text-amber-300' : 'text-[#e5e4e2]/50'}>
+            <span className={owned !== null && used > owned ? 'text-amber-300' : 'text-[#e5e4e2]/50'}>
               {card ? `w magazynie ${owned ?? '?'} szt.` : parts ? 'brak karty w magazynie' : ''}
             </span>
           </label>
@@ -4111,6 +4127,9 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
             const card = parts?.bases[base];
             return <option key={base} value={base}>{TRUSS_PLATES[base].label}{card ? ` — magazyn (${card.catalog.quantity_owned ?? '?'} szt.)` : ''}</option>;
           })}
+          <option value="corner">
+            {TOWER_CORNER_BASE.label}{parts?.corners.box ? ` — magazyn (${parts.corners.box.catalog.quantity_owned ?? '?'} szt.)` : ''}
+          </option>
           <option value="none">Bez podstawy</option>
         </select>
       </label>
@@ -4122,13 +4141,32 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
           )}
         </p>
       )}
+      {cornerBase && (
+        <label className="block">
+          <span className={label}>Trawersy w przód i w tył (po 1 szt.)</span>
+          <select className={inputClass} disabled={!canEdit} value={tower.foot} onChange={(e) => setFoot(Number(e.target.value))}>
+            {TRUSS_SEGMENTS.map((length) => {
+              const card = footCard(length);
+              return <option key={length} value={length}>{metresShort(length)} m{card ? ` — magazyn (${card.catalog.quantity_owned ?? '?'} szt.)` : ''}</option>;
+            })}
+          </select>
+        </label>
+      )}
+      {cornerBase && !feetCounted && (
+        <p className="text-xs text-amber-300">
+          Trawersy nie liczą się do listy sprzętu — {feetCard ? 'karta jest w magazynie.' : parts ? 'nie ma ich karty w magazynie.' : 'wczytuję magazyn…'}
+          {feetCard && canEdit && (
+            <button type="button" className="ml-1 text-[#d3bb73] hover:underline" onClick={() => set({ foot_id: feetCard.equipmentId })}>Policz z magazynu</button>
+          )}
+        </p>
+      )}
       <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
         <input type="checkbox" disabled={!canEdit} checked={tower.top} onChange={(e) => set({ top_plate: e.target.checked ? true : null })} />
         {TRUSS_PLATES.top.label} na górze — pod lampę
       </label>
       {tower.top && <p className="text-xs text-[#e5e4e2]/50">Takiej płyty nie ma w magazynie — nie liczy się do listy sprzętu.</p>}
       <p className="text-xs text-[#e5e4e2]/80">
-        Wysokość wieży {metres(height)} — wierzch {metres(item.z + height)} nad podłogą; obrys {Math.round(side * 100)} × {Math.round(side * 100)} cm.
+        Wysokość wieży {metres(height)} — wierzch {metres(item.z + height)} nad podłogą; obrys {Math.round((bounds.x1 - bounds.x0) * 100)} × {Math.round(side * 100)} cm.
       </p>
       <p className="text-xs text-[#e5e4e2]/50">
         Lampę na wieży: przysuń ją, zaznacz oba elementy i kliknij ikonę powiązania — stanie na środku wierzchu i będzie się przesuwać razem z wieżą.

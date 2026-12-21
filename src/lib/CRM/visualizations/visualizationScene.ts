@@ -34,7 +34,7 @@ import {
   BEE_EYE_K10, BSW_350, bswHeight, bswModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
   fixtureSpec, gravityPoleFor,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
-  stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TrussBase,
+  stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TowerBase, type TrussBase,
   TRUSS_CORNER, trussCornerPoint, type TrussCornerKind, type TrussCornerPlane,
   TV, TV_STANDS, tvCardInches, tvFootprint, tvSpec, tvTop, type TvLibrary, type TvSpec,
 } from './visualizationStructures';
@@ -966,11 +966,19 @@ export const TOWER_LIMITS = { each: 6, height: 10 } as const;
 export interface TrussTower {
   /** Długości odcinków od dołu [m] — najdłuższe niżej. */
   segments: number[];
-  /** Podstawa przy podłodze; `null` — bez podstawy (np. wieża przykręcona do sceny). */
-  base: TrussBase | null;
+  /**
+   * Podstawa przy podłodze; `corner` (u528) — Corner Box z trawersami w przód i w tył; `null` — bez podstawy (np. wieża
+   * przykręcona do sceny).
+   */
+  base: TowerBase | null;
   /** Płyta 31 × 31 cm na górze — pod lampę. */
   top: boolean;
+  /** Długość trawersów stabilizujących przy podstawie `corner` [m] (odcinek z magazynu, domyślnie 1 m). */
+  foot: number;
 }
+
+/** Podstawa wieży „Corner Box + trawersy” (u528): opis w panelu i domyślna długość trawersów. */
+export const TOWER_CORNER_BASE = { label: 'Corner Box + trawersy w przód i w tył', foot: 1 } as const;
 
 /** Kratownica stojąca (wieża) zamiast poziomej. */
 export const isTrussTower = (item: Pick<SceneItem, 'kind' | 'params'>) => item.kind === 'truss' && item.params.upright === true;
@@ -1029,7 +1037,10 @@ export function trussHorizon(item: Pick<SceneItem, 'kind' | 'params'>, size: { w
   return { x, length, thickness: H.thickness, top: size.w / 2, depth, waves, amplitude, color: horizonColor(item.params) };
 }
 
-/** Wieża z parametrów elementu (`seg_2000` … — sztuki odcinka, `base`, `top_plate`); bez odcinków — jeden odcinek z karty. */
+/**
+ * Wieża z parametrów elementu (`seg_2000` … — sztuki odcinka, `base`, `top_plate`, u528: `foot_length` — trawersy przy
+ * podstawie `corner`); bez odcinków — jeden odcinek z karty.
+ */
 export function trussTower(p: Record<string, SceneParamValue>, cardLength = 2): TrussTower {
   const segments: number[] = [];
   for (const length of TRUSS_SEGMENTS) {
@@ -1037,20 +1048,35 @@ export function trussTower(p: Record<string, SceneParamValue>, cardLength = 2): 
     for (let k = 0; k < n; k++) segments.push(length);
   }
   if (!segments.length) segments.push(cardLength);
-  const base = p.base === 'none' ? null : TRUSS_BASES.includes(p.base as TrussBase) ? (p.base as TrussBase) : 'alu60';
-  return { segments, base, top: p.top_plate === true };
+  const base: TowerBase | null = p.base === 'none' ? null : p.base === 'corner' ? 'corner'
+    : TRUSS_BASES.includes(p.base as TrussBase) ? (p.base as TrussBase) : 'alu60';
+  const footLength = num(p.foot_length, TOWER_CORNER_BASE.foot);
+  const foot = TRUSS_SEGMENTS.find((l) => Math.abs(l - footLength) < 0.005) ?? TOWER_CORNER_BASE.foot;
+  return { segments, base, top: p.top_plate === true, foot };
 }
 
 /** Wysokość wieży od spodu podstawy do wierzchu [m]. */
 export const trussTowerHeight = (tower: TrussTower) => towerHeight(tower.segments, tower.base, tower.top);
 
-/** Bok kwadratu obrysu wieży w rzucie [m]: podstawa, płyta na górze albo przekrój kratownicy. */
+/** Bok kwadratu obrysu wieży w rzucie [m]: podstawa, płyta na górze albo przekrój kratownicy (Corner Box — bok sześcianu). */
 export const trussTowerSide = (tower: TrussTower, section: number) =>
-  Math.max(section, tower.base ? TRUSS_PLATES[tower.base].side : 0, tower.top ? TRUSS_PLATES.top.side : 0);
+  Math.max(section, tower.base === 'corner' ? TRUSS_CORNER.box : tower.base ? TRUSS_PLATES[tower.base].side : 0,
+    tower.top ? TRUSS_PLATES.top.side : 0);
+
+/**
+ * Obrys wieży w układzie elementu [m] (u528): kwadrat podstawy albo — przy podstawie `corner` — trawersy w przód i w tył (wzdłuż x)
+ * i boks w poprzek.
+ */
+export function trussTowerBounds(tower: TrussTower, section: number) {
+  const half = trussTowerSide(tower, section) / 2;
+  const along = tower.base === 'corner' ? Math.max(half, TRUSS_CORNER.box / 2 + tower.foot) : half;
+  return { x0: -along, x1: along, y0: -half, y1: half };
+}
 
 /**
  * Karty magazynu wieży i sztuki: odcinki (`seg_2000_id` …; bez wpisu — karta elementu, jeśli ma tę długość) i podstawa
- * (`base_id`). Płyty 31 × 31 nie ma w magazynie — bez pozycji.
+ * (`base_id`; przy `corner` — Corner Box). Trawersy przy podstawie `corner` (u528): 2 sztuki karty `foot_id` (bez wpisu — karta
+ * odcinka wieży tej długości albo elementu). Płyty 31 × 31 nie ma w magazynie — bez pozycji.
  */
 export function trussTowerWarehouse(item: Pick<SceneItem, 'equipmentId' | 'params'>, cardLength: number | null): { equipmentId: string; count: number }[] {
   const p = item.params;
@@ -1064,6 +1090,11 @@ export function trussTowerWarehouse(item: Pick<SceneItem, 'equipmentId' | 'param
     if (id) out.set(id, (out.get(id) ?? 0) + n);
   }
   if (tower.base && typeof p.base_id === 'string' && UUID.test(p.base_id)) out.set(p.base_id, (out.get(p.base_id) ?? 0) + 1);
+  if (tower.base === 'corner') {
+    const own = [p.foot_id, p[`${towerSegmentKey(tower.foot)}_id`]].find((v): v is string => typeof v === 'string' && UUID.test(v));
+    const id = own ?? (cardLength !== null && Math.abs(cardLength - tower.foot) < 0.005 ? item.equipmentId : null);
+    if (id) out.set(id, (out.get(id) ?? 0) + 2);
+  }
   return Array.from(out, ([equipmentId, count]) => ({ equipmentId, count }));
 }
 
@@ -2494,8 +2525,8 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
         break;
       }
       if (isTrussTower(item)) {
-        const half = trussTowerSide(trussTower(p, size.d), size.w) / 2;
-        x0 = -half; x1 = half; y0 = -half; y1 = half;
+        // Wieża (u430): kwadrat podstawy; na Corner Boksie (u528) — z trawersami w przód i w tył.
+        ({ x0, x1, y0, y1 } = trussTowerBounds(trussTower(p, size.d), size.w));
         break;
       }
       const length = num(p.count, 4) * size.d;
@@ -2917,8 +2948,22 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (params.upright === true && given && height <= 0) return { scene: null, error: `${info.label}: wieża potrzebuje co najmniej jednego odcinka.` };
       if (height > TOWER_LIMITS.height + 1e-9) return { scene: null, error: `${info.label}: wieża — najwyżej ${TOWER_LIMITS.height} m odcinków.` };
       if (source.base !== undefined && source.base !== null) {
-        if (source.base !== 'none' && !TRUSS_BASES.includes(source.base as TrussBase)) return { scene: null, error: `${info.label}: nieznana podstawa wieży.` };
+        if (source.base !== 'none' && source.base !== 'corner' && !TRUSS_BASES.includes(source.base as TrussBase)) {
+          return { scene: null, error: `${info.label}: nieznana podstawa wieży.` };
+        }
         params.base = source.base as string;
+      }
+      // Trawersy przy podstawie Corner Box (u528): długość odcinka z magazynu i jego karta.
+      if (source.foot_length !== undefined && source.foot_length !== null && source.foot_length !== '') {
+        const foot = Number(source.foot_length);
+        if (!TRUSS_SEGMENTS.some((l) => Math.abs(l - foot) < 0.005)) {
+          return { scene: null, error: `${info.label}: trawersy przy podstawie — ${TRUSS_SEGMENTS.map((l) => String(l).replace('.', ',')).join(' / ')} m.` };
+        }
+        params.foot_length = foot;
+      }
+      if (source.foot_id !== undefined && source.foot_id !== null && source.foot_id !== '') {
+        if (typeof source.foot_id !== 'string' || !UUID.test(source.foot_id)) return { scene: null, error: `${info.label}: nieprawidłowy trawers z magazynu.` };
+        params.foot_id = source.foot_id;
       }
       if (source.base_id !== undefined && source.base_id !== null && source.base_id !== '') {
         if (typeof source.base_id !== 'string' || !UUID.test(source.base_id)) return { scene: null, error: `${info.label}: nieprawidłowa podstawa z magazynu.` };
@@ -2930,7 +2975,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         if (source.corner !== 'box' && source.corner !== 'l') return { scene: null, error: `${info.label}: nieznany narożnik.` };
         params.corner = source.corner;
         for (const key of Object.keys(params)) {
-          if (key === 'count' || key === 'upright' || key === 'top_plate' || /^(horizon|seg_|base)/.test(key)) delete params[key];
+          if (key === 'count' || key === 'upright' || key === 'top_plate' || /^(horizon|seg_|base|foot_)/.test(key)) delete params[key];
         }
         if (source.corner_plane !== undefined && source.corner_plane !== null && source.corner_plane !== '') {
           if (!TRUSS_CORNER_PLANES.some((o) => o.value === source.corner_plane)) return { scene: null, error: `${info.label}: nieznane ułożenie narożnika.` };
@@ -3611,9 +3656,24 @@ export function cadScene(
         Object.assign(params, { upright: true, segments: tower.segments.map(segmentKey), section, black: true, base: tower.base, top_plate: tower.top });
         const baseCard = tower.base && typeof p.base_id === 'string' ? catalog[p.base_id] ?? null : null;
         if (tower.base && baseCard) {
-          const plate = TRUSS_PLATES[tower.base];
-          usedCatalog[baseCard.key] = { ...cadCatalogFields(baseCard, models), size_m: { w: plate.side, d: plate.side, h: plate.thickness } };
+          // Podstawa: płyta (bok, blacha) albo Corner Box (u528, sześcian 29 cm).
+          const box = TRUSS_CORNER.box;
+          const size = tower.base === 'corner' ? { w: box, d: box, h: box }
+            : { w: TRUSS_PLATES[tower.base].side, d: TRUSS_PLATES[tower.base].side, h: TRUSS_PLATES[tower.base].thickness };
+          usedCatalog[baseCard.key] = { ...cadCatalogFields(baseCard, models), size_m: size };
           params.base_catalog = baseCard.key;
+        }
+        // Trawersy przy podstawie Corner Box (u528): karta `foot_id`, bez niej — jak odcinek wieży tej długości.
+        if (tower.base === 'corner') {
+          const own = typeof p.foot_id === 'string' ? catalog[p.foot_id] ?? null : null;
+          let footKey: string;
+          if (own?.size_m && Math.abs(own.size_m.d - tower.foot) < 0.005) {
+            usedCatalog[own.key] = cadCatalogFields(own, models);
+            footKey = own.key;
+          } else {
+            footKey = segmentKey(tower.foot);
+          }
+          Object.assign(params, { foot: tower.foot, foot_catalog: footKey });
         }
         break;
       }

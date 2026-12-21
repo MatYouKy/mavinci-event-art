@@ -4057,3 +4057,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - CRM: wspólny status `src/lib/invoices/invoiceDisplayStatus.ts`; rozliczenie eventu — sekcja „Faktury” ze statusami faktur zamiast kosztów (`EventFinancesTab.tsx`); karta kontaktu (`contacts/[id]/page.tsx`), „Klient 360°” (`Organization360Panel.tsx`), lista faktur (`invoices/page.tsx`); bez „Faktura z pro formy” przy opłaconej proformie (`invoices/[id]/page.tsx`).
 - Mac: rozliczenie eventu — statusy faktur jak w Finansach (`EventFinancesTab.swift`, serwer `eventFinances.ts`); „Klient 360°” (`contactCustomer360.ts`); Finanse — `financeInvoices.ts` (bez konwersji opłaconej proformy).
 - iPhone: bez zmian (nie pokazuje faktur sprzedaży).
+
+## u528 — wieża na Corner Boksie z trawersami w przód i w tył
+
+- CRM: `TowerBase`, `towerBaseThickness`, `TOWER_BOX_PINS`, `trussTowerMeshes` z trawersami (`visualizationStructures.ts`); `TOWER_CORNER_BASE`, `TrussTower.foot`, `trussTowerBounds`, `trussTowerWarehouse`, obrys, sprawdzenie sceny i `cadScene` (`visualizationScene.ts`); bryły (`visualizationSolids.ts`); podstawa i trawersy w panelu wieży (`VisualizationEditor.tsx`).
+- Mac: `towerCornerBase`, `towerBoxPins`, `towerBaseThickness`, `trussTower(…, foot:)` (`VisualizationStructures.swift`); `SceneTower.foot`, `bounds`, `warehouse`, obrys, bryły (`VisualizationModels.swift`); podstawa i trawersy w `straightTrussTools` (`VisualizationEditorView.swift`).
+- cad-service: `tower_box_parts`, `truss_foot_parts`, `tower_base_thickness` (`structures.py`), podstawa `corner` przy wieży (`geometry.py`), test `test_truss_tower_corner_base`, README.
+- iPhone: bez zmian.
